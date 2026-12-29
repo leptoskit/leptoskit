@@ -146,6 +146,11 @@ pub struct Project {
 	/// ([`made_in`](Self::made_in)). It may be gone since.
 	#[db(no_foreign_key)]
 	pub home_id: Option<Id<Organization>>,
+	/// Someone took its logo away, so a deploy doesn't offer the app's icon
+	/// in its place ([`crate::projects::suggest_project_picture`]). Setting
+	/// a logo clears it.
+	#[db(default = false)]
+	pub picture_removed: bool,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }

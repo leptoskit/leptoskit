@@ -24,9 +24,16 @@ use super::OUTGOING;
 use super::Opened;
 use super::Outbound;
 use crate::live::ClientFrame;
+use crate::live::FrameReassembler;
 use crate::live::MAX_FRAME_BYTES;
+use crate::live::Reassembled;
 use crate::live::SUBPROTOCOL;
+use crate::live::WIRE_SUBPROTOCOL;
+use crate::live::WS_CHUNK_BYTES;
 use crate::live::WireError;
+use crate::live::chunk_binary_frame;
+use crate::live::decode_wire_frame;
+use crate::live::encode_wire_frame;
 use crate::server::Identity;
 
 /// How long a closed socket keeps reading for the client's close before
@@ -61,9 +68,10 @@ pub(crate) async fn upgrade<H: Host>(
 
 	// A message just over the frame limit is read and answered with why;
 	// one far over it ends the connection before it is buffered, rather than
-	// at axum's 64 MiB default.
+	// at axum's 64 MiB default. Prefer LKW v1 binary wire when offered by the
+	// client, falling back cleanly to JSON.
 	websocket
-		.protocols([SUBPROTOCOL])
+		.protocols([WIRE_SUBPROTOCOL, SUBPROTOCOL])
 		.max_message_size(2 * MAX_FRAME_BYTES)
 		.max_frame_size(2 * MAX_FRAME_BYTES)
 		.on_upgrade(move |socket| async move { run(live, socket, identity, address).await })
@@ -76,6 +84,10 @@ async fn run<H: Host>(
 	identity: Identity,
 	address: Option<std::net::IpAddr>,
 ) {
+	let wire = socket
+		.protocol()
+		.and_then(|value| value.to_str().ok())
+		.is_some_and(|proto| proto == WIRE_SUBPROTOCOL);
 	let number = live.next_number();
 	let (out, mut outgoing) = mpsc::channel::<Outbound>(OUTGOING);
 	let (frames, incoming) = mpsc::channel::<Incoming>(INCOMING);
@@ -83,18 +95,19 @@ async fn run<H: Host>(
 
 	let stall = live.stall();
 	let writer = tokio::spawn(async move {
-		while let Some(outbound) = outgoing.recv().await {
-			let message = match outbound {
-				Outbound::Frame { text, .. } => Message::Text(text.into()),
-				Outbound::Heartbeat => Message::Ping(Vec::new().into()),
-			};
+		let mut next_transfer_id = 1_u32;
 
-			// A client that stops reading can't hold the writer forever.
-			if !matches!(
-				tokio::time::timeout(stall, sink.send(message)).await,
-				Ok(Ok(()))
-			) {
-				return;
+		while let Some(outbound) = outgoing.recv().await {
+			let messages = encode_outbound(outbound, wire, &mut next_transfer_id);
+
+			for message in messages {
+				// A client that stops reading can't hold the writer forever.
+				if !matches!(
+					tokio::time::timeout(stall, sink.send(message)).await,
+					Ok(Ok(()))
+				) {
+					return;
+				}
 			}
 		}
 
@@ -103,6 +116,7 @@ async fn run<H: Host>(
 
 	let reader = tokio::spawn(async move {
 		let mut frames = Some(frames);
+		let mut reassembler = FrameReassembler::new();
 
 		while let Some(Ok(message)) = stream.next().await {
 			// Once the session has ended, what the client still sends is
@@ -114,15 +128,13 @@ async fn run<H: Host>(
 
 				continue;
 			};
-			let incoming = match message {
-				Message::Text(text) => read(text.as_str()),
-				Message::Binary(bytes) => match std::str::from_utf8(&bytes) {
-					Ok(text) => read(text),
-					Err(_) => continue,
-				},
 
-				Message::Close(_) => break,
-				Message::Ping(_) | Message::Pong(_) => continue,
+			if matches!(message, Message::Close(_)) {
+				break;
+			}
+
+			let Some(incoming) = decode_message(message, wire, &mut reassembler) else {
+				continue;
 			};
 
 			if open.send(incoming).await.is_err() {
@@ -157,6 +169,53 @@ async fn run<H: Host>(
 	}
 }
 
+fn encode_outbound(outbound: Outbound, wire: bool, next_transfer_id: &mut u32) -> Vec<Message> {
+	match outbound {
+		Outbound::Heartbeat => vec![Message::Ping(Vec::new().into())],
+		Outbound::Frame { frame, .. } if wire => match encode_wire_frame(frame.as_ref()) {
+			Ok(bytes) => {
+				let transfer_id = *next_transfer_id;
+				*next_transfer_id = next_transfer_id.wrapping_add(1).max(1);
+				chunk_binary_frame(transfer_id, &bytes, WS_CHUNK_BYTES)
+					.into_iter()
+					.map(|chunk| Message::Binary(chunk.into()))
+					.collect()
+			}
+			Err(_) => Vec::new(),
+		},
+		Outbound::Frame { frame, .. } => match serde_json::to_string(frame.as_ref()) {
+			Ok(text) => vec![Message::Text(text.into())],
+			Err(_) => Vec::new(),
+		},
+	}
+}
+
+fn decode_message(
+	message: Message,
+	wire: bool,
+	reassembler: &mut FrameReassembler,
+) -> Option<Incoming> {
+	match message {
+		Message::Text(text) => match reassembler.push_text(text.to_string()) {
+			Reassembled::Complete(full) => Some(read(&full)),
+			Reassembled::Pending => None,
+			Reassembled::Invalid(reason) => Some(Incoming::Invalid(WireError::invalid(reason))),
+		},
+		Message::Binary(bytes) => match reassembler.push_binary(bytes.to_vec()) {
+			Reassembled::Complete(full) => {
+				if wire {
+					Some(read_wire(&full))
+				} else {
+					std::str::from_utf8(&full).ok().map(read)
+				}
+			}
+			Reassembled::Pending => None,
+			Reassembled::Invalid(reason) => Some(Incoming::Invalid(WireError::invalid(reason))),
+		},
+		Message::Close(_) | Message::Ping(_) | Message::Pong(_) => None,
+	}
+}
+
 /// One text message as a client frame, or why it isn't one.
 pub(crate) fn read(text: &str) -> Incoming {
 	if text.len() > MAX_FRAME_BYTES {
@@ -169,6 +228,22 @@ pub(crate) fn read(text: &str) -> Incoming {
 		Ok(frame) => Incoming::Frame(frame),
 		Err(error) => Incoming::Invalid(WireError::invalid(format!(
 			"the frame doesn't parse: {error}"
+		))),
+	}
+}
+
+/// One LKW v1 binary message as a client frame, or why it isn't one.
+pub(crate) fn read_wire(bytes: &[u8]) -> Incoming {
+	if bytes.len() > MAX_FRAME_BYTES {
+		return Incoming::Invalid(WireError::invalid(format!(
+			"the frame is larger than {MAX_FRAME_BYTES} bytes"
+		)));
+	}
+
+	match decode_wire_frame::<ClientFrame>(bytes) {
+		Ok(frame) => Incoming::Frame(frame),
+		Err(error) => Incoming::Invalid(WireError::invalid(format!(
+			"the wire frame doesn't decode: {error}"
 		))),
 	}
 }

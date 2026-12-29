@@ -11,6 +11,7 @@ pub mod manifest;
 pub mod receipts;
 pub mod state;
 pub mod transparency;
+pub mod trust_score;
 
 pub use attestation::AttestationError;
 pub use attestation::AttestationEvidence;
@@ -83,6 +84,29 @@ pub use transparency::TransparencyMonitor;
 pub use transparency::TransparencyState;
 pub use transparency::verify_consistency;
 pub use transparency::verify_inclusion;
+pub use trust_score::DeploymentAttestationInput;
+pub use trust_score::DeploymentTarget;
+pub use trust_score::MAX_TRUST_SCORE;
+pub use trust_score::PillarId;
+pub use trust_score::PillarScore;
+pub use trust_score::RemoteScoreComparison;
+pub use trust_score::RoutesHardeningInput;
+pub use trust_score::ScoreFactor;
+pub use trust_score::ScorePenalty;
+pub use trust_score::SourceAuditInput;
+pub use trust_score::SupplyChainInput;
+pub use trust_score::TRUST_SCORE_FORMAT_VERSION;
+pub use trust_score::TRUST_SCORE_KIND;
+pub use trust_score::TRUST_SCORE_PAYLOAD_TYPE;
+pub use trust_score::TrustAuthority;
+pub use trust_score::TrustGrade;
+pub use trust_score::TrustScoreError;
+pub use trust_score::TrustScoreMachine;
+pub use trust_score::TrustScoreReport;
+pub use trust_score::TrustScoreStage;
+pub use trust_score::TrustScoreTransition;
+pub use trust_score::TrustTier;
+pub use trust_score::UpgradeRecommendation;
 
 /// Well-known path serving the signed deployment policy DSSE envelope.
 pub const WELL_KNOWN_DEPLOYMENT: &str = "/.well-known/leptoskit/deployment.json";
@@ -94,6 +118,8 @@ pub const WELL_KNOWN_CAPABILITIES: &str = "/.well-known/leptoskit/capabilities.j
 pub const WELL_KNOWN_CLOUD_ATTESTATION: &str = "/.well-known/leptoskit/cloud-attestation.json";
 /// Well-known path serving the signed transparency checkpoint and proofs.
 pub const WELL_KNOWN_TRANSPARENCY: &str = "/.well-known/leptoskit/transparency.json";
+/// Well-known path serving a deployable `TrustScoreReport` (always independently recomputed by external verifiers).
+pub const WELL_KNOWN_TRUST_SCORE: &str = "/.well-known/leptoskit/trust-score.json";
 
 /// Dead Simple Signing Envelope (in-toto / DSSE v1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

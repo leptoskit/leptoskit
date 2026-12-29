@@ -863,6 +863,7 @@ mod tests {
 				"verify_deployment_policy",
 				"audit_project_safety",
 				"verify_receipt",
+				"verify_trust_score",
 			]
 		);
 		// The control tool carries the document schema, so clients validate

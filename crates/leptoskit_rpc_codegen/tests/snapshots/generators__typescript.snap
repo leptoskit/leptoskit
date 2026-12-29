@@ -1266,7 +1266,7 @@ function applyPatch(value: unknown, patch: Frame): unknown {
 	return applyRows(value, patch);
 }
 
-/** Removes rows first, then replaces matching ids or inserts new rows. */
+/** Removes rows first, upserts rows by position, then applies sparse row modifications. */
 function applyRows(value: unknown, patch: Frame): unknown {
 	if (!Array.isArray(value)) {
 		return value;
@@ -1296,7 +1296,108 @@ function applyRows(value: unknown, patch: Frame): unknown {
 		}
 	}
 
+	for (
+		const mod of Array.isArray(patch.modify) ? patch.modify as unknown[] : []
+	) {
+		applyRowModify(items, mod);
+	}
+
 	return items;
+}
+
+function applyRowModify(items: unknown[], mod: unknown): void {
+	if (mod === null || typeof mod !== "object" || Array.isArray(mod)) {
+		return;
+	}
+
+	const change = mod as Frame;
+	if (typeof change.id !== "string") {
+		return;
+	}
+
+	const index = items.findIndex((item) =>
+		item !== null && typeof item === "object" && !Array.isArray(item) &&
+		(item as { id?: unknown }).id === change.id
+	);
+	if (index < 0) {
+		return;
+	}
+
+	const row: Frame = { ...items[index] as Frame };
+	if (Array.isArray(change.unset)) {
+		for (const key of change.unset) {
+			if (typeof key === "string") {
+				delete row[key];
+			}
+		}
+	}
+
+	if (
+		change.set !== null && typeof change.set === "object" &&
+		!Array.isArray(change.set)
+	) {
+		Object.assign(row, change.set);
+	}
+
+	if (Array.isArray(change.text)) {
+		for (const entry of change.text) {
+			applyTextDelta(row, entry);
+		}
+	}
+
+	items[index] = row;
+}
+
+function applyTextDelta(row: Frame, entry: unknown): void {
+	if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+		return;
+	}
+
+	const delta = entry as Frame;
+	if (
+		typeof delta.field !== "string" ||
+		typeof delta.chunk !== "string" ||
+		typeof delta.offset !== "number" ||
+		!Number.isInteger(delta.offset) ||
+		delta.offset < 0 ||
+		!Object.prototype.hasOwnProperty.call(row, delta.field)
+	) {
+		return;
+	}
+
+	const existing = row[delta.field];
+	if (
+		typeof existing === "string" &&
+		utf8ByteLength(existing) === delta.offset
+	) {
+		row[delta.field] = existing + delta.chunk;
+	}
+}
+
+let textEncoder: TextEncoder | undefined;
+
+function utf8ByteLength(text: string): number {
+	if (typeof TextEncoder === "function") {
+		textEncoder ??= new TextEncoder();
+		return textEncoder.encode(text).byteLength;
+	}
+
+	let bytes = 0;
+	for (let index = 0; index < text.length; index++) {
+		const code = text.codePointAt(index) ?? 0;
+		if (code > 0xffff) {
+			bytes += 4;
+			index++;
+		} else if (code > 0x7ff) {
+			bytes += 3;
+		} else if (code > 0x7f) {
+			bytes += 2;
+		} else {
+			bytes += 1;
+		}
+	}
+
+	return bytes;
 }
 
 function wireError(err: unknown): LiveError {

@@ -987,6 +987,8 @@ async fn replaying_after_a_restart(db: Db) {
 				args: json!({ "body": "never sent" }),
 				key: None,
 				as_identity: None,
+				seen_state: None,
+				attempted: false,
 			},
 		])
 		.await;

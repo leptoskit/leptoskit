@@ -18,8 +18,11 @@ android-type = "dev.leptoskit.plugins.network.NetworkPlugin"
 android-context = true
 android-permissions = ["android.permission.ACCESS_NETWORK_STATE"]
 
-# The generated Linux app answers snapshots; waiting for a change is unavailable there.
+# Generated Linux and Windows apps answer snapshots; waiting for a change is unavailable there.
 [package.metadata.leptoskit.runtime.linux]
+rust-type = "desktop::Network"
+
+[package.metadata.leptoskit.runtime.windows]
 rust-type = "desktop::Network"
 
 [features]

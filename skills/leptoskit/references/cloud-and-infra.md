@@ -80,10 +80,21 @@ max_size_gb = 10
 allowed_domains = ["test.invalid"]
 max_active_users = 200
 max_ttl_minutes = 4320
-allow_rpc_bridge = true
+rpc_bridge = true
 
 [cloud.test_mcp.production]
 allow_canary = false # set true ONLY if this app intentionally exposes `#[mcp::fixture(canary = true)]` checks in production
+
+# Recommended production setup on LeptosKit Cloud (opt-in; enabled = false by default)
+[cloud.verify]
+enabled = true
+mode = "witnessed" # "standard" | "witnessed" | "confidential"
+repository = "https://github.com/owner/repo"
+require_reproducible = true
+egress_allowlist = [
+	"203.0.113.0/24",
+] # public CIDRs enforced via Kubernetes NetworkPolicy
+transparency_log = true
 
 [cloud.environments.staging]
 test_mcp = true # non-production environments only; refused on any EnvironmentKind::Production environment
@@ -92,6 +103,16 @@ test_mcp = true # non-production environments only; refused on any EnvironmentKi
 - When `[cloud].project` is configured, plain `lk deploy` deploys directly to LeptosKit Cloud.
 - Set secrets only via stdin or `--from-env`: `lk cloud secret set DATABASE_KEY --from-env DATABASE_KEY` (never pass secret values as positional arguments).
 - Autonomous billing: `lk cloud billing status` and `lk cloud billing solana prepare|verify|cancel|resume`. Over MCP, Solana tools return unsigned instructions for external signing; on CLI with a `billing`-scoped token you can pass `--keypair <path> --submit`.
+
+### Recommended production setup: Verifiable Cloud deployments (`[cloud.verify]`)
+
+**Not active yet:** LeptosKit Cloud accepts `[cloud.verify]` but a deploy ignores it: no egress allowlist, no witness attestation, nothing served from the edge. Tell people so, and never report these protections as in place from `leptoskit.toml` or from the points `lk verify score` gives for the settings; only a live attestation proves them.
+
+`[cloud.verify]` is **opt-in** (`enabled = false` by default), and is the **expected and recommended setup** when deploying production apps to LeptosKit Cloud:
+
+- **`mode = "witnessed"` (Level 2 — Platform-Witnessed):** the Cloud build worker builds from your public `repository` (with deterministic double-builds when `require_reproducible = true`), signs DSSE in-toto SLSA v1 provenance and a `CloudAttestation`, serves `/.well-known/leptoskit/cloud-attestation.json`, `/.well-known/leptoskit/trust-score.json` (tagged `platform_witnessed`), and RFC 6962 Merkle transparency proofs from the platform edge outside app code, pins pod admission to exact image digests, and replaces open internet egress with public CIDRs in `egress_allowlist`.
+- **`mode = "confidential"` (Level 3 — Hardware-Attested):** schedules pods on TEE nodes (`kata-cc-snp` for AMD SEV-SNP, `kata-cc-tdx` for Intel TDX, or `contrast`) behind Traefik TCP TLS pass-through (`IngressRouteTCP`), blocks `pods/exec`/`attach`/`portforward`, and pairs with RA-TLS (`AttestedSessionMachine`) on provisioned TEE clusters.
+- **Trust Score impact:** `[cloud.verify]` unlocks up to **+22 points** (witnessed) or **+30 points** (confidential + live RA-TLS) on Pillar 4 of `lk verify score`, versus at most 4 points self-hosted. Pair `[cloud.verify]` with `[verify]`, `[verify.capabilities]`, and `[lint] auditability = "strict"` (see `references/verification-and-auditing.md`), and run `lk verify audit . --fail-on-dubious` and `lk verify score . --min-score 80` before `lk deploy`.
 
 ### Per-environment Test & Seeding MCP (`lk cloud test`)
 
@@ -188,6 +209,6 @@ lk generate deploy --target compose
 lk generate deploy --target kubernetes --split-roles
 ```
 
-## Verifiable builds (`lk verify`)
+## Full-stack verification (`lk verify`)
 
-Record, check, and independently reproduce backend builds from public Git commits against signed deployment policies (`lk verify build`, `lk verify record`, `lk verify reproduce`). Note: `lk verify` proves what a commit builds, not what an unverified remote server is currently executing.
+Scaffold `[verify]` with `lk verify init`, audit source safety with `lk verify audit . --fail-on-dubious`, reproduce backend/website or native Wasm guest builds hermetically (`lk verify build`, `lk verify reproduce`, `lk verify guest-build`), and verify live deployments end-to-end with `lk verify live <origin>`. On LeptosKit Cloud, enable `[cloud.verify]` for platform-witnessed SLSA v1 attestations and edge-owned transparency proofs; see [verification-and-auditing.md](verification-and-auditing.md) for exact flags, Axum routes, and MCP tools.

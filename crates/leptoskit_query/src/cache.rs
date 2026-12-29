@@ -148,7 +148,7 @@ impl CacheInner {
 		let waiting = self.pending_hydration.lock().remove(&(scope, key_hash));
 
 		if let Some(waiting) = waiting.filter(|waiting| alone && !waiting.is_expired(now_ms())) {
-			query.hydrate(&waiting.query);
+			query.seed_hydrated(&waiting.query);
 		}
 
 		query.schedule_gc();
@@ -258,6 +258,18 @@ impl CacheInner {
 			.get(&(scope, key_hash))
 			.filter(|waiting| !waiting.is_expired(now_ms()))
 			.map(|waiting| waiting.query.clone())
+	}
+
+	/// All unexpired dehydrated entries still waiting for their queries to be
+	/// created.
+	pub(crate) fn pending_hydrations(&self) -> Vec<DehydratedQuery> {
+		let now = now_ms();
+		let mut pending = self.pending_hydration.lock();
+		pending.retain(|_, waiting| !waiting.is_expired(now));
+		pending
+			.values()
+			.map(|waiting| waiting.query.clone())
+			.collect()
 	}
 
 	/// Hydrates a query now if it exists, or when it is created.

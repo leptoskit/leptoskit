@@ -11,6 +11,7 @@ use super::credentials::Session;
 use super::credentials::Store;
 use super::*;
 
+mod logo;
 mod previews;
 
 /// Match the private credential directory the real client creates.

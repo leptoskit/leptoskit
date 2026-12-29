@@ -17,6 +17,7 @@ use super::ClientConfig;
 use super::Credentials;
 use super::Key;
 use super::protocol::Http;
+use super::protocol::HttpMethod;
 use super::protocol::HttpRequest;
 use super::protocol::HttpResponse;
 use super::protocol::Remote;
@@ -37,6 +38,16 @@ impl Script {
 		self.answers.lock().unwrap().push_back(Ok(HttpResponse {
 			status,
 			body: bytes::Bytes::copy_from_slice(body.as_bytes()),
+			etag: None,
+		}));
+		self
+	}
+
+	fn answer_with_etag(self, status: u16, body: &str, etag: Option<&str>) -> Self {
+		self.answers.lock().unwrap().push_back(Ok(HttpResponse {
+			status,
+			body: bytes::Bytes::copy_from_slice(body.as_bytes()),
+			etag: etag.map(str::to_owned),
 		}));
 		self
 	}
@@ -86,7 +97,10 @@ mod configured_roundtrip {
 		fn send(&self, request: HttpRequest) -> BoxFuture<'static, Result<HttpResponse, FnError>> {
 			let router = self.0.clone();
 			Box::pin(async move {
-				let mut builder = http::Request::post(&request.url);
+				let mut builder = match request.method {
+					HttpMethod::Get => http::Request::get(&request.url),
+					HttpMethod::Post => http::Request::post(&request.url),
+				};
 				for (name, value) in request.headers() {
 					builder = builder.header(name, value);
 				}
@@ -96,8 +110,13 @@ mod configured_roundtrip {
 					.await
 					.unwrap();
 				let status = response.status().as_u16();
+				let etag = response
+					.headers()
+					.get(http::header::ETAG)
+					.and_then(|value| value.to_str().ok())
+					.map(str::to_owned);
 				let body = response.into_body().collect().await.unwrap().to_bytes();
-				Ok(HttpResponse { status, body })
+				Ok(HttpResponse { status, body, etag })
 			})
 		}
 	}
@@ -376,6 +395,7 @@ fn answers_decode_as_values_or_classified_errors() {
 	let response = |status: u16, body: &str| HttpResponse {
 		status,
 		body: bytes::Bytes::copy_from_slice(body.as_bytes()),
+		etag: None,
 	};
 	assert_eq!(decode(&response(200, "")), Ok(json!(null)));
 	assert_eq!(decode(&response(200, "[1]")), Ok(json!([1])));
@@ -804,4 +824,79 @@ async fn a_browser_or_native_app_calls_a_service_on_the_apps_origin() {
 		service_origin(Some("https://app.example/"), "analytics"),
 		"https://app.example/_leptoskit/services/analytics"
 	);
+}
+
+#[tokio::test]
+async fn query_calls_use_get_with_etag_304_cache_and_invalidate_on_reauth() {
+	let script = Script::default()
+		.answer_with_etag(200, "[\"one\"]", Some("W/\"abc123\""))
+		.answer_with_etag(304, "", Some("W/\"abc123\""))
+		.answer_with_etag(200, "[\"two\"]", Some("W/\"def456\""));
+	let client = remote(&script, ClientConfig::new());
+
+	// 1st call: GET without If-None-Match or Content-Type.
+	let first = client
+		.call_query("notes", json!({ "limit": 10 }))
+		.await
+		.unwrap();
+	assert_eq!(first, json!(["one"]));
+	let sent = script.sent();
+	assert_eq!(sent[0].method, HttpMethod::Get);
+	assert!(sent[0].url.starts_with("/rpc/notes?input="));
+	assert_eq!(sent[0].if_none_match, None);
+	assert!(sent[0].body.is_empty());
+	assert!(
+		!sent[0]
+			.headers()
+			.iter()
+			.any(|(name, _)| *name == "content-type"),
+		"GET request must omit Content-Type"
+	);
+
+	// 2nd call: sends If-None-Match and serves cached body on 304.
+	let second = client
+		.call_query("notes", json!({ "limit": 10 }))
+		.await
+		.unwrap();
+	assert_eq!(second, json!(["one"]));
+	let sent = script.sent();
+	assert_eq!(sent[1].if_none_match.as_deref(), Some("W/\"abc123\""));
+
+	// Auth change invalidates cached ETag so the next call sends no If-None-Match.
+	super::protocol::invalidate_http_cache();
+	let third = client
+		.call_query("notes", json!({ "limit": 10 }))
+		.await
+		.unwrap();
+	assert_eq!(third, json!(["two"]));
+	let sent = script.sent();
+	assert_eq!(sent[2].if_none_match, None);
+}
+
+#[tokio::test]
+async fn query_get_falls_back_to_post_on_405_and_oversized_url() {
+	// 1. 405 from an older POST-only server falls back cleanly to POST.
+	let script = Script::default().answer(405, "").answer(200, "\"ok\"");
+	let client = remote(&script, ClientConfig::new());
+	let value = client.call_query("legacy", json!({})).await.unwrap();
+	assert_eq!(value, json!("ok"));
+	let sent = script.sent();
+	assert_eq!(sent.len(), 2);
+	assert_eq!(sent[0].method, HttpMethod::Get);
+	assert_eq!(sent[0].url, "/rpc/legacy");
+	assert_eq!(sent[1].method, HttpMethod::Post);
+	assert_eq!(sent[1].url, "/rpc/legacy");
+
+	// 2. Oversized arguments exceed MAX_GET_URL_BYTES and go straight to POST.
+	let script = Script::default().answer(200, "\"big\"");
+	let client = remote(&script, ClientConfig::new());
+	let huge = "x".repeat(3_000);
+	let value = client
+		.call_query("search", json!({ "q": huge }))
+		.await
+		.unwrap();
+	assert_eq!(value, json!("big"));
+	let sent = script.sent();
+	assert_eq!(sent.len(), 1);
+	assert_eq!(sent[0].method, HttpMethod::Post);
 }

@@ -119,9 +119,10 @@ impl Database {
 	}
 
 	/// Limits the database file to this many bytes (rounded down to whole
-	/// pages). `SQLite`'s rollback journal can temporarily use approximately
-	/// the same space again. The host must leave that maintenance headroom
-	/// available. Existing databases larger than the budget refuse to open.
+	/// pages). `SQLite`'s write-ahead log can temporarily use additional space
+	/// (truncated after checkpoints to `journal_size_limit`). The host must
+	/// leave that maintenance headroom available. Existing databases larger
+	/// than the budget refuse to open.
 	pub fn with_quota(data_dir: impl AsRef<Path>, max_bytes: u64) -> Result<Self, Error> {
 		let data_dir = data_dir.as_ref();
 
@@ -469,8 +470,12 @@ fn connect(data_dir: &Path) -> Result<Connection, DatabaseError> {
 	connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
 	connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_FKEY, true)?;
 	// Keep temporary tables and sorting data out of ambient temporary
-	// files.
-	connection.execute_batch("PRAGMA temp_store=MEMORY; PRAGMA journal_mode=DELETE;")?;
+	// files, and use WAL mode with bounded journal retention for concurrent
+	// reads and lower commit latency.
+	connection.execute_batch(
+		"PRAGMA temp_store=MEMORY; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; \
+		 PRAGMA journal_size_limit=4194304;",
+	)?;
 
 	Ok(connection)
 }
@@ -648,4 +653,121 @@ fn windows_link_count(path: &Path) -> std::io::Result<u32> {
 
 	// SAFETY: the successful call initialized every field.
 	Ok(unsafe { information.assume_init() }.nNumberOfLinks)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn inspect_connection_pragmas(db: &mut Database) -> (String, i64, i64) {
+		let mut connection = db.connection.take().expect("database should be open");
+		connection
+			.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+			.unwrap();
+		let journal_mode: String = connection
+			.query_row("PRAGMA journal_mode", [], |row| row.get(0))
+			.unwrap();
+		let synchronous: i64 = connection
+			.query_row("PRAGMA synchronous", [], |row| row.get(0))
+			.unwrap();
+		let journal_size_limit: i64 = connection
+			.query_row("PRAGMA journal_size_limit", [], |row| row.get(0))
+			.unwrap();
+		db.guard_sql(&mut connection).unwrap();
+		db.connection = Some(connection);
+		(journal_mode, synchronous, journal_size_limit)
+	}
+
+	#[test]
+	fn wal_mode_configures_pragmas_persists_across_reopen_and_checks_sidecars() {
+		let root = tempfile::tempdir().unwrap();
+		let mut db = Database::new(root.path()).unwrap();
+		db.execute(&Statement::new(
+			"CREATE TABLE entries (id INTEGER PRIMARY KEY, body TEXT NOT NULL)",
+			vec![],
+		))
+		.unwrap();
+		db.transaction(&[
+			Statement::new(
+				"INSERT INTO entries (body) VALUES (?)",
+				vec![Value::Text("first".into())],
+			),
+			Statement::new(
+				"INSERT INTO entries (body) VALUES (?)",
+				vec![Value::Text("second".into())],
+			),
+		])
+		.unwrap();
+
+		let (journal_mode, synchronous, journal_size_limit) = inspect_connection_pragmas(&mut db);
+		assert!(
+			journal_mode.eq_ignore_ascii_case("wal"),
+			"expected WAL journal mode, got {journal_mode}"
+		);
+		assert_eq!(synchronous, 1, "expected synchronous=NORMAL (1)");
+		assert_eq!(journal_size_limit, 4_194_304);
+		assert!(
+			db.query(&Statement::new("PRAGMA journal_mode", vec![]))
+				.is_err(),
+			"guest PRAGMA statements must remain denied"
+		);
+
+		let select_all = Statement::new("SELECT body FROM entries ORDER BY id", vec![]);
+		let expected_rows = vec![
+			vec![Value::Text("first".into())],
+			vec![Value::Text("second".into())],
+		];
+
+		// Concurrent read while the WAL connection and its sidecars are live.
+		assert!(root.path().join("sqlite/app.sqlite3-wal").exists());
+		assert!(root.path().join("sqlite/app.sqlite3-shm").exists());
+		let mut reader = Database::new(root.path()).unwrap();
+		assert_eq!(reader.query(&select_all).unwrap().rows, expected_rows);
+		reader.close().unwrap();
+
+		// Close and reopen cleanly under WAL mode.
+		db.close().unwrap();
+		let mut reopened = Database::new(root.path()).unwrap();
+		assert_eq!(reopened.query(&select_all).unwrap().rows, expected_rows);
+		let (reopened_mode, reopened_sync, reopened_limit) =
+			inspect_connection_pragmas(&mut reopened);
+		assert!(reopened_mode.eq_ignore_ascii_case("wal"));
+		assert_eq!(reopened_sync, 1);
+		assert_eq!(reopened_limit, 4_194_304);
+		reopened.close().unwrap();
+
+		#[cfg(unix)]
+		assert_wal_sidecar_symlinks_rejected(root.path(), &select_all, &expected_rows);
+	}
+
+	#[cfg(unix)]
+	fn assert_wal_sidecar_symlinks_rejected(
+		root: &Path,
+		select_all: &Statement,
+		expected_rows: &[Vec<Value>],
+	) {
+		use std::os::unix::fs::symlink;
+
+		let outside = tempfile::tempdir().unwrap();
+		let sentinel = outside.path().join("sentinel");
+		std::fs::write(&sentinel, b"untouched").unwrap();
+
+		for sidecar in ["sqlite/app.sqlite3-wal", "sqlite/app.sqlite3-shm"] {
+			let sidecar_path = root.join(sidecar);
+			symlink(&sentinel, &sidecar_path).unwrap();
+			let mut blocked = Database::new(root).unwrap();
+			assert!(
+				matches!(
+					blocked.query(select_all),
+					Err(DatabaseError::Contract(Error::PermissionDenied))
+				),
+				"expected symlinked {sidecar} to be rejected with PermissionDenied"
+			);
+			assert_eq!(std::fs::read(&sentinel).unwrap(), b"untouched");
+			std::fs::remove_file(&sidecar_path).unwrap();
+		}
+
+		let mut recovered = Database::new(root).unwrap();
+		assert_eq!(recovered.query(select_all).unwrap().rows, expected_rows);
+	}
 }

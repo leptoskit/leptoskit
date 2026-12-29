@@ -516,8 +516,42 @@ pub async fn set_project_picture(
 	crate::server::pictures::set_project_picture(cx, &organization, &project, &png).await
 }
 
+/// What came of a logo a deploy offered ([`suggest_project_picture`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SuggestedPicture {
+	/// Whether the project took it as its logo.
+	pub used: bool,
+	/// The project, with the logo it has now.
+	pub project: ProjectSummary,
+}
+
+/// Offers a project a logo, such as the app's own icon, which `lk cloud
+/// deploy` sends. The project keeps it only when it has no logo and nobody
+/// has taken one away; otherwise nothing changes and the answer says so.
+/// It never replaces a logo.
+///
+/// # Arguments
+///
+/// - `png`: as [`set_project_picture`] takes it.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller may deploy the project; `Invalid`
+/// (`invalid_picture`) for anything [`set_project_picture`] refuses.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "projects")]
+#[rpc::mutation(rate_limit = 30 / 1h, max_body = 400KiB)]
+pub async fn suggest_project_picture(
+	cx: &rpc::MutationCx,
+	organization: String,
+	project: String,
+	png: String,
+) -> rpc::Result<SuggestedPicture> {
+	crate::server::pictures::suggest_project_picture(cx, &organization, &project, &png).await
+}
+
 /// Takes a project's logo away, so its first letter shows instead. One
-/// without a logo stays as it is.
+/// without a logo stays as it is. A deploy doesn't offer it the app's icon
+/// afterwards, until someone gives it a logo again.
 ///
 /// # Errors
 ///

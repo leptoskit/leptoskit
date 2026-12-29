@@ -729,6 +729,22 @@ fn ship(
 		config,
 		host: local_hostname(),
 	})?;
+	let said = super::logo::offer(
+		&context.client,
+		&layout
+			.context_root
+			.join(layout.app_dir.as_deref().unwrap_or_default()),
+		&layout.context_root,
+		full_config,
+		organization,
+		project,
+	);
+
+	if !args.json {
+		for line in said {
+			anstream::eprintln!("{}", printable(&line));
+		}
+	}
 
 	if detach {
 		return value(summary);

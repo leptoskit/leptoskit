@@ -506,6 +506,7 @@ fn resume(version: u64) -> ClientFrame {
 	ClientFrame::Hello {
 		resume: Some(Resume {
 			version,
+			epoch: None,
 			queries: vec![
 				ResumeQuery {
 					id: 1,
@@ -599,6 +600,7 @@ async fn resuming_repeats_an_id_once(db: Db) {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: vec![repeated; 2 * rpc::live::MAX_SUBSCRIPTIONS],
 			}),
 		},

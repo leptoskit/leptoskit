@@ -194,17 +194,16 @@ impl Live {
 		} = opened;
 
 		if let Err(error) = self.start().await {
-			if let Some(frame) = Outbound::frame(
-				&ServerFrame::Done {
+			let frame = Outbound::from_frame(
+				ServerFrame::Done {
 					request: 0,
 					ok: None,
 					err: Some(error),
 					version: 0,
 				},
 				None,
-			) {
-				let _ = out.send(frame).await;
-			}
+			);
+			let _ = out.send(frame).await;
 
 			return;
 		}
@@ -262,6 +261,7 @@ impl Live {
 				version,
 				heartbeat_seconds: HEARTBEAT_SECONDS,
 				outdated_client: false,
+				epoch: Some(self.epoch().to_owned()),
 			})
 			.await;
 
@@ -431,10 +431,7 @@ impl Session {
 	}
 
 	async fn send(&self, frame: ServerFrame) -> bool {
-		let Some(outbound) = Outbound::frame(&frame, None) else {
-			return true;
-		};
-		self.deliver(outbound).await
+		self.deliver(Outbound::from_frame(frame, None)).await
 	}
 
 	/// Queues `outbound` for the transport. A client that stops reading
@@ -646,14 +643,8 @@ impl Session {
 	/// produced, and tells the client each was interrupted: the connection
 	/// is going, or is about to read as somebody else.
 	async fn interrupt_streams(&mut self) -> bool {
-		for text in self.streams.interrupt().await {
-			if !self
-				.deliver(Outbound::Frame {
-					text,
-					version: None,
-				})
-				.await
-			{
+		for frame in self.streams.interrupt().await {
+			if !self.deliver(Outbound::from_frame(frame, None)).await {
 				return false;
 			}
 		}
@@ -663,13 +654,7 @@ impl Session {
 
 	async fn forward_stream(&mut self, frame: stream::Frame) -> bool {
 		match self.streams.accept(frame) {
-			Some(text) => {
-				self.deliver(Outbound::Frame {
-					text,
-					version: None,
-				})
-				.await
-			}
+			Some(frame) => self.deliver(Outbound::from_frame(frame, None)).await,
 			None => true,
 		}
 	}
@@ -793,8 +778,17 @@ impl Session {
 		let hub = self.live.hub();
 		let from = resume.version.max(self.resume_floor.unwrap_or(0));
 		let to = hub.applied();
-		// What changed after `from`, through `covered`.
-		let mut seen_changes = hub.changes_between(from, to).await;
+		let epoch_matches = resume
+			.epoch
+			.as_deref()
+			.is_none_or(|epoch| epoch == self.live.epoch());
+		// What changed after `from`, through `covered`. A mismatched epoch
+		// (for example after restoring a backup) always forces a full snapshot.
+		let mut seen_changes = if epoch_matches {
+			hub.changes_between(from, to).await
+		} else {
+			None
+		};
 		let full = seen_changes.is_none();
 		let mut covered = to;
 		let dialect = hub.dialect();
@@ -1613,9 +1607,7 @@ impl Session {
 			from,
 			message,
 		};
-		let Some(outbound) = Outbound::frame(&frame, None) else {
-			return;
-		};
+		let outbound = Outbound::from_frame(frame, None);
 
 		for sender in senders {
 			let _ = sender.try_send(outbound.clone());

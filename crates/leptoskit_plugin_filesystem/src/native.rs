@@ -8,13 +8,15 @@ use leptoskit_bridge::Plugin;
 
 use super::*;
 
-/// Directory capability retained for the lifetime of the plugin.
+/// Directory capabilities retained for the lifetime of the plugin.
 ///
 /// This is a synchronous native API. Schedule bulk filesystem work away from UI
 /// event handling; each bridge operation is bounded but disk latency is not.
 pub struct Filesystem {
 	root: Dir,
+	cache: Option<Dir>,
 	quota: Quota,
+	cache_quota: Quota,
 }
 
 /// Persistent payload and entry budgets for one host-owned directory.
@@ -87,10 +89,9 @@ fn usage(root: &Dir, max_bytes: u64, max_entries: u64) -> Result<(u64, u64), Err
 	Ok((bytes, entries))
 }
 
-/// Opens the dedicated files subdirectory of the host's application data root.
-/// Cache storage is intentionally not mixed with persistent application files.
-pub fn from_app_dirs(data_dir: &Path, _cache_dir: &Path) -> Result<Filesystem, Error> {
-	let parent = Dir::open_ambient_dir(data_dir, cap_std::ambient_authority()).map_err(failure)?;
+fn open_private_subdir(parent_dir: &Path, name: &str) -> Result<Dir, Error> {
+	let parent =
+		Dir::open_ambient_dir(parent_dir, cap_std::ambient_authority()).map_err(failure)?;
 	let mut builder = cap_std::fs::DirBuilder::new();
 	#[cfg(unix)]
 	{
@@ -98,8 +99,8 @@ pub fn from_app_dirs(data_dir: &Path, _cache_dir: &Path) -> Result<Filesystem, E
 		builder.mode(0o700);
 	}
 	builder.recursive(true);
-	parent.create_dir_with("files", &builder).map_err(failure)?;
-	let root = parent.open_dir("files").map_err(failure)?;
+	parent.create_dir_with(name, &builder).map_err(failure)?;
+	let root = parent.open_dir(name).map_err(failure)?;
 
 	#[cfg(unix)]
 	{
@@ -107,7 +108,19 @@ pub fn from_app_dirs(data_dir: &Path, _cache_dir: &Path) -> Result<Filesystem, E
 		root.set_permissions(".", cap_std::fs::Permissions::from_mode(0o700))
 			.map_err(failure)?;
 	}
-	Ok(Filesystem::from_dir(root))
+	Ok(root)
+}
+
+/// Opens the dedicated durable `files` subdirectory of `data_dir` and the
+/// evictable `cache` subdirectory of `cache_dir`.
+///
+/// The two subdirectories use distinct names so durable application data and
+/// evictable caches stay strictly isolated even if a caller passes the same
+/// base path for both arguments.
+pub fn from_app_dirs(data_dir: &Path, cache_dir: &Path) -> Result<Filesystem, Error> {
+	let data = open_private_subdir(data_dir, "files")?;
+	let cache = open_private_subdir(cache_dir, "cache")?;
+	Ok(Filesystem::from_dirs(data, cache))
 }
 
 // Consumes the platform error at the intentionally small bridge error boundary.
@@ -122,79 +135,141 @@ fn failure(error: std::io::Error) -> Error {
 	}
 }
 
+/// The OS lock serializes all plugin instances and processes using this
+/// root. Guest paths cannot address, rename or remove its reserved name.
+fn lock_dir(dir: &Dir) -> Result<std::fs::File, Error> {
+	let mut options = cap_std::fs::OpenOptions::new();
+	options.read(true).write(true).create_new(true);
+	#[cfg(unix)]
+	{
+		use cap_std::fs::OpenOptionsExt as _;
+		options
+			.mode(0o600)
+			.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+	}
+	// Concurrent O_CREAT opens can fail with ENOENT on macOS. Create
+	// atomically, then open the existing file when another writer won.
+	let file = match dir.open_with(QUOTA_LOCK, &options) {
+		Ok(file) => file,
+
+		Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+			options.create_new(false);
+			dir.open_with(QUOTA_LOCK, &options).map_err(failure)?
+		}
+		Err(error) => return Err(failure(error)),
+	}
+	.into_std();
+
+	if !file.metadata().map_err(failure)?.is_file() {
+		return Err(Error::PermissionDenied);
+	}
+
+	fs4::FileExt::lock(&file).map_err(failure)?;
+	Ok(file)
+}
+
+fn reserve_dir(
+	dir: &Dir,
+	quota: Quota,
+	added_bytes: u64,
+	added_entries: u64,
+	replaced_bytes: u64,
+) -> Result<(), Error> {
+	let (bytes, entries) = usage(
+		dir,
+		quota.max_bytes.saturating_add(replaced_bytes),
+		quota.max_entries,
+	)?;
+	let bytes = bytes
+		.checked_sub(replaced_bytes)
+		.and_then(|bytes| bytes.checked_add(added_bytes))
+		.ok_or(Error::TooLarge)?;
+	let entries = entries.checked_add(added_entries).ok_or(Error::TooLarge)?;
+
+	if bytes > quota.max_bytes || entries > quota.max_entries {
+		return Err(Error::TooLarge);
+	}
+
+	Ok(())
+}
+
+fn metadata_in(dir: &Dir, path: &str) -> Result<Metadata, Error> {
+	validate_path(path, true)?;
+	let metadata = if path.is_empty() {
+		dir.dir_metadata()
+	} else {
+		dir.symlink_metadata(path)
+	}
+	.map_err(failure)?;
+
+	if metadata.is_file() {
+		Ok(Metadata {
+			kind: Kind::File,
+			len: metadata.len(),
+		})
+	} else if metadata.is_dir() {
+		Ok(Metadata {
+			kind: Kind::Directory,
+			len: 0,
+		})
+	} else {
+		Err(Error::PermissionDenied)
+	}
+}
+
 impl Filesystem {
-	/// Consumes a directory capability selected by trusted host code.
-	/// The caller owns the policy for choosing and securing this directory.
+	/// Consumes a single durable data directory capability selected by trusted
+	/// host code. Operations targeting [`StorageRoot::Cache`] return
+	/// [`Error::Unavailable`].
 	pub fn from_dir(root: Dir) -> Self {
 		Self {
 			root,
+			cache: None,
 			quota: Quota::default(),
+			cache_quota: Quota::default(),
 		}
 	}
 
-	/// Selects trusted host limits. Zero denies creation; read/delete remain
-	/// usable.
+	/// Consumes separate durable data and evictable cache directory
+	/// capabilities selected by trusted host code.
+	pub fn from_dirs(data: Dir, cache: Dir) -> Self {
+		Self {
+			root: data,
+			cache: Some(cache),
+			quota: Quota::default(),
+			cache_quota: Quota::default(),
+		}
+	}
+
+	/// Selects trusted host limits for [`StorageRoot::Data`]. Zero denies
+	/// creation; read/delete remain usable.
 	#[must_use]
 	pub fn with_quota(mut self, quota: Quota) -> Self {
 		self.quota = quota;
 		self
 	}
 
-	/// The OS lock serializes all plugin instances and processes using this
-	/// root. Guest paths cannot address, rename or remove its reserved name.
-	fn lock(&self) -> Result<std::fs::File, Error> {
-		let mut options = cap_std::fs::OpenOptions::new();
-		options.read(true).write(true).create_new(true);
-		#[cfg(unix)]
-		{
-			use cap_std::fs::OpenOptionsExt as _;
-			options
-				.mode(0o600)
-				.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-		}
-		// Concurrent O_CREAT opens can fail with ENOENT on macOS. Create
-		// atomically, then open the existing file when another writer won.
-		let file = match self.root.open_with(QUOTA_LOCK, &options) {
-			Ok(file) => file,
-
-			Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-				options.create_new(false);
-				self.root.open_with(QUOTA_LOCK, &options).map_err(failure)?
-			}
-			Err(error) => return Err(failure(error)),
-		}
-		.into_std();
-
-		if !file.metadata().map_err(failure)?.is_file() {
-			return Err(Error::PermissionDenied);
-		}
-
-		fs4::FileExt::lock(&file).map_err(failure)?;
-		Ok(file)
+	/// Selects trusted host limits for [`StorageRoot::Cache`], independent of
+	/// [`StorageRoot::Data`]. Zero denies creation; read/delete remain usable.
+	#[must_use]
+	pub fn with_cache_quota(mut self, quota: Quota) -> Self {
+		self.cache_quota = quota;
+		self
 	}
 
-	fn reserve(
-		&self,
-		added_bytes: u64,
-		added_entries: u64,
-		replaced_bytes: u64,
-	) -> Result<(), Error> {
-		let (bytes, entries) = usage(
-			&self.root,
-			self.quota.max_bytes.saturating_add(replaced_bytes),
-			self.quota.max_entries,
-		)?;
-		let bytes = bytes
-			.checked_sub(replaced_bytes)
-			.and_then(|bytes| bytes.checked_add(added_bytes))
-			.ok_or(Error::TooLarge)?;
-		let entries = entries.checked_add(added_entries).ok_or(Error::TooLarge)?;
-
-		if bytes > self.quota.max_bytes || entries > self.quota.max_entries {
-			return Err(Error::TooLarge);
+	fn dir_and_quota(&self, root: StorageRoot) -> Result<(&Dir, Quota), Error> {
+		match root {
+			StorageRoot::Data => Ok((&self.root, self.quota)),
+			StorageRoot::Cache => self
+				.cache
+				.as_ref()
+				.map(|dir| (dir, self.cache_quota))
+				.ok_or(Error::Unavailable),
 		}
+	}
 
-		Ok(())
+	fn dir(&self, root: StorageRoot) -> Result<&Dir, Error> {
+		self.dir_and_quota(root).map(|(dir, _)| dir)
 	}
 
 	/// Grants access to an existing directory selected by trusted host code.
@@ -205,35 +280,18 @@ impl Filesystem {
 		))
 	}
 
-	fn metadata(&self, path: &str) -> Result<Metadata, Error> {
-		validate_path(path, true)?;
-		let metadata = if path.is_empty() {
-			self.root.dir_metadata()
-		} else {
-			self.root.symlink_metadata(path)
-		}
-		.map_err(failure)?;
-
-		if metadata.is_file() {
-			Ok(Metadata {
-				kind: Kind::File,
-				len: metadata.len(),
-			})
-		} else if metadata.is_dir() {
-			Ok(Metadata {
-				kind: Kind::Directory,
-				len: 0,
-			})
-		} else {
-			Err(Error::PermissionDenied)
-		}
+	/// Reads a regular file from [`StorageRoot::Data`]. Reads are capped even
+	/// if the file grows concurrently.
+	pub fn read(&self, path: &str) -> Result<Bytes, Error> {
+		self.read_in(StorageRoot::Data, path)
 	}
 
-	/// Reads a regular file. Reads are capped even if the file grows
-	/// concurrently.
-	pub fn read(&self, path: &str) -> Result<Bytes, Error> {
+	/// Reads a regular file from `root`. Reads are capped even if the file
+	/// grows concurrently.
+	pub fn read_in(&self, root: StorageRoot, path: &str) -> Result<Bytes, Error> {
 		validate_path(path, false)?;
-		let metadata = self.metadata(path)?;
+		let dir = self.dir(root)?;
+		let metadata = metadata_in(dir, path)?;
 
 		if metadata.kind != Kind::File {
 			return Err(Error::InvalidArgument);
@@ -252,7 +310,7 @@ impl Filesystem {
 			// Opening a concurrently substituted FIFO must not block the host.
 			options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
 		}
-		let file = self.root.open_with(path, &options).map_err(failure)?;
+		let file = dir.open_with(path, &options).map_err(failure)?;
 
 		if !file.metadata().map_err(failure)?.is_file() {
 			return Err(Error::PermissionDenied);
@@ -270,23 +328,30 @@ impl Filesystem {
 		Ok(bytes.into())
 	}
 
-	/// Replaces contents by renaming a fully written temporary file in the same
-	/// directory. Readers see old or new contents. Successful return means file
-	/// data was synced; power-loss durability of the directory entry is not
-	/// promised.
+	/// Replaces contents in [`StorageRoot::Data`] by renaming a fully written
+	/// temporary file in the same directory. Readers see old or new contents.
+	/// Successful return means file data was synced; power-loss durability of
+	/// the directory entry is not promised.
 	pub fn write(&self, path: &str, bytes: &[u8]) -> Result<(), Error> {
+		self.write_in(StorageRoot::Data, path, bytes)
+	}
+
+	/// Replaces contents in `root` by renaming a fully written temporary file
+	/// in the same directory.
+	pub fn write_in(&self, root: StorageRoot, path: &str, bytes: &[u8]) -> Result<(), Error> {
 		validate_path(path, false)?;
 
 		if bytes.len() > MAX_FILE_BYTES {
 			return Err(Error::TooLarge);
 		}
 
-		let _lock = self.lock()?;
+		let (dir, quota) = self.dir_and_quota(root)?;
+		let _lock = lock_dir(dir)?;
 		let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
 		let parent = if parent.is_empty() {
-			self.root.try_clone()
+			dir.try_clone()
 		} else {
-			self.root.open_dir(parent)
+			dir.open_dir(parent)
 		}
 		.map_err(failure)?;
 
@@ -298,7 +363,13 @@ impl Filesystem {
 			Err(error) => return Err(failure(error)),
 		};
 
-		self.reserve(bytes.len() as u64, added_entries, replaced_bytes)?;
+		reserve_dir(
+			dir,
+			quota,
+			bytes.len() as u64,
+			added_entries,
+			replaced_bytes,
+		)?;
 		let mut nonce = [0_u8; 16];
 		getrandom::fill(&mut nonce).map_err(|_| Error::Native)?;
 		let temporary = format!("{TEMP_PREFIX}{:032x}", u128::from_le_bytes(nonce));
@@ -327,14 +398,23 @@ impl Filesystem {
 		Ok(())
 	}
 
-	/// Returns sorted immediate names. Unsupported special files and symlinks
-	/// are not listed; excessive results fail instead of truncating silently.
+	/// Returns sorted immediate names in [`StorageRoot::Data`]. Unsupported
+	/// special files and symlinks are not listed; excessive results fail
+	/// instead of truncating silently.
 	pub fn list(&self, path: &str) -> Result<Vec<String>, Error> {
+		self.list_in(StorageRoot::Data, path)
+	}
+
+	/// Returns sorted immediate names in `root`. Unsupported special files and
+	/// symlinks are not listed; excessive results fail instead of truncating
+	/// silently.
+	pub fn list_in(&self, root: StorageRoot, path: &str) -> Result<Vec<String>, Error> {
 		validate_path(path, true)?;
+		let dir = self.dir(root)?;
 		let directory = if path.is_empty() {
-			self.root.try_clone()
+			dir.try_clone()
 		} else {
-			self.root.open_dir(path)
+			dir.open_dir(path)
 		}
 		.map_err(failure)?;
 		let mut names = Vec::new();
@@ -372,10 +452,18 @@ impl Filesystem {
 		Ok(names)
 	}
 
-	/// Creates parent directories as needed; existing directories succeed.
+	/// Creates parent directories as needed in [`StorageRoot::Data`]; existing
+	/// directories succeed.
 	pub fn mkdir(&self, path: &str) -> Result<(), Error> {
+		self.mkdir_in(StorageRoot::Data, path)
+	}
+
+	/// Creates parent directories as needed in `root`; existing directories
+	/// succeed.
+	pub fn mkdir_in(&self, root: StorageRoot, path: &str) -> Result<(), Error> {
 		validate_path(path, false)?;
-		let _lock = self.lock()?;
+		let (dir, quota) = self.dir_and_quota(root)?;
+		let _lock = lock_dir(dir)?;
 		let mut added = 0;
 		let mut prefix = String::new();
 
@@ -386,7 +474,7 @@ impl Filesystem {
 
 			prefix.push_str(part);
 
-			match self.root.symlink_metadata(&prefix) {
+			match dir.symlink_metadata(&prefix) {
 				Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
 					return Err(Error::PermissionDenied);
 				}
@@ -398,60 +486,71 @@ impl Filesystem {
 			}
 		}
 
-		self.reserve(0, added, 0)?;
-		self.root.create_dir_all(path).map_err(failure)
+		reserve_dir(dir, quota, 0, added, 0)?;
+		dir.create_dir_all(path).map_err(failure)
 	}
 
-	/// Removes one file or empty directory, never a subtree or the root.
+	/// Removes one file or empty directory in [`StorageRoot::Data`], never a
+	/// subtree or the root.
 	pub fn remove(&self, path: &str) -> Result<(), Error> {
-		validate_path(path, false)?;
-		let _lock = self.lock()?;
+		self.remove_in(StorageRoot::Data, path)
+	}
 
-		match self.metadata(path)?.kind {
-			Kind::File => self.root.remove_file(path),
-			Kind::Directory => self.root.remove_dir(path),
+	/// Removes one file or empty directory in `root`, never a subtree or the
+	/// root.
+	pub fn remove_in(&self, root: StorageRoot, path: &str) -> Result<(), Error> {
+		validate_path(path, false)?;
+		let dir = self.dir(root)?;
+		let _lock = lock_dir(dir)?;
+
+		match metadata_in(dir, path)?.kind {
+			Kind::File => dir.remove_file(path),
+			Kind::Directory => dir.remove_dir(path),
 		}
 		.map_err(failure)
 	}
 
-	/// Reads file type and byte length.
+	/// Reads file type and byte length in [`StorageRoot::Data`].
 	pub fn stat(&self, path: &str) -> Result<Metadata, Error> {
-		self.metadata(path)
+		self.stat_in(StorageRoot::Data, path)
 	}
 
-	/// Renames within the root. Existing destinations follow native rename
+	/// Reads file type and byte length in `root`.
+	pub fn stat_in(&self, root: StorageRoot, path: &str) -> Result<Metadata, Error> {
+		validate_path(path, true)?;
+		metadata_in(self.dir(root)?, path)
+	}
+
+	/// Renames within [`StorageRoot::Data`]. Existing destinations follow
+	/// native rename semantics; use a fresh destination for portable behavior
+	/// across platforms.
+	pub fn rename(&self, source: &str, destination: &str) -> Result<(), Error> {
+		self.rename_in(StorageRoot::Data, source, destination)
+	}
+
+	/// Renames within `root`. Existing destinations follow native rename
 	/// semantics; use a fresh destination for portable behavior across
 	/// platforms.
-	pub fn rename(&self, source: &str, destination: &str) -> Result<(), Error> {
+	pub fn rename_in(
+		&self,
+		root: StorageRoot,
+		source: &str,
+		destination: &str,
+	) -> Result<(), Error> {
 		validate_path(source, false)?;
 		validate_path(destination, false)?;
-		let _lock = self.lock()?;
-		self.metadata(source)?;
-		self.root
-			.rename(source, &self.root, destination)
-			.map_err(failure)
-	}
-}
-
-impl Plugin for Filesystem {
-	fn name(&self) -> &'static str {
-		NAME
+		let dir = self.dir(root)?;
+		let _lock = lock_dir(dir)?;
+		metadata_in(dir, source)?;
+		dir.rename(source, dir, destination).map_err(failure)
 	}
 
-	fn methods(&self) -> &'static [MethodId] {
-		METHODS
-	}
-
-	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
-		if !METHODS.contains(&method) {
-			return Err(Error::Unavailable);
-		}
-
+	fn invoke_legacy(&self, method: MethodId, payload: &[u8]) -> Result<Bytes, Error> {
 		if payload.len() > MAX_FILE_BYTES + MAX_PATH_BYTES + 8 {
 			return Err(Error::TooLarge);
 		}
 
-		let mut input = Decoder::new(&payload);
+		let mut input = Decoder::new(payload);
 		let path = input.string()?;
 		let second = if method == WRITE || method == RENAME {
 			Some(input.bytes()?)
@@ -484,6 +583,70 @@ impl Plugin for Filesystem {
 						.map_err(|_| Error::InvalidArgument)?,
 				)?;
 				Ok(Bytes::new())
+			}
+			_ => Err(Error::Unavailable),
+		}
+	}
+
+	fn invoke_in(&self, method: MethodId, payload: &[u8]) -> Result<Bytes, Error> {
+		if payload.len() > MAX_FILE_BYTES + MAX_PATH_BYTES + 12 {
+			return Err(Error::TooLarge);
+		}
+
+		match method {
+			READ_IN => {
+				let (root, path) = decode_root_path(payload, false)?;
+				self.read_in(root, path)
+			}
+			WRITE_IN => {
+				let (root, path, bytes) = decode_root_write(payload)?;
+				self.write_in(root, path, bytes)?;
+				Ok(Bytes::new())
+			}
+			LIST_IN => {
+				let (root, path) = decode_root_path(payload, true)?;
+				encode_names(&self.list_in(root, path)?)
+			}
+			MKDIR_IN => {
+				let (root, path) = decode_root_path(payload, false)?;
+				self.mkdir_in(root, path)?;
+				Ok(Bytes::new())
+			}
+			REMOVE_IN => {
+				let (root, path) = decode_root_path(payload, false)?;
+				self.remove_in(root, path)?;
+				Ok(Bytes::new())
+			}
+			STAT_IN => {
+				let (root, path) = decode_root_path(payload, true)?;
+				Ok(self.stat_in(root, path)?.encode())
+			}
+			RENAME_IN => {
+				let (root, source, destination) = decode_root_rename(payload)?;
+				self.rename_in(root, source, destination)?;
+				Ok(Bytes::new())
+			}
+			_ => Err(Error::Unavailable),
+		}
+	}
+}
+
+impl Plugin for Filesystem {
+	fn name(&self) -> &'static str {
+		NAME
+	}
+
+	fn methods(&self) -> &'static [MethodId] {
+		METHODS
+	}
+
+	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
+		match method {
+			READ | WRITE | LIST | MKDIR | REMOVE | STAT | RENAME => {
+				self.invoke_legacy(method, &payload)
+			}
+			READ_IN | WRITE_IN | LIST_IN | MKDIR_IN | REMOVE_IN | STAT_IN | RENAME_IN => {
+				self.invoke_in(method, &payload)
 			}
 			_ => Err(Error::Unavailable),
 		}
@@ -842,5 +1005,476 @@ mod tests {
 		] {
 			assert_eq!(failure(std::io::Error::from(kind)), expected);
 		}
+	}
+
+	#[test]
+	fn from_app_dirs_isolates_data_and_cache_in_separate_dirs() {
+		let data = tempfile::tempdir().unwrap();
+		let cache = tempfile::tempdir().unwrap();
+		let fs = from_app_dirs(data.path(), cache.path()).unwrap();
+
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+			for dir in [data.path().join("files"), cache.path().join("cache")] {
+				assert_eq!(
+					std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+					0o700
+				);
+			}
+		}
+
+		fs.mkdir_in(StorageRoot::Data, "outbox").unwrap();
+		fs.mkdir_in(StorageRoot::Cache, "queries").unwrap();
+		fs.write_in(StorageRoot::Data, "outbox/msg", b"durable")
+			.unwrap();
+		fs.write_in(StorageRoot::Cache, "queries/item", b"evictable")
+			.unwrap();
+		// Identical relative path in both roots stays isolated.
+		fs.write_in(StorageRoot::Data, "shared", b"from-data")
+			.unwrap();
+		fs.write_in(StorageRoot::Cache, "shared", b"from-cache")
+			.unwrap();
+
+		assert!(data.path().join("files/outbox/msg").is_file());
+		assert!(cache.path().join("cache/queries/item").is_file());
+		assert!(!data.path().join("files/queries").exists());
+		assert!(!cache.path().join("cache/outbox").exists());
+
+		assert_eq!(
+			fs.list_in(StorageRoot::Data, "").unwrap(),
+			["outbox", "shared"]
+		);
+		assert_eq!(
+			fs.list_in(StorageRoot::Cache, "").unwrap(),
+			["queries", "shared"]
+		);
+		assert_eq!(
+			fs.read_in(StorageRoot::Data, "shared").unwrap().as_ref(),
+			b"from-data"
+		);
+		assert_eq!(
+			fs.read_in(StorageRoot::Cache, "shared").unwrap().as_ref(),
+			b"from-cache"
+		);
+		assert_eq!(
+			fs.stat_in(StorageRoot::Cache, "queries/item").unwrap(),
+			Metadata {
+				kind: Kind::File,
+				len: 9,
+			}
+		);
+		assert_eq!(
+			fs.stat_in(StorageRoot::Cache, "").unwrap(),
+			Metadata {
+				kind: Kind::Directory,
+				len: 0,
+			}
+		);
+
+		fs.rename_in(StorageRoot::Cache, "shared", "queries/moved")
+			.unwrap();
+		assert_eq!(
+			fs.read_in(StorageRoot::Cache, "queries/moved")
+				.unwrap()
+				.as_ref(),
+			b"from-cache"
+		);
+		assert_eq!(
+			fs.read_in(StorageRoot::Data, "shared").unwrap().as_ref(),
+			b"from-data"
+		);
+
+		fs.remove_in(StorageRoot::Cache, "queries/moved").unwrap();
+		assert_eq!(fs.list_in(StorageRoot::Cache, "").unwrap(), ["queries"]);
+		assert_eq!(
+			fs.list_in(StorageRoot::Data, "").unwrap(),
+			["outbox", "shared"]
+		);
+
+		// Reopening preserves both roots.
+		drop(fs);
+		let reopened = from_app_dirs(data.path(), cache.path()).unwrap();
+		assert_eq!(
+			reopened
+				.read_in(StorageRoot::Data, "outbox/msg")
+				.unwrap()
+				.as_ref(),
+			b"durable"
+		);
+		assert_eq!(
+			reopened
+				.read_in(StorageRoot::Cache, "queries/item")
+				.unwrap()
+				.as_ref(),
+			b"evictable"
+		);
+	}
+
+	#[test]
+	fn from_app_dirs_with_same_base_dir_keeps_data_and_cache_isolated() {
+		let base = tempfile::tempdir().unwrap();
+		let fs = from_app_dirs(base.path(), base.path()).unwrap();
+
+		fs.mkdir_in(StorageRoot::Data, "ns").unwrap();
+		fs.mkdir_in(StorageRoot::Cache, "ns").unwrap();
+		fs.write_in(StorageRoot::Data, "ns/doc", b"durable-payload")
+			.unwrap();
+		fs.write_in(StorageRoot::Cache, "ns/doc", b"cached-payload")
+			.unwrap();
+		fs.write_in(StorageRoot::Data, "only-data", b"d").unwrap();
+		fs.write_in(StorageRoot::Cache, "only-cache", b"c").unwrap();
+
+		assert!(base.path().join("files/ns/doc").is_file());
+		assert!(base.path().join("cache/ns/doc").is_file());
+		assert_eq!(
+			fs.list_in(StorageRoot::Data, "").unwrap(),
+			["ns", "only-data"]
+		);
+		assert_eq!(
+			fs.list_in(StorageRoot::Cache, "").unwrap(),
+			["ns", "only-cache"]
+		);
+		assert_eq!(
+			fs.read_in(StorageRoot::Data, "ns/doc").unwrap().as_ref(),
+			b"durable-payload"
+		);
+		assert_eq!(
+			fs.read_in(StorageRoot::Cache, "ns/doc").unwrap().as_ref(),
+			b"cached-payload"
+		);
+
+		fs.rename_in(StorageRoot::Cache, "only-cache", "renamed-cache")
+			.unwrap();
+		fs.remove_in(StorageRoot::Cache, "ns/doc").unwrap();
+		assert_eq!(
+			fs.read_in(StorageRoot::Data, "ns/doc").unwrap().as_ref(),
+			b"durable-payload"
+		);
+		assert_eq!(
+			fs.list_in(StorageRoot::Cache, "").unwrap(),
+			["ns", "renamed-cache"]
+		);
+	}
+
+	#[test]
+	fn independent_quotas_isolate_cache_pressure_from_durable_data() {
+		let data = tempfile::tempdir().unwrap();
+		let cache = tempfile::tempdir().unwrap();
+		let data_dir = Dir::open_ambient_dir(data.path(), cap_std::ambient_authority()).unwrap();
+		let cache_dir = Dir::open_ambient_dir(cache.path(), cap_std::ambient_authority()).unwrap();
+
+		let fs = Filesystem::from_dirs(data_dir, cache_dir)
+			.with_quota(Quota {
+				max_bytes: 16,
+				max_entries: 4,
+			})
+			.with_cache_quota(Quota {
+				max_bytes: 6,
+				max_entries: 2,
+			});
+
+		// Fill cache bytes and entries to capacity.
+		fs.write_in(StorageRoot::Cache, "c1", b"1234").unwrap();
+		fs.write_in(StorageRoot::Cache, "c2", b"56").unwrap();
+		assert_eq!(
+			fs.write_in(StorageRoot::Cache, "c3", b""),
+			Err(Error::TooLarge)
+		);
+		assert_eq!(
+			fs.write_in(StorageRoot::Cache, "c1", b"12345"),
+			Err(Error::TooLarge)
+		);
+		assert_eq!(fs.mkdir_in(StorageRoot::Cache, "dir"), Err(Error::TooLarge));
+
+		// Durable data writes and directories remain completely unaffected.
+		fs.mkdir_in(StorageRoot::Data, "outbox").unwrap();
+		fs.write_in(StorageRoot::Data, "outbox/a", b"12345678")
+			.unwrap();
+		fs.write_in(StorageRoot::Data, "outbox/b", b"abcdefgh")
+			.unwrap();
+		assert_eq!(
+			fs.write_in(StorageRoot::Data, "outbox/c", b"1"),
+			Err(Error::TooLarge)
+		);
+
+		// Freeing cache space unlocks cache writes even while data is full.
+		fs.remove_in(StorageRoot::Cache, "c2").unwrap();
+		fs.write_in(StorageRoot::Cache, "c2", b"ok").unwrap();
+		assert_eq!(
+			fs.read_in(StorageRoot::Cache, "c2").unwrap().as_ref(),
+			b"ok"
+		);
+		assert_eq!(
+			fs.read_in(StorageRoot::Data, "outbox/a").unwrap().as_ref(),
+			b"12345678"
+		);
+	}
+
+	#[test]
+	fn single_root_from_dir_returns_unavailable_for_cache_and_keeps_data_working() {
+		let root = tempfile::tempdir().unwrap();
+		let dir = Dir::open_ambient_dir(root.path(), cap_std::ambient_authority()).unwrap();
+		let mut fs = Filesystem::from_dir(dir);
+
+		// Direct Rust API rejects every Cache operation with Unavailable.
+		assert_eq!(
+			fs.mkdir_in(StorageRoot::Cache, "c"),
+			Err(Error::Unavailable)
+		);
+		assert_eq!(
+			fs.write_in(StorageRoot::Cache, "a", b"1"),
+			Err(Error::Unavailable)
+		);
+		assert_eq!(fs.read_in(StorageRoot::Cache, "a"), Err(Error::Unavailable));
+		assert_eq!(fs.list_in(StorageRoot::Cache, ""), Err(Error::Unavailable));
+		assert_eq!(fs.stat_in(StorageRoot::Cache, ""), Err(Error::Unavailable));
+		assert_eq!(
+			fs.rename_in(StorageRoot::Cache, "a", "b"),
+			Err(Error::Unavailable)
+		);
+		assert_eq!(
+			fs.remove_in(StorageRoot::Cache, "a"),
+			Err(Error::Unavailable)
+		);
+
+		// Bridge dispatch rejects every Cache MethodId(7..=13) with Unavailable.
+		assert_eq!(
+			fs.invoke(
+				MKDIR_IN,
+				encode_root_path(StorageRoot::Cache, "c", false).unwrap()
+			),
+			Err(Error::Unavailable)
+		);
+		assert_eq!(
+			fs.invoke(
+				WRITE_IN,
+				encode_root_write(StorageRoot::Cache, "a", b"1").unwrap()
+			),
+			Err(Error::Unavailable)
+		);
+		assert_eq!(
+			fs.invoke(
+				READ_IN,
+				encode_root_path(StorageRoot::Cache, "a", false).unwrap()
+			),
+			Err(Error::Unavailable)
+		);
+		assert_eq!(
+			fs.invoke(
+				LIST_IN,
+				encode_root_path(StorageRoot::Cache, "", true).unwrap()
+			),
+			Err(Error::Unavailable)
+		);
+		assert_eq!(
+			fs.invoke(
+				STAT_IN,
+				encode_root_path(StorageRoot::Cache, "", true).unwrap()
+			),
+			Err(Error::Unavailable)
+		);
+		assert_eq!(
+			fs.invoke(
+				RENAME_IN,
+				encode_root_rename(StorageRoot::Cache, "a", "b").unwrap()
+			),
+			Err(Error::Unavailable)
+		);
+		assert_eq!(
+			fs.invoke(
+				REMOVE_IN,
+				encode_root_path(StorageRoot::Cache, "a", false).unwrap()
+			),
+			Err(Error::Unavailable)
+		);
+
+		// StorageRoot::Data works seamlessly via both legacy 0..=6 and 7..=13.
+		assert_eq!(
+			fs.invoke(MKDIR, request("notes", false).unwrap().finish()),
+			Ok(Bytes::new())
+		);
+		assert_eq!(
+			fs.invoke(
+				WRITE_IN,
+				encode_root_write(StorageRoot::Data, "notes/one", b"via-in").unwrap()
+			),
+			Ok(Bytes::new())
+		);
+		assert_eq!(
+			fs.invoke(READ, request("notes/one", false).unwrap().finish())
+				.unwrap()
+				.as_ref(),
+			b"via-in"
+		);
+		let mut legacy_write = request("notes/two", false).unwrap();
+		legacy_write.bytes(b"via-legacy").unwrap();
+		assert_eq!(fs.invoke(WRITE, legacy_write.finish()), Ok(Bytes::new()));
+		assert_eq!(
+			fs.invoke(
+				READ_IN,
+				encode_root_path(StorageRoot::Data, "notes/two", false).unwrap()
+			)
+			.unwrap()
+			.as_ref(),
+			b"via-legacy"
+		);
+		assert_eq!(
+			decode_names(
+				&fs.invoke(
+					LIST_IN,
+					encode_root_path(StorageRoot::Data, "notes", true).unwrap()
+				)
+				.unwrap()
+			),
+			Ok(vec!["one".to_owned(), "two".to_owned()])
+		);
+		assert_eq!(
+			fs.invoke(
+				RENAME_IN,
+				encode_root_rename(StorageRoot::Data, "notes/two", "notes/three").unwrap()
+			),
+			Ok(Bytes::new())
+		);
+		assert_eq!(
+			Metadata::decode(
+				&fs.invoke(
+					STAT_IN,
+					encode_root_path(StorageRoot::Data, "notes/three", true).unwrap()
+				)
+				.unwrap()
+			),
+			Ok(Metadata {
+				kind: Kind::File,
+				len: 10,
+			})
+		);
+		assert_eq!(
+			fs.invoke(
+				REMOVE_IN,
+				encode_root_path(StorageRoot::Data, "notes/three", false).unwrap()
+			),
+			Ok(Bytes::new())
+		);
+	}
+
+	#[test]
+	fn root_aware_bridge_methods_round_trip_and_reject_invalid_frames() {
+		let data = tempfile::tempdir().unwrap();
+		let cache = tempfile::tempdir().unwrap();
+		let mut fs = from_app_dirs(data.path(), cache.path()).unwrap();
+
+		// Exercise guest routing helper for both roots end-to-end against Plugin::invoke.
+		for (root, content) in [
+			(StorageRoot::Data, b"outbox".as_slice()),
+			(StorageRoot::Cache, b"cached".as_slice()),
+		] {
+			let (m, p) = encode_guest_path(root, MKDIR, MKDIR_IN, "bucket", false).unwrap();
+			assert_eq!(fs.invoke(m, p), Ok(Bytes::new()));
+
+			let (m, p) = encode_guest_write(root, "bucket/a", content).unwrap();
+			assert_eq!(fs.invoke(m, p), Ok(Bytes::new()));
+
+			let (m, p) = encode_guest_path(root, READ, READ_IN, "bucket/a", false).unwrap();
+			assert_eq!(fs.invoke(m, p).unwrap().as_ref(), content);
+
+			let (m, p) = encode_guest_path(root, STAT, STAT_IN, "bucket/a", true).unwrap();
+			assert_eq!(
+				Metadata::decode(&fs.invoke(m, p).unwrap()),
+				Ok(Metadata {
+					kind: Kind::File,
+					len: content.len() as u64,
+				})
+			);
+
+			let (m, p) = encode_guest_rename(root, "bucket/a", "bucket/b").unwrap();
+			assert_eq!(fs.invoke(m, p), Ok(Bytes::new()));
+
+			let (m, p) = encode_guest_path(root, LIST, LIST_IN, "bucket", true).unwrap();
+			assert_eq!(
+				decode_names(&fs.invoke(m, p).unwrap()),
+				Ok(vec!["b".to_owned()])
+			);
+		}
+
+		// Legacy READ sees Data, never Cache.
+		assert_eq!(
+			fs.invoke(READ, request("bucket/b", false).unwrap().finish())
+				.unwrap()
+				.as_ref(),
+			b"outbox"
+		);
+
+		let (m, p) =
+			encode_guest_path(StorageRoot::Cache, REMOVE, REMOVE_IN, "bucket/b", false).unwrap();
+		assert_eq!(fs.invoke(m, p), Ok(Bytes::new()));
+		assert_eq!(
+			fs.read_in(StorageRoot::Data, "bucket/b").unwrap().as_ref(),
+			b"outbox"
+		);
+
+		// Reject unknown StorageRoot code.
+		let mut unknown_root = Encoder::with_capacity(16);
+		unknown_root.u32(7);
+		unknown_root.bytes(b"bucket/b").unwrap();
+		assert_eq!(
+			fs.invoke(READ_IN, unknown_root.finish()),
+			Err(Error::InvalidArgument)
+		);
+
+		// Reject trailing bytes on WRITE_IN before mutation.
+		let mut trailing_write = Encoder::with_capacity(32);
+		trailing_write.u32(StorageRoot::Cache.code());
+		trailing_write.bytes(b"trailing").unwrap();
+		trailing_write.bytes(b"data").unwrap();
+		trailing_write.u32(42);
+		assert_eq!(
+			fs.invoke(WRITE_IN, trailing_write.finish()),
+			Err(Error::InvalidArgument)
+		);
+		assert!(fs.read_in(StorageRoot::Cache, "trailing").is_err());
+
+		// Reject oversized root-aware frame.
+		assert_eq!(
+			fs.invoke(
+				WRITE_IN,
+				Bytes::from(vec![0; MAX_FILE_BYTES + MAX_PATH_BYTES + 13])
+			),
+			Err(Error::TooLarge)
+		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn cache_symlinks_cannot_escape_into_data_root() {
+		let data = tempfile::tempdir().unwrap();
+		let cache = tempfile::tempdir().unwrap();
+		let fs = from_app_dirs(data.path(), cache.path()).unwrap();
+		fs.write_in(StorageRoot::Data, "secret", b"durable-secret")
+			.unwrap();
+
+		std::os::unix::fs::symlink(
+			data.path().join("files/secret"),
+			cache.path().join("cache/link"),
+		)
+		.unwrap();
+		std::os::unix::fs::symlink(data.path().join("files"), cache.path().join("cache/escape"))
+			.unwrap();
+
+		assert!(fs.read_in(StorageRoot::Cache, "link").is_err());
+		assert!(fs.read_in(StorageRoot::Cache, "escape/secret").is_err());
+		assert!(fs.write_in(StorageRoot::Cache, "link", b"pwn").is_err());
+		assert!(
+			fs.write_in(StorageRoot::Cache, "escape/secret", b"pwn")
+				.is_err()
+		);
+		assert_eq!(
+			fs.read_in(StorageRoot::Data, "secret").unwrap().as_ref(),
+			b"durable-secret"
+		);
+		assert_eq!(
+			fs.list_in(StorageRoot::Cache, "").unwrap(),
+			[] as [String; 0]
+		);
 	}
 }
