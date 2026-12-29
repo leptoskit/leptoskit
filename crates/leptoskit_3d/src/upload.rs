@@ -6,6 +6,7 @@ use wgpu::util::DeviceExt as _;
 
 use crate::asset::AlphaMode;
 use crate::asset::Asset;
+use crate::asset::TextureRef;
 use crate::gpu::Shared;
 use crate::mips::Cover;
 use crate::mips::TextureUse;
@@ -263,6 +264,12 @@ impl GpuAsset {
 					spread = view;
 				}
 				Some(Spread::Unknown) | None => {}
+			}
+
+			let read = |slot: Option<TextureRef>| slot.map(|slot| (slot.image, slot.tex_coord));
+
+			if read(slots[1]) == read(slots[3]) {
+				mask |= 1 << 7;
 			}
 
 			for (index, slot) in slots.iter().enumerate() {

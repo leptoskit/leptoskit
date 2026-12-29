@@ -9,8 +9,8 @@ struct Material {
 	surface: vec4<f32>,
 	// x: alpha mode (0 opaque, 1 mask, 2 blend); y: unlit;
 	// z: texture mask (bits 0..4 presence, bit 5 the normal map's blue is its
-	// spread, bit 6 its spread is in spread_texture, bits 8..12 TEXCOORD_1
-	// selector, bit 16 extended PBR);
+	// spread, bit 6 its spread is in spread_texture, bit 7 occlusion is in
+	// surface_texture, bits 8..12 TEXCOORD_1 selector, bit 16 extended PBR);
 	// w: alpha cutoff as bits.
 	flags: vec4<u32>,
 	// clearcoat, clearcoat_roughness, ior, specular_factor.
@@ -154,8 +154,10 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 	if (material.flags.y == 0u) {
 		var metallic = material.surface.x;
 		var roughness = material.surface.y;
+		var occlusion = 1.0;
 		if ((mask & 2u) != 0u) {
 			let texel = textureSample(surface_texture, material_sampler, uv_surface);
+			occlusion = texel.r;
 			roughness *= texel.g;
 			metallic *= texel.b;
 		}
@@ -187,7 +189,10 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 			roughness = widened(roughness, spread * material.surface.z);
 		}
 		if ((mask & 8u) != 0u) {
-			surface.ao = 1.0 + material.surface.w * (textureSample(occlusion_texture, material_sampler, uv_occlusion).r - 1.0);
+			if ((mask & 128u) == 0u) {
+				occlusion = textureSample(occlusion_texture, material_sampler, uv_occlusion).r;
+			}
+			surface.ao = 1.0 + material.surface.w * (occlusion - 1.0);
 		}
 		surface.metallic = metallic;
 		surface.roughness = clamp(roughness, 0.045, 1.0);
