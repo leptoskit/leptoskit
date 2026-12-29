@@ -1,0 +1,90 @@
+# Temporary, for this branch only: `lk device double-tap` on phones.
+name: double taps try
+
+on:
+  push:
+    branches: [claude/project-thread-p6d2xp]
+    paths:
+      - .github/workflows/double-taps-try.yml
+      - setup/device-evals/try/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: double-taps-try
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: start a simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r runtime device_type < <(xcrun simctl list runtimes available --json | jq -er '
+            [.runtimes[] | select(.platform == "iOS")]
+            | sort_by(.version | split(".") | map(tonumber)) | last
+            | "\(.identifier) \([.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+$"))]
+              | sort_by(.name | ltrimstr("iPhone ") | tonumber) | last | .identifier)"')
+          udid="$(xcrun simctl create "lk-double" "$device_type" "$runtime")"
+          xcrun simctl boot "$udid"
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          npm ci --no-audit --no-fund --prefix setup/native-ui
+      - uses: ./.github/actions/rust
+      - run: cargo build --locked -p leptoskit_cli --bin lk
+      - name: try
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b | tail -1
+          (cd setup/device-evals/try && python3 -m http.server 8795 --bind 127.0.0.1 > /dev/null 2>&1 &)
+          (cd setup/native-ui && node node_modules/appium/build/lib/main.js server --address 127.0.0.1 --port 4723 > ../../appium.log 2>&1 < /dev/null &)
+          sleep 15; xcrun simctl openurl "$SIMULATOR_UDID" http://127.0.0.1:8795/
+          bash setup/device-evals/try/twice.sh "$SIMULATOR_UDID" target/debug/lk
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: double-taps-ios
+          path: |
+            try-out
+            appium.log
+          retention-days: 3
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+      - run: cargo build --locked -p leptoskit_cli --bin lk
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: bash setup/scripts/android_sdk_install.sh emulator "system-images;android-35;google_apis;x86_64" platform-tools
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash setup/device-evals/try/android.sh
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: double-taps-android
+          path: try-out
+          retention-days: 3
