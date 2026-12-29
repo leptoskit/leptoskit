@@ -6085,6 +6085,7 @@ dependencies = [
  "leptoskit_cli",
  "leptoskit_cloud",
  "leptoskit_cloud_platform",
+ "leptoskit_config",
  "leptoskit_db",
  "leptoskit_plugin_clipboard",
  "leptoskit_relay",
