@@ -69,23 +69,16 @@ impl TransientTextureDesc {
 		}
 	}
 
-	/// Roughly how much memory the texture takes.
+	/// Roughly how much memory the texture takes. Mip levels after the first
+	/// are left out: they add a third at most.
 	fn bytes(&self) -> u64 {
-		let bytes = self
-			.format
+		self.format
 			.theoretical_memory_footprint(wgpu::Extent3d {
 				width: self.width,
 				height: self.height,
 				depth_or_array_layers: self.array_layers,
 			})
-			.saturating_mul(u64::from(self.sample_count));
-
-		// The smaller mip levels add up to a third of the first.
-		if self.mip_level_count > 1 {
-			bytes.saturating_add(bytes / 3)
-		} else {
-			bytes
-		}
+			.saturating_mul(u64::from(self.sample_count))
 	}
 
 	fn normalized(self) -> Self {
