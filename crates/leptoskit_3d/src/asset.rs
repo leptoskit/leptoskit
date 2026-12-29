@@ -2,6 +2,7 @@
 //! clips, decoded once and shared by every instance in every scene.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use glam::Mat4;
 use glam::Quat;
@@ -353,10 +354,8 @@ impl Default for Material {
 }
 
 /// A decoded image: either standard RGBA8 pixels or a pre-compressed/mipmapped KTX2 container.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Image {
-	/// What the file calls it, for messages. Empty when it has no name.
-	pub name: String,
 	pub width: u32,
 	pub height: u32,
 	pub pixels: Vec<u8>,
@@ -367,11 +366,29 @@ impl Image {
 	/// An image of RGBA pixels, 8 bits a channel.
 	pub fn from_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Self {
 		Self {
-			name: String::new(),
 			width,
 			height,
 			pixels,
 			ktx2: None,
+		}
+	}
+}
+
+/// One of an asset's images. Assets whose files show the same picture hold
+/// the same one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NamedImage {
+	/// What this asset's file calls it, for messages. Empty when it has no
+	/// name.
+	pub name: String,
+	pub image: Arc<Image>,
+}
+
+impl From<Image> for NamedImage {
+	fn from(image: Image) -> Self {
+		Self {
+			name: String::new(),
+			image: Arc::new(image),
 		}
 	}
 }
@@ -388,7 +405,7 @@ pub struct Asset {
 	pub(crate) roots: Vec<usize>,
 	pub(crate) meshes: Vec<Mesh>,
 	pub(crate) materials: Vec<Material>,
-	pub(crate) images: Vec<Image>,
+	pub(crate) images: Vec<NamedImage>,
 	pub(crate) skins: Vec<Skin>,
 	pub(crate) clips: Vec<Clip>,
 	pub(crate) vertices: Vec<Vertex>,

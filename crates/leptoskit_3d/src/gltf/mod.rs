@@ -1048,7 +1048,7 @@ fn load_materials(
 		asset.images.push(if used[index] {
 			load_image(document, image, resolve)?
 		} else {
-			Image::from_pixels(1, 1, vec![255; 4])
+			Image::from_pixels(1, 1, vec![255; 4]).into()
 		});
 	}
 
@@ -1059,7 +1059,7 @@ fn load_image(
 	document: &Document<'_>,
 	image: &json::Image,
 	resolve: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
-) -> Result<Image, LoadError> {
+) -> Result<NamedImage, LoadError> {
 	let owned;
 
 	let bytes: &[u8] = match (&image.uri, image.buffer_view) {
@@ -1074,8 +1074,8 @@ fn load_image(
 	// A `data:` URI is the whole image, not a name for it.
 	let uri = image.uri.as_deref().filter(|uri| !uri.starts_with("data:"));
 	let name = image.name.as_deref().or(uri).unwrap_or_default().to_owned();
-	let decoded = crate::image::decode(bytes).map_err(LoadError::Image)?;
-	Ok(Image { name, ..decoded })
+	let image = crate::image::shared(bytes).map_err(LoadError::Image)?;
+	Ok(NamedImage { name, image })
 }
 
 /// The vertex count of a primitive: its `POSITION` accessor's.

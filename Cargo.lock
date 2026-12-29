@@ -5609,6 +5609,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "xxhash-rust",
  "zune-jpeg",
 ]
 

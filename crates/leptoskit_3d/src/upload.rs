@@ -2,6 +2,8 @@
 //! targets packed into a texture, its textures, and its materials. One copy
 //! per device serves every instance in every scene.
 
+use std::sync::Arc;
+
 use wgpu::util::DeviceExt as _;
 
 use crate::asset::AlphaMode;
@@ -13,6 +15,8 @@ use crate::mips::TextureUse;
 use crate::morph_sums::MorphSource;
 use crate::morph_sums::Moved;
 use crate::textures::Spread;
+use crate::textures::Texture;
+use crate::textures::TextureStore;
 use crate::textures::Textures;
 
 pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -85,6 +89,10 @@ pub(crate) struct GpuAsset {
 	/// What its morph targets move, for [`MorphSums`](crate::morph_sums::MorphSums).
 	pub moved: Moved,
 	pub materials: Vec<GpuMaterial>,
+	/// What its materials read. Nothing else keeps the textures in the
+	/// device's store.
+	#[allow(dead_code)]
+	pub textures: Vec<Arc<Texture>>,
 	/// How many of its images this GPU cannot read.
 	pub unreadable_textures: u32,
 }
@@ -163,14 +171,15 @@ impl GpuAsset {
 
 	/// Uploads an asset: one buffer each for its vertices, skins, and
 	/// indices, a texture of its morph deltas, and a bind group per
-	/// material. Images are uploaded once for each way that materials read
-	/// them, however many do.
+	/// material. Textures come from `store`, which uploads an image once for
+	/// each way that materials read it, however many do.
 	#[allow(clippy::too_many_lines)]
 	pub fn new(
 		device: &wgpu::Device,
 		queue: &wgpu::Queue,
 		caps: &leptoskit_gpu::Capabilities,
 		shared: &Shared,
+		store: &mut TextureStore,
 		asset: &Asset,
 	) -> Self {
 		let buffer = |label, contents: &[u8], usage| {
@@ -230,7 +239,7 @@ impl GpuAsset {
 		);
 		let (morphs, morphs_view) = upload_morphs(device, queue, shared, asset);
 
-		let mut textures = Textures::new(device, queue, caps, asset);
+		let mut textures = Textures::new(device, queue, caps, asset, store);
 		let mut materials = Vec::with_capacity(asset.materials.len());
 
 		for material in &asset.materials {
@@ -416,6 +425,7 @@ impl GpuAsset {
 			moved: Moved::new(asset),
 			materials,
 			unreadable_textures: textures.unreadable(),
+			textures: textures.into_held(),
 		}
 	}
 }

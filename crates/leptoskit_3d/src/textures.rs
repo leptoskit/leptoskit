@@ -2,13 +2,17 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::Weak;
 
 use crate::asset::Asset;
 use crate::asset::Image;
+use crate::asset::NamedImage;
 use crate::asset::SamplerDesc;
 use crate::asset::TextureRef;
 use crate::ktx2::Ktx2Image;
 use crate::mips;
+use crate::mips::Cover;
 use crate::mips::Level;
 use crate::mips::TextureUse;
 
@@ -17,14 +21,12 @@ const ANISOTROPY: u16 = 8;
 
 /// A texture on the GPU, and where the normal map it may be keeps its
 /// [spread](crate::mips::spread_levels).
-#[derive(Clone)]
 pub(crate) struct Texture {
 	pub view: wgpu::TextureView,
 	pub spread: Spread,
 }
 
 /// Where a normal map says how much the normals in each of its mips disagree.
-#[derive(Clone)]
 pub(crate) enum Spread {
 	/// Nowhere: it is not a normal map, or its format cannot be read here.
 	Unknown,
@@ -35,15 +37,52 @@ pub(crate) enum Spread {
 	Beside(wgpu::TextureView),
 }
 
-/// The textures and samplers of one asset's materials, each made once
-/// however many materials share it.
+/// One device's textures and samplers, each made once however many assets
+/// read it. A texture lasts as long as some asset holds it.
+#[derive(Default)]
+pub(crate) struct TextureStore {
+	/// By the address of the image, which the weak reference to it keeps from
+	/// being used again.
+	textures: HashMap<(usize, TextureUse), (Weak<Image>, Weak<Texture>)>,
+	samplers: HashMap<SamplerDesc, wgpu::Sampler>,
+}
+
+impl TextureStore {
+	/// How many textures some asset holds.
+	pub fn len(&self) -> usize {
+		self.textures
+			.values()
+			.filter(|(_, texture)| texture.strong_count() > 0)
+			.count()
+	}
+
+	/// Forgets the textures that no asset holds any more.
+	pub fn sweep(&mut self) {
+		self.textures
+			.retain(|_, (_, texture)| texture.strong_count() > 0);
+	}
+
+	fn get(&self, image: &Arc<Image>, usage: TextureUse) -> Option<Arc<Texture>> {
+		let (_, texture) = self.textures.get(&(Arc::as_ptr(image) as usize, usage))?;
+		texture.upgrade()
+	}
+
+	fn insert(&mut self, image: &Arc<Image>, usage: TextureUse, texture: &Arc<Texture>) {
+		self.textures.insert(
+			(Arc::as_ptr(image) as usize, usage),
+			(Arc::downgrade(image), Arc::downgrade(texture)),
+		);
+	}
+}
+
+/// What one asset's materials read, from the device's store or put there.
 pub(crate) struct Textures<'a> {
 	device: &'a wgpu::Device,
 	queue: &'a wgpu::Queue,
 	caps: &'a leptoskit_gpu::Capabilities,
 	asset: &'a Asset,
-	uploaded: HashMap<(usize, TextureUse), Option<Texture>>,
-	samplers: HashMap<SamplerDesc, wgpu::Sampler>,
+	store: &'a mut TextureStore,
+	held: Vec<Arc<Texture>>,
 	unreadable: HashSet<usize>,
 }
 
@@ -53,14 +92,15 @@ impl<'a> Textures<'a> {
 		queue: &'a wgpu::Queue,
 		caps: &'a leptoskit_gpu::Capabilities,
 		asset: &'a Asset,
+		store: &'a mut TextureStore,
 	) -> Self {
 		Self {
 			device,
 			queue,
 			caps,
 			asset,
-			uploaded: HashMap::new(),
-			samplers: HashMap::new(),
+			store,
+			held: Vec::new(),
 			unreadable: HashSet::new(),
 		}
 	}
@@ -70,33 +110,48 @@ impl<'a> Textures<'a> {
 		self.unreadable.len() as u32
 	}
 
+	/// The textures the materials read, for the asset to hold.
+	pub fn into_held(self) -> Vec<Arc<Texture>> {
+		self.held
+	}
+
 	/// The texture in a material's slot, or `None` when the slot is empty or
 	/// this GPU cannot read what is in it.
-	pub fn texture(&mut self, slot: Option<TextureRef>, usage: TextureUse) -> Option<Texture> {
+	pub fn texture(
+		&mut self,
+		slot: Option<TextureRef>,
+		mut usage: TextureUse,
+	) -> Option<Arc<Texture>> {
 		let index = slot?.image;
+		let NamedImage { name, image } = &self.asset.images[index];
 
-		if let Some(texture) = self.uploaded.get(&(index, usage)) {
-			return texture.clone();
+		// The mips of a KTX2 file are its own, whatever its alpha does.
+		if image.ktx2.is_some() && matches!(usage, TextureUse::Color(_)) {
+			usage = TextureUse::Color(Cover::Ignored);
 		}
 
-		let image = &self.asset.images[index];
-		let texture = self.upload(image, usage);
+		let texture = self.store.get(image, usage).or_else(|| {
+			let texture = Arc::new(self.upload(image, usage)?);
+			self.store.insert(image, usage, &texture);
+			Some(texture)
+		});
 
-		if texture.is_none() && self.unreadable.insert(index) {
+		if let Some(texture) = &texture {
+			self.held.push(texture.clone());
+		} else if self.unreadable.insert(index) {
 			let format = image.ktx2.as_ref().map(|ktx2| ktx2.format);
 			log::warn!(
-				"the GPU cannot read the texture {:?} ({format:?}), so its materials draw without it",
-				image.name,
+				"the GPU cannot read the texture {name:?} ({format:?}), so its materials draw without it",
 			);
 		}
 
-		self.uploaded.insert((index, usage), texture.clone());
 		texture
 	}
 
 	pub fn sampler(&mut self, desc: SamplerDesc) -> wgpu::Sampler {
 		let device = self.device;
-		self.samplers
+		self.store
+			.samplers
 			.entry(desc)
 			.or_insert_with(|| material_sampler(device, desc))
 			.clone()

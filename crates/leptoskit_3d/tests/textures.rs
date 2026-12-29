@@ -4,6 +4,8 @@
 
 mod support;
 
+use std::sync::Arc;
+
 use leptoskit_3d::glam::Vec2;
 use leptoskit_3d::glam::Vec3;
 use leptoskit_3d::*;
@@ -372,6 +374,46 @@ fn one_image_can_be_a_colour_and_numbers() {
 	let shared = draw(gpu, &shared, &View::NEAR, lamp(), SIDE);
 	let apart = draw(gpu, &apart, &View::NEAR, lamp(), SIDE);
 	assert_eq!(shared.furthest(&apart), 0);
+}
+
+/// A model's detail levels all bring the same files, and so do props cut from
+/// one piece of wood.
+#[test]
+fn models_that_show_one_picture_share_its_texture() {
+	// A device of its own, so other tests' uploads do not count.
+	let gpu = match Gpu::headless() {
+		Ok(gpu) => gpu,
+		Err(error) if error.is_unavailable() => return eprintln!("skipping: {error}"),
+		Err(error) => panic!("{error}"),
+	};
+	let show = |card: &Arc<Asset>| {
+		let drawn = draw(&gpu, card, &View::NEAR, lamp(), FEW_PIXELS);
+		(drawn, gpu.uploaded_assets(), gpu.uploaded_textures())
+	};
+
+	let wood = slopes().png();
+	let plank = Card::unlit(1.0, 1.0, wood.clone()).load();
+	let post = Card::unlit(1.0, 4.0, wood.clone()).load();
+	let (_, assets, textures) = show(&plank);
+	assert_eq!((assets, textures), (1, 1));
+	let (shared, assets, textures) = show(&post);
+	assert_eq!((assets, textures), (2, 1), "the same picture is there once");
+
+	// Numbers are stored and averaged differently from colours.
+	let numbers = r#""pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0}}"#;
+	let gloss = Card::new(1.0, 1.0, numbers, &[wood]).load();
+	let (_, assets, textures) = show(&gloss);
+	assert_eq!((assets, textures), (3, 2));
+
+	drop(plank);
+	let (alone, assets, textures) = show(&post);
+	assert_eq!((assets, textures), (2, 2), "the post still shows it");
+	assert_eq!(shared.furthest(&alone), 0);
+
+	drop((post, gloss));
+	let leaf = Card::unlit(1.0, 1.0, leaves().png()).load();
+	let (_, assets, textures) = show(&leaf);
+	assert_eq!((assets, textures), (1, 1), "nothing shows the wood now");
 }
 
 /// Files often keep occlusion, roughness, and metal in one texture, which is

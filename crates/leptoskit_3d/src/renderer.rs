@@ -2017,6 +2017,7 @@ impl Renderer {
 			&self.shadow_plan.volumes,
 			selection,
 		);
+		self.shared.sweep_uploads();
 		self.scratch.batch(&mut self.instances, &self.gpu);
 		self.scratch
 			.casters
