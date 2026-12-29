@@ -98,8 +98,10 @@
 //! blends from one motion to the next like everything else.
 //! [`Character::set_face`] goes on top of that, by the name of a shape, and
 //! someone whose model has the shapes `eyeBlinkLeft` and `eyeBlinkRight` blinks
-//! without being told to. [`BodyNames::caps`] says what the face never does. A
-//! face too far away to make out is left alone.
+//! without being told to. [`BodyNames::caps`] says what the face never does.
+//! What nobody can see of a face is not drawn: a shape that weighs next to
+//! nothing, all but the strongest of a face that is further away, and all of one
+//! too far away to make out.
 
 mod blend;
 mod body;
@@ -107,6 +109,8 @@ mod chance;
 mod cue;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod drawn;
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
+mod drawn_face;
 mod face;
 mod feet;
 mod flight;
