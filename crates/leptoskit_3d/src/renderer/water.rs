@@ -29,6 +29,15 @@ use glam::Vec2;
 use wgpu::TextureFormat as Format;
 use wgpu::TextureUsages as Usage;
 
+const GRAVITY: f32 = 9.81;
+const SPRAY_LIMIT: usize = 32;
+const DROPLETS: u32 = 48;
+const DROP_LIFETIME: f32 = 0.72;
+const SPLASH_THRESHOLD: f32 = 0.55;
+const DRYING_RATE: f32 = 0.002;
+const SILT_ABSORPTION: Vec3 = Vec3::new(15., 18., 27.);
+const SILT_SCATTER: Vec3 = Vec3::new(0.115, 0.075, 0.035);
+
 /// Source of local reflections. Misses always fall back to the sky.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Reflection {
@@ -97,11 +106,11 @@ impl Water {
 			obstacles: [Vec4::ZERO; 16],
 			obstacle_count: 0,
 			quality: Quality::Full,
-			absorption: Vec3::new(15., 18., 27.),
-			scatter: Vec3::new(0.115, 0.075, 0.035),
+			absorption: SILT_ABSORPTION,
+			scatter: SILT_SCATTER,
 			targets: None,
 			field: None,
-			spray: Vec::with_capacity(32),
+			spray: Vec::with_capacity(SPRAY_LIMIT),
 		}
 	}
 
@@ -124,9 +133,11 @@ impl Water {
 			return Err(Error::Target("invalid water posts"));
 		}
 		self.obstacle_count = posts.len();
+
 		for (slot, &(point, radius)) in self.obstacles.iter_mut().zip(posts) {
 			*slot = Vec4::new(point.x, point.y, radius, 0.);
 		}
+
 		Ok(())
 	}
 
@@ -136,20 +147,26 @@ impl Water {
 		if hulls.len() > self.hulls.len() {
 			return Err(Error::Target("too many water hulls"));
 		}
+
 		self.hull_count = hulls.len();
 		self.hulls[..hulls.len()].copy_from_slice(hulls);
 		Ok(())
 	}
 
 	fn waves(&self) -> [Vec4; 3] {
-		let d = self.current.try_normalize().unwrap_or(Vec2::X);
-		[
-			(d * 3.87, 1.),
-			((d * 0.77 + d.perp() * 0.638) * 5.23, 0.43),
-			((d * 0.91 - d.perp() * 0.414) * 7.57, 0.23),
-		]
-		.map(|(k, a)| {
-			let phase = -self.time * ((9.81 * k.length()).sqrt() * 0.38 + k.dot(self.current));
+		// Wave vectors are expressed in the basis of the main current.
+		const MODES: [(Vec2, f32); 3] = [
+			(Vec2::new(3.87, 0.), 1.),
+			(Vec2::new(4.0271, 3.33674), 0.43),
+			(Vec2::new(6.8887, -3.13398), 0.23),
+		];
+		const DISPERSION: f32 = 0.38;
+		let heading = self.current.try_normalize().unwrap_or(Vec2::X);
+
+		MODES.map(|(wave, a)| {
+			let k = heading * wave.x + heading.perp() * wave.y;
+			let phase =
+				-self.time * ((GRAVITY * k.length()).sqrt() * DISPERSION + k.dot(self.current));
 			Vec4::new(k.x, k.y, a * self.swell, phase)
 		})
 	}
@@ -163,6 +180,7 @@ impl Water {
 		} else {
 			192
 		};
+
 		self.field = Some(Field::new(center, span.clamp(2., 256.), side, bed));
 		self.targets = None;
 		self
@@ -176,15 +194,16 @@ impl Water {
 		};
 		contacts
 			.iter()
-			.take(64)
+			.take(simulation::CAPACITY)
 			.filter(|d| {
 				if !field.push(**d, self.time) {
 					return false;
 				}
-				if d.speed.abs() > 0.55 && self.spray.len() < 32 {
+				if d.speed.abs() > SPLASH_THRESHOLD && self.spray.len() < SPRAY_LIMIT {
 					self.spray
 						.push(*field.pending.last().expect("accepted contact"));
 				}
+
 				true
 			})
 			.count()
@@ -202,11 +221,14 @@ impl Water {
 	pub fn advance(&mut self, seconds: f32) {
 		if seconds.is_finite() && seconds > 0. {
 			self.time += seconds.min(1.);
-			self.spray.retain(|e| self.time - e.velocity.z < 0.72);
+			self.spray
+				.retain(|e| self.time - e.velocity.z < DROP_LIFETIME);
+
 			if let Some(field) = &mut self.field {
 				field.elapsed = (field.elapsed + seconds).min(4. / 60.);
 			}
-			self.high_mark = (self.high_mark - 0.002 * seconds).max(self.level);
+
+			self.high_mark = (self.high_mark - DRYING_RATE * seconds).max(self.level);
 		}
 	}
 
@@ -254,7 +276,66 @@ impl Water {
 	}
 }
 
+impl Water {
+	fn params(
+		&self,
+		eye: ViewParams,
+		mirror: ViewParams,
+		light: crate::Light,
+		simulated: bool,
+		hdr: bool,
+	) -> Params {
+		let inv = eye.view.inverse();
+		let sun = light_toward(&light, &inv);
+		let mut spray = [Impact::zeroed(); SPRAY_LIMIT];
+		spray[..self.spray.len()].copy_from_slice(&self.spray);
+
+		let reflection = match self.reflection {
+			Reflection::Planar => 1.,
+			Reflection::ScreenSpace => 2.,
+		};
+
+		let region = self
+			.field
+			.as_ref()
+			.filter(|_| simulated)
+			.map_or(Vec4::ZERO, |field| {
+				Vec4::new(
+					field.center.x,
+					field.center.y,
+					field.width,
+					field.side as f32,
+				)
+			});
+
+		Params {
+			spray,
+			inverse: (eye.projection * eye.view).inverse(),
+			projection: eye.projection * eye.view,
+			mirror: mirror.projection * mirror.view,
+			eye: inv.w_axis.truncate().extend(self.level),
+			sun: sun.extend(light.intensity),
+			sunlight: Vec3::from_array(light.color).extend(f32::from(hdr)),
+			absorption: self.absorption.extend(reflection),
+			scatter: self.scatter.extend(self.time),
+			shore: Vec4::new(
+				self.high_mark,
+				self.pool_count as f32,
+				self.obstacle_count as f32,
+				self.hull_count as f32,
+			),
+			pools: self.pools,
+			hulls: self.hulls,
+			motion: Vec4::new(self.current.x, self.current.y, self.wind.x, self.wind.y),
+			waves: self.waves(),
+			obstacles: self.obstacles,
+			region,
+		}
+	}
+}
+
 impl ScenePass for Water {
+	/// A planar reflection needs a second view with the bed clipped away.
 	fn extra_view(
 		&self,
 		gpu: &Gpu,
@@ -266,6 +347,7 @@ impl ScenePass for Water {
 				"water needs a perspective camera above the surface",
 			));
 		}
+
 		if !hdr
 			|| !gpu.capabilities().supports_compute
 			|| self.quality == Quality::Plain
@@ -280,14 +362,16 @@ impl ScenePass for Water {
 		// Oblique near plane for WebGPU's 0..w clip space. The bed must
 		// never obscure a post seen from the virtual camera under the water.
 		let plane = view.inverse().transpose() * Vec4::new(0., 1., 0., -self.level);
-		let q = eye.projection.inverse() * Vec4::new(plane.x.signum(), plane.y.signum(), 1., 1.);
+		let corner =
+			eye.projection.inverse() * Vec4::new(plane.x.signum(), plane.y.signum(), 1., 1.);
 		let mut rows = eye.projection.transpose();
-		rows.z_axis = plane / plane.dot(q).max(0.00001);
+		rows.z_axis = plane / plane.dot(corner).max(0.00001);
 		let scale = if self.quality == Quality::Full && gpu.capabilities().supports_compute {
 			2
 		} else {
 			4
 		};
+
 		let [_, _, w, h] = eye.viewport;
 		Ok(Some(ViewParams {
 			view,
@@ -302,6 +386,7 @@ impl ScenePass for Water {
 	}
 
 	#[allow(clippy::too_many_arguments)]
+	/// All the draws use the same uniforms, including the unreflected eye for optics.
 	fn record(
 		&mut self,
 		gpu: &Gpu,
@@ -330,6 +415,7 @@ impl ScenePass for Water {
 			format,
 			hdr && self.quality != Quality::Plain && gpu.capabilities().supports_compute,
 		);
+
 		if self.targets.as_ref().is_none_or(|t| t.key != key) {
 			self.targets = Some(Targets::new(
 				gpu,
@@ -338,71 +424,28 @@ impl ScenePass for Water {
 				self.field.as_ref().filter(|_| key.3),
 			));
 		}
-		let waves = self.waves();
+
+		let simulated = self.targets.as_ref().is_some_and(|t| t.sim.is_some());
+		let params = self.params(eye, mirror, light, simulated, hdr);
+		let count = if simulated { self.spray.len() } else { 0 };
 		let targets = self.targets.as_mut().expect("prepared water targets");
-		let inv = eye.view.inverse();
-		let sun = light_toward(&light, &inv);
-		let mut spray = [Impact::zeroed(); 32];
-		let count = if targets.sim.is_some() {
-			self.spray.len()
-		} else {
-			0
-		};
-		spray[..count].copy_from_slice(&self.spray[..count]);
-		let params = Params {
-			spray,
-			inverse: (eye.projection * eye.view).inverse(),
-			projection: eye.projection * eye.view,
-			mirror: mirror.projection * mirror.view,
-			eye: inv.w_axis.truncate().extend(self.level),
-			sun: sun.extend(light.intensity),
-			sunlight: Vec3::from_array(light.color).extend(f32::from(hdr)),
-			absorption: self
-				.absorption
-				.extend(if !hdr || self.quality == Quality::Plain {
-					0.
-				} else if frame.views.len() > 1 {
-					1.
-				} else {
-					2.
-				}),
-			scatter: self.scatter.extend(self.time),
-			shore: Vec4::new(
-				self.high_mark,
-				self.pool_count as f32,
-				self.obstacle_count as f32,
-				self.hull_count as f32,
-			),
-			pools: self.pools,
-			hulls: self.hulls,
-			motion: Vec4::new(self.current.x, self.current.y, self.wind.x, self.wind.y),
-			waves,
-			obstacles: self.obstacles,
-			region: self.field.as_ref().map_or(Vec4::ZERO, |f| {
-				Vec4::new(
-					f.center.x,
-					f.center.y,
-					f.width,
-					if targets.sim.is_some() {
-						f.side as f32
-					} else {
-						0.
-					},
-				)
-			}),
-		};
+
 		gpu.queue()
 			.write_buffer(&targets.uniform, 0, bytemuck::bytes_of(&params));
 		let mut state = 0;
-		if let Some(field) = &mut self.field {
-			if let Some(sim) = &mut targets.sim {
+
+		match (&mut self.field, &mut targets.sim) {
+			(Some(field), Some(sim)) => {
 				sim.update(gpu, encoder, field, profiler.as_deref_mut());
 				state = sim.index;
-			} else {
+			}
+			(Some(field), None) => {
 				field.pending.clear();
 				self.spray.clear();
 			}
+			_ => {}
 		}
+
 		for (index, name, pass) in [
 			(0, "scene_main", &targets.scene),
 			(1, "water_reflection", &targets.reflection),
@@ -410,6 +453,7 @@ impl ScenePass for Water {
 			if index >= frame.views.len() {
 				break;
 			}
+
 			record_pass_inner(
 				&pass.attachments,
 				instances,
@@ -440,7 +484,7 @@ impl ScenePass for Water {
 		});
 		pass.set_pipeline(&targets.pipeline);
 		pass.set_bind_group(0, &targets.bindings[state], &[]);
-		pass.draw(0..3 * (1 + count as u32 * 48), 0..1);
+		pass.draw(0..3 * (1 + count as u32 * DROPLETS), 0..1);
 	}
 }
 
@@ -462,7 +506,7 @@ struct Params {
 	obstacles: [Vec4; 16],
 	region: Vec4,
 	hulls: [Hull; 8],
-	spray: [Impact; 32],
+	spray: [Impact; SPRAY_LIMIT],
 }
 
 type TargetKey = ([u32; 2], [u32; 2], Format, bool);
@@ -501,21 +545,22 @@ impl Targets {
 		let device = gpu.device();
 		let scene = SampledScene::new(gpu, key.0, key.2, true);
 		let reflection = SampledScene::new(gpu, key.1, key.2, false);
+
+		let source = if key.3 {
+			concat!(
+				include_str!("water/common.wgsl"),
+				include_str!("water.wgsl")
+			)
+		} else {
+			concat!(
+				include_str!("water/common.wgsl"),
+				include_str!("water/plain.wgsl")
+			)
+		};
+
 		let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("water"),
-			source: wgpu::ShaderSource::Wgsl(if key.3 {
-				concat!(
-					include_str!("water/common.wgsl"),
-					include_str!("water.wgsl")
-				)
-				.into()
-			} else {
-				concat!(
-					include_str!("water/common.wgsl"),
-					include_str!("water/plain.wgsl")
-				)
-				.into()
-			}),
+			source: wgpu::ShaderSource::Wgsl(source.into()),
 		});
 		let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label: Some("water"),
@@ -550,7 +595,9 @@ impl Targets {
 			..Default::default()
 		});
 		use wgpu::BindingResource::{Sampler, TextureView};
+
 		let sim = field.map(|f| Simulation::new(gpu, f, &uniform));
+
 		let comparison = device.create_sampler(&wgpu::SamplerDescriptor {
 			compare: Some(wgpu::CompareFunction::LessEqual),
 			..Default::default()
@@ -570,6 +617,7 @@ impl Targets {
 					],
 				);
 			}
+
 			bind(
 				device,
 				&pipeline.get_bind_group_layout(0),

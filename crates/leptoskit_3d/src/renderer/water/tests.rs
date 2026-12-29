@@ -5,9 +5,11 @@ use crate::{Op, PostProcessConfig};
 fn with_water(test: impl FnOnce(&Gpu, Water)) {
 	let gpu = match Gpu::headless() {
 		Ok(gpu) => gpu,
+
 		Err(error) if error.is_unavailable() => return,
 		Err(error) => panic!("{error}"),
 	};
+
 	let sky = scene_texture(
 		gpu.device(),
 		[1, 1],
@@ -26,6 +28,7 @@ fn four_probes_converge_and_drift_with_the_current() {
 		for _ in 0..300 {
 			prop.advance(&water, Vec2::ONE, 0., 1. / 60.);
 		}
+
 		assert!((prop.position.y - 0.5).abs() < 0.001);
 		assert!((prop.velocity.x - 1.).abs() < 0.002);
 		assert_eq!(prop.up, Vec3::Y);
@@ -39,6 +42,7 @@ fn four_probes_converge_and_drift_with_the_current() {
 			prop.advance(&rough, Vec2::splat(0.12), 0., 1. / 60.);
 			other.advance(&rough, Vec2::splat(0.12), 0., 1. / 60.);
 		}
+
 		assert_eq!(prop.position, other.position);
 		assert!(prop.up.x.abs() > 1e-4);
 	});
@@ -90,6 +94,7 @@ fn arbitrary_contacts_cannot_poison_the_field() {
 			water.advance(1. / 30.);
 			r.render_with_water(&target, &mut water).unwrap();
 		}
+
 		let Some(sim) = water.targets.as_ref().unwrap().sim.as_ref() else {
 			assert!(
 				!gpu.capabilities().is_modern()
@@ -135,8 +140,10 @@ fn arbitrary_contacts_cannot_poison_the_field() {
 			if index % 192 >= 144 {
 				assert_eq!((solid, h), (1., 0.));
 			}
+
 			peak = peak.max(h.abs());
 		}
+
 		assert!(peak > 0.);
 	});
 }
