@@ -116,7 +116,7 @@ impl DeviceCode {
 					.aria_label("Device code")
 					.aria_required(true)
 					.placeholder("WDJB-MJHT")
-					.value(typed.get_untracked())
+					.value(typed.get())
 					.on_change(move |text| typed.set(text.to_owned()))
 					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
 			)

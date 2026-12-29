@@ -105,7 +105,7 @@ impl SignInState {
 							// Offers saved passkeys in the field's suggestions.
 							.autocomplete("username webauthn")
 							.placeholder(messages.email_placeholder())
-							.value(email.get_untracked())
+							.value(email.get())
 							.on_change(move |text| email.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.submit_email()))

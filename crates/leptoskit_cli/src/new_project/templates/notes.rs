@@ -138,7 +138,7 @@ impl Notes {
 						TextInput()
 							.aria_label("Note")
 							.placeholder("Write a note")
-							.value(draft.get_untracked())
+							.value(draft.get())
 							.on_change(move |text| {
 								draft.set(text.to_owned());
 								problem.set(None);

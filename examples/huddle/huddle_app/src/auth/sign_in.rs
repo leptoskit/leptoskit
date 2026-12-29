@@ -240,7 +240,7 @@ impl SignIn {
 					// Offers saved passkeys in the field's suggestions.
 					.autocomplete("username webauthn")
 					.placeholder("you@example.com")
-					.value(email.get_untracked())
+					.value(email.get())
 					.on_change(move |text| email.set(text.to_owned()))
 					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
 			)
@@ -416,7 +416,7 @@ impl SignIn {
 					.aria_label("Code")
 					.aria_required(true)
 					.placeholder("ABCD-EFGH")
-					.value(code.get_untracked())
+					.value(code.get())
 					.on_change(move |text| code.set(text.to_owned()))
 					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
 			)
@@ -479,7 +479,7 @@ impl SignIn {
 					.aria_label("Authenticator or recovery code")
 					.aria_required(true)
 					.placeholder("123456")
-					.value(code.get_untracked())
+					.value(code.get())
 					.on_change(move |text| code.set(text.to_owned()))
 					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
 			)

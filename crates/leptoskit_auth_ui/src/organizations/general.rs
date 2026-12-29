@@ -217,7 +217,7 @@ impl GeneralState {
 		let input = |label: String, value: String, signal: RwSignal<Option<String>>, refusal| {
 			TextInput()
 				.aria_label(label)
-				.value(signal.get_untracked().unwrap_or(value))
+				.value(signal.get().unwrap_or(value))
 				.on_change(move |text| signal.set(Some(text.to_owned())))
 				.submit_label(SubmitLabel::Go)
 				.on_key(on_enter_in(refusal, save.clone()))
@@ -487,7 +487,7 @@ impl GeneralState {
 					.aria_required(true)
 					.autocomplete("off")
 					.placeholder(name)
-					.value(typed.get_untracked())
+					.value(typed.get())
 					.on_change(move |text| typed.set(text.to_owned()))
 					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(send.clone()))

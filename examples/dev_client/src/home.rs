@@ -12,7 +12,6 @@ use leptoskit::native::ViewBox;
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::Get;
-use leptoskit::prelude::GetUntracked;
 use leptoskit::prelude::Heading;
 use leptoskit::prelude::RwSignal;
 use leptoskit::prelude::ScrollView;
@@ -146,7 +145,7 @@ pub fn home(session: Session) -> Element {
 				.capitalize(Capitalize::None)
 				.autocorrect(false)
 				.autocomplete("off")
-				.value(typed.get_untracked())
+				.value(typed.get())
 				.placeholder("Paste the full address")
 				.on_change(move |text| typed.set(text.to_owned())),
 		);

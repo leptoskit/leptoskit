@@ -20,6 +20,7 @@ use leptoskit_native::components::View;
 use leptoskit_query::ErrorArgs;
 use leptoskit_query::MutateCallbacks;
 use leptoskit_query::SuccessArgs;
+use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::Set;
 
@@ -77,7 +78,7 @@ impl SignInState {
 					.keyboard(Keyboard::Email)
 					.autocomplete("username")
 					.placeholder(messages.email_placeholder())
-					.value(email.get_untracked())
+					.value(email.get())
 					.on_change(move |text| email.set(text.to_owned()))
 					.class(appearance.class(Part::Input)),
 			))
@@ -88,7 +89,7 @@ impl SignInState {
 					.aria_label(password_label)
 					.aria_required(true)
 					.autocomplete("current-password")
-					.value(password.get_untracked())
+					.value(password.get())
 					.on_change(move |text| password.set(text.to_owned()))
 					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.sign_in_with_password()))
@@ -143,7 +144,7 @@ impl SignInState {
 			.aria_label(password_label.clone())
 			.aria_required(true)
 			.autocomplete("new-password")
-			.value(password.get_untracked())
+			.value(password.get())
 			.on_change(move |text| password.set(text.to_owned()))
 			.submit_label(SubmitLabel::Go)
 			.on_key(on_enter(move || this.reset_password()))
@@ -159,7 +160,7 @@ impl SignInState {
 					.aria_required(true)
 					.autocomplete("one-time-code")
 					.placeholder(messages.code_placeholder())
-					.value(code.get_untracked())
+					.value(code.get())
 					.on_change(move |text| code.set(text.to_owned()))
 					.class(appearance.class(Part::CodeInput)),
 			))

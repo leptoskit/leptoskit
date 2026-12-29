@@ -423,7 +423,7 @@ impl Proof {
 								.aria_required(true)
 								.keyboard(Keyboard::Text)
 								.autocomplete("one-time-code")
-								.value(code.get_untracked())
+								.value(code.get())
 								.on_change(move |text| code.set(text.to_owned()))
 								.submit_label(SubmitLabel::Go)
 								.on_key(on_enter(move || this.with_code()))

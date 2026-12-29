@@ -244,7 +244,7 @@ impl SetupLinkState {
 							.aria_label(label)
 							.keyboard(Keyboard::Email)
 							.autocomplete("off")
-							.value(email.get_untracked())
+							.value(email.get())
 							.on_change(move |text| email.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(make))

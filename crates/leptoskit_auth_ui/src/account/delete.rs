@@ -13,7 +13,6 @@ use leptoskit_query::MutateCallbacks;
 use leptoskit_query::MutationHandle;
 use leptoskit_query::use_mutation;
 use leptoskit_reactive::Get;
-use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
@@ -79,7 +78,7 @@ impl DeleteState {
 						.aria_required(true)
 						.autocomplete("off")
 						.placeholder(phrase)
-						.value(typed.get_untracked())
+						.value(typed.get())
 						.on_change(move |text| typed.set(text.to_owned()))
 						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter({
