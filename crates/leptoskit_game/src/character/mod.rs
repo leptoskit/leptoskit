@@ -807,9 +807,6 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 		});
 	});
 
-	// It knows where the colliders of this world are, so it stays with it.
-	scratch.ground = std::mem::take(world.get_or_insert_default());
-
 	if holds_feet {
 		scratch.ground.survey(world);
 	}
@@ -820,7 +817,10 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 		}
 	}
 
-	*world.get_or_insert_default() = std::mem::take(&mut scratch.ground);
+	if holds_feet {
+		scratch.ground.leave(world);
+	}
+
 	scratch.people = people;
 }
 

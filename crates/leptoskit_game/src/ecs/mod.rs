@@ -71,6 +71,17 @@ struct CachedBundle {
 	len: usize,
 }
 
+/// What was looked at of the entities with two components, for
+/// [`EcsStore::for_each_written`].
+#[derive(Debug, Default)]
+pub(crate) struct Looked {
+	/// How often the two columns of each archetype had been written to.
+	writes: Vec<[u64; 2]>,
+	/// What was written after this change tick may be new. `None` before the
+	/// first look.
+	since: Option<u32>,
+}
+
 /// Core archetype-ECS storage owned by [`World`](crate::World).
 pub(crate) struct EcsStore {
 	pub entities: EntityAllocator,
@@ -463,21 +474,53 @@ impl EcsStore {
 		}
 	}
 
-	/// How many entities match read-only query `Q`.
-	pub fn count<Q: ReadQuery>(&self) -> usize {
-		let mut masks = FilterMasks::default();
-		Q::init(&self.registry, &mut masks);
-
-		if masks.missing_required_type {
+	/// Visits every entity with an `A` and a `B` where either was written since
+	/// the last look with this `looked`. Returns how many have both.
+	pub fn for_each_written<A: Component, B: Component>(
+		&self,
+		looked: &mut Looked,
+		mut f: impl FnMut(Entity, &A, &B),
+	) -> usize {
+		let (Some(id_a), Some(id_b)) = (self.registry.id_of::<A>(), self.registry.id_of::<B>())
+		else {
 			return 0;
+		};
+		let since = looked.since;
+		let mut count = 0;
+		looked.writes.resize(self.archetypes.len(), [0; 2]);
+
+		for (arch, known) in self.archetypes.as_slice().iter().zip(&mut looked.writes) {
+			let (Some(a), Some(b)) = (arch.column_index(id_a), arch.column_index(id_b)) else {
+				continue;
+			};
+			let a = downcast_col::<A>(arch.columns[a].as_ref());
+			let b = downcast_col::<B>(arch.columns[b].as_ref());
+			let writes = [a.writes(), b.writes()];
+			count += arch.len();
+
+			if std::mem::replace(known, writes) == writes {
+				continue;
+			}
+
+			let (ticks_a, ticks_b) = (a.ticks_ref(), b.ticks_ref());
+			let is_new = |row: usize| {
+				since.is_none_or(|since| {
+					ticks_a.get(row).is_changed(since) || ticks_b.get(row).is_changed(since)
+				})
+			};
+			let rows = arch.entities.iter().zip(a.as_slice()).zip(b.as_slice());
+
+			for (row, ((entity, a), b)) in rows.enumerate() {
+				if is_new(row) {
+					f(*entity, a, b);
+				}
+			}
 		}
 
-		self.archetypes
-			.as_slice()
-			.iter()
-			.filter(|archetype| masks.matches(archetype))
-			.map(|archetype| archetype.entities.len())
-			.sum()
+		// The tick goes on when the next system starts. Until then, what is
+		// written has this one.
+		looked.since = Some(self.change_tick.wrapping_sub(1));
+		count
 	}
 
 	/// Visits every entity matching mutable query `Q` and filter `F`.
@@ -786,5 +829,76 @@ impl<'a> EcsReadView<'a> {
 		let arch = self.store.archetypes.as_slice().get(arch_idx)?;
 		let col_idx = arch.column_index(comp_id)?;
 		Some(arch.column_slice::<T>(col_idx))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// What [`EcsStore::for_each_written`] visits of the numbers with a letter,
+	/// and how many there are.
+	fn written(store: &EcsStore, looked: &mut Looked) -> (Vec<u32>, usize) {
+		let mut seen = Vec::new();
+		let count = store.for_each_written(looked, |_, number: &u32, _: &char| seen.push(*number));
+
+		(seen, count)
+	}
+
+	#[test]
+	fn a_look_visits_what_was_written_since_the_last_one() {
+		let mut store = EcsStore::default();
+		let mut looked = Looked::default();
+		assert_eq!(written(&store, &mut looked), (vec![], 0));
+		let one = store.spawn((1_u32, 'a'));
+		store.spawn((2_u32, 'b'));
+		store.spawn((3_u32,));
+		assert_eq!(written(&store, &mut looked), (vec![1, 2], 2));
+		assert_eq!(written(&store, &mut looked), (vec![], 2));
+
+		// Written in the tick of the last look, so all of that tick are new.
+		*store.get_component_mut::<char>(one).unwrap() = 'c';
+		assert_eq!(written(&store, &mut looked), (vec![1, 2], 2));
+
+		store.bump_tick();
+		assert_eq!(written(&store, &mut looked), (vec![], 2));
+		*store.get_component_mut::<u32>(one).unwrap() = 4;
+		assert_eq!(written(&store, &mut looked), (vec![4], 2));
+		assert_eq!(written(&store, &mut looked), (vec![], 2));
+	}
+
+	#[test]
+	fn every_way_to_write_counts() {
+		let mut store = EcsStore::default();
+		let mut looked = Looked::default();
+		let one = store.spawn((1_u32, 'a'));
+		let other = store.spawn((2_u32,));
+		let mut seen_after = |store: &mut EcsStore, write: &dyn Fn(&mut EcsStore)| {
+			store.bump_tick();
+			written(store, &mut looked);
+			store.bump_tick();
+			write(store);
+			written(store, &mut looked).0
+		};
+		let seen = seen_after(&mut store, &|store| {
+			store.insert_component(one, 3_u32);
+		});
+		assert_eq!(seen, [3]);
+		let seen = seen_after(&mut store, &|store| {
+			store.insert_component(other, 'b');
+		});
+		assert_eq!(seen, [2]);
+		let seen = seen_after(&mut store, &|store| {
+			store.spawn_batch([(5_u32, 'c'), (6_u32, 'd')]);
+		});
+		assert_eq!(seen, [5, 6]);
+		let seen = seen_after(&mut store, &|store| {
+			store.for_each_write::<&mut u32, ()>(0, |number| *number += 10);
+		});
+		assert_eq!(seen, [13, 12, 15, 16]);
+		let seen = seen_after(&mut store, &|store| {
+			store.for_each_chunk_2::<u32, char>(|numbers, _| numbers[0] = 7);
+		});
+		assert_eq!(seen, [7, 12, 15, 16], "a whole column is lent out");
 	}
 }

@@ -41,6 +41,8 @@ mod interpolate;
 mod overlay;
 pub mod physics;
 mod project;
+#[cfg(test)]
+mod random_world;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod raster;
 #[cfg(any(
