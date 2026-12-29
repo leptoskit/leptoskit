@@ -49,7 +49,9 @@ pub(crate) fn fallback_tangent(normal: Vec3) -> Vec3 {
 /// Generates area- and angle-weighted MikkTSpace-compatible vertex tangents
 /// (`xyz` unit tangent + `w` bitangent handedness `±1.0`), packed as `Snorm8x4`.
 ///
-/// Matches glTF 2.0's `TANGENT` convention: `B = cross(N, T.xyz) * T.w`.
+/// Matches glTF 2.0's `TANGENT` convention: `B = cross(N, T.xyz) * T.w`. `B`
+/// points up the image, as a normal map's green does. Texture coordinates run
+/// down it.
 #[must_use]
 pub(crate) fn generate_tangents(
 	positions: &[Vec3],
@@ -119,7 +121,8 @@ pub(crate) fn generate_tangents(
 		let ortho = t - n * n.dot(t);
 
 		if let Some(unit_t) = ortho.try_normalize() {
-			let handedness = if n.cross(unit_t).dot(tan2[i]) < 0.0 {
+			let up_the_image = -tan2[i];
+			let handedness = if n.cross(unit_t).dot(up_the_image) < 0.0 {
 				-1.0
 			} else {
 				1.0
@@ -150,17 +153,18 @@ mod tests {
 			Vec3::new(0.0, 1.0, 0.0),
 		];
 		let normals = [Vec3::Z; 4];
+		// The image stands upright on the square, so its first row is at the top.
 		let uvs_standard = [
-			Vec2::new(0.0, 0.0),
-			Vec2::new(1.0, 0.0),
-			Vec2::new(1.0, 1.0),
 			Vec2::new(0.0, 1.0),
+			Vec2::new(1.0, 1.0),
+			Vec2::new(1.0, 0.0),
+			Vec2::new(0.0, 0.0),
 		];
 		let uvs_mirrored = [
-			Vec2::new(1.0, 0.0),
-			Vec2::new(0.0, 0.0),
-			Vec2::new(0.0, 1.0),
 			Vec2::new(1.0, 1.0),
+			Vec2::new(0.0, 1.0),
+			Vec2::new(0.0, 0.0),
+			Vec2::new(1.0, 0.0),
 		];
 		let indices = [0, 1, 2, 0, 2, 3];
 

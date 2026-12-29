@@ -39,6 +39,8 @@ pub struct Card {
 	/// Where its first and second texture coordinates are at its corners:
 	/// lower left, lower right, upper right, and upper left.
 	pub uvs: [[[f32; 2]; 4]; 2],
+	/// The tangent at every corner, if the file has any.
+	pub tangent: Option<[f32; 4]>,
 	/// A glTF material, without its braces.
 	pub material: String,
 	/// The image files its textures `0`, `1`, and so on show.
@@ -56,6 +58,7 @@ impl Card {
 		Self {
 			side,
 			uvs: [uvs; 2],
+			tangent: None,
 			material: material.to_owned(),
 			images: images.to_vec(),
 		}
@@ -83,6 +86,12 @@ impl Card {
 		let [first, second] = self
 			.uvs
 			.map(|uvs| builder.floats(uvs.as_flattened(), 2, false));
+		let tangent = self.tangent.map_or_else(String::new, |tangent| {
+			format!(
+				r#","TANGENT":{}"#,
+				builder.floats(&tangent.repeat(4), 4, false)
+			)
+		});
 		let index = builder.u16s(&[0, 1, 2, 0, 2, 3], 1);
 
 		let images: Vec<String> = self
@@ -97,7 +106,7 @@ impl Card {
 			r#""asset":{{"version":"2.0"}},
 "scenes":[{{"nodes":[0]}}],
 "nodes":[{{"name":"card","mesh":0}}],
-"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{first},"TEXCOORD_1":{second}}},"indices":{index},"material":0}}]}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{first},"TEXCOORD_1":{second}{tangent}}},"indices":{index},"material":0}}]}}],
 "images":[{}],
 "textures":[{}],
 "materials":[{{{}}}]"#,
