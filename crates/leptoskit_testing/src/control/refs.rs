@@ -792,7 +792,8 @@ impl ExecutionContext {
 				if self.target.kind == TargetKind::Macos
 					&& found.entry.role.as_deref() == Some("menuitem") =>
 			{
-				mouse::click_in_menu(self.driver()?, x, found.y)
+				let place = Point { x, y: found.y };
+				mouse::click_in_menu(self.driver()?, &found.entry, place)
 			}
 			SnapshotSource::Driver => self.driver()?.tap_at(x, found.y),
 		}

@@ -96,7 +96,7 @@ navbar "General"
 
 Open the app first: `lk device open TextEdit --kind macos --show`. The commands after it, from the same directory, are for that app: `lk device tap @e3 --kind macos --show`. `--app Preview` turns to another one. In a document, start with `open_app`, or name the app in the target: `{ "kind": "macos", "application": "TextEdit" }`. `lk device apps --kind macos` lists what is installed. For another Mac, add `--remote <name>`. Commands work with the app as it is and leave it open. They move the real mouse, so don't use a Mac that someone is working on without asking.
 
-- **Menus:** `tap File`, then tap the item in the snapshot that follows, which shows only the open menu. `escape` closes it. Shortcuts are quicker: `press_key cmd+s`, `cmd+shift+s`, `cmd+n`, `cmd+z`.
+- **Menus:** `tap File`, then tap the item in the snapshot that follows, which shows only the open menu, with the items that need `option` too, such as "Save As…": tap them like the others. `escape` closes it. Shortcuts are quicker: `press_key cmd+s`, `cmd+shift+s`, `cmd+n`, `cmd+z`.
 - **Right click:** `hold` without a duration. **Double click:** `double-tap` (or `double-click`), which opens a file in Finder and selects a word in a text. `enter` renames what is selected in Finder.
 - **Pop-up menus and sliders:** `enter_text` with the name of the choice, or with `"70%"`.
 - **Typing:** prefer `enter_text` to `type_text`: it types again when letters got lost on the way. If it says `which made "…" of it`, the input changed the text itself.

@@ -1793,6 +1793,50 @@ fn a_picture_of_a_mac_shows_only_the_app() {
 	assert!(!is_shown(40, 23) && !is_shown(39, 100) && !is_shown(439, 99));
 }
 
+/// "Save As…" is where "Duplicate" is, and shows only with `option`. Which of
+/// the two is there tells the one that the mouse marks.
+#[test]
+fn an_item_that_shows_only_with_option_is_clicked_with_it() {
+	let both = MAC_MENU
+		.replace("Weekly", "Save As…")
+		.replace("Monthly", "Duplicate")
+		.replace(r#"y="147""#, r#"y="125""#);
+	let marked = both.replace(
+		r#""Duplicate" enabled="true" selected="false""#,
+		r#""Duplicate" enabled="true" selected="true""#,
+	);
+	let click = |name: &str| {
+		let (requests, said) = on_the_mac(
+			Step::Tap {
+				locator: Locator::Text(name.to_owned()),
+			},
+			vec![
+				mac_screen(200, &both),
+				mac_screen(200, &both),
+				reply(EXECUTE, Value::Null),
+				mac_screen(200, &both),
+				mac_screen(200, &marked),
+				reply(EXECUTE, Value::Null),
+				reply("DELETE /session/s ", Value::Null),
+			],
+		);
+		assert_eq!(said, Ok(format!("tapped menuitem {name:?} at 240,136")));
+		assert_eq!(
+			mac_command(&requests[5]),
+			("macos: hover", &json!({"x": 240, "y": 136}))
+		);
+		let (command, how) = mac_command(&requests[8]);
+		assert_eq!(command, "macos: click");
+		how.clone()
+	};
+
+	assert_eq!(click("Duplicate"), json!({"x": 240, "y": 136}));
+	assert_eq!(
+		click("Save As…"),
+		json!({"x": 240, "y": 136, "keyModifierFlags": 8})
+	);
+}
+
 #[test]
 fn an_item_of_a_closed_menu_says_where_it_is() {
 	let (_, said) = on_the_mac(

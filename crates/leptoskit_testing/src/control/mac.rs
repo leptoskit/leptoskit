@@ -371,6 +371,29 @@ pub(super) fn menu_item_again(tree: &str, item: MenuItem) -> Option<MenuItem> {
 	menu_items(tree).into_iter().find(|now| now.nth == item.nth)
 }
 
+/// The names of the items at one place of an open menu, and whether the mouse
+/// is over each. There can be more than one: "Save As…" takes the place of
+/// "Duplicate" while `option` is held.
+pub(super) fn names_in_menu_at(tree: &str, point: Point) -> Vec<(String, bool)> {
+	let Ok(doc) = parse_tree(tree) else {
+		return Vec::new();
+	};
+	let is_there = |node: &Node<'_, '_>| {
+		node.is_element()
+			&& kind(*node) == "MenuItem"
+			&& frame(*node).contains(point.x, point.y)
+			&& node.parent_element().is_some_and(is_open_menu)
+	};
+	let Some(item) = doc.root_element().descendants().rfind(is_there) else {
+		return Vec::new();
+	};
+
+	elements(item.parent_element().unwrap_or(item))
+		.filter(|node| kind(*node) == "MenuItem" && frame(*node) == frame(item))
+		.filter_map(|node| Some((name(node)?, is(node, "selected"))))
+		.collect()
+}
+
 /// The items of all open menus. A menu with more of them than there is room for
 /// has an arrow at the end that has the rest, and scrolls.
 fn menu_items(tree: &str) -> Vec<MenuItem> {
