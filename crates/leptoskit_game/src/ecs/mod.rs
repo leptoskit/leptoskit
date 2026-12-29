@@ -463,6 +463,23 @@ impl EcsStore {
 		}
 	}
 
+	/// How many entities match read-only query `Q`.
+	pub fn count<Q: ReadQuery>(&self) -> usize {
+		let mut masks = FilterMasks::default();
+		Q::init(&self.registry, &mut masks);
+
+		if masks.missing_required_type {
+			return 0;
+		}
+
+		self.archetypes
+			.as_slice()
+			.iter()
+			.filter(|archetype| masks.matches(archetype))
+			.map(|archetype| archetype.entities.len())
+			.sum()
+	}
+
 	/// Visits every entity matching mutable query `Q` and filter `F`.
 	pub fn for_each_write<Q: WriteQuery, F: QueryFilter>(
 		&mut self,

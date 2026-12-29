@@ -686,6 +686,27 @@ fn only_ground_is_stood_on() {
 }
 
 #[test]
+fn each_world_has_a_ground_of_its_own() {
+	let on_floor = |height: f32| {
+		let mut rig = Rig::new(adult("stand"), still);
+		let floor = Transform3d::from_xyz(0.0, height - 0.5, 0.0);
+		rig.app
+			.world_mut()
+			.spawn((floor, Collider::cuboid(Vec3::new(2.0, 0.5, 2.0))));
+		rig
+	};
+	let mut rig = on_floor(0.0);
+	rig.seconds(1.0);
+
+	// The same app goes on with another world, which has the same entities and
+	// has seen no step yet.
+	std::mem::swap(rig.app.world_mut(), on_floor(0.1).app.world_mut());
+	rig.seconds(1.0);
+	let heel = rig.on_bone("foot_l", HEEL).y;
+	assert!((heel - 0.1).abs() < 0.004, "{heel}");
+}
+
+#[test]
 fn ground_of_any_shape_holds_a_foot() {
 	let plane = Collider::plane(Vec3::Y, 0.02);
 	let mut rig = Rig::new(adult("stand"), |_, place| place.translation.y = 0.05);

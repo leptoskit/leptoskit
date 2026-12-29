@@ -82,7 +82,9 @@ fn allocations(people: usize, frames: usize) -> usize {
 
 	for _ in 0..people {
 		let character = Character::new(&body, &motions).playing("stand");
-		app.world_mut().spawn((Transform3d::IDENTITY, character));
+		let collider = Collider::capsule(0.3, 0.5);
+		app.world_mut()
+			.spawn((Transform3d::IDENTITY, collider, character));
 	}
 
 	let mut run = |frames: usize| {
@@ -97,8 +99,9 @@ fn allocations(people: usize, frames: usize) -> usize {
 		}
 	};
 
-	// The first change makes room for all that follow.
-	run(40);
+	// The first change of motion, and the first few metres, make room for all
+	// that follow.
+	run(600);
 	ALLOCATIONS.set(0);
 	COUNTING.set(true);
 	run(frames);
@@ -109,6 +112,6 @@ fn allocations(people: usize, frames: usize) -> usize {
 #[test]
 fn a_running_character_allocates_nothing() {
 	// The schedule allocates a little every frame, with or without characters.
-	let empty = allocations(0, 200);
-	assert_eq!(allocations(30, 200), empty);
+	let empty = allocations(0, 600);
+	assert_eq!(allocations(30, 600), empty);
 }
