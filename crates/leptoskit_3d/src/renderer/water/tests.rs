@@ -553,6 +553,10 @@ fn a_wet_bank_shines_once_and_dries() {
 	});
 }
 
+// The wall, submerged face and meniscus tests read rows of this square target.
+const WALL_SIZE: u32 = 128;
+const WALL_WIDTH: usize = WALL_SIZE as usize;
+
 #[test]
 fn a_dark_wall_blocks_the_sky_in_rough_water() {
 	use crate::{Light, NodeId, ProceduralMaterial, Transform};
@@ -589,13 +593,14 @@ fn a_dark_wall_blocks_the_sky_in_rough_water() {
 				..Transform::IDENTITY
 			},
 		}]);
-		let tex = r.offscreen(128, 128).unwrap();
+		let tex = r.offscreen(WALL_SIZE, WALL_SIZE).unwrap();
 		let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-		let mut target = RenderTarget::new(&view, tex.format(), 128, 128);
+		let mut target = RenderTarget::new(&view, tex.format(), WALL_SIZE, WALL_SIZE);
+		let eye = Vec3::new(0., 0.5, 4.);
 		let views = [ViewParams {
-			view: glam::camera::rh::view::look_at_mat4(Vec3::new(0., 0.5, 4.), Vec3::ZERO, Vec3::Y),
+			view: glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y),
 			projection: glam::camera::rh::proj::directx::perspective(0.8, 1., 0.01, 50.),
-			viewport: [0., 0., 128., 128.],
+			viewport: [0., 0., WALL_SIZE as f32, WALL_SIZE as f32],
 		}];
 		target.views = &views;
 
@@ -606,7 +611,7 @@ fn a_dark_wall_blocks_the_sky_in_rough_water() {
 			r.advance(0.);
 			r.render_with_water(&target, &mut water).unwrap();
 			let pixels = read_half(gpu, water.hdr_scene().unwrap());
-			pixels.as_chunks::<128>().0[64..70]
+			pixels.as_chunks::<WALL_WIDTH>().0[64..70]
 				.iter()
 				.flat_map(|row| &row[44..84])
 				.map(|p| p[0])
@@ -618,19 +623,77 @@ fn a_dark_wall_blocks_the_sky_in_rough_water() {
 		assert!(open > 0.25, "sky {open}");
 		assert!(covered < 0.001, "wall {covered}, sky {open}");
 
-		// Still water reflects the wall to the very last pixel. A fade
-		// inside the frame paints a bright strip where the bank continues.
-		let mut water = water.motion(Vec2::ZERO, Vec2::ZERO, 0.);
+		// The wall continues beyond the image. Even the last column
+		// must stay dark when the wind bends a ray outside the mirror.
+		let close = [ViewParams {
+			view: glam::camera::rh::view::look_at_mat4(eye * 0.3, Vec3::ZERO, Vec3::Y),
+			..views[0]
+		}];
+		target.views = &close;
+		for wind in [Vec2::ZERO, Vec2::X * 2.] {
+			water = water.motion(Vec2::ZERO, wind, 0.);
+			r.render_with_water(&target, &mut water).unwrap();
+			let pixels = read_half(gpu, water.hdr_scene().unwrap());
+			for row in &pixels.as_chunks::<WALL_WIDTH>().0[64..70] {
+				assert!(
+					row[0][0] < 0.001 && row[WALL_WIDTH - 1][0] < 0.001,
+					"wind {wind:?}, edges {:?} {:?}",
+					row[0],
+					row[WALL_WIDTH - 1]
+				);
+			}
+		}
+	});
+}
+
+#[test]
+fn a_submerged_vertical_face_loses_blue_light() {
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		// A neutral, self-lit face isolates the path through the water.
+		// At 8 cm down even a vertical ray loses most of its blue light.
+		let white = crate::ProceduralMaterial::new().emissive([1.; 3], 1.);
+		let mut r = bank_box(
+			gpu,
+			white,
+			crate::Light {
+				intensity: 0.,
+				ambient: 0.,
+				..Default::default()
+			},
+		);
+		let mut water = water.motion(Vec2::ZERO, Vec2::ZERO, 0.).optics(Optics {
+			absorption: Vec3::new(0.1, 1., 20.),
+			scatter: Vec3::ZERO,
+			bed_tint: Vec3::ONE,
+			..Optics::TIDAL_CREEK
+		});
+		let tex = r.offscreen(WALL_SIZE, WALL_SIZE).unwrap();
+		let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+		let mut target = RenderTarget::new(&view, tex.format(), WALL_SIZE, WALL_SIZE);
+		let views = [ViewParams {
+			view: glam::camera::rh::view::look_at_mat4(
+				Vec3::new(0., 0.34, 1.),
+				Vec3::new(0., -0.08, 0.4),
+				Vec3::Y,
+			),
+			projection: glam::camera::rh::proj::directx::perspective(0.8, 1., 0.01, 5.),
+			viewport: [0., 0., WALL_SIZE as f32, WALL_SIZE as f32],
+		}];
+		target.views = &views;
 		r.render_with_water(&target, &mut water).unwrap();
 		let pixels = read_half(gpu, water.hdr_scene().unwrap());
-		for row in &pixels.as_chunks::<128>().0[64..70] {
-			assert!(
-				row[0][0] < 0.001 && row[127][0] < 0.001,
-				"edges {:?} {:?}",
-				row[0],
-				row[127]
-			);
-		}
+		let rows = pixels.as_chunks::<WALL_WIDTH>().0;
+		let dry = rows[WALL_WIDTH / 4][WALL_WIDTH / 2];
+		let wet = rows[WALL_WIDTH / 2][WALL_WIDTH / 2];
+		assert!(
+			dry[0] > 0.9 && (dry[2] - dry[0]).abs() < 0.01,
+			"dry {dry:?}"
+		);
+		assert!(wet[0] > 0.5 && wet[2] < 0.25 * wet[0], "submerged {wet:?}");
 	});
 }
 
@@ -657,10 +720,9 @@ fn the_contact_highlight_climbs_with_the_water() {
 				..Default::default()
 			},
 		);
-		const SIDE: u32 = 128;
-		let tex = r.offscreen(SIDE, SIDE).unwrap();
+		let tex = r.offscreen(WALL_SIZE, WALL_SIZE).unwrap();
 		let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-		let mut target = RenderTarget::new(&view, tex.format(), SIDE, SIDE);
+		let mut target = RenderTarget::new(&view, tex.format(), WALL_SIZE, WALL_SIZE);
 		let views = [ViewParams {
 			view: glam::camera::rh::view::look_at_mat4(
 				Vec3::new(0., 0.11, 0.6),
@@ -668,7 +730,7 @@ fn the_contact_highlight_climbs_with_the_water() {
 				Vec3::Y,
 			),
 			projection: glam::camera::rh::proj::directx::perspective(0.70, 1., 0.01, 5.),
-			viewport: [0., 0., 128., 128.],
+			viewport: [0., 0., WALL_SIZE as f32, WALL_SIZE as f32],
 		}];
 		target.views = &views;
 		// Against a black vertical wall, the uniform white sky should
@@ -679,7 +741,7 @@ fn the_contact_highlight_climbs_with_the_water() {
 			r.render_with_water(&target, &mut water).unwrap();
 			let pixels = read_half(gpu, water.hdr_scene().unwrap());
 			(40..65)
-				.filter(|&row| pixels[row * 128 + 64][0] > 0.135)
+				.filter(|&row| pixels[row * WALL_WIDTH + WALL_WIDTH / 2][0] > 0.135)
 				.collect::<Vec<_>>()
 		};
 		let low = line(0., &[]);
