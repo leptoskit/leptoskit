@@ -761,7 +761,7 @@ fn a_mirror_shows_the_sky_above_it() {
 
 /// A shader that is no part of the mesh shader, with a binding of its own in
 /// group 0. Its three pixels are the sky's light from `towards`, what a surface
-/// facing there gathers, and grey seen through 100 m of air there.
+/// facing there gathers, and grey seen through `towards.w` metres of air there.
 const ANOTHER_SHADER: &str = concat!(
 	include_str!("../shader/sky.wgsl"),
 	include_str!("../shader/globals.wgsl"),
@@ -771,6 +771,7 @@ const ANOTHER_SHADER: &str = concat!(
 @group(1) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(1) var environment: texture_cube<f32>;
 @group(1) @binding(2) var environment_sampler: sampler;
+@group(1) @binding(5) var air_colors: texture_2d<f32>;
 
 struct Corner {
 	@builtin(position) clip: vec4<f32>,
@@ -788,7 +789,7 @@ fn fs(in: Corner) -> @location(0) vec4<f32> {
 	var seen = array<vec3<f32>, 3>(
 		sky_radiance(towards.xyz, 0.0) * globals.light_color.w,
 		in.gathered,
-		haze(vec3<f32>(0.5), globals.camera.xyz + towards.xyz * 100.0),
+		haze(vec3<f32>(0.5), globals.camera.xyz + towards.xyz * towards.w),
 	);
 	return vec4<f32>(seen[u32(in.clip.x)], 1.0);
 }
@@ -796,7 +797,12 @@ fn fs(in: Corner) -> @location(0) vec4<f32> {
 );
 
 /// Draws [`ANOTHER_SHADER`] with the globals of `renderer`'s last frame.
-fn read_by_another_shader(gpu: &Gpu, renderer: &Renderer, towards: Vec3) -> [Vec3; 3] {
+fn read_by_another_shader(
+	gpu: &Gpu,
+	renderer: &Renderer,
+	towards: Vec3,
+	distance: f32,
+) -> [Vec3; 3] {
 	use wgpu::util::DeviceExt as _;
 
 	const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
@@ -813,7 +819,7 @@ fn read_by_another_shader(gpu: &Gpu, renderer: &Renderer, towards: Vec3) -> [Vec
 	});
 	let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
 		label: None,
-		contents: bytemuck::bytes_of(&towards.extend(0.0).to_array()),
+		contents: bytemuck::bytes_of(&towards.extend(distance).to_array()),
 		usage: wgpu::BufferUsages::UNIFORM,
 	});
 	let own = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -930,7 +936,8 @@ fn another_shader_has_the_same_sky() {
 	// Away from the clouds' edges, which the environment map softens.
 	for towards in [Vec3::new(-0.12, 0.37, -0.92), Vec3::new(0.25, 0.57, 0.78)] {
 		let towards = towards.normalize();
-		let [seen, gathered, through] = read_by_another_shader(gpu, &scene.renderer, towards);
+		let [seen, gathered, through] =
+			read_by_another_shader(gpu, &scene.renderer, towards, 100.0);
 		let expected = light.drawn().all_around(towards);
 		assert!(apart(seen, expected) < 0.05, "{seen} is not {expected}");
 
@@ -947,6 +954,38 @@ fn another_shader_has_the_same_sky() {
 			apart(through, expected) < 0.01,
 			"{through} is not {expected}"
 		);
+	}
+}
+
+/// The haze reads the sky from a table. Its steps must not show, least of all
+/// next to a low sun, where the sky is brightest and changes fastest.
+#[test]
+fn far_haze_is_the_sky_behind_it() {
+	let Some(gpu) = gpu() else { return };
+
+	for sky in [noon(), afternoon(), gold(), landing()] {
+		let sky = Sky {
+			visibility: 100.0,
+			..sky
+		}
+		.sanitized();
+		let light = SkyLight::new(&sky);
+		let mut scene = Scene::new(gpu, Some(sky), Vec3::NEG_Z, FOV);
+		scene.draw();
+		let sun = Quat::from_rotation_arc(Vec3::NEG_Z, sky.toward_sun.into());
+
+		// Outwards from the sun in a spiral, out of the glow at 0.45.
+		for step in 0..24 {
+			let (apart, turn) = (step as f32 * 0.021, step as f32 * 2.4);
+			let ray = Vec3::new(apart * turn.cos(), apart * turn.sin(), -1.0);
+			let towards = sun * ray.normalize();
+			let [.., seen] = read_by_another_shader(gpu, &scene.renderer, towards, 1_000.0);
+			let expected = light.drawn().color(towards, Clouds::get().near_horizon);
+			assert!(
+				self::apart(seen, expected) < 0.004,
+				"{apart} from the sun: {seen} is not {expected}"
+			);
+		}
 	}
 }
 

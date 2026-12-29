@@ -15,7 +15,7 @@ struct Sky {
 	// rgb: what the air adds next to the sun; w: how much the brighter of two
 	// colours is held back where they blend.
 	glow: vec4<f32>,
-	// xyz: towards the sun, unit length.
+	// xyz: towards the sun, unit length; w: one over `zenith.w`.
 	toward_sun: vec4<f32>,
 	// The light the ground sends up.
 	ground: vec4<f32>,

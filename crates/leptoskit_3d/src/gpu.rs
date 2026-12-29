@@ -744,6 +744,7 @@ impl Shared {
 				sampler_entry(2),
 				texture_entry(3, S::VERTEX | S::FRAGMENT, unfiltered, D::D2),
 				texture_entry(4, S::FRAGMENT, unfiltered, D::D2),
+				texture_entry(5, S::FRAGMENT, filtered, D::D2),
 			],
 		});
 		let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -907,6 +908,7 @@ impl Shared {
 						sampler_entry(2),
 						texture_entry(3, S::VERTEX | S::FRAGMENT, unfiltered, D::D2),
 						texture_entry(4, S::FRAGMENT, unfiltered, D::D2),
+						texture_entry(5, S::FRAGMENT, filtered, D::D2),
 					],
 				});
 			let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
