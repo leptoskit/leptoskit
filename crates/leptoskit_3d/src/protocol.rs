@@ -881,18 +881,24 @@ impl PunctualLight {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShadowConfig {
 	/// Enables real directional Cascaded Shadow Maps and local spot shadows.
+	/// In a scene that is already on screen they appear once their shaders are
+	/// compiled, which can take a second the first time an app runs.
 	pub enabled: bool,
 	/// Number of directional cascades (`1..=4`, default `4`).
 	pub cascades: u8,
-	/// Shadow map resolution per cascade in texels (`256..=4096`, default `1024`).
+	/// Shadow map resolution per cascade in texels (`256..=4096`, default
+	/// `1024`), rounded up to a multiple of 256.
 	pub resolution: u32,
 	/// Maximum view distance covered by directional cascades in metres (default `60.0`).
 	pub max_distance: f32,
 	/// Practical split scheme blend between uniform (0) and logarithmic (1) splits (default `0.75`).
 	pub split_lambda: f32,
-	/// Constant depth bias in shadow-map depth units (default `0.0005`).
+	/// More offset toward the sun, in metres (default `0.0`). The renderer
+	/// already keeps surfaces from shading themselves, by the size of each
+	/// map's own texels, so few scenes need this.
 	pub depth_bias: f32,
-	/// Normal-offset bias in world metres (default `0.02`).
+	/// More offset along the surface's normal, in metres (default `0.0`), on
+	/// the same terms.
 	pub normal_bias: f32,
 	/// PCF filter radius in shadow texels (default `1.5`).
 	pub pcf_radius: f32,
@@ -908,8 +914,8 @@ impl Default for ShadowConfig {
 			resolution: 1024,
 			max_distance: 60.0,
 			split_lambda: 0.75,
-			depth_bias: 0.0005,
-			normal_bias: 0.02,
+			depth_bias: 0.0,
+			normal_bias: 0.0,
 			pcf_radius: 1.5,
 			pcss_light_size: 0.0,
 		}
@@ -1108,8 +1114,9 @@ pub enum Op {
 		/// The print overrides.
 		print: PrintOverride,
 	},
-	/// Turns the soft shadow under a model instance on or off. Instances cast
-	/// one by default.
+	/// Turns a model instance's shadow on or off: the soft one under it, and the
+	/// one it casts into shadow maps. Instances cast one by default. A model the
+	/// ground is made of can leave its own out and still be shaded by others.
 	SetShadow {
 		/// The model instance.
 		node: NodeId,

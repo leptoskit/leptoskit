@@ -17,7 +17,7 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>) -> vec3<f32> {
 	let v_dot_h = clamp(dot(v, h), 0.0, 1.0);
 	let fresnel = specular_color + (1.0 - specular_color) * pow(1.0 - v_dot_h, 5.0);
 	let specular = distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * fresnel;
-	let sun = sun_visibility(in.world_depth.xyz, n, in.world_depth.w);
+	let sun = sun_visibility(in.world_depth.xyz, surface.geo_n, in.world_depth.w);
 	let direct = (diffuse_color * (1.0 - fresnel) / PI + specular)
 		* globals.light_color.rgb * globals.light_direction.w * n_dot_l * sun;
 	let punctual = punctual_light(

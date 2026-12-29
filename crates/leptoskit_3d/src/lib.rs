@@ -34,6 +34,8 @@ mod asset;
 #[cfg(feature = "renderer")]
 mod bvh;
 #[cfg(feature = "renderer")]
+mod casters;
+#[cfg(feature = "renderer")]
 pub mod compute_skin;
 
 #[cfg(feature = "renderer")]

@@ -5,7 +5,14 @@ use glam::Mat4;
 use glam::Vec3;
 use glam::Vec4;
 
+use crate::casters::CasterPipelines;
+use crate::casters::CasterVolume;
+use crate::casters::CasterVolumes;
+use crate::casters::FrameCasters;
+use crate::casters::MAX_CASCADES;
+use crate::casters::MAX_SHADOW_MAPS;
 use crate::gpu::Gpu;
+use crate::gpu::shadow_vertex_layouts;
 use crate::graph::GpuTimestampProfiler;
 use crate::protocol::PunctualLight;
 use crate::protocol::PunctualLightKind;
@@ -66,7 +73,9 @@ pub(crate) struct GpuPunctualLight {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct LightingHeader {
-	pub cascade_vp: [[[f32; 4]; 4]; 4],
+	pub to_light: [[f32; 4]; 4],
+	/// Each cascade's scale, then its offset: `Cascade` in the shader.
+	pub cascades: [[[f32; 4]; 2]; MAX_CASCADES],
 	pub cascade_splits: [f32; 4],
 	pub shadow_params: [f32; 4],
 	pub shadow_extra: [f32; 4],
@@ -80,7 +89,8 @@ impl Default for LightingHeader {
 	fn default() -> Self {
 		let identity = Mat4::IDENTITY.to_cols_array_2d();
 		Self {
-			cascade_vp: [identity; 4],
+			to_light: identity,
+			cascades: [[[0.0; 4]; 2]; MAX_CASCADES],
 			cascade_splits: [15.0, 30.0, 60.0, 120.0],
 			shadow_params: [0.0; 4],
 			shadow_extra: [4.0, 1.0 / 1024.0, 0.0, 0.0],
@@ -88,6 +98,36 @@ impl Default for LightingHeader {
 			cluster_params2: [1.0, 0.0, 0.0, 0.0],
 			local_shadow_vp: [identity; MAX_LOCAL_SHADOWS],
 			local_shadow_rect: [[0.0, 0.0, 0.25, 0.25]; MAX_LOCAL_SHADOWS],
+		}
+	}
+}
+
+impl LightingHeader {
+	/// Says where the sun's maps lie, and how to read them.
+	fn set_cascades(&mut self, cascades: &CsmCascades, config: &ShadowConfig, resolution: u32) {
+		self.to_light = cascades.to_light.to_cols_array_2d();
+		self.cascade_splits = cascades.splits;
+		self.shadow_params = [
+			f32::from(u8::from(config.enabled)),
+			config.depth_bias,
+			config.normal_bias,
+			config.pcf_radius,
+		];
+
+		// Undoes the light's axes, so that a scale and an offset are left.
+		let from_light = cascades.to_light.transpose();
+		let to_uv = Mat4::from_translation(Vec3::new(0.5, 0.5, 0.0))
+			* Mat4::from_scale(Vec3::new(0.5, -0.5, 1.0));
+
+		for (index, cascade) in self.cascades[..cascades.count].iter_mut().enumerate() {
+			let map = to_uv * cascades.matrices[index] * from_light;
+			let scale = Vec3::new(map.x_axis.x, map.y_axis.y, map.z_axis.z);
+			let raise = filter_reach(config, index, cascades.texels[index]);
+			let radius = filter_radius(config, index) / resolution as f32;
+			*cascade = [
+				scale.extend(raise).to_array(),
+				map.w_axis.truncate().extend(radius).to_array(),
+			];
 		}
 	}
 }
@@ -104,6 +144,8 @@ struct CullUniforms {
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
 struct ShadowPassUniform {
 	light_view_projection: [[f32; 4]; 4],
+	/// The least depth a vertex may have. See `shadow_csm.wgsl`.
+	least_depth: [f32; 4],
 }
 
 /// Result of computing directional Cascaded Shadow Map splits & texel-snapped matrices.
@@ -113,12 +155,71 @@ pub struct CsmCascades {
 	pub matrices: [Mat4; 4],
 	/// View-space far split distance per cascade (`0..4`).
 	pub splits: [f32; 4],
+	/// How wide one texel of each cascade is, in metres (`0..4`).
+	pub texels: [f32; 4],
+	/// From the world to the light's own axes, which every cascade shares: `+z`
+	/// toward the light.
+	pub to_light: Mat4,
 	/// Active cascade count (`1..=4`).
 	pub count: usize,
 }
 
+impl Default for CsmCascades {
+	fn default() -> Self {
+		Self {
+			matrices: [Mat4::IDENTITY; 4],
+			splits: [0.0; 4],
+			texels: [0.0; 4],
+			to_light: Mat4::IDENTITY,
+			count: 0,
+		}
+	}
+}
+
+/// How far toward the light a cascade keeps true depths, in metres beyond the
+/// sphere it covers. Casters farther off still count: they are drawn at the
+/// cascade's near plane.
+const CASTER_DEPTH: f32 = 20.0;
+
+/// The share of each cascade, at its far end, that eases into the next one:
+/// `CASCADE_BLEND` in `shader/shadows_cascaded.wgsl`.
+const CASCADE_BLEND: f32 = 0.1;
+
+/// How far from a point the shadow filter samples a cascade, in its texels.
+fn filter_radius(config: &ShadowConfig, cascade: usize) -> f32 {
+	config.pcf_radius * (1.0 + config.pcss_light_size * (cascade + 1) as f32 * 0.35)
+}
+
+/// How far a surface that the light grazes is raised for a cascade, in metres:
+/// as far as the filter reads, a texel more for the sampler's own blend, and half
+/// of one to spare.
+fn filter_reach(config: &ShadowConfig, cascade: usize, texel: f32) -> f32 {
+	(filter_radius(config, cascade) + 1.5) * texel
+}
+
+/// Where the corners of a view are, between two distances ahead of it, in the
+/// order [`CasterVolume::sun_on_slice`] takes them.
+fn slice_corners(inv_view: &Mat4, projection: &Mat4, start: f32, end: f32) -> [Vec3; 8] {
+	std::array::from_fn(|index| {
+		let ahead = if index < 4 { start } else { end };
+		let [x, y] = [0, 1].map(|axis| {
+			// Off-centre views, such as an eye of a headset, lean to a side.
+			let side = if index & (1 << axis) == 0 { -1.0 } else { 1.0 };
+			let scale = projection.col(axis)[axis];
+			let scale = scale.signum() * scale.abs().max(1.0e-4);
+			(side + projection.z_axis[axis]) / scale * ahead
+		});
+		inv_view.transform_point3(Vec3::new(x, y, -ahead))
+	})
+}
+
 /// Computes Practical Split Scheme cascade depths and texel-snapped orthographic
 /// light-space view-projection matrices for a right-handed `[0, 1]` Z projection.
+///
+/// Each cascade covers the smallest sphere, centred on the view's axis, around
+/// its slice of the view. A sphere looks the same however the view turns, so
+/// the texels keep their size, and they are snapped to a grid that is fixed in
+/// the world. Shadows then hold still while the camera moves.
 #[must_use]
 pub fn compute_csm_cascades(
 	view: Mat4,
@@ -133,10 +234,13 @@ pub fn compute_csm_cascades(
 	let max_dist = config.max_distance.clamp(near * 2.0, far.max(near * 2.0));
 	let lambda = config.split_lambda.clamp(0.0, 1.0);
 	let res = config.resolution.max(64) as f32;
+	let mut cascades = CsmCascades {
+		splits: [max_dist; 4],
+		count,
+		..CsmCascades::default()
+	};
 
-	let mut splits = [max_dist; 4];
-
-	for (i, split) in splits.iter_mut().take(count).enumerate() {
+	for (i, split) in cascades.splits.iter_mut().take(count).enumerate() {
 		let p = (i + 1) as f32 / count as f32;
 		let log_split = near * (max_dist / near).powf(p);
 		let uniform_split = near + (max_dist - near) * p;
@@ -144,90 +248,51 @@ pub fn compute_csm_cascades(
 	}
 
 	let inv_view = view.inverse();
-	let proj_x = projection.x_axis.x.abs().max(1.0e-4);
-	let proj_y = projection.y_axis.y.abs().max(1.0e-4);
+	let half_width = 1.0 / projection.x_axis.x.abs().max(1.0e-4);
+	let half_height = 1.0 / projection.y_axis.y.abs().max(1.0e-4);
+	// How far a corner of the view is from its axis, for each metre ahead.
+	let spread = half_width.hypot(half_height);
 	let light_dir = (-light_toward).normalize_or(Vec3::NEG_Y);
 	let up = if light_dir.y.abs() < 0.98 {
 		Vec3::Y
 	} else {
 		Vec3::Z
 	};
-
-	let mut matrices = [Mat4::IDENTITY; 4];
-	let mut prev_split = near;
+	// The light's axes, from the world's origin: a grid that never moves.
+	let to_light = look_to_rh(Vec3::ZERO, light_dir, up);
+	cascades.to_light = to_light;
+	let mut start = near;
 
 	for i in 0..count {
-		let split_far = splits[i];
-		let mut corners = [Vec3::ZERO; 8];
-		let mut center = Vec3::ZERO;
+		let end = cascades.splits[i];
+		// As far from the slice's near corners as from its far ones, or at the
+		// far end, where that would lie beyond it.
+		let ahead = (f32::midpoint(start, end) * (1.0 + spread * spread)).min(end);
+		let radius = (end - ahead).hypot(end * spread);
+		// Rounded, so that rounding errors never change a texel's size.
+		let radius = ((radius * 16.0).ceil() / 16.0).max(0.5);
+		let texel = radius * 2.0 / res;
 
-		for (z_idx, z_dist) in [prev_split, split_far].into_iter().enumerate() {
-			let half_w = z_dist / proj_x;
-			let half_h = z_dist / proj_y;
-
-			for (c_idx, (sx, sy)) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
-				.into_iter()
-				.enumerate()
-			{
-				let view_pt = Vec3::new(sx * half_w, sy * half_h, -z_dist);
-				let world_pt = inv_view.transform_point3(view_pt);
-				corners[z_idx * 4 + c_idx] = world_pt;
-				center += world_pt;
-			}
-		}
-
-		center *= 0.125;
-
-		// Bounding sphere radius gives rotationally invariant texel snapping.
-		let mut radius = 0.0_f32;
-
-		for c in &corners {
-			radius = radius.max(center.distance(*c));
-		}
-
-		let radius = (radius * 16.0).ceil() / 16.0;
-		let diameter = (radius * 2.0).max(1.0);
-		let texel_size = diameter / res;
-
-		let light_view = look_to_rh(center - light_dir * (radius * 4.0), light_dir, up);
-		let origin_ls = light_view.transform_point3(center);
-		let snapped_x = (origin_ls.x / texel_size).floor() * texel_size;
-		let snapped_y = (origin_ls.y / texel_size).floor() * texel_size;
-		let dx = snapped_x - origin_ls.x;
-		let dy = snapped_y - origin_ls.y;
-
-		let mut min_z = f32::INFINITY;
-		let mut max_z = f32::NEG_INFINITY;
-
-		for c in &corners {
-			let ls = light_view.transform_point3(*c);
-			min_z = min_z.min(ls.z);
-			max_z = max_z.max(ls.z);
-		}
-
-		// Right-handed view space looks down -Z: near plane is -max_z, far plane is -min_z.
-		let caster_pullback = (radius * 3.0).max(20.0);
-		let z_near = (-max_z - caster_pullback).max(0.1);
-
-		let z_far = (-min_z + radius).max(z_near + 1.0);
+		let center = to_light.transform_point3(inv_view.transform_point3(Vec3::NEG_Z * ahead));
+		let x = (center.x / texel).round() * texel;
+		let y = (center.y / texel).round() * texel;
+		// Right-handed view space looks down -Z.
+		let depth = -center.z;
 
 		let ortho = glam::camera::rh::proj::directx::orthographic(
-			-radius + dx,
-			radius + dx,
-			-radius + dy,
-			radius + dy,
-			z_near,
-			z_far,
+			x - radius,
+			x + radius,
+			y - radius,
+			y + radius,
+			depth - radius - CASTER_DEPTH,
+			depth + radius,
 		);
-		matrices[i] = ortho * light_view;
-		prev_split = split_far;
+		cascades.matrices[i] = ortho * to_light;
+		cascades.texels[i] = texel;
+		start = end;
 	}
 
-	CsmCascades {
-		matrices,
-		splits,
-		count,
-	}
+	cascades
 }
 
 fn look_to_rh(eye: Vec3, dir: Vec3, up: Vec3) -> Mat4 {
@@ -277,6 +342,141 @@ pub(crate) fn extract_near_far(projection: Mat4) -> (f32, f32) {
 	}
 }
 
+/// The shadow maps of one frame: where each looks, and so what can cast into
+/// it. Made before anything is drawn, because casters are gathered by it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ShadowPlan {
+	/// The sun's cascades.
+	cascades: CsmCascades,
+	/// The spot lights with a tile of the atlas, in tile order: which light,
+	/// and its tile's matrix.
+	spots: Vec<(usize, Mat4)>,
+	/// What can cast into each map: the cascades, then the tiles.
+	pub volumes: CasterVolumes,
+}
+
+impl ShadowPlan {
+	/// Plans the maps `config` asks for, around one view. With shadows off there
+	/// are none.
+	///
+	/// Where that view is `alone`, a cascade is only drawn with what can shade
+	/// the part of it that the view sees. Other views, such as the other eye or
+	/// a reflection, read more of the same maps.
+	pub fn update(
+		&mut self,
+		view: Mat4,
+		projection: Mat4,
+		alone: bool,
+		light_toward: Vec3,
+		punctual_lights: &[PunctualLight],
+		config: &ShadowConfig,
+	) {
+		self.cascades = CsmCascades::default();
+		self.spots.clear();
+		self.volumes.clear();
+
+		if !config.enabled {
+			return;
+		}
+
+		let (near, far) = extract_near_far(projection);
+		self.cascades = compute_csm_cascades(view, projection, near, far, light_toward, config);
+		self.spots.extend(
+			punctual_lights
+				.iter()
+				.take(MAX_PUNCTUAL_LIGHTS)
+				.enumerate()
+				.filter(|(_, light)| {
+					light.casts_shadow && matches!(light.kind, PunctualLightKind::Spot { .. })
+				})
+				.take(MAX_LOCAL_SHADOWS)
+				.map(|(index, light)| (index, compute_spot_shadow_matrix(light))),
+		);
+
+		let inv_view = view.inverse();
+		let mut start = near;
+
+		let cascades = &self.cascades;
+
+		for (index, matrix) in cascades.matrices[..cascades.count].iter().enumerate() {
+			let end = cascades.splits[index];
+			self.volumes.push(if alone {
+				let corners = slice_corners(&inv_view, &projection, start, end);
+				// A receiver is raised off its surface by as far as the filter
+				// reads, and then the filter reads as far again.
+				let margin = 2.0 * filter_reach(config, index, cascades.texels[index]);
+				CasterVolume::sun_on_slice(&corners, light_toward, margin)
+			} else {
+				CasterVolume::sun(matrix)
+			});
+			// The end of each cascade fades into the start of the next.
+			start = end * (1.0 - CASCADE_BLEND);
+		}
+
+		for (_, matrix) in &self.spots {
+			self.volumes.push(CasterVolume::spot(matrix));
+		}
+	}
+
+	/// How many maps there are.
+	pub fn maps(&self) -> usize {
+		self.cascades.count + self.spots.len()
+	}
+}
+
+/// The pipelines that draw shadow maps.
+struct ShadowPipelines {
+	/// For the sun, which casters may be nearer to than the map begins.
+	sun: CasterPipelines,
+	/// For lamps. What is nearer to one than its map begins, such as its own
+	/// shade, casts nothing.
+	spot: CasterPipelines,
+}
+
+impl ShadowPipelines {
+	fn new(
+		device: &wgpu::Device,
+		pass_layout: &wgpu::BindGroupLayout,
+		morph_layout: &wgpu::BindGroupLayout,
+		material_layout: &wgpu::BindGroupLayout,
+	) -> Self {
+		let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+			label: Some("leptoskit_3d csm shader"),
+			source: wgpu::ShaderSource::Wgsl(csm_shader_source().into()),
+		});
+		// Solid casters bind no material.
+		let [solid, cutout] = [None, Some(material_layout)].map(|material| {
+			device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+				label: Some("leptoskit_3d csm pipeline layout"),
+				bind_group_layouts: &[Some(pass_layout), Some(morph_layout), material],
+				immediate_size: 0,
+			})
+		});
+		let set = |unclipped: bool| {
+			let pipeline = |layout, entry, fragment, skinned| {
+				caster_pipeline(device, &shader, layout, entry, fragment, skinned, unclipped)
+			};
+			CasterPipelines {
+				solid: [
+					pipeline(&solid, "vs_shadow_static", None, false),
+					pipeline(&solid, "vs_shadow_skinned", None, true),
+				],
+				cutout: [
+					pipeline(&cutout, "vs_cutout_static", Some("fs_cutout"), false),
+					pipeline(&cutout, "vs_cutout_skinned", Some("fs_cutout"), true),
+				],
+			}
+		};
+		let spot = set(false);
+		let sun = if clamps_depth(device) {
+			set(true)
+		} else {
+			spot.clone()
+		};
+		Self { sun, spot }
+	}
+}
+
 /// Persistent GPU state for 4-cascade CSM, local spotlight shadow atlas, and
 /// 3D Clustered Forward+ light culling.
 pub(crate) struct ModernLightingState {
@@ -284,8 +484,8 @@ pub(crate) struct ModernLightingState {
 	cull_bgl: wgpu::BindGroupLayout,
 	cull_pipeline: wgpu::ComputePipeline,
 	shadow_pass_bgl: wgpu::BindGroupLayout,
-	shadow_static_pipeline: wgpu::RenderPipeline,
-	shadow_skinned_pipeline: wgpu::RenderPipeline,
+	/// None in a scene that has not asked for shadow maps.
+	shadow_pipelines: Option<ShadowPipelines>,
 	cull_uniforms_buf: wgpu::Buffer,
 	header_buf: wgpu::Buffer,
 	lights_buf: wgpu::Buffer,
@@ -303,19 +503,18 @@ pub(crate) struct ModernLightingState {
 	group3_bg: wgpu::BindGroup,
 	cull_bg: wgpu::BindGroup,
 	packed_lights: Vec<GpuPunctualLight>,
-	local_shadow_matrices: Vec<(usize, Mat4)>,
 }
 
 impl ModernLightingState {
-	/// Builds the Modern Forward+ lighting & shadow pipelines on `gpu`.
+	/// Builds the Modern Forward+ lighting pipelines on `gpu`, and with
+	/// `shadow_maps` the ones that draw those.
 	#[must_use]
 	#[allow(clippy::too_many_lines)]
 	pub fn new(
 		gpu: &Gpu,
 		morph_layout: &wgpu::BindGroupLayout,
-		vertex_layout: wgpu::VertexBufferLayout<'_>,
-		skin_layout: wgpu::VertexBufferLayout<'_>,
-		instance_layout: wgpu::VertexBufferLayout<'_>,
+		material_layout: &wgpu::BindGroupLayout,
+		shadow_maps: bool,
 	) -> Option<Self> {
 		let caps = gpu.capabilities();
 
@@ -404,76 +603,12 @@ impl ModernLightingState {
 				},
 			],
 		});
-		let shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-			label: Some("leptoskit_3d csm shader"),
-			source: wgpu::ShaderSource::Wgsl(csm_shader_source().into()),
-		});
-		let shadow_pipeline_layout =
-			device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-				label: Some("leptoskit_3d csm pipeline layout"),
-				bind_group_layouts: &[Some(&shadow_pass_bgl), Some(morph_layout)],
-				immediate_size: 0,
-			});
-
-		let depth_stencil = Some(wgpu::DepthStencilState {
-			format: DEPTH_FORMAT,
-			depth_write_enabled: Some(true),
-			depth_compare: Some(wgpu::CompareFunction::LessEqual),
-			stencil: wgpu::StencilState::default(),
-			bias: wgpu::DepthBiasState {
-				constant: 2,
-				slope_scale: 2.0,
-				clamp: 0.0,
-			},
-		});
-		let shadow_static_pipeline =
-			device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-				label: Some("leptoskit_3d csm static"),
-				layout: Some(&shadow_pipeline_layout),
-				vertex: wgpu::VertexState {
-					module: &shadow_shader,
-					entry_point: Some("vs_shadow_static"),
-					compilation_options: wgpu::PipelineCompilationOptions::default(),
-					buffers: &[Some(vertex_layout.clone()), Some(instance_layout.clone())],
-				},
-				primitive: wgpu::PrimitiveState {
-					cull_mode: None,
-					..wgpu::PrimitiveState::default()
-				},
-				depth_stencil: depth_stencil.clone(),
-				multisample: wgpu::MultisampleState::default(),
-				fragment: None,
-				multiview_mask: None,
-				cache: None,
-			});
-		let shadow_skinned_pipeline =
-			device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-				label: Some("leptoskit_3d csm skinned"),
-				layout: Some(&shadow_pipeline_layout),
-				vertex: wgpu::VertexState {
-					module: &shadow_shader,
-					entry_point: Some("vs_shadow_skinned"),
-					compilation_options: wgpu::PipelineCompilationOptions::default(),
-					buffers: &[
-						Some(vertex_layout),
-						Some(instance_layout),
-						Some(skin_layout),
-					],
-				},
-				primitive: wgpu::PrimitiveState {
-					cull_mode: None,
-					..wgpu::PrimitiveState::default()
-				},
-				depth_stencil,
-				multisample: wgpu::MultisampleState::default(),
-				fragment: None,
-				multiview_mask: None,
-				cache: None,
-			});
+		let shadow_pipelines = shadow_maps
+			.then(|| ShadowPipelines::new(device, &shadow_pass_bgl, morph_layout, material_layout));
 
 		let align = u64::from(device.limits().min_uniform_buffer_offset_alignment.max(256));
 		let shadow_pass_stride = (size_of::<ShadowPassUniform>() as u64).next_multiple_of(align);
-		let shadow_pass_slots = (4 + MAX_LOCAL_SHADOWS) as u64;
+		let shadow_pass_slots = MAX_SHADOW_MAPS as u64;
 
 		let cull_uniforms_buf = device.create_buffer(&wgpu::BufferDescriptor {
 			label: Some("leptoskit_3d cull uniforms"),
@@ -581,8 +716,7 @@ impl ModernLightingState {
 			cull_bgl,
 			cull_pipeline,
 			shadow_pass_bgl,
-			shadow_static_pipeline,
-			shadow_skinned_pipeline,
+			shadow_pipelines,
 			cull_uniforms_buf,
 			header_buf,
 			lights_buf,
@@ -600,8 +734,12 @@ impl ModernLightingState {
 			group3_bg,
 			cull_bg,
 			packed_lights: Vec::new(),
-			local_shadow_matrices: Vec::new(),
 		})
+	}
+
+	/// Whether it can draw shadow maps.
+	pub fn draws_shadow_maps(&self) -> bool {
+		self.shadow_pipelines.is_some()
 	}
 
 	/// Resizes the CSM texture array if `config.resolution` changed.
@@ -638,15 +776,11 @@ impl ModernLightingState {
 		view: Mat4,
 		projection: Mat4,
 		viewport: [f32; 4],
-		light_toward: Vec3,
 		punctual_lights: &[PunctualLight],
 		shadow_config: &ShadowConfig,
+		plan: &ShadowPlan,
 		data_view: &wgpu::TextureView,
-		draw_casters: impl FnMut(
-			&mut wgpu::RenderPass<'_>,
-			&wgpu::RenderPipeline,
-			&wgpu::RenderPipeline,
-		),
+		casters: FrameCasters<'_>,
 		mut profiler: Option<&mut GpuTimestampProfiler>,
 	) -> &'a wgpu::BindGroup {
 		let device = gpu.device();
@@ -657,16 +791,8 @@ impl ModernLightingState {
 		}
 
 		let (near, far) = extract_near_far(projection);
-		let cascades =
-			compute_csm_cascades(view, projection, near, far, light_toward, shadow_config);
-		let header = self.pack_lights_and_header(
-			&cascades,
-			near,
-			far,
-			viewport,
-			punctual_lights,
-			shadow_config,
-		);
+		let header =
+			self.pack_lights_and_header(plan, near, far, viewport, punctual_lights, shadow_config);
 
 		queue.write_buffer(&self.header_buf, 0, bytemuck::bytes_of(&header));
 
@@ -703,15 +829,7 @@ impl ModernLightingState {
 		}
 
 		if shadow_config.enabled {
-			self.record_shadow_passes(
-				device,
-				queue,
-				encoder,
-				&cascades,
-				data_view,
-				draw_casters,
-				profiler,
-			);
+			self.record_shadow_passes(device, queue, encoder, plan, data_view, casters, profiler);
 		}
 
 		let _ = &self.csm_texture;
@@ -721,7 +839,7 @@ impl ModernLightingState {
 
 	fn pack_lights_and_header(
 		&mut self,
-		cascades: &CsmCascades,
+		plan: &ShadowPlan,
 		near: f32,
 		far: f32,
 		viewport: [f32; 4],
@@ -729,39 +847,31 @@ impl ModernLightingState {
 		shadow_config: &ShadowConfig,
 	) -> LightingHeader {
 		self.packed_lights.clear();
-		self.local_shadow_matrices.clear();
 		let mut header = LightingHeader::default();
+		let cascades = &plan.cascades;
 
-		for (dst, mat) in header.cascade_vp.iter_mut().zip(&cascades.matrices) {
-			*dst = mat.to_cols_array_2d();
+		header.set_cascades(cascades, shadow_config, self.csm_resolution);
+
+		for (slot, (_, matrix)) in plan.spots.iter().enumerate() {
+			header.local_shadow_vp[slot] = matrix.to_cols_array_2d();
+			// The first row holds 1 / tan(half the cone's angle), so this is how
+			// wide a texel is, one metre from the lamp.
+			let texel =
+				2.0 / matrix.row(0).truncate().length().max(1.0e-4) / LOCAL_SHADOW_TILE_SIZE as f32;
+			header.local_shadow_rect[slot] = [
+				(slot % 4) as f32 * 0.25,
+				(slot / 4) as f32 * 0.25,
+				0.25,
+				texel,
+			];
 		}
 
-		header.cascade_splits = cascades.splits;
-		header.shadow_params = [
-			if shadow_config.enabled { 1.0 } else { 0.0 },
-			shadow_config.depth_bias,
-			shadow_config.normal_bias,
-			shadow_config.pcf_radius,
-		];
-
-		for light in punctual_lights.iter().take(MAX_PUNCTUAL_LIGHTS) {
-			let shadow_slot = if shadow_config.enabled
-				&& light.casts_shadow
-				&& matches!(light.kind, PunctualLightKind::Spot { .. })
-				&& self.local_shadow_matrices.len() < MAX_LOCAL_SHADOWS
-			{
-				let slot = self.local_shadow_matrices.len();
-				let vp = compute_spot_shadow_matrix(light);
-				header.local_shadow_vp[slot] = vp.to_cols_array_2d();
-				let tx = (slot % 4) as f32 * 0.25;
-				let ty = (slot / 4) as f32 * 0.25;
-				header.local_shadow_rect[slot] = [tx, ty, 0.25, 0.25];
-
-				self.local_shadow_matrices.push((slot, vp));
-				slot as f32
-			} else {
-				-1.0
-			};
+		for (index, light) in punctual_lights.iter().take(MAX_PUNCTUAL_LIGHTS).enumerate() {
+			let shadow_slot = plan
+				.spots
+				.iter()
+				.position(|(light, _)| *light == index)
+				.map_or(-1.0, |slot| slot as f32);
 
 			let (kind_id, extra0, extra1) = match light.kind {
 				PunctualLightKind::Point => (0.0, 0.0, 0.0),
@@ -794,7 +904,7 @@ impl ModernLightingState {
 		header.shadow_extra = [
 			cascades.count as f32,
 			1.0 / self.csm_resolution as f32,
-			shadow_config.pcss_light_size,
+			0.0,
 			self.packed_lights.len() as f32,
 		];
 		header.cluster_params = [
@@ -805,7 +915,7 @@ impl ModernLightingState {
 		];
 		header.cluster_params2 = [
 			viewport[3].max(1.0),
-			self.local_shadow_matrices.len() as f32,
+			plan.spots.len() as f32,
 			viewport[0],
 			viewport[1],
 		];
@@ -818,34 +928,33 @@ impl ModernLightingState {
 		device: &wgpu::Device,
 		queue: &wgpu::Queue,
 		encoder: &mut wgpu::CommandEncoder,
-		cascades: &CsmCascades,
+		plan: &ShadowPlan,
 		data_view: &wgpu::TextureView,
-		mut draw_casters: impl FnMut(
-			&mut wgpu::RenderPass<'_>,
-			&wgpu::RenderPipeline,
-			&wgpu::RenderPipeline,
-		),
+		casters: FrameCasters<'_>,
 		mut profiler: Option<&mut GpuTimestampProfiler>,
 	) {
+		let pipelines = self
+			.shadow_pipelines
+			.as_ref()
+			.expect("made when shadows are on");
+		let cascades = &plan.cascades;
 		let stride = self.shadow_pass_stride as usize;
-		let total_passes = cascades.count + self.local_shadow_matrices.len();
-		let mut staging = vec![0_u8; total_passes * stride];
+		let mut staging = vec![0_u8; plan.maps() * stride];
+		let suns = cascades.matrices[..cascades.count]
+			.iter()
+			.map(|matrix| (matrix, sun_least_depth(device)));
+		let spots = plan
+			.spots
+			.iter()
+			.map(|(_, matrix)| (matrix, NO_LEAST_DEPTH));
 
-		for (i, mat) in cascades.matrices.iter().take(cascades.count).enumerate() {
-			let u = ShadowPassUniform {
-				light_view_projection: mat.to_cols_array_2d(),
+		for ((matrix, least), slot) in suns.chain(spots).zip(staging.chunks_exact_mut(stride)) {
+			let uniform = ShadowPassUniform {
+				light_view_projection: matrix.to_cols_array_2d(),
+				least_depth: [least, 0.0, 0.0, 0.0],
 			};
-			let bytes = bytemuck::bytes_of(&u);
-			staging[i * stride..i * stride + bytes.len()].copy_from_slice(bytes);
-		}
-
-		for (idx, (_, vp)) in self.local_shadow_matrices.iter().enumerate() {
-			let u = ShadowPassUniform {
-				light_view_projection: vp.to_cols_array_2d(),
-			};
-			let bytes = bytemuck::bytes_of(&u);
-			let off = (cascades.count + idx) * stride;
-			staging[off..off + bytes.len()].copy_from_slice(bytes);
+			let bytes = bytemuck::bytes_of(&uniform);
+			slot[..bytes.len()].copy_from_slice(bytes);
 		}
 
 		queue.write_buffer(&self.shadow_pass_buf, 0, &staging);
@@ -871,8 +980,10 @@ impl ModernLightingState {
 
 		for (i, layer_view) in self.csm_layer_views.iter().take(cascades.count).enumerate() {
 			let offset = (i as u32) * (self.shadow_pass_stride as u32);
+			// A pass that only clears its map has no time to report.
 			let ts = profiler
 				.as_deref_mut()
+				.filter(|_| !casters.is_empty(i))
 				.and_then(|p| p.render_pass_timestamps(format!("csm_cascade_{i}")));
 			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 				label: Some("leptoskit_3d csm cascade"),
@@ -890,15 +1001,13 @@ impl ModernLightingState {
 				multiview_mask: None,
 			});
 			pass.set_bind_group(0, &shadow_pass_bg, &[offset]);
-			draw_casters(
-				&mut pass,
-				&self.shadow_static_pipeline,
-				&self.shadow_skinned_pipeline,
-			);
+			casters.draw(i, &mut pass, &pipelines.sun);
 		}
 
-		if !self.local_shadow_matrices.is_empty() {
-			let ts = profiler.and_then(|p| p.render_pass_timestamps("local_shadow_atlas"));
+		if !plan.spots.is_empty() {
+			let ts = profiler
+				.filter(|_| (cascades.count..plan.maps()).any(|map| !casters.is_empty(map)))
+				.and_then(|p| p.render_pass_timestamps("local_shadow_atlas"));
 			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 				label: Some("leptoskit_3d local shadow atlas"),
 				color_attachments: &[],
@@ -916,10 +1025,11 @@ impl ModernLightingState {
 			});
 			let tile = LOCAL_SHADOW_TILE_SIZE as f32;
 
-			for (idx, &(slot, _)) in self.local_shadow_matrices.iter().enumerate() {
+			for slot in 0..plan.spots.len() {
+				let map = cascades.count + slot;
 				let tx = (slot % 4) as f32 * tile;
 				let ty = (slot / 4) as f32 * tile;
-				let offset = ((cascades.count + idx) as u32) * (self.shadow_pass_stride as u32);
+				let offset = (map as u32) * (self.shadow_pass_stride as u32);
 
 				pass.set_viewport(tx, ty, tile, tile, 0.0, 1.0);
 				pass.set_scissor_rect(
@@ -929,14 +1039,79 @@ impl ModernLightingState {
 					LOCAL_SHADOW_TILE_SIZE,
 				);
 				pass.set_bind_group(0, &shadow_pass_bg, &[offset]);
-				draw_casters(
-					&mut pass,
-					&self.shadow_static_pipeline,
-					&self.shadow_skinned_pipeline,
-				);
+				casters.draw(map, &mut pass, &pipelines.spot);
 			}
 		}
 	}
+}
+
+/// Lets a vertex be as near as it likes.
+const NO_LEAST_DEPTH: f32 = -1.0e30;
+
+/// Whether the device can draw what is nearer than a map begins at the map's
+/// near plane, pixel by pixel.
+fn clamps_depth(device: &wgpu::Device) -> bool {
+	device
+		.features()
+		.contains(wgpu::Features::DEPTH_CLIP_CONTROL)
+}
+
+/// Where the device cannot clamp pixels, the vertex stage clamps corners. That
+/// bends a triangle that crosses the near plane, so it is second best.
+fn sun_least_depth(device: &wgpu::Device) -> f32 {
+	if clamps_depth(device) {
+		NO_LEAST_DEPTH
+	} else {
+		0.0
+	}
+}
+
+/// A pipeline that writes depth alone.
+///
+/// It has no depth bias. Receivers are moved instead, by the size of the map's
+/// own texels: see `shader/shadows_cascaded.wgsl`.
+fn caster_pipeline(
+	device: &wgpu::Device,
+	shader: &wgpu::ShaderModule,
+	layout: &wgpu::PipelineLayout,
+	vertex: &str,
+	fragment: Option<&str>,
+	skinned: bool,
+	unclipped_depth: bool,
+) -> wgpu::RenderPipeline {
+	let (vertices, skin, instances) = shadow_vertex_layouts(fragment.is_some());
+	let buffers = [Some(vertices), Some(instances), Some(skin)];
+	device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+		label: Some(vertex),
+		layout: Some(layout),
+		vertex: wgpu::VertexState {
+			module: shader,
+			entry_point: Some(vertex),
+			compilation_options: wgpu::PipelineCompilationOptions::default(),
+			buffers: if skinned { &buffers } else { &buffers[..2] },
+		},
+		primitive: wgpu::PrimitiveState {
+			cull_mode: None,
+			unclipped_depth,
+			..wgpu::PrimitiveState::default()
+		},
+		depth_stencil: Some(wgpu::DepthStencilState {
+			format: DEPTH_FORMAT,
+			depth_write_enabled: Some(true),
+			depth_compare: Some(wgpu::CompareFunction::LessEqual),
+			stencil: wgpu::StencilState::default(),
+			bias: wgpu::DepthBiasState::default(),
+		}),
+		multisample: wgpu::MultisampleState::default(),
+		fragment: fragment.map(|entry| wgpu::FragmentState {
+			module: shader,
+			entry_point: Some(entry),
+			compilation_options: wgpu::PipelineCompilationOptions::default(),
+			targets: &[],
+		}),
+		multiview_mask: None,
+		cache: None,
+	})
 }
 
 fn create_csm_texture(
@@ -948,7 +1123,7 @@ fn create_csm_texture(
 		size: wgpu::Extent3d {
 			width: resolution,
 			height: resolution,
-			depth_or_array_layers: 4,
+			depth_or_array_layers: MAX_CASCADES as u32,
 		},
 		mip_level_count: 1,
 		sample_count: 1,
@@ -960,7 +1135,7 @@ fn create_csm_texture(
 	let array_view = texture.create_view(&wgpu::TextureViewDescriptor {
 		dimension: Some(wgpu::TextureViewDimension::D2Array),
 		base_array_layer: 0,
-		array_layer_count: Some(4),
+		array_layer_count: Some(MAX_CASCADES as u32),
 		..wgpu::TextureViewDescriptor::default()
 	});
 	let layer_views = std::array::from_fn(|layer| {
@@ -1095,5 +1270,114 @@ mod tests {
 			"origin ndc = {ndc}"
 		);
 		assert!((0.0..=1.0).contains(&ndc.z), "origin z = {}", ndc.z);
+	}
+
+	/// A shadow's edge crawls when the texels under it move. They must stay put
+	/// in the world while the camera walks and turns.
+	#[test]
+	fn cascades_hold_still_while_the_camera_moves() {
+		let proj = glam::camera::rh::proj::directx::perspective(0.7, 16.0 / 9.0, 0.1, 400.0);
+		let config = ShadowConfig {
+			enabled: true,
+			cascades: 3,
+			resolution: 1536,
+			max_distance: 120.0,
+			..ShadowConfig::default()
+		};
+		let toward_sun = Vec3::new(0.3, 0.09, 0.95).normalize();
+		let cascades = |step: f32| {
+			let eye = Vec3::new(step * 0.013, 1.6 + step * 0.002, step * 0.031);
+			let look = Vec3::new((step * 0.01).sin(), -0.1, -(step * 0.01).cos());
+			let view = look_to_rh(eye, look, Vec3::Y);
+			compute_csm_cascades(view, proj, 0.1, 400.0, toward_sun, &config)
+		};
+		let still = cascades(0.0);
+
+		for step in 1..60 {
+			let moved = cascades(step as f32);
+
+			for index in 0..3 {
+				assert_eq!(moved.texels[index], still.texels[index], "a texel grew");
+				// Where one point falls among its map's texels.
+				let texel = |cascades: &CsmCascades| {
+					let at = cascades.matrices[index].transform_point3(Vec3::new(0.4, 0.0, -3.0));
+					at.truncate() * 1536.0 * 0.5
+				};
+				let by = texel(&moved) - texel(&still);
+				let off = (by - by.round()).abs().max_element();
+				assert!(
+					off < 0.02,
+					"step {step} moved cascade {index} by {off} texels"
+				);
+			}
+		}
+	}
+
+	/// The other eye and a reflection see beside the first view, and read the
+	/// same maps there.
+	#[test]
+	fn only_a_view_that_is_alone_leaves_out_what_shades_beside_it() {
+		let projection = glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 100.0);
+		let config = ShadowConfig {
+			enabled: true,
+			cascades: 1,
+			max_distance: 10.0,
+			..ShadowConfig::default()
+		};
+		let maps_with = |alone: bool, x: f32| {
+			let mut plan = ShadowPlan::default();
+			plan.update(Mat4::IDENTITY, projection, alone, Vec3::Y, &[], &config);
+			assert_eq!(plan.maps(), 1);
+			let at = Vec3::new(x, 0.0, -5.0);
+			plan.volumes.holding(&crate::asset::Aabb {
+				min: at - 0.1,
+				max: at + 0.1,
+			})
+		};
+
+		// At 5 m the view reaches 2.1 m to each side, and the map further.
+		for alone in [true, false] {
+			assert_eq!(maps_with(alone, 1.8), 1, "in the view");
+			assert_eq!(maps_with(alone, 40.0), 0, "past the map");
+		}
+
+		assert_eq!([true, false].map(|alone| maps_with(alone, -3.5)), [0, 1]);
+	}
+
+	/// Both maps are read where one cascade eases into the next.
+	#[test]
+	fn what_shades_the_end_of_a_cascade_is_drawn_in_the_next_one_too() {
+		let projection = glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 200.0);
+		let config = ShadowConfig {
+			enabled: true,
+			cascades: 2,
+			max_distance: 80.0,
+			..ShadowConfig::default()
+		};
+		let mut plan = ShadowPlan::default();
+		plan.update(Mat4::IDENTITY, projection, true, Vec3::Y, &[], &config);
+		let maps_at = |share: f32| {
+			let at = Vec3::NEG_Z * plan.cascades.splits[0] * share;
+			plan.volumes.holding(&crate::asset::Aabb {
+				min: at - 0.01,
+				max: at + 0.01,
+			})
+		};
+		assert_eq!([0.5, 0.95, 1.5].map(maps_at), [0b01, 0b11, 0b10]);
+	}
+
+	#[test]
+	fn the_filter_is_as_wide_as_the_config_says_and_grows_only_with_the_light() {
+		let mut config = ShadowConfig {
+			pcf_radius: 2.0,
+			..ShadowConfig::default()
+		};
+		assert_eq!(
+			[0, 3].map(|cascade| filter_radius(&config, cascade)),
+			[2.0; 2]
+		);
+		config.pcss_light_size = 1.0;
+		assert!(filter_radius(&config, 0) > 2.0);
+		assert!(filter_radius(&config, 3) > filter_radius(&config, 0));
 	}
 }

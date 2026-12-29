@@ -416,50 +416,50 @@ const _: () = {
 	assert!(size_of::<Vertex>() == 48);
 };
 
-const SHADOW_VERTEX_ATTRS: [wgpu::VertexAttribute; 2] =
-	wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-const SHADOW_SKIN_ATTRS: [wgpu::VertexAttribute; 2] =
-	wgpu::vertex_attr_array![12 => Uint16x4, 13 => Unorm16x4];
-const SHADOW_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = [
+/// What a solid caster needs of a vertex.
+const CASTER_VERTEX: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
+/// What a cut-out caster needs too: its texture coordinates, and the alpha of
+/// its colour.
+const CUTOUT_VERTEX: [wgpu::VertexAttribute; 3] = [
+	CASTER_VERTEX[0],
 	wgpu::VertexAttribute {
 		format: wgpu::VertexFormat::Float32x4,
-		offset: 0,
-		shader_location: 4,
+		offset: 24,
+		shader_location: 2,
 	},
 	wgpu::VertexAttribute {
-		format: wgpu::VertexFormat::Float32x4,
-		offset: 16,
-		shader_location: 5,
-	},
-	wgpu::VertexAttribute {
-		format: wgpu::VertexFormat::Float32x4,
-		offset: 32,
-		shader_location: 6,
-	},
-	wgpu::VertexAttribute {
-		format: wgpu::VertexFormat::Float32x4,
-		offset: 48,
-		shader_location: 7,
-	},
-	wgpu::VertexAttribute {
-		format: wgpu::VertexFormat::Uint32x4,
-		offset: 112,
-		shader_location: 11,
+		format: wgpu::VertexFormat::Unorm8x4,
+		offset: 40,
+		shader_location: 3,
 	},
 ];
+const CASTER_SKIN: [wgpu::VertexAttribute; 2] =
+	wgpu::vertex_attr_array![12 => Uint16x4, 13 => Unorm16x4];
+const CASTER_INSTANCE: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+	4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 11 => Uint32x4,
+];
 
-/// Vertex, skin, and instance buffer layouts for depth-only CSM & local shadow passes.
-pub(crate) fn shadow_vertex_layouts() -> (
+/// Vertex, skin, and instance buffer layouts for the shadow maps, for solid
+/// casters or for those their material cuts out.
+pub(crate) fn shadow_vertex_layouts(
+	cutout: bool,
+) -> (
 	wgpu::VertexBufferLayout<'static>,
 	wgpu::VertexBufferLayout<'static>,
 	wgpu::VertexBufferLayout<'static>,
 ) {
+	let vertex: &'static [wgpu::VertexAttribute] = if cutout {
+		&CUTOUT_VERTEX
+	} else {
+		&CASTER_VERTEX
+	};
+
 	(
-		buffer_layout::<crate::asset::Vertex>(wgpu::VertexStepMode::Vertex, &SHADOW_VERTEX_ATTRS),
-		buffer_layout::<crate::asset::SkinVertex>(wgpu::VertexStepMode::Vertex, &SHADOW_SKIN_ATTRS),
-		buffer_layout::<crate::upload::InstanceRecord>(
+		buffer_layout::<crate::asset::Vertex>(wgpu::VertexStepMode::Vertex, vertex),
+		buffer_layout::<crate::asset::SkinVertex>(wgpu::VertexStepMode::Vertex, &CASTER_SKIN),
+		buffer_layout::<crate::casters::CasterRecord>(
 			wgpu::VertexStepMode::Instance,
-			&SHADOW_INSTANCE_ATTRS,
+			&CASTER_INSTANCE,
 		),
 	)
 }
@@ -514,14 +514,24 @@ pub(crate) struct Shared {
 	assets: Mutex<UploadedAssets>,
 }
 
-/// Cache key for compiled render pipelines: `(target_format, samples, stencil, multiview_mask, forward_plus)`.
+/// Cache key for compiled render pipelines: `(target_format, samples, stencil, multiview_mask,
+/// forward_plus)`. The last says whether Forward+ pipelines read shadow maps.
 type PipelineKey = (
 	wgpu::TextureFormat,
 	u32,
 	bool,
 	Option<std::num::NonZeroU32>,
-	bool,
+	Option<bool>,
 );
+
+/// What sets one set of Forward+ pipelines apart.
+#[derive(Clone, Copy)]
+pub(crate) struct ForwardPlus<'a> {
+	/// The layout of `@group(3)`.
+	pub group3: &'a wgpu::BindGroupLayout,
+	/// Whether they read shadow maps: `SHADOW_MAPS` in the shader.
+	pub shadows: bool,
+}
 
 /// Uploaded copies by the address of the asset they copy, with a weak
 /// reference that tells when no scene holds it any more.
@@ -884,37 +894,42 @@ impl Shared {
 		stencil: bool,
 		multiview_mask: Option<std::num::NonZeroU32>,
 	) -> Arc<Pipelines> {
-		let mut pipelines = self
-			.pipelines
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
-		pipelines
-			.entry((format, samples, stencil, multiview_mask, false))
-			.or_insert_with(|| {
-				Arc::new(self.compile(device, format, samples, stencil, multiview_mask, None))
-			})
-			.clone()
+		self.compiled((format, samples, stencil, multiview_mask, None), || {
+			self.compile(device, format, samples, stencil, multiview_mask, None)
+		})
 	}
 
-	/// Forward+ pipelines (`@group(3)` CSM shadows + 3D Clustered Forward+ punctual lights).
+	/// Forward+ pipelines (`@group(3)` CSM shadows + 3D Clustered Forward+ punctual lights), with
+	/// or without shadow maps, compiled on first use.
 	pub fn forward_plus_pipelines(
 		&self,
 		device: &wgpu::Device,
-		group3_layout: &wgpu::BindGroupLayout,
+		forward_plus: ForwardPlus<'_>,
 		format: wgpu::TextureFormat,
 		samples: u32,
 		stencil: bool,
 	) -> Arc<Pipelines> {
-		let mut pipelines = self
-			.pipelines
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
-		pipelines
-			.entry((format, samples, stencil, None, true))
-			.or_insert_with(|| {
-				Arc::new(self.compile(device, format, samples, stencil, None, Some(group3_layout)))
-			})
-			.clone()
+		self.compiled(
+			(format, samples, stencil, None, Some(forward_plus.shadows)),
+			|| self.compile(device, format, samples, stencil, None, Some(forward_plus)),
+		)
+	}
+
+	/// The pipelines kept for `key`, or the ones `compile` makes. Nothing is
+	/// locked while it does, so another thread can go on drawing.
+	fn compiled(&self, key: PipelineKey, compile: impl FnOnce() -> Pipelines) -> Arc<Pipelines> {
+		let kept = || {
+			self.pipelines
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner)
+		};
+
+		if let Some(pipelines) = kept().get(&key) {
+			return pipelines.clone();
+		}
+
+		let pipelines = Arc::new(compile());
+		kept().entry(key).or_insert(pipelines).clone()
 	}
 
 	/// The device's copy of `asset`, uploaded on first use and kept while
@@ -957,7 +972,7 @@ impl Shared {
 	}
 
 	/// Compiles every pipeline for one target format, sample count, and
-	/// optional hardware stereo `multiview_mask` or Forward+ `@group(3)` layout.
+	/// optional hardware stereo `multiview_mask` or Forward+ lighting.
 	fn compile(
 		&self,
 		device: &wgpu::Device,
@@ -965,7 +980,7 @@ impl Shared {
 		samples: u32,
 		stencil: bool,
 		multiview_mask: Option<std::num::NonZeroU32>,
-		forward_plus_group3: Option<&wgpu::BindGroupLayout>,
+		forward_plus: Option<ForwardPlus<'_>>,
 	) -> Pipelines {
 		let multisample = wgpu::MultisampleState {
 			count: samples,
@@ -991,7 +1006,7 @@ impl Shared {
 							multisample,
 							stencil,
 							multiview_mask,
-							forward_plus_group3,
+							forward_plus,
 							variant,
 						),
 					)
@@ -1016,7 +1031,7 @@ impl Shared {
 		multisample: wgpu::MultisampleState,
 		stencil: bool,
 		multiview_mask: Option<std::num::NonZeroU32>,
-		forward_plus_group3: Option<&wgpu::BindGroupLayout>,
+		forward_plus: Option<ForwardPlus<'_>>,
 		variant: Variant,
 	) -> wgpu::RenderPipeline {
 		let vertex = wgpu::vertex_attr_array![
@@ -1054,12 +1069,15 @@ impl Shared {
 		let (layout, shader) = if multiview_mask.is_some() {
 			let mv = self.multiview(device);
 			(&mv.mesh_layout, &mv.mesh_shader)
-		} else if let Some(group3) = forward_plus_group3 {
-			let fp = self.forward_plus(device, group3);
+		} else if let Some(forward_plus) = forward_plus {
+			let fp = self.forward_plus(device, forward_plus.group3);
 			(&fp.mesh_layout, &fp.mesh_shader)
 		} else {
 			(&self.mesh_layout, &self.mesh_shader)
 		};
+
+		// Only the Forward+ shader has the constant.
+		let constants = forward_plus.map(|set| ("SHADOW_MAPS", f64::from(u8::from(set.shadows))));
 
 		device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label: Some("leptoskit_3d mesh"),
@@ -1099,7 +1117,10 @@ impl Shared {
 			fragment: Some(wgpu::FragmentState {
 				module: shader,
 				entry_point: Some("fs_mesh"),
-				compilation_options: wgpu::PipelineCompilationOptions::default(),
+				compilation_options: wgpu::PipelineCompilationOptions {
+					constants: constants.as_slice(),
+					..wgpu::PipelineCompilationOptions::default()
+				},
 				targets: &targets,
 			}),
 			multiview_mask,
