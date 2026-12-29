@@ -79,12 +79,22 @@ use tower_http::set_header::SetResponseHeader;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 mod health;
+pub mod receipts;
 pub mod service;
+pub mod verification;
 
 pub use health::Check;
 pub use health::GracefulShutdown;
 pub use health::Readiness;
 pub use health::SHUTDOWN_CHECK;
+pub use receipts::ReceiptSigner;
+pub use receipts::signed_receipts_middleware;
+pub use verification::VerificationAssets;
+pub use verification::VerificationRouterError;
+pub use verification::capability_manifest_from_config;
+pub use verification::strict_csp_from_capabilities;
+pub use verification::strict_csp_layer;
+pub use verification::verification_router;
 
 /// Configuration for [`serve`] and [`dev_router`].
 #[derive(Debug, Clone)]

@@ -8071,6 +8071,181 @@
         {
           "path": [
             "verify",
+            "live"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Verify a live web origin end-to-end (policy, transparency, assets, capabilities, CSP/SRI, and receipts)",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--key"
+              ],
+              "canonical_name": "--key",
+              "hidden": false,
+              "global": false,
+              "summary": "Pinned deployment public key in hex (repeat for multiple). Omit to read `[verify].deployment_keys` from `leptoskit.toml`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--repository"
+              ],
+              "canonical_name": "--repository",
+              "hidden": false,
+              "global": false,
+              "summary": "Expected canonical GitHub repository (`https://github.com/<owner>/<repo>`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--policy-origin"
+              ],
+              "canonical_name": "--policy-origin",
+              "hidden": false,
+              "global": false,
+              "summary": "Expected `https://` origin inside the signed policy when checking a local mirror or test server with `--allow-http`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--transparency-key"
+              ],
+              "canonical_name": "--transparency-key",
+              "hidden": false,
+              "global": false,
+              "summary": "Pinned Ed25519 transparency log public key in hex",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--receipt-path"
+              ],
+              "canonical_name": "--receipt-path",
+              "hidden": false,
+              "global": false,
+              "summary": "Optional API path (for example `/api/health`) to probe with a fresh nonce and verify its RFC 9421 / RFC 9530 signed HTTP receipt",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--receipt-key"
+              ],
+              "canonical_name": "--receipt-key",
+              "hidden": false,
+              "global": false,
+              "summary": "Pinned Ed25519 public key(s) in hex for verifying signed HTTP receipts. Defaults to `--key` when omitted",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--state"
+              ],
+              "canonical_name": "--state",
+              "hidden": false,
+              "global": false,
+              "summary": "State file remembering the newest policy sequence and transparency checkpoint seen so rollbacks and equivocation are refused",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--allow-http"
+              ],
+              "canonical_name": "--allow-http",
+              "hidden": false,
+              "global": false,
+              "summary": "Permit plain `http://` origins for local loopback testing",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit the structured verification report as JSON",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "origin",
+              "hidden": false,
+              "summary": "The live website or API origin to verify, such as `https://example.com`",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "verify",
             "graph"
           ],
           "hidden": false,
