@@ -1355,7 +1355,7 @@ fn compile_element_node(
 			.get_mut_if_set()
 			.and_then(|rare| rare.spans.take())
 	{
-		content_nodes.extend(spans.into_iter().map(compile_span));
+		content_nodes.extend(spans.into_iter().map(|span| compile_span(span, sheets)));
 	} else if let Some(text) = props.text.take()
 		&& !text.is_empty()
 	{
@@ -1462,7 +1462,9 @@ fn joined(mut content: Vec<VNode>, children: Vec<VNode>) -> Vec<VNode> {
 	content
 }
 
-fn compile_span(span: TextSpan) -> VNode {
+/// A run of text. Its look is a class with a rule in the scoped sheets, as an
+/// element's is, because a content policy may forbid `style` attributes.
+fn compile_span(span: TextSpan, sheets: &mut Sheets<'_>) -> VNode {
 	let style = styles::span_css(&span);
 	let safe_href = span
 		.href
@@ -1478,7 +1480,14 @@ fn compile_span(span: TextSpan) -> VNode {
 	}
 
 	if !style.is_empty() {
-		el.set_attr("style", style);
+		let scope = styles::span_scope(&style);
+
+		if sheets.needs(&scope) {
+			let sheet = styles::span_sheet(&scope, &style);
+			sheets.map.insert(scope.clone(), sheet);
+		}
+
+		el.set_attr("class", scope);
 	}
 
 	if !span.text.is_empty() {
