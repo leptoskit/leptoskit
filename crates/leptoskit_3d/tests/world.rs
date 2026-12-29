@@ -626,6 +626,43 @@ fn part_offsets_bend_skins_and_ride_on_clips() {
 }
 
 #[test]
+fn a_part_the_model_has_can_be_changed_however_many_it_lacks_were() {
+	let mut world = scene();
+	let lacking = (0..2_000).map(|index| format!("lacking {index}"));
+	world.apply(lacking.flat_map(|part| {
+		[
+			Op::SetPartVisible {
+				node: FIGURE,
+				part: part.clone(),
+				visible: false,
+			},
+			Op::SetPartOffset {
+				node: FIGURE,
+				part,
+				offset: Transform::from_translation(5.0, 0.0, 0.0),
+				seconds: 0.0,
+			},
+		]
+	}));
+	world.apply([
+		Op::SetPartVisible {
+			node: FIGURE,
+			part: "body".into(),
+			visible: false,
+		},
+		Op::SetPartOffset {
+			node: FIGURE,
+			part: "head".into(),
+			offset: Transform::from_translation(1.0, 0.0, 0.0),
+			seconds: 0.0,
+		},
+	]);
+	world.advance(0.0);
+	assert_eq!(hits(&mut world, 0.0, 0.8), [] as [Hit; 0]);
+	assert_eq!(parts(&hits(&mut world, 1.0, 1.8)), ["head"]);
+}
+
+#[test]
 fn part_offsets_sent_before_the_model_loads_apply_when_it_does() {
 	let mut world = World::new();
 	world.apply([

@@ -12,6 +12,7 @@
 //!
 //! It touches no GPU, so it runs the same for every host and in tests.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::Mat4;
@@ -31,6 +32,7 @@ use leptoskit_3d::SceneLimits;
 
 use crate::Error;
 use crate::ecs::Changed;
+use crate::ecs::Component;
 use crate::ecs::Entity;
 use crate::ecs::With;
 use crate::ecs::Without;
@@ -41,6 +43,9 @@ use crate::hierarchy::GlobalTransform;
 use crate::hierarchy::Transform3d;
 use crate::interpolate::Interpolation;
 use crate::interpolate::Placement;
+use crate::parts::HeldParts;
+use crate::parts::Parts3d;
+use crate::parts::Refused;
 use crate::propagate::Family;
 use crate::propagate::Roll;
 use crate::raster::DrawList;
@@ -84,6 +89,7 @@ struct Drawn {
 	tint: [f32; 4],
 	visible: bool,
 	play: Option<Play>,
+	parts: HeldParts,
 	/// The sync that last saw the entity.
 	seen: u64,
 }
@@ -97,6 +103,11 @@ impl Drawn {
 				fade: play.fade,
 			});
 		}
+	}
+
+	/// Puts back the parts of its model that a [`Parts3d`] changed.
+	fn release_parts(&mut self, ops: &mut Vec<Op>) {
+		self.parts.release(self.node, ops, |_| true);
 	}
 }
 
@@ -134,6 +145,8 @@ pub(crate) struct SceneSync {
 	drawn: FastMap<(Entity, Source), Drawn>,
 	/// The entities whose model is new to the scene.
 	arrived: Vec<Entity>,
+	/// What each [`Parts3d`] asks for that its model cannot do.
+	refused: BTreeMap<Entity, Refused>,
 	/// The entities drawn between two fixed steps in this sync, and in the one
 	/// before it.
 	gliding: Roll,
@@ -183,7 +196,14 @@ impl SceneSync {
 			}
 		}
 
-		Ok(())
+		match self.refused.first_key_value() {
+			Some((&entity, refused)) => Err(Error::Part {
+				entity,
+				part: refused.part.clone(),
+				why: refused.why,
+			}),
+			None => Ok(()),
+		}
 	}
 
 	/// Works out the ops that bring `scene` up to date. Assets the ops refer to
@@ -227,7 +247,8 @@ impl SceneSync {
 			self.remove_unseen(&mut ops);
 		}
 
-		self.sync_animations(world, seen, &mut ops);
+		self.sync_beside(world, seen, Self::play, Drawn::stop, &mut ops);
+		self.sync_parts(world, seen, &mut ops);
 
 		if std::mem::take(&mut self.idle_assets) {
 			self.unload_unused(&mut ops);
@@ -237,7 +258,7 @@ impl SceneSync {
 	}
 
 	/// Removes the nodes of entities that were despawned or lost what drew them,
-	/// and stops the clip of one that lost that.
+	/// and lets go of what one had asked of its model and no longer does.
 	fn sync_lost(&mut self, world: &World, seen: Seen, ops: &mut Vec<Op>) {
 		for &entity in seen.losses(world).unwrap_or_default() {
 			if !world.has_component::<Mesh3d>(entity) {
@@ -252,10 +273,16 @@ impl SceneSync {
 				self.undraw((entity, Source::Panel), ops);
 			}
 
-			if !world.has_component::<Animation3d>(entity)
-				&& let Some(drawn) = self.drawn.get_mut(&(entity, Source::Model))
-			{
+			let Some(drawn) = self.drawn.get_mut(&(entity, Source::Model)) else {
+				continue;
+			};
+
+			if !world.has_component::<Animation3d>(entity) {
 				drawn.stop(ops);
+			}
+
+			if !world.has_component::<Parts3d>(entity) {
+				drawn.release_parts(ops);
 			}
 		}
 	}
@@ -504,6 +531,7 @@ impl SceneSync {
 				tint: look.tint,
 				visible: true,
 				play: None,
+				parts: HeldParts::default(),
 				seen: self.syncs,
 			},
 		);
@@ -582,19 +610,27 @@ impl SceneSync {
 		}
 	}
 
-	/// Plays and changes clips to match every [`Animation3d`] that changed after
-	/// `seen` or whose model is new, or all of them.
-	fn sync_animations(&mut self, world: &World, seen: Option<Seen>, ops: &mut Vec<Op>) {
-		for_each_new::<Animation3d, ()>(world, seen, |entity, animation| {
-			self.play(entity, animation, ops);
+	/// Has models `follow` every `C` beside them that changed after `seen` or
+	/// whose model is new, or all of them. `let_go` is for a model that no
+	/// longer has one.
+	fn sync_beside<C: Component>(
+		&mut self,
+		world: &World,
+		seen: Option<Seen>,
+		follow: fn(&mut Self, Entity, &C, &mut Vec<Op>),
+		let_go: fn(&mut Drawn, &mut Vec<Op>),
+		ops: &mut Vec<Op>,
+	) {
+		for_each_new::<C, ()>(world, seen, |entity, beside| {
+			follow(self, entity, beside, ops);
 		});
 
 		if seen.is_none() {
 			let still = self
 				.drawn
 				.iter_mut()
-				.filter(|((entity, _), _)| !world.has_component::<Animation3d>(*entity));
-			still.for_each(|(_, drawn)| drawn.stop(ops));
+				.filter(|((entity, _), _)| !world.has_component::<C>(*entity));
+			still.for_each(|(_, drawn)| let_go(drawn, ops));
 
 			return;
 		}
@@ -602,9 +638,33 @@ impl SceneSync {
 		for index in 0..self.arrived.len() {
 			let entity = self.arrived[index];
 
-			if let Some(animation) = world.get_component::<Animation3d>(entity) {
-				self.play(entity, animation, ops);
+			if let Some(beside) = world.get_component::<C>(entity) {
+				follow(self, entity, beside, ops);
 			}
+		}
+	}
+
+	/// Brings up to date the parts of models that have a [`Parts3d`], and asks
+	/// again for what was refused last time.
+	fn sync_parts(&mut self, world: &World, seen: Option<Seen>, ops: &mut Vec<Op>) {
+		let refused = std::mem::take(&mut self.refused);
+		self.sync_beside(world, seen, Self::change_parts, Drawn::release_parts, ops);
+
+		for &entity in refused.keys() {
+			if let Some(parts) = world.get_component::<Parts3d>(entity) {
+				self.change_parts(entity, parts, ops);
+			}
+		}
+	}
+
+	fn change_parts(&mut self, entity: Entity, parts: &Parts3d, ops: &mut Vec<Op>) {
+		let Some(drawn) = self.drawn.get_mut(&(entity, Source::Model)) else {
+			return;
+		};
+		let asset = &self.assets[&drawn.asset].asset;
+
+		if let Err(refused) = drawn.parts.follow(parts, drawn.node, asset, ops) {
+			self.refused.insert(entity, refused);
 		}
 	}
 
@@ -839,6 +899,8 @@ mod tests {
 	use crate::hierarchy::detach_parent;
 	use crate::hierarchy::propagate_transforms;
 	use crate::hierarchy::set_parent;
+	use crate::parts::Part3d;
+	use crate::parts::cart::cart;
 
 	/// A game world, the scene it is synced to, and the link between them.
 	struct Rig {
@@ -982,6 +1044,59 @@ mod tests {
 
 		assert_eq!(rig.node(moves), node);
 		assert_eq!(rig.under(4.0), Some(rig.node(still)));
+	}
+
+	#[test]
+	fn parts_are_sent_only_when_they_change() {
+		let mut rig = Rig::new();
+		let cart = cart();
+		let moved = Part3d::from_translation(Vec3::X);
+		let parts = Parts3d::default()
+			.with("lid", Part3d::HIDDEN)
+			.with("handle", moved);
+		let entity = rig
+			.world
+			.spawn((at(0.0), Mesh3d::new(Arc::clone(&cart)), parts));
+		rig.world.spawn((at(4.0), Mesh3d::new(cart)));
+		let node_of = |op: &Op| match op {
+			Op::SetPartOffset { node, .. } | Op::SetPartVisible { node, .. } => Some(*node),
+			_ => None,
+		};
+		let sent = |ops: &[Op]| ops.iter().filter_map(node_of).collect::<Vec<_>>();
+		let ops = rig.frame();
+		let node = rig.node(entity);
+		assert_eq!(sent(&ops), [node; 2], "the cart without parts has none");
+		assert_eq!(rig.frame(), []);
+
+		let change = |rig: &mut Rig, change: fn(&mut Parts3d)| {
+			change(rig.world.get_component_mut::<Parts3d>(entity).unwrap());
+			let ops = rig.frame();
+			assert_eq!(rig.frame(), []);
+			assert_eq!(ops.len(), sent(&ops).len(), "{ops:?}");
+			ops.len()
+		};
+		assert_eq!(
+			change(&mut rig, |parts| parts.part("lid").visible = false),
+			0
+		);
+		assert_eq!(
+			change(&mut rig, |parts| parts.part("cart").visible = true),
+			0
+		);
+		assert_eq!(
+			change(&mut rig, |parts| *parts.part("lid") = Part3d::REST),
+			1
+		);
+		let several = |parts: &mut Parts3d| {
+			parts.part("lid").translation.y = 1.0;
+			*parts.part("handle") = Part3d::HIDDEN;
+		};
+		assert_eq!(change(&mut rig, several), 3);
+		assert_eq!(change(&mut rig, |parts| parts.0.clear()), 2);
+
+		*rig.world.get_component_mut::<Transform3d>(entity).unwrap() = at(1.0);
+		let ops = rig.frame();
+		assert!(matches!(ops[..], [Op::SetTransform { .. }]), "{ops:?}");
 	}
 
 	#[test]
@@ -1318,7 +1433,7 @@ mod tests {
 			return;
 		};
 
-		match dice.roll(12) {
+		match dice.roll(15) {
 			0..4 => {
 				let mut mesh = Mesh3d::new(Arc::clone(&models[dice.roll(models.len())]));
 				mesh.visible = dice.roll(4) > 0;
@@ -1347,6 +1462,10 @@ mod tests {
 			10 => {
 				world.remove_component::<Animation3d>(entity);
 			}
+			11 | 12 => move_part(world, entity, dice),
+			13 => {
+				world.remove_component::<Parts3d>(entity);
+			}
 			_ => lift(world, entity, dice),
 		}
 	}
@@ -1355,6 +1474,22 @@ mod tests {
 		if let Some(mesh) = world.get_component_mut::<Mesh3d>(entity) {
 			mesh.visible = !mesh.visible;
 			mesh.tint[0] = dice.roll(3) as f32 * 0.5;
+		}
+	}
+
+	/// Moves or hides a part that only some of the models have.
+	fn move_part(world: &mut World, entity: Entity, dice: &mut Dice) {
+		let part = Part3d {
+			visible: dice.roll(3) > 0,
+			..Part3d::from_translation(Vec3::X * dice.roll(3) as f32)
+		};
+		let name = ["cart", "lid"][dice.roll(2)];
+
+		match world.get_component_mut::<Parts3d>(entity) {
+			Some(parts) => *parts.part(name) = part,
+			None => {
+				world.insert_component(entity, Parts3d::default().with(name, part));
+			}
 		}
 	}
 
@@ -1374,6 +1509,7 @@ mod tests {
 					matrix,
 					tint,
 					play,
+					parts,
 					..
 				} = drawn;
 				// A cube's model is made anew for each scene.
@@ -1383,7 +1519,7 @@ mod tests {
 					}),
 					_ => Some(format!("{asset}")),
 				};
-				format!("{entity} {source:?} {asset:?} {matrix} {tint:?} {play:?}")
+				format!("{entity} {source:?} {asset:?} {matrix} {tint:?} {play:?} {parts:?}")
 			})
 			.collect();
 		shown.sort_unstable();
@@ -1437,7 +1573,7 @@ mod tests {
 
 	#[test]
 	fn following_changes_shows_what_starting_over_shows() {
-		let models = [ball(), ball(), ball()];
+		let models = [ball(), cart(), cart()];
 
 		for seed in 0..30 {
 			follow_changes(seed, &models);
