@@ -34,7 +34,7 @@ fn release() -> ReleaseSpec {
 
 /// The app's Deployment from before the runtime gave apps the authority:
 /// someone added it with `kubectl edit`, mounted at `directory`.
-fn authority_added_by_hand(directory: &str, extra: Value) -> Value {
+fn authority_added_by_hand(directory: &str, extra: &Value) -> Value {
 	let mut container = json!({
 		"f:env": {
 			"k:{\"name\":\"PGSSLROOTCERT\"}": {".": {}, "f:name": {}, "f:value": {}}
@@ -98,7 +98,7 @@ fn forced_deployments(script: &Script) -> usize {
 async fn a_release_keeps_the_postgres_authority_someone_gave_the_deployment() {
 	for directory in ["/etc/by-hand", "/etc/leptoskit/postgres-ca"] {
 		let (cluster, script, task) = database_server(Script {
-			live_deployments: Some(vec![authority_added_by_hand(directory, json!({}))]),
+			live_deployments: Some(vec![authority_added_by_hand(directory, &json!({}))]),
 			..Script::default()
 		})
 		.await;
@@ -148,7 +148,7 @@ async fn refused(release: &ReleaseSpec, script: Script) -> String {
 
 #[tokio::test]
 async fn a_change_the_release_would_undo_refuses_it_and_is_named() {
-	let live = authority_added_by_hand("/etc/by-hand", json!({"f:image": {}}));
+	let live = authority_added_by_hand("/etc/by-hand", &json!({"f:image": {}}));
 	let error = refused(
 		&release(),
 		Script {
@@ -175,7 +175,7 @@ async fn an_authority_of_the_releases_own_does_not_give_way() {
 	let error = refused(
 		&release,
 		Script {
-			live_deployments: Some(vec![authority_added_by_hand("/etc/by-hand", json!({}))]),
+			live_deployments: Some(vec![authority_added_by_hand("/etc/by-hand", &json!({}))]),
 			..Script::default()
 		},
 	)

@@ -469,6 +469,8 @@ async fn rollout_failures_name_process_and_real_reason() {
 	] {
 		let (cluster, _, task) = server(Script {
 			reason: Some(reason.into()),
+			// It waits for all of it.
+			deadline: Some(Duration::from_millis(700)),
 			..Default::default()
 		})
 		.await;
