@@ -74,8 +74,9 @@ use sha2::Sha256;
 /// tracking (`auth.test_accounts`), environment-scoped API tokens
 /// (`environment_id` on `api_tokens`), and per-environment Test & Seeding MCP
 /// policies (`environment_test_policies`). Format 33 adds the pictures of
-/// organisations and projects there.
-pub const GENERATION_FORMAT: u32 = 33;
+/// organisations and projects there. Format 34 adds whether a project's logo
+/// was taken away (`projects.picture_removed`).
+pub const GENERATION_FORMAT: u32 = 34;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";
