@@ -3,10 +3,14 @@ struct Impact { shape:vec4f, velocity:vec4f }
 struct Impulses { info:vec4f, list:array<Impact,64> }
 struct Params {
     inverse: mat4x4f, projection: mat4x4f, mirror: mat4x4f,
-    eye: vec4f, sun: vec4f, sunlight: vec4f, absorption: vec4f, scatter: vec4f, shore: vec4f, pools: array<vec4f,16>, motion:vec4f, waves:array<vec4f,3>, obstacles:array<vec4f,16>, region:vec4f, hulls:array<Hull,8>, spray:array<Impact,32>, wet:array<vec4f,8>,
+    eye: vec4f, sun: vec4f, sunlight: vec4f, absorption: vec4f, scatter: vec4f,
+    sediment:vec4f, foam:vec4f, scum:vec4f, bed_tint:vec4f, sky_tint:vec4f, grazing_tint:vec4f,
+    shore: vec4f, pools: array<vec4f,16>, motion:vec4f, waves:array<vec4f,3>, obstacles:array<vec4f,16>, region:vec4f, hulls:array<Hull,8>, spray:array<Impact,32>, wet:array<vec4f,8>,
 }
 @group(0) @binding(0) var<uniform> p: Params;
-fn current(q:vec2f) -> vec2f {
+// Reuse the nearest edge search for the sub-cell hull transition.
+fn current_and_clearance(q:vec2f) -> vec3f {
+    var clearance=0.6;
     var v = p.motion.xy;
     for(var i=0u;i<u32(p.shore.z);i++) {
         let o = p.obstacles[i];
@@ -28,10 +32,12 @@ fn current(q:vec2f) -> vec2f {
                 normal=normalize(vec2f(-edge.y,edge.x));
             }
         }
-        let weight=1.-sqrt(nearest)/0.6;
+        let distance=sqrt(nearest);
+        clearance=min(clearance,distance);
+        let weight=1.-distance/0.6;
         v-=normal*dot(normal,v)*weight*weight;
     }
-    return v;
+    return vec3f(v,clearance);
 }
 
 fn masked(q:vec2f)->bool {

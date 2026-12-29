@@ -19,7 +19,6 @@ pub(super) fn sky(gpu: &Gpu, path: &str) -> Result<wgpu::TextureView> {
 
 	let w = img.width as usize;
 	const SUN_PERCENT: usize = 28;
-	const SUN_LIMIT: f32 = 20.;
 	let peak = img
 		.pixels
 		.iter()
@@ -35,7 +34,7 @@ pub(super) fn sky(gpu: &Gpu, path: &str) -> Result<wgpu::TextureView> {
 	let texels: Vec<_> = img
 		.pixels
 		.into_iter()
-		.flat_map(|c| c.map(|v| half::f16::from_f32(v.min(SUN_LIMIT)).to_bits()))
+		.flat_map(|c| c.map(|v| half::f16::from_f32(v).to_bits()))
 		.collect();
 	Ok(gpu
 		.device()

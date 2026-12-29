@@ -5,10 +5,10 @@
 @group(0) @binding(3) var bed: texture_2d<f32>;
 @group(0) @binding(4) var<uniform> impulses: Impulses;
 
-fn face(cell:vec2i, center:vec4f) -> vec2f {
+fn face(cell:vec2i, center:vec4f) -> vec4f {
     let state = textureLoad(source,cell,0);
     // Ghost height equal to ours makes the normal derivative vanish.
-    return select(state.xw,center.xw,state.w>0.5);
+    return select(state,center,state.w>0.5);
 }
 
 @compute @workgroup_size(8,8)
@@ -18,7 +18,9 @@ fn step(@builtin(global_invocation_id) id:vec3u) {
     let dx = p.region.z/side;
     let q = (vec2f(id.xy)+0.5-side*0.5)*dx + p.region.xy;
     let depth = p.eye.w - textureLoad(bed,cell,0).x;
-    let v = current(q);
+    let flow = current_and_clearance(q);
+    let v = flow.xy;
+    let open_water = smoothstep(0.,min(2.5*dx,0.6),flow.z);
     var solid = depth <= 0. || masked(q);
     var force = 0.;
     for(var i=0u;i<u32(p.shore.z);i++) {
@@ -42,11 +44,12 @@ fn step(@builtin(global_invocation_id) id:vec3u) {
     for(var i=0u;i<u32(impulses.info.x);i++) {
         let impact = impulses.list[i];
         let delta = q-impact.shape.xy;
-        let radius = max(dx*1.3,impact.shape.z);
+        let radius = max(dx*3.,impact.shape.z);
         let norm2 = dot(delta,delta)/(radius*radius);
         if norm2 < 9. {
             let along = dot(delta,impact.velocity.xy)/(radius*(1.+length(impact.velocity.xy)));
-            let weight = exp(-norm2*1.6);
+            // Spread sub-grid contacts without turning a raindrop into a paddle.
+            let weight = exp(-norm2*1.6)*(impact.shape.z/radius);
             // Positive centre and opposite rim avoid introducing a permanent
             // step in the mean height. The dipole points along the wake.
             force += weight*impact.shape.w*(1.-1.6*norm2+along*2.5);
@@ -62,19 +65,31 @@ fn step(@builtin(global_invocation_id) id:vec3u) {
     let left=face(cell-vec2i(1,0),prev);
     let front=face(cell+vec2i(0,1),prev);
     let back=face(cell-vec2i(0,1),prev);
-    let lap=right.x+left.x+front.x+back.x-4.*prev.x;
+    let neighbours=right.xy+left.xy+front.xy+back.xy;
+    // Start newly uncovered cells at the mean of their fluid neighbours.
+    // The old solid cells have zero height and velocity.
+    var center=prev.xy;
+    if prev.w>0.5 {
+        let solids=vec4f(right.w,left.w,front.w,back.w)>vec4f(0.5);
+        center=neighbours/max(1.,dot(select(vec4f(1.),vec4f(0.),solids),vec4f(1.)));
+    }
+    let lap=select(neighbours-4.*center,vec2f(0.),prev.w>0.5);
     // Upwind transport with a positive centre weight at every flow speed.
     let stride=v/(60.*dx);
     let w=abs(stride)/max(1.,abs(stride.x)+abs(stride.y));
-    let upstream=select(vec2f(right.y,front.y),vec2f(left.y,back.y),stride>vec2f(0.));
+    let upstream=select(vec2f(right.w,front.w),vec2f(left.w,back.w),stride>vec2f(0.));
     let carried=prev.w+dot(w,upstream-prev.w);
     let silt=clamp(0.992*carried-sediment,-1.,0.);
     // c² = g h. Keep (c dt/dx)² below the 2D five-point CFL limit 1/2.
     let courant2 = min(0.4,9.81*min(depth,0.18)/(3600.*dx*dx));
     let edge = min(vec2f(cell),side-1.-vec2f(cell));
     let sponge = smoothstep(0.,12.,min(edge.x,edge.y));
-    let speed = clamp(0.976*prev.y + courant2*lap + force,-0.045,0.045)*sponge;
-    let height = clamp(prev.x+speed,-0.16,0.16)*sponge;
+    // Velocity diffusion damps short waves preferentially. The maximum
+    // five-point eigenvalue is 8. The stability bound with viscosity is
+    // 8*(courant2 + 2*0.04) < 2*(1 + drag), even beside the hull.
+    let drag=mix(0.94,0.993,open_water);
+    let speed = clamp(drag*center.y + courant2*lap.x + 0.04*lap.y + open_water*force,-0.045,0.045)*sponge;
+    let height = clamp(center.x+speed,-0.16,0.16)*sponge;
     let bubbles = clamp(prev.z*0.962+foam+max(abs(speed)-0.012,0.)*4.,0.,1.);
     textureStore(dest,cell,vec4f(height,speed,bubbles,silt*sponge));
 }
