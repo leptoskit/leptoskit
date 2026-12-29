@@ -76,3 +76,14 @@ fn cloud_map_uv(direction: vec3<f32>) -> vec2<f32> {
 fn cloud_map_noise(texel: f32) -> f32 {
 	return mix(CLOUD_MAP_LOW, CLOUD_MAP_HIGH, texel);
 }
+
+// Above a smooth reflector the sun shines separately, but the clouds and
+// the light between them should look as they do behind the scene.
+fn cloudy_sky(sky: Sky, direction: vec3<f32>, texel: f32) -> vec3<f32> {
+	// The sine under the horizon, about 3 degrees, at which the clouds have faded
+	// into the colour of the haze.
+	const CLOUDS_END: f32 = 0.05;
+	let faded = clamp(-direction.y / CLOUDS_END, 0.0, 1.0);
+	let cover = mix(cloud_cover(cloud_map_noise(texel)), sky.cloud.w, faded);
+	return sky_color(sky, direction, cover);
+}

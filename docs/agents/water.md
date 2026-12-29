@@ -18,7 +18,7 @@ These are method references. The implementation is original. The cost comparison
 
 ## Adding water
 
-The default renderer has no water resources or passes. A scene with water supplies a filterable, linear equirectangular texture. In a scene with HDR enabled, the renderer draws into single-sample colour and depth, runs water in linear light and passes that colour to the usual HDR post-processor. A separate camera uses a clipped, reduced-resolution view for the mirror. This path supports one full-size perspective view above the surface. It trades scene MSAA for sampleable depth.
+The default renderer has no water resources or passes. Water reflects the scene’s sky when one is set. A filterable, linear equirectangular texture supplies the fallback for scenes without a sky. In a scene with HDR enabled, the renderer draws into single-sample colour and depth, runs water in linear light and passes that colour to the usual HDR post-processor. A separate camera uses a clipped, reduced-resolution view for the mirror. This path supports one full-size perspective view above the surface. It trades scene MSAA for sampleable depth.
 
 ```rust
 use leptoskit_3d::water::{Disturbance, Quality, Water};
@@ -53,7 +53,7 @@ Call `Water::footprint` to leave a small reflective pool on the bank. Pools fade
 
 ### Lighting and resources
 
-The surface has its own bind group. It uses six sampled textures (scene colour, depth, mirror, sky, wave state and a 256 KiB noise lattice), two samplers and a uniform buffer. Plain mode uses three textures. When the scene draws sun shadows, the surface also binds the scene’s existing lighting group at slot 3. The 8 × 8 compute kernel has its own group with two sampled textures, one writable texture and two uniforms. There are no extra material bindings or vertex attributes. Keep the sky view alive with the same dimensions and update its contents in place. Use a mip chain for soft highlights.
+The surface uses group 0 for its own inputs. It uses six sampled textures (scene colour, depth, mirror, sky, wave state and a 256 KiB noise lattice), two samplers and a uniform buffer. Plain mode uses three textures. When the scene draws sun shadows, the surface also binds the scene’s existing lighting group at slot 3. The 8 × 8 compute kernel has its own group with two sampled textures, one writable texture and two uniforms. There are no extra material bindings or vertex attributes. Group 1 holds the same per-view lighting as the meshes. The sky slot in group 0 holds either the cloud map or a panorama. Use a mip chain for soft highlights in the panorama.
 
 The default `Optics::TIDAL_CREEK` groups the extinction coefficients and linear RGB reflectances. Use `Water::optics` to change them together. A clearer pool can let more light through to the bed and reflect the untinted sky.
 
@@ -71,7 +71,7 @@ let water = water.optics(Optics {
 });
 ```
 
-Sky and sun inputs use the frame's linear lighting scale. Water applies no extra exposure or sRGB decoding. The vertex shader uses four hemisphere samples to estimate skylight. The surface reads the same cascades as the scene, with the upward geometric normal for the shadow bias. Beyond shadow coverage the shared shader returns full visibility. Disabling the maps keeps the wave state intact. Sky sampling and haze are still local, with no atmospheric attenuation yet.
+Sky and sun inputs use the frame's linear lighting scale. Water applies no extra exposure or sRGB decoding. The scene’s spherical harmonics give the diffuse light divided by π. Water multiplies by π to get the incident flux and uses the scene’s environment strength once. A smooth face reflects the sharp cloud map while rougher faces read softer levels of the environment map. The sun has its own glint and stays out of the mirror background. The surface reads the same cascades as the scene, with the upward geometric normal for the shadow bias. Beyond shadow coverage the shared shader returns full visibility. Disabling the maps keeps the wave state intact. The same haze as on the meshes covers the path from the surface to the eye. Hiding the sky backdrop leaves its light and reflections in place. Without a scene sky, water takes four hemisphere samples from the panorama for diffuse light and uses no atmospheric attenuation.
 
 For suspended sediment, project the direct light onto the horizontal plane and subtract the share reflected at entry. At 5° above the horizon only about 3.6% of normal incidence enters the water. The skylight term assumes an isotropic sky for the 6.6% hemispherical Fresnel loss. A local estimate of wave focusing modulates direct light over the bed. This approximates moving caustics without tracing light paths. The mirror integrates a vertical strip of reflected colour and weights the sky more at grazing angles as the pixel covers a larger range of slopes.
 

@@ -40,13 +40,13 @@ fn webgl2_shaders() -> [(&'static str, String); 4] {
 		("the forward mesh shader", MeshShader::Forward.source()),
 		(
 			"plain.wgsl",
-			concat!(
+			[
 				include_str!("../renderer/water/common.wgsl"),
 				include_str!("shadows_none.wgsl"),
-				include_str!("../renderer/water/lighting.wgsl"),
-				include_str!("../renderer/water/plain.wgsl")
-			)
-			.to_owned(),
+				crate::water::LIGHTING,
+				include_str!("../renderer/water/plain.wgsl"),
+			]
+			.concat(),
 		),
 		(
 			"background.wgsl",
@@ -344,17 +344,16 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 		)
 		.expect("custom composable shader compiles");
 	let sky_cube = super::sky_cube_source();
+	let water = [
+		include_str!("../renderer/water/common.wgsl"),
+		include_str!("shadows_cascaded.wgsl"),
+		crate::water::LIGHTING,
+		include_str!("../renderer/surroundings.wgsl"),
+		include_str!("../renderer/water.wgsl"),
+	]
+	.concat();
 	let shaders: [(&str, &str); 14] = [
-		(
-			"water.wgsl",
-			concat!(
-				include_str!("../renderer/water/common.wgsl"),
-				include_str!("shadows_cascaded.wgsl"),
-				include_str!("../renderer/water/lighting.wgsl"),
-				include_str!("../renderer/surroundings.wgsl"),
-				include_str!("../renderer/water.wgsl")
-			),
-		),
+		("water.wgsl", &water),
 		(
 			"step.wgsl",
 			concat!(

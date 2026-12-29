@@ -4,9 +4,6 @@
 
 @group(1) @binding(0) var cloud_map: texture_2d<f32>;
 
-// The sine under the horizon, about 3 degrees, at which the clouds have faded
-// into the colour of the haze.
-const CLOUDS_END: f32 = 0.05;
 // As bright as the sun is drawn. It is far brighter, and a half float ends at
 // twice this.
 const SUN_LIMIT: f32 = 32000.0;
@@ -28,9 +25,7 @@ fn sky_fragment(in: SkyVaryings) -> vec4<f32> {
 	let sky = globals.sky;
 	let direction = normalize(in.ray);
 	let texel = textureSampleLevel(cloud_map, environment_sampler, cloud_map_uv(direction), 0.0).r;
-	let faded = clamp(-direction.y / CLOUDS_END, 0.0, 1.0);
-	let cover = mix(cloud_cover(cloud_map_noise(texel)), sky.cloud.w, faded);
-	var color = sky_color(sky, direction, cover) + sun_disc(direction);
+	var color = cloudy_sky(sky, direction, texel) + sun_disc(direction);
 
 	if (globals.params.y >= -0.5) {
 		color = tonemap(color * globals.params.x);

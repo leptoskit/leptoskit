@@ -1,5 +1,6 @@
 //! Optional water for one horizontal plane, in metres, Y up.
-//! Give the surface a linear, filterable equirectangular sky texture.
+//! A scene sky supplies the reflections, diffuse light and haze. Without
+//! one, give the surface a linear, filterable equirectangular panorama.
 //! Use [`Renderer::render_with_water`] in place of [`Renderer::render`].
 
 mod hull;
@@ -164,6 +165,8 @@ pub struct Water {
 }
 
 impl Water {
+	/// The fallback when the scene has no [`crate::Sky`]. A scene sky
+	/// takes precedence even when hidden behind a different backdrop.
 	/// Linear HDR, longitude increasing from +X toward +Z, north at the top.
 	/// A 1x1 texture is sufficient for a uniform sky.
 	pub fn new(sky: &wgpu::TextureView) -> Self {
@@ -584,7 +587,6 @@ impl ScenePass for Water {
 			self.targets = Some(Targets::new(
 				gpu,
 				key,
-				&self.sky,
 				self.field.as_ref().filter(|_| key.3.is_some()),
 			));
 		}
@@ -611,6 +613,14 @@ impl ScenePass for Water {
 			_ => {}
 		}
 
+		// A blank mirror pixel must stay transparent. An opaque sky there
+		// would hide the banks and put a second sun in the reflection.
+		let reflected = FramePass {
+			sky: None,
+			background: None,
+			clear: wgpu::Color::TRANSPARENT,
+			..*frame
+		};
 		for (index, name, pass) in [
 			(0, "scene_main", &targets.scene),
 			(1, "water_reflection", &targets.reflection),
@@ -627,7 +637,7 @@ impl ScenePass for Water {
 				encoder,
 				&pass.color,
 				index..index + 1,
-				frame,
+				if index == 0 { frame } else { &reflected },
 				profiler
 					.as_deref_mut()
 					.and_then(|p| p.render_pass_timestamps(name)),
@@ -657,7 +667,7 @@ impl ScenePass for Water {
 		let index = usize::from(sun.is_some()) + 2 * usize::from(banks.is_some());
 		let pipeline = targets.pipelines[index].get_or_insert_with(|| {
 			surface_pipeline(
-				gpu.device(),
+				gpu,
 				key,
 				&targets.layout,
 				sun,
@@ -674,7 +684,10 @@ impl ScenePass for Water {
 			pass.set_bind_group(3, frame.forward_plus, &[]);
 		}
 
-		pass.set_bind_group(0, &targets.bindings[state], &[]);
+		let bindings = targets.bindings[usize::from(frame.clouds.is_some())]
+			.get_or_init(|| targets.bind_inputs(gpu, frame.clouds.unwrap_or(&self.sky)));
+		pass.set_bind_group(0, &bindings[state], &[]);
+		pass.set_bind_group(1, frame.globals, &[0]);
 		pass.draw(0..3 * (1 + count as u32 * SPLASH_TRIANGLES), 0..1);
 	}
 }
@@ -719,7 +732,8 @@ struct Targets {
 	layout: wgpu::BindGroupLayout,
 	pipelines: [Option<wgpu::RenderPipeline>; 4],
 	uniform: wgpu::Buffer,
-	bindings: [wgpu::BindGroup; 2],
+	// Changing between a sky and a panorama keeps the same wave field.
+	bindings: [std::sync::OnceLock<[wgpu::BindGroup; 2]>; 2],
 	sim: Option<Simulation>,
 }
 
@@ -819,16 +833,29 @@ fn surface_layout(device: &wgpu::Device, plain: bool) -> wgpu::BindGroupLayout {
 	})
 }
 
+pub(crate) const LIGHTING: &str = concat!(
+	include_str!("../shader/sky.wgsl"),
+	include_str!("../shader/globals.wgsl"),
+	include_str!("../shader/environment.wgsl"),
+	include_str!("water/lighting.wgsl"),
+);
+
 // Keep the optional groups out of both the bind layout and the shader
 // so devices without a strip or a shadow map need no dummy textures.
 fn surface_pipeline(
-	device: &wgpu::Device,
+	gpu: &Gpu,
 	key: TargetKey,
 	inputs: &wgpu::BindGroupLayout,
 	shadows: Option<&wgpu::BindGroupLayout>,
 	surroundings: Option<&wgpu::BindGroupLayout>,
 ) -> wgpu::RenderPipeline {
-	let groups = [Some(inputs), None, surroundings, shadows];
+	let device = gpu.device();
+	let groups = [
+		Some(inputs),
+		Some(&gpu.shared().globals_layout),
+		surroundings,
+		shadows,
+	];
 	let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
 		label: Some("water"),
 		bind_group_layouts: if shadows.is_some() {
@@ -836,7 +863,7 @@ fn surface_pipeline(
 		} else if surroundings.is_some() {
 			&groups[..3]
 		} else {
-			&groups[..1]
+			&groups[..2]
 		},
 		immediate_size: 0,
 	});
@@ -863,7 +890,7 @@ fn surface_pipeline(
 		include_str!("water/common.wgsl"),
 		local,
 		shadow_source,
-		include_str!("water/lighting.wgsl"),
+		LIGHTING,
 		surface,
 	]
 	.concat();
@@ -903,7 +930,7 @@ fn surface_pipeline(
 }
 
 impl Targets {
-	fn new(gpu: &Gpu, key: TargetKey, sky: &wgpu::TextureView, field: Option<&Field>) -> Self {
+	fn new(gpu: &Gpu, key: TargetKey, field: Option<&Field>) -> Self {
 		let device = gpu.device();
 		let scene = SampledScene::new(gpu, key.0, key.2, true);
 		let reflection = SampledScene::new(gpu, key.1, key.2, false);
@@ -915,6 +942,21 @@ impl Targets {
 			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
 			mapped_at_creation: false,
 		});
+		let sim = field.map(|f| Simulation::new(gpu, f, &uniform));
+		Self {
+			key,
+			scene,
+			reflection,
+			layout,
+			pipelines: [const { None }; 4],
+			uniform,
+			bindings: Default::default(),
+			sim,
+		}
+	}
+
+	fn bind_inputs(&self, gpu: &Gpu, sky: &wgpu::TextureView) -> [wgpu::BindGroup; 2] {
+		let device = gpu.device();
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
 			mag_filter: wgpu::FilterMode::Linear,
 			min_filter: wgpu::FilterMode::Linear,
@@ -922,13 +964,14 @@ impl Targets {
 		});
 		use wgpu::BindingResource::{Sampler, TextureView};
 
-		let sim = field.map(|f| Simulation::new(gpu, f, &uniform));
+		let (uniform, layout) = (&self.uniform, &self.layout);
+		let (scene, reflection) = (&self.scene, &self.reflection);
 
 		let comparison = device.create_sampler(&wgpu::SamplerDescriptor {
 			compare: Some(wgpu::CompareFunction::LessEqual),
 			..Default::default()
 		});
-		let noise = key.3.map(|_| {
+		let noise = self.key.3.map(|_| {
 			let repeat = device.create_sampler(&wgpu::SamplerDescriptor {
 				address_mode_u: wgpu::AddressMode::Repeat,
 				address_mode_v: wgpu::AddressMode::Repeat,
@@ -938,11 +981,11 @@ impl Targets {
 			});
 			(lattice(gpu), repeat)
 		});
-		let bindings = std::array::from_fn(|i| {
+		std::array::from_fn(|i| {
 			let Some((noise, repeat)) = &noise else {
 				return bind(
 					device,
-					&layout,
+					layout,
 					&[
 						uniform.as_entire_binding(),
 						Sampler(&sampler),
@@ -956,7 +999,7 @@ impl Targets {
 
 			bind(
 				device,
-				&layout,
+				layout,
 				&[
 					uniform.as_entire_binding(),
 					Sampler(&sampler),
@@ -964,21 +1007,15 @@ impl Targets {
 					TextureView(&scene.attachments.depth),
 					TextureView(&reflection.color),
 					TextureView(sky),
-					TextureView(sim.as_ref().map_or(&reflection.color, |s| &s.states[i])),
+					TextureView(
+						self.sim
+							.as_ref()
+							.map_or(&reflection.color, |s| &s.states[i]),
+					),
 					TextureView(noise),
 					Sampler(repeat),
 				],
 			)
-		});
-		Self {
-			key,
-			scene,
-			reflection,
-			layout,
-			pipelines: [const { None }; 4],
-			uniform,
-			bindings,
-			sim,
-		}
+		})
 	}
 }
