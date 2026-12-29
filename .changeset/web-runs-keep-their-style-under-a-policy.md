@@ -2,7 +2,7 @@
 "leptoskit_web": patch
 ---
 
-# Show bold, italic and coloured runs under a strict style policy
+# Show styled text runs under a strict style policy
 
 Runs of a paragraph, `Text("").spans([…])`, looked plain in a browser when the site's policy has `style-src-attr 'none'`, because they carried a `style` attribute and that policy ignores those. A styled run now has a class with a rule in the page's stylesheet, as every other element does, and runs that look the same share one rule. Links in a run and the check of their addresses are as they were.
 
