@@ -38,21 +38,18 @@ impl SampledScene {
 		store_depth: bool,
 	) -> Self {
 		let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+		let depth_usage = if store_depth {
+			usage
+		} else {
+			wgpu::TextureUsages::RENDER_ATTACHMENT
+		};
+
 		Self {
 			color: scene_texture(gpu.device(), size, format, usage),
 			attachments: Attachments {
 				key: (size[0], size[1], format, 1, false, 1),
 				color: None,
-				depth: scene_texture(
-					gpu.device(),
-					size,
-					DEPTH_FORMAT,
-					if store_depth {
-						usage
-					} else {
-						wgpu::TextureUsages::RENDER_ATTACHMENT
-					},
-				),
+				depth: scene_texture(gpu.device(), size, DEPTH_FORMAT, depth_usage),
 				store_depth,
 			},
 		}

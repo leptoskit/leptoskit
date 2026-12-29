@@ -2,7 +2,7 @@ use super::*;
 use bytemuck::Zeroable;
 use wgpu::BindingResource::TextureView;
 
-const CAPACITY: usize = 64;
+pub(super) const CAPACITY: usize = 64;
 const STEP: f32 = 1. / 60.;
 
 /// One contact in world XZ. Use one impact on entry, then a sequence
@@ -34,6 +34,7 @@ impl Disturbance {
 			speed,
 			velocity,
 		} = self;
+
 		if !position.is_finite()
 			|| !velocity.is_finite()
 			|| !speed.is_finite()
@@ -43,7 +44,7 @@ impl Disturbance {
 		{
 			return None;
 		}
-		let v = velocity.clamp(Vec2::splat(-30.), Vec2::splat(30.));
+		let horizontal = velocity.clamp(Vec2::splat(-30.), Vec2::splat(30.));
 		Some(Impact {
 			shape: Vec4::new(
 				position.x,
@@ -51,7 +52,7 @@ impl Disturbance {
 				radius.min(3.),
 				speed.clamp(-2.4, 2.4) * STEP,
 			),
-			velocity: Vec4::new(v.x, v.y, time, 0.),
+			velocity: Vec4::new(horizontal.x, horizontal.y, time, 0.),
 		})
 	}
 }
@@ -72,16 +73,23 @@ pub(super) struct Field {
 	pub pending: Vec<Impact>,
 }
 
+fn safe_bed(value: f32) -> f32 {
+	if value.is_finite() { value } else { f32::MAX }
+}
+
 impl Field {
 	pub fn new(center: Vec2, width: f32, side: u32, bed: impl Fn(Vec2) -> f32) -> Self {
 		let mut heights = Vec::with_capacity((side * side) as usize);
+
 		for j in 0..side {
 			for i in 0..side {
-				let uv = (Vec2::new(i as f32, j as f32) + 0.5) / side as f32;
-				let value = bed(center + (uv - 0.5) * width);
-				heights.push(if value.is_finite() { value } else { f32::MAX });
+				let fraction = (Vec2::new(i as f32, j as f32) + 0.5) / side as f32;
+				let value = bed(center + (fraction - 0.5) * width);
+
+				heights.push(safe_bed(value));
 			}
 		}
+
 		Self {
 			center,
 			width,
@@ -96,12 +104,15 @@ impl Field {
 		if self.pending.len() == CAPACITY {
 			return false;
 		}
+
 		let Some(impact) = d.impact(time) else {
 			return false;
 		};
+
 		if (d.position - self.center).abs().max_element() > self.width * 0.5 {
 			return false;
 		}
+
 		self.pending.push(impact);
 		true
 	}
@@ -165,6 +176,7 @@ impl Simulation {
 				mapped_at_creation: false,
 			})
 		};
+
 		let input = buffer();
 		let empty = buffer();
 		let layout = pipeline.get_bind_group_layout(0);
@@ -200,14 +212,17 @@ impl Simulation {
 		profiler: Option<&mut GpuTimestampProfiler>,
 	) {
 		let steps = (field.elapsed / STEP).floor().min(4.) as u32;
+
 		if steps == 0 {
 			return;
 		}
+
 		field.elapsed %= STEP;
 		let mut impacts = Impulses::zeroed();
 		let count = field.pending.len();
 		impacts.list[..count].copy_from_slice(&field.pending);
 		impacts.info.x = count as f32;
+
 		field.pending.clear();
 		gpu.queue()
 			.write_buffer(&self.input, 0, bytemuck::bytes_of(&impacts));
@@ -216,6 +231,7 @@ impl Simulation {
 			timestamp_writes: profiler.and_then(|p| p.compute_pass_timestamps("water_waves")),
 		});
 		pass.set_pipeline(&self.pipeline);
+
 		for i in 0..steps {
 			pass.set_bind_group(0, &self.groups[self.index][usize::from(i != 0)], &[]);
 			pass.dispatch_workgroups(field.side / 8, field.side / 8, 1);

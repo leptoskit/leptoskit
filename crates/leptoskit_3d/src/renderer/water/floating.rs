@@ -37,7 +37,7 @@ impl Floater {
 	/// Follow the average of four probes over the waterplane. Drag pushes
 	/// the prop toward the local flow. Call at a fixed visual tick.
 	pub fn advance(&mut self, water: &Water, half_size: Vec2, yaw: f32, seconds: f32) -> Quat {
-		let dt = seconds.clamp(0., 1. / 30.);
+		let step = seconds.clamp(0., 1. / 30.);
 		let x = Vec2::from_angle(-yaw);
 		let z = x.perp();
 		let half = half_size.max(Vec2::splat(0.01));
@@ -47,12 +47,13 @@ impl Floater {
 		let gradient = x * ((right.height - left.height) / (2. * half.x))
 			+ z * ((front.height - back.height) / (2. * half.y));
 		let up = Vec3::new(-gradient.x, 1., -gradient.y).normalize();
-		self.up = self.up.lerp(up, 1. - (-8. * dt).exp()).normalize();
+
+		self.up = self.up.lerp(up, 1. - (-8. * step).exp()).normalize();
 		let flow = (right.flow + left.flow + front.flow + back.flow) * 0.25;
 		let mut force = (Vec3::new(flow.x, 0., flow.y) - self.velocity) * 1.8;
 		force.y = (h - self.position.y) * 64. - self.velocity.y * 13.;
-		self.velocity += force * dt;
-		self.position += self.velocity * dt;
+		self.velocity += force * step;
+		self.position += self.velocity * step;
 		Quat::from_rotation_arc(Vec3::Y, self.up) * Quat::from_rotation_y(yaw)
 	}
 }
@@ -63,22 +64,27 @@ impl Water {
 	pub fn sample(&self, point: Vec2) -> Sample {
 		let mut height = self.level;
 		let mut gradient = Vec2::ZERO;
+
 		for wave in self.waves() {
 			let k = wave.truncate().truncate();
 			let (sin, cos) = (k.dot(point) + wave.w).sin_cos();
 			height += wave.z * sin;
 			gradient += wave.z * cos * k;
 		}
+
 		let mut flow = self.current;
-		for o in &self.obstacles[..self.obstacle_count] {
-			let delta = point - o.truncate().truncate();
-			let r2 = delta.length_squared().max(0.00001);
-			flow += (o.z * o.z / r2).min(1.)
-				* (self.current - 2. * self.current.dot(delta) * delta / r2);
+
+		for post in &self.obstacles[..self.obstacle_count] {
+			let delta = point - post.truncate().truncate();
+			let distance_squared = delta.length_squared().max(0.00001);
+			flow += (post.z * post.z / distance_squared).min(1.)
+				* (self.current - 2. * self.current.dot(delta) * delta / distance_squared);
 		}
+
 		for hull in &self.hulls[..self.hull_count] {
 			flow = hull.bend(point, flow);
 		}
+
 		Sample {
 			height,
 			normal: Vec3::new(-gradient.x, 1., -gradient.y).normalize(),

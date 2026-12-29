@@ -1744,6 +1744,7 @@ impl Renderer {
 		let (use_forward_plus, use_hdr_post) =
 			self.prepare_modern_features(target, multiview_mask.is_some());
 		let mut count = view_count;
+
 		if let Some(pass) = effect.as_ref() {
 			if view_count != 1
 				|| !matches!(target.color, TargetColor::View(_))
@@ -1756,11 +1757,13 @@ impl Renderer {
 					"scene pass needs one full view without AR or print",
 				));
 			}
+
 			if let Some(extra) = pass.extra_view(&self.gpu, view_buf[0], use_hdr_post)? {
 				view_buf[count] = extra;
 				count += 1;
 			}
 		}
+
 		let views = &view_buf[..count];
 		let scene_format = if use_hdr_post {
 			wgpu::TextureFormat::Rgba16Float
@@ -1795,6 +1798,7 @@ impl Renderer {
 			} if !use_stencil => Some(depth),
 			_ => None,
 		};
+
 		let samples = if external_mv_depth.is_some() || effect.is_some() {
 			1
 		} else {
@@ -1964,36 +1968,7 @@ impl Renderer {
 			occluded,
 		};
 
-		let has_effect = effect.is_some();
-		if let (Some(surface), TargetColor::View(view)) = (effect, target.color) {
-			let output = hdr_graph_plan
-				.as_ref()
-				.map_or(view, |(graph, slots, hdr, _)| {
-					self.rdg_pool.view(slots[graph.resource_slots[hdr]])
-				});
-			surface.record(
-				&self.gpu,
-				&mut encoder,
-				&frame,
-				&self.instances,
-				&self.shadows,
-				&self.shared.no_morphs,
-				output,
-				if use_hdr_post {
-					scene_format
-				} else {
-					target.format
-				},
-				self.world.settings.light,
-				use_hdr_post,
-				if self.timing != Timing::Off {
-					self.timestamp_profiler.as_mut()
-				} else {
-					None
-				},
-			);
-		}
-		let scene_ts = if self.timing == Timing::Off || has_effect {
+		let scene_ts = if self.timing == Timing::Off || effect.is_some() {
 			None
 		} else {
 			self.timestamp_profiler
@@ -2003,23 +1978,45 @@ impl Renderer {
 
 		match target.color {
 			TargetColor::View(view) => {
+				let output = hdr_graph_plan
+					.as_ref()
+					.map_or(view, |(graph, slots, hdr, _)| {
+						self.rdg_pool.view(slots[graph.resource_slots[hdr]])
+					});
+
+				if let Some(surface) = effect {
+					let profiler = self
+						.timestamp_profiler
+						.as_mut()
+						.filter(|_| self.timing != Timing::Off);
+					surface.record(
+						&self.gpu,
+						&mut encoder,
+						&frame,
+						&self.instances,
+						&self.shadows,
+						&self.shared.no_morphs,
+						output,
+						scene_format,
+						self.world.settings.light,
+						use_hdr_post,
+						profiler,
+					);
+				} else {
+					record_pass_inner(
+						self.attachments.as_ref().expect("attachments prepared"),
+						&self.instances,
+						&self.shadows,
+						&self.shared.no_morphs,
+						&mut encoder,
+						output,
+						0..views.len(),
+						&frame,
+						scene_ts,
+					);
+				}
+
 				if let Some((compiled, slot_to_pool, hdr_res, bloom_res)) = hdr_graph_plan {
-					let hdr_view = self
-						.rdg_pool
-						.view(slot_to_pool[compiled.resource_slots[&hdr_res]]);
-					if !has_effect {
-						record_pass_inner(
-							self.attachments.as_ref().expect("attachments prepared"),
-							&self.instances,
-							&self.shadows,
-							&self.shared.no_morphs,
-							&mut encoder,
-							hdr_view,
-							0..views.len(),
-							&frame,
-							scene_ts,
-						);
-					}
 					let profiler = if self.timing == Timing::Off {
 						None
 					} else {
@@ -2042,18 +2039,6 @@ impl Renderer {
 						self.last_dt,
 						&self.world.settings.post_process,
 						profiler,
-					);
-				} else if !has_effect {
-					record_pass_inner(
-						self.attachments.as_ref().expect("attachments prepared"),
-						&self.instances,
-						&self.shadows,
-						&self.shared.no_morphs,
-						&mut encoder,
-						view,
-						0..views.len(),
-						&frame,
-						scene_ts,
 					);
 				}
 			}
