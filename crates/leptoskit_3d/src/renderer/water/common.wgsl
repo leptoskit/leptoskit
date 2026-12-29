@@ -4,8 +4,9 @@ struct Impulses { info:vec4f, list:array<Impact,64> }
 struct Params {
     inverse: mat4x4f, projection: mat4x4f, mirror: mat4x4f,
     eye: vec4f, sun: vec4f, sunlight: vec4f, absorption: vec4f, scatter: vec4f,
+    gust:vec4f, breeze:vec4f, flecks:vec4f,
     sediment:vec4f, foam:vec4f, scum:vec4f, bed_tint:vec4f, sky_tint:vec4f, grazing_tint:vec4f,
-    shore: vec4f, pools: array<vec4f,16>, motion:vec4f, waves:array<vec4f,3>, obstacles:array<vec4f,16>, region:vec4f, hulls:array<Hull,8>, spray:array<Impact,32>, wet:array<vec4f,8>,
+    shore: vec4f, pools: array<vec4f,16>, motion:vec4f, waves:array<vec4f,3>, obstacles:array<vec4f,16>, region:vec4f, hulls:array<Hull,8>, spray:array<Impact,32>, strokes:array<Impact,4>, wet:array<vec4f,8>,
 }
 @group(0) @binding(0) var<uniform> p: Params;
 // Reuse the nearest edge search for the sub-cell hull transition.

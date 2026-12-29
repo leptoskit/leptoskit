@@ -259,13 +259,8 @@ mod native {
 			}]);
 		}
 
-		if PADDLE.contains(&frame) && frame.is_multiple_of(2) {
-			water.disturb(&[Disturbance {
-				position: Vec2::new(0.93 - (frame - PADDLE.start) as f32 * 0.026, 0.91),
-				radius: 0.11,
-				speed: 0.42,
-				velocity: Vec2::new(-1.4, 0.),
-			}]);
+		if frame >= PADDLE.start {
+			paddle(water, (frame - PADDLE.start) as f32 * STEP);
 		}
 
 		if RAIN.contains(&frame) {
@@ -280,6 +275,27 @@ mod native {
 					velocity: Vec2::ZERO,
 				}]);
 			}
+		}
+	}
+
+	// The blade loads up, pulls back, then rolls out of the water. Its
+	// tips shed a counter-rotating pair which the current carries away.
+	fn paddle(water: &mut Water, elapsed: f32) {
+		const PULL: f32 = 1.35;
+		const EXIT: Vec2 = Vec2::new(-0.42, 1.21);
+		if elapsed < PULL {
+			let phase = elapsed / PULL;
+			let load = (std::f32::consts::PI * phase).sin();
+			water.disturb(&[Disturbance {
+				position: EXIT + Vec2::new(PULL - elapsed, -0.18 * load),
+				radius: 0.093,
+				speed: 0.33 * load,
+				velocity: Vec2::new(-1.45 * load, 0.35 * phase),
+			}]);
+			return;
+		}
+		if elapsed < PULL + STEP {
+			water.stroke(EXIT, 0.16, Vec2::new(-1.4, 0.15));
 		}
 	}
 
@@ -331,18 +347,24 @@ mod native {
 
 		if along > WAKE_THRESHOLD {
 			// The bow compresses water and the two shoulders pull it down.
-			let bow = outline[8] + forward * 0.06;
+			// The pitch and yaw change which side displaces more water.
+			let tilt = forward.perp().dot(Vec2::new(boat.up.x, boat.up.z));
+			let leeway = relative.dot(forward.perp());
+			let bias = (leeway * 1.8 + 14. * tilt + 0.15 * (t * 5.2).sin()).clamp(-0.55, 0.55);
+			let pitch = forward.dot(Vec2::new(boat.up.x, boat.up.z));
+			let load = (1. + 18. * pitch + 0.15 * (t * 7.4).cos()).clamp(0.6, 1.4);
+			let bow = outline[8] + forward * 0.06 + forward.perp() * bias * 0.16;
 			let offset = forward.perp() * BEAM * 0.54;
 			let shoulder = bow - forward * 1.25;
 			let pressure = Disturbance {
 				position: bow,
 				radius: 0.17,
-				speed: along * BOW_LIFT,
+				speed: along * BOW_LIFT * load,
 				velocity: relative,
 			};
 			let trough = Disturbance {
 				position: shoulder - offset,
-				speed: -along * SHOULDER_DRAW,
+				speed: -along * SHOULDER_DRAW * (1. - bias),
 				..pressure
 			};
 
@@ -350,9 +372,9 @@ mod native {
 			// Apply the drawdown over a fraction of the beam independently
 			// of the simulation grid and the number of cells it uncovered.
 			let stern = Disturbance {
-				position: outline[0] - forward * 0.14,
-				radius: BEAM * 0.3,
-				speed: -along * STERN_DRAW,
+				position: outline[0] - forward * 0.14 - forward.perp() * bias * 0.23,
+				radius: BEAM * 0.27,
+				speed: -along * STERN_DRAW * (2. - load),
 				..pressure
 			};
 			water.disturb(&[
@@ -361,6 +383,7 @@ mod native {
 				trough,
 				Disturbance {
 					position: shoulder + offset,
+					speed: -along * SHOULDER_DRAW * (1. + bias),
 					..trough
 				},
 			]);

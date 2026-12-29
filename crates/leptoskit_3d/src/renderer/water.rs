@@ -31,6 +31,8 @@ use wgpu::TextureUsages as Usage;
 
 const GRAVITY: f32 = 9.81;
 const SPRAY_LIMIT: usize = 32;
+const STROKE_LIMIT: usize = 4;
+const STROKE_LIFETIME: f32 = 3.;
 const SPLASH_TRIANGLES: u32 = 48 + 32 * 2;
 const DROP_LIFETIME: f32 = 0.72;
 const SPLASH_THRESHOLD: f32 = 0.55;
@@ -143,7 +145,8 @@ pub struct Water {
 	hdr_scene: Option<wgpu::TextureView>,
 	level: f32,
 	high_mark: f32,
-	time: f32,
+	// Only bounded ages, lattice offsets and phases reach f32.
+	elapsed: f64,
 	pools: [Vec4; 16],
 	pool_count: usize,
 	current: Vec2,
@@ -154,6 +157,7 @@ pub struct Water {
 	quality: Quality,
 	optics: Optics,
 	spray: Vec<Impact>,
+	strokes: Vec<Impact>,
 	field: Option<Field>,
 	targets: Option<Targets>,
 }
@@ -172,7 +176,7 @@ impl Water {
 			hull_count: 0,
 			level: 0.,
 			high_mark: 0.,
-			time: 0.,
+			elapsed: 0.,
 			pools: [Vec4::ZERO; 16],
 			pool_count: 0,
 			current: Vec2::new(0.17, 0.04),
@@ -185,6 +189,7 @@ impl Water {
 			targets: None,
 			field: None,
 			spray: Vec::with_capacity(SPRAY_LIMIT),
+			strokes: Vec::new(),
 		}
 	}
 
@@ -227,6 +232,17 @@ impl Water {
 		Ok(())
 	}
 
+	fn phase(&self, radians_per_second: f32) -> f32 {
+		(self.elapsed * f64::from(radians_per_second)).rem_euclid(std::f64::consts::TAU) as f32
+	}
+
+	// Reduce the translation in lattice space before casting to f32.
+	// Each octave wraps separately, at the hash period in water.wgsl.
+	fn scroll(&self, velocity: Vec2) -> Vec2 {
+		let offset = |v: f32| (self.elapsed * f64::from(v)).rem_euclid(512.) as f32;
+		Vec2::new(offset(velocity.x), offset(velocity.y))
+	}
+
 	fn waves(&self) -> [Vec4; 3] {
 		// Wave vectors are expressed in the basis of the main current.
 		const MODES: [(Vec2, f32); 3] = [
@@ -240,7 +256,7 @@ impl Water {
 		MODES.map(|(wave, a)| {
 			let k = heading * wave.x + heading.perp() * wave.y;
 			let phase =
-				-self.time * ((GRAVITY * k.length()).sqrt() * DISPERSION + k.dot(self.current));
+				-self.phase((GRAVITY * k.length()).sqrt() * DISPERSION + k.dot(self.current));
 			Vec4::new(k.x, k.y, a * self.swell, phase)
 		})
 	}
@@ -270,7 +286,7 @@ impl Water {
 			.iter()
 			.take(simulation::CAPACITY)
 			.filter(|d| {
-				if !field.push(**d, self.time) {
+				if !field.push(**d, (self.elapsed % 128.) as f32) {
 					return false;
 				}
 				if d.speed.abs() > SPLASH_THRESHOLD && self.spray.len() < SPRAY_LIMIT {
@@ -281,6 +297,32 @@ impl Water {
 				true
 			})
 			.count()
+	}
+
+	/// Shed two counter-rotating eddies as a blade leaves the water.
+	/// Supply its centre, half-width in metres and velocity in XZ (m/s).
+	/// Up to four strokes can overlap inside the interaction region.
+	pub fn stroke(&mut self, position: Vec2, radius: f32, velocity: Vec2) -> bool {
+		let Some(field) = &self.field else {
+			return false;
+		};
+		let blade = Disturbance {
+			position,
+			radius,
+			velocity,
+			speed: 0.,
+		};
+		let Some(stroke) = blade.impact(0.) else {
+			return false;
+		};
+		if self.strokes.len() == STROKE_LIMIT
+			|| velocity.length_squared() < 0.0001
+			|| (position - field.center).abs().max_element() > field.width * 0.5
+		{
+			return false;
+		}
+		self.strokes.push(stroke);
+		true
 	}
 
 	/// Changes the tide, in metres.
@@ -294,20 +336,29 @@ impl Water {
 	/// Advances surface motion and lets the wet band recede by 2 mm/s.
 	pub fn advance(&mut self, seconds: f32) {
 		if seconds.is_finite() && seconds > 0. {
-			let before = self.time;
-			self.time += seconds.min(1.);
+			let delta = seconds.min(1.);
+			self.elapsed += f64::from(delta);
+
+			for pool in &mut self.pools[..self.pool_count] {
+				pool.w = (pool.w + delta).min(POOL_LIFETIME);
+			}
 
 			if let Some(field) = &mut self.field {
 				field.elapsed = (field.elapsed + seconds).min(4. / 60.);
 
-				for event in &self.spray {
-					event.reentry(field, before, self.time);
+				for event in &mut self.spray {
+					let age = event.velocity.z;
+					event.velocity.z += delta;
+					event.reentry(field, age, event.velocity.z);
 				}
 			}
 
-			self.spray
-				.retain(|e| self.time - e.velocity.z < DROP_LIFETIME);
+			self.spray.retain(|e| e.velocity.z < DROP_LIFETIME);
 
+			self.strokes.retain_mut(|stroke| {
+				stroke.velocity.z += delta;
+				stroke.velocity.z < STROKE_LIFETIME
+			});
 			self.high_mark = (self.high_mark - DRYING_RATE * seconds).max(self.level);
 		}
 	}
@@ -315,8 +366,7 @@ impl Water {
 	/// Adds a water-filled footprint to the wet band. Size is the length
 	/// in metres along Z. Returns false when all 16 slots are in use.
 	pub fn footprint(&mut self, center: Vec2, length: f32) -> bool {
-		let expired = self.pools[..self.pool_count]
-			.partition_point(|pool| self.time - pool.w >= POOL_LIFETIME);
+		let expired = self.pools[..self.pool_count].partition_point(|pool| pool.w >= POOL_LIFETIME);
 		self.pools.copy_within(expired..self.pool_count, 0);
 		self.pool_count -= expired;
 
@@ -327,7 +377,7 @@ impl Water {
 		{
 			return false;
 		}
-		self.pools[self.pool_count] = Vec4::new(center.x, center.y, length, self.time);
+		self.pools[self.pool_count] = Vec4::new(center.x, center.y, length, 0.);
 		self.pool_count += 1;
 		true
 	}
@@ -374,6 +424,8 @@ impl Water {
 		let mut spray = [Impact::zeroed(); SPRAY_LIMIT];
 		spray[..self.spray.len()].copy_from_slice(&self.spray);
 
+		let mut strokes = [Impact::zeroed(); STROKE_LIMIT];
+		strokes[..self.strokes.len()].copy_from_slice(&self.strokes);
 		let reflection = match self.reflection {
 			Reflection::Planar => 1.,
 			Reflection::ScreenSpace => 2.,
@@ -394,6 +446,7 @@ impl Water {
 
 		Params {
 			spray,
+			strokes,
 			inverse: (eye.projection * eye.view).inverse(),
 			projection: eye.projection * eye.view,
 			mirror: mirror.projection * mirror.view,
@@ -401,7 +454,22 @@ impl Water {
 			sun: sun.extend(light.intensity),
 			sunlight: Vec3::from_array(light.color).extend(self.tracked as f32),
 			absorption: self.optics.absorption.extend(reflection),
-			scatter: self.optics.scatter.extend(self.time),
+			scatter: self.optics.scatter.extend(self.phase(9.)),
+			gust: self
+				.scroll(self.wind * 0.25)
+				.extend(self.phase(0.7).sin())
+				.extend(self.strokes.len() as f32),
+			breeze: {
+				let wind = self.wind * Vec2::new(5., 12.) * 0.21;
+				let low = self.scroll(wind);
+				let high = self.scroll(wind * 3.7);
+				Vec4::new(low.x, low.y, high.x, high.y)
+			},
+			flecks: {
+				let grit = self.scroll(self.current * 22.);
+				let glint = self.scroll(self.wind * Vec2::new(17., 44.) * 0.18);
+				Vec4::new(grit.x, grit.y, glint.x, glint.y)
+			},
 			sediment: self.optics.sediment.extend(0.),
 			foam: self.optics.foam.extend(0.),
 			scum: self.optics.scum.extend(0.),
@@ -591,6 +659,9 @@ struct Params {
 	sunlight: Vec4,
 	absorption: Vec4,
 	scatter: Vec4,
+	gust: Vec4,
+	breeze: Vec4,
+	flecks: Vec4,
 	sediment: Vec4,
 	foam: Vec4,
 	scum: Vec4,
@@ -605,6 +676,7 @@ struct Params {
 	region: Vec4,
 	hulls: [Hull; 8],
 	spray: [Impact; SPRAY_LIMIT],
+	strokes: [Impact; STROKE_LIMIT],
 	wet: [Vec4; 8],
 }
 
