@@ -73,8 +73,9 @@ use sha2::Sha256;
 /// the images the cloud stores itself. Format 32 adds synthetic test-account
 /// tracking (`auth.test_accounts`), environment-scoped API tokens
 /// (`environment_id` on `api_tokens`), and per-environment Test & Seeding MCP
-/// policies (`environment_test_policies`).
-pub const GENERATION_FORMAT: u32 = 32;
+/// policies (`environment_test_policies`). Format 33 adds the pictures of
+/// organisations and projects there.
+pub const GENERATION_FORMAT: u32 = 33;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

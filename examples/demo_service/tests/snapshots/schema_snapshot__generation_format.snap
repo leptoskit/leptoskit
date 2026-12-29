@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "a6859201a1b0041c48ed5e88a870f6a4a9370d935e2d1c25cd6e5b5ac79fd64d",
+  "admin_schema_json": "6405be20f7f3d6d6427c44bf5af3531ece1b788c6d3c90ae41272aa163bf0cd0",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -161,6 +161,8 @@ expression: snapshot
       "person_attributes_key_value_idx",
       "person_attributes_person_key_key",
       "persons_created_at_idx",
+      "pictures_organization_id_key",
+      "pictures_project_id_key",
       "plan_grants_expires_at_idx",
       "plan_grants_organization_id_key",
       "price_catalogues_slot_key",
@@ -301,6 +303,7 @@ expression: snapshot
       "person_distinct_ids",
       "person_overrides",
       "persons",
+      "pictures",
       "plan_grants",
       "price_catalogues",
       "project_access",
@@ -371,8 +374,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 364,
-    "sql_sha256": "02879ff45922ac59e2906a602f9b0be18cf2a0a94782782fab26d3dca3124655"
+    "objects": 367,
+    "sql_sha256": "1cada513e95fb5d2f5d97dcc78e00efc71560e8578521f0b816c7b32185452ac"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -453,8 +456,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "5fd5a4e73016e58251274892258a4e3fbc1540bb5b652b3f3c7957e156eb0a5c",
-  "format": 32,
+  "fingerprint": "d659285a672524ada1e1698818202d53bad638cfb0930a9194ef4e3fdd7f292b",
+  "format": 33,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -612,6 +615,8 @@ expression: snapshot
       "person_attributes_key_value_idx",
       "person_attributes_person_key_key",
       "persons_created_at_idx",
+      "pictures_organization_id_key",
+      "pictures_project_id_key",
       "plan_grants_expires_at_idx",
       "plan_grants_organization_id_key",
       "price_catalogues_slot_key",
@@ -752,6 +757,7 @@ expression: snapshot
       "person_distinct_ids",
       "person_overrides",
       "persons",
+      "pictures",
       "plan_grants",
       "price_catalogues",
       "project_access",
@@ -822,7 +828,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 364,
-    "sql_sha256": "02879ff45922ac59e2906a602f9b0be18cf2a0a94782782fab26d3dca3124655"
+    "objects": 367,
+    "sql_sha256": "1cada513e95fb5d2f5d97dcc78e00efc71560e8578521f0b816c7b32185452ac"
   }
 }
