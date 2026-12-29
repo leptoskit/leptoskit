@@ -920,8 +920,8 @@ pub fn android_tap(device: &str, x: i64, y: i64) -> Result<ToolPlan, Error> {
 	)
 }
 
-/// adb arguments for two taps in a row, in one command: Android waits 300
-/// milliseconds at most for the second.
+/// adb arguments for two taps in a row, in one command. Android takes a second
+/// tap for a new one before 40 milliseconds have passed, and after 300.
 ///
 /// # Errors
 ///
@@ -929,7 +929,8 @@ pub fn android_tap(device: &str, x: i64, y: i64) -> Result<ToolPlan, Error> {
 pub(super) fn android_double_tap(device: &str, at: Point) -> Result<ToolPlan, Error> {
 	point(at.x, at.y)?;
 	let tap = format!("input tap {} {}", at.x, at.y);
-	adb(device, vec!["shell".to_owned(), format!("{tap} && {tap}")])
+	let script = format!("{tap} && sleep 0.080 && {tap}");
+	adb(device, vec!["shell".to_owned(), script])
 }
 
 /// adb arguments for a long press: a swipe that does not move.

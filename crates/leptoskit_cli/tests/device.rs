@@ -1198,7 +1198,7 @@ fn cli_gestures_on_android_go_through_adb_alone() {
 		(&["tap", "--at", "540,300"], "input tap 540 300"),
 		(
 			&["double-tap", "--at", "540,300"],
-			"input tap 540 300 && input tap 540 300",
+			"input tap 540 300 && sleep 0.080 && input tap 540 300",
 		),
 		(&["hold", "--at", "540,300"], "input swipe 540 300 540 300"),
 	] {
