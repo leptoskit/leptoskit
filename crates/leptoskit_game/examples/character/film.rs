@@ -67,69 +67,86 @@ struct Actor {
 }
 
 impl Actor {
+	/// Carries out the current order for one step, and goes on to the next once
+	/// it is done.
 	fn direct(&mut self, character: &mut Character) {
 		let Some(order) = self.orders.front().copied() else {
 			self.stride = Stride::default();
 			return;
 		};
-		let motion = character.motion().unwrap_or_default().to_owned();
-		let walking = motion == "walk";
-		let ended = motion == "stand" || character.is_finished();
-		let mut share = 1.0;
+		self.since += STEP;
+
 		let done = match order {
 			Order::Wait(seconds) => {
-				if ended {
-					character.play(Cue::new("stand").over(0.4));
-				}
-
-				self.since += STEP;
+				change(character, "stand", 0.4);
 				self.since >= seconds
 			}
-			Order::Walk(seconds, pace) => {
-				if walking {
-					share = pace;
-					self.since += STEP;
-				} else if motion == "start" && ended {
-					character.play(Cue::new("walk").from(0.5).over(0.2));
-				} else if ended {
-					character.play(Cue::new("start").over(0.3));
-				}
-
-				self.since >= seconds
-			}
+			Order::Walk(seconds, _) => self.walk(character) && self.since >= seconds,
 			Order::Stop => {
-				if walking && character.phase() < 0.03 {
+				let steps = character.motion() == Some("walk");
+
+				if steps && character.phase() < 0.03 {
 					character.play(Cue::new("stop").over(0.15));
 				}
 
-				motion == "stop" && ended
+				!steps && character.is_finished()
 			}
 			Order::Turn => {
-				if motion != "turn" && ended {
-					character.play(Cue::new("turn").over(0.3));
-				}
-
-				motion == "turn" && ended
+				change(character, "turn", 0.3);
+				character.motion() == Some("turn") && character.is_finished()
 			}
 			Order::Mash(seconds, fade) => {
-				if self.since >= self.next_press {
-					let motion = if walking { "stand" } else { "walk" };
-					character.play(Cue::new(motion).over(fade));
-					self.next_press += 0.1 + self.dice.roll() * 0.7;
-				}
-
-				self.since += STEP;
+				self.mash(character, fade);
 				self.since >= seconds
 			}
 		};
+		self.stride = character.stride(STEP);
+
+		if let Order::Walk(_, share) = order {
+			self.stride.travel *= share;
+		}
 
 		if done {
 			self.orders.pop_front();
 			self.since = 0.0;
 		}
+	}
 
-		self.stride = character.stride(STEP);
-		self.stride.travel *= share;
+	/// Gets the character walking, by way of its first steps. Whether it is.
+	fn walk(&mut self, character: &mut Character) -> bool {
+		if character.motion() == Some("walk") {
+			return true;
+		}
+
+		self.since = 0.0;
+
+		if character.motion() != Some("start") {
+			change(character, "start", 0.3);
+		} else if character.is_finished() {
+			character.play(Cue::new("walk").from(0.5).over(0.2));
+		}
+
+		false
+	}
+
+	/// Starts or stops when the dice say so.
+	fn mash(&mut self, character: &mut Character, fade: f32) {
+		if self.since < self.next_press {
+			return;
+		}
+
+		let walks = character.motion() == Some("walk");
+		character.play(Cue::new(if walks { "stand" } else { "walk" }).over(fade));
+		self.next_press += 0.1 + self.dice.roll() * 0.7;
+	}
+}
+
+/// Changes to `motion` as soon as the one that plays has come to its end.
+fn change(character: &mut Character, motion: &'static str, fade: f32) {
+	let waits = character.motion() == Some("stand") || character.is_finished();
+
+	if waits && character.motion() != Some(motion) {
+		character.play(Cue::new(motion).over(fade));
 	}
 }
 
