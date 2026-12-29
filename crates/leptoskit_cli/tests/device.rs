@@ -1174,6 +1174,37 @@ fn cli_snapshot_asks_a_page_that_its_browser_hides() {
 	);
 }
 
+/// On a Mac the other tools can take 20 seconds to list what they know.
+#[cfg(unix)]
+#[test]
+fn cli_asks_only_adb_about_a_device_that_adb_knows() {
+	use std::process::Command;
+
+	let temp = tempfile::tempdir().unwrap();
+	let asked = temp.path().join("asked");
+	let slow = format!("echo \"$0 $*\" >> '{}'\n", asked.display());
+	let answer = "case \"$*\" in *'wm size'*) echo 'Physical size: 1080x2400';; esac\n";
+	let path = with_fake_adb(temp.path(), answer);
+
+	for tool in ["emulator", "xcrun"] {
+		with_fake(temp.path(), tool, &slow);
+	}
+
+	let ran = Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+		.current_dir(temp.path())
+		.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+		.env("PATH", &path)
+		.env_remove("ANDROID_HOME")
+		.env_remove("ANDROID_SDK_ROOT")
+		.args(["device", "tap", "--at", "540,300"])
+		.args(["--device", "emulator-5554"])
+		.output()
+		.unwrap();
+
+	assert!(ran.status.success(), "{ran:?}");
+	assert_eq!(std::fs::read_to_string(&asked).unwrap_or_default(), "");
+}
+
 /// Gestures on an Android device need no app, and no driver.
 #[cfg(unix)]
 #[test]

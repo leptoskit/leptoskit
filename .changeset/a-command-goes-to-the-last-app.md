@@ -15,5 +15,6 @@ Every command on a Mac had to name its app, and `lk device open TextEdit --kind 
 - A snapshot after a click on a Mac says when nothing changed, and that the app may list the element in the wrong place. Apple's Chess does that with its squares.
 - A snapshot keeps the line breaks of a text, as `\n`. Before, all its lines ran together.
 - `tap "closed"` on a word inside a text says which input has it, and how to select it there with `cmd+f`.
+- A command for an Android device no longer waits until Xcode's tools have listed their simulators and iPhones. On one Mac that took 23 seconds each time.
 - `lk device list` says that commands on a computer need an app.
 - `tap "Three"` finds the calculator's key "3", because a snapshot shows its id: `button "3" id=Three`.

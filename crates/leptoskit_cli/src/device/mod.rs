@@ -836,7 +836,8 @@ impl TargetArgs {
 	/// unambiguous) from the inventory when only a device id is given.
 	pub fn resolve(&self) -> Result<Target> {
 		if self.needs_inventory() {
-			let listed = discover_for_lookup(self.local, self.remote.as_deref())?;
+			let id = self.device.as_deref();
+			let listed = discover_for_lookup(id, self.local, self.remote.as_deref())?;
 			self.resolve_with(&listed)
 		} else {
 			self.resolve_with(&inventory::Inventory::empty())
@@ -928,15 +929,23 @@ pub fn list_inventory(local_only: bool, remote_names: &[String]) -> Result<inven
 	Ok(inventory::list_with_remotes(true, &selected))
 }
 
+/// Lists what it takes to tell what the device `id` is.
 fn discover_for_lookup(
+	id: Option<&str>,
 	local_only: bool,
 	remote_filter: Option<&str>,
 ) -> Result<inventory::Inventory> {
+	let here = || id.map_or_else(inventory::list, inventory::find);
+
 	if local_only {
-		return Ok(inventory::list());
+		return Ok(here());
 	}
 
 	let configured = config::load_remotes()?;
+
+	if configured.is_empty() && remote_filter.is_none() {
+		return Ok(here());
+	}
 
 	if let Some(name) = remote_filter {
 		let selected = config::select_remotes(&configured, &[name.to_owned()])?;
@@ -1186,7 +1195,11 @@ fn execute_sanity(command: DeviceCommand) -> Result<()> {
 		unreachable!("only the sanity command");
 	};
 	let listed = if target.needs_inventory() {
-		discover_for_lookup(target.local, target.remote.as_deref())?
+		discover_for_lookup(
+			target.device.as_deref(),
+			target.local,
+			target.remote.as_deref(),
+		)?
 	} else {
 		inventory::Inventory::empty()
 	};
@@ -1214,6 +1227,7 @@ fn execute_sanity(command: DeviceCommand) -> Result<()> {
 pub fn document(command: DeviceCommand) -> Result<Document> {
 	let inventory = if needs_inventory(&command) {
 		discover_for_lookup(
+			command_device(&command),
 			command_local_only(&command),
 			command_remote_filter(&command),
 		)?
@@ -1259,6 +1273,14 @@ fn target_args(command: &DeviceCommand) -> Option<&TargetArgs> {
 		| DeviceCommand::Boot { .. }
 		| DeviceCommand::Shutdown { .. }
 		| DeviceCommand::OpenUrl { .. } => None,
+	}
+}
+
+fn command_device(command: &DeviceCommand) -> Option<&str> {
+	match command {
+		DeviceCommand::Boot { id, .. } | DeviceCommand::Shutdown { id, .. } => Some(id),
+		DeviceCommand::OpenUrl { device, .. } => device.as_deref(),
+		other => target_args(other).and_then(|target| target.device.as_deref()),
 	}
 }
 
