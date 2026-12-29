@@ -3372,6 +3372,8 @@ mod phase_tests {
 
 #[cfg(test)]
 mod gtk_tests {
+	mod field_presses;
+
 	use std::cell::RefCell;
 	use std::rc::Rc;
 	use std::slice;
@@ -3475,6 +3477,7 @@ mod gtk_tests {
 		a_select_proposes_only_what_a_person_chooses();
 		a_color_picker_shows_the_apps_color();
 		text_keeps_the_space_around_it();
+		field_presses::a_press_anywhere_in_a_field_reaches_its_text();
 		an_empty_text_area_shows_its_placeholder();
 		plain_controls_can_be_read_on_the_apps_page();
 		keys_reach_the_app_before_the_control();
