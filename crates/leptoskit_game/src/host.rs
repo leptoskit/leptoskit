@@ -222,12 +222,10 @@ fn compose(
 	surface: &NativeSurface<HeadlessBackend>,
 	framed: &crate::project::Projection,
 ) -> DrawList {
-	let overlay = overlay::read(surface);
 	DrawList {
 		sky: SKY,
 		quads: crate::project::quads_in(world, framed),
-		rects: overlay.rects,
-		glyphs: overlay.glyphs,
+		..overlay::read(surface).into_draw_list()
 	}
 }
 

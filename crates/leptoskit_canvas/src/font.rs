@@ -431,7 +431,7 @@ impl FontFace {
 			}
 
 			let local = Affine([m00, m01, m10, m11, dx, dy]);
-			self.decode_glyph(component_gid, parent.then(local), depth, out);
+			self.decode_glyph(component_gid, local.then(parent), depth, out);
 
 			if flags & 0x0020 == 0 {
 				break;
@@ -1423,6 +1423,57 @@ mod tests {
 		// Composite accented glyph `é` must decode both base `e` and acute accent.
 		let outline_e = face.glyph_outline(gid_e_acute, 32.0);
 		assert!(!outline_e.path.commands.is_empty());
+	}
+
+	/// A letter made of a square 100 units wide, and of the same at half its size,
+	/// moved right by 200 units and up by 300.
+	#[test]
+	fn the_parts_of_a_letter_keep_their_places_at_every_size() {
+		fn words(words: &[i16]) -> impl Iterator<Item = u8> + '_ {
+			words.iter().flat_map(|word| word.to_be_bytes())
+		}
+
+		let loca = [0_u32, 34, 62].into_iter().flat_map(u32::to_be_bytes);
+		// One contour that ends at its fourth point, no instructions, four points on
+		// the curve, and how far each is from the one before.
+		let square = words(&[1, 0, 0, 100, 100, 3, 0, 0x0101, 0x0101])
+			.chain(words(&[0, 100, 0, -100]))
+			.chain(words(&[0, 0, 100, 0]));
+		let letter = words(&[-1, 0, 0, 250, 350])
+			.chain(words(&[0x0023, 0, 0, 0]))
+			.chain(words(&[0x000B, 0, 200, 300, 0x2000]));
+		let face = FontFace {
+			data: loca.chain(square).chain(letter).collect(),
+			metrics: FontMetrics {
+				units_per_em: 1000.0,
+				ascender: 800.0,
+				descender: -200.0,
+				line_gap: 0.0,
+			},
+			num_glyphs: 2,
+			num_hmetrics: 1,
+			long_loca: true,
+			hmtx: (0, 0),
+			loca: (0, 12),
+			glyf: (12, 62),
+			cmap_ranges: Vec::new(),
+			cmap_glyph_ids: Vec::new(),
+			kern_pairs: Vec::new(),
+		};
+
+		for size in [10.0, 1000.0] {
+			let unit = size / 1000.0;
+			let bounds = face.glyph_outline(1, size).path.bounds().unwrap();
+			let sides = [bounds.x, bounds.y, bounds.width, bounds.height];
+			let expected = [0.0, -350.0, 250.0, 350.0].map(|side| side * unit);
+
+			for (side, expected) in sides.into_iter().zip(expected) {
+				assert!(
+					(side - expected).abs() < 0.001 * size,
+					"{sides:?} at {size}"
+				);
+			}
+		}
 	}
 
 	#[test]

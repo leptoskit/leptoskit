@@ -5,7 +5,10 @@
 //! different from last time. Each frame then lays that texture over the
 //! picture, which costs one textured triangle.
 
+use std::sync::Arc;
+
 use leptoskit_3d::wgpu;
+use leptoskit_canvas::Scene;
 use leptoskit_native::Element;
 use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
@@ -19,6 +22,7 @@ use winit::event::TouchPhase;
 use winit::event::WindowEvent;
 
 use super::Picture;
+use super::lettering::Lettering;
 use crate::Error;
 use crate::overlay;
 use crate::overlay::Overlay;
@@ -48,6 +52,7 @@ fn fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
 /// The interface, and the tree it was last given.
 pub(crate) struct Hud {
 	view: Box<dyn Fn(&World) -> Element>,
+	lettering: Lettering,
 	surface: NativeSurface<HeadlessBackend>,
 	/// What the tree looks like.
 	overlay: Overlay,
@@ -85,10 +90,12 @@ struct Sheet {
 }
 
 impl Hud {
-	pub(crate) fn new(view: Box<dyn Fn(&World) -> Element>) -> Self {
+	pub(crate) fn new(view: Box<dyn Fn(&World) -> Element>, lettering: Lettering) -> Self {
+		let backend = HeadlessBackend::new().with_text_measurer(Arc::new(lettering.clone()));
 		Self {
 			view,
-			surface: NativeSurface::new(HeadlessBackend::new()),
+			lettering,
+			surface: NativeSurface::new(backend),
 			overlay: Overlay::default(),
 			version: 0,
 			scale: 1.0,
@@ -190,16 +197,26 @@ impl Hud {
 
 		let layer = match self.layer.take() {
 			Some(layer) if layer.suits(picture) => layer,
-			_ => Layer::new(picture),
+			_ => Layer::new(picture, &self.lettering)?,
+		};
+		let (overlay, lettering) = (&self.overlay, &self.lettering);
+		let interface = || {
+			let boxes = DrawList {
+				rects: overlay.rects.clone(),
+				..DrawList::default()
+			};
+			let boxes = scene::to_scene(&boxes, picture.config.width, picture.config.height);
+			let write = |scene, label| lettering.write(scene, label);
+			overlay.labels.iter().fold(boxes, write)
 		};
 		self.layer
 			.insert(layer)
-			.draw(&self.overlay, self.version, self.scale, picture)
+			.draw(interface, self.version, self.scale, picture)
 	}
 }
 
 impl Layer {
-	fn new(picture: &Picture<'_>) -> Self {
+	fn new(picture: &Picture<'_>, lettering: &Lettering) -> Result<Self, Error> {
 		let device = picture.gpu.device();
 		let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_game interface"),
@@ -230,14 +247,16 @@ impl Layer {
 			multiview_mask: None,
 			cache: None,
 		});
+		let mut canvas = leptoskit_canvas::Renderer::from_gpu(picture.gpu, FORMAT);
+		lettering.install(&mut canvas)?;
 
-		Self {
+		Ok(Self {
 			generation: picture.gpu.generation(),
 			over: picture.config.format,
-			canvas: leptoskit_canvas::Renderer::from_gpu(picture.gpu, FORMAT),
+			canvas,
 			pipeline,
 			sheet: None,
-		}
+		})
 	}
 
 	/// Whether it can draw over `picture`.
@@ -245,11 +264,11 @@ impl Layer {
 		self.generation == picture.gpu.generation() && self.over == picture.config.format
 	}
 
-	/// Draws `overlay` on the sheet when this `version` of it is not there
+	/// Draws the `interface` on the sheet when this `version` of it is not there
 	/// already, then lays the sheet over `picture`.
 	fn draw(
 		&mut self,
-		overlay: &Overlay,
+		interface: impl FnOnce() -> Scene,
 		version: u64,
 		scale: f32,
 		picture: &Picture<'_>,
@@ -262,19 +281,8 @@ impl Layer {
 		let sheet = self.sheet.insert(sheet);
 
 		if sheet.drawn != version {
-			let list = DrawList {
-				rects: overlay.rects.clone(),
-				glyphs: overlay.glyphs.clone(),
-				..DrawList::default()
-			};
 			self.canvas
-				.render(
-					&scene::to_scene(&list, size.0, size.1),
-					&sheet.texture,
-					size.0,
-					size.1,
-					scale,
-				)
+				.render(&interface(), &sheet.texture, size.0, size.1, scale)
 				.map_err(|error| Error::Gpu(error.to_string()))?;
 			sheet.drawn = version;
 		}
@@ -349,7 +357,6 @@ impl Layer {
 #[cfg(test)]
 mod tests {
 	use std::pin::pin;
-	use std::sync::Arc;
 	use std::sync::atomic::AtomicU32;
 	use std::sync::atomic::Ordering;
 	use std::task::Context;
@@ -364,12 +371,16 @@ mod tests {
 
 	use super::*;
 
+	fn showing(view: impl Fn(&World) -> Element + 'static) -> Hud {
+		Hud::new(Box::new(view), Lettering::default())
+	}
+
 	/// A 400 by 300 window with one button from (16, 16) to (112, 48), and how
 	/// often it was pressed.
 	fn with_a_button() -> (Hud, Arc<AtomicU32>) {
 		let presses = Arc::new(AtomicU32::new(0));
 		let count = Arc::clone(&presses);
-		let mut hud = Hud::new(Box::new(move |_| {
+		let mut hud = showing(move |_| {
 			let count = Arc::clone(&count);
 			View().class("w-full h-full").child(
 				Button("Jump")
@@ -378,7 +389,7 @@ mod tests {
 						count.fetch_add(1, Ordering::Relaxed);
 					}),
 			)
-		}));
+		});
 		hud.resize((400, 300), 1.0);
 		hud.lay_out(&World::new());
 		(hud, presses)
@@ -458,57 +469,75 @@ mod tests {
 		assert_eq!(presses.load(Ordering::Relaxed), 2);
 	}
 
+	fn gpu() -> Option<leptoskit_3d::GpuDevice> {
+		match GpuHub::global().device(None) {
+			Ok(device) => Some(device),
+			Err(leptoskit_3d::Error::NoAdapter(why)) => {
+				eprintln!("skipping: {why}");
+				None
+			}
+			Err(error) => panic!("{error}"),
+		}
+	}
+
+	/// Draws `hud` over an empty picture, `size` pixels large.
+	fn draw(
+		hud: &mut Hud,
+		gpu: &leptoskit_3d::GpuDevice,
+		size: (u32, u32),
+		format: wgpu::TextureFormat,
+	) -> wgpu::Texture {
+		let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+		let texture = gpu.device().create_texture(&wgpu::TextureDescriptor {
+			label: None,
+			size: wgpu::Extent3d {
+				width: size.0,
+				height: size.1,
+				depth_or_array_layers: 1,
+			},
+			mip_level_count: 1,
+			sample_count: 1,
+			dimension: wgpu::TextureDimension::D2,
+			format,
+			usage,
+			view_formats: &[],
+		});
+		hud.draw(
+			&World::new(),
+			&Picture {
+				gpu,
+				view: &texture.create_view(&wgpu::TextureViewDescriptor::default()),
+				config: &wgpu::SurfaceConfiguration {
+					usage,
+					format,
+					width: size.0,
+					height: size.1,
+					present_mode: wgpu::PresentMode::Fifo,
+					desired_maximum_frame_latency: 2,
+					alpha_mode: wgpu::CompositeAlphaMode::Auto,
+					view_formats: Vec::new(),
+					color_space: wgpu::SurfaceColorSpace::Auto,
+				},
+			},
+		)
+		.unwrap();
+		texture
+	}
+
 	/// A window moved to another display can change its format and keep its GPU.
 	#[test]
 	fn a_window_that_changes_format_keeps_its_interface() {
-		let device = match GpuHub::global().device(None) {
-			Ok(device) => device,
-			Err(leptoskit_3d::Error::NoAdapter(why)) => return eprintln!("skipping: {why}"),
-			Err(error) => panic!("{error}"),
+		let Some(gpu) = gpu() else {
+			return;
 		};
 		let (mut hud, _) = with_a_button();
-		let world = World::new();
 
 		for format in [
 			wgpu::TextureFormat::Bgra8Unorm,
 			wgpu::TextureFormat::Rgba16Float,
 		] {
-			let texture = device.device().create_texture(&wgpu::TextureDescriptor {
-				label: None,
-				size: wgpu::Extent3d {
-					width: 400,
-					height: 300,
-					depth_or_array_layers: 1,
-				},
-				mip_level_count: 1,
-				sample_count: 1,
-				dimension: wgpu::TextureDimension::D2,
-				format,
-				usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-				view_formats: &[],
-			});
-			let scope = device
-				.device()
-				.push_error_scope(wgpu::ErrorFilter::Validation);
-			hud.draw(
-				&world,
-				&Picture {
-					gpu: &device,
-					view: &texture.create_view(&wgpu::TextureViewDescriptor::default()),
-					config: &wgpu::SurfaceConfiguration {
-						usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-						format,
-						width: 400,
-						height: 300,
-						present_mode: wgpu::PresentMode::Fifo,
-						desired_maximum_frame_latency: 2,
-						alpha_mode: wgpu::CompositeAlphaMode::Auto,
-						view_formats: Vec::new(),
-						color_space: wgpu::SurfaceColorSpace::Auto,
-					},
-				},
-			)
-			.unwrap();
+			let scope = gpu.device().push_error_scope(wgpu::ErrorFilter::Validation);
+			draw(&mut hud, &gpu, (400, 300), format);
 			let answer = pin!(scope.pop()).poll(&mut Context::from_waker(Waker::noop()));
 			assert_eq!(
 				answer.map(|refused| refused.map(|error| error.to_string())),
@@ -516,6 +545,120 @@ mod tests {
 				"{format:?}"
 			);
 		}
+	}
+
+	/// How far the white letters stay from each side of the red box they are in,
+	/// in points: left, top, right, bottom. And how large that box is.
+	fn margins(gpu: &leptoskit_3d::GpuDevice, text: Element, scale: f32) -> ([f32; 4], [f32; 2]) {
+		let size = [300.0, 200.0].map(|points| (points * scale) as u32);
+		let text = std::cell::Cell::new(Some(text));
+		let mut hud = showing(move |_| {
+			View().class("w-full h-full").children(
+				text.take()
+					.map(|text| text.class("absolute left-[12px] top-[8px]")),
+			)
+		});
+		hud.resize((size[0], size[1]), scale);
+		let format = wgpu::TextureFormat::Rgba8Unorm;
+		let texture = draw(&mut hud, gpu, (size[0], size[1]), format);
+		let pixels = leptoskit_3d::Renderer::new(&leptoskit_3d::Gpu::from_device(gpu.clone()))
+			.read_back(&texture)
+			.unwrap();
+		let around = |is_in: fn(&[u8]) -> bool| {
+			let (mut low, mut high) = ([f32::INFINITY; 2], [0.0_f32; 2]);
+
+			for (index, _) in pixels
+				.chunks(4)
+				.enumerate()
+				.filter(|(_, pixel)| is_in(pixel))
+			{
+				let at = [index as u32 % size[0], index as u32 / size[0]];
+
+				for axis in 0..2 {
+					low[axis] = low[axis].min(at[axis] as f32 / scale);
+					high[axis] = high[axis].max((at[axis] + 1) as f32 / scale);
+				}
+			}
+
+			(low, high)
+		};
+		let (low, high) = around(|pixel| pixel[0] > 127);
+		let (first, last) = around(|pixel| pixel[1] > 127);
+		(
+			[
+				first[0] - low[0],
+				first[1] - low[1],
+				high[0] - last[0],
+				high[1] - last[1],
+			],
+			[high[0] - low[0], high[1] - low[1]],
+		)
+	}
+
+	/// An `H` stands a tenth of the text's size from both ends of its place. Over
+	/// it is a third for accents, and below it for tails.
+	#[test]
+	fn letters_fill_the_box_their_layout_gives_them() {
+		let Some(gpu) = gpu() else {
+			return;
+		};
+
+		for scale in [1.0, 1.5, 2.0] {
+			for (class, size, line) in [
+				("text-sm leading-5 max-w-[100px]", 14.0, 20.0),
+				// The line height of the typeface.
+				("text-3xl max-w-[210px]", 30.0, 40.86),
+			] {
+				let text = Text("HHHHHHHH HHHHHHHH HHHHHHHH")
+					.class("bg-[#ff0000] text-white")
+					.class(class);
+				let ([left, top, right, bottom], [width, height]) = margins(&gpu, text, scale);
+				let what = format!(
+					"{class} at {scale}: {left} {top} {right} {bottom} in {width} by {height}"
+				);
+				let pixel = 1.0 / scale;
+				assert!((height - 3.0 * line).abs() <= pixel, "{what}");
+				assert!(
+					(width - 8.0 * 0.782 * size).abs() < 0.05 * size + pixel,
+					"{what}"
+				);
+
+				for side in [left, right] {
+					assert!((side - 0.114 * size).abs() < 0.03 * size + pixel, "{what}");
+				}
+
+				for side in [top, bottom] {
+					assert!((side - 0.33 * size).abs() < 0.12 * size + pixel, "{what}");
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn text_goes_where_its_classes_say() {
+		let Some(gpu) = gpu() else {
+			return;
+		};
+		let red = "bg-[#ff0000] text-white text-base w-40 h-20";
+		let at = |text: Element| margins(&gpu, text.class(red), 1.0).0;
+
+		let [left, top, right, bottom] = at(Text("HHH").class("pl-5 pt-3"));
+		assert!(
+			(21.0..23.0).contains(&left) && right > 90.0,
+			"{left} {right}"
+		);
+		assert!(
+			(17.0..21.0).contains(&top) && bottom > 40.0,
+			"{top} {bottom}"
+		);
+		let [left, _, right, _] = at(Text("HHH").class("text-center"));
+		assert!((left - right).abs() <= 1.0, "{left} {right}");
+		let [left, _, right, _] = at(Text("HHH").class("text-end"));
+		assert!(left > 100.0 && right < 3.0, "{left} {right}");
+
+		let [left, top, right, bottom] = at(Button("HHH"));
+		assert!((left - right).abs() <= 1.0, "{left} {right}");
+		assert!((top - bottom).abs() <= 2.0, "{top} {bottom}");
 	}
 
 	#[test]
@@ -537,7 +680,7 @@ mod tests {
 		let trees = Arc::new(AtomicU32::new(0));
 		let spent = Arc::new(AtomicU32::new(0));
 		let (tree_count, purse) = (Arc::clone(&trees), Arc::clone(&spent));
-		let mut hud = Hud::new(Box::new(move |world| {
+		let mut hud = showing(move |world| {
 			let coins = *world.get::<u32>().unwrap();
 			Element::memo(coins, || {
 				tree_count.fetch_add(1, Ordering::Relaxed);
@@ -552,7 +695,7 @@ mod tests {
 						}),
 				])
 			})
-		}));
+		});
 		hud.resize((400, 300), 1.0);
 		let mut world = World::new();
 		let mut frame = |hud: &mut Hud, coins: u32| {
@@ -563,7 +706,7 @@ mod tests {
 		assert_eq!(frame(&mut hud, 9), (1, 1));
 		assert_eq!(frame(&mut hud, 9), (1, 1));
 		assert_eq!(frame(&mut hud, 10), (2, 2));
-		assert_eq!(hud.overlay.glyphs[0].text, "10 coins");
+		assert_eq!(hud.overlay.labels[0].text, "10 coins");
 		assert_eq!(
 			frame(&mut hud, 11),
 			(2, 3),
@@ -664,12 +807,12 @@ mod tests {
 		];
 
 		for (name, changes, build) in rows {
-			let mut hud = Hud::new(Box::new(move |world| {
+			let mut hud = showing(move |world| {
 				build(Shown {
 					health: 60,
 					coins: *world.get::<u32>().unwrap(),
 				})
-			}));
+			});
 			hud.resize((1280, 720), 1.0);
 			let mut world = World::new();
 			world.insert(0_u32);

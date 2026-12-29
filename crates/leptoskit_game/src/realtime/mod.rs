@@ -11,6 +11,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod hud;
+#[cfg(not(target_arch = "wasm32"))]
+mod lettering;
 mod presenter;
 #[cfg(not(target_arch = "wasm32"))]
 mod upscale;
