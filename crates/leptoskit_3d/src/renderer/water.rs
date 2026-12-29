@@ -99,7 +99,8 @@ pub enum Quality {
 }
 
 /// Retain one per moving object. Its drying line follows the object's
-/// vertical movement. Static banks and posts use the shared tide mark.
+/// vertical movement. Static banks can opt into the shared tide mark
+/// with [`crate::ProceduralMaterial::tidal`].
 #[derive(Default, Clone, Copy, Debug)]
 pub struct WetSurface {
 	height: f32,
@@ -503,6 +504,10 @@ impl Water {
 }
 
 impl ScenePass for Water {
+	fn shore(&self) -> [f32; 2] {
+		[self.level, self.high_mark.max(self.level)]
+	}
+
 	/// A planar reflection needs a second view with the bed clipped away.
 	fn extra_view(
 		&self,
@@ -883,7 +888,7 @@ fn surface_pipeline(
 	let local = if surroundings.is_some() {
 		include_str!("surroundings.wgsl")
 	} else {
-		"fn complete_reflection(point:vec3f, ray:vec3f, sky_light:vec3f, live:vec4f, weight:f32) -> vec4f { return live; }"
+		"fn complete_reflection(point:vec3f, ray:vec3f, sky_light:vec3f, live:vec4f) -> vec4f { return live; }"
 	};
 
 	let source = [

@@ -257,6 +257,7 @@ pub(crate) struct Material {
 	pub alpha: AlphaMode,
 	pub double_sided: bool,
 	pub unlit: bool,
+	pub tidal: bool,
 	// Extended glTF 2.0 PBR extensions:
 	/// `KHR_materials_ior` (default `1.5`).
 	pub ior: f32,
@@ -331,6 +332,7 @@ impl Default for Material {
 			alpha: AlphaMode::Opaque,
 			double_sided: false,
 			unlit: false,
+			tidal: false,
 			ior: 1.5,
 			specular_factor: 1.0,
 			specular_color: [1.0; 3],

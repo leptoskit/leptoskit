@@ -23,7 +23,9 @@ struct Globals {
 	occlusion_x: vec4<f32>,
 	occlusion_y: vec4<f32>,
 	// x: metres per occlusion unit; y: tolerance in metres.
-	occlusion_params: vec4<f32>,
+	occlusion_params: vec2<f32>,
+	// Water level and drying line in metres. Inverted when there is no water.
+	shore: vec2<f32>,
 	// x: 0 PBR, 1 Toon, 2 Print.
 	// Toon: [1, bands, softness, specular]; Print: [2, side_heavy, side_drop, side_from].
 	style: vec4<f32>,
@@ -49,6 +51,18 @@ struct Globals {
 	// A pixel's direction in the world is [0] * x + [1] * y + [2], for x and y
 	// from -1 to 1.
 	sky_rays: array<vec4<f32>, 3>,
+}
+
+// Only the exposed bank needs a wet coat. The water shader handles the
+// submerged bed, with a 7 mm transition where it meets the bank.
+fn shore_wetness(height: f32) -> f32 {
+	let level = globals.shore.x;
+	let mark = globals.shore.y;
+	if (level > mark) {
+		return 0.0;
+	}
+	let exposed = 1.0 - smoothstep(0.0, 0.007, level - height);
+	return exposed * (1.0 - smoothstep(0.0, 0.035, height - mark));
 }
 
 // Normalizes `v` without ever calling `inverseSqrt(0.0)` or `normalize(0.0)`,

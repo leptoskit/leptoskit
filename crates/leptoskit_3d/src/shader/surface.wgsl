@@ -199,6 +199,12 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 		}
 		surface.metallic = metallic;
 		surface.roughness = clamp(roughness, 0.045, 1.0);
+		// Only stationary banks opt in. A prop at the same height stays dry.
+		if ((mask & 131072u) != 0u) {
+			let wet = shore_wetness(in.world_depth.y);
+			surface.base = vec4<f32>(surface.base.rgb * (1.0 - 0.3 * wet * (1.0 - metallic)), surface.base.a);
+			surface.roughness = mix(surface.roughness, min(surface.roughness, 0.25), wet);
+		}
 	}
 	surface.n = n;
 	return surface;

@@ -82,6 +82,15 @@ impl ProceduralMaterial {
 		self
 	}
 
+	/// Lets a receding tide darken and smooth this material near the waterline.
+	/// Use on stationary banks. Off by default, so that props and boat interiors
+	/// stay dry. Has no effect on unlit materials or frames without water.
+	#[must_use]
+	pub fn tidal(mut self, enabled: bool) -> Self {
+		self.inner.tidal = enabled;
+		self
+	}
+
 	/// Sets linear RGB emissive color and HDR intensity multiplier.
 	#[must_use]
 	pub fn emissive(mut self, rgb: [f32; 3], strength: f32) -> Self {

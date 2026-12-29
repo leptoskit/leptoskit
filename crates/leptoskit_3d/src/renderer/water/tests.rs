@@ -466,9 +466,157 @@ fn a_caster_shades_the_water_without_resetting_its_waves() {
 	});
 }
 
+fn white_sky(gpu: &Gpu, water: &Water) {
+	let sky = water.sky.texture();
+	gpu.queue().write_texture(
+		sky.as_image_copy(),
+		bytemuck::cast_slice(&[half::f16::ONE.to_bits(); 4]),
+		wgpu::TexelCopyBufferLayout::default(),
+		sky.size(),
+	);
+}
+
+fn bank_box(gpu: &Gpu, material: crate::ProceduralMaterial, light: crate::Light) -> Renderer {
+	use crate::{Asset, AssetId, NodeId};
+	let mut r = hdr_renderer(gpu);
+	let asset = AssetId(1);
+	let world = r.world_mut();
+	world.apply([
+		Op::LoadAsset {
+			asset,
+			path: "post.glb".into(),
+		},
+		Op::Spawn {
+			node: NodeId(1),
+			asset: Some(asset),
+			parent: None,
+		},
+		Op::SetLight(light),
+	]);
+	world.take_loads();
+	world.asset_loaded(asset, Ok(Arc::new(Asset::box_mesh([0.8; 3], material))));
+	world.take_events();
+	r.advance(0.);
+	r
+}
+
+#[test]
+fn a_wet_bank_shines_once_and_dries() {
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		let light = crate::Light {
+			direction: [0., -1., 0.],
+			ambient: 0.,
+			shadow: 0.,
+			..Default::default()
+		};
+		let clay = crate::ProceduralMaterial::new().roughness(0.86);
+		let mut r = bank_box(gpu, clay.clone().tidal(true), light);
+		let tex = r.offscreen(64, 64).unwrap();
+		let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+		let mut target = RenderTarget::new(&view, tex.format(), 64, 64);
+		let views = [ViewParams {
+			view: glam::camera::rh::view::look_at_mat4(Vec3::Y, Vec3::ZERO, Vec3::NEG_Z),
+			projection: glam::camera::rh::proj::directx::perspective(0.9, 1., 0.01, 5.),
+			viewport: [0., 0., 64., 64.],
+		}];
+		target.views = &views;
+		let draw = |r: &mut Renderer, water: &mut Water| {
+			r.render_with_water(&target, water).unwrap();
+			let lit = read_half(gpu, &water.targets.as_ref().unwrap().scene.color);
+			let final_frame = read_half(gpu, water.hdr_scene().unwrap());
+			// The bank fills the entire image. The water pass must leave
+			// even the brightest specular reflection untouched.
+			let changed = lit.iter().zip(&final_frame).position(|(a, b)| a != b);
+			assert_eq!(changed, None, "first changed bank pixel");
+			lit[32 * 64 + 32][0]
+		};
+		let mut water = water.motion(Vec2::ZERO, Vec2::ZERO, 0.);
+		// The top of the box is 0.40 m above zero.
+		water.set_level(0.35);
+		let dry = draw(&mut r, &mut water);
+		water.set_level(0.41);
+		water.set_level(0.35);
+		let wet = draw(&mut r, &mut water);
+		assert_eq!(draw(&mut bank_box(gpu, clay, light), &mut water), dry);
+		assert!(wet > dry * 1.5, "wet highlight {wet}, dry {dry}");
+		water.advance(30.);
+		assert_eq!(draw(&mut r, &mut water), dry);
+	});
+}
+
+#[test]
+fn a_dark_wall_blocks_the_sky_in_rough_water() {
+	use crate::{Light, NodeId, ProceduralMaterial, Transform};
+
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+		let mut water = water.motion(Vec2::ZERO, Vec2::X * 2., 0.).optics(Optics {
+			scatter: Vec3::ZERO,
+			sky_tint: Vec3::ONE,
+			grazing_tint: Vec3::ONE,
+			..Optics::TIDAL_CREEK
+		});
+		white_sky(gpu, &water);
+
+		let black = ProceduralMaterial::new().base_color([0., 0., 0., 1.]);
+		let mut r = bank_box(
+			gpu,
+			black,
+			Light {
+				intensity: 0.,
+				ambient: 0.,
+				..Default::default()
+			},
+		);
+		let node = NodeId(1);
+		r.world_mut().apply([Op::SetTransform {
+			node,
+			transform: Transform {
+				translation: [0., 3., -5.],
+				scale: [20., 10., 0.25],
+				..Transform::IDENTITY
+			},
+		}]);
+		let tex = r.offscreen(128, 128).unwrap();
+		let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+		let mut target = RenderTarget::new(&view, tex.format(), 128, 128);
+		let views = [ViewParams {
+			view: glam::camera::rh::view::look_at_mat4(Vec3::new(0., 0.5, 4.), Vec3::ZERO, Vec3::Y),
+			projection: glam::camera::rh::proj::directx::perspective(0.8, 1., 0.01, 50.),
+			viewport: [0., 0., 128., 128.],
+		}];
+		target.views = &views;
+
+		// These grazing rays hit water in front of the wall. Turning the
+		// wall off must reveal a bright sky over exactly the same waves.
+		let mut strip = |visible| {
+			r.world_mut().apply([Op::SetVisible { node, visible }]);
+			r.advance(0.);
+			r.render_with_water(&target, &mut water).unwrap();
+			let pixels = read_half(gpu, water.hdr_scene().unwrap());
+			pixels.as_chunks::<128>().0[64..70]
+				.iter()
+				.flat_map(|row| &row[44..84])
+				.map(|p| p[0])
+				.sum::<f32>()
+				/ 240.
+		};
+		let open = strip(false);
+		let covered = strip(true);
+		assert!(open > 0.25, "sky {open}");
+		assert!(covered < 0.001, "wall {covered}, sky {open}");
+	});
+}
+
 #[test]
 fn the_contact_highlight_climbs_with_the_water() {
-	use crate::{Asset, AssetId, NodeId, ProceduralMaterial};
+	use crate::ProceduralMaterial;
 	with_water(|gpu, water| {
 		if !can_simulate(gpu) {
 			return;
@@ -477,37 +625,17 @@ fn the_contact_highlight_climbs_with_the_water() {
 			sky_tint: Vec3::ONE,
 			..Optics::TIDAL_CREEK
 		});
-		let sky = water.sky.texture();
-		gpu.queue().write_texture(
-			sky.as_image_copy(),
-			bytemuck::cast_slice(&[half::f16::ONE.to_bits(); 4]),
-			wgpu::TexelCopyBufferLayout::default(),
-			sky.size(),
-		);
-		let mut r = hdr_renderer(gpu);
-		let asset = AssetId(1);
-		let world = r.world_mut();
-		world.apply([
-			Op::LoadAsset {
-				asset,
-				path: "post.glb".into(),
-			},
-			Op::Spawn {
-				node: NodeId(1),
-				asset: Some(asset),
-				parent: None,
-			},
-			Op::SetLight(crate::Light {
+		white_sky(gpu, &water);
+		let black = ProceduralMaterial::new().base_color([0., 0., 0., 1.]);
+		let mut r = bank_box(
+			gpu,
+			black,
+			crate::Light {
 				intensity: 0.,
 				ambient: 0.,
 				..Default::default()
-			}),
-		]);
-		world.take_loads();
-		let black = ProceduralMaterial::new().base_color([0., 0., 0., 1.]);
-		world.asset_loaded(asset, Ok(Arc::new(Asset::box_mesh([0.8; 3], black))));
-		world.take_events();
-		r.advance(0.);
+			},
+		);
 		const SIDE: u32 = 128;
 		let tex = r.offscreen(SIDE, SIDE).unwrap();
 		let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -538,6 +666,8 @@ fn the_contact_highlight_climbs_with_the_water() {
 		assert!((1..=4).contains(&low.len()), "low tide {low:?}");
 		assert!((1..=4).contains(&high.len()), "high tide {high:?}");
 		assert!(low[0] >= high[0] + 9 && low[0] <= high[0] + 13);
+		// A receding tide leaves the contact, but no film on a dry prop.
+		assert_eq!(line(0., &[]), low);
 		// The same wall seen inside a masked boat must stay dry.
 		let hull = Hull::new(&[
 			Vec2::new(-0.5, 0.),
@@ -793,6 +923,74 @@ fn post_and_mover(gpu: &Gpu) -> Renderer {
 	r.advance(0.);
 
 	r
+}
+
+#[test]
+fn captured_and_live_banks_follow_camera_exposure() {
+	use crate::{NodeId, Sky};
+
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		let mut r = post_and_mover(gpu);
+		let banks = Surroundings::new(Vec3::ZERO, 10.);
+		let sky = |ev100| {
+			Op::SetSky(Some(Sky {
+				ev100,
+				sun_illuminance: [0.; 3],
+				sky_illuminance: 1.,
+				visibility: f32::INFINITY,
+				..Sky::default()
+			}))
+		};
+		r.world_mut().apply([
+			sky(3.),
+			Op::SetVisible {
+				node: NodeId(2),
+				visible: false,
+			},
+		]);
+		r.advance(0.);
+		r.capture_surroundings(&banks, |id, _| id == NodeId(1))
+			.unwrap();
+		let mut water = water
+			.motion(Vec2::ZERO, Vec2::ZERO, 0.)
+			.surroundings(&banks);
+		let texture = r.offscreen(128, 128).unwrap();
+		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let mut target = RenderTarget::new(&view, texture.format(), 128, 128);
+		let views = [ViewParams {
+			view: glam::camera::rh::view::look_at_mat4(Vec3::new(0., 1., 3.), Vec3::ZERO, Vec3::Y),
+			projection: glam::camera::rh::proj::directx::perspective(0.9, 1., 0.05, 50.),
+			viewport: [0., 0., 128., 128.],
+		}];
+		target.views = &views;
+		// Hiding the emissive post in the live view reveals the stored one
+		// in the same pixel. One stop should halve both linear radiances.
+		let mut red = |ev, visible| {
+			r.world_mut().apply([
+				sky(ev),
+				Op::SetVisible {
+					node: NodeId(1),
+					visible,
+				},
+			]);
+			r.advance(0.);
+			r.render_with_water(&target, &mut water).unwrap();
+			read_half(gpu, water.hdr_scene().unwrap())[64 * 128 + 64][0]
+		};
+		for visible in [true, false] {
+			let bright = red(3., visible);
+			let dim = red(4., visible);
+			assert!(bright > 0.05);
+			assert!(
+				(dim / bright - 0.5).abs() < 0.01,
+				"live {visible}: {bright} to {dim}"
+			);
+		}
+	});
 }
 
 #[test]

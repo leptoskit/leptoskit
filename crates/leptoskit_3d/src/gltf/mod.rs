@@ -949,6 +949,7 @@ fn load_materials(
 
 			double_sided: material.double_sided,
 			unlit: ext.unlit.is_some(),
+			tidal: false,
 			ior: ext
 				.ior
 				.as_ref()
