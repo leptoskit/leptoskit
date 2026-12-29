@@ -149,3 +149,25 @@ pub(super) fn smooth(share: f32) -> f32 {
 	let share = share.clamp(0.0, 1.0);
 	share * share * (3.0 - 2.0 * share)
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn toes_bend_no_further_than_toes_go() {
+		let sole = Sole::default();
+		let bent = |angle: f32| {
+			let stand = Stand {
+				foot: Quat::from_rotation_x(0.4),
+				toes: Quat::from_rotation_x(0.4 + angle),
+				..Stand::default()
+			};
+			let toes = stand.with_toes_in_reach(&sole).toes;
+			turn_between(stand.foot, toes).x
+		};
+		assert!((bent(0.6) - 0.6).abs() < 1.0e-4);
+		assert!((bent(1.7) - TOE_BEND).abs() < 1.0e-4, "{}", bent(1.7));
+		assert!((bent(-1.7) + TOE_BEND).abs() < 1.0e-4);
+	}
+}

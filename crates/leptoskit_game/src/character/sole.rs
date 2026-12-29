@@ -115,3 +115,39 @@ fn pad(skin: &[Vec3], ball: Vec3, along: Vec3, leg: f32) -> Vec3 {
 fn level(point: Vec3) -> Vec3 {
 	Vec3::new(point.x, 0.0, point.z)
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The skin of a foot 20 cm long and 8 wide, from 6 cm behind the ankle,
+	/// with a top 5 cm up. The ankle is 8 cm over the ground.
+	fn skin() -> Vec<Vec3> {
+		(0..=20)
+			.flat_map(|z| [-0.04, 0.04].map(|x| (x, z as f32 * 0.01 - 0.06)))
+			.flat_map(|(x, z)| [0.0, 0.05].map(|y| Vec3::new(x, y, z)))
+			.collect()
+	}
+
+	const ANKLE: Vec3 = Vec3::new(0.0, 0.08, 0.0);
+
+	#[test]
+	fn a_heel_is_the_back_of_the_sole() {
+		let along = Vec3::Z * 0.1;
+		// The back quarter of the sole goes from -6 to -1 cm.
+		let at = heel(&skin(), ANKLE, along, 0.85);
+		assert!(at.distance(Vec3::Z * -0.035) < 1.0e-4, "{at}");
+
+		// A model in parts has no skin on this bone.
+		let at = heel(&[], ANKLE, along, 0.85);
+		assert!(at.distance(Vec3::Z * -0.03) < 1.0e-6, "{at}");
+	}
+
+	#[test]
+	fn a_ball_is_the_sole_around_its_joint() {
+		let joint = Vec3::new(0.0, 0.02, 0.1);
+		let at = pad(&skin(), joint, Vec3::Z * 0.1, 0.85);
+		assert!(at.distance(Vec3::Z * 0.1) < 1.0e-4, "{at}");
+		assert_eq!(pad(&[], joint, Vec3::Z, 0.85), Vec3::Z * 0.1);
+	}
+}
