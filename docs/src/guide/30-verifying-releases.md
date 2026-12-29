@@ -125,7 +125,77 @@ leptoskit verify deployment \
 
 The check fetches the policy over HTTPS and refuses it unless your key signed it, it names that repository and origin, and it has not expired. `--state` remembers the newest policy seen, so a later check refuses an older or conflicting one. The output lists the approved releases with their inventory SHA-256, which is the authenticated digest `verify reproduce` needs.
 
-A policy is your signed statement about what your origins serve. It does not prove what the server at an origin is actually running: that needs hardware attestation of the server, which leptoskit does not provide yet.
+A policy is your signed statement about what your origins serve. On its own, it does not prove what the server at an origin is actually running; for stronger server-side guarantees, pair it with LeptosKit Cloud verified deployments or confidential hardware below.
+
+## Quick start: configure full-stack verification
+
+Setting up keys, origins, capability declarations, and auditability rules by hand is repetitive. `leptoskit verify init` scaffolds a `[verify]` section in `leptoskit.toml` and generates a local signing key pair:
+
+```sh
+leptoskit verify init \
+  --repository https://github.com/example/app \
+  --origin https://example.com
+```
+
+This adds a `[verify]` and `[verify.capabilities]` block to `leptoskit.toml`, writes the private signing key outside version control, and prints the public key to commit in your repository. On web, iOS, Android, macOS, Windows, Linux, the terminal, browser extensions, and experimental HarmonyOS, Meta Quest, and Wear OS / watchOS targets, `[verify.capabilities]` declares your tracking policy (`none`, `first-party`, or `third-party`), allowed egress hosts, and secret names so users and coding agents can compare declared behavior against the source code.
+
+## Check a live website and audit its source
+
+A reviewer or coding agent needs a single command to inspect both what a live site serves and whether the public repository hides behavior behind opaque code.
+
+To verify a live web deployment's signed policy, frontend asset manifest, capability manifest, transparency checkpoint, and optional signed HTTP receipts:
+
+```sh
+leptoskit verify live \
+  --origin https://example.com \
+  --key <public-key-hex> \
+  --repository https://github.com/example/app \
+  --state example-live.json \
+  --json
+```
+
+`leptoskit verify live` runs on macOS and Linux against any HTTPS web deployment serving `/.well-known/leptoskit/*`. It fails closed on expired policies, sequence rollback, split-view transparency checkpoints, or hash mismatches between fetched frontend assets and the signed manifest. On an ordinary browser session, SRI hashes and strict CSP help detect altered scripts, while an installed browser extension can inspect the same origin evidence independently; browser sessions still trust the browser itself.
+
+To check a public repository for patterns that obscure auditing — such as undeclared network egress, `eval` or dynamic script execution, obfuscated string literals, inline JS/Wasm bridges, or undeclared tracking SDKs — run:
+
+```sh
+leptoskit verify audit --json
+```
+
+`verify audit` runs locally on macOS, Linux, and Windows across your workspace and reports each finding with its file path, line, and rule name. A passing audit does not prove the code is bug-free; it flags constructs that prevent reviewers or agents from inspecting what the app does.
+
+## Reproducible native Wasm guest builds
+
+Desktop and mobile apps run your UI inside a Wasm guest. To prove that the guest bundle matches a public commit — and so an installed Linux GTK 4, iOS, or Android host can pin approver keys and plugin allowlists before loading it — build the guest inside an offline container:
+
+```sh
+leptoskit verify guest-build \
+  --recipe guest-recipe.json \
+  --out guest-release
+```
+
+`verify guest-build` runs on macOS and Linux with Docker or Podman. It exports the commit, vendors dependencies, compiles `wasm32-unknown-unknown` twice with networking disabled, and fails if the two builds differ by a single byte. On Linux desktop hosts with `[codepush.provenance]` configured, the host verifies the guest's provenance, displays verification status in native chrome outside the guest UI tree, and blocks runtime plugins that are not on the host's allowlist. macOS, Windows, iOS, Android, terminal, browser extension, HarmonyOS, Meta Quest, and Wear OS / watchOS targets share the same Wasm guest policy model, with host-enforced verification chrome currently implemented on Linux GTK 4 and code push source approvals enforced on iOS and Android.
+
+## Verifiable deployments on LeptosKit Cloud
+
+When you deploy to LeptosKit Cloud, the platform itself can witness what it built and deployed rather than relying only on self-reported app metadata. Enable platform verification in `leptoskit.toml`:
+
+```toml
+[cloud.verify]
+enabled = true
+mode = "witnessed"
+repository = "https://github.com/example/app"
+require_reproducible = true
+egress_allowlist = ["203.0.113.0/24"]
+```
+
+With `[cloud.verify]` enabled:
+
+- The cloud build worker signs an in-toto SLSA provenance statement and a platform witness attestation tying the public commit to the deployed image digest and frontend manifest.
+- The cloud edge serves `/.well-known/leptoskit/cloud-attestation.json` and RFC 6962 transparency proofs independently of your application code.
+- The cluster runtime enforces your public CIDR `egress_allowlist` via `NetworkPolicy` and pins pod admission to exact attested image digests.
+
+Platform-witnessed mode raises trust from the app publisher to the LeptosKit Cloud operator. To remove trust in the cloud host operator as well, confidential deployments pair hardware-isolated TEE nodes (AMD SEV-SNP, Intel TDX, or Contrast) with TCP TLS pass-through (`IngressRouteTCP`), interactive-exec admission blocks, and hardware-rooted Remote Attestation TLS (RA-TLS) session verification. Hardware-attested confidential clusters require TEE-capable nodes and are not active on standard shared clusters until provisioned on verified hardware.
 
 ## Checking a backend bundle
 

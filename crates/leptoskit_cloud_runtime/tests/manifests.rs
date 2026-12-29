@@ -172,6 +172,7 @@ fn minimal_sleeping_app() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 		}],
 		policy: Policy {
 			runtime_class: Some("gvisor".to_owned()),
+			confidential: None,
 			egress: Egress::Internet,
 			egress_allowlist: Vec::new(),
 			quota: Quota {
@@ -293,6 +294,7 @@ fn app_with_services() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 		],
 		policy: Policy {
 			runtime_class: Some("gvisor".to_owned()),
+			confidential: None,
 			egress: Egress::Internet,
 			egress_allowlist: Vec::new(),
 			quota: Quota {
@@ -385,6 +387,7 @@ fn images_that_need_a_login_are_pulled_with_it() {
 	let [login] = logins[..] else {
 		panic!("{logins:?}");
 	};
+
 	assert_eq!(login.metadata.name.as_deref(), Some("image-pull"));
 	assert_eq!(
 		login.type_.as_deref(),
@@ -463,6 +466,7 @@ fn one_xs_app_has_room_for_its_rolling_surge() {
 fn every_process_may_migrate_or_restore_before_liveness_checks() {
 	let (spec, cluster, secrets) = app_with_services();
 	let mut volumes = 0;
+
 	for object in build(&spec, &cluster, &secrets) {
 		let Object::Deployment(deployment) = object else {
 			continue;
@@ -475,6 +479,7 @@ fn every_process_may_migrate_or_restore_before_liveness_checks() {
 			.expect("pod");
 		let security = pod.security_context.expect("pod security");
 		let container = &pod.containers[0];
+
 		let probe = container.startup_probe.as_ref().expect("startup probe");
 		assert_eq!(probe.failure_threshold, Some(300));
 		assert_eq!(probe.period_seconds, Some(1));
@@ -494,6 +499,7 @@ fn every_process_may_migrate_or_restore_before_liveness_checks() {
 			assert_eq!(security.fs_group, None);
 		}
 	}
+
 	assert_eq!(volumes, 1);
 }
 
@@ -834,6 +840,7 @@ fn the_sleeper_wakes_on_its_routes() {
 		.service
 		.as_ref()
 		.unwrap();
+
 	assert_eq!(backend.name, "http-interceptor");
 	assert_eq!(backend.port.as_ref().unwrap().number, Some(8080));
 	let external = objects
@@ -1051,6 +1058,7 @@ fn tenant_placement_tmp_limit_and_profile_json_round_trip() {
 		.expect("matchConstraints")
 		.resource_rules
 		.expect("resourceRules");
+
 	assert_eq!(rules[0].resources.as_deref(), Some(&["*/*".to_owned()][..]));
 	let validations = spec.validations.expect("validations");
 	assert_eq!(validations.len(), 2);
@@ -1497,6 +1505,7 @@ fn authority_of(pod: &serde_json::Value) -> Option<(String, String)> {
 		secret["items"],
 		serde_json::json!([{"key": key, "path": key}])
 	);
+
 	Some((file.to_owned(), secret["secretName"].as_str()?.to_owned()))
 }
 
@@ -1583,6 +1592,7 @@ fn app_with_ca_and_volumes(volumes: &[(&str, &str)]) -> serde_json::Value {
 	]))
 	.with_postgres_ca(AUTHORITY);
 	let pod = pod_of(&build(&spec, &cluster, &values), "app");
+
 	let sources = pod["volumes"].as_array().unwrap();
 	let mounts = pod["containers"][0]["volumeMounts"].as_array().unwrap();
 
@@ -1723,5 +1733,127 @@ fn verified_release_admission_policy_pins_digests_and_blocks_host_escalation() {
 		validations[2]
 			.expression
 			.contains("allowPrivilegeEscalation")
+	);
+}
+
+#[test]
+fn confidential_release_emits_tcp_passthrough_and_tee_runtime_class() {
+	let (mut spec, cluster, secrets) = minimal_sleeping_app();
+	spec.processes[0].scale = Scale {
+		min: 1,
+		max: 2,
+		sleep: false,
+	};
+	spec.policy.quota = Quota::for_processes(&spec.processes);
+	spec.policy.confidential = Some(leptoskit_cloud_runtime::ConfidentialTee::AmdSevSnp);
+	spec.policy.runtime_class = Some("kata-cc-snp".to_owned());
+
+	let objects = build(&spec, &cluster, &secrets);
+	let values: Vec<serde_json::Value> = objects
+		.iter()
+		.map(|obj| serde_json::to_value(obj).expect("serialize object"))
+		.collect();
+
+	assert!(
+		!values.iter().any(|v| v["kind"] == "Ingress"),
+		"confidential releases must never emit gateway-terminating HTTP Ingress objects"
+	);
+
+	let passthrough = values
+		.iter()
+		.find(|v| v["kind"] == "IngressRouteTCP")
+		.expect("IngressRouteTCP emitted for confidential release");
+	assert_eq!(passthrough["apiVersion"], "traefik.io/v1alpha1");
+	assert_eq!(passthrough["metadata"]["name"], "notes.leptoskit.app");
+	assert_eq!(
+		passthrough["spec"]["entryPoints"],
+		serde_json::json!(["websecure"])
+	);
+	assert_eq!(passthrough["spec"]["tls"]["passthrough"], true);
+	assert_eq!(
+		passthrough["spec"]["routes"][0]["match"],
+		"HostSNI(`notes.leptoskit.app`)"
+	);
+	assert_eq!(
+		passthrough["spec"]["routes"][0]["services"][0]["name"],
+		"app"
+	);
+	assert_eq!(passthrough["spec"]["routes"][0]["services"][0]["port"], 443);
+
+	let service = values
+		.iter()
+		.find(|v| v["kind"] == "Service" && v["metadata"]["name"] == "app")
+		.expect("app Service emitted");
+	assert_eq!(service["spec"]["ports"][0]["port"], 443);
+	assert_eq!(service["spec"]["ports"][0]["name"], "https");
+
+	let deployment = values
+		.iter()
+		.find(|v| v["kind"] == "Deployment" && v["metadata"]["name"] == "app")
+		.expect("app Deployment emitted");
+	assert_eq!(
+		deployment["spec"]["template"]["spec"]["runtimeClassName"],
+		"kata-cc-snp"
+	);
+	assert!(
+		deployment["spec"]["template"]["spec"]["containers"][0]["readinessProbe"]["tcpSocket"]
+			.is_object(),
+		"confidential pods must use TCP probes rather than plaintext HTTP probes"
+	);
+}
+
+#[test]
+fn confidential_runtime_class_and_exec_block_admission_policy() {
+	use leptoskit_cloud_runtime::ConfidentialTee;
+	use leptoskit_cloud_runtime::confidential_exec_block_admission_policy;
+	use leptoskit_cloud_runtime::confidential_runtime_class;
+
+	for (tee, expected_class, expected_label) in [
+		(ConfidentialTee::AmdSevSnp, "kata-cc-snp", "amd-sev-snp"),
+		(ConfidentialTee::IntelTdx, "kata-cc-tdx", "intel-tdx"),
+		(ConfidentialTee::Contrast, "contrast", "contrast"),
+	] {
+		let rc = confidential_runtime_class(tee);
+		assert_eq!(rc["apiVersion"], "node.k8s.io/v1");
+		assert_eq!(rc["kind"], "RuntimeClass");
+		assert_eq!(rc["metadata"]["name"], expected_class);
+		assert_eq!(rc["handler"], expected_class);
+		assert_eq!(
+			rc["scheduling"]["nodeSelector"]["leptoskit.dev/tee"],
+			expected_label
+		);
+		assert_eq!(rc["scheduling"]["tolerations"][0]["value"], expected_label);
+		assert_eq!(rc["scheduling"]["tolerations"][0]["effect"], "NoSchedule");
+	}
+
+	let (policy, binding) = confidential_exec_block_admission_policy("lk-0123456789abcdef0123");
+	assert_eq!(
+		policy.metadata.name.as_deref(),
+		Some("leptoskit-confidential-no-exec-lk-0123456789abcdef0123")
+	);
+	assert_eq!(binding.spec.validation_actions, vec!["Deny"]);
+	let spec = policy.spec.expect("policy spec");
+	assert_eq!(spec.failure_policy.as_deref(), Some("Fail"));
+	let rules = spec
+		.match_constraints
+		.expect("match constraints")
+		.resource_rules
+		.expect("resource rules");
+	let resources = rules[0].resources.as_ref().expect("resources");
+
+	for blocked in [
+		"pods/exec",
+		"pods/attach",
+		"pods/portforward",
+		"pods/ephemeralcontainers",
+	] {
+		assert!(
+			resources.iter().any(|r| r == blocked),
+			"must block {blocked}"
+		);
+	}
+	assert_eq!(
+		spec.validations.expect("validations")[0].expression,
+		"false"
 	);
 }

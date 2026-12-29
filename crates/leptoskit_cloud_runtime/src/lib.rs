@@ -54,7 +54,12 @@ pub use kubernetes::SecretValues;
 #[cfg(feature = "kubernetes")]
 pub use kubernetes::TolerationSpec;
 #[cfg(feature = "kubernetes")]
+pub use kubernetes::confidential_exec_block_admission_policy;
+#[cfg(feature = "kubernetes")]
+pub use kubernetes::confidential_runtime_class;
+#[cfg(feature = "kubernetes")]
 pub use kubernetes::manifests;
+
 #[cfg(feature = "kubernetes")]
 pub use kubernetes::verified_release_admission_policy;
 pub use runtime::Applied;
@@ -66,6 +71,7 @@ pub use runtime::ProcessState;
 pub use runtime::Runtime;
 pub use runtime::RuntimeError;
 pub use runtime::RuntimeFuture;
+pub use spec::ConfidentialTee;
 pub use spec::DatabaseAccess;
 pub use spec::DedicatedDatabase;
 pub use spec::DedicatedDatabaseSize;
@@ -82,6 +88,7 @@ pub use spec::Quota;
 pub use spec::ReleaseSpec;
 pub use spec::Resources;
 pub use spec::Route;
+pub use spec::RuntimeProfile;
 pub use spec::Scale;
 pub use spec::SpecError;
 pub use spec::Tls;

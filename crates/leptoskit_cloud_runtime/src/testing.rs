@@ -388,6 +388,7 @@ mod tests {
 			routes: vec![],
 			policy: crate::spec::Policy {
 				runtime_class: None,
+				confidential: None,
 				egress: crate::spec::Egress::None,
 				egress_allowlist: Vec::new(),
 				quota: crate::spec::Quota {

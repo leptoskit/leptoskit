@@ -5,12 +5,26 @@
 //! Pure Rust and `wasm32`-compatible so the CLI, Axum servers, LeptosKit Cloud,
 //! native/desktop hosts, and browser verifiers share one canonical protocol.
 
+pub mod attestation;
 pub mod guest;
 pub mod manifest;
 pub mod receipts;
 pub mod state;
 pub mod transparency;
 
+pub use attestation::AttestationError;
+pub use attestation::AttestationEvidence;
+pub use attestation::AttestationPolicy;
+pub use attestation::AttestedSessionEvent;
+pub use attestation::AttestedSessionMachine;
+pub use attestation::AttestedSessionReport;
+pub use attestation::AttestedSessionStage;
+pub use attestation::AttestedSessionTransition;
+pub use attestation::HardwareMeasurement;
+pub use attestation::RATLS_REPORT_DATA_DOMAIN;
+pub use attestation::TeeKind;
+pub use attestation::TlsChannelBinding;
+pub use attestation::expected_ratls_report_data;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::Signature;
