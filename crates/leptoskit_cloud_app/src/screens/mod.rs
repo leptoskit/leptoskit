@@ -16,6 +16,7 @@ pub mod operator;
 
 pub mod organization;
 pub mod organizations;
+pub mod picture;
 pub mod project;
 pub mod project_settings;
 pub mod projects;

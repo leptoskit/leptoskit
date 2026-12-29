@@ -35,6 +35,14 @@ use crate::style;
 
 /// Everything the overview shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
+// Only past wasm's pointer size: the browser's variants are close enough.
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	expect(
+		clippy::large_enum_variant,
+		reason = "read once for each draw and never kept in a list"
+	)
+)]
 pub enum ProjectPage {
 	/// The person or the project hasn't loaded.
 	Loading,
@@ -392,6 +400,7 @@ fn card(console: &Console, base: &str, environment: &EnvironmentSummary, index: 
 
 	TurnCard {
 		id: format!("environment-{}", environment.name),
+		mark: None,
 		title: environment.name.clone(),
 		about: None,
 		state: None,

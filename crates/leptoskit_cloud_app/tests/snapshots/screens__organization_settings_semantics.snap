@@ -35,9 +35,10 @@ main
     text "Username"
     textbox "Username" [required=true] description="Your address in the console and on the command line: lower-case letters, digits and hyphens. A new username changes both, so old links and scripts stop working."
     text "Your address in the console and on the command line: lower-case letters, digits and hyphens. A new username changes both, so old links and scripts stop working."
-    text "Logo"
-    textbox "Logo" description="The https address of a square picture. Leave it empty to show its initials."
-    text "The https address of a square picture. Leave it empty to show its initials."
+    text "Profile picture"
+    button "Upload a picture" description="Profile picture of ana"
+    text "A PNG, JPEG or WebP photo. Its middle square is shown, 256 pixels across."
+    status "" live=polite atomic
     status "" live=polite atomic
     button "Save"
     heading(3) "Verified domains"

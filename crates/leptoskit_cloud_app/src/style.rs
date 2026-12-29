@@ -1088,10 +1088,6 @@ pub const RAIL_FILTER: &str = "flex-row items-center gap-2 text-[var(--cloud-ink
 /// The filter's own input, borderless inside [`RAIL_FILTER`]'s frame.
 pub const RAIL_FILTER_INPUT: &str = "flex-1 min-w-0 min-h-11 border border-transparent \
                                      bg-transparent text-[15px] text-[var(--cloud-ink)]";
-/// A rail project's initial, in a small tile in the control ink.
-pub const RAIL_TILE: &str = "h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-[var(--cloud-line-strong)]";
-/// The initial in [`RAIL_TILE`].
-pub const RAIL_INITIAL: &str = "text-[13px] leading-none";
 /// A page's section tabs, as words on a dashed rule (the border is drawn
 /// dashed in [`document_css`], as the shared language draws a tab row):
 /// an environment's Overview, App users and App organisations.
@@ -1303,18 +1299,14 @@ pub const CHOICE_RING: &str =
 pub const CHOICE_SELECTED: &str = "min-h-11 flex-row items-center gap-2 rounded-lg border-2 \
                                    border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] px-[15.5px] \
                                    text-[15px] text-[var(--cloud-ink)]";
-/// The account's initial in a circle at the top bar's end.
-pub const AVATAR: &str = "h-8 w-8 items-center justify-center rounded-full border-[1.5px] \
-                          border-[var(--cloud-control-line)] bg-[var(--cloud-sunken)]";
+/// Where the person's picture or initial sits at the top bar's end
+/// (`components::avatar`, 32px).
+pub const AVATAR: &str = "h-8 w-8 items-center justify-center rounded-full";
 /// [`AVATAR`] on the account page: the top bar's one "current" look, an
-/// ink edge on the sunken fill, as the plan chip has on Billing and the
-/// rail's current page.
+/// ink edge, as the plan chip has on Billing and the rail's current page,
+/// around a smaller avatar (24px).
 pub const AVATAR_CURRENT: &str = "h-8 w-8 items-center justify-center rounded-full border-2 \
-                                  border-[var(--cloud-ink)] bg-[var(--cloud-sunken)]";
-/// The initial in [`AVATAR`].
-pub const AVATAR_INITIAL: &str = "text-base leading-none text-[var(--cloud-ink)]";
-/// The initial in [`AVATAR_CURRENT`].
-pub const AVATAR_INITIAL_CURRENT: &str = AVATAR_INITIAL;
+                                  border-[var(--cloud-ink)]";
 /// The product's name beside the mark.
 pub const WORDMARK: &str = "text-lg leading-none text-[var(--cloud-ink)]";
 

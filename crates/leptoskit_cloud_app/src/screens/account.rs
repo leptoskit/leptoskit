@@ -345,7 +345,12 @@ pub fn view(console: &Console, navigation: &Navigation) -> Element {
 		.child(elsewhere(&console))
 		.child(
 			Account::new()
-				.profile_details(move || username(&console))
+				.profile_details(move || {
+					View()
+						.class("flex-col gap-6 w-full")
+						.children(picture(&console))
+						.child(username(&console))
+				})
 				// A fresh sign-in page, as after signing out, so nothing the
 				// account loaded stays in memory.
 				.on_deleted({
@@ -367,7 +372,51 @@ pub fn view(console: &Console, navigation: &Navigation) -> Element {
 		))
 }
 
-/// The username, as the first part of Profile: the slug of the person's own
+/// The person's picture, as the first part of Profile: their personal
+/// organisation's logo, which its owner changes. Nothing for someone with
+/// no organisation of their own.
+fn picture(console: &Console) -> Option<Element> {
+	let appearance = use_appearance();
+	let Load::Ready(me) = console.me() else {
+		return None;
+	};
+	let own = me.organizations.iter().find(|organization| {
+		organization.personal && organization.role == leptoskit_cloud::access::Role::Owner
+	})?;
+
+	Some(
+		View()
+			.class(appearance.class(Part::Section))
+			.test_id("account-picture")
+			.child(
+				View()
+					.class(appearance.class(Part::SectionHeader))
+					.child(
+						Heading(3, "Profile picture").class(appearance.class(Part::SectionTitle)),
+					)
+					.child(
+						Text(
+							"Shown beside your name in the console, to you and to the people in \
+							 your organisations.",
+						)
+						.class(crate::style::SECONDARY),
+					),
+			)
+			.child(
+				View()
+					.class(appearance.class(Part::SectionBody))
+					.child(super::picture::view(
+						console,
+						&super::picture::PictureRow {
+							label: super::picture::Label::None,
+							..super::picture::PictureRow::organization(own)
+						},
+					)),
+			),
+	)
+}
+
+/// The username, as the second part of Profile: the slug of the person's own
 /// organisation, which their console address and `--org` use, with Edit for
 /// its owner. Nothing for someone with no organisation of their own.
 fn username(console: &Console) -> Element {

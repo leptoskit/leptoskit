@@ -28,6 +28,7 @@ pub mod components;
 pub mod console;
 pub mod data;
 pub mod focus;
+pub mod picture_file;
 pub mod routes;
 
 pub mod screens;

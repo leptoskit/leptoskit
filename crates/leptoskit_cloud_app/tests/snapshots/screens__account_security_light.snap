@@ -1,10 +1,12 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 904
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
 "Skip to the page"                           #2a1a40 on #fef0fc 14.45
 "LeptosKit Cloud"                            #2a1a40 on #fef0fc 14.45
 "Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #2a1a40 on #fef0fc 14.45
 "Projects"                                   #4f4264 on #fef0fc  8.31

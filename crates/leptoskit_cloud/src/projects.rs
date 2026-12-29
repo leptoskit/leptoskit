@@ -302,6 +302,10 @@ pub struct ProjectSummary {
 	/// organisation makes them and the role they were given here.
 	pub role: ProjectRole,
 	pub created_at: Timestamp,
+	/// Its logo's address on the control plane, when it has one
+	/// ([`crate::pictures::address`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub picture: Option<String>,
 }
 
 /// An environment and its scale.
@@ -479,6 +483,46 @@ pub async fn transfer_project(
 ) -> rpc::Result<TransferredProject> {
 	crate::server::transfers::transfer_project(cx, &organization, &project, &to, slug, &confirm)
 		.await
+}
+
+/// Gives a project a logo, in place of any it had. A new logo has a new
+/// address, and the old one stops answering. It stays with the project
+/// when it moves to another organisation.
+///
+/// # Arguments
+///
+/// - `png`: the picture, in base64: a PNG, square, 32 to 512 pixels a side,
+///   and at most 256 KiB. The console makes one from whatever is picked.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller may change the project's environments;
+/// `Invalid` (`invalid_picture`) for anything but such a PNG.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "projects")]
+#[rpc::mutation(rate_limit = 30 / 1h, max_body = 400KiB)]
+pub async fn set_project_picture(
+	cx: &rpc::MutationCx,
+	organization: String,
+	project: String,
+	png: String,
+) -> rpc::Result<ProjectSummary> {
+	crate::server::pictures::set_project_picture(cx, &organization, &project, &png).await
+}
+
+/// Takes a project's logo away, so its first letter shows instead. One
+/// without a logo stays as it is.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller may change the project's environments.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "projects")]
+#[rpc::mutation(rate_limit = 30 / 1h)]
+pub async fn remove_project_picture(
+	cx: &rpc::MutationCx,
+	organization: String,
+	project: String,
+) -> rpc::Result<ProjectSummary> {
+	crate::server::pictures::remove_project_picture(cx, &organization, &project).await
 }
 
 /// A project's environments, `production` first.

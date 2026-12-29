@@ -526,6 +526,7 @@ pub fn view(
 	);
 	let scale = TurnCard {
 		id: "environment-scale".to_owned(),
+		mark: None,
 		title: "Scale".to_owned(),
 		about: None,
 		state: None,
@@ -911,6 +912,7 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 
 	TurnCard {
 		id: "environment-users".to_owned(),
+		mark: None,
 		title: "App users".to_owned(),
 		about: None,
 		state: None,
@@ -1316,6 +1318,7 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 
 	TurnCard {
 		id: "environment-running".to_owned(),
+		mark: None,
 		title,
 		state,
 		// Its title is a state; the back is about the environment.

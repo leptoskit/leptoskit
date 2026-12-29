@@ -42,6 +42,11 @@ pub struct OrganizationSummary {
 	/// The caller's role in it. A token has the role of the person it acts
 	/// for, narrowed by its scopes.
 	pub role: Role,
+	/// Its logo's address on the control plane, when it has one
+	/// ([`crate::pictures::address`]). A personal organisation's is its
+	/// person's picture.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub picture: Option<String>,
 }
 
 /// The API token a call came with: never its secret.
@@ -201,6 +206,10 @@ pub struct Member {
 	pub email: Option<String>,
 	pub role: Role,
 	pub joined_at: Timestamp,
+	/// Their picture's address on the control plane, when they have one:
+	/// their personal organisation's logo.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub picture: Option<String>,
 }
 
 /// An invitation that hasn't been accepted, revoked, or let expire. Never
@@ -298,6 +307,44 @@ pub async fn rename_organization(
 	#[serde(default)] name: Option<String>,
 ) -> rpc::Result<OrganizationSummary> {
 	crate::server::account::rename_organization(cx, &organization, slug, name).await
+}
+
+/// Gives an organisation a logo, in place of any it had. For a personal
+/// organisation, it is its person's picture. A new logo has a new address,
+/// and the old one stops answering.
+///
+/// # Arguments
+///
+/// - `png`: the picture, in base64: a PNG, square, 32 to 512 pixels a side,
+///   and at most 256 KiB. The console makes one from whatever is picked.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller is a person who owns the organisation;
+/// `Invalid` (`invalid_picture`) for anything but such a PNG.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
+#[rpc::mutation(rate_limit = 30 / 1h, max_body = 400KiB)]
+pub async fn set_organization_picture(
+	cx: &rpc::MutationCx,
+	organization: String,
+	png: String,
+) -> rpc::Result<OrganizationSummary> {
+	crate::server::pictures::set_organization_picture(cx, &organization, &png).await
+}
+
+/// Takes an organisation's logo away, so its first letter shows instead.
+/// One without a logo stays as it is.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller is a person who owns the organisation.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
+#[rpc::mutation(rate_limit = 30 / 1h)]
+pub async fn remove_organization_picture(
+	cx: &rpc::MutationCx,
+	organization: String,
+) -> rpc::Result<OrganizationSummary> {
+	crate::server::pictures::remove_organization_picture(cx, &organization).await
 }
 
 /// Everyone in an organisation, with their role.

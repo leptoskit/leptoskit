@@ -6,8 +6,8 @@
 //! pairing codes, jobs, log chunks, and what clusters report; variables,
 //! secrets and the keys they are sealed with, and the leases that say where
 //! a secret's value went; managed databases and the backups taken of them;
-//! what each organisation used each month, and its spend cap; and the plans
-//! granted to organisations without payment.
+//! what each organisation used each month, and its spend cap; the plans
+//! granted to organisations without payment; and logos and pictures.
 //!
 //! Every key is a UUID v7, so rows order by creation. People are
 //! `Id<Account>`s from `leptoskit_auth`, stored without a foreign key: a
@@ -198,6 +198,30 @@ pub struct InvitationProject {
 	#[db(on_delete = cascade)]
 	pub project_id: Id<Project>,
 	pub role: ProjectRole,
+}
+
+/// A project's logo or an organisation's, as a small square PNG
+/// ([`crate::pictures`]); a personal organisation's is its person's
+/// picture. Exactly one of the two subjects is set, and each has at most
+/// one. Replacing one makes a row with a new ID, so a picture's address
+/// never shows anything else. It goes with its subject.
+#[table(
+	name = "pictures",
+	check(
+		name = "pictures_one_subject",
+		sql = "(organization_id IS NULL) <> (project_id IS NULL)"
+	)
+)]
+pub struct Picture {
+	pub id: Id<Self>,
+	#[db(unique, on_delete = cascade)]
+	pub organization_id: Option<Id<Organization>>,
+	#[db(unique, on_delete = cascade)]
+	pub project_id: Option<Id<Project>>,
+	/// The PNG, checked by [`crate::pictures::check`].
+	pub png: Vec<u8>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
 }
 
 /// A running copy of a project, such as `production`. Its scale is stored

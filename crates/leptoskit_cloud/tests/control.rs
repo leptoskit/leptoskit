@@ -16,6 +16,7 @@ use support::grants;
 use support::leaving;
 use support::merging;
 use support::organizations;
+use support::pictures;
 use support::scenarios;
 use support::sharing;
 use support::transfers;
@@ -120,6 +121,26 @@ async fn an_invitation_brings_its_projects() {
 #[tokio::test]
 async fn a_token_reaches_the_projects_its_maker_does() {
 	access::a_token_reaches_the_projects_its_maker_does(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn pictures_are_set_replaced_and_served() {
+	pictures::pictures_are_set_replaced_and_served(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn every_refused_picture_says_why() {
+	pictures::every_refused_picture_says_why(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn pictures_go_with_what_they_belong_to() {
+	pictures::pictures_go_with_what_they_belong_to(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_persons_picture_leaves_with_them() {
+	pictures::a_persons_picture_leaves_with_them(&support::app().await).await;
 }
 
 #[tokio::test]

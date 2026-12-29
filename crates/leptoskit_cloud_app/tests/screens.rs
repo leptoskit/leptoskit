@@ -4932,7 +4932,7 @@ fn storefront_settings() -> OrgProjectSettings {
 }
 
 fn open_settings(world: &World, width: f32) -> Screen {
-	Screen::open_sized(storefront_settings(), world, width, 2_400.0)
+	Screen::open_sized(storefront_settings(), world, width, 2_700.0)
 }
 
 #[test]
@@ -5385,4 +5385,181 @@ fn organisation_settings_list_the_roles_on_each_project() {
 	screen.shows("cy@agency.example, developer");
 	screen.shows("Nobody has a role on it alone.");
 	assert_eq!(href(&screen, "People on Notes"), "/ana/notes/settings");
+}
+
+/// Where a made-up picture would be served from.
+const PICTURE: &str = "/_leptoskit/picture/01952083-c710-7000-8000-0000000000f1";
+
+/// The addresses of the pictures drawn, in the order they're drawn.
+fn pictures_drawn(screen: &Screen) -> Vec<String> {
+	screen
+		.tester
+		.find_all(&Finder::test_id("avatar-picture"))
+		.into_iter()
+		.filter_map(|picture| picture.props.source.clone())
+		.collect()
+}
+
+/// The letters drawn in place of, or behind, pictures.
+fn letters_drawn(screen: &Screen) -> Vec<String> {
+	screen
+		.tester
+		.find_all(&Finder::test_id("avatar-letter"))
+		.into_iter()
+		.filter_map(|letter| letter.props.text.clone())
+		.collect()
+}
+
+#[test]
+fn a_project_shows_its_logo_and_otherwise_its_first_letter() {
+	let mut notes = project("notes", "notes");
+	notes.picture = Some(PICTURE.to_owned());
+	let world = World::ana(vec![notes, project("blog", "Blog")]);
+	let screen = Screen::open(
+		Org {
+			org: "ana".to_owned(),
+		},
+		&world,
+		DESKTOP,
+	);
+
+	// Its tile in the rail and its card.
+	assert_eq!(pictures_drawn(&screen), [PICTURE, PICTURE]);
+	let letters = letters_drawn(&screen);
+	for letter in ["N", "B"] {
+		assert!(
+			letters.iter().any(|drawn| drawn == letter),
+			"{letter} in {letters:?}"
+		);
+	}
+	// The name says it: the mark is never all there is.
+	let semantics = screen.semantics();
+	assert!(!semantics.contains("image"), "{semantics}");
+	assert!(!semantics.contains(PICTURE), "{semantics}");
+}
+
+#[test]
+fn a_person_and_their_organisations_show_their_pictures() {
+	let mut ana = organization("ana", "ana", true, "owner");
+	ana.picture = Some(PICTURE.to_owned());
+	let acme = organization("acme", "Acme", false, "developer");
+	let organizations = vec![ana, acme];
+	let world = World {
+		me: Some(me(&organizations)),
+		organizations: Some(organizations),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(Route::Organizations, &world, DESKTOP);
+
+	// The account button, the rail's heading and the list's first row.
+	assert_eq!(pictures_drawn(&screen), [PICTURE, PICTURE, PICTURE]);
+	assert!(
+		letters_drawn(&screen).iter().any(|letter| letter == "A"),
+		"Acme has its letter"
+	);
+	screen
+		.tester
+		.find(&Finder::test_id("account-avatar"))
+		.expect("the account button");
+}
+
+#[test]
+fn a_project_s_logo_is_changed_on_its_settings() {
+	let screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	screen.shows("heading(2) \"Logo\"");
+	screen.shows("button \"Upload a picture\"");
+	assert!(
+		!screen.says("button \"Remove\""),
+		"there's nothing to remove"
+	);
+
+	let mut world = storefront("owner", "admin");
+	if let Some((_, detail)) = &mut world.project {
+		detail.project.picture = Some(PICTURE.to_owned());
+	}
+	let screen = open_settings(&world, DESKTOP);
+	screen.shows("button \"Change\"");
+	screen.shows("button \"Remove\"");
+
+	// A developer looks after it too, without choosing who works on it.
+	let screen = open_settings(&storefront("contributor", "developer"), DESKTOP);
+	screen.shows("button \"Upload a picture\"");
+
+	let screen = open_settings(&storefront("contributor", "viewer"), DESKTOP);
+	assert!(!screen.says("Logo"), "{}", screen.semantics());
+}
+
+#[test]
+fn an_organisation_s_logo_is_for_its_owners() {
+	let world = ana_s_settings(Working::In("ana", "ana"));
+	let screen = Screen::open(settings_of("ana"), &world, DESKTOP);
+	// Ana's own organisation's picture is hers.
+	screen.shows("Profile picture");
+	screen.shows("button \"Upload a picture\"");
+	assert!(
+		screen
+			.tester
+			.find_all(&Finder::test_id("picture-row"))
+			.len() == 1,
+		"one row, in place of the logo's address"
+	);
+
+	let world = World {
+		me: Some(me(&[organization("ana", "ana", true, "admin")])),
+		..ana_s_settings(Working::In("ana", "ana"))
+	};
+	let screen = Screen::open(settings_of("ana"), &world, DESKTOP);
+	assert!(!screen.says("Upload a picture"), "{}", screen.semantics());
+}
+
+#[test]
+fn members_show_their_pictures() {
+	use leptoskit_cloud::account::Members;
+
+	let world = ana_s_settings(Working::In("ana", "ana"));
+	let mut screen = Screen::open(settings_of("ana"), &world, DESKTOP);
+	let client = screen
+		.console
+		.pictures
+		.members
+		.client()
+		.expect("the console's cache");
+	client.set_query_data(
+		&query_scope::<Members>(),
+		Args::new(Members {
+			organization: "ana".to_owned(),
+		}),
+		from!(json!([
+			{ "account": ANA, "email": "ana@example.com", "role": "owner",
+				"joined_at": "2026-11-18T09:00:00Z", "picture": PICTURE },
+			{ "account": "00000000-0000-4000-8000-000000000003", "email": "ben@example.com",
+				"role": "developer", "joined_at": "2026-11-20T09:00:00Z" },
+		])),
+	);
+	screen.console.mounted.set(true);
+	screen
+		.tester
+		.tap(&Finder::text("Members"))
+		.expect("the Members page");
+	screen.tester.pump();
+
+	assert_eq!(pictures_drawn(&screen), [PICTURE], "Ana's, beside the name");
+	assert!(
+		letters_drawn(&screen).iter().any(|letter| letter == "B"),
+		"Ben has a letter"
+	);
+}
+
+#[test]
+fn the_account_page_changes_your_profile_picture() {
+	let screen = Screen::open(Route::Account, &ana_s_account(), DESKTOP);
+	let semantics = screen.semantics();
+	let picture = semantics
+		.find("heading(3) \"Profile picture\"")
+		.expect("the profile picture");
+	let username = semantics
+		.find("heading(3) \"Username\"")
+		.expect("the username");
+	assert!(picture < username, "{semantics}");
+	screen.shows("button \"Upload a picture\"");
 }

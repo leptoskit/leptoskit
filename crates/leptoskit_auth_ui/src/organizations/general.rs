@@ -34,6 +34,7 @@ use leptoskit_reactive::untrack;
 
 use super::Then;
 use super::logo;
+use super::profile::AppLogo;
 use crate::Element as Part;
 use crate::Messages;
 use crate::parts::FieldRefusal;
@@ -139,7 +140,8 @@ impl GeneralState {
 	}
 
 	/// The page's sections, with the `setup` ones after the profile; `left`
-	/// runs once the person is out of it. An organization the app `kept`
+	/// runs once the person is out of it, and the app's own logo, if any,
+	/// takes the place of the logo's address. An organization the app `kept`
 	/// says why in place of offering to delete it, and one the person
 	/// `stays` in says why in place of offering to leave it.
 	pub(super) fn view(
@@ -147,6 +149,7 @@ impl GeneralState {
 		organization: &ActiveOrganization,
 		setup: impl IntoIterator<Item = Element>,
 		left: Option<&Then>,
+		app_logo: Option<&AppLogo>,
 		kept: Option<&str>,
 		stays: Option<&str>,
 	) -> Vec<Element> {
@@ -156,7 +159,7 @@ impl GeneralState {
 		[section(
 			messages.organization_profile_title(),
 			messages.organization_profile_description(),
-			self.profile(organization),
+			self.profile(organization, app_logo),
 		)]
 		.into_iter()
 		.chain(setup)
@@ -181,7 +184,11 @@ impl GeneralState {
 
 	/// The name, short name and logo: a form for those who may change
 	/// them, and what they are for everyone else.
-	fn profile(&self, organization: &ActiveOrganization) -> Vec<Element> {
+	fn profile(
+		&self,
+		organization: &ActiveOrganization,
+		app_logo: Option<&AppLogo>,
+	) -> Vec<Element> {
 		let appearance = use_appearance();
 		let messages = use_messages();
 		let image = organization.image_url.as_deref();
@@ -190,7 +197,14 @@ impl GeneralState {
 			return vec![
 				View()
 					.class(appearance.class(Part::MenuHeader))
-					.child(logo(image, &organization.name).aria_hidden(true))
+					.child(
+						app_logo
+							.map_or_else(
+								|| logo(image, &organization.name),
+								|app_logo| (app_logo.mark)(organization),
+							)
+							.aria_hidden(true),
+					)
 					.child(row(
 						organization.name.clone(),
 						[],
@@ -287,22 +301,26 @@ impl GeneralState {
 						&wrong_slug,
 					),
 				))
-				.child(field(
-					messages.organization_logo_label(),
-					hinted(
-						input(
-							messages.organization_logo_label(),
-							organization.image_url.clone().unwrap_or_default(),
-							self.image,
-							"",
-						)
-						.keyboard(Keyboard::Url)
-						.autocomplete("url"),
-						messages.organization_logo_hint(),
-						"organization-logo-hint",
-						&no_refusal,
-					),
-				))
+				// The app's own way to change its logo, or its address.
+				.children(match app_logo {
+					Some(app_logo) => (app_logo.field)(organization),
+					None => Some(field(
+						messages.organization_logo_label(),
+						hinted(
+							input(
+								messages.organization_logo_label(),
+								organization.image_url.clone().unwrap_or_default(),
+								self.image,
+								"",
+							)
+							.keyboard(Keyboard::Url)
+							.autocomplete("url"),
+							messages.organization_logo_hint(),
+							"organization-logo-hint",
+							&no_refusal,
+						),
+					)),
+				})
 				.child(notice(
 					self.saved.get().then(|| messages.organization_saved()),
 				))

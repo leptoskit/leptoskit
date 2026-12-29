@@ -244,6 +244,12 @@ fn card(
 
 	TurnCard {
 		id: format!("project-{}", project.slug),
+		mark: Some(crate::components::avatar(
+			crate::components::Subject::Logo,
+			&project.name,
+			project.picture.as_deref(),
+			32,
+		)),
 		title: project.name.clone(),
 		about: None,
 		state: None,

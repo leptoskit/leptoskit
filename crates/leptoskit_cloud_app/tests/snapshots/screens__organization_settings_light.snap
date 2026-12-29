@@ -7,6 +7,7 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Hobby"                                      #4f4264 on #fef0fc  8.31
 "Docs"                                       #2a1a40 on #fef0fc 14.45
 "A"                                          #2a1a40 on #ffddef 12.76
+"A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #2a1a40 on #fef0fc 14.45
 "Projects"                                   #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
@@ -22,8 +23,10 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Name"                                       #2a1a40 on #fef0fc 14.45
 "Username"                                   #2a1a40 on #fef0fc 14.45
 "Your address in the console and on the c"   #6c5984 on #fef0fc  5.61
-"Logo"                                       #2a1a40 on #fef0fc 14.45
-"The https address of a square picture. L"   #6c5984 on #fef0fc  5.61
+"Profile picture"                            #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
+"Upload a picture"                           #2a1a40 on #fef0fc 14.45
+"A PNG, JPEG or WebP photo. Its middle sq"   #6c5984 on #fef0fc  5.61
 "Verified domains"                           #2a1a40 on #fef0fc 14.45
 "People with a confirmed address at these"   #4f4264 on #fef0fc  8.31
 "No domains yet."                            #4f4264 on #fef0fc  8.31

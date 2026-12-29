@@ -161,10 +161,14 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 		SettingsPage::NotAllowed {
 			organization,
 			project,
-		} => vec![
-			super::project::head(&console, organization, project, true),
-			not_allowed(organization, project),
-		],
+		} => [
+			Some(super::project::head(&console, organization, project, true)),
+			logo(&console, organization, project),
+			Some(not_allowed(organization, project)),
+		]
+		.into_iter()
+		.flatten()
+		.collect(),
 		SettingsPage::Settings(settings) => [
 			Some(super::project::head(
 				&console,
@@ -172,6 +176,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 				&settings.project,
 				true,
 			)),
+			logo(&console, &settings.organization, &settings.project),
 			Some(people::card(&console, settings)),
 			people::through_the_organization(settings),
 			settings
@@ -189,6 +194,37 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 		.class("flex-col gap-6 w-full")
 		.test_id("project-settings")
 		.children(body)
+}
+
+/// The project's logo, for those who may change it: whoever may change its
+/// environments, as the server holds.
+fn logo(
+	console: &Console,
+	organization: &OrganizationSummary,
+	project: &ProjectSummary,
+) -> Option<Element> {
+	project
+		.role
+		.allows(Permission::ManageEnvironments)
+		.then(|| {
+			View()
+				.class(style::CARD)
+				.test_id("project-logo")
+				.child(super::picture::view(
+					console,
+					&super::picture::PictureRow {
+						owner: super::picture::Owner::Project {
+							organization: organization.slug.clone(),
+							project: project.slug.clone(),
+						},
+						title: "Logo",
+						subject: crate::components::Subject::Logo,
+						name: project.name.clone(),
+						picture: project.picture.clone(),
+						label: super::picture::Label::Heading,
+					},
+				))
+		})
 }
 
 /// Who changes these, for someone who doesn't, and the way back.

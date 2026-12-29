@@ -20,6 +20,7 @@ use support::access;
 use support::leaving;
 use support::merging;
 use support::organizations;
+use support::pictures;
 use support::scenarios;
 use support::transfers;
 
@@ -46,6 +47,34 @@ async fn configured(
 async fn a_personal_organization_is_made_once() {
 	if let Some((_postgres, app)) = app().await {
 		scenarios::a_personal_organization_is_made_once(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn pictures_are_set_replaced_and_served() {
+	if let Some((_postgres, app)) = app().await {
+		pictures::pictures_are_set_replaced_and_served(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn every_refused_picture_says_why() {
+	if let Some((_postgres, app)) = app().await {
+		pictures::every_refused_picture_says_why(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn pictures_go_with_what_they_belong_to() {
+	if let Some((_postgres, app)) = app().await {
+		pictures::pictures_go_with_what_they_belong_to(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_persons_picture_leaves_with_them() {
+	if let Some((_postgres, app)) = app().await {
+		pictures::a_persons_picture_leaves_with_them(&app).await;
 	}
 }
 

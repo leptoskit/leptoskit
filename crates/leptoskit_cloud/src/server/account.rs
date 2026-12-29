@@ -171,9 +171,17 @@ async fn visible_organizations(
 		visible.iter_mut().map(|(organization, _)| organization),
 	)
 	.await?;
+	let mut pictures = super::pictures::of_organizations(
+		db,
+		visible.iter().map(|(organization, _)| organization.id),
+	)
+	.await?;
 	Ok(visible
 		.iter()
-		.map(|(organization, role)| summary(organization, *role))
+		.map(|(organization, role)| OrganizationSummary {
+			picture: pictures.remove(&organization.id),
+			..summary(organization, *role)
+		})
 		.collect())
 }
 
@@ -185,7 +193,20 @@ pub(crate) fn summary(organization: &Org, role: Role) -> OrganizationSummary {
 		plan: organization.plan.clone(),
 		personal: organization.personal_owner.is_some(),
 		role,
+		picture: None,
 	}
+}
+
+/// `summary` of `organization` with its logo.
+async fn pictured(
+	db: &impl leptoskit_db::Read,
+	organization: &Org,
+	role: Role,
+) -> rpc::Result<OrganizationSummary> {
+	Ok(OrganizationSummary {
+		picture: super::pictures::of_organization(db, organization.id).await?,
+		..summary(organization, role)
+	})
 }
 
 /// Checks a slug for an organisation: the slug rules, and none of the
@@ -300,7 +321,7 @@ pub(crate) async fn rename_organization(
 	let new_name = name.unwrap_or_else(|| old_name.clone());
 
 	if new_slug == old_slug && new_name == old_name {
-		return Ok(summary(&row, access.role));
+		return pictured(cx.tx(), &row, access.role).await;
 	}
 
 	if new_slug != old_slug {
@@ -324,7 +345,7 @@ pub(crate) async fn rename_organization(
 	)
 	.await?;
 
-	Ok(summary(&row, access.role))
+	pictured(cx.tx(), &row, access.role).await
 }
 
 /// `Conflict` (`deployment_in_flight`) while a deployment of `organization`
@@ -400,6 +421,24 @@ pub(crate) async fn members(cx: &rpc::QueryCx, organization: &str) -> rpc::Resul
 	let rows = super::organizations::members_of(cx.db(), access.organization.id).await?;
 	let mut emails =
 		super::primary_emails(services.db(), rows.iter().map(|(row, _)| row.account_id)).await?;
+	// Each person's picture is their personal organisation's logo: two
+	// statements for the whole list.
+	let personal = crate::tables::Tenant::query()
+		.filter(|tenant| {
+			tenant.personal_owner.in_list(
+				rows.iter()
+					.map(|(row, _)| row.account_id)
+					.collect::<Vec<_>>(),
+			)
+		})
+		.all(cx.db())
+		.await?;
+	let mut pictures =
+		super::pictures::of_organizations(cx.db(), personal.iter().map(|tenant| tenant.id)).await?;
+	let mut pictures: std::collections::HashMap<Id<Account>, String> = personal
+		.into_iter()
+		.filter_map(|tenant| Some((tenant.personal_owner?, pictures.remove(&tenant.id)?)))
+		.collect();
 	Ok(rows
 		.into_iter()
 		.map(|(row, role)| Member {
@@ -407,6 +446,7 @@ pub(crate) async fn members(cx: &rpc::QueryCx, organization: &str) -> rpc::Resul
 			email: emails.remove(&row.account_id),
 			role,
 			joined_at: row.created_at,
+			picture: pictures.remove(&row.account_id),
 		})
 		.collect())
 }
@@ -689,7 +729,7 @@ pub(crate) async fn accept_invitation(
 			.filter(|_| verified)
 			.ok_or_else(invalid)?;
 
-		return Ok(summary(&organization, role));
+		return pictured(cx.tx(), &organization, role).await;
 	}
 
 	if invitation.closed_at.is_some() || invitation.expires_at <= now {
@@ -759,7 +799,7 @@ pub(crate) async fn accept_invitation(
 	)
 	.await?;
 
-	Ok(summary(&organization, role))
+	pictured(cx.tx(), &organization, role).await
 }
 
 pub(crate) async fn redeem_cloud_invite(
@@ -804,7 +844,7 @@ pub(crate) async fn redeem_cloud_invite(
 	if super::plans::redeemed_by(tx, account, invite.id).await? {
 		let (org, role) = owned_personal_org(tx, services, account, &client_desc, trial).await?;
 
-		return Ok(summary(&org, role));
+		return pictured(tx, &org, role).await;
 	}
 
 	let now = leptoskit_db::now();
@@ -888,7 +928,7 @@ pub(crate) async fn redeem_cloud_invite(
 		cx.after_commit(async move { jobs::wake(&waker) });
 	}
 
-	Ok(summary(&org, role))
+	pictured(tx, &org, role).await
 }
 
 /// The caller's personal organisation, with the role their membership there

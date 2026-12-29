@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 908
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
 "Skip to the page"                           #ffffff on #211a41 16.29
@@ -11,11 +12,12 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Hobby"                                      #cacad3 on #211a41 10.01
 "Docs"                                       #ffffff on #211a41 16.29
 "A"                                          #ffffff on #342556 13.59
+"A"                                          #ffffff on #342556 13.59
 "ana"                                        #ffffff on #211a41 16.29
 "Projects"                                   #cacad3 on #211a41 10.01
 "N"                                          #ffffff on #342556 13.59
 "notes"                                      #ffffff on #342556 13.59
-"B"                                          #cacad3 on #211a41 10.01
+"B"                                          #ffffff on #342556 13.59
 "Blog"                                       #cacad3 on #211a41 10.01
 "New project"                                #cacad3 on #211a41 10.01
 "Personal account"                           #cacad3 on #211a41 10.01

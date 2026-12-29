@@ -412,6 +412,12 @@ impl Control {
 			router = router.merge(dev_routes(dev));
 		}
 
+		router = router.merge(
+			Router::new()
+				.route(super::pictures::ROUTE, get(super::pictures::serve))
+				.with_state(services.clone()),
+		);
+
 		if let Some(routes) = store.routes() {
 			router = router.merge(routes);
 		}

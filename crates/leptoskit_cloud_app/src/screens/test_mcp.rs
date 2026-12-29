@@ -161,6 +161,7 @@ pub fn card(
 
 	TurnCard {
 		id: "environment-test-mcp".to_owned(),
+		mark: None,
 		title: "Test & Seeding MCP".to_owned(),
 		about: None,
 		state: Some(state_tone),

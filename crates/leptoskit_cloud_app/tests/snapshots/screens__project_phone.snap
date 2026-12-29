@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 902
 expression: phone.tree()
 ---
 view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true enabled=true
@@ -43,11 +44,14 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
     view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
       pressable text=None label=Some("Your account") value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
         view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
-          text text=Some("A") label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+            text text=Some("A") label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
   view text=None label=None value=None frame=(0.0,92.0,400.0,1.0) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,93.0,400.0,1450.0) visible=true enabled=true
     view text=None label=Some("Console: ana") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
       view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          text text=Some("A") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
         text text=Some("ana") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
       view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
         pressable text=None label=Some("Projects") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true

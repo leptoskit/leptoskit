@@ -12,6 +12,7 @@ use leptoskit_auth::Organization;
 use leptoskit_auth::SiwsInput;
 use leptoskit_auth::WalletProof;
 use leptoskit_cloud::tables::ApiToken;
+use leptoskit_cloud::tables::Picture;
 use leptoskit_cloud::tables::ProjectAccess;
 use leptoskit_cloud::tables::Tenant;
 use leptoskit_db::Db;
@@ -23,6 +24,9 @@ use serde_json::json;
 
 use super::App;
 use super::As;
+
+/// A 32-pixel clear square, in base64.
+const PICTURE: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAGklEQVR42u3BAQEAAACCIP+vbkhAAQAAAO8GECAAAcm1w7EAAAAASUVORK5CYII=";
 
 /// A software Solana wallet for the merge flow: an ed25519 key made at test
 /// time, which signs Sign-In With Solana messages as a browser wallet
@@ -101,6 +105,14 @@ async fn absorbed_into_survivor(app: &App) -> Absorbed {
 	let cookie = app.sign_in("ana@example.com").await;
 	let own = app.personal(As::Session(&cookie)).await;
 	let account = Id::parse(&app.account(As::Session(&cookie)).await).expect("ana's account's ID");
+	// Her picture: her own organisation's logo.
+	app.call(
+		"set_organization_picture",
+		json!({ "organization": own, "png": PICTURE }),
+		As::Session(&cookie),
+	)
+	.await
+	.expect(200);
 	app.call(
 		"create_organization",
 		json!({ "slug": "acme", "name": "Acme" }),
@@ -192,6 +204,10 @@ async fn memberships(db: &Db, organization: Id<Organization>) -> Vec<(Id<Account
 /// it made are revoked, its memberships and their roles move to the
 /// survivor, its personal organisation carries on as a team's, and no row
 /// is left pointing at the account that is gone.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
 pub async fn merging_an_account_retires_its_credentials_and_moves_its_memberships(app: &App) {
 	let ana = absorbed_into_survivor(app).await;
 	let db = app.system();
@@ -243,6 +259,15 @@ pub async fn merging_an_account_retires_its_credentials_and_moves_its_membership
 	assert_eq!(
 		own_personal_owner, None,
 		"her personal organisation carries on as a team's"
+	);
+	// Without her face as its logo.
+	assert!(
+		Picture::query()
+			.filter(|row| row.organization_id.eq(Some(own.id)))
+			.first(&db)
+			.await
+			.expect("pictures")
+			.is_none()
 	);
 	assert_eq!(
 		memberships(&db, own.id).await,
