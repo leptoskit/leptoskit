@@ -179,3 +179,61 @@ impl Mixed<'_> {
 		between(self.from.turns[index], self.to.turns[index], self.mix)
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const STEP: f32 = 1.0 / 60.0;
+
+	fn pose(hips: f32, turn: f32) -> Pose {
+		Pose {
+			hips: Vec3::X * hips,
+			turns: vec![Quat::from_rotation_y(turn)],
+		}
+	}
+
+	/// How the body stands `steps` after a change of 0.4 s from one pose, that
+	/// it was moving through, to a motion that is moving too.
+	fn changed(shown: [&Pose; 2], motion: [&Pose; 2], steps: usize) -> Pose {
+		let mut change = Change::default();
+		change.begin(0.4, STEP, 1.0, (shown[0], shown[1]), (motion[0], motion[1]));
+		let mut now = motion[1].clone();
+
+		for _ in 1..steps {
+			change.apply(STEP, &mut now.clone());
+		}
+
+		change.apply(STEP, &mut now);
+		now
+	}
+
+	#[test]
+	fn a_change_carries_on_where_the_body_was_going() {
+		let shown = [&pose(0.10, 0.30), &pose(0.103, 0.32)];
+		let motion = [&pose(0.0, 0.0), &pose(0.001, -0.01)];
+		let next = changed(shown, motion, 1);
+		assert!((next.hips.x - 0.106).abs() < 3.0e-4, "{}", next.hips);
+		let (_, turn) = next.turns[0].to_axis_angle();
+		assert!((turn - 0.34).abs() < 2.0e-3, "{turn}");
+	}
+
+	#[test]
+	fn a_change_ends_at_the_new_motion() {
+		let shown = [&pose(0.10, 0.30), &pose(0.103, 0.32)];
+		let motion = [&pose(0.0, 0.0), &pose(0.001, -0.01)];
+		assert_eq!(&changed(shown, motion, 25), motion[1]);
+	}
+
+	#[test]
+	fn a_change_of_half_a_turn_does_not_spin() {
+		use std::f32::consts::PI;
+
+		// The short way round flips from one side to the other in the step.
+		let shown = [&pose(0.0, PI - 0.01), &pose(0.0, PI - 0.01)];
+		let motion = [&pose(0.0, 0.0), &pose(0.0, -0.02)];
+		let next = changed(shown, motion, 1);
+		let left = turn_between(motion[1].turns[0], next.turns[0]).length();
+		assert!((left - (PI - 0.01)).abs() < 0.05, "{left}");
+	}
+}

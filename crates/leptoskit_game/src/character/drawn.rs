@@ -88,24 +88,35 @@ impl Links {
 				continue;
 			};
 			let place = GlobalTransform(placement.of(entity)).to_3d_transform();
-			let taken = |node| self.by_entity.values().any(|link| link.node == node);
-			let mut could_be = scene
-				.models()
-				.filter(|(node, model, at)| {
-					*at == place && Arc::ptr_eq(model, character.body().model()) && !taken(*node)
-				})
-				.map(|(node, ..)| node);
-			let first = could_be.next();
-			let others = could_be.next().is_some();
-			let node = first.into_iter().chain(could_be).min();
+			let holder = |node| self.by_entity.values().find(|link| link.node == node);
+			let mut could_be = 0;
+			let mut free: Option<NodeId> = None;
 
-			if let Some(node) = node {
+			for (node, model, at) in scene.models() {
+				let holder = holder(node);
+
+				if at != place
+					|| !Arc::ptr_eq(model, character.body().model())
+					|| holder.is_some_and(|link| link.sure)
+				{
+					continue;
+				}
+
+				// A node someone else only guessed at may still be this one.
+				could_be += 1;
+
+				if holder.is_none() {
+					free = Some(free.map_or(node, |other| other.min(node)));
+				}
+			}
+
+			if let Some(node) = free {
 				scene.pose_model(node, character.parts(alpha));
 				self.by_entity.insert(
 					entity,
 					Link {
 						node,
-						sure: !others,
+						sure: could_be == 1,
 						seen: self.frames,
 					},
 				);
