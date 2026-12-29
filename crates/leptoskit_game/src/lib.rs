@@ -66,6 +66,7 @@ mod scene;
 mod scene_sync;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod sim;
+pub mod triangle_mesh;
 mod world;
 
 #[allow(deprecated)]
@@ -212,6 +213,9 @@ pub use render3d::raycast_world_ui;
 pub use sim::Game;
 pub use sim::Input;
 pub use sim::Sim;
+pub use triangle_mesh::MeshCollider;
+pub use triangle_mesh::TriangleMesh;
+pub use triangle_mesh::TriangleMeshError;
 /// The winit [`GameWindow`] is built on, for the events
 /// [`GameWindow::on_event`] hands over.
 #[cfg(all(

@@ -7,7 +7,10 @@ use glam::Vec3;
 use super::Character;
 use super::ancestors;
 use crate::collider_index::ColliderIndex;
+use crate::collider_index::Form;
 use crate::collider_index::Placed;
+use crate::collider_index::Sweep;
+use crate::collider_index::Whose;
 use crate::ecs::Entity;
 use crate::physics::CharacterController;
 use crate::physics::ColliderShape;
@@ -64,12 +67,12 @@ impl Spot {
 }
 
 /// A collider to stand on.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Solid {
-	entity: Entity,
+	whose: Whose,
 	at: Vec3,
 	turn: Quat,
-	shape: ColliderShape,
+	form: Form,
 	/// How much larger that is than the collider.
 	seam: f32,
 	lowest: Vec3,
@@ -78,23 +81,49 @@ struct Solid {
 
 impl Solid {
 	fn new(placed: &Placed) -> Self {
-		let (shape, seam) = match placed.shape {
-			ColliderShape::Box { half_extents } => {
+		let (form, seam) = match &placed.form {
+			Form::Shape(ColliderShape::Box { half_extents }) => {
 				let half_extents = half_extents + SEAM;
-				(ColliderShape::Box { half_extents }, SEAM)
+				(Form::Shape(ColliderShape::Box { half_extents }), SEAM)
 			}
-			shape => (shape, 0.0),
+			form => (form.clone(), 0.0),
 		};
-		let (lowest, highest) = collider_aabb(placed.at, placed.turn, shape);
+		let (lowest, highest) = match form {
+			Form::Shape(shape) => collider_aabb(placed.at, placed.turn, shape),
+			Form::Mesh(_) => (placed.lowest, placed.highest),
+		};
 
 		Self {
-			entity: placed.entity,
+			whose: placed.whose,
 			at: placed.at,
 			turn: placed.turn,
-			shape,
+			form,
 			seam,
 			lowest,
 			highest,
+		}
+	}
+
+	/// Tells `found` how far down from `point` there is any of it within
+	/// `furthest`, and which way it faces there. `found` returns how far down
+	/// that is still of interest.
+	fn below(&self, point: Vec3, furthest: f32, mut found: impl FnMut(f32, Vec3) -> f32) {
+		let (at, turn) = (self.at, self.turn);
+
+		match &self.form {
+			Form::Shape(shape) => {
+				let hit = ray_vs_shape(point, Vec3::NEG_Y, furthest, at, turn, *shape);
+
+				if let Some((distance, normal)) = hit {
+					found(distance, normal);
+				}
+			}
+			Form::Mesh(mesh) => {
+				let down = Sweep::new(point, Vec3::NEG_Y, 0.0).seen_from(at, turn);
+				mesh.along(&down, furthest, |touch| {
+					found(touch.distance, turn * touch.normal)
+				});
+			}
 		}
 	}
 
@@ -152,7 +181,7 @@ impl Ground {
 		self.colliders.near(from - margin, to + margin, |placed| {
 			if placed.is_sensor
 				|| placed.layer & layers == 0
-				|| bodies.binary_search(&placed.entity).is_ok()
+				|| bodies.binary_search(&placed.whose.entity).is_ok()
 			{
 				return;
 			}
@@ -166,7 +195,7 @@ impl Ground {
 
 		// Where two of them are as high as each other, the last one counts. So
 		// the order must not come from what moved when.
-		near.sort_unstable_by_key(|solid| solid.entity);
+		near.sort_unstable_by_key(|solid| solid.whose);
 
 		self.layers & layers != 0
 	}
@@ -179,28 +208,24 @@ impl Ground {
 		let mut wall: Option<f32> = None;
 
 		for solid in self.near.iter().filter(|solid| solid.is_in_line(point)) {
-			let hit = ray_vs_shape(
-				point,
-				Vec3::NEG_Y,
-				furthest,
-				solid.at,
-				solid.turn,
-				solid.shape,
-			);
-			let Some((distance, normal)) = hit.filter(|(distance, _)| *distance > INSIDE) else {
-				continue;
-			};
+			solid.below(point, furthest, |distance, normal| {
+				if distance <= INSIDE {
+					return furthest;
+				}
 
-			if normal.y > LEAST_UP {
-				furthest = distance;
-				let depth = distance + solid.seam / normal.y;
-				found = Some(Spot {
-					at: point - Vec3::Y * depth,
-					normal,
-				});
-			} else {
-				wall = Some(wall.map_or(distance, |nearest| nearest.min(distance)));
-			}
+				if normal.y > LEAST_UP {
+					furthest = distance;
+					let depth = distance + solid.seam / normal.y;
+					found = Some(Spot {
+						at: point - Vec3::Y * depth,
+						normal,
+					});
+				} else {
+					wall = Some(wall.map_or(distance, |nearest| nearest.min(distance)));
+				}
+
+				furthest
+			});
 		}
 
 		found.or_else(|| wall.map(|distance| Spot::level(point - Vec3::Y * distance)))
@@ -214,6 +239,7 @@ mod tests {
 	use crate::physics::Collider;
 	use crate::random_world::Dice;
 	use crate::random_world::happen;
+	use crate::triangle_mesh::MeshCollider;
 
 	fn ground(blocks: &[(Transform3d, Collider)]) -> Ground {
 		let mut world = World::new();
@@ -267,6 +293,8 @@ mod tests {
 		near(under(0.0, 2.0), 0.3);
 		assert_eq!(under(-0.4, 0.9), None, "that far down there is none");
 		assert_eq!(under(-0.7, 2.0), None);
+		// What it is inside of is not under it.
+		near(ground.under(Vec3::new(0.2, 0.1, 0.0), 1.0), 0.0);
 
 		let tilted = under(0.9, 2.0).unwrap();
 		near(Some(tilted), 0.5);
@@ -307,42 +335,25 @@ mod tests {
 
 	/// What [`Ground::approach`] says and finds, from a look at every collider.
 	fn search(world: &World, at: Vec3, reach: f32, layers: u32) -> (bool, Vec<Solid>) {
-		let mut any = false;
-		let mut near = Vec::new();
+		let mut all = Vec::new();
 		world.for_each_read::<(Entity, &Transform3d, &Collider)>(|(entity, place, collider)| {
-			if collider.is_sensor
-				|| collider.layer & layers == 0
-				|| world.has_component::<CharacterController>(entity)
-			{
-				return;
-			}
-
-			let middle = place.translation + place.rotation * collider.offset;
-			let (shape, seam) = match collider.shape {
-				ColliderShape::Box { half_extents } => {
-					let half_extents = half_extents + SEAM;
-					(ColliderShape::Box { half_extents }, SEAM)
-				}
-				shape => (shape, 0.0),
-			};
-			let (lowest, highest) = collider_aabb(middle, place.rotation, shape);
-			any = true;
-
-			if lowest.cmple(at + reach).all() && highest.cmpge(at - reach).all() {
-				near.push(Solid {
-					entity,
-					at: middle,
-					turn: place.rotation,
-					shape,
-					seam,
-					lowest,
-					highest,
-				});
-			}
+			all.push(Placed::new(entity, place, collider));
 		});
-		near.sort_unstable_by_key(|solid| solid.entity);
+		world.for_each_read::<(Entity, &Transform3d, &MeshCollider)>(
+			|(entity, place, collider)| all.push(Placed::of_mesh(entity, place, collider)),
+		);
+		all.retain(|placed| {
+			!placed.is_sensor
+				&& placed.layer & layers != 0
+				&& !world.has_component::<CharacterController>(placed.whose.entity)
+		});
+		let mut near: Vec<_> = all.iter().map(Solid::new).collect();
+		near.retain(|solid| {
+			solid.lowest.cmple(at + reach).all() && solid.highest.cmpge(at - reach).all()
+		});
+		near.sort_unstable_by_key(|solid| solid.whose);
 
-		(any, near)
+		(!all.is_empty(), near)
 	}
 
 	/// Looks around in a few places, and compares with a look at everything.
@@ -411,7 +422,7 @@ mod tests {
 			ground
 				.near
 				.iter()
-				.map(|solid| solid.entity)
+				.map(|solid| solid.whose.entity)
 				.collect::<Vec<_>>()
 		};
 		assert_eq!(order(&mut world), [first, second]);

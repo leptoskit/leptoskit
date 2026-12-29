@@ -11,56 +11,60 @@ use crate::random_world::happen;
 /// between one number and the next.
 const FURTHEST: f32 = 1.0e6;
 
+/// Every collider there is, as the index has them.
+fn all_placed(world: &World) -> Vec<Placed> {
+	let mut all = Vec::new();
+	world.for_each_read::<(Entity, &Transform3d, &Collider)>(|(entity, place, collider)| {
+		all.push(Placed::new(entity, place, collider));
+	});
+	world.for_each_read::<(Entity, &Transform3d, &MeshCollider)>(|(entity, place, collider)| {
+		all.push(Placed::of_mesh(entity, place, collider));
+	});
+	all.sort_by_key(|placed| in_line(world, placed));
+
+	all
+}
+
 /// [`first_touched`], from a look at every collider.
 fn first_of_all(
 	world: &World,
 	sweep: &Sweep,
 	max_distance: f32,
 	layer_mask: u32,
-	radius: f32,
 ) -> Option<PhysicsRaycastHit> {
 	let mut furthest = max_distance;
 	let mut best = None;
-	world.for_each_read::<(Entity, &Transform3d, &Collider)>(|(entity, place, collider)| {
-		if collider.layer & layer_mask == 0 {
-			return;
+
+	for placed in all_placed(world) {
+		if placed.layer & layer_mask == 0 {
+			continue;
 		}
 
-		let shape = if radius > 0.0 {
-			grown(collider.shape, radius)
-		} else {
-			collider.shape
-		};
-		let at = place.translation + place.rotation * collider.offset;
-		let hit = ray_vs_shape(sweep.from, sweep.way, furthest, at, place.rotation, shape);
+		let hit = touch(&placed, sweep, furthest).filter(|(distance, ..)| *distance < furthest);
 
-		if let Some((distance, normal)) = hit.filter(|(distance, _)| *distance < furthest) {
+		if let Some((distance, normal, triangle)) = hit {
 			furthest = distance;
 			best = Some(PhysicsRaycastHit {
-				entity,
+				entity: placed.whose.entity,
 				distance,
-				point: sweep.from + sweep.way * distance - normal * radius,
+				point: sweep.from + sweep.way * distance - normal * sweep.radius,
 				normal,
+				triangle,
 			});
 		}
-	});
+	}
 
 	best
 }
 
 /// Everything there is, as [`Around`] would have it.
 fn everything(world: &World, entity: Entity) -> Around {
-	let mut solids = Vec::new();
-	world.for_each_read::<(Entity, &Transform3d, &Collider)>(|(other, place, collider)| {
-		if other != entity && !collider.is_sensor {
-			let solid = Posed {
-				pos: place.translation + place.rotation * collider.offset,
-				rot: place.rotation.normalize(),
-				shape: collider.shape,
-			};
-			solids.push((other, solid));
-		}
-	});
+	let mut solids = all_placed(world);
+	solids.retain(|solid| solid.whose.entity != entity && !solid.is_sensor);
+
+	for solid in &mut solids {
+		solid.turn = solid.turn.normalize();
+	}
 
 	Around {
 		entity,
@@ -108,7 +112,7 @@ fn in_many_worlds(mut check: impl FnMut(&mut World, &mut Dice, &[Entity])) {
 
 		// Some worlds have many colliders from the start, and some hardly any.
 		for _ in 0..[0, 30, 300][dice.below(3)] {
-			all.push(world.spawn((dice.place(), dice.collider())));
+			all.push(dice.spawn(&mut world));
 		}
 
 		for _ in 0..25 {
@@ -135,17 +139,17 @@ fn casts_find_what_a_look_at_every_collider_finds() {
 			let most = [0.5, 3.0, 20.0, 150.0, 2.0e3, f32::INFINITY][dice.below(6)];
 			let layers = [1, 2, u32::MAX][dice.below(3)];
 			let radius = [0.05, 0.4, 3.0][dice.below(3)];
-			let sweep = Sweep::new(from, way.normalize(), radius);
+			let sweep = |radius| Sweep::new(from, way.normalize(), radius);
 			let ray = physics_raycast(world, from, way, most, layers);
 			assert_eq!(
 				ray,
-				first_of_all(world, &sweep, most, layers, 0.0),
+				first_of_all(world, &sweep(0.0), most, layers),
 				"a ray from {from} along {way}, for {most}"
 			);
 			let ball = physics_sphere_cast(world, from, radius, way, most, layers);
 			assert_eq!(
 				ball,
-				first_of_all(world, &sweep, most, layers, radius),
+				first_of_all(world, &sweep(radius), most, layers),
 				"a ball of {radius} from {from} along {way}, for {most}"
 			);
 			hits += usize::from(ray.is_some()) + usize::from(ball.is_some());

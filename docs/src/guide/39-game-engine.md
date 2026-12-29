@@ -331,7 +331,7 @@ std::fs::write("rider.glb", Asset::label_clip(&file, "Take 12", &labels)?)?;
 
 `find_contacts` expects a take on a flat floor. The labels are called `heel_l`, `ball_l`, `heel_r`, and `ball_r`, and you can write them by hand where it gets one wrong. In a clip without labels the feet are left as they are.
 
-The ground is every `Collider` in the world that is not a sensor and not part of a person. Give what people should step through a layer of its own, and name the layers they stand on with `.stand_on(layers)`. What is only in the picture, such as a print in the snow with no collider, is not felt. In a world with no colliders, the ground is at the character's own height.
+The ground is every `Collider` in the world that is not a sensor and not part of a person, and every `MeshCollider` ([a model to walk on](#ground-made-from-a-model)). Give what people should step through a layer of its own, and name the layers they stand on with `.stand_on(layers)`. What is only in the picture, such as a print in the snow with no collider, is not felt. In a world with no colliders, the ground is at the character's own height.
 
 A foot that is left too far behind takes a step of its own, one foot at a time. So someone who is pushed, or turned around while they stand, steps back under themselves.
 
@@ -348,6 +348,52 @@ A loop is worth choosing with care. If its last pose is far from its first, the 
 Models made for games often have extra bones in the arms and legs, such as `lowerarm_twist_01_l`, that keep the skin at a wrist from wringing. No clip needs to move them: a `Character` works them out after everything else. List bones with other names in `BodyNames::twists`.
 
 Feet follow ground that goes up and down with them, such as a lift. They do not yet follow a platform that moves sideways.
+
+### Ground made from a model
+
+Boxes and spheres are quick to put under a house or a rock, but a muddy bank has no such shape. A `MeshCollider` makes the triangles of a model solid. People walk on it, their feet lie on it, and `physics_raycast` and `physics_sphere_cast` hit it.
+
+Say which parts of the model to walk on. Leaves, ropes, and nets are best left out: people get caught in them, and they are most of the triangles. A piece is what one node has of one material, so you can choose by either:
+
+```rust
+let landing = Asset::from_slice(&std::fs::read("landing.glb")?)?;
+let ground = landing
+	.pieces()
+	.filter(|piece| piece.node().starts_with("ground") || piece.material() == "planks");
+let solid = TriangleMesh::new(ground)?;
+
+world.spawn((Transform3d::default(), MeshCollider::new(Arc::new(solid))));
+```
+
+Give it the `Transform3d` that the model has. The scale of that is ignored, as it is for every collider.
+
+A place with 176,000 triangles takes a tenth of a second to make on an M4 Mac, which is a visible hitch in the middle of a game. So make it when you prepare your models, and store the bytes next to them. Reading them takes about a millisecond:
+
+```rust
+// In the tool that prepares your models.
+std::fs::write("landing.solid", solid.to_bytes())?;
+
+// In the game.
+let solid = TriangleMesh::from_bytes(&bytes)?;
+```
+
+The bytes are good for one version of the format. After an update of leptoskit that changes it, `from_bytes` says so, and you make them again.
+
+A hit knows which triangle it is on, and what that is made of. That is how a step in mud can sound unlike one on wood. When `character.feet()` says that a foot has just been planted, look straight down from it:
+
+```rust
+let hit = physics_raycast(world, foot + Vec3::Y * 0.3, Vec3::NEG_Y, 0.6, GROUND);
+
+match hit.and_then(|hit| hit.material(world)) {
+	Some("mud") => play("squelch"),
+	Some("planks") => play("knock"),
+	_ => play("step"),
+}
+```
+
+`GROUND` is the layer you gave the ground with `.on_layers(GROUND)`, so that the ray doesn't hit the person whose foot it is.
+
+A `RigidBody` falls through a model. Where a barrel or a coin has to land, put a `Collider` just under the model's surface as well. The model can move, and feet follow it up and down, but not yet sideways.
 
 ### People who stand still
 

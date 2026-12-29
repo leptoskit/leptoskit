@@ -36,6 +36,10 @@ web-sys = { workspace = true, optional = true, features = ["Document", "DomRectR
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
 winit = { workspace = true, optional = true }
 
+[dev-dependencies]
+# Tests work out distances with twice the digits.
+glam = { workspace = true, features = ["f64"] }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }

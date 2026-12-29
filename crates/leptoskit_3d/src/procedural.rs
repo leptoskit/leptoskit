@@ -54,6 +54,13 @@ impl ProceduralMaterial {
 		}
 	}
 
+	/// Gives it a name, which a [`Piece`](crate::Piece) of the model has too.
+	#[must_use]
+	pub fn named(mut self, name: impl Into<String>) -> Self {
+		self.inner.name = name.into();
+		self
+	}
+
 	/// Sets linear RGBA base color.
 	#[must_use]
 	pub fn base_color(mut self, rgba: [f32; 4]) -> Self {
