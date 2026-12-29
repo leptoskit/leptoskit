@@ -7,6 +7,13 @@ inputs:
         follows: nixpkgs
   xpkgs:
     url: github:ifiokjr/nixpkgs
+  # Only monochange 0.27.1 is needed from this revision: xpkgs main also
+  # advances mbx and mdt, which this repository keeps on its current pins.
+  monochange:
+    url: github:ifiokjr/nixpkgs/9674b3678e2123536d1635949adaf98bdd4e3c1f
+    inputs:
+      nixpkgs:
+        follows: xpkgs/nixpkgs
   monostyle:
     url: github:ifiokjr/nixpkgs/430ca5a7e469502b93a9b4a5bd70a987c2b7782a
     inputs:
