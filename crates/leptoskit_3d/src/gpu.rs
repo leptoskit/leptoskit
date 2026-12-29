@@ -13,6 +13,7 @@ use std::sync::Weak;
 use crate::asset::Asset;
 use crate::environment;
 use crate::shader::MeshShader;
+use crate::sky::SkyShared;
 use crate::upload::GpuAsset;
 
 pub use leptoskit_gpu::Backend;
@@ -320,6 +321,8 @@ pub(crate) struct Pipelines {
 	/// compiled only when relief-print knockout draws.
 	knockouts: OnceLock<[wgpu::RenderPipeline; 6]>,
 	knockouts_solid: OnceLock<[wgpu::RenderPipeline; 6]>,
+	/// The sky, compiled when a scene first draws one.
+	sky: OnceLock<wgpu::RenderPipeline>,
 }
 
 /// The attributes of [`InstanceRecord`](crate::upload::InstanceRecord) that
@@ -502,6 +505,7 @@ pub(crate) struct Shared {
 	background_pipeline_layout: wgpu::PipelineLayout,
 	multiview: OnceLock<MultiviewShared>,
 	forward_plus: OnceLock<ForwardPlusShared>,
+	pub sky: OnceLock<SkyShared>,
 	pub environment: wgpu::TextureView,
 	pub irradiance: [[f32; 4]; 9],
 	pub linear_sampler: wgpu::Sampler,
@@ -619,24 +623,41 @@ fn pixel(
 	texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-fn bake_environment(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
-	let texture = device.create_texture(&wgpu::TextureDescriptor {
-		label: Some("leptoskit_3d environment"),
+/// A half-float cubemap, which shaders sample and `usage` fills.
+pub(crate) fn cubemap_texture(
+	device: &wgpu::Device,
+	label: &str,
+	size: u32,
+	mips: u32,
+	usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+	device.create_texture(&wgpu::TextureDescriptor {
+		label: Some(label),
 		size: wgpu::Extent3d {
-			width: environment::SIZE,
-			height: environment::SIZE,
+			width: size,
+			height: size,
 			depth_or_array_layers: 6,
 		},
-		mip_level_count: environment::MIPS,
+		mip_level_count: mips,
 		sample_count: 1,
 		dimension: wgpu::TextureDimension::D2,
 		format: wgpu::TextureFormat::Rgba16Float,
-		usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+		usage: wgpu::TextureUsages::TEXTURE_BINDING | usage,
 		view_formats: &[],
-	});
+	})
+}
 
-	for (mip, texels) in environment::bake_cubemap().into_iter().enumerate() {
-		let size = (environment::SIZE >> mip).max(1);
+pub(crate) fn cubemap_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+	texture.create_view(&wgpu::TextureViewDescriptor {
+		dimension: Some(wgpu::TextureViewDimension::Cube),
+		..wgpu::TextureViewDescriptor::default()
+	})
+}
+
+/// Uploads what [`environment::bake_cubemap`] made to `texture`.
+pub(crate) fn write_cubemap(queue: &wgpu::Queue, texture: &wgpu::Texture, mips: &[Vec<[f32; 4]>]) {
+	for (mip, texels) in mips.iter().enumerate() {
+		let size = (texture.width() >> mip).max(1);
 		let bytes: Vec<u8> = texels
 			.iter()
 			.flat_map(|texel| texel.map(|value| half::f16::from_f32(value).to_bits()))
@@ -644,7 +665,7 @@ fn bake_environment(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture
 			.collect();
 		queue.write_texture(
 			wgpu::TexelCopyTextureInfo {
-				texture: &texture,
+				texture,
 				mip_level: mip as u32,
 				origin: wgpu::Origin3d::ZERO,
 				aspect: wgpu::TextureAspect::All,
@@ -662,12 +683,22 @@ fn bake_environment(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture
 			},
 		);
 	}
+}
 
-	texture.create_view(&wgpu::TextureViewDescriptor {
-		label: Some("leptoskit_3d environment"),
-		dimension: Some(wgpu::TextureViewDimension::Cube),
-		..wgpu::TextureViewDescriptor::default()
-	})
+fn bake_environment(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+	let texture = cubemap_texture(
+		device,
+		"leptoskit_3d environment",
+		environment::SIZE,
+		environment::MIPS,
+		wgpu::TextureUsages::COPY_DST,
+	);
+	write_cubemap(
+		queue,
+		&texture,
+		&environment::bake_cubemap(environment::radiance),
+	);
+	cubemap_view(&texture)
 }
 
 impl Shared {
@@ -795,6 +826,7 @@ impl Shared {
 			background_pipeline_layout,
 			multiview: OnceLock::new(),
 			forward_plus: OnceLock::new(),
+			sky: OnceLock::new(),
 			linear_sampler,
 			pipelines: Mutex::new(HashMap::new()),
 			assets: Mutex::new(HashMap::new()),
@@ -874,6 +906,67 @@ impl Shared {
 				shadow_layout,
 				mesh_shader,
 			}
+		})
+	}
+
+	/// What every scene with a sky shares, made when the first one appears.
+	pub fn sky(&self, gpu: &Gpu) -> &SkyShared {
+		self.sky.get_or_init(|| {
+			SkyShared::new(
+				gpu.device(),
+				gpu.queue(),
+				gpu.capabilities().supports_compute,
+			)
+		})
+	}
+
+	/// The pipeline that draws `sky` with `pipelines`' format, compiled on first
+	/// use. It tests depth and leaves it alone.
+	pub fn sky_pipeline<'p>(
+		&self,
+		device: &wgpu::Device,
+		pipelines: &'p Pipelines,
+		sky: &SkyShared,
+	) -> &'p wgpu::RenderPipeline {
+		pipelines.sky.get_or_init(|| {
+			let (globals_layout, shader) = if pipelines.multiview_mask.is_some() {
+				let multiview = self.multiview(device);
+				(&multiview.globals_layout, &multiview.mesh_shader)
+			} else {
+				(&self.globals_layout, &self.mesh_shader)
+			};
+			let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+				label: Some("leptoskit_3d sky"),
+				bind_group_layouts: &[Some(globals_layout), Some(&sky.background_layout)],
+				immediate_size: 0,
+			});
+
+			device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+				label: Some("leptoskit_3d sky"),
+				layout: Some(&layout),
+				vertex: wgpu::VertexState {
+					module: shader,
+					entry_point: Some("vs_sky"),
+					compilation_options: wgpu::PipelineCompilationOptions::default(),
+					buffers: &[],
+				},
+				primitive: wgpu::PrimitiveState::default(),
+				depth_stencil: Some(depth_state(
+					false,
+					wgpu::CompareFunction::LessEqual,
+					pipelines.stencil,
+					false,
+				)),
+				multisample: pipelines.multisample,
+				fragment: Some(wgpu::FragmentState {
+					module: shader,
+					entry_point: Some("fs_sky"),
+					compilation_options: wgpu::PipelineCompilationOptions::default(),
+					targets: &color_target(pipelines.format, false),
+				}),
+				multiview_mask: pipelines.multiview_mask,
+				cache: None,
+			})
 		})
 	}
 
@@ -989,6 +1082,7 @@ impl Shared {
 			outlines_solid: OnceLock::new(),
 			knockouts: OnceLock::new(),
 			knockouts_solid: OnceLock::new(),
+			sky: OnceLock::new(),
 			meshes: Variant::all()
 				.map(|variant| {
 					(

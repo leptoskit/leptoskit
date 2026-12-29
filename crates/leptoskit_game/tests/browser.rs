@@ -8,13 +8,22 @@
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
+use leptoskit_game::Camera3d;
 use leptoskit_game::GameApp;
 use leptoskit_game::GameCanvas;
 use leptoskit_game::Input;
+use leptoskit_game::Mesh3d;
+use leptoskit_game::Render3dSettings;
 use leptoskit_game::RunningGame;
 use leptoskit_game::Stage;
+use leptoskit_game::Transform3d;
+use leptoskit_game::leptoskit_3d::Asset;
+use leptoskit_game::leptoskit_3d::Backdrop;
 use leptoskit_game::leptoskit_3d::Backend;
+use leptoskit_game::leptoskit_3d::ProceduralMaterial;
+use leptoskit_game::leptoskit_3d::Sky;
 use leptoskit_game::post;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::JsValue;
@@ -50,6 +59,8 @@ extern "C" {
 	fn lose_webgl(canvas: &HtmlCanvasElement);
 	#[wasm_bindgen(js_name = restoreWebGl)]
 	fn restore_webgl();
+	#[wasm_bindgen(js_name = topAndBottom)]
+	async fn top_and_bottom(canvas: &HtmlCanvasElement) -> JsValue;
 }
 
 /// A canvas in the page.
@@ -333,4 +344,43 @@ async fn two_games_on_a_page_read_only_their_own_messages() {
 	drop(left);
 	assert!(!to_left.post("late"));
 	assert!(right.sender().post("right"));
+}
+
+#[wasm_bindgen_test]
+async fn a_game_draws_its_sky_and_mirrors_it() {
+	// WebGL2 has no compute shaders, so the mirror's sky comes from the CPU.
+	for backend in [Backend::WebGpu, Backend::Gl] {
+		let mirror = ProceduralMaterial::new().metallic(1.0).roughness(0.0);
+		let mirror = Arc::new(Asset::plane(500.0, 500.0, 1, mirror));
+		let mut app = GameApp::new();
+		let world = app.world_mut();
+		world.spawn((Transform3d::from_xyz(0.0, 1.0, 0.0), Camera3d::default()));
+		world.spawn((Transform3d::IDENTITY, Mesh3d::new(mirror)));
+		let settings = world.get_or_insert_default::<Render3dSettings>();
+		settings.backdrop = Backdrop::Sky;
+		settings.sky = Some(Sky {
+			sun_illuminance: [0.0; 3],
+			visibility: f32::INFINITY,
+			..Sky::default()
+		});
+
+		let canvas = canvas();
+		let Some(_game) = start(app, &canvas, backend).await else {
+			continue;
+		};
+		frames(3).await;
+
+		let colors = js_sys::Array::from(&top_and_bottom(&canvas).await);
+		let colors: Vec<f64> = colors.iter().map(|color| color.as_f64().unwrap()).collect();
+		let (sky, mirrored) = colors.split_at(3);
+		assert!(
+			sky[2] > sky[0] + 20.0,
+			"{backend:?}: {sky:?} is no blue sky"
+		);
+		let apart = sky.iter().zip(mirrored).map(|(a, b)| (a - b).abs());
+		assert!(
+			apart.fold(0.0, f64::max) < 8.0,
+			"{backend:?}: {sky:?} is mirrored as {mirrored:?}"
+		);
+	}
 }

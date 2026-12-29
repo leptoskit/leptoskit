@@ -105,6 +105,18 @@ fn fs_knockout_solid(in: KnockoutVaryings, @builtin(view_index) view: u32) -> @l
 }
 
 @vertex
+fn vs_sky(@builtin(vertex_index) index: u32, @builtin(view_index) view: u32) -> SkyVaryings {
+	use_view(view);
+	return sky_vertex(index);
+}
+
+@fragment
+fn fs_sky(in: SkyVaryings, @builtin(view_index) view: u32) -> @location(0) vec4<f32> {
+	use_view(view);
+	return sky_fragment(in);
+}
+
+@vertex
 fn vs_shadow(
 	@builtin(vertex_index) index: u32,
 	instance: ShadowInstance,

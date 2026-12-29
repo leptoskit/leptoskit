@@ -422,6 +422,10 @@ impl SceneSync {
 			return;
 		}
 
+		if self.sent.settings.as_ref().and_then(|sent| sent.sky) != settings.sky {
+			ops.push(Op::SetSky(settings.sky));
+		}
+
 		ops.push(Op::SetBackdrop(settings.backdrop));
 		ops.push(Op::SetExposure(settings.exposure));
 		ops.push(Op::SetShadows(settings.shadows));
