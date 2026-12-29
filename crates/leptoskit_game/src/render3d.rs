@@ -520,6 +520,7 @@ pub fn raycast_world_ui(
 mod native_impl {
 	use super::*;
 	use crate::Error;
+	use crate::character::pose_characters;
 	use crate::ecs::GameApp;
 	use crate::ecs::Time;
 	use crate::hierarchy::propagate_transforms;
@@ -583,6 +584,7 @@ mod native_impl {
 				self.renderer.world_mut(),
 				&mut |list, width, height| paint_interface(canvas, list, width, height),
 			)?;
+			pose_characters(world, self.renderer.world_mut());
 			self.renderer
 				.advance(world.get::<Time>().map_or(0.0, |time| time.delta));
 			let mut rgba = self

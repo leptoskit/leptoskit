@@ -1,0 +1,181 @@
+//! How a body stands at one moment, and the change from one motion to another.
+
+use glam::Mat4;
+use glam::Quat;
+use glam::Vec3;
+
+use super::blend::Fade;
+use super::blend::between;
+use super::blend::rotation;
+use super::blend::turn_between;
+use super::body::Body;
+use super::motion::Baked;
+
+/// How far a joint may swing on in the direction it was going when a motion
+/// changes, in radians. Less makes a leg in full swing brake with a jerk.
+const JOINT_CARRY: f32 = 0.5;
+/// The same for the hips' place, in leg lengths.
+const HIPS_CARRY: f32 = 0.06;
+
+/// Every bone's turn, and where the hips are, in the space of the model.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Pose {
+	/// The hips' place in metres.
+	pub hips: Vec3,
+	/// The hips' turn in the model's space, then every other bone's in its
+	/// parent's, in the order of [`Body::bones`].
+	pub turns: Vec<Quat>,
+}
+
+impl Pose {
+	pub fn rest(body: &Body) -> Self {
+		let mut turns: Vec<Quat> = body.bones.iter().map(|bone| bone.rest.rotation).collect();
+		turns[0] = body.hips_turn;
+
+		Self {
+			hips: body.hips_at,
+			turns,
+		}
+	}
+
+	pub fn copy_from(&mut self, other: &Self) {
+		self.hips = other.hips;
+		self.turns.clear();
+		self.turns.extend_from_slice(&other.turns);
+	}
+
+	/// Puts `body` where `motion` has it at `time`. `fits` gives each bone's
+	/// index in the motions' own list of bones.
+	pub fn sample(&mut self, body: &Body, motion: &Baked, fits: &[Option<usize>], time: f32) {
+		let moment = motion.moment(time);
+		let (hips, turn) = motion.hips(moment);
+		let leg = body.leg_length;
+		self.hips = Vec3::new(hips.x * leg, body.hips_at.y + hips.y * leg, hips.z * leg);
+		self.turns.clear();
+		self.turns.push(turn);
+
+		let bones = body.bones.iter().zip(fits).skip(1);
+		self.turns.extend(bones.map(|(bone, fit)| {
+			fit.and_then(|index| motion.turn(moment, index))
+				.unwrap_or(bone.rest.rotation)
+		}));
+	}
+
+	/// The matrix from the bone at `index` to the model's space, in the file's
+	/// own units.
+	pub fn bone_to_model(&self, body: &Body, index: usize) -> Mat4 {
+		let mut to_model = Mat4::IDENTITY;
+		let mut bone = Some(index);
+
+		while let Some(index) = bone {
+			let here = &body.bones[index];
+			let local = if index == 0 {
+				Mat4::from_scale_rotation_translation(
+					here.rest.scale * body.unit,
+					self.turns[0],
+					self.hips,
+				)
+			} else {
+				Mat4::from_scale_rotation_translation(
+					here.rest.scale,
+					self.turns[index],
+					here.rest.translation,
+				)
+			};
+			to_model = local * to_model;
+			bone = here.parent;
+		}
+
+		to_model
+	}
+}
+
+/// A change of motion under way: how far the body still is from the new one.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Change {
+	/// Seconds since it began, `None` when there is none.
+	elapsed: Option<f32>,
+	seconds: f32,
+	hips: Fade,
+	turns: Vec<Fade>,
+}
+
+impl Change {
+	/// Starts a change to a motion that is at `from` now and at `to` a step of
+	/// `step` seconds later. The body stands at `now` and stood at `before` a
+	/// step ago, and carries on at that speed.
+	pub fn begin(
+		&mut self,
+		seconds: f32,
+		step: f32,
+		leg: f32,
+		(before, now): (&Pose, &Pose),
+		(from, to): (&Pose, &Pose),
+	) {
+		self.elapsed = Some(0.0);
+		self.seconds = seconds;
+		let ahead = now.hips + (now.hips - before.hips);
+		let offset = now.hips - from.hips;
+		let velocity = ((ahead - to.hips) - offset) / step;
+		self.hips = Fade::new(offset, velocity, seconds, HIPS_CARRY * leg);
+
+		let shown = before.turns.iter().zip(&now.turns);
+		let motion = from.turns.iter().zip(&to.turns);
+		self.turns.clear();
+		self.turns
+			.extend(shown.zip(motion).map(|((before, now), (from, to))| {
+				let ahead = *now * before.conjugate() * *now;
+				let offset = turn_between(*from, *now);
+				let moved = turn_between(*to, ahead) - offset;
+				// The two differ by a whole turn when the way round flips
+				// between them, which says nothing about the speed.
+				let velocity = if moved.length() < std::f32::consts::PI {
+					moved / step
+				} else {
+					Vec3::ZERO
+				};
+				Fade::new(offset, velocity, seconds, JOINT_CARRY)
+			}));
+	}
+
+	/// Ends the change where the new motion is.
+	pub const fn stop(&mut self) {
+		self.elapsed = None;
+	}
+
+	/// Adds what is left of the change to `pose`, `step` seconds further on.
+	pub fn apply(&mut self, step: f32, pose: &mut Pose) {
+		let Some(elapsed) = self.elapsed.map(|elapsed| elapsed + step) else {
+			return;
+		};
+
+		if elapsed >= self.seconds {
+			self.elapsed = None;
+			return;
+		}
+
+		self.elapsed = Some(elapsed);
+		pose.hips += self.hips.at(elapsed, self.seconds);
+
+		for (turn, fade) in pose.turns.iter_mut().zip(&self.turns) {
+			*turn = (rotation(fade.at(elapsed, self.seconds)) * *turn).normalize();
+		}
+	}
+}
+
+/// `from` and `to` mixed, for the picture between two fixed steps.
+pub(super) struct Mixed<'a> {
+	pub from: &'a Pose,
+	pub to: &'a Pose,
+	pub mix: f32,
+}
+
+impl Mixed<'_> {
+	pub fn hips(&self) -> Vec3 {
+		self.from.hips.lerp(self.to.hips, self.mix)
+	}
+
+	pub fn turn(&self, index: usize) -> Quat {
+		between(self.from.turns[index], self.to.turns[index], self.mix)
+	}
+}

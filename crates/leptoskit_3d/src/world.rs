@@ -228,8 +228,12 @@ pub(crate) struct Instance {
 	animator: Animator,
 	rest: Option<Pose>,
 	pub pose: Option<Pose>,
+	/// The places the host holds the parts in, over any clip.
+	held: Option<Pose>,
 	/// Per asset node, once loaded.
 	pub world: Vec<Mat4>,
+	/// The walk through the parts, kept so that a frame allocates nothing.
+	walk: Vec<(usize, Mat4)>,
 	pub hidden: Vec<bool>,
 	pub overrides: Vec<Overrides>,
 	/// Pre-resolved relief-print overrides (`All` overlaid by `Material`) per
@@ -261,7 +265,9 @@ impl Instance {
 			animator: Animator::default(),
 			rest: None,
 			pose: None,
+			held: None,
 			world: Vec::new(),
+			walk: Vec::new(),
 			hidden: Vec::new(),
 			overrides: Vec::new(),
 			print_by_material: Arc::from([]),
@@ -604,6 +610,10 @@ impl Instance {
 			}
 		}
 
+		if let Some(held) = &self.held {
+			pose.copy_places_from(held);
+		}
+
 		for (weights, manual) in pose.weights.iter_mut().zip(&self.manual_weights) {
 			for (weight, manual) in weights.iter_mut().zip(manual) {
 				if let Some(manual) = manual {
@@ -627,9 +637,11 @@ impl Instance {
 		let (Some(asset), Some(pose)) = (&self.asset, &self.pose) else {
 			return;
 		};
-		let mut stack: Vec<(usize, Mat4)> = asset.roots.iter().map(|node| (*node, root)).collect();
+		self.walk.clear();
+		self.walk
+			.extend(asset.roots.iter().map(|node| (*node, root)));
 
-		while let Some((node, parent)) = stack.pop() {
+		while let Some((node, parent)) = self.walk.pop() {
 			let local = Mat4::from_scale_rotation_translation(
 				pose.scale[node],
 				pose.rotation[node],
@@ -639,7 +651,7 @@ impl Instance {
 			self.world[node] = world;
 
 			for child in &asset.nodes[node].children {
-				stack.push((*child, world));
+				self.walk.push((*child, world));
 			}
 		}
 	}
@@ -987,6 +999,31 @@ impl World {
 		}
 
 		self.events.push_back(event);
+	}
+
+	/// The pose the host holds `node`'s model in, at rest until it says
+	/// otherwise. Taking it asks for a frame.
+	pub(crate) fn held_pose(&mut self, node: NodeId) -> Option<&mut Pose> {
+		let instance = self.nodes.get_mut(&node)?.instance.as_mut()?;
+		let rest = instance.rest.as_ref()?;
+		self.changed = true;
+
+		Some(instance.held.get_or_insert_with(|| rest.clone()))
+	}
+
+	pub(crate) fn drop_held_pose(&mut self, node: NodeId) {
+		if let Some(instance) = self.instance_mut(node)
+			&& instance.held.take().is_some()
+		{
+			self.changed = true;
+		}
+	}
+
+	pub(crate) fn shown_models(&self) -> impl Iterator<Item = (NodeId, &Arc<Asset>, Transform)> {
+		self.nodes.iter().filter_map(|(id, node)| {
+			let asset = node.instance.as_ref()?.asset.as_ref()?;
+			Some((*id, asset, node.transform))
+		})
 	}
 
 	fn instance_mut(&mut self, node: NodeId) -> Option<&mut Instance> {

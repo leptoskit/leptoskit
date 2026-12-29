@@ -24,8 +24,8 @@
 //! [`Game::tick`]; messages a button posts with [`post`] arrive on the
 //! following tick.
 
-pub mod anim_ik;
 pub mod audio;
+pub mod character;
 pub mod ecs;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod font;
@@ -59,13 +59,6 @@ mod scene_sync;
 mod sim;
 mod world;
 
-pub use anim_ik::BlendSpace1D;
-pub use anim_ik::BlendSpace2D;
-pub use anim_ik::FabrikSolver;
-pub use anim_ik::PoseTransform;
-pub use anim_ik::SkeletonPose;
-pub use anim_ik::TwoBoneIkResult;
-pub use anim_ik::solve_two_bone_ik;
 pub use audio::AudioClip;
 pub use audio::AudioClipId;
 pub use audio::AudioListener;
@@ -75,6 +68,15 @@ pub use audio::SpatialAudioSource;
 pub use audio::SpatialGain;
 pub use audio::compute_spatial_gain;
 pub use audio::sync_spatial_audio;
+pub use character::Body;
+pub use character::BodyNames;
+pub use character::Character;
+pub use character::CharacterPlugin;
+pub use character::Cue;
+pub use character::LegNames;
+pub use character::Motion;
+pub use character::Motions;
+pub use character::Stride;
 pub use ecs::Added;
 pub use ecs::ArchetypeId;
 pub use ecs::Bundle;
@@ -243,6 +245,9 @@ pub enum Error {
 	/// The 3D scene refused a model.
 	#[error("the scene refused a model: {0}")]
 	Scene(String),
+	/// A model's skeleton or clips do not fit what a character needs.
+	#[error("the character could not be made: {0}")]
+	Character(String),
 	/// The PNG could not be created.
 	#[error("could not write {path}: {source}")]
 	Write {

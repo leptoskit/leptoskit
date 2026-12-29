@@ -74,6 +74,11 @@ impl Interpolation {
 		self.snapped.insert(entity);
 	}
 
+	/// How far the picture is from the step before last to the last.
+	pub(crate) const fn alpha(&self) -> f32 {
+		self.alpha
+	}
+
 	/// Remembers every local transform before the frame's last fixed step.
 	pub(crate) fn before_step(world: &mut World) {
 		let Some(mut state) = world.remove_resource::<Self>() else {

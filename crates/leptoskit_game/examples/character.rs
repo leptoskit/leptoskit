@@ -1,0 +1,286 @@
+//! Tries a character on a model of your own, without a game: how smoothly it
+//! changes motion, and what it costs.
+//!
+//! ```text
+//! cargo run --release -p leptoskit_game --example character -- person.glb \
+//!     --loop stand=Take:7.0-8.1 --loop walk=Take:5.05-6.2 mash
+//! ```
+//!
+//! `--loop` and `--once` name a motion, the clip it is in, and the seconds it
+//! runs from and to. The first is what the character does at rest and the
+//! second what `mash` changes to and from.
+//!
+//! - `mash` changes fifty times at random moments, cutting and fading, and
+//!   prints how suddenly any joint moved.
+//! - `cost` prints the microseconds a fixed step takes for 1, 24, and 100
+//!   characters.
+
+use std::error::Error;
+use std::sync::Arc;
+use std::time::Duration;
+use std::time::Instant;
+
+use glam::Vec3;
+use leptoskit_3d::Asset;
+use leptoskit_game::Body;
+use leptoskit_game::Character;
+use leptoskit_game::CharacterPlugin;
+use leptoskit_game::Cue;
+use leptoskit_game::GameApp;
+use leptoskit_game::Motion;
+use leptoskit_game::Motions;
+use leptoskit_game::Transform3d;
+
+const STEP: f32 = 1.0 / 60.0;
+
+fn main() -> Result<(), Box<dyn Error>> {
+	let mut arguments = std::env::args().skip(1);
+	let model = arguments.next().ok_or("which model? give a .glb")?;
+	let model = Arc::new(Asset::from_slice(&std::fs::read(model)?)?);
+	let body = Arc::new(Body::new(&model)?);
+	let mut motions = Motions::new();
+	let mut command = String::from("mash");
+
+	while let Some(argument) = arguments.next() {
+		match argument.as_str() {
+			"--loop" | "--once" => {
+				let motion = parse_motion(&arguments.next().ok_or("which motion?")?)?;
+				let motion = if argument == "--once" {
+					motion.once()
+				} else {
+					motion
+				};
+				motions = motions.with(&body, &motion)?;
+			}
+			_ => command = argument,
+		}
+	}
+
+	let stage = Cast {
+		names: motions.names().map(str::to_owned).collect(),
+		motions: Arc::new(motions),
+		body,
+	};
+
+	match command.as_str() {
+		"mash" => stage.mash(),
+		"cost" => stage.cost(),
+		_ => return Err(format!("`{command}` is not a command").into()),
+	}
+
+	Ok(())
+}
+
+/// Reads `name=clip:from-to`.
+fn parse_motion(text: &str) -> Result<Motion, Box<dyn Error>> {
+	let (name, rest) = text.split_once('=').ok_or("write name=clip:from-to")?;
+	let (clip, range) = rest.rsplit_once(':').ok_or("write name=clip:from-to")?;
+	let (from, to) = range.split_once('-').ok_or("write name=clip:from-to")?;
+
+	Ok(Motion::new(name.to_owned())
+		.clip(clip.to_owned())
+		.between(from.parse()?, to.parse()?))
+}
+
+struct Cast {
+	names: Vec<String>,
+	motions: Arc<Motions>,
+	body: Arc<Body>,
+}
+
+impl Cast {
+	fn character(&self) -> Character {
+		Character::new(&self.body, &self.motions).playing(self.names[0].clone())
+	}
+
+	/// Changes motion at random moments and reports the most sudden movement of
+	/// any joint in the character's own space.
+	fn mash(&self) {
+		for (what, fade) in [("cut", 0.0), ("faded over 0.25 s", 0.25)] {
+			let mut dice = Dice(7);
+			let mut watch = Watch::default();
+			self.run(|step, character| {
+				if step == 0 {
+					let press = watch.presses;
+					character.play(Cue::new(self.names[(press + 1) % 2].clone()).over(fade));
+					watch.presses += 1;
+				}
+
+				watch.look(&self.body, character, step == 0);
+				(watch.presses <= 50).then(|| step < (dice.roll() * 40.0) as usize)
+			});
+			watch.report(&format!("{what}, 50 changes"));
+		}
+
+		for name in &self.names {
+			let mut watch = Watch::default();
+			let mut steps = 0;
+			self.run(|_, character| {
+				if steps == 0 {
+					character.play(Cue::new(name.clone()).over(0.0));
+				} else if steps > 2 {
+					watch.look(&self.body, character, false);
+				}
+
+				steps += 1;
+				(steps < 300).then_some(true)
+			});
+			watch.report(&format!("{name}, on its own"));
+		}
+	}
+
+	/// Steps one character that goes where its motion takes it. `each` is told
+	/// how many steps it has been since it last said `false`, and ends the run
+	/// with `None`.
+	fn run(&self, mut each: impl FnMut(usize, &mut Character) -> Option<bool>) {
+		let mut app = GameApp::new();
+		app.add_plugin(CharacterPlugin);
+		let person = app
+			.world_mut()
+			.spawn((Transform3d::IDENTITY, self.character()));
+		let mut step = 0;
+
+		loop {
+			let mut go_on = None;
+			app.world_mut()
+				.for_each::<(&mut Character, &mut Transform3d)>(|(character, place)| {
+					go_on = each(step, character);
+					*place = character.stride(STEP).from_place(place);
+				});
+
+			match go_on {
+				Some(true) => step += 1,
+				Some(false) => step = 0,
+				None => break,
+			}
+
+			app.step_fixed();
+		}
+
+		debug_assert!(app.world().is_alive(person));
+	}
+
+	/// Times a fixed step in which every character walks and one in ten has
+	/// just changed motion.
+	fn cost(&self) {
+		println!(
+			"{} bones, {} motions",
+			self.body.bone_names().len(),
+			self.names.len()
+		);
+
+		for people in [1_u16, 24, 100] {
+			let mut app = GameApp::new();
+			app.add_plugin(CharacterPlugin);
+
+			for index in 0..people {
+				let start = f32::from(index) / f32::from(people);
+				let cue = Cue::new(self.names[1].clone()).from(start);
+				let character = Character::new(&self.body, &self.motions).playing(cue);
+				app.world_mut().spawn((Transform3d::IDENTITY, character));
+			}
+
+			let mut times: Vec<Duration> = Vec::new();
+
+			for step in 0..2000 {
+				let mut index = 0;
+				app.world_mut()
+					.for_each::<(&mut Character, &mut Transform3d)>(|(character, place)| {
+						if (step + index * 7) % 70 == 0 {
+							let next = usize::from(character.motion() == Some(&*self.names[0]));
+							character.play(self.names[next].clone());
+						}
+
+						*place = character.stride(STEP).from_place(place);
+						index += 1;
+					});
+				let start = Instant::now();
+				app.step_fixed();
+				times.push(start.elapsed());
+			}
+
+			times.drain(..200);
+			times.sort_unstable();
+			let at =
+				|share: f32| times[(times.len() as f32 * share) as usize].as_secs_f64() * 1.0e6;
+			println!(
+				"{people:>3} characters: {:>7.1} µs a step, {:>5.2} µs each; 99th percentile {:.1} µs",
+				at(0.5),
+				at(0.5) / f64::from(people),
+				at(0.99)
+			);
+		}
+	}
+}
+
+/// Follows every bone from step to step.
+#[derive(Default)]
+struct Watch {
+	presses: usize,
+	last: Vec<Vec3>,
+	now: Vec<Vec3>,
+	moved: (f32, String),
+	swerved: (f32, String),
+	at_changes: f32,
+}
+
+impl Watch {
+	fn look(&mut self, body: &Body, character: &Character, changing: bool) {
+		let next: Vec<Vec3> = body
+			.bone_names()
+			.filter_map(|name| character.bone(name))
+			.map(|bone| bone.translation)
+			.collect();
+
+		if self.now.len() == next.len() {
+			for (index, name) in body.bone_names().enumerate() {
+				let moved = next[index].distance(self.now[index]);
+
+				if moved > self.moved.0 {
+					self.moved = (moved, name.to_owned());
+				}
+
+				if self.last.is_empty() {
+					continue;
+				}
+
+				let swerved = next[index].distance(self.now[index] * 2.0 - self.last[index]);
+
+				if swerved > self.swerved.0 {
+					self.swerved = (swerved, name.to_owned());
+				}
+
+				// A change asked for before a step shows after it.
+				if changing {
+					self.at_changes = self.at_changes.max(swerved);
+				}
+			}
+		}
+
+		self.last = std::mem::replace(&mut self.now, next);
+	}
+
+	fn report(&self, what: &str) {
+		println!(
+			"{what}: a joint moved at most {:.1} mm in a step ({}) and swerved {:.1} mm ({}), {:.1} mm as a change began",
+			self.moved.0 * 1000.0,
+			self.moved.1,
+			self.swerved.0 * 1000.0,
+			self.swerved.1,
+			self.at_changes * 1000.0,
+		);
+	}
+}
+
+/// Numbers that look random and are the same every time.
+struct Dice(u64);
+
+impl Dice {
+	fn roll(&mut self) -> f32 {
+		self.0 = self
+			.0
+			.wrapping_mul(6_364_136_223_846_793_005)
+			.wrapping_add(1);
+		(self.0 >> 40) as f32 / (1_u64 << 24) as f32
+	}
+}

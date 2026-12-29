@@ -77,6 +77,8 @@ pub mod screen_space;
 #[cfg(feature = "renderer")]
 mod shader;
 #[cfg(feature = "renderer")]
+mod skeleton;
+#[cfg(feature = "renderer")]
 mod tangent;
 #[cfg(feature = "renderer")]
 mod upload;
@@ -244,6 +246,10 @@ pub use screen_space::halton_jitter_ndc;
 pub use screen_space::taa_ss_shader_source;
 #[cfg(feature = "renderer")]
 pub use screen_space::visbuffer_shader_source;
+#[cfg(feature = "renderer")]
+pub use skeleton::Part;
+#[cfg(feature = "renderer")]
+pub use skeleton::PartPose;
 /// The wgpu the renderer is built on, so hosts create devices, surfaces, and
 /// textures with the same version.
 #[cfg(feature = "renderer")]

@@ -1,0 +1,660 @@
+//! Motions: stretches of a model's clips, made ready to play on any body.
+
+use std::borrow::Cow;
+
+use glam::Mat4;
+use glam::Quat;
+use glam::Vec2;
+use glam::Vec3;
+use leptoskit_3d::PartPose;
+
+use super::blend::between;
+use super::blend::rotation;
+use super::blend::turn_between;
+use super::body::Body;
+use crate::Error;
+use crate::hierarchy::Transform3d;
+
+/// Frames a second a motion is stored at, the rate of captured clips.
+const RATE: f32 = 30.0;
+/// The longest motion, so that a mistyped time does not fill the memory.
+const MAX_FRAMES: usize = 30 * 600;
+/// Seconds of smoothing that turn the hips' path into the body's.
+const PATH_SMOOTHING: f32 = 0.2;
+/// The same for which way the body faces, shorter so that a turn stays crisp.
+const HEADING_SMOOTHING: f32 = 0.1;
+/// A loop that gets no further than this share of a leg, or this many radians
+/// round, stays in place.
+const IN_PLACE: f32 = 0.1;
+/// A bone that turns no further than this through a whole motion is still.
+const STILL: f32 = 1.0e-4;
+
+/// A stretch of one of a model's clips, and how it plays.
+///
+/// ```
+/// use leptoskit_game::Motion;
+///
+/// // One take holds everything the performer did. The walk is one full cycle
+/// // of it, from one left heel to the next.
+/// let walk = Motion::new("walk").clip("Take 12").between(5.05, 6.2);
+/// let stop = Motion::new("stop").clip("Take 12").between(6.2, 7.4).once();
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct Motion {
+	name: Cow<'static, str>,
+	clip: Option<Cow<'static, str>>,
+	between: Option<(f32, f32)>,
+	once: bool,
+	timed: bool,
+	covers: Option<f32>,
+}
+
+impl Motion {
+	/// The whole of the clip called `name`, looping.
+	#[must_use]
+	pub fn new(name: impl Into<Cow<'static, str>>) -> Self {
+		Self {
+			name: name.into(),
+			clip: None,
+			between: None,
+			once: false,
+			timed: false,
+			covers: None,
+		}
+	}
+
+	/// Takes the motion from the clip called `clip` instead of one with the
+	/// motion's own name.
+	#[must_use]
+	pub fn clip(mut self, clip: impl Into<Cow<'static, str>>) -> Self {
+		self.clip = Some(clip.into());
+		self
+	}
+
+	/// Uses the part of the clip from `start` to `end`, in seconds.
+	#[must_use]
+	pub const fn between(mut self, start: f32, end: f32) -> Self {
+		self.between = Some((start, end));
+		self
+	}
+
+	/// Plays once and holds its last pose. Otherwise it loops, and what is
+	/// left between its last pose and its first is spread along it.
+	#[must_use]
+	pub const fn once(mut self) -> Self {
+		self.once = true;
+		self
+	}
+
+	/// Runs on the clock even though it travels, as a fall or a dive does.
+	/// Otherwise a motion that travels advances by how far the character does.
+	#[must_use]
+	pub const fn timed(mut self) -> Self {
+		self.timed = true;
+		self
+	}
+
+	/// Says how many metres forward the motion covers on the model it comes
+	/// from, for a clip that walks on the spot.
+	#[must_use]
+	pub const fn covers(mut self, metres: f32) -> Self {
+		self.covers = Some(metres);
+		self
+	}
+}
+
+/// How far a character goes over the ground in some time, in its own space:
+/// `+Z` ahead, `+X` to its left.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stride {
+	/// Metres moved, level with the ground.
+	pub travel: Vec3,
+	/// Radians turned about `+Y`, to its left.
+	pub turn: f32,
+}
+
+impl Stride {
+	/// The character's place after this stride from `place`.
+	#[must_use]
+	pub fn from_place(self, place: &Transform3d) -> Transform3d {
+		Transform3d {
+			translation: place.translation + place.rotation * (self.travel * place.scale),
+			rotation: (place.rotation * Quat::from_rotation_y(self.turn)).normalize(),
+			scale: place.scale,
+		}
+	}
+
+	pub(super) fn scaled(self, travel: f32) -> Self {
+		Self {
+			travel: self.travel * travel,
+			turn: self.turn,
+		}
+	}
+}
+
+/// Where one bone's turns are in a [`Baked`] motion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Track {
+	/// The clip says nothing about the bone.
+	Absent,
+	/// The bone keeps one turn throughout, at this place in
+	/// [`Baked::still`].
+	Still(usize),
+	/// The bone's column in [`Baked::turns`].
+	Moving(usize),
+}
+
+/// The body's own path along a motion: where it stands and which way it
+/// faces, in leg lengths and radians.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Place {
+	at: Vec2,
+	heading: f32,
+}
+
+/// A motion ready to play. Lengths are in leg lengths, so it fits any body.
+#[derive(Debug)]
+pub(super) struct Baked {
+	pub name: String,
+	pub looped: bool,
+	/// Whether it advances by distance.
+	pub travels: bool,
+	/// Seconds from one frame to the next.
+	step: f32,
+	/// The hips' place on the body's path at each frame: sideways, height above
+	/// their rest, and ahead.
+	hips: Vec<Vec3>,
+	/// The hips' turn, away from the way the body faces, at each frame.
+	hips_turns: Vec<Quat>,
+	path: Vec<Place>,
+	/// What a looping motion covers in a second, always the same.
+	pace: Option<Stride>,
+	/// By the bone's index in [`Motions::bones`].
+	tracks: Vec<Track>,
+	still: Vec<Quat>,
+	/// Every moving bone's turn at each frame, frame after frame.
+	turns: Vec<Quat>,
+	columns: usize,
+}
+
+/// Two neighbouring frames and how far it is from one to the other.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Moment {
+	frame: usize,
+	mix: f32,
+}
+
+impl Baked {
+	pub fn duration(&self) -> f32 {
+		self.step * (self.path.len() - 1) as f32
+	}
+
+	/// Where `time` is once the motion has looped or stopped at its end.
+	pub fn wrap(&self, time: f32) -> f32 {
+		if self.looped {
+			time.rem_euclid(self.duration())
+		} else {
+			time.clamp(0.0, self.duration())
+		}
+	}
+
+	pub fn moment(&self, time: f32) -> Moment {
+		let at = self.wrap(time) / self.step;
+		let frame = (at as usize).min(self.path.len() - 2);
+		Moment {
+			frame,
+			mix: (at - frame as f32).clamp(0.0, 1.0),
+		}
+	}
+
+	/// The hips' place, in leg lengths, and their turn.
+	pub fn hips(&self, at: Moment) -> (Vec3, Quat) {
+		let Moment { frame, mix } = at;
+
+		(
+			self.hips[frame].lerp(self.hips[frame + 1], mix),
+			between(self.hips_turns[frame], self.hips_turns[frame + 1], mix),
+		)
+	}
+
+	/// The turn of the bone at `index` in [`Motions::bones`], or `None` when
+	/// the motion does not have it.
+	pub fn turn(&self, at: Moment, index: usize) -> Option<Quat> {
+		match *self.tracks.get(index)? {
+			Track::Absent => None,
+			Track::Still(index) => Some(self.still[index]),
+			Track::Moving(column) => {
+				let here = at.frame * self.columns + column;
+				Some(between(
+					self.turns[here],
+					self.turns[here + self.columns],
+					at.mix,
+				))
+			}
+		}
+	}
+
+	/// What the motion covers in the `seconds` after `time`, in leg lengths.
+	pub fn stride(&self, time: f32, seconds: f32) -> Stride {
+		if let Some(pace) = self.pace {
+			return Stride {
+				travel: pace.travel * seconds,
+				turn: pace.turn * seconds,
+			};
+		}
+
+		let from = self.place(time);
+		let to = self.place(time + seconds);
+		let ahead = facing(to.at - from.at, -from.heading);
+
+		Stride {
+			travel: Vec3::new(ahead.x, 0.0, ahead.y),
+			turn: to.heading - from.heading,
+		}
+	}
+
+	fn place(&self, time: f32) -> Place {
+		let Moment { frame, mix } = self.moment(time);
+		let (from, to) = (self.path[frame], self.path[frame + 1]);
+
+		Place {
+			at: from.at.lerp(to.at, mix),
+			heading: from.heading + (to.heading - from.heading) * mix,
+		}
+	}
+}
+
+/// The motions a character can play, by name.
+///
+/// They come from any number of models, and play on any body whose bones have
+/// the same names: a motion stores how each bone turns, and lengths as shares
+/// of a leg. Build the set once and share it between characters.
+#[derive(Debug, Default)]
+pub struct Motions {
+	/// Every bone any of the motions moves. The hips are first.
+	pub(super) bones: Vec<String>,
+	pub(super) baked: Vec<Baked>,
+}
+
+impl Motions {
+	/// A set with no motions in it.
+	#[must_use]
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Every clip in `body`'s model under its own name, looping.
+	pub fn from_model(body: &Body) -> Result<Self, Error> {
+		let mut motions = Self::new();
+
+		for clip in body.model().clip_names() {
+			motions = motions.with(body, &Motion::new(clip.to_owned()))?;
+		}
+
+		Ok(motions)
+	}
+
+	/// Adds a motion from a clip in `body`'s model, replacing one of the same
+	/// name.
+	///
+	/// Fails when the model has no such clip, or no such stretch of it.
+	pub fn with(mut self, body: &Body, motion: &Motion) -> Result<Self, Error> {
+		for bone in &body.bones {
+			if !self.bones.contains(&bone.name) {
+				self.bones.push(bone.name.clone());
+			}
+		}
+
+		let baked = Take::read(body, motion)?.bake(body, motion, &self.bones);
+
+		match self.index(&baked.name) {
+			Some(index) => self.baked[index] = baked,
+			None => self.baked.push(baked),
+		}
+
+		Ok(self)
+	}
+
+	/// The motions' names, in the order they were added.
+	pub fn names(&self) -> impl ExactSizeIterator<Item = &str> {
+		self.baked.iter().map(|motion| motion.name.as_str())
+	}
+
+	/// How many seconds the motion called `name` lasts at its own pace.
+	#[must_use]
+	pub fn duration(&self, name: &str) -> Option<f32> {
+		self.index(name).map(|index| self.baked[index].duration())
+	}
+
+	pub(super) fn index(&self, name: &str) -> Option<usize> {
+		self.baked.iter().position(|motion| motion.name == name)
+	}
+}
+
+/// A stretch of a clip as its file has it, frame by frame.
+struct Take {
+	/// Seconds from one frame to the next.
+	step: f32,
+	frames: Vec<Vec<PartPose>>,
+	/// The hips in the model's space, in metres.
+	hips: Vec<(Vec3, Quat)>,
+}
+
+impl Take {
+	fn read(body: &Body, motion: &Motion) -> Result<Self, Error> {
+		let model = body.model();
+		let clip = motion.clip.as_ref().unwrap_or(&motion.name);
+		let length = model.clip_duration(clip).ok_or_else(|| {
+			Error::Character(format!(
+				"the model has no clip named {clip:?}; it has {:?}",
+				model.clip_names().collect::<Vec<_>>()
+			))
+		})?;
+		let (start, end) = motion.between.unwrap_or((0.0, length));
+		let end = end.min(length);
+
+		// Negated so that a time that is not a number is refused too.
+		if !(start >= 0.0 && end >= start) || (motion.between.is_some() && end <= start) {
+			return Err(Error::Character(format!(
+				"{:?} runs from {start} s to {end} s of {clip:?}, which is {length} s long",
+				motion.name
+			)));
+		}
+
+		let frames = (((end - start) * RATE).round() as usize).clamp(1, MAX_FRAMES) + 1;
+		// A clip of one pose still has a length, so that time can pass in it.
+		let step = ((end - start) / (frames - 1) as f32).max(1.0 / RATE / 4.0);
+		let hips_part = body.bones[0].part;
+		let above: Vec<usize> = std::iter::successors(Some(hips_part), |part| {
+			model.parts().nth(*part).and_then(|part| part.parent)
+		})
+		.collect();
+		let mut take = Self {
+			step,
+			frames: Vec::with_capacity(frames),
+			hips: Vec::with_capacity(frames),
+		};
+
+		for frame in 0..frames {
+			let time = (start + step * frame as f32).min(end);
+			let pose = model.clip_pose(clip, time).unwrap_or_default();
+			let to_model = above.iter().fold(Mat4::IDENTITY, |below, part| {
+				pose[*part].to_matrix() * below
+			});
+			let (_, turn, at) = to_model.to_scale_rotation_translation();
+			take.hips.push((at, turn.normalize()));
+			take.frames.push(pose);
+		}
+
+		Ok(take)
+	}
+
+	fn bake(&self, body: &Body, motion: &Motion, bones: &[String]) -> Baked {
+		let looped = !motion.once;
+		let leg = body.leg_length;
+		let (path, mut pace) = self.path(body, looped);
+
+		let mut hips = Vec::with_capacity(path.len());
+		let mut hips_turns = Vec::with_capacity(path.len());
+
+		for ((at, turn), place) in self.hips.iter().zip(&path) {
+			let aside = facing(Vec2::new(at.x, at.z) / leg - place.at, -place.heading);
+			hips.push(Vec3::new(aside.x, (at.y - body.hips_at.y) / leg, aside.y));
+			hips_turns.push(Quat::from_rotation_y(-place.heading) * *turn);
+		}
+
+		if looped {
+			close_loop(&mut hips);
+			close_turns(&mut hips_turns);
+		}
+
+		keep_sign(&mut hips_turns);
+
+		if let Some(metres) = motion.covers {
+			let seconds = self.step * (path.len() - 1) as f32;
+			pace = Some(Stride {
+				travel: Vec3::Z * (metres / leg / seconds),
+				turn: 0.0,
+			});
+		}
+
+		let travels = pace.map_or_else(
+			|| {
+				let ends = (path[0], path[path.len() - 1]);
+				ends.0.at.distance(ends.1.at) > IN_PLACE
+					|| (ends.1.heading - ends.0.heading).abs() > IN_PLACE
+			},
+			|pace| pace != Stride::default(),
+		);
+		let mut baked = Baked {
+			name: motion.name.clone().into_owned(),
+			looped,
+			travels: travels && !motion.timed,
+			step: self.step,
+			hips,
+			hips_turns,
+			path,
+			pace,
+			tracks: Vec::with_capacity(bones.len()),
+			still: Vec::new(),
+			turns: Vec::new(),
+			columns: 0,
+		};
+		self.bake_turns(body, bones, &mut baked);
+
+		baked
+	}
+
+	fn bake_turns(&self, body: &Body, bones: &[String], baked: &mut Baked) {
+		let mut moving: Vec<Vec<Quat>> = Vec::new();
+
+		for name in bones {
+			let track = body.bone_named(name).map_or(Track::Absent, |bone| {
+				let part = body.bones[bone].part;
+				let mut turns: Vec<Quat> = self
+					.frames
+					.iter()
+					.map(|frame| frame[part].rotation.normalize())
+					.collect();
+
+				if baked.looped {
+					close_turns(&mut turns);
+				}
+
+				keep_sign(&mut turns);
+				let first = turns[0];
+
+				if turns
+					.iter()
+					.all(|turn| turn_between(first, *turn).length() < STILL)
+				{
+					baked.still.push(first);
+					Track::Still(baked.still.len() - 1)
+				} else {
+					moving.push(turns);
+					Track::Moving(moving.len() - 1)
+				}
+			});
+			baked.tracks.push(track);
+		}
+
+		baked.columns = moving.len();
+		baked.turns = (0..self.frames.len())
+			.flat_map(|frame| moving.iter().map(move |turns| turns[frame]))
+			.collect();
+	}
+
+	/// Where the body stands and faces at each frame, and for a loop, the even
+	/// pace that takes it there.
+	///
+	/// The hips sway and turn with each step; the body they belong to does
+	/// not. What is left over stays with the pose.
+	fn path(&self, body: &Body, looped: bool) -> (Vec<Place>, Option<Stride>) {
+		let leg = body.leg_length;
+		let ahead = body.hips_turn.conjugate() * Vec3::Z;
+		let mut headings: Vec<f32> = Vec::with_capacity(self.hips.len());
+
+		for (_, turn) in &self.hips {
+			let ahead = *turn * ahead;
+			let heading = ahead.x.atan2(ahead.z);
+			let before = headings.last().copied().unwrap_or(heading);
+			headings.push(before + wrap_angle(heading - before));
+		}
+
+		let spots: Vec<Vec2> = self
+			.hips
+			.iter()
+			.map(|(at, _)| Vec2::new(at.x, at.z) / leg)
+			.collect();
+
+		if looped {
+			let (path, pace) = self.even_path(&spots, &headings);
+			return (path, Some(pace));
+		}
+
+		let across: Vec<f32> = spots.iter().map(|spot| spot.x).collect();
+		let along: Vec<f32> = spots.iter().map(|spot| spot.y).collect();
+		let across = smooth(&across, PATH_SMOOTHING / self.step);
+		let along = smooth(&along, PATH_SMOOTHING / self.step);
+		let headings = smooth(&headings, HEADING_SMOOTHING / self.step);
+		let path = across
+			.iter()
+			.zip(&along)
+			.zip(&headings)
+			.map(|((x, y), heading)| Place {
+				at: Vec2::new(*x, *y),
+				heading: *heading,
+			})
+			.collect();
+
+		(path, None)
+	}
+
+	/// A path at one speed and one rate of turn that ends where a loop does.
+	fn even_path(&self, spots: &[Vec2], headings: &[f32]) -> (Vec<Place>, Stride) {
+		let last = spots.len() - 1;
+		let count = spots.len() as f32;
+		let way = spots[last] - spots[0];
+		let turned = headings[last] - headings[0];
+		let stays = way.length() < IN_PLACE && turned.abs() < IN_PLACE;
+		let (way, turned) = if stays {
+			(Vec2::ZERO, 0.0)
+		} else {
+			(way, turned)
+		};
+		let middle = headings.iter().sum::<f32>() / count;
+		let heading = |step: f32| middle + turned * (step / last as f32 - 0.5);
+
+		// The velocity, in the body's own space, that gets there while turning.
+		let steps = 0..last;
+		let mean = steps
+			.map(|step| Vec2::from_angle(heading(step as f32 + 0.5)))
+			.sum::<Vec2>()
+			/ last as f32;
+		let ahead = Vec2::new(
+			mean.x * way.x - mean.y * way.y,
+			mean.y * way.x + mean.x * way.y,
+		) / mean.length_squared().max(1.0e-6);
+
+		let mut at = Vec2::ZERO;
+		let mut path = Vec::with_capacity(spots.len());
+
+		for step in 0..spots.len() {
+			path.push(Place {
+				at,
+				heading: heading(step as f32),
+			});
+			at += facing(ahead / last as f32, heading(step as f32 + 0.5));
+		}
+
+		let aside = spots
+			.iter()
+			.zip(&path)
+			.map(|(spot, place)| *spot - place.at)
+			.sum::<Vec2>()
+			/ count;
+
+		for place in &mut path {
+			place.at += aside;
+		}
+
+		let seconds = self.step * last as f32;
+		let pace = Stride {
+			travel: Vec3::new(ahead.x, 0.0, ahead.y) / seconds,
+			turn: turned / seconds,
+		};
+
+		(path, pace)
+	}
+}
+
+/// `way`, given in the space of something that faces `heading`, over the
+/// ground: `x` across and `y` along `Z`.
+fn facing(way: Vec2, heading: f32) -> Vec2 {
+	let (sine, cosine) = heading.sin_cos();
+	Vec2::new(way.x * cosine + way.y * sine, way.y * cosine - way.x * sine)
+}
+
+/// The same angle between half a turn left and half a turn right.
+pub(super) fn wrap_angle(angle: f32) -> f32 {
+	use std::f32::consts::PI;
+	use std::f32::consts::TAU;
+
+	(angle + PI).rem_euclid(TAU) - PI
+}
+
+/// A Gaussian blur `width` frames wide. Past its ends the path carries on at
+/// the speed it had, so a clip that starts in full stride keeps its pace.
+fn smooth(values: &[f32], width: f32) -> Vec<f32> {
+	let last = values.len() as isize - 1;
+	let reach = (width * 3.0).ceil() as isize;
+	let value = |index: isize| {
+		if index < 0 {
+			2.0 * values[0] - values[(-index).min(last) as usize]
+		} else if index > last {
+			2.0 * values[last as usize] - values[(2 * last - index).max(0) as usize]
+		} else {
+			values[index as usize]
+		}
+	};
+	let weight = |offset: isize| (-0.5 * (offset as f32 / width).powi(2)).exp();
+	let total: f32 = (-reach..=reach).map(weight).sum();
+
+	(0..=last)
+		.map(|index| {
+			(-reach..=reach)
+				.map(|offset| value(index + offset) * weight(offset))
+				.sum::<f32>()
+				/ total
+		})
+		.collect()
+}
+
+/// Spreads what separates a loop's last frame from its first along it.
+fn close_loop(values: &mut [Vec3]) {
+	let last = values.len() - 1;
+	let gap = values[0] - values[last];
+
+	for (index, value) in values.iter_mut().enumerate() {
+		*value += gap * (index as f32 / last as f32);
+	}
+}
+
+fn close_turns(turns: &mut [Quat]) {
+	let last = turns.len() - 1;
+	let gap = turn_between(turns[last], turns[0]);
+
+	for (index, turn) in turns.iter_mut().enumerate() {
+		*turn = (rotation(gap * (index as f32 / last as f32)) * *turn).normalize();
+	}
+}
+
+/// Gives neighbouring rotations the same sign, so that blending them goes the
+/// short way.
+fn keep_sign(turns: &mut [Quat]) {
+	for index in 1..turns.len() {
+		if turns[index].dot(turns[index - 1]) < 0.0 {
+			turns[index] = -turns[index];
+		}
+	}
+}
