@@ -317,6 +317,7 @@ lk verify score .
 lk verify score . \
   --origin https://app.example.com \
   --key <64-hex-deployment-public-key> \
+  --repository https://github.com/owner/repo \
   --cloud-witness-key <64-hex-cloud-witness-key> \
   --transparency-key <64-hex-log-public-key> \
   --receipt-path /api/health \
@@ -324,24 +325,37 @@ lk verify score . \
   --min-score 80 \
   --json
 
-# Write a deployable /.well-known/leptoskit/trust-score.json (tagged self_reported)
+# Write a deployable /.well-known/leptoskit/trust-score.json (tagged authority: "self_reported")
 lk verify score . --write-artifact trust-score.json
 ```
 
+Optional CLI flags: repeatable `--key` (omitting reads `[verify].deployment_keys`), `--receipt-key <HEX>`, `--allow-http` + `--policy-origin https://...` for loopback testing, and `--min-score <0-100>` (exits non-zero below threshold — use `<= 70` for self-hosted CI since self-hosted caps at `74/100`, or `80` for LeptosKit Cloud `[cloud.verify]` apps which reach up to `92/100`).
+
 ### 4-pillar 100-point rubric (`TrustScoreMachine`)
 
-| Pillar                                          | Max    | Scoring breakdown                                                                                                                                                                                                                                                                                                                                    |
-| ----------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1. Codebase Auditability & Honesty**          | **25** | Clean `lk verify audit` (12), `[lint] markup = "builder"` + `auditability = "strict"` (5), `[verify.capabilities]` + documented secrets (5), committed `Cargo.lock` + bounded `build.rs`/`unsafe` (3)                                                                                                                                                |
-| **2. Verifiable Routes, Contracts & Hardening** | **25** | Mounted & live-verified `/.well-known/leptoskit/*` routes (8), RFC 9421 / RFC 9530 signed HTTP receipts (6), typed `leptoskit_rpc` + `export_if_requested()` schema export (5), SHA-384 SRI + strict CSP (6)                                                                                                                                         |
-| **3. Reproducible Supply Chain & Transparency** | **20** | Public GitHub repo, canonical origins, pinned keys & digest-pinned builder (8), reproducible build / `[codepush.provenance]` + independent approvers (6), RFC 6962 Merkle transparency log (6)                                                                                                                                                       |
-| **4. Deployment & Runtime Attestation**         | **30** | Self-hosted signed policy caps at **4** (host operator can swap binaries). **LeptosKit Cloud `[cloud.verify]`** earns up to **22** in `witnessed` mode (edge witness 12 + `require_reproducible` 4 + `egress_allowlist` 3 + `transparency_log` 3) and up to **30** in `confidential` TEE mode (+8 live RA-TLS; hardware attestation is never mocked) |
+- **Grades:** `A+` (95–100 + zero dubious + live RA-TLS), `A` (85–94), `B` (70–84), `C` (55–69), `D` (35–54), `F` (0–34).
+- **Tiers:** `unverified` -> `auditable` -> `reproducible` -> `platform_witnessed` -> `hardware_attested` -> `end_to_end_enforced` (mapping directly onto `VerificationMachine`'s `level0_unverified`..`level4_enforced_client`).
+
+| Pillar                                          | Max    | Scoring breakdown                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1. Codebase Auditability & Honesty**          | **25** | Clean `lk verify audit` (12), `[lint] markup = "builder"` + `auditability = "strict"` (5), `[verify.capabilities]` + documented secrets (5), committed `Cargo.lock` + bounded `build.rs`/`unsafe` (3)                                                                                                                                                            |
+| **2. Verifiable Routes, Contracts & Hardening** | **25** | Mounted & live-verified `/.well-known/leptoskit/*` routes (8; 6 offline), RFC 9421 / RFC 9530 signed HTTP receipts (6; 4 offline), typed `leptoskit_rpc` + `export_if_requested()` schema export (5), SHA-384 SRI + strict CSP (6; 4 offline)                                                                                                                    |
+| **3. Reproducible Supply Chain & Transparency** | **20** | Public GitHub repo (2), canonical origins (2), pinned keys (2), digest-pinned builder (2); reproducible build / `[codepush.provenance]` (3) + independent approvers (3); RFC 6962 Merkle transparency log (6; 4 offline)                                                                                                                                         |
+| **4. Deployment & Runtime Attestation**         | **30** | Self-hosted signed policy caps at **4** (max total `74/100`, Grade `B`). **LeptosKit Cloud `[cloud.verify]`** earns up to **22** in `witnessed` mode (edge witness 12 [10 offline] + `require_reproducible` 4 + `egress_allowlist` 3 + `transparency_log` 3; max `92/100`, Grade `A`) and up to **30** in `confidential` TEE mode (+8 live RA-TLS; never mocked) |
 
 ### Anti-gaming invariants & deployable `trust-score.json`
 
-- **Non-gameable caps:** `capability_mismatch` (`-40`, cap 25, Grade `F`), `response_cloaking` (`-50`, cap 15, Grade `F`), other critical anti-obfuscation findings (`-15` each up to `-45`, cap 45, Grade `D`), live verification/witness failure (`-50`, cap 10, Grade `F`). Grade `A+` strictly requires zero dubious flags **and** live hardware RA-TLS.
-- **Publishing `/.well-known/leptoskit/trust-score.json`:** Self-hosted apps chain `VerificationAssets::with_trust_score(&report)?` or `.with_trust_score_file("trust-score.json")?` (always tagged `authority: "self_reported"`). LeptosKit Cloud's edge serves it via `CloudWitnessService::set_origin_trust_score` tagged `authority: "platform_witnessed"`.
-- **Independent recomputation:** `lk verify score --origin ...` never blindly trusts a remote `trust-score.json`; if the remote claim exceeds the independently computed score by more than 5 points, `inflated_remote_score` deducts `-10` points, caps the grade at `D`, and flags `dubious = true`.
+- **Exact penalty IDs & caps (all set `dubious = true`):**
+  - `capability_mismatch`: `-40`, score cap **25**, Grade **`F`**.
+  - `response_cloaking` (triggered by `no_response_cloaking`): `-50`, score cap **15**, Grade **`F`**.
+  - `anti_obfuscation_violations` (other critical anti-obfuscation findings): `-15` each (up to `-45`), score cap **45**, Grade **`D`**.
+  - `live_verification_failed` (live verification or Cloud witness failure): `-50`, score cap **10**, Grade **`F`**.
+  - `inflated_remote_score` (remote `trust-score.json` claims `> computed + 5`): `-10`, Grade cap **`D`** (no fixed numeric score cap beyond `-10`).
+- **Three `authority` values & publishing `/.well-known/leptoskit/trust-score.json`:**
+  - `authority: "independently_computed"` — emitted by `lk verify score` and `verify_trust_score`.
+  - `authority: "self_reported"` — written by `--write-artifact` or served by self-hosted apps via `VerificationAssets::with_trust_score(&report)?` (`leptoskit::codepush::verify::TrustScoreReport`) / `.with_trust_score_file("trust-score.json")?`.
+  - `authority: "platform_witnessed"` — served by LeptosKit Cloud's platform edge via `leptoskit_cloud::server::verify::CloudWitnessService::set_origin_trust_score` outside app control.
+- **Independent recomputation:** `lk verify score --origin ...` never blindly trusts a remote `trust-score.json`; it recomputes locally and applies `inflated_remote_score` whenever the remote claim exceeds the recomputed score by more than 5 points.
 
 ## MCP tools for agents (`lk mcp serve` / `lk mcp http`)
 
@@ -362,5 +376,5 @@ Exact MCP tool input arguments:
 - **`verify_live_site`**: `{ "origin": "https://...", "keys"?: ["<hex>"], "repository"?: "https://github.com/...", "policy_origin"?: "https://...", "transparency_key"?: "<hex>", "receipt_path"?: "/api/health", "allow_http"?: false }` (`required: ["origin"]`)
 - **`verify_deployment_policy`**: `{ "policy_path": "deployment.json", "origin": "https://...", "keys": ["<hex>"], "repository"?: "https://github.com/..." }` (`required: ["policy_path", "origin", "keys"]`)
 - **`audit_project_safety`**: `{ "path"?: "." }` (defaults to current working directory)
-- **`verify_receipt`**: `{ "status": 200, "content_digest": "...", "release_id": "...", "request_digest": "...", "signature_input": "...", "signature": "...", "response_body": "...", "method": "GET", "target": "/api/health", "request_body"?: "", "nonce"?: "...", "keys": ["<hex>"] }`
-- **`verify_trust_score`**: `{ "path"?: ".", "origin"?: "https://...", "keys"?: ["<hex>"], "repository"?: "https://github.com/...", "policy_origin"?: "https://...", "transparency_key"?: "<hex>", "receipt_path"?: "/api/health", "cloud_witness_key"?: "<hex>", "allow_http"?: false }`
+- **`verify_receipt`**: `{ "status": 200, "content_digest": "...", "release_id": "...", "request_digest": "...", "signature_input": "...", "signature": "...", "response_body": "...", "method": "GET", "target": "/api/health", "request_body"?: "", "nonce"?: "...", "keys": ["<hex>"] }` (`required: ["status", "content_digest", "release_id", "request_digest", "signature_input", "signature", "response_body", "method", "target", "keys"]`)
+- **`verify_trust_score`**: `{ "path"?: ".", "origin"?: "https://...", "keys"?: ["<hex>"], "repository"?: "https://github.com/...", "policy_origin"?: "https://...", "transparency_key"?: "<hex>", "receipt_path"?: "/api/health", "cloud_witness_key"?: "<hex>", "allow_http"?: false }` (all fields optional; `path` defaults to current working directory)
