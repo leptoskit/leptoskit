@@ -362,6 +362,105 @@ fn can_simulate(gpu: &Gpu) -> bool {
 }
 
 #[test]
+fn a_new_surface_below_zero_starts_without_a_flood_mark() {
+	with_water(|_, mut water| {
+		water.set_level(-0.82);
+		assert_eq!(water.high_mark, -0.82);
+		water.set_level(-1.);
+		water.advance(10.);
+		assert!((water.high_mark + 0.84).abs() < 1e-6);
+		water.advance(90.);
+		assert_eq!(water.high_mark, -1.);
+	});
+}
+
+#[test]
+fn the_sun_loses_light_at_grazing_incidence() {
+	assert_eq!(sun_transmission(0.), 0.);
+	assert!((sun_transmission(1.) - 0.9796).abs() < 0.0001);
+	let elevation = 5f32.to_radians().sin();
+	let entering = elevation * sun_transmission(elevation);
+	assert!((0.035..0.04).contains(&entering), "{entering}");
+}
+
+#[test]
+fn a_caster_shades_the_water_without_resetting_its_waves() {
+	use crate::{Asset, AssetId, NodeId, ProceduralMaterial, ShadowConfig, Transform};
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) || !gpu.capabilities().supports_storage_in_fragment {
+			return;
+		}
+		let mut r = hdr_renderer(gpu);
+		let mut water =
+			water
+				.motion(Vec2::ZERO, Vec2::ZERO, 0.)
+				.interactions(Vec2::ZERO, 6., |_| -2.);
+		let world = r.world_mut();
+		let asset = AssetId(1);
+		let node = NodeId(1);
+		world.apply([
+			Op::LoadAsset {
+				asset,
+				path: "shade.glb".into(),
+			},
+			Op::Spawn {
+				node,
+				asset: Some(asset),
+				parent: None,
+			},
+			Op::SetTransform {
+				node,
+				transform: Transform::from_translation(1., 1., 0.),
+			},
+			Op::SetLight(crate::Light {
+				camera_space: false,
+				direction: [-1., -1., 0.],
+				intensity: 4.,
+				..Default::default()
+			}),
+		]);
+		world.take_loads();
+		world.asset_loaded(
+			asset,
+			Ok(Arc::new(Asset::box_mesh(
+				[0.8; 3],
+				ProceduralMaterial::new(),
+			))),
+		);
+		world.take_events();
+		const SIZE: u32 = 64;
+		let tex = r.offscreen(SIZE, SIZE).unwrap();
+		let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+		let mut target = RenderTarget::new(&view, tex.format(), SIZE, SIZE);
+		let views = [ViewParams {
+			view: glam::camera::rh::view::look_at_mat4(Vec3::new(0., 2., 3.), Vec3::ZERO, Vec3::Y),
+			projection: glam::camera::rh::proj::directx::perspective(0.8, 1., 0.05, 50.),
+			viewport: [0., 0., 64., 64.],
+		}];
+		target.views = &views;
+		let mut draw = |enabled| {
+			r.world_mut().apply([Op::SetShadows(ShadowConfig {
+				enabled,
+				max_distance: 12.,
+				resolution: 512,
+				..Default::default()
+			})]);
+			r.advance(0.);
+			r.render_with_water(&target, &mut water).unwrap();
+			let color = read_half(gpu, water.hdr_scene().unwrap())[32 * 64 + 32][0];
+			let sim = water.targets.as_ref().unwrap().sim.as_ref().unwrap();
+			(color, sim.states[0].clone())
+		};
+		// Enable on the first frame so the shadow compiler runs synchronously.
+		let (shade, state) = draw(true);
+		let (lit, retained) = draw(false);
+		assert_eq!(state, retained);
+		assert!(lit > 0. && shade < lit * 0.1, "lit {lit}, shade {shade}");
+		assert_eq!(draw(true).0, shade);
+	});
+}
+
+#[test]
 fn water_radiance_scales_with_the_sun_and_sky() {
 	with_water(|gpu, water| {
 		if !can_simulate(gpu) {
@@ -370,7 +469,7 @@ fn water_radiance_scales_with_the_sun_and_sky() {
 
 		let mut r = hdr_renderer(gpu);
 		// Suppress reflected sky here to isolate the diffuse albedo.
-		// Away from the splash, the red-channel sun/sky ratio is cos(theta) * E / pi.
+		// Compare the transmitted red light under a uniform sky and a directional sun.
 		const SUN_COSINE: f32 = 0.6;
 		const SUN_POWER: f32 = 2.;
 		let optics = Optics {
@@ -442,7 +541,8 @@ fn water_radiance_scales_with_the_sun_and_sky() {
 		assert!(direct.iter().any(|p| p[0] > 0.05));
 		assert!(sky.iter().any(|p| p[0] > 0.05));
 		let ratio = direct[0][0] / sky[0][0];
-		let expected = SUN_COSINE * SUN_POWER / std::f32::consts::PI;
+		let expected =
+			SUN_COSINE * SUN_POWER * sun_transmission(SUN_COSINE) / (0.934 * std::f32::consts::PI);
 		assert!(
 			(ratio - expected).abs() < 0.001,
 			"{ratio} versus {expected}"

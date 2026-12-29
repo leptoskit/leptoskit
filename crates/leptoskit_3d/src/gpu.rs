@@ -536,7 +536,7 @@ pub(crate) struct ForwardPlus<'a> {
 /// reference that tells when no scene holds it any more.
 type UploadedAssets = HashMap<usize, (Weak<Asset>, Arc<GpuAsset>)>;
 
-fn texture_entry(
+pub(crate) fn texture_entry(
 	binding: u32,
 	visibility: wgpu::ShaderStages,
 	sample_type: wgpu::TextureSampleType,
@@ -554,7 +554,7 @@ fn texture_entry(
 	}
 }
 
-fn uniform_entry(
+pub(crate) fn uniform_entry(
 	binding: u32,
 	visibility: wgpu::ShaderStages,
 	dynamic: bool,
@@ -571,7 +571,7 @@ fn uniform_entry(
 	}
 }
 
-fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 	wgpu::BindGroupLayoutEntry {
 		binding,
 		visibility: wgpu::ShaderStages::FRAGMENT,

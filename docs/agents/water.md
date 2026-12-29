@@ -49,11 +49,11 @@ For a paddle, use `disturb` along the pull. On exit call `water.stroke(position,
 
 The CPU accumulates elapsed seconds in double precision. Only wrapped wave phases, offsets within the noise lattice and the ages of short-lived effects reach single precision. Spray and footprints can cross a wrap without jumping or changing lifetime.
 
-Call `Water::footprint` to leave a small reflective pool on the bank. Pools fade over 90 seconds. The tide sets the wet band on stationary objects. Keep one `WetSurface` per moving object and call `update` each frame with its lowest point and radius. Its wet line follows the object and recedes by 2 mm/s. The coating is a screen-space approximation, so other geometry inside that radius can also get wet.
+Call `Water::footprint` to leave a small reflective pool on the bank. Pools fade over 90 seconds. The first tide you set establishes the wet line, even below world zero. Subsequent tides leave a drying band on stationary objects. Keep one `WetSurface` per moving object and call `update` each frame with its lowest point and radius. Its wet line follows the object and recedes by 2 mm/s. The coating is a screen-space approximation, so other geometry inside that radius can also get wet.
 
 ### Lighting and resources
 
-The surface has its own bind group. It uses five sampled textures (scene colour, depth, mirror, sky and wave state), one sampler and a uniform buffer. Plain mode uses three textures. The 8 × 8 compute kernel has its own group with two sampled textures, one writable texture and two uniforms. There are no extra material bindings or vertex attributes. Keep the sky view alive with the same dimensions and update its contents in place. Use a mip chain for soft highlights.
+The surface has its own bind group. It uses six sampled textures (scene colour, depth, mirror, sky, wave state and a 256 KiB noise lattice), two samplers and a uniform buffer. Plain mode uses three textures. When the scene draws sun shadows, the surface also binds the scene’s existing lighting group at slot 3. The 8 × 8 compute kernel has its own group with two sampled textures, one writable texture and two uniforms. There are no extra material bindings or vertex attributes. Keep the sky view alive with the same dimensions and update its contents in place. Use a mip chain for soft highlights.
 
 The default `Optics::TIDAL_CREEK` groups the extinction coefficients and linear RGB reflectances. Use `Water::optics` to change them together. A clearer pool can let more light through to the bed and reflect the untinted sky.
 
@@ -71,7 +71,9 @@ let water = water.optics(Optics {
 });
 ```
 
-The sky and sun inputs use the frame's linear lighting scale. The deep colour, sediment, foam, scum and spray multiply the sum of sky irradiance and visible direct illuminance by their reflectance and divide by π. Water applies no extra exposure. The local `sky_radiance`, `irradiance`, `haze` and `sun_visibility` functions isolate the sky integration. For now, four hemisphere samples approximate skylight, haze passes the colour through and sun visibility defaults to one. The sky integral for the horizontal surface runs in the vertex shader. The reflected geometry uses the scene's shadow resources, including the lit fallback outside shadow coverage.
+Sky and sun inputs use the frame's linear lighting scale. Water applies no extra exposure or sRGB decoding. The vertex shader uses four hemisphere samples to estimate skylight. The surface reads the same cascades as the scene, with the upward geometric normal for the shadow bias. Beyond shadow coverage the shared shader returns full visibility. Disabling the maps keeps the wave state intact. Sky sampling and haze are still local, with no atmospheric attenuation yet.
+
+For suspended sediment, project the direct light onto the horizontal plane and subtract the share reflected at entry. At 5° above the horizon only about 3.6% of normal incidence enters the water. The skylight term assumes an isotropic sky for the 6.6% hemispherical Fresnel loss. A local estimate of wave focusing modulates direct light over the bed. This approximates moving caustics without tracing light paths. The mirror integrates a vertical strip of reflected colour and weights the sky more at grazing angles as the pixel covers a larger range of slopes.
 
 ### Replay and floating
 
