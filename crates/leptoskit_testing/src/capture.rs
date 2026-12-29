@@ -144,17 +144,14 @@ pub(crate) fn keep_only(
 		shown.extend_from_slice(&line[left * channels..right * channels]);
 	}
 
+	let side = |length| u32::try_from(length).map_err(|_| CaptureError::Dimensions);
 	let mut out = Vec::new();
-	let mut encoder = png::Encoder::new(&mut out, pixel_side(width)?, pixel_side(height)?);
+	let mut encoder = png::Encoder::new(&mut out, side(width)?, side(height)?);
 	encoder.set_color(picture.color_type);
 	encoder.set_depth(png::BitDepth::Eight);
 	encoder.set_compression(png::Compression::Fast);
 	encoder.write_header()?.write_image_data(&shown)?;
 	Ok(out)
-}
-
-fn pixel_side(length: usize) -> Result<u32, CaptureError> {
-	u32::try_from(length).map_err(|_| CaptureError::Dimensions)
 }
 
 /// Synthetic, colored widget bounds. This is not an OS screenshot.
