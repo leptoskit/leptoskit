@@ -1,4 +1,5 @@
-//! What a game does with a face, eyes that blink, and what a face never does.
+//! What a game does with a face, lids that blink and follow the eyes, and what a
+//! face never does.
 //!
 //! A clip's own face is part of the [pose](super::pose), like the turns of its
 //! bones. This goes on top of that, after everything else in a step. Last come
@@ -17,8 +18,14 @@ use super::chance::Rhythm;
 const PULL: f32 = 6.0;
 /// A shape this close to its goal, and this slow in a second, is there.
 const ARRIVED: (f32, f32) = (1.0e-3, 1.0e-2);
-/// The shapes that shut the eyes, by their `ARKit` names.
-const EYELIDS: [&str; 2] = ["eyeBlinkLeft", "eyeBlinkRight"];
+/// How the names of the shapes on either side end. `ARKit` writes the side out,
+/// and many models made for it do not.
+const SIDES: [[&str; 2]; 2] = [["Left", "_L"], ["Right", "_R"]];
+/// How far down, and how far up, an eye is turned in the head when the shapes
+/// that go with it are at their full weight, in radians. Both are made for
+/// about 0.42. Down, the lid would then be faster than the eye and cover it, so
+/// that whoever looks down seems to fall asleep.
+const LIDS_FOLLOW: [f32; 2] = [0.7, 0.42];
 /// How wide eyes open at most.
 const WIDEST: f32 = 0.5;
 /// How far eyes look up when they are no longer wide.
@@ -127,7 +134,7 @@ pub(super) struct Cap {
 
 impl Cap {
 	pub fn find(shapes: &[Shape], cap: &ShapeCap) -> Option<Self> {
-		let find = |name: &str| shapes.iter().position(|shape| shape.name == name);
+		let find = |name: &str| find(shapes, name);
 
 		Some(Self {
 			shape: find(&cap.shape)?,
@@ -156,7 +163,10 @@ pub(super) fn shapes(model: &Asset) -> Vec<Shape> {
 	let targets = model.morph_targets().into_iter().enumerate();
 
 	for (index, target) in targets.filter(|(_, target)| !target.name.is_empty()) {
-		match shapes.iter_mut().find(|shape| shape.name == target.name) {
+		match shapes
+			.iter_mut()
+			.find(|shape| is_same(&shape.name, target.name))
+		{
 			Some(shape) => shape.targets.push(index),
 			None => shapes.push(Shape {
 				name: target.name.to_owned(),
@@ -169,15 +179,34 @@ pub(super) fn shapes(model: &Asset) -> Vec<Shape> {
 	shapes
 }
 
+/// The shape called `name`, however either of them writes its side.
+pub(super) fn find(shapes: &[Shape], name: &str) -> Option<usize> {
+	shapes.iter().position(|shape| is_same(&shape.name, name))
+}
+
+/// Whether two names are the same but for how they write the side.
+fn is_same(one: &str, other: &str) -> bool {
+	sided(one) == sided(other)
+}
+
+/// A name without its side, and which side that is.
+fn sided(name: &str) -> (&str, Option<usize>) {
+	let ends = SIDES.iter().enumerate();
+	let mut ends = ends.flat_map(|(side, ends)| ends.map(|end| (side, end)));
+
+	ends.find_map(|(side, end)| Some((name.strip_suffix(end)?, Some(side))))
+		.unwrap_or((name, None))
+}
+
 /// Which of `shapes` turn the eyes, and which way: to the left of the face, and
 /// down.
 pub(super) fn looks(shapes: &[Shape]) -> Vec<(usize, Vec2)> {
 	let way = |name: &str| {
-		Some(match name.strip_prefix("eyeLook")? {
-			"OutLeft" | "InRight" => Vec2::X,
-			"InLeft" | "OutRight" => Vec2::NEG_X,
-			"DownLeft" | "DownRight" => Vec2::Y,
-			"UpLeft" | "UpRight" => Vec2::NEG_Y,
+		Some(match sided(name.strip_prefix("eyeLook")?) {
+			("Out", Some(0)) | ("In", Some(1)) => Vec2::X,
+			("In", Some(0)) | ("Out", Some(1)) => Vec2::NEG_X,
+			("Down", Some(_)) => Vec2::Y,
+			("Up", Some(_)) => Vec2::NEG_Y,
 			_ => return None,
 		})
 	};
@@ -188,12 +217,61 @@ pub(super) fn looks(shapes: &[Shape]) -> Vec<(usize, Vec2)> {
 		.collect()
 }
 
-/// Which of `shapes` shut the eyes.
-pub(super) fn eyelids(shapes: &[Shape]) -> Vec<usize> {
-	let is_lid = |shape: &Shape| EYELIDS.contains(&shape.name.as_str());
-	let lids = shapes.iter().enumerate().filter(|(_, shape)| is_lid(shape));
+/// The shapes that move the lids of one eye.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Lids {
+	/// Shuts them.
+	pub blink: Option<usize>,
+	/// Takes them along with an eye that looks down, and with one that looks up.
+	/// There are none in a face whose shapes turn the eyes as well.
+	looks: [Option<usize>; 2],
+}
 
-	lids.map(|(index, _)| index).collect()
+impl Lids {
+	/// Those over the left eye, and over the right one. They follow eyes that
+	/// have `bones`.
+	pub fn both(shapes: &[Shape], bones: bool) -> [Self; 2] {
+		["Left", "Right"].map(|side| {
+			let find = |shape: &str| find(shapes, &format!("eye{shape}{side}"));
+
+			Self {
+				blink: find("Blink"),
+				looks: ["LookDown", "LookUp"].map(|look| find(look).filter(|_| bones)),
+			}
+		})
+	}
+
+	/// Whether they go along with the eye.
+	pub fn follow_it(&self) -> bool {
+		self.looks != [None; 2]
+	}
+
+	/// Takes them along with an eye that is turned `down` in the head, in
+	/// radians. What the motion does with them gives way, so that they never
+	/// belong to another look than the eye does.
+	pub fn follow(&self, down: f32, weights: &mut [f32]) {
+		let turns = [down, -down].into_iter().zip(LIDS_FOLLOW);
+
+		for (look, (turn, all)) in self.looks.iter().zip(turns) {
+			if let Some(look) = look {
+				weights[*look] = (turn / all).clamp(0.0, 1.0);
+			}
+		}
+	}
+
+	/// Shuts them by a `share` of what they are open. Where they meet does not
+	/// depend on where the eye looks.
+	fn shut(&self, share: f32, weights: &mut [f32]) {
+		let Some(blink) = self.blink else {
+			return;
+		};
+		let open = (1.0 - weights[blink]).max(0.0);
+		weights[blink] += open * share;
+
+		for look in self.looks.iter().flatten() {
+			weights[*look] *= (open * (1.0 - share)).min(1.0);
+		}
+	}
 }
 
 /// What goes on top of the face a motion gives.
@@ -252,12 +330,12 @@ impl Face {
 
 	/// Moves on by `step` seconds and puts everything on top of `weights`, the
 	/// face the motion gives. The moments of the blinks are drawn from `seed`,
-	/// and `eyelids` are the shapes that shut the eyes.
+	/// and `lids` are what shuts the eyes.
 	pub fn step(
 		&mut self,
 		step: f32,
 		seed: u64,
-		(eyelids, caps): (&[usize], &[Cap]),
+		(lids, caps): (&[Lids], &[Cap]),
 		weights: &mut [f32],
 	) {
 		self.age += f64::from(step);
@@ -275,10 +353,10 @@ impl Face {
 
 		self.set
 			.retain(|set| set.goal != 0.0 || set.weight.at != 0.0);
-		let shut = self.lids(seed);
+		let shut = self.blinks(seed);
 
-		for lid in eyelids {
-			weights[*lid] += (1.0 - weights[*lid]).max(0.0) * shut;
+		for lids in lids {
+			lids.shut(shut, weights);
 		}
 
 		for cap in caps {
@@ -287,19 +365,19 @@ impl Face {
 	}
 
 	/// How far a blink has the eyes shut, from 0 to 1.
-	fn lids(&self, seed: u64) -> f32 {
+	fn blinks(&self, seed: u64) -> f32 {
 		let (_, passed) = BLINKS.at(seed, self.age);
 		let start = self.age - passed;
 		let is_kept = self.stares_from.is_some_and(|from| start >= from);
-		let by_itself = if is_kept { 0.0 } else { lids(passed) };
+		let by_itself = if is_kept { 0.0 } else { blink(passed) };
 
 		self.blinked_at
-			.map_or(by_itself, |at| by_itself.max(lids(self.age - at)))
+			.map_or(by_itself, |at| by_itself.max(blink(self.age - at)))
 	}
 }
 
 /// How far the eyes are shut in a blink that began `passed` seconds ago.
-fn lids(passed: f64) -> f32 {
+fn blink(passed: f64) -> f32 {
 	let [down, shut, up] = BLINK;
 	let passed = passed as f32;
 
@@ -317,6 +395,11 @@ mod tests {
 	use super::*;
 
 	const STEP: f32 = 1.0 / 60.0;
+	/// An eye that only shuts, by the first shape.
+	const EYE: Lids = Lids {
+		blink: Some(0),
+		looks: [None; 2],
+	};
 
 	/// How far the only shape is at every step of `seconds`, over a clip that
 	/// has it at `clip`.
@@ -340,7 +423,7 @@ mod tests {
 
 		for step in 0..36_000 {
 			let mut weights = [0.0];
-			face.step(STEP, seed, (&[0], &[]), &mut weights);
+			face.step(STEP, seed, (&[EYE], &[]), &mut weights);
 			let open = weights[0] == 0.0;
 
 			if was_open && !open {
@@ -449,6 +532,61 @@ mod tests {
 	}
 
 	#[test]
+	fn a_side_is_the_same_however_it_is_written() {
+		let shapes = |names: [&str; 4]| {
+			names.map(|name| Shape {
+				name: name.to_owned(),
+				targets: Vec::new(),
+				rest: 0.0,
+			})
+		};
+		let long = shapes(["eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "eyeLookInLeft"]);
+		let short = shapes(["eyeBlink_L", "eyeBlink_R", "jawOpen", "eyeLookIn_L"]);
+
+		for shapes in [&long, &short] {
+			let find = |name| find(shapes, name);
+			assert_eq!(["eyeBlinkLeft", "eyeBlink_L"].map(find), [Some(0); 2]);
+			assert_eq!(["eyeBlinkRight", "eyeBlink_R"].map(find), [Some(1); 2]);
+			assert_eq!(["jawOpen", "jaw"].map(find), [Some(2), None]);
+			assert_eq!(
+				["eyeBlink", "jawOpenLeft", "eyeBlink_l"].map(find),
+				[None; 3]
+			);
+			assert_eq!(looks(shapes), [(3, Vec2::NEG_X)]);
+		}
+	}
+
+	#[test]
+	fn lids_follow_an_eye_until_they_are_shut() {
+		let lids = Lids {
+			blink: Some(0),
+			looks: [Some(1), Some(2)],
+		};
+		let look = |down: f32, share: f32| {
+			// The motion has something else in all of them.
+			let mut weights = [0.0, 0.9, 0.9];
+			lids.follow(down, &mut weights);
+			lids.shut(share, &mut weights);
+			weights
+		};
+		assert_eq!(look(0.35, 0.0), [0.0, 0.5, 0.0]);
+		assert_eq!(look(-0.21, 0.0), [0.0, 0.0, 0.5]);
+		assert_eq!(look(1.4, 0.0), [0.0, 1.0, 0.0]);
+		assert_eq!(look(0.35, 0.5), [0.5, 0.25, 0.0]);
+		assert_eq!(look(0.35, 1.0), [1.0, 0.0, 0.0]);
+
+		// Lids that the motion has shut half way, too far, or opened further.
+		let blinks = [0.5, 1.25, -0.25];
+		let looks = blinks.map(|blink| {
+			let mut weights = [blink, 1.0, 0.0];
+			lids.shut(0.0, &mut weights);
+			assert_eq!(weights[0], blink);
+			weights[1]
+		});
+		assert_eq!(looks, [0.5, 0.0, 1.0]);
+	}
+
+	#[test]
 	fn people_blink_irregularly_and_each_in_their_own_time() {
 		let starts = blinks(7);
 		assert_eq!(starts, blinks(7));
@@ -479,7 +617,7 @@ mod tests {
 
 		for _ in 0..240 {
 			let mut weights = [0.0];
-			face.step(STEP, 3, (&[0], &[]), &mut weights);
+			face.step(STEP, 3, (&[EYE], &[]), &mut weights);
 			let weight = weights[0];
 
 			if face.age > 0.2 {
@@ -504,7 +642,7 @@ mod tests {
 		// Ten minutes, with blinks at the very end of their stretch.
 		for _ in 0..36_000 {
 			let mut weights = [0.0];
-			face.step(STEP, 7, (&[0], &[]), &mut weights);
+			face.step(STEP, 7, (&[EYE], &[]), &mut weights);
 			let opened = last - weights[0];
 			assert!(opened < 0.2, "{opened} in a step, at {} s", face.age);
 			last = weights[0];
@@ -518,7 +656,7 @@ mod tests {
 		let mut face = Face::default();
 		let step = |face: &mut Face| {
 			let mut weights = [0.0];
-			face.step(STEP, seed, (&[0], &[]), &mut weights);
+			face.step(STEP, seed, (&[EYE], &[]), &mut weights);
 			weights[0]
 		};
 

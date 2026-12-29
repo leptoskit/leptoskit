@@ -21,6 +21,7 @@ use super::blend::settle;
 use super::blend::turn_between;
 use super::body::Body;
 use super::chance::Rhythm;
+use super::face::Lids;
 use super::idle::turn_along;
 use super::idle::turn_by;
 use super::idle::turn_eye_shapes;
@@ -281,6 +282,20 @@ impl Sight {
 	pub fn between_eyes(&self, body: &Body, pose: &Pose) -> Vec3 {
 		pose.bone_to_model(body, self.head.bone)
 			.transform_point3(self.between)
+	}
+
+	/// Takes the lids to where the eyes look in the head, whatever turned them.
+	pub fn move_lids(&self, body: &Body, pose: &mut Pose) {
+		if !body.lids.iter().any(Lids::follow_it) {
+			return;
+		}
+
+		let up = pose.turn_of(body, self.head.bone) * self.head.up;
+
+		for (eye, lids) in self.eyes.iter().zip(&body.lids) {
+			let down = -eye.faces(body, pose).dot(up);
+			lids.follow(down.clamp(-1.0, 1.0).asin(), &mut pose.face);
+		}
 	}
 }
 

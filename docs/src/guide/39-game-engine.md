@@ -430,11 +430,11 @@ It goes on top of any motion, so someone can walk past and keep looking. Two set
 - `Gaze::at(boy).weight(0.5)` turns everything only half of the way from where the motion has it. Use it to keep some of what a performer did with their head.
 - `Gaze::at(boy).chest(0.0)` leaves the chest out, for someone whose hands hold on to something. They cannot see as far to the side then.
 
-The eyes are the bones `eye_l` and `eye_r`, or what `BodyNames::eyes` says. A model without them turns its eyes by the shapes `eyeLookInLeft`, `eyeLookOutLeft`, `eyeLookUpLeft`, `eyeLookDownLeft`, and the same on the right. The angles suit people, so an animal will turn its head like one.
+The eyes are the bones `eye_l` and `eye_r`, or what `BodyNames::eyes` says. Give the face the shapes `eyeLookUpLeft`, `eyeLookDownLeft`, and the same on the right, and the lids go along with the eyes. Without them, someone who looks at their own hands seems to stare. Leave these shapes out of the eyeballs, or they turn the eyes a second time. A model without bones for its eyes turns them by the same shapes, and by `eyeLookInLeft`, `eyeLookOutLeft`, and the same on the right. The angles suit people, so an animal will turn its head like one.
 
 ### Faces
 
-A face in a model is a set of shapes, called morph targets: a jaw that drops, a corner of the mouth that rises. Models made for face capture name them the way ARKit does, such as `jawOpen` and `mouthSmileLeft`. A clip that moves them plays on a `Character` like the rest of it.
+A face in a model is a set of shapes, called morph targets: a jaw that drops, a corner of the mouth that rises. Models made for face capture name them the way ARKit does, such as `jawOpen` and `mouthSmileLeft`. Where a model writes `mouthSmile_L` instead, both names work in your code. A clip that moves a face plays on a `Character` like the rest of it.
 
 Your game goes on top of that, from any system. This smiles a little, over half a second:
 

@@ -22,6 +22,10 @@
 //! - `film <name> <file.mp4>` films one of [`film::named`] with the engine's
 //!   renderer. It needs `ffmpeg`, and motions called `stand`, `start`, `walk`,
 //!   `stop`, and `turn`. `--credit` puts a line under the picture.
+//!
+//!   `<name>:0` stays close to the face of the first person in it, and `:1` to
+//!   that of the second. `--and other.glb` gives the second a model of their
+//!   own, with the motions that come after it.
 
 mod film;
 mod soles;
@@ -33,6 +37,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use film::Film;
 use glam::Vec3;
 use leptoskit_3d::Asset;
 use leptoskit_game::Body;
@@ -60,8 +65,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 	let mut arguments = std::env::args().skip(1);
 	let model = arguments.next().ok_or("which model? give a .glb")?;
 	let file = std::fs::read(model)?;
-	let model = Arc::new(Asset::from_slice(&file)?);
-	let body = Arc::new(Body::new(&model)?);
+	let mut casts = Vec::new();
+	let mut body = read_body(&file)?;
 	let mut motions = Motions::new();
 	let mut commands = Vec::new();
 	let mut credit = String::new();
@@ -73,17 +78,18 @@ fn main() -> Result<(), Box<dyn Error>> {
 				let once = argument == "--once";
 				motions = motions.with(&body, &if once { motion.once() } else { motion })?;
 			}
+			"--and" => {
+				let other = arguments.next().ok_or("which other model?")?;
+				casts.push(Cast::new(body, motions));
+				(body, motions) = (read_body(&std::fs::read(other)?)?, Motions::new());
+			}
 			"--credit" => credit = arguments.next().ok_or("which credit?")?,
 			_ => commands.push(argument),
 		}
 	}
 
-	let stage = Cast {
-		names: motions.names().map(str::to_owned).collect(),
-		motions: Arc::new(motions),
-		body,
-	};
-
+	casts.push(Cast::new(body, motions));
+	let stage = &casts[0];
 	let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
 
 	match commands[..] {
@@ -99,13 +105,28 @@ fn main() -> Result<(), Box<dyn Error>> {
 		["feet", clip, ref grounds @ ..] => stage.feet(clip, grounds)?,
 		["mash", one, other] => stage.mash([one, other]),
 		["cost", one, other, ref grounds @ ..] => stage.cost([one, other], grounds)?,
-		["film", name, to] => film::named(name)
-			.ok_or_else(|| format!("there is no film called `{name}`"))?
-			.shoot(&stage, &credit, Path::new(to))?,
+		["film", name, to] => find_film(name)?.shoot(&casts, &credit, Path::new(to))?,
 		_ => return Err(format!("{commands:?} is not a command").into()),
 	}
 
 	Ok(())
+}
+
+fn read_body(file: &[u8]) -> Result<Arc<Body>, Box<dyn Error>> {
+	let model = Arc::new(Asset::from_slice(file)?);
+	Ok(Arc::new(Body::new(&model)?))
+}
+
+/// The film with this name, or `name:person` for a face in it.
+fn find_film(text: &str) -> Result<Film, Box<dyn Error>> {
+	let (name, person) = text.split_once(':').unwrap_or((text, ""));
+	let film = film::named(name).ok_or_else(|| format!("there is no film called `{name}`"))?;
+
+	Ok(if person.is_empty() {
+		film
+	} else {
+		film.close_to(person.parse()?)
+	})
 }
 
 /// Reads `name=clip:from-to`.
@@ -126,6 +147,14 @@ pub struct Cast {
 }
 
 impl Cast {
+	fn new(body: Arc<Body>, motions: Motions) -> Self {
+		Self {
+			names: motions.names().map(str::to_owned).collect(),
+			motions: Arc::new(motions),
+			body,
+		}
+	}
+
 	pub fn character(&self) -> Character {
 		Character::new(&self.body, &self.motions).playing(self.names[0].clone())
 	}

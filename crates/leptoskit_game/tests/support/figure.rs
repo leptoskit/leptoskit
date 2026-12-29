@@ -80,7 +80,7 @@ const BONES: [(&str, usize, [f32; 3]); 26] = [
 ];
 
 /// The shapes of the face, on the head and on the eyelashes.
-const SHAPES: [&str; 7] = [
+const SHAPES: [&str; 10] = [
 	"eyeBlinkLeft",
 	"eyeBlinkRight",
 	"mouthSmileLeft",
@@ -88,6 +88,9 @@ const SHAPES: [&str; 7] = [
 	"mouthFunnel",
 	"eyeWideLeft",
 	"eyeLookUpLeft",
+	"eyeLookUpRight",
+	"eyeLookDownLeft",
+	"eyeLookDownRight",
 ];
 
 /// The least and the greatest corner of the box a bone wears.
@@ -235,9 +238,11 @@ fn roll(_: f32) -> Stance {
 	stance
 }
 
-/// Stands, and opens the mouth once.
+/// Stands, and opens the mouth once, with the lids down over eyes that look
+/// ahead.
 fn talk(time: f32) -> Stance {
 	let mut stance = stand(0.0);
+	stance.face[8..].fill(0.9);
 	stance.face[3] = TALK * (time * PI).sin();
 	stance
 }
@@ -336,6 +341,22 @@ pub fn without_eyelids() -> Arc<Asset> {
 
 	while let Some(at) = file.windows(8).position(|name| name == b"eyeBlink") {
 		file[at..at + 8].copy_from_slice(b"eyeOther");
+	}
+
+	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
+}
+
+/// The same with `_L` and `_R` at the end of the names of its shapes.
+pub fn with_short_sides() -> Arc<Asset> {
+	let mut file = glb(1.0, &CLIPS);
+
+	// The JSON has to stay as long as it is.
+	for (long, short) in [("Left\"", "_L\"  "), ("Right\"", "_R\"   ")] {
+		let is_long = |name: &[u8]| name == long.as_bytes();
+
+		while let Some(at) = file.windows(long.len()).position(is_long) {
+			file[at..at + long.len()].copy_from_slice(short.as_bytes());
+		}
 	}
 
 	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))

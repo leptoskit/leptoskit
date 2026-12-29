@@ -107,7 +107,9 @@
 //! blends from one motion to the next like everything else.
 //! [`Character::set_face`] goes on top of that, by the name of a shape, and
 //! someone whose model has the shapes `eyeBlinkLeft` and `eyeBlinkRight` blinks
-//! without being told to. [`BodyNames::caps`] says what the face never does.
+//! without being told to. With `eyeLookDownLeft`, `eyeLookUpLeft`, and the same
+//! on the right, their lids follow their eyes. [`BodyNames::caps`] says what the
+//! face never does.
 //! What nobody can see of a face is not drawn: a shape that weighs next to
 //! nothing, all but the strongest of a face that is further away, and all of one
 //! too far away to make out.
@@ -415,7 +417,8 @@ impl Character {
 	/// It gets there in about `seconds`, softly, from wherever it is.
 	///
 	/// `shape` is the name of a morph target. Models for face capture use the
-	/// names of `ARKit`:
+	/// names of `ARKit`. Whether the model writes a side as `Left` or as `_L`
+	/// makes no difference:
 	///
 	/// ```
 	/// use leptoskit_game::Character;
@@ -660,12 +663,14 @@ impl Character {
 			{
 				self.face.blink_now();
 			}
+
+			sight.move_lids(&self.body, &mut self.shown);
 		}
 
 		self.face.step(
 			seconds,
 			seed,
-			(&self.body.eyelids, &self.body.caps),
+			(&self.body.lids, &self.body.caps),
 			&mut self.shown.face,
 		);
 	}

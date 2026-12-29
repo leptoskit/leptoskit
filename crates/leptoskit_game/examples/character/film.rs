@@ -44,6 +44,25 @@ const HEIGHT: u32 = 720;
 const APART: f32 = 0.6;
 /// How long someone stands between two things they do, in seconds.
 const PAUSE: f32 = 0.5;
+/// How long it takes to come past someone, in seconds, and at what share of
+/// the pace of the walk.
+const PASS: (f32, f32) = (5.5, 0.65);
+/// Where the one who stands is, and where the one who comes past starts from.
+const PASS_AT: [Vec3; 2] = [Vec3::ZERO, Vec3::new(2.7, 0.0, 1.2)];
+/// How far the two are turned to the left, in degrees. The one who stands is
+/// half turned to the other, or a blink would hide that the eyes are there
+/// before the head.
+const PASS_TURNED: [f32; 2] = [35.0, -90.0];
+/// When each of them notices the other, in seconds.
+const PASS_NOTICES: [f32; 2] = [1.0, 1.4];
+const PASS_SEEN_FROM: Vec3 = Vec3::new(-0.6, 1.5, 3.6);
+/// How bright the sun and the sky are when they shine in a face.
+const IN_THE_FACE: (f32, f32) = (5.0, 1.0);
+/// Where the camera is from a face it is close to: to the right of it, over it,
+/// and in front of it, in metres.
+const CLOSE: Vec3 = Vec3::new(-0.5, 0.0, 1.1);
+/// How much of the picture's height that lens sees, in radians.
+const LENS: f32 = 0.22;
 
 /// What an actor is to do next.
 #[derive(Clone, Copy, Debug)]
@@ -246,6 +265,8 @@ struct Role {
 	turned: f32,
 	/// Which of the others they look at.
 	watches: Option<usize>,
+	/// When they notice who they look at, in seconds.
+	notices: f32,
 	label: &'static str,
 	holds_feet: bool,
 	/// How much they move by themselves while they stand.
@@ -262,6 +283,9 @@ pub struct Film {
 	/// over their feet it looks.
 	camera: Vec3,
 	looks: f32,
+	/// Whose face it stays close to instead.
+	face: Option<usize>,
+	sun: DirectionalLight3d,
 	ball: Option<Ball>,
 }
 
@@ -272,6 +296,7 @@ impl Film {
 			at: Vec3::ZERO,
 			turned: 0.0,
 			watches: None,
+			notices: 0.0,
 			label: "",
 			holds_feet: true,
 			idle: 1.0,
@@ -284,6 +309,13 @@ impl Film {
 			roles: vec![role],
 			camera: Vec3::new(2.6, 1.0, 1.0),
 			looks: 0.75,
+			face: None,
+			sun: DirectionalLight3d {
+				intensity: 3.0,
+				direction: [-0.5, -0.8, 0.35],
+				ambient: 0.5,
+				..DirectionalLight3d::default()
+			},
 			ball: None,
 		}
 	}
@@ -296,6 +328,7 @@ impl Film {
 				at: Vec3::X * at,
 				turned: 0.0,
 				watches: None,
+				notices: 0.0,
 				label,
 				holds_feet,
 				idle: 1.0,
@@ -311,10 +344,16 @@ impl Film {
 		self.looks = looks;
 		self
 	}
+
+	/// The same film, close to the face of one of its people.
+	pub const fn close_to(mut self, person: usize) -> Self {
+		self.face = Some(person);
+		self
+	}
 }
 
 /// The film called `name`: `stand`, `pace`, `changes`, `walk`, `stop`, `turn`,
-/// `gaze`, `watch`, `slope`, `step`, `bank`, `course`, or `child`.
+/// `gaze`, `watch`, `pass`, `slope`, `step`, `bank`, `course`, or `child`.
 pub fn named(name: &str) -> Option<Film> {
 	on_level_ground(name)
 		.or_else(|| on_rough_ground(name))
@@ -346,6 +385,24 @@ fn of_looks(name: &str) -> Option<Film> {
 			(watches.at, watches.turned) = (Vec3::new(1.1, 0.0, 0.6), -90.0);
 			watches.watches = Some(0);
 			watches.orders = vec![Order::Wait(7.0)];
+
+			film
+		}
+		// Whoever walks has to be in the walk from the start.
+		"pass" => {
+			let mut film = film("Someone comes past", vec![Order::Wait(PASS.0)])
+				.beside(("stands: ", true), ("comes past: ", true))
+				.seen_from(PASS_SEEN_FROM, 1.0);
+			film.sun.direction = [0.35, -0.5, -0.8];
+			(film.sun.intensity, film.sun.ambient) = IN_THE_FACE;
+			film.roles[1].orders = vec![Order::Walk(PASS.0, PASS.1)];
+
+			for (person, role) in film.roles.iter_mut().enumerate() {
+				role.at = PASS_AT[person];
+				role.turned = PASS_TURNED[person];
+				role.watches = Some(1 - person);
+				role.notices = PASS_NOTICES[person];
+			}
 
 			film
 		}
@@ -474,7 +531,9 @@ fn walk_and_stop(seconds: f32) -> Vec<Order> {
 }
 
 impl Film {
-	pub fn shoot(self, cast: &Cast, credit: &str, to: &Path) -> Result<(), Box<dyn Error>> {
+	/// Films it with one of `casts` for each role, and the last for all that
+	/// are left.
+	pub fn shoot(self, casts: &[Cast], credit: &str, to: &Path) -> Result<(), Box<dyn Error>> {
 		let mut app = GameApp::new();
 		let ground = self.ground;
 		app.add_plugin(CharacterPlugin).add_fn(
@@ -492,23 +551,18 @@ impl Film {
 		);
 		app.add_fn(Stage::FixedUpdate, "ball", throw);
 		let world = app.world_mut();
-		light(world);
+		light(world, self.sun);
 		dress(world, ground);
 
-		let watches: Vec<_> = self.roles.iter().map(|role| role.watches).collect();
+		let watches = self.roles.iter().map(|role| (role.watches, role.notices));
+		let watches: Vec<_> = watches.collect();
+		let last = casts.len() - 1;
 		let people: Vec<Entity> = self
 			.roles
 			.into_iter()
-			.map(|role| cast_role(world, cast, role))
+			.enumerate()
+			.map(|(index, role)| cast_role(world, &casts[index.min(last)], role))
 			.collect();
-
-		for (person, other) in people.iter().zip(watches) {
-			let character = world.get_component_mut::<Character>(*person);
-
-			if let (Some(character), Some(other)) = (character, other) {
-				character.look_at(people[other]);
-			}
-		}
 
 		if let Some(ball) = self.ball {
 			let paint = ProceduralMaterial::new().base_color([0.8, 0.1, 0.05, 1.0]);
@@ -517,25 +571,37 @@ impl Film {
 		}
 
 		let mut target = middle(world, &people);
-		let camera = world.spawn((Camera3d::default(), Transform3d::IDENTITY));
+		let lens = Camera3d {
+			fov_y: self.face.map_or(Camera3d::default().fov_y, |_| LENS),
+			..Camera3d::default()
+		};
+		let camera = world.spawn((lens, Transform3d::IDENTITY));
 		let mut session = GameSession::new(app, WIDTH, HEIGHT);
 		let mut film = Projector::open(to)?;
+		let mut time = 0.0;
 
 		while people.iter().any(|person| {
 			let actor = session.app().world().get_component::<Actor>(*person);
 			actor.is_some_and(|actor| !actor.orders.is_empty())
 		}) {
 			let world = session.app_mut().world_mut();
+
+			notice(world, &people, &watches, time);
+			time += STEP;
 			target = target.lerp(middle(world, &people), 0.08);
-			let look = target + Vec3::Y * self.looks;
+			let close = self
+				.face
+				.and_then(|person| close_up(world, *people.get(person)?));
+			let from = target + self.camera;
+			let (from, look) = close.unwrap_or((from, target + Vec3::Y * self.looks));
 
 			if let Some(place) = world.get_component_mut::<Transform3d>(camera) {
-				*place =
-					Transform3d::from_translation(target + self.camera).looking_at(look, Vec3::Y);
+				*place = Transform3d::from_translation(from).looking_at(look, Vec3::Y);
 			}
 
 			let (caption, credit) = (self.caption, credit.to_owned());
-			let people = &people;
+			// A face needs the room, and its feet are not in the picture.
+			let people = if close.is_some() { &[] } else { &people[..] };
 			let picture =
 				session.step_and_render(STEP, |world| titles(world, people, caption, credit))?;
 			film.show(&picture)?;
@@ -563,6 +629,18 @@ fn throw(world: &mut World) {
 		Some(at) => character.look_at(at),
 		None => character.look_freely(),
 	});
+}
+
+/// Has all of `people` look at who they watch, once it is time to notice them.
+fn notice(world: &mut World, people: &[Entity], watches: &[(Option<usize>, f32)], time: f32) {
+	for (person, (other, notices)) in people.iter().zip(watches) {
+		let other = other.filter(|_| time >= *notices);
+		let character = world.get_component_mut::<Character>(*person);
+
+		if let (Some(character), Some(other)) = (character, other) {
+			character.look_at(people[other]);
+		}
+	}
 }
 
 fn cast_role(world: &mut World, cast: &Cast, role: Role) -> Entity {
@@ -628,6 +706,18 @@ fn describe(world: &World, person: Entity) -> Option<String> {
 	))
 }
 
+/// Where the camera has to be for someone's face, and what it looks at. It goes
+/// with them and does not turn with their head.
+fn close_up(world: &World, person: Entity) -> Option<(Vec3, Vec3)> {
+	let character = world.get_component::<Character>(person)?;
+	let place = world.get_component::<Transform3d>(person)?;
+	let [left, right] = ["eye_l", "eye_r"].map(|eye| character.bone(eye));
+	let eyes = left?.translation.midpoint(right?.translation);
+	let look = place.translation + place.rotation * eyes;
+
+	Some((look + place.rotation * CLOSE, look))
+}
+
 /// Where the actors are between them.
 fn middle(world: &World, people: &[Entity]) -> Vec3 {
 	let places = people
@@ -637,7 +727,7 @@ fn middle(world: &World, people: &[Entity]) -> Vec3 {
 }
 
 /// A sun, and a sky.
-fn light(world: &mut World) {
+fn light(world: &mut World, sun: DirectionalLight3d) {
 	world.insert(Render3dSettings {
 		backdrop: Backdrop::Color([0.32, 0.36, 0.4, 1.0]),
 		shadows: ShadowConfig {
@@ -648,12 +738,7 @@ fn light(world: &mut World) {
 		},
 		..Render3dSettings::default()
 	});
-	world.spawn((DirectionalLight3d {
-		intensity: 3.0,
-		direction: [-0.5, -0.8, 0.35],
-		ambient: 0.5,
-		..DirectionalLight3d::default()
-	},));
+	world.spawn((sun,));
 }
 
 /// The ground, with a line every half metre.
