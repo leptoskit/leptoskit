@@ -2,6 +2,7 @@
 //! finding the ones around a point does not mean looking at all of them.
 
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 
 use glam::Quat;
 use glam::Vec3;
@@ -14,6 +15,8 @@ use crate::hierarchy::Transform3d;
 use crate::physics::Collider;
 use crate::physics::ColliderShape;
 use crate::physics::collider_aabb;
+use crate::triangle_mesh::MeshCollider;
+use crate::triangle_mesh::TriangleMesh;
 
 /// How wide the cells of each level are, in metres. A collider is in one cell
 /// only, the one its middle is in, of the first level that is wide enough.
@@ -37,31 +40,70 @@ const CORNER: f32 = 1.75;
 /// crosses.
 const ABREAST: u64 = 4;
 
-/// A collider and where it is.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Placed {
+/// What a collider is made of.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Form {
+	Shape(ColliderShape),
+	Mesh(Arc<TriangleMesh>),
+}
+
+/// An entity's collider. It can have one of each kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct Whose {
 	pub entity: Entity,
+	pub is_mesh: bool,
+}
+
+/// A collider and where it is.
+#[derive(Clone, Debug)]
+pub(crate) struct Placed {
+	pub whose: Whose,
 	pub at: Vec3,
 	pub turn: Quat,
-	pub shape: ColliderShape,
+	pub form: Form,
 	pub layer: u32,
 	pub is_sensor: bool,
-	lowest: Vec3,
-	highest: Vec3,
+	pub lowest: Vec3,
+	pub highest: Vec3,
 }
 
 impl Placed {
-	fn new(entity: Entity, place: &Transform3d, collider: &Collider) -> Self {
+	pub fn new(entity: Entity, place: &Transform3d, collider: &Collider) -> Self {
 		let at = place.translation + place.rotation * collider.offset;
 		let (lowest, highest) = reach(at, place.rotation, collider.shape);
 
 		Self {
-			entity,
+			whose: Whose {
+				entity,
+				is_mesh: false,
+			},
 			at,
 			turn: place.rotation,
-			shape: collider.shape,
+			form: Form::Shape(collider.shape),
 			layer: collider.layer,
 			is_sensor: collider.is_sensor,
+			lowest,
+			highest,
+		}
+	}
+
+	pub fn of_mesh(entity: Entity, place: &Transform3d, collider: &MeshCollider) -> Self {
+		let (at, turn) = (place.translation, place.rotation.normalize());
+		let [low, high] = collider.mesh.corners();
+		let half_extents = (high - low) / 2.0;
+		let middle = at + turn * low.midpoint(high);
+		let (lowest, highest) = reach(middle, turn, ColliderShape::Box { half_extents });
+
+		Self {
+			whose: Whose {
+				entity,
+				is_mesh: true,
+			},
+			at,
+			turn,
+			form: Form::Mesh(Arc::clone(&collider.mesh)),
+			layer: collider.layer,
+			is_sensor: false,
 			lowest,
 			highest,
 		}
@@ -139,7 +181,7 @@ fn count(lines: &RangeInclusive<i32>) -> u64 {
 pub(crate) struct ColliderIndex {
 	cells: FastMap<Cell, Vec<Placed>>,
 	/// The cell each collider is in.
-	homes: FastMap<Entity, Cell>,
+	homes: FastMap<Whose, Cell>,
 	/// How many there are in each level.
 	in_level: [usize; BOUNDLESS + 1],
 	/// How many there are on each layer, sensors aside.
@@ -147,6 +189,7 @@ pub(crate) struct ColliderIndex {
 	/// Cells that emptied, for the next ones to fill.
 	spare: Vec<Vec<Placed>>,
 	looked: Looked,
+	looked_at_meshes: Looked,
 }
 
 /// The way of a ball through the world, or of a ray, which is a ball without
@@ -170,6 +213,12 @@ impl Sweep {
 			radius,
 			along,
 		}
+	}
+
+	/// The same way in the space of what is `at` some place, with a `turn`.
+	pub fn seen_from(&self, at: Vec3, turn: Quat) -> Self {
+		let back = turn.conjugate();
+		Self::new(back * (self.from - at), back * self.way, self.radius)
 	}
 
 	/// How far from its line it can touch something that is `distance` away.
@@ -243,14 +292,20 @@ impl ColliderIndex {
 	/// Takes in what moved, changed, came, and went since the last time.
 	pub fn update(&mut self, ecs: &EcsStore) {
 		let mut looked = std::mem::take(&mut self.looked);
-		let there = ecs.for_each_written(&mut looked, |entity, place, collider| {
+		let shapes = ecs.for_each_written(&mut looked, |entity, place, collider| {
 			self.put(Placed::new(entity, place, collider));
 		});
 		self.looked = looked;
 
+		let mut looked = std::mem::take(&mut self.looked_at_meshes);
+		let meshes = ecs.for_each_written(&mut looked, |entity, place, collider| {
+			self.put(Placed::of_mesh(entity, place, collider));
+		});
+		self.looked_at_meshes = looked;
+
 		// Everything there is has been put in, so if the numbers differ, some of
 		// it is gone.
-		if self.homes.len() != there {
+		if self.homes.len() != shapes + meshes {
 			self.forget_what_is_gone(ecs);
 		}
 	}
@@ -357,7 +412,14 @@ impl ColliderIndex {
 	pub fn layers(&self, except: &[Entity]) -> u32 {
 		let mut on_layer = self.on_layer;
 
-		for placed in except.iter().filter_map(|entity| self.get(*entity)) {
+		let except = except.iter().flat_map(|entity| {
+			[false, true].map(|is_mesh| Whose {
+				entity: *entity,
+				is_mesh,
+			})
+		});
+
+		for placed in except.filter_map(|whose| self.get(whose)) {
 			each_layer(placed, |layer| on_layer[layer] -= 1);
 		}
 
@@ -366,18 +428,17 @@ impl ColliderIndex {
 			.fold(0, |layers, layer| layers | (1 << layer))
 	}
 
-	fn get(&self, entity: Entity) -> Option<&Placed> {
-		let cell = self.cells.get(self.homes.get(&entity)?)?;
+	fn get(&self, whose: Whose) -> Option<&Placed> {
+		let cell = self.cells.get(self.homes.get(&whose)?)?;
 
-		cell.iter().find(|placed| placed.entity == entity)
+		cell.iter().find(|placed| placed.whose == whose)
 	}
 
 	fn put(&mut self, placed: Placed) {
 		let home = placed.cell();
-		let stays = self.homes.get(&placed.entity) == Some(&home);
+		let stays = self.homes.get(&placed.whose) == Some(&home);
 		let cell = self.cells.get_mut(&home).filter(|_| stays);
-		let known =
-			cell.and_then(|cell| cell.iter_mut().find(|known| known.entity == placed.entity));
+		let known = cell.and_then(|cell| cell.iter_mut().find(|known| known.whose == placed.whose));
 		each_layer(&placed, |layer| self.on_layer[layer] += 1);
 
 		if let Some(known) = known {
@@ -387,24 +448,24 @@ impl ColliderIndex {
 			return;
 		}
 
-		self.take_out(placed.entity);
+		self.take_out(placed.whose);
 		self.in_level[home.level] += 1;
-		self.homes.insert(placed.entity, home);
+		self.homes.insert(placed.whose, home);
 		self.cells
 			.entry(home)
 			.or_insert_with(|| self.spare.pop().unwrap_or_default())
 			.push(placed);
 	}
 
-	fn take_out(&mut self, entity: Entity) {
-		let Some(home) = self.homes.remove(&entity) else {
+	fn take_out(&mut self, whose: Whose) {
+		let Some(home) = self.homes.remove(&whose) else {
 			return;
 		};
 		let Some(cell) = self.cells.get_mut(&home) else {
 			return;
 		};
 
-		if let Some(index) = cell.iter().position(|placed| placed.entity == entity) {
+		if let Some(index) = cell.iter().position(|placed| placed.whose == whose) {
 			let placed = cell.swap_remove(index);
 			each_layer(&placed, |layer| self.on_layer[layer] -= 1);
 			self.in_level[home.level] -= 1;
@@ -416,13 +477,19 @@ impl ColliderIndex {
 	}
 
 	fn forget_what_is_gone(&mut self, ecs: &EcsStore) {
-		let is_gone = |entity: &Entity| {
-			!ecs.has_component::<Collider>(*entity) || !ecs.has_component::<Transform3d>(*entity)
-		};
-		let gone: Vec<Entity> = self.homes.keys().copied().filter(is_gone).collect();
+		let is_gone = |whose: &Whose| {
+			let has_collider = if whose.is_mesh {
+				ecs.has_component::<MeshCollider>(whose.entity)
+			} else {
+				ecs.has_component::<Collider>(whose.entity)
+			};
 
-		for entity in gone {
-			self.take_out(entity);
+			!has_collider || !ecs.has_component::<Transform3d>(whose.entity)
+		};
+		let gone: Vec<Whose> = self.homes.keys().copied().filter(is_gone).collect();
+
+		for whose in gone {
+			self.take_out(whose);
 		}
 	}
 }
@@ -465,14 +532,14 @@ mod tests {
 	fn around(index: &ColliderIndex, at: Vec3, reach: f32) -> [Vec<Entity>; 2] {
 		let (lowest, highest) = (at - reach, at + reach);
 		let mut shown = Vec::new();
-		index.near(lowest, highest, |placed| shown.push(placed.entity));
+		index.near(lowest, highest, |placed| shown.push(placed.whose.entity));
 		shown.sort_unstable();
 		let everything = index.cells.values().flatten();
 		let mut there: Vec<_> = everything
 			.filter(|placed| {
 				placed.lowest.cmple(highest).all() && placed.highest.cmpge(lowest).all()
 			})
-			.map(|placed| placed.entity)
+			.map(|placed| placed.whose.entity)
 			.collect();
 		there.sort_unstable();
 
@@ -519,7 +586,7 @@ mod tests {
 			let sweep = Sweep::new(from, way, 0.0);
 			let mut seen = Vec::new();
 			index.along(&sweep, 100.0, |placed| {
-				seen.push(placed.entity);
+				seen.push(placed.whose.entity);
 				100.0
 			});
 			shown += seen.len();
@@ -529,7 +596,7 @@ mod tests {
 			assert_eq!(times, seen.len(), "it is shown each of them once");
 			let mut there: Vec<_> = (index.cells.values().flatten())
 				.filter(|placed| sweep.may_touch(placed, 100.0))
-				.map(|placed| placed.entity)
+				.map(|placed| placed.whose.entity)
 				.collect();
 			there.sort_unstable();
 			assert_eq!(seen, there, "from {from}");

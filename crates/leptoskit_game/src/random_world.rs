@@ -1,14 +1,33 @@
 //! Worlds full of colliders at random, in which things happen, for tests that
 //! compare a quick search with a look at everything.
 
+use std::sync::Arc;
+use std::sync::LazyLock;
+
 use glam::Quat;
 use glam::Vec3;
+use leptoskit_3d::Asset;
+use leptoskit_3d::ProceduralMaterial;
 
 use crate::ecs::Entity;
 use crate::hierarchy::Transform3d;
 use crate::physics::CharacterController;
 use crate::physics::Collider;
+use crate::triangle_mesh::MeshCollider;
+use crate::triangle_mesh::TriangleMesh;
 use crate::world::World;
+
+/// A pebble, a ring to step through, and a floor.
+static MESHES: LazyLock<[Arc<TriangleMesh>; 3]> = LazyLock::new(|| {
+	let plain = ProceduralMaterial::new;
+	let models = [
+		Asset::sphere(0.4, 8, 6, plain()),
+		Asset::torus(3.0, 0.5, 16, 8, plain()),
+		Asset::plane(40.0, 25.0, 12, plain()),
+	];
+
+	models.map(|model| Arc::new(TriangleMesh::new(model.pieces()).unwrap()))
+});
 
 /// Numbers that look random and are the same every time.
 pub(crate) struct Dice {
@@ -79,17 +98,33 @@ impl Dice {
 
 		collider
 	}
+
+	pub fn mesh(&mut self) -> MeshCollider {
+		let mesh = &MESHES[self.below(MESHES.len())];
+		MeshCollider::new(Arc::clone(mesh)).on_layers([1, 1, 2, 6, 0][self.below(5)])
+	}
+
+	/// Puts something into the world that has a collider, or one of each kind.
+	pub fn spawn(&mut self, world: &mut World) -> Entity {
+		let place = self.place();
+
+		match self.below(8) {
+			0 | 1 => world.spawn((place, self.mesh())),
+			2 => world.spawn((place, self.collider(), self.mesh())),
+			_ => world.spawn((place, self.collider())),
+		}
+	}
 }
 
 /// Something that can happen to a world between two steps.
 pub(crate) fn happen(world: &mut World, dice: &mut Dice, all: &mut Vec<Entity>) {
 	let any = all.get(dice.below(all.len().max(1))).copied();
 	let Some(entity) = any.filter(|_| dice.below(3) > 0) else {
-		all.push(world.spawn((dice.place(), dice.collider())));
+		all.push(dice.spawn(world));
 		return;
 	};
 
-	match dice.below(10) {
+	match dice.below(12) {
 		0 => {
 			world.despawn(entity);
 		}
@@ -117,6 +152,12 @@ pub(crate) fn happen(world: &mut World, dice: &mut Dice, all: &mut Vec<Entity>) 
 		}
 		8 => {
 			world.remove_component::<CharacterController>(entity);
+		}
+		9 => {
+			world.insert_component(entity, dice.mesh());
+		}
+		10 => {
+			world.remove_component::<MeshCollider>(entity);
 		}
 		_ => world.for_each::<(&mut Transform3d, &Collider)>(|(place, _)| {
 			place.translation.x += 0.7;

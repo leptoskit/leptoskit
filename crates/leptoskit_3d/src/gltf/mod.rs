@@ -619,20 +619,6 @@ pub(crate) fn load_with_options(
 /// keeps one size whatever the file's units, and stays fixed to the surface
 /// however the model moves.
 fn rest_units(asset: &Asset) -> Vec<f32> {
-	let mut world = vec![Mat4::IDENTITY; asset.nodes.len()];
-	let mut stack: Vec<(usize, Mat4)> = asset
-		.roots
-		.iter()
-		.map(|root| (*root, Mat4::IDENTITY))
-		.collect();
-
-	while let Some((index, parent)) = stack.pop() {
-		let node = &asset.nodes[index];
-		world[index] = parent
-			* Mat4::from_scale_rotation_translation(node.scale, node.rotation, node.translation);
-		stack.extend(node.children.iter().map(|child| (*child, world[index])));
-	}
-
 	let scale = |matrix: Mat4| {
 		let scale = matrix.determinant().abs().cbrt();
 
@@ -643,18 +629,7 @@ fn rest_units(asset: &Asset) -> Vec<f32> {
 		}
 	};
 
-	asset
-		.nodes
-		.iter()
-		.enumerate()
-		.map(|(index, node)| {
-			let bind = node.skin.and_then(|skin| {
-				let skin = &asset.skins[skin];
-				Some(world[*skin.joints.first()?] * *skin.inverse_bind.first()?)
-			});
-			scale(bind.unwrap_or(world[index]))
-		})
-		.collect()
+	asset.rest_places().into_iter().map(scale).collect()
 }
 
 /// Standard IEEE CRC-32, used to derive deterministic per-part seeds from
@@ -2727,6 +2702,40 @@ mod tests {
 		// A transform that reads another set leaves this one alone.
 		let asset = transformed_triangle(r#"{"offset":[0.5,0.5],"texCoord":1}"#);
 		assert_eq!(uvs(&asset), [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+	}
+
+	#[test]
+	fn pieces_are_where_the_rest_pose_puts_them() {
+		let json = br#"{"asset":{"version":"2.0"},
+			"buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],
+			"bufferViews":[{"buffer":0,"byteLength":36}],
+			"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+			"materials":[{"name":"mud"},{"name":"wood"}],
+			"meshes":[
+				{"primitives":[{"attributes":{"POSITION":0},"material":1},{"attributes":{"POSITION":0},"material":0}]},
+				{"primitives":[{"attributes":{"POSITION":0}}]}],
+			"nodes":[
+				{"name":"place","translation":[10,0,0],"scale":[2,2,2],"children":[1,2]},
+				{"name":"step","translation":[0,3,0],"mesh":0},
+				{"name":"stone","rotation":[0,0,0.70710678,0.70710678],"mesh":1}],
+			"scenes":[{"nodes":[0]}],"scene":0}"#;
+		let asset = load(json, &mut |_| Err("none".into())).unwrap();
+		let pieces: Vec<_> = asset.pieces().collect();
+		let names = pieces.iter().map(|piece| (piece.node(), piece.material()));
+		assert!(names.eq([("step", "wood"), ("step", "mud"), ("stone", "")]));
+
+		let step = [[10.0, 6.0, 0.0], [12.0, 6.0, 0.0], [10.0, 8.0, 0.0]];
+		let stone = [[10.0, 0.0, 0.0], [10.0, 2.0, 0.0], [8.0, 0.0, 0.0]];
+
+		for (piece, expected) in pieces.iter().zip([step, step, stone]) {
+			let [triangle] = piece.triangles().collect::<Vec<_>>()[..] else {
+				panic!("it has one triangle");
+			};
+
+			for (corner, expected) in triangle.into_iter().zip(expected) {
+				assert!(corner.abs_diff_eq(expected.into(), 1.0e-5), "{corner}");
+			}
+		}
 	}
 
 	#[test]

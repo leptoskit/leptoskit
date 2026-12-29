@@ -393,6 +393,50 @@ impl From<Image> for NamedImage {
 	}
 }
 
+/// The triangles of one node of a model that have one material. See
+/// [`Asset::pieces`].
+#[derive(Clone, Copy, Debug)]
+pub struct Piece<'a> {
+	asset: &'a Asset,
+	node: &'a AssetNode,
+	primitive: &'a Primitive,
+	place: Mat4,
+}
+
+impl<'a> Piece<'a> {
+	/// The name of its node.
+	#[must_use]
+	pub fn node(&self) -> &'a str {
+		&self.node.name
+	}
+
+	/// The name of its material, which is empty when it has none.
+	#[must_use]
+	pub fn material(&self) -> &'a str {
+		&self.asset.materials[self.primitive.material].name
+	}
+
+	/// The corners of each triangle, in the model's space.
+	pub fn triangles(&self) -> impl ExactSizeIterator<Item = [Vec3; 3]> + use<'a> {
+		let Self {
+			asset,
+			primitive,
+			place,
+			..
+		} = *self;
+		let first = primitive.first_index as usize;
+		let indices = &asset.indices[first..first + primitive.index_count as usize];
+		let vertices = &asset.vertices[primitive.base_vertex as usize..];
+		let corner = move |index| {
+			let vertex: &Vertex = &vertices[index as usize];
+			place.transform_point3(Vec3::from(vertex.position))
+		};
+
+		let triangles = indices.as_chunks::<3>().0.iter();
+		triangles.map(move |triangle| triangle.map(corner))
+	}
+}
+
 /// A model loaded from a glTF file or built procedurally, decoded and ready to draw.
 ///
 /// Load one with [`Asset::from_slice`] or build primitives with [`Asset::sphere`],
@@ -438,6 +482,51 @@ impl Asset {
 	/// hide, restyle, and attach to.
 	pub fn node_names(&self) -> impl Iterator<Item = &str> {
 		self.nodes.iter().map(|node| node.name.as_str())
+	}
+
+	/// Its triangles, as the model stands in its rest pose: one piece for each
+	/// material of each node that has a mesh.
+	pub fn pieces(&self) -> impl Iterator<Item = Piece<'_>> {
+		let places = self.rest_places();
+		let nodes = self.nodes.iter().zip(places);
+
+		nodes.flat_map(move |(node, place)| {
+			let mesh = node.mesh.map(|mesh| &self.meshes[mesh]);
+			let primitives = mesh.into_iter().flat_map(|mesh| &mesh.primitives);
+
+			primitives.map(move |primitive| Piece {
+				asset: self,
+				node,
+				primitive,
+				place,
+			})
+		})
+	}
+
+	/// The space of each node's mesh in the model's, in the rest pose. For a
+	/// skinned one that is where its first bone puts it.
+	pub(crate) fn rest_places(&self) -> Vec<Mat4> {
+		let mut places = vec![Mat4::IDENTITY; self.nodes.len()];
+		let roots = self.roots.iter().map(|root| (*root, Mat4::IDENTITY));
+		let mut stack: Vec<(usize, Mat4)> = roots.collect();
+
+		while let Some((index, parent)) = stack.pop() {
+			let node = &self.nodes[index];
+			let place =
+				Mat4::from_scale_rotation_translation(node.scale, node.rotation, node.translation);
+			places[index] = parent * place;
+			stack.extend(node.children.iter().map(|child| (*child, places[index])));
+		}
+
+		let bind = |node: &AssetNode| {
+			let skin = &self.skins[node.skin?];
+			Some(places[*skin.joints.first()?] * *skin.inverse_bind.first()?)
+		};
+		let nodes = self.nodes.iter().zip(&places);
+
+		nodes
+			.map(|(node, place)| bind(node).unwrap_or(*place))
+			.collect()
 	}
 
 	/// The morph targets' names across every mesh, each once.

@@ -183,42 +183,29 @@ fn raycast_rigid_local(
 ) -> Option<(f32, [Vec3; 3])> {
 	let local_origin = inv_model.transform_point3(world_origin);
 	let local_dir = inv_model.transform_vector3(world_direction);
-	let local_inv = local_dir.recip();
+
+	let vertices = &asset.vertices[primitive.base_vertex as usize..];
+	let indices = &asset.indices
+		[primitive.first_index as usize..(primitive.first_index + primitive.index_count) as usize];
 
 	let local_hit = if primitive.bvh.is_empty() {
-		let base = primitive.base_vertex as usize;
-		let indices = &asset.indices[primitive.first_index as usize
-			..(primitive.first_index + primitive.index_count) as usize];
 		let mut best_t = limit;
 		let mut best_tri: Option<[Vec3; 3]> = None;
 
 		for triangle in indices.as_chunks::<3>().0 {
-			let a = Vec3::from(asset.vertices[base + triangle[0] as usize].position);
-			let b = Vec3::from(asset.vertices[base + triangle[1] as usize].position);
-			let c = Vec3::from(asset.vertices[base + triangle[2] as usize].position);
+			let corners = triangle.map(|index| Vec3::from(vertices[index as usize].position));
 
-			if let Some(t) = ray_triangle(local_origin, local_dir, [a, b, c])
+			if let Some(t) = ray_triangle(local_origin, local_dir, corners)
 				&& t <= best_t
 			{
 				best_t = t;
-				best_tri = Some([a, b, c]);
+				best_tri = Some(corners);
 			}
 		}
 
 		best_tri.map(|tri| (best_t, tri))
 	} else {
-		primitive.bvh.raycast(
-			local_origin,
-			local_dir,
-			local_inv,
-			limit,
-			&asset.vertices,
-			primitive.base_vertex,
-			&asset.indices,
-			primitive.first_index,
-			ray_box,
-			ray_triangle,
-		)
+		(primitive.bvh).raycast(local_origin, local_dir, limit, vertices, indices)
 	};
 
 	local_hit.map(|(t, [a, b, c])| {

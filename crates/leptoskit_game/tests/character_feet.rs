@@ -15,18 +15,23 @@ use figure::ROLLED;
 use figure::STANCE;
 use glam::Quat;
 use glam::Vec3;
+use leptoskit_3d::Asset;
 use leptoskit_3d::ClipLabel;
+use leptoskit_3d::ProceduralMaterial;
 use leptoskit_game::Body;
 use leptoskit_game::BodyNames;
 use leptoskit_game::Character;
 use leptoskit_game::CharacterController;
 use leptoskit_game::Collider;
+use leptoskit_game::ColliderShape;
 use leptoskit_game::Cue;
 use leptoskit_game::Entity;
+use leptoskit_game::MeshCollider;
 use leptoskit_game::Motion;
 use leptoskit_game::Motions;
 use leptoskit_game::Stage;
 use leptoskit_game::Transform3d;
+use leptoskit_game::TriangleMesh;
 use leptoskit_game::TwistNames;
 use leptoskit_game::World;
 use leptoskit_game::move_character;
@@ -76,7 +81,7 @@ fn adult(motion: &'static str) -> Character {
 
 /// Ground that rises by `grade` for each metre along `Z`, and by `rise` at
 /// `EDGE`.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Ground {
 	grade: f32,
 	rise: f32,
@@ -738,6 +743,53 @@ fn ground_of_any_shape_holds_a_foot() {
 
 /// Marks ground that moves.
 struct Lift;
+
+/// Makes every block in the world a model of the same size.
+fn blocks_to_models(world: &mut World) {
+	let mut blocks = Vec::new();
+	world.for_each_read::<(Entity, &Collider)>(|(entity, collider)| {
+		if let ColliderShape::Box { half_extents } = collider.shape {
+			blocks.push((entity, half_extents * 2.0));
+		}
+	});
+	assert!(!blocks.is_empty());
+
+	for (entity, size) in blocks {
+		let model = Asset::box_mesh(size.to_array(), ProceduralMaterial::new());
+		let mesh = TriangleMesh::new(model.pieces()).unwrap();
+		world.remove_component::<Collider>(entity);
+		world.insert_component(entity, MeshCollider::new(Arc::new(mesh)));
+	}
+}
+
+#[test]
+fn a_model_holds_feet_as_blocks_do() {
+	let slope = |grade, rise| Ground { grade, rise };
+
+	for ground in [
+		slope(0.0, 0.0),
+		slope(0.25, 0.0),
+		slope(-0.2, 0.0),
+		slope(0.1, 0.12),
+	] {
+		let on_blocks = walker(adult("walk"), ground);
+		let on_models = walker(adult("walk"), ground);
+		let climbs = [controlled(ground).0, controlled(ground).0];
+
+		for [mut on_blocks, mut on_models] in [[on_blocks, on_models], climbs] {
+			blocks_to_models(on_models.app.world_mut());
+
+			for step in 0..240 {
+				on_blocks.steps(1);
+				on_models.steps(1);
+				let joints = on_blocks.joints().into_iter().zip(on_models.joints());
+				let apart = joints.map(|(one, other)| one.distance(other));
+				let apart = apart.fold(0.0, f32::max);
+				assert!(apart < 1.0e-3, "{apart} apart at step {step} of {ground:?}");
+			}
+		}
+	}
+}
 
 #[test]
 fn feet_ride_on_ground_that_rises() {

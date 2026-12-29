@@ -32,7 +32,7 @@ mod animation;
 #[cfg(feature = "renderer")]
 mod asset;
 #[cfg(feature = "renderer")]
-mod bvh;
+pub mod bvh;
 #[cfg(feature = "renderer")]
 mod casters;
 #[cfg(feature = "renderer")]
@@ -110,6 +110,10 @@ pub mod world_systems;
 pub use asset::Asset;
 #[cfg(feature = "renderer")]
 pub use asset::ClipLabel;
+#[cfg(feature = "renderer")]
+pub use asset::Piece;
+#[cfg(feature = "renderer")]
+pub use bvh::BoxTree;
 #[cfg(feature = "renderer")]
 pub use compute_skin::ComputeSkinner;
 #[cfg(feature = "renderer")]

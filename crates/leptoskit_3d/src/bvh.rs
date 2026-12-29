@@ -1,56 +1,242 @@
-//! Flat, cache-friendly 8-bin Surface Area Heuristic (SAH) Bounding Volume
-//! Hierarchy for triangle meshes, built once per primitive at asset load time
-//! and traversed with zero heap allocations in primitive local space.
+//! A tree of boxes, so that a ray looks at the few triangles near its way and
+//! not at all of them.
+//!
+//! [`BoxTree`] is the tree itself, for anything that has bounds. It is split
+//! by the surface area heuristic (SAH) in eight bins, and goes through itself
+//! without allocating. Every model has one for each of its primitives, from
+//! when it loads, for picking.
+
+use std::ops::Range;
 
 use glam::Vec3;
 
 use crate::asset::Aabb;
 use crate::asset::Vertex;
+use crate::raycast::ray_box;
+use crate::raycast::ray_triangle;
 
 /// Primitives with at most this many triangles skip tree construction and
 /// test their triangles directly in local space.
 const MIN_BVH_TRIANGLES: usize = 16;
-/// Maximum triangles kept inside a BVH leaf node.
+/// As many things as this are not split any further.
 const LEAF_THRESHOLD: usize = 4;
+/// As many as this stay together when no split is worth it.
+const LARGEST_LEAF: usize = 8;
 /// Number of spatial SAH bins evaluated along each axis.
 const SAH_BINS: usize = 8;
+/// From this many splits down, each one halves what is left, whatever it
+/// costs, so that no tree is deeper than [`DEEPEST`].
+const HALVES_FROM: usize = 32;
+/// How many splits there are at most between the whole and any part of it.
+const DEEPEST: usize = 64;
 
-/// One 32-byte flat BVH node.
+/// One box of a tree, in 32 bytes.
 ///
-/// When `count == 0`, this is an interior node whose children live at
-/// `left_or_first` and `left_or_first + 1`. When `count > 0`, this is a leaf
-/// referencing `tri_indices[left_or_first..left_or_first + count]`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct BvhNode {
+/// When `count` is 0, it is split into the boxes at `left_or_first` and right
+/// after it. Otherwise it holds `count` things from `left_or_first` on.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Node {
 	min: [f32; 3],
 	left_or_first: u32,
 	max: [f32; 3],
 	count: u32,
 }
 
-impl BvhNode {
-	#[inline]
-	fn bounds(&self) -> Aabb {
-		Aabb {
-			min: Vec3::from(self.min),
-			max: Vec3::from(self.max),
-		}
+impl Node {
+	const fn items(&self) -> Range<usize> {
+		let first = self.left_or_first as usize;
+		first..first + self.count as usize
 	}
 }
 
-/// Flat SAH-BVH over one primitive's local-space triangles.
+/// Boxes in boxes, down to a few things each.
+///
+/// It knows the things only by their place in the order that
+/// [`new`](Self::new) returns.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct MeshBvh {
-	nodes: Vec<BvhNode>,
-	/// Indices of triangles (`0..tri_count`), partitioned in leaf order.
-	tri_indices: Vec<u32>,
+pub struct BoxTree {
+	nodes: Vec<Node>,
 }
 
+impl BoxTree {
+	/// A tree over things that lie between these corners, the lowest and the
+	/// highest. Also returns the order to put the things in: the first in
+	/// line is the one with the number that comes first.
+	#[must_use]
+	pub fn new(corners: impl IntoIterator<Item = [Vec3; 2]>) -> (Self, Vec<u32>) {
+		let corners = corners.into_iter().enumerate();
+		let mut items: Vec<Item> = corners
+			.map(|(index, [min, max])| Item {
+				index: index as u32,
+				bounds: Aabb { min, max },
+				middle: (min + max) * 0.5,
+			})
+			.collect();
+
+		if items.is_empty() {
+			return (Self::default(), Vec::new());
+		}
+
+		let mut nodes = Vec::with_capacity(items.len());
+		nodes.push(Node::default());
+		let everything = 0..items.len();
+		split(&mut nodes, &mut items, 0, everything, 0);
+		nodes.shrink_to_fit();
+
+		(
+			Self { nodes },
+			items.iter().map(|item| item.index).collect(),
+		)
+	}
+
+	/// Whether there is nothing in it.
+	#[must_use]
+	pub const fn is_empty(&self) -> bool {
+		self.nodes.is_empty()
+	}
+
+	/// The lowest and the highest corner of everything in it.
+	#[must_use]
+	pub fn corners(&self) -> [Vec3; 2] {
+		self.nodes.first().map_or([Vec3::ZERO; 2], |root| {
+			[Vec3::from(root.min), Vec3::from(root.max)]
+		})
+	}
+
+	/// How many bytes it takes.
+	#[must_use]
+	pub const fn size(&self) -> usize {
+		size_of::<Node>() * self.nodes.len()
+	}
+
+	/// Shows `found` the things in every box that is no further than
+	/// `furthest`, the nearer boxes first.
+	///
+	/// `distance` says how far a box is, from its lowest and highest corner,
+	/// or [`f32::INFINITY`] when it is of no interest. `found` gets places in
+	/// the order that [`new`](Self::new) returned, and returns how far a box is
+	/// still of interest, which may be less each time.
+	pub fn visit(
+		&self,
+		furthest: f32,
+		distance: impl Fn(Vec3, Vec3) -> f32,
+		mut found: impl FnMut(Range<usize>) -> f32,
+	) {
+		let away = |node: &Node| distance(Vec3::from(node.min), Vec3::from(node.max));
+		let mut furthest = furthest.min(f32::MAX);
+		let mut waiting = [(0_u32, 0.0_f32); DEEPEST + 1];
+		let mut count = 0;
+
+		if let Some(root) = self.nodes.first() {
+			waiting[0] = (0, away(root));
+			count = 1;
+		}
+
+		while count > 0 {
+			count -= 1;
+			let (index, at) = waiting[count];
+
+			if at > furthest {
+				continue;
+			}
+
+			let mut node = &self.nodes[index as usize];
+
+			while node.count == 0 {
+				let left = node.left_or_first;
+				let pair = [left, left + 1].map(|child| (child, away(&self.nodes[child as usize])));
+				let [near, far] = if pair[0].1 <= pair[1].1 {
+					pair
+				} else {
+					[pair[1], pair[0]]
+				};
+
+				if far.1 <= furthest {
+					waiting[count] = far;
+					count += 1;
+				}
+
+				if near.1 > furthest {
+					break;
+				}
+
+				node = &self.nodes[near.0 as usize];
+			}
+
+			if node.count > 0 {
+				furthest = found(node.items()).min(furthest);
+			}
+		}
+	}
+
+	/// Its boxes as numbers to store, eight for each, and back with
+	/// [`from_words`](Self::from_words).
+	pub fn words(&self) -> impl ExactSizeIterator<Item = [u32; 8]> {
+		self.nodes.iter().map(|node| {
+			let [min, max] = [node.min, node.max].map(|corner| corner.map(f32::to_bits));
+
+			[
+				min[0],
+				min[1],
+				min[2],
+				node.left_or_first,
+				max[0],
+				max[1],
+				max[2],
+				node.count,
+			]
+		})
+	}
+
+	/// A tree over `items` things from its [`words`](Self::words). `None` when
+	/// they are not those of a tree that can be gone through.
+	#[must_use]
+	pub fn from_words(words: impl IntoIterator<Item = [u32; 8]>, items: usize) -> Option<Self> {
+		let corner = |x, y, z| [x, y, z].map(f32::from_bits);
+		let nodes: Vec<Node> = words
+			.into_iter()
+			.map(|[a, b, c, left_or_first, x, y, z, count]| Node {
+				min: corner(a, b, c),
+				left_or_first,
+				max: corner(x, y, z),
+				count,
+			})
+			.collect();
+		let mut depths = vec![0; nodes.len()];
+
+		for (index, node) in nodes.iter().enumerate() {
+			if node.count > 0 {
+				let end = u64::from(node.left_or_first) + u64::from(node.count);
+
+				if end > items as u64 {
+					return None;
+				}
+
+				continue;
+			}
+
+			// The two halves of a box come after it, so there is no way round.
+			let left = node.left_or_first as usize;
+			let depth = depths[index] + 1;
+			let halves = depths.get_mut(left..left.checked_add(2)?)?;
+
+			if left <= index || depth > DEEPEST {
+				return None;
+			}
+
+			halves.fill(depth);
+		}
+
+		Some(Self { nodes })
+	}
+}
+
+/// Something in a tree, while it is built.
 #[derive(Clone, Copy)]
-struct TriInfo {
+struct Item {
 	index: u32,
 	bounds: Aabb,
-	centroid: Vec3,
+	middle: Vec3,
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +250,35 @@ impl Bin {
 		bounds: Aabb::EMPTY,
 		count: 0,
 	};
+
+	fn with(self, other: Self) -> Self {
+		Self {
+			bounds: self.bounds.union(other.bounds),
+			count: self.count + other.count,
+		}
+	}
+
+	/// How much it costs to look into it: something for each thing in it, as
+	/// often as a ray comes by.
+	fn cost(&self) -> f32 {
+		surface_area(&self.bounds) * self.count as f32
+	}
+}
+
+/// How the things along an axis are sorted into bins.
+#[derive(Clone, Copy)]
+struct Bins {
+	axis: usize,
+	from: f32,
+	/// How many there are to a metre.
+	scale: f32,
+}
+
+impl Bins {
+	fn of(self, item: &Item) -> usize {
+		let along = (item.middle[self.axis] - self.from) * self.scale;
+		(along as usize).min(SAH_BINS - 1)
+	}
 }
 
 #[inline]
@@ -76,13 +291,140 @@ fn surface_area(bounds: &Aabb) -> f32 {
 	2.0 * (d.x * d.y + d.y * d.z + d.z * d.x)
 }
 
-#[inline]
-fn axis_val(v: Vec3, axis: usize) -> f32 {
-	match axis {
-		0 => v.x,
-		1 => v.y,
-		_ => v.z,
+/// Fills in the node at `index` for the things in `range`, and splits them on.
+fn split(
+	nodes: &mut Vec<Node>,
+	items: &mut [Item],
+	index: usize,
+	range: Range<usize>,
+	depth: usize,
+) {
+	let mut bounds = Aabb::EMPTY;
+	let mut middles = Aabb::EMPTY;
+
+	for item in &items[range.clone()] {
+		bounds = bounds.union(item.bounds);
+		middles.grow(item.middle);
 	}
+
+	let count = range.len();
+	let plane = (count > LEAF_THRESHOLD && depth < HALVES_FROM)
+		.then(|| best_plane(&items[range.clone()], &bounds, &middles))
+		.flatten();
+	let is_leaf = count <= LEAF_THRESHOLD || (plane.is_none() && count <= LARGEST_LEAF);
+	let left = nodes.len() as u32;
+	nodes[index] = Node {
+		min: bounds.min.to_array(),
+		left_or_first: if is_leaf { range.start as u32 } else { left },
+		max: bounds.max.to_array(),
+		count: if is_leaf { count as u32 } else { 0 },
+	};
+
+	if is_leaf {
+		return;
+	}
+
+	let middle = range.start + divide(&mut items[range.clone()], plane, &middles);
+	nodes.extend([Node::default(); 2]);
+	split(nodes, items, left as usize, range.start..middle, depth + 1);
+	split(
+		nodes,
+		items,
+		left as usize + 1,
+		middle..range.end,
+		depth + 1,
+	);
+}
+
+/// Puts what is in the bins below `plane` first, or the lower half when there
+/// is none, and returns how many that are.
+fn divide(items: &mut [Item], plane: Option<(Bins, usize)>, middles: &Aabb) -> usize {
+	let Some((bins, plane)) = plane else {
+		let half = items.len() / 2;
+		let axis = (middles.max - middles.min).max_position();
+		items.select_nth_unstable_by(half, |a, b| a.middle[axis].total_cmp(&b.middle[axis]));
+
+		return half;
+	};
+
+	let (mut below, mut end) = (0, items.len());
+
+	while below < end {
+		if bins.of(&items[below]) < plane {
+			below += 1;
+		} else {
+			end -= 1;
+			items.swap(below, end);
+		}
+	}
+
+	below
+}
+
+/// The bins to split `items` by, and the first one of the upper part, if that
+/// is cheaper than to look at all of them. There is something in both parts.
+fn best_plane(items: &[Item], bounds: &Aabb, middles: &Aabb) -> Option<(Bins, usize)> {
+	let area = surface_area(bounds);
+	let mut best = None;
+	let mut least = items.len() as f32;
+
+	if area <= 1.0e-12 {
+		return None;
+	}
+
+	for axis in 0..3 {
+		let from = middles.min[axis];
+		let span = middles.max[axis] - from;
+
+		if span <= 1.0e-6 {
+			continue;
+		}
+
+		let mut bins = [Bin::EMPTY; SAH_BINS];
+		let sorted = Bins {
+			axis,
+			from,
+			scale: SAH_BINS as f32 / span,
+		};
+
+		for item in items {
+			let bin = sorted.of(item);
+			bins[bin] = bins[bin].with(Bin {
+				bounds: item.bounds,
+				count: 1,
+			});
+		}
+
+		// What is on the upper side of each plane, from the last one down.
+		let mut above = [Bin::EMPTY; SAH_BINS + 1];
+
+		for bin in (0..SAH_BINS).rev() {
+			above[bin] = above[bin + 1].with(bins[bin]);
+		}
+
+		let mut below = Bin::EMPTY;
+
+		for plane in 1..SAH_BINS {
+			below = below.with(bins[plane - 1]);
+			let above = above[plane];
+			let cost = 0.5 + (below.cost() + above.cost()) / area;
+
+			if below.count > 0 && above.count > 0 && cost < least {
+				least = cost;
+				best = Some((sorted, plane));
+			}
+		}
+	}
+
+	best
+}
+
+/// Flat SAH-BVH over one primitive's local-space triangles.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct MeshBvh {
+	tree: BoxTree,
+	/// Indices of triangles (`0..tri_count`), partitioned in leaf order.
+	tri_indices: Vec<u32>,
 }
 
 impl MeshBvh {
@@ -91,302 +433,64 @@ impl MeshBvh {
 	/// (`<= 16` triangles) where direct local-space scanning is already optimal.
 	#[must_use]
 	pub fn build(vertices: &[Vertex], base_vertex: u32, indices: &[u32]) -> Self {
-		let tri_count = indices.len() / 3;
-
-		if tri_count <= MIN_BVH_TRIANGLES {
+		if indices.len() / 3 <= MIN_BVH_TRIANGLES {
 			return Self::default();
 		}
 
-		let mut tris = Vec::with_capacity(tri_count);
 		let base = base_vertex as usize;
+		let corners = indices.as_chunks::<3>().0.iter().map(|triangle| {
+			let [a, b, c] =
+				triangle.map(|index| Vec3::from(vertices[base + index as usize].position));
 
-		for (tri_idx, tri) in indices.as_chunks::<3>().0.iter().enumerate() {
-			let a = Vec3::from(vertices[base + tri[0] as usize].position);
-			let b = Vec3::from(vertices[base + tri[1] as usize].position);
-			let c = Vec3::from(vertices[base + tri[2] as usize].position);
-			let min = a.min(b).min(c);
-			let max = a.max(b).max(c);
-
-			tris.push(TriInfo {
-				index: tri_idx as u32,
-				bounds: Aabb { min, max },
-				centroid: (min + max) * 0.5,
-			});
-		}
-
-		let mut nodes = Vec::with_capacity(tri_count);
-		nodes.push(BvhNode {
-			min: [0.0; 3],
-			left_or_first: 0,
-			max: [0.0; 3],
-			count: 0,
+			[a.min(b).min(c), a.max(b).max(c)]
 		});
-		build_recursive(&mut nodes, &mut tris, 0, 0, tri_count);
+		let (tree, tri_indices) = BoxTree::new(corners);
 
-		let tri_indices = tris.into_iter().map(|t| t.index).collect();
-		Self { nodes, tri_indices }
+		Self { tree, tri_indices }
 	}
 
 	/// Whether a BVH tree was built (false for tiny meshes).
 	#[inline]
-	pub fn is_empty(&self) -> bool {
-		self.nodes.is_empty()
+	pub const fn is_empty(&self) -> bool {
+		self.tree.is_empty()
 	}
 
-	/// Traverses the BVH in primitive local space using a zero-allocation stack
-	/// and front-to-back child ordering, returning `(t, [a, b, c])` for the
-	/// nearest hit within `max_t`.
-	#[allow(clippy::too_many_arguments)]
+	/// The nearest triangle a ray in primitive local space meets within
+	/// `max_t`, and where. `vertices` start with the primitive's own, and
+	/// `indices` are its own.
 	pub fn raycast(
 		&self,
 		origin: Vec3,
 		direction: Vec3,
-		inv_dir: Vec3,
 		max_t: f32,
 		vertices: &[Vertex],
-		base_vertex: u32,
 		indices: &[u32],
-		first_index: u32,
-		ray_box: fn(Vec3, Vec3, &Aabb, f32) -> Option<f32>,
-		ray_triangle: fn(Vec3, Vec3, [Vec3; 3]) -> Option<f32>,
 	) -> Option<(f32, [Vec3; 3])> {
-		if self.nodes.is_empty() {
-			return None;
-		}
+		let inverse = direction.recip();
+		let mut nearest = max_t;
+		let mut hit = None;
+		let distance =
+			|min, max| ray_box(origin, inverse, &Aabb { min, max }, max_t).unwrap_or(f32::INFINITY);
 
-		ray_box(origin, inv_dir, &self.nodes[0].bounds(), max_t)?;
+		self.tree.visit(max_t, distance, |places| {
+			for index in &self.tri_indices[places] {
+				let first = *index as usize * 3;
+				let corners = [0, 1, 2]
+					.map(|corner| Vec3::from(vertices[indices[first + corner] as usize].position));
 
-		let base = base_vertex as usize;
-		let idx_base = first_index as usize;
-		let mut nearest_t = max_t;
-		let mut nearest_tri: Option<[Vec3; 3]> = None;
-
-		let mut stack = [0_u32; 64];
-		let mut sp = 1_usize;
-
-		while sp > 0 {
-			sp -= 1;
-			let node = &self.nodes[stack[sp] as usize];
-
-			if node.count > 0 {
-				let start = node.left_or_first as usize;
-				let end = start + node.count as usize;
-
-				for &tri_idx in &self.tri_indices[start..end] {
-					let off = idx_base + tri_idx as usize * 3;
-					let a = Vec3::from(vertices[base + indices[off] as usize].position);
-
-					let b = Vec3::from(vertices[base + indices[off + 1] as usize].position);
-					let c = Vec3::from(vertices[base + indices[off + 2] as usize].position);
-
-					if let Some(t) = ray_triangle(origin, direction, [a, b, c])
-						&& t <= nearest_t
-					{
-						nearest_t = t;
-						nearest_tri = Some([a, b, c]);
-					}
-				}
-
-				continue;
-			}
-
-			let left = node.left_or_first;
-			let right = left + 1;
-			let hit_l = ray_box(
-				origin,
-				inv_dir,
-				&self.nodes[left as usize].bounds(),
-				nearest_t,
-			);
-			let hit_r = ray_box(
-				origin,
-				inv_dir,
-				&self.nodes[right as usize].bounds(),
-				nearest_t,
-			);
-
-			match (hit_l, hit_r) {
-				(Some(tl), Some(tr)) => {
-					// Push farther child first so nearer child pops first and tightens `nearest_t`.
-					if sp + 2 <= stack.len() {
-						if tl <= tr {
-							stack[sp] = right;
-							stack[sp + 1] = left;
-						} else {
-							stack[sp] = left;
-							stack[sp + 1] = right;
-						}
-
-						sp += 2;
-					}
-				}
-				(Some(_), None) => {
-					if sp < stack.len() {
-						stack[sp] = left;
-						sp += 1;
-					}
-				}
-				(None, Some(_)) => {
-					if sp < stack.len() {
-						stack[sp] = right;
-						sp += 1;
-					}
-				}
-				(None, None) => {}
-			}
-		}
-
-		nearest_tri.map(|tri| (nearest_t, tri))
-	}
-}
-
-fn build_recursive(
-	nodes: &mut Vec<BvhNode>,
-	tris: &mut [TriInfo],
-	node_idx: usize,
-	start: usize,
-	end: usize,
-) {
-	let count = end - start;
-	let mut bounds = Aabb::EMPTY;
-	let mut centroid_bounds = Aabb::EMPTY;
-
-	for tri in &tris[start..end] {
-		bounds = bounds.union(tri.bounds);
-		centroid_bounds.grow(tri.centroid);
-	}
-
-	nodes[node_idx].min = bounds.min.to_array();
-	nodes[node_idx].max = bounds.max.to_array();
-
-	if count <= LEAF_THRESHOLD {
-		nodes[node_idx].left_or_first = start as u32;
-		nodes[node_idx].count = count as u32;
-
-		return;
-	}
-
-	let parent_area = surface_area(&bounds);
-	let mut best_axis = None;
-	let mut best_split = 0.0_f32;
-	let mut best_cost = count as f32; // Leaf cost baseline (1.0 per triangle).
-
-	if parent_area > 1e-12 {
-		for axis in 0..3 {
-			let c_min = axis_val(centroid_bounds.min, axis);
-			let c_max = axis_val(centroid_bounds.max, axis);
-			let span = c_max - c_min;
-
-			if span <= 1e-6 {
-				continue;
-			}
-
-			let mut bins = [Bin::EMPTY; SAH_BINS];
-			let scale = SAH_BINS as f32 / span;
-
-			for tri in &tris[start..end] {
-				let b =
-					(((axis_val(tri.centroid, axis) - c_min) * scale) as usize).min(SAH_BINS - 1);
-				bins[b].count += 1;
-				bins[b].bounds = bins[b].bounds.union(tri.bounds);
-			}
-
-			let mut left_area = [0.0_f32; SAH_BINS - 1];
-			let mut left_count = [0_u32; SAH_BINS - 1];
-			let mut acc_bounds = Aabb::EMPTY;
-			let mut acc_count = 0_u32;
-
-			for i in 0..SAH_BINS - 1 {
-				acc_count += bins[i].count;
-				acc_bounds = acc_bounds.union(bins[i].bounds);
-				left_count[i] = acc_count;
-
-				left_area[i] = surface_area(&acc_bounds);
-			}
-
-			acc_bounds = Aabb::EMPTY;
-			acc_count = 0;
-
-			for i in (0..SAH_BINS - 1).rev() {
-				acc_count += bins[i + 1].count;
-				acc_bounds = acc_bounds.union(bins[i + 1].bounds);
-
-				if left_count[i] == 0 || acc_count == 0 {
-					continue;
-				}
-
-				let cost = 0.5
-					+ (left_area[i] * left_count[i] as f32
-						+ surface_area(&acc_bounds) * acc_count as f32)
-						/ parent_area;
-
-				if cost < best_cost {
-					best_cost = cost;
-					best_axis = Some(axis);
-					best_split = c_min + (i + 1) as f32 * (span / SAH_BINS as f32);
+				if let Some(t) = ray_triangle(origin, direction, corners)
+					&& t <= nearest
+				{
+					nearest = t;
+					hit = Some(corners);
 				}
 			}
-		}
-	}
 
-	let mid = if let Some(axis) = best_axis {
-		let mut left = start;
-		let mut right = end;
-
-		while left < right {
-			if axis_val(tris[left].centroid, axis) < best_split {
-				left += 1;
-			} else {
-				right -= 1;
-
-				tris.swap(left, right);
-			}
-		}
-
-		if left == start || left == end {
-			start + count / 2
-		} else {
-			left
-		}
-	} else {
-		// Degenerate centroids or SAH prefers leaf: split by longest centroid axis if large.
-		if count <= 8 {
-			nodes[node_idx].left_or_first = start as u32;
-			nodes[node_idx].count = count as u32;
-
-			return;
-		}
-
-		let extent = centroid_bounds.max - centroid_bounds.min;
-		let axis = if extent.x >= extent.y && extent.x >= extent.z {
-			0
-		} else if extent.y >= extent.z {
-			1
-		} else {
-			2
-		};
-
-		let mid_idx = start + count / 2;
-		tris[start..end].select_nth_unstable_by(count / 2, |a, b| {
-			axis_val(a.centroid, axis).total_cmp(&axis_val(b.centroid, axis))
+			nearest
 		});
-		mid_idx
-	};
 
-	let left_idx = nodes.len();
-	nodes[node_idx].left_or_first = left_idx as u32;
-	nodes[node_idx].count = 0;
-	let empty_node = BvhNode {
-		min: [0.0; 3],
-		left_or_first: 0,
-		max: [0.0; 3],
-		count: 0,
-	};
-	nodes.push(empty_node);
-	nodes.push(empty_node);
-
-	build_recursive(nodes, tris, left_idx, start, mid);
-	build_recursive(nodes, tris, left_idx + 1, mid, end);
+		hit.map(|corners| (nearest, corners))
+	}
 }
 
 #[cfg(test)]
@@ -432,34 +536,180 @@ mod tests {
 
 		let origin = Vec3::new(17.3, 24.6, 5.0);
 		let dir = Vec3::NEG_Z;
-		let hit = bvh.raycast(
-			origin,
-			dir,
-			dir.recip(),
-			100.0,
-			&vertices,
-			0,
-			&indices,
-			0,
-			crate::raycast::ray_box,
-			crate::raycast::ray_triangle,
-		);
+		let hit = bvh.raycast(origin, dir, 100.0, &vertices, &indices);
 		let (t, _) = hit.expect("should hit grid");
 		assert!((t - 5.0).abs() < 1e-4, "expected t=5.0, got {t}");
 
 		// Ray missing the grid returns None.
-		let miss = bvh.raycast(
-			Vec3::new(50.0, 50.0, 5.0),
-			dir,
-			dir.recip(),
-			100.0,
-			&vertices,
-			0,
-			&indices,
-			0,
-			crate::raycast::ray_box,
-			crate::raycast::ray_triangle,
-		);
+		let miss = bvh.raycast(Vec3::new(50.0, 50.0, 5.0), dir, 100.0, &vertices, &indices);
 		assert!(miss.is_none());
+	}
+
+	/// Boxes at random, from tiny to large, and some all in one place.
+	fn boxes(count: usize) -> Vec<[Vec3; 2]> {
+		let mut state = 1_u64;
+		let mut roll = |most: f32| {
+			state = state
+				.wrapping_mul(0x5851_f42d_4c95_7f2d)
+				.wrapping_add(0x1405_7b7e_f767_814f);
+			(state >> 40) as f32 / (1_u64 << 24) as f32 * most
+		};
+
+		(0..count)
+			.map(|index| {
+				let from = if index % 5 == 0 {
+					Vec3::ONE
+				} else {
+					Vec3::new(roll(50.0), roll(5.0), roll(50.0))
+				};
+				let size = [0.01, 1.0, 20.0][index % 3];
+				[from, from + Vec3::new(roll(size), roll(size), roll(size))]
+			})
+			.collect()
+	}
+
+	/// How far a box is from the origin.
+	fn away(min: Vec3, max: Vec3) -> f32 {
+		min.max(-max).max(Vec3::ZERO).length()
+	}
+
+	#[test]
+	fn everything_is_in_the_tree_once_and_in_its_boxes() {
+		for count in [0, 1, 4, 5, 9, 1_000] {
+			let boxes = boxes(count);
+			let (tree, order) = BoxTree::new(boxes.iter().copied());
+			let mut sorted = order.clone();
+			sorted.sort_unstable();
+			assert!(sorted.into_iter().eq(0..count as u32));
+			assert_eq!(tree.is_empty(), count == 0);
+
+			let mut seen = Vec::new();
+			tree.visit(f32::INFINITY, away, |places| {
+				seen.extend(places);
+				f32::INFINITY
+			});
+			seen.sort_unstable();
+			assert!(seen.into_iter().eq(0..count));
+
+			for node in tree.nodes.iter().filter(|node| node.count > 0) {
+				for place in node.items() {
+					let [min, max] = boxes[order[place] as usize];
+					assert!(min.cmpge(Vec3::from(node.min)).all());
+					assert!(max.cmple(Vec3::from(node.max)).all());
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn only_what_is_near_enough_is_looked_at() {
+		let boxes = boxes(3_000);
+		let (tree, order) = BoxTree::new(boxes.iter().copied());
+		let near = |place: usize| {
+			let [min, max] = boxes[order[place] as usize];
+			away(min, max)
+		};
+		let mut seen = Vec::new();
+		tree.visit(9.0, away, |places| {
+			seen.extend(places.filter(|place| near(*place) <= 9.0));
+			9.0
+		});
+		let there = (0..boxes.len()).filter(|place| near(*place) <= 9.0);
+		seen.sort_unstable();
+		assert!(seen.len() > 50 && seen.into_iter().eq(there));
+
+		// The nearest one is found without a look at most of the others.
+		let mut nearest = f32::INFINITY;
+		let mut looked_at = 0;
+		tree.visit(nearest, away, |places| {
+			looked_at += places.len();
+			nearest = places.map(near).fold(nearest, f32::min);
+			nearest
+		});
+		let least = (0..boxes.len()).map(near).fold(f32::INFINITY, f32::min);
+		assert_eq!(nearest, least);
+		assert!(looked_at < 300, "{looked_at}");
+
+		// From either end, what is near comes first.
+		for from in [-60.0, 60.0] {
+			let away = |min: Vec3, max: Vec3| (min.x - from).max(from - max.x);
+			let mut first = None;
+			tree.visit(f32::INFINITY, away, |mut places| {
+				first = first.or_else(|| places.next());
+				f32::INFINITY
+			});
+			let [min, max] = boxes[order[first.unwrap()] as usize];
+			let least = boxes.iter().map(|[min, max]| away(*min, *max));
+			let least = least.fold(f32::INFINITY, f32::min);
+			assert!(away(min, max) < least + 5.0, "{min} {max} from {from}");
+		}
+	}
+
+	/// How many splits there are from the root of these nodes to the deepest.
+	fn deepest(nodes: &[Node]) -> usize {
+		let mut depths = vec![0; nodes.len()];
+
+		for (index, node) in nodes.iter().enumerate() {
+			let depth = depths[index] + 1;
+
+			if node.count == 0 {
+				depths[node.left_or_first as usize..][..2].fill(depth);
+			}
+		}
+
+		depths.into_iter().max().unwrap()
+	}
+
+	#[test]
+	fn far_down_each_split_halves_what_is_left() {
+		let from = |depth: usize| {
+			let items = boxes(1_000).into_iter().map(|[min, max]| Item {
+				index: 0,
+				bounds: Aabb { min, max },
+				middle: (min + max) * 0.5,
+			});
+			let mut nodes = vec![Node::default()];
+			split(
+				&mut nodes,
+				&mut items.collect::<Vec<_>>(),
+				0,
+				0..1_000,
+				depth,
+			);
+			deepest(&nodes)
+		};
+		// A thousand things are eight or fewer after seven halves.
+		assert_eq!(from(HALVES_FROM), 7);
+		assert!(from(0) > 10, "{} splits by what is cheapest", from(0));
+	}
+
+	#[test]
+	fn is_the_same_from_words_and_refuses_others() {
+		let (tree, _) = BoxTree::new(boxes(500));
+		let words: Vec<_> = tree.words().collect();
+		assert_eq!(BoxTree::from_words(words.clone(), 500), Some(tree));
+		assert_eq!(BoxTree::from_words(words.clone(), 499), None, "one too few");
+		assert_eq!(BoxTree::from_words([], 0), Some(BoxTree::default()));
+
+		let with = |index: usize, left_or_first: u32| {
+			let mut words = words.clone();
+			words[index][3] = left_or_first;
+			BoxTree::from_words(words, 500)
+		};
+		let last = words.len() as u32 - 1;
+		assert_eq!(with(0, 0), None, "it would go round");
+		assert_eq!(with(0, last), None, "half of it is not there");
+		assert_eq!(with(0, u32::MAX), None);
+
+		// Each box is in the one before it.
+		let chain = |depth: u32| {
+			let leaf = [0, 0, 0, 0, 0, 0, 0, 1];
+			let whole = [0, 0, 0, 1, 0, 0, 0, 0];
+			let halves = (1..depth).flat_map(|at| [leaf, [0, 0, 0, at * 2 + 1, 0, 0, 0, 0]]);
+			let boxes = [whole].into_iter().chain(halves).chain([leaf; 2]);
+			BoxTree::from_words(boxes, 1)
+		};
+		assert!(chain(DEEPEST as u32).is_some());
+		assert_eq!(chain(DEEPEST as u32 + 1), None, "further down than any");
 	}
 }

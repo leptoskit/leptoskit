@@ -60,7 +60,9 @@
 //! It lies on slopes, goes over steps, and lands where the ground will be. When
 //! a leg cannot reach, its heel comes up if it was about to, and otherwise the
 //! hips come down. The ground is every [`Collider`](crate::Collider) that is
-//! neither a sensor nor a person; [`Character::stand_on`] narrows that down.
+//! neither a sensor nor a person, and every
+//! [`MeshCollider`](crate::MeshCollider); [`Character::stand_on`] narrows that
+//! down.
 //!
 //! When a foot stands is never guessed while the game runs. A tool finds out
 //! once, with [`Body::find_contacts`], and stores it with the clip:

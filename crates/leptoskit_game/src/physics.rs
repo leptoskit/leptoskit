@@ -7,6 +7,8 @@
 use glam::Quat;
 use glam::Vec3;
 
+use crate::collider_index::Form;
+use crate::collider_index::Placed;
 use crate::collider_index::Sweep;
 use crate::ecs::Entity;
 use crate::ecs::GameApp;
@@ -17,6 +19,7 @@ use crate::ecs::Time;
 use crate::ecs::hash::FastMap;
 use crate::ecs::hash::FastSet;
 use crate::hierarchy::Transform3d;
+use crate::triangle_mesh::MeshCollider;
 use crate::world::World;
 
 /// Rigid-body motion class.
@@ -300,6 +303,21 @@ pub struct PhysicsRaycastHit {
 	pub point: Vec3,
 	/// Outward surface normal at `point`.
 	pub normal: Vec3,
+	/// Which triangle of a [`MeshCollider`] it is, for
+	/// [`TriangleMesh::triangle`](crate::TriangleMesh::triangle) and
+	/// [`TriangleMesh::material`](crate::TriangleMesh::material). `None` for a
+	/// [`Collider`].
+	pub triangle: Option<u32>,
+}
+
+impl PhysicsRaycastHit {
+	/// The name that the material of the triangle it hit has in the model, so
+	/// that a step on wood can sound like one. `None` for a [`Collider`].
+	#[must_use]
+	pub fn material<'a>(&self, world: &'a World) -> Option<&'a str> {
+		let collider = world.get_component::<MeshCollider>(self.entity)?;
+		collider.mesh.material(self.triangle?)
+	}
 }
 
 /// Kinematic character controller with slope limits, step-up climbing, and
@@ -1149,7 +1167,7 @@ fn capsule_segment(pos: Vec3, rot: Quat, half_height: f32) -> (Vec3, Vec3) {
 }
 
 #[inline]
-fn closest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
+pub(crate) fn closest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
 	let ab = b - a;
 	let denom = ab.length_squared();
 
@@ -1161,7 +1179,7 @@ fn closest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
 	a + ab * t
 }
 
-fn closest_points_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec3) {
+pub(crate) fn closest_points_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec3) {
 	let da = a1 - a0;
 	let db = b1 - b0;
 	let diff = a0 - b0;
@@ -1221,51 +1239,42 @@ pub fn physics_raycast(
 	layer_mask: u32,
 ) -> Option<PhysicsRaycastHit> {
 	let sweep = Sweep::new(origin, direction.try_normalize()?, 0.0);
-	first_touched(world, &sweep, max_distance, layer_mask, |shape| shape)
+	first_touched(world, &sweep, max_distance, layer_mask)
 }
 
-/// The first collider of `layer_mask` that `sweep` touches, where `grown` makes
-/// up for the size of what is swept. Of two at once, it is the one that
-/// queries come to first.
+/// The first collider of `layer_mask` that `sweep` touches, and where its
+/// middle is then. Of two at once, it is the one that queries come to first.
 fn first_touched(
 	world: &World,
 	sweep: &Sweep,
 	max_distance: f32,
 	layer_mask: u32,
-	grown: impl Fn(ColliderShape) -> ColliderShape,
 ) -> Option<PhysicsRaycastHit> {
 	let mut furthest = max_distance.max(0.0);
 	let mut best: Option<PhysicsRaycastHit> = None;
+	let mut first = None;
 
 	world.colliders().along(sweep, furthest, |placed| {
 		if placed.layer & layer_mask == 0 {
 			return furthest;
 		}
 
-		let shape = grown(placed.shape);
-		let hit = ray_vs_shape(
-			sweep.from,
-			sweep.way,
-			furthest,
-			placed.at,
-			placed.turn,
-			shape,
-		);
-		let Some((distance, normal)) = hit else {
+		let Some((distance, normal, triangle)) = touch(placed, sweep, furthest) else {
 			return furthest;
 		};
+		let place = in_line(world, placed);
 		let is_first = distance < furthest
-			|| best.is_some_and(|best| {
-				distance == best.distance && world.order(placed.entity) < world.order(best.entity)
-			});
+			|| (distance == furthest && first.is_some_and(|first| place < first));
 
 		if is_first {
 			furthest = distance;
+			first = Some(place);
 			best = Some(PhysicsRaycastHit {
-				entity: placed.entity,
+				entity: placed.whose.entity,
 				distance,
 				point: sweep.from + sweep.way * distance,
 				normal,
+				triangle,
 			});
 		}
 
@@ -1273,6 +1282,29 @@ fn first_touched(
 	});
 
 	best
+}
+
+/// Queries come to colliders in this order.
+fn in_line(world: &World, placed: &Placed) -> impl Ord + Copy + use<> {
+	(world.order(placed.whose.entity), placed.whose.is_mesh)
+}
+
+/// How far on `sweep` touches it within `furthest`, the normal there, and the
+/// triangle if it has any.
+fn touch(placed: &Placed, sweep: &Sweep, furthest: f32) -> Option<(f32, Vec3, Option<u32>)> {
+	let Placed { at, turn, form, .. } = placed;
+
+	match form {
+		Form::Shape(shape) => {
+			let shape = grown(*shape, sweep.radius);
+			let hit = ray_vs_shape(sweep.from, sweep.way, furthest, *at, *turn, shape);
+			hit.map(|(distance, normal)| (distance, normal, None))
+		}
+		Form::Mesh(mesh) => {
+			let touch = mesh.first(&sweep.seen_from(*at, *turn), furthest)?;
+			Some((touch.distance, *turn * touch.normal, Some(touch.triangle)))
+		}
+	}
 }
 
 /// Sweeps a sphere of `radius` along `(origin, direction)` up to `max_distance`
@@ -1291,9 +1323,7 @@ pub fn physics_sphere_cast(
 ) -> Option<PhysicsRaycastHit> {
 	let radius = radius.max(1.0e-4);
 	let sweep = Sweep::new(origin, direction.try_normalize()?, radius);
-	let hit = first_touched(world, &sweep, max_distance, layer_mask, |shape| {
-		grown(shape, radius)
-	})?;
+	let hit = first_touched(world, &sweep, max_distance, layer_mask)?;
 
 	Some(PhysicsRaycastHit {
 		point: hit.point - hit.normal * radius,
@@ -1471,7 +1501,7 @@ struct Around {
 	entity: Entity,
 	lowest: Vec3,
 	highest: Vec3,
-	solids: Vec<(Entity, Posed)>,
+	solids: Vec<Placed>,
 }
 
 impl Around {
@@ -1490,31 +1520,61 @@ impl Around {
 		world: &World,
 		lowest: Vec3,
 		highest: Vec3,
-	) -> impl Iterator<Item = &Posed> {
+	) -> impl Iterator<Item = &Placed> {
 		if lowest.cmplt(self.lowest).any() || highest.cmpgt(self.highest).any() {
 			self.look(world, lowest - ROOM, highest + ROOM);
 		}
 
-		self.solids.iter().map(|(_, solid)| solid)
+		self.solids.iter()
 	}
 
 	fn look(&mut self, world: &World, lowest: Vec3, highest: Vec3) {
 		(self.lowest, self.highest) = (lowest, highest);
 		self.solids.clear();
 		world.colliders().near(lowest, highest, |placed| {
-			if placed.is_sensor || placed.entity == self.entity {
+			if placed.is_sensor || placed.whose.entity == self.entity {
 				return;
 			}
 
-			let solid = Posed {
-				pos: placed.at,
-				rot: placed.turn.normalize(),
-				shape: placed.shape,
-			};
-			self.solids.push((placed.entity, solid));
+			self.solids.push(Placed {
+				turn: placed.turn.normalize(),
+				..placed.clone()
+			});
 		});
 		self.solids
-			.sort_unstable_by_key(|(entity, _)| world.order(*entity));
+			.sort_unstable_by_key(|solid| in_line(world, solid));
+	}
+}
+
+/// Which way and how far an upright capsule at `at` has to go to be out of
+/// `solid`, if it is in there.
+fn way_out(at: Vec3, radius: f32, half_height: f32, solid: &Placed) -> Option<(Vec3, f32)> {
+	match &solid.form {
+		Form::Shape(shape) => {
+			let character = Posed {
+				pos: at,
+				rot: Quat::IDENTITY,
+				shape: ColliderShape::Capsule {
+					radius,
+					half_height,
+				},
+			};
+			let solid = Posed {
+				pos: solid.at,
+				rot: solid.turn,
+				shape: *shape,
+			};
+			let (_, inwards, depth) = narrowphase(&character, &solid)?;
+
+			Some((-inwards, depth))
+		}
+		Form::Mesh(mesh) => {
+			let ends = [-half_height, half_height]
+				.map(|height| solid.turn.conjugate() * (at + Vec3::Y * height - solid.at));
+			let contact = mesh.deepest(ends, radius)?;
+
+			Some((solid.turn * contact.normal, contact.depth))
+		}
 	}
 }
 
@@ -1548,20 +1608,14 @@ fn collide_and_slide(
 		let mut ground_normal = Vec3::Y;
 
 		for _ in 0..4 {
-			let character = Posed {
-				pos: p,
-				rot: Quat::IDENTITY,
-				shape: ColliderShape::Capsule {
-					radius: ctrl.radius + ctrl.skin_width,
-					half_height: ctrl.half_height,
-				},
-			};
+			let from = p;
 			let mut depenetrated = false;
 
-			for obs in around.reaching(world, p - body, p + body) {
-				if let Some((_, normal_char_to_obs, pen)) = narrowphase(&character, obs) {
-					let push = -normal_char_to_obs; // out of obstacle
-					p += push * pen;
+			for solid in around.reaching(world, p - body, p + body) {
+				if let Some((push, depth)) =
+					way_out(from, ctrl.radius + ctrl.skin_width, ctrl.half_height, solid)
+				{
+					p += push * depth;
 					hit_any = true;
 					depenetrated = true;
 
