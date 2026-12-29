@@ -979,6 +979,12 @@ impl World {
 			})
 	}
 
+	/// Asks for another frame, though nothing in the scene changed.
+	#[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
+	pub(crate) fn ask_for_frame(&mut self) {
+		self.changed = true;
+	}
+
 	/// How many nodes the scene has.
 	pub fn node_count(&self) -> usize {
 		self.nodes.len()

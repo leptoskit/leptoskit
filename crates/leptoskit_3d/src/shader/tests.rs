@@ -16,9 +16,11 @@ use naga::MathFunction;
 use naga::ShaderStage;
 use naga::Statement;
 use naga::TypeInner;
+use naga::back::PipelineConstants;
 use naga::back::glsl;
 use naga::back::hlsl;
 use naga::back::msl;
+use naga::back::pipeline_constants::process_overrides;
 use naga::back::spv;
 use naga::valid::Capabilities;
 use naga::valid::ModuleInfo;
@@ -369,39 +371,63 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 	];
 
 	for (name, source) in shaders {
-		let module = naga::front::wgsl::parse_str(source)
-			.unwrap_or_else(|error| panic!("{}", error.emit_to_string_with_path(source, name)));
-		let info = Validator::new(
-			ValidationFlags::all(),
-			Capabilities::SHADER_FLOAT16_IN_FLOAT32,
-		)
-		.validate(&module)
-		.unwrap_or_else(|error| panic!("{}", error.emit_to_string_with_path(source, name)));
-
-		msl::write_string(
-			&module,
-			&info,
-			&msl::Options {
-				lang_version: (2, 3),
-				..msl::Options::default()
-			},
-			&msl::PipelineOptions::default(),
-		)
-		.unwrap_or_else(|error| panic!("{name} as MSL: {error}"));
-		spv::write_vec(&module, &info, &spv::Options::default(), None)
-			.unwrap_or_else(|error| panic!("{name} as SPIR-V: {error}"));
-		let mut hlsl_source = String::new();
-		hlsl::Writer::new(
-			&mut hlsl_source,
-			&hlsl::Options {
-				shader_model: hlsl::ShaderModel::V6_0,
-				..hlsl::Options::default()
-			},
-			&hlsl::PipelineOptions::default(),
-		)
-		.write(&module, &info, None)
-		.unwrap_or_else(|error| panic!("{name} as HLSL: {error}"));
+		translate_modern(name, source, &PipelineConstants::default());
 	}
+
+	// The pipelines for scenes with lamps and no shadows.
+	let without = PipelineConstants::from_iter([("SHADOW_MAPS".into(), 0.0)]);
+	translate_modern("shader_forward_plus.wgsl", &forward_plus, &without);
+}
+
+/// Water, haze, and particles have shaders of their own, and light them with
+/// the mesh shader's `sun_visibility`.
+#[test]
+fn a_shader_without_the_meshs_modules_can_ask_for_the_sun() {
+	let source = concat!(
+		include_str!("shadows_cascaded.wgsl"),
+		r"
+@fragment
+fn fs_haze(@location(0) at: vec4<f32>) -> @location(0) vec4<f32> {
+	return vec4<f32>(sun_visibility(at.xyz, vec3<f32>(0.0), at.w));
+}
+"
+	);
+
+	for shadows in [0.0, 1.0] {
+		let constants = PipelineConstants::from_iter([("SHADOW_MAPS".into(), shadows)]);
+		translate_modern("shadows_cascaded.wgsl alone", source, &constants);
+	}
+}
+
+/// Writes a shader in each language of the modern tier, with these constants.
+fn translate_modern(name: &str, source: &str, constants: &PipelineConstants) {
+	let (module, info) = parse(name, source);
+	let (module, info) = process_overrides(&module, &info, None, constants)
+		.unwrap_or_else(|error| panic!("{name} with {constants:?}: {error}"));
+
+	msl::write_string(
+		&module,
+		&info,
+		&msl::Options {
+			lang_version: (2, 3),
+			..msl::Options::default()
+		},
+		&msl::PipelineOptions::default(),
+	)
+	.unwrap_or_else(|error| panic!("{name} as MSL: {error}"));
+	spv::write_vec(&module, &info, &spv::Options::default(), None)
+		.unwrap_or_else(|error| panic!("{name} as SPIR-V: {error}"));
+	let mut hlsl_source = String::new();
+	hlsl::Writer::new(
+		&mut hlsl_source,
+		&hlsl::Options {
+			shader_model: hlsl::ShaderModel::V6_0,
+			..hlsl::Options::default()
+		},
+		&hlsl::PipelineOptions::default(),
+	)
+	.write(&module, &info, None)
+	.unwrap_or_else(|error| panic!("{name} as HLSL: {error}"));
 }
 
 #[test]

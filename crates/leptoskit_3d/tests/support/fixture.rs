@@ -751,6 +751,48 @@ pub fn blended_textured_quad() -> Vec<u8> {
 	))
 }
 
+/// A double-sided card `size` metres square, lying level at the origin, whose
+/// white texture is `texels` square, with mipmaps. Its material cuts it out
+/// wherever `solid(column, row)` is false.
+pub fn cutout_card(size: f32, texels: u32, solid: impl Fn(u32, u32) -> bool) -> Vec<u8> {
+	let mut builder = Builder::default();
+	let half = size * 0.5;
+	let positions = vec![
+		-half, 0.0, half, half, 0.0, half, half, 0.0, -half, -half, 0.0, -half,
+	];
+	let normals = [0.0, 1.0, 0.0].repeat(4);
+	let uvs = vec![0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+	let indices: Vec<u16> = vec![0, 1, 2, 0, 2, 3];
+	let position = builder.floats(&positions, 3, true);
+	let normal = builder.floats(&normals, 3, false);
+	let uv = builder.floats(&uvs, 2, false);
+
+	let index = builder.u16s(&indices, 1);
+	let rgba: Vec<u8> = (0..texels * texels)
+		.flat_map(|texel| {
+			let alpha = if solid(texel % texels, texel / texels) {
+				255
+			} else {
+				0
+			};
+			[255, 255, 255, alpha]
+		})
+		.collect();
+	let uri = format!(
+		"data:image/png;base64,{}",
+		base64(&png_rgba(texels, texels, &rgba))
+	);
+	builder.glb(&format!(
+		r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"name":"card","mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{uv}}},"indices":{index},"material":0}}]}}],
+"images":[{{"uri":"{uri}"}}],
+"textures":[{{"source":0}}],
+"materials":[{{"name":"leaves","pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}},"alphaMode":"MASK","alphaCutoff":0.5,"doubleSided":true}}]"#
+	))
+}
+
 /// Like [`lit_sphere`] with `doubleSided: true`, so mirrored negative-scale
 /// transforms stay visible in mesh rendering for knockout hull tests.
 pub fn double_sided_sphere(segments: usize) -> Vec<u8> {

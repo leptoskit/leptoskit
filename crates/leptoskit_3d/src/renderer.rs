@@ -12,7 +12,13 @@ use glam::Vec4;
 
 use crate::asset::Aabb;
 use crate::asset::AlphaMode;
+use crate::casters::Caster;
+use crate::casters::CasterList;
+use crate::casters::CasterRecord;
+use crate::casters::CasterVolumes;
+use crate::casters::FrameCasters;
 use crate::gpu::Error;
+use crate::gpu::ForwardPlus;
 use crate::gpu::Gpu;
 use crate::gpu::Pipelines;
 use crate::gpu::Shared;
@@ -30,6 +36,7 @@ use crate::ibl::HdrImage;
 use crate::ibl::IblBaker;
 use crate::ibl::probe_to_sh_uniforms;
 use crate::lighting::ModernLightingState;
+use crate::lighting::ShadowPlan;
 use crate::post::HdrPostProcessor;
 use crate::protocol::Backdrop;
 use crate::protocol::Blend;
@@ -38,6 +45,7 @@ use crate::protocol::Print;
 use crate::protocol::PrintMode;
 use crate::protocol::PrintOverride;
 use crate::protocol::Shading;
+use crate::protocol::ShadowConfig;
 use crate::protocol::Style;
 use crate::raycast;
 use crate::upload::*;
@@ -79,7 +87,7 @@ pub const MAX_VIEWS: usize = 4;
 /// device may ask of a dynamic uniform offset. `StereoView` in
 /// `shader/view_stereo.wgsl` is padded the same way.
 pub(crate) const GLOBALS_STRIDE: u64 = (size_of::<GlobalsUniform>() as u64).next_multiple_of(256);
-const NONE: u32 = u32::MAX;
+pub(crate) const NONE: u32 = u32::MAX;
 
 /// One view of the scene: where it looks from, how it projects, and the
 /// part of the target it fills.
@@ -232,6 +240,10 @@ pub struct FrameStats {
 	pub shadows: u32,
 	/// Ink outline draw calls, per view.
 	pub outlines: u32,
+	/// Draw calls in all of the shadow maps together.
+	pub shadow_draws: u32,
+	/// Triangles drawn in all of the shadow maps together.
+	pub shadow_triangles: u64,
 }
 
 #[repr(C)]
@@ -426,6 +438,13 @@ fn part_ink_print(
 	[red, green, blue, weight]
 }
 
+/// Whether what is behind a part shows through it.
+fn is_blended(material: &crate::asset::Material, overrides: &crate::world::Overrides) -> bool {
+	material.alpha == AlphaMode::Blend
+		|| overrides.color[3] * overrides.opacity < 1.0
+		|| overrides.blend == Blend::Additive
+}
+
 /// A part's line as its instance record carries it: its colour, and its
 /// weight, 0 for none. Unlit, blended, and additive parts have none unless
 /// the guest set one, and a scene without ink has none at all.
@@ -595,19 +614,26 @@ struct ViewScale {
 
 /// What every view can see, the first view's eye for sorting, and the scene's
 /// ink with how large things look in each view.
-struct Sight {
+struct Sight<'a> {
 	frustums: [Frustum; MAX_VIEWS],
 	eye: Mat4,
 	ink: Option<Ink>,
 	print: Option<Print>,
 	scales: [ViewScale; MAX_VIEWS],
 	views: usize,
+	/// What can cast into each shadow map; no maps when shadows are off.
+	casts: &'a CasterVolumes,
 }
 
-impl Sight {
+impl Sight<'_> {
 	/// The mirror and main view can see different geometry. Batched
-	/// instances take the union of their views.
-	fn visibility(&self, bounds: &Aabb) -> u8 {
+	/// instances take the union of their views, and so does a part whose bounds
+	/// can't be trusted.
+	fn visibility(&self, bounds: &Aabb, unbounded: bool) -> u8 {
+		if unbounded {
+			return u8::MAX;
+		}
+
 		if self.views == 1 {
 			return u8::from(self.frustums[0].sees(bounds));
 		}
@@ -617,6 +643,16 @@ impl Sight {
 			.fold(0u8, |mask, (index, frustum)| {
 				mask | (u8::from(frustum.sees(bounds)) << index)
 			})
+	}
+
+	/// The shadow maps that something at `bounds` may shade, one bit each, or all
+	/// of them where its bounds can't be trusted.
+	fn shadow_maps(&self, bounds: &Aabb, unbounded: bool) -> u32 {
+		if unbounded {
+			self.casts.all()
+		} else {
+			self.casts.holding(bounds)
+		}
 	}
 
 	fn sees(&self, bounds: &Aabb) -> bool {
@@ -846,7 +882,12 @@ const SHADOW_MIN_RADIUS: f32 = 0.05;
 
 /// The soft shadow under a model with `bounds` standing at `ground`, if it
 /// casts one any view sees. It fades as the model rises.
-fn shadow_record(bounds: Aabb, ground: f32, opacity: f32, sight: &Sight) -> Option<ShadowRecord> {
+fn shadow_record(
+	bounds: Aabb,
+	ground: f32,
+	opacity: f32,
+	sight: &Sight<'_>,
+) -> Option<ShadowRecord> {
 	if opacity <= 0.0 || bounds.is_empty() {
 		return None;
 	}
@@ -897,6 +938,8 @@ struct FrameScratch {
 	ids: Vec<crate::protocol::NodeId>,
 	joints: Vec<Mat4>,
 	culled: u32,
+	/// What casts shadows. Never among `items`: most of it is out of view.
+	casters: CasterList,
 }
 
 impl FrameScratch {
@@ -983,7 +1026,14 @@ impl FrameScratch {
 
 	/// Collects every visible primitive of every instance directly from
 	/// `world` with zero clones, culling what no view sees.
-	fn build(&mut self, world: &World, shared: &Shared, gpu: &Gpu, views: &[ViewParams]) {
+	fn build(
+		&mut self,
+		world: &World,
+		shared: &Shared,
+		gpu: &Gpu,
+		views: &[ViewParams],
+		casts: &CasterVolumes,
+	) {
 		self.items.clear();
 		self.texels.clear();
 		self.print_extras.clear();
@@ -992,6 +1042,7 @@ impl FrameScratch {
 		self.shadow_records.clear();
 		self.assets.clear();
 		self.asset_index.clear();
+		self.casters.clear();
 
 		// Texel 0 is never a valid offset, so a zeroed record reads nothing.
 		self.texels.push([0.0; 4]);
@@ -1022,6 +1073,7 @@ impl FrameScratch {
 			print,
 			scales,
 			views: views.len(),
+			casts,
 		};
 		let shadow = world.settings.light.shadow;
 
@@ -1101,7 +1153,7 @@ impl FrameScratch {
 		instance: &crate::world::Instance,
 		pose: &crate::animation::Pose,
 		time: f64,
-		sight: &Sight,
+		sight: &Sight<'_>,
 		figure: u32,
 	) -> Aabb {
 		let slot = self.asset_slot(shared, gpu, asset);
@@ -1156,12 +1208,35 @@ impl FrameScratch {
 		bounds
 	}
 
-	/// Adds one primitive's draw unless no view sees it, returning its bounds.
+	/// Adds one primitive to the shadow `maps`, one bit each, if any.
+	fn cast(
+		&mut self,
+		maps: u32,
+		part: &Part<'_>,
+		primitive: &crate::asset::Primitive,
+		morph: u32,
+	) {
+		if maps == 0 {
+			return;
+		}
+
+		let material = &part.asset.materials[primitive.material];
+		let cutout = matches!(material.alpha, AlphaMode::Mask(_)).then_some(primitive.material);
+		let skinned = primitive.skin_base.is_some() && part.skinned_bounds.is_some();
+		let world = &part.instance.world[part.index];
+		let record = CasterRecord::new(world, [part.joints, morph]);
+		self.casters.push(Caster::new(
+			maps, part.slot, primitive, skinned, cutout, record,
+		));
+	}
+
+	/// Adds one primitive's draw unless no view sees it, and its shadow unless
+	/// no shadow map needs it, returning its bounds.
 	fn build_primitive(
 		&mut self,
 		part: &Part<'_>,
 		primitive: &crate::asset::Primitive,
-		sight: &Sight,
+		sight: &Sight<'_>,
 	) -> Aabb {
 		let index = part.index;
 		let skinned = primitive.skin_base.is_some() && part.skinned_bounds.is_some();
@@ -1175,15 +1250,22 @@ impl FrameScratch {
 		// Weights outside 0 to 1 can push vertices past the bounds the loader
 		// measured, so such parts are never culled.
 		let unusual = weights.iter().any(|weight| !(0.0..=1.0).contains(weight));
+		let view_mask = sight.visibility(&bounds, unusual);
+		let seen = view_mask != 0;
 
-		let view_mask = if unusual {
-			u8::MAX
+		self.culled += u32::from(!seen);
+
+		let material = &part.asset.materials[primitive.material];
+		let overrides = &part.instance.overrides[index];
+		let blend = is_blended(material, overrides);
+		let masked = matches!(material.alpha, AlphaMode::Mask(_));
+		let maps = if blend || !part.instance.cast_shadow {
+			0
 		} else {
-			sight.visibility(&bounds)
+			sight.shadow_maps(&bounds, unusual)
 		};
-		if view_mask == 0 {
-			self.culled += 1;
 
+		if !seen && maps == 0 {
 			return bounds;
 		}
 
@@ -1196,12 +1278,13 @@ impl FrameScratch {
 			_ => NONE,
 		};
 
-		let material = &part.asset.materials[primitive.material];
-		let overrides = &part.instance.overrides[index];
-		let blend = material.alpha == AlphaMode::Blend
-			|| overrides.color[3] * overrides.opacity < 1.0
-			|| overrides.blend == Blend::Additive;
-		let masked = matches!(material.alpha, AlphaMode::Mask(_));
+		self.cast(maps, part, primitive, morph);
+
+		// The pose is stored and the shadow is cast. Nothing else is wanted of
+		// what no view sees.
+		if !seen {
+			return bounds;
+		}
 
 		let (outlined, knockout, record) = if let Some(print) = sight.print {
 			let mut resolved = part.instance.print_by_material[primitive.material];
@@ -1285,12 +1368,10 @@ impl FrameScratch {
 			);
 			(outlined, false, record)
 		};
-		let mirrored = if skinned {
-			part.skin_mirrored
-				.unwrap_or_else(|| part.instance.world[index].determinant() < 0.0)
-		} else {
-			part.instance.world[index].determinant() < 0.0
-		};
+		let mirrored = part
+			.skin_mirrored
+			.filter(|_| skinned)
+			.unwrap_or_else(|| part.instance.world[index].determinant() < 0.0);
 
 		let vertex_size = size_of::<crate::asset::Vertex>() as u64;
 		let ink_size = size_of::<crate::asset::InkVertex>() as u64;
@@ -1459,6 +1540,15 @@ pub struct Renderer {
 	hdr_post_checked: bool,
 	modern_lighting: Option<ModernLightingState>,
 	modern_lighting_checked: bool,
+	/// What draws shadow maps, on its way from the thread that compiles it.
+	#[cfg(not(target_arch = "wasm32"))]
+	pending_lighting: Option<std::thread::JoinHandle<Option<ModernLightingState>>>,
+	/// Whether the frame is a picture to read back, which must be complete.
+	#[cfg(not(target_arch = "wasm32"))]
+	still: bool,
+	/// The scene's shadows, enabled only if this frame can draw them.
+	shadow_config: ShadowConfig,
+	shadow_plan: ShadowPlan,
 	last_dt: f32,
 }
 
@@ -1512,6 +1602,12 @@ impl Renderer {
 			hdr_post_checked: false,
 			modern_lighting: None,
 			modern_lighting_checked: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			pending_lighting: None,
+			#[cfg(not(target_arch = "wasm32"))]
+			still: false,
+			shadow_config: ShadowConfig::default(),
+			shadow_plan: ShadowPlan::default(),
 			last_dt: 1.0 / 60.0,
 		}
 	}
@@ -1742,7 +1838,7 @@ impl Renderer {
 		};
 
 		let (use_forward_plus, use_hdr_post) =
-			self.prepare_modern_features(target, multiview_mask.is_some());
+			self.prepare_modern_features(target, multiview_mask.is_some(), effect.is_some());
 		let mut count = view_count;
 
 		if let Some(pass) = effect.as_ref() {
@@ -1773,12 +1869,21 @@ impl Renderer {
 
 		self.world
 			.set_aspect(views[0].viewport[2] / views[0].viewport[3].max(1.0));
-		self.scratch
-			.build(&self.world, &self.shared, &self.gpu, views);
+		self.plan_shadows(views);
+		self.scratch.build(
+			&self.world,
+			&self.shared,
+			&self.gpu,
+			views,
+			&self.shadow_plan.volumes,
+		);
 		self.scratch.batch(&mut self.instances, &self.gpu);
+		self.scratch
+			.casters
+			.finish(self.shadow_plan.maps(), &self.gpu);
 		self.upload_data();
 		// When real Cascaded Shadow Maps are active, skip the fake ground disc.
-		let shadow_count = if use_forward_plus && self.world.settings.shadows.enabled {
+		let shadow_count = if self.shadow_config.enabled {
 			0
 		} else {
 			self.upload_shadows()
@@ -1787,10 +1892,7 @@ impl Renderer {
 		self.write_globals(target, views, scene_format, use_hdr_post);
 		// The style alone decides, so the attachments and the pipeline set
 		// stay put while knockout figures walk in and out of view.
-		let use_stencil = matches!(
-			self.world.settings.style.shading,
-			Shading::Print(print) if print.knockout_width > 0.0
-		);
+		let use_stencil = uses_stencil(&self.world);
 
 		let external_mv_depth = match target.color {
 			TargetColor::Multiview {
@@ -1805,14 +1907,13 @@ impl Renderer {
 			self.gpu.samples(scene_format, use_stencil)
 		};
 		let pipelines = if use_forward_plus {
-			let group3 = &self
-				.modern_lighting
-				.as_ref()
-				.expect("checked above")
-				.group3_layout;
+			let lighting = self.modern_lighting.as_ref().expect("checked above");
 			self.shared.forward_plus_pipelines(
 				self.gpu.device(),
-				group3,
+				ForwardPlus {
+					group3: &lighting.group3_layout,
+					shadows: self.shadow_config.enabled,
+				},
 				scene_format,
 				samples,
 				use_stencil,
@@ -1894,14 +1995,12 @@ impl Renderer {
 		// 1. Modern Forward+ pre-passes: GPU Clustered light culling + CSM/local shadow maps.
 		let forward_plus_bg = if use_forward_plus {
 			let primary_view = &views[0];
-			let view_inv = primary_view.view.inverse();
-			let toward = light_toward(&self.world.settings.light, &view_inv);
 			let data_view = &self.data.as_ref().expect("data uploaded").1;
-			let instances = &self.instances;
-			let no_morphs = &self.shared.no_morphs;
-			let assets = &self.scratch.assets;
-
-			let draws = &self.scratch.draws;
+			let casters = FrameCasters {
+				list: &self.scratch.casters,
+				assets: &self.scratch.assets,
+				no_morphs: &self.shared.no_morphs,
+			};
 			let profiler = if self.timing == Timing::Off {
 				None
 			} else {
@@ -1918,21 +2017,11 @@ impl Renderer {
 				primary_view.view,
 				primary_view.projection,
 				primary_view.viewport,
-				toward,
 				&self.world.settings.punctual_lights,
-				&self.world.settings.shadows,
+				&self.shadow_config,
+				&self.shadow_plan,
 				data_view,
-				|pass, static_pipe, skinned_pipe| {
-					draw_shadow_casters(
-						instances,
-						no_morphs,
-						assets,
-						draws,
-						pass,
-						static_pipe,
-						skinned_pipe,
-					);
-				},
+				casters,
 				profiler,
 			);
 			Some(bg)
@@ -2082,6 +2171,7 @@ impl Renderer {
 			.iter()
 			.map(|draw| draw.instances.len() as u32)
 			.sum();
+		let (shadow_draws, shadow_triangles) = self.scratch.casters.totals();
 		self.stats = FrameStats {
 			draws: self.scratch.draws.len() as u32,
 			instances,
@@ -2094,8 +2184,25 @@ impl Renderer {
 			culled: self.scratch.culled,
 			shadows: shadow_count,
 			outlines: outline_count,
+			shadow_draws,
+			shadow_triangles,
 		};
 		Ok(self.stats)
+	}
+
+	/// Plans this frame's shadow maps around its first view; none where the
+	/// scene or the device has no shadow maps.
+	fn plan_shadows(&mut self, views: &[ViewParams]) {
+		let view = &views[0];
+		let settings = &self.world.settings;
+		self.shadow_plan.update(
+			view.view,
+			view.projection,
+			views.len() == 1,
+			light_toward(&settings.light, &view.view.inverse()),
+			&settings.punctual_lights,
+			&self.shadow_config,
+		);
 	}
 
 	fn views(&self, target: &RenderTarget<'_>) -> Result<([ViewParams; MAX_VIEWS], usize), Error> {
@@ -2542,12 +2649,15 @@ impl Renderer {
 	pub fn render_to_rgba(&mut self, width: u32, height: u32) -> Result<Vec<u8>, Error> {
 		let texture = self.offscreen(width, height)?;
 		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-		self.render(&RenderTarget::new(
+		self.still = true;
+		let drawn = self.render(&RenderTarget::new(
 			&view,
 			wgpu::TextureFormat::Rgba8Unorm,
 			width,
 			height,
-		))?;
+		));
+		self.still = false;
+		drawn?;
 		self.read_back(&texture)
 	}
 
@@ -2659,29 +2769,45 @@ impl Renderer {
 		&mut self,
 		target: &RenderTarget<'_>,
 		is_multiview: bool,
+		single_sample: bool,
 	) -> (bool, bool) {
 		let caps = self.gpu.capabilities();
-		let want_forward_plus = caps.is_modern()
+		let can_forward_plus = caps.is_modern()
 			&& caps.supports_compute
 			&& caps.supports_storage_in_fragment
-			&& (!self.world.settings.punctual_lights.is_empty()
-				|| self.world.settings.shadows.enabled)
 			&& !is_multiview;
 		let want_hdr_post = caps.is_modern()
 			&& caps.supports_hdr_rgba16f_render
 			&& caps.supports_compute
 			&& self.world.settings.post_process.is_active()
 			&& matches!(target.color, TargetColor::View(_));
+		let format = if want_hdr_post {
+			wgpu::TextureFormat::Rgba16Float
+		} else {
+			target.format
+		};
+
+		let samples = if single_sample {
+			1
+		} else {
+			self.gpu.samples(format, uses_stencil(&self.world))
+		};
+
+		self.shadow_config = self.world.settings.shadows;
+		self.shadow_config.enabled = can_forward_plus
+			&& self.shadow_config.enabled
+			&& self.can_draw_shadow_maps(format, samples);
+
+		let want_forward_plus = can_forward_plus
+			&& (!self.world.settings.punctual_lights.is_empty() || self.shadow_config.enabled);
 
 		if want_forward_plus && !self.modern_lighting_checked {
 			self.modern_lighting_checked = true;
-			let (v_layout, s_layout, i_layout) = crate::gpu::shadow_vertex_layouts();
 			self.modern_lighting = ModernLightingState::new(
 				&self.gpu,
 				&self.shared.morph_layout,
-				v_layout,
-				s_layout,
-				i_layout,
+				&self.shared.material_layout,
+				false,
 			);
 		}
 
@@ -2694,6 +2820,49 @@ impl Renderer {
 			want_forward_plus && self.modern_lighting.is_some(),
 			want_hdr_post && self.hdr_post.is_some(),
 		)
+	}
+
+	/// Whether shadow maps can be drawn, compiling what they need.
+	///
+	/// The first time an app does that it can take a second. A scene's first
+	/// frame waits for it, and so does a still. A scene that is on screen
+	/// already goes on as it was, and asks for frames until a thread is done.
+	fn can_draw_shadow_maps(&mut self, format: wgpu::TextureFormat, samples: u32) -> bool {
+		if self
+			.modern_lighting
+			.as_ref()
+			.is_some_and(ModernLightingState::draws_shadow_maps)
+		{
+			return true;
+		}
+
+		let gpu = self.gpu.clone();
+		let stencil = uses_stencil(&self.world);
+		let compile = move || shadow_map_lighting(&gpu, format, samples, stencil);
+
+		#[cfg(target_arch = "wasm32")]
+		let lighting = compile();
+		#[cfg(not(target_arch = "wasm32"))]
+		let lighting = {
+			let pending = self
+				.pending_lighting
+				.take()
+				.unwrap_or_else(|| std::thread::spawn(compile));
+
+			if self.frames > 0 && !self.still && !pending.is_finished() {
+				self.pending_lighting = Some(pending);
+				self.world.ask_for_frame();
+				return false;
+			}
+
+			pending
+				.join()
+				.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+		};
+
+		self.modern_lighting = lighting;
+		self.modern_lighting_checked = true;
+		self.modern_lighting.is_some()
 	}
 
 	fn plan_modern_render_graph(
@@ -2717,7 +2886,7 @@ impl Renderer {
 			graph.add_pass("clustered_light_cull", PassKind::Compute, &[], &[], true);
 		}
 
-		if use_forward_plus && self.world.settings.shadows.enabled {
+		if self.shadow_config.enabled {
 			graph.add_pass("csm_shadows", PassKind::Render, &[], &[], true);
 		}
 
@@ -2797,6 +2966,38 @@ impl Renderer {
 			supports_timestamps: caps.supports_timestamps,
 		}
 	}
+}
+
+/// Whether the scene's style draws with a stencil.
+fn uses_stencil(world: &World) -> bool {
+	matches!(
+		world.settings.style.shading,
+		Shading::Print(print) if print.knockout_width > 0.0
+	)
+}
+
+/// The lighting of a scene with shadow maps. Its mesh pipelines for `format`
+/// are left where [`Shared`] keeps them.
+fn shadow_map_lighting(
+	gpu: &Gpu,
+	format: wgpu::TextureFormat,
+	samples: u32,
+	stencil: bool,
+) -> Option<ModernLightingState> {
+	let shared = gpu.shared();
+	let lighting =
+		ModernLightingState::new(gpu, &shared.morph_layout, &shared.material_layout, true)?;
+	shared.forward_plus_pipelines(
+		gpu.device(),
+		ForwardPlus {
+			group3: &lighting.group3_layout,
+			shadows: true,
+		},
+		format,
+		samples,
+		stencil,
+	);
+	Some(lighting)
 }
 
 fn active_globals_bg<'a>(
@@ -3104,70 +3305,6 @@ fn draw_meshes_inner<'a>(
 			current_skin = Some((draw.asset, offset));
 		}
 
-		pass.draw_indexed(
-			draw.first_index..draw.first_index + draw.index_count,
-			0,
-			draw.instances.clone(),
-		);
-	}
-}
-
-/// Depth-only opaque caster draw pass for CSM directional cascades and local spot shadow tiles.
-fn draw_shadow_casters(
-	instances: &Growable,
-	no_morphs: &wgpu::BindGroup,
-	assets: &[Arc<GpuAsset>],
-	draws: &[Draw],
-	pass: &mut wgpu::RenderPass<'_>,
-	static_pipeline: &wgpu::RenderPipeline,
-	skinned_pipeline: &wgpu::RenderPipeline,
-) {
-	let Some(instances) = &instances.buffer else {
-		return;
-	};
-	let mut current_skinned: Option<bool> = None;
-	let mut current_asset: Option<usize> = None;
-	let mut current_vb0: Option<(usize, u64)> = None;
-	let mut current_skin: Option<(usize, u64)> = None;
-	let mut instances_bound = false;
-
-	for draw in draws.iter().filter(|draw| !draw.variant.blend) {
-		let skinned = draw.variant.skinned;
-
-		if current_skinned != Some(skinned) {
-			pass.set_pipeline(if skinned {
-				skinned_pipeline
-			} else {
-				static_pipeline
-			});
-
-			current_skinned = Some(skinned);
-		}
-
-		if !instances_bound {
-			pass.set_vertex_buffer(1, instances.slice(..));
-			instances_bound = true;
-		}
-
-		let asset = &assets[draw.asset];
-
-		if current_asset != Some(draw.asset) {
-			pass.set_bind_group(1, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
-			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
-			current_asset = Some(draw.asset);
-		}
-
-		if current_vb0 != Some((draw.asset, draw.vertex_offset)) {
-			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
-			current_vb0 = Some((draw.asset, draw.vertex_offset));
-		}
-
-		if let (Some(offset), Some(skin)) = (draw.skin_offset, &asset.skin)
-			&& current_skin != Some((draw.asset, offset))
-		{
-			pass.set_vertex_buffer(2, skin.slice(offset..));
-			current_skin = Some((draw.asset, offset));
-		}
 		pass.draw_indexed(
 			draw.first_index..draw.first_index + draw.index_count,
 			0,
@@ -3602,6 +3739,7 @@ mod tests {
 			print: None,
 			scales,
 			views: 1,
+			casts: &CasterVolumes::default(),
 		};
 		// A tiny 2 mm cube 5 m behind the camera (z = +5.0 -> depth = -5.0).
 		let behind = Aabb {

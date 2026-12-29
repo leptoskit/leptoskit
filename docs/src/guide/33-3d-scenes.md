@@ -141,4 +141,4 @@ A scene may hold 4,096 nodes and refer to 64 models; an app may hold 16 scenes. 
 
 All scene operations (`set_style`, `set_ink`, `ease_transform`, `play` with `fade_easing` or `phase`, and relief-print styles) share the `VERSION = 1` wire format.
 
-Not supported yet: ink lines along open edges and around alpha-masked or blended parts, shadows cast onto other models, more than one light, image-based lighting from the camera, textures other than PNG and JPEG, a different `KHR_texture_transform` for each texture of one material, texture coordinates beyond the first set, and stereo through multiview.
+Not supported yet: ink lines along open edges and around alpha-masked or blended parts, more than one light, image-based lighting from the camera, textures other than PNG and JPEG, a different `KHR_texture_transform` for each texture of one material, texture coordinates beyond the first set, and stereo through multiview.

@@ -132,6 +132,27 @@ world.get_or_insert_default::<Render3dSettings>().resolution = 0.5;
 
 [`game/carousel`](https://github.com/leptoskit/leptoskit/tree/main/game/carousel) is a complete game in this shape, in a window and in a browser: five hundred shapes and a dancer, with what each frame costs in the corner.
 
+### Shadows from the sun
+
+By default a model has a soft disc under it for a shadow. Ask for real ones, and everything in the scene shades everything else: a post lays its shadow along the ground, and a tree behind the player still shades the path ahead.
+
+```rust
+use leptoskit::game::Render3dSettings;
+use leptoskit::game::leptoskit_3d::ShadowConfig;
+
+world.get_or_insert_default::<Render3dSettings>().shadows = ShadowConfig {
+	enabled: true,
+	cascades: 3,
+	resolution: 1536,
+	max_distance: 120.0,
+	..ShadowConfig::default()
+};
+```
+
+`max_distance` is how far from the camera shadows reach, in metres. The distance is shared out between the `cascades`, near ones finer than far ones, each a map of `resolution` by `resolution`. A longer reach or a smaller map makes edges coarser. More cascades cost more to draw.
+
+A material that cuts holes in its model, as a card of leaves does with glTF's `MASK` alpha mode, casts a shadow with the same holes. Blended materials, such as glass, cast none. Shadows need WebGPU in a browser.
+
 ### Match a picture from Blender
 
 If you model and light a scene in Blender, you want to know how near the game's picture is. That only shows when both turn light into screen colours in the same way. In Blender, choose the view `AgX` and the look `Medium High Contrast` under Color Management, then give the game the same tone curve:

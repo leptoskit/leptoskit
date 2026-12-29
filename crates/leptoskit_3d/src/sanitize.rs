@@ -595,8 +595,7 @@ impl ShadowConfig {
 		let resolution = self
 			.resolution
 			.clamp(MIN_CSM_RESOLUTION, MAX_CSM_RESOLUTION)
-			.next_power_of_two()
-			.min(MAX_CSM_RESOLUTION);
+			.next_multiple_of(MIN_CSM_RESOLUTION);
 		Self {
 			enabled: self.enabled,
 			cascades: self.cascades.clamp(1, 4),
