@@ -9,6 +9,8 @@ use glam::Vec3;
 use leptoskit_3d::Asset;
 use leptoskit_3d::PartPose;
 
+use super::pose::Pose;
+use super::sole::Sole;
 use crate::Error;
 
 /// What a model calls the bones a [`Character`](super::Character) has to know
@@ -16,12 +18,44 @@ use crate::Error;
 ///
 /// The default is the naming of Unreal and of Quaternius's free characters:
 /// `pelvis`, `thigh_l`, `calf_l`, `foot_l`, `ball_l`, and the same with `_r`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BodyNames {
 	/// The bone the whole body hangs from.
 	pub hips: Cow<'static, str>,
 	/// The left leg, then the right.
 	pub legs: [LegNames; 2],
+	/// The bones that even out how the skin of a limb turns. Those the model
+	/// does not have are passed over.
+	pub twists: Vec<TwistNames>,
+}
+
+/// A helper bone in a limb. No motion moves it: it takes a share of the roll
+/// at one end of the limb, so that the skin does not wring like a cloth.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TwistNames {
+	/// The helper, which hangs from the limb it is in.
+	pub bone: Cow<'static, str>,
+	/// The bone whose roll it shares: the limb itself, for a helper near the
+	/// shoulder or the hip, or the hand or foot at its end.
+	pub follows: Cow<'static, str>,
+	/// How much of that roll the skin around the helper makes, from 0 to 1.
+	pub share: f32,
+}
+
+impl TwistNames {
+	/// `bone` makes `share` of the roll of `follows`.
+	#[must_use]
+	pub fn new(
+		bone: impl Into<Cow<'static, str>>,
+		follows: impl Into<Cow<'static, str>>,
+		share: f32,
+	) -> Self {
+		Self {
+			bone: bone.into(),
+			follows: follows.into(),
+			share,
+		}
+	}
 }
 
 /// What a model calls the bones of one leg.
@@ -52,6 +86,24 @@ impl Default for BodyNames {
 				leg("thigh_l", "calf_l", "foot_l", "ball_l"),
 				leg("thigh_r", "calf_r", "foot_r", "ball_r"),
 			],
+			twists: ["l", "r"]
+				.into_iter()
+				.flat_map(|side| {
+					[
+						("upperarm", "upperarm", 0.25),
+						("lowerarm", "hand", 0.65),
+						("thigh", "thigh", 0.25),
+						("calf", "foot", 0.4),
+					]
+					.map(|(limb, follows, share)| {
+						TwistNames::new(
+							format!("{limb}_twist_01_{side}"),
+							format!("{follows}_{side}"),
+							share,
+						)
+					})
+				})
+				.collect(),
 		}
 	}
 }
@@ -68,13 +120,28 @@ pub(super) struct Bone {
 	pub rest: PartPose,
 }
 
-/// The bones of one leg, by their index in [`Body::bones`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The bones of one leg, by their index in [`Body::bones`], and its shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Leg {
 	pub thigh: usize,
 	pub calf: usize,
 	pub foot: usize,
 	pub toes: usize,
+	/// The axis the knee bends about, forwards, in the space of the thigh.
+	pub hinge: Vec3,
+	pub sole: Sole,
+}
+
+/// A bone that evens out how the skin of a limb turns, and what it follows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Twist {
+	pub bone: usize,
+	/// The bone whose roll it shares.
+	pub follows: usize,
+	/// The limb's own direction, in the space of the limb.
+	pub axis: Vec3,
+	/// How much of that roll it adds to the limb's.
+	pub share: f32,
 }
 
 /// A model's skeleton: its bones, and which of them are the hips and legs.
@@ -88,8 +155,11 @@ pub(super) struct Leg {
 pub struct Body {
 	pub(super) asset: Arc<Asset>,
 	pub(super) bones: Vec<Bone>,
+	/// What each of the model's parts hangs from.
+	pub(super) parents: Vec<Option<usize>>,
 	/// Left, then right. `None` when the model has no legs by these names.
 	pub(super) legs: Option<[Leg; 2]>,
+	pub(super) twists: Vec<Twist>,
 	/// From the model's space to the one the hips sit in.
 	pub(super) below_hips: Mat4,
 	/// The turn of [`Self::below_hips`].
@@ -167,7 +237,13 @@ impl Body {
 		let hips_rest = bones[0].rest;
 		let mut body = Self {
 			asset: Arc::clone(model),
+			parents: parts.iter().map(|part| part.parent).collect(),
 			legs: find_legs(&bones, names),
+			twists: names
+				.twists
+				.iter()
+				.filter_map(|twist| find_twist(&bones, twist))
+				.collect(),
 			bones,
 			below_hips: above_hips.inverse(),
 			below_turn: above_turn.conjugate(),
@@ -177,6 +253,7 @@ impl Body {
 			leg_length: 0.0,
 		};
 		body.leg_length = body.measure_leg();
+		body.measure_feet();
 
 		Ok(body)
 	}
@@ -203,6 +280,31 @@ impl Body {
 		self.bones.iter().position(|bone| bone.name == name)
 	}
 
+	/// Works out how the knees bend and where the feet meet the ground, from a
+	/// model that stands upright and faces `+Z`.
+	fn measure_feet(&mut self) {
+		let Some(mut legs) = self.legs else {
+			return;
+		};
+		let rest = Pose::rest(self);
+
+		for leg in &mut legs {
+			let place = |bone| rest.bone_to_model(self, bone);
+			let (_, turn, hip) = place(leg.thigh).to_scale_rotation_translation();
+			let knee = place(leg.calf).w_axis.truncate();
+			let across = Vec3::X.reject_from((knee - hip).normalize_or(Vec3::NEG_Y));
+			leg.hinge = turn.conjugate() * across.normalize_or(Vec3::X);
+			leg.sole = Sole::measure(
+				&self.asset,
+				[&self.bones[leg.foot], &self.bones[leg.toes]],
+				(place(leg.foot), place(leg.toes)),
+				self.leg_length,
+			);
+		}
+
+		self.legs = Some(legs);
+	}
+
 	fn measure_leg(&self) -> f32 {
 		let length = self.legs.map(|legs| {
 			let lengths = legs.map(|leg| {
@@ -218,6 +320,37 @@ impl Body {
 	}
 }
 
+/// A helper bone, when the model has it and it hangs from the limb it follows
+/// or from the one that ends there.
+fn find_twist(bones: &[Bone], names: &TwistNames) -> Option<Twist> {
+	let find = |name: &str| bones.iter().position(|bone| bone.name == name);
+	let bone = find(&names.bone)?;
+	let follows = find(&names.follows)?;
+	let limb = bones[bone].parent?;
+	let (end, share) = if limb == follows {
+		// The limb's far end: whatever hangs from it furthest off.
+		let far = |bone: &&Bone| bone.rest.translation.length_squared();
+		let children = bones.iter().filter(|bone| bone.parent == Some(limb));
+		let end = children.max_by(|a, b| far(a).total_cmp(&far(b)))?;
+
+		// The helper turns with the limb, so it has to turn back.
+		(end, names.share - 1.0)
+	} else {
+		(&bones[follows], names.share)
+	};
+
+	if end.parent != Some(limb) {
+		return None;
+	}
+
+	Some(Twist {
+		bone,
+		follows,
+		axis: end.rest.translation.try_normalize()?,
+		share,
+	})
+}
+
 /// Both legs, when every bone of both is there and hangs from the one before.
 fn find_legs(bones: &[Bone], names: &BodyNames) -> Option<[Leg; 2]> {
 	let find = |name: &str| bones.iter().position(|bone| bone.name == name);
@@ -227,6 +360,8 @@ fn find_legs(bones: &[Bone], names: &BodyNames) -> Option<[Leg; 2]> {
 			calf: find(&names.calf)?,
 			foot: find(&names.foot)?,
 			toes: find(&names.toes)?,
+			hinge: Vec3::X,
+			sole: Sole::default(),
 		};
 		let chained = bones[leg.calf].parent == Some(leg.thigh)
 			&& bones[leg.foot].parent == Some(leg.calf)

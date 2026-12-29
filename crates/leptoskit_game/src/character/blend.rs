@@ -14,6 +14,30 @@
 use glam::Quat;
 use glam::Vec3;
 
+/// A length or an angle that follows a goal without a jolt, and without going
+/// past it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Spring {
+	pub at: f32,
+	pub speed: f32,
+}
+
+impl Spring {
+	pub const fn still(at: f32) -> Self {
+		Self { at, speed: 0.0 }
+	}
+
+	/// Moves on by `step` seconds. A higher `pull` gets it to `goal` sooner:
+	/// most of the way in three seconds divided by it.
+	pub fn follow(&mut self, goal: f32, pull: f32, step: f32) {
+		let away = self.at - goal;
+		let drift = (self.speed + pull * away) * step;
+		let left = (-pull * step).exp();
+		self.at = goal + (away + drift) * left;
+		self.speed = (self.speed - pull * drift) * left;
+	}
+}
+
 /// How far an offset may drift in the direction it was already moving, as a
 /// share of its speed times the time it brakes over: the highest point of
 /// [`coast`].
@@ -112,6 +136,27 @@ pub(super) fn between(from: Quat, to: Quat, t: f32) -> Quat {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_spring_gets_to_its_goal_the_same_way_in_any_steps() {
+		let run = |steps: u16| {
+			let mut spring = Spring {
+				at: 1.0,
+				speed: -2.0,
+			};
+
+			for _ in 0..steps {
+				spring.follow(0.5, 10.0, 0.3 / f32::from(steps));
+			}
+
+			spring
+		};
+		let (once, often) = (run(1), run(30));
+		assert!((once.at - often.at).abs() < 1.0e-4, "{once:?} {often:?}");
+		assert!((once.speed - often.speed).abs() < 1.0e-3);
+		// 0.5 + (0.5 + (-2 + 10 * 0.5) * 0.3) * e^-3
+		assert!((once.at - 0.569_70).abs() < 1.0e-4, "{once:?}");
+	}
 
 	#[test]
 	fn a_fade_starts_where_it_is_told_and_ends_still() {

@@ -23,7 +23,7 @@
 //! 	let motions = Arc::new(
 //! 		Motions::new()
 //! 			.with(&body, &Motion::new("stand"))?
-//! 			.with(&body, &Motion::new("walk").clip("Take 12").between(5.05, 6.2))?,
+//! 			.with(&body, &Motion::new("walk").clip("Take 12").between(4.8, 6.2))?,
 //! 	);
 //!
 //! 	app.add_plugin(CharacterPlugin);
@@ -53,14 +53,56 @@
 //! [`Stage::FixedPostUpdate`], and the same steps give the same poses. With an
 //! [`Interpolation`](crate::Interpolation) they are drawn between two steps,
 //! like everything else that moves.
+//!
+//! # Feet stay where they are put
+//!
+//! While a foot stands it is held to the world, and the leg bends to reach it.
+//! It lies on slopes, goes over steps, and lands where the ground will be. When
+//! a leg cannot reach, its heel comes up if it was about to, and otherwise the
+//! hips come down. The ground is every [`Collider`](crate::Collider) that is
+//! neither a sensor nor a person; [`Character::stand_on`] narrows that down.
+//!
+//! When a foot stands is never guessed while the game runs. A tool finds out
+//! once, with [`Body::find_contacts`], and stores it with the clip:
+//!
+//! ```no_run
+//! use std::sync::Arc;
+//!
+//! use leptoskit_game::Body;
+//! use leptoskit_game::leptoskit_3d::Asset;
+//!
+//! # fn label() -> Result<(), Box<dyn std::error::Error>> {
+//! let file = std::fs::read("take.glb")?;
+//! let body = Body::new(&Arc::new(Asset::from_slice(&file)?))?;
+//! let labels = body.find_contacts("Take 12")?;
+//!
+//! std::fs::write("rider.glb", Asset::label_clip(&file, "Take 12", &labels)?)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! [`Character::feet`] says how far each foot slides, for tests and for a
+//! figure on the screen.
 
 mod blend;
 mod body;
 mod cue;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod drawn;
+mod feet;
+mod flight;
+mod foot;
+
+mod ground;
+mod hold;
+mod labels;
+mod leg;
 mod motion;
 mod pose;
+mod sole;
+mod stand;
+mod steps;
+mod tread;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -68,6 +110,7 @@ use std::sync::Arc;
 pub use body::Body;
 pub use body::BodyNames;
 pub use body::LegNames;
+pub use body::TwistNames;
 pub use cue::Cue;
 #[cfg_attr(
 	all(target_arch = "wasm32", not(feature = "web")),
@@ -86,9 +129,9 @@ use crate::ecs::GamePlugin;
 use crate::ecs::Stage;
 use crate::ecs::SystemConfig;
 use crate::ecs::Time;
-use crate::ecs::Without;
 use crate::hierarchy::Parent;
 use crate::hierarchy::Transform3d;
+use crate::physics::CharacterController;
 use crate::world::Transform;
 use crate::world::World;
 
@@ -103,6 +146,9 @@ const TELEPORT_TURN: f32 = std::f32::consts::FRAC_PI_2;
 /// Where a motion moves slower than the first of these, in metres a second, it
 /// runs on the clock. Above the second it runs on distance alone.
 const CLOCK_SPEEDS: (f32, f32) = (0.05, 0.2);
+/// How far around a character ground is looked for, in legs. A long step ends
+/// well within it.
+const GROUND_REACH: f32 = 3.0;
 /// The longest chain of parents followed, so a cycle built by hand ends.
 const MAX_PARENTS: usize = 64;
 /// The fastest a loop runs to keep up, forwards or backwards.
@@ -128,9 +174,16 @@ pub struct Character {
 	playing: Option<Playing>,
 	next: Option<Next>,
 	change: pose::Change,
-	/// How the body stands after the last step, and after the one before.
+	/// Where the motion has the body after the last step, and after the one
+	/// before.
 	now: pose::Pose,
 	before: pose::Pose,
+	/// The same with its feet on the ground: how it is drawn.
+	shown: pose::Pose,
+	shown_before: pose::Pose,
+	feet: feet::Feet,
+	holds_feet: bool,
+	ground_layers: u32,
 	/// Where the last step had the character.
 	place: Option<Transform3d>,
 	/// The last motion asked for that there is none of, to say so once.
@@ -157,9 +210,28 @@ struct Next {
 struct Scratch {
 	from: pose::Pose,
 	to: pose::Pose,
-	/// The characters that hang from another entity, and their places in the
-	/// world.
-	held: Vec<(Entity, Transform3d)>,
+	people: Vec<Person>,
+	ground: ground::Ground,
+}
+
+/// A character that is about to be stepped.
+#[derive(Clone, Copy, Debug)]
+struct Person {
+	entity: Entity,
+	/// Where it is in the world.
+	place: Transform3d,
+	/// Whether its [`CharacterController`] stands on something.
+	grounded: Option<bool>,
+}
+
+/// How one foot of a [`Character`] stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Footing {
+	/// Whether the foot is held to the ground.
+	pub planted: bool,
+	/// How far any part of its sole has slid over the ground in this contact,
+	/// in metres. In the air, how far it slid in the last one.
+	pub slide: f32,
 }
 
 impl Character {
@@ -179,7 +251,12 @@ impl Character {
 			next: None,
 			change: pose::Change::default(),
 			now: rest.clone(),
-			before: rest,
+			before: rest.clone(),
+			shown: rest.clone(),
+			shown_before: rest,
+			feet: feet::Feet::default(),
+			holds_feet: true,
+			ground_layers: u32::MAX,
 			place: None,
 			missing: None,
 		}
@@ -195,9 +272,29 @@ impl Character {
 			self.now
 				.sample(&self.body, motion, &self.fits, next.playing.time);
 			self.before.copy_from(&self.now);
+			self.shown.copy_from(&self.now);
+			feet::twist(&self.body, &mut self.shown);
+			self.shown_before.copy_from(&self.shown);
 			self.playing = Some(next.playing);
 		}
 
+		self
+	}
+
+	/// Whether feet stay where they are put down, on the ground there is. They
+	/// do unless this says otherwise, in motions whose clips have labels for
+	/// it: see [`Body::find_contacts`].
+	#[must_use]
+	pub const fn hold_feet(mut self, hold: bool) -> Self {
+		self.holds_feet = hold;
+		self
+	}
+
+	/// Stands only on colliders in one of these
+	/// [layers](crate::Collider::layer), instead of on all of them.
+	#[must_use]
+	pub const fn stand_on(mut self, layers: u32) -> Self {
+		self.ground_layers = layers;
 		self
 	}
 
@@ -212,6 +309,7 @@ impl Character {
 		let cue = cue.into();
 		let Some(motion) = self.motions.index(&cue.motion) else {
 			self.report_missing(cue.motion);
+
 			return;
 		};
 
@@ -220,6 +318,7 @@ impl Character {
 				&& next.playing.motion == motion
 			{
 				next.playing.speed = cue.speed;
+
 				return;
 			}
 
@@ -228,6 +327,7 @@ impl Character {
 			{
 				playing.speed = cue.speed;
 				self.next = None;
+
 				return;
 			}
 		}
@@ -309,7 +409,7 @@ impl Character {
 	pub fn bone(&self, name: &str) -> Option<Transform3d> {
 		let bone = self.body.bone_named(name)?;
 		let (scale, rotation, translation) = self
-			.now
+			.shown
 			.bone_to_model(&self.body, bone)
 			.to_scale_rotation_translation();
 
@@ -317,6 +417,18 @@ impl Character {
 			translation,
 			rotation,
 			scale,
+		})
+	}
+
+	/// How the left foot stands after the last step, then the right one. `None`
+	/// for a body without legs.
+	#[must_use]
+	pub fn feet(&self) -> Option<[Footing; 2]> {
+		self.body.legs.as_ref().map(|_| {
+			self.feet.pair().map(|foot| Footing {
+				planted: foot.is_held(),
+				slide: foot.slide(),
+			})
 		})
 	}
 
@@ -338,12 +450,17 @@ impl Character {
 	}
 
 	/// Moves on by one fixed step of `seconds`, at the end of which the
-	/// character is at `place`.
-	fn step(&mut self, place: &Transform3d, seconds: f32, scratch: &mut Scratch) {
+	/// character is where `person` says.
+	fn step(&mut self, person: &Person, seconds: f32, scratch: &mut Scratch) {
 		let moved = self
 			.place
-			.replace(*place)
-			.and_then(|before| movement(&before, place));
+			.replace(person.place)
+			.and_then(|before| movement(&before, &person.place));
+
+		if moved.is_none() {
+			self.feet.lift_off();
+		}
+
 		let next = self.next.take();
 
 		if let Some(next) = next {
@@ -356,7 +473,8 @@ impl Character {
 		let motion = &self.motions.baked[playing.motion];
 		let from = playing.time;
 		let rate = rate(motion, from, seconds, self.body.leg_length, moved);
-		playing.time = motion.wrap(from + seconds * playing.speed * rate);
+		let passed = seconds * playing.speed * rate;
+		playing.time = motion.wrap(from + passed);
 		scratch
 			.to
 			.sample(&self.body, motion, &self.fits, playing.time);
@@ -373,12 +491,55 @@ impl Character {
 				);
 			} else {
 				self.change.stop();
+				self.feet.lift_off();
 			}
 		}
 
 		std::mem::swap(&mut self.before, &mut self.now);
 		self.now.copy_from(&scratch.to);
 		self.change.apply(seconds, &mut self.now);
+		self.stand(person, passed, seconds, &mut scratch.ground);
+	}
+
+	/// Puts the feet of the pose the motion gives on the ground, `passed` of
+	/// the motion's own seconds after the last step.
+	fn stand(&mut self, person: &Person, passed: f32, seconds: f32, ground: &mut ground::Ground) {
+		std::mem::swap(&mut self.shown_before, &mut self.shown);
+		self.shown.copy_from(&self.now);
+
+		if let (Some(legs), Some(playing)) = (&self.body.legs, self.playing) {
+			let motion = &self.motions.baked[playing.motion];
+			let place = &person.place;
+			let reach = self.body.leg_length * place.scale.max_element() * GROUND_REACH;
+			let has_ground =
+				self.holds_feet && ground.approach(place.translation, reach, self.ground_layers);
+			let plan = |steps: &steps::Steps| tread::Plan {
+				contact: steps.at(playing.time),
+				landing: steps
+					.next(playing.time)
+					.filter(|_| passed >= 0.0)
+					.map(|landing| motion.landing(playing.time, landing, &self.body, place)),
+			};
+			let tread = tread::Tread {
+				body: &self.body,
+				legs,
+				pose: &self.now,
+				place,
+				plans: motion.steps.as_ref().map(|feet| feet.each_ref().map(plan)),
+				passed,
+				changing: self.change.left(),
+				travels: motion.travels,
+				seconds,
+				grounded: person.grounded,
+				ground,
+				has_ground,
+				holds: self.holds_feet,
+			};
+
+			self.feet.step(&tread, &mut self.shown);
+		}
+
+		feet::twist(&self.body, &mut self.shown);
 	}
 
 	/// Where each part of the model sits, `mix` of the way from the step before
@@ -386,8 +547,8 @@ impl Character {
 	#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 	fn parts(&self, mix: f32) -> impl Iterator<Item = (usize, PartPose)> {
 		let mixed = pose::Mixed {
-			from: &self.before,
-			to: &self.now,
+			from: &self.shown_before,
+			to: &self.shown,
 			mix,
 		};
 
@@ -456,6 +617,7 @@ fn rate(motion: &motion::Baked, time: f32, seconds: f32, leg: f32, moved: Option
 	} else {
 		followed.clamp(ONCE_RATES.0, ONCE_RATES.1)
 	};
+
 	1.0 + (followed - 1.0) * sure
 }
 
@@ -478,23 +640,45 @@ impl GamePlugin for CharacterPlugin {
 }
 
 fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
-	world.for_each_filtered::<(&mut Character, &Transform3d), Without<Parent>>(
-		0,
-		|(character, place)| character.step(place, seconds, scratch),
-	);
-
-	let mut held = std::mem::take(&mut scratch.held);
-	world.for_each_read::<(Entity, &Character, &Parent)>(|(entity, ..)| {
-		held.push((entity, place_in_world(world, entity)));
+	let mut people = std::mem::take(&mut scratch.people);
+	let mut holds_feet = false;
+	world.for_each_read::<(Entity, &Character)>(|(entity, character)| {
+		holds_feet |= character.holds_feet;
+		people.push(Person {
+			entity,
+			place: place_in_world(world, entity),
+			grounded: is_grounded(world, entity),
+		});
 	});
 
-	for (entity, place) in held.drain(..) {
-		if let Some(character) = world.get_component_mut::<Character>(entity) {
-			character.step(&place, seconds, scratch);
+	if holds_feet {
+		scratch.ground.survey(world);
+	}
+
+	for person in people.drain(..) {
+		if let Some(character) = world.get_component_mut::<Character>(person.entity) {
+			character.step(&person, seconds, scratch);
 		}
 	}
 
-	scratch.held = held;
+	scratch.people = people;
+}
+
+/// Whether the controller that carries `entity`, its own or that of something
+/// it hangs from, stands on the ground.
+fn is_grounded(world: &World, entity: Entity) -> Option<bool> {
+	ancestors(world, entity)
+		.find_map(|entity| world.get_component::<CharacterController>(entity))
+		.map(|controller| controller.grounded)
+}
+
+/// `entity`, what it hangs from, and so on up.
+fn ancestors(world: &World, entity: Entity) -> impl Iterator<Item = Entity> {
+	std::iter::successors(Some(entity), |entity| {
+		let parent = world.get_component::<Parent>(*entity)?.0;
+		world.is_alive(parent).then_some(parent)
+	})
+	.take(MAX_PARENTS)
 }
 
 /// Where `entity` is after the systems that ran so far. Its
@@ -513,19 +697,14 @@ fn place_in_world(world: &World, entity: Entity) -> Transform3d {
 			.unwrap_or_default()
 	};
 	let mut place = local(entity);
-	let mut holder = world.get_component::<Parent>(entity).map(|parent| parent.0);
 
-	for _ in 0..MAX_PARENTS {
-		let Some(parent) = holder.filter(|parent| world.is_alive(*parent)) else {
-			break;
-		};
+	for parent in ancestors(world, entity).skip(1) {
 		let above = local(parent);
 		place = Transform3d {
 			translation: above.translation + above.rotation * (place.translation * above.scale),
 			rotation: (above.rotation * place.rotation).normalize(),
 			scale: above.scale * place.scale,
 		};
-		holder = world.get_component::<Parent>(parent).map(|parent| parent.0);
 	}
 
 	place

@@ -82,6 +82,7 @@ impl Pose {
 					here.rest.translation,
 				)
 			};
+
 			to_model = local * to_model;
 			bone = here.parent;
 		}
@@ -133,6 +134,12 @@ impl Change {
 			}));
 	}
 
+	/// Seconds until it is over.
+	pub fn left(&self) -> f32 {
+		self.elapsed
+			.map_or(0.0, |elapsed| (self.seconds - elapsed).max(0.0))
+	}
+
 	/// Ends the change where the new motion is.
 	pub const fn stop(&mut self) {
 		self.elapsed = None;
@@ -146,6 +153,7 @@ impl Change {
 
 		if elapsed >= self.seconds {
 			self.elapsed = None;
+
 			return;
 		}
 
