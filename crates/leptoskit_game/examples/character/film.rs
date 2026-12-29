@@ -177,6 +177,8 @@ struct Role {
 	at: Vec3,
 	label: &'static str,
 	holds_feet: bool,
+	/// How much they move by themselves while they stand.
+	idle: f32,
 	orders: Vec<Order>,
 }
 
@@ -198,6 +200,7 @@ impl Film {
 			at: Vec3::ZERO,
 			label: "",
 			holds_feet: true,
+			idle: 1.0,
 			orders,
 		};
 
@@ -218,6 +221,7 @@ impl Film {
 				at: Vec3::X * at,
 				label,
 				holds_feet,
+				idle: 1.0,
 				orders: orders.clone(),
 			})
 			.into();
@@ -232,8 +236,8 @@ impl Film {
 	}
 }
 
-/// The film called `name`: `pace`, `changes`, `walk`, `stop`, `turn`, `slope`,
-/// `step`, `bank`, `course`, or `child`.
+/// The film called `name`: `stand`, `pace`, `changes`, `walk`, `stop`, `turn`,
+/// `slope`, `step`, `bank`, `course`, or `child`.
 pub fn named(name: &str) -> Option<Film> {
 	on_level_ground(name).or_else(|| on_rough_ground(name))
 }
@@ -242,6 +246,15 @@ fn on_level_ground(name: &str) -> Option<Film> {
 	let film = |caption, orders| Film::of(caption, Terrain::Flat, orders);
 
 	Some(match name {
+		"stand" => {
+			let orders = [vec![Order::Wait(20.0)], walk_and_stop(1.5)].concat();
+			let mut film = film("Standing: the motion alone, and with idle motion", orders)
+				.beside(("alone (left): ", true), ("idle (right): ", true))
+				.seen_from(Vec3::new(0.0, 1.25, 3.1), 1.0);
+			film.roles[0].idle = 0.0;
+
+			film
+		}
 		"pace" => film(
 			"Steps follow the distance: full pace, half, full, and a turn",
 			vec![
@@ -405,10 +418,13 @@ impl Film {
 }
 
 fn cast_role(world: &mut World, cast: &Cast, role: Role) -> Entity {
+	let mut character = cast.character().hold_feet(role.holds_feet);
+	character.set_idle_motion(role.idle);
+
 	world.spawn((
 		Transform3d::from_translation(role.at),
 		Mesh3d::new(Arc::clone(cast.body.model())),
-		cast.character().hold_feet(role.holds_feet),
+		character,
 		Actor {
 			label: role.label,
 			orders: role.orders.into(),

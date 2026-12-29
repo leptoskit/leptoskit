@@ -58,9 +58,10 @@ impl Feet {
 		&self.pair
 	}
 
-	/// Puts the feet of `pose` on the ground for one step.
+	/// Puts the feet of `pose`, how the motion has the body stand, on the
+	/// ground for one step.
 	pub fn step(&mut self, tread: &Tread, pose: &mut Pose) {
-		let mut limbs = [0, 1].map(|side| Limb::read(tread.body, &tread.legs[side], tread.pose));
+		let mut limbs = [0, 1].map(|side| Limb::read(tread.body, &tread.legs[side], pose));
 		let grounded = tread.is_grounded();
 		let plans = tread.plans.filter(|_| tread.holds && grounded);
 

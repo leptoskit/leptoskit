@@ -620,7 +620,9 @@ fn a_foot_that_lies_flat_does_not_turn_with_the_body() {
 	let heels_down = 0.3;
 	let body = Arc::new(Body::new(&figure::on_its_toes(heels_down)).unwrap());
 	let motions = Motions::new().with(&body, &Motion::new("stand")).unwrap();
-	let character = Character::new(&body, &Arc::new(motions)).playing("stand");
+	let mut character = Character::new(&body, &Arc::new(motions)).playing("stand");
+	// Only the turn may lift a heel here, not a shift of weight.
+	character.set_idle_motion(0.0);
 	let mut rig = Rig::new(character, |character, place| {
 		if character.phase() > 0.25 {
 			place.rotation *= Quat::from_rotation_y(0.01);

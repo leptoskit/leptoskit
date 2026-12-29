@@ -41,7 +41,9 @@ fn adult(
 	cue: impl Into<Cue>,
 	drive: impl Fn(&mut Character, &mut Transform3d) + Send + Sync + 'static,
 ) -> Rig {
-	let character = Character::new(&body(1.0), &motions()).playing(cue);
+	let mut character = Character::new(&body(1.0), &motions()).playing(cue);
+	// What it does by itself is not what these tests are about.
+	character.set_idle_motion(0.0);
 	Rig::new(character, drive)
 }
 
@@ -479,7 +481,9 @@ fn a_model_without_legs_by_those_names_still_moves() {
 	let motions = Arc::new(Motions::from_model(&body).unwrap());
 	assert_eq!(
 		motions.names().collect::<Vec<_>>(),
-		["stand", "walk", "amble", "wave", "turn", "roll", "talk"]
+		[
+			"stand", "walk", "amble", "wave", "turn", "roll", "talk", "sit", "dance"
+		]
 	);
 	assert!((motions.duration("walk").unwrap() - 3.0).abs() < 1.0e-4);
 

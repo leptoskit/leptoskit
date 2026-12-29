@@ -6,7 +6,6 @@ use super::body::Body;
 use super::body::Leg;
 use super::ground::Ground;
 use super::ground::Spot;
-use super::pose::Pose;
 use super::sole::Sole;
 use super::stand::Stand;
 use super::stand::level;
@@ -34,8 +33,6 @@ pub(super) struct Plan {
 pub(super) struct Tread<'a> {
 	pub body: &'a Body,
 	pub legs: &'a [Leg; 2],
-	/// How the motion has the body stand.
-	pub pose: &'a Pose,
 	pub place: &'a Transform3d,
 	/// What the motion has each foot do, `None` when it does not say.
 	pub plans: Option<[Plan; 2]>,

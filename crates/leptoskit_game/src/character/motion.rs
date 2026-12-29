@@ -16,6 +16,7 @@ use super::blend::between;
 use super::blend::rotation;
 use super::blend::turn_between;
 use super::body::Body;
+use super::idle::Room;
 use super::labels::CONTACTS;
 use super::steps::Landing;
 use super::steps::Steps;
@@ -188,6 +189,8 @@ pub(super) struct Baked {
 	face: Vec<Option<Vec<f32>>>,
 	/// When each foot is on the ground, `None` when the clip does not say.
 	pub steps: Option<[Steps; 2]>,
+	/// What it leaves to someone who stands to do by themselves.
+	pub room: Room,
 }
 
 /// Two neighbouring frames and how far it is from one to the other.
@@ -501,11 +504,42 @@ impl Take {
 			columns: 0,
 			face: self.bake_face(body, &known.shapes, looped),
 			steps: None,
+			room: self.room(body),
 		};
 		self.bake_turns(body, bones, &mut baked);
 		baked.steps = self.steps(body, motion, &baked);
 
 		baked
+	}
+
+	/// What the clip does not move much itself.
+	fn room(&self, body: &Body) -> Room {
+		let frames = self.frames.len();
+		let most = |values: &dyn Fn(usize) -> f32| (0..frames).map(values).fold(0.0, f32::max);
+		let furthest = |spot: &dyn Fn(usize) -> Vec3| {
+			let first = spot(0);
+			most(&|frame| spot(frame).distance(first))
+		};
+		let feet = body.legs.iter().flatten().map(|leg| {
+			let part = body.bones[leg.foot].part;
+			furthest(&|frame| {
+				let at = body.part_to_model(&self.frames[frame], part).w_axis;
+				at.truncate()
+			})
+		});
+		let way = feet.fold(furthest(&|frame| self.hips[frame].0), f32::max);
+		let turns = |bone: usize| {
+			let part = body.bones[bone].part;
+			let turn = |frame: usize| self.frames[frame][part].rotation.normalize();
+			most(&|frame| turn_between(turn(0), turn(frame)).length())
+		};
+		let shapes = |shape: usize| {
+			let shape = &body.shapes[shape];
+			let of = |frame: usize| self.faces.get(frame).map(|face| face[shape.targets[0]]);
+			most(&|frame| (of(frame).unwrap_or(shape.rest) - shape.rest).abs())
+		};
+
+		Room::beside(body, way / body.leg_length, turns, shapes)
 	}
 
 	/// When the feet are on the ground, from the labels stored with the clip.

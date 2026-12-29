@@ -50,15 +50,15 @@ const HIP_DROP: f32 = 0.02;
 /// Name, parent, and place in the parent, in metres. The parents of the hips
 /// are not here: the hips hang from a root that turns the model upright, as
 /// files from tools that have `Z` up do.
-const BONES: [(&str, usize, [f32; 3]); 22] = [
+const BONES: [(&str, usize, [f32; 3]); 26] = [
 	("pelvis", 0, [0.0, HIPS, 0.0]),
 	("spine_01", 0, [0.0, 0.1, 0.0]),
 	("spine_02", 1, [0.0, 0.2, 0.0]),
 	("head", 2, [0.0, 0.3, 0.0]),
-	("upperarm_l", 2, [0.2, 0.2, 0.0]),
+	("upperarm_l", 22, [0.15, 0.0, 0.0]),
 	("lowerarm_l", 4, [0.0, -0.28, 0.0]),
 	("hand_l", 5, [0.0, -0.26, 0.0]),
-	("upperarm_r", 2, [-0.2, 0.2, 0.0]),
+	("upperarm_r", 23, [-0.15, 0.0, 0.0]),
 	("lowerarm_r", 7, [0.0, -0.28, 0.0]),
 	("hand_r", 8, [0.0, -0.26, 0.0]),
 	("thigh_l", 0, [0.1, -HIP_DROP, 0.0]),
@@ -73,6 +73,10 @@ const BONES: [(&str, usize, [f32; 3]); 22] = [
 	("lowerarm_twist_01_l", 5, [0.0, -0.17, 0.0]),
 	("thigh_twist_01_l", 10, [0.0, -0.1, 0.0]),
 	("eyelashes", 3, [0.0, 0.02, 0.0]),
+	("clavicle_l", 2, [0.05, 0.2, 0.0]),
+	("clavicle_r", 2, [-0.05, 0.2, 0.0]),
+	("eye_l", 3, [0.03, 0.02, 0.02]),
+	("eye_r", 3, [-0.03, 0.02, 0.02]),
 ];
 
 /// The shapes of the face, on the head and on the eyelashes.
@@ -253,6 +257,35 @@ fn stand(time: f32) -> Stance {
 	stance
 }
 
+/// Sits on something as high as the knees.
+fn sit(_: f32) -> Stance {
+	let mut stance = Stance::upright();
+	stance.hips.y = CALF + ANKLE + HIP_DROP + 0.02;
+
+	for side in ["l", "r"] {
+		stance.leg(side, THIGH, stance.hips.y - HIP_DROP - ANKLE);
+	}
+
+	stance
+}
+
+/// Dances on the spot, and moves all of the body.
+fn dance(time: f32) -> Stance {
+	let mut stance = stand(0.0);
+	let beat = (time * TAU).sin();
+	stance.hips.x = 0.1 * beat;
+
+	for bone in ["pelvis", "spine_01", "spine_02", "head"] {
+		stance.turn(bone, Quat::from_rotation_y(0.2 * beat));
+	}
+
+	for eye in ["eye_l", "eye_r"] {
+		stance.turn(eye, Quat::from_rotation_y(0.3 * beat));
+	}
+
+	stance
+}
+
 fn wave(time: f32) -> Stance {
 	let mut stance = stand(0.0);
 	let raised = (time / 0.4).min(1.0);
@@ -277,7 +310,7 @@ fn turn(time: f32) -> Stance {
 /// A clip's name, its length in seconds, and how it stands at any of them.
 type Clip = (&'static str, f32, fn(f32) -> Stance);
 
-const CLIPS: [Clip; 7] = [
+const CLIPS: [Clip; 9] = [
 	("stand", 2.0, stand),
 	("walk", CYCLES as f32 * WALK_CYCLE, walk),
 	("amble", CYCLES as f32 * WALK_CYCLE, amble),
@@ -285,11 +318,13 @@ const CLIPS: [Clip; 7] = [
 	("turn", 1.0, turn),
 	("roll", 1.0, roll),
 	("talk", 1.0, talk),
+	("sit", 1.0, sit),
+	("dance", 1.0, dance),
 ];
 
 /// A figure `size` times as large as an adult, with the clips `stand` (2 s),
 /// `walk` and `amble` (3 cycles), `wave` (1 s), `turn` (90° left in 0.8 s,
-/// 1 s), `roll`, and `talk` (1 s).
+/// 1 s), `roll`, `talk`, `sit`, and `dance` (1 s).
 pub fn figure(size: f32) -> Arc<Asset> {
 	let file = glb(size, &CLIPS);
 	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))

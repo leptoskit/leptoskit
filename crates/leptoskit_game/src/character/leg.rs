@@ -70,6 +70,41 @@ impl Limb {
 		(thigh + calf) * STRETCH
 	}
 
+	/// How far it is stretched, as a share of its length.
+	pub fn stretch(&self) -> f32 {
+		let (thigh, calf) = self.lengths();
+		self.hip.distance(self.ankle) / (thigh + calf).max(1.0e-5)
+	}
+
+	/// How far its hip has to come down so that the leg reaches `ankle` with no
+	/// more than `share` of its length. Less than 0 is how far it can go up.
+	pub fn too_high(&self, ankle: Vec3, share: f32) -> f32 {
+		let (thigh, calf) = self.lengths();
+		let reach = (thigh + calf) * share.min(STRETCH);
+		let away = self.hip - ankle;
+		let across = away.x * away.x + away.z * away.z;
+
+		away.y - (reach * reach - across).max(0.0).sqrt()
+	}
+
+	/// The same leg, turned by `turn` about the point `about` and moved by `by`
+	/// with what it hangs from.
+	pub fn carried(&self, about: Vec3, turn: Quat, by: Vec3) -> Self {
+		let point = |at: Vec3| about + turn * (at - about) + by;
+
+		Self {
+			above: turn * self.above,
+			hip: point(self.hip),
+			thigh: turn * self.thigh,
+			knee: point(self.knee),
+			calf: turn * self.calf,
+			ankle: point(self.ankle),
+			foot: turn * self.foot,
+			ball: point(self.ball),
+			toes: turn * self.toes,
+		}
+	}
+
 	/// The way across the foot that its heel comes up about.
 	pub fn across(&self) -> Vec3 {
 		let ahead = self.ball - self.ankle;
@@ -99,9 +134,8 @@ impl Limb {
 		let fold = cosine.clamp(-1.0, 1.0).acos();
 		let folded = (down * fold.cos() + hinge.cross(down) * fold.sin()) * (short / long);
 
-		let knee = Quat::from_rotation_arc(on / short, folded / short);
-		let swing =
-			Quat::from_rotation_arc((down + folded).normalize(), way.normalize_or(Vec3::NEG_Y));
+		let knee = arc(on / short, folded / short);
+		let swing = arc((down + folded).normalize(), way.normalize_or(Vec3::NEG_Y));
 
 		self.hip += by;
 		self.thigh = (swing * self.thigh).normalize();
@@ -140,6 +174,19 @@ impl Limb {
 		pose.turns[leg.foot] = within(self.calf, self.foot);
 		pose.turns[leg.toes] = within(self.foot, self.toes);
 	}
+}
+
+/// The shortest turn from one direction to another. [`Quat::from_rotation_arc`]
+/// leaves out turns so small that a foot is still half a millimetre off.
+fn arc(from: Vec3, to: Vec3) -> Quat {
+	let along = from.dot(to);
+
+	if along < 0.0 {
+		return Quat::from_rotation_arc(from, to);
+	}
+
+	let across = from.cross(to);
+	Quat::from_xyzw(across.x, across.y, across.z, 1.0 + along).normalize()
 }
 
 #[cfg(test)]

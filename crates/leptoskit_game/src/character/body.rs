@@ -13,6 +13,8 @@ use super::face;
 use super::face::Cap;
 use super::face::Shape;
 use super::face::ShapeCap;
+use super::idle::Shoulder;
+use super::idle::Upper;
 use super::pose::Pose;
 use super::sole::Sole;
 use crate::Error;
@@ -28,6 +30,23 @@ pub struct BodyNames {
 	pub hips: Cow<'static, str>,
 	/// The left leg, then the right.
 	pub legs: [LegNames; 2],
+	/// The back, from the hips up. This and the next four are what someone who
+	/// stands moves by themselves: see
+	/// [`Character::set_idle_motion`](super::Character::set_idle_motion). Those
+	/// the model does not have are passed over, and capitals make no difference
+	/// in their names.
+	pub spine: Vec<Cow<'static, str>>,
+	/// The collarbones: what the left arm hangs from, then the right.
+	pub shoulders: [Cow<'static, str>; 2],
+	/// From the chest up, without the head.
+	pub neck: Vec<Cow<'static, str>>,
+	/// The bone that carries the face.
+	pub head: Cow<'static, str>,
+	/// The left eye, then the right. Without them, the face turns its eyes by
+	/// the shapes `eyeLookInLeft`,
+	/// `eyeLookOutLeft`, `eyeLookUpLeft`, `eyeLookDownLeft`, and the same on the
+	/// right.
+	pub eyes: [Cow<'static, str>; 2],
 	/// The bones that even out how the skin of a limb turns. Those the model
 	/// does not have are passed over.
 	pub twists: Vec<TwistNames>,
@@ -95,6 +114,13 @@ impl Default for BodyNames {
 				leg("thigh_l", "calf_l", "foot_l", "ball_l"),
 				leg("thigh_r", "calf_r", "foot_r", "ball_r"),
 			],
+			spine: ["spine_01", "spine_02", "spine_03", "spine_04", "spine_05"]
+				.map(Cow::Borrowed)
+				.into(),
+			shoulders: ["clavicle_l", "clavicle_r"].map(Cow::Borrowed),
+			neck: ["neck_01", "neck_02"].map(Cow::Borrowed).into(),
+			head: Cow::Borrowed("head"),
+			eyes: ["eye_l", "eye_r"].map(Cow::Borrowed),
 			twists: ["l", "r"]
 				.into_iter()
 				.flat_map(|side| {
@@ -170,6 +196,7 @@ pub struct Body {
 	/// Left, then right. `None` when the model has no legs by these names.
 	pub(super) legs: Option<[Leg; 2]>,
 	pub(super) twists: Vec<Twist>,
+	pub(super) upper: Upper,
 	/// What its face can do.
 	pub(super) shapes: Vec<Shape>,
 	/// Those of [`Self::shapes`] that shut its eyes.
@@ -260,6 +287,7 @@ impl Body {
 				.iter()
 				.filter_map(|twist| find_twist(&bones, twist))
 				.collect(),
+			upper: find_upper(&bones, &shapes, names),
 			eyelids: face::eyelids(&shapes),
 			caps: names
 				.caps
@@ -376,6 +404,43 @@ fn find_twist(bones: &[Bone], names: &TwistNames) -> Option<Twist> {
 		axis: end.rest.translation.try_normalize()?,
 		share,
 	})
+}
+
+/// What there is of the bones over the hips, and what turns the eyes.
+fn find_upper(bones: &[Bone], shapes: &[Shape], names: &BodyNames) -> Upper {
+	let find = |name: &Cow<'static, str>| {
+		bones
+			.iter()
+			.position(|bone| bone.name.eq_ignore_ascii_case(name))
+	};
+	let shoulder = |bone: usize| Shoulder {
+		bone,
+		carries: (0..bones.len())
+			.filter(|child| bones[*child].parent == Some(bone))
+			.collect(),
+	};
+	let [left, right] = names.shoulders.each_ref().map(find);
+	let eyes: Vec<usize> = names.eyes.iter().filter_map(find).collect();
+	let looks = if eyes.is_empty() {
+		face::looks(shapes)
+	} else {
+		Vec::new()
+	};
+
+	Upper {
+		spine: names.spine.iter().filter_map(find).collect(),
+		shoulders: left
+			.zip(right)
+			.map(|pair| <[usize; 2]>::from(pair).map(shoulder)),
+		neck: names
+			.neck
+			.iter()
+			.chain([&names.head])
+			.filter_map(find)
+			.collect(),
+		eyes,
+		looks,
+	}
 }
 
 /// Both legs, when every bone of both is there and hangs from the one before.
