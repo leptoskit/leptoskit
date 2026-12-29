@@ -279,6 +279,52 @@ fn a_child_walks_with_an_adults_motion_at_its_own_size() {
 }
 
 #[test]
+fn the_hips_stay_over_the_character_through_a_walk() {
+	let mut rig = Rig::adult("walk", follow_motion);
+
+	for _ in 0..60 {
+		rig.steps(1);
+		let hips = rig.character().bone("pelvis").unwrap().translation;
+		assert!(hips.x.abs() < 0.01 && hips.z.abs() < 0.02, "{hips}");
+		assert!((0.78..0.82).contains(&hips.y), "{hips}");
+	}
+}
+
+#[test]
+fn a_clip_that_walks_on_the_spot_is_told_what_it_covers() {
+	let adult = body(1.0);
+	let motions = Motions::new()
+		.with(&adult, &Motion::new("stand").covers(3.0))
+		.unwrap();
+	let character = Character::new(&adult, &Arc::new(motions)).playing("stand");
+	let travel = character.stride(0.5).travel;
+	assert!((travel - Vec3::Z * 0.75).length() < 1.0e-3, "{travel}");
+
+	let mut rig = Rig::new(character, |_, place| place.translation.z += 0.75 * STEP);
+	rig.steps(1);
+	let start = rig.character().phase();
+	rig.seconds(1.0);
+	let went = rig.character().phase() - start;
+	assert!(
+		(went - 0.25).abs() < 0.01,
+		"half the pace takes twice as long: {went}"
+	);
+}
+
+#[test]
+fn a_cut_ends_a_change_that_is_under_way() {
+	let mut rig = Rig::adult("walk", still);
+	rig.character_mut().play(Cue::new("wave").over(2.0));
+	rig.seconds(0.2);
+	rig.character_mut().play(Cue::new("stand").over(0.0));
+	rig.steps(1);
+
+	let mut fresh = Rig::adult("stand", still);
+	fresh.steps(1);
+	assert!(furthest(&rig.joints(), &fresh.joints()) < 1.0e-5);
+}
+
+#[test]
 fn a_turn_on_the_spot_turns_the_character_when_it_is_followed() {
 	let mut rig = Rig::adult("turn", follow_motion);
 	rig.seconds(1.2);

@@ -658,3 +658,23 @@ fn keep_sign(turns: &mut [Quat]) {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_loop_spreads_its_gap_along_the_way() {
+		let mut places = [0.0, 1.0, 2.0, 3.0, 4.0].map(|x| Vec3::new(x, 1.0, 0.0));
+		close_loop(&mut places);
+		assert_eq!(places, [Vec3::Y; 5]);
+
+		let mut turns = [0.0, 0.1, 0.2].map(Quat::from_rotation_x);
+		close_turns(&mut turns);
+		assert!(
+			turns
+				.iter()
+				.all(|turn| turn.angle_between(Quat::IDENTITY) < 1.0e-3)
+		);
+	}
+}
