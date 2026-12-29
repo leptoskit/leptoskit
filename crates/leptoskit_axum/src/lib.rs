@@ -56,6 +56,9 @@ use std::net::IpAddr;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub use axum;
@@ -563,29 +566,36 @@ pub async fn serve_listener_with(
 	}
 }
 
-/// How long a client has to send a request's headers once it starts one.
+/// How long a client has to send a request's headers.
 ///
-/// A connection that trickles its headers more slowly than this is closed,
-/// so a handful of clients can't hold every socket and file descriptor the
-/// server has by never finishing a request.
+/// For the first request the time starts when the server accepts the
+/// connection. A connection that sends nothing, or never finishes that
+/// request's headers, is closed when the time is up, so a handful of clients
+/// can't hold every socket and file descriptor the server has without asking
+/// for anything.
+///
+/// For the next request on an HTTP/1 connection the time starts again after
+/// each answer. An HTTP/2 connection has no limit after its first request.
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Accepts and serves connections until `stop` resolves, then stops
 /// accepting and waits for the connections in flight to finish.
 ///
 /// This is `axum::serve` with a timer: hyper only enforces
-/// [`HEADER_READ_TIMEOUT`] with one, and `axum::serve` sets none.
+/// [`HEADER_READ_TIMEOUT`] with one, and `axum::serve` sets none. hyper's
+/// limit starts once a connection turns out to speak HTTP/1, and HTTP/2 has
+/// none, so the first request has a deadline here.
 async fn serve_connections(
 	listener: tokio::net::TcpListener,
 	router: Router,
 	stop: impl Future<Output = ()>,
 ) {
+	use hyper::body::Incoming;
 	use hyper_util::rt::TokioExecutor;
 	use hyper_util::rt::TokioIo;
 	use hyper_util::rt::TokioTimer;
 	use hyper_util::server::conn::auto::Builder;
 	use hyper_util::server::graceful::GracefulShutdown as Connections;
-	use hyper_util::service::TowerToHyperService;
 	use tower::ServiceExt as _;
 
 	let mut builder = Builder::new(TokioExecutor::new());
@@ -627,21 +637,35 @@ async fn serve_connections(
 		};
 		let _ = stream.set_nodelay(true);
 		let router = router.clone();
-		// `ConnectInfo` is attached so handlers can see the peer address:
-		// the auth layer's per-IP rate limits read it, and they silently do
-		// nothing when it is absent.
-		let service = tower::service_fn(move |mut request: Request<hyper::body::Incoming>| {
-			request
-				.extensions_mut()
-				.insert(axum::extract::ConnectInfo(peer));
-			router.clone().oneshot(request.map(Body::new))
+		let asked = Arc::new(AtomicBool::new(false));
+		// hyper calls this as soon as it has read a request's headers. A tower
+		// service would only run with the answer, which is a task of its own
+		// on HTTP/2, so the deadline below could miss a request.
+		let service = hyper::service::service_fn({
+			let asked = Arc::clone(&asked);
+			move |mut request: Request<Incoming>| {
+				asked.store(true, Ordering::Relaxed);
+				// `ConnectInfo` is attached so handlers can see the peer
+				// address: the auth layer's per-IP rate limits read it, and
+				// they silently do nothing when it is absent.
+				request
+					.extensions_mut()
+					.insert(axum::extract::ConnectInfo(peer));
+				router.clone().oneshot(request.map(Body::new))
+			}
 		});
 		let connection = builder
-			.serve_connection_with_upgrades(TokioIo::new(stream), TowerToHyperService::new(service))
+			.serve_connection_with_upgrades(TokioIo::new(stream), service)
 			.into_owned();
 		let connection = connections.watch(connection);
 		tokio::spawn(async move {
-			let _ = connection.await;
+			let mut connection = std::pin::pin!(connection);
+			let ended = tokio::time::timeout(HEADER_READ_TIMEOUT, &mut connection).await;
+
+			// Returning without a request drops the connection, which closes it.
+			if ended.is_err() && asked.load(Ordering::Relaxed) {
+				let _ = connection.await;
+			}
 		});
 	}
 

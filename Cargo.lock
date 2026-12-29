@@ -5782,6 +5782,7 @@ name = "leptoskit_axum"
 version = "0.5.2"
 dependencies = [
  "axum",
+ "futures",
  "http-body-util",
  "hyper",
  "hyper-util",
