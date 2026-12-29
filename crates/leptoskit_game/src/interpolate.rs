@@ -35,18 +35,36 @@ const MAX_DEPTH: usize = 1024;
 /// Only the picture changes, and only for a transform a fixed step wrote. One
 /// that [`Stage::Update`](crate::Stage::Update) writes is drawn as it is, so a
 /// camera that follows a character belongs in the same stage as the character.
+///
+/// An entity that changes [`Parent`](crate::Parent), loses it, or outlives it
+/// is drawn where the change puts it: its transforms before and after are
+/// measured from different places, and there is no way between them.
 #[derive(Debug, Default)]
 pub struct Interpolation {
-	before: Vec<(Entity, Transform3d)>,
+	before: Vec<Standing>,
 	moving: FastMap<Entity, Moving>,
 	snapped: FastSet<Entity>,
+	/// [`Time::alpha`](crate::Time::alpha) for the steps `moving` is from. The
+	/// time's own is already the next frame's while that frame's first stages
+	/// run.
+	alpha: f32,
 }
 
-/// Where an entity stood on either side of the last fixed step.
+/// Where an entity stood before a fixed step.
+#[derive(Debug, Clone, Copy)]
+struct Standing {
+	entity: Entity,
+	local: Transform3d,
+	parent: Option<Entity>,
+}
+
+/// Where an entity stood on either side of the last fixed step, under one
+/// parent.
 #[derive(Debug, Clone, Copy)]
 struct Moving {
 	from: Transform3d,
 	to: Transform3d,
+	parent: Option<Entity>,
 }
 
 impl Interpolation {
@@ -63,7 +81,7 @@ impl Interpolation {
 		};
 		state.snapped.clear();
 		state.before.clear();
-		for_each_local(world, |entity, local| state.before.push((entity, local)));
+		for_each_local(world, |standing| state.before.push(standing));
 		world.insert(state);
 	}
 
@@ -78,55 +96,106 @@ impl Interpolation {
 		// earlier transform at its own index. The map is built only when one
 		// does not.
 		let mut index = 0;
-		let mut by_entity: Option<FastMap<Entity, Transform3d>> = None;
-		for_each_local(world, |entity, to| {
-			let from = match state.before.get(index) {
-				Some((earlier, from)) if *earlier == entity => Some(*from),
+		let mut by_entity: Option<FastMap<Entity, Standing>> = None;
+		for_each_local(world, |after| {
+			let before = match state.before.get(index) {
+				Some(before) if before.entity == after.entity => Some(*before),
 				_ => by_entity
-					.get_or_insert_with(|| state.before.iter().copied().collect())
-					.get(&entity)
+					.get_or_insert_with(|| {
+						let standing = state.before.iter();
+						standing.map(|before| (before.entity, *before)).collect()
+					})
+					.get(&after.entity)
 					.copied(),
 			};
 			index += 1;
 
-			if let Some(from) = from
-				&& from != to
-				&& !state.snapped.contains(&entity)
+			if let Some(before) = before
+				&& before.local != after.local
+				&& before.parent == after.parent
+				&& !state.snapped.contains(&after.entity)
 			{
-				state.moving.insert(entity, Moving { from, to });
+				state.moving.insert(
+					after.entity,
+					Moving {
+						from: before.local,
+						to: after.local,
+						parent: after.parent,
+					},
+				);
 			}
 		});
 		world.insert(state);
 	}
 
-	/// Where to draw `entity`, `alpha` of the way through the last step, when
-	/// that step moved it and nothing has moved it since.
-	fn between(&self, entity: Entity, now: &Transform3d, alpha: f32) -> Option<Transform3d> {
+	/// Moves the picture to where the frame's steps have left the time.
+	pub(crate) fn after_steps(world: &mut World) {
+		let alpha = world.get::<Time>().map_or(1.0, |time| time.alpha);
+
+		if let Some(state) = world.get_mut::<Self>() {
+			state.alpha = alpha;
+		}
+	}
+
+	/// Where to draw `entity`, part of the way through the last step, when that
+	/// step moved it and neither it nor its parent has changed since.
+	fn between(
+		&self,
+		entity: Entity,
+		now: &Transform3d,
+		parent: Option<Entity>,
+	) -> Option<Transform3d> {
 		let moving = self.moving.get(&entity)?;
 
-		(moving.to == *now).then(|| Transform3d {
-			translation: moving.from.translation.lerp(moving.to.translation, alpha),
-			rotation: moving.from.rotation.slerp(moving.to.rotation, alpha),
-			scale: moving.from.scale.lerp(moving.to.scale, alpha),
+		(moving.to == *now && moving.parent == parent).then(|| Transform3d {
+			translation: moving
+				.from
+				.translation
+				.lerp(moving.to.translation, self.alpha),
+			rotation: moving.from.rotation.slerp(moving.to.rotation, self.alpha),
+			scale: moving.from.scale.lerp(moving.to.scale, self.alpha),
 		})
 	}
 }
 
 /// Visits every entity with a local transform, the position-only
 /// [`Transform`] included.
-fn for_each_local(world: &World, mut visit: impl FnMut(Entity, Transform3d)) {
-	world.for_each_read::<(Entity, &Transform3d)>(|(entity, local)| visit(entity, *local));
-	world.for_each_read_filtered::<(Entity, &Transform), Without<Transform3d>>(
+fn for_each_local(world: &World, mut visit: impl FnMut(Standing)) {
+	let free = |entity, local| Standing {
+		entity,
+		local,
+		parent: None,
+	};
+	let held = |entity, local, parent: &Parent| Standing {
+		entity,
+		local,
+		parent: world.is_alive(parent.0).then_some(parent.0),
+	};
+
+	world.for_each_read_filtered::<(Entity, &Transform3d), Without<Parent>>(
 		0,
-		|(entity, local)| visit(entity, Transform3d::from(*local)),
+		|(entity, local)| {
+			visit(free(entity, *local));
+		},
+	);
+	world.for_each_read::<(Entity, &Transform3d, &Parent)>(|(entity, local, parent)| {
+		visit(held(entity, *local, parent));
+	});
+	world.for_each_read_filtered::<(Entity, &Transform), (Without<Transform3d>, Without<Parent>)>(
+		0,
+		|(entity, local)| visit(free(entity, Transform3d::from(*local))),
+	);
+	world.for_each_read_filtered::<(Entity, &Transform, &Parent), Without<Transform3d>>(
+		0,
+		|(entity, local, parent)| visit(held(entity, Transform3d::from(*local), parent)),
 	);
 }
 
-/// Answers where each entity is drawn this frame.
+/// Answers where each entity is drawn this frame, and so where a pointer finds
+/// it. Gameplay asks the simulation instead, through the transforms themselves.
 pub(crate) struct Placement<'a> {
 	world: &'a World,
 	interpolation: Option<&'a Interpolation>,
-	alpha: f32,
 	/// Interpolated world matrices already worked out, `None` for an entity
 	/// that no fixed step is moving.
 	resolved: FastMap<Entity, Option<Mat4>>,
@@ -139,7 +208,6 @@ impl<'a> Placement<'a> {
 			interpolation: world
 				.get::<Interpolation>()
 				.filter(|state| !state.moving.is_empty()),
-			alpha: world.get::<Time>().map_or(1.0, |time| time.alpha),
 			resolved: FastMap::default(),
 		}
 	}
@@ -164,7 +232,7 @@ impl<'a> Placement<'a> {
 		let now = Transform3d::from(*local);
 
 		self.interpolation
-			.and_then(|state| state.between(entity, &now, self.alpha))
+			.and_then(|state| state.between(entity, &now, self.parent(entity)))
 			.unwrap_or(now)
 			.translation
 	}
@@ -212,8 +280,8 @@ impl<'a> Placement<'a> {
 		}
 
 		let local = self.local(entity);
-		let moved = local.and_then(|local| interpolation.between(entity, &local, self.alpha));
 		let parent = self.parent(entity).filter(|_| depth < MAX_DEPTH);
+		let moved = local.and_then(|local| interpolation.between(entity, &local, parent));
 		let parent_moved = parent.and_then(|parent| self.interpolated(parent, depth + 1));
 		let matrix = (moved.is_some() || parent_moved.is_some()).then(|| {
 			let above = parent_moved
@@ -234,6 +302,7 @@ mod tests {
 	use super::*;
 	use crate::ecs::GameApp;
 	use crate::ecs::Stage;
+	use crate::hierarchy::detach_parent;
 	use crate::hierarchy::propagate_transforms;
 	use crate::hierarchy::set_parent;
 
@@ -354,6 +423,68 @@ mod tests {
 		let late = app.world().named("late").unwrap();
 		assert_near(drawn(&mut app, late), Vec3::new(8.0, 0.0, 0.0));
 		assert_near(drawn(&mut app, first), Vec3::new(0.5, 0.0, 0.0));
+	}
+
+	/// A still entity that changes parent in a step: its place in the world
+	/// stays, so its place under the parent jumps.
+	#[test]
+	fn changing_parent_does_not_fly_an_entity_between_them() {
+		let mut app = GameApp::new().with_fixed_hz(10);
+		app.insert_resource(Interpolation::default());
+		let world = app.world_mut();
+		let near = world.spawn((Transform3d::IDENTITY,));
+		let far = world.spawn((Transform3d::from_xyz(100.0, 0.0, 0.0),));
+		let carried = world.spawn((Transform3d::from_xyz(1.0, 0.0, 0.0),));
+		assert!(set_parent(world, carried, near));
+		app.add_fn(Stage::FixedUpdate, "carry", move |world| {
+			let x = match world.tick() {
+				0 | 2 => {
+					assert!(set_parent(world, carried, far));
+					-99.0
+				}
+				1 => {
+					detach_parent(world, carried);
+					1.0
+				}
+				_ => {
+					world.despawn(far);
+					1.0
+				}
+			};
+			world
+				.get_component_mut::<Transform3d>(carried)
+				.unwrap()
+				.translation
+				.x = x;
+		});
+		// Every frame from here runs one step and lands half way to the next.
+		app.update(0.05);
+
+		for change in ["another", "none", "one again", "one that is gone"] {
+			app.update(0.1);
+			let at = drawn(&mut app, carried);
+			assert!(
+				(at - Vec3::X).length() < 1.0e-3,
+				"parent {change}: drawn at {at}"
+			);
+		}
+	}
+
+	/// A parent changed after the step, by a system that runs every frame,
+	/// leaves the step's own movement in the old parent's space.
+	#[test]
+	fn a_parent_changed_after_the_step_ends_its_movement() {
+		let mut app = sliding();
+		let far = app
+			.world_mut()
+			.spawn((Transform3d::from_xyz(100.0, 0.0, 0.0),));
+		let mover = app.world_mut().spawn((Transform3d::IDENTITY, Slides(1.0)));
+		app.update(0.1);
+		app.update(0.05);
+		assert_near(drawn(&mut app, mover), Vec3::new(0.5, 0.0, 0.0));
+
+		assert!(set_parent(app.world_mut(), mover, far));
+		assert_near(drawn(&mut app, mover), Vec3::new(101.0, 0.0, 0.0));
 	}
 
 	#[test]

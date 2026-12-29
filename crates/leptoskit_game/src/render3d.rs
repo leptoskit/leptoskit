@@ -18,8 +18,8 @@ use leptoskit_native::NativeSurface;
 
 use crate::ecs::Entity;
 use crate::ecs::hash::FastMap;
-use crate::hierarchy::GlobalTransform;
-use crate::hierarchy::Transform3d;
+use crate::inbox::GameSender;
+use crate::interpolate::Placement;
 use crate::overlay;
 use crate::raster::DrawList;
 use crate::scene_sync::PaintPanel;
@@ -74,8 +74,13 @@ impl Mesh3d {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animation3d(pub leptoskit_3d::Play);
 
-/// Perspective 3D camera component synced from its entity's [`GlobalTransform`]
-/// (or [`Transform3d`]).
+/// Perspective 3D camera component synced from its entity's
+/// [`GlobalTransform`](crate::GlobalTransform) (or
+/// [`Transform3d`](crate::Transform3d)).
+///
+/// One camera draws. When several are [`active`](Self::active), it is the one
+/// whose [`Entity`] compares lowest, whatever order they are stored in. To
+/// change cameras, make one active and the others not.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera3d {
 	/// Vertical field of view in radians (default `0.85`).
@@ -84,7 +89,7 @@ pub struct Camera3d {
 	pub near: f32,
 	/// Far clip plane in meters (default `200.0`).
 	pub far: f32,
-	/// Whether this camera is active for rendering.
+	/// Whether this camera may draw. The lowest active [`Entity`] does.
 	pub active: bool,
 }
 
@@ -454,6 +459,18 @@ impl WorldUiStore {
 /// Raycasts a 3D world ray against all visible [`WorldUiQuad`] entities in
 /// `world`, maps the nearest intersection into the panel's 2D pixel space, and
 /// optionally dispatches `NativeEvent::Press` to the hit leptoskit control!
+///
+/// It finds a panel where the player sees it. With
+/// [`Interpolation`](crate::Interpolation), as in `GameWindow` and
+/// `GameCanvas`, a moving panel is drawn between two fixed steps, and that is
+/// where a ray hits it: between frames and in
+/// [`Stage::PreUpdate`](crate::Stage::PreUpdate), the picture on the screen;
+/// after a frame's fixed steps, the one that frame is about to draw.
+///
+/// Rays that gameplay casts, such as [`physics_raycast`](crate::physics_raycast)
+/// and [`physics_sphere_cast`](crate::physics_sphere_cast), meet the
+/// simulation where its last fixed step left it, so a shot does not depend on
+/// the display's refresh rate.
 pub fn raycast_world_ui(
 	world: &mut World,
 	ray_origin: Vec3,
@@ -461,23 +478,15 @@ pub fn raycast_world_ui(
 	press: bool,
 ) -> Option<(Entity, WorldUiHit)> {
 	let mut candidates: Vec<(Entity, WorldUiQuad, Mat4)> = Vec::new();
+	let mut placement = Placement::new(world);
 	world.for_each_read::<(Entity, &WorldUiQuad)>(|(entity, quad)| {
-		if !quad.visible {
-			return;
+		if quad.visible {
+			candidates.push((entity, *quad, placement.of(entity)));
 		}
-
-		let mat = world
-			.get_component::<GlobalTransform>(entity)
-			.map(|g| g.0)
-			.or_else(|| {
-				world
-					.get_component::<Transform3d>(entity)
-					.map(Transform3d::to_matrix)
-			})
-			.unwrap_or(Mat4::IDENTITY);
-		candidates.push((entity, *quad, mat));
 	});
 
+	// A panel's own controls post to the game it stands in.
+	let _speaking = GameSender::speaking(world);
 	let store = world.get::<WorldUiStore>()?;
 	let mut best: Option<(Entity, WorldUiPanelId, WorldUiHit)> = None;
 
@@ -630,7 +639,8 @@ mod native_impl {
 	impl GameSession {
 		/// Creates an interactive session around `app` at `(width, height)` pixels.
 		#[must_use]
-		pub fn new(app: GameApp, width: u32, height: u32) -> Self {
+		pub fn new(mut app: GameApp, width: u32, height: u32) -> Self {
+			GameSender::open(app.world_mut());
 			let mut hud_surface = NativeSurface::new(HeadlessBackend::new());
 			hud_surface.set_viewport(width as f32, height as f32);
 			Self {
@@ -674,6 +684,7 @@ mod native_impl {
 			let Some(node) = self.hud_surface.hit_test(x, y) else {
 				return false;
 			};
+			let _speaking = GameSender::speaking(self.app.world());
 			self.hud_surface.dispatch_event(node, &NativeEvent::Press);
 			true
 		}
@@ -700,7 +711,6 @@ mod native_impl {
 			if let Some(previous) = world.get_mut::<Input>() {
 				input.carry_on(previous);
 			}
-			input.receive(crate::sim::drain_posts());
 			world.insert(input);
 			self.app.update(dt);
 			propagate_transforms(self.app.world_mut());
@@ -770,6 +780,7 @@ mod tests {
 	use leptoskit_native::components::View;
 
 	use super::*;
+	use crate::hierarchy::Transform3d;
 	use crate::hierarchy::propagate_transforms;
 
 	#[test]

@@ -1,7 +1,8 @@
 //! The carousel in a desktop window.
 //!
 //! `--measure <frames>` times that many frames as fast as they can be drawn,
-//! prints what they cost, and closes.
+//! prints what they cost, and closes. `--sweep <frames>` does that while the 3D
+//! picture changes size on every frame.
 
 /// The browser runs the library instead.
 #[cfg(target_arch = "wasm32")]
@@ -24,30 +25,47 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 	use leptoskit::game::GameWindow;
 
 	let mut app = carousel::app()?;
-	let frames = frames_to_measure()?;
+	let measured = to_measure()?;
 
-	if let Some(frames) = frames {
-		carousel::measure(&mut app, frames, |world, table| {
+	if let Some(run) = measured {
+		if run.sweep {
+			carousel::sweep_resolution(&mut app);
+		}
+
+		carousel::measure(&mut app, run.frames, |world, table| {
 			println!("{table}");
 			world.insert(CloseWindow);
 		});
 	}
 
+	let game = app.sender();
+
 	GameWindow::new(app)
 		.title("Carousel")
-		.vsync(frames.is_none())
-		.hud(|world| carousel::hud(world.get().copied().unwrap_or_default()))
+		.vsync(measured.is_none())
+		.hud(move |world| carousel::hud(world.get().copied().unwrap_or_default(), &game))
 		.run()?;
 	Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn frames_to_measure() -> Result<Option<usize>, Box<dyn std::error::Error>> {
+#[derive(Clone, Copy)]
+struct Measured {
+	frames: usize,
+	/// Whether the picture changes size on every frame.
+	sweep: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn to_measure() -> Result<Option<Measured>, Box<dyn std::error::Error>> {
 	let mut args = std::env::args().skip(1);
 
 	match (args.next().as_deref(), args.next()) {
 		(None, _) => Ok(None),
-		(Some("--measure"), Some(frames)) => Ok(Some(frames.parse()?)),
-		_ => Err("usage: carousel [--measure <frames>]".into()),
+		(Some(option @ ("--measure" | "--sweep")), Some(frames)) => Ok(Some(Measured {
+			frames: frames.parse()?,
+			sweep: option == "--sweep",
+		})),
+		_ => Err("usage: carousel [--measure <frames> | --sweep <frames>]".into()),
 	}
 }

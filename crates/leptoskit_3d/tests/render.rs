@@ -4257,19 +4257,31 @@ fn every_pass_of_a_timed_frame_reports_how_long_it_took() {
 	}
 
 	assert!(renderer.set_gpu_timing(true));
-	let mut measured = 0;
+	let mut measured: Vec<u64> = Vec::new();
 
 	for _ in 0..64 {
 		renderer.render(&target).unwrap();
 		let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
 
-		if renderer.gpu_time().is_some() {
+		// The same measurement is there until the next one comes back.
+		if let Some(time) = renderer.gpu_time()
+			&& measured.last() != Some(&time.frame)
+		{
+			assert!(time.duration > std::time::Duration::ZERO);
 			assert_timed(&renderer.last_frame_profile().gpu_timings);
-			measured += 1;
+			assert!(time.frame <= renderer.frames(), "{time:?} is yet to come");
+			measured.push(time.frame);
 		}
 	}
 
-	assert!(measured > 32, "only {measured} of 64 frames were measured");
+	assert_eq!(renderer.frames(), 8 + 64);
+	assert!(measured.is_sorted(), "{measured:?} went back");
+	assert!(measured[0] > 8, "{measured:?} has frames that waited");
+	assert!(
+		measured.len() > 32,
+		"only {} of 64 frames were measured: {measured:?}",
+		measured.len()
+	);
 }
 
 #[test]

@@ -32,6 +32,7 @@ mod font;
 pub mod hierarchy;
 #[cfg(not(target_arch = "wasm32"))]
 mod host;
+mod inbox;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod interpolate;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
@@ -126,6 +127,9 @@ pub use host::Report;
 pub use host::run;
 #[cfg(not(target_arch = "wasm32"))]
 pub use host::run_with;
+pub use inbox::GameSender;
+pub use inbox::clear_posts;
+pub use inbox::post;
 pub use interpolate::Interpolation;
 pub use leptoskit_3d;
 pub use physics::BodyKind;
@@ -179,8 +183,6 @@ pub use render3d::raycast_world_ui;
 pub use sim::Game;
 pub use sim::Input;
 pub use sim::Sim;
-pub use sim::clear_posts;
-pub use sim::post;
 /// The winit [`GameWindow`] is built on, for the events
 /// [`GameWindow::on_event`] hands over.
 #[cfg(all(
@@ -198,6 +200,7 @@ pub use world::parse_hex;
 
 /// A failure while parsing arguments, painting, or writing a frame.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
 	/// A zero frame count or a zero edge.
 	#[error("frames, width, and height must be greater than zero")]

@@ -33,9 +33,11 @@ const LOWEST_RESOLUTION: f32 = 0.1;
 pub(crate) enum Outcome {
 	/// It is on its way to the display.
 	Presented(FrameStats),
-	/// The surface had no picture to draw into: it is covered, has no area, or
-	/// is changing size. The next frame may have one.
+	/// The surface had no picture to draw into this time: it has no area, or is
+	/// changing size, or took too long. The next frame may have one.
 	Skipped,
+	/// Nothing of the surface can be seen, so it gives no pictures out.
+	Covered,
 	/// The surface is gone and needs [`Presenter::replace_surface`].
 	SurfaceLost,
 	/// The GPU device is gone, and everything on it. The scene needs another
@@ -64,7 +66,7 @@ pub(crate) struct Presenter {
 	/// How much of that the 3D picture is drawn at, each way.
 	resolution: f32,
 	renderer: Renderer,
-	/// Kept while the picture is smaller than the surface.
+	/// Kept once the picture has been smaller than the surface.
 	#[cfg(not(target_arch = "wasm32"))]
 	upscaler: Option<Upscaler>,
 	warned_shadows: bool,
@@ -130,9 +132,11 @@ impl Presenter {
 		self.renderer.advance(seconds);
 	}
 
-	/// How long the GPU spent on a recent frame, where it says.
-	pub(crate) fn gpu_time(&self) -> Option<Duration> {
-		self.renderer.gpu_time()
+	/// How long the GPU spent on a recent frame, where it says, and how many
+	/// frames ago that was.
+	pub(crate) fn gpu_time(&self) -> Option<(u64, Duration)> {
+		let time = self.renderer.gpu_time()?;
+		Some((self.renderer.frames() - time.frame, time.duration))
 	}
 
 	/// The device in use.
@@ -266,15 +270,19 @@ impl Presenter {
 		let format = self.config.format;
 
 		if size == (self.config.width, self.config.height) {
-			self.upscaler = None;
+			if let Some(upscaler) = &mut self.upscaler {
+				upscaler.drop_picture();
+			}
+
 			return self.draw_at(view, size);
 		}
 
-		let upscaler = match self.upscaler.take() {
-			Some(upscaler) if upscaler.suits(format, size) => upscaler,
-			_ => Upscaler::new(self.device().device(), format, size),
+		let mut upscaler = match self.upscaler.take() {
+			Some(upscaler) if upscaler.suits(format) => upscaler,
+			_ => Upscaler::new(self.device().device(), format),
 		};
-		let drawn = self.draw_at(upscaler.picture(), size)?;
+		let picture = upscaler.fit(self.device().device(), size);
+		let drawn = self.draw_at(picture, size)?;
 		upscaler.draw(self.device().device(), self.renderer.gpu().queue(), view);
 		self.upscaler = Some(upscaler);
 		Ok(drawn)
@@ -323,9 +331,10 @@ impl Presenter {
 		Ok(match picture {
 			wgpu::CurrentSurfaceTexture::Success(picture)
 			| wgpu::CurrentSurfaceTexture::Suboptimal(picture) => Ok(picture),
-			wgpu::CurrentSurfaceTexture::Outdated
-			| wgpu::CurrentSurfaceTexture::Timeout
-			| wgpu::CurrentSurfaceTexture::Occluded => Err(Outcome::Skipped),
+			wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Timeout => {
+				Err(Outcome::Skipped)
+			}
+			wgpu::CurrentSurfaceTexture::Occluded => Err(Outcome::Covered),
 			wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Validation
 				if self.lost_its_device() =>
 			{

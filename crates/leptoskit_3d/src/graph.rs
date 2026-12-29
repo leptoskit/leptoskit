@@ -69,6 +69,25 @@ impl TransientTextureDesc {
 		}
 	}
 
+	/// Roughly how much memory the texture takes.
+	fn bytes(&self) -> u64 {
+		let bytes = self
+			.format
+			.theoretical_memory_footprint(wgpu::Extent3d {
+				width: self.width,
+				height: self.height,
+				depth_or_array_layers: self.array_layers,
+			})
+			.saturating_mul(u64::from(self.sample_count));
+
+		// The smaller mip levels add up to a third of the first.
+		if self.mip_level_count > 1 {
+			bytes.saturating_add(bytes / 3)
+		} else {
+			bytes
+		}
+	}
+
 	fn normalized(self) -> Self {
 		Self {
 			width: self.width.max(1),
@@ -443,6 +462,8 @@ struct PooledTexture {
 	texture: wgpu::Texture,
 	view: wgpu::TextureView,
 	last_used_frame: u64,
+	/// What every texture of that frame held together.
+	frame_bytes: u64,
 }
 
 /// Persistent physical GPU texture pool reused across frames to avoid
@@ -454,6 +475,13 @@ pub struct TransientTexturePool {
 }
 
 impl TransientTexturePool {
+	/// What textures the frame in hand does not use may hold together, unless
+	/// frames are bigger than that.
+	const IDLE_BYTES: u64 = 64 << 20;
+	/// How many of the biggest recent frame they may hold instead. Two let one
+	/// renderer draw three views of different sizes in turn.
+	const IDLE_FRAMES: u64 = 2;
+
 	/// Creates an empty pool.
 	#[must_use]
 	pub fn new() -> Self {
@@ -461,7 +489,12 @@ impl TransientTexturePool {
 	}
 
 	/// Realizes the physical slots of `compiled`, reusing cached GPU textures
-	/// of matching descriptors and evicting unused textures after 60 frames.
+	/// of matching descriptors.
+	///
+	/// Textures the frame does not use are kept for the views and sizes that
+	/// come round again, up to 64 MiB or twice what the biggest recent frame
+	/// used. A picture that changes size on every frame therefore costs a few
+	/// pictures of memory, not one for each size.
 	pub fn realize(&mut self, device: &wgpu::Device, compiled: &CompiledGraph) -> Vec<usize> {
 		self.frame = self.frame.wrapping_add(1);
 		let mut assigned = vec![false; self.textures.len()];
@@ -510,33 +543,71 @@ impl TransientTexturePool {
 					texture,
 					view,
 					last_used_frame: self.frame,
+					frame_bytes: 0,
 				});
 				assigned.push(true);
 				slot_to_pool.push(pool_idx);
 			}
 		}
 
-		// Evict textures untouched for > 60 frames when the pool grows beyond active slots.
-		if self.textures.len() > compiled.physical_slots.len() + 8 {
-			let current = self.frame;
-			let mut remap = vec![usize::MAX; self.textures.len()];
-			let mut kept = Vec::with_capacity(self.textures.len());
+		self.evict(&mut slot_to_pool);
+		slot_to_pool
+	}
 
-			for (old_idx, entry) in self.textures.drain(..).enumerate() {
-				if current.saturating_sub(entry.last_used_frame) <= 60 {
-					remap[old_idx] = kept.len();
-					kept.push(entry);
-				}
-			}
+	/// Drops the longest unused textures while the idle ones hold too much, and
+	/// those untouched for 60 frames once more than a few are idle.
+	fn evict(&mut self, slot_to_pool: &mut [usize]) {
+		let frame = self.frame;
+		let used: u64 = slot_to_pool
+			.iter()
+			.map(|index| self.textures[*index].desc.bytes())
+			.sum();
 
-			self.textures = kept;
+		for index in &*slot_to_pool {
+			self.textures[*index].frame_bytes = used;
+		}
 
-			for pool_idx in &mut slot_to_pool {
-				*pool_idx = remap[*pool_idx];
+		let biggest = self.textures.iter().map(|entry| entry.frame_bytes).max();
+		let limit = biggest
+			.unwrap_or(0)
+			.saturating_mul(Self::IDLE_FRAMES)
+			.max(Self::IDLE_BYTES);
+		let held: u64 = self.textures.iter().map(|entry| entry.desc.bytes()).sum();
+		let crowded = self.textures.len() > slot_to_pool.len() + 8;
+
+		if held - used <= limit && !crowded {
+			return;
+		}
+
+		let mut idle: Vec<usize> = (0..self.textures.len())
+			.filter(|index| self.textures[*index].last_used_frame != frame)
+			.collect();
+		idle.sort_unstable_by_key(|index| std::cmp::Reverse(self.textures[*index].last_used_frame));
+		let mut keep = vec![true; self.textures.len()];
+		let mut idle_bytes = 0;
+
+		for index in idle {
+			let entry = &self.textures[index];
+			idle_bytes += entry.desc.bytes();
+			keep[index] = idle_bytes <= limit
+				&& !(crowded && frame.saturating_sub(entry.last_used_frame) > 60);
+		}
+
+		let mut kept = Vec::with_capacity(self.textures.len());
+		let mut moved = vec![usize::MAX; self.textures.len()];
+
+		for (index, entry) in self.textures.drain(..).enumerate() {
+			if keep[index] {
+				moved[index] = kept.len();
+				kept.push(entry);
 			}
 		}
 
-		slot_to_pool
+		self.textures = kept;
+
+		for index in slot_to_pool {
+			*index = moved[*index];
+		}
 	}
 
 	/// Returns the [`wgpu::Texture`] backing a realized pool index.
@@ -604,6 +675,18 @@ pub struct GpuTimestampProfiler {
 	deferred: Vec<DeferredFrame>,
 	/// Where the frame being recorded writes its own.
 	target: Target,
+}
+
+/// How long the GPU took over one frame, and which one it was.
+///
+/// Measurements come back later than their frames and not for every one, so a
+/// value read on each frame repeats. Count it only when [`Self::frame`] is new.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuFrameTime {
+	/// The number of the frame that was measured. The first frame is 1.
+	pub frame: u64,
+	/// From its first pass starting to its last one ending.
+	pub duration: Duration,
 }
 
 /// What the GPU measured for one frame.
@@ -866,8 +949,9 @@ impl GpuTimestampProfiler {
 		self.target = Target::Blocking;
 	}
 
-	/// Takes the newest measurement that has arrived, never waiting for one.
-	pub(crate) fn collect(&mut self) -> Option<GpuFrameTiming> {
+	/// Takes the newest measurement that has arrived, never waiting for one, and
+	/// the number [`Self::begin_deferred`] was given for its frame.
+	pub(crate) fn collect(&mut self) -> Option<(u64, GpuFrameTiming)> {
 		let period = self.timestamp_period_ns;
 		let mut newest: Option<(u64, GpuFrameTiming)> = None;
 
@@ -888,7 +972,7 @@ impl GpuTimestampProfiler {
 			slot.state.store(SLOT_FREE, Ordering::Release);
 		}
 
-		newest.map(|(_, timing)| timing)
+		newest
 	}
 
 	/// Synchronously reads back GPU pass timings after queue submission (native only).
@@ -1021,6 +1105,86 @@ mod tests {
 		assert_eq!(compiled.physical_texture_count(), 2);
 		assert_eq!(compiled.resource_slots[&a], compiled.resource_slots[&c]);
 		assert_ne!(compiled.resource_slots[&a], compiled.resource_slots[&b]);
+	}
+
+	/// A frame that draws one HDR picture of `width` by `height`.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn picture(width: u32, height: u32) -> CompiledGraph {
+		let mut graph = RenderGraph::new();
+		let desc =
+			TransientTextureDesc::render_target(width, height, wgpu::TextureFormat::Rgba16Float);
+		let hdr = graph.declare_texture("hdr", desc);
+		graph.add_pass("scene", PassKind::Render, &[], &[hdr], true);
+		graph.compile().unwrap()
+	}
+
+	/// Tests that need a GPU pass without one, as the renderer's do.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn device() -> Option<crate::Gpu> {
+		match crate::Gpu::headless() {
+			Ok(gpu) => Some(gpu),
+			Err(error) if error.is_unavailable() => None,
+			Err(error) => panic!("{error}"),
+		}
+	}
+
+	/// How many bytes a pool's textures hold, at eight to an HDR pixel.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn held(pool: &TransientTexturePool) -> u64 {
+		let pixels =
+			|texture: &wgpu::Texture| u64::from(texture.width()) * u64::from(texture.height());
+		pool.textures
+			.iter()
+			.map(|entry| pixels(&entry.texture) * 8)
+			.sum()
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn pictures_that_change_size_every_frame_do_not_pile_up() {
+		let Some(gpu) = device() else { return };
+		let mut pool = TransientTexturePool::new();
+		let mut most = 0;
+
+		for step in 0..61 {
+			let slots = pool.realize(gpu.device(), &picture(2560 - step * 16, 1440 - step * 9));
+			assert_eq!(pool.texture(slots[0]).width(), 2560 - step * 16);
+			most = most.max(held(&pool));
+		}
+
+		let one = 2560 * 1440 * 8;
+		assert!(most < one * 4, "{} MiB for one picture", most >> 20);
+	}
+
+	/// A renderer that draws a few views of its own size each frame, and one
+	/// that goes back and forth between a big picture and a small one.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn sizes_that_come_round_again_keep_their_textures() {
+		let Some(gpu) = device() else { return };
+
+		for sizes in [
+			&[(2560, 1440), (256, 144)][..],
+			&[(1280, 720), (1280, 719), (1280, 718), (1280, 717)],
+			&[(3840, 2160), (3838, 2160), (3836, 2160)],
+			&[(6016, 3384), (256, 144)],
+		] {
+			let mut pool = TransientTexturePool::new();
+			let mut frame = || {
+				sizes
+					.iter()
+					.map(|(width, height)| {
+						let slots = pool.realize(gpu.device(), &picture(*width, *height));
+						pool.texture(slots[0]).clone()
+					})
+					.collect::<Vec<_>>()
+			};
+			let first = frame();
+
+			for _ in 0..100 {
+				assert!(frame() == first, "{sizes:?} were made again");
+			}
+		}
 	}
 
 	#[test]

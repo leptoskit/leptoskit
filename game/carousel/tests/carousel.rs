@@ -2,11 +2,13 @@
 //! them back.
 
 use carousel::Meter;
+use leptoskit::game::GameApp;
 use leptoskit::game::GameSession;
 use leptoskit::game::Mesh3d;
 use leptoskit::game::Transform3d;
 use leptoskit::game::World;
 use leptoskit::game::glam::Vec3;
+use leptoskit::game::leptoskit_3d;
 
 fn places(world: &World) -> Vec<Vec3> {
 	let mut places = Vec::new();
@@ -35,7 +37,7 @@ fn five_hundred_shapes_stand_and_a_third_of_them_ride() {
 
 #[test]
 fn the_interface_lays_out() {
-	let interface = carousel::hud(Meter::default());
+	let interface = carousel::hud(Meter::default(), &GameApp::new().sender());
 	assert!(interface.validate().is_ok());
 }
 
@@ -50,30 +52,32 @@ fn angle(world: &World) -> f32 {
 
 #[test]
 fn pressing_the_button_turns_the_rings_back() {
-	let app = carousel::app().expect("the dancer loads");
+	// Only a machine with no GPU is let off. Any other failure is one.
+	if let Err(leptoskit_3d::Error::NoAdapter(why)) = leptoskit_3d::Gpu::headless() {
+		eprintln!("skipping: {why}");
+		return;
+	}
+
+	let mut app = carousel::app().expect("the dancer loads");
+	let game = app.sender();
 	let mut session = GameSession::new(app, 640, 360);
 	// Which way the ring went in one frame.
 	let frame = |session: &mut GameSession| {
 		let before = angle(session.app().world());
-		let pixels = session.step_and_render(1.0 / 60.0, |_| carousel::hud(Meter::default()))?;
+		let pixels = session
+			.step_and_render(1.0 / 60.0, |_| carousel::hud(Meter::default(), &game))
+			.expect("the frame draws");
 		let pixels = pixels.as_chunks::<4>().0;
 		assert!(pixels.iter().any(|pixel| *pixel != pixels[0]));
-		Ok::<_, leptoskit::game::Error>(angle(session.app().world()) - before)
+		angle(session.app().world()) - before
 	};
 
-	let forwards = match frame(&mut session) {
-		Ok(turned) => turned,
-		// A machine with no GPU cannot draw the frame.
-		Err(error) => {
-			eprintln!("skipping: {error}");
-			return;
-		}
-	};
+	let forwards = frame(&mut session);
 	session.tap_hud_point(140.0, 194.0);
 
 	let mut turned = forwards;
 	for _ in 0..100 {
-		turned = frame(&mut session).expect("later frames draw too");
+		turned = frame(&mut session);
 	}
 
 	assert!(forwards * turned < 0.0, "{forwards} then {turned}");

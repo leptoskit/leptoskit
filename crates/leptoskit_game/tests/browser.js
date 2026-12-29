@@ -1,0 +1,78 @@
+// Stands between a page and its GPU, so a test can take the GPU away and
+// choose when the browser answers for another.
+
+const devices = [];
+const configured = [];
+let asked = 0;
+let answers = true;
+let holding = false;
+const held = new Map();
+
+if (globalThis.GPUAdapter) {
+	const requestAdapter = GPU.prototype.requestAdapter;
+	GPU.prototype.requestAdapter = async function (...options) {
+		asked += 1;
+		return answers ? await requestAdapter.apply(this, options) : null;
+	};
+
+	const requestDevice = GPUAdapter.prototype.requestDevice;
+	GPUAdapter.prototype.requestDevice = async function (...options) {
+		const device = await requestDevice.apply(this, options);
+		const index = devices.push(device) - 1;
+
+		if (holding) {
+			await new Promise((release) => held.set(index, release));
+		}
+
+		return device;
+	};
+
+	const configure = GPUCanvasContext.prototype.configure;
+	GPUCanvasContext.prototype.configure = function (options) {
+		configured.push(devices.indexOf(options.device));
+		return configure.call(this, options);
+	};
+}
+
+/** Whether the browser can draw with WebGPU here. */
+export const hasWebGpu = async () =>
+	Boolean(await globalThis.navigator.gpu?.requestAdapter());
+
+/** Whether it can with WebGL2. */
+export const hasWebGl = () =>
+	Boolean(document.createElement("canvas").getContext("webgl2"));
+
+/** How many devices the page has been given. */
+export const deviceCount = () => devices.length;
+
+/** Takes a device away, as a driver that restarts does. */
+export const loseDevice = (index) => devices[index].destroy();
+
+/** Which device a canvas was last given to. */
+export const lastConfigured = () => configured.at(-1) ?? -1;
+
+/** How often the page has asked for an adapter. */
+export const timesAsked = () => asked;
+
+/** Whether the browser has a GPU to give. */
+export const setAnswers = (yes) => {
+	answers = yes;
+};
+
+/** Whether devices asked for from now on wait for `releaseDevice`. */
+export const holdDevices = (yes) => {
+	holding = yes;
+};
+
+export const releaseDevice = (index) => held.get(index)();
+
+let context;
+
+/** Takes the canvas's WebGL context away. */
+export const loseWebGl = (canvas) => {
+	context = canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
+	context.loseContext();
+};
+
+/** Gives the last one taken back. */
+export const restoreWebGl = () => context.restoreContext();

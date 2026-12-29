@@ -422,16 +422,17 @@ impl SceneSync {
 		self.sent.settings = Some(settings);
 	}
 
-	/// Sends the first active [`Camera3d`], or a camera looking down at the
-	/// origin when there is none.
+	/// Sends the active [`Camera3d`] with the lowest [`Entity`], or a camera
+	/// looking down at the origin when there is none.
 	fn sync_camera(&mut self, world: &World, placement: &mut Placement<'_>, ops: &mut Vec<Op>) {
-		let mut active = None;
+		let mut active: Option<(Entity, Camera3d)> = None;
 		world.for_each_read::<(Entity, &Camera3d)>(|(entity, camera)| {
-			if active.is_none() && camera.active {
-				active = Some((placement.find(entity), *camera));
+			if camera.active && active.is_none_or(|(lowest, _)| entity < lowest) {
+				active = Some((entity, *camera));
 			}
 		});
-		let (matrix, camera) = active.unwrap_or_default();
+		let matrix = active.and_then(|(entity, _)| placement.find(entity));
+		let camera = active.map_or_else(Camera3d::default, |(_, camera)| camera);
 		let matrix = matrix.unwrap_or_else(|| {
 			Transform3d::from_xyz(0.0, 2.5, 6.0)
 				.looking_at(Vec3::ZERO, Vec3::Y)
@@ -667,6 +668,13 @@ mod tests {
 
 	fn at(x: f32) -> Transform3d {
 		Transform3d::from_xyz(x, 0.0, 0.0)
+	}
+
+	fn assert_near(actual: f32, expected: f32) {
+		assert!(
+			(actual - expected).abs() < 1.0e-4,
+			"{actual} is not {expected}"
+		);
 	}
 
 	#[test]
@@ -944,6 +952,88 @@ mod tests {
 		assert_eq!(rig.painted, 101);
 		assert_eq!(rig.sync.assets.len(), 1);
 		assert_eq!(rig.scene.node_count(), 2);
+	}
+
+	/// A panel is pressed where the player sees it, which between two fixed
+	/// steps is not where the simulation has it.
+	#[test]
+	fn a_moving_panel_is_hit_where_it_is_drawn() {
+		use crate::ecs::GameApp;
+		use crate::ecs::Stage;
+		use crate::interpolate::Interpolation;
+		use crate::render3d::raycast_world_ui;
+
+		let mut app = GameApp::new().with_fixed_hz(10);
+		app.insert_resource(Interpolation::default());
+		let panel = app
+			.world_mut()
+			.get_or_insert_default::<WorldUiStore>()
+			.create_panel(32, 32, Text("Lift"));
+		let lift = app
+			.world_mut()
+			.spawn((at(0.0), WorldUiQuad::new(panel, 1.0, 1.0)));
+		app.add_fn(Stage::FixedUpdate, "slide", move |world| {
+			let place = world.get_component_mut::<Transform3d>(lift).unwrap();
+			place.translation.x += 2.0;
+		});
+		// What a pointer at `x` is over, from in front of the panel.
+		let over = |world: &mut World, x: f32| {
+			raycast_world_ui(world, Vec3::new(x, 0.0, 5.0), Vec3::NEG_Z, false).is_some()
+		};
+		// Input is usually read in a frame's first stage, before its steps.
+		app.insert_resource(Vec::<bool>::new());
+		app.add_fn(Stage::PreUpdate, "point", move |world| {
+			let seen = [over(world, 1.0), over(world, 2.0)];
+			world.get_mut::<Vec<bool>>().unwrap().extend(seen);
+		});
+		app.update(0.1);
+		app.update(0.05);
+
+		propagate_transforms(app.world_mut());
+		let drawn = Placement::new(app.world()).of(lift);
+		assert!((drawn.w_axis.x - 1.0).abs() < 1.0e-4, "drawn at {drawn}");
+		assert!(over(app.world_mut(), 1.0), "the panel is drawn here");
+		assert!(!over(app.world_mut(), 2.0), "the panel is not drawn here");
+
+		app.world_mut().get_mut::<Vec<bool>>().unwrap().clear();
+		app.update(0.075);
+		assert_eq!(
+			*app.world().get::<Vec<bool>>().unwrap(),
+			[true, false],
+			"a frame that has yet to step points at the picture on the screen"
+		);
+	}
+
+	/// Storage order changes when an unrelated component is added, and the
+	/// picture must not.
+	#[test]
+	fn the_lowest_active_camera_draws_wherever_it_is_stored() {
+		let mut rig = Rig::new();
+		let first = rig.world.spawn((at(1.0), Camera3d::default()));
+		let second = rig.world.spawn((at(2.0), Camera3d::default()));
+		let seen_from = |rig: &Rig| rig.sync.sent.camera.unwrap().0.w_axis.x;
+		rig.frame();
+		assert_near(seen_from(&rig), 1.0);
+
+		rig.world.insert_component(first, 7_u8);
+		rig.frame();
+		assert_near(seen_from(&rig), 1.0);
+
+		rig.world
+			.get_component_mut::<Camera3d>(first)
+			.unwrap()
+			.active = false;
+		rig.frame();
+		assert_near(seen_from(&rig), 2.0);
+
+		// The slot is used again, by a camera that came later.
+		rig.world.despawn(first);
+		let _ = rig.world.spawn((at(3.0), Camera3d::default()));
+		rig.frame();
+		assert_near(seen_from(&rig), 2.0);
+		rig.world.despawn(second);
+		rig.frame();
+		assert_near(seen_from(&rig), 3.0);
 	}
 
 	#[test]

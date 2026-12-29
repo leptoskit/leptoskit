@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use glam::Mat3;
 use glam::Mat4;
@@ -19,6 +18,7 @@ use crate::gpu::Pipelines;
 use crate::gpu::Shared;
 use crate::gpu::Variant;
 use crate::graph::FrameProfile;
+use crate::graph::GpuFrameTime;
 use crate::graph::GpuTimestampProfiler;
 use crate::graph::PassKind;
 use crate::graph::PassTiming;
@@ -1395,11 +1395,12 @@ pub struct Renderer {
 	last_profile: FrameProfile,
 	timestamp_profiler: Option<GpuTimestampProfiler>,
 	timing: Timing,
-	gpu_time: Option<Duration>,
+	gpu_time: Option<GpuFrameTime>,
 	/// The passes `gpu_time` covers, kept because each frame plans a new
 	/// profile.
 	gpu_timings: Vec<PassTiming>,
-	frame: u64,
+	/// Frames rendered so far.
+	frames: u64,
 	hdr_post: Option<HdrPostProcessor>,
 	hdr_post_checked: bool,
 	modern_lighting: Option<ModernLightingState>,
@@ -1452,7 +1453,7 @@ impl Renderer {
 			timing: Timing::Off,
 			gpu_time: None,
 			gpu_timings: Vec::new(),
-			frame: 0,
+			frames: 0,
 			hdr_post: None,
 			hdr_post_checked: false,
 			modern_lighting: None,
@@ -1535,11 +1536,19 @@ impl Renderer {
 	}
 
 	/// How long the GPU took over the newest frame [`Self::set_gpu_timing`] has
-	/// measured. `None` until one comes back, and on devices without
-	/// timestamps (WebGL2, and browsers that withhold them).
+	/// measured, and that frame's number as [`Self::frames`] counts. It stays
+	/// the same until another measurement comes back. `None` before the first,
+	/// and on devices without timestamps (WebGL2, and browsers that withhold
+	/// them).
 	#[must_use]
-	pub fn gpu_time(&self) -> Option<Duration> {
+	pub fn gpu_time(&self) -> Option<GpuFrameTime> {
 		self.gpu_time
+	}
+
+	/// How many frames it has rendered.
+	#[must_use]
+	pub fn frames(&self) -> u64 {
+		self.frames
 	}
 
 	fn time_with(&mut self, timing: Timing) {
@@ -1557,7 +1566,9 @@ impl Renderer {
 			match self.timing {
 				Timing::Off => {}
 				Timing::Waited => profiler.begin_frame(),
-				Timing::Deferred => profiler.begin_deferred(self.gpu.device(), self.frame),
+				Timing::Deferred => {
+					profiler.begin_deferred(self.gpu.device(), self.frames + 1);
+				}
 			}
 		}
 	}
@@ -1573,8 +1584,11 @@ impl Renderer {
 				queue.submit([encoder.finish()]);
 				profiler.submitted(queue);
 
-				if let Some(timing) = profiler.collect() {
-					self.gpu_time = Some(timing.duration);
+				if let Some((frame, timing)) = profiler.collect() {
+					self.gpu_time = Some(GpuFrameTime {
+						frame,
+						duration: timing.duration,
+					});
 					self.gpu_timings = timing.passes;
 				}
 
@@ -1597,7 +1611,7 @@ impl Renderer {
 			}
 		}
 
-		self.frame += 1;
+		self.frames += 1;
 	}
 
 	/// Returns the Render Graph execution profile (pass list, dead-pass count,

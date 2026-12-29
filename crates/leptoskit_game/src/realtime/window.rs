@@ -15,9 +15,6 @@ use leptoskit_canvas::leptoskit_gpu::GpuHub;
 use leptoskit_native::Element;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::dpi::PhysicalPosition;
-use winit::event::ElementState;
-use winit::event::MouseButton;
 use winit::event::StartCause;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
@@ -32,6 +29,7 @@ use super::Running;
 use super::hud::Hud;
 use crate::Error;
 use crate::ecs::GameApp;
+use crate::inbox::GameSender;
 use crate::scene_sync::SceneSync;
 use crate::world::World;
 
@@ -69,6 +67,10 @@ pub struct CloseWindow;
 /// and the picture moves smoothly between steps. The game pauses while the
 /// window is minimised or fully covered, and carries on where it was. Losing
 /// the window's surface or the GPU is repaired without losing the game.
+///
+/// Windows and Wayland do not say when a window is covered, so there the game
+/// plays on behind other windows. Wayland does not say when it is minimised
+/// either.
 ///
 /// ```no_run
 /// use leptoskit_game::GameApp;
@@ -137,10 +139,11 @@ impl GameWindow {
 
 	/// Draws an interface over the game, from the world each frame leaves.
 	///
-	/// It is an ordinary leptoskit tree. A click a control handles goes to the
-	/// control and not to [`Self::on_event`]; a button can
-	/// [`post`](crate::post) a message for the game to read from its
-	/// [`Input`](crate::Input).
+	/// It is an ordinary leptoskit tree. A click or a touch that a control
+	/// handles belongs to the control until it is let go: neither the press nor
+	/// its release reaches [`Self::on_event`]. A button can send the game a
+	/// message, for it to read from its [`Input`](crate::Input), with
+	/// [`post`](crate::post) or a [`GameSender`].
 	#[must_use]
 	pub fn hud(mut self, view: impl Fn(&World) -> Element + 'static) -> Self {
 		self.hud = Some(Box::new(view));
@@ -180,7 +183,6 @@ impl GameWindow {
 			on_event: self.on_event,
 			open: None,
 			covered: false,
-			cursor: PhysicalPosition::default(),
 			failure: None,
 		};
 		event_loop
@@ -213,7 +215,6 @@ struct Host {
 	open: Option<Open>,
 	/// Whether the platform says nothing of the window can be seen.
 	covered: bool,
-	cursor: PhysicalPosition<f64>,
 	/// What ended the game, when the player did not.
 	failure: Option<Error>,
 }
@@ -285,8 +286,13 @@ impl Host {
 
 		match outcome {
 			Outcome::Presented(_) => open.window.request_redraw(),
-			Outcome::Skipped => {
-				event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + RETRY));
+			// The next frame makes up for this one.
+			Outcome::Skipped => wait_to_retry(event_loop),
+			// The time until the window can be seen again is not played. The
+			// platform may never say when that is, so keep asking.
+			Outcome::Covered => {
+				self.game.pause();
+				wait_to_retry(event_loop);
 			}
 			Outcome::SurfaceLost => {
 				log::warn!(
@@ -315,17 +321,14 @@ impl Host {
 		Ok(())
 	}
 
-	/// Gives a click to the interface. Returns whether a control took it.
-	fn press(&self) -> bool {
-		self.hud
-			.as_ref()
-			.is_some_and(|hud| hud.press(self.cursor.x as f32, self.cursor.y as f32))
-	}
-
 	fn fail(&mut self, event_loop: &ActiveEventLoop, error: Error) {
 		self.failure = Some(error);
 		event_loop.exit();
 	}
+}
+
+fn wait_to_retry(event_loop: &ActiveEventLoop) {
+	event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + RETRY));
 }
 
 impl ApplicationHandler for Host {
@@ -348,50 +351,54 @@ impl ApplicationHandler for Host {
 	}
 
 	fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-		let taken = match &event {
-			WindowEvent::CloseRequested => {
-				event_loop.exit();
-				false
-			}
-			WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-				self.fit();
-				self.wake();
-				false
-			}
-			WindowEvent::Occluded(covered) => {
-				self.covered = *covered;
-				self.wake();
-				false
-			}
-			WindowEvent::CursorMoved { position, .. } => {
-				self.cursor = *position;
-				false
-			}
-			WindowEvent::MouseInput {
-				state: ElementState::Pressed,
-				button: MouseButton::Left,
-				..
-			} => self.press(),
+		match event {
 			WindowEvent::RedrawRequested => {
 				if let Err(error) = self.frame(event_loop) {
 					self.fail(event_loop, error);
 				}
-
-				return;
 			}
-			_ => false,
-		};
+			event => {
+				if event == WindowEvent::CloseRequested {
+					event_loop.exit();
+				}
 
-		if !taken && let Some(hook) = &mut self.on_event {
-			hook(self.game.world_mut(), &event);
+				self.follow(&event);
+			}
 		}
 	}
 }
 
 impl Host {
-	/// Asks for a frame, which runs or pauses the game to suit the window.
-	fn wake(&self) {
-		if let Some(open) = &self.open {
+	/// Follows the window, then offers the event to the interface and to the
+	/// game, in that order.
+	fn follow(&mut self, event: &WindowEvent) {
+		match event {
+			WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+				self.fit();
+				self.pause_or_wake();
+			}
+			WindowEvent::Occluded(covered) => {
+				self.covered = *covered;
+				self.pause_or_wake();
+			}
+			_ => {}
+		}
+
+		let _speaking = GameSender::speaking(self.game.world());
+
+		if !self.hud.as_mut().is_some_and(|hud| hud.takes(event))
+			&& let Some(hook) = &mut self.on_event
+		{
+			hook(self.game.world_mut(), event);
+		}
+	}
+
+	/// Stops the game's clock if the window can no longer be seen. The frame that
+	/// would notice may not come until it can. Otherwise asks for one.
+	fn pause_or_wake(&mut self) {
+		if self.is_hidden() {
+			self.game.pause();
+		} else if let Some(open) = &self.open {
 			open.window.request_redraw();
 		}
 	}
@@ -425,4 +432,36 @@ fn connect(
 		present_mode,
 		scene,
 	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A host whose window has yet to open.
+	fn host() -> Host {
+		Host {
+			game: Running::new(GameApp::new(), || Duration::ZERO),
+			title: String::new(),
+			size: (400.0, 300.0),
+			present_mode: wgpu::PresentMode::Fifo,
+			hud: None,
+			on_event: None,
+			open: None,
+			covered: false,
+			failure: None,
+		}
+	}
+
+	/// No frame need follow the event, and the next one can be minutes away.
+	#[test]
+	fn a_window_that_is_covered_stops_the_clock_at_once() {
+		let mut host = host();
+		let _ = host.game.since_last(Duration::from_secs(5));
+		host.follow(&WindowEvent::Occluded(true));
+		assert_eq!(
+			host.game.since_last(Duration::from_secs(65)),
+			Duration::ZERO
+		);
+	}
 }

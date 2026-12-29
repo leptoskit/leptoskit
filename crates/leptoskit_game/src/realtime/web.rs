@@ -24,6 +24,8 @@ use super::Presenter;
 use super::Running;
 use crate::Error;
 use crate::ecs::GameApp;
+use crate::inbox;
+use crate::inbox::GameSender;
 use crate::scene_sync::SceneSync;
 use crate::world::World;
 
@@ -50,11 +52,20 @@ type Tick = Closure<dyn FnMut(f64)>;
 ///
 /// An interface over the game is ordinary leptoskit in an element above the
 /// canvas, mounted with `leptoskit::web::mount_element_to`. Pass it what it
-/// shows through signals a system sets. A button can [`post`](crate::post) a
-/// message for the game to read from its [`Input`](crate::Input).
+/// shows through signals a system sets. Its buttons, and the page's keyboard,
+/// mouse, and touch listeners, reach the game through a [`GameSender`], which
+/// is safe to use whatever the game is doing. A page can hold several games,
+/// each with its own.
 ///
 /// ```ignore
 /// let game = GameCanvas::new(app).attach(canvas).await?;
+/// let sender = game.sender();
+/// mount_element_to(hud, move || {
+/// 	let sender = sender.clone();
+/// 	Button("Jump").on_press(move || {
+/// 		sender.post("jump");
+/// 	})
+/// });
 /// // The game stops when its handle goes. A page that is the game keeps it.
 /// game.forget();
 /// ```
@@ -84,16 +95,19 @@ impl GameCanvas {
 	/// Starts the game in `canvas`, once the browser has a GPU to draw with.
 	///
 	/// It fails when the browser has neither API, and the page can then say so.
-	pub async fn attach(self, canvas: HtmlCanvasElement) -> Result<RunningGame, Error> {
+	pub async fn attach(mut self, canvas: HtmlCanvasElement) -> Result<RunningGame, Error> {
 		let page = Rc::new(Page {
 			css_size: Cell::new((
 				f64::from(canvas.client_width()),
 				f64::from(canvas.client_height()),
 			)),
 			canvas,
-			backend: self.backend,
+			wanted: self.backend,
+			sender: self.app.sender(),
 			game: RefCell::new(Running::new(self.app, now)),
+			asleep: Cell::new(false),
 			presenter: RefCell::new(None),
+			backend: Cell::new(None),
 			parked: RefCell::new(None),
 			pixels: Cell::new(None),
 			due: Cell::new(None),
@@ -106,7 +120,9 @@ impl GameCanvas {
 		// caller that gives up waiting, leaves nothing running.
 		let running = RunningGame(Rc::clone(&page));
 		page.listen()?;
-		page.connect(SceneSync::scene(), 1).await?;
+		Page::connect(&Rc::downgrade(&page), SceneSync::scene(), 1)
+			.await
+			.transpose()?;
 		page.wake();
 		Ok(running)
 	}
@@ -117,29 +133,47 @@ impl GameCanvas {
 pub struct RunningGame(Rc<Page>);
 
 impl RunningGame {
-	/// Reads or changes the world between frames.
+	/// What sends this game messages, and work to do on its world.
 	///
 	/// This is where keyboards, mice, and touch reach a game: listen for the
-	/// page's own events and hand them over here. It maps nothing: what a key
-	/// means is for the game, or an input layer over this.
+	/// page's own events and hand them over with it. The game takes them as its
+	/// next frame begins, so an event that arrives in the middle of one is safe
+	/// too. It maps nothing: what a key means is for the game, or an input
+	/// layer over this.
+	#[must_use]
+	pub fn sender(&self) -> GameSender {
+		self.0.sender.clone()
+	}
+
+	/// Reads or changes the world between frames.
 	///
 	/// # Panics
 	///
-	/// Panics when called from one of the game's own systems, which already
-	/// have the world.
+	/// Panics when the game is in the middle of a frame, or of another call to
+	/// this. That is not always plain to see. A system that focuses an element,
+	/// dispatches an event, or sets a signal calls whoever listens before it
+	/// returns, and so does `action`. Where that can happen, use
+	/// [`Self::sender`], or [`Self::try_with_world`].
 	pub fn with_world<T>(&self, action: impl FnOnce(&mut World) -> T) -> T {
-		action(self.0.game.borrow_mut().world_mut())
+		self.try_with_world(action)
+			.expect("the game is using its world; send it the work with `RunningGame::sender`")
+	}
+
+	/// Reads or changes the world, or returns `None` without calling `action`
+	/// when the game is using it: when called, however indirectly, from one of
+	/// the game's systems, or from inside another call to this.
+	pub fn try_with_world<T>(&self, action: impl FnOnce(&mut World) -> T) -> Option<T> {
+		let mut game = self.0.game.try_borrow_mut().ok()?;
+		let world = game.world_mut();
+		let _speaking = GameSender::speaking(world);
+		Some(action(world))
 	}
 
 	/// The graphics API the game draws with. `None` while the browser has taken
 	/// the GPU away.
 	#[must_use]
 	pub fn backend(&self) -> Option<wgpu::Backend> {
-		self.0
-			.presenter
-			.borrow()
-			.as_ref()
-			.map(|presenter| presenter.device().backend())
+		self.0.backend.get()
 	}
 
 	/// Keeps the game running for as long as the page.
@@ -185,10 +219,18 @@ type Resizes = (web_sys::ResizeObserver, Closure<dyn FnMut(js_sys::Array)>);
 /// A canvas and the game in it.
 struct Page {
 	canvas: HtmlCanvasElement,
-	backend: Backend,
+	/// The graphics API asked for.
+	wanted: Backend,
+	sender: GameSender,
+	/// Borrowed for the whole of each frame, in which the page's own code can
+	/// run. So can `presenter`. What that code can reach uses neither.
 	game: RefCell<Running>,
+	/// Whether the game's clock has stopped since its last frame.
+	asleep: Cell<bool>,
 	/// `None` while the browser has taken the GPU away.
 	presenter: RefCell<Option<Presenter>>,
+	/// The graphics API `presenter` draws with.
+	backend: Cell<Option<wgpu::Backend>>,
 	/// The scene, while a lost WebGL context waits to be given back.
 	parked: RefCell<Option<leptoskit_3d::World>>,
 	/// The canvas's box in CSS pixels.
@@ -228,11 +270,9 @@ impl Page {
 		self.on(&self.canvas, "webglcontextlost", |page, event| {
 			// Without this the browser never gives the context back.
 			event.prevent_default();
-			page.sleep();
 
-			let lost = page.presenter.borrow_mut().take();
-			if let Some(lost) = lost {
-				*page.parked.borrow_mut() = Some(lost.into_scene());
+			if let Some(scene) = page.disconnect() {
+				*page.parked.borrow_mut() = Some(scene);
 			}
 		})?;
 		self.on(&self.canvas, "webglcontextrestored", |page, _| {
@@ -323,33 +363,79 @@ impl Page {
 		})
 	}
 
+	/// The page of a game that is still running.
+	fn running(page: &Weak<Self>) -> Option<Rc<Self>> {
+		page.upgrade().filter(|page| !page.stopped.get())
+	}
+
 	/// Finds a GPU and starts drawing `scene` with it, asking `attempts` times.
-	async fn connect(&self, scene: leptoskit_3d::World, attempts: u32) -> Result<(), Error> {
+	/// Returns `None`, and leaves the canvas alone, once the game has stopped.
+	///
+	/// The browser answers in its own time. By then the game may have been
+	/// dropped and its canvas given to another, so nothing here keeps the game
+	/// alive, and every answer is followed by a look at whether it still runs.
+	async fn connect(
+		page: &Weak<Self>,
+		scene: leptoskit_3d::World,
+		attempts: u32,
+	) -> Option<Result<(), Error>> {
 		let mut attempt = 1;
 		let (surface, device) = loop {
-			match self.find_gpu().await {
+			match Self::find_gpu(page).await? {
 				Ok(found) => break found,
-				Err(error) if attempt >= attempts => return Err(error),
+				Err(error) if attempt >= attempts => return Some(Err(error)),
 				Err(_) => wait(RECOVERY_DELAY * 2_u32.pow(attempt - 1)).await,
 			}
 
 			attempt += 1;
 		};
+		Some(Self::running(page)?.draw_with(surface, device, scene))
+	}
+
+	/// Asks the browser for a GPU that can draw in the canvas. Returns `None`
+	/// once the game has stopped.
+	async fn find_gpu(
+		page: &Weak<Self>,
+	) -> Option<Result<(wgpu::Surface<'static>, GpuDevice), Error>> {
+		let wanted = Self::running(page)?.wanted;
+		let instance = GpuDevice::instance(wanted).await;
+		let canvas = Self::running(page)?.canvas.clone();
+		let surface = match instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas)) {
+			Ok(surface) => surface,
+			Err(error) => return Some(Err(Error::Gpu(error.to_string()))),
+		};
+		let device = GpuDevice::request_on(instance, Some(&surface)).await;
+		Some(match device {
+			Ok(device) => Ok((surface, device)),
+			Err(error) => Err(Error::Gpu(error.to_string())),
+		})
+	}
+
+	/// Takes the canvas for `device` and draws `scene` in it from the next
+	/// frame on.
+	fn draw_with(
+		&self,
+		surface: wgpu::Surface<'static>,
+		device: GpuDevice,
+		scene: leptoskit_3d::World,
+	) -> Result<(), Error> {
+		let backend = device.backend();
 		let presenter =
 			Presenter::new(surface, device, self.size(), wgpu::PresentMode::Fifo, scene)?;
 		*self.presenter.borrow_mut() = Some(presenter);
+		self.backend.set(Some(backend));
 		Ok(())
 	}
 
-	async fn find_gpu(&self) -> Result<(wgpu::Surface<'static>, GpuDevice), Error> {
-		let instance = GpuDevice::instance(self.backend).await;
-		let surface = instance
-			.create_surface(wgpu::SurfaceTarget::Canvas(self.canvas.clone()))
-			.map_err(|error| Error::Gpu(error.to_string()))?;
-		let device = GpuDevice::request_on(instance, Some(&surface))
-			.await
-			.map_err(|error| Error::Gpu(error.to_string()))?;
-		Ok((surface, device))
+	/// Stops the game and lets go of the GPU it has lost. Returns the scene, if
+	/// it was drawing one.
+	fn disconnect(&self) -> Option<leptoskit_3d::World> {
+		self.sleep();
+		self.backend.set(None);
+		self.presenter
+			.borrow_mut()
+			.take()
+			.map(Presenter::into_scene)
 	}
 
 	/// Draws `scene` with another GPU after the last one was lost.
@@ -358,11 +444,15 @@ impl Page {
 			target: leptoskit_log::target::GPU,
 			"the browser took the GPU away; asking for another"
 		);
-		let page = Rc::clone(self);
+		let page = Rc::downgrade(self);
 		wasm_bindgen_futures::spawn_local(async move {
-			match page.connect(scene, RECOVERY_ATTEMPTS).await {
-				Ok(()) => page.wake(),
-				Err(error) => page.fail(&error),
+			let connected = Self::connect(&page, scene, RECOVERY_ATTEMPTS).await;
+
+			match (connected, Self::running(&page)) {
+				(Some(Ok(())), Some(page)) => page.wake(),
+				(Some(Err(error)), Some(page)) => page.fail(&error),
+				// It was dropped, and nobody is waiting.
+				_ => {}
 			}
 		});
 	}
@@ -373,7 +463,7 @@ impl Page {
 		if self.stopped.get()
 			|| self.due.get().is_some()
 			|| is_hidden()
-			|| self.presenter.borrow().is_none()
+			|| self.backend.get().is_none()
 		{
 			return;
 		}
@@ -387,13 +477,16 @@ impl Page {
 
 	/// Stops the frames and the game's clock until [`Self::wake`].
 	fn sleep(&self) {
+		self.cancel_frame();
+		self.asleep.set(true);
+	}
+
+	fn cancel_frame(&self) {
 		if let Some(due) = self.due.take()
 			&& let Some(window) = web_sys::window()
 		{
 			let _ = window.cancel_animation_frame(due);
 		}
-
-		self.game.borrow_mut().pause();
 	}
 
 	/// Runs one frame and asks for the next.
@@ -402,7 +495,7 @@ impl Page {
 
 		// The size observer wakes the game when the canvas has a size again.
 		if size.0 == 0 || size.1 == 0 {
-			self.game.borrow_mut().pause();
+			self.asleep.set(true);
 			return;
 		}
 
@@ -418,18 +511,27 @@ impl Page {
 				return;
 			}
 
+			let mut game = self.game.borrow_mut();
+
+			if self.asleep.take() {
+				game.pause();
+			}
+
 			presenter.resize(size);
-			self.game.borrow_mut().frame(now, presenter, |_, _| Ok(()))
+			game.frame(now, presenter, |_, _| Ok(()))
 		};
 
+		// One of its systems let it go.
+		if self.stopped.get() {
+			return;
+		}
+
 		match outcome {
-			Ok(Outcome::Presented(_) | Outcome::Skipped) => self.wake(),
+			Ok(Outcome::Presented(_) | Outcome::Skipped | Outcome::Covered) => self.wake(),
 			// A canvas has one surface for each device, so both need another.
 			Ok(Outcome::SurfaceLost | Outcome::DeviceLost) => {
-				self.sleep();
-				let lost = self.presenter.borrow_mut().take();
-				if let Some(lost) = lost {
-					self.recover(lost.into_scene());
+				if let Some(scene) = self.disconnect() {
+					self.recover(scene);
 				}
 			}
 			Err(error) => self.fail(&error),
@@ -453,11 +555,13 @@ impl Page {
 
 	fn stop(&self) {
 		self.stopped.set(true);
+		self.cancel_frame();
 
-		if let Some(due) = self.due.take()
-			&& let Some(window) = web_sys::window()
-		{
-			let _ = window.cancel_animation_frame(due);
+		// A game that fails keeps its world for whoever holds it, and will never
+		// read what it is sent. One dropped in the middle of a frame takes its
+		// world with it when that ends.
+		if let Ok(mut game) = self.game.try_borrow_mut() {
+			inbox::close(game.world_mut());
 		}
 
 		if let Some((observer, _)) = self.resizes.borrow_mut().take() {

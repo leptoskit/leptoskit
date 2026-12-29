@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -828,6 +829,9 @@ impl Default for SceneLimits {
 pub struct World {
 	pub(crate) nodes: HashMap<NodeId, Node>,
 	pub(crate) roots: Vec<NodeId>,
+	/// Nodes that left the root in this batch and are still in `roots`. Taking
+	/// each one out alone would search every root again.
+	uprooted: HashSet<NodeId>,
 	assets: HashMap<AssetId, Slot>,
 	loads: Vec<(AssetId, String)>,
 	events: VecDeque<Event>,
@@ -877,6 +881,8 @@ impl World {
 			self.changed |= !matches!(op, Op::Raycast { .. } | Op::RaycastScreen { .. });
 			self.apply_one(op.sanitized());
 		}
+
+		self.settle_roots();
 	}
 
 	/// Asset loads the scene is waiting for, as `(id, path)`; the host reads
@@ -1011,7 +1017,17 @@ impl World {
 					parent.children.retain(|child| *child != id);
 				}
 			}
-			None => self.roots.retain(|root| *root != id),
+			None => {
+				self.uprooted.insert(id);
+			}
+		}
+	}
+
+	/// Takes the nodes that left the root out of `roots`, all at once.
+	fn settle_roots(&mut self) {
+		if !self.uprooted.is_empty() {
+			self.roots.retain(|root| !self.uprooted.contains(root));
+			self.uprooted.clear();
 		}
 	}
 
@@ -1021,10 +1037,18 @@ impl World {
 			node.bone = bone;
 		}
 
-		match parent.and_then(|parent| self.nodes.get_mut(&parent)) {
-			Some(parent) => parent.children.push(id),
-			None => self.roots.push(id),
+		if let Some(parent) = parent.and_then(|parent| self.nodes.get_mut(&parent)) {
+			parent.children.push(id);
+			return;
 		}
+
+		// A node removed and spawned again in one batch takes its place at the
+		// end, not the one it left.
+		if self.uprooted.contains(&id) {
+			self.settle_roots();
+		}
+
+		self.roots.push(id);
 	}
 
 	/// Queues an asset to load, or reports at once why it will not: a path
@@ -1278,6 +1302,7 @@ impl World {
 
 		// The ray needs the current pose, which the last advance computed;
 		// bring transforms up to date for ops earlier in this batch.
+		self.settle_roots();
 		self.update_transforms();
 		crate::raycast::raycast(self, origin, direction, max_distance)
 	}
@@ -1433,6 +1458,93 @@ mod tests {
 
 	fn lines(instance: &Instance) -> Vec<PartInk> {
 		instance.overrides.iter().map(|part| part.ink).collect()
+	}
+
+	/// A scene with `count` nodes at its root.
+	fn crowd(count: u32) -> World {
+		let mut world = World::with_limits(SceneLimits {
+			nodes: usize::MAX,
+			assets: 0,
+		});
+		world.apply((0..count).map(|node| spawn_at_root(NodeId(node))));
+		world
+	}
+
+	fn spawn_at_root(node: NodeId) -> Op {
+		Op::Spawn {
+			node,
+			asset: None,
+			parent: None,
+		}
+	}
+
+	/// How long `count` removals take in one batch, at best.
+	fn removal_time(count: u32) -> std::time::Duration {
+		(0..5)
+			.map(|_| {
+				let mut world = crowd(count);
+				let started = std::time::Instant::now();
+				// The first node goes last, so every search is as long as it
+				// can be.
+				world.apply(
+					(0..count)
+						.rev()
+						.map(|node| Op::Remove { node: NodeId(node) }),
+				);
+				let took = started.elapsed();
+				assert_eq!(world.node_count(), 0);
+				assert!(world.roots.is_empty());
+				took
+			})
+			.min()
+			.unwrap()
+	}
+
+	#[test]
+	fn removing_eight_times_as_many_nodes_takes_about_eight_times_as_long() {
+		let (few, many) = (removal_time(1_000), removal_time(8_000));
+		let ratio = many.as_secs_f64() / few.as_secs_f64();
+		assert!(
+			ratio < 24.0,
+			"{ratio:.1} times as long: {few:?} then {many:?}"
+		);
+	}
+
+	#[test]
+	fn a_batch_that_removes_nodes_leaves_the_roots_as_one_at_a_time_would() {
+		let batch = [
+			Op::Remove { node: NodeId(1) },
+			// The same node comes back, at the end.
+			spawn_at_root(NodeId(1)),
+			Op::Remove { node: NodeId(3) },
+			// A node that leaves the root for another node.
+			Op::Attach {
+				node: NodeId(0),
+				target: NodeId(4),
+				bone: String::new(),
+			},
+			// A ray sees the scene as the batch has left it so far.
+			Op::Raycast {
+				request: RequestId(1),
+				origin: [0.0, 5.0, 0.0],
+				direction: [0.0, -1.0, 0.0],
+				max_distance: 10.0,
+			},
+			Op::Remove { node: NodeId(1) },
+			spawn_at_root(NodeId(1)),
+			spawn_at_root(NodeId(9)),
+		];
+		let mut together = crowd(6);
+		together.apply(batch.clone());
+		let mut apart = crowd(6);
+
+		for op in batch {
+			apart.apply([op]);
+		}
+
+		assert_eq!(together.roots, apart.roots);
+		assert_eq!(together.roots, [2, 4, 5, 1, 9].map(NodeId));
+		assert_eq!(together.node_count(), apart.node_count());
 	}
 
 	#[test]

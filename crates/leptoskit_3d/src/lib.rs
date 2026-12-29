@@ -146,6 +146,8 @@ pub use graph::CompiledGraph;
 #[cfg(feature = "renderer")]
 pub use graph::FrameProfile;
 #[cfg(feature = "renderer")]
+pub use graph::GpuFrameTime;
+#[cfg(feature = "renderer")]
 pub use graph::GraphError;
 #[cfg(feature = "renderer")]
 pub use graph::PassKind;

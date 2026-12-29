@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use leptoskit_3d::GpuFrameTime;
+
 /// What the last frame cost and drew.
 ///
 /// `GameWindow` and `GameCanvas` keep one in the [`World`](crate::World) as a
@@ -39,11 +41,13 @@ pub struct RenderStats {
 	/// is not counted.
 	pub cpu: Duration,
 	/// How long the GPU took over the 3D picture, from its first pass to its
-	/// last. It is a few frames old, because the CPU does not wait for it. A
+	/// last, and which of [`Self::frames`] that was. It is a few frames old,
+	/// because the CPU does not wait for it, and it stays until a newer one
+	/// arrives: to average it, count only a frame number you have not seen. A
 	/// GPU with another frame in hand divides its time, and this counts the
 	/// whole stretch, so it reads high when frames queue up. `None` where the
 	/// GPU does not say: WebGL2, some browsers, and the first few frames.
-	pub gpu: Option<Duration>,
+	pub gpu: Option<GpuFrameTime>,
 	/// Draw calls for the 3D picture.
 	pub draws: u32,
 	/// Mesh parts drawn, across those calls.

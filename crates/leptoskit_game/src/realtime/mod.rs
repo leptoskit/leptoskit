@@ -21,6 +21,7 @@ pub(crate) mod window;
 
 use std::time::Duration;
 
+use leptoskit_3d::GpuFrameTime;
 pub(crate) use presenter::Outcome;
 pub(crate) use presenter::Picture;
 pub(crate) use presenter::Presenter;
@@ -29,6 +30,7 @@ use crate::Error;
 use crate::ecs::GameApp;
 use crate::ecs::Time;
 use crate::hierarchy::propagate_transforms;
+use crate::inbox::GameSender;
 use crate::interpolate::Interpolation;
 use crate::raster;
 use crate::raster::DrawList;
@@ -36,7 +38,6 @@ use crate::render_stats::RenderStats;
 use crate::render3d::Render3dSettings;
 use crate::scene_sync::SceneSync;
 use crate::sim::Input;
-use crate::sim::drain_posts;
 use crate::world::World;
 
 /// Reads a monotonic clock that only ever measures how long something took.
@@ -56,6 +57,7 @@ pub(crate) struct Running {
 impl Running {
 	pub(crate) fn new(mut app: GameApp, clock: Clock) -> Self {
 		let world = app.world_mut();
+		GameSender::open(world);
 		world.get_or_insert_default::<Input>();
 		world.get_or_insert_default::<Interpolation>();
 		world.insert(RenderStats::default());
@@ -84,7 +86,7 @@ impl Running {
 	}
 
 	/// How long after the frame before this one is due. Nothing after a pause.
-	fn since_last(&mut self, now: Duration) -> Duration {
+	pub(super) fn since_last(&mut self, now: Duration) -> Duration {
 		self.last
 			.replace(now)
 			.map_or(Duration::ZERO, |last| now.saturating_sub(last))
@@ -101,10 +103,6 @@ impl Running {
 		let started = (self.clock)();
 		let interval = self.since_last(now);
 
-		let world = self.app.world_mut();
-		world
-			.get_or_insert_default::<Input>()
-			.receive(drain_posts());
 		self.app.update(interval.as_secs_f32());
 
 		let world = self.app.world_mut();
@@ -126,12 +124,17 @@ impl Running {
 		if let Outcome::Presented(drawn) = outcome {
 			let finished = (self.clock)();
 			let stats = world.get_or_insert_default::<RenderStats>();
+			let frames = stats.frames + 1;
 			*stats = RenderStats {
-				frames: stats.frames + 1,
+				frames,
 				interval,
 				simulation: simulated.saturating_sub(started),
 				cpu: finished.saturating_sub(started).saturating_sub(waited),
-				gpu: presenter.gpu_time(),
+				// Every presenter counts its own frames, from its first.
+				gpu: presenter.gpu_time().map(|(age, duration)| GpuFrameTime {
+					frame: frames - age,
+					duration,
+				}),
 				draws: drawn.draws,
 				instances: drawn.instances,
 				triangles: drawn.triangles,

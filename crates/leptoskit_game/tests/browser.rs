@@ -1,0 +1,336 @@
+//! Games in a page's canvases, in a real browser: what happens when the page
+//! calls into a game at an awkward moment, or two games share it.
+//!
+//! A browser without the graphics API a test is about skips it.
+
+#![cfg(all(target_arch = "wasm32", feature = "web"))]
+
+use std::cell::Cell;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use leptoskit_game::GameApp;
+use leptoskit_game::GameCanvas;
+use leptoskit_game::Input;
+use leptoskit_game::RunningGame;
+use leptoskit_game::Stage;
+use leptoskit_game::leptoskit_3d::Backend;
+use leptoskit_game::post;
+use wasm_bindgen::JsCast as _;
+use wasm_bindgen::JsValue;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::prelude::wasm_bindgen;
+use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_test::wasm_bindgen_test;
+use web_sys::HtmlCanvasElement;
+
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+#[wasm_bindgen(module = "/tests/browser.js")]
+extern "C" {
+	#[wasm_bindgen(js_name = hasWebGpu)]
+	async fn has_webgpu() -> JsValue;
+	#[wasm_bindgen(js_name = hasWebGl)]
+	fn has_webgl() -> bool;
+	#[wasm_bindgen(js_name = deviceCount)]
+	fn device_count() -> usize;
+	#[wasm_bindgen(js_name = loseDevice)]
+	fn lose_device(index: usize);
+	#[wasm_bindgen(js_name = lastConfigured)]
+	fn last_configured() -> i32;
+	#[wasm_bindgen(js_name = timesAsked)]
+	fn times_asked() -> u32;
+	#[wasm_bindgen(js_name = setAnswers)]
+	fn set_answers(yes: bool);
+	#[wasm_bindgen(js_name = holdDevices)]
+	fn hold_devices(yes: bool);
+	#[wasm_bindgen(js_name = releaseDevice)]
+	fn release_device(index: usize);
+	#[wasm_bindgen(js_name = loseWebGl)]
+	fn lose_webgl(canvas: &HtmlCanvasElement);
+	#[wasm_bindgen(js_name = restoreWebGl)]
+	fn restore_webgl();
+}
+
+/// A canvas in the page.
+fn canvas() -> HtmlCanvasElement {
+	let document = web_sys::window().unwrap().document().unwrap();
+	let canvas: HtmlCanvasElement = document
+		.create_element("canvas")
+		.unwrap()
+		.dyn_into()
+		.unwrap();
+	canvas
+		.set_attribute("style", "display: block; width: 64px; height: 48px")
+		.unwrap();
+	document.body().unwrap().append_child(&canvas).unwrap();
+	canvas
+}
+
+/// Waits for `frames` more animation frames.
+async fn frames(frames: u32) {
+	for _ in 0..frames {
+		let frame = js_sys::Promise::new(&mut |resolve, _| {
+			web_sys::window()
+				.unwrap()
+				.request_animation_frame(&resolve)
+				.unwrap();
+		});
+		JsFuture::from(frame).await.unwrap();
+	}
+}
+
+async fn milliseconds(delay: i32) {
+	let wait = js_sys::Promise::new(&mut |resolve, _| {
+		web_sys::window()
+			.unwrap()
+			.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, delay)
+			.unwrap();
+	});
+	JsFuture::from(wait).await.unwrap();
+}
+
+/// Starts `app`. Returns `None` only in a browser that has not got `backend`.
+async fn start(app: GameApp, canvas: &HtmlCanvasElement, backend: Backend) -> Option<RunningGame> {
+	let available = match backend {
+		Backend::WebGpu => has_webgpu().await.is_truthy(),
+		Backend::Gl => has_webgl(),
+		_ => has_webgpu().await.is_truthy() || has_webgl(),
+	};
+
+	if !available {
+		wasm_bindgen_test::console_log!("skipping: this browser has no {backend:?}");
+		return None;
+	}
+
+	let game = GameCanvas::new(app)
+		.backend(backend)
+		.attach(canvas.clone())
+		.await;
+	Some(game.expect("the game starts"))
+}
+
+/// Counts the frames an app runs.
+fn counting() -> (GameApp, Rc<Cell<u32>>) {
+	let ran = Rc::new(Cell::new(0));
+	let count = Rc::clone(&ran);
+	let mut app = GameApp::new();
+	app.add_fn(Stage::Update, "count", move |_| count.set(count.get() + 1));
+	(app, ran)
+}
+
+/// Keeps every message an app reads.
+fn listening() -> (GameApp, Rc<RefCell<Vec<String>>>) {
+	let heard = Rc::new(RefCell::new(Vec::new()));
+	let hear = Rc::clone(&heard);
+	let mut app = GameApp::new();
+	app.add_fn(Stage::Update, "listen", move |world| {
+		let messages = world.get::<Input>().unwrap().messages();
+		hear.borrow_mut().extend(messages.iter().cloned());
+	});
+	(app, heard)
+}
+
+/// Calls `action` for each `poke` the canvas gets.
+fn on_poke(canvas: &HtmlCanvasElement, action: impl FnMut() + 'static) {
+	let handler = Closure::<dyn FnMut()>::new(action).into_js_value();
+	canvas
+		.add_event_listener_with_callback("poke", handler.unchecked_ref())
+		.unwrap();
+}
+
+/// Pokes `canvas` on every frame, from inside one of the game's systems. The
+/// browser calls the listeners before this returns.
+fn poke_every_frame(app: &mut GameApp, canvas: &HtmlCanvasElement) {
+	let canvas = canvas.clone();
+	app.add_fn(Stage::Update, "poke", move |_| {
+		let event = web_sys::Event::new("poke").unwrap();
+		canvas.dispatch_event(&event).unwrap();
+	});
+}
+
+#[wasm_bindgen_test]
+async fn a_listener_called_from_inside_a_frame_can_use_the_game() {
+	let canvas = canvas();
+	let (mut app, heard) = listening();
+	poke_every_frame(&mut app, &canvas);
+	let Some(game) = start(app, &canvas, Backend::Auto).await else {
+		return;
+	};
+
+	let game = Rc::new(game);
+	let answers = Rc::new(RefCell::new(Vec::new()));
+	on_poke(&canvas, {
+		let game = Rc::downgrade(&game);
+		let answers = Rc::clone(&answers);
+		move || {
+			if let Some(game) = game.upgrade() {
+				let free = game.try_with_world(|_| ()).is_some();
+				let sent = game.sender().post("poked");
+				answers.borrow_mut().push((game.backend(), free, sent));
+			}
+		}
+	});
+	frames(4).await;
+
+	let answers = answers.borrow();
+	assert!(answers.len() > 1, "only {} frames ran", answers.len());
+
+	for (backend, free, sent) in &*answers {
+		assert!(backend.is_some());
+		assert!(!free, "the frame has the world");
+		assert!(sent);
+	}
+
+	// Each is read in the frame after the one it was sent from.
+	assert_eq!(heard.borrow().len(), answers.len() - 1);
+	assert_eq!(
+		game.try_with_world(|_| "between frames"),
+		Some("between frames")
+	);
+}
+
+#[wasm_bindgen_test]
+async fn a_game_can_be_dropped_from_inside_its_own_frame() {
+	let canvas = canvas();
+	let (mut app, ran) = counting();
+	poke_every_frame(&mut app, &canvas);
+	let Some(game) = start(app, &canvas, Backend::Auto).await else {
+		return;
+	};
+
+	let mut game = Some(game);
+	on_poke(&canvas, move || drop(game.take()));
+	frames(4).await;
+	assert_eq!(ran.get(), 1);
+}
+
+#[wasm_bindgen_test]
+async fn a_game_dropped_while_it_recovers_leaves_its_canvas_to_the_next() {
+	let canvas = canvas();
+	let first = device_count();
+	let (app, _) = counting();
+	let Some(old) = start(app, &canvas, Backend::WebGpu).await else {
+		return;
+	};
+	frames(2).await;
+	assert_eq!(last_configured(), first as i32);
+
+	hold_devices(true);
+	lose_device(first);
+	while device_count() < first + 2 {
+		frames(1).await;
+	}
+
+	// The browser has another device for the old game, and is yet to say so.
+	hold_devices(false);
+	drop(old);
+	let (app, ran) = counting();
+	let _next = start(app, &canvas, Backend::WebGpu).await.unwrap();
+	frames(3).await;
+	release_device(first + 1);
+	let before = ran.get();
+	frames(5).await;
+
+	assert_eq!(
+		last_configured(),
+		first as i32 + 2,
+		"the canvas belongs to the game that is running"
+	);
+	assert!(ran.get() > before, "the next game stopped");
+}
+
+#[wasm_bindgen_test]
+async fn a_dropped_game_stops_asking_for_a_gpu() {
+	let canvas = canvas();
+	let first = device_count();
+	let Some(game) = start(GameApp::new(), &canvas, Backend::WebGpu).await else {
+		return;
+	};
+	frames(2).await;
+
+	set_answers(false);
+	let before = times_asked();
+	lose_device(first);
+	while times_asked() == before {
+		frames(1).await;
+	}
+
+	drop(game);
+	let asked = times_asked();
+	// Long enough for three more attempts.
+	milliseconds(900).await;
+	set_answers(true);
+	assert_eq!(times_asked(), asked);
+}
+
+#[wasm_bindgen_test]
+async fn a_game_dropped_without_its_webgl_context_leaves_the_canvas_to_the_next() {
+	let canvas = canvas();
+	let (app, old_ran) = counting();
+	let Some(old) = start(app, &canvas, Backend::Gl).await else {
+		return;
+	};
+	frames(2).await;
+	lose_webgl(&canvas);
+	frames(3).await;
+	assert_eq!(old.backend(), None);
+
+	drop(old);
+	let old_frames = old_ran.get();
+	canvas.set_width(7);
+	restore_webgl();
+	milliseconds(300).await;
+	assert_eq!(canvas.width(), 7, "the dropped game sized the canvas again");
+
+	let (app, ran) = counting();
+	let _next = start(app, &canvas, Backend::Gl).await.unwrap();
+	frames(4).await;
+	assert_eq!(canvas.width(), 64);
+	assert!(ran.get() > 1, "the next game ran {} frames", ran.get());
+	assert_eq!(old_ran.get(), old_frames);
+}
+
+#[wasm_bindgen_test]
+async fn two_games_on_a_page_read_only_their_own_messages() {
+	let (left_canvas, right_canvas) = (canvas(), canvas());
+	let (mut left, left_heard) = listening();
+	let (mut right, right_heard) = listening();
+
+	for (app, name) in [(&mut left, "left"), (&mut right, "right")] {
+		app.add_fn(Stage::PostUpdate, "speak", move |_| post(name));
+	}
+
+	let Some(left) = start(left, &left_canvas, Backend::Auto).await else {
+		return;
+	};
+	let right = start(right, &right_canvas, Backend::Auto).await.unwrap();
+	// As a button in the page over each game does.
+	for (canvas, game, name) in [
+		(&left_canvas, &left, "left"),
+		(&right_canvas, &right, "right"),
+	] {
+		let sender = game.sender();
+		on_poke(canvas, move || assert!(sender.post(name)));
+	}
+
+	for _ in 0..3 {
+		for canvas in [&right_canvas, &left_canvas] {
+			let poke = web_sys::Event::new("poke").unwrap();
+			canvas.dispatch_event(&poke).unwrap();
+		}
+		frames(2).await;
+	}
+
+	for (heard, name) in [(left_heard, "left"), (right_heard, "right")] {
+		let heard = heard.borrow();
+		assert!(heard.len() > 6, "{name} heard only {heard:?}");
+		assert!(heard.iter().all(|word| word == name), "{name}: {heard:?}");
+	}
+
+	// One that stops takes only itself.
+	let to_left = left.sender();
+	drop(left);
+	assert!(!to_left.post("late"));
+	assert!(right.sender().post("right"));
+}

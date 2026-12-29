@@ -15,6 +15,7 @@ use leptoskit::game::Animation3d;
 use leptoskit::game::Camera3d;
 use leptoskit::game::DirectionalLight3d;
 use leptoskit::game::GameApp;
+use leptoskit::game::GameSender;
 use leptoskit::game::Input;
 use leptoskit::game::Mesh3d;
 use leptoskit::game::Render3dSettings;
@@ -31,7 +32,6 @@ use leptoskit::game::leptoskit_3d::Play;
 use leptoskit::game::leptoskit_3d::ProceduralMaterial;
 use leptoskit::game::leptoskit_3d::ShadowConfig;
 use leptoskit::game::parse_hex;
-use leptoskit::game::post;
 use leptoskit::prelude::*;
 pub use meter::Meter;
 pub use meter::measure;
@@ -39,7 +39,7 @@ pub use meter::measure;
 /// The dancer: the skinned character the `scene3d` example turns on a stand.
 const DANCER: &[u8] = include_bytes!("../../../examples/scene3d/assets/models/character.glb");
 
-/// What the **Turn back** button posts.
+/// What the **Turn back** button sends.
 const TURN_BACK: &str = "turn back";
 
 /// How far each turning ring is from the dancer, and how many shapes it has.
@@ -86,8 +86,23 @@ pub fn app() -> Result<GameApp, LoadError> {
 	Ok(app)
 }
 
-/// The interface over the game: what a frame costs, and a button.
-pub fn hud(meter: Meter) -> Element {
+/// Draws the 3D picture at a different size on every frame, down to two fifths
+/// of the surface each way. No game would: this is to measure what changing
+/// [`Render3dSettings::resolution`] costs.
+pub fn sweep_resolution(app: &mut GameApp) {
+	let mut frame = 0_u16;
+	app.add_fn(Stage::Update, "sweep", move |world| {
+		frame = (frame + 1) % 61;
+
+		if let Some(settings) = world.get_mut::<Render3dSettings>() {
+			settings.resolution = 1.0 - f32::from(frame) * 0.01;
+		}
+	});
+}
+
+/// The interface over `game`: what a frame costs, and a button.
+pub fn hud(meter: Meter, game: &GameSender) -> Element {
+	let game = game.clone();
 	let gpu = meter
 		.gpu
 		.map_or_else(|| "not reported".to_owned(), |gpu| format!("{gpu:.2} ms"));
@@ -103,7 +118,9 @@ pub fn hud(meter: Meter) -> Element {
 			.child(
 				Button("Turn back")
 					.class("mt-2 h-9 px-3 items-center justify-center bg-[#ffc145] text-[#0b1a2a]")
-					.on_press(|| post(TURN_BACK)),
+					.on_press(move || {
+						game.post(TURN_BACK);
+					}),
 			),
 	)
 }

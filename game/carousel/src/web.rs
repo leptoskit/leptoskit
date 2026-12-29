@@ -60,8 +60,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 	let game = GameCanvas::new(app).backend(backend).attach(canvas).await?;
 
 	// The page is the game, so both last as long as it does.
+	let sender = game.sender();
 	game.forget();
-	leptoskit::web::mount_element_to(over, move || crate::hud(meter.get())).forget();
+	leptoskit::web::mount_element_to(over, move || crate::hud(meter.get(), &sender)).forget();
 	Ok(())
 }
 

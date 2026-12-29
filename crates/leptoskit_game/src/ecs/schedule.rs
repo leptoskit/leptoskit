@@ -12,6 +12,8 @@ use std::hash::Hash;
 
 use crate::ecs::hash::FastMap;
 use crate::ecs::hash::FastSet;
+use crate::inbox::GameSender;
+use crate::inbox::deliver;
 use crate::interpolate::Interpolation;
 use crate::sim::Input;
 use crate::world::TICK_HZ;
@@ -864,6 +866,13 @@ impl GameApp {
 		&mut self.world
 	}
 
+	/// A way to reach this game from outside it: its interface, an event
+	/// listener, another thread. Take it before handing the app to a host such
+	/// as `GameWindow` or `GameCanvas`.
+	pub fn sender(&mut self) -> GameSender {
+		GameSender::to(&mut self.world)
+	}
+
 	/// Runs [`Stage::Startup`] once if it has not yet run.
 	pub fn startup(&mut self) {
 		if self.started {
@@ -877,16 +886,20 @@ impl GameApp {
 
 	/// Advances one complete frame by `raw_dt` seconds:
 	/// 1. Runs [`Stage::Startup`] on the first frame.
-	/// 2. Rotates double-buffered event channels.
-	/// 3. Runs [`Stage::PreUpdate`].
-	/// 4. Runs [`Stage::FixedUpdate`] `0..N` times according to [`Time`].
-	/// 5. Runs [`Stage::Update`], [`Stage::PostUpdate`], [`Stage::RenderSync`].
-	/// 6. Flushes any queued [`NextState`] transitions.
+	/// 2. Takes in what [`Self::sender`] has sent since the last frame.
+	/// 3. Rotates double-buffered event channels.
+	/// 4. Runs [`Stage::PreUpdate`].
+	/// 5. Runs [`Stage::FixedUpdate`] `0..N` times according to [`Time`].
+	/// 6. Runs [`Stage::Update`], [`Stage::PostUpdate`], [`Stage::RenderSync`].
+	/// 7. Flushes any queued [`NextState`] transitions.
 	pub fn update(&mut self, raw_dt: f32) {
 		if !self.started {
 			self.startup();
 		}
 
+		let _speaking = deliver(&mut self.world, |world, messages| {
+			world.get_or_insert_default::<Input>().receive(messages);
+		});
 		self.world.update_events();
 		let fixed_steps = self
 			.world
@@ -926,6 +939,7 @@ impl GameApp {
 			}
 		}
 
+		Interpolation::after_steps(&mut self.world);
 		self.run_stage(Stage::Update);
 		self.flush_state_transitions();
 		self.run_stage(Stage::PostUpdate);
