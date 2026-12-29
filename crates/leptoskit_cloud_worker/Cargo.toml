@@ -26,6 +26,7 @@ bin-dir = "{ bin }{ binary-ext }"
 # `flock` and ends a build by its process group. Elsewhere the program only
 # says so.
 [target.'cfg(unix)'.dependencies]
+base64 = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 futures = { workspace = true }
@@ -55,7 +56,6 @@ uuid = { workspace = true, features = ["serde", "v4"] }
 webpki-roots = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
-base64 = { workspace = true }
 ed25519-dalek = { workspace = true }
 leptoskit_auth = { workspace = true }
 leptoskit_axum = { workspace = true }

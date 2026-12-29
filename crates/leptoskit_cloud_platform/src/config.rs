@@ -205,6 +205,8 @@ pub struct WorkersConfig {
 	#[serde(default)]
 	pub allow_build_on_shared_node: bool,
 	/// Seconds between cluster worker `report_status` scrapes (default 30).
+	/// `0` turns them off. Running apps then get a renewed authority of the
+	/// shared Postgres server only with their next deployment.
 	#[serde(default = "default_status_interval")]
 	pub status_interval_seconds: u64,
 	/// Optional pinned image reference for the cluster's notifications hub

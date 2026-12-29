@@ -159,6 +159,17 @@ pub trait Runtime: Send + Sync {
 		query: &LogQuery,
 	) -> RuntimeFuture<'_, Result<Vec<LogLine>, RuntimeError>>;
 	fn destroy(&self, environment: &EnvironmentRef) -> RuntimeFuture<'_, Result<(), RuntimeError>>;
+	/// Replaces the shared Postgres server's authority that `environment`'s
+	/// processes were given with `certificates`, in PEM, after it was renewed.
+	/// An environment that was given none is left alone.
+	fn renew_postgres_ca(
+		&self,
+		environment: &EnvironmentRef,
+		certificates: &str,
+	) -> RuntimeFuture<'_, Result<(), RuntimeError>> {
+		let _ = (environment, certificates);
+		Box::pin(async { Ok(()) })
+	}
 	/// Suspends a running environment without deleting control-plane state,
 	/// shared databases, secrets, or domains.
 	///

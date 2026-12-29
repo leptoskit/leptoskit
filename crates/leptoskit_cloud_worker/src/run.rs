@@ -77,7 +77,8 @@ pub struct Settings {
 	pub reconcile_on_start: bool,
 	/// How often a cluster worker scrapes `Runtime::status` and
 	/// `Runtime::logs` for tracked environments and sends status reports.
-	/// `None` disables periodic reporting.
+	/// `None` disables periodic reporting, and with it passing a renewed
+	/// Postgres authority on to running apps.
 	pub status_every: Option<Duration>,
 	/// Maximum jobs a cluster worker runs concurrently (`1..=256`). Ignored
 	/// for build workers, which always run one job at a time.

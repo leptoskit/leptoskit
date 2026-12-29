@@ -1096,6 +1096,24 @@ fn shared_postgres_pooler_and_multi_shard_generation() {
 		.collect();
 	assert_eq!(clusters, ["shared", "shared-2", "shared-3"]);
 
+	// An app connects to the pooler by name, and the pooler answers with its
+	// server's certificate.
+	for name in &clusters {
+		let cluster = sharded
+			.iter()
+			.find(|d| d["kind"] == "Cluster" && d["metadata"]["name"] == *name)
+			.unwrap();
+		assert_eq!(
+			cluster["spec"]["certificates"],
+			serde_json::json!({"serverAltDNSNames": [
+				format!("{name}-pooler-rw"),
+				format!("{name}-pooler-rw.database"),
+				format!("{name}-pooler-rw.database.svc"),
+				format!("{name}-pooler-rw.database.svc.cluster.local"),
+			]})
+		);
+	}
+
 	let poolers: Vec<(&str, &str)> = sharded
 		.iter()
 		.filter(|d| d["kind"] == "Pooler" && d["metadata"]["namespace"] == "database")
