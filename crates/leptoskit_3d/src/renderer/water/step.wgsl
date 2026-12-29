@@ -1,14 +1,14 @@
 // One 1/60 s step of the linearised free-surface wave equation.
-// State = displacement, displacement per tick, foam, solid flag.
+// State = displacement, displacement per tick, foam, negative suspended silt (1 for solid).
 @group(0) @binding(1) var source: texture_2d<f32>;
 @group(0) @binding(2) var dest: texture_storage_2d<rgba16float,write>;
 @group(0) @binding(3) var bed: texture_2d<f32>;
 @group(0) @binding(4) var<uniform> impulses: Impulses;
 
-fn face(cell:vec2i, center:f32) -> f32 {
+fn face(cell:vec2i, center:vec4f) -> vec2f {
     let state = textureLoad(source,cell,0);
     // Ghost height equal to ours makes the normal derivative vanish.
-    return select(state.x,center,state.w>0.5);
+    return select(state.xw,center.xw,state.w>0.5);
 }
 
 @compute @workgroup_size(8,8)
@@ -38,6 +38,7 @@ fn step(@builtin(global_invocation_id) id:vec3u) {
         return;
     }
     var foam = 0.;
+    var sediment = 0.;
     for(var i=0u;i<u32(impulses.info.x);i++) {
         let impact = impulses.list[i];
         let delta = q-impact.shape.xy;
@@ -50,11 +51,24 @@ fn step(@builtin(global_invocation_id) id:vec3u) {
             // step in the mean height. The dipole points along the wake.
             force += weight*impact.shape.w*(1.-1.6*norm2+along*2.5);
             foam += weight*abs(impact.shape.w)*6.;
+            // Entries kick fine material off a reachable bed. Rain and
+            // pressure from a passing hull cannot disturb deep sediment.
+            sediment += max(-impact.shape.w-0.006,0.)*86.*exp(-0.61*norm2)
+                      * smoothstep(0.03,0.09,impact.shape.z)*(1.-smoothstep(0.24,0.61,depth));
         }
     }
     let prev = textureLoad(source,cell,0);
-    let lap = face(cell+vec2i(1,0),prev.x)+face(cell-vec2i(1,0),prev.x)
-            + face(cell+vec2i(0,1),prev.x)+face(cell-vec2i(0,1),prev.x)-4.*prev.x;
+    let right=face(cell+vec2i(1,0),prev);
+    let left=face(cell-vec2i(1,0),prev);
+    let front=face(cell+vec2i(0,1),prev);
+    let back=face(cell-vec2i(0,1),prev);
+    let lap=right.x+left.x+front.x+back.x-4.*prev.x;
+    // Upwind transport with a positive centre weight at every flow speed.
+    let stride=v/(60.*dx);
+    let w=abs(stride)/max(1.,abs(stride.x)+abs(stride.y));
+    let upstream=select(vec2f(right.y,front.y),vec2f(left.y,back.y),stride>vec2f(0.));
+    let carried=prev.w+dot(w,upstream-prev.w);
+    let silt=clamp(0.992*carried-sediment,-1.,0.);
     // c² = g h. Keep (c dt/dx)² below the 2D five-point CFL limit 1/2.
     let courant2 = min(0.4,9.81*min(depth,0.18)/(3600.*dx*dx));
     let edge = min(vec2f(cell),side-1.-vec2f(cell));
@@ -62,5 +76,5 @@ fn step(@builtin(global_invocation_id) id:vec3u) {
     let speed = clamp(0.976*prev.y + courant2*lap + force,-0.045,0.045)*sponge;
     let height = clamp(prev.x+speed,-0.16,0.16)*sponge;
     let bubbles = clamp(prev.z*0.962+foam+max(abs(speed)-0.012,0.)*4.,0.,1.);
-    textureStore(dest,cell,vec4f(height,speed,bubbles,0.));
+    textureStore(dest,cell,vec4f(height,speed,bubbles,silt*sponge));
 }

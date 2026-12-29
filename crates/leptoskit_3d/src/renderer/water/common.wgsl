@@ -3,7 +3,7 @@ struct Impact { shape:vec4f, velocity:vec4f }
 struct Impulses { info:vec4f, list:array<Impact,64> }
 struct Params {
     inverse: mat4x4f, projection: mat4x4f, mirror: mat4x4f,
-    eye: vec4f, sun: vec4f, sunlight: vec4f, absorption: vec4f, scatter: vec4f, shore: vec4f, pools: array<vec4f,16>, motion:vec4f, waves:array<vec4f,3>, obstacles:array<vec4f,16>, region:vec4f, hulls:array<Hull,8>, spray:array<Impact,32>,
+    eye: vec4f, sun: vec4f, sunlight: vec4f, absorption: vec4f, scatter: vec4f, shore: vec4f, pools: array<vec4f,16>, motion:vec4f, waves:array<vec4f,3>, obstacles:array<vec4f,16>, region:vec4f, hulls:array<Hull,8>, spray:array<Impact,32>, wet:array<vec4f,8>,
 }
 @group(0) @binding(0) var<uniform> p: Params;
 fn current(q:vec2f) -> vec2f {

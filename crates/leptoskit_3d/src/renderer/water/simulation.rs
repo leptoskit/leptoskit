@@ -26,6 +26,42 @@ pub(super) struct Impact {
 	pub velocity: Vec4,
 }
 
+impl Impact {
+	/// The first eight trajectories in the spray vertex shader represent
+	/// eight groups of drops. A landing makes one small, bounded impulse.
+	pub fn reentry(self, field: &mut Field, from: f32, to: f32) {
+		let centre = Vec2::new(self.shape.x, self.shape.y);
+		let velocity = Vec2::new(self.velocity.x, self.velocity.y);
+		let speed = (self.shape.w.abs() / STEP + 0.23 * velocity.length()).min(2.5);
+		const GOLDEN_ANGLE: f32 = 2.399_963_1;
+		const GROUPS: u32 = 8;
+
+		for index in 0..GROUPS {
+			let fraction = index as f32 / GROUPS as f32;
+			let flight = 2. * speed * (0.76 + 0.66 * fraction) / GRAVITY;
+			let landing = self.velocity.z + flight;
+
+			if landing <= from || landing > to {
+				continue;
+			}
+
+			let reach = self.shape.z * 0.4 + speed * flight * (0.25 + 0.33 * fraction);
+			let position = centre
+				+ velocity * flight * 0.25
+				+ Vec2::from_angle(index as f32 * GOLDEN_ANGLE) * reach;
+			field.push(
+				Disturbance {
+					position,
+					velocity: Vec2::ZERO,
+					radius: 0.024,
+					speed: -0.081 * speed,
+				},
+				landing,
+			);
+		}
+	}
+}
+
 impl Disturbance {
 	pub(super) fn impact(self, time: f32) -> Option<Impact> {
 		let Self {

@@ -31,12 +31,14 @@ use wgpu::TextureUsages as Usage;
 
 const GRAVITY: f32 = 9.81;
 const SPRAY_LIMIT: usize = 32;
-const DROPLETS: u32 = 48;
+const SPLASH_TRIANGLES: u32 = 48 + 32 * 2;
 const DROP_LIFETIME: f32 = 0.72;
 const SPLASH_THRESHOLD: f32 = 0.55;
+const POOL_LIFETIME: f32 = 90.;
 const DRYING_RATE: f32 = 0.002;
-const SILT_ABSORPTION: Vec3 = Vec3::new(15., 18., 27.);
-const SILT_SCATTER: Vec3 = Vec3::new(0.115, 0.075, 0.035);
+const SILT_ABSORPTION: Vec3 = Vec3::new(15., 17., 29.);
+
+const SILT_SCATTER: Vec3 = Vec3::new(0.102, 0.079, 0.031);
 
 /// Source of local reflections. Misses always fall back to the sky.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -60,8 +62,47 @@ pub enum Quality {
 	Plain,
 }
 
+/// Retain one per moving object. Its drying line follows the object's
+/// vertical movement. Static banks and posts use the shared tide mark.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct WetSurface {
+	height: f32,
+}
+
+impl WetSurface {
+	/// Record a circular footprint for this frame. Give the lowest point,
+	/// radius and time since the previous update. Up to eight objects can
+	/// register before each draw. The water mark recedes by 2 mm per second.
+	pub fn update(&mut self, water: &mut Water, base: Vec3, radius: f32, seconds: f32) -> bool {
+		if !base.is_finite()
+			|| !radius.is_finite()
+			|| radius <= 0.
+			|| !seconds.is_finite()
+			|| seconds < 0.
+		{
+			return false;
+		}
+
+		let centre = Vec2::new(base.x, base.z);
+		let level = water.sample(centre).height;
+		self.height = (self.height - DRYING_RATE * seconds)
+			.max(level - base.y)
+			.max(0.);
+
+		if self.height == 0. || water.tracked == water.wet.len() {
+			return false;
+		}
+
+		water.wet[water.tracked] = Vec4::new(base.x, base.z, radius, base.y + self.height);
+		water.tracked += 1;
+		true
+	}
+}
+
 /// A retained water surface. Only this object owns water-specific GPU resources.
 pub struct Water {
+	wet: [Vec4; 8],
+	tracked: usize,
 	hulls: [Hull; 8],
 	hull_count: usize,
 	sky: wgpu::TextureView,
@@ -91,6 +132,8 @@ impl Water {
 	pub fn new(sky: &wgpu::TextureView) -> Self {
 		Self {
 			sky: sky.clone(),
+			wet: [Vec4::ZERO; 8],
+			tracked: 0,
 			reflection: Reflection::Planar,
 			hdr_scene: None,
 			hulls: [Hull::zeroed(); 8],
@@ -220,13 +263,19 @@ impl Water {
 	/// Advances surface motion and lets the wet band recede by 2 mm/s.
 	pub fn advance(&mut self, seconds: f32) {
 		if seconds.is_finite() && seconds > 0. {
+			let before = self.time;
 			self.time += seconds.min(1.);
-			self.spray
-				.retain(|e| self.time - e.velocity.z < DROP_LIFETIME);
 
 			if let Some(field) = &mut self.field {
 				field.elapsed = (field.elapsed + seconds).min(4. / 60.);
+
+				for event in &self.spray {
+					event.reentry(field, before, self.time);
+				}
 			}
+
+			self.spray
+				.retain(|e| self.time - e.velocity.z < DROP_LIFETIME);
 
 			self.high_mark = (self.high_mark - DRYING_RATE * seconds).max(self.level);
 		}
@@ -235,6 +284,11 @@ impl Water {
 	/// Adds a water-filled footprint to the wet band. Size is the length
 	/// in metres along Z. Returns false when all 16 slots are in use.
 	pub fn footprint(&mut self, center: Vec2, length: f32) -> bool {
+		let expired = self.pools[..self.pool_count]
+			.partition_point(|pool| self.time - pool.w >= POOL_LIFETIME);
+		self.pools.copy_within(expired..self.pool_count, 0);
+		self.pool_count -= expired;
+
 		if !center.is_finite()
 			|| !length.is_finite()
 			|| length <= 0.
@@ -255,7 +309,7 @@ impl Water {
 		self
 	}
 
-	/// The last linear scene colour, before exposure and tone mapping.
+	/// The last linear scene colour, before the display transform.
 	/// Read it before rendering the next frame, which can reuse the texture.
 	pub fn hdr_scene(&self) -> Option<&wgpu::TextureView> {
 		self.hdr_scene.as_ref()
@@ -283,7 +337,6 @@ impl Water {
 		mirror: ViewParams,
 		light: crate::Light,
 		simulated: bool,
-		hdr: bool,
 	) -> Params {
 		let inv = eye.view.inverse();
 		let sun = light_toward(&light, &inv);
@@ -315,7 +368,7 @@ impl Water {
 			mirror: mirror.projection * mirror.view,
 			eye: inv.w_axis.truncate().extend(self.level),
 			sun: sun.extend(light.intensity),
-			sunlight: Vec3::from_array(light.color).extend(f32::from(hdr)),
+			sunlight: Vec3::from_array(light.color).extend(self.tracked as f32),
 			absorption: self.absorption.extend(reflection),
 			scatter: self.scatter.extend(self.time),
 			shore: Vec4::new(
@@ -326,6 +379,7 @@ impl Water {
 			),
 			pools: self.pools,
 			hulls: self.hulls,
+			wet: self.wet,
 			motion: Vec4::new(self.current.x, self.current.y, self.wind.x, self.wind.y),
 			waves: self.waves(),
 			obstacles: self.obstacles,
@@ -426,7 +480,8 @@ impl ScenePass for Water {
 		}
 
 		let simulated = self.targets.as_ref().is_some_and(|t| t.sim.is_some());
-		let params = self.params(eye, mirror, light, simulated, hdr);
+		let params = self.params(eye, mirror, light, simulated);
+		self.tracked = 0;
 		let count = if simulated { self.spray.len() } else { 0 };
 		let targets = self.targets.as_mut().expect("prepared water targets");
 
@@ -484,7 +539,7 @@ impl ScenePass for Water {
 		});
 		pass.set_pipeline(&targets.pipeline);
 		pass.set_bind_group(0, &targets.bindings[state], &[]);
-		pass.draw(0..3 * (1 + count as u32 * DROPLETS), 0..1);
+		pass.draw(0..3 * (1 + count as u32 * SPLASH_TRIANGLES), 0..1);
 	}
 }
 
@@ -507,6 +562,7 @@ struct Params {
 	region: Vec4,
 	hulls: [Hull; 8],
 	spray: [Impact; SPRAY_LIMIT],
+	wet: [Vec4; 8],
 }
 
 type TargetKey = ([u32; 2], [u32; 2], Format, bool);
@@ -549,11 +605,13 @@ impl Targets {
 		let source = if key.3 {
 			concat!(
 				include_str!("water/common.wgsl"),
+				include_str!("water/lighting.wgsl"),
 				include_str!("water.wgsl")
 			)
 		} else {
 			concat!(
 				include_str!("water/common.wgsl"),
+				include_str!("water/lighting.wgsl"),
 				include_str!("water/plain.wgsl")
 			)
 		};
@@ -578,7 +636,11 @@ impl Targets {
 				module: &shader,
 				entry_point: Some("fs"),
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
-				targets: &[Some(key.2.into())],
+				targets: &[Some(wgpu::ColorTargetState {
+					format: key.2,
+					blend: key.3.then_some(wgpu::BlendState::ALPHA_BLENDING),
+					write_mask: wgpu::ColorWrites::ALL,
+				})],
 			}),
 			multiview_mask: None,
 			cache: None,

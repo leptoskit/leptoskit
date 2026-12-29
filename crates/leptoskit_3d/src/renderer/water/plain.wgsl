@@ -1,9 +1,7 @@
 // GLSL ES 3.0 can compare depth but cannot translate depth textureLoad.
-@group(0) @binding(1) var linear:sampler;
 @group(0) @binding(2) var scene:texture_2d<f32>;
 @group(0) @binding(3) var depths:texture_depth_2d;
 @group(0) @binding(4) var test_depth:sampler_comparison;
-@group(0) @binding(5) var sky:texture_2d<f32>;
 
 @vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {
     return vec4f(f32(i & 1u)*4.-1.,f32(i & 2u)*2.-1.,0.,1.);
@@ -19,8 +17,7 @@
     let visible=textureSampleCompare(depths,test_depth,uv,z);
     let base=textureSampleLevel(scene,linear,uv,0.);
     if visible<0.5 || masked(point.xz) {return base;}
-    let reflected=vec2f(atan2(ray.z,ray.x)*0.15915494,-asin(abs(ray.y))*0.31830989)+0.5;
-    let light=textureSampleLevel(sky,linear,reflected,0.).rgb;
+    let light=sky_radiance(vec3f(ray.x,abs(ray.y),ray.z),0.);
     let fresnel=0.02037+0.97963*pow(clamp(1.+ray.y,0.,1.),5.);
     return vec4f(mix(p.scatter.rgb,light,fresnel),1.);
 }
