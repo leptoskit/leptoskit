@@ -4,7 +4,7 @@
 "leptoskit_rpc": minor
 ---
 
-# Dynamic HTTP compression, bounded native decompression, and cacheable GET RPC queries with ETags
+# HTTP compression and cacheable GET queries
 
 Low-bandwidth HTTP responses are now compressed and conditionally cached by default across server, browser, and native clients:
 

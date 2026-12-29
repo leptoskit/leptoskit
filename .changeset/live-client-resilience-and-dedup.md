@@ -3,7 +3,7 @@
 "leptoskit_rpc": minor
 ---
 
-# Resilient live connections, subscription deduplication, and change-log epochs
+# Live connections that survive flaky networks
 
 Live clients now survive flaky networks, sleep/wake transitions, and rolling server restarts without hot reconnect loops or stale caches:
 
