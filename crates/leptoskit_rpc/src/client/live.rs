@@ -2840,8 +2840,10 @@ pub(crate) fn install_client(client: LiveClient) -> bool {
 /// their next calls and connections ask the app for the new person's, or
 /// go anonymously after a sign-out.
 pub fn reauthenticate() {
-	// A service's token names whoever was signed in: ask for a new one.
+	// A service's token names whoever was signed in: ask for a new one, and
+	// drop cached conditional-GET responses from the previous identity.
 	super::services::forget_identities();
+	super::protocol::invalidate_http_cache();
 
 	if let Some(live) = CLIENT.get() {
 		live.reauthenticate();

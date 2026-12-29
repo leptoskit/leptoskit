@@ -102,7 +102,7 @@ axum = ["ssr", "dep:axum"]
 # The client: `client::call`, and the query and mutation scopes an app's
 # screens use, the same on every platform. On its own it has no way to reach
 # the server; `web`, `guest`, or `server` gives it one.
-client = ["dep:futures"]
+client = ["dep:base64", "dep:futures", "dep:percent-encoding"]
 # The client in the browser: same-origin `fetch`.
 web = [
 	"client",
