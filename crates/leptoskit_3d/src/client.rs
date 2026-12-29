@@ -311,6 +311,16 @@ impl Scene {
 		});
 	}
 
+	/// Wets a part (or, with `None`, the whole instance), from dry at 0 to
+	/// soaked at 1 (see [`Op::SetWetness`]).
+	pub fn set_wetness(&self, node: NodeId, part: Option<&str>, wetness: f32) {
+		self.push(Op::SetWetness {
+			node,
+			part: part.map(str::to_owned),
+			wetness,
+		});
+	}
+
 	/// Sets how the scene is drawn: [`Style::hand_drawn`] for banded light
 	/// and an ink line, or [`Style::print`] for relief-print shading.
 	pub fn set_style(&self, style: Style) {

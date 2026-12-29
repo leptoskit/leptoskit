@@ -295,6 +295,9 @@ pub(crate) struct Material {
 	pub subsurface: f32,
 	/// Subsurface scattering linear RGB tint.
 	pub subsurface_color: [f32; 3],
+	/// The [`Ground`] it is part of. Its own textures then only stand in for
+	/// what a GPU cannot read of that.
+	pub ground: Option<usize>,
 }
 
 impl Material {
@@ -351,8 +354,37 @@ impl Default for Material {
 			attenuation_color: [1.0; 3],
 			subsurface: 0.0,
 			subsurface_color: [1.0, 0.25, 0.15],
+			ground: None,
 		}
 	}
+}
+
+/// Ground: layers of earth that a mask over a whole place blends, wets, and
+/// floods. `docs/agents/3d.md` says what each texture holds.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Ground {
+	/// Wetness, silt, wear, and the depth of standing water.
+	pub mask: NamedImage,
+	/// The layers' colours, with their heights as alpha. Each kind of texture
+	/// has as many as there are layers, all of one size and format.
+	pub colors: Vec<NamedImage>,
+	pub normals: Vec<NamedImage>,
+	/// Their occlusion and roughness.
+	pub surfaces: Vec<NamedImage>,
+	/// The X and Z of the mask's first corner in the world, in metres. Its
+	/// columns run toward +X from there, and its rows toward −Z.
+	pub corner: [f32; 2],
+	/// How long the mask's side is in metres.
+	pub side: f32,
+	/// What the layers' bumps are scaled by.
+	pub normal_scale: f32,
+	/// How strongly it reflects when dry and when soaked, next to an ordinary
+	/// surface.
+	pub strength: [f32; 2],
+	/// How rough it is at most when soaked.
+	pub wet_roughness: f32,
+	/// What it then multiplies its colour by.
+	pub wet_color: [f32; 3],
 }
 
 /// A decoded image: either standard RGBA8 pixels or a pre-compressed/mipmapped KTX2 container.
@@ -452,6 +484,7 @@ pub struct Asset {
 	pub(crate) meshes: Vec<Mesh>,
 	pub(crate) materials: Vec<Material>,
 	pub(crate) images: Vec<NamedImage>,
+	pub(crate) grounds: Vec<Ground>,
 	pub(crate) skins: Vec<Skin>,
 	pub(crate) clips: Vec<Clip>,
 	pub(crate) vertices: Vec<Vertex>,

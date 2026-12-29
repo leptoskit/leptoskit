@@ -91,6 +91,14 @@ pub(crate) fn spread_levels(width: u32, height: u32, texels: &[[u8; 2]]) -> Vec<
 		.collect()
 }
 
+/// The spread of texels that each have one, taken together. The squares of
+/// alphas add up.
+pub(crate) fn average_spread<'a>(texels: impl ExactSizeIterator<Item = &'a u8>) -> f32 {
+	let count = texels.len().max(1) as f32;
+	let squares = texels.map(|spread| (f32::from(*spread) / 255.0).powi(2));
+	(squares.sum::<f32>() / count).sqrt()
+}
+
 /// The levels of a texture of numbers.
 fn numbers<'a>(full: Level<'a>, texels: &[[u8; 4]]) -> Vec<Level<'a>> {
 	let smaller = halvings(full.width, full.height, |index| {
@@ -158,7 +166,7 @@ fn covered_colors<'a>(full: Level<'a>, texels: &[[u8; 4]], cover: Cover) -> Vec<
 }
 
 /// A normal map's levels: x, y, and spread.
-fn normals(width: u32, height: u32, texels: &[[u8; 4]]) -> Vec<Level<'static>> {
+pub(crate) fn normals(width: u32, height: u32, texels: &[[u8; 4]]) -> Vec<Level<'static>> {
 	let smaller = halvings(width, height, |index| {
 		direction([texels[index][0], texels[index][1]])
 	});

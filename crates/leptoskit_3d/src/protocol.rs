@@ -1180,6 +1180,19 @@ pub enum Op {
 		/// How it blends.
 		blend: Blend,
 	},
+	/// Wets a model instance's parts, from dry at 0 to soaked at 1. Water
+	/// darkens what soaks it up and gives it a smooth, shining skin, so it
+	/// shows most on what was rough: earth, wood, cloth. Metal only shines
+	/// more. Ground keeps what its own mask says of water where that is more.
+	SetWetness {
+		/// The model instance.
+		node: NodeId,
+		/// The part to change, with everything under it, or `None` for the
+		/// whole instance. A later setting wins where parts overlap.
+		part: Option<String>,
+		/// How wet it is, from 0 to 1.
+		wetness: f32,
+	},
 	/// Sets how the scene is drawn: its shading and its ink line.
 	SetStyle(Style),
 	/// Sets the line on a model instance's parts: its weight and colour.
@@ -1402,6 +1415,7 @@ const SET_PUNCTUAL_LIGHTS: u8 = 31;
 const SET_SHADOWS: u8 = 32;
 const SET_ENVIRONMENT_PROBE: u8 = 33;
 const SET_SKY: u8 = 34;
+const SET_WETNESS: u8 = 35;
 
 // Event tags.
 const ASSET_LOADED: u8 = 1;
@@ -1932,6 +1946,16 @@ impl Op {
 					Blend::Additive => 1,
 				});
 			}
+			Self::SetWetness {
+				node,
+				part,
+				wetness,
+			} => {
+				writer.u8(SET_WETNESS);
+				writer.u32(node.0);
+				writer.option(part.as_deref(), Writer::str);
+				writer.f32(*wetness);
+			}
 			Self::SetStyle(style) => {
 				if let Shading::Print(print) = &style.shading {
 					writer.u8(SET_STYLE_PRINT);
@@ -2201,6 +2225,11 @@ impl Op {
 					1 => Blend::Additive,
 					_ => return Err(DecodeError("an unknown blend")),
 				},
+			},
+			SET_WETNESS => Self::SetWetness {
+				node: NodeId(reader.u32()?),
+				part: reader.option(|reader| reader.str(NAME))?,
+				wetness: reader.f32()?,
 			},
 			SET_STYLE => Self::SetStyle(read_style(reader)?),
 			SET_STYLE_PRINT => Self::SetStyle(read_style_print(reader)?),

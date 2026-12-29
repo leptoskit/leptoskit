@@ -27,7 +27,7 @@ const COMMON: [Module; 15] = [
 	module!("globals.wgsl"),
 	module!("inputs.wgsl"),
 	module!("vertex.wgsl"),
-	module!("surface.wgsl"),
+	module!("material.wgsl"),
 	module!("brdf.wgsl"),
 	module!("environment.wgsl"),
 	module!("sky_background.wgsl"),
@@ -39,6 +39,28 @@ const COMMON: [Module; 15] = [
 	module!("mesh.wgsl"),
 	module!("ground_shadow.wgsl"),
 ];
+
+/// What a mesh shader reads its surface from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SurfaceKind {
+	/// An ordinary material's textures.
+	Material,
+	/// The layers and the mask of [`Ground`](crate::asset::Ground).
+	Ground,
+}
+
+impl SurfaceKind {
+	/// Every kind, for the tests.
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub const ALL: [Self; 2] = [Self::Material, Self::Ground];
+
+	fn module(self) -> Module {
+		match self {
+			Self::Material => module!("surface.wgsl"),
+			Self::Ground => module!("ground.wgsl"),
+		}
+	}
+}
 
 /// A variant of the mesh shader. All of them have the same entry points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,8 +80,8 @@ impl MeshShader {
 	#[cfg(all(test, not(target_arch = "wasm32")))]
 	pub const ALL: [Self; 3] = [Self::Forward, Self::Clustered, Self::Stereo];
 
-	/// The modules this variant is made of, in order.
-	pub fn modules(self) -> impl Iterator<Item = Module> {
+	/// The modules this variant is made of, in order, for `surface`.
+	pub fn modules(self, surface: SurfaceKind) -> impl Iterator<Item = Module> {
 		let own = match self {
 			Self::Forward => [
 				module!("view_mono.wgsl"),
@@ -78,12 +100,12 @@ impl MeshShader {
 			],
 		};
 
-		COMMON.into_iter().chain(own)
+		COMMON.into_iter().chain([surface.module()]).chain(own)
 	}
 
-	/// This variant's WGSL.
-	pub fn source(self) -> String {
-		join(self.modules())
+	/// This variant's WGSL for `surface`.
+	pub fn source(self, surface: SurfaceKind) -> String {
+		join(self.modules(surface))
 	}
 }
 

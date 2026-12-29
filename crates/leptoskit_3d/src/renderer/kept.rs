@@ -33,10 +33,12 @@ use crate::casters::Within;
 use crate::changes::NodeMap;
 use crate::changes::Viewer;
 use crate::gpu::Gpu;
+use crate::gpu::Matter;
 use crate::gpu::Shared;
 use crate::gpu::Variant;
 use crate::morph_sums::MorphSource;
 use crate::protocol::NodeId;
+use crate::upload::GpuMaterial;
 use crate::upload::Growable;
 use crate::upload::InstanceRecord;
 use crate::world::Instance;
@@ -214,6 +216,8 @@ struct Limb<'a> {
 	asset: &'a Arc<Asset>,
 	/// Where the asset is in [`FrameScratch::assets`].
 	slot: usize,
+	/// The asset's materials there.
+	materials: &'a [GpuMaterial],
 	/// Which of the asset's nodes it is.
 	index: usize,
 }
@@ -339,6 +343,7 @@ impl Kept {
 		let blend = is_blended(material, overrides);
 		let batch = Batch {
 			variant: Variant {
+				matter: Matter::of(material, &limb.materials[primitive.material]),
 				skinned: false,
 				blend,
 				double_sided: material.double_sided,
@@ -693,6 +698,7 @@ impl FrameScratch {
 				instance,
 				asset,
 				slot,
+				materials: &self.assets[slot].materials,
 				index,
 			};
 
@@ -925,6 +931,9 @@ mod tests {
 	use crate::Asset;
 	use crate::PartPose;
 	use crate::ProceduralMaterial;
+	use crate::asset::Ground;
+	use crate::asset::Image;
+	use crate::asset::NamedImage;
 	use crate::casters::CasterList;
 	use crate::casters::CasterRecord;
 	use crate::dice::Dice;
@@ -966,6 +975,29 @@ mod tests {
 		}
 	}
 
+	/// A box of wet earth.
+	fn mud() -> Asset {
+		let texture = |name: &str| NamedImage {
+			name: name.to_owned(),
+			image: Arc::new(Image::from_pixels(1, 1, vec![128; 4])),
+		};
+		let mut mud = Asset::box_mesh([1.0; 3], ProceduralMaterial::new());
+		mud.grounds.push(Ground {
+			mask: texture("mask"),
+			colors: vec![texture("colour")],
+			normals: vec![texture("normal")],
+			surfaces: vec![texture("surface")],
+			corner: [0.0; 2],
+			side: 1.0,
+			normal_scale: 1.0,
+			strength: [1.0; 2],
+			wet_roughness: 0.25,
+			wet_color: [0.7; 3],
+		});
+		mud.materials[0].ground = Some(0);
+		mud
+	}
+
 	/// Models with one part and with several, seen through and not, with a skin
 	/// and without.
 	fn models() -> Vec<Arc<Asset>> {
@@ -982,6 +1014,7 @@ mod tests {
 			Asset::sphere(0.5, 8, 6, plain().double_sided(true)),
 			Asset::sphere(0.5, 8, 6, plain().alpha_blend()),
 			Asset::box_mesh([1.5; 3], plain().alpha_mask(0.5)),
+			mud(),
 		];
 		models.extend(loaded.map(|bytes| Asset::from_slice(&bytes).unwrap()));
 		models.into_iter().map(Arc::new).collect()
@@ -1029,6 +1062,11 @@ mod tests {
 					opacity: Some(dice.roll(3) as f32 * 0.5),
 					..MaterialOverride::default()
 				},
+			},
+			15 if dice.roll(2) == 0 => Op::SetWetness {
+				node,
+				part: None,
+				wetness: dice.roll(3) as f32 * 0.5,
 			},
 			15 => Op::SetBlend {
 				node,

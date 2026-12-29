@@ -13,11 +13,14 @@ use std::sync::PoisonError;
 use std::sync::Weak;
 
 use crate::asset::Asset;
+use crate::asset::Material;
 use crate::environment;
 use crate::shader::MeshShader;
+use crate::shader::SurfaceKind;
 use crate::sky::SkyShared;
 use crate::textures::TextureStore;
 use crate::upload::GpuAsset;
+use crate::upload::GpuMaterial;
 
 pub use leptoskit_gpu::Backend;
 pub use leptoskit_gpu::Capabilities;
@@ -202,15 +205,43 @@ impl Gpu {
 	}
 }
 
-/// A render pipeline's variant: how the mesh is skinned and blended,
-/// whether back faces are culled, and whether its transform mirrors
-/// triangle winding (negative determinant).
+/// What a mesh is made of. Each kind has pipelines of its own, so that what one
+/// needs costs the others nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Matter {
+	Ordinary,
+	/// Ordinary, and wet where the tide reached.
+	Tidal,
+	/// [`Ground`](crate::asset::Ground).
+	Ground,
+}
+
+impl Matter {
+	/// How many kinds are compiled when a scene first draws them.
+	const RARE: usize = 2;
+
+	/// What `material` is made of, once it is `uploaded`.
+	pub fn of(material: &Material, uploaded: &GpuMaterial) -> Self {
+		if uploaded.ground.is_some() {
+			Self::Ground
+		} else if material.tidal {
+			Self::Tidal
+		} else {
+			Self::Ordinary
+		}
+	}
+}
+
+/// A render pipeline's variant: what the mesh is made of, how it is skinned
+/// and blended, whether back faces are culled, and whether its transform
+/// mirrors triangle winding (negative determinant).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[allow(
 	clippy::struct_excessive_bools,
 	reason = "four orthogonal pipeline flags"
 )]
 pub(crate) struct Variant {
+	pub matter: Matter,
 	pub skinned: bool,
 	pub blend: bool,
 	pub double_sided: bool,
@@ -218,13 +249,25 @@ pub(crate) struct Variant {
 }
 
 impl Variant {
-	/// Every variant.
+	/// How many variants there are of what is rare.
+	const RARE: usize = Matter::RARE * 16;
+
+	/// Its place among the variants of what is rare, if it is.
+	fn rare(self) -> Option<usize> {
+		let matter = (self.matter as usize).checked_sub(1)?;
+		let flags = [self.skinned, self.blend, self.double_sided, self.mirrored];
+		let index = |index, flag| index * 2 + usize::from(flag);
+		Some(flags.into_iter().fold(matter, index))
+	}
+
+	/// Every variant of an ordinary mesh.
 	fn all() -> impl Iterator<Item = Self> {
 		let flags = [false, true];
 		flags.into_iter().flat_map(move |skinned| {
 			flags.into_iter().flat_map(move |blend| {
 				flags.into_iter().flat_map(move |double_sided| {
 					flags.map(move |mirrored| Self {
+						matter: Matter::Ordinary,
 						skinned,
 						blend,
 						double_sided,
@@ -317,13 +360,17 @@ fn color_target(format: wgpu::TextureFormat, blend: bool) -> [Option<wgpu::Color
 /// Every pipeline for one target format, sample count, depth/stencil mode,
 /// and optional hardware stereo multiview mask.
 pub(crate) struct Pipelines {
-	pub meshes: HashMap<Variant, wgpu::RenderPipeline>,
+	meshes: HashMap<Variant, wgpu::RenderPipeline>,
+	/// The meshes made of something rare, by [`Variant::rare`]. A scene
+	/// without any never compiles one.
+	rare: [OnceLock<wgpu::RenderPipeline>; Variant::RARE],
 	pub shadow: wgpu::RenderPipeline,
 	pub background: wgpu::RenderPipeline,
 	format: wgpu::TextureFormat,
 	multisample: wgpu::MultisampleState,
 	stencil: bool,
 	multiview_mask: Option<std::num::NonZeroU32>,
+	forward_plus: Option<ForwardPlus>,
 	/// The ink outline's pipelines (`[static, skinned]` for unmirrored then
 	/// mirrored transforms), compiled when a scene first draws a line, so
 	/// scenes without ink never build them. `outlines_solid` omits the AR
@@ -336,6 +383,19 @@ pub(crate) struct Pipelines {
 	knockouts_solid: OnceLock<[wgpu::RenderPipeline; 6]>,
 	/// The sky, compiled when a scene first draws one.
 	sky: OnceLock<wgpu::RenderPipeline>,
+}
+
+impl Pipelines {
+	/// The pipeline that draws a mesh. If it is made of something rare,
+	/// [`Shared::compile_rare`] must have come before.
+	pub fn mesh(&self, variant: Variant) -> &wgpu::RenderPipeline {
+		match variant.rare() {
+			Some(index) => self.rare[index]
+				.get()
+				.expect("rare pipelines were compiled"),
+			None => &self.meshes[&variant],
+		}
+	}
 }
 
 /// The attributes of [`InstanceRecord`](crate::upload::InstanceRecord) that
@@ -497,12 +557,26 @@ pub(crate) struct ForwardPlusShared {
 	mesh_shader: wgpu::ShaderModule,
 }
 
+/// What only ground needs, made when an asset first has some.
+struct GroundShared {
+	/// `@group(1)` of `ground.wgsl`.
+	layout: wgpu::BindGroupLayout,
+	/// The shader for each way that meshes are lit, in the order of
+	/// [`MeshShader`].
+	shaders: [OnceLock<GroundShader>; 3],
+}
+
+struct GroundShader {
+	layout: wgpu::PipelineLayout,
+	module: wgpu::ShaderModule,
+}
+
 /// The mesh shader for hardware `MULTIVIEW` stereo: every entry point reads
 /// `@builtin(view_index)`, so both eyes share one render pass and one draw
 /// stream.
 #[must_use]
 pub fn multiview_shader_source() -> String {
-	MeshShader::Stereo.source()
+	MeshShader::Stereo.source(SurfaceKind::Material)
 }
 
 /// What a device's renderers share.
@@ -518,6 +592,7 @@ pub(crate) struct Shared {
 	background_pipeline_layout: wgpu::PipelineLayout,
 	multiview: OnceLock<MultiviewShared>,
 	forward_plus: OnceLock<ForwardPlusShared>,
+	ground: OnceLock<GroundShared>,
 	pub sky: OnceLock<SkyShared>,
 	pub environment: wgpu::TextureView,
 	pub irradiance: [[f32; 4]; 9],
@@ -541,10 +616,10 @@ type PipelineKey = (
 );
 
 /// What sets one set of Forward+ pipelines apart.
-#[derive(Clone, Copy)]
-pub(crate) struct ForwardPlus<'a> {
+#[derive(Clone)]
+pub(crate) struct ForwardPlus {
 	/// The layout of `@group(3)`.
-	pub group3: &'a wgpu::BindGroupLayout,
+	pub group3: wgpu::BindGroupLayout,
 	/// Whether they read shadow maps: `SHADOW_MAPS` in the shader.
 	pub shadows: bool,
 }
@@ -796,7 +871,9 @@ impl Shared {
 			});
 		let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_3d meshes"),
-			source: wgpu::ShaderSource::Wgsl(MeshShader::Forward.source().into()),
+			source: wgpu::ShaderSource::Wgsl(
+				MeshShader::Forward.source(SurfaceKind::Material).into(),
+			),
 		});
 		let background_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_3d background"),
@@ -854,6 +931,7 @@ impl Shared {
 			background_pipeline_layout,
 			multiview: OnceLock::new(),
 			forward_plus: OnceLock::new(),
+			ground: OnceLock::new(),
 			sky: OnceLock::new(),
 			linear_sampler,
 			pipelines: Mutex::new(HashMap::new()),
@@ -887,6 +965,79 @@ impl Shared {
 			ForwardPlusShared {
 				mesh_layout,
 				mesh_shader,
+			}
+		})
+	}
+
+	fn ground(&self, device: &wgpu::Device) -> &GroundShared {
+		self.ground.get_or_init(|| {
+			use wgpu::ShaderStages as S;
+			use wgpu::TextureViewDimension as D;
+			let filtered = wgpu::TextureSampleType::Float { filterable: true };
+			let texture =
+				|binding, dimension| texture_entry(binding, S::FRAGMENT, filtered, dimension);
+
+			GroundShared {
+				layout: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+					label: Some("leptoskit_3d ground"),
+					entries: &[
+						uniform_entry(0, S::FRAGMENT, false),
+						texture(1, D::D2),
+						texture(2, D::D2Array),
+						texture(3, D::D2Array),
+						texture(4, D::D2Array),
+						texture(5, D::D2),
+						texture(6, D::D2),
+						sampler_entry(7),
+						sampler_entry(8),
+						uniform_entry(9, S::FRAGMENT, false),
+					],
+				}),
+				shaders: std::array::from_fn(|_| OnceLock::new()),
+			}
+		})
+	}
+
+	/// The layout of what a material binds to draw as ground.
+	pub fn ground_layout(&self, device: &wgpu::Device) -> &wgpu::BindGroupLayout {
+		&self.ground(device).layout
+	}
+
+	/// The mesh shader that reads ground, for one way of lighting it.
+	fn ground_shader(
+		&self,
+		device: &wgpu::Device,
+		stereo: bool,
+		forward_plus: Option<&ForwardPlus>,
+	) -> &GroundShader {
+		let ground = self.ground(device);
+		let (shader, globals) = match forward_plus {
+			_ if stereo => (MeshShader::Stereo, &self.multiview(device).globals_layout),
+			Some(_) => (MeshShader::Clustered, &self.globals_layout),
+			None => (MeshShader::Forward, &self.globals_layout),
+		};
+
+		ground.shaders[shader as usize].get_or_init(|| {
+			let mut groups = vec![
+				Some(globals),
+				Some(&ground.layout),
+				Some(&self.morph_layout),
+			];
+
+			if let (MeshShader::Clustered, Some(forward_plus)) = (shader, forward_plus) {
+				groups.push(Some(&forward_plus.group3));
+			}
+
+			GroundShader {
+				layout: device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+					label: Some("leptoskit_3d ground"),
+					bind_group_layouts: &groups,
+					immediate_size: 0,
+				}),
+				module: device.create_shader_module(wgpu::ShaderModuleDescriptor {
+					label: Some("leptoskit_3d ground"),
+					source: wgpu::ShaderSource::Wgsl(shader.source(SurfaceKind::Ground).into()),
+				}),
 			}
 		})
 	}
@@ -1019,7 +1170,7 @@ impl Shared {
 	pub fn forward_plus_pipelines(
 		&self,
 		device: &wgpu::Device,
-		forward_plus: ForwardPlus<'_>,
+		forward_plus: ForwardPlus,
 		format: wgpu::TextureFormat,
 		samples: u32,
 		stencil: bool,
@@ -1117,7 +1268,7 @@ impl Shared {
 		samples: u32,
 		stencil: bool,
 		multiview_mask: Option<std::num::NonZeroU32>,
-		forward_plus: Option<ForwardPlus<'_>>,
+		forward_plus: Option<ForwardPlus>,
 	) -> Pipelines {
 		let multisample = wgpu::MultisampleState {
 			count: samples,
@@ -1134,6 +1285,7 @@ impl Shared {
 			knockouts: OnceLock::new(),
 			knockouts_solid: OnceLock::new(),
 			sky: OnceLock::new(),
+			rare: std::array::from_fn(|_| OnceLock::new()),
 			meshes: Variant::all()
 				.map(|variant| {
 					(
@@ -1144,7 +1296,7 @@ impl Shared {
 							multisample,
 							stencil,
 							multiview_mask,
-							forward_plus,
+							forward_plus.as_ref(),
 							variant,
 						),
 					)
@@ -1158,7 +1310,26 @@ impl Shared {
 				stencil,
 				multiview_mask,
 			),
+			forward_plus,
 		}
+	}
+
+	/// Compiles the pipeline that draws `variant`, if it is of something rare
+	/// and `pipelines` does not have it yet.
+	pub fn compile_rare(&self, device: &wgpu::Device, pipelines: &Pipelines, variant: Variant) {
+		let Some(index) = variant.rare() else { return };
+
+		pipelines.rare[index].get_or_init(|| {
+			self.mesh_pipeline(
+				device,
+				pipelines.format,
+				pipelines.multisample,
+				pipelines.stencil,
+				pipelines.multiview_mask,
+				pipelines.forward_plus.as_ref(),
+				variant,
+			)
+		});
 	}
 
 	#[allow(clippy::too_many_arguments)]
@@ -1169,7 +1340,7 @@ impl Shared {
 		multisample: wgpu::MultisampleState,
 		stencil: bool,
 		multiview_mask: Option<std::num::NonZeroU32>,
-		forward_plus: Option<ForwardPlus<'_>>,
+		forward_plus: Option<&ForwardPlus>,
 		variant: Variant,
 	) -> wgpu::RenderPipeline {
 		let vertex = wgpu::vertex_attr_array![
@@ -1204,18 +1375,26 @@ impl Shared {
 		}
 
 		let targets = color_target(format, variant.blend);
-		let (layout, shader) = if multiview_mask.is_some() {
+		let (layout, shader) = if variant.matter == Matter::Ground {
+			let ground = self.ground_shader(device, multiview_mask.is_some(), forward_plus);
+			(&ground.layout, &ground.module)
+		} else if multiview_mask.is_some() {
 			let mv = self.multiview(device);
 			(&mv.mesh_layout, &mv.mesh_shader)
 		} else if let Some(forward_plus) = forward_plus {
-			let fp = self.forward_plus(device, forward_plus.group3);
+			let fp = self.forward_plus(device, &forward_plus.group3);
 			(&fp.mesh_layout, &fp.mesh_shader)
 		} else {
 			(&self.mesh_layout, &self.mesh_shader)
 		};
 
-		// Only the Forward+ shader has the constant.
-		let constants = forward_plus.map(|set| ("SHADOW_MAPS", f64::from(u8::from(set.shadows))));
+		// Only the Forward+ shader has the first constant, and ground does not
+		// have the second.
+		let constants: Vec<(&str, f64)> = forward_plus
+			.map(|set| ("SHADOW_MAPS", f64::from(u8::from(set.shadows))))
+			.into_iter()
+			.chain((variant.matter == Matter::Tidal).then_some(("TIDAL", 1.0)))
+			.collect();
 
 		device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label: Some("leptoskit_3d mesh"),
@@ -1256,7 +1435,7 @@ impl Shared {
 				module: shader,
 				entry_point: Some("fs_mesh"),
 				compilation_options: wgpu::PipelineCompilationOptions {
-					constants: constants.as_slice(),
+					constants: &constants,
 					..wgpu::PipelineCompilationOptions::default()
 				},
 				targets: &targets,

@@ -30,6 +30,8 @@ pub(crate) struct Overrides {
 	pub opacity: f32,
 	pub rim: Rim,
 	pub blend: Blend,
+	/// How wet it is, from 0 to 1.
+	pub wetness: f32,
 	/// The line, from the last `SetInk` that covers the part.
 	pub ink: PartInk,
 }
@@ -47,6 +49,7 @@ impl Default for Overrides {
 				power: 2.0,
 			},
 			blend: Blend::Normal,
+			wetness: 0.0,
 			ink: PartInk::default(),
 		}
 	}
@@ -220,6 +223,7 @@ pub(crate) struct Instance {
 	parts_visible: BTreeMap<String, bool>,
 	materials: Vec<(Option<String>, MaterialOverride)>,
 	blends: Vec<(Option<String>, Blend)>,
+	wetnesses: Vec<(Option<String>, f32)>,
 	inks: Vec<(Option<String>, PartInk)>,
 	print_all: PrintOverride,
 	print_materials: BTreeMap<String, PrintOverride>,
@@ -260,6 +264,7 @@ impl Instance {
 			parts_visible: BTreeMap::new(),
 			materials: Vec::new(),
 			blends: Vec::new(),
+			wetnesses: Vec::new(),
 			inks: Vec::new(),
 			print_all: PrintOverride::default(),
 			print_materials: BTreeMap::new(),
@@ -354,6 +359,12 @@ impl Instance {
 			}
 		}
 
+		for (part, wetness) in &self.wetnesses {
+			for node in Self::subtree(asset, part.as_deref()) {
+				self.overrides[node].wetness = *wetness;
+			}
+		}
+
 		for (part, ink) in &self.inks {
 			for node in Self::subtree(asset, part.as_deref()) {
 				let line = &mut self.overrides[node].ink;
@@ -427,6 +438,18 @@ impl Instance {
 
 		if self.blends.len() < MAX_SETTINGS {
 			self.blends.push((part, blend));
+		}
+
+		self.resolve_materials();
+	}
+
+	/// Replaces the wetness set for `part`, or adds it while there is room. A
+	/// later setting wins where parts overlap.
+	fn set_wetness(&mut self, part: Option<String>, wetness: f32) {
+		self.wetnesses.retain(|(existing, _)| *existing != part);
+
+		if self.wetnesses.len() < MAX_SETTINGS {
+			self.wetnesses.push((part, wetness));
 		}
 
 		self.resolve_materials();
@@ -1386,6 +1409,11 @@ impl World {
 			Op::SetBlend { node, part, blend } => {
 				self.with_instance(node, |instance| instance.set_blend(part, blend));
 			}
+			Op::SetWetness {
+				node,
+				part,
+				wetness,
+			} => self.with_instance(node, |instance| instance.set_wetness(part, wetness)),
 			Op::SetStyle(style) => self.settings.style = style,
 			Op::SetInk { node, part, ink } => {
 				self.with_instance(node, |instance| instance.set_ink(part, ink));

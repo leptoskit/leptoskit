@@ -8,19 +8,17 @@ fn surface_reflectance(surface: Surface) -> Reflectance {
 	let base = surface.base.rgb;
 	let metallic = surface.metallic;
 	var transmission = 0.0;
-	var specular = vec3<f32>(0.04);
-	var edge = 1.0;
+	var specular = vec3<f32>(0.04) * surface.strength;
 	if ((material.flags.z & 65536u) != 0u) {
 		let ior = material.clearcoat_ior_spec.z;
 		let r_ior = (ior - 1.0) / max(ior + 1.0, 1.0e-4);
 		transmission = material.transmission_vol.x;
-		edge = material.clearcoat_ior_spec.w;
-		specular = min(vec3<f32>(r_ior * r_ior) * material.specular_color_aniso.rgb, vec3<f32>(1.0)) * edge;
+		specular = min(vec3<f32>(r_ior * r_ior) * material.specular_color_aniso.rgb, vec3<f32>(1.0)) * surface.strength;
 	}
 	return Reflectance(
 		base * (1.0 - metallic) * (1.0 - transmission),
 		mix(specular, base, metallic),
-		mix(edge, 1.0, metallic),
+		mix(surface.strength, 1.0, metallic),
 	);
 }
 

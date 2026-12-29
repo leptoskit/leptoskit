@@ -29,15 +29,23 @@ use naga::valid::Validator;
 
 use super::MeshShader;
 use super::Module;
+use super::SurfaceKind;
 use super::join;
 use crate::renderer::GLOBALS_STRIDE;
 use crate::renderer::GlobalsUniform;
 
 /// The shaders that must also run on WebGL2.
-fn webgl2_shaders() -> [(&'static str, String); 4] {
+fn webgl2_shaders() -> [(&'static str, String); 5] {
 	[
 		("cloud_map.wgsl", super::cloud_map_source()),
-		("the forward mesh shader", MeshShader::Forward.source()),
+		(
+			"the forward mesh shader",
+			MeshShader::Forward.source(SurfaceKind::Material),
+		),
+		(
+			"the forward mesh shader for ground",
+			MeshShader::Forward.source(SurfaceKind::Ground),
+		),
 		(
 			"plain.wgsl",
 			[
@@ -109,19 +117,27 @@ fn validate(
 }
 
 fn compile(variant: MeshShader) -> (naga::Module, ModuleInfo) {
+	compile_for(variant, SurfaceKind::Material)
+}
+
+fn compile_for(variant: MeshShader, surface: SurfaceKind) -> (naga::Module, ModuleInfo) {
 	let capabilities = match variant {
 		MeshShader::Forward | MeshShader::Clustered => Capabilities::SHADER_FLOAT16_IN_FLOAT32,
 		MeshShader::Stereo => Capabilities::SHADER_FLOAT16_IN_FLOAT32 | Capabilities::MULTIVIEW,
 	};
-	let modules: Vec<Module> = variant.modules().collect();
-	validate(&format!("{variant:?}"), &modules, capabilities)
-		.unwrap_or_else(|error| panic!("{error}"))
+	let modules: Vec<Module> = variant.modules(surface).collect();
+	validate(
+		&format!("{variant:?} for {surface:?}"),
+		&modules,
+		capabilities,
+	)
+	.unwrap_or_else(|error| panic!("{error}"))
 }
 
 #[test]
 fn every_variant_composes_with_the_same_entry_points() {
-	let entry_points = |variant| {
-		let (module, _) = compile(variant);
+	let entry_points = |variant, surface| {
+		let (module, _) = compile_for(variant, surface);
 		let mut names: Vec<String> = module
 			.entry_points
 			.into_iter()
@@ -130,11 +146,52 @@ fn every_variant_composes_with_the_same_entry_points() {
 		names.sort();
 		names
 	};
-	let forward = entry_points(MeshShader::Forward);
+	let forward = entry_points(MeshShader::Forward, SurfaceKind::Material);
 	assert!(!forward.is_empty());
 
 	for variant in MeshShader::ALL {
-		assert_eq!(entry_points(variant), forward, "{variant:?}");
+		for surface in SurfaceKind::ALL {
+			assert_eq!(
+				entry_points(variant, surface),
+				forward,
+				"{variant:?} for {surface:?}"
+			);
+		}
+	}
+}
+
+/// WebGPU and WebGL2 promise that a stage can read 16 textures, and no more.
+#[test]
+fn every_surface_fits_the_textures_a_stage_can_read() {
+	const MOST: usize = 16;
+
+	for variant in MeshShader::ALL {
+		for surface in SurfaceKind::ALL {
+			let (module, info) = compile_for(variant, surface);
+			let fragments = module
+				.entry_points
+				.iter()
+				.enumerate()
+				.filter(|(_, entry)| entry.stage == ShaderStage::Fragment);
+
+			for (index, entry) in fragments {
+				let used = info.get_entry_point(index);
+				let textures = module
+					.global_variables
+					.iter()
+					.filter(|(handle, _)| !used[*handle].is_empty())
+					.filter(|(_, variable)| {
+						matches!(module.types[variable.ty].inner, TypeInner::Image { .. })
+					})
+					.count();
+				println!("{variant:?}, {surface:?}, {}: {textures}", entry.name);
+				assert!(
+					textures <= MOST,
+					"{} reads {textures} textures in {variant:?} for {surface:?}",
+					entry.name
+				);
+			}
+		}
 	}
 }
 
@@ -142,7 +199,7 @@ fn every_variant_composes_with_the_same_entry_points() {
 fn a_broken_module_is_named() {
 	let error_of = |broken: &str, source: &'static str| {
 		let modules: Vec<Module> = MeshShader::Clustered
-			.modules()
+			.modules(SurfaceKind::Material)
 			.map(|module| Module {
 				source: if module.name == broken {
 					source
@@ -225,61 +282,84 @@ fn locations(module: &naga::Module, ty: Handle<naga::Type>, binding: Option<&Bin
 #[test]
 fn shaders_translate_for_every_backend() {
 	for (name, source) in webgl2_shaders() {
-		let (module, info) = parse(name, &source);
+		translate_webgl2(name, &source, &PipelineConstants::default());
+	}
 
-		msl::write_string(
+	// The pipelines for banks that the tide wets.
+	let bank = MeshShader::Forward.source(SurfaceKind::Material);
+	translate_webgl2("the forward mesh shader", &bank, &tidal());
+}
+
+fn tidal() -> PipelineConstants {
+	PipelineConstants::from_iter([("TIDAL".into(), 1.0)])
+}
+
+/// Writes a shader in every language, with these constants.
+fn translate_webgl2(name: &str, source: &str, constants: &PipelineConstants) {
+	let (module, info) = parse(name, source);
+	let (module, info) = process_overrides(&module, &info, None, constants)
+		.unwrap_or_else(|error| panic!("{name} with {constants:?}: {error}"));
+
+	msl::write_string(
+		&module,
+		&info,
+		&msl::Options::default(),
+		&msl::PipelineOptions::default(),
+	)
+	.unwrap_or_else(|error| panic!("{name} as MSL: {error}"));
+	spv::write_vec(&module, &info, &spv::Options::default(), None)
+		.unwrap_or_else(|error| panic!("{name} as SPIR-V: {error}"));
+	let mut hlsl_source = String::new();
+	hlsl::Writer::new(
+		&mut hlsl_source,
+		&hlsl::Options::default(),
+		&hlsl::PipelineOptions::default(),
+	)
+	.write(&module, &info, None)
+	.unwrap_or_else(|error| panic!("{name} as HLSL: {error}"));
+
+	for entry in &module.entry_points {
+		let mut glsl_source = String::new();
+		let options = glsl::Options {
+			version: glsl::Version::Embedded {
+				version: 300,
+				is_webgl: true,
+			},
+			..glsl::Options::default()
+		};
+		let pipeline = glsl::PipelineOptions {
+			shader_stage: entry.stage,
+			entry_point: entry.name.clone(),
+			multiview: None,
+		};
+		glsl::Writer::new(
+			&mut glsl_source,
 			&module,
 			&info,
-			&msl::Options::default(),
-			&msl::PipelineOptions::default(),
+			&options,
+			&pipeline,
+			naga::proc::BoundsCheckPolicies::default(),
 		)
-		.unwrap_or_else(|error| panic!("{name} as MSL: {error}"));
-		spv::write_vec(&module, &info, &spv::Options::default(), None)
-			.unwrap_or_else(|error| panic!("{name} as SPIR-V: {error}"));
-		let mut hlsl_source = String::new();
-		hlsl::Writer::new(
-			&mut hlsl_source,
-			&hlsl::Options::default(),
-			&hlsl::PipelineOptions::default(),
-		)
-		.write(&module, &info, None)
-		.unwrap_or_else(|error| panic!("{name} as HLSL: {error}"));
-
-		for entry in &module.entry_points {
-			let mut glsl_source = String::new();
-			let options = glsl::Options {
-				version: glsl::Version::Embedded {
-					version: 300,
-					is_webgl: true,
-				},
-				..glsl::Options::default()
-			};
-			let pipeline = glsl::PipelineOptions {
-				shader_stage: entry.stage,
-				entry_point: entry.name.clone(),
-				multiview: None,
-			};
-			glsl::Writer::new(
-				&mut glsl_source,
-				&module,
-				&info,
-				&options,
-				&pipeline,
-				naga::proc::BoundsCheckPolicies::default(),
-			)
-			.and_then(|mut writer| writer.write())
-			.unwrap_or_else(|error| panic!("{name}'s {} as GLSL ES 3.0: {error}", entry.name));
-		}
+		.and_then(|mut writer| writer.write())
+		.unwrap_or_else(|error| panic!("{name}'s {} as GLSL ES 3.0: {error}", entry.name));
 	}
 }
 
 #[test]
 fn multiview_shader_translates_for_msl_spv_and_hlsl() {
-	let source = crate::multiview_shader_source();
-	let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| {
+	let source = |surface| MeshShader::Stereo.source(surface);
+	translate_stereo(&source(SurfaceKind::Ground), &PipelineConstants::default());
+
+	for constants in [PipelineConstants::default(), tidal()] {
+		translate_stereo(&source(SurfaceKind::Material), &constants);
+	}
+}
+
+fn translate_stereo(source: &str, constants: &PipelineConstants) {
+	let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|error| {
 		panic!(
 			"{}",
-			error.emit_to_string_with_path(&source, "shader_multiview.wgsl")
+			error.emit_to_string_with_path(source, "shader_multiview.wgsl")
 		)
 	});
 	let info = Validator::new(
@@ -290,9 +370,11 @@ fn multiview_shader_translates_for_msl_spv_and_hlsl() {
 	.unwrap_or_else(|error| {
 		panic!(
 			"{}",
-			error.emit_to_string_with_path(&source, "shader_multiview.wgsl")
+			error.emit_to_string_with_path(source, "shader_multiview.wgsl")
 		)
 	});
+	let (module, info) = process_overrides(&module, &info, None, constants)
+		.unwrap_or_else(|error| panic!("shader_multiview.wgsl with {constants:?}: {error}"));
 
 	msl::write_string(
 		&module,
@@ -352,7 +434,8 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 		include_str!("../renderer/water.wgsl"),
 	]
 	.concat();
-	let shaders: [(&str, &str); 14] = [
+	let ground = MeshShader::Clustered.source(SurfaceKind::Ground);
+	let shaders: [(&str, &str); 15] = [
 		("water.wgsl", &water),
 		(
 			"step.wgsl",
@@ -372,6 +455,7 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 		("taa_ss.wgsl", crate::taa_ss_shader_source()),
 		("particles.wgsl", crate::particles_shader_source()),
 		("shader_forward_plus.wgsl", &forward_plus),
+		("the clustered mesh shader for ground", &ground),
 		("custom_registry.wgsl", &custom_pbr.wgsl),
 	];
 
@@ -382,6 +466,7 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 	// The pipelines for scenes with lamps and no shadows.
 	let without = PipelineConstants::from_iter([("SHADOW_MAPS".into(), 0.0)]);
 	translate_modern("shader_forward_plus.wgsl", &forward_plus, &without);
+	translate_modern("shader_forward_plus.wgsl", &forward_plus, &tidal());
 }
 
 /// Water, haze, and particles have shaders of their own, and light them with
