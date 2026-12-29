@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use leptoskit_3d::Asset;
 use leptoskit_3d::NodeId;
 
 use super::Character;
@@ -80,48 +81,50 @@ pub(crate) fn pose_characters(world: &World, scene: &mut leptoskit_3d::World) {
 }
 
 impl Links {
+	/// Finds the node of every character in [`Self::lost`] and poses it.
 	fn find_lost(&mut self, world: &World, scene: &mut leptoskit_3d::World, alpha: f32) {
 		let mut placement = Placement::new(world);
+		let lost = std::mem::take(&mut self.lost);
 
-		for entity in self.lost.drain(..) {
-			let Some(character) = world.get_component::<Character>(entity) else {
+		for entity in &lost {
+			let Some(character) = world.get_component::<Character>(*entity) else {
 				continue;
 			};
-			let place = GlobalTransform(placement.of(entity)).to_3d_transform();
-			let holder = |node| self.by_entity.values().find(|link| link.node == node);
-			let mut could_be = 0;
-			let mut free: Option<NodeId> = None;
+			let place = GlobalTransform(placement.of(*entity)).to_3d_transform();
 
-			for (node, model, at) in scene.models() {
-				let holder = holder(node);
-
-				if at != place
-					|| !Arc::ptr_eq(model, character.body().model())
-					|| holder.is_some_and(|link| link.sure)
-				{
-					continue;
-				}
-
-				// A node someone else only guessed at may still be this one.
-				could_be += 1;
-
-				if holder.is_none() {
-					free = Some(free.map_or(node, |other| other.min(node)));
-				}
-			}
-
-			if let Some(node) = free {
-				scene.pose_model(node, character.parts(alpha));
-				self.by_entity.insert(
-					entity,
-					Link {
-						node,
-						sure: could_be == 1,
-						seen: self.frames,
-					},
-				);
+			if let Some(link) = self.link_to(scene, character.body().model(), &place) {
+				scene.pose_model(link.node, character.parts(alpha));
+				self.by_entity.insert(*entity, link);
 			}
 		}
+
+		self.lost = lost;
+		self.lost.clear();
+	}
+
+	/// A node that shows `model` at `place` and is nobody's yet.
+	fn link_to(
+		&self,
+		scene: &leptoskit_3d::World,
+		model: &Arc<Asset>,
+		place: &leptoskit_3d::Transform,
+	) -> Option<Link> {
+		let holder = |node| self.by_entity.values().find(|link| link.node == node);
+		// A node that someone else only guessed at may still be this one.
+		let could_be = || {
+			scene
+				.models()
+				.filter(|(_, shown, at)| *at == *place && Arc::ptr_eq(shown, model))
+				.map(|(node, ..)| node)
+				.filter(|node| holder(*node).is_none_or(|link| !link.sure))
+		};
+		let node = could_be().filter(|node| holder(*node).is_none()).min()?;
+
+		Some(Link {
+			node,
+			sure: could_be().count() == 1,
+			seen: self.frames,
+		})
 	}
 }
 

@@ -286,39 +286,32 @@ struct Watch {
 }
 
 impl Watch {
+	/// Compares where every joint is with where it was a step ago, and with
+	/// where it would be had it gone straight on. `changing` marks the step
+	/// after which a new motion shows.
 	fn look(&mut self, body: &Body, character: &Character, changing: bool) {
 		let next: Vec<Vec3> = body
 			.bone_names()
 			.filter_map(|name| character.bone(name))
 			.map(|bone| bone.translation)
 			.collect();
+		let last = std::mem::replace(&mut self.now, next);
+		let before = std::mem::replace(&mut self.last, last);
+		let steps = self.now.iter().zip(&self.last);
+		note(
+			&mut self.moved,
+			body,
+			steps.map(|(now, last)| now.distance(*last)),
+		);
 
-		if self.now.len() == next.len() {
-			for (index, name) in body.bone_names().enumerate() {
-				let moved = next[index].distance(self.now[index]);
+		let steps = self.now.iter().zip(&self.last).zip(&before);
+		let swerved = steps.map(|((now, last), before)| now.distance(*last * 2.0 - *before));
 
-				if moved > self.moved.0 {
-					self.moved = (moved, name.to_owned());
-				}
-
-				if self.last.is_empty() {
-					continue;
-				}
-
-				let swerved = next[index].distance(self.now[index] * 2.0 - self.last[index]);
-
-				if swerved > self.swerved.0 {
-					self.swerved = (swerved, name.to_owned());
-				}
-
-				// A change asked for before a step shows after it.
-				if changing {
-					self.at_changes = self.at_changes.max(swerved);
-				}
-			}
+		if changing {
+			self.at_changes = swerved.clone().fold(self.at_changes, f32::max);
 		}
 
-		self.last = std::mem::replace(&mut self.now, next);
+		note(&mut self.swerved, body, swerved);
 	}
 
 	fn report(&self, what: &str) {
@@ -330,6 +323,15 @@ impl Watch {
 			self.swerved.1,
 			self.at_changes * 1000.0,
 		);
+	}
+}
+
+/// Keeps the largest of `lengths`, one for each bone, and that bone's name.
+fn note(most: &mut (f32, String), body: &Body, lengths: impl Iterator<Item = f32>) {
+	for (length, name) in lengths.zip(body.bone_names()) {
+		if length > most.0 {
+			*most = (length, name.to_owned());
+		}
 	}
 }
 

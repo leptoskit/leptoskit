@@ -362,9 +362,9 @@ fn a_character_walks_when_what_carries_it_moves() {
 	free.steps(20);
 
 	// As a controller does: its middle is above the ground, and it is turned.
-	let mut carried = Rig::adult("walk", still);
+	let mut passenger = Rig::adult("walk", still);
 	let turn = Quat::from_rotation_y(2.0);
-	let world = carried.app.world_mut();
+	let world = passenger.app.world_mut();
 	let carrier = world.spawn((
 		Transform3d {
 			translation: Vec3::Y * 0.9,
@@ -373,24 +373,24 @@ fn a_character_walks_when_what_carries_it_moves() {
 		},
 		Carrier,
 	));
-	assert!(set_parent(world, carried.entity, carrier));
+	assert!(set_parent(world, passenger.entity, carrier));
 	world
-		.get_component_mut::<Transform3d>(carried.entity)
+		.get_component_mut::<Transform3d>(passenger.entity)
 		.unwrap()
 		.translation
 		.y = -0.9;
-	carried
+	passenger
 		.app
 		.add_fn(Stage::FixedUpdate, "carry", move |world: &mut World| {
 			world.for_each::<(&mut Transform3d, &Carrier)>(|(place, _)| {
 				place.translation += turn * Vec3::Z * (WALK_SPEED * STEP);
 			});
 		});
-	carried.steps(20);
-	let (free, carried) = (free.character().phase(), carried.character().phase());
+	passenger.steps(20);
+	let (free, passenger) = (free.character().phase(), passenger.character().phase());
 	assert!(
-		free > 0.3 && (free - carried).abs() < 1.0e-3,
-		"{free} {carried}"
+		free > 0.3 && (free - passenger).abs() < 1.0e-3,
+		"{free} {passenger}"
 	);
 }
 

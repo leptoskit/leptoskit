@@ -127,13 +127,8 @@ impl Change {
 				let ahead = *now * before.conjugate() * *now;
 				let offset = turn_between(*from, *now);
 				let moved = turn_between(*to, ahead) - offset;
-				// The two differ by a whole turn when the way round flips
-				// between them, which says nothing about the speed.
-				let velocity = if moved.length() < std::f32::consts::PI {
-					moved / step
-				} else {
-					Vec3::ZERO
-				};
+				let velocity = without_spin(moved) / step;
+
 				Fade::new(offset, velocity, seconds, JOINT_CARRY)
 			}));
 	}
@@ -160,6 +155,16 @@ impl Change {
 		for (turn, fade) in pose.turns.iter_mut().zip(&self.turns) {
 			*turn = (rotation(fade.at(elapsed, self.seconds)) * *turn).normalize();
 		}
+	}
+}
+
+/// How far a turn `moved` in a step, or nothing when it went by about a whole
+/// one: then the short way round flipped, which says nothing about the speed.
+fn without_spin(moved: Vec3) -> Vec3 {
+	if moved.length() < std::f32::consts::PI {
+		moved
+	} else {
+		Vec3::ZERO
 	}
 }
 
@@ -205,6 +210,7 @@ mod tests {
 		}
 
 		change.apply(STEP, &mut now);
+
 		now
 	}
 
