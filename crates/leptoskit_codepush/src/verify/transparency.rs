@@ -1,0 +1,708 @@
+//! RFC 6962 / C2SP Merkle transparency log proofs, signed checkpoints, and an
+//! explicit anti-equivocation monitor state machine.
+//!
+//! Anchoring deployment policies and LeptosKit Cloud attestations in a public
+//! append-only log prevents targeted split-view attacks (serving an honest
+//! policy to scanners and a backdoored policy to one victim).
+
+use ed25519_dalek::Signature;
+use ed25519_dalek::Signer as _;
+use ed25519_dalek::SigningKey;
+use ed25519_dalek::VerifyingKey;
+use serde::Deserialize;
+use serde::Serialize;
+use sha2::Digest as _;
+use sha2::Sha256;
+
+/// Domain prefix prepended to every signed checkpoint statement.
+const CHECKPOINT_CONTEXT: &[u8] = b"leptoskit-transparency-checkpoint-v1:";
+
+/// RFC 6962 leaf hash prefix (`0x00 || data`).
+const LEAF_PREFIX: u8 = 0x00;
+/// RFC 6962 interior node hash prefix (`0x01 || left || right`).
+const NODE_PREFIX: u8 = 0x01;
+
+/// Errors raised when constructing or verifying transparency proofs.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TransparencyError {
+	/// A hex digest or signature had the wrong length or characters.
+	#[error("invalid hex encoding for {0}")]
+	InvalidHex(&'static str),
+	/// Leaf index or tree size bounds were violated.
+	#[error("invalid Merkle tree bounds: {0}")]
+	InvalidBounds(String),
+	/// Checkpoint Ed25519 signature did not verify against the pinned log key.
+	#[error("transparency checkpoint signature did not verify")]
+	BadSignature,
+	/// Inclusion proof root did not match the signed checkpoint root.
+	#[error("Merkle inclusion proof does not match signed checkpoint root")]
+	InclusionMismatch,
+	/// Consistency proof did not prove an append-only extension of the prior root.
+	#[error("Merkle consistency proof failed: log history was rewritten")]
+	ConsistencyMismatch,
+	/// Checkpoint origin differed from the pinned log origin.
+	#[error("checkpoint origin `{actual}` does not match pinned `{expected}`")]
+	WrongOrigin {
+		/// Pinned log origin.
+		expected: String,
+		/// Origin inside checkpoint.
+		actual: String,
+	},
+	/// A newer checkpoint had a smaller tree size than a previously seen one.
+	#[error("transparency log rollback: tree size shrank from {previous} to {current}")]
+	Rollback {
+		/// Previously pinned tree size.
+		previous: u64,
+		/// Smaller tree size received later.
+		current: u64,
+	},
+	/// Two checkpoints claimed the same tree size with different root hashes.
+	#[error("transparency log equivocation at tree size {tree_size}: conflicting roots")]
+	Equivocation {
+		/// Tree size with conflicting roots.
+		tree_size: u64,
+	},
+}
+
+/// Signed Merkle tree head (C2SP-style checkpoint).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedCheckpoint {
+	/// Canonical origin identifying the transparency log.
+	pub origin: String,
+	/// Number of entries in the append-only log.
+	pub tree_size: u64,
+	/// Lowercase hex SHA-256 Merkle root hash over the `tree_size` leaves.
+	pub root_hash: String,
+	/// Unix timestamp (seconds) when the log signed this checkpoint.
+	pub timestamp_unix: u64,
+	/// Lowercase hex Ed25519 public key of the log signer.
+	pub public_key: String,
+	/// Lowercase hex 64-byte Ed25519 signature over the canonical checkpoint body.
+	pub signature: String,
+}
+
+impl SignedCheckpoint {
+	/// Signs a new checkpoint for `origin`, `tree_size`, and `root_hash`.
+	#[must_use]
+	pub fn sign(
+		origin: &str,
+		tree_size: u64,
+		root_hash: [u8; 32],
+		timestamp_unix: u64,
+		key: &SigningKey,
+	) -> Self {
+		let root_hex = hex::encode(root_hash);
+		let message = checkpoint_message(origin, tree_size, &root_hex, timestamp_unix);
+		let sig = key.sign(&message);
+		Self {
+			origin: origin.to_owned(),
+			tree_size,
+			root_hash: root_hex,
+			timestamp_unix,
+			public_key: hex::encode(key.verifying_key().as_bytes()),
+			signature: hex::encode(sig.to_bytes()),
+		}
+	}
+
+	/// Verifies this checkpoint's origin and strict Ed25519 signature against `key`.
+	pub fn verify(
+		&self,
+		expected_origin: &str,
+		key: &VerifyingKey,
+	) -> Result<[u8; 32], TransparencyError> {
+		if self.origin != expected_origin {
+			return Err(TransparencyError::WrongOrigin {
+				expected: expected_origin.to_owned(),
+				actual: self.origin.clone(),
+			});
+		}
+
+		let root = decode_hash(&self.root_hash)?;
+		let sig_bytes = decode_signature(&self.signature)?;
+		let message = checkpoint_message(
+			&self.origin,
+			self.tree_size,
+			&self.root_hash,
+			self.timestamp_unix,
+		);
+		key.verify_strict(&message, &Signature::from_bytes(&sig_bytes))
+			.map_err(|_| TransparencyError::BadSignature)?;
+		Ok(root)
+	}
+}
+
+/// Merkle inclusion proof showing `leaf_index` is committed in `tree_size`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InclusionProof {
+	/// Zero-based leaf position in the log.
+	pub leaf_index: u64,
+	/// Tree size against which this proof was generated.
+	pub tree_size: u64,
+	/// Ordered sibling hashes (lowercase hex SHA-256) from leaf to root.
+	pub hashes: Vec<String>,
+}
+
+/// Merkle consistency proof showing `old_size` is an append-only prefix of `new_size`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConsistencyProof {
+	/// Earlier pinned tree size.
+	pub old_size: u64,
+	/// Newer tree size (`>= old_size`).
+	pub new_size: u64,
+	/// Ordered audit hashes (lowercase hex SHA-256).
+	pub hashes: Vec<String>,
+}
+
+/// Append-only RFC 6962 Merkle log supporting fast O(N) root updates and
+/// O(log N) inclusion and consistency proofs.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MerkleLog {
+	leaves: Vec<[u8; 32]>,
+}
+
+impl MerkleLog {
+	/// Creates an empty append-only Merkle log.
+	#[must_use]
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Number of committed leaves.
+	#[must_use]
+	pub fn len(&self) -> u64 {
+		self.leaves.len() as u64
+	}
+
+	/// Whether the log has no entries yet.
+	#[must_use]
+	pub fn is_empty(&self) -> bool {
+		self.leaves.is_empty()
+	}
+
+	/// Appends `entry` and returns its zero-based leaf index.
+	pub fn append(&mut self, entry: &[u8]) -> u64 {
+		let index = self.leaves.len() as u64;
+		self.leaves.push(hash_leaf(entry));
+		index
+	}
+
+	/// Returns the RFC 6962 Merkle tree hash of the entire log.
+	#[must_use]
+	pub fn root_hash(&self) -> [u8; 32] {
+		subtree_hash(&self.leaves)
+	}
+
+	/// Returns a signed checkpoint committing to the current log head.
+	#[must_use]
+	pub fn checkpoint(
+		&self,
+		origin: &str,
+		timestamp_unix: u64,
+		key: &SigningKey,
+	) -> SignedCheckpoint {
+		SignedCheckpoint::sign(origin, self.len(), self.root_hash(), timestamp_unix, key)
+	}
+
+	/// Generates an [`InclusionProof`] for `leaf_index` against `tree_size`.
+	pub fn inclusion_proof(
+		&self,
+		leaf_index: u64,
+		tree_size: u64,
+	) -> Result<InclusionProof, TransparencyError> {
+		if tree_size == 0 || tree_size > self.len() || leaf_index >= tree_size {
+			return Err(TransparencyError::InvalidBounds(format!(
+				"leaf {leaf_index} out of range for tree size {tree_size} (log len {})",
+				self.len()
+			)));
+		}
+
+		let mut path = Vec::new();
+		build_inclusion_path(
+			&self.leaves[..tree_size as usize],
+			leaf_index as usize,
+			&mut path,
+		);
+		Ok(InclusionProof {
+			leaf_index,
+			tree_size,
+			hashes: path.into_iter().map(hex::encode).collect(),
+		})
+	}
+
+	/// Generates a [`ConsistencyProof`] proving `old_size` is a prefix of `new_size`.
+	pub fn consistency_proof(
+		&self,
+		old_size: u64,
+		new_size: u64,
+	) -> Result<ConsistencyProof, TransparencyError> {
+		if old_size == 0 || old_size > new_size || new_size > self.len() {
+			return Err(TransparencyError::InvalidBounds(format!(
+				"cannot prove consistency from {old_size} to {new_size} (log len {})",
+				self.len()
+			)));
+		}
+
+		let mut hashes = Vec::new();
+		build_consistency_path(
+			&self.leaves[..new_size as usize],
+			old_size as usize,
+			true,
+			&mut hashes,
+		);
+		Ok(ConsistencyProof {
+			old_size,
+			new_size,
+			hashes: hashes.into_iter().map(hex::encode).collect(),
+		})
+	}
+}
+
+/// Computes the RFC 6962 leaf hash `SHA256(0x00 || entry)`.
+#[must_use]
+pub fn hash_leaf(entry: &[u8]) -> [u8; 32] {
+	let mut hasher = Sha256::new();
+	hasher.update([LEAF_PREFIX]);
+	hasher.update(entry);
+	hasher.finalize().into()
+}
+
+/// Computes the RFC 6962 interior node hash `SHA256(0x01 || left || right)`.
+#[must_use]
+pub fn hash_children(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+	let mut hasher = Sha256::new();
+	hasher.update([NODE_PREFIX]);
+	hasher.update(left);
+	hasher.update(right);
+	hasher.finalize().into()
+}
+
+/// Verifies that `entry` is included at `proof.leaf_index` under `expected_root`.
+pub fn verify_inclusion(
+	entry: &[u8],
+	proof: &InclusionProof,
+	expected_root: &[u8; 32],
+) -> Result<(), TransparencyError> {
+	if proof.tree_size == 0 || proof.leaf_index >= proof.tree_size {
+		return Err(TransparencyError::InvalidBounds(
+			"leaf_index must be strictly less than non-zero tree_size".to_owned(),
+		));
+	}
+
+	let siblings = decode_hashes(&proof.hashes)?;
+	let mut hash = hash_leaf(entry);
+	let mut idx = proof.leaf_index;
+	let mut last = proof.tree_size - 1;
+
+	for sibling in &siblings {
+		if last == 0 {
+			return Err(TransparencyError::InclusionMismatch);
+		}
+
+		if idx & 1 == 1 || idx == last {
+			hash = hash_children(sibling, &hash);
+			while idx != 0 && idx & 1 == 0 {
+				idx >>= 1;
+				last >>= 1;
+			}
+		} else {
+			hash = hash_children(&hash, sibling);
+		}
+
+		idx >>= 1;
+		last >>= 1;
+	}
+
+	if last != 0 || &hash != expected_root {
+		return Err(TransparencyError::InclusionMismatch);
+	}
+
+	Ok(())
+}
+
+/// Verifies RFC 6962 consistency between `(old_size, old_root)` and `(new_size, new_root)`.
+pub fn verify_consistency(
+	old_root: &[u8; 32],
+	new_root: &[u8; 32],
+	proof: &ConsistencyProof,
+) -> Result<(), TransparencyError> {
+	if proof.old_size == 0 || proof.old_size > proof.new_size {
+		return Err(TransparencyError::InvalidBounds(
+			"old_size must be positive and <= new_size".to_owned(),
+		));
+	}
+
+	if proof.old_size == proof.new_size {
+		return if proof.hashes.is_empty() && old_root == new_root {
+			Ok(())
+		} else {
+			Err(TransparencyError::ConsistencyMismatch)
+		};
+	}
+
+	let hashes = decode_hashes(&proof.hashes)?;
+
+	if hashes.is_empty() {
+		return Err(TransparencyError::ConsistencyMismatch);
+	}
+
+	verify_consistency_nodes(old_root, new_root, proof.old_size, proof.new_size, &hashes)
+}
+
+/// Explicit state of a client-side transparency log monitor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum TransparencyState {
+	/// No checkpoint observed yet.
+	Empty,
+	/// A verified checkpoint is pinned.
+	Pinned {
+		/// Pinned tree size.
+		tree_size: u64,
+		/// Pinned hex root hash.
+		root_hash: String,
+	},
+	/// Terminal equivocation state: the log presented conflicting or rolled-back history.
+	EquivocationDetected {
+		/// Previously pinned tree size.
+		previous_size: u64,
+		/// Previously pinned root hash.
+		previous_root: String,
+		/// Conflicting reason.
+		reason: String,
+	},
+}
+
+/// Stateful monitor verifying monotonic checkpoints and append-only consistency.
+#[derive(Debug, Clone)]
+pub struct TransparencyMonitor {
+	origin: String,
+	key: VerifyingKey,
+	state: TransparencyState,
+}
+
+impl TransparencyMonitor {
+	/// Creates a new monitor pinned to `origin` and `key`.
+	#[must_use]
+	pub fn new(origin: impl Into<String>, key: VerifyingKey) -> Self {
+		Self {
+			origin: origin.into(),
+			key,
+			state: TransparencyState::Empty,
+		}
+	}
+
+	/// Current monitor state.
+	#[must_use]
+	pub const fn state(&self) -> &TransparencyState {
+		&self.state
+	}
+
+	/// Advances the monitor with a new [`SignedCheckpoint`] and optional
+	/// [`ConsistencyProof`] from the previously pinned tree size.
+	pub fn observe(
+		&mut self,
+		checkpoint: &SignedCheckpoint,
+		consistency: Option<&ConsistencyProof>,
+	) -> Result<(), TransparencyError> {
+		let new_root = checkpoint.verify(&self.origin, &self.key)?;
+
+		match self.state.clone() {
+			TransparencyState::Empty => {
+				self.state = TransparencyState::Pinned {
+					tree_size: checkpoint.tree_size,
+					root_hash: checkpoint.root_hash.clone(),
+				};
+				Ok(())
+			}
+			TransparencyState::Pinned {
+				tree_size,
+				root_hash,
+			} => self.advance_pinned(tree_size, &root_hash, checkpoint, &new_root, consistency),
+			TransparencyState::EquivocationDetected { previous_size, .. } => {
+				Err(TransparencyError::Equivocation {
+					tree_size: previous_size,
+				})
+			}
+		}
+	}
+
+	fn advance_pinned(
+		&mut self,
+		prev_size: u64,
+		prev_root_hex: &str,
+		checkpoint: &SignedCheckpoint,
+		new_root: &[u8; 32],
+		consistency: Option<&ConsistencyProof>,
+	) -> Result<(), TransparencyError> {
+		if checkpoint.tree_size < prev_size {
+			self.mark_equivocation(prev_size, prev_root_hex, "tree size rolled back");
+			return Err(TransparencyError::Rollback {
+				previous: prev_size,
+				current: checkpoint.tree_size,
+			});
+		}
+
+		if checkpoint.tree_size == prev_size {
+			if checkpoint.root_hash != prev_root_hex {
+				self.mark_equivocation(prev_size, prev_root_hex, "conflicting roots at same size");
+				return Err(TransparencyError::Equivocation {
+					tree_size: prev_size,
+				});
+			}
+
+			return Ok(());
+		}
+
+		let prev_root = decode_hash(prev_root_hex)?;
+		let Some(proof) = consistency else {
+			return Err(TransparencyError::ConsistencyMismatch);
+		};
+
+		if proof.old_size != prev_size || proof.new_size != checkpoint.tree_size {
+			return Err(TransparencyError::ConsistencyMismatch);
+		}
+
+		if verify_consistency(&prev_root, new_root, proof).is_err() {
+			self.mark_equivocation(prev_size, prev_root_hex, "consistency proof failed");
+			return Err(TransparencyError::ConsistencyMismatch);
+		}
+
+		self.state = TransparencyState::Pinned {
+			tree_size: checkpoint.tree_size,
+			root_hash: checkpoint.root_hash.clone(),
+		};
+		Ok(())
+	}
+
+	fn mark_equivocation(&mut self, previous_size: u64, previous_root: &str, reason: &str) {
+		self.state = TransparencyState::EquivocationDetected {
+			previous_size,
+			previous_root: previous_root.to_owned(),
+			reason: reason.to_owned(),
+		};
+	}
+}
+
+fn checkpoint_message(
+	origin: &str,
+	tree_size: u64,
+	root_hex: &str,
+	timestamp_unix: u64,
+) -> Vec<u8> {
+	let body = format!("{origin}\n{tree_size}\n{root_hex}\n{timestamp_unix}\n");
+	let mut msg = Vec::with_capacity(CHECKPOINT_CONTEXT.len() + body.len());
+	msg.extend_from_slice(CHECKPOINT_CONTEXT);
+	msg.extend_from_slice(body.as_bytes());
+	msg
+}
+
+fn largest_power_of_two_less_than(n: usize) -> usize {
+	debug_assert!(n > 1);
+	let mut k = 1_usize;
+	while (k << 1) < n {
+		k <<= 1;
+	}
+	k
+}
+
+fn subtree_hash(leaves: &[[u8; 32]]) -> [u8; 32] {
+	match leaves.len() {
+		0 => Sha256::digest([]).into(),
+		1 => leaves[0],
+		n => {
+			let k = largest_power_of_two_less_than(n);
+			let left = subtree_hash(&leaves[..k]);
+			let right = subtree_hash(&leaves[k..]);
+			hash_children(&left, &right)
+		}
+	}
+}
+
+fn build_inclusion_path(leaves: &[[u8; 32]], index: usize, out: &mut Vec<[u8; 32]>) {
+	if leaves.len() <= 1 {
+		return;
+	}
+
+	let k = largest_power_of_two_less_than(leaves.len());
+
+	if index < k {
+		build_inclusion_path(&leaves[..k], index, out);
+		out.push(subtree_hash(&leaves[k..]));
+	} else {
+		build_inclusion_path(&leaves[k..], index - k, out);
+		out.push(subtree_hash(&leaves[..k]));
+	}
+}
+
+fn build_consistency_path(
+	leaves: &[[u8; 32]],
+	old_size: usize,
+	complete: bool,
+	out: &mut Vec<[u8; 32]>,
+) {
+	if old_size == leaves.len() {
+		if !complete {
+			out.push(subtree_hash(leaves));
+		}
+
+		return;
+	}
+
+	let k = largest_power_of_two_less_than(leaves.len());
+
+	if old_size <= k {
+		build_consistency_path(&leaves[..k], old_size, complete, out);
+		out.push(subtree_hash(&leaves[k..]));
+	} else {
+		build_consistency_path(&leaves[k..], old_size - k, false, out);
+		out.push(subtree_hash(&leaves[..k]));
+	}
+}
+
+fn verify_consistency_nodes(
+	old_root: &[u8; 32],
+	new_root: &[u8; 32],
+	old_size: u64,
+	new_size: u64,
+	hashes: &[[u8; 32]],
+) -> Result<(), TransparencyError> {
+	let shift = old_size.trailing_zeros();
+	let mut fn_idx = (old_size - 1) >> shift;
+	let mut sn_idx = (new_size - 1) >> shift;
+
+	let (mut fr, mut sr, rest) = if old_size.is_power_of_two() {
+		(*old_root, *old_root, hashes)
+	} else {
+		(hashes[0], hashes[0], &hashes[1..])
+	};
+
+	for node in rest {
+		if sn_idx == 0 {
+			return Err(TransparencyError::ConsistencyMismatch);
+		}
+
+		if fn_idx & 1 == 1 || fn_idx == sn_idx {
+			fr = hash_children(node, &fr);
+			sr = hash_children(node, &sr);
+			while fn_idx != 0 && fn_idx & 1 == 0 {
+				fn_idx >>= 1;
+				sn_idx >>= 1;
+			}
+		} else {
+			sr = hash_children(&sr, node);
+		}
+
+		fn_idx >>= 1;
+		sn_idx >>= 1;
+	}
+
+	if sn_idx != 0 || &fr != old_root || &sr != new_root {
+		return Err(TransparencyError::ConsistencyMismatch);
+	}
+
+	Ok(())
+}
+
+fn decode_hash(value: &str) -> Result<[u8; 32], TransparencyError> {
+	let bytes = hex::decode(value).map_err(|_| TransparencyError::InvalidHex("hash"))?;
+	bytes
+		.try_into()
+		.map_err(|_| TransparencyError::InvalidHex("hash"))
+}
+
+fn decode_signature(value: &str) -> Result<[u8; 64], TransparencyError> {
+	let bytes = hex::decode(value).map_err(|_| TransparencyError::InvalidHex("signature"))?;
+	bytes
+		.try_into()
+		.map_err(|_| TransparencyError::InvalidHex("signature"))
+}
+
+fn decode_hashes(values: &[String]) -> Result<Vec<[u8; 32]>, TransparencyError> {
+	values.iter().map(|v| decode_hash(v)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn merkle_inclusion_and_consistency_hold_across_all_tree_sizes() {
+		let key = SigningKey::from_bytes(&[42; 32]);
+		let mut log = MerkleLog::new();
+		let mut checkpoints = Vec::new();
+		let mut entries = Vec::new();
+
+		for i in 0..17_u32 {
+			let entry = format!("release-entry-{i}").into_bytes();
+			log.append(&entry);
+			entries.push(entry);
+			checkpoints.push(log.checkpoint(
+				"https://tlog.example",
+				1_800_000_000 + u64::from(i),
+				&key,
+			));
+		}
+
+		// Verify inclusion for every leaf at the final tree size.
+		let final_root = checkpoints
+			.last()
+			.unwrap()
+			.verify("https://tlog.example", &key.verifying_key())
+			.unwrap();
+
+		for (idx, entry) in entries.iter().enumerate() {
+			let proof = log.inclusion_proof(idx as u64, log.len()).unwrap();
+			verify_inclusion(entry, &proof, &final_root).unwrap();
+			assert!(verify_inclusion(b"tampered", &proof, &final_root).is_err());
+		}
+
+		// Verify consistency between every pair (old_size <= new_size).
+		for old_size in 1..=entries.len() {
+			let old_root = decode_hash(&checkpoints[old_size - 1].root_hash).unwrap();
+			for new_size in old_size..=entries.len() {
+				let new_root = decode_hash(&checkpoints[new_size - 1].root_hash).unwrap();
+				let proof = log
+					.consistency_proof(old_size as u64, new_size as u64)
+					.unwrap();
+				verify_consistency(&old_root, &new_root, &proof).unwrap();
+			}
+		}
+	}
+
+	#[test]
+	fn monitor_detects_rollback_and_split_view_equivocation() {
+		let key = SigningKey::from_bytes(&[5; 32]);
+		let mut log = MerkleLog::new();
+		log.append(b"entry-0");
+		let cp1 = log.checkpoint("https://tlog.example", 100, &key);
+		log.append(b"entry-1");
+		let cp2 = log.checkpoint("https://tlog.example", 101, &key);
+		let proof_1_2 = log.consistency_proof(1, 2).unwrap();
+
+		let mut monitor = TransparencyMonitor::new("https://tlog.example", key.verifying_key());
+		monitor.observe(&cp1, None).unwrap();
+		monitor.observe(&cp2, Some(&proof_1_2)).unwrap();
+		assert!(matches!(
+			monitor.state(),
+			TransparencyState::Pinned { tree_size: 2, .. }
+		));
+
+		// Conflicting checkpoint at the same tree size triggers equivocation.
+		let mut fork_log = MerkleLog::new();
+		fork_log.append(b"entry-0");
+		fork_log.append(b"evil-entry-1");
+		let cp2_fork = fork_log.checkpoint("https://tlog.example", 102, &key);
+		let err = monitor.observe(&cp2_fork, None).unwrap_err();
+		assert!(matches!(
+			err,
+			TransparencyError::Equivocation { tree_size: 2 }
+		));
+		assert!(matches!(
+			monitor.state(),
+			TransparencyState::EquivocationDetected { .. }
+		));
+	}
+}

@@ -7940,6 +7940,137 @@
         {
           "path": [
             "verify",
+            "init"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Generate a deployment signing key and write `[verify]` into `leptoskit.toml`",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--repository"
+              ],
+              "canonical_name": "--repository",
+              "hidden": false,
+              "global": false,
+              "summary": "Canonical public GitHub repository (`https://github.com/<owner>/<repo>`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--origin"
+              ],
+              "canonical_name": "--origin",
+              "hidden": false,
+              "global": false,
+              "summary": "Canonical HTTPS origin serving this deployment (repeat for multiple)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--deployment"
+              ],
+              "canonical_name": "--deployment",
+              "hidden": false,
+              "global": false,
+              "summary": "Deployment name, such as `production`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "production"
+              }
+            },
+            {
+              "names": [
+                "--key-out"
+              ],
+              "canonical_name": "--key-out",
+              "hidden": false,
+              "global": false,
+              "summary": "Path outside the repository where the new private Ed25519 key is saved",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--tracking"
+              ],
+              "canonical_name": "--tracking",
+              "hidden": false,
+              "global": false,
+              "summary": "Declared tracking posture (`none`, `first_party_consent`, `first_party`, `third_party`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "none"
+              }
+            },
+            {
+              "names": [
+                "--builder-image"
+              ],
+              "canonical_name": "--builder-image",
+              "hidden": false,
+              "global": false,
+              "summary": "Digest-pinned builder container image (`<image>@sha256:...`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "docker.io/library/rust@sha256:ed2c95ca377d6571b124b05e75e01207973ded639dce7d5542eb7bcd797e32aa"
+              }
+            },
+            {
+              "names": [
+                "--dry-run"
+              ],
+              "canonical_name": "--dry-run",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the `[verify]` TOML block without modifying `leptoskit.toml`",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "verify",
             "graph"
           ],
           "hidden": false,
@@ -8123,10 +8254,40 @@
               "canonical_name": "--recipe",
               "hidden": false,
               "global": false,
-              "summary": "The build recipe: the JSON a bundle keeps as build.json",
+              "summary": "The build recipe JSON. Omit to derive automatically from `[verify]` in `leptoskit.toml`",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--commit"
+              ],
+              "canonical_name": "--commit",
+              "hidden": false,
+              "global": false,
+              "summary": "Commit ID to build when deriving the recipe from `leptoskit.toml`. Defaults to `HEAD`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--target"
+              ],
+              "canonical_name": "--target",
+              "hidden": false,
+              "global": false,
+              "summary": "Linux target triple when deriving the recipe from `leptoskit.toml`. Defaults to the host's native Linux target",
+              "value": {
+                "kind": "string",
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -8502,6 +8663,25 @@
                 "required": false,
                 "repeatable": true,
                 "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit the explicit verification state machine report as JSON",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
               }
             }
           ]

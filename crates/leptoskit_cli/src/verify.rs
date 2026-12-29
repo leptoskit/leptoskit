@@ -22,6 +22,7 @@ pub(crate) mod assets;
 pub(crate) mod build;
 pub(crate) mod deployment;
 pub(crate) mod graph;
+pub(crate) mod init;
 pub(crate) mod website;
 
 const FORMAT_VERSION: u32 = 1;
@@ -32,6 +33,8 @@ const MAX_ENTRIES: usize = 100_000;
 /// Backend bundle checks, with no claim about a live deployment.
 #[derive(Debug, clap::Subcommand)]
 pub enum VerifyCommand {
+	/// Generate a deployment signing key and write `[verify]` into `leptoskit.toml`.
+	Init(init::InitArgs),
 	/// Check a graph build's exact artifacts and configuration against an
 	/// independently obtained digest. Optionally stage selected units.
 	Graph(graph::Args),
@@ -123,6 +126,7 @@ pub(crate) enum Entry {
 /// Runs an offline inventory command.
 pub fn run(command: VerifyCommand) -> Result<()> {
 	match command {
+		VerifyCommand::Init(args) => init::run(&args)?,
 		VerifyCommand::Graph(args) => graph::run(&args)?,
 		VerifyCommand::ApproveBackend(args) => crate::infra::approvals::sign_file(&args)?,
 		VerifyCommand::Build(args) => build::build(&args)?,

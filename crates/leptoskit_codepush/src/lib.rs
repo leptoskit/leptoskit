@@ -66,6 +66,7 @@ pub mod rollout;
 pub mod routes;
 pub mod signing;
 pub mod store;
+pub mod verify;
 
 pub use client::CodePushClient;
 pub use client::FileTransport;
