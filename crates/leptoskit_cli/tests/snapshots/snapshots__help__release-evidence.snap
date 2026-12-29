@@ -10,6 +10,7 @@ Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --input <INPUT>      Trusted plan request naming the checked-out candidate
       --data <DATA>        Explicit, nonempty JSON data contract
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --out <OUT>          New directory name beside the request, outside the checkout
   -h, --help               Print help
   -V, --version            Print version

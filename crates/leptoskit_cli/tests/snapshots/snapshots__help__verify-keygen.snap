@@ -9,5 +9,6 @@ Usage: leptoskit verify keygen [OPTIONS] --out <OUT>
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --out <OUT>          A new file for the private key, readable only by you
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
   -h, --help               Print help
   -V, --version            Print version

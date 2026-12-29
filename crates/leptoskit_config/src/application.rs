@@ -197,19 +197,51 @@ impl LeptoskitConfig {
 			.unwrap_or(&self.app.name)
 	}
 
-	/// Default output, isolated by target. An explicit `--out` still wins.
+	/// Default output, isolated by target and flavor. An explicit `--out` still wins.
+	///
+	/// When a flavor is selected, the output sits under `.leptoskit/` so a
+	/// flavor build never shares `dist/` with production.
 	pub fn output_directory(&self, requested: &str) -> PathBuf {
-		match (&self.selected_target, requested) {
-			(Some(target), "dist") => PathBuf::from("dist").join(target),
-			_ => requested.into(),
+		if requested != "dist" {
+			return requested.into();
+		}
+
+		match (&self.selected_target, &self.selected_flavor) {
+			(Some(target), Some(flavor)) => PathBuf::from(".leptoskit/targets")
+				.join(target)
+				.join("flavors")
+				.join(&flavor.name)
+				.join("dist"),
+			(Some(target), None) => PathBuf::from("dist").join(target),
+			(None, Some(flavor)) => PathBuf::from(".leptoskit/flavors")
+				.join(&flavor.name)
+				.join("dist"),
+			(None, None) => PathBuf::from("dist"),
 		}
 	}
 
-	/// Build records use the target's identity while Cargo keeps one root.
+	/// Output for commands that redirect only for flavors: `dist` resolves to
+	/// the flavor's output when a flavor is selected, and every other path is
+	/// returned unchanged, including when only a target is selected.
+	pub fn flavor_output_directory(&self, requested: &str) -> PathBuf {
+		if self.selected_flavor.is_some() && requested == "dist" {
+			self.output_directory(requested)
+		} else {
+			requested.into()
+		}
+	}
+
+	/// Build records use the target and flavor identity while Cargo keeps one root.
 	pub fn artifact_root(&self, root: &Path) -> PathBuf {
-		match &self.selected_target {
-			Some(target) => root.join(".leptoskit/targets").join(target),
-			None => root.to_path_buf(),
+		match (&self.selected_target, &self.selected_flavor) {
+			(Some(target), Some(flavor)) => root
+				.join(".leptoskit/targets")
+				.join(target)
+				.join("flavors")
+				.join(&flavor.name),
+			(Some(target), None) => root.join(".leptoskit/targets").join(target),
+			(None, Some(flavor)) => root.join(".leptoskit/flavors").join(&flavor.name),
+			(None, None) => root.to_path_buf(),
 		}
 	}
 
@@ -245,6 +277,11 @@ impl LeptoskitConfig {
 		config.targets.clear();
 		config.app.default_target = None;
 		config.selected_target = Some(name.into());
+		if let Some(flavor) = &mut config.selected_flavor
+			&& let Some(target_base) = self.target_base_package_ids.get(name)
+		{
+			flavor.base_package_id.clone_from(target_base);
+		}
 		config.app.default_platform = target.platform;
 		config.app.platforms = vec![target.platform];
 		config.publish = self.publish.for_platform(target.platform);
@@ -604,6 +641,11 @@ mod tests {
 		assert_eq!(landing.output_directory("dist"), Path::new("dist/landing"));
 
 		assert_eq!(landing.output_directory("custom"), Path::new("custom"));
+		assert_eq!(landing.flavor_output_directory("dist"), Path::new("dist"));
+		assert_eq!(
+			landing.flavor_output_directory("custom"),
+			Path::new("custom")
+		);
 		assert_eq!(relay.server_package(), "relay");
 		assert!(relay.build.client_package.is_none());
 		assert_ne!(landing.artifact_root(root), relay.artifact_root(root));

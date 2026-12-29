@@ -26,6 +26,14 @@ pub fn validate(config: &LeptoskitConfig) -> Result<()> {
 
 /// Writes starter host files for `target` under `hosts/{wearos|watchos}`.
 pub fn scaffold(root: &Path, config: &LeptoskitConfig, target: NativeTarget) -> Result<()> {
+	if let Some(flavor) = &config.selected_flavor {
+		anyhow::bail!(
+			"cannot scaffold watch host files while flavor `{}` is active; run this command \
+			 without a flavor",
+			flavor.name
+		);
+	}
+
 	validate(config)?;
 
 	match target {
@@ -41,7 +49,7 @@ fn scaffold_wearos(root: &Path, config: &LeptoskitConfig) -> Result<()> {
 		&host.join("readme.md"),
 		include_str!("templates/wearos/readme.md")
 			.replace("__PACKAGE_ID__", &config.native.package_id)
-			.replace("__APP_NAME__", &config.app.name),
+			.replace("__APP_NAME__", config.display_name()),
 	)?;
 	write(
 		&host.join("android/WatchActivity.kt"),
@@ -68,7 +76,7 @@ fn scaffold_watchos(root: &Path, config: &LeptoskitConfig) -> Result<()> {
 		&host.join("readme.md"),
 		include_str!("templates/watchos/readme.md")
 			.replace("__PACKAGE_ID__", &config.native.package_id)
-			.replace("__APP_NAME__", &config.app.name),
+			.replace("__APP_NAME__", config.display_name()),
 	)?;
 	write(
 		&host.join("swift/WatchApp.swift"),
@@ -278,7 +286,7 @@ fn watchos_info_plist(
 		 </dict>\n\
 		 </plist>\n",
 		xml_escape(package_id),
-		xml_escape(&config.app.name),
+		xml_escape(config.display_name()),
 		xml_escape(&config.app.version.to_string())
 	))
 }

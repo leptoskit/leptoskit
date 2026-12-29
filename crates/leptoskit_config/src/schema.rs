@@ -138,3 +138,11 @@ pub(crate) fn plugin_options(_: &mut schemars::SchemaGenerator) -> Schema {
 pub(crate) fn version(_: &mut schemars::SchemaGenerator) -> Schema {
 	schemars::json_schema!({ "type": "integer", "const": SCHEMA_VERSION })
 }
+
+pub(crate) fn flavors(_: &mut schemars::SchemaGenerator) -> Schema {
+	schemars::json_schema!({
+		"type": "object",
+		"propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+		"additionalProperties": { "$ref": "#" }
+	})
+}

@@ -16,6 +16,9 @@ Options:
       --checkout <CHECKOUT>
           A local clone holding the recipe's commit. Without it, the commit is fetched from the recipe's repository without credentials
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
       --secret <NAME>
           The name of an environment variable the backend reads a secret from; repeat for each. Values are never read
 

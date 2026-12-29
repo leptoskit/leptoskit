@@ -53,4 +53,5 @@ journey() {
 journey db the_database_scaffold_migrates_and_serves
 journey db the_auth_scaffold_signs_people_in
 journey universal generated_application_shares_behavior_and_selects_platform_overrides
+journey flavors a_flavor_builds_a_separate_web_app
 journey analytics an_app_installs_analytics_records_an_event_and_reads_it_back

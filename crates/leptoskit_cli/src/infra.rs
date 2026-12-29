@@ -438,7 +438,7 @@ fn run_managed(command: InfraCommand, config: &LeptoskitConfig, root: &Path) -> 
 			);
 			crate::codepush::run(crate::cli::CodepushCommand::Publish {
 				store,
-				channel,
+				channel: Some(channel),
 				platform: Some(platform),
 				location: crate::s3::S3Location {
 					endpoint: format!("https://{}.r2.cloudflarestorage.com", infra.account_id),

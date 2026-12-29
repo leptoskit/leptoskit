@@ -115,19 +115,19 @@ async fn execute(
 			"--push".into(),
 			"--reuse-existing".into(),
 		];
-		let built = run(environment, project, &prebuilt, &args, "build").await?;
+		let built = Box::pin(run(environment, project, &prebuilt, &args, "build")).await?;
 
 		if !built.succeeded {
 			return Ok(built);
 		}
 	}
-	run(
+	Box::pin(run(
 		environment,
 		project,
 		operation,
 		&arguments(&operation.intent.action),
 		"run",
-	)
+	))
 	.await
 }
 

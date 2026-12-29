@@ -1,6 +1,5 @@
 ---
 source: crates/leptoskit_cli/tests/snapshots.rs
-assertion_line: 246
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
 Prints how a running app's tree, errors, and commits look, from the devtools hub. `open` prints the hub address for the inspector page
@@ -19,5 +18,6 @@ Commands:
 
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
   -h, --help               Print help
   -V, --version            Print version

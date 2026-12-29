@@ -9,6 +9,7 @@ Usage: leptoskit build [OPTIONS]
 Options:
       --app-target <NAME>              Select a named target from the root leptoskit.toml
       --release                        Build in release mode
+      --flavor <NAME>                  Select a named flavor from the root leptoskit.toml
       --platform <PLATFORM>            The platform to build; defaults to the configuration's
       --optimize <OPTIMIZE>            How hard to optimize a release client for size, `fast` or `smallest`; defaults to `bundle.optimize`. Needs `--release`
       --out <OUT>                      Output directory: dist for applications, .leptoskit/graph/builds for captured graph artifacts. Recipe output paths remain declared

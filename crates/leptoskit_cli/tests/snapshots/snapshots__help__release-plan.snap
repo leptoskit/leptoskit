@@ -9,6 +9,7 @@ Usage: leptoskit release plan [OPTIONS] --input <INPUT>
 Options:
       --app-target <NAME>       Select a named target from the root leptoskit.toml
       --input <INPUT>           Trusted release request in JSON, run from the app's Git root
+      --flavor <NAME>           Select a named flavor from the root leptoskit.toml
       --request-sha256 <PIN>    Approved lowercase SHA-256 of the exact tree request bytes
       --merged-commit <COMMIT>  Full commit ID checked out at HEAD after merging the approved tree
   -h, --help                    Print help

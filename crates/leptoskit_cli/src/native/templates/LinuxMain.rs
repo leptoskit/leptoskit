@@ -66,7 +66,7 @@ mod application {
 		let plugins = Rc::new(RefCell::new(plugins));
 		let failure = Rc::new(RefCell::new(None));
 		let window = host.borrow().surface().backend().create_window(
-			"__NAME__",
+			super::generated::DISPLAY_NAME,
 			INITIAL_WIDTH,
 			INITIAL_HEIGHT,
 		);
@@ -593,7 +593,7 @@ mod application {
 #[cfg(target_os = "linux")]
 fn main() -> runtime::AppResult<()> {
 	application::run().inspect_err(|error| {
-		leptoskit::gtk::show_stopped("__NAME__", &error.to_string());
+		leptoskit::gtk::show_stopped(generated::DISPLAY_NAME, &error.to_string());
 	})
 }
 

@@ -9,6 +9,7 @@ Usage: leptoskit console worker [OPTIONS] --url <URL> --project <PROJECT> --data
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --url <URL>          
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --project <PROJECT>  
       --data <DATA>        
   -h, --help               Print help

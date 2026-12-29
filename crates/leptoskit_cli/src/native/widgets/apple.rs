@@ -215,6 +215,10 @@ fn literal(value: &str) -> String {
 /// the extension's, so the two must agree, and an app that owns its
 /// `Info.plist` may be called something other than `app.name`.
 fn app_name(root: &Path, config: &LeptoskitConfig, macos: bool) -> String {
+	if let Some(name) = config.app.display_name.as_deref() {
+		return name.to_owned();
+	}
+
 	let target = if macos { Target::Macos } else { Target::Ios };
 	let owned = plist::Value::from_file(super::super::host_dir(root, target).join("Info.plist"));
 
@@ -230,7 +234,7 @@ fn app_name(root: &Path, config: &LeptoskitConfig, macos: bool) -> String {
 				.find(|name| !name.is_empty() && !name.contains("$("))
 				.map(ToOwned::to_owned)
 		})
-		.unwrap_or_else(|| config.app.name.clone())
+		.unwrap_or_else(|| config.display_name().to_owned())
 }
 
 /// The extension's `Info.plist`, for an app that shows itself as `name`.

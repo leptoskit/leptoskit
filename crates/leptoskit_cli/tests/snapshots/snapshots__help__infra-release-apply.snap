@@ -11,6 +11,8 @@ Options:
           Select a named target from the root leptoskit.toml
       --bundle <BUNDLE>
           Directory containing captured graph artifacts and manifest.json
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
       --sha256 <SHA256>
           Independently obtained graph manifest digest
       --trust <TRUST>

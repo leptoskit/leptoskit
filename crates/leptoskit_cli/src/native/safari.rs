@@ -89,7 +89,7 @@ pub fn info_plist(config: &LeptoskitConfig, macos: bool) -> String {
 		.extension
 		.as_ref()
 		.and_then(|extension| extension.name.clone())
-		.unwrap_or_else(|| config.app.name.clone());
+		.unwrap_or_else(|| config.display_name().to_owned());
 	let version = &config.app.version;
 	let minimum = if macos {
 		"<key>LSMinimumSystemVersion</key><string>14.0</string>"

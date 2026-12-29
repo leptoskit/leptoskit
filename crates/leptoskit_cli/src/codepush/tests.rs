@@ -382,7 +382,7 @@ fn run_scenario(scenario: &str) {
 			super::run(crate::cli::CodepushCommand::Approve {
 				release: None,
 				store: "store".to_owned(),
-				channel: "production".to_owned(),
+				channel: Some("production".to_owned()),
 				platform: None,
 				version: Some("1.0.0".to_owned()),
 				build: Some(1),
@@ -407,7 +407,7 @@ fn run_scenario(scenario: &str) {
 			let error = super::run(crate::cli::CodepushCommand::Approve {
 				release: None,
 				store: "store".to_owned(),
-				channel: "production".to_owned(),
+				channel: Some("production".to_owned()),
 				platform: None,
 				version: Some("1.0.0".to_owned()),
 				build: Some(1),
@@ -534,7 +534,7 @@ fn release_command() -> crate::cli::CodepushCommand {
 	crate::cli::CodepushCommand::Release {
 		from: "bundle".to_owned(),
 		store: "store".to_owned(),
-		channel: "production".to_owned(),
+		channel: Some("production".to_owned()),
 		platform: None,
 		mandatory: false,
 		signing_key: Some("publisher.key".to_owned()),
@@ -659,7 +659,7 @@ fn approve_names_a_missing_target() {
 	let error = super::run(crate::cli::CodepushCommand::Approve {
 		release: None,
 		store: "store".to_owned(),
-		channel: "production".to_owned(),
+		channel: Some("production".to_owned()),
 		platform: None,
 		version: Some("1.0.0".to_owned()),
 		build: None,
@@ -675,4 +675,27 @@ fn approve_names_a_missing_target() {
 		error.contains("pass --release <PATH>, or --version and --build"),
 		"{error}"
 	);
+}
+
+#[test]
+fn effective_channel_uses_flavor_channel_unless_explicit() {
+	use leptoskit_config::LeptoskitConfig;
+
+	let plain = LeptoskitConfig::from_toml_with_flavor(
+		"[app]\nname = \"water\"\n",
+		Path::new("/tmp/water"),
+		None,
+	)
+	.unwrap();
+	assert_eq!(super::effective_channel(None, &plain), "production");
+	assert_eq!(super::effective_channel(Some("beta"), &plain), "beta");
+
+	let staging = LeptoskitConfig::from_toml_with_flavor(
+		"[app]\nname = \"water\"\n[flavors.staging]\n",
+		Path::new("/tmp/water"),
+		Some("staging"),
+	)
+	.unwrap();
+	assert_eq!(super::effective_channel(None, &staging), "staging");
+	assert_eq!(super::effective_channel(Some("custom"), &staging), "custom");
 }

@@ -1,6 +1,5 @@
 ---
 source: crates/leptoskit_cli/tests/snapshots.rs
-assertion_line: 250
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
 Reads or installs the offline-embedded leptoskit agent skill (`list`, `show <topic>`, `install`, or full dump with no subcommand)
@@ -15,6 +14,7 @@ Commands:
 
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --ref <GIT_REF>      Fetch a different git revision from GitHub (such as `main`) instead of reading the skill embedded in this CLI binary
   -h, --help               Print help
   -V, --version            Print version

@@ -55,6 +55,9 @@ pub struct Cli {
 	/// Select a named target from the root leptoskit.toml.
 	#[arg(long, global = true, value_name = "NAME")]
 	pub app_target: Option<String>,
+	/// Select a named flavor from the root leptoskit.toml.
+	#[arg(long, alias = "flavour", global = true, value_name = "NAME")]
+	pub flavor: Option<String>,
 	#[command(subcommand)]
 	pub command: Command,
 }
@@ -725,9 +728,10 @@ pub enum CodepushCommand {
 		/// The release store directory; defaults to `releases/`.
 		#[arg(long, default_value = "releases")]
 		store: String,
-		/// The release channel.
-		#[arg(long, default_value = "production")]
-		channel: String,
+		/// The release channel. Defaults to the flavor's `codepush.channel`
+		/// when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
 		/// Application platform; native releases use a platform-specific
 		/// channel.
 		#[arg(long)]
@@ -775,9 +779,10 @@ pub enum CodepushCommand {
 		/// `--build`; defaults to `releases/`.
 		#[arg(long, default_value = "releases")]
 		store: String,
-		/// The release channel, with `--version`.
-		#[arg(long, default_value = "production")]
-		channel: String,
+		/// The release channel, with `--version`. Defaults to the flavor's
+		/// `codepush.channel` when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
 		/// Application platform, with `--version`; native releases use a
 		/// platform-specific channel.
 		#[arg(long)]
@@ -832,9 +837,10 @@ pub enum CodepushCommand {
 		/// The release store directory; defaults to `releases/`.
 		#[arg(long, default_value = "releases")]
 		store: String,
-		/// The channel to publish.
-		#[arg(long, default_value = "production")]
-		channel: String,
+		/// The channel to publish. Defaults to the flavor's `codepush.channel`
+		/// when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
 		/// Application platform; native releases use a platform-specific
 		/// channel.
 		#[arg(long)]
@@ -851,9 +857,10 @@ pub enum CodepushCommand {
 		/// The release store directory; defaults to `releases/`.
 		#[arg(long, default_value = "releases")]
 		store: String,
-		/// The channel to pull.
-		#[arg(long, default_value = "production")]
-		channel: String,
+		/// The channel to pull. Defaults to the flavor's `codepush.channel`
+		/// when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
 		/// Application platform; native releases use a platform-specific
 		/// channel.
 		#[arg(long)]
@@ -882,9 +889,10 @@ pub enum CodepushCommand {
 		/// The release store directory; defaults to `releases/`.
 		#[arg(long, default_value = "releases")]
 		store: String,
-		/// The channel to check.
-		#[arg(long, default_value = "production")]
-		channel: String,
+		/// The channel to check. Defaults to the flavor's `codepush.channel`
+		/// when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
 		/// Application platform; native releases use a platform-specific
 		/// channel.
 		#[arg(long)]
@@ -936,18 +944,36 @@ pub fn main() {
 		return;
 	};
 
-	if cli
-		.app_target
-		.as_ref()
-		.is_some_and(|target| std::env::var("LEPTOSKIT_APP_TARGET").ok().as_ref() != Some(target))
-	{
-		if let Err(error) = run(cli) {
-			crate::ui::error(&error);
+	let env_lookup = |key: &str| std::env::var(key).ok();
+	let active_flavor = effective_flavor(&cli, &env_lookup);
 
+	if let Err(error) = refuse_flavor_for_command(&cli.command, active_flavor.as_deref()) {
+		crate::ui::error(&error);
+		std::process::exit(1);
+	}
+
+	let missing_env = match child_env_overrides(&cli, active_flavor.as_deref(), &env_lookup) {
+		Ok(overrides) => overrides,
+		Err(error) => {
+			crate::ui::error(&error);
 			std::process::exit(1);
 		}
+	};
 
-		return;
+	match reexec_with_env(&missing_env) {
+		Ok(Some(code)) => std::process::exit(code),
+		Ok(None) => {}
+		Err(error) => {
+			crate::ui::error(&error);
+			std::process::exit(1);
+		}
+	}
+
+	if std::env::var_os(crate::secrets::RESOLVED).is_none()
+		&& let Some(flavor) = active_flavor.as_deref()
+		&& let Ok((config, _)) = leptoskit_config::LeptoskitConfig::load()
+	{
+		eprintln!("flavor: {flavor} ({})", config.native.package_id);
 	}
 
 	if let Command::Dev { no_secrets, .. } = &cli.command {
@@ -967,23 +993,155 @@ pub fn main() {
 	}
 }
 
+fn command_refuses_flavor(command: &Command) -> Option<&'static str> {
+	match command {
+		Command::Cloud(_) => Some("cloud"),
+		Command::Infra { .. } => Some("infra"),
+		Command::Deploy(_) => Some("deploy"),
+		Command::Console { .. } => Some("console"),
+		Command::Admin { .. } => Some("admin"),
+		Command::Release { .. } => Some("release"),
+		Command::Verify { .. } => Some("verify"),
+		Command::Workspace { .. } => Some("workspace"),
+		_ => None,
+	}
+}
+
+pub(crate) fn refuse_flavor_for_command(
+	command: &Command,
+	flavor: Option<&str>,
+) -> anyhow::Result<()> {
+	let Some(flavor) = flavor.filter(|name| !name.is_empty()) else {
+		return Ok(());
+	};
+	if let Some(name) = command_refuses_flavor(command) {
+		anyhow::bail!(
+			"`leptoskit {name}` does not accept flavor `{flavor}`: flavors are for the app \
+			 people install, not server or remote-build commands. Stage servers with Cloud \
+			 environments (for example `lk cloud deploy -e {flavor}`), and set \
+			 `LEPTOSKIT_FLAVOR={flavor}` on the server at run time if it serves app associations."
+		);
+	}
+	Ok(())
+}
+
+fn effective_flavor(cli: &Cli, env_lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+	if let Some(flavor) = &cli.flavor {
+		return Some(flavor.clone());
+	}
+	if let Some(flavor) = env_lookup(leptoskit_config::FLAVOR_ENV).filter(|v| !v.is_empty()) {
+		return Some(flavor);
+	}
+	if matches!(cli.command, Command::Dev { .. })
+		&& let Ok(root) = leptoskit_config::LeptoskitConfig::find_root()
+		&& let Ok(config) = leptoskit_config::LeptoskitConfig::load_from_with_flavor(&root, None)
+		&& config.flavors.contains_key("dev")
+	{
+		return Some("dev".to_owned());
+	}
+	None
+}
+
+pub(crate) fn child_env_overrides(
+	cli: &Cli,
+	active_flavor: Option<&str>,
+	env_lookup: &dyn Fn(&str) -> Option<String>,
+) -> anyhow::Result<Vec<(String, String)>> {
+	let root = leptoskit_config::LeptoskitConfig::find_root().ok();
+	child_env_overrides_from(cli, active_flavor, root.as_deref(), env_lookup)
+}
+
+pub(crate) fn child_env_overrides_from(
+	cli: &Cli,
+	active_flavor: Option<&str>,
+	root: Option<&Path>,
+	env_lookup: &dyn Fn(&str) -> Option<String>,
+) -> anyhow::Result<Vec<(String, String)>> {
+	let current_target = env_lookup(leptoskit_config::APP_TARGET_ENV);
+	let current_flavor = env_lookup(leptoskit_config::FLAVOR_ENV);
+	let desired_target = cli.app_target.as_deref();
+
+	let mut overrides = Vec::new();
+
+	if let Some(target) = desired_target
+		&& current_target.as_deref() != Some(target)
+	{
+		overrides.push((
+			leptoskit_config::APP_TARGET_ENV.to_owned(),
+			target.to_owned(),
+		));
+	}
+
+	if let Some(flavor) = active_flavor
+		&& current_flavor.as_deref() != Some(flavor)
+	{
+		overrides.push((leptoskit_config::FLAVOR_ENV.to_owned(), flavor.to_owned()));
+	}
+
+	let Some(root) = root else {
+		return Ok(overrides);
+	};
+
+	let loaded = leptoskit_config::LeptoskitConfig::load_from_with_flavor(root, active_flavor);
+	let config = match loaded {
+		Ok(config) => config,
+		Err(error) => {
+			if cli.flavor.is_some() || active_flavor.is_some() {
+				return Err(error.into());
+			}
+			return Ok(overrides);
+		}
+	};
+
+	let target_name = desired_target.or(current_target.as_deref());
+	let resolved = match config.resolve_target(target_name) {
+		Ok(resolved) => resolved,
+		Err(error) => {
+			if cli.flavor.is_some() || active_flavor.is_some() {
+				return Err(error.into());
+			}
+			return Ok(overrides);
+		}
+	};
+
+	for (key, value) in &resolved.env {
+		if env_lookup(key).is_none() {
+			overrides.push((key.clone(), value.clone()));
+		}
+	}
+
+	Ok(overrides)
+}
+
+fn reexec_with_env(missing_env: &[(String, String)]) -> anyhow::Result<Option<i32>> {
+	if missing_env.is_empty() {
+		return Ok(None);
+	}
+	let mut command = std::process::Command::new(std::env::current_exe()?);
+	command.args(std::env::args_os().skip(1));
+	for (key, value) in missing_env {
+		command.env(key, value);
+	}
+	let status = command.status()?;
+	Ok(Some(status.code().unwrap_or(1)))
+}
+
 /// Runs a parsed command.
 ///
 /// # Errors
 ///
 /// Returns an error when any step of the command fails.
 pub fn run(cli: Cli) -> anyhow::Result<()> {
-	// Re-exec with a child-only environment. All nested loaders and Cargo
-	// subprocesses then agree on the target without mutating process globals.
-	if let Some(target) = &cli.app_target
-		&& std::env::var("LEPTOSKIT_APP_TARGET").ok().as_ref() != Some(target)
-	{
-		let status = std::process::Command::new(std::env::current_exe()?)
-			.args(std::env::args_os().skip(1))
-			.env("LEPTOSKIT_APP_TARGET", target)
-			.status()?;
-		anyhow::ensure!(status.success(), "target `{target}` command failed");
+	let env_lookup = |key: &str| std::env::var(key).ok();
+	let active_flavor = effective_flavor(&cli, &env_lookup);
+	refuse_flavor_for_command(&cli.command, active_flavor.as_deref())?;
 
+	// Re-exec with a child-only environment. All nested loaders and Cargo
+	// subprocesses then agree on the target, flavor, and `[env]` without
+	// mutating process globals.
+	let missing_env = child_env_overrides(&cli, active_flavor.as_deref(), &env_lookup)?;
+	if let Some(code) = reexec_with_env(&missing_env)? {
+		anyhow::ensure!(code == 0, "command exited with status {code}");
 		return Ok(());
 	}
 
@@ -1047,6 +1205,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			cloud,
 		} => run(Cli {
 			app_target: None,
+			flavor: None,
 			command: Command::Generate {
 				kind: GenerateCommand::App {
 					path,
@@ -1253,3 +1412,108 @@ pub fn invoked_name() -> &'static str {
 pub const REBUILD_DEBOUNCE: Duration = Duration::from_millis(150);
 
 use clap::CommandFactory;
+
+#[cfg(test)]
+mod flavor_tests {
+	use super::*;
+
+	#[test]
+	fn flavour_alias_parses_as_flavor() {
+		let cli = Cli::try_parse_from(["leptoskit", "--flavour", "staging", "targets"]).unwrap();
+		assert_eq!(cli.flavor.as_deref(), Some("staging"));
+	}
+
+	#[test]
+	fn refuses_server_and_remote_commands_by_flag_and_env() {
+		let refused_args: [&[&str]; 8] = [
+			&["leptoskit", "cloud", "status"],
+			&["leptoskit", "infra", "graph"],
+			&["leptoskit", "deploy"],
+			&["leptoskit", "console", "serve", "--project", "."],
+			&["leptoskit", "admin", "serve"],
+			&[
+				"leptoskit",
+				"release",
+				"evidence",
+				"--input",
+				"release.json",
+				"--data",
+				"data.json",
+				"--out",
+				"out",
+			],
+			&["leptoskit", "verify", "keygen", "--out", "key.pem"],
+			&["leptoskit", "workspace", "check"],
+		];
+
+		for args in refused_args {
+			// By flag
+			let mut with_flag = vec![args[0], "--flavor", "staging"];
+			with_flag.extend_from_slice(&args[1..]);
+			let cli = Cli::try_parse_from(&with_flag).unwrap();
+			let err = refuse_flavor_for_command(&cli.command, cli.flavor.as_deref())
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("staging"), "{err}");
+			assert!(err.contains("LEPTOSKIT_FLAVOR"), "{err}");
+
+			// By environment variable
+			let cli = Cli::try_parse_from(args).unwrap();
+			let err = refuse_flavor_for_command(&cli.command, Some("staging"))
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("staging"), "{err}");
+			assert!(err.contains("LEPTOSKIT_FLAVOR"), "{err}");
+		}
+
+		// Allowed command succeeds.
+		let build = Cli::try_parse_from(["leptoskit", "--flavor", "staging", "build"]).unwrap();
+		assert!(refuse_flavor_for_command(&build.command, build.flavor.as_deref()).is_ok());
+	}
+
+	#[test]
+	fn child_env_overrides_respects_existing_env_and_is_idempotent() {
+		let temp = tempfile::tempdir().unwrap();
+		std::fs::write(
+			temp.path().join("leptoskit.toml"),
+			r#"
+[app]
+name = "water"
+
+[env]
+API_URL = "https://water.example"
+LOG_LEVEL = "info"
+
+[flavors.staging]
+env.API_URL = "https://staging.water.example"
+"#,
+		)
+		.unwrap();
+
+		let cli = Cli::try_parse_from(["leptoskit", "--flavor", "staging", "targets"]).unwrap();
+
+		let result =
+			child_env_overrides_from(&cli, Some("staging"), Some(temp.path()), &|key| match key {
+				"LOG_LEVEL" => Some("debug".to_owned()),
+				_ => None,
+			});
+		let second =
+			child_env_overrides_from(&cli, Some("staging"), Some(temp.path()), &|key| match key {
+				"LEPTOSKIT_FLAVOR" => Some("staging".to_owned()),
+				"API_URL" => Some("https://staging.water.example".to_owned()),
+				"LOG_LEVEL" => Some("debug".to_owned()),
+				_ => None,
+			});
+
+		let overrides = result.unwrap();
+		assert!(overrides.contains(&("LEPTOSKIT_FLAVOR".to_owned(), "staging".to_owned())));
+		assert!(overrides.contains(&(
+			"API_URL".to_owned(),
+			"https://staging.water.example".to_owned()
+		)));
+		// Already set env var wins and is not overridden.
+		assert!(!overrides.iter().any(|(k, _)| k == "LOG_LEVEL"));
+		// Second pass finds nothing to do.
+		assert!(second.unwrap().is_empty());
+	}
+}

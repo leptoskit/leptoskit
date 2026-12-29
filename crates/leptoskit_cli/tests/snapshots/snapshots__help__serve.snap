@@ -9,6 +9,7 @@ Usage: leptoskit serve [OPTIONS]
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --dir <DIR>          The directory to serve; defaults to `dist/` [default: dist]
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --port <PORT>        Serve on a different port than the configuration says
   -h, --help               Print help
   -V, --version            Print version

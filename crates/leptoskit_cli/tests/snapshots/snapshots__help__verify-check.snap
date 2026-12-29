@@ -9,6 +9,7 @@ Usage: leptoskit verify check [OPTIONS] --bundle <BUNDLE> --manifest <MANIFEST> 
 Options:
       --app-target <NAME>    Select a named target from the root leptoskit.toml
       --bundle <BUNDLE>      The extracted backend bundle directory
+      --flavor <NAME>        Select a named flavor from the root leptoskit.toml
       --manifest <MANIFEST>  The inventory written by `verify record`
       --sha256 <SHA256>      The expected inventory digest, obtained independently of the bundle
   -h, --help                 Print help

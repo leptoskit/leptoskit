@@ -25,6 +25,9 @@ Options:
       --device <DEVICE>
           The simulator UDID, device UDID, or adb serial
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
       --remote <REMOTE>
           Configured remote machine name; omit to infer from `--device` or target locally
 

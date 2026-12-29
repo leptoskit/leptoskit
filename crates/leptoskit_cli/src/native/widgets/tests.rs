@@ -200,6 +200,23 @@ fn the_extension_goes_by_the_name_the_app_shows() {
 	);
 
 	assert_eq!(shown(&[]), "notes");
+
+	// `app.display_name` overrides the app-owned Info.plist (for flavors).
+	let mut flavored = config.clone();
+	flavored.app.display_name = Some("Notes Staging".into());
+	plist::Value::from(plist::Dictionary::from_iter([
+		("CFBundleName", "Notes"),
+		("CFBundleDisplayName", "Field Notes"),
+	]))
+	.to_file_xml(host.join("Info.plist"))
+	.unwrap();
+	apple::generate_macos(root.path(), &flavored, &registry()).unwrap();
+	let info =
+		plist::Value::from_file(root.path().join(".leptoskit/macos/Widgets/Info.plist")).unwrap();
+	assert_eq!(
+		info.as_dictionary().unwrap()["CFBundleDisplayName"].as_string(),
+		Some("Notes Staging")
+	);
 }
 
 #[test]

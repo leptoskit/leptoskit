@@ -9,5 +9,6 @@ Usage: leptoskit auth rotate-keys [OPTIONS]
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --url <URL>          The database URL; defaults to the variable `db.url_env` names
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
   -h, --help               Print help
   -V, --version            Print version

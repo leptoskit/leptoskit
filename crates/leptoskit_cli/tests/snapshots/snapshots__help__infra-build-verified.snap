@@ -13,6 +13,9 @@ Options:
       --bundle <BUNDLE>
           The extracted backend bundle directory
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
       --manifest <MANIFEST>
           The inventory written with the bundle
 

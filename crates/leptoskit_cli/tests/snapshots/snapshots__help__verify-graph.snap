@@ -11,6 +11,8 @@ Options:
           Select a named target from the root leptoskit.toml
       --bundle <BUNDLE>
           Directory produced by `lk build` in a graph project
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
       --sha256 <SHA256>
           SHA-256 of manifest.json, obtained independently of this directory
       --unit <UNIT>
