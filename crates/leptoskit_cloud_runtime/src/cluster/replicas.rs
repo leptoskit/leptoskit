@@ -27,7 +27,7 @@ use crate::ReleaseSpec;
 use crate::RuntimeError;
 use crate::Scale;
 
-const HTTP_CONFLICT: u16 = 409;
+pub(super) const HTTP_CONFLICT: u16 = 409;
 
 /// Minimum replica floors for autoscaled processes that do not sleep and can
 /// scale above their minimum.
@@ -52,9 +52,13 @@ impl Cluster {
 		namespace: &str,
 		name: &str,
 		manifest: &Value,
+		postgres_trust: Option<&str>,
 		autoscaled_floor: Option<u32>,
 	) -> Result<(), RuntimeError> {
 		let deployments = Api::<Deployment>::namespaced(self.client.clone(), namespace);
+		let rendered_trust = postgres_trust.and_then(|secret| {
+			super::postgres_trust::RenderedTrustBundle::from_manifest(manifest, secret)
+		});
 
 		let applied = match patch_apply(&deployments, name, manifest, false).await {
 			Ok(deployment) => deployment,
@@ -63,6 +67,18 @@ impl Cluster {
 				self.recover_suspended_deployment(&deployments, name, manifest, &status)
 					.await?;
 				return Ok(());
+			}
+
+			Err(kube::Error::Api(status))
+				if rendered_trust.as_ref().is_some_and(|rendered| {
+					super::postgres_trust::is_trust_bundle_conflict(&status, rendered)
+				}) =>
+			{
+				let rendered = rendered_trust
+					.as_ref()
+					.ok_or_else(|| conflict_error(&status))?;
+				self.recover_postgres_trust(&deployments, name, manifest, rendered, &status)
+					.await?
 			}
 
 			Err(error) => return Err(api_error(error)),
@@ -159,7 +175,7 @@ fn manifest_replicas(manifest: &Value) -> Option<i64> {
 	manifest.pointer("/spec/replicas").and_then(Value::as_i64)
 }
 
-async fn patch_apply(
+pub(super) async fn patch_apply(
 	deployments: &Api<Deployment>,
 	name: &str,
 	manifest: &Value,
@@ -228,7 +244,7 @@ async fn suspend_deployment(
 	Ok(())
 }
 
-fn deployment_resource_version(deployment: &Deployment) -> Option<&str> {
+pub(super) fn deployment_resource_version(deployment: &Deployment) -> Option<&str> {
 	deployment
 		.metadata
 		.resource_version
@@ -240,7 +256,7 @@ fn deployment_replicas(deployment: &Deployment) -> Option<i32> {
 	deployment.spec.as_ref().and_then(|spec| spec.replicas)
 }
 
-fn owned_by_runtime(deployment: &Deployment) -> bool {
+pub(super) fn owned_by_runtime(deployment: &Deployment) -> bool {
 	let owned = deployment
 		.metadata
 		.labels
@@ -276,7 +292,7 @@ fn managed_fields(deployment: &Deployment) -> &[ManagedFieldsEntry] {
 		.unwrap_or_default()
 }
 
-fn runtime_applies_template(deployment: &Deployment) -> bool {
+pub(super) fn runtime_applies_template(deployment: &Deployment) -> bool {
 	managed_fields(deployment).iter().any(|entry| {
 		entry.manager.as_deref() == Some(FIELD_MANAGER)
 			&& entry.operation.as_deref() == Some("Apply")
@@ -285,7 +301,7 @@ fn runtime_applies_template(deployment: &Deployment) -> bool {
 	})
 }
 
-fn has_no_subresource(entry: &ManagedFieldsEntry) -> bool {
+pub(super) fn has_no_subresource(entry: &ManagedFieldsEntry) -> bool {
 	entry.subresource.as_deref().is_none_or(str::is_empty)
 }
 
@@ -310,7 +326,13 @@ fn recoverable_replica_owner(entry: &ManagedFieldsEntry) -> bool {
 	let manager = entry.manager.as_deref();
 	entry.operation.as_deref() == Some("Update")
 		&& has_no_subresource(entry)
-		&& (manager == Some(SLEEP_FIELD_MANAGER) || matches!(manager, Some("kube" | "unknown")))
+		&& (manager == Some(SLEEP_FIELD_MANAGER) || is_legacy_client_manager(manager))
+}
+
+/// Whether `manager` is one of the legacy client update managers older
+/// workers and default Kubernetes clients record.
+pub(super) fn is_legacy_client_manager(manager: Option<&str>) -> bool {
+	matches!(manager, Some("kube" | "unknown"))
 }
 
 fn owns_path(entry: &ManagedFieldsEntry, group: &str, field: &str) -> bool {
@@ -331,7 +353,7 @@ fn is_replica_conflict(error: &kube::Error) -> bool {
 	}
 }
 
-fn conflict_error(conflict: &kube::core::Status) -> RuntimeError {
+pub(super) fn conflict_error(conflict: &kube::core::Status) -> RuntimeError {
 	api_error(kube::Error::Api(Box::new(conflict.clone())))
 }
 

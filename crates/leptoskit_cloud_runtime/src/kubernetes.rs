@@ -2211,11 +2211,30 @@ fn postgres_ca_secret(spec: &ReleaseSpec, secrets: &SecretValues) -> Option<&'st
 	}
 
 	if spec.database.is_some() {
-		return Some("db-ca");
+		return Some(POSTGRES_CA_DB_SECRET);
 	}
 
 	(spec.policy.database.is_some() && secrets.postgres_ca().is_some())
 		.then_some(POSTGRES_CA_SECRET)
+}
+
+/// The Secret whose authority the platform adds to one process's Deployment,
+/// when that process has the database address and the authority is known.
+pub(crate) fn postgres_trust_secret(
+	spec: &ReleaseSpec,
+	secrets: &SecretValues,
+	process_name: &str,
+) -> Option<&'static str> {
+	let process = spec
+		.processes
+		.iter()
+		.find(|process| process.name == process_name)?;
+
+	if trusts_postgres_ca(process) {
+		postgres_ca_secret(spec, secrets)
+	} else {
+		None
+	}
 }
 
 /// Whether `process` is given the authority: it has the database's address,
@@ -3481,16 +3500,19 @@ const IMAGE_PULL_SECRET: &str = "image-pull";
 /// authority from.
 pub(crate) const POSTGRES_CA_SECRET: &str = "postgres-ca";
 
+/// The Secret `CloudNativePG` creates beside a dedicated server's database.
+pub(crate) const POSTGRES_CA_DB_SECRET: &str = "db-ca";
+
 /// The certificates' key in that Secret, and their file's name.
 pub(crate) const POSTGRES_CA_KEY: &str = "ca.crt";
 
 /// The volume it is mounted from. An app may name one of its own `postgres-ca`.
-const POSTGRES_CA_VOLUME: &str = "leptoskit-postgres-ca";
+pub(crate) const POSTGRES_CA_VOLUME: &str = "leptoskit-postgres-ca";
 
 /// Where a process finds that file, and the variable that says so.
-const POSTGRES_CA_DIRECTORY: &str = "/etc/leptoskit/postgres-ca";
-const POSTGRES_CA_OTHER_DIRECTORY: &str = "/leptoskit-postgres-ca";
-const POSTGRES_CA_VARIABLE: &str = "PGSSLROOTCERT";
+pub(crate) const POSTGRES_CA_DIRECTORY: &str = "/etc/leptoskit/postgres-ca";
+pub(crate) const POSTGRES_CA_OTHER_DIRECTORY: &str = "/leptoskit-postgres-ca";
+pub(crate) const POSTGRES_CA_VARIABLE: &str = "PGSSLROOTCERT";
 
 fn secret_name(process: &Process) -> String {
 	format!("{}-secrets", process.name)

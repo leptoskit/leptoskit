@@ -40,6 +40,7 @@ use crate::RuntimeFuture;
 use crate::SecretValues;
 use crate::kubernetes::POSTGRES_CA_KEY;
 use crate::kubernetes::POSTGRES_CA_SECRET;
+use crate::kubernetes::postgres_trust_secret;
 use crate::manifests;
 
 const MANAGED: &str = "app.kubernetes.io/managed-by";
@@ -218,6 +219,7 @@ impl Cluster {
 						&namespace,
 						name,
 						&value,
+						postgres_trust_secret(spec, &self.secrets, name),
 						autoscaled_floors.get(name).copied(),
 					)
 					.await?;
@@ -1547,12 +1549,15 @@ fn parse_prometheus_u64(token: &str) -> Option<u64> {
 	Some(float.round() as u64)
 }
 
+mod postgres_trust;
 mod replicas;
 
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
 mod mock_api;
+#[cfg(test)]
+mod postgres_trust_tests;
 #[cfg(test)]
 mod replica_tests;
 #[cfg(test)]

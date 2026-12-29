@@ -11,6 +11,8 @@ use serde_json::json;
 use super::super::fixtures::deployment;
 use super::Scaler;
 use super::Script;
+use super::trust::apply_conflicts;
+use super::trust::transfer_trust_ownership;
 
 const DEFAULT_REPLICAS: i64 = 1;
 
@@ -103,9 +105,9 @@ fn live_replica_set(deployment: &Value, base: &Value, ready: bool) -> Value {
 	replica_set
 }
 
-struct PatchContext {
-	apply: bool,
-	manager: String,
+pub(super) struct PatchContext {
+	pub(super) apply: bool,
+	pub(super) manager: String,
 	force: bool,
 	patch_replicas: Option<i64>,
 	live_replicas: i64,
@@ -149,14 +151,47 @@ pub(super) fn patch_live_deployment(
 
 	let context = PatchContext::from_request(uri, headers, patch, live);
 
-	if let Some(response) = resolve_apply_replica_conflict(live, name, &context, conflict_causes) {
-		return response;
+	if context.apply && context.force {
+		resolve_forced_replica_conflict(live, &context);
+		transfer_trust_ownership(live, patch, &context.manager);
+	} else {
+		let causes = apply_conflicts(live, patch, &context, conflict_causes.as_deref());
+
+		if !causes.is_empty() {
+			return apply_conflict(name, causes);
+		}
 	}
 
 	record_replica_ownership(live, &context);
 	merge_live_patch(live, patch);
 	bump_resource_version(live);
 	axum::Json(live.clone()).into_response()
+}
+
+/// Replica ownership conflicts for an applying manager, or scripted causes.
+pub(super) fn replica_conflicts(
+	live: &Value,
+	context: &PatchContext,
+	scripted_causes: Option<&[Value]>,
+) -> Vec<Value> {
+	if !context.apply || !context.changes_replicas() {
+		return Vec::new();
+	}
+
+	let other_owners: Vec<Value> = managed_fields(live)
+		.iter()
+		.filter(|entry| owns_replicas(entry) && !is_applying_manager(entry, &context.manager))
+		.cloned()
+		.collect();
+
+	if other_owners.is_empty() {
+		return Vec::new();
+	}
+
+	scripted_causes.map_or_else(
+		|| other_owners.iter().map(conflict_cause).collect(),
+		<[Value]>::to_vec,
+	)
 }
 
 fn live_deployment_mut<'a>(script: &'a mut Script, name: &str) -> Option<&'a mut Value> {
@@ -180,31 +215,17 @@ fn has_stale_resource_version(live: &Value, patch: &Value) -> bool {
 		!= Some(requested)
 }
 
-fn resolve_apply_replica_conflict(
-	live: &mut Value,
-	name: &str,
-	context: &PatchContext,
-	conflict_causes: Option<Vec<Value>>,
-) -> Option<Response> {
+fn resolve_forced_replica_conflict(live: &mut Value, context: &PatchContext) {
 	if !context.apply || !context.changes_replicas() {
-		return None;
+		return;
 	}
 
-	let other_owners: Vec<Value> = managed_fields(live)
+	let has_other_owner = managed_fields(live)
 		.iter()
-		.filter(|entry| owns_replicas(entry) && !is_applying_manager(entry, &context.manager))
-		.cloned()
-		.collect();
+		.any(|entry| owns_replicas(entry) && !is_applying_manager(entry, &context.manager));
 
-	if other_owners.is_empty() {
-		return None;
-	}
-
-	if !context.force {
-		let causes =
-			conflict_causes.unwrap_or_else(|| other_owners.iter().map(conflict_cause).collect());
-
-		return Some(apply_conflict(name, causes));
+	if !has_other_owner {
+		return;
 	}
 
 	let entries = managed_fields_mut(live);
@@ -217,7 +238,6 @@ fn resolve_apply_replica_conflict(
 	}
 
 	drop_empty_managers(entries);
-	None
 }
 
 fn record_replica_ownership(live: &mut Value, context: &PatchContext) {
@@ -335,14 +355,14 @@ fn query_param(uri: &Uri, key: &str) -> Option<String> {
 	})
 }
 
-fn managed_fields(live: &Value) -> &[Value] {
+pub(super) fn managed_fields(live: &Value) -> &[Value] {
 	live["metadata"]["managedFields"]
 		.as_array()
 		.map(Vec::as_slice)
 		.unwrap_or_default()
 }
 
-fn managed_fields_mut(live: &mut Value) -> &mut Vec<Value> {
+pub(super) fn managed_fields_mut(live: &mut Value) -> &mut Vec<Value> {
 	live["metadata"]["managedFields"]
 		.as_array_mut()
 		.expect("managedFields array")
@@ -352,7 +372,7 @@ fn owns_replicas(entry: &Value) -> bool {
 	entry.pointer("/fieldsV1/f:spec/f:replicas").is_some()
 }
 
-fn is_applying_manager(entry: &Value, manager: &str) -> bool {
+pub(super) fn is_applying_manager(entry: &Value, manager: &str) -> bool {
 	entry_matches(entry, manager, "Apply")
 }
 
@@ -384,7 +404,7 @@ fn remove_replicas_ownership(entry: &mut Value) {
 	}
 }
 
-fn drop_empty_managers(entries: &mut Vec<Value>) {
+pub(super) fn drop_empty_managers(entries: &mut Vec<Value>) {
 	entries.retain(|entry| {
 		entry
 			.get("fieldsV1")
@@ -471,6 +491,10 @@ fn merge_object_entry(target: &mut serde_json::Map<String, Value>, key: &str, pa
 }
 
 fn conflict_cause(entry: &Value) -> Value {
+	field_conflict(entry, ".spec.replicas")
+}
+
+pub(super) fn field_conflict(entry: &Value, field: &str) -> Value {
 	let manager = entry["manager"].as_str().unwrap_or("unknown");
 	let subresource = entry
 		.get("subresource")
@@ -487,6 +511,6 @@ fn conflict_cause(entry: &Value) -> Value {
 	json!({
 		"reason": "FieldManagerConflict",
 		"message": message,
-		"field": ".spec.replicas"
+		"field": field
 	})
 }
