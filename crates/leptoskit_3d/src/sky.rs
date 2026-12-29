@@ -154,6 +154,8 @@ pub(crate) struct SkyLight {
 	sun_radius: f32,
 	/// The haze's density, per metre.
 	haze: f32,
+	/// [`Sky::haze_start`].
+	haze_start: f32,
 	/// [`Sky::haze_light`].
 	haze_light: f32,
 }
@@ -195,6 +197,7 @@ impl SkyLight {
 			pre_exposure,
 			sun_radius: sky.sun_radius,
 			haze: TWO_PERCENT / sky.visibility,
+			haze_start: sky.haze_start,
 			haze_light: sky.haze_light,
 		}
 	}
@@ -218,6 +221,12 @@ impl SkyLight {
 			self.haze,
 			self.haze_light,
 		]
+	}
+
+	/// `Globals::clear_air` in the shader: what the haze would take from a ray
+	/// by [`Sky::haze_start`], if it began at the viewer.
+	pub fn clear_air(&self) -> f32 {
+		self.haze * self.haze_start
 	}
 }
 

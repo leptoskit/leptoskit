@@ -323,8 +323,11 @@ pub(crate) struct GlobalsUniform {
 	air: [f32; 4],
 	/// A pixel's direction in the world, as a matrix from `[x, y, 1]`.
 	sky_rays: [[f32; 4]; 3],
-	/// How far patterns move on in this frame, then nothing.
-	pattern: [f32; 4],
+	/// How far patterns move on in this frame.
+	pattern: f32,
+	/// The haze that the clear air close by would have.
+	clear_air: f32,
+	_padding: [f32; 2],
 }
 
 /// A view's style, as the shader's `style`, `shade`, `ink`, `ink_noise`,
@@ -2856,7 +2859,9 @@ impl Renderer {
 				sky: sky_uniform,
 				air,
 				sky_rays: sky_rays(view, &view_inverse),
-				pattern: [phase, 0.0, 0.0, 0.0],
+				pattern: phase,
+				clear_air: sky.map_or(0.0, SkyLight::clear_air),
+				_padding: [0.0; 2],
 			};
 
 			let start = index * GLOBALS_STRIDE as usize;

@@ -577,6 +577,7 @@ impl Sky {
 			} else {
 				self.visibility.max(MIN_VISIBILITY)
 			},
+			haze_start: bounded(self.haze_start, 0.0, MAX_COORDINATE),
 			haze_light: unit(self.haze_light),
 			ev100: bounded(self.ev100, EV100_RANGE.0, EV100_RANGE.1),
 		}
