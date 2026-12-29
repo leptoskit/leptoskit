@@ -826,6 +826,7 @@ impl ExecutionContext {
 			TargetKind::Web => "mouse",
 			kind => gestures::session_pointer_type(kind),
 		};
+
 		let driver = self.driver()?;
 		let element = driver.element(locator)?;
 
@@ -1231,6 +1232,8 @@ fn input_with<'a>(screen: &'a SnapshotResult, locator: &Locator) -> Option<&'a R
 	})
 }
 
+/// Says what the screen shows instead, and how to get to what was asked for if
+/// something there tells: it may be a part of a text, or farther down.
 fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 	let mut names: Vec<&str> = Vec::new();
 
@@ -1244,6 +1247,7 @@ fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 			names.push(label);
 		}
 	}
+
 	let mut message = format!("nothing on the screen is named {}", name(locator));
 
 	if !names.is_empty() {

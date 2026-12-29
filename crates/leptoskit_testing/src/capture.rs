@@ -127,6 +127,7 @@ impl Pixels {
 		encoder.set_color(self.color);
 		encoder.set_depth(png::BitDepth::Eight);
 		encoder.set_compression(png::Compression::Fast);
+
 		encoder.write_header()?.write_image_data(&self.all)?;
 		Ok(out)
 	}
@@ -139,12 +140,14 @@ impl Pixels {
 	/// What is in `frame`, from its left and top edge to its right and bottom
 	/// one, with everything in grey that is in none of these parts.
 	pub(crate) fn keep_only(&self, parts: &[[usize; 4]], frame: [usize; 4]) -> Self {
-		/// The grey that takes the place of everything else.
-		const LEFT_OUT: u8 = 0x80;
-
 		let channels = self.color.samples();
 		// The last of two or four says how opaque the pixel is.
-		let colors = channels - usize::from(channels.is_multiple_of(2));
+		let mut grey = vec![0x80; channels];
+
+		if channels.is_multiple_of(2) {
+			grey[channels - 1] = u8::MAX;
+		}
+
 		let [left, top, right, bottom] = frame;
 		let right = right.min(self.width).max(left);
 		let mut all = Vec::with_capacity((right - left) * bottom.saturating_sub(top) * channels);
@@ -155,21 +158,12 @@ impl Pixels {
 				.filter(|[_, top, _, bottom]| (*top..*bottom).contains(&y))
 				.map(|[left, _, right, _]| *left..*right)
 				.collect();
-
-			for (x, pixel) in line
-				.chunks_exact(channels)
-				.enumerate()
-				.take(right)
-				.skip(left)
-			{
-				let start = all.len();
-				all.extend_from_slice(pixel);
-
-				if !kept.iter().any(|part| part.contains(&x)) {
-					all[start..start + colors].fill(LEFT_OUT);
-					all[start + colors..].fill(u8::MAX);
-				}
-			}
+			let pixels = line.chunks_exact(channels).enumerate();
+			let shown = pixels.take(right).skip(left).flat_map(|(x, pixel)| {
+				let is_kept = kept.iter().any(|part| part.contains(&x));
+				if is_kept { pixel } else { &grey }
+			});
+			all.extend(shown);
 		}
 
 		Self {
@@ -187,12 +181,12 @@ impl Pixels {
 		let mut all = Vec::with_capacity(width * lines.len() / by * channels);
 
 		for square in lines.chunks_exact(by) {
-			for at in 0..width * channels {
-				let first = at / channels * by * channels + at % channels;
+			for part in 0..width * channels {
+				let first = part / channels * by * channels + part % channels;
 				let sum: usize = square
 					.iter()
 					.flat_map(|line| line[first..].iter().step_by(channels).take(by))
-					.map(|part| usize::from(*part))
+					.map(|value| usize::from(*value))
 					.sum();
 				all.push((sum / (by * by)) as u8);
 			}

@@ -52,16 +52,16 @@ impl ExecutionContext {
 			&self.read_tree(&SnapshotOptions::default(), false)?.0,
 			FOLDER,
 		);
-		let (folder, name) = match split(text) {
-			Some(parts) => parts,
-			None if is_covered => {
+		let Some((folder, name)) = split(text) else {
+			if is_covered {
 				return Err(Error::Configuration(
 					"the panel's field for a folder is open over this one and takes what is typed. \
 					 `enter` goes to the folder in it, and `escape` closes it"
 						.to_owned(),
 				));
 			}
-			None => return Ok(None),
+
+			return Ok(None);
 		};
 
 		let mut field = None;
