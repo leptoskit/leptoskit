@@ -1,0 +1,57 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Build a native `wasm32-unknown-unknown` guest twice inside an offline digest-pinned container and require identical bytes
+
+Usage: leptoskit verify guest-build [OPTIONS] --repository <REPOSITORY> --commit <COMMIT> --builder-image <BUILDER_IMAGE> --package <PACKAGE> --out <OUT>
+
+Options:
+      --app-target <NAME>
+          Select a named target from the root leptoskit.toml
+
+      --repository <REPOSITORY>
+          Canonical public GitHub repository URL (`https://github.com/<owner>/<repo>`)
+
+      --commit <COMMIT>
+          Full 40-character lowercase Git commit SHA to build
+
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
+      --builder-image <BUILDER_IMAGE>
+          Digest-pinned builder container image (for example `docker.io/library/rust@sha256:...`)
+
+      --package <PACKAGE>
+          Cargo package name producing the native Wasm guest library (`cdylib`)
+
+      --feature <NAME>
+          Cargo features to enable when building the guest (repeat for multiple)
+
+      --no-default-features
+          Pass `--no-default-features` to Cargo
+
+      --rustflag <FLAG>
+          Explicit rustflags passed via `CARGO_ENCODED_RUSTFLAGS` (repeat for multiple)
+
+      --checkout <CHECKOUT>
+          Local Git clone holding `--commit` instead of fetching over HTTPS
+
+      --out <OUT>
+          Output directory receiving `bundle/app.wasm` and `guest-manifest.json`
+
+      --engine <ENGINE>
+          Container engine (`docker` or `podman`). Auto-detected when omitted
+
+          Possible values:
+          - docker: Docker
+          - podman: Podman
+
+      --json
+          Emit JSON output instead of human-readable summary lines
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version

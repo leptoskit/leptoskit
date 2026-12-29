@@ -12,6 +12,9 @@
 //! Errors encode as `-(code + 1)`, preserving -1 for pending/empty.
 //! Invalid memory ranges trap without consuming the response/event.
 
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+
 use leptoskit_bridge::Bytes;
 use leptoskit_bridge::CallId;
 use leptoskit_bridge::Error;
@@ -25,6 +28,80 @@ use crate::Access;
 use crate::Fault;
 use crate::host_trap;
 use crate::trace::Session;
+
+/// Host-owned allowlist restricting which native plugins and methods a Wasm
+/// guest may resolve or invoke.
+///
+/// Installed on [`crate::WasmHost`] via [`crate::WasmHost::set_plugin_policy`]
+/// and automatically preserved across [`crate::WasmHost::replace_guest`] so a
+/// code-push guest update can never widen its own host capabilities.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginPolicy {
+	allowed_plugins: BTreeSet<String>,
+	allowed_methods: BTreeMap<String, BTreeSet<u32>>,
+}
+
+impl PluginPolicy {
+	/// Deny-all policy: refuses every plugin until explicitly granted.
+	#[must_use]
+	pub const fn deny_all() -> Self {
+		Self {
+			allowed_plugins: BTreeSet::new(),
+			allowed_methods: BTreeMap::new(),
+		}
+	}
+
+	/// Creates a policy permitting exactly the named plugins.
+	#[must_use]
+	pub fn from_plugins<I, S>(plugins: I) -> Self
+	where
+		I: IntoIterator<Item = S>,
+		S: Into<String>,
+	{
+		Self {
+			allowed_plugins: plugins.into_iter().map(Into::into).collect(),
+			allowed_methods: BTreeMap::new(),
+		}
+	}
+
+	/// Permits `plugin` (builder style).
+	#[must_use]
+	pub fn with_plugin(mut self, plugin: impl Into<String>) -> Self {
+		self.allowed_plugins.insert(plugin.into());
+		self
+	}
+
+	/// Permits `plugin` only for the given `methods` (builder style).
+	#[must_use]
+	pub fn with_methods<I>(mut self, plugin: impl Into<String>, methods: I) -> Self
+	where
+		I: IntoIterator<Item = u32>,
+	{
+		let name = plugin.into();
+		self.allowed_plugins.insert(name.clone());
+		self.allowed_methods
+			.insert(name, methods.into_iter().collect());
+		self
+	}
+
+	/// Whether `plugin` is allowed to be resolved by the guest.
+	#[must_use]
+	pub fn allows_plugin(&self, plugin: &str) -> bool {
+		self.allowed_plugins.contains(plugin)
+	}
+
+	/// Whether `(plugin, method_id)` is allowed to be submitted by the guest.
+	#[must_use]
+	pub fn allows_method(&self, plugin: &str, method_id: u32) -> bool {
+		if !self.allows_plugin(plugin) {
+			return false;
+		}
+
+		self.allowed_methods
+			.get(plugin)
+			.is_none_or(|methods| methods.contains(&method_id))
+	}
+}
 
 /// The import module the plugin functions link under.
 pub(crate) const MODULE: &str = "leptoskit_plugins_v1";
@@ -91,10 +168,31 @@ pub(crate) fn resolve(access: &mut impl Access, ptr: i32, len: i32) -> Result<i6
 		return replayer.expect_plugin_resolve(name);
 	}
 
+	if let Some(policy) = &state.plugin_policy
+		&& !policy.allows_plugin(name)
+	{
+		let code = status(Error::PermissionDenied);
+
+		if let Some(Session::Recording(recorder)) = state.trace.as_mut() {
+			recorder.record(Input::PluginResolve {
+				name: name.to_owned(),
+				result: code,
+			});
+		}
+
+		return Ok(code);
+	}
+
 	let result = state
 		.plugins
 		.resolve(name)
 		.map_or_else(|| status(Error::Unavailable), |id| i64::from(id.0));
+
+	if result >= 0 {
+		state
+			.resolved_plugin_names
+			.insert(result as u32, name.to_owned());
+	}
 
 	if let Some(Session::Recording(recorder)) = state.trace.as_mut() {
 		if result >= 0 {
@@ -138,6 +236,28 @@ pub(crate) fn submit(
 
 	if matches!(access.state().trace.as_ref(), Some(Session::Replaying(_))) {
 		return replay_submit(access, plugin, method, ptr, len);
+	}
+
+	if let Some(policy) = &access.state().plugin_policy {
+		let allowed = access
+			.state()
+			.resolved_plugin_names
+			.get(&plugin.0)
+			.is_some_and(|name| policy.allows_method(name, method.0));
+
+		if !allowed {
+			let code = status(Error::PermissionDenied);
+
+			if let Some(Session::Recording(recorder)) = access.state_mut().trace.as_mut() {
+				recorder.record(Input::PluginSubmit {
+					plugin: plugin.0,
+					method: method.0,
+					result: code,
+				});
+			}
+
+			return Ok(code);
+		}
 	}
 
 	if let Err(error) = access.state().plugins.check_call(plugin, method, len) {

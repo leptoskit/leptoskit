@@ -23,6 +23,7 @@ pub(crate) mod audit;
 pub(crate) mod build;
 pub(crate) mod deployment;
 pub(crate) mod graph;
+pub(crate) mod guest;
 pub(crate) mod init;
 pub(crate) mod live;
 pub(crate) mod website;
@@ -41,6 +42,8 @@ pub enum VerifyCommand {
 	Live(live::LiveArgs),
 	/// Audit a project for capability contradictions, obfuscation, cloaking, and unsafe patterns.
 	Audit(audit::AuditArgs),
+	/// Build a native `wasm32-unknown-unknown` guest twice inside an offline digest-pinned container and require identical bytes.
+	GuestBuild(guest::GuestBuildArgs),
 	/// Check a graph build's exact artifacts and configuration against an
 	/// independently obtained digest. Optionally stage selected units.
 	Graph(graph::Args),
@@ -135,6 +138,7 @@ pub fn run(command: VerifyCommand) -> Result<()> {
 		VerifyCommand::Init(args) => init::run(&args)?,
 		VerifyCommand::Live(args) => live::run(&args)?,
 		VerifyCommand::Audit(args) => audit::run(&args)?,
+		VerifyCommand::GuestBuild(args) => guest::run(&args)?,
 		VerifyCommand::Graph(args) => graph::run(&args)?,
 		VerifyCommand::ApproveBackend(args) => crate::infra::approvals::sign_file(&args)?,
 		VerifyCommand::Build(args) => build::build(&args)?,
@@ -342,7 +346,8 @@ pub(crate) fn validate_secrets(names: &[String]) -> Result<()> {
 					byte == b'_'
 						|| byte.is_ascii_alphabetic()
 						|| (index > 0 && byte.is_ascii_digit())
-				}) && unique.insert(name),
+				})
+				&& unique.insert(name),
 			"secrets.json must contain unique environment variable names, never secret values or \
 			 assignments"
 		);

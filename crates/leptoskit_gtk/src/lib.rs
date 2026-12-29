@@ -38,6 +38,7 @@ mod text;
 mod theme;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod vector;
+pub mod verification;
 
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub use backend::EventListener;

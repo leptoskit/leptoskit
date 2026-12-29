@@ -169,6 +169,7 @@ pub use budget::MAX_RENDER_MUTATION_BYTES;
 pub use budget::MAX_RENDER_NODES;
 pub use budget::MAX_RENDER_PROPERTY_BYTES;
 pub use budget::MAX_RENDER_WORK;
+pub use plugins::PluginPolicy;
 pub use trace::RecordOptions;
 
 /// Fast non-cryptographic hasher for internal wire-id maps.
@@ -390,6 +391,8 @@ type Uncommitted = HashMap<i64, Option<Box<HostNode>>, FastHash>;
 #[derive(Debug, Default)]
 struct HostState {
 	plugins: leptoskit_bridge::Bridge,
+	plugin_policy: Option<PluginPolicy>,
+	resolved_plugin_names: HashMap<u32, String>,
 	nodes: HashMap<i64, HostNode, FastHash>,
 	budget: budget::RenderBudget,
 	/// Every node without a parent; a commit renders the only one.
@@ -1049,6 +1052,10 @@ impl<B: NativeBackend> WasmHost<B> {
 		}
 
 		let active_trace = self.runtime.state_mut().trace.take();
+		runtime
+			.state_mut()
+			.plugin_policy
+			.clone_from(&self.runtime.state().plugin_policy);
 
 		if let Some(mut session) = active_trace {
 			if let trace::Session::Recording(recorder) = &mut session {
@@ -1751,6 +1758,21 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// [`DEFAULT_FUEL_BUDGET`].
 	pub fn set_fuel_budget(&mut self, fuel: u64) {
 		self.fuel_budget = fuel;
+	}
+
+	/// Installs or clears a host-owned [`PluginPolicy`] allowlist governing
+	/// which plugins and methods the guest may resolve or invoke.
+	///
+	/// The policy is automatically preserved across [`Self::replace_guest`] so
+	/// code-push guest updates cannot widen host capabilities.
+	pub fn set_plugin_policy(&mut self, policy: Option<PluginPolicy>) {
+		self.runtime.state_mut().plugin_policy = policy;
+	}
+
+	/// Returns the currently active host-owned [`PluginPolicy`], if any.
+	#[must_use]
+	pub fn plugin_policy(&self) -> Option<&PluginPolicy> {
+		self.runtime.state().plugin_policy.as_ref()
 	}
 
 	/// Runs `leptoskit_main` and commits the initial tree.

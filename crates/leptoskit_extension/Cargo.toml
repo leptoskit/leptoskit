@@ -14,6 +14,7 @@ description = "Browser extensions for leptoskit apps: the surfaces' runtime and 
 
 [dependencies]
 futures = { workspace = true }
+leptoskit_codepush = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
