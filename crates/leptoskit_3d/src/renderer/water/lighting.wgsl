@@ -23,12 +23,7 @@ fn haze(color:vec3f,world_position:vec3f)->vec3f {
     return color;
 }
 
-fn sun_visibility(world_position:vec3f,normal:vec3f,view_depth:f32)->f32 {
-    return 1.;
-}
-
-// Water-specific lighting. Replace only the environment functions above
-// when the main renderer supplies irradiance and shadow visibility.
+// The main camera chooses the shadow cascade for every surface sample.
 fn direct_light(point:vec3f,normal:vec3f)->vec3f {
     let view_depth=(p.projection*vec4f(point,1.)).w;
     return p.sunlight.rgb*p.sun.w*sun_visibility(point,normal,view_depth);

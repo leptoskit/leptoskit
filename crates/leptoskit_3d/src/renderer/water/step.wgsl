@@ -144,7 +144,7 @@ fn step(@builtin(global_invocation_id) id:vec3u) {
     let sponge = smoothstep(0.,12.,min(edge.x,edge.y));
     // Fourth-order viscosity penalises grid-scale motion much more than
     // the wake. Each axis contributes up to 4². Even at the maximum
-    // pressure eigenvalue, 0.4*16/3 + 2*0.022*32 < 2*(1+0.94).
+    // pressure eigenvalue, 0.4*16/3 + 2*0.022*32 < 2*(1+0.915).
     let viscosity=0.022*(opposite-2.*lap.y);
     let change=select(courant2*pressure-viscosity,0.,prev.w>0.5);
     let drag=mix(0.94,0.9985,open_water)-shoal*0.025;

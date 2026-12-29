@@ -88,7 +88,7 @@ pub enum Reflection {
 /// Pixel and simulation budgets for the water passes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Quality {
-	/// Half-resolution mirror.
+	/// Half-width mirror with a vertically filtered reflection.
 	#[default]
 	Full,
 	/// Quarter-resolution mirror.
@@ -175,7 +175,7 @@ impl Water {
 			hulls: [Hull::zeroed(); 8],
 			hull_count: 0,
 			level: 0.,
-			high_mark: 0.,
+			high_mark: f32::NEG_INFINITY,
 			elapsed: 0.,
 			pools: [Vec4::ZERO; 16],
 			pool_count: 0,
@@ -426,11 +426,6 @@ impl Water {
 
 		let mut strokes = [Impact::zeroed(); STROKE_LIMIT];
 		strokes[..self.strokes.len()].copy_from_slice(&self.strokes);
-		let reflection = match self.reflection {
-			Reflection::Planar => 1.,
-			Reflection::ScreenSpace => 2.,
-		};
-
 		let region = self
 			.field
 			.as_ref()
@@ -453,7 +448,7 @@ impl Water {
 			eye: inv.w_axis.truncate().extend(self.level),
 			sun: sun.extend(light.intensity),
 			sunlight: Vec3::from_array(light.color).extend(self.tracked as f32),
-			absorption: self.optics.absorption.extend(reflection),
+			absorption: self.optics.absorption.extend(sun_transmission(sun.y)),
 			scatter: self.optics.scatter.extend(self.phase(9.)),
 			gust: self
 				.scroll(self.wind * 0.25)
@@ -477,7 +472,7 @@ impl Water {
 			sky_tint: self.optics.sky_tint.extend(0.),
 			grazing_tint: self.optics.grazing_tint.extend(0.),
 			shore: Vec4::new(
-				self.high_mark,
+				self.high_mark.max(self.level),
 				self.pool_count as f32,
 				self.obstacle_count as f32,
 				self.hull_count as f32,
@@ -525,11 +520,9 @@ impl ScenePass for Water {
 			eye.projection.inverse() * Vec4::new(plane.x.signum(), plane.y.signum(), 1., 1.);
 		let mut rows = eye.projection.transpose();
 		rows.z_axis = plane / plane.dot(corner).max(0.00001);
-		let scale = if self.quality == Quality::Full && gpu.capabilities().supports_compute {
-			2
-		} else {
-			4
-		};
+		// The unresolved slope footprint spreads mostly along the
+		// vertical. Keep horizontal samples for thin posts and ropes.
+		let scale_x = if self.quality == Quality::Full { 2 } else { 4 };
 
 		let [_, _, w, h] = eye.viewport;
 		Ok(Some(ViewParams {
@@ -538,8 +531,8 @@ impl ScenePass for Water {
 			viewport: [
 				0.,
 				0.,
-				(w as u32 / scale).max(1) as f32,
-				(h as u32 / scale).max(1) as f32,
+				(w as u32 / scale_x).max(1) as f32,
+				(h as u32 / 4).max(1) as f32,
 			],
 		}))
 	}
@@ -572,7 +565,8 @@ impl ScenePass for Water {
 				[1, 1]
 			},
 			format,
-			hdr && self.quality != Quality::Plain && gpu.capabilities().supports_compute,
+			(hdr && self.quality != Quality::Plain && gpu.capabilities().supports_compute)
+				.then_some(self.reflection),
 		);
 
 		if self.targets.as_ref().is_none_or(|t| t.key != key) {
@@ -580,7 +574,7 @@ impl ScenePass for Water {
 				gpu,
 				key,
 				&self.sky,
-				self.field.as_ref().filter(|_| key.3),
+				self.field.as_ref().filter(|_| key.3.is_some()),
 			));
 		}
 
@@ -642,7 +636,14 @@ impl ScenePass for Water {
 			timestamp_writes: profiler.and_then(|p| p.render_pass_timestamps("water_surface")),
 			..Default::default()
 		});
-		pass.set_pipeline(&targets.pipeline);
+		// Switching shadows must not discard the interaction history.
+		let sun = frame.sun_layout;
+		let pipeline = targets.pipelines[usize::from(sun.is_some())]
+			.get_or_insert_with(|| surface_pipeline(gpu.device(), key, &targets.layout, sun));
+		pass.set_pipeline(pipeline);
+		if sun.is_some() {
+			pass.set_bind_group(3, frame.forward_plus, &[]);
+		}
 		pass.set_bind_group(0, &targets.bindings[state], &[]);
 		pass.draw(0..3 * (1 + count as u32 * SPLASH_TRIANGLES), 0..1);
 	}
@@ -680,12 +681,13 @@ struct Params {
 	wet: [Vec4; 8],
 }
 
-type TargetKey = ([u32; 2], [u32; 2], Format, bool);
+type TargetKey = ([u32; 2], [u32; 2], Format, Option<Reflection>);
 struct Targets {
 	key: TargetKey,
 	scene: SampledScene,
 	reflection: SampledScene,
-	pipeline: wgpu::RenderPipeline,
+	layout: wgpu::BindGroupLayout,
+	pipelines: [Option<wgpu::RenderPipeline>; 2],
 	uniform: wgpu::Buffer,
 	bindings: [wgpu::BindGroup; 2],
 	sim: Option<Simulation>,
@@ -711,55 +713,157 @@ fn bind(
 	})
 }
 
+// One R8 lattice for all the noise bands. The 512-cell period is also
+// used for phase reduction, so wrapping a moving band cannot make it jump.
+fn lattice(gpu: &Gpu) -> wgpu::TextureView {
+	use wgpu::util::DeviceExt;
+	let mut state = 0x60ff_8711u32;
+	let texels: Vec<_> = (0..512 * 512)
+		.map(|_| {
+			state ^= state << 13;
+			state ^= state >> 17;
+			state ^= state << 5;
+			state.to_be_bytes()[0]
+		})
+		.collect();
+	gpu.device()
+		.create_texture_with_data(
+			gpu.queue(),
+			&wgpu::TextureDescriptor {
+				label: Some("water noise"),
+				size: wgpu::Extent3d {
+					width: 512,
+					height: 512,
+					depth_or_array_layers: 1,
+				},
+				mip_level_count: 1,
+				sample_count: 1,
+				dimension: wgpu::TextureDimension::D2,
+				format: Format::R8Unorm,
+				usage: Usage::TEXTURE_BINDING,
+				view_formats: &[],
+			},
+			wgpu::util::TextureDataOrder::LayerMajor,
+			&texels,
+		)
+		.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+// Unpolarised transmission at the air-water interface (n = 1.333).
+fn sun_transmission(cosine: f32) -> f32 {
+	let c = cosine.clamp(0., 1.);
+	const INDEX: f32 = 1.333;
+	let transmitted = (1. - (1. - c * c) / (INDEX * INDEX)).sqrt();
+	let s = (c - INDEX * transmitted) / (c + INDEX * transmitted);
+	let p = (INDEX * c - transmitted) / (INDEX * c + transmitted);
+	1. - f32::midpoint(s * s, p * p)
+}
+
+fn surface_layout(device: &wgpu::Device, plain: bool) -> wgpu::BindGroupLayout {
+	use crate::gpu::{sampler_entry, texture_entry, uniform_entry};
+	use wgpu::{ShaderStages as S, TextureSampleType as T, TextureViewDimension as D};
+	let filtered = T::Float { filterable: true };
+	let sampled = |n| texture_entry(n, S::FRAGMENT, filtered, D::D2);
+	let both = S::VERTEX | S::FRAGMENT;
+	let mut entries = vec![
+		uniform_entry(0, both, false),
+		wgpu::BindGroupLayoutEntry {
+			visibility: both,
+			..sampler_entry(1)
+		},
+		sampled(2),
+		texture_entry(3, S::FRAGMENT, T::Depth, D::D2),
+		texture_entry(5, both, filtered, D::D2),
+	];
+	if plain {
+		entries.push(wgpu::BindGroupLayoutEntry {
+			ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+			..sampler_entry(4)
+		});
+	} else {
+		entries.extend([sampled(4), sampled(6), sampled(7), sampler_entry(8)]);
+	}
+	device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+		label: Some("water inputs"),
+		entries: &entries,
+	})
+}
+
+fn surface_pipeline(
+	device: &wgpu::Device,
+	key: TargetKey,
+	inputs: &wgpu::BindGroupLayout,
+	shadows: Option<&wgpu::BindGroupLayout>,
+) -> wgpu::RenderPipeline {
+	let groups = [Some(inputs), None, None, shadows];
+	let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+		label: Some("water"),
+		bind_group_layouts: if shadows.is_some() {
+			&groups
+		} else {
+			&groups[..1]
+		},
+		immediate_size: 0,
+	});
+	let shadow_source = if shadows.is_some() {
+		include_str!("../shader/shadows_cascaded.wgsl")
+	} else {
+		include_str!("../shader/shadows_none.wgsl")
+	};
+	let surface = if key.3.is_some() {
+		include_str!("water.wgsl")
+	} else {
+		include_str!("water/plain.wgsl")
+	};
+	let source = [
+		include_str!("water/common.wgsl"),
+		shadow_source,
+		include_str!("water/lighting.wgsl"),
+		surface,
+	]
+	.concat();
+	let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+		label: Some("water"),
+		source: wgpu::ShaderSource::Wgsl(source.into()),
+	});
+	device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+		label: Some("water"),
+		layout: Some(&layout),
+		vertex: wgpu::VertexState {
+			module: &shader,
+			entry_point: Some("vs"),
+			compilation_options: wgpu::PipelineCompilationOptions::default(),
+			buffers: &[],
+		},
+		primitive: wgpu::PrimitiveState::default(),
+		depth_stencil: None,
+		multisample: wgpu::MultisampleState::default(),
+		fragment: Some(wgpu::FragmentState {
+			module: &shader,
+			entry_point: Some(if key.3 == Some(Reflection::ScreenSpace) {
+				"fs_screen"
+			} else {
+				"fs"
+			}),
+			compilation_options: wgpu::PipelineCompilationOptions::default(),
+			targets: &[Some(wgpu::ColorTargetState {
+				format: key.2,
+				blend: key.3.is_some().then_some(wgpu::BlendState::ALPHA_BLENDING),
+				write_mask: wgpu::ColorWrites::ALL,
+			})],
+		}),
+		multiview_mask: None,
+		cache: None,
+	})
+}
+
 impl Targets {
 	fn new(gpu: &Gpu, key: TargetKey, sky: &wgpu::TextureView, field: Option<&Field>) -> Self {
 		let device = gpu.device();
 		let scene = SampledScene::new(gpu, key.0, key.2, true);
 		let reflection = SampledScene::new(gpu, key.1, key.2, false);
 
-		let source = if key.3 {
-			concat!(
-				include_str!("water/common.wgsl"),
-				include_str!("water/lighting.wgsl"),
-				include_str!("water.wgsl")
-			)
-		} else {
-			concat!(
-				include_str!("water/common.wgsl"),
-				include_str!("water/lighting.wgsl"),
-				include_str!("water/plain.wgsl")
-			)
-		};
-
-		let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-			label: Some("water"),
-			source: wgpu::ShaderSource::Wgsl(source.into()),
-		});
-		let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-			label: Some("water"),
-			layout: None,
-			vertex: wgpu::VertexState {
-				module: &shader,
-				entry_point: Some("vs"),
-				compilation_options: wgpu::PipelineCompilationOptions::default(),
-				buffers: &[],
-			},
-			primitive: wgpu::PrimitiveState::default(),
-			depth_stencil: None,
-			multisample: wgpu::MultisampleState::default(),
-			fragment: Some(wgpu::FragmentState {
-				module: &shader,
-				entry_point: Some("fs"),
-				compilation_options: wgpu::PipelineCompilationOptions::default(),
-				targets: &[Some(wgpu::ColorTargetState {
-					format: key.2,
-					blend: key.3.then_some(wgpu::BlendState::ALPHA_BLENDING),
-					write_mask: wgpu::ColorWrites::ALL,
-				})],
-			}),
-			multiview_mask: None,
-			cache: None,
-		});
+		let layout = surface_layout(device, key.3.is_none());
 		let uniform = device.create_buffer(&wgpu::BufferDescriptor {
 			label: Some("water parameters"),
 			size: size_of::<Params>() as u64,
@@ -779,11 +883,21 @@ impl Targets {
 			compare: Some(wgpu::CompareFunction::LessEqual),
 			..Default::default()
 		});
+		let noise = key.3.map(|_| {
+			let repeat = device.create_sampler(&wgpu::SamplerDescriptor {
+				address_mode_u: wgpu::AddressMode::Repeat,
+				address_mode_v: wgpu::AddressMode::Repeat,
+				mag_filter: wgpu::FilterMode::Linear,
+				min_filter: wgpu::FilterMode::Linear,
+				..Default::default()
+			});
+			(lattice(gpu), repeat)
+		});
 		let bindings = std::array::from_fn(|i| {
-			if !key.3 {
+			let Some((noise, repeat)) = &noise else {
 				return bind(
 					device,
-					&pipeline.get_bind_group_layout(0),
+					&layout,
 					&[
 						uniform.as_entire_binding(),
 						Sampler(&sampler),
@@ -793,11 +907,11 @@ impl Targets {
 						TextureView(sky),
 					],
 				);
-			}
+			};
 
 			bind(
 				device,
-				&pipeline.get_bind_group_layout(0),
+				&layout,
 				&[
 					uniform.as_entire_binding(),
 					Sampler(&sampler),
@@ -806,6 +920,8 @@ impl Targets {
 					TextureView(&reflection.color),
 					TextureView(sky),
 					TextureView(sim.as_ref().map_or(&reflection.color, |s| &s.states[i])),
+					TextureView(noise),
+					Sampler(repeat),
 				],
 			)
 		});
@@ -813,7 +929,8 @@ impl Targets {
 			key,
 			scene,
 			reflection,
-			pipeline,
+			layout,
+			pipelines: [None, None],
 			uniform,
 			bindings,
 			sim,

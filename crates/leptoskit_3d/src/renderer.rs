@@ -598,6 +598,7 @@ struct FramePass<'a> {
 	knockout_discard: Option<&'a [wgpu::RenderPipeline; 6]>,
 	globals: &'a wgpu::BindGroup,
 	forward_plus: Option<&'a wgpu::BindGroup>,
+	sun_layout: Option<&'a wgpu::BindGroupLayout>,
 	background: Option<&'a wgpu::BindGroup>,
 	assets: &'a [Arc<GpuAsset>],
 	draws: &'a [Draw],
@@ -1997,6 +1998,7 @@ impl Renderer {
 			self.plan_modern_render_graph(use_forward_plus, use_hdr_post, [width, height]);
 
 		// 1. Modern Forward+ pre-passes: GPU Clustered light culling + CSM/local shadow maps.
+		let mut sun_layout = None;
 		let forward_plus_bg = if use_forward_plus {
 			let primary_view = &views[0];
 			let data_view = &self.data.as_ref().expect("data uploaded").1;
@@ -2015,6 +2017,9 @@ impl Renderer {
 				.modern_lighting
 				.as_mut()
 				.expect("modern lighting initialized");
+			if effect.is_some() && self.shadow_config.enabled {
+				sun_layout = Some(ml.group3_layout.clone());
+			}
 			let bg = ml.prepare_and_record(
 				&self.gpu,
 				&mut encoder,
@@ -2052,6 +2057,7 @@ impl Renderer {
 			knockout_discard,
 			globals,
 			forward_plus: forward_plus_bg,
+			sun_layout: sun_layout.as_ref(),
 			background,
 			assets: &self.scratch.assets,
 			draws: &self.scratch.draws,
