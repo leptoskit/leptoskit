@@ -2,6 +2,7 @@
 //! and for the scenes and files they build. The host sanitizes every op
 //! before applying it.
 
+use crate::contact_shadows::ContactShadows;
 use crate::local_exposure::LocalExposure;
 use crate::protocol::*;
 
@@ -115,6 +116,8 @@ pub const MIN_CSM_RESOLUTION: u32 = 256;
 const MAX_STOPS: f32 = 20.0;
 /// The most stops that local exposure changes anything by.
 const MAX_LIFT: f32 = 8.0;
+/// The furthest that contact shadows look, in metres.
+const MAX_CONTACT: f32 = 5.0;
 /// The least share of a picture's width that counts as surroundings.
 const MIN_SURROUNDINGS: f32 = 0.005;
 
@@ -595,6 +598,7 @@ impl PostProcessConfig {
 			tonemap: self.tonemap,
 			anti_aliasing: self.anti_aliasing,
 			local_exposure: self.local_exposure.map(LocalExposure::sanitized),
+			contact_shadows: self.contact_shadows.map(ContactShadows::sanitized),
 			bloom: BloomConfig {
 				enabled: self.bloom.enabled,
 				threshold: bounded(self.bloom.threshold, 0.0, MAX_INTENSITY),
@@ -614,6 +618,18 @@ impl PostProcessConfig {
 				),
 				key_value: bounded(self.auto_exposure.key_value, 0.01, 2.0),
 			},
+		}
+	}
+}
+
+impl ContactShadows {
+	/// Bounds both distances. The passes look no further than a few hundred
+	/// pixels, so more than this would only make them miss what is near.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		Self {
+			sky: bounded(self.sky, 0.0, MAX_CONTACT),
+			sun: bounded(self.sun, 0.0, MAX_CONTACT),
 		}
 	}
 }

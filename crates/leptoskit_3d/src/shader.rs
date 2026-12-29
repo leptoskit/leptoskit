@@ -2,8 +2,9 @@
 //!
 //! A variant is a list of modules, joined in order. What differs between
 //! variants is a whole module, never an edit to another module's text, so a
-//! change to one cannot silently break the others. `docs/agents/3d.md` says
-//! which module holds what, and how to add a variant.
+//! change to one cannot silently break the others. [`EXACT_CLIP`] is the only
+//! exception. `docs/agents/3d.md` says which module holds what, and how to add a
+//! variant.
 
 /// One WGSL file in `shader/`.
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +21,15 @@ macro_rules! module {
 		}
 	};
 }
+
+/// How `vertex.wgsl` declares where a vertex is on screen, and how a shader does
+/// that comes to the same place as another one to the last bit. Without that, the
+/// depth drawn before the scene hides bits of what is drawn over it. WGSL has no
+/// way to choose an attribute, or to share the fields of a struct.
+const EXACT_CLIP: [&str; 2] = [
+	"struct Varyings {\n\t@builtin(position) clip:",
+	"struct Varyings {\n\t@builtin(position) @invariant clip:",
+];
 
 /// The modules every variant has.
 const COMMON: [Module; 15] = [
@@ -71,6 +81,9 @@ pub(crate) enum MeshShader {
 	/// [`Self::Forward`] with cascaded shadow maps and clustered punctual
 	/// lights, read from `@group(3)`.
 	Clustered,
+	/// [`Self::Clustered`] with contact shadows, drawn over the depth that
+	/// [`depth_first_source`] draws.
+	Contact,
 	/// [`Self::Forward`] drawing both eyes in one `MULTIVIEW` pass.
 	Stereo,
 }
@@ -78,17 +91,20 @@ pub(crate) enum MeshShader {
 impl MeshShader {
 	/// Every variant, for the tests.
 	#[cfg(all(test, not(target_arch = "wasm32")))]
-	pub const ALL: [Self; 3] = [Self::Forward, Self::Clustered, Self::Stereo];
+	pub const ALL: [Self; 4] = [Self::Forward, Self::Clustered, Self::Contact, Self::Stereo];
 
 	/// The modules this variant is made of, in order, for `surface`.
 	pub fn modules(self, surface: SurfaceKind) -> impl Iterator<Item = Module> {
+		const CONTACT: [Module; 2] = [module!("contact_map.wgsl"), module!("contact.wgsl")];
+		const NO_CONTACT: [Module; 1] = [module!("contact_none.wgsl")];
+
 		let own = match self {
 			Self::Forward => [
 				module!("view_mono.wgsl"),
 				module!("shadows_none.wgsl"),
 				module!("lights_none.wgsl"),
 			],
-			Self::Clustered => [
+			Self::Clustered | Self::Contact => [
 				module!("view_mono.wgsl"),
 				module!("shadows_cascaded.wgsl"),
 				module!("lights_clustered.wgsl"),
@@ -100,12 +116,29 @@ impl MeshShader {
 			],
 		};
 
-		COMMON.into_iter().chain([surface.module()]).chain(own)
+		let contact: &[Module] = if self == Self::Contact {
+			&CONTACT
+		} else {
+			&NO_CONTACT
+		};
+
+		COMMON
+			.into_iter()
+			.chain([surface.module()])
+			.chain(own)
+			.chain(contact.iter().copied())
 	}
 
 	/// This variant's WGSL for `surface`.
 	pub fn source(self, surface: SurfaceKind) -> String {
-		join(self.modules(surface))
+		let source = join(self.modules(surface));
+
+		if self == Self::Contact {
+			let [clip, exact] = EXACT_CLIP;
+			source.replacen(clip, exact, 1)
+		} else {
+			source
+		}
 	}
 }
 
@@ -118,6 +151,23 @@ pub(crate) fn motion_source() -> String {
 		module!("vertex.wgsl"),
 		module!("motion.wgsl"),
 	])
+}
+
+/// Draws the scene's depth before anything is lit.
+pub(crate) fn depth_first_source() -> String {
+	join([
+		module!("sky.wgsl"),
+		module!("globals.wgsl"),
+		module!("inputs.wgsl"),
+		module!("vertex.wgsl"),
+		module!("material.wgsl"),
+		module!("depth_first.wgsl"),
+	])
+}
+
+/// Finds how much light what is close to each surface keeps from it.
+pub(crate) fn contact_search_source() -> String {
+	join([module!("contact_map.wgsl"), module!("contact_search.wgsl")])
 }
 
 /// Draws the map of the clouds' noise.

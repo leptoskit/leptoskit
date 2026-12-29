@@ -124,7 +124,9 @@ fn compile(variant: MeshShader) -> (naga::Module, ModuleInfo) {
 
 fn compile_for(variant: MeshShader, surface: SurfaceKind) -> (naga::Module, ModuleInfo) {
 	let capabilities = match variant {
-		MeshShader::Forward | MeshShader::Clustered => Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+		MeshShader::Forward | MeshShader::Clustered | MeshShader::Contact => {
+			Capabilities::SHADER_FLOAT16_IN_FLOAT32
+		}
 		MeshShader::Stereo => Capabilities::SHADER_FLOAT16_IN_FLOAT32 | Capabilities::MULTIVIEW,
 	};
 	let modules: Vec<Module> = variant.modules(surface).collect();
@@ -458,8 +460,12 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 	.concat();
 	let ground = MeshShader::Clustered.source(SurfaceKind::Ground);
 	let motion = super::motion_source();
-	let shaders: [(&str, &str); 18] = [
+	let depth_first = super::depth_first_source();
+	let contact_search = super::contact_search_source();
+	let shaders: [(&str, &str); 20] = [
 		("motion.wgsl", &motion),
+		("depth_first.wgsl", &depth_first),
+		("contact_search.wgsl", &contact_search),
 		("over_time.wgsl", include_str!("../over_time.wgsl")),
 		("water.wgsl", &water),
 		(
@@ -489,13 +495,34 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 		translate_modern(name, source, &PipelineConstants::default());
 	}
 
-	for (name, source, constants) in each_set(MeshShader::Clustered) {
-		translate_modern(&name, &source, &constants);
-	}
-
 	// The pipelines for scenes with lamps and no shadows.
 	let without = PipelineConstants::from_iter([("SHADOW_MAPS".into(), 0.0)]);
-	translate_modern("shader_forward_plus.wgsl", &forward_plus, &without);
+
+	for shader in [MeshShader::Clustered, MeshShader::Contact] {
+		for (name, source, constants) in each_set(shader) {
+			translate_modern(&name, &source, &constants);
+		}
+
+		let source = shader.source(SurfaceKind::Material);
+		translate_modern(&format!("{shader:?} without shadows"), &source, &without);
+	}
+}
+
+/// Meshes with contact shadows are drawn over a depth that another shader drew.
+/// Every other shader stays as it is, to the last bit.
+#[test]
+fn only_what_is_drawn_twice_has_exact_positions() {
+	for variant in MeshShader::ALL {
+		for surface in SurfaceKind::ALL {
+			let source = variant.source(surface);
+			let exact = usize::from(variant == MeshShader::Contact);
+			assert_eq!(source.matches("@invariant").count(), exact, "{variant:?}");
+		}
+	}
+
+	let depth_first = super::depth_first_source();
+	let positions = depth_first.matches("@builtin(position) @invariant").count();
+	assert_eq!(positions, 3, "whole, skinned, and cut out");
 }
 
 /// Water, haze, and particles have shaders of their own, and light them with

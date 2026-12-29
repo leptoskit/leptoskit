@@ -421,6 +421,35 @@ fn local_exposure_is_kept_within_bounds() {
 	);
 }
 
+fn contact_shadows(sky: f32, sun: f32) -> PostProcessConfig {
+	PostProcessConfig {
+		contact_shadows: Some(ContactShadows { sky, sun }),
+		..PostProcessConfig::default()
+	}
+}
+
+#[test]
+fn contact_shadows_round_trip() {
+	let ops = [Op::SetPostProcess(contact_shadows(0.25, 0.0))];
+	let bytes = encode_ops(&ops);
+	assert_eq!(decode_ops(&bytes).unwrap(), ops);
+
+	for length in 0..bytes.len() {
+		assert!(decode_ops(&bytes[..length]).is_err());
+	}
+}
+
+#[test]
+fn contact_shadows_are_kept_within_bounds() {
+	let sanitized = |sky, sun| contact_shadows(sky, sun).sanitized();
+	assert_eq!(sanitized(0.5, 0.2), contact_shadows(0.5, 0.2));
+	assert_eq!(sanitized(-1.0, 900.0), contact_shadows(0.0, 5.0));
+	assert_eq!(
+		sanitized(f32::NAN, f32::INFINITY),
+		contact_shadows(0.0, 0.0)
+	);
+}
+
 #[test]
 fn every_event_round_trips() {
 	let events = every_event();
@@ -483,9 +512,9 @@ fn malformed_batches_are_rejected() {
 	bytes[9] = 200;
 	assert_eq!(decode_ops(&bytes), Err(DecodeError("an unknown op")));
 
-	// Anti-aliasing of an unknown kind, which is the last byte but one.
+	// Anti-aliasing of an unknown kind, which is the last byte but two.
 	let mut bytes = encode_ops(&[Op::SetPostProcess(PostProcessConfig::default())]);
-	let place = bytes.len() - 2;
+	let place = bytes.len() - 3;
 	bytes[place] = 2;
 	assert_eq!(
 		decode_ops(&bytes),
@@ -494,7 +523,7 @@ fn malformed_batches_are_rejected() {
 
 	// More points than a curve has room for.
 	let mut bytes = encode_ops(&[local_exposure(LiftCurve::new(&[]))]);
-	let place = bytes.len() - 5 * size_of::<f32>() - 1;
+	let place = bytes.len() - 5 * size_of::<f32>() - 2;
 	bytes[place] = MAX_LIFT_POINTS as u8 + 1;
 	assert_eq!(
 		decode_ops(&bytes),

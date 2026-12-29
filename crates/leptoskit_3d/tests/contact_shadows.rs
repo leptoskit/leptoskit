@@ -1,0 +1,640 @@
+//! Draws things that touch, and checks how much light reaches where they do.
+//! Machines with no GPU adapter, or one without HDR post-processing, skip these
+//! tests.
+#![cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
+
+mod support;
+
+use std::sync::Arc;
+
+use leptoskit_3d::glam::Mat4;
+use leptoskit_3d::glam::Quat;
+use leptoskit_3d::glam::Vec2;
+use leptoskit_3d::glam::Vec3;
+use leptoskit_3d::glam::camera::rh::proj::directx::perspective;
+use leptoskit_3d::glam::camera::rh::view::look_at_mat3;
+use leptoskit_3d::glam::camera::rh::view::look_at_mat4;
+use leptoskit_3d::water::Water;
+use leptoskit_3d::*;
+use support::card::linear;
+use support::fixture;
+
+const WIDTH: u32 = 512;
+const HEIGHT: u32 = 384;
+const FIELD_OF_VIEW: f32 = 0.7;
+const SECONDS: f32 = 1.0 / 60.0;
+const PASSES: [&str; 4] = ["depth_first", "contact_far", "contact_near", "contact_even"];
+
+const NATURAL: ContactShadows = ContactShadows::natural();
+/// The passes run, and find nothing.
+const NONE_FOUND: ContactShadows = ContactShadows { sky: 0.0, sun: 0.0 };
+
+/// Light from all sides, and none from the sun.
+const SKY: Light = Light {
+	direction: [0.0, -1.0, 0.0],
+	color: [1.0; 3],
+	intensity: 0.0,
+	ambient: 1.0,
+	shadow: 0.0,
+	camera_space: false,
+};
+
+fn gpu() -> Option<&'static Gpu> {
+	support::card::gpu().filter(|gpu| {
+		let caps = gpu.capabilities();
+		caps.is_modern() && caps.supports_compute && caps.supports_hdr_rgba16f_render
+	})
+}
+
+fn grey() -> ProceduralMaterial {
+	ProceduralMaterial::new()
+		.base_color([0.4, 0.4, 0.4, 1.0])
+		.roughness(1.0)
+}
+
+/// Bytes of RGBA, row by row.
+type Picture = Vec<u8>;
+
+struct Scene {
+	renderer: Renderer,
+	eye: Vec3,
+	at: Vec3,
+	nodes: u32,
+}
+
+impl Scene {
+	/// Bare ground in `light`, seen from `eye`.
+	fn new(gpu: &Gpu, light: Light, eye: [f32; 3], at: [f32; 3]) -> Self {
+		let mut scene = Self {
+			renderer: Renderer::new(gpu),
+			eye: eye.into(),
+			at: at.into(),
+			nodes: 0,
+		};
+		scene.apply([
+			Op::SetLight(light),
+			Op::SetBackdrop(Backdrop::Color([0.5, 0.5, 0.5, 1.0])),
+		]);
+		scene.add(&Asset::plane(12.0, 12.0, 1, grey()), Transform::IDENTITY);
+		scene.look();
+		scene
+	}
+
+	fn apply(&mut self, ops: impl IntoIterator<Item = Op>) {
+		self.renderer.world_mut().apply(ops);
+	}
+
+	fn look(&mut self) {
+		let turned = look_at_mat3(self.eye, self.at, Vec3::Y).transpose();
+		let transform = Transform::from_translation(self.eye.x, self.eye.y, self.eye.z)
+			.with_rotation(Quat::from_mat3(&turned).to_array());
+		self.apply([Op::SetCamera {
+			transform,
+			fov_y: FIELD_OF_VIEW,
+			near: 0.05,
+			far: 60.0,
+		}]);
+	}
+
+	fn add(&mut self, asset: &Asset, transform: Transform) -> NodeId {
+		self.nodes += 1;
+		let (node, id) = (NodeId(self.nodes), AssetId(self.nodes));
+		self.apply([
+			Op::LoadAsset {
+				asset: id,
+				path: format!("models/{}.glb", id.0),
+			},
+			Op::Spawn {
+				node,
+				asset: Some(id),
+				parent: None,
+			},
+			Op::SetTransform { node, transform },
+		]);
+		let world = self.renderer.world_mut();
+		world.take_loads();
+		world.asset_loaded(id, Ok(Arc::new(asset.clone())));
+		node
+	}
+
+	/// A block of this size around `middle`.
+	fn block(&mut self, size: [f32; 3], [x, y, z]: [f32; 3]) -> NodeId {
+		let place = Transform::from_translation(x, y, z);
+		self.add(&Asset::box_mesh(size, grey()), place)
+	}
+
+	fn close_things(&mut self, contact_shadows: Option<ContactShadows>) {
+		self.post(PostProcessConfig {
+			contact_shadows,
+			..smooth()
+		});
+	}
+
+	fn post(&mut self, config: PostProcessConfig) {
+		self.apply([Op::SetPostProcess(config)]);
+	}
+
+	/// The finished picture.
+	fn draw(&mut self, contact_shadows: Option<ContactShadows>) -> Picture {
+		self.close_things(contact_shadows);
+		self.finished()
+	}
+
+	fn finished(&mut self) -> Picture {
+		self.renderer.advance(0.0);
+		self.renderer.render_to_rgba(WIDTH, HEIGHT).unwrap()
+	}
+
+	/// The next frame, whatever it's mixed with.
+	fn next(&mut self, water: Option<&mut Water>) -> Picture {
+		let texture = self.renderer.offscreen(WIDTH, HEIGHT).unwrap();
+		let color = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let target = RenderTarget::new(&color, wgpu::TextureFormat::Rgba8Unorm, WIDTH, HEIGHT);
+		self.renderer.advance(SECONDS);
+
+		match water {
+			Some(water) => self.renderer.render_with_water(&target, water),
+			None => self.renderer.render(&target),
+		}
+		.unwrap();
+		self.renderer.read_back(&texture).unwrap()
+	}
+
+	/// What share of its light each pixel keeps with contact shadows.
+	fn shares(&mut self, contact_shadows: ContactShadows) -> Shares {
+		let without = self.draw(None);
+		let with = self.draw(Some(contact_shadows));
+		assert!(self.has_passes());
+		self.shares_of(&with, &without)
+	}
+
+	fn shares_of(&self, with: &[u8], without: &[u8]) -> Shares {
+		let shares = with.iter().zip(without).step_by(4);
+		Shares {
+			shares: shares
+				.map(|(with, without)| light(*with) / light(*without))
+				.collect(),
+			to_picture: perspective(FIELD_OF_VIEW, WIDTH as f32 / HEIGHT as f32, 0.05, 60.0)
+				* look_at_mat4(self.eye, self.at, Vec3::Y),
+		}
+	}
+
+	fn has_passes(&self) -> bool {
+		let passes = &self.renderer.last_frame_profile().pass_names;
+		let found = PASSES.map(|name| passes.iter().any(|pass| pass == name));
+		assert!(found == [true; 4] || found == [false; 4], "{passes:?}");
+		found[0]
+	}
+}
+
+/// Frames mixed over time, with a curve that can be undone.
+fn smooth() -> PostProcessConfig {
+	PostProcessConfig {
+		hdr: true,
+		tonemap: ToneMapper::Reinhard,
+		anti_aliasing: AntiAliasing::OverTime,
+		..PostProcessConfig::default()
+	}
+}
+
+/// The light that Reinhard's curve made a byte of.
+fn light(byte: u8) -> f32 {
+	let shown = linear(byte);
+	shown / (1.0 - shown).max(0.01)
+}
+
+/// What share of its light each pixel keeps, and where places are in the picture.
+struct Shares {
+	shares: Vec<f32>,
+	to_picture: Mat4,
+}
+
+impl Shares {
+	fn pixel(&self, place: [f32; 3]) -> [i32; 2] {
+		let across = self.to_picture.project_point3(place.into()).truncate();
+		let pixel = (across * Vec2::new(0.5, -0.5) + 0.5) * Vec2::new(WIDTH as f32, HEIGHT as f32);
+		[pixel.x as i32, pixel.y as i32]
+	}
+
+	fn at(&self, place: [f32; 3]) -> f32 {
+		self.beside(place, 0)
+	}
+
+	/// The share `right` pixels to the right of a place.
+	fn beside(&self, place: [f32; 3], right: i32) -> f32 {
+		let [x, y] = self.pixel(place);
+		let x = x + right;
+		assert!((0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y));
+		self.shares[(y * WIDTH as i32 + x) as usize]
+	}
+}
+
+/// How much of the sky a surface sees that a wall stands on at `distance`, if only
+/// what is within `reach` counts.
+fn sky_beside_a_wall(distance: f32, reach: f32) -> f32 {
+	let share = (distance / reach).min(1.0);
+	1.0 - (share.acos() - share * (1.0 - share * share).sqrt()) / std::f32::consts::PI
+}
+
+/// How far two pictures are apart on average, by their squares, out of 255.
+fn apart(one: &[u8], other: &[u8]) -> f32 {
+	let squares = one
+		.iter()
+		.zip(other)
+		.map(|(a, b)| (f32::from(*a) - f32::from(*b)).powi(2));
+	(squares.sum::<f32>() / one.len() as f32).sqrt()
+}
+
+#[test]
+fn a_corner_gets_as_much_of_the_sky_as_it_sees() {
+	let Some(gpu) = gpu() else { return };
+	let mut scene = Scene::new(gpu, SKY, [0.4, 1.3, 1.6], [0.0, 0.3, -0.4]);
+	scene.block([4.0, 2.0, 0.2], [0.0, 1.0, -0.6]);
+	let shares = scene.shares(NATURAL);
+
+	for distance in [0.02, 0.1, 0.2, 0.3, 0.4, 0.6, 0.8] {
+		let wanted = sky_beside_a_wall(distance, NATURAL.sky);
+
+		for (what, found) in [
+			("the ground", shares.at([0.0, 0.0, distance - 0.5])),
+			("the wall", shares.at([0.1, distance, -0.5])),
+		] {
+			println!("{what} at {distance}: {found} of {wanted}");
+			assert!(
+				(found - wanted).abs() < 0.1,
+				"{what} at {distance}: {found} is not {wanted}"
+			);
+		}
+	}
+}
+
+#[test]
+fn a_shorter_reach_shades_less_of_the_ground() {
+	const SHORT: f32 = 0.15;
+
+	let Some(gpu) = gpu() else { return };
+	let mut scene = Scene::new(gpu, SKY, [0.4, 1.3, 1.6], [0.0, 0.3, -0.4]);
+	scene.block([4.0, 2.0, 0.2], [0.0, 1.0, -0.6]);
+	let shares = scene.shares(ContactShadows {
+		sky: SHORT,
+		..NATURAL
+	});
+	assert!(shares.at([0.0, 0.0, -0.48]) < 0.7);
+	assert!(shares.at([0.0, 0.0, -0.48 + SHORT]) > 0.97);
+}
+
+/// The dark rim that shade in screen space is known for.
+#[test]
+fn nothing_far_behind_a_thing_gets_a_rim() {
+	let Some(gpu) = gpu() else { return };
+	let mut scene = Scene::new(gpu, SKY, [0.0, 1.0, 2.5], [0.0, 0.8, 0.0]);
+	scene.block([0.3, 1.6, 0.3], [0.0, 0.8, 0.0]);
+	scene.block([8.0, 4.0, 0.2], [0.0, 2.0, -1.6]);
+	let shares = scene.shares(NATURAL);
+	let edge = [0.15, 1.0, 0.15];
+	let mut least = 1.0_f32;
+
+	for right in 2..30 {
+		least = least.min(shares.beside(edge, right));
+	}
+
+	assert!(least > 0.97, "the wall behind it keeps {least}");
+	let own = shares.beside(edge, -3);
+	assert!(own > 0.97, "it keeps {own} at its own edge");
+	let foot = shares.at([0.0, 0.0, 0.17]);
+	assert!(foot < 0.7, "the ground at its foot keeps {foot}");
+}
+
+/// A leaf or a strand of hair hides little, though nobody can see how thick it is.
+#[test]
+fn a_twig_before_a_wall_casts_no_slab() {
+	const WIDE: f32 = 0.02;
+
+	let Some(gpu) = gpu() else { return };
+	let mut scene = Scene::new(gpu, SKY, [0.0, 1.0, 2.0], [0.0, 1.0, 0.0]);
+	scene.block([8.0, 4.0, 0.2], [0.0, 1.0, -0.1]);
+	scene.block([WIDE, 4.0, WIDE], [0.0, 1.0, 0.2]);
+	let shares = scene.shares(NATURAL);
+
+	for (x, least) in [(0.1, 0.9), (0.15, 0.95), (0.2, 0.97)] {
+		let share = shares.at([x, 1.0, 0.0]);
+		assert!(share > least, "the wall keeps {share} at {x}");
+	}
+}
+
+#[test]
+fn a_pebble_hides_the_sun_right_beside_it() {
+	const SIDE: f32 = 0.04;
+
+	let Some(gpu) = gpu() else { return };
+	let sun = Light {
+		direction: [0.866, -0.5, 0.0],
+		intensity: 2.0,
+		ambient: 0.0,
+		..SKY
+	};
+	// Without shadow maps, so that this is all there is.
+	let mut scene = Scene::new(gpu, sun, [0.0, 0.5, 0.5], [0.0, 0.0, 0.0]);
+	scene.block([SIDE; 3], [0.0, SIDE / 2.0, 0.0]);
+	let shares = scene.shares(NATURAL);
+	let behind = shares.at([0.045, 0.0, 0.0]);
+	assert!(behind < 0.2, "{behind} of the sun reaches its shade");
+
+	for x in [-0.15, -0.05, 0.12, 0.2] {
+		let share = shares.at([x, 0.0, 0.0]);
+		assert!(share > 0.97, "{share} of the sun reaches {x}");
+	}
+
+	let blind = scene.shares(ContactShadows {
+		sun: 0.0,
+		..NATURAL
+	});
+	assert!(blind.at([0.045, 0.0, 0.0]) > 0.97);
+}
+
+/// The sun's own light isn't what is close to a surface keeps from it.
+#[test]
+fn what_is_close_leaves_the_sun_alone() {
+	let Some(gpu) = gpu() else { return };
+	let sun = Light {
+		direction: [0.0, -1.0, -0.3],
+		intensity: 2.0,
+		ambient: 0.0,
+		..SKY
+	};
+	let mut scene = Scene::new(gpu, sun, [0.4, 1.3, 1.6], [0.0, 0.3, -0.4]);
+	scene.block([4.0, 2.0, 0.2], [0.0, 1.0, -0.6]);
+	let shares = scene.shares(NATURAL);
+
+	for distance in [0.02, 0.1, 0.3] {
+		let share = shares.at([0.0, 0.0, distance - 0.5]);
+		assert!(
+			share > 0.97,
+			"{share} of the sun reaches the ground at {distance}"
+		);
+	}
+}
+
+/// Every kind of thing that is drawn over its own depth.
+fn things() -> Vec<(&'static str, Asset, Transform)> {
+	let glb = |bytes: &[u8]| Asset::from_slice(bytes).unwrap();
+	let place = Transform::from_translation(0.0, 0.5, 0.0);
+	// Edges that lie in the ground could go either way.
+	let standing = Transform::from_translation(0.0, 0.02, 0.0);
+	let lean = place.with_rotation(Quat::from_euler(glam::EulerRot::XYZ, 0.9, 0.4, 0.2).to_array());
+	let mirrored = |place: Transform| Transform {
+		scale: [-1.0, 1.0, 1.0],
+		..place
+	};
+	let lace = fixture::cutout_card(1.2, 64, |column, row| (column / 3 + row / 5) % 2 == 0);
+
+	vec![
+		("a block", glb(&fixture::lit_cube()), lean),
+		(
+			"a mirrored block",
+			glb(&fixture::lit_cube()),
+			mirrored(lean),
+		),
+		("a ball", glb(&fixture::lit_sphere(48, None)), place),
+		("a body", glb(&fixture::character(8)), standing),
+		(
+			"a mirrored body",
+			glb(&fixture::character(8)),
+			mirrored(standing),
+		),
+		(
+			"a ball with bumps",
+			glb(&fixture::bumpy_sphere(7, None)),
+			place,
+		),
+		("lace", glb(&lace), lean),
+		(
+			"quads that vertices cut out",
+			glb(&fixture::masked_quads()),
+			lean,
+		),
+		("a sheet with two sides", glb(&fixture::open_sheet()), lean),
+		(
+			"glass",
+			glb(&fixture::unlit_cube([0.2, 0.4, 0.8, 0.5], true)),
+			lean,
+		),
+		(
+			"a body with a head of glass",
+			glb(&fixture::rig()),
+			standing,
+		),
+	]
+}
+
+/// The depth that is drawn first comes from another shader. If that puts any pixel
+/// nearer than the scene does, the pixel is missing.
+#[test]
+fn drawing_the_depth_first_loses_no_pixel() {
+	const CLOSE: u8 = 3;
+
+	let Some(gpu) = gpu() else { return };
+	let light = Light {
+		direction: [-0.4, -1.0, -0.6],
+		intensity: 1.0,
+		..SKY
+	};
+
+	for (name, asset, place) in things() {
+		let [without, with] = [None, Some(NONE_FOUND)].map(|contact_shadows| {
+			let mut scene = Scene::new(gpu, light, [0.3, 1.2, 2.4], [0.0, 0.6, 0.0]);
+			let node = scene.add(&asset, place);
+			let shape = |target: &str| Op::SetMorphWeight {
+				node,
+				part: None,
+				target: target.to_owned(),
+				weight: 0.7,
+			};
+			scene.apply([
+				Op::Play {
+					node,
+					play: Play::new("sway"),
+				},
+				shape("bump0"),
+				shape("wide"),
+			]);
+			scene.close_things(contact_shadows);
+
+			// Each of them has another place in every pixel, and no past.
+			(0..6)
+				.map(|frame| {
+					scene.eye.x += 0.01;
+					scene.look();
+					scene.renderer.cut();
+					let picture = scene.next(None);
+					assert_eq!(
+						scene.has_passes(),
+						contact_shadows.is_some(),
+						"{name}, {frame}"
+					);
+					picture
+				})
+				.collect::<Vec<_>>()
+		});
+
+		for (without, with) in without.iter().zip(with) {
+			let off = without
+				.iter()
+				.zip(&with)
+				.filter(|(a, b)| a.abs_diff(**b) > CLOSE);
+			assert_eq!(off.count(), 0, "bytes of {name} are off");
+		}
+	}
+}
+
+#[test]
+fn pictures_that_cannot_have_them_stay_as_they_are() {
+	let Some(gpu) = gpu() else { return };
+	let style = |shading| {
+		Op::SetStyle(Style {
+			shading,
+			..Style::default()
+		})
+	};
+	let cases: [(&str, Vec<Op>, PostProcessConfig); 5] = [
+		(
+			"four samples",
+			vec![],
+			PostProcessConfig {
+				anti_aliasing: AntiAliasing::Samples,
+				..smooth()
+			},
+		),
+		("no post-processing", vec![], PostProcessConfig::default()),
+		(
+			"toon",
+			vec![style(Shading::Toon(Toon::default()))],
+			smooth(),
+		),
+		(
+			"print",
+			vec![style(Shading::Print(Print::default()))],
+			smooth(),
+		),
+		(
+			"a backdrop that shows through",
+			vec![Op::SetBackdrop(Backdrop::Transparent)],
+			smooth(),
+		),
+	];
+
+	for (name, ops, config) in cases {
+		let [with, without] = [Some(NATURAL), None].map(|contact_shadows| {
+			let mut scene = Scene::new(gpu, SKY, [0.4, 1.3, 1.6], [0.0, 0.3, -0.4]);
+			scene.block([0.4; 3], [0.0, 0.2, 0.0]);
+			scene.apply(ops.clone());
+			scene.post(PostProcessConfig {
+				contact_shadows,
+				..config
+			});
+			let picture = scene.finished();
+			assert!(!scene.has_passes(), "{name}");
+			picture
+		});
+		assert_eq!(apart(&with, &without), 0.0, "{name}");
+	}
+}
+
+/// Whatever was found before goes with the setting, and comes back as it was.
+#[test]
+fn turned_off_they_leave_nothing_behind() {
+	let Some(gpu) = gpu() else { return };
+	let mut scene = Scene::new(gpu, SKY, [0.4, 1.3, 1.6], [0.0, 0.3, -0.4]);
+	scene.block([0.4; 3], [0.0, 0.2, 0.0]);
+	let bare = scene.draw(None);
+	let shaded = scene.draw(Some(NATURAL));
+	assert!(apart(&bare, &shaded) > 2.0);
+	assert_eq!(apart(&scene.draw(None), &bare), 0.0);
+	assert!(!scene.has_passes());
+	let again = apart(&scene.draw(Some(NATURAL)), &shaded);
+	assert!(again < 0.5, "{again} from what it was");
+}
+
+/// Every frame looks elsewhere and finds a little more or less shade. What it goes on
+/// from has to hold that still, and to stay with what is seen.
+#[test]
+fn shade_stays_where_it_is_as_the_camera_goes_by() {
+	const FRAMES: u32 = 40;
+	const STEP: f32 = 0.008;
+
+	let Some(gpu) = gpu() else { return };
+	// How much changes in one frame, how far that is from a finished picture, and that.
+	let [bare, shaded] = [None, Some(NATURAL)].map(|contact_shadows| {
+		let mut scene = Scene::new(gpu, SKY, [0.0, 1.3, 1.6], [-0.2, 0.3, -0.4]);
+		scene.block([4.0, 2.0, 0.2], [0.0, 1.0, -0.6]);
+		scene.block([0.3; 3], [0.0, 0.15, 0.0]);
+		scene.close_things(contact_shadows);
+
+		for _ in 0..FRAMES {
+			scene.eye.x += STEP;
+			scene.at.x += STEP;
+			scene.look();
+			scene.next(None);
+		}
+
+		let [last, now] = [(); 2].map(|()| scene.next(None));
+		let finished = scene.finished();
+		(apart(&last, &now), apart(&now, &finished), finished)
+	});
+	let shade = apart(&bare.2, &shaded.2);
+	let swims = shaded.0 / shade;
+	assert!(swims < 0.033, "{swims} of the shade changes in one frame");
+	let lags = (shaded.1 - bare.1) / shade;
+	assert!(lags < 0.09, "{lags} of the shade isn't where it belongs");
+}
+
+/// Water draws the scene a second time, from under its surface. What the camera's own
+/// pixels found is not for that picture.
+#[test]
+fn a_reflection_keeps_all_of_its_light() {
+	let Some(gpu) = gpu() else { return };
+	// It looks straight at the wall, which is as far away everywhere. So any texel of what
+	// was found for it would do for its reflection, and the corner is dark.
+	let mut scene = Scene::new(gpu, SKY, [0.0, 0.5, 2.5], [0.0, 0.5, 0.0]);
+	scene.apply([Op::SetTransform {
+		node: NodeId(1),
+		transform: Transform::from_translation(0.0, -40.0, 0.0),
+	}]);
+	scene.block([8.0, 4.0, 0.2], [0.0, 0.0, -0.6]);
+	scene.block([0.2, 4.0, 1.0], [-0.83, 0.0, 0.0]);
+
+	let sky = gpu.device().create_texture(&wgpu::TextureDescriptor {
+		label: Some("a black sky"),
+		size: wgpu::Extent3d::default(),
+		mip_level_count: 1,
+		sample_count: 1,
+		dimension: wgpu::TextureDimension::D2,
+		format: wgpu::TextureFormat::Rgba16Float,
+		usage: wgpu::TextureUsages::TEXTURE_BINDING,
+		view_formats: &[],
+	});
+	let sky = sky.create_view(&wgpu::TextureViewDescriptor::default());
+	let [without, with] = [None, Some(NATURAL)].map(|contact_shadows| {
+		scene.close_things(contact_shadows);
+		scene.renderer.cut();
+		let mut water = Water::new(&sky);
+		water.set_level(0.0);
+		let mut picture = Picture::new();
+
+		for _ in 0..20 {
+			picture = scene.next(Some(&mut water));
+		}
+
+		assert_eq!(scene.has_passes(), contact_shadows.is_some());
+		picture
+	});
+	let shares = scene.shares_of(&with, &without);
+	let corner = shares.at([-0.7, 0.4, -0.5]);
+	assert!(corner < 0.7, "the corner keeps {corner}");
+
+	for column in 0..14 {
+		let x = -0.7 + 0.1 * column as f32;
+		let mirrored = shares.at([x, -0.2, -0.5]);
+		assert!(mirrored > 0.95, "the reflection keeps {mirrored} at {x}");
+	}
+}

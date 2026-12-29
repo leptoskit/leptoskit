@@ -20,6 +20,7 @@ use crate::casters::CasterList;
 use crate::casters::CasterRecord;
 use crate::casters::CasterVolumes;
 use crate::casters::FrameCasters;
+use crate::contact_shadows::ContactShadows;
 use crate::gpu::Error;
 use crate::gpu::ForwardPlus;
 use crate::gpu::Gpu;
@@ -64,6 +65,9 @@ use crate::world::World;
 use kept::Kept;
 use meshes::has_style;
 
+mod contact_shadows;
+use contact_shadows::ContactShade;
+mod depth_first;
 mod moved;
 use moved::Moved;
 mod over_time;
@@ -107,6 +111,11 @@ trait ScenePass {
 		eye: ViewParams,
 		hdr: bool,
 	) -> Result<Option<ViewParams>, Error>;
+
+	/// Makes what the next frame of `views` is drawn into, unless it's there. From
+	/// then on [`Self::depth`] is that frame's.
+	fn prepare(&mut self, gpu: &Gpu, views: &[ViewParams], format: wgpu::TextureFormat, hdr: bool);
+
 	#[allow(clippy::too_many_arguments)]
 	fn record(
 		&mut self,
@@ -117,7 +126,6 @@ trait ScenePass {
 		shadows: &Growable,
 		morphs: &wgpu::BindGroup,
 		output: &wgpu::TextureView,
-		format: wgpu::TextureFormat,
 		light: crate::Light,
 		hdr: bool,
 		profiler: Option<&mut GpuTimestampProfiler>,
@@ -732,6 +740,8 @@ struct FramePass<'a> {
 	occluded: bool,
 	/// Whether the picture is mixed with the ones before it.
 	smooths: bool,
+	/// What the depth of its views begins with.
+	depth_load: wgpu::LoadOp<f32>,
 }
 
 /// How large things look in one view: its view matrix, its focal length in
@@ -1821,6 +1831,8 @@ pub struct Renderer {
 	shadow_config: ShadowConfig,
 	shadow_plan: ShadowPlan,
 	last_dt: f32,
+	/// What finds the contact shadows, while there are any.
+	contact_shade: Option<ContactShade>,
 }
 
 impl Renderer {
@@ -1883,6 +1895,7 @@ impl Renderer {
 			shadow_config: ShadowConfig::default(),
 			shadow_plan: ShadowPlan::default(),
 			last_dt: 1.0 / 60.0,
+			contact_shade: None,
 		}
 	}
 
@@ -2122,7 +2135,7 @@ impl Renderer {
 			self.shadow_config.enabled = false;
 			(false, false)
 		} else {
-			self.prepare_modern_features(target, multiview_mask.is_some(), effect.is_some())
+			self.prepare_modern_features(target, views, multiview_mask.is_some(), effect.is_some())
 		};
 
 		let mut count = view_count;
@@ -2246,6 +2259,23 @@ impl Renderer {
 			phase,
 		);
 
+		if let Some(pass) = effect.as_mut() {
+			pass.prepare(&self.gpu, drawn_views, scene_format, use_hdr_post);
+		}
+
+		// Of a frame with contact shadows, the settings of those and its depth.
+		let contact = self
+			.contact_shadows(target, views)
+			.filter(|_| smooths && use_forward_plus)
+			.zip(match (&effect, &self.over_time) {
+				(Some(pass), _) => pass.depth().cloned(),
+				(None, over_time) => over_time.as_ref().map(|kept| kept.depth().clone()),
+			});
+
+		if selection.is_none() {
+			self.prepare_contact_shadows(contact.is_some(), target.size);
+		}
+
 		let pipelines = if use_forward_plus {
 			let lighting = self.modern_lighting.as_ref().expect("checked above");
 			self.shared.forward_plus_pipelines(
@@ -2253,6 +2283,7 @@ impl Renderer {
 				ForwardPlus {
 					group3: lighting.group3_layout.clone(),
 					shadows: self.shadow_config.enabled,
+					contact: contact.is_some(),
 				},
 				scene_format,
 				samples,
@@ -2438,7 +2469,43 @@ impl Renderer {
 			use_stencil,
 			occluded,
 			smooths,
+			depth_load: if contact.is_some() {
+				wgpu::LoadOp::Load
+			} else {
+				wgpu::LoadOp::Clear(FAR_DEPTH)
+			},
 		};
+
+		if let (Some((settings, depth)), Some(over_time), Some(contacts)) =
+			(&contact, &over_time, &mut self.contact_shade)
+		{
+			let view = &drawn_views[0];
+			let mut profiler = self
+				.timestamp_profiler
+				.as_mut()
+				.filter(|_| self.timing != Timing::Off);
+			let timestamps = profiler
+				.as_deref_mut()
+				.and_then(|profiler| profiler.render_pass_timestamps("depth_first"));
+			contacts.depth_first.record(
+				&mut encoder,
+				&frame,
+				&self.instances,
+				self.scratch.morph_sums.group(&self.shared),
+				depth,
+				timestamps,
+			);
+			contacts.record(
+				&self.gpu,
+				&mut encoder,
+				view,
+				over_time,
+				*settings,
+				light_toward(&light, &view.view.inverse()),
+				depth,
+				profiler,
+			);
+		}
 
 		let scene_ts = if self.timing == Timing::Off || effect.is_some() || selection.is_some() {
 			None
@@ -2481,7 +2548,6 @@ impl Renderer {
 						&self.shadows,
 						self.scratch.morph_sums.group(&self.shared),
 						output,
-						scene_format,
 						light,
 						use_hdr_post,
 						profiler,
@@ -2603,15 +2669,11 @@ impl Renderer {
 		let [(draws, triangles), (kept_draws, kept_triangles)] =
 			self.scratch.caster_lists().map(CasterList::totals);
 		let (shadow_draws, shadow_triangles) = (draws + kept_draws, triangles + kept_triangles);
-		// Everything is drawn without the shadow maps that a thread is still on.
-		#[cfg(not(target_arch = "wasm32"))]
-		let unfinished = if self.world.settings.shadows.enabled && self.pending_lighting.is_some() {
+		let unfinished = if self.awaits_shadow_maps() {
 			instances
 		} else {
 			self.waiting
 		};
-		#[cfg(target_arch = "wasm32")]
-		let unfinished = self.waiting;
 		let waiting = self.world.loading() + unfinished;
 		self.stats = FrameStats {
 			draws: self.scratch.draws.len() as u32,
@@ -3155,6 +3217,56 @@ impl Renderer {
 			&& is_whole
 	}
 
+	/// Whether everything is drawn without the shadow maps that a thread is still on.
+	fn awaits_shadow_maps(&self) -> bool {
+		#[cfg(target_arch = "wasm32")]
+		let is_pending = false;
+		#[cfg(not(target_arch = "wasm32"))]
+		let is_pending = self.pending_lighting.is_some();
+
+		is_pending && self.world.settings.shadows.enabled
+	}
+
+	/// The scene's contact shadows, if a frame that sees it from `views` can have
+	/// them. They look around in perspective, and go on from the frames before.
+	fn contact_shadows(
+		&self,
+		target: &RenderTarget<'_>,
+		views: &[ViewParams],
+	) -> Option<ContactShadows> {
+		let settings = &self.world.settings;
+		let has_perspective = views[0].projection.w_axis.w == 0.0;
+		let can_have_them = has_perspective
+			&& matches!(settings.style.shading, Shading::Pbr)
+			&& self.can_smooth_over_time(target)
+			&& !self.awaits_shadow_maps();
+
+		settings
+			.post_process
+			.contact_shadows
+			.filter(|_| can_have_them)
+	}
+
+	/// Has this frame's meshes read contact shadows of its `size`, or none.
+	fn prepare_contact_shadows(&mut self, are_drawn: bool, size: [u32; 2]) {
+		let gpu = &self.gpu;
+		let map = are_drawn.then(|| {
+			let shade = self
+				.contact_shade
+				.get_or_insert_with(|| ContactShade::new(gpu, size));
+			shade.begin(gpu, size)
+		});
+		let is_over = map.is_none() && self.contact_shade.take().is_some();
+
+		if let Some(lighting) = self
+			.modern_lighting
+			.as_mut()
+			.filter(|_| map.is_some() || is_over)
+		{
+			lighting.read_contacts(gpu.device(), map);
+		}
+	}
+
 	/// Whether nothing behind the picture shows through its background.
 	fn hides_all(&self, target: &RenderTarget<'_>) -> bool {
 		let settings = &self.world.settings;
@@ -3359,6 +3471,7 @@ impl Renderer {
 	fn prepare_modern_features(
 		&mut self,
 		target: &RenderTarget<'_>,
+		views: &[ViewParams],
 		is_multiview: bool,
 		single_sample: bool,
 	) -> (bool, bool) {
@@ -3392,12 +3505,16 @@ impl Renderer {
 			self.shadow_config.sun_width = width.min(crate::sanitize::MAX_SHADOW_SUN_WIDTH);
 		}
 
+		let has_contact = want_hdr_post && self.contact_shadows(target, views).is_some();
 		self.shadow_config.enabled = can_forward_plus
 			&& self.shadow_config.enabled
-			&& self.can_draw_shadow_maps(format, samples);
+			&& self.can_draw_shadow_maps(format, samples, has_contact);
 
+		// Asked again, since a thread may be on the shadow maps only now.
 		let want_forward_plus = can_forward_plus
-			&& (!self.world.settings.punctual_lights.is_empty() || self.shadow_config.enabled);
+			&& (!self.world.settings.punctual_lights.is_empty()
+				|| self.shadow_config.enabled
+				|| want_hdr_post && self.contact_shadows(target, views).is_some());
 
 		if want_forward_plus && !self.modern_lighting_checked {
 			self.modern_lighting_checked = true;
@@ -3425,7 +3542,12 @@ impl Renderer {
 	/// The first time an app does that it can take a second. A scene's first
 	/// frame waits for it, and so does a still. A scene that is on screen
 	/// already goes on as it was, and asks for frames until a thread is done.
-	fn can_draw_shadow_maps(&mut self, format: wgpu::TextureFormat, samples: u32) -> bool {
+	fn can_draw_shadow_maps(
+		&mut self,
+		format: wgpu::TextureFormat,
+		samples: u32,
+		contact: bool,
+	) -> bool {
 		if self
 			.modern_lighting
 			.as_ref()
@@ -3443,7 +3565,7 @@ impl Renderer {
 		} else {
 			self.expected_meshes()
 		};
-		let compile = move || shadow_map_lighting(&gpu, format, samples, stencil, &meshes);
+		let compile = move || shadow_map_lighting(&gpu, format, samples, stencil, contact, &meshes);
 
 		#[cfg(target_arch = "wasm32")]
 		let lighting = compile();
@@ -3506,6 +3628,15 @@ impl Renderer {
 					wgpu::TextureFormat::Rgba16Float,
 				),
 			);
+
+			if self.contact_shade.is_some() {
+				graph.add_pass("depth_first", PassKind::Render, &[], &[], true);
+
+				for name in contact_shadows::pass_names() {
+					graph.add_pass(name, PassKind::Render, &[], &[], true);
+				}
+			}
+
 			graph.add_pass("scene_hdr", PassKind::Render, &[], &[hdr_res], false);
 
 			if smooths {
@@ -3596,6 +3727,7 @@ fn shadow_map_lighting(
 	format: wgpu::TextureFormat,
 	samples: u32,
 	stencil: bool,
+	contact: bool,
 	meshes: &[Variant],
 ) -> Option<ModernLightingState> {
 	let shared = gpu.shared();
@@ -3606,6 +3738,7 @@ fn shadow_map_lighting(
 		ForwardPlus {
 			group3: lighting.group3_layout.clone(),
 			shadows: true,
+			contact,
 		},
 		format,
 		samples,
@@ -3676,7 +3809,7 @@ fn record_pass_inner(
 		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
 			view: &attachments.depth,
 			depth_ops: Some(wgpu::Operations {
-				load: wgpu::LoadOp::Clear(FAR_DEPTH),
+				load: frame.depth_load,
 				store: if attachments.store_depth {
 					wgpu::StoreOp::Store
 				} else {

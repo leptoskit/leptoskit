@@ -49,7 +49,7 @@ const SETTLING_FRAMES: f32 = 4.0;
 
 /// How far patterns move on in each frame: by the golden ratio, whose steps never
 /// bunch up.
-const GOLDEN: f32 = 0.618_034;
+pub(super) const GOLDEN: f32 = 0.618_034;
 
 /// The cosine of the least turn that is a cut, which is 20 degrees: 1200 degrees
 /// in a second, at 60 frames in one.
@@ -142,6 +142,10 @@ struct ResolveUniform {
 pub(super) struct Frame {
 	/// How far its picture is shifted, in pixels.
 	pub shift: Vec2,
+	/// Which of the [`PLACES`] that is.
+	pub index: u32,
+	/// Whether it has no past.
+	pub is_first: bool,
 	/// For patterns that differ between frames, from 0 to 1.
 	pub phase: f32,
 	view: ViewParams,
@@ -178,10 +182,11 @@ struct Look {
 
 /// The sides of a part that nobody sees: of one with two sides, of most, and of
 /// a mirrored one. Leaving them out halves what a person costs.
-const HIDDEN: [Option<wgpu::Face>; 3] = [None, Some(wgpu::Face::Back), Some(wgpu::Face::Front)];
+pub(super) const HIDDEN: [Option<wgpu::Face>; 3] =
+	[None, Some(wgpu::Face::Back), Some(wgpu::Face::Front)];
 
 /// Which of [`HIDDEN`] a part has.
-fn hidden_side(variant: Variant) -> usize {
+pub(super) fn hidden_side(variant: Variant) -> usize {
 	match (variant.double_sided, variant.mirrored) {
 		(true, _) => 0,
 		(false, false) => 1,
@@ -278,6 +283,8 @@ impl OverTime {
 
 		Frame {
 			shift: halton_offset(index),
+			index,
+			is_first: self.last.is_none(),
 			phase: (index as f32 * GOLDEN).fract(),
 			view: *view,
 			view_projection: view.projection * view.view,
@@ -531,7 +538,7 @@ fn inverse(matrix: &Mat4) -> DMat4 {
 	matrix.as_dmat4().inverse()
 }
 
-fn begin_pass<'a>(
+pub(super) fn begin_pass<'a>(
 	encoder: &'a mut wgpu::CommandEncoder,
 	label: &str,
 	target: &wgpu::TextureView,

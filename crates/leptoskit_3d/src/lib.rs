@@ -23,6 +23,7 @@
 #![recursion_limit = "256"]
 
 pub mod client;
+mod contact_shadows;
 mod local_exposure;
 mod pointer;
 mod protocol;
@@ -121,6 +122,7 @@ pub use compute_skin::ComputeSkinner;
 pub use compute_skin::SkinDispatch;
 #[cfg(feature = "renderer")]
 pub use compute_skin::compute_skin_shader_source;
+pub use contact_shadows::ContactShadows;
 #[cfg(feature = "renderer")]
 pub use gi_sky::FroxelFogConfig;
 #[cfg(feature = "renderer")]

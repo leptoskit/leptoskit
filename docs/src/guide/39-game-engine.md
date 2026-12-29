@@ -429,6 +429,30 @@ let night = LocalExposure {
 
 It costs about 0.25 ms a frame at 2560×1440 on an M4. It works in a window, and in a browser with WebGPU. With WebGL2 the picture stays as it is without it.
 
+### Put things on the ground
+
+A basket in the shade of a roof seems to float. No sun reaches it, so it has no shadow, and the ground beneath it is as bright as the ground around it. In the real world, a thing keeps the sky's light from what is right next to it. Contact shadows do that:
+
+```rust
+use leptoskit::game::Render3dSettings;
+use leptoskit::game::leptoskit_3d::AntiAliasing;
+use leptoskit::game::leptoskit_3d::ContactShadows;
+
+let settings = world.get_or_insert_default::<Render3dSettings>();
+settings.post_process.hdr = true;
+settings.post_process.anti_aliasing = AntiAliasing::OverTime;
+settings.post_process.contact_shadows = Some(ContactShadows::natural());
+```
+
+Feet now stand on the sand, the inside of a sleeve is dark, and folds, ears, and eyes get their depth.
+
+- **`sky`** is how close something has to be to shade a surface, in metres. It's half a metre in `natural()`, the right size for people and what they hold. It's not made for a roof high above.
+- **`sun`** is how far each surface looks toward the sun for something in between: 20 cm in `natural()`. It finds shadows that are too small for a shadow map, such as those of wood shavings. With 0, nothing looks.
+
+It costs up to 0.8 ms a frame at 2560×1440 on an M4. In a forest it can even save time, because leaves behind other leaves are no longer lit. Only what's in the picture casts shade, so the underside of a stool stays a little too bright.
+
+It needs `AntiAliasing::OverTime`, and works where that does: in a window, and in a browser with WebGPU. Toon and print styles go without it.
+
 ### Match a picture from Blender
 
 If you model and light a scene in Blender, you want to know how near the game's picture is. That only shows when both turn light into screen colours in the same way. In Blender, choose the view `AgX` and the look `Medium High Contrast` under Color Management, then give the game the same tone curve:
