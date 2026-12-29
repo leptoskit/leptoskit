@@ -529,7 +529,7 @@ pub async fn issue_pairing(
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
 #[rpc::mutation]
 pub async fn revoke_worker(cx: &rpc::MutationCx, worker: Uuid) -> rpc::Result<WorkerSummary> {
-	crate::server::operator::revoke_worker(cx, worker).await
+	Box::pin(crate::server::operator::revoke_worker(cx, worker)).await
 }
 
 /// Settles a job whose worker went quiet, from what the operator found the
@@ -854,7 +854,10 @@ pub async fn admit_from_waitlist(
 	plan: Option<String>,
 	days: Option<u32>,
 ) -> rpc::Result<WaitlistEntrySummary> {
-	crate::server::waitlist::admit_from_waitlist(cx, entry, plan, days).await
+	Box::pin(crate::server::waitlist::admit_from_waitlist(
+		cx, entry, plan, days,
+	))
+	.await
 }
 
 /// A Solana-billed organisation whose on-chain `SubscriptionDelegation` is due

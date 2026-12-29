@@ -511,8 +511,7 @@ impl WebAssetRoute {
 			path.len() <= 512
 				&& path.split('/').all(|part| {
 					!part.is_empty()
-						&& part != "."
-						&& part != ".."
+						&& part != "." && part != ".."
 						&& part
 							.bytes()
 							.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))

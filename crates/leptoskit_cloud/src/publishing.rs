@@ -82,7 +82,7 @@ pub async fn publish(
 	stores: Vec<String>,
 	#[serde(default)] submit: bool,
 ) -> rpc::Result<PublicationSummary> {
-	crate::server::publishing::publish(
+	Box::pin(crate::server::publishing::publish(
 		cx,
 		crate::server::publishing::PublishArgs {
 			organization,
@@ -92,7 +92,7 @@ pub async fn publish(
 			stores,
 			submit,
 		},
-	)
+	))
 	.await
 }
 

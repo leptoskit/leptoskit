@@ -481,8 +481,15 @@ pub async fn transfer_project(
 	#[serde(default)] slug: Option<String>,
 	confirm: String,
 ) -> rpc::Result<TransferredProject> {
-	crate::server::transfers::transfer_project(cx, &organization, &project, &to, slug, &confirm)
-		.await
+	Box::pin(crate::server::transfers::transfer_project(
+		cx,
+		&organization,
+		&project,
+		&to,
+		slug,
+		&confirm,
+	))
+	.await
 }
 
 /// Gives a project a logo, in place of any it had. A new logo has a new
