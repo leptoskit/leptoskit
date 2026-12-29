@@ -23,6 +23,7 @@ pub(crate) mod build;
 pub(crate) mod deployment;
 pub(crate) mod graph;
 pub(crate) mod init;
+pub(crate) mod live;
 pub(crate) mod website;
 
 const FORMAT_VERSION: u32 = 1;
@@ -35,6 +36,8 @@ const MAX_ENTRIES: usize = 100_000;
 pub enum VerifyCommand {
 	/// Generate a deployment signing key and write `[verify]` into `leptoskit.toml`.
 	Init(init::InitArgs),
+	/// Verify a live web origin end-to-end (policy, transparency, assets, capabilities, CSP/SRI, and receipts).
+	Live(live::LiveArgs),
 	/// Check a graph build's exact artifacts and configuration against an
 	/// independently obtained digest. Optionally stage selected units.
 	Graph(graph::Args),
@@ -127,6 +130,7 @@ pub(crate) enum Entry {
 pub fn run(command: VerifyCommand) -> Result<()> {
 	match command {
 		VerifyCommand::Init(args) => init::run(&args)?,
+		VerifyCommand::Live(args) => live::run(&args)?,
 		VerifyCommand::Graph(args) => graph::run(&args)?,
 		VerifyCommand::ApproveBackend(args) => crate::infra::approvals::sign_file(&args)?,
 		VerifyCommand::Build(args) => build::build(&args)?,

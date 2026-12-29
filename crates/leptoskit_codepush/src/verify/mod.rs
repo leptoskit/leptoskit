@@ -6,6 +6,7 @@
 //! native/desktop hosts, and browser verifiers share one canonical protocol.
 
 pub mod manifest;
+pub mod receipts;
 pub mod state;
 pub mod transparency;
 
@@ -23,6 +24,19 @@ pub use manifest::DeclaredEvent;
 pub use manifest::FrontendAssetEntry;
 pub use manifest::FrontendAssetManifest;
 pub use manifest::sri_sha384;
+pub use receipts::ReceiptError;
+pub use receipts::ReceiptHeaders;
+pub use receipts::ReceiptMachine;
+pub use receipts::ReceiptReport;
+pub use receipts::ReceiptRequestContext;
+pub use receipts::ReceiptSignInput;
+pub use receipts::ReceiptStage;
+pub use receipts::ReceiptTransition;
+pub use receipts::SignedReceiptHeaders;
+pub use receipts::content_digest_sha256;
+pub use receipts::request_binding_digest;
+pub use receipts::sign_http_receipt;
+pub use receipts::verify_content_digest;
 pub use state::ClaimKind;
 pub use state::ClaimMatrix;
 pub use state::ClaimStatus;

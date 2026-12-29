@@ -100,6 +100,12 @@ impl FrontendAssetManifest {
 		hex::encode(hasher.finalize())
 	}
 
+	/// Deterministic SHA-256 digest of the canonical compact JSON bytes.
+	pub fn canonical_sha256(&self) -> Result<String, serde_json::Error> {
+		let bytes = serde_json::to_vec(self)?;
+		Ok(hex::encode(Sha256::digest(&bytes)))
+	}
+
 	/// Validates manifest format, version, paths, and digest syntax.
 	pub fn validate(&self) -> Result<(), String> {
 		if self.format_version != FRONTEND_MANIFEST_VERSION || self.kind != FRONTEND_MANIFEST_KIND {

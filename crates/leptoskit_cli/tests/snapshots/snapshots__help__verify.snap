@@ -8,6 +8,7 @@ Usage: leptoskit verify [OPTIONS] <COMMAND>
 
 Commands:
   init             Generate a deployment signing key and write `[verify]` into `leptoskit.toml`
+  live             Verify a live web origin end-to-end (policy, transparency, assets, capabilities, CSP/SRI, and receipts)
   graph            Check a graph build's exact artifacts and configuration against an independently obtained digest. Optionally stage selected units
   approve-backend  Independently approve the exact bytes of a backend image descriptor
   build            Builds a backend bundle from a Git commit in a container without network access, twice, and requires identical executables
