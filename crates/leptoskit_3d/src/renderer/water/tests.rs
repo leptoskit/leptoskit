@@ -13,8 +13,8 @@ fn with_water(test: impl FnOnce(&Gpu, Water)) {
 	let sky = scene_texture(
 		gpu.device(),
 		[1, 1],
-		Format::Rgba8Unorm,
-		Usage::TEXTURE_BINDING,
+		Format::Rgba16Float,
+		Usage::TEXTURE_BINDING | Usage::COPY_DST,
 	);
 	test(&gpu, Water::new(&sky));
 }
@@ -94,11 +94,7 @@ fn arbitrary_contacts_cannot_poison_the_field() {
 		assert_eq!(water.sample(Vec2::ZERO).height, sample.height);
 		water.advance(f32::NAN);
 		water.advance(f32::MAX);
-		let mut r = Renderer::new(gpu);
-		r.world_mut().apply([Op::SetPostProcess(PostProcessConfig {
-			hdr: true,
-			..Default::default()
-		})]);
+		let mut r = hdr_renderer(gpu);
 		const WIDTH: u32 = 48;
 		const HEIGHT: u32 = 32;
 		let tex = r.offscreen(WIDTH, HEIGHT).unwrap();
@@ -123,15 +119,16 @@ fn arbitrary_contacts_cannot_poison_the_field() {
 		};
 		assert_eq!(mirror, water.targets.as_ref().unwrap().reflection.color);
 		assert_eq!(states.unwrap(), sim.states);
-		let texture = sim.states[sim.index].texture();
-		verify_cells(gpu, texture);
+		verify_cells(gpu, &sim.states[sim.index]);
 	});
 }
 
-fn verify_cells(gpu: &Gpu, texture: &wgpu::Texture) {
+// The state textures support copying. For the graph's HDR target, blit
+// to a private staging texture first so render flags stay unchanged.
+fn read_half(gpu: &Gpu, source: &wgpu::TextureView) -> Vec<[f32; 4]> {
 	const CELL_SIZE: u32 = 8;
-	let side = texture.width() as usize;
-	assert_eq!(side, 192);
+	let texture = source.texture();
+	assert_eq!(texture.format(), Format::Rgba16Float);
 	let stride = texture.width() * CELL_SIZE;
 
 	let buffer = gpu.device().create_buffer(&wgpu::BufferDescriptor {
@@ -143,8 +140,28 @@ fn verify_cells(gpu: &Gpu, texture: &wgpu::Texture) {
 	let mut encoder = gpu
 		.device()
 		.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+	let staging;
+	let copy = if texture.usage().contains(Usage::COPY_SRC) {
+		texture
+	} else {
+		staging = scene_texture(
+			gpu.device(),
+			[texture.width(), texture.height()],
+			texture.format(),
+			Usage::COPY_SRC | Usage::RENDER_ATTACHMENT,
+		);
+		wgpu::util::TextureBlitter::new(gpu.device(), texture.format()).copy(
+			gpu.device(),
+			&mut encoder,
+			source,
+			&staging,
+		);
+
+		staging.texture()
+	};
+
 	encoder.copy_texture_to_buffer(
-		texture.as_image_copy(),
+		copy.as_image_copy(),
 		wgpu::TexelCopyBufferInfo {
 			buffer: &buffer,
 			layout: wgpu::TexelCopyBufferLayout {
@@ -161,14 +178,25 @@ fn verify_cells(gpu: &Gpu, texture: &wgpu::Texture) {
 		.poll(wgpu::PollType::wait_indefinitely())
 		.unwrap();
 	let bytes = buffer.get_mapped_range(..).unwrap();
-	let mut peak = 0f32;
+	bytes
+		.as_chunks::<8>()
+		.0
+		.iter()
+		.map(|cell| {
+			std::array::from_fn(|i| {
+				half::f16::from_le_bytes([cell[2 * i], cell[2 * i + 1]]).to_f32()
+			})
+		})
+		.collect()
+}
 
+fn verify_cells(gpu: &Gpu, texture: &wgpu::TextureView) {
+	let side = texture.texture().width() as usize;
+	assert_eq!(side, 192);
+	let mut peak = 0f32;
 	let mut silt = 0f32;
 
-	for (index, cell) in bytes.as_chunks::<8>().0.iter().enumerate() {
-		let [h, v, foam, solid] = std::array::from_fn(|i| {
-			half::f16::from_le_bytes([cell[2 * i], cell[2 * i + 1]]).to_f32()
-		});
+	for (index, [h, v, foam, solid]) in read_half(gpu, texture).into_iter().enumerate() {
 		assert!(h.abs() <= 0.161 && v.abs() <= 0.046 && (0.0..=1.0).contains(&foam));
 		assert!((-1.0..=1.0).contains(&solid));
 		silt = silt.max(-solid);
@@ -235,5 +263,212 @@ fn drops_return_once_without_another_splash() {
 		water.advance(0.5);
 		assert_eq!(water.field.as_ref().unwrap().pending.len(), 9);
 		assert!(water.spray.is_empty());
+	});
+}
+
+fn hdr_renderer(gpu: &Gpu) -> Renderer {
+	let mut renderer = Renderer::new(gpu);
+	renderer
+		.world_mut()
+		.apply([Op::SetPostProcess(PostProcessConfig {
+			hdr: true,
+			..Default::default()
+		})]);
+	renderer
+}
+
+fn can_simulate(gpu: &Gpu) -> bool {
+	let caps = gpu.capabilities();
+	caps.is_modern() && caps.supports_compute && caps.supports_hdr_rgba16f_render
+}
+
+#[test]
+fn water_radiance_scales_with_the_sun_and_sky() {
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		let mut r = hdr_renderer(gpu);
+		// Suppress reflected sky here to isolate the diffuse albedo.
+		// Away from the splash, the red-channel sun/sky ratio is cos(theta) * E / pi.
+		const SUN_COSINE: f32 = 0.6;
+		const SUN_POWER: f32 = 2.;
+		let optics = Optics {
+			sky_tint: Vec3::ZERO,
+			grazing_tint: Vec3::ZERO,
+			scatter: Vec3::splat(0.25),
+			..Optics::TIDAL_CREEK
+		};
+		let mut water = water
+			.optics(optics)
+			.interactions(Vec2::ZERO, 12., |_| -0.14);
+		let impact = Disturbance {
+			position: Vec2::ZERO,
+			radius: 0.28,
+			speed: -1.8,
+			velocity: Vec2::X,
+		};
+		water.disturb(&[impact]);
+		water.advance(0.06);
+
+		const WIDTH: u32 = 160;
+		const HEIGHT: u32 = 128;
+		let view = r
+			.offscreen(WIDTH, HEIGHT)
+			.unwrap()
+			.create_view(&wgpu::TextureViewDescriptor::default());
+		let mut target = RenderTarget::new(&view, view.texture().format(), WIDTH, HEIGHT);
+		let views = [ViewParams {
+			view: glam::camera::rh::view::look_at_mat4(Vec3::new(0., 1., 1.5), Vec3::ZERO, Vec3::Y),
+			projection: glam::camera::rh::proj::directx::perspective(
+				0.8,
+				WIDTH as f32 / HEIGHT as f32,
+				0.05,
+				100.,
+			),
+			viewport: [0., 0., WIDTH as f32, HEIGHT as f32],
+		}];
+
+		target.views = &views;
+		// Keep the state and camera fixed. Read the linear picture before
+		// the display transform, including foam, sediment and the splash.
+		let mut draw = |sky: f32, sun: f32| {
+			let tex = water.sky.texture();
+			let rgb = [sky, sky * 0.5, sky * 0.25, 1.].map(|v| half::f16::from_f32(v).to_bits());
+			gpu.queue().write_texture(
+				tex.as_image_copy(),
+				bytemuck::cast_slice(&rgb),
+				wgpu::TexelCopyBufferLayout::default(),
+				tex.size(),
+			);
+			r.world_mut().apply([Op::SetLight(crate::Light {
+				camera_space: false,
+				ambient: 0.,
+				shadow: 0.,
+				intensity: sun,
+				direction: [0.8, -SUN_COSINE, 0.],
+				..Default::default()
+			})]);
+			r.render_with_water(&target, &mut water).unwrap();
+			read_half(gpu, water.hdr_scene().unwrap())
+		};
+
+		let dark = draw(0., 0.);
+		assert!(dark.iter().all(|p| p[..3] == [0.; 3]));
+		let lit = draw(1., SUN_POWER);
+		let bright = draw(2., 2. * SUN_POWER);
+		let direct = draw(0., SUN_POWER);
+		let sky = draw(1., 0.);
+		assert!(direct.iter().any(|p| p[0] > 0.05));
+		assert!(sky.iter().any(|p| p[0] > 0.05));
+		let ratio = direct[0][0] / sky[0][0];
+		let expected = SUN_COSINE * SUN_POWER / std::f32::consts::PI;
+		assert!(
+			(ratio - expected).abs() < 0.001,
+			"{ratio} versus {expected}"
+		);
+
+		let mut worst = 0f32;
+		for (a, b) in lit.iter().zip(bright) {
+			for i in 0..3 {
+				let expected = 2. * a[i];
+				let tolerance =
+					expected * half::f16::EPSILON.to_f32() + half::f16::from_bits(1).to_f32();
+				worst = worst.max((b[i] - expected).abs());
+				assert!(
+					(b[i] - expected).abs() <= tolerance,
+					"{a:?} doubled to {b:?}"
+				);
+			}
+		}
+
+		eprintln!(
+			"{} black pixels, worst linear doubling error {worst}, sun/sky ratio {ratio}",
+			dark.len()
+		);
+	});
+}
+
+// Sum across Z before projecting the impulse onto modes along X.
+// The leapfrog energy v² + omega² h(t) h(t-1) measures the envelope,
+// even at a zero crossing where all energy has become kinetic.
+fn wave_bands(cells: &[[f32; 4]]) -> (f32, f32) {
+	const SIDE: usize = 192;
+	const COURANT_SQUARED: f32 = 0.4;
+	const LONG_MODE: usize = 15; // 6 m / 0.4 m
+	let mut columns = [Vec2::ZERO; SIDE];
+
+	for (i, cell) in cells.iter().enumerate() {
+		columns[i % SIDE] += Vec2::new(cell[0], cell[1]);
+	}
+
+	let energy = |mode: usize| {
+		let k = std::f32::consts::TAU * mode as f32 / SIDE as f32;
+		let mut h = Vec2::ZERO;
+		let mut velocity = Vec2::ZERO;
+
+		for (i, &column) in columns.iter().enumerate() {
+			let basis = Vec2::from_angle(k * i as f32);
+
+			h += basis * column.x;
+			velocity += basis * column.y;
+		}
+
+		let omega_squared = 2. * COURANT_SQUARED * (1. - k.cos());
+		velocity.length_squared() + omega_squared * h.dot(h - velocity)
+	};
+	let short = (SIDE / 4..=SIDE / 2).map(energy).sum();
+	(short, energy(LONG_MODE).sqrt())
+}
+
+#[test]
+fn an_impulse_loses_grid_scale_energy_but_keeps_the_long_wave() {
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		const SPAN: f32 = 6.;
+		const SIDE: u32 = 32;
+		const HALF_SECOND: usize = 30;
+		const STEP: f32 = 1. / 60.;
+		let mut r = hdr_renderer(gpu);
+		let mut water = water
+			.quality(Quality::Mobile)
+			.interactions(Vec2::ZERO, SPAN, |_| -1.);
+		let view = r
+			.offscreen(SIDE, SIDE)
+			.unwrap()
+			.create_view(&wgpu::TextureViewDescriptor::default());
+		let target = RenderTarget::new(&view, view.texture().format(), SIDE, SIDE);
+		let dx = SPAN / water.field.as_ref().unwrap().side as f32;
+		let contact = Disturbance {
+			position: Vec2::splat(dx * 0.5),
+			radius: dx * 3.,
+			speed: -0.49,
+			velocity: Vec2::ZERO,
+		};
+		assert_eq!(water.disturb(&[contact]), 1);
+		let mut measure = |steps| {
+			for _ in 0..steps {
+				water.advance(STEP);
+				r.render_with_water(&target, &mut water).unwrap();
+			}
+
+			let sim = water.targets.as_ref().unwrap().sim.as_ref().unwrap();
+			wave_bands(&read_half(gpu, &sim.states[sim.index]))
+		};
+
+		let (short, long) = measure(1);
+		let (tail, crest) = measure(HALF_SECOND);
+		assert!(short > 0. && long > 0.);
+		eprintln!(
+			"After 0.5 s, 2–4 cell energy {:.2}%, 40 cm amplitude {:.2}%",
+			100. * tail / short,
+			100. * crest / long
+		);
+		assert!(tail < short * 0.1);
+		assert!(crest > long * 0.7 && crest <= long);
 	});
 }

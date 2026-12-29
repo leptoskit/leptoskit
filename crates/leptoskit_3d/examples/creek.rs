@@ -33,7 +33,7 @@ mod native {
 	const BEAM: f32 = 0.92;
 	const BILGE_RADIUS: f32 = 0.39;
 	const SCALED: (u32, u32) = (1707, 960);
-	const HD: (u32, u32) = (1920, 1080);
+	const FULL_HD: (u32, u32) = (1920, 1080);
 	const ACTOR: usize = 7;
 	const FULL: (u32, u32) = (2560, 1440);
 	const PHONE: (u32, u32) = (1280, 720);
@@ -324,7 +324,12 @@ mod native {
 		let relative = velocity - water.sample(outline[8]).flow;
 		let along = relative.dot(forward).clamp(0., 2.);
 
-		if along > 0.08 {
+		const WAKE_THRESHOLD: f32 = 0.08;
+		const BOW_LIFT: f32 = 0.25;
+		const SHOULDER_DRAW: f32 = 0.12;
+		const STERN_DRAW: f32 = 0.14;
+
+		if along > WAKE_THRESHOLD {
 			// The bow compresses water and the two shoulders pull it down.
 			let bow = outline[8] + forward * 0.06;
 			let offset = forward.perp() * BEAM * 0.54;
@@ -332,17 +337,27 @@ mod native {
 			let pressure = Disturbance {
 				position: bow,
 				radius: 0.17,
-				speed: along * 0.25,
+				speed: along * BOW_LIFT,
 				velocity: relative,
 			};
 			let trough = Disturbance {
 				position: shoulder - offset,
-				speed: -along * 0.12,
+				speed: -along * SHOULDER_DRAW,
 				..pressure
 			};
 
+			// As the stern leaves a cell, water closes in behind the hull.
+			// Apply the drawdown over a fraction of the beam independently
+			// of the simulation grid and the number of cells it uncovered.
+			let stern = Disturbance {
+				position: outline[0] - forward * 0.14,
+				radius: BEAM * 0.3,
+				speed: -along * STERN_DRAW,
+				..pressure
+			};
 			water.disturb(&[
 				pressure,
+				stern,
 				trough,
 				Disturbance {
 					position: shoulder + offset,
@@ -498,9 +513,9 @@ mod native {
 		let live = mode == "live";
 		let benchmark = live || mode == "bench";
 
-		let (w, h) = match (benchmark, variant.split('-').next()) {
+		let (w, h) = match (benchmark || mode == "still", variant.split('-').next()) {
 			(true, Some("scaled")) => SCALED,
-			(true, Some("hd")) => HD,
+			(true, Some("hd")) => FULL_HD,
 
 			(true, _) if quality == Quality::Full => FULL,
 			_ => PHONE,

@@ -7,13 +7,17 @@ struct Vertex {
     @builtin(position) position:vec4f,
     @location(0) uv:vec2f,
     @location(1) @interpolate(flat) drop:f32,
+    @location(2) @interpolate(flat) sky_flux:vec3f,
 }
 
 @vertex fn vs(@builtin(vertex_index) vertex:u32) -> Vertex {
+    // This is one horizontal plane. Evaluate the hemispherical integral
+    // here and leave shadow visibility to the fragment shader.
+    let sky_flux=irradiance(vec3f(0.,1.,0.));
     let i=vertex%3u;
     let instance=vertex/3u;
     let uv=vec2f(f32(i & 1u)*4.-1., f32(i & 2u)*2.-1.);
-    if instance==0u { return Vertex(vec4f(uv,0.,1.),uv,0.); }
+    if instance==0u { return Vertex(vec4f(uv,0.,1.),uv,0.,sky_flux); }
     // 32 two-triangle sheets form the short crown. Forty-eight ballistic
     // droplets carry on after the sheet falls back into the wave field.
     let event=p.spray[(instance-1u)/112u];
@@ -22,7 +26,7 @@ struct Vertex {
     let radius=event.shape.z;
     let speed=min(2.5,abs(event.shape.w)*60.+0.23*length(event.velocity.xy));
     let drift=event.shape.xy+t*event.velocity.xy*0.25;
-    let hidden=Vertex(vec4f(2.,2.,0.,1.),uv,1.);
+    let hidden=Vertex(vec4f(2.,2.,0.,1.),uv,1.,sky_flux);
     if part>=48u {
         let index=part-48u;
         let corner=array<u32,6>(0,1,2,2,1,3)[(index%2u)*3u+i];
@@ -35,7 +39,7 @@ struct Vertex {
         let lift=peak*(0.15+variance*0.71)*crest;
         let q=drift+vec2f(cos(angle),sin(angle))*(radius*0.74+t*speed*0.44+lift*0.38);
         let clip=p.projection*vec4f(q.x,p.eye.w+lift,q.y,1.);
-        return Vertex(clip,vec2f(variance,crest),2.);
+        return Vertex(clip,vec2f(variance,crest),2.,sky_flux);
     }
     let fraction=f32(part%8u)/8.;
     let theta=f32(part)*2.3999632;
@@ -47,7 +51,7 @@ struct Vertex {
     let clip=p.projection*vec4f(q.x,p.eye.w+h,q.y,1.);
     let size=clamp(radius*0.054,0.001,0.009)*(0.45+hash(vec2f(f32(part),event.velocity.z)));
     let offset=vec2f(length(p.projection[0].xy),p.projection[1].y)*uv*size;
-    return Vertex(clip+vec4f(offset,0.,0.),uv,1.);
+    return Vertex(clip+vec4f(offset,0.,0.),uv,1.,sky_flux);
 }
 
 
@@ -86,7 +90,7 @@ fn coated(point:vec3f,base:vec3f,ray:vec3f,normal:vec3f,level:f32)->vec3f {
     let shine=pow(max(0.,dot(reflect(ray,normal),p.sun.xyz)),32.);
     let fresnel=pow(1.-abs(dot(normal,ray)),4.);
     return mix(base,base*0.49 + sky_radiance(reflect(ray,normal),0.18)*(0.016+0.10*fresnel)
-                     +p.sunlight.rgb*shine*0.18,film);
+                     +direct_light(point,normal)*shine*0.06,film);
 }
 
 fn mud(bed: vec3f, base: vec3f, ray: vec3f, up: f32) -> vec3f {
@@ -122,7 +126,7 @@ fn wind_slopes(q:vec2f, footprint:f32) -> vec2f {
     let t = p.scatter.w;
     let wind = p.motion.zw;
     let gust = smoothstep(0.24,0.86,noise(q*0.48-t*wind*0.25));
-    let advected = q - current(q)*sin(t*0.7) - t*wind*0.21;
+    let advected = q - current_and_clearance(q).xy*sin(t*0.7) - t*wind*0.21;
     let uv = advected*vec2f(5.,12.);
     let low = vec2f(noise(uv),noise(uv+34.3))-0.5;
     let fine = vec2f(noise(uv*3.7+2.3),noise(uv*3.7+78.8))-0.5;
@@ -172,15 +176,16 @@ fn scene_reflection(point:vec3f,r:vec3f,sky_light:vec3f) -> vec4f {
     let footprint = length(fwidth(flat.xz));
     if input.drop>0. {
         if frag.z>z {discard;}
+        let illumination=diffuse_light(position(uv,frag.z),input.sky_flux);
         if input.drop>1. {
             let rim=smoothstep(0.78,1.,input.uv.y);
             let spark=pow(input.uv.x,4.)*rim;
             let film=sky_radiance(reflect(ray,vec3f(0.,1.,0.)),0.15);
             let opacity=0.15+0.27*input.uv.x+0.41*rim;
-            return vec4f(mix(p.scatter.rgb,film,0.42)+p.sunlight.rgb*(0.14*rim+2.6*spark),opacity);
+            return vec4f(mix(p.scatter.rgb*illumination,film,0.42)+p.foam.rgb*illumination*(0.28*rim+4.*spark),opacity);
         }
         if dot(input.uv,input.uv)>1. {discard;}
-        return vec4f(mix(p.scatter.rgb,p.sunlight.rgb*2.2,smoothstep(-0.45,0.8,input.uv.y)),0.83);
+        return vec4f(mix(p.scatter.rgb,p.foam.rgb*3.,smoothstep(-0.45,0.8,input.uv.y))*illumination,0.83);
     }
     if ray.y>=-0.0001 && z>=1. {return display(sky_radiance(ray,0.));}
     let base = textureLoad(scene,vec2i(frag.xy),0).rgb;
@@ -194,11 +199,22 @@ fn scene_reflection(point:vec3f,r:vec3f,sky_light:vec3f) -> vec4f {
     let active_cell = p.region.w>0. && all(abs(field_uv-0.5)<vec2f(0.5));
     var interaction = vec4f(0.);
     var ripple = vec2f(0.);
+    var variance = 0.;
     if active_cell {
         interaction = textureSampleLevel(waves,linear,field_uv,0.);
-        let dx = vec2f(1./p.region.w,0.);
-        ripple = vec2f(textureSampleLevel(waves,linear,field_uv-dx,0.).x-textureSampleLevel(waves,linear,field_uv+dx,0.).x,
-            textureSampleLevel(waves,linear,field_uv-dx.yx,0.).x-textureSampleLevel(waves,linear,field_uv+dx.yx,0.).x)*p.region.w/(2.*p.region.z);
+        // Sample across at least one cell. Widen the derivative in
+        // world units when several cells project into the same pixel.
+        let cell = p.region.z/p.region.w;
+        let span = max(cell,footprint*0.85);
+        let dx = vec2f(span/p.region.z,0.);
+        let gradient = vec2f(textureSampleLevel(waves,linear,field_uv-dx,0.).x-textureSampleLevel(waves,linear,field_uv+dx,0.).x,
+            textureSampleLevel(waves,linear,field_uv-dx.yx,0.).x-textureSampleLevel(waves,linear,field_uv+dx.yx,0.).x)/(2.*span);
+        let fade = smoothstep(0.65,3.5,footprint/cell);
+        ripple = gradient*(1.-fade);
+        // Estimate unresolved slope from both the change in height and
+        // the resolved gradient. Broaden the sun lobe by that variance.
+        let rate=interaction.y/cell;
+        variance=min(0.0025,0.25*fade*(dot(gradient,gradient)+rate*rate));
     }
     let swell_wave = swell(flat.xz)*(1.-smoothstep(0.035,0.38,footprint));
     let level = p.eye.w + swell_wave.z + interaction.x;
@@ -211,14 +227,14 @@ fn scene_reflection(point:vec3f,r:vec3f,sky_light:vec3f) -> vec4f {
     if ray.y >= -0.0001 { return display(sky_radiance(ray,0.)); }
     let point = eye + ray * ((level - eye.y)/ray.y);
     let depth = select(max(level-bed.y,0.),10.,z >= 1.);
-    let slope = -swell_wave.xy + clamp(ripple,vec2f(-0.2),vec2f(0.2)) + wind_slopes(point.xz,footprint);
+    let slope = -swell_wave.xy + ripple*inverseSqrt(1.+36.*dot(ripple,ripple)) + wind_slopes(point.xz,footprint);
     let n = normalize(vec3f(slope.x,1.,slope.y));
     let r = reflect(ray,n);
     let refl_uv = project(p.mirror * vec4f(flat,1.)) + n.xz * (0.035 + 0.43*smoothstep(0.,0.65,depth));
     let border = min(refl_uv,1.-refl_uv);
     // The reflected radiance dies off quickly outside the grazing lobe
     // in water with suspended sediment.
-    let sky_light = sky_radiance(r,0.04)*mix(vec3f(0.92),vec3f(0.44,0.355,0.25),smoothstep(0.09,0.45,-ray.y));
+    let sky_light = reflected_sky(ray,r,0.04);
     var reflected=sky_light;
     var coverage=0.;
     if p.absorption.w==1. {
@@ -241,7 +257,8 @@ fn scene_reflection(point:vec3f,r:vec3f,sky_light:vec3f) -> vec4f {
     }
     let refracted = refract(ray,n,0.7502);
     let path = depth / max(-refracted.y,0.1);
-    let silt_color=p.scatter.rgb*mix(vec3f(1.),clamp(irradiance(vec3f(0.,1.,0.)),vec3f(0.5),vec3f(1.15)),0.25);
+    let illumination=diffuse_light(point,input.sky_flux);
+    let silt_color=p.scatter.rgb*illumination;
     var transmitted=silt_color;
     // Skip both dependent reads once all three channels transmit < 0.1%.
     let attenuation=path*p.absorption.rgb;
@@ -249,29 +266,31 @@ fn scene_reflection(point:vec3f,r:vec3f,sky_light:vec3f) -> vec4f {
         let bent = clamp(project(p.projection * vec4f(point + refracted*path,1.)), vec2f(0.),vec2f(0.99999));
         let hit = position(bent,textureLoad(depths,vec2i(bent*dims),0));
         let below = select(base,textureSampleLevel(scene,linear,bent,0.).rgb, hit.y < p.eye.w);
-        transmitted=mix(silt_color,below*vec3f(1.08,0.79,0.56),exp(-attenuation));
+        transmitted=mix(silt_color,below*p.bed_tint.rgb,exp(-attenuation));
     }
     if interaction.w < -0.001 {
         let cloud = smoothstep(0.,0.48,-interaction.w);
         let grit = noise(point.xz*22.-p.motion.xy*p.scatter.w*22.);
-        let tint = p.scatter.rgb*vec3f(2.48,1.67,1.26);
+        let tint = p.sediment.rgb*illumination;
         transmitted = mix(transmitted,tint,cloud*(0.62+grit*0.38));
     }
     let fresnel = 0.02037 + 0.97963 * pow(clamp(1.+dot(n,ray),0.,1.),5.);
     let half_dir = normalize(p.sun.xyz-ray);
     // Resolve broad facets, then integrate the variance lost below a pixel.
-    var spec=0.;
+    var spec=vec3f(0.);
     if all(abs(half_dir.xz-n.xz)<vec2f(0.142,0.32)) && coverage<1. {
         let rough = smoothstep(0.009,0.18,footprint);
         let glint_uv = (flat.xz-p.motion.zw*p.scatter.w*0.18)*vec2f(17.,44.);
         let facet = vec2f(noise(glint_uv),noise(glint_uv+13.71))-0.5;
-        let error = (half_dir.xz - n.xz - facet*vec2f(0.065,0.24)) / vec2f(0.014+rough*0.012,0.031+rough*0.016);
-        let visibility=sun_visibility(point,n,(p.projection*vec4f(point,1.)).w);
-        spec = visibility*exp(-dot(error,error)) * p.sun.w*14.*smoothstep(0.015,0.11,-ray.y)*smoothstep(0.,0.04,p.sun.y);
+        let width=vec2f(0.014+rough*0.012,0.031+rough*0.016);
+        let filtered=sqrt(width*width+variance);
+        let energy=width.x*width.y/(filtered.x*filtered.y);
+        let error=(half_dir.xz - n.xz - facet*vec2f(0.065,0.24))/filtered;
+        spec = direct_light(point,n)*exp(-dot(error,error))*energy*14.*smoothstep(0.015,0.11,-ray.y)*smoothstep(0.,0.04,p.sun.y);
     }
-    var water = mix(transmitted,reflected + p.sunlight.rgb * spec * (1.-coverage), fresnel);
+    var water = mix(transmitted,reflected + spec * (1.-coverage), fresnel);
     if interaction.z > 0.02 {
-        water = mix(water,vec3f(0.75,0.65,0.49),interaction.z*smoothstep(0.25,0.79,noise(point.xz*132.)));
+        water = mix(water,p.foam.rgb*illumination,interaction.z*smoothstep(0.25,0.79,noise(point.xz*132.)));
     }
     if up<0.45 && depth<0.21 {
         // A submerged hull side still occludes the bright bed behind it.
@@ -280,8 +299,11 @@ fn scene_reflection(point:vec3f,r:vec3f,sky_light:vec3f) -> vec4f {
     }
     if depth < 0.055 {
         let scum = smoothstep(0.66,0.94,noise(point.xz*14.)*0.6+noise(point.xz*110.)*0.4);
-        water = mix(water,vec3f(0.32,0.213,0.105),0.39*scum*(1.-smoothstep(0.,0.045,depth)));
-        water = mix(mud(bed,base,ray,up)*mix(0.49,1.,up),water,smoothstep(0.,0.034,depth));
+        water = mix(water,p.scum.rgb*illumination,0.39*scum*(1.-smoothstep(0.,0.045,depth)));
+        // Let the rough bed come through, retaining the reflection up
+        // to the contact itself, even at a grazing angle.
+        let film=mix(mud(bed,base,ray,up),reflected,fresnel);
+        water = mix(film,water,smoothstep(0.,0.007,depth));
     }
     return display(haze(water,point));
 }

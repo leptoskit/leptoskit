@@ -36,9 +36,42 @@ const DROP_LIFETIME: f32 = 0.72;
 const SPLASH_THRESHOLD: f32 = 0.55;
 const POOL_LIFETIME: f32 = 90.;
 const DRYING_RATE: f32 = 0.002;
-const SILT_ABSORPTION: Vec3 = Vec3::new(15., 17., 29.);
 
-const SILT_SCATTER: Vec3 = Vec3::new(0.102, 0.079, 0.031);
+/// Optical properties. Colours are linear RGB factors, independent of light level.
+/// Start with [`Optics::TIDAL_CREEK`] and override individual fields.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Optics {
+	/// Beer–Lambert extinction coefficients in inverse metres.
+	pub absorption: Vec3,
+	/// Diffuse reflectance of optically deep water.
+	pub scatter: Vec3,
+	/// Reflectance of material lifted by shallow impacts.
+	pub sediment: Vec3,
+	/// Reflectance of bubbles and spray.
+	pub foam: Vec3,
+	/// Reflectance of the thin shoreline film.
+	pub scum: Vec3,
+	/// Multiplier on light returning from the submerged bed.
+	pub bed_tint: Vec3,
+	/// Sky reflection tint when looking down into the water.
+	pub sky_tint: Vec3,
+	/// Sky reflection tint at the horizon.
+	pub grazing_tint: Vec3,
+}
+
+impl Optics {
+	/// Brown silt hides the bed beyond a hand's depth.
+	pub const TIDAL_CREEK: Self = Self {
+		absorption: Vec3::new(15., 17., 29.),
+		scatter: Vec3::new(0.149, 0.106, 0.041),
+		sediment: Vec3::new(0.37, 0.18, 0.058),
+		foam: Vec3::new(0.75, 0.65, 0.49),
+		scum: Vec3::new(0.32, 0.213, 0.105),
+		bed_tint: Vec3::new(0.43, 0.41, 0.36),
+		sky_tint: Vec3::new(0.44, 0.355, 0.25),
+		grazing_tint: Vec3::splat(0.92),
+	};
+}
 
 /// Source of local reflections. Misses always fall back to the sky.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -119,8 +152,7 @@ pub struct Water {
 	obstacles: [Vec4; 16],
 	obstacle_count: usize,
 	quality: Quality,
-	absorption: Vec3,
-	scatter: Vec3,
+	optics: Optics,
 	spray: Vec<Impact>,
 	field: Option<Field>,
 	targets: Option<Targets>,
@@ -149,8 +181,7 @@ impl Water {
 			obstacles: [Vec4::ZERO; 16],
 			obstacle_count: 0,
 			quality: Quality::Full,
-			absorption: SILT_ABSORPTION,
-			scatter: SILT_SCATTER,
+			optics: Optics::TIDAL_CREEK,
 			targets: None,
 			field: None,
 			spray: Vec::with_capacity(SPRAY_LIMIT),
@@ -301,11 +332,11 @@ impl Water {
 		true
 	}
 
-	/// Sets the absorption coefficient per metre and limiting linear water colour.
+	/// Sets the optical properties. Defaults to [`Optics::TIDAL_CREEK`].
 	#[must_use]
-	pub fn optics(mut self, absorption: Vec3, scatter: Vec3) -> Self {
-		self.absorption = absorption.clamp(Vec3::ZERO, Vec3::splat(100.));
-		self.scatter = scatter.clamp(Vec3::ZERO, Vec3::splat(100.));
+	pub fn optics(mut self, mut optics: Optics) -> Self {
+		optics.absorption = optics.absorption.max(Vec3::ZERO);
+		self.optics = optics;
 		self
 	}
 
@@ -369,8 +400,14 @@ impl Water {
 			eye: inv.w_axis.truncate().extend(self.level),
 			sun: sun.extend(light.intensity),
 			sunlight: Vec3::from_array(light.color).extend(self.tracked as f32),
-			absorption: self.absorption.extend(reflection),
-			scatter: self.scatter.extend(self.time),
+			absorption: self.optics.absorption.extend(reflection),
+			scatter: self.optics.scatter.extend(self.time),
+			sediment: self.optics.sediment.extend(0.),
+			foam: self.optics.foam.extend(0.),
+			scum: self.optics.scum.extend(0.),
+			bed_tint: self.optics.bed_tint.extend(0.),
+			sky_tint: self.optics.sky_tint.extend(0.),
+			grazing_tint: self.optics.grazing_tint.extend(0.),
 			shore: Vec4::new(
 				self.high_mark,
 				self.pool_count as f32,
@@ -554,6 +591,12 @@ struct Params {
 	sunlight: Vec4,
 	absorption: Vec4,
 	scatter: Vec4,
+	sediment: Vec4,
+	foam: Vec4,
+	scum: Vec4,
+	bed_tint: Vec4,
+	sky_tint: Vec4,
+	grazing_tint: Vec4,
 	shore: Vec4,
 	pools: [Vec4; 16],
 	motion: Vec4,

@@ -17,7 +17,8 @@
     let visible=textureSampleCompare(depths,test_depth,uv,z);
     let base=textureSampleLevel(scene,linear,uv,0.);
     if visible<0.5 || masked(point.xz) {return base;}
-    let light=sky_radiance(vec3f(ray.x,abs(ray.y),ray.z),0.);
+    if ray.y>=-0.0001 {return vec4f(sky_radiance(ray,0.),1.);}
+    let light=reflected_sky(ray,vec3f(ray.x,-ray.y,ray.z),0.);
     let fresnel=0.02037+0.97963*pow(clamp(1.+ray.y,0.,1.),5.);
-    return vec4f(mix(p.scatter.rgb,light,fresnel),1.);
+    return vec4f(mix(p.scatter.rgb*diffuse_light(point,irradiance(vec3f(0.,1.,0.))),light,fresnel),1.);
 }
