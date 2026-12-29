@@ -1,0 +1,19 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Audit a project for capability contradictions, obfuscation, cloaking, and unsafe patterns
+
+Usage: leptoskit verify audit [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Project directory to audit (defaults to the current directory) [default: .]
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --json               Emit the structured [`ProjectAuditReport`] as JSON
+      --fail-on-dubious    Exit non-zero if the audit verdict is `dubious` (capability mismatch or anti-obfuscation violation)
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
+      --fail-on-warnings   Exit non-zero if the audit verdict is `warnings` or `dubious`
+  -h, --help               Print help
+  -V, --version            Print version

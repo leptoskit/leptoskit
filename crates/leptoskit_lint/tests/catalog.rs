@@ -48,20 +48,38 @@ fn built_in_components_match_their_tags() {
 }
 
 #[test]
-fn only_color_literal_is_opt_in() {
+fn opt_in_rules_default_to_allow_and_profiles_elevate_auditability() {
+	use leptoskit_config::AuditabilityProfile;
+	use leptoskit_lint::LintConfig;
 	use leptoskit_lint::LintLevel;
 	use leptoskit_lint::Rule;
 
-	let rules = leptoskit_lint::LintConfig::default().rules;
+	let default_rules = LintConfig::default().effective_rules();
 
 	for rule in Rule::ALL {
-		let expected = if rule == Rule::ColorLiteral {
+		let expected = if rule == Rule::ColorLiteral || rule.is_auditability() {
 			LintLevel::Allow
 		} else {
 			LintLevel::Warn
 		};
 
-		assert_eq!(rule.level(&rules), expected, "{rule}");
+		assert_eq!(rule.level(&default_rules), expected, "{rule}");
+	}
+
+	let standard = LintConfig {
+		auditability: Some(AuditabilityProfile::Standard),
+		..LintConfig::default()
+	}
+	.effective_rules();
+	let strict = LintConfig {
+		auditability: Some(AuditabilityProfile::Strict),
+		..LintConfig::default()
+	}
+	.effective_rules();
+
+	for rule in Rule::AUDITABILITY {
+		assert_eq!(rule.level(&standard), LintLevel::Warn, "{rule} standard");
+		assert_eq!(rule.level(&strict), LintLevel::Deny, "{rule} strict");
 	}
 }
 

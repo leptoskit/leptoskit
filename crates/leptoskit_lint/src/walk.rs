@@ -17,7 +17,7 @@ use rayon::prelude::*;
 use crate::Diagnostic;
 use crate::LintError;
 use crate::check::ComponentNames;
-use crate::check::check_file;
+use crate::check::check_file_at;
 
 /// What a run over a set of paths found.
 #[derive(Debug, Default)]
@@ -211,21 +211,25 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 			let Some(parsed) = parsed else {
 				return Err(file.path.clone());
 			};
-			let rules = &file.scope.config.rules;
+			let rules = file.scope.config.effective_rules();
 			let lines: Vec<&str> = file.source.lines().collect();
-			Ok(
-				check_file(&parsed, &file.source, &file.scope.config, &components)
-					.into_iter()
-					.map(|finding| Diagnostic {
-						level: finding.rule.level(rules),
-						path: file.path.clone(),
-						source_line: lines
-							.get(finding.start.line.saturating_sub(1))
-							.map_or_else(String::new, |&line| line.to_owned()),
-						finding,
-					})
-					.collect::<Vec<_>>(),
+			Ok(check_file_at(
+				&parsed,
+				&file.source,
+				Some(&file.path),
+				&file.scope.config,
+				&components,
 			)
+			.into_iter()
+			.map(|finding| Diagnostic {
+				level: finding.rule.level(&rules),
+				path: file.path.clone(),
+				source_line: lines
+					.get(finding.start.line.saturating_sub(1))
+					.map_or_else(String::new, |&line| line.to_owned()),
+				finding,
+			})
+			.collect::<Vec<_>>())
 		})
 		.collect::<Vec<_>>();
 

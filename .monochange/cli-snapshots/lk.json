@@ -8246,6 +8246,96 @@
         {
           "path": [
             "verify",
+            "audit"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Audit a project for capability contradictions, obfuscation, cloaking, and unsafe patterns",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit the structured [`ProjectAuditReport`] as JSON",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--fail-on-dubious"
+              ],
+              "canonical_name": "--fail-on-dubious",
+              "hidden": false,
+              "global": false,
+              "summary": "Exit non-zero if the audit verdict is `dubious` (capability mismatch or anti-obfuscation violation)",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--fail-on-warnings"
+              ],
+              "canonical_name": "--fail-on-warnings",
+              "hidden": false,
+              "global": false,
+              "summary": "Exit non-zero if the audit verdict is `warnings` or `dubious`",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "path",
+              "hidden": false,
+              "summary": "Project directory to audit (defaults to the current directory)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "."
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "verify",
             "graph"
           ],
           "hidden": false,

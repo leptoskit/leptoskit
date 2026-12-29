@@ -14,3 +14,4 @@ references/cloud-and-infra.md
 references/platforms.md
 references/publishing.md
 references/extensions.md
+references/verification-and-auditing.md
