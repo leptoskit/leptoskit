@@ -94,11 +94,16 @@ fn sole(rig: &Rig) -> impl Iterator<Item = Vec3> {
 fn hips_go_from_one_foot_to_the_other_and_the_soles_stay() {
 	let mut rigs = [playing("stand", 0.0), playing("stand", 1.0)];
 	let mut aside = Range::NONE;
+	let mut tips = [Range::NONE; 2];
 	let mut knees = [Range::NONE; 2];
 	let mut slid = 0.0_f32;
 
 	beside(&mut rigs, 60.0, |alone, idle| {
 		aside.add(idle.bone("pelvis").x - alone.bone("pelvis").x);
+		// The hip that carries is higher, and further back.
+		let across = idle.turn("pelvis") * Vec3::X;
+		tips[0].add(across.y);
+		tips[1].add(across.z);
 
 		for (knee, side) in knees.iter_mut().zip(["l", "r"]) {
 			let [hip, bend, ankle] =
@@ -112,6 +117,8 @@ fn hips_go_from_one_foot_to_the_other_and_the_soles_stay() {
 	});
 
 	assert!(aside.0 < -0.025 && aside.1 > 0.025, "{aside:?}");
+	assert!(tips[0].0 < -0.06 && tips[0].1 > 0.06, "{tips:?}");
+	assert!(tips[1].0 < -0.03 && tips[1].1 > 0.03, "{tips:?}");
 	assert!(knees.iter().all(|knee| knee.width() > 0.1), "{knees:?}");
 	assert!(slid < 2.0e-5, "a sole moved by {slid} m");
 }
@@ -199,11 +206,19 @@ fn a_face_without_eye_bones_looks_about_by_its_shapes() {
 	character.set_blinking(false);
 	let mut rig = Rig::new(character, still);
 	let mut up = Range::NONE;
+	let mut together = 0.0;
 
 	for _ in 0..1800 {
 		rig.steps(1);
-		up.add(rig.character().face("eyeLookUpLeft").unwrap());
+		let eyes = rig.character().face("eyeLookUpLeft").unwrap();
+		up.add(eyes);
+		together += eyes * (rig.turn("head") * Vec3::Z).y;
 	}
+
+	assert!(
+		together > 0.0,
+		"the head goes where the eyes do: {together}"
+	);
 
 	assert!(up.0 == 0.0 && (0.02..0.3).contains(&up.1), "{up:?}");
 }

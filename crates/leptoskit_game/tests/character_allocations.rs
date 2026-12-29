@@ -81,7 +81,8 @@ fn allocations(people: usize, frames: usize) -> usize {
 		.spawn((floor, Collider::cuboid(Vec3::new(50.0, 0.5, 50.0))));
 
 	for _ in 0..people {
-		let character = Character::new(&body, &motions).playing("stand");
+		let mut character = Character::new(&body, &motions).playing("stand");
+		character.look_at(Vec3::new(1.0, 1.5, 3.0));
 		let collider = Collider::capsule(0.3, 0.5);
 		app.world_mut()
 			.spawn((Transform3d::IDENTITY, collider, character));

@@ -142,6 +142,15 @@ impl Room {
 		}
 	}
 
+	/// What is left while so much of the head and the eyes looks at something.
+	pub fn while_looking(self, weight: f32) -> Self {
+		Self {
+			head: self.head * (1.0 - weight),
+			eyes: self.eyes * (1.0 - weight),
+			..self
+		}
+	}
+
 	fn each(self) -> [f32; 4] {
 		[self.weight, self.breath, self.head, self.eyes]
 	}
@@ -260,11 +269,7 @@ impl Frame {
 			turn_by(body, pose, *eye, self.towards(look));
 		}
 
-		for (shape, way) in &body.upper.looks {
-			let weight = &mut pose.face[*shape];
-			let more = way.dot(look).max(0.0) / EYE_SHAPE_TURNS;
-			*weight = (*weight + more).min(weight.max(1.0));
-		}
+		turn_eye_shapes(&body.upper.looks, pose, look);
 	}
 
 	/// Puts `weight` on the left leg, or less than 0 on the right one, and
@@ -388,18 +393,35 @@ fn arrive(passed: f64, takes: f32) -> f32 {
 	1.0 - settle((passed as f32 / takes).clamp(0.0, 1.0))
 }
 
+/// Turns the eyes of a face by its shapes: so far to its left, and down.
+pub(super) fn turn_eye_shapes(looks: &[(usize, Vec2)], pose: &mut Pose, look: Vec2) {
+	for (shape, way) in looks {
+		let weight = &mut pose.face[*shape];
+		let more = way.dot(look).max(0.0) / EYE_SHAPE_TURNS;
+		*weight = (*weight + more).min(weight.max(1.0));
+	}
+}
+
+/// How far the shapes of a face turn its eyes, to its left and down.
+pub(super) fn turned_by_shapes(looks: &[(usize, Vec2)], pose: &Pose) -> Vec2 {
+	let turns = looks.iter().map(|(shape, way)| *way * pose.face[*shape]);
+	// Each eye has shapes of its own.
+	turns.sum::<Vec2>() * (EYE_SHAPE_TURNS / 2.0)
+}
+
 /// Turns the bone at `index`, and all that hangs from it, by `turn`, an axis in
 /// the space of the model scaled by an angle.
-fn turn_by(body: &Body, pose: &mut Pose, index: usize, turn: Vec3) {
-	let above = std::iter::successors(body.bones[index].parent, |bone| body.bones[*bone].parent)
-		.fold(Quat::IDENTITY, |below, bone| pose.turns[bone] * below);
-	let turn = rotation(above.normalize().conjugate() * turn);
+pub(super) fn turn_by(body: &Body, pose: &mut Pose, index: usize, turn: Vec3) {
+	let above = body.bones[index]
+		.parent
+		.map_or(Quat::IDENTITY, |parent| pose.turn_of(body, parent));
+	let turn = rotation(above.conjugate() * turn);
 	pose.turns[index] = (turn * pose.turns[index]).normalize();
 }
 
 /// Turns `bones`, each of which hangs from the one before, by `turn` between
 /// them.
-fn turn_along(body: &Body, pose: &mut Pose, bones: &[usize], turn: Vec3) {
+pub(super) fn turn_along(body: &Body, pose: &mut Pose, bones: &[usize], turn: Vec3) {
 	for bone in bones {
 		turn_by(body, pose, *bone, turn / bones.len() as f32);
 	}

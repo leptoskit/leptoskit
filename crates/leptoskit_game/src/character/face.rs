@@ -205,6 +205,8 @@ pub(super) struct Face {
 	age: f64,
 	/// The age it stopped blinking at.
 	stares_from: Option<f64>,
+	/// The age it last blinked at for a reason.
+	blinked_at: Option<f64>,
 }
 
 /// A shape on its way to a weight, or there.
@@ -237,6 +239,15 @@ impl Face {
 	/// Lets the eyes blink, or stay as they are once a blink is over.
 	pub fn blink(&mut self, blinks: bool) {
 		self.stares_from = (!blinks).then(|| self.stares_from.unwrap_or(self.age));
+	}
+
+	/// Blinks now, beside the blinks that come by themselves.
+	pub fn blink_now(&mut self) {
+		let is_over = |at| self.age - at > BLINKS.takes;
+
+		if self.stares_from.is_none() && self.blinked_at.is_none_or(is_over) {
+			self.blinked_at = Some(self.age);
+		}
 	}
 
 	/// Moves on by `step` seconds and puts everything on top of `weights`, the
@@ -277,18 +288,27 @@ impl Face {
 
 	/// How far a blink has the eyes shut, from 0 to 1.
 	fn lids(&self, seed: u64) -> f32 {
-		let [down, shut, up] = BLINK;
 		let (_, passed) = BLINKS.at(seed, self.age);
 		let start = self.age - passed;
-		let passed = passed as f32;
+		let is_kept = self.stares_from.is_some_and(|from| start >= from);
+		let by_itself = if is_kept { 0.0 } else { lids(passed) };
 
-		if passed <= 0.0 || self.stares_from.is_some_and(|from| start >= from) {
-			0.0
-		} else if passed < down {
-			1.0 - settle(passed / down)
-		} else {
-			settle(((passed - down - shut) / up).clamp(0.0, 1.0))
-		}
+		self.blinked_at
+			.map_or(by_itself, |at| by_itself.max(lids(self.age - at)))
+	}
+}
+
+/// How far the eyes are shut in a blink that began `passed` seconds ago.
+fn lids(passed: f64) -> f32 {
+	let [down, shut, up] = BLINK;
+	let passed = passed as f32;
+
+	if passed <= 0.0 {
+		0.0
+	} else if passed < down {
+		1.0 - settle(passed / down)
+	} else {
+		settle(((passed - down - shut) / up).clamp(0.0, 1.0))
 	}
 }
 

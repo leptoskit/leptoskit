@@ -92,6 +92,13 @@
 //! and is gone once they walk. [`Character::set_idle_motion`] makes it less, or
 //! none.
 //!
+//! # They look at things
+//!
+//! [`Character::look_at`] has someone look at a point, at another entity, or
+//! into somebody's eyes. Their eyes jump there, their head follows, and their
+//! chest helps when it is far to the side. The eyes stay on it whatever moves,
+//! and are never quite still.
+//!
 //! # Faces
 //!
 //! A clip's own face plays with it: what it does to the model's morph targets
@@ -115,6 +122,7 @@ mod face;
 mod feet;
 mod flight;
 mod foot;
+mod gaze;
 
 mod ground;
 mod hold;
@@ -142,6 +150,7 @@ pub use cue::Cue;
 )]
 pub(crate) use drawn::pose_characters;
 pub use face::ShapeCap;
+pub use gaze::Gaze;
 use glam::Vec3;
 use leptoskit_3d::PartPose;
 pub use motion::Motion;
@@ -208,6 +217,7 @@ pub struct Character {
 	shown_before: pose::Pose,
 	face: face::Face,
 	idle: idle::Idle,
+	look: gaze::Look,
 	/// What is irregular about it is drawn from this, unless it is from its
 	/// entity.
 	seed: Option<u64>,
@@ -254,6 +264,19 @@ struct Person {
 	place: Transform3d,
 	/// Whether its [`CharacterController`] stands on something.
 	grounded: Option<bool>,
+	/// Where what it looks at is in the world.
+	target: Option<Vec3>,
+}
+
+impl Person {
+	/// Where what it looks at is, in the space of its model.
+	fn target_in_model(&self) -> Option<Vec3> {
+		let target = self.target.filter(|target| target.is_finite())?;
+		let away = target - self.place.translation;
+		let scale = self.place.scale.abs().max(Vec3::splat(1.0e-3));
+
+		Some(self.place.rotation.conjugate() * away / scale)
+	}
 }
 
 /// How one foot of a [`Character`] stands.
@@ -285,6 +308,7 @@ impl Character {
 			shown_before: rest,
 			face: face::Face::default(),
 			idle: idle::Idle::default(),
+			look: gaze::Look::default(),
 			seed: None,
 			feet: feet::Feet::default(),
 			holds_feet: true,
@@ -442,6 +466,34 @@ impl Character {
 		self.idle.set(strength);
 	}
 
+	/// Looks at `gaze`: a point in the world, an [`Entity`], or a [`Gaze`] that
+	/// says more. The eyes get there first, then the head, and then the chest,
+	/// each as far as it turns. The eyes stay on the target when it moves, and
+	/// when the character does.
+	///
+	/// It lasts until [`Self::look_freely`], or until there is something else to
+	/// look at. It begins, changes, and ends softly by itself, so say it once, or
+	/// on every step for a point that moves. Someone whose eyes go far blinks on
+	/// the way. What is behind them, or gone, they do not look at until they can.
+	///
+	/// It goes on top of the motion, whatever that is. A model without the
+	/// [head](BodyNames::head) cannot look. That is reported once for each look.
+	pub fn look_at(&mut self, gaze: impl Into<Gaze>) {
+		if self.body.sight.is_none() && self.look.gaze.is_none() {
+			log::warn!(
+				target: leptoskit_log::target::GPU,
+				"the character has no head to look with; see BodyNames::head"
+			);
+		}
+
+		self.look.gaze = Some(gaze.into());
+	}
+
+	/// Looks wherever the motion does again.
+	pub fn look_freely(&mut self) {
+		self.look.gaze = None;
+	}
+
 	/// The body this character has.
 	#[must_use]
 	pub const fn body(&self) -> &Arc<Body> {
@@ -520,6 +572,12 @@ impl Character {
 		})
 	}
 
+	/// The place between its eyes after the last step, in its own space.
+	fn between_eyes(&self) -> Option<Vec3> {
+		let sight = self.body.sight.as_ref()?;
+		Some(sight.between_eyes(&self.body, &self.shown))
+	}
+
 	/// How the left foot stands after the last step, then the right one. `None`
 	/// for a body without legs.
 	#[must_use]
@@ -583,6 +641,25 @@ impl Character {
 		self.idle
 			.step(seconds, seed, room, &self.body, &mut self.shown);
 		self.stand(person, passed, seconds, &mut scratch.ground);
+
+		if let Some(sight) = &self.body.sight {
+			let moment = gaze::Moment {
+				seconds,
+				seed,
+				target: person.target_in_model(),
+				walks: self
+					.playing
+					.is_some_and(|playing| self.motions.baked[playing.motion].travels),
+			};
+
+			if self
+				.look
+				.step(&moment, (&self.body, sight), &mut self.shown)
+			{
+				self.face.blink_now();
+			}
+		}
+
 		self.face.step(
 			seconds,
 			seed,
@@ -638,15 +715,17 @@ impl Character {
 	/// What there is room for of what someone who stands does by themselves.
 	fn idle_room(&self, person: &Person) -> idle::Room {
 		let stands = person.grounded != Some(false);
-
-		match self
+		let motion = self
 			.playing
-			.map(|playing| &self.motions.baked[playing.motion])
-		{
+			.map(|playing| &self.motions.baked[playing.motion]);
+
+		let room = match motion {
 			Some(motion) if motion.travels || !stands => idle::Room::default(),
 			Some(motion) => motion.room,
 			None => idle::Room::ALL,
-		}
+		};
+
+		room.while_looking(self.look.weight())
 	}
 
 	/// Puts the feet of the pose that shows on the ground, `passed` of the
@@ -804,6 +883,11 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 			entity,
 			place: place_in_world(world, entity),
 			grounded: is_grounded(world, entity),
+			target: character
+				.look
+				.gaze
+				.as_ref()
+				.and_then(|gaze| gaze.find(world)),
 		});
 	});
 

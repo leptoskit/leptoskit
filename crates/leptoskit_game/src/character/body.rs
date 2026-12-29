@@ -13,6 +13,7 @@ use super::face;
 use super::face::Cap;
 use super::face::Shape;
 use super::face::ShapeCap;
+use super::gaze::Sight;
 use super::idle::Shoulder;
 use super::idle::Upper;
 use super::pose::Pose;
@@ -31,10 +32,10 @@ pub struct BodyNames {
 	/// The left leg, then the right.
 	pub legs: [LegNames; 2],
 	/// The back, from the hips up. This and the next four are what someone who
-	/// stands moves by themselves: see
-	/// [`Character::set_idle_motion`](super::Character::set_idle_motion). Those
-	/// the model does not have are passed over, and capitals make no difference
-	/// in their names.
+	/// stands moves by themselves, and what they turn to look at something: see
+	/// [`Character::set_idle_motion`](super::Character::set_idle_motion) and
+	/// [`Character::look_at`](super::Character::look_at). Those the model does
+	/// not have are passed over, and capitals make no difference in their names.
 	pub spine: Vec<Cow<'static, str>>,
 	/// The collarbones: what the left arm hangs from, then the right.
 	pub shoulders: [Cow<'static, str>; 2],
@@ -203,6 +204,8 @@ pub struct Body {
 	pub(super) legs: Option<[Leg; 2]>,
 	pub(super) twists: Vec<Twist>,
 	pub(super) upper: Upper,
+	/// What it looks with. `None` for a body without a head.
+	pub(super) sight: Option<Sight>,
 	/// What its face can do.
 	pub(super) shapes: Vec<Shape>,
 	/// Those of [`Self::shapes`] that shut its eyes.
@@ -295,6 +298,7 @@ impl Body {
 				.filter_map(|twist| find_twist(&bones, twist))
 				.collect(),
 			upper: find_upper(&bones, &shapes, names),
+			sight: None,
 			eyelids: face::eyelids(&shapes),
 			caps: names
 				.caps
@@ -313,6 +317,8 @@ impl Body {
 		};
 		body.leg_length = body.measure_leg();
 		body.measure_feet();
+		let head = find_bone(&body.bones, &names.head);
+		body.sight = head.map(|head| Sight::measure(&body, head));
 
 		Ok(body)
 	}
@@ -414,13 +420,16 @@ fn find_twist(bones: &[Bone], names: &TwistNames) -> Option<Twist> {
 	})
 }
 
+/// The bone called `name`, in capitals or not.
+fn find_bone(bones: &[Bone], name: &str) -> Option<usize> {
+	bones
+		.iter()
+		.position(|bone| bone.name.eq_ignore_ascii_case(name))
+}
+
 /// What there is of the bones over the hips, and what turns the eyes.
 fn find_upper(bones: &[Bone], shapes: &[Shape], names: &BodyNames) -> Upper {
-	let find = |name: &Cow<'static, str>| {
-		bones
-			.iter()
-			.position(|bone| bone.name.eq_ignore_ascii_case(name))
-	};
+	let find = |name: &Cow<'static, str>| find_bone(bones, name);
 	let shoulder = |bone: usize| Shoulder {
 		bone,
 		carries: (0..bones.len())
