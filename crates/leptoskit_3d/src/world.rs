@@ -1019,13 +1019,6 @@ impl World {
 		}
 	}
 
-	pub(crate) fn shown_models(&self) -> impl Iterator<Item = (NodeId, &Arc<Asset>, Transform)> {
-		self.nodes.iter().filter_map(|(id, node)| {
-			let asset = node.instance.as_ref()?.asset.as_ref()?;
-			Some((*id, asset, node.transform))
-		})
-	}
-
 	fn instance_mut(&mut self, node: NodeId) -> Option<&mut Instance> {
 		self.nodes.get_mut(&node)?.instance.as_mut()
 	}

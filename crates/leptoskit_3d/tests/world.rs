@@ -322,11 +322,6 @@ fn a_host_holds_a_model_in_its_own_pose_until_it_lets_go() {
 	assert!(world.needs_frame());
 	world.advance(0.0);
 	assert!(hits(&mut world, -0.65, 0.8).is_empty());
-
-	let (node, asset, at) = world.models().next().unwrap();
-	assert_eq!((node, at), (FIGURE, Transform::IDENTITY));
-	assert!(asset.clip_names().any(|name| name == "raise"));
-	assert_eq!(world.models().count(), 1);
 }
 
 #[test]

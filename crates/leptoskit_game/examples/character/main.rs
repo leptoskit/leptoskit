@@ -12,8 +12,8 @@
 //!
 //! - `mash` changes fifty times at random moments, cutting and fading, and
 //!   prints how suddenly any joint moved.
-//! - `cost` prints the microseconds a fixed step takes for 1, 24, and 100
-//!   characters.
+//! - `cost` prints the microseconds a fixed step takes for 1, 24, 100,
+//!   and 200 characters.
 //! - `film <name> <file.mp4>` films `pace` or `changes` with the engine's
 //!   renderer. It needs `ffmpeg`, and motions called `stand`, `start`, `walk`,
 //!   `stop`, and `turn`. `--credit` puts a line under the picture.
@@ -230,7 +230,7 @@ impl Cast {
 			self.names.len()
 		);
 
-		for people in [1_u16, 24, 100] {
+		for people in [1_u16, 24, 100, 200] {
 			let mut app = GameApp::new();
 			app.add_plugin(CharacterPlugin);
 

@@ -584,7 +584,7 @@ mod native_impl {
 				self.renderer.world_mut(),
 				&mut |list, width, height| paint_interface(canvas, list, width, height),
 			)?;
-			pose_characters(world, self.renderer.world_mut());
+			pose_characters(world, &self.sync, self.renderer.world_mut());
 			self.renderer
 				.advance(world.get::<Time>().map_or(0.0, |time| time.delta));
 			let mut rgba = self

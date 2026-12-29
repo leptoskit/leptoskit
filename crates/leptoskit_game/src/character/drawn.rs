@@ -3,128 +3,56 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use leptoskit_3d::Asset;
 use leptoskit_3d::NodeId;
 
 use super::Character;
 use crate::ecs::Entity;
-use crate::ecs::hash::FastMap;
-use crate::hierarchy::GlobalTransform;
 use crate::interpolate::Interpolation;
-use crate::interpolate::Placement;
 use crate::render3d::Mesh3d;
+use crate::scene_sync::SceneSync;
 use crate::world::World;
 
-/// The scene node that draws each character. A resource, there once
+/// The scene nodes held in a pose, so that they can be let go when their
+/// characters are. A resource, there once
 /// [`CharacterPlugin`](super::CharacterPlugin) is.
-///
-/// The scene link does not tell which node it gave an entity, so this finds
-/// it: the node that shows the character's model where the character is.
 #[derive(Debug, Default)]
-pub(super) struct DrawnCharacters(RefCell<Links>);
+pub(super) struct DrawnCharacters(RefCell<Held>);
 
 #[derive(Debug, Default)]
-struct Links {
-	by_entity: FastMap<Entity, Link>,
-	/// Characters that need a node this frame, kept for its memory.
-	lost: Vec<Entity>,
-	frames: u64,
+struct Held {
+	now: Vec<NodeId>,
+	/// Those of the frame before.
+	before: Vec<NodeId>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Link {
-	node: NodeId,
-	/// Whether no other node could have been the one. Until it is, the search
-	/// is made again each frame, as characters that share a place part.
-	sure: bool,
-	/// The frame that last saw the character.
-	seen: u64,
-}
-
-/// Poses every drawn character's model in `scene`, which has just been brought
-/// up to date with `world`.
-pub(crate) fn pose_characters(world: &World, scene: &mut leptoskit_3d::World) {
+/// Poses every drawn character's model in `scene`, which `sync` has just
+/// brought up to date with `world`.
+pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut leptoskit_3d::World) {
 	let Some(drawn) = world.get::<DrawnCharacters>() else {
 		return;
 	};
-	let links = &mut *drawn.0.borrow_mut();
-	links.frames += 1;
-	let now = links.frames;
+	let held = &mut *drawn.0.borrow_mut();
+	std::mem::swap(&mut held.now, &mut held.before);
+	held.now.clear();
 	let alpha = world
 		.get::<Interpolation>()
 		.map_or(1.0, Interpolation::alpha);
 
 	world.for_each_read::<(Entity, &Character, &Mesh3d)>(|(entity, character, mesh)| {
-		if let Some(link) = links.by_entity.get_mut(&entity)
-			&& link.sure
-			&& scene.pose_model(link.node, character.parts(alpha))
+		if let Some(node) = sync.model_node(entity)
+			&& Arc::ptr_eq(&mesh.asset, character.body().model())
+			&& scene.pose_model(node, character.parts(alpha))
 		{
-			link.seen = now;
-		} else if mesh.visible {
-			links.by_entity.remove(&entity);
-			links.lost.push(entity);
+			held.now.push(node);
 		}
 	});
-
-	if !links.lost.is_empty() {
-		links.find_lost(world, scene, alpha);
-	}
+	held.now.sort_unstable();
 
 	// A model whose character is gone goes back to its own pose.
-	links.by_entity.retain(|_, link| {
-		if link.seen != now {
-			scene.release_model(link.node);
+	for node in &held.before {
+		if held.now.binary_search(node).is_err() {
+			scene.release_model(*node);
 		}
-
-		link.seen == now
-	});
-}
-
-impl Links {
-	/// Finds the node of every character in [`Self::lost`] and poses it.
-	fn find_lost(&mut self, world: &World, scene: &mut leptoskit_3d::World, alpha: f32) {
-		let mut placement = Placement::new(world);
-		let lost = std::mem::take(&mut self.lost);
-
-		for entity in &lost {
-			let Some(character) = world.get_component::<Character>(*entity) else {
-				continue;
-			};
-			let place = GlobalTransform(placement.of(*entity)).to_3d_transform();
-
-			if let Some(link) = self.link_to(scene, character.body().model(), &place) {
-				scene.pose_model(link.node, character.parts(alpha));
-				self.by_entity.insert(*entity, link);
-			}
-		}
-
-		self.lost = lost;
-		self.lost.clear();
-	}
-
-	/// A node that shows `model` at `place` and is nobody's yet.
-	fn link_to(
-		&self,
-		scene: &leptoskit_3d::World,
-		model: &Arc<Asset>,
-		place: &leptoskit_3d::Transform,
-	) -> Option<Link> {
-		let holder = |node| self.by_entity.values().find(|link| link.node == node);
-		// A node that someone else only guessed at may still be this one.
-		let could_be = || {
-			scene
-				.models()
-				.filter(|(_, shown, at)| *at == *place && Arc::ptr_eq(shown, model))
-				.map(|(node, ..)| node)
-				.filter(|node| holder(*node).is_none_or(|link| !link.sure))
-		};
-		let node = could_be().filter(|node| holder(*node).is_none()).min()?;
-
-		Some(Link {
-			node,
-			sure: could_be().count() == 1,
-			seen: self.frames,
-		})
 	}
 }
 
@@ -143,7 +71,6 @@ mod tests {
 	use crate::ecs::GameApp;
 	use crate::hierarchy::Transform3d;
 	use crate::hierarchy::propagate_transforms;
-	use crate::scene_sync::SceneSync;
 
 	/// A game, the scene it is drawn in, and two people in the same place.
 	struct Rig {
@@ -162,7 +89,7 @@ mod tests {
 					vec![255; (width * height * 4) as usize]
 				})
 				.unwrap();
-			pose_characters(world, &mut self.scene);
+			pose_characters(world, &self.sync, &mut self.scene);
 			self.scene.advance(1.0 / 60.0);
 		}
 

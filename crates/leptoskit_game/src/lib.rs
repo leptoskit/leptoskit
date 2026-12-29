@@ -24,6 +24,7 @@
 //! [`Game::tick`]; messages a button posts with [`post`] arrive on the
 //! following tick.
 
+pub mod anim_ik;
 pub mod audio;
 pub mod character;
 pub mod ecs;
@@ -59,6 +60,20 @@ mod scene_sync;
 mod sim;
 mod world;
 
+#[allow(deprecated)]
+pub use anim_ik::BlendSpace1D;
+#[allow(deprecated)]
+pub use anim_ik::BlendSpace2D;
+#[allow(deprecated)]
+pub use anim_ik::FabrikSolver;
+#[allow(deprecated)]
+pub use anim_ik::PoseTransform;
+#[allow(deprecated)]
+pub use anim_ik::SkeletonPose;
+#[allow(deprecated)]
+pub use anim_ik::TwoBoneIkResult;
+#[allow(deprecated)]
+pub use anim_ik::solve_two_bone_ik;
 pub use audio::AudioClip;
 pub use audio::AudioClipId;
 pub use audio::AudioListener;

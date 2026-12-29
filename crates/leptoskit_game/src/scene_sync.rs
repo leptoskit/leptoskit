@@ -128,6 +128,13 @@ impl SceneSync {
 		})
 	}
 
+	/// The node that shows `entity`'s [`Mesh3d`], once a sync has made it.
+	pub(crate) fn model_node(&self, entity: Entity) -> Option<NodeId> {
+		self.drawn
+			.get(&(entity, Source::Model))
+			.map(|drawn| drawn.node)
+	}
+
 	/// Brings `scene` up to date with `world`.
 	pub(crate) fn sync(
 		&mut self,

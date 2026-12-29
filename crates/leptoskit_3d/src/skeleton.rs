@@ -4,8 +4,6 @@
 //! that works out its own poses reads the skeleton and the clips from here,
 //! and hands each pose to [`World::pose_model`].
 
-use std::sync::Arc;
-
 use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
@@ -14,7 +12,6 @@ use crate::animation::Pose;
 use crate::animation::sample_clip;
 use crate::asset::Asset;
 use crate::protocol::NodeId;
-use crate::protocol::Transform;
 use crate::world::World;
 
 /// Where a part sits inside its parent.
@@ -86,12 +83,6 @@ impl Asset {
 }
 
 impl World {
-	/// Every node that shows a loaded model: the node, its model, and where the
-	/// node is in its parent. In no particular order.
-	pub fn models(&self) -> impl Iterator<Item = (NodeId, &Arc<Asset>, Transform)> {
-		self.shown_models()
-	}
-
 	/// Holds `node`'s model in a pose the caller worked out: `parts` gives
 	/// parts, by their index in [`Asset::parts`], and where each sits. A part
 	/// left out keeps the place it was last given, or its rest.
