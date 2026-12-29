@@ -217,7 +217,9 @@ world.get_or_insert_default::<Render3dSettings>().shadows = ShadowConfig {
 };
 ```
 
-`max_distance` is how far from the camera shadows reach, in metres. The distance is shared out between the `cascades`, near ones finer than far ones, each a map of `resolution` by `resolution`. A longer reach or a smaller map makes edges coarser. More cascades cost more to draw.
+`max_distance` is how far from the camera shadows reach, in metres. The distance is shared out between the `cascades`, near ones finer than far ones, each a map of `resolution` by `resolution`. A longer reach or a smaller map makes edges coarser. More cascades cost more to draw. Over the last tenth of `max_distance`, shadows fade out.
+
+Edges are as soft as they are in the real world. A post's shadow is sharp at its foot and soft at its far end, and small gaps between leaves throw round spots of light. Both come from the sun being a disc and not a point: `sun_width` is how wide it looks, in degrees. The real sun is 0.53, which is the default. Make it 2 for a hazy day, or 0 for edges that are equally soft everywhere. In a scene with a [`Sky`](#light-a-place-outdoors), the sky's `sun_radius` sets it instead.
 
 A material that cuts holes in its model, as a card of leaves does with glTF's `MASK` alpha mode, casts a shadow with the same holes. Blended materials, such as glass, cast none. Shadows need WebGPU in a browser.
 

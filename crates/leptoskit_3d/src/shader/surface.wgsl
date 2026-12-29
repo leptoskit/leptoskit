@@ -99,6 +99,11 @@ struct Surface {
 	ao: f32,
 }
 
+// The surface's own normal, before a normal map, on the side that is seen.
+fn own_normal(in: Varyings, front: bool) -> vec3<f32> {
+	return normalize(in.normal) * select(-1.0, 1.0, front);
+}
+
 // Reads the material's textures, dropping fragments a masked material cuts
 // out. Unlit materials have no use for the second half, so they skip it.
 fn read_surface(in: Varyings, front: bool) -> Surface {
@@ -132,11 +137,8 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 	surface.base = base;
 	surface.emissive = emissive;
 
-	var n = normalize(in.normal);
-	if (!front) {
-		n = -n;
-	}
-	let geo_n = n;
+	let geo_n = own_normal(in, front);
+	var n = geo_n;
 	// Orthogonalize MikkTSpace vertex tangent against shading normal.
 	let raw_t = in.tangent.xyz - geo_n * dot(geo_n, in.tangent.xyz);
 	let has_tangent = dot(raw_t, raw_t) > 1.0e-6;

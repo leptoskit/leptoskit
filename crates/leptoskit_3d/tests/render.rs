@@ -4493,7 +4493,7 @@ fn protocol_round_trips_modern_lighting_shadows_post_and_probe_ops() {
 			depth_bias: 0.0008,
 			normal_bias: 0.025,
 			pcf_radius: 2.0,
-			pcss_light_size: 0.5,
+			sun_width: 0.5,
 		}),
 		Op::SetEnvironmentProbe(Some(EnvironmentProbe {
 			sh: [[0.5, 0.6, 0.7]; 9],

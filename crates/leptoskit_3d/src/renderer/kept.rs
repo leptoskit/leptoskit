@@ -1172,6 +1172,9 @@ mod tests {
 				cascades: 1 + dice.roll(3) as u8,
 				resolution: 256,
 				max_distance: 20.0,
+				// Under a wide sun a coarse map also holds what only shades the
+				// nearer ones, which is a second volume.
+				sun_width: [0.0, 0.53, 10.0][dice.roll(3) as usize],
 				..ShadowConfig::default()
 			}),
 		]

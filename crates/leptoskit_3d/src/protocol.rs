@@ -989,10 +989,15 @@ pub struct ShadowConfig {
 	/// More offset along the surface's normal, in metres (default `0.0`), on
 	/// the same terms.
 	pub normal_bias: f32,
-	/// PCF filter radius in shadow texels (default `1.5`).
+	/// How soft the edges of spot lights' shadows are, as a radius in texels of
+	/// their maps, and of the sun's where `sun_width` is zero (default `1.5`).
 	pub pcf_radius: f32,
-	/// Angular light size for PCSS contact-hardening penumbra (`0.0` = pure PCF).
-	pub pcss_light_size: f32,
+	/// How wide the sun looks, in degrees (default `0.53`, as seen from Earth).
+	/// It makes shadows sharp where they touch what casts them and softer with
+	/// distance, by the true width in metres. `0.0` makes every edge as soft as
+	/// `pcf_radius` says instead. A scene with a [`Sky`] uses the sky's
+	/// [`Sky::sun_radius`] and not this.
+	pub sun_width: f32,
 }
 
 impl Default for ShadowConfig {
@@ -1006,7 +1011,7 @@ impl Default for ShadowConfig {
 			depth_bias: 0.0,
 			normal_bias: 0.0,
 			pcf_radius: 1.5,
-			pcss_light_size: 0.0,
+			sun_width: 0.53,
 		}
 	}
 }
@@ -2091,7 +2096,7 @@ impl Op {
 					cfg.depth_bias,
 					cfg.normal_bias,
 					cfg.pcf_radius,
-					cfg.pcss_light_size,
+					cfg.sun_width,
 				]);
 			}
 			Self::SetEnvironmentProbe(probe) => {
@@ -2377,7 +2382,7 @@ impl Op {
 					depth_bias,
 					normal_bias,
 					pcf_radius,
-					pcss_light_size,
+					sun_width,
 				] = reader.floats()?;
 				Self::SetShadows(ShadowConfig {
 					enabled,
@@ -2388,7 +2393,7 @@ impl Op {
 					depth_bias,
 					normal_bias,
 					pcf_radius,
-					pcss_light_size,
+					sun_width,
 				})
 			}
 			SET_ENVIRONMENT_PROBE => {

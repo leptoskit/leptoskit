@@ -104,7 +104,7 @@ impl Default for LightingHeader {
 
 impl LightingHeader {
 	/// Says where the sun's maps lie, and how to read them.
-	fn set_cascades(&mut self, cascades: &CsmCascades, config: &ShadowConfig, resolution: u32) {
+	fn set_cascades(&mut self, cascades: &CsmCascades, config: &ShadowConfig) {
 		self.to_light = cascades.to_light.to_cols_array_2d();
 		self.cascade_splits = cascades.splits;
 		self.shadow_params = [
@@ -122,11 +122,12 @@ impl LightingHeader {
 		for (index, cascade) in self.cascades[..cascades.count].iter_mut().enumerate() {
 			let map = to_uv * cascades.matrices[index] * from_light;
 			let scale = Vec3::new(map.x_axis.x, map.y_axis.y, map.z_axis.z);
-			let raise = filter_reach(config, index, cascades.texels[index]);
-			let radius = filter_radius(config, index) / resolution as f32;
 			*cascade = [
-				scale.extend(raise).to_array(),
-				map.w_axis.truncate().extend(radius).to_array(),
+				scale.extend(cascades.texels[index]).to_array(),
+				map.w_axis
+					.truncate()
+					.extend(look_distance(config))
+					.to_array(),
 			];
 		}
 	}
@@ -177,24 +178,45 @@ impl Default for CsmCascades {
 }
 
 /// How far toward the light a cascade keeps true depths, in metres beyond the
-/// sphere it covers. Casters farther off still count: they are drawn at the
-/// cascade's near plane.
-const CASTER_DEPTH: f32 = 20.0;
+/// sphere it covers: as far as a 20 m tree throws its shadow at 5°. How soft a
+/// shadow is follows from them. Casters farther off still count: they are drawn
+/// at the cascade's near plane.
+///
+/// Depths are 32-bit floats, so over 500 m they are still true to 0.03 mm.
+const CASTER_DEPTH: f32 = 220.0;
 
-/// The share of each cascade, at its far end, that eases into the next one:
-/// `CASCADE_BLEND` in `shader/shadows_cascaded.wgsl`.
+/// The share of each cascade, at its far end, that eases into the next one, and
+/// of the last that eases into light: `CASCADE_BLEND` in
+/// `shader/shadows_cascaded.wgsl`.
 const CASCADE_BLEND: f32 = 0.1;
 
-/// How far from a point the shadow filter samples a cascade, in its texels.
-fn filter_radius(config: &ShadowConfig, cascade: usize) -> f32 {
-	config.pcf_radius * (1.0 + config.pcss_light_size * (cascade + 1) as f32 * 0.35)
+/// How many of a map's texels a blur has to cover to be read there:
+/// `COARSE_BLUR` in `shader/shadows_cascaded.wgsl`.
+const COARSE_BLUR: f32 = 2.5;
+
+/// How far from a point the shader looks for what blurs over it, and no less
+/// than the filter reads for the smallest blurs, in texels.
+const SEARCH_REACH: f32 = 4.0;
+
+/// How much a shadow softens for each metre from what casts it: the tangent of
+/// half the sun's width.
+fn sun_tangent(config: &ShadowConfig) -> f32 {
+	(config.sun_width.to_radians() * 0.5).tan()
 }
 
-/// How far a surface that the light grazes is raised for a cascade, in metres:
-/// as far as the filter reads, a texel more for the sampler's own blend, and half
-/// of one to spare.
-fn filter_reach(config: &ShadowConfig, cascade: usize, texel: f32) -> f32 {
-	(filter_radius(config, cascade) + 1.5) * texel
+/// How far from a point each of the four looks lies that soften the edges of a
+/// sun without a width, in texels. With the sampler's blend, the four spread as
+/// far as a disc of `pcf_radius` does.
+fn look_distance(config: &ShadowConfig) -> f32 {
+	if config.sun_width > 0.0 {
+		return 0.0;
+	}
+
+	// Along an axis, a disc varies by r²/4, four looks by d²/2, and the blend
+	// over a texel by 1/12.
+	(config.pcf_radius.powi(2) / 2.0 - 1.0 / 6.0)
+		.max(0.0)
+		.sqrt()
 }
 
 /// Where the corners of a view are, between two distances ahead of it, in the
@@ -217,9 +239,12 @@ fn slice_corners(inv_view: &Mat4, projection: &Mat4, start: f32, end: f32) -> [V
 /// light-space view-projection matrices for a right-handed `[0, 1]` Z projection.
 ///
 /// Each cascade covers the smallest sphere, centred on the view's axis, around
-/// its slice of the view. A sphere looks the same however the view turns, so
-/// the texels keep their size, and they are snapped to a grid that is fixed in
-/// the world. Shadows then hold still while the camera moves.
+/// the view up to the cascade's far end. A sphere looks the same however the view
+/// turns, so the texels keep their size, and they are snapped to a grid that is
+/// fixed in the world. Shadows then hold still while the camera moves.
+///
+/// Each covers what the ones before it do as well, since wide soft edges are read
+/// from a coarser map than the one for their distance.
 #[must_use]
 pub fn compute_csm_cascades(
 	view: Mat4,
@@ -258,16 +283,16 @@ pub fn compute_csm_cascades(
 	} else {
 		Vec3::Z
 	};
+
 	// The light's axes, from the world's origin: a grid that never moves.
 	let to_light = look_to_rh(Vec3::ZERO, light_dir, up);
 	cascades.to_light = to_light;
-	let mut start = near;
 
 	for i in 0..count {
 		let end = cascades.splits[i];
-		// As far from the slice's near corners as from its far ones, or at the
-		// far end, where that would lie beyond it.
-		let ahead = (f32::midpoint(start, end) * (1.0 + spread * spread)).min(end);
+		// As far from the view's near corners as from its far ones, or at the far
+		// end, where that would lie beyond it.
+		let ahead = (f32::midpoint(near, end) * (1.0 + spread * spread)).min(end);
 		let radius = (end - ahead).hypot(end * spread);
 		// Rounded, so that rounding errors never change a texel's size.
 		let radius = ((radius * 16.0).ceil() / 16.0).max(0.5);
@@ -289,7 +314,6 @@ pub fn compute_csm_cascades(
 		);
 		cascades.matrices[i] = ortho * to_light;
 		cascades.texels[i] = texel;
-		start = end;
 	}
 
 	cascades
@@ -397,18 +421,47 @@ impl ShadowPlan {
 		let mut start = near;
 
 		let cascades = &self.cascades;
+		let last = cascades.count - 1;
+		let tangent = sun_tangent(config);
+		// The widest that anything can blur, in metres.
+		let size = config.resolution as f32 * cascades.texels[last];
+		let widest = tangent * (CASTER_DEPTH + size);
 
 		for (index, matrix) in cascades.matrices[..cascades.count].iter().enumerate() {
+			if !alone {
+				self.volumes.push(CasterVolume::sun(matrix));
+				continue;
+			}
+
 			let end = cascades.splits[index];
-			self.volumes.push(if alone {
-				let corners = slice_corners(&inv_view, &projection, start, end);
-				// A receiver is raised off its surface by as far as the filter
-				// reads, and then the filter reads as far again.
-				let margin = 2.0 * filter_reach(config, index, cascades.texels[index]);
-				CasterVolume::sun_on_slice(&corners, light_toward, margin)
+			let corners = slice_corners(&inv_view, &projection, start, end);
+			// What blurs more than this is read from the next map.
+			let blur = if index == last {
+				widest
 			} else {
-				CasterVolume::sun(matrix)
-			});
+				widest.min(COARSE_BLUR * cascades.texels[index + 1])
+			};
+
+			let margin = blur
+				+ config.normal_bias.abs()
+				+ (look_distance(config) + SEARCH_REACH) * cascades.texels[index];
+			self.volumes
+				.push(CasterVolume::sun_on_slice(&corners, light_toward, margin));
+
+			// What shades the nearer slices from far enough off to be looked for
+			// here: from where it blurs by a texel.
+			if index > 0 && tangent > 0.0 {
+				let nearer = slice_corners(&inv_view, &projection, near, start);
+				let lowest = nearer
+					.iter()
+					.map(|corner| corner.dot(light_toward))
+					.fold(f32::INFINITY, f32::min);
+				self.volumes.widen(
+					CasterVolume::sun_on_slice(&nearer, light_toward, widest)
+						.beyond(light_toward, lowest + cascades.texels[index] / tangent),
+				);
+			}
+
 			// The end of each cascade fades into the start of the next.
 			start = end * (1.0 - CASCADE_BLEND);
 		}
@@ -473,6 +526,7 @@ impl ShadowPipelines {
 		} else {
 			spot.clone()
 		};
+
 		Self { sun, spot }
 	}
 }
@@ -500,6 +554,8 @@ pub(crate) struct ModernLightingState {
 	_local_atlas_texture: wgpu::Texture,
 	local_atlas_view: wgpu::TextureView,
 	shadow_cmp_sampler: wgpu::Sampler,
+	/// Reads the sun's maps as they are, to find what casts a shadow.
+	shadow_depth_sampler: wgpu::Sampler,
 	group3_bg: wgpu::BindGroup,
 	cull_bg: wgpu::BindGroup,
 	packed_lights: Vec<GpuPunctualLight>,
@@ -555,6 +611,12 @@ impl ModernLightingState {
 						view_dimension: wgpu::TextureViewDimension::D2,
 						multisampled: false,
 					},
+					count: None,
+				},
+				wgpu::BindGroupLayoutEntry {
+					binding: 7,
+					visibility: wgpu::ShaderStages::FRAGMENT,
+					ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
 					count: None,
 				},
 			],
@@ -677,6 +739,11 @@ impl ModernLightingState {
 			..wgpu::SamplerDescriptor::default()
 		});
 
+		let shadow_depth_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+			label: Some("leptoskit_3d shadow depth sampler"),
+			..wgpu::SamplerDescriptor::default()
+		});
+
 		let group3_bg = create_group3_bg(
 			device,
 			&group3_layout,
@@ -685,7 +752,7 @@ impl ModernLightingState {
 			&cluster_counts_buf,
 			&light_indices_buf,
 			&csm_array_view,
-			&shadow_cmp_sampler,
+			[&shadow_cmp_sampler, &shadow_depth_sampler],
 			&local_atlas_view,
 		);
 		let cull_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -731,6 +798,7 @@ impl ModernLightingState {
 			_local_atlas_texture: local_atlas_texture,
 			local_atlas_view,
 			shadow_cmp_sampler,
+			shadow_depth_sampler,
 			group3_bg,
 			cull_bg,
 			packed_lights: Vec::new(),
@@ -761,7 +829,7 @@ impl ModernLightingState {
 			&self.cluster_counts_buf,
 			&self.light_indices_buf,
 			&self.csm_array_view,
-			&self.shadow_cmp_sampler,
+			[&self.shadow_cmp_sampler, &self.shadow_depth_sampler],
 			&self.local_atlas_view,
 		);
 	}
@@ -850,7 +918,7 @@ impl ModernLightingState {
 		let mut header = LightingHeader::default();
 		let cascades = &plan.cascades;
 
-		header.set_cascades(cascades, shadow_config, self.csm_resolution);
+		header.set_cascades(cascades, shadow_config);
 
 		for (slot, (_, matrix)) in plan.spots.iter().enumerate() {
 			header.local_shadow_vp[slot] = matrix.to_cols_array_2d();
@@ -904,7 +972,7 @@ impl ModernLightingState {
 		header.shadow_extra = [
 			cascades.count as f32,
 			1.0 / self.csm_resolution as f32,
-			0.0,
+			sun_tangent(shadow_config),
 			self.packed_lights.len() as f32,
 		];
 		header.cluster_params = [
@@ -1158,7 +1226,7 @@ fn create_group3_bg(
 	cluster_counts_buf: &wgpu::Buffer,
 	light_indices_buf: &wgpu::Buffer,
 	csm_array_view: &wgpu::TextureView,
-	shadow_cmp_sampler: &wgpu::Sampler,
+	[shadow_cmp_sampler, shadow_depth_sampler]: [&wgpu::Sampler; 2],
 	local_atlas_view: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
 	device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1192,6 +1260,10 @@ fn create_group3_bg(
 			wgpu::BindGroupEntry {
 				binding: 6,
 				resource: wgpu::BindingResource::TextureView(local_atlas_view),
+			},
+			wgpu::BindGroupEntry {
+				binding: 7,
+				resource: wgpu::BindingResource::Sampler(shadow_depth_sampler),
 			},
 		],
 	})
@@ -1366,18 +1438,73 @@ mod tests {
 		assert_eq!([0.5, 0.95, 1.5].map(maps_at), [0b01, 0b11, 0b10]);
 	}
 
-	#[test]
-	fn the_filter_is_as_wide_as_the_config_says_and_grows_only_with_the_light() {
-		let mut config = ShadowConfig {
-			pcf_radius: 2.0,
+	/// Three maps for a view along -z from the world's origin, 45° each way, and
+	/// the sun right above.
+	fn three_maps(sun_width: f32) -> ShadowPlan {
+		let projection = glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 400.0);
+		let config = ShadowConfig {
+			enabled: true,
+			cascades: 3,
+			resolution: 1536,
+			max_distance: 120.0,
+			sun_width,
 			..ShadowConfig::default()
 		};
-		assert_eq!(
-			[0, 3].map(|cascade| filter_radius(&config, cascade)),
-			[2.0; 2]
-		);
-		config.pcss_light_size = 1.0;
-		assert!(filter_radius(&config, 0) > 2.0);
-		assert!(filter_radius(&config, 3) > filter_radius(&config, 0));
+		let mut plan = ShadowPlan::default();
+		plan.update(Mat4::IDENTITY, projection, true, Vec3::Y, &[], &config);
+		plan
+	}
+
+	/// The soft edge of what stands far off is wide, and read from a coarser map
+	/// than the one for its distance.
+	#[test]
+	fn what_shades_from_far_off_is_drawn_in_the_coarser_maps_too() {
+		let maps_at = |height: f32, sun_width: f32| {
+			// Over a point 3 m ahead, which the first map is for.
+			let at = Vec3::new(0.0, height, -3.0);
+			three_maps(sun_width).volumes.holding(&crate::asset::Aabb {
+				min: at - 0.1,
+				max: at + 0.1,
+			})
+		};
+		assert_eq!(maps_at(1.0, 0.53), 0b001, "its edge is sharp");
+		assert_eq!(maps_at(100.0, 0.53), 0b111, "its edge is 0.9 m wide");
+		assert_eq!(maps_at(100.0, 0.0), 0b001, "no edge is soft");
+	}
+
+	/// How soft a shadow is follows from depths, so they must not be cut short.
+	#[test]
+	fn what_stands_as_far_off_as_a_tall_tree_keeps_its_depth_in_every_map() {
+		let cascades = three_maps(0.53).cascades;
+
+		for (index, matrix) in cascades.matrices[..cascades.count].iter().enumerate() {
+			let ground = Vec3::NEG_Z * cascades.splits[index] * 0.95;
+			let depth = |up: f32| matrix.transform_point3(ground + Vec3::Y * up).z;
+			assert!(depth(CASTER_DEPTH) > 0.0, "map {index} flattens it");
+			assert!(depth(0.0) < 1.0, "map {index} ends above the ground");
+			// Depths that are a millimetre apart stay so.
+			assert!(depth(0.0) > depth(0.001), "map {index} is too coarse");
+		}
+	}
+
+	#[test]
+	fn four_looks_spread_as_far_as_the_disc_they_stand_for() {
+		let spread = |pcf_radius: f32, sun_width: f32| {
+			let distance = look_distance(&ShadowConfig {
+				pcf_radius,
+				sun_width,
+				..ShadowConfig::default()
+			});
+			// How much the looks vary along an axis, with the sampler's blend.
+			(distance > 0.0).then_some(distance.powi(2) / 2.0 + 1.0 / 12.0)
+		};
+
+		for radius in [1.0, 1.5, 4.0_f32] {
+			let looks = spread(radius, 0.0).unwrap();
+			assert!((looks - radius.powi(2) / 4.0).abs() < 1.0e-4, "{radius}");
+			assert_eq!(spread(radius, 0.53), None, "the sun's width does it");
+		}
+
+		assert_eq!(spread(0.5, 0.0), None, "the sampler's blend is enough");
 	}
 }
