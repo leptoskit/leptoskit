@@ -861,10 +861,8 @@ fn capture_keeps_the_post_and_leaves_out_the_mover() {
 
 		for x in [-2., 2.] {
 			let pixels = draw(&mut r, &mut water, x);
-			let row = pixels
-				.chunks_exact(SIDE as usize)
-				.nth((SIDE / 2) as usize)
-				.unwrap();
+			let (rows, _) = pixels.as_chunks::<{ SIDE as usize }>();
+			let row = &rows[(SIDE / 2) as usize];
 			let lit: Vec<_> = row
 				.iter()
 				.enumerate()
