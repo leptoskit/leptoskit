@@ -111,6 +111,16 @@ fn bad_bytes_are_an_error_and_nothing_worse() {
 		"nothing is in it"
 	);
 
+	// The first point comes right after the mark and the counts.
+	for at in [24, 28, 32] {
+		for wrong in [f32::NAN, f32::INFINITY] {
+			let mut bytes = bytes.clone();
+			bytes[at..at + 4].copy_from_slice(&wrong.to_le_bytes());
+			let error = TriangleMesh::from_bytes(&bytes).unwrap_err();
+			assert_eq!(error, TriangleMeshError::Malformed, "{at}: {wrong}");
+		}
+	}
+
 	// Whatever a mesh that can be read holds, one can look for things in it.
 	for index in 8..bytes.len() {
 		for value in [0, 1, 0x7f, 0xff] {

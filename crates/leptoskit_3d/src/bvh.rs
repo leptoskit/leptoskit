@@ -189,7 +189,8 @@ impl BoxTree {
 	}
 
 	/// A tree over `items` things from its [`words`](Self::words). `None` when
-	/// they are not those of a tree that can be gone through.
+	/// they are not those of a tree that can be gone through: each box is in
+	/// one other, the first is in none, and all their corners are finite.
 	#[must_use]
 	pub fn from_words(words: impl IntoIterator<Item = [u32; 8]>, items: usize) -> Option<Self> {
 		let corner = |x, y, z| [x, y, z].map(f32::from_bits);
@@ -205,6 +206,14 @@ impl BoxTree {
 		let mut depths = vec![0; nodes.len()];
 
 		for (index, node) in nodes.iter().enumerate() {
+			let is_finite = node.min.iter().chain(&node.max).all(|at| at.is_finite());
+			// Whatever a box is in comes before it, so its depth is known here.
+			let is_in_one = index == 0 || depths[index] > 0;
+
+			if !is_finite || !is_in_one {
+				return None;
+			}
+
 			if node.count > 0 {
 				let end = u64::from(node.left_or_first) + u64::from(node.count);
 
@@ -215,12 +224,13 @@ impl BoxTree {
 				continue;
 			}
 
-			// The two halves of a box come after it, so there is no way round.
+			// The two halves of a box come after it, so there is no way round,
+			// and are in no other, so there is one way to each.
 			let left = node.left_or_first as usize;
 			let depth = depths[index] + 1;
 			let halves = depths.get_mut(left..left.checked_add(2)?)?;
 
-			if left <= index || depth > DEEPEST {
+			if left <= index || depth > DEEPEST || halves.iter().any(|depth| *depth > 0) {
 				return None;
 			}
 
@@ -701,15 +711,43 @@ mod tests {
 		assert_eq!(with(0, last), None, "half of it is not there");
 		assert_eq!(with(0, u32::MAX), None);
 
-		// Each box is in the one before it.
-		let chain = |depth: u32| {
-			let leaf = [0, 0, 0, 0, 0, 0, 0, 1];
-			let whole = [0, 0, 0, 1, 0, 0, 0, 0];
-			let halves = (1..depth).flat_map(|at| [leaf, [0, 0, 0, at * 2 + 1, 0, 0, 0, 0]]);
-			let boxes = [whole].into_iter().chain(halves).chain([leaf; 2]);
-			BoxTree::from_words(boxes, 1)
+		let leaf = [0, 0, 0, 0, 0, 0, 0, 1];
+		let split = |left: u32| [0, 0, 0, left, 0, 0, 0, 0];
+		let read = |boxes: Vec<[u32; 8]>| BoxTree::from_words(boxes, 1);
+		// The first of each pair is split into the next pair.
+		let down = |pairs: Range<u32>| pairs.flat_map(|pair| [split(pair * 2 + 3), leaf]);
+		let chain = |depth: usize| {
+			let mut boxes = vec![split(1)];
+			boxes.extend(down(0..depth as u32 - 1));
+			boxes.extend([leaf; 2]);
+			read(boxes)
 		};
-		assert!(chain(DEEPEST as u32).is_some());
-		assert_eq!(chain(DEEPEST as u32 + 1), None, "further down than any");
+		assert!(chain(DEEPEST).is_some());
+		assert_eq!(chain(DEEPEST + 1), None, "further down than any");
+
+		// A hundred deep. But a box near the top that comes later has the pair
+		// in the middle as well, and from there it looks as if it were 63.
+		let mut boxes = vec![split(1), split(3), split(81)];
+		boxes.extend(down(1..39));
+		boxes.extend([split(83), leaf, split(83), leaf]);
+		boxes.extend(down(41..101));
+		boxes.extend([leaf; 2]);
+		assert!(read(boxes).is_none(), "there is a longer way");
+
+		// Both of each pair are split into the same two, which doubles the ways
+		// down each time.
+		let pairs = (0..DEEPEST as u32 - 1).flat_map(|pair| [split(pair * 2 + 3); 2]);
+		let boxes = [split(1)].into_iter().chain(pairs).chain([leaf; 2]);
+		assert!(read(boxes.collect()).is_none(), "it would take for ever");
+		assert!(read(vec![leaf; 2]).is_none(), "one is in no other");
+
+		for corner in [0, 1, 2, 4, 5, 6] {
+			for wrong in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+				let mut words = words.clone();
+				words[7][corner] = wrong.to_bits();
+				let tree = BoxTree::from_words(words, 500);
+				assert!(tree.is_none(), "{corner}: {wrong}");
+			}
+		}
 	}
 }
