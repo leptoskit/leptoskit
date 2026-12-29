@@ -38,6 +38,8 @@ use crate::ibl::IblBaker;
 use crate::ibl::probe_to_sh_uniforms;
 use crate::lighting::ModernLightingState;
 use crate::lighting::ShadowPlan;
+use crate::morph_sums::MorphSource;
+use crate::morph_sums::MorphSums;
 use crate::post::HdrPostProcessor;
 use crate::protocol::Backdrop;
 use crate::protocol::Blend;
@@ -624,7 +626,7 @@ struct Item {
 	/// Its figure's stencil reference (`1..=255`) when that figure draws a
 	/// knockout this frame, `0` otherwise.
 	stencil_ref: u8,
-	morphed: bool,
+	morphs: MorphSource,
 	/// Whether it can share an instanced draw with identical items.
 	batchable: bool,
 	depth: f32,
@@ -647,7 +649,7 @@ struct Draw {
 	/// Relief-print paper knockout settings when any instance draws one.
 	knockout: Option<KnockoutDraw>,
 	stencil_ref: u8,
-	morphed: bool,
+	morphs: MorphSource,
 	instances: std::ops::Range<u32>,
 }
 
@@ -1006,6 +1008,8 @@ struct FrameScratch {
 	asset_index: HashMap<usize, usize>,
 	ids: Vec<crate::protocol::NodeId>,
 	joints: Vec<Mat4>,
+	/// The morph targets of parts with many at work, such as faces.
+	morph_sums: MorphSums,
 	culled: u32,
 	/// What casts shadows. Never among `items`: most of it is out of view.
 	casters: CasterList,
@@ -1113,6 +1117,7 @@ impl FrameScratch {
 		self.assets.clear();
 		self.asset_index.clear();
 		self.casters.clear();
+		self.morph_sums.clear();
 
 		// Texel 0 is never a valid offset, so a zeroed record reads nothing.
 		self.texels.push([0.0; 4]);
@@ -1297,6 +1302,7 @@ impl FrameScratch {
 		part: &Part<'_>,
 		primitive: &crate::asset::Primitive,
 		morph: u32,
+		source: MorphSource,
 	) {
 		if maps == 0 {
 			return;
@@ -1307,9 +1313,40 @@ impl FrameScratch {
 		let skinned = primitive.skin_base.is_some() && part.skinned_bounds.is_some();
 		let world = &part.instance.world[part.index];
 		let record = CasterRecord::new(world, [part.joints, morph]);
-		self.casters.push(Caster::new(
-			maps, part.slot, primitive, skinned, cutout, record,
-		));
+		self.casters.push(Caster {
+			morphs: source,
+			..Caster::new(maps, part.slot, primitive, skinned, cutout, record)
+		});
+	}
+
+	/// Writes what a primitive's morph targets do to it this frame, returning
+	/// the header's texel or [`NONE`], and where the targets are read.
+	fn push_shape(
+		&mut self,
+		part: &Part<'_>,
+		primitive: &crate::asset::Primitive,
+	) -> (u32, MorphSource) {
+		let asset = &self.assets[part.slot];
+
+		let Some(range) = primitive.morph.filter(|_| asset.morphs.is_some()) else {
+			return (NONE, MorphSource::None);
+		};
+
+		let count = primitive.vertex_count;
+		let weights = &part.pose.weights[part.index];
+		let weights = &weights[..weights.len().min(range.targets as usize)];
+		let sum = self
+			.morph_sums
+			.add(part.asset, &asset.moved, range, count, weights);
+
+		if let Some(first) = sum {
+			return (self.push_morphs(first, count, &[1.0]), MorphSource::Sums);
+		}
+
+		match self.push_morphs(range.base / 2, count, weights) {
+			NONE => (NONE, MorphSource::None),
+			header => (header, MorphSource::Asset),
+		}
 	}
 
 	/// Adds one primitive's draw unless no view sees it, and its shadow unless
@@ -1351,16 +1388,9 @@ impl FrameScratch {
 			return bounds;
 		}
 
-		let morph = match primitive.morph {
-			Some(range) if self.assets[part.slot].morphs.is_some() => {
-				let active = &weights[..weights.len().min(range.targets as usize)];
-				self.push_morphs(range.base / 2, primitive.vertex_count, active)
-			}
+		let (morph, morphs) = self.push_shape(part, primitive);
 
-			_ => NONE,
-		};
-
-		self.cast(maps, part, primitive, morph);
+		self.cast(maps, part, primitive, morph, morphs);
 
 		// The pose is stored and the shadow is cast. Nothing else is wanted of
 		// what no view sees.
@@ -1488,7 +1518,7 @@ impl FrameScratch {
 				.skin_base
 				.filter(|_| skinned)
 				.map(|base| u64::from(base) * skin_size),
-			morphed: morph != NONE,
+			morphs,
 			batchable: !skinned && morph == NONE,
 			depth: -(sight.eye * bounds.center().extend(1.0)).z,
 			record,
@@ -1537,7 +1567,7 @@ impl FrameScratch {
 				&& last.material == item.material
 				&& last.first_index == item.first_index
 				&& last.vertex_offset == item.vertex_offset
-				&& !last.morphed
+				&& last.morphs == MorphSource::None
 				&& last.skin_offset.is_none()
 				&& last.instances.end == index
 			{
@@ -1560,7 +1590,7 @@ impl FrameScratch {
 				knockout: item.knockout,
 				stencil_ref: item.stencil_ref,
 				skin_offset: item.skin_offset,
-				morphed: item.morphed,
+				morphs: item.morphs,
 				instances: index..index + 1,
 			});
 		}
@@ -1990,6 +2020,7 @@ impl Renderer {
 			.casters
 			.finish(self.shadow_plan.maps(), &self.gpu);
 		self.upload_data();
+		self.scratch.morph_sums.upload(&self.gpu, &self.shared);
 		// When real Cascaded Shadow Maps are active, skip the fake ground disc.
 		let shadow_count = if self.shadow_config.enabled || selection.is_some() {
 			0
@@ -2115,7 +2146,7 @@ impl Renderer {
 			let casters = FrameCasters {
 				list: &self.scratch.casters,
 				assets: &self.scratch.assets,
-				no_morphs: &self.shared.no_morphs,
+				morph_sums: self.scratch.morph_sums.group(&self.shared),
 			};
 			let profiler = if self.timing == Timing::Off {
 				None
@@ -2215,7 +2246,7 @@ impl Renderer {
 						&frame,
 						&self.instances,
 						&self.shadows,
-						&self.shared.no_morphs,
+						self.scratch.morph_sums.group(&self.shared),
 						output,
 						scene_format,
 						light,
@@ -2227,7 +2258,7 @@ impl Renderer {
 						self.attachments.as_ref().expect("attachments prepared"),
 						&self.instances,
 						&self.shadows,
-						&self.shared.no_morphs,
+						self.scratch.morph_sums.group(&self.shared),
 						&mut encoder,
 						output,
 						0..views.len(),
@@ -2269,7 +2300,7 @@ impl Renderer {
 						self.attachments.as_ref().expect("attachments prepared"),
 						&self.instances,
 						&self.shadows,
-						&self.shared.no_morphs,
+						self.scratch.morph_sums.group(&self.shared),
 						&mut encoder,
 						view,
 						index..index + 1,
@@ -2283,7 +2314,7 @@ impl Renderer {
 					self.attachments.as_ref(),
 					&self.instances,
 					&self.shadows,
-					&self.shared.no_morphs,
+					self.scratch.morph_sums.group(&self.shared),
 					&mut encoder,
 					color,
 					external_mv_depth,
@@ -3233,7 +3264,7 @@ fn record_pass_inner(
 	attachments: &Attachments,
 	instances: &Growable,
 	shadows: &Growable,
-	no_morphs: &wgpu::BindGroup,
+	morph_sums: &wgpu::BindGroup,
 	encoder: &mut wgpu::CommandEncoder,
 	view: &wgpu::TextureView,
 	range: std::ops::Range<usize>,
@@ -3295,7 +3326,7 @@ fn record_pass_inner(
 		record_view_draws_inner(
 			instances,
 			shadows,
-			no_morphs,
+			morph_sums,
 			&mut pass,
 			frame,
 			frame.views[index].viewport,
@@ -3309,7 +3340,7 @@ fn record_multiview_pass_inner(
 	attachments: Option<&Attachments>,
 	instances: &Growable,
 	shadows: &Growable,
-	no_morphs: &wgpu::BindGroup,
+	morph_sums: &wgpu::BindGroup,
 	encoder: &mut wgpu::CommandEncoder,
 	color: &wgpu::TextureView,
 	external_depth: Option<&wgpu::TextureView>,
@@ -3378,7 +3409,7 @@ fn record_multiview_pass_inner(
 	record_view_draws_inner(
 		instances,
 		shadows,
-		no_morphs,
+		morph_sums,
 		&mut pass,
 		frame,
 		frame.views[0].viewport,
@@ -3389,7 +3420,7 @@ fn record_multiview_pass_inner(
 fn record_view_draws_inner<'a>(
 	instances: &'a Growable,
 	shadows: &'a Growable,
-	no_morphs: &'a wgpu::BindGroup,
+	morph_sums: &'a wgpu::BindGroup,
 	pass: &mut wgpu::RenderPass<'a>,
 	frame: &FramePass<'a>,
 	[x, y, width, height]: [f32; 4],
@@ -3397,7 +3428,7 @@ fn record_view_draws_inner<'a>(
 ) {
 	draw_meshes_inner(
 		instances,
-		no_morphs,
+		morph_sums,
 		pass,
 		frame.pipelines,
 		frame.forward_plus,
@@ -3421,7 +3452,7 @@ fn record_view_draws_inner<'a>(
 	if let Some(outlines) = frame.outlines {
 		draw_outlines_inner(
 			instances,
-			no_morphs,
+			morph_sums,
 			pass,
 			outlines,
 			frame.assets,
@@ -3443,7 +3474,7 @@ fn record_view_draws_inner<'a>(
 	if frame.use_stencil {
 		draw_knockout_inner(
 			instances,
-			no_morphs,
+			morph_sums,
 			pass,
 			frame.knockout_solid,
 			frame.knockout_discard,
@@ -3455,7 +3486,7 @@ fn record_view_draws_inner<'a>(
 
 	draw_meshes_inner(
 		instances,
-		no_morphs,
+		morph_sums,
 		pass,
 		frame.pipelines,
 		frame.forward_plus,
@@ -3469,7 +3500,7 @@ fn record_view_draws_inner<'a>(
 #[allow(clippy::too_many_arguments)]
 fn draw_meshes_inner<'a>(
 	instances: &'a Growable,
-	no_morphs: &'a wgpu::BindGroup,
+	morph_sums: &'a wgpu::BindGroup,
 	pass: &mut wgpu::RenderPass<'a>,
 	pipelines: &'a Pipelines,
 	forward_plus: Option<&'a wgpu::BindGroup>,
@@ -3485,6 +3516,7 @@ fn draw_meshes_inner<'a>(
 	let mut current_ref: Option<u8> = None;
 	let mut current_mat: Option<(usize, usize)> = None;
 	let mut current_asset: Option<usize> = None;
+	let mut current_morphs: Option<(usize, MorphSource)> = None;
 	let mut current_vb0: Option<(usize, u64)> = None;
 	let mut current_skin: Option<(usize, u64)> = None;
 
@@ -3519,8 +3551,12 @@ fn draw_meshes_inner<'a>(
 			current_mat = Some((draw.asset, draw.material));
 		}
 
+		if current_morphs != Some((draw.asset, draw.morphs)) {
+			pass.set_bind_group(2, asset.morphs(draw.morphs, morph_sums), &[]);
+			current_morphs = Some((draw.asset, draw.morphs));
+		}
+
 		if current_asset != Some(draw.asset) {
-			pass.set_bind_group(2, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
 			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			current_asset = Some(draw.asset);
 		}
@@ -3547,7 +3583,7 @@ fn draw_meshes_inner<'a>(
 
 fn draw_outlines_inner<'a>(
 	instances: &'a Growable,
-	no_morphs: &'a wgpu::BindGroup,
+	morph_sums: &'a wgpu::BindGroup,
 	pass: &mut wgpu::RenderPass<'a>,
 	pipelines: &'a [wgpu::RenderPipeline; 4],
 	assets: &'a [Arc<GpuAsset>],
@@ -3561,6 +3597,7 @@ fn draw_outlines_inner<'a>(
 	let mut current_ref: Option<u8> = None;
 	let mut current_mat: Option<(usize, usize)> = None;
 	let mut current_asset: Option<usize> = None;
+	let mut current_morphs: Option<(usize, MorphSource)> = None;
 	let mut current_vb0: Option<(usize, u64)> = None;
 	let mut current_ink: Option<(usize, u64)> = None;
 
@@ -3596,8 +3633,12 @@ fn draw_outlines_inner<'a>(
 			current_mat = Some((draw.asset, draw.material));
 		}
 
+		if current_morphs != Some((draw.asset, draw.morphs)) {
+			pass.set_bind_group(2, asset.morphs(draw.morphs, morph_sums), &[]);
+			current_morphs = Some((draw.asset, draw.morphs));
+		}
+
 		if current_asset != Some(draw.asset) {
-			pass.set_bind_group(2, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
 			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			current_asset = Some(draw.asset);
 		}
@@ -3630,7 +3671,7 @@ fn draw_outlines_inner<'a>(
 #[allow(clippy::too_many_arguments)]
 fn draw_knockout_inner<'a>(
 	instances: &'a Growable,
-	no_morphs: &'a wgpu::BindGroup,
+	morph_sums: &'a wgpu::BindGroup,
 	pass: &mut wgpu::RenderPass<'a>,
 	solid: Option<&'a [wgpu::RenderPipeline; 6]>,
 	discard: Option<&'a [wgpu::RenderPipeline; 6]>,
@@ -3645,6 +3686,7 @@ fn draw_knockout_inner<'a>(
 	let mut current_ref: Option<u8> = None;
 	let mut current_mat: Option<(usize, usize)> = None;
 	let mut current_asset: Option<usize> = None;
+	let mut current_morphs: Option<(usize, MorphSource)> = None;
 	let mut current_vb0: Option<(usize, u64)> = None;
 	let mut current_normals: Option<(usize, bool, u64)> = None;
 
@@ -3696,8 +3738,12 @@ fn draw_knockout_inner<'a>(
 			current_mat = Some((draw.asset, draw.material));
 		}
 
+		if current_morphs != Some((draw.asset, draw.morphs)) {
+			pass.set_bind_group(2, asset.morphs(draw.morphs, morph_sums), &[]);
+			current_morphs = Some((draw.asset, draw.morphs));
+		}
+
 		if current_asset != Some(draw.asset) {
-			pass.set_bind_group(2, asset.morphs.as_ref().unwrap_or(no_morphs), &[]);
 			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			current_asset = Some(draw.asset);
 		}
@@ -3731,7 +3777,7 @@ fn draw_knockout_inner<'a>(
 /// draw.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "../tests/support/fixture.rs"]
-mod fixture;
+pub(crate) mod fixture;
 
 #[cfg(test)]
 mod tests {

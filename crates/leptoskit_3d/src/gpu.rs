@@ -1018,6 +1018,18 @@ impl Shared {
 		kept().entry(key).or_insert(pipelines).clone()
 	}
 
+	/// What draws bind to read morph targets from the texture of `view`.
+	pub fn morph_group(&self, device: &wgpu::Device, view: &wgpu::TextureView) -> wgpu::BindGroup {
+		device.create_bind_group(&wgpu::BindGroupDescriptor {
+			label: Some("leptoskit_3d morph targets"),
+			layout: &self.morph_layout,
+			entries: &[wgpu::BindGroupEntry {
+				binding: 0,
+				resource: wgpu::BindingResource::TextureView(view),
+			}],
+		})
+	}
+
 	/// The device's copy of `asset`, uploaded on first use and kept while
 	/// any scene holds the asset.
 	pub fn asset(

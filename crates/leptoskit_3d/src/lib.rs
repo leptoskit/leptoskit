@@ -70,6 +70,8 @@ mod mips;
 #[cfg(feature = "renderer")]
 mod morph;
 #[cfg(feature = "renderer")]
+mod morph_sums;
+#[cfg(feature = "renderer")]
 mod post;
 #[cfg(feature = "renderer")]
 pub mod procedural;

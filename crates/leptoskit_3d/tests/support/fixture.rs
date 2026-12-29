@@ -296,12 +296,10 @@ pub fn lit_cube() -> Vec<u8> {
 	builder.glb(&json)
 }
 
-/// A lit grey sphere of radius 0.5 at the origin, with smooth normals:
-/// `segments` around and half as many from pole to pole, its seam split as
-/// exporters split it. With `ink`, every vertex's `COLOR_1` red is `ink`,
-/// the per-vertex weight of its line.
-pub fn lit_sphere(segments: usize, ink: Option<f32>) -> Vec<u8> {
-	let mut builder = Builder::default();
+/// The positions, normals, and indices of a sphere of radius 0.5 at the
+/// origin: `segments` around and half as many from pole to pole, its seam
+/// split as exporters split it.
+fn sphere(segments: usize) -> (Vec<f32>, Vec<f32>, Vec<u16>) {
 	let rings = segments / 2;
 	let mut positions = Vec::new();
 	let mut normals = Vec::new();
@@ -330,6 +328,16 @@ pub fn lit_sphere(segments: usize, ink: Option<f32>) -> Vec<u8> {
 		}
 	}
 
+	(positions, normals, indices)
+}
+
+/// A lit grey sphere of radius 0.5 at the origin, with smooth normals:
+/// `segments` around and half as many from pole to pole, its seam split as
+/// exporters split it. With `ink`, every vertex's `COLOR_1` red is `ink`,
+/// the per-vertex weight of its line.
+pub fn lit_sphere(segments: usize, ink: Option<f32>) -> Vec<u8> {
+	let mut builder = Builder::default();
+	let (positions, normals, indices) = sphere(segments);
 	let position = builder.floats(&positions, 3, true);
 	let normal = builder.floats(&normals, 3, false);
 	let index = builder.u16s(&indices, 1);
@@ -344,6 +352,80 @@ pub fn lit_sphere(segments: usize, ink: Option<f32>) -> Vec<u8> {
 "scenes":[{{"nodes":[0]}}],
 "nodes":[{{"name":"sphere","mesh":0}}],
 "meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}{color}}},"indices":{index},"material":0}}]}}],
+"materials":[{{"name":"grey","pbrMetallicRoughness":{{"baseColorFactor":[0.5,0.5,0.5,1],"metallicFactor":0,"roughnessFactor":0.7}}}}]"#
+	);
+	builder.glb(&json)
+}
+
+/// What one of the bumps of [`bumpy_sphere`] does to a vertex with this normal:
+/// a position and a normal. Each bump moves about a third of the sphere.
+fn bump(index: usize, normal: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+	let height = 0.9 - 0.3 * index as f32 % 1.8;
+	let (sin, cos) = (index as f32 * 2.4).sin_cos();
+	let width = (1.0 - height * height).sqrt();
+	let toward = [width * cos, height, width * sin];
+	let facing: f32 = toward.iter().zip(normal).map(|(a, b)| a * b).sum();
+	let push = ((facing - 0.3) / 0.7).max(0.0).powi(2);
+	(
+		toward.map(|value| value * push * 0.4),
+		toward.map(|value| value * push * 0.5),
+	)
+}
+
+/// The sphere of [`lit_sphere`] with a morph target for each bump of `bumps`,
+/// `bump0` and so on. With `held`, it has one morph target in their place, all
+/// of them together at these weights.
+pub fn bumpy_sphere(bumps: usize, held: Option<&[f32]>) -> Vec<u8> {
+	let mut builder = Builder::default();
+	let (positions, normals, indices) = sphere(32);
+	let all: Vec<Vec<_>> = (0..bumps)
+		.map(|index| {
+			let normals = normals.as_chunks::<3>().0.iter();
+			normals.map(|normal| bump(index, *normal)).collect()
+		})
+		.collect();
+	let targets: Vec<Vec<_>> = held.map_or_else(
+		|| all.clone(),
+		|weights| {
+			let together = |vertex: usize| {
+				let mut sum = ([0.0; 3], [0.0; 3]);
+
+				for (bump, weight) in all.iter().zip(weights) {
+					for axis in 0..3 {
+						sum.0[axis] += bump[vertex].0[axis] * weight;
+						sum.1[axis] += bump[vertex].1[axis] * weight;
+					}
+				}
+
+				sum
+			};
+			vec![(0..normals.len() / 3).map(together).collect()]
+		},
+	);
+	let position = builder.floats(&positions, 3, true);
+	let normal = builder.floats(&normals, 3, false);
+	let index = builder.u16s(&indices, 1);
+	let names: Vec<String> = (0..targets.len())
+		.map(|index| format!(r#""bump{index}""#))
+		.collect();
+	let targets: Vec<String> = targets
+		.iter()
+		.map(|target| {
+			let positions: Vec<f32> = target.iter().flat_map(|(position, _)| *position).collect();
+			let normals: Vec<f32> = target.iter().flat_map(|(_, normal)| *normal).collect();
+			format!(
+				r#"{{"POSITION":{},"NORMAL":{}}}"#,
+				builder.floats(&positions, 3, true),
+				builder.floats(&normals, 3, false)
+			)
+		})
+		.collect();
+	let (names, targets) = (names.join(","), targets.join(","));
+	let json = format!(
+		r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"name":"sphere","mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}}},"indices":{index},"material":0,"targets":[{targets}]}}],"extras":{{"targetNames":[{names}]}}}}],
 "materials":[{{"name":"grey","pbrMetallicRoughness":{{"baseColorFactor":[0.5,0.5,0.5,1],"metallicFactor":0,"roughnessFactor":0.7}}}}]"#
 	);
 	builder.glb(&json)
