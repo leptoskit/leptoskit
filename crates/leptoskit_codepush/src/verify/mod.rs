@@ -5,6 +5,7 @@
 //! Pure Rust and `wasm32`-compatible so the CLI, Axum servers, LeptosKit Cloud,
 //! native/desktop hosts, and browser verifiers share one canonical protocol.
 
+pub mod guest;
 pub mod manifest;
 pub mod receipts;
 pub mod state;
@@ -19,6 +20,18 @@ use ed25519_dalek::VerifyingKey;
 use serde::Deserialize;
 use serde::Serialize;
 
+pub use guest::AllowedPluginsPolicy;
+pub use guest::BrowserTransparencyInput;
+pub use guest::BrowserVerificationInput;
+pub use guest::BrowserVerificationReport;
+pub use guest::BrowserVerifier;
+pub use guest::DEPLOYMENT_POLICY_PAYLOAD_TYPE;
+pub use guest::GuestEvent;
+pub use guest::GuestStage;
+pub use guest::GuestTransition;
+pub use guest::GuestVerificationMachine;
+pub use guest::GuestVerifyError;
+pub use guest::HostVerificationStatus;
 pub use manifest::CapabilityManifest;
 pub use manifest::DeclaredEvent;
 pub use manifest::FrontendAssetEntry;

@@ -6459,6 +6459,7 @@ version = "0.5.2"
 dependencies = [
  "futures",
  "js-sys",
+ "leptoskit_codepush",
  "leptoskit_log",
  "leptoskit_native",
  "leptoskit_web",
@@ -6525,6 +6526,7 @@ name = "leptoskit_gtk"
 version = "0.5.2"
 dependencies = [
  "gtk4",
+ "leptoskit_codepush",
  "leptoskit_native",
  "leptoskit_rive",
  "leptoskit_yoga",

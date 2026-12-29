@@ -8336,6 +8336,202 @@
         {
           "path": [
             "verify",
+            "guest-build"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Build a native `wasm32-unknown-unknown` guest twice inside an offline digest-pinned container and require identical bytes",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--repository"
+              ],
+              "canonical_name": "--repository",
+              "hidden": false,
+              "global": false,
+              "summary": "Canonical public GitHub repository URL (`https://github.com/<owner>/<repo>`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--commit"
+              ],
+              "canonical_name": "--commit",
+              "hidden": false,
+              "global": false,
+              "summary": "Full 40-character lowercase Git commit SHA to build",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--builder-image"
+              ],
+              "canonical_name": "--builder-image",
+              "hidden": false,
+              "global": false,
+              "summary": "Digest-pinned builder container image (for example `docker.io/library/rust@sha256:...`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--package"
+              ],
+              "canonical_name": "--package",
+              "hidden": false,
+              "global": false,
+              "summary": "Cargo package name producing the native Wasm guest library (`cdylib`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--feature"
+              ],
+              "canonical_name": "--feature",
+              "hidden": false,
+              "global": false,
+              "summary": "Cargo features to enable when building the guest (repeat for multiple)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--no-default-features"
+              ],
+              "canonical_name": "--no-default-features",
+              "hidden": false,
+              "global": false,
+              "summary": "Pass `--no-default-features` to Cargo",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--rustflag"
+              ],
+              "canonical_name": "--rustflag",
+              "hidden": false,
+              "global": false,
+              "summary": "Explicit rustflags passed via `CARGO_ENCODED_RUSTFLAGS` (repeat for multiple)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--checkout"
+              ],
+              "canonical_name": "--checkout",
+              "hidden": false,
+              "global": false,
+              "summary": "Local Git clone holding `--commit` instead of fetching over HTTPS",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--out"
+              ],
+              "canonical_name": "--out",
+              "hidden": false,
+              "global": false,
+              "summary": "Output directory receiving `bundle/app.wasm` and `guest-manifest.json`",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--engine"
+              ],
+              "canonical_name": "--engine",
+              "hidden": false,
+              "global": false,
+              "summary": "Container engine (`docker` or `podman`). Auto-detected when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "docker",
+                  "podman"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit JSON output instead of human-readable summary lines",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "verify",
             "graph"
           ],
           "hidden": false,

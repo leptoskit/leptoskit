@@ -12,6 +12,9 @@ repository.workspace = true
 rust-version.workspace = true
 description = "The leptoskit GTK4 widget backend for Linux."
 
+[dependencies]
+leptoskit_codepush = { workspace = true }
+
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 leptoskit_native = { workspace = true }
 leptoskit_yoga = { workspace = true }
