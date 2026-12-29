@@ -2,7 +2,7 @@
 
 Anyone using your app has to trust that the code running it is the code you published. When your repository is public, leptoskit lets them check that for themselves.
 
-You build your backend and web assets from a commit on GitHub with `leptoskit verify build` (or your native Wasm guest with `leptoskit verify guest-build`); anyone else runs `leptoskit verify reproduce` to fetch that commit, rebuild it, and compare the result byte for byte. You can also audit source code for obfuscation or undeclared tracking with `leptoskit verify audit`, verify a live HTTPS origin with `leptoskit verify live`, and pair your deployment with **LeptosKit Cloud** platform-witnessed attestations (`[cloud.verify]`).
+You build your backend and web assets from a commit on GitHub with `leptoskit verify build` (or your native Wasm guest with `leptoskit verify guest-build`); anyone else runs `leptoskit verify reproduce` to fetch that commit, rebuild it, and compare the result byte for byte. You can also audit source code for obfuscation or undeclared tracking with `leptoskit verify audit`, score a project and its live deployment with `leptoskit verify score`, verify a live HTTPS origin with `leptoskit verify live`, and pair your deployment with **LeptosKit Cloud** platform-witnessed attestations (`[cloud.verify]`).
 
 This page covers Linux backend executables, full-stack websites and APIs, native WebAssembly guests, and verifiable LeptosKit Cloud deployments. The CLI commands run on macOS and Linux (with `verify audit` also running on Windows); containerized builds and reproduction need Docker or Podman. Every check states explicitly what it proved and what remains a trust assumption—reproducible builds and audits never prove that a program is bug-free.
 
@@ -251,7 +251,7 @@ fn wire_verification(
 }
 ```
 
-- `verification_router` serves every configured `/.well-known/leptoskit/{deployment,assets,capabilities,transparency,cloud-attestation}.json` with `Content-Type: application/json`, `Cache-Control: no-store`, and `X-Content-Type-Options: nosniff`.
+- `verification_router` serves every configured `/.well-known/leptoskit/{deployment,assets,capabilities,transparency,cloud-attestation,trust-score}.json` with `Content-Type: application/json`, `Cache-Control: no-store`, and `X-Content-Type-Options: nosniff`. Chain `.with_trust_score(&report)?` or `.with_trust_score_file("trust-score.json")?` to expose a `self_reported` Trust Score (always independently recomputed by external verifiers).
 - `strict_csp_layer` locks `default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `style-src 'self'`, `img-src 'self' data:`, `font-src 'self' data:`, `object-src 'none'`, `frame-ancestors 'none'`, and `connect-src 'self'` plus every origin in `[verify.capabilities].egress`. Keep server-only APIs (such as server-side Stripe calls) out of `[verify.capabilities].egress` if browsers do not call them directly; on LeptosKit Cloud, restrict server-side outbound IPs separately with `[cloud.verify].egress_allowlist`.
 - Pass `None` as the nonce argument to `strict_csp_layer` when your app emits no inline scripts (the recommended default). If your app requires per-request inline nonces, generate a fresh nonce per HTTP response and pair `strict_csp_from_capabilities(&verify.capabilities, Some(&nonce))` with `ShellOptions::csp_nonce(&nonce)` rather than reusing one static nonce at startup.
 
@@ -284,7 +284,7 @@ leptoskit verify audit . --fail-on-dubious
 
 `verify audit` runs locally on macOS, Linux, and Windows (path defaults to `.`), evaluates all six anti-obfuscation rules at `strict` level (see [Linting](23-linting.md#verification--anti-obfuscation-rules)), and reports a verdict of `Clean`, `Warnings`, or `Dubious` with a score out of 100. Pass `--fail-on-dubious` or `--fail-on-warnings` in CI. A passing audit does not prove the code is bug-free; it flags constructs that prevent reviewers or agents from inspecting what the app does.
 
-Coding agents connected to `lk mcp serve` or `lk mcp http` can run the same checks directly via the `verify_live_site`, `verify_deployment_policy`, `audit_project_safety`, and `verify_receipt` MCP tools.
+Coding agents connected to `lk mcp serve` or `lk mcp http` can run the same checks directly via the `verify_live_site`, `verify_deployment_policy`, `audit_project_safety`, `verify_receipt`, and `verify_trust_score` MCP tools.
 
 ## Reproducible native Wasm guest builds
 
@@ -333,10 +333,62 @@ transparency_log = true
 With `[cloud.verify]` enabled in `"witnessed"` mode:
 
 - The cloud build worker builds directly from your public `repository`, enforces deterministic double-build checks when `require_reproducible = true`, and signs an in-toto SLSA v1 provenance statement plus a platform witness attestation tying the commit to the deployed image digest and frontend manifest.
-- The cloud edge serves `/.well-known/leptoskit/cloud-attestation.json` and RFC 6962 Merkle transparency proofs independently of your application code (so app code cannot forge or silence the witness).
+- The cloud edge serves `/.well-known/leptoskit/cloud-attestation.json`, `/.well-known/leptoskit/trust-score.json` (tagged `platform_witnessed`), and RFC 6962 Merkle transparency proofs independently of your application code (so app code cannot forge or silence the witness).
 - The cluster runtime enforces your public CIDR `egress_allowlist` via Kubernetes `NetworkPolicy` (separate from browser `[verify.capabilities].egress` HTTPS origins) and pins pod admission to exact attested image digests.
 
 Platform-witnessed mode raises trust from the app publisher to the LeptosKit Cloud operator. To remove trust in the cloud host operator as well, `mode = "confidential"` targets hardware-isolated TEE nodes (AMD SEV-SNP, Intel TDX, or Contrast) with TCP TLS pass-through (`IngressRouteTCP`), interactive `exec` admission blocks, and hardware-rooted Remote Attestation TLS (RA-TLS) session verification. Hardware-attested confidential clusters require TEE-capable nodes and are not active on standard shared clusters until provisioned on verified hardware.
+
+## Trust Score: measuring how trustworthy an analysis is
+
+People and AI agents reviewing a project want two concrete answers: _"How trustworthy is an analysis of this codebase and its live deployment?"_ and _"What exact changes raise that score the most?"_
+
+`leptoskit verify score` (and the `verify_trust_score` MCP tool) drives a deterministic, fail-closed `TrustScoreMachine` across four pillars totaling **100 points**, outputting a letter grade (`A+` through `F`), a trust tier (`unverified` through `end_to_end_enforced`), explicit verified vs. unverified boundaries, and prioritized upgrade steps sorted by point gain:
+
+```sh
+# Score a local codebase and print prioritized upgrade recommendations
+leptoskit verify score .
+
+# Score a project AND verify its live deployment + LeptosKit Cloud witness
+leptoskit verify score . \
+  --origin https://example.com \
+  --key <64-hex-deployment-public-key> \
+  --cloud-witness-key <64-hex-cloud-witness-key> \
+  --transparency-key <64-hex-log-public-key> \
+  --receipt-path /api/health \
+  --state ~/.config/leptoskit/example-live.json \
+  --min-score 80 \
+  --json
+
+# Write a deployable trust-score.json artifact (tagged self_reported)
+leptoskit verify score . --write-artifact trust-score.json
+```
+
+`verify score` runs locally on macOS, Linux, and Windows against any LeptosKit or Rust repository (path defaults to `.`) and optionally probes a live HTTPS origin (`--origin`). Pass `--allow-http` and `--policy-origin https://...` for local loopback testing, or `--min-score <0-100>` to gate CI.
+
+### How the 100-point rubric works
+
+| Pillar                                          | Max    | What earns points                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1. Codebase Auditability & Honesty**          | **25** | Clean `lk verify audit` (12), `[lint] markup = "builder"` + `auditability = "strict"` (5), declared `[verify.capabilities]` & documented secrets (5), committed `Cargo.lock` with bounded `build.rs` / `unsafe` surface (3)                                                                                                                                                       |
+| **2. Verifiable Routes, Contracts & Hardening** | **25** | Mounted & live-verified `/.well-known/leptoskit/*` routes (8), RFC 9421 / RFC 9530 signed HTTP receipts (6), typed `leptoskit_rpc` routes + `export_if_requested()` schema export (5), Subresource Integrity (SHA-384) + strict CSP (6)                                                                                                                                           |
+| **3. Reproducible Supply Chain & Transparency** | **20** | Canonical public GitHub repo, origins, pinned Ed25519 keys & digest-pinned builder image (8), reproducible build / `[codepush.provenance]` + independent approvers (6), RFC 6962 append-only transparency log (6)                                                                                                                                                                 |
+| **4. Deployment & Runtime Attestation**         | **30** | Self-hosted signed policy earns at most **4** (host operator can swap binaries). **LeptosKit Cloud `[cloud.verify]`** earns up to **22** in `witnessed` mode (edge witness 12 + `require_reproducible` 4 + `egress_allowlist` 3 + `transparency_log` 3) and up to **30** in `confidential` TEE mode (+8 when live hardware RA-TLS succeeds; hardware attestation is never mocked) |
+
+Notice the two largest levers for increasing your score:
+
+1. **Deploy on LeptosKit Cloud with `[cloud.verify]`** — adds up to **+22 points** in `witnessed` mode (or **+30** on confidential TEE hardware), because an independent platform edge witnesses the source archive, build provenance, image digest, and egress policy outside your application code.
+2. **Wire verifiable routes** — mounting `verification_router`, attaching `signed_receipts_middleware`, exporting typed `leptoskit_rpc` contracts, and enforcing SRI + `strict_csp_layer` adds up to **+25 points**.
+
+### Anti-gaming caps and published `trust-score.json`
+
+A Trust Score is designed so a deceptive project cannot earn a high grade simply by adding config boilerplate:
+
+- **Tracking contradiction (`capability_mismatch`):** `-40` points, score capped at **25**, Grade capped at **`F`**, `dubious = true`.
+- **Response cloaking (`no_response_cloaking`):** `-50` points, score capped at **15**, Grade capped at **`F`**, `dubious = true`.
+- **Unresolved anti-obfuscation findings:** `-15` per finding (up to `-45`), score capped at **45**, Grade capped at **`D`**, `dubious = true`.
+- **Live verification or witness failure:** `-50` points, score capped at **10**, Grade capped at **`F`**, `dubious = true`.
+- **Inflated remote `trust-score.json`:** Apps may serve `/.well-known/leptoskit/trust-score.json` (tagged `self_reported` via `VerificationAssets::with_trust_score`, or `platform_witnessed` via LeptosKit Cloud's edge). External verifiers **never trust that number blindly** — `lk verify score --origin ...` independently recomputes the score and compares it against the remote JSON. If the remote site claims more than **5 points** above the independently computed score, `inflated_remote_score` deducts `-10` points, caps the grade at **`D`**, and marks the site `dubious = true`.
+- **`A+` (95–100)** strictly requires zero dubious flags **and** verified live hardware RA-TLS.
 
 ## Checking a backend bundle
 

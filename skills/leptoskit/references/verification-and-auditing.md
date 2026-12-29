@@ -8,7 +8,7 @@ Use this reference when building a **verifiable** LeptosKit application, deployi
 
 ## Core rule: separate independent claims
 
-Never conflate a self-reported badge, version endpoint, image tag, or passing health check with verified execution. LeptosKit models verification as explicit, fail-closed state machines (`VerificationMachine`, `ReceiptMachine`, `AuditMachine`, `CloudVerificationMachine`, `GuestVerificationMachine`, and `AttestedSessionMachine`) across **7 independent claims** and a **5-level Trust Ladder**:
+Never conflate a self-reported badge, version endpoint, image tag, or passing health check with verified execution. LeptosKit models verification as explicit, fail-closed state machines (`VerificationMachine`, `ReceiptMachine`, `AuditMachine`, `TrustScoreMachine`, `CloudVerificationMachine`, `GuestVerificationMachine`, and `AttestedSessionMachine`) across **7 independent claims** and a **5-level Trust Ladder**:
 
 | Trust Level                  | What is cryptographically proven                                                                      | What remains a trust assumption                              |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -305,6 +305,44 @@ When auditing an open-source codebase for a user, also inspect:
 - **Every `leptoskit-lint: allow(...)` suppression:** treat suppressions on any of the six auditability rules as high-priority review targets.
 - **API input/output transparency:** inspect `lk rpc spec` and `capabilities.json` to confirm no undocumented telemetry fields or covert side-channels exist.
 
+## Trust Score (`lk verify score` & `verify_trust_score`)
+
+Use `lk verify score` (or the `verify_trust_score` MCP tool) to answer _"How trustworthy is an analysis of this codebase and its live deployment?"_ and _"What raises the Trust Score the most?"_:
+
+```bash
+# Offline codebase + config + route score with prioritized upgrade steps
+lk verify score .
+
+# Live verification + LeptosKit Cloud witness + CI score gate
+lk verify score . \
+  --origin https://app.example.com \
+  --key <64-hex-deployment-public-key> \
+  --cloud-witness-key <64-hex-cloud-witness-key> \
+  --transparency-key <64-hex-log-public-key> \
+  --receipt-path /api/health \
+  --state ~/.config/leptoskit/verify-app.json \
+  --min-score 80 \
+  --json
+
+# Write a deployable /.well-known/leptoskit/trust-score.json (tagged self_reported)
+lk verify score . --write-artifact trust-score.json
+```
+
+### 4-pillar 100-point rubric (`TrustScoreMachine`)
+
+| Pillar                                          | Max    | Scoring breakdown                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1. Codebase Auditability & Honesty**          | **25** | Clean `lk verify audit` (12), `[lint] markup = "builder"` + `auditability = "strict"` (5), `[verify.capabilities]` + documented secrets (5), committed `Cargo.lock` + bounded `build.rs`/`unsafe` (3)                                                                                                                                                |
+| **2. Verifiable Routes, Contracts & Hardening** | **25** | Mounted & live-verified `/.well-known/leptoskit/*` routes (8), RFC 9421 / RFC 9530 signed HTTP receipts (6), typed `leptoskit_rpc` + `export_if_requested()` schema export (5), SHA-384 SRI + strict CSP (6)                                                                                                                                         |
+| **3. Reproducible Supply Chain & Transparency** | **20** | Public GitHub repo, canonical origins, pinned keys & digest-pinned builder (8), reproducible build / `[codepush.provenance]` + independent approvers (6), RFC 6962 Merkle transparency log (6)                                                                                                                                                       |
+| **4. Deployment & Runtime Attestation**         | **30** | Self-hosted signed policy caps at **4** (host operator can swap binaries). **LeptosKit Cloud `[cloud.verify]`** earns up to **22** in `witnessed` mode (edge witness 12 + `require_reproducible` 4 + `egress_allowlist` 3 + `transparency_log` 3) and up to **30** in `confidential` TEE mode (+8 live RA-TLS; hardware attestation is never mocked) |
+
+### Anti-gaming invariants & deployable `trust-score.json`
+
+- **Non-gameable caps:** `capability_mismatch` (`-40`, cap 25, Grade `F`), `response_cloaking` (`-50`, cap 15, Grade `F`), other critical anti-obfuscation findings (`-15` each up to `-45`, cap 45, Grade `D`), live verification/witness failure (`-50`, cap 10, Grade `F`). Grade `A+` strictly requires zero dubious flags **and** live hardware RA-TLS.
+- **Publishing `/.well-known/leptoskit/trust-score.json`:** Self-hosted apps chain `VerificationAssets::with_trust_score(&report)?` or `.with_trust_score_file("trust-score.json")?` (always tagged `authority: "self_reported"`). LeptosKit Cloud's edge serves it via `CloudWitnessService::set_origin_trust_score` tagged `authority: "platform_witnessed"`.
+- **Independent recomputation:** `lk verify score --origin ...` never blindly trusts a remote `trust-score.json`; if the remote claim exceeds the independently computed score by more than 5 points, `inflated_remote_score` deducts `-10` points, caps the grade at `D`, and flags `dubious = true`.
+
 ## MCP tools for agents (`lk mcp serve` / `lk mcp http`)
 
 <!-- {=mcpVerifyTools} -->
@@ -315,6 +353,7 @@ When auditing an open-source codebase for a user, also inspect:
 | `verify_deployment_policy` | `lk verify deployment`          | Authenticates a signed DSSE `deployment.json` against pinned Ed25519 public keys and returns the `VerificationMachine` report                                     |
 | `audit_project_safety`     | `lk verify audit [path]`        | Runs `AuditMachine` over a local repository to detect `Cargo.lock` tracking contradictions, 6 anti-obfuscation violations, `build.rs` scripts, and `unsafe` usage |
 | `verify_receipt`           | `lk verify live --receipt-path` | Verifies an RFC 9530 `Content-Digest` + RFC 9421 Ed25519 signed HTTP response receipt through `ReceiptMachine`                                                    |
+| `verify_trust_score`       | `lk verify score [path]`        | Computes a deterministic 0–100 Trust Score across 4 pillars with anti-gaming caps, remote `trust-score.json` inflation detection, and prioritized upgrade steps   |
 
 <!-- {/mcpVerifyTools} -->
 
@@ -324,3 +363,4 @@ Exact MCP tool input arguments:
 - **`verify_deployment_policy`**: `{ "policy_path": "deployment.json", "origin": "https://...", "keys": ["<hex>"], "repository"?: "https://github.com/..." }` (`required: ["policy_path", "origin", "keys"]`)
 - **`audit_project_safety`**: `{ "path"?: "." }` (defaults to current working directory)
 - **`verify_receipt`**: `{ "status": 200, "content_digest": "...", "release_id": "...", "request_digest": "...", "signature_input": "...", "signature": "...", "response_body": "...", "method": "GET", "target": "/api/health", "request_body"?: "", "nonce"?: "...", "keys": ["<hex>"] }`
+- **`verify_trust_score`**: `{ "path"?: ".", "origin"?: "https://...", "keys"?: ["<hex>"], "repository"?: "https://github.com/...", "policy_origin"?: "https://...", "transparency_key"?: "<hex>", "receipt_path"?: "/api/health", "cloud_witness_key"?: "<hex>", "allow_http"?: false }`

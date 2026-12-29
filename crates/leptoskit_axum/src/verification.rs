@@ -21,11 +21,14 @@ use axum::response::Response;
 use axum::routing::get;
 use leptoskit_codepush::verify::CapabilityManifest;
 use leptoskit_codepush::verify::FrontendAssetManifest;
+use leptoskit_codepush::verify::TrustAuthority;
+use leptoskit_codepush::verify::TrustScoreReport;
 use leptoskit_codepush::verify::WELL_KNOWN_ASSETS;
 use leptoskit_codepush::verify::WELL_KNOWN_CAPABILITIES;
 use leptoskit_codepush::verify::WELL_KNOWN_CLOUD_ATTESTATION;
 use leptoskit_codepush::verify::WELL_KNOWN_DEPLOYMENT;
 use leptoskit_codepush::verify::WELL_KNOWN_TRANSPARENCY;
+use leptoskit_codepush::verify::WELL_KNOWN_TRUST_SCORE;
 use leptoskit_codepush::verify::manifest::CAPABILITY_MANIFEST_KIND;
 use leptoskit_codepush::verify::manifest::CAPABILITY_MANIFEST_VERSION;
 use leptoskit_config::CapabilitiesConfig;
@@ -69,6 +72,8 @@ pub struct VerificationAssets {
 	pub transparency_json: Option<String>,
 	/// Cloud platform witness attestation JSON (`/.well-known/leptoskit/cloud-attestation.json`).
 	pub cloud_attestation_json: Option<String>,
+	/// Deployable Trust Score JSON (`/.well-known/leptoskit/trust-score.json`).
+	pub trust_score_json: Option<String>,
 }
 
 impl VerificationAssets {
@@ -158,6 +163,49 @@ impl VerificationAssets {
 		self.cloud_attestation_json = Some(json.into());
 		self
 	}
+
+	/// Serializes a [`TrustScoreReport`] for `/.well-known/leptoskit/trust-score.json`,
+	/// tagging its authority as [`TrustAuthority::SelfReported`] because an
+	/// application serving its own score is always independently recomputed by
+	/// external verifiers.
+	///
+	/// # Errors
+	///
+	/// Returns [`VerificationRouterError::Serialize`] on JSON failure.
+	pub fn with_trust_score(
+		mut self,
+		report: &TrustScoreReport,
+	) -> Result<Self, VerificationRouterError> {
+		let published = report.clone().with_authority(TrustAuthority::SelfReported);
+		self.trust_score_json = Some(serde_json::to_string(&published)?);
+		Ok(self)
+	}
+
+	/// Sets raw Trust Score JSON for `/.well-known/leptoskit/trust-score.json`.
+	#[must_use]
+	pub fn with_trust_score_json(mut self, json: impl Into<String>) -> Self {
+		self.trust_score_json = Some(json.into());
+		self
+	}
+
+	/// Loads a Trust Score JSON artifact written by `lk verify score --write-artifact`
+	/// from `path`.
+	///
+	/// # Errors
+	///
+	/// Returns [`VerificationRouterError::Io`] if reading fails.
+	pub fn with_trust_score_file(
+		mut self,
+		path: impl AsRef<Path>,
+	) -> Result<Self, VerificationRouterError> {
+		let path = path.as_ref();
+		let body = std::fs::read_to_string(path).map_err(|source| VerificationRouterError::Io {
+			path: path.to_path_buf(),
+			source,
+		})?;
+		self.trust_score_json = Some(body);
+		Ok(self)
+	}
 }
 
 /// Converts [`CapabilitiesConfig`] from `leptoskit.toml` into the canonical
@@ -240,6 +288,13 @@ where
 	if let Some(body) = assets.cloud_attestation_json {
 		router = router.route(
 			WELL_KNOWN_CLOUD_ATTESTATION,
+			get(move || std::future::ready(verification_json_response(body.clone()))),
+		);
+	}
+
+	if let Some(body) = assets.trust_score_json {
+		router = router.route(
+			WELL_KNOWN_TRUST_SCORE,
 			get(move || std::future::ready(verification_json_response(body.clone()))),
 		);
 	}
@@ -440,5 +495,70 @@ mod tests {
 		assert!(header.contains("script-src 'self' 'wasm-unsafe-eval' 'nonce-nonce42'"));
 		assert!(header.contains("connect-src 'self' https://api.example.com"));
 		assert!(header.contains("frame-ancestors 'none'"));
+	}
+
+	#[tokio::test]
+	async fn verification_router_serves_trust_score_as_self_reported() {
+		use leptoskit_codepush::verify::DeploymentAttestationInput;
+		use leptoskit_codepush::verify::RoutesHardeningInput;
+		use leptoskit_codepush::verify::SourceAuditInput;
+		use leptoskit_codepush::verify::SupplyChainInput;
+		use leptoskit_codepush::verify::TrustScoreMachine;
+
+		let mut machine = TrustScoreMachine::new(
+			Some("demo".to_owned()),
+			Some("https://demo.example.com".to_owned()),
+			Some("https://github.com/acme/demo".to_owned()),
+		);
+		machine
+			.evaluate_source(&SourceAuditInput {
+				verdict_clean: true,
+				auditability_strict: true,
+				markup_builder: true,
+				capabilities_declared: true,
+				secrets_documented: true,
+				has_cargo_lock: true,
+				..SourceAuditInput::default()
+			})
+			.unwrap();
+		machine
+			.evaluate_routes(&RoutesHardeningInput {
+				well_known_wired: true,
+				..RoutesHardeningInput::default()
+			})
+			.unwrap();
+		machine
+			.evaluate_supply_chain(&SupplyChainInput::default())
+			.unwrap();
+		machine
+			.evaluate_deployment(&DeploymentAttestationInput::default())
+			.unwrap();
+		let computed = machine
+			.finalize(TrustAuthority::IndependentlyComputed)
+			.unwrap();
+
+		let assets = VerificationAssets::new()
+			.with_trust_score(&computed)
+			.expect("serialize trust score");
+		let app: Router = verification_router(assets);
+
+		let resp = app
+			.oneshot(
+				Request::builder()
+					.uri(WELL_KNOWN_TRUST_SCORE)
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(resp.status(), StatusCode::OK);
+		assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
+		assert_eq!(resp.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+
+		let body = resp.into_body().collect().await.unwrap().to_bytes();
+		let parsed: TrustScoreReport = serde_json::from_slice(&body).unwrap();
+		assert_eq!(parsed.authority, TrustAuthority::SelfReported);
+		assert_eq!(parsed.score, computed.score);
+		assert_eq!(parsed.project.as_deref(), Some("demo"));
 	}
 }

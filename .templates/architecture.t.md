@@ -44,5 +44,5 @@ my_app/
 | `lk codepush ...` | Keygen, bundle, Ed25519-sign, independently approve (`approve`/`attach`), roll out, and publish native Wasm updates |
 | `lk publish ...` | Build, sign, and upload to App Store Connect, Google Play, Meta Horizon, Solana dApp Store, and browser extension stores |
 | `lk cloud ...` / `lk infra ...` / `lk deploy` | Deploy to managed LeptosKit Cloud (verifiable via `[cloud.verify]`) or self-host on your own VMs with OpenTofu + Kamal |
-| `lk verify ...` | Initialize `[verify]`, build/reproduce hermetic backend/website/Wasm guest bundles (`build`, `reproduce`, `guest-build`), audit source safety (`audit`), and verify live deployments (`live`, `deployment`) |
+| `lk verify ...` | Initialize `[verify]`, build/reproduce hermetic backend/website/Wasm guest bundles (`build`, `reproduce`, `guest-build`), audit source safety (`audit`), compute a 0–100 Trust Score (`score`), and verify live deployments (`live`, `deployment`) |
 <!-- {/cliCommandTable} -->
