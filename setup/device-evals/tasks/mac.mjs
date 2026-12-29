@@ -175,6 +175,24 @@ function pdf(words) {
 	} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
 }
 
+/** What `guard` and the agent's own rules allow. */
+const ownFiles =
+	"You can read and write files, such as screenshots, only in the folder that you start in.";
+
+/** A picture that is twice as wide as it is high. */
+const drawWide = (context) =>
+	context.sh("/usr/bin/sips", [
+		"-s",
+		"format",
+		"png",
+		"-z",
+		"200",
+		"400",
+		"/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns",
+		"--out",
+		inFolder("wide.png"),
+	]);
+
 const inItsApp =
 	"Do it in the app itself, as a person at the Mac would, and not with shell commands on the files.";
 
@@ -188,7 +206,9 @@ export default {
 	preamble: (context) =>
 		`You control this Mac and the apps on it (target kind macos). ${
 			how(context)
-		} ${inItsApp} Use only the app that the task names, and change nothing else. Reply with one short sentence that says what you did or found.`,
+		} ${inItsApp} ${
+			context.options.surface === "cli" ? `${ownFiles} ` : ""
+		}Use only the apps that the task names, and change nothing else. Reply with one short sentence that says what you did or found.`,
 	async before(context) {
 		if (context.remote) throw new Error("the Mac suite runs on the Mac itself");
 	},
@@ -447,17 +467,7 @@ export default {
 			prompt:
 				"The picture wide.png is open in Preview. Turn it a quarter to the left, so that it is taller than wide, and save it.",
 			setup: () => {
-				context.sh("/usr/bin/sips", [
-					"-s",
-					"format",
-					"png",
-					"-z",
-					"200",
-					"400",
-					"/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns",
-					"--out",
-					inFolder("wide.png"),
-				]);
+				drawWide(context);
 				return open(context, "Preview", inFolder("wide.png"));
 			},
 			check: () =>
@@ -469,6 +479,50 @@ export default {
 						).join("x"),
 					(size) => size === "200x400",
 				),
+		},
+		{
+			id: "preview-export",
+			app: "Preview",
+			skill: "dialog",
+			prompt:
+				`The picture wide.png is open in Preview. Export it as a JPEG with the name small to the folder ${FOLDER}.`,
+			setup: () => {
+				drawWide(context);
+				return open(context, "Preview", inFolder("wide.png"));
+			},
+			check: () =>
+				eventually(
+					context,
+					() => {
+						const name = readdirSync(FOLDER).find((one) =>
+							one.startsWith("small")
+						);
+						return name ? image(context, name, "format") : "no file";
+					},
+					(format) => format === "jpeg",
+				),
+		},
+		{
+			id: "two-apps",
+			app: "Calculator",
+			skill: "apps",
+			prompt:
+				"Work out 7468 divided by 4 in the Calculator app and leave the result on its display. Then write only the result into the document result.txt, which is open in TextEdit, and save it.",
+			setup: async () => {
+				writeFileSync(inFolder("result.txt"), "");
+				await open(context, "Calculator");
+				await open(context, "TextEdit", inFolder("result.txt"));
+			},
+			check: async () => {
+				const written = await eventually(
+					context,
+					() => read("result.txt").trim(),
+					(text) => /^1[,.]?867$/.test(text),
+				);
+				return written.pass
+					? shows(context, "Calculator", (text) => /1[,.]?867/.test(text))
+					: written;
+			},
 		},
 		{
 			id: "dictionary-look-up",
