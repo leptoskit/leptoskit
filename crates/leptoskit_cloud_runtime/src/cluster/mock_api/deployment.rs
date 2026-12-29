@@ -140,7 +140,11 @@ pub(super) fn patch_live_deployment(
 	headers: &HeaderMap,
 	patch: &Value,
 ) -> Response {
-	let conflict_causes = script.conflict_causes.clone();
+	let conflict_causes = script
+		.conflict_cause_rounds
+		.as_mut()
+		.and_then(|rounds| (!rounds.is_empty()).then(|| rounds.remove(0)))
+		.or_else(|| script.conflict_causes.clone());
 	let Some(live) = live_deployment_mut(script, name) else {
 		return not_found(name);
 	};

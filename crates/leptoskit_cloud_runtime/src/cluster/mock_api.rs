@@ -77,6 +77,8 @@ pub(super) struct Script {
 	pub(super) stale_get_resource_version: Option<String>,
 	pub(super) stale_list_resource_version: Option<String>,
 	pub(super) conflict_causes: Option<Vec<Value>>,
+	/// Successive scripted conflict causes for trust-bundle applies.
+	pub(super) conflict_cause_rounds: Option<Vec<Vec<Value>>>,
 }
 
 pub(super) async fn server(script: Script) -> TestServer {

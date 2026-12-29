@@ -293,6 +293,7 @@ fn is_platform_ca_secret(name: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TrustConflict {
+	field: String,
 	manager: String,
 	tokens: Vec<String>,
 }
@@ -334,6 +335,7 @@ fn trust_conflicts(
 			.find(|allowed| allowed.field == cause.field)?;
 
 		conflicts.push(TrustConflict {
+			field: cause.field.clone(),
 			manager,
 			tokens: allowed.tokens.clone(),
 		});
@@ -342,16 +344,44 @@ fn trust_conflicts(
 	(!conflicts.is_empty()).then_some(conflicts)
 }
 
+/// Reads the manager from Kubernetes' conflict wording:
+/// `conflict with "<manager>" using <apiVersion>[ at <timestamp>]`.
 fn manager_from_message(message: &str) -> Option<String> {
-	if message.contains("subresource") {
+	let rest = message.strip_prefix("conflict with \"")?;
+	let (manager, suffix) = rest.split_once('"')?;
+
+	if manager.is_empty() || manager.chars().any(char::is_control) {
 		return None;
 	}
 
-	let mut quoted = message.split('"');
-	quoted.next()?;
-	let manager = quoted.next()?;
+	let suffix = suffix.strip_prefix(" using ")?;
+	let (version, timestamp) = match suffix.split_once(" at ") {
+		Some((version, timestamp)) => (version, Some(timestamp)),
+		None => (suffix, None),
+	};
 
-	(!manager.is_empty()).then(|| manager.to_owned())
+	if version.is_empty() || version.chars().any(char::is_whitespace) || version.contains('"') {
+		return None;
+	}
+
+	if let Some(timestamp) = timestamp
+		&& (timestamp.is_empty()
+			|| timestamp.chars().any(char::is_whitespace)
+			|| timestamp.contains('"')
+			|| timestamp.chars().any(char::is_control))
+	{
+		return None;
+	}
+
+	Some(manager.to_owned())
+}
+
+fn repeated_conflicts_match(verified: &[TrustConflict], repeated: &[TrustConflict]) -> bool {
+	repeated.iter().all(|repeated| {
+		verified.iter().any(|verified| {
+			verified.field == repeated.field && verified.manager == repeated.manager
+		})
+	})
 }
 
 fn recoverable_legacy_owner(entry: &ManagedFieldsEntry) -> bool {
@@ -550,10 +580,13 @@ fn guarded_trust_manifest(
 	Ok(guarded)
 }
 
-fn is_trust_conflict_error(error: &kube::Error, rendered: &RenderedTrustBundle) -> bool {
+fn repeated_trust_conflicts(
+	error: &kube::Error,
+	rendered: &RenderedTrustBundle,
+) -> Option<Vec<TrustConflict>> {
 	match error {
-		kube::Error::Api(status) => is_trust_bundle_conflict(status, rendered),
-		_ => false,
+		kube::Error::Api(status) => trust_conflicts(status, rendered),
+		_ => None,
 	}
 }
 
@@ -577,7 +610,11 @@ impl Cluster {
 		match patch_apply(deployments, name, &guarded, false).await {
 			Ok(deployment) => Ok(deployment),
 			Err(error) => {
-				if !is_trust_conflict_error(&error, rendered) {
+				let Some(repeated) = repeated_trust_conflicts(&error, rendered) else {
+					return Err(api_error(error));
+				};
+
+				if !repeated_conflicts_match(&conflicts, &repeated) {
 					return Err(api_error(error));
 				}
 
@@ -631,6 +668,12 @@ mod tests {
 		)]);
 		assert!(is_trust_bundle_conflict(&valid, &rendered));
 
+		let valid_with_timestamp = status(&[cause(
+			".spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value",
+			"conflict with \"kube\" using apps/v1 at 2026-01-01T00:00:00Z",
+		)]);
+		assert!(is_trust_bundle_conflict(&valid_with_timestamp, &rendered));
+
 		let valid_mount = status(&[cause(
 			".spec.template.spec.containers[name=\"app\"].volumeMounts[mountPath=\"/etc/leptoskit/postgres-ca\"].readOnly",
 			manager,
@@ -657,6 +700,26 @@ mod tests {
 			status(&[cause(
 				".spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value",
 				"conflict with kube using apps/v1",
+			)]),
+			status(&[cause(
+				".spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value",
+				"conflict with \"kube using apps/v1",
+			)]),
+			status(&[cause(
+				".spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value",
+				"conflict with \"\" using apps/v1",
+			)]),
+			status(&[cause(
+				".spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value",
+				"junk conflict with \"kube\" using apps/v1",
+			)]),
+			status(&[cause(
+				".spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value",
+				"conflict with \"kube\" using apps/v1 junk",
+			)]),
+			status(&[cause(
+				".spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value",
+				"conflict with \"kube\" with subresource \"scale\" using apps/v1",
 			)]),
 			status(&[cause(
 				".spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value",

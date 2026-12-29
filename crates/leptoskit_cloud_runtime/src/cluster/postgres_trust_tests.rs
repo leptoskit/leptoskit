@@ -713,6 +713,79 @@ async fn trust_recovery_rejects_unrelated_malformed_and_mixed_conflicts() {
 }
 
 #[tokio::test]
+async fn repeated_conflict_must_match_verified_field_and_manager_before_force() {
+	let release = postgres_release();
+	let probe = database_server(Script::default()).await;
+	let mut live = live_with_owner(
+		&probe.0,
+		&release,
+		vec![
+			managed_entry(FIELD_MANAGER, "Apply", None, runtime_apply_fields()),
+			legacy_owner("kube", &env_value_tokens("app")),
+			status_managed(),
+		],
+	);
+	*env_value_mut(&mut live) = json!("/etc/leptoskit/postgres-ca-1/ca.crt");
+	let mount = find_item_mut(
+		&mut container_mut(&mut live)["volumeMounts"],
+		"mountPath",
+		"/etc/leptoskit/postgres-ca",
+	);
+	mount["mountPath"] = json!("/etc/leptoskit/postgres-ca-1");
+	mount["name"] = json!("leptoskit-postgres-ca-1");
+	let volume = find_item_mut(
+		&mut live["spec"]["template"]["spec"]["volumes"],
+		"name",
+		"leptoskit-postgres-ca",
+	);
+	volume["name"] = json!("leptoskit-postgres-ca-1");
+	probe.2.abort();
+
+	let first = json!({
+		"reason": "FieldManagerConflict",
+		"message": "conflict with \"kube\" using apps/v1 at 2026-01-01T00:00:00Z",
+		"field": ".spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value"
+	});
+	let cases = [
+		(
+			"changed field",
+			json!({
+				"reason": "FieldManagerConflict",
+				"message": "conflict with \"kube\" using apps/v1 at 2026-01-01T00:00:00Z",
+				"field": ".spec.template.spec.volumes[name=\"leptoskit-postgres-ca\"].secret.secretName"
+			}),
+		),
+		(
+			"changed manager",
+			json!({
+				"reason": "FieldManagerConflict",
+				"message": "conflict with \"unknown\" using apps/v1 at 2026-01-01T00:00:00Z",
+				"field": ".spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value"
+			}),
+		),
+	];
+
+	for (label, second) in cases {
+		let before = live.clone();
+		let (cluster, script, task) = database_server(Script {
+			live_deployments: Some(vec![live.clone()]),
+			conflict_cause_rounds: Some(vec![vec![first.clone()], vec![second]]),
+			..Script::default()
+		})
+		.await;
+		let error = cluster.apply(&release).await.unwrap_err();
+		assert!(matches!(error, RuntimeError::Conflict), "{label}");
+		let script = script.lock().unwrap();
+		assert_eq!(deployment_patches(&script.requests).len(), 2, "{label}");
+		assert_eq!(deployment_gets(&script.requests).len(), 1, "{label}");
+		assert_eq!(force_requests(&script.requests), 0, "{label}");
+		assert_eq!(live_deployment_of(&script), &before, "{label}");
+		drop(script);
+		task.abort();
+	}
+}
+
+#[tokio::test]
 async fn trust_recovery_preserves_autoscaling() {
 	let release = autoscaled_postgres_release();
 	let probe = database_server(Script::default()).await;
