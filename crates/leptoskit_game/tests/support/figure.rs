@@ -76,7 +76,15 @@ const BONES: [(&str, usize, [f32; 3]); 22] = [
 ];
 
 /// The shapes of the face, on the head and on the eyelashes.
-const SHAPES: [&str; 4] = ["eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft", "jawOpen"];
+const SHAPES: [&str; 7] = [
+	"eyeBlinkLeft",
+	"eyeBlinkRight",
+	"mouthSmileLeft",
+	"jawOpen",
+	"mouthFunnel",
+	"eyeWideLeft",
+	"eyeLookUpLeft",
+];
 
 /// The least and the greatest corner of the box a bone wears.
 type Shape = [[f32; 3]; 2];
@@ -444,7 +452,10 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 				outputs.push((bone + 1, "rotation", file.floats(&turns, 4)));
 			}
 
-			if stances.iter().any(|stance| stance.face != [0.0; 4]) {
+			if stances
+				.iter()
+				.any(|stance| stance.face != [0.0; SHAPES.len()])
+			{
 				let face: Vec<f32> = stances.iter().flat_map(|stance| stance.face).collect();
 				outputs.push((4, "weights", file.floats(&face, 1)));
 			}
@@ -481,8 +492,9 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 		.join(",");
 	meshes.push(format!(
 		r#"{{"primitives":[{{"attributes":{{"POSITION":{}}},"indices":{faces},"targets":[{targets}]}}],
-"weights":[0,0,0,0],"extras":{{"targetNames":{SHAPES:?}}}}}"#,
-		points[0]
+"weights":{:?},"extras":{{"targetNames":{SHAPES:?}}}}}"#,
+		points[0],
+		[0; SHAPES.len()]
 	));
 
 	file.finish(&format!(

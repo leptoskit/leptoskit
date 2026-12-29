@@ -294,6 +294,17 @@ The weight goes from 0 to 1. It stays until you set another, and 0 leaves the sh
 
 People blink without any code when their model has `eyeBlinkLeft` and `eyeBlinkRight`. They do it about fifteen times a minute, at irregular moments, and no two together. The moments come from the entity, so the same start gives the same blinks. `.seed(number)` fixes them for one character, and `character.set_blinking(false)` stops them, for someone who stares.
 
+Some things a face never does, whoever asks for them. By default these keep a person's eyes believable. `eyeWideLeft` and `eyeWideRight` go to half at most, so white shows above the iris and not below it as well. They give way as the eyes look up, and there is nothing left of them once the mouth is open and round. Change the list in `BodyNames::caps`, or empty it for a cartoon:
+
+```rust
+let names = BodyNames {
+	// A smile that gives way to a frown.
+	caps: vec![ShapeCap::new("mouthSmileLeft", 1.0).gives_way_to(["mouthFrownLeft"], 0.5)],
+	..BodyNames::default()
+};
+let body = Arc::new(Body::with_names(&model, &names)?);
+```
+
 A face that does not change costs nothing to draw again, and one too small on the screen to make out is left as the model has it.
 
 ## Implementing `Game`

@@ -92,6 +92,7 @@ pub use character::Footing;
 pub use character::LegNames;
 pub use character::Motion;
 pub use character::Motions;
+pub use character::ShapeCap;
 pub use character::Stride;
 pub use character::TwistNames;
 pub use ecs::Added;

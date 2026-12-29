@@ -1,7 +1,10 @@
-//! What a game does with a face, and eyes that blink.
+//! What a game does with a face, eyes that blink, and what a face never does.
 //!
 //! A clip's own face is part of the [pose](super::pose), like the turns of its
-//! bones. This goes on top of that, after everything else in a step.
+//! bones. This goes on top of that, after everything else in a step. Last come
+//! the [caps](ShapeCap), so that nothing gets past them.
+
+use std::borrow::Cow;
 
 use leptoskit_3d::Asset;
 
@@ -14,6 +17,12 @@ const PULL: f32 = 6.0;
 const ARRIVED: (f32, f32) = (1.0e-3, 1.0e-2);
 /// The shapes that shut the eyes, by their `ARKit` names.
 const EYELIDS: [&str; 2] = ["eyeBlinkLeft", "eyeBlinkRight"];
+/// How wide eyes open at most.
+const WIDEST: f32 = 0.5;
+/// How far eyes look up when they are no longer wide.
+const LOOKS_UP: f32 = 0.5;
+/// How open and how round a mouth is when it leaves nothing of wide eyes.
+const ROUND: f32 = 0.3;
 /// Someone blinks once in every stretch of this many seconds, at any moment of
 /// it: fifteen times a minute, as people do.
 const BLINK_EVERY: f64 = 4.0;
@@ -27,6 +36,113 @@ pub(super) struct Shape {
 	/// Its place in [`Asset::morph_targets`] for each mesh.
 	pub targets: Vec<usize>,
 	pub rest: f32,
+}
+
+/// A limit on one shape of a face, for what a face should not do.
+///
+/// It holds whoever moves the shape: a clip, the game, or both together. The
+/// face gets there as softly as the shapes themselves move.
+///
+/// ```
+/// use leptoskit_game::ShapeCap;
+///
+/// // A smile never shows with a frown.
+/// let smile = ShapeCap::new("mouthSmileLeft", 1.0).gives_way_to(["mouthFrownLeft"], 0.5);
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeCap {
+	/// The shape that gives way.
+	pub shape: Cow<'static, str>,
+	/// The most it ever weighs.
+	pub most: f32,
+	/// What it gives way to: these shapes, as far as all of them show.
+	pub others: Vec<Cow<'static, str>>,
+	/// The weight of those at which nothing is left of it.
+	pub gone_at: f32,
+}
+
+impl ShapeCap {
+	/// `shape` weighs no more than `most`.
+	#[must_use]
+	pub fn new(shape: impl Into<Cow<'static, str>>, most: f32) -> Self {
+		Self {
+			shape: shape.into(),
+			most,
+			others: Vec::new(),
+			gone_at: 1.0,
+		}
+	}
+
+	/// The more of `others` shows, the less may be left of the shape, and
+	/// nothing once all of them weigh `gone_at`.
+	#[must_use]
+	pub fn gives_way_to<T: Into<Cow<'static, str>>>(
+		mut self,
+		others: impl IntoIterator<Item = T>,
+		gone_at: f32,
+	) -> Self {
+		self.others = others.into_iter().map(Into::into).collect();
+		self.gone_at = gone_at;
+		self
+	}
+
+	/// What keeps the eyes of a person believable. Wide eyes show white over the
+	/// iris. They stay short of showing it under the iris too, which looking up
+	/// does by itself, and they never come with a round open mouth. Lids that
+	/// shut have to meet.
+	pub(super) fn of_eyes() -> Vec<Self> {
+		let mut caps = Vec::new();
+
+		for side in ["Left", "Right"] {
+			let wide = Self::new(format!("eyeWide{side}"), WIDEST);
+			let round = |lips: &'static str| wide.clone().gives_way_to(["jawOpen", lips], ROUND);
+			let eye = |shape: &str| [format!("eye{shape}{side}")];
+			caps.extend([
+				round("mouthFunnel"),
+				round("mouthPucker"),
+				wide.clone().gives_way_to(eye("LookUp"), LOOKS_UP),
+				wide.clone().gives_way_to(eye("Blink"), 1.0),
+				wide,
+			]);
+		}
+
+		caps
+	}
+}
+
+/// A [`ShapeCap`] on a model that has all of its shapes, by their index in
+/// [`Body::shapes`](super::Body).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Cap {
+	shape: usize,
+	most: f32,
+	others: Vec<usize>,
+	gone_at: f32,
+}
+
+impl Cap {
+	pub fn find(shapes: &[Shape], cap: &ShapeCap) -> Option<Self> {
+		let find = |name: &str| shapes.iter().position(|shape| shape.name == name);
+
+		Some(Self {
+			shape: find(&cap.shape)?,
+			most: cap.most,
+			others: cap
+				.others
+				.iter()
+				.map(|name| find(name))
+				.collect::<Option<_>>()?,
+			gone_at: cap.gone_at.max(1.0e-3),
+		})
+	}
+
+	fn hold(&self, weights: &mut [f32]) {
+		let others = self.others.iter().map(|other| weights[*other]);
+		let shown = others.reduce(f32::min).unwrap_or(0.0).max(0.0);
+		let left = settle((shown / self.gone_at).min(1.0));
+
+		weights[self.shape] = weights[self.shape].min(self.most * left);
+	}
 }
 
 /// The shapes `model` has names for.
@@ -104,7 +220,13 @@ impl Face {
 
 	/// Moves on by `step` seconds and puts everything on top of `weights`, the
 	/// face the motion gives. `eyelids` are the shapes that shut the eyes.
-	pub fn step(&mut self, step: f32, entity: u64, eyelids: &[usize], weights: &mut [f32]) {
+	pub fn step(
+		&mut self,
+		step: f32,
+		entity: u64,
+		(eyelids, caps): (&[usize], &[Cap]),
+		weights: &mut [f32],
+	) {
 		self.age += f64::from(step);
 
 		for set in &mut self.set {
@@ -124,6 +246,10 @@ impl Face {
 
 		for lid in eyelids {
 			weights[*lid] += (1.0 - weights[*lid]).max(0.0) * shut;
+		}
+
+		for cap in caps {
+			cap.hold(weights);
 		}
 	}
 
@@ -173,7 +299,7 @@ mod tests {
 		(0..steps)
 			.map(|_| {
 				let mut weights = [clip];
-				face.step(STEP, 0, &[], &mut weights);
+				face.step(STEP, 0, (&[], &[]), &mut weights);
 				weights[0]
 			})
 			.collect()
@@ -190,7 +316,7 @@ mod tests {
 
 		for step in 0..36_000 {
 			let mut weights = [0.0];
-			face.step(STEP, 0, &[0], &mut weights);
+			face.step(STEP, 0, (&[0], &[]), &mut weights);
 			let open = weights[0] == 0.0;
 
 			if was_open && !open {
@@ -269,6 +395,35 @@ mod tests {
 	}
 
 	#[test]
+	fn a_cap_holds_a_shape_down_by_what_shows_of_all_the_others() {
+		let shapes = ["wide", "jaw", "lips"].map(|name| Shape {
+			name: name.to_owned(),
+			targets: Vec::new(),
+			rest: 0.0,
+		});
+		let find = |cap: ShapeCap| Cap::find(&shapes, &cap);
+		let cap = ShapeCap::new("wide", 0.5).gives_way_to(["jaw", "lips"], 0.4);
+		let cap = find(cap).unwrap();
+		let hold = |mut weights: [f32; 3]| {
+			cap.hold(&mut weights);
+			weights[0]
+		};
+		assert_eq!(hold([0.3, 0.0, 0.0]), 0.3);
+		assert_eq!(hold([0.9, 0.0, 0.0]), 0.5);
+		assert_eq!(hold([0.9, 1.0, 0.0]), 0.5, "open, but not round");
+		assert!((hold([0.9, 1.0, 0.2]) - 0.25).abs() < 1.0e-6);
+		assert!((0.4..0.5).contains(&hold([0.9, 1.0, 0.1])));
+		assert_eq!(hold([0.9, 0.4, 0.8]), 0.0);
+		assert_eq!(hold([0.9, 1.0, 1.0]), 0.0);
+		assert_eq!(hold([0.9, 1.0, -1.0]), 0.5);
+		assert_eq!(hold([-0.2, 1.0, 1.0]), -0.2);
+
+		assert_eq!(find(ShapeCap::new("frown", 0.5)), None);
+		let other = ShapeCap::new("wide", 0.5).gives_way_to(["frown"], 0.4);
+		assert_eq!(find(other), None);
+	}
+
+	#[test]
 	fn people_blink_irregularly_and_each_in_their_own_time() {
 		let starts = blinks(7);
 		assert_eq!(starts, blinks(7));
@@ -299,7 +454,7 @@ mod tests {
 
 		for _ in 0..240 {
 			let mut weights = [0.0];
-			face.step(STEP, 3, &[0], &mut weights);
+			face.step(STEP, 3, (&[0], &[]), &mut weights);
 			let weight = weights[0];
 
 			if face.age > 0.2 {
@@ -326,7 +481,7 @@ mod tests {
 		};
 		let step = |face: &mut Face| {
 			let mut weights = [0.0];
-			face.step(STEP, 0, &[0], &mut weights);
+			face.step(STEP, 0, (&[0], &[]), &mut weights);
 			weights[0]
 		};
 

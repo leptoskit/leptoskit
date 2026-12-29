@@ -10,7 +10,9 @@ use leptoskit_3d::Asset;
 use leptoskit_3d::PartPose;
 
 use super::face;
+use super::face::Cap;
 use super::face::Shape;
+use super::face::ShapeCap;
 use super::pose::Pose;
 use super::sole::Sole;
 use crate::Error;
@@ -29,6 +31,11 @@ pub struct BodyNames {
 	/// The bones that even out how the skin of a limb turns. Those the model
 	/// does not have are passed over.
 	pub twists: Vec<TwistNames>,
+	/// What the face never does. The default keeps the eyes of a person
+	/// believable: eyes that open wide do it by half at most, less the further
+	/// they look up, and not at all with a round open mouth. Leave this empty
+	/// for a cartoon.
+	pub caps: Vec<ShapeCap>,
 }
 
 /// A helper bone in a limb. No motion moves it: it takes a share of the roll
@@ -106,6 +113,7 @@ impl Default for BodyNames {
 					})
 				})
 				.collect(),
+			caps: ShapeCap::of_eyes(),
 		}
 	}
 }
@@ -166,6 +174,7 @@ pub struct Body {
 	pub(super) shapes: Vec<Shape>,
 	/// Those of [`Self::shapes`] that shut its eyes.
 	pub(super) eyelids: Vec<usize>,
+	pub(super) caps: Vec<Cap>,
 	/// From the model's space to the one the hips sit in.
 	pub(super) below_hips: Mat4,
 	/// The turn of [`Self::below_hips`].
@@ -252,6 +261,11 @@ impl Body {
 				.filter_map(|twist| find_twist(&bones, twist))
 				.collect(),
 			eyelids: face::eyelids(&shapes),
+			caps: names
+				.caps
+				.iter()
+				.filter_map(|cap| Cap::find(&shapes, cap))
+				.collect(),
 			shapes,
 			bones,
 			below_hips: above_hips.inverse(),
