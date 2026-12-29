@@ -534,3 +534,33 @@ fn construction_does_no_io_and_rejects_guest_style_relative_paths() {
 	assert!(!absent.exists());
 	assert!(Database::new("relative/path").is_err());
 }
+
+#[test]
+fn wal_mode_enforces_page_quota_across_live_connections_and_restarts() {
+	let root = tempfile::tempdir().unwrap();
+	let quota = 32 * 1024;
+	let mut writer = Database::with_quota(root.path(), quota).unwrap();
+	writer
+		.execute(&statement("CREATE TABLE entries (value BLOB)"))
+		.unwrap();
+	writer
+		.execute(&statement("INSERT INTO entries VALUES (zeroblob(8192))"))
+		.unwrap();
+
+	// While the writer holds the WAL open, a concurrent reader sees committed
+	// rows and a tighter quota still refuses the uncheckpointed database.
+	let mut reader = Database::with_quota(root.path(), quota).unwrap();
+	assert_eq!(count(&mut reader), 1);
+
+	let mut smaller = Database::with_quota(root.path(), 4096).unwrap();
+	assert_eq!(
+		smaller.invoke(QUERY, statement("SELECT 1").encode().unwrap()),
+		Err(Error::TooLarge)
+	);
+
+	reader.close().unwrap();
+	writer.close().unwrap();
+
+	let mut reopened = Database::with_quota(root.path(), quota).unwrap();
+	assert_eq!(count(&mut reopened), 1);
+}

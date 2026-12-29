@@ -717,6 +717,11 @@ where
 	// ---- writing -----------------------------------------------------------
 	/// Writes data as if a fetch had succeeded.
 	pub(crate) fn set_data(&self, data: T, updated_at: Option<u64>) {
+		self.write_data(data, updated_at);
+		self.emit(CacheEvent::Updated);
+	}
+
+	fn write_data(&self, data: T, updated_at: Option<u64>) {
 		self.last_fetch.lock().unread = false;
 		self.signals.data.set(Some(data));
 		Self::set_signal(&self.signals.error, None);
@@ -725,7 +730,25 @@ where
 			meta.data_update_count += 1;
 			meta.is_invalidated = false;
 		});
-		self.emit(CacheEvent::Updated);
+	}
+
+	fn apply_hydrated(&self, dehydrated: &DehydratedQuery, emit: bool) {
+		let Some(codec) = self.codec.as_ref() else {
+			return;
+		};
+		// Fresher local data wins over what was dehydrated earlier.
+		let current = self.signals.meta.get_untracked().data_updated_at;
+
+		if current.is_some_and(|current| current >= dehydrated.data_updated_at) {
+			return;
+		}
+
+		if let Ok(data) = codec.decode(dehydrated.data.clone()) {
+			self.write_data(data, Some(dehydrated.data_updated_at));
+			if emit {
+				self.emit(CacheEvent::Updated);
+			}
+		}
 	}
 
 	/// Writes an error as if a fetch had failed, preserving any cached data.
@@ -987,12 +1010,12 @@ pub(crate) trait AnyQuery: Any + Send + Sync {
 	fn schedule_gc(&self);
 	fn dehydrate(&self) -> Option<DehydratedQuery>;
 	fn hydrate(&self, dehydrated: &DehydratedQuery);
+	fn seed_hydrated(&self, dehydrated: &DehydratedQuery);
+	fn has_codec(&self) -> bool;
 	fn info(&self) -> QueryInfo;
 	fn as_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
 	#[cfg(feature = "devtools")]
 	fn data_type(&self) -> &'static str;
-	#[cfg(feature = "devtools")]
-	fn has_codec(&self) -> bool;
 	#[cfg(feature = "devtools")]
 	fn encode_data(&self) -> Option<Result<serde_json::Value, serde_json::Error>>;
 	#[cfg(feature = "devtools")]
@@ -1105,19 +1128,15 @@ where
 	}
 
 	fn hydrate(&self, dehydrated: &DehydratedQuery) {
-		let Some(codec) = self.codec.as_ref() else {
-			return;
-		};
-		// Fresher local data wins over what was dehydrated earlier.
-		let current = self.signals.meta.get_untracked().data_updated_at;
+		self.apply_hydrated(dehydrated, true);
+	}
 
-		if current.is_some_and(|current| current >= dehydrated.data_updated_at) {
-			return;
-		}
+	fn seed_hydrated(&self, dehydrated: &DehydratedQuery) {
+		self.apply_hydrated(dehydrated, false);
+	}
 
-		if let Ok(data) = codec.decode(dehydrated.data.clone()) {
-			self.set_data(data, Some(dehydrated.data_updated_at));
-		}
+	fn has_codec(&self) -> bool {
+		self.codec.is_some()
 	}
 
 	fn info(&self) -> QueryInfo {
@@ -1131,11 +1150,6 @@ where
 	#[cfg(feature = "devtools")]
 	fn data_type(&self) -> &'static str {
 		std::any::type_name::<T>()
-	}
-
-	#[cfg(feature = "devtools")]
-	fn has_codec(&self) -> bool {
-		self.codec.is_some()
 	}
 
 	#[cfg(feature = "devtools")]

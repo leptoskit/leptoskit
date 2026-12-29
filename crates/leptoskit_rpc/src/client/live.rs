@@ -91,9 +91,14 @@ use super::Args;
 use super::ClientConfig;
 use super::Credentials;
 use super::FnError;
+use super::offline::MAX_OFFLINE_QUEUE_BYTES;
+use super::offline::MAX_OFFLINE_QUEUE_CALLS;
+use super::offline::OfflinePrecondition;
 use super::offline::QueueStore;
 use super::offline::QueuedCall;
 use super::offline::QueuedKind;
+use super::offline::enforce_queue_bounds;
+use super::offline::estimate_call_bytes;
 use super::use_rpc_query;
 use crate::Channel;
 use crate::Operation;
@@ -407,6 +412,9 @@ struct Inner {
 	/// Whether calls wait for the connection rather than going over HTTP
 	/// while it is down.
 	queue_offline: bool,
+	/// Optional causal precondition evaluated before replaying queued offline
+	/// calls after a reconnect.
+	precondition: Mutex<Option<Arc<dyn OfflinePrecondition>>>,
 	status: Mutex<LiveStatus>,
 	watchers: Mutex<Vec<UnboundedSender<LiveStatus>>>,
 	/// Subscriptions to process-wide online and focus managers, kept alive for
@@ -465,6 +473,8 @@ struct PendingAction {
 	args: Value,
 	/// A stamp of whoever dispatched it: only they send it.
 	as_identity: Option<String>,
+	/// Optional causal state observed when queued.
+	seen_state: Option<String>,
 	/// Whether it went out on the current connection, which, if it drops,
 	/// leaves the action's fate unknown.
 	sent: bool,
@@ -482,6 +492,10 @@ struct PendingMutation {
 	key: Option<String>,
 	/// A stamp of whoever dispatched it: only they send it again.
 	as_identity: Option<String>,
+	/// Optional causal state observed when queued.
+	seen_state: Option<String>,
+	/// Whether it has ever been sent on any connection attempt.
+	attempted: bool,
 	/// Whether it went out on the current connection.
 	sent: bool,
 }
@@ -698,6 +712,7 @@ enum Command {
 	RefreshCredentials { refused: bool },
 	Reconnect,
 	Probe { race_replacement: bool },
+	FlushOfflineQueue,
 	OnlineChanged(bool),
 	FocusChanged(bool),
 }
@@ -746,6 +761,7 @@ impl LiveClient {
 	pub(crate) fn new(config: &ClientConfig, transport: Arc<dyn Transport>) -> Self {
 		ensure_browser_executor();
 		leptoskit_query::install_browser_listeners();
+		install_native_network_listener();
 		let (commands, receiver) = mpsc::unbounded();
 		let online_commands = commands.clone();
 		let online_sub = OnlineManager::subscribe(move |online| {
@@ -789,6 +805,7 @@ impl LiveClient {
 			reauthenticate: AtomicBool::new(false),
 			auth_pending: AtomicU32::new(0),
 			queue_offline: config.offline_queue || offline.is_some(),
+			precondition: Mutex::new(None),
 			restored: AtomicBool::new(offline.is_none()),
 			offline,
 			status: Mutex::new(LiveStatus {
@@ -833,6 +850,28 @@ impl LiveClient {
 		let _ = self.inner.commands.unbounded_send(Command::Probe {
 			race_replacement: true,
 		});
+	}
+
+	/// Installs a causal precondition evaluated before replaying queued
+	/// offline calls on reconnect or flush. Returning `false` drops the stale
+	/// call and fails its caller with `409 Conflict`
+	/// (`code = "offline_precondition_failed"`).
+	pub fn set_offline_precondition(&self, check: impl OfflinePrecondition) {
+		*lock(&self.inner.precondition) = Some(Arc::new(check));
+	}
+
+	/// Removes any previously installed [`OfflinePrecondition`].
+	pub fn clear_offline_precondition(&self) {
+		*lock(&self.inner.precondition) = None;
+	}
+
+	/// Wakes reconnection (when backing off or offline) or immediately drains
+	/// any unsent queued calls on the open connection.
+	pub fn flush_offline_queue(&self) {
+		let _ = self
+			.inner
+			.commands
+			.unbounded_send(Command::FlushOfflineQueue);
 	}
 
 	/// Where the connection is, and how much waits for it.
@@ -1109,6 +1148,25 @@ impl LiveClient {
 		args: Value,
 		key: Option<String>,
 	) -> impl Future<Output = Result<Value, FnError>> + 'static {
+		self.mutate_with_seen_state(name, args, key, None)
+	}
+
+	/// Runs a mutation over the socket while tagging it with an optional
+	/// causal `seen_state` token (such as an entity revision or `ETag`). If an
+	/// [`OfflinePrecondition`] is installed on this client and rejects the
+	/// token on reconnect, the stale mutation is skipped with `409 Conflict`
+	/// instead of overwriting newer server state.
+	///
+	/// # Errors
+	///
+	/// The operation's failure, classified like any other call's.
+	pub fn mutate_with_seen_state(
+		&self,
+		name: &'static str,
+		args: Value,
+		key: Option<String>,
+		seen_state: Option<String>,
+	) -> impl Future<Output = Result<Value, FnError>> + 'static {
 		let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
 		let (sender, receiver) = oneshot::channel();
 		self.inner.pending().insert(id, sender);
@@ -1119,6 +1177,8 @@ impl LiveClient {
 				args,
 				key,
 				as_identity: current_stamp(&self.inner),
+				seen_state,
+				attempted: false,
 				sent: false,
 			},
 		);
@@ -1150,6 +1210,7 @@ impl LiveClient {
 				name: name.to_owned(),
 				args,
 				as_identity: current_stamp(&self.inner),
+				seen_state: None,
 				sent: false,
 			},
 		);
@@ -1339,10 +1400,104 @@ impl Inner {
 		self.update_status(|status| status.state = state);
 	}
 
-	/// Puts a dispatched call at the back of the queue.
+	/// Puts a dispatched call at the back of the queue, evicting oldest calls
+	/// if the queue exceeds [`MAX_OFFLINE_QUEUE_CALLS`] or
+	/// [`MAX_OFFLINE_QUEUE_BYTES`].
 	fn enqueue(&self, id: u32) {
 		self.queue().push_back(id);
+		self.enforce_queue_limits();
 		self.queue_changed(None);
+	}
+
+	/// Evicts oldest queued calls when the in-memory queue exceeds the
+	/// configured count or approximate byte limit, failing evicted callers
+	/// immediately with `507` (`offline_queue_full`).
+	fn enforce_queue_limits(&self) {
+		let ids: Vec<u32> = self.queue().iter().copied().collect();
+		let sizes: Vec<usize> = {
+			let mutations = self.mutations();
+			let actions = self.actions();
+			ids.iter()
+				.map(|id| {
+					snapshot_call(*id, &mutations, &actions, true)
+						.map_or(0, |call| estimate_call_bytes(&call))
+				})
+				.collect()
+		};
+
+		let mut total_bytes: usize = sizes.iter().copied().sum();
+		let mut drop_count = 0;
+
+		while (ids.len().saturating_sub(drop_count) > MAX_OFFLINE_QUEUE_CALLS
+			|| total_bytes > MAX_OFFLINE_QUEUE_BYTES)
+			&& drop_count < ids.len()
+		{
+			total_bytes = total_bytes.saturating_sub(sizes[drop_count]);
+			drop_count += 1;
+		}
+
+		if drop_count == 0 {
+			return;
+		}
+
+		let evicted: Vec<u32> = ids[..drop_count].to_vec();
+		{
+			let mut queue = self.queue();
+			let mut mutations = self.mutations();
+			let mut actions = self.actions();
+			for id in &evicted {
+				mutations.remove(id);
+				actions.remove(id);
+				queue.retain(|queued| queued != id);
+			}
+		}
+
+		let error = WireError {
+			status: 507,
+			message: "offline queue limit exceeded; oldest queued call was evicted".to_owned(),
+			code: Some("offline_queue_full".to_owned()),
+			retry_after: None,
+		};
+		let mut pending = self.pending();
+		for id in evicted {
+			if let Some(sender) = pending.remove(&id) {
+				let _ = sender.send(Err(error.clone()));
+			}
+		}
+	}
+
+	/// Evaluates the installed [`OfflinePrecondition`] for `id` before
+	/// replaying it. Returns `false` if the call was skipped and failed with
+	/// `409 Conflict` (`offline_precondition_failed`).
+	fn check_precondition(&self, id: u32) -> bool {
+		let Some(check) = lock(&self.precondition).clone() else {
+			return true;
+		};
+		let call = {
+			let mutations = self.mutations();
+			let actions = self.actions();
+			snapshot_call(id, &mutations, &actions, true)
+		};
+		let Some(call) = call else {
+			return false;
+		};
+
+		if check.allow_replay(&call) {
+			return true;
+		}
+
+		self.dequeue(id);
+		if let Some(sender) = self.pending().remove(&id) {
+			let _ = sender.send(Err(WireError {
+				status: 409,
+				message: "queued offline call skipped because state changed while offline"
+					.to_owned(),
+				code: Some("offline_precondition_failed".to_owned()),
+				retry_after: None,
+			}));
+		}
+
+		false
 	}
 
 	/// Takes a call off the queue, once it has answered or given up.
@@ -1385,34 +1540,14 @@ impl Inner {
 
 		queue
 			.iter()
-			.filter_map(|id| {
-				if let Some(mutation) = mutations.get(id) {
-					return Some(QueuedCall {
-						kind: QueuedKind::Mutation,
-						name: mutation.name.clone(),
-						args: mutation.args.clone(),
-						key: mutation.key.clone(),
-						as_identity: mutation.as_identity.clone(),
-					});
-				}
-
-				actions
-					.get(id)
-					.filter(|action| !action.sent)
-					.map(|action| QueuedCall {
-						kind: QueuedKind::Action,
-						name: action.name.clone(),
-						args: action.args.clone(),
-						key: None,
-						as_identity: action.as_identity.clone(),
-					})
-			})
+			.filter_map(|id| snapshot_call(*id, &mutations, &actions, false))
 			.collect()
 	}
 
 	/// Puts what the device kept back on the queue, ahead of anything
 	/// dispatched since the app started. Nobody waits for their answers.
-	fn restore(&self, calls: Vec<QueuedCall>) {
+	fn restore(&self, mut calls: Vec<QueuedCall>) {
+		let _ = enforce_queue_bounds(&mut calls);
 		let mut restored = Vec::new();
 
 		for call in calls {
@@ -1427,6 +1562,8 @@ impl Inner {
 							args: call.args,
 							key: call.key,
 							as_identity: call.as_identity,
+							seen_state: call.seen_state,
+							attempted: call.attempted,
 							sent: false,
 						},
 					);
@@ -1438,6 +1575,7 @@ impl Inner {
 							name: call.name,
 							args: call.args,
 							as_identity: call.as_identity,
+							seen_state: call.seen_state,
 							sent: false,
 						},
 					);
@@ -1455,6 +1593,7 @@ impl Inner {
 			}
 		}
 
+		self.enforce_queue_limits();
 		// The queue may now be written: it holds both what was kept and
 		// what was dispatched since.
 		self.restored.store(true, Ordering::SeqCst);
@@ -1531,6 +1670,41 @@ impl Inner {
 			}
 		}
 	}
+}
+
+/// Builds a [`QueuedCall`] snapshot for `id` from `mutations` and `actions`.
+/// When `include_sent_actions` is `false`, already-sent actions are omitted
+/// because at-most-once actions are never persisted once transmitted.
+fn snapshot_call(
+	id: u32,
+	mutations: &HashMap<u32, PendingMutation>,
+	actions: &HashMap<u32, PendingAction>,
+	include_sent_actions: bool,
+) -> Option<QueuedCall> {
+	if let Some(mutation) = mutations.get(&id) {
+		return Some(QueuedCall {
+			kind: QueuedKind::Mutation,
+			name: mutation.name.clone(),
+			args: mutation.args.clone(),
+			key: mutation.key.clone(),
+			as_identity: mutation.as_identity.clone(),
+			seen_state: mutation.seen_state.clone(),
+			attempted: mutation.attempted,
+		});
+	}
+
+	actions
+		.get(&id)
+		.filter(|action| include_sent_actions || !action.sent)
+		.map(|action| QueuedCall {
+			kind: QueuedKind::Action,
+			name: action.name.clone(),
+			args: action.args.clone(),
+			key: None,
+			as_identity: action.as_identity.clone(),
+			seen_state: action.seen_state.clone(),
+			attempted: action.sent,
+		})
 }
 
 /// Applies incoming updates for one multiplexed subscription onto its shadow
@@ -1700,6 +1874,7 @@ enum DisconnectReason {
 enum DispatchEvent {
 	Welcome { heartbeat_seconds: u64 },
 	Reconnect { after_ms: u64 },
+	RefreshCredentials { refused: bool },
 	Other,
 }
 
@@ -1997,6 +2172,49 @@ async fn handle_timer_tick(
 	None
 }
 
+/// Handles `AuthStatus { refused, expiring }` by attempting credential renewal
+/// before dropping pending mutations/actions or the offline queue. Only when
+/// renewal fails (or no credentials provider is configured) does `refused`
+/// wipe the queue and fail callers with `401`.
+async fn refresh_credentials(
+	inner: &Inner,
+	connection: &dyn Connection,
+	state: &ConnectedState,
+	refused: bool,
+) -> Option<DisconnectReason> {
+	let sent = lock(&inner.authorization).clone();
+	let renewed = match &inner.credentials {
+		Some(credentials) => credentials.refused(sent).await.unwrap_or(false),
+		None => false,
+	};
+
+	if renewed {
+		inner.reauthenticate.store(true, Ordering::SeqCst);
+		match read_as_new_identity(inner, connection, true).await {
+			Reauthenticated::InPlace => {
+				if refused {
+					for mutation in inner.mutations().values_mut() {
+						mutation.sent = false;
+					}
+					let mut replay = Vec::new();
+					collect_resend_calls(inner, &mut replay).await;
+					if !send_frames(connection, &replay).await {
+						return Some(state.lost());
+					}
+				}
+				None
+			}
+			Reauthenticated::Reconnect => Some(DisconnectReason::Immediate),
+			Reauthenticated::Closed => Some(state.lost()),
+		}
+	} else {
+		if refused {
+			refuse(inner, true);
+		}
+		refused.then(|| state.lost())
+	}
+}
+
 /// Handles one command arriving while connected, coalescing adjacent sendable
 /// commands into one batch for SSE transports.
 async fn handle_connected_command(
@@ -2014,6 +2232,21 @@ async fn handle_connected_command(
 			*active_sleep = None;
 			(!start_probe(connection, state, race_replacement).await).then(|| state.lost())
 		}
+		Command::FlushOfflineQueue => {
+			let mut replay = Vec::new();
+			collect_resend_calls(inner, &mut replay).await;
+			if replay.is_empty() {
+				return None;
+			}
+			if !send_frames(connection, &replay).await {
+				return Some(state.lost());
+			}
+			if state.unanswered_since.is_none() {
+				state.unanswered_since = Some(MonotonicInstant::now());
+				*active_sleep = None;
+			}
+			None
+		}
 		Command::OnlineChanged(online) => {
 			// Online transitions wake & race a replacement socket if the
 			// current socket is silent; offline transitions probe rather than
@@ -2027,21 +2260,7 @@ async fn handle_connected_command(
 		}
 		Command::FocusChanged(false) => None,
 		Command::RefreshCredentials { refused } => {
-			let sent = lock(&inner.authorization).clone();
-			let renewed = match &inner.credentials {
-				Some(credentials) => credentials.refused(sent).await.unwrap_or(false),
-				None => false,
-			};
-			if renewed {
-				inner.reauthenticate.store(true, Ordering::SeqCst);
-				(!matches!(
-					read_as_new_identity(inner, connection, true).await,
-					Reauthenticated::InPlace
-				))
-				.then(|| state.lost())
-			} else {
-				refused.then(|| state.lost())
-			}
+			refresh_credentials(inner, connection, state, refused).await
 		}
 		Command::Reauthenticate => match read_as_new_identity(inner, connection, false).await {
 			Reauthenticated::InPlace => None,
@@ -2171,6 +2390,13 @@ async fn connected(
 					DispatchEvent::Reconnect { after_ms } => {
 						return DisconnectReason::ServerReconnect { after_ms };
 					}
+					DispatchEvent::RefreshCredentials { refused } => {
+						if let Some(reason) =
+							refresh_credentials(inner, connection, &state, refused).await
+						{
+							return reason;
+						}
+					}
 					DispatchEvent::Other => {}
 				}
 			}
@@ -2256,7 +2482,10 @@ async fn wait_until_online_or_probe(commands: &mut Peekable<UnboundedReceiver<Co
 	while let Some(command) = commands.next().await {
 		if matches!(
 			command,
-			Command::OnlineChanged(true) | Command::Probe { .. } | Command::Reconnect
+			Command::OnlineChanged(true)
+				| Command::Probe { .. }
+				| Command::FlushOfflineQueue
+				| Command::Reconnect
 		) {
 			return true;
 		}
@@ -2320,7 +2549,10 @@ async fn retry_after(
 				}
 				return resumed;
 			}
-			Either::Right((Some(Command::Reconnect | Command::Probe { .. }), _)) => {
+			Either::Right((
+				Some(Command::Reconnect | Command::Probe { .. } | Command::FlushOfflineQueue),
+				_,
+			)) => {
 				*attempt = 0;
 				return true;
 			}
@@ -2351,6 +2583,7 @@ async fn wait_for_retry_command(commands: &mut Peekable<UnboundedReceiver<Comman
 				| Command::RefreshCredentials { .. }
 				| Command::Reconnect
 				| Command::Probe { .. }
+				| Command::FlushOfflineQueue
 				| Command::OnlineChanged(true)
 		) {
 			return true;
@@ -2381,6 +2614,7 @@ async fn read_as_new_identity(
 	if let Some(token) = token(inner).await {
 		if refreshed {
 			restamp_calls(inner, current_stamp(inner).as_ref());
+			inner.queue_changed(None);
 		} else {
 			drop_foreign_calls(inner);
 		}
@@ -2392,7 +2626,12 @@ async fn read_as_new_identity(
 		}
 	} else {
 		inner.forget_results();
-		drop_foreign_calls(inner);
+		if refreshed {
+			restamp_calls(inner, current_stamp(inner).as_ref());
+			inner.queue_changed(None);
+		} else {
+			drop_foreign_calls(inner);
+		}
 		Reauthenticated::Reconnect
 	}
 }
@@ -2511,6 +2750,7 @@ async fn command_to_frame(inner: &Inner, command: Command) -> Option<ClientFrame
 		| Command::RefreshCredentials { .. }
 		| Command::Reconnect
 		| Command::Probe { .. }
+		| Command::FlushOfflineQueue
 		| Command::OnlineChanged(_)
 		| Command::FocusChanged(_) => None,
 	}
@@ -2521,6 +2761,7 @@ fn mutation_frame(inner: &Inner, id: u32) -> Option<ClientFrame> {
 	let mut mutations = inner.mutations();
 	let mutation = mutations.get_mut(&id).filter(|mutation| !mutation.sent)?;
 	mutation.sent = true;
+	mutation.attempted = true;
 	Some(ClientFrame::Mutate {
 		request: id,
 		name: mutation.name.clone(),
@@ -2585,8 +2826,16 @@ fn stream_frame(inner: &Inner, id: u32) -> Option<ClientFrame> {
 	allow(dead_code, reason = "unit tests drive dispatch directly")
 )]
 fn dispatch(inner: &Inner, text: &str) {
-	if let DispatchEvent::Reconnect { .. } = dispatch_inner(inner, text) {
-		let _ = inner.commands.unbounded_send(Command::Reconnect);
+	match dispatch_inner(inner, text) {
+		DispatchEvent::Reconnect { .. } => {
+			let _ = inner.commands.unbounded_send(Command::Reconnect);
+		}
+		DispatchEvent::RefreshCredentials { refused } => {
+			let _ = inner
+				.commands
+				.unbounded_send(Command::RefreshCredentials { refused });
+		}
+		DispatchEvent::Welcome { .. } | DispatchEvent::Other => {}
 	}
 }
 
@@ -2620,11 +2869,8 @@ fn dispatch_frame(inner: &Inner, frame: ServerFrame) -> DispatchEvent {
 						});
 			}
 
-			refuse(inner, refused);
 			if refused || expiring {
-				let _ = inner
-					.commands
-					.unbounded_send(Command::RefreshCredentials { refused });
+				return DispatchEvent::RefreshCredentials { refused };
 			}
 		}
 		ServerFrame::Reconnect { after_ms } => {
@@ -2845,11 +3091,16 @@ fn collect_resubscribe(inner: &Inner, epoch: u64, out: &mut Vec<ClientFrame>) {
 }
 
 /// Collects every waiting mutation, and every action not yet sent, in the
-/// order they were dispatched.
+/// order they were dispatched, dropping any call whose [`OfflinePrecondition`]
+/// returns `false`.
 async fn collect_resend_calls(inner: &Inner, out: &mut Vec<ClientFrame>) {
 	let queue: Vec<u32> = inner.queue().iter().copied().collect();
 
 	for id in queue {
+		if !inner.check_precondition(id) {
+			continue;
+		}
+
 		let frame = match mutation_frame(inner, id) {
 			Some(frame) => Some(frame),
 			None => action_frame(inner, id).await,
@@ -2886,14 +3137,19 @@ fn collect_rejoin(inner: &Inner, out: &mut Vec<ClientFrame>) {
 	);
 }
 
-/// Stamps an authorization header: a record of who queued a call, which
-/// never holds the credential itself. A stamp only has to agree with itself
-/// on this device, so the standard hasher's guarantees are enough: a
-/// changed stamp at worst drops what is queued.
+/// Stamps an authorization header using deterministic 64-bit FNV-1a so
+/// persisted offline queues keep matching the same identity across process
+/// restarts, targets, and toolchain upgrades without storing the credential.
 fn header_stamp(header: &str) -> String {
-	let mut hasher = std::collections::hash_map::DefaultHasher::new();
-	std::hash::Hash::hash(&header, &mut hasher);
-	format!("{:016x}", std::hash::Hasher::finish(&hasher))
+	const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+	const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+	let mut hash = FNV_OFFSET_BASIS;
+	for byte in header.as_bytes() {
+		hash ^= u64::from(*byte);
+		hash = hash.wrapping_mul(FNV_PRIME);
+	}
+	format!("{hash:016x}")
 }
 
 /// Stamps whoever the credentials hold now, and leaves the header where the
@@ -2996,6 +3252,29 @@ fn ensure_browser_executor() {
 #[cfg(not(all(feature = "web", not(feature = "guest"), target_arch = "wasm32")))]
 fn ensure_browser_executor() {}
 
+/// Bridges the native host's `network` plugin into `OnlineManager` (online
+/// hint and metered flag), sharing the plugin's single-flight guest observer
+/// hub and exiting silently if the `network` plugin is not installed.
+#[cfg(all(feature = "guest", target_arch = "wasm32"))]
+fn install_native_network_listener() {
+	static INSTALLED: AtomicBool = AtomicBool::new(false);
+	if INSTALLED.swap(true, Ordering::SeqCst) {
+		return;
+	}
+
+	Executor::spawn_local(async {
+		let _ = leptoskit_plugin_network::guest::subscribe_default(|snapshot| {
+			OnlineManager::set_online(snapshot.is_online_hint());
+			OnlineManager::set_metered(snapshot.is_metered());
+			true
+		})
+		.await;
+	});
+}
+
+#[cfg(not(all(feature = "guest", target_arch = "wasm32")))]
+fn install_native_network_listener() {}
+
 /// Starts the app's live client from the configuration
 /// [`configure`](super::configure) was given. Does nothing when it is
 /// already running, or when this platform has no socket.
@@ -3088,6 +3367,14 @@ pub fn reauthenticate() {
 		for live in clients.values() {
 			live.reauthenticate();
 		}
+	}
+}
+
+/// Wakes reconnection (when backing off or offline) or immediately drains any
+/// unsent queued calls on the app's live client.
+pub fn flush_offline_queue() {
+	if let Some(live) = CLIENT.get() {
+		live.flush_offline_queue();
 	}
 }
 
@@ -5198,6 +5485,7 @@ mod tests {
 	struct FaultState {
 		connects: Vec<tokio::time::Instant>,
 		connect_delay: Duration,
+		fail_connects: bool,
 		handles: Vec<FaultConnHandle>,
 		connect_notify: Arc<Notify>,
 	}
@@ -5281,6 +5569,10 @@ mod tests {
 			self.state.lock().unwrap().connect_delay = delay;
 		}
 
+		fn fail_connects(&self, fail: bool) {
+			self.state.lock().unwrap().fail_connects = fail;
+		}
+
 		fn connect_times(&self) -> Vec<tokio::time::Instant> {
 			self.state.lock().unwrap().connects.clone()
 		}
@@ -5307,9 +5599,15 @@ mod tests {
 		fn connect(&self) -> BoxFuture<'static, Result<Box<dyn Connection>, String>> {
 			let state = Arc::clone(&self.state);
 			Box::pin(async move {
-				let delay = state.lock().unwrap().connect_delay;
+				let (delay, fail) = {
+					let guard = state.lock().unwrap();
+					(guard.connect_delay, guard.fail_connects)
+				};
 				if !delay.is_zero() {
 					tokio::time::sleep(delay).await;
+				}
+				if fail {
+					return Err("simulated offline".to_owned());
 				}
 				let (sent_tx, sent_rx) = tokio::sync::mpsc::unbounded_channel();
 				let (incoming_tx, incoming_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -5844,6 +6142,279 @@ mod tests {
 					.expect("subscription yields value");
 				assert!(matches!(first, Update::Ok(_)));
 				assert_eq!(transport.connect_count(), 1);
+			})
+			.await;
+	}
+
+	#[derive(Clone, Default)]
+	struct FailingRefresh;
+
+	impl Credentials for FailingRefresh {
+		fn authorization(&self) -> BoxFuture<'_, Result<Option<String>, FnError>> {
+			Box::pin(std::future::ready(Ok(Some("Bearer expired".to_owned()))))
+		}
+
+		fn refused(&self, _sent: Option<String>) -> BoxFuture<'_, Result<bool, FnError>> {
+			Box::pin(std::future::ready(Ok(false)))
+		}
+	}
+
+	#[test]
+	fn header_stamp_is_deterministic_fnv1a() {
+		let stamp = header_stamp("Bearer test-token-123");
+		assert_eq!(stamp.len(), 16);
+		assert_eq!(stamp, header_stamp("Bearer test-token-123"));
+		assert_ne!(stamp, header_stamp("Bearer test-token-456"));
+		assert!(!stamp.contains("Bearer"));
+		// Exact 64-bit FNV-1a of empty string is the offset basis.
+		assert_eq!(header_stamp(""), "cbf29ce484222325");
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn refused_credentials_preserve_and_replay_offline_queue_when_renewed() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let queue = crate::client::MemoryQueue::new();
+				let credentials = Refreshing::default();
+				let client = LiveClient::new(
+					&ClientConfig::new()
+						.credentials(credentials)
+						.offline_store(queue.clone()),
+					Arc::new(transport.clone()),
+				);
+
+				let conn0 = transport.wait_connection(0).await;
+				assert!(matches!(
+					conn0.next_sent().await,
+					ClientFrame::Auth { token } if token == "old"
+				));
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Hello { .. }));
+
+				let answer = tokio::task::spawn_local(client.mutate(
+					"post_message",
+					json!({ "body": "offline-draft" }),
+					Some("k-renew".to_owned()),
+				));
+				assert!(matches!(
+					conn0.next_sent().await,
+					ClientFrame::Mutate { name, .. } if name == "post_message"
+				));
+
+				// Server refuses the expired token and immediately closes the
+				// socket, matching `session.rs::refuse_identity`.
+				conn0.server_says(&ServerFrame::AuthStatus {
+					refused: true,
+					expiring: false,
+				});
+				conn0.close();
+
+				// Advance past the initial reconnect backoff so the refreshed
+				// connection opens.
+				tokio::time::advance(Duration::from_millis(600)).await;
+				let conn1 = transport.wait_connection(1).await;
+				assert!(matches!(
+					conn1.next_sent().await,
+					ClientFrame::Auth { token } if token == "new"
+				));
+				assert!(matches!(conn1.next_sent().await, ClientFrame::Hello { .. }));
+				let ClientFrame::Mutate {
+					request, name, key, ..
+				} = conn1.next_sent().await
+				else {
+					panic!("expected queued mutation to replay under renewed token");
+				};
+				assert_eq!(name, "post_message");
+				assert_eq!(key.as_deref(), Some("k-renew"));
+
+				// Persisted queue kept the mutation restamped to the new token.
+				assert_eq!(queue.calls().len(), 1);
+				assert_eq!(
+					queue.calls()[0].as_identity.as_deref(),
+					Some(header_stamp("Bearer new").as_str())
+				);
+				assert!(queue.calls()[0].attempted);
+
+				conn1.server_says(&ServerFrame::Done {
+					request,
+					ok: Some(json!({ "saved": true })),
+					err: None,
+					version: 0,
+				});
+				let outcome = tokio::time::timeout(Duration::from_secs(2), answer)
+					.await
+					.expect("renewed mutation resolves")
+					.unwrap()
+					.expect("renewed mutation succeeds");
+				assert_eq!(outcome, json!({ "saved": true }));
+				assert_eq!(client.status().queued, 0);
+			})
+			.await;
+	}
+
+	#[tokio::test]
+	async fn refused_credentials_drop_offline_queue_when_renewal_fails() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let socket = Memory::default();
+				let queue = crate::client::MemoryQueue::new();
+				let client = LiveClient::new(
+					&ClientConfig::new()
+						.credentials(FailingRefresh)
+						.offline_store(queue.clone()),
+					Arc::new(socket.clone()),
+				);
+
+				let _ = socket.next_sent().await; // Auth
+				let _ = socket.next_sent().await; // Hello
+
+				let answer = tokio::task::spawn_local(client.mutate(
+					"post_message",
+					json!({ "body": "denied" }),
+					Some("k-denied".to_owned()),
+				));
+				assert!(matches!(
+					socket.next_sent().await,
+					ClientFrame::Mutate { .. }
+				));
+
+				socket.server_says(&ServerFrame::AuthStatus {
+					refused: true,
+					expiring: false,
+				});
+
+				let error = tokio::time::timeout(Duration::from_secs(2), answer)
+					.await
+					.expect("failed renewal resolves caller")
+					.unwrap()
+					.unwrap_err();
+				assert!(
+					matches!(&error, FnError::Server(message) if message.contains("sign in again")),
+					"{error:?}"
+				);
+				assert_eq!(client.status().queued, 0);
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn offline_precondition_skips_stale_mutation_and_replays_fresh_one() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				transport.fail_connects(true);
+				let queue = crate::client::MemoryQueue::new();
+				let client = LiveClient::new(
+					&ClientConfig::new().offline_store(queue.clone()),
+					Arc::new(transport.clone()),
+				);
+				client.set_offline_precondition(|call: &QueuedCall| {
+					call.seen_state.as_deref() != Some("rev-stale")
+				});
+
+				let stale = tokio::task::spawn_local(client.mutate_with_seen_state(
+					"edit_doc",
+					json!({ "title": "old" }),
+					Some("k-stale".to_owned()),
+					Some("rev-stale".to_owned()),
+				));
+				let fresh = tokio::task::spawn_local(client.mutate_with_seen_state(
+					"edit_doc",
+					json!({ "title": "new" }),
+					Some("k-fresh".to_owned()),
+					Some("rev-current".to_owned()),
+				));
+
+				// Bring the connection up and flush immediately.
+				transport.fail_connects(false);
+				client.flush_offline_queue();
+
+				let conn0 = transport.wait_connection(0).await;
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Hello { .. }));
+
+				// Only the fresh mutation should be transmitted.
+				let ClientFrame::Mutate {
+					request, args, key, ..
+				} = conn0.next_sent().await
+				else {
+					panic!("expected only the fresh mutation");
+				};
+				assert_eq!(args, json!({ "title": "new" }));
+				assert_eq!(key.as_deref(), Some("k-fresh"));
+
+				// The stale mutation fails with 409 offline_precondition_failed.
+				let stale_err = tokio::time::timeout(Duration::from_secs(2), stale)
+					.await
+					.expect("stale mutation settles")
+					.unwrap()
+					.unwrap_err();
+				assert!(
+					matches!(
+						&stale_err,
+						FnError::Refused { status: 409, code, .. }
+							if code == "offline_precondition_failed"
+					),
+					"{stale_err:?}"
+				);
+
+				conn0.server_says(&ServerFrame::Done {
+					request,
+					ok: Some(json!({ "ok": true })),
+					err: None,
+					version: 0,
+				});
+				let fresh_ok = tokio::time::timeout(Duration::from_secs(2), fresh)
+					.await
+					.expect("fresh mutation settles")
+					.unwrap()
+					.expect("fresh mutation succeeds");
+				assert_eq!(fresh_ok, json!({ "ok": true }));
+			})
+			.await;
+	}
+
+	#[tokio::test]
+	async fn offline_queue_evicts_oldest_call_when_over_call_limit() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				transport.fail_connects(true);
+				let queue = crate::client::MemoryQueue::new();
+				let client = LiveClient::new(
+					&ClientConfig::new().offline_store(queue),
+					Arc::new(transport),
+				);
+
+				let first = tokio::task::spawn_local(client.mutate(
+					"write_item",
+					json!({ "i": 0 }),
+					Some("k-0".to_owned()),
+				));
+				for index in 1..=MAX_OFFLINE_QUEUE_CALLS {
+					let _pending = client.mutate(
+						"write_item",
+						json!({ "i": index }),
+						Some(format!("k-{index}")),
+					);
+				}
+
+				assert_eq!(client.status().queued, MAX_OFFLINE_QUEUE_CALLS);
+				let evicted_err = tokio::time::timeout(Duration::from_secs(2), first)
+					.await
+					.expect("evicted oldest caller settles immediately")
+					.unwrap()
+					.unwrap_err();
+				assert!(
+					matches!(
+						&evicted_err,
+						FnError::Refused { status: 507, code, .. } if code == "offline_queue_full"
+					),
+					"{evicted_err:?}"
+				);
 			})
 			.await;
 	}
