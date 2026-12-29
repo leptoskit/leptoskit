@@ -274,7 +274,7 @@ app.world_mut().spawn((
 ));
 ```
 
-- A **`Body`** is a model's skeleton. The model stands on the ground at `y = 0` and faces `+Z`, as glTF files do. It looks for bones named `pelvis`, `thigh_l`, `calf_l`, `foot_l`, `ball_l`, and the same with `_r`. For a model with other names, use `Body::with_names`.
+- A **`Body`** is a model's skeleton. The model stands on the ground at `y = 0` and faces `+Z`, as glTF files do. It looks for bones named `pelvis`, `thigh_l`, `calf_l`, `foot_l`, `ball_l`, and the same with `_r`. For a model with other names, use `Body::with_names`. A file may be saved in any pose, such as sitting down: what counts is how the model stood when its skin was put on it.
 - **`Motions`** are the clips it can play, or parts of them. One long take from a capture session can give you many. A motion loops unless you say `once`.
 - A **`Character`** plays one motion at a time. Build the body and the motions once, and share them between everyone who looks alike.
 
@@ -302,6 +302,16 @@ app.add_fn(Stage::FixedUpdate, "walk", |world: &mut World| {
 ```
 
 For a start, a stop, or a turn on the spot, the performer's own timing looks better than a constant speed. `character.stride(dt)` says how far the motion goes in the next `dt` seconds, and `stride.from_place(&place)` is where that takes the character.
+
+### Sit on something in the same file
+
+A motion puts the hips over the character's place and turns them to face ahead, wherever the performer was. That is wrong for someone who sits on a bench, or holds a tool, that is part of the same model: they would slide off it. `anchored` keeps them where the clip has them:
+
+```rust
+Motion::new("carve").anchored()
+```
+
+When they look at someone, leave the chest out with `Gaze::at(boy).chest(0.0)`, so that their hands stay on their work.
 
 ### Change at any moment
 

@@ -21,6 +21,12 @@ use crate::gltf::LoadError;
 use crate::protocol::NodeId;
 use crate::world::World;
 
+/// A part this close to where it was bound, in metres and as a share of a turn,
+/// rests there.
+const STILL: f32 = 1.0e-3;
+/// How far the sizes of a joint may be apart, as a share, and be the same.
+const SAME_SIZE: f32 = 0.1;
+
 /// Where a part sits inside its parent.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PartPose {
@@ -47,7 +53,8 @@ pub struct Part<'a> {
 	pub name: &'a str,
 	/// The part it hangs from, as an index into [`Asset::parts`].
 	pub parent: Option<usize>,
-	/// Where it sits in the pose the model was made in.
+	/// Where it sits while nothing moves it. See [`Asset::bind_pose`] for the
+	/// pose the model was made in.
 	pub rest: PartPose,
 }
 
@@ -63,6 +70,96 @@ impl Asset {
 				scale: node.scale,
 			},
 		})
+	}
+
+	/// Where every part sat when the skin was put on the model, in the order of
+	/// [`Asset::parts`].
+	///
+	/// Nearly always that is where they rest. But a file may rest in any pose,
+	/// such as the first moment of its clip, and someone who was saved sitting
+	/// down is upright and faces ahead only here. A part that moves no skin is at
+	/// rest, and so is every part of a skin that does not say how it was put on.
+	///
+	/// It allocates, so call it when preparing a model.
+	#[must_use]
+	pub fn bind_pose(&self) -> Vec<PartPose> {
+		let rest = self.rest_matrices();
+		let mut bound: Vec<Option<Mat4>> = vec![None; self.nodes.len()];
+
+		for skin in &self.skins {
+			let Some(space) = self.bound_in(skin, &rest) else {
+				continue;
+			};
+
+			for (joint, inverse) in skin.joints.iter().zip(&skin.inverse_bind) {
+				if inverse.determinant() != 0.0 {
+					bound[*joint].get_or_insert(space * inverse.inverse());
+				}
+			}
+		}
+
+		let mut pose: Vec<PartPose> = self.parts().map(|part| part.rest).collect();
+		let roots = self.roots.iter().map(|root| (*root, Mat4::IDENTITY));
+		let mut ahead: Vec<(usize, Mat4)> = roots.collect();
+
+		while let Some((index, above)) = ahead.pop() {
+			if let Some(bound) = bound[index] {
+				let local = above.inverse() * bound;
+				let (scale, rotation, translation) = local.to_scale_rotation_translation();
+				pose[index] = PartPose {
+					translation,
+					rotation,
+					scale,
+				};
+			}
+
+			let place = above * pose[index].to_matrix();
+			let children = self.nodes[index].children.iter();
+			ahead.extend(children.map(|child| (*child, place)));
+		}
+
+		pose
+	}
+
+	/// From the space `skin` was put on in to the model's. `None` when the model
+	/// rests in the pose it had then, or the skin does not say.
+	///
+	/// A file has no word on that space. In some it is the model's own, and in
+	/// others that of whatever the skeleton hangs from, which may be turned and
+	/// measured in centimetres. It is the one that has the top of the skeleton
+	/// in its right size, and closer to where it rests. If neither has, the top
+	/// of the skeleton did not move.
+	fn bound_in(&self, skin: &Skin, rest: &[Mat4]) -> Option<Mat4> {
+		let joints = || skin.joints.iter().zip(&skin.inverse_bind);
+		let mut moved = joints().map(|(joint, inverse)| rest[*joint] * *inverse);
+		let back = moved.next()?.inverse();
+		let rests_as_bound = moved.all(|moved| (moved * back).abs_diff_eq(Mat4::IDENTITY, STILL));
+
+		if rests_as_bound || joints().all(|(_, inverse)| *inverse == Mat4::IDENTITY) {
+			return None;
+		}
+
+		let (top, inverse) = joints().find(|(joint, _)| {
+			let mut above =
+				std::iter::successors(self.nodes[**joint].parent, |part| self.nodes[*part].parent);
+			above.all(|part| !skin.joints.contains(&part))
+		})?;
+		let hangs_from = self.nodes[*top]
+			.parent
+			.map_or(Mat4::IDENTITY, |part| rest[part]);
+		let place = |space: &Mat4| *space * inverse.inverse();
+		let size = |place: Mat4| place.determinant().abs().cbrt();
+		let is_its_size = |space: &Mat4| {
+			let ratio = size(place(space)) / size(rest[*top]);
+			(ratio - 1.0).abs() < SAME_SIZE
+		};
+		let away = |space: &Mat4| place(space).w_axis.distance(rest[*top].w_axis);
+
+		[Mat4::IDENTITY, hangs_from]
+			.into_iter()
+			.filter(is_its_size)
+			.min_by(|one, other| away(one).total_cmp(&away(other)))
+			.or_else(|| Some(rest[*top] * *inverse))
 	}
 
 	/// Where `clip` puts every part `time` seconds in, in the order of

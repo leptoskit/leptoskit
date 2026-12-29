@@ -59,14 +59,30 @@ pub(super) struct Pose {
 }
 
 impl Pose {
+	/// How the model is while nothing moves it. It may sit, or lie.
 	pub fn rest(body: &Body) -> Self {
+		let to_model = body.below_hips.inverse();
+		let hips = body.bones[0].rest;
 		let mut turns: Vec<Quat> = body.bones.iter().map(|bone| bone.rest.rotation).collect();
+		turns[0] = (body.below_turn.conjugate() * hips.rotation).normalize();
+
+		Self {
+			hips: to_model.transform_point3(hips.translation),
+			turns,
+			face: body.shapes.iter().map(|shape| shape.rest).collect(),
+		}
+	}
+
+	/// How the model was made: upright on the ground, and facing ahead. All
+	/// that is known about its shape is measured here.
+	pub fn upright(body: &Body) -> Self {
+		let mut turns: Vec<Quat> = body.bones.iter().map(|bone| bone.bound).collect();
 		turns[0] = body.hips_turn;
 
 		Self {
 			hips: body.hips_at,
 			turns,
-			face: body.shapes.iter().map(|shape| shape.rest).collect(),
+			face: Vec::new(),
 		}
 	}
 

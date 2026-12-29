@@ -3,9 +3,6 @@
 use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
-use leptoskit_3d::Asset;
-
-use super::body::Bone;
 
 /// Skin this close to the lowest of a foot, as a share of the leg, is its sole.
 const SOLE_DEPTH: f32 = 0.02;
@@ -38,20 +35,16 @@ pub(super) struct Sole {
 }
 
 impl Sole {
-	/// Measures the bone `foot` on a model that stands on the ground at rest,
-	/// with the foot and its toes at these places in the model's space.
-	pub fn measure(
-		model: &Asset,
-		[foot, toes]: [&Bone; 2],
-		(foot_at, toes_at): (Mat4, Mat4),
-		leg: f32,
-	) -> Self {
+	/// Measures a foot of a model that stands on the ground. The foot and its
+	/// toes are at these places in the model's space, with this skin.
+	pub fn measure([foot, toes]: [(Mat4, Vec<Vec3>); 2], leg: f32) -> Self {
+		let (foot_at, mut skin) = foot;
+		let (toes_at, toes_skin) = toes;
 		let (_, flat, ankle) = foot_at.to_scale_rotation_translation();
 		let (_, toes_flat, ball) = toes_at.to_scale_rotation_translation();
 		let along = level(ball - ankle);
-		let mut skin = model.part_points(foot.part);
 		let heel = heel(&skin, ankle, along, leg);
-		skin.extend(model.part_points(toes.part));
+		skin.extend(toes_skin);
 		let middle = pad(&skin, ball, along, leg);
 
 		Self {

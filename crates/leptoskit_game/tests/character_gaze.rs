@@ -782,6 +782,44 @@ fn eyes_that_look_up_are_not_wide() {
 	assert!(gone > 10, "{gone}");
 }
 
+/// Someone whose file was saved while they sat bent over their lap, and whose
+/// motion moves nothing but the face.
+fn sitting() -> Rig {
+	let body = Arc::new(Body::new(&figure::sitting()).unwrap());
+	let carve = Motions::new().with(&body, &Motion::new("carve")).unwrap();
+	let mut character = Character::new(&body, &Arc::new(carve)).playing("carve");
+	character.set_idle_motion(0.0);
+	character.set_blinking(false);
+	let mut rig = Rig::new(character, still);
+	rig.steps(1);
+
+	rig
+}
+
+#[test]
+fn someone_saved_sitting_looks_up() {
+	let mut rig = sitting();
+	let down = |rig: &Rig| -(rig.turn("head") * Vec3::Z).y.asin();
+	assert!((down(&rig) - figure::BENT).abs() < 0.01, "{}", down(&rig));
+	let lids = check_lids(&rig);
+	assert!(lids[0].max(lids[1]) < 1.0e-3, "{lids:?} over level eyes");
+
+	for up in [0.0, 25.0] {
+		let target = beside(&rig, 2.0, 10.0, up);
+		rig.character_mut().look_at(target);
+		rig.seconds(SETTLES);
+		let past = furthest_past(&rig, target);
+		assert!(past < ON_IT, "{past} m past what is {up} degrees up");
+		assert!(down(&rig) < 0.25, "the head is {} down", down(&rig));
+		check_lids(&rig);
+	}
+
+	// And back to their lap.
+	rig.character_mut().look_freely();
+	rig.seconds(SETTLES);
+	assert!((down(&rig) - figure::BENT).abs() < 0.01, "{}", down(&rig));
+}
+
 #[test]
 fn a_face_without_eye_bones_looks_by_its_shapes() {
 	let names = BodyNames {

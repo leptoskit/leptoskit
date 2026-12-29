@@ -12,6 +12,7 @@ use std::f32::consts::PI;
 use std::f32::consts::TAU;
 use std::sync::Arc;
 
+use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
 use leptoskit_3d::Asset;
@@ -37,6 +38,8 @@ pub const TALK: f32 = 0.5;
 /// How far a shape of the face moves all of its mesh to the figure's left at a
 /// weight of 1, in metres.
 pub const SHAPED: f32 = 0.5;
+/// How far down the head of [`sitting`] looks at rest, in radians.
+pub const BENT: f32 = 0.6;
 /// How often the walking clips repeat their cycle.
 const CYCLES: u8 = 3;
 
@@ -274,6 +277,27 @@ fn sit(_: f32) -> Stance {
 	stance
 }
 
+/// Sits a little askew, bent over something in the lap.
+fn bent(_: f32) -> Stance {
+	let mut stance = sit(0.0);
+	let askew = Quat::from_rotation_y(0.15) * Quat::from_rotation_x(-0.1);
+	stance.hips += Vec3::new(0.05, 0.0, -0.1);
+	stance.turn("pelvis", askew);
+	stance.turn("spine_02", Quat::from_rotation_x(0.3));
+	stance.turn("head", Quat::from_rotation_x(BENT - 0.2));
+	stance.turn("lowerarm_l", Quat::from_rotation_y(0.5));
+	stance.turn("hand_l", Quat::from_rotation_y(0.7));
+	stance.turn("lowerarm_twist_01_l", Quat::from_rotation_y(0.2));
+	stance
+}
+
+/// Sits as at rest in [`sitting`], and turned to the left on the seat.
+fn swivel(_: f32) -> Stance {
+	let mut stance = bent(0.0);
+	stance.turn("pelvis", Quat::from_rotation_y(0.6));
+	stance
+}
+
 /// Dances on the spot, and moves all of the body.
 fn dance(time: f32) -> Stance {
 	let mut stance = stand(0.0);
@@ -327,12 +351,26 @@ const CLIPS: [Clip; 9] = [
 	("dance", 1.0, dance),
 ];
 
+/// How far the root of [`sitting`] is from where it was made, in metres.
+const ROOT_MOVED: Vec3 = Vec3::new(0.3, 0.2, 0.0);
+/// The clip of [`sitting`] that moves none of the bones.
+const ONLY_FACE: &str = "carve";
+
 /// A figure `size` times as large as an adult, with the clips `stand` (2 s),
 /// `walk` and `amble` (3 cycles), `wave` (1 s), `turn` (90° left in 0.8 s,
 /// 1 s), `roll`, `talk`, `sit`, and `dance` (1 s).
 pub fn figure(size: f32) -> Arc<Asset> {
 	let file = glb(size, &CLIPS);
 	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
+}
+
+/// The same as [`labelled`], in a file that was saved while the figure sat bent
+/// over its lap, away from where it was made. It has two more clips of 1 s:
+/// `carve` moves nothing but the face, and `swivel` turns on the seat.
+pub fn sitting() -> Arc<Asset> {
+	let own: [Clip; 2] = [(ONLY_FACE, 1.0, talk), ("swivel", 1.0, swivel)];
+	let clips = [&CLIPS[..], &own].concat();
+	with_labels(glb_saved(1.0, &clips, Some(&bent(0.0))), all_contacts())
 }
 
 /// The same with a face that cannot blink.
@@ -365,26 +403,28 @@ pub fn with_short_sides() -> Arc<Asset> {
 /// The same with labels that say when its feet stand, in every clip but
 /// `turn`.
 pub fn labelled(size: f32) -> Arc<Asset> {
-	with_labels(
-		size,
-		[
-			("walk", contacts(STANCE)),
-			("amble", contacts(HEEL_STANCE)),
-			("stand", standing(0.0)),
-			("wave", standing(0.0)),
-		],
-	)
+	with_labels(glb(size, &CLIPS), all_contacts())
+}
+
+fn all_contacts() -> [(&'static str, Vec<ClipLabel>); 4] {
+	[
+		("walk", contacts(STANCE)),
+		("amble", contacts(HEEL_STANCE)),
+		("stand", standing(0.0)),
+		("wave", standing(0.0)),
+	]
 }
 
 /// A figure whose heels come down so many seconds after the balls of its feet
 /// when it stands.
 pub fn on_its_toes(seconds: f32) -> Arc<Asset> {
-	with_labels(1.0, [("stand", standing(seconds))])
+	with_labels(glb(1.0, &CLIPS), [("stand", standing(seconds))])
 }
 
-fn with_labels<const N: usize>(size: f32, clips: [(&str, Vec<ClipLabel>); N]) -> Arc<Asset> {
-	let mut file = glb(size, &CLIPS);
-
+fn with_labels<const N: usize>(
+	mut file: Vec<u8>,
+	clips: [(&str, Vec<ClipLabel>); N],
+) -> Arc<Asset> {
 	for (clip, labels) in clips {
 		file = Asset::label_clip(&file, clip, &labels).expect("the figure has the clip");
 	}
@@ -431,8 +471,15 @@ fn standing(heels: f32) -> Vec<ClipLabel> {
 }
 
 fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
+	glb_saved(size, clips, None)
+}
+
+/// The figure at rest as it was `saved`, with a skin that was put on it while it
+/// was upright. Without that it rests upright, and has no skin.
+fn glb_saved(size: f32, clips: &[Clip], saved: Option<&Stance>) -> Vec<u8> {
 	let mut file = File::default();
 	let upright = Quat::from_rotation_x(-FRAC_PI_2);
+	let root = saved.map_or(Vec3::ZERO, |_| ROOT_MOVED * size);
 	let points = [JOINT, FOOT, TOES].map(|shape| {
 		let points: Vec<f32> = (0..8)
 			.flat_map(|corner| [corner & 1, corner >> 1 & 1, corner >> 2])
@@ -447,7 +494,8 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 	]);
 
 	let mut nodes = vec![format!(
-		r#"{{"name":"root","children":[1],"rotation":{:?}}}"#,
+		r#"{{"name":"root","children":[1],"translation":{:?},"rotation":{:?}}}"#,
+		root.to_array(),
 		upright.to_array()
 	)];
 
@@ -457,11 +505,12 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 			.map(|child| child + 1)
 			.collect();
 		let mut place = Vec3::from_array(*place) * size;
-		let mut turn = Quat::IDENTITY;
+		let mut turn = saved.map_or(Quat::IDENTITY, |saved| saved.turns[index]);
 
 		if index == 0 {
-			place = upright.conjugate() * place;
-			turn = upright.conjugate();
+			place = saved.map_or(place, |saved| saved.hips * size);
+			place = upright.conjugate() * (place - root);
+			turn = upright.conjugate() * turn;
 		}
 
 		let children = if children.is_empty() {
@@ -487,11 +536,16 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 			let times = file.floats(&times, 1);
 			let hips: Vec<f32> = stances
 				.iter()
-				.flat_map(|stance| (upright.conjugate() * stance.hips * size).to_array())
+				.flat_map(|stance| (upright.conjugate() * (stance.hips * size - root)).to_array())
 				.collect();
-			let mut outputs = vec![(1, "translation", file.floats(&hips, 3))];
+			let (mut outputs, moved) = if *name == ONLY_FACE {
+				(Vec::new(), 0)
+			} else {
+				let hips = (1, "translation", file.floats(&hips, 3));
+				(vec![hips], BONES.len())
+			};
 
-			for bone in 0..BONES.len() {
+			for bone in 0..moved {
 				let turns: Vec<f32> = stances
 					.iter()
 					.flat_map(|stance| {
@@ -553,9 +607,22 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 		[0; SHAPES.len()]
 	));
 
+	let (mut roots, mut skins) = (vec![0], String::new());
+
+	if saved.is_some() {
+		let (mesh, skin) = file.skin(points[0], faces, size);
+		roots.push(nodes.len());
+		nodes.push(format!(
+			r#"{{"name":"skin","mesh":{},"skin":0}}"#,
+			meshes.len()
+		));
+		meshes.push(mesh);
+		skins = format!(r#""skins":[{skin}],"#);
+	}
+
 	file.finish(&format!(
-		r#""asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{}],
-"meshes":[{}],
+		r#""asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":{roots:?}}}],"nodes":[{}],
+{skins}"meshes":[{}],
 "animations":[{}]"#,
 		nodes.join(","),
 		meshes.join(","),
@@ -572,8 +639,47 @@ struct File {
 }
 
 impl File {
+	/// A mesh of these `points` that hangs from the hips, and a skin that was put
+	/// on all the bones while the figure was upright.
+	fn skin(&mut self, points: usize, faces: usize, size: f32) -> (String, String) {
+		let places = (0..BONES.len()).map(|bone| {
+			let up = |bone: &usize| (*bone > 0).then(|| BONES[*bone].1);
+			let chain = std::iter::successors(Some(bone), up);
+			chain
+				.map(|bone| Vec3::from_array(BONES[bone].2))
+				.sum::<Vec3>()
+				* size
+		});
+		let root = Mat4::from_rotation_x(FRAC_PI_2);
+		let bones = places.map(|place| Mat4::from_translation(-place));
+		let binds: Vec<f32> = [root]
+			.into_iter()
+			.chain(bones)
+			.flat_map(|bind| bind.to_cols_array())
+			.collect();
+		let binds = self.floats(&binds, 16);
+		let joints: Vec<usize> = (0..=BONES.len()).collect();
+		let influences = self.accessor(
+			&[1, 0, 0, 0].repeat(8),
+			r#""componentType":5121,"count":8,"type":"VEC4""#,
+		);
+		let weights = self.floats(&[1.0, 0.0, 0.0, 0.0].repeat(8), 4);
+
+		(
+			format!(
+				r#"{{"primitives":[{{"attributes":{{"POSITION":{points},"JOINTS_0":{influences},"WEIGHTS_0":{weights}}},"indices":{faces}}}]}}"#
+			),
+			format!(r#"{{"joints":{joints:?},"inverseBindMatrices":{binds}}}"#),
+		)
+	}
+
 	fn floats(&mut self, values: &[f32], width: usize) -> usize {
-		let kind = ["SCALAR", "VEC2", "VEC3", "VEC4"][width - 1];
+		let kind = match width {
+			1 => "SCALAR",
+			3 => "VEC3",
+			4 => "VEC4",
+			_ => "MAT4",
+		};
 		let column = |axis: usize| values.iter().skip(axis).step_by(width).copied();
 		let least: Vec<f32> = (0..width)
 			.map(|axis| column(axis).fold(f32::INFINITY, f32::min))

@@ -305,6 +305,106 @@ fn a_character_walks_when_what_carries_it_moves() {
 	);
 }
 
+/// A file may rest in any pose, and this one was saved while the figure sat bent
+/// over its lap.
+#[test]
+fn a_model_saved_sitting_moves_like_one_saved_upright() {
+	let models = [figure::labelled(1.0), figure::sitting()];
+	let bodies = models.map(|model| Arc::new(Body::new(&model).unwrap()));
+	assert_eq!(bodies[0].leg_length(), bodies[1].leg_length());
+	let names: Vec<String> = bodies[0].bone_names().map(str::to_owned).collect();
+	let add = |body: &Arc<Body>| {
+		let motions = ["amble", "roll", "dance"].map(Motion::new);
+		let motions = motions.iter().fold(Motions::new(), |motions, motion| {
+			motions.with(body, motion).unwrap()
+		});
+		Arc::new(motions)
+	};
+
+	// Its own motions, and those of the other.
+	for source in [1, 0] {
+		let mut rigs = [0, 1].map(|index| {
+			let motions = add(&bodies[index * source]);
+			let character = Character::new(&bodies[index], &motions).seed(3);
+			Rig::new(character.playing("amble"), follow_motion)
+		});
+
+		for motion in ["amble", "roll", "dance"] {
+			for rig in &mut rigs {
+				rig.character_mut().play(motion);
+			}
+
+			for step in 0..120 {
+				let [upright, sitting] = &mut rigs;
+				upright.steps(1);
+				sitting.steps(1);
+
+				// How far a foot slides is measured under its sole.
+				let slides = [&*upright, &*sitting].map(|rig| {
+					let feet = rig.character().feet().unwrap();
+					feet.map(|foot| foot.slide)
+				});
+				let apart = [0, 1].map(|foot| (slides[0][foot] - slides[1][foot]).abs());
+				assert!(apart[0].max(apart[1]) < 1.0e-4, "{slides:?} in step {step}");
+
+				for bone in &names {
+					let away = upright.bone(bone).distance(sitting.bone(bone));
+					let turned = upright.turn(bone).angle_between(sitting.turn(bone));
+					assert!(
+						away < 1.0e-3 && turned < 5.0e-3,
+						"{bone} is {away} m and {turned} off in step {step} of {motion}"
+					);
+				}
+			}
+		}
+	}
+}
+
+/// Things in the same file, such as what someone holds, stay where they are.
+#[test]
+fn a_clip_that_leaves_the_hips_alone_stays_where_the_file_has_it() {
+	let model = figure::sitting();
+	let body = Arc::new(Body::new(&model).unwrap());
+	let motions = ["carve", "swivel"].map(Motion::new);
+	let motions = motions.iter().fold(Motions::new(), |motions, motion| {
+		motions.with(&body, motion).unwrap()
+	});
+	let mut character = Character::new(&body, &Arc::new(motions));
+	character.set_idle_motion(0.0);
+	let mut rig = Rig::new(character, still);
+	let saved = rig.joints();
+	assert!((saved[0] - Vec3::new(0.05, 0.52, -0.1)).length() < 0.01);
+	rig.character_mut().play("carve");
+	rig.seconds(1.5);
+	let away = furthest(&saved, &rig.joints());
+	assert!(away < 1.0e-3, "{away} m");
+
+	// One that turns them does not, and faces ahead like any other.
+	rig.character_mut().play("swivel");
+	rig.seconds(1.0);
+	assert!((rig.turn("pelvis") * Vec3::Z).x.abs() < 1.0e-3);
+}
+
+#[test]
+fn an_anchored_motion_keeps_its_place_in_the_file() {
+	let hips = |motion: Motion| {
+		let body = body(1.0);
+		let motions = Motions::new().with(&body, &motion).unwrap();
+		let mut character = Character::new(&body, &Arc::new(motions)).playing("dance");
+		character.set_idle_motion(0.0);
+		let mut rig = Rig::new(character, still);
+		rig.seconds(0.15);
+		let ahead = rig.turn("pelvis") * Vec3::Z;
+		(rig.bone("pelvis").x, ahead.x.atan2(ahead.z))
+	};
+	// The figure is to its left there, and turned that way.
+	let part = Motion::new("dance").between(0.1, 0.4);
+	let (aside, turned) = hips(part.clone().anchored());
+	assert!((aside - 0.1).abs() < 0.01 && (turned - 0.2).abs() < 0.02);
+	let (aside, turned) = hips(part);
+	assert!(aside.abs() < 0.03 && turned.abs() < 0.06);
+}
+
 #[test]
 fn a_teleport_takes_no_steps() {
 	let mut rig = adult("walk", follow_motion);
