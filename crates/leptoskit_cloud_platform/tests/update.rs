@@ -160,6 +160,7 @@ fn same(live: &Value, wanted: &Value) -> bool {
 		{
 			annotations.remove("deployment.kubernetes.io/revision");
 			annotations.remove(LAST_APPLIED);
+			annotations.remove("leptoskit.dev/server-certificate");
 			if annotations.is_empty() {
 				metadata.remove("annotations");
 			}
@@ -328,6 +329,20 @@ impl CommandRunner for Cluster {
 					[name] = json!(value);
 				Ok(String::new())
 			}
+			// CloudNativePG makes the certificate, and nothing here does.
+			["get", "secret/shared-server", "-o", _] => Ok("1041".to_owned()),
+			["annotate", object, set, "--overwrite"] => {
+				let (kind, name) = object.split_once('/').unwrap();
+				let (annotation, value) = set.split_once('=').unwrap();
+				let live = self.objects.get_mut(&key(kind, namespace, name)).unwrap();
+				let annotation = &mut live["metadata"]["annotations"][annotation];
+
+				if *annotation != value {
+					*annotation = json!(value);
+					self.changes.push(format!("annotate {object}"));
+				}
+				Ok(String::new())
+			}
 			["delete", what @ ..] => {
 				if self.pods_stay && what[0] == "pod" {
 					return refuse("timed out waiting for the condition on pods");
@@ -453,6 +468,7 @@ fn an_update_sets_the_node_up_migrates_and_rolls_out_in_order() {
 		"annotate box-0",
 		"runtimeclass/gvisor",
 		"helmchart/keda",
+		"annotate pooler/shared-pooler-rw",
 		migration,
 		"deployment/control",
 		"deployment/relay",
