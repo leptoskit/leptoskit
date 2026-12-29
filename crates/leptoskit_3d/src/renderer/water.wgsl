@@ -337,8 +337,11 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         let flat_ray=vec3f(ray.x,-ray.y,ray.z);
         let shift=mix(smoothstep(0.,0.07,depth),width,0.86);
         let reach=length(eye-flat)*(0.34*shift);
-        let mid=project(p.mirror*vec4f(flat+(tilted-flat_ray)*reach,1.));
-        let border=min(mid,1.-mid);
+        let bent=project(p.mirror*vec4f(flat+(tilted-flat_ray)*reach,1.));
+        // When the tilted ray leaves the mirror, return to its flat
+        // reflection. A missing texel does not make the bank transparent.
+        let border=min(bent,1.-bent);
+        let mid=mix(vec2f(1.-uv.x,uv.y),bent,smoothstep(-0.008,0.012,min(border.x,border.y)));
         // Foreshortening hides facets turned away from the viewer.
         // Sample a wider arc towards the sky at grazing angles. Filter
         // coverage with radiance so an opaque bank stays opaque.
@@ -364,9 +367,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         } else {
             sample=textureSampleLevel(mirror,linear,mid,0.);
         }
-        // Every texel inside the mirror is valid, including the last column.
-        let fade=1.-smoothstep(0.,2.,max(-border.x*dims.x,-border.y*dims.y));
-        live=sample*fade;
+        live=sample;
     } else {
         live=scene_reflection(point,r);
     }
@@ -376,7 +377,16 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     let reflected=complete.rgb;
     let coverage=complete.a;
     let refracted = refract(ray,n,0.7502);
-    let path = depth / max(-refracted.y,0.1);
+    // The bed estimate assumes a horizontal plane. On a post or blade
+    // the bent ray travels farther to reach the visible face. Estimate
+    // that leg from its plane, bounded near silhouettes and tangencies.
+    var path = depth / max(-refracted.y,0.1);
+    let side=up<0.45 && z<1.;
+    if side {
+        let distance=depth/max(-ray.y,0.05);
+        let cosine=select(1.,abs(dot(ray,normal))/max(0.1,abs(dot(refracted,normal))),continuous);
+        path=max(path,distance*clamp(cosine,0.8,1.6));
+    }
     // The macroscopic surface receives the sun on its horizontal area.
     // Only the transmitted share crosses into the water. For isotropic
     // skylight the hemispherical Fresnel loss at an air-water interface is 6.6%.
@@ -386,8 +396,10 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     let submerged=(0.934*input.sky_flux+p.absorption.w*incident)*0.31830989;
     let silt_color=p.scatter.rgb*submerged;
     var transmitted=silt_color;
+    // For an upright face, also attenuate the incident light over the
+    // shortest path down. Only the return leg affects the screen lookup.
+    let attenuation=(path+select(0.,depth,side))*p.absorption.rgb;
     // Skip both dependent reads once all three channels transmit < 0.1%.
-    let attenuation=path*p.absorption.rgb;
     if any(attenuation<vec3f(6.908)) {
         // A bent ray can miss the image. Cross-fade to the undistorted
         // bottom before the edge, instead of stretching one row across it.
@@ -396,7 +408,9 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         let edge=min(bend,1.-bend);
         let weight=smoothstep(0.,0.045,min(edge.x,edge.y));
         let hit = position(bent,textureLoad(depths,vec2i(bent*dims),0));
-        let below = mix(base,textureSampleLevel(scene,linear,bent,0.).rgb,select(0.,weight,hit.y<level));
+        // Reject the unrelated bright bed behind a narrow obstacle.
+        let matches=!side || abs(hit.y-bed.y)<0.035+depth*0.45;
+        let below = mix(base,textureSampleLevel(scene,linear,bent,0.).rgb,select(0.,weight,hit.y<level && matches));
         // A rising wave converges the transmitted bundle. Approximate
         // the local focusing from the resolved slope and its phase.
         let crest=dot(wavelet+capillary*0.52+crest_slope*0.32,p.sun.xz)+swell_wave.z;
@@ -441,11 +455,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     if interaction.z > 0.02 {
         water = mix(water,p.foam.rgb*illumination,interaction.z*smoothstep(0.25,0.79,noise(point.xz*132.)));
     }
-    if up<0.45 && depth<0.21 {
-        // A submerged hull side still occludes the bright bed behind it.
-        let side=mix(max(base-air.rgb,vec3f(0.))*undo*0.66,reflected,max(0.08,fresnel));
-        water=mix(side,water,smoothstep(0.025,0.16,depth));
-    }
+
     if depth < 0.055 {
         let scum = smoothstep(0.66,0.94,noise(point.xz*14.)*0.6+noise(point.xz*110.)*0.4);
         water = mix(water,p.scum.rgb*illumination,0.39*scum*(1.-smoothstep(0.,0.045,depth)));
