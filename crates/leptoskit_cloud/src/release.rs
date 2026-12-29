@@ -1188,6 +1188,7 @@ pub fn spec(
 		database: dedicated_database,
 		policy: Policy {
 			runtime_class: target.cluster.runtime_class.clone(),
+			confidential: None,
 			egress: Egress::Internet,
 			egress_allowlist: Vec::new(),
 			quota,

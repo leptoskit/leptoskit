@@ -31,6 +31,7 @@ use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
 
+use crate::spec::ConfidentialTee;
 use crate::spec::DEDICATED_POOLER_CPU_LIMIT_MILLIS;
 use crate::spec::DEDICATED_POOLER_CPU_REQUEST_MILLIS;
 use crate::spec::DEDICATED_POOLER_MEMORY_MIB;
@@ -396,6 +397,124 @@ pub fn verified_release_admission_policy(
 					..Default::default()
 				},
 			]),
+			..Default::default()
+		}),
+		status: None,
+	};
+
+	let binding = admission::ValidatingAdmissionPolicyBinding {
+		metadata: meta::ObjectMeta {
+			name: Some(name.clone()),
+			..Default::default()
+		},
+		spec: admission::ValidatingAdmissionPolicyBindingSpec {
+			policy_name: name,
+			validation_actions: vec!["Deny".to_owned()],
+			match_resources: None,
+			param_ref: None,
+		},
+	};
+
+	(policy, binding)
+}
+
+/// Builds the `node.k8s.io/v1` `RuntimeClass` manifest for one confidential
+/// computing [`ConfidentialTee`] pool.
+///
+/// The `RuntimeClass` pins pods onto nodes labelled `leptoskit.dev/tee=<tee>`
+/// and adds a matching `NoSchedule` toleration so non-confidential workloads
+/// stay off attested TEE hardware.
+#[must_use]
+pub fn confidential_runtime_class(tee: ConfidentialTee) -> serde_json::Value {
+	let name = tee.runtime_class();
+	let label = tee.node_label_value();
+	serde_json::json!({
+		"apiVersion": "node.k8s.io/v1",
+		"kind": "RuntimeClass",
+		"metadata": {
+			"name": name,
+			"labels": {
+				MANAGED_BY_LABEL: MANAGED_BY,
+				"leptoskit.dev/tee": label,
+			}
+		},
+		"handler": name,
+		"scheduling": {
+			"nodeSelector": {
+				"leptoskit.dev/tee": label,
+			},
+			"tolerations": [{
+				"key": "leptoskit.dev/tee",
+				"operator": "Equal",
+				"value": label,
+				"effect": "NoSchedule",
+			}]
+		}
+	})
+}
+
+/// A fail-closed cluster-level `ValidatingAdmissionPolicy` blocking
+/// interactive debugging channels (`pods/exec`, `pods/attach`,
+/// `pods/portforward`, and `pods/ephemeralcontainers`) inside one confidential
+/// tenant `namespace`.
+///
+/// # Panics
+///
+/// Panics if `namespace` is not a valid Kubernetes DNS label.
+#[must_use]
+pub fn confidential_exec_block_admission_policy(
+	namespace: &str,
+) -> (
+	admission::ValidatingAdmissionPolicy,
+	admission::ValidatingAdmissionPolicyBinding,
+) {
+	assert!(
+		is_dns_label(namespace),
+		"confidential_exec_block_admission_policy namespace must be a valid DNS label: \
+		 {namespace:?}"
+	);
+
+	let name = format!("leptoskit-confidential-no-exec-{namespace}");
+	let policy = admission::ValidatingAdmissionPolicy {
+		metadata: meta::ObjectMeta {
+			name: Some(name.clone()),
+			..Default::default()
+		},
+		spec: Some(admission::ValidatingAdmissionPolicySpec {
+			failure_policy: Some("Fail".to_owned()),
+			match_conditions: Some(vec![admission::MatchCondition {
+				name: "in-confidential-namespace".to_owned(),
+				expression: format!("request.namespace == '{namespace}'"),
+			}]),
+			match_constraints: Some(admission::MatchResources {
+				resource_rules: Some(vec![admission::NamedRuleWithOperations {
+					api_groups: Some(vec![String::new()]),
+					api_versions: Some(vec!["v1".to_owned()]),
+					operations: Some(vec![
+						"CREATE".to_owned(),
+						"UPDATE".to_owned(),
+						"CONNECT".to_owned(),
+					]),
+					resources: Some(vec![
+						"pods/exec".to_owned(),
+						"pods/attach".to_owned(),
+						"pods/portforward".to_owned(),
+						"pods/ephemeralcontainers".to_owned(),
+					]),
+					resource_names: None,
+					scope: Some("Namespaced".to_owned()),
+				}]),
+				..Default::default()
+			}),
+			validations: Some(vec![admission::Validation {
+				expression: "false".to_owned(),
+				message: Some(
+					"confidential tenant namespaces prohibit pods/exec, pods/attach, \
+					 pods/portforward, and ephemeral containers"
+						.to_owned(),
+				),
+				..Default::default()
+			}]),
 			..Default::default()
 		}),
 		status: None,
@@ -1356,7 +1475,20 @@ pub fn manifests(
 	}
 	objects.extend(scaling_objects(spec, cluster, &namespace, &labels)?);
 	objects.extend(budget_objects(spec, &namespace, &labels));
-	objects.extend(ingress_objects(spec, cluster, &namespace, &labels)?);
+
+	if spec.policy.confidential.is_some() {
+		if spec.web_assets.is_some() {
+			return Err(ManifestError::Profile(
+				"confidential releases with TLS pass-through cannot terminate HTTPS at the \
+				 gateway for web asset redirects"
+					.into(),
+			));
+		}
+
+		objects.extend(confidential_passthrough_routes(spec, &namespace, &labels)?);
+	} else {
+		objects.extend(ingress_objects(spec, cluster, &namespace, &labels)?);
+	}
 
 	if let Some(assets) = &spec.web_assets {
 		let origin = cluster.web_assets_public_url.as_deref().ok_or_else(|| {
@@ -2605,7 +2737,7 @@ fn pod_spec(policy: &Policy, cluster: &ClusterProfile, process: &Process) -> cor
 			.collect()
 	});
 	core::PodSpec {
-		containers: vec![container(process, cluster)],
+		containers: vec![container(process, cluster, policy.confidential.is_some())],
 		service_account_name: Some(SERVICE_ACCOUNT.to_owned()),
 		automount_service_account_token: Some(false),
 		runtime_class_name: policy.runtime_class.clone(),
@@ -2644,7 +2776,24 @@ fn pod_security(process: &Process) -> core::PodSecurityContext {
 /// in seconds, before its container is restarted.
 const STARTUP_SECONDS: i32 = 300;
 
-fn container(process: &Process, cluster: &ClusterProfile) -> core::Container {
+fn container(process: &Process, cluster: &ClusterProfile, confidential: bool) -> core::Container {
+	let startup = if confidential {
+		tcp_probe(process.port, 1)
+	} else {
+		http_probe(&process.probes.live, process.port, 1)
+	};
+	let readiness = if confidential {
+		tcp_probe(process.port, 5)
+	} else {
+		http_probe(&process.probes.ready, process.port, 5)
+	};
+
+	let liveness = if confidential {
+		tcp_probe(process.port, 10)
+	} else {
+		http_probe(&process.probes.live, process.port, 10)
+	};
+
 	core::Container {
 		name: process.name.clone(),
 		image: Some(process.image.reference()),
@@ -2666,10 +2815,10 @@ fn container(process: &Process, cluster: &ClusterProfile) -> core::Container {
 		// worker's ten-minute rollout budget.
 		startup_probe: Some(core::Probe {
 			failure_threshold: Some(STARTUP_SECONDS),
-			..http_probe(&process.probes.live, process.port, 1)
+			..startup
 		}),
-		readiness_probe: Some(http_probe(&process.probes.ready, process.port, 5)),
-		liveness_probe: Some(http_probe(&process.probes.live, process.port, 10)),
+		readiness_probe: Some(readiness),
+		liveness_probe: Some(liveness),
 		resources: Some(container_resources(process, cluster)),
 		security_context: Some(container_security()),
 		volume_mounts: Some(container_mounts(process)),
@@ -2701,6 +2850,19 @@ fn http_probe(path: &str, port: u16, period: i32) -> core::Probe {
 			scheme: Some("HTTP".to_owned()),
 			host: None,
 			http_headers: None,
+		}),
+		period_seconds: Some(period),
+		..Default::default()
+	}
+}
+
+/// A TCP connect probe for confidential pods terminating RA-TLS inside the
+/// enclave, avoiding plaintext HTTP probes from kubelet.
+fn tcp_probe(port: u16, period: i32) -> core::Probe {
+	core::Probe {
+		tcp_socket: Some(core::TCPSocketAction {
+			port: IntOrString::Int(i32::from(port)),
+			host: None,
 		}),
 		period_seconds: Some(period),
 		..Default::default()
@@ -2831,6 +2993,12 @@ fn service_objects(
 	namespace: &str,
 	labels: &BTreeMap<String, String>,
 ) -> Vec<Object> {
+	let (port_name, service_port) = if spec.policy.confidential.is_some() {
+		("https", 443)
+	} else {
+		("http", 80)
+	};
+
 	spec.processes
 		.iter()
 		.map(|process| {
@@ -2843,8 +3011,8 @@ fn service_objects(
 						process.name.clone(),
 					)])),
 					ports: Some(vec![core::ServicePort {
-						name: Some("http".to_owned()),
-						port: 80,
+						name: Some(port_name.to_owned()),
+						port: service_port,
 						target_port: Some(IntOrString::Int(i32::from(process.port))),
 						protocol: Some("TCP".to_owned()),
 						..Default::default()
@@ -3033,6 +3201,72 @@ fn budget_objects(
 			})
 		})
 		.collect()
+}
+
+/// One Traefik `IngressRouteTCP` per hostname with `tls.passthrough: true` so
+/// TLS terminates directly inside the confidential enclave rather than at the
+/// cluster edge gateway.
+fn confidential_passthrough_routes(
+	spec: &ReleaseSpec,
+	namespace: &str,
+	labels: &BTreeMap<String, String>,
+) -> Result<Vec<Object>, ManifestError> {
+	let mut by_host: BTreeMap<&str, Vec<&Route>> = BTreeMap::new();
+
+	for route in &spec.routes {
+		by_host
+			.entry(route.hostname.as_str())
+			.or_default()
+			.push(route);
+	}
+
+	let mut objects = Vec::with_capacity(by_host.len());
+
+	for (hostname, routes) in by_host {
+		if let Some(strip) = routes.iter().find(|route| route.strip_cookies) {
+			return Err(ManifestError::StripCookies {
+				hostname: hostname.to_owned(),
+				prefix: strip.path_prefix.clone(),
+				process: strip.process.clone(),
+			});
+		}
+
+		let target_process = routes[0].process.as_str();
+
+		if routes.iter().any(|route| route.process != target_process) {
+			return Err(ManifestError::Profile(format!(
+				"confidential TLS pass-through hostname {hostname:?} cannot split paths across \
+				 multiple processes; assign one hostname per enclave process"
+			)));
+		}
+
+		let service_port = spec
+			.platform
+			.iter()
+			.find(|service| service.name == target_process)
+			.map_or(443_u16, |service| service.port);
+
+		objects.push(Object::Traefik(TraefikResource {
+			api_version: "traefik.io/v1alpha1",
+			kind: "IngressRouteTCP",
+			metadata: object_meta(Some(namespace), hostname, labels),
+			spec: serde_json::json!({
+				"entryPoints": ["websecure"],
+				"routes": [{
+					"match": format!("HostSNI(`{hostname}`)"),
+					"services": [{
+						"name": target_process,
+						"port": service_port,
+					}],
+				}],
+				"tls": {
+					"passthrough": true,
+				},
+			}),
+		}));
+	}
+
+	Ok(objects)
 }
 
 /// One Ingress per hostname, its paths longest prefix first, so `/api`
