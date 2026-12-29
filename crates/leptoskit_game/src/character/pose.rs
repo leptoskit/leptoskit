@@ -308,4 +308,36 @@ mod tests {
 		let left = turn_between(motion[1].turns[0], next.turns[0]).length();
 		assert!((left - (PI - 0.01)).abs() < 0.05, "{left}");
 	}
+
+	/// A body that stands still, with the only shape of its face at `weight`.
+	fn face(weight: f32) -> Pose {
+		Pose {
+			face: vec![weight],
+			..pose(0.0, 0.0)
+		}
+	}
+
+	#[test]
+	fn a_change_to_a_face_that_has_moved_starts_from_the_one_that_shows() {
+		let (shown, motion) = (face(0.2), face(0.7));
+		let weights = [1, 12, 25].map(|steps| {
+			let next = changed([&shown, &shown], [&motion, &motion], steps);
+			next.face[0]
+		});
+		assert!((weights[0] - 0.2).abs() < 0.001, "{weights:?}");
+		assert!((weights[1] - 0.45).abs() < 0.001, "{weights:?}");
+		assert_eq!(weights[2], 0.7);
+	}
+
+	#[test]
+	fn a_picture_between_two_steps_has_the_face_between_them() {
+		let (from, to) = (face(0.2), face(0.6));
+		let shape = |mix: f32| {
+			let (from, to) = (&from, &to);
+			Mixed { from, to, mix }.shape(0)
+		};
+		assert_eq!(shape(0.0), 0.2);
+		assert!((shape(0.25) - 0.3).abs() < 1.0e-6, "{}", shape(0.25));
+		assert!((shape(1.0) - 0.6).abs() < 1.0e-6, "{}", shape(1.0));
+	}
 }

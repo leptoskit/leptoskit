@@ -472,6 +472,24 @@ mod tests {
 	}
 
 	#[test]
+	fn no_blink_is_cut_short() {
+		let mut face = Face {
+			seed: Some(7),
+			..Face::default()
+		};
+		let mut last = 0.0;
+
+		// Ten minutes, with blinks at the very end of their stretch.
+		for _ in 0..36_000 {
+			let mut weights = [0.0];
+			face.step(STEP, 0, (&[0], &[]), &mut weights);
+			let opened = last - weights[0];
+			assert!(opened < 0.2, "{opened} in a step, at {} s", face.age);
+			last = weights[0];
+		}
+	}
+
+	#[test]
 	fn eyes_that_stop_blinking_finish_the_blink() {
 		let seed = 11;
 		let start = blinks(seed)[0];
