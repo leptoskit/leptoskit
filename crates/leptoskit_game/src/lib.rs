@@ -67,6 +67,8 @@ mod scene_sync;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod sim;
 pub mod triangle_mesh;
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
+mod water;
 mod world;
 
 #[allow(deprecated)]

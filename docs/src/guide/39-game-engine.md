@@ -223,6 +223,52 @@ Edges are as soft as they are in the real world. A post's shadow is sharp at its
 
 A material that cuts holes in its model, as a card of leaves does with glTF's `MASK` alpha mode, casts a shadow with the same holes. Blended materials, such as glass, cast none. Shadows need WebGPU in a browser.
 
+### Water
+
+A creek or a lake is one level sheet that the world holds. Put it in once, and it is drawn with the scene, mirrors what stands beside it, and moves on the game's clock: when the game pauses, so do the waves.
+
+```rust
+use leptoskit::game::Render3dSettings;
+use leptoskit::game::glam::Vec2;
+use leptoskit::game::leptoskit_3d::Sky;
+use leptoskit::game::leptoskit_3d::water::Water;
+
+let water = Water::default()
+	.motion(Vec2::new(0.2, 0.0), Vec2::new(1.1, 0.3), 0.006)
+	.interactions(Vec2::ZERO, 12.0, |place| bed_height(place));
+world.insert(water);
+
+let settings = world.get_or_insert_default::<Render3dSettings>();
+settings.sky = Some(Sky::default());
+settings.post_process.hdr = true;
+```
+
+The water mirrors the scene's own sky. In a scene without one, use `Water::under(&picture)`, with an `HdrImage` as wide as the horizon. `motion` sets the current, the wind, and how high the waves are, in metres and seconds. `interactions` gives a square of the water waves of its own, here 12 metres wide, which run against the banks: the last argument says how high the ground is at each place.
+
+Any system can reach the water afterwards. Raise the tide with `set_level`, or let a foot splash:
+
+```rust
+use leptoskit::game::leptoskit_3d::water::Disturbance;
+
+app.add_fn(Stage::FixedUpdate, "splash", |world| {
+	let foot = foot_in_the_creek(world);
+	let water = world.get_mut::<Water>().expect("the creek");
+	water.disturb(&[Disturbance {
+		position: foot,
+		radius: 0.09,
+		speed: -1.2,
+		velocity: Vec2::ZERO,
+	}]);
+});
+```
+
+`world.remove_resource::<Water>()` drains it. A world without water pays nothing for it.
+
+- A world has one water, and it reaches the horizon. Keep the ground above its level where it should stay dry.
+- Without `hdr`, or with WebGL2, the water is plain: it mirrors only the sky, and nothing disturbs it.
+- The scene is drawn without its water while the camera is below the surface, or has no perspective.
+- For now, edges in a scene with water are not smoothed.
+
 ### Match a picture from Blender
 
 If you model and light a scene in Blender, you want to know how near the game's picture is. That only shows when both turn light into screen colours in the same way. In Blender, choose the view `AgX` and the look `Medium High Contrast` under Color Management, then give the game the same tone curve:

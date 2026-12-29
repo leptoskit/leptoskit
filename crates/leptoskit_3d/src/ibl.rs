@@ -449,7 +449,7 @@ impl HdrImage {
 		out
 	}
 
-	fn to_rgba16f_bytes(&self) -> Vec<u8> {
+	pub(crate) fn to_rgba16f_bytes(&self) -> Vec<u8> {
 		let mut bytes = Vec::with_capacity(self.pixels.len() * 8);
 
 		for &[r, g, b, a] in &self.pixels {

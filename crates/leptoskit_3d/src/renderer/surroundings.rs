@@ -36,18 +36,19 @@ impl Surroundings {
 		}
 	}
 
-	pub(super) fn ready(&self, device: &wgpu::Device) -> Option<Arc<Strip>> {
+	pub(super) fn ready(&self, gpu: &Gpu) -> Option<Arc<Strip>> {
 		self.strip
 			.lock()
 			.expect("surroundings")
 			.as_ref()
-			.filter(|s| s.device == *device)
+			.filter(|s| s.generation == gpu.generation())
 			.cloned()
 	}
 }
 
 pub(super) struct Strip {
-	device: wgpu::Device,
+	/// The [`Gpu::generation`] it is on.
+	generation: u64,
 	capture: wgpu::Buffer,
 	pub(super) view: wgpu::TextureView,
 	pub(super) layout: wgpu::BindGroupLayout,
@@ -55,12 +56,13 @@ pub(super) struct Strip {
 }
 
 impl Strip {
-	fn new(device: &wgpu::Device) -> Self {
+	fn new(gpu: &Gpu) -> Self {
 		use crate::gpu::{texture_entry, uniform_entry};
 		use wgpu::{
 			ShaderStages as S, TextureSampleType as T, TextureUsages as U,
 			TextureViewDimension as D,
 		};
+		let device = gpu.device();
 		let view = scene_texture(
 			device,
 			SIZE,
@@ -96,7 +98,7 @@ impl Strip {
 			],
 		});
 		Self {
-			device: device.clone(),
+			generation: gpu.generation(),
 			capture,
 			view,
 			layout,
@@ -152,10 +154,9 @@ impl Renderer {
 			return Err(Error::Target("surroundings need a linear HDR target"));
 		}
 
-		let device = self.gpu.device();
 		let strip = previous
-			.filter(|s| s.device == *device)
-			.unwrap_or_else(|| Arc::new(Strip::new(device)));
+			.filter(|strip| strip.generation == self.gpu.generation())
+			.unwrap_or_else(|| Arc::new(Strip::new(&self.gpu)));
 		let exposure = self
 			.world
 			.settings

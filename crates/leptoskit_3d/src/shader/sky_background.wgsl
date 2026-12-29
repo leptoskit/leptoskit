@@ -25,15 +25,8 @@ fn sky_fragment(in: SkyVaryings) -> vec4<f32> {
 	let sky = globals.sky;
 	let direction = normalize(in.ray);
 	let texel = textureSampleLevel(cloud_map, environment_sampler, cloud_map_uv(direction), 0.0).r;
-	var color = cloudy_sky(sky, direction, texel) + sun_disc(direction);
-
-	if (globals.params.y >= -0.5) {
-		color = tonemap(color * globals.params.x);
-	}
-	if (globals.params.y > 0.5) {
-		color = linear_to_srgb(color);
-	}
-	return vec4<f32>(color, 1.0);
+	let light = cloudy_sky(sky, direction, texel) + sun_disc(direction);
+	return vec4<f32>(to_target(light), 1.0);
 }
 
 // The sun itself: its light over the patch of sky it fills. The environment

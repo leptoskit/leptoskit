@@ -538,6 +538,7 @@ mod native_impl {
 	use crate::scene;
 	use crate::scene_sync::SceneSync;
 	use crate::sim::Input;
+	use crate::water;
 
 	/// Draws frames to pixels in memory, for tests, screenshots, and tools:
 	/// `leptoskit_3d` for the world (PBR, cascaded shadows, clustered lights,
@@ -572,11 +573,18 @@ mod native_impl {
 			})
 		}
 
+		/// What draws the scene, for a test that uses it for something else too.
+		#[cfg(test)]
+		pub(crate) const fn renderer_mut(&mut self) -> &mut leptoskit_3d::Renderer {
+			&mut self.renderer
+		}
+
 		/// Brings the scene up to date with `world`, draws it, and composites
 		/// `hud` (if any) on top, as straight RGBA rows.
 		///
-		/// Entities keep their scene nodes from one call to the next, and
-		/// animations advance by [`Time::delta`](crate::Time::delta).
+		/// Entities keep their scene nodes from one call to the next. Animations
+		/// and the world's [`Water`](leptoskit_3d::water::Water), if it has one,
+		/// advance by [`Time::delta`](crate::Time::delta).
 		pub fn render_frame(
 			&mut self,
 			world: &mut World,
@@ -597,10 +605,16 @@ mod native_impl {
 			pose_characters(world, &self.sync, self.renderer.world_mut());
 			self.renderer
 				.advance(world.get::<Time>().map_or(0.0, |time| time.delta));
-			let mut rgba = self
-				.renderer
-				.render_to_rgba(width, height)
-				.map_err(|err| Error::Gpu(err.to_string()))?;
+			water::advance(world);
+
+			let drawn = match water::in_view(world, &self.renderer) {
+				Some(water) => self
+					.renderer
+					.render_to_rgba_with_water(width, height, water),
+				None => self.renderer.render_to_rgba(width, height),
+			};
+
+			let mut rgba = drawn.map_err(|err| Error::Gpu(err.to_string()))?;
 
 			if let Some(surface) = hud {
 				let overlay = overlay::read(surface);

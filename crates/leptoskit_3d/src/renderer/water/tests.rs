@@ -19,6 +19,12 @@ fn with_water(test: impl FnOnce(&Gpu, Water)) {
 	test(&gpu, Water::new(&sky));
 }
 
+/// The waves of `water`, once a frame has been drawn.
+fn simulation(water: &Water) -> &Simulation {
+	let targets = water.targets.as_ref().unwrap();
+	targets.surface.sim.as_ref().unwrap()
+}
+
 #[test]
 fn four_probes_converge_and_drift_with_the_current() {
 	with_water(|_, water| {
@@ -103,13 +109,13 @@ fn arbitrary_contacts_cannot_poison_the_field() {
 		r.render_with_water(&target, &mut water).unwrap();
 		let resources = water.targets.as_ref().unwrap();
 		let mirror = resources.reflection.color.clone();
-		let states = resources.sim.as_ref().map(|s| s.states.clone());
+		let states = resources.surface.sim.as_ref().map(|s| s.states.clone());
 		for _ in 0..20 {
 			water.advance(1. / 30.);
 			r.render_with_water(&target, &mut water).unwrap();
 		}
 
-		let Some(sim) = water.targets.as_ref().unwrap().sim.as_ref() else {
+		let Some(sim) = water.targets.as_ref().unwrap().surface.sim.as_ref() else {
 			assert!(
 				!gpu.capabilities().is_modern()
 					|| !gpu.capabilities().supports_compute
@@ -266,7 +272,7 @@ fn a_stroke_sheds_bubbles_on_both_sides_then_expires() {
 				r.render_with_water(&target, &mut water).unwrap();
 			}
 
-			let sim = water.targets.as_ref().unwrap().sim.as_ref().unwrap();
+			let sim = simulation(&water);
 			let cells = read_half(gpu, &sim.states[sim.index]);
 			// A paddle redistributes the surface. It must not pump water
 			// into the patch while its two vortices spin down.
@@ -458,7 +464,7 @@ fn a_caster_shades_the_water_without_resetting_its_waves() {
 			r.advance(0.);
 			r.render_with_water(&target, &mut water).unwrap();
 			let color = read_half(gpu, water.hdr_scene().unwrap())[32 * 64 + 32][0];
-			let sim = water.targets.as_ref().unwrap().sim.as_ref().unwrap();
+			let sim = simulation(&water);
 			(color, sim.states[0].clone())
 		};
 		// Enable on the first frame so the shadow compiler runs synchronously.
@@ -470,8 +476,8 @@ fn a_caster_shades_the_water_without_resetting_its_waves() {
 	});
 }
 
-fn white_sky(gpu: &Gpu, water: &Water) {
-	let sky = water.sky.texture();
+fn white_sky(gpu: &Gpu, water: &mut Water) {
+	let sky = water.sky.on(gpu).texture();
 	gpu.queue().write_texture(
 		sky.as_image_copy(),
 		bytemuck::cast_slice(&[half::f16::ONE.to_bits(); 4]),
@@ -572,7 +578,7 @@ fn a_dark_wall_blocks_the_sky_in_rough_water() {
 			grazing_tint: Vec3::ONE,
 			..Optics::TIDAL_CREEK
 		});
-		white_sky(gpu, &water);
+		white_sky(gpu, &mut water);
 
 		let black = ProceduralMaterial::new().base_color([0., 0., 0., 1.]);
 		let mut r = bank_box(
@@ -709,7 +715,7 @@ fn the_contact_highlight_climbs_with_the_water() {
 			sky_tint: Vec3::ONE,
 			..Optics::TIDAL_CREEK
 		});
-		white_sky(gpu, &water);
+		white_sky(gpu, &mut water);
 		let black = ProceduralMaterial::new().base_color([0., 0., 0., 1.]);
 		let mut r = bank_box(
 			gpu,
@@ -815,7 +821,7 @@ fn water_radiance_scales_with_the_sun_and_sky() {
 		// Keep the state and camera fixed. Read the linear picture before
 		// the display transform, including foam, sediment and the splash.
 		let mut draw = |sky: f32, sun: f32| {
-			let tex = water.sky.texture();
+			let tex = water.sky.on(gpu).texture();
 			let rgb = [sky, sky * 0.5, sky * 0.25, 1.].map(|v| half::f16::from_f32(v).to_bits());
 			gpu.queue().write_texture(
 				tex.as_image_copy(),
@@ -938,7 +944,7 @@ fn an_impulse_loses_grid_scale_energy_but_keeps_the_long_wave() {
 				r.render_with_water(&target, &mut water).unwrap();
 			}
 
-			let sim = water.targets.as_ref().unwrap().sim.as_ref().unwrap();
+			let sim = simulation(&water);
 			wave_bands(&read_half(gpu, &sim.states[sim.index]))
 		};
 
@@ -1096,14 +1102,14 @@ fn capture_keeps_the_post_and_leaves_out_the_mover() {
 		let static_post = |id, name: &str| id == NodeId(1) && name == "box";
 		r.capture_surroundings(&banks, static_post).unwrap();
 		assert_eq!(r.frames(), 0, "a capture consumed the first frame");
-		let strip = banks.ready(gpu.device()).unwrap();
+		let strip = banks.ready(gpu).unwrap();
 		let initial = read_half(gpu, &strip.view);
 		assert!(initial.iter().any(|p| p[0] > 7. && p[3] == 1.));
 		assert!(initial.iter().all(|p| p[1] < 0.001));
 
 		r.world_mut().apply([Op::SetExposure(0.125)]);
 		r.capture_surroundings(&banks, static_post).unwrap();
-		let again = banks.ready(gpu.device()).unwrap();
+		let again = banks.ready(gpu).unwrap();
 		assert_eq!(strip.view, again.view);
 		assert_eq!(initial, read_half(gpu, &again.view));
 
@@ -1142,7 +1148,7 @@ fn capture_keeps_the_post_and_leaves_out_the_mover() {
 
 		let invalid = Surroundings::new(Vec3::ZERO, f32::NAN);
 		assert!(r.capture_surroundings(&invalid, |_, _| true).is_err());
-		assert!(invalid.ready(gpu.device()).is_none());
+		assert!(invalid.ready(gpu).is_none());
 
 		water = water.surroundings(&banks);
 
@@ -1163,6 +1169,131 @@ fn capture_keeps_the_post_and_leaves_out_the_mover() {
 			let expected =
 				(SIDE / 2) as f32 * (1. - x * projection.x_axis.x * 3. / (13. * 10_f32.sqrt()));
 			assert!((middle - expected).abs() < 2., "{middle} vs {expected}");
+		}
+	});
+}
+
+/// A window that is dragged larger must not still the waves in it, or compile
+/// its shaders again.
+#[test]
+fn another_size_of_picture_keeps_the_waves() {
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		let mut r = hdr_renderer(gpu);
+		let mut water = water.interactions(Vec2::ZERO, 8., |_| -1.);
+		let mut draw = |water: &mut Water, size: u32| {
+			let picture = r.offscreen(size, size).unwrap();
+			let view = picture.create_view(&wgpu::TextureViewDescriptor::default());
+			let target = RenderTarget::new(&view, picture.format(), size, size);
+			water.advance(1. / 60.);
+			r.render_with_water(&target, water).unwrap();
+			let sim = simulation(water);
+			let pipelines = &water.targets.as_ref().unwrap().surface.pipelines;
+			let waves = read_half(gpu, &sim.states[sim.index]);
+			let height = waves
+				.iter()
+				.fold(0_f32, |most, cell| most.max(cell[0].abs()));
+			(sim.states.clone(), pipelines.clone(), height)
+		};
+		water.disturb(&[Disturbance {
+			position: Vec2::ZERO,
+			radius: 0.3,
+			speed: -2.,
+			velocity: Vec2::ZERO,
+		}]);
+		let (states, pipelines, before) = draw(&mut water, 32);
+		let (kept, same, after) = draw(&mut water, 48);
+		assert!(before > 0. && after > before * 0.5, "{before} {after}");
+		assert_eq!((kept, same), (states, pipelines));
+	});
+}
+
+/// Water made before there was a GPU looks like water made with one, and goes
+/// on with the next when that one is lost.
+#[test]
+fn a_picture_of_the_sky_is_mirrored_on_any_gpu() {
+	with_water(|gpu, _| {
+		let sky = HdrImage::procedural_sky(
+			[0.1, 0.3, 0.9],
+			[0.9, 0.6, 0.3],
+			[0.1; 3],
+			[0.3, 0.4, -1.],
+			[1., 0.8, 0.5],
+			4.,
+			64,
+			32,
+		);
+		let mut sent = Sky::from_picture(&sky);
+		let mut from_texture = Water::new(sent.on(gpu));
+		let mut from_picture = Water::under(&sky);
+		let draw = |gpu: &Gpu, water: &mut Water| {
+			let mut r = hdr_renderer(gpu);
+			r.render_to_rgba_with_water(48, 32, water).unwrap()
+		};
+		let first = draw(gpu, &mut from_picture);
+		assert_eq!(first, draw(gpu, &mut from_texture));
+		assert!(
+			first
+				.as_chunks::<4>()
+				.0
+				.iter()
+				.any(|pixel| pixel[..3] != first[..3])
+		);
+		let other = Gpu::headless().unwrap();
+		assert_ne!(gpu.generation(), other.generation());
+		assert_eq!(first, draw(&other, &mut from_picture));
+	});
+}
+
+/// Plain water puts itself through the tone curve when nothing does it later.
+#[test]
+fn plain_water_looks_the_same_with_hdr_and_without() {
+	with_water(|gpu, _| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		let picture = HdrImage {
+			width: 1,
+			height: 1,
+			pixels: vec![[0.5, 0.7, 0.9, 1.]],
+		};
+		let draw = |hdr: bool, sky: Option<crate::Sky>| {
+			let mut r = bank_box(
+				gpu,
+				crate::ProceduralMaterial::new(),
+				crate::Light::default(),
+			);
+			let camera = crate::Transform {
+				translation: [0., 1., 3.],
+				..crate::Transform::IDENTITY
+			};
+			r.world_mut().apply([
+				Op::SetPostProcess(PostProcessConfig {
+					hdr,
+					..Default::default()
+				}),
+				Op::SetExposure(1.4),
+				Op::SetSky(sky),
+				Op::SetBackdrop(Backdrop::Sky),
+				Op::SetCamera {
+					transform: camera,
+					fov_y: 0.9,
+					near: 0.1,
+					far: 100.,
+				},
+			]);
+			let mut water = Water::under(&picture).quality(Quality::Plain);
+			r.render_to_rgba_with_water(48, 32, &mut water).unwrap()
+		};
+
+		for sky in [None, Some(crate::Sky::default())] {
+			let (plain, hdr) = (draw(false, sky), draw(true, sky));
+			let apart = plain.iter().zip(&hdr).map(|(a, b)| a.abs_diff(*b)).max();
+			assert!(apart <= Some(2), "{apart:?} apart under {sky:?}");
 		}
 	});
 }

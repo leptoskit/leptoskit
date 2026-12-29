@@ -24,3 +24,16 @@ fn tonemap(color: vec3<f32>) -> vec3<f32> {
 	let g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
 	return mix(mapped, vec3<f32>(new_peak), g);
 }
+
+// What the target stores for `light`. With HDR that is the light itself, which
+// post-processing turns into screen colours later.
+fn to_target(light: vec3<f32>) -> vec3<f32> {
+	var color = light;
+	if (globals.params.y >= -0.5) {
+		color = tonemap(color * globals.params.x);
+	}
+	if (globals.params.y > 0.5) {
+		color = linear_to_srgb(color);
+	}
+	return color;
+}

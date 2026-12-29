@@ -1,7 +1,9 @@
 //! Optional water for one horizontal plane, in metres, Y up.
 //! A scene sky supplies the reflections, diffuse light and haze. Without
-//! one, give the surface a linear, filterable equirectangular panorama.
-//! Use [`Renderer::render_with_water`] in place of [`Renderer::render`].
+//! one, give the surface a linear, filterable equirectangular panorama, or a
+//! picture of one. Use [`Renderer::render_with_water`] in place of
+//! [`Renderer::render`]. A game in `leptoskit_game` puts its [`Water`] in its
+//! world instead, and that is all.
 
 mod hull;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -9,11 +11,15 @@ mod tests;
 pub use hull::Hull;
 mod floating;
 mod simulation;
+mod sky;
 use super::*;
 use bytemuck::Zeroable;
 pub use floating::{Floater, Sample};
 pub use simulation::Disturbance;
 use simulation::{Field, Impact, Simulation};
+use sky::Sky;
+
+use crate::ibl::HdrImage;
 
 impl Renderer {
 	/// Draw one above-water perspective view. Enable post-processing for
@@ -24,6 +30,27 @@ impl Renderer {
 		water: &mut Water,
 	) -> Result<FrameStats, Error> {
 		self.render_frame(target, Output::Surface(water))
+	}
+
+	/// [`Self::render_to_rgba`], with the scene's water.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn render_to_rgba_with_water(
+		&mut self,
+		width: u32,
+		height: u32,
+		water: &mut Water,
+	) -> Result<Vec<u8>, Error> {
+		self.draw_to_rgba(width, height, Output::Surface(water))
+	}
+
+	/// Whether `water` can be drawn from where the scene's camera is: above the
+	/// surface, with perspective, and without relief print. If not,
+	/// [`Self::render_with_water`] returns an error, and [`Self::render`] draws
+	/// the scene without the water.
+	pub fn can_draw_water(&self, water: &Water) -> bool {
+		let (view, projection) = self.world.camera.matrices(1.);
+		!matches!(self.world.settings.style.shading, Shading::Print(_))
+			&& water.is_under(view, projection)
 	}
 }
 use glam::Vec2;
@@ -144,7 +171,7 @@ pub struct Water {
 	tracked: usize,
 	hulls: [Hull; 8],
 	hull_count: usize,
-	sky: wgpu::TextureView,
+	sky: Sky,
 	reflection: Reflection,
 	surroundings: Option<Surroundings>,
 	hdr_scene: Option<wgpu::TextureView>,
@@ -167,14 +194,42 @@ pub struct Water {
 	targets: Option<Targets>,
 }
 
+impl Default for Water {
+	/// Water that mirrors the scene's own [`crate::Sky`]. Without one, there is
+	/// nothing but black above it: see [`Water::under`].
+	fn default() -> Self {
+		Self::under(&HdrImage {
+			width: 1,
+			height: 1,
+			pixels: vec![[0.0, 0.0, 0.0, 1.0]],
+		})
+	}
+}
+
 impl Water {
 	/// The fallback when the scene has no [`crate::Sky`]. A scene sky
 	/// takes precedence even when hidden behind a different backdrop.
 	/// Linear HDR, longitude increasing from +X toward +Z, north at the top.
 	/// A 1x1 texture is sufficient for a uniform sky.
 	pub fn new(sky: &wgpu::TextureView) -> Self {
+		Self::with_sky(Sky::Texture(sky.clone()))
+	}
+
+	/// Water under a picture of the sky, which the first frame sends to the GPU.
+	/// It needs no GPU before that, so a game can fill a creek before it has a
+	/// window, and the water carries on if the GPU is lost.
+	///
+	/// The picture faces the same way as one for
+	/// [`Renderer::bake_and_set_environment`], and is as bright as the light in the
+	/// scene. Waves hide its details: 1024 by 512 pixels are plenty. As with
+	/// [`Water::new`], a [`crate::Sky`] in the scene takes its place.
+	pub fn under(sky: &HdrImage) -> Self {
+		Self::with_sky(Sky::from_picture(sky))
+	}
+
+	fn with_sky(sky: Sky) -> Self {
 		Self {
-			sky: sky.clone(),
+			sky,
 			wet: [Vec4::ZERO; 8],
 			tracked: 0,
 			reflection: Reflection::Planar,
@@ -431,6 +486,11 @@ impl Water {
 }
 
 impl Water {
+	/// Whether a camera looks from above the surface, with perspective.
+	fn is_under(&self, view: Mat4, projection: Mat4) -> bool {
+		view.inverse().w_axis.y > self.level && projection.w_axis.w == 0.
+	}
+
 	fn params(
 		&self,
 		eye: ViewParams,
@@ -519,7 +579,7 @@ impl ScenePass for Water {
 		eye: ViewParams,
 		hdr: bool,
 	) -> Result<Option<ViewParams>, Error> {
-		if eye.view.inverse().w_axis.y <= self.level || eye.projection.w_axis.w != 0. {
+		if !self.is_under(eye.view, eye.projection) {
 			return Err(Error::Target(
 				"water needs a perspective camera above the surface",
 			));
@@ -592,25 +652,37 @@ impl ScenePass for Water {
 				.then_some(self.reflection),
 		);
 
-		if self.targets.as_ref().is_none_or(|t| t.key != key) {
-			self.targets = Some(Targets::new(
-				gpu,
-				key,
-				self.field.as_ref().filter(|_| key.3.is_some()),
-			));
+		if self
+			.targets
+			.as_ref()
+			.is_none_or(|t| t.key != key || t.surface.generation != gpu.generation())
+		{
+			// Only the pictures have a size. The waves carry on in another.
+			let surface = self
+				.targets
+				.take()
+				.map(|targets| targets.surface)
+				.filter(|surface| surface.suits(gpu, key))
+				.unwrap_or_else(|| {
+					Surface::new(gpu, key, self.field.as_ref().filter(|_| key.3.is_some()))
+				});
+			self.targets = Some(Targets::new(gpu, key, surface));
 		}
 
-		let simulated = self.targets.as_ref().is_some_and(|t| t.sim.is_some());
+		let simulated = self
+			.targets
+			.as_ref()
+			.is_some_and(|t| t.surface.sim.is_some());
 		let params = self.params(eye, mirror, light, simulated);
 		self.tracked = 0;
 		let count = if simulated { self.spray.len() } else { 0 };
 		let targets = self.targets.as_mut().expect("prepared water targets");
 
 		gpu.queue()
-			.write_buffer(&targets.uniform, 0, bytemuck::bytes_of(&params));
+			.write_buffer(&targets.surface.uniform, 0, bytemuck::bytes_of(&params));
 		let mut state = 0;
 
-		match (&mut self.field, &mut targets.sim) {
+		match (&mut self.field, &mut targets.surface.sim) {
 			(Some(field), Some(sim)) => {
 				sim.update(gpu, encoder, field, profiler.as_deref_mut());
 				state = sim.index;
@@ -672,20 +744,11 @@ impl ScenePass for Water {
 			.surroundings
 			.as_ref()
 			.filter(|_| key.3.is_some())
-			.and_then(|s| s.ready(gpu.device()));
-		let index = usize::from(sun.is_some()) + 2 * usize::from(banks.is_some());
-		let pipeline = targets.pipelines[index].get_or_insert_with(|| {
-			surface_pipeline(
-				gpu,
-				key,
-				&targets.layout,
-				sun,
-				banks.as_ref().map(|s| &s.layout),
-			)
-		});
-		pass.set_pipeline(pipeline);
+			.and_then(|s| s.ready(gpu));
+		let strip = banks.as_ref().map(|strip| &strip.layout);
+		pass.set_pipeline(targets.surface.pipeline(gpu, sun, strip));
 
-		if let Some(strip) = banks {
+		if let Some(strip) = &banks {
 			pass.set_bind_group(2, &strip.group, &[]);
 		}
 
@@ -693,8 +756,14 @@ impl ScenePass for Water {
 			pass.set_bind_group(3, frame.forward_plus, &[]);
 		}
 
-		let bindings = targets.bindings[usize::from(frame.clouds.is_some())]
-			.get_or_init(|| targets.bind_inputs(gpu, frame.clouds.unwrap_or(&self.sky)));
+		let bindings = targets.bindings[usize::from(frame.clouds.is_some())].get_or_init(|| {
+			let sky = match frame.clouds {
+				Some(clouds) => clouds,
+				None => self.sky.on(gpu),
+			};
+
+			targets.bind_inputs(gpu, sky)
+		});
 		pass.set_bind_group(0, &bindings[state], &[]);
 		pass.set_bind_group(1, frame.globals, &[0]);
 		pass.draw(0..3 * (1 + count as u32 * SPLASH_TRIANGLES), 0..1);
@@ -734,15 +803,33 @@ struct Params {
 }
 
 type TargetKey = ([u32; 2], [u32; 2], Format, Option<Reflection>);
+/// The pictures of one size that the surface is drawn from.
 struct Targets {
 	key: TargetKey,
 	scene: SampledScene,
 	reflection: SampledScene,
-	layout: wgpu::BindGroupLayout,
-	pipelines: [Option<wgpu::RenderPipeline>; 4],
-	uniform: wgpu::Buffer,
-	// Changing between a sky and a panorama keeps the same wave field.
+	/// For a panorama and for the scene's sky, each from its first use.
 	bindings: [std::sync::OnceLock<[wgpu::BindGroup; 2]>; 2],
+	surface: Surface,
+}
+
+/// What draws the surface at any size, and the waves on it.
+struct Surface {
+	/// The [`Gpu::generation`] it is on. Devices themselves can't be told apart:
+	/// those of two instances are equal to wgpu.
+	generation: u64,
+	format: Format,
+	/// How it mirrors the scene. `None` is plain water.
+	mirrors: Option<Reflection>,
+	layout: wgpu::BindGroupLayout,
+	/// Without the sun's shadow maps and with them, then the same with
+	/// surroundings, each from its first use.
+	pipelines: [Option<wgpu::RenderPipeline>; 4],
+	/// The lattice that every band of noise is read from.
+	noise: Option<(wgpu::TextureView, wgpu::Sampler)>,
+	uniform: wgpu::Buffer,
+	sampler: wgpu::Sampler,
+	comparison: wgpu::Sampler,
 	sim: Option<Simulation>,
 }
 
@@ -848,6 +935,7 @@ pub(crate) const LIGHTING: &str = concat!(
 	include_str!("../shader/sky.wgsl"),
 	include_str!("../shader/globals.wgsl"),
 	include_str!("../shader/environment.wgsl"),
+	include_str!("../shader/output.wgsl"),
 	include_str!("water/lighting.wgsl"),
 );
 
@@ -855,7 +943,7 @@ pub(crate) const LIGHTING: &str = concat!(
 // so devices without a strip or a shadow map need no dummy textures.
 fn surface_pipeline(
 	gpu: &Gpu,
-	key: TargetKey,
+	(format, mirrors): (Format, Option<Reflection>),
 	inputs: &wgpu::BindGroupLayout,
 	shadows: Option<&wgpu::BindGroupLayout>,
 	surroundings: Option<&wgpu::BindGroupLayout>,
@@ -885,7 +973,7 @@ fn surface_pipeline(
 		include_str!("../shader/shadows_none.wgsl")
 	};
 
-	let surface = if key.3.is_some() {
+	let surface = if mirrors.is_some() {
 		include_str!("water.wgsl")
 	} else {
 		include_str!("water/plain.wgsl")
@@ -923,15 +1011,17 @@ fn surface_pipeline(
 		multisample: wgpu::MultisampleState::default(),
 		fragment: Some(wgpu::FragmentState {
 			module: &shader,
-			entry_point: Some(if key.3 == Some(Reflection::ScreenSpace) {
+			entry_point: Some(if mirrors == Some(Reflection::ScreenSpace) {
 				"fs_screen"
 			} else {
 				"fs"
 			}),
 			compilation_options: wgpu::PipelineCompilationOptions::default(),
 			targets: &[Some(wgpu::ColorTargetState {
-				format: key.2,
-				blend: key.3.is_some().then_some(wgpu::BlendState::ALPHA_BLENDING),
+				format,
+				blend: mirrors
+					.is_some()
+					.then_some(wgpu::BlendState::ALPHA_BLENDING),
 				write_mask: wgpu::ColorWrites::ALL,
 			})],
 		}),
@@ -940,49 +1030,46 @@ fn surface_pipeline(
 	})
 }
 
-impl Targets {
+impl Surface {
+	/// Whether this can draw what `key` asks for on `gpu`.
+	fn suits(&self, gpu: &Gpu, key: TargetKey) -> bool {
+		self.generation == gpu.generation() && (self.format, self.mirrors) == (key.2, key.3)
+	}
+
+	/// The pipeline for a scene whose shadow maps are laid out as `sun` and its
+	/// surroundings as `strip`, where it has any.
+	fn pipeline(
+		&mut self,
+		gpu: &Gpu,
+		sun: Option<&wgpu::BindGroupLayout>,
+		strip: Option<&wgpu::BindGroupLayout>,
+	) -> &wgpu::RenderPipeline {
+		let kind = (self.format, self.mirrors);
+		let index = usize::from(sun.is_some()) + 2 * usize::from(strip.is_some());
+		self.pipelines[index]
+			.get_or_insert_with(|| surface_pipeline(gpu, kind, &self.layout, sun, strip))
+	}
+
 	fn new(gpu: &Gpu, key: TargetKey, field: Option<&Field>) -> Self {
 		let device = gpu.device();
-		let scene = SampledScene::new(gpu, key.0, key.2, true);
-		let reflection = SampledScene::new(gpu, key.1, key.2, false);
-
-		let layout = surface_layout(device, key.3.is_none());
 		let uniform = device.create_buffer(&wgpu::BufferDescriptor {
 			label: Some("water parameters"),
 			size: size_of::<Params>() as u64,
 			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
 			mapped_at_creation: false,
 		});
-		let sim = field.map(|f| Simulation::new(gpu, f, &uniform));
-		Self {
-			key,
-			scene,
-			reflection,
-			layout,
-			pipelines: [const { None }; 4],
-			uniform,
-			bindings: Default::default(),
-			sim,
-		}
-	}
-
-	fn bind_inputs(&self, gpu: &Gpu, sky: &wgpu::TextureView) -> [wgpu::BindGroup; 2] {
-		let device = gpu.device();
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
 			mag_filter: wgpu::FilterMode::Linear,
 			min_filter: wgpu::FilterMode::Linear,
 			..Default::default()
 		});
-		use wgpu::BindingResource::{Sampler, TextureView};
-
-		let (uniform, layout) = (&self.uniform, &self.layout);
-		let (scene, reflection) = (&self.scene, &self.reflection);
+		let sim = field.map(|f| Simulation::new(gpu, f, &uniform));
 
 		let comparison = device.create_sampler(&wgpu::SamplerDescriptor {
 			compare: Some(wgpu::CompareFunction::LessEqual),
 			..Default::default()
 		});
-		let noise = self.key.3.map(|_| {
+		let noise = key.3.map(|_| {
 			let repeat = device.create_sampler(&wgpu::SamplerDescriptor {
 				address_mode_u: wgpu::AddressMode::Repeat,
 				address_mode_v: wgpu::AddressMode::Repeat,
@@ -992,17 +1079,59 @@ impl Targets {
 			});
 			(lattice(gpu), repeat)
 		});
+
+		Self {
+			generation: gpu.generation(),
+			format: key.2,
+			mirrors: key.3,
+			layout: surface_layout(device, key.3.is_none()),
+			pipelines: [const { None }; 4],
+			noise,
+			uniform,
+			sampler,
+			comparison,
+			sim,
+		}
+	}
+}
+
+impl Targets {
+	fn new(gpu: &Gpu, key: TargetKey, surface: Surface) -> Self {
+		Self {
+			key,
+			scene: SampledScene::new(gpu, key.0, key.2, true),
+			reflection: SampledScene::new(gpu, key.1, key.2, false),
+			bindings: Default::default(),
+			surface,
+		}
+	}
+
+	/// What the surface reads, with `sky` above it, for each state of the waves.
+	fn bind_inputs(&self, gpu: &Gpu, sky: &wgpu::TextureView) -> [wgpu::BindGroup; 2] {
+		use wgpu::BindingResource::{Sampler, TextureView};
+
+		let device = gpu.device();
+		let (scene, reflection) = (&self.scene, &self.reflection);
+		let Surface {
+			layout,
+			noise,
+			uniform,
+			sampler,
+			comparison,
+			sim,
+			..
+		} = &self.surface;
 		std::array::from_fn(|i| {
-			let Some((noise, repeat)) = &noise else {
+			let Some((noise, repeat)) = noise else {
 				return bind(
 					device,
 					layout,
 					&[
 						uniform.as_entire_binding(),
-						Sampler(&sampler),
+						Sampler(sampler),
 						TextureView(&scene.color),
 						TextureView(&scene.attachments.depth),
-						Sampler(&comparison),
+						Sampler(comparison),
 						TextureView(sky),
 					],
 				);
@@ -1013,16 +1142,12 @@ impl Targets {
 				layout,
 				&[
 					uniform.as_entire_binding(),
-					Sampler(&sampler),
+					Sampler(sampler),
 					TextureView(&scene.color),
 					TextureView(&scene.attachments.depth),
 					TextureView(&reflection.color),
 					TextureView(sky),
-					TextureView(
-						self.sim
-							.as_ref()
-							.map_or(&reflection.color, |s| &s.states[i]),
-					),
+					TextureView(sim.as_ref().map_or(&reflection.color, |s| &s.states[i])),
 					TextureView(noise),
 					Sampler(repeat),
 				],
