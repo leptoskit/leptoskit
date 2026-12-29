@@ -227,7 +227,7 @@ fn every_mesh_of_a_face_shares_its_shapes() {
 		targets.iter().filter(|target| target.name == name).count()
 	};
 	assert_eq!(named("jawOpen"), 2);
-	assert!(named("eyeBlinkLeft") == 2 && model.morph_target_names().len() == 7);
+	assert!(named("eyeBlinkLeft") == 2 && model.morph_target_names().len() == 10);
 }
 
 #[test]
@@ -287,6 +287,22 @@ fn blinking_can_be_turned_off_and_needs_the_shapes() {
 	assert_eq!(
 		others.map(|shape| rig.character().face(shape)),
 		[Some(0.0); 4]
+	);
+}
+
+#[test]
+fn a_model_may_write_its_sides_in_short() {
+	let mut rig = standing(&figure::with_short_sides());
+	assert!(watch(&mut rig, "eyeBlink_L", 5.0).contains(&1.0));
+	rig.character_mut().set_blinking(false);
+	rig.character_mut().set_idle_motion(0.0);
+	rig.character_mut().set_face("eyeWideLeft", 1.0, 0.0);
+	rig.seconds(3.0);
+	let names = ["eyeWideLeft", "eyeWide_L", "eyeWide", "eyeWideRight"];
+	assert_eq!(
+		names.map(|shape| rig.character().face(shape)),
+		[Some(0.5), Some(0.5), None, None],
+		"no wider than any other face"
 	);
 }
 

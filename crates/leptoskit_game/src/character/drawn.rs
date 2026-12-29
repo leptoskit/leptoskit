@@ -64,10 +64,12 @@ pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut lepto
 			};
 
 			if most > 0 {
-				let rest = || character.body().shapes.iter().map(|shape| shape.rest);
-				held.faces
-					.entry(node)
-					.or_insert_with(|| DrawnFace::new(rest(), &character.body().eyelids));
+				held.faces.entry(node).or_insert_with(|| {
+					let body = character.body();
+					let rest = body.shapes.iter().map(|shape| shape.rest);
+					let blinks: Vec<_> = body.lids.iter().filter_map(|lids| lids.blink).collect();
+					DrawnFace::new(rest, &blinks)
+				});
 			}
 
 			let Some(face) = held.faces.get_mut(&node) else {
@@ -328,6 +330,7 @@ mod tests {
 			.world_mut()
 			.spawn((Transform3d::from_xyz(0.0, 1.5, 5.0), Camera3d::default()));
 		rig.character(people[0]).set_blinking(false);
+		rig.character(people[0]).set_idle_motion(0.0);
 		rig.character(people[0]).set_face("jawOpen", 0.4, 0.0);
 		let look = |rig: &mut Rig, away: f32, fov_y: f32| {
 			let world = rig.app.world_mut();

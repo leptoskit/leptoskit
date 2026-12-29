@@ -31,8 +31,14 @@ const CHEST: &str = "spine_02";
 const AWAY: f32 = 3.0;
 /// Eyes that look no further than this past something look at it, in metres.
 const ON_IT: f32 = 0.08;
+/// How far up something low is, and something high, in degrees.
+const LOW: f32 = -40.0;
+const HIGH: f32 = 40.0;
 /// Seconds after which everything has turned.
 const SETTLES: f32 = 3.0;
+/// How far down, and how far up, an eye is turned in the head when its lids
+/// went all of the way with it, in radians.
+const LIDS_FOLLOW: [f32; 2] = [0.7, 0.42];
 /// How far away, to the left, and up something is, in metres and degrees.
 const PLACES: [(f32, f32, f32); 5] = [
 	(0.4, 0.0, -40.0),
@@ -88,6 +94,35 @@ fn past(rig: &Rig, target: Vec3) -> [f32; 2] {
 
 fn furthest_past(rig: &Rig, target: Vec3) -> f32 {
 	past(rig, target).into_iter().fold(0.0, f32::max)
+}
+
+/// The weights of the shapes that take the lids of either eye down, and up.
+fn lids(rig: &Rig) -> [[f32; 2]; 2] {
+	["Left", "Right"].map(|side| {
+		["Down", "Up"].map(|way| {
+			let shape = format!("eyeLook{way}{side}");
+			rig.character().face(&shape).unwrap()
+		})
+	})
+}
+
+/// Fails unless the lids of both eyes went as far as the eyes are turned in the
+/// head. Returns how far those of the left one went down, and up.
+fn check_lids(rig: &Rig) -> [f32; 2] {
+	let up = rig.turn("head") * Vec3::Y;
+	let lids = lids(rig);
+
+	for (eye, lids) in EYES.iter().zip(lids) {
+		let down = -(rig.turn(eye) * Vec3::Z).dot(up).asin();
+		let goals = [down / LIDS_FOLLOW[0], -down / LIDS_FOLLOW[1]];
+
+		for (weight, goal) in lids.into_iter().zip(goals) {
+			let goal = goal.clamp(0.0, 1.0);
+			assert!((weight - goal).abs() < 1.0e-3, "{lids:?} at {down} down");
+		}
+	}
+
+	lids[0]
 }
 
 #[test]
@@ -635,6 +670,119 @@ fn someone_who_walks_past_keeps_looking_and_keeps_walking() {
 }
 
 #[test]
+fn lids_go_along_with_eyes_that_look_down_and_up() {
+	for (up, lid) in [(LOW, 0), (HIGH, 1)] {
+		let mut rig = standing();
+		rig.character_mut().set_blinking(false);
+		rig.steps(1);
+		assert_eq!(check_lids(&rig), [0.0; 2], "ahead");
+		let target = beside(&rig, AWAY, 0.0, up);
+		rig.character_mut().look_at(target);
+		let mut most = 0.0_f32;
+
+		for _ in 0..180 {
+			rig.steps(1);
+			let lids = check_lids(&rig);
+			assert_eq!(lids[1 - lid], 0.0, "{lids:?}");
+			most = most.max(lids[lid]);
+		}
+
+		// The head helps in the end, and leaves the eyes less to do.
+		assert!(most > 0.6 && check_lids(&rig)[lid] < most - 0.1, "{most}");
+	}
+
+	// What moves the eyes makes no difference: here they only look about.
+	let character = person(&figure::figure(1.0), &BodyNames::default()).playing("stand");
+	let mut rig = Rig::new(character, still);
+	rig.character_mut().set_blinking(false);
+	let moved = (0..1200).filter(|_| {
+		rig.steps(1);
+		check_lids(&rig) != [0.0; 2]
+	});
+	assert!(moved.count() > 300);
+}
+
+/// Someone who talks with their lids down, over eyes that look ahead.
+fn talking(names: &BodyNames) -> Rig {
+	let body = Arc::new(Body::with_names(&figure::figure(1.0), names).unwrap());
+	let talk = Motions::new().with(&body, &Motion::new("talk")).unwrap();
+	let mut character = Character::new(&body, &Arc::new(talk)).playing("talk");
+	character.set_idle_motion(0.0);
+	character.set_blinking(false);
+	let mut rig = Rig::new(character, still);
+	rig.steps(1);
+
+	rig
+}
+
+#[test]
+fn lids_leave_a_motions_own_look_for_that_of_the_eyes() {
+	let mut rig = talking(&BodyNames::default());
+	assert_eq!(lids(&rig), [[0.0; 2]; 2]);
+
+	// The game's own still goes on top.
+	rig.character_mut().set_face("eyeLookDownLeft", 0.5, 0.0);
+	rig.seconds(0.1);
+	assert_eq!(lids(&rig), [[0.5, 0.0], [0.0; 2]]);
+
+	// Without bones for the eyes, these are the eyes.
+	let rig = talking(&BodyNames {
+		eyes: ["none", "none"].map(Into::into),
+		..BodyNames::default()
+	});
+	assert!(lids(&rig).iter().all(|[down, _]| *down > 0.5));
+}
+
+#[test]
+fn a_blink_shuts_eyes_that_look_down_and_no_further() {
+	let mut rig = standing();
+	rig.steps(1);
+	let target = beside(&rig, 1.0, 0.0, LOW);
+	rig.character_mut().look_at(target);
+	rig.seconds(SETTLES);
+	let (mut shut, mut open) = (0, 0);
+
+	for _ in 0..600 {
+		rig.steps(1);
+		let blink = rig.character().face("eyeBlinkLeft").unwrap();
+		let [down, _] = lids(&rig)[0];
+		assert!(blink + down < 1.0 + 1.0e-6, "{blink} and {down}");
+
+		if blink == 0.0 {
+			assert!(down > 0.3, "{down}");
+			open += 1;
+		} else if blink == 1.0 {
+			assert_eq!(down, 0.0);
+			shut += 1;
+		}
+	}
+
+	assert!(shut > 1 && open > 300, "{shut} shut, {open} open");
+}
+
+#[test]
+fn eyes_that_look_up_are_not_wide() {
+	let mut rig = standing();
+	rig.character_mut().set_blinking(false);
+	rig.character_mut().set_face("eyeWideLeft", 0.5, 0.0);
+	rig.seconds(0.5);
+	assert_eq!(rig.character().face("eyeWideLeft"), Some(0.5));
+	let target = beside(&rig, AWAY, 0.0, HIGH);
+	rig.character_mut().look_at(target);
+	let mut gone = 0;
+
+	for _ in 0..120 {
+		rig.steps(1);
+		let wide = rig.character().face("eyeWideLeft").unwrap();
+		let [_, up] = lids(&rig)[0];
+		assert!(wide <= 0.5 && (up < 0.5 || wide == 0.0), "{wide} at {up}");
+		gone += usize::from(wide == 0.0);
+	}
+
+	assert!(gone > 10, "{gone}");
+}
+
+#[test]
 fn a_face_without_eye_bones_looks_by_its_shapes() {
 	let names = BodyNames {
 		eyes: ["none", "none"].map(Into::into),
@@ -644,7 +792,7 @@ fn a_face_without_eye_bones_looks_by_its_shapes() {
 	character.set_idle_motion(0.0);
 	let mut rig = Rig::new(character, still);
 	rig.steps(1);
-	let up = beside(&rig, AWAY, 0.0, 40.0);
+	let up = beside(&rig, AWAY, 0.0, HIGH);
 	rig.character_mut().look_at(up);
 	let mut most = 0.0_f32;
 
