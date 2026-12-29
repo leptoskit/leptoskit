@@ -4387,6 +4387,57 @@ fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 }
 
 #[test]
+fn local_exposure_lifts_what_lies_in_the_shade() {
+	let Some(gpu) = gpu() else { return };
+
+	if !gpu.capabilities().is_modern() || !gpu.capabilities().supports_hdr_rgba16f_render {
+		return;
+	}
+
+	let mut renderer = renderer(gpu);
+	renderer.set_gpu_profiling(true);
+	spawn(&mut renderer, 1, 1, &fixture::lit_sphere(24, None));
+	renderer.world_mut().apply([
+		Op::SetBackdrop(Backdrop::Color([0.8, 0.8, 0.8, 1.0])),
+		Op::SetLight(Light {
+			intensity: 0.0,
+			ambient: 0.06,
+			..Light::default()
+		}),
+	]);
+	renderer.advance(0.0);
+	// What the sky and the ball in front of it look like, and what drew them.
+	let mut shown = |local_exposure, anti_aliasing| {
+		let config = PostProcessConfig {
+			hdr: true,
+			local_exposure,
+			anti_aliasing,
+			..PostProcessConfig::default()
+		};
+		renderer.world_mut().apply([Op::SetPostProcess(config)]);
+		let picture = draw(&mut renderer);
+		let passes = &renderer.last_frame_profile().pass_names;
+		let is_local = passes.iter().any(|name| name == "local_exposure");
+		assert_eq!(is_local, local_exposure.is_some());
+		(picture.at(2, 2)[0], picture.at(SIZE / 2, SIZE / 2)[0])
+	};
+
+	for anti_aliasing in [AntiAliasing::Samples, AntiAliasing::OverTime] {
+		let (sky, ball) = shown(None, anti_aliasing);
+		let (lifted_sky, lifted_ball) = shown(Some(LocalExposure::natural()), anti_aliasing);
+		assert!(
+			lifted_ball > ball + 20,
+			"the ball went from {ball} to {lifted_ball}"
+		);
+		assert!(
+			lifted_sky.abs_diff(sky) <= 6,
+			"the sky went from {sky} to {lifted_sky}"
+		);
+		assert_eq!(shown(None, anti_aliasing), (sky, ball));
+	}
+}
+
+#[test]
 fn gpu_baked_hdr_ibl_and_ar_probe_tint_surface() {
 	let Some(gpu) = gpu() else { return };
 
@@ -4462,6 +4513,7 @@ fn protocol_round_trips_modern_lighting_shadows_post_and_probe_ops() {
 				key_value: 0.18,
 			},
 			anti_aliasing: AntiAliasing::OverTime,
+			local_exposure: Some(LocalExposure::natural()),
 		}),
 		Op::SetPunctualLights(vec![
 			PunctualLight::point([1.0, 2.0, 3.0], [1.0, 0.8, 0.6], 10.0, 8.0),

@@ -368,6 +368,43 @@ Every frame then looks at another place in each pixel. Where the picture stands 
 - A hair much thinner than a pixel still fades a little while it moves.
 - It works in a window, and in a browser with WebGPU. With WebGL2, with a relief-print style, and where the view is transparent, a scene keeps its four samples.
 
+### See into the shade
+
+Look at a hut with the low sun behind it, and you see its dark roof and the bright sky at once. A picture can't show both: with an exposure for the sky the roof is black, and with one for the roof the sky is white. Photographers brighten the dark parts of a print by hand. Local exposure does that in every frame:
+
+```rust
+use leptoskit::game::Render3dSettings;
+use leptoskit::game::leptoskit_3d::LocalExposure;
+
+let settings = world.get_or_insert_default::<Render3dSettings>();
+settings.post_process.hdr = true;
+settings.post_process.local_exposure = Some(LocalExposure::natural());
+```
+
+Shade is lifted by up to one and a half stops, and the sky and the sun stay as they were. It goes by how bright the surroundings of each pixel are, so small contrasts stay, and nothing glows along the edge of a roof.
+
+`LocalExposure::natural()` was fitted to a creek at dawn and to a square at noon. To change it, count in stops from middle grey, where every stop is twice the light:
+
+```rust
+use leptoskit::game::leptoskit_3d::LiftCurve;
+use leptoskit::game::leptoskit_3d::LocalExposure;
+
+let night = LocalExposure {
+	// Surroundings 4 stops below middle grey are lifted by 1 stop, those at 1 below
+	// it by nothing.
+	lift: LiftCurve::new(&[[-4.0, 1.0], [-1.0, 0.0]]),
+	..LocalExposure::natural()
+};
+```
+
+- **`lift`** is how much things are lifted, by how bright their surroundings are. A negative number makes them darker. A curve has up to eight points.
+- **`limits`** are the most stops by which anything is changed, down and up.
+- **`detail`** makes small contrasts stronger, or weaker below 0. It fades out between the last two points of the curve.
+- **`radius`** is how far surroundings reach, as a share of the picture's width.
+- **`edge`** is how many stops apart two parts are for one not to count as the other's surroundings.
+
+It costs about 0.25 ms a frame at 2560×1440 on an M4. It works in a window, and in a browser with WebGPU. With WebGL2 the picture stays as it is without it.
+
 ### Match a picture from Blender
 
 If you model and light a scene in Blender, you want to know how near the game's picture is. That only shows when both turn light into screen colours in the same way. In Blender, choose the view `AgX` and the look `Medium High Contrast` under Color Management, then give the game the same tone curve:

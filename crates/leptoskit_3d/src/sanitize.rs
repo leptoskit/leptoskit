@@ -2,6 +2,7 @@
 //! and for the scenes and files they build. The host sanitizes every op
 //! before applying it.
 
+use crate::local_exposure::LocalExposure;
 use crate::protocol::*;
 
 /// The largest encoded batch of ops, in bytes.
@@ -108,6 +109,14 @@ pub const MAX_PUNCTUAL_LIGHTS: usize = 1024;
 pub const MAX_CSM_RESOLUTION: u32 = 4096;
 /// The narrowest Cascaded Shadow Map per cascade, in texels.
 pub const MIN_CSM_RESOLUTION: u32 = 256;
+
+/// The furthest from middle grey that a [`LiftCurve`](crate::LiftCurve) tells
+/// apart, in stops. Half floats end sooner.
+const MAX_STOPS: f32 = 20.0;
+/// The most stops that local exposure changes anything by.
+const MAX_LIFT: f32 = 8.0;
+/// The least share of a picture's width that counts as surroundings.
+const MIN_SURROUNDINGS: f32 = 0.005;
 
 /// A finite value clamped to `[min, max]`; an infinity or NaN becomes the
 /// bound closest to zero.
@@ -584,6 +593,7 @@ impl PostProcessConfig {
 			hdr: self.hdr,
 			tonemap: self.tonemap,
 			anti_aliasing: self.anti_aliasing,
+			local_exposure: self.local_exposure.map(LocalExposure::sanitized),
 			bloom: BloomConfig {
 				enabled: self.bloom.enabled,
 				threshold: bounded(self.bloom.threshold, 0.0, MAX_INTENSITY),
@@ -603,6 +613,28 @@ impl PostProcessConfig {
 				),
 				key_value: bounded(self.auto_exposure.key_value, 0.01, 2.0),
 			},
+		}
+	}
+}
+
+impl LocalExposure {
+	/// Bounds every number, and puts the curve's points in order.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		Self {
+			lift: self.lift.map(|[stop, lift]| {
+				[
+					bounded(stop, -MAX_STOPS, MAX_STOPS),
+					bounded(lift, -MAX_LIFT, MAX_LIFT),
+				]
+			}),
+			limits: [
+				bounded(self.limits[0], -MAX_LIFT, 0.0),
+				bounded(self.limits[1], 0.0, MAX_LIFT),
+			],
+			detail: bounded(self.detail, -1.0, MAX_LIFT),
+			radius: bounded(self.radius, MIN_SURROUNDINGS, 0.5),
+			edge: bounded(self.edge, 0.05, MAX_STOPS),
 		}
 	}
 }

@@ -16,6 +16,10 @@ use crate::graph::TransientTextureDesc;
 use crate::graph::TransientTexturePool;
 use crate::protocol::PostProcessConfig;
 
+mod local_exposure;
+use local_exposure::LocalExposurePass;
+pub use local_exposure::local_exposure_shader_source;
+
 /// WGSL source of the HDR post-processing shader (exposed for multi-backend validation).
 #[must_use]
 pub const fn post_shader_source() -> &'static str {
@@ -56,6 +60,8 @@ pub(crate) struct HdrPostProcessor {
 	exposure_buf: wgpu::Buffer,
 	black_dummy_view: wgpu::TextureView,
 	exposure_initialized: bool,
+	/// While the scene asks for it.
+	local_exposure: Option<LocalExposurePass>,
 }
 
 impl HdrPostProcessor {
@@ -198,6 +204,7 @@ impl HdrPostProcessor {
 			exposure_buf,
 			black_dummy_view,
 			exposure_initialized: false,
+			local_exposure: None,
 		})
 	}
 
@@ -281,6 +288,10 @@ impl HdrPostProcessor {
 				&[],
 				true,
 			);
+		}
+
+		if config.local_exposure.is_some() {
+			graph.add_pass("local_exposure", PassKind::Render, &[hdr_res], &[], true);
 		}
 
 		let mut composite_reads = vec![hdr_res];
@@ -434,7 +445,7 @@ impl HdrPostProcessor {
 				let ts = profiler
 					.as_deref_mut()
 					.and_then(|p| p.render_pass_timestamps(format!("bloom_down_{i}")));
-				draw_fullscreen(encoder, dst_view, pipeline, &bg, ts);
+				draw_fullscreen(encoder, dst_view, pipeline, &[&bg], ts);
 				src_view = dst_view;
 
 				src_w = dst_w;
@@ -470,7 +481,7 @@ impl HdrPostProcessor {
 					let ts = profiler
 						.as_deref_mut()
 						.and_then(|p| p.render_pass_timestamps(format!("bloom_up_{target_level}")));
-					draw_fullscreen(encoder, dst_view, &self.upsample_pipeline, &bg, ts);
+					draw_fullscreen(encoder, dst_view, &self.upsample_pipeline, &[&bg], ts);
 
 					lower_view = dst_view;
 					lower_w = dst_w;
@@ -516,6 +527,23 @@ impl HdrPostProcessor {
 			usage: wgpu::BufferUsages::UNIFORM,
 		});
 		let bg = self.create_post_bg(device, &pbuf, hdr_view, bloom_final_view);
+
+		if let Some(settings) = &config.local_exposure {
+			let local = self
+				.local_exposure
+				.get_or_insert_with(|| LocalExposurePass::new(device, &self.post_bgl));
+			let steps_profiler = profiler.as_deref_mut();
+			local.record(gpu, encoder, &bg, settings, size, steps_profiler);
+
+			let (pipeline, surroundings) = local.composite(device, target_format);
+			let timestamps = profiler.and_then(|p| p.render_pass_timestamps("hdr_composite"));
+			let groups = [&bg, surroundings];
+			draw_fullscreen(encoder, target_view, pipeline, &groups, timestamps);
+
+			return;
+		}
+
+		self.local_exposure = None;
 		let composite_pipeline = self
 			.composite_pipelines
 			.entry(target_format)
@@ -530,7 +558,7 @@ impl HdrPostProcessor {
 				)
 			});
 		let ts = profiler.and_then(|p| p.render_pass_timestamps("hdr_composite"));
-		draw_fullscreen(encoder, target_view, composite_pipeline, &bg, ts);
+		draw_fullscreen(encoder, target_view, composite_pipeline, &[&bg], ts);
 	}
 
 	fn create_post_bg(
@@ -573,7 +601,7 @@ fn draw_fullscreen(
 	encoder: &mut wgpu::CommandEncoder,
 	target: &wgpu::TextureView,
 	pipeline: &wgpu::RenderPipeline,
-	bind_group: &wgpu::BindGroup,
+	bind_groups: &[&wgpu::BindGroup],
 	timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) {
 	let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -593,7 +621,11 @@ fn draw_fullscreen(
 		multiview_mask: None,
 	});
 	pass.set_pipeline(pipeline);
-	pass.set_bind_group(0, bind_group, &[]);
+
+	for (index, group) in (0..).zip(bind_groups) {
+		pass.set_bind_group(index, *group, &[]);
+	}
+
 	pass.draw(0..3, 0..1);
 }
 
