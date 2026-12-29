@@ -75,6 +75,8 @@ mod renderer;
 #[cfg(feature = "renderer")]
 pub mod screen_space;
 #[cfg(feature = "renderer")]
+mod shader;
+#[cfg(feature = "renderer")]
 mod tangent;
 #[cfg(feature = "renderer")]
 mod upload;

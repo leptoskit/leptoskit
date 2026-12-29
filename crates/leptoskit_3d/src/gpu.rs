@@ -12,6 +12,7 @@ use std::sync::Weak;
 
 use crate::asset::Asset;
 use crate::environment;
+use crate::shader::MeshShader;
 use crate::upload::GpuAsset;
 
 pub use leptoskit_gpu::Backend;
@@ -480,122 +481,12 @@ pub(crate) struct ForwardPlusShared {
 	mesh_shader: wgpu::ShaderModule,
 }
 
-/// Generates the hardware `MULTIVIEW` stereo variant of `shader.wgsl`, reading
-/// `@builtin(view_index)` in every vertex stage and forwarding it flat to
-/// every fragment stage so both eyes share one render pass and one draw stream.
-///
-/// Kept as a deterministic source transform so mono and stereo shaders never
-/// drift and `shader.wgsl` stays strictly WebGL2 / GLES 3.0 compatible.
+/// The mesh shader for hardware `MULTIVIEW` stereo: every entry point reads
+/// `@builtin(view_index)`, so both eyes share one render pass and one draw
+/// stream.
 #[must_use]
 pub fn multiview_shader_source() -> String {
-	let base = include_str!("shader.wgsl");
-	let mut src = base
-		.replace(
-			"\t// Print: [paper.rgb, knockout_px]. Zero in PBR and Toon.\n\tprint_paper: vec4<f32>,\n}",
-			"\t// Print: [paper.rgb, knockout_px]. Zero in PBR and Toon.\n\tprint_paper: vec4<f32>,\n\tpad_stereo: vec4<f32>,\n}\n\nstruct StereoGlobals {\n\tviews: array<Globals, 2>,\n}",
-		)
-		.replace(
-			"@group(0) @binding(0) var<uniform> globals: Globals;",
-			"@group(0) @binding(0) var<uniform> stereo_globals: StereoGlobals;\nvar<private> active_view: u32 = 0u;",
-		)
-		.replace("globals.", "stereo_globals.views[active_view].");
-
-	// Add flat view_idx varying to all four varying structs and initialize it.
-	for (needle, replacement) in [
-		(
-			"\t@location(11) tangent: vec4<f32>,\n}",
-			"\t@location(11) tangent: vec4<f32>,\n\t@location(12) @interpolate(flat) view_idx: u32,\n}",
-		),
-		(
-			"\tout.tangent = tangent;\n\treturn out;",
-			"\tout.tangent = tangent;\n\tout.view_idx = active_view;\n\treturn out;",
-		),
-		(
-			"struct OutlineVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n}",
-			"struct OutlineVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n\t@location(2) @interpolate(flat) view_idx: u32,\n}",
-		),
-		(
-			"fn outline(world: vec4<f32>, normal: vec3<f32>, local: vec3<f32>, ink: vec4<f32>, vertex_weight: f32, params_z: u32) -> OutlineVaryings {\n\tvar out: OutlineVaryings;",
-			"fn outline(world: vec4<f32>, normal: vec3<f32>, local: vec3<f32>, ink: vec4<f32>, vertex_weight: f32, params_z: u32) -> OutlineVaryings {\n\tvar out: OutlineVaryings;\n\tout.view_idx = active_view;",
-		),
-		(
-			"struct KnockoutVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n\t@location(2) uv: vec2<f32>,\n\t@location(3) alpha: f32,\n}",
-			"struct KnockoutVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n\t@location(2) uv: vec2<f32>,\n\t@location(3) alpha: f32,\n\t@location(4) @interpolate(flat) view_idx: u32,\n}",
-		),
-		(
-			"\tvar out: KnockoutVaryings;\n\tout.color = stereo_globals.views[active_view].print_paper.rgb;",
-			"\tvar out: KnockoutVaryings;\n\tout.view_idx = active_view;\n\tout.color = stereo_globals.views[active_view].print_paper.rgb;",
-		),
-		(
-			"struct ShadowVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) local: vec2<f32>,\n\t@location(1) opacity: f32,\n\t@location(2) view_depth: f32,\n}",
-			"struct ShadowVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) local: vec2<f32>,\n\t@location(1) opacity: f32,\n\t@location(2) view_depth: f32,\n\t@location(3) @interpolate(flat) view_idx: u32,\n}",
-		),
-		(
-			"\tout.view_depth = -(stereo_globals.views[active_view].view * world).z;\n\treturn out;\n}\n\n@fragment\nfn fs_shadow",
-			"\tout.view_depth = -(stereo_globals.views[active_view].view * world).z;\n\tout.view_idx = active_view;\n\treturn out;\n}\n\n@fragment\nfn fs_shadow",
-		),
-		// Inject @builtin(view_index) into all 7 vertex entry points.
-		(
-			"fn vs_static(vertex: Vertex, instance: Instance) -> Varyings {",
-			"fn vs_static(vertex: Vertex, instance: Instance, @builtin(view_index) mv_view: u32) -> Varyings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance) -> Varyings {",
-			"fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance, @builtin(view_index) mv_view: u32) -> Varyings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_outline_static(vertex: OutlineVertex, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>) -> OutlineVaryings {",
-			"fn vs_outline_static(vertex: OutlineVertex, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> OutlineVaryings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_outline_skinned(vertex: OutlineVertex, skin: Skin, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>) -> OutlineVaryings {",
-			"fn vs_outline_skinned(vertex: OutlineVertex, skin: Skin, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> OutlineVaryings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_knockout_static(vertex: KnockoutVertex, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>) -> KnockoutVaryings {",
-			"fn vs_knockout_static(vertex: KnockoutVertex, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> KnockoutVaryings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_knockout_skinned(vertex: KnockoutVertex, skin: Skin, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>) -> KnockoutVaryings {",
-			"fn vs_knockout_skinned(vertex: KnockoutVertex, skin: Skin, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> KnockoutVaryings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_shadow(@builtin(vertex_index) index: u32, instance: ShadowInstance) -> ShadowVaryings {",
-			"fn vs_shadow(@builtin(vertex_index) index: u32, instance: ShadowInstance, @builtin(view_index) mv_view: u32) -> ShadowVaryings {\n\tactive_view = mv_view;",
-		),
-		// Restore active_view in all 6 fragment entry points.
-		(
-			"fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {",
-			"fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-		(
-			"fn fs_outline(in: OutlineVaryings) -> @location(0) vec4<f32> {",
-			"fn fs_outline(in: OutlineVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-		(
-			"fn fs_outline_solid(in: OutlineVaryings) -> @location(0) vec4<f32> {",
-			"fn fs_outline_solid(in: OutlineVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-		(
-			"fn fs_knockout(in: KnockoutVaryings) -> @location(0) vec4<f32> {",
-			"fn fs_knockout(in: KnockoutVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-		(
-			"fn fs_knockout_solid(in: KnockoutVaryings) -> @location(0) vec4<f32> {",
-			"fn fs_knockout_solid(in: KnockoutVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-		(
-			"fn fs_shadow(in: ShadowVaryings) -> @location(0) vec4<f32> {",
-			"fn fs_shadow(in: ShadowVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-	] {
-		debug_assert!(
-			src.contains(needle),
-			"multiview shader anchor missing: {needle}"
-		);
-		src = src.replacen(needle, replacement, 1);
-	}
-	src
+	MeshShader::Stereo.source()
 }
 
 /// What a device's renderers share.
@@ -836,7 +727,7 @@ impl Shared {
 			});
 		let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_3d meshes"),
-			source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+			source: wgpu::ShaderSource::Wgsl(MeshShader::Forward.source().into()),
 		});
 		let background_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_3d background"),

@@ -1,6 +1,6 @@
 // Depth-only Cascaded Shadow Map (CSM) and local spotlight shadow atlas vertex shader.
 // Reuses the exact Vertex, Skin, Instance, per-frame data texture, and morph delta
-// texture layouts of `shader.wgsl` so zero extra geometry buffers are needed.
+// texture layouts of `shader/vertex.wgsl` so zero extra geometry buffers are needed.
 
 const NONE: u32 = 0xffffffffu;
 const DATA_WIDTH: u32 = 1024u;
