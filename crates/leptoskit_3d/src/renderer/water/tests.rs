@@ -267,6 +267,12 @@ fn a_stroke_sheds_bubbles_on_both_sides_then_expires() {
 			}
 			let sim = water.targets.as_ref().unwrap().sim.as_ref().unwrap();
 			let cells = read_half(gpu, &sim.states[sim.index]);
+			// A paddle redistributes the surface. It must not pump water
+			// into the patch while its two vortices spin down.
+			let mean = cells.iter().map(|c| c[0]).sum::<f32>() / cells.len() as f32;
+			let peak = cells.iter().map(|c| c[0].abs()).fold(0., f32::max);
+			eprintln!("Paddle after 0.5 s: mean {mean} m, peak {peak} m");
+			assert!(peak > 0.0005 && mean.abs() < 0.00002);
 			let sums = cells
 				.chunks_exact(cells.len() / 2)
 				.map(|half| half.iter().map(|c| c[2]).sum::<f32>());
