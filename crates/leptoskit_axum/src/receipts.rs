@@ -48,6 +48,7 @@ pub struct ReceiptSigner {
 	signing_key: Arc<SigningKey>,
 	key_id: Arc<str>,
 	release_id: Arc<str>,
+	release_header: Option<HeaderValue>,
 	ttl_seconds: u64,
 	max_body_bytes: usize,
 }
@@ -69,10 +70,13 @@ impl ReceiptSigner {
 	#[must_use]
 	pub fn new(signing_key: SigningKey, release_id: impl Into<String>) -> Self {
 		let key_id = hex_encode(signing_key.verifying_key().as_bytes());
+		let release_str = release_id.into();
+		let release_header = HeaderValue::from_str(&release_str).ok();
 		Self {
 			signing_key: Arc::new(signing_key),
 			key_id: Arc::from(key_id),
-			release_id: Arc::from(release_id.into()),
+			release_id: Arc::from(release_str),
+			release_header,
 			ttl_seconds: DEFAULT_RECEIPT_TTL_SECONDS,
 			max_body_bytes: DEFAULT_MAX_RECEIPT_BODY_BYTES,
 		}
@@ -130,26 +134,26 @@ pub async fn signed_receipts_middleware(
 			.into_response();
 	};
 
-	let method = parts.method.as_str().to_owned();
-	let target = parts
-		.uri
-		.path_and_query()
-		.map_or_else(|| String::from("/"), ToString::to_string);
-	let nonce = parts
-		.headers
-		.get(HEADER_NONCE)
-		.and_then(|value| value.to_str().ok())
-		.map(str::to_owned);
+	// `Method`, `Uri`, and `HeaderValue` are refcounted / inline handles,
+	// avoiding per-request heap string allocations across `next.run`.
+	let method = parts.method.clone();
+	let uri = parts.uri.clone();
+	let nonce_header = parts.headers.get(HEADER_NONCE).cloned();
 
 	let rebuilt_request = Request::from_parts(parts, Body::from(request_bytes.clone()));
 	let response = next.run(rebuilt_request).await;
 
+	let target = uri
+		.path_and_query()
+		.map_or("/", axum::http::uri::PathAndQuery::as_str);
+	let nonce = nonce_header.as_ref().and_then(|value| value.to_str().ok());
+
 	sign_response(
 		&signer,
-		&method,
-		&target,
+		method.as_str(),
+		target,
 		&request_bytes,
-		nonce.as_deref(),
+		nonce,
 		response,
 	)
 	.await
@@ -196,7 +200,13 @@ async fn sign_response(
 			.into_response();
 	};
 
-	if insert_receipt_headers(&mut resp_parts.headers, &receipt).is_err() {
+	if insert_receipt_headers(
+		&mut resp_parts.headers,
+		&receipt,
+		signer.release_header.as_ref(),
+	)
+	.is_err()
+	{
 		return (
 			StatusCode::INTERNAL_SERVER_ERROR,
 			"failed to encode signed receipt headers",
@@ -210,15 +220,19 @@ async fn sign_response(
 fn insert_receipt_headers(
 	headers: &mut axum::http::HeaderMap,
 	signed: &leptoskit_codepush::verify::SignedReceiptHeaders,
+	cached_release: Option<&HeaderValue>,
 ) -> Result<(), axum::http::header::InvalidHeaderValue> {
 	headers.insert(
 		HeaderName::from_static(HEADER_CONTENT_DIGEST),
 		HeaderValue::from_str(&signed.content_digest)?,
 	);
-	headers.insert(
-		HeaderName::from_static(HEADER_RELEASE),
-		HeaderValue::from_str(&signed.release_id)?,
-	);
+
+	let release_val = match cached_release {
+		Some(value) => value.clone(),
+		None => HeaderValue::from_str(&signed.release_id)?,
+	};
+
+	headers.insert(HeaderName::from_static(HEADER_RELEASE), release_val);
 	headers.insert(
 		HeaderName::from_static(HEADER_REQUEST_DIGEST),
 		HeaderValue::from_str(&signed.request_digest)?,

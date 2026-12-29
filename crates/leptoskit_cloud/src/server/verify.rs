@@ -13,13 +13,17 @@ use ed25519_dalek::SigningKey;
 use ed25519_dalek::VerifyingKey;
 use leptoskit_axum::axum::Json;
 use leptoskit_axum::axum::Router;
+use leptoskit_axum::axum::body::Body;
+use leptoskit_axum::axum::body::Bytes;
 use leptoskit_axum::axum::extract::Query;
 use leptoskit_axum::axum::extract::State;
 use leptoskit_axum::axum::http::HeaderMap;
+use leptoskit_axum::axum::http::HeaderName;
 use leptoskit_axum::axum::http::HeaderValue;
 use leptoskit_axum::axum::http::StatusCode;
 use leptoskit_axum::axum::http::header;
 use leptoskit_axum::axum::response::IntoResponse;
+use leptoskit_axum::axum::response::Response;
 use leptoskit_axum::axum::routing::get;
 use leptoskit_codepush::verify::ConsistencyProof;
 use leptoskit_codepush::verify::DsseEnvelope;
@@ -165,10 +169,20 @@ pub enum CloudWitnessError {
 	Internal(String),
 }
 
+const HEADER_WITNESS_KEY: HeaderName = HeaderName::from_static("x-leptoskit-witness-key");
+
+struct CachedOriginRecord {
+	record: Arc<WitnessedOriginRecord>,
+	attestation_json: Bytes,
+	transparency_json: Bytes,
+	trust_score_json: Option<Bytes>,
+}
+
 struct WitnessState {
 	log: MerkleLog,
 	latest_checkpoint: Option<SignedCheckpoint>,
-	records: BTreeMap<String, WitnessedOriginRecord>,
+	latest_checkpoint_json: Option<Bytes>,
+	records: BTreeMap<String, CachedOriginRecord>,
 }
 
 /// Edge-owned witness signer and append-only Merkle transparency log for
@@ -176,6 +190,8 @@ struct WitnessState {
 pub struct CloudWitnessService {
 	cloud_origin: String,
 	signing_key: SigningKey,
+	key_id: String,
+	key_id_header: HeaderValue,
 	trusted_builder_keys: Vec<VerifyingKey>,
 	attestation_ttl_secs: u64,
 	state: RwLock<WitnessState>,
@@ -185,7 +201,7 @@ impl std::fmt::Debug for CloudWitnessService {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("CloudWitnessService")
 			.field("cloud_origin", &self.cloud_origin)
-			.field("key_id", &self.key_id())
+			.field("key_id", &self.key_id)
 			.finish_non_exhaustive()
 	}
 }
@@ -200,14 +216,21 @@ impl CloudWitnessService {
 			config.attestation_ttl_secs
 		};
 
+		let key_id = hex::encode(config.signing_key.verifying_key().as_bytes());
+		let key_id_header =
+			HeaderValue::from_str(&key_id).expect("lowercase hex key_id is always valid ASCII");
+
 		Self {
 			cloud_origin: config.cloud_origin,
 			signing_key: config.signing_key,
+			key_id,
+			key_id_header,
 			trusted_builder_keys: config.trusted_builder_keys,
 			attestation_ttl_secs: ttl,
 			state: RwLock::new(WitnessState {
 				log: MerkleLog::new(),
 				latest_checkpoint: None,
+				latest_checkpoint_json: None,
 				records: BTreeMap::new(),
 			}),
 		}
@@ -223,7 +246,7 @@ impl CloudWitnessService {
 	/// Lowercase hex key identifier of the witness verifying key.
 	#[must_use]
 	pub fn key_id(&self) -> String {
-		hex::encode(self.signing_key.verifying_key().as_bytes())
+		self.key_id.clone()
 	}
 
 	/// Verifies the build provenance bundle, drives [`CloudVerificationMachine`]
@@ -311,11 +334,12 @@ impl CloudWitnessService {
 		let envelope_bytes = serde_json::to_vec(&attestation_envelope)
 			.map_err(|err| CloudWitnessError::Internal(err.to_string()))?;
 		let attestation_sha256 = sha256_prefixed(&envelope_bytes);
+		let attestation_json = Bytes::from(envelope_bytes);
 
 		machine.apply(
 			CloudVerificationEvent::SignEdgeWitness {
 				attestation_sha256: attestation_sha256.clone(),
-				witness_key_id: self.key_id(),
+				witness_key_id: self.key_id.clone(),
 			},
 			req.now_unix,
 		)?;
@@ -324,7 +348,7 @@ impl CloudWitnessService {
 			.state
 			.write()
 			.map_err(|_| CloudWitnessError::Internal("witness state lock poisoned".to_owned()))?;
-		let leaf_index = state.log.append(&envelope_bytes);
+		let leaf_index = state.log.append(&attestation_json);
 		let tree_size = state.log.len();
 		let checkpoint = state
 			.log
@@ -350,6 +374,13 @@ impl CloudWitnessService {
 			checkpoint: checkpoint.clone(),
 			inclusion,
 		};
+		let transparency_json = serde_json::to_vec(&transparency)
+			.map(Bytes::from)
+			.map_err(|err| CloudWitnessError::Internal(err.to_string()))?;
+		let checkpoint_json = serde_json::to_vec(&checkpoint)
+			.map(Bytes::from)
+			.map_err(|err| CloudWitnessError::Internal(err.to_string()))?;
+
 		let record = WitnessedOriginRecord {
 			attestation,
 			attestation_envelope,
@@ -360,7 +391,16 @@ impl CloudWitnessService {
 		};
 
 		state.latest_checkpoint = Some(checkpoint);
-		state.records.insert(normalized_origin, record.clone());
+		state.latest_checkpoint_json = Some(checkpoint_json);
+		state.records.insert(
+			normalized_origin,
+			CachedOriginRecord {
+				record: Arc::new(record.clone()),
+				attestation_json,
+				transparency_json,
+				trust_score_json: None,
+			},
+		);
 		drop(state);
 
 		Ok(record)
@@ -380,26 +420,34 @@ impl CloudWitnessService {
 		origin: &str,
 		report: TrustScoreReport,
 	) -> Result<TrustScoreReport, CloudWitnessError> {
+		let witnessed = report.with_authority(TrustAuthority::PlatformWitnessed);
+		let trust_score_json = serde_json::to_vec(&witnessed)
+			.map(Bytes::from)
+			.map_err(|err| CloudWitnessError::Internal(err.to_string()))?;
+
 		let mut state = self
 			.state
 			.write()
 			.map_err(|_| CloudWitnessError::Internal("witness state lock poisoned".to_owned()))?;
 		let normalized = normalize_origin(origin);
-		let https_form = format!("https://{normalized}");
+		let https_form = (!normalized.starts_with("https://")
+			&& !normalized.starts_with("http://"))
+		.then(|| format!("https://{normalized}"));
 		let key = if state.records.contains_key(&normalized) {
 			normalized
-		} else if state.records.contains_key(&https_form) {
-			https_form
+		} else if let Some(https_key) = https_form
+			&& state.records.contains_key(&https_key)
+		{
+			https_key
 		} else {
 			return Err(CloudWitnessError::Internal(format!(
 				"no witnessed record exists for origin `{origin}`"
 			)));
 		};
 
-		let witnessed = report.with_authority(TrustAuthority::PlatformWitnessed);
-
-		if let Some(record) = state.records.get_mut(&key) {
-			record.trust_score = Some(witnessed.clone());
+		if let Some(cached) = state.records.get_mut(&key) {
+			Arc::make_mut(&mut cached.record).trust_score = Some(witnessed.clone());
+			cached.trust_score_json = Some(trust_score_json);
 		}
 
 		drop(state);
@@ -411,14 +459,7 @@ impl CloudWitnessService {
 	#[must_use]
 	pub fn record_for_origin(&self, origin: &str) -> Option<WitnessedOriginRecord> {
 		let state = self.state.read().ok()?;
-		let normalized = normalize_origin(origin);
-
-		if let Some(record) = state.records.get(&normalized) {
-			return Some(record.clone());
-		}
-
-		let https_form = format!("https://{normalized}");
-		state.records.get(&https_form).cloned()
+		lookup_cached_origin(&state.records, origin).map(|cached| (*cached.record).clone())
 	}
 
 	/// Returns the latest signed Merkle transparency checkpoint, if at least
@@ -447,6 +488,44 @@ impl CloudWitnessService {
 			.consistency_proof(from_size, to_size)
 			.map_err(|err| CloudWitnessError::Transparency(err.to_string()))
 	}
+
+	fn attestation_bytes_for_origin(&self, origin: &str) -> Option<Bytes> {
+		let state = self.state.read().ok()?;
+		lookup_cached_origin(&state.records, origin).map(|cached| cached.attestation_json.clone())
+	}
+
+	fn transparency_bytes_for_origin(&self, origin: &str) -> Option<Bytes> {
+		let state = self.state.read().ok()?;
+		lookup_cached_origin(&state.records, origin).map(|cached| cached.transparency_json.clone())
+	}
+
+	fn trust_score_bytes_for_origin(&self, origin: &str) -> Option<Bytes> {
+		let state = self.state.read().ok()?;
+		lookup_cached_origin(&state.records, origin)
+			.and_then(|cached| cached.trust_score_json.clone())
+	}
+
+	fn latest_checkpoint_bytes(&self) -> Option<Bytes> {
+		self.state.read().ok()?.latest_checkpoint_json.clone()
+	}
+}
+
+fn lookup_cached_origin<'a>(
+	records: &'a BTreeMap<String, CachedOriginRecord>,
+	origin: &str,
+) -> Option<&'a CachedOriginRecord> {
+	let normalized = normalize_origin(origin);
+
+	if let Some(cached) = records.get(&normalized) {
+		return Some(cached);
+	}
+
+	if normalized.starts_with("https://") || normalized.starts_with("http://") {
+		return None;
+	}
+
+	let https_form = format!("https://{normalized}");
+	records.get(&https_form)
 }
 
 #[derive(Deserialize)]
@@ -482,101 +561,83 @@ pub fn cloud_attestation_router(witness: Arc<CloudWitnessService>) -> Router {
 		.with_state(witness)
 }
 
-async fn get_cloud_attestation(
-	State(witness): State<Arc<CloudWitnessService>>,
-	Query(query): Query<OriginQuery>,
-	headers: HeaderMap,
-) -> impl IntoResponse {
-	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
-		return StatusCode::BAD_REQUEST.into_response();
-	};
-	let Some(record) = witness.record_for_origin(&origin) else {
-		return StatusCode::NOT_FOUND.into_response();
-	};
-
-	let mut response_headers = HeaderMap::new();
-	response_headers.insert(
+fn json_bytes_response(body: Bytes, witness_key: Option<HeaderValue>, nosniff: bool) -> Response {
+	let mut response = Response::new(Body::from(body));
+	let headers = response.headers_mut();
+	headers.insert(
+		header::CONTENT_TYPE,
+		HeaderValue::from_static("application/json"),
+	);
+	headers.insert(
 		header::CACHE_CONTROL,
 		HeaderValue::from_static("no-store, max-age=0"),
 	);
 
-	if let Ok(key_val) = HeaderValue::from_str(&witness.key_id()) {
-		response_headers.insert("x-leptoskit-witness-key", key_val);
+	if nosniff {
+		headers.insert(
+			header::X_CONTENT_TYPE_OPTIONS,
+			HeaderValue::from_static("nosniff"),
+		);
 	}
 
-	(
-		StatusCode::OK,
-		response_headers,
-		Json(record.attestation_envelope),
-	)
-		.into_response()
+	if let Some(key_val) = witness_key {
+		headers.insert(HEADER_WITNESS_KEY, key_val);
+	}
+
+	response
+}
+
+async fn get_cloud_attestation(
+	State(witness): State<Arc<CloudWitnessService>>,
+	Query(query): Query<OriginQuery>,
+	headers: HeaderMap,
+) -> Response {
+	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
+		return StatusCode::BAD_REQUEST.into_response();
+	};
+	let Some(body) = witness.attestation_bytes_for_origin(&origin) else {
+		return StatusCode::NOT_FOUND.into_response();
+	};
+
+	json_bytes_response(body, Some(witness.key_id_header.clone()), false)
 }
 
 async fn get_transparency(
 	State(witness): State<Arc<CloudWitnessService>>,
 	Query(query): Query<OriginQuery>,
 	headers: HeaderMap,
-) -> impl IntoResponse {
+) -> Response {
 	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
 		return StatusCode::BAD_REQUEST.into_response();
 	};
-	let Some(record) = witness.record_for_origin(&origin) else {
+	let Some(body) = witness.transparency_bytes_for_origin(&origin) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
 
-	(
-		StatusCode::OK,
-		[(header::CACHE_CONTROL, "no-store, max-age=0")],
-		Json(record.transparency),
-	)
-		.into_response()
+	json_bytes_response(body, None, false)
 }
 
 async fn get_trust_score(
 	State(witness): State<Arc<CloudWitnessService>>,
 	Query(query): Query<OriginQuery>,
 	headers: HeaderMap,
-) -> impl IntoResponse {
+) -> Response {
 	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
 		return StatusCode::BAD_REQUEST.into_response();
 	};
-	let Some(record) = witness.record_for_origin(&origin) else {
-		return StatusCode::NOT_FOUND.into_response();
-	};
-	let Some(trust_score) = record.trust_score else {
+	let Some(body) = witness.trust_score_bytes_for_origin(&origin) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
 
-	let mut response_headers = HeaderMap::new();
-	response_headers.insert(
-		header::CACHE_CONTROL,
-		HeaderValue::from_static("no-store, max-age=0"),
-	);
-	response_headers.insert(
-		header::X_CONTENT_TYPE_OPTIONS,
-		HeaderValue::from_static("nosniff"),
-	);
-
-	if let Ok(key_val) = HeaderValue::from_str(&witness.key_id()) {
-		response_headers.insert("x-leptoskit-witness-key", key_val);
-	}
-
-	(StatusCode::OK, response_headers, Json(trust_score)).into_response()
+	json_bytes_response(body, Some(witness.key_id_header.clone()), true)
 }
 
-async fn get_latest_checkpoint(
-	State(witness): State<Arc<CloudWitnessService>>,
-) -> impl IntoResponse {
-	let Some(checkpoint) = witness.latest_checkpoint() else {
+async fn get_latest_checkpoint(State(witness): State<Arc<CloudWitnessService>>) -> Response {
+	let Some(body) = witness.latest_checkpoint_bytes() else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
 
-	(
-		StatusCode::OK,
-		[(header::CACHE_CONTROL, "no-store, max-age=0")],
-		Json(checkpoint),
-	)
-		.into_response()
+	json_bytes_response(body, None, false)
 }
 
 async fn get_consistency_proof(

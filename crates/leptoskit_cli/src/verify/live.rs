@@ -18,6 +18,10 @@
 
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
@@ -30,6 +34,7 @@ use leptoskit_codepush::ed25519_dalek::VerifyingKey;
 use leptoskit_codepush::verify::CapabilityManifest;
 use leptoskit_codepush::verify::ClaimKind;
 use leptoskit_codepush::verify::ConsistencyProof;
+use leptoskit_codepush::verify::FrontendAssetEntry;
 use leptoskit_codepush::verify::FrontendAssetManifest;
 use leptoskit_codepush::verify::InclusionProof;
 use leptoskit_codepush::verify::ReceiptHeaders;
@@ -45,18 +50,16 @@ use leptoskit_codepush::verify::WELL_KNOWN_ASSETS;
 use leptoskit_codepush::verify::WELL_KNOWN_CAPABILITIES;
 use leptoskit_codepush::verify::WELL_KNOWN_DEPLOYMENT;
 use leptoskit_codepush::verify::WELL_KNOWN_TRANSPARENCY;
+use leptoskit_codepush::verify::hash_sha256_and_sri_sha384;
 use leptoskit_codepush::verify::receipts::HEADER_CONTENT_DIGEST;
 use leptoskit_codepush::verify::receipts::HEADER_NONCE;
 use leptoskit_codepush::verify::receipts::HEADER_RELEASE;
 use leptoskit_codepush::verify::receipts::HEADER_REQUEST_DIGEST;
 use leptoskit_codepush::verify::receipts::HEADER_SIGNATURE;
 use leptoskit_codepush::verify::receipts::HEADER_SIGNATURE_INPUT;
-use leptoskit_codepush::verify::sri_sha384;
 use leptoskit_config::LeptoskitConfig;
 use serde::Deserialize;
 use serde::Serialize;
-use sha2::Digest as _;
-use sha2::Sha256;
 
 use super::deployment;
 use super::deployment::Verified;
@@ -64,6 +67,7 @@ use super::deployment::Verified;
 const MAX_ARTIFACT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
 const HTTP_TIMEOUT_SECONDS: u64 = 15;
+const MAX_ASSET_FETCH_CONCURRENCY: usize = 8;
 
 /// Verifies a live web origin end-to-end against pinned keys and manifests.
 #[derive(Debug, Clone, clap::Args)]
@@ -186,6 +190,14 @@ struct HttpFetch {
 	body: Vec<u8>,
 }
 
+struct PrefetchedArtifacts {
+	transparency: Result<HttpFetch>,
+	root_html: Result<HttpFetch>,
+	assets_manifest: Result<HttpFetch>,
+	capabilities: Result<HttpFetch>,
+	receipt: Option<(String, Result<HttpFetch>)>,
+}
+
 /// CLI entrypoint for `leptoskit verify live`.
 pub(super) fn run(args: &LiveArgs) -> Result<()> {
 	let now = SystemTime::now()
@@ -206,15 +218,30 @@ pub(super) fn run(args: &LiveArgs) -> Result<()> {
 
 /// Executes live origin verification and returns the structured report.
 pub(crate) fn verify_live(args: &LiveArgs, now_unix: u64) -> Result<LiveVerificationReport> {
-	let pins = resolve_pins(args)?;
 	let agent = build_http_agent();
+	verify_live_with_agent(&agent, args, now_unix)
+}
+
+/// Executes live origin verification reusing an existing pooled HTTP agent.
+pub(crate) fn verify_live_with_agent(
+	agent: &ureq::Agent,
+	args: &LiveArgs,
+	now_unix: u64,
+) -> Result<LiveVerificationReport> {
+	let pins = resolve_pins(args)?;
 	let mut machine = VerificationMachine::new();
 	let mut anomalies = Vec::new();
 
-	let verified =
-		verify_policy_step(&agent, &pins, args.state.as_deref(), now_unix, &mut machine)?;
-	verify_transparency_step(
-		&agent,
+	let verified = verify_policy_step(agent, &pins, args.state.as_deref(), now_unix, &mut machine)?;
+
+	// Fetch independent post-policy verification artifacts concurrently to
+	// collapse 5 sequential HTTP RTTs into 1, then feed `VerificationMachine`
+	// in strict deterministic order.
+	let prefetched =
+		prefetch_post_policy_artifacts(agent, &pins.fetch_origin, args.receipt_path.as_deref())?;
+
+	verify_transparency_response(
+		prefetched.transparency,
 		&pins,
 		&verified,
 		args.state.as_deref(),
@@ -222,9 +249,10 @@ pub(crate) fn verify_live(args: &LiveArgs, now_unix: u64) -> Result<LiveVerifica
 		&mut machine,
 		&mut anomalies,
 	)?;
-	let html_security = inspect_root_html(&agent, &pins.fetch_origin, &mut anomalies);
-	let assets_checked = verify_frontend_assets_step(
-		&agent,
+	let html_security = inspect_root_html_response(prefetched.root_html, &mut anomalies);
+	let assets_checked = verify_frontend_assets_response(
+		agent,
+		prefetched.assets_manifest,
 		&pins,
 		&verified,
 		html_security.sri_attributes_found > 0,
@@ -232,8 +260,14 @@ pub(crate) fn verify_live(args: &LiveArgs, now_unix: u64) -> Result<LiveVerifica
 		&mut machine,
 		&mut anomalies,
 	)?;
-	let capabilities = verify_capabilities_step(&agent, &pins, &verified, &mut anomalies)?;
-	let receipt = verify_receipt_step(&agent, &pins, args.receipt_path.as_deref(), now_unix)?;
+	let capabilities =
+		verify_capabilities_response(prefetched.capabilities, &pins, &verified, &mut anomalies)?;
+	let receipt = verify_receipt_response(
+		prefetched.receipt,
+		&pins,
+		args.receipt_path.as_deref(),
+		now_unix,
+	)?;
 
 	Ok(LiveVerificationReport {
 		origin: pins.fetch_origin,
@@ -246,6 +280,67 @@ pub(crate) fn verify_live(args: &LiveArgs, now_unix: u64) -> Result<LiveVerifica
 		html_security,
 		receipt,
 		anomalies,
+	})
+}
+
+fn prefetch_post_policy_artifacts(
+	agent: &ureq::Agent,
+	origin: &str,
+	receipt_path: Option<&str>,
+) -> Result<PrefetchedArtifacts> {
+	let receipt_nonce = if let Some(path) = receipt_path
+		&& path.starts_with('/')
+	{
+		let mut nonce_bytes = [0u8; 16];
+		getrandom::fill(&mut nonce_bytes)
+			.map_err(|err| anyhow!("failed to generate receipt nonce: {err}"))?;
+		Some((path, hex::encode(nonce_bytes)))
+	} else {
+		None
+	};
+
+	let trans_url = format!("{origin}{WELL_KNOWN_TRANSPARENCY}");
+	let root_url = format!("{origin}/");
+	let assets_url = format!("{origin}{WELL_KNOWN_ASSETS}");
+	let caps_url = format!("{origin}{WELL_KNOWN_CAPABILITIES}");
+
+	std::thread::scope(|scope| {
+		let t_handle = scope.spawn(|| fetch_url(agent, &trans_url, MAX_ARTIFACT_BYTES, None));
+		let html_handle = scope.spawn(|| fetch_url(agent, &root_url, MAX_ARTIFACT_BYTES, None));
+		let assets_handle = scope.spawn(|| fetch_url(agent, &assets_url, MAX_ARTIFACT_BYTES, None));
+		let caps_handle = scope.spawn(|| fetch_url(agent, &caps_url, MAX_ARTIFACT_BYTES, None));
+		let receipt_handle = receipt_nonce.map(|(path, nonce)| {
+			let url = format!("{origin}{path}");
+			scope.spawn(move || {
+				let resp = fetch_url(
+					agent,
+					&url,
+					MAX_ARTIFACT_BYTES,
+					Some((HEADER_NONCE, &nonce)),
+				);
+				(nonce, resp)
+			})
+		});
+
+		Ok(PrefetchedArtifacts {
+			transparency: t_handle
+				.join()
+				.unwrap_or_else(|_| Err(anyhow!("transparency fetch worker panicked"))),
+			root_html: html_handle
+				.join()
+				.unwrap_or_else(|_| Err(anyhow!("root HTML fetch worker panicked"))),
+			assets_manifest: assets_handle
+				.join()
+				.unwrap_or_else(|_| Err(anyhow!("assets manifest fetch worker panicked"))),
+			capabilities: caps_handle
+				.join()
+				.unwrap_or_else(|_| Err(anyhow!("capabilities fetch worker panicked"))),
+			receipt: receipt_handle.map(|handle| {
+				handle.join().unwrap_or_else(|_| {
+					(String::new(), Err(anyhow!("receipt fetch worker panicked")))
+				})
+			}),
+		})
 	})
 }
 
@@ -342,15 +437,15 @@ fn parse_verifying_keys(hexes: &[String]) -> Result<Vec<VerifyingKey>> {
 }
 
 fn parse_single_key(value: &str) -> Result<VerifyingKey> {
-	let bytes: [u8; 32] = hex::decode(value.trim())
+	let mut bytes = [0u8; 32];
+	hex::decode_to_slice(value.trim(), &mut bytes)
 		.ok()
-		.and_then(|raw| raw.try_into().ok())
 		.with_context(|| format!("{value:?} is not a 32-byte Ed25519 public key in hex"))?;
 	VerifyingKey::from_bytes(&bytes)
 		.with_context(|| format!("{value:?} is not a valid Ed25519 public key"))
 }
 
-fn build_http_agent() -> ureq::Agent {
+pub(crate) fn build_http_agent() -> ureq::Agent {
 	ureq::Agent::config_builder()
 		.timeout_global(Some(Duration::from_secs(HTTP_TIMEOUT_SECONDS)))
 		.max_redirects(0)
@@ -470,8 +565,8 @@ fn verify_policy_step(
 	Ok(verified)
 }
 
-fn verify_transparency_step(
-	agent: &ureq::Agent,
+fn verify_transparency_response(
+	fetched: Result<HttpFetch>,
 	pins: &ResolvedPins,
 	verified: &Verified,
 	state_path: Option<&Path>,
@@ -481,7 +576,7 @@ fn verify_transparency_step(
 ) -> Result<()> {
 	let required = verified.policy.transparency.is_some() || pins.transparency_key.is_some();
 	let url = format!("{}{WELL_KNOWN_TRANSPARENCY}", pins.fetch_origin);
-	let resp = fetch_url(agent, &url, MAX_ARTIFACT_BYTES, None)?;
+	let resp = fetched?;
 
 	if resp.status == 404 && !required {
 		anomalies.push(
@@ -636,8 +731,13 @@ fn check_and_store_checkpoint(
 	Ok(())
 }
 
-fn verify_frontend_assets_step(
+#[expect(
+	clippy::too_many_arguments,
+	reason = "step receives prefetched HTTP response alongside verification pins and state machine"
+)]
+fn verify_frontend_assets_response(
 	agent: &ureq::Agent,
+	fetched: Result<HttpFetch>,
 	pins: &ResolvedPins,
 	verified: &Verified,
 	sri_checked: bool,
@@ -651,7 +751,7 @@ fn verify_frontend_assets_step(
 		.iter()
 		.find_map(|release| release.frontend.as_ref());
 	let url = format!("{}{WELL_KNOWN_ASSETS}", pins.fetch_origin);
-	let resp = fetch_url(agent, &url, MAX_ARTIFACT_BYTES, None)?;
+	let resp = fetched?;
 
 	if resp.status == 404 && expected_frontend.is_none() {
 		anomalies.push(
@@ -683,9 +783,10 @@ fn verify_frontend_assets_step(
 		);
 	}
 
+	let root_sha = manifest.root_sha256();
+
 	if let Some(binding) = expected_frontend {
 		let manifest_sha = manifest.canonical_sha256()?;
-		let root_sha = manifest.root_sha256();
 
 		if manifest_sha != binding.manifest_sha256
 			|| root_sha != binding.assets_root_sha256
@@ -703,7 +804,6 @@ fn verify_frontend_assets_step(
 
 	verify_each_live_asset(agent, &pins.fetch_origin, &manifest, now_unix, machine)?;
 
-	let root_sha = manifest.root_sha256();
 	machine
 		.apply(
 			VerificationEvent::VerifyFrontend {
@@ -717,6 +817,105 @@ fn verify_frontend_assets_step(
 	Ok(manifest.entries.len())
 }
 
+enum AssetCheckFailure {
+	Transport(anyhow::Error),
+	Mismatch(String),
+}
+
+fn verify_single_live_asset(
+	agent: &ureq::Agent,
+	origin: &str,
+	path: &str,
+	entry: &FrontendAssetEntry,
+) -> std::result::Result<(), AssetCheckFailure> {
+	let url = format!("{origin}{path}");
+	let resp =
+		fetch_url(agent, &url, MAX_ASSET_BYTES, None).map_err(AssetCheckFailure::Transport)?;
+
+	if resp.status != 200 {
+		return Err(AssetCheckFailure::Mismatch(format!(
+			"manifest asset `{path}` returned HTTP {}",
+			resp.status
+		)));
+	}
+
+	if resp.body.len() as u64 != entry.size {
+		return Err(AssetCheckFailure::Mismatch(format!(
+			"asset `{path}` size mismatch: expected {} bytes, received {}",
+			entry.size,
+			resp.body.len()
+		)));
+	}
+
+	let (actual_sha256, actual_sri) = hash_sha256_and_sri_sha384(&resp.body);
+
+	if actual_sha256 != entry.sha256 {
+		return Err(AssetCheckFailure::Mismatch(format!(
+			"asset `{path}` SHA-256 mismatch: expected {}, received {actual_sha256}",
+			entry.sha256
+		)));
+	}
+
+	if actual_sri != entry.sri_sha384 {
+		return Err(AssetCheckFailure::Mismatch(format!(
+			"asset `{path}` SHA-384 SRI mismatch: expected {}, received {actual_sri}",
+			entry.sri_sha384
+		)));
+	}
+
+	Ok(())
+}
+
+fn apply_asset_failure(
+	failure: AssetCheckFailure,
+	now_unix: u64,
+	machine: &mut VerificationMachine,
+) -> Result<()> {
+	match failure {
+		AssetCheckFailure::Transport(err) => Err(err),
+		AssetCheckFailure::Mismatch(reason) => {
+			fail_machine(machine, ClaimKind::FrontendAssets, now_unix, reason)
+		}
+	}
+}
+
+struct AssetWorkerPool<'a> {
+	agent: &'a ureq::Agent,
+	origin: &'a str,
+	entries: &'a [(&'a str, &'a FrontendAssetEntry)],
+	next_index: AtomicUsize,
+	stop: AtomicBool,
+	first_failure: Mutex<Option<(usize, AssetCheckFailure)>>,
+}
+
+impl AssetWorkerPool<'_> {
+	fn run_worker(&self) {
+		while !self.stop.load(Ordering::Relaxed) {
+			let idx = self.next_index.fetch_add(1, Ordering::Relaxed);
+			let Some(&(path, entry)) = self.entries.get(idx) else {
+				return;
+			};
+
+			if let Err(failure) = verify_single_live_asset(self.agent, self.origin, path, entry) {
+				self.record_failure(idx, failure);
+				return;
+			}
+		}
+	}
+
+	fn record_failure(&self, idx: usize, failure: AssetCheckFailure) {
+		self.stop.store(true, Ordering::Relaxed);
+		let mut slot = self
+			.first_failure
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+
+		if slot.as_ref().is_none_or(|(prev, _)| idx < *prev) {
+			*slot = Some((idx, failure));
+		}
+	}
+}
+
 fn verify_each_live_asset(
 	agent: &ureq::Agent,
 	origin: &str,
@@ -724,66 +923,53 @@ fn verify_each_live_asset(
 	now_unix: u64,
 	machine: &mut VerificationMachine,
 ) -> Result<()> {
-	for (path, entry) in &manifest.entries {
-		let url = format!("{origin}{path}");
-		let resp = fetch_url(agent, &url, MAX_ASSET_BYTES, None)?;
+	let entries: Vec<(&str, &FrontendAssetEntry)> = manifest
+		.entries
+		.iter()
+		.map(|(path, entry)| (path.as_str(), entry))
+		.collect();
 
-		if resp.status != 200 {
-			return fail_machine(
-				machine,
-				ClaimKind::FrontendAssets,
-				now_unix,
-				format!("manifest asset `{path}` returned HTTP {}", resp.status),
-			);
+	if entries.len() <= 1 {
+		if let Some((path, entry)) = entries.first()
+			&& let Err(failure) = verify_single_live_asset(agent, origin, path, entry)
+		{
+			return apply_asset_failure(failure, now_unix, machine);
 		}
 
-		if resp.body.len() as u64 != entry.size {
-			return fail_machine(
-				machine,
-				ClaimKind::FrontendAssets,
-				now_unix,
-				format!(
-					"asset `{path}` size mismatch: expected {} bytes, received {}",
-					entry.size,
-					resp.body.len()
-				),
-			);
+		return Ok(());
+	}
+
+	let worker_count = entries.len().min(MAX_ASSET_FETCH_CONCURRENCY);
+	let pool = AssetWorkerPool {
+		agent,
+		origin,
+		entries: &entries,
+		next_index: AtomicUsize::new(0),
+		stop: AtomicBool::new(false),
+		first_failure: Mutex::new(None),
+	};
+
+	// Fetch and dual-hash manifest assets with bounded concurrency while
+	// preserving deterministic lexicographical error precedence.
+	std::thread::scope(|scope| {
+		for _ in 0..worker_count {
+			scope.spawn(|| pool.run_worker());
 		}
+	});
 
-		let actual_sha256 = hex::encode(Sha256::digest(&resp.body));
-
-		if actual_sha256 != entry.sha256 {
-			return fail_machine(
-				machine,
-				ClaimKind::FrontendAssets,
-				now_unix,
-				format!(
-					"asset `{path}` SHA-256 mismatch: expected {}, received {actual_sha256}",
-					entry.sha256
-				),
-			);
-		}
-
-		let actual_sri = sri_sha384(&resp.body);
-
-		if actual_sri != entry.sri_sha384 {
-			return fail_machine(
-				machine,
-				ClaimKind::FrontendAssets,
-				now_unix,
-				format!(
-					"asset `{path}` SHA-384 SRI mismatch: expected {}, received {actual_sri}",
-					entry.sri_sha384
-				),
-			);
-		}
+	if let Some((_, failure)) = pool
+		.first_failure
+		.into_inner()
+		.unwrap_or_else(std::sync::PoisonError::into_inner)
+	{
+		return apply_asset_failure(failure, now_unix, machine);
 	}
 
 	Ok(())
 }
 
-fn verify_capabilities_step(
-	agent: &ureq::Agent,
+fn verify_capabilities_response(
+	fetched: Result<HttpFetch>,
 	pins: &ResolvedPins,
 	verified: &Verified,
 	anomalies: &mut Vec<String>,
@@ -794,7 +980,7 @@ fn verify_capabilities_step(
 		.iter()
 		.find_map(|release| release.capabilities_sha256.as_deref());
 	let url = format!("{}{WELL_KNOWN_CAPABILITIES}", pins.fetch_origin);
-	let resp = fetch_url(agent, &url, MAX_ARTIFACT_BYTES, None)?;
+	let resp = fetched?;
 
 	if resp.status == 404 && expected_digest.is_none() {
 		anomalies.push(
@@ -829,13 +1015,11 @@ fn verify_capabilities_step(
 	Ok(Some(manifest))
 }
 
-fn inspect_root_html(
-	agent: &ureq::Agent,
-	origin: &str,
+fn inspect_root_html_response(
+	fetched: Result<HttpFetch>,
 	anomalies: &mut Vec<String>,
 ) -> HtmlSecuritySummary {
-	let url = format!("{origin}/");
-	let Ok(resp) = fetch_url(agent, &url, MAX_ARTIFACT_BYTES, None) else {
+	let Ok(resp) = fetched else {
 		anomalies.push("could not fetch root HTML document for CSP/SRI inspection".to_owned());
 
 		return HtmlSecuritySummary::default();
@@ -874,8 +1058,8 @@ fn inspect_root_html(
 	}
 }
 
-fn verify_receipt_step(
-	agent: &ureq::Agent,
+fn verify_receipt_response(
+	prefetched: Option<(String, Result<HttpFetch>)>,
 	pins: &ResolvedPins,
 	receipt_path: Option<&str>,
 	now_unix: u64,
@@ -888,17 +1072,10 @@ fn verify_receipt_step(
 		"--receipt-path must start with `/`: got {path:?}"
 	);
 
-	let mut nonce_bytes = [0u8; 16];
-	getrandom::fill(&mut nonce_bytes)
-		.map_err(|err| anyhow!("failed to generate receipt nonce: {err}"))?;
-	let nonce = hex::encode(nonce_bytes);
-	let url = format!("{}{path}", pins.fetch_origin);
-	let resp = fetch_url(
-		agent,
-		&url,
-		MAX_ARTIFACT_BYTES,
-		Some((HEADER_NONCE, &nonce)),
-	)?;
+	let Some((nonce, fetched)) = prefetched else {
+		anyhow::bail!("missing prefetched receipt response for {path:?}");
+	};
+	let resp = fetched?;
 
 	let content_digest = header_value(&resp.headers, HEADER_CONTENT_DIGEST)?;
 	let release_id = header_value(&resp.headers, HEADER_RELEASE)?;
