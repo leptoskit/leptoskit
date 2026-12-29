@@ -46,7 +46,7 @@ impl Message {
 }
 
 /// An email in a brand's look, for anything no
-/// template covers. Made with [`Brand::email`].
+/// [template](crate::templates) covers. Made with [`Brand::email`].
 ///
 /// ```
 /// use leptoskit_email::Brand;
