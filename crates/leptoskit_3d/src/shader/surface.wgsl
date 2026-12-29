@@ -27,6 +27,17 @@ fn base_alpha(uv: vec2<f32>) -> f32 {
 	return textureSample(base_texture, material_sampler, uv).a;
 }
 
+// Whether a masked material covers a share of a pixel's samples. Otherwise it
+// covers all of the pixel or nothing.
+override COVERS_SAMPLES: bool = false;
+
+// The share of a pixel that a masked material leaves of itself, where `alpha`
+// passes `cutoff` somewhere in it. It goes from none to all across one pixel,
+// however blurred the texture is, so leaves far away keep their size.
+fn covered(alpha: f32, cutoff: f32) -> f32 {
+	return clamp((alpha - cutoff) / max(fwidth(alpha), 1.0e-4) + 0.5, 0.0, 1.0);
+}
+
 // Reads the material's textures, dropping fragments a masked material cuts
 // out. Unlit materials have no use for the second half, so they skip it.
 fn read_surface(in: Varyings, front: bool) -> Surface {
@@ -42,8 +53,13 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 	if ((mask & 1u) != 0u) {
 		base *= textureSample(base_texture, material_sampler, uv_base);
 	}
-	if (material.flags.x == 1u && base.a < bitcast<f32>(material.flags.w)) {
-		discard;
+	if (material.flags.x == 1u) {
+		let cutoff = bitcast<f32>(material.flags.w);
+		if (COVERS_SAMPLES) {
+			surface.coverage = covered(base.a, cutoff);
+		} else if (base.a < cutoff) {
+			discard;
+		}
 	}
 	// Opaque and masked materials ignore their own alpha; an instance's
 	// opacity still applies.

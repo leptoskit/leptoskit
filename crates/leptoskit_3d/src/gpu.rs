@@ -233,12 +233,12 @@ impl Matter {
 }
 
 /// A render pipeline's variant: what the mesh is made of, how it is skinned
-/// and blended, whether back faces are culled, and whether its transform
-/// mirrors triangle winding (negative determinant).
+/// and blended, whether back faces are culled, whether its transform mirrors
+/// triangle winding (negative determinant), and what it covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[allow(
 	clippy::struct_excessive_bools,
-	reason = "four orthogonal pipeline flags"
+	reason = "five orthogonal pipeline flags"
 )]
 pub(crate) struct Variant {
 	pub matter: Matter,
@@ -246,21 +246,31 @@ pub(crate) struct Variant {
 	pub blend: bool,
 	pub double_sided: bool,
 	pub mirrored: bool,
+	/// Whether it covers a share of a pixel's samples, where a texture cuts it
+	/// out. Otherwise it covers all of a pixel or nothing.
+	pub covers_samples: bool,
 }
 
 impl Variant {
-	/// How many variants there are of what is rare.
-	const RARE: usize = Matter::RARE * 16;
+	/// How many places [`Self::rare`] tells apart.
+	const RARE: usize = (Matter::RARE + 1) * 32;
 
-	/// Its place among the variants of what is rare, if it is.
+	/// Its place among the variants that are compiled when a scene first draws
+	/// one, if it is one of those: of a rare matter, or covering samples.
 	fn rare(self) -> Option<usize> {
-		let matter = (self.matter as usize).checked_sub(1)?;
-		let flags = [self.skinned, self.blend, self.double_sided, self.mirrored];
+		let flags = [
+			self.skinned,
+			self.blend,
+			self.double_sided,
+			self.mirrored,
+			self.covers_samples,
+		];
 		let index = |index, flag| index * 2 + usize::from(flag);
-		Some(flags.into_iter().fold(matter, index))
+		(self.matter != Matter::Ordinary || self.covers_samples)
+			.then(|| flags.into_iter().fold(self.matter as usize, index))
 	}
 
-	/// Every variant of an ordinary mesh.
+	/// Every variant that isn't rare.
 	fn all() -> impl Iterator<Item = Self> {
 		let flags = [false, true];
 		flags.into_iter().flat_map(move |skinned| {
@@ -272,6 +282,7 @@ impl Variant {
 						blend,
 						double_sided,
 						mirrored,
+						covers_samples: false,
 					})
 				})
 			})
@@ -361,8 +372,8 @@ fn color_target(format: wgpu::TextureFormat, blend: bool) -> [Option<wgpu::Color
 /// and optional hardware stereo multiview mask.
 pub(crate) struct Pipelines {
 	meshes: HashMap<Variant, wgpu::RenderPipeline>,
-	/// The meshes made of something rare, by [`Variant::rare`]. A scene
-	/// without any never compiles one.
+	/// The rare ones, by [`Variant::rare`]. A scene without any never compiles
+	/// one.
 	rare: [OnceLock<wgpu::RenderPipeline>; Variant::RARE],
 	pub shadow: wgpu::RenderPipeline,
 	pub background: wgpu::RenderPipeline,
@@ -386,7 +397,7 @@ pub(crate) struct Pipelines {
 }
 
 impl Pipelines {
-	/// The pipeline that draws a mesh. If it is made of something rare,
+	/// The pipeline that draws a mesh. If it is a rare one,
 	/// [`Shared::compile_rare`] must have come before.
 	pub fn mesh(&self, variant: Variant) -> &wgpu::RenderPipeline {
 		match variant.rare() {
@@ -514,6 +525,12 @@ const CASTER_SKIN: [wgpu::VertexAttribute; 2] =
 const CASTER_INSTANCE: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
 	4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 11 => Uint32x4,
 ];
+/// Two matrices, where the joints and morphs are, and marks.
+const MOVED_INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
+	4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
+	8 => Float32x4, 9 => Float32x4, 10 => Float32x4, 11 => Uint32x4,
+	14 => Uint32,
+];
 
 /// Vertex, skin, and instance buffer layouts for the shadow maps, for solid
 /// casters or for those their material cuts out.
@@ -538,6 +555,16 @@ pub(crate) fn shadow_vertex_layouts(
 			&CASTER_INSTANCE,
 		),
 	)
+}
+
+/// Vertex, instance, and skin buffer layouts for parts that moved, whose
+/// instances are `Record`s.
+pub(crate) fn moved_vertex_layouts<Record>() -> [wgpu::VertexBufferLayout<'static>; 3] {
+	[
+		buffer_layout::<crate::asset::Vertex>(wgpu::VertexStepMode::Vertex, &CASTER_VERTEX),
+		buffer_layout::<Record>(wgpu::VertexStepMode::Instance, &MOVED_INSTANCE),
+		buffer_layout::<crate::asset::SkinVertex>(wgpu::VertexStepMode::Vertex, &CASTER_SKIN),
+	]
 }
 
 /// Hardware single-pass stereo `MULTIVIEW` shader and layouts, created lazily
@@ -1314,8 +1341,8 @@ impl Shared {
 		}
 	}
 
-	/// Compiles the pipeline that draws `variant`, if it is of something rare
-	/// and `pipelines` does not have it yet.
+	/// Compiles the pipeline that draws `variant`, if it is a rare one and
+	/// `pipelines` does not have it yet.
 	pub fn compile_rare(&self, device: &wgpu::Device, pipelines: &Pipelines, variant: Variant) {
 		let Some(index) = variant.rare() else { return };
 
@@ -1332,6 +1359,7 @@ impl Shared {
 		});
 	}
 
+	/// The pipeline that draws `variant` of a mesh.
 	#[allow(clippy::too_many_arguments)]
 	fn mesh_pipeline(
 		&self,
@@ -1374,7 +1402,13 @@ impl Shared {
 			)));
 		}
 
-		let targets = color_target(format, variant.blend);
+		let mut targets = color_target(format, variant.blend);
+
+		// Its alpha says which samples it covers, and is not the picture's.
+		if variant.covers_samples {
+			targets[0].as_mut().expect("one target").write_mask = wgpu::ColorWrites::COLOR;
+		}
+
 		let (layout, shader) = if variant.matter == Matter::Ground {
 			let ground = self.ground_shader(device, multiview_mask.is_some(), forward_plus);
 			(&ground.layout, &ground.module)
@@ -1389,11 +1423,13 @@ impl Shared {
 		};
 
 		// Only the Forward+ shader has the first constant, and ground does not
-		// have the second.
+		// have the others.
+		let tidal = variant.matter == Matter::Tidal;
 		let constants: Vec<(&str, f64)> = forward_plus
 			.map(|set| ("SHADOW_MAPS", f64::from(u8::from(set.shadows))))
 			.into_iter()
-			.chain((variant.matter == Matter::Tidal).then_some(("TIDAL", 1.0)))
+			.chain(tidal.then_some(("TIDAL", 1.0)))
+			.chain(variant.covers_samples.then_some(("COVERS_SAMPLES", 1.0)))
 			.collect();
 
 		device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1430,7 +1466,10 @@ impl Shared {
 				stencil,
 				!variant.blend,
 			)),
-			multisample,
+			multisample: wgpu::MultisampleState {
+				alpha_to_coverage_enabled: variant.covers_samples,
+				..multisample
+			},
 			fragment: Some(wgpu::FragmentState {
 				module: shader,
 				entry_point: Some("fs_mesh"),

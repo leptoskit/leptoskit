@@ -30,6 +30,11 @@ pub fn halton_jitter_ndc(frame_index: u64, width: u32, height: u32) -> [f32; 2] 
 	[(2.0 * h2) / w, (2.0 * h3) / h]
 }
 
+pub(crate) fn halton_offset(index: u32) -> glam::Vec2 {
+	let index = u64::from(index) + 1;
+	glam::Vec2::new(halton(index, 2), halton(index, 3)) - 0.5
+}
+
 fn halton(mut index: u64, base: u64) -> f32 {
 	let mut f = 1.0_f32;
 	let mut r = 0.0_f32;
@@ -296,6 +301,10 @@ impl ScreenSpacePipelines {
 	}
 
 	/// Runs `cs_taa_resolve` writing temporal-resolved HDR color into `output`.
+	///
+	/// For pictures of your own. The renderer smooths its own with
+	/// [`AntiAliasing::OverTime`](crate::AntiAliasing::OverTime), which follows what
+	/// moves and doesn't use this.
 	#[allow(clippy::too_many_arguments)]
 	pub fn dispatch_taa(
 		&self,

@@ -348,6 +348,7 @@ impl Kept {
 				blend,
 				double_sided: material.double_sided,
 				mirrored: world.determinant() < 0.0,
+				covers_samples: false,
 			},
 			asset: Arc::as_ptr(limb.asset) as usize,
 			material: primitive.material,
@@ -362,6 +363,24 @@ impl Kept {
 		};
 		self.put(place, tag, primitive.bounds.transformed(&world));
 		self.records[place] = instance_record(overrides, material, world, [NONE; 2], [0.0; 4], 0.0);
+	}
+
+	/// The group that the part at `place` is in, or [`NONE`].
+	pub(super) fn group_of(&self, place: usize) -> u32 {
+		self.tags[place].group
+	}
+
+	/// How the part at `place` is drawn, if there is one.
+	pub(super) fn record_of(&self, place: usize) -> Option<&InstanceRecord> {
+		(self.group_of(place) != NONE).then(|| &self.records[place])
+	}
+
+	/// A draw of the part at `place`, if the first view sees it and nothing through
+	/// it.
+	pub(super) fn draw_seen(&self, place: usize, sight: &Sight<'_>) -> Option<Draw> {
+		let group = self.groups.get(self.group_of(place) as usize)?;
+		let seen = sight.seen_by(1, &self.bounds[place]) != 0;
+		(seen && !group.batch.variant.blend).then(|| group.draw(0, 1))
 	}
 
 	/// The group of `batch`, which is `last` more often than not.
@@ -639,6 +658,7 @@ impl FrameScratch {
 			let parts = used.parts;
 
 			for place in model.start..model.start + parts {
+				self.moved.note(place, self.kept.record_of(place), None);
 				self.kept.put(place, Tag::EMPTY, Aabb::EMPTY);
 			}
 
@@ -703,12 +723,16 @@ impl FrameScratch {
 			};
 
 			for (primitive, place) in asset.meshes[mesh].primitives.iter().zip(&mut places) {
+				let last = self.kept.record_of(place).copied();
+
 				if hidden {
 					self.kept.put(place, Tag::EMPTY, Aabb::EMPTY);
-					continue;
+				} else {
+					self.kept.write_part(place, &limb, primitive);
 				}
 
-				self.kept.write_part(place, &limb, primitive);
+				let now = self.kept.record_of(place);
+				self.moved.note(place, last.as_ref(), now);
 			}
 		}
 	}
@@ -731,6 +755,7 @@ impl FrameScratch {
 		}
 
 		self.kept.look(sight);
+		self.trace_kept(sight);
 		let listed = self.kept.opaque.len() + self.kept.transparent.len();
 		let seen = listed - self.items.len();
 		self.culled += (self.kept.shown - seen) as u32;
@@ -757,7 +782,7 @@ impl FrameScratch {
 				&& let (Some(asset), Some(pose)) = (&instance.asset, &instance.pose)
 			{
 				self.build_model(
-					shared, gpu, asset, instance, pose, world.time, sight, NONE, None,
+					shared, gpu, id, asset, instance, pose, world.time, sight, NONE, None,
 				);
 			}
 
@@ -937,17 +962,21 @@ mod tests {
 	use crate::casters::CasterList;
 	use crate::casters::CasterRecord;
 	use crate::dice::Dice;
+	use crate::protocol::AntiAliasing;
 	use crate::protocol::AssetId;
+	use crate::protocol::Backdrop;
 	use crate::protocol::Blend;
 	use crate::protocol::Ink;
 	use crate::protocol::Light;
 	use crate::protocol::MaterialOverride;
 	use crate::protocol::Op;
 	use crate::protocol::Play;
+	use crate::protocol::PostProcessConfig;
 	use crate::protocol::PunctualLight;
 	use crate::protocol::ShadowConfig;
 	use crate::protocol::Style;
 	use crate::protocol::Transform;
+	use crate::renderer::RenderTarget;
 	use crate::renderer::Renderer;
 	use crate::renderer::Surroundings;
 	use crate::renderer::fixture;
@@ -1416,6 +1445,95 @@ mod tests {
 			[1, 2, 3].iter().all(|mask| tally.masks.contains(mask)),
 			"{tally:?}"
 		);
+	}
+
+	/// Every part that moved by itself in the last frame, or came to rest in it.
+	/// Without `posed`, those with joints or morph targets are left out.
+	fn moved(renderer: &Renderer, posed: bool) -> Vec<String> {
+		let moved = &renderer.scratch.moved;
+		let mut parts = Vec::new();
+
+		for draw in &moved.draws {
+			let model = Arc::as_ptr(&renderer.scratch.assets[draw.asset]);
+
+			for instance in draw.instances.clone() {
+				let record = &moved.records[instance as usize];
+				let is_posed = record.params != [NONE; 4];
+
+				if record.marks != 0 && (posed || !is_posed) {
+					let part = (model, draw.first_index, draw.variant, is_posed);
+					let motion = (record.model, record.last, record.marks);
+					parts.push(format!("{part:?} {motion:?}"));
+				}
+			}
+		}
+
+		parts.sort_unstable();
+		parts
+	}
+
+	#[test]
+	fn what_is_kept_moves_as_what_is_worked_out_again() {
+		let Some(gpu) = gpu() else { return };
+		let caps = gpu.capabilities();
+
+		if !(caps.is_modern() && caps.supports_compute && caps.supports_hdr_rgba16f_render) {
+			return;
+		}
+
+		let models = models();
+		let mut seen = 0;
+
+		for seed in 0..6 {
+			let mut dice = Dice::new(seed);
+			let mut twins = Twins::new(&gpu, &models);
+			let post = PostProcessConfig {
+				hdr: true,
+				anti_aliasing: AntiAliasing::OverTime,
+				..PostProcessConfig::default()
+			};
+			// All of it is in view, and nothing is seen through: a part that wasn't
+			// drawn, or not in this pass, left nothing in the last picture.
+			let start = [
+				Op::SetPostProcess(post),
+				Op::SetBackdrop(Backdrop::Color([0.0, 0.0, 0.0, 1.0])),
+				Op::SetCamera {
+					transform: Transform::from_translation(0.0, 0.0, 60.0),
+					fov_y: 1.6,
+					near: 0.1,
+					far: 200.0,
+				},
+			];
+			twins.advance(&start, None);
+
+			for frame in 0..60 {
+				let ops = happenings(&mut dice, frame, models.len() as u32, false);
+				let is_other = |op: &Op| {
+					matches!(
+						op,
+						Op::SetStyle(_) | Op::SetCamera { .. } | Op::SetMaterial { .. }
+					)
+				};
+				let ops: Vec<Op> = ops.into_iter().filter(|op| !is_other(op)).collect();
+				let held = (dice.roll(6) == 0).then(|| (NodeId(dice.roll(NODES)), dice.roll(5)));
+				twins.advance(&ops, held);
+				let [ours, theirs] = [&mut twins.keeps, &mut twins.forgets].map(|renderer| {
+					let texture = renderer.offscreen(PICTURE[0], PICTURE[1]).unwrap();
+					let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+					let format = wgpu::TextureFormat::Rgba8Unorm;
+					let target = RenderTarget::new(&view, format, PICTURE[0], PICTURE[1]);
+					renderer.render(&target).unwrap();
+					&*renderer
+				});
+				// What has a pose rests in a frame that is not worked out again.
+				let posed = ours.scratch.moved.is_new;
+				let [ours, theirs] = [ours, theirs].map(|renderer| moved(renderer, posed));
+				assert_eq!(ours, theirs, "seed {seed}, frame {frame}");
+				seen += ours.len();
+			}
+		}
+
+		assert!(seen > 400, "{seen}");
 	}
 
 	#[test]

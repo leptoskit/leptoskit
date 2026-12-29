@@ -2,7 +2,7 @@ use super::*;
 
 /// A closed waterline polygon in world XZ. Give points in perimeter order
 /// with either winding, omitting the repeated closing vertex.
-#[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Zeroable, bytemuck::Pod)]
 #[repr(C)]
 pub struct Hull {
 	bounds: Vec4,

@@ -285,13 +285,19 @@ fn shaders_translate_for_every_backend() {
 		translate_webgl2(name, &source, &PipelineConstants::default());
 	}
 
+	let forward = MeshShader::Forward.source(SurfaceKind::Material);
 	// The pipelines for banks that the tide wets.
-	let bank = MeshShader::Forward.source(SurfaceKind::Material);
-	translate_webgl2("the forward mesh shader", &bank, &tidal());
+	translate_webgl2("the forward mesh shader", &forward, &tidal());
+	// The ones for what a texture cuts out.
+	translate_webgl2("the forward mesh shader", &forward, &covering());
 }
 
 fn tidal() -> PipelineConstants {
 	PipelineConstants::from_iter([("TIDAL".into(), 1.0)])
+}
+
+fn covering() -> PipelineConstants {
+	PipelineConstants::from_iter([("COVERS_SAMPLES".into(), 1.0)])
 }
 
 /// Writes a shader in every language, with these constants.
@@ -350,7 +356,7 @@ fn multiview_shader_translates_for_msl_spv_and_hlsl() {
 	let source = |surface| MeshShader::Stereo.source(surface);
 	translate_stereo(&source(SurfaceKind::Ground), &PipelineConstants::default());
 
-	for constants in [PipelineConstants::default(), tidal()] {
+	for constants in [PipelineConstants::default(), tidal(), covering()] {
 		translate_stereo(&source(SurfaceKind::Material), &constants);
 	}
 }
@@ -435,7 +441,10 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 	]
 	.concat();
 	let ground = MeshShader::Clustered.source(SurfaceKind::Ground);
-	let shaders: [(&str, &str); 15] = [
+	let motion = super::motion_source();
+	let shaders: [(&str, &str); 17] = [
+		("motion.wgsl", &motion),
+		("over_time.wgsl", include_str!("../over_time.wgsl")),
 		("water.wgsl", &water),
 		(
 			"step.wgsl",
@@ -467,6 +476,7 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 	let without = PipelineConstants::from_iter([("SHADOW_MAPS".into(), 0.0)]);
 	translate_modern("shader_forward_plus.wgsl", &forward_plus, &without);
 	translate_modern("shader_forward_plus.wgsl", &forward_plus, &tidal());
+	translate_modern("shader_forward_plus.wgsl", &forward_plus, &covering());
 }
 
 /// Water, haze, and particles have shaders of their own, and light them with

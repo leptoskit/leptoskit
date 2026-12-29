@@ -109,6 +109,17 @@ impl MeshShader {
 	}
 }
 
+/// Draws where everything was in the last frame.
+pub(crate) fn motion_source() -> String {
+	join([
+		module!("sky.wgsl"),
+		module!("globals.wgsl"),
+		module!("inputs.wgsl"),
+		module!("vertex.wgsl"),
+		module!("motion.wgsl"),
+	])
+}
+
 /// Draws the map of the clouds' noise.
 pub(crate) fn cloud_map_source() -> String {
 	join([module!("sky.wgsl"), module!("cloud_map.wgsl")])

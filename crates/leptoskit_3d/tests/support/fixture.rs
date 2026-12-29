@@ -725,6 +725,26 @@ pub fn flat_quad(min: [f32; 2], max: [f32; 2], z: f32, name: &str) -> Vec<u8> {
 	))
 }
 
+/// A single-sided rectangle a metre square at the origin, facing +z, with
+/// `targets` morph targets that each take all of it a metre to the right.
+pub fn sliding_quad(targets: usize) -> Vec<u8> {
+	let mut builder = Builder::default();
+	let positions = vec![
+		-0.5, -0.5, 0.0, 0.5, -0.5, 0.0, 0.5, 0.5, 0.0, -0.5, 0.5, 0.0,
+	];
+	let position = builder.floats(&positions, 3, true);
+	let normal = builder.floats(&[0.0, 0.0, 1.0].repeat(4), 3, false);
+	let index = builder.u16s(&[0, 1, 2, 0, 2, 3], 1);
+	let slide = builder.floats(&[1.0, 0.0, 0.0].repeat(4), 3, true);
+	let targets = vec![format!(r#"{{"POSITION":{slide}}}"#); targets].join(",");
+	builder.glb(&format!(
+		r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"name":"quad","mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}}},"indices":{index},"targets":[{targets}]}}]}}]"#
+	))
+}
+
 /// The IEEE CRC-32 of `bytes`, as PNG chunks carry it.
 fn crc32(bytes: &[u8]) -> u32 {
 	let mut crc = 0xFFFF_FFFF_u32;

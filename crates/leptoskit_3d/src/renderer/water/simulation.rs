@@ -20,7 +20,7 @@ pub struct Disturbance {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, Zeroable)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, Zeroable)]
 pub(super) struct Impact {
 	pub shape: Vec4,
 	pub velocity: Vec4,

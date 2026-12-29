@@ -583,6 +583,7 @@ impl PostProcessConfig {
 		Self {
 			hdr: self.hdr,
 			tonemap: self.tonemap,
+			anti_aliasing: self.anti_aliasing,
 			bloom: BloomConfig {
 				enabled: self.bloom.enabled,
 				threshold: bounded(self.bloom.threshold, 0.0, MAX_INTENSITY),

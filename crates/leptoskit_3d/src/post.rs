@@ -312,7 +312,7 @@ impl HdrPostProcessor {
 		pool: &TransientTexturePool,
 		compiled: &crate::graph::CompiledGraph,
 		slot_to_pool: &[usize],
-		hdr_res: ResourceId,
+		hdr_view: &wgpu::TextureView,
 		bloom_resources: &[ResourceId],
 		size: [u32; 2],
 		target_view: &wgpu::TextureView,
@@ -324,8 +324,6 @@ impl HdrPostProcessor {
 	) {
 		let device = gpu.device();
 		let queue = gpu.queue();
-		let hdr_view = pool.view(slot_to_pool[compiled.resource_slots[&hdr_res]]);
-
 		// 1. Optional GPU histogram auto-exposure.
 		if config.auto_exposure.enabled {
 			let min_log = config.auto_exposure.min_ev;

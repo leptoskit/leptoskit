@@ -85,6 +85,21 @@ fn project(clip: vec4f) -> vec2f {
 
 fn display(c: vec3f) -> vec4f { return vec4f(c,1.); }
 
+// Whether the picture is mixed with the ones before it, in over_time.wgsl.
+// Its alpha then says how much of them no longer holds: that share more
+// than 1 on the surface, and anything less than 1 for what flies.
+override SMOOTHS=false;
+// Ripples, reflections and bubbles each go their own way, so no motion is
+// right for them all. The surface is smooth by itself and does well with
+// little of the past, bubbles with even less.
+const RIPPLES_CHANGE=0.9;
+const BUBBLES_CHANGE=0.95;
+
+// A drop is elsewhere in the next frame.
+fn airborne(light:vec3f, opacity:f32) -> vec4f {
+    return vec4f(select(light,light*opacity,SMOOTHS),opacity);
+}
+
 fn hash(pos: vec2f) -> f32 {
     let q=pos-512.*floor(pos*(1./512.)+0.5);
     let r = fract(vec3f(q.xyx)*vec3f(0.1031,0.1030,0.0973));
@@ -305,17 +320,17 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
             let spark=pow(input.uv.x,4.)*rim;
             let film=outdoor_light(reflect(ray,vec3f(0.,1.,0.)),0.15);
             let opacity=0.15+0.27*input.uv.x+0.41*rim;
-            return vec4f(mix(p.scatter.rgb*illumination,film,0.42)+p.foam.rgb*illumination*(0.28*rim+4.*spark),opacity);
+            return airborne(mix(p.scatter.rgb*illumination,film,0.42)+p.foam.rgb*illumination*(0.28*rim+4.*spark),opacity);
         }
         if dot(input.uv,input.uv)>1. {discard;}
         let rim=smoothstep(0.2,1.,dot(input.uv,input.uv));
         if input.drop<1. {
             let gleam=smoothstep(0.05,0.82,input.uv.y);
             let light=outdoor_light(reflect(ray,vec3f(0.,1.,0.)),0.12);
-            return vec4f(light*(0.3+gleam*2.)+p.foam.rgb*illumination*gleam,0.32+0.24*rim+0.36*gleam);
+            return airborne(light*(0.3+gleam*2.)+p.foam.rgb*illumination*gleam,0.32+0.24*rim+0.36*gleam);
         }
         let flash=smoothstep(0.48,0.9,input.uv.y);
-        return vec4f(mix(p.scatter.rgb,p.foam.rgb,0.16+0.84*flash)*illumination,0.16+0.21*rim+0.33*flash);
+        return airborne(mix(p.scatter.rgb,p.foam.rgb,0.16+0.84*flash)*illumination,0.16+0.21*rim+0.33*flash);
     }
     let scene_pixel = textureLoad(scene,vec2i(frag.xy),0);
     if ray.y>=-0.0001 && z>=1. {return background_light(ray,scene_pixel);}
@@ -531,8 +546,10 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         let weight=smoothstep(0.75,0.9,nh)*(1.-smoothstep(0.019,0.055,footprint));
         water+=sun*f*min(0.39,d/(4.*max(0.08,-ray.y)))*weight*0.29;
     }
+    var change=RIPPLES_CHANGE;
     if interaction.z > 0.024 {
         water = mix(water,p.foam.rgb*illumination,wake_foam(point.xz,footprint,interaction.z));
+        change=BUBBLES_CHANGE;
     }
 
     if depth < 0.055 {
@@ -561,5 +578,5 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         let froth=density*coverage*(1.-smoothstep(0.003,0.006,footprint));
         water=mix(water,p.foam.rgb*illumination,0.49*froth);
     }
-    return display(water*air.a+air.rgb);
+    return vec4f(water*air.a+air.rgb,1.+select(0.,change,SMOOTHS));
 }

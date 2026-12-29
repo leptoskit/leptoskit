@@ -93,6 +93,9 @@ struct Surface {
 	ao: f32,
 	// How strongly it reflects, next to an ordinary surface.
 	strength: f32,
+	// The share of a pixel's samples that it covers, which the GPU takes from the
+	// alpha it is drawn with.
+	coverage: f32,
 }
 
 // The surface's own normal, before a normal map, on the side that is seen.
@@ -121,6 +124,7 @@ fn bare_surface(in: Varyings, front: bool) -> Surface {
 	surface.n = geo_n;
 	surface.ao = 1.0;
 	surface.strength = 1.0;
+	surface.coverage = 1.0;
 	return surface;
 }
 
