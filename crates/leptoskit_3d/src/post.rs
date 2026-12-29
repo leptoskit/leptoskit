@@ -1,6 +1,7 @@
 //! HDR Post-Processing execution: `Rgba16Float` scene target, Dual-Kawase bloom
 //! pyramid, 64-bin GPU log-luminance histogram auto-exposure, and filmic
-//! tonemapping (Khronos PBR Neutral, `AgX`, ACES Fitted, Extended Reinhard).
+//! tonemapping (Khronos PBR Neutral, `AgX`, ACES Fitted, Extended Reinhard,
+//! and Blender's `AgX` with its Medium High Contrast look).
 
 use std::collections::HashMap;
 
