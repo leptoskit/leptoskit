@@ -5,9 +5,9 @@ fn punctual_light(
 	frag_xy: vec2<f32>,
 	view_depth: f32,
 	n: vec3<f32>,
+	geo_n: vec3<f32>,
 	v: vec3<f32>,
-	diffuse_color: vec3<f32>,
-	specular_color: vec3<f32>,
+	reflectance: Reflectance,
 	alpha: f32,
 	n_dot_v: f32,
 ) -> vec3<f32> {

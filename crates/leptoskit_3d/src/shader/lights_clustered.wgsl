@@ -30,9 +30,9 @@ fn punctual_light(
 	frag_xy: vec2<f32>,
 	view_depth: f32,
 	n: vec3<f32>,
+	geo_n: vec3<f32>,
 	v: vec3<f32>,
-	diffuse_color: vec3<f32>,
-	specular_color: vec3<f32>,
+	reflectance: Reflectance,
 	alpha: f32,
 	n_dot_v: f32,
 ) -> vec3<f32> {
@@ -108,16 +108,16 @@ fn punctual_light(
 		var shadow = 1.0;
 		let shadow_slot = i32(light.extra.z);
 		if (shadow_slot >= 0 && lighting.shadow_params.x > 0.5) {
-			shadow = sample_local_shadow(world_pos, n, u32(shadow_slot));
+			shadow = sample_local_shadow(world_pos, geo_n, u32(shadow_slot));
 		}
 
 		let h = safe_normalize(l + v, n);
 		let n_dot_h = clamp(dot(n, h), 0.0, 1.0);
 		let v_dot_h = clamp(dot(v, h), 0.0, 1.0);
-		let fresnel = specular_color + (1.0 - specular_color) * pow(1.0 - v_dot_h, 5.0);
+		let fresnel = fresnel_schlick(reflectance.specular, reflectance.edge, v_dot_h);
 		let spec = distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * fresnel;
 		let radiance = light.color_intensity.rgb * (light.color_intensity.w * atten * shadow);
-		total += (diffuse_color * (1.0 - fresnel) / PI + spec) * radiance * n_dot_l;
+		total += (reflectance.diffuse * (1.0 - fresnel) / PI + spec) * radiance * n_dot_l * bump_light(n, geo_n, l);
 	}
 	return total;
 }

@@ -3,7 +3,13 @@ Cycles, Blender's renderer, https://projects.blender.org/blender/cycles:
 perlin_noise and gradient from src/kernel/svm/noise.h, hash from
 src/util/hash.h, and fractal_noise from src/kernel/svm/fractal_noise.h. All are
 changed: they are rewritten in Rust and in WGSL, for one count of octaves, and
-without the cases the clouds have no use for. Cycles' notices and licenses:
+without the cases the clouds have no use for.
+
+bump_light in src/shader/brdf.wgsl comes from bump_shadowing_term in
+src/kernel/closure/bsdf.h. It is changed: it is rewritten in WGSL, for light
+that is reflected.
+
+Cycles' notices and licenses:
 
 src/kernel/svm/noise.h:
 
@@ -39,7 +45,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-src/util/hash.h and src/kernel/svm/fractal_noise.h:
+src/util/hash.h, src/kernel/svm/fractal_noise.h, and src/kernel/closure/bsdf.h:
 
 Copyright (C) 2011-2022 Blender Foundation
 
