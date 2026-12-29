@@ -162,6 +162,8 @@ pub(super) struct Bone {
 	pub parent: Option<usize>,
 	/// Where it sits in its parent, and its turn at rest.
 	pub rest: PartPose,
+	/// Its turn in the pose the model was made in.
+	pub bound: Quat,
 }
 
 /// The bones of one leg, by their index in [`Body::bones`], and its shape.
@@ -191,7 +193,9 @@ pub(super) struct Twist {
 /// A model's skeleton: its bones, and which of them are the hips and legs.
 ///
 /// Build one for each model and share it between the characters that wear it.
-/// The model stands on the ground at `y = 0` and faces `+Z`, as glTF asks.
+/// The model stands on the ground at `y = 0` and faces `+Z`, as glTF asks. What
+/// counts is the pose its skin was put on in, so a file may be saved sitting
+/// down.
 ///
 /// Bones turn, and only the hips also move. Bones keep the lengths the model
 /// gives them, so one [`Motion`](super::Motion) fits an adult and a child.
@@ -220,7 +224,7 @@ pub struct Body {
 	/// How many metres a unit inside the skeleton is. A file made in
 	/// centimetres scales its skeleton down from above the hips.
 	pub(super) unit: f32,
-	/// The hips at rest, in the model's space.
+	/// The hips of the upright model, in its own space.
 	pub(super) hips_at: Vec3,
 	pub(super) hips_turn: Quat,
 	/// From the hip joint to the ankle, in metres: the size motions are scaled
@@ -251,13 +255,15 @@ impl Body {
 				))
 			})?;
 
-		let mut above_hips = Mat4::IDENTITY;
-		let mut above = parts[hips].parent;
-
-		while let Some(part) = above {
-			above_hips = parts[part].rest.to_matrix() * above_hips;
-			above = parts[part].parent;
-		}
+		let bound = model.bind_pose();
+		let above: Vec<usize> =
+			std::iter::successors(parts[hips].parent, |part| parts[*part].parent).collect();
+		let place = |local: &dyn Fn(usize) -> PartPose| {
+			let above = above.iter().map(|part| local(*part).to_matrix());
+			above.fold(Mat4::IDENTITY, |below, above| above * below)
+		};
+		let above_hips = place(&|part| parts[part].rest);
+		let hips_bound = place(&|part| bound[part]) * bound[hips].to_matrix();
 
 		let mut children = vec![Vec::new(); parts.len()];
 
@@ -277,6 +283,7 @@ impl Body {
 				name: parts[part].name.to_owned(),
 				parent,
 				rest: parts[part].rest,
+				bound: bound[part].rotation,
 			});
 			ahead.extend(
 				children[part]
@@ -287,7 +294,7 @@ impl Body {
 		}
 
 		let (_, above_turn, _) = above_hips.to_scale_rotation_translation();
-		let hips_rest = bones[0].rest;
+		let (_, hips_turn, hips_at) = hips_bound.to_scale_rotation_translation();
 		let shapes = face::shapes(model);
 		let upper = find_upper(&bones, &shapes, names);
 		let mut body = Self {
@@ -313,8 +320,8 @@ impl Body {
 			below_hips: above_hips.inverse(),
 			below_turn: above_turn.conjugate(),
 			unit: above_hips.determinant().abs().cbrt(),
-			hips_at: above_hips.transform_point3(hips_rest.translation),
-			hips_turn: (above_turn * hips_rest.rotation).normalize(),
+			hips_at,
+			hips_turn: hips_turn.normalize(),
 			leg_length: 0.0,
 		};
 		body.leg_length = body.measure_leg();
@@ -357,18 +364,22 @@ impl Body {
 		let Some(mut legs) = self.legs else {
 			return;
 		};
-		let rest = Pose::rest(self);
+		let [upright, rest] = [Pose::upright(self), Pose::rest(self)];
 
 		for leg in &mut legs {
-			let place = |bone| rest.bone_to_model(self, bone);
+			let place = |bone| upright.bone_to_model(self, bone);
+			// The skin of a bone, which the model gives at rest.
+			let skin = |bone: usize| {
+				let stand_up = place(bone) * rest.bone_to_model(self, bone).inverse();
+				let skin = self.asset.part_points(self.bones[bone].part).into_iter();
+				skin.map(|point| stand_up.transform_point3(point)).collect()
+			};
 			let (_, turn, hip) = place(leg.thigh).to_scale_rotation_translation();
 			let knee = place(leg.calf).w_axis.truncate();
 			let across = Vec3::X.reject_from((knee - hip).normalize_or(Vec3::NEG_Y));
 			leg.hinge = turn.conjugate() * across.normalize_or(Vec3::X);
 			leg.sole = Sole::measure(
-				&self.asset,
-				[&self.bones[leg.foot], &self.bones[leg.toes]],
-				(place(leg.foot), place(leg.toes)),
+				[leg.foot, leg.toes].map(|bone| (place(bone), skin(bone))),
 				self.leg_length,
 			);
 		}

@@ -230,16 +230,16 @@ fn ease_reach(limb: &Limb, far: f32) -> f32 {
 /// follow is where it will be.
 pub(super) fn twist(body: &Body, pose: &mut Pose) {
 	for twist in &body.twists {
-		let rest = body.bones[twist.follows].rest.rotation;
+		let straight = body.bones[twist.follows].bound;
 		let moved = if body.bones[twist.bone].parent == Some(twist.follows) {
-			rest.conjugate() * pose.turns[twist.follows]
+			straight.conjugate() * pose.turns[twist.follows]
 		} else {
-			pose.turns[twist.follows] * rest.conjugate()
+			pose.turns[twist.follows] * straight.conjugate()
 		};
 
 		let roll = roll_about(moved, twist.axis);
 		pose.turns[twist.bone] =
-			rotation(twist.axis * (roll * twist.share)) * body.bones[twist.bone].rest.rotation;
+			rotation(twist.axis * (roll * twist.share)) * body.bones[twist.bone].bound;
 	}
 }
 

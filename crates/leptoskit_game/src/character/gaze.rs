@@ -232,9 +232,9 @@ struct Part {
 }
 
 impl Part {
-	/// `rest` is a model that faces ahead.
-	fn measure(body: &Body, rest: &Pose, bone: usize) -> Self {
-		let back = rest.turn_of(body, bone).conjugate();
+	/// `upright` is a model that faces ahead.
+	fn measure(body: &Body, upright: &Pose, bone: usize) -> Self {
+		let back = upright.turn_of(body, bone).conjugate();
 
 		Self {
 			bone,
@@ -261,14 +261,14 @@ pub(super) struct Sight {
 
 impl Sight {
 	pub fn measure(body: &Body, head: usize) -> Self {
-		let rest = Pose::rest(body);
-		let part = |bone: usize| Part::measure(body, &rest, bone);
+		let upright = Pose::upright(body);
+		let part = |bone: usize| Part::measure(body, &upright, bone);
 		let eyes: Vec<Part> = body.upper.eyes.iter().map(|eye| part(*eye)).collect();
-		let head_to_model = rest.bone_to_model(body, head);
-		let places = eyes.iter().map(|eye| rest.place_of(body, eye.bone));
+		let head_to_model = upright.bone_to_model(body, head);
+		let places = eyes.iter().map(|eye| upright.place_of(body, eye.bone));
 		let between = places
 			.reduce(Vec3::midpoint)
-			.unwrap_or_else(|| rest.place_of(body, head) + EYES_AT * body.leg_length);
+			.unwrap_or_else(|| upright.place_of(body, head) + EYES_AT * body.leg_length);
 
 		Self {
 			chest: part(body.upper.spine.last().copied().unwrap_or(0)),

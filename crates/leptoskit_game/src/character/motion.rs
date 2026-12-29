@@ -18,6 +18,7 @@ use super::blend::turn_between;
 use super::body::Body;
 use super::idle::Room;
 use super::labels::CONTACTS;
+use super::pose::Pose;
 use super::steps::Landing;
 use super::steps::Steps;
 use crate::Error;
@@ -55,6 +56,7 @@ pub struct Motion {
 	between: Option<(f32, f32)>,
 	once: bool,
 	timed: bool,
+	anchored: bool,
 	covers: Option<f32>,
 }
 
@@ -68,6 +70,7 @@ impl Motion {
 			between: None,
 			once: false,
 			timed: false,
+			anchored: false,
 			covers: None,
 		}
 	}
@@ -100,6 +103,18 @@ impl Motion {
 	#[must_use]
 	pub const fn timed(mut self) -> Self {
 		self.timed = true;
+		self
+	}
+
+	/// Keeps the body where the clip has it in the space of the model, for someone
+	/// who sits on a bench or holds a tool that is in the same file. Otherwise
+	/// the hips come over the character's place and face ahead, wherever the
+	/// performer was.
+	///
+	/// A clip that does not move the hips is anchored by itself.
+	#[must_use]
+	pub const fn anchored(mut self) -> Self {
+		self.anchored = true;
 		self
 	}
 
@@ -455,7 +470,12 @@ impl Take {
 		let bones = &known.bones;
 		let looped = !motion.once;
 		let leg = body.leg_length;
-		let (path, mut pace) = self.path(body, looped);
+		let (path, mut pace) = if motion.anchored || self.leaves_hips(body) {
+			let path = vec![Place::default(); self.hips.len()];
+			(path, looped.then(Stride::default))
+		} else {
+			self.path(body, looped)
+		};
 
 		let mut hips = Vec::with_capacity(path.len());
 		let mut hips_turns = Vec::with_capacity(path.len());
@@ -624,6 +644,15 @@ impl Take {
 		};
 
 		shapes.iter().map(bake).collect()
+	}
+
+	/// Whether the hips stay where the model rests.
+	fn leaves_hips(&self, body: &Body) -> bool {
+		let rest = Pose::rest(body);
+
+		self.hips.iter().all(|(at, turn)| {
+			at.abs_diff_eq(rest.hips, STILL) && turn_between(rest.turns[0], *turn).length() < STILL
+		})
 	}
 
 	/// Where the body stands and faces at each frame, and for a loop, the even
