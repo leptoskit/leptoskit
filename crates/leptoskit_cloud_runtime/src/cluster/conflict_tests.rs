@@ -223,7 +223,7 @@ fn a_conflict_says_who_scales_leaves_out_values_and_stays_short() {
 			"details": {"causes": causes}
 		}))
 		.unwrap();
-		conflicts::write_error("Deployment", "app", kube::Error::Api(Box::new(status))).to_string()
+		write_error("Deployment", "app", kube::Error::Api(Box::new(status))).to_string()
 	};
 
 	assert!(

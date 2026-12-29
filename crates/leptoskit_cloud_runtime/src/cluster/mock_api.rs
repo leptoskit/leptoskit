@@ -37,7 +37,9 @@ use super::fixtures::set;
 use crate::ClusterProfile;
 use crate::SecretValues;
 
-const SERVER_DEADLINE: Duration = Duration::from_millis(700);
+/// Far longer than [`READY_POLLS`] take, so that a busy machine does not fail a
+/// rollout that would have become ready.
+const SERVER_DEADLINE: Duration = Duration::from_secs(5);
 const READY_POLLS: usize = 3;
 
 pub(super) type RecordedRequest = (Method, String, HeaderMap, Value);

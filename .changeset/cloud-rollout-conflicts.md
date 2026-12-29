@@ -3,7 +3,7 @@
 "leptoskit_cloud_worker": patch
 ---
 
-# Deploy apps whose Postgres authority was added by hand, and name conflicts
+# Keep hand-added Postgres authorities, and name conflicts
 
 LeptosKit Cloud now gives apps the certificate authority of their Postgres server. If someone had already added `PGSSLROOTCERT` to an app's running Deployment, every deployment after that was refused with "the environment already holds a different release". The app now keeps the authority it was given on the cluster, and the deployment's log says who set it. Nothing set by hand is overwritten.
 
