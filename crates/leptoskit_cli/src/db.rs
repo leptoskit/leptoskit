@@ -555,6 +555,20 @@ pub(crate) struct ServiceProject {
 	pub installed: Option<&'static str>,
 }
 
+/// The crate `leptoskit new my-app --db` made for the tables, when the
+/// settings name none. It keeps the app's dashes, `my-app_db`, where the
+/// default has none, and cargo tells the two apart.
+fn scaffolded_package(config: &LeptoskitConfig, db: &DbConfig, root: &Path) -> Option<String> {
+	if db.package.is_some() {
+		return None;
+	}
+
+	let name = format!("{}_db", config.app.name);
+	let manifest = crate::deploy::read_manifest(&root.join(&name).join("Cargo.toml")).ok()??;
+
+	(crate::deploy::package_name(&manifest)? == name).then_some(name)
+}
+
 impl Project {
 	/// The project's database settings, or an error naming what's missing
 	/// when it has none.
@@ -572,7 +586,8 @@ impl Project {
 	pub(crate) fn of(config: &LeptoskitConfig, root: PathBuf) -> Option<Self> {
 		let db = config.db.as_ref()?;
 		Some(Self {
-			package: db.package(&config.app),
+			package: scaffolded_package(config, db, &root)
+				.unwrap_or_else(|| db.package(&config.app)),
 			name: config.app.name.clone(),
 			config: db.clone(),
 			root,

@@ -1113,7 +1113,7 @@ fn toolchain_channel(file: &Path) -> Option<String> {
 	release.then_some(channel)
 }
 
-fn read_manifest(manifest: &Path) -> Result<Option<toml::Table>> {
+pub(crate) fn read_manifest(manifest: &Path) -> Result<Option<toml::Table>> {
 	let Ok(contents) = std::fs::read_to_string(manifest) else {
 		return Ok(None);
 	};
@@ -1123,7 +1123,7 @@ fn read_manifest(manifest: &Path) -> Result<Option<toml::Table>> {
 		.with_context(|| format!("could not parse {}", manifest.display()))
 }
 
-fn package_name(document: &toml::Table) -> Option<&str> {
+pub(crate) fn package_name(document: &toml::Table) -> Option<&str> {
 	document
 		.get("package")
 		.and_then(|package| package.get("name"))
