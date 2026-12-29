@@ -313,6 +313,16 @@ world.get_or_insert_default::<Render3dSettings>().shadows = ShadowConfig {
 
 `max_distance` is how far from the camera shadows reach, in metres. The distance is shared out between the `cascades`, near ones finer than far ones, each a map of `resolution` by `resolution`. A longer reach or a smaller map makes edges coarser. More cascades cost more to draw. Over the last tenth of `max_distance`, shadows fade out.
 
+Close to the camera, the first map decides how fine a shadow is. With the settings above it reaches 11 m, and its smallest detail is about 1 cm. That is right for a player who walks around. In a close-up of a face it isn't: light gets past a lip that is thinner than that. A longer lens doesn't help, but a nearer first map does. For such a shot, let it end a little behind the face:
+
+```rust
+let settings = world.get_or_insert_default::<Render3dSettings>();
+// The face is 1.3 m from the camera, whose near plane is at 0.1 m.
+settings.shadows = settings.shadows.with_first_map_to(1.6, 0.1);
+```
+
+Its details are then more than six times as fine, at no extra cost. What is further away gets coarser edges, so set the distance once at the start of a shot, and give the old one back at the end.
+
 Edges are as soft as they are in the real world. A post's shadow is sharp at its foot and soft at its far end, and small gaps between leaves throw round spots of light. Both come from the sun being a disc and not a point: `sun_width` is how wide it looks, in degrees. The real sun is 0.53, which is the default. Make it 2 for a hazy day, or 0 for edges that are equally soft everywhere. In a scene with a [`Sky`](#light-a-place-outdoors), the sky's `sun_radius` sets it instead.
 
 A material that cuts holes in its model, as a card of leaves does with glTF's `MASK` alpha mode, casts a shadow with the same holes. Blended materials, such as glass, cast none. Shadows need WebGPU in a browser.

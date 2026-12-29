@@ -186,6 +186,15 @@ impl Default for CsmCascades {
 /// Depths are 32-bit floats, so over 500 m they are still true to 0.03 mm.
 const CASTER_DEPTH: f32 = 220.0;
 
+/// How far the grid of the sun's shadow maps is turned around the light, in
+/// radians.
+///
+/// Most shadows have level and upright edges. One that ran nearly along the rows of
+/// the grid would cross them in long steps, which no filter hides. The slope is the
+/// golden ratio's, which is the furthest from every ratio of small numbers, so
+/// that the steps such an edge does make are short and never line up.
+const GRID_TURN: f32 = 0.553_574_4;
+
 /// The share of each cascade, at its far end, that eases into the next one, and
 /// of the last that eases into light: `CASCADE_BLEND` in
 /// `shader/shadows_cascaded.wgsl`.
@@ -267,10 +276,9 @@ pub fn compute_csm_cascades(
 	};
 
 	for (i, split) in cascades.splits.iter_mut().take(count).enumerate() {
-		let p = (i + 1) as f32 / count as f32;
-		let log_split = near * (max_dist / near).powf(p);
-		let uniform_split = near + (max_dist - near) * p;
-		*split = log_split * lambda + uniform_split * (1.0 - lambda);
+		let share = (i + 1) as f32 / count as f32;
+		let [even, by_ratio] = ShadowConfig::splits(near, max_dist, share);
+		*split = by_ratio * lambda + even * (1.0 - lambda);
 	}
 
 	let inv_view = view.inverse();
@@ -286,7 +294,7 @@ pub fn compute_csm_cascades(
 	};
 
 	// The light's axes, from the world's origin: a grid that never moves.
-	let to_light = look_to_rh(Vec3::ZERO, light_dir, up);
+	let to_light = Mat4::from_rotation_z(GRID_TURN) * look_to_rh(Vec3::ZERO, light_dir, up);
 	cascades.to_light = to_light;
 
 	for i in 0..count {
