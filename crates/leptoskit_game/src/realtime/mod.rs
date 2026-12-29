@@ -112,7 +112,7 @@ impl Running {
 
 		self.sync
 			.sync(world, presenter.scene_mut(), &mut paint_panel)?;
-		pose_characters(world, presenter.scene_mut());
+		pose_characters(world, &self.sync, presenter.scene_mut());
 		presenter.advance(world.get::<Time>().map_or(0.0, |time| time.delta));
 		presenter.set_resolution(
 			world

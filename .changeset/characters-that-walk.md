@@ -35,6 +35,6 @@ character.play("walk");
 
 `Animation3d` still plays a clip as its file has it, for doors and windmills.
 
-In `leptoskit_3d`, `Asset::parts` and `Asset::clip_pose` read a model's skeleton and clips, and `World::pose_model` holds a model in a pose you worked out. `World::models` lists what is shown and where.
+In `leptoskit_3d`, `Asset::parts` and `Asset::clip_pose` read a model's skeleton and clips, and `World::pose_model` holds a model in a pose you worked out.
 
-**Breaking:** `leptoskit_game::anim_ik` is gone, with `BlendSpace1D`, `BlendSpace2D`, `FabrikSolver`, `PoseTransform`, `SkeletonPose`, and `solve_two_bone_ik`. Nothing in the engine could use what they worked out. Use `Character` instead.
+`BlendSpace1D`, `BlendSpace2D`, `FabrikSolver`, `PoseTransform`, `SkeletonPose`, and `solve_two_bone_ik` are deprecated. Nothing in the engine could play what they worked out. Use `Character` to blend motion on a model.
