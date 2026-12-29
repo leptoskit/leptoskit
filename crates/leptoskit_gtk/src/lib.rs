@@ -18,6 +18,8 @@ mod backend;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod color;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+mod fonts;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod frame;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod keys;

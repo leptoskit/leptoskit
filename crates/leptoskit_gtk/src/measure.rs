@@ -1,4 +1,4 @@
-//! `PangoCairo` measurement with the renderer's system font.
+//! `PangoCairo` measurement with the renderer's fonts.
 //!
 //! On the GTK thread the measurer shapes text with GTK's own Pango contexts
 //! and keeps each layout it measured for the rest of that commit and the
@@ -210,13 +210,22 @@ fn fits_unwrapped(layout: &pango::Layout, wrap: i32) -> bool {
 		&& (layout.alignment() == pango::Alignment::Left || layout.line_count() == 1)
 }
 
-/// The system Sans face for `style`, optionally in the italic slant so
-/// measurement and drawing agree when a node sets `italic`.
+/// The declared face `style` names, or the system Sans one, optionally in the
+/// italic slant so measurement and drawing agree when a node sets `italic`.
 pub(crate) fn font_with_italic(style: TextStyle, italic: bool) -> pango::FontDescription {
+	let mut font = style
+		.face
+		.and_then(crate::fonts::declared)
+		.unwrap_or_else(|| system_font(style.font_weight, italic));
+	font.set_absolute_size(f64::from(style.font_size) * f64::from(pango::SCALE));
+
+	font
+}
+
+fn system_font(font_weight: FontWeight, italic: bool) -> pango::FontDescription {
 	let mut font = pango::FontDescription::new();
 	font.set_family("Sans");
-	font.set_absolute_size(f64::from(style.font_size) * f64::from(pango::SCALE));
-	font.set_weight(weight(style.font_weight));
+	font.set_weight(weight(font_weight));
 	font.set_style(if italic {
 		pango::Style::Italic
 	} else {

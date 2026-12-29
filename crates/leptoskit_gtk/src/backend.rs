@@ -2385,15 +2385,14 @@ fn needs_stylesheet(kind: NativeKind, props: &NativeProps) -> bool {
 /// The application stylesheet for one control: its font and color, and the
 /// theme chrome and minimum sizes that Yoga's frame replaces.
 fn control_css(kind: NativeKind, props: &NativeProps) -> String {
+	let style = props.text_style();
 	let mut css = format!(
-		"* {{ font-family: Sans; font-size: {}px; font-weight: {}; font-style: {}; }}",
-		props.text_style().font_size,
-		props.text_style().font_weight.value(),
-		if props.italic.unwrap_or(false) {
-			"italic"
-		} else {
-			"normal"
-		}
+		"* {{ {}; font-size: {}px; }}",
+		crate::fonts::css(&crate::measure::font_with_italic(
+			style,
+			props.italic.unwrap_or(false)
+		)),
+		style.font_size
 	);
 
 	// GTK sets every line of a label to the line height, with the glyphs
