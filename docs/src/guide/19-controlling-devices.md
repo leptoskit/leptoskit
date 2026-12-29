@@ -239,7 +239,7 @@ A line with characters outside of plain English text, such as é, →, or 🎉, 
 
 **Links.** `open-url` opens a link in the default browser, or with `--app Safari` in the app you name.
 
-**Screenshots.** A screenshot shows only the app that you named. Everything else on the screen is grey, so other windows stay private. LeptosKit also says which part of the snapshot's coordinates the picture shows. Use those to work out a point for `tap --at` when the snapshot doesn't list what you want to click.
+**Screenshots.** A screenshot shows only the windows and open menus of the app that you named. What lies between them is grey, so other windows stay private. LeptosKit also says which part of the snapshot's coordinates the picture shows. Use those to work out a point for `tap --at` when the snapshot doesn't list what you want to click. On a screen to the left of the first one, or above it, coordinates are negative, as in `tap --at -201,-730` or `swipe --from -200,40 --to -200,400`.
 
 **Wrong places.** An app can tell others the wrong places of what it shows. Apple's Chess lists its squares upside down, so a tap on `e2` clicks `e7`. When nothing changes after a click, the snapshot ends with a line that says so: take a screenshot, and click the place that you see with `tap --at`.
 

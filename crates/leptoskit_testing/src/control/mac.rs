@@ -7,6 +7,7 @@
 //! Windows lie over each other, `enabled` is false on whatever takes no input,
 //! and the name of a table's row is somewhere inside of it.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use base64::Engine as _;
@@ -489,9 +490,9 @@ pub(super) fn way_to_closed_menu(tree: &str, wanted: &str) -> Option<String> {
 	))
 }
 
-/// A picture of the screen that shows most of the app, with everything that
-/// isn't this app's in grey: a person has other windows open, and nobody asked
-/// for those. Also says where that screen is.
+/// A picture of the app on the screen that shows most of it, and where that is.
+/// What lies between its windows and isn't this app's is grey: a person has
+/// other windows open, and nobody asked for those.
 pub(super) fn picture(driver: &dyn ControlDriver) -> Result<(Vec<u8>, Bounds), Error> {
 	let tree = driver.source()?;
 	let doc = parse_tree(&tree)?;
@@ -502,37 +503,83 @@ pub(super) fn picture(driver: &dyn ControlDriver) -> Result<(Vec<u8>, Bounds), E
 
 	let (pixels, _) = picture.dimensions();
 	let scale = f64::from(pixels) / (screen.x2 - screen.x1).max(1) as f64;
+	let in_pixels = |place: Bounds| {
+		[
+			place.x1 - screen.x1,
+			place.y1 - screen.y1,
+			place.x2 - screen.x1,
+			place.y2 - screen.y1,
+		]
+		.map(|side| (side as f64 * scale).round() as usize)
+	};
 	let parts: Vec<_> = shown
 		.into_iter()
 		.filter_map(|place| place.overlap(screen))
-		.map(|place| {
-			[
-				place.x1 - screen.x1,
-				place.y1 - screen.y1,
-				place.x2 - screen.x1,
-				place.y2 - screen.y1,
-			]
-			.map(|side| (side as f64 * scale).round() as usize)
-		})
 		.collect();
+	let all = parts
+		.iter()
+		.copied()
+		.reduce(Bounds::around)
+		.unwrap_or(screen);
+	let parts: Vec<_> = parts.into_iter().map(in_pixels).collect();
 
-	let picture = keep_only(picture.png(), &parts).map_err(|error| not_a_picture(&error))?;
-	Ok((picture, screen))
+	let picture =
+		keep_only(picture.png(), &parts, in_pixels(all)).map_err(|error| not_a_picture(&error))?;
+	Ok((picture, all))
 }
 
-/// Where the app's windows, open menus, and names in the menu bar are.
+/// Where the app's windows and open menus are. The names in the menu bar count
+/// only while a menu is open or there is no window: they are far from a window,
+/// and a snapshot lists them.
 fn shown_places(root: Node<'_, '_>) -> Vec<Bounds> {
-	root.descendants()
-		.filter(|node| {
-			node.is_element()
-				&& matches!(
-					kind(*node),
-					"Window" | "Dialog" | "Sheet" | "Popover" | "Menu" | "MenuBarItem"
-				)
-		})
-		.map(frame)
-		.filter(|place| !place.is_empty())
-		.collect()
+	let places = |kinds: &[&str]| -> Vec<Bounds> {
+		root.descendants()
+			.filter(|node| node.is_element() && kinds.contains(&kind(*node)))
+			.map(frame)
+			.filter(|place| !place.is_empty())
+			.collect()
+	};
+	let mut shown = places(&["Window", "Dialog", "Sheet", "Popover"]);
+	let menus = places(&["Menu"]);
+
+	if shown.is_empty() || !menus.is_empty() {
+		shown.extend(places(&["MenuBarItem"]));
+	}
+
+	shown.extend(menus);
+	shown
+}
+
+/// The tree without what Apple's Game Center lays over a game's window. Its
+/// button says something else every few seconds, whatever is clicked.
+pub(super) fn without_game_center(tree: &str) -> Cow<'_, str> {
+	const BUTTON: &str = "GameOverlayViewService";
+
+	if !tree.contains(BUTTON) {
+		return Cow::Borrowed(tree);
+	}
+
+	let Ok(doc) = parse_tree(tree) else {
+		return Cow::Borrowed(tree);
+	};
+	let is_button = |node: &Node<'_, '_>| {
+		node.attribute("identifier")
+			.is_some_and(|id| id.starts_with(BUTTON))
+	};
+	let window = doc
+		.root_element()
+		.descendants()
+		.find(is_button)
+		.and_then(|button| {
+			button
+				.ancestors()
+				.find(|outer| outer.is_element() && kind(*outer) == "Window")
+		});
+
+	window.map_or(Cow::Borrowed(tree), |window| {
+		let place = window.range();
+		Cow::Owned(format!("{}{}", &tree[..place.start], &tree[place.end..]))
+	})
 }
 
 /// The screen with most of these places, by the driver's id for it, and where

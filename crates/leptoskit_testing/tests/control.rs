@@ -990,12 +990,15 @@ const MAC_MENU: &str = r#"<XCUIElementTypeMenu elementType="53" identifier="" la
   <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Monthly" enabled="true" selected="false" x="170" y="147" width="140" height="22"/>
 </XCUIElementTypeMenu>"#;
 
-fn mac_screen(rows: i64, menu: &str) -> Reply {
-	let tree = MAC_XML
+fn mac_tree(rows: i64, menu: &str) -> String {
+	MAC_XML
 		.replace("{rows}", &rows.to_string())
 		.replace("{far}", &(rows + 800).to_string())
-		.replace("{menu}", menu);
-	screen("GET /session/s/source ", &tree)
+		.replace("{menu}", menu)
+}
+
+fn mac_screen(rows: i64, menu: &str) -> Reply {
+	screen("GET /session/s/source ", &mac_tree(rows, menu))
 }
 
 /// Runs one step on the window above, and returns what the driver was told
@@ -1334,6 +1337,41 @@ fn a_file_is_saved_under_its_path_on_a_mac() {
 	);
 }
 
+/// The panel ignores `cmd+shift+g` for a moment after its field for a folder
+/// was closed.
+#[test]
+fn a_save_panel_is_asked_for_its_folder_again() {
+	let keys = || reply("POST /session/s/actions ", Value::Null);
+	let there = |folder: Option<&str>| save_panel("Untitled", folder);
+	let (requests, said) = save_as(
+		"/Users/Shared/",
+		vec![
+			there(None),
+			keys(),
+			there(None),
+			keys(),
+			there(Some("/Users/ada/")),
+			keys(),
+			keys(),
+			there(Some("/Users/Shared/")),
+			keys(),
+			there(None),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert!(said.is_ok(), "{said:?}");
+	assert_eq!(
+		typed(&requests),
+		[
+			"cmd+shift+g",
+			"cmd+shift+g",
+			"cmd+a",
+			"/Users/Shared/",
+			"enter"
+		]
+	);
+}
+
 #[test]
 fn a_folder_that_is_not_there_is_an_error() {
 	let keys = || reply("POST /session/s/actions ", Value::Null);
@@ -1348,6 +1386,7 @@ fn a_folder_that_is_not_there_is_an_error() {
 			keys(),
 			there(Some("~/Nowhere/")),
 			keys(),
+			there(None),
 			reply("DELETE /session/s ", Value::Null),
 		],
 	);
@@ -1464,10 +1503,32 @@ fn a_click_that_does_nothing_says_so() {
 	assert!(idle.contains(note), "{idle}");
 
 	let moved = said(
-		vec![tap, look()],
+		vec![tap.clone(), look()],
 		vec![mac_screen(200, ""), click(), mac_screen(180, "")],
 	);
 	assert!(!moved.contains(note), "{moved}");
+
+	// Game Center's button in the same app says something else now and then.
+	let overlaid = |label: &str| {
+		let overlay = format!(
+			r#"<XCUIElementTypeWindow elementType="4" identifier="" label="" title="Demo" enabled="false" selected="false" x="200" y="100" width="200" height="40"><XCUIElementTypeButton elementType="9" identifier="GameOverlayViewService.page_access_point" label="{label}" title="" enabled="true" selected="false" x="250" y="105" width="80" height="30"/></XCUIElementTypeWindow>"#
+		);
+		let window = "<XCUIElementTypeWindow";
+		let tree = mac_tree(200, "").replacen(window, &format!("{overlay}{window}"), 1);
+		screen("GET /session/s/source ", &tree)
+	};
+	let game = said(
+		vec![tap.clone(), look()],
+		vec![
+			overlaid("Signed in as, ada"),
+			click(),
+			overlaid("Achievements, 19 Achievements"),
+		],
+	);
+	assert!(
+		game.contains("Achievements, 19") && game.contains(note),
+		"{game}"
+	);
 
 	let unasked = said(vec![look()], vec![mac_screen(200, "")]);
 	assert!(!unasked.contains(note), "{unasked}");
@@ -1630,24 +1691,25 @@ fn a_row_of_a_list_on_a_mac_is_scrolled_to_at_once() {
 	);
 }
 
-#[test]
-fn a_picture_of_a_mac_shows_only_the_app() {
-	// Half the size of the screen, all white.
+/// Takes a picture of the window above with `menu` open. The screen has two
+/// points for each pixel and is all white. Returns what the step said, and the
+/// picture's width and brightness.
+fn picture_of_the_mac(menu: &str) -> (String, usize, Vec<u8>) {
 	let (width, height) = (600, 400);
 	let mut white = Vec::new();
 	let mut encoder = png::Encoder::new(&mut white, width, height);
-	encoder.set_color(png::ColorType::Rgb);
+	encoder.set_color(png::ColorType::Grayscale);
 	encoder
 		.write_header()
 		.unwrap()
-		.write_image_data(&vec![255; (width * height * 3) as usize])
+		.write_image_data(&vec![255; (width * height) as usize])
 		.unwrap();
 
 	let (endpoint, server) = server(vec![
 		reply("GET /status ", json!({"ready": true})),
 		reply("POST /session ", json!({"sessionId": "s"})),
 		reply("POST /session/s/timeouts ", Value::Null),
-		mac_screen(200, ""),
+		mac_screen(200, menu),
 		// The app is on the second screen, which is to the right and lower.
 		reply(
 			EXECUTE,
@@ -1672,22 +1734,41 @@ fn a_picture_of_a_mac_shows_only_the_app() {
 	assert!(outcome.passed, "{:?}", outcome.error);
 	let requests = server.join().unwrap();
 	assert_eq!(mac_command(&requests[5]).1["displayId"], 5);
-	assert_eq!(
-		outcome.steps[0].text().as_deref(),
-		Some("shows x from 50 to 1250 and y from -20 to 780 in a snapshot's coordinates")
-	);
 
 	let file = std::fs::File::open(outcome.steps[0].artifact.as_ref().unwrap()).unwrap();
 	let mut reader = png::Decoder::new(file).read_info().unwrap();
 	let mut pixels = vec![0; reader.output_buffer_size()];
-	reader.next_frame(&mut pixels).unwrap();
-	let is_shown = |x: u32, y: u32| pixels[((y * width + x) * 3) as usize] == 255;
-	// The window is from 100,100 to 500,400 and the menu from 60,0 to 100,24.
-	assert!(is_shown(25, 60) && is_shown(224, 209) && is_shown(5, 10));
-	assert!(!is_shown(24, 60) && !is_shown(225, 209) && !is_shown(4, 10));
-	assert!(!is_shown(599, 399));
-
+	let size = reader.next_frame(&mut pixels).unwrap();
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
+	(
+		outcome.steps[0].text().unwrap(),
+		size.width as usize,
+		pixels,
+	)
+}
+
+#[test]
+fn a_picture_of_a_mac_shows_only_the_app() {
+	// The window is from 100,100 to 500,400.
+	let (said, width, pixels) = picture_of_the_mac("");
+	assert_eq!(
+		said,
+		"shows x from 100 to 500 and y from 100 to 400 in a snapshot's coordinates"
+	);
+	assert_eq!((width, pixels.len()), (200, 200 * 150));
+	assert!(pixels.iter().all(|pixel| *pixel == 255));
+
+	// With a menu open, the menu bar is in the picture too: "File" is from 60,0
+	// to 100,24. What lies between is someone else's.
+	let (said, width, pixels) = picture_of_the_mac(MAC_MENU);
+	assert_eq!(
+		said,
+		"shows x from 60 to 500 and y from 0 to 400 in a snapshot's coordinates"
+	);
+	assert_eq!((width, pixels.len()), (220, 220 * 200));
+	let is_shown = |x: usize, y: usize| pixels[y * width + x] == 255;
+	assert!(is_shown(0, 0) && is_shown(19, 11) && is_shown(20, 50) && is_shown(219, 199));
+	assert!(!is_shown(20, 11) && !is_shown(19, 50) && !is_shown(219, 49));
 }
 
 #[test]

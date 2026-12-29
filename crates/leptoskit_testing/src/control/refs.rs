@@ -308,7 +308,7 @@ impl ExecutionContext {
 			}
 		};
 
-		self.seen = Some(Seen::new(&xml));
+		self.seen = Some(Seen::new(&mac::without_game_center(&xml)));
 		let shown = snapshot::render_snapshot(&xml, options)?;
 		self.pages.clone_from(&shown.pages);
 

@@ -108,7 +108,7 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		locator: LocatorArgs,
 		/// Tap this point, in the coordinates `snapshot` prints.
-		#[arg(long, value_name = "X,Y", value_parser = point)]
+		#[arg(long, value_name = "X,Y", value_parser = point, allow_hyphen_values = true)]
 		at: Option<Point>,
 		#[command(flatten)]
 		then: ThenArgs,
@@ -122,7 +122,7 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		locator: LocatorArgs,
 		/// Tap this point, in the coordinates `snapshot` prints.
-		#[arg(long, value_name = "X,Y", value_parser = point)]
+		#[arg(long, value_name = "X,Y", value_parser = point, allow_hyphen_values = true)]
 		at: Option<Point>,
 		#[command(flatten)]
 		then: ThenArgs,
@@ -176,7 +176,7 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		locator: LocatorArgs,
 		/// Hold this point, in the coordinates `snapshot` prints.
-		#[arg(long, value_name = "X,Y", value_parser = point)]
+		#[arg(long, value_name = "X,Y", value_parser = point, allow_hyphen_values = true)]
 		at: Option<Point>,
 		/// How long to hold, in milliseconds; 600 when unset. On a Mac, the left
 		/// button is held for that long, instead of a right click.
@@ -234,10 +234,10 @@ pub enum DeviceCommand {
 		)]
 		ends: Vec<DragEnd>,
 		/// What to pick up, instead of as an argument.
-		#[arg(long, value_name = "FROM", value_parser = drag_end)]
+		#[arg(long, value_name = "FROM", value_parser = drag_end, allow_hyphen_values = true)]
 		from: Option<DragEnd>,
 		/// Where to put it down, instead of as an argument.
-		#[arg(long, value_name = "TO", value_parser = drag_end)]
+		#[arg(long, value_name = "TO", value_parser = drag_end, allow_hyphen_values = true)]
 		to: Option<DragEnd>,
 		/// Put it down between this row and the one above.
 		#[arg(long, value_name = "ROW", value_parser = drag_row)]
@@ -269,10 +269,10 @@ pub enum DeviceCommand {
 		)]
 		points: Vec<Point>,
 		/// Where the finger goes down, instead of as an argument.
-		#[arg(long, value_name = "X,Y", value_parser = point, requires = "to")]
+		#[arg(long, value_name = "X,Y", value_parser = point, requires = "to", allow_hyphen_values = true)]
 		from: Option<Point>,
 		/// Where the finger is lifted, instead of as an argument.
-		#[arg(long, value_name = "X,Y", value_parser = point, requires = "from")]
+		#[arg(long, value_name = "X,Y", value_parser = point, requires = "from", allow_hyphen_values = true)]
 		to: Option<Point>,
 		/// How long the drag takes, in milliseconds.
 		#[arg(long, value_name = "MILLISECONDS")]
@@ -1389,8 +1389,8 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 	}
 }
 
-/// What a finger or a keyboard does.
-fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> Result<Document> {
+/// What a finger does without moving, on an element or at a point.
+fn touch_document(command: DeviceCommand, inventory: &inventory::Inventory) -> Result<Document> {
 	match command {
 		DeviceCommand::Tap {
 			target,
@@ -1436,6 +1436,16 @@ fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> R
 			};
 			action_document(&target, step, &then, inventory)
 		}
+		_ => unreachable!("only a tap or a hold gets here"),
+	}
+}
+
+/// What a finger or a keyboard does.
+fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> Result<Document> {
+	match command {
+		command @ (DeviceCommand::Tap { .. }
+		| DeviceCommand::DoubleTap { .. }
+		| DeviceCommand::Hold { .. }) => touch_document(command, inventory),
 		DeviceCommand::EnterText {
 			target,
 			locator,

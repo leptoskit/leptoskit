@@ -21,6 +21,9 @@ const FOLDER: &str = "PathTextField";
 /// How long the field for a folder takes to open or to close.
 const PATIENCE: Duration = Duration::from_secs(3);
 
+/// How often it is asked for. A panel that has just closed it doesn't listen.
+const TRIES: usize = 2;
+
 /// The folder and the name in a path, if `text` is one that starts at the top
 /// or at home.
 fn split(text: &str) -> Option<(&str, &str)> {
@@ -61,12 +64,21 @@ impl ExecutionContext {
 			None => return Ok(None),
 		};
 
-		if !is_covered {
-			self.press_key("cmd+shift+g")?;
+		let mut field = None;
+
+		for attempt in 0..TRIES {
+			if attempt > 0 || !is_covered {
+				self.press_key("cmd+shift+g")?;
+			}
+
+			field = Found::with_id(&self.wait_for_folder_field(true)?, FOLDER);
+
+			if field.is_some() {
+				break;
+			}
 		}
 
-		let screen = self.wait_for_folder_field(true)?;
-		let field = Found::with_id(&screen, FOLDER).ok_or_else(|| {
+		let field = field.ok_or_else(|| {
 			Error::Timeout(
 				"the panel didn't open its field for a folder. Choose the folder in the panel, and \
 				 enter the name alone"
@@ -80,6 +92,7 @@ impl ExecutionContext {
 
 		if has(&screen, FOLDER) {
 			self.press_key("escape")?;
+			self.wait_for_folder_field(false)?;
 
 			return Err(Error::Configuration(format!(
 				"there is no folder {folder:?} on this Mac, so nothing was typed"

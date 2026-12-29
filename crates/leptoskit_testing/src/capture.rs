@@ -94,7 +94,11 @@ impl Screenshot {
 /// The same picture with only these parts of it, each from its left and top
 /// edge to its right and bottom one, in pixels.
 #[cfg(all(feature = "native-ui", not(target_arch = "wasm32")))]
-pub(crate) fn keep_only(bytes: &[u8], parts: &[[usize; 4]]) -> Result<Vec<u8>, CaptureError> {
+pub(crate) fn keep_only(
+	bytes: &[u8],
+	parts: &[[usize; 4]],
+	frame: [usize; 4],
+) -> Result<Vec<u8>, CaptureError> {
 	/// The grey that takes the place of everything else.
 	const LEFT_OUT: u8 = 0x80;
 
@@ -112,7 +116,16 @@ pub(crate) fn keep_only(bytes: &[u8], parts: &[[usize; 4]]) -> Result<Vec<u8>, C
 	// The last of two or four says how opaque the pixel is.
 	let colors = channels - usize::from(channels % 2 == 0);
 
-	for (y, line) in pixels.chunks_exact_mut(picture.line_size).enumerate() {
+	let [left, top, right, bottom] = frame;
+	let (right, bottom) = (
+		right.min(picture.width as usize),
+		bottom.min(picture.height as usize),
+	);
+	let (width, height) = (right.saturating_sub(left), bottom.saturating_sub(top));
+	let mut shown = Vec::with_capacity(width * height * channels);
+	let lines = pixels.chunks_exact_mut(picture.line_size).enumerate();
+
+	for (y, line) in lines.skip(top).take(height) {
 		let kept: Vec<_> = parts
 			.iter()
 			.filter(|[_, top, _, bottom]| (*top..*bottom).contains(&y))
@@ -127,15 +140,21 @@ pub(crate) fn keep_only(bytes: &[u8], parts: &[[usize; 4]]) -> Result<Vec<u8>, C
 			pixel[..colors].fill(LEFT_OUT);
 			pixel[colors..].fill(u8::MAX);
 		}
+
+		shown.extend_from_slice(&line[left * channels..right * channels]);
 	}
 
 	let mut out = Vec::new();
-	let mut encoder = png::Encoder::new(&mut out, picture.width, picture.height);
+	let mut encoder = png::Encoder::new(&mut out, pixel_side(width)?, pixel_side(height)?);
 	encoder.set_color(picture.color_type);
 	encoder.set_depth(png::BitDepth::Eight);
 	encoder.set_compression(png::Compression::Fast);
-	encoder.write_header()?.write_image_data(&pixels)?;
+	encoder.write_header()?.write_image_data(&shown)?;
 	Ok(out)
+}
+
+fn pixel_side(length: usize) -> Result<u32, CaptureError> {
+	u32::try_from(length).map_err(|_| CaptureError::Dimensions)
 }
 
 /// Synthetic, colored widget bounds. This is not an OS screenshot.

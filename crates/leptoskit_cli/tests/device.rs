@@ -404,6 +404,11 @@ fn every_new_step_has_its_command() {
 		("rotate landscape", "rotate"),
 		("tap Save", "tap"),
 		("tap --at 10,20", "tap_point"),
+		// Places on a Mac's screen that is to the left of the first, or above.
+		("tap --at -201,-730", "tap_point"),
+		("hold --at -10,20", "long_press"),
+		("swipe --from -10,20 --to -30,40", "swipe"),
+		("drag --from -5,5 --to -540,1000", "drag"),
 		("double-tap Notes", "double_tap"),
 		("double-click --at 10,20", "double_tap_point"),
 	] {

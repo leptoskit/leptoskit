@@ -105,7 +105,7 @@ Open the app first: `lk device open TextEdit --kind macos --show`. The commands 
 - **Selecting text:** tap into it and use `cmd+a`, `cmd+shift+left`, and so on. `press-key right --times 14` and `press-key shift+right --times 6` (in a document `"times": 6`) select a word in the middle.
 - **Save panels:** `enter_text` into "Save As" takes a full path, `/Users/ada/Notes/list`: it goes to the folder and types the name. Then tap `Save`. In a panel that opens a file, `cmd+shift+g` opens a field for its path.
 - **Links:** `open-url https://… --kind macos --app Safari`.
-- **Screenshots:** only this app, with everything else in grey. The answer says which part of the snapshot's coordinates the picture shows; work out a point for `--at` from that, not from the picture's pixels.
+- **Screenshots:** only this app's windows and open menus, with what lies between them in grey. The answer says which part of the snapshot's coordinates the picture shows; work out a point for `--at` from that, not from the picture's pixels. On a screen to the left of the first, or above it, they are negative: `tap --at -201,-730`.
 - **A click did nothing:** the snapshot after it says so. The app may list an element in the wrong place, as Apple's Chess does with its squares: take a screenshot and click where you see it, `tap --at X,Y`.
 
 ## What each target needs
