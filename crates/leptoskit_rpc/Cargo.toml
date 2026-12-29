@@ -189,5 +189,9 @@ name = "rpc_http_bench"
 harness = false
 required-features = ["sqlite", "server", "client", "services"]
 
+[[example]]
+name = "rpc_wire_bench"
+required-features = ["live", "sqlite"]
+
 [lints]
 workspace = true
