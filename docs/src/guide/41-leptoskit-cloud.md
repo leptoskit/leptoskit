@@ -346,6 +346,8 @@ Every key in `[cloud]` is optional. Without `[cloud.environments.production]`, n
 
 ## Verifiable deployments (recommended)
 
+> **Not active yet:** LeptosKit Cloud accepts these settings but a deploy ignores them. It applies no egress allowlist, signs no witness attestation, and serves nothing under `/.well-known/leptoskit/` for your app, so don't rely on them for protection. `lk verify score` still gives points for the settings in `leptoskit.toml`, which makes the score of a Cloud app too high for now. The rest of this section describes what they will do.
+
 For production apps on LeptosKit Cloud — especially open-source apps or apps handling sensitive user data — enabling `[cloud.verify]` alongside `[verify]` and `[lint] auditability = "strict"` is the **expected and recommended setup**. It is **opt-in** (`enabled = false` by default) so existing projects are not changed silently.
 
 ```toml

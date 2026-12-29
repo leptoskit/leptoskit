@@ -22,6 +22,8 @@ Never conflate a self-reported badge, version endpoint, image tag, or passing he
 
 ## Recommended production setup for LeptosKit Cloud (`[cloud.verify]`)
 
+**Not active yet:** LeptosKit Cloud accepts `[cloud.verify]` but a deploy ignores it: no egress allowlist, no witness attestation, nothing served from the edge. Tell people so, and never report these protections as in place from `leptoskit.toml` or from the points `lk verify score` gives for the settings; only a live attestation proves them.
+
 When deploying a production app to **LeptosKit Cloud**, enabling `[cloud.verify]` alongside `[verify]` and `[lint] auditability = "strict"` is the **expected and recommended setup** (it is opt-in, `enabled = false` by default):
 
 ```toml
