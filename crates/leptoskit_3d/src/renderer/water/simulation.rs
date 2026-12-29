@@ -27,17 +27,15 @@ pub(super) struct Impact {
 }
 
 impl Impact {
-	/// The first eight trajectories in the spray vertex shader represent
-	/// eight groups of drops. A landing makes one small, bounded impulse.
+	/// Each trajectory in the splash shader makes one small landing impulse.
 	pub fn reentry(self, field: &mut Field, from: f32, to: f32) {
 		let centre = Vec2::new(self.shape.x, self.shape.y);
 		let velocity = Vec2::new(self.velocity.x, self.velocity.y);
 		let speed = (self.shape.w.abs() / STEP + 0.23 * velocity.length()).min(2.5);
 		const GOLDEN_ANGLE: f32 = 2.399_963_1;
-		const GROUPS: u32 = 8;
 
-		for index in 0..GROUPS {
-			let fraction = index as f32 / GROUPS as f32;
+		for index in 0..DROPS {
+			let fraction = index as f32 / DROPS as f32;
 			let flight = 2. * speed * (0.76 + 0.66 * fraction) / GRAVITY;
 
 			if flight <= from || flight > to {

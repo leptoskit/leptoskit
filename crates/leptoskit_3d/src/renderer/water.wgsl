@@ -20,17 +20,17 @@ struct Vertex {
     let instance=vertex/3u;
     let uv=vec2f(f32(i & 1u)*4.-1., f32(i & 2u)*2.-1.);
     if instance==0u { return Vertex(vec4f(uv,0.,1.),uv,0.,sky_flux); }
-    // 32 two-triangle sheets form the short crown. Forty-eight ballistic
+    // 32 two-triangle sheets form the short crown. Eight ballistic
     // droplets carry on after the sheet falls back into the wave field.
-    let event=p.spray[(instance-1u)/112u];
-    let part=(instance-1u)%112u;
+    let event=p.spray[(instance-1u)/72u];
+    let part=(instance-1u)%72u;
     let t=event.velocity.z;
     let radius=event.shape.z;
     let speed=min(2.5,abs(event.shape.w)*60.+0.23*length(event.velocity.xy));
     let drift=event.shape.xy+t*event.velocity.xy*0.25;
     let hidden=Vertex(vec4f(2.,2.,0.,1.),uv,1.,sky_flux);
-    if part>=48u {
-        let index=part-48u;
+    if part>=8u {
+        let index=part-8u;
         let corner=array<u32,6>(0,1,2,2,1,3)[(index%2u)*3u+i];
         let segment=(index/2u+corner%2u)%32u;
         let crest=f32(corner/2u);
@@ -43,7 +43,7 @@ struct Vertex {
         let clip=p.projection*vec4f(q.x,p.eye.w+lift,q.y,1.);
         return Vertex(clip,vec2f(variance,crest),2.,sky_flux);
     }
-    let fraction=f32(part%8u)/8.;
+    let fraction=f32(part)/8.;
     let theta=f32(part)*2.3999632;
     let dir=vec2f(cos(theta),sin(theta));
     let vertical=speed*(0.76+0.66*fraction);
@@ -51,7 +51,8 @@ struct Vertex {
     if h<=0. {return hidden;}
     let q=drift+dir*(radius*0.4+speed*t*(0.25+0.33*fraction));
     let clip=p.projection*vec4f(q.x,p.eye.w+h,q.y,1.);
-    let size=clamp(radius*0.054,0.001,0.009)*(0.45+hash(vec2f(f32(part),event.velocity.w)));
+    let fade=1.-smoothstep(0.055,0.16,t);
+    let size=clamp(radius*0.021,0.0005,0.0025)*(0.38+hash(vec2f(f32(part),event.velocity.w)))*fade;
     let offset=vec2f(length(p.projection[0].xy),p.projection[1].y)*uv*size;
     return Vertex(clip+vec4f(offset,0.,0.),uv,1.,sky_flux);
 }
@@ -240,7 +241,9 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
             return vec4f(mix(p.scatter.rgb*illumination,film,0.42)+p.foam.rgb*illumination*(0.28*rim+4.*spark),opacity);
         }
         if dot(input.uv,input.uv)>1. {discard;}
-        return vec4f(mix(p.scatter.rgb,p.foam.rgb*3.,smoothstep(-0.45,0.8,input.uv.y))*illumination,0.83);
+        let rim=smoothstep(0.2,1.,dot(input.uv,input.uv));
+        let flash=smoothstep(0.48,0.9,input.uv.y);
+        return vec4f(mix(p.scatter.rgb,p.foam.rgb,0.16+0.84*flash)*illumination,0.16+0.21*rim+0.33*flash);
     }
     let scene_pixel = textureLoad(scene,vec2i(frag.xy),0);
     if ray.y>=-0.0001 && z>=1. {return background_light(ray,scene_pixel);}
@@ -332,23 +335,37 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         // past the reflection point goes to zero at a wet contact.
         let width=smoothstep(0.,0.32,depth);
         let flat_ray=vec3f(ray.x,-ray.y,ray.z);
-        let reach=length(eye-flat)*(0.34*width);
+        let shift=mix(smoothstep(0.,0.07,depth),width,0.86);
+        let reach=length(eye-flat)*(0.34*shift);
         let mid=project(p.mirror*vec4f(flat+(tilted-flat_ray)*reach,1.));
         let border=min(mid,1.-mid);
         // Foreshortening hides facets turned away from the viewer.
         // Sample a wider arc towards the sky at grazing angles. Filter
         // coverage with radiance so an opaque bank stays opaque.
         let spread=width*sigma*(0.016+0.95*missing);
-        var sample=textureSampleLevel(mirror,linear,mid,0.);
+        var sample:vec4f;
         if spread>0.00065 {
             let up_screen=p.mirror[1].xy*vec2f(0.5,-0.5);
             let dy=up_screen*spread;
-            sample=sample*0.36+
+            sample=textureSampleLevel(mirror,linear,mid,0.)*0.36+
                 textureSampleLevel(mirror,linear,mid-dy*0.12,0.)*0.21+
                 textureSampleLevel(mirror,linear,mid+dy*0.46,0.)*0.23+
                 textureSampleLevel(mirror,linear,mid+dy,0.)*0.20;
+        } else if depth<0.09 {
+            // In the shallows the slope barely displaces the reflection.
+            // Reconstruct the quarter-height mirror across both axes.
+            let texel=0.52*(1.-smoothstep(0.06,0.09,depth))/vec2f(textureDimensions(mirror));
+            let a=vec2f(texel.x,texel.y*0.46);
+            let b=vec2f(-texel.x*0.46,texel.y);
+            sample=(textureSampleLevel(mirror,linear,mid+a,0.)+
+                    textureSampleLevel(mirror,linear,mid-a,0.)+
+                    textureSampleLevel(mirror,linear,mid+b,0.)+
+                    textureSampleLevel(mirror,linear,mid-b,0.))*0.25;
+        } else {
+            sample=textureSampleLevel(mirror,linear,mid,0.);
         }
-        let fade=smoothstep(0.,0.02,min(border.x,border.y));
+        // Every texel inside the mirror is valid, including the last column.
+        let fade=1.-smoothstep(0.,2.,max(-border.x*dims.x,-border.y*dims.y));
         live=sample*fade;
     } else {
         live=scene_reflection(point,r);
@@ -372,9 +389,14 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     // Skip both dependent reads once all three channels transmit < 0.1%.
     let attenuation=path*p.absorption.rgb;
     if any(attenuation<vec3f(6.908)) {
-        let bent = clamp(project(p.projection * vec4f(point + refracted*path,1.)), vec2f(0.),vec2f(0.99999));
+        // A bent ray can miss the image. Cross-fade to the undistorted
+        // bottom before the edge, instead of stretching one row across it.
+        let bend = project(p.projection * vec4f(point + refracted*path,1.));
+        let bent = clamp(bend,vec2f(0.),vec2f(0.99999));
+        let edge=min(bend,1.-bend);
+        let weight=smoothstep(0.,0.045,min(edge.x,edge.y));
         let hit = position(bent,textureLoad(depths,vec2i(bent*dims),0));
-        let below = select(base,textureSampleLevel(scene,linear,bent,0.).rgb, hit.y < p.eye.w);
+        let below = mix(base,textureSampleLevel(scene,linear,bent,0.).rgb,select(0.,weight,hit.y<level));
         // A rising wave converges the transmitted bundle. Approximate
         // the local focusing from the resolved slope and its phase.
         let crest=dot(wavelet+capillary*0.52+crest_slope*0.32,p.sun.xz)+swell_wave.z;
