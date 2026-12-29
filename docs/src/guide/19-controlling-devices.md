@@ -229,7 +229,7 @@ A command works with the app as it is and leaves it open, so nothing that wasn't
 
 **Controls.** `enter-text` picks from a pop-up menu too, by the name of the choice (`enter-text "File Format" "Plain Text"`), and moves a slider to a part of its length (`"70%"`). `back` presses `cmd+[`, which goes back in Finder, Safari, and System Settings.
 
-**Saving a file.** `enter-text "Save As" "/Users/ada/Notes/list"` goes to the folder and types the name. Then tap `Save`. In a panel that opens a file, `cmd+shift+g` opens a field for its path.
+**Saving a file.** `press-key cmd+s` asks a new document for its name. `enter-text "Save As" "/Users/ada/Notes/list"` goes to the folder and types the name. Then tap `Save`. In Apple's apps `cmd+shift+s` doesn't open this panel, but duplicates the document. In a panel that opens a file, `cmd+shift+g` opens a field for its path.
 
 **Text.** `enter-text` looks at the input afterwards, and types the text again if letters are missing. Programs that listen to the keyboard, such as launchers and dictation tools, sometimes swallow one. `type-text` doesn't look, because it only types where the focus is.
 
