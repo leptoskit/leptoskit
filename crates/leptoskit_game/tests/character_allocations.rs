@@ -18,8 +18,11 @@ use leptoskit_game::CharacterPlugin;
 use leptoskit_game::Collider;
 use leptoskit_game::Cue;
 use leptoskit_game::GameApp;
+use leptoskit_game::Hand;
 use leptoskit_game::Motion;
 use leptoskit_game::Motions;
+use leptoskit_game::Reach;
+use leptoskit_game::Touch;
 use leptoskit_game::Transform3d;
 
 struct CountingAllocator;
@@ -64,8 +67,24 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-/// The allocations of `frames` frames, in which each of `people` changes
-/// motion every ten.
+/// Something ahead of the right hand.
+const AHEAD: Vec3 = Vec3::new(-0.2, 1.2, 0.35);
+/// The same for the left hand, which is on it for so many frames and then not.
+const BESIDE: Vec3 = Vec3::new(0.2, 1.2, 0.35);
+const HOLDS: usize = 45;
+
+/// Has a left hand on its way to something, or back, most of the time.
+fn reach_or_let_go(character: &mut Character, place: &Transform3d, frame: usize) {
+	if (frame / HOLDS).is_multiple_of(2) {
+		character.reach_for(Hand::Left, place.translation + place.rotation * BESIDE);
+	} else {
+		character.let_go(Hand::Left);
+	}
+}
+
+/// The allocations of `frames` frames, in which each of `people` changes motion
+/// every ten, and has one hand on something and the other on its way to or from
+/// something that moves.
 fn allocations(people: usize, frames: usize) -> usize {
 	let body = Arc::new(Body::new(&figure::labelled(1.0)).unwrap());
 	let motions = Arc::new(
@@ -84,8 +103,14 @@ fn allocations(people: usize, frames: usize) -> usize {
 		let mut character = Character::new(&body, &motions).playing("stand");
 		character.look_at(Vec3::new(1.0, 1.5, 3.0));
 		let collider = Collider::capsule(0.3, 0.5);
-		app.world_mut()
+		let person = app
+			.world_mut()
 			.spawn((Transform3d::IDENTITY, collider, character));
+		let ahead = Touch::at(person).offset(AHEAD);
+
+		if let Some(character) = app.world_mut().get_component_mut::<Character>(person) {
+			character.reach_for(Hand::Right, ahead);
+		}
 	}
 
 	let mut run = |frames: usize| {
@@ -94,6 +119,8 @@ fn allocations(people: usize, frames: usize) -> usize {
 			app.world_mut()
 				.for_each::<(&mut Character, &mut Transform3d)>(|(character, place)| {
 					character.play(Cue::new(motion).over(0.3));
+
+					reach_or_let_go(character, place, frame);
 					*place = character.stride(1.0 / 60.0).from_place(place);
 				});
 			app.step_fixed();
@@ -107,6 +134,10 @@ fn allocations(people: usize, frames: usize) -> usize {
 	COUNTING.set(true);
 	run(frames);
 	COUNTING.set(false);
+	app.world_mut().for_each::<&mut Character>(|character| {
+		assert_eq!(character.hand(Hand::Right), Reach::There);
+	});
+
 	ALLOCATIONS.get()
 }
 

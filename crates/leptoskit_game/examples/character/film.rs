@@ -37,6 +37,7 @@ use crate::Cast;
 use crate::Dice;
 use crate::STEP;
 use crate::terrain::Terrain;
+use crate::touch::Scene;
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
@@ -287,6 +288,8 @@ pub struct Film {
 	face: Option<usize>,
 	sun: DirectionalLight3d,
 	ball: Option<Ball>,
+	/// The things their hands go to.
+	scene: Option<Scene>,
 }
 
 impl Film {
@@ -317,6 +320,7 @@ impl Film {
 				..DirectionalLight3d::default()
 			},
 			ball: None,
+			scene: None,
 		}
 	}
 
@@ -353,11 +357,55 @@ impl Film {
 }
 
 /// The film called `name`: `stand`, `pace`, `changes`, `walk`, `stop`, `turn`,
-/// `gaze`, `watch`, `pass`, `slope`, `step`, `bank`, `course`, or `child`.
+/// `gaze`, `watch`, `pass`, `post`, `shoulder`, `basket`, `slope`, `step`, `bank`,
+/// `course`, or `child`.
 pub fn named(name: &str) -> Option<Film> {
 	on_level_ground(name)
 		.or_else(|| on_rough_ground(name))
 		.or_else(|| of_looks(name))
+		.or_else(|| of_hands(name))
+}
+
+fn of_hands(name: &str) -> Option<Film> {
+	let film = |caption, orders| Film::of(caption, Terrain::Flat, orders);
+
+	Some(match name {
+		"post" => {
+			let orders = vec![
+				Order::Wait(PAUSE),
+				Order::Walk(1.0, 1.0),
+				Order::Stop,
+				Order::Wait(3.0),
+			];
+			let mut film = film("A hand on a post on the way", orders)
+				.seen_from(Vec3::new(-1.75, 1.45, 0.15), 1.15);
+			film.scene = Some(Scene::Post);
+			film.sun.direction = [0.6, -0.8, 0.35];
+
+			film
+		}
+		"shoulder" => {
+			let mut film = film("A hand on a shoulder", vec![Order::Wait(5.8)])
+				.beside(("", true), ("", true))
+				.seen_from(Vec3::new(-0.5, 1.4, 1.75), 1.1);
+			film.roles[0].at = Vec3::new(-0.27, 0.0, -0.3);
+			film.roles[1].at = Vec3::new(0.12, 0.0, 0.05);
+			film.roles[0].turned = 15.0;
+			film.scene = Some(Scene::Shoulder);
+			film.sun.direction = [0.4, -0.8, -0.6];
+
+			film
+		}
+		"basket" => {
+			let mut film = film("Two hands on a basket", vec![Order::Wait(6.4)])
+				.seen_from(Vec3::new(1.15, 1.6, 1.6), 1.05);
+			film.scene = Some(Scene::Basket);
+			film.sun.direction = [-0.6, -0.8, -0.5];
+
+			film
+		}
+		_ => return None,
+	})
 }
 
 fn of_looks(name: &str) -> Option<Film> {
@@ -570,6 +618,8 @@ impl Film {
 			world.spawn((Transform3d::IDENTITY, mesh, ball));
 		}
 
+		let things = self.scene.map(|scene| scene.build(world));
+		let things = things.unwrap_or_default();
 		let mut target = middle(world, &people);
 		let lens = Camera3d {
 			fov_y: self.face.map_or(Camera3d::default().fov_y, |_| LENS),
@@ -587,6 +637,11 @@ impl Film {
 			let world = session.app_mut().world_mut();
 
 			notice(world, &people, &watches, time);
+
+			if let Some(scene) = self.scene {
+				scene.direct(world, &people, &things, time);
+			}
+
 			time += STEP;
 			target = target.lerp(middle(world, &people), 0.08);
 			let close = self
@@ -601,7 +656,8 @@ impl Film {
 
 			let (caption, credit) = (self.caption, credit.to_owned());
 			// A face needs the room, and its feet are not in the picture.
-			let people = if close.is_some() { &[] } else { &people[..] };
+			let has_feet = close.is_none() && self.scene.is_none();
+			let people = if has_feet { &people[..] } else { &[] };
 			let picture =
 				session.step_and_render(STEP, |world| titles(world, people, caption, credit))?;
 			film.show(&picture)?;
