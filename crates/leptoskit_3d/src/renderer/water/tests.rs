@@ -859,6 +859,74 @@ fn the_contact_highlight_climbs_with_the_water() {
 }
 
 #[test]
+fn lifted_silt_needs_depth_and_fades_below_clear_water() {
+	with_water(|gpu, mut water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		// A red tracer under white light isolates the lifted sediment.
+		// Freeze one field and look through three depths at the same bed.
+		const SIDE: u32 = 64;
+		const BED: f32 = 0.4;
+		const DEPTHS: [f32; 3] = [0.025, 0.16, 0.9];
+		const EXTINCTION: f32 = 15.;
+
+		let mut renderer = bank_box(
+			gpu,
+			crate::ProceduralMaterial::new().base_color([0., 0., 0., 1.]),
+			crate::Light {
+				intensity: 0.,
+				ambient: 0.,
+				..Default::default()
+			},
+		);
+		white_sky(gpu, &mut water);
+		let mut water = water
+			.motion(Vec2::ZERO, Vec2::ZERO, 0.)
+			.optics(Optics {
+				sediment: Vec3::X,
+				absorption: Vec3::splat(EXTINCTION),
+				scatter: Vec3::ZERO,
+				scum: Vec3::ZERO,
+				foam: Vec3::ZERO,
+				sky_tint: Vec3::ZERO,
+				..Optics::TIDAL_CREEK
+			})
+			.interactions(Vec2::ZERO, 4., |_| BED);
+		water.disturb(&[Disturbance {
+			position: Vec2::ZERO,
+			velocity: Vec2::ZERO,
+			speed: -0.54,
+			radius: 0.18,
+		}]);
+		water.advance(1. / 60.);
+
+		let tex = renderer.offscreen(SIDE, SIDE).unwrap();
+		let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+		let mut target = RenderTarget::new(&view, tex.format(), SIDE, SIDE);
+		let views = [ViewParams {
+			view: glam::camera::rh::view::look_at_mat4(2. * Vec3::Y, Vec3::ZERO, -Vec3::Z),
+			projection: glam::camera::rh::proj::directx::perspective(0.42, 1., 0.01, 5.),
+			viewport: [0., 0., SIDE as f32, SIDE as f32],
+		}];
+		target.views = &views;
+		let [edge, shallow, deep] = DEPTHS.map(|depth| {
+			water.set_level(BED + depth);
+			renderer.render_with_water(&target, &mut water).unwrap();
+			let pixels = read_half(gpu, water.hdr_scene().unwrap());
+			let centre = pixels[((SIDE + 1) * SIDE / 2) as usize];
+			centre[0] - centre[1]
+		});
+
+		eprintln!("tracer at edge {edge}, in shallows {shallow}, at depth {deep}");
+		assert!((0.01..0.04).contains(&edge), "edge {edge}");
+		assert!((0.04..0.09).contains(&shallow), "shallows {shallow}");
+		assert!((0.0..0.0001).contains(&deep), "deep {deep}");
+	});
+}
+
+#[test]
 fn water_radiance_scales_with_the_sun_and_sky() {
 	with_water(|gpu, water| {
 		if !can_simulate(gpu) {

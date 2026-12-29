@@ -224,14 +224,20 @@ fn wind_slopes(q:vec2f, footprint:f32, flow:vec2f) -> vec2f {
 fn bubble_rims(q:vec2f, pixel:f32) -> f32 {
     let id=floor(q);
     let size=hash(id+7.);
-    let radius=0.075+0.26*size*size;
+    let radius=0.07+0.28*size*size;
     let offset=(vec2f(hash(id),hash(id+22.6))-0.5)*(0.92-2.*radius);
     let d=fract(q)-0.5-offset;
-    let width=max(0.036,0.62*pixel);
-    let ring=1.-smoothstep(0.,width,abs(length(d)-radius));
-    let shine=0.4+0.6*smoothstep(-radius,radius,d.x-d.y);
-    let resolved=ring*shine*min(1.,0.077/width);
-    return mix(resolved,0.046,smoothstep(0.2,0.75,pixel));
+    let width=max(0.03,0.52*pixel);
+    let arc=1.-smoothstep(0.,width,abs(length(d)-radius));
+    let sunward=p.sun.xz/max(0.001,length(p.sun.xz));
+    let glint=length(d-sunward*radius*0.78);
+    let spot=1.-smoothstep(0.,0.75*radius+width,glint);
+    let rim=(0.14*arc+spot)*min(1.,0.085/width);
+    // Below three pixels the top reflection and the rim merge.
+    let dot_size=max(radius,pixel);
+    let dot_light=0.28*(1.-smoothstep(0.,dot_size,length(d)));
+    let resolved=mix(dot_light,rim,smoothstep(2.,4.,2.*radius/max(pixel,0.0001)));
+    return mix(resolved,0.024,smoothstep(0.2,0.75,pixel));
 }
 
 // Trace the bubble pattern a short way back through the two tip
@@ -514,10 +520,16 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         transmitted=mix(silt_color,lit_bed*p.bed_tint.rgb,exp(-attenuation));
     }
     if interaction.w < -0.001 {
-        let cloud = smoothstep(0.,0.48,-interaction.w);
-        let grit = noise(point.xz*22.-p.flecks.xy);
-        let tint = p.sediment.rgb*submerged;
-        transmitted = mix(transmitted,tint,cloud*(0.62+grit*0.38));
+        // Approximate the plume as an 18 cm layer above the bed,
+        // concentrated in its lower half. In the last few millimetres
+        // there is too little water to scatter much light.
+        let grain=noise(point.xz*22.-p.flecks.xy);
+        let density=-interaction.w*(0.68+grain*0.64);
+        let column=min(path,0.18);
+        let opacity=1.-exp(-density*column*6.);
+        let tint=p.sediment.rgb*submerged;
+        let through=exp(-p.absorption.rgb*max(0.,path-0.075));
+        transmitted=mix(transmitted,mix(silt_color,tint,through),opacity);
     }
     let fresnel = 0.02037 + 0.97963 * pow(clamp(1.+dot(n,ray),0.,1.),5.);
     let half_dir = normalize(p.sun.xyz-ray);
@@ -569,12 +581,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         let spray=noise(q*59.+p.gust.xy);
         let density=smoothstep(0.40,0.71,wash*0.56+spray*0.44-gap*5.);
         let uv=q*94.+vec2f(wash,spray)*0.56;
-        let cell=floor(uv);
-        let centre=0.19+vec2f(hash(cell),hash(cell+4.))*0.62;
-        let radius=length(fract(uv)-centre);
-        let size=hash(cell-7.);
-        let rim=1.-smoothstep(0.025,0.12,abs(radius-0.27*size));
-        let coverage=mix(rim,0.09,smoothstep(0.001,0.004,footprint));
+        let coverage=bubble_rims(uv,footprint*94.);
         let froth=density*coverage*(1.-smoothstep(0.003,0.006,footprint));
         water=mix(water,p.foam.rgb*illumination,0.49*froth);
     }
