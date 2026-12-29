@@ -11,6 +11,13 @@ use glam::Vec3;
 use crate::animation::Pose;
 use crate::animation::sample_clip;
 use crate::asset::Asset;
+use crate::asset::Clip;
+use crate::asset::ClipLabel;
+use crate::asset::Primitive;
+use crate::asset::Skin;
+use crate::asset::SkinVertex;
+use crate::gltf;
+use crate::gltf::LoadError;
 use crate::protocol::NodeId;
 use crate::world::World;
 
@@ -65,7 +72,7 @@ impl Asset {
 	/// It allocates, so it suits preparing a clip rather than playing one.
 	#[must_use]
 	pub fn clip_pose(&self, clip: &str, time: f32) -> Option<Vec<PartPose>> {
-		let clip = self.clips.iter().find(|existing| existing.name == clip)?;
+		let clip = self.clip(clip)?;
 		let mut pose = Pose::rest(self);
 		sample_clip(clip, time, &mut pose);
 
@@ -79,6 +86,117 @@ impl Asset {
 				})
 				.collect(),
 		)
+	}
+
+	/// The labels stored with `clip`, in order of their start.
+	#[must_use]
+	pub fn clip_labels(&self, clip: &str) -> &[ClipLabel] {
+		self.clip(clip).map_or(&[], |clip| &clip.labels)
+	}
+
+	/// Rewrites a `.glb` or `.gltf` file so that `clip` has these labels, in
+	/// place of any it had. Everything else in the file stays.
+	///
+	/// They are in the animation's `extras`, as
+	/// `{"labels": [{"name": "heel_l", "start": 0.1, "end": 0.7}]}`.
+	pub fn label_clip(file: &[u8], clip: &str, labels: &[ClipLabel]) -> Result<Vec<u8>, LoadError> {
+		gltf::write_labels(file, clip, labels)
+	}
+
+	/// The points of the model's surface that `part` moves more than any other
+	/// part does, at rest, in the space of the model.
+	///
+	/// It looks at every vertex, so call it when preparing a model.
+	#[must_use]
+	pub fn part_points(&self, part: usize) -> Vec<Vec3> {
+		let rest = self.rest_matrices();
+		let mut points = Vec::new();
+
+		for (index, node) in self.nodes.iter().enumerate() {
+			let primitives = node
+				.mesh
+				.map_or(&[][..], |mesh| &self.meshes[mesh].primitives);
+			let skin = node.skin.map(|skin| &self.skins[skin]);
+
+			for primitive in primitives {
+				if let Some((skin, base)) = skin.zip(primitive.skin_base) {
+					self.skinned_points(primitive, skin, base, (part, rest[part]), &mut points);
+				} else if index == part {
+					let vertices = self.positions(primitive);
+					points.extend(vertices.map(|at| rest[index].transform_point3(at)));
+				}
+			}
+		}
+
+		points
+	}
+
+	/// Adds the points of `primitive` that `part`, which rests at `rest`, moves
+	/// more than any other joint of `skin` does.
+	fn skinned_points(
+		&self,
+		primitive: &Primitive,
+		skin: &Skin,
+		base: u32,
+		(part, rest): (usize, Mat4),
+		points: &mut Vec<Vec3>,
+	) {
+		let Some(joint) = skin.joints.iter().position(|joint| *joint == part) else {
+			return;
+		};
+		let to_model = rest * skin.inverse_bind[joint];
+		let influences = &self.skin_vertices[base as usize..];
+		let moved = self.positions(primitive).zip(influences);
+		let own = moved.filter(|(_, influence)| influence.strongest() == joint);
+
+		points.extend(own.map(|(at, _)| to_model.transform_point3(at)));
+	}
+
+	fn positions(&self, primitive: &Primitive) -> impl Iterator<Item = Vec3> {
+		let first = primitive.base_vertex as usize;
+		let vertices = &self.vertices[first..][..primitive.vertex_count as usize];
+
+		vertices
+			.iter()
+			.map(|vertex| Vec3::from_array(vertex.position))
+	}
+
+	fn clip(&self, name: &str) -> Option<&Clip> {
+		self.clips.iter().find(|clip| clip.name == name)
+	}
+
+	/// The matrix from each part's space to the model's, at rest.
+	fn rest_matrices(&self) -> Vec<Mat4> {
+		let mut matrices = vec![Mat4::IDENTITY; self.nodes.len()];
+		let mut ahead: Vec<(usize, Mat4)> = self
+			.roots
+			.iter()
+			.map(|root| (*root, Mat4::IDENTITY))
+			.collect();
+
+		while let Some((index, above)) = ahead.pop() {
+			let node = &self.nodes[index];
+			let local =
+				Mat4::from_scale_rotation_translation(node.scale, node.rotation, node.translation);
+			matrices[index] = above * local;
+			ahead.extend(node.children.iter().map(|child| (*child, matrices[index])));
+		}
+
+		matrices
+	}
+}
+
+impl SkinVertex {
+	/// The joint of the skin that moves the vertex most.
+	fn strongest(&self) -> usize {
+		let most = (1..4).fold(0, |most, next| {
+			if self.weights[next] > self.weights[most] {
+				next
+			} else {
+				most
+			}
+		});
+		usize::from(self.joints[most])
 	}
 }
 

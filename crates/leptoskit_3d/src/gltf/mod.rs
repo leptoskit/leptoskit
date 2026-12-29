@@ -4,6 +4,7 @@
 //! `KHR_texture_transform`.
 
 mod json;
+mod labels;
 pub mod meshopt;
 
 use std::borrow::Cow;
@@ -13,6 +14,8 @@ use std::collections::hash_map::Entry;
 use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
+
+pub(crate) use labels::write as write_labels;
 
 use crate::asset::*;
 use crate::sanitize::*;
@@ -2528,6 +2531,7 @@ fn load_clips(document: &Document<'_>, asset: &mut Asset) -> Result<(), LoadErro
 				.unwrap_or_else(|| format!("animation{index}")),
 			duration,
 			channels,
+			labels: labels::read(animation.extras.as_ref()),
 		});
 	}
 
