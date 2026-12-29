@@ -55,7 +55,12 @@ impl Moved {
 
 /// What one target does to each of a part's `count` vertices: a position and a
 /// normal.
-fn deltas(asset: &Asset, range: MorphRange, count: usize, target: usize) -> &[[[f32; 4]; 2]] {
+pub(crate) fn deltas(
+	asset: &Asset,
+	range: MorphRange,
+	count: usize,
+	target: usize,
+) -> &[[[f32; 4]; 2]] {
 	let pairs = asset.morph_deltas[range.base as usize..].as_chunks::<2>().0;
 	&pairs[target * count..(target + 1) * count]
 }

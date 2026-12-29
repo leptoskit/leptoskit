@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use leptoskit_3d::NodeId;
 
+use super::Body;
 use super::Character;
 use super::drawn_face::DrawnFace;
+use super::drawn_face::Shows;
 use super::drawn_face::most_shapes;
 use crate::ecs::Entity;
 use crate::ecs::Time;
@@ -30,7 +32,7 @@ struct Held {
 	now: Vec<NodeId>,
 	/// Those of the frame before.
 	before: Vec<NodeId>,
-	/// The faces of those near enough to see.
+	/// The faces of those near enough to see, and the clothes of all.
 	faces: FastMap<NodeId, DrawnFace>,
 }
 
@@ -55,7 +57,8 @@ pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut lepto
 			&& scene.pose_model(node, character.parts(alpha))
 		{
 			held.now.push(node);
-			let height = character.body().leg_length() * FACE_HEIGHT;
+			let body = character.body();
+			let height = body.leg_length() * FACE_HEIGHT;
 
 			let most = if mesh.visible {
 				most_shapes(scene.share_of_view(node, height))
@@ -63,13 +66,10 @@ pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut lepto
 				0
 			};
 
-			if most > 0 {
-				held.faces.entry(node).or_insert_with(|| {
-					let body = character.body();
-					let rest = body.shapes.iter().map(|shape| shape.rest);
-					let blinks: Vec<_> = body.lids.iter().filter_map(|lids| lids.blink).collect();
-					DrawnFace::new(rest, &blinks)
-				});
+			let has_more = || body.shapes.iter().any(|shape| !shape.is_on_head);
+
+			if most > 0 || (mesh.visible && has_more()) {
+				held.faces.entry(node).or_insert_with(|| face_of(body));
 			}
 
 			let Some(face) = held.faces.get_mut(&node) else {
@@ -77,7 +77,7 @@ pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut lepto
 			};
 			draw_face(character, (alpha, seconds), (node, face), most, scene);
 
-			if most == 0 && (face.is_blank() || !mesh.visible) {
+			if most == 0 && (face.is_gone() || !mesh.visible) {
 				held.faces.remove(&node);
 				scene.release_shapes(node);
 			}
@@ -92,6 +92,24 @@ pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut lepto
 			held.faces.remove(node);
 		}
 	}
+}
+
+/// The shapes of someone with this `body` before any of them is drawn.
+fn face_of(body: &Body) -> DrawnFace {
+	let blinks = body.lids.map(|lids| lids.blink);
+	let shapes = body.shapes.iter().enumerate();
+
+	DrawnFace::new(shapes.map(|(index, shape)| {
+		let when = if !shape.is_on_head {
+			Shows::Always
+		} else if blinks.contains(&Some(index)) {
+			Shows::First
+		} else {
+			Shows::Strongest
+		};
+
+		(shape.rest, when)
+	}))
 }
 
 /// Goes on by `seconds` with the `face` of the model at a node. It is `mix` of
@@ -185,6 +203,13 @@ mod tests {
 			has("head") && has("eyelashes")
 		}
 
+		/// Whether the cloth of the person at 0 is drawn `open` by so much.
+		fn is_open(&self, open: f32) -> bool {
+			let x = figure::SHAPED * open;
+			let hits = self.scene.raycast([x, 50.0, 0.0], [0.0, -1.0, 0.0], 100.0);
+			hits.iter().any(|hit| hit.part == "wrap")
+		}
+
 		fn character(&mut self, entity: Entity) -> &mut Character {
 			self.app
 				.world_mut()
@@ -239,6 +264,7 @@ mod tests {
 			Motions::new()
 				.with(&body, &Motion::new("stand"))
 				.and_then(|known| known.with(&body, &Motion::new("wave").once()))
+				.and_then(|known| known.with(&body, &Motion::new("sit")))
 				.unwrap(),
 		);
 		let mut app = GameApp::new();
@@ -352,6 +378,37 @@ mod tests {
 		assert!(rig.is_shaped(0.0), "far away it has the model's own face");
 		assert!(look(&mut rig, 30.0, 0.2), "a telescope brings it back");
 		assert!(!look(&mut rig, 200.0, 0.2));
+	}
+
+	#[test]
+	fn cloth_opens_for_the_knees_however_far_away_that_is() {
+		let (mut rig, people) = two_people(["sit", "stand"]);
+		rig.put(people[1], 9.0);
+		let far_away = Transform3d::from_xyz(0.0, 1.5, 500.0);
+		let world = rig.app.world_mut();
+		world.spawn((far_away, Camera3d::default()));
+		rig.character(people[0]).set_idle_motion(0.0);
+		rig.character(people[0]).set_face("jawOpen", 0.4, 0.0);
+		(0..30).for_each(|_| rig.frame());
+		assert!(rig.is_open(figure::OPEN), "as far as the clip says");
+		let mouth = rig.drawn_shape(people[0], "jawOpen");
+		assert_eq!(mouth, 0.0, "nobody sees that from there");
+
+		// Closed is closed, and it opens again in the same frame.
+		rig.character(people[0]).play(Cue::new("stand").over(0.0));
+		rig.frame();
+		assert!(rig.is_open(0.0) && !rig.is_open(figure::OPEN));
+		// Fainter than what a face shows.
+		for open in [0.004, 1.0] {
+			rig.character(people[0]).set_face(figure::WRAP, open, 0.0);
+			rig.frame();
+			assert_eq!(rig.drawn_shape(people[0], figure::WRAP), open);
+		}
+
+		let world = rig.app.world_mut();
+		world.remove_component::<Character>(people[0]);
+		rig.frame();
+		assert!(rig.is_open(0.0), "the model has its own shape again");
 	}
 
 	#[test]

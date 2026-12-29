@@ -249,6 +249,32 @@ impl Asset {
 		points.extend(own.map(|(at, _)| to_model.transform_point3(at)));
 	}
 
+	/// The part that moves each vertex of `primitive` most, in the mesh of the
+	/// node at `index`.
+	pub(crate) fn movers(
+		&self,
+		index: usize,
+		primitive: &Primitive,
+	) -> impl Iterator<Item = usize> {
+		let skin = self.nodes[index].skin.zip(primitive.skin_base);
+		let influences = skin.map(|(skin, base)| {
+			let joints = &self.skins[skin].joints;
+			(joints, &self.skin_vertices[base as usize..])
+		});
+
+		(0..primitive.vertex_count as usize).map(move |vertex| {
+			influences.map_or(index, |(joints, influences)| {
+				joints[influences[vertex].strongest()]
+			})
+		})
+	}
+
+	/// Whether the part at `index` is `part`, or hangs from it.
+	pub(crate) fn hangs_from(&self, index: usize, part: usize) -> bool {
+		std::iter::successors(Some(index), |index| self.nodes[*index].parent)
+			.any(|above| above == part)
+	}
+
 	fn positions(&self, primitive: &Primitive) -> impl Iterator<Item = Vec3> {
 		let first = primitive.base_vertex as usize;
 		let vertices = &self.vertices[first..][..primitive.vertex_count as usize];

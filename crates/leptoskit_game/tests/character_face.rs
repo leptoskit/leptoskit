@@ -227,7 +227,7 @@ fn every_mesh_of_a_face_shares_its_shapes() {
 		targets.iter().filter(|target| target.name == name).count()
 	};
 	assert_eq!(named("jawOpen"), 2);
-	assert!(named("eyeBlinkLeft") == 2 && model.morph_target_names().len() == 10);
+	assert!(named("eyeBlinkLeft") == 2 && model.morph_target_names().len() == 11);
 }
 
 #[test]

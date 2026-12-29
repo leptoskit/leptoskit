@@ -338,6 +338,39 @@ fn a_host_reads_a_models_morph_targets_and_what_a_clip_makes_of_them() {
 }
 
 #[test]
+fn a_morph_target_moves_what_hangs_from_a_part_or_something_else() {
+	let part = |model: &Asset, name: &str| model.parts().position(|part| part.name == name);
+	let reach = |model: &Asset, name: &str| model.morph_reach(part(model, name).unwrap());
+
+	// Both shapes of the rig's head take each of its 24 corners out by half of
+	// how far it is from the middle.
+	let rig = Asset::from_slice(&fixture::rig()).unwrap();
+	let all = 24.0 * 0.1 * std::f32::consts::SQRT_2;
+	for (name, expected) in [
+		("head", [all, 0.0]),
+		("rig", [all, 0.0]),
+		("hip", [0.0, all]),
+	] {
+		for reach in reach(&rig, name) {
+			for (reach, expected) in reach.into_iter().zip(expected) {
+				assert!((reach - expected).abs() < 1.0e-4, "{name}: {reach}");
+			}
+		}
+	}
+
+	// A skin goes with its joints, wherever its own node hangs. `tall` moves a
+	// vertex by a tenth of how high it is, so the upper half does three quarters
+	// and what is just below it a little more.
+	let tube = Asset::from_slice(&fixture::character(8)).unwrap();
+	let [above, below] = reach(&tube, "joint4")[1];
+	let all = above + below;
+	assert!((0.75..0.82).contains(&(above / all)), "{above} {below}");
+	let [all_of_it, nothing] = reach(&tube, "joint0")[1];
+	assert!((all_of_it - all).abs() < 0.01 && nothing == 0.0);
+	assert_eq!(reach(&tube, "skin")[1], [0.0, all_of_it]);
+}
+
+#[test]
 fn a_host_holds_morph_targets_until_it_lets_go() {
 	let mut world = scene();
 	// The head is 0.4 m wide at rest, and grows past x = 0.25.

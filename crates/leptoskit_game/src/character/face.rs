@@ -41,13 +41,19 @@ const BLINKS: Rhythm = Rhythm {
 	stream: 0,
 };
 
-/// A shape a model's face can take, on every mesh that has a part in it.
+/// A shape a model can take, on every mesh that has a part in it. Most are of
+/// the face.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shape {
 	pub name: String,
 	/// Its place in [`Asset::morph_targets`] for each mesh.
 	pub targets: Vec<usize>,
 	pub rest: f32,
+	/// Whether it moves the head at least as much as all the rest. What nobody
+	/// can see of a face is not drawn. A shape that does more elsewhere, such as
+	/// one that opens a skirt for a knee, is as large as the body, and so are the
+	/// legs that would come through without it.
+	pub is_on_head: bool,
 }
 
 /// A limit on one shape of a face, for what a face should not do.
@@ -157,8 +163,9 @@ impl Cap {
 	}
 }
 
-/// The shapes `model` has names for.
-pub(super) fn shapes(model: &Asset) -> Vec<Shape> {
+/// The shapes `model` has names for. In one without a `head`, all of them count
+/// as shapes of the face.
+pub(super) fn shapes(model: &Asset, head: Option<usize>) -> Vec<Shape> {
 	let mut shapes: Vec<Shape> = Vec::new();
 	let targets = model.morph_targets().into_iter().enumerate();
 
@@ -172,7 +179,18 @@ pub(super) fn shapes(model: &Asset) -> Vec<Shape> {
 				name: target.name.to_owned(),
 				targets: vec![index],
 				rest: target.rest,
+				is_on_head: true,
 			}),
+		}
+	}
+
+	if let Some(head) = head {
+		let reach = model.morph_reach(head);
+
+		for shape in &mut shapes {
+			let all =
+				|side: usize| -> f32 { shape.targets.iter().map(|at| reach[*at][side]).sum() };
+			shape.is_on_head = all(0) >= all(1);
 		}
 	}
 
@@ -508,6 +526,7 @@ mod tests {
 			name: name.to_owned(),
 			targets: Vec::new(),
 			rest: 0.0,
+			is_on_head: true,
 		});
 		let find = |cap: ShapeCap| Cap::find(&shapes, &cap);
 		let cap = ShapeCap::new("wide", 0.5).gives_way_to(["jaw", "lips"], 0.4);
@@ -538,6 +557,7 @@ mod tests {
 				name: name.to_owned(),
 				targets: Vec::new(),
 				rest: 0.0,
+				is_on_head: true,
 			})
 		};
 		let long = shapes(["eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "eyeLookInLeft"]);

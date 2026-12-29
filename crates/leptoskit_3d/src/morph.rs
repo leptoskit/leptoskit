@@ -3,10 +3,14 @@
 //! The game layer reads what a clip does to a face with [`Asset::clip_weights`],
 //! adds its own, and hands the result to [`World::shape_model`].
 
+use glam::Vec4;
+
 use crate::animation::Pose;
 use crate::animation::sample_clip;
 use crate::asset::Asset;
 use crate::asset::ChannelPath;
+use crate::asset::Primitive;
+use crate::morph_sums::deltas;
 use crate::protocol::NodeId;
 use crate::world::World;
 
@@ -42,6 +46,60 @@ impl Asset {
 					})
 			})
 			.collect()
+	}
+
+	/// How far each morph target moves what hangs from `part`, which is itself
+	/// one of those, and how far it moves everything else. A jaw that drops does
+	/// nearly all of it under the head, and a skirt that opens does none.
+	///
+	/// Both are the sum over all vertices at a weight of 1, in the units of
+	/// their mesh, and targets are in the order of [`Self::morph_targets`]. It
+	/// looks at every vertex of each, so call it when preparing a model.
+	#[must_use]
+	pub fn morph_reach(&self, part: usize) -> Vec<[f32; 2]> {
+		let mut reach = Vec::new();
+
+		for (index, node) in self.nodes.iter().enumerate() {
+			let Some(mesh) = node.mesh.map(|mesh| &self.meshes[mesh]) else {
+				continue;
+			};
+			let mut targets = vec![[0.0; 2]; mesh.weights.len()];
+
+			for primitive in &mesh.primitives {
+				self.add_reach((index, primitive), part, &mut targets);
+			}
+
+			reach.extend(targets);
+		}
+
+		reach
+	}
+
+	/// Adds what the targets of one primitive of a node do to `reach`.
+	fn add_reach(
+		&self,
+		(node, primitive): (usize, &Primitive),
+		part: usize,
+		reach: &mut [[f32; 2]],
+	) {
+		let Some(range) = primitive.morph else {
+			return;
+		};
+		let count = primitive.vertex_count as usize;
+		let sides: Vec<usize> = self
+			.movers(node, primitive)
+			.map(|mover| usize::from(!self.hangs_from(mover, part)))
+			.collect();
+
+		let targets = range.targets as usize;
+
+		for (target, reach) in reach.iter_mut().take(targets).enumerate() {
+			let moved = deltas(self, range, count, target).iter();
+
+			for ([place, _], side) in moved.zip(&sides) {
+				reach[*side] += Vec4::from(*place).truncate().length();
+			}
+		}
 	}
 
 	/// The weight `clip` gives every morph target `time` seconds in, in the

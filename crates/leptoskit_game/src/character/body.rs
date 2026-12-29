@@ -64,7 +64,8 @@ pub struct BodyNames {
 	/// The least weight a shape of the face is drawn with. Nobody can see less
 	/// than the default of 0.005, but it takes the GPU as long as a whole one. A
 	/// recorded face has a little of nearly every shape, so raise this if many
-	/// of those are close to the camera at once.
+	/// of those are close to the camera at once. Shapes that move clothes or the
+	/// body rather than the head are drawn at any weight.
 	pub faintest_shape: f32,
 }
 
@@ -241,7 +242,7 @@ pub struct Body {
 	pub(super) sight: Option<Sight>,
 	/// What it reaches with. `None` until the rest is measured.
 	pub(super) arms: Option<Arms>,
-	/// What its face can do.
+	/// What its face can do, and its clothes.
 	pub(super) shapes: Vec<Shape>,
 	/// The lids of its eyes, the left one's first.
 	pub(super) lids: [Lids; 2],
@@ -325,7 +326,8 @@ impl Body {
 
 		let (_, above_turn, _) = above_hips.to_scale_rotation_translation();
 		let (_, hips_turn, hips_at) = hips_bound.to_scale_rotation_translation();
-		let shapes = face::shapes(model);
+		let head = find_bone(&bones, &names.head);
+		let shapes = face::shapes(model, head.map(|head| bones[head].part));
 		let upper = find_upper(&bones, &shapes, names);
 		let mut body = Self {
 			asset: Arc::clone(model),
@@ -357,7 +359,6 @@ impl Body {
 		};
 		body.leg_length = body.measure_leg();
 		body.measure_feet();
-		let head = find_bone(&body.bones, &names.head);
 		body.sight = head.map(|head| Sight::measure(&body, head));
 		body.arms = Some(Arms::measure(&body, names));
 

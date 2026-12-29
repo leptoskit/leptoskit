@@ -129,7 +129,8 @@
 //! face never does.
 //! What nobody can see of a face is not drawn: a shape that weighs next to
 //! nothing, all but the strongest of a face that is further away, and all of one
-//! too far away to make out.
+//! too far away to make out. A shape that moves clothes or the body more than the
+//! head, such as one that opens a skirt for a knee, is always drawn.
 
 mod arm;
 mod blend;
