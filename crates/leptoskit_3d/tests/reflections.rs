@@ -264,3 +264,78 @@ fn a_bump_does_not_reflect_the_sky_from_below_its_surface() {
 		"{below} from below, {above} from above"
 	);
 }
+
+/// Runs the shader's own function on the GPU, over the whole range it is for.
+#[test]
+fn fast_angles_are_as_close_as_the_shader_says() {
+	const STEPS: u32 = 4096;
+	const FURTHEST: f32 = 0.000_07;
+	const RUN: &str = "
+const PI: f32 = 3.14159265;
+@group(0) @binding(0) var<storage, read_write> angles: array<f32>;
+@compute @workgroup_size(1)
+fn run(@builtin(global_invocation_id) id: vec3<u32>) {
+	angles[id.x] = fast_acos(f32(id.x) / 4096.0);
+}
+";
+
+	let Some(gpu) = gpu() else { return };
+
+	if !gpu.capabilities().supports_compute {
+		return;
+	}
+
+	let device = gpu.device();
+	let size = u64::from(STEPS + 1) * size_of::<f32>() as u64;
+	let buffer = |usage| {
+		device.create_buffer(&wgpu::BufferDescriptor {
+			label: Some("angles"),
+			size,
+			usage,
+			mapped_at_creation: false,
+		})
+	};
+	let angles = buffer(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+	let readable = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+	let source = [include_str!("../src/shader/brdf.wgsl"), RUN].concat();
+	let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+		label: Some("angles"),
+		source: wgpu::ShaderSource::Wgsl(source.into()),
+	});
+	let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+		label: Some("angles"),
+		layout: None,
+		module: &module,
+		entry_point: Some("run"),
+		compilation_options: wgpu::PipelineCompilationOptions::default(),
+		cache: None,
+	});
+	let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+		label: Some("angles"),
+		layout: &pipeline.get_bind_group_layout(0),
+		entries: &[wgpu::BindGroupEntry {
+			binding: 0,
+			resource: angles.as_entire_binding(),
+		}],
+	});
+
+	let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+	let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+	pass.set_pipeline(&pipeline);
+	pass.set_bind_group(0, &bind_group, &[]);
+	pass.dispatch_workgroups(STEPS + 1, 1, 1);
+	drop(pass);
+	encoder.copy_buffer_to_buffer(&angles, 0, &readable, 0, size);
+	gpu.queue().submit([encoder.finish()]);
+	readable.map_async(wgpu::MapMode::Read, .., |mapped| mapped.unwrap());
+	device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+
+	let mapped = readable.get_mapped_range(..).unwrap();
+	let angles = mapped.as_chunks::<4>().0.iter().copied();
+
+	for (step, angle) in angles.map(f32::from_le_bytes).enumerate() {
+		let cosine = step as f32 / STEPS as f32;
+		let off = (angle - cosine.acos()).abs();
+		assert!(off < FURTHEST, "{off} radians off at {cosine}");
+	}
+}

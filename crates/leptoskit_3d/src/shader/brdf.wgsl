@@ -25,14 +25,21 @@ fn environment_brdf(specular: vec3<f32>, edge: f32, roughness: f32, n_dot_v: f32
 	return specular * ab.x + edge * ab.y;
 }
 
-// How much two cones share, as part of a hemisphere: `a` and `b` are half
-// their widths and `apart` the angle between them, in radians (Oat and
-// Sander, "Ambient Aperture Lighting"; changed from Filament, see
-// LICENSE-filament).
-fn shared_cone(a: f32, b: f32, apart: f32) -> f32 {
-	let narrower = max(min(a, b), 1.0e-4);
-	let x = 1.0 - clamp((apart - abs(a - b)) / (2.0 * narrower), 0.0, 1.0);
-	return x * x * (3.0 - 2.0 * x) * (1.0 - cos(narrower));
+// The angle whose cosine is `x`, in radians, for `x` from 0 to 1. It is at
+// most 0.00007 off, and takes much less time than `acos` (Abramowitz and
+// Stegun, "Handbook of Mathematical Functions", 4.4.45).
+fn fast_acos(x: f32) -> f32 {
+	return sqrt(max(1.0 - x, 0.0)) * (1.5707288 + x * (-0.2121144 + x * (0.0742610 - 0.0187293 * x)));
+}
+
+// How much two cones share, as part of a hemisphere. Of each cone, `a` and
+// `b`, x is half its width in radians and y is the cosine of that. `apart` is
+// the angle between them (Oat and Sander, "Ambient Aperture Lighting"; changed
+// from Filament, see LICENSE-filament).
+fn shared_cone(a: vec2<f32>, b: vec2<f32>, apart: f32) -> f32 {
+	let narrower = max(min(a.x, b.x), 1.0e-4);
+	let x = 1.0 - clamp((apart - abs(a.x - b.x)) / (2.0 * narrower), 0.0, 1.0);
+	return x * x * (3.0 - 2.0 * x) * (1.0 - max(a.y, b.y));
 }
 
 // How much of what a surface reflects from the direction `r` really reaches
@@ -56,11 +63,13 @@ fn reflection_occlusion(
 	// no bump, so it does not count.
 	let above = clamp(1.0 + dot(r, geo_n) - min(dot(v, geo_n), 0.0), 0.0, 1.0);
 	let alpha = roughness * roughness;
-	// No narrower than this: what covers a surface has no edge so sharp.
-	let lobe = max(acos(exp2(-3.321928 * alpha * alpha)), 0.25);
-	let apart = acos(n_dot_v);
-	let gap = acos(sqrt(clamp(1.0 - ao, 0.0, 1.0)));
-	let seen = shared_cone(gap, lobe, apart) / shared_cone(0.5 * PI, lobe, apart);
+	// No narrower than 0.25 radians: what covers a surface has no edge so sharp.
+	let lobe_cos = min(exp2(-3.321928 * alpha * alpha), 0.9689124);
+	let lobe = vec2<f32>(fast_acos(lobe_cos), lobe_cos);
+	let gap_cos = sqrt(clamp(1.0 - ao, 0.0, 1.0));
+	let gap = vec2<f32>(fast_acos(gap_cos), gap_cos);
+	let apart = fast_acos(n_dot_v);
+	let seen = shared_cone(gap, lobe, apart) / shared_cone(vec2<f32>(0.5 * PI, 0.0), lobe, apart);
 	return select(seen, 1.0, ao >= 1.0) * above * above;
 }
 
