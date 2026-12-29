@@ -37,7 +37,7 @@ const MAX_PLANES: usize = 12;
 
 /// What a shadow map can be shaded by: the planes around it, each
 /// `ax + by + cz + d >= 0` inside.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CasterVolume {
 	planes: [Vec4; MAX_PLANES],
 	count: usize,
@@ -146,8 +146,40 @@ impl CasterVolume {
 	}
 }
 
+/// Where a box is to the planes around a view or a shadow map.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Within {
+	Outside,
+	Partly,
+	Wholly,
+}
+
+impl Within {
+	/// Where everything inside `bounds` is. A box inside `bounds` agrees with this
+	/// to the last bit, because its corners are no farther along any plane.
+	pub fn new(planes: &[Vec4], bounds: &Aabb) -> Self {
+		let mut wholly = true;
+
+		for plane in planes {
+			let normal = plane.truncate();
+			let ahead = normal.cmpge(Vec3::ZERO);
+			let nearest = Vec3::select(ahead, bounds.max, bounds.min);
+			let farthest = Vec3::select(ahead, bounds.min, bounds.max);
+			let reaches = normal.dot(nearest) + plane.w >= 0.0;
+
+			if !reaches {
+				return Self::Outside;
+			}
+
+			wholly &= normal.dot(farthest) + plane.w >= 0.0;
+		}
+
+		if wholly { Self::Wholly } else { Self::Partly }
+	}
+}
+
 /// The shadow maps of a frame, by what can cast into each.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CasterVolumes(Vec<CasterVolume>);
 
 impl CasterVolumes {
@@ -160,13 +192,47 @@ impl CasterVolumes {
 		self.0.push(volume);
 	}
 
+	pub fn is_empty(&self) -> bool {
+		self.0.is_empty()
+	}
+
+	/// Becomes what `other` is, in the room it has.
+	pub fn copy_from(&mut self, other: &Self) {
+		self.0.clone_from(&other.0);
+	}
+
 	/// The maps something at `bounds` may cast into, one bit each.
 	pub fn holding(&self, bounds: &Aabb) -> u32 {
+		self.holding_of(self.all(), bounds)
+	}
+
+	/// Those of `maps` that something at `bounds` may cast into.
+	pub fn holding_of(&self, maps: u32, bounds: &Aabb) -> u32 {
+		if maps == 0 {
+			return 0;
+		}
+
 		self.0
 			.iter()
 			.enumerate()
-			.filter(|(_, volume)| volume.holds(bounds))
+			.filter(|(index, volume)| maps & (1 << index) != 0 && volume.holds(bounds))
 			.fold(0, |maps, (index, _)| maps | 1 << index)
+	}
+
+	/// The maps that everything inside `bounds` may cast into, and those that
+	/// some of it may.
+	pub fn around(&self, bounds: &Aabb) -> (u32, u32) {
+		let (mut wholly, mut partly) = (0, 0);
+
+		for (index, volume) in self.0.iter().enumerate() {
+			match Within::new(&volume.planes[..volume.count], bounds) {
+				Within::Wholly => wholly |= 1 << index,
+				Within::Partly => partly |= 1 << index,
+				Within::Outside => {}
+			}
+		}
+
+		(wholly, partly)
 	}
 
 	/// Every map, for casters whose bounds are not known.
@@ -248,7 +314,7 @@ impl Caster {
 	}
 
 	/// Groups casters by what has to be bound to draw them, solid ones first.
-	fn order(&self, other: &Self) -> Ordering {
+	pub fn order(&self, other: &Self) -> Ordering {
 		let key = |caster: &Self| {
 			(
 				caster.cutout.is_some(),
@@ -299,7 +365,7 @@ pub(crate) struct CasterList {
 	draws: Vec<CasterDraw>,
 	/// Which of `draws` belong to each map.
 	maps: Vec<Range<usize>>,
-	instances: Growable,
+	pub instances: Growable,
 }
 
 impl Default for CasterList {
@@ -374,6 +440,52 @@ impl CasterList {
 		}
 	}
 
+	/// Has this be a list of `kinds`, each of which stands for all the casters
+	/// that one draw can draw, in the order they are drawn.
+	pub fn set_kinds(&mut self, kinds: Vec<Caster>) {
+		self.casters = kinds;
+	}
+
+	pub fn kinds(&self) -> usize {
+		self.casters.len()
+	}
+
+	/// Draws as many of each kind as `counts` says, for one of `maps` shadow maps
+	/// after the other. Has each count be where the first of those instances
+	/// goes, and returns how many there are together.
+	pub fn lay_out(&mut self, maps: usize, counts: &mut [u32]) -> usize {
+		let kinds = self.kinds();
+		let mut end = 0;
+		self.draws.clear();
+		self.maps.clear();
+
+		for map in 0..maps {
+			end = self.lay_out_map(end, &mut counts[map * kinds..(map + 1) * kinds]);
+		}
+
+		end as usize
+	}
+
+	/// Lays out one more map, whose instances are `start` and the ones after it.
+	/// Returns where those of the next map start.
+	fn lay_out_map(&mut self, start: u32, counts: &mut [u32]) -> u32 {
+		let first = self.draws.len();
+		let mut end = start;
+
+		for (caster, count) in counts.iter_mut().enumerate() {
+			let instances = end..end + *count;
+			end = instances.end;
+			*count = instances.start;
+
+			if !instances.is_empty() {
+				self.draws.push(CasterDraw { caster, instances });
+			}
+		}
+
+		self.maps.push(first..self.draws.len());
+		end
+	}
+
 	/// How many draws the maps take together, and how many triangles.
 	pub fn totals(&self) -> (u32, u64) {
 		let triangles = self
@@ -384,6 +496,26 @@ impl CasterList {
 			})
 			.sum();
 		(self.draws.len() as u32, triangles)
+	}
+
+	/// Every draw, with the map it is in and the caster it is instances of.
+	#[cfg(test)]
+	pub fn drawn(&self) -> impl Iterator<Item = (usize, &Caster, Range<usize>)> {
+		self.maps.iter().enumerate().flat_map(move |(map, draws)| {
+			self.draws[draws.clone()].iter().map(move |draw| {
+				let Range { start, end } = draw.instances;
+				(
+					map,
+					&self.casters[draw.caster],
+					start as usize..end as usize,
+				)
+			})
+		})
+	}
+
+	#[cfg(test)]
+	pub fn records(&self) -> &[CasterRecord] {
+		&self.records
 	}
 
 	/// The draws of one map.
@@ -397,7 +529,8 @@ impl CasterList {
 /// A frame's casters, with what drawing them binds.
 #[derive(Clone, Copy)]
 pub(crate) struct FrameCasters<'a> {
-	pub list: &'a CasterList,
+	/// Those worked out in this frame, and those kept from the last ones.
+	pub lists: [&'a CasterList; 2],
 	/// The assets [`Caster::asset`] counts in.
 	pub assets: &'a [Arc<GpuAsset>],
 	/// The morph targets the frame has added up.
@@ -407,21 +540,35 @@ pub(crate) struct FrameCasters<'a> {
 impl FrameCasters<'_> {
 	/// Whether nothing casts into `map`. It must still be cleared.
 	pub fn is_empty(&self, map: usize) -> bool {
-		self.list.draws(map).is_empty()
+		self.lists.iter().all(|list| list.draws(map).is_empty())
 	}
 
 	/// Draws what casts into `map`. Group 0 is the map's own and is bound
 	/// already.
 	pub fn draw(&self, map: usize, pass: &mut wgpu::RenderPass<'_>, pipelines: &CasterPipelines) {
-		let Some(instances) = &self.list.instances.buffer else {
+		for list in self.lists {
+			self.draw_list(list, map, pass, pipelines);
+		}
+	}
+
+	/// Draws what of `list` casts into `map`, and binds only what differs from
+	/// one draw to the next.
+	fn draw_list(
+		&self,
+		list: &CasterList,
+		map: usize,
+		pass: &mut wgpu::RenderPass<'_>,
+		pipelines: &CasterPipelines,
+	) {
+		let Some(instances) = &list.instances.buffer else {
 			return;
 		};
 		let mut current: Option<&Caster> = None;
 
 		pass.set_vertex_buffer(1, instances.slice(..));
 
-		for draw in self.list.draws(map) {
-			let caster = &self.list.casters[draw.caster];
+		for draw in list.draws(map) {
+			let caster = &list.casters[draw.caster];
 			let asset = &self.assets[caster.asset];
 			let changed = |same: fn(&Caster, &Caster) -> bool| {
 				current.is_none_or(|current| !same(current, caster))

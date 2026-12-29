@@ -6,6 +6,8 @@ use std::any::TypeId;
 use std::cell::Ref;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use crate::collider_index::ColliderIndex;
 use crate::ecs::ArchetypeId;
@@ -105,10 +107,24 @@ impl From<&str> for Value {
 	}
 }
 
+/// Tells one world from another, for a reader that keeps something per world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorldId(u64);
+
+impl Default for WorldId {
+	/// An id no other world has.
+	fn default() -> Self {
+		static NEXT: AtomicU64 = AtomicU64::new(0);
+
+		Self(NEXT.fetch_add(1, Ordering::Relaxed))
+	}
+}
+
 /// The saved world. Gameplay mutates it through ECS queries, systems, or
 /// ergonomic named helpers; the host reads it to draw.
 #[derive(Default)]
 pub struct World {
+	id: WorldId,
 	ecs: EcsStore,
 	resources: FastMap<TypeId, Box<dyn Any>>,
 	events: EventRegistry,
@@ -125,6 +141,10 @@ impl World {
 	/// An empty world at tick 0.
 	pub fn new() -> Self {
 		Self::default()
+	}
+
+	pub(crate) const fn id(&self) -> WorldId {
+		self.id
 	}
 
 	/// Completed ticks. The tick currently running still reports the previous

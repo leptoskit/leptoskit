@@ -17,6 +17,7 @@ pub mod entity;
 
 pub mod events;
 pub mod hash;
+pub(crate) mod history;
 pub mod query;
 pub mod schedule;
 
@@ -60,6 +61,7 @@ use crate::ecs::component::ComponentRegistry;
 use crate::ecs::entity::EntityAllocator;
 use crate::ecs::entity::EntityLocation;
 use crate::ecs::hash::FastMap;
+use crate::ecs::history::Losses;
 use crate::ecs::query::FilterMasks;
 
 /// Inline stack-allocated cache entry for a bundle type: zero heap clone and
@@ -97,6 +99,8 @@ pub(crate) struct EcsStore {
 	entity_groups: FastMap<Entity, Vec<String>>,
 	/// Monotonic change-detection tick bumped on structural writes and systems.
 	pub change_tick: u32,
+	/// What was taken away, which no change tick can say.
+	pub losses: Losses,
 }
 
 impl Default for EcsStore {
@@ -113,6 +117,7 @@ impl Default for EcsStore {
 			groups: FastMap::default(),
 			entity_groups: FastMap::default(),
 			change_tick: 1,
+			losses: Losses::default(),
 		}
 	}
 }
@@ -227,6 +232,7 @@ impl EcsStore {
 		let Some(loc) = self.entities.free(entity) else {
 			return false;
 		};
+		self.losses.push(entity);
 
 		if let Some(name) = self.entity_to_name.remove(&entity) {
 			self.name_to_entity.remove(&name);
@@ -401,6 +407,7 @@ impl EcsStore {
 
 		let (removed, _) = downcast_col_mut::<T>(src.columns[edge.removed_col].as_mut())
 			.swap_remove(loc.row as usize);
+		self.losses.push(entity);
 
 		if let Some(moved) = swapped {
 			self.entities.set_location(moved, loc);

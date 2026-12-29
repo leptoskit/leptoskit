@@ -28,9 +28,13 @@ pub mod anim_ik;
 pub mod audio;
 pub mod character;
 mod collider_index;
+#[cfg(test)]
+mod dice;
 pub mod ecs;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod font;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod frame_bench;
 pub mod hierarchy;
 #[cfg(not(target_arch = "wasm32"))]
 mod host;
@@ -41,6 +45,7 @@ mod interpolate;
 mod overlay;
 pub mod physics;
 mod project;
+mod propagate;
 #[cfg(test)]
 mod random_world;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]

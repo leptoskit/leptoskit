@@ -75,6 +75,15 @@ fn main() -> Result<(), leptoskit::game::Error> {
 
 `hud` draws leptoskit components over the picture from what the world holds. `View`, `Text`, and `Button` are drawn; other components take their place, but only their background colour and text are painted. Text has one weight and one typeface, corners are square, and a button's label starts at its left edge.
 
+The window builds this interface again in every frame, so that it always shows the world as it is. Wrap the parts that seldom change in `Element::memo`, with the values they show. A part is then left as it is until one of its values changes:
+
+```rust
+.hud(|world| {
+	let coins = world.get::<Purse>().map_or(0, |purse| purse.coins);
+	Element::memo(coins, || Text(format!("{coins} coins")).class("text-white"))
+})
+```
+
 ### In a browser
 
 Turn on the `game` and `web` features. `GameCanvas` draws in a canvas you give it, with WebGPU, or with WebGL2 where the browser has none. Pass `.backend(Backend::Gl)` to try WebGL2 in a browser that has both. The interface is the page's own DOM, so every component works there, with the page's fonts and accessibility: mount it in an element above the canvas.
@@ -121,6 +130,8 @@ The game pauses while its window is minimised or covered, and while its page is 
 ### What a frame costs
 
 `RenderStats` is in the world after each frame. `cpu` is the work the game did, with waiting for the display left out. `gpu` is how long the 3D picture took to draw, and is `None` where the GPU does not say, as with WebGL2. The GPU answers a few frames late and not for every frame, so `gpu` names the frame it is about: skip one whose number you have already counted. `interval` is the time between frames, which the display sets while the game keeps up. It also counts draw calls, triangles, and what the camera could not see.
+
+The CPU's share follows what changes, not how much there is. A house that stands still is worked out once. After that, a frame only finds out whether the camera sees it. Writing to an entity's `Transform3d` has the frame place it again, even when the value is the one it had, so write only to what moves.
 
 When the GPU is the slow part, draw fewer pixels. `Render3dSettings::resolution` sets how much of the window's resolution the 3D picture has, and it can change on any frame. At 0.5 the picture has a quarter of the pixels and is stretched to fit. The interface stays sharp.
 

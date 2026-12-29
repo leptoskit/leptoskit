@@ -1,0 +1,156 @@
+//! The shadows of what is kept: which parts cast into which shadow maps.
+//!
+//! Only which maps a part is in changes when the sun or the camera moves. So
+//! the parts that cast are counted into place, by map and by what one draw can
+//! draw, and only those that moved or changed places go to the GPU.
+
+use std::ops::Range;
+
+use glam::Mat4;
+
+use super::Group;
+use super::Kept;
+use super::Missing;
+use super::NONE;
+use super::Use;
+use super::send;
+use crate::asset::AlphaMode;
+use crate::asset::Vertex;
+use crate::casters::Caster;
+use crate::casters::CasterList;
+use crate::casters::CasterRecord;
+use crate::gpu::Gpu;
+use crate::morph_sums::MorphSource;
+
+/// How many bytes an instance has.
+const RECORD: usize = size_of::<CasterRecord>();
+
+#[derive(Default)]
+pub(in crate::renderer) struct Casting {
+	/// The parts that cast in this frame, each with a bit for each of its maps.
+	pub(super) parts: Vec<(u32, u32)>,
+	/// Where the next instance goes, for each kind of caster in each map.
+	next: Vec<u32>,
+	/// The part that each instance on the GPU is of.
+	pub(super) instances: Vec<u32>,
+	/// Its casters are kinds: one for all the parts that one draw can draw.
+	pub(in crate::renderer) list: CasterList,
+}
+
+impl Group {
+	/// What its parts are to a shadow map, which knows nothing of colours.
+	fn caster(&self, uses: &[Use]) -> Caster {
+		let material = self.batch.material;
+		let alpha = uses[self.slot].asset.materials[material].alpha;
+
+		Caster {
+			maps: 0,
+			asset: self.slot,
+			cutout: matches!(alpha, AlphaMode::Mask(_)).then_some(material),
+			first_index: self.batch.first_index,
+			index_count: self.index_count,
+			vertex_offset: u64::from(self.batch.base_vertex) * size_of::<Vertex>() as u64,
+			skin_offset: None,
+			morphs: MorphSource::None,
+			batchable: true,
+			record: CasterRecord::default(),
+		}
+	}
+}
+
+impl Kept {
+	/// Finds out which groups cast alike.
+	pub(super) fn sort_casters(&mut self) {
+		let mut casters: Vec<(Caster, u32)> = self
+			.group_index
+			.values()
+			.map(|index| (self.groups[*index as usize].caster(&self.uses), *index))
+			.collect();
+		casters.sort_by(|(a, _), (b, _)| a.order(b));
+		let mut kinds: Vec<Caster> = Vec::new();
+
+		for (caster, group) in casters {
+			if kinds.last().is_none_or(|last| last.order(&caster).is_ne()) {
+				kinds.push(caster);
+			}
+
+			self.groups[group as usize].casts_as = kinds.len() - 1;
+		}
+
+		self.casting.list.set_kinds(kinds);
+	}
+
+	/// Lists what casts into each of `maps` shadow maps, and has the instances on
+	/// the GPU match.
+	pub(in crate::renderer) fn cast(&mut self, maps: usize, gpu: &Gpu) {
+		let count: u32 = self
+			.casting
+			.parts
+			.iter()
+			.map(|(_, maps)| maps.count_ones())
+			.sum();
+		let buffer = &mut self.casting.list.instances;
+
+		if buffer.reserve(gpu.device(), u64::from(count) * RECORD as u64) {
+			self.casting.instances.clear();
+		}
+
+		let missing = self.list_casters(maps);
+		let records = self.casting.instances[missing.clone()]
+			.iter()
+			.map(|place| bytemuck::cast(self.caster_record(*place)));
+		send::<RECORD>(&self.casting.list.instances, gpu, missing.start, records);
+	}
+
+	/// Lists what casts into each of `maps` shadow maps. Returns the instances to
+	/// upload: from the first that is not on the GPU to the last.
+	fn list_casters(&mut self, maps: usize) -> Range<usize> {
+		let Casting {
+			parts,
+			next,
+			instances,
+			list,
+		} = &mut self.casting;
+		let kinds = list.kinds();
+		let (tags, groups) = (&self.tags, &self.groups);
+		let kind = |place: u32| groups[tags[place as usize].group as usize].casts_as;
+
+		next.clear();
+		next.resize(maps * kinds, 0);
+
+		for (place, maps) in &*parts {
+			let kind = kind(*place);
+			each_map(*maps, |map| next[map * kinds + kind] += 1);
+		}
+
+		instances.resize(list.lay_out(maps, next), NONE);
+		let mut missing = Missing::among(instances.len());
+
+		for (place, maps) in &*parts {
+			let kind = kind(*place);
+			let changed = self.changed_in[*place as usize] == self.frames;
+
+			each_map(*maps, |map| {
+				let next = &mut next[map * kinds + kind];
+				let instance = *next as usize;
+				*next += 1;
+				let before = std::mem::replace(&mut instances[instance], *place);
+				missing.add_if(before != *place || changed, instance);
+			});
+		}
+
+		missing.range()
+	}
+
+	pub(super) fn caster_record(&self, place: u32) -> CasterRecord {
+		let model = Mat4::from_cols_array_2d(&self.records[place as usize].model);
+		CasterRecord::new(&model, [NONE; 2])
+	}
+}
+
+fn each_map(mut maps: u32, mut each: impl FnMut(usize)) {
+	while maps != 0 {
+		each(maps.trailing_zeros() as usize);
+		maps &= maps - 1;
+	}
+}

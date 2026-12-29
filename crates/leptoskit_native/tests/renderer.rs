@@ -888,3 +888,101 @@ fn generational_slot_recycling_bounds_memory_and_blocks_stale_handles() {
 		assert_eq!(roundtrip.index(), second_button.index());
 	}
 }
+
+/// A list and a total, of which `memo` may keep parts. A row holds one of its
+/// own, and moves with its number.
+fn ledger(rows: &[(u32, u32)], total: u32, wrapped: bool) -> Element {
+	let list = Element::view().children(rows.iter().map(|&(row, coins)| {
+		Element::memo((row, coins), || {
+			Element::view()
+				.key(row)
+				.child(Element::memo(row, || Element::text(format!("Row {row}"))))
+				.child(Element::text(format!("{coins} coins")))
+		})
+	}));
+	let total = Element::memo(total, || Element::button(format!("Total {total}")));
+
+	if wrapped {
+		Element::view()
+			.child(Element::view().child(total))
+			.child(list)
+	} else {
+		Element::view().child(list).child(total)
+	}
+}
+
+/// Every node there is, by what it is, what it says, and where.
+fn shown(surface: &NativeSurface<HeadlessBackend>) -> Vec<String> {
+	let mut nodes = Vec::new();
+	let mut stack = vec![surface.root().unwrap()];
+
+	while let Some(node) = stack.pop() {
+		nodes.push(format!(
+			"{:?} {:?} {:?} {}",
+			surface.kind(node),
+			surface.props(node).text,
+			surface.frame(node),
+			surface.children(node).len(),
+		));
+		stack.extend(surface.children(node));
+	}
+
+	nodes
+}
+
+#[test]
+fn a_tree_that_keeps_memos_shows_what_a_built_one_does() {
+	let mut keeps = NativeSurface::new(HeadlessBackend::new());
+	let mut builds = NativeSurface::new(HeadlessBackend::new());
+	let (first, second, third) = ((1, 5), (2, 7), (3, 1));
+	let richer = (second.0, second.1 + 1);
+	let steps: [(&[(u32, u32)], bool); 11] = [
+		(&[first, second], false),
+		(&[first, second], false),
+		(&[first, richer], false),
+		(&[third, first, richer], false),
+		(&[richer, first, third], false),
+		// The same parts in other places, where what was kept is not.
+		(&[richer, first, third], true),
+		// Two rows with one key: the second is a new one.
+		(&[richer, richer], true),
+		(&[richer, richer], true),
+		(&[], true),
+		(&[], false),
+		(&[second], false),
+	];
+
+	for (step, (rows, wrapped)) in steps.into_iter().enumerate() {
+		let total = rows.iter().map(|(_, amount)| amount).sum();
+
+		for surface in [&mut keeps, &mut builds] {
+			surface.set_viewport(320.0 + (step / 4) as f32, 240.0);
+		}
+
+		let _ = keeps.backend_mut().take_log();
+		keeps.set_root_with(|| ledger(rows, total, wrapped));
+		builds.set_owned_root(ledger(rows, total, wrapped));
+		assert_eq!(shown(&keeps), shown(&builds), "step {step}");
+
+		if step == 1 {
+			assert_eq!(keeps.backend().log(), []);
+		}
+	}
+}
+
+#[test]
+fn an_invalid_tree_leaves_the_one_that_was_built_before_it() {
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_viewport(320.0, 240.0);
+	surface.set_root_with(|| ledger(&[(1, 5)], 5, false));
+	let before = shown(&surface);
+	let invalid = || {
+		let twin = || Element::view().id("twin");
+		ledger(&[(1, 5)], 5, false).child(twin()).child(twin())
+	};
+	assert!(invalid().validate().is_err());
+	assert!(surface.try_set_root_with(invalid).is_err());
+	assert_eq!(shown(&surface), before);
+	surface.set_root_with(|| ledger(&[(1, 5)], 6, false));
+	assert!(shown(&surface).iter().any(|node| node.contains("Total 6")));
+}

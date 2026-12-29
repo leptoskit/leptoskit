@@ -446,13 +446,9 @@ impl Growable {
 		}
 	}
 
-	/// Uploads `data`, returning whether the buffer had to be replaced.
-	pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, data: &[u8]) -> bool {
-		if data.is_empty() {
-			return false;
-		}
-
-		let size = data.len() as u64;
+	/// Makes room for `size` bytes, returning whether the buffer had to be
+	/// replaced, with nothing in the new one.
+	pub fn reserve(&mut self, device: &wgpu::Device, size: u64) -> bool {
 		let replaced = self
 			.buffer
 			.as_ref()
@@ -466,6 +462,17 @@ impl Growable {
 				mapped_at_creation: false,
 			}));
 		}
+
+		replaced
+	}
+
+	/// Uploads `data`, returning whether the buffer had to be replaced.
+	pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, data: &[u8]) -> bool {
+		if data.is_empty() {
+			return false;
+		}
+
+		let replaced = self.reserve(device, data.len() as u64);
 
 		if let Some(buffer) = &self.buffer {
 			queue.write_buffer(buffer, 0, data);

@@ -49,6 +49,10 @@ fn fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
 pub(crate) struct Hud {
 	view: Box<dyn Fn(&World) -> Element>,
 	surface: NativeSurface<HeadlessBackend>,
+	/// What the tree looks like.
+	overlay: Overlay,
+	/// How often that changed.
+	version: u64,
 	/// Pixels per point.
 	scale: f32,
 	cursor: PhysicalPosition<f64>,
@@ -76,8 +80,8 @@ struct Sheet {
 	bindings: wgpu::BindGroup,
 	size: (u32, u32),
 	scale: f32,
-	/// What it shows.
-	drawn: Overlay,
+	/// The [`Hud::version`] it shows, or 0 for none.
+	drawn: u64,
 }
 
 impl Hud {
@@ -85,6 +89,8 @@ impl Hud {
 		Self {
 			view,
 			surface: NativeSurface::new(HeadlessBackend::new()),
+			overlay: Overlay::default(),
+			version: 0,
 			scale: 1.0,
 			cursor: PhysicalPosition::default(),
 			owns_mouse: false,
@@ -157,18 +163,28 @@ impl Hud {
 	}
 
 	/// Lays the interface out for `world`.
-	fn lay_out(&mut self, world: &World) -> Overlay {
-		self.surface.set_owned_root((self.view)(world));
-		// Nothing replays these: the tree is read, not mirrored in widgets.
-		self.surface.backend_mut().take_log();
-		overlay::read(&self.surface)
+	fn lay_out(&mut self, world: &World) {
+		self.surface.set_root_with(|| (self.view)(world));
+
+		// Nothing replays these: the tree is read, not mirrored in widgets. But
+		// without any, it looks as it did.
+		if self.surface.backend_mut().take_log().is_empty() {
+			return;
+		}
+
+		let overlay = overlay::read(&self.surface);
+
+		if overlay != self.overlay {
+			self.overlay = overlay;
+			self.version += 1;
+		}
 	}
 
 	/// Lays out the interface for `world` and draws it over `picture`.
 	pub(crate) fn draw(&mut self, world: &World, picture: &Picture<'_>) -> Result<(), Error> {
-		let overlay = self.lay_out(world);
+		self.lay_out(world);
 
-		if overlay.is_empty() {
+		if self.overlay.is_empty() {
 			return Ok(());
 		}
 
@@ -176,7 +192,9 @@ impl Hud {
 			Some(layer) if layer.suits(picture) => layer,
 			_ => Layer::new(picture),
 		};
-		self.layer.insert(layer).draw(overlay, self.scale, picture)
+		self.layer
+			.insert(layer)
+			.draw(&self.overlay, self.version, self.scale, picture)
 	}
 }
 
@@ -227,9 +245,15 @@ impl Layer {
 		self.generation == picture.gpu.generation() && self.over == picture.config.format
 	}
 
-	/// Draws `overlay` on the sheet when it is not there already, then lays the
-	/// sheet over `picture`.
-	fn draw(&mut self, overlay: Overlay, scale: f32, picture: &Picture<'_>) -> Result<(), Error> {
+	/// Draws `overlay` on the sheet when this `version` of it is not there
+	/// already, then lays the sheet over `picture`.
+	fn draw(
+		&mut self,
+		overlay: &Overlay,
+		version: u64,
+		scale: f32,
+		picture: &Picture<'_>,
+	) -> Result<(), Error> {
 		let size = (picture.config.width, picture.config.height);
 		let sheet = match self.sheet.take() {
 			Some(sheet) if sheet.size == size && sheet.scale.to_bits() == scale.to_bits() => sheet,
@@ -237,7 +261,7 @@ impl Layer {
 		};
 		let sheet = self.sheet.insert(sheet);
 
-		if sheet.drawn != overlay {
+		if sheet.drawn != version {
 			let list = DrawList {
 				rects: overlay.rects.clone(),
 				glyphs: overlay.glyphs.clone(),
@@ -252,7 +276,7 @@ impl Layer {
 					scale,
 				)
 				.map_err(|error| Error::Gpu(error.to_string()))?;
-			sheet.drawn = overlay;
+			sheet.drawn = version;
 		}
 
 		let mut encoder =
@@ -317,7 +341,7 @@ impl Layer {
 			bindings,
 			size,
 			scale,
-			drawn: Overlay::default(),
+			drawn: 0,
 		}
 	}
 }
@@ -334,6 +358,7 @@ mod tests {
 
 	use leptoskit_canvas::leptoskit_gpu::GpuHub;
 	use leptoskit_native::components::Button;
+	use leptoskit_native::components::Text;
 	use leptoskit_native::components::View;
 	use winit::event::Touch;
 
@@ -355,7 +380,7 @@ mod tests {
 			)
 		}));
 		hud.resize((400, 300), 1.0);
-		let _ = hud.lay_out(&World::new());
+		hud.lay_out(&World::new());
 		(hud, presses)
 	}
 
@@ -498,12 +523,171 @@ mod tests {
 		let (mut hud, presses) = with_a_button();
 		// The same window on a display with two pixels to a point.
 		hud.resize((800, 600), 2.0);
-		let _ = hud.lay_out(&World::new());
+		hud.lay_out(&World::new());
 
 		let press = |x, y| hud.press(PhysicalPosition::new(x, y));
 		assert!(press(60.0, 60.0), "the button starts 32 pixels in");
 		assert!(!press(20.0, 20.0), "this would be in it at one to one");
 		assert!(!press(600.0, 400.0), "the game gets presses beside it");
 		assert_eq!(presses.load(Ordering::Relaxed), 1);
+	}
+
+	#[test]
+	fn an_interface_that_looks_the_same_is_not_drawn_again() {
+		let trees = Arc::new(AtomicU32::new(0));
+		let spent = Arc::new(AtomicU32::new(0));
+		let (tree_count, purse) = (Arc::clone(&trees), Arc::clone(&spent));
+		let mut hud = Hud::new(Box::new(move |world| {
+			let coins = *world.get::<u32>().unwrap();
+			Element::memo(coins, || {
+				tree_count.fetch_add(1, Ordering::Relaxed);
+				let purse = Arc::clone(&purse);
+				View().class("w-full h-full").children([
+					// From ten on, the purse is full.
+					Text(format!("{} coins", coins.min(10))).class("text-white"),
+					Button("Spend")
+						.class("absolute right-4 top-4 w-24 h-8 bg-black")
+						.on_press(move || {
+							purse.fetch_add(coins, Ordering::Relaxed);
+						}),
+				])
+			})
+		}));
+		hud.resize((400, 300), 1.0);
+		let mut world = World::new();
+		let mut frame = |hud: &mut Hud, coins: u32| {
+			world.insert(coins);
+			hud.lay_out(&world);
+			(hud.version, trees.load(Ordering::Relaxed))
+		};
+		assert_eq!(frame(&mut hud, 9), (1, 1));
+		assert_eq!(frame(&mut hud, 9), (1, 1));
+		assert_eq!(frame(&mut hud, 10), (2, 2));
+		assert_eq!(hud.overlay.glyphs[0].text, "10 coins");
+		assert_eq!(
+			frame(&mut hud, 11),
+			(2, 3),
+			"it is built, and looks the same"
+		);
+
+		// A press gets what the interface was last built from.
+		assert_eq!(frame(&mut hud, 11), (2, 3));
+		assert!(hud.press(PhysicalPosition::new(340.0, 30.0)));
+		assert_eq!(spent.load(Ordering::Relaxed), 11);
+
+		// The button moves with the window's edge.
+		let before = hud.overlay.rects[0].x;
+		hud.resize((500, 300), 1.0);
+		assert_eq!(frame(&mut hud, 11), (3, 3));
+		assert_eq!(hud.overlay.rects[0].x - before, 100.0);
+	}
+
+	/// The numbers a HUD shows.
+	#[derive(Clone, Copy, Hash)]
+	struct Shown {
+		health: u32,
+		coins: u32,
+	}
+
+	/// About forty elements: bars, a purse, a quest list and an action bar.
+	/// `keep` wraps each of them.
+	fn adventure(shown: Shown, keep: fn(u32, &dyn Fn() -> Element) -> Element) -> Element {
+		let bar = |name: &'static str, value: u32| {
+			View().class("flex-row items-center gap-2").children([
+				Text(name).class("text-white text-sm w-16"),
+				View().class("w-40 h-3 bg-black rounded").child(
+					View()
+						.class("h-3 bg-red-500 rounded")
+						.class(format!("w-[{value}%]")),
+				),
+			])
+		};
+		let quests = || {
+			(0..6).map(|quest| {
+				View().class("flex-row gap-2 px-2 py-1").children([
+					Text(format!("{quest}.")).class("text-white text-sm"),
+					Text("Bring the lantern home").class("text-white text-sm"),
+				])
+			})
+		};
+		let slots = || {
+			(1..=8).map(|slot| {
+				Button(format!("{slot}")).class("w-10 h-10 bg-slate-800 text-white rounded")
+			})
+		};
+
+		View().class("w-full h-full").children([
+			keep(shown.health, &|| {
+				View()
+					.class("absolute left-4 top-4 flex-col gap-2")
+					.children([bar("Health", shown.health), bar("Stamina", 80)])
+			}),
+			keep(shown.coins, &|| {
+				Text(format!("{} coins", shown.coins)).class("absolute right-4 top-4 text-white")
+			}),
+			keep(1_000_001, &|| {
+				View()
+					.class("absolute right-4 top-16 w-64 flex-col bg-black/50")
+					.children(quests())
+			}),
+			keep(1_000_002, &|| {
+				View()
+					.class("absolute left-4 bottom-4 flex-row gap-2")
+					.children(slots())
+			}),
+		])
+	}
+
+	/// What the interface costs the CPU each frame before it is drawn.
+	///
+	/// ```sh
+	/// cargo test --release -p leptoskit_game --lib --features window hud_bench -- --ignored --nocapture
+	/// ```
+	#[test]
+	#[ignore = "a benchmark: run it on purpose, in release"]
+	fn hud_bench() {
+		type Build = fn(Shown) -> Element;
+		let built: Build = |shown| adventure(shown, |_, build| build());
+		let parts: Build = |shown| adventure(shown, |deps, build| Element::memo(deps, build));
+		let whole: Build = |shown| {
+			Element::memo(shown, || {
+				adventure(shown, |deps, build| Element::memo(deps, build))
+			})
+		};
+		let rows = [
+			("built, unchanged", false, built),
+			("built, one number changes", true, built),
+			("memo parts, unchanged", false, parts),
+			("memo parts, one changes", true, parts),
+			("memo whole, unchanged", false, whole),
+			("memo whole, one changes", true, whole),
+		];
+
+		for (name, changes, build) in rows {
+			let mut hud = Hud::new(Box::new(move |world| {
+				build(Shown {
+					health: 60,
+					coins: *world.get::<u32>().unwrap(),
+				})
+			}));
+			hud.resize((1280, 720), 1.0);
+			let mut world = World::new();
+			world.insert(0_u32);
+			let frame = |_| {
+				*world.get_mut::<u32>().unwrap() += u32::from(changes);
+				let start = std::time::Instant::now();
+				hud.lay_out(&world);
+				std::hint::black_box(&hud.overlay);
+				start.elapsed()
+			};
+			// The first frames shape the text.
+			let mut times: Vec<_> = (0..3_000).map(frame).skip(100).collect();
+			times.sort_unstable();
+			println!(
+				"{name:<26} median {:>7.2} µs, p10 {:>7.2} µs",
+				times[times.len() / 2].as_secs_f64() * 1e6,
+				times[times.len() / 10].as_secs_f64() * 1e6,
+			);
+		}
 	}
 }

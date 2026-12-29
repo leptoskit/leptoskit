@@ -101,6 +101,9 @@ pub fn sweep_resolution(app: &mut GameApp) {
 }
 
 /// The interface over `game`: what a frame costs, and a button.
+///
+/// The window builds it again in every frame, so what stays the same is in
+/// [`Element::memo`].
 pub fn hud(meter: Meter, game: &GameSender) -> Element {
 	let game = game.clone();
 	let gpu = meter
@@ -110,26 +113,28 @@ pub fn hud(meter: Meter, game: &GameSender) -> Element {
 	View().class("w-full h-full").child(
 		View()
 			.class("absolute left-4 top-4 w-64 px-5 py-3 gap-1 flex-col bg-[#0b1a2ad9]")
-			.child(reading("CPU a frame", format!("{:.2} ms", meter.cpu)))
-			.child(reading("GPU a frame", gpu))
-			.child(reading("Frames a second", format!("{:.0}", meter.rate)))
-			.child(reading("Triangles", meter.triangles.to_string()))
-			.child(reading("Draw calls", meter.draws.to_string()))
-			.child(
+			.child(reading("CPU a frame", &format!("{:.2} ms", meter.cpu)))
+			.child(reading("GPU a frame", &gpu))
+			.child(reading("Frames a second", &format!("{:.0}", meter.rate)))
+			.child(reading("Triangles", &meter.triangles.to_string()))
+			.child(reading("Draw calls", &meter.draws.to_string()))
+			.child(Element::memo((), || {
 				Button("Turn back")
 					.class("mt-2 h-9 px-3 items-center justify-center bg-[#ffc145] text-[#0b1a2a]")
 					.on_press(move || {
 						game.post(TURN_BACK);
-					}),
-			),
+					})
+			})),
 	)
 }
 
-fn reading(name: &'static str, value: String) -> Element {
-	View()
-		.class("flex-row items-center justify-between h-6")
-		.child(Text(name).class("text-sm text-[#b9cbdc]"))
-		.child(Text(value).class("text-sm font-mono text-white"))
+fn reading(name: &str, value: &str) -> Element {
+	Element::memo((name, value), || {
+		View()
+			.class("flex-row items-center justify-between h-6")
+			.child(Text(name).class("text-sm text-[#b9cbdc]"))
+			.child(Text(value).class("text-sm font-mono text-white"))
+	})
 }
 
 /// Puts everything in the world. Nothing is added or removed after it.
