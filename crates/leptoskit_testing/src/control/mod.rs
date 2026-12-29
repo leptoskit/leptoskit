@@ -1900,9 +1900,14 @@ fn connect_driver(
 		}
 		(None, kind) => {
 			return Err(Error::Configuration(format!(
-				"this step needs target.application on {}: a path, an installed identity, or \
-				 desktop",
-				kind.as_str()
+				"say which app on {}: `--app`, or `application` in a document, with its name, id, \
+				 or path{}",
+				kind.as_str(),
+				if kind == TargetKind::Macos {
+					""
+				} else {
+					", or `desktop` for the whole screen"
+				}
 			)));
 		}
 		(Some(application), _) => application.clone(),

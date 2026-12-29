@@ -1174,16 +1174,29 @@ fn a_text_that_lost_its_first_letter_is_typed_again() {
 	assert_eq!(said.as_deref(), typed);
 	assert_eq!(requests[6], requests[9]);
 	assert_eq!(requests[6]["actions"][0]["actions"][0]["value"], "B");
+
+	// A launcher that listens to the keyboard swallowed the spaces.
+	let (_, said) = write_note(&["Bringthekettle", "Bring thekettle", "Bring the kettle"]);
+	assert_eq!(said.as_deref(), typed);
 }
 
 #[test]
-fn a_text_that_keeps_losing_its_first_letter_is_an_error() {
-	let error = write_note(&["ring the kettle", "g the kettle"])
+fn a_text_that_keeps_losing_letters_is_an_error() {
+	let error = write_note(&["ring the kettle", "g the kettle", "Bringthe kettle"])
 		.1
 		.unwrap_err();
 	assert!(
-		error.contains(r#""Repeat" didn't take the first letters of the text"#),
+		error.contains(r#""Repeat" loses letters of the text, and shows "Bringthe kettle" now"#),
 		"{error}"
+	);
+}
+
+#[test]
+fn an_input_that_leaves_out_spaces_says_what_it_shows() {
+	let said = write_note(&["Bringthekettle", "Bringthekettle"]).1.unwrap();
+	assert!(
+		said.ends_with(r#"at 240,152, which made "Bringthekettle" of it"#),
+		"{said}"
 	);
 }
 

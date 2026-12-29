@@ -22,6 +22,9 @@ pub const SCHEMA_VERSION: u8 = 1;
 /// How long each listing tool may take.
 pub const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// What a computer is called in its own list.
+pub(super) const THIS_COMPUTER: &str = "host";
+
 /// One attachable target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -369,7 +372,7 @@ fn list_ssh_devices_with(
 	// and Linux remotes only.
 	if matches!(probe.os.as_deref(), Some("macos" | "linux")) {
 		devices.push(Device {
-			id: "host".to_owned(),
+			id: THIS_COMPUTER.to_owned(),
 			name: probe
 				.hostname
 				.clone()
@@ -604,7 +607,7 @@ fn list_local() -> Inventory {
 
 	if DeviceKind::Host.target().is_some() {
 		devices.push(Device {
-			id: "host".to_owned(),
+			id: THIS_COMPUTER.to_owned(),
 			name: host_name(),
 			kind: DeviceKind::Host,
 			state: "available".to_owned(),

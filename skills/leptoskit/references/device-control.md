@@ -99,6 +99,7 @@ Say which app with `--app`, by name, in every command: `lk device tap @e3 --kind
 - **Menus:** `tap File`, then tap the item in the snapshot that follows, which shows only the open menu. `escape` closes it. Shortcuts are quicker: `press_key cmd+s`, `cmd+shift+s`, `cmd+n`, `cmd+z`.
 - **Right click:** `hold` without a duration. **Double click:** there is none; select the item and press `cmd+o`, or in Finder `enter` to rename it.
 - **Pop-up menus and sliders:** `enter_text` with the name of the choice, or with `"70%"`.
+- **Typing:** prefer `enter_text` to `type_text`: it types again when letters got lost on the way. If it says `which made "…" of it`, the input changed the text itself.
 - **é, →, 🎉:** a line with characters outside of ASCII is pasted, and the clipboard is given back afterwards. A field that forbids pasting doesn't take it. `nothing pasted the text` means that no input has the focus: tap one first. If it stays, a window of another app lies over it, often a question from macOS.
 - **Windows:** the first in the snapshot is in front. Tap one that says `behind another window` to bring it there. A `sheet` has to be answered before the rest of its window takes input, and a `dialog` in a browser before its page does anything else.
 - **Selecting text:** tap into it and use `cmd+a`, `shift+right`, `cmd+shift+left`, and so on.

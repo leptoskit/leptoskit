@@ -854,8 +854,13 @@ impl ExecutionContext {
 		self.touch(&found)?;
 
 		if self.target.kind == TargetKind::Macos {
-			self.type_over(&found, text)?;
-			return Ok(found.report("typed into"));
+			let shown = self.type_over(&found, text)?;
+			let typed = found.words("typed into");
+
+			return Ok(StepValue::text(match shown {
+				Some(shown) => format!("{typed}, which made {shown:?} of it"),
+				None => typed,
+			}));
 		}
 
 		match found.source {
@@ -872,28 +877,49 @@ impl ExecutionContext {
 	}
 
 	/// Replaces the text of a Mac's input that was just clicked. The driver can't
-	/// tell which input has the focus. A web page that is busy selects the old
-	/// text late, and then the first letters of the new one go with it.
-	fn type_over(&mut self, found: &Found, text: &str) -> Result<(), Error> {
-		for patience in [Duration::ZERO, BUSY] {
+	/// tell which input has the focus.
+	///
+	/// Letters can get lost: a web page that is busy selects the old text late,
+	/// and the first letters of the new one go with it. Programs that listen to
+	/// the keyboard, such as launchers, swallow some in the middle. An input that
+	/// leaves out the same letters twice does so itself, as one for numbers does,
+	/// and then this returns what it shows.
+	fn type_over(&mut self, found: &Found, text: &str) -> Result<Option<String>, Error> {
+		let mut last = None;
+
+		for patience in [Duration::ZERO, BUSY, BUSY] {
 			self.press_key("cmd+a")?;
 			std::thread::sleep(patience);
 
 			if text.is_empty() {
-				return self.press_key("backspace");
+				return self.press_key("backspace").map(|()| None);
 			}
 
 			self.type_text(text)?;
 
 			// A line break may have sent the text, so it isn't typed twice.
-			if text.contains('\n') || !has_lost_its_start(self.held_by(found)?.as_deref(), text) {
-				return Ok(());
+			if text.contains('\n') {
+				return Ok(None);
 			}
+
+			let shown = self.held_by(found)?;
+
+			if !has_lost_letters(shown.as_deref(), text) {
+				return Ok(None);
+			}
+
+			if shown == last {
+				return Ok(shown);
+			}
+
+			last = shown;
 		}
 
 		Err(Error::Timeout(format!(
-			"{} didn't take the first letters of the text; clear it, and use `type_text`",
-			snapshot::describe(found.entry())
+			"{} loses letters of the text, and shows {:?} now; type it again in shorter parts with \
+			 `type_text`",
+			snapshot::describe(found.entry()),
+			last.unwrap_or_default()
 		)))
 	}
 
@@ -907,11 +933,18 @@ impl ExecutionContext {
 	}
 }
 
-/// Whether an input shows only the end of the text that was typed.
-fn has_lost_its_start(shown: Option<&str>, typed: &str) -> bool {
-	shown.is_some_and(|shown| {
-		!shown.is_empty() && shown.len() < typed.len() && typed.ends_with(shown)
-	})
+/// Whether an input shows the text that was typed without some of its letters.
+/// One that is full, or shows only the start of a long text, has lost none.
+fn has_lost_letters(shown: Option<&str>, typed: &str) -> bool {
+	let shown = plain(shown.unwrap_or_default());
+	let typed = plain(typed);
+	let mut rest = typed.chars();
+
+	!shown.is_empty()
+		&& !typed.starts_with(&shown)
+		&& shown
+			.chars()
+			.all(|letter| rest.any(|typed| typed == letter))
 }
 
 /// [`matching`], or else what goes by nearly that name: in other capitals, with

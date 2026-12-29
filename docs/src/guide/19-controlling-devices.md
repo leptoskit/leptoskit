@@ -227,7 +227,9 @@ A command works with the app as it is and leaves it open, so nothing that wasn't
 
 **Controls.** `enter-text` picks from a pop-up menu too, by the name of the choice (`enter-text "File Format" "Plain Text"`), and moves a slider to a part of its length (`"70%"`). `back` presses `cmd+[`, which goes back in Finder, Safari, and System Settings.
 
-**Text.** A line with characters outside of plain English text, such as é, →, or 🎉, is pasted, because many apps get those wrong when they are typed. LeptosKit puts the line on the Mac's clipboard, waits until the app has taken it, and then puts back what you had copied. If the app hangs, LeptosKit doesn't put it back, because the app could still paste it. On a Mac that you reach over the network it can put back only one text, picture, or link. A field that forbids pasting doesn't take such a line.
+**Text.** `enter-text` looks at the input afterwards, and types the text again if letters are missing. Programs that listen to the keyboard, such as launchers and dictation tools, sometimes swallow one. `type-text` doesn't look, because it only types where the focus is.
+
+A line with characters outside of plain English text, such as é, →, or 🎉, is pasted, because many apps get those wrong when they are typed. LeptosKit puts the line on the Mac's clipboard, waits until the app has taken it, and then puts back what you had copied. If the app hangs, LeptosKit doesn't put it back, because the app could still paste it. On a Mac that you reach over the network it can put back only one text, picture, or link. A field that forbids pasting doesn't take such a line.
 
 **Scrolling.** `scroll` turns the wheel over the largest part of the front window that scrolls, or over the one that `--within` names. `scroll-to` looks through all of them.
 
