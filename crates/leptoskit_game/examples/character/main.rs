@@ -3,22 +3,29 @@
 //!
 //! ```text
 //! cargo run --release -p leptoskit_game --example character -- person.glb \
-//!     --loop stand=Take:7.0-8.1 --loop walk=Take:5.05-6.2 mash
+//!     --loop stand=Take:7.0-8.1 --loop walk=Take:4.8-6.2 mash stand walk
 //! ```
 //!
 //! `--loop` and `--once` name a motion, the clip it is in, and the seconds it
-//! runs from and to. The first is what the character does at rest and the
-//! second what `mash` changes to and from.
+//! runs from and to.
 //!
-//! - `mash` changes fifty times at random moments, cutting and fading, and
-//!   prints how suddenly any joint moved.
-//! - `cost` prints the microseconds a fixed step takes for 1, 24, 100,
-//!   and 200 characters.
-//! - `film <name> <file.mp4>` films `pace` or `changes` with the engine's
+//! - `label <clip> <to.glb>` works out when each foot stands, and writes a copy
+//!   of the model that says so. Feet are only held in clips that do.
+//! - `feet <clip> <grounds…>` walks a whole clip over `flat`, `slope:15`,
+//!   `step:0.18`, `prints:0.04`, or `bank:4`, with the feet left alone and
+//!   held, and prints how far they slid.
+//! - `mash <one> <other>` changes between two motions fifty times at random
+//!   moments, cutting and fading, and prints how suddenly any joint moved.
+//! - `cost <one> <other> <grounds…>` prints the microseconds a fixed step takes
+//!   for 1, 24, 100, and 200 characters that change between two motions on
+//!   each kind of ground.
+//! - `film <name> <file.mp4>` films one of [`film::named`] with the engine's
 //!   renderer. It needs `ffmpeg`, and motions called `stand`, `start`, `walk`,
 //!   `stop`, and `turn`. `--credit` puts a line under the picture.
 
 mod film;
+mod soles;
+mod terrain;
 
 use std::error::Error;
 use std::path::Path;
@@ -26,8 +33,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
-use film::Film;
-use film::Order;
 use glam::Vec3;
 use leptoskit_3d::Asset;
 use leptoskit_game::Body;
@@ -39,16 +44,23 @@ use leptoskit_game::Motion;
 use leptoskit_game::Motions;
 use leptoskit_game::Transform3d;
 use leptoskit_game::World;
+use terrain::Terrain;
 
 pub const STEP: f32 = 1.0 / 60.0;
 /// Steps that are not timed, so that memory and caches have settled.
 const WARM_UP: usize = 200;
 const TIMED: usize = 1800;
+/// How fast a character whose cost is measured walks round, in radians a
+/// second.
+const CIRCLE: f32 = 0.5;
 
+/// Options may stand anywhere, and everything else is the command. Motions are
+/// read as they come, so the body they fit has to be there first.
 fn main() -> Result<(), Box<dyn Error>> {
 	let mut arguments = std::env::args().skip(1);
 	let model = arguments.next().ok_or("which model? give a .glb")?;
-	let model = Arc::new(Asset::from_slice(&std::fs::read(model)?)?);
+	let file = std::fs::read(model)?;
+	let model = Arc::new(Asset::from_slice(&file)?);
 	let body = Arc::new(Body::new(&model)?);
 	let mut motions = Motions::new();
 	let mut commands = Vec::new();
@@ -58,12 +70,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 		match argument.as_str() {
 			"--loop" | "--once" => {
 				let motion = parse_motion(&arguments.next().ok_or("which motion?")?)?;
-				let motion = if argument == "--once" {
-					motion.once()
-				} else {
-					motion
-				};
-				motions = motions.with(&body, &motion)?;
+				let once = argument == "--once";
+				motions = motions.with(&body, &if once { motion.once() } else { motion })?;
 			}
 			"--credit" => credit = arguments.next().ok_or("which credit?")?,
 			_ => commands.push(argument),
@@ -79,61 +87,25 @@ fn main() -> Result<(), Box<dyn Error>> {
 	let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
 
 	match commands[..] {
-		["mash"] => stage.mash(),
-		["cost"] => stage.cost(),
-		["film", name, to] => film(name, credit)?.shoot(&stage, Path::new(to))?,
+		["label", clip, to] => {
+			let labels = stage.body.find_contacts(clip)?;
+
+			for label in &labels {
+				println!("{:7} {:6.3} to {:6.3}", label.name, label.start, label.end);
+			}
+
+			std::fs::write(to, Asset::label_clip(&file, clip, &labels)?)?;
+		}
+		["feet", clip, ref grounds @ ..] => stage.feet(clip, grounds)?,
+		["mash", one, other] => stage.mash([one, other]),
+		["cost", one, other, ref grounds @ ..] => stage.cost([one, other], grounds)?,
+		["film", name, to] => film::named(name)
+			.ok_or_else(|| format!("there is no film called `{name}`"))?
+			.shoot(&stage, &credit, Path::new(to))?,
 		_ => return Err(format!("{commands:?} is not a command").into()),
 	}
 
 	Ok(())
-}
-
-/// The films there are.
-fn film(name: &str, credit: String) -> Result<Film, Box<dyn Error>> {
-	let film = match name {
-		"pace" => Film {
-			caption: "Steps follow the distance: full pace, half, full, and a turn",
-			actors: vec![(
-				Vec3::ZERO,
-				"",
-				vec![
-					Order::Wait(0.8),
-					Order::Walk(2.4, 1.0),
-					Order::Walk(2.6, 0.5),
-					Order::Walk(1.2, 1.0),
-					Order::Stop,
-					Order::Wait(0.5),
-					Order::Turn,
-					Order::Wait(0.2),
-					Order::Walk(1.5, 1.0),
-					Order::Stop,
-					Order::Wait(0.8),
-				],
-			)],
-			camera: Vec3::new(2.7, 1.1, 0.9),
-			credit,
-		},
-		"changes" => Film {
-			caption: "Starting and stopping at random: cut, and inertial",
-			actors: vec![
-				(
-					Vec3::new(-0.6, 0.0, 0.0),
-					"cut (left): ",
-					vec![Order::Wait(0.5), Order::Mash(10.0, 0.0)],
-				),
-				(
-					Vec3::new(0.6, 0.0, 0.0),
-					"inertial (right): ",
-					vec![Order::Wait(0.5), Order::Mash(10.0, 0.25)],
-				),
-			],
-			camera: Vec3::new(0.0, 1.2, 3.0),
-			credit,
-		},
-		_ => return Err(format!("there is no film called `{name}`").into()),
-	};
-
-	Ok(film)
 }
 
 /// Reads `name=clip:from-to`.
@@ -158,40 +130,70 @@ impl Cast {
 		Character::new(&self.body, &self.motions).playing(self.names[0].clone())
 	}
 
+	/// Walks a whole clip over each kind of ground, with the feet left alone
+	/// and with them held.
+	fn feet(&self, clip: &str, grounds: &[&str]) -> Result<(), Box<dyn Error>> {
+		for ground in grounds {
+			let terrain =
+				Terrain::parse(ground).ok_or_else(|| format!("`{ground}` is no ground"))?;
+
+			for (what, hold) in [("left alone", false), ("held", true)] {
+				let tally = soles::walk(&self.body, clip, terrain, hold)?;
+				tally.report(&format!("{ground} {what}"));
+			}
+		}
+
+		Ok(())
+	}
+
 	/// Changes motion at random moments and reports the most sudden movement of
 	/// any joint in the character's own space.
-	fn mash(&self) {
+	fn mash(&self, between: [&str; 2]) {
 		for (what, fade) in [("cut", 0.0), ("faded over 0.25 s", 0.25)] {
-			let mut dice = Dice(7);
-			let mut watch = Watch::default();
-			self.run(|step, character| {
-				if step == 0 {
-					let press = watch.presses;
-					character.play(Cue::new(self.names[(press + 1) % 2].clone()).over(fade));
-					watch.presses += 1;
-				}
-
-				watch.look(&self.body, character, step == 0);
-				(watch.presses <= 50).then(|| step < (dice.roll() * 40.0) as usize)
-			});
+			let watch = self.change_at_random(between, fade);
 			watch.report(&format!("{what}, 50 changes"));
 		}
 
 		for name in &self.names {
-			let mut watch = Watch::default();
-			let mut steps = 0;
-			self.run(|_, character| {
-				if steps == 0 {
-					character.play(Cue::new(name.clone()).over(0.0));
-				} else if steps > 2 {
-					watch.look(&self.body, character, false);
-				}
-
-				steps += 1;
-				(steps < 300).then_some(true)
-			});
-			watch.report(&format!("{name}, on its own"));
+			self.play_alone(name).report(&format!("{name}, on its own"));
 		}
+	}
+
+	fn change_at_random(&self, between: [&str; 2], fade: f32) -> Watch {
+		let mut dice = Dice(7);
+		let mut watch = Watch::default();
+
+		self.run(|step, character| {
+			if step == 0 {
+				let next = between[watch.presses % 2].to_owned();
+				character.play(Cue::new(next).over(fade));
+				watch.presses += 1;
+			}
+
+			watch.look(&self.body, character, &Transform3d::IDENTITY, step == 0);
+			(watch.presses <= 50).then(|| step < (dice.roll() * 40.0) as usize)
+		});
+
+		watch
+	}
+
+	fn play_alone(&self, name: &str) -> Watch {
+		let mut watch = Watch::default();
+
+		self.run(|step, character| {
+			if step == 0 {
+				character.play(Cue::new(name.to_owned()).over(0.0));
+			}
+
+			// The cut to it is not part of the motion.
+			if step > 2 {
+				watch.look(&self.body, character, &Transform3d::IDENTITY, false);
+			}
+
+			(step < 300).then_some(true)
+		});
+
+		watch
 	}
 
 	/// Steps one character that goes where its motion takes it. `each` is told
@@ -225,36 +227,45 @@ impl Cast {
 		debug_assert!(app.world().is_alive(person));
 	}
 
-	/// Times a fixed step in which every character walks and one in ten has
-	/// just changed motion.
-	fn cost(&self) {
+	/// Times a fixed step in which every character plays one of two motions and
+	/// some have just changed.
+	fn cost(&self, between: [&str; 2], grounds: &[&str]) -> Result<(), Box<dyn Error>> {
 		println!(
 			"{} bones, {} motions",
 			self.body.bone_names().len(),
 			self.names.len()
 		);
 
-		for people in [1, 24, 100, 200] {
-			let times = self.time_steps(people);
-			let after =
-				|share: f32| times[(times.len() as f32 * share) as usize].as_secs_f64() * 1.0e6;
-			println!(
-				"{people:>3} characters: {:>7.1} µs a step, {:>5.2} µs each; 99th percentile {:.1} µs",
-				after(0.5),
-				after(0.5) / f64::from(people),
-				after(0.99)
-			);
+		for ground in grounds {
+			let terrain =
+				Terrain::parse(ground).ok_or_else(|| format!("`{ground}` is no ground"))?;
+			println!("{ground}, {} colliders", terrain.blocks().len());
+
+			for people in [1, 24, 100, 200] {
+				let times = self.time_steps(between, terrain, people);
+				let after =
+					|share: f32| times[(times.len() as f32 * share) as usize].as_secs_f64() * 1.0e6;
+				println!(
+					"{people:>3} characters: {:>7.1} µs a step, {:>5.2} µs each; 99th percentile {:.1} µs",
+					after(0.5),
+					after(0.5) / f64::from(people),
+					after(0.99)
+				);
+			}
 		}
+
+		Ok(())
 	}
 
 	/// How long each fixed step of a crowd took, the shortest first.
-	fn time_steps(&self, people: u16) -> Vec<Duration> {
+	fn time_steps(&self, between: [&str; 2], terrain: Terrain, people: u16) -> Vec<Duration> {
 		let mut app = GameApp::new();
 		app.add_plugin(CharacterPlugin);
+		terrain.build(app.world_mut());
 
 		for index in 0..people {
 			let start = f32::from(index) / f32::from(people);
-			let cue = Cue::new(self.names[1].clone()).from(start);
+			let cue = Cue::new(between[1].to_owned()).from(start);
 			let character = Character::new(&self.body, &self.motions).playing(cue);
 			app.world_mut().spawn((Transform3d::IDENTITY, character));
 		}
@@ -262,7 +273,7 @@ impl Cast {
 		let mut times = Vec::new();
 
 		for step in 0..WARM_UP + TIMED {
-			self.press(app.world_mut(), step);
+			press(app.world_mut(), between, terrain, step);
 			let start = Instant::now();
 			app.step_fixed();
 			times.push(start.elapsed());
@@ -273,22 +284,30 @@ impl Cast {
 
 		times
 	}
+}
 
-	/// Moves everyone where their motion takes them, and has each change motion
-	/// once in a while.
-	fn press(&self, world: &mut World, step: usize) {
-		let mut index = 0;
+/// Moves everyone where their motion takes them, in a circle so that they stay
+/// on the ground, and has each change motion once in a while.
+fn press(world: &mut World, [one, other]: [&str; 2], terrain: Terrain, step: usize) {
+	let mut index = 0;
 
-		world.for_each::<(&mut Character, &mut Transform3d)>(|(character, place)| {
-			if (step + index * 7).is_multiple_of(70) {
-				let next = usize::from(character.motion() == Some(&*self.names[0]));
-				character.play(self.names[next].clone());
-			}
+	world.for_each::<(&mut Character, &mut Transform3d)>(|(character, place)| {
+		if (step + index * 7).is_multiple_of(70) {
+			let next = if character.motion() == Some(one) {
+				other
+			} else {
+				one
+			};
 
-			*place = character.stride(STEP).from_place(place);
-			index += 1;
-		});
-	}
+			character.play(next.to_owned());
+		}
+
+		let mut stride = character.stride(STEP);
+		stride.turn += CIRCLE * STEP;
+		*place = stride.from_place(place);
+		place.translation.y = terrain.height(place.translation);
+		index += 1;
+	});
 }
 
 /// Follows every bone from step to step.
@@ -300,17 +319,19 @@ struct Watch {
 	moved: (f32, String),
 	swerved: (f32, String),
 	at_changes: f32,
+	/// How far a foot slid while it stood, in metres.
+	slid: f32,
 }
 
 impl Watch {
 	/// Compares where every joint is with where it was a step ago, and with
 	/// where it would be had it gone straight on. `changing` marks the step
 	/// after which a new motion shows.
-	fn look(&mut self, body: &Body, character: &Character, changing: bool) {
+	fn look(&mut self, body: &Body, character: &Character, place: &Transform3d, changing: bool) {
 		let next: Vec<Vec3> = body
 			.bone_names()
 			.filter_map(|name| character.bone(name))
-			.map(|bone| bone.translation)
+			.map(|bone| place.translation + place.rotation * (bone.translation * place.scale))
 			.collect();
 		let last = std::mem::replace(&mut self.now, next);
 		let before = std::mem::replace(&mut self.last, last);
@@ -329,16 +350,22 @@ impl Watch {
 		}
 
 		note(&mut self.swerved, body, swerved);
+		let feet = character.feet().unwrap_or_default();
+		self.slid = feet
+			.map(|foot| foot.slide)
+			.into_iter()
+			.fold(self.slid, f32::max);
 	}
 
 	fn report(&self, what: &str) {
 		println!(
-			"{what}: a joint moved at most {:.1} mm in a step ({}) and swerved {:.1} mm ({}), {:.1} mm as a change began",
+			"{what}: a joint moved at most {:.1} mm in a step ({}) and swerved {:.1} mm ({}), {:.1} mm as a change began; a foot that stood slid {:.1} mm",
 			self.moved.0 * 1000.0,
 			self.moved.1,
 			self.swerved.0 * 1000.0,
 			self.swerved.1,
 			self.at_changes * 1000.0,
+			self.slid * 1000.0,
 		);
 	}
 }

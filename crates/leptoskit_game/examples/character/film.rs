@@ -16,6 +16,7 @@ use leptoskit_3d::ShadowConfig;
 use leptoskit_game::Camera3d;
 use leptoskit_game::Character;
 use leptoskit_game::CharacterPlugin;
+use leptoskit_game::Collider;
 use leptoskit_game::Cue;
 use leptoskit_game::DirectionalLight3d;
 use leptoskit_game::Entity;
@@ -29,13 +30,19 @@ use leptoskit_game::Transform3d;
 use leptoskit_game::World;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
+use leptoskit_native::element::Element;
 
 use crate::Cast;
 use crate::Dice;
 use crate::STEP;
+use crate::terrain::Terrain;
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
+/// How far from the middle two people stand, in metres.
+const APART: f32 = 0.6;
+/// How long someone stands between two things they do, in seconds.
+const PAUSE: f32 = 0.5;
 
 /// What an actor is to do next.
 #[derive(Clone, Copy, Debug)]
@@ -64,14 +71,24 @@ struct Actor {
 	next_press: f32,
 	/// How far to go in this step.
 	stride: Stride,
+	/// The furthest a heel or a ball slid while it stood, in metres.
+	furthest: f32,
 }
 
 impl Actor {
 	/// Carries out the current order for one step, and goes on to the next once
 	/// it is done.
 	fn direct(&mut self, character: &mut Character) {
+		let slides = character
+			.feet()
+			.into_iter()
+			.flatten()
+			.map(|foot| foot.slide);
+		self.furthest = slides.fold(self.furthest, f32::max);
+
 		let Some(order) = self.orders.front().copied() else {
 			self.stride = Stride::default();
+
 			return;
 		};
 		self.since += STEP;
@@ -92,14 +109,18 @@ impl Actor {
 				!steps && character.is_finished()
 			}
 			Order::Turn => {
-				change(character, "turn", 0.3);
-				character.motion() == Some("turn") && character.is_finished()
+				if self.since == STEP {
+					character.play(Cue::new("turn").over(0.3).again());
+				}
+
+				character.is_finished()
 			}
 			Order::Mash(seconds, fade) => {
 				self.mash(character, fade);
 				self.since >= seconds
 			}
 		};
+
 		self.stride = character.stride(STEP);
 
 		if let Order::Walk(_, share) = order {
@@ -123,7 +144,7 @@ impl Actor {
 		if character.motion() != Some("start") {
 			change(character, "start", 0.3);
 		} else if character.is_finished() {
-			character.play(Cue::new("walk").from(0.5).over(0.2));
+			character.play(Cue::new("walk").from(0.7).over(0.2));
 		}
 
 		false
@@ -136,6 +157,7 @@ impl Actor {
 		}
 
 		let walks = character.motion() == Some("walk");
+
 		character.play(Cue::new(if walks { "stand" } else { "walk" }).over(fade));
 		self.next_press += 0.1 + self.dice.roll() * 0.7;
 	}
@@ -150,50 +172,209 @@ fn change(character: &mut Character, motion: &'static str, fade: f32) {
 	}
 }
 
-/// One film: who is in it, where the camera is, and what it is called.
+/// Someone in a film.
+struct Role {
+	at: Vec3,
+	label: &'static str,
+	holds_feet: bool,
+	orders: Vec<Order>,
+}
+
+/// One film: who is in it, where they are, and what it is called.
 pub struct Film {
-	pub caption: &'static str,
-	pub actors: Vec<(Vec3, &'static str, Vec<Order>)>,
-	/// The camera's place from the actors', which it follows.
-	pub camera: Vec3,
-	pub credit: String,
+	caption: &'static str,
+	ground: Terrain,
+	roles: Vec<Role>,
+	/// The camera's place from the actors', which it follows, and how high
+	/// over their feet it looks.
+	camera: Vec3,
+	looks: f32,
 }
 
 impl Film {
-	pub fn shoot(self, cast: &Cast, to: &Path) -> Result<(), Box<dyn Error>> {
+	/// A film of one person on `ground`, seen from the side.
+	fn of(caption: &'static str, ground: Terrain, orders: Vec<Order>) -> Self {
+		let role = Role {
+			at: Vec3::ZERO,
+			label: "",
+			holds_feet: true,
+			orders,
+		};
+
+		Self {
+			caption,
+			ground,
+			roles: vec![role],
+			camera: Vec3::new(2.6, 1.0, 1.0),
+			looks: 0.75,
+		}
+	}
+
+	/// The same with two people side by side.
+	fn beside(mut self, left: (&'static str, bool), right: (&'static str, bool)) -> Self {
+		let orders = self.roles.remove(0).orders;
+		self.roles = [(-APART, left), (APART, right)]
+			.map(|(at, (label, holds_feet))| Role {
+				at: Vec3::X * at,
+				label,
+				holds_feet,
+				orders: orders.clone(),
+			})
+			.into();
+
+		self
+	}
+
+	const fn seen_from(mut self, camera: Vec3, looks: f32) -> Self {
+		self.camera = camera;
+		self.looks = looks;
+		self
+	}
+}
+
+/// The film called `name`: `pace`, `changes`, `walk`, `stop`, `turn`, `slope`,
+/// `step`, `bank`, `course`, or `child`.
+pub fn named(name: &str) -> Option<Film> {
+	on_level_ground(name).or_else(|| on_rough_ground(name))
+}
+
+fn on_level_ground(name: &str) -> Option<Film> {
+	let film = |caption, orders| Film::of(caption, Terrain::Flat, orders);
+
+	Some(match name {
+		"pace" => film(
+			"Steps follow the distance: full pace, half, full, and a turn",
+			vec![
+				Order::Wait(PAUSE),
+				Order::Walk(2.4, 1.0),
+				Order::Walk(2.6, 0.5),
+				Order::Walk(1.2, 1.0),
+				Order::Stop,
+				Order::Wait(PAUSE),
+				Order::Turn,
+				Order::Wait(PAUSE),
+				Order::Walk(1.5, 1.0),
+				Order::Stop,
+				Order::Wait(PAUSE),
+			],
+		),
+		"changes" => {
+			let mut film = film(
+				"Starting and stopping at random: cut, and inertial",
+				Vec::new(),
+			)
+			.beside(("cut (left): ", true), ("inertial (right): ", true))
+			.seen_from(Vec3::new(0.0, 1.2, 3.0), 0.9);
+
+			for (role, fade) in film.roles.iter_mut().zip([0.0, 0.25]) {
+				role.orders = vec![Order::Wait(PAUSE), Order::Mash(10.0, fade)];
+			}
+
+			film
+		}
+		"walk" => film(
+			"The same walk with its feet left alone, and held",
+			walk_and_stop(3.6),
+		)
+		.beside(("left alone (left): ", false), ("held (right): ", true))
+		.seen_from(Vec3::new(1.5, 0.9, 2.6), 0.6),
+		"stop" => film("Three stops", [0.7, 1.3, 0.9].map(walk_and_stop).concat())
+			.seen_from(Vec3::new(1.7, 0.6, 1.5), 0.5),
+		"turn" => film(
+			"Quarter turns on the spot, and out of a walk",
+			vec![
+				Order::Wait(PAUSE),
+				Order::Turn,
+				Order::Wait(PAUSE),
+				Order::Turn,
+				Order::Walk(0.6, 1.0),
+				Order::Stop,
+				Order::Turn,
+				Order::Wait(PAUSE),
+			],
+		)
+		.seen_from(Vec3::new(1.7, 0.8, 1.7), 0.5),
+		_ => return None,
+	})
+}
+
+fn on_rough_ground(name: &str) -> Option<Film> {
+	let there_and_back = |caption, ground| {
+		let way = walk_and_stop(3.0);
+		let orders = [&way[..], &[Order::Turn, Order::Turn], &way[1..]].concat();
+		Film::of(caption, ground, orders)
+	};
+
+	Some(match name {
+		"slope" => there_and_back("Up a slope of 15 degrees and down", Terrain::Slope(15.0)),
+		"step" => there_and_back(
+			"Over a step of 18 cm and back",
+			Terrain::Step {
+				rise: 0.18,
+				from: 1.1,
+			},
+		),
+		"bank" => there_and_back(
+			"A bank of 4 degrees with prints up to 4 cm deep",
+			Terrain::Prints {
+				depth: 0.04,
+				slope: 4.0,
+			},
+		)
+		.seen_from(Vec3::new(1.9, 0.7, 1.2), 0.5),
+		"course" => Film::of(
+			"Level ground, a slope of 12 degrees up and down, a step of 15 cm",
+			Terrain::Course,
+			walk_and_stop(6.6),
+		)
+		.seen_from(Vec3::new(1.9, 0.3, 0.15), 0.35),
+		"child" => there_and_back(
+			"The same walk on a child, over a step of 12 cm",
+			Terrain::Step {
+				rise: 0.12,
+				from: 0.9,
+			},
+		)
+		.seen_from(Vec3::new(1.9, 0.7, 0.8), 0.5),
+		_ => return None,
+	})
+}
+
+fn walk_and_stop(seconds: f32) -> Vec<Order> {
+	vec![
+		Order::Wait(PAUSE),
+		Order::Walk(seconds, 1.0),
+		Order::Stop,
+		Order::Wait(PAUSE),
+	]
+}
+
+impl Film {
+	pub fn shoot(self, cast: &Cast, credit: &str, to: &Path) -> Result<(), Box<dyn Error>> {
 		let mut app = GameApp::new();
+		let ground = self.ground;
 		app.add_plugin(CharacterPlugin).add_fn(
 			Stage::FixedUpdate,
 			"direct",
-			|world: &mut World| {
+			move |world: &mut World| {
 				world.for_each::<(&mut Character, &mut Actor)>(|(character, actor)| {
 					actor.direct(character);
 				});
 				world.for_each::<(&mut Transform3d, &Actor)>(|(place, actor)| {
 					*place = actor.stride.from_place(place);
+					place.translation.y = ground.height(place.translation);
 				});
 			},
 		);
 		let world = app.world_mut();
-		dress(world);
-		let mut people = Vec::new();
+		light(world);
+		dress(world, ground);
 
-		for (at, label, orders) in self.actors {
-			people.push(world.spawn((
-				Transform3d::from_translation(at),
-				Mesh3d::new(Arc::clone(cast.body.model())),
-				cast.character(),
-				Actor {
-					label,
-					orders: orders.into(),
-					since: 0.0,
-					dice: Dice(7),
-					next_press: 0.5,
-					stride: Stride::default(),
-				},
-			)));
-		}
-
+		let people: Vec<Entity> = self
+			.roles
+			.into_iter()
+			.map(|role| cast_role(world, cast, role))
+			.collect();
 		let mut target = middle(world, &people);
 		let camera = world.spawn((Camera3d::default(), Transform3d::IDENTITY));
 		let mut session = GameSession::new(app, WIDTH, HEIGHT);
@@ -205,34 +386,17 @@ impl Film {
 		}) {
 			let world = session.app_mut().world_mut();
 			target = target.lerp(middle(world, &people), 0.08);
-			let look = target + Vec3::Y * 0.9;
+			let look = target + Vec3::Y * self.looks;
 
 			if let Some(place) = world.get_component_mut::<Transform3d>(camera) {
 				*place =
 					Transform3d::from_translation(target + self.camera).looking_at(look, Vec3::Y);
 			}
 
-			let (caption, credit) = (self.caption, self.credit.clone());
+			let (caption, credit) = (self.caption, credit.to_owned());
 			let people = &people;
-			let picture = session.step_and_render(STEP, |world| {
-				let mut lines = View()
-					.class("flex-col px-6 py-4 gap-2 bg-[#0b1016]")
-					.child(Text(caption).class("text-2xl text-white"));
-
-				for person in people {
-					lines = lines
-						.child(Text(describe(world, *person)).class("text-2xl text-[#ffd166]"));
-				}
-
-				View()
-					.class("flex-col justify-between w-full h-full")
-					.child(lines)
-					.child(
-						View()
-							.class("px-6 py-3 bg-[#0b1016]")
-							.child(Text(credit).class("text-lg text-[#b9c4cf]")),
-					)
-			})?;
+			let picture =
+				session.step_and_render(STEP, |world| titles(world, people, caption, credit))?;
 			film.show(&picture)?;
 		}
 
@@ -240,19 +404,61 @@ impl Film {
 	}
 }
 
-fn describe(world: &World, person: Entity) -> String {
-	let character = world.get_component::<Character>(person);
-	let label = world
-		.get_component::<Actor>(person)
-		.map_or("", |actor| actor.label);
+fn cast_role(world: &mut World, cast: &Cast, role: Role) -> Entity {
+	world.spawn((
+		Transform3d::from_translation(role.at),
+		Mesh3d::new(Arc::clone(cast.body.model())),
+		cast.character().hold_feet(role.holds_feet),
+		Actor {
+			label: role.label,
+			orders: role.orders.into(),
+			since: 0.0,
+			dice: Dice(7),
+			next_press: 0.5,
+			stride: Stride::default(),
+			furthest: 0.0,
+		},
+	))
+}
 
-	character.map_or_else(String::new, |character| {
-		format!(
-			"{label}{} {:.2}",
-			character.motion().unwrap_or("nothing"),
-			character.phase()
-		)
-	})
+/// What is written over the picture.
+fn titles(world: &World, people: &[Entity], caption: &'static str, credit: String) -> Element {
+	let mut lines = View()
+		.class("flex-col px-6 py-4 gap-2 bg-[#0b1016]")
+		.child(Text(caption).class("text-2xl text-white"));
+
+	for person in people {
+		let line = describe(world, *person).unwrap_or_default();
+		lines = lines.child(Text(line).class("text-2xl text-[#ffd166]"));
+	}
+
+	let credit = View()
+		.class("px-6 py-3 bg-[#0b1016]")
+		.child(Text(credit).class("text-lg text-[#b9c4cf]"));
+
+	View()
+		.class("flex-col justify-between w-full h-full")
+		.child(lines)
+		.child(credit)
+}
+
+/// The motion someone plays, how far each foot slid since it came down, and
+/// the furthest any has.
+fn describe(world: &World, person: Entity) -> Option<String> {
+	let character = world.get_component::<Character>(person)?;
+	let Actor {
+		label, furthest, ..
+	} = world.get_component::<Actor>(person)?;
+	let furthest = furthest * 1000.0;
+	let motion = character.motion()?;
+	let [left, right] = character.feet()?.map(|foot| {
+		let stands = if foot.planted { "held" } else { "free" };
+		format!("{stands} {:.1} mm", foot.slide * 1000.0)
+	});
+
+	Some(format!(
+		"{label}{motion}, left {left}, right {right}, most {furthest:.1} mm"
+	))
 }
 
 /// Where the actors are between them.
@@ -263,8 +469,8 @@ fn middle(world: &World, people: &[Entity]) -> Vec3 {
 	places.map(|place| place.translation).sum::<Vec3>() / people.len() as f32
 }
 
-/// A floor with a line every half metre, a sun, and a sky.
-fn dress(world: &mut World) {
+/// A sun, and a sky.
+fn light(world: &mut World) {
 	world.insert(Render3dSettings {
 		backdrop: Backdrop::Color([0.32, 0.36, 0.4, 1.0]),
 		shadows: ShadowConfig {
@@ -281,26 +487,34 @@ fn dress(world: &mut World) {
 		ambient: 0.5,
 		..DirectionalLight3d::default()
 	},));
+}
+
+/// The ground, with a line every half metre.
+fn dress(world: &mut World, ground: Terrain) {
 	let paint = |shade: f32| {
 		ProceduralMaterial::new()
 			.base_color([shade, shade, shade, 1.0])
 			.roughness(0.9)
 	};
-	let floor = Arc::new(Asset::box_mesh([60.0, 0.1, 60.0], paint(0.42)));
-	world.spawn((Mesh3d::new(floor), Transform3d::from_xyz(0.0, -0.05, 0.0)));
-	let across = Arc::new(Asset::box_mesh([60.0, 0.002, 0.012], paint(0.16)));
-	let along = Arc::new(Asset::box_mesh([0.012, 0.002, 60.0], paint(0.16)));
 
-	for line in -40..=40_i16 {
-		let at = f32::from(line) * 0.5;
-		world.spawn((
-			Mesh3d::new(Arc::clone(&across)),
-			Transform3d::from_xyz(0.0, 0.001, at),
-		));
-		world.spawn((
-			Mesh3d::new(Arc::clone(&along)),
-			Transform3d::from_xyz(at, 0.001, 0.0),
-		));
+	for (place, half) in ground.blocks() {
+		let block = Asset::box_mesh((half * 2.0).to_array(), paint(0.42));
+		world.spawn((place, Collider::cuboid(half), Mesh3d::new(Arc::new(block))));
+	}
+
+	let line = |size| Mesh3d::new(Arc::new(Asset::box_mesh(size, paint(0.16))));
+	let across = line([0.5, 0.004, 0.012]);
+	let along = line([0.012, 0.004, 0.5]);
+
+	for (x, z) in (-10..=10_i16).flat_map(|x| (-10..=20_i16).map(move |z| (x, z))) {
+		let at = Vec3::new(f32::from(x), 0.0, f32::from(z)) / 2.0;
+
+		for (mesh, aside) in [(&across, Vec3::X), (&along, Vec3::Z)] {
+			let at = at + aside * 0.25;
+			let mut place = Transform3d::from_translation(at.with_y(ground.height(at)));
+			place.rotation = ground.turn(at);
+			world.spawn((mesh.clone(), place));
+		}
 	}
 }
 
@@ -312,8 +526,10 @@ struct Projector {
 impl Projector {
 	fn open(to: &Path) -> Result<Self, Box<dyn Error>> {
 		let ffmpeg = Command::new("ffmpeg")
-			.args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba"])
-			.args(["-s", &format!("{WIDTH}x{HEIGHT}"), "-r", "60", "-i", "-"])
+			.args(["-v", "error", "-y"])
+			.args(["-f", "rawvideo", "-pix_fmt", "rgba"])
+			.args(["-s", &format!("{WIDTH}x{HEIGHT}")])
+			.args(["-r", "60", "-i", "-"])
 			.args(["-c:v", "libx264", "-preset", "fast", "-crf", "18"])
 			.args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"])
 			.arg(to)
