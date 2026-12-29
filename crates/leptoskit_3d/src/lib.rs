@@ -95,6 +95,8 @@ pub mod world_systems;
 #[cfg(feature = "renderer")]
 pub use asset::Asset;
 #[cfg(feature = "renderer")]
+pub use asset::ClipLabel;
+#[cfg(feature = "renderer")]
 pub use compute_skin::ComputeSkinner;
 #[cfg(feature = "renderer")]
 pub use compute_skin::SkinDispatch;

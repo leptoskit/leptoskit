@@ -474,6 +474,8 @@ pub struct Animation {
 	pub name: Option<String>,
 	pub channels: Vec<Channel>,
 	pub samplers: Vec<AnimationSampler>,
+	/// Whatever the file's maker put there; `labels` are looked for in it.
+	pub extras: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, Default)]

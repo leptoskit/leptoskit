@@ -441,6 +441,7 @@ mod tests {
 				values,
 				width: 3,
 			}],
+			labels: Vec::new(),
 		};
 
 		Asset {

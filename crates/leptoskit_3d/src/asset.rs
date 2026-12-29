@@ -200,6 +200,20 @@ pub(crate) struct Clip {
 	pub name: String,
 	pub duration: f32,
 	pub channels: Vec<Channel>,
+	/// In order of their start.
+	pub labels: Vec<ClipLabel>,
+}
+
+/// A named stretch of a clip, stored in the file with it: a foot on the
+/// ground, a hand on a rein, a sword that cuts.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct ClipLabel {
+	/// What happens.
+	pub name: String,
+	/// The second it starts at.
+	pub start: f32,
+	/// The second it ends at.
+	pub end: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
