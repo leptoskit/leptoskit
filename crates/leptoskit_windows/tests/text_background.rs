@@ -2,6 +2,10 @@
 #![cfg(target_os = "windows")]
 #![allow(unsafe_code, reason = "pixels are read through Win32 calls")]
 
+use std::sync::Mutex;
+use std::sync::MutexGuard;
+use std::sync::PoisonError;
+
 use leptoskit_native::Color;
 use leptoskit_native::Element;
 use leptoskit_native::NativeSurface;
@@ -15,6 +19,7 @@ use leptoskit_windows::WindowsWindow;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::Foundation::WPARAM;
+use windows::Win32::Graphics::Gdi::CLR_INVALID;
 use windows::Win32::Graphics::Gdi::DCX_CACHE;
 use windows::Win32::Graphics::Gdi::GetDCEx;
 use windows::Win32::Graphics::Gdi::GetPixel;
@@ -33,12 +38,20 @@ type Rgb = [u8; 3];
 const RED: Rgb = [255, 0, 0];
 const BLUE: Rgb = [0, 0, 255];
 
+/// Held by the test whose window is on screen: a window that another one
+/// covers has no pixels to read there.
+static SCREEN: Mutex<()> = Mutex::new(());
+
 struct Shown {
 	window: WindowsWindow,
 	surface: NativeSurface<WindowsBackend>,
+	/// Let go of last, when the window is gone.
+	_screen: MutexGuard<'static, ()>,
 }
 
 fn show(root: &Element) -> Shown {
+	// A test that failed has closed its window all the same.
+	let screen = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
 	let window = WindowsWindow::new("Labels", 480, 480).unwrap();
 	let mut backend = WindowsBackend::new().unwrap();
 	backend.set_dpi(window.dpi());
@@ -51,7 +64,11 @@ fn show(root: &Element) -> Shown {
 		.unwrap();
 	window.show();
 	window.pump_messages();
-	Shown { window, surface }
+	Shown {
+		window,
+		surface,
+		_screen: screen,
+	}
 }
 
 impl Shown {
@@ -71,7 +88,9 @@ impl Shown {
 			let pixels = (device(top)..device(bottom))
 				.flat_map(|y| (device(left)..device(right)).map(move |x| (x, y)))
 				.map(|(x, y)| {
-					let [red, green, blue, _] = GetPixel(context, x, y).0.to_le_bytes();
+					let color = GetPixel(context, x, y);
+					assert_ne!(color.0, CLR_INVALID, "({x}, {y}) is not on screen");
+					let [red, green, blue, _] = color.0.to_le_bytes();
 					[red, green, blue]
 				})
 				.collect();
@@ -190,17 +209,18 @@ fn a_label_shows_all_that_is_behind_it() {
 }
 
 #[test]
-fn a_label_shows_a_faded_drawing_as_it_is_beside_it() {
+fn a_label_shows_a_faded_drawing_behind_it() {
 	let shown = show(&card(filled(RED).opacity(0.5), label("")));
-	let inside = shown.pixels(LABEL)[0];
-	let beside = shown.pixels([200, 40, 201, 41])[0];
-	assert!(
-		inside
-			.iter()
-			.zip(beside)
-			.all(|(inside, beside)| inside.abs_diff(beside) <= 2),
-		"{inside:?} and {beside:?}"
-	);
+	// Half of the red, and half of the page. Windows blends the drawing itself
+	// on screen only, so there is no pixel of it to compare with.
+	let faded = [255, 123, 115];
+
+	for pixel in shown.pixels(LABEL) {
+		assert!(
+			(0..3).all(|channel| pixel[channel].abs_diff(faded[channel]) <= 2),
+			"{pixel:?} is not {faded:?}"
+		);
+	}
 }
 
 #[test]
