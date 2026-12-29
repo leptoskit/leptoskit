@@ -52,25 +52,14 @@ fn step(@builtin(global_invocation_id) id:vec3u) {
     // The blade tips carry opposite circulation. The inner core turns
     // faster than the outer water, winding entrained bubbles into an arc.
     for(var i=0u;i<u32(p.gust.w);i++){
-        let stroke=p.strokes[i];
-        let t=stroke.velocity.z;
-        let speed=length(stroke.velocity.xy);
-        let axis=stroke.velocity.xy/speed;
-        let lateral=vec2f(-axis.y,axis.x);
-        let radius=max(3.*dx,stroke.shape.z);
-        let decay=exp(-1.1*t);
-        let centre=stroke.shape.xy+p.motion.xy*t+axis*min(1.5,speed)*0.24*(1.-decay);
-        let delta=(q-centre)/radius;
-        if dot(delta,delta)>25. {continue;}
-        let side=select(-1.,1.,dot(delta,lateral)>0.);
-        let d=delta-side*lateral*(1.+0.22*t);
+        let eddy=blade_eddy(q,p.strokes[i]);
+        let strength=eddy.strength;
+        if strength==0. {continue;}
+        let d=eddy.d;
         let r2=dot(d,d);
-        let strength=min(1.,speed*0.67)*decay;
-        let core=1./(0.44+r2);
-        let tangent=side*vec2f(-d.y,d.x);
-        v+=tangent*core*strength;
-        let angle=side*core*min(1.5,speed)*(1.-decay)/radius;
-        let spoke=axis*cos(angle)+lateral*sin(angle);
+        v+=vec2f(-d.y,d.x)*eddy.spin*strength;
+        let lateral=vec2f(-eddy.axis.y,eddy.axis.x);
+        let spoke=eddy.axis*cos(eddy.angle)+lateral*sin(eddy.angle);
         let crest=max(0.,dot(d,spoke))*exp(-2.7*(r2-0.58)*(r2-0.58));
         foam+=0.11*strength*crest*crest;
         // Only the rising arm traps bubbles. The opposite arm must

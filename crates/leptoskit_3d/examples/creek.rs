@@ -342,31 +342,53 @@ mod native {
 	// Load the blade, pull past the seat, then roll it out of the water.
 	// Leave a pair of vortices where it exits on each side of the canoe.
 	fn paddle(water: &mut Water, origin: Vec2, forward: Vec2, elapsed: u32) -> f32 {
+		use std::cmp::Ordering;
+
 		const PULL_FRAMES: u32 = 19;
+		const DROP_RADIUS: f32 = 0.002;
+		const BLADE_RADIUS: f32 = 0.089;
+		const PRESSURE_ARM: f32 = 0.061;
+		const LIFT_SPEED: f32 = 1.5;
+
 		let phase = elapsed % STROKE_FRAMES;
-		if phase > PULL_FRAMES {
-			return 0.;
-		}
 		let side = if (elapsed / STROKE_FRAMES).is_multiple_of(2) {
 			1.
 		} else {
 			-1.
 		};
-		let t = phase as f32 / PULL_FRAMES as f32;
+
+		let t = phase.min(PULL_FRAMES) as f32 / PULL_FRAMES as f32;
 		let load = (std::f32::consts::PI * t).sin().max(0.);
 		let across = forward.perp() * side;
 		let position = origin + forward * (0.92 - t * 1.94) + across * (0.78 - 0.09 * load);
 		let velocity = -forward * (1.15 + 0.5 * load) + across * (0.35 * t);
-		if phase == PULL_FRAMES {
-			water.stroke(position, 0.16, velocity);
-		} else {
-			water.disturb(&[Disturbance {
-				position,
-				radius: 0.093,
-				speed: 0.33 * load,
-				velocity,
-			}]);
+
+		match phase.cmp(&PULL_FRAMES) {
+			Ordering::Greater => {
+				let lift = (phase - PULL_FRAMES) as f32 * STEP;
+				let edge = position + velocity * lift;
+				let height = water.sample(edge).height + LIFT_SPEED * lift;
+				water.drip(
+					Vec3::new(edge.x, height, edge.y),
+					Vec3::new(velocity.x, 0., velocity.y),
+					DROP_RADIUS,
+				);
+			}
+			Ordering::Equal => {
+				water.stroke(position, 0.16, velocity);
+			}
+			Ordering::Less => {
+				// The blade pushes a crest in front and a hollow behind.
+				let offset = velocity.normalize() * PRESSURE_ARM;
+				water.disturb(&[1., -1.].map(|sign| Disturbance {
+					position: position + sign * offset,
+					radius: BLADE_RADIUS,
+					speed: sign * 0.15 * load * velocity.length(),
+					velocity,
+				}));
+			}
 		}
+
 		load
 	}
 

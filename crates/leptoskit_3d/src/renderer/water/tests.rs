@@ -247,6 +247,78 @@ fn the_wet_line_follows_the_object_and_dries() {
 }
 
 #[test]
+fn a_drip_lands_once_where_its_trajectory_crosses_the_surface() {
+	const FLIGHT: f32 = 0.2;
+	const DROP_RADIUS: f32 = 0.002;
+
+	with_water(|_, mut water| {
+		let release = Vec3::new(0., 0.5 * GRAVITY * FLIGHT * FLIGHT, 0.);
+		let bead = |w: &mut Water| w.drip(release, Vec3::X, DROP_RADIUS);
+		assert!(!bead(&mut water));
+		water = water.interactions(Vec2::ZERO, 4., |_| -1.);
+		assert!(!water.drip(Vec3::NAN, Vec3::ZERO, DROP_RADIUS));
+		assert!(!water.drip(release, Vec3::NAN, DROP_RADIUS));
+		assert!(!water.drip(release, Vec3::X, -1.));
+		assert!(!water.drip(-release, Vec3::ZERO, DROP_RADIUS));
+		assert!(!water.drip(release + Vec3::Y * 3., Vec3::ZERO, DROP_RADIUS));
+		assert!(!water.drip(release + Vec3::Z * 3., Vec3::ZERO, DROP_RADIUS));
+		assert!(!water.drip(release, Vec3::ZERO, f32::NAN));
+		assert!(bead(&mut water));
+		water.advance(FLIGHT / 2.);
+		assert!(water.field.as_ref().unwrap().pending.is_empty());
+		water.advance(FLIGHT);
+		water.advance(FLIGHT);
+		assert!(water.drips.is_empty() && water.spray.is_empty());
+		let field = water.field.as_ref().unwrap();
+		assert_eq!(field.pending.len(), 1);
+		let ring = field.pending[0].shape;
+		assert!((ring.x - FLIGHT).abs() < 0.0001 && ring.w < 0., "{ring:?}");
+	});
+}
+
+#[test]
+fn drips_and_splashes_share_a_bounded_draw() {
+	with_water(|gpu, water| {
+		let mut water = water.interactions(Vec2::ZERO, 4., |_| -1.);
+		const SIZE: u32 = 32;
+		let bead = |w: &mut Water| w.drip(Vec3::Y, Vec3::ZERO, 0.001);
+
+		for _ in 1..SPRAY_LIMIT {
+			assert!(bead(&mut water));
+		}
+
+		assert_eq!(
+			water.disturb(&[Disturbance {
+				position: Vec2::ZERO,
+				radius: 0.05,
+				speed: -1.,
+				velocity: Vec2::ZERO,
+			}]),
+			1
+		);
+		assert!(!bead(&mut water));
+		water.advance(1. / 60.);
+
+		if can_simulate(gpu) {
+			let mut r = hdr_renderer(gpu);
+			let tex = r.offscreen(SIZE, SIZE).unwrap();
+			let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+			let target = RenderTarget::new(&view, tex.format(), SIZE, SIZE);
+			r.render_with_water(&target, &mut water).unwrap();
+			assert!(
+				read_half(gpu, water.hdr_scene().unwrap())
+					.iter()
+					.flatten()
+					.all(|v| v.is_finite())
+			);
+		}
+
+		water.advance(1.);
+		assert!(bead(&mut water));
+	});
+}
+
+#[test]
 fn a_stroke_sheds_bubbles_on_both_sides_then_expires() {
 	with_water(|gpu, mut water| {
 		let blade = |w: &mut Water| w.stroke(Vec2::ZERO, 0.19, -Vec2::X);
@@ -700,6 +772,15 @@ fn a_submerged_vertical_face_loses_blue_light() {
 			"dry {dry:?}"
 		);
 		assert!(wet[0] > 0.5 && wet[2] < 0.25 * wet[0], "submerged {wet:?}");
+
+		// Follow the green channel through the longer return path. At
+		// this coefficient the face remains visible all the way down.
+		let mut previous = wet[1];
+		for row in rows.iter().skip(WALL_WIDTH / 2 + 8).step_by(8).take(5) {
+			let green = row[WALL_WIDTH / 2][1];
+			assert!((0.1..previous).contains(&green), "{previous} to {green}");
+			previous = green;
+		}
 	});
 }
 

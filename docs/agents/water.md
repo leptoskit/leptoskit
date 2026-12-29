@@ -47,7 +47,9 @@ To keep a moving hull from leaving a pattern of dots, the solver spreads each im
 
 A downward impact in shallow water lifts silt. The fourth channel of the wave texture stores negative sediment concentration in water and a positive marker in solid cells. Upwind transport moves the cloud with the local current and a decay term lets it settle. Larger entries also generate a short crown and ballistic drops. Eight representative trajectories put landing impulses back into the field without reading it back. The per-step contact limit applies to those impulses too.
 
-For a paddle, use `disturb` along the pull. On exit call `water.stroke(position, half_width, velocity)` once, in metres and metres per second. The two blade tips shed opposite circulation. A pair lasts three seconds and carries foam and sediment. Four pairs can overlap in one interaction region.
+For a paddle, intersect the blade with the water surface each tick. Apply an opposing pair of `disturb` impulses along its direction of travel, one positive just ahead of the intersection and one negative just behind. A force applied at the submerged tip can hide the entire crest behind a tilted blade. On exit call `water.stroke(position, half_width, velocity)` once, in metres and metres per second. The two blade tips shed opposite circulation. A pair lasts three seconds and carries foam and sediment. Four pairs can overlap in one interaction region.
+
+During recovery, use `water.drip(position, velocity, radius)` at a few points on the wet edge. Positions and radii are in metres and velocities in metres per second. Drops share the 32 spray slots with splashes. The CPU advances each trajectory to its crossing of the mean water level and queues a small ring on the GPU. A missed frame can skip the flight without losing the impact. The same per-step contact limit applies. None of this feeds the rules simulation.
 
 The CPU accumulates elapsed seconds in double precision. Only wrapped wave phases, offsets within the noise lattice and the ages of short-lived effects reach single precision. Spray and footprints can cross a wrap without jumping or changing lifetime.
 

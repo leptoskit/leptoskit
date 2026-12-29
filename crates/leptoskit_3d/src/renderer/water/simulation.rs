@@ -26,6 +26,50 @@ pub(super) struct Impact {
 	pub velocity: Vec4,
 }
 
+/// A falling bead. Keep it separate from the horizontal field until impact.
+#[derive(Clone, Copy)]
+pub(super) struct Drip {
+	pub position: Vec3,
+	pub velocity: Vec3,
+	pub radius: f32,
+}
+
+impl Drip {
+	/// Land at the crossing, even if one render step spans the whole flight.
+	pub fn advance(&mut self, field: &mut Field, waterline: f32, dt: f32) -> bool {
+		const RING_SPREAD: f32 = 6.;
+		const TRANSFER: f32 = 0.25;
+		const MAX_IMPULSE: f32 = 0.48;
+
+		let height = (self.position.y - waterline).max(0.);
+		let vertical = self.velocity.y;
+		let speed = (vertical * vertical + 2. * GRAVITY * height).sqrt();
+		let flight = (vertical + speed) / GRAVITY;
+
+		if flight > dt {
+			self.position += self.velocity * dt;
+			self.position.y -= 0.5 * GRAVITY * dt * dt;
+			self.velocity.y -= GRAVITY * dt;
+
+			return true;
+		}
+
+		// A drop is smaller than a cell. The interaction solver scales
+		// the impulse down again by the ratio to its resolved radius.
+		let point = self.position + self.velocity * flight;
+		field.push(
+			Disturbance {
+				position: Vec2::new(point.x, point.z),
+				velocity: Vec2::ZERO,
+				radius: self.radius * RING_SPREAD,
+				speed: -(speed * TRANSFER).min(MAX_IMPULSE),
+			},
+			flight,
+		);
+		false
+	}
+}
+
 impl Impact {
 	/// Each trajectory in the splash shader makes one small landing impulse.
 	pub fn reentry(self, field: &mut Field, from: f32, to: f32) {
