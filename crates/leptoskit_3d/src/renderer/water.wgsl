@@ -82,6 +82,19 @@ fn noise(q: vec2f) -> f32 {
     return textureSampleLevel(lattice,repeating,(k+u+0.5)*(1./512.),0.).x;
 }
 
+// A wet wall draws a thin curved film up out of the water. Integrate
+// its width over a pixel so it disappears continuously with distance.
+fn contact(wall:vec3f, normal:vec3f, ray:vec3f, h:f32, pixel:f32)->vec3f {
+    if h>0.0035+pixel || pixel>0.025 {return wall;}
+    let radius=max(0.0002,pixel*0.5);
+    let cover=clamp((min(h+radius,0.0035)-max(h-radius,0.))/(2.*radius),0.,1.);
+    let outwards=select(normal,-normal,dot(ray,normal)>0.);
+    let film=normalize(vec3f(outwards.x,0.74,outwards.z));
+    let shine=sky_radiance(reflect(ray,film),0.1)*p.sky_tint.rgb;
+    let grazing=pow(1.-abs(dot(ray,outwards)),3.);
+    return mix(wall,shine,cover*(0.21+0.58*grazing));
+}
+
 fn coated(point:vec3f,base:vec3f,ray:vec3f,normal:vec3f,level:f32)->vec3f {
     var mark=max(level,p.shore.x);
     for(var i=0u;i<u32(p.sunlight.w);i++){
@@ -136,7 +149,7 @@ fn post_slope(q:vec2f, footprint:f32) -> vec2f {
         let width=max(0.,radius-o.z);
         let phase=width*195.-p.scatter.w+noise(q*25.)*1.3;
         let drift=min(1.,length(p.motion.xy)*5.+length(p.motion.zw)*0.14);
-        let ripple=0.22*cos(phase)*drift*exp(-width*12.);
+        let ripple=0.30*cos(phase)*drift*exp(-width*10.);
         slope+=d/radius*(0.39*exp(-width*290.)+ripple);
     }
     return slope*(1.-smoothstep(0.003,0.018,footprint));
@@ -201,6 +214,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     // Across a silhouette the two neighbours can be metres apart. Their
     // cross product describes the gap, not a horizontal patch of ground.
     let jump=max(length(dpdx(bed)),length(dpdy(bed)));
+    let pixel=fwidth(bed.y);
     let continuous=jump<length(bed-eye)*0.016;
     let up=select(0.,smoothstep(0.7,0.96,abs(normal.y)),continuous);
     let flat = eye + ray * ((p.eye.w - eye.y)/min(-0.0001,ray.y));
@@ -225,7 +239,8 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         if p.sunlight.w==0. || up>=0.35 {return display(base);}
         return display(coated(bed,base,ray,normal,p.eye.w));
     }
-    if masked(flat.xz) && bed.y<p.eye.w {return display(base);}
+    // The dry inside of a hull has no meniscus, including above the still waterline.
+    if masked(flat.xz) {return display(base);}
     let field_uv = (flat.xz-p.region.xy)/max(0.01,p.region.z)+0.5;
     let active_cell = p.region.w>0. && all(abs(field_uv-0.5)<vec2f(0.5));
     var interaction = vec4f(0.);
@@ -251,7 +266,10 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     let level = p.eye.w + swell_wave.z + interaction.x;
     if z < 1. && bed.y >= level {
         if !continuous {return display(base*mix(0.5,1.,smoothstep(0.,0.08,bed.y-level)));}
-        if up < 0.35 {return display(coated(bed,base,ray,normal,level));}
+        if up<0.35 {
+            let wall=coated(bed,base,ray,normal,level);
+            return display(contact(wall,normal,ray,bed.y-level,pixel));
+        }
         if bed.y>p.shore.x+0.07 {return display(base);}
         return display(mud(bed,base,ray,up));
     }
@@ -264,10 +282,28 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     var drift=vec3f(p.motion.xy,0.6);
     if footprint<0.13 {drift=current_and_clearance(flat.xz);}
     let wavelet=wind_slopes(point.xz,footprint,drift.xy);
-    let slope = -swell_wave.xy + ripple*inverseSqrt(1.+450.*slope2) + wavelet*(1.+1.2*chop) + post_slope(flat.xz,footprint);
-    let n = normalize(vec3f(slope.x,1.,slope.y));
+    let capillary=post_slope(flat.xz,footprint);
+    let slope = -swell_wave.xy + ripple*inverseSqrt(1.+450.*slope2) + wavelet*(1.+1.2*chop) + capillary;
+    // A reflection is pinned to its contact. Farther from the side,
+    // small changes in slope move the reflected point through a longer
+    // arc. Blend two wavelengths to avoid stretching a moving pattern.
+    var crest_slope=vec2f(0.);
+    if footprint<0.012 {
+        let axis=normalize(p.waves[0].xy);
+        let cross_axis=vec2f(-axis.y,axis.x);
+        let q=vec2f(dot(point.xz,axis),dot(point.xz,cross_axis));
+        let fine=noise(q*vec2f(23.,100.)-p.flecks.xy);
+        let long=noise(q*vec2f(10.,57.)-p.breeze.xy);
+        let width=smoothstep(0.,0.43,drift.z);
+        let mask=smoothstep(0.,0.10,drift.z)*(1.-smoothstep(0.002,0.012,footprint));
+        let energy=min(1.,length(p.motion.zw)*0.52+length(drift.xy)+chop);
+        let crest=(mix(fine,long,0.26+width*0.49)-0.5)*mask*energy;
+        crest_slope=cross_axis*crest*0.38;
+    }
+    let n = normalize(vec3f(slope.x+crest_slope.x,1.,slope.y+crest_slope.y));
     let r = reflect(ray,n);
     var offset=n.xz*(0.055+0.48*smoothstep(0.,0.56,depth));
+    offset+=crest_slope.y*vec2f(0.10,0.062);
     // Beyond the last resolved ripple, long wind streaks still distort
     // the mirror. The wave footprint grows much faster along the ray.
     if footprint>0.015 {
@@ -334,7 +370,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         let below = select(base,textureSampleLevel(scene,linear,bent,0.).rgb, hit.y < p.eye.w);
         // A rising wave converges the transmitted bundle. Approximate
         // the local focusing from the resolved slope and its phase.
-        let crest=dot(wavelet,p.sun.xz)+swell_wave.z;
+        let crest=dot(wavelet+capillary*0.52+crest_slope*0.32,p.sun.xz)+swell_wave.z;
         let caustic=clamp(crest*12.,-0.5,0.9);
         let direct=incident/max(vec3f(0.01),input.sky_flux+incident);
         let lit_bed=below*(1.+caustic*direct*smoothstep(0.,0.045,depth));

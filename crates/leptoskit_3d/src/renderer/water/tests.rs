@@ -461,6 +461,90 @@ fn a_caster_shades_the_water_without_resetting_its_waves() {
 }
 
 #[test]
+fn the_contact_highlight_climbs_with_the_water() {
+	use crate::{Asset, AssetId, NodeId, ProceduralMaterial};
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+		let mut water = water.motion(Vec2::ZERO, Vec2::ZERO, 0.).optics(Optics {
+			sky_tint: Vec3::ONE,
+			..Optics::TIDAL_CREEK
+		});
+		let sky = water.sky.texture();
+		gpu.queue().write_texture(
+			sky.as_image_copy(),
+			bytemuck::cast_slice(&[half::f16::ONE.to_bits(); 4]),
+			wgpu::TexelCopyBufferLayout::default(),
+			sky.size(),
+		);
+		let mut r = hdr_renderer(gpu);
+		let asset = AssetId(1);
+		let world = r.world_mut();
+		world.apply([
+			Op::LoadAsset {
+				asset,
+				path: "post.glb".into(),
+			},
+			Op::Spawn {
+				node: NodeId(1),
+				asset: Some(asset),
+				parent: None,
+			},
+			Op::SetLight(crate::Light {
+				intensity: 0.,
+				ambient: 0.,
+				..Default::default()
+			}),
+		]);
+		world.take_loads();
+		let black = ProceduralMaterial::new().base_color([0., 0., 0., 1.]);
+		world.asset_loaded(asset, Ok(Arc::new(Asset::box_mesh([0.8; 3], black))));
+		world.take_events();
+		r.advance(0.);
+		const SIDE: u32 = 128;
+		let tex = r.offscreen(SIDE, SIDE).unwrap();
+		let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+		let mut target = RenderTarget::new(&view, tex.format(), SIDE, SIDE);
+		let views = [ViewParams {
+			view: glam::camera::rh::view::look_at_mat4(
+				Vec3::new(0., 0.11, 0.6),
+				Vec3::new(0., 0., 0.4),
+				Vec3::Y,
+			),
+			projection: glam::camera::rh::proj::directx::perspective(0.70, 1., 0.01, 5.),
+			viewport: [0., 0., 128., 128.],
+		}];
+		target.views = &views;
+		// Against a black vertical wall, the uniform white sky should
+		// be visible in a narrow band at the waterline, even without sun.
+		let mut line = |level, hulls: &[Hull]| {
+			water.set_level(level);
+			water.set_hulls(hulls).unwrap();
+			r.render_with_water(&target, &mut water).unwrap();
+			let pixels = read_half(gpu, water.hdr_scene().unwrap());
+			(40..65)
+				.filter(|&row| pixels[row * 128 + 64][0] > 0.135)
+				.collect::<Vec<_>>()
+		};
+		let low = line(0., &[]);
+		let high = line(0.016, &[]);
+		assert!((1..=4).contains(&low.len()), "low tide {low:?}");
+		assert!((1..=4).contains(&high.len()), "high tide {high:?}");
+		assert!(low[0] >= high[0] + 9 && low[0] <= high[0] + 13);
+		// The same wall seen inside a masked boat must stay dry.
+		let hull = Hull::new(&[
+			Vec2::new(-0.5, 0.),
+			Vec2::new(0.5, 0.),
+			Vec2::new(0.5, 0.55),
+			Vec2::new(-0.5, 0.55),
+		])
+		.unwrap();
+		assert!(line(0., &[hull]).is_empty());
+	});
+}
+
+#[test]
 fn water_radiance_scales_with_the_sun_and_sky() {
 	with_water(|gpu, water| {
 		if !can_simulate(gpu) {
