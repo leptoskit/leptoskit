@@ -44,6 +44,11 @@
 //! that went, so half the speed takes half as many steps a second. A motion
 //! that stays in place runs on the clock.
 //!
+//! What counts is how far it goes in the world. A character that hangs from a
+//! [`Parent`](crate::Parent) walks when its parent moves, so the entity with
+//! the [`CharacterController`](crate::CharacterController) can carry the model
+//! below its own middle.
+//!
 //! Characters step after [`Stage::FixedUpdate`], in
 //! [`Stage::FixedPostUpdate`], and the same steps give the same poses. With an
 //! [`Interpolation`](crate::Interpolation) they are drawn between two steps,
@@ -75,12 +80,16 @@ pub use motion::Motion;
 pub use motion::Motions;
 pub use motion::Stride;
 
+use crate::ecs::Entity;
 use crate::ecs::GameApp;
 use crate::ecs::GamePlugin;
 use crate::ecs::Stage;
 use crate::ecs::SystemConfig;
 use crate::ecs::Time;
+use crate::ecs::Without;
+use crate::hierarchy::Parent;
 use crate::hierarchy::Transform3d;
+use crate::world::Transform;
 use crate::world::World;
 
 /// What a radian of turning counts for beside a metre of walking, when a
@@ -94,6 +103,8 @@ const TELEPORT_TURN: f32 = std::f32::consts::FRAC_PI_2;
 /// Where a motion moves slower than the first of these, in metres a second, it
 /// runs on the clock. Above the second it runs on distance alone.
 const CLOCK_SPEEDS: (f32, f32) = (0.05, 0.2);
+/// The longest chain of parents followed, so a cycle built by hand ends.
+const MAX_PARENTS: usize = 64;
 /// The fastest a loop runs to keep up, forwards or backwards.
 const MAX_LOOP_RATE: f32 = 3.0;
 /// The slowest and fastest a motion that plays once runs. It always gets to
@@ -141,11 +152,14 @@ struct Next {
 	fade: f32,
 }
 
-/// Two poses the step works in, shared by every character.
+/// What a step works in, shared by every character.
 #[derive(Debug, Default)]
 struct Scratch {
 	from: pose::Pose,
 	to: pose::Pose,
+	/// The characters that hang from another entity, and their places in the
+	/// world.
+	held: Vec<(Entity, Transform3d)>,
 }
 
 impl Character {
@@ -464,7 +478,55 @@ impl GamePlugin for CharacterPlugin {
 }
 
 fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
-	world.for_each::<(&mut Character, &Transform3d)>(|(character, place)| {
-		character.step(place, seconds, scratch);
+	world.for_each_filtered::<(&mut Character, &Transform3d), Without<Parent>>(
+		0,
+		|(character, place)| character.step(place, seconds, scratch),
+	);
+
+	let mut held = std::mem::take(&mut scratch.held);
+	world.for_each_read::<(Entity, &Character, &Parent)>(|(entity, ..)| {
+		held.push((entity, place_in_world(world, entity)));
 	});
+
+	for (entity, place) in held.drain(..) {
+		if let Some(character) = world.get_component_mut::<Character>(entity) {
+			character.step(&place, seconds, scratch);
+		}
+	}
+
+	scratch.held = held;
+}
+
+/// Where `entity` is after the systems that ran so far. Its
+/// [`GlobalTransform`](crate::GlobalTransform) is worked out once a frame, so
+/// it is late by a step or more.
+fn place_in_world(world: &World, entity: Entity) -> Transform3d {
+	let local = |entity| {
+		world
+			.get_component::<Transform3d>(entity)
+			.copied()
+			.or_else(|| {
+				world
+					.get_component::<Transform>(entity)
+					.map(|at| (*at).into())
+			})
+			.unwrap_or_default()
+	};
+	let mut place = local(entity);
+	let mut holder = world.get_component::<Parent>(entity).map(|parent| parent.0);
+
+	for _ in 0..MAX_PARENTS {
+		let Some(parent) = holder.filter(|parent| world.is_alive(*parent)) else {
+			break;
+		};
+		let above = local(parent);
+		place = Transform3d {
+			translation: above.translation + above.rotation * (place.translation * above.scale),
+			rotation: (above.rotation * place.rotation).normalize(),
+			scale: above.scale * place.scale,
+		};
+		holder = world.get_component::<Parent>(parent).map(|parent| parent.0);
+	}
+
+	place
 }
