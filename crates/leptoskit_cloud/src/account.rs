@@ -427,7 +427,7 @@ pub async fn redeem_cloud_invite(
 	cx: &rpc::MutationCx,
 	code: String,
 ) -> rpc::Result<OrganizationSummary> {
-	crate::server::account::redeem_cloud_invite(cx, code).await
+	Box::pin(crate::server::account::redeem_cloud_invite(cx, code)).await
 }
 
 /// Where the caller stands on an invite-only cloud's waitlist.
