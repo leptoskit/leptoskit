@@ -4,7 +4,7 @@
 "leptoskit_cli": minor
 ---
 
-# Declarative `[verify]` configuration, explicit verification state machines, and Deployment Policy v3
+# Declare what `lk verify` checks in `leptoskit.toml`
 
 Added `[verify]` and `[verify.capabilities]` configuration in `leptoskit.toml` alongside `[lint] auditability` anti-obfuscation rule knobs so projects declare their repository, trusted deployment keys, transparency log, tracking posture, egress allowlist, and secret purposes in one place.
 
