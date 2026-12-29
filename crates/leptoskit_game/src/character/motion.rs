@@ -1,6 +1,9 @@
 //! Motions: stretches of a model's clips, made ready to play on any body.
 
 use std::borrow::Cow;
+use std::ops::AddAssign;
+use std::ops::Mul;
+use std::ops::Sub;
 
 use glam::Mat4;
 use glam::Quat;
@@ -30,7 +33,8 @@ const HEADING_SMOOTHING: f32 = 0.1;
 /// A loop that gets no further than this share of a leg, or this many radians
 /// round, stays in place.
 const IN_PLACE: f32 = 0.1;
-/// A bone that turns no further than this through a whole motion is still.
+/// A bone that turns no further than this through a whole motion is still, and
+/// so is a shape of the face whose weight is never further from its rest.
 const STILL: f32 = 1.0e-4;
 
 /// A stretch of one of a model's clips, and how it plays.
@@ -179,6 +183,9 @@ pub(super) struct Baked {
 	/// Every moving bone's turn at each frame, frame after frame.
 	turns: Vec<Quat>,
 	columns: usize,
+	/// By the shape's index in [`Motions::shapes`], its weight at each frame.
+	/// `None` for one the clip leaves alone.
+	face: Vec<Option<Vec<f32>>>,
 	/// When each foot is on the ground, `None` when the clip does not say.
 	pub steps: Option<[Steps; 2]>,
 }
@@ -238,6 +245,14 @@ impl Baked {
 				))
 			}
 		}
+	}
+
+	/// The weight of the shape at `index` in [`Motions::shapes`], or `None` when
+	/// the motion does not move it.
+	pub fn shape(&self, at: Moment, index: usize) -> Option<f32> {
+		let weights = self.face.get(index)?.as_ref()?;
+		let (from, to) = (weights[at.frame], weights[at.frame + 1]);
+		Some(from + (to - from) * at.mix)
 	}
 
 	/// What the motion covers in the `seconds` after `time`, in leg lengths.
@@ -301,6 +316,8 @@ impl Baked {
 pub struct Motions {
 	/// Every bone any of the motions moves. The hips are first.
 	pub(super) bones: Vec<String>,
+	/// Every shape a face has in any of the models they come from.
+	pub(super) shapes: Vec<String>,
 	pub(super) baked: Vec<Baked>,
 }
 
@@ -333,7 +350,13 @@ impl Motions {
 			}
 		}
 
-		let baked = Take::read(body, motion)?.bake(body, motion, &self.bones);
+		for shape in &body.shapes {
+			if !self.shapes.contains(&shape.name) {
+				self.shapes.push(shape.name.clone());
+			}
+		}
+
+		let baked = Take::read(body, motion)?.bake(body, motion, &self);
 
 		match self.index(&baked.name) {
 			Some(index) => self.baked[index] = baked,
@@ -368,6 +391,9 @@ struct Take {
 	frames: Vec<Vec<PartPose>>,
 	/// The hips in the model's space, in metres.
 	hips: Vec<(Vec3, Quat)>,
+	/// The weight of every morph target, frame by frame. Empty when the clip
+	/// moves none.
+	faces: Vec<Vec<f32>>,
 }
 
 impl Take {
@@ -404,6 +430,7 @@ impl Take {
 			step,
 			frames: Vec::with_capacity(frames),
 			hips: Vec::with_capacity(frames),
+			faces: Vec::new(),
 		};
 
 		for frame in 0..frames {
@@ -415,12 +442,14 @@ impl Take {
 			let (_, turn, at) = to_model.to_scale_rotation_translation();
 			take.hips.push((at, turn.normalize()));
 			take.frames.push(pose);
+			take.faces.extend(model.clip_weights(clip, time));
 		}
 
 		Ok(take)
 	}
 
-	fn bake(&self, body: &Body, motion: &Motion, bones: &[String]) -> Baked {
+	fn bake(&self, body: &Body, motion: &Motion, known: &Motions) -> Baked {
+		let bones = &known.bones;
 		let looped = !motion.once;
 		let leg = body.leg_length;
 		let (path, mut pace) = self.path(body, looped);
@@ -470,6 +499,7 @@ impl Take {
 			still: Vec::new(),
 			turns: Vec::new(),
 			columns: 0,
+			face: self.bake_face(body, &known.shapes, looped),
 			steps: None,
 		};
 		self.bake_turns(body, bones, &mut baked);
@@ -539,6 +569,27 @@ impl Take {
 		baked.turns = (0..self.frames.len())
 			.flat_map(|frame| moving.iter().map(move |turns| turns[frame]))
 			.collect();
+	}
+
+	/// What the clip does with each of `shapes`.
+	fn bake_face(&self, body: &Body, shapes: &[String], looped: bool) -> Vec<Option<Vec<f32>>> {
+		let bake = |name: &String| {
+			let shape = &body.shapes[body.shape_named(name)?];
+			let moves = |weight: &f32| (weight - shape.rest).abs() > STILL;
+			let mut weights = shape
+				.targets
+				.iter()
+				.map(|target| self.faces.iter().map(|face| face[*target]).collect())
+				.find(|weights: &Vec<f32>| weights.iter().any(moves))?;
+
+			if looped {
+				close_loop(&mut weights);
+			}
+
+			Some(weights)
+		};
+
+		shapes.iter().map(bake).collect()
 	}
 
 	/// Where the body stands and faces at each frame, and for a loop, the even
@@ -691,7 +742,10 @@ fn smooth(values: &[f32], width: f32) -> Vec<f32> {
 }
 
 /// Spreads what separates a loop's last frame from its first along it.
-fn close_loop(values: &mut [Vec3]) {
+fn close_loop<T>(values: &mut [T])
+where
+	T: Copy + AddAssign + Sub<Output = T> + Mul<f32, Output = T>,
+{
 	let last = values.len() - 1;
 	let gap = values[0] - values[last];
 

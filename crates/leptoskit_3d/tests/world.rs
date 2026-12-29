@@ -6,6 +6,7 @@ mod support;
 
 use std::sync::Arc;
 
+use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
 use leptoskit_3d::*;
@@ -322,6 +323,121 @@ fn a_host_holds_a_model_in_its_own_pose_until_it_lets_go() {
 	assert!(world.needs_frame());
 	world.advance(0.0);
 	assert!(hits(&mut world, -0.65, 0.8).is_empty());
+}
+
+#[test]
+fn a_host_reads_a_models_morph_targets_and_what_a_clip_makes_of_them() {
+	let asset = Asset::from_slice(&fixture::rig()).unwrap();
+	let targets = asset.morph_targets();
+	assert_eq!(targets.len(), 2);
+	assert_eq!((targets[0].name, targets[1].name), ("grow", "shrink"));
+	assert!(targets.iter().all(|target| target.rest == 0.0));
+	assert_eq!(asset.clip_weights("swell", 0.25), Some(vec![0.25, 0.0]));
+	assert_eq!(asset.clip_weights("raise", 0.25), None, "it moves an arm");
+	assert_eq!(asset.clip_weights("swelling", 0.25), None);
+}
+
+#[test]
+fn a_host_holds_morph_targets_until_it_lets_go() {
+	let mut world = scene();
+	// The head is 0.4 m wide at rest, and grows past x = 0.25.
+	let grown = |world: &mut World| {
+		world.advance(0.0);
+		!hits(world, 0.25, 1.8).is_empty()
+	};
+	assert!(!world.shape_model(NodeId(99), [(0, 1.0)]));
+	assert!(world.shape_model(FIGURE, [(0, 1.0), (7, 1.0)]));
+	assert!(world.needs_frame());
+	assert!(grown(&mut world));
+	assert!(
+		!world.needs_frame(),
+		"a shape that is held asks for nothing"
+	);
+
+	// A clip that starts at 0 does not take the target over, and a weight that
+	// is not a number changes nothing.
+	world.apply([Op::Play {
+		node: FIGURE,
+		play: Play::new("swell"),
+	}]);
+	world.shape_model(FIGURE, [(0, f32::NAN)]);
+	assert!(grown(&mut world));
+	world.release_shapes(FIGURE);
+	assert!(world.needs_frame());
+	assert!(!grown(&mut world), "the clip has it again");
+
+	// A target left out is the clip's, and a guest's own setting goes first.
+	world.shape_model(FIGURE, [(1, 0.0)]);
+	run(&mut world, 0.9);
+	assert!(!hits(&mut world, 0.25, 1.8).is_empty());
+	world.apply([Op::Stop {
+		node: FIGURE,
+		fade: 0.0,
+	}]);
+	world.shape_model(FIGURE, [(0, 1.0)]);
+	world.apply([Op::SetMorphWeight {
+		node: FIGURE,
+		part: None,
+		target: "grow".into(),
+		weight: 0.0,
+	}]);
+	assert!(!grown(&mut world));
+}
+
+#[test]
+fn letting_go_of_a_model_lets_go_of_its_shapes() {
+	let mut world = scene();
+	world.shape_model(FIGURE, [(0, 1.0)]);
+	world.advance(0.0);
+	world.release_model(FIGURE);
+	world.advance(0.0);
+	assert_eq!(hits(&mut world, 0.25, 1.8), [] as [Hit; 0]);
+}
+
+#[test]
+fn something_takes_less_of_the_view_the_further_away_it_is() {
+	let mut world = scene();
+	let camera = |z: f32, fov_y: f32| Op::SetCamera {
+		transform: Transform::from_translation(0.0, 0.0, z),
+		fov_y,
+		near: 0.1,
+		far: 100.0,
+	};
+	let quarter = std::f32::consts::FRAC_PI_2;
+	world.apply([camera(10.0, quarter)]);
+	// At 10 m a right angle takes in 20 m.
+	assert!((world.share_of_view(FIGURE, 2.0) - 0.1).abs() < 1.0e-5);
+	world.apply([camera(-20.0, quarter)]);
+	assert!((world.share_of_view(FIGURE, 2.0) - 0.05).abs() < 1.0e-5);
+	world.apply([camera(-20.0, quarter / 2.0)]);
+	assert!(world.share_of_view(FIGURE, 2.0) > 0.12);
+	assert_eq!(world.share_of_view(NodeId(99), 2.0), 0.0);
+
+	// A model twice as large is twice as high.
+	let large = Transform {
+		scale: [2.0; 3],
+		..Transform::default()
+	};
+	world.apply([
+		camera(10.0, quarter),
+		Op::SetTransform {
+			node: FIGURE,
+			transform: large,
+		},
+	]);
+	world.advance(0.0);
+	assert!((world.share_of_view(FIGURE, 2.0) - 0.2).abs() < 1.0e-5);
+
+	// Without perspective, distance does not count.
+	let flat = |z: f32| Op::SetCameraMatrices {
+		view: Mat4::from_translation(Vec3::Z * z).to_cols_array(),
+		projection: Mat4::from_scale(Vec3::new(0.1, 0.1, 0.01)).to_cols_array(),
+	};
+	world.apply([flat(-10.0)]);
+	let near = world.share_of_view(FIGURE, 2.0);
+	world.apply([flat(-50.0)]);
+	assert_eq!(world.share_of_view(FIGURE, 2.0), near);
+	assert!((near - 0.2).abs() < 1.0e-5, "{near}");
 }
 
 #[test]

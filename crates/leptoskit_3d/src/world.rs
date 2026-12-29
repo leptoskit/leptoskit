@@ -230,6 +230,9 @@ pub(crate) struct Instance {
 	pub pose: Option<Pose>,
 	/// The places the host holds the parts in, over any clip.
 	held: Option<Pose>,
+	/// The weights the host holds morph targets at, over any clip, part after
+	/// part. Empty when it holds none.
+	held_weights: Vec<Option<f32>>,
 	/// Per asset node, once loaded.
 	pub world: Vec<Mat4>,
 	/// The walk through the parts, kept so that a frame allocates nothing.
@@ -266,6 +269,7 @@ impl Instance {
 			rest: None,
 			pose: None,
 			held: None,
+			held_weights: Vec::new(),
 			world: Vec::new(),
 			walk: Vec::new(),
 			hidden: Vec::new(),
@@ -612,6 +616,12 @@ impl Instance {
 
 		if let Some(held) = &self.held {
 			pose.copy_places_from(held);
+		}
+
+		let weights = pose.weights.iter_mut().flatten();
+
+		for (weight, held) in weights.zip(&self.held_weights) {
+			*weight = held.unwrap_or(*weight);
 		}
 
 		for (weights, manual) in pose.weights.iter_mut().zip(&self.manual_weights) {
@@ -1017,6 +1027,27 @@ impl World {
 		Some(instance.held.get_or_insert_with(|| rest.clone()))
 	}
 
+	/// The weights the host holds the morph targets of `node`'s model at, for
+	/// it to change. Taking them asks for a frame.
+	pub(crate) fn held_weights(&mut self, node: NodeId) -> Option<&mut [Option<f32>]> {
+		let instance = self.nodes.get_mut(&node)?.instance.as_mut()?;
+		let rest = instance.rest.as_ref()?;
+		let targets = rest.weights.iter().map(Vec::len).sum();
+		instance.held_weights.resize(targets, None);
+		self.changed = true;
+
+		Some(&mut instance.held_weights)
+	}
+
+	pub(crate) fn drop_held_weights(&mut self, node: NodeId) {
+		if let Some(instance) = self.instance_mut(node)
+			&& !instance.held_weights.is_empty()
+		{
+			instance.held_weights.clear();
+			self.changed = true;
+		}
+	}
+
 	pub(crate) fn drop_held_pose(&mut self, node: NodeId) {
 		if let Some(instance) = self.instance_mut(node)
 			&& instance.held.take().is_some()
@@ -1360,6 +1391,26 @@ impl World {
 		}
 
 		crate::raycast::raycast(self, origin, direction, max_distance)
+	}
+
+	/// How much of the picture's height something takes that is `size` high, in
+	/// `node`'s own units, and stands where `node` did at the last
+	/// [`Self::advance`]. Zero when there is no such node.
+	#[must_use]
+	pub fn share_of_view(&self, node: NodeId, size: f32) -> f32 {
+		let Some(node) = self.nodes.get(&node) else {
+			return 0.0;
+		};
+		let (view, projection) = self.camera.matrices(self.aspect);
+		let height = node.world.y_axis.length() * size;
+		// A parallel projection shows everything as large as it is.
+		let away = if projection.w_axis.w == 0.0 {
+			view.transform_point3(node.world.w_axis.truncate()).length()
+		} else {
+			1.0
+		};
+
+		height * projection.y_axis.y.abs() / (2.0 * away.max(1.0e-3))
 	}
 
 	/// Moves time forward by `elapsed` seconds: advances every clip and

@@ -68,6 +68,8 @@ pub mod meshlet;
 #[cfg(feature = "renderer")]
 mod mips;
 #[cfg(feature = "renderer")]
+mod morph;
+#[cfg(feature = "renderer")]
 mod post;
 #[cfg(feature = "renderer")]
 pub mod procedural;
@@ -232,6 +234,8 @@ pub use meshlet::MeshletMesh;
 pub use meshlet::cull_hiz_shader_source;
 #[cfg(feature = "renderer")]
 pub use meshlet::extract_frustum_planes;
+#[cfg(feature = "renderer")]
+pub use morph::MorphTarget;
 pub use pointer::PointerInput;
 pub use pointer::PointerPhase;
 #[cfg(feature = "renderer")]

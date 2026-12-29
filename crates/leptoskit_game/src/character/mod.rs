@@ -83,12 +83,21 @@
 //!
 //! [`Character::feet`] says how far each foot slides, for tests and for a
 //! figure on the screen.
+//!
+//! # Faces
+//!
+//! A clip's own face plays with it: what it does to the model's morph targets
+//! blends from one motion to the next like everything else.
+//! [`Character::set_face`] goes on top of that, by the name of a shape, and
+//! someone whose model has the shapes `eyeBlinkLeft` and `eyeBlinkRight` blinks
+//! without being told to. A face too far away to make out is left alone.
 
 mod blend;
 mod body;
 mod cue;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod drawn;
+mod face;
 mod feet;
 mod flight;
 mod foot;
@@ -169,8 +178,7 @@ const ONCE_RATES: (f32, f32) = (0.5, 2.0);
 pub struct Character {
 	body: Arc<Body>,
 	motions: Arc<Motions>,
-	/// Each of the body's bones in the motions' own list.
-	fits: Vec<Option<usize>>,
+	fits: pose::Fits,
 	playing: Option<Playing>,
 	next: Option<Next>,
 	change: pose::Change,
@@ -178,9 +186,11 @@ pub struct Character {
 	/// before.
 	now: pose::Pose,
 	before: pose::Pose,
-	/// The same with its feet on the ground: how it is drawn.
+	/// The same with its feet on the ground, and with everything on top of the
+	/// face: how it is drawn.
 	shown: pose::Pose,
 	shown_before: pose::Pose,
+	face: face::Face,
 	feet: feet::Feet,
 	holds_feet: bool,
 	ground_layers: u32,
@@ -188,6 +198,8 @@ pub struct Character {
 	place: Option<Transform3d>,
 	/// The last motion asked for that there is none of, to say so once.
 	missing: Option<Cow<'static, str>>,
+	/// Whether it has been said that the face lacks a shape.
+	lacks_shape: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -241,10 +253,7 @@ impl Character {
 		let rest = pose::Pose::rest(body);
 
 		Self {
-			fits: body
-				.bone_names()
-				.map(|name| motions.bones.iter().position(|bone| bone == name))
-				.collect(),
+			fits: pose::Fits::new(body, motions),
 			body: Arc::clone(body),
 			motions: Arc::clone(motions),
 			playing: None,
@@ -254,11 +263,13 @@ impl Character {
 			before: rest.clone(),
 			shown: rest.clone(),
 			shown_before: rest,
+			face: face::Face::default(),
 			feet: feet::Feet::default(),
 			holds_feet: true,
 			ground_layers: u32::MAX,
 			place: None,
 			missing: None,
+			lacks_shape: false,
 		}
 	}
 
@@ -295,6 +306,15 @@ impl Character {
 	#[must_use]
 	pub const fn stand_on(mut self, layers: u32) -> Self {
 		self.ground_layers = layers;
+		self
+	}
+
+	/// Draws what is irregular about the character, such as the moments it
+	/// blinks at, from `seed`: the same seed gives the same moments. Without one
+	/// it is the character's [`Entity`], so no two do it together.
+	#[must_use]
+	pub const fn seed(mut self, seed: u64) -> Self {
+		self.face.seed = Some(seed);
 		self
 	}
 
@@ -340,6 +360,48 @@ impl Character {
 			},
 			fade: cue.fade,
 		});
+	}
+
+	/// Takes a shape of the face to `weight`, from 0 to 1, and holds it there.
+	/// It gets there in about `seconds`, softly, from wherever it is.
+	///
+	/// `shape` is the name of a morph target. Models for face capture use the
+	/// names of `ARKit`:
+	///
+	/// ```
+	/// use leptoskit_game::Character;
+	///
+	/// fn smile(character: &mut Character) {
+	/// 	for side in ["mouthSmileLeft", "mouthSmileRight"] {
+	/// 		character.set_face(side, 0.25, 0.5);
+	/// 	}
+	/// }
+	/// ```
+	///
+	/// It goes on top of what the motion does with that shape, and a weight of
+	/// 0 leaves it to the motion again. Asking for the same on every step
+	/// changes nothing, and asking for something else on every step follows it,
+	/// `seconds` behind. That the model has no such shape is reported once.
+	pub fn set_face(&mut self, shape: &str, weight: f32, seconds: f32) {
+		match self.body.shape_named(shape) {
+			Some(shape) => self.face.set(shape, weight, seconds),
+			None => self.report_no_shape(shape),
+		}
+	}
+
+	/// The weight of a shape of the face after the last step, with the motion,
+	/// [`Self::set_face`], and blinking all in it. `None` when the model has no
+	/// such shape.
+	#[must_use]
+	pub fn face(&self, shape: &str) -> Option<f32> {
+		let shape = self.body.shape_named(shape)?;
+		Some(self.shown.face[shape])
+	}
+
+	/// Whether the character blinks. It does unless this says otherwise, when
+	/// its model has the shapes `eyeBlinkLeft` and `eyeBlinkRight`.
+	pub fn set_blinking(&mut self, blinks: bool) {
+		self.face.blink(blinks);
 	}
 
 	/// The body this character has.
@@ -449,6 +511,20 @@ impl Character {
 		self.missing = Some(name);
 	}
 
+	fn report_no_shape(&mut self, name: &str) {
+		if self.lacks_shape {
+			return;
+		}
+
+		let shapes = self.body.shapes.iter();
+		log::warn!(
+			target: leptoskit_log::target::GPU,
+			"the character's face has no shape named {name:?}; it has {:?}",
+			shapes.map(|shape| &shape.name).collect::<Vec<_>>()
+		);
+		self.lacks_shape = true;
+	}
+
 	/// Moves on by one fixed step of `seconds`, at the end of which the
 	/// character is where `person` says.
 	fn step(&mut self, person: &Person, seconds: f32, scratch: &mut Scratch) {
@@ -461,6 +537,19 @@ impl Character {
 			self.feet.lift_off();
 		}
 
+		let passed = self.play_on(moved, seconds, scratch);
+		self.stand(person, passed, seconds, &mut scratch.ground);
+		self.face.step(
+			seconds,
+			person.entity.to_bits(),
+			&self.body.eyelids,
+			&mut self.shown.face,
+		);
+	}
+
+	/// Moves the motion on by `seconds` and gives how many of its own seconds
+	/// that was, for a character that `moved` meanwhile.
+	fn play_on(&mut self, moved: Option<Stride>, seconds: f32, scratch: &mut Scratch) -> f32 {
 		let next = self.next.take();
 
 		if let Some(next) = next {
@@ -468,7 +557,7 @@ impl Character {
 		}
 
 		let Some(playing) = &mut self.playing else {
-			return;
+			return 0.0;
 		};
 		let motion = &self.motions.baked[playing.motion];
 		let from = playing.time;
@@ -498,7 +587,8 @@ impl Character {
 		std::mem::swap(&mut self.before, &mut self.now);
 		self.now.copy_from(&scratch.to);
 		self.change.apply(seconds, &mut self.now);
-		self.stand(person, passed, seconds, &mut scratch.ground);
+
+		passed
 	}
 
 	/// Puts the feet of the pose the motion gives on the ground, `passed` of
@@ -542,15 +632,27 @@ impl Character {
 		feet::twist(&self.body, &mut self.shown);
 	}
 
+	/// The weight of the shape at `index` in [`Body::shapes`], `mix` of the way
+	/// from the step before last to the last.
+	#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
+	fn shape(&self, index: usize, mix: f32) -> f32 {
+		self.mixed(mix).shape(index)
+	}
+
+	#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
+	const fn mixed(&self, mix: f32) -> pose::Mixed<'_> {
+		pose::Mixed {
+			from: &self.shown_before,
+			to: &self.shown,
+			mix,
+		}
+	}
+
 	/// Where each part of the model sits, `mix` of the way from the step before
 	/// last to the last.
 	#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 	fn parts(&self, mix: f32) -> impl Iterator<Item = (usize, PartPose)> {
-		let mixed = pose::Mixed {
-			from: &self.shown_before,
-			to: &self.shown,
-			mix,
-		};
+		let mixed = self.mixed(mix);
 
 		self.body
 			.bones
