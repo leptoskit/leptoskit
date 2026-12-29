@@ -305,7 +305,7 @@ Postgres checks a `regex` in the database. SQLite leaves it to the app, and a ro
 ```toml
 [db]
 dialect = "postgres" # or "sqlite"
-crate = "my_app_db" # the crate that declares the tables; this is the default
+crate = "my_app_db" # the crate that declares the tables; this is the default, and `my-app_db` for an app named `my-app`
 features = ["server"] # the features that compile its server side
 migrations = "migrations" # relative to the project root
 url_env = "DATABASE_URL" # where status, migrate, and reset find the database
