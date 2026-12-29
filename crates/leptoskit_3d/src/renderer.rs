@@ -43,6 +43,32 @@ use crate::raycast;
 use crate::upload::*;
 use crate::world::World;
 
+// A pass which needs sampleable colour and depth before post-processing.
+// A second camera, if any, shares the frame's uploads and pipeline set.
+trait ScenePass {
+	fn extra_view(
+		&self,
+		gpu: &Gpu,
+		eye: ViewParams,
+		hdr: bool,
+	) -> Result<Option<ViewParams>, Error>;
+	#[allow(clippy::too_many_arguments)]
+	fn record(
+		&mut self,
+		gpu: &Gpu,
+		encoder: &mut wgpu::CommandEncoder,
+		frame: &FramePass<'_>,
+		instances: &Growable,
+		shadows: &Growable,
+		morphs: &wgpu::BindGroup,
+		output: &wgpu::TextureView,
+		format: wgpu::TextureFormat,
+		light: crate::Light,
+		hdr: bool,
+		profiler: Option<&mut GpuTimestampProfiler>,
+	);
+}
+
 /// The most views one target may have.
 pub const MAX_VIEWS: usize = 4;
 /// The bytes from one view's globals to the next: the largest alignment a
@@ -826,6 +852,7 @@ struct Attachments {
 	key: (u32, u32, wgpu::TextureFormat, u32, bool, u32),
 	color: Option<wgpu::TextureView>,
 	depth: wgpu::TextureView,
+	store_depth: bool,
 }
 
 /// Reusable per-frame scratch buffers kept on [`Renderer`] so steady-state
@@ -1635,6 +1662,14 @@ impl Renderer {
 	/// Draws the scene into `target`, replacing what it held.
 	#[allow(clippy::too_many_lines)]
 	pub fn render(&mut self, target: &RenderTarget<'_>) -> Result<FrameStats, Error> {
+		self.render_frame(target, None)
+	}
+
+	fn render_frame(
+		&mut self,
+		target: &RenderTarget<'_>,
+		effect: Option<&mut dyn ScenePass>,
+	) -> Result<FrameStats, Error> {
 		let [width, height] = target.size;
 
 		if width == 0 || height == 0 {
@@ -1651,7 +1686,7 @@ impl Renderer {
 			});
 		}
 
-		let (view_buf, view_count) = self.views(target)?;
+		let (mut view_buf, view_count) = self.views(target)?;
 		let views = &view_buf[..view_count];
 
 		let multiview_mask = match target.color {
@@ -1679,6 +1714,25 @@ impl Renderer {
 
 		let (use_forward_plus, use_hdr_post) =
 			self.prepare_modern_features(target, multiview_mask.is_some());
+		let mut count = view_count;
+		if let Some(pass) = effect.as_ref() {
+			if view_count != 1
+				|| !matches!(target.color, TargetColor::View(_))
+				|| view_buf[0].viewport != [0., 0., width as f32, height as f32]
+				|| target.occlusion.is_some()
+				|| matches!(target.background, Background::Camera(_))
+				|| matches!(self.world.settings.style.shading, Shading::Print(_))
+			{
+				return Err(Error::Target(
+					"scene pass needs one full view without AR or print",
+				));
+			}
+			if let Some(extra) = pass.extra_view(&self.gpu, view_buf[0], use_hdr_post)? {
+				view_buf[count] = extra;
+				count += 1;
+			}
+		}
+		let views = &view_buf[..count];
 		let scene_format = if use_hdr_post {
 			wgpu::TextureFormat::Rgba16Float
 		} else {
@@ -1712,7 +1766,7 @@ impl Renderer {
 			} if !use_stencil => Some(depth),
 			_ => None,
 		};
-		let samples = if external_mv_depth.is_some() {
+		let samples = if external_mv_depth.is_some() || effect.is_some() {
 			1
 		} else {
 			self.gpu.samples(scene_format, use_stencil)
@@ -1772,7 +1826,7 @@ impl Renderer {
 		});
 		let array_layers = if multiview_mask.is_some() { 2 } else { 1 };
 
-		if external_mv_depth.is_none() {
+		if external_mv_depth.is_none() && effect.is_none() {
 			self.prepare_attachments(
 				width,
 				height,
@@ -1792,7 +1846,11 @@ impl Renderer {
 				.create_command_encoder(&wgpu::CommandEncoderDescriptor {
 					label: Some("leptoskit_3d"),
 				});
-		let clear = self.clear_color(target, scene_format, use_hdr_post);
+		let clear = if effect.is_some() {
+			wgpu::Color::TRANSPARENT
+		} else {
+			self.clear_color(target, scene_format, use_hdr_post)
+		};
 
 		self.begin_timing();
 
@@ -1877,7 +1935,36 @@ impl Renderer {
 			occluded,
 		};
 
-		let scene_ts = if self.timing == Timing::Off {
+		let has_effect = effect.is_some();
+		if let (Some(surface), TargetColor::View(view)) = (effect, target.color) {
+			let output = hdr_graph_plan
+				.as_ref()
+				.map_or(view, |(graph, slots, hdr, _)| {
+					self.rdg_pool.view(slots[graph.resource_slots[hdr]])
+				});
+			surface.record(
+				&self.gpu,
+				&mut encoder,
+				&frame,
+				&self.instances,
+				&self.shadows,
+				&self.shared.no_morphs,
+				output,
+				if use_hdr_post {
+					scene_format
+				} else {
+					target.format
+				},
+				self.world.settings.light,
+				use_hdr_post,
+				if self.timing != Timing::Off {
+					self.timestamp_profiler.as_mut()
+				} else {
+					None
+				},
+			);
+		}
+		let scene_ts = if self.timing == Timing::Off || has_effect {
 			None
 		} else {
 			self.timestamp_profiler
@@ -1891,17 +1978,19 @@ impl Renderer {
 					let hdr_view = self
 						.rdg_pool
 						.view(slot_to_pool[compiled.resource_slots[&hdr_res]]);
-					record_pass_inner(
-						self.attachments.as_ref().expect("attachments prepared"),
-						&self.instances,
-						&self.shadows,
-						&self.shared.no_morphs,
-						&mut encoder,
-						hdr_view,
-						0..views.len(),
-						&frame,
-						scene_ts,
-					);
+					if !has_effect {
+						record_pass_inner(
+							self.attachments.as_ref().expect("attachments prepared"),
+							&self.instances,
+							&self.shadows,
+							&self.shared.no_morphs,
+							&mut encoder,
+							hdr_view,
+							0..views.len(),
+							&frame,
+							scene_ts,
+						);
+					}
 					let profiler = if self.timing == Timing::Off {
 						None
 					} else {
@@ -1925,7 +2014,7 @@ impl Renderer {
 						&self.world.settings.post_process,
 						profiler,
 					);
-				} else {
+				} else if !has_effect {
 					record_pass_inner(
 						self.attachments.as_ref().expect("attachments prepared"),
 						&self.instances,
@@ -2226,6 +2315,7 @@ impl Renderer {
 
 		self.attachments = Some(Attachments {
 			key,
+			store_depth: false,
 			color: (samples > 1).then(|| texture("leptoskit_3d samples", format)),
 			depth: texture("leptoskit_3d depth", depth_format),
 		});
@@ -2753,7 +2843,11 @@ fn record_pass_inner(
 			view: &attachments.depth,
 			depth_ops: Some(wgpu::Operations {
 				load: wgpu::LoadOp::Clear(1.0),
-				store: wgpu::StoreOp::Discard,
+				store: if attachments.store_depth {
+					wgpu::StoreOp::Store
+				} else {
+					wgpu::StoreOp::Discard
+				},
 			}),
 			stencil_ops: frame.use_stencil.then_some(wgpu::Operations {
 				load: wgpu::LoadOp::Clear(0),
