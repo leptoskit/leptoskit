@@ -285,6 +285,9 @@ pub enum Error {
 	/// The window or canvas the game runs in could not be opened or watched.
 	#[error("the game's window failed: {0}")]
 	Window(String),
+	/// The file of a font is not one the interface can be drawn in.
+	#[error("the font cannot be used: {0}")]
+	Font(#[from] leptoskit_canvas::FontError),
 	/// The 3D scene refused a model.
 	#[error("the scene refused a model: {0}")]
 	Scene(String),

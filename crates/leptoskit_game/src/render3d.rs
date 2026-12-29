@@ -22,7 +22,6 @@ use crate::ecs::hash::FastMap;
 use crate::inbox::GameSender;
 use crate::interpolate::Placement;
 use crate::overlay;
-use crate::raster::DrawList;
 use crate::scene_sync::PaintPanel;
 use crate::world::World;
 
@@ -360,12 +359,7 @@ impl WorldUiSurface {
 			return;
 		}
 
-		let overlay = overlay::read(&self.surface);
-		let list = DrawList {
-			rects: overlay.rects,
-			glyphs: overlay.glyphs,
-			..DrawList::default()
-		};
+		let list = overlay::read(&self.surface).into_draw_list();
 		*painted = Some(Arc::new(Asset::textured_quad(
 			1.0,
 			1.0,
@@ -620,11 +614,7 @@ mod native_impl {
 				let overlay = overlay::read(surface);
 
 				if !overlay.is_empty() {
-					let list = DrawList {
-						rects: overlay.rects,
-						glyphs: overlay.glyphs,
-						..DrawList::default()
-					};
+					let list = overlay.into_draw_list();
 					let interface = paint_interface(&mut self.canvas, &list, width, height);
 					alpha_over(&mut rgba, &interface);
 				}
@@ -637,7 +627,7 @@ mod native_impl {
 	/// Draws `list` with the GPU, or on the CPU when the GPU refuses.
 	fn paint_interface(
 		canvas: &mut leptoskit_canvas::Renderer,
-		list: &DrawList,
+		list: &raster::DrawList,
 		width: u32,
 		height: u32,
 	) -> Vec<u8> {

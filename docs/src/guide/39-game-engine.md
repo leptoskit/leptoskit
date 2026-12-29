@@ -73,7 +73,18 @@ fn main() -> Result<(), leptoskit::game::Error> {
 }
 ```
 
-`hud` draws leptoskit components over the picture from what the world holds. `View`, `Text`, and `Button` are drawn; other components take their place, but only their background colour and text are painted. Text has one weight and one typeface, corners are square, and a button's label starts at its left edge.
+`hud` draws leptoskit components over the picture from what the world holds. `View`, `Text`, and `Button` are drawn; other components take their place, but only their background colour and text are painted. Corners are square.
+
+Text in a window follows its size, line height, and alignment classes, wraps to its box, and is sharp on any display. All of it has one typeface and one weight, so `font-bold`, `italic`, and `font-mono` change nothing. That typeface is Skribble Noto, with the letters of Western and Central Europe and of West African languages such as Efik, Igbo, and Yoruba. A letter with a tone mark that Unicode has no single character for, such as `ọ́`, has its mark a little out of place for now. Pictures drawn without a window, with `GameRenderer3d::render_frame` or `leptoskit game`, and panels in the world (`WorldUiSurface`) still have plain letters of one size.
+
+To write in a typeface of your own, give the window its TrueType file (`.ttf`):
+
+```rust
+GameWindow::new(app)
+	.font(include_bytes!("../assets/Lettering.ttf"))?
+	.hud(|world| hud(world))
+	.run()
+```
 
 The window builds this interface again in every frame, so that it always shows the world as it is. Wrap the parts that seldom change in `Element::memo`, with the values they show. A part is then left as it is until one of its values changes:
 

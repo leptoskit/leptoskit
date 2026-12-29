@@ -36,6 +36,7 @@ use super::Outcome;
 use super::Presenter;
 use super::Running;
 use super::hud::Hud;
+use super::lettering::Lettering;
 use crate::Error;
 use crate::ecs::GameApp;
 use crate::inbox::GameSender;
@@ -107,6 +108,7 @@ pub struct GameWindow {
 	size: (f64, f64),
 	vsync: bool,
 	hud: Option<HudView>,
+	lettering: Option<Lettering>,
 	on_event: Option<EventHook>,
 }
 
@@ -120,6 +122,7 @@ impl GameWindow {
 			size: (1280.0, 720.0),
 			vsync: true,
 			hud: None,
+			lettering: None,
 			on_event: None,
 		}
 	}
@@ -158,10 +161,39 @@ impl GameWindow {
 	/// its release reaches [`Self::on_event`]. A button can send the game a
 	/// message, for it to read from its [`Input`](crate::Input), with
 	/// [`post`](crate::post) or a [`GameSender`].
+	///
+	/// Text is as large as its classes say, in points, and sharp on every
+	/// display. All of it is in one face: see [`Self::font`].
 	#[must_use]
 	pub fn hud(mut self, view: impl Fn(&World) -> Element + 'static) -> Self {
 		self.hud = Some(Box::new(view));
 		self
+	}
+
+	/// Writes the interface in the face of a TrueType file (`.ttf`).
+	///
+	/// Without one it is in Skribble Noto, which has the letters of Western and
+	/// Central Europe, and of West African languages such as Efik, Ibibio, Igbo,
+	/// and Yoruba. A character that the face lacks is drawn as the box it has for
+	/// that.
+	///
+	/// Bold and italic classes change nothing, and nor does a font class: the
+	/// interface has one face.
+	///
+	/// ```no_run
+	/// # use leptoskit_game::{GameApp, GameWindow};
+	/// # fn open(app: GameApp, file: &[u8]) -> Result<(), leptoskit_game::Error> {
+	/// GameWindow::new(app).font(file)?.run()
+	/// # }
+	/// ```
+	///
+	/// # Errors
+	///
+	/// [`Error::Font`] when it is no TrueType file. Fonts with cubic outlines
+	/// (`.otf`) and web fonts (`.woff2`) are not.
+	pub fn font(mut self, file: &[u8]) -> Result<Self, Error> {
+		self.lettering = Some(Lettering::new(file)?);
+		Ok(self)
 	}
 
 	/// Hands the game every window event its interface did not take, as winit
@@ -194,7 +226,9 @@ impl GameWindow {
 			} else {
 				wgpu::PresentMode::Immediate
 			},
-			hud: self.hud.map(Hud::new),
+			hud: self
+				.hud
+				.map(|view| Hud::new(view, self.lettering.unwrap_or_default())),
 			on_event: self.on_event,
 			open: None,
 			covered: false,
@@ -631,9 +665,8 @@ mod tests {
 		let heard = Rc::new(Cell::new(0));
 		let hear = Rc::clone(&heard);
 		host.on_event = Some(Box::new(move |_, _| hear.set(hear.get() + 1)));
-		let mut hud = Hud::new(Box::new(|_| {
-			Button("Play").class("w-full h-full").on_press(|| {})
-		}));
+		let play = |_: &World| Button("Play").class("w-full h-full").on_press(|| {});
+		let mut hud = Hud::new(Box::new(play), Lettering::default());
 		hud.resize((400, 300), 1.0);
 		hud.lay_out(host.game.world());
 		host.hud = Some(hud);
