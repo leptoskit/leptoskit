@@ -5,6 +5,8 @@ leptoskit_axum: minor
 leptoskit_cli: minor
 ---
 
+# Verify a live site with `lk verify live`
+
 Add end-to-end live web verification, Subresource Integrity (SRI), strict CSP, well-known verification routes, and RFC 9421 / RFC 9530 signed HTTP receipts:
 
 - `leptoskit_codepush::verify::receipts`: `wasm32`-compatible RFC 9530 `Content-Digest` and RFC 9421 Ed25519 HTTP Message Signatures with request-nonce binding and the explicit fail-closed `ReceiptMachine` state machine.
