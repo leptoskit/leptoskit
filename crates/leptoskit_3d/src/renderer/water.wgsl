@@ -20,10 +20,26 @@ struct Vertex {
     let instance=vertex/3u;
     let uv=vec2f(f32(i & 1u)*4.-1., f32(i & 2u)*2.-1.);
     if instance==0u { return Vertex(vec4f(uv,0.,1.),uv,0.,sky_flux); }
+    // A bead uses a single stretched billboard. Project a short
+    // exposure along the actual tangent of its falling trajectory.
+    let beads=u32(p.foam.w);
+    let bead_index=instance-1u;
+    if bead_index<beads {
+        let bead=p.spray[bead_index];
+        let clip=p.projection*vec4f(bead.shape.xyz,1.);
+        let travel=p.projection*vec4f(bead.velocity.xyz,0.);
+        let stretch=(travel.xy-clip.xy*travel.w/max(0.001,clip.w))*0.004;
+        let axis=stretch/max(0.00001,length(stretch));
+        let rows=transpose(p.projection);
+        let radius=vec2f(length(rows[0].xyz),length(rows[1].xyz))*bead.shape.w;
+        let offset=radius*uv+stretch*dot(uv,axis);
+        return Vertex(clip+vec4f(offset,0.,0.),uv,0.5,sky_flux);
+    }
     // 32 two-triangle sheets form the short crown. Eight ballistic
     // droplets carry on after the sheet falls back into the wave field.
-    let event=p.spray[(instance-1u)/72u];
-    let part=(instance-1u)%72u;
+    let sheet=bead_index-beads;
+    let event=p.spray[beads+sheet/72u];
+    let part=sheet%72u;
     let t=event.velocity.z;
     let radius=event.shape.z;
     let speed=min(2.5,abs(event.shape.w)*60.+0.23*length(event.velocity.xy));
@@ -92,17 +108,25 @@ fn contact(wall:vec3f, normal:vec3f, ray:vec3f, h:f32, pixel:f32, bed:vec3f, wav
     // the short waves here only for the few pixels the film can cover.
     let slope=waveslope+wind_slopes(bed.xz,pixel,p.motion.xy);
     let fine=(noise(bed.xz*24.-p.flecks.xy)-0.5)*min(1.,length(p.motion.zw)*1.2);
-    let bend=clamp(dot(slope,outwards.xz)*48.+fine*2.4,-1.,1.);
+    let bend=clamp(dot(slope,outwards.xz)*13.+fine,-1.,1.);
     let radius=max(0.0002,pixel*0.5);
-    let height=0.0035*smoothstep(-0.35,0.06,bend);
+    let height=0.00235+0.00115*bend;
     let cover=clamp((min(h+radius,height)-max(h-radius,0.))/(2.*radius),0.,1.);
     let film=normalize(vec3f(outwards.x,0.74+0.32*bend,outwards.z));
     let direction=reflect(ray,film);
-    let shine=outdoor_light(direction,0.1)*p.sky_tint.rgb;
-    let grazing=pow(1.-abs(dot(ray,outwards)),3.);
+    let sky=outdoor_light(direction,0.1)*p.sky_tint.rgb;
+    // A curved film reflects the bright sky over only part of a pixel.
+    // Resolve it near the eye and retain a glint towards the sun.
+    let resolved=smoothstep(0.4,2.1,height/radius);
     let exposure=smoothstep(0.01,0.32,direction.y);
-    let sun=sun_visibility(bed,outwards,(p.projection*vec4f(bed,1.)).w);
-    return mix(wall,shine,cover*(0.21+0.58*grazing)*exposure*(0.48+0.52*sun));
+    let glint=pow(max(0.,dot(direction,p.sun.xyz)),96.);
+    let beam=direct_light(bed,outwards)*glint;
+    // Under directional light most of the rim stays dark except
+    // where it reflects the sun. An overcast sky fills the whole arc.
+    let ambient=dot(sky,vec3f(1.));
+    let fill=ambient/max(0.0001,ambient+dot(p.sunlight.rgb,vec3f(0.21))*p.sun.w);
+    let coat=sky*(0.02+0.16*resolved*fill)+beam*0.14;
+    return mix(wall,wall*0.56+coat,cover*resolved*exposure);
 }
 
 fn coated(point:vec3f,base:vec3f,ray:vec3f,normal:vec3f)->vec3f {
@@ -179,6 +203,49 @@ fn wind_slopes(q:vec2f, footprint:f32, flow:vec2f) -> vec2f {
     return (low*(1.-smoothstep(0.018,0.13,footprint))+fine*0.49*(1.-smoothstep(0.005,0.041,footprint)))*amp;
 }
 
+// The simulation transports entrained air. Resolve its broken rims only
+// where a pixel can see them. Keep the cluster and bubble scales integral
+// multiples of the current's scroll rate so wrapping cannot shift the film.
+fn bubble_rims(q:vec2f, pixel:f32) -> f32 {
+    let id=floor(q);
+    let size=hash(id+7.);
+    let radius=0.075+0.26*size*size;
+    let offset=(vec2f(hash(id),hash(id+22.6))-0.5)*(0.92-2.*radius);
+    let d=fract(q)-0.5-offset;
+    let width=max(0.036,0.62*pixel);
+    let ring=1.-smoothstep(0.,width,abs(length(d)-radius));
+    let shine=0.4+0.6*smoothstep(-radius,radius,d.x-d.y);
+    let resolved=ring*shine*min(1.,0.077/width);
+    return mix(resolved,0.046,smoothstep(0.2,0.75,pixel));
+}
+
+// Trace the bubble pattern a short way back through the two tip
+// vortices. The field already transports the density and its envelope.
+fn trail(q:vec2f) -> vec2f {
+    var pos=q;
+    for(var i=0u;i<u32(p.gust.w);i++) {
+        let eddy=blade_eddy(q,p.strokes[i]);
+        if eddy.strength==0. {continue;}
+        let d=eddy.d;
+        let edge=(1.-smoothstep(1.,6.,dot(d,d)))*smoothstep(0.,0.65,eddy.across);
+        let angle=-eddy.angle*0.38*edge;
+        pos+=eddy.radius*(d*(cos(angle)-1.)+vec2f(-d.y,d.x)*sin(angle));
+    }
+    return pos*22.-p.flecks.xy;
+}
+
+fn wake_foam(q:vec2f, pixel:f32, air:f32) -> f32 {
+    let drift_uv=trail(q);
+    let cluster=noise(drift_uv)*0.64+noise(drift_uv*3.)*0.36;
+    let coverage=smoothstep(0.43,0.62,cluster+min(0.14,air*0.51));
+    let density=smoothstep(0.024,0.139,air)*coverage;
+    if density<0.001 {return 0.;}
+    let large=bubble_rims(drift_uv*4.,pixel*88.);
+    let small=bubble_rims(drift_uv*9.+5.4,pixel*198.);
+    let lace=1.-smoothstep(0.0,0.061,abs(cluster-0.59));
+    return density*min(1.,large+small*0.82+0.20*lace);
+}
+
 fn scene_reflection(point:vec3f,r:vec3f) -> vec4f {
     let dims=vec2f(textureDimensions(scene));
     var stride=0.052;
@@ -242,6 +309,11 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         }
         if dot(input.uv,input.uv)>1. {discard;}
         let rim=smoothstep(0.2,1.,dot(input.uv,input.uv));
+        if input.drop<1. {
+            let gleam=smoothstep(0.05,0.82,input.uv.y);
+            let light=outdoor_light(reflect(ray,vec3f(0.,1.,0.)),0.12);
+            return vec4f(light*(0.3+gleam*2.)+p.foam.rgb*illumination*gleam,0.32+0.24*rim+0.36*gleam);
+        }
         let flash=smoothstep(0.48,0.9,input.uv.y);
         return vec4f(mix(p.scatter.rgb,p.foam.rgb,0.16+0.84*flash)*illumination,0.16+0.21*rim+0.33*flash);
     }
@@ -297,7 +369,10 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     if footprint<0.13 {drift=current_and_clearance(flat.xz);}
     let wavelet=wind_slopes(point.xz,footprint,drift.xy);
     let capillary=post_slope(flat.xz,footprint);
-    let slope = -swell_wave.xy + ripple*inverseSqrt(1.+450.*slope2) + wavelet*(1.+1.2*chop) + capillary;
+    // Preserve the front face of a resolved crest. Suppress the
+    // staircase of sub-cell waves more strongly around still water.
+    let limit=mix(450.,46.,smoothstep(0.004,0.019,abs(interaction.x)));
+    let slope = -swell_wave.xy + ripple*inverseSqrt(1.+limit*slope2) + wavelet*(1.+1.2*chop) + capillary;
     // A reflection is pinned to its contact. Farther from the side,
     // small changes in slope move the reflected point through a longer
     // arc. Blend two wavelengths to avoid stretching a moving pattern.
@@ -381,11 +456,11 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     // the bent ray travels farther to reach the visible face. Estimate
     // that leg from its plane, bounded near silhouettes and tangencies.
     var path = depth / max(-refracted.y,0.1);
-    let side=up<0.45 && z<1.;
-    if side {
+    let side=select(1.-up,0.,z>=1.);
+    if side>0. {
         let distance=depth/max(-ray.y,0.05);
         let cosine=select(1.,abs(dot(ray,normal))/max(0.1,abs(dot(refracted,normal))),continuous);
-        path=max(path,distance*clamp(cosine,0.8,1.6));
+        path=mix(path,max(path,distance*clamp(cosine,0.8,1.6)),side);
     }
     // The macroscopic surface receives the sun on its horizontal area.
     // Only the transmitted share crosses into the water. For isotropic
@@ -398,7 +473,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     var transmitted=silt_color;
     // For an upright face, also attenuate the incident light over the
     // shortest path down. Only the return leg affects the screen lookup.
-    let attenuation=(path+select(0.,depth,side))*p.absorption.rgb;
+    let attenuation=(path+depth*side)*p.absorption.rgb;
     // Skip both dependent reads once all three channels transmit < 0.1%.
     if any(attenuation<vec3f(6.908)) {
         // A bent ray can miss the image. Cross-fade to the undistorted
@@ -409,14 +484,18 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         let weight=smoothstep(0.,0.045,min(edge.x,edge.y));
         let hit = position(bent,textureLoad(depths,vec2i(bent*dims),0));
         // Reject the unrelated bright bed behind a narrow obstacle.
-        let matches=!side || abs(hit.y-bed.y)<0.035+depth*0.45;
-        let below = mix(base,textureSampleLevel(scene,linear,bent,0.).rgb,select(0.,weight,hit.y<level && matches));
+        // Blend continuously at the silhouette. A binary rejection
+        // cuts a bright blade in two as its projected depth changes.
+        let tolerance=0.035+depth*0.45;
+        let reject=side*smoothstep(tolerance*0.4,tolerance,abs(hit.y-bed.y));
+        let strength=weight*(1.-reject)*smoothstep(0.,0.012,level-hit.y);
+        let below = mix(base,textureSampleLevel(scene,linear,bent,0.).rgb,strength);
         // A rising wave converges the transmitted bundle. Approximate
         // the local focusing from the resolved slope and its phase.
         let crest=dot(wavelet+capillary*0.52+crest_slope*0.32,p.sun.xz)+swell_wave.z;
         let caustic=clamp(crest*12.,-0.5,0.9);
         let direct=incident/max(vec3f(0.01),input.sky_flux+incident);
-        let lit_bed=max(below-air.rgb,vec3f(0.))*undo*(1.+caustic*direct*smoothstep(0.,0.045,depth));
+        let lit_bed=max(below-air.rgb,vec3f(0.))*undo*(1.+caustic*direct*up*smoothstep(0.,0.045,depth));
         transmitted=mix(silt_color,lit_bed*p.bed_tint.rgb,exp(-attenuation));
     }
     if interaction.w < -0.001 {
@@ -452,8 +531,8 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         let weight=smoothstep(0.75,0.9,nh)*(1.-smoothstep(0.019,0.055,footprint));
         water+=sun*f*min(0.39,d/(4.*max(0.08,-ray.y)))*weight*0.29;
     }
-    if interaction.z > 0.02 {
-        water = mix(water,p.foam.rgb*illumination,interaction.z*smoothstep(0.25,0.79,noise(point.xz*132.)));
+    if interaction.z > 0.024 {
+        water = mix(water,p.foam.rgb*illumination,wake_foam(point.xz,footprint,interaction.z));
     }
 
     if depth < 0.055 {

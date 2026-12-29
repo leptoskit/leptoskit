@@ -56,3 +56,29 @@ fn masked(q:vec2f)->bool {
     }
     return false;
 }
+
+// The field transports air concentration. The surface turns the fine
+// bubble rims through the same angle, without another history texture.
+struct Eddy {
+    d:vec2f, axis:vec2f, spin:f32, radius:f32, strength:f32,
+    angle:f32, across:f32,
+}
+
+fn blade_eddy(q:vec2f,stroke:Impact) -> Eddy {
+    let t=stroke.velocity.z;
+    let speed=length(stroke.velocity.xy);
+    let axis=stroke.velocity.xy/speed;
+    let lateral=vec2f(-axis.y,axis.x);
+    let radius=max(3.*p.region.z/p.region.w,stroke.shape.z);
+    let decay=exp(-1.1*t);
+    let drift=min(1.5,speed)*(1.-decay);
+    let centre=stroke.shape.xy+p.motion.xy*t+axis*0.24*drift;
+    let delta=(q-centre)/radius;
+    if dot(delta,delta)>25. {return Eddy();}
+    let across=dot(delta,lateral);
+    let side=select(-1.,1.,across>0.);
+    let d=delta-side*lateral*(1.+0.22*t);
+    let core=side/(0.44+dot(d,d));
+    let strength=min(1.,speed*0.67)*decay;
+    return Eddy(d,axis,core,radius,strength,core*drift/radius,abs(across));
+}

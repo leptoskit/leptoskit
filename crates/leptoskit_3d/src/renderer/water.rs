@@ -59,6 +59,8 @@ use wgpu::TextureUsages as Usage;
 
 const GRAVITY: f32 = 9.81;
 const SPRAY_LIMIT: usize = 32;
+const MAX_BEAD_RADIUS: f32 = 0.006;
+const MAX_RELEASE_SPEED: f32 = 4.;
 const STROKE_LIMIT: usize = 4;
 const STROKE_LIFETIME: f32 = 3.;
 const DROPS: u32 = 8;
@@ -189,6 +191,7 @@ pub struct Water {
 	quality: Quality,
 	optics: Optics,
 	spray: Vec<Impact>,
+	drips: Vec<simulation::Drip>,
 	strokes: Vec<Impact>,
 	field: Option<Field>,
 	targets: Option<Targets>,
@@ -252,6 +255,7 @@ impl Water {
 			targets: None,
 			field: None,
 			spray: Vec::with_capacity(SPRAY_LIMIT),
+			drips: Vec::new(),
 			strokes: Vec::new(),
 		}
 	}
@@ -361,7 +365,9 @@ impl Water {
 				if !field.push(**d, (self.elapsed % 128.) as f32) {
 					return false;
 				}
-				if d.speed.abs() > SPLASH_THRESHOLD && self.spray.len() < SPRAY_LIMIT {
+				if d.speed.abs() > SPLASH_THRESHOLD
+					&& self.spray.len() + self.drips.len() < SPRAY_LIMIT
+				{
 					self.spray
 						.push(*field.pending.last().expect("accepted contact"));
 				}
@@ -369,6 +375,41 @@ impl Water {
 				true
 			})
 			.count()
+	}
+
+	/// Release one bead from a moving object in metres and metres per second.
+	/// Give the actual point of release on the wet edge. On landing it
+	/// makes a small ring. The 32 spray slots are shared with splashes.
+	/// Release within 3 m above the mean level. Radius is capped at 6 mm
+	/// and velocity at 4 m/s per axis. Returns false for invalid releases,
+	/// outside the interaction field or when all slots are in use.
+	pub fn drip(&mut self, position: Vec3, velocity: Vec3, radius: f32) -> bool {
+		let Some(field) = &self.field else {
+			return false;
+		};
+
+		let at = Vec2::new(position.x, position.z);
+
+		if self.spray.len() + self.drips.len() >= SPRAY_LIMIT
+			|| !position.is_finite()
+			|| !velocity.is_finite()
+			|| !radius.is_finite()
+			|| radius <= 0.
+			|| !(0. ..=3.).contains(&(position.y - self.level))
+			|| (at - field.center).abs().max_element() > field.width * 0.5
+		{
+			return false;
+		}
+
+		self.drips.push(simulation::Drip {
+			position,
+			velocity: velocity.clamp(
+				Vec3::splat(-MAX_RELEASE_SPEED),
+				Vec3::splat(MAX_RELEASE_SPEED),
+			),
+			radius: radius.min(MAX_BEAD_RADIUS),
+		});
+		true
 	}
 
 	/// Shed two counter-rotating eddies as a blade leaves the water.
@@ -409,32 +450,37 @@ impl Water {
 
 	/// Advances surface motion and lets the wet band recede by 2 mm/s.
 	pub fn advance(&mut self, seconds: f32) {
-		if seconds.is_finite() && seconds > 0. {
-			let delta = seconds.min(1.);
-			self.elapsed += f64::from(delta);
-
-			for pool in &mut self.pools[..self.pool_count] {
-				pool.w = (pool.w + delta).min(POOL_LIFETIME);
-			}
-
-			if let Some(field) = &mut self.field {
-				field.elapsed = (field.elapsed + seconds).min(4. / 60.);
-
-				for event in &mut self.spray {
-					let age = event.velocity.z;
-					event.velocity.z += delta;
-					event.reentry(field, age, event.velocity.z);
-				}
-			}
-
-			self.spray.retain(|e| e.velocity.z < DROP_LIFETIME);
-
-			self.strokes.retain_mut(|stroke| {
-				stroke.velocity.z += delta;
-				stroke.velocity.z < STROKE_LIFETIME
-			});
-			self.high_mark = (self.high_mark - DRYING_RATE * seconds).max(self.level);
+		if !seconds.is_finite() || seconds <= 0. {
+			return;
 		}
+
+		let delta = seconds.min(1.);
+		self.elapsed += f64::from(delta);
+
+		for pool in &mut self.pools[..self.pool_count] {
+			pool.w = (pool.w + delta).min(POOL_LIFETIME);
+		}
+
+		if let Some(field) = &mut self.field {
+			field.elapsed = (field.elapsed + seconds).min(4. / 60.);
+
+			self.drips
+				.retain_mut(|drop| drop.advance(field, self.level, delta));
+
+			for event in &mut self.spray {
+				let age = event.velocity.z;
+				event.velocity.z += delta;
+				event.reentry(field, age, event.velocity.z);
+			}
+		}
+
+		self.spray.retain(|e| e.velocity.z < DROP_LIFETIME);
+
+		self.strokes.retain_mut(|stroke| {
+			stroke.velocity.z += delta;
+			stroke.velocity.z < STROKE_LIFETIME
+		});
+		self.high_mark = (self.high_mark - DRYING_RATE * seconds).max(self.level);
 	}
 
 	/// Adds a water-filled footprint to the wet band. Size is the length
@@ -501,7 +547,15 @@ impl Water {
 		let inv = eye.view.inverse();
 		let sun = light_toward(&light, &inv);
 		let mut spray = [Impact::zeroed(); SPRAY_LIMIT];
-		spray[..self.spray.len()].copy_from_slice(&self.spray);
+		// The first entries are single beads, the rest whole splashes.
+		let (beads, splashes) = spray.split_at_mut(self.drips.len());
+
+		for (record, drop) in beads.iter_mut().zip(&self.drips) {
+			record.shape = drop.position.extend(drop.radius);
+			record.velocity = drop.velocity.extend(0.);
+		}
+
+		splashes[..self.spray.len()].copy_from_slice(&self.spray);
 
 		let mut strokes = [Impact::zeroed(); STROKE_LIMIT];
 		strokes[..self.strokes.len()].copy_from_slice(&self.strokes);
@@ -545,7 +599,7 @@ impl Water {
 				Vec4::new(grit.x, grit.y, glint.x, glint.y)
 			},
 			sediment: self.optics.sediment.extend(0.),
-			foam: self.optics.foam.extend(0.),
+			foam: self.optics.foam.extend(self.drips.len() as f32),
 			scum: self.optics.scum.extend(0.),
 			bed_tint: self.optics.bed_tint.extend(0.),
 			sky_tint: self.optics.sky_tint.extend(0.),
@@ -675,7 +729,11 @@ impl ScenePass for Water {
 			.is_some_and(|t| t.surface.sim.is_some());
 		let params = self.params(eye, mirror, light, simulated);
 		self.tracked = 0;
-		let count = if simulated { self.spray.len() } else { 0 };
+		let triangles = if simulated {
+			self.spray.len() as u32 * SPLASH_TRIANGLES + self.drips.len() as u32
+		} else {
+			0
+		};
 		let targets = self.targets.as_mut().expect("prepared water targets");
 
 		gpu.queue()
@@ -690,6 +748,7 @@ impl ScenePass for Water {
 			(Some(field), None) => {
 				field.pending.clear();
 				self.spray.clear();
+				self.drips.clear();
 			}
 			_ => {}
 		}
@@ -766,7 +825,7 @@ impl ScenePass for Water {
 		});
 		pass.set_bind_group(0, &bindings[state], &[]);
 		pass.set_bind_group(1, frame.globals, &[0]);
-		pass.draw(0..3 * (1 + count as u32 * SPLASH_TRIANGLES), 0..1);
+		pass.draw(0..3 * (1 + triangles), 0..1);
 	}
 }
 
