@@ -544,6 +544,46 @@ mod tests {
 	}
 
 	#[test]
+	fn desktop_registrants_install_the_declared_fonts() {
+		let config: LeptoskitConfig = toml::from_str(
+			"[app]\nname = \"field\"\n\n[theme.fonts.hand]\nfaces = [\n\t{ file = \
+			 \"fonts/Regular.ttf\" },\n\t{ file = \"fonts/Bold.ttf\", weight = 700 },\n]\n",
+		)
+		.unwrap();
+
+		for target in [Target::Linux, Target::Windows, Target::Tui] {
+			let platform = target.platform();
+			let root = std::env::temp_dir()
+				.canonicalize()
+				.unwrap()
+				.join(format!("leptoskit-{platform}-fonts-{}", std::process::id()));
+			write(
+				&root.join(format!("{platform}/Cargo.toml")),
+				"# owned manifest",
+			)
+			.unwrap();
+			let registry = registry(&root, &format!("field_{platform}"));
+			let path = root.join(format!(".leptoskit/{platform}/registrant.rs"));
+			generate(&root, &config, &registry, target).unwrap();
+			let registrant = std::fs::read_to_string(&path).unwrap();
+			let draws_fonts = target != Target::Tui;
+
+			assert_eq!(
+				registrant.contains("leptoskit::native::fonts::install(fonts, folder)"),
+				draws_fonts,
+				"{platform}:\n{registrant}"
+			);
+			assert_eq!(
+				registrant.contains("fonts/Bold.ttf"),
+				draws_fonts,
+				"{platform}:\n{registrant}"
+			);
+
+			std::fs::remove_dir_all(root).unwrap();
+		}
+	}
+
+	#[test]
 	fn every_rust_host_finds_the_users_language() {
 		let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
 			.join("../leptoskit_plugin_localization/Cargo.toml");

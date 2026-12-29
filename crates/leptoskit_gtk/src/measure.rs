@@ -316,3 +316,6 @@ impl TextMeasurer for GtkTextMeasurer {
 		size
 	}
 }
+
+#[cfg(test)]
+mod font_tests;
