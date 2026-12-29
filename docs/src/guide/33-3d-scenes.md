@@ -111,7 +111,29 @@ The line is a slightly larger copy of each model drawn behind it, so it follows 
 
 ## Models
 
-Scenes load glTF 2.0: `.glb` files, or `.gltf` files with their buffers and images beside them or embedded. Meshes may be compressed with meshopt (`EXT_meshopt_compression`) and quantized (`KHR_mesh_quantization`), with texture coordinates scaled and offset by `KHR_texture_transform`, as `gltfpack` writes them. A material's textures share one transform: the first one found, starting from its base color texture. Skins, morph targets, and animations of transforms and morph weights (step, linear, and cubic spline) play; metallic-roughness, unlit, and emissive materials draw, with opaque, masked, and blended alpha; textures are PNG or JPEG. A file that needs any other required extension, such as Draco, fails to load with an event that says which.
+Scenes load glTF 2.0: `.glb` files, or `.gltf` files with their buffers and images beside them or embedded. Meshes may be compressed with meshopt (`EXT_meshopt_compression`) and quantized (`KHR_mesh_quantization`), with texture coordinates scaled and offset by `KHR_texture_transform`, as `gltfpack` writes them. A material's textures share one transform: the first one found, starting from its base color texture. Skins, morph targets, and animations of transforms and morph weights (step, linear, and cubic spline) play; metallic-roughness, unlit, and emissive materials draw, with opaque, masked, and blended alpha. A file that needs any other required extension, such as Draco, fails to load with an event that says which.
+
+### Textures
+
+Textures are PNG, JPEG, or KTX2. PNG and JPEG work everywhere, and the engine makes their smaller copies (mips) for you: leaves and hair keep their fullness from afar, and glossy bumps don't sparkle.
+
+KTX2 textures stay compressed on the GPU, so they load faster and take about a quarter of the memory. The GPU has to know the format, and a phone doesn't know a desktop's:
+
+| Platform       | Colour and surface       | Normal maps              |
+| -------------- | ------------------------ | ------------------------ |
+| macOS          | BC7 or ASTC              | BC5 or ASTC              |
+| Windows, Linux | BC7                      | BC5                      |
+| iOS, Android   | ASTC                     | ASTC                     |
+| Web            | as the computer or phone | as the computer or phone |
+
+A material whose texture the GPU can't read is drawn in its plain colour, and the log names the texture. BC5 normal maps work everywhere, because the engine unpacks them where the GPU can't.
+
+The engine uses the mips in a KTX2 file as they are, so the tool that writes them has to do two things:
+
+- Average colours as light, not as the sRGB values in the file. Otherwise fine patterns get darker from afar.
+- For a cut-out material (`alphaMode` `MASK`), scale each mip's alpha so that the same share of it passes the cutoff. Otherwise leaves, nets, and eyebrows thin out and vanish from afar.
+
+Base colour and emissive textures are always read as sRGB and all others as plain numbers, as glTF says, even if the KTX2 file is labelled differently. Normal maps need only red and green, with green pointing up.
 
 A model loaded by several scenes, or spawned many times, is read and uploaded to the GPU once. Identical static parts draw together in one call.
 
@@ -141,4 +163,4 @@ A scene may hold 4,096 nodes and refer to 64 models; an app may hold 16 scenes. 
 
 All scene operations (`set_style`, `set_ink`, `ease_transform`, `play` with `fade_easing` or `phase`, and relief-print styles) share the `VERSION = 1` wire format.
 
-Not supported yet: ink lines along open edges and around alpha-masked or blended parts, more than one light, image-based lighting from the camera, textures other than PNG and JPEG, a different `KHR_texture_transform` for each texture of one material, texture coordinates beyond the first set, and stereo through multiview.
+Not supported yet: ink lines along open edges and around alpha-masked or blended parts, more than one light, image-based lighting from the camera, a different `KHR_texture_transform` for each texture of one material, texture coordinates beyond the first two sets, and stereo through multiview.

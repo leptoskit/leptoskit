@@ -447,6 +447,7 @@ pub struct TextureBasisu {
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Image {
+	pub name: Option<String>,
 	pub uri: Option<String>,
 	pub mime_type: Option<String>,
 	pub buffer_view: Option<usize>,

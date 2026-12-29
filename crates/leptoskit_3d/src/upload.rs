@@ -2,16 +2,15 @@
 //! targets packed into a texture, its textures, and its materials. One copy
 //! per device serves every instance in every scene.
 
-use std::collections::HashMap;
-
 use wgpu::util::DeviceExt as _;
 
 use crate::asset::AlphaMode;
 use crate::asset::Asset;
-use crate::asset::Image;
-use crate::asset::SamplerDesc;
-use crate::asset::TextureRef;
 use crate::gpu::Shared;
+use crate::mips::Cover;
+use crate::mips::TextureUse;
+use crate::textures::Spread;
+use crate::textures::Textures;
 
 pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Depth-stencil format used only when relief-print paper knockout is active.
@@ -81,116 +80,8 @@ pub(crate) struct GpuAsset {
 	/// Raw morph texture view for Modern GPU compute skinning pre-pass.
 	pub morphs_view: Option<wgpu::TextureView>,
 	pub materials: Vec<GpuMaterial>,
-}
-
-/// Halves an RGBA8 image with a box filter.
-fn half_size(image: &Image) -> Image {
-	let width = (image.width / 2).max(1);
-	let height = (image.height / 2).max(1);
-	let mut pixels = vec![0; (width * height * 4) as usize];
-
-	for y in 0..height {
-		for x in 0..width {
-			for channel in 0..4 {
-				let mut sum = 0_u32;
-
-				for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-					let sx = (x * 2 + dx).min(image.width - 1);
-					let sy = (y * 2 + dy).min(image.height - 1);
-					sum +=
-						u32::from(image.pixels[((sy * image.width + sx) * 4 + channel) as usize]);
-				}
-
-				pixels[((y * width + x) * 4 + channel) as usize] = (sum / 4) as u8;
-			}
-		}
-	}
-
-	Image {
-		width,
-		height,
-		pixels,
-		ktx2: None,
-	}
-}
-
-fn upload_image(
-	device: &wgpu::Device,
-	queue: &wgpu::Queue,
-	caps: &leptoskit_gpu::Capabilities,
-	image: &Image,
-) -> wgpu::TextureView {
-	if let Some(ktx2) = &image.ktx2
-		&& let Some(view) = ktx2.upload(device, queue, caps)
-	{
-		return view;
-	}
-	let mips = 32 - image.width.max(image.height).leading_zeros();
-	let texture = device.create_texture(&wgpu::TextureDescriptor {
-		label: Some("leptoskit_3d texture"),
-		size: wgpu::Extent3d {
-			width: image.width,
-			height: image.height,
-			depth_or_array_layers: 1,
-		},
-		mip_level_count: mips,
-		sample_count: 1,
-		dimension: wgpu::TextureDimension::D2,
-		format: wgpu::TextureFormat::Rgba8Unorm,
-		usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-		view_formats: &[],
-	});
-	let mut level = image.clone();
-	// If a compressed KTX2 texture was unsupported on this adapter, fall back to a 1x1 white texel.
-	if level.pixels.len() != (level.width as usize) * (level.height as usize) * 4 {
-		level = Image {
-			width: 1,
-			height: 1,
-			pixels: vec![255; 4],
-			ktx2: None,
-		};
-	}
-	let actual_mips = if level.width == image.width && level.height == image.height {
-		mips
-	} else {
-		1
-	};
-
-	for mip in 0..actual_mips {
-		queue.write_texture(
-			wgpu::TexelCopyTextureInfo {
-				texture: &texture,
-				mip_level: mip,
-				origin: wgpu::Origin3d::ZERO,
-				aspect: wgpu::TextureAspect::All,
-			},
-			&level.pixels,
-			wgpu::TexelCopyBufferLayout {
-				offset: 0,
-				bytes_per_row: Some(level.width * 4),
-				rows_per_image: None,
-			},
-			wgpu::Extent3d {
-				width: level.width,
-				height: level.height,
-				depth_or_array_layers: 1,
-			},
-		);
-
-		if mip + 1 < actual_mips {
-			level = half_size(&level);
-		}
-	}
-
-	texture.create_view(&wgpu::TextureViewDescriptor::default())
-}
-
-fn address(mode: u8) -> wgpu::AddressMode {
-	match mode {
-		0 => wgpu::AddressMode::ClampToEdge,
-		2 => wgpu::AddressMode::MirrorRepeat,
-		_ => wgpu::AddressMode::Repeat,
-	}
+	/// How many of its images this GPU cannot read.
+	pub unreadable_textures: u32,
 }
 
 /// Packs morph deltas into one texel per vertex and target: position xyz
@@ -269,9 +160,8 @@ fn upload_morphs(
 impl GpuAsset {
 	/// Uploads an asset: one buffer each for its vertices, skins, and
 	/// indices, a texture of its morph deltas, and a bind group per
-	/// material. Images are uploaded once however many materials use them,
-	/// and a material's missing textures bind shared white or flat ones,
-	/// so every material binds the same layout.
+	/// material. Images are uploaded once for each way that materials read
+	/// them, however many do.
 	#[allow(clippy::too_many_lines)]
 	pub fn new(
 		device: &wgpu::Device,
@@ -337,19 +227,7 @@ impl GpuAsset {
 		);
 		let (morphs, morphs_view) = upload_morphs(device, queue, shared, asset);
 
-		let mut textures: HashMap<usize, wgpu::TextureView> = HashMap::new();
-		let mut samplers: HashMap<SamplerDesc, wgpu::Sampler> = HashMap::new();
-		let mut view = |slot: Option<TextureRef>,
-		                fallback: &wgpu::TextureView|
-		 -> wgpu::TextureView {
-			match slot {
-				Some(slot) => textures
-					.entry(slot.image)
-					.or_insert_with(|| upload_image(device, queue, caps, &asset.images[slot.image]))
-					.clone(),
-				None => fallback.clone(),
-			}
-		};
+		let mut textures = Textures::new(device, queue, caps, asset);
 		let mut materials = Vec::with_capacity(asset.materials.len());
 
 		for material in &asset.materials {
@@ -361,11 +239,31 @@ impl GpuAsset {
 				material.emissive_texture,
 			];
 
-			let mut mask = slots
+			let color = TextureUse::Color(material.alpha.into());
+			let glow = TextureUse::Color(Cover::Ignored);
+			let bound = [
+				textures.texture(slots[0], color),
+				textures.texture(slots[1], TextureUse::Data),
+				textures.texture(slots[2], TextureUse::Normal),
+				textures.texture(slots[3], TextureUse::Data),
+				textures.texture(slots[4], glow),
+			];
+
+			let mut mask = bound
 				.iter()
 				.enumerate()
-				.filter(|(_, slot)| slot.is_some())
+				.filter(|(_, texture)| texture.is_some())
 				.fold(0_u32, |acc, (index, _)| acc | (1 << index));
+			let mut spread = &shared.white;
+
+			match bound[2].as_ref().map(|normals| &normals.spread) {
+				Some(Spread::Blue) => mask |= 1 << 5,
+				Some(Spread::Beside(view)) => {
+					mask |= 1 << 6;
+					spread = view;
+				}
+				Some(Spread::Unknown) | None => {}
+			}
 
 			for (index, slot) in slots.iter().enumerate() {
 				if slot.is_some_and(|s| s.tex_coord == 1) {
@@ -460,39 +358,20 @@ impl GpuAsset {
 				.next()
 				.map(|slot| slot.sampler)
 				.unwrap_or_default();
-			let sampler = samplers
-				.entry(sampler_desc)
-				.or_insert_with(|| {
-					let filter = if sampler_desc.nearest {
-						wgpu::FilterMode::Nearest
-					} else {
-						wgpu::FilterMode::Linear
-					};
-
-					device.create_sampler(&wgpu::SamplerDescriptor {
-						label: Some("leptoskit_3d material"),
-						address_mode_u: address(sampler_desc.repeat_u),
-						address_mode_v: address(sampler_desc.repeat_v),
-						mag_filter: filter,
-						min_filter: filter,
-						mipmap_filter: wgpu::MipmapFilterMode::Linear,
-						..wgpu::SamplerDescriptor::default()
-					})
-				})
-				.clone();
-			let views = [
-				view(slots[0], &shared.white),
-				view(slots[1], &shared.white),
-				view(slots[2], &shared.flat_normal),
-				view(slots[3], &shared.white),
-				view(slots[4], &shared.white),
-			];
+			let sampler = textures.sampler(sampler_desc);
+			// An empty slot is never sampled, but every material binds the
+			// same layout.
+			let views = bound.iter().map(|texture| {
+				texture
+					.as_ref()
+					.map_or(&shared.white, |texture| &texture.view)
+			});
 			let mut entries = vec![wgpu::BindGroupEntry {
 				binding: 0,
 				resource: uniform.as_entire_binding(),
 			}];
 
-			for (index, view) in views.iter().enumerate() {
+			for (index, view) in views.enumerate() {
 				entries.push(wgpu::BindGroupEntry {
 					binding: index as u32 + 1,
 					resource: wgpu::BindingResource::TextureView(view),
@@ -502,6 +381,10 @@ impl GpuAsset {
 			entries.push(wgpu::BindGroupEntry {
 				binding: 6,
 				resource: wgpu::BindingResource::Sampler(&sampler),
+			});
+			entries.push(wgpu::BindGroupEntry {
+				binding: 7,
+				resource: wgpu::BindingResource::TextureView(spread),
 			});
 			materials.push(GpuMaterial {
 				bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -522,6 +405,7 @@ impl GpuAsset {
 			morphs,
 			morphs_view,
 			materials,
+			unreadable_textures: textures.unreadable(),
 		}
 	}
 }
@@ -587,19 +471,5 @@ mod tests {
 		assert_eq!(unpack(packed[0][0]), [1.0, -2.0]);
 		assert_eq!(unpack(packed[0][1]), [0.5, 0.0]);
 		assert_eq!(unpack(packed[0][2]), [1.0, -1.0]);
-	}
-
-	#[test]
-	fn images_halve_down_to_one_texel() {
-		let image = Image {
-			width: 3,
-			height: 2,
-			pixels: (0..24).map(|value| value as u8 * 10).collect(),
-			ktx2: None,
-		};
-		let half = half_size(&image);
-		assert_eq!((half.width, half.height), (1, 1));
-		let single = half_size(&half);
-		assert_eq!((single.width, single.height), (1, 1));
 	}
 }

@@ -355,10 +355,25 @@ impl Default for Material {
 /// A decoded image: either standard RGBA8 pixels or a pre-compressed/mipmapped KTX2 container.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Image {
+	/// What the file calls it, for messages. Empty when it has no name.
+	pub name: String,
 	pub width: u32,
 	pub height: u32,
 	pub pixels: Vec<u8>,
 	pub ktx2: Option<crate::ktx2::Ktx2Image>,
+}
+
+impl Image {
+	/// An image of RGBA pixels, 8 bits a channel.
+	pub fn from_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Self {
+		Self {
+			name: String::new(),
+			width,
+			height,
+			pixels,
+			ktx2: None,
+		}
+	}
 }
 
 /// A model loaded from a glTF file or built procedurally, decoded and ready to draw.

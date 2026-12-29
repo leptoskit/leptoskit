@@ -732,12 +732,9 @@ impl Asset {
 			(1, 1, vec![255, 255, 255, 255])
 		};
 
-		asset.images.push(crate::asset::Image {
-			width: img_w,
-			height: img_h,
-			pixels,
-			ktx2: None,
-		});
+		asset
+			.images
+			.push(crate::asset::Image::from_pixels(img_w, img_h, pixels));
 		asset.materials[0].base_color_texture = Some(crate::asset::TextureRef {
 			image: 0,
 			sampler: crate::asset::SamplerDesc::default(),

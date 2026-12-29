@@ -173,6 +173,31 @@ impl Ktx2Format {
 		}
 	}
 
+	/// The same layout with its colours stored as sRGB, or as plain numbers.
+	/// A format that comes in one kind only stays itself.
+	#[must_use]
+	pub const fn with_srgb(self, srgb: bool) -> Self {
+		match (self, srgb) {
+			(Self::Rgba8Unorm, true) => Self::Rgba8UnormSrgb,
+			(Self::Rgba8UnormSrgb, false) => Self::Rgba8Unorm,
+			(Self::Bc1RgbaUnorm, true) => Self::Bc1RgbaUnormSrgb,
+			(Self::Bc1RgbaUnormSrgb, false) => Self::Bc1RgbaUnorm,
+			(Self::Bc3RgbaUnorm, true) => Self::Bc3RgbaUnormSrgb,
+			(Self::Bc3RgbaUnormSrgb, false) => Self::Bc3RgbaUnorm,
+			(Self::Bc7RgbaUnorm, true) => Self::Bc7RgbaUnormSrgb,
+			(Self::Bc7RgbaUnormSrgb, false) => Self::Bc7RgbaUnorm,
+			(Self::Etc2Rgba8Unorm, true) => Self::Etc2Rgba8UnormSrgb,
+			(Self::Etc2Rgba8UnormSrgb, false) => Self::Etc2Rgba8Unorm,
+			(Self::Astc4x4Unorm, true) => Self::Astc4x4UnormSrgb,
+			(Self::Astc4x4UnormSrgb, false) => Self::Astc4x4Unorm,
+			(Self::Astc6x6Unorm, true) => Self::Astc6x6UnormSrgb,
+			(Self::Astc6x6UnormSrgb, false) => Self::Astc6x6Unorm,
+			(Self::Astc8x8Unorm, true) => Self::Astc8x8UnormSrgb,
+			(Self::Astc8x8UnormSrgb, false) => Self::Astc8x8Unorm,
+			_ => self,
+		}
+	}
+
 	/// Converts to the matching `wgpu::TextureFormat`.
 	#[cfg(feature = "renderer")]
 	#[must_use]
@@ -410,6 +435,51 @@ impl Ktx2Image {
 		out
 	}
 
+	/// The full size's x and y of a two-channel normal map, or `None` for any
+	/// other format.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn decode_bc5(&self) -> Option<Vec<[u8; 2]>> {
+		if self.format != Ktx2Format::Bc5RgUnorm {
+			return None;
+		}
+
+		let mut texels = vec![[0; 2]; (self.width * self.height) as usize];
+		let blocks = self.levels.first()?.data.as_chunks::<16>().0;
+
+		for (index, block) in blocks.iter().enumerate() {
+			let across = self.width.div_ceil(4) as usize;
+			let (left, top) = (index % across * 4, index / across * 4);
+			let (halves, _) = block.as_chunks::<8>();
+			let channels = [halves[0], halves[1]].map(decode_bc4_block);
+
+			for place in 0..16 {
+				let (x, y) = (left + place % 4, top + place / 4);
+
+				if x < self.width as usize && y < self.height as usize {
+					texels[y * self.width as usize + x] = channels.map(|channel| channel[place]);
+				}
+			}
+		}
+
+		Some(texels)
+	}
+
+	/// The full size of an uncompressed 8-bit texture, or `None` for any
+	/// other format.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn to_rgba8(&self) -> Option<crate::asset::Image> {
+		if self.format.with_srgb(false) != Ktx2Format::Rgba8Unorm {
+			return None;
+		}
+
+		let pixels = self.levels.first()?.data.clone();
+		Some(crate::asset::Image::from_pixels(
+			self.width,
+			self.height,
+			pixels,
+		))
+	}
+
 	/// Uploads all mip levels directly to `device` when `caps` supports `self.format`,
 	/// returning `None` if the GPU lacks the required block compression feature.
 	#[cfg(feature = "renderer")]
@@ -420,7 +490,21 @@ impl Ktx2Image {
 		queue: &wgpu::Queue,
 		caps: &Capabilities,
 	) -> Option<wgpu::TextureView> {
-		if !self.format.is_supported_by(caps) {
+		self.upload_as(self.format, device, queue, caps)
+	}
+
+	/// [`Self::upload`], reading the data as `format`, which must have the
+	/// same layout as the file's own: what a texture is for decides whether
+	/// it is sRGB, and files often have it wrong.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn upload_as(
+		&self,
+		format: Ktx2Format,
+		device: &wgpu::Device,
+		queue: &wgpu::Queue,
+		caps: &Capabilities,
+	) -> Option<wgpu::TextureView> {
+		if !format.is_supported_by(caps) {
 			return None;
 		}
 
@@ -439,7 +523,7 @@ impl Ktx2Image {
 			mip_level_count: mips,
 			sample_count: 1,
 			dimension: wgpu::TextureDimension::D2,
-			format: self.format.wgpu_format(),
+			format: format.wgpu_format(),
 			usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
 			view_formats: &[],
 		});
@@ -474,6 +558,26 @@ impl Ktx2Image {
 	}
 }
 
+/// The sixteen values of a BC4 block, row by row: two ends, and a 3-bit step
+/// between them for each value.
+#[cfg(feature = "renderer")]
+fn decode_bc4_block(block: [u8; 8]) -> [u8; 16] {
+	let [first, second] = [u32::from(block[0]), u32::from(block[1])];
+	let steps = if first > second { 7 } else { 5 };
+	let palette: [u8; 8] = std::array::from_fn(|index| match index as u32 {
+		0 => block[0],
+		1 => block[1],
+		6 if steps == 5 => 0,
+		7 if steps == 5 => u8::MAX,
+		index => {
+			let far = index - 1;
+			(((steps - far) * first + far * second + steps / 2) / steps) as u8
+		}
+	});
+	let codes = u64::from_le_bytes(block) >> 16;
+	std::array::from_fn(|place| palette[(codes >> (place * 3) & 7) as usize])
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -501,6 +605,68 @@ mod tests {
 		assert_eq!(bc7.format, Ktx2Format::Bc7RgbaUnorm);
 		assert_eq!(bc7.levels[0].data.len(), 64);
 		assert_eq!(bc7.levels[1].data.len(), 16);
+	}
+
+	#[test]
+	fn bc5_blocks_decode_to_their_two_channels() {
+		// Red runs down from 210 to 0 in eight steps, green is the form with
+		// 0 and 255 as extra steps.
+		let codes = |codes: [u64; 16]| {
+			codes
+				.iter()
+				.enumerate()
+				.fold(0_u64, |bits, (place, code)| bits | code << (place * 3))
+		};
+		let block = |ends: [u8; 2], places: [u64; 16]| {
+			let mut bytes = (codes(places) << 16).to_le_bytes();
+			bytes[..2].copy_from_slice(&ends);
+			bytes
+		};
+		let red = block([210, 0], [0, 2, 3, 4, 5, 6, 7, 1, 0, 0, 0, 0, 0, 0, 0, 1]);
+		let green = block([10, 110], [6, 7, 0, 1, 2, 3, 4, 5, 0, 0, 0, 0, 0, 0, 0, 7]);
+		let bytes = [red, green].concat();
+		// Five texels by one: the second block's other three columns and
+		// rows are padding.
+		let bytes = Ktx2Image::encode(
+			5,
+			1,
+			Ktx2Format::Bc5RgUnorm,
+			&[&[bytes.clone(), bytes].concat()],
+		);
+		let texels = Ktx2Image::parse(&bytes).unwrap().decode_bc5().unwrap();
+		assert_eq!(
+			texels,
+			[[210, 0], [180, 255], [150, 10], [120, 110], [210, 0]]
+		);
+
+		let red = decode_bc4_block(red);
+		assert_eq!(
+			red,
+			[
+				210, 180, 150, 120, 90, 60, 30, 0, 210, 210, 210, 210, 210, 210, 210, 0
+			]
+		);
+		let green = decode_bc4_block(green);
+		assert_eq!(
+			green,
+			[
+				0, 255, 10, 110, 30, 50, 70, 90, 10, 10, 10, 10, 10, 10, 10, 255
+			]
+		);
+	}
+
+	#[test]
+	fn every_format_has_a_kind_for_colour_and_one_for_numbers() {
+		for code in 0..200 {
+			let Some(format) = Ktx2Format::from_vk_format(code) else {
+				continue;
+			};
+			let (srgb, plain) = (format.with_srgb(true), format.with_srgb(false));
+			assert_eq!(srgb.block_info(), plain.block_info(), "{format:?}");
+			assert_eq!(srgb.with_srgb(false), plain, "{format:?}");
+			assert!(format == srgb || format == plain, "{format:?}");
+			assert!(!plain.wgpu_format().is_srgb(), "{format:?}");
+		}
 	}
 
 	#[test]
