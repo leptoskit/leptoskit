@@ -101,6 +101,18 @@ impl Pose {
 		}));
 	}
 
+	/// How the bone at `index` is turned in the model's space.
+	pub fn turn_of(&self, body: &Body, index: usize) -> Quat {
+		std::iter::successors(Some(index), |bone| body.bones[*bone].parent)
+			.fold(Quat::IDENTITY, |below, bone| self.turns[bone] * below)
+			.normalize()
+	}
+
+	/// Where the bone at `index` is in the model's space, in metres.
+	pub fn place_of(&self, body: &Body, index: usize) -> Vec3 {
+		self.bone_to_model(body, index).w_axis.truncate()
+	}
+
 	/// The matrix from the bone at `index` to the model's space, in the file's
 	/// own units.
 	pub fn bone_to_model(&self, body: &Body, index: usize) -> Mat4 {

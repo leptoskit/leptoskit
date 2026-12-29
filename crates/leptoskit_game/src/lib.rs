@@ -97,6 +97,7 @@ pub use character::Character;
 pub use character::CharacterPlugin;
 pub use character::Cue;
 pub use character::Footing;
+pub use character::Gaze;
 pub use character::LegNames;
 pub use character::Motion;
 pub use character::Motions;

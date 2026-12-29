@@ -364,6 +364,26 @@ It stays out of the way of your motions. It fades as soon as a motion that goes 
 
 The bones it moves are the ones Unreal's skeletons call `spine_01`, `clavicle_l`, `neck_01`, `head`, and `eye_l`. Name others in `BodyNames`. Bones your model does not have are left out, and a face without bones for its eyes looks about with the shapes `eyeLookInLeft`, `eyeLookUpLeft`, and so on.
 
+### Look at things
+
+People who never look at each other seem to be in different games. Tell a character what to look at, and they do it the way people do: the eyes jump there, the head follows, and the chest helps when it is far to the side.
+
+```rust
+dad.look_at(Vec3::new(4.0, 1.2, 0.0)); // a place in the world
+dad.look_at(boy); // into his eyes, wherever he goes
+dad.look_at(Gaze::at_bone(boy, "hand_r")); // at what he does with his hands
+dad.look_freely(); // that is enough
+```
+
+Say it once. The look follows an entity by itself, and it begins, changes, and ends softly. While it lasts, the eyes jump about on the target a little, as real eyes do. A look that goes far comes with a blink. Something behind them, or something that is gone, they leave alone until they can see it.
+
+It goes on top of any motion, so someone can walk past and keep looking. Two settings change how much of it there is:
+
+- `Gaze::at(boy).weight(0.5)` turns everything only half of the way from where the motion has it. Use it to keep some of what a performer did with their head.
+- `Gaze::at(boy).chest(0.0)` leaves the chest out, for someone whose hands hold on to something. They cannot see as far to the side then.
+
+The eyes are the bones `eye_l` and `eye_r`, or what `BodyNames::eyes` says. A model without them turns its eyes by the shapes `eyeLookInLeft`, `eyeLookOutLeft`, `eyeLookUpLeft`, `eyeLookDownLeft`, and the same on the right. The angles suit people, so an animal will turn its head like one.
+
 ### Faces
 
 A face in a model is a set of shapes, called morph targets: a jaw that drops, a corner of the mouth that rises. Models made for face capture name them the way ARKit does, such as `jawOpen` and `mouthSmileLeft`. A clip that moves them plays on a `Character` like the rest of it.

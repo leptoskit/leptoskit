@@ -8,6 +8,7 @@ use std::process::Command;
 use std::process::Stdio;
 use std::sync::Arc;
 
+use glam::Quat;
 use glam::Vec3;
 use leptoskit_3d::Asset;
 use leptoskit_3d::Backdrop;
@@ -172,9 +173,79 @@ fn change(character: &mut Character, motion: &'static str, fade: f32) {
 	}
 }
 
+/// Something in the air that everyone looks at while it is there.
+struct Ball {
+	/// Where it is after so many seconds, from the feet of the first actor.
+	path: fn(f32) -> Option<Vec3>,
+	since: f32,
+}
+
+/// Where the ball is: so many degrees to the left at first and at the end, and
+/// whether it is close and low, as if in a hand.
+struct Stop {
+	seconds: f32,
+	from: f32,
+	to: f32,
+	is_in_hand: bool,
+}
+
+impl Stop {
+	const fn at(degrees: f32) -> Self {
+		Self {
+			seconds: 1.5,
+			from: degrees,
+			to: degrees,
+			is_in_hand: false,
+		}
+	}
+}
+
+/// It goes from place to place, then slowly round from the left to behind, and
+/// comes back on the right. In the first second there is none.
+const STOPS: [Stop; 6] = [
+	Stop::at(30.0),
+	Stop::at(-60.0),
+	Stop {
+		is_in_hand: true,
+		..Stop::at(0.0)
+	},
+	Stop::at(60.0),
+	Stop {
+		seconds: 6.0,
+		to: 360.0,
+		..Stop::at(60.0)
+	},
+	Stop::at(-10.0),
+];
+/// How far away the ball is, and how high, in metres.
+const BALL: (f32, f32) = (1.2, 1.6);
+const BALL_IN_HAND: (f32, f32) = (0.45, 1.2);
+
+fn lure(time: f32) -> Option<Vec3> {
+	let mut passed = time - 1.0;
+
+	for stop in &STOPS {
+		if (0.0..stop.seconds).contains(&passed) {
+			let (away, height) = if stop.is_in_hand { BALL_IN_HAND } else { BALL };
+			let degrees = stop.from + (stop.to - stop.from) * passed / stop.seconds;
+			let (sine, cosine) = degrees.to_radians().sin_cos();
+
+			return Some(Vec3::new(sine * away, height, cosine * away));
+		}
+
+		passed -= stop.seconds;
+	}
+
+	None
+}
+
 /// Someone in a film.
 struct Role {
 	at: Vec3,
+	/// Which way they stand, in degrees to the left.
+	turned: f32,
+	/// Which of the others they look at.
+	watches: Option<usize>,
 	label: &'static str,
 	holds_feet: bool,
 	/// How much they move by themselves while they stand.
@@ -191,6 +262,7 @@ pub struct Film {
 	/// over their feet it looks.
 	camera: Vec3,
 	looks: f32,
+	ball: Option<Ball>,
 }
 
 impl Film {
@@ -198,6 +270,8 @@ impl Film {
 	fn of(caption: &'static str, ground: Terrain, orders: Vec<Order>) -> Self {
 		let role = Role {
 			at: Vec3::ZERO,
+			turned: 0.0,
+			watches: None,
 			label: "",
 			holds_feet: true,
 			idle: 1.0,
@@ -210,6 +284,7 @@ impl Film {
 			roles: vec![role],
 			camera: Vec3::new(2.6, 1.0, 1.0),
 			looks: 0.75,
+			ball: None,
 		}
 	}
 
@@ -219,6 +294,8 @@ impl Film {
 		self.roles = [(-APART, left), (APART, right)]
 			.map(|(at, (label, holds_feet))| Role {
 				at: Vec3::X * at,
+				turned: 0.0,
+				watches: None,
 				label,
 				holds_feet,
 				idle: 1.0,
@@ -237,9 +314,43 @@ impl Film {
 }
 
 /// The film called `name`: `stand`, `pace`, `changes`, `walk`, `stop`, `turn`,
-/// `slope`, `step`, `bank`, `course`, or `child`.
+/// `gaze`, `watch`, `slope`, `step`, `bank`, `course`, or `child`.
 pub fn named(name: &str) -> Option<Film> {
-	on_level_ground(name).or_else(|| on_rough_ground(name))
+	on_level_ground(name)
+		.or_else(|| on_rough_ground(name))
+		.or_else(|| of_looks(name))
+}
+
+fn of_looks(name: &str) -> Option<Film> {
+	let film = |caption, orders| Film::of(caption, Terrain::Flat, orders);
+
+	Some(match name {
+		"gaze" => {
+			let mut film = film("Eyes on the ball", vec![Order::Wait(16.0)])
+				.seen_from(Vec3::new(0.25, 1.62, 0.95), 1.5);
+			film.ball = Some(Ball {
+				path: lure,
+				since: 0.0,
+			});
+
+			film
+		}
+		"watch" => {
+			let mut film = film("Watching someone who walks past", walk_and_stop(4.0))
+				.beside(("walks: ", true), ("watches: ", true))
+				.seen_from(Vec3::new(-1.6, 1.5, 3.4), 1.15);
+			let [walks, watches] = &mut film.roles[..] else {
+				return None;
+			};
+			(walks.at, walks.watches) = (Vec3::new(0.0, 0.0, -2.0), Some(1));
+			(watches.at, watches.turned) = (Vec3::new(1.1, 0.0, 0.6), -90.0);
+			watches.watches = Some(0);
+			watches.orders = vec![Order::Wait(7.0)];
+
+			film
+		}
+		_ => return None,
+	})
 }
 
 fn on_level_ground(name: &str) -> Option<Film> {
@@ -379,15 +490,32 @@ impl Film {
 				});
 			},
 		);
+		app.add_fn(Stage::FixedUpdate, "ball", throw);
 		let world = app.world_mut();
 		light(world);
 		dress(world, ground);
 
+		let watches: Vec<_> = self.roles.iter().map(|role| role.watches).collect();
 		let people: Vec<Entity> = self
 			.roles
 			.into_iter()
 			.map(|role| cast_role(world, cast, role))
 			.collect();
+
+		for (person, other) in people.iter().zip(watches) {
+			let character = world.get_component_mut::<Character>(*person);
+
+			if let (Some(character), Some(other)) = (character, other) {
+				character.look_at(people[other]);
+			}
+		}
+
+		if let Some(ball) = self.ball {
+			let paint = ProceduralMaterial::new().base_color([0.8, 0.1, 0.05, 1.0]);
+			let mesh = Mesh3d::new(Arc::new(Asset::sphere(0.025, 24, 16, paint)));
+			world.spawn((Transform3d::IDENTITY, mesh, ball));
+		}
+
 		let mut target = middle(world, &people);
 		let camera = world.spawn((Camera3d::default(), Transform3d::IDENTITY));
 		let mut session = GameSession::new(app, WIDTH, HEIGHT);
@@ -417,12 +545,35 @@ impl Film {
 	}
 }
 
+/// Takes the ball further, and has everyone look at it while it is there.
+fn throw(world: &mut World) {
+	let mut at = None;
+	world.for_each::<(&mut Transform3d, &mut Ball)>(|(place, ball)| {
+		ball.since += STEP;
+		at = Some((ball.path)(ball.since));
+		// Below the ground nobody sees it.
+		place.translation = at.flatten().unwrap_or(Vec3::NEG_Y);
+	});
+
+	let Some(at) = at else {
+		return;
+	};
+
+	world.for_each::<(&mut Character, &Actor)>(|(character, _)| match at {
+		Some(at) => character.look_at(at),
+		None => character.look_freely(),
+	});
+}
+
 fn cast_role(world: &mut World, cast: &Cast, role: Role) -> Entity {
 	let mut character = cast.character().hold_feet(role.holds_feet);
 	character.set_idle_motion(role.idle);
 
 	world.spawn((
-		Transform3d::from_translation(role.at),
+		Transform3d {
+			rotation: Quat::from_rotation_y(role.turned.to_radians()),
+			..Transform3d::from_translation(role.at)
+		},
 		Mesh3d::new(Arc::clone(cast.body.model())),
 		character,
 		Actor {
