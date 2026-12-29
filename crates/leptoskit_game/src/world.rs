@@ -3,8 +3,12 @@
 
 use std::any::Any;
 use std::any::TypeId;
+use std::cell::Ref;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use crate::collider_index::ColliderIndex;
+use crate::ecs::ArchetypeId;
 use crate::ecs::Bundle;
 use crate::ecs::Commands;
 use crate::ecs::Component;
@@ -112,6 +116,9 @@ pub struct World {
 	commands: Commands,
 	published: BTreeMap<String, Value>,
 	tick: u64,
+	/// Where the colliders are, for whoever asks. It is brought up to date on
+	/// the way, also through a shared reference.
+	colliders: RefCell<ColliderIndex>,
 }
 
 impl World {
@@ -369,6 +376,30 @@ impl World {
 	#[inline]
 	pub(crate) const fn ecs_ref(&self) -> &EcsStore {
 		&self.ecs
+	}
+
+	/// Every collider, where it is now.
+	pub(crate) fn colliders(&self) -> Ref<'_, ColliderIndex> {
+		self.colliders.borrow_mut().update(&self.ecs);
+		self.colliders.borrow()
+	}
+
+	/// Takes the colliders along, where they are now, for work that changes the
+	/// world meanwhile. Put them back with [`Self::return_colliders`].
+	pub(crate) fn take_colliders(&mut self) -> ColliderIndex {
+		let mut colliders = std::mem::take(self.colliders.get_mut());
+		colliders.update(&self.ecs);
+		colliders
+	}
+
+	pub(crate) fn return_colliders(&mut self, colliders: ColliderIndex) {
+		*self.colliders.get_mut() = colliders;
+	}
+
+	/// Queries come to entities in this order.
+	pub(crate) fn order(&self, entity: Entity) -> Option<(ArchetypeId, u32)> {
+		let location = self.ecs.entities.location(entity)?;
+		Some((location.archetype, location.row))
 	}
 
 	#[inline]

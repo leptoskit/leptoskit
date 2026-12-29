@@ -119,8 +119,9 @@ pub(super) struct Ground {
 }
 
 impl Ground {
-	/// Looks at where every collider is now.
-	pub fn survey(&mut self, world: &World) {
+	/// Looks at where every collider is now. The world's own list of them stays
+	/// here until [`Self::leave`].
+	pub fn survey(&mut self, world: &mut World) {
 		self.bodies.clear();
 		let bodies = &mut self.bodies;
 		world.for_each_read::<(Entity, &CharacterController)>(|(entity, _)| bodies.push(entity));
@@ -130,8 +131,13 @@ impl Ground {
 		bodies.sort_unstable();
 		bodies.dedup();
 
-		self.colliders.update(world);
+		self.colliders = world.take_colliders();
 		self.layers = self.colliders.layers(&self.bodies);
+	}
+
+	/// Gives the world back its list of colliders.
+	pub fn leave(&mut self, world: &mut World) {
+		world.return_colliders(std::mem::take(&mut self.colliders));
 	}
 
 	/// Narrows what [`Self::under`] looks at down to `layers` and to what is
@@ -206,6 +212,8 @@ mod tests {
 	use super::*;
 	use crate::hierarchy::Transform3d;
 	use crate::physics::Collider;
+	use crate::random_world::Dice;
+	use crate::random_world::happen;
 
 	fn ground(blocks: &[(Transform3d, Collider)]) -> Ground {
 		let mut world = World::new();
@@ -215,7 +223,7 @@ mod tests {
 		}
 
 		let mut ground = Ground::default();
-		ground.survey(&world);
+		ground.survey(&mut world);
 		assert!(ground.approach(Vec3::ZERO, 2.0, u32::MAX));
 
 		ground
@@ -297,106 +305,6 @@ mod tests {
 		assert!(!under(&ground));
 	}
 
-	/// Numbers that look random and are the same every time.
-	struct Dice(u64);
-
-	impl Dice {
-		fn roll(&mut self, from: f32, to: f32) -> f32 {
-			self.0 = self
-				.0
-				.wrapping_mul(0x5851_f42d_4c95_7f2d)
-				.wrapping_add(0x1405_7b7e_f767_814f);
-
-			from + (to - from) * ((self.0 >> 40) as f32 / (1_u64 << 24) as f32)
-		}
-
-		fn below(&mut self, count: usize) -> usize {
-			self.roll(0.0, count as f32) as usize % count
-		}
-
-		/// Most are close together. Some are far off, or nowhere.
-		fn point(&mut self) -> Vec3 {
-			let far = [30.0, 30.0, 30.0, 30.0, 3.0e3, 3.0e7, f32::INFINITY][self.below(7)];
-
-			Vec3::new(
-				self.roll(-1.0, 1.0),
-				self.roll(-0.1, 0.1),
-				self.roll(-1.0, 1.0),
-			) * far
-		}
-
-		fn place(&mut self) -> Transform3d {
-			let mut place = Transform3d::from_translation(self.point());
-			place.rotation = Quat::from_rotation_y(self.roll(0.0, 6.0));
-
-			if self.below(2) == 0 {
-				place.rotation *= Quat::from_rotation_x(self.roll(-1.0, 1.0));
-			}
-
-			place
-		}
-
-		fn collider(&mut self) -> Collider {
-			let size = [0.1, 1.0, 1.0, 1.0, 9.0, 70.0, 900.0][self.below(7)];
-			let mut half = || self.roll(0.05, 1.0) * size;
-			let half = Vec3::new(half(), half(), half());
-			let mut collider = match self.below(8) {
-				0 => Collider::plane(Vec3::Y, self.roll(-2.0, 2.0)),
-				1 => Collider::sphere(half.x),
-				2 => Collider::capsule(half.x, half.y),
-				_ => Collider::cuboid(half),
-			};
-			collider.offset = half * self.roll(-0.5, 0.5);
-			collider.is_sensor = self.below(6) == 0;
-			collider.layer = [1, 1, 2, 6, 1 << 31, 0][self.below(6)];
-
-			collider
-		}
-	}
-
-	/// Something that can happen to a world between two steps.
-	fn happen(world: &mut World, dice: &mut Dice, all: &mut Vec<Entity>) {
-		let any = all.get(dice.below(all.len().max(1))).copied();
-		let Some(entity) = any.filter(|_| dice.below(3) > 0) else {
-			all.push(world.spawn((dice.place(), dice.collider())));
-			return;
-		};
-
-		match dice.below(10) {
-			0 => {
-				world.despawn(entity);
-			}
-			1 | 2 => {
-				let by = Vec3::new(dice.roll(-3.0, 3.0), 0.0, dice.roll(-3.0, 3.0));
-
-				if let Some(place) = world.get_component_mut::<Transform3d>(entity) {
-					place.translation += by;
-				}
-			}
-			3 => {
-				world.insert_component(entity, dice.place());
-			}
-			4 => {
-				world.insert_component(entity, dice.collider());
-			}
-			5 => {
-				world.remove_component::<Collider>(entity);
-			}
-			6 => {
-				world.remove_component::<Transform3d>(entity);
-			}
-			7 => {
-				world.insert_component(entity, CharacterController::default());
-			}
-			8 => {
-				world.remove_component::<CharacterController>(entity);
-			}
-			_ => world.for_each::<(&mut Transform3d, &Collider)>(|(place, _)| {
-				place.translation.x += 0.7;
-			}),
-		}
-	}
-
 	/// What [`Ground::approach`] says and finds, from a look at every collider.
 	fn search(world: &World, at: Vec3, reach: f32, layers: u32) -> (bool, Vec<Solid>) {
 		let mut any = false;
@@ -462,7 +370,7 @@ mod tests {
 		let mut found = 0;
 
 		for seed in 0..40 {
-			let mut dice = Dice(seed);
+			let mut dice = Dice::new(seed, f32::INFINITY);
 			let mut world = World::new();
 			let mut ground = Ground::default();
 			let mut all = Vec::new();
@@ -475,8 +383,9 @@ mod tests {
 					world.increment_change_tick();
 				}
 
-				ground.survey(&world);
+				ground.survey(&mut world);
 				found += compare(&mut ground, &world, &mut dice, &all);
+				ground.leave(&mut world);
 			}
 		}
 
@@ -495,16 +404,17 @@ mod tests {
 		world.spawn((Transform3d::from_xyz(9.0, 0.0, 0.0), Collider::sphere(1.0)));
 		let second = world.spawn(ramp(0.1));
 		let mut ground = Ground::default();
-		let mut order = |world: &World| {
+		let mut order = |world: &mut World| {
 			ground.survey(world);
 			ground.approach(Vec3::ZERO, 2.0, u32::MAX);
+			ground.leave(world);
 			ground
 				.near
 				.iter()
 				.map(|solid| solid.entity)
 				.collect::<Vec<_>>()
 		};
-		assert_eq!(order(&world), [first, second]);
+		assert_eq!(order(&mut world), [first, second]);
 
 		// It leaves and comes back, so it is the last to be put in.
 		let away = |world: &mut World, x: f32| {
@@ -515,8 +425,8 @@ mod tests {
 				.x = x;
 		};
 		away(&mut world, 50.0);
-		assert_eq!(order(&world), [second]);
+		assert_eq!(order(&mut world), [second]);
 		away(&mut world, 0.0);
-		assert_eq!(order(&world), [first, second]);
+		assert_eq!(order(&mut world), [first, second]);
 	}
 }

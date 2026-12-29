@@ -6,14 +6,14 @@ use std::ops::RangeInclusive;
 use glam::Quat;
 use glam::Vec3;
 
-use crate::ecs::Changed;
+use crate::ecs::EcsStore;
 use crate::ecs::Entity;
+use crate::ecs::Looked;
 use crate::ecs::hash::FastMap;
 use crate::hierarchy::Transform3d;
 use crate::physics::Collider;
 use crate::physics::ColliderShape;
 use crate::physics::collider_aabb;
-use crate::world::World;
 
 /// How wide the cells of each level are, in metres. A collider is in one cell
 /// only, the one its middle is in, of the first level that is wide enough.
@@ -23,6 +23,19 @@ const BOUNDLESS: usize = CELLS.len();
 /// How much wider than what is in it a cell is, so that nothing is missed for
 /// being rounded into the next one.
 const LEEWAY: f32 = 1.1;
+/// How much larger than it is a collider is taken to be: so many metres, and
+/// so much of its size and of its distance from the origin. What arithmetic
+/// rounds away is less than that.
+const SLACK: [f32; 3] = [1.0e-3, 1.0e-3, 1.0e-6];
+/// How far from its line a ray can still touch something round, for each metre
+/// on the way. The squares it is worked out with are that coarse.
+const COARSE: f32 = 2.0e-3;
+/// How far the corner of a box that grew by a metre on all sides moved, and a
+/// little more.
+const CORNER: f32 = 1.75;
+/// How many cells a ray is in at most, or near enough, for each row of them it
+/// crosses.
+const ABREAST: u64 = 4;
 
 /// A collider and where it is.
 #[derive(Clone, Copy, Debug)]
@@ -40,7 +53,7 @@ pub(crate) struct Placed {
 impl Placed {
 	fn new(entity: Entity, place: &Transform3d, collider: &Collider) -> Self {
 		let at = place.translation + place.rotation * collider.offset;
-		let (lowest, highest) = collider_aabb(at, place.rotation, collider.shape);
+		let (lowest, highest) = reach(at, place.rotation, collider.shape);
 
 		Self {
 			entity,
@@ -92,9 +105,26 @@ fn line(along: f32, level: usize) -> i32 {
 	(along / CELLS[level]).floor() as i32
 }
 
+/// Between which corners something is, with some slack. A plane has no end.
+fn reach(at: Vec3, turn: Quat, shape: ColliderShape) -> (Vec3, Vec3) {
+	if let ColliderShape::Plane { .. } = shape {
+		return (Vec3::NEG_INFINITY, Vec3::INFINITY);
+	}
+
+	let (lowest, highest) = collider_aabb(at, turn, shape);
+
+	if !at.is_finite() {
+		return (lowest, highest);
+	}
+
+	let slack = SLACK[0] + (highest - lowest) * SLACK[1] + at.abs().max_element() * SLACK[2];
+
+	(lowest - slack, highest + slack)
+}
+
 /// The rows of cells that what reaches between `from` and `to` can be in.
 fn lines(from: f32, to: f32, level: usize) -> RangeInclusive<i32> {
-	let half = CELLS[level] / 2.0;
+	let half = CELLS[level] / 2.0 + from.abs().max(to.abs()) * SLACK[2];
 
 	line(from - half, level)..=line(to + half, level)
 }
@@ -116,36 +146,112 @@ pub(crate) struct ColliderIndex {
 	on_layer: [usize; u32::BITS as usize],
 	/// Cells that emptied, for the next ones to fill.
 	spare: Vec<Vec<Placed>>,
-	/// What was written after this change tick is yet to be looked at. `None`
-	/// before anything was.
-	seen: Option<u32>,
+	looked: Looked,
+}
+
+/// The way of a ball through the world, or of a ray, which is a ball without
+/// size.
+pub(crate) struct Sweep {
+	pub from: Vec3,
+	/// A direction, one metre long.
+	pub way: Vec3,
+	pub radius: f32,
+	/// The axis along the ground that it covers more of: 0 for x, or 2 for z.
+	along: usize,
+}
+
+impl Sweep {
+	pub fn new(from: Vec3, way: Vec3, radius: f32) -> Self {
+		let along = if way.x.abs() >= way.z.abs() { 0 } else { 2 };
+
+		Self {
+			from,
+			way,
+			radius,
+			along,
+		}
+	}
+
+	/// How far from its line it can touch something that is `distance` away.
+	fn margin(&self, distance: f32) -> f32 {
+		self.radius * CORNER + distance * COARSE + self.from.abs().max_element() * SLACK[2]
+	}
+
+	/// The rows of cells it crosses within `furthest`.
+	fn rows(&self, level: usize, furthest: f32) -> RangeInclusive<i32> {
+		let from = self.from[self.along];
+		let to = from + self.way[self.along] * furthest;
+		let margin = self.margin(furthest);
+
+		lines(from.min(to) - margin, from.max(to) + margin, level)
+	}
+
+	/// The cells of `row` in which there can be something for it within
+	/// `furthest`. `None` when the row is further off than that.
+	fn cells(
+		&self,
+		level: usize,
+		row: i32,
+		furthest: f32,
+	) -> Option<impl Iterator<Item = Cell> + use<>> {
+		let margin = self.margin(furthest);
+		let reach = CELLS[level] / 2.0 + margin;
+		let (from, way) = (self.from[self.along], self.way[self.along]);
+		let first = row as f32 * CELLS[level] - reach - from;
+		let last = (row as f32 + 1.0) * CELLS[level] + reach - from;
+		let (enters, leaves) = if way.abs() < 1.0e-6 {
+			(0.0, furthest)
+		} else {
+			let (first, last) = (first / way, last / way);
+			(first.min(last).max(0.0), first.max(last).min(furthest))
+		};
+
+		// A row may also lie behind the start, when `furthest` was more before.
+		if enters > furthest {
+			return None;
+		}
+
+		let across = 2 - self.along;
+		let place = |distance: f32| self.from[across] + self.way[across] * distance;
+		let (enters, leaves) = (place(enters), place(leaves));
+		let others = lines(
+			enters.min(leaves) - margin,
+			enters.max(leaves) + margin,
+			level,
+		);
+		let is_x = self.along == 0;
+
+		Some(others.map(move |other| {
+			let (x, z) = if is_x { (row, other) } else { (other, row) };
+			Cell { level, x, z }
+		}))
+	}
+
+	/// Whether it can touch `placed` within `furthest`.
+	fn may_touch(&self, placed: &Placed, furthest: f32) -> bool {
+		let margin = self.margin(self.from.distance(placed.at));
+		let first = (placed.lowest - margin - self.from) / self.way;
+		let last = (placed.highest + margin - self.from) / self.way;
+		let enters = first.min(last).max_element().max(0.0);
+		let leaves = first.max(last).min_element().min(furthest);
+
+		enters <= leaves
+	}
 }
 
 impl ColliderIndex {
 	/// Takes in what moved, changed, came, and went since the last time.
-	pub fn update(&mut self, world: &World) {
-		type Found<'a> = (Entity, &'a Transform3d, &'a Collider);
-
-		let seen = self.seen;
-		let mut put = |(entity, place, collider): Found| {
+	pub fn update(&mut self, ecs: &EcsStore) {
+		let mut looked = std::mem::take(&mut self.looked);
+		let there = ecs.for_each_written(&mut looked, |entity, place, collider| {
 			self.put(Placed::new(entity, place, collider));
-		};
-
-		if let Some(seen) = seen {
-			world.for_each_read_filtered::<Found, Changed<Transform3d>>(seen, &mut put);
-			world.for_each_read_filtered::<Found, Changed<Collider>>(seen, &mut put);
-		} else {
-			world.for_each_read::<Found>(&mut put);
-		}
-
-		// The tick goes on when the next system starts. Until then, what is
-		// written has this one.
-		self.seen = Some(world.change_tick().wrapping_sub(1));
+		});
+		self.looked = looked;
 
 		// Everything there is has been put in, so if the numbers differ, some of
 		// it is gone.
-		if self.homes.len() != world.ecs_ref().count::<Found>() {
-			self.forget_what_is_gone(world);
+		if self.homes.len() != there {
+			self.forget_what_is_gone(ecs);
 		}
 	}
 
@@ -189,6 +295,62 @@ impl ColliderIndex {
 			.chain([Cell::BOUNDLESS])
 			.filter_map(|cell| self.cells.get(&cell))
 			.for_each(|cell| look(cell));
+	}
+
+	/// Shows `found` every collider that `sweep` may touch within `furthest`
+	/// metres, those further on later, by and large. `found` returns how far
+	/// it is still of interest, which may be less each time.
+	pub fn along(&self, sweep: &Sweep, mut furthest: f32, mut found: impl FnMut(&Placed) -> f32) {
+		let mut look = |cell: &Vec<Placed>, furthest: &mut f32| {
+			for placed in cell {
+				if sweep.may_touch(placed, *furthest) {
+					*furthest = found(placed);
+				}
+			}
+		};
+
+		// The ground is often among these, and ends the way of what comes down.
+		if let Some(cell) = self.cells.get(&Cell::BOUNDLESS) {
+			look(cell, &mut furthest);
+		}
+
+		let levels = (0..BOUNDLESS)
+			.rev()
+			.filter(|level| self.in_level[*level] > 0);
+		let wanted = levels
+			.clone()
+			.map(|level| count(&sweep.rows(level, furthest)).saturating_mul(ABREAST))
+			.fold(0, u64::saturating_add);
+
+		// So far that it is quicker to look into every cell there is.
+		if wanted > self.cells.len() as u64 {
+			self.cells
+				.iter()
+				.filter(|(cell, _)| **cell != Cell::BOUNDLESS)
+				.for_each(|(_, cell)| look(cell, &mut furthest));
+
+			return;
+		}
+
+		for level in levels {
+			let rows = sweep.rows(level, furthest);
+			let is_ahead = sweep.way[sweep.along] >= 0.0;
+
+			for step in 0..=(rows.end() - rows.start()) {
+				let row = if is_ahead {
+					rows.start() + step
+				} else {
+					rows.end() - step
+				};
+				let Some(cells) = sweep.cells(level, row, furthest) else {
+					break;
+				};
+
+				cells
+					.filter_map(|cell| self.cells.get(&cell))
+					.for_each(|cell| look(cell, &mut furthest));
+			}
+		}
 	}
 
 	/// Every layer with a collider on it that is no sensor and not of `except`.
@@ -253,10 +415,9 @@ impl ColliderIndex {
 		}
 	}
 
-	fn forget_what_is_gone(&mut self, world: &World) {
+	fn forget_what_is_gone(&mut self, ecs: &EcsStore) {
 		let is_gone = |entity: &Entity| {
-			!world.has_component::<Collider>(*entity)
-				|| !world.has_component::<Transform3d>(*entity)
+			!ecs.has_component::<Collider>(*entity) || !ecs.has_component::<Transform3d>(*entity)
 		};
 		let gone: Vec<Entity> = self.homes.keys().copied().filter(is_gone).collect();
 
@@ -273,5 +434,130 @@ fn each_layer(placed: &Placed, mut found: impl FnMut(usize)) {
 	while left != 0 {
 		found(left.trailing_zeros() as usize);
 		left &= left - 1;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::world::World;
+
+	/// A town of a thousand things, half a metre to 90 metres wide.
+	fn town() -> World {
+		let mut world = World::new();
+
+		for index in 0..1000 {
+			let spread = |step: u32| ((index * step) % 1000) as f32 * 0.6 - 300.0;
+			let half = match index % 50 {
+				0 => 45.0,
+				1..5 => 12.0,
+				5..15 => 3.0,
+				_ => 0.25,
+			};
+			let place = Transform3d::from_xyz(spread(617), 0.0, spread(391));
+			world.spawn((place, Collider::cuboid(Vec3::new(half, 1.0, half))));
+		}
+
+		world
+	}
+
+	/// What `index` shows around `at`, and what there is.
+	fn around(index: &ColliderIndex, at: Vec3, reach: f32) -> [Vec<Entity>; 2] {
+		let (lowest, highest) = (at - reach, at + reach);
+		let mut shown = Vec::new();
+		index.near(lowest, highest, |placed| shown.push(placed.entity));
+		shown.sort_unstable();
+		let everything = index.cells.values().flatten();
+		let mut there: Vec<_> = everything
+			.filter(|placed| {
+				placed.lowest.cmple(highest).all() && placed.highest.cmpge(lowest).all()
+			})
+			.map(|placed| placed.entity)
+			.collect();
+		there.sort_unstable();
+
+		[shown, there]
+	}
+
+	#[test]
+	fn a_few_cells_hold_all_that_is_around() {
+		let mut index = ColliderIndex::default();
+		index.update(town().ecs_ref());
+		assert_eq!(index.homes.len(), 1000);
+		assert!(index.in_level[..4].iter().all(|count| *count >= 20));
+		let most = index.cells.values().map(Vec::len).max();
+		assert!(most < Some(20), "{most:?} are in one cell");
+		// The town is as wide as three of the cells for its widest things.
+		let widest = index.cells.keys().filter(|cell| cell.level == 3);
+		assert!(widest.count() <= 9);
+		let mut found = 0;
+
+		for step in 0..1000 {
+			let at = Vec3::new(
+				step as f32 * 0.6 - 300.0,
+				0.0,
+				(step % 97) as f32 * 6.0 - 290.0,
+			);
+			let [shown, there] = around(&index, at, 1.5);
+			assert_eq!(shown, there, "at {at}");
+			found += shown.len();
+		}
+
+		assert!(found > 500, "{found} is hardly any");
+	}
+
+	#[test]
+	fn a_ray_is_shown_what_is_on_its_way_once() {
+		let mut index = ColliderIndex::default();
+		index.update(town().ecs_ref());
+		let mut shown = 0;
+
+		for step in 0..100 {
+			let turn = step as f32 * 0.7;
+			let way = Vec3::new(turn.cos(), 0.0, turn.sin());
+			let from = way * (step as f32 - 50.0);
+			let sweep = Sweep::new(from, way, 0.0);
+			let mut seen = Vec::new();
+			index.along(&sweep, 100.0, |placed| {
+				seen.push(placed.entity);
+				100.0
+			});
+			shown += seen.len();
+			seen.sort_unstable();
+			let times = seen.len();
+			seen.dedup();
+			assert_eq!(times, seen.len(), "it is shown each of them once");
+			let mut there: Vec<_> = (index.cells.values().flatten())
+				.filter(|placed| sweep.may_touch(placed, 100.0))
+				.map(|placed| placed.entity)
+				.collect();
+			there.sort_unstable();
+			assert_eq!(seen, there, "from {from}");
+		}
+
+		assert!(shown > 200, "{shown} are hardly any");
+	}
+
+	#[test]
+	fn a_hit_ends_the_way() {
+		let mut world = World::new();
+
+		for step in 0..500 {
+			let place = Transform3d::from_xyz(step as f32 * 4.0, 0.0, 0.0);
+			world.spawn((place, Collider::sphere(0.5)));
+		}
+
+		let mut index = ColliderIndex::default();
+		index.update(world.ecs_ref());
+
+		for (from, way) in [(0.0, Vec3::X), (1996.0, Vec3::NEG_X)] {
+			let sweep = Sweep::new(Vec3::X * from, way, 0.0);
+			let mut shown = 0;
+			index.along(&sweep, 450.0, |_| {
+				shown += 1;
+				10.0
+			});
+			assert!((1..=6).contains(&shown), "{shown} from {from}");
+		}
 	}
 }
