@@ -1,10 +1,12 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 904
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
 "Skip to the page"                           #2a1a40 on #fef0fc 14.45
 "LeptosKit Cloud"                            #2a1a40 on #fef0fc 14.45
 "Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #2a1a40 on #fef0fc 14.45
 "Projects"                                   #4f4264 on #fef0fc  8.31
@@ -15,6 +17,11 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Your account"                               #2a1a40 on #ffffff 15.91
 "Who you are here, and how you sign in."     #4f4264 on #ffffff  9.15
 "Profile"                                    #2a1a40 on #ffffff 15.91
+"Profile picture"                            #2a1a40 on #fef0fc 14.45
+"Shown beside your name in the console, t"   #4f4264 on #fef0fc  8.31
+"A"                                          #2a1a40 on #ffddef 12.76
+"Upload a picture"                           #2a1a40 on #fef0fc 14.45
+"A PNG, JPEG or WebP photo. Its middle sq"   #6c5984 on #fef0fc  5.61
 "Username"                                   #2a1a40 on #fef0fc 14.45
 "Your console address,"                      #4f4264 on #fef0fc  8.31
 "cloud.example.test/ana"                     #2a1a40 on #ffddef 12.76

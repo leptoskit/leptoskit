@@ -116,11 +116,18 @@ impl OnMerge for Merging {
 
 			// Its personal organisation carries on as a team's: the
 			// survivor has one of their own.
-			Tenant::update()
+			// The absorbed account's picture was its logo, and it doesn't
+			// stay as the team's.
+			let personal = Tenant::update()
 				.filter(|row| row.id.eq(organization_id) & row.personal_owner.eq(Some(absorbed)))
 				.set(|row| row.personal_owner, None)
 				.run(tx)
 				.await?;
+
+			if personal > 0 {
+				super::pictures::forget_personal(tx, &actor, organization_id, CLIENT).await?;
+			}
+
 			audit::record(
 				tx,
 				&actor,

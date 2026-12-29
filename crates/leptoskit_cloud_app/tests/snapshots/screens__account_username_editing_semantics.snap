@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 1630
 expression: screen.semantics()
 ---
 link "Skip to the page"
@@ -26,6 +27,11 @@ main
     tab "Security"
   tabpanel "Profile"
     heading(2) "Profile"
+    status "" live=polite atomic
+    heading(3) "Profile picture"
+    text "Shown beside your name in the console, to you and to the people in your organisations."
+    button "Upload a picture" description="Profile picture of ana"
+    text "A PNG, JPEG or WebP photo. Its middle square is shown, 256 pixels across."
     status "" live=polite atomic
     heading(3) "Username"
     text "Your console address, cloud.example.test/ana, and the organisation the command line uses when you don't name\u{a0}one."

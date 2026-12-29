@@ -194,6 +194,8 @@ pub struct TurnCard {
 	pub id: String,
 	/// The card's title, on both faces.
 	pub title: String,
+	/// Drawn before the title on the front, such as a project's logo.
+	pub mark: Option<Element>,
 	/// What the back is about, when the front's title says a state, such
 	/// as "Not running yet": the back names the thing ("Workings:
 	/// production") and says what it shows. `None` keeps the title and the
@@ -345,7 +347,14 @@ impl TurnCard {
 			} else {
 				"turn-header"
 			})
-			.child(title)
+			.child(match &self.mark {
+				// The mark centred on the title's first line.
+				Some(mark) => View()
+					.class("flex-auto min-w-0 flex-row items-center gap-3")
+					.child(mark.clone())
+					.child(title.class("min-w-0 shrink")),
+				None => title,
+			})
 			.child(tab.class("ml-auto"));
 
 		let mut front = self.front.iter().cloned();

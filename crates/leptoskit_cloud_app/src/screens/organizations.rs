@@ -14,6 +14,7 @@ use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::slug::Slug;
 
 use crate::components::Kind;
+use crate::components::avatar;
 use crate::components::focus_ring;
 use crate::components::plain_button;
 use crate::console::Console;
@@ -358,52 +359,68 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 	facts.push(Text(role_name(organization.role).to_owned()).class(style::SECONDARY));
 	facts.push(Text(format!("{} plan", plan_name(&organization.plan))).class(style::SECONDARY));
 
+	let (_, subject) = super::picture::organization_picture(organization);
+
 	View()
 		.class(style::CARD)
 		.role(Role::ListItem)
 		.child(
+			// The logo beside the name and the slug, centred on them.
 			View()
-				.class(style::CARD_HEADER)
-				// The name and the slug beside it share a baseline, though
-				// their sizes and faces differ.
-				.test_id("pair")
-				.child(
-					focus_ring(
-						console.focus,
-						&format!("organization-{}", organization.slug),
-						Pressable(format!("{}: projects", organization.name))
-							.href(href)
-							.class("-my-2 min-h-11 flex-col justify-center gap-px cursor-pointer")
-							.class(style::PRESS)
-							// A heading, as a project card's name is, so heading
-							// navigation finds each organisation.
-							.child(
-								Heading(2, organization.name.clone())
-									.class(style::CARD_TITLE)
-									.class(style::LINK_HOVER)
-									.test_id("link-words"),
-							)
-							.child(
-								View()
-									.class(style::LINK_LINE)
-									.test_id("link-line")
-									.aria_hidden(true),
-							),
-					)
-					// On the name's baseline, not the header's top.
-					.test_id("baseline"),
-				)
-				// Seen as a path; heard as what it is.
+				.class("flex-row items-center gap-3")
+				.child(avatar(
+					subject,
+					&organization.name,
+					organization.picture.as_deref(),
+					40,
+				))
 				.child(
 					View()
-						.class("flex-row min-w-0 shrink")
-						.child(Text("Address: ").test_id("spoken"))
+						.class(style::CARD_HEADER)
+						// The name and the slug beside it share a baseline, though
+						// their sizes and faces differ.
+						.test_id("pair")
 						.child(
-							Text(format!("/{}", organization.slug))
-								.class(style::SLUG_PATH)
-								.class("min-w-0 shrink")
-								.test_id("address"),
-						),
+							focus_ring(
+								console.focus,
+								&format!("organization-{}", organization.slug),
+								Pressable(format!("{}: projects", organization.name))
+									.href(href)
+									.class(
+										"-my-2 min-h-11 flex-col justify-center gap-px cursor-pointer",
+									)
+									.class(style::PRESS)
+									// A heading, as a project card's name is, so heading
+									// navigation finds each organisation.
+									.child(
+										Heading(2, organization.name.clone())
+											.class(style::CARD_TITLE)
+											.class(style::LINK_HOVER)
+											.test_id("link-words"),
+									)
+									.child(
+										View()
+											.class(style::LINK_LINE)
+											.test_id("link-line")
+											.aria_hidden(true),
+									),
+							)
+							// On the name's baseline, not the header's top.
+							.test_id("baseline"),
+						)
+						// Seen as a path; heard as what it is.
+						.child(
+							View()
+								.class("flex-row min-w-0 shrink")
+								.child(Text("Address: ").test_id("spoken"))
+								.child(
+									Text(format!("/{}", organization.slug))
+										.class(style::SLUG_PATH)
+										.class("min-w-0 shrink")
+										.test_id("address"),
+								),
+						)
+						.class("min-w-0 flex-1"),
 				),
 		)
 		.child(crate::components::facts_row(facts))

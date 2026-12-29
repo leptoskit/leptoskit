@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 902
 expression: phone.tree()
 ---
 view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true enabled=true
@@ -29,11 +30,14 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
     view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
       pressable text=None label=Some("Your account") value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
         view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
-          text text=Some("A") label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+            text text=Some("A") label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
   view text=None label=None value=None frame=(0.0,92.0,400.0,1.0) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,93.0,400.0,1450.0) visible=true enabled=true
     view text=None label=Some("Console: ana") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
       view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          text text=Some("A") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
         text text=Some("ana") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
       view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
         pressable text=None label=Some("Projects") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
@@ -59,7 +63,7 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
     view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
     scroll_view text=None label=None value=None frame=(0.0,93.0,400.0,1450.0) visible=true enabled=true
       view text=None label=None value=None frame=(0.0,93.0,400.0,1450.0) visible=true enabled=true
-        view text=None label=None value=None frame=(16.0,117.0,368.0,1027.0) visible=true enabled=true
+        view text=None label=None value=None frame=(16.0,117.0,368.0,1328.9) visible=true enabled=true
           view text=None label=Some("More") value=None frame=(16.0,117.0,368.0,64.9) visible=true enabled=true
             text text=Some("More") label=None value=None frame=(16.0,117.0,368.0,16.9) visible=true enabled=true
             view text=None label=None value=None frame=(16.0,137.9,368.0,44.0) visible=true enabled=true
@@ -80,8 +84,8 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                       text text=Some("Docs") label=None value=None frame=(214.3,149.8,34.3,17.1) visible=true enabled=true
                       view text=None label=None value=None frame=(214.3,168.0,34.3,2.0) visible=true enabled=true
                     vector text=None label=None value=None frame=(252.6,151.9,16.0,16.0) visible=true enabled=true
-          view text=None label=None value=None frame=(16.0,205.9,368.0,870.1) visible=true enabled=true
-            view text=None label=None value=None frame=(16.0,205.9,368.0,870.1) visible=true enabled=true
+          view text=None label=None value=None frame=(16.0,205.9,368.0,1172.0) visible=true enabled=true
+            view text=None label=None value=None frame=(16.0,205.9,368.0,1172.0) visible=true enabled=true
               view text=None label=None value=None frame=(16.0,205.9,368.0,112.5) visible=true enabled=true
                 view text=None label=None value=None frame=(16.0,205.9,368.0,52.5) visible=true enabled=true
                   text text=Some("Your account") label=None value=None frame=(16.0,205.9,368.0,26.0) visible=true enabled=true
@@ -89,63 +93,82 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                 view text=None label=Some("Your account") value=None frame=(16.0,274.4,368.0,44.0) visible=true enabled=true
                   button text=Some("Profile") label=None value=None frame=(16.0,274.4,76.0,44.0) visible=true enabled=true
                   button text=Some("Security") label=None value=None frame=(96.0,274.4,84.6,44.0) visible=true enabled=true
-              view text=None label=Some("Profile") value=None frame=(16.0,342.4,368.0,733.6) visible=true enabled=true
+              view text=None label=Some("Profile") value=None frame=(16.0,342.4,368.0,1035.5) visible=true enabled=true
                 text text=Some("Profile") label=None value=None frame=(16.0,342.4,368.0,26.0) visible=true enabled=true
                 view text=None label=None value=None frame=(16.0,342.4,1.0,1.0) visible=true enabled=true
                   text text=Some("") label=None value=None frame=(16.0,342.4,1.0,16.0) visible=true enabled=true
-                view text=None label=None value=None frame=(16.0,384.4,368.0,203.4) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,401.4,334.0,117.4) visible=true enabled=true
-                    text text=Some("Username") label=None value=None frame=(33.0,401.4,334.0,23.4) visible=true enabled=true
-                    view text=None label=None value=None frame=(33.0,428.8,334.0,90.0) visible=true enabled=true
-                      text text=Some("Your console address, ") label=None value=None frame=(33.0,428.8,178.9,22.5) visible=true enabled=true
-                      view text=None label=None value=None frame=(33.0,451.3,190.6,22.5) visible=true enabled=true
-                        text text=Some("cloud.example.test/ana,") label=None value=None frame=(33.0,451.3,190.6,22.5) visible=true enabled=true
-                      text text=Some(" and the organisation the command line uses when you don't name\u{a0}one.") label=None value=None frame=(33.0,451.3,331.4,67.5) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,546.8,334.0,24.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(33.0,546.8,334.0,24.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(33.0,536.8,334.0,44.0) visible=true enabled=true
-                        text text=Some("ana") label=None value=None frame=(33.0,547.5,25.7,22.5) visible=true enabled=true
-                        view text=None label=None value=None frame=(70.7,536.8,44.0,44.0) visible=true enabled=true
-                          pressable text=None label=Some("Edit username") value=None frame=(70.7,536.8,44.0,44.0) visible=true enabled=true
-                            view text=None label=None value=None frame=(75.6,548.7,34.3,20.1) visible=true enabled=true
-                              view text=None label=None value=None frame=(75.6,548.7,34.3,20.1) visible=true enabled=true
-                                text text=Some("Edit") label=None value=None frame=(75.6,548.7,34.3,17.1) visible=true enabled=true
-                                view text=None label=None value=None frame=(75.6,566.9,34.3,2.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(33.0,546.8,1.0,1.0) visible=true enabled=true
-                        view text=None label=None value=None frame=(33.0,546.8,1.0,24.0) visible=true enabled=true
-                        view text=None label=None value=None frame=(33.0,570.8,1.0,0.0) visible=false enabled=true
-                          text text=Some("") label=None value=None frame=(33.0,570.8,1.0,22.5) visible=true enabled=true
-                view text=None label=None value=None frame=(16.0,603.8,368.0,235.3) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,620.8,334.0,72.4) visible=true enabled=true
-                    text text=Some("Email addresses") label=None value=None frame=(33.0,620.8,334.0,23.4) visible=true enabled=true
-                    text text=Some("Codes and notices about your account go to the primary one.") label=None value=None frame=(33.0,648.2,334.0,45.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,721.2,334.0,100.9) visible=true enabled=true
-                    view text=None label=None value=None frame=(33.0,721.2,334.0,36.9) visible=true enabled=true
-                      view text=None label=None value=None frame=(33.0,721.2,334.0,36.9) visible=true enabled=true
-                        view text=None label=None value=None frame=(33.0,721.2,334.0,36.9) visible=true enabled=true
-                          view text=None label=None value=None frame=(33.0,729.2,334.0,20.9) visible=true enabled=true
-                            view text=None label=None value=None frame=(33.0,729.2,334.0,20.9) visible=true enabled=true
-                              text text=Some("ana@example.com") label=None value=None frame=(33.0,731.1,128.6,17.1) visible=true enabled=true
-                              text text=Some("Primary") label=None value=None frame=(169.6,729.2,70.0,20.9) visible=true enabled=true
-                    view text=None label=None value=None frame=(33.0,721.2,1.0,1.0) visible=true enabled=true
-                      text text=Some("") label=None value=None frame=(33.0,721.2,1.0,16.0) visible=true enabled=true
-                    button text=Some("Add an email address") label=None value=None frame=(33.0,778.1,206.4,44.0) visible=true enabled=true
-                view text=None label=None value=None frame=(16.0,855.1,368.0,220.9) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,872.1,334.0,72.4) visible=true enabled=true
-                    text text=Some("Connected accounts") label=None value=None frame=(33.0,872.1,334.0,23.4) visible=true enabled=true
-                    text text=Some("Sign in with these as well as your email address.") label=None value=None frame=(33.0,899.5,334.0,45.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,972.5,334.0,86.5) visible=true enabled=true
-                    view text=None label=None value=None frame=(33.0,972.5,1.0,1.0) visible=true enabled=true
-                      text text=Some("") label=None value=None frame=(33.0,972.5,1.0,16.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(33.0,972.5,334.0,22.5) visible=true enabled=true
-                      text text=Some("No accounts connected yet.") label=None value=None frame=(33.0,972.5,334.0,22.5) visible=true enabled=true
-                    view text=None label=None value=None frame=(33.0,1015.0,334.0,44.0) visible=true enabled=true
-                      button text=Some("Connect GitHub") label=None value=None frame=(33.0,1015.0,155.0,44.0) visible=true enabled=true
-                      button text=Some("Connect Google") label=None value=None frame=(200.0,1015.0,155.0,44.0) visible=true enabled=true
+                view text=None label=None value=None frame=(16.0,384.4,368.0,505.3) visible=true enabled=true
+                  view text=None label=None value=None frame=(16.0,384.4,368.0,277.9) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,401.4,334.0,94.9) visible=true enabled=true
+                      text text=Some("Profile picture") label=None value=None frame=(33.0,401.4,334.0,23.4) visible=true enabled=true
+                      text text=Some("Shown beside your name in the console, to you and to the people in your organisations.") label=None value=None frame=(33.0,428.8,334.0,67.5) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,524.3,334.0,121.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,524.3,334.0,121.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(33.0,524.3,334.0,64.0) visible=true enabled=true
+                          view text=None label=None value=None frame=(33.0,524.3,64.0,64.0) visible=true enabled=true
+                            text text=Some("A") label=None value=None frame=(55.0,538.8,20.0,35.0) visible=true enabled=true
+                          view text=None label=None value=None frame=(113.0,534.3,172.1,44.0) visible=true enabled=true
+                            view text=None label=None value=None frame=(113.0,534.3,172.1,44.0) visible=true enabled=true
+                              pressable text=None label=Some("Upload a picture") value=None frame=(113.0,534.3,172.1,44.0) visible=true enabled=true
+                                text text=Some("Upload a picture") label=None value=None frame=(130.5,547.7,137.1,17.1) visible=true enabled=true
+                        text text=Some("A PNG, JPEG or WebP photo. Its middle square is shown, 256 pixels across.") label=None value=None frame=(33.0,600.3,334.0,45.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(33.0,524.3,1.0,1.0) visible=true enabled=true
+                          view text=None label=None value=None frame=(33.0,524.3,1.0,24.0) visible=true enabled=true
+                          view text=None label=None value=None frame=(33.0,548.3,1.0,0.0) visible=false enabled=true
+                            text text=Some("") label=None value=None frame=(33.0,548.3,1.0,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(16.0,686.3,368.0,203.4) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,703.3,334.0,117.4) visible=true enabled=true
+                      text text=Some("Username") label=None value=None frame=(33.0,703.3,334.0,23.4) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,730.7,334.0,90.0) visible=true enabled=true
+                        text text=Some("Your console address, ") label=None value=None frame=(33.0,730.7,178.9,22.5) visible=true enabled=true
+                        view text=None label=None value=None frame=(33.0,753.2,190.6,22.5) visible=true enabled=true
+                          text text=Some("cloud.example.test/ana,") label=None value=None frame=(33.0,753.2,190.6,22.5) visible=true enabled=true
+                        text text=Some(" and the organisation the command line uses when you don't name\u{a0}one.") label=None value=None frame=(33.0,753.2,331.4,67.5) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,848.7,334.0,24.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,848.7,334.0,24.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(33.0,838.7,334.0,44.0) visible=true enabled=true
+                          text text=Some("ana") label=None value=None frame=(33.0,849.5,25.7,22.5) visible=true enabled=true
+                          view text=None label=None value=None frame=(70.7,838.7,44.0,44.0) visible=true enabled=true
+                            pressable text=None label=Some("Edit username") value=None frame=(70.7,838.7,44.0,44.0) visible=true enabled=true
+                              view text=None label=None value=None frame=(75.6,850.6,34.3,20.1) visible=true enabled=true
+                                view text=None label=None value=None frame=(75.6,850.6,34.3,20.1) visible=true enabled=true
+                                  text text=Some("Edit") label=None value=None frame=(75.6,850.6,34.3,17.1) visible=true enabled=true
+                                  view text=None label=None value=None frame=(75.6,868.8,34.3,2.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(33.0,848.7,1.0,1.0) visible=true enabled=true
+                          view text=None label=None value=None frame=(33.0,848.7,1.0,24.0) visible=true enabled=true
+                          view text=None label=None value=None frame=(33.0,872.7,1.0,0.0) visible=false enabled=true
+                            text text=Some("") label=None value=None frame=(33.0,872.7,1.0,22.5) visible=true enabled=true
+                view text=None label=None value=None frame=(16.0,905.7,368.0,235.3) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,922.7,334.0,72.4) visible=true enabled=true
+                    text text=Some("Email addresses") label=None value=None frame=(33.0,922.7,334.0,23.4) visible=true enabled=true
+                    text text=Some("Codes and notices about your account go to the primary one.") label=None value=None frame=(33.0,950.1,334.0,45.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,1023.1,334.0,100.9) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,1023.1,334.0,36.9) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,1023.1,334.0,36.9) visible=true enabled=true
+                        view text=None label=None value=None frame=(33.0,1023.1,334.0,36.9) visible=true enabled=true
+                          view text=None label=None value=None frame=(33.0,1031.1,334.0,20.9) visible=true enabled=true
+                            view text=None label=None value=None frame=(33.0,1031.1,334.0,20.9) visible=true enabled=true
+                              text text=Some("ana@example.com") label=None value=None frame=(33.0,1033.0,128.6,17.1) visible=true enabled=true
+                              text text=Some("Primary") label=None value=None frame=(169.6,1031.1,70.0,20.9) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,1023.1,1.0,1.0) visible=true enabled=true
+                      text text=Some("") label=None value=None frame=(33.0,1023.1,1.0,16.0) visible=true enabled=true
+                    button text=Some("Add an email address") label=None value=None frame=(33.0,1080.0,206.4,44.0) visible=true enabled=true
+                view text=None label=None value=None frame=(16.0,1157.0,368.0,220.9) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,1174.0,334.0,72.4) visible=true enabled=true
+                    text text=Some("Connected accounts") label=None value=None frame=(33.0,1174.0,334.0,23.4) visible=true enabled=true
+                    text text=Some("Sign in with these as well as your email address.") label=None value=None frame=(33.0,1201.4,334.0,45.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,1274.4,334.0,86.5) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,1274.4,1.0,1.0) visible=true enabled=true
+                      text text=Some("") label=None value=None frame=(33.0,1274.4,1.0,16.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,1274.4,334.0,22.5) visible=true enabled=true
+                      text text=Some("No accounts connected yet.") label=None value=None frame=(33.0,1274.4,334.0,22.5) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,1316.9,334.0,44.0) visible=true enabled=true
+                      button text=Some("Connect GitHub") label=None value=None frame=(33.0,1316.9,155.0,44.0) visible=true enabled=true
+                      button text=Some("Connect Google") label=None value=None frame=(200.0,1316.9,155.0,44.0) visible=true enabled=true
             modal text=None label=Some("Confirm it's you") value=None frame=(16.0,205.9,0.0,0.0) visible=false enabled=true
-          view text=None label=None value=None frame=(16.0,1100.0,103.6,44.0) visible=true enabled=true
-            pressable text=None label=Some("Sign out") value=None frame=(16.0,1100.0,103.6,44.0) visible=true enabled=true
-              text text=Some("Sign out") label=None value=None frame=(33.5,1113.4,68.6,17.1) visible=true enabled=true
+          view text=None label=None value=None frame=(16.0,1401.9,103.6,44.0) visible=true enabled=true
+            pressable text=None label=Some("Sign out") value=None frame=(16.0,1401.9,103.6,44.0) visible=true enabled=true
+              text text=Some("Sign out") label=None value=None frame=(33.5,1415.3,68.6,17.1) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,1543.0,400.0,1.0) visible=true enabled=true
   view text=None label=Some("Sections") value=None frame=(0.0,1544.0,400.0,56.0) visible=true enabled=true
     pressable text=None label=Some("Projects") value=None frame=(0.0,1544.0,100.0,56.0) visible=true enabled=true

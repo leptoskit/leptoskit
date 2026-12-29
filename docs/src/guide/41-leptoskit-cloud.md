@@ -285,6 +285,16 @@ A few things change:
 
 The move waits for a deployment or backup that's under way, and is refused when the project doesn't fit the new organisation's plan. If that organisation already has a project with the same slug, `--slug` gives it another one there. The console asks for one in the same form.
 
+### Logos and profile pictures
+
+With several projects and organisations, names alone are slow to tell apart. Give each one a logo, and yourself a profile picture, and the console shows them beside the names: in the side rail, on the project cards, in the list of your organisations, in the members list and on the account button. Without one, the console shows the name's first letter.
+
+- **A project's logo:** open the project's **Settings** and use **Upload a picture** under **Logo**. Its owners, admins and developers can change it.
+- **An organisation's logo:** open the organisation's **Settings**. Only its owners can change it.
+- **Your profile picture:** open your account page from the button in the top corner. Everyone in your organisations sees it beside your name.
+
+Choose a PNG, JPEG, WebP or SVG file of up to 10 MB. The console makes it a square PNG 256 pixels across before it uploads it: a logo is shown whole, with clear space around it if it isn't square, and a photo is cut to its middle square. **Change** puts a new one in its place and **Remove** takes it away. A project's logo stays with it when it moves to another organisation, and your profile picture is removed if your personal organisation becomes someone else's.
+
 ## Configuring `[cloud]` in `leptoskit.toml`
 
 Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, or object storage buckets:

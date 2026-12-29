@@ -32,6 +32,8 @@ use leptoskit_cloud::account::Whoami;
 use leptoskit_cloud::project_access::GivenAccess;
 use leptoskit_cloud::projects::ProjectSummary;
 
+use crate::components::Subject;
+use crate::components::avatar;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::auth_problem;
@@ -206,6 +208,46 @@ fn left(client: &QueryClient, navigation: &Navigation) {
 	}
 }
 
+/// The side of the organisation's mark and of each member's, in pixels.
+const MARK: u16 = 32;
+
+/// `profile` with the cloud's pictures. Its logo is an uploaded picture,
+/// which only an owner changes, in place of the drop-in's address field; a
+/// personal organisation's is its person's picture. Each member's picture
+/// shows once the cloud has said who's in it.
+fn pictured(
+	profile: OrganizationProfile,
+	console: &Console,
+	organization: &OrganizationSummary,
+) -> OrganizationProfile {
+	let console = *console;
+	let (_, subject) = super::picture::organization_picture(organization);
+	let shown = organization.clone();
+	let changed = organization.clone();
+
+	profile
+		.logo(
+			move |_| avatar(subject, &shown.name, shown.picture.as_deref(), MARK),
+			move |_| {
+				let owner = changed.role == leptoskit_cloud::access::Role::Owner;
+
+				owner.then(|| {
+					let row = super::picture::PictureRow::organization(&changed);
+					super::picture::view(&console, &row)
+				})
+			},
+		)
+		.member_mark(move |member| {
+			let picture = console.pictures.of_member(member.account_id.uuid());
+			let name = member
+				.email
+				.as_ref()
+				.map_or_else(String::new, |email| email.as_str().to_owned());
+
+			Some(avatar(Subject::Person, &name, picture.as_deref(), MARK))
+		})
+}
+
 /// The page.
 pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> Element {
 	let console = *console;
@@ -271,6 +313,8 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 				let navigation = navigation.clone();
 				move || left(&client, &navigation)
 			});
+
+			profile = pictured(profile, &console, organization);
 
 			// Who works on which project, for those who decide who's in it.
 			if organization.role.allows(Permission::ManageMembers) {

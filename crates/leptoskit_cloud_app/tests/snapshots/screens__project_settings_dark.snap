@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 908
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
 "Skip to the page"                           #ffffff on #211a41 16.29
@@ -8,6 +9,7 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Storefront"                                 #ffffff on #211a41 16.29
 "Pro"                                        #cacad3 on #211a41 10.01
 "Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
 "A"                                          #ffffff on #342556 13.59
 "Acme"                                       #ffffff on #211a41 16.29
 "Your organisations"                         #cacad3 on #211a41 10.01
@@ -29,6 +31,10 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Created 2\u{a0}November\u{a0}2026"          #bcb1d3 on #181232  8.85
 "Overview"                                   #bcb1d3 on #181232  8.85
 "Settings"                                   #ffffff on #181232 17.93
+"Logo"                                       #ffffff on #211a41 16.29
+"S"                                          #ffffff on #342556 13.59
+"Upload a picture"                           #ffffff on #211a41 16.29
+"A PNG, JPEG, WebP or SVG file. It's show"   #bcb1d3 on #211a41  8.04
 "People"                                     #ffffff on #211a41 16.29
 "Give someone a role on Storefront alone."   #cacad3 on #211a41 10.01
 "cy@agency.example"                          #ffffff on #211a41 16.29

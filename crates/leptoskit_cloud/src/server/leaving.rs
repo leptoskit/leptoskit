@@ -240,11 +240,16 @@ async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_auth:
 
 		// Their personal organisation, if others are in it, carries on as
 		// a team's.
-		Tenant::update()
+		// Their picture was its logo, and it doesn't stay as the team's.
+		let personal = Tenant::update()
 			.filter(|row| row.id.eq(organization_id) & row.personal_owner.eq(Some(account)))
 			.set(|row| row.personal_owner, None)
 			.run(tx)
 			.await?;
+
+		if personal > 0 {
+			super::pictures::forget_personal(tx, &actor, organization_id, CLIENT).await?;
+		}
 
 		audit::record(
 			tx,

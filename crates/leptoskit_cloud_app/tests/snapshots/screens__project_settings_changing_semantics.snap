@@ -1,5 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
+assertion_line: 4931
 expression: semantics
 ---
 link "Skip to the page"
@@ -37,6 +38,10 @@ main
   navigation "In Storefront"
     link "Overview"
     link "Settings" [current=page]
+  heading(2) "Logo"
+  button "Upload a picture" description="Logo of Storefront"
+  text "A PNG, JPEG, WebP or SVG file. It's shown whole, on a square 256 pixels across."
+  status "" live=polite atomic
   region "People on Storefront"
     heading(2) "People"
     text "Give someone a role on Storefront alone. It adds to what they are in Acme: the stronger of the two counts."

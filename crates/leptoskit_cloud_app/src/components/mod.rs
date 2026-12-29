@@ -6,6 +6,7 @@
 //! behaviour, so moving both into one crate later is mechanical. Behaviour
 //! the admin wires in its script is a signal here.
 
+pub mod avatar;
 mod chips;
 mod choice;
 mod command_block;
@@ -21,6 +22,9 @@ mod sheet;
 pub mod theme_toggle;
 mod turn_card;
 
+pub use avatar::Subject;
+pub use avatar::avatar;
+pub use avatar::hide_broken_pictures;
 pub use chips::Connection;
 pub use chips::CostMeter;
 pub use chips::EnvRow;

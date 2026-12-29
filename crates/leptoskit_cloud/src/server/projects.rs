@@ -51,11 +51,16 @@ pub(crate) async fn projects(
 		access.role,
 	)
 	.await?;
+	let mut pictures =
+		super::pictures::of_projects(cx.db(), rows.iter().map(|(project, _)| project.id)).await?;
 	Ok(rows
 		.iter()
 		// A project-bound token sees its project and no other.
 		.filter(|(project, _)| bound.is_none_or(|bound| bound == project.id))
-		.map(|(project, role)| summary(project, *role))
+		.map(|(project, role)| ProjectSummary {
+			picture: pictures.remove(&project.id),
+			..summary(project, *role)
+		})
 		.collect())
 }
 
@@ -68,6 +73,7 @@ pub(crate) fn summary(project: &Project, role: ProjectRole) -> ProjectSummary {
 		region: project.region.clone(),
 		role,
 		created_at: project.created_at,
+		picture: None,
 	}
 }
 
@@ -124,7 +130,10 @@ pub(crate) async fn project(
 	Ok(ProjectDetail {
 		environments: environments_of(cx.db(), &project).await?,
 		detected: detected(&project),
-		project: summary(&project, access.on_project()),
+		project: ProjectSummary {
+			picture: super::pictures::of_project(cx.db(), project.id).await?,
+			..summary(&project, access.on_project())
+		},
 	})
 }
 

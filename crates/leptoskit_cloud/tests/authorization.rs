@@ -304,6 +304,9 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 	}
 }
 
+/// A 32-pixel clear square, the smallest picture the cloud keeps, in base64.
+const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAGklEQVR42u3BAQEAAACCIP+vbkhAAQAAAO8GECAAAcm1w7EAAAAASUVORK5CYII=";
+
 /// What the toolkit's own operations answer `who`. They reach no
 /// organisation, so roles, scopes, and bindings change nothing, and they
 /// find nothing: the cloud writes no notices and enqueues no jobs, and it
@@ -747,7 +750,8 @@ impl Fixture {
 			| "in_flight"
 			| "organization_access"
 			| "solana_subscription_cancel_prepare"
-			| "solana_subscription_resume_prepare" => {
+			| "solana_subscription_resume_prepare"
+			| "remove_organization_picture" => {
 				json!({ "organization": organization })
 			}
 			"invite_member" => {
@@ -784,6 +788,11 @@ impl Fixture {
 			}
 			// Only the name, so the slug the other rows name stays.
 			"rename_organization" => json!({ "organization": organization, "name": "Renamed" }),
+			"set_organization_picture" => json!({ "organization": organization, "png": PNG }),
+			"set_project_picture" => {
+				json!({ "organization": organization, "project": "web", "png": PNG })
+			}
+			"remove_project_picture" => json!({ "organization": organization, "project": "web" }),
 			"create_token" => {
 				json!({ "organization": organization, "name": "new", "scopes": ["read"] })
 			}

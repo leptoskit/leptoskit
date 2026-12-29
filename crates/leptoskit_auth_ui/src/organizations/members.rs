@@ -51,11 +51,13 @@ use leptoskit_reactive::untrack;
 
 use super::menus::OpenMenu;
 use super::menus::role_menu;
+use super::profile::MemberMark;
 use crate::Element as Part;
 use crate::parts::EMAIL_REFUSALS;
 use crate::parts::FieldRefusal;
 use crate::parts::field;
 use crate::parts::form_problem;
+use crate::parts::marked_row;
 use crate::parts::notice;
 use crate::parts::on_enter;
 use crate::parts::pressed;
@@ -210,14 +212,18 @@ impl MembersState {
 			})
 	}
 
-	pub(super) fn view(&self, organization: &ActiveOrganization) -> Vec<Element> {
+	pub(super) fn view(
+		&self,
+		organization: &ActiveOrganization,
+		mark: Option<&MemberMark>,
+	) -> Vec<Element> {
 		let messages = use_messages();
 		let manages = organization.can(MANAGE);
 
 		[section_focusing(
 			messages.members_title(),
 			messages.members_description(),
-			self.members(organization, manages),
+			self.members(organization, manages, mark),
 			self.members_focus,
 		)]
 		.into_iter()
@@ -374,7 +380,12 @@ impl MembersState {
 
 	/// Who's in it: each with their role, which those who manage members
 	/// may change, and Remove.
-	fn members(&self, organization: &ActiveOrganization, manages: bool) -> Vec<Element> {
+	fn members(
+		&self,
+		organization: &ActiveOrganization,
+		manages: bool,
+		mark: Option<&MemberMark>,
+	) -> Vec<Element> {
 		let Some(people) = self.list.data() else {
 			let list = self.list;
 
@@ -424,7 +435,13 @@ impl MembersState {
 					]
 				};
 
-				row(who, badges, [joined], actions)
+				marked_row(
+					mark.and_then(|mark| mark(member)),
+					who,
+					badges,
+					[joined],
+					actions,
+				)
 			}))
 			.chain(problem(self.problem.get()))
 			.collect()

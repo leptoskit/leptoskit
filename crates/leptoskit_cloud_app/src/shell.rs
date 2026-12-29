@@ -26,6 +26,8 @@ use crate::components::ICON_SEARCH;
 use crate::components::ICON_SWITCH;
 use crate::components::OfflineChip;
 use crate::components::ShippingChip;
+use crate::components::Subject;
+use crate::components::avatar;
 use crate::components::focus_ring;
 use crate::components::icon;
 use crate::components::mark;
@@ -496,9 +498,14 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		})
 		.unwrap_or_default();
 
-	let email = match &chrome.me {
-		Load::Ready(me) => me.email.clone(),
-		_ => None,
+	let (email, picture) = match &chrome.me {
+		Load::Ready(me) => (
+			me.email.clone(),
+			first_organization(me)
+				.filter(|own| own.personal)
+				.and_then(|own| own.picture.clone()),
+		),
+		_ => (None, None),
 	};
 
 	View()
@@ -599,16 +606,13 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		.child(
 			View()
 				.class("hidden md:flex")
-				.child(avatar(email.as_deref(), &chrome.route)),
+				.child(account_button(email.as_deref(), picture.as_deref(), &chrome.route)),
 		)
 }
 
-/// The account's initial in a circle, to `/account`.
-fn avatar(email: Option<&str>, route: &Route) -> Element {
-	let initial = email
-		.and_then(|email| email.chars().next())
-		.map_or_else(|| "·".to_owned(), |c| c.to_uppercase().collect());
-	// On the account page the circle is inked in, as the current tab's
+/// The person's picture, or their initial, in a circle, to `/account`.
+fn account_button(email: Option<&str>, picture: Option<&str>, route: &Route) -> Element {
+	// On the account page the circle is ringed in ink, as the current tab's
 	// mark is, so it says where the person is to the eye as well.
 	let here = *route == Route::Account;
 	let mut link = Pressable("Your account")
@@ -624,15 +628,13 @@ fn avatar(email: Option<&str>, route: &Route) -> Element {
 				} else {
 					style::AVATAR
 				})
-				.child(
-					Text(initial)
-						.class(if here {
-							style::AVATAR_INITIAL_CURRENT
-						} else {
-							style::AVATAR_INITIAL
-						})
-						.aria_hidden(true),
-				),
+				.test_id("account-avatar")
+				.child(avatar(
+					Subject::Person,
+					email.unwrap_or_default(),
+					picture,
+					if here { 24 } else { 32 },
+				)),
 		);
 
 	if here {
@@ -686,6 +688,16 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 			View()
 				.class("flex-row items-center gap-2 px-3 min-h-11")
 				.aria_hidden(true)
+				.child(avatar(
+					if organization.personal {
+						Subject::Person
+					} else {
+						Subject::Logo
+					},
+					&organization.name,
+					organization.picture.as_deref(),
+					24,
+				))
 				// Whole, over two lines if it must: beside the page from 768px,
 				// the top bar leaves the organisation's name to the rail.
 				.child(
@@ -906,12 +918,6 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Opti
 			}
 
 			let list = list.children(shown.into_iter().map(|project| {
-				let initial: String = project
-					.name
-					.chars()
-					.next()
-					.map(|c| c.to_uppercase().collect())
-					.unwrap_or_default();
 				let href = format!("/{organization}/{}", project.slug);
 				let id = format!("rail-project-{}", project.slug);
 				let current = project_in(&chrome.route)
@@ -923,12 +929,12 @@ fn rail_projects(console: &Console, chrome: &Chrome, organization: &str) -> Opti
 					} else {
 						style::RAIL_ITEM
 					})
-					.child(
-						View()
-							.class(style::RAIL_TILE)
-							.aria_hidden(true)
-							.child(Text(initial).class(style::RAIL_INITIAL)),
-					)
+					.child(avatar(
+						Subject::Logo,
+						&project.name,
+						project.picture.as_deref(),
+						20,
+					))
 					.child(
 						Text(project.name.clone())
 							.class(style::RAIL_WORDS)

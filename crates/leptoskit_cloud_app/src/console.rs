@@ -7,6 +7,7 @@
 //! for the one that also waits on `whoami`): a screen never makes a handle of
 //! its own while it builds.
 
+pub mod pictures;
 pub mod project;
 
 use leptoskit::auth::ActiveOrganization;
@@ -1620,6 +1621,8 @@ pub struct Console {
 	pub app_summary: QueryHandle<AuthSummary, ErrorResponse>,
 	/// The environment's Test & Seeding MCP policy and controls.
 	pub test_mcp: TestMcpState,
+	/// Changing logos and pictures, and the members' pictures.
+	pub pictures: pictures::Pictures,
 	/// The sign-in sheets.
 	pub sign_in: SignInFlow,
 	/// The device sheet.
@@ -1833,6 +1836,8 @@ impl Console {
 		let given = given(navigation, mounted, whoami);
 		let app_summary = app_summary(navigation, mounted, project, environment);
 		let test_mcp = TestMcpState::new(navigation, mounted);
+		// The members' pictures wait on `whoami` too.
+		let pictures = pictures::Pictures::new(navigation, mounted, whoami);
 
 		Self {
 			session,
@@ -1849,6 +1854,7 @@ impl Console {
 			given,
 			app_summary,
 			test_mcp,
+			pictures,
 			sign_in,
 			device,
 			invite,

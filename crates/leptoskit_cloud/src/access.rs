@@ -753,6 +753,14 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		Requirement::Organization(Permission::ManageOwners),
 	),
 	(
+		"set_organization_picture",
+		Requirement::Organization(Permission::ManageOwners),
+	),
+	(
+		"remove_organization_picture",
+		Requirement::Organization(Permission::ManageOwners),
+	),
+	(
 		"members",
 		Requirement::Organization(Permission::ViewMembers),
 	),
@@ -823,6 +831,14 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	(
 		"remove_project_access",
 		Requirement::Project(Permission::ManageProjectAccess),
+	),
+	(
+		"set_project_picture",
+		Requirement::Project(Permission::ManageEnvironments),
+	),
+	(
+		"remove_project_picture",
+		Requirement::Project(Permission::ManageEnvironments),
 	),
 	(
 		"environments",

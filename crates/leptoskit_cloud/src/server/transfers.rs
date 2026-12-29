@@ -156,7 +156,11 @@ pub(crate) async fn transfer_project(
 
 	Ok(TransferredProject {
 		organization: into.organization.slug.clone(),
-		project: projects::summary(&moved.project, into.on_project()),
+		// Its logo stays with it.
+		project: crate::projects::ProjectSummary {
+			picture: super::pictures::of_project(cx.tx(), moved.project.id).await?,
+			..projects::summary(&moved.project, into.on_project())
+		},
 		revoked_tokens: moved.tokens,
 		removed_roles: moved.roles,
 	})

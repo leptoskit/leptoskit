@@ -267,6 +267,7 @@ pub fn start_live(console: &Console) {
 	let console = *console;
 	console.mounted.set(true);
 	crate::components::theme_toggle::start(&console);
+	crate::components::hide_broken_pictures();
 
 	// The tab's title follows the page as the person moves between pages,
 	// and after a move focus goes to the new page's heading, so a screen

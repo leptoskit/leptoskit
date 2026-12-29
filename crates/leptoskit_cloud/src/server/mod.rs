@@ -45,6 +45,7 @@ pub(crate) mod organization_changes;
 pub(crate) mod organizations;
 mod payments;
 mod personal;
+pub(crate) mod pictures;
 pub(crate) mod plans;
 pub(crate) mod previews;
 pub(crate) mod pricing;

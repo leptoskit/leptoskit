@@ -298,6 +298,17 @@ pub(crate) fn row(
 	details: impl IntoIterator<Item = String>,
 	actions: impl IntoIterator<Item = Element>,
 ) -> Element {
+	marked_row(None, title, badges, details, actions)
+}
+
+/// A [`row`] with `mark`, such as a person's picture, before its words.
+pub(crate) fn marked_row(
+	mark: Option<Element>,
+	title: String,
+	badges: impl IntoIterator<Item = String>,
+	details: impl IntoIterator<Item = String>,
+	actions: impl IntoIterator<Item = Element>,
+) -> Element {
 	let appearance = use_appearance();
 	let actions: Vec<Element> = actions.into_iter().collect();
 	let text = View()
@@ -316,6 +327,7 @@ pub(crate) fn row(
 
 	View()
 		.class(appearance.class(Part::Row))
+		.children(mark)
 		.child(text)
 		.children((!actions.is_empty()).then(|| {
 			View()

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::ErrorResponse;
+use leptoskit_auth::MemberInfo;
 use leptoskit_auth::PublicSession;
 use leptoskit_auth::READ_MEMBERS;
 use leptoskit_auth::SetupParts;
@@ -46,6 +47,22 @@ use crate::use_messages;
 /// Draws one of the app's pages.
 type Render = Arc<dyn Fn(&ActiveOrganization) -> Element + Send + Sync>;
 
+/// Draws something before a member, such as their picture.
+pub(super) type MemberMark = Arc<dyn Fn(&MemberInfo) -> Option<Element> + Send + Sync>;
+
+/// Draws what takes the place of the logo's address on General.
+pub(super) type LogoField = Arc<dyn Fn(&ActiveOrganization) -> Option<Element> + Send + Sync>;
+
+/// The app's own logo for the organization, and its own way to change it.
+#[derive(Clone)]
+pub(super) struct AppLogo {
+	/// The logo, wherever the page shows one.
+	pub(super) mark: Render,
+	/// What takes the place of the logo's address on General, for those
+	/// who may change the organization.
+	pub(super) field: LogoField,
+}
+
 /// The organization page, like Clerk's `<OrganizationProfile />`: the
 /// organization the session works in, on a General page with its name,
 /// short name and logo, its verified domains, its single sign-on and
@@ -81,6 +98,8 @@ pub struct OrganizationProfile {
 	pub(super) left: Option<Then>,
 	kept: Option<String>,
 	stays: Option<String>,
+	logo: Option<AppLogo>,
+	member_mark: Option<MemberMark>,
 }
 
 /// A page the app adds after General and Members.
@@ -128,6 +147,35 @@ impl OrganizationProfile {
 	#[must_use]
 	pub fn undeletable(mut self, why: impl Into<String>) -> Self {
 		self.kept = Some(why.into());
+		self
+	}
+
+	/// Draws the organization's logo with the app's `mark` wherever the
+	/// page shows it, and puts the app's `field` in place of the logo's
+	/// address on General: for an app that keeps logos itself, such as
+	/// pictures people upload. `field` is drawn for those who may change
+	/// the organization, and draws nothing where it answers `None`.
+	#[must_use]
+	pub fn logo(
+		mut self,
+		mark: impl Fn(&ActiveOrganization) -> Element + Send + Sync + 'static,
+		field: impl Fn(&ActiveOrganization) -> Option<Element> + Send + Sync + 'static,
+	) -> Self {
+		self.logo = Some(AppLogo {
+			mark: Arc::new(mark),
+			field: Arc::new(field),
+		});
+		self
+	}
+
+	/// Draws `mark` before each member on the Members page, such as their
+	/// picture; nothing where it answers `None`.
+	#[must_use]
+	pub fn member_mark(
+		mut self,
+		mark: impl Fn(&MemberInfo) -> Option<Element> + Send + Sync + 'static,
+	) -> Self {
+		self.member_mark = Some(Arc::new(mark));
 		self
 	}
 
@@ -190,6 +238,7 @@ impl OrganizationProfile {
 				&organization,
 				state.setup(&organization),
 				self.left.as_ref(),
+				self.logo.as_ref(),
 				self.kept.as_deref(),
 				self.stays
 					.clone()
@@ -202,14 +251,14 @@ impl OrganizationProfile {
 					.as_deref(),
 			),
 
-			MEMBERS if sees_members => state.members.view(&organization),
+			MEMBERS if sees_members => state.members.view(&organization, self.member_mark.as_ref()),
 			other => vec![(self.pages[other - before].render)(&organization)],
 		};
 
 		root.child(
 			View()
 				.class(appearance.class(Part::Page))
-				.child(state.sidebar(&organization, &labels, showing))
+				.child(state.sidebar(&organization, self.logo.as_ref(), &labels, showing))
 				.child(
 					View()
 						.class(appearance.class(Part::PageBody))
@@ -375,6 +424,7 @@ impl ProfileState {
 	fn sidebar(
 		&self,
 		organization: &ActiveOrganization,
+		app_logo: Option<&AppLogo>,
 		labels: &[String],
 		showing: usize,
 	) -> Element {
@@ -402,7 +452,16 @@ impl ProfileState {
 						View()
 							.class(appearance.class(Part::MenuHeader))
 							.child(
-								logo(organization.image_url.as_deref(), &organization.name)
+								app_logo
+									.map_or_else(
+										|| {
+											logo(
+												organization.image_url.as_deref(),
+												&organization.name,
+											)
+										},
+										|app_logo| (app_logo.mark)(organization),
+									)
 									.aria_hidden(true),
 							)
 							.child(
