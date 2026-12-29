@@ -18,6 +18,15 @@ pub const KTX2_MAGIC: [u8; 12] = [
 	0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A,
 ];
 
+/// Bytes before the list of levels.
+const HEADER_BYTES: usize = 80;
+
+/// Bytes the list holds for each level.
+const LEVEL_ENTRY_BYTES: usize = 24;
+
+/// Where each level's data starts is a multiple of this.
+const LEVEL_ALIGNMENT: usize = 16;
+
 /// Errors produced when decoding or validating a `.ktx2` container.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Ktx2Error {
@@ -36,97 +45,81 @@ pub enum Ktx2Error {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ktx2Format {
 	/// Uncompressed `RGBA8_UNORM` (`vkFormat = 37`).
-	Rgba8Unorm,
+	Rgba8Unorm = 37,
 	/// Uncompressed `RGBA8_SRGB` (`vkFormat = 43`).
-	Rgba8UnormSrgb,
+	Rgba8UnormSrgb = 43,
 	/// Uncompressed HDR `RGBA16_SFLOAT` (`vkFormat = 97`).
-	Rgba16Float,
+	Rgba16Float = 97,
 	/// Desktop BC1 RGBA (`vkFormat = 133`).
-	Bc1RgbaUnorm,
+	Bc1RgbaUnorm = 133,
 	/// Desktop BC1 RGBA sRGB (`vkFormat = 134`).
-	Bc1RgbaUnormSrgb,
+	Bc1RgbaUnormSrgb = 134,
 	/// Desktop BC3 RGBA (`vkFormat = 137`).
-	Bc3RgbaUnorm,
+	Bc3RgbaUnorm = 137,
 	/// Desktop BC3 RGBA sRGB (`vkFormat = 138`).
-	Bc3RgbaUnormSrgb,
+	Bc3RgbaUnormSrgb = 138,
 	/// Desktop BC4 single-channel (`vkFormat = 139`).
-	Bc4RUnorm,
+	Bc4RUnorm = 139,
 	/// Desktop BC5 two-channel normal map (`vkFormat = 141`).
-	Bc5RgUnorm,
+	Bc5RgUnorm = 141,
 	/// Desktop BC7 high-quality RGBA (`vkFormat = 145`).
-	Bc7RgbaUnorm,
+	Bc7RgbaUnorm = 145,
 	/// Desktop BC7 high-quality RGBA sRGB (`vkFormat = 146`).
-	Bc7RgbaUnormSrgb,
+	Bc7RgbaUnormSrgb = 146,
 	/// Mobile ETC2 RGBA8 (`vkFormat = 151`).
-	Etc2Rgba8Unorm,
+	Etc2Rgba8Unorm = 151,
 	/// Mobile ETC2 RGBA8 sRGB (`vkFormat = 152`).
-	Etc2Rgba8UnormSrgb,
+	Etc2Rgba8UnormSrgb = 152,
 	/// Mobile/Apple ASTC 4×4 (`vkFormat = 157`).
-	Astc4x4Unorm,
+	Astc4x4Unorm = 157,
 	/// Mobile/Apple ASTC 4×4 sRGB (`vkFormat = 158`).
-	Astc4x4UnormSrgb,
+	Astc4x4UnormSrgb = 158,
 	/// Mobile/Apple ASTC 6×6 (`vkFormat = 165`).
-	Astc6x6Unorm,
+	Astc6x6Unorm = 165,
 	/// Mobile/Apple ASTC 6×6 sRGB (`vkFormat = 166`).
-	Astc6x6UnormSrgb,
+	Astc6x6UnormSrgb = 166,
 	/// Mobile/Apple ASTC 8×8 (`vkFormat = 171`).
-	Astc8x8Unorm,
+	Astc8x8Unorm = 171,
 	/// Mobile/Apple ASTC 8×8 sRGB (`vkFormat = 172`).
-	Astc8x8UnormSrgb,
+	Astc8x8UnormSrgb = 172,
 }
 
 impl Ktx2Format {
+	/// Every format, to find one by its number.
+	const ALL: [Self; 19] = [
+		Self::Rgba8Unorm,
+		Self::Rgba8UnormSrgb,
+		Self::Rgba16Float,
+		Self::Bc1RgbaUnorm,
+		Self::Bc1RgbaUnormSrgb,
+		Self::Bc3RgbaUnorm,
+		Self::Bc3RgbaUnormSrgb,
+		Self::Bc4RUnorm,
+		Self::Bc5RgUnorm,
+		Self::Bc7RgbaUnorm,
+		Self::Bc7RgbaUnormSrgb,
+		Self::Etc2Rgba8Unorm,
+		Self::Etc2Rgba8UnormSrgb,
+		Self::Astc4x4Unorm,
+		Self::Astc4x4UnormSrgb,
+		Self::Astc6x6Unorm,
+		Self::Astc6x6UnormSrgb,
+		Self::Astc8x8Unorm,
+		Self::Astc8x8UnormSrgb,
+	];
+
 	/// Maps a Vulkan `VkFormat` integer to a supported [`Ktx2Format`].
 	#[must_use]
-	pub const fn from_vk_format(vk_format: u32) -> Option<Self> {
-		Some(match vk_format {
-			37 => Self::Rgba8Unorm,
-			43 => Self::Rgba8UnormSrgb,
-			97 => Self::Rgba16Float,
-			133 => Self::Bc1RgbaUnorm,
-			134 => Self::Bc1RgbaUnormSrgb,
-			137 => Self::Bc3RgbaUnorm,
-			138 => Self::Bc3RgbaUnormSrgb,
-			139 => Self::Bc4RUnorm,
-			141 => Self::Bc5RgUnorm,
-			145 => Self::Bc7RgbaUnorm,
-			146 => Self::Bc7RgbaUnormSrgb,
-			151 => Self::Etc2Rgba8Unorm,
-			152 => Self::Etc2Rgba8UnormSrgb,
-			157 => Self::Astc4x4Unorm,
-			158 => Self::Astc4x4UnormSrgb,
-			165 => Self::Astc6x6Unorm,
-			166 => Self::Astc6x6UnormSrgb,
-			171 => Self::Astc8x8Unorm,
-			172 => Self::Astc8x8UnormSrgb,
-			_ => return None,
-		})
+	pub fn from_vk_format(vk_format: u32) -> Option<Self> {
+		Self::ALL
+			.into_iter()
+			.find(|format| format.vk_format() == vk_format)
 	}
 
 	/// Returns the Vulkan `VkFormat` integer for this format.
 	#[must_use]
 	pub const fn vk_format(self) -> u32 {
-		match self {
-			Self::Rgba8Unorm => 37,
-			Self::Rgba8UnormSrgb => 43,
-			Self::Rgba16Float => 97,
-			Self::Bc1RgbaUnorm => 133,
-			Self::Bc1RgbaUnormSrgb => 134,
-			Self::Bc3RgbaUnorm => 137,
-			Self::Bc3RgbaUnormSrgb => 138,
-			Self::Bc4RUnorm => 139,
-			Self::Bc5RgUnorm => 141,
-			Self::Bc7RgbaUnorm => 145,
-			Self::Bc7RgbaUnormSrgb => 146,
-			Self::Etc2Rgba8Unorm => 151,
-			Self::Etc2Rgba8UnormSrgb => 152,
-			Self::Astc4x4Unorm => 157,
-			Self::Astc4x4UnormSrgb => 158,
-			Self::Astc6x6Unorm => 165,
-			Self::Astc6x6UnormSrgb => 166,
-			Self::Astc8x8Unorm => 171,
-			Self::Astc8x8UnormSrgb => 172,
-		}
+		self as u32
 	}
 
 	/// Returns `(block_width, block_height, bytes_per_block)`.
@@ -272,7 +265,7 @@ impl Ktx2Image {
 	/// Returns `true` if `bytes` begins with the 12-byte KTX2 file signature.
 	#[must_use]
 	pub fn is_ktx2(bytes: &[u8]) -> bool {
-		bytes.len() >= KTX2_MAGIC.len() && bytes[..12] == KTX2_MAGIC
+		bytes.starts_with(&KTX2_MAGIC)
 	}
 
 	/// Parses and strictly validates a `.ktx2` v2.0 2D image container.
@@ -281,13 +274,13 @@ impl Ktx2Image {
 			return Err(Ktx2Error::Limit("KTX2 payload exceeds 64 MiB"));
 		}
 
-		if bytes.len() < 80 {
+		if bytes.len() < HEADER_BYTES {
 			return Err(Ktx2Error::Malformed(
 				"file shorter than 80-byte KTX2 header",
 			));
 		}
 
-		if bytes[..12] != KTX2_MAGIC {
+		if !Self::is_ktx2(bytes) {
 			return Err(Ktx2Error::Malformed("invalid KTX2 magic header"));
 		}
 
@@ -337,8 +330,8 @@ impl Ktx2Image {
 			return Err(Ktx2Error::Limit("KTX2 mip count exceeds 15"));
 		}
 
-		let index_end = 80_usize
-			.checked_add((level_count as usize) * 24)
+		let index_end = HEADER_BYTES
+			.checked_add((level_count as usize) * LEVEL_ENTRY_BYTES)
 			.ok_or(Ktx2Error::Malformed("level index overflow"))?;
 
 		if index_end > bytes.len() {
@@ -349,7 +342,7 @@ impl Ktx2Image {
 		let mut levels = Vec::with_capacity(level_count as usize);
 
 		for mip in 0..level_count {
-			let entry = 80 + (mip as usize) * 24;
+			let entry = HEADER_BYTES + (mip as usize) * LEVEL_ENTRY_BYTES;
 			let byte_offset = u64_at(entry) as usize;
 			let byte_length = u64_at(entry + 8) as usize;
 			let end = byte_offset
@@ -396,13 +389,13 @@ impl Ktx2Image {
 	#[must_use]
 	pub fn encode(width: u32, height: u32, format: Ktx2Format, mip_payloads: &[&[u8]]) -> Vec<u8> {
 		let level_count = mip_payloads.len().max(1) as u32;
-		let header_and_index = 80 + (level_count as usize) * 24;
-		let mut data_offset = header_and_index.next_multiple_of(16);
+		let header_and_index = HEADER_BYTES + (level_count as usize) * LEVEL_ENTRY_BYTES;
+		let mut data_offset = header_and_index.next_multiple_of(LEVEL_ALIGNMENT);
 		let mut offsets = Vec::with_capacity(mip_payloads.len());
 
 		for payload in mip_payloads {
 			offsets.push((data_offset as u64, payload.len() as u64));
-			data_offset = (data_offset + payload.len()).next_multiple_of(16);
+			data_offset = (data_offset + payload.len()).next_multiple_of(LEVEL_ALIGNMENT);
 		}
 
 		let mut out = Vec::with_capacity(data_offset);
@@ -450,13 +443,14 @@ impl Ktx2Image {
 			let across = self.width.div_ceil(4) as usize;
 			let (left, top) = (index % across * 4, index / across * 4);
 			let (halves, _) = block.as_chunks::<8>();
-			let channels = [halves[0], halves[1]].map(decode_bc4_block);
+			let [red, green] = [halves[0], halves[1]].map(decode_bc4_block);
 
-			for place in 0..16 {
+			for (place, texel) in red.into_iter().zip(green).enumerate() {
 				let (x, y) = (left + place % 4, top + place / 4);
+				let inside = x < self.width as usize && y < self.height as usize;
 
-				if x < self.width as usize && y < self.height as usize {
-					texels[y * self.width as usize + x] = channels.map(|channel| channel[place]);
+				if inside {
+					texels[y * self.width as usize + x] = texel.into();
 				}
 			}
 		}
@@ -562,20 +556,25 @@ impl Ktx2Image {
 /// between them for each value.
 #[cfg(feature = "renderer")]
 fn decode_bc4_block(block: [u8; 8]) -> [u8; 16] {
+	/// Where the steps start: after the two ends.
+	const CODES: u32 = 2 * u8::BITS;
+	const CODE_BITS: usize = 3;
+	const CODE_MASK: u64 = 7;
+
 	let [first, second] = [u32::from(block[0]), u32::from(block[1])];
-	let steps = if first > second { 7 } else { 5 };
-	let palette: [u8; 8] = std::array::from_fn(|index| match index as u32 {
-		0 => block[0],
-		1 => block[1],
-		6 if steps == 5 => 0,
-		7 if steps == 5 => u8::MAX,
-		index => {
-			let far = index - 1;
-			(((steps - far) * first + far * second + steps / 2) / steps) as u8
-		}
-	});
-	let codes = u64::from_le_bytes(block) >> 16;
-	std::array::from_fn(|place| palette[(codes >> (place * 3) & 7) as usize])
+	// Six values between the ends if the larger is first, or else four, and
+	// then 0 and 255.
+	let mut palette = [block[0], block[1], 0, 0, 0, 0, 0, u8::MAX];
+	let between = if first > second { 6 } else { 4 };
+	let steps = between as u32 + 1;
+
+	for (far, value) in (1..).zip(&mut palette[2..2 + between]) {
+		*value = (((steps - far) * first + far * second + steps / 2) / steps) as u8;
+	}
+
+	let codes = u64::from_le_bytes(block) >> CODES;
+
+	std::array::from_fn(|place| palette[(codes >> (place * CODE_BITS) & CODE_MASK) as usize])
 }
 
 #[cfg(test)]

@@ -72,21 +72,25 @@ pub fn ktx2(levels: &[Picture], format: Ktx2Format) -> Vec<u8> {
 /// One BC7 block in mode 6: two colours of 7 bits a channel and a lowest bit
 /// they share, and 4 bits a texel to choose between them.
 fn bc7(block: &[[u8; 4]; 16]) -> [u8; 16] {
+	const MODE: u32 = 6;
+	const COLOR_BITS: u32 = 7;
+	const LAST_INDEX: u32 = 15;
+
 	let first = block[0];
 	let second = *block
 		.iter()
 		.find(|texel| **texel != first)
 		.unwrap_or(&first);
-	let mut bits = 1_u128 << 6;
-	let mut at = 7;
+	let mut bits = 1_u128 << MODE;
+	let mut filled = MODE + 1;
 	let mut push = |value: u32, count: u32| {
-		bits |= u128::from(value) << at;
-		at += count;
+		bits |= u128::from(value) << filled;
+		filled += count;
 	};
 
 	for channel in 0..4 {
-		push(u32::from(first[channel] >> 1), 7);
-		push(u32::from(second[channel] >> 1), 7);
+		push(u32::from(first[channel] >> 1), COLOR_BITS);
+		push(u32::from(second[channel] >> 1), COLOR_BITS);
 	}
 
 	push(1, 1);
@@ -99,7 +103,7 @@ fn bc7(block: &[[u8; 4]; 16]) -> [u8; 16] {
 		);
 		// The first index is short of its highest bit, which must be 0.
 		push(
-			if *texel == first { 0 } else { 15 },
+			if *texel == first { 0 } else { LAST_INDEX },
 			if place == 0 { 3 } else { 4 },
 		);
 	}
@@ -109,9 +113,15 @@ fn bc7(block: &[[u8; 4]; 16]) -> [u8; 16] {
 
 /// One BC5 block: red, then green, as two blocks of [`bc4`].
 fn bc5(block: &[[u8; 4]; 16]) -> [u8; 16] {
-	let [red, green] = [0, 1].map(|channel| bc4(&block.map(|texel| texel[channel])));
-	std::array::from_fn(|byte| if byte < 8 { red[byte] } else { green[byte - 8] })
+	let halves = [0, 1].map(|channel| bc4(&block.map(|texel| texel[channel])));
+	std::array::from_fn(|byte| halves.as_flattened()[byte])
 }
+
+/// How many bits of a BC4 block its two ends take, before the texels' steps.
+const END_BITS: usize = 16;
+
+/// How many steps lie between the ends.
+const STEPS: u8 = 7;
 
 /// What a GPU reads back from `picture` as BC5: the encoder's rounding, which
 /// no renderer can undo. Blue is 255.
@@ -131,13 +141,16 @@ pub fn through_bc5(picture: &Picture) -> Picture {
 fn read_bc4(block: [u8; 8]) -> [u8; 16] {
 	let bits = u64::from_le_bytes(block);
 	let (high, low) = (f32::from(block[0]), f32::from(block[1]));
+
 	std::array::from_fn(|place| {
-		let share = match bits >> (16 + 3 * place) & 7 {
-			0 => 0.0,
-			1 => 7.0,
-			between => (between - 1) as f32,
+		let step = match (bits >> (END_BITS + 3 * place)) as u8 & STEPS {
+			0 => 0,
+			1 => STEPS,
+			between => between - 1,
 		};
-		((high * (7.0 - share) + low * share) / 7.0).round() as u8
+		let share = f32::from(step) / f32::from(STEPS);
+
+		(high + (low - high) * share).round() as u8
 	})
 }
 
@@ -151,13 +164,15 @@ fn bc4(block: &[u8; 16]) -> [u8; 8] {
 		for (place, value) in block.iter().enumerate() {
 			// Steps down from the high end: 0 is high, 1 is low, and 2 to 7
 			// lie between.
-			let step = u32::from(high - value) * 7 + u32::from(high - low) / 2;
-			let index = match step / u32::from(high - low) {
+			let range = u32::from(high - low);
+			let step = (u32::from(high - value) * u32::from(STEPS) + range / 2) / range;
+			let index = match step as u8 {
 				0 => 0,
-				7 => 1,
+				STEPS => 1,
 				between => between + 1,
 			};
-			bits |= u64::from(index) << (16 + 3 * place);
+
+			bits |= u64::from(index) << (END_BITS + 3 * place);
 		}
 	}
 

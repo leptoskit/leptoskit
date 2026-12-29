@@ -148,6 +148,7 @@ impl<'a> Textures<'a> {
 		let Some(view) = view else {
 			let pixels = texels.iter().flat_map(|[x, y]| [*x, *y, 0, u8::MAX]);
 			let image = Image::from_pixels(ktx2.width, ktx2.height, pixels.collect());
+
 			return Some(self.upload_pixels(&image, TextureUse::Normal));
 		};
 
@@ -158,22 +159,19 @@ impl<'a> Textures<'a> {
 		} else {
 			Spread::Beside(self.upload_levels(&levels, wgpu::TextureFormat::R8Unorm))
 		};
+
 		Some(Texture { view, spread })
 	}
 
 	fn upload_pixels(&self, image: &Image, usage: TextureUse) -> Texture {
-		let format = match usage {
-			TextureUse::Color(_) => wgpu::TextureFormat::Rgba8UnormSrgb,
-			TextureUse::Normal | TextureUse::Data => wgpu::TextureFormat::Rgba8Unorm,
+		let (format, spread) = match usage {
+			TextureUse::Color(_) => (wgpu::TextureFormat::Rgba8UnormSrgb, Spread::Unknown),
+			TextureUse::Normal => (wgpu::TextureFormat::Rgba8Unorm, Spread::Blue),
+			TextureUse::Data => (wgpu::TextureFormat::Rgba8Unorm, Spread::Unknown),
 		};
-		Texture {
-			view: self.upload_levels(&mips::chain(image, usage), format),
-			spread: if usage == TextureUse::Normal {
-				Spread::Blue
-			} else {
-				Spread::Unknown
-			},
-		}
+		let view = self.upload_levels(&mips::chain(image, usage), format);
+
+		Texture { view, spread }
 	}
 
 	fn upload_levels(
