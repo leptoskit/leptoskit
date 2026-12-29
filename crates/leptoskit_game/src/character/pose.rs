@@ -7,9 +7,11 @@ use glam::Vec3;
 use super::blend::Fade;
 use super::blend::between;
 use super::blend::rotation;
+use super::blend::settle;
 use super::blend::turn_between;
 use super::body::Body;
 use super::motion::Baked;
+use super::motion::Motions;
 
 /// How far a joint may swing on in the direction it was going when a motion
 /// changes, in radians. Less makes a leg in full swing brake with a jerk.
@@ -17,7 +19,34 @@ const JOINT_CARRY: f32 = 0.5;
 /// The same for the hips' place, in leg lengths.
 const HIPS_CARRY: f32 = 0.06;
 
-/// Every bone's turn, and where the hips are, in the space of the model.
+/// Where to find what a body has in a set of [`Motions`].
+#[derive(Clone, Debug)]
+pub(super) struct Fits {
+	/// Each of the body's bones in the motions' own list.
+	bones: Vec<Option<usize>>,
+	/// The same for the shapes of its face.
+	shapes: Vec<Option<usize>>,
+}
+
+impl Fits {
+	pub fn new(body: &Body, motions: &Motions) -> Self {
+		let find = |known: &[String], name: &str| known.iter().position(|known| known == name);
+		let shapes = body.shapes.iter();
+
+		Self {
+			bones: body
+				.bone_names()
+				.map(|name| find(&motions.bones, name))
+				.collect(),
+			shapes: shapes
+				.map(|shape| find(&motions.shapes, &shape.name))
+				.collect(),
+		}
+	}
+}
+
+/// Every bone's turn, where the hips are, in the space of the model, and the
+/// face.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Pose {
 	/// The hips' place in metres.
@@ -25,6 +54,8 @@ pub(super) struct Pose {
 	/// The hips' turn in the model's space, then every other bone's in its
 	/// parent's, in the order of [`Body::bones`].
 	pub turns: Vec<Quat>,
+	/// The weight of each of [`Body::shapes`].
+	pub face: Vec<f32>,
 }
 
 impl Pose {
@@ -35,6 +66,7 @@ impl Pose {
 		Self {
 			hips: body.hips_at,
 			turns,
+			face: body.shapes.iter().map(|shape| shape.rest).collect(),
 		}
 	}
 
@@ -42,11 +74,12 @@ impl Pose {
 		self.hips = other.hips;
 		self.turns.clear();
 		self.turns.extend_from_slice(&other.turns);
+		self.face.clear();
+		self.face.extend_from_slice(&other.face);
 	}
 
-	/// Puts `body` where `motion` has it at `time`. `fits` gives each bone's
-	/// index in the motions' own list of bones.
-	pub fn sample(&mut self, body: &Body, motion: &Baked, fits: &[Option<usize>], time: f32) {
+	/// Puts `body` where `motion` has it at `time`.
+	pub fn sample(&mut self, body: &Body, motion: &Baked, fits: &Fits, time: f32) {
 		let moment = motion.moment(time);
 		let (hips, turn) = motion.hips(moment);
 		let leg = body.leg_length;
@@ -54,10 +87,17 @@ impl Pose {
 		self.turns.clear();
 		self.turns.push(turn);
 
-		let bones = body.bones.iter().zip(fits).skip(1);
+		let bones = body.bones.iter().zip(&fits.bones).skip(1);
 		self.turns.extend(bones.map(|(bone, fit)| {
 			fit.and_then(|index| motion.turn(moment, index))
 				.unwrap_or(bone.rest.rotation)
+		}));
+
+		let shapes = body.shapes.iter().zip(&fits.shapes);
+		self.face.clear();
+		self.face.extend(shapes.map(|(shape, fit)| {
+			fit.and_then(|index| motion.shape(moment, index))
+				.unwrap_or(shape.rest)
 		}));
 	}
 
@@ -99,6 +139,8 @@ pub(super) struct Change {
 	seconds: f32,
 	hips: Fade,
 	turns: Vec<Fade>,
+	/// How far each shape of the face was from the new motion's.
+	face: Vec<f32>,
 }
 
 impl Change {
@@ -132,6 +174,10 @@ impl Change {
 
 				Fade::new(offset, velocity, seconds, JOINT_CARRY)
 			}));
+
+		let faces = now.face.iter().zip(&from.face);
+		self.face.clear();
+		self.face.extend(faces.map(|(now, from)| now - from));
 	}
 
 	/// Seconds until it is over.
@@ -163,6 +209,12 @@ impl Change {
 		for (turn, fade) in pose.turns.iter_mut().zip(&self.turns) {
 			*turn = (rotation(fade.at(elapsed, self.seconds)) * *turn).normalize();
 		}
+
+		let left = settle(elapsed / self.seconds);
+
+		for (weight, offset) in pose.face.iter_mut().zip(&self.face) {
+			*weight += offset * left;
+		}
 	}
 }
 
@@ -191,6 +243,11 @@ impl Mixed<'_> {
 	pub fn turn(&self, index: usize) -> Quat {
 		between(self.from.turns[index], self.to.turns[index], self.mix)
 	}
+
+	pub fn shape(&self, index: usize) -> f32 {
+		let (from, to) = (self.from.face[index], self.to.face[index]);
+		from + (to - from) * self.mix
+	}
 }
 
 #[cfg(test)]
@@ -203,6 +260,7 @@ mod tests {
 		Pose {
 			hips: Vec3::X * hips,
 			turns: vec![Quat::from_rotation_y(turn)],
+			face: Vec::new(),
 		}
 	}
 

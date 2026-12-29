@@ -279,6 +279,23 @@ Models made for games often have extra bones in the arms and legs, such as `lowe
 
 Feet follow ground that goes up and down with them, such as a lift. They do not yet follow a platform that moves sideways.
 
+### Faces
+
+A face in a model is a set of shapes, called morph targets: a jaw that drops, a corner of the mouth that rises. Models made for face capture name them the way ARKit does, such as `jawOpen` and `mouthSmileLeft`. A clip that moves them plays on a `Character` like the rest of it.
+
+Your game goes on top of that, from any system. This smiles a little, over half a second:
+
+```rust
+character.set_face("mouthSmileLeft", 0.25, 0.5);
+character.set_face("mouthSmileRight", 0.25, 0.5);
+```
+
+The weight goes from 0 to 1. It stays until you set another, and 0 leaves the shape to the clip again. You can call it on every step: asking for the same thing changes nothing, and a new weight is followed softly, even half way to the last one. `character.face("jawOpen")` says where a shape is now.
+
+People blink without any code when their model has `eyeBlinkLeft` and `eyeBlinkRight`. They do it about fifteen times a minute, at irregular moments, and no two together. The moments come from the entity, so the same start gives the same blinks. `.seed(number)` fixes them for one character, and `character.set_blinking(false)` stops them, for someone who stares.
+
+A face that does not change costs nothing to draw again, and one too small on the screen to make out is left as the model has it.
+
 ## Implementing `Game`
 
 Enable the `game` feature and implement `Game`. This is the way with no window: it runs as a desktop binary on Linux, macOS, and Windows. The picture uses Vulkan on Linux, Metal on macOS, and Direct3D 12 on Windows. A machine with no GPU adapter paints the same frame on the CPU, and the report says `painter: cpu`.

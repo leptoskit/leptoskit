@@ -479,7 +479,7 @@ fn a_model_without_legs_by_those_names_still_moves() {
 	let motions = Arc::new(Motions::from_model(&body).unwrap());
 	assert_eq!(
 		motions.names().collect::<Vec<_>>(),
-		["stand", "walk", "amble", "wave", "turn", "roll"]
+		["stand", "walk", "amble", "wave", "turn", "roll", "talk"]
 	);
 	assert!((motions.duration("walk").unwrap() - 3.0).abs() < 1.0e-4);
 

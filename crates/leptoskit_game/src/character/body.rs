@@ -9,6 +9,8 @@ use glam::Vec3;
 use leptoskit_3d::Asset;
 use leptoskit_3d::PartPose;
 
+use super::face;
+use super::face::Shape;
 use super::pose::Pose;
 use super::sole::Sole;
 use crate::Error;
@@ -160,6 +162,10 @@ pub struct Body {
 	/// Left, then right. `None` when the model has no legs by these names.
 	pub(super) legs: Option<[Leg; 2]>,
 	pub(super) twists: Vec<Twist>,
+	/// What its face can do.
+	pub(super) shapes: Vec<Shape>,
+	/// Those of [`Self::shapes`] that shut its eyes.
+	pub(super) eyelids: Vec<usize>,
 	/// From the model's space to the one the hips sit in.
 	pub(super) below_hips: Mat4,
 	/// The turn of [`Self::below_hips`].
@@ -235,6 +241,7 @@ impl Body {
 
 		let (_, above_turn, _) = above_hips.to_scale_rotation_translation();
 		let hips_rest = bones[0].rest;
+		let shapes = face::shapes(model);
 		let mut body = Self {
 			asset: Arc::clone(model),
 			parents: parts.iter().map(|part| part.parent).collect(),
@@ -244,6 +251,8 @@ impl Body {
 				.iter()
 				.filter_map(|twist| find_twist(&bones, twist))
 				.collect(),
+			eyelids: face::eyelids(&shapes),
+			shapes,
 			bones,
 			below_hips: above_hips.inverse(),
 			below_turn: above_turn.conjugate(),
@@ -278,6 +287,10 @@ impl Body {
 
 	pub(super) fn bone_named(&self, name: &str) -> Option<usize> {
 		self.bones.iter().position(|bone| bone.name == name)
+	}
+
+	pub(super) fn shape_named(&self, name: &str) -> Option<usize> {
+		self.shapes.iter().position(|shape| shape.name == name)
 	}
 
 	/// Works out how the knees bend and where the feet meet the ground, from a

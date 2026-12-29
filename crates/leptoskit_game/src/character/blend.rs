@@ -89,7 +89,7 @@ impl Fade {
 }
 
 /// From 1 to 0 with no speed and no acceleration at either end.
-fn settle(t: f32) -> f32 {
+pub(super) fn settle(t: f32) -> f32 {
 	1.0 - t * t * t * (10.0 + t * (6.0 * t - 15.0))
 }
 

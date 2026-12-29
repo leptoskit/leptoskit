@@ -206,8 +206,8 @@ impl World {
 	/// left out keeps the place it was last given, or its rest.
 	///
 	/// The model keeps the pose until the next call, whatever clip it plays;
-	/// clips still drive its morph targets. Returns `false` when the node has
-	/// no model that has loaded.
+	/// clips still drive its morph targets, unless [`Self::shape_model`] does.
+	/// Returns `false` when the node has no model that has loaded.
 	pub fn pose_model(
 		&mut self,
 		node: NodeId,
@@ -228,9 +228,10 @@ impl World {
 		true
 	}
 
-	/// Lets go of a model [`Self::pose_model`] held. It goes back to what its
-	/// clips show, or its rest.
+	/// Lets go of a model [`Self::pose_model`] or [`Self::shape_model`] held. It
+	/// goes back to what its clips show, or its rest.
 	pub fn release_model(&mut self, node: NodeId) {
 		self.drop_held_pose(node);
+		self.drop_held_weights(node);
 	}
 }

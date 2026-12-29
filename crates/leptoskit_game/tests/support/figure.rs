@@ -32,6 +32,11 @@ pub const HEEL_STANCE: f32 = 0.42;
 pub const HEEL_UP: f32 = 0.6;
 /// How far the left arm and hand of `roll` are rolled, in radians.
 pub const ROLLED: f32 = 1.0;
+/// How far the mouth of `talk` opens.
+pub const TALK: f32 = 0.5;
+/// How far a shape of the face moves all of its mesh to the figure's left at a
+/// weight of 1, in metres.
+pub const SHAPED: f32 = 0.5;
 /// How often the walking clips repeat their cycle.
 const CYCLES: u8 = 3;
 
@@ -45,7 +50,7 @@ const HIP_DROP: f32 = 0.02;
 /// Name, parent, and place in the parent, in metres. The parents of the hips
 /// are not here: the hips hang from a root that turns the model upright, as
 /// files from tools that have `Z` up do.
-const BONES: [(&str, usize, [f32; 3]); 21] = [
+const BONES: [(&str, usize, [f32; 3]); 22] = [
 	("pelvis", 0, [0.0, HIPS, 0.0]),
 	("spine_01", 0, [0.0, 0.1, 0.0]),
 	("spine_02", 1, [0.0, 0.2, 0.0]),
@@ -67,7 +72,11 @@ const BONES: [(&str, usize, [f32; 3]); 21] = [
 	("upperarm_twist_01_l", 4, [0.0, -0.07, 0.0]),
 	("lowerarm_twist_01_l", 5, [0.0, -0.17, 0.0]),
 	("thigh_twist_01_l", 10, [0.0, -0.1, 0.0]),
+	("eyelashes", 3, [0.0, 0.02, 0.0]),
 ];
+
+/// The shapes of the face, on the head and on the eyelashes.
+const SHAPES: [&str; 4] = ["eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft", "jawOpen"];
 
 /// The least and the greatest corner of the box a bone wears.
 type Shape = [[f32; 3]; 2];
@@ -77,19 +86,23 @@ const JOINT: Shape = [[-0.03; 3], [0.03; 3]];
 const FOOT: Shape = [[-0.04, -ANKLE, -0.06], [0.04, -0.02, 0.13]];
 const TOES: Shape = [[-0.04, -0.01, -0.02], [0.04, 0.02, 0.06]];
 
-/// The mesh a bone wears: its index in `[JOINT, FOOT, TOES]`.
+/// The mesh a bone wears: its index in `[JOINT, FOOT, TOES]`, and after those
+/// the one with a face.
 fn mesh(bone: &str) -> usize {
 	match bone {
 		"foot_l" | "foot_r" => 1,
 		"ball_l" | "ball_r" => 2,
+		"head" | "eyelashes" => 3,
 		_ => 0,
 	}
 }
 
-/// One moment of a clip: where the hips are, and each bone's turn.
+/// One moment of a clip: where the hips are, each bone's turn, and the face of
+/// the head. Its lashes are left out, as in a file that forgot them.
 struct Stance {
 	hips: Vec3,
 	turns: [Quat; BONES.len()],
+	face: [f32; SHAPES.len()],
 }
 
 impl Stance {
@@ -97,6 +110,7 @@ impl Stance {
 		Self {
 			hips: Vec3::new(0.0, HIPS, 0.0),
 			turns: [Quat::IDENTITY; BONES.len()],
+			face: [0.0; SHAPES.len()],
 		}
 	}
 
@@ -209,6 +223,13 @@ fn roll(_: f32) -> Stance {
 	stance
 }
 
+/// Stands, and opens the mouth once.
+fn talk(time: f32) -> Stance {
+	let mut stance = stand(0.0);
+	stance.face[3] = TALK * (time * PI).sin();
+	stance
+}
+
 fn stand(time: f32) -> Stance {
 	let mut stance = Stance::upright();
 	let breath = (time / 2.0 * TAU).sin();
@@ -248,20 +269,32 @@ fn turn(time: f32) -> Stance {
 /// A clip's name, its length in seconds, and how it stands at any of them.
 type Clip = (&'static str, f32, fn(f32) -> Stance);
 
-const CLIPS: [Clip; 6] = [
+const CLIPS: [Clip; 7] = [
 	("stand", 2.0, stand),
 	("walk", CYCLES as f32 * WALK_CYCLE, walk),
 	("amble", CYCLES as f32 * WALK_CYCLE, amble),
 	("wave", 1.0, wave),
 	("turn", 1.0, turn),
 	("roll", 1.0, roll),
+	("talk", 1.0, talk),
 ];
 
 /// A figure `size` times as large as an adult, with the clips `stand` (2 s),
 /// `walk` and `amble` (3 cycles), `wave` (1 s), `turn` (90° left in 0.8 s,
-/// 1 s), and `roll`.
+/// 1 s), `roll`, and `talk` (1 s).
 pub fn figure(size: f32) -> Arc<Asset> {
 	let file = glb(size, &CLIPS);
+	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
+}
+
+/// The same with a face that cannot blink.
+pub fn without_eyelids() -> Arc<Asset> {
+	let mut file = glb(1.0, &CLIPS);
+
+	while let Some(at) = file.windows(8).position(|name| name == b"eyeBlink") {
+		file[at..at + 8].copy_from_slice(b"eyeOther");
+	}
+
 	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
 }
 
@@ -411,6 +444,11 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 				outputs.push((bone + 1, "rotation", file.floats(&turns, 4)));
 			}
 
+			if stances.iter().any(|stance| stance.face != [0.0; 4]) {
+				let face: Vec<f32> = stances.iter().flat_map(|stance| stance.face).collect();
+				outputs.push((4, "weights", file.floats(&face, 1)));
+			}
+
 			let channels: Vec<String> = outputs
 				.iter()
 				.enumerate()
@@ -430,9 +468,22 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 		})
 		.collect();
 
-	let meshes = points.map(|points| {
-		format!(r#"{{"primitives":[{{"attributes":{{"POSITION":{points}}},"indices":{faces}}}]}}"#)
-	});
+	let mut meshes = points
+		.map(|points| {
+			format!(
+				r#"{{"primitives":[{{"attributes":{{"POSITION":{points}}},"indices":{faces}}}]}}"#
+			)
+		})
+		.to_vec();
+	let shaped = file.floats(&[SHAPED * size, 0.0, 0.0].repeat(8), 3);
+	let targets = SHAPES
+		.map(|_| format!(r#"{{"POSITION":{shaped}}}"#))
+		.join(",");
+	meshes.push(format!(
+		r#"{{"primitives":[{{"attributes":{{"POSITION":{}}},"indices":{faces},"targets":[{targets}]}}],
+"weights":[0,0,0,0],"extras":{{"targetNames":{SHAPES:?}}}}}"#,
+		points[0]
+	));
 
 	file.finish(&format!(
 		r#""asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{}],
