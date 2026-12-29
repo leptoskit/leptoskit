@@ -685,29 +685,13 @@ impl ScenePass for Water {
 		}))
 	}
 
-	#[allow(clippy::too_many_arguments)]
-	/// All the draws use the same uniforms, including the unreflected eye for optics.
-	fn record(
-		&mut self,
-		gpu: &Gpu,
-		encoder: &mut wgpu::CommandEncoder,
-		frame: &FramePass<'_>,
-		instances: &Growable,
-		shadows: &Growable,
-		morphs: &wgpu::BindGroup,
-		output: &wgpu::TextureView,
-		format: Format,
-		light: crate::Light,
-		hdr: bool,
-		mut profiler: Option<&mut GpuTimestampProfiler>,
-	) {
-		self.hdr_scene = hdr.then(|| output.clone());
-		let eye = frame.views[0];
-		let mirror = frame.views.get(1).copied().unwrap_or(eye);
+	fn prepare(&mut self, gpu: &Gpu, views: &[ViewParams], format: Format, hdr: bool) {
+		let eye = views[0];
+		let mirror = views.get(1).copied().unwrap_or(eye);
 		let dims = |v: ViewParams| [v.viewport[2] as u32, v.viewport[3] as u32];
 		let key = (
 			dims(eye),
-			if frame.views.len() > 1 {
+			if views.len() > 1 {
 				dims(mirror)
 			} else {
 				[1, 1]
@@ -733,6 +717,27 @@ impl ScenePass for Water {
 				});
 			self.targets = Some(Targets::new(gpu, key, surface));
 		}
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	/// All the draws use the same uniforms, including the unreflected eye for optics.
+	fn record(
+		&mut self,
+		gpu: &Gpu,
+		encoder: &mut wgpu::CommandEncoder,
+		frame: &FramePass<'_>,
+		instances: &Growable,
+		shadows: &Growable,
+		morphs: &wgpu::BindGroup,
+		output: &wgpu::TextureView,
+		light: crate::Light,
+		hdr: bool,
+		mut profiler: Option<&mut GpuTimestampProfiler>,
+	) {
+		self.hdr_scene = hdr.then(|| output.clone());
+		let eye = frame.views[0];
+		let mirror = frame.views.get(1).copied().unwrap_or(eye);
+		let key = self.targets.as_ref().expect("prepared").key;
 
 		let simulated = self
 			.targets
@@ -778,6 +783,7 @@ impl ScenePass for Water {
 			sky: None,
 			background: None,
 			clear: wgpu::Color::TRANSPARENT,
+			depth_load: wgpu::LoadOp::Clear(FAR_DEPTH),
 			..*frame
 		};
 		for (index, name, pass) in [

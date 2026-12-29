@@ -23,6 +23,7 @@
 
 use std::fmt;
 
+use crate::contact_shadows::ContactShadows;
 use crate::local_exposure::LiftCurve;
 use crate::local_exposure::LocalExposure;
 use crate::local_exposure::MAX_LIFT_POINTS;
@@ -878,6 +879,8 @@ pub struct PostProcessConfig {
 	pub anti_aliasing: AntiAliasing,
 	/// Lifts shade and holds back bright parts, if set.
 	pub local_exposure: Option<LocalExposure>,
+	/// Shades what is close together, if set.
+	pub contact_shadows: Option<ContactShadows>,
 }
 
 impl PostProcessConfig {
@@ -2193,6 +2196,9 @@ impl Op {
 				]);
 				writer.u8(cfg.anti_aliasing as u8);
 				writer.option(cfg.local_exposure, write_local_exposure);
+				writer.option(cfg.contact_shadows, |writer, shadows| {
+					writer.floats(&[shadows.sky, shadows.sun]);
+				});
 			}
 			Self::SetPunctualLights(lights) => {
 				writer.u8(SET_PUNCTUAL_LIGHTS);
@@ -2458,6 +2464,10 @@ impl Op {
 					tonemap,
 					anti_aliasing,
 					local_exposure: reader.option(read_local_exposure)?,
+					contact_shadows: reader.option(|reader| {
+						let [sky, sun] = reader.floats()?;
+						Ok(ContactShadows { sky, sun })
+					})?,
 					bloom: BloomConfig {
 						enabled: bloom_enabled,
 						threshold,

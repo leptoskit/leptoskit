@@ -20,6 +20,10 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 		discard;
 	}
 	let toon = STYLES && globals.style.x > 0.5;
+	var close = vec2<f32>(1.0);
+	if (CONTACT_SHADOWS) {
+		close = light_past_contact(in.clip.xy, in.world_depth.w);
+	}
 	// Looked up before the material, which costs less: see `sun_visibility_at`.
 	var sun = 1.0;
 	if (!toon && material.flags.y == 0u) {
@@ -29,8 +33,14 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 			lit_normal *= select(-1.0, 1.0, dot(lit_normal, globals.light_direction.xyz) >= 0.0);
 		}
 		sun = sun_visibility_at(in.clip.xy, globals.pattern, in.world_depth.xyz, lit_normal, in.world_depth.w);
+		if (CONTACT_SHADOWS) {
+			sun = min(sun, close.y);
+		}
 	}
 	var surface = read_surface(in, front);
+	if (CONTACT_SHADOWS) {
+		surface.ao = min(surface.ao, close.x);
+	}
 	let v = normalize(globals.camera.xyz - in.world_depth.xyz);
 	var color: vec3<f32>;
 	var hatch = 0.0;

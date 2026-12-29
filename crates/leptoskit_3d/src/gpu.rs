@@ -618,8 +618,8 @@ const OUTLINE_INSTANCE: [wgpu::VertexAttribute; 6] = [
 	},
 ];
 
-/// Instance attributes for paper knockout: adds `tint` (for cutout alpha) to
-/// `OUTLINE_INSTANCE`.
+/// Instance attributes for paper knockout, and for the depth before the scene:
+/// adds `tint` (for cutout alpha) to `OUTLINE_INSTANCE`.
 const KNOCKOUT_INSTANCE: [wgpu::VertexAttribute; 7] = [
 	wgpu::VertexAttribute {
 		format: wgpu::VertexFormat::Float32x4,
@@ -741,6 +741,17 @@ pub(crate) fn moved_vertex_layouts<Record>() -> [wgpu::VertexBufferLayout<'stati
 	]
 }
 
+/// Vertex, instance, and skin buffer layouts for the depth that is drawn before
+/// the scene, for whole parts or for those their material cuts parts out of.
+pub(crate) fn depth_vertex_layouts(is_cut: bool) -> [wgpu::VertexBufferLayout<'static>; 3] {
+	let (vertex, skin, _) = shadow_vertex_layouts(is_cut);
+	let instance = buffer_layout::<crate::upload::InstanceRecord>(
+		wgpu::VertexStepMode::Instance,
+		&KNOCKOUT_INSTANCE,
+	);
+	[vertex, instance, skin]
+}
+
 /// Hardware single-pass stereo `MULTIVIEW` shader and layouts, created lazily
 /// only on devices that enable `wgpu::Features::MULTIVIEW` and render a
 /// [`TargetColor::Multiview`](crate::TargetColor::Multiview) target.
@@ -755,7 +766,8 @@ pub(crate) struct MultiviewShared {
 /// and 3D Clustered Forward+ punctual lights, created lazily on `RenderTier::Modern`.
 pub(crate) struct ForwardPlusShared {
 	mesh_layout: wgpu::PipelineLayout,
-	mesh_shader: wgpu::ShaderModule,
+	/// The shader without contact shadows, then the one with them.
+	mesh_shaders: [OnceLock<wgpu::ShaderModule>; 2],
 }
 
 /// What only ground needs, made when an asset first has some.
@@ -764,7 +776,7 @@ struct GroundShared {
 	layout: wgpu::BindGroupLayout,
 	/// The shader for each way that meshes are lit, in the order of
 	/// [`MeshShader`].
-	shaders: [OnceLock<GroundShader>; 3],
+	shaders: [OnceLock<GroundShader>; 4],
 }
 
 struct GroundShader {
@@ -807,13 +819,14 @@ pub(crate) struct Shared {
 }
 
 /// Cache key for compiled render pipelines: `(target_format, samples, stencil, multiview_mask,
-/// forward_plus)`. The last says whether Forward+ pipelines read shadow maps.
+/// forward_plus)`. The last says whether Forward+ pipelines read shadow maps, and whether they
+/// have contact shadows.
 type PipelineKey = (
 	wgpu::TextureFormat,
 	u32,
 	bool,
 	Option<std::num::NonZeroU32>,
-	Option<bool>,
+	Option<[bool; 2]>,
 );
 
 /// What sets one set of Forward+ pipelines apart.
@@ -823,6 +836,19 @@ pub(crate) struct ForwardPlus {
 	pub group3: wgpu::BindGroupLayout,
 	/// Whether they read shadow maps: `SHADOW_MAPS` in the shader.
 	pub shadows: bool,
+	/// Whether they have contact shadows. The scene's depth is then drawn before
+	/// them.
+	pub contact: bool,
+}
+
+impl ForwardPlus {
+	fn shader(&self) -> MeshShader {
+		if self.contact {
+			MeshShader::Contact
+		} else {
+			MeshShader::Clustered
+		}
+	}
 }
 
 /// What a device holds of the assets its renderers draw.
@@ -1144,30 +1170,29 @@ impl Shared {
 	fn forward_plus(
 		&self,
 		device: &wgpu::Device,
-		group3_layout: &wgpu::BindGroupLayout,
-	) -> &ForwardPlusShared {
-		self.forward_plus.get_or_init(|| {
-			let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+		forward_plus: &ForwardPlus,
+	) -> (&wgpu::PipelineLayout, &wgpu::ShaderModule) {
+		let shared = self.forward_plus.get_or_init(|| ForwardPlusShared {
+			mesh_layout: device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
 				label: Some("leptoskit_3d forward+ meshes"),
 				bind_group_layouts: &[
 					Some(&self.globals_layout),
 					Some(&self.material_layout),
 					Some(&self.morph_layout),
-					Some(group3_layout),
+					Some(&forward_plus.group3),
 				],
 				immediate_size: 0,
-			});
-			let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+			}),
+			mesh_shaders: Default::default(),
+		});
+		let shader = shared.mesh_shaders[usize::from(forward_plus.contact)].get_or_init(|| {
+			let source = forward_plus.shader().source(SurfaceKind::Material);
+			device.create_shader_module(wgpu::ShaderModuleDescriptor {
 				label: Some("leptoskit_3d forward+ meshes"),
-				source: wgpu::ShaderSource::Wgsl(
-					crate::lighting::forward_plus_shader_source().into(),
-				),
-			});
-			ForwardPlusShared {
-				mesh_layout,
-				mesh_shader,
-			}
-		})
+				source: wgpu::ShaderSource::Wgsl(source.into()),
+			})
+		});
+		(&shared.mesh_layout, shader)
 	}
 
 	fn ground(&self, device: &wgpu::Device) -> &GroundShared {
@@ -1214,7 +1239,7 @@ impl Shared {
 		let ground = self.ground(device);
 		let (shader, globals) = match forward_plus {
 			_ if stereo => (MeshShader::Stereo, &self.multiview(device).globals_layout),
-			Some(_) => (MeshShader::Clustered, &self.globals_layout),
+			Some(forward_plus) => (forward_plus.shader(), &self.globals_layout),
 			None => (MeshShader::Forward, &self.globals_layout),
 		};
 
@@ -1225,7 +1250,7 @@ impl Shared {
 				Some(&self.morph_layout),
 			];
 
-			if let (MeshShader::Clustered, Some(forward_plus)) = (shader, forward_plus) {
+			if let Some(forward_plus) = forward_plus.filter(|_| !stereo) {
 				groups.push(Some(&forward_plus.group3));
 			}
 
@@ -1377,7 +1402,13 @@ impl Shared {
 		stencil: bool,
 	) -> Arc<Pipelines> {
 		self.compiled(
-			(format, samples, stencil, None, Some(forward_plus.shadows)),
+			(
+				format,
+				samples,
+				stencil,
+				None,
+				Some([forward_plus.shadows, forward_plus.contact]),
+			),
 			|| self.compile(device, format, samples, stencil, None, Some(forward_plus)),
 		)
 	}
@@ -1577,8 +1608,7 @@ impl Shared {
 			let mv = self.multiview(device);
 			(&mv.mesh_layout, &mv.mesh_shader)
 		} else if let Some(forward_plus) = forward_plus {
-			let fp = self.forward_plus(device, &forward_plus.group3);
-			(&fp.mesh_layout, &fp.mesh_shader)
+			self.forward_plus(device, forward_plus)
 		} else {
 			(&self.mesh_layout, &self.mesh_shader)
 		};

@@ -566,8 +566,49 @@ pub(crate) struct ModernLightingState {
 	/// Reads the sun's maps as they are, to find what casts a shadow.
 	shadow_depth_sampler: wgpu::Sampler,
 	group3_bg: wgpu::BindGroup,
+	contact: ContactMap,
 	cull_bg: wgpu::BindGroup,
 	packed_lights: Vec<GpuPunctualLight>,
+}
+
+/// What [`ContactMap::found`] holds in each texel.
+pub(crate) const CONTACT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
+
+/// How much light what is close to each surface keeps from it, for the meshes to
+/// read. `shader/contact_map.wgsl` says what is in there.
+#[derive(Clone, Debug)]
+pub(crate) struct ContactMap {
+	pub found: wgpu::TextureView,
+	pub uniform: wgpu::Buffer,
+}
+
+impl ContactMap {
+	/// What `Contact` takes up in `shader/contact_map.wgsl`.
+	pub const UNIFORM_BYTES: u64 = 176;
+
+	/// What stands in while there are no contact shadows. Nothing reads it.
+	fn unread(device: &wgpu::Device) -> Self {
+		let texture = device.create_texture(&wgpu::TextureDescriptor {
+			label: Some("leptoskit_3d no contact shadows"),
+			size: wgpu::Extent3d::default(),
+			mip_level_count: 1,
+			sample_count: 1,
+			dimension: wgpu::TextureDimension::D2,
+			format: CONTACT_FORMAT,
+			usage: wgpu::TextureUsages::TEXTURE_BINDING,
+			view_formats: &[],
+		});
+
+		Self {
+			found: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+			uniform: device.create_buffer(&wgpu::BufferDescriptor {
+				label: Some("leptoskit_3d no contact shadows"),
+				size: Self::UNIFORM_BYTES,
+				usage: wgpu::BufferUsages::UNIFORM,
+				mapped_at_creation: false,
+			}),
+		}
+	}
 }
 
 impl ModernLightingState {
@@ -628,6 +669,13 @@ impl ModernLightingState {
 					ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
 					count: None,
 				},
+				crate::gpu::texture_entry(
+					8,
+					wgpu::ShaderStages::FRAGMENT,
+					wgpu::TextureSampleType::Uint,
+					wgpu::TextureViewDimension::D2,
+				),
+				uniform_entry(9, wgpu::ShaderStages::FRAGMENT, false),
 			],
 		});
 
@@ -753,6 +801,7 @@ impl ModernLightingState {
 			..wgpu::SamplerDescriptor::default()
 		});
 
+		let contact = ContactMap::unread(device);
 		let group3_bg = create_group3_bg(
 			device,
 			&group3_layout,
@@ -763,6 +812,7 @@ impl ModernLightingState {
 			&csm_array_view,
 			[&shadow_cmp_sampler, &shadow_depth_sampler],
 			&local_atlas_view,
+			&contact,
 		);
 		let cull_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
 			label: Some("leptoskit_3d cluster cull bg"),
@@ -809,6 +859,7 @@ impl ModernLightingState {
 			shadow_cmp_sampler,
 			shadow_depth_sampler,
 			group3_bg,
+			contact,
 			cull_bg,
 			packed_lights: Vec::new(),
 		})
@@ -830,6 +881,16 @@ impl ModernLightingState {
 		self.csm_texture = tex;
 		self.csm_array_view = array_view;
 		self.csm_layer_views = layer_views;
+		self.bind_group3(device);
+	}
+
+	/// Has the meshes read this frame's contact shadows, or none.
+	pub fn read_contacts(&mut self, device: &wgpu::Device, contact: Option<ContactMap>) {
+		self.contact = contact.unwrap_or_else(|| ContactMap::unread(device));
+		self.bind_group3(device);
+	}
+
+	fn bind_group3(&mut self, device: &wgpu::Device) {
 		self.group3_bg = create_group3_bg(
 			device,
 			&self.group3_layout,
@@ -840,6 +901,7 @@ impl ModernLightingState {
 			&self.csm_array_view,
 			[&self.shadow_cmp_sampler, &self.shadow_depth_sampler],
 			&self.local_atlas_view,
+			&self.contact,
 		);
 	}
 
@@ -1237,6 +1299,7 @@ fn create_group3_bg(
 	csm_array_view: &wgpu::TextureView,
 	[shadow_cmp_sampler, shadow_depth_sampler]: [&wgpu::Sampler; 2],
 	local_atlas_view: &wgpu::TextureView,
+	contact: &ContactMap,
 ) -> wgpu::BindGroup {
 	device.create_bind_group(&wgpu::BindGroupDescriptor {
 		label: Some("leptoskit_3d forward+ group3 bg"),
@@ -1273,6 +1336,14 @@ fn create_group3_bg(
 			wgpu::BindGroupEntry {
 				binding: 7,
 				resource: wgpu::BindingResource::Sampler(shadow_depth_sampler),
+			},
+			wgpu::BindGroupEntry {
+				binding: 8,
+				resource: wgpu::BindingResource::TextureView(&contact.found),
+			},
+			wgpu::BindGroupEntry {
+				binding: 9,
+				resource: contact.uniform.as_entire_binding(),
 			},
 		],
 	})

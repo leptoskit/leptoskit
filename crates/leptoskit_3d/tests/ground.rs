@@ -529,6 +529,13 @@ fn ground_draws_in_every_way_a_model_can() {
 
 	// Where nothing shows through the picture, a mask covers samples.
 	let backdrop = Op::SetBackdrop(Backdrop::Color([0.0, 0.0, 0.0, 1.0]));
+	// Drawn once for its depth first, and by shaders of its own.
+	let touching = Op::SetPostProcess(PostProcessConfig {
+		hdr: true,
+		anti_aliasing: AntiAliasing::OverTime,
+		contact_shadows: Some(ContactShadows::natural()),
+		..PostProcessConfig::default()
+	});
 
 	for kind in [
 		"",
@@ -546,6 +553,7 @@ fn ground_draws_in_every_way_a_model_can() {
 			vec![mirrored.clone()],
 			vec![backdrop.clone()],
 			vec![casting.clone(), lamp.clone()],
+			vec![backdrop.clone(), touching.clone()],
 		] {
 			let drawn = draw_after(gpu, &card, &above(), noon(), &ops, SIDE);
 			assert_eq!(strongest(drawn.middle()), 2, "{kind:?} after {ops:?}");
