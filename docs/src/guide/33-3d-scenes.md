@@ -147,6 +147,32 @@ Two things in the file decide how much a material shines, besides its roughness:
 
 Base colour and emissive textures are always read as sRGB and all others as plain numbers, as glTF says, even if the KTX2 file is labelled differently. Normal maps need only red and green, with green pointing up.
 
+### Leaves
+
+A leaf with the sun behind it glows, and without that glow a tree at noon looks cut out of card. Give the material `KHR_materials_diffuse_transmission`, for leaves, paper, and thin cloth:
+
+```json
+{
+	"name": "leaves",
+	"doubleSided": true,
+	"pbrMetallicRoughness": {
+		"baseColorTexture": { "index": 0 },
+		"metallicFactor": 0
+	},
+	"extensions": {
+		"KHR_materials_diffuse_transmission": {
+			"diffuseTransmissionFactor": 0.4,
+			"diffuseTransmissionColorTexture": { "index": 0 }
+		}
+	}
+}
+```
+
+- **`diffuseTransmissionFactor`** is how much of the light that the surface scatters comes out on its other side. A fresh leaf passes about 0.4 of it, and a dry one less. The sun, lamps, and the sky all shine through.
+- **`diffuseTransmissionColorTexture`** and **`diffuseTransmissionColorFactor`** are the colour of that light. The base colour texture works well, and costs nothing to read twice. Vertex colours and tints change this light as they change the leaf.
+- **A material has room for one more texture**, for the colour or for the share (`diffuseTransmissionTexture`, in its alpha), and only if it has no emissive texture. The log names a material with more, and its light comes through evenly.
+- **Its shadow stays whole**: a leaf lets no light through onto what is behind it.
+
 ### Ground
 
 One texture repeated over a whole place looks like wallpaper. A ground is made of up to three layers of earth instead, such as dry clay, damp clay, and silt. A mask that lies over the whole place says where each one shows, where it's wet, and where water stands.

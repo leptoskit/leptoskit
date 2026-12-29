@@ -49,8 +49,10 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 	let uv_emissive = slot_uv(in.uv, mask, 4096u);
 
 	var base = material.base_color * in.color * in.tint;
+	var texel = vec4<f32>(1.0);
 	if ((mask & 1u) != 0u) {
-		base *= textureSample(base_texture, material_sampler, uv_base);
+		texel = textureSample(base_texture, material_sampler, uv_base);
+		base *= texel;
 	}
 	if (material.flags.x == 1u) {
 		let cutoff = bitcast<f32>(material.flags.w);
@@ -78,6 +80,15 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 	}
 	surface.base = base;
 	surface.emissive = emissive;
+	if (THIN) {
+		var sheet = vec4<f32>(1.0);
+		if ((mask & 1572864u) != 0u) {
+			sheet = textureSample(emissive_texture, material_sampler, uv_emissive);
+		}
+		let color = select(select(vec3<f32>(1.0), sheet.rgb, (mask & 524288u) != 0u), texel.rgb, (mask & 131072u) != 0u);
+		let share = select(select(1.0, sheet.a, (mask & 1048576u) != 0u), texel.a, (mask & 262144u) != 0u);
+		surface.thin = material.thin * vec4<f32>(color * in.color.rgb * in.tint.rgb, share);
+	}
 
 	if (material.flags.y == 0u) {
 		var metallic = material.surface.x;

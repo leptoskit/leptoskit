@@ -215,6 +215,8 @@ pub struct MaterialExtensions {
 	pub transmission: Option<MaterialTransmission>,
 	#[serde(rename = "KHR_materials_volume")]
 	pub volume: Option<MaterialVolume>,
+	#[serde(rename = "KHR_materials_diffuse_transmission")]
+	pub diffuse_transmission: Option<MaterialDiffuseTransmission>,
 }
 
 #[derive(Deserialize)]
@@ -321,6 +323,27 @@ impl Default for MaterialVolume {
 			thickness_factor: 0.0,
 			attenuation_distance: f32::INFINITY,
 			attenuation_color: [1.0; 3],
+		}
+	}
+}
+
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+#[allow(clippy::struct_field_names)]
+pub struct MaterialDiffuseTransmission {
+	pub diffuse_transmission_factor: f32,
+	pub diffuse_transmission_texture: Option<TextureInfo>,
+	pub diffuse_transmission_color_factor: [f32; 3],
+	pub diffuse_transmission_color_texture: Option<TextureInfo>,
+}
+
+impl Default for MaterialDiffuseTransmission {
+	fn default() -> Self {
+		Self {
+			diffuse_transmission_factor: 0.0,
+			diffuse_transmission_texture: None,
+			diffuse_transmission_color_factor: [1.0; 3],
+			diffuse_transmission_color_texture: None,
 		}
 	}
 }

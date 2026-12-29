@@ -12,6 +12,7 @@ use crate::asset::Ground;
 use crate::asset::Material;
 use crate::asset::SamplerDesc;
 use crate::asset::TextureRef;
+use crate::asset::Thin;
 use crate::gpu::Shared;
 use crate::mips::Cover;
 use crate::mips::TextureUse;
@@ -68,6 +69,59 @@ struct MaterialUniform {
 	attenuation_color: [f32; 4],
 	/// `[subsurface_color.rgb, 0.0]`.
 	subsurface_color: [f32; 4],
+	/// `[thin.color.rgb, thin.share]`.
+	thin: [f32; 4],
+}
+
+/// Which textures say what comes through a thin material.
+struct Sheet {
+	/// The one that is bound where another material has its glow.
+	bound: Option<TextureRef>,
+	/// Bits of the texture mask.
+	mask: u32,
+}
+
+impl Sheet {
+	/// The colour comes from the base texture, and the share from its alpha.
+	const IN_BASE: [u32; 2] = [1 << 17, 1 << 18];
+	/// They come from the texture that is bound for them.
+	const BOUND: [u32; 2] = [1 << 19, 1 << 20];
+
+	/// A stage can read only so many textures, so a sheet has room for one
+	/// besides its base texture, and only if it does not glow.
+	fn new(material: &Material, thin: &Thin) -> Self {
+		let place = |texture: TextureRef| (texture.image, texture.tex_coord);
+		let base = material.base_color_texture.map(place);
+		let textures = [thin.color_texture, thin.share_texture];
+		let bound = textures
+			.into_iter()
+			.flatten()
+			.find(|&texture| Some(place(texture)) != base)
+			.filter(|_| material.emissive_texture.is_none());
+		let mut mask = 0;
+
+		for (index, texture) in textures.into_iter().enumerate() {
+			let texture = texture.map(place);
+
+			if texture.is_none() {
+				continue;
+			}
+
+			if texture == base {
+				mask |= Self::IN_BASE[index];
+			} else if texture == bound.map(place) {
+				mask |= Self::BOUND[index];
+			} else {
+				log::warn!(
+					"the material {:?} has more textures than a thin one can read, so its light comes through \
+					 as if it were even",
+					material.name
+				);
+			}
+		}
+
+		Self { bound, mask }
+	}
 }
 
 /// How many mips of a layer's normals [`GroundUniform`] describes, enough for
@@ -383,13 +437,18 @@ impl GpuAsset {
 
 		for material in &asset.materials {
 			let ground = material.ground.and_then(|index| grounds[index].as_ref());
+			let sheet = material
+				.thin
+				.as_ref()
+				.map(|thin| Sheet::new(material, thin));
+			let through = sheet.as_ref().and_then(|sheet| sheet.bound);
 			let slots = match ground {
 				None => [
 					material.base_color_texture,
 					material.metallic_roughness_texture,
 					material.normal_texture,
 					material.occlusion_texture,
-					material.emissive_texture,
+					material.emissive_texture.or(through),
 				],
 				// The layers take the place of the others.
 				Some(_) => [None, None, material.normal_texture, None, None],
@@ -411,6 +470,14 @@ impl GpuAsset {
 				.filter(|(_, texture)| texture.is_some())
 				.fold(0_u32, |acc, (index, _)| acc | (1 << index));
 			let mut spread = &shared.white;
+
+			if let Some(sheet) = &sheet {
+				mask |= sheet.mask;
+			}
+
+			if through.is_some() {
+				mask &= !(1 << 4);
+			}
 
 			match bound[2].as_ref().map(|normals| &normals.spread) {
 				Some(Spread::Blue) => mask |= 1 << 5,
@@ -518,6 +585,9 @@ impl GpuAsset {
 					material.subsurface_color[2],
 					0.0,
 				],
+				thin: material.thin.as_ref().map_or([0.0; 4], |thin| {
+					glam::Vec3::from(thin.color).extend(thin.share).to_array()
+				}),
 			};
 			let uniform = buffer(
 				"leptoskit_3d material",

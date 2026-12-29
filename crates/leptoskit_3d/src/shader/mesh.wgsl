@@ -23,7 +23,12 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	// Looked up before the material, which costs less: see `sun_visibility_at`.
 	var sun = 1.0;
 	if (!toon && material.flags.y == 0u) {
-		sun = sun_visibility_at(in.clip.xy, globals.pattern, in.world_depth.xyz, own_normal(in, front), in.world_depth.w);
+		var lit_normal = own_normal(in, front);
+		if (THIN) {
+			// The sun shines on one side of it or the other.
+			lit_normal *= select(-1.0, 1.0, dot(lit_normal, globals.light_direction.xyz) >= 0.0);
+		}
+		sun = sun_visibility_at(in.clip.xy, globals.pattern, in.world_depth.xyz, lit_normal, in.world_depth.w);
 	}
 	var surface = read_surface(in, front);
 	let v = normalize(globals.camera.xyz - in.world_depth.xyz);

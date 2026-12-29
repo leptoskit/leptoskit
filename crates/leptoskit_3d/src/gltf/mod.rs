@@ -82,6 +82,7 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
 	"KHR_materials_iridescence",
 	"KHR_materials_transmission",
 	"KHR_materials_volume",
+	"KHR_materials_diffuse_transmission",
 	"KHR_texture_transform",
 	"KHR_texture_basisu",
 ];
@@ -894,6 +895,27 @@ fn load_materials(
 			Ok(texture)
 		};
 		let finite = |value: f32, fallback: f32| if value.is_finite() { value } else { fallback };
+		let thin = match &ext.diffuse_transmission {
+			Some(sheet) if sheet.diffuse_transmission_factor > 0.0 => Some(Thin {
+				share: sheet.diffuse_transmission_factor.min(1.0),
+				share_texture: slot(
+					sheet
+						.diffuse_transmission_texture
+						.as_ref()
+						.map(|t| (t.index, coordinate_set(t.tex_coord, &t.extensions))),
+				)?,
+				color: sheet
+					.diffuse_transmission_color_factor
+					.map(|value| finite(value, 1.0).clamp(0.0, 1.0)),
+				color_texture: slot(
+					sheet
+						.diffuse_transmission_color_texture
+						.as_ref()
+						.map(|t| (t.index, coordinate_set(t.tex_coord, &t.extensions))),
+				)?,
+			}),
+			_ => None,
+		};
 		asset.materials.push(Material {
 			name: material.name.clone().unwrap_or_default(),
 			base_color: pbr
@@ -1016,6 +1038,7 @@ fn load_materials(
 			}),
 			subsurface: 0.0,
 			subsurface_color: [1.0, 0.25, 0.15],
+			thin,
 			ground: grounds.read(material, document, resolve)?,
 		});
 	}
@@ -2708,6 +2731,27 @@ mod tests {
 		// A transform that reads another set leaves this one alone.
 		let asset = transformed_triangle(r#"{"offset":[0.5,0.5],"texCoord":1}"#);
 		assert_eq!(uvs(&asset), [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+	}
+
+	#[test]
+	fn no_more_light_comes_through_than_falls_on_a_leaf() {
+		let thin = |extension: &str| {
+			let json = format!(
+				r#"{{"asset":{{"version":"2.0"}},"materials":[{{"extensions":{{{extension}}}}}]}}"#
+			);
+			let asset = load(json.as_bytes(), &mut |_| Err("none".into())).unwrap();
+			asset.materials[0].thin.clone()
+		};
+		let sheet = |factor: f32| {
+			thin(&format!(
+				r#""KHR_materials_diffuse_transmission":{{"diffuseTransmissionFactor":{factor},"diffuseTransmissionColorFactor":[2,-1,0.5]}}"#
+			))
+		};
+
+		let most = sheet(5.0).unwrap();
+		assert_eq!((most.share, most.color), (1.0, [1.0, 0.0, 0.5]));
+		assert_eq!(sheet(0.25).unwrap().share, 0.25);
+		assert_eq!([sheet(0.0), sheet(-1.0), thin("")], [None, None, None]);
 	}
 
 	#[test]

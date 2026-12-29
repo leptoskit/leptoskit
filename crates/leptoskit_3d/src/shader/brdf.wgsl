@@ -8,6 +8,9 @@ struct Reflectance {
 	// F0 and F90).
 	specular: vec3<f32>,
 	edge: f32,
+	// The colour of the light that falls on its back and leaves by its front, if
+	// it is thin.
+	through: vec3<f32>,
 }
 
 // Schlick's fit of how reflections grow towards a glancing angle.
