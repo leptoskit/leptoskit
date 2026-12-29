@@ -244,6 +244,10 @@ pub struct FrameStats {
 	pub shadow_draws: u32,
 	/// Triangles drawn in all of the shadow maps together.
 	pub shadow_triangles: u64,
+	/// Textures of the models in the scene that this GPU cannot read, such
+	/// as `BCn` blocks on a phone. Their materials draw without them, and the
+	/// log names them.
+	pub unreadable_textures: u32,
 }
 
 #[repr(C)]
@@ -2186,6 +2190,12 @@ impl Renderer {
 			outlines: outline_count,
 			shadow_draws,
 			shadow_triangles,
+			unreadable_textures: self
+				.scratch
+				.assets
+				.iter()
+				.map(|asset| asset.unreadable_textures)
+				.sum(),
 		};
 		Ok(self.stats)
 	}

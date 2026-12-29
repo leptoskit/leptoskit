@@ -8,7 +8,9 @@ struct Material {
 	// metallic, roughness, normal scale, occlusion strength.
 	surface: vec4<f32>,
 	// x: alpha mode (0 opaque, 1 mask, 2 blend); y: unlit;
-	// z: texture mask (bits 0..4 presence, bits 8..12 TEXCOORD_1 selector, bit 16 extended PBR);
+	// z: texture mask (bits 0..4 presence, bit 5 the normal map's blue is its
+	// spread, bit 6 its spread is in spread_texture, bits 8..12 TEXCOORD_1
+	// selector, bit 16 extended PBR);
 	// w: alpha cutoff as bits.
 	flags: vec4<u32>,
 	// clearcoat, clearcoat_roughness, ior, specular_factor.
@@ -34,12 +36,9 @@ struct Material {
 @group(1) @binding(4) var occlusion_texture: texture_2d<f32>;
 @group(1) @binding(5) var emissive_texture: texture_2d<f32>;
 @group(1) @binding(6) var material_sampler: sampler;
-
-fn srgb_to_linear(color: vec3<f32>) -> vec3<f32> {
-	let low = color / 12.92;
-	let high = pow((color + 0.055) / 1.055, vec3<f32>(2.4));
-	return select(high, low, color <= vec3<f32>(0.04045));
-}
+// How much the normals in each mip of a two-channel normal map disagree, from
+// half the map's size down.
+@group(1) @binding(7) var spread_texture: texture_2d<f32>;
 
 // Selects TEXCOORD_0 (`uv.xy`) or TEXCOORD_1 (`uv.zw`) for a texture slot bit.
 fn slot_uv(uv: vec4<f32>, mask: u32, tex1_bit: u32) -> vec2<f32> {
@@ -64,6 +63,22 @@ fn perturb(
 	let scale = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1.0e-12));
 	let frame = mat3x3<f32>(t * scale, b * scale, normal);
 	return normalize(frame * sample_value);
+}
+
+// The normal in a normal map's red and green, with its bumps scaled. The
+// third part is always worked out from the other two, so maps with two
+// channels and with three read the same.
+fn tangent_normal(texel: vec2<f32>, scale: f32) -> vec3<f32> {
+	let slope = texel * 2.0 - 1.0;
+	return vec3<f32>(slope * scale, sqrt(max(1.0 - dot(slope, slope), 0.0)));
+}
+
+// The roughness of a surface with bumps on it too small to see. `spread` is
+// how rough they alone make it look, as GGX's alpha; the squares of alphas
+// add up.
+fn widened(roughness: f32, spread: f32) -> f32 {
+	let alpha = roughness * roughness;
+	return sqrt(sqrt(min(alpha * alpha + spread * spread, 1.0)));
 }
 
 struct Surface {
@@ -96,8 +111,7 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 
 	var base = material.base_color * in.color * in.tint;
 	if ((mask & 1u) != 0u) {
-		let texel = textureSample(base_texture, material_sampler, uv_base);
-		base *= vec4<f32>(srgb_to_linear(texel.rgb), texel.a);
+		base *= textureSample(base_texture, material_sampler, uv_base);
 	}
 	if (material.flags.x == 1u && base.a < bitcast<f32>(material.flags.w)) {
 		discard;
@@ -109,7 +123,7 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 	}
 	var emissive = material.emissive.rgb * material.emissive.w;
 	if ((mask & 16u) != 0u) {
-		emissive *= srgb_to_linear(textureSample(emissive_texture, material_sampler, uv_emissive).rgb);
+		emissive *= textureSample(emissive_texture, material_sampler, uv_emissive).rgb;
 	}
 	if (in.emissive.w >= 0.0) {
 		emissive = in.emissive.rgb * in.emissive.w;
@@ -146,8 +160,8 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 			metallic *= texel.b;
 		}
 		if ((mask & 4u) != 0u) {
-			let sampled = textureSample(normal_texture, material_sampler, uv_normal).xyz * 2.0 - 1.0;
-			let ts_n = vec3<f32>(sampled.xy * material.surface.z, sampled.z);
+			let texel = textureSample(normal_texture, material_sampler, uv_normal).xyz;
+			let ts_n = tangent_normal(texel.xy, material.surface.z);
 			// Taken for every fragment: browsers refuse a shader that takes
 			// derivatives where only some fragments of a triangle go.
 			let dp1 = dpdx(in.world_depth.xyz);
@@ -159,6 +173,18 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 			} else {
 				n = perturb(n, dp1, dp2, duv1, duv2, ts_n);
 			}
+			var spread = 0.0;
+			if ((mask & 32u) != 0u) {
+				spread = texel.z;
+			} else if ((mask & 64u) != 0u) {
+				// The map's own size has no spread, so it fades in with the
+				// first mip.
+				let size = vec2<f32>(textureDimensions(normal_texture));
+				let footprint = max(length(duv1 * size), length(duv2 * size));
+				spread = textureSample(spread_texture, material_sampler, uv_normal).r
+					* clamp(log2(max(footprint, 1.0)), 0.0, 1.0);
+			}
+			roughness = widened(roughness, spread * material.surface.z);
 		}
 		if ((mask & 8u) != 0u) {
 			surface.ao = 1.0 + material.surface.w * (textureSample(occlusion_texture, material_sampler, uv_occlusion).r - 1.0);

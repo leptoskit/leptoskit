@@ -1048,12 +1048,7 @@ fn load_materials(
 		asset.images.push(if used[index] {
 			load_image(document, image, resolve)?
 		} else {
-			Image {
-				width: 1,
-				height: 1,
-				pixels: vec![255; 4],
-				ktx2: None,
-			}
+			Image::from_pixels(1, 1, vec![255; 4])
 		});
 	}
 
@@ -1076,7 +1071,11 @@ fn load_image(
 		(None, None) => return Err(malformed("an image has neither a URI nor a buffer view")),
 	};
 
-	crate::image::decode(bytes).map_err(LoadError::Image)
+	// A `data:` URI is the whole image, not a name for it.
+	let uri = image.uri.as_deref().filter(|uri| !uri.starts_with("data:"));
+	let name = image.name.as_deref().or(uri).unwrap_or_default().to_owned();
+	let decoded = crate::image::decode(bytes).map_err(LoadError::Image)?;
+	Ok(Image { name, ..decoded })
 }
 
 /// The vertex count of a primitive: its `POSITION` accessor's.
@@ -2038,6 +2037,13 @@ fn load_primitive(
 		None => uvs.clone(),
 	};
 
+	// Tangents follow the coordinates that the normal map is laid out on.
+	let normal_uvs = primitive
+		.material
+		.and_then(|material| asset.materials.get(material)?.normal_texture)
+		.filter(|normals| normals.tex_coord == 1)
+		.map_or(&uvs, |_| &uvs1);
+
 	let tangents: Vec<[i8; 4]> = if let Some(index) = reader.attribute("TANGENT") {
 		reader
 			.read(index, 4)?
@@ -2047,13 +2053,13 @@ fn load_primitive(
 			.map(|chunk| crate::tangent::pack_tangent(glam::Vec4::from_slice(chunk)))
 			.collect()
 	} else {
-		let uv0_vecs: Vec<glam::Vec2> = uvs
+		let normal_uvs: Vec<glam::Vec2> = normal_uvs
 			.as_chunks::<2>()
 			.0
 			.iter()
 			.map(|uv| glam::Vec2::from_slice(uv))
 			.collect();
-		crate::tangent::generate_tangents(&positions, &normals, &uv0_vecs, &indices)
+		crate::tangent::generate_tangents(&positions, &normals, &normal_uvs, &indices)
 	};
 
 	let colors = reader.colors()?;

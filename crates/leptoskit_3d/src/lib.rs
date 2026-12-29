@@ -66,6 +66,8 @@ pub mod megabuffer;
 #[cfg(feature = "renderer")]
 pub mod meshlet;
 #[cfg(feature = "renderer")]
+mod mips;
+#[cfg(feature = "renderer")]
 mod post;
 #[cfg(feature = "renderer")]
 pub mod procedural;
@@ -82,6 +84,8 @@ mod shader;
 mod skeleton;
 #[cfg(feature = "renderer")]
 mod tangent;
+#[cfg(feature = "renderer")]
+mod textures;
 #[cfg(feature = "renderer")]
 mod upload;
 

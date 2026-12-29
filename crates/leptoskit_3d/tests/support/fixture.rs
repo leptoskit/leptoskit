@@ -658,8 +658,8 @@ fn crc32(bytes: &[u8]) -> u32 {
 	!crc
 }
 
-/// An 8-bit RGBA PNG of `width × height` pixels, its image data in one
-/// stored (uncompressed) deflate block.
+/// An 8-bit RGBA PNG of `width × height` pixels, its image data in stored
+/// (uncompressed) deflate blocks.
 pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 	let mut raw = Vec::new();
 
@@ -675,11 +675,18 @@ pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 		b = (b + a) % 65_521;
 	}
 
-	let length = u16::try_from(raw.len()).expect("one stored block holds the image");
-	let mut zlib = vec![0x78, 0x01, 0x01];
-	zlib.extend_from_slice(&length.to_le_bytes());
-	zlib.extend_from_slice(&(!length).to_le_bytes());
-	zlib.extend_from_slice(&raw);
+	let mut zlib = vec![0x78, 0x01];
+	let blocks = raw.chunks(usize::from(u16::MAX));
+	let last = blocks.len() - 1;
+
+	for (index, block) in blocks.enumerate() {
+		let length = block.len() as u16;
+		zlib.push(u8::from(index == last));
+		zlib.extend_from_slice(&length.to_le_bytes());
+		zlib.extend_from_slice(&(!length).to_le_bytes());
+		zlib.extend_from_slice(block);
+	}
+
 	zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
 	let mut header = Vec::new();
 	header.extend_from_slice(&width.to_be_bytes());
@@ -700,7 +707,7 @@ pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 }
 
 /// `bytes` in standard, padded base64.
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
 	const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 	let mut out = String::new();
 

@@ -506,7 +506,6 @@ pub(crate) struct Shared {
 	pub irradiance: [[f32; 4]; 9],
 	pub linear_sampler: wgpu::Sampler,
 	pub white: wgpu::TextureView,
-	pub flat_normal: wgpu::TextureView,
 	pub no_occlusion: wgpu::TextureView,
 	pub no_morphs: wgpu::BindGroup,
 	pub no_morphs_view: wgpu::TextureView,
@@ -699,6 +698,7 @@ impl Shared {
 				texture_entry(4, S::FRAGMENT, filtered, D::D2),
 				texture_entry(5, S::FRAGMENT, filtered, D::D2),
 				sampler_entry(6),
+				texture_entry(7, S::FRAGMENT, filtered, D::D2),
 			],
 		});
 		let morph_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -774,13 +774,6 @@ impl Shared {
 				"leptoskit_3d white",
 				wgpu::TextureFormat::Rgba8Unorm,
 				&[255; 4],
-			),
-			flat_normal: pixel(
-				device,
-				queue,
-				"leptoskit_3d flat normal",
-				wgpu::TextureFormat::Rgba8Unorm,
-				&[128, 128, 255, 255],
 			),
 			no_occlusion: pixel(
 				device,

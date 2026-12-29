@@ -20,6 +20,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Image, String> {
 			));
 		}
 		return Ok(Image {
+			name: String::new(),
 			width: ktx2.width,
 			height: ktx2.height,
 			pixels: vec![255; 4],
@@ -80,12 +81,7 @@ fn png_rgba(bytes: &[u8]) -> Result<Image, String> {
 		png::ColorType::Indexed => return Err("an indexed PNG did not expand".into()),
 	};
 
-	Ok(Image {
-		width,
-		height,
-		pixels,
-		ktx2: None,
-	})
+	Ok(Image::from_pixels(width, height, pixels))
 }
 
 fn jpeg_rgba(bytes: &[u8]) -> Result<Image, String> {
@@ -103,10 +99,5 @@ fn jpeg_rgba(bytes: &[u8]) -> Result<Image, String> {
 		return Err("the JPEG decoded to the wrong size".into());
 	}
 
-	Ok(Image {
-		width,
-		height,
-		pixels,
-		ktx2: None,
-	})
+	Ok(Image::from_pixels(width, height, pixels))
 }
