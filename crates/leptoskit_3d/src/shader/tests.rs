@@ -32,9 +32,17 @@ use crate::renderer::GLOBALS_STRIDE;
 use crate::renderer::GlobalsUniform;
 
 /// The shaders that must also run on WebGL2.
-fn webgl2_shaders() -> [(&'static str, String); 2] {
+fn webgl2_shaders() -> [(&'static str, String); 3] {
 	[
 		("the forward mesh shader", MeshShader::Forward.source()),
+		(
+			"plain.wgsl",
+			concat!(
+				include_str!("../renderer/water/common.wgsl"),
+				include_str!("../renderer/water/plain.wgsl")
+			)
+			.to_owned(),
+		),
 		(
 			"background.wgsl",
 			include_str!("../background.wgsl").to_owned(),
@@ -330,7 +338,21 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 			&[],
 		)
 		.expect("custom composable shader compiles");
-	let shaders: [(&str, &str); 11] = [
+	let shaders: [(&str, &str); 13] = [
+		(
+			"water.wgsl",
+			concat!(
+				include_str!("../renderer/water/common.wgsl"),
+				include_str!("../renderer/water.wgsl")
+			),
+		),
+		(
+			"step.wgsl",
+			concat!(
+				include_str!("../renderer/water/common.wgsl"),
+				include_str!("../renderer/water/step.wgsl")
+			),
+		),
 		("post.wgsl", crate::post_shader_source()),
 		("clustered.wgsl", crate::clustered_shader_source()),
 		("shadow_csm.wgsl", crate::csm_shader_source()),

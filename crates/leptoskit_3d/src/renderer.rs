@@ -43,6 +43,10 @@ use crate::raycast;
 use crate::upload::*;
 use crate::world::World;
 
+mod sampled_scene;
+use sampled_scene::{SampledScene, scene_texture};
+pub mod water;
+
 // A pass which needs sampleable colour and depth before post-processing.
 // A second camera, if any, shares the frame's uploads and pipeline set.
 trait ScenePass {
@@ -516,6 +520,7 @@ struct KnockoutDraw {
 }
 
 struct Item {
+	view_mask: u8,
 	variant: Variant,
 	asset: usize,
 	material: usize,
@@ -542,6 +547,7 @@ struct Item {
 }
 
 struct Draw {
+	view_mask: u8,
 	variant: Variant,
 	asset: usize,
 	material: usize,
@@ -599,6 +605,20 @@ struct Sight {
 }
 
 impl Sight {
+	/// The mirror and main view can see different geometry. Batched
+	/// instances take the union of their views.
+	fn visibility(&self, bounds: &Aabb) -> u8 {
+		if self.views == 1 {
+			return u8::from(self.frustums[0].sees(bounds));
+		}
+		self.frustums[..self.views]
+			.iter()
+			.enumerate()
+			.fold(0u8, |mask, (index, frustum)| {
+				mask | (u8::from(frustum.sees(bounds)) << index)
+			})
+	}
+
 	fn sees(&self, bounds: &Aabb) -> bool {
 		self.frustums[..self.views]
 			.iter()
@@ -1156,7 +1176,12 @@ impl FrameScratch {
 		// measured, so such parts are never culled.
 		let unusual = weights.iter().any(|weight| !(0.0..=1.0).contains(weight));
 
-		if !unusual && !sight.sees(&bounds) {
+		let view_mask = if unusual {
+			u8::MAX
+		} else {
+			sight.visibility(&bounds)
+		};
+		if view_mask == 0 {
 			self.culled += 1;
 
 			return bounds;
@@ -1276,6 +1301,7 @@ impl FrameScratch {
 		}
 
 		self.items.push(Item {
+			view_mask,
 			variant: Variant {
 				skinned,
 				blend,
@@ -1353,11 +1379,13 @@ impl FrameScratch {
 				&& last.instances.end == index
 			{
 				last.instances.end += 1;
+				last.view_mask |= item.view_mask;
 				last.outlined |= item.outlined;
 				last.knockout = last.knockout.or(item.knockout);
 				continue;
 			}
 			self.draws.push(Draw {
+				view_mask: item.view_mask,
 				variant: item.variant,
 				asset: item.asset,
 				material: item.material,
@@ -1660,11 +1688,12 @@ impl Renderer {
 	}
 
 	/// Draws the scene into `target`, replacing what it held.
-	#[allow(clippy::too_many_lines)]
 	pub fn render(&mut self, target: &RenderTarget<'_>) -> Result<FrameStats, Error> {
 		self.render_frame(target, None)
 	}
 
+	// Frame resources borrow several fields of the renderer until submission.
+	#[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 	fn render_frame(
 		&mut self,
 		target: &RenderTarget<'_>,
@@ -2871,7 +2900,7 @@ fn record_pass_inner(
 
 		let offset = (index as u64 * GLOBALS_STRIDE) as u32;
 		pass.set_bind_group(0, frame.globals, &[offset]);
-		record_view_draws_inner(instances, shadows, no_morphs, &mut pass, frame);
+		record_view_draws_inner(instances, shadows, no_morphs, &mut pass, frame, 1 << index);
 	}
 }
 
@@ -2946,7 +2975,7 @@ fn record_multiview_pass_inner(
 	}
 
 	pass.set_bind_group(0, frame.globals, &[]);
-	record_view_draws_inner(instances, shadows, no_morphs, &mut pass, frame);
+	record_view_draws_inner(instances, shadows, no_morphs, &mut pass, frame, u8::MAX);
 }
 
 fn record_view_draws_inner<'a>(
@@ -2955,6 +2984,7 @@ fn record_view_draws_inner<'a>(
 	no_morphs: &'a wgpu::BindGroup,
 	pass: &mut wgpu::RenderPass<'a>,
 	frame: &FramePass<'a>,
+	view_mask: u8,
 ) {
 	draw_meshes_inner(
 		instances,
@@ -2965,7 +2995,7 @@ fn record_view_draws_inner<'a>(
 		frame.assets,
 		frame.draws,
 		frame.use_stencil,
-		|draw| !draw.variant.blend,
+		|draw| !draw.variant.blend && draw.view_mask & view_mask != 0,
 	);
 
 	// After the opaque meshes, so most of the hull fails the depth
@@ -3014,7 +3044,7 @@ fn record_view_draws_inner<'a>(
 		frame.assets,
 		frame.draws,
 		false,
-		|draw| draw.variant.blend,
+		|draw| draw.variant.blend && draw.view_mask & view_mask != 0,
 	);
 }
 

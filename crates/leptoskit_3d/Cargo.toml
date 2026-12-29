@@ -42,6 +42,10 @@ divan = { version = "0.1", default-features = false }
 # backend in `src/shader/tests.rs`.
 naga = { version = "30.0.1", default-features = false, features = ["glsl-out", "hlsl-out", "msl-out", "spv-out", "wgsl-in"] }
 
+[[example]]
+name = "creek"
+required-features = ["renderer"]
+
 [[bench]]
 name = "frame"
 harness = false
