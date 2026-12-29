@@ -413,6 +413,8 @@ pub(super) struct Moment {
 	pub target: Option<Vec3>,
 	/// Whether the character is on its way somewhere.
 	pub walks: bool,
+	/// Whether its chest leans for a hand.
+	pub leans: bool,
 }
 
 /// What a character looks at, from step to step.
@@ -465,10 +467,10 @@ impl Look {
 			.map(|target| target - sight.between_eyes(body, pose));
 		let there = way.map_or(own_head, |way| axes.angles(way));
 		let helps = self.gaze.as_ref().map_or(0.0, |gaze| gaze.chest);
-		let helps = if moment.walks {
-			helps * WALKING_CHEST
-		} else {
-			helps
+		let helps = match moment {
+			Moment { leans: true, .. } => 0.0,
+			Moment { walks: true, .. } => helps * WALKING_CHEST,
+			_ => helps,
 		};
 
 		self.reaches = way.is_some_and(|way| {

@@ -17,8 +17,9 @@
 //! - `mash <one> <other>` changes between two motions fifty times at random
 //!   moments, cutting and fading, and prints how suddenly any joint moved.
 //! - `cost <one> <other> <grounds…>` prints the microseconds a fixed step takes
-//!   for 1, 24, 100, and 200 characters that change between two motions on
-//!   each kind of ground.
+//!   for 1, 24, 100, and 200 characters that change between two motions and
+//!   look at something on each kind of ground, with their hands free and with
+//!   both on something.
 //! - `film <name> <file.mp4>` films one of [`film::named`] with the engine's
 //!   renderer. It needs `ffmpeg`, and motions called `stand`, `start`, `walk`,
 //!   `stop`, and `turn`. `--credit` puts a line under the picture.
@@ -30,6 +31,7 @@
 mod film;
 mod soles;
 mod terrain;
+mod touch;
 
 use std::error::Error;
 use std::path::Path;
@@ -45,8 +47,10 @@ use leptoskit_game::Character;
 use leptoskit_game::CharacterPlugin;
 use leptoskit_game::Cue;
 use leptoskit_game::GameApp;
+use leptoskit_game::Hand;
 use leptoskit_game::Motion;
 use leptoskit_game::Motions;
+use leptoskit_game::Touch;
 use leptoskit_game::Transform3d;
 use leptoskit_game::World;
 use terrain::Terrain;
@@ -58,6 +62,9 @@ const TIMED: usize = 1800;
 /// How fast a character whose cost is measured walks round, in radians a
 /// second.
 const CIRCLE: f32 = 0.5;
+/// What it looks at, and the left side of what it carries in front of it.
+const FAR_AWAY: Vec3 = Vec3::new(0.0, 1.0, 30.0);
+const TRAY: Vec3 = Vec3::new(0.2, 1.15, 0.4);
 
 /// Options may stand anywhere, and everything else is the command. Motions are
 /// read as they come, so the body they fit has to be there first.
@@ -270,12 +277,16 @@ impl Cast {
 				Terrain::parse(ground).ok_or_else(|| format!("`{ground}` is no ground"))?;
 			println!("{ground}, {} colliders", terrain.blocks().len());
 
-			for people in [1, 24, 100, 200] {
-				let times = self.time_steps(between, terrain, people);
+			for (people, reach) in [1, 24, 100, 200]
+				.into_iter()
+				.flat_map(|people| [(people, false), (people, true)])
+			{
+				let times = self.time_steps(between, terrain, people, reach);
 				let after =
 					|share: f32| times[(times.len() as f32 * share) as usize].as_secs_f64() * 1.0e6;
 				println!(
-					"{people:>3} characters: {:>7.1} µs a step, {:>5.2} µs each; 99th percentile {:.1} µs",
+					"{people:>3} characters, hands {}: {:>7.1} µs a step, {:>5.2} µs each; 99th percentile {:.1} µs",
+					if reach { "busy" } else { "free" },
 					after(0.5),
 					after(0.5) / f64::from(people),
 					after(0.99)
@@ -286,8 +297,15 @@ impl Cast {
 		Ok(())
 	}
 
-	/// How long each fixed step of a crowd took, the shortest first.
-	fn time_steps(&self, between: [&str; 2], terrain: Terrain, people: u16) -> Vec<Duration> {
+	/// How long each fixed step of a crowd took, the shortest first. If they
+	/// `reach`, each has both hands on something that goes along with them.
+	fn time_steps(
+		&self,
+		between: [&str; 2],
+		terrain: Terrain,
+		people: u16,
+		reach: bool,
+	) -> Vec<Duration> {
 		let mut app = GameApp::new();
 		app.add_plugin(CharacterPlugin);
 		terrain.build(app.world_mut());
@@ -295,8 +313,16 @@ impl Cast {
 		for index in 0..people {
 			let start = f32::from(index) / f32::from(people);
 			let cue = Cue::new(between[1].to_owned()).from(start);
-			let character = Character::new(&self.body, &self.motions).playing(cue);
-			app.world_mut().spawn((Transform3d::IDENTITY, character));
+			let mut character = Character::new(&self.body, &self.motions).playing(cue);
+			character.look_at(FAR_AWAY);
+			let person = app.world_mut().spawn((Transform3d::IDENTITY, character));
+			let character = app.world_mut().get_component_mut::<Character>(person);
+
+			if let Some(character) = character.filter(|_| reach) {
+				let side = |place: Vec3| Touch::at(person).offset(place).facing(Vec3::Y);
+				character.reach_for(Hand::Left, side(TRAY));
+				character.reach_for(Hand::Right, side(TRAY.with_x(-TRAY.x)));
+			}
 		}
 
 		let mut times = Vec::new();

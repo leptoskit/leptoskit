@@ -9,6 +9,7 @@ use glam::Vec3;
 use leptoskit_3d::Asset;
 use leptoskit_3d::PartPose;
 
+use super::arm::Arms;
 use super::face;
 use super::face::Cap;
 use super::face::Lids;
@@ -40,6 +41,9 @@ pub struct BodyNames {
 	pub spine: Vec<Cow<'static, str>>,
 	/// The collarbones: what the left arm hangs from, then the right.
 	pub shoulders: [Cow<'static, str>; 2],
+	/// The left arm, then the right, for
+	/// [`Character::reach_for`](super::Character::reach_for).
+	pub arms: [ArmNames; 2],
 	/// From the chest up, without the head.
 	pub neck: Vec<Cow<'static, str>>,
 	/// The bone that carries the face.
@@ -93,6 +97,21 @@ impl TwistNames {
 	}
 }
 
+/// What a model calls the bones of one arm.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArmNames {
+	/// From the shoulder to the elbow.
+	pub upper: Cow<'static, str>,
+	/// From the elbow to the wrist.
+	pub fore: Cow<'static, str>,
+	/// The palm, which bends at the wrist.
+	pub hand: Cow<'static, str>,
+	/// The thumb, then the fingers from the index to the little one, each from
+	/// the palm to its tip. Those the model does not have are passed over. The
+	/// palm is found with the first bone of each; the others are not used yet.
+	pub fingers: [[Cow<'static, str>; 3]; 5],
+}
+
 /// What a model calls the bones of one leg.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegNames {
@@ -115,6 +134,15 @@ impl Default for BodyNames {
 			toes: Cow::Borrowed(toes),
 		};
 
+		let arm = |side: &str| ArmNames {
+			upper: format!("upperarm_{side}").into(),
+			fore: format!("lowerarm_{side}").into(),
+			hand: format!("hand_{side}").into(),
+			fingers: ["thumb", "index", "middle", "ring", "pinky"].map(|finger| {
+				["01", "02", "03"].map(|joint| format!("{finger}_{joint}_{side}").into())
+			}),
+		};
+
 		Self {
 			hips: Cow::Borrowed("pelvis"),
 			legs: [
@@ -125,6 +153,7 @@ impl Default for BodyNames {
 				.map(Cow::Borrowed)
 				.into(),
 			shoulders: ["clavicle_l", "clavicle_r"].map(Cow::Borrowed),
+			arms: ["l", "r"].map(arm),
 			neck: ["neck_01", "neck_02"].map(Cow::Borrowed).into(),
 			head: Cow::Borrowed("head"),
 			eyes: ["eye_l", "eye_r"].map(Cow::Borrowed),
@@ -211,6 +240,8 @@ pub struct Body {
 	pub(super) upper: Upper,
 	/// What it looks with. `None` for a body without a head.
 	pub(super) sight: Option<Sight>,
+	/// What it reaches with. `None` until the rest is measured.
+	pub(super) arms: Option<Arms>,
 	/// What its face can do.
 	pub(super) shapes: Vec<Shape>,
 	/// The lids of its eyes, the left one's first.
@@ -309,6 +340,7 @@ impl Body {
 			lids: Lids::both(&shapes, upper.eyes.len() == 2),
 			upper,
 			sight: None,
+			arms: None,
 			caps: names
 				.caps
 				.iter()
@@ -328,6 +360,7 @@ impl Body {
 		body.measure_feet();
 		let head = find_bone(&body.bones, &names.head);
 		body.sight = head.map(|head| Sight::measure(&body, head));
+		body.arms = Some(Arms::measure(&body, names));
 
 		Ok(body)
 	}
@@ -348,6 +381,17 @@ impl Body {
 	#[must_use]
 	pub const fn leg_length(&self) -> f32 {
 		self.leg_length
+	}
+
+	/// How the bone at `index` was turned while the model stood upright.
+	pub(super) fn upright_turn(&self, index: usize) -> Quat {
+		let below = std::iter::successors(Some(index), |bone| self.bones[*bone].parent);
+		let turns = below.map(|bone| match bone {
+			0 => self.hips_turn,
+			bone => self.bones[bone].bound,
+		});
+
+		turns.fold(Quat::IDENTITY, |below, turn| turn * below)
 	}
 
 	pub(super) fn bone_named(&self, name: &str) -> Option<usize> {

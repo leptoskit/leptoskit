@@ -50,10 +50,18 @@ const ANKLE: f32 = 0.06;
 const HIPS: f32 = 0.92;
 const HIP_DROP: f32 = 0.02;
 
+/// From the wrist to the knuckle of the middle finger, half of how thick the
+/// palm is, the length of a bone in a finger, and half of how thick that is. The
+/// arms hang down, and the palms face the body.
+pub const KNUCKLES: f32 = 0.085;
+pub const PALM: f32 = 0.018;
+pub const FINGER: f32 = 0.03;
+pub const PAD: f32 = 0.008;
+
 /// Name, parent, and place in the parent, in metres. The parents of the hips
 /// are not here: the hips hang from a root that turns the model upright, as
 /// files from tools that have `Z` up do.
-const BONES: [(&str, usize, [f32; 3]); 26] = [
+const BONES: [(&str, usize, [f32; 3]); 51] = [
 	("pelvis", 0, [0.0, HIPS, 0.0]),
 	("spine_01", 0, [0.0, 0.1, 0.0]),
 	("spine_02", 1, [0.0, 0.2, 0.0]),
@@ -80,7 +88,36 @@ const BONES: [(&str, usize, [f32; 3]); 26] = [
 	("clavicle_r", 2, [-0.05, 0.2, 0.0]),
 	("eye_l", 3, [0.03, 0.02, 0.02]),
 	("eye_r", 3, [-0.03, 0.02, 0.02]),
+	("thumb_01_l", 6, [0.0, -0.02, 0.035]),
+	("thumb_02_l", 26, [-0.01, -0.02, 0.024]),
+	("thumb_03_l", 27, [-0.01, -0.02, 0.024]),
+	("index_01_l", 6, [0.0, -0.08, 0.03]),
+	("index_02_l", 29, [0.0, -FINGER, 0.0]),
+	("index_03_l", 30, [0.0, -FINGER, 0.0]),
+	("middle_01_l", 6, [0.0, -KNUCKLES, 0.0]),
+	("middle_02_l", 32, [0.0, -FINGER, 0.0]),
+	("middle_03_l", 33, [0.0, -FINGER, 0.0]),
+	("pinky_01_l", 6, [0.0, -0.07, -0.03]),
+	("pinky_02_l", 35, [0.0, -FINGER, 0.0]),
+	("pinky_03_l", 36, [0.0, -FINGER, 0.0]),
+	("thumb_01_r", 9, [0.0, -0.02, 0.035]),
+	("thumb_02_r", 38, [0.01, -0.02, 0.024]),
+	("thumb_03_r", 39, [0.01, -0.02, 0.024]),
+	("index_01_r", 9, [0.0, -0.08, 0.03]),
+	("index_02_r", 41, [0.0, -FINGER, 0.0]),
+	("index_03_r", 42, [0.0, -FINGER, 0.0]),
+	("middle_01_r", 9, [0.0, -KNUCKLES, 0.0]),
+	("middle_02_r", 44, [0.0, -FINGER, 0.0]),
+	("middle_03_r", 45, [0.0, -FINGER, 0.0]),
+	("pinky_01_r", 9, [0.0, -0.07, -0.03]),
+	("pinky_02_r", 47, [0.0, -FINGER, 0.0]),
+	("pinky_03_r", 48, [0.0, -FINGER, 0.0]),
+	("pocket", 0, [0.15, 0.1, 0.0]),
 ];
+
+/// How the last of them is turned while the figure is upright, unlike all the
+/// others.
+const POCKET_TURN: f32 = 2.0;
 
 /// The shapes of the face, on the head and on the eyelashes.
 const SHAPES: [&str; 10] = [
@@ -103,16 +140,35 @@ const JOINT: Shape = [[-0.03; 3], [0.03; 3]];
 /// From the back of the heel to the ball, with the sole on the ground.
 const FOOT: Shape = [[-0.04, -ANKLE, -0.06], [0.04, -0.02, 0.13]];
 const TOES: Shape = [[-0.04, -0.01, -0.02], [0.04, 0.02, 0.06]];
+const HAND: Shape = [[-PALM, -KNUCKLES, -0.04], [PALM, 0.0, 0.04]];
+const DIGIT: Shape = [[-PAD, -FINGER, -PAD], [PAD, 0.0, PAD]];
+const THUMB: Shape = [[-PAD, -0.02, 0.0], [PAD, 0.0, 0.024]];
+const SHAPED_BONES: [Shape; 6] = [JOINT, FOOT, TOES, HAND, DIGIT, THUMB];
 
-/// The mesh a bone wears: its index in `[JOINT, FOOT, TOES]`, and after those
-/// the one with a face.
+/// The mesh a bone wears: its index in [`SHAPED_BONES`], and after those the one
+/// with a face.
 fn mesh(bone: &str) -> usize {
-	match bone {
-		"foot_l" | "foot_r" => 1,
-		"ball_l" | "ball_r" => 2,
-		"head" | "eyelashes" => 3,
+	match bone.trim_end_matches(['l', 'r']) {
+		"foot_" => 1,
+		"ball_" => 2,
+		"hand_" => 3,
+		"head" | "eyelashes" => SHAPED_BONES.len(),
+		"thumb_01_" | "thumb_02_" | "thumb_03_" => 5,
+		finger if finger.contains("_0") && !is_of_the_body(finger) => 4,
 		_ => 0,
 	}
+}
+
+/// The corners of the box this bone of an adult wears, in the bone's space.
+pub fn corners(bone: &str) -> [Vec3; 8] {
+	let shape = SHAPED_BONES[mesh(bone)];
+	std::array::from_fn(|corner| {
+		Vec3::from_array(std::array::from_fn(|axis| shape[corner >> axis & 1][axis]))
+	})
+}
+
+fn is_of_the_body(bone: &str) -> bool {
+	bone.starts_with("spine") || bone.contains("twist")
 }
 
 /// One moment of a clip: where the hips are, each bone's turn, and the face of
@@ -125,11 +181,13 @@ struct Stance {
 
 impl Stance {
 	fn upright() -> Self {
-		Self {
+		let mut stance = Self {
 			hips: Vec3::new(0.0, HIPS, 0.0),
 			turns: [Quat::IDENTITY; BONES.len()],
 			face: [0.0; SHAPES.len()],
-		}
+		};
+		stance.turn("pocket", Quat::from_rotation_y(POCKET_TURN));
+		stance
 	}
 
 	fn turn(&mut self, bone: &str, turn: Quat) {
@@ -303,6 +361,7 @@ fn dance(time: f32) -> Stance {
 	let mut stance = stand(0.0);
 	let beat = (time * TAU).sin();
 	stance.hips.x = 0.1 * beat;
+	stance.turn("lowerarm_l", Quat::from_rotation_z(0.06));
 
 	for bone in ["pelvis", "spine_01", "spine_02", "head"] {
 		stance.turn(bone, Quat::from_rotation_y(0.2 * beat));
@@ -480,7 +539,7 @@ fn glb_saved(size: f32, clips: &[Clip], saved: Option<&Stance>) -> Vec<u8> {
 	let mut file = File::default();
 	let upright = Quat::from_rotation_x(-FRAC_PI_2);
 	let root = saved.map_or(Vec3::ZERO, |_| ROOT_MOVED * size);
-	let points = [JOINT, FOOT, TOES].map(|shape| {
+	let points = SHAPED_BONES.map(|shape| {
 		let points: Vec<f32> = (0..8)
 			.flat_map(|corner| [corner & 1, corner >> 1 & 1, corner >> 2])
 			.enumerate()
@@ -505,7 +564,7 @@ fn glb_saved(size: f32, clips: &[Clip], saved: Option<&Stance>) -> Vec<u8> {
 			.map(|child| child + 1)
 			.collect();
 		let mut place = Vec3::from_array(*place) * size;
-		let mut turn = saved.map_or(Quat::IDENTITY, |saved| saved.turns[index]);
+		let mut turn = saved.unwrap_or(&Stance::upright()).turns[index];
 
 		if index == 0 {
 			place = saved.map_or(place, |saved| saved.hips * size);

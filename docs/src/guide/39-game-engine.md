@@ -555,6 +555,55 @@ It goes on top of any motion, so someone can walk past and keep looking. Two set
 
 The eyes are the bones `eye_l` and `eye_r`, or what `BodyNames::eyes` says. Give the face the shapes `eyeLookUpLeft`, `eyeLookDownLeft`, and the same on the right, and the lids go along with the eyes. Without them, someone who looks at their own hands seems to stare. Leave these shapes out of the eyeballs, or they turn the eyes a second time. A model without bones for its eyes turns them by the same shapes, and by `eyeLookInLeft`, `eyeLookOutLeft`, and the same on the right. The angles suit people, so an animal will turn its head like one.
 
+### Reach for things
+
+A captured motion doesn't know how high your table is or where the boy stands. So a hand that should rest on his shoulder floats beside it or sinks in. Tell the hand where to go, and the arm gets it there:
+
+```rust
+// Flat on the side of a post that faces along +Z.
+dad.reach_for(Hand::Right, Touch::at(post).facing(Vec3::Z));
+// On the boy's shoulder, 3 cm over the joint, wherever he goes.
+let shoulder = Touch::on_bone(boy, "upperarm_r").facing(Vec3::Y);
+dad.reach_for(Hand::Left, shoulder.above(0.03));
+// That is enough.
+dad.let_go(Hand::Right);
+```
+
+Say it once. The hand sets out from wherever the motion has it, comes down softly, and stays on what moves. It takes between 0.3 and 0.7 seconds, by how far it is, or what you say with `.over(seconds)`. It goes on top of any motion, so someone can sit down or bend their knees with both hands on a basket. Something that jumps to another place is reached for anew.
+
+**The game moves things, and hands follow.** They do so in the same step, and never pull. To lift a basket, wait until both hands are there, and then move the basket:
+
+```rust
+for (hand, side) in [(Hand::Left, "side_l"), (Hand::Right, "side_r")] {
+	dad.reach_for(hand, Touch::on(basket, side));
+}
+
+if [Hand::Left, Hand::Right].map(|hand| dad.hand(hand)) == [Reach::There; 2] {
+	lift(basket);
+}
+```
+
+`dad.hand(hand)` is `Free`, `Reaching`, `There`, or `OutOfReach(metres)`. An arm never stretches. When it can't get there, the hand goes back to the motion as softly as it came, and the number says how much nearer the thing has to be. It is 0 when only the wrist can't turn that way, and infinite when there is no such thing.
+
+There are four ways to say where:
+
+- `Touch::at(point)` is a place in the world.
+- `Touch::at(entity)` is where that entity is, with `.offset(metres)` for a spot on it.
+- `Touch::on(basket, "side_r")` is a named part of its model. In Blender, add an empty there. Its `-Y` axis points out of the surface, and its `+Z` axis is where the fingers go. In the file these are `+Z` and `+Y`. The hand goes along with a part that you move with `Parts3d`, such as the lid of a chest. It doesn't see a clip that moves the part.
+- `Touch::on_bone(boy, "upperarm_r")` is a joint of another character. People are stepped before those who touch them, so a hand on somebody who dances is exact too.
+
+`.facing(way)` is out of the surface, against the palm, and `.pointing(way)` is where the fingers go. Leave them out, and the hand comes from the arm's side and turns whichever way is easiest for the wrist. For a point they are directions in the world. On an entity they turn with it. On a bone they are as if its owner stood upright and looked along `+Z`, so `Vec3::Y` is always the top of a shoulder.
+
+A joint is inside the body, so say with `.above(metres)` how far over it the skin or the cloth is. Measure it in Blender: select the head of the bone in Edit Mode, press Shift+S and choose _Cursor to Selected_, and compare the height of the cursor with that of the surface above it. Measure both shoulders of someone whose cloth covers only one.
+
+**The palm lies flat, and the fingers do what the motion does.** So give the hand a motion with its fingers almost straight. Fingers that are curled in the motion go into a flat wall.
+
+**The chest helps when the arm is too short.** It turns by up to 20° and leans by up to 15°, for both hands at once. The hips and the feet stay where they are, so let people walk up to things. While a hand is on something, the chest belongs to the hand: who looks at something as well does it with their head and eyes. `.chest(0.0)` keeps the chest still, for someone whose other hand is at work in the motion.
+
+The joints stop where a person's do. A wrist bends by 60° to 70°, so a hand at the end of a long arm can't lie flat on a low table. It then lies on one edge of the palm. An arm goes straight to its place, and doesn't see a wall in between.
+
+The bones are `upperarm_l`, `lowerarm_l`, `hand_l`, and the first one of each finger, such as `index_01_l`, or what `BodyNames::arms` says. The palm is measured from the skin of the model, so any hand will do. Reaching with both hands takes about 5 microseconds a step for each person on a Mac mini, and nothing for those who don't.
+
 ### Faces
 
 A face in a model is a set of shapes, called morph targets: a jaw that drops, a corner of the mouth that rises. Models made for face capture name them the way ARKit does, such as `jawOpen` and `mouthSmileLeft`. Where a model writes `mouthSmile_L` instead, both names work in your code. A clip that moves a face plays on a `Character` like the rest of it.

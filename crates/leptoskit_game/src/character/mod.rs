@@ -101,6 +101,17 @@
 //! chest helps when it is far to the side. The eyes stay on it whatever moves,
 //! and are never quite still.
 //!
+//! # They reach for things
+//!
+//! [`Character::reach_for`] brings a hand onto a point, an entity, a named part of
+//! its model, or somebody's shoulder, and keeps it there while that moves. A
+//! [`Touch`] says how the hand lies on it. The game moves things, and hands follow
+//! in the same step.
+//!
+//! A step has an order: the motion, the feet, the chest for a hand that needs it,
+//! the look, and the arms. The chest is the hand's while one is on something, and
+//! the head and the eyes do the rest of the look.
+//!
 //! # Faces
 //!
 //! A clip's own face plays with it: what it does to the model's morph targets
@@ -114,6 +125,7 @@
 //! nothing, all but the strongest of a face that is further away, and all of one
 //! too far away to make out.
 
+mod arm;
 mod blend;
 mod body;
 mod chance;
@@ -127,14 +139,16 @@ mod feet;
 mod flight;
 mod foot;
 mod gaze;
-
+mod grasp;
 mod ground;
+mod hand;
 mod hold;
 mod idle;
 mod labels;
 mod leg;
 mod motion;
 mod pose;
+mod reach;
 mod sole;
 mod stand;
 mod steps;
@@ -143,6 +157,7 @@ mod tread;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+pub use body::ArmNames;
 pub use body::Body;
 pub use body::BodyNames;
 pub use body::LegNames;
@@ -156,6 +171,9 @@ pub(crate) use drawn::pose_characters;
 pub use face::ShapeCap;
 pub use gaze::Gaze;
 use glam::Vec3;
+pub use hand::Hand;
+pub use hand::Reach;
+pub use hand::Touch;
 use leptoskit_3d::PartPose;
 pub use motion::Motion;
 pub use motion::Motions;
@@ -222,6 +240,7 @@ pub struct Character {
 	face: face::Face,
 	idle: idle::Idle,
 	look: gaze::Look,
+	hands: reach::Reaches,
 	/// What is irregular about it is drawn from this, unless it is from its
 	/// entity.
 	seed: Option<u64>,
@@ -270,6 +289,10 @@ struct Person {
 	grounded: Option<bool>,
 	/// Where what it looks at is in the world.
 	target: Option<Vec3>,
+	/// Whether a hand of it is on something, or on its way there or back.
+	reaches: bool,
+	/// Where its palms should be, in the space of its model.
+	spots: [Option<hand::Spot>; 2],
 }
 
 impl Person {
@@ -313,6 +336,7 @@ impl Character {
 			face: face::Face::default(),
 			idle: idle::Idle::default(),
 			look: gaze::Look::default(),
+			hands: reach::Reaches::default(),
 			seed: None,
 			feet: feet::Feet::default(),
 			holds_feet: true,
@@ -499,6 +523,52 @@ impl Character {
 		self.look.gaze = None;
 	}
 
+	/// Brings a hand onto something and keeps it there: a point in the world, an
+	/// [`Entity`], or a [`Touch`] that says more. The hand sets out from wherever
+	/// the motion has it, comes down softly, and stays on what moves.
+	///
+	/// It lasts until [`Self::let_go`], or until the hand is told to reach for
+	/// something else. Say it once, or on every step for a point that moves.
+	/// Something that jumps is reached for anew.
+	///
+	/// It goes on top of the motion, whatever that is, and moves only what it has
+	/// to: the arm first, and the collarbone and the chest when that is too short.
+	/// The hips and the feet stay where they are, and nothing stretches.
+	/// [`Self::hand`] says whether the hand is there, or how far off.
+	///
+	/// While a hand is on something, the chest is the hand's: who looks at
+	/// something as well does it with their head and their eyes. An arm goes
+	/// straight to its place, and does not see what is in between.
+	///
+	/// A model without the [arm](BodyNames::arms) cannot do this. That is reported
+	/// once for each reach.
+	pub fn reach_for(&mut self, hand: Hand, touch: impl Into<Touch>) {
+		let arms = self.body.arms.as_ref();
+
+		if arms.is_none_or(|arms| arms.pair[hand as usize].is_none()) {
+			log::warn!(
+				target: leptoskit_log::target::GPU,
+				"the character has no {hand:?} arm to reach with; see BodyNames::arms"
+			);
+
+			return;
+		}
+
+		self.hands.hand_mut(hand).reach_for(touch.into());
+	}
+
+	/// Leaves a hand to the motion again. It goes back softly.
+	pub fn let_go(&mut self, hand: Hand) {
+		self.hands.hand_mut(hand).let_go();
+	}
+
+	/// How a hand is doing with what it was told to [reach for](Self::reach_for),
+	/// after the last step.
+	#[must_use]
+	pub const fn hand(&self, hand: Hand) -> Reach {
+		self.hands.state(hand)
+	}
+
 	/// The body this character has.
 	#[must_use]
 	pub const fn body(&self) -> &Arc<Body> {
@@ -629,10 +699,8 @@ impl Character {
 	/// Moves on by one fixed step of `seconds`, at the end of which the
 	/// character is where `person` says.
 	fn step(&mut self, person: &Person, seconds: f32, scratch: &mut Scratch) {
-		let moved = self
-			.place
-			.replace(person.place)
-			.and_then(|before| movement(&before, &person.place));
+		let before = self.place.replace(person.place);
+		let moved = before.and_then(|before| movement(&before, &person.place));
 
 		if moved.is_none() {
 			self.feet.lift_off();
@@ -647,6 +715,19 @@ impl Character {
 			.step(seconds, seed, room, &self.body, &mut self.shown);
 		self.stand(person, passed, seconds, &mut scratch.ground);
 
+		let reach = reach::Moment {
+			seconds,
+			place: &person.place,
+			before: before.filter(|_| moved.is_some()),
+			spots: person.spots,
+			last: &self.shown_before,
+		};
+		let arms = self.body.arms.as_ref().filter(|_| self.hands.is_busy());
+		let leans = arms.is_some_and(|arms| {
+			let arms = (&*self.body, arms);
+			self.hands.lean(&reach, arms, &mut self.shown)
+		});
+
 		if let Some(sight) = &self.body.sight {
 			let moment = gaze::Moment {
 				seconds,
@@ -655,6 +736,7 @@ impl Character {
 				walks: self
 					.playing
 					.is_some_and(|playing| self.motions.baked[playing.motion].travels),
+				leans,
 			};
 
 			if self
@@ -665,6 +747,12 @@ impl Character {
 			}
 
 			sight.move_lids(&self.body, &mut self.shown);
+		}
+
+		if let Some(arms) = arms {
+			let arms = (&*self.body, arms);
+			self.hands.place(&reach, arms, &mut self.shown);
+			feet::twist(&self.body, &mut self.shown);
 		}
 
 		self.face.step(
@@ -895,6 +983,8 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 				.gaze
 				.as_ref()
 				.and_then(|gaze| gaze.find(world)),
+			reaches: character.hands.is_busy(),
+			spots: [None; 2],
 		});
 	});
 
@@ -902,11 +992,24 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 		scratch.ground.survey(world);
 	}
 
-	for person in people.drain(..) {
+	for person in people.iter().filter(|person| !person.reaches) {
 		if let Some(character) = world.get_component_mut::<Character>(person.entity) {
-			character.step(&person, seconds, scratch);
+			character.step(person, seconds, scratch);
 		}
 	}
+
+	// Who puts a hand on somebody steps after them.
+	for person in people.iter_mut().filter(|person| person.reaches) {
+		if let Some(character) = world.get_component::<Character>(person.entity) {
+			person.spots = character.hands.find(world, &person.place);
+		}
+
+		if let Some(character) = world.get_component_mut::<Character>(person.entity) {
+			character.step(person, seconds, scratch);
+		}
+	}
+
+	people.clear();
 
 	if holds_feet {
 		scratch.ground.leave(world);
