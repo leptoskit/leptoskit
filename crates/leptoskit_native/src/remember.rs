@@ -662,6 +662,9 @@ where
 
 #[cfg(test)]
 mod tests {
+	use leptoskit_reactive::Effect;
+	use leptoskit_reactive::Memo;
+
 	use super::*;
 	use crate::reactive::Get;
 	use crate::reactive::GetUntracked;
@@ -1021,6 +1024,122 @@ mod tests {
 		owner.with(|| {
 			build().set(2);
 			assert_eq!(build().get(), 2);
+		});
+	}
+
+	/// What an `init` made besides its value.
+	#[derive(Clone, Copy)]
+	struct Made {
+		source: RwSignal<i32>,
+		double: Memo<i32>,
+	}
+
+	/// Remembers a signal, a memo of it, and an effect that adds what it reads
+	/// to `ran`.
+	fn remember_made(ran: &Arc<Mutex<Vec<i32>>>) -> RwSignal<Made> {
+		let ran = Arc::clone(ran);
+
+		remember(move || {
+			let source = RwSignal::new(1);
+			let double = Memo::new(move |_| source.get() * 2);
+			Effect::new(move |_| ran.lock().unwrap().push(source.get()));
+
+			Made { source, double }
+		})
+	}
+
+	#[test]
+	fn what_init_makes_outlives_the_build_that_made_it() {
+		let (owner, state) = screen();
+		let ran = Arc::new(Mutex::new(Vec::new()));
+		owner.with(|| {
+			// A web render disposes what the build before it made.
+			let render = Owner::new();
+			let build = || {
+				render.cleanup();
+				render.with(|| state.build(|| remember_made(&ran)))
+			};
+			build();
+			let made = build().get();
+			assert_eq!(made.double.try_get(), Some(2));
+
+			made.source.set(4);
+			assert_eq!(made.double.try_get(), Some(8));
+			assert_eq!(*ran.lock().unwrap(), [1, 4]);
+		});
+	}
+
+	#[test]
+	fn what_init_makes_is_disposed_with_the_value() {
+		let (owner, state) = screen();
+		let ran = Arc::new(Mutex::new(Vec::new()));
+		// Outlives the screen, as an app's own state does.
+		let app = owner.with(|| RwSignal::new(1));
+		owner.with(|| {
+			// One owner for every build, as in a native app.
+			let made = state.build(|| {
+				let made = remember_made(&ran);
+				let ran = Arc::clone(&ran);
+				remember(move || {
+					Effect::new(move |_| ran.lock().unwrap().push(app.get() * 100));
+				});
+				made.get()
+			});
+			state.build(|| ());
+			assert!(made.source.try_get().is_none(), "the signal is disposed");
+			assert!(made.double.try_get().is_none(), "the memo is disposed");
+
+			app.set(2);
+			assert_eq!(*ran.lock().unwrap(), [1, 100], "the effect has stopped");
+		});
+	}
+
+	#[test]
+	fn what_init_makes_is_disposed_with_the_screen() {
+		let (owner, state) = screen();
+		let ran = Arc::new(Mutex::new(Vec::new()));
+		let made = owner.with(|| state.build(|| remember_made(&ran)).get());
+		owner.cleanup();
+		assert!(made.source.try_get().is_none());
+		assert!(made.double.try_get().is_none());
+	}
+
+	#[test]
+	fn a_keyed_init_keeps_what_it_makes_until_the_last_part_lets_go() {
+		let (owner, state) = screen();
+		let double = |key: &str| {
+			remember_keyed(key, || {
+				let source = RwSignal::new(3);
+				Memo::new(move |_| source.get() * 2)
+			})
+		};
+		owner.with(|| {
+			let list = state.build(RegionPlace::here);
+			// The part that made it runs under an owner of its own.
+			let render = Owner::new();
+			let memo = render.with(|| list.build(|| double("a"))).get();
+			render.cleanup();
+			assert_eq!(memo.try_get(), Some(6));
+
+			list.build(|| ());
+			assert!(memo.try_get().is_none());
+		});
+	}
+
+	#[test]
+	fn init_sees_what_the_build_provides() {
+		let (owner, state) = screen();
+		owner.with(|| {
+			let part = || {
+				provide_context(7_u8);
+				remember(|| (use_context::<&'static str>(), use_context::<u8>()))
+			};
+			let build = || {
+				provide_context("from the build");
+				Owner::new().with(part)
+			};
+			let value = Owner::new().with(|| state.build(build));
+			assert_eq!(value.get(), (Some("from the build"), Some(7)));
 		});
 	}
 
