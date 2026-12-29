@@ -5,10 +5,12 @@ use wgpu::util::DeviceExt as _;
 
 use super::SkyLight;
 use super::SkyUniform;
+use super::air::AirColors;
 use crate::environment;
 use crate::gpu::cubemap_texture;
 use crate::gpu::cubemap_view;
 use crate::gpu::write_cubemap;
+use crate::protocol::PunctualLight;
 use crate::protocol::Sky;
 use crate::shader::cloud_map_source;
 use crate::shader::sky_cube_source;
@@ -180,6 +182,9 @@ fn draw_cloud_map(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureVi
 pub(crate) struct SceneSky {
 	sky: Sky,
 	pub light: SkyLight,
+	air: AirColors,
+	/// The scene's lamps, exposed.
+	lamps: Vec<PunctualLight>,
 	map: Map,
 	/// The sky the map was filled from, and the frame it was filled on.
 	filled: Option<(SkyUniform, u64)>,
@@ -204,6 +209,8 @@ impl SceneSky {
 		Self {
 			sky: *sky,
 			light: SkyLight::new(sky),
+			air: AirColors::new(device),
+			lamps: Vec::new(),
 			map: Map::new(device, shared),
 			filled: None,
 		}
@@ -212,6 +219,22 @@ impl SceneSky {
 	/// The environment map.
 	pub fn environment(&self) -> &wgpu::TextureView {
 		&self.map.view
+	}
+
+	/// The table of the haze's colours.
+	pub fn air(&self) -> &wgpu::TextureView {
+		&self.air.view
+	}
+
+	/// `lamps` as bright as the sky's exposure leaves them.
+	pub fn expose(&mut self, lamps: &[PunctualLight]) -> &[PunctualLight] {
+		let exposure = self.light.pre_exposure;
+		self.lamps.clear();
+		self.lamps.extend(lamps.iter().map(|lamp| PunctualLight {
+			intensity: lamp.intensity * exposure,
+			..*lamp
+		}));
+		&self.lamps
 	}
 
 	/// Takes `sky` on, and records what fills the environment map again when
@@ -229,6 +252,7 @@ impl SceneSky {
 		}
 
 		let shown = self.light.map;
+		self.air.update(queue, &shown);
 		let stale = match &self.filled {
 			None => true,
 			Some((filled, _)) if *filled == shown => false,

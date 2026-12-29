@@ -526,7 +526,7 @@ impl CasterList {
 	}
 
 	/// Every draw, with the map it is in and the caster it is instances of.
-	#[cfg(test)]
+	#[cfg(all(test, not(target_arch = "wasm32")))]
 	pub fn drawn(&self) -> impl Iterator<Item = (usize, &Caster, Range<usize>)> {
 		self.maps.iter().enumerate().flat_map(move |(map, draws)| {
 			self.draws[draws.clone()].iter().map(move |draw| {
@@ -540,7 +540,7 @@ impl CasterList {
 		})
 	}
 
-	#[cfg(test)]
+	#[cfg(all(test, not(target_arch = "wasm32")))]
 	pub fn records(&self) -> &[CasterRecord] {
 		&self.records
 	}

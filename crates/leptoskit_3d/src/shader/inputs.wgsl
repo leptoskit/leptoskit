@@ -1,5 +1,5 @@
 // What the mesh shader binds beside its view's globals: the environment, the
-// per-frame data texture, and real-world occlusion.
+// per-frame data texture, real-world occlusion, and the haze's colours.
 //
 // Per-frame data that varies per draw (joint matrices and morph weights)
 // lives in a float texture read with textureLoad, never a storage buffer,
@@ -12,6 +12,7 @@ const DATA_WIDTH: u32 = 1024u;
 @group(0) @binding(2) var environment_sampler: sampler;
 @group(0) @binding(3) var data: texture_2d<f32>;
 @group(0) @binding(4) var occlusion: texture_2d<f32>;
+@group(0) @binding(5) var air_colors: texture_2d<f32>;
 
 fn data_texel(index: u32) -> vec4<f32> {
 	return textureLoad(data, vec2<u32>(index % DATA_WIDTH, index / DATA_WIDTH), 0);

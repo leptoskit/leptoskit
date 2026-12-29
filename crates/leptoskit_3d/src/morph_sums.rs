@@ -226,7 +226,7 @@ fn add_scaled(sums: &mut [[[f32; 4]; 2]], deltas: &[[[f32; 4]; 2]], weight: f32)
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
 	use super::*;
 	use crate::renderer::fixture;

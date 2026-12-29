@@ -4,7 +4,6 @@
 
 mod kept;
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -50,7 +49,6 @@ use crate::protocol::Ink;
 use crate::protocol::Print;
 use crate::protocol::PrintMode;
 use crate::protocol::PrintOverride;
-use crate::protocol::PunctualLight;
 use crate::protocol::Shading;
 use crate::protocol::ShadowConfig;
 use crate::protocol::Style;
@@ -373,24 +371,6 @@ fn light_toward(light: &crate::protocol::Light, view_inverse: &Mat4) -> Vec3 {
 	} else {
 		toward
 	}
-}
-
-/// `lamps` as bright as `sky`'s exposure leaves them.
-fn exposed_lamps<'a>(
-	lamps: &'a [PunctualLight],
-	sky: Option<&SkyLight>,
-) -> Cow<'a, [PunctualLight]> {
-	let Some(sky) = sky else {
-		return Cow::Borrowed(lamps);
-	};
-
-	lamps
-		.iter()
-		.map(|lamp| PunctualLight {
-			intensity: lamp.intensity * sky.pre_exposure,
-			..*lamp
-		})
-		.collect()
 }
 
 /// The world-space direction through a point `[x, y]` of `view`, each from -1
@@ -2220,10 +2200,8 @@ impl Renderer {
 		let mut sun_layout = None;
 		let forward_plus_bg = if use_forward_plus {
 			let primary_view = &views[0];
-			let lamps = exposed_lamps(
-				&self.world.settings.punctual_lights,
-				self.sky.as_ref().map(|sky| &sky.light),
-			);
+			let lamps = &self.world.settings.punctual_lights[..];
+			let lamps = self.sky.as_mut().map_or(lamps, |sky| sky.expose(lamps));
 			let data_view = &self.data.as_ref().expect("data uploaded").1;
 			let casters = FrameCasters {
 				lists: self.scratch.caster_lists(),
@@ -2249,7 +2227,7 @@ impl Renderer {
 				primary_view.view,
 				primary_view.projection,
 				primary_view.viewport,
-				&lamps,
+				lamps,
 				&self.shadow_config,
 				&self.shadow_plan,
 				data_view,
@@ -2780,6 +2758,8 @@ impl Renderer {
 			(None, Some(env)) => &env.cubemap_view,
 			(None, None) => &self.shared.environment,
 		};
+		// Only a sky has haze, so without one any texture will do.
+		let air_view = self.sky.as_ref().map_or(&self.shared.white, SceneSky::air);
 		let (layout, size) = if multiview {
 			(
 				&self.shared.multiview(self.gpu.device()).globals_layout,
@@ -2821,6 +2801,10 @@ impl Renderer {
 					wgpu::BindGroupEntry {
 						binding: 4,
 						resource: wgpu::BindingResource::TextureView(occlusion),
+					},
+					wgpu::BindGroupEntry {
+						binding: 5,
+						resource: wgpu::BindingResource::TextureView(air_view),
 					},
 				],
 			})

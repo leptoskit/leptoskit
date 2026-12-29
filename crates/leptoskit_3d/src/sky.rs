@@ -6,6 +6,7 @@
 //! light, and in `shader/sky.wgsl`, where it is drawn and fills the environment
 //! map. Nothing is read back from the GPU.
 
+mod air;
 mod clouds;
 mod gpu;
 
@@ -44,6 +45,7 @@ pub(crate) struct SkyUniform {
 	cloud: [f32; 4],
 	/// What the air adds next to the sun, and [`Sky::blend`].
 	glow: [f32; 4],
+	/// Towards the sun, and one over the zenith's fourth value.
 	toward_sun: [f32; 4],
 	/// The light the ground sends up.
 	ground: [f32; 4],
@@ -60,7 +62,7 @@ impl SkyUniform {
 			horizon: four(sky.horizon, brighter.powf(sky.blend)),
 			cloud: four(sky.cloud, Clouds::get().near_horizon),
 			glow: four(sky.glow, sky.blend),
-			toward_sun: four(sky.toward_sun, 0.0),
+			toward_sun: four(sky.toward_sun, sky.zenith_height.recip()),
 			ground: [0.0; 4],
 		}
 	}
@@ -82,23 +84,18 @@ impl SkyUniform {
 	/// The sky in `direction`, a unit vector, where clouds cover `cover` of it.
 	fn color(&self, direction: Vec3, cover: f32) -> Vec3 {
 		let height = (direction.y / self.zenith[3]).clamp(0.0, 1.0);
+		let apart = direction.distance(rgb(self.toward_sun));
+		self.without_glow(height, cover) + rgb(self.glow) * glow_at(apart)
+	}
+
+	/// The sky's own colour at `height`, from 0 at the horizon to 1 where the
+	/// zenith's colour has taken over.
+	fn without_glow(&self, height: f32, cover: f32) -> Vec3 {
 		let horizon = held_back(1.0 - height, self.horizon[3]);
 		let clear = rgb(self.zenith).lerp(rgb(self.horizon), horizon);
 		let cloud = rgb(self.cloud);
 		let brighter = (brightness(cloud) / brightness(clear)).powf(self.glow[3]);
-		clear.lerp(cloud, held_back(cover, brighter)) + self.glow(direction)
-	}
-
-	fn glow(&self, direction: Vec3) -> Vec3 {
-		let apart = direction.distance(rgb(self.toward_sun));
-		let strength: f32 = GLOW
-			.iter()
-			.map(|(reach, strength)| {
-				let near = 1.0 - (apart / reach).clamp(0.0, 1.0);
-				strength * near * near * near * (near * (near * 6.0 - 15.0) + 10.0)
-			})
-			.sum();
-		rgb(self.glow) * strength
+		clear.lerp(cloud, held_back(cover, brighter))
 	}
 
 	/// The sky in `direction`, or the ground below the horizon.
@@ -109,6 +106,17 @@ impl SkyUniform {
 			self.color(direction, Clouds::get().cover(direction))
 		}
 	}
+}
+
+/// How bright the glow is `apart` from the sun, as a distance between unit
+/// vectors.
+fn glow_at(apart: f32) -> f32 {
+	GLOW.iter()
+		.map(|(reach, strength)| {
+			let near = 1.0 - (apart / reach).clamp(0.0, 1.0);
+			strength * near * near * near * (near * (near * 6.0 - 15.0) + 10.0)
+		})
+		.sum()
 }
 
 /// `part` of a blend, from 0 to 1, when it counts `times` less than the rest.
