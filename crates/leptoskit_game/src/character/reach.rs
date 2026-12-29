@@ -29,6 +29,7 @@ use super::grasp::Grasp;
 use super::grasp::lie;
 use super::hand::Hand;
 use super::hand::Reach;
+use super::hand::Shape;
 use super::hand::Spot;
 use super::hand::Touch;
 use super::hand::to_model;
@@ -68,6 +69,8 @@ const LIFTS: (f32, f32) = (0.25, 0.07);
 /// Something whose movement changes by more than this in a step, in metres or
 /// radians, jumped, and the hand goes there anew.
 const JUMP: (f32, f32) = (0.04, 0.35);
+/// The share of the way after which the fingers close.
+const CLOSES: f32 = 0.5;
 /// A palm this near its place, in metres, is there.
 const NEAR: f32 = 0.01;
 
@@ -75,6 +78,7 @@ const NEAR: f32 = 0.01;
 const CHEST_PULL: f32 = 7.0;
 const HOLD_PULL: f32 = 11.0;
 const SWIVEL_PULL: f32 = 9.0;
+const FINGER_PULL: f32 = 16.0;
 /// Below this, in radians or as a share, something is back.
 const BACK: f32 = 1.0e-3;
 
@@ -340,6 +344,7 @@ pub(super) struct Reaching {
 	touch: Option<Touch>,
 	/// Whether that is something else than before.
 	is_new: bool,
+	grasp: Option<Grasp>,
 	pub state: Reach,
 	/// Out of the surface, and where the fingers point, on the thing.
 	ways: [Vec3; 2],
@@ -361,6 +366,7 @@ pub(super) struct Reaching {
 	hold: Spring,
 	swivel: Spring,
 	shoulder: Turning,
+	bends: [[Spring; 3]; 5],
 }
 
 /// Where a hand is, and how fast it goes and turns.
@@ -439,8 +445,10 @@ impl Reaching {
 
 			return false;
 		};
-		let grasp = &arm.palm.grasp;
-		let lay = || choose(&spot, grasp, (arm, limb, chest));
+		let shape = touch.shape;
+		let grasp = self.grasp.filter(|_| !self.is_new);
+		let grasp = grasp.unwrap_or_else(|| arm.palm.grasp(shape, spot.size));
+		let lay = || choose(&spot, &grasp, (arm, limb, chest));
 
 		if self.is_new || !self.is_on {
 			self.ways = lay();
@@ -448,7 +456,7 @@ impl Reaching {
 			self.ways = given;
 		}
 
-		let mut aim = Aim::new(&spot, self.ways, grasp);
+		let mut aim = Aim::new(&spot, self.ways, &grasp);
 		let before = before.filter(|_| !self.is_new).map(|before| before.hand);
 		let moved = before.map(|before| aim.hand.wrist - before.wrist);
 
@@ -458,13 +466,14 @@ impl Reaching {
 			if sudden > JUMP.0 || aim.hand.turn.angle_between(before.turn) > JUMP.1 {
 				self.is_new = true;
 				self.ways = lay();
-				aim = Aim::new(&spot, self.ways, grasp);
+				aim = Aim::new(&spot, self.ways, &grasp);
 			}
 		}
 
 		// It sets out once more as soon as it is known how the thing moves.
 		self.begins = self.is_new || (self.drift.is_none() && moved.is_some());
 		self.drift = moved.filter(|_| !self.is_new);
+		self.grasp = Some(grasp);
 		self.aim = Some(aim);
 
 		true
@@ -532,8 +541,7 @@ impl Reaching {
 		let share = if self.is_on { 1.0 } else { left };
 		self.hold.follow(share, HOLD_PULL, step);
 		let there = self.way.before(goal);
-		let grasp = &arm.palm.grasp;
-		let at = grasp.at;
+		let at = self.grasp.map_or(Vec3::ZERO, |grasp| grasp.at);
 		let hold = self.hold.at.clamp(0.0, 1.0);
 
 		let mut plan = own.plan(arm, chest, there.wrist, hold);
@@ -551,7 +559,7 @@ impl Reaching {
 				break;
 			}
 
-			edge = aim.map_or(Vec3::ZERO, |aim| {
+			edge = aim.zip(self.grasp).map_or(Vec3::ZERO, |(aim, grasp)| {
 				let sinks = grasp.sinks(turn, aim.out) - grasp.sinks(there.turn, aim.out);
 				aim.out * sinks.max(0.0) * hold
 			});
@@ -563,6 +571,10 @@ impl Reaching {
 		let turn = plan.within_limits(self.swivel.at, there.turn, hold);
 		let limb = plan.bend(self.swivel.at, turn);
 		limb.write(arm, pose);
+
+		self.close_fingers(step, arm);
+		let bends = self.bends.map(|finger| finger.map(|joint| joint.at));
+		arm.palm.bend(&bends, hold, body, pose);
 
 		let before = self.course.map_or(limb.hand, |course| course.hand);
 		self.course = Some(Course {
@@ -584,6 +596,8 @@ impl Reaching {
 		} else {
 			let last = Limb::read(body, arm, moment.last).hand;
 			let speed = own.hand.speed_from(last, step);
+			let open = arm.palm.grasp(Shape::Flat, 1.0).bends;
+			self.bends = open.map(|finger| finger.map(Spring::still));
 			self.course = Some(Course { hand: last, speed });
 			(own.hand, speed)
 		};
@@ -623,6 +637,19 @@ impl Reaching {
 		Held {
 			wrist: self.drift.map_or(still, |drift| goal.wrist - drift),
 			turn: before.rotation.conjugate() * moment.place.rotation * goal.turn,
+		}
+	}
+
+	/// Opens the fingers on the way, and closes them around what they come to.
+	fn close_fingers(&mut self, step: f32, arm: &Arm) {
+		let closes = self.is_on && self.way.passed > self.way.seconds * CLOSES;
+		let grasp = self.grasp.filter(|_| closes);
+		let grasp = grasp.unwrap_or_else(|| arm.palm.grasp(Shape::Flat, 1.0));
+
+		for (joints, bends) in self.bends.iter_mut().zip(grasp.bends) {
+			for (joint, bend) in joints.iter_mut().zip(bends) {
+				joint.follow(bend, FINGER_PULL, step);
+			}
 		}
 	}
 

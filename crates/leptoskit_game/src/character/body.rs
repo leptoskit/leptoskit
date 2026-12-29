@@ -107,8 +107,7 @@ pub struct ArmNames {
 	/// The palm, which bends at the wrist.
 	pub hand: Cow<'static, str>,
 	/// The thumb, then the fingers from the index to the little one, each from
-	/// the palm to its tip. Those the model does not have are passed over. The
-	/// palm is found with the first bone of each; the others are not used yet.
+	/// the palm to its tip. Those the model does not have are passed over.
 	pub fingers: [[Cow<'static, str>; 3]; 5],
 }
 

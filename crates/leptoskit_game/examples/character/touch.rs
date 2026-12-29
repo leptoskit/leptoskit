@@ -29,9 +29,11 @@ const STUMP: f32 = 0.75;
 pub const STUMP_AT: Vec3 = Vec3::new(0.0, 0.0, 0.37);
 const BASKET: f32 = 0.17;
 const DEEP: f32 = 0.24;
-/// How far under its rim the hands are, and how wide it is there.
+/// How far under its rim the hands are around it, how wide it is there, and how
+/// it is curved along fingers that point down a little.
 const UNDER: f32 = 0.055;
 const GIRTH: f32 = 0.16;
+const CURVE: f32 = 0.25;
 const RIM: f32 = 0.011;
 /// Out of its left side, where he holds it, and where his fingers point there.
 const OUT: Vec3 = Vec3::new(1.0, -0.2, -0.25);
@@ -42,8 +44,10 @@ const LIFT: f32 = 0.22;
 const SWAYS: f32 = 0.05;
 const TURNS: Vec3 = Vec3::new(0.0, 0.15, 0.12);
 
-/// How far over the joint of the boy's arm his skin is, in metres.
+/// How far over the joint of the boy's arm his skin is, in metres, and how round
+/// his shoulder is.
 const SKIN: f32 = 0.03;
+const ROUND: f32 = 0.045;
 
 /// Things that hands go to, and what is done with them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,7 +117,7 @@ fn hand_on_a_shoulder(world: &mut World, people: &[Entity], time: f32) {
 	if let Some(character) = world.get_component_mut::<Character>(dad) {
 		if (0.8..4.6).contains(&time) {
 			let shoulder = Touch::on_bone(boy, "upperarm_r").facing(Vec3::Y);
-			character.reach_for(Hand::Left, shoulder.above(SKIN));
+			character.reach_for(Hand::Left, shoulder.above(SKIN - ROUND).grip(ROUND));
 		} else {
 			character.let_go(Hand::Left);
 		}
@@ -130,7 +134,7 @@ fn hand_on_a_shoulder(world: &mut World, people: &[Entity], time: f32) {
 	}
 }
 
-/// Both hands take the basket under its rim. The game lifts it once they are there,
+/// Both hands take the basket by its rim. The game lifts it once they are there,
 /// and puts it back.
 fn lift_a_basket(world: &mut World, dad: Entity, basket: Entity, time: f32) {
 	let lifted = lift(time);
@@ -145,9 +149,10 @@ fn lift_a_basket(world: &mut World, dad: Entity, basket: Entity, time: f32) {
 			for (hand, side) in [(Hand::Left, 1.0), (Hand::Right, -1.0)] {
 				let out = (OUT * Vec3::new(side, 1.0, 1.0)).normalize();
 				let side = Touch::at(basket)
-					.offset(Vec3::Y * (DEEP - UNDER) + out * GIRTH)
+					.offset(Vec3::Y * (DEEP - UNDER) - out * (CURVE - GIRTH))
 					.facing(out)
-					.pointing(FINGERS);
+					.pointing(FINGERS)
+					.grip(CURVE);
 				character.reach_for(hand, side);
 				are_there &= character.hand(hand) == Reach::There;
 			}

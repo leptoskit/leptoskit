@@ -29,6 +29,9 @@ use rig::follow_motion;
 use rig::still;
 
 const HANDS: [(Hand, &str, f32); 2] = [(Hand::Left, "l", 1.0), (Hand::Right, "r", -1.0)];
+const DIGITS: [&str; 4] = ["thumb", "index", "middle", "pinky"];
+/// The radius of something to hold on to.
+const HANDLE: f32 = 0.015;
 /// Seconds after which everything is where it goes.
 const SETTLES: f32 = 2.0;
 /// Where the figure's left shoulder is while it stands.
@@ -38,6 +41,7 @@ type Place = ([f32; 3], [f32; 3]);
 const WALL: Place = ([0.0, -0.05, 0.42], [0.0, 0.0, -1.0]);
 const HIGH_WALL: Place = ([0.0, 0.03, 0.42], [0.0, 0.0, -1.0]);
 const TABLE: Place = ([0.0, -0.4, 0.3], [0.0, 1.0, 0.0]);
+const RAIL: Place = ([0.0, -0.2, 0.35], [0.0, 1.0, 0.0]);
 /// A wall that is too far away for the arm alone.
 const FAR_WALL: Place = ([0.0, -0.3, 0.6], [0.0, 0.0, -1.0]);
 /// Before its other shoulder, where its wrist does not turn far enough.
@@ -111,16 +115,25 @@ fn over(rig: &Rig, bone: &str, (at, out): (Vec3, Vec3)) -> f32 {
 	heights.into_iter().fold(f32::INFINITY, f32::min)
 }
 
-/// Says that a palm lies flat on a surface there: none of its corners is more
-/// than 5 mm inside, or 3 mm over it.
-fn assert_lies_flat(rig: &Rig, side: &str, (at, out): (Vec3, Vec3), what: &str) {
-	let mut heights = skin(rig, &format!("hand_{side}")).map(|corner| (corner - at).dot(out));
-	heights.sort_unstable_by(f32::total_cmp);
-	let palm = &heights[..4];
+/// Says that a hand lies flat on a surface there: the palm, and every finger and
+/// the thumb, and none of it is more than 5 mm inside.
+fn assert_lies_flat(rig: &Rig, side: &str, surface: (Vec3, Vec3), what: &str) {
+	let palm = over(rig, &format!("hand_{side}"), surface);
 	assert!(
-		palm.iter().all(|height| (-0.005..0.003).contains(height)),
-		"{what}: the palm at {palm:?}"
+		(-0.005..0.001).contains(&palm),
+		"{what}: the palm at {palm}"
 	);
+
+	for digit in DIGITS {
+		let bones = ["01", "02", "03"].map(|joint| format!("{digit}_{joint}_{side}"));
+		let heights = bones.map(|bone| over(rig, &bone, surface));
+		let least = heights.into_iter().fold(f32::INFINITY, f32::min);
+		assert!(least > -0.005, "{what}: the {digit} at {heights:?}");
+		assert!(
+			heights[2] < 0.007,
+			"{what}: the tip of the {digit} at {heights:?}"
+		);
+	}
 }
 
 /// The middle of the palm, on the left hand, as far into the skin as flesh gives
@@ -279,7 +292,8 @@ fn no_bone_is_stretched_and_no_joint_bends_too_far_on_the_way() {
 				let elbow = bend(&rig, [upper, fore, wrist]);
 				let hand = bend(&rig, [fore, wrist, knuckle]);
 				assert!(elbow < 150.5, "the elbow is bent by {elbow}");
-				assert!(hand < 75.0, "the wrist is bent by {hand}");
+				// 75° back and 25° aside at once, and what the motion still adds.
+				assert!(hand < 82.0, "the wrist is bent by {hand}");
 
 				// A straight arm does not say how its forearm is rolled.
 				if elbow > 10.0 {
@@ -302,6 +316,19 @@ fn a_hand_whose_wrist_does_not_turn_that_far_rests_on_its_edge() {
 		let palm = over(&rig, "hand_l", (at, faces));
 		assert!((-0.005..0.01).contains(&palm), "the palm is {palm} over it");
 	}
+}
+
+#[test]
+fn a_wrist_makes_an_effort_before_the_hand_tilts() {
+	/// A wall at the height of the chest.
+	const LOW_WALL: Place = ([0.1, -0.1, 0.4], [0.0, 0.0, -1.0]);
+	let mut rig = playing("stand");
+	let (at, faces) = place(LOW_WALL, 1.0);
+	let touch = Touch::at(at).facing(faces).pointing(Vec3::Y).chest(0.0);
+	reach(&mut rig, Hand::Left, touch);
+	let bent = bend(&rig, ["lowerarm_l", "hand_l", "middle_01_l"]);
+	assert!((66.0..76.0).contains(&bent), "the wrist is bent by {bent}");
+	assert_lies_flat(&rig, "l", (at, faces), "wall");
 }
 
 #[test]
@@ -827,6 +854,94 @@ fn the_same_orders_end_in_the_same_pose() {
 	assert_eq!(run(), run());
 }
 
+/// The skin of one bone of a finger on the side of the palm, along its middle,
+/// on the left hand.
+fn pads(rig: &Rig, bone: &str) -> [Vec3; 7] {
+	std::array::from_fn(|step| {
+		let along = figure::FINGER * step as f32 / 6.0;
+		rig.on_bone(bone, Vec3::new(-figure::PAD, -along, 0.0))
+	})
+}
+
+#[test]
+fn fingers_close_around_a_bar_of_any_thickness() {
+	// A handle, a rail, a branch, and a barrel.
+	for radius in [0.012, 0.02, 0.05, 0.3] {
+		let mut rig = playing("stand");
+		let middle = place(RAIL, 1.0).0 - Vec3::Y * radius;
+		let bar = Touch::at(middle).facing(Vec3::Y).pointing(Vec3::Z);
+		reach(&mut rig, Hand::Left, bar.grip(radius));
+		let over = |point: Vec3| (point - middle).reject_from(Vec3::X).length() - radius;
+
+		for finger in ["index", "middle", "pinky"] {
+			let bones = ["01", "02", "03"].map(|joint| format!("{finger}_{joint}_l"));
+			let heights = bones.map(|bone| {
+				let pads = pads(&rig, &bone).map(over);
+				pads.into_iter().fold(f32::INFINITY, f32::min)
+			});
+			let what = format!("the {finger} on a bar of {radius} m: {heights:?}");
+			assert!(
+				heights.iter().all(|over| (-0.004..0.012).contains(over)),
+				"{what}"
+			);
+			assert!(heights[1] < 0.004, "{what}");
+		}
+
+		// The thumb goes down the near side of what it can hold, and lies on top of
+		// what it cannot.
+		let thumb = ["thumb_02_l", "thumb_03_l"].map(|bone| rig.bone(bone) - middle);
+		let down = thumb.map(|joint| radius - joint.y);
+		assert!(thumb[0].z < 0.0, "{thumb:?} on {radius} m");
+		assert_eq!(down[1] > 0.01, radius < 0.04, "{down:?} on {radius} m");
+	}
+}
+
+#[test]
+fn a_relaxed_hand_rests_on_its_heel_and_its_fingertips() {
+	let mut rig = playing("stand");
+	let (at, faces) = place(TABLE, 1.0);
+	let table = Touch::at(at).facing(faces).pointing(Vec3::Z);
+	reach(&mut rig, Hand::Left, table.relaxed());
+
+	let palm = over(&rig, "hand_l", (at, faces));
+	assert!(
+		(-0.005..0.002).contains(&palm),
+		"the heel is {palm} over it"
+	);
+
+	for digit in DIGITS {
+		let tip = over(&rig, &format!("{digit}_03_l"), (at, faces));
+		assert!(
+			(-0.006..0.012).contains(&tip),
+			"the {digit} ends {tip} over it"
+		);
+	}
+
+	let bones = ["hand_l", "middle_01_l", "middle_02_l", "middle_03_l"];
+	let bends = [
+		bend(&rig, [bones[0], bones[1], bones[2]]),
+		bend(&rig, [bones[1], bones[2], bones[3]]),
+	];
+	assert!(
+		bends.iter().all(|bend| (10.0..50.0).contains(bend)),
+		"{bends:?}"
+	);
+}
+
+#[test]
+fn the_fingers_go_back_to_what_the_motion_does() {
+	let mut rig = playing("stand");
+	let rail = on(RAIL, 1.0);
+	rig.character_mut().reach_for(Hand::Left, rail.grip(HANDLE));
+	rig.seconds(SETTLES);
+	let bones = ["hand_l", "index_01_l", "index_02_l"];
+	assert!(bend(&rig, bones) > 40.0, "it holds on");
+	rig.character_mut().let_go(Hand::Left);
+	rig.seconds(SETTLES);
+	let index = rig.turn("hand_l").angle_between(rig.turn("index_03_l"));
+	assert!(index < 1.0e-3, "the finger is bent by {index}");
+}
+
 #[test]
 fn a_hand_comes_down_on_a_surface() {
 	let mut rig = playing("stand");
@@ -922,6 +1037,19 @@ fn what_is_on_a_bone_faces_as_if_its_owner_stood_upright() {
 }
 
 #[test]
+fn a_hand_that_is_told_to_hold_what_it_touches_closes() {
+	let mut rig = playing("stand");
+	let rail = on(RAIL, 1.0);
+	let bones = ["hand_l", "index_01_l", "index_02_l"];
+	rig.character_mut().reach_for(Hand::Left, rail.clone());
+	rig.seconds(SETTLES);
+	assert!(bend(&rig, bones) < 25.0, "it is flat");
+	rig.character_mut().reach_for(Hand::Left, rail.grip(HANDLE));
+	rig.seconds(SETTLES);
+	assert!(bend(&rig, bones) > 40.0, "it holds on");
+}
+
+#[test]
 fn a_new_order_in_the_very_next_step_is_followed_softly() {
 	let mut rig = playing("stand");
 	let (at, faces) = place(WALL, 1.0);
@@ -933,12 +1061,4 @@ fn a_new_order_in_the_very_next_step_is_followed_softly() {
 
 	assert_eq!(rig.character().hand(Hand::Left), Reach::There);
 	assert!(jolt < JOLT, "it is jolted by {jolt} m/s");
-}
-
-#[test]
-fn the_fingers_do_what_the_motion_does() {
-	let mut rig = playing("stand");
-	reach(&mut rig, Hand::Left, on(TABLE, 1.0));
-	let index = rig.turn("hand_l").angle_between(rig.turn("index_03_l"));
-	assert!(index < 1.0e-3, "the finger is bent by {index}");
 }
