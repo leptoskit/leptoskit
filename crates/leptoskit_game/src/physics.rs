@@ -769,7 +769,7 @@ fn approx_inv_inertia(shape: ColliderShape, mass: f32) -> f32 {
 	1.0 / inertia.max(1.0e-4)
 }
 
-fn collider_aabb(pos: Vec3, rot: Quat, shape: ColliderShape) -> (Vec3, Vec3) {
+pub(crate) fn collider_aabb(pos: Vec3, rot: Quat, shape: ColliderShape) -> (Vec3, Vec3) {
 	match shape {
 		ColliderShape::Sphere { radius } => {
 			let r = Vec3::splat(radius);
@@ -1278,7 +1278,7 @@ pub fn physics_sphere_cast(
 	best
 }
 
-fn ray_vs_shape(
+pub(crate) fn ray_vs_shape(
 	origin: Vec3,
 	dir: Vec3,
 	max_t: f32,

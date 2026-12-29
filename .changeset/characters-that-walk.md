@@ -13,7 +13,7 @@ let body = Arc::new(Body::new(&model)?);
 let motions = Arc::new(
 	Motions::new()
 		.with(&body, &Motion::new("stand"))?
-		.with(&body, &Motion::new("walk").clip("Take 12").between(5.05, 6.2))?,
+		.with(&body, &Motion::new("walk").clip("Take 12").between(4.8, 6.2))?,
 );
 
 app.add_plugin(CharacterPlugin);

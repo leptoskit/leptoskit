@@ -192,7 +192,7 @@ let body = Arc::new(Body::new(&model)?);
 let motions = Arc::new(
 	Motions::new()
 		.with(&body, &Motion::new("stand"))?
-		.with(&body, &Motion::new("walk").clip("Take 12").between(5.05, 6.2))?
+		.with(&body, &Motion::new("walk").clip("Take 12").between(4.8, 6.2))?
 		.with(&body, &Motion::new("mount").once())?,
 );
 
@@ -245,7 +245,39 @@ character.play(Cue::new("run").over(0.4).speed(1.1).from(character.phase()));
 
 `character.bone("hand_r")` says where a bone is, in the character's own space, for something they hold.
 
-Characters move in `Stage::FixedPostUpdate`, after everything in `Stage::FixedUpdate`, so the same start and the same inputs give the same poses. Feet are not held to the ground yet: on a slope they float or sink, and a change of motion can drag one a little.
+Characters move in `Stage::FixedPostUpdate`, after everything in `Stage::FixedUpdate`, so the same start and the same inputs give the same poses.
+
+### Feet that stay where they are put
+
+Captured feet slide a little, and on a slope or a step they float or sink. A `Character` holds each foot to the ground for as long as it stands, lays it on slopes, takes it over steps, and lowers the hips when a leg would not reach. For that it has to know when each foot is down. Work that out once, in the tool that prepares your models, and store it in the file:
+
+```rust
+let file = std::fs::read("take.glb")?;
+let body = Body::new(&Arc::new(Asset::from_slice(&file)?))?;
+let labels = body.find_contacts("Take 12")?;
+
+std::fs::write("rider.glb", Asset::label_clip(&file, "Take 12", &labels)?)?;
+```
+
+`find_contacts` expects a take on a flat floor. The labels are called `heel_l`, `ball_l`, `heel_r`, and `ball_r`, and you can write them by hand where it gets one wrong. In a clip without labels the feet are left as they are.
+
+The ground is every `Collider` in the world that is not a sensor and not part of a person. Give what people should step through a layer of its own, and name the layers they stand on with `.stand_on(layers)`. What is only in the picture, such as a print in the snow with no collider, is not felt. In a world with no colliders, the ground is at the character's own height.
+
+A foot that is left too far behind takes a step of its own, one foot at a time. So someone who is pushed, or turned around while they stand, steps back under themselves.
+
+`character.feet()` says whether each foot is held and how far it has slid since it came down, in metres. Put it on the screen while you tune a motion:
+
+```rust
+if let Some([left, right]) = character.feet() {
+	println!("left {:.1} mm, right {:.1} mm", left.slide * 1000.0, right.slide * 1000.0);
+}
+```
+
+A loop is worth choosing with care. If its last pose is far from its first, the difference is spread along the way, and the legs have to make up for it. `.hold_feet(false)` shows a motion without any help.
+
+Models made for games often have extra bones in the arms and legs, such as `lowerarm_twist_01_l`, that keep the skin at a wrist from wringing. No clip needs to move them: a `Character` works them out after everything else. List bones with other names in `BodyNames::twists`.
+
+Feet follow ground that goes up and down with them, such as a lift. They do not yet follow a platform that moves sideways.
 
 ## Implementing `Game`
 

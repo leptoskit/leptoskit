@@ -6,12 +6,16 @@ use glam::Mat4;
 use glam::Quat;
 use glam::Vec2;
 use glam::Vec3;
+use leptoskit_3d::ClipLabel;
 use leptoskit_3d::PartPose;
 
 use super::blend::between;
 use super::blend::rotation;
 use super::blend::turn_between;
 use super::body::Body;
+use super::labels::CONTACTS;
+use super::steps::Landing;
+use super::steps::Steps;
 use crate::Error;
 use crate::hierarchy::Transform3d;
 
@@ -36,7 +40,7 @@ const STILL: f32 = 1.0e-4;
 ///
 /// // One take holds everything the performer did. The walk is one full cycle
 /// // of it, from one left heel to the next.
-/// let walk = Motion::new("walk").clip("Take 12").between(5.05, 6.2);
+/// let walk = Motion::new("walk").clip("Take 12").between(4.8, 6.2);
 /// let stop = Motion::new("stop").clip("Take 12").between(6.2, 7.4).once();
 /// ```
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +179,8 @@ pub(super) struct Baked {
 	/// Every moving bone's turn at each frame, frame after frame.
 	turns: Vec<Quat>,
 	columns: usize,
+	/// When each foot is on the ground, `None` when the clip does not say.
+	pub steps: Option<[Steps; 2]>,
 }
 
 /// Two neighbouring frames and how far it is from one to the other.
@@ -251,6 +257,28 @@ impl Baked {
 			travel: Vec3::new(ahead.x, 0.0, ahead.y),
 			turn: to.heading - from.heading,
 		}
+	}
+
+	/// Where in the world the ball of a foot comes down, and in how many
+	/// seconds of the motion, for a `body` that is at `place` now.
+	pub fn landing(
+		&self,
+		time: f32,
+		landing: Landing,
+		body: &Body,
+		place: &Transform3d,
+	) -> (Vec3, f32) {
+		let leg = body.leg_length;
+		let then = self
+			.stride(time, landing.after)
+			.scaled(leg)
+			.from_place(place);
+		let spot = Vec3::new(landing.spot.x, 0.0, landing.spot.y) * leg;
+
+		(
+			then.translation + then.rotation * (spot * then.scale),
+			landing.after,
+		)
 	}
 
 	fn place(&self, time: f32) -> Place {
@@ -333,6 +361,8 @@ impl Motions {
 
 /// A stretch of a clip as its file has it, frame by frame.
 struct Take {
+	/// Where in the clip it is, in seconds.
+	range: (f32, f32),
 	/// Seconds from one frame to the next.
 	step: f32,
 	frames: Vec<Vec<PartPose>>,
@@ -370,6 +400,7 @@ impl Take {
 		})
 		.collect();
 		let mut take = Self {
+			range: (start, end),
 			step,
 			frames: Vec::with_capacity(frames),
 			hips: Vec::with_capacity(frames),
@@ -439,10 +470,36 @@ impl Take {
 			still: Vec::new(),
 			turns: Vec::new(),
 			columns: 0,
+			steps: None,
 		};
 		self.bake_turns(body, bones, &mut baked);
+		baked.steps = self.steps(body, motion, &baked);
 
 		baked
+	}
+
+	/// When the feet are on the ground, from the labels stored with the clip.
+	fn steps(&self, body: &Body, motion: &Motion, baked: &Baked) -> Option<[Steps; 2]> {
+		let clip = motion.clip.as_ref().unwrap_or(&motion.name);
+		let labels = body.model().clip_labels(clip);
+		let is_contact = |label: &ClipLabel| CONTACTS.as_flattened().contains(&&*label.name);
+		let legs = body
+			.legs
+			.as_ref()
+			.filter(|_| labels.iter().any(is_contact))?;
+
+		Some([0, 1].map(|side| {
+			let toes = body.bones[legs[side].toes].part;
+			let spot = |time: f32| {
+				let last = self.frames.len() - 1;
+				let frame = ((time / self.step).round() as usize).min(last);
+				let place = baked.path[frame];
+				let ball = body.part_to_model(&self.frames[frame], toes).w_axis;
+				let ball = Vec2::new(ball.x, ball.z) / body.leg_length;
+				facing(ball - place.at, -place.heading)
+			};
+			Steps::cut(labels, CONTACTS[side], self.range, baked.looped, spot)
+		}))
 	}
 
 	fn bake_turns(&self, body: &Body, bones: &[String], baked: &mut Baked) {
@@ -509,6 +566,7 @@ impl Take {
 
 		if looped {
 			let (path, pace) = self.even_path(&spots, &headings);
+
 			return (path, Some(pace));
 		}
 
@@ -542,6 +600,7 @@ impl Take {
 		} else {
 			(way, turned)
 		};
+
 		let middle = headings.iter().sum::<f32>() / count;
 		let heading = |step: f32| middle + turned * (step / last as f32 - 0.5);
 
@@ -617,6 +676,7 @@ fn smooth(values: &[f32], width: f32) -> Vec<f32> {
 			values[index as usize]
 		}
 	};
+
 	let weight = |offset: isize| (-0.5 * (offset as f32 / width).powi(2)).exp();
 	let total: f32 = (-reach..=reach).map(weight).sum();
 
