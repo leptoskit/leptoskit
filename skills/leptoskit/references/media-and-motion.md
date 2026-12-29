@@ -51,7 +51,7 @@
 - Write gameplay loops in Rust rendered over `wgpu` (with CPU software fallback when no GPU adapter exists), overlaid with standard leptoskit builder menus (`View`, `Text`, `Button`).
 - **In real time:** build a `GameApp` (ECS world plus systems; put movement in `Stage::FixedUpdate`), then run it with `GameWindow::new(app).hud(|world| …).run()` (feature `game-window`; macOS, Windows, Linux) or `GameCanvas::new(app).attach(canvas).await?` (features `game` and `web`; WebGPU, falling back to WebGL2, with the interface in the page's DOM). See `game/carousel`.
 - **Without a window:** implement `Game` and run `lk game build` / `lk game run` (see `game/lantern`). Desktop Linux, macOS, and Windows binary; renders final frame to PNG.
-- Read `RenderStats` from the world for CPU and GPU time, draws, and triangles. Lower `Render3dSettings::resolution` when the GPU is the slow part. No input mapping yet: use `post`, `GameWindow::on_event`, or `RunningGame::with_world`.
+- Read `RenderStats` from the world for CPU and GPU time, draws, and triangles. Lower `Render3dSettings::resolution` when the GPU is the slow part. Count each `RenderStats::gpu` once, by its `frame` number. No input mapping yet: send messages and work from buttons and listeners with a `GameSender` (`GameApp::sender`, `RunningGame::sender`), and read raw window events with `GameWindow::on_event`. `post` is the short form when there is one game.
 
 ## Gesture arena (`leptoskit::prelude::Gesture`)
 

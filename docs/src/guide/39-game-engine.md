@@ -88,9 +88,16 @@ async fn start(
 	over: web_sys::Element,
 ) -> Result<(), leptoskit::game::Error> {
 	let game = GameCanvas::new(app()).attach(canvas).await?;
+	let sender = game.sender();
 	// The game stops when its handle goes. A page that is the game keeps it.
 	game.forget();
-	leptoskit::web::mount_element_to(over, || Text("Lighthouse").class("text-white")).forget();
+	leptoskit::web::mount_element_to(over, move || {
+		let sender = sender.clone();
+		Button("Jump").on_press(move || {
+			sender.post("jump");
+		})
+	})
+	.forget();
 	Ok(())
 }
 ```
@@ -101,15 +108,19 @@ WebGL2 draws no sun or spot shadows and no point or spot lights. The game says s
 
 ### Keys, mice, and buttons
 
-A button in the interface calls `post("jump")`, and the message is in the game's `Input` for the next step. Keyboards, mice, and gamepads are not mapped to actions yet. In a window, `GameWindow::on_event` hands you each [winit](https://docs.rs/winit) event the interface did not take. On the web, listen on the page and change the world with `RunningGame::with_world`.
+A `GameSender` is the way into a running game from outside it. Get one from `GameApp::sender` before the game starts, or from `RunningGame::sender` in a page, and clone it into each button and listener. `sender.post("jump")` puts a message in the game's `Input`, and `sender.queue(|world| …)` runs a closure on its world. The game takes both as its next frame begins, so you can use a sender anywhere: from another thread, or from an event that arrives in the middle of a frame.
+
+`post("jump")` is the short form for a page or a window with one game. It works out which game you mean: the one whose system or window interface is calling, or else the one that started last. With two games on a page, give each interface its own game's sender. While no game is running, posted messages wait for the next one.
+
+Keyboards, mice, and gamepads are not mapped to actions yet. In a window, `GameWindow::on_event` hands you each [winit](https://docs.rs/winit) event the interface did not take. A click or a touch that starts on a button belongs to that button until it ends, so the game never sees a release without its press. On the web, listen on the page and send what you hear with the game's sender. `RunningGame::with_world` reads or changes the world at once, and panics if the game is in the middle of a frame; `try_with_world` returns `None` instead.
 
 ### When the game is hidden, or the GPU goes away
 
-The game pauses while its window is minimised or covered, and while its page is in the background. It carries on from the same moment, however long that was. If the display's GPU is lost, as it is when a driver restarts or a browser takes a context back, the game makes another device and draws the same world with it.
+The game pauses while its window is minimised or covered, and while its page is in the background. It carries on from the same moment, however long that was. Windows and Wayland don't say when a window is covered, so there the game plays on behind other windows, and Wayland doesn't say when one is minimised either. If the display's GPU is lost, as it is when a driver restarts or a browser takes a context back, the game makes another device and draws the same world with it.
 
 ### What a frame costs
 
-`RenderStats` is in the world after each frame. `cpu` is the work the game did, with waiting for the display left out. `gpu` is how long the 3D picture took to draw, and is `None` where the GPU does not say, as with WebGL2. `interval` is the time between frames, which the display sets while the game keeps up. It also counts draw calls, triangles, and what the camera could not see.
+`RenderStats` is in the world after each frame. `cpu` is the work the game did, with waiting for the display left out. `gpu` is how long the 3D picture took to draw, and is `None` where the GPU does not say, as with WebGL2. The GPU answers a few frames late and not for every frame, so `gpu` names the frame it is about: skip one whose number you have already counted. `interval` is the time between frames, which the display sets while the game keeps up. It also counts draw calls, triangles, and what the camera could not see.
 
 When the GPU is the slow part, draw fewer pixels. `Render3dSettings::resolution` sets how much of the window's resolution the 3D picture has, and it can change on any frame. At 0.5 the picture has a quarter of the pixels and is stretched to fit. The interface stays sharp.
 
