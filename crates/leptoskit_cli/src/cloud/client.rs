@@ -115,6 +115,18 @@ impl Client {
 		})
 	}
 
+	/// The same connection, with each request giving up after `timeout`:
+	/// for work a command can do without, so a slow cloud doesn't hold it up.
+	#[must_use]
+	pub fn waiting_at_most(&self, timeout: Duration) -> Self {
+		Self {
+			origin: self.origin.clone(),
+			agent: transport::agent_waiting(&self.origin, timeout),
+			store: self.store.clone(),
+			api_token: self.api_token.clone(),
+		}
+	}
+
 	/// Whether the cloud is on this machine, as in tests and a local stack.
 	#[must_use]
 	pub fn is_loopback(&self) -> bool {
@@ -539,6 +551,9 @@ operations! {
 	organization_access: project_access::OrganizationAccess => Vec<project_access::GivenAccess>,
 	set_project_access: project_access::SetProjectAccess => project_access::ProjectPerson,
 	remove_project_access: project_access::RemoveProjectAccess => (),
+	set_project_picture: projects::SetProjectPicture => projects::ProjectSummary,
+	remove_project_picture: projects::RemoveProjectPicture => projects::ProjectSummary,
+	suggest_project_picture: projects::SuggestProjectPicture => projects::SuggestedPicture,
 	environments: projects::Environments => Vec<projects::EnvironmentSummary>,
 	create_environment: projects::CreateEnvironment => projects::EnvironmentSummary,
 	update_environment: projects::UpdateEnvironment => projects::EnvironmentSummary,

@@ -295,6 +295,14 @@ With several projects and organisations, names alone are slow to tell apart. Giv
 
 Choose a PNG, JPEG, WebP or SVG file of up to 10 MB. The console makes it a square PNG 256 pixels across before it uploads it: a logo is shown whole, with clear space around it if it isn't square, and a photo is cut to its middle square. **Change** puts a new one in its place and **Remove** takes it away. A project's logo stays with it when it moves to another organisation, and your profile picture is removed if your personal organisation becomes someone else's.
 
+A project you deploy without a logo gets one from the app itself. After `lk cloud deploy` or `lk cloud launch` starts a deployment, the CLI looks for the app's icon: `app.icon` or `[app.icons]` (the web's image), then `[app.icons.web].favicon`, then the first of `icon.svg`, `logo.svg`, `favicon.svg`, `apple-touch-icon.png`, `icon.png`, `logo.png` and `favicon.png` in the app's folder, its `assets` folder, or its `public` folder. A PNG at least 32 pixels a side or an SVG, of any shape, is drawn whole on a clear square like an uploaded logo, and the CLI says which file it used:
+
+```text
+Used assets/icon.svg as the project's logo. Change it in the project's settings.
+```
+
+It never replaces a logo, and once someone removes the project's logo a deploy doesn't bring one back; uploading a logo yourself starts over. An icon outside the project's folder, larger than 10 MB, or one that can't be drawn is skipped, and if it's the one `leptoskit.toml` names, the CLI says why in one line. Finding or sending the logo never fails or holds up the deployment, and `--json` output is unchanged. An SVG's drawing never reads other files it names.
+
 ## Configuring `[cloud]` in `leptoskit.toml`
 
 Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, or object storage buckets:

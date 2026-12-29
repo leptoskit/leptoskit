@@ -841,6 +841,10 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		Requirement::Project(Permission::ManageEnvironments),
 	),
 	(
+		"suggest_project_picture",
+		Requirement::Project(Permission::Deploy),
+	),
+	(
 		"environments",
 		Requirement::Project(Permission::ViewProjects),
 	),

@@ -449,7 +449,7 @@ fn background(color: &str) -> String {
 	)
 }
 
-fn encode<P>(image: &image::ImageBuffer<P, Vec<u8>>) -> Result<Vec<u8>>
+pub(crate) fn encode<P>(image: &image::ImageBuffer<P, Vec<u8>>) -> Result<Vec<u8>>
 where
 	P: image::Pixel<Subpixel = u8> + image::PixelWithColorType,
 {
@@ -462,22 +462,36 @@ where
 
 /// Draws an SVG at [`MINIMUM`] pixels square.
 fn draw_svg(bytes: &[u8]) -> Result<RgbaImage> {
-	let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())?;
-	let mut pixmap = resvg::tiny_skia::Pixmap::new(MINIMUM, MINIMUM)
+	draw_svg_with(bytes, MINIMUM, &resvg::usvg::Options::default())
+}
+
+/// Draws an SVG whole, centered on a transparent square `pixels` across,
+/// reading it with `options`.
+pub(crate) fn draw_svg_with(
+	bytes: &[u8],
+	pixels: u32,
+	options: &resvg::usvg::Options<'_>,
+) -> Result<RgbaImage> {
+	let tree = resvg::usvg::Tree::from_data(bytes, options)?;
+	let mut pixmap = resvg::tiny_skia::Pixmap::new(pixels, pixels)
 		.context("could not make a canvas for the icon")?;
 	let size = tree.size();
 	#[allow(
 		clippy::cast_precision_loss,
-		reason = "the canvas is 1024 pixels, which f32 holds exactly"
+		reason = "the canvas is at most 1024 pixels, which f32 holds exactly"
 	)]
-	let scale = MINIMUM as f32 / size.width().max(size.height());
+	let canvas = pixels as f32;
+	let scale = canvas / size.width().max(size.height());
 	resvg::render(
 		&tree,
-		resvg::tiny_skia::Transform::from_scale(scale, scale),
+		resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(
+			(canvas - size.width() * scale) / 2.0,
+			(canvas - size.height() * scale) / 2.0,
+		),
 		&mut pixmap.as_mut(),
 	);
 	// tiny-skia keeps premultiplied pixels; images hold straight ones.
-	let mut image = RgbaImage::new(MINIMUM, MINIMUM);
+	let mut image = RgbaImage::new(pixmap.width(), pixmap.height());
 
 	for (pixel, source) in image.pixels_mut().zip(pixmap.pixels()) {
 		let color = source.demultiply();
