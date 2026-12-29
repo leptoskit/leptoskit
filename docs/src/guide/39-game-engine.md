@@ -712,6 +712,8 @@ let body = Arc::new(Body::with_names(&model, &names)?);
 
 A face is added up from its shapes once a frame, and the GPU then draws it as if it had only one. Adding up takes time for every vertex that a shape moves: about a tenth of a millisecond for a head of 4,600 vertices with 57 shapes at work. So the game leaves out what nobody can see. A shape that weighs less than 0.005 is not drawn, a face more than about three metres away shows its twelve strongest shapes, and one too small to make out shows none. How far that is follows from the size of the face in the picture, so a telescope brings all of it back. Shapes come and go softly.
 
+**Clothes can have shapes too.** A long wrapper needs one that opens it where a knee comes forward, or the knee goes through the cloth. Move it in the clip, together with the legs. You don't have to tell the game which shapes those are: one that moves less of the head than of everything else is drawn at the weight the clip gives it, however faint it is and however far away the person is, and it takes none of the twelve places. Four of them on a wrapper of 5,000 vertices take about 25 microseconds a frame on a Mac mini, and 3 on a version of 500 vertices for people further away. With no more than three at work at a time, it is less than half of that.
+
 Two things help with faces that were recorded from an actor, which have a little of nearly every shape:
 
 - Give the head a mesh of its own in the model, and only that mesh the shapes. In one mesh with the body, the whole body is sent to the GPU again each time the face moves.

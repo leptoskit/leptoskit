@@ -1,5 +1,8 @@
 //! Which shapes of a face are drawn. The GPU works each of them out for every
 //! vertex of the face, whether anyone can see what it does or not.
+//!
+//! A model has other shapes too, such as one that opens a skirt for a knee. They
+//! are drawn as they are, for as long as the model is.
 
 /// A face that takes this much of the picture's height shows every shape. That
 /// is someone three metres away.
@@ -27,6 +30,17 @@ pub(super) fn most_shapes(share: f32) -> usize {
 	}
 }
 
+/// When a shape shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Shows {
+	/// Always, for one that is not of the face.
+	Always,
+	/// Before all others of the face.
+	First,
+	/// While it is one of the strongest.
+	Strongest,
+}
+
 /// The shapes of one face as they were last drawn.
 #[derive(Clone, Debug)]
 pub(super) struct DrawnFace {
@@ -39,8 +53,7 @@ pub(super) struct DrawnFace {
 
 #[derive(Clone, Copy, Debug)]
 struct DrawnShape {
-	/// Whether it shows before all others.
-	is_first: bool,
+	when: Shows,
 	/// Whether it is one of those to show.
 	shows: bool,
 	/// The weight the character gives it.
@@ -61,11 +74,11 @@ impl DrawnShape {
 }
 
 impl DrawnFace {
-	/// A face as its model has it, with every shape at `rest`. Those in `first`
-	/// show before all others.
-	pub fn new(rest: impl IntoIterator<Item = f32>, first: &[usize]) -> Self {
-		let shape = |(index, rest)| DrawnShape {
-			is_first: first.contains(&index),
+	/// A face as its model has it: the weight at rest of each of its `shapes`,
+	/// and when that one shows.
+	pub fn new(shapes: impl IntoIterator<Item = (f32, Shows)>) -> Self {
+		let shape = |(rest, when)| DrawnShape {
+			when,
 			shows: false,
 			given: rest,
 			left_out: 0.0,
@@ -74,16 +87,16 @@ impl DrawnFace {
 		};
 
 		Self {
-			shapes: rest.into_iter().enumerate().map(shape).collect(),
+			shapes: shapes.into_iter().map(shape).collect(),
 			chosen: Vec::new(),
 			is_drawn: false,
 		}
 	}
 
 	/// Goes on by `seconds` to a face with the weights that are `given`. It
-	/// shows the `most` strongest of those that are no less than `least`. One
-	/// that comes or goes because of the others does it softly. Tells `draw`
-	/// each shape that is now drawn with another weight.
+	/// shows the `most` strongest of those that are no less than `least`, beside
+	/// what always shows. One that comes or goes because of the others does it
+	/// softly. Tells `draw` each shape that is now drawn with another weight.
 	pub fn step(
 		&mut self,
 		given: impl Fn(usize) -> f32,
@@ -100,7 +113,7 @@ impl DrawnFace {
 		let mut chosen = self.chosen.iter().peekable();
 
 		for (index, shape) in self.shapes.iter_mut().enumerate() {
-			let shows = chosen.next_if_eq(&&index).is_some();
+			let shows = shape.when == Shows::Always || chosen.next_if_eq(&&index).is_some();
 			let left_out = if shows { 0.0 } else { shape.given };
 
 			// It goes on from what was left out so far, and not from where it is.
@@ -129,9 +142,11 @@ impl DrawnFace {
 		self.is_drawn = true;
 	}
 
-	/// Whether every shape of it is gone.
-	pub fn is_blank(&self) -> bool {
-		self.shapes.iter().all(|shape| shape.drawn == 0.0)
+	/// Whether nothing of it shows any more, and nothing will before the face is
+	/// closer.
+	pub fn is_gone(&self) -> bool {
+		let mut shapes = self.shapes.iter();
+		shapes.all(|shape| shape.drawn == 0.0 && shape.when != Shows::Always)
 	}
 
 	/// The weight a shape was last drawn with.
@@ -143,14 +158,17 @@ impl DrawnFace {
 	/// Fills [`Self::chosen`] with the shapes to show, in their own order.
 	fn choose(&mut self, least: f32, most: usize) {
 		let shapes = &self.shapes;
+		let may_show = |index: &usize| {
+			let shape = &shapes[*index];
+			shape.when != Shows::Always && shape.strength() >= least
+		};
 		self.chosen.clear();
-		self.chosen
-			.extend((0..shapes.len()).filter(|index| shapes[*index].strength() >= least));
+		self.chosen.extend((0..shapes.len()).filter(may_show));
 
 		if self.chosen.len() > most {
 			self.chosen.select_nth_unstable_by(most, |one, other| {
 				let (shape, than) = (&shapes[*one], &shapes[*other]);
-				let first = than.is_first.cmp(&shape.is_first);
+				let first = shape.when.cmp(&than.when);
 
 				first
 					.then(than.strength().total_cmp(&shape.strength()))
@@ -176,7 +194,7 @@ mod tests {
 	}
 
 	fn face(shapes: usize) -> DrawnFace {
-		DrawnFace::new(vec![0.0; shapes], &[])
+		DrawnFace::new(vec![(0.0, Shows::Strongest); shapes])
 	}
 
 	/// How many of `weights` the GPU has to work out.
@@ -241,7 +259,7 @@ mod tests {
 			}
 
 			assert_eq!(active(&before), expected);
-			assert_eq!(face.is_blank(), expected == 0);
+			assert_eq!(face.is_gone(), expected == 0);
 		}
 
 		assert_eq!(before, given);
@@ -258,13 +276,33 @@ mod tests {
 	#[test]
 	fn eyes_shut_from_further_away_whatever_else_the_face_does() {
 		let mut given = [0.9; 13];
-		let mut face = DrawnFace::new([0.0; 13], &[12]);
+		let when = [vec![Shows::Strongest; 12], vec![Shows::First]].concat();
+		let mut face = DrawnFace::new(when.into_iter().map(|when| (0.0, when)));
 		given[12] = 0.0;
 		draw(&mut face, &given, 12);
 
 		for lid in [0.3, 0.9, 1.0, 0.2, 0.0] {
 			given[12] = lid;
 			assert!((draw(&mut face, &given, 12)[12] - lid).abs() < LEAST);
+		}
+	}
+
+	#[test]
+	fn clothes_are_drawn_as_they_are_and_take_no_place_of_the_face() {
+		let when = [vec![Shows::Always; 4], vec![Shows::Strongest; 13]].concat();
+		let mut face = DrawnFace::new(when.into_iter().map(|when| (0.0, when)));
+		let mut given = [0.5; 17];
+
+		for (most, of_the_face) in [(usize::MAX, 13), (12, 12), (0, 0), (12, 12)] {
+			// Fainter than what a face shows, and stronger than all of it.
+			for opens in [0.0, 0.001, 1.0, 0.3] {
+				given[..4].fill(opens);
+				let drawn = (0..30).map(|_| draw(&mut face, &given, most));
+				assert!(drawn.into_iter().all(|drawn| drawn[..4] == given[..4]));
+				let weights: Vec<f32> = face.shapes.iter().map(|shape| shape.drawn).collect();
+				assert_eq!(active(&weights[4..]), of_the_face);
+				assert!(!face.is_gone(), "it will open again");
+			}
 		}
 	}
 

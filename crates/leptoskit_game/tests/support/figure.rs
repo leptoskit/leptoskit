@@ -35,8 +35,8 @@ pub const HEEL_UP: f32 = 0.6;
 pub const ROLLED: f32 = 1.0;
 /// How far the mouth of `talk` opens.
 pub const TALK: f32 = 0.5;
-/// How far a shape of the face moves all of its mesh to the figure's left at a
-/// weight of 1, in metres.
+/// How far a shape moves all of its mesh to the figure's left at a weight of 1,
+/// in metres.
 pub const SHAPED: f32 = 0.5;
 /// How far down the head of [`sitting`] looks at rest, in radians.
 pub const BENT: f32 = 0.6;
@@ -65,7 +65,7 @@ pub const PAD: f32 = 0.008;
 /// Name, parent, and place in the parent, in metres. The parents of the hips
 /// are not here: the hips hang from a root that turns the model upright, as
 /// files from tools that have `Z` up do.
-const BONES: [(&str, usize, [f32; 3]); 51] = [
+const BONES: [(&str, usize, [f32; 3]); 52] = [
 	("pelvis", 0, [0.0, HIPS, 0.0]),
 	("spine_01", 0, [0.0, 0.1, 0.0]),
 	("spine_02", 1, [0.0, 0.2, 0.0]),
@@ -116,6 +116,7 @@ const BONES: [(&str, usize, [f32; 3]); 51] = [
 	("pinky_01_r", 9, [0.0, -0.07, -0.03]),
 	("pinky_02_r", 47, [0.0, -FINGER, 0.0]),
 	("pinky_03_r", 48, [0.0, -FINGER, 0.0]),
+	("wrap", 0, [0.0, -0.3, 0.0]),
 	("pocket", 0, [0.15, 0.1, 0.0]),
 ];
 
@@ -137,6 +138,11 @@ const SHAPES: [&str; 10] = [
 	"eyeLookDownRight",
 ];
 
+/// The shape of the cloth around the hips, which opens for the knees.
+pub const WRAP: &str = "wrap_open";
+/// How far it is open in `sit`.
+pub const OPEN: f32 = 0.6;
+
 /// The least and the greatest corner of the box a bone wears.
 type Shape = [[f32; 3]; 2];
 
@@ -150,13 +156,14 @@ const THUMB: Shape = [[-PAD, -0.02, 0.0], [PAD, 0.0, 0.024]];
 const SHAPED_BONES: [Shape; 6] = [JOINT, FOOT, TOES, HAND, DIGIT, THUMB];
 
 /// The mesh a bone wears: its index in [`SHAPED_BONES`], and after those the one
-/// with a face.
+/// with a face and the cloth.
 fn mesh(bone: &str) -> usize {
 	match bone.trim_end_matches(['l', 'r']) {
 		"foot_" => 1,
 		"ball_" => 2,
 		"hand_" => 3,
 		"head" | "eyelashes" => SHAPED_BONES.len(),
+		"wrap" => SHAPED_BONES.len() + 1,
 		"thumb_01_" | "thumb_02_" | "thumb_03_" => 5,
 		finger if finger.contains("_0") && !is_of_the_body(finger) => 4,
 		_ => 0,
@@ -175,12 +182,14 @@ fn is_of_the_body(bone: &str) -> bool {
 	bone.starts_with("spine") || bone.contains("twist")
 }
 
-/// One moment of a clip: where the hips are, each bone's turn, and the face of
-/// the head. Its lashes are left out, as in a file that forgot them.
+/// One moment of a clip: where the hips are, each bone's turn, the face of the
+/// head, and how far the cloth is open. The lashes are left out, as in a file that
+/// forgot them.
 struct Stance {
 	hips: Vec3,
 	turns: [Quat; BONES.len()],
 	face: [f32; SHAPES.len()],
+	open: f32,
 }
 
 impl Stance {
@@ -189,6 +198,7 @@ impl Stance {
 			hips: Vec3::new(0.0, HIPS, 0.0),
 			turns: [Quat::IDENTITY; BONES.len()],
 			face: [0.0; SHAPES.len()],
+			open: 0.0,
 		};
 		stance.turn("pocket", Quat::from_rotation_y(POCKET_TURN));
 		stance
@@ -331,6 +341,7 @@ fn stand(time: f32) -> Stance {
 fn sit(_: f32) -> Stance {
 	let mut stance = Stance::upright();
 	stance.hips.y = CALF + ANKLE + HIP_DROP + 0.02;
+	stance.open = OPEN;
 
 	for side in ["l", "r"] {
 		stance.leg(side, THIGH, stance.hips.y - HIP_DROP - ANKLE);
@@ -671,6 +682,13 @@ fn glb_saved(size: f32, clips: &[Clip], saved: Option<&Stance>) -> Vec<u8> {
 				outputs.push((4, "weights", file.floats(&face, 1)));
 			}
 
+			if stances.iter().any(|stance| stance.open != 0.0) {
+				let open: Vec<f32> = stances.iter().map(|stance| stance.open).collect();
+				let wrap = BONES.iter().position(|(name, ..)| *name == "wrap");
+				let node = wrap.map_or(0, |wrap| wrap + 1);
+				outputs.push((node, "weights", file.floats(&open, 1)));
+			}
+
 			let channels: Vec<String> = outputs
 				.iter()
 				.enumerate()
@@ -698,15 +716,16 @@ fn glb_saved(size: f32, clips: &[Clip], saved: Option<&Stance>) -> Vec<u8> {
 		})
 		.to_vec();
 	let shaped = file.floats(&[SHAPED * size, 0.0, 0.0].repeat(8), 3);
-	let targets = SHAPES
-		.map(|_| format!(r#"{{"POSITION":{shaped}}}"#))
-		.join(",");
-	meshes.push(format!(
-		r#"{{"primitives":[{{"attributes":{{"POSITION":{}}},"indices":{faces},"targets":[{targets}]}}],
-"weights":{:?},"extras":{{"targetNames":{SHAPES:?}}}}}"#,
-		points[0],
-		[0; SHAPES.len()]
-	));
+
+	for names in [&SHAPES[..], &[WRAP]] {
+		let targets = vec![format!(r#"{{"POSITION":{shaped}}}"#); names.len()].join(",");
+		meshes.push(format!(
+			r#"{{"primitives":[{{"attributes":{{"POSITION":{}}},"indices":{faces},"targets":[{targets}]}}],
+"weights":{:?},"extras":{{"targetNames":{names:?}}}}}"#,
+			points[0],
+			vec![0; names.len()]
+		));
+	}
 
 	let (mut roots, mut skins) = (vec![0], String::new());
 
