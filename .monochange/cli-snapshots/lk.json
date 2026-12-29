@@ -11808,6 +11808,21 @@
           "options": [
             {
               "names": [
+                "--times"
+              ],
+              "canonical_name": "--times",
+              "hidden": false,
+              "global": false,
+              "summary": "Press it this often: `press-key shift+right --times 6`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--kind"
               ],
               "canonical_name": "--kind",

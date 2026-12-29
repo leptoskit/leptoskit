@@ -1081,6 +1081,16 @@ fn an_app_of_a_mac_far_away_goes_by_its_name() {
 		std::fs::read_to_string(opened).unwrap(),
 		"-b com.google.Chrome\n"
 	);
+
+	// The commands after it are for that app.
+	let kept = std::fs::read_dir(temp.path().join("target/leptoskit-control/refs"))
+		.unwrap()
+		.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+		.collect::<Vec<_>>();
+	assert_eq!(
+		kept,
+		[r#"{"kind":"identifier","value":"com.google.Chrome"}"#]
+	);
 }
 
 /// Chrome hides a page from Android, but answers over its debugging socket.

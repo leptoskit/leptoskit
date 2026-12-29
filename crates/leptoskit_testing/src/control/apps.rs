@@ -4,14 +4,17 @@ use std::collections::BTreeSet;
 use std::process::Command;
 use std::time::Duration;
 
+use super::Application;
 use super::Error;
 use super::ExecutionContext;
 use super::StepValue;
 use super::Target;
 use super::TargetKind;
 use super::android;
+use super::device;
 use super::remote::Remote;
 use super::remote::ssh_exec_command;
+use super::snapshot;
 use super::tools;
 
 const MAC_APPS: &str = include_str!("mac_apps.js");
@@ -66,6 +69,69 @@ impl ExecutionContext {
 		let apps = installed(&self.target, self.remote.as_ref(), self.tool_timeout())?;
 		let lines: Vec<String> = apps.iter().map(App::shown).collect();
 		Ok(StepValue::text(lines.join("\n")))
+	}
+
+	/// Opens an app. On a Mac the steps after it are for this app, unless the
+	/// document names one.
+	pub(super) fn open_app(&mut self, given: &str) -> Result<StepValue, Error> {
+		let identifier = self.app_identifier(given)?;
+		let opened = device::open_app(
+			&self.target,
+			self.remote.as_ref(),
+			&identifier,
+			self.tool_timeout(),
+		)?;
+
+		if self.follows_app && self.target.kind == TargetKind::Macos {
+			self.turn_to(Application::from_short(&identifier))?;
+		}
+
+		Ok(StepValue::text(opened))
+	}
+
+	/// Leaves the session with one app for that with another.
+	fn turn_to(&mut self, application: Application) -> Result<(), Error> {
+		if self.target.application.as_ref() != Some(&application) {
+			if let Some(driver) = self.driver.take() {
+				driver.close(None)?;
+			}
+
+			self.tunnel = None;
+			self.refs = None;
+			self.motion = None;
+			self.seen = None;
+			self.target.application = Some(application);
+		}
+
+		self.remember_application()
+	}
+
+	/// Takes the app that the last command on this computer used, if the target
+	/// says none.
+	pub(super) fn recall_application(&mut self) {
+		if self.target.application.is_none() && self.target.kind.is_desktop() {
+			self.target.application = snapshot::last_application(&self.target);
+		}
+	}
+
+	/// Replaces the app's name in the target by its id.
+	pub(super) fn name_application(&mut self) -> Result<(), Error> {
+		if let Some(Application::Identifier(name)) = &self.target.application {
+			let identifier = self.app_identifier(name)?;
+			self.target.application = Some(Application::Identifier(identifier));
+		}
+
+		Ok(())
+	}
+
+	/// Keeps the app of a computer for the commands that follow.
+	pub(super) fn remember_application(&self) -> Result<(), Error> {
+		match &self.target.application {
+			Some(application) if self.target.kind.is_desktop() => {
+				snapshot::save_application(&self.target, application)
+			}
+			_ => Ok(()),
+		}
 	}
 
 	/// The identifier of the app that `given` names: itself when it is one

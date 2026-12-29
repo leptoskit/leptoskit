@@ -64,7 +64,7 @@ The command line writes them with dashes (`scroll-to`), documents and MCP with u
 | `snapshot`, `screenshot`, `logs`                       | Read the screen as text, as a picture, or the device's log                                                                                                                                                                         |
 | `tap`, `hold`                                          | Touch an element: `"@e3"` or its text; `tap --at 120,300` (`tap_point`) for a place                                                                                                                                                |
 | `enter_text`                                           | Replace an input's text; also sets a slider to `"70%"` and an iPhone picker's wheel to `"15"`                                                                                                                                      |
-| `type_text`, `press_key`                               | Type into what has focus; press `enter`, `tab`, `escape`, `backspace`, an arrow, or `cmd+a`                                                                                                                                        |
+| `type_text`, `press_key`                               | Type into what has focus; press `enter`, `tab`, `escape`, `backspace`, an arrow, or `cmd+a`, also several `times`                                                                                                                  |
 | `scroll`, `scroll_to`, `swipe`                         | Move the page, move it until a text shows up, or flick from one point to another                                                                                                                                                   |
 | `drag`                                                 | Pick something up and put it down elsewhere: `drag "@e3" 200,640`. In a list, end it with `--after "@e7"` or `--before "@e7"` (in a document `"end": {"after": "@e7"}`), because a row dropped on another one can end up inside it |
 | `back`, `rotate`, `set_appearance` (`appearance dark`) | Go back a page, turn the phone, switch light and dark                                                                                                                                                                              |
@@ -94,7 +94,7 @@ navbar "General"
 
 ## Mac apps
 
-Say which app with `--app`, by name, in every command: `lk device tap @e3 --kind macos --app TextEdit --show`. In a document the target is `{ "kind": "macos", "application": "TextEdit" }`. `lk device apps --kind macos` lists what is installed. For another Mac, add `--remote <name>`. Commands work with the app as it is and leave it open. They move the real mouse, so don't use a Mac that someone is working on without asking.
+Open the app first: `lk device open TextEdit --kind macos --show`. The commands after it, from the same directory, are for that app: `lk device tap @e3 --kind macos --show`. `--app Preview` turns to another one. In a document, start with `open_app`, or name the app in the target: `{ "kind": "macos", "application": "TextEdit" }`. `lk device apps --kind macos` lists what is installed. For another Mac, add `--remote <name>`. Commands work with the app as it is and leave it open. They move the real mouse, so don't use a Mac that someone is working on without asking.
 
 - **Menus:** `tap File`, then tap the item in the snapshot that follows, which shows only the open menu. `escape` closes it. Shortcuts are quicker: `press_key cmd+s`, `cmd+shift+s`, `cmd+n`, `cmd+z`.
 - **Right click:** `hold` without a duration. **Double click:** there is none; select the item and press `cmd+o`, or in Finder `enter` to rename it.
@@ -102,19 +102,21 @@ Say which app with `--app`, by name, in every command: `lk device tap @e3 --kind
 - **Typing:** prefer `enter_text` to `type_text`: it types again when letters got lost on the way. If it says `which made "…" of it`, the input changed the text itself.
 - **é, →, 🎉:** a line with characters outside of ASCII is pasted, and the clipboard is given back afterwards. A field that forbids pasting doesn't take it. `nothing pasted the text` means that no input has the focus: tap one first. If it stays, a window of another app lies over it, often a question from macOS.
 - **Windows:** the first in the snapshot is in front. Tap one that says `behind another window` to bring it there. A `sheet` has to be answered before the rest of its window takes input, and a `dialog` in a browser before its page does anything else.
-- **Selecting text:** tap into it and use `cmd+a`, `shift+right`, `cmd+shift+left`, and so on.
+- **Selecting text:** tap into it and use `cmd+a`, `cmd+shift+left`, and so on. `press-key right --times 14` and `press-key shift+right --times 6` (in a document `"times": 6`) select a word in the middle.
+- **Save panels:** `enter_text` into "Save As" takes a full path, `/Users/ada/Notes/list`: it goes to the folder and types the name. Then tap `Save`. In a panel that opens a file, `cmd+shift+g` opens a field for its path.
 - **Links:** `open-url https://… --kind macos --app Safari`.
 - **Screenshots:** only this app, with everything else in grey. The answer says which part of the snapshot's coordinates the picture shows; work out a point for `--at` from that, not from the picture's pixels.
+- **A click did nothing:** the snapshot after it says so. The app may list an element in the wrong place, as Apple's Chess does with its squares: take a screenshot and click where you see it, `tap --at X,Y`.
 
 ## What each target needs
 
-| Target                              | Needs                                                                                                                                           |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Android phones and emulators        | `adb` only                                                                                                                                      |
-| iPhone and iPad simulators, iPhones | A running [Appium](https://appium.io) with `appium driver install xcuitest`; without one the error says how to start it                         |
-| Mac apps                            | Appium with `appium driver install mac2`, `--kind macos --app <name>`, once `automationmodetool` with an admin password, and an unlocked screen |
-| Websites                            | The browser and its driver, such as `chromedriver`. `snapshot` isn't there yet: use `source`                                                    |
-| Windows and Linux apps              | Their Appium or AT-SPI driver, and `source` in place of `snapshot`                                                                              |
+| Target                              | Needs                                                                                                                              |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Android phones and emulators        | `adb` only                                                                                                                         |
+| iPhone and iPad simulators, iPhones | A running [Appium](https://appium.io) with `appium driver install xcuitest`; without one the error says how to start it            |
+| Mac apps                            | Appium with `appium driver install mac2`, `--kind macos`, once `automationmodetool` with an admin password, and an unlocked screen |
+| Websites                            | The browser and its driver, such as `chromedriver`. `snapshot` isn't there yet: use `source`                                       |
+| Windows and Linux apps              | Their Appium or AT-SPI driver, and `source` in place of `snapshot`                                                                 |
 
 ## Devices on another machine
 

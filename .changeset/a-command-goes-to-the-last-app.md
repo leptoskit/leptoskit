@@ -1,0 +1,13 @@
+---
+"leptoskit_cli": minor
+"leptoskit_testing": minor
+---
+
+# Commands on a Mac go to the app you used last
+
+Every command on a Mac had to name its app, and `lk device open TextEdit --kind macos --show` failed because it didn't. Now `open` is enough: the commands after it, from the same directory, are for that app. `--app` turns to another one. Documents and the MCP tools do the same after an `open_app` step.
+
+- `lk device enter-text "Save As" "/Users/ada/Notes/list"` saves a file under a full path. It goes to the folder and then types the name. Before, macOS opened its field for a folder in the middle of the path, and the file got a name such as "Users/ada/Notes/list".
+- `lk device press-key shift+right --times 6` presses a key several times, and so does `"times": 6` in a `press_key` step.
+- A snapshot after a click on a Mac says when nothing changed, and that the app may list the element in the wrong place. Apple's Chess does that with its squares.
+- `tap "Three"` finds the calculator's key "3", because a snapshot shows its id: `button "3" id=Three`.

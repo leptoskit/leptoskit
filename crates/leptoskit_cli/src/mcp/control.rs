@@ -493,7 +493,8 @@ pub(super) fn tools() -> Value {
 				keys, scroll (also until a text shows up), go back, rotate, swipe, drag things \
 				elsewhere (in a list to `{\"after\": \"@e7\"}`), list and open apps, open URLs, switch \
 				light and dark, take screenshots, boot simulators and emulators, and read logs. On a \
-				Mac, `target.application` names the app, `hold` is a right click, `enter_text` picks \
+				Mac, `open_app` or `target.application` says which app, and steps that name none \
+				are for the one used last; `hold` is a right click, `enter_text` picks \
 				from pop-up menus, and a menu's item is tapped after the menu. An \
 				element is named by its text, or by a ref from the last snapshot, which stays valid \
 				in later calls. For example: `{\"target\": \

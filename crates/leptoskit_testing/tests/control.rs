@@ -507,6 +507,7 @@ fn every_driver_step_runs_through_the_session() {
 			},
 			Step::PressKey {
 				key: "a".to_owned(),
+				times: None,
 			},
 			Step::Swipe {
 				start: Point { x: 10, y: 20 },
@@ -752,6 +753,7 @@ fn a_native_journey_runs_through_the_shared_session() {
 			},
 			Step::PressKey {
 				key: "a".to_owned(),
+				times: None,
 			},
 			Step::Swipe {
 				start: Point { x: 1, y: 2 },
@@ -1198,6 +1200,264 @@ fn an_input_that_leaves_out_spaces_says_what_it_shows() {
 		said.ends_with(r#"at 240,152, which made "Bringthekettle" of it"#),
 		"{said}"
 	);
+}
+
+/// The panel that saves a file, with `name` in its "Save As" field, and with the
+/// field for a folder open over it if `folder` has a text.
+fn save_panel(name: &str, folder: Option<&str>) -> Reply {
+	let field = |id: &str, y: i64, text: &str| {
+		format!(
+			r#"<XCUIElementTypeTextField elementType="49" identifier="{id}" label="" title="" value="{text}" enabled="true" selected="false" x="200" y="{y}" width="200" height="20"/>"#
+		)
+	};
+	let folder = folder.map(|folder| field("PathTextField", 250, folder));
+	let tree = format!(
+		r#"<XCUIElementTypeApplication elementType="2" identifier="" label="" title="Demo" enabled="false" selected="false" x="0" y="0" width="0" height="0">
+  <XCUIElementTypeWindow elementType="4" identifier="" label="" title="Untitled" enabled="false" selected="false" x="100" y="100" width="400" height="300">
+    <XCUIElementTypeSheet elementType="5" identifier="save-panel" label="save" title="" enabled="false" selected="false" x="120" y="120" width="360" height="260">{}{}</XCUIElementTypeSheet>
+  </XCUIElementTypeWindow>
+</XCUIElementTypeApplication>"#,
+		field("saveAsNameTextField", 140, name),
+		folder.unwrap_or_default(),
+	);
+	screen("GET /session/s/source ", &tree)
+}
+
+fn save_as(text: &str, replies: Vec<Reply>) -> (Vec<Value>, Result<String, String>) {
+	on_the_mac(
+		Step::EnterText {
+			locator: Locator::Id("saveAsNameTextField".to_owned()),
+			text: text.to_owned(),
+		},
+		replies,
+	)
+}
+
+/// What the driver is asked to do, without the looks at the screen.
+fn typed(requests: &[Value]) -> Vec<String> {
+	let keys = |sent: &Value| {
+		let steps = sent["actions"][0]["actions"].as_array()?;
+		Some(
+			steps
+				.iter()
+				.filter(|step| step["type"] == "keyDown")
+				.filter_map(|step| step["value"].as_str())
+				.collect::<String>()
+				.replace('\u{e03d}', "cmd+")
+				.replace('\u{e008}', "shift+")
+				.replace('\u{e007}', "enter")
+				.replace('\u{e00c}', "escape"),
+		)
+	};
+	requests.iter().filter_map(keys).collect()
+}
+
+/// A `/` in "Save As" opens the panel's field for a folder too late: "Users" had
+/// gone into the name by then.
+#[test]
+fn a_file_is_saved_under_its_path_on_a_mac() {
+	let keys = || reply("POST /session/s/actions ", Value::Null);
+	let there = |folder: Option<&str>| save_panel("Untitled", folder);
+	let (requests, said) = save_as(
+		"/Users/Shared/list",
+		vec![
+			there(None),
+			keys(),
+			there(Some("/Users/ada/")),
+			keys(),
+			keys(),
+			there(Some("/Users/Shared/")),
+			keys(),
+			there(None),
+			reply(EXECUTE, Value::Null),
+			keys(),
+			keys(),
+			save_panel("list", None),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert_eq!(
+		said.as_deref(),
+		Ok(
+			r#"typed into textfield at 300,150: the name "list", after going to the folder "/Users/Shared/""#
+		)
+	);
+	assert_eq!(
+		typed(&requests),
+		[
+			"cmd+shift+g",
+			"cmd+a",
+			"/Users/Shared/",
+			"enter",
+			"cmd+a",
+			"list"
+		]
+	);
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_an_error() {
+	let keys = || reply("POST /session/s/actions ", Value::Null);
+	let there = |folder: Option<&str>| save_panel("Untitled", folder);
+	let (requests, said) = save_as(
+		"~/Nowhere/list",
+		vec![
+			there(Some("/Users/ada/")),
+			keys(),
+			keys(),
+			there(Some("~/Nowhere/")),
+			keys(),
+			there(Some("~/Nowhere/")),
+			keys(),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	let error = said.unwrap_err();
+	assert!(
+		error.contains(r#"there is no folder "~/Nowhere/" on this Mac"#),
+		"{error}"
+	);
+	assert_eq!(typed(&requests), ["cmd+a", "~/Nowhere/", "enter", "escape"]);
+
+	// A name would go into the field for a folder.
+	let (requests, said) = save_as(
+		"list",
+		vec![
+			there(Some("/Users/ada/")),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert!(said.unwrap_err().contains("`escape` closes it"));
+	assert!(typed(&requests).is_empty());
+}
+
+/// Runs `steps` on a Mac's window that never changes. Without an app, the target
+/// has none of its own.
+fn on_a_still_window(
+	steps: Vec<Step>,
+	application: Option<&str>,
+	artifacts: &std::path::Path,
+	replies: Vec<Reply>,
+) -> (Vec<Value>, leptoskit_testing::control::Outcome) {
+	let mut all = vec![
+		reply("GET /status ", json!({"ready": true})),
+		reply("POST /session ", json!({"sessionId": "s"})),
+		reply("POST /session/s/timeouts ", Value::Null),
+	];
+	all.extend(replies);
+	all.push(reply("DELETE /session/s ", Value::Null));
+	let (endpoint, server) = server(all);
+	let mut target = macos_driver_target(endpoint, artifacts);
+	target.application = application.map(leptoskit_testing::native::Application::from_short);
+	let outcome = leptoskit_testing::control::run(&Document {
+		schema_version: 1,
+		target,
+		steps,
+	});
+	assert!(outcome.passed, "{:?}", outcome.error);
+	(server.join().unwrap(), outcome)
+}
+
+/// An empty folder of the test's own.
+fn scratch(name: &str) -> std::path::PathBuf {
+	let folder = std::env::temp_dir().join(format!("leptoskit-{name}-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&folder);
+	folder
+}
+
+fn look() -> Step {
+	Step::Snapshot {
+		interactive: false,
+		depth: None,
+		unchanged_since: None,
+		driver: false,
+	}
+}
+
+#[test]
+fn steps_that_name_no_app_go_to_the_one_used_last() {
+	let artifacts = scratch("last-app");
+	let app =
+		|requests: &[Value]| requests[1]["capabilities"]["alwaysMatch"]["appium:bundleId"].clone();
+
+	let nobody = leptoskit_testing::control::run(&Document {
+		schema_version: 1,
+		target: Target {
+			application: None,
+			..macos_driver_target("http://127.0.0.1:9".to_owned(), &artifacts)
+		},
+		steps: vec![look()],
+	});
+	assert!(nobody.error.unwrap().contains("say which app on macos"));
+
+	let notes = Some("dev.example.notes");
+	let see = || vec![mac_screen(200, "")];
+	let (requests, _) = on_a_still_window(vec![look()], notes, &artifacts, see());
+	assert_eq!(app(&requests), "dev.example.notes");
+
+	let (requests, outcome) = on_a_still_window(vec![look()], None, &artifacts, see());
+	assert_eq!(app(&requests), "dev.example.notes");
+	assert_eq!(
+		serde_json::to_value(outcome).unwrap()["target"]["application"]["value"],
+		"dev.example.notes"
+	);
+	std::fs::remove_dir_all(artifacts).unwrap();
+}
+
+/// Apple's Chess lists its squares upside down, so a click on "e2" hits "e7".
+#[test]
+fn a_click_that_does_nothing_says_so() {
+	let artifacts = scratch("idle-click");
+	let tap = Step::Tap {
+		locator: Locator::Text("Oslo".to_owned()),
+	};
+	let said = |steps: Vec<Step>, replies| {
+		let (_, outcome) = on_a_still_window(steps, Some("dev.example.app"), &artifacts, replies);
+		outcome.steps.last().unwrap().text().unwrap()
+	};
+	let note = "nothing that the app lists changed after the click";
+	let click = || reply(EXECUTE, Value::Null);
+
+	let idle = said(
+		vec![tap.clone(), look()],
+		vec![mac_screen(200, ""), click(), mac_screen(200, "")],
+	);
+	assert!(idle.contains(note), "{idle}");
+
+	let moved = said(
+		vec![tap, look()],
+		vec![mac_screen(200, ""), click(), mac_screen(180, "")],
+	);
+	assert!(!moved.contains(note), "{moved}");
+
+	let unasked = said(vec![look()], vec![mac_screen(200, "")]);
+	assert!(!unasked.contains(note), "{unasked}");
+	std::fs::remove_dir_all(artifacts).unwrap();
+}
+
+#[test]
+fn a_key_is_pressed_many_times_in_one_step() {
+	let press = |times: u32| Step::PressKey {
+		key: "shift+right".to_owned(),
+		times: Some(times),
+	};
+	let (requests, said) = on_the_mac(
+		press(3),
+		(0..3)
+			.map(|_| reply("POST /session/s/actions ", Value::Null))
+			.chain([reply("DELETE /session/s ", Value::Null)])
+			.collect(),
+	);
+	assert!(said.is_ok(), "{said:?}");
+	assert_eq!(typed(&requests), ["shift+\u{e014}"; 3]);
+
+	let target = macos_driver_target("http://127.0.0.1:9".to_owned(), &std::env::temp_dir());
+	let outcome = leptoskit_testing::control::run(&Document {
+		schema_version: 1,
+		target,
+		steps: vec![press(0)],
+	});
+	assert!(outcome.error.unwrap().contains("up to 200 times"));
 }
 
 /// Safari makes "21ª2" of an arrow that is typed. The line break stays a key,

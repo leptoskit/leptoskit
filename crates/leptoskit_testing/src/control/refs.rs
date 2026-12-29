@@ -62,6 +62,13 @@ const OPENING: Duration = Duration::from_secs(8);
 const REACTION: Duration = Duration::from_millis(400);
 const SLOW_REACTION: Duration = Duration::from_millis(1200);
 
+/// What a snapshot ends with when a click on an element of a Mac's app did
+/// nothing. Apple's Chess, for one, lists its squares upside down.
+const NOTHING_CHANGED: &str = "… nothing that the app lists changed after the click. Look at a \
+                               `screenshot`: the app may show more than it lists, or list an \
+                               element in the wrong place. `tap_point` (`tap --at X,Y`) clicks \
+                               where the picture shows it";
+
 /// Names an error lists when nothing matched.
 const MAX_LISTED_NAMES: usize = 20;
 
@@ -165,6 +172,22 @@ pub(super) struct Found {
 }
 
 impl Found {
+	/// The first element with this id on a screen that the driver read.
+	pub(super) fn with_id(screen: &SnapshotResult, id: &str) -> Option<Self> {
+		let entry = screen
+			.shown
+			.iter()
+			.find(|entry| entry.id.as_deref() == Some(id))?;
+		let (x, y) = entry.bounds.center();
+		Some(Self {
+			source: SnapshotSource::Driver,
+			id: String::new(),
+			entry: entry.clone(),
+			x,
+			y,
+		})
+	}
+
 	pub(super) fn bounds(&self) -> Bounds {
 		self.entry.bounds
 	}
@@ -355,7 +378,12 @@ impl ExecutionContext {
 		options: &SnapshotOptions,
 		use_driver: bool,
 	) -> Result<StepValue, Error> {
+		let before = self.motion.and_then(|motion| motion.before);
 		let (rendered, source) = self.read_settled(options, use_driver)?;
+		let is_idle = std::mem::take(&mut self.clicked)
+			&& self.target.kind == TargetKind::Macos
+			&& before.is_some()
+			&& before == self.seen;
 		let table = snapshot::RefTable {
 			target: snapshot::RefTarget::from_target_and_remote(&self.target, self.remote.as_ref()),
 			source,
@@ -381,7 +409,11 @@ impl ExecutionContext {
 
 		Ok(StepValue {
 			artifact,
-			..StepValue::text(rendered.output)
+			..StepValue::text(if is_idle {
+				format!("{}\n{NOTHING_CHANGED}", rendered.output)
+			} else {
+				rendered.output
+			})
 		})
 	}
 
@@ -745,12 +777,14 @@ impl ExecutionContext {
 		}
 	}
 
-	fn touch(&mut self, found: &Found) -> Result<(), Error> {
+	pub(super) fn touch(&mut self, found: &Found) -> Result<(), Error> {
 		self.touch_at(found, found.x)
 	}
 
 	/// Touches an element at `x` instead of its middle.
 	pub(super) fn touch_at(&mut self, found: &Found, x: i64) -> Result<(), Error> {
+		self.clicked = true;
+
 		match found.source {
 			SnapshotSource::Adb => device::tap_point(
 				&self.target,
@@ -812,6 +846,7 @@ impl ExecutionContext {
 
 	fn right_click(&mut self, locator: &Locator) -> Result<StepValue, Error> {
 		if let Some(found) = self.find(locator)? {
+			self.clicked = true;
 			mouse::right_click(self.driver()?, found.x, found.y)?;
 
 			return Ok(found.report("right-clicked"));
@@ -851,6 +886,12 @@ impl ExecutionContext {
 			)));
 		}
 
+		if self.target.kind == TargetKind::Macos
+			&& let Some(named) = self.name_file(&found, text)?
+		{
+			return Ok(StepValue::text(named));
+		}
+
 		self.touch(&found)?;
 
 		if self.target.kind == TargetKind::Macos {
@@ -884,7 +925,7 @@ impl ExecutionContext {
 	/// the keyboard, such as launchers, swallow some in the middle. An input that
 	/// leaves out the same letters twice does so itself, as one for numbers does,
 	/// and then this returns what it shows.
-	fn type_over(&mut self, found: &Found, text: &str) -> Result<Option<String>, Error> {
+	pub(super) fn type_over(&mut self, found: &Found, text: &str) -> Result<Option<String>, Error> {
 		let mut last = None;
 
 		for patience in [Duration::ZERO, BUSY, BUSY] {
@@ -949,7 +990,7 @@ fn has_lost_letters(shown: Option<&str>, typed: &str) -> bool {
 
 /// [`matching`], or else what goes by nearly that name: in other capitals, with
 /// typographic quotes, or as the first part of a longer one. iOS reads a row
-/// as "Larger Text, Off".
+/// as "Larger Text, Off". At last, what has it as the id that a snapshot shows.
 pub(super) fn closest(entries: &[RefEntry], locator: &Locator) -> Vec<RefEntry> {
 	let exact = matching(entries, locator);
 	let Locator::Text(text) = locator else {
@@ -974,11 +1015,17 @@ pub(super) fn closest(entries: &[RefEntry], locator: &Locator) -> Vec<RefEntry> 
 		return same;
 	}
 
-	near(&|label| {
+	let longer = near(&|label| {
 		label
 			.strip_prefix(&wanted)
 			.is_some_and(|rest| rest.starts_with(','))
-	})
+	});
+
+	if longer.is_empty() {
+		matching(entries, &Locator::Id(text.trim().to_owned()))
+	} else {
+		longer
+	}
 }
 
 /// Which way to scroll for what `locator` names, when the page has that beside
@@ -1210,6 +1257,27 @@ mod tests {
 		// Another control's name only begins the same way.
 		assert!(found(&alert, "Allow").is_empty());
 		assert!(found(&alert, "Larger").is_empty());
+	}
+
+	/// A calculator's key is called "3" and has the id `Three`.
+	#[test]
+	fn an_id_that_a_snapshot_shows_is_a_name_too() {
+		let screen = snapshot::render_snapshot(
+			r#"<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Demo" label="Demo" enabled="true" x="0" y="0" width="400" height="800"><XCUIElementTypeButton type="XCUIElementTypeButton" name="Three" label="3" enabled="true" x="0" y="0" width="80" height="50"/><XCUIElementTypeButton type="XCUIElementTypeButton" name="other" label="Four" enabled="true" x="0" y="60" width="80" height="50"/><XCUIElementTypeButton type="XCUIElementTypeButton" name="Four" label="4" enabled="true" x="0" y="120" width="80" height="50"/></XCUIElementTypeApplication>"#,
+			&SnapshotOptions::default(),
+		)
+		.unwrap();
+		let found = |text: &str| {
+			closest(&screen.shown, &Locator::Text(text.to_owned()))
+				.into_iter()
+				.filter_map(|entry| entry.label)
+				.collect::<Vec<_>>()
+		};
+
+		assert_eq!(found("Three"), ["3"]);
+		// What is called that comes first.
+		assert_eq!(found("Four"), ["Four"]);
+		assert!(found("three").is_empty());
 	}
 
 	#[test]

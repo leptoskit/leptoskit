@@ -435,6 +435,15 @@
 						"key": {
 							"description": "A named key (`enter`, `tab`, `escape`, `backspace`, `delete`,\n`space`, `up`, `down`, `left`, `right`, `pageup`, `pagedown`,\n`home`, `end`), one character, or a combination like `cmd+a`. On\nphones also their buttons: `home`, and on Android `back`,\n`recents`, `volume_up`, and `volume_down`.",
 							"type": "string"
+						},
+						"times": {
+							"description": "How often to press it, once when unset: `shift+right` 6 times\nselects a word of six letters.",
+							"type": [
+								"integer",
+								"null"
+							],
+							"format": "uint32",
+							"minimum": 0
 						}
 					},
 					"additionalProperties": false,

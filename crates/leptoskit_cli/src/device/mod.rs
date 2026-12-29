@@ -29,6 +29,7 @@ use leptoskit_testing::control::Document;
 use leptoskit_testing::control::DragEnd;
 use leptoskit_testing::control::Injector;
 use leptoskit_testing::control::Locator;
+use leptoskit_testing::control::MAX_PRESSES;
 use leptoskit_testing::control::Orientation;
 use leptoskit_testing::control::Point;
 use leptoskit_testing::control::SCHEMA_VERSION;
@@ -144,6 +145,9 @@ pub enum DeviceCommand {
 	PressKey {
 		/// The key.
 		key: String,
+		/// Press it this often: `press-key shift+right --times 6`.
+		#[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_PRESSES)))]
+		times: Option<u32>,
 		#[command(flatten)]
 		target: TargetArgs,
 		#[command(flatten)]
@@ -1418,9 +1422,12 @@ fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> R
 			let text = text.given()?;
 			action_document(&target, Step::TypeText { text }, &then, inventory)
 		}
-		DeviceCommand::PressKey { key, target, then } => {
-			action_document(&target, Step::PressKey { key }, &then, inventory)
-		}
+		DeviceCommand::PressKey {
+			key,
+			times,
+			target,
+			then,
+		} => action_document(&target, Step::PressKey { key, times }, &then, inventory),
 		DeviceCommand::Scroll {
 			direction,
 			target,

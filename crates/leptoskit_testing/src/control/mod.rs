@@ -30,6 +30,7 @@ mod mac;
 mod mouse;
 mod refs;
 pub mod remote;
+mod save_panel;
 mod scroll;
 pub mod snapshot;
 mod tools;
@@ -75,6 +76,9 @@ pub const DEFAULT_APPIUM_ENDPOINT: &str = "http://127.0.0.1:4723";
 
 /// The environment variable overriding the Appium endpoint.
 pub const APPIUM_ENDPOINT_VARIABLE: &str = "LEPTOSKIT_APPIUM_ENDPOINT";
+
+/// How often one [`Step::PressKey`] presses its key at most.
+pub const MAX_PRESSES: u32 = 200;
 
 /// Maximum duration accepted by [`Step::Wait`].
 pub const MAX_WAIT_MILLISECONDS: u64 = 60_000;
@@ -176,6 +180,11 @@ impl TargetKind {
 	/// Whether the kind names a device `simctl` or `adb` can reach directly.
 	fn is_mobile(self) -> bool {
 		matches!(self, Self::IosSimulator | Self::IosDevice | Self::Android)
+	}
+
+	/// Whether the kind is a computer, which shows several apps at once.
+	fn is_desktop(self) -> bool {
+		matches!(self, Self::Macos | Self::Windows | Self::Linux)
 	}
 
 	/// Snake-case wire name for this target kind.
@@ -376,6 +385,10 @@ pub enum Step {
 		/// phones also their buttons: `home`, and on Android `back`,
 		/// `recents`, `volume_up`, and `volume_down`.
 		key: String,
+		/// How often to press it, once when unset: `shift+right` 6 times
+		/// selects a word of six letters.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		times: Option<u32>,
 	},
 	/// Press an element and keep holding it: a long press. On a Mac, a right
 	/// click, unless it says how long to hold.
@@ -933,6 +946,14 @@ impl Document {
 
 		for step in &self.steps {
 			match step {
+				Step::PressKey {
+					times: Some(times), ..
+				} if !(1..=MAX_PRESSES).contains(times) => {
+					return Err(Error::Configuration(format!(
+						"a key is pressed once up to {MAX_PRESSES} times in one step"
+					)));
+				}
+
 				Step::Wait { milliseconds } if *milliseconds > MAX_WAIT_MILLISECONDS => {
 					return Err(Error::Configuration(format!(
 						"wait cannot exceed {MAX_WAIT_MILLISECONDS} milliseconds"
@@ -1226,6 +1247,10 @@ pub fn run_with_remotes(document: &Document, remotes: &[remote::Remote]) -> Outc
 	}
 
 	let artifacts = context.artifacts.clone();
+	outcome
+		.target
+		.application
+		.clone_from(&context.target.application);
 
 	if let Err(error) = context.close(failure.as_ref()) {
 		eprintln!("closing the session also failed: {error:#}");
@@ -1241,6 +1266,9 @@ pub fn run_with_remotes(document: &Document, remotes: &[remote::Remote]) -> Outc
 /// driver session, any SSH Appium port forward, and this run's artifacts.
 struct ExecutionContext {
 	target: Target,
+	/// Whether the document names no app, so that the steps are for the one that
+	/// was used last.
+	follows_app: bool,
 	remote: Option<remote::Remote>,
 	artifacts: PathBuf,
 	driver: Option<Box<dyn ControlDriver>>,
@@ -1251,6 +1279,8 @@ struct ExecutionContext {
 	motion: Option<refs::Motion>,
 	/// The screen as it was last read.
 	seen: Option<refs::Seen>,
+	/// Whether an element was clicked since the last snapshot.
+	clicked: bool,
 	/// Where on it web pages were.
 	pages: Vec<snapshot::Bounds>,
 }
@@ -1288,6 +1318,7 @@ impl ExecutionContext {
 
 		Ok(Self {
 			target: target.clone(),
+			follows_app: target.application.is_none(),
 			remote: resolved_remote,
 			artifacts,
 			driver: None,
@@ -1295,6 +1326,7 @@ impl ExecutionContext {
 			refs: None,
 			motion: None,
 			seen: None,
+			clicked: false,
 			pages: Vec::new(),
 		})
 	}
@@ -1324,7 +1356,9 @@ impl ExecutionContext {
 				duration_ms,
 			} => self.hold(locator, *duration_ms),
 			Step::TypeText { text } => self.type_text(text).map(|()| StepValue::default()),
-			Step::PressKey { key } => self.press_key(key).map(|()| StepValue::default()),
+			Step::PressKey { key, times } => (0..times.unwrap_or(1))
+				.try_for_each(|_| self.press_key(key))
+				.map(|()| StepValue::default()),
 			Step::Scroll {
 				direction,
 				within,
@@ -1599,16 +1633,7 @@ impl ExecutionContext {
 				value: Some(Value::String(value)),
 				artifact: None,
 			}),
-			Step::OpenApp { identifier } => device::open_app(
-				&self.target,
-				self.remote.as_ref(),
-				&self.app_identifier(identifier)?,
-				self.tool_timeout(),
-			)
-			.map(|value| StepValue {
-				value: Some(Value::String(value)),
-				artifact: None,
-			}),
+			Step::OpenApp { identifier } => self.open_app(identifier),
 			Step::InjectTap { x, y } => device::inject_tap(
 				&self.target,
 				self.remote.as_ref(),
@@ -1829,18 +1854,9 @@ impl ExecutionContext {
 		Ok(path)
 	}
 
-	/// Replaces the app's name in the target by its id.
-	fn name_application(&mut self) -> Result<(), Error> {
-		if let Some(Application::Identifier(name)) = &self.target.application {
-			let identifier = self.app_identifier(name)?;
-			self.target.application = Some(Application::Identifier(identifier));
-		}
-
-		Ok(())
-	}
-
 	fn driver(&mut self) -> Result<&mut dyn ControlDriver, Error> {
 		if self.driver.is_none() {
+			self.recall_application();
 			self.name_application()?;
 
 			let (driver, tunnel) =
@@ -1857,6 +1873,7 @@ impl ExecutionContext {
 				})?;
 			self.tunnel = tunnel;
 			self.driver = Some(driver);
+			self.remember_application()?;
 		}
 
 		Ok(self.driver.as_deref_mut().expect("just connected"))
@@ -1901,7 +1918,7 @@ fn connect_driver(
 		(None, kind) => {
 			return Err(Error::Configuration(format!(
 				"say which app on {}: `--app`, or `application` in a document, with its name, id, \
-				 or path{}",
+				 or path{}. The commands after it are for the same app, also when they don't name it",
 				kind.as_str(),
 				if kind == TargetKind::Macos {
 					""

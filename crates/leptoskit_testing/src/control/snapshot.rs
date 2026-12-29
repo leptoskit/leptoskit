@@ -621,6 +621,21 @@ pub fn ref_table_path(target: &Target) -> PathBuf {
 	target.artifacts.join("refs").join(format!("{key}.json"))
 }
 
+/// Where the app is kept that the last command on a computer used, beside the
+/// refs of its last snapshot.
+fn application_path(target: &Target) -> PathBuf {
+	ref_table_path(target).with_extension("app.json")
+}
+
+pub(super) fn save_application(target: &Target, application: &Application) -> Result<(), Error> {
+	write_atomic(&application_path(target), &serde_json::to_vec(application)?)
+}
+
+pub(super) fn last_application(target: &Target) -> Option<Application> {
+	let kept = std::fs::read(application_path(target)).ok()?;
+	serde_json::from_slice(&kept).ok()
+}
+
 /// Filename-safe, length-bounded, case-sensitive encoding of `(kind, remote,
 /// device)`: a sanitized prefix of at most 40 characters plus a 16-hex-digit
 /// hash of the full, case-sensitive identity.
