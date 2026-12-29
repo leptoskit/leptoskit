@@ -593,8 +593,8 @@ Say it once. The hand sets out from wherever the motion has it, comes down softl
 **The game moves things, and hands follow.** They do so in the same step, and never pull. To lift a basket, wait until both hands are there, and then move the basket:
 
 ```rust
-for (hand, side) in [(Hand::Left, "side_l"), (Hand::Right, "side_r")] {
-	dad.reach_for(hand, Touch::on(basket, side));
+for (hand, side) in [(Hand::Left, "handle_l"), (Hand::Right, "handle_r")] {
+	dad.reach_for(hand, Touch::on(basket, side).grip(0.012));
 }
 
 if [Hand::Left, Hand::Right].map(|hand| dad.hand(hand)) == [Reach::There; 2] {
@@ -608,20 +608,24 @@ There are four ways to say where:
 
 - `Touch::at(point)` is a place in the world.
 - `Touch::at(entity)` is where that entity is, with `.offset(metres)` for a spot on it.
-- `Touch::on(basket, "side_r")` is a named part of its model. In Blender, add an empty there. Its `-Y` axis points out of the surface, and its `+Z` axis is where the fingers go. In the file these are `+Z` and `+Y`. The hand goes along with a part that you move with `Parts3d`, such as the lid of a chest. It doesn't see a clip that moves the part.
+- `Touch::on(basket, "handle_r")` is a named part of its model. In Blender, add an empty there. Its `-Y` axis points out of the surface, and its `+Z` axis is where the fingers go. In the file these are `+Z` and `+Y`. The hand goes along with a part that you move with `Parts3d`, such as the lid of a chest. It doesn't see a clip that moves the part.
 - `Touch::on_bone(boy, "upperarm_r")` is a joint of another character. People are stepped before those who touch them, so a hand on somebody who dances is exact too.
 
 `.facing(way)` is out of the surface, against the palm, and `.pointing(way)` is where the fingers go. Leave them out, and the hand comes from the arm's side and turns whichever way is easiest for the wrist. For a point they are directions in the world. On an entity they turn with it. On a bone they are as if its owner stood upright and looked along `+Z`, so `Vec3::Y` is always the top of a shoulder.
 
 A joint is inside the body, so say with `.above(metres)` how far over it the skin or the cloth is. Measure it in Blender: select the head of the bone in Edit Mode, press Shift+S and choose _Cursor to Selected_, and compare the height of the cursor with that of the surface above it. Measure both shoulders of someone whose cloth covers only one.
 
-**The palm lies flat, and the fingers do what the motion does.** So give the hand a motion with its fingers almost straight. Fingers that are curled in the motion go into a flat wall.
+The fingers have three shapes:
+
+- `.flat()` is what you get without a word: the palm and all fingers on a flat surface.
+- `.relaxed()` rests on the heel of the hand and the fingertips.
+- `.grip(radius)` closes around a bar of that radius, in metres, as far as each finger goes. The place is then the middle of the bar. A child's shoulder is a bar of about 4.5 cm too: `shoulder.above(0.03 - 0.045).grip(0.045)`.
 
 **The chest helps when the arm is too short.** It turns by up to 20° and leans by up to 15°, for both hands at once. The hips and the feet stay where they are, so let people walk up to things. While a hand is on something, the chest belongs to the hand: who looks at something as well does it with their head and eyes. `.chest(0.0)` keeps the chest still, for someone whose other hand is at work in the motion.
 
-The joints stop where a person's do. A wrist bends by 60° to 70°, so a hand at the end of a long arm can't lie flat on a low table. It then lies on one edge of the palm. An arm goes straight to its place, and doesn't see a wall in between.
+The joints stop where a person's do. A wrist bends by 70° to 75°, so a hand at the end of a long arm can't lie flat on a very low table. It then lies on its heel, its fingertips, or its edge. An arm goes straight to its place, and doesn't see a wall in between.
 
-The bones are `upperarm_l`, `lowerarm_l`, `hand_l`, and the first one of each finger, such as `index_01_l`, or what `BodyNames::arms` says. The palm is measured from the skin of the model, so any hand will do. Reaching with both hands takes about 5 microseconds a step for each person on a Mac mini, and nothing for those who don't.
+The bones are `upperarm_l`, `lowerarm_l`, `hand_l`, `index_01_l` to `index_03_l`, and so on, or what `BodyNames::arms` says. How the palm lies and how the fingers bend is measured from the model, so any hand will do. Reaching with both hands takes about 5 microseconds a step for each person on a Mac mini, and nothing for those who don't.
 
 ### Faces
 

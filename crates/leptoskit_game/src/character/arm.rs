@@ -27,11 +27,13 @@ pub(super) const AT_EASE: f32 = 0.92;
 /// How far an elbow bends, in radians.
 const FOLDS: f32 = 150.0_f32.to_radians();
 
-/// How far a wrist bends towards the palm, towards the back of the hand, and to
+/// How far a wrist bends towards the back of the hand, towards the palm, and to
 /// either side, and how far a forearm rolls from where the palm faces the body.
-const FLEX: (f32, f32) = (-60.0_f32.to_radians(), 70.0_f32.to_radians());
+const FLEX: (f32, f32) = (-75.0_f32.to_radians(), 70.0_f32.to_radians());
 const ASIDE: f32 = 25.0_f32.to_radians();
 const ROLL: f32 = 80.0_f32.to_radians();
+/// How far it bends back without an effort. The elbow swings to spare it more.
+const BACK_AT_EASE: f32 = 60.0_f32.to_radians();
 
 /// Where an arm that reaches ahead goes, for one on the left, and where its
 /// elbow hangs: aside, up, and ahead of the chest.
@@ -50,7 +52,7 @@ const HINTS: (f32, f32) = (0.004, 0.02);
 const SWIVEL: f32 = 1.2;
 const TRIES: i8 = 6;
 const RELUCTANT: f32 = 0.35;
-/// How much worse a joint that is past its limit is than one that is near it.
+/// How much worse a joint that takes an effort is than one that is near it.
 const TOO_FAR: f32 = 30.0;
 
 /// The arms of a [`Body`].
@@ -444,17 +446,17 @@ impl Wrist {
 		}
 	}
 
-	/// How each of the three is, with its limit as 1.
+	/// How each of the three is, with 1 as the most that is no effort.
 	fn shares(self) -> [f32; 3] {
 		let flex = if self.flex < 0.0 {
-			FLEX.0.abs()
+			BACK_AT_EASE
 		} else {
 			FLEX.1
 		};
 		[self.flex / flex, self.aside / ASIDE, self.roll / ROLL]
 	}
 
-	/// How hard it is on the wrist: about 1 for one of the three at its limit.
+	/// How hard it is on the wrist: about 1 for one of the three at that point.
 	fn strain(self) -> f32 {
 		let shares = self.shares().into_iter().map(|share| {
 			let past = (share.abs() - 1.0).max(0.0);

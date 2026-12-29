@@ -67,8 +67,9 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-/// Something ahead of the right hand.
+/// Something ahead of the right hand, and its radius.
 const AHEAD: Vec3 = Vec3::new(-0.2, 1.2, 0.35);
+const HANDLE: f32 = 0.02;
 /// The same for the left hand, which is on it for so many frames and then not.
 const BESIDE: Vec3 = Vec3::new(0.2, 1.2, 0.35);
 const HOLDS: usize = 45;
@@ -106,10 +107,10 @@ fn allocations(people: usize, frames: usize) -> usize {
 		let person = app
 			.world_mut()
 			.spawn((Transform3d::IDENTITY, collider, character));
-		let ahead = Touch::at(person).offset(AHEAD);
+		let handle = Touch::at(person).offset(AHEAD).grip(HANDLE);
 
 		if let Some(character) = app.world_mut().get_component_mut::<Character>(person) {
-			character.reach_for(Hand::Right, ahead);
+			character.reach_for(Hand::Right, handle);
 		}
 	}
 

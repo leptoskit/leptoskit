@@ -54,8 +54,8 @@ pub enum Reach {
 /// fn touch(dad: &mut Character, boy: Entity, basket: Entity, post: Vec3) {
 /// 	// Flat on the side of a post that faces along +Z.
 /// 	dad.reach_for(Hand::Right, Touch::at(post).facing(Vec3::Z));
-/// 	// On the side that the basket's model calls `side_l`.
-/// 	dad.reach_for(Hand::Left, Touch::on(basket, "side_l"));
+/// 	// Around the handle that the basket's model calls `handle_l`.
+/// 	dad.reach_for(Hand::Left, Touch::on(basket, "handle_l").grip(0.012));
 /// 	// On a shoulder, 5 cm over its joint, which is where the jacket is.
 /// 	let shoulder = Touch::on_bone(boy, "upperarm_l").facing(Vec3::Y);
 /// 	dad.reach_for(Hand::Left, shoulder.above(0.05));
@@ -68,6 +68,7 @@ pub struct Touch {
 	above: f32,
 	facing: Option<Vec3>,
 	pointing: Option<Vec3>,
+	pub(super) shape: Shape,
 	pub(super) seconds: Option<f32>,
 	pub(super) chest: f32,
 }
@@ -78,6 +79,15 @@ pub(super) enum Target {
 	Entity(Entity),
 	Part(Entity, Cow<'static, str>),
 	Bone(Entity, Cow<'static, str>),
+}
+
+/// How the fingers lie.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Shape {
+	Flat,
+	Relaxed,
+	/// Closed around a bar with this radius, in metres.
+	Grip(f32),
 }
 
 impl Touch {
@@ -145,6 +155,31 @@ impl Touch {
 		self
 	}
 
+	/// Lays the hand down with its fingers straight and its palm flat, which is
+	/// what it does unless you say otherwise.
+	#[must_use]
+	pub const fn flat(mut self) -> Self {
+		self.shape = Shape::Flat;
+		self
+	}
+
+	/// Rests the hand on the heel of its palm and on its fingertips, with its
+	/// fingers a little bent.
+	#[must_use]
+	pub const fn relaxed(mut self) -> Self {
+		self.shape = Shape::Relaxed;
+		self
+	}
+
+	/// Closes the hand around a bar of this `radius`, in metres, that lies across
+	/// the palm. The place is then the middle of the bar, and
+	/// [`Self::facing`] the side of it that the palm is on.
+	#[must_use]
+	pub const fn grip(mut self, radius: f32) -> Self {
+		self.shape = Shape::Grip(radius.max(0.0));
+		self
+	}
+
 	/// Takes `seconds` for the way there and for the way back. Without this it is
 	/// between 0.3 and 0.7, by how far it is.
 	#[must_use]
@@ -169,19 +204,21 @@ impl Touch {
 			above: 0.0,
 			facing: None,
 			pointing: None,
+			shape: Shape::Flat,
 			seconds: None,
 			chest: 1.0,
 		}
 	}
 
-	/// Whether `other` is on the same thing, even if that has moved.
+	/// Whether `other` is the same hold on the same thing, even if that has
+	/// moved.
 	pub(super) fn goes_on(&self, other: &Self) -> bool {
 		let points = matches!(
 			(&self.target, &other.target),
 			(Target::Point(_), Target::Point(_))
 		);
 
-		points || self.target == other.target
+		(points || self.target == other.target) && self.shape == other.shape
 	}
 
 	/// Where that is, for a character at `from`. `None` when it is gone.
@@ -235,6 +272,7 @@ impl Touch {
 			out: self.facing.or_else(|| own.map(|own| own * Vec3::Z)),
 			along: self.pointing.or_else(|| own.map(|own| own * Vec3::Y)),
 			above: self.above,
+			size: 1.0,
 		}
 	}
 }
@@ -263,6 +301,8 @@ pub(super) struct Spot {
 	pub along: Option<Vec3>,
 	/// How far over the surface the palm is held.
 	pub above: f32,
+	/// How many of the world's metres one of the model's is.
+	pub size: f32,
 }
 
 impl Spot {
@@ -273,6 +313,7 @@ impl Spot {
 			at: to_model(from, self.at),
 			turn: from.rotation.conjugate() * self.turn,
 			above: self.above / size,
+			size,
 			..self
 		}
 	}
