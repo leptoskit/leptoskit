@@ -101,6 +101,27 @@ fn roughness(picture: &[u8]) -> f32 {
 	(squares.sum::<f32>() / (columns.len() as u32 * HEIGHT) as f32).sqrt()
 }
 
+/// How far the empty background is off at most, out of 255, where nothing in the
+/// `truth` is within `NEAR_BY` pixels of it to the left or right.
+fn furthest_off_background(picture: &[u8], truth: &[u8]) -> u8 {
+	const NEAR_BY: usize = 3;
+	let row = WIDTH as usize;
+	let reds = |of: &[u8]| -> Vec<u8> { of.iter().step_by(4).copied().collect() };
+	let [picture, truth] = [picture, truth].map(reds);
+	let background = truth[0];
+	let rows = picture.chunks(row).zip(truth.chunks(row));
+	let empty = rows.flat_map(|(shown, whole)| {
+		let around = whole.windows(2 * NEAR_BY + 1);
+		let middles = around.zip(&shown[NEAR_BY..]);
+		middles.filter(|(around, _)| around.iter().all(|level| *level == background))
+	});
+
+	empty
+		.map(|(_, shown)| shown.abs_diff(background))
+		.max()
+		.unwrap()
+}
+
 /// Whether nothing shows through any of its pixels.
 fn hides_all(picture: &[u8]) -> bool {
 	picture
@@ -491,6 +512,71 @@ fn a_quick_camera_drags_nothing_along() {
 	let smooth = stage.go(SETTLED, |stage, _| stage.step(RUN));
 	let [before, now] = stage.errors(&smooth, 0);
 	assert!(now < before * 0.9, "{before} before, and {now} now");
+}
+
+#[test]
+fn a_thin_dark_line_stays_dark_before_a_bright_sky() {
+	/// About as wide as a pixel.
+	const LINE: [f32; 3] = [0.014, 2.4, 0.014];
+	const LEAN: f32 = 0.15;
+	/// So bright that light and what is shown of it are far apart.
+	const SKY: Backdrop = Backdrop::Color([0.9, 0.9, 0.9, 1.0]);
+	const EXPOSURE: f32 = 8.0;
+	const FRAMES: u32 = 40;
+
+	let Some(gpu) = gpu() else { return };
+	// By how much the camera goes right and up in each frame, and the line right, and
+	// the least of the line that is left.
+	let moves = [
+		("a slow camera", [0.0065, 0.0], 0.0, 0.74),
+		("a camera that climbs", [0.0, 0.0065], 0.0, 0.88),
+		("a camera that goes both ways", [0.0085, 0.0065], 0.0, 0.85),
+		("a camera that runs", [RUN, 0.0], 0.0, 0.76),
+		("a line that moves", [0.0, 0.0], 0.0085, 0.72),
+	];
+
+	for (name, [right, up], pace, least) in moves {
+		let mut stage = Stage::new(gpu, AntiAliasing::OverTime);
+		stage.apply((1..MOVER.0).map(|node| Op::Remove { node: NodeId(node) }));
+		stage.apply([
+			Op::SetBackdrop(SKY),
+			Op::SetExposure(EXPOSURE),
+			Op::SetLight(Light {
+				intensity: 0.0,
+				ambient: 0.0,
+				shadow: 0.0,
+				..Light::default()
+			}),
+		]);
+
+		// In the middle of the view in the last frame.
+		let end = right * FRAMES as f32;
+		let line = |frame: f32| {
+			let lean = Quat::from_rotation_z(LEAN);
+			beside(end + (frame - FRAMES as f32) * pace).with_rotation(lean.to_array())
+		};
+		stage.spawn(MOVER, &Asset::box_mesh(LINE, grey(0.0)), line(0.0));
+
+		let smooth = stage.go(FRAMES, |stage, frame| {
+			stage.step(right);
+			stage.eye.y += up;
+			stage.at.y += up;
+			stage.put(MOVER, line(frame));
+		});
+		let truth = stage.supersampled();
+		let sky = linear(truth[0]);
+		// How much darker than the sky the pixels are that the line covers by half.
+		let darkness = |picture: &[u8]| -> f32 {
+			let pixels = picture.iter().zip(&truth).step_by(4);
+			let covered = pixels.filter(|(_, whole)| linear(**whole) < sky * 0.5);
+			covered.map(|(shown, _)| sky - linear(*shown)).sum()
+		};
+		let kept = darkness(&smooth) / darkness(&truth);
+		assert!(kept > least, "{name}: only {kept} of the line is left");
+
+		let off = furthest_off_background(&smooth, &truth);
+		assert!(off <= 1, "{name}: its trail is {off} darker than the sky");
+	}
 }
 
 #[test]

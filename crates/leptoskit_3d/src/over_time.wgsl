@@ -18,6 +18,9 @@ struct OverTime {
 
 // How many times as far from the mean as the colours around it the history may be.
 const CLOSE: f32 = 1.25;
+// How sharp the history stays where it is read between pixels. Catmull and Rom's 0.5
+// lets thin lines fade, and more than this makes edges rough.
+const SHARP: f32 = 0.7;
 // How much farther away than the middle of its neighbours a pixel is at a step, as
 // a share of its distance.
 const STEP: f32 = 0.001;
@@ -56,29 +59,47 @@ fn let_go(color: vec3<f32>) -> vec3<f32> {
 	return max(vec3<f32>(blue + free.y, free.z + rest, blue), vec3<f32>(0.0));
 }
 
-// The history between its pixels, kept sharp: a Catmull-Rom filter in five reads,
-// without its four corners, which hardly count. On a pixel it is that pixel.
+// The history between its pixels, kept sharp: a cubic filter without its four
+// corners, which hardly count. On a pixel it is that pixel.
+//
+// Light has to be held back before it is blended, not after. Halfway between a
+// bright sky and a dark twig, the sampler finds almost the sky, and each frame
+// would take a little more of the twig. So the four pixels in the middle are read
+// one by one. The pairs at the sides count for so little that the sampler may blend
+// them.
 fn sharp_history(place: vec2<f32>) -> vec4<f32> {
 	let middle = floor(place - 0.5) + 0.5;
 	let f = place - middle;
-	let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
-	let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
-	let w3 = f * f * (-0.5 + 0.5 * f);
-	let w12 = 1.0 - w0 - w3;
+	let w0 = SHARP * f * (-1.0 + f * (2.0 - f));
+	let w2 = f * (SHARP + f * (3.0 - 2.0 * SHARP + f * (SHARP - 2.0)));
+	let w3 = SHARP * f * f * (f - 1.0);
+	let w1 = 1.0 - w0 - w2 - w3;
+	let w12 = w1 + w2;
+	let nearest = middle * over_time.size.zw;
+	let a = textureSampleLevel(history, nearest_sampler, nearest, 0.0);
+	let b = textureSampleLevel(history, nearest_sampler, nearest, 0.0, vec2<i32>(1, 0));
+	let c = textureSampleLevel(history, nearest_sampler, nearest, 0.0, vec2<i32>(0, 1));
+	let d = textureSampleLevel(history, nearest_sampler, nearest, 0.0, vec2<i32>(1, 1));
+
 	let before = (middle - 1.0) * over_time.size.zw;
 	let here = (middle + w2 / w12) * over_time.size.zw;
 	let after = (middle + 2.0) * over_time.size.zw;
-	let centre = textureSampleLevel(history, linear_sampler, here, 0.0);
-	let color = held(centre.rgb) * (w12.x * w12.y)
+	let color = held(a.rgb) * (w1.x * w1.y)
+		+ held(b.rgb) * (w2.x * w1.y)
+		+ held(c.rgb) * (w1.x * w2.y)
+		+ held(d.rgb) * (w2.x * w2.y)
 		+ held(textureSampleLevel(history, linear_sampler, vec2<f32>(here.x, before.y), 0.0).rgb) * (w12.x * w0.y)
 		+ held(textureSampleLevel(history, linear_sampler, vec2<f32>(before.x, here.y), 0.0).rgb) * (w0.x * w12.y)
 		+ held(textureSampleLevel(history, linear_sampler, vec2<f32>(after.x, here.y), 0.0).rgb) * (w3.x * w12.y)
 		+ held(textureSampleLevel(history, linear_sampler, vec2<f32>(here.x, after.y), 0.0).rgb) * (w12.x * w3.y);
 	let weight = w12.x * w12.y + w12.x * (w0.y + w3.y) + w12.y * (w0.x + w3.x);
+
 	// Each read between pixels blurs a little, and the blur adds up. So such a
 	// history counts for less, by half in the middle of four pixels.
+	let across = w2 / w12;
+	let count = mix(mix(a.a, b.a, across.x), mix(c.a, d.a, across.x), across.y);
 	let between = f * (1.0 - f);
-	return vec4<f32>(color / weight, centre.a * (1.0 - between.x - between.y));
+	return vec4<f32>(color / weight, count * (1.0 - between.x - between.y));
 }
 
 @fragment
