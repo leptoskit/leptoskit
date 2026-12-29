@@ -94,6 +94,8 @@ pub(crate) enum MorphSource {
 #[derive(Default)]
 pub(crate) struct MorphSums {
 	texels: Vec<[u32; 4]>,
+	/// What they were in the last frame, if that is still wanted.
+	last: Vec<[u32; 4]>,
 	/// The part being added up.
 	sum: Vec<[[f32; 4]; 2]>,
 	uploaded: Option<Uploaded>,
@@ -107,8 +109,29 @@ struct Uploaded {
 }
 
 impl MorphSums {
-	pub fn clear(&mut self) {
+	/// Starts a frame, and keeps the last one's sums if `keeps` for
+	/// [`repeat`](Self::repeat).
+	pub fn turn(&mut self, keeps: bool) {
+		if keeps {
+			std::mem::swap(&mut self.texels, &mut self.last);
+		}
+
 		self.texels.clear();
+	}
+
+	/// Has the sum of `count` vertices from the last frame's texel `first` among
+	/// this frame's as well, and returns its first texel there.
+	pub fn repeat(&mut self, first: u32, count: u32) -> Option<u32> {
+		let start = self.texels.len();
+		let first = first as usize;
+
+		if start + count as usize > (MOST_ROWS * MORPH_WIDTH) as usize {
+			return None;
+		}
+
+		self.texels
+			.extend_from_slice(self.last.get(first..first + count as usize)?);
+		Some(start as u32)
 	}
 
 	/// Adds up a part's targets by `weights`, and returns its first texel.
@@ -271,13 +294,38 @@ mod tests {
 		}
 
 		assert_eq!(sums.texels, expected);
-		sums.clear();
+		sums.turn(false);
 		assert_eq!(
 			sums.add(&asset, &moved, range, count, &faces[1]),
 			Some(0),
 			"the next frame starts again"
 		);
 		assert_eq!(sums.texels, expected[count as usize..]);
+	}
+
+	#[test]
+	fn the_last_frame_can_be_had_again() {
+		let (asset, range, count) = bumpy(BUMPS);
+		let moved = Moved::new(&asset);
+		let mut sums = MorphSums::default();
+		let add =
+			|sums: &mut MorphSums, weight| sums.add(&asset, &moved, range, count, &[weight; BUMPS]);
+		add(&mut sums, 0.1);
+		add(&mut sums, 0.5);
+		let before = sums.texels.clone();
+
+		sums.turn(true);
+		add(&mut sums, 1.0);
+		assert_eq!(sums.repeat(count, count), Some(count));
+		assert_eq!(sums.texels.len(), before.len());
+		assert_eq!(sums.texels[count as usize..], before[count as usize..]);
+		assert_eq!(sums.repeat(2 * count, count), None, "it had no more");
+
+		let full = (MOST_ROWS * MORPH_WIDTH) as usize;
+		sums.texels.resize(full - count as usize + 1, [0; 4]);
+		assert_eq!(sums.repeat(0, count), None, "there is no room");
+		sums.texels.pop();
+		assert!(sums.repeat(0, count).is_some());
 	}
 
 	#[test]

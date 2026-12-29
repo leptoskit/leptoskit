@@ -443,6 +443,14 @@ fn hdr_renderer(gpu: &Gpu) -> Renderer {
 	renderer
 }
 
+fn smooth_over_time() -> Op {
+	Op::SetPostProcess(PostProcessConfig {
+		hdr: true,
+		anti_aliasing: crate::AntiAliasing::OverTime,
+		..Default::default()
+	})
+}
+
 fn can_simulate(gpu: &Gpu) -> bool {
 	let caps = gpu.capabilities();
 	caps.is_modern() && caps.supports_compute && caps.supports_hdr_rgba16f_render
@@ -1376,5 +1384,186 @@ fn plain_water_looks_the_same_with_hdr_and_without() {
 			let apart = plain.iter().zip(&hdr).map(|(a, b)| a.abs_diff(*b)).max();
 			assert!(apart <= Some(2), "{apart:?} apart under {sky:?}");
 		}
+	});
+}
+
+#[test]
+fn a_creek_is_finished_once_it_stands_still() {
+	const SIZE: u32 = 64;
+	const SPEED: Vec2 = Vec2::X;
+	const WAVES: f32 = 0.05;
+
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		let mut water = water.motion(SPEED, Vec2::ZERO, WAVES);
+		let mut renderer = hdr_renderer(gpu);
+		renderer.world_mut().apply([
+			smooth_over_time(),
+			Op::SetBackdrop(Backdrop::Color([0.2, 0.3, 0.4, 1.])),
+		]);
+		let texture = renderer.offscreen(SIZE, SIZE).unwrap();
+		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let target = RenderTarget::new(&view, Format::Rgba8Unorm, SIZE, SIZE);
+		let mut frame = |water: &mut Water, seconds: f32| {
+			water.advance(seconds);
+			renderer.advance(0.);
+			renderer.render_with_water(&target, water).unwrap();
+			// How many frames the last picture holds, on the water.
+			let near = SIZE * (SIZE - 4) + SIZE / 2;
+			let kept = read_half(gpu, water.hdr_scene().unwrap())[near as usize][3].abs();
+			(renderer.world().needs_frame(), kept)
+		};
+
+		for _ in 0..70 {
+			let (needs_frame, kept) = frame(&mut water, 1. / 60.);
+			assert!(needs_frame && kept < 3., "its waves go on: {kept}");
+		}
+
+		let still: Vec<_> = (0..70).map(|_| frame(&mut water, 0.)).collect();
+		let frames = still.iter().filter(|(needs_frame, _)| *needs_frame).count();
+		assert_eq!(frames, 63, "the 64th is the last: {still:?}");
+		assert!(still[69].1 > 60., "{still:?}");
+		let (needs_frame, kept) = frame(&mut water, 1. / 60.);
+		assert!(needs_frame && kept < 3., "{kept}");
+	});
+}
+
+/// No motion tells where a drop comes from. Mixed with the frames before, it
+/// would nearly vanish and leave a trail.
+#[test]
+fn drops_that_fall_are_whole_and_leave_no_trail() {
+	const SIZE: u32 = 96;
+	const CAMERA: crate::Transform = crate::Transform::from_translation(0., 0.6, 1.5);
+	/// How far drops are apart, where they set out.
+	const APART: f32 = 0.08;
+	/// The least light that is seen.
+	const FAINT: f32 = 0.02;
+
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		let mut water = water.interactions(Vec2::ZERO, 8., |_| -1.);
+		let mut renderer = hdr_renderer(gpu);
+		renderer.world_mut().apply([
+			smooth_over_time(),
+			Op::SetBackdrop(Backdrop::Color([0.2, 0.3, 0.4, 1.])),
+			Op::SetCamera {
+				transform: CAMERA,
+				fov_y: 0.3,
+				near: 0.05,
+				far: 100.,
+			},
+		]);
+		let texture = renderer.offscreen(SIZE, SIZE).unwrap();
+		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let target = RenderTarget::new(&view, Format::Rgba8Unorm, SIZE, SIZE);
+		// How bright each pixel above the horizon is, where only drops are.
+		let frame = |renderer: &mut Renderer, water: &mut Water, seconds: f32| -> Vec<f32> {
+			water.advance(seconds);
+			renderer.render_with_water(&target, water).unwrap();
+			let picture = read_half(gpu, water.hdr_scene().unwrap());
+			let above = picture.iter().take((SIZE * SIZE / 2 - SIZE) as usize);
+			above.map(|pixel| pixel[1]).collect()
+		};
+
+		for drop in 0..12 {
+			let x = ((drop % 4) as f32 - 1.5) * APART;
+			assert!(water.drip(Vec3::new(x, 0.75, 0.), Vec3::ZERO, 0.006));
+			frame(&mut renderer, &mut water, 1. / 60.);
+		}
+
+		let mixed = frame(&mut renderer, &mut water, 1. / 60.);
+		renderer.cut();
+		let alone = frame(&mut renderer, &mut water, 0.);
+		renderer
+			.world_mut()
+			.apply([Op::SetPostProcess(PostProcessConfig {
+				hdr: true,
+				..Default::default()
+			})]);
+		let plain = frame(&mut renderer, &mut water, 0.);
+		let [now, whole, plain] =
+			[&mixed, &alone, &plain].map(|picture| picture.iter().sum::<f32>());
+		assert!(whole > 5. && now > whole * 0.8, "{now} of {whole}");
+		assert!(
+			(whole / plain - 1.).abs() < 0.2,
+			"{whole}, and {plain} without"
+		);
+
+		// The two are shifted by less than a pixel.
+		let side = SIZE as usize;
+		let near =
+			|at: usize| [0, 1, side - 1, side, side + 1].map(|by| [at.saturating_sub(by), at + by]);
+		let lit = |at: usize| alone.get(at).is_some_and(|light| *light > FAINT);
+		let trail = (0..mixed.len())
+			.filter(|at| mixed[*at] > FAINT && !near(*at).as_flattened().iter().any(|at| lit(*at)));
+		let trail: Vec<_> = trail.map(|at| (at % side, at / side, mixed[at])).collect();
+		assert!(trail.is_empty(), "it leaves a trail: {trail:?}");
+	});
+}
+
+/// Water is always on the move, so nothing tells what has only just come out from
+/// behind something.
+#[test]
+fn what_passes_in_front_of_water_leaves_no_trail() {
+	use crate::{NodeId, Transform};
+	const SIZE: u32 = 96;
+	const CAMERA: Transform = Transform::from_translation(0., 1.5, 2.);
+	/// Where it is at first, and how far it goes in a frame.
+	const START: Vec3 = Vec3::new(-0.5, 2.5, -5.);
+	const PACE: f32 = 0.05;
+
+	with_water(|gpu, mut water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		let mut renderer = post_and_mover(gpu);
+		renderer.world_mut().apply([
+			smooth_over_time(),
+			Op::SetBackdrop(Backdrop::Color([0., 0., 0., 1.])),
+			Op::SetLight(crate::Light {
+				intensity: 0.,
+				ambient: 0.,
+				shadow: 0.,
+				..Default::default()
+			}),
+			Op::Remove { node: NodeId(1) },
+			Op::SetCamera {
+				transform: CAMERA,
+				fov_y: 0.7,
+				near: 0.05,
+				far: 100.,
+			},
+		]);
+		let texture = renderer.offscreen(SIZE, SIZE).unwrap();
+		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let target = RenderTarget::new(&view, Format::Rgba8Unorm, SIZE, SIZE);
+
+		// It glows, goes right by a pixel in each frame, and stands on the water.
+		for step in 0..24 {
+			renderer.world_mut().apply([Op::SetTransform {
+				node: NodeId(2),
+				transform: Transform::from_translation(
+					START.x + step as f32 * PACE,
+					START.y,
+					START.z,
+				),
+			}]);
+			renderer.advance(1. / 60.);
+			water.advance(1. / 60.);
+			renderer.render_with_water(&target, &mut water).unwrap();
+		}
+
+		let picture = read_half(gpu, water.hdr_scene().unwrap());
+		let row: Vec<_> = picture[60 * SIZE as usize..].iter().map(|c| c[1]).collect();
+		assert!(row[50] > 7., "it is here: {}", row[50]);
+		let trail = &row[24..45];
+		assert!(trail.iter().all(|light| *light < 0.01), "{trail:?}");
 	});
 }

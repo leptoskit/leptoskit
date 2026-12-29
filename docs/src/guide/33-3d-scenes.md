@@ -198,7 +198,7 @@ A model loaded by several scenes, or spawned many times, is read and uploaded to
 
 ## How it draws
 
-Each frame lights the scene with one directional light and a soft studio environment, puts a soft shadow under each model, and tonemaps the result so bright highlights roll off rather than clip. Ink lines draw in their own colour, untouched by exposure and tonemapping, in the same pass as the models. Edges are smoothed with 4× multisampling. Where the view is transparent, what is behind it shows through.
+Each frame lights the scene with one directional light and a soft studio environment, puts a soft shadow under each model, and tonemaps the result so bright highlights roll off rather than clip. Ink lines draw in their own colour, untouched by exposure and tonemapping, in the same pass as the models. Edges are smoothed with 4× multisampling, and so are the leaves and hair that a texture cuts out, unless the view is transparent. Where the view is transparent, what is behind it shows through.
 
 `Op::SetBackdrop` chooses what is behind the models: nothing (`Backdrop::Transparent`, the default), a colour, or `Backdrop::Camera`. On iOS and Android the camera backdrop is the live camera picture while an [`xr` session](34-augmented-reality.md#draw-over-the-camera) runs, drawn from the session's viewpoint; without one it is transparent.
 

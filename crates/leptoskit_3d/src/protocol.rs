@@ -830,6 +830,23 @@ impl Default for AutoExposureConfig {
 	}
 }
 
+/// How edges are smoothed, and hair and leaves that a texture cuts out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum AntiAliasing {
+	/// From four samples for each pixel, within one frame.
+	#[default]
+	Samples = 0,
+	/// From one sample for each pixel, in another place in every frame. Each
+	/// frame is mixed with the ones before it, which follow whatever moves.
+	///
+	/// It smooths shading, shadows, and cut-out textures too, and works with
+	/// water. It needs [`PostProcessConfig::is_active`], one view that fills the
+	/// target, and a background that hides all behind it. Other pictures are
+	/// drawn with [`Self::Samples`].
+	OverTime = 1,
+}
+
 /// HDR post-processing pipeline settings (Render Graph on `RenderTier::Modern`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PostProcessConfig {
@@ -842,6 +859,8 @@ pub struct PostProcessConfig {
 	pub bloom: BloomConfig,
 	/// GPU log-luminance histogram auto-exposure.
 	pub auto_exposure: AutoExposureConfig,
+	/// How edges are smoothed.
+	pub anti_aliasing: AntiAliasing,
 }
 
 impl PostProcessConfig {
@@ -2082,6 +2101,7 @@ impl Op {
 					cfg.auto_exposure.adaptation_speed_down,
 					cfg.auto_exposure.key_value,
 				]);
+				writer.u8(cfg.anti_aliasing as u8);
 			}
 			Self::SetPunctualLights(lights) => {
 				writer.u8(SET_PUNCTUAL_LIGHTS);
@@ -2334,9 +2354,17 @@ impl Op {
 					adaptation_speed_down,
 					key_value,
 				] = reader.floats()?;
+
+				let anti_aliasing = match reader.u8()? {
+					0 => AntiAliasing::Samples,
+					1 => AntiAliasing::OverTime,
+					_ => return Err(DecodeError("an unknown kind of anti-aliasing")),
+				};
+
 				Self::SetPostProcess(PostProcessConfig {
 					hdr,
 					tonemap,
+					anti_aliasing,
 					bloom: BloomConfig {
 						enabled: bloom_enabled,
 						threshold,

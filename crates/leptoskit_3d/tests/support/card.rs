@@ -241,20 +241,32 @@ fn untoned(mapped: [f32; 3]) -> [f32; 3] {
 	mapped.map(|channel| channel + offset)
 }
 
+// The curve of sRGB: a line for the darkest values, and a power for the rest.
+const LINE_END: f32 = 0.040_45;
+const LINE_SLOPE: f32 = 12.92;
+const LINE_OFFSET: f32 = 0.055;
+const POWER: f32 = 2.4;
+
 /// The light an sRGB value stands for.
 pub fn linear(value: u8) -> f32 {
-	const LINE_END: f32 = 0.040_45;
-	const LINE_SLOPE: f32 = 12.92;
-	const OFFSET: f32 = 0.055;
-	const POWER: f32 = 2.4;
-
 	let value = f32::from(value) / 255.0;
 
 	if value <= LINE_END {
 		value / LINE_SLOPE
 	} else {
-		((value + OFFSET) / (1.0 + OFFSET)).powf(POWER)
+		((value + LINE_OFFSET) / (1.0 + LINE_OFFSET)).powf(POWER)
 	}
+}
+
+/// The sRGB value that stands for a light.
+pub fn encoded(light: f32) -> u8 {
+	let value = if light <= LINE_END / LINE_SLOPE {
+		light * LINE_SLOPE
+	} else {
+		light.powf(1.0 / POWER) * (1.0 + LINE_OFFSET) - LINE_OFFSET
+	};
+
+	(value * 255.0).round() as u8
 }
 
 pub fn draw(gpu: &Gpu, card: &Arc<Asset>, view: &View, light: Light, size: u32) -> Drawn {

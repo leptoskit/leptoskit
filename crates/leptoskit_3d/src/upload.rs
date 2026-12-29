@@ -125,6 +125,8 @@ impl GroundUniform {
 pub(crate) struct GpuMaterial {
 	/// Its factors and its own textures.
 	pub bind_group: wgpu::BindGroup,
+	/// Whether its texture cuts parts of it out.
+	pub masked: bool,
 	/// What it binds instead to draw as ground, if it is that.
 	pub ground: Option<wgpu::BindGroup>,
 }
@@ -557,6 +559,7 @@ impl GpuAsset {
 				resource: wgpu::BindingResource::TextureView(spread),
 			});
 			materials.push(GpuMaterial {
+				masked: matches!(material.alpha, AlphaMode::Mask(_)),
 				bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
 					label: Some("leptoskit_3d material"),
 					layout: &shared.material_layout,

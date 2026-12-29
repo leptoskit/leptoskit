@@ -412,6 +412,8 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
 		color = linear_to_srgb(color);
 	}
 	let bloom_peak = max(bloom_added.r, max(bloom_added.g, bloom_added.b));
-	let out_alpha = clamp(max(hdr.a, min(bloom_peak, 1.0)), 0.0, 1.0);
+	// A picture mixed over time has no holes, and counts its frames here, from 1 or
+	// from -1 down.
+	let out_alpha = clamp(max(abs(hdr.a), min(bloom_peak, 1.0)), 0.0, 1.0);
 	return vec4<f32>(color, out_alpha);
 }

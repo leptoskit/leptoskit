@@ -334,7 +334,26 @@ app.add_fn(Stage::FixedUpdate, "splash", |world| {
 - A world has one water, and it reaches the horizon. Keep the ground above its level where it should stay dry.
 - Without `hdr`, or with WebGL2, the water is plain: it mirrors only the sky, and nothing disturbs it.
 - The scene is drawn without its water while the camera is below the surface, or has no perspective.
-- For now, edges in a scene with water are not smoothed.
+- Edges in a scene with water are only smoothed [over time](#smooth-edges-hair-and-leaves).
+
+### Smooth edges, hair, and leaves
+
+A beard, a net, or a thatched roof is made of things thinner than a pixel. They break up into dots, and the dots flicker as the camera moves. Four samples in each pixel, which a scene has by default, help with edges but not with everything, and there are none in a scene with water. Mix each frame with the ones before it instead:
+
+```rust
+use leptoskit::game::Render3dSettings;
+use leptoskit::game::leptoskit_3d::AntiAliasing;
+
+let settings = world.get_or_insert_default::<Render3dSettings>();
+settings.post_process.hdr = true;
+settings.post_process.anti_aliasing = AntiAliasing::OverTime;
+```
+
+Every frame then looks at another place in each pixel. Where the picture stands still, 64 frames add up to 64 samples. Where something moves, the last 16 follow it.
+
+- It costs about 1 ms a frame at 2560×1440 on an M4 in a scene with water. Without water it is cheaper than the four samples it replaces.
+- A hair much thinner than a pixel still fades a little while it moves.
+- It works in a window, and in a browser with WebGPU. With WebGL2, with a relief-print style, and where the view is transparent, a scene keeps its four samples.
 
 ### Match a picture from Blender
 

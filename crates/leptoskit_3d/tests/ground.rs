@@ -527,6 +527,9 @@ fn ground_draws_in_every_way_a_model_can() {
 		..ShadowConfig::default()
 	});
 
+	// Where nothing shows through the picture, a mask covers samples.
+	let backdrop = Op::SetBackdrop(Backdrop::Color([0.0, 0.0, 0.0, 1.0]));
+
 	for kind in [
 		"",
 		r#","alphaMode":"BLEND""#,
@@ -541,6 +544,7 @@ fn ground_draws_in_every_way_a_model_can() {
 			vec![],
 			vec![lamp.clone()],
 			vec![mirrored.clone()],
+			vec![backdrop.clone()],
 			vec![casting.clone(), lamp.clone()],
 		] {
 			let drawn = draw_after(gpu, &card, &above(), noon(), &ops, SIDE);

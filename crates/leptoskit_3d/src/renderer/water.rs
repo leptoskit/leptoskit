@@ -40,7 +40,7 @@ impl Renderer {
 		height: u32,
 		water: &mut Water,
 	) -> Result<Vec<u8>, Error> {
-		self.draw_to_rgba(width, height, Output::Surface(water))
+		self.draw_to_rgba(width, height, Some(water))
 	}
 
 	/// Whether `water` can be drawn from where the scene's camera is: above the
@@ -195,6 +195,8 @@ pub struct Water {
 	strokes: Vec<Impact>,
 	field: Option<Field>,
 	targets: Option<Targets>,
+	/// Whether anything but the camera changed between the last two frames.
+	is_new: bool,
 }
 
 impl Default for Water {
@@ -253,6 +255,7 @@ impl Water {
 			quality: Quality::Full,
 			optics: Optics::TIDAL_CREEK,
 			targets: None,
+			is_new: true,
 			field: None,
 			spray: Vec::with_capacity(SPRAY_LIMIT),
 			drips: Vec::new(),
@@ -512,6 +515,10 @@ impl Water {
 
 	/// The last linear scene colour, before the display transform.
 	/// Read it before rendering the next frame, which can reuse the texture.
+	///
+	/// With [`AntiAliasing::OverTime`](crate::AntiAliasing::OverTime) it is mixed
+	/// with the frames before it. Its alpha then counts those, and is negative
+	/// where something moved by itself.
 	pub fn hdr_scene(&self) -> Option<&wgpu::TextureView> {
 		self.hdr_scene.as_ref()
 	}
@@ -626,6 +633,10 @@ impl ScenePass for Water {
 		[self.level, self.high_mark.max(self.level)]
 	}
 
+	fn is_new(&self) -> bool {
+		self.is_new
+	}
+
 	/// A planar reflection needs a second view with the bed clipped away.
 	fn extra_view(
 		&self,
@@ -738,6 +749,14 @@ impl ScenePass for Water {
 
 		gpu.queue()
 			.write_buffer(&targets.surface.uniform, 0, bytemuck::bytes_of(&params));
+		let unseen = Params {
+			inverse: Mat4::ZERO,
+			projection: Mat4::ZERO,
+			mirror: Mat4::ZERO,
+			..params
+		};
+		let last = targets.last.replace(unseen);
+		self.is_new = last.is_none_or(|last| last != unseen);
 		let mut state = 0;
 
 		match (&mut self.field, &mut targets.surface.sim) {
@@ -805,7 +824,7 @@ impl ScenePass for Water {
 			.filter(|_| key.3.is_some())
 			.and_then(|s| s.ready(gpu));
 		let strip = banks.as_ref().map(|strip| &strip.layout);
-		pass.set_pipeline(targets.surface.pipeline(gpu, sun, strip));
+		pass.set_pipeline(targets.surface.pipeline(gpu, sun, strip, frame.smooths));
 
 		if let Some(strip) = &banks {
 			pass.set_bind_group(2, &strip.group, &[]);
@@ -827,10 +846,19 @@ impl ScenePass for Water {
 		pass.set_bind_group(1, frame.globals, &[0]);
 		pass.draw(0..3 * (1 + triangles), 0..1);
 	}
+
+	fn smoothed(&mut self, picture: &wgpu::TextureView) {
+		self.hdr_scene = Some(picture.clone());
+	}
+
+	fn depth(&self) -> Option<&wgpu::TextureView> {
+		let targets = self.targets.as_ref()?;
+		Some(&targets.scene.attachments.depth)
+	}
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Zeroable, bytemuck::Pod)]
 struct Params {
 	inverse: Mat4,
 	projection: Mat4,
@@ -867,6 +895,8 @@ struct Targets {
 	key: TargetKey,
 	scene: SampledScene,
 	reflection: SampledScene,
+	/// What the last frame's surface looked like from anywhere.
+	last: Option<Params>,
 	/// For a panorama and for the scene's sky, each from its first use.
 	bindings: [std::sync::OnceLock<[wgpu::BindGroup; 2]>; 2],
 	surface: Surface,
@@ -882,8 +912,9 @@ struct Surface {
 	mirrors: Option<Reflection>,
 	layout: wgpu::BindGroupLayout,
 	/// Without the sun's shadow maps and with them, then the same with
-	/// surroundings, each from its first use.
-	pipelines: [Option<wgpu::RenderPipeline>; 4],
+	/// surroundings, and then all four for a picture that is mixed with the ones
+	/// before it. Each is made at its first use.
+	pipelines: [Option<wgpu::RenderPipeline>; 8],
 	/// The lattice that every band of noise is read from.
 	noise: Option<(wgpu::TextureView, wgpu::Sampler)>,
 	uniform: wgpu::Buffer,
@@ -1006,6 +1037,7 @@ fn surface_pipeline(
 	inputs: &wgpu::BindGroupLayout,
 	shadows: Option<&wgpu::BindGroupLayout>,
 	surroundings: Option<&wgpu::BindGroupLayout>,
+	smooths: bool,
 ) -> wgpu::RenderPipeline {
 	let device = gpu.device();
 	let groups = [
@@ -1056,6 +1088,20 @@ fn surface_pipeline(
 		label: Some("water"),
 		source: wgpu::ShaderSource::Wgsl(source.into()),
 	});
+	let smooths_constant = [("SMOOTHS", f64::from(u8::from(smooths)))];
+	let constants = if mirrors.is_some() {
+		&smooths_constant[..]
+	} else {
+		&[]
+	};
+	let blend = if smooths {
+		wgpu::BlendState {
+			alpha: wgpu::BlendComponent::REPLACE,
+			..wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+		}
+	} else {
+		wgpu::BlendState::ALPHA_BLENDING
+	};
 	device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 		label: Some("water"),
 		layout: Some(&layout),
@@ -1075,12 +1121,13 @@ fn surface_pipeline(
 			} else {
 				"fs"
 			}),
-			compilation_options: wgpu::PipelineCompilationOptions::default(),
+			compilation_options: wgpu::PipelineCompilationOptions {
+				constants,
+				..Default::default()
+			},
 			targets: &[Some(wgpu::ColorTargetState {
 				format,
-				blend: mirrors
-					.is_some()
-					.then_some(wgpu::BlendState::ALPHA_BLENDING),
+				blend: mirrors.is_some().then_some(blend),
 				write_mask: wgpu::ColorWrites::ALL,
 			})],
 		}),
@@ -1096,17 +1143,21 @@ impl Surface {
 	}
 
 	/// The pipeline for a scene whose shadow maps are laid out as `sun` and its
-	/// surroundings as `strip`, where it has any.
+	/// surroundings as `strip`, where it has any. If the picture is mixed with the
+	/// ones before it, `smooths`, its alpha says how much of them each pixel takes.
 	fn pipeline(
 		&mut self,
 		gpu: &Gpu,
 		sun: Option<&wgpu::BindGroupLayout>,
 		strip: Option<&wgpu::BindGroupLayout>,
+		smooths: bool,
 	) -> &wgpu::RenderPipeline {
 		let kind = (self.format, self.mirrors);
-		let index = usize::from(sun.is_some()) + 2 * usize::from(strip.is_some());
+		let index = usize::from(sun.is_some())
+			+ 2 * usize::from(strip.is_some())
+			+ 4 * usize::from(smooths);
 		self.pipelines[index]
-			.get_or_insert_with(|| surface_pipeline(gpu, kind, &self.layout, sun, strip))
+			.get_or_insert_with(|| surface_pipeline(gpu, kind, &self.layout, sun, strip, smooths))
 	}
 
 	fn new(gpu: &Gpu, key: TargetKey, field: Option<&Field>) -> Self {
@@ -1144,7 +1195,7 @@ impl Surface {
 			format: key.2,
 			mirrors: key.3,
 			layout: surface_layout(device, key.3.is_none()),
-			pipelines: [const { None }; 4],
+			pipelines: [const { None }; 8],
 			noise,
 			uniform,
 			sampler,
@@ -1160,6 +1211,7 @@ impl Targets {
 			key,
 			scene: SampledScene::new(gpu, key.0, key.2, true),
 			reflection: SampledScene::new(gpu, key.1, key.2, false),
+			last: None,
 			bindings: Default::default(),
 			surface,
 		}

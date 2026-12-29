@@ -47,6 +47,7 @@ use crate::protocol::Backdrop;
 use crate::protocol::Blend;
 use crate::protocol::EnvironmentProbe;
 use crate::protocol::Ink;
+use crate::protocol::NodeId;
 use crate::protocol::Print;
 use crate::protocol::PrintMode;
 use crate::protocol::PrintOverride;
@@ -61,6 +62,11 @@ use crate::upload::*;
 use crate::world::World;
 use kept::Kept;
 
+mod moved;
+use moved::Moved;
+mod over_time;
+use over_time::Drawn;
+use over_time::OverTime;
 mod sampled_scene;
 use sampled_scene::{SampledScene, scene_texture};
 mod surroundings;
@@ -73,11 +79,25 @@ enum Output<'a> {
 	Strip(surroundings::Selection<'a>),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> Output<'a> {
+	/// The camera's view, with `water` where there is any.
+	fn with(water: &'a mut Option<&mut water::Water>) -> Self {
+		match water {
+			Some(water) => Self::Surface(*water),
+			None => Self::View,
+		}
+	}
+}
+
 // A pass which needs sampleable colour and depth before post-processing.
 // A second camera, if any, shares the frame's uploads and pipeline set.
 trait ScenePass {
 	/// Water level and receding wet line, in world metres.
 	fn shore(&self) -> [f32; 2];
+
+	/// Whether what it last recorded differs from what it recorded before.
+	fn is_new(&self) -> bool;
 
 	fn extra_view(
 		&self,
@@ -100,6 +120,11 @@ trait ScenePass {
 		hdr: bool,
 		profiler: Option<&mut GpuTimestampProfiler>,
 	);
+	/// The depth of the scene it drew last.
+	fn depth(&self) -> Option<&wgpu::TextureView>;
+
+	/// Takes the frame's picture once it's mixed with the ones before it.
+	fn smoothed(&mut self, picture: &wgpu::TextureView);
 }
 
 /// The most views one target may have.
@@ -275,7 +300,7 @@ pub struct FrameStats {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GlobalsUniform {
 	view_projection: [[f32; 4]; 4],
 	view: [[f32; 4]; 4],
@@ -296,6 +321,8 @@ pub(crate) struct GlobalsUniform {
 	air: [f32; 4],
 	/// A pixel's direction in the world, as a matrix from `[x, y, 1]`.
 	sky_rays: [[f32; 4]; 3],
+	/// How far patterns move on in this frame, then nothing.
+	pattern: [f32; 4],
 }
 
 /// A view's style, as the shader's `style`, `shade`, `ink`, `ink_noise`,
@@ -621,6 +648,28 @@ struct Item {
 	record: InstanceRecord,
 }
 
+impl Item {
+	/// A draw of it alone, whose record is the one at `index`.
+	fn draw(&self, index: u32) -> Draw {
+		Draw {
+			view_mask: self.view_mask,
+			variant: self.variant,
+			asset: self.asset,
+			material: self.material,
+			first_index: self.first_index,
+			index_count: self.index_count,
+			vertex_offset: self.vertex_offset,
+			ink_offset: self.ink_offset,
+			outlined: self.outlined,
+			knockout: self.knockout,
+			stencil_ref: self.stencil_ref,
+			skin_offset: self.skin_offset,
+			morphs: self.morphs,
+			instances: index..index + 1,
+		}
+	}
+}
+
 struct Draw {
 	view_mask: u8,
 	variant: Variant,
@@ -639,6 +688,15 @@ struct Draw {
 	stencil_ref: u8,
 	morphs: MorphSource,
 	instances: std::ops::Range<u32>,
+}
+
+impl Draw {
+	/// Whether its material cuts parts of it out. Ground's never does.
+	fn is_masked(&self, assets: &[Arc<GpuAsset>]) -> bool {
+		!self.variant.blend
+			&& self.variant.matter != Matter::Ground
+			&& assets[self.asset].materials[self.material].masked
+	}
 }
 
 /// Shared resources and toggles passed into each render pass of one frame.
@@ -662,6 +720,8 @@ struct FramePass<'a> {
 	shadow_count: u32,
 	use_stencil: bool,
 	occluded: bool,
+	/// Whether the picture is mixed with the ones before it.
+	smooths: bool,
 }
 
 /// How large things look in one view: its view matrix, its focal length in
@@ -772,12 +832,15 @@ impl Sight<'_> {
 /// A mesh node of a model borrowed directly from [`World`] (zero per-frame
 /// allocations or clones).
 struct Part<'a> {
+	id: NodeId,
 	asset: &'a crate::asset::Asset,
 	instance: &'a crate::world::Instance,
 	pose: &'a crate::animation::Pose,
 	index: usize,
 	slot: usize,
 	joints: u32,
+	/// The same for the last frame, while frames are mixed over time.
+	last_joints: u32,
 	skinned_bounds: Option<Aabb>,
 	skin_mirrored: Option<bool>,
 	figure: u32,
@@ -797,7 +860,7 @@ struct Figure {
 /// or `id` itself. A weapon attached to a hand shares its wielder's stencil
 /// reference, with no paper seam between them, while a model spawned under
 /// another (a figure on a stage) is a figure of its own.
-fn figure_root(world: &World, id: crate::protocol::NodeId) -> crate::protocol::NodeId {
+fn figure_root(world: &World, id: NodeId) -> NodeId {
 	let mut figure = id;
 	let mut cursor = id;
 
@@ -999,12 +1062,12 @@ struct FrameScratch {
 	/// This frame's figures under a knockout style, in the order met, and
 	/// each figure's index by its root node.
 	figures: Vec<Figure>,
-	figure_index: HashMap<crate::protocol::NodeId, u32>,
+	figure_index: HashMap<NodeId, u32>,
 	shadow_records: Vec<ShadowRecord>,
 	/// The uploaded assets this frame draws, which [`Item::asset`] indexes.
 	assets: Vec<Arc<GpuAsset>>,
 	asset_index: HashMap<usize, usize>,
-	ids: Vec<crate::protocol::NodeId>,
+	ids: Vec<NodeId>,
 	joints: Vec<Mat4>,
 	/// The morph targets of parts with many at work, such as faces.
 	morph_sums: MorphSums,
@@ -1017,6 +1080,8 @@ struct FrameScratch {
 	kept: Kept,
 	/// Whether this frame is drawn from `kept`.
 	keeps: bool,
+	/// What moved by itself since the last frame.
+	moved: Moved,
 	/// Works everything out in every frame, to compare with.
 	#[cfg(test)]
 	keeps_nothing: bool,
@@ -1138,11 +1203,17 @@ impl FrameScratch {
 			self.kept.forget();
 			self.assets.clear();
 			self.asset_index.clear();
+			self.moved.look_through(world);
 		} else if !self.follow(world, shared, gpu, views, casts) {
+			self.moved.rest();
 			return false;
+		} else {
+			self.moved.is_new = true;
 		}
 
 		let world = &*world;
+		let follows = self.moved.on && selection.is_none();
+		self.moved.turn(&mut self.texels, follows);
 		self.items.clear();
 		self.texels.clear();
 		self.print_extras.clear();
@@ -1150,7 +1221,7 @@ impl FrameScratch {
 		self.figure_index.clear();
 		self.shadow_records.clear();
 		self.casters.clear();
-		self.morph_sums.clear();
+		self.morph_sums.turn(follows);
 		self.culled = 0;
 
 		// Texel 0 is never a valid offset, so a zeroed record reads nothing.
@@ -1222,15 +1293,7 @@ impl FrameScratch {
 			};
 
 			let bounds = self.build_model(
-				shared,
-				gpu,
-				asset,
-				instance,
-				pose,
-				world.time,
-				&sight,
-				figure,
-				selection.map(|include| (id, include)),
+				shared, gpu, id, asset, instance, pose, world.time, &sight, figure, selection,
 			);
 
 			if instance.cast_shadow
@@ -1272,13 +1335,14 @@ impl FrameScratch {
 		&mut self,
 		shared: &Shared,
 		gpu: &Gpu,
+		id: NodeId,
 		asset: &Arc<crate::asset::Asset>,
 		instance: &crate::world::Instance,
 		pose: &crate::animation::Pose,
 		time: f64,
 		sight: &Sight<'_>,
 		figure: u32,
-		selection: Option<(crate::NodeId, surroundings::Selection<'_>)>,
+		selection: Option<surroundings::Selection<'_>>,
 	) -> Aabb {
 		let slot = self.asset_slot(shared, gpu, asset);
 		let mut bounds = Aabb::EMPTY;
@@ -1290,7 +1354,7 @@ impl FrameScratch {
 
 			if instance.hidden[index]
 				|| instance.overrides[index].opacity <= 0.0
-				|| selection.is_some_and(|(id, include)| !include(id, &node.name))
+				|| selection.is_some_and(|include| !include(id, &node.name))
 			{
 				continue;
 			}
@@ -1314,15 +1378,22 @@ impl FrameScratch {
 				} else {
 					(NONE, None, None)
 				};
+			let last_joints = if joints != NONE && self.moved.on {
+				self.push_last_joints(id, index)
+			} else {
+				NONE
+			};
 
 			for primitive in &asset.meshes[mesh].primitives {
 				let part = Part {
+					id,
 					asset,
 					instance,
 					pose,
 					index,
 					slot,
 					joints,
+					last_joints,
 					skinned_bounds,
 					skin_mirrored,
 					figure,
@@ -1387,6 +1458,17 @@ impl FrameScratch {
 			NONE => (NONE, MorphSource::None),
 			header => (header, MorphSource::Asset),
 		}
+	}
+
+	/// What a part's material is made of. Prints are drawn from flat colours, not
+	/// from what is on the ground.
+	fn matter(&self, part: &Part<'_>, material: usize, sight: &Sight<'_>) -> Matter {
+		if sight.print.is_some() {
+			return Matter::Ordinary;
+		}
+
+		let uploaded = &self.assets[part.slot].materials[material];
+		Matter::of(&part.asset.materials[material], uploaded)
 	}
 
 	/// Adds one primitive's draw unless no view sees it, and its shadow unless
@@ -1533,22 +1615,15 @@ impl FrameScratch {
 			figure.knockout = true;
 		}
 
-		// Prints are drawn from flat colours, not from what is on the ground.
-		let matter = if sight.print.is_some() {
-			Matter::Ordinary
-		} else {
-			let uploaded = &self.assets[part.slot].materials[primitive.material];
-			Matter::of(material, uploaded)
-		};
-
-		self.items.push(Item {
+		let item = Item {
 			view_mask,
 			variant: Variant {
-				matter,
+				matter: self.matter(part, primitive.material, sight),
 				skinned,
 				blend,
 				double_sided: material.double_sided,
 				mirrored,
+				covers_samples: false,
 			},
 			asset: part.slot,
 			material: primitive.material,
@@ -1571,8 +1646,13 @@ impl FrameScratch {
 			batchable: !skinned && morph == NONE,
 			depth: sight.depth(&bounds),
 			record,
-		});
+		};
 
+		if self.moved.on && !blend {
+			self.trace(part, &item);
+		}
+
+		self.items.push(item);
 		bounds
 	}
 
@@ -1659,22 +1739,7 @@ impl FrameScratch {
 			return;
 		}
 
-		self.draws.push(Draw {
-			view_mask: item.view_mask,
-			variant: item.variant,
-			asset: item.asset,
-			material: item.material,
-			first_index: item.first_index,
-			index_count: item.index_count,
-			vertex_offset: item.vertex_offset,
-			ink_offset: item.ink_offset,
-			outlined: item.outlined,
-			knockout: item.knockout,
-			stencil_ref: item.stencil_ref,
-			skin_offset: item.skin_offset,
-			morphs: item.morphs,
-			instances: index..index + 1,
-		});
+		self.draws.push(item.draw(index));
 	}
 }
 
@@ -1727,6 +1792,8 @@ pub struct Renderer {
 	frames: u64,
 	hdr_post: Option<HdrPostProcessor>,
 	hdr_post_checked: bool,
+	/// What frames are mixed with, while they are.
+	over_time: Option<OverTime>,
 	modern_lighting: Option<ModernLightingState>,
 	modern_lighting_checked: bool,
 	/// What draws shadow maps, on its way from the thread that compiles it.
@@ -1790,6 +1857,7 @@ impl Renderer {
 			frames: 0,
 			hdr_post: None,
 			hdr_post_checked: false,
+			over_time: None,
 			modern_lighting: None,
 			modern_lighting_checked: false,
 			#[cfg(not(target_arch = "wasm32"))]
@@ -1985,7 +2053,7 @@ impl Renderer {
 		target: &RenderTarget<'_>,
 		output: Output<'_>,
 	) -> Result<FrameStats, Error> {
-		let (effect, selection) = match output {
+		let (mut effect, selection) = match output {
 			Output::View => (None, None),
 			Output::Surface(surface) => (Some(surface), None),
 			Output::Strip(include) => (None, Some(include)),
@@ -2063,6 +2131,8 @@ impl Renderer {
 		}
 
 		let views = &view_buf[..count];
+		let smooths = use_hdr_post && self.can_smooth_over_time(target);
+		self.scratch.moved.begin(smooths);
 		let scene_format = if use_hdr_post {
 			wgpu::TextureFormat::Rgba16Float
 		} else {
@@ -2100,6 +2170,31 @@ impl Renderer {
 			self.scratch.morph_sums.upload(&self.gpu, &self.shared);
 		}
 
+		if smooths {
+			self.over_time
+				.get_or_insert_with(|| OverTime::new(&self.gpu));
+		} else if selection.is_none() {
+			self.over_time = None;
+		}
+
+		let over_time = self
+			.over_time
+			.as_mut()
+			.filter(|_| smooths)
+			.map(|over_time| over_time.begin(&self.gpu, &views[0]));
+		// Nothing but the picture is shifted. What is culled, kept, and shaded by
+		// follows the view itself, and stays as it is while that stands still.
+		let mut drawn_buf = view_buf;
+
+		if let Some(frame) = &over_time {
+			for view in &mut drawn_buf[..count] {
+				*view = over_time::shifted(view, frame.shift);
+			}
+		}
+
+		let drawn_views = &drawn_buf[..count];
+		let phase = over_time.as_ref().map_or(0.0, |frame| frame.phase);
+
 		// When real Cascaded Shadow Maps are active, skip the fake ground disc.
 		let shadow_count = if self.shadow_config.enabled || selection.is_some() {
 			0
@@ -2107,13 +2202,6 @@ impl Renderer {
 			self.upload_shadows()
 		};
 
-		self.write_globals(
-			target,
-			views,
-			scene_format,
-			use_hdr_post || selection.is_some(),
-			effect.as_ref().map(|pass| pass.shore()),
-		);
 		let light = self.light();
 		let exposure = self.exposure();
 		// The style alone decides, so the attachments and the pipeline set
@@ -2127,11 +2215,27 @@ impl Renderer {
 			_ => None,
 		};
 
-		let samples = if external_mv_depth.is_some() || effect.is_some() {
+		let samples = if external_mv_depth.is_some() || effect.is_some() || over_time.is_some() {
 			1
 		} else {
 			self.gpu.samples(scene_format, use_stencil)
 		};
+
+		let globals = self.write_globals(
+			target,
+			drawn_views,
+			scene_format,
+			use_hdr_post || selection.is_some(),
+			effect.as_ref().map(|pass| pass.shore()),
+			phase,
+		);
+		let mut is_new = self.scratch.moved.is_new;
+
+		if let Some(over_time) = self.over_time.as_mut().filter(|_| smooths) {
+			let shadows = self.shadow_config.enabled;
+			is_new |= over_time.relit(&self.world.settings, &globals, self.data_gen, shadows);
+		}
+
 		let pipelines = if use_forward_plus {
 			let lighting = self.modern_lighting.as_ref().expect("checked above");
 			self.shared.forward_plus_pipelines(
@@ -2154,7 +2258,13 @@ impl Renderer {
 			)
 		};
 
-		for draw in &self.scratch.draws {
+		// Where the picture's own alpha says what shows through, an edge drawn by
+		// samples would count twice.
+		let covers_samples = samples > 1 && self.hides_all(target);
+		let FrameScratch { draws, assets, .. } = &mut self.scratch;
+
+		for draw in draws {
+			draw.variant.covers_samples = covers_samples && draw.is_masked(assets);
 			self.shared
 				.compile_rare(self.gpu.device(), &pipelines, draw.variant);
 		}
@@ -2191,7 +2301,7 @@ impl Renderer {
 		});
 		let array_layers = if multiview_mask.is_some() { 2 } else { 1 };
 
-		if external_mv_depth.is_none() && effect.is_none() {
+		if external_mv_depth.is_none() && effect.is_none() && over_time.is_none() {
 			self.prepare_attachments(
 				width,
 				height,
@@ -2205,11 +2315,16 @@ impl Renderer {
 		self.ensure_globals_bind_group(target.occlusion.as_ref(), multiview_mask.is_some());
 		self.ensure_background_bind_group(target, scene_format, use_hdr_post);
 
-		let clear = if effect.is_some() && self.sky.is_none() {
+		let mut clear = if effect.is_some() && self.sky.is_none() {
 			wgpu::Color::TRANSPARENT
 		} else {
 			self.clear_color(target, scene_format, use_hdr_post)
 		};
+
+		// What covers samples leaves the picture's alpha to what is behind it.
+		if covers_samples {
+			clear.a = 1.0;
+		}
 
 		if selection.is_none() {
 			self.begin_timing();
@@ -2217,7 +2332,7 @@ impl Renderer {
 
 		// Compile and realize the declarative Render Graph when Modern Forward+ or HDR Post is active.
 		let hdr_graph_plan =
-			self.plan_modern_render_graph(use_forward_plus, use_hdr_post, [width, height]);
+			self.plan_modern_render_graph(use_forward_plus, use_hdr_post, smooths, [width, height]);
 
 		// 1. Modern Forward+ pre-passes: GPU Clustered light culling + CSM/local shadow maps.
 		let mut sun_layout = None;
@@ -2284,7 +2399,7 @@ impl Renderer {
 		});
 
 		let frame = FramePass {
-			views,
+			views: drawn_views,
 			pipelines: &pipelines,
 			outlines,
 			knockout_solid,
@@ -2302,6 +2417,7 @@ impl Renderer {
 			shadow_count,
 			use_stencil,
 			occluded,
+			smooths,
 		};
 
 		let scene_ts = if self.timing == Timing::Off || effect.is_some() || selection.is_some() {
@@ -2320,7 +2436,19 @@ impl Renderer {
 						self.rdg_pool.view(slots[graph.resource_slots[hdr]])
 					});
 
-				if let Some(surface) = effect {
+				let mut drawn = Drawn {
+					picture: output,
+					depth: None,
+					water: None,
+					globals,
+					moved: &self.scratch.moved,
+					assets: &self.scratch.assets,
+					morph_sums: self.scratch.morph_sums.group(&self.shared),
+					exposure,
+					is_new,
+				};
+
+				if let Some(surface) = &mut effect {
 					let profiler = self
 						.timestamp_profiler
 						.as_mut()
@@ -2338,9 +2466,22 @@ impl Renderer {
 						use_hdr_post,
 						profiler,
 					);
+					drawn.depth = surface.depth().cloned();
+					drawn.water = Some(surface.shore()[0]);
+					drawn.is_new |= surface.is_new();
 				} else {
+					let stored = over_time.as_ref().and(self.over_time.as_ref());
+					let stored = stored.map(|over_time| Attachments {
+						key: (width, height, scene_format, 1, false, 1),
+						color: None,
+						depth: over_time.depth().clone(),
+						store_depth: true,
+					});
 					record_pass_inner(
-						self.attachments.as_ref().expect("attachments prepared"),
+						stored
+							.as_ref()
+							.or(self.attachments.as_ref())
+							.expect("attachments prepared"),
 						&self.instances,
 						&self.shadows,
 						self.scratch.morph_sums.group(&self.shared),
@@ -2352,13 +2493,22 @@ impl Renderer {
 					);
 				}
 
-				if let Some((compiled, slot_to_pool, hdr_res, bloom_res)) = hdr_graph_plan {
-					let profiler = if self.timing == Timing::Off {
-						None
-					} else {
-						self.timestamp_profiler.as_mut()
-					};
+				let mut picture = output;
+				let mut profiler = self
+					.timestamp_profiler
+					.as_mut()
+					.filter(|_| self.timing != Timing::Off);
 
+				if let Some((frame, mixes)) = over_time.as_ref().zip(self.over_time.as_mut()) {
+					let profiler = profiler.as_deref_mut();
+					picture = mixes.mix(&self.gpu, &mut encoder, frame, &drawn, profiler);
+				}
+
+				if let Some(surface) = effect.filter(|_| over_time.is_some()) {
+					surface.smoothed(picture);
+				}
+
+				if let Some((compiled, slot_to_pool, _, bloom_res)) = hdr_graph_plan {
 					let post = self.hdr_post.as_mut().expect("hdr post initialized");
 					post.execute(
 						&self.gpu,
@@ -2366,7 +2516,7 @@ impl Renderer {
 						&self.rdg_pool,
 						&compiled,
 						&slot_to_pool,
-						hdr_res,
+						picture,
 						&bloom_res,
 						[width, height],
 						view,
@@ -2419,6 +2569,10 @@ impl Renderer {
 		}
 
 		self.submit(encoder);
+
+		if self.over_time.as_ref().is_some_and(OverTime::is_settling) {
+			self.world.ask_for_frame();
+		}
 
 		let instances = self
 			.scratch
@@ -2621,7 +2775,8 @@ impl Renderer {
 		scene_format: wgpu::TextureFormat,
 		is_hdr: bool,
 		shore: Option<[f32; 2]>,
-	) {
+		phase: f32,
+	) -> GlobalsUniform {
 		let settings = &self.world.settings;
 		let light = self.light();
 		let sky = self.sky.as_ref().map(|sky| &sky.light);
@@ -2692,6 +2847,7 @@ impl Renderer {
 				sky: sky_uniform,
 				air,
 				sky_rays: sky_rays(view, &view_inverse),
+				pattern: [phase, 0.0, 0.0, 0.0],
 			};
 
 			let start = index * GLOBALS_STRIDE as usize;
@@ -2703,6 +2859,7 @@ impl Renderer {
 		self.gpu
 			.queue()
 			.write_buffer(&self.globals, 0, &bytes[..byte_len]);
+		*bytemuck::from_bytes(&bytes[..size_of::<GlobalsUniform>()])
 	}
 
 	fn prepare_attachments(
@@ -2946,6 +3103,39 @@ impl Renderer {
 		}
 	}
 
+	/// Whether this frame can be mixed with the ones before it. A picture that
+	/// something else shows through, or shares, has to be whole by itself.
+	fn can_smooth_over_time(&self, target: &RenderTarget<'_>) -> bool {
+		let settings = &self.world.settings;
+		let [width, height] = target.size;
+
+		let is_whole = match target.views {
+			[] => true,
+			[view] => view.viewport == [0.0, 0.0, width as f32, height as f32],
+			_ => false,
+		};
+
+		settings.post_process.anti_aliasing == crate::protocol::AntiAliasing::OverTime
+			&& self.hides_all(target)
+			&& target.occlusion.is_none()
+			&& !uses_stencil(&self.world)
+			&& is_whole
+	}
+
+	/// Whether nothing behind the picture shows through its background.
+	fn hides_all(&self, target: &RenderTarget<'_>) -> bool {
+		let settings = &self.world.settings;
+
+		match (target.background, settings.backdrop) {
+			(Background::Color(color), _) | (Background::Scene, Backdrop::Color(color)) => {
+				color[3] >= 1.0
+			}
+			(Background::Scene, Backdrop::Sky) => settings.sky.is_some(),
+			(Background::Scene, Backdrop::Transparent | Backdrop::Camera)
+			| (Background::Camera(_), _) => false,
+		}
+	}
+
 	/// The colour the target clears to, premultiplied and encoded for its
 	/// format.
 	fn clear_color(
@@ -2981,11 +3171,25 @@ impl Renderer {
 		}
 	}
 
+	/// Has the next frame start without the ones before it, where
+	/// [`AntiAliasing::OverTime`](crate::AntiAliasing::OverTime) mixes them. A
+	/// camera that jumps far or turns away does so by itself, so this is for a cut
+	/// between two views that lie close together.
+	pub fn cut(&mut self) {
+		if let Some(over_time) = &mut self.over_time {
+			over_time.forget();
+		}
+	}
+
 	/// Draws the scene offscreen from its camera and reads it back as RGBA
 	/// bytes, four per pixel, row by row, with premultiplied alpha.
+	///
+	/// With [`AntiAliasing::OverTime`](crate::AntiAliasing::OverTime) it draws as
+	/// many frames as the finished picture takes. For a film, draw each frame with
+	/// [`render`](Self::render) and read it with [`read_back`](Self::read_back).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn render_to_rgba(&mut self, width: u32, height: u32) -> Result<Vec<u8>, Error> {
-		self.draw_to_rgba(width, height, Output::View)
+		self.draw_to_rgba(width, height, None)
 	}
 
 	#[cfg(not(target_arch = "wasm32"))]
@@ -2993,13 +3197,23 @@ impl Renderer {
 		&mut self,
 		width: u32,
 		height: u32,
-		output: Output<'_>,
+		mut water: Option<&mut water::Water>,
 	) -> Result<Vec<u8>, Error> {
 		let texture = self.offscreen(width, height)?;
 		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let target = RenderTarget::new(&view, wgpu::TextureFormat::Rgba8Unorm, width, height);
+		self.cut();
 		self.still = true;
-		let format = wgpu::TextureFormat::Rgba8Unorm;
-		let drawn = self.render_frame(&RenderTarget::new(&view, format, width, height), output);
+		let mut drawn = self.render_frame(&target, Output::with(&mut water));
+
+		for _ in 0..over_time::PLACES {
+			if drawn.is_err() || self.over_time.is_none() {
+				break;
+			}
+
+			drawn = self.render_frame(&target, Output::with(&mut water));
+		}
+
 		self.still = false;
 		drawn?;
 		self.read_back(&texture)
@@ -3131,7 +3345,7 @@ impl Renderer {
 			target.format
 		};
 
-		let samples = if single_sample {
+		let samples = if single_sample || want_hdr_post && self.can_smooth_over_time(target) {
 			1
 		} else {
 			self.gpu.samples(format, uses_stencil(&self.world))
@@ -3203,6 +3417,7 @@ impl Renderer {
 			if self.frames > 0 && !self.still && !pending.is_finished() {
 				self.pending_lighting = Some(pending);
 				self.world.ask_for_frame();
+
 				return false;
 			}
 
@@ -3220,6 +3435,7 @@ impl Renderer {
 		&mut self,
 		use_forward_plus: bool,
 		use_hdr_post: bool,
+		smooths: bool,
 		size: [u32; 2],
 	) -> Option<(
 		crate::graph::CompiledGraph,
@@ -3251,6 +3467,12 @@ impl Renderer {
 				),
 			);
 			graph.add_pass("scene_hdr", PassKind::Render, &[], &[hdr_res], false);
+
+			if smooths {
+				graph.add_pass("motion", PassKind::Render, &[], &[], true);
+				graph.add_pass("over_time", PassKind::Render, &[hdr_res], &[hdr_res], true);
+			}
+
 			let bloom_res = HdrPostProcessor::declare_graph_passes(
 				&mut graph,
 				hdr_res,

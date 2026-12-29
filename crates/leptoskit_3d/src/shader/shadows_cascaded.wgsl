@@ -317,12 +317,13 @@ fn quad_mean(value: vec2<f32>, side: vec2<f32>) -> vec2<f32> {
 
 // `sun_visibility` for a surface that is drawn: the four pixels that are shaded
 // together share the work, so each reads a quarter as much. `pixel` is the
-// fragment's `@builtin(position)`.
+// fragment's `@builtin(position)`, and `phase`, from 0 to 1, gives each frame
+// another pattern where frames are mixed.
 //
 // It takes derivatives, so a fragment shader has to call it where all of its
 // fragments go. Look the sun up before anything that need not come first, too:
 // on an M4, after the material's textures, it cost 0.4 ms more at 1920×1080.
-fn sun_visibility_at(pixel: vec2<f32>, world_position: vec3<f32>, normal: vec3<f32>, view_depth: f32) -> f32 {
+fn sun_visibility_at(pixel: vec2<f32>, phase: f32, world_position: vec3<f32>, normal: vec3<f32>, view_depth: f32) -> f32 {
 	if (!SHADOW_MAPS || lighting.shadow_params.x < 0.5) {
 		return 1.0;
 	}
@@ -331,7 +332,7 @@ fn sun_visibility_at(pixel: vec2<f32>, world_position: vec3<f32>, normal: vec3<f
 	let side = (0.5 - place) * vec2<f32>(dpdxFine(place.x), dpdyFine(place.y));
 	// Interleaved gradient noise: neighbours differ much, and a mean over a few
 	// of them little.
-	let noise = fract(52.9829189 * fract(dot(quad, vec2<f32>(0.06711056, 0.00583715))));
+	let noise = fract(52.9829189 * fract(dot(quad, vec2<f32>(0.06711056, 0.00583715))) + phase);
 	// Up to a quarter turn more, without the sine and cosine, which are slow.
 	let turn = turned(quarter_turn(place), vec2<f32>(1.0 - noise * noise, 2.0 * noise) / (1.0 + noise * noise));
 

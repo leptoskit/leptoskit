@@ -4343,6 +4343,7 @@ fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 				enabled: true,
 				..AutoExposureConfig::default()
 			},
+			..PostProcessConfig::default()
 		}),
 	]);
 	renderer.advance(1.0 / 60.0);
@@ -4370,8 +4371,7 @@ fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 		.apply([Op::SetPostProcess(PostProcessConfig {
 			hdr: true,
 			tonemap: ToneMapper::AcesFitted,
-			bloom: BloomConfig::default(),
-			auto_exposure: AutoExposureConfig::default(),
+			..PostProcessConfig::default()
 		})]);
 	let no_bloom_aces = draw(&mut renderer);
 	let center = no_bloom_aces.at(SIZE / 2, SIZE / 2);
@@ -4461,6 +4461,7 @@ fn protocol_round_trips_modern_lighting_shadows_post_and_probe_ops() {
 				adaptation_speed_down: 1.2,
 				key_value: 0.18,
 			},
+			anti_aliasing: AntiAliasing::OverTime,
 		}),
 		Op::SetPunctualLights(vec![
 			PunctualLight::point([1.0, 2.0, 3.0], [1.0, 0.8, 0.6], 10.0, 8.0),

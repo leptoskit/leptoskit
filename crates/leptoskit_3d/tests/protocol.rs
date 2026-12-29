@@ -417,6 +417,14 @@ fn malformed_batches_are_rejected() {
 	bytes[9] = 200;
 	assert_eq!(decode_ops(&bytes), Err(DecodeError("an unknown op")));
 
+	// Anti-aliasing of an unknown kind, which is the last byte.
+	let mut bytes = encode_ops(&[Op::SetPostProcess(PostProcessConfig::default())]);
+	*bytes.last_mut().unwrap() = 2;
+	assert_eq!(
+		decode_ops(&bytes),
+		Err(DecodeError("an unknown kind of anti-aliasing"))
+	);
+
 	// An unknown shading.
 	let mut bytes = encode_ops(&[Op::SetStyle(Style::default())]);
 	bytes[10] = 2;

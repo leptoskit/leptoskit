@@ -18,7 +18,7 @@ These are method references. The implementation is original. The cost comparison
 
 ## Adding water
 
-The default renderer has no water resources or passes. Water reflects the scene’s sky when one is set. A filterable, linear equirectangular texture supplies the fallback for scenes without a sky. In a scene with HDR enabled, the renderer draws into single-sample colour and depth, runs water in linear light and passes that colour to the usual HDR post-processor. A separate camera uses a clipped, reduced-resolution view for the mirror. This path supports one full-size perspective view above the surface. It trades scene MSAA for sampleable depth.
+The default renderer has no water resources or passes. Water reflects the scene’s sky when one is set. A filterable, linear equirectangular texture supplies the fallback for scenes without a sky. In a scene with HDR enabled, the renderer draws into single-sample colour and depth, runs water in linear light and passes that colour to the usual HDR post-processor. A separate camera uses a clipped, reduced-resolution view for the mirror. This path supports one full-size perspective view above the surface. It trades scene MSAA for sampleable depth. [Anti-aliasing over time](3d.md#anti-aliasing-over-time) is what smooths it: the surface pipeline then has `SMOOTHS` set, and its alpha says how much of the past each pixel may use. `Water::hdr_scene` is the mixed picture in that case, and its alpha counts frames.
 
 ```rust
 use leptoskit_3d::water::{Disturbance, Quality, Water};
