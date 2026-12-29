@@ -26,6 +26,7 @@ use leptoskit_config::IconPlatform;
 use leptoskit_config::LeptoskitConfig;
 
 use super::client::Client;
+use crate::deploy::path_to_slashes;
 
 /// The files an app's icon is looked for in when its configuration names
 /// none that can be used, by preference: each in the app's directory, then
@@ -57,7 +58,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// A logo drawn from one of the app's files.
 #[derive(Debug)]
 pub struct Logo {
-	/// The file, relative to the app's directory.
+	/// The file, relative to the app's directory, with `/` separators as in
+	/// `leptoskit.toml`.
 	pub source: PathBuf,
 	/// The picture, as the cloud keeps it.
 	pub png: Vec<u8>,
@@ -91,6 +93,8 @@ pub fn find(app: &Path, project: &Path, config: &LeptoskitConfig) -> Found {
 		if path.symlink_metadata().is_err() {
 			continue;
 		}
+
+		let source = PathBuf::from(path_to_slashes(&source));
 
 		match draw(&path, &project) {
 			Ok(png) => {
