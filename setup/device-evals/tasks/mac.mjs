@@ -8,6 +8,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { answered, eventually, how, siteTasks, TRICKY } from "./shared.mjs";
 
@@ -37,11 +38,26 @@ const quittable = (context) =>
 	allowed(context).filter((app) => app !== "Finder");
 /** The processes that this suite started, which are the only ones it stops. */
 const started = new Set();
-/** Documents without a name that agents left, which TextEdit opens again. */
-const left = new Set();
 /** Whether the windows of Finder, or all of Safari, are from this suite. */
 let inFinder = false;
 let inSafari = false;
+
+/**
+ * The documents that nobody saved in an app, such as a game of chess. The app
+ * opens them again the next time.
+ */
+function unsaved(app) {
+	const folder = join(
+		homedir(),
+		"Library/Containers",
+		APPS[app],
+		"Data/Library/Autosave Information",
+	);
+
+	return existsSync(folder)
+		? readdirSync(folder).map((name) => join(folder, name))
+		: [];
+}
 
 /** Refuses an app that a person has open. */
 function mustBeClosed(context, app) {
@@ -71,6 +87,10 @@ async function open(context, app, ...files) {
 		inFinder = true;
 	} else {
 		mustBeClosed(context, app);
+
+		if (unsaved(app).some((path) => !path.endsWith(".plist"))) {
+			throw new Error(`${app} has something that someone hasn't saved`);
+		}
 	}
 
 	context.sh("/usr/bin/open", ["-F", "-a", app, ...files]);
@@ -85,7 +105,7 @@ async function open(context, app, ...files) {
 		const own = files.map((file) => basename(file, extname(file)));
 		refuse(
 			windows(context, app).filter((title) =>
-				!own.some((name) => title.startsWith(name)) && !left.has(title)
+				!own.some((name) => title.startsWith(name))
 			),
 		);
 	}
@@ -224,17 +244,20 @@ export default {
 		for (const app of quittable(context)) {
 			const own = running(context, app).filter((one) => started.has(one));
 
-			if (own.length && app === "TextEdit") {
-				windows(context, app).filter((title) => !existsSync(inFolder(title)))
-					.forEach((title) => left.add(title));
-			}
-
 			own.forEach((one) => context.sh("/bin/kill", [one]));
 			await eventually(
 				context,
 				() => running(context, app).filter((one) => own.includes(one)).join(),
 				(rest) => !rest,
 			);
+
+			if (own.length && unsaved(app).length) {
+				// The app started without any, so these are from its task. They are
+				// kept, in case someone used the app in the meantime.
+				const folder = join(context.out, "unsaved", `${app}-${Date.now()}`);
+				mkdirSync(folder, { recursive: true });
+				context.sh("/bin/mv", [...unsaved(app), folder]);
+			}
 		}
 
 		for (let tries = 0; inFinder && tries < 5; tries += 1) {
