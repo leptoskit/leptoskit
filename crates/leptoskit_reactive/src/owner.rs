@@ -726,6 +726,39 @@ impl Owner {
 		child
 	}
 
+	/// Lets this owner see the contexts that `from` sees and it does not.
+	///
+	/// For an owner that must outlive the one it was made under: a child of
+	/// `from` would be disposed with it, and an owner made elsewhere would not
+	/// find what was provided there. A nearer context wins over a further one,
+	/// and one this owner provides itself stays.
+	#[doc(hidden)]
+	pub fn inherit_contexts(&self, from: &Self) {
+		let mut above = Vec::new();
+		let mut current = Some(Arc::clone(&self.inner));
+
+		while let Some(node) = current {
+			above.push(node.id);
+			current = node.parent.as_ref().and_then(Weak::upgrade);
+		}
+
+		let mut current = Some(Arc::clone(&from.inner));
+
+		while let Some(node) = current
+			&& !above.contains(&node.id)
+		{
+			let contexts = node.state.lock().contexts.clone();
+			let mut state = self.inner.state.lock();
+
+			for (ty, context) in contexts {
+				state.contexts.entry(ty).or_insert(context);
+			}
+
+			drop(state);
+			current = node.parent.as_ref().and_then(Weak::upgrade);
+		}
+	}
+
 	fn add_child(&self, child: Self) {
 		self.inner.state.lock().children.push(child);
 	}
@@ -808,8 +841,8 @@ impl Owner {
 		}
 	}
 
-	/// Detaches this owner from its parent's children list when its owning
-	/// effect is dropped before the parent owner cleans up.
+	/// Detaches this owner from its parent's children list when it ends before
+	/// the parent owner cleans up.
 	pub(crate) fn detach_from_parent(&self) {
 		if let Some(parent) = self.inner.parent.as_ref().and_then(Weak::upgrade) {
 			let mut state = parent.state.lock();
@@ -829,6 +862,7 @@ impl Owner {
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn dispose(self) {
 		let trigger = caller_location();
+		self.detach_from_parent();
 		self.cleanup_at(trigger);
 		let mut state = self.inner.state.lock();
 		state.disposed = true;
