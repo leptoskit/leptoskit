@@ -743,3 +743,141 @@ fn an_impulse_loses_grid_scale_energy_but_keeps_the_long_wave() {
 		assert!(swell > metre * 0.7 && swell <= metre);
 	});
 }
+
+fn post_and_mover(gpu: &Gpu) -> Renderer {
+	use crate::{Asset, AssetId, NodeId, ProceduralMaterial, Transform};
+	const POST: [f32; 3] = [1.4, 5., 0.15];
+	const RADIANCE: f32 = 8.;
+
+	let mut r = hdr_renderer(gpu);
+	let world = r.world_mut();
+
+	// The nearer green mover would hide the red post from the capture point.
+	for (id, z, colour) in [(1, -10., [1., 0., 0.]), (2, -5., [0., 1., 0.])] {
+		let asset = AssetId(id);
+		let node = NodeId(id);
+		world.apply([
+			Op::LoadAsset {
+				asset,
+				path: "post.glb".into(),
+			},
+			Op::Spawn {
+				node,
+				asset: Some(asset),
+				parent: None,
+			},
+			Op::SetTransform {
+				node,
+				transform: Transform::from_translation(0., POST[1] * 0.5, z),
+			},
+		]);
+		world.take_loads();
+		let mat = ProceduralMaterial::new()
+			.base_color([0., 0., 0., 1.])
+			.emissive(colour, RADIANCE);
+		world.asset_loaded(asset, Ok(Arc::new(Asset::box_mesh(POST, mat))));
+		world.take_events();
+	}
+
+	world.apply([Op::SetLight(crate::Light {
+		intensity: 0.,
+		ambient: 0.,
+		..Default::default()
+	})]);
+	r.advance(0.);
+
+	r
+}
+
+#[test]
+fn capture_keeps_the_post_and_leaves_out_the_mover() {
+	use crate::NodeId;
+
+	const SIDE: u32 = 128;
+	const FOV: f32 = 0.9;
+	const NEAR: f32 = 0.05;
+	const FAR: f32 = 50.;
+	const MIN_RED: f32 = 0.15;
+
+	with_water(|gpu, water| {
+		if !can_simulate(gpu) {
+			return;
+		}
+
+		let mut r = post_and_mover(gpu);
+		let banks = Surroundings::new(Vec3::ZERO, 10.);
+		let static_post = |id, name: &str| id == NodeId(1) && name == "box";
+		r.capture_surroundings(&banks, static_post).unwrap();
+		assert_eq!(r.frames(), 0, "a capture consumed the first frame");
+		let strip = banks.ready(gpu.device()).unwrap();
+		let initial = read_half(gpu, &strip.view);
+		assert!(initial.iter().any(|p| p[0] > 7. && p[3] == 1.));
+		assert!(initial.iter().all(|p| p[1] < 0.001));
+
+		r.world_mut().apply([Op::SetExposure(0.125)]);
+		r.capture_surroundings(&banks, static_post).unwrap();
+		let again = banks.ready(gpu.device()).unwrap();
+		assert_eq!(strip.view, again.view);
+		assert_eq!(initial, read_half(gpu, &again.view));
+
+		// Remove both from the live mirror. Only the strip can show the post.
+		r.world_mut().apply([1, 2].map(|i| Op::SetVisible {
+			node: NodeId(i),
+			visible: false,
+		}));
+		r.advance(0.);
+		let texture = r.offscreen(SIDE, SIDE).unwrap();
+		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let projection = glam::camera::rh::proj::directx::perspective(FOV, 1., NEAR, FAR);
+		let draw = |r: &mut Renderer, water: &mut Water, x: f32| {
+			let mut target = RenderTarget::new(&view, texture.format(), SIDE, SIDE);
+			let camera = glam::camera::rh::view::look_at_mat4(
+				Vec3::new(x, 1., 3.),
+				Vec3::new(x, 0., 0.),
+				Vec3::Y,
+			);
+			let views = [ViewParams {
+				view: camera,
+				projection,
+				viewport: [0., 0., SIDE as f32, SIDE as f32],
+			}];
+			target.views = &views;
+			r.render_with_water(&target, water).unwrap();
+			read_half(gpu, water.hdr_scene().unwrap())
+		};
+		let mut water = water.motion(Vec2::ZERO, Vec2::ZERO, 0.);
+		let plain = draw(&mut r, &mut water, 2.);
+		let empty = Surroundings::new(Vec3::ZERO, 10.);
+		water = water.surroundings(&empty);
+		assert_eq!(draw(&mut r, &mut water, 2.), plain);
+		r.capture_surroundings(&empty, |_, _| false).unwrap();
+		assert_eq!(draw(&mut r, &mut water, 2.), plain);
+
+		let invalid = Surroundings::new(Vec3::ZERO, f32::NAN);
+		assert!(r.capture_surroundings(&invalid, |_, _| true).is_err());
+		assert!(invalid.ready(gpu.device()).is_none());
+
+		water = water.surroundings(&banks);
+
+		for x in [-2., 2.] {
+			let pixels = draw(&mut r, &mut water, x);
+			let row = pixels
+				.chunks_exact(SIDE as usize)
+				.nth((SIDE / 2) as usize)
+				.unwrap();
+			let lit: Vec<_> = row
+				.iter()
+				.enumerate()
+				.filter(|(_, p)| p[0] > MIN_RED)
+				.map(|(i, _)| i as f32 + 0.5)
+				.collect();
+			assert!(!lit.is_empty(), "no reflection at {x}");
+			let middle = lit.iter().sum::<f32>() / lit.len() as f32;
+			// The centre ray drops 1 m in 3 m. Its reflection reaches the
+			// bank 13 m ahead, at a slant depth of 13 * sqrt(10) / 3.
+			let expected =
+				(SIDE / 2) as f32 * (1. - x * projection.x_axis.x * 3. / (13. * 10_f32.sqrt()));
+			assert!((middle - expected).abs() < 2., "{middle} vs {expected}");
+		}
+	});
+}

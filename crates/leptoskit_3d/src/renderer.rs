@@ -59,7 +59,15 @@ use crate::world::World;
 
 mod sampled_scene;
 use sampled_scene::{SampledScene, scene_texture};
+mod surroundings;
 pub mod water;
+pub use surroundings::Surroundings;
+
+enum Output<'a> {
+	View,
+	Surface(&'a mut dyn ScenePass),
+	Strip(surroundings::Selection<'a>),
+}
 
 // A pass which needs sampleable colour and depth before post-processing.
 // A second camera, if any, shares the frame's uploads and pipeline set.
@@ -1094,6 +1102,7 @@ impl FrameScratch {
 		gpu: &Gpu,
 		views: &[ViewParams],
 		casts: &CasterVolumes,
+		selection: Option<surroundings::Selection<'_>>,
 	) {
 		self.items.clear();
 		self.texels.clear();
@@ -1169,7 +1178,15 @@ impl FrameScratch {
 			};
 
 			let bounds = self.build_model(
-				shared, gpu, asset, instance, pose, world.time, &sight, figure,
+				shared,
+				gpu,
+				asset,
+				instance,
+				pose,
+				world.time,
+				&sight,
+				figure,
+				selection.map(|include| (id, include)),
 			);
 
 			if instance.cast_shadow
@@ -1216,6 +1233,7 @@ impl FrameScratch {
 		time: f64,
 		sight: &Sight<'_>,
 		figure: u32,
+		selection: Option<(crate::NodeId, surroundings::Selection<'_>)>,
 	) -> Aabb {
 		let slot = self.asset_slot(shared, gpu, asset);
 		let mut bounds = Aabb::EMPTY;
@@ -1225,7 +1243,10 @@ impl FrameScratch {
 				continue;
 			};
 
-			if instance.hidden[index] || instance.overrides[index].opacity <= 0.0 {
+			if instance.hidden[index]
+				|| instance.overrides[index].opacity <= 0.0
+				|| selection.is_some_and(|(id, include)| !include(id, &node.name))
+			{
 				continue;
 			}
 
@@ -1849,7 +1870,7 @@ impl Renderer {
 
 	/// Draws the scene into `target`, replacing what it held.
 	pub fn render(&mut self, target: &RenderTarget<'_>) -> Result<FrameStats, Error> {
-		self.render_frame(target, None)
+		self.render_frame(target, Output::View)
 	}
 
 	// Frame resources borrow several fields of the renderer until submission.
@@ -1857,8 +1878,14 @@ impl Renderer {
 	fn render_frame(
 		&mut self,
 		target: &RenderTarget<'_>,
-		effect: Option<&mut dyn ScenePass>,
+		output: Output<'_>,
 	) -> Result<FrameStats, Error> {
+		let (effect, selection) = match output {
+			Output::View => (None, None),
+			Output::Surface(surface) => (Some(surface), None),
+			Output::Strip(include) => (None, Some(include)),
+		};
+
 		let [width, height] = target.size;
 
 		if width == 0 || height == 0 {
@@ -1901,8 +1928,14 @@ impl Renderer {
 			_ => None,
 		};
 
-		let (use_forward_plus, use_hdr_post) =
-			self.prepare_modern_features(target, multiview_mask.is_some(), effect.is_some());
+		let (use_forward_plus, use_hdr_post) = if selection.is_some() {
+			// The camera's cascade and light clusters cannot cover the other three faces.
+			self.shadow_config.enabled = false;
+			(false, false)
+		} else {
+			self.prepare_modern_features(target, multiview_mask.is_some(), effect.is_some())
+		};
+
 		let mut count = view_count;
 
 		if let Some(pass) = effect.as_ref() {
@@ -1931,8 +1964,11 @@ impl Renderer {
 			target.format
 		};
 
-		self.world
-			.set_aspect(views[0].viewport[2] / views[0].viewport[3].max(1.0));
+		if selection.is_none() {
+			self.world
+				.set_aspect(views[0].viewport[2] / views[0].viewport[3].max(1.0));
+		}
+
 		let mut encoder =
 			self.gpu
 				.device()
@@ -1947,6 +1983,7 @@ impl Renderer {
 			&self.gpu,
 			views,
 			&self.shadow_plan.volumes,
+			selection,
 		);
 		self.scratch.batch(&mut self.instances, &self.gpu);
 		self.scratch
@@ -1954,13 +1991,18 @@ impl Renderer {
 			.finish(self.shadow_plan.maps(), &self.gpu);
 		self.upload_data();
 		// When real Cascaded Shadow Maps are active, skip the fake ground disc.
-		let shadow_count = if self.shadow_config.enabled {
+		let shadow_count = if self.shadow_config.enabled || selection.is_some() {
 			0
 		} else {
 			self.upload_shadows()
 		};
 
-		self.write_globals(target, views, scene_format, use_hdr_post);
+		self.write_globals(
+			target,
+			views,
+			scene_format,
+			use_hdr_post || selection.is_some(),
+		);
 		let light = self.light();
 		let exposure = self.exposure();
 		// The style alone decides, so the attachments and the pipeline set
@@ -2053,7 +2095,9 @@ impl Renderer {
 			self.clear_color(target, scene_format, use_hdr_post)
 		};
 
-		self.begin_timing();
+		if selection.is_none() {
+			self.begin_timing();
+		}
 
 		// Compile and realize the declarative Render Graph when Modern Forward+ or HDR Post is active.
 		let hdr_graph_plan =
@@ -2144,7 +2188,7 @@ impl Renderer {
 			occluded,
 		};
 
-		let scene_ts = if self.timing == Timing::Off || effect.is_some() {
+		let scene_ts = if self.timing == Timing::Off || effect.is_some() || selection.is_some() {
 			None
 		} else {
 			self.timestamp_profiler
@@ -2248,6 +2292,14 @@ impl Renderer {
 					scene_ts,
 				);
 			}
+		}
+
+		// A capture fills a texture. Counting it as the first displayed frame
+		// would let the first real frame draw before its shadows are ready.
+		if selection.is_some() {
+			self.gpu.queue().submit([encoder.finish()]);
+
+			return Ok(self.stats);
 		}
 
 		self.submit(encoder);
