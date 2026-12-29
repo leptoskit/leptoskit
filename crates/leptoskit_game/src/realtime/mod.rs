@@ -33,6 +33,7 @@ use crate::ecs::Time;
 use crate::hierarchy::propagate_transforms;
 use crate::inbox::GameSender;
 use crate::interpolate::Interpolation;
+use crate::pointer::Pointer;
 use crate::raster;
 use crate::raster::DrawList;
 use crate::render_stats::RenderStats;
@@ -62,6 +63,7 @@ impl Running {
 		GameSender::open(world);
 		world.get_or_insert_default::<Input>();
 		world.get_or_insert_default::<Interpolation>();
+		world.get_or_insert_default::<Pointer>();
 		world.insert(RenderStats::default());
 
 		Self {

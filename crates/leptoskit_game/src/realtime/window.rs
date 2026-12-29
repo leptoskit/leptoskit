@@ -9,17 +9,26 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::Instant;
 
+use glam::Vec2;
 use leptoskit_3d::GpuDevice;
 use leptoskit_3d::wgpu;
 use leptoskit_canvas::leptoskit_gpu::GpuHub;
 use leptoskit_native::Element;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
+use winit::dpi::PhysicalPosition;
+use winit::error::ExternalError;
+use winit::event::DeviceEvent;
+use winit::event::DeviceId;
+use winit::event::ElementState;
 use winit::event::StartCause;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::event_loop::ControlFlow;
 use winit::event_loop::EventLoop;
+use winit::keyboard::Key;
+use winit::keyboard::NamedKey;
+use winit::window::CursorGrabMode;
 use winit::window::Window;
 use winit::window::WindowId;
 
@@ -30,6 +39,7 @@ use super::hud::Hud;
 use crate::Error;
 use crate::ecs::GameApp;
 use crate::inbox::GameSender;
+use crate::pointer::Pointer;
 use crate::scene_sync::SceneSync;
 use crate::world::World;
 
@@ -158,7 +168,8 @@ impl GameWindow {
 	/// reports it, before the next frame.
 	///
 	/// This is where keyboards, mice, and touch reach a game. It maps nothing:
-	/// what a key means is for the game, or an input layer over this.
+	/// what a key means is for the game, or an input layer over this. A game that
+	/// turns with the mouse reads its [`Pointer`] instead.
 	#[must_use]
 	pub fn on_event(mut self, hook: impl FnMut(&mut World, &WindowEvent) + 'static) -> Self {
 		self.on_event = Some(Box::new(hook));
@@ -187,6 +198,7 @@ impl GameWindow {
 			on_event: self.on_event,
 			open: None,
 			covered: false,
+			escaping: false,
 			failure: None,
 		};
 		event_loop
@@ -219,6 +231,8 @@ struct Host {
 	open: Option<Open>,
 	/// Whether the platform says nothing of the window can be seen.
 	covered: bool,
+	/// Whether the Escape that let go of the pointer is still down.
+	escaping: bool,
 	/// What ended the game, when the player did not.
 	failure: Option<Error>,
 }
@@ -360,6 +374,8 @@ impl ApplicationHandler for Host {
 				if let Err(error) = self.frame(event_loop) {
 					self.fail(event_loop, error);
 				}
+
+				self.hold_pointer();
 			}
 			event => {
 				if event == WindowEvent::CloseRequested {
@@ -367,8 +383,20 @@ impl ApplicationHandler for Host {
 				}
 
 				self.follow(&event);
+				self.hold_pointer();
 			}
 		}
+	}
+
+	fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+		if let DeviceEvent::MouseMotion { delta: (x, y) } = event {
+			self.pointer().moved(Vec2::new(x as f32, y as f32));
+		}
+	}
+
+	fn exiting(&mut self, _: &ActiveEventLoop) {
+		self.pointer().release();
+		self.hold_pointer();
 	}
 }
 
@@ -385,15 +413,80 @@ impl Host {
 				self.covered = *covered;
 				self.pause_or_wake();
 			}
+			WindowEvent::Focused(false) => {
+				self.escaping = false;
+				self.pointer().release();
+			}
+			WindowEvent::KeyboardInput { event, .. }
+				if event.logical_key == Key::Named(NamedKey::Escape)
+					&& self.escapes(event.state, event.repeat) =>
+			{
+				return;
+			}
 			_ => {}
 		}
 
 		let _speaking = GameSender::speaking(self.game.world());
+		// Nobody can see where a pointer that is held would press.
+		let is_blind = self.pointer().is_captured()
+			&& matches!(
+				event,
+				WindowEvent::MouseInput {
+					state: ElementState::Pressed,
+					..
+				}
+			);
 
-		if !self.hud.as_mut().is_some_and(|hud| hud.takes(event))
+		if (is_blind || !self.hud.as_mut().is_some_and(|hud| hud.takes(event)))
 			&& let Some(hook) = &mut self.on_event
 		{
 			hook(self.game.world_mut(), event);
+		}
+	}
+
+	fn pointer(&mut self) -> &mut Pointer {
+		self.game.world_mut().get_or_insert_default()
+	}
+
+	/// Whether Escape going down or up is the one that lets go of the pointer.
+	/// The game hears of neither, nor of the repeats between them.
+	fn escapes(&mut self, state: ElementState, is_repeat: bool) -> bool {
+		// One that closed a menu, and is still down, is not a new one.
+		if state.is_pressed() && !is_repeat && self.pointer().is_captured() {
+			self.pointer().release();
+			self.escaping = true;
+		}
+
+		let escapes = self.escaping;
+		self.escaping &= state.is_pressed();
+		escapes
+	}
+
+	/// Holds the pointer in the window, or lets go of it, as the game or the
+	/// player last asked.
+	fn hold_pointer(&mut self) {
+		let pointer = self.game.world_mut().get_or_insert_default::<Pointer>();
+		let Some(window) = self.open.as_ref().map(|open| &open.window) else {
+			return;
+		};
+
+		match (pointer.is_wanted(), pointer.is_captured()) {
+			// It is wanted until the window is in front.
+			(true, false) if window.has_focus() => match grab(window) {
+				Ok(()) => pointer.hold(),
+				Err(error) => {
+					log::warn!(
+						target: leptoskit_log::target::RENDER,
+						"the window cannot hold the mouse pointer: {error}"
+					);
+					pointer.let_go();
+				}
+			},
+			(false, true) => {
+				let_go(window);
+				pointer.let_go();
+			}
+			_ => {}
 		}
 	}
 
@@ -406,6 +499,32 @@ impl Host {
 			open.window.request_redraw();
 		}
 	}
+}
+
+/// Holds the mouse pointer in `window`, out of sight.
+fn grab(window: &Window) -> Result<(), ExternalError> {
+	let size = window.inner_size();
+	let middle = PhysicalPosition::new(size.width / 2, size.height / 2);
+	// macOS holds it where it is, and a click there may belong to another window.
+	// Wayland allows no moving it, and holds only one that is over the window.
+	let _ = window.set_cursor_position(middle);
+	// X11 can only keep it inside. The mouse says how it moves all the same.
+	window
+		.set_cursor_grab(CursorGrabMode::Locked)
+		.or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))?;
+	window.set_cursor_visible(false);
+	Ok(())
+}
+
+fn let_go(window: &Window) {
+	if let Err(error) = window.set_cursor_grab(CursorGrabMode::None) {
+		log::warn!(
+			target: leptoskit_log::target::RENDER,
+			"the window did not let go of the mouse pointer: {error}"
+		);
+	}
+
+	window.set_cursor_visible(true);
 }
 
 fn surface(
@@ -440,6 +559,12 @@ fn connect(
 
 #[cfg(test)]
 mod tests {
+	use std::cell::Cell;
+	use std::rc::Rc;
+
+	use leptoskit_native::components::Button;
+	use winit::event::MouseButton;
+
 	use super::*;
 
 	/// A host whose window has yet to open.
@@ -453,6 +578,7 @@ mod tests {
 			on_event: None,
 			open: None,
 			covered: false,
+			escaping: false,
 			failure: None,
 		}
 	}
@@ -467,5 +593,64 @@ mod tests {
 			host.game.since_last(Duration::from_secs(65)),
 			Duration::ZERO
 		);
+	}
+
+	#[test]
+	fn the_escape_that_frees_the_pointer_is_not_the_games() {
+		use ElementState::Pressed;
+		use ElementState::Released;
+
+		let mut host = host();
+		assert!(!host.escapes(Pressed, false));
+		// The game closes its menu, and goes on.
+		host.pointer().capture();
+		host.pointer().hold();
+		assert!(!host.escapes(Pressed, true) && !host.escapes(Released, false));
+		assert!(host.pointer().is_wanted(), "it was down before");
+
+		assert!(host.escapes(Pressed, false));
+		assert!(!host.pointer().is_wanted());
+		// As the window does once it has let go.
+		host.pointer().let_go();
+		assert!(host.escapes(Pressed, true) && host.escapes(Released, false));
+		assert!(!host.escapes(Pressed, false), "the next one is the game's");
+	}
+
+	#[test]
+	fn a_window_that_is_no_longer_in_front_gives_the_pointer_back() {
+		let mut host = host();
+		host.pointer().capture();
+		host.pointer().hold();
+		host.follow(&WindowEvent::Focused(false));
+		assert!(!host.pointer().is_wanted());
+	}
+
+	#[test]
+	fn no_control_takes_a_click_while_the_pointer_is_held() {
+		let mut host = host();
+		let heard = Rc::new(Cell::new(0));
+		let hear = Rc::clone(&heard);
+		host.on_event = Some(Box::new(move |_, _| hear.set(hear.get() + 1)));
+		let mut hud = Hud::new(Box::new(|_| {
+			Button("Play").class("w-full h-full").on_press(|| {})
+		}));
+		hud.resize((400, 300), 1.0);
+		hud.lay_out(host.game.world());
+		host.hud = Some(hud);
+
+		let click = |host: &mut Host| {
+			for state in [ElementState::Pressed, ElementState::Released] {
+				host.follow(&WindowEvent::MouseInput {
+					device_id: DeviceId::dummy(),
+					state,
+					button: MouseButton::Left,
+				});
+			}
+			heard.take()
+		};
+		assert_eq!(click(&mut host), 0, "it is on the button");
+		host.pointer().capture();
+		host.pointer().hold();
+		assert_eq!(click(&mut host), 2);
 	}
 }

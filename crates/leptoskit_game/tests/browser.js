@@ -104,3 +104,42 @@ export const topAndBottom = async (canvas) => {
 		return total.map((sum) => sum / (width * third));
 	});
 };
+
+// A browser holds the pointer only for a click by a person, and gives it back
+// for a key no page can press.
+let holder = null;
+let clicked = false;
+
+const give = (element) => {
+	holder = element;
+	document.dispatchEvent(new Event("pointerlockchange"));
+};
+
+Object.defineProperty(document, "pointerLockElement", { get: () => holder });
+document.exitPointerLock = () => give(null);
+Element.prototype.requestPointerLock = async function (options) {
+	if (!clicked) {
+		throw new DOMException("nobody clicked", "NotAllowedError");
+	}
+
+	if (options?.unadjustedMovement) {
+		throw new DOMException("not on this system", "NotSupportedError");
+	}
+
+	give(this);
+};
+
+/** A click by a person. */
+export const click = (element) => {
+	clicked = true;
+	element.dispatchEvent(new MouseEvent("mousedown"));
+};
+
+/** Escape, which the browser keeps to itself. The next click counts again. */
+export const pressEscape = () => {
+	clicked = false;
+	give(null);
+};
+
+/** Whether `canvas` has the pointer. */
+export const hasPointer = (canvas) => holder === canvas;

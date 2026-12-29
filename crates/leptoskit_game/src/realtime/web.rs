@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::rc::Weak;
 use std::time::Duration;
 
+use glam::Vec2;
 use leptoskit_3d::Backend;
 use leptoskit_3d::GpuDevice;
 use leptoskit_3d::wgpu;
@@ -26,6 +27,7 @@ use crate::Error;
 use crate::ecs::GameApp;
 use crate::inbox;
 use crate::inbox::GameSender;
+use crate::pointer::Pointer;
 use crate::scene_sync::SceneSync;
 use crate::world::World;
 
@@ -55,7 +57,7 @@ type Tick = Closure<dyn FnMut(f64)>;
 /// shows through signals a system sets. Its buttons, and the page's keyboard,
 /// mouse, and touch listeners, reach the game through a [`GameSender`], which
 /// is safe to use whatever the game is doing. A page can hold several games,
-/// each with its own.
+/// each with its own. A game that turns with the mouse reads its [`Pointer`].
 ///
 /// ```ignore
 /// let game = GameCanvas::new(app).attach(canvas).await?;
@@ -106,6 +108,7 @@ impl GameCanvas {
 			sender: self.app.sender(),
 			game: RefCell::new(Running::new(self.app, now)),
 			asleep: Cell::new(false),
+			pointer_requests: Cell::new(0),
 			presenter: RefCell::new(None),
 			backend: Cell::new(None),
 			parked: RefCell::new(None),
@@ -227,6 +230,9 @@ struct Page {
 	game: RefCell<Running>,
 	/// Whether the game's clock has stopped since its last frame.
 	asleep: Cell<bool>,
+	/// How many of the game's requests for the pointer the browser has answered.
+	/// It says no until the player has clicked.
+	pointer_requests: Cell<u32>,
 	/// `None` while the browser has taken the GPU away.
 	presenter: RefCell<Option<Presenter>>,
 	/// The graphics API `presenter` draws with.
@@ -281,7 +287,43 @@ impl Page {
 				page.recover(scene);
 			}
 		})?;
+		self.watch_pointer(&document)?;
 		self.watch_size()
+	}
+
+	/// Tells the game what becomes of the pointer, and how it moves while the
+	/// game has it.
+	fn watch_pointer(self: &Rc<Self>, document: &web_sys::Document) -> Result<(), Error> {
+		self.on(&self.canvas, "mousedown", |page, _| {
+			page.pointer_requests.set(0);
+		})?;
+		self.on(document, "pointerlockchange", |page, _| {
+			let is_held = page.holds_pointer();
+
+			if !is_held {
+				page.pointer_requests.set(0);
+			}
+
+			page.sender.queue(move |world| {
+				let pointer = world.get_or_insert_default::<Pointer>();
+
+				if is_held {
+					pointer.hold();
+				} else if pointer.is_captured() {
+					pointer.let_go();
+				}
+			});
+		})?;
+		self.on(&self.canvas, "mousemove", |page, event| {
+			if let Some(event) = event.dyn_ref::<web_sys::MouseEvent>()
+				&& page.holds_pointer()
+			{
+				let by = Vec2::new(event.movement_x() as f32, event.movement_y() as f32);
+				page.sender.queue(move |world| {
+					world.get_or_insert_default::<Pointer>().moved(by);
+				});
+			}
+		})
 	}
 
 	fn on(
@@ -366,6 +408,36 @@ impl Page {
 	/// The page of a game that is still running.
 	fn running(page: &Weak<Self>) -> Option<Rc<Self>> {
 		page.upgrade().filter(|page| !page.stopped.get())
+	}
+
+	fn holds_pointer(&self) -> bool {
+		self.canvas
+			.owner_document()
+			.and_then(|document| document.pointer_lock_element())
+			.is_some_and(|element| element == **self.canvas)
+	}
+
+	/// Asks the browser to hold the pointer or to let go of it, if the game has
+	/// said so since it was last asked.
+	fn hold_pointer(&self, pointer: &mut Pointer) {
+		let answered = self.pointer_requests.replace(pointer.requests());
+
+		if pointer.is_wanted() {
+			if !self.holds_pointer() && pointer.requests() != answered {
+				wasm_bindgen_futures::spawn_local(lock_pointer(self.canvas.clone()));
+			}
+		} else if pointer.is_captured() {
+			self.let_go_of_pointer();
+			pointer.let_go();
+		}
+	}
+
+	fn let_go_of_pointer(&self) {
+		if self.holds_pointer()
+			&& let Some(document) = self.canvas.owner_document()
+		{
+			document.exit_pointer_lock();
+		}
 	}
 
 	/// Finds a GPU and starts drawing `scene` with it, asking `attempts` times.
@@ -526,6 +598,8 @@ impl Page {
 			return;
 		}
 
+		self.hold_pointer(self.game.borrow_mut().world_mut().get_or_insert_default());
+
 		match outcome {
 			Ok(Outcome::Presented(_) | Outcome::Skipped | Outcome::Covered) => self.wake(),
 			// A canvas has one surface for each device, so both need another.
@@ -556,6 +630,7 @@ impl Page {
 	fn stop(&self) {
 		self.stopped.set(true);
 		self.cancel_frame();
+		self.let_go_of_pointer();
 
 		// A game that fails keeps its world for whoever holds it, and will never
 		// read what it is sent. One dropped in the middle of a frame takes its
@@ -570,6 +645,36 @@ impl Page {
 
 		self.listeners.borrow_mut().clear();
 	}
+}
+
+/// Asks the browser to hold the pointer in `canvas`, and to say how the mouse
+/// itself moves if it can. Its answer is the page's `pointerlockchange` event. It
+/// refuses until the player has clicked, and the game then waits for a click.
+async fn lock_pointer(canvas: HtmlCanvasElement) {
+	let ask = |unadjusted: bool| {
+		let options = js_sys::Object::new();
+		js_sys::Reflect::set(&options, &"unadjustedMovement".into(), &unadjusted.into())?;
+		js_sys::Reflect::get(&canvas, &"requestPointerLock".into())?
+			.dyn_into::<js_sys::Function>()?
+			.call1(&canvas, &options)?
+			.dyn_into::<js_sys::Promise>()
+	};
+
+	// Safari and older browsers return no promise, and know no options.
+	let Ok(asked) = ask(true) else {
+		return;
+	};
+	let refused = wasm_bindgen_futures::JsFuture::from(asked).await.err();
+
+	if refused.is_some_and(|error| is_unsupported(&error))
+		&& let Ok(asked) = ask(false)
+	{
+		let _ = wasm_bindgen_futures::JsFuture::from(asked).await;
+	}
+}
+
+fn is_unsupported(error: &JsValue) -> bool {
+	js_sys::Reflect::get(error, &"name".into()).is_ok_and(|name| name == "NotSupportedError")
 }
 
 /// Whether nobody can see the page.

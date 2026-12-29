@@ -123,6 +123,39 @@ A `GameSender` is the way into a running game from outside it. Get one from `Gam
 
 Keyboards, mice, and gamepads are not mapped to actions yet. In a window, `GameWindow::on_event` hands you each [winit](https://docs.rs/winit) event the interface did not take. A click or a touch that starts on a button belongs to that button until it ends, so the game never sees a release without its press. On the web, listen on the page and send what you hear with the game's sender. `RunningGame::with_world` reads or changes the world at once, and panics if the game is in the middle of a frame; `try_with_world` returns `None` instead.
 
+### Look around with the mouse
+
+A pointer stops at the edge of the window, and then so does a camera that follows it. Hold the pointer instead. It is out of sight, nothing stops it, and the game reads how far the mouse has moved:
+
+```rust
+use leptoskit::game::GameWindow;
+use leptoskit::game::Pointer;
+use leptoskit::game::Stage;
+use leptoskit::game::winit::event::ElementState;
+use leptoskit::game::winit::event::WindowEvent;
+
+app.add_fn(Stage::Update, "look around", |world| {
+	let turn = world.get::<Pointer>().unwrap().motion() * 0.002;
+	// Turn the camera right by `turn.x` radians, and down by `turn.y`.
+});
+
+GameWindow::new(app).on_event(|world, event| {
+	if let WindowEvent::MouseInput { state: ElementState::Pressed, .. } = event {
+		world.get_or_insert_default::<Pointer>().capture();
+	}
+})
+```
+
+`Pointer` is in the world of every game in a window or a canvas. `motion()` is zero while the pointer is free, so the system above needs no check. It also works in `Stage::FixedUpdate`, where each step reads what no step has read yet.
+
+The player can always have the pointer back. Escape lets go of it, and so does going to another window. That press of Escape does nothing else: your game doesn't hear of it. `is_captured()` turns `false`, so look for that to pause or to open a menu, and call `capture()` again when the player clicks. `release()` lets go of it from the game's side.
+
+What happens on each platform:
+
+- **In a browser**, the player has to click before a page can hold the pointer. If you call `capture()` before that, the game gets it with the next click on the canvas, or when you call it again, as a button of your page may. For about a second after Escape, Chrome refuses, and the next click works.
+- **On macOS, Windows, and Linux**, the window takes the pointer as soon as it is the one in front.
+- **How far a movement counts** differs. Windows, Linux, and Chromium report what the mouse itself did. macOS, Firefox, and Safari include the system's pointer speed. Let players set how fast it turns.
+
 ### Move a part of a model
 
 A chest and its lid can be one model, and so can a table and everything on it. `Parts3d`, beside the entity's `Mesh3d`, says which parts of the model are moved, turned, or hidden, by the names they have in its file. `Asset::node_names` lists them.
@@ -155,7 +188,7 @@ What hangs from a part in the file goes with it, and is hidden with it. Shadows 
 
 Only what changed is sent to the scene, and a model without `Parts3d` costs nothing. An entity that moves in `Stage::FixedUpdate` is drawn smoothly between two steps, but its parts are not, so move those in `Stage::Update`.
 
-A name that the model does not have is an error, not a part that quietly stays where it was. `render_frame` returns `Error::Part` with the entity and the name, in every frame until it is put right. A window closes, and `GameWindow::run` returns it. On a page the game stops and says so in the console.
+A name that the model does not have is an error, not a part that quietly stays where it was. `render_frame` returns `Error::Part` with the entity and the name, in every frame until it is put right. A window closes, and `GameWindow::run` returns it. On a page the game stops and says so in the console. If the names come from your game's data, check them against `Asset::node_names` when you load it, so that a typing mistake shows up before anyone plays.
 
 ### When the game is hidden, or the GPU goes away
 

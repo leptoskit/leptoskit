@@ -15,6 +15,7 @@ use crate::ecs::hash::FastSet;
 use crate::inbox::GameSender;
 use crate::inbox::deliver;
 use crate::interpolate::Interpolation;
+use crate::pointer::Pointer;
 use crate::sim::Input;
 use crate::world::TICK_HZ;
 use crate::world::World;
@@ -904,6 +905,11 @@ impl GameApp {
 		let _speaking = deliver(&mut self.world, |world, messages| {
 			world.get_or_insert_default::<Input>().receive(messages);
 		});
+
+		if let Some(pointer) = self.world.get_mut::<Pointer>() {
+			pointer.begin_frame();
+		}
+
 		self.world.update_events();
 		let fixed_steps = self
 			.world
@@ -925,12 +931,20 @@ impl GameApp {
 				input.before_step();
 			}
 
+			if let Some(pointer) = self.world.get_mut::<Pointer>() {
+				pointer.before_step();
+			}
+
 			self.run_stage(Stage::FixedUpdate);
 			self.run_stage(Stage::FixedPostUpdate);
 			self.world.advance();
 
 			if let Some(input) = self.world.get_mut::<Input>() {
 				input.after_step();
+			}
+
+			if let Some(pointer) = self.world.get_mut::<Pointer>() {
+				pointer.after_step();
 			}
 
 			if let Some(time) = self.world.get_mut::<Time>() {

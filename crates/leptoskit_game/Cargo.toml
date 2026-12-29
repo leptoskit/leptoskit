@@ -31,7 +31,7 @@ rayon = { workspace = true }
 js-sys = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true, features = ["Document", "DomRectReadOnly", "Element", "Event", "EventTarget", "HtmlCanvasElement", "Performance", "ResizeObserver", "ResizeObserverBoxOptions", "ResizeObserverEntry", "ResizeObserverOptions", "ResizeObserverSize", "WebGl2RenderingContext", "Window", "console"] }
+web-sys = { workspace = true, optional = true, features = ["Document", "DomRectReadOnly", "Element", "Event", "EventTarget", "HtmlCanvasElement", "MouseEvent", "Performance", "ResizeObserver", "ResizeObserverBoxOptions", "ResizeObserverEntry", "ResizeObserverOptions", "ResizeObserverSize", "WebGl2RenderingContext", "Window", "console"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
 winit = { workspace = true, optional = true }
@@ -45,7 +45,7 @@ js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 wasm-bindgen-test = { workspace = true }
-web-sys = { workspace = true, features = ["CssStyleDeclaration", "Document", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "Node", "Window"] }
+web-sys = { workspace = true, features = ["CssStyleDeclaration", "Document", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "MouseEvent", "MouseEventInit", "Node", "Window"] }
 
 [features]
 default = []
