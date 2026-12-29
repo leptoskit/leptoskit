@@ -5,6 +5,7 @@
 //! isolated in the `deployment` submodule.
 
 mod deployment;
+mod owned;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

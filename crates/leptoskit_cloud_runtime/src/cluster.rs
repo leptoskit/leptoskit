@@ -1550,6 +1550,8 @@ fn parse_prometheus_u64(token: &str) -> Option<u64> {
 mod replicas;
 
 #[cfg(test)]
+mod conflict_tests;
+#[cfg(test)]
 mod fixtures;
 #[cfg(test)]
 mod mock_api;
