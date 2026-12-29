@@ -95,6 +95,7 @@ pub mod tables;
 pub mod test_mcp;
 pub mod tokens;
 pub mod users;
+pub mod verify;
 pub mod workers;
 
 leptoskit_rpc::scopes! {

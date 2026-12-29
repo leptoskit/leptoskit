@@ -372,6 +372,70 @@ pub struct PlatformService {
 	pub port: u16,
 }
 
+/// Hardware confidential-computing runtime target for a release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConfidentialTee {
+	/// AMD SEV-SNP via Confidential Containers / Kata (`kata-cc-snp`).
+	AmdSevSnp,
+	/// Intel TDX via Confidential Containers / Kata (`kata-cc-tdx`).
+	IntelTdx,
+	/// Edgeless Systems Contrast confidential Kubernetes (`contrast`).
+	Contrast,
+}
+
+impl ConfidentialTee {
+	/// The Kubernetes `RuntimeClass` name required to schedule pods on this TEE.
+	#[must_use]
+	pub const fn runtime_class(self) -> &'static str {
+		match self {
+			Self::AmdSevSnp => "kata-cc-snp",
+			Self::IntelTdx => "kata-cc-tdx",
+			Self::Contrast => "contrast",
+		}
+	}
+
+	/// The node selector value for `leptoskit.dev/tee` matching this TEE pool.
+	#[must_use]
+	pub const fn node_label_value(self) -> &'static str {
+		match self {
+			Self::AmdSevSnp => "amd-sev-snp",
+			Self::IntelTdx => "intel-tdx",
+			Self::Contrast => "contrast",
+		}
+	}
+}
+
+/// High-level isolation profile derived from a release [`Policy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum RuntimeProfile {
+	/// Cluster default container runtime.
+	Standard,
+	/// User-space kernel sandbox (`gvisor`).
+	GVisor,
+	/// Hardware-isolated confidential computing enclave with TLS pass-through.
+	Confidential { tee: ConfidentialTee },
+}
+
+impl RuntimeProfile {
+	/// The Kubernetes `RuntimeClass` name implied by this profile, if any.
+	#[must_use]
+	pub const fn runtime_class(self) -> Option<&'static str> {
+		match self {
+			Self::Standard => None,
+			Self::GVisor => Some("gvisor"),
+			Self::Confidential { tee } => Some(tee.runtime_class()),
+		}
+	}
+
+	/// Whether this profile requires hardware TEE isolation and TLS pass-through.
+	#[must_use]
+	pub const fn is_confidential(self) -> bool {
+		matches!(self, Self::Confidential { .. })
+	}
+}
+
 /// The policy every process of the release lives under.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -379,10 +443,34 @@ pub struct Policy {
 	/// The `RuntimeClass` pods run under, such as a sandboxed one. None keeps
 	/// the cluster's own default.
 	pub runtime_class: Option<String>,
+	/// Optional hardware TEE profile. When set, `runtime_class` must match
+	/// [`ConfidentialTee::runtime_class`] so pods can never silently downgrade
+	/// onto non-confidential nodes, and ingress uses TCP TLS pass-through so
+	/// TLS terminates inside the enclave.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub confidential: Option<ConfidentialTee>,
 	pub egress: Egress,
+	/// Explicit public CIDR allowlist enforced via Kubernetes `NetworkPolicy`
+	/// when non-empty, replacing open internet egress with only these prefixes.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub egress_allowlist: Vec<String>,
 	pub quota: Quota,
 	/// The database's door, when the environment has one.
 	pub database: Option<DatabaseAccess>,
+}
+
+impl Policy {
+	/// Returns the effective isolation profile configured by this policy.
+	#[must_use]
+	pub fn runtime_profile(&self) -> RuntimeProfile {
+		if let Some(tee) = self.confidential {
+			RuntimeProfile::Confidential { tee }
+		} else if self.runtime_class.as_deref() == Some("gvisor") {
+			RuntimeProfile::GVisor
+		} else {
+			RuntimeProfile::Standard
+		}
+	}
 }
 
 /// The whole desired state of one environment: the processes, their routes,
@@ -435,8 +523,8 @@ impl WebAssetRoute {
 
 impl ReleaseSpec {
 	/// Refuses a spec no runtime could honor, naming the first reason in a
-	/// fixed order: processes, dedicated database, quota, platform services,
-	/// then routes.
+	/// fixed order: processes, dedicated database, quota, policy, platform
+	/// services, then routes.
 	///
 	/// # Errors
 	/// A [`SpecError`] naming the rule the spec breaks.
@@ -451,8 +539,43 @@ impl ReleaseSpec {
 		self.validate_processes()?;
 		self.validate_database()?;
 		self.validate_quota()?;
+		self.validate_policy()?;
 		self.validate_platform()?;
+
 		self.validate_routes()?;
+
+		Ok(())
+	}
+
+	fn validate_policy(&self) -> Result<(), SpecError> {
+		if let Some(tee) = self.policy.confidential {
+			let expected = tee.runtime_class();
+
+			if self.policy.runtime_class.as_deref() != Some(expected) {
+				return Err(SpecError::ConfidentialRuntimeClassMismatch {
+					expected: expected.to_owned(),
+					actual: self.policy.runtime_class.clone(),
+				});
+			}
+
+			if let Some(sleeping) = self.processes.iter().find(|process| process.scale.sleep) {
+				return Err(SpecError::ConfidentialSleepUnsupported {
+					process: sleeping.name.clone(),
+				});
+			}
+		}
+
+		if self.policy.egress_allowlist.len() > 64 {
+			return Err(SpecError::TooManyEgressCidrs {
+				count: self.policy.egress_allowlist.len(),
+			});
+		}
+
+		for cidr in &self.policy.egress_allowlist {
+			if !is_public_cidr(cidr) {
+				return Err(SpecError::InvalidEgressCidr { cidr: cidr.clone() });
+			}
+		}
 
 		Ok(())
 	}
@@ -864,6 +987,82 @@ pub enum SpecError {
 	DatabaseBackupBucket { backup_bucket: String },
 	#[error("dedicated database secret_key must not be empty")]
 	DatabaseSecretKeyEmpty,
+	#[error(
+		"policy egress_allowlist entry {cidr:?} must be a public routable CIDR (never private, \
+		 link-local, loopback, or reserved)"
+	)]
+	InvalidEgressCidr { cidr: String },
+	#[error("policy egress_allowlist has {count} entries, exceeding the maximum of 64")]
+	TooManyEgressCidrs { count: usize },
+	#[error("confidential release requires policy.runtime_class == {expected:?}, not {actual:?}")]
+	ConfidentialRuntimeClassMismatch {
+		expected: String,
+		actual: Option<String>,
+	},
+	#[error(
+		"confidential process {process:?} cannot enable scale.sleep because an HTTP wake \
+		 interceptor would terminate TLS outside the enclave"
+	)]
+	ConfidentialSleepUnsupported { process: String },
+}
+
+fn is_public_cidr(cidr: &str) -> bool {
+	use std::net::IpAddr;
+	use std::net::Ipv4Addr;
+	use std::net::Ipv6Addr;
+
+	let Some((addr_str, prefix_str)) = cidr.split_once('/') else {
+		return false;
+	};
+	let Ok(addr) = addr_str.parse::<IpAddr>() else {
+		return false;
+	};
+	let Ok(prefix) = prefix_str.parse::<u8>() else {
+		return false;
+	};
+
+	match addr {
+		IpAddr::V4(ip) => {
+			if prefix == 0 || prefix > 32 {
+				return false;
+			}
+
+			const BLOCKED_V4: &[(Ipv4Addr, u8)] = &[
+				(Ipv4Addr::UNSPECIFIED, 8),
+				(Ipv4Addr::new(10, 0, 0, 0), 8),
+				(Ipv4Addr::new(100, 64, 0, 0), 10),
+				(Ipv4Addr::new(127, 0, 0, 0), 8),
+				(Ipv4Addr::new(169, 254, 0, 0), 16),
+				(Ipv4Addr::new(172, 16, 0, 0), 12),
+				(Ipv4Addr::new(192, 168, 0, 0), 16),
+				(Ipv4Addr::new(224, 0, 0, 0), 4),
+				(Ipv4Addr::new(240, 0, 0, 0), 4),
+			];
+			!BLOCKED_V4.iter().any(|&(blocked, blocked_prefix)| {
+				let min_prefix = prefix.min(blocked_prefix);
+				let mask = u32::MAX << (32 - min_prefix);
+				(u32::from(ip) & mask) == (u32::from(blocked) & mask)
+			})
+		}
+		IpAddr::V6(ip) => {
+			if prefix == 0 || prefix > 128 {
+				return false;
+			}
+
+			const BLOCKED_V6: &[(Ipv6Addr, u8)] = &[
+				(Ipv6Addr::UNSPECIFIED, 128),
+				(Ipv6Addr::LOCALHOST, 128),
+				(Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), 7),
+				(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 10),
+				(Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0), 8),
+			];
+			!BLOCKED_V6.iter().any(|&(blocked, blocked_prefix)| {
+				let min_prefix = prefix.min(blocked_prefix);
+				let mask = u128::MAX << (128 - min_prefix);
+				(u128::from(ip) & mask) == (u128::from(blocked) & mask)
+			})
+		}
+	}
 }
 
 /// The bridge to the KEDA HTTP add-on's interceptor that a release with a
@@ -1023,7 +1222,9 @@ mod tests {
 			}],
 			policy: Policy {
 				runtime_class: Some("gvisor".to_owned()),
+				confidential: None,
 				egress: Egress::Internet,
+				egress_allowlist: Vec::new(),
 				quota: Quota {
 					cpu_millis: 1000,
 					memory_mib: 256,
@@ -1694,5 +1895,83 @@ mod tests {
 			serde_json::from_value::<crate::runtime::Observed>(value).expect("roundtrip"),
 			populated
 		);
+	}
+
+	#[test]
+	fn policy_egress_allowlist_rejects_non_public_and_excessive_cidrs() {
+		let mut spec = base_spec();
+		spec.policy.egress_allowlist =
+			vec!["203.0.113.0/24".to_owned(), "2001:db8::/32".to_owned()];
+		assert_passes(&spec, "valid public CIDRs");
+
+		for bad in [
+			"not-a-cidr",
+			"203.0.113.0/0",
+			"169.254.169.254/32",
+			"10.0.0.0/8",
+			"172.16.0.0/12",
+			"192.168.0.0/16",
+			"127.0.0.1/32",
+			"fe80::/10",
+			"::1/128",
+		] {
+			let mut invalid = base_spec();
+			invalid.policy.egress_allowlist = vec![bad.to_owned()];
+			assert_eq!(
+				assert_fails(&invalid, bad),
+				SpecError::InvalidEgressCidr {
+					cidr: bad.to_owned()
+				}
+			);
+		}
+
+		let mut too_many = base_spec();
+		too_many.policy.egress_allowlist = (0..65).map(|i| format!("203.0.113.{i}/32")).collect();
+		assert_eq!(
+			assert_fails(&too_many, "too many cidrs"),
+			SpecError::TooManyEgressCidrs { count: 65 }
+		);
+	}
+
+	#[test]
+	fn confidential_policy_enforces_runtime_class_and_forbids_sleep() {
+		let mut spec = base_spec();
+		assert_eq!(spec.policy.runtime_profile(), RuntimeProfile::GVisor);
+		assert!(!spec.policy.runtime_profile().is_confidential());
+
+		spec.policy.confidential = Some(ConfidentialTee::AmdSevSnp);
+		assert_eq!(
+			assert_fails(&spec, "mismatched gvisor runtime class"),
+			SpecError::ConfidentialRuntimeClassMismatch {
+				expected: "kata-cc-snp".to_owned(),
+				actual: Some("gvisor".to_owned()),
+			}
+		);
+
+		spec.policy.runtime_class = Some("kata-cc-snp".to_owned());
+		assert_eq!(
+			assert_fails(&spec, "sleep unsupported in confidential mode"),
+			SpecError::ConfidentialSleepUnsupported {
+				process: "app".to_owned(),
+			}
+		);
+
+		spec.processes[0].scale = Scale {
+			min: 1,
+			max: 1,
+			sleep: false,
+		};
+		assert_passes(&spec, "valid AMD SEV-SNP confidential spec");
+		assert_eq!(
+			spec.policy.runtime_profile(),
+			RuntimeProfile::Confidential {
+				tee: ConfidentialTee::AmdSevSnp,
+			}
+		);
+		assert_eq!(
+			spec.policy.runtime_profile().runtime_class(),
+			Some("kata-cc-snp")
+		);
+		assert!(spec.policy.runtime_profile().is_confidential());
 	}
 }

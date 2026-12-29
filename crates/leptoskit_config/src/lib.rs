@@ -38,6 +38,7 @@ pub mod publish;
 pub mod schema;
 
 pub mod services;
+pub mod verify;
 pub mod widgets;
 pub mod workspace;
 
@@ -50,6 +51,8 @@ pub use assets::PlatformIcons;
 pub use assets::WebIcons;
 pub use cli::CliConfig;
 pub use cloud::CloudConfig;
+pub use cloud::CloudVerificationMode;
+pub use cloud::CloudVerifyConfig;
 pub use extension::Browser;
 pub use extension::ContentScript;
 pub use extension::ExtensionConfig;
@@ -72,6 +75,11 @@ pub use services::ServiceConfig;
 pub use services::ServiceManifest;
 pub use services::ServiceSource;
 pub use services::ServiceTrust;
+pub use verify::AuditabilityProfile;
+pub use verify::CapabilitiesConfig;
+pub use verify::TrackingPolicy;
+pub use verify::TransparencyLogConfig;
+pub use verify::VerifyConfig;
 
 /// The file leptoskit looks for at a project root.
 pub const CONFIG_FILE: &str = "leptoskit.toml";
@@ -199,6 +207,10 @@ pub struct LeptoskitConfig {
 	/// `Theme::install_maps`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub theme: Option<ThemeConfig>,
+	/// Full-stack release verification, transparency log, and behavioral
+	/// capabilities (`[verify]`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub verify: Option<VerifyConfig>,
 }
 
 impl Default for LeptoskitConfig {
@@ -235,6 +247,7 @@ impl Default for LeptoskitConfig {
 			format: FormatConfig::default(),
 			lint: LintConfig::default(),
 			theme: None,
+			verify: None,
 		}
 	}
 }
@@ -1444,6 +1457,9 @@ pub struct LintConfig {
 	/// Paths the leptoskit rules skip, as globs relative to the directory of
 	/// this `leptoskit.toml`, such as `tests/fixtures/**`.
 	pub exclude: Vec<String>,
+	/// Optional anti-obfuscation preset (`standard` warns, `strict` denies).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub auditability: Option<AuditabilityProfile>,
 	/// The level each rule reports at.
 	pub rules: LintRules,
 }
@@ -1454,6 +1470,7 @@ impl Default for LintConfig {
 			markup: MarkupStyle::default(),
 			clippy: true,
 			exclude: Vec::new(),
+			auditability: None,
 			rules: LintRules::default(),
 		}
 	}
@@ -1464,6 +1481,22 @@ impl LintConfig {
 	#[must_use]
 	pub fn is_default(&self) -> bool {
 		*self == Self::default()
+	}
+
+	/// Effective [`LintRules`] after applying the optional `auditability` preset.
+	#[must_use]
+	pub fn effective_rules(&self) -> LintRules {
+		let mut rules = self.rules.clone();
+
+		if let Some(profile) = self.auditability {
+			let floor = match profile {
+				AuditabilityProfile::Standard => LintLevel::Warn,
+				AuditabilityProfile::Strict => LintLevel::Deny,
+			};
+			rules.apply_auditability_floor(floor);
+		}
+
+		rules
 	}
 
 	/// Reads lint settings for `LEPTOSKIT_APP_TARGET` or `app.default_target`,
@@ -1521,6 +1554,18 @@ pub struct LintRules {
 	/// Colors come from the theme rather than hand-written values. Off by
 	/// default.
 	pub color_literal: LintLevel,
+	/// Disallow dynamic JavaScript evaluation (`eval`, `js_sys::Function`).
+	pub no_dynamic_eval: LintLevel,
+	/// Disallow opaque inline JavaScript or raw `<script>` injection.
+	pub no_opaque_inline_js: LintLevel,
+	/// Disallow external `<script>` / `<link>` assets lacking integrity pins.
+	pub no_unpinned_external_assets: LintLevel,
+	/// Disallow reading undeclared environment variables as secrets.
+	pub no_raw_env_secret: LintLevel,
+	/// Disallow branching HTML/JS responses on User-Agent or verifier headers.
+	pub no_response_cloaking: LintLevel,
+	/// Disallow `build.rs` invoking shells, network tools, or opaque codegen.
+	pub no_opaque_build_script: LintLevel,
 }
 
 impl Default for LintRules {
@@ -1533,6 +1578,30 @@ impl Default for LintRules {
 			children_last: LintLevel::Warn,
 			image_label: LintLevel::Warn,
 			color_literal: LintLevel::Allow,
+			no_dynamic_eval: LintLevel::Allow,
+			no_opaque_inline_js: LintLevel::Allow,
+			no_unpinned_external_assets: LintLevel::Allow,
+			no_raw_env_secret: LintLevel::Allow,
+			no_response_cloaking: LintLevel::Allow,
+			no_opaque_build_script: LintLevel::Allow,
+		}
+	}
+}
+
+impl LintRules {
+	/// Raises every auditability rule to at least `floor`.
+	pub fn apply_auditability_floor(&mut self, floor: LintLevel) {
+		for rule in [
+			&mut self.no_dynamic_eval,
+			&mut self.no_opaque_inline_js,
+			&mut self.no_unpinned_external_assets,
+			&mut self.no_raw_env_secret,
+			&mut self.no_response_cloaking,
+			&mut self.no_opaque_build_script,
+		] {
+			if *rule < floor {
+				*rule = floor;
+			}
 		}
 	}
 }
@@ -5125,6 +5194,10 @@ impl LeptoskitConfig {
 			cloud.resolved(self).map_err(ConfigError::InvalidCloud)?;
 		}
 
+		if let Some(problem) = self.verify.as_ref().and_then(VerifyConfig::problem) {
+			return Err(ConfigError::InvalidVerify(problem));
+		}
+
 		if builds_extension && self.codepush.enabled {
 			return Err(ConfigError::InvalidExtension(
 				"extension stores forbid code downloaded after review, so code push can't be on \
@@ -5748,6 +5821,9 @@ pub enum ConfigError {
 	/// `[cloud]` can't work as written.
 	#[error("invalid [cloud]: {0}")]
 	InvalidCloud(cloud::CloudError),
+	/// `[verify]` can't work as written.
+	#[error("invalid [verify]: {0}")]
+	InvalidVerify(String),
 	/// A `[services]` table can't work as written.
 	#[error("invalid [services]: {0}")]
 	InvalidServices(String),

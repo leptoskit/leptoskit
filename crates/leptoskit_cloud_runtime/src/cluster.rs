@@ -872,6 +872,12 @@ const RESOURCES: &[Resource] = &[
 		plural: "ingressroutes",
 	},
 	Resource {
+		group: "traefik.io",
+		version: "v1alpha1",
+		kind: "IngressRouteTCP",
+		plural: "ingressroutetcps",
+	},
+	Resource {
 		group: "",
 		version: "v1",
 		kind: "ResourceQuota",

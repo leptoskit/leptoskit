@@ -275,23 +275,33 @@ fn to_pascal_case(name: &str) -> String {
 		.collect()
 }
 
-/// Checks a parsed file against every rule the configuration turns on.
+/// Checks a parsed file against every rule the configuration turns on, passing
+/// the file path so path-sensitive rules such as `no_opaque_build_script`
+/// (`build.rs`) run with full context.
 ///
 /// `source` is the text `file` was parsed from: a `// leptoskit-lint:
 /// allow(rule)` comment on the line above a finding silences it.
 #[must_use]
-pub fn check_file(
+pub fn check_file_at(
 	file: &syn::File,
 	source: &str,
+	file_path: Option<&std::path::Path>,
 	config: &LintConfig,
 	components: &ComponentNames,
 ) -> Vec<Finding> {
+	let effective = config.effective_rules();
 	let mut checker = Checker {
 		config,
+		effective_rules: &effective,
 		components,
 		findings: Vec::new(),
 	};
 	checker.visit_file(file);
+	checker
+		.findings
+		.extend(crate::auditability::check_auditability(
+			file, file_path, &effective,
+		));
 	let allowed = allow_comments(source);
 	let mut findings = checker.findings;
 	findings.retain(|finding| {
@@ -305,13 +315,14 @@ pub fn check_file(
 
 struct Checker<'a> {
 	config: &'a LintConfig,
+	effective_rules: &'a leptoskit_config::LintRules,
 	components: &'a ComponentNames,
 	findings: Vec<Finding>,
 }
 
 impl Checker<'_> {
 	fn enabled(&self, rule: Rule) -> bool {
-		rule.level(&self.config.rules) != LintLevel::Allow
+		rule.level(self.effective_rules) != LintLevel::Allow
 	}
 
 	fn report(&mut self, rule: Rule, span: Span, message: String, label: &str, help: String) {

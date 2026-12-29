@@ -1404,6 +1404,7 @@ impl ClusterRole {
 		}
 
 		let gives_authority = values.postgres_ca().is_some();
+
 		let runtime = match self.place.runtime(values).await {
 			Ok(runtime) => runtime,
 			Err(error) => {
@@ -1827,7 +1828,9 @@ mod tests {
 	fn policy(runtime_class: Option<&str>, database: Option<(&str, u16)>) -> Policy {
 		Policy {
 			runtime_class: runtime_class.map(str::to_owned),
+			confidential: None,
 			egress: Egress::Internet,
+			egress_allowlist: Vec::new(),
 			quota: Quota {
 				cpu_millis: 1000,
 				memory_mib: 256,
@@ -2535,6 +2538,7 @@ YWUKoMZOuxwmHeU=
 			.expect("a runtime");
 		let environments = [environment(), another_environment()];
 		let renew = || cluster.renew_postgres_ca(runtime.as_ref(), &environments);
+
 		let renewed = || recording.renewed.lock().unwrap().len();
 
 		renew().await;
@@ -2551,6 +2555,7 @@ YWUKoMZOuxwmHeU=
 		secrets.remove(DATABASE_URL_LEASE);
 		let outcome = cluster.release(&input, secrets.clone(), None, &log).await;
 		assert_eq!(outcome, ReleaseOutcome::Applied);
+
 		renew().await;
 		renew().await;
 		assert_eq!(renewed(), 3);

@@ -7940,6 +7940,598 @@
         {
           "path": [
             "verify",
+            "init"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Generate a deployment signing key and write `[verify]` into `leptoskit.toml`",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--repository"
+              ],
+              "canonical_name": "--repository",
+              "hidden": false,
+              "global": false,
+              "summary": "Canonical public GitHub repository (`https://github.com/<owner>/<repo>`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--origin"
+              ],
+              "canonical_name": "--origin",
+              "hidden": false,
+              "global": false,
+              "summary": "Canonical HTTPS origin serving this deployment (repeat for multiple)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--deployment"
+              ],
+              "canonical_name": "--deployment",
+              "hidden": false,
+              "global": false,
+              "summary": "Deployment name, such as `production`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "production"
+              }
+            },
+            {
+              "names": [
+                "--key-out"
+              ],
+              "canonical_name": "--key-out",
+              "hidden": false,
+              "global": false,
+              "summary": "Path outside the repository where the new private Ed25519 key is saved",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--tracking"
+              ],
+              "canonical_name": "--tracking",
+              "hidden": false,
+              "global": false,
+              "summary": "Declared tracking posture (`none`, `first_party_consent`, `first_party`, `third_party`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "none"
+              }
+            },
+            {
+              "names": [
+                "--builder-image"
+              ],
+              "canonical_name": "--builder-image",
+              "hidden": false,
+              "global": false,
+              "summary": "Digest-pinned builder container image (`<image>@sha256:...`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "docker.io/library/rust@sha256:ed2c95ca377d6571b124b05e75e01207973ded639dce7d5542eb7bcd797e32aa"
+              }
+            },
+            {
+              "names": [
+                "--dry-run"
+              ],
+              "canonical_name": "--dry-run",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the `[verify]` TOML block without modifying `leptoskit.toml`",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "verify",
+            "live"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Verify a live web origin end-to-end (policy, transparency, assets, capabilities, CSP/SRI, and receipts)",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--key"
+              ],
+              "canonical_name": "--key",
+              "hidden": false,
+              "global": false,
+              "summary": "Pinned deployment public key in hex (repeat for multiple). Omit to read `[verify].deployment_keys` from `leptoskit.toml`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--repository"
+              ],
+              "canonical_name": "--repository",
+              "hidden": false,
+              "global": false,
+              "summary": "Expected canonical GitHub repository (`https://github.com/<owner>/<repo>`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--policy-origin"
+              ],
+              "canonical_name": "--policy-origin",
+              "hidden": false,
+              "global": false,
+              "summary": "Expected `https://` origin inside the signed policy when checking a local mirror or test server with `--allow-http`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--transparency-key"
+              ],
+              "canonical_name": "--transparency-key",
+              "hidden": false,
+              "global": false,
+              "summary": "Pinned Ed25519 transparency log public key in hex",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--receipt-path"
+              ],
+              "canonical_name": "--receipt-path",
+              "hidden": false,
+              "global": false,
+              "summary": "Optional API path (for example `/api/health`) to probe with a fresh nonce and verify its RFC 9421 / RFC 9530 signed HTTP receipt",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--receipt-key"
+              ],
+              "canonical_name": "--receipt-key",
+              "hidden": false,
+              "global": false,
+              "summary": "Pinned Ed25519 public key(s) in hex for verifying signed HTTP receipts. Defaults to `--key` when omitted",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--state"
+              ],
+              "canonical_name": "--state",
+              "hidden": false,
+              "global": false,
+              "summary": "State file remembering the newest policy sequence and transparency checkpoint seen so rollbacks and equivocation are refused",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--allow-http"
+              ],
+              "canonical_name": "--allow-http",
+              "hidden": false,
+              "global": false,
+              "summary": "Permit plain `http://` origins for local loopback testing",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit the structured verification report as JSON",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "origin",
+              "hidden": false,
+              "summary": "The live website or API origin to verify, such as `https://example.com`",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "verify",
+            "audit"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Audit a project for capability contradictions, obfuscation, cloaking, and unsafe patterns",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit the structured [`ProjectAuditReport`] as JSON",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--fail-on-dubious"
+              ],
+              "canonical_name": "--fail-on-dubious",
+              "hidden": false,
+              "global": false,
+              "summary": "Exit non-zero if the audit verdict is `dubious` (capability mismatch or anti-obfuscation violation)",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--fail-on-warnings"
+              ],
+              "canonical_name": "--fail-on-warnings",
+              "hidden": false,
+              "global": false,
+              "summary": "Exit non-zero if the audit verdict is `warnings` or `dubious`",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "path",
+              "hidden": false,
+              "summary": "Project directory to audit (defaults to the current directory)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "."
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "verify",
+            "guest-build"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Build a native `wasm32-unknown-unknown` guest twice inside an offline digest-pinned container and require identical bytes",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--repository"
+              ],
+              "canonical_name": "--repository",
+              "hidden": false,
+              "global": false,
+              "summary": "Canonical public GitHub repository URL (`https://github.com/<owner>/<repo>`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--commit"
+              ],
+              "canonical_name": "--commit",
+              "hidden": false,
+              "global": false,
+              "summary": "Full 40-character lowercase Git commit SHA to build",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--builder-image"
+              ],
+              "canonical_name": "--builder-image",
+              "hidden": false,
+              "global": false,
+              "summary": "Digest-pinned builder container image (for example `docker.io/library/rust@sha256:...`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--package"
+              ],
+              "canonical_name": "--package",
+              "hidden": false,
+              "global": false,
+              "summary": "Cargo package name producing the native Wasm guest library (`cdylib`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--feature"
+              ],
+              "canonical_name": "--feature",
+              "hidden": false,
+              "global": false,
+              "summary": "Cargo features to enable when building the guest (repeat for multiple)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--no-default-features"
+              ],
+              "canonical_name": "--no-default-features",
+              "hidden": false,
+              "global": false,
+              "summary": "Pass `--no-default-features` to Cargo",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--rustflag"
+              ],
+              "canonical_name": "--rustflag",
+              "hidden": false,
+              "global": false,
+              "summary": "Explicit rustflags passed via `CARGO_ENCODED_RUSTFLAGS` (repeat for multiple)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--checkout"
+              ],
+              "canonical_name": "--checkout",
+              "hidden": false,
+              "global": false,
+              "summary": "Local Git clone holding `--commit` instead of fetching over HTTPS",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--out"
+              ],
+              "canonical_name": "--out",
+              "hidden": false,
+              "global": false,
+              "summary": "Output directory receiving `bundle/app.wasm` and `guest-manifest.json`",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--engine"
+              ],
+              "canonical_name": "--engine",
+              "hidden": false,
+              "global": false,
+              "summary": "Container engine (`docker` or `podman`). Auto-detected when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "docker",
+                  "podman"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit JSON output instead of human-readable summary lines",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "verify",
             "graph"
           ],
           "hidden": false,
@@ -8123,10 +8715,40 @@
               "canonical_name": "--recipe",
               "hidden": false,
               "global": false,
-              "summary": "The build recipe: the JSON a bundle keeps as build.json",
+              "summary": "The build recipe JSON. Omit to derive automatically from `[verify]` in `leptoskit.toml`",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--commit"
+              ],
+              "canonical_name": "--commit",
+              "hidden": false,
+              "global": false,
+              "summary": "Commit ID to build when deriving the recipe from `leptoskit.toml`. Defaults to `HEAD`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--target"
+              ],
+              "canonical_name": "--target",
+              "hidden": false,
+              "global": false,
+              "summary": "Linux target triple when deriving the recipe from `leptoskit.toml`. Defaults to the host's native Linux target",
+              "value": {
+                "kind": "string",
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -8502,6 +9124,25 @@
                 "required": false,
                 "repeatable": true,
                 "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit the explicit verification state machine report as JSON",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
               }
             }
           ]

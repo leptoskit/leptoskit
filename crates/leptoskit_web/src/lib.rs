@@ -23,6 +23,7 @@ mod adopt;
 #[cfg(feature = "axum")]
 pub mod axum;
 pub mod browser;
+pub mod csp;
 pub mod dom;
 pub mod html;
 pub mod islands;
@@ -59,6 +60,8 @@ pub use crate::browser::set_interval;
 pub use crate::browser::set_interval_with_handle;
 pub use crate::browser::set_timeout;
 pub use crate::browser::window_event_listener;
+pub use crate::csp::ContentSecurityPolicy;
+pub use crate::csp::CspError;
 
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 pub use crate::dom::DomNodeId;

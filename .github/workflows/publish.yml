@@ -180,8 +180,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          cargo binstall --no-confirm --disable-strategies compile monochange@0.26.0 \
-            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.26.0 monochange
+          cargo binstall --no-confirm --disable-strategies compile monochange@0.27.1 \
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.27.1 monochange
           monochange step validate
 
       - name: inspect draft release baseline

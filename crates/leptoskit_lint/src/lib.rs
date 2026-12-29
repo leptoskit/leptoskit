@@ -39,6 +39,14 @@
 
 use std::path::PathBuf;
 
+pub use audit::AuditIssue;
+pub use audit::AuditMachine;
+pub use audit::AuditSeverity;
+pub use audit::AuditStage;
+pub use audit::AuditTransition;
+pub use audit::AuditVerdict;
+pub use audit::ProjectAuditReport;
+pub use audit::audit_project;
 pub use check::BUILT_IN_COMPONENTS;
 pub use check::ComponentCandidate;
 pub use check::Finding;
@@ -55,6 +63,8 @@ pub use walk::discover_projects;
 pub use walk::lint_paths;
 pub use walk::suggest_components;
 
+mod audit;
+mod auditability;
 mod check;
 mod render;
 mod rules;

@@ -66,6 +66,7 @@ pub(crate) mod transfers;
 pub(crate) mod uploads;
 mod users;
 mod vault;
+pub mod verify;
 pub(crate) mod waitlist;
 pub(crate) mod workers;
 

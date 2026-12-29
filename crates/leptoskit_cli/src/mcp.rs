@@ -42,6 +42,7 @@ mod export;
 mod review;
 mod runs;
 pub(crate) mod trace;
+pub(crate) mod verify;
 
 use control::Answer;
 use runs::Run;
@@ -688,6 +689,7 @@ fn tools() -> Value {
 		tools.extend(review::tools());
 		tools.extend(trace::tools());
 		tools.extend(cloud::tools());
+		tools.extend(verify::tools());
 	}
 
 	tools
@@ -718,6 +720,10 @@ fn call_tool(params: Option<&Value>) -> Result<Answer, String> {
 
 	if cloud::NAMES.contains(&name) {
 		return Ok(Answer::Ready(cloud::call(name, &arguments)));
+	}
+
+	if verify::NAMES.contains(&name) {
+		return Ok(Answer::Ready(verify::call(name, &arguments)));
 	}
 
 	control::call(name, arguments).unwrap_or_else(|| Err(format!("unknown tool {name:?}")))
@@ -853,6 +859,10 @@ mod tests {
 				"cloud_billing_solana_cancel_prepare",
 				"cloud_billing_solana_resume_prepare",
 				"db_check",
+				"verify_live_site",
+				"verify_deployment_policy",
+				"audit_project_safety",
+				"verify_receipt",
 			]
 		);
 		// The control tool carries the document schema, so clients validate

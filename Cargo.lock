@@ -6179,6 +6179,7 @@ dependencies = [
  "leptoskit_auth",
  "leptoskit_axum",
  "leptoskit_cloud_runtime",
+ "leptoskit_codepush",
  "leptoskit_config",
  "leptoskit_db",
  "leptoskit_email",
@@ -6313,6 +6314,7 @@ dependencies = [
  "leptoskit_axum",
  "leptoskit_cloud",
  "leptoskit_cloud_runtime",
+ "leptoskit_codepush",
  "leptoskit_db",
  "leptoskit_idp",
  "leptoskit_rpc",
@@ -6591,6 +6593,7 @@ version = "0.5.2"
 dependencies = [
  "futures",
  "js-sys",
+ "leptoskit_codepush",
  "leptoskit_log",
  "leptoskit_native",
  "leptoskit_web",
@@ -6665,6 +6668,7 @@ name = "leptoskit_gtk"
 version = "0.5.2"
 dependencies = [
  "gtk4",
+ "leptoskit_codepush",
  "leptoskit_native",
  "leptoskit_rive",
  "leptoskit_yoga",
@@ -6749,6 +6753,7 @@ dependencies = [
  "leptoskit_config",
  "proc-macro2",
  "rayon",
+ "serde",
  "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.21",

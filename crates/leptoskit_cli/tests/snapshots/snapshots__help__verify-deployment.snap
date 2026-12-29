@@ -14,5 +14,6 @@ Options:
       --repository <REPOSITORY>  The repository the policy must name
       --policy <POLICY>          Read the signed policy from this file instead of the origin
       --state <STATE>            A file remembering the newest policy seen, so an older one is refused
+      --json                     Emit the explicit verification state machine report as JSON
   -h, --help                     Print help
   -V, --version                  Print version

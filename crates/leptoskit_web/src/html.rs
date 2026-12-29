@@ -2,6 +2,7 @@
 //! escaping, hydration script emission, and `<head>` metadata management
 //! ([`MetaContext`]).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -579,6 +580,10 @@ pub struct ShellOptions {
 	pub csp_nonce: Option<String>,
 	/// Optional `lang` attribute on `<html>` (default `"en"`).
 	pub lang: String,
+	/// Optional Subresource Integrity (`sha384-...`) digests keyed by URL path
+	/// (for example `"/pkg/app.js"`, `"/pkg/app_bg.wasm"`,
+	/// `"/pkg/leptoskit-tailwind.css"`).
+	pub integrity: BTreeMap<String, String>,
 }
 
 impl Default for ShellOptions {
@@ -591,6 +596,7 @@ impl Default for ShellOptions {
 			theme_head_file: None,
 			csp_nonce: None,
 			lang: String::from("en"),
+			integrity: BTreeMap::new(),
 		}
 	}
 }
@@ -630,6 +636,7 @@ impl ShellOptions {
 				.join("leptoskit-tailwind.css")
 				.is_file()
 		};
+
 		Self {
 			output_name,
 			site_pkg_dir,
@@ -687,6 +694,21 @@ impl ShellOptions {
 		self
 	}
 
+	/// Attaches a Subresource Integrity digest (for example `sha384-...`) to
+	/// the given URL path (such as `"/pkg/app.js"` or `"/pkg/app_bg.wasm"`).
+	#[must_use]
+	pub fn asset_integrity(mut self, path: impl Into<String>, digest: impl Into<String>) -> Self {
+		self.integrity.insert(path.into(), digest.into());
+		self
+	}
+
+	/// Replaces the Subresource Integrity map with `digests`.
+	#[must_use]
+	pub fn integrity_map(mut self, digests: BTreeMap<String, String>) -> Self {
+		self.integrity = digests;
+		self
+	}
+
 	/// Builds the preloads, styles, and script that define the app's `[theme]`
 	/// colors, lengths, and fonts, from [`theme_head_file`](Self::theme_head_file).
 	///
@@ -718,6 +740,11 @@ impl ShellOptions {
 
 	/// Builds the `<link rel="modulepreload">`, `<link rel="preload" as="fetch">`,
 	/// and `<script type="module">` bootstrap loader tags for this bundle.
+	///
+	/// When Subresource Integrity digests are configured in [`Self::integrity`],
+	/// matching `<link>` tags receive `integrity="..."` and
+	/// `crossorigin="anonymous"`, and the bootstrap script fetches the Wasm
+	/// module with `fetch(url, { integrity, credentials: 'same-origin' })`.
 	#[must_use]
 	pub fn hydration_scripts(&self) -> HtmlNode {
 		let pkg = self.site_pkg_dir.trim_matches('/');
@@ -735,42 +762,95 @@ impl ShellOptions {
 			"hydrate"
 		};
 
-		let preload_js = link()
-			.attr("rel", "modulepreload")
-			.attr("href", &js_url)
-			.attr_opt("nonce", self.csp_nonce.as_deref());
-
-		let preload_wasm = link()
-			.attr("rel", "preload")
-			.attr("href", &wasm_url)
-			.attr("as", "fetch")
-			.attr("type", "application/wasm")
-			.attr("crossorigin", "");
-
-		let boot_code = format!(
-			"import init, {{ {entry_fn} }} from '{js_url}';\
-			 init({{ module_or_path: '{wasm_url}' }}).then(() => {{ if (typeof {entry_fn} === 'function') {entry_fn}(); }});",
+		let js_sri = self.valid_sri_for(&js_url);
+		let wasm_sri = self.valid_sri_for(&wasm_url);
+		let preload_js = apply_sri(
+			link()
+				.attr("rel", "modulepreload")
+				.attr("href", &js_url)
+				.attr_opt("nonce", self.csp_nonce.as_deref()),
+			js_sri,
 		);
+		let preload_wasm = wasm_preload_link(&wasm_url, wasm_sri);
 		let boot_script = script()
 			.attr("type", "module")
 			.attr_opt("nonce", self.csp_nonce.as_deref())
-			.raw_html(RawHtml::trusted(boot_code));
+			.raw_html(RawHtml::trusted(boot_loader_js(
+				entry_fn, &js_url, &wasm_url, wasm_sri,
+			)));
 
 		let mut nodes = Vec::with_capacity(if self.static_tailwind { 4 } else { 3 });
+
 		if self.static_tailwind {
 			let css_url = format!("{prefix}/leptoskit-tailwind.css");
+			let css_sri = self.valid_sri_for(&css_url);
 			nodes.push(
-				link()
-					.attr("rel", "stylesheet")
-					.attr("href", &css_url)
-					.into(),
+				apply_sri(
+					link().attr("rel", "stylesheet").attr("href", &css_url),
+					css_sri,
+				)
+				.into(),
 			);
 		}
+
 		nodes.push(preload_js.into());
 		nodes.push(preload_wasm.into());
 		nodes.push(boot_script.into());
+
 		HtmlNode::Fragment(nodes)
 	}
+
+	fn valid_sri_for(&self, path: &str) -> Option<&str> {
+		valid_sri(self.integrity.get(path).map(String::as_str))
+	}
+}
+
+fn apply_sri(el: HtmlElement, sri: Option<&str>) -> HtmlElement {
+	match sri {
+		Some(digest) => el
+			.attr("integrity", digest)
+			.attr("crossorigin", "anonymous"),
+		None => el,
+	}
+}
+
+fn wasm_preload_link(wasm_url: &str, wasm_sri: Option<&str>) -> HtmlElement {
+	let el = link()
+		.attr("rel", "preload")
+		.attr("href", wasm_url)
+		.attr("as", "fetch")
+		.attr("type", "application/wasm");
+
+	match wasm_sri {
+		Some(digest) => el
+			.attr("crossorigin", "anonymous")
+			.attr("integrity", digest),
+		None => el.attr("crossorigin", ""),
+	}
+}
+
+fn boot_loader_js(entry_fn: &str, js_url: &str, wasm_url: &str, wasm_sri: Option<&str>) -> String {
+	let wasm_source = wasm_sri.map_or_else(
+		|| format!("'{wasm_url}'"),
+		|sri| format!("fetch('{wasm_url}', {{ integrity: '{sri}', credentials: 'same-origin' }})"),
+	);
+	format!(
+		"import init, {{ {entry_fn} }} from '{js_url}';\
+		 init({{ module_or_path: {wasm_source} }}).then(() => {{ if (typeof {entry_fn} === 'function') {entry_fn}(); }});",
+	)
+}
+
+fn valid_sri(value: Option<&str>) -> Option<&str> {
+	let sri = value?.trim();
+	let rest = sri
+		.strip_prefix("sha256-")
+		.or_else(|| sri.strip_prefix("sha384-"))
+		.or_else(|| sri.strip_prefix("sha512-"))?;
+	let ok = !rest.is_empty()
+		&& rest
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+	ok.then_some(sri)
 }
 
 /// Document `<head>` metadata collected during SSR or updated live in the
@@ -937,5 +1017,41 @@ pub fn set_title(title: impl Into<String>) {
 pub fn set_meta(name: impl Into<String>, content: impl Into<String>) {
 	if let Some(ctx) = MetaContext::current() {
 		ctx.set_meta(name, content);
+	}
+}
+
+#[cfg(test)]
+mod sri_tests {
+	use super::*;
+
+	#[test]
+	fn hydration_scripts_emit_sri_and_verified_wasm_fetch() {
+		let html = ShellOptions::new("demo")
+			.static_tailwind(true)
+			.csp_nonce("nonce123")
+			.asset_integrity("/pkg/demo.js", "sha384-JSdigest==")
+			.asset_integrity("/pkg/demo_bg.wasm", "sha384-WASMdigest==")
+			.asset_integrity("/pkg/leptoskit-tailwind.css", "sha384-CSSdigest==")
+			.hydration_scripts()
+			.to_html_string();
+
+		assert!(html.contains("href=\"/pkg/demo.js\""));
+		assert!(html.contains("integrity=\"sha384-JSdigest==\" crossorigin=\"anonymous\""));
+		assert!(html.contains("integrity=\"sha384-CSSdigest==\" crossorigin=\"anonymous\""));
+		assert!(html.contains("integrity=\"sha384-WASMdigest==\""));
+		assert!(html.contains(
+			"fetch('/pkg/demo_bg.wasm', { integrity: 'sha384-WASMdigest==', credentials: 'same-origin' })"
+		));
+	}
+
+	#[test]
+	fn hydration_scripts_ignore_malformed_sri_injection_attempt() {
+		let html = ShellOptions::new("demo")
+			.asset_integrity("/pkg/demo_bg.wasm", "sha384-abc'});alert(1);//")
+			.hydration_scripts()
+			.to_html_string();
+
+		assert!(!html.contains("alert(1)"));
+		assert!(html.contains("module_or_path: '/pkg/demo_bg.wasm'"));
 	}
 }

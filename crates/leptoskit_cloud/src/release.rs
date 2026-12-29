@@ -1188,7 +1188,9 @@ pub fn spec(
 		database: dedicated_database,
 		policy: Policy {
 			runtime_class: target.cluster.runtime_class.clone(),
+			confidential: None,
 			egress: Egress::Internet,
+			egress_allowlist: Vec::new(),
 			quota,
 			database: database_access,
 		},
@@ -1583,6 +1585,7 @@ mod tests {
 			web_assets: None,
 			migrations: Vec::new(),
 			steps: Vec::new(),
+			verification: None,
 		}
 	}
 
@@ -2701,6 +2704,7 @@ mod tests {
 			web_assets: None,
 			migrations: Vec::new(),
 			steps: Vec::new(),
+			verification: None,
 		};
 		let domains = ["cloud.canvist.dev".to_owned()];
 		let spec = spec(

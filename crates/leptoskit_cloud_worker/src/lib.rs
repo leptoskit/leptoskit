@@ -64,6 +64,7 @@ mod images;
 mod leftovers;
 mod logs;
 pub mod postgres;
+pub mod provenance;
 mod publish;
 mod run;
 pub mod s3;
