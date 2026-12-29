@@ -275,3 +275,72 @@ fn each_layer(placed: &Placed, mut found: impl FnMut(usize)) {
 		left &= left - 1;
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A town of a thousand things, half a metre to 90 metres wide.
+	fn town() -> World {
+		let mut world = World::new();
+
+		for index in 0..1000 {
+			let spread = |step: u32| ((index * step) % 1000) as f32 * 0.6 - 300.0;
+			let half = match index % 50 {
+				0 => 45.0,
+				1..5 => 12.0,
+				5..15 => 3.0,
+				_ => 0.25,
+			};
+			let place = Transform3d::from_xyz(spread(617), 0.0, spread(391));
+			world.spawn((place, Collider::cuboid(Vec3::new(half, 1.0, half))));
+		}
+
+		world
+	}
+
+	/// What `index` shows around `at`, and what there is.
+	fn around(index: &ColliderIndex, at: Vec3, reach: f32) -> [Vec<Entity>; 2] {
+		let (lowest, highest) = (at - reach, at + reach);
+		let mut shown = Vec::new();
+		index.near(lowest, highest, |placed| shown.push(placed.entity));
+		shown.sort_unstable();
+		let everything = index.cells.values().flatten();
+		let mut there: Vec<_> = everything
+			.filter(|placed| {
+				placed.lowest.cmple(highest).all() && placed.highest.cmpge(lowest).all()
+			})
+			.map(|placed| placed.entity)
+			.collect();
+		there.sort_unstable();
+
+		[shown, there]
+	}
+
+	#[test]
+	fn a_few_cells_hold_all_that_is_around() {
+		let mut index = ColliderIndex::default();
+		index.update(&town());
+		assert_eq!(index.homes.len(), 1000);
+		assert!(index.in_level[..4].iter().all(|count| *count >= 20));
+		let most = index.cells.values().map(Vec::len).max();
+		assert!(most < Some(20), "{most:?} are in one cell");
+		// The town is as wide as three of the cells for its widest things.
+		let widest = index.cells.keys().filter(|cell| cell.level == 3);
+		assert!(widest.count() <= 9);
+		let mut found = 0;
+
+		for step in 0..1000 {
+			let at = Vec3::new(
+				step as f32 * 0.6 - 300.0,
+				0.0,
+				(step % 97) as f32 * 6.0 - 290.0,
+			);
+			let [shown, there] = around(&index, at, 1.5);
+			assert_eq!(shown, there, "at {at}");
+			found += shown.len();
+		}
+
+		assert!(found > 500, "{found} is hardly any");
+	}
+}
