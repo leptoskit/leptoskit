@@ -173,6 +173,7 @@ fn minimal_sleeping_app() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 		policy: Policy {
 			runtime_class: Some("gvisor".to_owned()),
 			egress: Egress::Internet,
+			egress_allowlist: Vec::new(),
 			quota: Quota {
 				cpu_millis: 1000,
 				memory_mib: 256,
@@ -293,6 +294,7 @@ fn app_with_services() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 		policy: Policy {
 			runtime_class: Some("gvisor".to_owned()),
 			egress: Egress::Internet,
+			egress_allowlist: Vec::new(),
 			quota: Quota {
 				cpu_millis: 14000,
 				memory_mib: 4096,
@@ -1656,4 +1658,70 @@ fn the_postgres_ca_is_never_mounted_inside_an_apps_volume() {
 			"{volumes:?}"
 		);
 	}
+}
+
+#[test]
+fn egress_allowlist_replaces_open_internet_policy() {
+	let (mut spec, cluster, secrets) = minimal_sleeping_app();
+	spec.policy.egress_allowlist = vec!["203.0.113.0/24".to_owned(), "198.51.100.7/32".to_owned()];
+
+	let objects = build(&spec, &cluster, &secrets);
+	let policies: Vec<serde_json::Value> = objects
+		.iter()
+		.filter_map(|obj| {
+			let value = serde_json::to_value(obj).ok()?;
+			(value["kind"] == "NetworkPolicy").then_some(value)
+		})
+		.collect();
+
+	assert!(
+		!policies
+			.iter()
+			.any(|p| p["metadata"]["name"] == "allow-internet"),
+		"allow-internet must not be emitted when egress_allowlist is configured"
+	);
+	let allowlist = policies
+		.iter()
+		.find(|p| p["metadata"]["name"] == "allow-egress-allowlist")
+		.expect("allow-egress-allowlist NetworkPolicy emitted");
+	let peers = allowlist["spec"]["egress"][0]["to"]
+		.as_array()
+		.expect("egress peers");
+	let cidrs: Vec<&str> = peers
+		.iter()
+		.map(|peer| peer["ipBlock"]["cidr"].as_str().unwrap())
+		.collect();
+	assert_eq!(cidrs, vec!["203.0.113.0/24", "198.51.100.7/32"]);
+}
+
+#[test]
+fn verified_release_admission_policy_pins_digests_and_blocks_host_escalation() {
+	let digest = "a".repeat(64);
+	let image = format!("ghcr.io/acme/notes@sha256:{digest}");
+	let (policy, binding) = leptoskit_cloud_runtime::verified_release_admission_policy(
+		"lk-0123456789abcdef0123",
+		std::slice::from_ref(&image),
+	);
+
+	assert_eq!(
+		policy.metadata.name.as_deref(),
+		Some("leptoskit-verified-release-lk-0123456789abcdef0123")
+	);
+	assert_eq!(
+		binding.spec.policy_name,
+		"leptoskit-verified-release-lk-0123456789abcdef0123"
+	);
+	assert_eq!(binding.spec.validation_actions, vec!["Deny"]);
+
+	let spec = policy.spec.expect("policy spec");
+	assert_eq!(spec.failure_policy.as_deref(), Some("Fail"));
+	let validations = spec.validations.expect("validations");
+	assert_eq!(validations.len(), 3);
+	assert!(validations[0].expression.contains(&image));
+	assert!(validations[1].expression.contains("hostNetwork"));
+	assert!(
+		validations[2]
+			.expression
+			.contains("allowPrivilegeEscalation")
+	);
 }

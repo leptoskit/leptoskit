@@ -1828,6 +1828,7 @@ mod tests {
 		Policy {
 			runtime_class: runtime_class.map(str::to_owned),
 			egress: Egress::Internet,
+			egress_allowlist: Vec::new(),
 			quota: Quota {
 				cpu_millis: 1000,
 				memory_mib: 256,

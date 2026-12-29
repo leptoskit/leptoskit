@@ -55,6 +55,8 @@ pub use kubernetes::SecretValues;
 pub use kubernetes::TolerationSpec;
 #[cfg(feature = "kubernetes")]
 pub use kubernetes::manifests;
+#[cfg(feature = "kubernetes")]
+pub use kubernetes::verified_release_admission_policy;
 pub use runtime::Applied;
 pub use runtime::LogLine;
 pub use runtime::LogQuery;

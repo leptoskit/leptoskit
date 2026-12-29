@@ -502,6 +502,10 @@ pub struct BuildServerOutput {
 	/// What the build did, in order.
 	#[serde(default)]
 	pub steps: Vec<BuildStep>,
+	/// Signed SLSA provenance and deterministic web-asset root produced by a
+	/// verified build worker.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub verification: Option<Box<crate::verify::VerificationBundle>>,
 }
 
 impl BuildServerOutput {
@@ -808,6 +812,21 @@ impl BuildOutcome {
 				web_assets: web_assets(output.web_assets),
 				migrations: migrations(output.migrations),
 				steps: steps(output.steps),
+				verification: output.verification.map(|mut bundle| {
+					bundle.source_archive_sha256 =
+						cut_to(&bundle.source_archive_sha256, MAX_BUILD_TEXT);
+					bundle.image_digest = cut_to(&bundle.image_digest, MAX_BUILD_TEXT);
+					bundle.web_assets_root_sha256 = bundle
+						.web_assets_root_sha256
+						.map(|root| cut_to(&root, MAX_BUILD_TEXT));
+					bundle.provenance_dsse_json = cut_to(
+						&bundle.provenance_dsse_json,
+						crate::verify::MAX_PROVENANCE_BYTES,
+					);
+					bundle.provenance_sha256 = cut_to(&bundle.provenance_sha256, MAX_BUILD_TEXT);
+					bundle.witness_key_id = cut_to(&bundle.witness_key_id, MAX_BUILD_TEXT);
+					bundle
+				}),
 			}),
 			Self::Failed {
 				reason,
@@ -1808,6 +1827,7 @@ mod tests {
 				millis: 1_200,
 				cached_percent: Some(80),
 			}],
+			verification: None,
 		});
 
 		assert_eq!(outcome.clone().bounded(), outcome);
@@ -1856,6 +1876,7 @@ mod tests {
 			}),
 			migrations,
 			steps,
+			verification: None,
 		})
 		.bounded() else {
 			panic!("a succeeded build stays succeeded");

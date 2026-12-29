@@ -120,11 +120,85 @@ pub struct CloudConfig {
 	/// per-environment Test & Seeding MCP (`[cloud.test_mcp]`).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub test_mcp: Option<CloudTestMcp>,
+	/// Platform-witnessed and confidential verification settings for
+	/// deployments running on LeptosKit Cloud (`[cloud.verify]`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub verify: Option<CloudVerifyConfig>,
 	/// Each environment's size, scale, and domains, by name, such as
 	/// `[cloud.environments.production]`. Production exists even when it
 	/// isn't listed.
 	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
 	pub environments: BTreeMap<String, CloudEnvironment>,
+}
+
+/// Isolation and attestation tier requested for verified LeptosKit Cloud
+/// deployments (`[cloud.verify].mode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CloudVerificationMode {
+	/// Standard cloud build without platform witness signing.
+	Standard,
+	/// LeptosKit Cloud signs SLSA provenance and serves edge-owned
+	/// `/.well-known/leptoskit/cloud-attestation.json` and transparency proofs.
+	#[default]
+	Witnessed,
+	/// Confidential computing (`kata-cc-snp`, `kata-cc-tdx`, or `contrast`)
+	/// with TCP TLS pass-through directly into the attested workload.
+	Confidential,
+}
+
+impl CloudVerificationMode {
+	/// Stable lowercase identifier for attestations and runtime policies.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Standard => "standard",
+			Self::Witnessed => "witnessed",
+			Self::Confidential => "confidential",
+		}
+	}
+}
+
+/// `[cloud.verify]`: platform-witnessed verifiable builds, edge-owned
+/// attestations, transparency anchoring, and egress CIDR allowlists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct CloudVerifyConfig {
+	/// Opts this project into verified LeptosKit Cloud builds and edge
+	/// attestations.
+	pub enabled: bool,
+	/// Requested verification tier (`standard`, `witnessed`, `confidential`).
+	pub mode: CloudVerificationMode,
+	/// Canonical public GitHub repository (`https://github.com/<owner>/<repo>`)
+	/// that verified cloud builds fetch from directly.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub repository: Option<String>,
+	/// Require deterministic double-build verification on the build worker
+	/// before publishing a verified release.
+	pub require_reproducible: bool,
+	/// Explicit public CIDR allowlist enforced via Kubernetes `NetworkPolicy`
+	/// (for example `["203.0.113.0/24"]`). When non-empty, open internet
+	/// egress is replaced by this allowlist.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub egress_allowlist: Vec<String>,
+	/// Anchor every signed cloud witness attestation into the cloud's
+	/// append-only Merkle transparency log (default `true`).
+	pub transparency_log: bool,
+}
+
+impl Default for CloudVerifyConfig {
+	fn default() -> Self {
+		Self {
+			enabled: false,
+			mode: CloudVerificationMode::Witnessed,
+			repository: None,
+			require_reproducible: false,
+			egress_allowlist: Vec::new(),
+			transparency_log: true,
+		}
+	}
 }
 
 /// `[cloud.test_mcp]`: synthetic test user and fixture seeding settings for
@@ -668,6 +742,12 @@ pub enum CloudError {
 		/// What failed validation.
 		reason: String,
 	},
+	/// `[cloud.verify]` contains an invalid setting.
+	#[error("cloud.verify: {reason}")]
+	VerifyInvalid {
+		/// What failed validation.
+		reason: String,
+	},
 }
 
 fn check_test_domain(label: &str, domain: &str) -> Result<(), CloudError> {
@@ -681,6 +761,7 @@ fn check_test_domain(label: &str, domain: &str) -> Result<(), CloudError> {
 		&& trimmed.bytes().all(|byte| {
 			byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
 		});
+
 	if !valid {
 		return Err(CloudError::TestMcpInvalid {
 			reason: format!(
@@ -688,6 +769,7 @@ fn check_test_domain(label: &str, domain: &str) -> Result<(), CloudError> {
 			),
 		});
 	}
+
 	Ok(())
 }
 
@@ -697,38 +779,47 @@ fn check_test_mcp(cfg: &CloudTestMcp) -> Result<(), CloudError> {
 			reason: "allowed_domains must contain 1 to 16 domains".to_owned(),
 		});
 	}
+
 	for domain in &cfg.allowed_domains {
 		check_test_domain("allowed_domains", domain)?;
 	}
+
 	if !(1..=1000).contains(&cfg.max_active_users) {
 		return Err(CloudError::TestMcpInvalid {
 			reason: "max_active_users must be between 1 and 1000".to_owned(),
 		});
 	}
+
 	if !(1..=10_080).contains(&cfg.max_ttl_minutes) {
 		return Err(CloudError::TestMcpInvalid {
 			reason: "max_ttl_minutes must be between 1 and 10080 (7 days)".to_owned(),
 		});
 	}
+
 	let prod = &cfg.production;
+
 	if prod.allowed_domains.is_empty() || prod.allowed_domains.len() > 16 {
 		return Err(CloudError::TestMcpInvalid {
 			reason: "production.allowed_domains must contain 1 to 16 domains".to_owned(),
 		});
 	}
+
 	for domain in &prod.allowed_domains {
 		check_test_domain("production.allowed_domains", domain)?;
 	}
+
 	if !(1..=50).contains(&prod.max_active_users) {
 		return Err(CloudError::TestMcpInvalid {
 			reason: "production.max_active_users must be between 1 and 50".to_owned(),
 		});
 	}
+
 	if !(1..=1440).contains(&prod.max_ttl_minutes) {
 		return Err(CloudError::TestMcpInvalid {
 			reason: "production.max_ttl_minutes must be between 1 and 1440 (24 hours)".to_owned(),
 		});
 	}
+
 	if prod.allowed_roles.len() > 32
 		|| prod
 			.allowed_roles
@@ -743,14 +834,158 @@ fn check_test_mcp(cfg: &CloudTestMcp) -> Result<(), CloudError> {
 	Ok(())
 }
 
+fn check_cloud_verify(cfg: &CloudVerifyConfig) -> Result<(), CloudError> {
+	if let Some(repo) = &cfg.repository {
+		let valid = repo
+			.strip_prefix("https://github.com/")
+			.and_then(|rest| rest.split_once('/'))
+			.is_some_and(|(owner, name)| {
+				!owner.is_empty()
+					&& !name.is_empty()
+					&& !name.contains('/')
+					&& !std::path::Path::new(name)
+						.extension()
+						.is_some_and(|ext| ext.eq_ignore_ascii_case("git"))
+			});
+
+		if !valid {
+			return Err(CloudError::VerifyInvalid {
+				reason: format!(
+					"repository `{repo}` must use canonical `https://github.com/<owner>/<repo>`"
+				),
+			});
+		}
+	}
+
+	if cfg.egress_allowlist.len() > 64 {
+		return Err(CloudError::VerifyInvalid {
+			reason: "egress_allowlist may contain at most 64 CIDRs".to_owned(),
+		});
+	}
+
+	for cidr in &cfg.egress_allowlist {
+		check_cidr(cidr)?;
+	}
+
+	Ok(())
+}
+
+/// Validates one public routable CIDR entry in `[cloud.verify].egress_allowlist`,
+/// rejecting malformed addresses, zero prefixes, and private/link-local/loopback
+/// ranges that would bypass cluster metadata and RFC 1918 isolation.
+fn check_cidr(cidr: &str) -> Result<(), CloudError> {
+	let Some((addr_str, prefix_str)) = cidr.split_once('/') else {
+		return Err(CloudError::VerifyInvalid {
+			reason: format!("egress_allowlist entry `{cidr}` must be a CIDR like `203.0.113.0/24`"),
+		});
+	};
+	let addr = addr_str
+		.parse::<std::net::IpAddr>()
+		.map_err(|_| CloudError::VerifyInvalid {
+			reason: format!("egress_allowlist entry `{cidr}` has an invalid IP address"),
+		})?;
+	let prefix = prefix_str
+		.parse::<u8>()
+		.map_err(|_| CloudError::VerifyInvalid {
+			reason: format!("egress_allowlist entry `{cidr}` has an invalid prefix length"),
+		})?;
+
+	match addr {
+		std::net::IpAddr::V4(ip) => check_v4_cidr(cidr, ip, prefix),
+		std::net::IpAddr::V6(ip) => check_v6_cidr(cidr, ip, prefix),
+	}
+}
+
+fn check_v4_cidr(cidr: &str, ip: std::net::Ipv4Addr, prefix: u8) -> Result<(), CloudError> {
+	const IPV4_BITS: u8 = 32;
+
+	if prefix == 0 || prefix > IPV4_BITS {
+		return Err(CloudError::VerifyInvalid {
+			reason: format!(
+				"egress_allowlist entry `{cidr}` prefix must be between 1 and {IPV4_BITS}"
+			),
+		});
+	}
+
+	if overlaps_blocked_v4(ip, prefix) {
+		return Err(CloudError::VerifyInvalid {
+			reason: format!(
+				"egress_allowlist entry `{cidr}` overlaps a private, link-local, loopback, or \
+				 reserved range"
+			),
+		});
+	}
+
+	Ok(())
+}
+
+fn check_v6_cidr(cidr: &str, ip: std::net::Ipv6Addr, prefix: u8) -> Result<(), CloudError> {
+	const IPV6_BITS: u8 = 128;
+
+	if prefix == 0 || prefix > IPV6_BITS {
+		return Err(CloudError::VerifyInvalid {
+			reason: format!(
+				"egress_allowlist entry `{cidr}` prefix must be between 1 and {IPV6_BITS}"
+			),
+		});
+	}
+
+	if overlaps_blocked_v6(ip, prefix) {
+		return Err(CloudError::VerifyInvalid {
+			reason: format!(
+				"egress_allowlist entry `{cidr}` overlaps a private, link-local, loopback, or \
+				 reserved range"
+			),
+		});
+	}
+
+	Ok(())
+}
+
+fn overlaps_blocked_v4(addr: std::net::Ipv4Addr, prefix: u8) -> bool {
+	use std::net::Ipv4Addr;
+
+	const IPV4_BITS: u8 = 32;
+	const BLOCKED: &[(Ipv4Addr, u8)] = &[
+		(Ipv4Addr::UNSPECIFIED, 8),
+		(Ipv4Addr::new(10, 0, 0, 0), 8),
+		(Ipv4Addr::new(100, 64, 0, 0), 10),
+		(Ipv4Addr::new(127, 0, 0, 0), 8),
+		(Ipv4Addr::new(169, 254, 0, 0), 16),
+		(Ipv4Addr::new(172, 16, 0, 0), 12),
+		(Ipv4Addr::new(192, 168, 0, 0), 16),
+		(Ipv4Addr::new(224, 0, 0, 0), 4),
+		(Ipv4Addr::new(240, 0, 0, 0), 4),
+	];
+
+	BLOCKED.iter().any(|&(blocked, blocked_prefix)| {
+		let min_prefix = prefix.min(blocked_prefix);
+		let mask = u32::MAX << (IPV4_BITS - min_prefix);
+		(u32::from(addr) & mask) == (u32::from(blocked) & mask)
+	})
+}
+
+fn overlaps_blocked_v6(addr: std::net::Ipv6Addr, prefix: u8) -> bool {
+	use std::net::Ipv6Addr;
+
+	const IPV6_BITS: u8 = 128;
+	const BLOCKED: &[(Ipv6Addr, u8)] = &[
+		(Ipv6Addr::UNSPECIFIED, IPV6_BITS),
+		(Ipv6Addr::LOCALHOST, IPV6_BITS),
+		(Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), 7),
+		(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 10),
+		(Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0), 8),
+	];
+
+	BLOCKED.iter().any(|&(blocked, blocked_prefix)| {
+		let min_prefix = prefix.min(blocked_prefix);
+		let mask = u128::MAX << (IPV6_BITS - min_prefix);
+		(u128::from(addr) & mask) == (u128::from(blocked) & mask)
+	})
+}
+
 impl CloudConfig {
-	/// Fills every default and checks every rule against the rest of the
-	/// app's configuration.
-	///
-	/// # Errors
-	///
-	/// The first problem, as a [`CloudError`] naming the table and key.
-	pub fn resolved(&self, app: &LeptoskitConfig) -> Result<ResolvedCloud, CloudError> {
+	fn validate_top_level(&self, app: &LeptoskitConfig) -> Result<(), CloudError> {
 		if app
 			.infra
 			.as_ref()
@@ -776,25 +1011,51 @@ impl CloudConfig {
 			check_test_mcp(test_mcp)?;
 		}
 
-		let mut storage = BTreeMap::new();
-		if let Some(table) = &self.storage {
-			for (name, bucket) in &table.buckets {
-				let slug = Slug::parse(name).map_err(|reason| CloudError::BucketName {
-					name: name.clone(),
-					reason,
-				})?;
-				if bucket.max_size_gb == Some(0) {
-					return Err(CloudError::BucketSize { name: name.clone() });
-				}
-				storage.insert(
-					slug,
-					ResolvedBucket {
-						public: bucket.public,
-						max_size_gb: bucket.max_size_gb,
-					},
-				);
-			}
+		if let Some(verify) = &self.verify {
+			check_cloud_verify(verify)?;
 		}
+
+		Ok(())
+	}
+
+	fn resolved_storage(&self) -> Result<BTreeMap<Slug, ResolvedBucket>, CloudError> {
+		let mut storage = BTreeMap::new();
+
+		let Some(table) = &self.storage else {
+			return Ok(storage);
+		};
+
+		for (name, bucket) in &table.buckets {
+			let slug = Slug::parse(name).map_err(|reason| CloudError::BucketName {
+				name: name.clone(),
+				reason,
+			})?;
+
+			if bucket.max_size_gb == Some(0) {
+				return Err(CloudError::BucketSize { name: name.clone() });
+			}
+
+			storage.insert(
+				slug,
+				ResolvedBucket {
+					public: bucket.public,
+					max_size_gb: bucket.max_size_gb,
+				},
+			);
+		}
+
+		Ok(storage)
+	}
+
+	/// Fills every default and checks every rule against the rest of the
+	/// app's configuration.
+	///
+	/// # Errors
+	///
+	/// The first problem, as a [`CloudError`] naming the table and key.
+	pub fn resolved(&self, app: &LeptoskitConfig) -> Result<ResolvedCloud, CloudError> {
+		self.validate_top_level(app)?;
+		let storage = self.resolved_storage()?;
 
 		let database = self.resolved_database(app)?;
 		let facts = Facts {
@@ -951,6 +1212,7 @@ impl Facts<'_> {
 			Some(Sleep::Never) => 1,
 			None => u32::from(keeps_live),
 		});
+
 		let scale = scale(at, min, table.max)?;
 		let sleep = table.sleep.unwrap_or(Sleep::for_min(min));
 		check_sleep(sleep, scale).map_err(|error| CloudError::Sleep {
@@ -1181,6 +1443,7 @@ fn check_url(written: &str) -> Result<(), CloudError> {
 
 	match url.scheme() {
 		"https" => {}
+
 		"http" if local => {}
 		"http" => return problem("must use https://; only localhost may use http://"),
 		_ => return problem("must be an https:// address"),
