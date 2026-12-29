@@ -10,18 +10,18 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "ana"                                        #ffffff on #211a41 16.29
 "Projects"                                   #cacad3 on #211a41 10.01
 "New project"                                #cacad3 on #211a41 10.01
-"Organisation"                               #cacad3 on #211a41 10.01
+"Personal account"                           #cacad3 on #211a41 10.01
 "Billing"                                    #cacad3 on #211a41 10.01
 "Settings"                                   #ffffff on #342556 13.59
-"Organisation settings"                      #ffffff on #181232 17.93
+"Personal account settings"                  #ffffff on #181232 17.93
 "A"                                          #ffffff on #342556 13.59
 "ana"                                        #cacad3 on #181232 11.01
 "General"                                    #ffffff on #181232 17.93
-"Organisation profile"                       #ffffff on #211a41 16.29
-"Its name, slug and logo, which everyone "   #cacad3 on #211a41 10.01
+"Personal account"                           #ffffff on #211a41 16.29
+"Your username, name and logo. People you"   #cacad3 on #211a41 10.01
 "Name"                                       #ffffff on #211a41 16.29
-"Slug"                                       #ffffff on #211a41 16.29
-"Its address in the console and on the co"   #bcb1d3 on #211a41  8.04
+"Username"                                   #ffffff on #211a41 16.29
+"Your address in the console and on the c"   #bcb1d3 on #211a41  8.04
 "Logo"                                       #ffffff on #211a41 16.29
 "The https address of a square picture. L"   #bcb1d3 on #211a41  8.04
 "Verified domains"                           #ffffff on #211a41 16.29
@@ -57,7 +57,7 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Connect your identity provider's directo"   #cacad3 on #342556  8.35
 "IT admin's email (optional)"                #ffffff on #211a41 16.29
 "An email takes them the link, and only s"   #bcb1d3 on #211a41  8.04
-"Leave organisation"                         #ffffff on #211a41 16.29
-"It's your own organisation, named for yo"   #cacad3 on #211a41 10.01
-"Delete organisation"                        #ffffff on #211a41 16.29
-"A personal organisation goes when the ac"   #cacad3 on #211a41 10.01
+"Leave your personal account"                #ffffff on #211a41 16.29
+"Your personal account stays while your a"   #cacad3 on #211a41 10.01
+"Delete your personal account"               #ffffff on #211a41 16.29
+"It goes when you delete your account, on"   #cacad3 on #211a41 10.01

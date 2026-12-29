@@ -730,7 +730,12 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 				}),
 		)
 		.child(rail_group(
-			"Organisation",
+			// Someone's own account isn't an organisation to them.
+			if screens::organization::is_own_account(organization) {
+				"Personal account"
+			} else {
+				"Organisation"
+			},
 			// A contributor works on projects, and has no part in its bill.
 			on_the_team(organization)
 				.then(|| {

@@ -14,7 +14,7 @@ navigation "Console: ana"
   link "Your organisations" [current=page]
   link "Projects"
   link "New project"
-  group "Organisation"
+  group "Personal account"
     link "Billing"
     link "Settings for ana"
 main

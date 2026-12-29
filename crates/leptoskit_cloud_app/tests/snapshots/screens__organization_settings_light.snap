@@ -10,18 +10,18 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "ana"                                        #2a1a40 on #fef0fc 14.45
 "Projects"                                   #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
-"Organisation"                               #4f4264 on #fef0fc  8.31
+"Personal account"                           #4f4264 on #fef0fc  8.31
 "Billing"                                    #4f4264 on #fef0fc  8.31
 "Settings"                                   #2a1a40 on #ffddef 12.76
-"Organisation settings"                      #2a1a40 on #ffffff 15.91
+"Personal account settings"                  #2a1a40 on #ffffff 15.91
 "A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #4f4264 on #ffffff  9.15
 "General"                                    #2a1a40 on #ffffff 15.91
-"Organisation profile"                       #2a1a40 on #fef0fc 14.45
-"Its name, slug and logo, which everyone "   #4f4264 on #fef0fc  8.31
+"Personal account"                           #2a1a40 on #fef0fc 14.45
+"Your username, name and logo. People you"   #4f4264 on #fef0fc  8.31
 "Name"                                       #2a1a40 on #fef0fc 14.45
-"Slug"                                       #2a1a40 on #fef0fc 14.45
-"Its address in the console and on the co"   #6c5984 on #fef0fc  5.61
+"Username"                                   #2a1a40 on #fef0fc 14.45
+"Your address in the console and on the c"   #6c5984 on #fef0fc  5.61
 "Logo"                                       #2a1a40 on #fef0fc 14.45
 "The https address of a square picture. L"   #6c5984 on #fef0fc  5.61
 "Verified domains"                           #2a1a40 on #fef0fc 14.45
@@ -57,7 +57,7 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Connect your identity provider's directo"   #4f4264 on #ffddef  7.34
 "IT admin's email (optional)"                #2a1a40 on #fef0fc 14.45
 "An email takes them the link, and only s"   #6c5984 on #fef0fc  5.61
-"Leave organisation"                         #2a1a40 on #fef0fc 14.45
-"It's your own organisation, named for yo"   #4f4264 on #fef0fc  8.31
-"Delete organisation"                        #2a1a40 on #fef0fc 14.45
-"A personal organisation goes when the ac"   #4f4264 on #fef0fc  8.31
+"Leave your personal account"                #2a1a40 on #fef0fc 14.45
+"Your personal account stays while your a"   #4f4264 on #fef0fc  8.31
+"Delete your personal account"               #2a1a40 on #fef0fc 14.45
+"It goes when you delete your account, on"   #4f4264 on #fef0fc  8.31
