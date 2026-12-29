@@ -222,7 +222,7 @@ impl StreamOpen {
 pub(crate) struct Frame {
 	pub(crate) stream: u32,
 	pub(crate) generation: Arc<()>,
-	pub(crate) text: String,
+	pub(crate) payload: ServerFrame,
 	pub(crate) terminal: bool,
 }
 
@@ -400,24 +400,24 @@ impl StreamSink {
 				retry_after: None,
 			};
 
-			if let Ok(text) = serde_json::to_string(&EndReason::Failed(error).frame(self.stream)) {
-				let _ = self.enqueue(text, true).await;
-			}
+			let _ = self
+				.enqueue(EndReason::Failed(error).frame(self.stream), true)
+				.await;
 
 			return false;
 		}
 
-		self.enqueue(text, matches!(frame, ServerFrame::End { .. }))
-			.await
+		let terminal = matches!(frame, ServerFrame::End { .. });
+		self.enqueue(frame.clone(), terminal).await
 	}
 
-	async fn enqueue(&self, text: String, terminal: bool) -> bool {
+	async fn enqueue(&self, payload: ServerFrame, terminal: bool) -> bool {
 		let sent = self
 			.out
 			.send(Frame {
 				stream: self.stream,
 				generation: Arc::clone(&self.generation),
-				text,
+				payload,
 				terminal,
 			})
 			.await
@@ -548,9 +548,9 @@ impl StreamSet {
 		self.frames.recv().await
 	}
 
-	/// The text to send for a frame a stream produced, unless the stream
-	/// was cancelled or replaced since. A stream's last frame closes it.
-	pub(crate) fn accept(&mut self, frame: Frame) -> Option<String> {
+	/// The frame a stream produced, unless the stream was cancelled or
+	/// replaced since. A stream's last frame closes it.
+	pub(crate) fn accept(&mut self, frame: Frame) -> Option<ServerFrame> {
 		let running = self.running.get(&frame.stream)?;
 
 		if !Arc::ptr_eq(&running.generation, &frame.generation) {
@@ -561,13 +561,13 @@ impl StreamSet {
 			self.running.remove(&frame.stream);
 		}
 
-		Some(frame.text)
+		Some(frame.payload)
 	}
 
 	/// Stops every stream still running. Returns what to send: the frames
 	/// they had already produced, then an interrupted end for each that
 	/// hadn't finished.
-	pub(crate) async fn interrupt(&mut self) -> Vec<String> {
+	pub(crate) async fn interrupt(&mut self) -> Vec<ServerFrame> {
 		for running in self.running.values() {
 			running.task.abort();
 		}
@@ -576,17 +576,17 @@ impl StreamSet {
 			let _ = (&mut running.task).await;
 		}
 
-		let mut texts = Vec::new();
+		let mut frames = Vec::new();
 
 		while let Ok(frame) = self.frames.try_recv() {
-			texts.extend(self.accept(frame));
+			frames.extend(self.accept(frame));
 		}
 
 		for (stream, _) in self.running.drain() {
-			texts.extend(serde_json::to_string(&EndReason::Interrupted.frame(stream)).ok());
+			frames.push(EndReason::Interrupted.frame(stream));
 		}
 
-		texts
+		frames
 	}
 
 	/// Stops every stream, saying nothing: the connection is gone.

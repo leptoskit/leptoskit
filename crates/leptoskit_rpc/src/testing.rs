@@ -210,11 +210,20 @@ pub struct LiveClients {
 
 #[cfg(feature = "live")]
 impl LiveClients {
-	/// Clients of `live`.
+	/// Clients of `live` over JSON text frames (`leptoskit.live.v1.json`).
 	#[must_use]
 	pub fn new(live: &crate::server::Live) -> Self {
 		Self {
 			pipe: crate::server::live::memory::Pipe::new(live),
+		}
+	}
+
+	/// Clients of `live` over LKW v1 binary wire frames
+	/// (`leptoskit.live.v1.wire`) with automatic large-frame chunking.
+	#[must_use]
+	pub fn new_wire(live: &crate::server::Live) -> Self {
+		Self {
+			pipe: crate::server::live::memory::Pipe::new_wire(live),
 		}
 	}
 

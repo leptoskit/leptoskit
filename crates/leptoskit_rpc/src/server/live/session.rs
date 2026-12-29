@@ -194,17 +194,16 @@ impl Live {
 		} = opened;
 
 		if let Err(error) = self.start().await {
-			if let Some(frame) = Outbound::frame(
-				&ServerFrame::Done {
+			let frame = Outbound::from_frame(
+				ServerFrame::Done {
 					request: 0,
 					ok: None,
 					err: Some(error),
 					version: 0,
 				},
 				None,
-			) {
-				let _ = out.send(frame).await;
-			}
+			);
+			let _ = out.send(frame).await;
 
 			return;
 		}
@@ -432,10 +431,7 @@ impl Session {
 	}
 
 	async fn send(&self, frame: ServerFrame) -> bool {
-		let Some(outbound) = Outbound::frame(&frame, None) else {
-			return true;
-		};
-		self.deliver(outbound).await
+		self.deliver(Outbound::from_frame(frame, None)).await
 	}
 
 	/// Queues `outbound` for the transport. A client that stops reading
@@ -647,14 +643,8 @@ impl Session {
 	/// produced, and tells the client each was interrupted: the connection
 	/// is going, or is about to read as somebody else.
 	async fn interrupt_streams(&mut self) -> bool {
-		for text in self.streams.interrupt().await {
-			if !self
-				.deliver(Outbound::Frame {
-					text,
-					version: None,
-				})
-				.await
-			{
+		for frame in self.streams.interrupt().await {
+			if !self.deliver(Outbound::from_frame(frame, None)).await {
 				return false;
 			}
 		}
@@ -664,13 +654,7 @@ impl Session {
 
 	async fn forward_stream(&mut self, frame: stream::Frame) -> bool {
 		match self.streams.accept(frame) {
-			Some(text) => {
-				self.deliver(Outbound::Frame {
-					text,
-					version: None,
-				})
-				.await
-			}
+			Some(frame) => self.deliver(Outbound::from_frame(frame, None)).await,
 			None => true,
 		}
 	}
@@ -1623,9 +1607,7 @@ impl Session {
 			from,
 			message,
 		};
-		let Some(outbound) = Outbound::frame(&frame, None) else {
-			return;
-		};
+		let outbound = Outbound::from_frame(frame, None);
 
 		for sender in senders {
 			let _ = sender.try_send(outbound.clone());

@@ -70,8 +70,19 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 
-/// The WebSocket subprotocol every live connection speaks.
+/// The JSON WebSocket subprotocol every live connection can speak.
 pub const SUBPROTOCOL: &str = "leptoskit.live.v1.json";
+
+/// The LKW v1 binary columnar WebSocket subprotocol (`leptoskit_wire`).
+pub const WIRE_SUBPROTOCOL: &str = leptoskit_wire::LIVE_SUBPROTOCOL;
+
+/// Maximum payload per WebSocket frame chunk on `leptoskit.live.v1.wire`
+/// before splitting so large snapshots stream with liveness ticks over slow
+/// links and stay well under proxy and mobile frame limits.
+pub const WS_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Maximum chunks permitted for a single reassembled WebSocket frame.
+pub const MAX_WS_CHUNKS: u16 = 64;
 
 /// How often the server sends a WebSocket ping, in seconds.
 pub const HEARTBEAT_SECONDS: u64 = 30;
@@ -488,6 +499,10 @@ pub struct Patch {
 	/// The rows to insert or replace, in the order they belong.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub upsert: Vec<Upsert>,
+	/// Sparse field-level and append-only text updates for existing rows that
+	/// stayed in place.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub modify: Vec<RowPatch>,
 	/// The field of an object result that holds the keyed list, when the
 	/// result is a page rather than a list.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -504,6 +519,41 @@ pub struct Upsert {
 	pub at: usize,
 	/// The row, as a JSON object with an `id`.
 	pub value: Value,
+}
+
+/// Sparse in-place changes to an existing row in a [`Patch`].
+///
+/// Emitted instead of a full [`Upsert`] when sending only changed/removed
+/// fields or append-only text deltas saves wire bytes over resending the full
+/// row.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RowPatch {
+	/// The row's string `id`.
+	pub id: String,
+	/// Fields added or replaced on the row object.
+	#[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+	pub set: serde_json::Map<String, Value>,
+	/// Fields removed from the row object.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub unset: Vec<String>,
+	/// Append-only UTF-8 string deltas applied to existing string fields.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub text: Vec<TextDelta>,
+}
+
+/// An append-only UTF-8 suffix appended to a string field on an existing row.
+///
+/// Applying the delta verifies that the current string field has byte length
+/// `offset` before appending `chunk`, preventing silent corruption on any
+/// out-of-order frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextDelta {
+	/// Name of the string field on the row.
+	pub field: String,
+	/// Expected byte length of the existing string before appending `chunk`.
+	pub offset: usize,
+	/// UTF-8 suffix to append.
+	pub chunk: String,
 }
 
 /// Someone in a channel.
@@ -689,21 +739,105 @@ fn diff(before: &[(String, Value)], after: &[(String, Value)]) -> Option<Patch> 
 
 	let previous: std::collections::HashMap<&str, &Value> =
 		before.iter().map(|(id, row)| (id.as_str(), row)).collect();
-	let upsert: Vec<Upsert> = after
-		.iter()
-		.enumerate()
-		.filter(|(_, (id, row))| previous.get(id.as_str()) != Some(&row))
-		.map(|(at, (_, row))| Upsert {
-			at,
-			value: row.clone(),
-		})
-		.collect();
+	let mut upsert = Vec::new();
+	let mut modify = Vec::new();
+
+	for (at, (id, row)) in after.iter().enumerate() {
+		match previous.get(id.as_str()) {
+			Some(old_row) if *old_row == row => {}
+			Some(old_row) => {
+				if let Some(row_patch) = diff_row(id, old_row, row) {
+					modify.push(row_patch);
+				} else {
+					upsert.push(Upsert {
+						at,
+						value: row.clone(),
+					});
+				}
+			}
+			None => upsert.push(Upsert {
+				at,
+				value: row.clone(),
+			}),
+		}
+	}
 
 	Some(Patch {
 		remove,
 		upsert,
+		modify,
 		..Patch::default()
 	})
+}
+
+/// Minimum existing UTF-8 byte length before a growing string field emits an
+/// append-only [`TextDelta`] instead of resending the entire field.
+const TEXT_DELTA_MIN_PREFIX_BYTES: usize = 32;
+
+/// Computes a sparse [`RowPatch`] for an existing row when doing so saves wire
+/// bytes over a full [`Upsert`] (for instance, append-only streaming text or
+/// mutating a subset of fields on a multi-field row).
+fn diff_row(id: &str, old: &Value, new: &Value) -> Option<RowPatch> {
+	let (Some(before), Some(after)) = (old.as_object(), new.as_object()) else {
+		return None;
+	};
+
+	let mut set = serde_json::Map::new();
+	let mut text = Vec::new();
+	let mut unchanged_non_id = 0usize;
+
+	for (key, next_val) in after {
+		if key == "id" {
+			continue;
+		}
+		match before.get(key) {
+			Some(prev_val) if prev_val == next_val => {
+				unchanged_non_id += 1;
+			}
+			Some(Value::String(prev_str)) if next_val.is_string() => {
+				let next_str = next_val.as_str().unwrap_or_default();
+				if prev_str.len() >= TEXT_DELTA_MIN_PREFIX_BYTES
+					&& next_str.len() > prev_str.len()
+					&& next_str.starts_with(prev_str.as_str())
+				{
+					text.push(TextDelta {
+						field: key.clone(),
+						offset: prev_str.len(),
+						chunk: next_str[prev_str.len()..].to_owned(),
+					});
+				} else {
+					set.insert(key.clone(), next_val.clone());
+				}
+			}
+			_ => {
+				set.insert(key.clone(), next_val.clone());
+			}
+		}
+	}
+
+	let unset: Vec<String> = before
+		.keys()
+		.filter(|key| *key != "id" && !after.contains_key(*key))
+		.cloned()
+		.collect();
+
+	if text.is_empty() && unchanged_non_id == 0 {
+		return None;
+	}
+
+	let candidate = RowPatch {
+		id: id.to_owned(),
+		set,
+		unset,
+		text,
+	};
+
+	// Only emit a RowPatch when its JSON representation is strictly smaller
+	// than resending the full row object (always true for meaningful text
+	// deltas or multi-field rows with unchanged fields).
+	let patch_len = serde_json::to_vec(&candidate).ok()?.len();
+	let full_len = serde_json::to_vec(new).ok()?.len();
+	(patch_len < full_len).then_some(candidate)
 }
 
 /// Applies an [`Update`] to a value. A patch on something that isn't a
@@ -752,7 +886,305 @@ pub fn apply(value: &mut Value, update: &Update) {
 					_ => items.insert(at, upsert.value.clone()),
 				}
 			}
+
+			for row_patch in &patch.modify {
+				apply_row_patch(items, row_patch);
+			}
 		}
+	}
+}
+
+fn apply_row_patch(items: &mut [Value], row_patch: &RowPatch) {
+	let Some(slot) = items
+		.iter_mut()
+		.find(|item| item.get("id").and_then(Value::as_str) == Some(row_patch.id.as_str()))
+	else {
+		return;
+	};
+	let Some(fields) = slot.as_object_mut() else {
+		return;
+	};
+
+	for key in &row_patch.unset {
+		fields.remove(key);
+	}
+	for (key, next_val) in &row_patch.set {
+		fields.insert(key.clone(), next_val.clone());
+	}
+	for delta in &row_patch.text {
+		if let Some(Value::String(existing)) = fields.get_mut(&delta.field)
+			&& existing.len() == delta.offset
+		{
+			existing.push_str(&delta.chunk);
+		}
+	}
+}
+
+/// Encodes a live protocol frame (`ClientFrame` or `ServerFrame`) into a
+/// self-describing LKW v1 binary frame with Auto-LZ4 compression and columnar
+/// `SoA` encoding for arrays of row objects.
+///
+/// # Errors
+///
+/// Returns an error string if the frame cannot be serialized to LKW v1.
+pub fn encode_wire_frame<T: Serialize>(frame: &T) -> Result<Vec<u8>, String> {
+	let value = serde_json::to_value(frame).map_err(|error| error.to_string())?;
+	leptoskit_wire::from_json_value(&value, leptoskit_wire::Options::lz4())
+		.map_err(|error| error.to_string())
+}
+
+/// Decodes an LKW v1 binary live protocol frame into `T`.
+///
+/// # Errors
+///
+/// Returns an error string if the LKW frame is malformed, exceeds decoding
+/// limits, or does not match `T`.
+pub fn decode_wire_frame<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+	let limits = leptoskit_wire::Limits::default();
+	let value = leptoskit_wire::to_json_value_with(bytes, None, &limits)
+		.map_err(|error| error.to_string())?;
+	serde_json::from_value(value).map_err(|error| error.to_string())
+}
+
+/// Magic prefix identifying a chunked binary WebSocket frame (`LKC\x01`),
+/// disjoint from standard LKW v1 frames (`LKW\x01`).
+const BINARY_CHUNK_MAGIC: [u8; 4] = *b"LKC\x01";
+const BINARY_CHUNK_HEADER_LEN: usize = 12;
+
+/// Prefix byte identifying a chunked UTF-8 text WebSocket frame (ASCII Record
+/// Separator `U+001E`, which never starts valid JSON).
+const TEXT_CHUNK_PREFIX: char = '\x1e';
+
+/// Maximum simultaneous in-flight chunked transfers per connection.
+const MAX_CONCURRENT_CHUNK_TRANSFERS: usize = 4;
+
+/// Maximum aggregate reassembly buffer across all active transfers on one
+/// connection.
+const MAX_REASSEMBLED_BYTES: usize = 2 * MAX_FRAME_BYTES;
+
+/// Splits a binary wire frame into `<= chunk_size` chunks prefixed with
+/// `LKC\x01` when it exceeds `chunk_size`, or returns the single payload
+/// untouched with zero framing overhead when it already fits.
+#[must_use]
+pub fn chunk_binary_frame(transfer_id: u32, payload: &[u8], chunk_size: usize) -> Vec<Vec<u8>> {
+	let chunk_size = chunk_size.max(1);
+	if payload.len() <= chunk_size {
+		return vec![payload.to_vec()];
+	}
+
+	let total_usize = payload.len().div_ceil(chunk_size);
+	let Ok(total) = u16::try_from(total_usize) else {
+		return vec![payload.to_vec()];
+	};
+
+	let mut chunks = Vec::with_capacity(total_usize);
+	for (idx, slice) in payload.chunks(chunk_size).enumerate() {
+		let index = u16::try_from(idx).unwrap_or(u16::MAX);
+		let mut part = Vec::with_capacity(BINARY_CHUNK_HEADER_LEN + slice.len());
+		part.extend_from_slice(&BINARY_CHUNK_MAGIC);
+		part.extend_from_slice(&transfer_id.to_le_bytes());
+		part.extend_from_slice(&index.to_le_bytes());
+		part.extend_from_slice(&total.to_le_bytes());
+		part.extend_from_slice(slice);
+		chunks.push(part);
+	}
+	chunks
+}
+
+/// Splits a UTF-8 JSON frame into `<= chunk_size` chunks prefixed with
+/// `\x1e<id>:<index>/<total>\n` on valid UTF-8 character boundaries, or
+/// returns the single frame untouched when it fits.
+#[must_use]
+pub fn chunk_text_frame(transfer_id: u32, payload: &str, chunk_size: usize) -> Vec<String> {
+	let chunk_size = chunk_size.max(4);
+	if payload.len() <= chunk_size {
+		return vec![payload.to_owned()];
+	}
+
+	let mut slices = Vec::new();
+	let mut start = 0;
+	while start < payload.len() {
+		let mut end = (start + chunk_size).min(payload.len());
+		while end > start && !payload.is_char_boundary(end) {
+			end -= 1;
+		}
+		slices.push(&payload[start..end]);
+		start = end;
+	}
+
+	let Ok(total) = u16::try_from(slices.len()) else {
+		return vec![payload.to_owned()];
+	};
+
+	slices
+		.into_iter()
+		.enumerate()
+		.map(|(index, slice)| format!("{TEXT_CHUNK_PREFIX}{transfer_id}:{index}/{total}\n{slice}"))
+		.collect()
+}
+
+/// Outcome of feeding one incoming WebSocket message into [`FrameReassembler`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reassembled<T> {
+	/// A complete frame ready for decoding (either unchunked or newly finished).
+	Complete(T),
+	/// A valid intermediate chunk was buffered; callers should treat this as a
+	/// liveness tick so large transfers over slow links do not trip heartbeat
+	/// timeouts.
+	Pending,
+	/// A malformed or out-of-budget chunk was rejected.
+	Invalid(String),
+}
+
+struct PartialTransfer {
+	total: u16,
+	received: u16,
+	total_bytes: usize,
+	parts: Vec<Option<Vec<u8>>>,
+}
+
+/// Bounded per-connection reassembler for chunked binary (`LKC\x01`) and text
+/// (`\x1e`) WebSocket frames.
+#[derive(Default)]
+pub struct FrameReassembler {
+	transfers: std::collections::HashMap<u32, PartialTransfer>,
+	buffered_bytes: usize,
+	max_total_bytes: usize,
+}
+
+impl FrameReassembler {
+	/// Creates a reassembler bounded by `MAX_REASSEMBLED_BYTES` (`2 MiB`).
+	#[must_use]
+	pub fn new() -> Self {
+		Self::with_limit(MAX_REASSEMBLED_BYTES)
+	}
+
+	/// Creates a reassembler with an explicit aggregate byte limit.
+	#[must_use]
+	pub fn with_limit(max_total_bytes: usize) -> Self {
+		Self {
+			transfers: std::collections::HashMap::new(),
+			buffered_bytes: 0,
+			max_total_bytes: max_total_bytes.max(1),
+		}
+	}
+
+	/// Drops all in-flight partial transfers (e.g., on reconnect).
+	pub fn clear(&mut self) {
+		self.transfers.clear();
+		self.buffered_bytes = 0;
+	}
+
+	/// Feeds one binary WebSocket payload. Non-chunked payloads pass straight
+	/// through as [`Reassembled::Complete`].
+	pub fn push_binary(&mut self, data: Vec<u8>) -> Reassembled<Vec<u8>> {
+		if !data.starts_with(&BINARY_CHUNK_MAGIC) {
+			return Reassembled::Complete(data);
+		}
+		if data.len() < BINARY_CHUNK_HEADER_LEN {
+			return Reassembled::Invalid("truncated binary chunk header".to_owned());
+		}
+
+		let transfer_id = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
+		let index = u16::from_le_bytes([data[8], data[9]]);
+		let total = u16::from_le_bytes([data[10], data[11]]);
+		let payload = data[BINARY_CHUNK_HEADER_LEN..].to_vec();
+		self.push_part(transfer_id, index, total, payload)
+	}
+
+	/// Feeds one text WebSocket payload. Plain JSON frames pass straight
+	/// through as [`Reassembled::Complete`].
+	pub fn push_text(&mut self, text: String) -> Reassembled<String> {
+		let Some(rest) = text.strip_prefix(TEXT_CHUNK_PREFIX) else {
+			return Reassembled::Complete(text);
+		};
+		let Some((header, body)) = rest.split_once('\n') else {
+			return Reassembled::Invalid("malformed text chunk header".to_owned());
+		};
+		let Some((transfer_str, pos_str)) = header.split_once(':') else {
+			return Reassembled::Invalid("malformed text chunk header".to_owned());
+		};
+		let Some((part_str, total_str)) = pos_str.split_once('/') else {
+			return Reassembled::Invalid("malformed text chunk header".to_owned());
+		};
+		let (Ok(transfer_id), Ok(index), Ok(total)) = (
+			transfer_str.parse::<u32>(),
+			part_str.parse::<u16>(),
+			total_str.parse::<u16>(),
+		) else {
+			return Reassembled::Invalid("invalid text chunk coordinates".to_owned());
+		};
+
+		match self.push_part(transfer_id, index, total, body.as_bytes().to_vec()) {
+			Reassembled::Complete(bytes) => match String::from_utf8(bytes) {
+				Ok(joined) => Reassembled::Complete(joined),
+				Err(_) => Reassembled::Invalid("reassembled text chunk is not UTF-8".to_owned()),
+			},
+			Reassembled::Pending => Reassembled::Pending,
+			Reassembled::Invalid(reason) => Reassembled::Invalid(reason),
+		}
+	}
+
+	fn push_part(
+		&mut self,
+		transfer_id: u32,
+		index: u16,
+		total: u16,
+		payload: Vec<u8>,
+	) -> Reassembled<Vec<u8>> {
+		if !(2..=MAX_WS_CHUNKS).contains(&total) || index >= total {
+			return Reassembled::Invalid("chunk header out of bounds".to_owned());
+		}
+
+		let limit = if self.max_total_bytes == 0 {
+			MAX_REASSEMBLED_BYTES
+		} else {
+			self.max_total_bytes
+		};
+		if self.buffered_bytes.saturating_add(payload.len()) > limit {
+			return Reassembled::Invalid("chunk reassembly exceeded memory limit".to_owned());
+		}
+
+		if !self.transfers.contains_key(&transfer_id)
+			&& self.transfers.len() >= MAX_CONCURRENT_CHUNK_TRANSFERS
+		{
+			return Reassembled::Invalid("too many concurrent chunked transfers".to_owned());
+		}
+
+		let entry = self
+			.transfers
+			.entry(transfer_id)
+			.or_insert_with(|| PartialTransfer {
+				total,
+				received: 0,
+				total_bytes: 0,
+				parts: vec![None; usize::from(total)],
+			});
+		if entry.total != total {
+			return Reassembled::Invalid("conflicting chunk total".to_owned());
+		}
+		let slot = &mut entry.parts[usize::from(index)];
+		if slot.is_some() {
+			return Reassembled::Invalid("duplicate chunk index".to_owned());
+		}
+
+		let len = payload.len();
+		*slot = Some(payload);
+		entry.received += 1;
+		entry.total_bytes += len;
+		self.buffered_bytes += len;
+
+		if entry.received < entry.total {
+			return Reassembled::Pending;
+		}
+
+		let completed = self.transfers.remove(&transfer_id).expect("just updated");
+		self.buffered_bytes = self.buffered_bytes.saturating_sub(completed.total_bytes);
+		let mut joined = Vec::with_capacity(completed.total_bytes);
+		for part in completed.parts.into_iter().flatten() {
+			joined.extend_from_slice(&part);
+		}
+		Reassembled::Complete(joined)
 	}
 }
 
@@ -1042,5 +1474,290 @@ mod tests {
 			}),
 		);
 		assert_eq!(value, kept);
+	}
+
+	#[test]
+	fn sparse_row_patch_sends_only_changed_and_unset_fields() {
+		let before = json!([
+			{
+				"id": "m1",
+				"author": "ada@example.com",
+				"created_at": "2026-12-29T10:00:00Z",
+				"channel": "engineering-low-latency",
+				"body": "Initial message with plenty of metadata fields attached",
+				"draft": true,
+				"pinned": false
+			}
+		]);
+		let after = json!([
+			{
+				"id": "m1",
+				"author": "ada@example.com",
+				"created_at": "2026-12-29T10:00:00Z",
+				"channel": "engineering-low-latency",
+				"body": "Initial message with plenty of metadata fields attached",
+				"pinned": true
+			}
+		]);
+
+		let update = patch(&before, &after);
+		let Update::Patch(ref p) = update else {
+			panic!("expected sparse RowPatch");
+		};
+		assert!(p.upsert.is_empty(), "existing row should modify in place");
+		assert_eq!(p.modify.len(), 1);
+		assert_eq!(p.modify[0].id, "m1");
+		assert_eq!(p.modify[0].set.get("pinned"), Some(&json!(true)));
+		assert_eq!(p.modify[0].unset, vec!["draft".to_owned()]);
+		assert!(p.modify[0].text.is_empty());
+
+		let mut applied = before.clone();
+		apply(&mut applied, &update);
+		assert_eq!(applied, after);
+	}
+
+	#[test]
+	fn append_only_streaming_text_emits_linear_text_deltas_instead_of_quadratic_full_rows() {
+		let mut current = json!([
+			{
+				"id": "turn-1",
+				"role": "assistant",
+				"body": "Streaming response prefix that exceeds the minimum delta threshold: "
+			}
+		]);
+
+		let mut delta_bytes = 0usize;
+		let mut full_row_bytes = 0usize;
+
+		for step in 0..40 {
+			let mut next = current.clone();
+			let token = format!("token-{step:02} ");
+			next[0]["body"] =
+				Value::String(format!("{}{token}", current[0]["body"].as_str().unwrap()));
+
+			let update = patch(&current, &next);
+			let Update::Patch(ref p) = update else {
+				panic!("expected Update::Patch at step {step}");
+			};
+			assert!(p.upsert.is_empty());
+			assert_eq!(p.modify.len(), 1);
+			assert_eq!(p.modify[0].text.len(), 1);
+			assert_eq!(p.modify[0].text[0].field, "body");
+			assert_eq!(p.modify[0].text[0].chunk, token);
+
+			delta_bytes += serde_json::to_vec(&update).unwrap().len();
+			full_row_bytes += serde_json::to_vec(&next).unwrap().len();
+
+			apply(&mut current, &update);
+			assert_eq!(current, next);
+		}
+
+		// O(n) delta bytes must be vastly smaller than O(n^2) full-body snapshots.
+		assert!(
+			delta_bytes * 3 < full_row_bytes,
+			"expected >3x wire reduction from TextDelta, got delta={delta_bytes} vs full={full_row_bytes}"
+		);
+
+		// Non-monotonic edit falls back to replacing the field (or row) cleanly.
+		let mut edited = current.clone();
+		edited[0]["body"] = json!("completely replaced body");
+		let update = patch(&current, &edited);
+		apply(&mut current, &update);
+		assert_eq!(current, edited);
+	}
+
+	#[test]
+	fn text_delta_ignores_mismatched_offset_safely() {
+		let mut value = json!([{ "id": "m1", "body": "hello" }]);
+		let mismatched = Update::Patch(Patch {
+			modify: vec![RowPatch {
+				id: "m1".to_owned(),
+				text: vec![TextDelta {
+					field: "body".to_owned(),
+					offset: 99,
+					chunk: " world".to_owned(),
+				}],
+				..RowPatch::default()
+			}],
+			..Patch::default()
+		});
+		apply(&mut value, &mismatched);
+		assert_eq!(value[0]["body"], json!("hello"));
+	}
+
+	#[test]
+	fn all_live_frames_round_trip_through_lkw_wire_and_shrink_rows() {
+		let client_frames = [
+			ClientFrame::Hello {
+				resume: Some(Resume {
+					version: 42,
+					epoch: Some("epoch-abc".into()),
+					queries: vec![ResumeQuery {
+						id: 1,
+						query: "messages".into(),
+						args: json!({ "channel": "general", "limit": 50 }),
+					}],
+				}),
+			},
+			ClientFrame::Sub {
+				id: 2,
+				query: "threads".into(),
+				args: json!({}),
+			},
+			ClientFrame::Mutate {
+				request: 3,
+				name: "send".into(),
+				args: json!({ "body": "hello" }),
+				key: Some("k-1".into()),
+			},
+			ClientFrame::Credit { stream: 5, n: 128 },
+			ClientFrame::Ping,
+		];
+
+		for frame in &client_frames {
+			let bytes = encode_wire_frame(frame).unwrap();
+			let decoded: ClientFrame = decode_wire_frame(&bytes).unwrap();
+			assert_eq!(&decoded, frame);
+		}
+
+		let rows: Vec<Value> = (0..100)
+			.map(|i| {
+				json!({
+					"id": format!("row-{i:04}"),
+					"channel": "engineering-low-latency",
+					"author": if i % 2 == 0 { "ada@example.com" } else { "grace@example.com" },
+					"created_at": 1_735_500_000_u64 + i,
+					"status": "delivered",
+					"body": format!("Message #{i} discussing adaptive binary columnar wire frames")
+				})
+			})
+			.collect();
+
+		let server_frames = [
+			ServerFrame::Welcome {
+				connection: "live-1".into(),
+				version: 100,
+				heartbeat_seconds: 30,
+				outdated_client: false,
+				epoch: Some("epoch-xyz".into()),
+			},
+			ServerFrame::Transition(Transition {
+				from: 10,
+				to: 11,
+				updates: vec![
+					SubscriptionUpdate {
+						id: 1,
+						update: Update::Ok(Value::Array(rows)),
+					},
+					SubscriptionUpdate {
+						id: 2,
+						update: Update::Patch(Patch {
+							remove: vec!["old".into()],
+							modify: vec![RowPatch {
+								id: "row-0001".into(),
+								text: vec![TextDelta {
+									field: "body".into(),
+									offset: 12,
+									chunk: " appended".into(),
+								}],
+								..RowPatch::default()
+							}],
+							..Patch::default()
+						}),
+					},
+					SubscriptionUpdate {
+						id: 3,
+						update: Update::Err(WireError {
+							status: 403,
+							message: "forbidden".into(),
+							code: Some("denied".into()),
+							retry_after: Some(5),
+						}),
+					},
+				],
+				full: false,
+			}),
+			ServerFrame::Done {
+				request: 3,
+				ok: Some(json!({ "id": "m1" })),
+				err: None,
+				version: 12,
+			},
+			ServerFrame::Item {
+				stream: 5,
+				value: json!("token"),
+				cursor: Some(json!(9)),
+			},
+			ServerFrame::End {
+				stream: 5,
+				reason: "done".into(),
+				err: None,
+			},
+			ServerFrame::Reconnect { after_ms: 1500 },
+			ServerFrame::Pong,
+		];
+
+		for frame in &server_frames {
+			let wire = encode_wire_frame(frame).unwrap();
+			let decoded: ServerFrame = decode_wire_frame(&wire).unwrap();
+			assert_eq!(&decoded, frame);
+		}
+
+		// Verify LKW v1 binary frame is dramatically smaller than JSON for the 100-row transition.
+		let json_bytes = serde_json::to_vec(&server_frames[1]).unwrap().len();
+		let wire_bytes = encode_wire_frame(&server_frames[1]).unwrap().len();
+		assert!(
+			wire_bytes * 2 < json_bytes,
+			"expected >2x LKW v1 reduction over JSON, got wire={wire_bytes} vs json={json_bytes}"
+		);
+	}
+
+	#[test]
+	fn binary_and_text_chunking_reassembles_and_enforces_bounds() {
+		// Small payloads stay unchunked with zero framing overhead.
+		let small = b"LKW\x01payload";
+		assert_eq!(chunk_binary_frame(1, small, 64), vec![small.to_vec()]);
+
+		// Oversized binary payload splits and reassembles cleanly.
+		let payload: Vec<u8> = (0..1000).map(|i| u8::try_from(i % 251).unwrap()).collect();
+		let chunks = chunk_binary_frame(7, &payload, 256);
+		assert_eq!(chunks.len(), 4);
+
+		let mut reassembler = FrameReassembler::new();
+		for chunk in &chunks[..3] {
+			assert_eq!(reassembler.push_binary(chunk.clone()), Reassembled::Pending);
+		}
+		assert_eq!(
+			reassembler.push_binary(chunks[3].clone()),
+			Reassembled::Complete(payload)
+		);
+
+		// UTF-8 multibyte text chunks never split a codepoint.
+		let unicode = "🦀🚀✨".repeat(50);
+		let text_chunks = chunk_text_frame(9, &unicode, 32);
+		assert!(text_chunks.len() > 2);
+		let mut text_reassembler = FrameReassembler::new();
+		for chunk in &text_chunks[..text_chunks.len() - 1] {
+			assert_eq!(
+				text_reassembler.push_text(chunk.clone()),
+				Reassembled::Pending
+			);
+		}
+		assert_eq!(
+			text_reassembler.push_text(text_chunks.last().unwrap().clone()),
+			Reassembled::Complete(unicode)
+		);
+
+		// Memory cap rejects oversized reassembly.
+		let mut tiny = FrameReassembler::with_limit(64);
+		let big_chunks = chunk_binary_frame(11, &[42_u8; 200], 50);
+		assert_eq!(
+			tiny.push_binary(big_chunks[0].clone()),
+			Reassembled::Pending
+		);
+		assert!(matches!(
+			tiny.push_binary(big_chunks[1].clone()),
+			Reassembled::Invalid(_)
+		));
 	}
 }
