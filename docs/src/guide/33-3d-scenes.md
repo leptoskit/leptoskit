@@ -128,6 +128,8 @@ KTX2 textures stay compressed on the GPU, so they load faster and take about a q
 
 A material whose texture the GPU can't read is drawn in its plain colour, and the log names the texture. BC5 normal maps work everywhere, because the engine unpacks them where the GPU can't.
 
+Models that use the same picture share it. A bench and a fence cut from one wood, or a tree's near and far versions, take the memory of one set of textures, even if each file has its own copy inside. When you swap one model for another, load the new one before you unload the old one, and the textures stay where they are. In Rust, `Gpu::uploaded_textures` says how many there are.
+
 The engine uses the mips in a KTX2 file as they are, so the tool that writes them has to do two things:
 
 - Average colours as light, not as the sRGB values in the file. Otherwise fine patterns get darker from afar.

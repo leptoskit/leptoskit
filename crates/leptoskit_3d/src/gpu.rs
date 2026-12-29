@@ -7,13 +7,16 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
 use std::sync::OnceLock;
+use std::sync::PoisonError;
 use std::sync::Weak;
 
 use crate::asset::Asset;
 use crate::environment;
 use crate::shader::MeshShader;
 use crate::sky::SkyShared;
+use crate::textures::TextureStore;
 use crate::upload::GpuAsset;
 
 pub use leptoskit_gpu::Backend;
@@ -173,6 +176,16 @@ impl Gpu {
 	/// How many assets the device holds uploaded for its renderers.
 	pub fn uploaded_assets(&self) -> usize {
 		self.0.shared.get().map_or(0, |shared| shared.asset_count())
+	}
+
+	/// How many textures the device holds for those assets. Assets whose
+	/// files show the same picture share one, and the first frame after the
+	/// last of them has gone frees it.
+	pub fn uploaded_textures(&self) -> usize {
+		self.0
+			.shared
+			.get()
+			.map_or(0, |shared| shared.texture_count())
 	}
 
 	/// The largest multisample count up to 4 that `format` renders with on
@@ -514,7 +527,7 @@ pub(crate) struct Shared {
 	pub no_morphs: wgpu::BindGroup,
 	pub no_morphs_view: wgpu::TextureView,
 	pipelines: Mutex<HashMap<PipelineKey, Arc<Pipelines>>>,
-	assets: Mutex<UploadedAssets>,
+	uploads: Mutex<Uploads>,
 }
 
 /// Cache key for compiled render pipelines: `(target_format, samples, stencil, multiview_mask,
@@ -536,9 +549,23 @@ pub(crate) struct ForwardPlus<'a> {
 	pub shadows: bool,
 }
 
-/// Uploaded copies by the address of the asset they copy, with a weak
-/// reference that tells when no scene holds it any more.
-type UploadedAssets = HashMap<usize, (Weak<Asset>, Arc<GpuAsset>)>;
+/// What a device holds of the assets its renderers draw.
+#[derive(Default)]
+struct Uploads {
+	/// Copies by the address of the asset they copy, with a weak reference
+	/// that tells when no scene holds it any more.
+	assets: HashMap<usize, (Weak<Asset>, Arc<GpuAsset>)>,
+	textures: TextureStore,
+}
+
+impl Uploads {
+	/// Drops the copies of assets that no scene holds any more, and the
+	/// textures that only they read.
+	fn sweep(&mut self) {
+		self.assets.retain(|_, (asset, _)| asset.strong_count() > 0);
+		self.textures.sweep();
+	}
+}
 
 pub(crate) fn texture_entry(
 	binding: u32,
@@ -829,7 +856,7 @@ impl Shared {
 			sky: OnceLock::new(),
 			linear_sampler,
 			pipelines: Mutex::new(HashMap::new()),
-			assets: Mutex::new(HashMap::new()),
+			uploads: Mutex::default(),
 		}
 	}
 
@@ -1007,7 +1034,7 @@ impl Shared {
 		let kept = || {
 			self.pipelines
 				.lock()
-				.unwrap_or_else(std::sync::PoisonError::into_inner)
+				.unwrap_or_else(PoisonError::into_inner)
 		};
 
 		if let Some(pipelines) = kept().get(&key) {
@@ -1030,6 +1057,17 @@ impl Shared {
 		})
 	}
 
+	fn uploads(&self) -> MutexGuard<'_, Uploads> {
+		self.uploads.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Frees what no scene holds any more. Renderers do this once a frame,
+	/// after they have uploaded what is new: a model that replaces another
+	/// then takes over the textures they share.
+	pub fn sweep_uploads(&self) {
+		self.uploads().sweep();
+	}
+
 	/// The device's copy of `asset`, uploaded on first use and kept while
 	/// any scene holds the asset.
 	pub fn asset(
@@ -1040,33 +1078,32 @@ impl Shared {
 		asset: &Arc<Asset>,
 	) -> Arc<GpuAsset> {
 		let key = Arc::as_ptr(asset) as usize;
-		let mut assets = self
-			.assets
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let mut uploads = self.uploads();
+		let Uploads { assets, textures } = &mut *uploads;
 
 		if let Some((weak, uploaded)) = assets.get(&key)
 			&& weak.upgrade().is_some_and(|live| Arc::ptr_eq(&live, asset))
 		{
 			return uploaded.clone();
 		}
-		// Drop copies of assets no scene holds any more.
-		assets.retain(|_, (weak, _)| weak.strong_count() > 0);
-		let uploaded = Arc::new(GpuAsset::new(device, queue, caps, self, asset));
+
+		let uploaded = Arc::new(GpuAsset::new(device, queue, caps, self, textures, asset));
 		assets.insert(key, (Arc::downgrade(asset), uploaded.clone()));
 		uploaded
 	}
 
 	/// How many assets the device holds uploaded.
 	pub fn asset_count(&self) -> usize {
-		let assets = self
+		self.uploads()
 			.assets
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
-		assets
 			.values()
 			.filter(|(weak, _)| weak.strong_count() > 0)
 			.count()
+	}
+
+	/// How many textures the device holds for them.
+	pub fn texture_count(&self) -> usize {
+		self.uploads().textures.len()
 	}
 
 	/// Compiles every pipeline for one target format, sample count, and
@@ -1592,6 +1629,37 @@ impl Shared {
 
 #[cfg(test)]
 mod tests {
+	/// Swapping a model for its near or far version uploads no texture again.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn a_model_takes_over_the_textures_of_the_one_it_replaces() {
+		use std::sync::Arc;
+
+		use crate::Asset;
+		use crate::Gpu;
+
+		let gpu = match Gpu::headless() {
+			Ok(gpu) => gpu,
+			Err(error) if error.is_unavailable() => return eprintln!("skipping: {error}"),
+			Err(error) => panic!("{error}"),
+		};
+		let shared = gpu.shared();
+		let upload =
+			|asset: &Arc<Asset>| shared.asset(gpu.device(), gpu.queue(), gpu.capabilities(), asset);
+
+		let near = Arc::new(Asset::textured_quad(1.0, 1.0, 1, 1, vec![9; 4], true));
+		let far = Arc::new(Asset::clone(&near));
+		let texture = Arc::downgrade(&upload(&near).textures[0]);
+
+		// All in one frame.
+		drop(near);
+		let far = upload(&far);
+		shared.sweep_uploads();
+
+		assert_eq!(shared.asset_count(), 1);
+		assert!(std::ptr::eq(texture.as_ptr(), &raw const *far.textures[0]));
+	}
+
 	/// Proves `DEPTH_STENCIL_FORMAT` (`Depth24PlusStencil8`) needs no optional
 	/// wgpu features and guarantees 4× MSAA render-attachment support across
 	/// WebGPU, GLES 3.0, WebGL2, Metal, Vulkan, and DX12.
