@@ -106,6 +106,8 @@ test_mcp = true # non-production environments only; refused on any EnvironmentKi
 
 ### Recommended production setup: Verifiable Cloud deployments (`[cloud.verify]`)
 
+**Not active yet:** LeptosKit Cloud accepts `[cloud.verify]` but a deploy ignores it: no egress allowlist, no witness attestation, nothing served from the edge. Tell people so, and never report these protections as in place from `leptoskit.toml` or from the points `lk verify score` gives for the settings; only a live attestation proves them.
+
 `[cloud.verify]` is **opt-in** (`enabled = false` by default), and is the **expected and recommended setup** when deploying production apps to LeptosKit Cloud:
 
 - **`mode = "witnessed"` (Level 2 — Platform-Witnessed):** the Cloud build worker builds from your public `repository` (with deterministic double-builds when `require_reproducible = true`), signs DSSE in-toto SLSA v1 provenance and a `CloudAttestation`, serves `/.well-known/leptoskit/cloud-attestation.json`, `/.well-known/leptoskit/trust-score.json` (tagged `platform_witnessed`), and RFC 6962 Merkle transparency proofs from the platform edge outside app code, pins pod admission to exact image digests, and replaces open internet egress with public CIDRs in `egress_allowlist`.

@@ -315,6 +315,8 @@ How host enforcement works across platforms:
 
 ## Verifiable deployments on LeptosKit Cloud (recommended)
 
+> **Not active yet:** LeptosKit Cloud accepts these settings but a deploy ignores them. It applies no egress allowlist, signs no witness attestation, and serves nothing under `/.well-known/leptoskit/` for your app, so don't rely on them for protection. `lk verify score` still gives points for the settings in `leptoskit.toml`, which makes the score of a Cloud app too high for now. The rest of this section describes what they will do.
+
 When you deploy to [LeptosKit Cloud](41-leptoskit-cloud.md#verifiable-deployments-recommended), the platform itself can witness what it built and deployed rather than relying only on self-reported app metadata. Enabling `[cloud.verify]` is **opt-in (`enabled = false` by default)** and is the **expected and recommended production setup** for open-source and high-trust apps on LeptosKit Cloud:
 
 ```toml
