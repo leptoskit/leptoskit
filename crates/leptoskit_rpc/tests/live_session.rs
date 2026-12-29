@@ -476,6 +476,7 @@ async fn resuming_with_nothing_does_nothing_and_over_the_limit_is_refused() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: Vec::new(),
 			}),
 		},
@@ -495,6 +496,7 @@ async fn resuming_with_nothing_does_nothing_and_over_the_limit_is_refused() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries,
 			}),
 		},
@@ -539,6 +541,7 @@ async fn resuming_an_unknown_query_answers_it_as_an_error() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: vec![ResumeQuery {
 					id: 3,
 					query: "no_such_query".into(),
@@ -592,6 +595,7 @@ async fn a_resume_pays_an_admission_for_every_query_it_names() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: vec![
 					ResumeQuery {
 						id: 1,
@@ -628,6 +632,7 @@ async fn a_resume_pays_an_admission_for_every_query_it_names() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: vec![ResumeQuery {
 					id: 3,
 					query: "session_bodies".into(),
@@ -674,6 +679,7 @@ async fn a_refused_resume_query_answers_alone_and_the_rest_resume() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: (1..=4)
 					.map(|id| ResumeQuery {
 						id,
@@ -1147,6 +1153,7 @@ async fn disconnecting_between_transition_chunks_does_not_skip_results() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: first.to,
+				epoch: None,
 				queries: (1..=3)
 					.map(|id| ResumeQuery {
 						id,
@@ -1288,6 +1295,7 @@ async fn a_resume_catches_a_commit_that_lands_while_it_runs() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 1,
+				epoch: None,
 				queries: vec![ResumeQuery {
 					id: 1,
 					query: "session_slow_bodies".into(),

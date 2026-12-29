@@ -277,6 +277,7 @@ impl LiveStreams {
 				version: 0,
 				heartbeat_seconds: HEARTBEAT_SECONDS,
 				outdated_client: false,
+				epoch: None,
 			})
 			.await;
 
