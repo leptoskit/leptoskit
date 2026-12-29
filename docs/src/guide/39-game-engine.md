@@ -379,14 +379,12 @@ let names = BodyNames {
 let body = Arc::new(Body::with_names(&model, &names)?);
 ```
 
-What a face costs to draw is its number of vertices times the number of shapes that show. So the game leaves out what nobody can see. A shape that weighs less than 0.005 is not drawn, a face more than about three metres away shows its twelve strongest shapes, and one too small to make out shows none. How far that is follows from the size of the face in the picture, so a telescope brings all of it back. Shapes come and go softly.
+A face is added up from its shapes once a frame, and the GPU then draws it as if it had only one. Adding up takes time for every vertex that a shape moves: about a tenth of a millisecond for a head of 4,600 vertices with 57 shapes at work. So the game leaves out what nobody can see. A shape that weighs less than 0.005 is not drawn, a face more than about three metres away shows its twelve strongest shapes, and one too small to make out shows none. How far that is follows from the size of the face in the picture, so a telescope brings all of it back. Shapes come and go softly.
 
 Two things help with faces that were recorded from an actor, which have a little of nearly every shape:
 
-- Give the head a mesh of its own in the model, and only that mesh the shapes. In one mesh with the body, every vertex of the body pays for the face.
+- Give the head a mesh of its own in the model, and only that mesh the shapes. In one mesh with the body, the whole body is sent to the GPU again each time the face moves.
 - Raise `BodyNames::faintest_shape` when many such faces are close to the camera at once.
-
-A face that does not change is not sent to the GPU again.
 
 ## Implementing `Game`
 

@@ -10,6 +10,8 @@ use crate::asset::TextureRef;
 use crate::gpu::Shared;
 use crate::mips::Cover;
 use crate::mips::TextureUse;
+use crate::morph_sums::MorphSource;
+use crate::morph_sums::Moved;
 use crate::textures::Spread;
 use crate::textures::Textures;
 
@@ -80,32 +82,26 @@ pub(crate) struct GpuAsset {
 	pub morphs: Option<wgpu::BindGroup>,
 	/// Raw morph texture view for Modern GPU compute skinning pre-pass.
 	pub morphs_view: Option<wgpu::TextureView>,
+	/// What its morph targets move, for [`MorphSums`](crate::morph_sums::MorphSums).
+	pub moved: Moved,
 	pub materials: Vec<GpuMaterial>,
 	/// How many of its images this GPU cannot read.
 	pub unreadable_textures: u32,
 }
 
-/// Packs morph deltas into one texel per vertex and target: position xyz
+/// Packs what a morph target does to one vertex into a texel: position xyz
 /// and normal xyz as six halves.
-fn pack_morphs(deltas: &[[f32; 4]]) -> Vec<[u32; 4]> {
+pub(crate) fn pack_morph([position, normal]: &[[f32; 4]; 2]) -> [u32; 4] {
 	let pack = |a: f32, b: f32| {
 		u32::from(half::f16::from_f32(a).to_bits())
 			| (u32::from(half::f16::from_f32(b).to_bits()) << 16)
 	};
-	deltas
-		.as_chunks::<2>()
-		.0
-		.iter()
-		.map(|pair| {
-			let [position, normal] = [pair[0], pair[1]];
-			[
-				pack(position[0], position[1]),
-				pack(position[2], normal[0]),
-				pack(normal[1], normal[2]),
-				0,
-			]
-		})
-		.collect()
+	[
+		pack(position[0], position[1]),
+		pack(position[2], normal[0]),
+		pack(normal[1], normal[2]),
+		0,
+	]
 }
 
 fn upload_morphs(
@@ -118,7 +114,8 @@ fn upload_morphs(
 		return (None, None);
 	}
 
-	let mut texels = pack_morphs(&asset.morph_deltas);
+	let (vertices, _) = asset.morph_deltas.as_chunks::<2>();
+	let mut texels: Vec<_> = vertices.iter().map(pack_morph).collect();
 	let rows = (texels.len() as u32).div_ceil(MORPH_WIDTH);
 
 	if rows > device.limits().max_texture_dimension_2d {
@@ -147,18 +144,23 @@ fn upload_morphs(
 		bytemuck::cast_slice(&texels),
 	);
 	let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-	let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-		label: Some("leptoskit_3d morph targets"),
-		layout: &shared.morph_layout,
-		entries: &[wgpu::BindGroupEntry {
-			binding: 0,
-			resource: wgpu::BindingResource::TextureView(&view),
-		}],
-	});
-	(Some(bg), Some(view))
+	(Some(shared.morph_group(device, &view)), Some(view))
 }
 
 impl GpuAsset {
+	/// What a draw binds to read its morph targets from `source`, where `sums`
+	/// are the frame's.
+	pub fn morphs<'a>(
+		&'a self,
+		source: MorphSource,
+		sums: &'a wgpu::BindGroup,
+	) -> &'a wgpu::BindGroup {
+		self.morphs
+			.as_ref()
+			.filter(|_| source != MorphSource::Sums)
+			.unwrap_or(sums)
+	}
+
 	/// Uploads an asset: one buffer each for its vertices, skins, and
 	/// indices, a texture of its morph deltas, and a bind group per
 	/// material. Images are uploaded once for each way that materials read
@@ -411,6 +413,7 @@ impl GpuAsset {
 			indices,
 			morphs,
 			morphs_view,
+			moved: Moved::new(asset),
 			materials,
 			unreadable_textures: textures.unreadable(),
 		}
@@ -468,15 +471,15 @@ mod tests {
 
 	#[test]
 	fn morph_deltas_pack_into_halves() {
-		let packed = pack_morphs(&[[1.0, -2.0, 0.5, 0.0], [0.0, 1.0, -1.0, 0.0]]);
+		let packed = pack_morph(&[[1.0, -2.0, 0.5, 0.0], [0.0, 1.0, -1.0, 0.0]]);
 		let unpack = |word: u32| {
 			[
 				half::f16::from_bits(word as u16).to_f32(),
 				half::f16::from_bits((word >> 16) as u16).to_f32(),
 			]
 		};
-		assert_eq!(unpack(packed[0][0]), [1.0, -2.0]);
-		assert_eq!(unpack(packed[0][1]), [0.5, 0.0]);
-		assert_eq!(unpack(packed[0][2]), [1.0, -1.0]);
+		assert_eq!(unpack(packed[0]), [1.0, -2.0]);
+		assert_eq!(unpack(packed[1]), [0.5, 0.0]);
+		assert_eq!(unpack(packed[2]), [1.0, -1.0]);
 	}
 }

@@ -20,6 +20,7 @@ use crate::asset::SkinVertex;
 use crate::asset::Vertex;
 use crate::gpu::Gpu;
 use crate::lighting::MAX_LOCAL_SHADOWS;
+use crate::morph_sums::MorphSource;
 use crate::renderer::NONE;
 use crate::upload::GpuAsset;
 use crate::upload::Growable;
@@ -206,6 +207,7 @@ pub(crate) struct Caster {
 	pub index_count: u32,
 	pub vertex_offset: u64,
 	pub skin_offset: Option<u64>,
+	pub morphs: MorphSource,
 	/// Whether it can share an instanced draw with the same primitive
 	/// elsewhere.
 	pub batchable: bool,
@@ -234,6 +236,7 @@ impl Caster {
 				.skin_base
 				.filter(|_| skinned)
 				.map(|base| u64::from(base) * size_of::<SkinVertex>() as u64),
+			morphs: MorphSource::None,
 			batchable: !skinned && morph == NONE,
 			record,
 		}
@@ -397,8 +400,8 @@ pub(crate) struct FrameCasters<'a> {
 	pub list: &'a CasterList,
 	/// The assets [`Caster::asset`] counts in.
 	pub assets: &'a [Arc<GpuAsset>],
-	/// Bound for assets without morph targets.
-	pub no_morphs: &'a wgpu::BindGroup,
+	/// The morph targets the frame has added up.
+	pub morph_sums: &'a wgpu::BindGroup,
 }
 
 impl FrameCasters<'_> {
@@ -431,8 +434,11 @@ impl FrameCasters<'_> {
 				pass.set_pipeline(pipelines.of(caster));
 			}
 
+			if changed(|a, b| (a.asset, a.morphs) == (b.asset, b.morphs)) {
+				pass.set_bind_group(1, asset.morphs(caster.morphs, self.morph_sums), &[]);
+			}
+
 			if changed(|a, b| a.asset == b.asset) {
-				pass.set_bind_group(1, asset.morphs.as_ref().unwrap_or(self.no_morphs), &[]);
 				pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			}
 
@@ -475,6 +481,7 @@ mod tests {
 			index_count: 30,
 			vertex_offset: 0,
 			skin_offset: None,
+			morphs: MorphSource::None,
 			batchable: true,
 			record: CasterRecord::new(&Mat4::from_translation(Vec3::X * x), [0, 0]),
 		}
