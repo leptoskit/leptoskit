@@ -63,6 +63,7 @@ Everything that changes a scene is an op, sent with the next `flush`:
 | turn a head or swing a leg yourself     | `set_part_offset(node, "head", Transform::IDENTITY.with_yaw(0.4), 0.1)`, by the part's name |
 | tint, light up, fade, or outline a part | `set_material(node, Some("robe"), MaterialOverride { … })` (colour, emissive, opacity, rim) |
 | make a part glow like light             | `set_blend(node, Some("flash"), Blend::Additive)`                                           |
+| get something wet                       | `set_wetness(node, Some("shirt"), 0.8)`, from 0 for dry to 1 for soaked                     |
 | draw the scene by hand, in ink          | `set_style(Style::hand_drawn())` or `set_style(Style::print())`                             |
 | override relief-print shading           | `set_print(node, PrintTarget::Material("cloth".into()), PrintOverride { … })`               |
 | weigh, colour, or drop a part's line    | `set_ink(node, Some("cape"), PartInk { weight: Some(0.0), color: None })`                   |
@@ -76,6 +77,8 @@ Ops that name a part, a clip, or a morph target apply even when they arrive befo
 `set_part_offset` moves one named part of a model, a bone or any node, from where its rest pose or the playing clip puts it: the offset turns the part about its own origin and moves it along its own axes, and everything attached below it follows. Use it for what your app decides as it runs, such as a creature turning its head towards the camera while its walk clip plays, or a drum turning one chamber on each shot. The last argument is how many seconds the part takes to get there, in a straight line from where it is now, on the host's own clock. An app that works out a pose on every tick of its own clock and sends it with the tick's length is drawn smoothly between ticks, at the display's rate. Zero moves it at once; `Transform::IDENTITY` puts it back.
 
 `Blend::Additive` adds a part's colour to whatever is behind it instead of covering it, scaled by its opacity: a muzzle flash, a spark, or a halo stays bright over a camera picture of a dark room, and black adds nothing, so a soft round glow needs no cut-out. Light added to something already bright barely shows, so for a glow that must read over a white wall, put a darker, normally blended halo behind it. Additive parts draw with the transparent parts and hide nothing behind them.
+
+`set_wetness` makes a part look wet: rain on a roof, a shirt after a swim, a boat pulled out of the water. Water darkens what soaks it up and gives it a smooth skin that shines, so it shows most on rough things such as earth, wood, and cloth. Metal only gets shinier. Change the number a little at a time, and things dry before your eyes.
 
 ## A hand-drawn look
 
@@ -143,6 +146,53 @@ Two things in the file decide how much a material shines, besides its roughness:
 - **`occlusionTexture`** says where the sky is hidden. It also takes reflections out of creases, so give one to anything with folds, such as a face. Without it, nostrils and lips get pale edges.
 
 Base colour and emissive textures are always read as sRGB and all others as plain numbers, as glTF says, even if the KTX2 file is labelled differently. Normal maps need only red and green, with green pointing up.
+
+### Ground
+
+One texture repeated over a whole place looks like wallpaper. A ground is made of up to three layers of earth instead, such as dry clay, damp clay, and silt. A mask that lies over the whole place says where each one shows, where it's wet, and where water stands.
+
+Put `extras.ground` on every material that is part of the ground:
+
+```json
+{
+	"name": "path",
+	"extras": {
+		"ground": {
+			"mask": "mask.ktx2",
+			"origin_xz": [-18, 5],
+			"size_m": 40,
+			"layers": ["dry_clay", "damp_clay", "wet_silt"]
+		}
+	},
+	"normalTexture": { "index": 3, "texCoord": 1 }
+}
+```
+
+Each layer has three textures, named after it. They and the mask can be images in the file, or KTX2, PNG, or JPEG files beside it:
+
+| Texture            | Red               | Green          | Blue             | Alpha                                  |
+| ------------------ | ----------------- | -------------- | ---------------- | -------------------------------------- |
+| `mask`             | how wet it is     | how much silt  | how worn by feet | how deep water stands, up to 5 cm      |
+| `dry_clay_colour`  | colour            | colour         | colour           | height: the taller grain covers others |
+| `dry_clay_normal`  | the grain's slope | its slope up   |                  |                                        |
+| `dry_clay_surface` | occlusion         | roughness, dry |                  |                                        |
+
+- **The mask lies in the world**, not on the model. Its first corner is at `origin_xz`, its columns run toward +X, and its rows toward −Z for `size_m` metres. So leave the model at the scene's origin.
+- **The layers repeat** with the first texture coordinates. Choose how large they are there. About two metres works well for soil. Far away they grow by themselves, and their colour changes slowly from place to place, so you don't see the repeat.
+- **The first layer turns into the second** as the mask's red goes from 40 to 128 of 255. The third shows where green is high.
+- **The material's own `normalTexture` still counts**, for shapes too small for the mesh, such as footprints. It may use the second texture coordinates, which must run the same way as the first.
+- **Layers must match.** The three colour textures need the same size, format, and number of mips, and so do the normal maps and the surfaces. If they don't, or if one is missing, the model fails to load and the error names the file.
+
+You can also set:
+
+| Field           | What it does                                                                                                | Default       |
+| --------------- | ----------------------------------------------------------------------------------------------------------- | ------------- |
+| `normal_scale`  | how strong the layers' normal maps are                                                                      | 1             |
+| `specular`      | how strongly the ground reflects, `{ "dry": 0.034, "wet": 0.65 }`. Dusty earth in low sun needs a low `dry` | 1 and 1       |
+| `wet_roughness` | how rough soaked ground is at most                                                                          | 0.25          |
+| `wet_colour`    | what water multiplies the colour by, as linear light                                                        | 0.7, 0.7, 0.7 |
+
+`set_wetness` wets ground too, for rain or a flood. In a scene with `Water`, the falling tide leaves a wet strip on it, and what is under the water doesn't shine. Of all that wets a place, only the wettest counts, so nothing gets darker for being wet twice. The material's `baseColorFactor` tints its ground. It's also the plain colour of the material where no ground is drawn: in the print style, and on GPUs that can't read the textures.
 
 A model loaded by several scenes, or spawned many times, is read and uploaded to the GPU once. Identical static parts draw together in one call.
 

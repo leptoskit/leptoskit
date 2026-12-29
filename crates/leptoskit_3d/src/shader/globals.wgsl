@@ -53,16 +53,21 @@ struct Globals {
 	sky_rays: array<vec4<f32>, 3>,
 }
 
-// Only the exposed bank needs a wet coat. The water shader handles the
-// submerged bed, with a 7 mm transition where it meets the bank.
-fn shore_wetness(height: f32) -> f32 {
+// Whether a height is under water: 0 above it and in a scene without any, 1
+// from 7 mm down.
+fn submerged(height: f32) -> f32 {
 	let level = globals.shore.x;
+	return select(smoothstep(0.0, 0.007, level - height), 0.0, level > globals.shore.y);
+}
+
+// Only the exposed bank needs a wet coat. The water shader handles the
+// submerged bed.
+fn shore_wetness(height: f32) -> f32 {
 	let mark = globals.shore.y;
-	if (level > mark) {
+	if (globals.shore.x > mark) {
 		return 0.0;
 	}
-	let exposed = 1.0 - smoothstep(0.0, 0.007, level - height);
-	return exposed * (1.0 - smoothstep(0.0, 0.035, height - mark));
+	return (1.0 - submerged(height)) * (1.0 - smoothstep(0.0, 0.035, height - mark));
 }
 
 // Normalizes `v` without ever calling `inverseSqrt(0.0)` or `normalize(0.0)`,

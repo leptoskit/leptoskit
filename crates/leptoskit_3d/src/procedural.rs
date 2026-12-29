@@ -317,6 +317,7 @@ impl Asset {
 			}],
 			materials: vec![material.inner],
 			images: Vec::new(),
+			grounds: Vec::new(),
 			skins: Vec::new(),
 			clips: Vec::new(),
 			vertices,

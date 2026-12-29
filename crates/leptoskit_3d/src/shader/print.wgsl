@@ -46,10 +46,7 @@ fn print_shade(in: Varyings, front: bool) -> vec4<f32> {
 
 	var alpha = in.tint.a;
 	if (material.flags.x == 1u) {
-		var mask_alpha = material.base_color.a * in.color.a * in.tint.a;
-		if ((material.flags.z & 1u) != 0u) {
-			mask_alpha *= textureSample(base_texture, material_sampler, base_uv).a;
-		}
+		let mask_alpha = material.base_color.a * in.color.a * in.tint.a * base_alpha(base_uv);
 		if (mask_alpha < bitcast<f32>(material.flags.w)) {
 			discard;
 		}
@@ -57,9 +54,7 @@ fn print_shade(in: Varyings, front: bool) -> vec4<f32> {
 		alpha *= material.base_color.a * in.color.a;
 		// The texture's alpha too, as PBR takes it, so the clear texels of
 		// glass, hair cards and decals stay clear.
-		if ((material.flags.z & 1u) != 0u) {
-			alpha *= textureSample(base_texture, material_sampler, base_uv).a;
-		}
+		alpha *= base_alpha(base_uv);
 	}
 
 	let flags = in.print_meta >> 24u;
@@ -107,7 +102,7 @@ fn print_shade(in: Varyings, front: bool) -> vec4<f32> {
 		color = linear_to_srgb(color);
 	}
 	let opacity = clamp(alpha, 0.0, 1.0);
-	return vec4<f32>(color * opacity, opacity * (1.0 - in.power_additive.y));
+	return vec4<f32>(color * opacity, opacity * (1.0 - in.part.y));
 }
 
 // Relief-print wobble: reads per-part noise offset and frequency from the
@@ -258,10 +253,7 @@ fn knockout_skinned_vertex(vertex: KnockoutVertex, skin: Skin, instance: Knockou
 
 fn knockout_fragment(in: KnockoutVaryings) -> vec4<f32> {
 	if (material.flags.x == 1u) {
-		var mask_alpha = material.base_color.a * in.alpha;
-		if ((material.flags.z & 1u) != 0u) {
-			mask_alpha *= textureSample(base_texture, material_sampler, in.uv).a;
-		}
+		let mask_alpha = material.base_color.a * in.alpha * base_alpha(in.uv);
 		if (mask_alpha < bitcast<f32>(material.flags.w)) {
 			discard;
 		}

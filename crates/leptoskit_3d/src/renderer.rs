@@ -22,6 +22,7 @@ use crate::casters::FrameCasters;
 use crate::gpu::Error;
 use crate::gpu::ForwardPlus;
 use crate::gpu::Gpu;
+use crate::gpu::Matter;
 use crate::gpu::Pipelines;
 use crate::gpu::Shared;
 use crate::gpu::Variant;
@@ -860,7 +861,7 @@ fn instance_record(
 			joints,
 			morph,
 			rim.power.to_bits(),
-			additive_and_units(part.blend == Blend::Additive, units),
+			part_word(part.blend == Blend::Additive, part.wetness, units),
 		],
 		ink,
 	}
@@ -912,18 +913,19 @@ fn print_instance_record(
 			joints,
 			morph,
 			print_meta,
-			additive_and_units(part.blend == Blend::Additive, units),
+			part_word(part.blend == Blend::Additive, part.wetness, units),
 		],
 		ink,
 	}
 }
 
-/// An instance's `params.w`: bit 0 set when the part is additive, and in the
-/// high half, as a half float, `log2` of how long a unit of its mesh's space
-/// is in metres (0 when nothing reads it or when the unit is 1 m, avoiding
-/// half-float overflow above 65504 and subnormal flush-to-zero on quantized
-/// meshes).
-fn additive_and_units(additive: bool, units: f32) -> u32 {
+/// An instance's `params.w`: bit 0 set when the part is additive, bits 1 to 8
+/// how wet it is, out of 255, and in the high half, as a half float, `log2` of
+/// how long a unit of its mesh's space is in metres (0 when nothing reads it
+/// or when the unit is 1 m, avoiding half-float overflow above 65504 and
+/// subnormal flush-to-zero on quantized meshes).
+fn part_word(additive: bool, wetness: f32, units: f32) -> u32 {
+	let wetness = (wetness * f32::from(u8::MAX)).round() as u8;
 	let log_units = if units > 0.0 && units.is_finite() {
 		let value = units.clamp(1.0e-12, 1.0e12).log2();
 
@@ -936,7 +938,9 @@ fn additive_and_units(additive: bool, units: f32) -> u32 {
 		0.0
 	};
 
-	u32::from(additive) | (u32::from(half::f16::from_f32(log_units).to_bits()) << 16)
+	u32::from(additive)
+		| (u32::from(wetness) << 1)
+		| (u32::from(half::f16::from_f32(log_units).to_bits()) << 16)
 }
 
 /// How much wider than its footprint a model's shadow is, so the soft edge
@@ -1529,9 +1533,18 @@ impl FrameScratch {
 			figure.knockout = true;
 		}
 
+		// Prints are drawn from flat colours, not from what is on the ground.
+		let matter = if sight.print.is_some() {
+			Matter::Ordinary
+		} else {
+			let uploaded = &self.assets[part.slot].materials[primitive.material];
+			Matter::of(material, uploaded)
+		};
+
 		self.items.push(Item {
 			view_mask,
 			variant: Variant {
+				matter,
 				skinned,
 				blend,
 				double_sided: material.double_sided,
@@ -2124,7 +2137,7 @@ impl Renderer {
 			self.shared.forward_plus_pipelines(
 				self.gpu.device(),
 				ForwardPlus {
-					group3: &lighting.group3_layout,
+					group3: lighting.group3_layout.clone(),
 					shadows: self.shadow_config.enabled,
 				},
 				scene_format,
@@ -2140,6 +2153,11 @@ impl Renderer {
 				multiview_mask,
 			)
 		};
+
+		for draw in &self.scratch.draws {
+			self.shared
+				.compile_rare(self.gpu.device(), &pipelines, draw.variant);
+		}
 
 		let outline_count = self
 			.scratch
@@ -3323,7 +3341,7 @@ fn shadow_map_lighting(
 	shared.forward_plus_pipelines(
 		gpu.device(),
 		ForwardPlus {
-			group3: &lighting.group3_layout,
+			group3: lighting.group3_layout.clone(),
 			shadows: true,
 		},
 		format,
@@ -3621,7 +3639,7 @@ fn draw_meshes_inner<'a>(
 
 	for draw in draws.iter().filter(|draw| include(draw)) {
 		if current != Some(draw.variant) {
-			pass.set_pipeline(&pipelines.meshes[&draw.variant]);
+			pass.set_pipeline(pipelines.mesh(draw.variant));
 			current = Some(draw.variant);
 		}
 
@@ -3643,7 +3661,13 @@ fn draw_meshes_inner<'a>(
 		let asset = &assets[draw.asset];
 
 		if current_mat != Some((draw.asset, draw.material)) {
-			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
+			let material = &asset.materials[draw.material];
+			let bind_group = material
+				.ground
+				.as_ref()
+				.filter(|_| draw.variant.matter == Matter::Ground)
+				.unwrap_or(&material.bind_group);
+			pass.set_bind_group(1, bind_group, &[]);
 			current_mat = Some((draw.asset, draw.material));
 		}
 
@@ -4049,12 +4073,14 @@ mod tests {
 	}
 
 	#[test]
-	fn the_additive_flag_shares_its_word_with_the_units() {
-		assert_eq!(additive_and_units(false, 0.0), 0);
-		assert_eq!(additive_and_units(true, 0.0), 1);
-		assert_eq!(additive_and_units(false, 1.0), 0);
-		let packed = additive_and_units(true, 7.845_902e-5);
+	fn the_additive_flag_wetness_and_units_share_a_word() {
+		assert_eq!(part_word(false, 0.0, 0.0), 0);
+		assert_eq!(part_word(true, 0.0, 0.0), 1);
+		assert_eq!(part_word(false, 0.0, 1.0), 0);
+		assert_eq!(part_word(false, 1.0, 1.0), 255 << 1);
+		let packed = part_word(true, 0.4, 7.845_902e-5);
 		assert_eq!(packed & 1, 1);
+		assert_eq!(packed >> 1 & 255, 102);
 		let units = half::f16::from_bits((packed >> 16) as u16).to_f32().exp2();
 		assert!(
 			(units - 7.845_902e-5).abs() / 7.845_902e-5 < 0.01,
@@ -4064,7 +4090,7 @@ mod tests {
 
 	#[test]
 	fn units_packing_handles_large_scales_without_overflow() {
-		let large = additive_and_units(false, 100_000.0);
+		let large = part_word(false, 0.0, 100_000.0);
 		let large_f16 = half::f16::from_bits((large >> 16) as u16);
 		assert!(
 			large_f16.is_finite(),
@@ -4081,7 +4107,7 @@ mod tests {
 	#[test]
 	fn units_packing_avoids_subnormal_f16_for_small_quantized_models() {
 		for scale in [3.792e-5_f32, 4.772e-5, 4.969e-5] {
-			let packed = additive_and_units(false, scale);
+			let packed = part_word(false, 0.0, scale);
 			let bits = (packed >> 16) as u16;
 			let exponent = (bits >> 10) & 0x1f;
 			assert!(

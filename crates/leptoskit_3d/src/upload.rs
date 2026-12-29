@@ -8,12 +8,16 @@ use wgpu::util::DeviceExt as _;
 
 use crate::asset::AlphaMode;
 use crate::asset::Asset;
+use crate::asset::Ground;
+use crate::asset::Material;
+use crate::asset::SamplerDesc;
 use crate::asset::TextureRef;
 use crate::gpu::Shared;
 use crate::mips::Cover;
 use crate::mips::TextureUse;
 use crate::morph_sums::MorphSource;
 use crate::morph_sums::Moved;
+use crate::textures::GroundTextures;
 use crate::textures::Spread;
 use crate::textures::Texture;
 use crate::textures::TextureStore;
@@ -66,9 +70,126 @@ struct MaterialUniform {
 	subsurface_color: [f32; 4],
 }
 
-/// A material's bind group.
+/// How many mips of a layer's normals [`GroundUniform`] describes, enough for
+/// one 4096 texels wide.
+const GROUND_MIPS: usize = 13;
+
+/// `Ground` in `ground.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct GroundUniform {
+	/// The x and z of the mask's first corner, one over its side, and the
+	/// number of the last layer.
+	place: [f32; 4],
+	/// The colour that water multiplies the ground's by, and its roughness.
+	wet: [f32; 4],
+	/// How strongly it reflects when dry and when soaked, and the scale of the
+	/// layers' bumps.
+	strength: [f32; 4],
+	/// How much the normals of each layer disagree in each mip.
+	spread: [[f32; 4]; GROUND_MIPS],
+}
+
+impl GroundUniform {
+	fn new(ground: &Ground, normals: &Texture) -> Self {
+		let [x, z] = ground.corner;
+		let [red, green, blue] = ground.wet_color;
+		let [dry, soaked] = ground.strength;
+		let last = ground.colors.len() - 1;
+		let averages = match &normals.spread {
+			Spread::Average(layers) => layers.as_slice(),
+			_ => &[],
+		};
+		// Past the last layer, and past the smallest mip, comes more of the
+		// same.
+		let spread = |layer: usize, mip: usize| {
+			averages
+				.get(layer.min(last))
+				.and_then(|mips| mips.get(mip).or(mips.last()))
+				.copied()
+				.unwrap_or(0.0)
+		};
+
+		Self {
+			place: [x, z, ground.side.recip(), last as f32],
+			wet: [red, green, blue, ground.wet_roughness],
+			strength: [dry, soaked, ground.normal_scale, 0.0],
+			spread: std::array::from_fn(|mip| {
+				[spread(0, mip), spread(1, mip), spread(2, mip), 0.0]
+			}),
+		}
+	}
+}
+
+/// A material's bind groups.
 pub(crate) struct GpuMaterial {
+	/// Its factors and its own textures.
 	pub bind_group: wgpu::BindGroup,
+	/// What it binds instead to draw as ground, if it is that.
+	pub ground: Option<wgpu::BindGroup>,
+}
+
+/// What the materials of one [`Ground`] bind alike.
+struct GpuGround {
+	textures: GroundTextures,
+	uniform: wgpu::Buffer,
+}
+
+/// How ground reads its layers.
+const REPEATING: SamplerDesc = SamplerDesc {
+	nearest: false,
+	repeat_u: 1,
+	repeat_v: 1,
+};
+/// How it reads what lies on it once.
+const ONCE: SamplerDesc = SamplerDesc {
+	nearest: false,
+	repeat_u: 0,
+	repeat_v: 0,
+};
+
+impl GpuGround {
+	/// `@group(1)` of `ground.wgsl`, with a material's own factors, and its
+	/// normal map with the spread of that.
+	fn bind_group(
+		&self,
+		device: &wgpu::Device,
+		shared: &Shared,
+		material: &wgpu::Buffer,
+		[relief, spread]: [&wgpu::TextureView; 2],
+		[repeating, once]: &[wgpu::Sampler; 2],
+	) -> wgpu::BindGroup {
+		use wgpu::BindingResource as R;
+
+		let GroundTextures {
+			mask,
+			colors,
+			normals,
+			surfaces,
+		} = &self.textures;
+		let resources = [
+			material.as_entire_binding(),
+			R::TextureView(&mask.view),
+			R::TextureView(&colors.view),
+			R::TextureView(&normals.view),
+			R::TextureView(&surfaces.view),
+			R::TextureView(relief),
+			R::TextureView(spread),
+			R::Sampler(repeating),
+			R::Sampler(once),
+			self.uniform.as_entire_binding(),
+		];
+		let mut binding = 0..;
+		let entries = resources.map(|resource| wgpu::BindGroupEntry {
+			binding: binding.next().unwrap_or_default(),
+			resource,
+		});
+		device.create_bind_group(&wgpu::BindGroupDescriptor {
+			label: Some("leptoskit_3d ground"),
+			layout: shared.ground_layout(device),
+			entries: &entries,
+		})
+	}
 }
 
 pub(crate) struct GpuAsset {
@@ -240,16 +361,37 @@ impl GpuAsset {
 		let (morphs, morphs_view) = upload_morphs(device, queue, shared, asset);
 
 		let mut textures = Textures::new(device, queue, caps, asset, store);
+		let grounds: Vec<Option<GpuGround>> = asset
+			.grounds
+			.iter()
+			.map(|ground| {
+				let textures = textures.ground(ground)?;
+				let uniform = GroundUniform::new(ground, &textures.normals);
+				Some(GpuGround {
+					uniform: buffer(
+						"leptoskit_3d ground",
+						bytemuck::bytes_of(&uniform),
+						wgpu::BufferUsages::UNIFORM,
+					),
+					textures,
+				})
+			})
+			.collect();
 		let mut materials = Vec::with_capacity(asset.materials.len());
 
 		for material in &asset.materials {
-			let slots = [
-				material.base_color_texture,
-				material.metallic_roughness_texture,
-				material.normal_texture,
-				material.occlusion_texture,
-				material.emissive_texture,
-			];
+			let ground = material.ground.and_then(|index| grounds[index].as_ref());
+			let slots = match ground {
+				None => [
+					material.base_color_texture,
+					material.metallic_roughness_texture,
+					material.normal_texture,
+					material.occlusion_texture,
+					material.emissive_texture,
+				],
+				// The layers take the place of the others.
+				Some(_) => [None, None, material.normal_texture, None, None],
+			};
 
 			let color = TextureUse::Color(material.alpha.into());
 			let glow = TextureUse::Color(Cover::Ignored);
@@ -274,7 +416,7 @@ impl GpuAsset {
 					mask |= 1 << 6;
 					spread = view;
 				}
-				Some(Spread::Unknown) | None => {}
+				Some(Spread::Unknown | Spread::Average(_)) | None => {}
 			}
 
 			let read = |slot: Option<TextureRef>| slot.map(|slot| (slot.image, slot.tex_coord));
@@ -289,12 +431,18 @@ impl GpuAsset {
 				}
 			}
 
-			if material.has_extended_pbr() {
-				mask |= 1 << 16;
-			}
+			let extended = match ground {
+				None => material.has_extended_pbr(),
+				// Ground says for itself how strongly it reflects.
+				Some(_) => Material {
+					specular_factor: 1.0,
+					..material.clone()
+				}
+				.has_extended_pbr(),
+			};
 
-			if material.tidal {
-				mask |= 1 << 17;
+			if extended {
+				mask |= 1 << 16;
 			}
 
 			let (mode, cutoff) = match material.alpha {
@@ -413,6 +561,13 @@ impl GpuAsset {
 					label: Some("leptoskit_3d material"),
 					layout: &shared.material_layout,
 					entries: &entries,
+				}),
+				ground: ground.map(|ground| {
+					let relief = bound[2]
+						.as_ref()
+						.map_or(&shared.white, |texture| &texture.view);
+					let samplers = [REPEATING, ONCE].map(|desc| textures.sampler(desc));
+					ground.bind_group(device, shared, &uniform, [relief, spread], &samplers)
 				}),
 			});
 		}

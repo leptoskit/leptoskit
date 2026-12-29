@@ -424,6 +424,15 @@ impl Op {
 				part: part.map(|part| name(part, MAX_NAME_BYTES)),
 				blend,
 			},
+			Self::SetWetness {
+				node,
+				part,
+				wetness,
+			} => Self::SetWetness {
+				node,
+				part: part.map(|part| name(part, MAX_NAME_BYTES)),
+				wetness: unit(wetness),
+			},
 			Self::SetMaterial {
 				node,
 				part,

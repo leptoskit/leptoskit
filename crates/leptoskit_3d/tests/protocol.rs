@@ -254,9 +254,14 @@ fn motion_ops() -> Vec<Op> {
 	]
 }
 
-/// The scene's style and its parts' lines.
+/// The scene's style, its parts' lines, and how wet one is.
 fn style_ops() -> Vec<Op> {
 	vec![
+		Op::SetWetness {
+			node: NodeId(3),
+			part: Some("coat".into()),
+			wetness: 0.4,
+		},
 		Op::SetStyle(Style::default()),
 		Op::SetStyle(Style::hand_drawn()),
 		Op::SetStyle(Style {

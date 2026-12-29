@@ -19,6 +19,7 @@ use crate::protocol::PunctualLightKind;
 use crate::protocol::ShadowConfig;
 use crate::sanitize::MAX_PUNCTUAL_LIGHTS;
 use crate::shader::MeshShader;
+use crate::shader::SurfaceKind;
 use crate::upload::DEPTH_FORMAT;
 
 /// Horizontal frustum clusters (`16 × 9 × 24 = 3,456` clusters).
@@ -58,7 +59,7 @@ pub const fn clustered_shader_source() -> &'static str {
 /// arrays so `RenderTier::Compat` (WebGL2 / OpenGL ES 3.0) remains intact.
 #[must_use]
 pub fn forward_plus_shader_source() -> String {
-	MeshShader::Clustered.source()
+	MeshShader::Clustered.source(SurfaceKind::Material)
 }
 
 #[repr(C)]

@@ -47,9 +47,9 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	let facing = 1.0 - clamp(dot(surface.n, v), 0.0, 1.0);
 	let facing_edge = max(fwidth(facing), 1.0e-5);
 	if (in.rim.w > 0.0) {
-		var rim = pow(facing, max(in.power_additive.x, 0.01));
+		var rim = pow(facing, max(in.part.x, 0.01));
 		if (toon) {
-			let start = pow(0.5, 1.0 / max(in.power_additive.x, 0.01));
+			let start = pow(0.5, 1.0 / max(in.part.x, 0.01));
 			rim = smoothstep(start - facing_edge, start + facing_edge, facing);
 		}
 		color += in.rim.rgb * in.rim.w * rim;
@@ -57,7 +57,7 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 
 	// What an additive part is drawn over already has this air's light.
 	let air = air_before(in.world_depth.xyz);
-	color = color * air.a + air.rgb * (1.0 - in.power_additive.y);
+	color = color * air.a + air.rgb * (1.0 - in.part.y);
 
 	// Skip inline tonemapping when rendering into an Rgba16Float HDR target
 	// (`globals.params.y < -0.5`) so downstream bloom, auto-exposure, and
@@ -84,5 +84,5 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	let opacity = clamp(surface.base.a, 0.0, 1.0);
 	// Premultiplied blending adds the colour and keeps what is behind it by
 	// one minus alpha, so an additive part writes no alpha at all.
-	return vec4<f32>(color * opacity, opacity * (1.0 - in.power_additive.y));
+	return vec4<f32>(color * opacity, opacity * (1.0 - in.part.y));
 }

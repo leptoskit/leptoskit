@@ -45,6 +45,10 @@ pub struct Card {
 	pub material: String,
 	/// The image files its textures `0`, `1`, and so on show.
 	pub images: Vec<Vec<u8>>,
+	/// The files beside it, by name.
+	pub files: Vec<(String, Vec<u8>)>,
+	/// Whether it lies on its back, facing +y with its upper edge at -z.
+	pub lying: bool,
 }
 
 impl Card {
@@ -61,6 +65,8 @@ impl Card {
 			tangent: None,
 			material: material.to_owned(),
 			images: images.to_vec(),
+			files: Vec::new(),
+			lying: false,
 		}
 	}
 
@@ -75,6 +81,21 @@ impl Card {
 	}
 
 	pub fn load(&self) -> Arc<Asset> {
+		Arc::new(self.try_load().unwrap())
+	}
+
+	pub fn try_load(&self) -> Result<Asset, LoadError> {
+		Asset::from_slice_with(&self.glb(), |name| self.file(name))
+	}
+
+	/// The file called `name` beside it.
+	pub fn file(&self, name: &str) -> Result<Vec<u8>, String> {
+		let file = self.files.iter().find(|(file, _)| file == name);
+		file.map(|(_, bytes)| bytes.clone())
+			.ok_or_else(|| format!("{name} is not there"))
+	}
+
+	pub fn glb(&self) -> Vec<u8> {
 		let half = self.side / 2.0;
 		let positions = [
 			-half, -half, 0.0, half, -half, 0.0, half, half, 0.0, -half, half, 0.0,
@@ -102,10 +123,15 @@ impl Card {
 		let textures: Vec<String> = (0..images.len())
 			.map(|image| format!(r#"{{"source":{image}}}"#))
 			.collect();
-		let glb = builder.glb(&format!(
+		let rotation = if self.lying {
+			"[-0.70710678,0,0,0.70710678]"
+		} else {
+			"[0,0,0,1]"
+		};
+		builder.glb(&format!(
 			r#""asset":{{"version":"2.0"}},
 "scenes":[{{"nodes":[0]}}],
-"nodes":[{{"name":"card","mesh":0}}],
+"nodes":[{{"name":"card","mesh":0,"rotation":{rotation}}}],
 "meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{first},"TEXCOORD_1":{second}{tangent}}},"indices":{index},"material":0}}]}}],
 "images":[{}],
 "textures":[{}],
@@ -113,8 +139,7 @@ impl Card {
 			images.join(","),
 			textures.join(","),
 			self.material,
-		));
-		Arc::new(Asset::from_slice(&glb).unwrap())
+		))
 	}
 }
 
@@ -152,6 +177,15 @@ pub struct Drawn {
 }
 
 impl Drawn {
+	/// The `pixels` that `renderer` just drew.
+	pub fn new(renderer: &Renderer, pixels: &[u8], size: u32) -> Self {
+		Self {
+			size,
+			texels: pixels.as_chunks::<4>().0.to_vec(),
+			stats: renderer.stats(),
+		}
+	}
+
 	pub fn row(&self, y: u32) -> &[[u8; 4]] {
 		let start = (y * self.size) as usize;
 		&self.texels[start..start + self.size as usize]
@@ -224,7 +258,7 @@ pub fn linear(value: u8) -> f32 {
 }
 
 pub fn draw(gpu: &Gpu, card: &Arc<Asset>, view: &View, light: Light, size: u32) -> Drawn {
-	draw_by_lamps(gpu, card, view, light, &[], size)
+	draw_after(gpu, card, view, light, &[], size)
 }
 
 /// [`draw`], with `lamps` beside the sun.
@@ -236,6 +270,27 @@ pub fn draw_by_lamps(
 	lamps: &[PunctualLight],
 	size: u32,
 ) -> Drawn {
+	let lamps = Op::SetPunctualLights(lamps.to_vec());
+	draw_after(gpu, card, view, light, &[lamps], size)
+}
+
+/// [`draw`], once `ops` have changed the scene. The card is node 1.
+pub fn draw_after(
+	gpu: &Gpu,
+	card: &Arc<Asset>,
+	view: &View,
+	light: Light,
+	ops: &[Op],
+	size: u32,
+) -> Drawn {
+	let mut renderer = stage(gpu, card, view, light, ops);
+	let pixels = renderer.render_to_rgba(size, size).unwrap();
+
+	Drawn::new(&renderer, &pixels, size)
+}
+
+/// The scene that [`draw_after`] draws.
+pub fn stage(gpu: &Gpu, card: &Arc<Asset>, view: &View, light: Light, ops: &[Op]) -> Renderer {
 	let mut renderer = Renderer::new(gpu);
 	let forward = -view.eye.normalize();
 	let world = renderer.world_mut();
@@ -252,7 +307,6 @@ pub fn draw_by_lamps(
 			far: 200.0,
 		},
 		Op::SetLight(light),
-		Op::SetPunctualLights(lamps.to_vec()),
 		Op::LoadAsset {
 			asset: AssetId(1),
 			path: "card.glb".to_owned(),
@@ -266,15 +320,9 @@ pub fn draw_by_lamps(
 	world.take_loads();
 	world.asset_loaded(AssetId(1), Ok(card.clone()));
 	world.take_events();
+	world.apply(ops.to_vec());
 	renderer.advance(0.0);
-
-	let pixels = renderer.render_to_rgba(size, size).unwrap();
-
-	Drawn {
-		size,
-		texels: pixels.as_chunks::<4>().0.to_vec(),
-		stats: renderer.stats(),
-	}
+	renderer
 }
 
 /// A lamp from the upper right and nothing else, so that slopes show.

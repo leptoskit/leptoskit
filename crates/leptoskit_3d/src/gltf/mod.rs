@@ -3,6 +3,7 @@
 //! `KHR_materials_emissive_strength`, `KHR_materials_unlit`, and
 //! `KHR_texture_transform`.
 
+mod ground;
 mod json;
 mod labels;
 pub mod meshopt;
@@ -875,6 +876,7 @@ fn load_materials(
 	resolve: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<(), LoadError> {
 	let mut used = vec![false; document.root.images.len()];
+	let mut grounds = ground::Grounds::default();
 
 	for material in &document.root.materials {
 		let pbr = &material.pbr_metallic_roughness;
@@ -1014,8 +1016,11 @@ fn load_materials(
 			}),
 			subsurface: 0.0,
 			subsurface_color: [1.0, 0.25, 0.15],
+			ground: grounds.read(material, document, resolve)?,
 		});
 	}
+
+	asset.grounds = grounds.loaded;
 
 	// The default material, for primitives that name none.
 	asset.materials.push(Material::default());

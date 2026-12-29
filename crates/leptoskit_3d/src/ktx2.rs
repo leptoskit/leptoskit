@@ -461,17 +461,12 @@ impl Ktx2Image {
 	/// The full size of an uncompressed 8-bit texture, or `None` for any
 	/// other format.
 	#[cfg(feature = "renderer")]
-	pub(crate) fn to_rgba8(&self) -> Option<crate::asset::Image> {
+	pub(crate) fn rgba8(&self) -> Option<&[[u8; 4]]> {
 		if self.format.with_srgb(false) != Ktx2Format::Rgba8Unorm {
 			return None;
 		}
 
-		let pixels = self.levels.first()?.data.clone();
-		Some(crate::asset::Image::from_pixels(
-			self.width,
-			self.height,
-			pixels,
-		))
+		Some(self.levels.first()?.data.as_chunks::<4>().0)
 	}
 
 	/// Uploads all mip levels directly to `device` when `caps` supports `self.format`,
@@ -484,71 +479,35 @@ impl Ktx2Image {
 		queue: &wgpu::Queue,
 		caps: &Capabilities,
 	) -> Option<wgpu::TextureView> {
-		self.upload_as(self.format, device, queue, caps)
+		let format = self.readable_as(self.format, caps)?;
+		let texture = crate::textures::create(device, queue, format, &[&self.stored_levels()]);
+		Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))
 	}
 
-	/// [`Self::upload`], reading the data as `format`, which must have the
-	/// same layout as the file's own: what a texture is for decides whether
-	/// it is sRGB, and files often have it wrong.
+	/// The GPU's name for `format`, or `None` when it cannot read it. The
+	/// format must have the same layout as the file's own: what a texture is
+	/// for decides whether it is sRGB, and files often have it wrong.
 	#[cfg(feature = "renderer")]
-	pub(crate) fn upload_as(
+	pub(crate) fn readable_as(
 		&self,
 		format: Ktx2Format,
-		device: &wgpu::Device,
-		queue: &wgpu::Queue,
 		caps: &Capabilities,
-	) -> Option<wgpu::TextureView> {
-		if !format.is_supported_by(caps) {
-			return None;
-		}
+	) -> Option<wgpu::TextureFormat> {
+		debug_assert_eq!(format.block_info(), self.format.block_info());
+		format.is_supported_by(caps).then(|| format.wgpu_format())
+	}
 
-		let (bw, bh, bpb) = self.format.block_info();
-		// For block-compressed textures, wgpu requires physical size rounded up to block multiples.
-		let tex_w = self.width.next_multiple_of(bw);
-		let tex_h = self.height.next_multiple_of(bh);
-		let mips = self.levels.len() as u32;
-		let texture = device.create_texture(&wgpu::TextureDescriptor {
-			label: Some("leptoskit_3d ktx2 texture"),
-			size: wgpu::Extent3d {
-				width: tex_w,
-				height: tex_h,
-				depth_or_array_layers: 1,
-			},
-			mip_level_count: mips,
-			sample_count: 1,
-			dimension: wgpu::TextureDimension::D2,
-			format: format.wgpu_format(),
-			usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-			view_formats: &[],
-		});
-
-		for (mip, level) in self.levels.iter().enumerate() {
-			let blocks_x = level.width.div_ceil(bw);
-			let blocks_y = level.height.div_ceil(bh);
-			let copy_w = blocks_x * bw;
-			let copy_h = blocks_y * bh;
-			queue.write_texture(
-				wgpu::TexelCopyTextureInfo {
-					texture: &texture,
-					mip_level: mip as u32,
-					origin: wgpu::Origin3d::ZERO,
-					aspect: wgpu::TextureAspect::All,
-				},
-				&level.data,
-				wgpu::TexelCopyBufferLayout {
-					offset: 0,
-					bytes_per_row: Some(blocks_x * bpb),
-					rows_per_image: Some(blocks_y),
-				},
-				wgpu::Extent3d {
-					width: copy_w,
-					height: copy_h,
-					depth_or_array_layers: 1,
-				},
-			);
-		}
-
-		Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))
+	/// The file's own levels, as they go to the GPU.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn stored_levels(&self) -> Vec<crate::mips::Level<'_>> {
+		self.levels
+			.iter()
+			.map(|level| crate::mips::Level {
+				width: level.width,
+				height: level.height,
+				pixels: std::borrow::Cow::Borrowed(level.data.as_slice()),
+			})
+			.collect()
 	}
 }
 

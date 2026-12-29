@@ -18,9 +18,10 @@ struct Instance {
 	// rgb: rim colour; w: rim strength.
 	@location(10) rim: vec4<f32>,
 	// x: joints' first texel; y: morph header's texel; z: rim power bits;
-	// w: bit 0 set when the part adds its light to what is behind it, and
-	// in its high half log2 of the length of a unit of the mesh's space in
-	// metres as a half float (0 for 1 m).
+	// w: bit 0 set when the part adds its light to what is behind it, bits
+	// 1 to 8 how wet the part is, out of 255, and in its high half log2 of the
+	// length of a unit of the mesh's space in metres as a half float (0 for 1
+	// m).
 	@location(11) params: vec4<u32>,
 	// rgb: the part's ink; w: its line's weight, 0 for none.
 	@location(14) ink: vec4<f32>,
@@ -52,8 +53,8 @@ struct Varyings {
 	@location(4) tint: vec4<f32>,
 	@location(5) emissive: vec4<f32>,
 	@location(6) rim: vec4<f32>,
-	// x: rim power; y: additive flag (0.0 or 1.0).
-	@location(7) @interpolate(flat) power_additive: vec2<f32>,
+	// x: rim power; y: additive flag (0.0 or 1.0); z: how wet the part is.
+	@location(7) @interpolate(flat) part: vec3<f32>,
 	@location(8) @interpolate(flat) ink: vec4<f32>,
 	// The position in the model's own space before morphs and skinning, so
 	// ink drawn on the surface stays fixed to it.
@@ -126,9 +127,10 @@ fn finish(
 	out.emissive = instance.emissive;
 	out.rim = instance.rim;
 	let is_print = globals.style.x > 1.5;
-	out.power_additive = vec2<f32>(
+	out.part = vec3<f32>(
 		select(bitcast<f32>(instance.params.z), 0.0, is_print),
 		f32(instance.params.w & 1u),
+		f32((instance.params.w >> 1u) & 255u) / 255.0,
 	);
 	out.ink = instance.ink;
 	out.local = local_position(vertex.position, instance.params.w);

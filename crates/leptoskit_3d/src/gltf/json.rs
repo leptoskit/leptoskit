@@ -171,6 +171,7 @@ pub struct Material {
 	pub alpha_cutoff: f32,
 	pub double_sided: bool,
 	pub extensions: MaterialExtensions,
+	pub extras: Option<serde_json::Value>,
 }
 
 impl Default for Material {
@@ -186,6 +187,7 @@ impl Default for Material {
 			alpha_cutoff: 0.5,
 			double_sided: false,
 			extensions: MaterialExtensions::default(),
+			extras: None,
 		}
 	}
 }
