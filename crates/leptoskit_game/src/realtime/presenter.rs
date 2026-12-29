@@ -14,6 +14,7 @@ use leptoskit_3d::GpuDevice;
 use leptoskit_3d::RenderTarget;
 use leptoskit_3d::RenderTier;
 use leptoskit_3d::Renderer;
+use leptoskit_3d::water::Water;
 use leptoskit_3d::wgpu;
 use leptoskit_canvas::leptoskit_gpu::SurfaceOptions;
 use leptoskit_canvas::leptoskit_gpu::configure_surface;
@@ -23,6 +24,7 @@ use super::Clock;
 use super::upscale::Upscaler;
 use crate::Error;
 use crate::render3d::Render3dSettings;
+use crate::water;
 use crate::world::World;
 
 /// The least of a surface's resolution to draw at, each way. Less is a smear.
@@ -228,12 +230,14 @@ impl Presenter {
 		}
 	}
 
-	/// Draws the scene, then `over` it, into the surface's next picture.
-	/// Returns how it went and how long the display took to free a picture.
+	/// Draws the scene with `world`'s water, then `over` it, into the surface's
+	/// next picture. Returns how it went and how long the display took to free a
+	/// picture.
 	pub(crate) fn present(
 		&mut self,
 		clock: Clock,
-		over: impl FnOnce(&Picture<'_>) -> Result<(), Error>,
+		world: &mut World,
+		over: impl FnOnce(&World, &Picture<'_>) -> Result<(), Error>,
 	) -> Result<(Outcome, Duration), Error> {
 		let asked = clock();
 		let acquired = self.acquire()?;
@@ -246,12 +250,16 @@ impl Presenter {
 		let view = picture
 			.texture
 			.create_view(&wgpu::TextureViewDescriptor::default());
-		let drawn = self.draw(&view)?;
-		over(&Picture {
-			gpu: self.device(),
-			view: &view,
-			config: &self.config,
-		})?;
+		let water = water::in_view(world, &self.renderer);
+		let drawn = self.draw(&view, water)?;
+		over(
+			world,
+			&Picture {
+				gpu: self.device(),
+				view: &view,
+				config: &self.config,
+			},
+		)?;
 		self.renderer.gpu().queue().present(picture);
 
 		Ok((Outcome::Presented(drawn), waited))
@@ -259,13 +267,21 @@ impl Presenter {
 
 	/// Draws the 3D picture over all of `view`.
 	#[cfg(target_arch = "wasm32")]
-	fn draw(&mut self, view: &wgpu::TextureView) -> Result<FrameStats, Error> {
-		self.draw_at(view, self.picture_size())
+	fn draw(
+		&mut self,
+		view: &wgpu::TextureView,
+		water: Option<&mut Water>,
+	) -> Result<FrameStats, Error> {
+		self.draw_at(view, self.picture_size(), water)
 	}
 
 	/// Draws the 3D picture over all of `view`, stretched if it is smaller.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn draw(&mut self, view: &wgpu::TextureView) -> Result<FrameStats, Error> {
+	fn draw(
+		&mut self,
+		view: &wgpu::TextureView,
+		water: Option<&mut Water>,
+	) -> Result<FrameStats, Error> {
 		let size = self.picture_size();
 		let format = self.config.format;
 
@@ -274,7 +290,7 @@ impl Presenter {
 				upscaler.drop_picture();
 			}
 
-			return self.draw_at(view, size);
+			return self.draw_at(view, size, water);
 		}
 
 		let mut upscaler = match self.upscaler.take() {
@@ -282,7 +298,7 @@ impl Presenter {
 			_ => Upscaler::new(self.device().device(), format),
 		};
 		let picture = upscaler.fit(self.device().device(), size);
-		let drawn = self.draw_at(picture, size)?;
+		let drawn = self.draw_at(picture, size, water)?;
 		upscaler.draw(self.device().device(), self.renderer.gpu().queue(), view);
 		self.upscaler = Some(upscaler);
 		Ok(drawn)
@@ -292,10 +308,16 @@ impl Presenter {
 		&mut self,
 		view: &wgpu::TextureView,
 		(width, height): (u32, u32),
+		water: Option<&mut Water>,
 	) -> Result<FrameStats, Error> {
-		self.renderer
-			.render(&RenderTarget::new(view, self.config.format, width, height))
-			.map_err(|error| Error::Gpu(error.to_string()))
+		let target = RenderTarget::new(view, self.config.format, width, height);
+
+		let drawn = match water {
+			Some(water) => self.renderer.render_with_water(&target, water),
+			None => self.renderer.render(&target),
+		};
+
+		drawn.map_err(|error| Error::Gpu(error.to_string()))
 	}
 
 	/// Takes the surface's next picture, or says why there is none.

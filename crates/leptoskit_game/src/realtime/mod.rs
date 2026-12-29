@@ -39,6 +39,7 @@ use crate::render_stats::RenderStats;
 use crate::render3d::Render3dSettings;
 use crate::scene_sync::SceneSync;
 use crate::sim::Input;
+use crate::water;
 use crate::world::World;
 
 /// Reads a monotonic clock that only ever measures how long something took.
@@ -114,6 +115,7 @@ impl Running {
 			.sync(world, presenter.scene_mut(), &mut paint_panel)?;
 		pose_characters(world, &self.sync, presenter.scene_mut());
 		presenter.advance(world.get::<Time>().map_or(0.0, |time| time.delta));
+		water::advance(world);
 		presenter.set_resolution(
 			world
 				.get::<Render3dSettings>()
@@ -121,7 +123,7 @@ impl Running {
 		);
 		presenter.check_tier(world);
 
-		let (outcome, waited) = presenter.present(self.clock, |picture| over(world, picture))?;
+		let (outcome, waited) = presenter.present(self.clock, world, over)?;
 
 		if let Outcome::Presented(drawn) = outcome {
 			let finished = (self.clock)();

@@ -28,7 +28,7 @@ fn outdoor_light(direction:vec3f, roughness:f32) -> vec3f {
 // The scene already drew its background, including the solar disc.
 fn background_light(ray:vec3f, base:vec4f)->vec4f {
     if globals.air.x>0. {return base;}
-    return vec4f(panorama(ray,0.),1.);
+    return vec4f(to_target(panorama(ray,0.)),1.);
 }
 
 fn sky_illuminance()->vec3f {

@@ -54,6 +54,12 @@ impl Hasher for IdHasher {
 }
 
 /// Whoever draws a scene and keeps something for each of its nodes.
+///
+/// A scene knows one viewer at a time. When another asks what changed, the
+/// scene is that one's from then on, and the first has to look at every node
+/// when it asks again. Two that ask in each frame would both start over in each
+/// frame. So whatever else needs to know what moved should read it from the one
+/// that asks: a renderer lists it in `Kept::changed`.
 #[derive(Debug, Default)]
 pub(crate) struct Viewer(u64);
 

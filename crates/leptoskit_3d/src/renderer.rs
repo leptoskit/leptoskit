@@ -2967,15 +2967,21 @@ impl Renderer {
 	/// bytes, four per pixel, row by row, with premultiplied alpha.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn render_to_rgba(&mut self, width: u32, height: u32) -> Result<Vec<u8>, Error> {
+		self.draw_to_rgba(width, height, Output::View)
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	fn draw_to_rgba(
+		&mut self,
+		width: u32,
+		height: u32,
+		output: Output<'_>,
+	) -> Result<Vec<u8>, Error> {
 		let texture = self.offscreen(width, height)?;
 		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 		self.still = true;
-		let drawn = self.render(&RenderTarget::new(
-			&view,
-			wgpu::TextureFormat::Rgba8Unorm,
-			width,
-			height,
-		));
+		let format = wgpu::TextureFormat::Rgba8Unorm;
+		let drawn = self.render_frame(&RenderTarget::new(&view, format, width, height), output);
 		self.still = false;
 		drawn?;
 		self.read_back(&texture)

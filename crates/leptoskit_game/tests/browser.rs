@@ -24,6 +24,7 @@ use leptoskit_game::leptoskit_3d::Backdrop;
 use leptoskit_game::leptoskit_3d::Backend;
 use leptoskit_game::leptoskit_3d::ProceduralMaterial;
 use leptoskit_game::leptoskit_3d::Sky;
+use leptoskit_game::leptoskit_3d::water::Water;
 use leptoskit_game::post;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::JsValue;
@@ -346,6 +347,12 @@ async fn two_games_on_a_page_read_only_their_own_messages() {
 	assert!(right.sender().post("right"));
 }
 
+/// The mean colours of the top and the bottom third of a game's next frame.
+async fn colors(canvas: &HtmlCanvasElement) -> Vec<f64> {
+	let colors = js_sys::Array::from(&top_and_bottom(canvas).await);
+	colors.iter().map(|color| color.as_f64().unwrap()).collect()
+}
+
 #[wasm_bindgen_test]
 async fn a_game_draws_its_sky_and_mirrors_it() {
 	// WebGL2 has no compute shaders, so the mirror's sky comes from the CPU.
@@ -370,8 +377,7 @@ async fn a_game_draws_its_sky_and_mirrors_it() {
 		};
 		frames(3).await;
 
-		let colors = js_sys::Array::from(&top_and_bottom(&canvas).await);
-		let colors: Vec<f64> = colors.iter().map(|color| color.as_f64().unwrap()).collect();
+		let colors = colors(&canvas).await;
 		let (sky, mirrored) = colors.split_at(3);
 		assert!(
 			sky[2] > sky[0] + 20.0,
@@ -381,6 +387,39 @@ async fn a_game_draws_its_sky_and_mirrors_it() {
 		assert!(
 			apart.fold(0.0, f64::max) < 8.0,
 			"{backend:?}: {sky:?} is mirrored as {mirrored:?}"
+		);
+	}
+}
+
+#[wasm_bindgen_test]
+async fn a_canvas_draws_the_water_in_the_games_world() {
+	for backend in [Backend::WebGpu, Backend::Gl] {
+		let bed = Arc::new(Asset::plane(500.0, 500.0, 1, ProceduralMaterial::new()));
+		let mut app = GameApp::new();
+		let world = app.world_mut();
+		world.spawn((Transform3d::from_xyz(0.0, 1.0, 0.0), Camera3d::default()));
+		world.spawn((Transform3d::from_xyz(0.0, -1.0, 0.0), Mesh3d::new(bed)));
+		let settings = world.get_or_insert_default::<Render3dSettings>();
+		settings.backdrop = Backdrop::Sky;
+		settings.sky = Some(Sky::default());
+
+		let canvas = canvas();
+		let Some(game) = start(app, &canvas, backend).await else {
+			continue;
+		};
+		frames(3).await;
+		let dry = colors(&canvas).await;
+		game.with_world(|world| world.insert(Water::default()));
+		frames(3).await;
+		let wet = colors(&canvas).await;
+
+		let apart = |third: std::ops::Range<usize>| {
+			let pairs = dry[third.clone()].iter().zip(&wet[third]);
+			pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
+		};
+		assert!(
+			apart(0..3) < 2.0 && apart(3..6) > 15.0,
+			"{backend:?}: {dry:?} became {wet:?}"
 		);
 	}
 }
