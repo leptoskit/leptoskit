@@ -25,7 +25,7 @@ const CPU_FRAMES: u64 = 30;
 
 /// What every sky on a device shares.
 pub(crate) struct SkyShared {
-	cloud_map: wgpu::TextureView,
+	pub cloud_map: wgpu::TextureView,
 	/// The layout and the group the drawn sky reads the clouds from.
 	pub background_layout: wgpu::BindGroupLayout,
 	pub background: wgpu::BindGroup,

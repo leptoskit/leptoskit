@@ -15,7 +15,7 @@ struct Vertex {
 @vertex fn vs(@builtin(vertex_index) vertex:u32) -> Vertex {
     // This is one horizontal plane. Evaluate the hemispherical integral
     // here and leave shadow visibility to the fragment shader.
-    let sky_flux=irradiance(vec3f(0.,1.,0.));
+    let sky_flux=sky_illuminance();
     let i=vertex%3u;
     let instance=vertex/3u;
     let uv=vec2f(f32(i & 1u)*4.-1., f32(i & 2u)*2.-1.);
@@ -97,7 +97,7 @@ fn contact(wall:vec3f, normal:vec3f, ray:vec3f, h:f32, pixel:f32, bed:vec3f, wav
     let cover=clamp((min(h+radius,height)-max(h-radius,0.))/(2.*radius),0.,1.);
     let film=normalize(vec3f(outwards.x,0.74+0.32*bend,outwards.z));
     let direction=reflect(ray,film);
-    let shine=sky_radiance(direction,0.1)*p.sky_tint.rgb;
+    let shine=outdoor_light(direction,0.1)*p.sky_tint.rgb;
     let grazing=pow(1.-abs(dot(ray,outwards)),3.);
     let exposure=smoothstep(0.01,0.32,direction.y);
     let sun=sun_visibility(bed,outwards,(p.projection*vec4f(bed,1.)).w);
@@ -113,7 +113,7 @@ fn coated(point:vec3f,base:vec3f,ray:vec3f,normal:vec3f,level:f32)->vec3f {
     let film=1.-smoothstep(-0.016,0.021,point.y-mark);
     let shine=pow(max(0.,dot(reflect(ray,normal),p.sun.xyz)),32.);
     let fresnel=pow(1.-abs(dot(normal,ray)),4.);
-    return mix(base,base*0.49 + sky_radiance(reflect(ray,normal),0.18)*(0.016+0.10*fresnel)
+    return mix(base,base*0.49 + outdoor_light(reflect(ray,normal),0.18)*(0.016+0.10*fresnel)
                      +direct_light(point,normal)*shine*0.06,film);
 }
 
@@ -129,7 +129,7 @@ fn mud(bed: vec3f, base: vec3f, ray: vec3f, up: f32) -> vec3f {
         let radius = length(q/vec2f(width,0.49)) + 0.08*grain;
         pool = max(pool, (1.-smoothstep(0.88,1.,radius))*(1.-smoothstep(35.,90.,foot.w)));
     }
-    let spec = sky_radiance(reflect(ray,vec3f(0.,1.,0.)),0.065);
+    let spec = outdoor_light(reflect(ray,vec3f(0.,1.,0.)),0.065);
     let diffuse = base * (0.52 + grain*0.75) * (1.-0.62*wet);
     let sheen = 0.025 + 0.65*pow(1.+ray.y,5.);
     return mix(diffuse,spec,sheen*(0.42*wet*grain+pool*up));
@@ -177,7 +177,7 @@ fn wind_slopes(q:vec2f, footprint:f32, flow:vec2f) -> vec2f {
     return (low*(1.-smoothstep(0.018,0.13,footprint))+fine*0.49*(1.-smoothstep(0.005,0.041,footprint)))*amp;
 }
 
-fn scene_reflection(point:vec3f,r:vec3f,sky_light:vec3f) -> vec4f {
+fn scene_reflection(point:vec3f,r:vec3f) -> vec4f {
     let dims=vec2f(textureDimensions(scene));
     var stride=0.052;
     var distance=0.04;
@@ -192,13 +192,13 @@ fn scene_reflection(point:vec3f,r:vec3f,sky_light:vec3f) -> vec4f {
             if hit.y>p.eye.w && length(probe-hit)<stride*1.65 {
                 let edge=min(uv,1.-uv);
                 let confidence=smoothstep(0.,0.07,min(edge.x,edge.y));
-                return vec4f(mix(sky_light,textureSampleLevel(scene,linear,uv,0.).rgb,confidence),confidence);
+                return vec4f(textureSampleLevel(scene,linear,uv,0.).rgb*confidence,confidence);
             }
         }
         distance+=stride;
         stride*=1.29;
     }
-    return vec4f(sky_light,0.);
+    return vec4f(0.);
 }
 
 // The mirror and the screen-space trace are mutually exclusive. A
@@ -234,15 +234,16 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         if input.drop>1. {
             let rim=smoothstep(0.78,1.,input.uv.y);
             let spark=pow(input.uv.x,4.)*rim;
-            let film=sky_radiance(reflect(ray,vec3f(0.,1.,0.)),0.15);
+            let film=outdoor_light(reflect(ray,vec3f(0.,1.,0.)),0.15);
             let opacity=0.15+0.27*input.uv.x+0.41*rim;
             return vec4f(mix(p.scatter.rgb*illumination,film,0.42)+p.foam.rgb*illumination*(0.28*rim+4.*spark),opacity);
         }
         if dot(input.uv,input.uv)>1. {discard;}
         return vec4f(mix(p.scatter.rgb,p.foam.rgb*3.,smoothstep(-0.45,0.8,input.uv.y))*illumination,0.83);
     }
-    if ray.y>=-0.0001 && z>=1. {return display(sky_radiance(ray,0.));}
-    let base = textureLoad(scene,vec2i(frag.xy),0).rgb;
+    let scene_pixel = textureLoad(scene,vec2i(frag.xy),0);
+    if ray.y>=-0.0001 && z>=1. {return background_light(ray,scene_pixel);}
+    let base = scene_pixel.rgb;
     let wave_bound=1.67*p.waves[0].z+0.16;
     if z<1. && bed.y>max(p.eye.w+wave_bound,p.shore.x+0.07) {
         if p.sunlight.w==0. || up>=0.35 {return display(base);}
@@ -282,7 +283,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         if bed.y>p.shore.x+0.07 {return display(base);}
         return display(mud(bed,base,ray,up));
     }
-    if ray.y >= -0.0001 { return display(sky_radiance(ray,0.)); }
+    if ray.y >= -0.0001 { return background_light(ray,scene_pixel); }
     let point = eye + ray * ((level - eye.y)/ray.y);
     let depth = select(max(level-bed.y,0.),10.,z >= 1.);
     // Steep crests are rougher and break into short faces.
@@ -335,8 +336,12 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     let lift=0.68*sigma*visible;
     let tilted=normalize(r+vec3f(0.,lift,0.));
     let sky_light = reflected_sky(ray,tilted,0.04+sigma*2.);
-    var reflected=sky_light;
-    var coverage=0.;
+    let air=air_before(point);
+    // Meshes already include the air between the camera and the water.
+    // Remove that leg from the live mirror and bed before combining them.
+    // Beyond the visibility range, avoid amplifying half-float noise.
+    let undo=1./max(air.a,0.02);
+    var live=vec4f(0.);
     var scene_weight=1.;
     if planar {
         // Integrate a vertical footprint on the reflected scene. Near
@@ -355,16 +360,15 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         }
         scene_weight=1.-width*visible*0.38;
         let fade=smoothstep(0.,0.02,min(border.x,border.y))*scene_weight;
-        coverage=sample.a*fade;
-        reflected=sky_light*(1.-coverage)+sample.rgb*fade;
+        live=sample*fade;
     } else {
-        let hit_reflection=scene_reflection(point,r,sky_light);
-        reflected=hit_reflection.rgb;
-        coverage=hit_reflection.a;
+        live=scene_reflection(point,r);
     }
-    let complete=complete_reflection(point,tilted,sky_light,vec4f(reflected,coverage),scene_weight);
-    reflected=complete.rgb;
-    coverage=complete.a;
+    let through=max(live.rgb-air.rgb*live.a,vec3f(0.))*undo;
+    let mirror_light=through+sky_light*(1.-live.a);
+    let complete=complete_reflection(point,tilted,sky_light,vec4f(mirror_light,live.a),scene_weight);
+    let reflected=complete.rgb;
+    let coverage=complete.a;
     let refracted = refract(ray,n,0.7502);
     let path = depth / max(-refracted.y,0.1);
     // The macroscopic surface receives the sun on its horizontal area.
@@ -387,7 +391,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         let crest=dot(wavelet+capillary*0.52+crest_slope*0.32,p.sun.xz)+swell_wave.z;
         let caustic=clamp(crest*12.,-0.5,0.9);
         let direct=incident/max(vec3f(0.01),input.sky_flux+incident);
-        let lit_bed=below*(1.+caustic*direct*smoothstep(0.,0.045,depth));
+        let lit_bed=max(below-air.rgb,vec3f(0.))*undo*(1.+caustic*direct*smoothstep(0.,0.045,depth));
         transmitted=mix(silt_color,lit_bed*p.bed_tint.rgb,exp(-attenuation));
     }
     if interaction.w < -0.001 {
@@ -428,7 +432,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     }
     if up<0.45 && depth<0.21 {
         // A submerged hull side still occludes the bright bed behind it.
-        let side=mix(base*0.66,reflected,max(0.08,fresnel));
+        let side=mix(max(base-air.rgb,vec3f(0.))*undo*0.66,reflected,max(0.08,fresnel));
         water=mix(side,water,smoothstep(0.025,0.16,depth));
     }
     if depth < 0.055 {
@@ -436,7 +440,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         water = mix(water,p.scum.rgb*illumination,0.39*scum*(1.-smoothstep(0.,0.045,depth)));
         // Let the rough bed come through, retaining the reflection up
         // to the contact itself, even at a grazing angle.
-        let film=mix(mud(bed,base,ray,up),reflected,fresnel);
+        let film=mix(mud(bed,max(base-air.rgb,vec3f(0.))*undo,ray,up),reflected,fresnel);
         water = mix(film,water,smoothstep(0.,0.007,depth));
     }
     // Clusters of tiny bubbles cling to the hull and collect where the
@@ -457,5 +461,5 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         let froth=density*coverage*(1.-smoothstep(0.003,0.006,footprint));
         water=mix(water,p.foam.rgb*illumination,0.49*froth);
     }
-    return display(haze(water,point));
+    return display(water*air.a+air.rgb);
 }

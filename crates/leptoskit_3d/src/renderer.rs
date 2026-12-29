@@ -666,6 +666,8 @@ struct FramePass<'a> {
 	background: Option<&'a wgpu::BindGroup>,
 	/// What draws the sky, and the clouds it reads.
 	sky: Option<(&'a wgpu::RenderPipeline, &'a wgpu::BindGroup)>,
+	/// Reflections see clouds even if the backdrop hides the sky.
+	clouds: Option<&'a wgpu::TextureView>,
 	assets: &'a [Arc<GpuAsset>],
 	draws: &'a [Draw],
 	clear: wgpu::Color,
@@ -2120,7 +2122,7 @@ impl Renderer {
 		self.ensure_globals_bind_group(target.occlusion.as_ref(), multiview_mask.is_some());
 		self.ensure_background_bind_group(target, scene_format, use_hdr_post);
 
-		let clear = if effect.is_some() {
+		let clear = if effect.is_some() && self.sky.is_none() {
 			wgpu::Color::TRANSPARENT
 		} else {
 			self.clear_color(target, scene_format, use_hdr_post)
@@ -2211,6 +2213,8 @@ impl Renderer {
 			sun_layout: sun_layout.as_ref(),
 			background,
 			sky,
+			clouds: (effect.is_some() && self.sky.is_some())
+				.then(|| &self.shared.sky(&self.gpu).cloud_map),
 			assets: &self.scratch.assets,
 			draws: &self.scratch.draws,
 			clear,

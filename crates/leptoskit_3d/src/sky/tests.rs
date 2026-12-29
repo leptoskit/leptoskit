@@ -433,13 +433,7 @@ fn a_card_gets_the_light_of_the_sun_and_of_the_sky() {
 	);
 }
 
-#[test]
-fn water_is_lit_by_the_skys_sun() {
-	let Some(gpu) = gpu() else { return };
-	let sky = Sky {
-		visibility: f32::INFINITY,
-		..noon()
-	};
+fn water_under_black(gpu: &Gpu) -> Water {
 	let nothing = gpu.device().create_texture(&wgpu::TextureDescriptor {
 		label: Some("a black sky for the water to reflect"),
 		size: wgpu::Extent3d::default(),
@@ -450,8 +444,19 @@ fn water_is_lit_by_the_skys_sun() {
 		usage: wgpu::TextureUsages::TEXTURE_BINDING,
 		view_formats: &[],
 	});
+	Water::new(&nothing.create_view(&wgpu::TextureViewDescriptor::default()))
+}
+
+#[test]
+fn water_is_lit_by_the_skys_sun() {
+	let Some(gpu) = gpu() else { return };
+	let sky = Sky {
+		sky_illuminance: 0.0,
+		visibility: f32::INFINITY,
+		..noon()
+	};
 	let scatter = 0.5;
-	let mut water = Water::new(&nothing.create_view(&wgpu::TextureViewDescriptor::default()))
+	let mut water = water_under_black(gpu)
 		.quality(Quality::Plain)
 		.optics(Optics {
 			scatter: Vec3::splat(scatter),
@@ -469,6 +474,78 @@ fn water_is_lit_by_the_skys_sun() {
 		apart(seen, expected * 0.98) < 0.03,
 		"{seen} is not {expected}"
 	);
+}
+
+#[test]
+fn water_sees_the_clouds_even_when_the_backdrop_is_hidden() {
+	let Some(gpu) = gpu() else { return };
+	let sky = without_sun_and_haze(gold()).sanitized();
+	let mut water = water_under_black(gpu)
+		.quality(Quality::Plain)
+		.optics(Optics {
+			scatter: Vec3::ZERO,
+			grazing_tint: Vec3::ONE,
+			sky_tint: Vec3::ONE,
+			..Optics::TIDAL_CREEK
+		});
+	water.set_level(-1.0);
+	let ahead = Vec3::new(0.37, -0.12, -0.92).normalize();
+	let mut scene = Scene::new(gpu, Some(sky), ahead, 0.05);
+	let picture = scene.draw_with(&mut water);
+	let (ray, seen) = scene.light_in(&picture)[MIDDLE];
+	let reflected = ray.reflect(Vec3::Y);
+	let fresnel = 0.02037 + 0.97963 * (1.0 + ray.y).powi(5);
+	let expected = SkyLight::new(&sky).drawn().all_around(reflected) * fresnel;
+	assert!(apart(seen, expected) < 0.05, "{seen} is not {expected}");
+
+	scene.renderer.world_mut().apply([Op::SetSky(None)]);
+	let dark = scene.draw_with(&mut water);
+	assert_eq!(scene.light_in(&dark)[MIDDLE].1, Vec3::ZERO);
+	scene.renderer.world_mut().apply([Op::SetSky(Some(sky))]);
+	assert_eq!(scene.draw_with(&mut water), picture);
+}
+
+#[test]
+fn water_sees_the_skys_irradiance_and_the_air_above_it() {
+	let Some(gpu) = gpu() else { return };
+	let mut sky = without_sun_and_haze(noon()).sanitized();
+	let mut scene = Scene::new(gpu, Some(sky), Vec3::NEG_Y, FOV);
+	scene
+		.renderer
+		.world_mut()
+		.apply([Op::SetBackdrop(Backdrop::Sky)]);
+	let light = SkyLight::new(&sky);
+	let incident = evaluate(&light.irradiance, Vec3::Y) * light.strength;
+	for quality in [Quality::Plain, Quality::Full] {
+		if quality == Quality::Full && !gpu.capabilities().supports_compute {
+			continue;
+		}
+		let mut water = water_under_black(gpu).quality(quality).optics(Optics {
+			scatter: Vec3::splat(0.5),
+			sky_tint: Vec3::ZERO,
+			..Optics::TIDAL_CREEK
+		});
+		water.set_level(-100.0);
+		let enter = if quality == Quality::Plain {
+			1.0
+		} else {
+			0.934
+		};
+		let expected = incident * (0.5 * enter * 0.97963);
+		for (visibility, air) in [(f32::INFINITY, 0.0), (100.0, 0.98)] {
+			sky.visibility = visibility;
+			sky.haze_light = 1.0;
+			scene.renderer.world_mut().apply([Op::SetSky(Some(sky))]);
+			let picture = scene.draw_with(&mut water);
+			let (ray, seen) = scene.light_in(&picture)[MIDDLE];
+			let horizon = light.drawn().color(ray, Clouds::get().near_horizon);
+			let hazed = expected.lerp(horizon, air);
+			assert!(
+				apart(seen, hazed) < 0.05,
+				"{quality:?} at {visibility}: {seen} is not {hazed}"
+			);
+		}
+	}
 }
 
 #[test]
