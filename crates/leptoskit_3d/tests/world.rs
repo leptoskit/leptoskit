@@ -277,7 +277,8 @@ fn raised(world: &mut World, degrees: f32) -> bool {
 		rotation: Quat::from_rotation_z(degrees.to_radians()),
 		..rest
 	};
-	world.pose_model(FIGURE, [(arm, turn), (usize::MAX, turn)])
+	// The part after the last there is is left out.
+	world.pose_model(FIGURE, [(arm, turn), (asset.parts().len(), turn)])
 }
 
 #[test]
@@ -294,6 +295,8 @@ fn a_host_reads_a_models_parts_and_where_a_clip_puts_them() {
 	let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
 	assert!(end[2].rotation.dot(quarter).abs() > 0.999_999);
 	assert_eq!(end[1], parts[1].rest);
+	let tip = end[2].to_matrix().transform_point3(Vec3::X);
+	assert!(tip.distance(Vec3::new(0.0, 1.8, 0.0)) < 1.0e-5, "{tip}");
 	assert_eq!(asset.clip_pose("rise", 1.0), None);
 }
 

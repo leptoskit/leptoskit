@@ -14,12 +14,20 @@
 //!   prints how suddenly any joint moved.
 //! - `cost` prints the microseconds a fixed step takes for 1, 24, and 100
 //!   characters.
+//! - `film <name> <file.mp4>` films `pace` or `changes` with the engine's
+//!   renderer. It needs `ffmpeg`, and motions called `stand`, `start`, `walk`,
+//!   `stop`, and `turn`. `--credit` puts a line under the picture.
+
+mod film;
 
 use std::error::Error;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use film::Film;
+use film::Order;
 use glam::Vec3;
 use leptoskit_3d::Asset;
 use leptoskit_game::Body;
@@ -31,7 +39,7 @@ use leptoskit_game::Motion;
 use leptoskit_game::Motions;
 use leptoskit_game::Transform3d;
 
-const STEP: f32 = 1.0 / 60.0;
+pub const STEP: f32 = 1.0 / 60.0;
 
 fn main() -> Result<(), Box<dyn Error>> {
 	let mut arguments = std::env::args().skip(1);
@@ -39,7 +47,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 	let model = Arc::new(Asset::from_slice(&std::fs::read(model)?)?);
 	let body = Arc::new(Body::new(&model)?);
 	let mut motions = Motions::new();
-	let mut command = String::from("mash");
+	let mut commands = Vec::new();
+	let mut credit = String::new();
 
 	while let Some(argument) = arguments.next() {
 		match argument.as_str() {
@@ -52,7 +61,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 				};
 				motions = motions.with(&body, &motion)?;
 			}
-			_ => command = argument,
+			"--credit" => credit = arguments.next().ok_or("which credit?")?,
+			_ => commands.push(argument),
 		}
 	}
 
@@ -62,13 +72,64 @@ fn main() -> Result<(), Box<dyn Error>> {
 		body,
 	};
 
-	match command.as_str() {
-		"mash" => stage.mash(),
-		"cost" => stage.cost(),
-		_ => return Err(format!("`{command}` is not a command").into()),
+	let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
+
+	match commands[..] {
+		["mash"] => stage.mash(),
+		["cost"] => stage.cost(),
+		["film", name, to] => film(name, credit)?.shoot(&stage, Path::new(to))?,
+		_ => return Err(format!("{commands:?} is not a command").into()),
 	}
 
 	Ok(())
+}
+
+/// The films there are.
+fn film(name: &str, credit: String) -> Result<Film, Box<dyn Error>> {
+	let film = match name {
+		"pace" => Film {
+			caption: "Steps follow the distance: full pace, half, full, and a turn",
+			actors: vec![(
+				Vec3::ZERO,
+				"",
+				vec![
+					Order::Wait(0.8),
+					Order::Walk(2.4, 1.0),
+					Order::Walk(2.6, 0.5),
+					Order::Walk(1.2, 1.0),
+					Order::Stop,
+					Order::Wait(0.5),
+					Order::Turn,
+					Order::Wait(0.2),
+					Order::Walk(1.5, 1.0),
+					Order::Stop,
+					Order::Wait(0.8),
+				],
+			)],
+			camera: Vec3::new(2.7, 1.1, 0.9),
+			credit,
+		},
+		"changes" => Film {
+			caption: "Starting and stopping at random: cut, and inertial",
+			actors: vec![
+				(
+					Vec3::new(-0.6, 0.0, 0.0),
+					"cut (left): ",
+					vec![Order::Wait(0.5), Order::Mash(10.0, 0.0)],
+				),
+				(
+					Vec3::new(0.6, 0.0, 0.0),
+					"inertial (right): ",
+					vec![Order::Wait(0.5), Order::Mash(10.0, 0.25)],
+				),
+			],
+			camera: Vec3::new(0.0, 1.2, 3.0),
+			credit,
+		},
+		_ => return Err(format!("there is no film called `{name}`").into()),
+	};
+
+	Ok(film)
 }
 
 /// Reads `name=clip:from-to`.
@@ -82,14 +143,14 @@ fn parse_motion(text: &str) -> Result<Motion, Box<dyn Error>> {
 		.between(from.parse()?, to.parse()?))
 }
 
-struct Cast {
+pub struct Cast {
 	names: Vec<String>,
 	motions: Arc<Motions>,
-	body: Arc<Body>,
+	pub body: Arc<Body>,
 }
 
 impl Cast {
-	fn character(&self) -> Character {
+	pub fn character(&self) -> Character {
 		Character::new(&self.body, &self.motions).playing(self.names[0].clone())
 	}
 
@@ -273,10 +334,10 @@ impl Watch {
 }
 
 /// Numbers that look random and are the same every time.
-struct Dice(u64);
+pub struct Dice(pub u64);
 
 impl Dice {
-	fn roll(&mut self) -> f32 {
+	pub fn roll(&mut self) -> f32 {
 		self.0 = self
 			.0
 			.wrapping_mul(6_364_136_223_846_793_005)
