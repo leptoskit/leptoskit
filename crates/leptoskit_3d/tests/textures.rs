@@ -420,6 +420,36 @@ fn tangents_follow_the_coordinates_of_the_normal_map() {
 	assert_eq!(first.furthest(&second), 0);
 }
 
+/// A normal map's green points up its image, whether the file has tangents, has
+/// ones of no use, or leaves them to the engine.
+#[test]
+fn green_points_up_the_image() {
+	const RIGHT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+	const ALONG_THE_NORMAL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+	let Some(gpu) = gpu() else { return };
+	let up_and_right = Picture::new(4, 4, |_, _| normal_texel(Vec3::new(0.2, 0.5, 0.8)));
+	let mut card = Card::new(1.0, 1.0, BUMPY, &[up_and_right.png()]);
+	let mut lit_from = |x: f32, y: f32, tangent: Option<[f32; 4]>| {
+		card.tangent = tangent;
+		let light = Light {
+			direction: [-x, -y, -1.0],
+			..lamp()
+		};
+		draw(gpu, &card.load(), &View::NEAR, light, FEW_PIXELS)
+	};
+
+	for tangent in [Some(RIGHT), Some(ALONG_THE_NORMAL), None] {
+		let above = lit_from(0.0, 1.0, tangent).light();
+		let below = lit_from(0.0, -1.0, tangent).light();
+		assert!(above > 1.5 * below, "{tangent:?}: {above} and {below}");
+
+		let right = lit_from(1.0, 0.0, tangent).light();
+		let left = lit_from(-1.0, 0.0, tangent).light();
+		assert!(right > 1.1 * left, "{tangent:?}: {right} and {left}");
+	}
+}
+
 /// A device without the block formats draws the material plain, and says how
 /// many textures it left out. It decodes two-channel normals itself.
 #[test]

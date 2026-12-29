@@ -56,10 +56,11 @@ fn perturb(
 	duv2: vec2<f32>,
 	sample_value: vec3<f32>,
 ) -> vec3<f32> {
-	let dp2perp = cross(dp2, normal);
-	let dp1perp = cross(normal, dp1);
+	// Down the screen is +y, and down the image is +v. Green points up it.
+	let dp2perp = cross(normal, dp2);
+	let dp1perp = cross(dp1, normal);
 	let t = dp2perp * duv1.x + dp1perp * duv2.x;
-	let b = dp2perp * duv1.y + dp1perp * duv2.y;
+	let b = -(dp2perp * duv1.y + dp1perp * duv2.y);
 	let scale = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1.0e-12));
 	let frame = mat3x3<f32>(t * scale, b * scale, normal);
 	return normalize(frame * sample_value);
