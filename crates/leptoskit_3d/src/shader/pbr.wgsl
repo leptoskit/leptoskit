@@ -1,22 +1,64 @@
-// The extended glTF materials: clearcoat, sheen, iridescence, transmission,
-// anisotropy and subsurface light.
+// Physically based shading: adds up the sun, the punctual lights, and the
+// environment on a surface, for plain and extended glTF materials. Reads no
+// textures but the environment's.
+
+fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>) -> vec3<f32> {
+	let n = surface.n;
+	let roughness = surface.roughness;
+	let alpha = roughness * roughness;
+	let diffuse_color = surface.base.rgb * (1.0 - surface.metallic);
+	let specular_color = mix(vec3<f32>(0.04), surface.base.rgb, surface.metallic);
+	let n_dot_v = clamp(dot(n, v), 1.0e-4, 1.0);
+
+	let l = globals.light_direction.xyz;
+	let h = normalize(l + v);
+	let n_dot_l = clamp(dot(n, l), 0.0, 1.0);
+	let n_dot_h = clamp(dot(n, h), 0.0, 1.0);
+	let v_dot_h = clamp(dot(v, h), 0.0, 1.0);
+	let fresnel = specular_color + (1.0 - specular_color) * pow(1.0 - v_dot_h, 5.0);
+	let specular = distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * fresnel;
+	let sun = sun_visibility(in.world_depth.xyz, n, in.world_depth.w);
+	let direct = (diffuse_color * (1.0 - fresnel) / PI + specular)
+		* globals.light_color.rgb * globals.light_direction.w * n_dot_l * sun;
+	let punctual = punctual_light(
+		in.world_depth.xyz,
+		in.clip.xy,
+		in.world_depth.w,
+		n,
+		v,
+		diffuse_color,
+		specular_color,
+		alpha,
+		n_dot_v,
+	);
+
+	let strength = globals.light_color.w;
+	let r = reflect(-v, n);
+	let prefiltered = sky_radiance(r, roughness);
+	let ambient = (diffuse_color * irradiance(n) + prefiltered * environment_brdf(specular_color, roughness, n_dot_v))
+		* strength * surface.ao;
+	// Chosen last, not returned early: measured on an M4, an early return made
+	// a busy frame with shadow maps about 2% slower.
+	var color = direct + punctual + ambient + surface.emissive;
+	if ((material.flags.z & 65536u) != 0u) {
+		color = shade_extended_pbr(surface, v, sun) + punctual;
+	}
+	return color;
+}
 
 // Evaluates extended glTF 2.0 PBR materials: IOR/specular, iridescence,
 // anisotropy, clearcoat, sheen, transmission + Beer-Lambert volume, and
 // subsurface scattering.
-fn shade_extended_pbr(
-	base_rgb: vec3<f32>,
-	metallic: f32,
-	roughness: f32,
-	n: vec3<f32>,
-	geo_n: vec3<f32>,
-	v: vec3<f32>,
-	t_dir: vec3<f32>,
-	b_dir: vec3<f32>,
-	ao: f32,
-	emissive: vec3<f32>,
-	sun: f32,
-) -> vec3<f32> {
+fn shade_extended_pbr(surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
+	let base_rgb = surface.base.rgb;
+	let metallic = surface.metallic;
+	let roughness = surface.roughness;
+	let n = surface.n;
+	let geo_n = surface.geo_n;
+	let t_dir = surface.tangent;
+	let b_dir = surface.bitangent;
+	let ao = surface.ao;
+
 	let ior = material.clearcoat_ior_spec.z;
 	let spec_factor = material.clearcoat_ior_spec.w;
 	let spec_tint = material.specular_color_aniso.rgb;
@@ -88,12 +130,7 @@ fn shade_extended_pbr(
 
 	let strength = globals.light_color.w;
 	let r_vec = reflect(-v, n);
-	let prefiltered = textureSampleLevel(
-		environment,
-		environment_sampler,
-		r_vec,
-		roughness * globals.params.w,
-	).rgb;
+	let prefiltered = sky_radiance(r_vec, roughness);
 	var env_spec_f0 = specular_color;
 	if (irid_factor > 0.0) {
 		let env_irid = eval_iridescence(
@@ -112,8 +149,8 @@ fn shade_extended_pbr(
 	if (transmission > 0.0) {
 		let refr = refract(-v, n, 1.0 / max(ior, 1.001));
 		let refr_dir = select(refr, -v, dot(refr, refr) < 1.0e-5);
-		let trans_mip = clamp(roughness * clamp(ior * 0.65 - 0.35, 0.0, 1.0), 0.0, 1.0) * globals.params.w;
-		let env_trans = textureSampleLevel(environment, environment_sampler, refr_dir, trans_mip).rgb * strength;
+		let trans_roughness = clamp(roughness * clamp(ior * 0.65 - 0.35, 0.0, 1.0), 0.0, 1.0);
+		let env_trans = sky_radiance(refr_dir, trans_roughness) * strength;
 		let thickness = material.transmission_vol.y;
 		let inv_dist = material.transmission_vol.z;
 		var atten = vec3<f32>(1.0);
@@ -151,15 +188,10 @@ fn shade_extended_pbr(
 		let cc_f_env = 0.04 + 0.96 * pow(1.0 - cc_ndv, 5.0);
 		let cc_direct = distribution(cc_ndh, cc_a) * visibility(cc_ndv, cc_ndl, cc_a)
 			* cc_f * cc * light_rad * cc_ndl;
-		let cc_pref = textureSampleLevel(
-			environment,
-			environment_sampler,
-			reflect(-v, geo_n),
-			cc_r * globals.params.w,
-		).rgb;
+		let cc_pref = sky_radiance(reflect(-v, geo_n), cc_r);
 		let cc_env = cc_pref * environment_brdf(vec3<f32>(0.04), cc_r, cc_ndv) * cc * strength * ao;
 		result = result * (1.0 - cc * cc_f_env) + cc_direct + cc_env;
 	}
 
-	return result + emissive;
+	return result + surface.emissive;
 }

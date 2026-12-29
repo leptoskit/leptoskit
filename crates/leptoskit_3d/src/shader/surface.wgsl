@@ -65,3 +65,107 @@ fn perturb(
 	let frame = mat3x3<f32>(t * scale, b * scale, normal);
 	return normalize(frame * sample_value);
 }
+
+struct Surface {
+	// Linear colour and alpha.
+	base: vec4<f32>,
+	emissive: vec3<f32>,
+	// The normal, with the normal map applied.
+	n: vec3<f32>,
+	// The normal turned to the viewer, before the normal map, and the tangent
+	// frame around it.
+	geo_n: vec3<f32>,
+	tangent: vec3<f32>,
+	bitangent: vec3<f32>,
+	metallic: f32,
+	roughness: f32,
+	// Ambient occlusion, 1 for none.
+	ao: f32,
+}
+
+// Reads the material's textures, dropping fragments a masked material cuts
+// out. Unlit materials have no use for the second half, so they skip it.
+fn read_surface(in: Varyings, front: bool) -> Surface {
+	var surface: Surface;
+	let mask = material.flags.z;
+	let uv_base = slot_uv(in.uv, mask, 256u);
+	let uv_surface = slot_uv(in.uv, mask, 512u);
+	let uv_normal = slot_uv(in.uv, mask, 1024u);
+	let uv_occlusion = slot_uv(in.uv, mask, 2048u);
+	let uv_emissive = slot_uv(in.uv, mask, 4096u);
+
+	var base = material.base_color * in.color * in.tint;
+	if ((mask & 1u) != 0u) {
+		let texel = textureSample(base_texture, material_sampler, uv_base);
+		base *= vec4<f32>(srgb_to_linear(texel.rgb), texel.a);
+	}
+	if (material.flags.x == 1u && base.a < bitcast<f32>(material.flags.w)) {
+		discard;
+	}
+	// Opaque and masked materials ignore their own alpha; an instance's
+	// opacity still applies.
+	if (material.flags.x != 2u) {
+		base.a = in.tint.a;
+	}
+	var emissive = material.emissive.rgb * material.emissive.w;
+	if ((mask & 16u) != 0u) {
+		emissive *= srgb_to_linear(textureSample(emissive_texture, material_sampler, uv_emissive).rgb);
+	}
+	if (in.emissive.w >= 0.0) {
+		emissive = in.emissive.rgb * in.emissive.w;
+	}
+	surface.base = base;
+	surface.emissive = emissive;
+
+	var n = normalize(in.normal);
+	if (!front) {
+		n = -n;
+	}
+	let geo_n = n;
+	// Orthogonalize MikkTSpace vertex tangent against shading normal.
+	let raw_t = in.tangent.xyz - geo_n * dot(geo_n, in.tangent.xyz);
+	let has_tangent = dot(raw_t, raw_t) > 1.0e-6;
+	let t_world = select(
+		safe_normalize(cross(geo_n, select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(geo_n.z) < 0.999)), vec3<f32>(1.0, 0.0, 0.0)),
+		raw_t * inverseSqrt(max(dot(raw_t, raw_t), 1.0e-12)),
+		has_tangent,
+	);
+	let t_sign = select(1.0, -1.0, in.tangent.w < 0.0) * select(-1.0, 1.0, front);
+	let b_world = cross(geo_n, t_world) * t_sign;
+	surface.geo_n = geo_n;
+	surface.tangent = t_world;
+	surface.bitangent = b_world;
+
+	surface.ao = 1.0;
+	if (material.flags.y == 0u) {
+		var metallic = material.surface.x;
+		var roughness = material.surface.y;
+		if ((mask & 2u) != 0u) {
+			let texel = textureSample(surface_texture, material_sampler, uv_surface);
+			roughness *= texel.g;
+			metallic *= texel.b;
+		}
+		if ((mask & 4u) != 0u) {
+			let sampled = textureSample(normal_texture, material_sampler, uv_normal).xyz * 2.0 - 1.0;
+			let ts_n = vec3<f32>(sampled.xy * material.surface.z, sampled.z);
+			// Taken for every fragment: browsers refuse a shader that takes
+			// derivatives where only some fragments of a triangle go.
+			let dp1 = dpdx(in.world_depth.xyz);
+			let dp2 = dpdy(in.world_depth.xyz);
+			let duv1 = dpdx(uv_normal);
+			let duv2 = dpdy(uv_normal);
+			if (has_tangent) {
+				n = safe_normalize(t_world * ts_n.x + b_world * ts_n.y + geo_n * ts_n.z, geo_n);
+			} else {
+				n = perturb(n, dp1, dp2, duv1, duv2, ts_n);
+			}
+		}
+		if ((mask & 8u) != 0u) {
+			surface.ao = 1.0 + material.surface.w * (textureSample(occlusion_texture, material_sampler, uv_occlusion).r - 1.0);
+		}
+		surface.metallic = metallic;
+		surface.roughness = clamp(roughness, 0.045, 1.0);
+	}
+	surface.n = n;
+	return surface;
+}
