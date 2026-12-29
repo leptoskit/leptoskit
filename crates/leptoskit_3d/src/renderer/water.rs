@@ -34,9 +34,11 @@ const GRAVITY: f32 = 9.81;
 const SPRAY_LIMIT: usize = 32;
 const STROKE_LIMIT: usize = 4;
 const STROKE_LIFETIME: f32 = 3.;
-const SPLASH_TRIANGLES: u32 = 48 + 32 * 2;
+const DROPS: u32 = 8;
+const SPLASH_TRIANGLES: u32 = DROPS + 32 * 2;
 const DROP_LIFETIME: f32 = 0.72;
 const SPLASH_THRESHOLD: f32 = 0.55;
+
 const POOL_LIFETIME: f32 = 90.;
 const DRYING_RATE: f32 = 0.002;
 
@@ -330,12 +332,14 @@ impl Water {
 		let Some(stroke) = blade.impact(0.) else {
 			return false;
 		};
+
 		if self.strokes.len() == STROKE_LIMIT
 			|| velocity.length_squared() < 0.0001
 			|| (position - field.center).abs().max_element() > field.width * 0.5
 		{
 			return false;
 		}
+
 		self.strokes.push(stroke);
 		true
 	}
@@ -824,6 +828,7 @@ fn surface_layout(device: &wgpu::Device, plain: bool) -> wgpu::BindGroupLayout {
 		texture_entry(3, S::FRAGMENT, T::Depth, D::D2),
 		texture_entry(5, both, filtered, D::D2),
 	];
+
 	if plain {
 		entries.push(wgpu::BindGroupLayoutEntry {
 			ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
@@ -832,6 +837,7 @@ fn surface_layout(device: &wgpu::Device, plain: bool) -> wgpu::BindGroupLayout {
 	} else {
 		entries.extend([sampled(4), sampled(6), sampled(7), sampler_entry(8)]);
 	}
+
 	device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 		label: Some("water inputs"),
 		entries: &entries,

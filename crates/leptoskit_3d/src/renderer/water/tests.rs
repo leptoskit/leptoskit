@@ -265,6 +265,7 @@ fn a_stroke_sheds_bubbles_on_both_sides_then_expires() {
 				water.advance(1. / 30.);
 				r.render_with_water(&target, &mut water).unwrap();
 			}
+
 			let sim = water.targets.as_ref().unwrap().sim.as_ref().unwrap();
 			let cells = read_half(gpu, &sim.states[sim.index]);
 			// A paddle redistributes the surface. It must not pump water
@@ -283,10 +284,12 @@ fn a_stroke_sheds_bubbles_on_both_sides_then_expires() {
 		for _ in 1..STROKE_LIMIT {
 			assert!(blade(&mut water));
 		}
+
 		assert!(!blade(&mut water));
 		for _ in 0..3 {
 			water.advance(1.);
 		}
+
 		assert!(water.strokes.is_empty());
 		assert!(blade(&mut water));
 	});
@@ -396,6 +399,7 @@ fn a_caster_shades_the_water_without_resetting_its_waves() {
 		if !can_simulate(gpu) || !gpu.capabilities().supports_storage_in_fragment {
 			return;
 		}
+
 		let mut r = hdr_renderer(gpu);
 		let mut water =
 			water
@@ -497,6 +501,7 @@ fn bank_box(gpu: &Gpu, material: crate::ProceduralMaterial, light: crate::Light)
 	world.asset_loaded(asset, Ok(Arc::new(Asset::box_mesh([0.8; 3], material))));
 	world.take_events();
 	r.advance(0.);
+
 	r
 }
 
@@ -556,6 +561,7 @@ fn a_dark_wall_blocks_the_sky_in_rough_water() {
 		if !can_simulate(gpu) {
 			return;
 		}
+
 		let mut water = water.motion(Vec2::ZERO, Vec2::X * 2., 0.).optics(Optics {
 			scatter: Vec3::ZERO,
 			sky_tint: Vec3::ONE,
@@ -611,6 +617,20 @@ fn a_dark_wall_blocks_the_sky_in_rough_water() {
 		let covered = strip(true);
 		assert!(open > 0.25, "sky {open}");
 		assert!(covered < 0.001, "wall {covered}, sky {open}");
+
+		// Still water reflects the wall to the very last pixel. A fade
+		// inside the frame paints a bright strip where the bank continues.
+		let mut water = water.motion(Vec2::ZERO, Vec2::ZERO, 0.);
+		r.render_with_water(&target, &mut water).unwrap();
+		let pixels = read_half(gpu, water.hdr_scene().unwrap());
+		for row in &pixels.as_chunks::<128>().0[64..70] {
+			assert!(
+				row[0][0] < 0.001 && row[127][0] < 0.001,
+				"edges {:?} {:?}",
+				row[0],
+				row[127]
+			);
+		}
 	});
 }
 
@@ -621,6 +641,7 @@ fn the_contact_highlight_climbs_with_the_water() {
 		if !can_simulate(gpu) {
 			return;
 		}
+
 		let mut water = water.motion(Vec2::ZERO, Vec2::ZERO, 0.).optics(Optics {
 			sky_tint: Vec3::ONE,
 			..Optics::TIDAL_CREEK
