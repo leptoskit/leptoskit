@@ -495,18 +495,15 @@ fn a_low_sun_draws_a_posts_shadow_from_its_foot_to_twenty_metres() {
 
 	// From beside the post, looking along the shadow: it is still there at 20 m.
 	scene.camera = Camera::new([1.5, 1.7, 1.0], [0.0, 0.0, -14.0]);
-	let far = [
-		Vec3::new(0.0, 0.0, -20.0),
-		Vec3::new(1.0, 0.0, -20.0),
-		Vec3::new(-1.0, 0.0, -20.0),
-	];
-	let sunlight = scene.sunlight_at(&far);
-	assert!(
-		sunlight[0] < 0.1,
-		"at 20 m the shadow lets {} by",
-		sunlight[0]
-	);
-	assert!(sunlight[1] > 0.95 && sunlight[2] > 0.95, "{sunlight:?}");
+	let [left, middle, right] = [-1.0, 0.0, 1.0].map(|x| {
+		let (from, to) = ([x - 0.005, -20.5], [x + 0.005, -19.5]);
+		let along = grid(from, to, [1, 40]);
+		mean(&scene.sunlight_at(&along))
+	});
+	// The sun is nearly as wide there as the post, so only the very middle of the
+	// shadow is all dark, and the map's texels let some light in.
+	assert!(middle < 0.15, "at 20 m the shadow lets {middle} by");
+	assert!(left > 0.95 && right > 0.95, "beside it: {left} and {right}");
 }
 
 fn mean(values: &[f32]) -> f32 {
@@ -596,23 +593,114 @@ fn an_edge_is_as_soft_as_the_sun_is_wide_at_that_distance() {
 		let radius = distance * SUN_RADIUS;
 		// Of a disc cut by a straight edge, a tenth shows at 0.687 of its radius.
 		let width = width / (2.0 * 0.687 * radius);
-		// Nearer, the blur is less than a texel. Further, not all of it is looked
-		// for: the width falls short by as much as a quarter.
-		let least = if (5.0..=120.0).contains(distance) {
-			0.8
-		} else {
-			0.7
+
+		let right = match distance {
+			// The blur is less than a texel, and the edge is as soft as three.
+			..5.0 => 0.9..1.25,
+			5.0..=120.0 => 0.8..1.1,
+			// Not all of it is looked for: up to a quarter of the width is missing.
+			_ => 0.7..1.1,
 		};
 
 		assert!(
-			(least..1.1).contains(&width),
+			right.contains(&width),
 			"{distance} m off, the edge has {width} of its width"
 		);
 		assert!(
-			middle.abs() < 0.06 * radius,
+			middle.abs() < (0.06 * radius).max(0.002),
 			"{distance} m off, it lies {middle} m aside"
 		);
 	}
+}
+
+/// How far the shadow of a low wall's edge lies from a straight line, in metres,
+/// under a sun `azimuth` degrees aside. A texel of the map is twenty pixels long
+/// there.
+fn steps_up_close(gpu: &Gpu, azimuth: f32) -> f32 {
+	const REACH: f32 = 0.03;
+	const COLUMNS: usize = 200;
+	const ROWS: usize = 60;
+
+	let toward = sun(30.0, azimuth);
+	let wall = Block {
+		min: Vec3::new(-2.0, 0.0, 0.0),
+		max: Vec3::new(2.0, 0.1, 0.1),
+	};
+	let mut scene = Scene::new(gpu, toward, game_shadows());
+	scene.add_block(wall);
+
+	// The wall's upper edge on the far side from the sun throws this one.
+	let edge = -wall.max.y * toward.z / toward.y;
+	scene.camera = close_over(Vec3::new(0.0, 0.0, edge), 0.5);
+	let light = scene.sunlight_at(&grid(
+		[-0.2, edge - REACH],
+		[0.2, edge + REACH],
+		[COLUMNS as u32, ROWS as u32],
+	));
+
+	// How far the light reaches in each column says where the edge is there.
+	let place = |column: usize| {
+		let lit: f32 = light.iter().skip(column).step_by(COLUMNS).sum();
+		(lit / ROWS as f32 * 2.0 - 1.0) * REACH
+	};
+	let places: Vec<f32> = (0..COLUMNS).map(place).collect();
+	let middle = mean(&places);
+
+	assert!(middle.abs() < 0.003, "the edge lies {middle} m aside");
+	error(&places, &[middle; COLUMNS])
+}
+
+/// The shadow of a straight edge stays nearly straight up close, however the edge
+/// lies to the sun.
+#[test]
+fn an_edge_up_close_shows_few_of_the_maps_steps() {
+	let Some(gpu) = gpu() else { return };
+	let steps = mean(&[3.0, 8.0, 20.0].map(|azimuth| steps_up_close(gpu, azimuth)));
+
+	// Drawn as the map has it, an edge is 6.4 mm off a straight line. With the soft
+	// edge alone it is 5.7 mm off, and with the turned grid alone 4.4 mm.
+	assert!(steps < 0.0039, "it is {steps} m off a straight line");
+}
+
+/// How far the first of the game's maps reaches when it is asked to reach
+/// `distance`, and how wide its texels are, in metres.
+fn first_map(distance: f32) -> (f32, f32) {
+	let config = game_shadows().with_first_map_to(distance, Camera::NEAR);
+	let maps = compute_csm_cascades(
+		Mat4::IDENTITY,
+		Camera::projection(),
+		Camera::NEAR,
+		Camera::FAR,
+		Vec3::Y,
+		&config,
+	);
+	(maps.splits[0], maps.texels[0])
+}
+
+#[test]
+fn the_first_map_reaches_as_far_as_it_is_asked_to() {
+	for distance in [1.6, 5.0, 20.0] {
+		let (reach, _) = first_map(distance);
+		assert!(
+			(reach - distance).abs() < 0.001,
+			"it reaches {reach} m and not {distance}"
+		);
+	}
+
+	let (close_up, usual) = (first_map(1.6), first_map(10.0));
+	assert!(close_up.1 * 6.0 < usual.1, "a near one is finer");
+	// Between equal ratios and equal steps.
+	let (nearest, furthest) = (first_map(0.0), first_map(f32::MAX));
+	assert!((0.6..0.7).contains(&nearest.0) && (40.0..40.1).contains(&furthest.0));
+}
+
+#[test]
+fn a_single_map_has_the_whole_distance_whatever_it_is_asked() {
+	let single = ShadowConfig {
+		cascades: 1,
+		..game_shadows()
+	};
+	assert_eq!(single.with_first_map_to(5.0, Camera::NEAR), single);
 }
 
 /// A sun without a width softens every edge alike, by as many texels as asked.
@@ -672,8 +760,9 @@ fn under_a_sky_edges_are_as_soft_as_its_sun_is_wide() {
 
 	let (narrow, wide) = (width(SUN_RADIUS), width(SUN_RADIUS * 2.0));
 	let times = wide / narrow;
+	// Each width may be a tenth off, as in the test of the edges.
 	assert!(
-		(1.8..2.2).contains(&times),
+		(1.7..2.3).contains(&times),
 		"twice the sun is {times} as soft"
 	);
 }
@@ -1020,13 +1109,16 @@ fn shadows_fade_out_where_the_last_map_ends() {
 /// The camera walks along the soft edge of a long wall's shadow, which runs
 /// through every map. In no stretch of it is the ground lighter or darker than it
 /// should be, or the edge sharper: that would be a seam, and move with the camera.
+///
+/// Seen from the sun, the wall lies along the rows of the maps' turned grid. Any
+/// other edge has steps in the coarsest map, which would hide a seam.
 #[test]
 fn no_seam_passes_over_the_ground_as_the_camera_walks() {
 	let Some(gpu) = gpu() else { return };
-	let toward = sun(12.0, 90.0);
+	let toward = sun(45.0, 131.154);
 	let wall = Block {
-		min: Vec3::new(20.0, 0.0, -80.0),
-		max: Vec3::new(20.2, 20.0 * toward.y / toward.x, 10.0),
+		min: Vec3::new(10.0, 0.0, -80.0),
+		max: Vec3::new(10.2, 10.0 * toward.y / toward.x, 30.0),
 	};
 	let mut scene = Scene::new(gpu, toward, game_shadows());
 	scene.add_block(wall);

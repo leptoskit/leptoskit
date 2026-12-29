@@ -1017,7 +1017,10 @@ pub struct ShadowConfig {
 	pub resolution: u32,
 	/// Maximum view distance covered by directional cascades in metres (default `60.0`).
 	pub max_distance: f32,
-	/// Practical split scheme blend between uniform (0) and logarithmic (1) splits (default `0.75`).
+	/// How the distance is shared out between the cascades: evenly at `0.0`, by
+	/// equal ratios at `1.0`, and between the two otherwise (default `0.75`). The
+	/// higher it is, the nearer the first cascades end and the finer their maps
+	/// are. [`Self::with_first_map_to`] sets it by a distance.
 	pub split_lambda: f32,
 	/// More offset toward the sun, in metres (default `0.0`). The renderer
 	/// already keeps surfaces from shading themselves, by the size of each
@@ -1050,6 +1053,39 @@ impl Default for ShadowConfig {
 			pcf_radius: 1.5,
 			sun_width: 0.53,
 		}
+	}
+}
+
+impl ShadowConfig {
+	/// Sets [`Self::split_lambda`] so that the first and finest map reaches
+	/// `distance` metres ahead of a camera whose near plane is at `near`.
+	///
+	/// A narrow lens does not make that map any finer: how far it reaches does.
+	/// For a close-up, let it end a little behind the face. What is further off is
+	/// in coarser maps then, so give it back when the shot is over. Set it once for
+	/// a shot, not in every frame, since edges change a little with it.
+	///
+	/// Set `cascades` and `max_distance` first. A distance that no `split_lambda`
+	/// gives becomes the nearest one that does, and a single map always reaches
+	/// `max_distance`.
+	#[must_use]
+	pub fn with_first_map_to(mut self, distance: f32, near: f32) -> Self {
+		if self.cascades > 1 {
+			let share = 1.0 / f32::from(self.cascades);
+			let [even, by_ratio] = Self::splits(near, self.max_distance, share);
+			self.split_lambda = ((even - distance) / (even - by_ratio)).clamp(0.0, 1.0);
+		}
+
+		self
+	}
+
+	/// How far ahead a `share` of the cascades reaches, shared out evenly and by
+	/// equal ratios.
+	pub(crate) fn splits(near: f32, max_distance: f32, share: f32) -> [f32; 2] {
+		[
+			near + (max_distance - near) * share,
+			near * (max_distance / near).powf(share),
+		]
 	}
 }
 

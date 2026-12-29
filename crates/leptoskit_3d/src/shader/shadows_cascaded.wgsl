@@ -52,10 +52,10 @@ override SHADOW_MAPS: bool = true;
 // foot and soft at its far end, and a gap between leaves throws a round spot,
 // not the gap's own shape. That band is a blocker's blur.
 //
-// What stands close blurs by less than a texel, and the four texels around the
-// point hold all of it. What stands further off is looked for first. Its mean
-// blur says how wide to filter, and in which map: the coarsest whose texels the
-// blur still covers.
+// What stands close blurs by less than a texel. Its edge is drawn as soft as three
+// texels all the same, or the map's grid would show as steps. What stands further
+// off is looked for first. Its mean blur says how wide to filter, and in which
+// map: the coarsest whose texels the blur still covers.
 //
 // Close and far are kept apart because a map keeps only what is nearest to the
 // sun. With one mean for both, a blade of grass would sharpen the shadow of the
@@ -85,6 +85,10 @@ const COARSE_BLUR: f32 = 2.5;
 // foot of what casts it.
 const RAISE: f32 = 0.25;
 const CLEAR: f32 = 0.002;
+
+// How far from their middle four pixels may lie, in texels, to read a close edge
+// together. Further apart, a texel is too small to see.
+const TOGETHER: f32 = 2.0;
 
 // How far off, in texels, what casts a shadow still counts as in touch with the
 // surface. It stops over as much again.
@@ -134,10 +138,13 @@ fn far_blockers(blur: vec4<f32>, off: f32, area: f32) -> vec2<f32> {
 	return vec2<f32>(dot(weights, blur), dot(weights, vec4<f32>(1.0)));
 }
 
-// What one pixel, or one look of four, finds around a point.
+// What stands at four texels of a map, in the order of `textureGather`.
 struct Look {
-	// How much of the sun gets past what stands close.
-	near: f32,
+	// How much of the sun each takes away, if it stands close. Below 0 for texels
+	// that were not read.
+	shade: vec4<f32>,
+	// Whether those are in touch with the surface, from 0 to 1.
+	contact: f32,
 	// What stands far: the sum of its blurs, in metres, and of their weights.
 	far: vec2<f32>,
 }
@@ -159,45 +166,76 @@ fn look_beside(point: vec3<f32>, cascade: u32, last: u32, way: vec2<f32>, off: f
 	return far_blockers(blur, texels, SEARCH_AREA * texels * texels) * vec2<f32>(map.scale.w, 1.0);
 }
 
-// The four texels around a point: all that stands close, and what stands far
-// right over it.
-fn look_at(point: vec3<f32>, facing: vec3<f32>, cascade: u32, turn: vec2<f32>) -> Look {
+// Where a point lies in the map of a cascade, in texels from the middle of the
+// first one.
+fn in_texels(point: vec2<f32>, cascade: u32) -> vec2<f32> {
 	let map = lighting.cascades[cascade];
-	let inv_size = lighting.shadow_extra.y;
-	let texel = map.scale.w;
-	let at = in_cascade(point, cascade);
-	let raise = facing * vec3<f32>(RAISE, -RAISE, RAISE);
+	return (point * map.scale.xy + map.offset.xy) / lighting.shadow_extra.y - 0.5;
+}
 
-	// The four texels around the point. Where the sun has no width, four looks
-	// around it make the edge soft instead.
-	let texels = at.xy / inv_size - 0.5;
-	let shifted = texels + turned(vec2<f32>(0.7071068), turn) * map.offset.w;
-	let base = floor(shifted);
-	let around = textureGather(csm_shadow_map, shadow_depth_sampler, (base + 1.0) * inv_size, i32(cascade));
+// Looks at four texels near a point, `base` and the next ones, for what stands
+// close, and for what stands far right over them.
+fn look_at(point: vec3<f32>, facing: vec3<f32>, cascade: u32, base: vec2<f32>) -> Look {
+	let map = lighting.cascades[cascade];
+	let texel = map.scale.w;
+	let depth = point.z * map.scale.z + map.offset.z;
+	let around = textureGather(
+		csm_shadow_map,
+		shadow_depth_sampler,
+		(base + 1.0) * lighting.shadow_extra.y,
+		i32(cascade),
+	);
 
 	// Where the surface climbs toward the light from texel to texel, each is held
 	// against the surface as it is there. Where it falls, against the point: what
 	// lies below that, such as the ground at the foot of a wall, is not in its way.
 	let slope = facing.xy / max(facing.z, LEAST_COSINE) * vec2<f32>(texel, -texel);
-	let first = base - texels - raise.xy;
-	let climb = slope.x * (first.x + vec4<f32>(0.0, 1.0, 1.0, 0.0)) + slope.y * (first.y + vec4<f32>(1.0, 1.0, 0.0, 0.0));
-	let away = (around - at.z) / map.scale.z - raise.z * texel;
+	let first = base - in_texels(point.xy, cascade) - facing.xy * vec2<f32>(RAISE, -RAISE);
+	let climb = slope.x * (first.x + vec4<f32>(0.0, 1.0, 1.0, 0.0))
+		+ slope.y * (first.y + vec4<f32>(1.0, 1.0, 0.0, 0.0));
+	let away = (around - depth) / map.scale.z - facing.z * RAISE * texel;
 	let blur = away * (lighting.shadow_extra.z / texel);
 	let is_close = clamp((FAR_BLUR + 0.5 - blur) * 2.0, vec4<f32>(0.0), vec4<f32>(1.0));
-	let shade = select(vec4<f32>(0.0), is_close, away + min(climb, vec4<f32>(0.0)) > vec4<f32>(CLEAR));
-
-	// The point is raised to one side as well, or its shadow would start late at
-	// the foot of what casts it. What casts from further off that would only move.
-	let casting = select(vec4<f32>(0.0), away, shade > vec4<f32>(0.0));
-	let furthest = max(max(casting.x, casting.y), max(casting.z, casting.w));
-	let contact = clamp(2.0 - furthest / (CONTACT * texel), 0.0, 1.0);
-	let part = clamp(shifted - base + raise.xy * contact, vec2<f32>(0.0), vec2<f32>(1.0));
-	let row = mix(shade.wx, shade.zy, part.x);
 
 	var found: Look;
-	found.near = 1.0 - mix(row.x, row.y, part.y);
+	found.shade = select(vec4<f32>(0.0), is_close, away + min(climb, vec4<f32>(0.0)) > vec4<f32>(CLEAR));
+	let casting = select(vec4<f32>(0.0), away, found.shade > vec4<f32>(0.0));
+	let furthest = max(max(casting.x, casting.y), max(casting.z, casting.w));
+	found.contact = clamp(2.0 - furthest / (CONTACT * texel), 0.0, 1.0);
 	found.far = far_blockers(blur, 0.0, 4.0) * vec2<f32>(texel, 1.0);
 	return found;
+}
+
+// Where a point is held against the texels of a map, given where it lies. It is
+// raised to one side as well, or its shadow would start late at the foot of what
+// casts it. What casts from further off that would only move.
+fn raised(own: vec2<f32>, facing: vec3<f32>, contact: f32) -> vec2<f32> {
+	return own + facing.xy * vec2<f32>(RAISE, -RAISE) * contact;
+}
+
+// How much of the sun the four texels of a look take away from a point `part` of
+// the way from the first of them to the last: an edge one texel wide.
+fn blended(shade: vec4<f32>, part: vec2<f32>) -> f32 {
+	let place = clamp(part, vec2<f32>(0.0), vec2<f32>(1.0));
+	let rows = mix(shade.wx, shade.zy, place.x);
+	return mix(rows.x, rows.y, place.y);
+}
+
+// How much each of two texels in a row counts for a point, the first of them `off`
+// from it: a quadratic B-spline, the smoothest edge that three texels can make.
+fn soft_weights(off: f32) -> vec2<f32> {
+	let away = abs(vec2<f32>(off, off + 1.0));
+	let rim = max(1.5 - away, vec2<f32>(0.0));
+	return select(0.5 * rim * rim, 0.75 - away * away, away < vec2<f32>(0.5));
+}
+
+// What the four texels of a look add to such an edge for a point that the first of
+// them is `off` from, and how much they count.
+fn softened(shade: vec4<f32>, off: vec2<f32>) -> vec2<f32> {
+	let across = soft_weights(off.x);
+	let down = soft_weights(off.y);
+	let weights = select(across.xyyx * down.yyxx, vec4<f32>(0.0), shade < vec4<f32>(0.0));
+	return vec2<f32>(dot(weights, shade), dot(weights, vec4<f32>(1.0)));
 }
 
 // Looks for what stands far to one side of a point, in the map of a cascade and in
@@ -310,9 +348,24 @@ fn shadow_left(view_depth: f32, last: u32) -> f32 {
 
 // The mean over the four pixels that are shaded together. `side` is half the way
 // to the other pixel, along x and along y.
-fn quad_mean(value: vec2<f32>, side: vec2<f32>) -> vec2<f32> {
+fn quad_mean(value: vec4<f32>, side: vec2<f32>) -> vec4<f32> {
 	let row = value + dpdxFine(value) * side.x;
 	return row + dpdyFine(row) * side.y;
+}
+
+// How much of the sun the looks of four pixels take away together, sixteen texels
+// in a square. `off` is how far this pixel's own four lie from its point, and
+// `corner` on which side of the others' they do.
+fn softened_together(shade: vec4<f32>, off: vec2<f32>, corner: vec2<f32>, side: vec2<f32>) -> f32 {
+	let beside = shade + dpdxFine(shade) * side.x * 2.0;
+	let below = shade + dpdyFine(shade) * side.y * 2.0;
+	let across = beside + dpdyFine(beside) * side.y * 2.0;
+	let other = off - corner * 2.0;
+	let sum = softened(shade, off)
+		+ softened(beside, vec2<f32>(other.x, off.y))
+		+ softened(below, vec2<f32>(off.x, other.y))
+		+ softened(across, other);
+	return sum.x / max(sum.y, 1.0e-4);
 }
 
 // `sun_visibility` for a surface that is drawn: the four pixels that are shaded
@@ -340,27 +393,44 @@ fn sun_visibility_at(pixel: vec2<f32>, phase: f32, world_position: vec3<f32>, no
 	let point = lit_point(world_position, facing);
 	let last = u32(lighting.shadow_extra.x + 0.5) - 1u;
 	let left = shadow_left(view_depth, last);
-	// The noise mixes each cascade into the next one.
-	let cascade = covering(point, cascade_at(view_depth, last, CASCADE_BLEND * noise), last);
+
+	// The four pixels lie on one triangle, also at its edges, and read one map. The
+	// noise mixes each cascade into the next one.
+	let middle = quad_mean(vec4<f32>(point, view_depth), side);
+	let cascade = covering(middle.xyz, cascade_at(middle.w, last, CASCADE_BLEND * noise), last);
+	let map = lighting.cascades[cascade];
+	let has_width = map.offset.w <= 0.0;
+
+	// Close together, they read four texels each around their middle, against the
+	// depth there: with one of its own for each, their marks would show.
+	let spread = quad_mean(vec4<f32>(abs(point.xy - middle.xy), 0.0, 0.0), side);
+	let together = has_width && max(spread.x, spread.y) < TOGETHER * map.scale.w;
+	let own = in_texels(point.xy, cascade);
+	let aimed = own + turned(vec2<f32>(0.7071068), turn) * map.offset.w;
+	let center = floor(in_texels(middle.xy, cascade));
+	let corner = place * 2.0 - 1.0;
+	let base = select(floor(aimed), center + corner, together);
 
 	// The far side of a surface is in its own shade, whatever the map says.
 	let reads = facing.z >= 0.0 && left > 0.0 && is_covered(in_cascade(point, cascade));
-	var found = Look(1.0, vec2<f32>(0.0));
+	var found = Look(vec4<f32>(-1.0), 0.0, vec2<f32>(0.0));
 	if (reads) {
-		found = look_at(point, facing, cascade, turn);
+		found = look_at(select(point, middle.xyz, together), facing, cascade, base);
 		found.far += look_around(point, cascade, last, turn, SEARCH * (1.0 + noise));
 	}
-	let far = quad_mean(found.far, side);
-	var past = 1.0;
-	if (reads && far.y > 0.0) {
-		past = filter_far(point, facing, cascade, last, far.x / far.y, turn);
-	}
 	let weight = f32(reads);
-	let pasts = quad_mean(vec2<f32>(past * weight, weight), side);
-	let nears = quad_mean(vec2<f32>(found.near * weight, weight), side);
-	// Close shadows are smooth already, except where the four looks lie apart.
-	let near = select(found.near, nears.x / max(nears.y, 1.0e-4), lighting.cascades[cascade].offset.w > 0.0);
-	let lit = select(1.0, min(near, pasts.x / max(pasts.y, 1.0e-4)), reads);
+	let shared_look = quad_mean(vec4<f32>(found.far, found.contact, weight), side);
+	var past = 1.0;
+	if (reads && shared_look.y > 0.0) {
+		past = filter_far(point, facing, cascade, last, shared_look.x / shared_look.y, turn);
+	}
+
+	let sharp = blended(found.shade, raised(aimed, facing, found.contact) - base);
+	let shared_past = quad_mean(vec4<f32>(past, sharp, 1.0, 0.0) * weight, side) / max(shared_look.w, 1.0e-4);
+	let at = clamp(raised(own, facing, shared_look.z / max(shared_look.w, 1.0e-4)), center - 0.5, center + 1.5);
+	let soft = softened_together(found.shade, base - at, corner, side);
+	let shade = select(select(shared_past.y, sharp, has_width), soft, together);
+	let lit = select(1.0, min(1.0 - shade, shared_past.x), reads);
 	return select(mix(1.0, lit, left), 0.0, facing.z < 0.0);
 }
 
@@ -369,25 +439,31 @@ fn sun_visibility_at(pixel: vec2<f32>, phase: f32, world_position: vec3<f32>, no
 // twice as long on an M4.
 fn sun_past(point: vec3<f32>, facing: vec3<f32>, cascade: u32, last: u32) -> f32 {
 	// Without a width, the sun needs four looks close by and none further off.
-	let has_width = lighting.cascades[cascade].offset.w <= 0.0;
-	var near = 0.0;
+	let radius = lighting.cascades[cascade].offset.w;
+	let has_width = radius <= 0.0;
+	let own = in_texels(point.xy, cascade);
+	var near = vec2<f32>(0.0);
 	var far = vec2<f32>(0.0);
 	for (var index = 0u; index < 4u; index += 1u) {
-		let turn = quarter_turn(vec2<f32>(f32(index & 1u), f32(index >> 1u)));
-		if (index == 0u || !has_width) {
-			let found = look_at(point, facing, cascade, turn);
-			near += found.near;
+		let place = vec2<f32>(f32(index & 1u), f32(index >> 1u));
+		let turn = quarter_turn(place);
+		if (has_width) {
+			let base = floor(own) + place * 2.0 - 1.0;
+			let found = look_at(point, facing, cascade, base);
+			near += softened(found.shade, base - raised(own, facing, found.contact));
+			far += found.far + look_around(point, cascade, last, turn, SEARCH * 1.5);
+		} else {
+			let aimed = own + turned(vec2<f32>(0.7071068), turn) * radius;
+			let found = look_at(point, facing, cascade, floor(aimed));
+			near += vec2<f32>(blended(found.shade, raised(aimed, facing, found.contact) - floor(aimed)), 1.0);
 			far += found.far;
 		}
-		if (has_width) {
-			far += look_around(point, cascade, last, turn, SEARCH * 1.5);
-		}
 	}
-	near = select(near * 0.25, near, has_width);
+	let lit = 1.0 - near.x / max(near.y, 1.0e-4);
 	if (far.y <= 0.0) {
-		return near;
+		return lit;
 	}
-	return min(near, filter_far(point, facing, cascade, last, far.x / far.y, vec2<f32>(1.0, 0.0)));
+	return min(lit, filter_far(point, facing, cascade, last, far.x / far.y, vec2<f32>(1.0, 0.0)));
 }
 
 // How much of the sun reaches a point, from 0 to 1. Takes no material or
