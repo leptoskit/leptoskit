@@ -41,8 +41,8 @@ pub enum Reach {
 	OutOfReach(f32),
 }
 
-/// What a hand goes to, and how it lies on it: see
-/// [`Character::reach_for`].
+/// What a hand goes to, or has in it, and how it lies on it: see
+/// [`Character::reach_for`] and [`Character::hold`].
 ///
 /// ```
 /// use glam::Vec3;
@@ -173,7 +173,8 @@ impl Touch {
 
 	/// Closes the hand around a bar of this `radius`, in metres, that lies across
 	/// the palm. The place is then the middle of the bar, and
-	/// [`Self::facing`] the side of it that the palm is on.
+	/// [`Self::facing`] the side of it that the palm is on. For a fruit or a
+	/// stone, it is half of how high that is.
 	#[must_use]
 	pub const fn grip(mut self, radius: f32) -> Self {
 		self.shape = Shape::Grip(radius.max(0.0));
@@ -219,6 +220,14 @@ impl Touch {
 		);
 
 		(points || self.target == other.target) && self.shape == other.shape
+	}
+
+	/// The thing it is on. `None` for a point, and for somebody.
+	pub(super) const fn thing(&self) -> Option<Entity> {
+		match &self.target {
+			Target::Entity(entity) | Target::Part(entity, _) => Some(*entity),
+			Target::Point(_) | Target::Bone(..) => None,
+		}
 	}
 
 	/// Where that is, for a character at `from`. `None` when it is gone.
@@ -307,7 +316,7 @@ pub(super) struct Spot {
 
 impl Spot {
 	fn seen_from(self, from: &Transform3d) -> Self {
-		let size = (from.scale.abs().element_sum() / 3.0).max(1.0e-3);
+		let size = size_of(from);
 
 		Self {
 			at: to_model(from, self.at),
@@ -322,6 +331,11 @@ impl Spot {
 	pub fn given(&self) -> Option<[Vec3; 2]> {
 		self.out.zip(self.along).map(|(out, along)| [out, along])
 	}
+}
+
+/// How many of the world's metres one of a model at `place` is.
+pub(super) fn size_of(place: &Transform3d) -> f32 {
+	(place.scale.abs().element_sum() / 3.0).max(1.0e-3)
 }
 
 /// Where a point in the world is in the space of a model at `place`.

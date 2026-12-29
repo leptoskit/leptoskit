@@ -123,7 +123,7 @@ fn draw_face(
 
 #[cfg(test)]
 #[path = "../../tests/support/figure.rs"]
-mod figure;
+pub(super) mod figure;
 
 #[cfg(test)]
 mod tests {

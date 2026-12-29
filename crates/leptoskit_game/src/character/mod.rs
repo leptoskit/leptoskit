@@ -112,6 +112,12 @@
 //! the look, and the arms. The chest is the hand's while one is on something, and
 //! the head and the eyes do the rest of the look.
 //!
+//! # They carry things
+//!
+//! [`Character::hold`] keeps something in a hand, wherever that goes, and
+//! [`Character::let_go`] puts it down or throws it. Someone's own step puts it
+//! there, so it is never late.
+//!
 //! # Faces
 //!
 //! A clip's own face plays with it: what it does to the model's morph targets
@@ -128,6 +134,7 @@
 mod arm;
 mod blend;
 mod body;
+mod carry;
 mod chance;
 mod cue;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
@@ -276,6 +283,7 @@ struct Scratch {
 	from: pose::Pose,
 	to: pose::Pose,
 	people: Vec<Person>,
+	dropped: Vec<(Entity, carry::Carried)>,
 	ground: ground::Ground,
 }
 
@@ -289,8 +297,10 @@ struct Person {
 	grounded: Option<bool>,
 	/// Where what it looks at is in the world.
 	target: Option<Vec3>,
-	/// Whether a hand of it is on something, or on its way there or back.
+	/// Whether a hand of it is on something, or on its way there or back, and
+	/// whether there is something in one.
 	reaches: bool,
+	carries: bool,
 	/// Where its palms should be, in the space of its model.
 	spots: [Option<hand::Spot>; 2],
 }
@@ -543,23 +553,99 @@ impl Character {
 	/// A model without the [arm](BodyNames::arms) cannot do this. That is reported
 	/// once for each reach.
 	pub fn reach_for(&mut self, hand: Hand, touch: impl Into<Touch>) {
-		let arms = self.body.arms.as_ref();
+		let touch = touch.into();
+		let is_in_it = touch.thing().is_some() && touch.thing() == self.held(hand);
 
-		if arms.is_none_or(|arms| arms.pair[hand as usize].is_none()) {
+		if self.has_arm(hand) && !is_in_it {
+			self.hands.hand_mut(hand).reach_for(touch);
+		}
+	}
+
+	/// Takes something into a hand, and keeps it there: an [`Entity`], or a
+	/// [`Touch`] on one that says how the hand lies on it. The thing goes wherever
+	/// the hand does, in the same step.
+	///
+	/// ```
+	/// use glam::Vec3;
+	/// use leptoskit_game::Character;
+	/// use leptoskit_game::Entity;
+	/// use leptoskit_game::Hand;
+	/// use leptoskit_game::Reach;
+	/// use leptoskit_game::Touch;
+	///
+	/// /// Picks up a fruit that is 5 cm high: call it in every step.
+	/// fn pick_up(boy: &mut Character, fruit: Entity) {
+	/// 	let touch = Touch::at(fruit).facing(Vec3::Y).grip(0.025);
+	///
+	/// 	if boy.hand(Hand::Right) == Reach::There {
+	/// 		boy.hold(Hand::Right, touch);
+	/// 	} else {
+	/// 		boy.reach_for(Hand::Right, touch);
+	/// 	}
+	/// }
+	/// ```
+	///
+	/// It is the same touch as for [`Self::reach_for`]. What it doesn't say about
+	/// how the thing is turned stays as it is at that moment. Whatever is
+	/// different in the hand then is soon gone. A hand that was reaching goes back
+	/// to the motion with it, and one that is told to reach for something else
+	/// brings it there.
+	///
+	/// It lasts until [`Self::let_go`], until the hand is told to hold something
+	/// else, or until another hand takes the thing. Then it goes on as fast as the
+	/// hand did, if it has a [`RigidBody`](crate::RigidBody). While it is held,
+	/// neither gravity nor anything else moves it, and nobody bumps into its
+	/// [`Collider`](crate::Collider).
+	pub fn hold(&mut self, hand: Hand, touch: impl Into<Touch>) {
+		let touch = touch.into();
+
+		let Some(thing) = touch.thing() else {
+			log::warn!(
+				target: leptoskit_log::target::GPU,
+				"a hand can only hold an entity, or a part of one, and not {touch:?}"
+			);
+
+			return;
+		};
+
+		if self.has_arm(hand) {
+			self.hands.hand_mut(hand).hold(thing, touch);
+		}
+	}
+
+	/// What a hand [holds](Self::hold). `None` once it is gone, or somebody else
+	/// has it.
+	#[must_use]
+	pub fn held(&self, hand: Hand) -> Option<Entity> {
+		self.hands.held(hand)
+	}
+
+	/// Leaves a hand to the motion again. It goes back softly. What it
+	/// [holds](Self::hold) it lets go of, as fast as the hand is at that moment:
+	/// that puts something down as well as it throws it.
+	pub fn let_go(&mut self, hand: Hand) {
+		self.hands.hand_mut(hand).let_go();
+	}
+
+	/// Whether there is an arm for `hand`, and says so if there is none.
+	fn has_arm(&self, hand: Hand) -> bool {
+		let arms = self.body.arms.as_ref();
+		let has = arms.is_some_and(|arms| arms.pair[hand as usize].is_some());
+
+		if !has {
 			log::warn!(
 				target: leptoskit_log::target::GPU,
 				"the character has no {hand:?} arm to reach with; see BodyNames::arms"
 			);
-
-			return;
 		}
 
-		self.hands.hand_mut(hand).reach_for(touch.into());
+		has
 	}
 
-	/// Leaves a hand to the motion again. It goes back softly.
-	pub fn let_go(&mut self, hand: Hand) {
-		self.hands.hand_mut(hand).let_go();
+	/// Where a hand is after the last step, in its own space.
+	fn hand_in_model(&self, hand: Hand) -> Option<arm::Held> {
+		let arm = self.body.arms.as_ref()?.pair[hand as usize].as_ref()?;
+		Some(arm::Limb::read(&self.body, arm, &self.shown).hand)
 	}
 
 	/// How a hand is doing with what it was told to [reach for](Self::reach_for),
@@ -983,7 +1069,8 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 				.gaze
 				.as_ref()
 				.and_then(|gaze| gaze.find(world)),
-			reaches: character.hands.is_busy(),
+			reaches: character.hands.is_reaching(),
+			carries: character.hands.is_carrying(),
 			spots: [None; 2],
 		});
 	});
@@ -993,22 +1080,19 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 	}
 
 	for person in people.iter().filter(|person| !person.reaches) {
-		if let Some(character) = world.get_component_mut::<Character>(person.entity) {
-			character.step(person, seconds, scratch);
-		}
+		step_person(world, person, seconds, scratch);
 	}
 
-	// Who puts a hand on somebody steps after them.
+	// Who puts a hand on somebody steps after them, or on what they carry.
 	for person in people.iter_mut().filter(|person| person.reaches) {
 		if let Some(character) = world.get_component::<Character>(person.entity) {
 			person.spots = character.hands.find(world, &person.place);
 		}
 
-		if let Some(character) = world.get_component_mut::<Character>(person.entity) {
-			character.step(person, seconds, scratch);
-		}
+		step_person(world, person, seconds, scratch);
 	}
 
+	carry::drop_all(world, seconds, &mut scratch.dropped);
 	people.clear();
 
 	if holds_feet {
@@ -1016,6 +1100,17 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 	}
 
 	scratch.people = people;
+}
+
+/// Steps one of them, and what is in their hands.
+fn step_person(world: &mut World, person: &Person, seconds: f32, scratch: &mut Scratch) {
+	if let Some(character) = world.get_component_mut::<Character>(person.entity) {
+		character.step(person, seconds, scratch);
+	}
+
+	if person.carries {
+		carry::bring(world, person, seconds);
+	}
 }
 
 /// Whether the controller that carries `entity`, its own or that of something

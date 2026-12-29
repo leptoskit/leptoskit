@@ -357,8 +357,8 @@ impl Film {
 }
 
 /// The film called `name`: `stand`, `pace`, `changes`, `walk`, `stop`, `turn`,
-/// `gaze`, `watch`, `pass`, `post`, `shoulder`, `basket`, `slope`, `step`, `bank`,
-/// `course`, or `child`.
+/// `gaze`, `watch`, `pass`, `post`, `shoulder`, `basket`, `carry`, `slope`,
+/// `step`, `bank`, `course`, or `child`.
 pub fn named(name: &str) -> Option<Film> {
 	on_level_ground(name)
 		.or_else(|| on_rough_ground(name))
@@ -400,6 +400,21 @@ fn of_hands(name: &str) -> Option<Film> {
 			let mut film = film("Two hands on a basket", vec![Order::Wait(6.4)])
 				.seen_from(Vec3::new(1.15, 1.6, 1.6), 1.05);
 			film.scene = Some(Scene::Basket);
+			film.sun.direction = [-0.6, -0.8, -0.5];
+
+			film
+		}
+		"carry" => {
+			let orders = vec![
+				Order::Wait(4.6),
+				Order::Turn,
+				Order::Walk(1.2, 1.0),
+				Order::Stop,
+				Order::Wait(PAUSE),
+			];
+			let mut film = film("A mango and a stone that go along", orders)
+				.seen_from(Vec3::new(0.9, 1.55, 1.5), 1.05);
+			film.scene = Some(Scene::Carry);
 			film.sun.direction = [-0.6, -0.8, -0.5];
 
 			film
