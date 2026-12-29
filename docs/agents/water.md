@@ -41,6 +41,16 @@ renderer.render_with_water(&target, &mut water)?;
 
 Keep the object between frames. Set the budget before building the region. It samples the bed once, in metres above world zero. Each compute step costs one thread per cell, with a 384² grid for full quality and 192² for mobile. A step consumes at most 64 contacts. Stalls cost at most four catch-up steps. The edge absorbs outward waves. Banks, posts and hulls reflect them. Plain mode omits the grid and mirror. The analytic surface and sky continue beyond the patch. Resizing recreates that patch.
 
+A downward impact in shallow water lifts silt. The fourth channel of the wave texture stores negative sediment concentration in water and a positive marker in solid cells. Upwind transport moves the cloud with the local current and a decay term lets it settle. Larger entries also generate a short crown and ballistic drops. Eight representative trajectories put landing impulses back into the field without reading it back. The per-step contact limit applies to those impulses too.
+
+Call `Water::footprint` to leave a small reflective pool on the bank. Pools fade over 90 seconds. The tide sets the wet band on stationary objects. Keep one `WetSurface` per moving object and call `update` each frame with its lowest point and radius. Its wet line follows the object and recedes by 2 mm/s. The coating is a screen-space approximation, so other geometry inside that radius can also get wet.
+
+### Lighting and resources
+
+The surface has its own bind group. It uses five sampled textures (scene colour, depth, mirror, sky and wave state), one sampler and a uniform buffer. Plain mode uses three textures. The 8 × 8 compute kernel has its own group with two sampled textures, one writable texture and two uniforms. There are no extra material bindings or vertex attributes. Keep the sky view alive with the same dimensions and update its contents in place. Use a mip chain for soft highlights.
+
+The sky and sun inputs use the frame's linear lighting scale. Water applies no extra exposure. The local `sky_radiance`, `irradiance`, `haze` and `sun_visibility` functions isolate the sky integration. For now, diffuse light uses a coarse panorama mip, haze passes the colour through and water glints assume full sun. The reflected geometry uses the scene's shadow resources, including the lit fallback outside shadow coverage.
+
 ### Replay and floating
 
 The application owns the fixed-tick tide, bed and current. Use the same authored values to drive the simulation and the renderer. Compute rule depth from the difference of the tide and bed in integer units. Test hull draft against that depth and advance its horizontal position in the deterministic simulation. `Water::sample` and `Floater` are for the visual transform of the prop. They use the analytic waves and flow on the CPU and never wait for a dispatch. Do not feed a floating-point render transform, foam or spray back into collision, steering, saves or replay.
@@ -53,7 +63,9 @@ Use the [Lakes panorama by Sergej Majboroda](https://polyhaven.com/a/lakes) ([CC
 mbx run -p leptoskit_3d --release --example creek -- out lakes.hdr creek hdr full 199
 mbx run -p leptoskit_3d --release --example creek -- out grey control still plain 199
 mbx run -p leptoskit_3d --release --example creek -- out lakes.hdr creek video full 600
-mbx run -p leptoskit_3d --release --example creek -- out lakes.hdr creek bench mobile 330
+mbx run -p leptoskit_3d --release --example creek -- out lakes.hdr creek live mobile 710
 ```
 
-The final optional argument is a local glTF character with a `walk` animation. The example scripts the same contacts without the model. Video needs ffmpeg and records 30 frames per second after the display transform. HDR mode saves both the linear Radiance frame and a display PNG. Bench prints frame number, pass name and GPU milliseconds. Use `full` for 2560 × 1440 or `mobile` for 1280 × 720. Append `-ssr` to trace against the visible depth with sky fallback or `-dry` to draw the same scene without water.
+The final optional argument is a local glTF character with a `walk` animation. The example scripts the same contacts without the model. Video needs ffmpeg and records 30 frames per second after the display transform. HDR mode saves both the linear Radiance frame and a display PNG. Both `bench` and `live` print frame number, pass name and GPU milliseconds. The first blocks on each readback. The second uses the renderer's deferred timestamp queries, lets two frames run before draining the headless queue and prints only newly completed frames. Discard the first 30 submissions and collect at least 300 distinct results. Sum the water passes per frame before taking the median. The separate `gpu_frame` span includes the scene and the display transform. GPU passes can overlap.
+
+Use `full` for 2560 × 1440, `scaled` for 1707 × 960, `hd` for 1920 × 1080 and `mobile` for 1280 × 720. These are actual render sizes. No upscaler runs. Append `-ssr` to trace against the visible depth with sky fallback or `-dry` to draw the same scene without water.

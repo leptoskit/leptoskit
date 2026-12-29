@@ -32,6 +32,9 @@ mod native {
 	const LENGTH: f32 = 4.3;
 	const BEAM: f32 = 0.92;
 	const BILGE_RADIUS: f32 = 0.39;
+	const SCALED: (u32, u32) = (1707, 960);
+	const HD: (u32, u32) = (1920, 1080);
+	const ACTOR: usize = 7;
 	const FULL: (u32, u32) = (2560, 1440);
 	const PHONE: (u32, u32) = (1280, 720);
 	const STONE: Vec2 = Vec2::new(0.1, 2.6);
@@ -194,7 +197,13 @@ mod native {
 	}
 
 	// Keep playback tied to frame numbers so that all presets draw the same contacts.
-	fn play(renderer: &mut Renderer, water: &mut Water, frame: u32, actor: bool) {
+	fn play(
+		renderer: &mut Renderer,
+		water: &mut Water,
+		frame: u32,
+		actor: bool,
+		wet: &mut water::WetSurface,
+	) {
 		let seconds = frame as f32 * STEP;
 		let stone = (seconds - IMPACT as f32 * STEP).min(0.);
 		renderer.world_mut().apply([
@@ -228,6 +237,7 @@ mod native {
 		let z = CROSSING_START + CROSSING_SLOPE * x;
 
 		if actor {
+			wet.update(water, Vec3::new(x, bed(x, z), z), 0.39, STEP);
 			renderer.world_mut().apply([Op::SetTransform {
 				node: NodeId(8),
 				transform: Transform::from_translation(x, bed(x, z), z).with_yaw(1.39),
@@ -236,7 +246,7 @@ mod native {
 
 		if (85..330).contains(&frame) {
 			let (radius, speed) = if frame.is_multiple_of(FPS / 2) {
-				(0.106, -0.97)
+				(0.106, -1.25 * WADING_SPEED)
 			} else {
 				(0.071, -0.094)
 			};
@@ -281,9 +291,18 @@ mod native {
 	) -> Result<()> {
 		let t = i as f32 * STEP;
 		let yaw = HEADING + 0.13 * (t * 0.79).sin();
-		// Linear mooring spring at the bow.
-		boat.velocity += (MOORING - boat.position) * 0.044;
-		let rotation = boat.advance(water, Vec2::new(1.56, 0.32), yaw, STEP);
+		const MOORING_FORCE: f32 = 0.044;
+		const PADDLE_IMPULSE: f32 = 0.082;
+		const PROBES: Vec2 = Vec2::new(1.56, 0.32);
+		let forward = Vec2::from_angle(-yaw);
+		// A paddle stroke sends the canoe downstream after the crossing.
+		if i < PADDLE.start {
+			boat.velocity += (MOORING - boat.position) * MOORING_FORCE;
+		} else if PADDLE.contains(&i) {
+			boat.velocity += Vec3::new(forward.x, 0., forward.y) * PADDLE_IMPULSE;
+		}
+
+		let rotation = boat.advance(water, PROBES, yaw, STEP);
 		r.world_mut().apply([Op::SetTransform {
 			node: NodeId(6),
 			transform: Transform {
@@ -301,6 +320,37 @@ mod native {
 			Vec2::new(point.x, point.z)
 		});
 		water.set_hulls(&[water::Hull::new(&outline)?])?;
+		let velocity = Vec2::new(boat.velocity.x, boat.velocity.z);
+		let relative = velocity - water.sample(outline[8]).flow;
+		let along = relative.dot(forward).clamp(0., 2.);
+
+		if along > 0.08 {
+			// The bow compresses water and the two shoulders pull it down.
+			let bow = outline[8] + forward * 0.06;
+			let offset = forward.perp() * BEAM * 0.54;
+			let shoulder = bow - forward * 1.25;
+			let pressure = Disturbance {
+				position: bow,
+				radius: 0.17,
+				speed: along * 0.25,
+				velocity: relative,
+			};
+			let trough = Disturbance {
+				position: shoulder - offset,
+				speed: -along * 0.12,
+				..pressure
+			};
+
+			water.disturb(&[
+				pressure,
+				trough,
+				Disturbance {
+					position: shoulder + offset,
+					..trough
+				},
+			]);
+		}
+
 		Ok(())
 	}
 
@@ -319,7 +369,7 @@ mod native {
 			Transform::IDENTITY,
 		);
 
-		if let Some(walker) = args.get(7) {
+		if let Some(walker) = args.get(ACTOR) {
 			spawn(
 				r,
 				8,
@@ -335,6 +385,9 @@ mod native {
 		}
 
 		let sky = sky(gpu, &args[2])?;
+		const PATCH_METRES: f32 = 12.;
+		const POST_RADIUS: f32 = 0.075;
+		const HIGH_TIDE: f32 = 0.135;
 		let mut water = Water::new(&sky)
 			.quality(quality)
 			.reflection(if variant.ends_with("ssr") {
@@ -342,9 +395,9 @@ mod native {
 			} else {
 				water::Reflection::Planar
 			})
-			.interactions(Vec2::ZERO, 12., |q| bed(q.x, q.y));
-		water.set_posts(&POSTS.map(|(x, z)| (Vec2::new(x, z), 0.075)))?;
-		water.set_level(0.135);
+			.interactions(Vec2::ZERO, PATCH_METRES, |q| bed(q.x, q.y));
+		water.set_posts(&POSTS.map(|(x, z)| (Vec2::new(x, z), POST_RADIUS)))?;
+		water.set_level(HIGH_TIDE);
 		water.set_level(0.);
 
 		for i in 0..6 {
@@ -375,12 +428,32 @@ mod native {
 		Ok(water)
 	}
 
-	// Blocking profiling always measures the frame that just completed.
-	fn record_timings(renderer: &Renderer, frame: u32) {
-		assert_eq!(renderer.frames(), u64::from(frame) + 1);
+	// The realtime profiler can return the same completed frame repeatedly.
+	fn record_timings(renderer: &Renderer, last: &mut u64, live: bool) {
+		let frame = if live {
+			let Some(measured) = renderer.gpu_time() else {
+				return;
+			};
+
+			if measured.frame <= *last {
+				return;
+			}
+
+			println!(
+				"{},gpu_frame,{:.6}",
+				measured.frame - 1,
+				measured.duration.as_secs_f64() * 1000.
+			);
+			measured.frame
+		} else {
+			renderer.frames()
+		};
+
+		assert!(frame > *last);
+		*last = frame;
 
 		for timing in &renderer.last_frame_profile().gpu_timings {
-			println!("{frame},{},{:.6}", timing.name, timing.duration_ms);
+			println!("{},{},{:.6}", frame - 1, timing.name, timing.duration_ms);
 		}
 	}
 
@@ -401,7 +474,7 @@ mod native {
 		let args: Vec<_> = std::env::args().collect();
 
 		if args.len() < 4 {
-			return Err("creek OUTPUT_DIR SKY.hdr|grey NAME [video|hdr|overhead|bench|still] [full|mobile|plain][-ssr|-dry] [frames] [walker.glb]".into());
+			return Err("creek OUTPUT_DIR SKY.hdr|grey NAME [video|hdr|overhead|bench|live|still] [full|scaled|hd|mobile|plain][-ssr|-dry] [frames] [walker.glb]".into());
 		}
 
 		let out = Path::new(&args[1]);
@@ -409,9 +482,9 @@ mod native {
 		let mode = args.get(4).map_or("still", String::as_str);
 		let variant = args.get(5).map_or("full", String::as_str);
 
-		let quality = match args.get(5).map(String::as_str) {
-			Some("mobile" | "mobile-ssr" | "mobile-dry") => Quality::Mobile,
-			Some("plain") => Quality::Plain,
+		let quality = match variant {
+			"mobile" | "mobile-ssr" | "mobile-dry" => Quality::Mobile,
+			"plain" => Quality::Plain,
 			_ => Quality::Full,
 		};
 
@@ -422,10 +495,15 @@ mod native {
 		eprintln!("{:?}", gpu.capabilities());
 		let mut water = populate(&mut r, &gpu, &args, quality, variant)?;
 
-		let (w, h) = if mode == "bench" && quality == Quality::Full {
-			FULL
-		} else {
-			PHONE
+		let live = mode == "live";
+		let benchmark = live || mode == "bench";
+
+		let (w, h) = match (benchmark, variant.split('-').next()) {
+			(true, Some("scaled")) => SCALED,
+			(true, Some("hd")) => HD,
+
+			(true, _) if quality == Quality::Full => FULL,
+			_ => PHONE,
 		};
 
 		let mut movie = if mode == "video" {
@@ -440,12 +518,28 @@ mod native {
 		let views = [framing(mode, w, h)];
 
 		target.views = &views;
-		r.set_gpu_profiling(mode == "bench");
+
+		if live {
+			if !r.set_gpu_timing(true) {
+				return Err("GPU timing unavailable".into());
+			}
+		} else {
+			r.set_gpu_profiling(benchmark);
+		}
+
+		let mut last = 0;
 		let mut boat = water::Floater::new(MOORING);
+		let mut wet = water::WetSurface::default();
 
 		for i in 0..frames {
+			// Headless submission has no swapchain to limit frames in flight.
+			// Keep the GPU busy, but leave room in the timestamp readback ring.
+			if live && i.is_multiple_of(2) {
+				gpu.device().poll(wgpu::PollType::wait_indefinitely())?;
+			}
+
 			move_hull(&mut r, &mut water, &mut boat, i)?;
-			play(&mut r, &mut water, i, args.get(7).is_some());
+			play(&mut r, &mut water, i, args.get(ACTOR).is_some(), &mut wet);
 			r.advance(STEP);
 			water.advance(STEP);
 
@@ -463,8 +557,8 @@ mod native {
 					.write_all(&r.read_back(&texture)?)?;
 			}
 
-			if mode == "bench" {
-				record_timings(&r, i);
+			if benchmark {
+				record_timings(&r, &mut last, live);
 			}
 		}
 
@@ -478,7 +572,7 @@ mod native {
 			return Ok(());
 		}
 
-		if mode == "bench" {
+		if benchmark {
 			return Ok(());
 		}
 
