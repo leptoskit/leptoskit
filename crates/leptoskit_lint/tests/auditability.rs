@@ -146,3 +146,91 @@ fn audit_project_passes_clean_verifiable_project() {
 	assert_eq!(report.unsafe_occurrences, 0);
 	assert!(report.build_scripts.is_empty());
 }
+
+#[test]
+fn audit_prefilter_never_misses_escaped_literals_or_spaced_paths() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path();
+
+	write(
+		root,
+		"src/escaped_script.rs",
+		"pub const S: &str = \"<scr\\x69pt src=\\\"\\u{68}ttps://evil.invalid/a.js\\\"></script>\";\n",
+	);
+	write(
+		root,
+		"src/continued_script.rs",
+		"pub const C: &str = \"<scr\\\n    ipt src=\\\"ht\\\n    tps://evil.invalid/b.js\\\"></script>\";\n",
+	);
+	write(
+		root,
+		"src/escaped_cloak.rs",
+		"pub fn f(h: &str) { if h.contains(\"user\\x2dagent\") && h.contains(\"googlebot\") {} }\n",
+	);
+	write(
+		root,
+		"src/spaced_env.rs",
+		"pub fn s() { let _ = std :: env /* gap */ :: var(\"API_\\\n    KEY\"); }\n",
+	);
+	write(
+		root,
+		"src/unsafe_items.rs",
+		"pub unsafe fn a() { unsafe /* gap */ {} }\npub unsafe trait T {}\nunsafe impl T for () {}\n",
+	);
+
+	let report = audit_project(root).unwrap();
+	let codes: Vec<&str> = report.issues.iter().map(|i| i.code.as_str()).collect();
+	assert_eq!(
+		codes
+			.iter()
+			.filter(|&&code| code == "no_unpinned_external_assets")
+			.count(),
+		2,
+		"missed escaped or line-continued script: {codes:?}"
+	);
+	assert!(
+		codes.contains(&"no_response_cloaking"),
+		"missed escaped cloaking: {codes:?}"
+	);
+	assert!(
+		codes.contains(&"no_raw_env_secret"),
+		"missed spaced/continued env::var: {codes:?}"
+	);
+	assert_eq!(report.unsafe_occurrences, 4);
+}
+
+#[test]
+fn audit_project_with_signals_collects_wiring_flags_and_skips_pkg() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path();
+
+	write(
+		root,
+		"src/server.rs",
+		r"
+use leptoskit_axum::{verification_router, signed_receipts_middleware, strict_csp_layer};
+use leptoskit_codepush::verify::sri_sha384;
+#[rpc::query]
+pub fn ping() {}
+pub fn spec() { export_if_requested(); }
+",
+	);
+	write(
+		root,
+		"pkg/generated.rs",
+		"pub fn ignored() { let _ = std::env::var(\"IGNORED\"); let _ = PluginPolicy; }\n",
+	);
+
+	let combined = leptoskit_lint::audit_project_with_signals(root).unwrap();
+	let standalone = audit_project(root).unwrap();
+	assert_eq!(combined.report, standalone);
+	assert!(combined.signals.well_known_wired);
+	assert!(combined.signals.receipts_wired);
+	assert!(combined.signals.typed_rpc_contracts);
+	assert!(combined.signals.rpc_spec_exported_or_pinned);
+	assert!(combined.signals.sri_wired);
+
+	assert!(combined.signals.strict_csp_wired);
+	assert!(!combined.signals.uses_env_var);
+	assert!(!combined.signals.enforced_native_client);
+}

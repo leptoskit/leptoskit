@@ -183,14 +183,7 @@ struct State {
 
 /// DSSE's pre-authentication encoding: what is actually signed.
 fn pae(payload: &[u8]) -> Vec<u8> {
-	let mut encoded = format!(
-		"DSSEv1 {} {PAYLOAD_TYPE} {} ",
-		PAYLOAD_TYPE.len(),
-		payload.len()
-	)
-	.into_bytes();
-	encoded.extend_from_slice(payload);
-	encoded
+	leptoskit_codepush::verify::dsse_pae(PAYLOAD_TYPE, payload)
 }
 
 /// `https://host[:port]` with no path, query, fragment, or credentials.
@@ -402,13 +395,7 @@ pub(crate) fn verify(
 	let keyid = envelope
 		.signatures
 		.iter()
-		.find_map(|signature| {
-			let bytes: [u8; 64] = STANDARD.decode(&signature.sig).ok()?.try_into().ok()?;
-			let signature_bytes = Signature::from_bytes(&bytes);
-			keys.iter()
-				.find(|key| key.verify_strict(&message, &signature_bytes).is_ok())
-				.map(|key| hex::encode(key.as_bytes()))
-		})
+		.find_map(|signature| find_matching_policy_key(signature, &message, keys))
 		.context("no signature on the policy is from a key you trust")?;
 
 	// Only now, with the bytes authenticated, is the policy parsed.
@@ -440,6 +427,39 @@ pub(crate) fn verify(
 		policy,
 		keyid,
 	})
+}
+
+fn find_matching_policy_key(
+	signature: &EnvelopeSignature,
+	message: &[u8],
+	keys: &[VerifyingKey],
+) -> Option<String> {
+	let mut sig_buf = [0u8; 96];
+	let decoded_len = STANDARD.decode_slice(&signature.sig, &mut sig_buf).ok()?;
+	let bytes: [u8; 64] = sig_buf[..decoded_len].try_into().ok()?;
+	let signature_bytes = Signature::from_bytes(&bytes);
+
+	let mut hinted_index = None;
+
+	if keys.len() > 1 {
+		let mut hint = [0u8; 32];
+
+		if hex::decode_to_slice(&signature.keyid, &mut hint).is_ok()
+			&& let Some(idx) = keys.iter().position(|key| key.as_bytes() == &hint)
+		{
+			if keys[idx].verify_strict(message, &signature_bytes).is_ok() {
+				return Some(hex::encode(keys[idx].as_bytes()));
+			}
+
+			hinted_index = Some(idx);
+		}
+	}
+
+	keys.iter()
+		.enumerate()
+		.filter(|(idx, _)| Some(*idx) != hinted_index)
+		.find(|(_, key)| key.verify_strict(message, &signature_bytes).is_ok())
+		.map(|(_, key)| hex::encode(key.as_bytes()))
 }
 
 /// Refuses a policy older than, or conflicting with, the newest one
@@ -611,6 +631,7 @@ pub(super) fn deployment(args: &DeploymentArgs) -> Result<()> {
 			now,
 		);
 		println!("{}", serde_json::to_string_pretty(&machine.report())?);
+
 		return Ok(());
 	}
 

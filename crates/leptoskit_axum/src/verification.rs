@@ -13,10 +13,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use axum::Router;
+use axum::body::Body;
+use axum::body::Bytes;
 use axum::http::HeaderName;
 use axum::http::HeaderValue;
 use axum::http::header;
-use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::get;
 use leptoskit_codepush::verify::CapabilityManifest;
@@ -248,7 +249,8 @@ pub fn capability_manifest_from_config(
 
 /// Mounts all configured `/.well-known/leptoskit/*` verification routes.
 ///
-/// Responses include `Content-Type: application/json`,
+/// Responses are backed by refcounted [`Bytes`] so each request serves with
+/// zero body copies, and carry `Content-Type: application/json`,
 /// `Cache-Control: no-store`, and `X-Content-Type-Options: nosniff` so
 /// intermediaries cannot cache stale policies or sniff content types.
 pub fn verification_router<S>(assets: VerificationAssets) -> Router<S>
@@ -256,50 +258,31 @@ where
 	S: Clone + Send + Sync + 'static,
 {
 	let mut router = Router::new();
+	router = mount_json_route(router, WELL_KNOWN_DEPLOYMENT, assets.deployment_policy_json);
+	router = mount_json_route(router, WELL_KNOWN_ASSETS, assets.assets_manifest_json);
+	router = mount_json_route(router, WELL_KNOWN_CAPABILITIES, assets.capabilities_json);
+	router = mount_json_route(router, WELL_KNOWN_TRANSPARENCY, assets.transparency_json);
 
-	if let Some(body) = assets.deployment_policy_json {
-		router = router.route(
-			WELL_KNOWN_DEPLOYMENT,
-			get(move || std::future::ready(verification_json_response(body.clone()))),
-		);
-	}
+	router = mount_json_route(
+		router,
+		WELL_KNOWN_CLOUD_ATTESTATION,
+		assets.cloud_attestation_json,
+	);
+	mount_json_route(router, WELL_KNOWN_TRUST_SCORE, assets.trust_score_json)
+}
 
-	if let Some(body) = assets.assets_manifest_json {
-		router = router.route(
-			WELL_KNOWN_ASSETS,
-			get(move || std::future::ready(verification_json_response(body.clone()))),
-		);
-	}
-
-	if let Some(body) = assets.capabilities_json {
-		router = router.route(
-			WELL_KNOWN_CAPABILITIES,
-			get(move || std::future::ready(verification_json_response(body.clone()))),
-		);
-	}
-
-	if let Some(body) = assets.transparency_json {
-		router = router.route(
-			WELL_KNOWN_TRANSPARENCY,
-			get(move || std::future::ready(verification_json_response(body.clone()))),
-		);
-	}
-
-	if let Some(body) = assets.cloud_attestation_json {
-		router = router.route(
-			WELL_KNOWN_CLOUD_ATTESTATION,
-			get(move || std::future::ready(verification_json_response(body.clone()))),
-		);
-	}
-
-	if let Some(body) = assets.trust_score_json {
-		router = router.route(
-			WELL_KNOWN_TRUST_SCORE,
-			get(move || std::future::ready(verification_json_response(body.clone()))),
-		);
-	}
-
-	router
+fn mount_json_route<S>(router: Router<S>, path: &str, body: Option<String>) -> Router<S>
+where
+	S: Clone + Send + Sync + 'static,
+{
+	let Some(body) = body else {
+		return router;
+	};
+	let body = Bytes::from(body);
+	router.route(
+		path,
+		get(move || std::future::ready(verification_json_response(body.clone()))),
+	)
 }
 
 /// Derives a deterministic, strict `Content-Security-Policy` header string
@@ -315,41 +298,50 @@ pub fn strict_csp_from_capabilities(
 	nonce: Option<&str>,
 ) -> Result<String, VerificationRouterError> {
 	let mut connect_origins = BTreeSet::new();
+	let mut extra_len = 0usize;
 
 	for origin in &capabilities.egress {
 		validate_csp_token(origin, "egress origin")?;
-		connect_origins.insert(origin.as_str());
+
+		if connect_origins.insert(origin.as_str()) {
+			extra_len += 1 + origin.len();
+		}
 	}
 
-	let script_src = if let Some(nonce) = nonce {
+	if let Some(nonce) = nonce {
 		validate_csp_token(nonce, "nonce")?;
-		format!("script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'")
-	} else {
-		String::from("script-src 'self' 'wasm-unsafe-eval'")
-	};
+		extra_len += (nonce.len() + 9) * 2;
+	}
 
-	let style_src = if let Some(nonce) = nonce {
-		format!("style-src 'self' 'nonce-{nonce}'")
-	} else {
-		String::from("style-src 'self'")
-	};
+	let mut policy = String::with_capacity(256 + extra_len);
+	policy.push_str("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'");
 
-	let mut connect_parts = vec!["'self'"];
-	connect_parts.extend(connect_origins);
+	if let Some(nonce) = nonce {
+		policy.push_str(" 'nonce-");
+		policy.push_str(nonce);
+		policy.push('\'');
+	}
 
-	Ok([
-		String::from("default-src 'self'"),
-		script_src,
-		style_src,
-		format!("connect-src {}", connect_parts.join(" ")),
-		String::from("img-src 'self' data:"),
-		String::from("font-src 'self' data:"),
-		String::from("object-src 'none'"),
-		String::from("base-uri 'self'"),
-		String::from("form-action 'self'"),
-		String::from("frame-ancestors 'none'"),
-	]
-	.join("; "))
+	policy.push_str("; style-src 'self'");
+
+	if let Some(nonce) = nonce {
+		policy.push_str(" 'nonce-");
+		policy.push_str(nonce);
+		policy.push('\'');
+	}
+
+	policy.push_str("; connect-src 'self'");
+
+	for origin in connect_origins {
+		policy.push(' ');
+		policy.push_str(origin);
+	}
+
+	policy.push_str(
+		"; img-src 'self' data:; font-src 'self' data:; object-src 'none'; \
+		 base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+	);
+	Ok(policy)
 }
 
 /// Builds a Tower [`SetResponseHeaderLayer`] attaching a strict
@@ -392,8 +384,8 @@ fn validate_csp_token(value: &str, label: &str) -> Result<(), VerificationRouter
 	Ok(())
 }
 
-fn verification_json_response(body: String) -> Response {
-	let mut response = body.into_response();
+fn verification_json_response(body: Bytes) -> Response {
+	let mut response = Response::new(Body::from(body));
 	let headers = response.headers_mut();
 	headers.insert(
 		header::CONTENT_TYPE,

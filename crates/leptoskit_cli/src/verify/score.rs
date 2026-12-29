@@ -16,7 +16,6 @@
 
 use std::path::Path;
 use std::path::PathBuf;
-use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
@@ -45,24 +44,14 @@ use leptoskit_config::MarkupStyle;
 use leptoskit_lint::AuditSeverity;
 use leptoskit_lint::AuditVerdict;
 use leptoskit_lint::ProjectAuditReport;
-use leptoskit_lint::audit_project;
-use walkdir::WalkDir;
+use leptoskit_lint::SourceSignals;
+use leptoskit_lint::audit_project_with_signals;
 
 use super::live::LiveArgs;
-use super::live::verify_live;
+use super::live::build_http_agent;
+use super::live::verify_live_with_agent;
 
-const MAX_SOURCE_SCAN_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_REMOTE_JSON_BYTES: u64 = 4 * 1024 * 1024;
-const HTTP_TIMEOUT_SECONDS: u64 = 15;
-
-const SKIPPED_DIRS: &[&str] = &[
-	"target",
-	".git",
-	"node_modules",
-	".leptoskit",
-	"dist",
-	"pkg",
-];
 
 /// Computes a deterministic 0–100 Trust Score for a project and optional live
 /// deployment, with prioritized upgrade steps.
@@ -118,23 +107,6 @@ pub struct ScoreArgs {
 	/// Exit non-zero if the computed Trust Score is below this threshold (`0..=100`).
 	#[arg(long, value_name = "SCORE")]
 	pub min_score: Option<u8>,
-}
-
-/// Static source signals detected across `.rs` files in the workspace.
-#[expect(
-	clippy::struct_excessive_bools,
-	reason = "internal accumulator of orthogonal static source-scan flags"
-)]
-#[derive(Debug, Default)]
-struct SourceScan {
-	well_known_wired: bool,
-	receipts_wired: bool,
-	typed_rpc_contracts: bool,
-	rpc_spec_exported_or_pinned: bool,
-	sri_wired: bool,
-	strict_csp_wired: bool,
-	uses_env_var: bool,
-	enforced_native_client: bool,
 }
 
 /// Live probing outcomes collected when `--origin` is supplied.
@@ -226,9 +198,12 @@ pub(crate) fn compute_project_trust_score_at(
 		.map(parse_ed25519_key)
 		.transpose()?;
 
-	let config = load_config_at(&root)?;
-	let audit = audit_project(&root)?;
-	let scan = scan_workspace_sources(&root);
+	// Parse `leptoskit.toml`, audit `Cargo.lock`, scan Rust ASTs, and detect
+	// static wiring signals in a single parallel workspace traversal.
+	let audited = audit_project_with_signals(&root)?;
+	let config = audited.config;
+	let audit = audited.report;
+	let scan = audited.signals;
 
 	let live = if let Some(raw_origin) = &args.origin {
 		let fetch_origin = normalize_fetch_origin(raw_origin, args.allow_http)?;
@@ -243,10 +218,10 @@ pub(crate) fn compute_project_trust_score_at(
 		LiveProbeOutcome::default()
 	};
 
-	let source_input = build_source_input(&root, config.as_ref(), &audit, &scan);
-	let routes_input = build_routes_input(config.as_ref(), &scan, &live);
+	let source_input = build_source_input(audited.has_cargo_lock, config.as_ref(), &audit, scan);
+	let routes_input = build_routes_input(config.as_ref(), scan, &live);
 	let supply_input = build_supply_chain_input(config.as_ref(), &live);
-	let deployment_input = build_deployment_input(config.as_ref(), &scan, &live);
+	let deployment_input = build_deployment_input(config.as_ref(), scan, &live);
 
 	let project = config
 		.as_ref()
@@ -266,20 +241,6 @@ pub(crate) fn compute_project_trust_score_at(
 	machine.evaluate_supply_chain(&supply_input)?;
 	machine.evaluate_deployment(&deployment_input)?;
 	Ok(machine.finalize(TrustAuthority::IndependentlyComputed)?)
-}
-
-fn load_config_at(root: &Path) -> Result<Option<LeptoskitConfig>> {
-	let path = root.join(leptoskit_config::CONFIG_FILE);
-
-	if !path.is_file() {
-		return Ok(None);
-	}
-
-	let text = std::fs::read_to_string(&path)
-		.with_context(|| format!("failed to read {}", path.display()))?;
-	let config = LeptoskitConfig::from_toml(&text, root)
-		.with_context(|| format!("failed to parse {}", path.display()))?;
-	Ok(Some(config))
 }
 
 fn resolve_repository(args: &ScoreArgs, config: Option<&LeptoskitConfig>) -> Option<String> {
@@ -304,10 +265,10 @@ fn resolve_repository(args: &ScoreArgs, config: Option<&LeptoskitConfig>) -> Opt
 }
 
 fn build_source_input(
-	root: &Path,
+	has_cargo_lock: bool,
 	config: Option<&LeptoskitConfig>,
 	audit: &ProjectAuditReport,
-	scan: &SourceScan,
+	scan: SourceSignals,
 ) -> SourceAuditInput {
 	let capability_mismatch = audit
 		.issues
@@ -351,7 +312,7 @@ fn build_source_input(
 		markup_builder: config.is_some_and(|c| c.lint.markup == MarkupStyle::Builder),
 		capabilities_declared,
 		secrets_documented,
-		has_cargo_lock: root.join("Cargo.lock").is_file(),
+		has_cargo_lock,
 		build_script_count: audit.build_scripts.len(),
 		unsafe_occurrences: audit.unsafe_occurrences,
 	}
@@ -359,7 +320,7 @@ fn build_source_input(
 
 fn build_routes_input(
 	config: Option<&LeptoskitConfig>,
-	scan: &SourceScan,
+	scan: SourceSignals,
 	live: &LiveProbeOutcome,
 ) -> RoutesHardeningInput {
 	let verify = config.and_then(|c| c.verify.as_ref());
@@ -435,7 +396,7 @@ fn cloud_mode_to_target(mode: CloudVerificationMode) -> DeploymentTarget {
 /// while hardware RA-TLS stays `false` until a real TEE verifier proves it.
 fn build_deployment_input(
 	config: Option<&LeptoskitConfig>,
-	scan: &SourceScan,
+	scan: SourceSignals,
 	live: &LiveProbeOutcome,
 ) -> DeploymentAttestationInput {
 	let cloud = config.and_then(|c| c.cloud.as_ref());
@@ -496,90 +457,6 @@ fn infer_static_deployment_target(
 	}
 }
 
-/// Walks workspace `.rs` files (skipping build artifacts and symlinks) to detect
-/// whether verifiable routes, receipts, typed RPCs, SRI, and strict CSP are wired.
-fn scan_workspace_sources(root: &Path) -> SourceScan {
-	let mut scan = SourceScan::default();
-	let walker = WalkDir::new(root)
-		.follow_links(false)
-		.into_iter()
-		.filter_entry(is_scannable_entry);
-
-	for entry in walker.flatten() {
-		if let Some(content) = read_scannable_rust_file(&entry) {
-			scan_source_text(&content, &mut scan);
-		}
-	}
-
-	scan
-}
-
-fn is_scannable_entry(entry: &walkdir::DirEntry) -> bool {
-	if entry.depth() == 0 {
-		return true;
-	}
-
-	let name = entry.file_name().to_string_lossy();
-	!SKIPPED_DIRS.contains(&name.as_ref())
-}
-
-fn read_scannable_rust_file(entry: &walkdir::DirEntry) -> Option<String> {
-	if !entry.file_type().is_file() {
-		return None;
-	}
-
-	if entry.path().extension().and_then(|e| e.to_str()) != Some("rs") {
-		return None;
-	}
-
-	let meta = entry.metadata().ok()?;
-
-	if meta.len() > MAX_SOURCE_SCAN_BYTES {
-		return None;
-	}
-
-	std::fs::read_to_string(entry.path()).ok()
-}
-
-fn contains_any(content: &str, needles: &[&str]) -> bool {
-	needles.iter().any(|needle| content.contains(needle))
-}
-
-const WELL_KNOWN_PATTERNS: &[&str] = &[
-	"verification_router",
-	"WELL_KNOWN_DEPLOYMENT",
-	"/.well-known/leptoskit/",
-];
-const RECEIPT_PATTERNS: &[&str] = &[
-	"signed_receipts_middleware",
-	"ReceiptSigner",
-	"sign_http_receipt",
-];
-const RPC_CONTRACT_PATTERNS: &[&str] = &[
-	"#[rpc::query",
-	"#[rpc::mutation",
-	"#[leptoskit_rpc::",
-	"#[api",
-	"leptoskit_rpc::",
-	"rpc_router",
-];
-const RPC_SPEC_PATTERNS: &[&str] = &["export_if_requested", "api_spec_sha256", "rpc::spec::"];
-const SRI_PATTERNS: &[&str] = &["integrity_map", "sri_sha384"];
-const CSP_PATTERNS: &[&str] = &["strict_csp_layer", "strict_csp_from_capabilities"];
-const ENV_PATTERNS: &[&str] = &["std::env::var", "env::var("];
-const NATIVE_ENFORCEMENT_PATTERNS: &[&str] = &["PluginPolicy", "verify_provenance"];
-
-fn scan_source_text(content: &str, scan: &mut SourceScan) {
-	scan.well_known_wired |= contains_any(content, WELL_KNOWN_PATTERNS);
-	scan.receipts_wired |= contains_any(content, RECEIPT_PATTERNS);
-	scan.typed_rpc_contracts |= contains_any(content, RPC_CONTRACT_PATTERNS);
-	scan.rpc_spec_exported_or_pinned |= contains_any(content, RPC_SPEC_PATTERNS);
-	scan.sri_wired |= contains_any(content, SRI_PATTERNS);
-	scan.strict_csp_wired |= contains_any(content, CSP_PATTERNS);
-	scan.uses_env_var |= contains_any(content, ENV_PATTERNS);
-	scan.enforced_native_client |= contains_any(content, NATIVE_ENFORCEMENT_PATTERNS);
-}
-
 fn append_probe_failure(outcome: &mut LiveProbeOutcome, message: String) {
 	outcome.failure = Some(match outcome.failure.take() {
 		Some(existing) => format!("{existing}; {message}"),
@@ -606,8 +483,8 @@ fn apply_live_report(
 }
 
 /// Probes a live origin for DSSE deployment policies, Cloud witness
-/// attestations, and remote `trust-score.json` claims without trusting
-/// unauthenticated responses.
+/// attestations, and remote `trust-score.json` claims concurrently over one
+/// shared HTTP agent without trusting unauthenticated responses.
 fn probe_live_origin(
 	fetch_origin: &str,
 	args: &ScoreArgs,
@@ -616,21 +493,43 @@ fn probe_live_origin(
 	now_unix: u64,
 ) -> LiveProbeOutcome {
 	let mut outcome = LiveProbeOutcome::default();
+	let agent = build_http_agent();
+	let live_args = build_live_args(fetch_origin, args, config);
 
-	if let Some(live_args) = build_live_args(fetch_origin, args, config) {
-		match verify_live(&live_args, now_unix) {
+	let (live_result, cloud_result, remote_score) = std::thread::scope(|scope| {
+		let live_handle = live_args
+			.as_ref()
+			.map(|la| scope.spawn(|| verify_live_with_agent(&agent, la, now_unix)));
+		let cloud_handle = cloud_witness_key
+			.map(|key| scope.spawn(|| probe_cloud_witness(&agent, fetch_origin, key, now_unix)));
+		let remote_handle = scope.spawn(|| probe_remote_trust_score(&agent, fetch_origin));
+
+		let live_res = live_handle.map(|handle| {
+			handle
+				.join()
+				.unwrap_or_else(|_| Err(anyhow::anyhow!("live verify worker panicked")))
+		});
+		let cloud_res = cloud_handle.map(|handle| {
+			handle
+				.join()
+				.unwrap_or_else(|_| Err(anyhow::anyhow!("cloud witness worker panicked")))
+		});
+		let remote_res = remote_handle.join().ok().flatten();
+		(live_res, cloud_res, remote_res)
+	});
+
+	if let Some(res) = live_result {
+		match res {
 			Ok(live_report) => apply_live_report(&mut outcome, &live_report),
 			Err(err) => append_probe_failure(&mut outcome, err.to_string()),
 		}
 	}
 
-	let agent = build_http_agent();
-
-	if let Some(witness_key) = cloud_witness_key {
-		apply_cloud_witness_probe(&agent, fetch_origin, witness_key, now_unix, &mut outcome);
+	if let Some(res) = cloud_result {
+		apply_cloud_witness_result(res, &mut outcome);
 	}
 
-	outcome.remote_claimed_score = probe_remote_trust_score(&agent, fetch_origin);
+	outcome.remote_claimed_score = remote_score;
 	outcome
 }
 
@@ -679,14 +578,8 @@ fn build_live_args(
 	})
 }
 
-fn apply_cloud_witness_probe(
-	agent: &ureq::Agent,
-	fetch_origin: &str,
-	witness_key: &VerifyingKey,
-	now_unix: u64,
-	outcome: &mut LiveProbeOutcome,
-) {
-	match probe_cloud_witness(agent, fetch_origin, witness_key, now_unix) {
+fn apply_cloud_witness_result(result: Result<CloudAttestation>, outcome: &mut LiveProbeOutcome) {
+	match result {
 		Ok(attestation) => {
 			outcome.cloud_witness_live_verified = true;
 			outcome.cloud_mode_observed = Some(attestation.mode);
@@ -762,15 +655,6 @@ fn write_deployable_artifact(path: &Path, report: &TrustScoreReport) -> Result<(
 	Ok(())
 }
 
-fn build_http_agent() -> ureq::Agent {
-	ureq::Agent::config_builder()
-		.timeout_global(Some(Duration::from_secs(HTTP_TIMEOUT_SECONDS)))
-		.max_redirects(0)
-		.http_status_as_error(false)
-		.build()
-		.into()
-}
-
 fn normalize_fetch_origin(value: &str, allow_http: bool) -> Result<String> {
 	let url = url::Url::parse(value).with_context(|| format!("{value:?} is not a valid URL"))?;
 	let scheme_ok = url.scheme() == "https" || (allow_http && url.scheme() == "http");
@@ -790,9 +674,9 @@ fn normalize_fetch_origin(value: &str, allow_http: bool) -> Result<String> {
 }
 
 fn parse_ed25519_key(value: &str) -> Result<VerifyingKey> {
-	let bytes: [u8; 32] = hex::decode(value.trim())
+	let mut bytes = [0u8; 32];
+	hex::decode_to_slice(value.trim(), &mut bytes)
 		.ok()
-		.and_then(|raw| raw.try_into().ok())
 		.with_context(|| format!("{value:?} is not a 32-byte Ed25519 public key in hex"))?;
 	VerifyingKey::from_bytes(&bytes)
 		.with_context(|| format!("{value:?} is not a valid Ed25519 public key"))
