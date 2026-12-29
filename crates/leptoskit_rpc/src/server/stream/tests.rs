@@ -7,11 +7,11 @@ use std::time::Duration;
 use super::*;
 
 async fn receive(receiver: &mut mpsc::Receiver<Frame>) -> ServerFrame {
-	let text = tokio::time::timeout(Duration::from_secs(1), receiver.recv())
+	tokio::time::timeout(Duration::from_secs(1), receiver.recv())
 		.await
 		.expect("the stream produces its next frame")
-		.expect("the sink remains open");
-	serde_json::from_str(&text.text).unwrap()
+		.expect("the sink remains open")
+		.payload
 }
 
 async fn saw_two(seen: &Semaphore) {
@@ -76,7 +76,7 @@ async fn a_terminal_error_waits_for_capacity_instead_of_disappearing() {
 	out.send(Frame {
 		stream: 0,
 		generation: Arc::new(()),
-		text: "held".to_owned(),
+		payload: ServerFrame::Pong,
 		terminal: false,
 	})
 	.await
@@ -88,7 +88,10 @@ async fn a_terminal_error_waits_for_capacity_instead_of_disappearing() {
 	fail(&sink, &error);
 	drop(sink);
 	assert!(futures::poll!(refusal.as_mut()).is_pending());
-	assert_eq!(receiver.recv().await.unwrap().text, "held");
+	assert!(matches!(
+		receiver.recv().await.unwrap().payload,
+		ServerFrame::Pong
+	));
 	refusal.await;
 	let ServerFrame::End {
 		err: Some(error), ..
@@ -106,7 +109,7 @@ async fn a_failed_producer_stays_tracked_until_its_terminal_frame_is_queued() {
 	out.send(Frame {
 		stream: 0,
 		generation: Arc::new(()),
-		text: "held".to_owned(),
+		payload: ServerFrame::Pong,
 		terminal: false,
 	})
 	.await
@@ -119,7 +122,10 @@ async fn a_failed_producer_stays_tracked_until_its_terminal_frame_is_queued() {
 		completion.await;
 	});
 	assert!(futures::poll!(running.as_mut()).is_pending());
-	assert_eq!(receiver.recv().await.unwrap().text, "held");
+	assert!(matches!(
+		receiver.recv().await.unwrap().payload,
+		ServerFrame::Pong
+	));
 	running.await;
 
 	let ServerFrame::End {

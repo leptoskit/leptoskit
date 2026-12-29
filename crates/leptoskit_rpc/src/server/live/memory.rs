@@ -27,7 +27,15 @@ use super::Opened;
 use super::Outbound;
 use crate::client::live::Connection;
 use crate::client::live::Transport;
+use crate::client::live::WireMessage;
+use crate::live::FrameReassembler;
+use crate::live::Reassembled;
+use crate::live::WS_CHUNK_BYTES;
+use crate::live::WireError;
+use crate::live::chunk_binary_frame;
+use crate::live::encode_wire_frame;
 use crate::server::transport::socket::read;
+use crate::server::transport::socket::read_wire;
 
 /// Cumulative wire traffic observed on an in-memory [`Pipe`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -78,6 +86,8 @@ pub(crate) struct Pipe {
 	/// When true, all connections (including newly opened ones) silently
 	/// blackhole frames without closing.
 	silent_all: Arc<AtomicBool>,
+	/// When true, connections negotiate LKW v1 binary wire (`leptoskit.live.v1.wire`).
+	wire: bool,
 	traffic: Arc<TrafficCounters>,
 }
 
@@ -89,8 +99,17 @@ impl Pipe {
 			down: watch::channel((0, false)).0,
 			silent_before: Arc::new(AtomicU64::new(0)),
 			silent_all: Arc::new(AtomicBool::new(false)),
+			wire: false,
 			traffic: Arc::new(TrafficCounters::default()),
 		}
+	}
+
+	/// Creates a pipe whose connections speak LKW v1 binary wire
+	/// (`leptoskit.live.v1.wire`) with automatic frame chunking.
+	pub(crate) fn new_wire(live: &Live) -> Self {
+		let mut pipe = Self::new(live);
+		pipe.wire = true;
+		pipe
 	}
 
 	/// Sets a header every new connection's request carries.
@@ -198,10 +217,14 @@ impl Transport for Pipe {
 			Ok(Box::new(Memory {
 				frames,
 				outgoing: Arc::new(tokio::sync::Mutex::new(outgoing)),
+				pending_rx: Arc::new(tokio::sync::Mutex::new(std::collections::VecDeque::new())),
+				next_transfer_id: Arc::new(std::sync::atomic::AtomicU32::new(1)),
+				tx_reassembler: Arc::new(Mutex::new(FrameReassembler::new())),
 				down: Arc::new(tokio::sync::Mutex::new(down)),
 				generation,
 				silent_before: Arc::clone(&pipe.silent_before),
 				silent_all: Arc::clone(&pipe.silent_all),
+				wire: pipe.wire,
 				traffic: Arc::clone(&pipe.traffic),
 			}) as Box<dyn Connection>)
 		})
@@ -212,10 +235,14 @@ impl Transport for Pipe {
 struct Memory {
 	frames: mpsc::Sender<Incoming>,
 	outgoing: Arc<tokio::sync::Mutex<mpsc::Receiver<Outbound>>>,
+	pending_rx: Arc<tokio::sync::Mutex<std::collections::VecDeque<WireMessage>>>,
+	next_transfer_id: Arc<std::sync::atomic::AtomicU32>,
+	tx_reassembler: Arc<Mutex<FrameReassembler>>,
 	down: Arc<tokio::sync::Mutex<watch::Receiver<(u64, bool)>>>,
 	generation: u64,
 	silent_before: Arc<AtomicU64>,
 	silent_all: Arc<AtomicBool>,
+	wire: bool,
 	traffic: Arc<TrafficCounters>,
 }
 
@@ -227,6 +254,10 @@ impl Memory {
 }
 
 impl Connection for Memory {
+	fn is_wire(&self) -> bool {
+		self.wire
+	}
+
 	fn send(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
 		let frames = self.frames.clone();
 		let silenced = self.is_silenced();
@@ -246,29 +277,103 @@ impl Connection for Memory {
 		})
 	}
 
+	fn send_binary(&self, bytes: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+		let frames = self.frames.clone();
+		let silenced = self.is_silenced();
+		let traffic = Arc::clone(&self.traffic);
+		let reassembler = Arc::clone(&self.tx_reassembler);
+		Box::pin(async move {
+			traffic.frames_sent.fetch_add(1, Ordering::Relaxed);
+			traffic
+				.tx_bytes
+				.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+			if silenced {
+				return Ok(());
+			}
+			let incoming = {
+				let mut guard = reassembler.lock().unwrap_or_else(PoisonError::into_inner);
+				match guard.push_binary(bytes) {
+					Reassembled::Complete(full) => Some(read_wire(&full)),
+					Reassembled::Pending => None,
+					Reassembled::Invalid(reason) => {
+						Some(Incoming::Invalid(WireError::invalid(reason)))
+					}
+				}
+			};
+			let Some(incoming) = incoming else {
+				return Ok(());
+			};
+			frames
+				.send(incoming)
+				.await
+				.map_err(|_| "the session closed".to_owned())
+		})
+	}
+
 	fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
+		let fut = self.next_message();
+		Box::pin(async move {
+			match fut.await? {
+				Some(WireMessage::Text(text)) => Ok(Some(text)),
+				Some(WireMessage::Binary(_)) => {
+					Err("unexpected binary frame on text reader".into())
+				}
+				None => Ok(None),
+			}
+		})
+	}
+
+	fn next_message(&self) -> BoxFuture<'static, Result<Option<WireMessage>, String>> {
 		let outgoing = Arc::clone(&self.outgoing);
+		let pending_rx = Arc::clone(&self.pending_rx);
+		let next_transfer_id = Arc::clone(&self.next_transfer_id);
 		let down = Arc::clone(&self.down);
 		let generation = self.generation;
 		let silent_before = Arc::clone(&self.silent_before);
 		let silent_all = Arc::clone(&self.silent_all);
+		let wire = self.wire;
 		let traffic = Arc::clone(&self.traffic);
 		Box::pin(async move {
+			{
+				let mut queued = pending_rx.lock().await;
+				if let Some(message) = queued.pop_front() {
+					return Ok(Some(message));
+				}
+			}
+
 			let mut outgoing = outgoing.lock().await;
 			let mut down = down.lock().await;
 
 			loop {
 				tokio::select! {
 					outbound = outgoing.recv() => match outbound {
-						Some(Outbound::Frame { text, .. }) => {
+						Some(Outbound::Frame { frame, .. }) => {
 							if silent_all.load(Ordering::SeqCst)
 								|| silent_before.load(Ordering::SeqCst) > generation
 							{
 								continue;
 							}
-							traffic.frames_received.fetch_add(1, Ordering::Relaxed);
-							traffic.rx_bytes.fetch_add(text.len() as u64, Ordering::Relaxed);
-							return Ok(Some(text));
+
+							if wire {
+								let Ok(bytes) = encode_wire_frame(frame.as_ref()) else {
+									continue;
+								};
+								let transfer_id = next_transfer_id.fetch_add(1, Ordering::Relaxed);
+								let chunks = chunk_binary_frame(transfer_id, &bytes, WS_CHUNK_BYTES);
+								let mut queued = pending_rx.lock().await;
+								for chunk in chunks {
+									traffic.frames_received.fetch_add(1, Ordering::Relaxed);
+									traffic.rx_bytes.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+									queued.push_back(WireMessage::Binary(chunk));
+								}
+								if let Some(first) = queued.pop_front() {
+									return Ok(Some(first));
+								}
+							} else if let Ok(text) = serde_json::to_string(frame.as_ref()) {
+								traffic.frames_received.fetch_add(1, Ordering::Relaxed);
+								traffic.rx_bytes.fetch_add(text.len() as u64, Ordering::Relaxed);
+								return Ok(Some(WireMessage::Text(text)));
+							}
 						}
 						Some(Outbound::Heartbeat) => {}
 						None => return Ok(None),

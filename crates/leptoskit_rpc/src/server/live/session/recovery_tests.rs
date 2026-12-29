@@ -85,11 +85,11 @@ fn run(
 async fn next(out: &mut mpsc::Receiver<Outbound>) -> Transition {
 	tokio::time::timeout(Duration::from_secs(10), async {
 		loop {
-			let frame = out.recv().await.expect("session stays open");
-			if let Outbound::Frame { text, .. } = frame
-				&& let ServerFrame::Transition(transition) = serde_json::from_str(&text).unwrap()
+			let outbound = out.recv().await.expect("session stays open");
+			if let Outbound::Frame { frame, .. } = outbound
+				&& let ServerFrame::Transition(transition) = frame.as_ref()
 			{
-				return transition;
+				return transition.clone();
 			}
 		}
 	})
@@ -320,11 +320,11 @@ async fn authentication_before_resume_does_not_claim_a_recovered_snapshot() {
 	assert!(session.authenticate("first token".to_owned()).await);
 	assert!(session.pending.is_none());
 	assert!(!session.full_next);
-	let Outbound::Frame { text, .. } = out.try_recv().unwrap() else {
+	let Outbound::Frame { frame, .. } = out.try_recv().unwrap() else {
 		panic!("authentication is acknowledged");
 	};
 	assert!(matches!(
-		serde_json::from_str::<ServerFrame>(&text).unwrap(),
+		frame.as_ref(),
 		ServerFrame::AuthStatus {
 			refused: false,
 			expiring: false
@@ -469,15 +469,16 @@ async fn reused_stream_id_discards_old_items_and_terminal_without_retiring_repla
 		let frame = session.streams.recv().await.unwrap();
 		assert_eq!(frame.terminal, terminal);
 		assert!(session.forward_stream(frame).await);
-		let Outbound::Frame { text, .. } = out.recv().await.unwrap() else {
+		let Outbound::Frame { frame, .. } = out.recv().await.unwrap() else {
 			panic!("frame");
 		};
-		let frame: ServerFrame = serde_json::from_str(&text).unwrap();
 
 		if terminal {
-			assert!(matches!(frame, ServerFrame::End { err: None, .. }));
+			assert!(matches!(frame.as_ref(), ServerFrame::End { err: None, .. }));
 		} else {
-			assert!(matches!(frame, ServerFrame::Item { value, .. } if value == json!("new")));
+			assert!(
+				matches!(frame.as_ref(), ServerFrame::Item { value, .. } if *value == json!("new"))
+			);
 		}
 	}
 
@@ -501,10 +502,11 @@ async fn returned_failed_and_panicking_producers_keep_admission_until_terminal()
 		assert!(session.forward_stream(frame).await);
 
 		assert!(session.streams.is_empty());
-		let Outbound::Frame { text, .. } = out.recv().await.unwrap() else {
+		let Outbound::Frame { frame, .. } = out.recv().await.unwrap() else {
 			panic!("frame");
 		};
-		let ServerFrame::End { err, .. } = serde_json::from_str(&text).unwrap() else {
+		let text = serde_json::to_string(frame.as_ref()).unwrap();
+		let ServerFrame::End { err, .. } = frame.as_ref() else {
 			panic!("terminal");
 		};
 		assert_eq!(err.is_some(), mode != "return");
@@ -561,13 +563,12 @@ async fn terminal_delivery_cancels_a_producer_that_keeps_running() {
 	let (mut session, mut out, _input, _incoming) = session().await;
 	let (running, stopped) = pending_producer().await;
 	let generation = session.streams.hold(7, running);
-	let text = serde_json::to_string(&EndReason::Done.frame(7)).unwrap();
 	assert!(
 		session
 			.forward_stream(stream::Frame {
 				stream: 7,
 				generation,
-				text,
+				payload: EndReason::Done.frame(7),
 				terminal: true,
 			})
 			.await

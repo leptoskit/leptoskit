@@ -1189,7 +1189,8 @@ fn apply_patch(value: Option<&Value>, patch: &Value) -> Value {
 	Value::Object(fields)
 }
 
-/// Removes rows first, then replaces matching ids or inserts new rows.
+/// Removes rows first, upserts rows by position, then applies sparse row
+/// modifications.
 fn apply_rows(value: Option<&Value>, patch: &Value) -> Value {
 	let Some(Value::Array(items)) = value else {
 		return value.cloned().unwrap_or(Value::Null);
@@ -1222,7 +1223,53 @@ fn apply_rows(value: Option<&Value>, patch: &Value) -> Value {
 		}
 	}
 
+	for row_patch in patch["modify"].as_array().into_iter().flatten() {
+		apply_row_modify(&mut items, row_patch);
+	}
+
 	Value::Array(items)
+}
+
+fn apply_row_modify(items: &mut [Value], row_patch: &Value) {
+	let Some(id) = row_patch["id"].as_str() else {
+		return;
+	};
+	let Some(fields) = items
+		.iter_mut()
+		.find(|item| item["id"].as_str() == Some(id))
+		.and_then(Value::as_object_mut)
+	else {
+		return;
+	};
+
+	for key in row_patch["unset"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter_map(Value::as_str)
+	{
+		fields.remove(key);
+	}
+
+	if let Some(changed) = row_patch["set"].as_object() {
+		fields.extend(changed.clone());
+	}
+
+	for delta in row_patch["text"].as_array().into_iter().flatten() {
+		let (Some(field), Some(offset), Some(chunk)) = (
+			delta["field"].as_str(),
+			number(&delta["offset"]).and_then(|offset| usize::try_from(offset).ok()),
+			delta["chunk"].as_str(),
+		) else {
+			continue;
+		};
+
+		if let Some(Value::String(existing)) = fields.get_mut(field) {
+			if existing.len() == offset {
+				existing.push_str(chunk);
+			}
+		}
+	}
 }
 
 /// The name of a channel instance: its join arguments as compact JSON, with

@@ -2,6 +2,8 @@
 //! high-level encode/decode entry points.
 
 use alloc::collections::BTreeMap;
+use alloc::collections::VecDeque;
+use alloc::collections::btree_map::Entry;
 #[cfg(feature = "deflate")]
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -601,22 +603,61 @@ pub fn from_json_value(value: &serde_json::Value, options: Options) -> Result<Ve
 	encode_column_self_describing(&col, options)
 }
 
+/// Default maximum number of schemas retained by a [`SchemaCache`].
+pub const DEFAULT_SCHEMA_CACHE_ENTRIES: usize = 512;
+
 /// Connection-scoped schema cache for persistent transports (`WebSockets`, streams, IPC).
 ///
 /// The first frame with a given schema sends `SELF_DESCRIBING = 1` + `HAS_SCHEMA_HASH`;
 /// every subsequent frame with the same schema omits the `SchemaTable` completely
 /// and carries only the 8-byte fingerprint (or connection-local schema lookup).
-#[derive(Clone, Debug, Default)]
+///
+/// Retains at most [`Self::max_entries`] schemas (defaulting to
+/// [`DEFAULT_SCHEMA_CACHE_ENTRIES`]) using least-recently-used eviction so long-lived
+/// connections emitting dynamic schemas cannot grow memory without bound. When an
+/// evicted schema is encoded again later, [`Self::encode`] automatically re-emits it
+/// as self-describing so peers stay synchronized.
+#[derive(Clone, Debug)]
 pub struct SchemaCache {
 	by_fingerprint: BTreeMap<u64, Schema>,
+	order: VecDeque<u64>,
+	max_entries: usize,
 	scratch: Vec<u8>,
 }
 
+impl Default for SchemaCache {
+	fn default() -> Self {
+		Self::with_max_entries(DEFAULT_SCHEMA_CACHE_ENTRIES)
+	}
+}
+
 impl SchemaCache {
-	/// Creates an empty schema cache.
+	/// Default maximum number of cached schemas.
+	pub const DEFAULT_MAX_ENTRIES: usize = DEFAULT_SCHEMA_CACHE_ENTRIES;
+
+	/// Creates an empty schema cache with the default capacity
+	/// ([`DEFAULT_SCHEMA_CACHE_ENTRIES`]).
 	#[must_use]
 	pub fn new() -> Self {
 		Self::default()
+	}
+
+	/// Creates an empty schema cache retaining at most `max_entries` schemas
+	/// (clamped to at least `1`).
+	#[must_use]
+	pub fn with_max_entries(max_entries: usize) -> Self {
+		Self {
+			by_fingerprint: BTreeMap::new(),
+			order: VecDeque::new(),
+			max_entries: max_entries.max(1),
+			scratch: Vec::new(),
+		}
+	}
+
+	/// Maximum number of cached schemas retained before eviction.
+	#[must_use]
+	pub const fn max_entries(&self) -> usize {
+		self.max_entries
 	}
 
 	/// Number of cached schemas.
@@ -631,9 +672,42 @@ impl SchemaCache {
 		self.by_fingerprint.is_empty()
 	}
 
-	/// Registers a schema explicitly.
+	/// Removes all cached schemas while preserving the configured capacity.
+	pub fn clear(&mut self) {
+		self.by_fingerprint.clear();
+		self.order.clear();
+	}
+
+	/// Registers a schema explicitly, evicting the least-recently-used entry if at capacity.
 	pub fn insert(&mut self, schema: Schema) {
-		self.by_fingerprint.insert(schema.fingerprint, schema);
+		self.insert_entry(schema);
+	}
+
+	fn touch(&mut self, fingerprint: u64) {
+		if self.order.back() == Some(&fingerprint) {
+			return;
+		}
+		self.order.retain(|&fp| fp != fingerprint);
+		self.order.push_back(fingerprint);
+	}
+
+	fn insert_entry(&mut self, schema: Schema) {
+		let fp = schema.fingerprint;
+		if let Entry::Occupied(mut entry) = self.by_fingerprint.entry(fp) {
+			entry.insert(schema);
+			self.touch(fp);
+			return;
+		}
+
+		while self.by_fingerprint.len() >= self.max_entries {
+			let Some(evicted) = self.order.pop_front() else {
+				break;
+			};
+			self.by_fingerprint.remove(&evicted);
+		}
+
+		self.by_fingerprint.insert(fp, schema);
+		self.order.push_back(fp);
 	}
 
 	/// Encodes `value`, sending the full schema table only on first sight and
@@ -661,7 +735,9 @@ impl SchemaCache {
 		options.include_schema_hash = true;
 
 		if self.by_fingerprint.contains_key(&fingerprint) {
-			return finish_frame_in_place(buf, header_len, false, Some(fingerprint), options);
+			let frame = finish_frame_in_place(buf, header_len, false, Some(fingerprint), options)?;
+			self.touch(fingerprint);
+			return Ok(frame);
 		}
 
 		let schema = Schema::new(table, root)?;
@@ -670,8 +746,9 @@ impl SchemaCache {
 		full.resize(header_len, 0);
 		full.extend_from_slice(&self.scratch);
 		full.extend_from_slice(&buf[header_len..]);
-		self.by_fingerprint.insert(schema.fingerprint, schema);
-		finish_frame_in_place(full, header_len, true, Some(fingerprint), options)
+		let frame = finish_frame_in_place(full, header_len, true, Some(fingerprint), options)?;
+		self.insert_entry(schema);
+		Ok(frame)
 	}
 
 	/// Decodes a frame produced by [`Self::encode`], caching newly observed schemas.
@@ -685,18 +762,23 @@ impl SchemaCache {
 		let mut bcur = Cursor::new(body.as_slice());
 
 		if !hdr.self_describing {
-			let ext = hdr
-				.wire_hash
-				.and_then(|hash| self.by_fingerprint.get(&hash))
-				.ok_or(Error::MissingExternalSchema)?;
-			let value = crate::direct_de::deserialize_direct(
-				crate::direct_de::SchemaView::Owned(&ext.table),
-				ext.root,
-				&mut bcur,
-				limits,
-				human_readable,
-			)?;
-			bcur.finish()?;
+			let hash = hdr.wire_hash.ok_or(Error::MissingExternalSchema)?;
+			let value = {
+				let ext = self
+					.by_fingerprint
+					.get(&hash)
+					.ok_or(Error::MissingExternalSchema)?;
+				let value = crate::direct_de::deserialize_direct(
+					crate::direct_de::SchemaView::Owned(&ext.table),
+					ext.root,
+					&mut bcur,
+					limits,
+					human_readable,
+				)?;
+				bcur.finish()?;
+				value
+			};
+			self.touch(hash);
 
 			return Ok(value);
 		}
@@ -719,7 +801,7 @@ impl SchemaCache {
 			human_readable,
 		)?;
 		bcur.finish()?;
-		self.by_fingerprint.insert(embedded.fingerprint, embedded);
+		self.insert_entry(embedded);
 		Ok(value)
 	}
 }

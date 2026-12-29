@@ -99,7 +99,9 @@ use crate::Channel;
 use crate::Operation;
 use crate::live::ClientFrame;
 use crate::live::EndReason;
+use crate::live::FrameReassembler;
 use crate::live::PresenceMember;
+use crate::live::Reassembled;
 use crate::live::Resume;
 use crate::live::ResumeQuery;
 #[allow(unused_imports, reason = "only a socket build speaks the subprotocol")]
@@ -107,8 +109,14 @@ use crate::live::SUBPROTOCOL;
 use crate::live::ServerFrame;
 use crate::live::Transition;
 use crate::live::Update;
+#[allow(unused_imports, reason = "only a socket build speaks the subprotocol")]
+use crate::live::WIRE_SUBPROTOCOL;
+use crate::live::WS_CHUNK_BYTES;
 use crate::live::WireError;
 use crate::live::apply;
+use crate::live::chunk_binary_frame;
+use crate::live::decode_wire_frame;
+use crate::live::encode_wire_frame;
 
 /// The smallest wait before reconnecting, in milliseconds.
 const BACKOFF_START: u64 = 250;
@@ -286,15 +294,46 @@ fn encode_frame_batches(frames: &[String], max_frames: usize, max_bytes: usize) 
 	batches
 }
 
-/// What a connection's transport does: open a socket, send text, and read
-/// the next frame.
+/// One raw WebSocket message (JSON text or LKW v1 binary).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WireMessage {
+	Text(String),
+	#[cfg_attr(
+		not(any(
+			test,
+			feature = "live",
+			all(target_arch = "wasm32", any(feature = "web", feature = "guest"))
+		)),
+		allow(
+			dead_code,
+			reason = "only socket and in-memory live transports emit binary frames"
+		)
+	)]
+	Binary(Vec<u8>),
+}
+
+/// What a connection's transport does: open a socket, send text or binary, and
+/// read the next frame.
 pub(crate) trait Transport: Send + Sync + 'static {
 	fn connect(&self) -> BoxFuture<'static, Result<Box<dyn Connection>, String>>;
 }
 
 /// One open socket.
 pub(crate) trait Connection: Send + Sync {
+	/// Whether this connection negotiated `leptoskit.live.v1.wire` binary LKW
+	/// v1 framing instead of JSON text frames.
+	fn is_wire(&self) -> bool {
+		false
+	}
+
 	fn send(&self, text: String) -> BoxFuture<'static, Result<(), String>>;
+
+	/// Sends one binary WebSocket message (`leptoskit.live.v1.wire`).
+	fn send_binary(&self, _bytes: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+		Box::pin(std::future::ready(Err(
+			"binary wire frames are unsupported on this transport".to_owned(),
+		)))
+	}
 
 	/// Sends several serialized frames together when the transport supports
 	/// batching (such as SSE `POST /live/frames`). Returning `Err(frames)`
@@ -307,6 +346,13 @@ pub(crate) trait Connection: Send + Sync {
 	}
 
 	fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>>;
+
+	/// Reads the next text or binary WebSocket message. Defaults to wrapping
+	/// [`next`](Self::next) as [`WireMessage::Text`].
+	fn next_message(&self) -> BoxFuture<'static, Result<Option<WireMessage>, String>> {
+		let future = self.next();
+		Box::pin(async move { future.await.map(|opt| opt.map(WireMessage::Text)) })
+	}
 }
 
 /// A live connection shared by every hook in the app.
@@ -341,6 +387,9 @@ struct Inner {
 	/// again by the command that woke it.
 	connection: AtomicU64,
 	version: AtomicU64,
+	/// Exponentially-weighted moving average RTT in milliseconds (`0` when not
+	/// yet measured), shared with active streams for BDP-adaptive credit windows.
+	ewma_rtt_ms: Arc<AtomicU64>,
 	/// Server change-log epoch from the last `welcome` frame, echoed back in
 	/// `hello.resume.epoch` so a restarted or restored server forces a full
 	/// snapshot instead of replaying an unrelated delta log.
@@ -459,12 +508,106 @@ struct OpenStream {
 	sender: UnboundedSender<StreamEvent>,
 }
 
-/// How many of a stream's items the app holds, and has taken since the
-/// last credit.
-#[derive(Default)]
+/// Minimum window size for BDP-adaptive stream flow control (streams opened
+/// with smaller explicit windows keep their exact fixed window).
+const MIN_ADAPTIVE_STREAM_WINDOW: u32 = 16;
+
+/// Maximum window size for BDP-adaptive stream flow control.
+const MAX_ADAPTIVE_STREAM_WINDOW: u32 = 1024;
+
+/// How many of a stream's items the app holds, how many it has taken since the
+/// last credit, and its BDP-adapted credit window.
 struct StreamCounts {
 	buffered: AtomicU32,
 	taken: AtomicU32,
+	window: AtomicU32,
+	base_window: u32,
+	adaptive: bool,
+	rtt_ms: Arc<AtomicU64>,
+}
+
+impl StreamCounts {
+	fn new(window: u32, rtt_ms: Arc<AtomicU64>) -> Self {
+		let base = window.max(1);
+		Self {
+			buffered: AtomicU32::new(0),
+			taken: AtomicU32::new(0),
+			window: AtomicU32::new(base),
+			base_window: base,
+			adaptive: base >= MIN_ADAPTIVE_STREAM_WINDOW,
+			rtt_ms,
+		}
+	}
+
+	/// Computes the next credit grant when the consumer has drained at least
+	/// half the current window, adapting the window to the link's smoothed RTT
+	/// and client buffer depth (BDP flow control).
+	fn on_item_taken(&self) -> u32 {
+		let buffered = self
+			.buffered
+			.fetch_sub(1, Ordering::Relaxed)
+			.saturating_sub(1);
+		let taken = self.taken.fetch_add(1, Ordering::Relaxed) + 1;
+		let current_window = self.window.load(Ordering::Relaxed).max(1);
+
+		if taken < (current_window / 2).max(1) {
+			return 0;
+		}
+
+		let taken = self.taken.swap(0, Ordering::Relaxed);
+		if taken == 0 {
+			return 0;
+		}
+
+		if !self.adaptive {
+			return taken;
+		}
+
+		let rtt = self.rtt_ms.load(Ordering::Relaxed);
+		let target = adaptive_stream_window(self.base_window, current_window, rtt, buffered);
+		match target.cmp(&current_window) {
+			std::cmp::Ordering::Greater => {
+				self.window.store(target, Ordering::Relaxed);
+				taken.saturating_add(target - current_window)
+			}
+			std::cmp::Ordering::Less => {
+				let shrink = (current_window - target).min(taken.saturating_sub(1));
+				self.window
+					.store(current_window - shrink, Ordering::Relaxed);
+				taken - shrink
+			}
+			std::cmp::Ordering::Equal => taken,
+		}
+	}
+}
+
+/// Computes the target BDP-adaptive stream credit window in `[16, 1024]`:
+/// grows proportionally with link RTT when the consumer is keeping up, and
+/// contracts toward `MIN_ADAPTIVE_STREAM_WINDOW` when buffered items accumulate.
+fn adaptive_stream_window(
+	base_window: u32,
+	current_window: u32,
+	rtt_ms: u64,
+	buffered: u32,
+) -> u32 {
+	if rtt_ms == 0 {
+		return base_window;
+	}
+
+	if buffered >= (current_window.saturating_mul(3) / 4).max(1) {
+		return (current_window / 2).max(MIN_ADAPTIVE_STREAM_WINDOW.min(base_window));
+	}
+
+	if buffered <= current_window / 4 {
+		let bdp_scale = u32::try_from(1_u64.saturating_add(rtt_ms / 50)).unwrap_or(16);
+		let desired = base_window
+			.saturating_mul(bdp_scale)
+			.clamp(MIN_ADAPTIVE_STREAM_WINDOW, MAX_ADAPTIVE_STREAM_WINDOW);
+		// Grow smoothly (at most 2x per window cycle) to avoid overshooting.
+		return desired.min(current_window.saturating_mul(2));
+	}
+
+	current_window
 }
 
 /// What happened in a channel.
@@ -641,6 +784,7 @@ impl LiveClient {
 			next_id: AtomicU32::new(1),
 			connection: AtomicU64::new(0),
 			version: AtomicU64::new(0),
+			ewma_rtt_ms: Arc::new(AtomicU64::new(0)),
 			epoch: Mutex::new(None),
 			reauthenticate: AtomicBool::new(false),
 			auth_pending: AtomicU32::new(0),
@@ -663,6 +807,15 @@ impl LiveClient {
 	#[must_use]
 	pub fn version(&self) -> u64 {
 		self.inner.version.load(Ordering::Relaxed)
+	}
+
+	/// Exponentially-weighted smoothed round-trip time observed on the active
+	/// live connection, in milliseconds, or `None` before a ping/probe reply
+	/// has been measured.
+	#[must_use]
+	pub fn rtt_ms(&self) -> Option<u64> {
+		let rtt = self.inner.ewma_rtt_ms.load(Ordering::Relaxed);
+		(rtt > 0).then_some(rtt)
 	}
 
 	/// The server change-log epoch announced in the last `welcome` frame, if
@@ -860,8 +1013,11 @@ impl LiveClient {
 	pub fn stream(&self, name: &str, args: Value, window: u32, resumable: bool) -> LiveStream {
 		let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
 		let (sender, receiver) = mpsc::unbounded();
-		let counts = Arc::new(StreamCounts::default());
 		let window = window.max(1);
+		let counts = Arc::new(StreamCounts::new(
+			window,
+			Arc::clone(&self.inner.ewma_rtt_ms),
+		));
 		self.inner.streams().insert(
 			id,
 			OpenStream {
@@ -878,7 +1034,6 @@ impl LiveClient {
 		let _ = self.inner.commands.unbounded_send(Command::Stream(id));
 		LiveStream {
 			id,
-			window,
 			receiver,
 			counts,
 			commands: self.inner.commands.clone(),
@@ -1008,7 +1163,6 @@ impl LiveClient {
 /// they are taken. Dropping it cancels the stream.
 pub struct LiveStream {
 	id: u32,
-	window: u32,
 	receiver: UnboundedReceiver<StreamEvent>,
 	counts: Arc<StreamCounts>,
 	commands: UnboundedSender<Command>,
@@ -1022,6 +1176,13 @@ impl LiveStream {
 	pub fn id(&self) -> u32 {
 		self.id
 	}
+
+	/// Current effective credit window for this stream (may grow or shrink
+	/// dynamically based on link RTT and consumer buffer depth).
+	#[must_use]
+	pub fn window(&self) -> u32 {
+		self.counts.window.load(Ordering::Relaxed)
+	}
 }
 
 impl Stream for LiveStream {
@@ -1032,18 +1193,11 @@ impl Stream for LiveStream {
 
 		match &polled {
 			Poll::Ready(Some(StreamEvent::Item(_))) => {
-				self.counts.buffered.fetch_sub(1, Ordering::Relaxed);
-				let taken = self.counts.taken.fetch_add(1, Ordering::Relaxed) + 1;
-
-				// Room for more once half the window is taken, in one frame.
-				if taken >= (self.window / 2).max(1) {
-					let taken = self.counts.taken.swap(0, Ordering::Relaxed);
-
-					if taken > 0 {
-						let _ = self
-							.commands
-							.unbounded_send(Command::Credit(self.id, taken));
-					}
+				let grant = self.counts.on_item_taken();
+				if grant > 0 {
+					let _ = self
+						.commands
+						.unbounded_send(Command::Credit(self.id, grant));
 				}
 			}
 			Poll::Ready(Some(StreamEvent::End(_)) | None) => self.ended = true,
@@ -1146,6 +1300,21 @@ impl Inner {
 
 	fn has_in_flight_calls(&self) -> bool {
 		!self.pending().is_empty() || !self.waiting().is_empty()
+	}
+
+	/// Updates the exponentially-weighted smoothed RTT (`alpha = 1/4`, clamped
+	/// to `>= 1 ms` once observed).
+	fn record_rtt_ms(&self, sample_ms: u64) {
+		let sample = sample_ms.max(1);
+		let _ = self
+			.ewma_rtt_ms
+			.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |prev| {
+				Some(if prev == 0 {
+					sample
+				} else {
+					(prev.saturating_mul(3).saturating_add(sample) / 4).max(1)
+				})
+			});
 	}
 
 	/// Changes the status, and tells whoever watches it.
@@ -1442,7 +1611,24 @@ async fn save_queue(store: Arc<dyn QueueStore>, mut saves: UnboundedReceiver<Sav
 	}
 }
 
+fn next_client_transfer_id() -> u32 {
+	static NEXT: AtomicU32 = AtomicU32::new(1);
+	NEXT.fetch_add(1, Ordering::Relaxed).max(1)
+}
+
 async fn send(connection: &dyn Connection, frame: &ClientFrame) -> bool {
+	if connection.is_wire() {
+		let Ok(bytes) = encode_wire_frame(frame) else {
+			return false;
+		};
+		for chunk in chunk_binary_frame(next_client_transfer_id(), &bytes, WS_CHUNK_BYTES) {
+			if connection.send_binary(chunk).await.is_err() {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	let Ok(text) = serde_json::to_string(frame) else {
 		return false;
 	};
@@ -1454,8 +1640,13 @@ async fn send_frames(connection: &dyn Connection, frames: &[ClientFrame]) -> boo
 		return true;
 	}
 
-	if frames.len() == 1 {
-		return send(connection, &frames[0]).await;
+	if frames.len() == 1 || connection.is_wire() {
+		for frame in frames {
+			if !send(connection, frame).await {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	let mut texts = Vec::with_capacity(frames.len());
@@ -1675,8 +1866,11 @@ impl ConnectedState {
 		}
 	}
 
-	fn on_inbound(&mut self, has_in_flight: bool) {
+	fn on_inbound(&mut self, inner: &Inner, has_in_flight: bool) {
 		let now = MonotonicInstant::now();
+		if let Some(sent_at) = self.ping_sent_at {
+			inner.record_rtt_ms(sent_at.elapsed_ms().max(1));
+		}
 		self.last_inbound = now;
 		self.ping_sent_at = None;
 		self.active_probe = false;
@@ -1722,7 +1916,7 @@ impl ConnectedState {
 }
 
 enum ConnectedEvent {
-	Frame(Result<Option<String>, String>),
+	Frame(Result<Option<WireMessage>, String>),
 	Command(Option<Command>),
 	Replacement(Result<Box<dyn Connection>, String>),
 	Timer(Result<(), SleepError>),
@@ -1913,7 +2107,8 @@ async fn connected(
 	commands: &mut Peekable<UnboundedReceiver<Command>>,
 ) -> DisconnectReason {
 	let mut state = ConnectedState::new(inner.has_in_flight_calls());
-	let mut next_frame = connection.next();
+	let mut reassembler = FrameReassembler::new();
+	let mut next_frame = connection.next_message();
 	let mut queued_command: Option<Command> = None;
 	let mut timer_available = leptoskit_query::has_timer();
 	let mut active_sleep: Option<BoxFuture<'static, Result<(), SleepError>>> = None;
@@ -1956,13 +2151,19 @@ async fn connected(
 		};
 
 		match event {
-			ConnectedEvent::Frame(Ok(Some(text))) => {
-				next_frame = connection.next();
-				let dispatched = dispatch_inner(inner, &text);
-				state.on_inbound(inner.has_in_flight_calls());
+			ConnectedEvent::Frame(Ok(Some(message))) => {
+				next_frame = connection.next_message();
+				state.on_inbound(inner, inner.has_in_flight_calls());
 				active_sleep = None;
 
-				match dispatched {
+				let Some(frame) = decode_inbound_message(message, &mut reassembler) else {
+					continue;
+				};
+				let Ok(frame) = frame else {
+					return state.lost();
+				};
+
+				match dispatch_frame(inner, frame) {
 					DispatchEvent::Welcome { heartbeat_seconds } => {
 						state.heartbeat_interval_ms = (heartbeat_seconds > 0)
 							.then(|| heartbeat_seconds.saturating_mul(1_000));
@@ -2008,6 +2209,28 @@ async fn connected(
 				}
 			}
 		}
+	}
+}
+
+/// Feeds an incoming text or binary message into `reassembler` and decodes a
+/// complete [`ServerFrame`]. Returns `None` for intermediate chunks (liveness
+/// tick already recorded) or unparseable non-chunk frames, and `Some(Err(_))`
+/// when a malformed or out-of-budget chunk should drop the connection.
+fn decode_inbound_message(
+	message: WireMessage,
+	reassembler: &mut FrameReassembler,
+) -> Option<Result<ServerFrame, ()>> {
+	match message {
+		WireMessage::Text(text) => match reassembler.push_text(text) {
+			Reassembled::Complete(full) => serde_json::from_str(&full).ok().map(Ok),
+			Reassembled::Pending => None,
+			Reassembled::Invalid(_) => Some(Err(())),
+		},
+		WireMessage::Binary(bytes) => match reassembler.push_binary(bytes) {
+			Reassembled::Complete(full) => decode_wire_frame(&full).ok().map(Ok),
+			Reassembled::Pending => None,
+			Reassembled::Invalid(_) => Some(Err(())),
+		},
 	}
 }
 
@@ -2344,11 +2567,16 @@ fn stream_frame(inner: &Inner, id: u32) -> Option<ClientFrame> {
 
 	stream.counts.taken.store(0, Ordering::Relaxed);
 	let held = stream.counts.buffered.load(Ordering::Relaxed);
+	let effective_window = stream
+		.counts
+		.window
+		.load(Ordering::Relaxed)
+		.max(stream.window);
 	Some(ClientFrame::Stream {
 		stream: id,
 		name: stream.name.clone(),
 		args,
-		credits: stream.window.saturating_sub(held).max(1),
+		credits: effective_window.saturating_sub(held).max(1),
 	})
 }
 
@@ -2362,11 +2590,18 @@ fn dispatch(inner: &Inner, text: &str) {
 	}
 }
 
+#[cfg_attr(
+	not(test),
+	allow(dead_code, reason = "unit tests drive dispatch directly")
+)]
 fn dispatch_inner(inner: &Inner, text: &str) -> DispatchEvent {
 	let Ok(frame) = serde_json::from_str::<ServerFrame>(text) else {
 		return DispatchEvent::Other;
 	};
+	dispatch_frame(inner, frame)
+}
 
+fn dispatch_frame(inner: &Inner, frame: ServerFrame) -> DispatchEvent {
 	match frame {
 		ServerFrame::Transition(transition) => apply_transition(inner, transition),
 		ServerFrame::Done {
@@ -3107,32 +3342,38 @@ async fn connect(url: &str) -> Result<Box<dyn Connection>, String> {
 		leptoskit_plugin_websocket::Config::new([origin]).map_err(|error| error.to_string())?;
 	let client =
 		leptoskit_plugin_websocket::Client::new(config).map_err(|error| error.to_string())?;
-	let connection = send_wrapper::SendWrapper::new(async move {
-		client
-			.connect(url, &[SUBPROTOCOL.to_owned()])
+	let (connection, wire) = send_wrapper::SendWrapper::new(async move {
+		let connection = client
+			.connect(url, &[WIRE_SUBPROTOCOL.to_owned(), SUBPROTOCOL.to_owned()])
 			.await
-			.map_err(|error| error.to_string())
+			.map_err(|error| error.to_string())?;
+		let wire = connection.protocol() == Some(WIRE_SUBPROTOCOL);
+		Ok::<_, String>((connection, wire))
 	})
 	.await?;
-	Ok(Box::new(BrowserConnection(Arc::new(
-		send_wrapper::SendWrapper::new(connection),
-	))))
+	Ok(Box::new(BrowserConnection {
+		connection: Arc::new(send_wrapper::SendWrapper::new(connection)),
+		wire,
+	}))
 }
 
 #[cfg(all(feature = "guest", target_arch = "wasm32", target_os = "unknown"))]
 async fn connect(url: &str) -> Result<Box<dyn Connection>, String> {
 	let client = leptoskit_plugin_websocket::guest::WebSocketClient::connect()
 		.map_err(|error| error.to_string())?;
-	let connection = send_wrapper::SendWrapper::new(async move {
-		client
-			.open(url, &[SUBPROTOCOL.to_owned()])
+	let (connection, wire) = send_wrapper::SendWrapper::new(async move {
+		let connection = client
+			.open(url, &[WIRE_SUBPROTOCOL.to_owned(), SUBPROTOCOL.to_owned()])
 			.await
-			.map_err(|error| error.to_string())
+			.map_err(|error| error.to_string())?;
+		let wire = connection.protocol().await.ok().flatten().as_deref() == Some(WIRE_SUBPROTOCOL);
+		Ok::<_, String>((connection, wire))
 	})
 	.await?;
-	Ok(Box::new(GuestConnection(Arc::new(
-		send_wrapper::SendWrapper::new(connection),
-	))))
+	Ok(Box::new(GuestConnection {
+		connection: Arc::new(send_wrapper::SendWrapper::new(connection)),
+		wire,
+	}))
 }
 
 #[cfg(all(
@@ -3141,7 +3382,10 @@ async fn connect(url: &str) -> Result<Box<dyn Connection>, String> {
 	target_arch = "wasm32",
 	target_os = "unknown"
 ))]
-struct BrowserConnection(Arc<send_wrapper::SendWrapper<leptoskit_plugin_websocket::Connection>>);
+struct BrowserConnection {
+	connection: Arc<send_wrapper::SendWrapper<leptoskit_plugin_websocket::Connection>>,
+	wire: bool,
+}
 
 #[cfg(all(
 	feature = "web",
@@ -3150,8 +3394,12 @@ struct BrowserConnection(Arc<send_wrapper::SendWrapper<leptoskit_plugin_websocke
 	target_os = "unknown"
 ))]
 impl Connection for BrowserConnection {
+	fn is_wire(&self) -> bool {
+		self.wire
+	}
+
 	fn send(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
-		let connection = Arc::clone(&self.0);
+		let connection = Arc::clone(&self.connection);
 		Box::pin(send_wrapper::SendWrapper::new(async move {
 			connection
 				.send(leptoskit_plugin_websocket::Message::Text(text))
@@ -3160,8 +3408,18 @@ impl Connection for BrowserConnection {
 		}))
 	}
 
+	fn send_binary(&self, bytes: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+		let connection = Arc::clone(&self.connection);
+		Box::pin(send_wrapper::SendWrapper::new(async move {
+			connection
+				.send(leptoskit_plugin_websocket::Message::Binary(bytes))
+				.await
+				.map_err(|error| error.to_string())
+		}))
+	}
+
 	fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
-		let connection = Arc::clone(&self.0);
+		let connection = Arc::clone(&self.connection);
 		Box::pin(send_wrapper::SendWrapper::new(async move {
 			loop {
 				let message = connection
@@ -3176,17 +3434,41 @@ impl Connection for BrowserConnection {
 			}
 		}))
 	}
+
+	fn next_message(&self) -> BoxFuture<'static, Result<Option<WireMessage>, String>> {
+		let connection = Arc::clone(&self.connection);
+		Box::pin(send_wrapper::SendWrapper::new(async move {
+			let message = connection
+				.receive()
+				.await
+				.map_err(|error| error.to_string())?;
+			Ok(match message {
+				Some(leptoskit_plugin_websocket::Message::Text(text)) => {
+					Some(WireMessage::Text(text))
+				}
+				Some(leptoskit_plugin_websocket::Message::Binary(bytes)) => {
+					Some(WireMessage::Binary(bytes))
+				}
+				None => None,
+			})
+		}))
+	}
 }
 
 #[cfg(all(feature = "guest", target_arch = "wasm32", target_os = "unknown"))]
-struct GuestConnection(
-	Arc<send_wrapper::SendWrapper<leptoskit_plugin_websocket::guest::GuestConnection>>,
-);
+struct GuestConnection {
+	connection: Arc<send_wrapper::SendWrapper<leptoskit_plugin_websocket::guest::GuestConnection>>,
+	wire: bool,
+}
 
 #[cfg(all(feature = "guest", target_arch = "wasm32", target_os = "unknown"))]
 impl Connection for GuestConnection {
+	fn is_wire(&self) -> bool {
+		self.wire
+	}
+
 	fn send(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
-		let connection = Arc::clone(&self.0);
+		let connection = Arc::clone(&self.connection);
 		Box::pin(send_wrapper::SendWrapper::new(async move {
 			connection
 				.send(leptoskit_plugin_websocket::Message::Text(text))
@@ -3195,8 +3477,18 @@ impl Connection for GuestConnection {
 		}))
 	}
 
+	fn send_binary(&self, bytes: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+		let connection = Arc::clone(&self.connection);
+		Box::pin(send_wrapper::SendWrapper::new(async move {
+			connection
+				.send(leptoskit_plugin_websocket::Message::Binary(bytes))
+				.await
+				.map_err(|error| error.to_string())
+		}))
+	}
+
 	fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
-		let connection = Arc::clone(&self.0);
+		let connection = Arc::clone(&self.connection);
 		Box::pin(send_wrapper::SendWrapper::new(async move {
 			loop {
 				match connection
@@ -3209,6 +3501,25 @@ impl Connection for GuestConnection {
 					None => return Ok(None),
 				}
 			}
+		}))
+	}
+
+	fn next_message(&self) -> BoxFuture<'static, Result<Option<WireMessage>, String>> {
+		let connection = Arc::clone(&self.connection);
+		Box::pin(send_wrapper::SendWrapper::new(async move {
+			let message = connection
+				.receive()
+				.await
+				.map_err(|error| error.to_string())?;
+			Ok(match message {
+				Some(leptoskit_plugin_websocket::Message::Text(text)) => {
+					Some(WireMessage::Text(text))
+				}
+				Some(leptoskit_plugin_websocket::Message::Binary(bytes)) => {
+					Some(WireMessage::Binary(bytes))
+				}
+				None => None,
+			})
 		}))
 	}
 }
@@ -5445,6 +5756,94 @@ mod tests {
 					panic!("expected resume Hello");
 				};
 				assert_eq!(second_resume.epoch.as_deref(), Some("epoch-42"));
+			})
+			.await;
+	}
+
+	#[test]
+	fn bdp_adaptive_stream_window_grows_with_rtt_and_shrinks_under_backpressure() {
+		let rtt = Arc::new(AtomicU64::new(0));
+		// Small explicit window (< 16) stays exact and non-adaptive.
+		let fixed = StreamCounts::new(4, Arc::clone(&rtt));
+		fixed.buffered.store(4, Ordering::Relaxed);
+		assert_eq!(fixed.on_item_taken(), 0);
+		assert_eq!(fixed.on_item_taken(), 2);
+		assert_eq!(fixed.window.load(Ordering::Relaxed), 4);
+
+		// Adaptive window (>= 16) grows with RTT when consumer drains fast.
+		rtt.store(200, Ordering::Relaxed);
+		let counts = StreamCounts::new(64, Arc::clone(&rtt));
+		counts.buffered.store(32, Ordering::Relaxed);
+		let mut grant = 0;
+		for _ in 0..32 {
+			grant = counts.on_item_taken();
+		}
+		assert!(
+			grant > 32,
+			"expected credit grant to grow window, got {grant}"
+		);
+		let grown = counts.window.load(Ordering::Relaxed);
+		assert_eq!(grown, 128, "smooth 2x growth per window cycle");
+
+		// Heavy backpressure (buffered >= 75% of window) shrinks window back down.
+		counts.buffered.store(grown + 64, Ordering::Relaxed);
+		let mut shrunk_grant = 0;
+		for _ in 0..64 {
+			shrunk_grant = counts.on_item_taken();
+		}
+		assert!(
+			counts.window.load(Ordering::Relaxed) < grown,
+			"expected window to shrink under backpressure"
+		);
+		assert!(shrunk_grant < 64);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn chunked_frames_reset_liveness_timer_on_each_arriving_part() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+
+				let conn0 = transport.wait_connection(0).await;
+				let _ = conn0.next_sent().await; // Hello
+				// Short 10s heartbeat so we can verify intermediate chunks keep the socket alive.
+				conn0.server_says(&welcome(10, None));
+				let (id, mut updates) = client.subscribe("big_doc", json!({}));
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Sub { .. }));
+
+				// Split a Done frame into 4 text chunks delivered 6s apart (total 18s > 10s heartbeat + 10s ping timeout if silent!).
+				let payload = serde_json::to_string(&ServerFrame::Done {
+					request: id,
+					ok: Some(json!({ "text": "a".repeat(200) })),
+					err: None,
+					version: 1,
+				})
+				.unwrap();
+				let chunks = crate::live::chunk_text_frame(1, &payload, 64);
+				assert!(chunks.len() >= 3);
+
+				for (idx, chunk) in chunks.iter().enumerate() {
+					tokio::time::advance(Duration::from_secs(6)).await;
+					tokio::task::yield_now().await;
+					let _ = conn0.incoming_tx.send(Some(chunk.clone()));
+					tokio::task::yield_now().await;
+					if idx + 1 < chunks.len() {
+						assert_eq!(
+							transport.connect_count(),
+							1,
+							"intermediate chunk {idx} must refresh liveness without dropping connection"
+						);
+					}
+				}
+
+				let first = tokio::time::timeout(Duration::from_secs(1), updates.next())
+					.await
+					.expect("reassembled chunked Done arrives")
+					.expect("subscription yields value");
+				assert!(matches!(first, Update::Ok(_)));
+				assert_eq!(transport.connect_count(), 1);
 			})
 			.await;
 	}

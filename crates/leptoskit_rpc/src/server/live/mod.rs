@@ -472,9 +472,7 @@ impl Live {
 			channel: wire_channel(channel).to_owned(),
 			members: self.presence_members(channel),
 		};
-		let Some(outbound) = Outbound::frame(&frame, None) else {
-			return;
-		};
+		let outbound = Outbound::from_frame(frame, None);
 
 		for sender in senders {
 			let _ = sender.try_send(outbound.clone());

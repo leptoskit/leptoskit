@@ -6,6 +6,9 @@ use leptoskit_bridge::codec::Encoder;
 
 use crate::Message;
 
+/// Maximum encoded byte length of a single WebSocket subprotocol token.
+pub(crate) const MAX_PROTOCOL_BYTES: usize = 256;
+
 /// Host-assigned connection identifier, never reused by an installed plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectionId(pub u32);
@@ -21,7 +24,7 @@ pub fn open(url: &str, protocols: &[String]) -> Result<Bytes, Error> {
 	out.u32(protocols.len() as u32);
 
 	for value in protocols {
-		if value.len() > 256 {
+		if value.len() > MAX_PROTOCOL_BYTES {
 			return Err(Error::TooLarge);
 		}
 
@@ -50,7 +53,7 @@ pub fn decode_open(bytes: &[u8]) -> Result<(String, Vec<String>), Error> {
 	for _ in 0..count {
 		let value = input.string()?;
 
-		if value.len() > 256 {
+		if value.len() > MAX_PROTOCOL_BYTES {
 			return Err(Error::TooLarge);
 		}
 
@@ -140,6 +143,45 @@ pub fn decode_close(bytes: &[u8]) -> Result<(ConnectionId, u16, String), Error> 
 	input.finish()?;
 	Ok((id, code, reason))
 }
+/// Encodes the server-selected subprotocol, if one was negotiated.
+pub fn protocol(value: Option<&str>) -> Result<Bytes, Error> {
+	let mut out = Encoder::default();
+
+	match value {
+		None => out.u32(0),
+		Some(protocol) => {
+			if protocol.len() > MAX_PROTOCOL_BYTES {
+				return Err(Error::TooLarge);
+			}
+
+			out.u32(1);
+			out.bytes(protocol.as_bytes())?;
+		}
+	}
+
+	Ok(out.finish())
+}
+/// Decodes the server-selected subprotocol.
+pub fn decode_protocol(bytes: &[u8]) -> Result<Option<String>, Error> {
+	let mut input = Decoder::new(bytes);
+
+	let value = match input.u32()? {
+		0 => None,
+		1 => {
+			let protocol = input.string()?;
+
+			if protocol.len() > MAX_PROTOCOL_BYTES {
+				return Err(Error::TooLarge);
+			}
+
+			Some(protocol.to_owned())
+		}
+		_ => return Err(Error::InvalidArgument),
+	};
+
+	input.finish()?;
+	Ok(value)
+}
 
 #[cfg(test)]
 mod tests {
@@ -228,5 +270,54 @@ mod tests {
 		let mut wide = close(ConnectionId(4), 1000, "").unwrap().to_vec();
 		wide[4..8].copy_from_slice(&65_536_u32.to_le_bytes());
 		assert_eq!(decode_close(&wide).unwrap_err(), Error::InvalidArgument);
+	}
+
+	#[test]
+	fn negotiated_protocol_round_trips_and_enforces_bounds() {
+		assert_eq!(decode_protocol(&protocol(None).unwrap()).unwrap(), None);
+		assert_eq!(
+			decode_protocol(&protocol(Some("leptoskit.live.v1.wire")).unwrap()).unwrap(),
+			Some("leptoskit.live.v1.wire".to_owned())
+		);
+
+		let max = "p".repeat(MAX_PROTOCOL_BYTES);
+		let encoded_max = protocol(Some(&max)).unwrap();
+		assert_eq!(encoded_max.len(), MAX_PROTOCOL_BYTES + 8);
+		assert_eq!(decode_protocol(&encoded_max).unwrap(), Some(max));
+
+		let too_long = "p".repeat(MAX_PROTOCOL_BYTES + 1);
+		assert_eq!(protocol(Some(&too_long)).unwrap_err(), Error::TooLarge);
+
+		let mut oversized = Encoder::default();
+		oversized.u32(1);
+		oversized.bytes(too_long.as_bytes()).unwrap();
+		assert_eq!(
+			decode_protocol(&oversized.finish()).unwrap_err(),
+			Error::TooLarge
+		);
+
+		let mut unknown_tag = protocol(None).unwrap().to_vec();
+		unknown_tag[0] = 2;
+		assert_eq!(
+			decode_protocol(&unknown_tag).unwrap_err(),
+			Error::InvalidArgument
+		);
+
+		let mut trailing = protocol(None).unwrap().to_vec();
+		trailing.push(0);
+		assert_eq!(
+			decode_protocol(&trailing).unwrap_err(),
+			Error::InvalidArgument
+		);
+
+		let mut bad_utf8 = Encoder::default();
+		bad_utf8.u32(1);
+		bad_utf8.bytes(&[0xff]).unwrap();
+		assert_eq!(
+			decode_protocol(&bad_utf8.finish()).unwrap_err(),
+			Error::InvalidArgument
+		);
+
+		assert_eq!(decode_protocol(&[]).unwrap_err(), Error::InvalidArgument);
 	}
 }
