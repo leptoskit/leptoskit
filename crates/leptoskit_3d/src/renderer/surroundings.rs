@@ -48,15 +48,15 @@ impl Surroundings {
 
 pub(super) struct Strip {
 	device: wgpu::Device,
+	capture: wgpu::Buffer,
 	pub(super) view: wgpu::TextureView,
 	pub(super) layout: wgpu::BindGroupLayout,
 	pub(super) group: wgpu::BindGroup,
 }
 
 impl Strip {
-	fn new(device: &wgpu::Device, cylinder: Vec4) -> Self {
+	fn new(device: &wgpu::Device) -> Self {
 		use crate::gpu::{texture_entry, uniform_entry};
-		use wgpu::util::DeviceExt;
 		use wgpu::{
 			ShaderStages as S, TextureSampleType as T, TextureUsages as U,
 			TextureViewDimension as D,
@@ -68,10 +68,11 @@ impl Strip {
 			U::TEXTURE_BINDING | U::RENDER_ATTACHMENT,
 		);
 		let label = Some("surroundings");
-		let bounds = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+		let capture = device.create_buffer(&wgpu::BufferDescriptor {
 			label,
-			contents: bytemuck::bytes_of(&cylinder),
-			usage: wgpu::BufferUsages::UNIFORM,
+			size: size_of::<[Vec4; 2]>() as u64,
+			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+			mapped_at_creation: false,
 		});
 		let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 			label,
@@ -90,12 +91,13 @@ impl Strip {
 				},
 				wgpu::BindGroupEntry {
 					binding: 1,
-					resource: bounds.as_entire_binding(),
+					resource: capture.as_entire_binding(),
 				},
 			],
 		});
 		Self {
 			device: device.clone(),
+			capture,
 			view,
 			layout,
 			group,
@@ -108,6 +110,7 @@ impl Renderer {
 	/// Call after loading the place and again when its light changes. The
 	/// predicate receives the instance ID and the mesh node's name at capture
 	/// time only. An empty selection leaves the live sky everywhere.
+	/// Changing only the camera exposure does not require a new capture.
 	///
 	/// This pass uses direct sun and ambient light without shadow maps or
 	/// local lamps. It stores linear HDR before output exposure and skips
@@ -152,7 +155,17 @@ impl Renderer {
 		let device = self.gpu.device();
 		let strip = previous
 			.filter(|s| s.device == *device)
-			.unwrap_or_else(|| Arc::new(Strip::new(device, centre.extend(radius))));
+			.unwrap_or_else(|| Arc::new(Strip::new(device)));
+		let exposure = self
+			.world
+			.settings
+			.sky
+			.as_ref()
+			.map_or(1., crate::Sky::pre_exposure);
+		let params = [centre.extend(radius), Vec4::X * exposure];
+		self.gpu
+			.queue()
+			.write_buffer(&strip.capture, 0, bytemuck::bytes_of(&params));
 		let views = views(centre);
 		let mut target = RenderTarget::new(&strip.view, FORMAT, SIZE[0], SIZE[1]);
 		target.views = &views;

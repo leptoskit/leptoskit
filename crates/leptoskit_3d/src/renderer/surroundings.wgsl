@@ -1,11 +1,12 @@
 // Four 90 degree views, looking along +X, +Z, -X, -Z. The mask
 // is transparent over the sky. RGB is already multiplied by coverage.
 @group(2) @binding(0) var surroundings: texture_2d<f32>;
-@group(2) @binding(1) var<uniform> cylinder: vec4f;
+struct Capture { cylinder: vec4f, pre_exposure: f32 }
+@group(2) @binding(1) var<uniform> capture: Capture;
 
-fn complete_reflection(point:vec3f, ray:vec3f, sky_light:vec3f, live:vec4f, scene_weight:f32) -> vec4f {
-    // Roughness can weaken a fully covered mirror. Only fill actual gaps.
-    let gap=scene_weight-live.a;
+fn complete_reflection(point:vec3f, ray:vec3f, sky_light:vec3f, live:vec4f) -> vec4f {
+    let cylinder=capture.cylinder;
+    let gap=1.-live.a;
     if gap<0.0001 {return live;}
     // Intersect the reflected ray with the bank, then look back from
     // the capture centre. A direction alone would follow the camera.
@@ -29,5 +30,8 @@ fn complete_reflection(point:vec3f, ray:vec3f, sky_light:vec3f, live:vec4f, scen
     // At the cylinder wall the projected bank would collapse onto a line.
     let inside=smoothstep(0.,0.52,-c/(cylinder.w*cylinder.w));
     let weight=inside*gap*(1.-smoothstep(0.5,0.57735027,angle));
-    return live+vec4f(bank.rgb-bank.a*sky_light,bank.a)*weight;
+    // The stored light includes the camera exposure at capture. Coverage
+    // is geometric and stays unchanged when the aperture changes.
+    let light=bank.rgb*(globals.air.y/capture.pre_exposure);
+    return live+vec4f(light-bank.a*sky_light,bank.a)*weight;
 }

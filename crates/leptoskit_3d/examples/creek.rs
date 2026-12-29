@@ -199,7 +199,7 @@ mod native {
 				let z = v * GROUND_SIZE.y + BACK;
 				Vec3::new(x, bed(x, z), z)
 			},
-			material([0.38, 0.182, 0.092]),
+			material([0.38, 0.182, 0.092]).tidal(true),
 		);
 		spawn(r, 1, ground, Transform::IDENTITY);
 

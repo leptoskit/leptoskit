@@ -75,6 +75,9 @@ enum Output<'a> {
 // A pass which needs sampleable colour and depth before post-processing.
 // A second camera, if any, shares the frame's uploads and pipeline set.
 trait ScenePass {
+	/// Water level and receding wet line, in world metres.
+	fn shore(&self) -> [f32; 2];
+
 	fn extra_view(
 		&self,
 		gpu: &Gpu,
@@ -283,7 +286,8 @@ pub(crate) struct GlobalsUniform {
 	viewport: [f32; 4],
 	occlusion_x: [f32; 4],
 	occlusion_y: [f32; 4],
-	occlusion_params: [f32; 4],
+	occlusion_params: [f32; 2],
+	shore: [f32; 2],
 	style: StyleUniform,
 	sky: SkyUniform,
 	/// Half the sun's width, what physical light is multiplied by, the haze's
@@ -2095,6 +2099,7 @@ impl Renderer {
 			views,
 			scene_format,
 			use_hdr_post || selection.is_some(),
+			effect.as_ref().map(|pass| pass.shore()),
 		);
 		let light = self.light();
 		let exposure = self.exposure();
@@ -2597,6 +2602,7 @@ impl Renderer {
 		views: &[ViewParams],
 		scene_format: wgpu::TextureFormat,
 		is_hdr: bool,
+		shore: Option<[f32; 2]>,
 	) {
 		let settings = &self.world.settings;
 		let light = self.light();
@@ -2633,10 +2639,10 @@ impl Renderer {
 			Some(occlusion) => (
 				row(&occlusion.transform, 0),
 				row(&occlusion.transform, 1),
-				[occlusion.scale, occlusion.tolerance, 0.0, 0.0],
+				[occlusion.scale, occlusion.tolerance],
 				1.0,
 			),
-			None => ([0.0; 4], [0.0; 4], [0.0; 4], 0.0),
+			None => ([0.0; 4], [0.0; 4], [0.0; 2], 0.0),
 		};
 
 		let mut bytes = [0_u8; GLOBALS_STRIDE as usize * MAX_VIEWS];
@@ -2662,6 +2668,8 @@ impl Renderer {
 				occlusion_x,
 				occlusion_y,
 				occlusion_params,
+				// An inverted range leaves every height dry.
+				shore: shore.unwrap_or([1., 0.]),
 				style: style_uniform(&settings.style, self.world.time, view),
 				sky: sky_uniform,
 				air,

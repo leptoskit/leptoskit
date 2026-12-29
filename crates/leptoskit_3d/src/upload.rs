@@ -293,6 +293,10 @@ impl GpuAsset {
 				mask |= 1 << 16;
 			}
 
+			if material.tidal {
+				mask |= 1 << 17;
+			}
+
 			let (mode, cutoff) = match material.alpha {
 				AlphaMode::Opaque => (0, 0.0),
 				AlphaMode::Mask(cutoff) => (1, cutoff),
