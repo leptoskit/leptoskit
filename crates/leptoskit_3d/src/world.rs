@@ -795,6 +795,7 @@ pub(crate) struct Settings {
 	pub punctual_lights: Vec<PunctualLight>,
 	pub shadows: ShadowConfig,
 	pub environment_probe: Option<EnvironmentProbe>,
+	pub sky: Option<Sky>,
 }
 
 impl Default for Settings {
@@ -808,6 +809,7 @@ impl Default for Settings {
 			punctual_lights: Vec::new(),
 			shadows: ShadowConfig::default(),
 			environment_probe: None,
+			sky: None,
 		}
 	}
 }
@@ -1314,6 +1316,7 @@ impl World {
 			Op::SetPunctualLights(lights) => self.settings.punctual_lights = lights,
 			Op::SetShadows(cfg) => self.settings.shadows = cfg,
 			Op::SetEnvironmentProbe(probe) => self.settings.environment_probe = probe,
+			Op::SetSky(sky) => self.settings.sky = sky,
 		}
 	}
 

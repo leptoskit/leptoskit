@@ -54,6 +54,16 @@ pub const MAX_FADE: f32 = 60.0;
 pub const MAX_MORPH_WEIGHT: f32 = 16.0;
 /// The brightest emissive strength or light intensity.
 pub const MAX_INTENSITY: f32 = 1.0e5;
+/// The brightest sun or sky, in lux: ten times the real one.
+pub const MAX_ILLUMINANCE: f32 = 1.0e6;
+/// The brightest a sky's colour may be, before its illuminance scales it.
+pub const MAX_SKY_COLOR: f32 = 100.0;
+/// Half the width of the narrowest and the widest sun, in radians.
+pub const SUN_RADIUS: (f32, f32) = (1.0e-4, 0.5);
+/// The least a scene's haze lets one see, in metres.
+pub const MIN_VISIBILITY: f32 = 1.0;
+/// The darkest and brightest scenes a sky can be exposed for.
+pub const EV100_RANGE: (f32, f32) = (-10.0, 24.0);
 /// The strongest rim power.
 pub const MAX_RIM_POWER: f32 = 64.0;
 /// The largest exposure.
@@ -511,12 +521,44 @@ impl Op {
 			Self::SetEnvironmentProbe(probe) => {
 				Self::SetEnvironmentProbe(probe.map(EnvironmentProbe::sanitized))
 			}
+			Self::SetSky(sky) => Self::SetSky(sky.map(Sky::sanitized)),
 			op @ (Self::UnloadAsset { .. }
 			| Self::Spawn { .. }
 			| Self::Remove { .. }
 			| Self::SetVisible { .. }
 			| Self::SetShadow { .. }
 			| Self::SetBackdrop(_)) => op,
+		}
+	}
+}
+
+impl Sky {
+	/// A unit direction, and brightness, colours, and distances that a half
+	/// float can hold once exposed.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		let light = |value| bounded(value, 0.0, MAX_ILLUMINANCE);
+		let sky_color = |values: [f32; 3]| values.map(|value| bounded(value, 0.0, MAX_SKY_COLOR));
+
+		Self {
+			toward_sun: direction(self.toward_sun, [0.0, 1.0, 0.0]),
+			sun_radius: bounded(self.sun_radius, SUN_RADIUS.0, SUN_RADIUS.1),
+			sun_illuminance: self.sun_illuminance.map(light),
+			sky_illuminance: light(self.sky_illuminance),
+			zenith: sky_color(self.zenith),
+			horizon: sky_color(self.horizon),
+			zenith_height: bounded(self.zenith_height, 0.01, 1.0),
+			cloud: sky_color(self.cloud),
+			blend: unit(self.blend),
+			glow: sky_color(self.glow),
+			ground: color(self.ground),
+			visibility: if self.visibility.is_nan() {
+				f32::INFINITY
+			} else {
+				self.visibility.max(MIN_VISIBILITY)
+			},
+			haze_light: unit(self.haze_light),
+			ev100: bounded(self.ev100, EV100_RANGE.0, EV100_RANGE.1),
 		}
 	}
 }

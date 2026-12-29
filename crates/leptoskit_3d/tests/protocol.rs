@@ -115,6 +115,24 @@ fn every_op() -> Vec<Op> {
 		Op::SetBackdrop(Backdrop::Transparent),
 		Op::SetBackdrop(Backdrop::Color([0.1, 0.2, 0.3, 1.0])),
 		Op::SetBackdrop(Backdrop::Camera),
+		Op::SetBackdrop(Backdrop::Sky),
+		Op::SetSky(None),
+		Op::SetSky(Some(Sky {
+			toward_sun: [0.0, 0.0, -1.0],
+			sun_radius: 0.004,
+			sun_illuminance: [43_000.0, 28_000.0, 11_000.0],
+			sky_illuminance: 6_000.0,
+			zenith: [0.15, 0.24, 0.42],
+			horizon: [1.0, 0.62, 0.25],
+			zenith_height: 0.2,
+			cloud: [2.0, 0.57, 0.33],
+			blend: 0.5,
+			glow: [1.0, 0.49, 0.06],
+			ground: [0.2, 0.16, 0.11],
+			visibility: 900.0,
+			haze_light: 0.3,
+			ev100: 12.1,
+		})),
 		Op::SetExposure(1.25),
 		Op::Raycast {
 			request: RequestId(9),
@@ -808,6 +826,51 @@ fn sanitizing_bounds_every_number() {
 			unreachable!()
 		};
 		assert!((0.0..=MAX_EXPOSURE).contains(&exposure));
+	}
+}
+
+#[test]
+fn sanitizing_bounds_skies() {
+	for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0e30, -1.0e30] {
+		let sky = Sky {
+			toward_sun: [value; 3],
+			sun_radius: value,
+			sun_illuminance: [value; 3],
+			sky_illuminance: value,
+			zenith: [value; 3],
+			horizon: [value; 3],
+			zenith_height: value,
+			cloud: [value; 3],
+			blend: value,
+			glow: [value; 3],
+			ground: [value; 3],
+			visibility: value,
+			haze_light: value,
+			ev100: value,
+		}
+		.sanitized();
+		let length: f32 = sky.toward_sun.iter().map(|value| value * value).sum();
+		assert!((length - 1.0).abs() < 1.0e-5, "{sky:?}");
+		assert!(sky.sun_radius > 0.0 && sky.sun_radius < 1.0, "{sky:?}");
+		assert!(
+			sky.zenith_height > 0.0 && sky.zenith_height <= 1.0,
+			"{sky:?}"
+		);
+		assert!((0.0..=1.0).contains(&sky.blend), "{sky:?}");
+		assert!((0.0..=1.0).contains(&sky.haze_light), "{sky:?}");
+		assert!(sky.visibility >= 1.0, "{sky:?}");
+		assert!(
+			sky.pre_exposure() > 0.0 && sky.pre_exposure().is_finite(),
+			"{sky:?}"
+		);
+
+		for light in sky.sun_illuminance.into_iter().chain([sky.sky_illuminance]) {
+			assert!((0.0..=1.0e6).contains(&light), "{sky:?}");
+		}
+
+		for channel in [sky.zenith, sky.horizon, sky.cloud, sky.glow, sky.ground].as_flattened() {
+			assert!((0.0..=100.0).contains(channel), "{sky:?}");
+		}
 	}
 }
 

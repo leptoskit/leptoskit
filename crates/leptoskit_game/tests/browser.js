@@ -76,3 +76,31 @@ export const loseWebGl = (canvas) => {
 
 /** Gives the last one taken back. */
 export const restoreWebGl = () => context.restoreContext();
+
+/**
+ * The mean colours of the top and the bottom third of a game's next frame, as
+ * `[red, green, blue, red, green, blue]`.
+ */
+export const topAndBottom = async (canvas) => {
+	// A page can read a frame only in the turn that draws it. A callback asked
+	// for between two frames runs after the game's own.
+	await new Promise(requestAnimationFrame);
+	await new Promise((resolve) => setTimeout(resolve));
+	await new Promise(requestAnimationFrame);
+
+	const { width, height } = canvas;
+	const copy = new OffscreenCanvas(width, height).getContext("2d");
+	copy.drawImage(canvas, 0, 0);
+	const third = Math.floor(height / 3);
+
+	return [0, height - third].flatMap((top) => {
+		const { data } = copy.getImageData(0, top, width, third);
+		const total = [0, 0, 0];
+		data.forEach((value, index) => {
+			if (index % 4 < 3) {
+				total[index % 4] += value;
+			}
+		});
+		return total.map((sum) => sum / (width * third));
+	});
+};

@@ -82,9 +82,9 @@ fn hammersley(index: u32, count: u32) -> (f32, f32) {
 	)
 }
 
-/// The sky prefiltered with a GGX lobe of `roughness` around `normal`, with
+/// `radiance` prefiltered with a GGX lobe of `roughness` around `normal`, with
 /// the view along the normal, as the split-sum approximation assumes.
-fn prefiltered(normal: Vec3, roughness: f32) -> Vec3 {
+fn prefiltered(radiance: impl Fn(Vec3) -> Vec3, normal: Vec3, roughness: f32) -> Vec3 {
 	if roughness <= 0.0 {
 		return radiance(normal);
 	}
@@ -126,35 +126,82 @@ fn prefiltered(normal: Vec3, roughness: f32) -> Vec3 {
 	}
 }
 
-/// Every mip of every face, as RGBA floats, mip by mip and face by face.
-pub(crate) fn bake_cubemap() -> Vec<Vec<[f32; 4]>> {
+/// Every mip of every face of a cubemap of `radiance`, as RGBA floats, mip by
+/// mip and face by face.
+pub(crate) fn bake_cubemap(radiance: impl Fn(Vec3) -> Vec3) -> Vec<Vec<[f32; 4]>> {
 	(0..MIPS)
 		.map(|mip| {
 			let size = (SIZE >> mip).max(1);
 			let roughness = mip as f32 / (MIPS - 1) as f32;
-			let texels = (0..CUBE_FACES).flat_map(move |face| {
+			let texels = (0..CUBE_FACES).flat_map(|face| {
 				(0..size * size)
 					.map(move |texel| face_direction(face, texel % size, texel / size, size))
 			});
 
 			texels
-				.map(|direction| prefiltered(direction, roughness).extend(1.0).to_array())
+				.map(|direction| {
+					prefiltered(&radiance, direction, roughness)
+						.extend(1.0)
+						.to_array()
+				})
 				.collect()
 		})
 		.collect()
 }
 
-/// Irradiance over π as nine spherical-harmonic coefficients, already
-/// scaled by their basis constants and the cosine lobe's band factors, so
-/// the shader only multiplies by the polynomial terms.
+/// Light from all around, added up a patch of the sphere at a time.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Harmonics {
+	coefficients: [Vec3; 9],
+	/// The size of the patches so far.
+	total: f32,
+}
+
+impl Harmonics {
+	/// Adds the light `radiance` that comes from the patch around `direction`,
+	/// `size` of the sphere in any unit.
+	pub fn add(&mut self, direction: Vec3, radiance: Vec3, size: f32) {
+		let terms = sh_terms(direction);
+
+		for (index, coefficient) in self.coefficients.iter_mut().enumerate() {
+			*coefficient += radiance * (SH_BASIS[index] * terms[index]) * size;
+		}
+
+		self.total += size;
+	}
+
+	/// Irradiance over π as nine spherical-harmonic coefficients, already
+	/// scaled by their basis constants and the cosine lobe's band factors, so
+	/// the shader only multiplies by the polynomial terms.
+	pub fn irradiance(&self) -> [[f32; 4]; 9] {
+		// The cosine lobe's band factors, over π for Lambert.
+		const BAND: [f32; 9] = [
+			1.0,
+			2.0 / 3.0,
+			2.0 / 3.0,
+			2.0 / 3.0,
+			0.25,
+			0.25,
+			0.25,
+			0.25,
+			0.25,
+		];
+
+		let scale = 4.0 * std::f32::consts::PI / self.total;
+		std::array::from_fn(|index| {
+			let value = self.coefficients[index] * scale * BAND[index] * SH_BASIS[index];
+			value.extend(0.0).to_array()
+		})
+	}
+}
+
+/// The studio sky's irradiance, as [`Harmonics::irradiance`] gives it.
 pub(crate) fn irradiance_sh() -> [[f32; 4]; 9] {
-	let mut coefficients = [Vec3::ZERO; 9];
 	let (rows, columns) = (IRRADIANCE_ROWS, IRRADIANCE_COLUMNS);
-	let mut total = 0.0;
+	let mut around = Harmonics::default();
 
 	for row in 0..rows {
 		let theta = (row as f32 + 0.5) / rows as f32 * std::f32::consts::PI;
-		let solid = theta.sin();
 
 		for column in 0..columns {
 			let phi = (column as f32 + 0.5) / columns as f32 * 2.0 * std::f32::consts::PI;
@@ -164,39 +211,11 @@ pub(crate) fn irradiance_sh() -> [[f32; 4]; 9] {
 				theta.cos(),
 				theta.sin() * phi.sin(),
 			);
-			let color = radiance(direction);
-			let terms = sh_terms(direction);
-
-			for index in 0..SH_BASIS.len() {
-				let basis = SH_BASIS[index] * terms[index];
-				coefficients[index] += color * basis * solid;
-			}
-
-			total += solid;
+			around.add(direction, radiance(direction), theta.sin());
 		}
 	}
 
-	let scale = 4.0 * std::f32::consts::PI / total;
-	// The cosine lobe's band factors, over π for Lambert.
-	let band = [
-		1.0,
-		2.0 / 3.0,
-		2.0 / 3.0,
-		2.0 / 3.0,
-		0.25,
-		0.25,
-		0.25,
-		0.25,
-		0.25,
-	];
-	let mut out = [[0.0; 4]; 9];
-
-	for index in 0..9 {
-		let value = coefficients[index] * scale * band[index] * SH_BASIS[index];
-		out[index] = [value.x, value.y, value.z, 0.0];
-	}
-
-	out
+	around.irradiance()
 }
 
 /// The spherical harmonics' polynomial terms for bands 0 to 2, in the order
@@ -216,10 +235,10 @@ fn sh_terms(Vec3 { x, y, z }: Vec3) -> [f32; 9] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use super::*;
 
-	fn evaluate(sh: &[[f32; 4]; 9], n: Vec3) -> Vec3 {
+	pub(crate) fn evaluate(sh: &[[f32; 4]; 9], n: Vec3) -> Vec3 {
 		let term = |index: usize| Vec3::new(sh[index][0], sh[index][1], sh[index][2]);
 		term(0)
 			+ term(1) * n.y
@@ -253,8 +272,8 @@ mod tests {
 
 	#[test]
 	fn rougher_mips_are_smoother() {
-		let sharp = prefiltered(KEY.normalize(), 0.0);
-		let rough = prefiltered(KEY.normalize(), 1.0);
+		let sharp = prefiltered(radiance, KEY.normalize(), 0.0);
+		let rough = prefiltered(radiance, KEY.normalize(), 1.0);
 		assert!(sharp.x > rough.x, "the key light spreads out");
 	}
 }

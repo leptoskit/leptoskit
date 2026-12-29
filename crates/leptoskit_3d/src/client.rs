@@ -396,6 +396,12 @@ impl Scene {
 		self.push(Op::SetEnvironmentProbe(probe));
 	}
 
+	/// Lights the scene with an outdoor sky, or with `None` goes back to
+	/// [`Self::set_light`]'s. [`Backdrop::Sky`] draws it.
+	pub fn set_sky(&self, sky: Option<Sky>) {
+		self.push(Op::SetSky(sky));
+	}
+
 	/// Sends the queued ops to the host and waits until it has applied
 	/// them. The batch is sent before the first poll, so batches arrive in
 	/// the order `flush` was called.

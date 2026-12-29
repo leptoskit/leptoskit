@@ -22,12 +22,14 @@ macro_rules! module {
 }
 
 /// The modules every variant has.
-const COMMON: [Module; 12] = [
+const COMMON: [Module; 14] = [
+	module!("sky.wgsl"),
 	module!("globals.wgsl"),
 	module!("vertex.wgsl"),
 	module!("surface.wgsl"),
 	module!("brdf.wgsl"),
 	module!("environment.wgsl"),
+	module!("sky_background.wgsl"),
 	module!("pbr.wgsl"),
 	module!("toon.wgsl"),
 	module!("ink.wgsl"),
@@ -82,6 +84,16 @@ impl MeshShader {
 	pub fn source(self) -> String {
 		join(self.modules())
 	}
+}
+
+/// Draws the map of the clouds' noise.
+pub(crate) fn cloud_map_source() -> String {
+	join([module!("sky.wgsl"), module!("cloud_map.wgsl")])
+}
+
+/// Fills an environment map from a sky.
+pub(crate) fn sky_cube_source() -> String {
+	join([module!("sky.wgsl"), module!("sky_cube.wgsl")])
 }
 
 /// Joins modules into one shader, each under a line with its name.

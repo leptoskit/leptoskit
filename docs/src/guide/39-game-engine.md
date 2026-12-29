@@ -132,6 +132,63 @@ world.get_or_insert_default::<Render3dSettings>().resolution = 0.5;
 
 [`game/carousel`](https://github.com/leptoskit/leptoskit/tree/main/game/carousel) is a complete game in this shape, in a window and in a browser: five hundred shapes and a dancer, with what each frame costs in the corner.
 
+### Light a place outdoors
+
+The built-in light suits a model on a page. It has no sun you can see, no horizon, and no air. For a place outdoors, give the game a `Sky`. One value holds the sun, the shade, the reflections, the haze, and what shows behind the hills, so they always belong to the same hour. This is a golden hour with the sun just above the ground:
+
+```rust
+use leptoskit::game::Render3dSettings;
+use leptoskit::game::leptoskit_3d::Backdrop;
+use leptoskit::game::leptoskit_3d::Sky;
+
+let settings = world.get_or_insert_default::<Render3dSettings>();
+settings.sky = Some(Sky {
+	toward_sun: [0.15, 0.09, -0.98],
+	sun_illuminance: [43_000.0, 28_000.0, 11_300.0],
+	sky_illuminance: 6_000.0,
+	zenith: [0.150, 0.238, 0.423],
+	horizon: [1.0, 0.624, 0.254],
+	cloud: [0.905, 0.571, 0.333],
+	glow: [1.0, 0.49, 0.063],
+	visibility: 3_000.0,
+	haze_light: 0.3,
+	ev100: 12.1,
+	..Sky::default()
+});
+settings.backdrop = Backdrop::Sky;
+```
+
+`Sky::default()` is noon near the equator. Change any field on any frame: a sun that crosses the sky takes the light and the reflections with it. Set the first sky before the game's first frame, though. The first time an app runs, the GPU compiles the sky's shaders, which can take a second.
+
+Two sets of numbers to start from:
+
+| Time        | Sun, in lux | Sky, in lux | `ev100` |
+| ----------- | ----------- | ----------- | ------- |
+| Golden hour | 30,000      | 6,000       | 12.1    |
+| Noon        | 90,000      | 28,000      | 13.9    |
+
+At noon, pale cloth and dry clay in the sun keep their detail at that exposure. The sun's lux is the brightness of `sun_illuminance` as a whole: `0.2126 × red + 0.7152 × green + 0.0722 × blue`.
+
+The light is in real units, so you can take numbers from a light meter or a photographer's table:
+
+- **`sun_illuminance`** is the sun's light on a surface that faces it, in lux, for linear red, green, and blue. **`sky_illuminance`** is what the rest of the sky gives open, level ground. Noon has about 100,000 and 20,000 lux. The nearer the two are, the softer the scene looks.
+- **`ev100`** is the camera's exposure: about 15 in full sun, 12 at sunset, and 7 in a lit room. One more makes the picture half as bright.
+- **Lamps are in candelas, and things that glow are in candelas a square metre.** A candle is about 1 candela and a street lamp is thousands. A lantern that fills a room at night is nearly nothing at noon, as it should be.
+
+The rest is how the sky looks:
+
+- **`zenith`, `horizon`, and `cloud`** are its three colours. Only how they compare matters, because `sky_illuminance` decides how bright they are. A channel can go above 1, for a cloud that is brighter than the sky around it.
+- **`zenith_height`** is how high the horizon's colour climbs, as the sine of an angle. At 0.55 the change takes a third of the way up, which suits a clear day. At 0.2 the warm colour stays in a low band and the blue starts just above it, which suits a sunset.
+- **`blend`** is how two colours meet where one is much brighter. At 0, the default, light adds up as it does in Blender: a bright horizon washes far up into the blue, and a bright cloud's soft edge grows wide. Towards 1 the darker colour holds its ground, so the blue stays deep and the clouds keep their shape. When you give the sky colours above 1, start at 0.5.
+- **`glow`** is the light the air adds around the sun. It is strongest beside the sun and has faded away 26° from it. Black, the default, leaves it out. A low sun needs it, or it looks stuck on to the sky.
+- **`visibility`** is how far you can see, in metres. Things fade into the sky behind them until 2% of their contrast is left there. A clear day has 20,000 or more, and a misty morning 1,000. `f32::INFINITY` turns the haze off.
+- **`haze_light`** is how much of the sky's light reaches the haze close by. In the open it is 1, the default. Under a low sun, that makes the air between nearby trees look like milk, because the trees should shade it: try 0.3 there. It changes nothing far away, where the haze always ends in the colour of the sky.
+- **`ground`** is the colour of the land around the scene. The sun and the sky light it, and it lights the underside of things. It is not drawn.
+
+The clouds keep their place, and they don't cast shadows. The sky has no stars or moon: at night, give the moon's light and direction in place of the sun's.
+
+While there is a sky, it takes the place of the `DirectionalLight3d`, the studio light, and `settings.exposure`. Without `Backdrop::Sky`, it lights the scene and stays out of the picture. A sky works in a window and in a browser, with WebGPU and with WebGL2. A `Scene3d` in an app has the same with `Op::SetSky`, wherever [3D scenes draw](33-3d-scenes.md#platforms).
+
 ### Shadows from the sun
 
 By default a model has a soft disc under it for a shadow. Ask for real ones, and everything in the scene shades everything else: a post lays its shadow along the ground, and a tree behind the player still shades the path ahead.

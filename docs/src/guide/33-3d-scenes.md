@@ -143,6 +143,8 @@ Each frame lights the scene with one directional light and a soft studio environ
 
 `Op::SetBackdrop` chooses what is behind the models: nothing (`Backdrop::Transparent`, the default), a colour, or `Backdrop::Camera`. On iOS and Android the camera backdrop is the live camera picture while an [`xr` session](34-augmented-reality.md#draw-over-the-camera) runs, drawn from the session's viewpoint; without one it is transparent.
 
+For a scene outdoors, `Op::SetSky` gives it a `Sky`: a sun, a sky with clouds, and haze, which light the models and show in their reflections. It takes the place of the directional light and the studio, and of `Op::SetExposure`. `Backdrop::Sky` draws it behind the models. [Light a place outdoors](39-game-engine.md#light-a-place-outdoors) says what each of its settings does to the picture. A native app needs a host built with this version before its interface sends either.
+
 The scene draws only while something changes or animates: a scene whose clips have finished, or that plays nothing, stops asking for frames until the next op.
 
 ## Platforms

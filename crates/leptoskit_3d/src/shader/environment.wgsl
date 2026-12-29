@@ -26,8 +26,29 @@ fn sky_radiance(direction: vec3<f32>, roughness: f32) -> vec3<f32> {
 	return textureSampleLevel(environment, environment_sampler, direction, roughness * globals.params.w).rgb;
 }
 
-// What the air between the viewer and `world_position` does to `color`: none
-// yet. Applied to linear light, before exposure and tone mapping.
+// The air between the viewer and `world_position`. rgb: the light it adds;
+// a: how much of what is behind it gets through.
+fn air_before(world_position: vec3<f32>) -> vec4<f32> {
+	let density = globals.air.z;
+	if (density <= 0.0) {
+		return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+	}
+	let offset = world_position - globals.camera.xyz;
+	let through = exp(-density * length(offset));
+	let air = 1.0 - through;
+	// Air takes the colour of the sky behind it, and what is far away fades into
+	// the sky next to it. Close by, what stands around shades the air: it gets
+	// less of the sky's light, and next to none of the sun's glow, because
+	// whatever hides a low sun also shades the air in front of it.
+	var sky = globals.sky;
+	sky.glow = vec4<f32>(sky.glow.rgb * air, sky.glow.w);
+	let behind = sky_color(sky, safe_normalize(offset, sky.toward_sun.xyz), sky.cloud.w);
+	return vec4<f32>(behind * mix(globals.air.w, 1.0, air) * air, through);
+}
+
+// What that air does to `color`. Applied to linear light, before exposure and
+// tone mapping.
 fn haze(color: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
-	return color;
+	let air = air_before(world_position);
+	return color * air.a + air.rgb;
 }

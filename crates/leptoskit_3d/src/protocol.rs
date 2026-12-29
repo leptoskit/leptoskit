@@ -659,6 +659,95 @@ pub enum Backdrop {
 	/// The device camera, when the host provides one (augmented reality).
 	/// Elsewhere it draws as [`Backdrop::Transparent`].
 	Camera,
+	/// The scene's [`Sky`], once [`Op::SetSky`] has given it one. Until then it
+	/// draws as [`Backdrop::Transparent`].
+	Sky,
+}
+
+/// An outdoor sky and its sun, which light the whole scene.
+///
+/// The sun here takes the place of [`Light`]'s, and the sky that of the
+/// built-in studio: in the light, in the reflections, and in the shadows.
+/// Everything is in physical units, so a lamp of so many candelas is as bright
+/// beside this sun as a real one. [`Sky::ev100`] then turns them into a picture,
+/// and [`Op::SetExposure`] has no effect.
+///
+/// It lights the scene whether or not it is drawn: [`Backdrop::Sky`] draws it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sky {
+	/// Towards the sun, or the moon. Need not be unit length.
+	pub toward_sun: [f32; 3],
+	/// Half the sun's width in the sky, in radians: 0.00465 for the real one.
+	pub sun_radius: f32,
+	/// The sun's light on a surface that faces it, in lux, for linear red,
+	/// green, and blue.
+	pub sun_illuminance: [f32; 3],
+	/// The light of the sky without its sun on level, open ground, in lux.
+	pub sky_illuminance: f32,
+	/// The sky's colour straight up. All its colours are linear, and only how
+	/// they compare matters: [`Sky::sky_illuminance`] sets how bright they are.
+	/// A channel may be above 1.
+	pub zenith: [f32; 3],
+	/// The sky's colour along the horizon.
+	pub horizon: [f32; 3],
+	/// How high the horizon's colour reaches: the sine of the height at which
+	/// the sky has turned to [`Sky::zenith`].
+	pub zenith_height: f32,
+	/// The clouds' colour.
+	pub cloud: [f32; 3],
+	/// How much the brighter of two colours is held back where they blend, from
+	/// 0, for light that simply adds up, to 1, where each counts for its share
+	/// of the brightness. Colours above 1 spread over darker ones, and at about
+	/// 0.5 the blend looks even again.
+	pub blend: f32,
+	/// The light the air adds around the sun, on top of the colours above.
+	/// Zeroes for none.
+	pub glow: [f32; 3],
+	/// The colour of the ground below the horizon, from 0 to 1. The sun and the
+	/// sky light it, and it lights whatever faces down. It is not drawn.
+	pub ground: [f32; 3],
+	/// How far one can see through the haze, in metres: there, things have lost
+	/// 98% of their contrast with the sky. Infinity for no haze.
+	pub visibility: f32,
+	/// How much of the sky's light reaches the haze close by, from 0 to 1. In
+	/// the open it is 1. Trees, houses, and hills shade the air between them, so
+	/// there it is less: about 0.3 in a creek at sunset. It stops counting with
+	/// distance, and what is far away always fades into the sky.
+	pub haze_light: f32,
+	/// The exposure, as a camera's exposure value at ISO 100: about 15 in full
+	/// sun, 12 at sunset, and 7 in a lit room. One more is half as bright.
+	pub ev100: f32,
+}
+
+impl Sky {
+	/// What a light in this scene is multiplied by to become a picture's: 1 for
+	/// the brightest light its exposure can hold.
+	#[must_use]
+	pub fn pre_exposure(&self) -> f32 {
+		1.0 / (1.2 * self.ev100.exp2())
+	}
+}
+
+impl Default for Sky {
+	/// Noon near the equator, with a third of the sky under cloud.
+	fn default() -> Self {
+		Self {
+			toward_sun: [-0.076, 0.899, 0.432],
+			sun_radius: 0.004_65,
+			sun_illuminance: [110_400.0, 99_900.0, 84_000.0],
+			sky_illuminance: 20_000.0,
+			zenith: [0.112, 0.292, 0.552],
+			horizon: [0.716, 0.768, 0.731],
+			zenith_height: 0.55,
+			cloud: [0.888, 0.896, 0.855],
+			blend: 0.0,
+			glow: [0.0; 3],
+			ground: [0.35, 0.3, 0.25],
+			visibility: 20_000.0,
+			haze_light: 1.0,
+			ev100: 15.0,
+		}
+	}
 }
 
 /// Filmic tonemapping operator used by the HDR post-processing pipeline.
@@ -927,6 +1016,7 @@ impl Default for ShadowConfig {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EnvironmentProbe {
 	/// Nine pre-scaled RGB spherical-harmonic irradiance coefficients (bands 0..=2).
+	/// In a scene with a [`Sky`], they are in candelas a square metre.
 	pub sh: [[f32; 3]; 9],
 	/// Overall intensity multiplier (default `1.0`).
 	pub intensity: f32,
@@ -1197,6 +1287,10 @@ pub enum Op {
 	/// Updates the scene's live spherical-harmonic environment probe (e.g. from
 	/// ARKit/ARCore light estimation); `None` returns to the active sky/IBL map.
 	SetEnvironmentProbe(Option<EnvironmentProbe>),
+	/// Lights the scene with an outdoor sky; `None` returns to [`Light`] and the
+	/// active environment map. A probe set with [`Op::SetEnvironmentProbe`]
+	/// still decides the shade's light.
+	SetSky(Option<Sky>),
 }
 
 /// One place a ray met a model.
@@ -1302,6 +1396,7 @@ const SET_POST_PROCESS: u8 = 30;
 const SET_PUNCTUAL_LIGHTS: u8 = 31;
 const SET_SHADOWS: u8 = 32;
 const SET_ENVIRONMENT_PROBE: u8 = 33;
+const SET_SKY: u8 = 34;
 
 // Event tags.
 const ASSET_LOADED: u8 = 1;
@@ -1915,6 +2010,7 @@ impl Op {
 						writer.floats(color);
 					}
 					Backdrop::Camera => writer.u8(2),
+					Backdrop::Sky => writer.u8(3),
 				}
 			}
 			Self::SetExposure(exposure) => {
@@ -2006,6 +2102,23 @@ impl Op {
 					}
 
 					writer.f32(probe.intensity);
+				});
+			}
+			Self::SetSky(sky) => {
+				writer.u8(SET_SKY);
+				writer.option(*sky, |writer, sky| {
+					writer.floats(&sky.toward_sun);
+					writer.f32(sky.sun_radius);
+					writer.floats(&sky.sun_illuminance);
+					writer.f32(sky.sky_illuminance);
+					writer.floats(&sky.zenith);
+					writer.floats(&sky.horizon);
+					writer.f32(sky.zenith_height);
+					writer.floats(&sky.cloud);
+					writer.f32(sky.blend);
+					writer.floats(&sky.glow);
+					writer.floats(&sky.ground);
+					writer.floats(&[sky.visibility, sky.haze_light, sky.ev100]);
 				});
 			}
 		}
@@ -2149,6 +2262,7 @@ impl Op {
 				0 => Backdrop::Transparent,
 				1 => Backdrop::Color(reader.floats()?),
 				2 => Backdrop::Camera,
+				3 => Backdrop::Sky,
 				_ => return Err(DecodeError("an unknown background")),
 			}),
 
@@ -2289,6 +2403,24 @@ impl Op {
 				})?;
 				Self::SetEnvironmentProbe(probe)
 			}
+			SET_SKY => Self::SetSky(reader.option(|reader| {
+				Ok(Sky {
+					toward_sun: reader.floats()?,
+					sun_radius: reader.f32()?,
+					sun_illuminance: reader.floats()?,
+					sky_illuminance: reader.f32()?,
+					zenith: reader.floats()?,
+					horizon: reader.floats()?,
+					zenith_height: reader.f32()?,
+					cloud: reader.floats()?,
+					blend: reader.f32()?,
+					glow: reader.floats()?,
+					ground: reader.floats()?,
+					visibility: reader.f32()?,
+					haze_light: reader.f32()?,
+					ev100: reader.f32()?,
+				})
+			})?),
 			_ => return Err(DecodeError("an unknown op")),
 		})
 	}

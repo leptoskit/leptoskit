@@ -3957,7 +3957,20 @@ fn single_pass_multiview_matches_two_pass_stereo_and_exports_depth() {
 		.world_mut()
 		.apply([style(Shading::Pbr, Some(red_ink(2.0)))]);
 	renderer.advance(0.0);
+	check_multiview(gpu, &mut renderer, 0.0);
 
+	// A sky has nothing to hold the eyes together: each works out where its own
+	// pixels look.
+	renderer.world_mut().apply([
+		Op::SetSky(Some(Sky::default())),
+		Op::SetBackdrop(Backdrop::Sky),
+	]);
+	check_multiview(gpu, &mut renderer, 0.1);
+}
+
+/// Draws the scene for two eyes in one pass and in two, and compares them. The
+/// right eye is turned by `turn` radians.
+fn check_multiview(gpu: &Gpu, renderer: &mut Renderer, turn: f32) {
 	let projection = glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 50.0);
 	let views = [
 		ViewParams {
@@ -3966,7 +3979,7 @@ fn single_pass_multiview_matches_two_pass_stereo_and_exports_depth() {
 			viewport: [0.0, 0.0, SIZE as f32, SIZE as f32],
 		},
 		ViewParams {
-			view: Mat4::from_translation(Vec3::new(-0.4, 0.0, -3.5)),
+			view: Mat4::from_rotation_y(turn) * Mat4::from_translation(Vec3::new(-0.4, 0.0, -3.5)),
 			projection,
 			viewport: [0.0, 0.0, SIZE as f32, SIZE as f32],
 		},

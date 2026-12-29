@@ -16,11 +16,14 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	if (hidden) {
 		discard;
 	}
-	let surface = read_surface(in, front);
+	var surface = read_surface(in, front);
 	let v = normalize(globals.camera.xyz - in.world_depth.xyz);
 	let toon = globals.style.x > 0.5;
 	var color: vec3<f32>;
 	var hatch = 0.0;
+	if (material.flags.y == 0u) {
+		surface.emissive *= globals.air.y;
+	}
 	if (material.flags.y != 0u) {
 		color = surface.base.rgb + surface.emissive;
 	} else if (toon) {
@@ -47,7 +50,9 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 		color += in.rim.rgb * in.rim.w * rim;
 	}
 
-	color = haze(color, in.world_depth.xyz);
+	// What an additive part is drawn over already has this air's light.
+	let air = air_before(in.world_depth.xyz);
+	color = color * air.a + air.rgb * (1.0 - in.power_additive.y);
 
 	// Skip inline tonemapping when rendering into an Rgba16Float HDR target
 	// (`globals.params.y < -0.5`) so downstream bloom, auto-exposure, and

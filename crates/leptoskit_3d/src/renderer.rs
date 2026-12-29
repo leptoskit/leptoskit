@@ -2,6 +2,7 @@
 //! texture, for one view or several (stereo), over a clear colour or a
 //! camera image.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -40,14 +41,19 @@ use crate::lighting::ShadowPlan;
 use crate::post::HdrPostProcessor;
 use crate::protocol::Backdrop;
 use crate::protocol::Blend;
+use crate::protocol::EnvironmentProbe;
 use crate::protocol::Ink;
 use crate::protocol::Print;
 use crate::protocol::PrintMode;
 use crate::protocol::PrintOverride;
+use crate::protocol::PunctualLight;
 use crate::protocol::Shading;
 use crate::protocol::ShadowConfig;
 use crate::protocol::Style;
 use crate::raycast;
+use crate::sky::SceneSky;
+use crate::sky::SkyLight;
+use crate::sky::SkyUniform;
 use crate::upload::*;
 use crate::world::World;
 
@@ -88,6 +94,9 @@ pub const MAX_VIEWS: usize = 4;
 /// `shader/view_stereo.wgsl` is padded the same way.
 pub(crate) const GLOBALS_STRIDE: u64 = (size_of::<GlobalsUniform>() as u64).next_multiple_of(256);
 pub(crate) const NONE: u32 = u32::MAX;
+/// The depth of what is infinitely far away: what a pass clears to, and where
+/// the sky is drawn.
+const FAR_DEPTH: f32 = 1.0;
 
 /// One view of the scene: where it looks from, how it projects, and the
 /// part of the target it fills.
@@ -265,6 +274,12 @@ pub(crate) struct GlobalsUniform {
 	occlusion_y: [f32; 4],
 	occlusion_params: [f32; 4],
 	style: StyleUniform,
+	sky: SkyUniform,
+	/// Half the sun's width, what physical light is multiplied by, the haze's
+	/// density, and how much of the sky's light reaches it close by.
+	air: [f32; 4],
+	/// A pixel's direction in the world, as a matrix from `[x, y, 1]`.
+	sky_rays: [[f32; 4]; 3],
 }
 
 /// A view's style, as the shader's `style`, `shade`, `ink`, `ink_noise`,
@@ -345,6 +360,45 @@ fn light_toward(light: &crate::protocol::Light, view_inverse: &Mat4) -> Vec3 {
 	} else {
 		toward
 	}
+}
+
+/// `lamps` as bright as `sky`'s exposure leaves them.
+fn exposed_lamps<'a>(
+	lamps: &'a [PunctualLight],
+	sky: Option<&SkyLight>,
+) -> Cow<'a, [PunctualLight]> {
+	let Some(sky) = sky else {
+		return Cow::Borrowed(lamps);
+	};
+
+	lamps
+		.iter()
+		.map(|lamp| PunctualLight {
+			intensity: lamp.intensity * sky.pre_exposure,
+			..*lamp
+		})
+		.collect()
+}
+
+/// The world-space direction through a point `[x, y]` of `view`, each from -1
+/// to 1 and y up, as the columns of a matrix that `[x, y, 1]` goes through. Not
+/// unit length.
+fn sky_rays(view: &ViewParams, view_inverse: &Mat4) -> [[f32; 4]; 3] {
+	let projection = &view.projection;
+	let (across, up) = (projection.x_axis.x, projection.y_axis.y);
+
+	// A parallel projection looks the same way everywhere.
+	let rays = if projection.z_axis.w == 0.0 {
+		[Vec3::ZERO, Vec3::ZERO, Vec3::NEG_Z]
+	} else {
+		[
+			Vec3::X / across,
+			Vec3::Y / up,
+			Vec3::new(projection.z_axis.x / across, projection.z_axis.y / up, -1.0),
+		]
+	};
+	let turn = Mat3::from_mat4(*view_inverse);
+	rays.map(|ray| (turn * ray).extend(0.0).to_array())
 }
 
 /// The outline's width in `view`'s pixels.
@@ -600,6 +654,8 @@ struct FramePass<'a> {
 	forward_plus: Option<&'a wgpu::BindGroup>,
 	sun_layout: Option<&'a wgpu::BindGroupLayout>,
 	background: Option<&'a wgpu::BindGroup>,
+	/// What draws the sky, and the clouds it reads.
+	sky: Option<(&'a wgpu::RenderPipeline, &'a wgpu::BindGroup)>,
 	assets: &'a [Arc<GpuAsset>],
 	draws: &'a [Draw],
 	clear: wgpu::Color,
@@ -1531,6 +1587,8 @@ pub struct Renderer {
 	scratch: FrameScratch,
 	stats: FrameStats,
 	environment: Option<Arc<BakedEnvironment>>,
+	/// The scene's sky, while it has one.
+	sky: Option<SceneSky>,
 	rdg_pool: TransientTexturePool,
 	last_profile: FrameProfile,
 	timestamp_profiler: Option<GpuTimestampProfiler>,
@@ -1596,6 +1654,7 @@ impl Renderer {
 			scratch: FrameScratch::default(),
 			stats: FrameStats::default(),
 			environment: None,
+			sky: None,
 			rdg_pool: TransientTexturePool::new(),
 			last_profile: FrameProfile::default(),
 			timestamp_profiler: None,
@@ -1874,6 +1933,13 @@ impl Renderer {
 
 		self.world
 			.set_aspect(views[0].viewport[2] / views[0].viewport[3].max(1.0));
+		let mut encoder =
+			self.gpu
+				.device()
+				.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+					label: Some("leptoskit_3d"),
+				});
+		self.update_sky(&mut encoder);
 		self.plan_shadows(views);
 		self.scratch.build(
 			&self.world,
@@ -1895,6 +1961,8 @@ impl Renderer {
 		};
 
 		self.write_globals(target, views, scene_format, use_hdr_post);
+		let light = self.light();
+		let exposure = self.exposure();
 		// The style alone decides, so the attachments and the pipeline set
 		// stay put while knockout figures walk in and out of view.
 		let use_stencil = uses_stencil(&self.world);
@@ -1979,12 +2047,6 @@ impl Renderer {
 		self.ensure_globals_bind_group(target.occlusion.as_ref(), multiview_mask.is_some());
 		self.ensure_background_bind_group(target, scene_format, use_hdr_post);
 
-		let mut encoder =
-			self.gpu
-				.device()
-				.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-					label: Some("leptoskit_3d"),
-				});
 		let clear = if effect.is_some() {
 			wgpu::Color::TRANSPARENT
 		} else {
@@ -2001,6 +2063,10 @@ impl Renderer {
 		let mut sun_layout = None;
 		let forward_plus_bg = if use_forward_plus {
 			let primary_view = &views[0];
+			let lamps = exposed_lamps(
+				&self.world.settings.punctual_lights,
+				self.sky.as_ref().map(|sky| &sky.light),
+			);
 			let data_view = &self.data.as_ref().expect("data uploaded").1;
 			let casters = FrameCasters {
 				list: &self.scratch.casters,
@@ -2026,7 +2092,7 @@ impl Renderer {
 				primary_view.view,
 				primary_view.projection,
 				primary_view.viewport,
-				&self.world.settings.punctual_lights,
+				&lamps,
 				&self.shadow_config,
 				&self.shadow_plan,
 				data_view,
@@ -2048,6 +2114,16 @@ impl Renderer {
 		let background = matches!(target.background, Background::Camera(_))
 			.then(|| self.cached_bg.as_ref().map(|(_, _, bg)| bg))
 			.flatten();
+		let sky_drawn = self.sky.is_some()
+			&& matches!(target.background, Background::Scene)
+			&& self.world.settings.backdrop == Backdrop::Sky;
+		let sky = sky_drawn.then(|| {
+			let shared = self.shared.sky(&self.gpu);
+			let pipeline = self
+				.shared
+				.sky_pipeline(self.gpu.device(), &pipelines, shared);
+			(pipeline, &shared.background)
+		});
 
 		let frame = FramePass {
 			views,
@@ -2059,6 +2135,7 @@ impl Renderer {
 			forward_plus: forward_plus_bg,
 			sun_layout: sun_layout.as_ref(),
 			background,
+			sky,
 			assets: &self.scratch.assets,
 			draws: &self.scratch.draws,
 			clear,
@@ -2097,7 +2174,7 @@ impl Renderer {
 						&self.shared.no_morphs,
 						output,
 						scene_format,
-						self.world.settings.light,
+						light,
 						use_hdr_post,
 						profiler,
 					);
@@ -2134,7 +2211,7 @@ impl Renderer {
 						[width, height],
 						view,
 						target.format,
-						self.world.settings.exposure,
+						exposure,
 						self.last_dt,
 						&self.world.settings.post_process,
 						profiler,
@@ -2215,7 +2292,7 @@ impl Renderer {
 			view.view,
 			view.projection,
 			views.len() == 1,
-			light_toward(&settings.light, &view.view.inverse()),
+			light_toward(&self.light(), &view.view.inverse()),
 			&settings.punctual_lights,
 			&self.shadow_config,
 		);
@@ -2312,6 +2389,56 @@ impl Renderer {
 		self.scratch.shadow_records.len() as u32
 	}
 
+	/// Keeps the sky in step with the scene's setting.
+	fn update_sky(&mut self, encoder: &mut wgpu::CommandEncoder) {
+		let Some(wanted) = &self.world.settings.sky else {
+			if self.sky.take().is_some() {
+				self.data_gen = self.data_gen.wrapping_add(1);
+			}
+
+			return;
+		};
+
+		if self.sky.is_none() {
+			let shared = self.shared.sky(&self.gpu);
+			self.sky = Some(SceneSky::new(self.gpu.device(), shared, wanted));
+			self.data_gen = self.data_gen.wrapping_add(1);
+		}
+
+		if let Some(sky) = &mut self.sky {
+			sky.update(self.gpu.queue(), encoder, wanted, self.frames);
+		}
+	}
+
+	/// The directional light and the ambient strength: the sky's, while there
+	/// is one.
+	fn light(&self) -> crate::protocol::Light {
+		let light = self.world.settings.light;
+
+		let Some(SceneSky { light: sky, .. }) = &self.sky else {
+			return light;
+		};
+
+		crate::protocol::Light {
+			direction: (-sky.toward_sun).to_array(),
+			color: sky.sun.to_array(),
+			intensity: 1.0,
+			ambient: sky.strength,
+			camera_space: false,
+			..light
+		}
+	}
+
+	/// What the finished picture is multiplied by. With a sky, its light has
+	/// been already.
+	fn exposure(&self) -> f32 {
+		if self.sky.is_some() {
+			1.0
+		} else {
+			self.world.settings.exposure
+		}
+	}
+
 	fn write_globals(
 		&self,
 		target: &RenderTarget<'_>,
@@ -2320,21 +2447,28 @@ impl Renderer {
 		is_hdr: bool,
 	) {
 		let settings = &self.world.settings;
-		let light = settings.light;
+		let light = self.light();
+		let sky = self.sky.as_ref().map(|sky| &sky.light);
 		let sh = if let Some(probe) = &settings.environment_probe {
-			probe_to_sh_uniforms(probe)
+			let unit = sky.map_or(1.0, SkyLight::per_nit);
+			probe_to_sh_uniforms(&EnvironmentProbe {
+				intensity: probe.intensity * unit,
+				..*probe
+			})
+		} else if let Some(sky) = sky {
+			sky.irradiance
 		} else if let Some(env) = &self.environment {
 			env.irradiance
 		} else {
 			self.shared.irradiance
 		};
 
-		let env_last_mip = self
-			.environment
-			.as_ref()
-			.map_or(crate::environment::MIPS - 1, |env| {
-				env.mips.saturating_sub(1)
-			}) as f32;
+		let env_last_mip = match &self.environment {
+			Some(env) if sky.is_none() => env.mips.saturating_sub(1),
+			_ => crate::environment::MIPS - 1,
+		} as f32;
+		let sky_uniform = sky.map(SkyLight::drawn).unwrap_or_default();
+		let air = sky.map_or([0.0, 1.0, 0.0, 0.0], SkyLight::air);
 		let encode_param = if is_hdr {
 			-1.0
 		} else if scene_format.is_srgb() {
@@ -2371,12 +2505,15 @@ impl Renderer {
 					light.ambient,
 				],
 				sh,
-				params: [settings.exposure, encode_param, occluding, env_last_mip],
+				params: [self.exposure(), encode_param, occluding, env_last_mip],
 				viewport: view.viewport,
 				occlusion_x,
 				occlusion_y,
 				occlusion_params,
 				style: style_uniform(&settings.style, self.world.time, view),
+				sky: sky_uniform,
+				air,
+				sky_rays: sky_rays(view, &view_inverse),
 			};
 
 			let start = index * GLOBALS_STRIDE as usize;
@@ -2464,10 +2601,11 @@ impl Renderer {
 		multiview: bool,
 	) -> wgpu::BindGroup {
 		let data = &self.data.as_ref().expect("the data texture was uploaded").1;
-		let env_view = self
-			.environment
-			.as_ref()
-			.map_or(&self.shared.environment, |env| &env.cubemap_view);
+		let env_view = match (&self.sky, &self.environment) {
+			(Some(sky), _) => sky.environment(),
+			(None, Some(env)) => &env.cubemap_view,
+			(None, None) => &self.shared.environment,
+		};
 		let (layout, size) = if multiview {
 			(
 				&self.shared.multiview(self.gpu.device()).globals_layout,
@@ -2638,7 +2776,7 @@ impl Renderer {
 
 			Background::Scene => match self.world.settings.backdrop {
 				Backdrop::Color(color) => color,
-				Backdrop::Transparent | Backdrop::Camera => [0.0; 4],
+				Backdrop::Transparent | Backdrop::Camera | Backdrop::Sky => [0.0; 4],
 			},
 		};
 
@@ -3073,7 +3211,7 @@ fn record_pass_inner(
 		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
 			view: &attachments.depth,
 			depth_ops: Some(wgpu::Operations {
-				load: wgpu::LoadOp::Clear(1.0),
+				load: wgpu::LoadOp::Clear(FAR_DEPTH),
 				store: if attachments.store_depth {
 					wgpu::StoreOp::Store
 				} else {
@@ -3102,7 +3240,15 @@ fn record_pass_inner(
 
 		let offset = (index as u64 * GLOBALS_STRIDE) as u32;
 		pass.set_bind_group(0, frame.globals, &[offset]);
-		record_view_draws_inner(instances, shadows, no_morphs, &mut pass, frame, 1 << index);
+		record_view_draws_inner(
+			instances,
+			shadows,
+			no_morphs,
+			&mut pass,
+			frame,
+			frame.views[index].viewport,
+			1 << index,
+		);
 	}
 }
 
@@ -3150,7 +3296,7 @@ fn record_multiview_pass_inner(
 		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
 			view: depth_view,
 			depth_ops: Some(wgpu::Operations {
-				load: wgpu::LoadOp::Clear(1.0),
+				load: wgpu::LoadOp::Clear(FAR_DEPTH),
 				store: if store_depth {
 					wgpu::StoreOp::Store
 				} else {
@@ -3177,7 +3323,15 @@ fn record_multiview_pass_inner(
 	}
 
 	pass.set_bind_group(0, frame.globals, &[]);
-	record_view_draws_inner(instances, shadows, no_morphs, &mut pass, frame, u8::MAX);
+	record_view_draws_inner(
+		instances,
+		shadows,
+		no_morphs,
+		&mut pass,
+		frame,
+		frame.views[0].viewport,
+		u8::MAX,
+	);
 }
 
 fn record_view_draws_inner<'a>(
@@ -3186,6 +3340,7 @@ fn record_view_draws_inner<'a>(
 	no_morphs: &'a wgpu::BindGroup,
 	pass: &mut wgpu::RenderPass<'a>,
 	frame: &FramePass<'a>,
+	[x, y, width, height]: [f32; 4],
 	view_mask: u8,
 ) {
 	draw_meshes_inner(
@@ -3199,6 +3354,15 @@ fn record_view_draws_inner<'a>(
 		frame.use_stencil,
 		|draw| !draw.variant.blend && draw.view_mask & view_mask != 0,
 	);
+
+	// Behind the opaque meshes, so it is only shaded where they leave it.
+	if let Some((pipeline, clouds)) = frame.sky {
+		pass.set_viewport(x, y, width, height, FAR_DEPTH, FAR_DEPTH);
+		pass.set_pipeline(pipeline);
+		pass.set_bind_group(1, clouds, &[]);
+		pass.draw(0..3, 0..1);
+		pass.set_viewport(x, y, width, height, 0.0, 1.0);
+	}
 
 	// After the opaque meshes, so most of the hull fails the depth
 	// test early, and before anything blended.

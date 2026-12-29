@@ -46,6 +46,16 @@ struct Globals {
 	print_bands: vec4<f32>,
 	// Print: [paper.rgb, knockout_px]. Zero in PBR and Toon.
 	print_paper: vec4<f32>,
+	// The scene's sky, exposed. All zeroes without one, and so is `air`, but for
+	// the exposure.
+	sky: Sky,
+	// x: half the sun's width in radians; y: what light in physical units is
+	// multiplied by to be exposed, 1 without a sky; z: the haze's density per
+	// metre, 0 for none; w: how much of the sky's light reaches it close by.
+	air: vec4<f32>,
+	// A pixel's direction in the world is [0] * x + [1] * y + [2], for x and y
+	// from -1 to 1.
+	sky_rays: array<vec4<f32>, 3>,
 }
 
 @group(0) @binding(1) var environment: texture_cube<f32>;

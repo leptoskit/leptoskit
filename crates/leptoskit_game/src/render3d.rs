@@ -11,6 +11,7 @@ use leptoskit_3d::Asset;
 use leptoskit_3d::Backdrop;
 use leptoskit_3d::PostProcessConfig;
 use leptoskit_3d::ShadowConfig;
+use leptoskit_3d::Sky;
 use leptoskit_native::Element;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
@@ -188,8 +189,13 @@ pub struct Render3dSettings {
 	pub shadows: ShadowConfig,
 	/// HDR bloom, auto-exposure, and filmic tonemapping configuration.
 	pub post_process: PostProcessConfig,
-	/// Exposure multiplier (`1.0` default).
+	/// Exposure multiplier (`1.0` default). A scene with a [`Sky`] takes its
+	/// exposure from [`Sky::ev100`] instead.
 	pub exposure: f32,
+	/// An outdoor sky and its sun, which light the scene in place of
+	/// [`DirectionalLight3d`] and the built-in studio. `None` by default.
+	/// [`Backdrop::Sky`] draws it.
+	pub sky: Option<Sky>,
 	/// How much of the window's or canvas's resolution to draw the 3D picture
 	/// at, each way, from 0.1 to 1 (the default). At 0.5 it has a quarter of
 	/// the pixels and is stretched to fit. The interface keeps every pixel.
@@ -209,6 +215,7 @@ impl Default for Render3dSettings {
 			shadows: ShadowConfig::default(),
 			post_process: PostProcessConfig::default(),
 			exposure: 1.0,
+			sky: None,
 			resolution: 1.0,
 		}
 	}
