@@ -708,7 +708,17 @@ pub struct Sky {
 	pub ground: [f32; 3],
 	/// How far one can see through the haze, in metres: there, things have lost
 	/// 98% of their contrast with the sky. Infinity for no haze.
+	///
+	/// It counts from [`Sky::haze_start`]. With a start of 40 and a visibility of
+	/// 800, 98% is gone 840 metres away.
 	pub visibility: f32,
+	/// How far from the viewer the haze begins, in metres. Up to there the air
+	/// is clear, and from there on the haze thickens as it otherwise would from
+	/// the viewer. 0 is what real air does.
+	///
+	/// It keeps the colours of what is close by, in a place whose haze is thick
+	/// enough to show between the trees behind it.
+	pub haze_start: f32,
 	/// How much of the sky's light reaches the haze close by, from 0 to 1. In
 	/// the open it is 1. Trees, houses, and hills shade the air between them, so
 	/// there it is less: about 0.3 in a creek at sunset. It stops counting with
@@ -744,6 +754,7 @@ impl Default for Sky {
 			glow: [0.0; 3],
 			ground: [0.35, 0.3, 0.25],
 			visibility: 20_000.0,
+			haze_start: 0.0,
 			haze_light: 1.0,
 			ev100: 15.0,
 		}
@@ -2167,7 +2178,8 @@ impl Op {
 					writer.f32(sky.blend);
 					writer.floats(&sky.glow);
 					writer.floats(&sky.ground);
-					writer.floats(&[sky.visibility, sky.haze_light, sky.ev100]);
+					writer.floats(&[sky.visibility, sky.haze_start]);
+					writer.floats(&[sky.haze_light, sky.ev100]);
 				});
 			}
 		}
@@ -2479,6 +2491,7 @@ impl Op {
 					glow: reader.floats()?,
 					ground: reader.floats()?,
 					visibility: reader.f32()?,
+					haze_start: reader.f32()?,
 					haze_light: reader.f32()?,
 					ev100: reader.f32()?,
 				})

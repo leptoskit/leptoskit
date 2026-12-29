@@ -51,7 +51,7 @@ fn air_before(world_position: vec3<f32>) -> vec4<f32> {
 	// Never quite nothing: at the camera there is no direction, and no air.
 	let squared = max(dot(offset, offset), 1.0e-12);
 	let nearness = inverseSqrt(squared);
-	let through = exp(-density * squared * nearness);
+	let through = exp(min(globals.clear_air - density * squared * nearness, 0.0));
 	let air = 1.0 - through;
 
 	// Air takes the colour of the sky behind it, and what is far away fades into

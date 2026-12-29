@@ -130,6 +130,7 @@ fn every_op() -> Vec<Op> {
 			glow: [1.0, 0.49, 0.06],
 			ground: [0.2, 0.16, 0.11],
 			visibility: 900.0,
+			haze_start: 40.0,
 			haze_light: 0.3,
 			ev100: 12.1,
 		})),
@@ -858,6 +859,7 @@ fn sanitizing_bounds_skies() {
 			glow: [value; 3],
 			ground: [value; 3],
 			visibility: value,
+			haze_start: value,
 			haze_light: value,
 			ev100: value,
 		}
@@ -872,6 +874,10 @@ fn sanitizing_bounds_skies() {
 		assert!((0.0..=1.0).contains(&sky.blend), "{sky:?}");
 		assert!((0.0..=1.0).contains(&sky.haze_light), "{sky:?}");
 		assert!(sky.visibility >= 1.0, "{sky:?}");
+		assert!(
+			sky.haze_start >= 0.0 && sky.haze_start.is_finite(),
+			"{sky:?}"
+		);
 		assert!(
 			sky.pre_exposure() > 0.0 && sky.pre_exposure().is_finite(),
 			"{sky:?}"

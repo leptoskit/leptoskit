@@ -51,9 +51,12 @@ struct Globals {
 	// A pixel's direction in the world is [0] * x + [1] * y + [2], for x and y
 	// from -1 to 1.
 	sky_rays: array<vec4<f32>, 3>,
-	// x: how far patterns move on in this frame, from 0 to 1. Zero unless frames
+	// How far patterns move on in this frame, from 0 to 1. Zero unless frames
 	// are mixed over time, which evens the patterns out.
-	pattern: vec4<f32>,
+	pattern: f32,
+	// The haze that the clear air close by would have: its density times how far
+	// from the viewer it starts.
+	clear_air: f32,
 }
 
 // Whether a height is under water: 0 above it and in a scene without any, 1

@@ -23,7 +23,7 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	// Looked up before the material, which costs less: see `sun_visibility_at`.
 	var sun = 1.0;
 	if (!toon && material.flags.y == 0u) {
-		sun = sun_visibility_at(in.clip.xy, globals.pattern.x, in.world_depth.xyz, own_normal(in, front), in.world_depth.w);
+		sun = sun_visibility_at(in.clip.xy, globals.pattern, in.world_depth.xyz, own_normal(in, front), in.world_depth.w);
 	}
 	var surface = read_surface(in, front);
 	let v = normalize(globals.camera.xyz - in.world_depth.xyz);

@@ -655,6 +655,39 @@ fn haze_takes_98_percent_at_the_visibility() {
 	}
 }
 
+/// The air is clear up to the start. From there on the haze takes what it would
+/// from the viewer on.
+#[test]
+fn haze_starts_where_it_is_told_to() {
+	let Some(gpu) = gpu() else { return };
+	let sky = Sky {
+		visibility: 100.0,
+		haze_start: 40.0,
+		ev100: 13.0,
+		..noon()
+	};
+	let light = SkyLight::new(&sky.sanitized());
+	let behind = light.drawn().color(Vec3::NEG_Z, Clouds::get().near_horizon);
+	let black = matte().base_color([0.0, 0.0, 0.0, 1.0]).unlit(true);
+	let seen_at = |distance: f32| {
+		let mut scene = Scene::new(gpu, Some(sky), Vec3::NEG_Z, 0.1);
+		scene.card(Vec3::NEG_Z * distance, Vec3::Z, distance, black.clone());
+		scene.middle()
+	};
+
+	for distance in [1.0, 20.0, 39.9] {
+		assert_eq!(seen_at(distance), Vec3::ZERO, "{distance} m");
+	}
+
+	for (distance, hidden) in [(140.0, 0.98), (90.0, 0.858_6), (50.0, 0.323_8)] {
+		let (seen, expected) = (seen_at(distance), behind * hidden);
+		assert!(
+			apart(seen, expected) < 0.03,
+			"{distance} m: {seen} is not {expected}"
+		);
+	}
+}
+
 /// What is far away fades into the glow beside the sun. The air close by has
 /// next to none of it, and as much of the sky's light as it is given.
 #[test]
