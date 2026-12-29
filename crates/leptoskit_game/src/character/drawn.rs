@@ -6,7 +6,10 @@ use std::sync::Arc;
 use leptoskit_3d::NodeId;
 
 use super::Character;
+use super::drawn_face::DrawnFace;
+use super::drawn_face::most_shapes;
 use crate::ecs::Entity;
+use crate::ecs::Time;
 use crate::ecs::hash::FastMap;
 use crate::interpolate::Interpolation;
 use crate::render3d::Mesh3d;
@@ -15,9 +18,6 @@ use crate::world::World;
 
 /// How high a face is, in legs.
 const FACE_HEIGHT: f32 = 0.26;
-/// A face that takes less of the picture's height than this is left alone. On a
-/// screen 1080 pixels high that is eleven, and an eye is one of them.
-const FACE_SEEN: f32 = 0.01;
 
 /// The scene nodes held in a pose, so that they can be let go when their
 /// characters are. A resource, there once
@@ -30,8 +30,8 @@ struct Held {
 	now: Vec<NodeId>,
 	/// Those of the frame before.
 	before: Vec<NodeId>,
-	/// The face each of them was last given, for those near enough to have one.
-	faces: FastMap<NodeId, Vec<f32>>,
+	/// The faces of those near enough to see.
+	faces: FastMap<NodeId, DrawnFace>,
 }
 
 /// Poses every drawn character's model in `scene`, which `sync` has just
@@ -46,6 +46,8 @@ pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut lepto
 	let alpha = world
 		.get::<Interpolation>()
 		.map_or(1.0, Interpolation::alpha);
+	// Faces come closer and go away in a game that is paused, too.
+	let seconds = world.get::<Time>().map_or(0.0, |time| time.unscaled_delta);
 
 	world.for_each_read::<(Entity, &Character, &Mesh3d)>(|(entity, character, mesh)| {
 		if let Some(node) = sync.model_node(entity)
@@ -55,10 +57,26 @@ pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut lepto
 			held.now.push(node);
 			let height = character.body().leg_length() * FACE_HEIGHT;
 
-			if mesh.visible && scene.share_of_view(node, height) >= FACE_SEEN {
-				let sent = held.faces.entry(node).or_default();
-				send_face(character, alpha, (node, sent), scene);
-			} else if held.faces.remove(&node).is_some() {
+			let most = if mesh.visible {
+				most_shapes(scene.share_of_view(node, height))
+			} else {
+				0
+			};
+
+			if most > 0 {
+				let rest = || character.body().shapes.iter().map(|shape| shape.rest);
+				held.faces
+					.entry(node)
+					.or_insert_with(|| DrawnFace::new(rest(), &character.body().eyelids));
+			}
+
+			let Some(face) = held.faces.get_mut(&node) else {
+				return;
+			};
+			draw_face(character, (alpha, seconds), (node, face), most, scene);
+
+			if most == 0 && (face.is_blank() || !mesh.visible) {
+				held.faces.remove(&node);
 				scene.release_shapes(node);
 			}
 		}
@@ -74,33 +92,31 @@ pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut lepto
 	}
 }
 
-/// Gives the model at a node what is new in its character's face since it was
-/// last `sent`, and returns how many shapes that was.
-fn send_face(
+/// Goes on by `seconds` with the `face` of the model at a node. It is `mix` of
+/// the way from the character's step before last to the last, and shows `most`
+/// of its shapes. Returns how many it had to send to the `scene`.
+fn draw_face(
 	character: &Character,
-	mix: f32,
-	(node, sent): (NodeId, &mut Vec<f32>),
+	(mix, seconds): (f32, f32),
+	(node, face): (NodeId, &mut DrawnFace),
+	most: usize,
 	scene: &mut leptoskit_3d::World,
 ) -> usize {
-	let shapes = &character.body().shapes;
+	let body = character.body();
+	let mut sent = 0;
 
-	if sent.is_empty() {
-		sent.extend(shapes.iter().map(|shape| shape.rest));
-	}
+	face.step(
+		|index| character.shape(index, mix),
+		(body.faintest_shape, most),
+		seconds,
+		|index, weight| {
+			let targets = &body.shapes[index].targets;
+			scene.shape_model(node, targets.iter().map(|target| (*target, weight)));
+			sent += 1;
+		},
+	);
 
-	let mut changed = 0;
-
-	for (index, (shape, sent)) in shapes.iter().zip(sent).enumerate() {
-		let weight = character.shape(index, mix);
-
-		if weight != *sent {
-			*sent = weight;
-			changed += 1;
-			scene.shape_model(node, shape.targets.iter().map(|target| (*target, weight)));
-		}
-	}
-
-	changed
+	sent
 }
 
 #[cfg(test)]
@@ -111,6 +127,7 @@ mod figure;
 mod tests {
 	use super::*;
 	use crate::character::Body;
+	use crate::character::BodyNames;
 	use crate::character::CharacterPlugin;
 	use crate::character::Cue;
 	use crate::character::Motion;
@@ -178,9 +195,26 @@ mod tests {
 			let node = self.sync.model_node(entity).unwrap();
 			let world = self.app.world();
 			let drawn = world.get::<DrawnCharacters>().unwrap();
-			let mut sent = drawn.0.borrow().faces[&node].clone();
+			let mut face = drawn.0.borrow().faces[&node].clone();
 			let character = world.get_component::<Character>(entity).unwrap();
-			send_face(character, 1.0, (node, &mut sent), &mut self.scene)
+			let all = usize::MAX;
+			draw_face(
+				character,
+				(1.0, 0.0),
+				(node, &mut face),
+				all,
+				&mut self.scene,
+			)
+		}
+
+		/// The weight a shape of someone's face is drawn with.
+		fn drawn_shape(&self, entity: Entity, name: &str) -> f32 {
+			let world = self.app.world();
+			let node = self.sync.model_node(entity).unwrap();
+			let shape = world.get_component::<Character>(entity).unwrap();
+			let shape = shape.body().shape_named(name).unwrap();
+			let drawn = world.get::<DrawnCharacters>().unwrap();
+			drawn.0.borrow().faces[&node].drawn(shape)
 		}
 
 		/// Whether anyone is drawn at `x`.
@@ -193,8 +227,12 @@ mod tests {
 	}
 
 	fn two_people(motions: [&'static str; 2]) -> (Rig, [Entity; 2]) {
+		two_people_named(motions, &BodyNames::default())
+	}
+
+	fn two_people_named(motions: [&'static str; 2], names: &BodyNames) -> (Rig, [Entity; 2]) {
 		let model = figure::figure(1.0);
-		let body = Arc::new(Body::new(&model).unwrap());
+		let body = Arc::new(Body::with_names(&model, names).unwrap());
 		let known = Arc::new(
 			Motions::new()
 				.with(&body, &Motion::new("stand"))
@@ -299,7 +337,8 @@ mod tests {
 				.translation
 				.z = away;
 			world.get_component_mut::<Camera3d>(camera).unwrap().fov_y = fov_y;
-			rig.frame();
+			// A face comes and goes softly.
+			(0..30).for_each(|_| rig.frame());
 			rig.is_shaped(0.4)
 		};
 		// The first frame puts the people where they are.
@@ -310,6 +349,32 @@ mod tests {
 		assert!(rig.is_shaped(0.0), "far away it has the model's own face");
 		assert!(look(&mut rig, 30.0, 0.2), "a telescope brings it back");
 		assert!(!look(&mut rig, 200.0, 0.2));
+	}
+
+	#[test]
+	fn a_model_says_how_faint_a_shape_may_be() {
+		for (names, expected) in [
+			(BodyNames::default(), 0.0),
+			(
+				BodyNames {
+					faintest_shape: 0.001,
+					..BodyNames::default()
+				},
+				0.004,
+			),
+		] {
+			let (mut rig, people) = two_people_named(["stand", "stand"], &names);
+			rig.put(people[1], 9.0);
+			rig.character(people[0]).set_blinking(false);
+			rig.character(people[0]).set_face("jawOpen", 0.004, 0.0);
+			rig.frame();
+			rig.frame();
+			let entity = people[0];
+			assert_eq!(rig.drawn_shape(entity, "jawOpen"), expected);
+			let world = rig.app.world();
+			let character = world.get_component::<Character>(entity).unwrap();
+			assert_eq!(character.face("jawOpen"), Some(0.004));
+		}
 	}
 
 	#[test]

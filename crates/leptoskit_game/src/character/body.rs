@@ -55,6 +55,11 @@ pub struct BodyNames {
 	/// they look up, and not at all with a round open mouth. Leave this empty
 	/// for a cartoon.
 	pub caps: Vec<ShapeCap>,
+	/// The least weight a shape of the face is drawn with. Nobody can see less
+	/// than the default of 0.005, but it takes the GPU as long as a whole one. A
+	/// recorded face has a little of nearly every shape, so raise this if many
+	/// of those are close to the camera at once.
+	pub faintest_shape: f32,
 }
 
 /// A helper bone in a limb. No motion moves it: it takes a share of the roll
@@ -140,6 +145,7 @@ impl Default for BodyNames {
 				})
 				.collect(),
 			caps: ShapeCap::of_eyes(),
+			faintest_shape: 0.005,
 		}
 	}
 }
@@ -202,6 +208,7 @@ pub struct Body {
 	/// Those of [`Self::shapes`] that shut its eyes.
 	pub(super) eyelids: Vec<usize>,
 	pub(super) caps: Vec<Cap>,
+	pub(super) faintest_shape: f32,
 	/// From the model's space to the one the hips sit in.
 	pub(super) below_hips: Mat4,
 	/// The turn of [`Self::below_hips`].
@@ -294,6 +301,7 @@ impl Body {
 				.iter()
 				.filter_map(|cap| Cap::find(&shapes, cap))
 				.collect(),
+			faintest_shape: names.faintest_shape,
 			shapes,
 			bones,
 			below_hips: above_hips.inverse(),

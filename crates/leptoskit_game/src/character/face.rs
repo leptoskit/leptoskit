@@ -394,6 +394,7 @@ mod tests {
 		run(&mut face, 0.0, 0.5);
 		face.set(0, 0.0, 0.2);
 		let way = run(&mut face, 0.0, 0.5);
+		assert!(way[1] > 0.3, "it lets go softly: {}", way[1]);
 		assert_eq!(way[29], 0.0);
 		assert!(face.set.is_empty());
 	}
