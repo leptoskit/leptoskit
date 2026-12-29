@@ -2,9 +2,9 @@
 
 Anyone using your app has to trust that the code running it is the code you published. When your repository is public, leptoskit lets them check that for themselves.
 
-You build your backend from a commit on GitHub with `leptoskit verify build`; anyone else runs `leptoskit verify reproduce` to fetch that commit, rebuild it, and compare the result with your executable byte for byte. A reviewer, or a coding agent they point at your repository, then knows the code they read is the code you shipped.
+You build your backend and web assets from a commit on GitHub with `leptoskit verify build` (or your native Wasm guest with `leptoskit verify guest-build`); anyone else runs `leptoskit verify reproduce` to fetch that commit, rebuild it, and compare the result byte for byte. You can also audit source code for obfuscation or undeclared tracking with `leptoskit verify audit`, verify a live HTTPS origin with `leptoskit verify live`, and pair your deployment with **LeptosKit Cloud** platform-witnessed attestations (`[cloud.verify]`).
 
-This page covers backend executables built for Linux, and the websites and APIs that serve them. The commands run on macOS and Linux; building and reproducing need Docker or Podman. They prove what a release contains and which origins you approve to serve it; they do not prove which executable a live server is running, and they say nothing about whether the code is safe.
+This page covers Linux backend executables, full-stack websites and APIs, native WebAssembly guests, and verifiable LeptosKit Cloud deployments. The CLI commands run on macOS and Linux (with `verify audit` also running on Windows); containerized builds and reproduction need Docker or Podman. Every check states explicitly what it proved and what remains a trust assumption—reproducible builds and audits never prove that a program is bug-free.
 
 ## Building a backend people can verify
 
@@ -85,11 +85,11 @@ Create a key once, and publish its public half in your repository, for example i
 leptoskit verify keygen --out deployment.key
 ```
 
-Keep `deployment.key` out of your repository. Write a policy listing every origin and the releases `verify build` produced:
+Keep `deployment.key` out of your repository. Write a policy listing every origin and the releases `verify build` produced. Format version `1` covers backend releases; version `2` adds `releases[].backend` (`descriptor_sha256`, `engine_image_id`); version `3` adds optional `releases[].frontend`, `releases[].capabilities_sha256`, `releases[].api_spec_sha256`, and top-level `transparency` log binding:
 
 ```json
 {
-	"format_version": 1,
+	"format_version": 3,
 	"kind": "leptoskit-deployment-policy",
 	"repository": "https://github.com/example/app",
 	"deployment": "production",
@@ -101,13 +101,26 @@ Keep `deployment.key` out of your repository. Write a policy listing every origi
 		{
 			"commit": "1234567890123456789012345678901234567890",
 			"inventory_sha256": "<the inventory SHA-256 verify build printed>",
-			"executable_sha256": "<the executable SHA-256 verify build printed>"
+			"executable_sha256": "<the executable SHA-256 verify build printed>",
+			"frontend": {
+				"assets_root_sha256": "<FrontendAssetManifest::root_sha256()>",
+				"manifest_sha256": "<FrontendAssetManifest::canonical_sha256()>",
+				"asset_count": 4
+			},
+			"api_spec_sha256": "<optional SHA-256 of lk rpc spec JSON>",
+			"capabilities_sha256": "<CapabilityManifest::canonical_sha256()>"
 		}
-	]
+	],
+	"transparency": {
+		"log_origin": "https://log.example.com",
+		"tree_size": 1,
+		"leaf_index": 0,
+		"root_hash": "<64-hex RFC 6962 Merkle root>"
+	}
 }
 ```
 
-Times are Unix seconds. Increase `sequence` every time you sign a new policy, and keep the expiry short, a month or so, so a policy you have replaced stops working on its own. Origins are written exactly as `https://host`, with a port only when it isn't 443. Sign it and serve the result at `/.well-known/leptoskit/deployment.json` on every origin it lists:
+Times are Unix seconds. Increase `sequence` every time you sign a new policy, and keep the expiry short, a month or so, so a policy you have replaced stops working on its own. Origins are written exactly as `https://host`, with a port only when it isn't 443. Sign it as a DSSE envelope and serve the result at `/.well-known/leptoskit/deployment.json` on every origin it lists:
 
 ```sh
 leptoskit verify sign --policy policy.json --key deployment.key --out deployment.json
@@ -120,7 +133,8 @@ leptoskit verify deployment \
   --origin https://example.com \
   --key <public key from the repository> \
   --repository https://github.com/example/app \
-  --state example-production.json
+  --state example-production.json \
+  --json
 ```
 
 The check fetches the policy over HTTPS and refuses it unless your key signed it, it names that repository and origin, and it has not expired. `--state` remembers the newest policy seen, so a later check refuses an older or conflicting one. The output lists the approved releases with their inventory SHA-256, which is the authenticated digest `verify reproduce` needs.
@@ -129,73 +143,200 @@ A policy is your signed statement about what your origins serve. On its own, it 
 
 ## Quick start: configure full-stack verification
 
-Setting up keys, origins, capability declarations, and auditability rules by hand is repetitive. `leptoskit verify init` scaffolds a `[verify]` section in `leptoskit.toml` and generates a local signing key pair:
+Setting up keys, origins, capability declarations, and auditability rules by hand is repetitive. `leptoskit verify init` scaffolds `[verify]` and `[verify.capabilities]` in `leptoskit.toml` and writes a new Ed25519 signing key outside version control:
 
 ```sh
 leptoskit verify init \
   --repository https://github.com/example/app \
-  --origin https://example.com
+  --origin https://example.com \
+  --key-out ~/.config/leptoskit/app-deploy.key \
+  --tracking none
 ```
 
-This adds a `[verify]` and `[verify.capabilities]` block to `leptoskit.toml`, writes the private signing key outside version control, and prints the public key to commit in your repository. On web, iOS, Android, macOS, Windows, Linux, the terminal, browser extensions, and experimental HarmonyOS, Meta Quest, and Wear OS / watchOS targets, `[verify.capabilities]` declares your tracking policy (`none`, `first-party`, or `third-party`), allowed egress hosts, and secret names so users and coding agents can compare declared behavior against the source code.
+Pass `--origin` more than once for multiple canonical HTTPS origins, `--deployment <name>` (default `"production"`), `--builder-image <image@sha256:...>` to pin a custom builder, and `--dry-run` to preview the generated TOML without writing `leptoskit.toml`.
+
+A complete `[verify]` and `[lint]` setup in `leptoskit.toml` looks like this (see [Configuration](03-configuration.md#verify) for every key):
+
+```toml
+[verify]
+repository = "https://github.com/example/app"
+deployment = "production"
+origins = ["https://example.com"]
+deployment_keys = ["<64-hex-ed25519-public-key>"]
+# Optional: independent rebuild reviewers and pinned images
+# approvers = ["<64-hex-ed25519-public-key>"]
+# threshold = 1
+# builder_image = "docker.io/library/rust@sha256:<64-hex>"
+# runtime_image = "<image>@sha256:<64-hex>"
+
+[verify.transparency_log]
+origin = "https://log.example.com"
+public_key = "<64-hex-ed25519-public-key>"
+required = true
+
+[verify.capabilities]
+# Allowed values: "none" | "first_party_consent" | "first_party" | "third_party"
+tracking = "none"
+# Canonical https://host[:port] origins the browser may contact (mapped to CSP connect-src)
+egress = ["https://api.example.com"]
+cookies = ["session"]
+local_storage = []
+sri = true
+strict_csp = true
+receipts = true
+
+[verify.capabilities.secrets]
+DATABASE_URL = "Primary Postgres database connection string"
+STRIPE_KEY = "Server-side billing API key"
+
+[lint]
+markup = "builder"
+auditability = "strict"
+```
+
+Across web, iOS, Android, macOS, Windows, Linux, the terminal, browser extensions, and experimental HarmonyOS, Meta Quest, and Wear OS / watchOS targets, `[verify.capabilities]` declares your tracking posture (`none`, `first_party_consent`, `first_party`, or `third_party`), browser egress origins, cookies, `localStorage` keys, and secret names with human-readable purposes so users and coding agents can check declared behavior against the source code.
+
+## Serve well-known verification routes, SRI, CSP, and signed receipts
+
+To let external verifiers inspect your live deployment, mount the well-known verification routes, strict CSP header, Subresource Integrity (`integrity="sha384-..."`), and optional RFC 9421 / RFC 9530 signed HTTP receipts in your Axum server (`leptoskit` with features `["server", "codepush"]`):
+
+```rust,no_run
+use std::collections::BTreeMap;
+
+use leptoskit::codepush::ed25519_dalek::SigningKey;
+use leptoskit::codepush::verify::{FrontendAssetEntry, FrontendAssetManifest};
+use leptoskit::config::LeptoskitConfig;
+use leptoskit::server::axum::{Router, middleware::from_fn_with_state};
+use leptoskit::server::{
+	ReceiptSigner, VerificationAssets, signed_receipts_middleware, strict_csp_layer,
+	verification_router,
+};
+use leptoskit::web::ShellOptions;
+
+fn wire_verification(
+	api_routes: Router,
+	config: &LeptoskitConfig,
+	signing_key: SigningKey,
+	commit: &str,
+	assets: BTreeMap<String, Vec<u8>>,
+) -> Result<(Router, ShellOptions), Box<dyn std::error::Error>> {
+	let verify = config.verify.as_ref().ok_or("missing [verify] in leptoskit.toml")?;
+	let repository = verify.repository.as_deref().ok_or("missing [verify].repository")?;
+
+	// Build FrontendAssetManifest and the matching SRI map for ShellOptions.
+	let mut entries = BTreeMap::new();
+	let mut sri_digests = BTreeMap::new();
+	for (path, bytes) in assets {
+		let entry = FrontendAssetEntry::from_bytes(&bytes, None);
+		sri_digests.insert(path.clone(), entry.sri_sha384.clone());
+		entries.insert(path, entry);
+	}
+	let asset_manifest = FrontendAssetManifest::new(entries);
+
+	let verify_assets = VerificationAssets::new()
+		.with_deployment_policy_file("deployment.json")?
+		.with_assets_manifest(&asset_manifest)?
+		.with_capabilities_from_config(&verify.capabilities, repository, commit)?;
+	// Optional: chain `.with_transparency_json(json)` and `.with_cloud_attestation_json(json)`.
+
+	let signer = ReceiptSigner::new(signing_key, commit);
+	let router = Router::new()
+		.merge(api_routes.layer(from_fn_with_state(signer, signed_receipts_middleware)))
+		.merge(verification_router(verify_assets))
+		.layer(strict_csp_layer(&verify.capabilities, None)?);
+
+	// Emit integrity="sha384-..." crossorigin="anonymous" on SSR CSS/JS/Wasm tags.
+	let shell = ShellOptions::from_env().integrity_map(sri_digests);
+	Ok((router, shell))
+}
+```
+
+- `verification_router` serves every configured `/.well-known/leptoskit/{deployment,assets,capabilities,transparency,cloud-attestation}.json` with `Content-Type: application/json`, `Cache-Control: no-store`, and `X-Content-Type-Options: nosniff`.
+- `strict_csp_layer` locks `default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `style-src 'self'`, `img-src 'self' data:`, `font-src 'self' data:`, `object-src 'none'`, `frame-ancestors 'none'`, and `connect-src 'self'` plus every origin in `[verify.capabilities].egress`. Keep server-only APIs (such as server-side Stripe calls) out of `[verify.capabilities].egress` if browsers do not call them directly; on LeptosKit Cloud, restrict server-side outbound IPs separately with `[cloud.verify].egress_allowlist`.
+- Pass `None` as the nonce argument to `strict_csp_layer` when your app emits no inline scripts (the recommended default). If your app requires per-request inline nonces, generate a fresh nonce per HTTP response and pair `strict_csp_from_capabilities(&verify.capabilities, Some(&nonce))` with `ShellOptions::csp_nonce(&nonce)` rather than reusing one static nonce at startup.
 
 ## Check a live website and audit its source
 
-A reviewer or coding agent needs a single command to inspect both what a live site serves and whether the public repository hides behavior behind opaque code.
+A reviewer or coding agent needs one command to inspect what a live site serves and one command to check whether the public repository hides behavior behind opaque code.
 
-To verify a live web deployment's signed policy, frontend asset manifest, capability manifest, transparency checkpoint, and optional signed HTTP receipts:
+To verify a live web deployment's signed policy, transparency log proofs, frontend asset bytes, capability manifest, HTML CSP/SRI posture, and optional nonce-bound signed HTTP receipts:
 
 ```sh
-leptoskit verify live \
-  --origin https://example.com \
-  --key <public-key-hex> \
+leptoskit verify live https://example.com \
+  --key <64-hex-ed25519-public-key> \
   --repository https://github.com/example/app \
-  --state example-live.json \
+  --state ~/.config/leptoskit/example-live.json \
+  --transparency-key <64-hex-log-public-key> \
+  --receipt-path /api/health \
   --json
 ```
 
-`leptoskit verify live` runs on macOS and Linux against any HTTPS web deployment serving `/.well-known/leptoskit/*`. It fails closed on expired policies, sequence rollback, split-view transparency checkpoints, or hash mismatches between fetched frontend assets and the signed manifest. On an ordinary browser session, SRI hashes and strict CSP help detect altered scripts, while an installed browser extension can inspect the same origin evidence independently; browser sessions still trust the browser itself.
+Notice the target origin is a **positional argument** (not `--origin`). Omit `--key` inside a project checkout to read `[verify].deployment_keys` from `leptoskit.toml`. Optional flags include `--receipt-key <HEX>` (when API receipts use a different key than `--key`), `--allow-http` and `--policy-origin <https://...>` for local loopback testing, and `--json` for machine-readable output.
 
-To check a public repository for patterns that obscure auditing — such as undeclared network egress, `eval` or dynamic script execution, obfuscated string literals, inline JS/Wasm bridges, or undeclared tracking SDKs — run:
+`leptoskit verify live` runs on macOS and Linux against any HTTPS web deployment serving `/.well-known/leptoskit/*`. It fails closed on expired policies, sequence rollback, split-view transparency checkpoints, hash mismatches between fetched frontend assets and the signed manifest, or invalid HTTP receipts. On an ordinary browser session, SRI hashes and strict CSP help detect altered scripts, while an installed browser extension built with `leptoskit_extension::verify::verify_origin_evidence` can inspect origin evidence independently; ordinary browser sessions still trust the browser itself.
+
+To check a public repository for capability contradictions (such as linking analytics crates while claiming `tracking = "none"`) and patterns that obscure auditing — `eval`, opaque inline JS, unpinned external scripts, raw secret env reads, response cloaking, or networked `build.rs` scripts — run:
 
 ```sh
-leptoskit verify audit --json
+leptoskit verify audit . --json
+leptoskit verify audit . --fail-on-dubious
 ```
 
-`verify audit` runs locally on macOS, Linux, and Windows across your workspace and reports each finding with its file path, line, and rule name. A passing audit does not prove the code is bug-free; it flags constructs that prevent reviewers or agents from inspecting what the app does.
+`verify audit` runs locally on macOS, Linux, and Windows (path defaults to `.`), evaluates all six anti-obfuscation rules at `strict` level (see [Linting](23-linting.md#verification--anti-obfuscation-rules)), and reports a verdict of `Clean`, `Warnings`, or `Dubious` with a score out of 100. Pass `--fail-on-dubious` or `--fail-on-warnings` in CI. A passing audit does not prove the code is bug-free; it flags constructs that prevent reviewers or agents from inspecting what the app does.
+
+Coding agents connected to `lk mcp serve` or `lk mcp http` can run the same checks directly via the `verify_live_site`, `verify_deployment_policy`, `audit_project_safety`, and `verify_receipt` MCP tools.
 
 ## Reproducible native Wasm guest builds
 
-Desktop and mobile apps run your UI inside a Wasm guest. To prove that the guest bundle matches a public commit — and so an installed Linux GTK 4, iOS, or Android host can pin approver keys and plugin allowlists before loading it — build the guest inside an offline container:
+Desktop and mobile apps run your UI inside a Wasm guest. To build a deterministic `wasm32-unknown-unknown` guest inside an offline digest-pinned container — so independent reviewers can match the exact `.wasm` bytes before running `leptoskit codepush approve` — run:
 
 ```sh
 leptoskit verify guest-build \
-  --recipe guest-recipe.json \
-  --out guest-release
+  --repository https://github.com/example/app \
+  --commit 1234567890123456789012345678901234567890 \
+  --builder-image docker.io/library/rust@sha256:ed2c95ca377d6571b124b05e75e01207973ded639dce7d5542eb7bcd797e32aa \
+  --package my_app_app \
+  --out guest-release \
+  --json
 ```
 
-`verify guest-build` runs on macOS and Linux with Docker or Podman. It exports the commit, vendors dependencies, compiles `wasm32-unknown-unknown` twice with networking disabled, and fails if the two builds differ by a single byte. On Linux desktop hosts with `[codepush.provenance]` configured, the host verifies the guest's provenance, displays verification status in native chrome outside the guest UI tree, and blocks runtime plugins that are not on the host's allowlist. macOS, Windows, iOS, Android, terminal, browser extension, HarmonyOS, Meta Quest, and Wear OS / watchOS targets share the same Wasm guest policy model, with host-enforced verification chrome currently implemented on Linux GTK 4 and code push source approvals enforced on iOS and Android.
+Optional flags: `--feature <NAME>` (repeatable), `--no-default-features`, `--rustflag <FLAG>` (repeatable), `--checkout <PATH>` (read the commit from a local clone), and `--engine docker|podman`.
 
-## Verifiable deployments on LeptosKit Cloud
+`verify guest-build` runs on macOS and Linux with Docker or Podman. It exports the Git commit cleanly (refusing symlinks and submodules), vendors dependencies from `Cargo.lock`, compiles `wasm32-unknown-unknown` twice with `--network none`, requires identical bytes across both builds, and writes `guest-release/bundle/app.wasm` and `guest-release/guest-manifest.json`.
 
-When you deploy to LeptosKit Cloud, the platform itself can witness what it built and deployed rather than relying only on self-reported app metadata. Enable platform verification in `leptoskit.toml`:
+How host enforcement works across platforms:
+
+- **iOS & Android:** Generated hosts enforce `[codepush.provenance]` independent source approvals before downloading and on every launch (see [Code Push](05-code-push.md#requiring-source-approvals)).
+- **Linux, Windows & terminal desktop runners:** Generated Rust desktop runners accept `codepush.enabled = true` **only** when `[codepush.provenance]` and `codepush.public_keys` are configured; they pin the host provenance constants and enforce `WasmHost::set_plugin_policy` strictly from the plugins allowed in `[native].plugins` (blocking any undeclared plugin across guest reloads). On Linux GTK 4, `leptoskit_gtk::verification` renders a host-owned verification bar outside the guest UI tree. Automatic background OTA downloads remain mobile-only for now.
+- **macOS:** Generated AppKit hosts do not run automatic code push checks or host-owned verification chrome yet.
+- **Web & browser extensions:** Code push is disabled on web and forbidden on browser extensions (extension stores prohibit remote executable updates). Extensions can independently inspect remote origin evidence via `leptoskit_extension::verify`.
+- **HarmonyOS, Meta Quest & Wear OS / watchOS (experimental):** Share the typed capability model; host-enforced provenance chrome is not implemented on these experimental targets yet.
+
+## Verifiable deployments on LeptosKit Cloud (recommended)
+
+When you deploy to [LeptosKit Cloud](41-leptoskit-cloud.md#verifiable-deployments-recommended), the platform itself can witness what it built and deployed rather than relying only on self-reported app metadata. Enabling `[cloud.verify]` is **opt-in (`enabled = false` by default)** and is the **expected and recommended production setup** for open-source and high-trust apps on LeptosKit Cloud:
 
 ```toml
+[cloud]
+project = "my-app"
+region = "eu-central"
+
 [cloud.verify]
 enabled = true
-mode = "witnessed"
+mode = "witnessed" # "standard" | "witnessed" | "confidential"
 repository = "https://github.com/example/app"
 require_reproducible = true
 egress_allowlist = ["203.0.113.0/24"]
+transparency_log = true
 ```
 
-With `[cloud.verify]` enabled:
+With `[cloud.verify]` enabled in `"witnessed"` mode:
 
-- The cloud build worker signs an in-toto SLSA provenance statement and a platform witness attestation tying the public commit to the deployed image digest and frontend manifest.
-- The cloud edge serves `/.well-known/leptoskit/cloud-attestation.json` and RFC 6962 transparency proofs independently of your application code.
-- The cluster runtime enforces your public CIDR `egress_allowlist` via `NetworkPolicy` and pins pod admission to exact attested image digests.
+- The cloud build worker builds directly from your public `repository`, enforces deterministic double-build checks when `require_reproducible = true`, and signs an in-toto SLSA v1 provenance statement plus a platform witness attestation tying the commit to the deployed image digest and frontend manifest.
+- The cloud edge serves `/.well-known/leptoskit/cloud-attestation.json` and RFC 6962 Merkle transparency proofs independently of your application code (so app code cannot forge or silence the witness).
+- The cluster runtime enforces your public CIDR `egress_allowlist` via Kubernetes `NetworkPolicy` (separate from browser `[verify.capabilities].egress` HTTPS origins) and pins pod admission to exact attested image digests.
 
-Platform-witnessed mode raises trust from the app publisher to the LeptosKit Cloud operator. To remove trust in the cloud host operator as well, confidential deployments pair hardware-isolated TEE nodes (AMD SEV-SNP, Intel TDX, or Contrast) with TCP TLS pass-through (`IngressRouteTCP`), interactive-exec admission blocks, and hardware-rooted Remote Attestation TLS (RA-TLS) session verification. Hardware-attested confidential clusters require TEE-capable nodes and are not active on standard shared clusters until provisioned on verified hardware.
+Platform-witnessed mode raises trust from the app publisher to the LeptosKit Cloud operator. To remove trust in the cloud host operator as well, `mode = "confidential"` targets hardware-isolated TEE nodes (AMD SEV-SNP, Intel TDX, or Contrast) with TCP TLS pass-through (`IngressRouteTCP`), interactive `exec` admission blocks, and hardware-rooted Remote Attestation TLS (RA-TLS) session verification. Hardware-attested confidential clusters require TEE-capable nodes and are not active on standard shared clusters until provisioned on verified hardware.
 
 ## Checking a backend bundle
 

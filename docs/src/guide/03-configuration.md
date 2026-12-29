@@ -236,7 +236,7 @@ Each package id segment starts with an ASCII letter and contains only ASCII lett
 
 ### `[codepush.provenance]`
 
-Set it to make the iOS and Android apps install only code push releases that enough independent approvers rebuilt from your public GitHub source. [Requiring source approvals](05-code-push.md#requiring-source-approvals) walks through it.
+Set it to require independent source approvals from your public GitHub repository. Generated iOS and Android apps check approvals before download and on every launch; generated Linux, Windows, and terminal runners require `[codepush.provenance]` whenever `codepush.enabled = true` and enforce `WasmHost::set_plugin_policy` from `[native].plugins`. [Requiring source approvals](05-code-push.md#requiring-source-approvals) walks through it.
 
 | Key          | Meaning                                                                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -329,11 +329,20 @@ region = "eu-central"
 
 [cloud.database]
 size = "shared"
-backups = "daily"
+backups = "daily" # "daily" or "continuous"
 
 [cloud.storage.buckets.uploads]
 public = false
 max_size_gb = 20
+
+# Recommended production setup on LeptosKit Cloud (opt-in; enabled = false by default)
+[cloud.verify]
+enabled = true
+mode = "witnessed" # "standard" | "witnessed" | "confidential"
+repository = "https://github.com/example/notes"
+require_reproducible = true
+egress_allowlist = ["203.0.113.0/24"]
+transparency_log = true
 
 [cloud.environments.production]
 size = "s"
@@ -342,15 +351,89 @@ max = 3
 sleep = "never"
 ```
 
-| Key                              | Default                                                | Meaning                                                                                                                                                                               |
-| -------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project`                        | none                                                   | Linked cloud project slug; written automatically by `lk cloud launch` or `lk cloud link`.                                                                                             |
-| `organization`                   | personal org                                           | Organization slug; omit to target your personal organization.                                                                                                                         |
-| `url`                            | hosted cloud                                           | Custom control-plane origin (`https://…`), for self-hosted control planes.                                                                                                            |
-| `region`                         | cloud default                                          | Deployment region slug (for example `"eu-central"`).                                                                                                                                  |
-| `[cloud.database]`               | `size = "shared"`, `backups = "daily"`                 | Managed Postgres size (`"shared"`, `"s"`, `"m"`, `"l"`) and backup schedule (`"off"`, `"daily"`).                                                                                     |
-| `[cloud.storage.buckets.<name>]` | none                                                   | Declares an application object-storage bucket (`public = true \| false`, optional positive `max_size_gb`).                                                                            |
-| `[cloud.environments.<name>]`    | `size = "xs"`, `min = 1`, `max = 1`, `sleep = "never"` | Per-environment process sizing, replica bounds (`max` up to 20), scale-to-zero (`"when-idle"` requires `min = 0`), custom domains, and per-service overrides under `services.<name>`. |
+| Key                              | Default                                          | Meaning                                                                                                                                                                                                                |
+| -------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project`                        | none                                             | Linked cloud project slug; written automatically by `lk cloud launch` or `lk cloud link`.                                                                                                                              |
+| `organization`                   | personal org                                     | Organization slug; omit to target your personal organization.                                                                                                                                                          |
+| `url`                            | hosted cloud                                     | Custom control-plane origin (`https://…`), for self-hosted control planes.                                                                                                                                             |
+| `region`                         | cloud default                                    | Deployment region slug (for example `"eu-central"`).                                                                                                                                                                   |
+| `context`                        | app / workspace root                             | Relative directory packed as the container build context (for example `"../.."` in a monorepo).                                                                                                                        |
+| `dockerfile`                     | `Dockerfile`                                     | Relative path to a custom `Dockerfile` inside the build context.                                                                                                                                                       |
+| `[cloud.database]`               | `size = "shared"`, `backups = "daily"`           | Managed Postgres size (`"shared"`, `"s"`, `"m"`, `"l"`) and backup schedule (`"daily"` or `"continuous"`).                                                                                                             |
+| `[cloud.storage.buckets.<name>]` | none                                             | Declares an application object-storage bucket (`public = true \| false`, optional positive `max_size_gb`).                                                                                                             |
+| `[cloud.verify]`                 | `enabled = false`, `mode = "witnessed"`          | **Recommended for production Cloud apps (opt-in).** Enables platform-witnessed SLSA v1 builds, edge attestations, `require_reproducible`, public CIDR `egress_allowlist`, and `transparency_log` (default `true`).     |
+| `[cloud.test_mcp]`               | disabled                                         | Per-environment Test & Seeding MCP limits (`allowed_domains`, `max_active_users`, `max_ttl_minutes`, `rpc_bridge`, and `[cloud.test_mcp.production]`).                                                                 |
+| `[cloud.environments.<name>]`    | `size = "xs"`, `min = 0` (`1` with live queries) | Per-environment process sizing, replica bounds (`max` up to 20), scale-to-zero (`sleep = "when-idle"` requires `min = 0`; defaults to match `min`), custom domains, and per-service overrides under `services.<name>`. |
+
+## `[verify]`
+
+Declares reproducible release identity, trusted signing keys, transparency log anchoring, and behavioral capabilities for [Verifying a release](30-verifying-releases.md). Generate the initial table with `leptoskit verify init`.
+
+```toml
+[verify]
+repository = "https://github.com/example/app"
+deployment = "production"
+origins = ["https://example.com"]
+deployment_keys = ["<64-hex-ed25519-public-key>"]
+# approvers = ["<64-hex-ed25519-public-key>"]
+# threshold = 1
+# builder_image = "docker.io/library/rust@sha256:<64-hex>"
+# runtime_image = "<image>@sha256:<64-hex>"
+
+[verify.transparency_log]
+origin = "https://log.example.com"
+public_key = "<64-hex-ed25519-public-key>"
+required = true
+
+[verify.capabilities]
+tracking = "none" # "none" | "first_party_consent" | "first_party" | "third_party"
+egress = ["https://api.example.com"]
+cookies = []
+local_storage = []
+sri = true
+strict_csp = true
+receipts = false
+
+[verify.capabilities.secrets]
+DATABASE_URL = "Primary Postgres database connection string"
+```
+
+| Key                         | Default                                                                    | Meaning                                                                                                                                                                |
+| --------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repository`                | none                                                                       | Canonical public GitHub repository (`https://github.com/<owner>/<repo>`).                                                                                              |
+| `deployment`                | `"production"`                                                             | Deployment identifier such as `"production"` or `"staging"`.                                                                                                           |
+| `origins`                   | `[]`                                                                       | Canonical `https://host[:port]` origins serving this deployment.                                                                                                       |
+| `deployment_keys`           | `[]`                                                                       | 64-hex Ed25519 public keys authorized to sign `deployment.json`.                                                                                                       |
+| `approvers`                 | `[]`                                                                       | 64-hex Ed25519 public keys of independent rebuild reviewers (distinct from `deployment_keys`).                                                                         |
+| `threshold`                 | `0`                                                                        | Minimum distinct `approvers` required when `approvers` is non-empty.                                                                                                   |
+| `builder_image`             | none                                                                       | Digest-pinned OCI builder image (`<image>@sha256:<64 hex>`).                                                                                                           |
+| `runtime_image`             | none                                                                       | Digest-pinned OCI runtime base image (`<image>@sha256:<64 hex>`).                                                                                                      |
+| `[verify.transparency_log]` | none                                                                       | Public RFC 6962 log anchor (`origin`, `public_key`, `required = true`).                                                                                                |
+| `[verify.capabilities]`     | `tracking = "none"`, `sri = true`, `strict_csp = true`, `receipts = false` | Machine-verifiable privacy/security contract (`tracking`, `egress`, `cookies`, `local_storage`, `secrets` map of `NAME = "purpose"`, `sri`, `strict_csp`, `receipts`). |
+
+## `[lint]`
+
+Controls `leptoskit lint` syntax, accessibility, and anti-obfuscation checks (see [Linting](23-linting.md)).
+
+```toml
+[lint]
+markup = "builder" # "builder" (default) | "view" | "any"
+auditability = "strict" # optional: "standard" (warn) | "strict" (deny)
+clippy = true
+exclude = ["tests/fixtures/**"]
+
+[lint.rules]
+component_attribute = "deny"
+markup_style = "deny"
+```
+
+| Key            | Default     | Meaning                                                                                                                                                  |
+| -------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `markup`       | `"builder"` | Enforces typed builder calls (`"builder"`), `view!` macro (`"view"`), or either (`"any"`).                                                               |
+| `auditability` | none        | Preset enabling all six anti-obfuscation rules at `"standard"` (`warn`) or `"strict"` (`deny`). `leptoskit verify audit` always evaluates them strictly. |
+| `clippy`       | `true`      | Runs `cargo clippy` alongside LeptosKit lint rules (`--no-clippy` skips it for one run).                                                                 |
+| `exclude`      | `[]`        | Relative glob patterns skipped by LeptosKit lint rules.                                                                                                  |
+| `[lint.rules]` | per-rule    | Per-rule level (`"allow"`, `"warn"`, `"deny"`) across all 13 rules (7 UI/builder + 6 anti-obfuscation).                                                  |
 
 ## Using the configuration from Rust
 

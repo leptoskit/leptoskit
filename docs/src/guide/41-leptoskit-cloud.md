@@ -79,7 +79,7 @@ url = "http://127.0.0.1:8080"
 
 ## Day-to-day commands
 
-Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`, and `-e / --environment <name>` (defaulting to `production`).
+Every `lk cloud` subcommand accepts `--json`, `--url <origin>`, `--org <slug>`, `--project <slug>`, and `-e / --environment <name>` (alias `--env`, defaulting to `production`).
 
 <!-- {=cloudCommands} -->
 
@@ -305,7 +305,7 @@ It never replaces a logo, and once someone removes the project's logo a deploy d
 
 ## Configuring `[cloud]` in `leptoskit.toml`
 
-Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, or object storage buckets:
+Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, object storage buckets, or platform-witnessed verification:
 
 ```toml
 [cloud]
@@ -315,7 +315,7 @@ region = "eu-central"
 
 [cloud.database]
 size = "shared" # shared Postgres; larger sizes ("s", "m", "l") are dedicated
-backups = "daily" # "off" or "daily"
+backups = "daily" # "daily" or "continuous"
 
 [cloud.storage.buckets.uploads]
 public = false
@@ -343,6 +343,46 @@ sleep = "when-idle"
 With `sleep = "when-idle"`, your app stops when nobody uses it and the next request starts it again. Each deployment starts it once too, so a version that can't start fails the deployment instead of your first visitor, and the version before it stays live.
 
 Every key in `[cloud]` is optional. Without `[cloud.environments.production]`, new apps start with a single `xs` process. See [Configuration](03-configuration.md#cloud) for the full schema reference.
+
+## Verifiable deployments (recommended)
+
+For production apps on LeptosKit Cloud — especially open-source apps or apps handling sensitive user data — enabling `[cloud.verify]` alongside `[verify]` and `[lint] auditability = "strict"` is the **expected and recommended setup**. It is **opt-in** (`enabled = false` by default) so existing projects are not changed silently.
+
+```toml
+[cloud.verify]
+enabled = true
+mode = "witnessed" # "standard" | "witnessed" | "confidential"
+repository = "https://github.com/example/notes"
+require_reproducible = true
+egress_allowlist = ["203.0.113.0/24"]
+transparency_log = true
+
+[verify]
+repository = "https://github.com/example/notes"
+deployment = "production"
+origins = ["https://notes.example.com"]
+deployment_keys = ["<64-hex-ed25519-public-key>"]
+
+[verify.capabilities]
+tracking = "none" # "none" | "first_party_consent" | "first_party" | "third_party"
+egress = []
+sri = true
+strict_csp = true
+receipts = true
+
+[lint]
+markup = "builder"
+auditability = "strict"
+```
+
+What LeptosKit Cloud adds on top of self-signed deployment policies:
+
+1. **Platform-witnessed builds & SLSA v1 provenance:** the cloud build worker builds from your public `repository`, checks deterministic double-build reproducibility when `require_reproducible = true`, and signs a DSSE witness attestation binding the commit to the deployed image digest and frontend manifest.
+2. **Edge-owned attestation & transparency log:** LeptosKit Cloud serves `/.well-known/leptoskit/cloud-attestation.json` and RFC 6962 Merkle transparency proofs from the platform edge, outside your application's control.
+3. **Cluster egress & admission enforcement:** when `egress_allowlist` lists public CIDRs, Kubernetes `NetworkPolicy` replaces open internet egress with only those prefixes, and admission pins pods to exact attested image digests.
+4. **Path to hardware attestation (`mode = "confidential"`):** schedules workloads onto confidential TEE nodes (AMD SEV-SNP, Intel TDX, or Contrast) behind TCP TLS pass-through (`IngressRouteTCP`), blocks `pods/exec`, and binds the active TLS session to hardware quotes via RA-TLS (available only on provisioned TEE clusters).
+
+Run `lk lint --deny-warnings` and `lk verify audit . --fail-on-dubious` before `lk deploy`, then verify the live origin with `lk verify live`. See [Verifying a release](30-verifying-releases.md) for the full workflow and Axum `verification_router` wiring.
 
 ## Deploying from AI agents with `lk mcp`
 

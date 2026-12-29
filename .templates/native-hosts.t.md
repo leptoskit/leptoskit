@@ -12,8 +12,13 @@ reader; a labelled `Vector` is an accessible image and `Rive` can be
 decorative. Generated Linux, Windows, and terminal apps use the full Rust backends
 and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async`
 flavours); app-owned `Service` plugins still require explicit registration in a
-custom host. Automatic code push update checks currently run only in generated
-iOS and Android hosts.
+custom host. Automatic code push update checks currently run in generated iOS
+and Android hosts; generated Linux, Windows, and terminal runners allow
+`codepush.enabled = true` only when `[codepush.provenance]` and
+`codepush.public_keys` are configured, pinning the host provenance constants and
+enforcing `WasmHost::set_plugin_policy` from `[native].plugins` (with a
+host-owned verification bar provided by `leptoskit_gtk::verification` on Linux
+GTK 4).
 <!-- {/generatedHostLimits} -->
 
 <!-- {@codePushOverview} -->
