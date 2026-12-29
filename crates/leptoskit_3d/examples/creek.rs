@@ -41,7 +41,9 @@ mod native {
 	const IMPACT: u32 = 45;
 	const WADING_SPEED: f32 = 0.86;
 	const RAIN: std::ops::Range<u32> = 460..555;
-	const PADDLE: std::ops::Range<u32> = 321..380;
+	const FOLLOW: std::ops::Range<u32> = 363..490;
+	const STROKE_FRAMES: u32 = 27;
+	const PADDLE: std::ops::Range<u32> = 321..321 + 5 * STROKE_FRAMES;
 
 	fn keel(t: f32) -> f32 {
 		const FREEBOARD: f32 = 0.21;
@@ -125,15 +127,75 @@ mod native {
 		Asset::from_mesh_data("surface", &pos, &normals, &texcoords, &indices, mat)
 	}
 
+	// A small leaf floats on the film. The faster end turns around the
+	// slower one where the current parts at a post or a hull.
+	struct Leaf {
+		centre: Vec2,
+		axis: Vec2,
+	}
+
+	impl Leaf {
+		const HALF_LENGTH: f32 = 0.074;
+
+		fn new(centre: Vec2) -> Self {
+			Self {
+				centre,
+				axis: Vec2::from_angle(-0.19),
+			}
+		}
+
+		fn advance(&mut self, water: &Water, step: f32) -> Transform {
+			let offset = self.axis * Self::HALF_LENGTH;
+			let tip = water.sample(self.centre + offset).flow;
+			let base = water.sample(self.centre - offset).flow;
+			self.centre += (tip + base) * (0.5 * step);
+			self.axis = (2. * offset + (tip - base) * step)
+				.try_normalize()
+				.unwrap_or(self.axis);
+			let surface = water.sample(self.centre);
+			let tilt = glam::Quat::from_rotation_arc(Vec3::Y, surface.normal);
+			let yaw = glam::Quat::from_rotation_y(-self.axis.to_angle());
+			Transform {
+				translation: [self.centre.x, surface.height + 0.0015, self.centre.y],
+				rotation: (tilt * yaw).to_array(),
+				..Transform::IDENTITY
+			}
+		}
+
+		fn blade() -> Asset {
+			// Rolled margins and a raised midrib catch different parts of the sky.
+			mesh(
+				28,
+				12,
+				|along, across| {
+					let x = 2. * along - 1.;
+					let z = 2. * across - 1.;
+					let width = (1. - x * x).max(0.).powf(0.79) * (1. - x * 0.18);
+					let curl = 0.005 * x * x + width * (0.0035 * z * z + 0.004 * x * z);
+					let rib = 0.0015 * (1. - 6. * z.abs()).max(0.);
+					let veins = 0.00045 * (37. * x - 4. * z.abs()).cos();
+					Vec3::new(
+						x * Self::HALF_LENGTH,
+						curl + width * (rib + veins),
+						width * (0.026 * z + 0.003),
+					)
+				},
+				material([0.61, 0.285, 0.019])
+					.roughness(0.36)
+					.clearcoat(0.3, 0.18),
+			)
+		}
+	}
+
 	const POSTS: [(f32, f32); 4] = [(-2.2, 2.35), (-2.48, 1.22), (-2.68, -0.65), (3.25, -1.4)];
 	fn creek(r: &mut Renderer) {
-		const GROUND_SIZE: Vec2 = Vec2::new(17., 15.);
+		const GROUND_SIZE: Vec2 = Vec2::new(27., 20.);
 		const BACK: f32 = -8.;
 		let ground = mesh(
-			180,
-			150,
+			270,
+			200,
 			|u, v| {
-				let x = (u - 0.5) * GROUND_SIZE.x;
+				let x = 5. + (u - 0.5) * GROUND_SIZE.x;
 				let z = v * GROUND_SIZE.y + BACK;
 				Vec3::new(x, bed(x, z), z)
 			},
@@ -244,7 +306,10 @@ mod native {
 			}]);
 		}
 
-		if (85..330).contains(&frame) {
+		// The tracking shot catches up with the walker. Without a
+		// character, leave this stretch clear to inspect the wake alone.
+		let last_step = if actor { FOLLOW.end } else { 330 };
+		if (85..last_step).contains(&frame) {
 			let (radius, speed) = if frame.is_multiple_of(FPS / 2) {
 				(0.106, -1.25 * WADING_SPEED)
 			} else {
@@ -257,10 +322,6 @@ mod native {
 				speed,
 				velocity: Vec2::new(WADING_SPEED, 0.15),
 			}]);
-		}
-
-		if frame >= PADDLE.start {
-			paddle(water, (frame - PADDLE.start) as f32 * STEP);
 		}
 
 		if RAIN.contains(&frame) {
@@ -278,25 +339,35 @@ mod native {
 		}
 	}
 
-	// The blade loads up, pulls back, then rolls out of the water. Its
-	// tips shed a counter-rotating pair which the current carries away.
-	fn paddle(water: &mut Water, elapsed: f32) {
-		const PULL: f32 = 1.35;
-		const EXIT: Vec2 = Vec2::new(-0.42, 1.21);
-		if elapsed < PULL {
-			let phase = elapsed / PULL;
-			let load = (std::f32::consts::PI * phase).sin();
+	// Load the blade, pull past the seat, then roll it out of the water.
+	// Leave a pair of vortices where it exits on each side of the canoe.
+	fn paddle(water: &mut Water, origin: Vec2, forward: Vec2, elapsed: u32) -> f32 {
+		const PULL_FRAMES: u32 = 19;
+		let phase = elapsed % STROKE_FRAMES;
+		if phase > PULL_FRAMES {
+			return 0.;
+		}
+		let side = if (elapsed / STROKE_FRAMES).is_multiple_of(2) {
+			1.
+		} else {
+			-1.
+		};
+		let t = phase as f32 / PULL_FRAMES as f32;
+		let load = (std::f32::consts::PI * t).sin().max(0.);
+		let across = forward.perp() * side;
+		let position = origin + forward * (0.92 - t * 1.94) + across * (0.78 - 0.09 * load);
+		let velocity = -forward * (1.15 + 0.5 * load) + across * (0.35 * t);
+		if phase == PULL_FRAMES {
+			water.stroke(position, 0.16, velocity);
+		} else {
 			water.disturb(&[Disturbance {
-				position: EXIT + Vec2::new(PULL - elapsed, -0.18 * load),
+				position,
 				radius: 0.093,
 				speed: 0.33 * load,
-				velocity: Vec2::new(-1.45 * load, 0.35 * phase),
+				velocity,
 			}]);
-			return;
 		}
-		if elapsed < PULL + STEP {
-			water.stroke(EXIT, 0.16, Vec2::new(-1.4, 0.15));
-		}
+		load
 	}
 
 	fn move_hull(
@@ -308,14 +379,16 @@ mod native {
 		let t = i as f32 * STEP;
 		let yaw = HEADING + 0.13 * (t * 0.79).sin();
 		const MOORING_FORCE: f32 = 0.044;
-		const PADDLE_IMPULSE: f32 = 0.082;
 		const PROBES: Vec2 = Vec2::new(1.56, 0.32);
 		let forward = Vec2::from_angle(-yaw);
-		// A paddle stroke sends the canoe downstream after the crossing.
+		// A few strokes accelerate the boat through the wave speed. Leave
+		// the pauses in between, so the two arms of the wake undulate.
 		if i < PADDLE.start {
 			boat.velocity += (MOORING - boat.position) * MOORING_FORCE;
 		} else if PADDLE.contains(&i) {
-			boat.velocity += Vec3::new(forward.x, 0., forward.y) * PADDLE_IMPULSE;
+			let seat = Vec2::new(boat.position.x, boat.position.z);
+			let pull = paddle(water, seat, forward, i - PADDLE.start);
+			boat.velocity += Vec3::new(forward.x, 0., forward.y) * (0.35 * pull);
 		}
 
 		let rotation = boat.advance(water, PROBES, yaw, STEP);
@@ -337,13 +410,13 @@ mod native {
 		});
 		water.set_hulls(&[water::Hull::new(&outline)?])?;
 		let velocity = Vec2::new(boat.velocity.x, boat.velocity.z);
-		let relative = velocity - water.sample(outline[8]).flow;
-		let along = relative.dot(forward).clamp(0., 2.);
+		let relative = velocity - water.sample(outline[8] + forward * 0.7).flow;
+		let along = relative.dot(forward).clamp(0., 3.2);
 
 		const WAKE_THRESHOLD: f32 = 0.08;
-		const BOW_LIFT: f32 = 0.25;
-		const SHOULDER_DRAW: f32 = 0.12;
-		const STERN_DRAW: f32 = 0.14;
+		const BOW_LIFT: f32 = 0.16;
+		const SHOULDER_DRAW: f32 = 0.09;
+		const STERN_DRAW: f32 = 0.032;
 
 		if along > WAKE_THRESHOLD {
 			// The bow compresses water and the two shoulders pull it down.
@@ -353,14 +426,16 @@ mod native {
 			let bias = (leeway * 1.8 + 14. * tilt + 0.15 * (t * 5.2).sin()).clamp(-0.55, 0.55);
 			let pitch = forward.dot(Vec2::new(boat.up.x, boat.up.z));
 			let load = (1. + 18. * pitch + 0.15 * (t * 7.4).cos()).clamp(0.6, 1.4);
-			let bow = outline[8] + forward * 0.06 + forward.perp() * bias * 0.16;
-			let offset = forward.perp() * BEAM * 0.54;
+			let bow = outline[8] + forward * 0.11 + forward.perp() * bias * 0.16;
+			let offset = forward.perp() * BEAM * 0.53;
 			let shoulder = bow - forward * 1.25;
 			let pressure = Disturbance {
 				position: bow,
 				radius: 0.17,
-				speed: along * BOW_LIFT * load,
-				velocity: relative,
+				speed: (along * BOW_LIFT * load).min(0.53),
+				// Moving the pressure centre already supplies the travel.
+				// A forward jet here piles water up behind the boat.
+				velocity: Vec2::ZERO,
 			};
 			let trough = Disturbance {
 				position: shoulder - offset,
@@ -371,15 +446,23 @@ mod native {
 			// As the stern leaves a cell, water closes in behind the hull.
 			// Apply the drawdown over a fraction of the beam independently
 			// of the simulation grid and the number of cells it uncovered.
-			let stern = Disturbance {
-				position: outline[0] - forward * 0.14 - forward.perp() * bias * 0.23,
-				radius: BEAM * 0.27,
-				speed: -along * STERN_DRAW * (2. - load),
-				..pressure
+			let stern = |side: f32| {
+				// Two streams converge behind the stern. The boat rolls
+				// between strokes, loading one quarter then the other.
+				let roll = (t * std::f32::consts::PI / (STROKE_FRAMES as f32 * STEP)).sin();
+				let lateral = side * (0.26 + 0.06 * load) - 0.13 * roll - 0.23 * bias;
+				let trail = 0.24 + side * 0.13 * roll;
+				Disturbance {
+					position: outline[0] - forward * trail + forward.perp() * BEAM * lateral,
+					radius: BEAM * 0.36,
+					speed: -along * STERN_DRAW * (2. - load) * (1. + 0.8 * side * roll),
+					..pressure
+				}
 			};
 			water.disturb(&[
 				pressure,
-				stern,
+				stern(-1.),
+				stern(1.),
 				trough,
 				Disturbance {
 					position: shoulder + offset,
@@ -400,6 +483,7 @@ mod native {
 		variant: &str,
 	) -> Result<Water> {
 		creek(r);
+		spawn(r, 9, Leaf::blade(), Transform::IDENTITY);
 		spawn(
 			r,
 			7,
@@ -423,7 +507,7 @@ mod native {
 		}
 
 		let sky = sky(gpu, &args[2])?;
-		const PATCH_METRES: f32 = 12.;
+		const PATCH_METRES: f32 = 20.;
 		const POST_RADIUS: f32 = 0.075;
 		const HIGH_TIDE: f32 = 0.135;
 		let mut water = Water::new(&sky)
@@ -433,7 +517,7 @@ mod native {
 			} else {
 				water::Reflection::Planar
 			})
-			.interactions(Vec2::ZERO, PATCH_METRES, |q| bed(q.x, q.y));
+			.interactions(Vec2::new(5., 0.), PATCH_METRES, |q| bed(q.x, q.y));
 		water.set_posts(&POSTS.map(|(x, z)| (Vec2::new(x, z), POST_RADIUS)))?;
 		water.set_level(HIGH_TIDE);
 		water.set_level(0.);
@@ -495,13 +579,24 @@ mod native {
 		}
 	}
 
-	fn framing(mode: &str, w: u32, h: u32) -> ViewParams {
+	fn framing(mode: &str, w: u32, h: u32, frame: u32, canoe: Vec3) -> ViewParams {
 		let mut view = camera(w, h);
 		const HIGH: Vec3 = Vec3::new(0.1, 3.2, 2.1);
 		const CENTRE: Vec3 = Vec3::new(0.65, 0., 0.1);
 
 		if mode == "overhead" {
 			view.view = glam::camera::rh::view::look_at_mat4(HIGH, CENTRE, Vec3::Y);
+		}
+
+		// Follow the track, leaving the bow on the right and enough
+		// reflected sky behind the stern to see both arms of the wake.
+		if mode == "wake" || (mode == "video" && FOLLOW.contains(&frame)) {
+			let pivot = Vec3::new(canoe.x, 0., canoe.z);
+			view.view = glam::camera::rh::view::look_at_mat4(
+				pivot + Vec3::new(-4.45, 2.85, 7.8),
+				pivot + Vec3::new(-3.15, 0., -1.65),
+				Vec3::Y,
+			);
 		}
 
 		view
@@ -512,7 +607,7 @@ mod native {
 		let args: Vec<_> = std::env::args().collect();
 
 		if args.len() < 4 {
-			return Err("creek OUTPUT_DIR SKY.hdr|grey NAME [video|hdr|overhead|bench|live|still] [full|scaled|hd|mobile|plain][-ssr|-dry] [frames] [walker.glb]".into());
+			return Err("creek OUTPUT_DIR SKY.hdr|grey NAME [video|hdr|overhead|wake|bench|live|still] [full|scaled|hd|mobile|plain][-ssr|-dry] [frames] [walker.glb]".into());
 		}
 
 		let out = Path::new(&args[1]);
@@ -552,10 +647,6 @@ mod native {
 
 		let texture = r.offscreen(w, h)?;
 		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-		let mut target = RenderTarget::new(&view, texture.format(), w, h);
-		let views = [framing(mode, w, h)];
-
-		target.views = &views;
 
 		if live {
 			if !r.set_gpu_timing(true) {
@@ -567,6 +658,7 @@ mod native {
 
 		let mut last = 0;
 		let mut boat = water::Floater::new(MOORING);
+		let mut leaf = Leaf::new(Vec2::new(-1.45, 0.24));
 		let mut wet = water::WetSurface::default();
 
 		for i in 0..frames {
@@ -578,9 +670,16 @@ mod native {
 
 			move_hull(&mut r, &mut water, &mut boat, i)?;
 			play(&mut r, &mut water, i, args.get(ACTOR).is_some(), &mut wet);
-			r.advance(STEP);
 			water.advance(STEP);
+			r.world_mut().apply([Op::SetTransform {
+				node: NodeId(9),
+				transform: leaf.advance(&water, STEP),
+			}]);
+			r.advance(STEP);
 
+			let views = [framing(mode, w, h, i, boat.position)];
+			let mut target = RenderTarget::new(&view, texture.format(), w, h);
+			target.views = &views;
 			if variant.ends_with("dry") {
 				r.render(&target)?;
 			} else {
@@ -628,5 +727,34 @@ mod native {
 			w,
 			h,
 		)
+	}
+
+	#[test]
+	fn a_leaf_turns_parallel_to_the_hull() -> Result<()> {
+		let gpu = match Gpu::headless() {
+			Ok(gpu) => gpu,
+			Err(error) if error.is_unavailable() => return Ok(()),
+			Err(error) => return Err(error.into()),
+		};
+		let hull = water::Hull::new(&[
+			Vec2::new(-2., 0.),
+			Vec2::new(2., 0.),
+			Vec2::new(2., 1.),
+			Vec2::new(-2., 1.),
+		])?;
+		let mut water =
+			Water::new(&sky(&gpu, "grey")?).motion(Vec2::new(0.21, 0.14), Vec2::ZERO, 0.);
+		water.set_hulls(&[hull])?;
+		let mut leaf = Leaf::new(Vec2::new(0., -0.19));
+		let start = leaf.axis;
+		for _ in 0..2 * FPS {
+			leaf.advance(&water, STEP);
+			for end in [-Leaf::HALF_LENGTH, Leaf::HALF_LENGTH] {
+				assert!(!hull.contains(leaf.centre + leaf.axis * end));
+			}
+		}
+		assert!(leaf.axis.y.abs() < start.y.abs() * 0.7);
+		assert!((leaf.centre.x - 0.42).abs() < 0.001);
+		Ok(())
 	}
 }

@@ -104,11 +104,19 @@ Use the [Lakes panorama by Sergej Majboroda](https://polyhaven.com/a/lakes) ([CC
 ```sh
 mbx run -p leptoskit_3d --release --example creek -- out lakes.hdr creek hdr full 199
 mbx run -p leptoskit_3d --release --example creek -- out grey control still plain 199
-mbx run -p leptoskit_3d --release --example creek -- out lakes.hdr wake still full 391
+mbx run -p leptoskit_3d --release --example creek -- out lakes.hdr wake wake full 449
 mbx run -p leptoskit_3d --release --example creek -- out lakes.hdr creek video full 600
 mbx run -p leptoskit_3d --release --example creek -- out lakes.hdr creek live mobile 710
 ```
 
-The final optional argument is a local glTF character with a `walk` animation. The example scripts the same contacts without the model. Video needs ffmpeg and records 30 frames per second after the display transform. HDR mode saves both the linear Radiance frame and a display PNG. Both `bench` and `live` print frame number, pass name and GPU milliseconds. The first blocks on each readback. The second uses the renderer's deferred timestamp queries, lets two frames run before draining the headless queue and prints only newly completed frames. Discard the first 30 submissions and collect at least 300 distinct results. Sum the water passes per frame before taking the median. The separate `gpu_frame` span includes the scene and the display transform. GPU passes can overlap.
+The final optional argument is a local glTF character with a `walk` animation. Without the model, the example scripts the crossing and then stops the footfalls to isolate the canoe wake. With the model, they continue through the tracking shot. Video needs ffmpeg and records 30 frames per second after the display transform. HDR mode saves both the linear Radiance frame and a display PNG. Both `bench` and `live` print frame number, pass name and GPU milliseconds. The first blocks on each readback. The second uses the renderer's deferred timestamp queries, lets two frames run before draining the headless queue and prints only newly completed frames. Discard the first 30 submissions and collect at least 300 distinct results. Use the pass times to locate expensive work.
 
-Video, overhead and HDR captures are 1280 × 720. For `still`, `bench` and `live`, use `full` for 2560 × 1440, `scaled` for 1707 × 960, `hd` for 1920 × 1080 and `mobile` for 1280 × 720. These are actual render sizes. No upscaler runs. Append `-ssr` to trace against the visible depth with sky fallback or `-dry` to draw the same scene without water.
+### What water costs
+
+Compare whole frames with and without water. GPU passes overlap. Adding their times can charge the same work several times. In `live`, use `gpu_frame`, the span including the scene and display transform. Alternate runs with the same scene, camera, light, resolution and contacts. Use `full` and `full-dry` for the example. Discard warm-up frames, count each completed frame number once and check that the times change. Subtract the median dry frame from the median wet frame. Report the sample counts, load and spread alongside the difference.
+
+On an M2 Max with Metal at 2560 × 1440, a 1.48 million triangle scene with four sun shadow cascades took 10.98 ms with water and 10.32 ms without it. Water cost 0.66 ms in that scene. The offscreen benchmark alternated settings and kept frames whose fixed reference workload ran within 5% of its usual time on both sides. It retained 98 wet and 93 dry frames at that resolution. Comparing adjacent visits gave 0.71 ms. One-minute system load rose from 297 to 309. Repeat this measurement on the target device.
+
+The canoe makes five strokes and then coasts. At each exit the blade sheds two swirls. Each lifts one arm and pulls down on the other to keep the mean water level steady. The bow, shoulders and stern push the same field as the footfalls. Use `wake` to track the boat. The video cuts to this view as the canoe picks up speed. The yellow leaf samples the current at its two ends and turns where the flow bends. Both are visual props.
+
+Video, wake, overhead and HDR captures are 1280 × 720. For `still`, `bench` and `live`, use `full` for 2560 × 1440, `scaled` for 1707 × 960, `hd` for 1920 × 1080 and `mobile` for 1280 × 720. These are actual render sizes. No upscaler runs. Append `-ssr` to trace against the visible depth with sky fallback or `-dry` to draw the same scene without water.

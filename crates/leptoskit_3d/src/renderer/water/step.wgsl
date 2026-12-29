@@ -73,7 +73,14 @@ fn step(@builtin(global_invocation_id) id:vec3u) {
         let spoke=axis*cos(angle)+lateral*sin(angle);
         let crest=max(0.,dot(d,spoke))*exp(-2.7*(r2-0.58)*(r2-0.58));
         foam+=0.11*strength*crest*crest;
-        force+=strength*(0.0016*crest-0.0018*(1.-1.6*r2)*exp(-1.6*r2));
+        // Only the rising arm traps bubbles. The opposite arm must
+        // still pull down or repeated strokes raise the whole creek.
+        // Within one radius the disks cannot overlap. The dipole is odd
+        // on each ring and the radial term integrates to zero over area:
+        // integral from 0 to 1 of (1-u)^2 (1-4u) du = 0 for u = r^2.
+        let rim=max(1.-r2,0.);
+        let lift=0.0045*dot(d,spoke)-0.0024*(1.-4.*r2);
+        force+=strength*rim*rim*lift;
     }
     for(var i=0u;i<u32(impulses.info.x);i++) {
         let impact = impulses.list[i];
