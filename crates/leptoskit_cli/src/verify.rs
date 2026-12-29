@@ -19,6 +19,7 @@ use sha2::Digest as _;
 use sha2::Sha256;
 
 pub(crate) mod assets;
+pub(crate) mod audit;
 pub(crate) mod build;
 pub(crate) mod deployment;
 pub(crate) mod graph;
@@ -38,6 +39,8 @@ pub enum VerifyCommand {
 	Init(init::InitArgs),
 	/// Verify a live web origin end-to-end (policy, transparency, assets, capabilities, CSP/SRI, and receipts).
 	Live(live::LiveArgs),
+	/// Audit a project for capability contradictions, obfuscation, cloaking, and unsafe patterns.
+	Audit(audit::AuditArgs),
 	/// Check a graph build's exact artifacts and configuration against an
 	/// independently obtained digest. Optionally stage selected units.
 	Graph(graph::Args),
@@ -131,6 +134,7 @@ pub fn run(command: VerifyCommand) -> Result<()> {
 	match command {
 		VerifyCommand::Init(args) => init::run(&args)?,
 		VerifyCommand::Live(args) => live::run(&args)?,
+		VerifyCommand::Audit(args) => audit::run(&args)?,
 		VerifyCommand::Graph(args) => graph::run(&args)?,
 		VerifyCommand::ApproveBackend(args) => crate::infra::approvals::sign_file(&args)?,
 		VerifyCommand::Build(args) => build::build(&args)?,
