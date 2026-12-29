@@ -213,6 +213,19 @@ The CPU's share follows what changes, not how much there is. A house that stands
 
 A surface pays only for what its material has. Clear coat, sheen, glass, and skin take longer to draw than plain metal or cloth, so give them to the things that need them. The first time a computer draws a kind of surface, it compiles a shader for it, which can take up to a second. A game's first frame waits for the kinds it shows. After that, no frame waits: something of a new kind is drawn more simply until its shader is ready, and ground comes in a moment late. A browser has no threads for this. There, the frame that first shows ground waits, so show some from the start if your game has any.
 
+To open on a finished picture, put the place in the world, cover it with your loading screen, and take that away once nothing is `waiting`:
+
+```rust
+use leptoskit::game::RenderStats;
+
+app.add_fn(Stage::Update, "open_the_curtain", |world| {
+	let is_ready = world.get::<RenderStats>().is_some_and(|stats| stats.frames > 0 && stats.waiting == 0);
+	world.publish("ready", is_ready);
+});
+```
+
+`waiting` counts what the camera sees in that frame and the GPU could not draw as it should yet. What is behind the camera doesn't count, so point the camera where the game will start. A model that your game is still loading doesn't count either, because it isn't in the world yet. It can rise again later, when something new comes into view. Systems run before their frame is drawn, so the number is about the frame before: add the place one update before you ask.
+
 When the GPU is the slow part, draw fewer pixels. `Render3dSettings::resolution` sets how much of the window's resolution the 3D picture has, and it can change on any frame. At 0.5 the picture has a quarter of the pixels and is stretched to fit. The interface stays sharp.
 
 ```rust

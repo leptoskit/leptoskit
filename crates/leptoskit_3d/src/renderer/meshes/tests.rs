@@ -14,6 +14,7 @@ use crate::Ink;
 use crate::NodeId;
 use crate::Op;
 use crate::ProceduralMaterial;
+use crate::ShadowConfig;
 use crate::Style;
 use crate::Toon;
 use crate::Transform;
@@ -103,6 +104,14 @@ impl Screen {
 		world.take_events();
 	}
 
+	/// Moves the model that was added last.
+	fn place(&mut self, transform: Transform) {
+		let node = NodeId(self.models);
+		self.renderer
+			.world_mut()
+			.apply([Op::SetTransform { node, transform }]);
+	}
+
 	fn draw(&mut self) {
 		let view = self
 			.texture
@@ -145,6 +154,11 @@ impl Screen {
 	/// Whether the frame is as it should be, and nothing stands in.
 	fn is_done(&self) -> bool {
 		!self.renderer.world().needs_frame()
+	}
+
+	/// What the last frame was drawn without.
+	fn waiting(&self) -> u32 {
+		self.renderer.stats().waiting
 	}
 }
 
@@ -251,12 +265,14 @@ fn others_stand_in_until_a_thread_is_done() {
 		screen.draw();
 		assert!(!pipelines.has(own), "the frame waits for no {own:?}");
 		assert_eq!(screen.renderer.stats().instances, 2, "both are drawn");
+		assert_eq!(screen.waiting(), 1, "one more simply than it should be");
 		assert!(!screen.is_done(), "{own:?} is still to come");
 
 		screen.compile(own);
 		screen.draw();
 		screen.draw();
 		assert!(screen.is_done(), "{own:?} is there");
+		assert_eq!(screen.waiting(), 0);
 	}
 }
 
@@ -297,11 +313,107 @@ fn ground_comes_in_when_its_pipelines_are_done() {
 	screen.add(mud());
 	screen.draw();
 	assert_eq!(screen.picture(), empty);
+	assert_eq!(screen.waiting(), 1);
 	assert!(!screen.is_done(), "it is still to come");
 
 	screen.compile(own);
 	screen.draw();
 	assert_ne!(screen.picture(), empty);
+	assert_eq!(screen.waiting(), 0);
+}
+
+#[test]
+fn nothing_waits_for_what_is_out_of_view() {
+	let Some(mut screen) = Screen::new() else {
+		return;
+	};
+	screen.add(ball(plain()));
+	screen.draw();
+	assert_eq!(screen.waiting(), 0, "a first frame waits itself");
+
+	let own = Variant::simplest(MeshClass::Layered);
+	screen.pipelines().pretend_started(own);
+	screen.add(ball(coated()));
+	screen.place(Transform::from_translation(0.0, 0.0, 10.0));
+	screen.draw();
+	assert_eq!(screen.waiting(), 0, "it is behind the camera");
+
+	screen.place(Transform::default());
+	screen.draw();
+	assert_eq!(screen.waiting(), 1);
+}
+
+#[test]
+fn a_scene_waits_for_the_models_it_shows() {
+	let Some(mut screen) = Screen::new() else {
+		return;
+	};
+	let (asset, node) = (AssetId(1), NodeId(1));
+	let world = screen.renderer.world_mut();
+	world.apply([
+		Op::LoadAsset {
+			asset,
+			path: "model.glb".to_owned(),
+		},
+		Op::Spawn {
+			node,
+			asset: Some(asset),
+			parent: None,
+		},
+	]);
+	screen.draw();
+	assert_eq!(screen.waiting(), 1);
+
+	let show = |visible| Op::SetVisible { node, visible };
+	screen.renderer.world_mut().apply([show(false)]);
+	screen.draw();
+	assert_eq!(screen.waiting(), 0, "nobody would see it");
+
+	let world = screen.renderer.world_mut();
+	world.apply([show(true)]);
+	world.asset_loaded(asset, Err("there is no such file".to_owned()));
+	screen.draw();
+	assert_eq!(screen.waiting(), 0, "it will never come");
+}
+
+/// Until they are there, everything is drawn without them.
+#[test]
+fn a_scene_waits_for_its_shadow_maps() {
+	let Some(mut screen) = Screen::new() else {
+		return;
+	};
+	screen.add(ball(plain()));
+	screen.add(ball(plain()));
+	screen.draw();
+
+	if !screen
+		.renderer
+		.gpu
+		.capabilities()
+		.supports_storage_in_fragment
+	{
+		return;
+	}
+
+	let (finish, finished) = std::sync::mpsc::channel::<()>();
+	screen.renderer.pending_lighting = Some(std::thread::spawn(move || {
+		finished.recv().unwrap();
+		None
+	}));
+	let shadows = |enabled| {
+		Op::SetShadows(ShadowConfig {
+			enabled,
+			..ShadowConfig::default()
+		})
+	};
+	screen.renderer.world_mut().apply([shadows(true)]);
+	screen.draw();
+	assert_eq!(screen.waiting(), 2);
+
+	screen.renderer.world_mut().apply([shadows(false)]);
+	screen.draw();
+	assert_eq!(screen.waiting(), 0, "it has no use for them now");
+	finish.send(()).unwrap();
 }
 
 #[test]
@@ -333,4 +445,5 @@ fn a_still_waits_for_its_own_pipelines() {
 	screen.add(ball(coated()));
 	screen.renderer.render_to_rgba(SIZE, SIZE).unwrap();
 	assert!(pipelines.has(layered));
+	assert_eq!(screen.waiting(), 0);
 }

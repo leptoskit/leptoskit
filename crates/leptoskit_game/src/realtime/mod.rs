@@ -147,6 +147,7 @@ impl Running {
 				instances: drawn.instances,
 				triangles: drawn.triangles,
 				culled: drawn.culled,
+				waiting: drawn.waiting,
 				surface: presenter.surface_size(),
 				picture: presenter.picture_size(),
 			};

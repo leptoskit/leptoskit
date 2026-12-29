@@ -56,6 +56,11 @@ pub struct RenderStats {
 	pub triangles: u64,
 	/// Mesh parts left out because the camera could not see them.
 	pub culled: u32,
+	/// Mesh parts in view that this frame left out, or drew more simply,
+	/// because their shaders are still being compiled. At 0 the picture has all
+	/// that it should, so a loading screen can go. It rises again when something
+	/// comes into view that the GPU has not drawn before.
+	pub waiting: u32,
 	/// The width and height of the window or canvas in the display's pixels.
 	pub surface: (u32, u32),
 	/// The width and height the 3D picture was drawn at. It is smaller than

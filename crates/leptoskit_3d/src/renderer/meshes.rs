@@ -43,7 +43,10 @@ impl Renderer {
 		let is_new = pipelines.is_new();
 		let is_kept = capture || self.still;
 		let waits = is_kept || is_new || self.frames == 0;
+		// The web has no threads.
+		let goes_on = !waits && cfg!(not(target_arch = "wasm32"));
 		let mut last = None;
+		let mut waiting = 0;
 
 		// These come into the picture now, or no longer have anything stand in.
 		let appears = !capture && self.awaited.drain(..).any(|variant| pipelines.has(variant));
@@ -51,16 +54,19 @@ impl Renderer {
 		for draw in &self.scratch.draws {
 			let variant = draw.variant;
 
-			if last.replace(variant) == Some(variant) || pipelines.has(variant) {
+			if pipelines.has(variant) {
 				continue;
 			}
 
-			// The web has no threads.
-			#[cfg(not(target_arch = "wasm32"))]
-			if !waits {
-				pipelines.start(&self.gpu, variant);
-				self.awaited.push(variant);
-				self.world.ask_for_frame();
+			if goes_on {
+				waiting += draw.instances.len() as u32;
+
+				if last.replace(variant) != Some(variant) {
+					pipelines.start(&self.gpu, variant);
+					self.awaited.push(variant);
+					self.world.ask_for_frame();
+				}
+
 				continue;
 			}
 
@@ -78,6 +84,10 @@ impl Renderer {
 				self.shared
 					.compile_mesh(self.gpu.device(), pipelines, variant);
 			}
+		}
+
+		if !capture {
+			self.waiting = waiting;
 		}
 
 		appears
