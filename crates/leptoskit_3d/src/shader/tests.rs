@@ -351,6 +351,7 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 				include_str!("../renderer/water/common.wgsl"),
 				include_str!("shadows_cascaded.wgsl"),
 				include_str!("../renderer/water/lighting.wgsl"),
+				include_str!("../renderer/surroundings.wgsl"),
 				include_str!("../renderer/water.wgsl")
 			),
 		),

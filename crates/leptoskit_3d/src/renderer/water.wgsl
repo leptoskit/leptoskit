@@ -337,6 +337,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     let sky_light = reflected_sky(ray,tilted,0.04+sigma*2.);
     var reflected=sky_light;
     var coverage=0.;
+    var scene_weight=1.;
     if planar {
         // Integrate a vertical footprint on the reflected scene. Near
         // the waterline the scene and its reflection meet at a point.
@@ -352,7 +353,8 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
                 (textureSampleLevel(mirror,linear,mid-axis,0.)+textureSampleLevel(mirror,linear,mid+axis,0.))*0.23+
                 (textureSampleLevel(mirror,linear,mid-spread,0.)+textureSampleLevel(mirror,linear,mid+spread,0.))*0.12;
         }
-        let fade=smoothstep(0.,0.02,min(border.x,border.y))*(1.-width*visible*0.38);
+        scene_weight=1.-width*visible*0.38;
+        let fade=smoothstep(0.,0.02,min(border.x,border.y))*scene_weight;
         coverage=sample.a*fade;
         reflected=sky_light*(1.-coverage)+sample.rgb*fade;
     } else {
@@ -360,6 +362,9 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         reflected=hit_reflection.rgb;
         coverage=hit_reflection.a;
     }
+    let complete=complete_reflection(point,tilted,sky_light,vec4f(reflected,coverage),scene_weight);
+    reflected=complete.rgb;
+    coverage=complete.a;
     let refracted = refract(ray,n,0.7502);
     let path = depth / max(-refracted.y,0.1);
     // The macroscopic surface receives the sun on its horizontal area.

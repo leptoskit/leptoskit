@@ -75,6 +75,24 @@ Sky and sun inputs use the frame's linear lighting scale. Water applies no extra
 
 For suspended sediment, project the direct light onto the horizontal plane and subtract the share reflected at entry. At 5° above the horizon only about 3.6% of normal incidence enters the water. The skylight term assumes an isotropic sky for the 6.6% hemispherical Fresnel loss. A local estimate of wave focusing modulates direct light over the bed. This approximates moving caustics without tracing light paths. The mirror integrates a vertical strip of reflected colour and weights the sky more at grazing angles as the pixel covers a larger range of slopes.
 
+### Reflections beyond the camera
+
+A mirror can run out of scenery when a ripple tilts towards a bank outside the view. Capture the banks after the assets load, then again whenever the light or the scenery changes.
+
+```rust
+let banks = Surroundings::new(Vec3::new(0., tide, 0.), 12.);
+renderer.capture_surroundings(&banks, |_, name| {
+    name.starts_with("bank_") || name.starts_with("trees_")
+})?;
+let water = water.surroundings(&banks);
+```
+
+The predicate receives the world node ID and the name of each visible mesh node in its asset. Include only fixed scenery. Boats and people move, so capturing them would leave their old reflections behind. The predicate runs only during capture. The four views share the usual per-draw visibility masks. Water and the sky background are excluded. The meshes get the scene's ambient and directional light, without shadow maps or local lamps. A sunlit tree can look too bright where another tree should shade it.
+
+The first capture allocates a 256 × 64 RGBA16F strip (128 KiB) in scene light before output exposure. Put the centre at the waterline and set the radius to the typical distance to the bank. The shader intersects the reflected ray with that cylinder. A single radius cannot place objects at every depth correctly. The strip fills gaps in the live reflection from the horizon to 30° up. Above the band, outside the cylinder or through any empty pixels, the sky stays live.
+
+Clones share the last capture. Before capture, after a failed capture or on a different device, the water uses the same pipeline as a surface without surroundings. Plain water always skips the lookup.
+
 ### Replay and floating
 
 The application owns the fixed-tick tide, bed and current. Use the same authored values to drive the simulation and the renderer. Compute rule depth from the difference of the tide and bed in integer units. Test hull draft against that depth and advance its horizontal position in the deterministic simulation. `Water::sample` and `Floater` are for the visual transform of the prop. They use the analytic waves and flow on the CPU and never wait for a dispatch. Do not feed a floating-point render transform, foam or spray back into collision, steering, saves or replay.

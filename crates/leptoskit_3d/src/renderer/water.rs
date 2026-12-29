@@ -22,7 +22,7 @@ impl Renderer {
 		target: &RenderTarget<'_>,
 		water: &mut Water,
 	) -> Result<FrameStats, Error> {
-		self.render_frame(target, Some(water))
+		self.render_frame(target, Output::Surface(water))
 	}
 }
 use glam::Vec2;
@@ -142,6 +142,7 @@ pub struct Water {
 	hull_count: usize,
 	sky: wgpu::TextureView,
 	reflection: Reflection,
+	surroundings: Option<Surroundings>,
 	hdr_scene: Option<wgpu::TextureView>,
 	level: f32,
 	high_mark: f32,
@@ -171,6 +172,7 @@ impl Water {
 			wet: [Vec4::ZERO; 8],
 			tracked: 0,
 			reflection: Reflection::Planar,
+			surroundings: None,
 			hdr_scene: None,
 			hulls: [Hull::zeroed(); 8],
 			hull_count: 0,
@@ -191,6 +193,15 @@ impl Water {
 			spray: Vec::with_capacity(SPRAY_LIMIT),
 			strokes: Vec::new(),
 		}
+	}
+
+	/// Fill gaps in the reflected scene with the captured banks.
+	/// Use [`Renderer::capture_surroundings`] when the light changes.
+	/// Plain water skips this lookup.
+	#[must_use]
+	pub fn surroundings(mut self, banks: &Surroundings) -> Self {
+		self.surroundings = Some(banks.clone());
+		self
 	}
 
 	/// Current and wind velocities in world XZ (m/s), dominant amplitude in metres.
@@ -638,12 +649,31 @@ impl ScenePass for Water {
 		});
 		// Switching shadows must not discard the interaction history.
 		let sun = frame.sun_layout;
-		let pipeline = targets.pipelines[usize::from(sun.is_some())]
-			.get_or_insert_with(|| surface_pipeline(gpu.device(), key, &targets.layout, sun));
+		let banks = self
+			.surroundings
+			.as_ref()
+			.filter(|_| key.3.is_some())
+			.and_then(|s| s.ready(gpu.device()));
+		let index = usize::from(sun.is_some()) + 2 * usize::from(banks.is_some());
+		let pipeline = targets.pipelines[index].get_or_insert_with(|| {
+			surface_pipeline(
+				gpu.device(),
+				key,
+				&targets.layout,
+				sun,
+				banks.as_ref().map(|s| &s.layout),
+			)
+		});
 		pass.set_pipeline(pipeline);
+
+		if let Some(strip) = banks {
+			pass.set_bind_group(2, &strip.group, &[]);
+		}
+
 		if sun.is_some() {
 			pass.set_bind_group(3, frame.forward_plus, &[]);
 		}
+
 		pass.set_bind_group(0, &targets.bindings[state], &[]);
 		pass.draw(0..3 * (1 + count as u32 * SPLASH_TRIANGLES), 0..1);
 	}
@@ -687,7 +717,7 @@ struct Targets {
 	scene: SampledScene,
 	reflection: SampledScene,
 	layout: wgpu::BindGroupLayout,
-	pipelines: [Option<wgpu::RenderPipeline>; 2],
+	pipelines: [Option<wgpu::RenderPipeline>; 4],
 	uniform: wgpu::Buffer,
 	bindings: [wgpu::BindGroup; 2],
 	sim: Option<Simulation>,
@@ -789,34 +819,49 @@ fn surface_layout(device: &wgpu::Device, plain: bool) -> wgpu::BindGroupLayout {
 	})
 }
 
+// Keep the optional groups out of both the bind layout and the shader
+// so devices without a strip or a shadow map need no dummy textures.
 fn surface_pipeline(
 	device: &wgpu::Device,
 	key: TargetKey,
 	inputs: &wgpu::BindGroupLayout,
 	shadows: Option<&wgpu::BindGroupLayout>,
+	surroundings: Option<&wgpu::BindGroupLayout>,
 ) -> wgpu::RenderPipeline {
-	let groups = [Some(inputs), None, None, shadows];
+	let groups = [Some(inputs), None, surroundings, shadows];
 	let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
 		label: Some("water"),
 		bind_group_layouts: if shadows.is_some() {
 			&groups
+		} else if surroundings.is_some() {
+			&groups[..3]
 		} else {
 			&groups[..1]
 		},
 		immediate_size: 0,
 	});
+
 	let shadow_source = if shadows.is_some() {
 		include_str!("../shader/shadows_cascaded.wgsl")
 	} else {
 		include_str!("../shader/shadows_none.wgsl")
 	};
+
 	let surface = if key.3.is_some() {
 		include_str!("water.wgsl")
 	} else {
 		include_str!("water/plain.wgsl")
 	};
+
+	let local = if surroundings.is_some() {
+		include_str!("surroundings.wgsl")
+	} else {
+		"fn complete_reflection(point:vec3f, ray:vec3f, sky_light:vec3f, live:vec4f, weight:f32) -> vec4f { return live; }"
+	};
+
 	let source = [
 		include_str!("water/common.wgsl"),
+		local,
 		shadow_source,
 		include_str!("water/lighting.wgsl"),
 		surface,
@@ -930,7 +975,7 @@ impl Targets {
 			scene,
 			reflection,
 			layout,
-			pipelines: [None, None],
+			pipelines: [const { None }; 4],
 			uniform,
 			bindings,
 			sim,
