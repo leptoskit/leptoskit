@@ -68,7 +68,13 @@ pub fn derive_collection(input: TokenStream) -> TokenStream {
 
 fn cms_crate_path() -> Tokens {
 	match proc_macro_crate::crate_name("leptoskit_cms") {
-		Ok(FoundCrate::Itself) => quote!(crate),
+		Ok(FoundCrate::Itself) => {
+			if std::env::var("CARGO_CRATE_NAME").ok().as_deref() == Some("leptoskit_cms") {
+				quote!(crate)
+			} else {
+				quote!(::leptoskit_cms)
+			}
+		}
 		Ok(FoundCrate::Name(name)) => {
 			let ident = Ident::new(&name, Span::call_site());
 			quote!(::#ident)

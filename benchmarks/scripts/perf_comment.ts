@@ -57,6 +57,12 @@ export const SUITE_ORDER: readonly SuiteMeta[] = [
 		fast: true,
 	},
 	{
+		id: "cms",
+		name: "CMS",
+		focus: "Instant SWR, L0/L1 cache, live-only gate, snapshot bytes",
+		fast: true,
+	},
+	{
 		id: "linux",
 		name: "Linux Native",
 		focus: "Native, Wasm, Yoga, and screen layers",

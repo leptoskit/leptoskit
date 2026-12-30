@@ -3,6 +3,10 @@ import {
 	assertStringIncludes,
 	assertThrows,
 } from "jsr:@std/assert@1";
+import {
+	buildCmsBenchmarkRun,
+	parseCmsBenchOutput,
+} from "../scripts/cms_bench.ts";
 import type { SectionSummary } from "../scripts/compare.ts";
 import {
 	assemblePerformanceComment,
@@ -125,6 +129,51 @@ Deno.test("reactive_query_bench parser aggregates multiple runs cleanly", () => 
 	assertEquals(run.metrics["reactive.fanout_512x200.ms"].median, 47.1);
 	assertEquals(run.metrics["reactive.fanout_512x200.ms"].min, 46.2);
 	assertEquals(run.metrics["query.persist_lkw_lz4.bytes"].median, 20_100);
+});
+
+Deno.test("cms_bench parser aggregates multiple runs and gates cleanly", () => {
+	const makeSample = (swrTtfvMs: number, snapshotBytes: number) =>
+		parseCmsBenchOutput(
+			JSON.stringify({
+				metrics: {
+					"cms.swr_terrible_net_ttfv.ms": {
+						unit: "ms",
+						class: "latency",
+						label: "SWR Time-To-First-Visible under 2,000 ms network",
+						value: swrTtfvMs,
+					},
+					"cms.l1_snapshot_200_lkw_lz4.bytes": {
+						unit: "bytes",
+						class: "bytes",
+						label: "L1 compressed snapshot size (200 slots, LKW v1 + LZ4)",
+						value: snapshotBytes,
+					},
+					"cms.instant_swr_and_live_only.gate": {
+						unit: "count",
+						class: "gate",
+						label: "CMS instant-SWR, live-only, and XSS gate failures",
+						value: 0,
+					},
+				},
+			}),
+		);
+
+	const run = buildCmsBenchmarkRun({
+		subject: "head",
+		samples: [
+			makeSample(0.08, 4_200),
+			makeSample(0.04, 4_200),
+			makeSample(0.06, 4_200),
+		],
+		environment: { browser: "n/a", platform: "linux", cpus: 4 },
+	});
+	assertEquals(run.runs, 3);
+	assertEquals(run.metrics["cms.swr_terrible_net_ttfv.ms"].median, 0.06);
+	assertEquals(run.metrics["cms.swr_terrible_net_ttfv.ms"].min, 0.04);
+	assertEquals(run.metrics["cms.l1_snapshot_200_lkw_lz4.bytes"].median, 4_200);
+	assertEquals(run.metrics["cms.instant_swr_and_live_only.gate"].median, 0);
+	assertEquals(metaFor("cms").fast, true);
+	assertThrows(() => parseCmsBenchOutput(""));
 });
 
 Deno.test("assemblePerformanceComment highlights advisory regressions and bandwidth changes unmistakably", () => {

@@ -9,7 +9,10 @@ name: performance
 #   Axum well-known/receipt routes, and wire header/bundle byte budgets;
 # - rpc: RPC & Wire payload/delta/compression byte budgets and resilience gates;
 # - reactive-query: signal fan-out, glitch-free diamond memos, effect edge
-#   reuse, O(1) query cache ops, and LKW v1 + LZ4 persisted cache bytes.
+#   reuse, O(1) query cache ops, and LKW v1 + LZ4 persisted cache bytes;
+# - cms: L0 instant lookup, terrible-network SWR TTFV, L1 LKW+LZ4 cold hydrate
+#   & snapshot bytes, 50-slot + Canvist page assemble, singleflight, and
+#   live-only / XSS correctness gates.
 #
 # Rendering & device lane (updates the same sticky PR comment when done):
 # - linux: native, wasm, yoga, reactive, and screen layers on the runner's CPU;
@@ -36,6 +39,8 @@ on:
       - "crates/leptoskit_cloud_worker/**"
       - "crates/leptoskit_cloud_platform/**"
       - "crates/leptoskit_cli/**"
+      - "crates/leptoskit_cms/**"
+      - "crates/leptoskit_cms_macros/**"
       - "crates/leptoskit_config/**"
       - "crates/leptoskit_rpc/**"
       - "crates/leptoskit_wire/**"
@@ -90,6 +95,7 @@ jobs:
       measure_verify: ${{ steps.decide.outputs.measure_verify }}
       measure_rpc: ${{ steps.decide.outputs.measure_rpc }}
       measure_reactive_query: ${{ steps.decide.outputs.measure_reactive_query }}
+      measure_cms: ${{ steps.decide.outputs.measure_cms }}
       base: ${{ steps.decide.outputs.base }}
       head: ${{ steps.decide.outputs.head }}
     steps:
@@ -120,11 +126,13 @@ jobs:
           verify_pattern='^(crates/leptoskit_(lint|codepush|axum|cloud|cloud_runtime|cloud_worker|cloud_platform|cli|config)/|benchmarks/(scripts/(verify_bench|cargo_example_bench|common|compare|policy|perf_section|perf_comment)\.(ts|sh)|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
           rpc_pattern='^(crates/leptoskit_(rpc|wire|query|axum|apm|plugin_http|plugin_websocket|plugin_filesystem|plugin_sqlite|plugin_network)/|benchmarks/(scripts/(rpc_bench|cargo_example_bench|common|compare|policy|perf_section|perf_comment)\.(ts|sh)|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
           rq_pattern='^(crates/leptoskit_(reactive|query|wire)/|benchmarks/(scripts/(reactive_query_bench|cargo_example_bench|common|compare|policy|perf_section|perf_comment)\.(ts|sh)|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
+          cms_pattern='^(crates/leptoskit_(cms|cms_macros|config|wire|native)/|benchmarks/(scripts/(cms_bench|cargo_example_bench|common|compare|policy|perf_section|perf_comment)\.(ts|sh)|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
 
           measure=false
           measure_verify=false
           measure_rpc=false
           measure_reactive_query=false
+          measure_cms=false
 
           if [ "$EVENT" = pull_request ]; then
             base="$PR_BASE"
@@ -140,6 +148,7 @@ jobs:
               grep -Eq "$verify_pattern" <<< "$changed_files" && measure_verify=true || true
               grep -Eq "$rpc_pattern" <<< "$changed_files" && measure_rpc=true || true
               grep -Eq "$rq_pattern" <<< "$changed_files" && measure_reactive_query=true || true
+              grep -Eq "$cms_pattern" <<< "$changed_files" && measure_cms=true || true
             fi
           elif [ "$EVENT" = push ]; then
             # On push to main, warm only the fast benchmark caches whose stacks changed.
@@ -153,6 +162,7 @@ jobs:
             grep -Eq "$verify_pattern" <<< "$changed_files" && measure_verify=true || true
             grep -Eq "$rpc_pattern" <<< "$changed_files" && measure_rpc=true || true
             grep -Eq "$rq_pattern" <<< "$changed_files" && measure_reactive_query=true || true
+            grep -Eq "$cms_pattern" <<< "$changed_files" && measure_cms=true || true
           else
             git fetch --depth=1 --no-tags origin "$DISPATCH_BASE"
             base="$(git rev-parse FETCH_HEAD)"
@@ -161,6 +171,7 @@ jobs:
             measure_verify=true
             measure_rpc=true
             measure_reactive_query=true
+            measure_cms=true
           fi
 
           {
@@ -168,10 +179,11 @@ jobs:
             echo "measure_verify=$measure_verify"
             echo "measure_rpc=$measure_rpc"
             echo "measure_reactive_query=$measure_reactive_query"
+            echo "measure_cms=$measure_cms"
             echo "base=$base"
             echo "head=$head"
           } >> "$GITHUB_OUTPUT"
-          echo "base=$base head=$head render=$measure verify=$measure_verify rpc=$measure_rpc rq=$measure_reactive_query"
+          echo "base=$base head=$head render=$measure verify=$measure_verify rpc=$measure_rpc rq=$measure_reactive_query cms=$measure_cms"
 
   verify:
     name: verify (audit, crypto, receipts, bytes)
@@ -419,17 +431,100 @@ jobs:
           EXIT_CODE: ${{ steps.compare.outputs.exit_code }}
         run: exit "${EXIT_CODE:-1}"
 
-  # Fast-lane sticky PR comment: posts immediately after verify/rpc/reactive_query
+  cms:
+    name: cms (instant SWR, L0/L1 cache, live-only gate)
+    needs: changes
+    if: needs.changes.outputs.measure_cms == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: check out the base beside the head
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin "$BASE"
+          git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+      - id: pin
+        name: read pinned rust channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: install minimal rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15
+        with:
+          toolchain: ${{ steps.pin.outputs.channel }}
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: github.event_name != 'push'
+        with:
+          deno-version: 2.9.8
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: perf-cms
+          shared-key: perf-cms
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: ". -> target/perf-cms"
+          cache-on-failure: false
+      - name: warm cms benchmark cache on main
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.pin.outputs.channel }}
+          CARGO_TARGET_DIR: target/perf-cms
+        run: cargo build --release -p leptoskit_cms --example cms_bench
+      - name: measure base and head
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.pin.outputs.channel }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/perf
+          deno run -A benchmarks/scripts/cms_bench.ts \
+            --out target/perf/head.json --subject head \
+            --base-repo .perf-base --base-out target/perf/base.json \
+            --shared-target-dir target/perf-cms \
+            --runs 3
+      - id: compare
+        name: compare base with head
+        if: github.event_name != 'push'
+        shell: bash
+        run: |
+          bash benchmarks/scripts/perf_section.sh "CMS: instant SWR, L0/L1 cache, live-only gate, and snapshot bytes" "cms"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && github.event_name != 'push'
+        with:
+          name: perf-cms
+          path: target/perf/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: enforce the regression policy
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          EXIT_CODE: ${{ steps.compare.outputs.exit_code }}
+        run: exit "${EXIT_CODE:-1}"
+
+  # Fast-lane sticky PR comment: posts immediately after verify/rpc/reactive_query/cms
   # finish (~1-3 min after push) without waiting for browser/emulator jobs.
   report-fast:
     name: report (fast lane)
-    needs: [changes, verify, rpc, reactive_query]
+    needs: [changes, verify, rpc, reactive_query, cms]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
       (needs.changes.outputs.measure_verify == 'true' ||
        needs.changes.outputs.measure_rpc == 'true' ||
-       needs.changes.outputs.measure_reactive_query == 'true')
+       needs.changes.outputs.measure_reactive_query == 'true' ||
+       needs.changes.outputs.measure_cms == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -462,6 +557,7 @@ jobs:
               ("verify", "Verification", "Audit, Merkle, receipts, well-known bytes", True),
               ("rpc", "RPC & Wire", "Wire/delta bytes, compression, resilience", True),
               ("reactive-query", "Reactive & Query", "Signals, memos, O(1) cache, persist bytes", True),
+              ("cms", "CMS", "Instant SWR, L0/L1 cache, live-only gate, snapshot bytes", True),
               ("linux", "Linux Native", "Native, Wasm, Yoga, and screen layers", False),
               ("web", "Web Chromium", "Browser screens and scroll/fling frames", False),
               ("android", "Android", "x86_64 emulator native/wasm/screen", False),
@@ -956,6 +1052,7 @@ jobs:
       verify,
       rpc,
       reactive_query,
+      cms,
       report-fast,
       web,
       linux,
@@ -989,6 +1086,7 @@ jobs:
               ("verify", "Verification", "Audit, Merkle, receipts, well-known bytes", True),
               ("rpc", "RPC & Wire", "Wire/delta bytes, compression, resilience", True),
               ("reactive-query", "Reactive & Query", "Signals, memos, O(1) cache, persist bytes", True),
+              ("cms", "CMS", "Instant SWR, L0/L1 cache, live-only gate, snapshot bytes", True),
               ("linux", "Linux Native", "Native, Wasm, Yoga, and screen layers", False),
               ("web", "Web Chromium", "Browser screens and scroll/fling frames", False),
               ("android", "Android", "x86_64 emulator native/wasm/screen", False),
