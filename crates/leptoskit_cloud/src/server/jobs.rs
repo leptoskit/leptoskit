@@ -734,6 +734,8 @@ pub struct Swept {
 	pub hibernated: u32,
 	/// Expired distributed rate-limit window rows pruned.
 	pub rate_limit_windows: u32,
+	/// Expired update uploads and superseded CodePush/native releases pruned.
+	pub updates: u32,
 }
 
 /// Runs `work` in a serializable transaction, again when another
@@ -873,6 +875,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	// Before metered export and limit enforcement, so both read the plan
 	// each organisation is now on.
 	let (plan_grants, grants_woke) = super::plans::sweep(services).await?;
+
 	swept.plan_grants = plan_grants;
 
 	swept.meter_exports = super::subscriptions::export_metered_usage(services).await?;
@@ -882,6 +885,8 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	let hibernated = super::billing::hibernate_idle_environments(services).await?;
 	swept.hibernated = hibernated;
 	swept.rate_limit_windows = super::throttle::prune_expired(db, batch).await?;
+	swept.updates = super::updates::sweep(services, batch).await?;
+
 	sweep_expired_pairings(db, batch).await?;
 	sweep_terminal_jobs(db, batch).await?;
 
