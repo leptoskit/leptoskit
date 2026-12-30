@@ -209,6 +209,18 @@ The game pauses while its window is minimised or covered, and while its page is 
 
 `RenderStats` is in the world after each frame. `cpu` is the work the game did, with waiting for the display left out. `gpu` is how long the 3D picture took to draw, and is `None` where the GPU does not say, as with WebGL2. The GPU answers a few frames late and not for every frame, so `gpu` names the frame it is about: skip one whose number you have already counted. `interval` is the time between frames, which the display sets while the game keeps up. It also counts draw calls, triangles, and what the camera could not see.
 
+To see how much memory pictures take in a window or a canvas, read `TextureStats` alongside `RenderStats`. A headless game can also read `TextureStats` after `GameRenderer3d::render_frame`.
+
+```rust
+use leptoskit::game::TextureStats;
+
+if let Some(stats) = world.get::<TextureStats>() {
+	println!("{} image bytes, {} GPU texture bytes", stats.image_bytes, stats.texture_bytes);
+}
+```
+
+This counts each shared picture once across the models uploaded on the same GPU. Texture bytes include mips and normal map spread, and exclude render targets and driver padding. If the images take too much memory, you can [let go of external pictures after upload](33-3d-scenes.md#free-the-image-after-upload).
+
 The CPU's share follows what changes, not how much there is. A house that stands still is worked out once. After that, a frame only finds out whether the camera sees it. Writing to an entity's `Transform3d` has the frame place it again, even when the value is the one it had, so write only to what moves.
 
 A surface pays only for what its material has. Clear coat, sheen, glass, and skin take longer to draw than plain metal or cloth, so give them to the things that need them. The first time a computer draws a kind of surface, it compiles a shader for it, which can take up to a second. A game's first frame waits for the kinds it shows. After that, no frame waits: something of a new kind is drawn more simply until its shader is ready, and ground comes in a moment late. A browser has no threads for this. There, the frame that first shows ground waits, so show some from the start if your game has any.

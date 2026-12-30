@@ -314,6 +314,17 @@ pub struct FrameStats {
 	pub unreadable_textures: u32,
 }
 
+/// What uploaded models held at the last frame, across renderers sharing a GPU.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextureStats {
+	/// Image bytes still held in ordinary memory by models uploaded on
+	/// this GPU. Counts a shared picture once, including ground layers.
+	pub image_bytes: u64,
+	/// Material texture bytes held on this GPU, including mips and normal
+	/// spread. Excludes driver padding, render targets and geometry.
+	pub texture_bytes: u64,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GlobalsUniform {
@@ -1797,6 +1808,7 @@ pub struct Renderer {
 	attachments: Option<Attachments>,
 	scratch: FrameScratch,
 	stats: FrameStats,
+	texture_stats: TextureStats,
 	environment: Option<Arc<BakedEnvironment>>,
 	/// The scene's sky, while it has one.
 	sky: Option<SceneSky>,
@@ -1873,6 +1885,7 @@ impl Renderer {
 			attachments: None,
 			scratch: FrameScratch::default(),
 			stats: FrameStats::default(),
+			texture_stats: TextureStats::default(),
 			environment: None,
 			sky: None,
 			rdg_pool: TransientTexturePool::new(),
@@ -1923,6 +1936,11 @@ impl Renderer {
 	/// What the last frame drew.
 	pub fn stats(&self) -> FrameStats {
 		self.stats
+	}
+
+	/// What the GPU and the models uploaded to it held at the last frame.
+	pub fn texture_stats(&self) -> TextureStats {
+		self.texture_stats
 	}
 
 	/// Installs a GPU-baked HDR environment map (cubemap + SH9 irradiance) on
@@ -2190,7 +2208,7 @@ impl Renderer {
 			&self.shadow_plan.volumes,
 			selection,
 		);
-		self.shared.sweep_uploads();
+		self.texture_stats = self.shared.sweep_uploads();
 
 		if changed {
 			self.scratch

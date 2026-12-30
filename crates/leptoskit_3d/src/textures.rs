@@ -13,6 +13,7 @@ use crate::asset::Image;
 use crate::asset::NamedImage;
 use crate::asset::SamplerDesc;
 use crate::asset::TextureRef;
+use crate::image::ImageKey;
 use crate::ktx2::Ktx2Image;
 use crate::mips;
 use crate::mips::Cover;
@@ -27,6 +28,7 @@ const ANISOTROPY: u16 = 8;
 pub(crate) struct Texture {
 	pub view: wgpu::TextureView,
 	pub spread: Spread,
+	bytes: u64,
 }
 
 /// Where a normal map says how much the normals in each of its mips disagree.
@@ -53,8 +55,8 @@ pub(crate) struct TextureStore {
 /// What sets a texture apart.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct TextureKey {
-	/// The addresses of its images.
-	images: Vec<usize>,
+	/// The pictures in layer order.
+	images: Vec<ImageKey>,
 	usage: TextureUse,
 	/// Whether shaders read it as layers, however few they are.
 	layered: bool,
@@ -62,8 +64,7 @@ struct TextureKey {
 
 struct StoredTexture {
 	texture: Weak<Texture>,
-	/// These keep the addresses in the key from being used again.
-	_images: Vec<Weak<Image>>,
+	bytes: u64,
 }
 
 impl TextureStore {
@@ -76,9 +77,18 @@ impl TextureStore {
 	}
 
 	/// Forgets the textures that no asset holds any more.
-	pub fn sweep(&mut self) {
-		self.textures
-			.retain(|_, stored| stored.texture.strong_count() > 0);
+	pub fn sweep(&mut self) -> u64 {
+		let mut bytes = 0;
+		self.textures.retain(|_, stored| {
+			let live = stored.texture.strong_count() > 0;
+
+			if live {
+				bytes += stored.bytes;
+			}
+
+			live
+		});
+		bytes
 	}
 
 	/// The texture some asset already made of these images, or the one that
@@ -90,9 +100,8 @@ impl TextureStore {
 		layered: bool,
 		upload: impl FnOnce() -> Option<Texture>,
 	) -> Option<Arc<Texture>> {
-		let address = |image: &NamedImage| Arc::as_ptr(&image.image) as usize;
 		let key = TextureKey {
-			images: images.iter().map(address).collect(),
+			images: images.iter().map(|image| image.key).collect(),
 			usage,
 			layered,
 		};
@@ -108,10 +117,7 @@ impl TextureStore {
 		let texture = Arc::new(upload()?);
 		let stored = StoredTexture {
 			texture: Arc::downgrade(&texture),
-			_images: images
-				.iter()
-				.map(|image| Arc::downgrade(&image.image))
-				.collect(),
+			bytes: texture.bytes,
 		};
 		self.textures.insert(key, stored);
 		Some(texture)
@@ -134,8 +140,8 @@ pub(crate) struct Textures<'a> {
 	asset: &'a Asset,
 	store: &'a mut TextureStore,
 	held: Vec<Arc<Texture>>,
-	/// The addresses of images this GPU cannot read.
-	unreadable: HashSet<usize>,
+	/// The keys of images this GPU cannot read.
+	unreadable: HashSet<ImageKey>,
 }
 
 impl<'a> Textures<'a> {
@@ -164,6 +170,11 @@ impl<'a> Textures<'a> {
 
 	/// The textures the materials read, for the asset to hold.
 	pub fn into_held(self) -> Vec<Arc<Texture>> {
+		// All slots and ground layers have had a turn, including cache hits.
+		for image in self.asset.all_images() {
+			image.release();
+		}
+
 		self.held
 	}
 
@@ -177,7 +188,7 @@ impl<'a> Textures<'a> {
 		let image = &self.asset.images[slot?.image];
 
 		// The mips of a KTX2 file are its own, whatever its alpha does.
-		if image.image.ktx2.is_some() && matches!(usage, TextureUse::Color(_)) {
+		if image.is_ktx2() && matches!(usage, TextureUse::Color(_)) {
 			usage = TextureUse::Color(Cover::Ignored);
 		}
 
@@ -207,10 +218,14 @@ impl<'a> Textures<'a> {
 		// Taken out so that the store can call back to upload.
 		let mut store = std::mem::take(self.store);
 		let texture = store.get_or_upload(images, usage, layered, || {
+			let read =
+				|image: &NamedImage| image.load().map_err(|error| log::error!("{error}")).ok();
+
 			if layered {
-				self.upload_layers(images, usage)
+				let layers = images.iter().map(read).collect::<Option<Vec<_>>>()?;
+				self.upload_layers(&layers, usage)
 			} else {
-				self.upload(&images[0].image, usage)
+				self.upload(read(&images[0])?.as_ref(), usage)
 			}
 		});
 		*self.store = store;
@@ -220,9 +235,12 @@ impl<'a> Textures<'a> {
 			return Some(texture.clone());
 		}
 
-		for NamedImage { name, image } in images {
-			if self.unreadable.insert(Arc::as_ptr(image) as usize) {
-				let format = image.ktx2.as_ref().map(|ktx2| ktx2.format);
+		for image in images {
+			if self.unreadable.insert(image.key) {
+				let name = &image.name;
+				let format = image
+					.resident()
+					.and_then(|i| i.ktx2.as_ref().map(|k| k.format));
 				log::warn!(
 					"the GPU cannot read the texture {name:?} ({format:?}), so its materials draw without it",
 				);
@@ -323,6 +341,7 @@ impl<'a> Textures<'a> {
 		};
 
 		Some(Texture {
+			bytes: prepared.bytes(true),
 			view: create(prepared.format, &prepared.levels),
 			spread,
 		})
@@ -330,10 +349,10 @@ impl<'a> Textures<'a> {
 
 	/// Images as the layers of one texture. The loader has checked that they
 	/// are alike.
-	fn upload_layers(&self, images: &[NamedImage], usage: TextureUse) -> Option<Texture> {
+	fn upload_layers(&self, images: &[Arc<Image>], usage: TextureUse) -> Option<Texture> {
 		let prepared = images
 			.iter()
-			.map(|image| self.prepare(&image.image, usage))
+			.map(|image| self.prepare(image, usage))
 			.collect::<Option<Vec<_>>>()?;
 		let layers: Vec<&[Level<'_>]> = prepared
 			.iter()
@@ -349,6 +368,7 @@ impl<'a> Textures<'a> {
 
 		Some(Texture {
 			view,
+			bytes: prepared.iter().map(|layer| layer.bytes(false)).sum(),
 			spread: Spread::Average(prepared.iter().map(Prepared::average_spread).collect()),
 		})
 	}
@@ -369,6 +389,21 @@ enum SpreadLevels {
 }
 
 impl Prepared<'_> {
+	/// Includes whole edge blocks and every mip. Layer spread goes into a
+	/// uniform instead of a texture.
+	fn bytes(&self, separate_spread: bool) -> u64 {
+		let extra = match &self.spread {
+			SpreadLevels::Beside(levels) if separate_spread => levels.as_slice(),
+			_ => &[],
+		};
+
+		self.levels
+			.iter()
+			.chain(extra)
+			.map(|level| level.pixels.len() as u64)
+			.sum()
+	}
+
 	/// How much the normals disagree in each level, over all of it.
 	fn average_spread(&self) -> Vec<f32> {
 		match &self.spread {

@@ -329,6 +329,27 @@ impl Asset {
 		gltf::load(bytes, &mut resolve)
 	}
 
+	/// Like [`Self::from_slice_with`], but drops external image bytes after
+	/// upload. Embedded images stay in memory. A second device can request
+	/// the same files again. The reader runs synchronously during upload,
+	/// so it must not call back into the renderer or its GPU cache.
+	///
+	/// Supply the original files for the life of the model. A missing or
+	/// changed picture is named in the log, counted in
+	/// [`FrameStats::unreadable_textures`] and left out of the material.
+	pub fn from_slice_with_reloadable_images(
+		bytes: &[u8],
+		read: impl Fn(&str) -> Result<Vec<u8>, String> + Send + Sync + 'static,
+	) -> Result<Self, LoadError> {
+		let read: image::Reader = std::sync::Arc::new(read);
+		gltf::load_model(
+			bytes,
+			LoadOptions::default(),
+			&mut |path| read(path),
+			Some(read.clone()),
+		)
+	}
+
 	/// Loads a model from embedded `.glb` or `.gltf` bytes with explicit
 	/// [`LoadOptions`] (such as welded outline-normal smoothing rings).
 	pub fn from_slice_with_options(bytes: &[u8], options: LoadOptions) -> Result<Self, LoadError> {

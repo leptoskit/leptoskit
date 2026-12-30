@@ -879,14 +879,32 @@ struct Uploads {
 	/// that tells when no scene holds it any more.
 	assets: HashMap<usize, (Weak<Asset>, Arc<GpuAsset>)>,
 	textures: TextureStore,
+	/// Recount only when the set of uploaded models changes.
+	image_bytes: Option<u64>,
 }
 
 impl Uploads {
 	/// Drops the copies of assets that no scene holds any more, and the
 	/// textures that only they read.
-	fn sweep(&mut self) {
+	fn sweep(&mut self) -> crate::TextureStats {
+		let before = self.assets.len();
 		self.assets.retain(|_, (asset, _)| asset.strong_count() > 0);
-		self.textures.sweep();
+
+		if before != self.assets.len() {
+			self.image_bytes = None;
+		}
+
+		let images = self.image_bytes.get_or_insert_with(|| {
+			crate::image::resident_bytes(
+				self.assets
+					.values()
+					.filter_map(|(asset, _)| asset.upgrade()),
+			)
+		});
+		crate::TextureStats {
+			image_bytes: *images,
+			texture_bytes: self.textures.sweep(),
+		}
 	}
 }
 
@@ -1485,8 +1503,8 @@ impl Shared {
 	/// Frees what no scene holds any more. Renderers do this once a frame,
 	/// after they have uploaded what is new: a model that replaces another
 	/// then takes over the textures they share.
-	pub fn sweep_uploads(&self) {
-		self.uploads().sweep();
+	pub fn sweep_uploads(&self) -> crate::TextureStats {
+		self.uploads().sweep()
 	}
 
 	/// The device's copy of `asset`, uploaded on first use and kept while
@@ -1500,7 +1518,11 @@ impl Shared {
 	) -> Arc<GpuAsset> {
 		let key = Arc::as_ptr(asset) as usize;
 		let mut uploads = self.uploads();
-		let Uploads { assets, textures } = &mut *uploads;
+		let Uploads {
+			assets,
+			textures,
+			image_bytes,
+		} = &mut *uploads;
 
 		if let Some((weak, uploaded)) = assets.get(&key)
 			&& weak.upgrade().is_some_and(|live| Arc::ptr_eq(&live, asset))
@@ -1510,6 +1532,7 @@ impl Shared {
 
 		let uploaded = Arc::new(GpuAsset::new(device, queue, caps, self, textures, asset));
 		assets.insert(key, (Arc::downgrade(asset), uploaded.clone()));
+		*image_bytes = None;
 		uploaded
 	}
 

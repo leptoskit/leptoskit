@@ -171,6 +171,7 @@ pub use inbox::clear_posts;
 pub use inbox::post;
 pub use interpolate::Interpolation;
 pub use leptoskit_3d;
+pub use leptoskit_3d::TextureStats;
 pub use parts::Part3d;
 pub use parts::Parts3d;
 pub use physics::BodyKind;

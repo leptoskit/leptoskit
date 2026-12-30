@@ -1,11 +1,12 @@
-//! Decodes a model's PNG and JPEG textures to RGBA with 8 bits a channel, each
-//! once however many models show it.
+//! Shares decoded pixels and KTX2 levels while models need them.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use xxhash_rust::xxh3::xxh3_128;
 use zune_jpeg::JpegDecoder;
@@ -21,8 +22,7 @@ static HELD: Mutex<BTreeMap<u128, Weak<Image>>> = Mutex::new(BTreeMap::new());
 
 /// The image in a file, as [`decode`] reads it. While an asset holds it, the
 /// same file gives the same image, wherever the file came from.
-pub(crate) fn shared(bytes: &[u8]) -> Result<Arc<Image>, String> {
-	let hash = xxh3_128(bytes);
+fn shared(bytes: &[u8], hash: u128) -> Result<Arc<Image>, String> {
 	let held = || HELD.lock().unwrap_or_else(PoisonError::into_inner);
 
 	if let Some(image) = held().get(&hash).and_then(Weak::upgrade) {
@@ -40,6 +40,169 @@ pub(crate) fn shared(bytes: &[u8]) -> Result<Arc<Image>, String> {
 	held.retain(|_, image| image.strong_count() > 0);
 	held.insert(hash, Arc::downgrade(&image));
 	Ok(image)
+}
+
+pub(crate) type Reader = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
+
+/// File identity survives the last copy of its pixels. Procedural images
+/// share a key only with their clones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ImageKey {
+	File(u128),
+	Generated(u64),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct NamedImage {
+	pub name: String,
+	pub key: ImageKey,
+	source: Source,
+}
+
+#[derive(Clone, Debug)]
+enum Source {
+	Kept(Arc<Image>),
+	File(Arc<File>),
+}
+
+struct File {
+	path: String,
+	read: Reader,
+	ktx2: bool,
+	pending: Mutex<Option<Arc<Image>>>,
+}
+
+impl File {
+	fn pending(&self) -> std::sync::MutexGuard<'_, Option<Arc<Image>>> {
+		self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+}
+
+impl std::fmt::Debug for File {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("File")
+			.field("path", &self.path)
+			.finish_non_exhaustive()
+	}
+}
+
+impl PartialEq for NamedImage {
+	fn eq(&self, other: &Self) -> bool {
+		self.name == other.name
+			&& match (&self.source, &other.source) {
+				(Source::Kept(a), Source::Kept(b)) => a == b,
+				(Source::File(_), Source::File(_)) => self.key == other.key,
+				_ => false,
+			}
+	}
+}
+
+impl From<Image> for NamedImage {
+	fn from(image: Image) -> Self {
+		static NEXT: AtomicU64 = AtomicU64::new(0);
+		Self {
+			name: String::new(),
+			key: ImageKey::Generated(NEXT.fetch_add(1, Ordering::Relaxed)),
+			source: Source::Kept(Arc::new(image)),
+		}
+	}
+}
+
+impl NamedImage {
+	pub fn new(
+		name: String,
+		bytes: &[u8],
+		reload: Option<(String, Reader)>,
+	) -> Result<Self, String> {
+		let hash = xxh3_128(bytes);
+		let image = shared(bytes, hash)?;
+
+		let source = match reload {
+			None => Source::Kept(image),
+			Some((path, read)) => Source::File(Arc::new(File {
+				path,
+				read,
+				ktx2: image.ktx2.is_some(),
+				pending: Mutex::new(Some(image)),
+			})),
+		};
+
+		Ok(Self {
+			name,
+			key: ImageKey::File(hash),
+			source,
+		})
+	}
+
+	pub fn is_ktx2(&self) -> bool {
+		match &self.source {
+			Source::Kept(image) => image.ktx2.is_some(),
+			Source::File(file) => file.ktx2,
+		}
+	}
+
+	pub fn resident(&self) -> Option<Arc<Image>> {
+		match &self.source {
+			Source::Kept(image) => Some(image.clone()),
+			Source::File(file) => file.pending().clone(),
+		}
+	}
+
+	pub fn release(&self) {
+		if let Source::File(file) = &self.source {
+			file.pending().take();
+		}
+	}
+
+	/// Called only on a texture cache miss. A changed file must never
+	/// populate the original picture's key or change a ground layer's layout.
+	pub fn load(&self) -> Result<Arc<Image>, String> {
+		let file = match &self.source {
+			Source::Kept(image) => return Ok(image.clone()),
+			Source::File(file) => file,
+		};
+
+		if let Some(image) = file.pending().clone() {
+			return Ok(image);
+		}
+
+		let path = &file.path;
+		let bytes = (file.read)(path).map_err(|why| format!("cannot reload {path:?}: {why}"))?;
+		let hash = xxh3_128(&bytes);
+
+		if self.key != ImageKey::File(hash) {
+			return Err(format!("cannot reload {path:?}: the picture has changed"));
+		}
+
+		let image = shared(&bytes, hash).map_err(|why| format!("cannot reload {path:?}: {why}"))?;
+		// Other slots in this upload may need the same picture again.
+		*file.pending() = Some(image.clone());
+		Ok(image)
+	}
+}
+
+pub(crate) fn resident_bytes(assets: impl IntoIterator<Item = Arc<crate::Asset>>) -> u64 {
+	let mut seen = std::collections::HashSet::new();
+	let mut bytes = 0;
+
+	for asset in assets {
+		for image in asset.all_images() {
+			if let Some(data) = image.resident()
+				&& seen.insert(image.key)
+			{
+				bytes += data.bytes();
+			}
+		}
+	}
+
+	bytes
+}
+
+impl Image {
+	fn bytes(&self) -> u64 {
+		let levels = self.ktx2.iter().flat_map(|image| &image.levels);
+		self.pixels.len() as u64 + levels.map(|level| level.data.len() as u64).sum::<u64>()
+	}
 }
 
 /// Decodes a PNG, JPEG, or KTX2 texture, refusing anything wider or taller
@@ -140,6 +303,10 @@ fn jpeg_rgba(bytes: &[u8]) -> Result<Image, String> {
 mod tests {
 	use super::*;
 
+	fn shared(bytes: &[u8]) -> Result<Arc<Image>, String> {
+		super::shared(bytes, xxh3_128(bytes))
+	}
+
 	/// A PNG file of one grey texel.
 	fn dot(shade: u8) -> Vec<u8> {
 		let mut file = Vec::new();
@@ -184,3 +351,6 @@ mod tests {
 		}
 	}
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod residency;

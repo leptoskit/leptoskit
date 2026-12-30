@@ -248,6 +248,7 @@ fn percent_decode(uri: &str) -> String {
 }
 
 struct Document<'a> {
+	reload: Option<crate::image::Reader>,
 	root: json::Root,
 	buffers: Vec<Cow<'a, [u8]>>,
 	views: Vec<Option<Vec<u8>>>,
@@ -366,6 +367,7 @@ impl<'a> Document<'a> {
 
 		let views = (0..root.buffer_views.len()).map(|_| None).collect();
 		let mut document = Self {
+			reload: None,
 			root,
 			buffers,
 			views,
@@ -603,7 +605,17 @@ pub(crate) fn load_with_options(
 	options: LoadOptions,
 	resolve: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<Asset, LoadError> {
-	let document = Document::parse(bytes, resolve)?;
+	load_model(bytes, options, resolve, None)
+}
+
+pub(crate) fn load_model(
+	bytes: &[u8],
+	options: LoadOptions,
+	resolve: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
+	reload: Option<crate::image::Reader>,
+) -> Result<Asset, LoadError> {
+	let mut document = Document::parse(bytes, resolve)?;
+	document.reload = reload;
 	let mut asset = Asset::default();
 	load_nodes(&document, &mut asset)?;
 	load_materials(&document, &mut asset, resolve)?;
@@ -1163,8 +1175,11 @@ fn load_image(
 	// A `data:` URI is the whole image, not a name for it.
 	let uri = image.uri.as_deref().filter(|uri| !uri.starts_with("data:"));
 	let name = image.name.as_deref().or(uri).unwrap_or_default().to_owned();
-	let image = crate::image::shared(bytes).map_err(LoadError::Image)?;
-	Ok(NamedImage { name, image })
+	let reload = uri
+		.zip(document.reload.as_ref())
+		.filter(|_| image.buffer_view.is_none())
+		.map(|(path, read)| (percent_decode(path), read.clone()));
+	NamedImage::new(name, bytes, reload).map_err(LoadError::Image)
 }
 
 /// The vertex count of a primitive: its `POSITION` accessor's.
