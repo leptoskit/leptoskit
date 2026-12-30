@@ -2220,7 +2220,7 @@ fn postgres_ca_secret(spec: &ReleaseSpec, secrets: &SecretValues) -> Option<&'st
 
 /// Whether `process` is given the authority: it has the database's address,
 /// and names no authority of its own.
-fn trusts_postgres_ca(process: &Process) -> bool {
+pub(crate) fn trusts_postgres_ca(process: &Process) -> bool {
 	process.secret_env.contains_key("DATABASE_URL")
 		&& !process.env.contains_key(POSTGRES_CA_VARIABLE)
 		&& !process.secret_env.contains_key(POSTGRES_CA_VARIABLE)
@@ -3490,7 +3490,7 @@ const POSTGRES_CA_VOLUME: &str = "leptoskit-postgres-ca";
 /// Where a process finds that file, and the variable that says so.
 const POSTGRES_CA_DIRECTORY: &str = "/etc/leptoskit/postgres-ca";
 const POSTGRES_CA_OTHER_DIRECTORY: &str = "/leptoskit-postgres-ca";
-const POSTGRES_CA_VARIABLE: &str = "PGSSLROOTCERT";
+pub(crate) const POSTGRES_CA_VARIABLE: &str = "PGSSLROOTCERT";
 
 fn secret_name(process: &Process) -> String {
 	format!("{}-secrets", process.name)

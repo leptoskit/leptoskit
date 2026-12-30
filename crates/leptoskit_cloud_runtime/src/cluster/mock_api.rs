@@ -5,6 +5,7 @@
 //! isolated in the `deployment` submodule.
 
 mod deployment;
+mod owned;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -36,7 +37,9 @@ use super::fixtures::set;
 use crate::ClusterProfile;
 use crate::SecretValues;
 
-const SERVER_DEADLINE: Duration = Duration::from_millis(700);
+/// Far longer than [`READY_POLLS`] take, so that a busy machine does not fail a
+/// rollout that would have become ready.
+const SERVER_DEADLINE: Duration = Duration::from_secs(5);
 const READY_POLLS: usize = 3;
 
 pub(super) type RecordedRequest = (Method, String, HeaderMap, Value);
@@ -76,6 +79,8 @@ pub(super) struct Script {
 	pub(super) stale_get_resource_version: Option<String>,
 	pub(super) stale_list_resource_version: Option<String>,
 	pub(super) conflict_causes: Option<Vec<Value>>,
+	/// The end of the path whose apply is refused, and what is in conflict.
+	pub(super) refused: Option<(&'static str, Vec<Value>)>,
 }
 
 pub(super) async fn server(script: Script) -> TestServer {
@@ -181,6 +186,12 @@ fn dispatch(
 	}
 
 	if *method == Method::PATCH {
+		if let Some((path, causes)) = &script.refused
+			&& uri.path().ends_with(path)
+		{
+			return deployment::apply_conflict(path, causes.clone());
+		}
+
 		if refuses_secret(script, uri, headers, patch) {
 			return scripted_failure(StatusCode::CONFLICT.as_u16());
 		}

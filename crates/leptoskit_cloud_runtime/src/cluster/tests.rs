@@ -219,7 +219,7 @@ fn errors_discard_api_bodies() {
 		assert!(!error.to_string().contains("secret-value"));
 		assert!(match expected {
 			"forbidden" => matches!(error, RuntimeError::Forbidden),
-			"conflict" => matches!(error, RuntimeError::Conflict),
+			"conflict" => matches!(error, RuntimeError::Conflict { .. }),
 			"unavailable" => matches!(error, RuntimeError::Unavailable),
 			_ => matches!(error, RuntimeError::Other(_)),
 		});
@@ -469,6 +469,8 @@ async fn rollout_failures_name_process_and_real_reason() {
 	] {
 		let (cluster, _, task) = server(Script {
 			reason: Some(reason.into()),
+			// It waits for all of it.
+			deadline: Some(Duration::from_millis(700)),
 			..Default::default()
 		})
 		.await;
