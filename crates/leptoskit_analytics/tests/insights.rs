@@ -77,8 +77,8 @@ fn pageview(distinct_id: &str, session: Uuid, when: &str, url: &str, referrer: &
 		distinct_id,
 		when,
 		&json!({
-			"$current_url": url,
-			"$pathname": url.split("app.example").nth(1).unwrap_or("/"),
+			"$host": "app.example",
+			"$lk_route": url.split("app.example").nth(1).unwrap_or("/"),
 			"$referrer": referrer,
 			"utm_source": if referrer.contains("google") { "google" } else { "" },
 			"utm_medium": if referrer.contains("google") { "organic" } else { "" },

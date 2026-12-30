@@ -94,6 +94,20 @@ where
 	}
 }
 
+/// The pattern of the route at the page's address, or nothing when no route
+/// matches it.
+pub(crate) fn page_pattern<R: Routable>() -> String {
+	let Some(window) = web_sys::window() else {
+		return String::new();
+	};
+	let location = location(&window);
+	let address = base_path(&window).route_url(&location);
+	R::parse(&address).map_or_else(
+		|_| String::new(),
+		|route| route.href().pattern().to_string(),
+	)
+}
+
 /// The page's path and query string.
 fn location(window: &web_sys::Window) -> String {
 	let location = window.location();
