@@ -29,6 +29,7 @@ const MAX_EMBEDDED_BYTES: usize = 32 * 1024 * 1024;
 const MAX_DIRECTORY_BYTES: usize = 32 * 1024;
 #[cfg(feature = "updates")]
 const MAX_RECEIPT_BYTES: usize = 4096;
+
 #[cfg(not(feature = "updates"))]
 const DISABLED_ERROR: &str = "codepush updates are not enabled in this host build";
 #[cfg(all(
@@ -244,6 +245,117 @@ pub unsafe extern "C" fn lk_updates_launch(
 					metadata.write(Buffer::new(json.into()));
 				}
 
+				Ok(())
+			});
+		updates.record(result)
+	}
+}
+
+/// Activates a staged `CodePush` candidate in-app without restarting the host
+/// process (e.g. desktop hot refresh via `lk_app_replace_guest` or runtime
+/// reload). Returns 1 when a staged candidate was selected and written to
+/// `wasm`/`metadata`, 0 when no staged candidate is waiting, and -1 on error.
+///
+/// # Safety
+/// `updates` is exclusive on its serialized worker. Outputs point to distinct
+/// writable aligned storage and receive independently owned buffers only when
+/// this call returns 1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_updates_launch_staged(
+	updates: *mut Updates,
+	wasm: *mut Buffer,
+	metadata: *mut Buffer,
+) -> i32 {
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = (updates, wasm, metadata);
+		-1
+	}
+
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: The caller exclusively lends the live owner for this call.
+		let Some(updates) = (unsafe { updates.as_mut() }) else {
+			return -1;
+		};
+
+		if wasm.is_null() || metadata.is_null() || wasm == metadata {
+			return updates.record(Err("launch outputs must be nonnull and distinct".into()));
+		}
+
+		let result = updates
+			.bundles
+			.launch_staged_in_app()
+			.map_err(|error| error.to_string())
+			.and_then(|maybe_launch| {
+				let Some(launch) = maybe_launch else {
+					return Ok(0);
+				};
+
+				updates.work.end_launch();
+				updates.work.launched(&launch.metadata.receipt);
+				let envelope = LaunchEnvelope {
+					metadata: &launch.metadata,
+					recovery: updates.bundles.recovery_diagnostic(),
+				};
+				let json = serde_json::to_vec(&envelope).map_err(|error| error.to_string())?;
+
+				// SAFETY: Both outputs are valid distinct caller-owned storage.
+				unsafe {
+					wasm.write(Buffer::new(launch.wasm.into()));
+					metadata.write(Buffer::new(json.into()));
+				}
+
+				Ok(1)
+			});
+
+		match result {
+			Ok(code) => {
+				updates.error.clear();
+				code
+			}
+			Err(error) => {
+				updates.error = error;
+				-1
+			}
+		}
+	}
+}
+
+/// Removes superseded releases and orphaned staging files from the device's
+/// `CodePush` store. Returns 0 and writes a JSON `CleanupReport` to `report` on
+/// success; -1 on failure.
+///
+/// # Safety
+/// `updates` is exclusively borrowed on its worker. `report` points to writable
+/// aligned output storage; release its buffer once after success.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_updates_cleanup(updates: *mut Updates, report: *mut Buffer) -> i32 {
+	#[cfg(not(feature = "updates"))]
+	{
+		let _ = (updates, report);
+		-1
+	}
+
+	#[cfg(feature = "updates")]
+	{
+		// SAFETY: The caller exclusively lends the live owner for this call.
+		let Some(updates) = (unsafe { updates.as_mut() }) else {
+			return -1;
+		};
+
+		if report.is_null() {
+			return updates.record(Err("cleanup report output is null".into()));
+		}
+
+		let result = updates
+			.bundles
+			.cleanup()
+			.map_err(|error| error.to_string())
+			.and_then(|summary| {
+				let json = serde_json::to_vec(&summary).map_err(|error| error.to_string())?;
+				// SAFETY: The caller provides writable output storage.
+				unsafe { report.write(Buffer::new(json.into())) };
 				Ok(())
 			});
 		updates.record(result)

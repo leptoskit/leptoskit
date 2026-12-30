@@ -55,6 +55,7 @@ fn configuration() -> UpdateConfiguration {
 		runtime: contract(),
 		allow_http: false,
 		provenance: None,
+		activation: None,
 	}
 }
 
@@ -2693,6 +2694,23 @@ fn strict_distributions_fail_closed_at_generation_and_installation() {
 	use leptoskit_codepush::native_distribution_allowed;
 
 	for (platform, distribution) in [
+		("ios", "internal"),
+		("android", "internal"),
+		("android", "direct"),
+		("macos", "internal"),
+		("macos", "direct"),
+		("linux", "internal"),
+		("linux", "direct"),
+		("windows", "internal"),
+		("windows", "direct"),
+	] {
+		assert!(
+			native_distribution_allowed(platform, distribution),
+			"{platform}/{distribution} should be allowed"
+		);
+	}
+
+	for (platform, distribution) in [
 		("ios", "app-store"),
 		("ios", "app_store"),
 		("ios", "direct"),
@@ -2703,7 +2721,9 @@ fn strict_distributions_fail_closed_at_generation_and_installation() {
 		("android", "direct "),
 		("ios", ""),
 		("quest", "internal"),
-		("windows", "direct"),
+		("macos", "mac-app-store"),
+		("windows", "microsoft-store"),
+		("linux", "snap-store"),
 	] {
 		assert!(!native_distribution_allowed(platform, distribution));
 		let mut host = strict_host(1);
@@ -2886,6 +2906,7 @@ fn strict_track_recovers_from_partial_download_and_crashed_trial() {
 	drop(installed);
 	let mut installed = open();
 	let trial = installed.launch().unwrap();
+
 	assert!(trial.metadata.candidate);
 	installed.confirm(&trial.metadata.receipt).unwrap();
 	let candidate = strict_guest(&host.channel, "1.1.0", 1);
@@ -3096,6 +3117,7 @@ fn strict_tracks_require_governance_even_via_a_raw_channel() {
 			.iter()
 			.all(|url| url.ends_with("index.json"))
 	);
+
 	registry.control(running(1));
 	registry.index.signature = None;
 	assert!(installed.sync_with(&mut registry).is_err());
@@ -3152,6 +3174,7 @@ fn strict_same_release_pauses_replays_resumes_and_withdraws_offline() {
 		..running(4)
 	});
 	app.sync_with(&mut registry).unwrap();
+
 	assert_eq!(release_entries(directory.path()), 0);
 	drop(app);
 	let mut app = open();
@@ -3192,6 +3215,7 @@ fn strict_checkpoint_survives_restart_before_first_offer_and_snooze() {
 		assert_eq!(save.action, Action::SaveOrRecover);
 		assert!(save.prompt);
 		drop(app);
+
 		let mut app = open();
 		assert!(
 			!app.observe_rollout(Work::SafePoint, Connectivity::Offline)
@@ -3237,6 +3261,7 @@ fn strict_control_is_durable_before_download_and_cannot_be_reset_by_damage() {
 			assert!(open().sync_with(&mut registry).is_err());
 			assert_eq!(registry.fetched.len(), 1);
 			registry.control(running(7));
+
 			open().sync_with(&mut registry).unwrap();
 			let path = directory.path().join(file);
 
@@ -3305,6 +3330,7 @@ fn strict_cohort_and_signed_native_deadline_persist_without_a_download() {
 		.observe_rollout(Work::SafePoint, Connectivity::StoreAvailable)
 		.unwrap()
 		.unwrap();
+
 	assert_eq!(store.action, Action::UpgradeViaStore);
 	assert!(store.prompt);
 	assert_eq!(identity(), original);
@@ -3354,6 +3380,7 @@ fn strict_expired_work_survives_restart_until_settled_and_renewed() {
 		urgency: Urgency::Optional,
 		prompt: false,
 	});
+
 	for work in [Work::Unsaved, Work::InFlight, Work::SafePoint] {
 		assert_eq!(
 			open().observe_rollout(work, Connectivity::Offline).unwrap(),
@@ -3364,12 +3391,15 @@ fn strict_expired_work_survives_restart_until_settled_and_renewed() {
 	let mut app = open();
 	assert!(app.eligible_staged_release().is_err());
 	assert_eq!(app.launch().unwrap().wasm, BASELINE);
+
 	for revision in [1, 2] {
 		registry.control(running(revision));
 		assert!(app.sync_with(&mut registry).is_err());
 	}
+
 	registry.control(running(3));
 	app.sync_with(&mut registry).unwrap();
+
 	let save = app
 		.observe_rollout(Work::SafePoint, Connectivity::Offline)
 		.unwrap()
@@ -3456,6 +3486,7 @@ fn strict_expired_offer_cannot_be_accepted_or_staged() {
 	});
 	assert!(app.sync_with(&mut registry).is_err());
 	assert_eq!(registry.fetched.len(), 1);
+
 	assert_eq!(release_entries(directory.path()), 0);
 	assert_eq!(
 		app.observe_rollout(Work::SafePoint, Connectivity::Offline)
@@ -3474,6 +3505,7 @@ fn strict_expired_observations_require_authentic_bound_offers_on_this_track() {
 	open().sync_with(&mut registry).unwrap();
 	expire_rollout(directory.path(), &mut registry, running(1));
 	let path = directory.path().join("rollout.json");
+
 	let original: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
 	let reject = |record: serde_json::Value| {
 		edit_rollout(directory.path(), |cached| *cached = record);
@@ -3532,6 +3564,7 @@ fn strict_expired_offline_trial_and_tampered_cache_keep_the_confirmed_guest() {
 	let path = directory.path().join("rollout.json");
 	let bytes = fs::read(&path).unwrap();
 	let mut app = open();
+
 	let fallback = app.launch().unwrap();
 	assert!(!fallback.metadata.candidate);
 	assert_eq!(fallback.metadata.version, Version::new(1, 0, 1));

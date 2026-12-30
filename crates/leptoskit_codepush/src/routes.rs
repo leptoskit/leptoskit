@@ -44,6 +44,7 @@ use crate::client::UpdatePlan;
 use crate::layout::ObjectKey;
 use crate::layout::ObjectKind;
 use crate::layout::parse_approvals_file_name;
+use crate::layout::parse_binary_delta_file_name;
 use crate::layout::parse_delta_file_name;
 use crate::layout::parse_release_name;
 use crate::manifest::hash_bytes;
@@ -217,8 +218,12 @@ async fn delta_file(
 	request: Request,
 ) -> Result<Response, ApiError> {
 	let (version, build) = release_id(&release)?;
-	let key = parse_delta_file_name(&delta)
-		.and_then(|base_hash| ObjectKey::delta(&app, &channel, &version, build, base_hash))
+	let key = parse_binary_delta_file_name(&delta)
+		.and_then(|base_hash| ObjectKey::binary_delta(&app, &channel, &version, build, base_hash))
+		.or_else(|| {
+			parse_delta_file_name(&delta)
+				.and_then(|base_hash| ObjectKey::delta(&app, &channel, &version, build, base_hash))
+		})
 		.ok_or_else(|| ApiError::not_found("no such delta"))?;
 	object_response(&state.store, &key, request).await
 }
@@ -281,7 +286,10 @@ async fn object_response(
 
 	let cache_control = match kind {
 		ObjectKind::Index | ObjectKind::Approvals => INDEX_CACHE_CONTROL,
-		ObjectKind::Release | ObjectKind::Signature | ObjectKind::Delta => kind.cache_control(),
+		ObjectKind::Release
+		| ObjectKind::Signature
+		| ObjectKind::Delta
+		| ObjectKind::BinaryDelta => kind.cache_control(),
 	};
 
 	response.headers_mut().insert(

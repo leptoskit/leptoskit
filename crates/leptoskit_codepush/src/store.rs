@@ -21,7 +21,7 @@ use semver::Version;
 
 use crate::CodePushError;
 use crate::delta::Delta;
-use crate::delta::create_delta;
+use crate::delta::create_delta_with_hashes;
 use crate::durable;
 use crate::durable::write_atomically;
 use crate::layout::ChannelIndex;
@@ -34,8 +34,10 @@ use crate::layout::ROLLOUT_INDEX_VERSION;
 use crate::layout::RegistryIndex;
 use crate::layout::SIGNATURE_FILE;
 use crate::layout::StaticObject;
+use crate::layout::binary_delta_file_name;
 use crate::layout::channel_path;
 use crate::layout::delta_file_name;
+use crate::layout::parse_binary_delta_file_name;
 use crate::layout::parse_delta_file_name;
 use crate::layout::parse_release_name;
 use crate::layout::release_path;
@@ -45,6 +47,7 @@ use crate::manifest::container_bytes;
 use crate::manifest::hash_bytes;
 use crate::manifest::pack_directory;
 use crate::manifest::read_container;
+use crate::manifest::read_container_manifest_from_file;
 use crate::provenance::ReleaseApprovals;
 use crate::provenance::SignedApproval;
 use crate::rollout::Rollout;
@@ -146,13 +149,49 @@ enum CacheLookup {
 	Hit(Box<CachedReleaseEntry>),
 }
 
+/// Policy controlling automatic cleanup of older releases in a store or on
+/// a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RetentionPolicy {
+	/// How many historical releases to keep *in addition to* the currently
+	/// active release (for example `1` keeps the active release plus its
+	/// immediate rollback predecessor; `0` keeps only the active release).
+	pub keep_previous: usize,
+	/// Optional maximum age in seconds for superseded releases. When `Some`,
+	/// releases older than `now - max_age_secs` that are not protected by the
+	/// active index are also pruned.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_age_secs: Option<u64>,
+}
+
+impl Default for RetentionPolicy {
+	fn default() -> Self {
+		Self {
+			keep_previous: 3,
+			max_age_secs: None,
+		}
+	}
+}
+
+/// Summary of files and bytes reclaimed by an automatic or explicit cleanup.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CleanupReport {
+	/// Number of old release directories removed.
+	pub removed_releases: usize,
+	/// Number of orphaned temporary files or directories removed.
+	pub removed_temp_files: usize,
+	/// Total disk bytes reclaimed.
+	pub bytes_reclaimed: u64,
+}
+
 /// An on-disk registry of releases, kept in the static [`crate::layout`]:
 /// `<root>/<app>/<channel>/index.json`, and per release
 /// `<version>+<build>/release.lkb`, `release.sig`,
-/// `deltas/<base hash>.jsondelta`, and, once approvers have approved it,
-/// `approvals/<bundle hash>.json`. The directory is the whole registry state:
-/// the axum routes in [`crate::routes`] are a thin reader over it, and any
-/// static file server or bucket holding a copy serves the same thing.
+/// `deltas/<base hash>.lkdelta`, `deltas/<base hash>.jsondelta`, and, once
+/// approvers have approved it, `approvals/<bundle hash>.json`. The directory
+/// is the whole registry state: the axum routes in [`crate::routes`] are a
+/// thin reader over it, and any static file server or bucket holding a copy
+/// serves the same thing.
 ///
 /// Releases are immutable once ingested. A release directory is assembled
 /// whole, container, signature, and delta, under a uniquely named temporary
@@ -168,6 +207,7 @@ enum CacheLookup {
 pub struct ReleaseStore {
 	root: PathBuf,
 	cache: Arc<RwLock<HashMap<PathBuf, CachedReleaseMeta>>>,
+	emit_binary_deltas: bool,
 	#[cfg(test)]
 	parse_count: Arc<AtomicUsize>,
 }
@@ -180,9 +220,18 @@ impl ReleaseStore {
 		Ok(Self {
 			root,
 			cache: Arc::new(RwLock::new(HashMap::new())),
+			emit_binary_deltas: false,
 			#[cfg(test)]
 			parse_count: Arc::new(AtomicUsize::new(0)),
 		})
+	}
+
+	/// Enables or disables emitting compact `LKD2` binary deltas (`.lkdelta`)
+	/// alongside `.jsondelta` during [`Self::ingest_directory`].
+	#[must_use]
+	pub const fn with_binary_deltas(mut self, enabled: bool) -> Self {
+		self.emit_binary_deltas = enabled;
+		self
 	}
 
 	/// The store root.
@@ -253,6 +302,7 @@ impl ReleaseStore {
 		// verifies.
 		let container = container_bytes(&manifest, &blobs)?;
 		bounded_container_manifest(&container)?;
+		let container_hash = hash_bytes(&container);
 
 		// Snapshot the previous release before the new one becomes visible,
 		// so the delta is computed against it rather than against itself.
@@ -260,24 +310,59 @@ impl ReleaseStore {
 
 		let delta = match previous {
 			Some(previous) if previous.manifest.bundle_hash() != manifest.bundle_hash() => {
-				worthwhile_delta(&previous.container, &container)?
+				let prev_hash = self
+					.container_hash(
+						app,
+						channel,
+						&previous.manifest.version,
+						previous.manifest.build,
+					)
+					.ok()
+					.flatten()
+					.unwrap_or_else(|| hash_bytes(&previous.container));
+				worthwhile_deltas(
+					&previous.container,
+					prev_hash,
+					&container,
+					container_hash.clone(),
+					self.emit_binary_deltas,
+				)?
 			}
 
 			_ => None,
 		};
 
 		let signature_json = serde_json::to_vec_pretty(&signature)?;
-		let container_hash = hash_bytes(&container);
-		let delta_path = delta
-			.as_ref()
-			.map(|(delta, _)| format!("{DELTAS_DIR}/{}", delta_file_name(&delta.base_hash)));
+		let json_delta_path = delta.as_ref().and_then(|d| {
+			d.json_bytes
+				.as_ref()
+				.map(|_| format!("{DELTAS_DIR}/{}", delta_file_name(&d.delta.base_hash)))
+		});
+		let bin_delta_path = delta.as_ref().and_then(|d| {
+			d.binary_bytes.as_ref().map(|_| {
+				format!(
+					"{DELTAS_DIR}/{}",
+					binary_delta_file_name(&d.delta.base_hash)
+				)
+			})
+		});
 		let mut files = vec![
 			(RELEASE_FILE, container.as_slice()),
 			(SIGNATURE_FILE, signature_json.as_slice()),
 			(CONTAINER_HASH_FILE, container_hash.as_bytes()),
 		];
 
-		if let (Some(path), Some((_, bytes))) = (&delta_path, &delta) {
+		if let (Some(path), Some(Some(bytes))) = (
+			&json_delta_path,
+			delta.as_ref().map(|d| d.json_bytes.as_ref()),
+		) {
+			files.push((path.as_str(), bytes.as_slice()));
+		}
+
+		if let (Some(path), Some(Some(bytes))) = (
+			&bin_delta_path,
+			delta.as_ref().map(|d| d.binary_bytes.as_ref()),
+		) {
 			files.push((path.as_str(), bytes.as_slice()));
 		}
 
@@ -296,7 +381,7 @@ impl ReleaseStore {
 				container,
 				signature: Some(signature),
 			},
-			delta_from_previous: delta.map(|(delta, _)| delta),
+			delta_from_previous: delta.map(|d| d.delta),
 		})
 	}
 
@@ -704,11 +789,17 @@ impl ReleaseStore {
 			let name = entry?.file_name();
 			// Temporary files of an interrupted write, and anything else that
 			// is not a delta, are not part of the release.
-			let Some(key) = name
-				.to_str()
-				.and_then(parse_delta_file_name)
-				.and_then(|base_hash| ObjectKey::delta(app, channel, version, build, base_hash))
-			else {
+			let Some(key) = name.to_str().and_then(|file_name| {
+				parse_binary_delta_file_name(file_name)
+					.and_then(|base_hash| {
+						ObjectKey::binary_delta(app, channel, version, build, base_hash)
+					})
+					.or_else(|| {
+						parse_delta_file_name(file_name).and_then(|base_hash| {
+							ObjectKey::delta(app, channel, version, build, base_hash)
+						})
+					})
+			}) else {
 				continue;
 			};
 
@@ -723,7 +814,8 @@ impl ReleaseStore {
 	}
 
 	/// Container SHA-256 hashes of every valid delta file stored for a release,
-	/// sorted lexicographically.
+	/// sorted lexicographically and deduplicated across `.jsondelta` and
+	/// `.lkdelta`.
 	pub(crate) fn delta_bases(
 		&self,
 		app: &str,
@@ -749,13 +841,33 @@ impl ReleaseStore {
 				continue;
 			}
 			let name = entry.file_name();
-			if let Some(base_hash) = name.to_str().and_then(parse_delta_file_name) {
+			if let Some(base_hash) = name
+				.to_str()
+				.and_then(|s| parse_delta_file_name(s).or_else(|| parse_binary_delta_file_name(s)))
+			{
 				bases.push(base_hash.to_owned());
 			}
 		}
 
 		bases.sort();
+		bases.dedup();
 		Ok(bases)
+	}
+
+	/// The raw compact `LKD2` binary delta into `version`+`build` from
+	/// `base_hash`, when stored.
+	pub fn binary_delta(
+		&self,
+		app: &str,
+		channel: &str,
+		version: &Version,
+		build: u64,
+		base_hash: &str,
+	) -> Result<Option<Vec<u8>>, StoreError> {
+		match ObjectKey::binary_delta(app, channel, version, build, base_hash) {
+			Some(key) => self.read_object(&key),
+			None => Ok(None),
+		}
 	}
 
 	/// Every release directory under `app/channel`, sorted newest first by its
@@ -921,6 +1033,32 @@ impl ReleaseStore {
 		}))
 	}
 
+	/// Every release manifest for an app and channel, newest first, read from
+	/// container headers only without decompressing bundle payloads.
+	pub fn list_manifests(
+		&self,
+		app: &str,
+		channel: &str,
+	) -> Result<Vec<BundleManifest>, StoreError> {
+		let dirs = self.release_dirs(app, channel)?;
+		let mut manifests = Vec::with_capacity(dirs.len());
+
+		for (_, dir) in dirs {
+			let release_file = dir.join(RELEASE_FILE);
+
+			let manifest = match read_container_manifest_from_file(&release_file) {
+				Ok(manifest) => manifest,
+				Err(CodePushError::Io(error)) if error.kind() == ErrorKind::NotFound => continue,
+				Err(CodePushError::UnsupportedFormatVersion(_)) => continue,
+				Err(error) => return Err(error.into()),
+			};
+
+			manifests.push(manifest);
+		}
+
+		Ok(manifests)
+	}
+
 	/// Every complete release for an app and channel, newest first.
 	///
 	/// Only directories named `<version>+<build>` are releases, so the
@@ -946,6 +1084,9 @@ impl ReleaseStore {
 	}
 
 	/// The newest release for an app and channel.
+	///
+	/// Inspects directory names first and reads only the newest valid release
+	/// instead of loading and decompressing every historical version.
 	pub fn latest(&self, app: &str, channel: &str) -> Result<Option<ReleaseRecord>, StoreError> {
 		for (_, dir) in self.release_dirs(app, channel)? {
 			if let Some(record) = self.load_release_dir(&dir)? {
@@ -956,7 +1097,7 @@ impl ReleaseStore {
 		Ok(None)
 	}
 
-	/// A specific release by version and build.
+	/// A specific release by version and build, resolved directly in `O(1)`.
 	pub fn find(
 		&self,
 		app: &str,
@@ -982,6 +1123,120 @@ impl ReleaseStore {
 				.then_some(record),
 		)
 	}
+
+	/// Removes superseded release directories and orphaned temporary files on
+	/// `app`/`channel` according to `policy`.
+	///
+	/// The currently active release referenced by `index.json`, the newest
+	/// stored release, and up to `policy.keep_previous` immediately preceding
+	/// releases are always preserved.
+	pub fn prune(
+		&self,
+		app: &str,
+		channel: &str,
+		policy: &RetentionPolicy,
+	) -> Result<CleanupReport, CodePushError> {
+		let _lock = self.lock_channel(app, channel)?;
+		let channel_dir = self.root.join(channel_path(app, channel));
+
+		if !channel_dir.is_dir() {
+			return Ok(CleanupReport::default());
+		}
+
+		let mut report = CleanupReport::default();
+
+		// 1. Clean up orphaned temporary files/directories left by crashed writes.
+		for entry in fs::read_dir(&channel_dir)? {
+			let entry = entry?;
+
+			if entry
+				.file_name()
+				.to_str()
+				.is_some_and(durable::is_temporary)
+			{
+				let path = entry.path();
+				let bytes = dir_size(&path);
+
+				if entry.file_type()?.is_dir() {
+					fs::remove_dir_all(&path)?;
+				} else {
+					fs::remove_file(&path)?;
+				}
+
+				report.removed_temp_files += 1;
+				report.bytes_reclaimed = report.bytes_reclaimed.saturating_add(bytes);
+			}
+		}
+
+		// 2. Identify protected active release from index.json.
+		let active_id = self.registry_index(app, channel)?.map(|index| {
+			(
+				index.release.manifest.version.clone(),
+				index.release.manifest.build,
+			)
+		});
+
+		let dirs = self.release_dirs(app, channel)?;
+		let keep_total = policy.keep_previous.saturating_add(1);
+		let now_unix = SystemTime::now()
+			.duration_since(std::time::UNIX_EPOCH)
+			.map_or(0, |d| d.as_secs());
+
+		for (idx, ((version, build), dir)) in dirs.into_iter().enumerate() {
+			let is_active = active_id
+				.as_ref()
+				.is_some_and(|(v, b)| v == &version && *b == build);
+
+			if is_active || idx == 0 {
+				continue;
+			}
+
+			let over_count = idx >= keep_total;
+			let over_age = policy.max_age_secs.is_some_and(|max_age| {
+				read_container_manifest_from_file(&dir.join(RELEASE_FILE))
+					.is_ok_and(|manifest| now_unix.saturating_sub(manifest.created_unix) > max_age)
+			});
+
+			if over_count || over_age {
+				let bytes = dir_size(&dir);
+				fs::remove_dir_all(&dir)?;
+				self.invalidate_release(&dir);
+				report.removed_releases += 1;
+				report.bytes_reclaimed = report.bytes_reclaimed.saturating_add(bytes);
+			}
+		}
+
+		if report.removed_releases > 0 || report.removed_temp_files > 0 {
+			durable::sync_directory(&channel_dir)?;
+		}
+
+		Ok(report)
+	}
+}
+
+/// Computes total file bytes under `path` (file or directory tree), best-effort.
+pub(crate) fn dir_size(path: &Path) -> u64 {
+	let Ok(meta) = fs::symlink_metadata(path) else {
+		return 0;
+	};
+
+	if meta.is_file() {
+		return meta.len();
+	}
+
+	if !meta.is_dir() {
+		return 0;
+	}
+
+	let mut total = 0u64;
+
+	for entry in walkdir::WalkDir::new(path).into_iter().flatten() {
+		if entry.file_type().is_file() {
+			total = total.saturating_add(entry.metadata().map_or(0, |m| m.len()));
+		}
+	}
+
+	total
 }
 
 fn optional_file_stamp(path: &Path) -> Result<Option<FileStamp>, StoreError> {
@@ -1028,20 +1283,43 @@ fn read_optional_json<T: serde::de::DeserializeOwned>(
 	}
 }
 
-/// The delta from `previous` to `container` and its serialized bytes, when
-/// those are at most three quarters of the container's size.
-///
-/// A device that has a delta downloads it instead of the container, so a
-/// delta that saves less is not worth keeping: it costs the store a file
-/// forever and the device the work of patching, for little bandwidth.
-fn worthwhile_delta(
+struct EncodedDeltas {
+	delta: Delta,
+	binary_bytes: Option<Vec<u8>>,
+	json_bytes: Option<Vec<u8>>,
+}
+
+/// Computes the delta from `previous` to `container` and encodes JSON bytes
+/// (and compact `LKD2` binary bytes when `emit_binary_deltas` is enabled) when
+/// worthwhile (at most three quarters of the container's size).
+fn worthwhile_deltas(
 	previous: &[u8],
+	previous_hash: String,
 	container: &[u8],
-) -> Result<Option<(Delta, Vec<u8>)>, CodePushError> {
-	let delta = create_delta(previous, container);
-	let bytes = serde_json::to_vec(&delta)?;
-	let worthwhile = bytes.len().saturating_mul(4) <= container.len().saturating_mul(3);
-	Ok(worthwhile.then_some((delta, bytes)))
+	container_hash: String,
+	emit_binary_deltas: bool,
+) -> Result<Option<EncodedDeltas>, CodePushError> {
+	let delta = create_delta_with_hashes(previous, container, previous_hash, container_hash);
+	let json_candidate = serde_json::to_vec(&delta)?;
+	let json_bytes = (json_candidate.len().saturating_mul(4) <= container.len().saturating_mul(3))
+		.then_some(json_candidate);
+	let binary_bytes = if emit_binary_deltas {
+		let candidate = delta.encode_binary()?;
+		(candidate.len().saturating_mul(4) <= container.len().saturating_mul(3))
+			.then_some(candidate)
+	} else {
+		None
+	};
+
+	if json_bytes.is_none() && binary_bytes.is_none() {
+		return Ok(None);
+	}
+
+	Ok(Some(EncodedDeltas {
+		delta,
+		binary_bytes,
+		json_bytes,
+	}))
 }
 
 /// Publishes a release directory whole: assembles `files` in a temporary

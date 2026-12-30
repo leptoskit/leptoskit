@@ -50,8 +50,11 @@ pub const SIGNATURE_FILE: &str = "release.sig";
 /// The directory of deltas inside a release directory.
 pub const DELTAS_DIR: &str = "deltas";
 
-/// The file extension of a delta.
+/// The file extension of a JSON delta.
 pub const DELTA_EXTENSION: &str = "jsondelta";
+
+/// The file extension of a compact `LKD2` binary delta.
+pub const BINARY_DELTA_EXTENSION: &str = "lkdelta";
 
 /// The directory of approvals inside a release directory.
 pub const APPROVALS_DIR: &str = "approvals";
@@ -194,8 +197,10 @@ pub enum ObjectKind {
 	Release,
 	/// A release signature.
 	Signature,
-	/// A delta between two containers.
+	/// A JSON delta between two containers.
 	Delta,
+	/// A compact `LKD2` binary delta between two containers.
+	BinaryDelta,
 	/// The source approvals of a release, which grow after it is published.
 	Approvals,
 }
@@ -208,14 +213,14 @@ impl ObjectKind {
 			Self::Index => 2 * crate::manifest::MAX_MANIFEST_BYTES,
 			Self::Signature => 4096,
 			Self::Approvals => crate::provenance::MAX_APPROVALS_BYTES,
-			Self::Release | Self::Delta => crate::manifest::MAX_CONTAINER_BYTES,
+			Self::Release | Self::Delta | Self::BinaryDelta => crate::manifest::MAX_CONTAINER_BYTES,
 		}
 	}
 
 	/// The `Content-Type` to serve the file with.
 	pub fn content_type(self) -> &'static str {
 		match self {
-			Self::Release => "application/octet-stream",
+			Self::Release | Self::BinaryDelta => "application/octet-stream",
 			Self::Index | Self::Signature | Self::Delta | Self::Approvals => "application/json",
 		}
 	}
@@ -225,7 +230,9 @@ impl ObjectKind {
 	pub fn cache_control(self) -> &'static str {
 		match self {
 			Self::Index | Self::Approvals => INDEX_CACHE_CONTROL,
-			Self::Release | Self::Signature | Self::Delta => IMMUTABLE_CACHE_CONTROL,
+			Self::Release | Self::Signature | Self::Delta | Self::BinaryDelta => {
+				IMMUTABLE_CACHE_CONTROL
+			}
 		}
 	}
 }
@@ -273,7 +280,7 @@ impl ObjectKey {
 		}
 	}
 
-	/// The key of the delta that turns the container hashing to `base_hash`
+	/// The key of the JSON delta that turns the container hashing to `base_hash`
 	/// into this release's container.
 	///
 	/// Returns `None` unless `base_hash` is a lowercase hex SHA-256, as
@@ -292,6 +299,27 @@ impl ObjectKey {
 				delta_file_name(base_hash)
 			),
 			kind: ObjectKind::Delta,
+		})
+	}
+
+	/// The key of the compact `LKD2` binary delta that turns the container
+	/// hashing to `base_hash` into this release's container.
+	///
+	/// Returns `None` unless `base_hash` is a lowercase hex SHA-256.
+	pub fn binary_delta(
+		app: &str,
+		channel: &str,
+		version: &Version,
+		build: u64,
+		base_hash: &str,
+	) -> Option<Self> {
+		is_sha256_hex(base_hash).then(|| Self {
+			path: format!(
+				"{}/{DELTAS_DIR}/{}",
+				release_path(app, channel, version, build),
+				binary_delta_file_name(base_hash)
+			),
+			kind: ObjectKind::BinaryDelta,
 		})
 	}
 
@@ -376,15 +404,29 @@ pub fn parse_release_name(name: &str) -> Option<(Version, u64)> {
 	(release_name(&version, build) == name).then_some((version, build))
 }
 
-/// The file name of the delta from the container hashing to `base_hash`:
+/// The file name of the JSON delta from the container hashing to `base_hash`:
 /// `<base hash>.jsondelta`.
 pub(crate) fn delta_file_name(base_hash: &str) -> String {
 	format!("{base_hash}.{DELTA_EXTENSION}")
 }
 
-/// Parses a delta file name, `<base hash>.jsondelta`, into the base hash.
+/// Parses a JSON delta file name, `<base hash>.jsondelta`, into the base hash.
 pub fn parse_delta_file_name(name: &str) -> Option<&str> {
 	let base_hash = name.strip_suffix(DELTA_EXTENSION)?.strip_suffix('.')?;
+	is_sha256_hex(base_hash).then_some(base_hash)
+}
+
+/// The file name of the compact `LKD2` binary delta from the container hashing
+/// to `base_hash`: `<base hash>.lkdelta`.
+pub(crate) fn binary_delta_file_name(base_hash: &str) -> String {
+	format!("{base_hash}.{BINARY_DELTA_EXTENSION}")
+}
+
+/// Parses a binary delta file name, `<base hash>.lkdelta`, into the base hash.
+pub fn parse_binary_delta_file_name(name: &str) -> Option<&str> {
+	let base_hash = name
+		.strip_suffix(BINARY_DELTA_EXTENSION)?
+		.strip_suffix('.')?;
 	is_sha256_hex(base_hash).then_some(base_hash)
 }
 

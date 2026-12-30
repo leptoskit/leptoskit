@@ -190,6 +190,7 @@ impl Transport for FileTransport {
 		} else {
 			path
 		};
+
 		let file = std::fs::File::open(&path).map_err(|error| {
 			if error.kind() == std::io::ErrorKind::NotFound {
 				CodePushError::NotFound(path)
@@ -198,6 +199,7 @@ impl Transport for FileTransport {
 			}
 		})?;
 		let mut bytes = Vec::new();
+
 		file.take(max_bytes.saturating_add(1))
 			.read_to_end(&mut bytes)?;
 
@@ -260,9 +262,13 @@ pub struct UpdateOffer {
 	pub signature: Option<ReleaseSignature>,
 	/// The full container download URL.
 	pub download_url: String,
-	/// The delta download URL, when the server can serve one against the
+	/// The JSON delta download URL, when the server can serve one against the
 	/// client's version.
 	pub delta_url: Option<String>,
+	/// The compact `LKD2` binary delta download URL, preferred over
+	/// `delta_url` when present on the server.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub binary_delta_url: Option<String>,
 	/// The hash of the base the delta expects, verified before applying.
 	pub delta_base_hash: Option<String>,
 }
@@ -294,8 +300,8 @@ pub struct CodePushClient<T: Transport> {
 	current_build: u64,
 	/// The bytes of the currently running container.
 	current_container: Vec<u8>,
-	/// Precomputed SHA-256 of the running container when callers defer reading
-	/// container bytes until a delta is actually offered.
+	/// Precomputed or lazily cached SHA-256 of the running container when callers
+	/// defer reading container bytes until a delta is actually offered.
 	current_container_hash: Option<String>,
 	/// The publisher keys releases must be signed by.
 	trusted_keys: TrustedKeys,
@@ -309,6 +315,8 @@ pub struct CodePushClient<T: Transport> {
 	/// Persisted `ETag` from a settled non-governed poll, used to short-circuit
 	/// `304 Not Modified` without an in-memory index copy.
 	settled_etag: Option<String>,
+	/// Whether to probe compact `LKD2` `.lkdelta` files before `.jsondelta`.
+	prefer_binary_deltas: bool,
 }
 
 impl<T: Transport> CodePushClient<T> {
@@ -348,7 +356,16 @@ impl<T: Transport> CodePushClient<T> {
 			native_track: None,
 			cached_index: None,
 			settled_etag: None,
+			prefer_binary_deltas: false,
 		}
+	}
+
+	/// Enables requesting compact `LKD2` binary deltas (`.lkdelta`) before
+	/// falling back to `.jsondelta` or the full container.
+	#[must_use]
+	pub const fn with_binary_deltas(mut self, prefer: bool) -> Self {
+		self.prefer_binary_deltas = prefer;
+		self
 	}
 
 	/// The installed host has already verified the channel against this pin.
@@ -571,15 +588,21 @@ impl<T: Transport> CodePushClient<T> {
 		}
 	}
 
-	fn current_container_hash(&self) -> Option<String> {
+	fn current_container_hash(&mut self) -> Option<String> {
 		if let Some(hash) = &self.current_container_hash {
 			return Some(hash.clone());
 		}
 
-		(!self.current_container.is_empty()).then(|| hash_bytes(&self.current_container))
+		if self.current_container.is_empty() {
+			return None;
+		}
+
+		let hash = hash_bytes(&self.current_container);
+		self.current_container_hash = Some(hash.clone());
+		Some(hash)
 	}
 
-	fn offer(&self, index: ChannelIndex, delta_bases: Option<&[String]>) -> UpdateOffer {
+	fn offer(&mut self, index: ChannelIndex, delta_bases: Option<&[String]>) -> UpdateOffer {
 		let manifest = index.manifest;
 		let (app, channel) = (manifest.app.as_str(), manifest.channel.as_str());
 		let (version, build) = (&manifest.version, manifest.build);
@@ -594,15 +617,24 @@ impl<T: Transport> CodePushClient<T> {
 			.flatten()
 			.filter(|base_hash| delta_bases.is_none_or(|bases| bases.contains(base_hash)))
 			.and_then(|base_hash| {
-				let key = ObjectKey::delta(app, channel, version, build, &base_hash)?;
-				Some((key, base_hash))
+				let json_key = ObjectKey::delta(app, channel, version, build, &base_hash)?;
+				let bin_key = self
+					.prefer_binary_deltas
+					.then(|| ObjectKey::binary_delta(app, channel, version, build, &base_hash))
+					.flatten();
+				Some((json_key, bin_key, base_hash))
 			});
+
 		UpdateOffer {
 			download_url: format!("/{}", release.url_path()),
 			delta_url: delta
 				.as_ref()
-				.map(|(key, _)| format!("/{}", key.url_path())),
-			delta_base_hash: delta.map(|(_, base_hash)| base_hash),
+				.map(|(json_key, _, _)| format!("/{}", json_key.url_path())),
+			binary_delta_url: delta
+				.as_ref()
+				.and_then(|(_, bin_key, _)| bin_key.as_ref())
+				.map(|key| format!("/{}", key.url_path())),
+			delta_base_hash: delta.map(|(_, _, base_hash)| base_hash),
 			manifest,
 			signature: index.signature,
 		}
@@ -653,11 +685,12 @@ impl<T: Transport> CodePushClient<T> {
 	/// carry the signed manifest and match every file hash in it before
 	/// anything is staged.
 	///
-	/// When the offer includes a delta, the delta is tried first; if fetching,
-	/// parsing, or applying it fails for any reason (not on the registry,
-	/// stale base, corrupt bytes, over the size cap), the sync falls back to
-	/// the full download and reports `used_delta: false`. Failures of the full
-	/// download or of container verification are returned as errors.
+	/// When the offer includes a delta, the compact `LKD2` binary delta is
+	/// tried first, then the JSON delta; if fetching, parsing, or applying
+	/// fails for any reason (not on the registry, stale base, corrupt bytes,
+	/// over the size cap), the sync falls back to the full download and reports
+	/// `used_delta: false`. Failures of the full download or of container
+	/// verification are returned as errors.
 	///
 	/// The release replaces `staging_dir` whole: it is written to a temporary
 	/// directory next to it and renamed into place, so files of the previous
@@ -707,7 +740,10 @@ impl<T: Transport> CodePushClient<T> {
 	) -> Result<ReleaseApprovals, CodePushError> {
 		let url = self.url(&ObjectKey::approvals_of(manifest));
 
-		match self.transport.fetch(&url) {
+		match self
+			.transport
+			.fetch_within(&url, ObjectKind::Approvals.max_bytes())
+		{
 			Ok(body) => ReleaseApprovals::from_slice(&body),
 			Err(CodePushError::NotFound(_)) => Ok(ReleaseApprovals::empty()),
 			Err(error) => Err(error),
@@ -744,9 +780,19 @@ impl<T: Transport> CodePushClient<T> {
 			(None, None)
 		};
 
-		let delta_bytes = match (offer.delta_url.as_ref(), offer.delta_base_hash.as_ref()) {
-			(Some(delta_url), Some(base_hash)) => self.fetch_delta(delta_url, base_hash).ok(),
-			_ => None,
+		let delta_bytes = if let Some(base_hash) = offer.delta_base_hash.as_deref() {
+			offer
+				.binary_delta_url
+				.as_deref()
+				.and_then(|url| self.fetch_binary_delta(url, base_hash).ok())
+				.or_else(|| {
+					offer
+						.delta_url
+						.as_deref()
+						.and_then(|url| self.fetch_delta(url, base_hash).ok())
+				})
+		} else {
+			None
 		};
 
 		let used_delta = delta_bytes.is_some();
@@ -800,16 +846,66 @@ impl<T: Transport> CodePushClient<T> {
 		Ok(())
 	}
 
-	/// Fetches the offered delta and applies it to the running container,
-	/// returning the patched container bytes.
+	/// Fetches the compact `LKD2` binary delta and applies it directly to the
+	/// running container using the cached base hash.
+	fn fetch_binary_delta(
+		&mut self,
+		delta_url: &str,
+		base_hash: &str,
+	) -> Result<Vec<u8>, CodePushError> {
+		let url = self.resolve(delta_url);
+		let delta_bytes = self
+			.transport
+			.fetch_within(&url, self.max_container_bytes)?;
+		self.within_limit("binary delta", delta_bytes.len())?;
+		let current_hash = self
+			.current_container_hash()
+			.unwrap_or_else(|| hash_bytes(&self.current_container));
+
+		if current_hash != base_hash {
+			return Err(CodePushError::DeltaBaseMismatch {
+				expected: base_hash.to_owned(),
+				actual: current_hash,
+			});
+		}
+
+		crate::delta::apply_binary_delta(
+			&self.current_container,
+			Some(&current_hash),
+			&delta_bytes,
+			self.max_container_bytes,
+		)
+	}
+
+	/// Fetches the offered delta (either JSON `.jsondelta` or compact `LKD2`
+	/// binary delta) and applies it to the running container, returning the
+	/// patched container bytes.
 	fn fetch_delta(&mut self, delta_url: &str, base_hash: &str) -> Result<Vec<u8>, CodePushError> {
 		let url = self.resolve(delta_url);
 		let delta_bytes = self
 			.transport
 			.fetch_within(&url, self.max_container_bytes)?;
 		self.within_limit("delta", delta_bytes.len())?;
+		let current_hash = self
+			.current_container_hash()
+			.unwrap_or_else(|| hash_bytes(&self.current_container));
+
+		if delta_bytes.starts_with(crate::delta::BINARY_DELTA_MAGIC) {
+			if current_hash != base_hash {
+				return Err(CodePushError::DeltaBaseMismatch {
+					expected: base_hash.to_owned(),
+					actual: current_hash,
+				});
+			}
+			return crate::delta::apply_binary_delta(
+				&self.current_container,
+				Some(&current_hash),
+				&delta_bytes,
+				self.max_container_bytes,
+			);
+		}
+
 		let delta: crate::delta::Delta = serde_json::from_slice(&delta_bytes)?;
-		let current_hash = hash_bytes(&self.current_container);
 
 		if delta.base_hash != base_hash || delta.base_hash != current_hash {
 			return Err(CodePushError::DeltaBaseMismatch {
@@ -818,7 +914,12 @@ impl<T: Transport> CodePushClient<T> {
 			});
 		}
 
-		crate::delta::apply_delta_within(&self.current_container, &delta, self.max_container_bytes)
+		crate::delta::apply_delta_with_base_hash(
+			&self.current_container,
+			&current_hash,
+			&delta,
+			self.max_container_bytes,
+		)
 	}
 
 	/// Resolves an offer URL: they are path-absolute (`/app/channel/...`),
@@ -946,6 +1047,19 @@ impl ReleaseStore {
 					encode_component(&current.to_string())
 				)
 			}),
+			binary_delta_url: current_hash
+				.as_deref()
+				.and_then(|hash| {
+					ObjectKey::binary_delta(
+						&latest.app,
+						&latest.channel,
+						&latest.version,
+						latest.build,
+						hash,
+					)
+				})
+				.filter(|key| self.object_exists(key).unwrap_or(false))
+				.map(|key| format!("/{}", key.url_path())),
 			delta_base_hash: current_hash.filter(|_| has_delta),
 			manifest: latest,
 			signature: index.signature,

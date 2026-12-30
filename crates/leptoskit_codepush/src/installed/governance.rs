@@ -354,6 +354,7 @@ impl InstalledBundles {
 			let mut cached = offer.clone();
 			cached.download_url.clear();
 			cached.delta_url = None;
+			cached.binary_delta_url = None;
 			cached.delta_base_hash = None;
 			record.offer = Some(cached);
 			self.save_record(&record)?;
