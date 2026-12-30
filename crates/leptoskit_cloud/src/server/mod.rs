@@ -25,6 +25,7 @@ pub(crate) mod billing;
 pub(crate) mod config;
 mod control;
 pub(crate) mod databases;
+
 pub(crate) mod deployments;
 mod disabling;
 mod dns;
@@ -63,6 +64,7 @@ pub(crate) mod test_mcp;
 mod throttle;
 pub mod tokens;
 pub(crate) mod transfers;
+pub(crate) mod updates;
 pub(crate) mod uploads;
 mod users;
 mod vault;
@@ -459,6 +461,7 @@ impl Services {
 	/// waiting workers immediately too.
 	pub(crate) fn wake_workers(&self) {
 		self.inner.shipping.jobs.notify_waiters();
+
 		if self.inner.db.dialect() == leptoskit_db::Dialect::Postgres {
 			let db = self.inner.db.clone();
 			tokio::spawn(async move {
@@ -554,13 +557,16 @@ pub async fn bootstrap_operator(db: &Db, email: &str) -> Result<Id<Account>, Ope
 		.filter(|row| row.id.eq(account))
 		.one(&db)
 		.await?;
+
 	if account_row.disabled_at.is_some() {
 		return Err(OperatorError::DisabledAccount(normalized));
 	}
+
 	let existing = Operator::query()
 		.filter(|operator| operator.account_id.eq(account))
 		.first(&db)
 		.await?;
+
 	if existing.is_none() {
 		let tx = db.begin().await?;
 		match (NewOperator {
@@ -582,6 +588,7 @@ pub async fn bootstrap_operator(db: &Db, email: &str) -> Result<Id<Account>, Ope
 			}
 		}
 	}
+
 	Ok(account)
 }
 
@@ -630,6 +637,7 @@ pub async fn revoke_operator(db: &Db, email: &str) -> Result<bool, OperatorError
 	};
 	operator.destroy(&tx).await?;
 	audit::record_system(&tx, "operator.revoke", Some(account.to_string())).await?;
+
 	tx.commit().await?;
 	Ok(true)
 }
@@ -735,9 +743,11 @@ pub(crate) async fn primary_emails(
 				Entry::Vacant(entry) => {
 					entry.insert(row);
 				}
+
 				Entry::Occupied(mut entry) if row.is_primary => {
 					entry.insert(row);
 				}
+
 				Entry::Occupied(_) => {}
 			}
 		}

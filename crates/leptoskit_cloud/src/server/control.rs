@@ -314,12 +314,14 @@ impl Control {
 			.map_err(|error| ControlError::Live(format!("jobs listener: {error}")))?
 			.map(Arc::new)
 		};
+
 		let apps: super::users::SharedAppRoutes = match &config.apps {
 			Some(apps) => Arc::clone(apps),
 			None => {
 				Arc::new(super::users::AppRoutesOverHttps::new().map_err(ControlError::Config)?)
 			}
 		};
+
 		let services = Services::with_app_bridge(
 			db,
 			config.mailer.clone(),
@@ -369,6 +371,7 @@ impl Control {
 			Some((idp.clone(), Arc::clone(&apps))),
 		);
 		super::pricing::validate_saved(&services).await?;
+
 		let users = super::users::Users::new(
 			CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone()),
 			services.clone(),
@@ -446,8 +449,9 @@ impl Control {
 		// provider turns the CLI's access token into a delegation the
 		// session layer then carries.
 		// Pulling an image has its own login, which neither layer knows; keep
-		// it outside dynamic compression so OCI manifests preserve their exact
-		// `Content-Length` matching `Docker-Content-Digest`.
+		// it and the public Ed25519-signed CodePush/auto-updater feeds outside
+		// dynamic compression so OCI manifests and binary installer/delta
+		// downloads preserve exact `Content-Length` and `Range` semantics.
 		let router = super::images::serve(
 			router
 				.layer(auth.layer())
@@ -455,6 +459,7 @@ impl Control {
 				.layer(leptoskit_axum::compression_layer()),
 			&services,
 		);
+		let router = super::updates::serve(router, &services);
 
 		// Asks the payment provider about every running subscription once,
 		// in the background: the first metered export waits for it, and the
@@ -586,6 +591,7 @@ pub(super) fn check_catalogue(
 	};
 
 	let starting = catalogue.starting_plan();
+
 	if catalogue.plan(starting).is_none() {
 		return Err(ControlError::Config(format!(
 			"the price catalogue has no `{starting}` plan, the one every organisation starts \
