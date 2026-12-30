@@ -166,8 +166,9 @@ fn validate_ios_usage_descriptions(root: &Path, registry: &Registry) -> Result<(
 /// Maven coordinates only: never Gradle expressions or version ranges.
 const FCM_MESSAGING_DEPENDENCY: &str = "com.google.firebase:firebase-messaging:26.0.2";
 
-/// The Gradle plugin the push-enabled app applies, so Google's SDK finds the
-/// app author's `google-services.json` values.
+/// The Gradle plugin a push-enabled app with its own `google-services.json`
+/// applies: it turns that file into the resources Google's SDK starts from.
+/// With `[native.android.firebase]` generation writes them itself.
 const GOOGLE_SERVICES_PLUGIN: &str = "com.google.gms.google-services";
 
 /// The messaging service the generated app declares: Google Play services
@@ -213,12 +214,20 @@ const PUSH_KEEP_RULES: &str = include_str!("templates/push-proguard-rules.pro");
 /// `[native.android] push` turns on.
 const GRADLE_PLUGINS_FILE: &str = "gradle-plugins.txt";
 
-/// `[native.android] push` needs the three things generation cannot make up:
-/// the notifications plugin that enrolls the token, the app author's
-/// `google-services.json` — never generated, never committed — and an
-/// app-owned Gradle script that applies the plugins generation lists. All of
-/// it is checked before any write, so a refused configuration leaves the
-/// generated project exactly as it was.
+/// The resources only generation writes, which the app's Gradle script adds
+/// to its main source set.
+const GENERATED_RES: &str = ".leptoskit/android/res";
+
+/// The generated resource file the Firebase SDK reads its settings from.
+const FIREBASE_VALUES_FILE: &str = "values/leptoskit_firebase.xml";
+
+/// `[native.android] push` needs what generation cannot make up: the
+/// notifications plugin that enrolls the token, the app's Firebase settings,
+/// and an app-owned Gradle script that reads what generation writes for
+/// them. The settings come from `[native.android.firebase]`, or from the app
+/// author's own `google-services.json`, which is never generated or
+/// committed. All of it is checked before any write, so a refused
+/// configuration leaves the generated project exactly as it was.
 fn validate_android_push(
 	root: &Path,
 	config: &leptoskit_config::LeptoskitConfig,
@@ -238,11 +247,18 @@ fn validate_android_push(
 	);
 
 	let configuration = super::host_dir(root, Target::Android).join("app/google-services.json");
+
+	if config.native.android.firebase.is_some() {
+		return validate_firebase_settings(root, &configuration);
+	}
+
 	anyhow::ensure!(
 		configuration.is_file(),
-		"native.android.push needs Google's Firebase configuration at {}; that is the file the \
-		 Firebase console issues for this app's package id, and it is the app author's to add — \
-		 leptoskit never generates or commits it",
+		"native.android.push needs the app's Firebase settings. Add them to leptoskit.toml, as \
+		 the Firebase console shows them for this app's package id:\n\n    \
+		 [native.android.firebase]\n    project-id = \"…\"\n    app-id = \"…\"\n    api-key = \
+		 \"…\"\n\nOr put the google-services.json it issues at {}, which leptoskit never \
+		 generates or commits.",
 		configuration.display()
 	);
 
@@ -264,6 +280,33 @@ fn validate_android_push(
 		"{} applies the plugins in .leptoskit/android/{GRADLE_PLUGINS_FILE} with `apply(plugin)`, \
 		 which Gradle reads as a script path: the build would fail looking for a file named \
 		 {GOOGLE_SERVICES_PLUGIN}. Change that call to `apply(plugin = plugin)`.",
+		script_path.display()
+	);
+
+	Ok(())
+}
+
+/// `[native.android.firebase]` reaches the app as generated string
+/// resources, so the app's script must add those to the build. A
+/// `google-services.json` beside it would leave two answers to which
+/// Firebase project the app belongs to, and an app that applies Google's
+/// plugin itself would define each resource twice.
+fn validate_firebase_settings(root: &Path, configuration: &Path) -> Result<()> {
+	anyhow::ensure!(
+		!configuration.exists(),
+		"the app's Firebase settings are in both [native.android.firebase] and {}. Keep one: \
+		 delete the file to use leptoskit.toml, or remove the table to use the file.",
+		configuration.display()
+	);
+
+	let script_path = super::host_dir(root, Target::Android).join("app/build.gradle.kts");
+	let script = std::fs::read_to_string(&script_path)
+		.with_context(|| format!("read the app's Gradle script {}", script_path.display()))?;
+	anyhow::ensure!(
+		script.contains(GENERATED_RES),
+		"native.android.firebase reaches the app through {GENERATED_RES}, which {} doesn't add to \
+		 the build. Add this line to its main source set, next to the assets line:\n\n    \
+		 res.directories += \"../../../{GENERATED_RES}\"\n",
 		script_path.display()
 	);
 
@@ -308,9 +351,9 @@ fn android_keep_rules_warning(root: &Path) -> Option<String> {
 fn android_res_warning(root: &Path) -> Option<String> {
 	let path = super::host_dir(root, Target::Android).join("app/build.gradle.kts");
 	let script = std::fs::read_to_string(&path).ok()?;
-	(!script.contains(".leptoskit/android/res")).then(|| {
+	(!script.contains(GENERATED_RES)).then(|| {
 		format!(
-			"warning: {} doesn't add .leptoskit/android/res to the main source set's res \
+			"warning: {} doesn't add {GENERATED_RES} to the main source set's res \
 			 directories, so app.icon's launcher icons, app.launch_screen, and native.widgets \
 			 won't reach the app. Add it next to the assets line, as `leptoskit new` writes it.",
 			path.display()
@@ -412,7 +455,13 @@ fn android_host_for(
 		&android_dependencies(registry, push),
 	)?;
 	write(&dir.join("abi.txt"), abi)?;
-	push_plugins_file(&dir, push)?;
+	let firebase = config
+		.native
+		.android
+		.firebase
+		.as_ref()
+		.filter(|_firebase| push);
+	push_plugins_file(&dir, push && firebase.is_none())?;
 	write_keep_rules(registry, &dir, push)?;
 	let sources = dir.join("sources");
 	prepare_android_sources(registry, &sources)?;
@@ -504,6 +553,10 @@ fn android_host_for(
 		for (path, xml) in super::widgets::android::resources(config)? {
 			write(&res.join(path), &xml)?;
 		}
+	}
+
+	if let Some(firebase) = firebase {
+		write(&res.join(FIREBASE_VALUES_FILE), &firebase_values(firebase)?)?;
 	}
 
 	let icon = crate::icons::write(root, config, crate::icons::Platform::Android, &res)?;
@@ -835,13 +888,43 @@ fn write_keep_rules(registry: &Registry, dir: &Path, push: bool) -> Result<()> {
 	write(&destination, &rules)
 }
 
-/// Writes the Gradle-plugins data file while push is on, and removes a stale
-/// one when push turns off, so the app's script applies nothing rather than
-/// a plugin whose configuration generation no longer writes.
-fn push_plugins_file(dir: &Path, push: bool) -> Result<()> {
+/// The string resources the Firebase SDK starts from, under the names
+/// Google's Gradle plugin gives them when it reads a `google-services.json`.
+/// Configuration validation left no character in the values that XML or an
+/// Android string resource would read as anything but itself.
+fn firebase_values(firebase: &leptoskit_config::FirebaseConfig) -> Result<String> {
+	let sender = firebase
+		.sender_id()
+		.context("native.android.firebase app-id names no sender")?;
+	let mut resources = String::from(
+		"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Generated by leptoskit from \
+		 [native.android.firebase]. -->\n<resources>\n",
+	);
+
+	for (name, value) in [
+		("google_app_id", firebase.app_id.as_str()),
+		("project_id", firebase.project_id.as_str()),
+		("google_api_key", firebase.api_key.as_str()),
+		("gcm_defaultSenderId", sender),
+	] {
+		writeln!(
+			resources,
+			"    <string name=\"{name}\" translatable=\"false\">{value}</string>"
+		)?;
+	}
+
+	resources.push_str("</resources>\n");
+
+	Ok(resources)
+}
+
+/// Writes the Gradle-plugins data file while the app's Firebase settings come
+/// from its `google-services.json`, and removes a stale one otherwise, so the
+/// app's script applies nothing rather than a plugin with no file to read.
+fn push_plugins_file(dir: &Path, google_services: bool) -> Result<()> {
 	let plugins = dir.join(GRADLE_PLUGINS_FILE);
 
-	if push {
+	if google_services {
 		write(&plugins, &format!("{GOOGLE_SERVICES_PLUGIN}\n"))?;
 	} else {
 		let _ = std::fs::remove_file(&plugins);

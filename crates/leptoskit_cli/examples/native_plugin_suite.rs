@@ -11,8 +11,9 @@
 //! project's `android` directory with `ANDROID_SERIAL` set.
 //!
 //! With `--push` it builds the push-enabled companion instead: the scaffold
-//! with only the notifications plugin, `[native.android] push` on, a fake
-//! `google-services.json`, and `NotificationsPushTest` as its one test.
+//! with only the notifications plugin, `[native.android] push` on, fake
+//! `[native.android.firebase]` settings, and `NotificationsPushTest` as its one
+//! test.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -187,11 +188,10 @@ const ANDROID_TESTS: &[&str] = &[
 /// `NotificationsPluginTest` requires.
 const PUSH_TEST: &str = "leptoskit_plugin_notifications/tests/android/NotificationsPushTest.kt";
 
-/// The Firebase project the fake `google-services.json` names. Nothing about
-/// it is real: Google services' Gradle plugin only parses the file into
-/// resources, and the test reads these values back from `FirebaseApp`.
+/// The Firebase app the push build's `[native.android.firebase]` names.
+/// Nothing about it is real: generation only writes the values into
+/// resources, and the test reads them back from `FirebaseApp`.
 const FAKE_FIREBASE_PROJECT: &str = "leptoskit-ci-fake";
-const FAKE_FIREBASE_PROJECT_NUMBER: &str = "000000000000";
 const FAKE_FIREBASE_APP_ID: &str = "1:000000000000:android:0000000000000000000000";
 /// Shaped like a Google API key (`A` and 38 more), so the Firebase SDK's
 /// format check passes, but it is no key at all.
@@ -731,7 +731,7 @@ fn configure(destination: &Path, sdk: &Path) -> Result<()> {
 
 /// The push-enabled companion: the scaffold as generated, plus the
 /// notifications plugin, `[native.android] push`, the fake Firebase
-/// configuration push requires, and the push test as the app's only
+/// settings push requires, and the push test as the app's only
 /// instrumentation test. Nothing else from the suite: its tests expect push
 /// off, and one plugin keeps this second app's build small.
 fn configure_push(destination: &Path, sdk: &Path) -> Result<()> {
@@ -749,39 +749,20 @@ fn configure_push(destination: &Path, sdk: &Path) -> Result<()> {
 			.as_array_mut()
 			.context("native.plugins must be an array")?
 			.push("notifications".into());
-		native
+		let android = native
 			.entry("android")
 			.or_insert_with(|| toml::Value::Table(toml::Table::new()))
 			.as_table_mut()
-			.context("native.android must be a table")?
-			.insert("push".into(), true.into());
+			.context("native.android must be a table")?;
+		let firebase = toml::Table::from_iter([
+			("project-id".into(), FAKE_FIREBASE_PROJECT.into()),
+			("app-id".into(), FAKE_FIREBASE_APP_ID.into()),
+			("api-key".into(), FAKE_FIREBASE_API_KEY.into()),
+		]);
+		android.insert("push".into(), true.into());
+		android.insert("firebase".into(), firebase.into());
 		Ok(())
 	})?;
-
-	// Google services' Gradle plugin refuses a file without a client for the
-	// app's own package, so it names the package the scaffold gave the app.
-	let config = leptoskit_config::LeptoskitConfig::load_from(destination)?;
-	let google_services = serde_json::json!({
-		"project_info": {
-			"project_number": FAKE_FIREBASE_PROJECT_NUMBER,
-			"project_id": FAKE_FIREBASE_PROJECT,
-			"storage_bucket": format!("{FAKE_FIREBASE_PROJECT}.firebasestorage.app"),
-		},
-		"client": [{
-			"client_info": {
-				"mobilesdk_app_id": FAKE_FIREBASE_APP_ID,
-				"android_client_info": { "package_name": config.native.package_id },
-			},
-			"oauth_client": [],
-			"api_key": [{ "current_key": FAKE_FIREBASE_API_KEY }],
-			"services": { "appinvite_service": { "other_platform_oauth_client": [] } },
-		}],
-		"configuration_version": "1",
-	});
-	std::fs::write(
-		destination.join("android/app/google-services.json"),
-		serde_json::to_string_pretty(&google_services)?,
-	)?;
 
 	let tests = destination.join("android/app/src/androidTest/java");
 	// The scaffold's own app test runs in CI's universal app already.

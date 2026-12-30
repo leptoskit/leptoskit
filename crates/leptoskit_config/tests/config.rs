@@ -1,5 +1,6 @@
 //! Configuration loading tests.
 
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -327,6 +328,66 @@ fn the_android_push_switch_is_opt_in() {
 		toml::from_str::<LeptoskitConfig>("[native.android]\naps-environment = \"development\"")
 			.is_err()
 	);
+}
+
+const FIREBASE: &str = "[native.android]\npush = true\n\n[native.android.firebase]\nproject-id = \
+                        \"my-app-1a2b3\"\napp-id = \
+                        \"1:123456789012:android:0a1b2c3d4e5f\"\napi-key = \"AIza-not_a_key\"\n";
+
+/// The three values Firebase issues are the whole table, the sender comes
+/// from the app id, and a flavor with its own package ID names its own app.
+#[test]
+fn the_android_firebase_settings_name_one_firebase_app() {
+	let load = |raw: &str| LeptoskitConfig::from_toml_with_flavor(raw, Path::new("."), None);
+	let config = load(FIREBASE).unwrap();
+	let firebase = config.native.android.firebase.as_ref().unwrap();
+	assert_eq!(firebase.project_id, "my-app-1a2b3");
+	assert_eq!(firebase.sender_id(), Some("123456789012"));
+
+	let written = toml::to_string(&config).unwrap();
+	assert_eq!(
+		load(&written).unwrap().native.android,
+		config.native.android,
+		"{written}"
+	);
+
+	let flavored = format!(
+		"[app]\nname = \"demo\"\n\n[native]\npackage_id = \
+		 \"com.example.demo\"\n\n{FIREBASE}\n[flavors.staging.native.android.firebase]\napp-id = \
+		 \"1:123456789012:android:ffff\"\n"
+	);
+	let staging =
+		LeptoskitConfig::from_toml_with_flavor(&flavored, Path::new("."), Some("staging")).unwrap();
+	let firebase = staging.native.android.firebase.unwrap();
+	assert_eq!(firebase.app_id, "1:123456789012:android:ffff");
+	assert_eq!(firebase.project_id, "my-app-1a2b3");
+}
+
+/// A value Firebase never issues stops the build and names its key: a
+/// wrong one would only show up later, as an app that never enrolls.
+#[test]
+fn the_android_firebase_settings_refuse_what_firebase_never_issues() {
+	for (from, to, named) in [
+		("my-app-1a2b3", "", "`project-id`"),
+		("my-app-1a2b3", "my app", "`project-id`"),
+		(":android:", ":ios:", "`app-id`"),
+		("1:123456789012", "1:", "`app-id`"),
+		("1:123456789012", "x:123456789012", "`app-id`"),
+		("0a1b2c3d4e5f", "", "`app-id`"),
+		("0a1b2c3d4e5f", "xyz", "`app-id`"),
+		("0a1b2c3d4e5f", "0a1b:2c", "`app-id`"),
+		("AIza-not_a_key", "", "`api-key`"),
+		("AIza-not_a_key", "AAAA:server", "`api-key`"),
+	] {
+		let raw = FIREBASE.replacen(from, to, 1);
+		let error = LeptoskitConfig::from_toml_with_flavor(&raw, Path::new("."), None)
+			.unwrap_err()
+			.to_string();
+		assert!(error.contains(named), "{from} -> {to}: {error}");
+	}
+
+	let missing = FIREBASE.replacen("api-key = \"AIza-not_a_key\"\n", "", 1);
+	assert!(toml::from_str::<LeptoskitConfig>(&missing).is_err());
 }
 
 #[test]

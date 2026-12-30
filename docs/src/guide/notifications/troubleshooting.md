@@ -140,7 +140,7 @@ This reason means the fix is yours, and it usually affects every device on that 
 
 **FCM (Android)**
 
-- The device's token belongs to another Firebase project than the service account. The app's `google-services.json` and the service's `LEPTOSKIT_NOTIFICATIONS_FCM_SERVICE_ACCOUNT` must come from the same project.
+- The device's token belongs to another Firebase project than the service account. The app's `[native.android.firebase]` settings (or its `google-services.json`) and the service's `LEPTOSKIT_NOTIFICATIONS_FCM_SERVICE_ACCOUNT` must come from the same project.
 - The service account lacks permission to send, or the Firebase Cloud Messaging API is not enabled for the project.
 
 **Web Push**
@@ -265,16 +265,16 @@ Enrollment and receiving run in your app, and they answer Rust errors rather tha
 
 **`native::EnrollError`** (iOS, macOS, Android)
 
-| Variant            | Meaning                                                                                                                                                                                                                                                             |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Unavailable`      | this platform has no native enrollment: Windows, Linux, the terminal, or a build that is not a native app's guest                                                                                                                                                   |
-| `NoPlugin`         | `notifications` is missing from `[native] plugins`                                                                                                                                                                                                                  |
-| `Register`         | asking the system to register failed before it answered                                                                                                                                                                                                             |
-| `Failed`           | the system refused. The text is a stable code: `aps-environment` (the entitlement is missing or does not match the profile), `firebase-not-configured` (no `[native.android] push`, or no `google-services.json`), `token-shape`, or `os-refused` for anything else |
-| `Unconfirmed`      | the system has not answered yet. The previous enrollment still stands; try again later                                                                                                                                                                              |
-| `Enroll`           | the token was obtained but the service refused it; it carries the enrollment to keep, if there is one                                                                                                                                                               |
-| `RetireFailed`     | the new enrollment is live, but revoking the old one failed; the next `reconcile` retries it                                                                                                                                                                        |
-| `OwnershipUnknown` | the new enrollment is live, but the service could not be asked whose the old one was; the next `reconcile` retries it                                                                                                                                               |
+| Variant            | Meaning                                                                                                                                                                                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Unavailable`      | this platform has no native enrollment: Windows, Linux, the terminal, or a build that is not a native app's guest                                                                                                                                              |
+| `NoPlugin`         | `notifications` is missing from `[native] plugins`                                                                                                                                                                                                             |
+| `Register`         | asking the system to register failed before it answered                                                                                                                                                                                                        |
+| `Failed`           | the system refused. The text is a stable code: `aps-environment` (the entitlement is missing or does not match the profile), `firebase-not-configured` (no `[native.android] push`, or no Firebase settings), `token-shape`, or `os-refused` for anything else |
+| `Unconfirmed`      | the system has not answered yet. The previous enrollment still stands; try again later                                                                                                                                                                         |
+| `Enroll`           | the token was obtained but the service refused it; it carries the enrollment to keep, if there is one                                                                                                                                                          |
+| `RetireFailed`     | the new enrollment is live, but revoking the old one failed; the next `reconcile` retries it                                                                                                                                                                   |
+| `OwnershipUnknown` | the new enrollment is live, but the service could not be asked whose the old one was; the next `reconcile` retries it                                                                                                                                          |
 
 **`ReceiveError`**, from a `Receiver`
 

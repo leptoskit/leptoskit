@@ -135,8 +135,8 @@ public object RemoteRegistration {
     }
 
     /** Maps the SDK's own failure to its stable code. The one distinction
-     * worth keeping is Firebase without initialization values — the app
-     * author's `google-services.json` is missing — matched on the exception
+     * worth keeping is Firebase without initialization values — the app was
+     * built without its Firebase settings — matched on the exception
      * family, never on error text. */
     internal fun failureCode(error: Throwable?): String =
         when (error) {
