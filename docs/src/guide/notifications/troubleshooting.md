@@ -145,7 +145,7 @@ This reason means the fix is yours, and it usually affects every device on that 
 
 **Web Push**
 
-- The VAPID key pair changed since the browser subscribed. A subscription works only with the key pair it was made for. Put the old pair back, or have each page unsubscribe and enroll again.
+- The VAPID key pair changed since the browser subscribed. A subscription works only with the key pair it was made for. Put the old pair back, or have each page unsubscribe and enroll again. On LeptosKit Cloud, setting or removing your own pair is such a change.
 - `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT` is not a `mailto:` or `https:` address the push service accepts.
 
 After fixing the setup, send again with a new idempotency key. Deliveries that already ended are not retried.
@@ -226,15 +226,15 @@ A condition that does not parse is also a `400`, and its message gives the byte 
 
 ## When the service will not start
 
-The service checks its configuration when it starts and stops with a message rather than run half configured. `leptoskit dev` prints the message.
+The service checks its configuration when it starts and stops with a message rather than run half configured. `leptoskit dev` prints the message. On LeptosKit Cloud a mistake in one push provider turns off only that provider: the inbox and the others keep working, and `lk cloud notifications` shows the same message.
 
-| Message                                                                    | Fix                                                                                                             |
-| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `the … push transport is half configured … Missing: …`                     | set every variable of that transport, or none. The message lists the missing ones                               |
-| `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT is …: use sandbox or production` | the value is not one of the two                                                                                 |
-| `LEPTOSKIT_NOTIFICATIONS_OPEN_TOPICS holds …, which isn't a topic pattern` | a pattern uses a character a topic cannot contain                                                               |
-| `LEPTOSKIT_NOTIFICATIONS_RETENTION_… isn't a retention setting`            | the variable's name is misspelled: the four are `INBOX_DAYS`, `ENDED_DAYS`, `DELIVERIES_DAYS`, and `SENDS_DAYS` |
-| `LEPTOSKIT_NOTIFICATIONS_RETENTION_… is …: use a whole number of days`     | the value is not a number in range, or `off`                                                                    |
+| Message                                                                      | Fix                                                                                                             |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `the … push transport is half configured … Missing: …`                       | set every variable of that transport, or none. The message lists the missing ones                               |
+| `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT is neither sandbox nor production` | the value is not one of the two                                                                                 |
+| `LEPTOSKIT_NOTIFICATIONS_OPEN_TOPICS holds …, which isn't a topic pattern`   | a pattern uses a character a topic cannot contain                                                               |
+| `LEPTOSKIT_NOTIFICATIONS_RETENTION_… isn't a retention setting`              | the variable's name is misspelled: the four are `INBOX_DAYS`, `ENDED_DAYS`, `DELIVERIES_DAYS`, and `SENDS_DAYS` |
+| `LEPTOSKIT_NOTIFICATIONS_RETENTION_… is …: use a whole number of days`       | the value is not a number in range, or `off`                                                                    |
 
 A VAPID pair whose halves do not belong together, a service account that is not the JSON Google issues, and an extra push host that is not a plain host name are refused at startup too, each with a message naming the variable.
 

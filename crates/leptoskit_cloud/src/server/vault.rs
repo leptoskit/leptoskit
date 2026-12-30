@@ -87,7 +87,7 @@ pub(crate) struct DatabasePlace {
 }
 
 /// Where a hosted notifications tenant's values live: what its role's
-/// password and its token are sealed to.
+/// password, its token and its web push key are sealed to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TenantPlace {
 	pub(crate) organization: Id<Organization>,
@@ -96,11 +96,13 @@ pub(crate) struct TenantPlace {
 	pub(crate) version: i64,
 }
 
-/// Which of a tenant's values: neither opens as the other.
+/// Which of a tenant's values: none opens as another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TenantValue {
 	Password,
 	Token,
+	/// The private half of the key its web pushes are signed with.
+	WebPushKey,
 }
 
 impl TenantValue {
@@ -108,6 +110,7 @@ impl TenantValue {
 		match self {
 			Self::Password => b"password",
 			Self::Token => b"token",
+			Self::WebPushKey => b"web-push-key",
 		}
 	}
 }
@@ -414,10 +417,10 @@ mod tests {
 				.expect("opens"),
 			"c0ffee"
 		);
-		assert!(
-			key.open_tenant(&home, TenantValue::Password, &sealed)
-				.is_err()
-		);
+
+		for other in [TenantValue::Password, TenantValue::WebPushKey] {
+			assert!(key.open_tenant(&home, other, &sealed).is_err(), "{other:?}");
+		}
 
 		let elsewhere = [
 			TenantPlace {

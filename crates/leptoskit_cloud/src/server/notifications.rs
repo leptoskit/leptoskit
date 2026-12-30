@@ -1,8 +1,9 @@
 //! Hosted notifications: each environment's tenant on its cluster's shared
 //! hub, and the one way a tenant's values leave.
 //!
-//! The control plane decides a tenant's database, its role's password, and
-//! the token the app and the hub share, and keeps both sealed in the vault.
+//! The control plane decides a tenant's database, its role's password, the
+//! token the app and the hub share, and the key its web pushes are signed
+//! with, and keeps each secret sealed in the vault.
 //! It never talks to the hub or the tenant's database:
 //!
 //! - the cluster's worker makes the database with a release that uses it
@@ -51,6 +52,8 @@ use crate::notifications::HubState;
 use crate::notifications::KnownTenant;
 use crate::notifications::MAX_CURSOR_LEN;
 use crate::notifications::MAX_KNOWN_TENANTS;
+use crate::notifications::MAX_PROBLEMS;
+use crate::notifications::MAX_PROVIDER_LEN;
 use crate::notifications::MAX_PUSHES_PER_REPORT;
 use crate::notifications::MAX_REASON_LEN;
 use crate::notifications::MAX_REPORTS;
@@ -59,6 +62,7 @@ use crate::notifications::NextSecrets;
 use crate::notifications::NotificationsReported;
 use crate::notifications::NotificationsSummary;
 use crate::notifications::PLATFORM_SERVICE;
+use crate::notifications::ProviderProblem;
 use crate::notifications::TOKEN_ENV;
 use crate::notifications::TenantChanges;
 use crate::notifications::TenantConfig;
@@ -67,6 +71,8 @@ use crate::notifications::TenantSecrets;
 use crate::notifications::TenantState;
 use crate::notifications::URL_ENV;
 use crate::notifications::UsageReport;
+use crate::notifications::WebPushSecrets;
+use crate::notifications::has_own_web_push_key;
 use crate::notifications::is_setting;
 use crate::notifications::providers;
 use crate::notifications::tenant_path;
@@ -94,6 +100,13 @@ const PASSWORD_BYTES: usize = 24;
 
 /// How many random bytes a tenant's token is made of.
 const TOKEN_BYTES: usize = 32;
+
+/// What the lease of a tenant's own web push key is recorded as: never a
+/// setting's name, so nobody looks for it among the environment's secrets.
+const WEB_PUSH_LEASE: &str = "WEB_PUSH_KEY (managed)";
+
+/// The push provider the managed key is for, as summaries name it.
+const WEB_PUSH: &str = "web_push";
 
 /// What [`HubState::Serving`] is kept as.
 const SERVING: &str = "serving";
@@ -227,12 +240,28 @@ pub(crate) async fn summary(
 	)
 	.await?
 	.contains(&organization_id);
+	let names = || settings.iter().map(String::as_str);
+	let managed_web_push = row.sealed_web_key.is_some() && !has_own_web_push_key(names());
+	let mut providers = providers(names());
+
+	if managed_web_push && !providers.iter().any(|provider| provider == WEB_PUSH) {
+		providers.push(WEB_PUSH.to_owned());
+	}
+
+	// The hub's word on another version is stale, as its state is.
+	let problems = match (state(&row), &row.hub_problems) {
+		(TenantState::Serving, Some(problems)) => problems.0.clone(),
+		_ => Vec::new(),
+	};
+
 	Ok(Some(NotificationsSummary {
 		tenant: row.id.uuid(),
 		database: row.database.clone(),
 		state: state(&row),
 		reported_at: row.reported_at,
-		providers: providers(settings.iter().map(String::as_str)),
+		providers,
+		problems,
+		managed_web_push,
 		settings,
 		project_pushes_this_month: pushes,
 		pushes_paused,
@@ -243,7 +272,8 @@ pub(crate) async fn summary(
 
 /// Makes sure `environment` is a tenant of `cluster`'s hub, for a
 /// deployment planned with hosted notifications: made now, with a new
-/// password and token, when it isn't, and otherwise kept as it is.
+/// password, token and web push key, when it isn't, and otherwise kept as
+/// it is, but for a key when it is from before they were made here.
 ///
 /// # Errors
 ///
@@ -259,7 +289,7 @@ pub(crate) async fn ensure(
 	environment: &Environment,
 	cluster: Id<Cluster>,
 ) -> rpc::Result<()> {
-	if let Some(row) = for_environment(tx, environment.id).await? {
+	if let Some(mut row) = for_environment(tx, environment.id).await? {
 		// An environment stays on its cluster, and its tenant with it.
 		if row.cluster_id != cluster {
 			return Err(rpc::Error::conflict(format!(
@@ -267,6 +297,15 @@ pub(crate) async fn ensure(
 				 deployments; ask the operator",
 				environment.name
 			)));
+		}
+
+		// Only when it never had one: browsers are subscribed with a key it
+		// has, and another would strand them.
+		if row.web_key_version.is_none() {
+			let key = vault.data_key_for_writing(tx, organization.id).await?;
+			make_web_key(&mut row, &key)?;
+			row.version = row.version.saturating_add(1);
+			row.save(tx).await?;
 		}
 
 		return Ok(());
@@ -288,12 +327,16 @@ pub(crate) async fn ensure(
 		next_version: None,
 		next_sealed_password: None,
 		next_sealed_token: None,
+		web_key_version: None,
+		web_public_key: None,
+		sealed_web_key: None,
 		ready: false,
 		serving: false,
 		removing: false,
 		version: 1,
 		hub_state: None,
 		hub_reason: None,
+		hub_problems: None,
 		reported_version: None,
 		reported_at: None,
 		usage_cursor: None,
@@ -303,8 +346,45 @@ pub(crate) async fn ensure(
 	let place = place(&row);
 	row.sealed_password = key.seal_tenant(&place, TenantValue::Password, &password)?;
 	row.sealed_token = key.seal_tenant(&place, TenantValue::Token, &token)?;
+	make_web_key(&mut row, &key)?;
 	row.save(tx).await?;
 	Ok(())
+}
+
+/// Makes `row`'s first web push key, its private half sealed with `key`.
+fn make_web_key(row: &mut NotificationTenant, key: &Unwrapped) -> rpc::Result<()> {
+	const FIRST: i64 = 1;
+	let made = secret::WebPushKey::generate().map_err(|_| vault::unavailable())?;
+	let sealed = key.seal_tenant(
+		&place_at(row, FIRST),
+		TenantValue::WebPushKey,
+		&made.private,
+	)?;
+	row.web_key_version = Some(FIRST);
+	row.web_public_key = Some(made.public);
+	row.sealed_web_key = Some(sealed);
+	Ok(())
+}
+
+/// `row`'s web push key, the private half opened with `key`, or `None` for
+/// a tenant from before they were made here.
+///
+/// # Errors
+///
+/// `Server` (`vault_unavailable`) when the vault can't open it.
+fn web_key(row: &NotificationTenant, key: &Unwrapped) -> rpc::Result<Option<WebPushSecrets>> {
+	let (Some(version), Some(public), Some(sealed)) = (
+		row.web_key_version,
+		&row.web_public_key,
+		&row.sealed_web_key,
+	) else {
+		return Ok(None);
+	};
+
+	Ok(Some(WebPushSecrets {
+		private_key: key.open_tenant(&place_at(row, version), TenantValue::WebPushKey, sealed)?,
+		public_key: public.clone(),
+	}))
 }
 
 fn place(row: &NotificationTenant) -> TenantPlace {
@@ -320,16 +400,16 @@ fn place_at(row: &NotificationTenant, version: i64) -> TenantPlace {
 	}
 }
 
-/// Gives `row` to another organisation: its password and token, and those
-/// replacing them, are opened with the old one's data key and sealed with
-/// the new one's. The values stay, so the hub and the app go on as they are.
+/// Gives `row` to another organisation: its password and token, those
+/// replacing them, and its web push key are opened with the old one's data
+/// key and sealed with the new one's. The values stay, so the hub and the app go on as they are.
 ///
 /// # Errors
 ///
 /// `Server` (`vault_unavailable`) when the vault can't open them.
 pub(crate) fn seal_again(row: &mut NotificationTenant, keys: &Rekeying) -> rpc::Result<()> {
-	let again = |sealed: &Sealed<'_>, which: TenantValue, value: &[u8]| {
-		let old = place_at(row, sealed.version);
+	let again = |version: i64, which: TenantValue, value: &[u8]| {
+		let old = place_at(row, version);
 		let new = TenantPlace {
 			organization: keys.into,
 			..old
@@ -339,12 +419,17 @@ pub(crate) fn seal_again(row: &mut NotificationTenant, keys: &Rekeying) -> rpc::
 	};
 	let both = |sealed: &Sealed<'_>| {
 		Ok::<_, rpc::Error>((
-			again(sealed, TenantValue::Password, sealed.password)?,
-			again(sealed, TenantValue::Token, sealed.token)?,
+			again(sealed.version, TenantValue::Password, sealed.password)?,
+			again(sealed.version, TenantValue::Token, sealed.token)?,
 		))
 	};
 	let (password, token) = both(&current(row))?;
 	let replacing = next(row).as_ref().map(both).transpose()?;
+	let web_key = row
+		.web_key_version
+		.zip(row.sealed_web_key.as_deref())
+		.map(|(version, sealed)| again(version, TenantValue::WebPushKey, sealed))
+		.transpose()?;
 
 	row.sealed_password = password;
 	row.sealed_token = token;
@@ -354,6 +439,7 @@ pub(crate) fn seal_again(row: &mut NotificationTenant, keys: &Rekeying) -> rpc::
 		row.next_sealed_token = Some(token);
 	}
 
+	row.sealed_web_key = web_key;
 	row.organization_id = keys.into;
 	Ok(())
 }
@@ -953,9 +1039,10 @@ pub(crate) async fn leased_value(
 		return Ok(None);
 	};
 
-	let value = match which {
-		TenantValue::Token => sealed.token,
-		TenantValue::Password => sealed.password,
+	let value = if which == TenantValue::Token {
+		sealed.token
+	} else {
+		sealed.password
 	};
 
 	Ok(key
@@ -1028,7 +1115,7 @@ pub(crate) async fn tenants(
 		}
 	};
 
-	cx.mutate(AskTenants { known, shard }).await
+	Box::pin(cx.mutate(AskTenants { known, shard })).await
 }
 
 async fn answer(
@@ -1277,6 +1364,30 @@ async fn config(
 	}
 
 	names.extend(settings.keys().cloned());
+
+	// The hub has the managed key only while it signs with it.
+	let web_push = if has_own_web_push_key(settings.keys().map(String::as_str)) {
+		None
+	} else {
+		match web_key(row, &key) {
+			Ok(web_push) => web_push,
+
+			Err(error) if vault::is_unavailable(&error) => {
+				return Ok(Err(
+					"the vault couldn't open its web push key; ask the operator about \
+				               the vault's keys"
+						.to_owned(),
+				));
+			}
+
+			Err(error) => return Err(error),
+		}
+	};
+
+	if web_push.is_some() {
+		names.push(WEB_PUSH_LEASE.to_owned());
+	}
+
 	Ok(Ok((
 		TenantConfig {
 			tenant: row.id.uuid(),
@@ -1293,6 +1404,7 @@ async fn config(
 				database_url,
 				token,
 				settings,
+				web_push,
 				next,
 			},
 		},
@@ -1323,6 +1435,15 @@ impl rpc::Operation for Report {
 	}
 }
 
+/// Whether `name` could be a push provider's: checked so that it needs no
+/// scrubbing.
+fn is_provider_name(name: &str) -> bool {
+	(1..=MAX_PROVIDER_LEN).contains(&name.len())
+		&& name
+			.bytes()
+			.all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+}
+
 /// Checks a report is no bigger than any real one.
 fn check_report(tenants: &[TenantReport], usage: &[UsageReport]) -> rpc::Result<()> {
 	if tenants.len() > MAX_REPORTS || usage.len() > MAX_REPORTS {
@@ -1333,9 +1454,27 @@ fn check_report(tenants: &[TenantReport], usage: &[UsageReport]) -> rpc::Result<
 	}
 
 	for report in tenants {
-		if let HubState::Failed { reason } = &report.state
-			&& reason.chars().count() > MAX_REASON_LEN
+		if report.problems.len() > MAX_PROBLEMS
+			|| report
+				.problems
+				.iter()
+				.any(|problem| !is_provider_name(&problem.provider))
 		{
+			return Err(rpc::Error::invalid(format!(
+				"too_many_problems: a tenant has at most {MAX_PROBLEMS} problems, each with a \
+				 provider named in at most {MAX_PROVIDER_LEN} of a-z and _"
+			)));
+		}
+
+		let failed = match &report.state {
+			HubState::Failed { reason } => Some(reason),
+			HubState::Serving => None,
+		};
+		let mut reasons = failed
+			.into_iter()
+			.chain(report.problems.iter().map(|problem| &problem.reason));
+
+		if reasons.any(|reason| reason.chars().count() > MAX_REASON_LEN) {
 			return Err(rpc::Error::invalid(format!(
 				"reason_too_long: a reason is at most {MAX_REASON_LEN} characters"
 			)));
@@ -1431,8 +1570,18 @@ async fn reported(cx: &rpc::MutationCx, report: Report) -> rpc::Result<Notificat
 			}
 		};
 
+		let mut problems = Vec::with_capacity(report.problems.len());
+
+		for problem in report.problems {
+			problems.push(ProviderProblem {
+				reason: scrubbed(tx, services, row, &problem.reason).await?,
+				provider: problem.provider,
+			});
+		}
+
 		row.hub_state = Some(state.to_owned());
 		row.hub_reason = reason;
+		row.hub_problems = (!problems.is_empty()).then_some(Json(problems));
 		row.reported_version = Some(report.version);
 		row.reported_at = Some(now);
 		dirty.insert(report.tenant);
@@ -1470,8 +1619,8 @@ async fn reported(cx: &rpc::MutationCx, report: Report) -> rpc::Result<Notificat
 	Ok(out)
 }
 
-/// The tenant's values, sealed: its role's password, its token, and the
-/// settings kept as secrets. `None` when any of them doesn't open.
+/// The tenant's values, sealed: its role's password, its token, its web
+/// push key, and the settings kept as secrets. `None` when any of them doesn't open.
 async fn sealed_values(
 	db: &impl leptoskit_db::Read,
 	key: &Unwrapped,
@@ -1489,6 +1638,11 @@ async fn sealed_values(
 		};
 		values.push(value);
 	}
+
+	let Ok(web_key) = web_key(row, key) else {
+		return Ok(None);
+	};
+	values.extend(web_key.map(|key| key.private_key));
 
 	let environment = row.environment_id;
 
@@ -1543,7 +1697,7 @@ pub(crate) async fn printable(
 	.collect())
 }
 
-/// A hub's reason for failing `row`, as anyone who can view its project
+/// A hub's reason for failing `row`, or a push provider of it, as anyone who can view its project
 /// reads it: the service's own words can quote a setting or an address, so
 /// every one of the tenant's values, and every configured redaction, is
 /// hidden, and control characters are written out. When its values can't
@@ -1555,7 +1709,7 @@ async fn scrubbed(
 	reason: &str,
 ) -> rpc::Result<String> {
 	let withheld = || {
-		"the notifications service couldn't serve it, and its reason couldn't be checked for \
+		"the notifications service reported a problem, and its words couldn't be checked for \
 		 secrets"
 			.to_owned()
 	};
@@ -1604,8 +1758,44 @@ mod tests {
 			state: HubState::Failed {
 				reason: "x".repeat(MAX_REASON_LEN + 1),
 			},
+			problems: Vec::new(),
 		};
 
 		assert!(check_report(&[failed], &[]).is_err());
+
+		let serving = |problems: Vec<ProviderProblem>| TenantReport {
+			tenant,
+			version: 1,
+			state: HubState::Serving,
+			problems,
+		};
+		let problem = |provider: usize, reason: usize| ProviderProblem {
+			provider: "x".repeat(provider),
+			reason: "x".repeat(reason),
+		};
+
+		assert!(
+			check_report(
+				&[serving(vec![
+					problem(MAX_PROVIDER_LEN, MAX_REASON_LEN);
+					MAX_PROBLEMS
+				])],
+				&[]
+			)
+			.is_ok()
+		);
+
+		for too_much in [
+			vec![problem(1, 1); MAX_PROBLEMS + 1],
+			vec![problem(MAX_PROVIDER_LEN + 1, 1)],
+			vec![problem(0, 1)],
+			vec![problem(1, MAX_REASON_LEN + 1)],
+			vec![ProviderProblem {
+				provider: "APNs key".to_owned(),
+				reason: String::new(),
+			}],
+		] {
+			assert!(check_report(&[serving(too_much)], &[]).is_err());
+		}
 	}
 }

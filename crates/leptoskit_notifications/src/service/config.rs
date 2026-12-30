@@ -11,7 +11,9 @@
 //! some of its variables set and the rest missing refuses to start with
 //! every missing or unusable piece named: half-configured is worse than
 //! unconfigured, because it would look like push works until the first
-//! send. A provider with nothing set is unconfigured, which is a normal
+//! send. A host that runs the service for many apps reads each provider on
+//! its own instead ([`PushConfig::each_from_vars`]), so one app's mistake
+//! turns off that provider and leaves its inbox up. A provider with nothing set is unconfigured, which is a normal
 //! way to run — its platform is refused at enrollment and its inbox is
 //! untouched.
 //!
@@ -23,6 +25,7 @@
 /// APNs's two servers: the one the service uses for an endpoint whose
 /// device reported no environment of its own.
 pub use crate::push::ApnsEnvironment;
+use crate::push::PushPlatform;
 
 /// The APNs transport's configuration: the operator's `.p8` key, the ids
 /// that name it, the app's topic, and which server to talk to.
@@ -128,88 +131,161 @@ impl PushConfig {
 	pub fn from_vars<K: AsRef<str>, V: AsRef<str>>(
 		vars: impl IntoIterator<Item = (K, V)>,
 	) -> Result<Self, String> {
-		let mut found: std::collections::HashMap<&'static str, String> =
-			std::collections::HashMap::new();
+		let (config, problems) = Self::each_from_vars(vars);
 
-		let names = [
-			"APNS_KEY_P8",
-			"APNS_KEY_ID",
-			"APNS_TEAM_ID",
-			"APNS_TOPIC",
-			"APNS_ENVIRONMENT",
-			"FCM_SERVICE_ACCOUNT",
-			"WEB_PUSH_VAPID_PRIVATE_KEY",
-			"WEB_PUSH_VAPID_PUBLIC_KEY",
-			"WEB_PUSH_VAPID_SUBJECT",
-			"WEB_PUSH_EXTRA_HOSTS",
-		];
+		if problems.is_empty() {
+			Ok(config)
+		} else {
+			Err(problems
+				.into_iter()
+				.map(|problem| problem.reason)
+				.collect::<Vec<_>>()
+				.join("; "))
+		}
+	}
+
+	/// Reads each provider's configuration on its own: a provider whose
+	/// variables don't hold together is left unconfigured and named among
+	/// the problems, and the others are read as if it had none.
+	pub fn each_from_vars<K: AsRef<str>, V: AsRef<str>>(
+		vars: impl IntoIterator<Item = (K, V)>,
+	) -> (Self, Vec<ProviderProblem>) {
+		let mut vars = Vars::read(vars);
+		let mut problems = Vec::new();
+		let config = Self {
+			apns: kept(PushPlatform::Apns, vars.apns(), &mut problems),
+			fcm: kept(PushPlatform::Fcm, vars.fcm(), &mut problems),
+			web: kept(PushPlatform::WebPush, vars.web(), &mut problems),
+		};
+
+		(config, problems)
+	}
+}
+
+/// Why one provider is off although some of its settings are there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderProblem {
+	/// The provider.
+	pub platform: PushPlatform,
+	/// What is missing or wrong, in words for whoever set it.
+	pub reason: String,
+}
+
+/// `read`, or `None` with its reason added to `problems`.
+pub(crate) fn kept<T>(
+	platform: PushPlatform,
+	read: Result<Option<T>, String>,
+	problems: &mut Vec<ProviderProblem>,
+) -> Option<T> {
+	read.unwrap_or_else(|reason| {
+		problems.push(ProviderProblem { platform, reason });
+		None
+	})
+}
+
+/// The push variables that are set, by their names without the prefix.
+struct Vars(std::collections::HashMap<&'static str, String>);
+
+impl Vars {
+	const NAMES: [&'static str; 10] = [
+		"APNS_KEY_P8",
+		"APNS_KEY_ID",
+		"APNS_TEAM_ID",
+		"APNS_TOPIC",
+		"APNS_ENVIRONMENT",
+		"FCM_SERVICE_ACCOUNT",
+		"WEB_PUSH_VAPID_PRIVATE_KEY",
+		"WEB_PUSH_VAPID_PUBLIC_KEY",
+		"WEB_PUSH_VAPID_SUBJECT",
+		"WEB_PUSH_EXTRA_HOSTS",
+	];
+
+	fn read<K: AsRef<str>, V: AsRef<str>>(vars: impl IntoIterator<Item = (K, V)>) -> Self {
+		let mut found = std::collections::HashMap::new();
 
 		for (key, value) in vars {
-			let key = key.as_ref();
-			let value = value.as_ref();
+			let name = key
+				.as_ref()
+				.strip_prefix("LEPTOSKIT_NOTIFICATIONS_")
+				.and_then(|name| Self::NAMES.into_iter().find(|known| *known == name));
 
-			for name in names {
-				if key == format!("LEPTOSKIT_NOTIFICATIONS_{name}") {
-					found.insert(name, value.to_owned());
-				}
+			if let Some(name) = name {
+				found.insert(name, value.as_ref().to_owned());
 			}
 		}
 
-		let mut take =
-			|name: &'static str| found.remove(name).filter(|value| !value.trim().is_empty());
+		Self(found)
+	}
 
-		let apns = required(
+	/// The value of `name`, when it is set to anything but blanks.
+	fn take(&mut self, name: &'static str) -> Option<String> {
+		self.0.remove(name).filter(|value| !value.trim().is_empty())
+	}
+
+	fn apns(&mut self) -> Result<Option<ApnsConfig>, String> {
+		let Some(values) = required(
 			"apns",
 			&[
-				("APNS_KEY_P8", take("APNS_KEY_P8")),
-				("APNS_KEY_ID", take("APNS_KEY_ID")),
-				("APNS_TEAM_ID", take("APNS_TEAM_ID")),
-				("APNS_TOPIC", take("APNS_TOPIC")),
-				("APNS_ENVIRONMENT", take("APNS_ENVIRONMENT")),
+				("APNS_KEY_P8", self.take("APNS_KEY_P8")),
+				("APNS_KEY_ID", self.take("APNS_KEY_ID")),
+				("APNS_TEAM_ID", self.take("APNS_TEAM_ID")),
+				("APNS_TOPIC", self.take("APNS_TOPIC")),
+				("APNS_ENVIRONMENT", self.take("APNS_ENVIRONMENT")),
 			],
 		)?
-		.map(|values| {
-			let environment = match values["APNS_ENVIRONMENT"].trim() {
-				"sandbox" => ApnsEnvironment::Sandbox,
-				"production" => ApnsEnvironment::Production,
-				other => {
-					return Err(format!(
-						"LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT is {other:?}: use `sandbox` or \
-						 `production`"
-					));
-				}
-			};
+		else {
+			return Ok(None);
+		};
 
-			Ok::<ApnsConfig, String>(ApnsConfig {
-				key_p8: values["APNS_KEY_P8"].clone(),
-				key_id: values["APNS_KEY_ID"].clone(),
-				team_id: values["APNS_TEAM_ID"].clone(),
-				topic: values["APNS_TOPIC"].clone(),
-				environment,
-			})
-		})
-		.transpose()?;
+		let environment = match values["APNS_ENVIRONMENT"].trim() {
+			"sandbox" => ApnsEnvironment::Sandbox,
+			"production" => ApnsEnvironment::Production,
+			// Never the value: a key pasted under the wrong name is one.
+			_ => {
+				return Err(
+					"LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT is neither `sandbox` nor \
+					 `production`"
+						.to_owned(),
+				);
+			}
+		};
 
-		let fcm = required(
+		Ok(Some(ApnsConfig {
+			key_p8: values["APNS_KEY_P8"].clone(),
+			key_id: values["APNS_KEY_ID"].clone(),
+			team_id: values["APNS_TEAM_ID"].clone(),
+			topic: values["APNS_TOPIC"].clone(),
+			environment,
+		}))
+	}
+
+	fn fcm(&mut self) -> Result<Option<FcmConfig>, String> {
+		let values = required(
 			"fcm",
-			&[("FCM_SERVICE_ACCOUNT", take("FCM_SERVICE_ACCOUNT"))],
-		)?
-		.map(|values| FcmConfig {
-			service_account_json: values["FCM_SERVICE_ACCOUNT"].clone(),
-		});
+			&[("FCM_SERVICE_ACCOUNT", self.take("FCM_SERVICE_ACCOUNT"))],
+		)?;
 
+		Ok(values.map(|values| FcmConfig {
+			service_account_json: values["FCM_SERVICE_ACCOUNT"].clone(),
+		}))
+	}
+
+	fn web(&mut self) -> Result<Option<WebPushConfig>, String> {
 		let vapid = [
 			(
 				"WEB_PUSH_VAPID_PRIVATE_KEY",
-				take("WEB_PUSH_VAPID_PRIVATE_KEY"),
+				self.take("WEB_PUSH_VAPID_PRIVATE_KEY"),
 			),
 			(
 				"WEB_PUSH_VAPID_PUBLIC_KEY",
-				take("WEB_PUSH_VAPID_PUBLIC_KEY"),
+				self.take("WEB_PUSH_VAPID_PUBLIC_KEY"),
 			),
-			("WEB_PUSH_VAPID_SUBJECT", take("WEB_PUSH_VAPID_SUBJECT")),
+			(
+				"WEB_PUSH_VAPID_SUBJECT",
+				self.take("WEB_PUSH_VAPID_SUBJECT"),
+			),
 		];
-		let extra_hosts = take("WEB_PUSH_EXTRA_HOSTS");
+		let extra_hosts = self.take("WEB_PUSH_EXTRA_HOSTS");
 
 		// The extra hosts are optional beside a VAPID pair, and half a
 		// transport without one: they say where pushes may go, not how
@@ -218,24 +294,20 @@ impl PushConfig {
 			return Err(half_configured("web push", &vapid));
 		}
 
-		let web = required("web push", &vapid)?.map(|values| {
-			let extra_hosts = extra_hosts
-				.unwrap_or_default()
-				.split(',')
-				.map(str::trim)
-				.filter(|host| !host.is_empty())
-				.map(str::to_owned)
-				.collect();
+		let extra_hosts = extra_hosts
+			.unwrap_or_default()
+			.split(',')
+			.map(str::trim)
+			.filter(|host| !host.is_empty())
+			.map(str::to_owned)
+			.collect();
 
-			WebPushConfig {
-				vapid_private_key: values["WEB_PUSH_VAPID_PRIVATE_KEY"].clone(),
-				vapid_public_key: values["WEB_PUSH_VAPID_PUBLIC_KEY"].clone(),
-				subject: values["WEB_PUSH_VAPID_SUBJECT"].clone(),
-				extra_hosts,
-			}
-		});
-
-		Ok(Self { apns, fcm, web })
+		Ok(required("web push", &vapid)?.map(|values| WebPushConfig {
+			vapid_private_key: values["WEB_PUSH_VAPID_PRIVATE_KEY"].clone(),
+			vapid_public_key: values["WEB_PUSH_VAPID_PUBLIC_KEY"].clone(),
+			subject: values["WEB_PUSH_VAPID_SUBJECT"].clone(),
+			extra_hosts,
+		}))
 	}
 }
 
@@ -556,6 +628,53 @@ fn matches(pattern: &str, topic: &str) -> bool {
 	}
 
 	rest.ends_with(last)
+}
+
+#[cfg(test)]
+mod push_config_tests {
+	use super::PushConfig;
+	use crate::push::PushPlatform;
+
+	const HALF: [(&str, &str); 5] = [
+		("LEPTOSKIT_NOTIFICATIONS_APNS_KEY_ID", "ABC123"),
+		("LEPTOSKIT_NOTIFICATIONS_FCM_SERVICE_ACCOUNT", "{}"),
+		(
+			"LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_PUBLIC_KEY",
+			"public",
+		),
+		("LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT", "  "),
+		("LEPTOSKIT_NOTIFICATIONS_SOMETHING_ELSE", "ignored"),
+	];
+
+	#[test]
+	fn a_half_configured_provider_is_off_and_named_and_the_others_stand() {
+		let (config, problems) = PushConfig::each_from_vars(HALF);
+
+		assert!(config.apns.is_none());
+		assert!(config.fcm.is_some(), "a whole provider is read");
+		assert!(config.web.is_none());
+		assert_eq!(
+			problems
+				.iter()
+				.map(|problem| problem.platform)
+				.collect::<Vec<_>>(),
+			[PushPlatform::Apns, PushPlatform::WebPush]
+		);
+		assert!(problems[0].reason.contains("APNS_TEAM_ID"), "{problems:?}");
+		assert!(
+			problems[1].reason.contains("VAPID_PRIVATE_KEY")
+				&& problems[1].reason.contains("VAPID_SUBJECT"),
+			"a blank value is missing too: {problems:?}"
+		);
+	}
+
+	#[test]
+	fn a_service_of_ones_own_refuses_with_every_problem_at_once() {
+		let refused = PushConfig::from_vars(HALF).expect_err("half configured");
+
+		assert!(refused.contains("APNS_TEAM_ID"), "{refused}");
+		assert!(refused.contains("VAPID_PRIVATE_KEY"), "{refused}");
+	}
 }
 
 #[cfg(test)]

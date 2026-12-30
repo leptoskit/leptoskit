@@ -1596,6 +1596,30 @@ fn notifications_say_what_their_state_means() {
 		"Notifications: serving\nPush providers: apns, web_push\nPushes this month (whole \
 		 project): 1234\nDatabase: ntf_00000000000000000000000000000001"
 	);
+
+	let partly = ship::notifications_text(&json!({
+		"tenant": "00000000-0000-0000-0000-000000000001",
+		"database": "ntf_00000000000000000000000000000001",
+		"state": {"state": "serving"},
+		"providers": ["apns", "web_push"],
+		"problems": [{"provider": "apns", "reason": "Missing: APNS_TEAM_ID.\u{1b}[2J"}],
+		"managed_web_push": true,
+		"settings": [],
+		"project_pushes_this_month": 0,
+		"created_at": "2026-11-25T12:00:00Z"
+	}));
+	assert!(
+		partly.starts_with(
+			"Notifications: serving\nPush providers: apns, web_push (with the key LeptosKit Cloud \
+			 made)\n  apns is off: Missing: APNS_TEAM_ID"
+		),
+		"{partly}"
+	);
+	assert!(
+		partly.contains("The inbox and the other providers work."),
+		"{partly}"
+	);
+	assert!(!partly.contains('\u{1b}'), "{partly}");
 }
 
 #[test]

@@ -92,7 +92,7 @@ A forged `Host` or a forged path reaches another tenant's router and nothing mor
 - Several hub replicas each serve every tenant (the service's jobs are claimed through the database, so they run once); a restart of a single replica is an outage of every tenant's notifications for its duration.
 - The hub can't strip cookies (no plain Ingress can).
 - Live connections from a custom domain: the hub doesn't check a browser's `Origin` for a tenant with custom domains, because the service takes one origin.
-- A tenant whose credentials are half-configured is reported as failed with the service's own message, and serves nothing until it is fixed: the inbox goes down with push. The service refuses to start that way too.
+- A setting that isn't a push provider's and makes no sense (an open topic, a retention) still fails the whole tenant with the service's own message, inbox included.
 - Notifications task J (admin compose) is not part of this.
 
 ## 7. Slices
@@ -293,3 +293,25 @@ Not yet:
 - **Control plane.** `notification_tenants` accepts optional `shard_index` and `shard_count` (`shard_count >= 1`, `shard_index < shard_count`, otherwise `400 invalid_shard`). When given, `answer` filters the cluster's served `NotificationTenant` rows to that shard before computing `changed`, `removed`, `paused`, and `NotificationLease` records—so resharding causes each hub to cleanly drop tenants that moved to another shard and open newly owned ones.
 - **Hub CLI.** `leptoskit-cloud-notifications` accepts `--shard-count` (`LEPTOSKIT_CLOUD_NOTIFICATIONS_SHARD_COUNT`, default `1`), `--shard-index` (`LEPTOSKIT_CLOUD_NOTIFICATIONS_SHARD_INDEX`), and `--pod-name` (`POD_NAME`). When `--shard-count > 1` and `--shard-index` is omitted, the shard index is derived from the trailing `-<N>` StatefulSet pod ordinal (`Shard::from_pod_name`), and `Hub::with_shard` passes it on every `notification_tenants` round.
 - **Tests.** `notifications::tests::shard_for_environment_is_deterministic_and_balanced`, `tests/support/notifications.rs` `sharded_notification_tenants_partitions_cluster_without_overlap` (SQLite and Postgres), `leptoskit_cloud_notifications/src/cli.rs` `resolve_shard_supports_explicit_index_pod_name_and_rejects_invalid`, and `leptoskit_cloud_notifications/tests/hub.rs` `sharded_hubs_partition_tenants_deterministically_without_overlap`.
+
+### Web push keys and provider problems as built
+
+**The key.** The control plane makes one VAPID pair (P-256) per tenant: in `ensure`, when the tenant is made, or at the next deployment for a tenant from before (`web_key_version` is null). The hub doesn't make it, because the hub keeps nothing: its only durable state is each tenant's database, where a plaintext private key would sit beside data the app's owner can restore.
+
+- **Stored** in `notification_tenants`: `web_public_key` in the clear, `sealed_web_key` sealed with the organisation's data key to `TenantPlace` (organisation, environment, tenant, `web_key_version`) as `TenantValue::WebPushKey`, so it opens nowhere else and as no other value. Moving a project to another organisation seals it again.
+- **Read** by the hub alone, in `notification_tenants`'s answer (`TenantSecrets::web_push`), recorded in `notification_leases` as `WEB_PUSH_KEY (managed)`, and only while the environment sets neither half itself. No operation returns it to a person, no release leases it to the app, both `Debug`s redact it, and the hub's and the control plane's scrubbing hide it in reasons.
+- **The app** asks the service's `web_push_key` query for the public half (`EnrollOptions::from_service`). A signed-in person or the app's server may; it is `None` without Web Push.
+- **Restores.** The key is in the control plane's database and nowhere else, so restoring an app's or a tenant's database doesn't touch it. Restoring the control plane's to before a tenant had its key makes another at that environment's next deployment, and browsers subscribed with the lost one must enroll again. One that can't be opened, because the master key is gone, fails the tenant with the vault's message, as its token does, and is never replaced silently.
+- **Rotation.** None is automatic: every browser is subscribed with the public half and must enroll again after a change. An owner replaces it at once by setting a pair of their own. Revoking a hub rotates the tenants' tokens and passwords and not this key, though the hub had it: whoever holds it can push only to someone whose browser endpoint and encryption keys they also have, and those are in the tenant's database, whose password is rotated.
+
+**The subject** push services are given is the environment's `…_VAPID_SUBJECT`, or `https://` and its own hostname.
+
+**Provider problems.** The hub reads each provider on its own (`PushConfig::each_from_vars`, `PushRuntime::build_each`): one that doesn't hold together is off, and named in `TenantReport::problems` beside `serving`. The control plane scrubs and keeps them in `hub_problems`, and `notifications` returns them while they are about the version served. Reasons are cut to `MAX_REASON_LEN` by the hub, because the control plane refuses a whole report for one that is longer. A service of one's own still refuses to start.
+
+**Rollout.** The control plane first or the hub first both work: an older hub ignores `web_push`, and an older control plane ignores `problems` and shows the tenant as serving. Web push starts once both are new and the environment has deployed again.
+
+Not yet:
+
+- An operation and an `lk` command that rotate the managed key.
+- A browser subscribed with a key the service no longer has gets `KeyMismatch` from `enroll` until the page unsubscribes it, and its old endpoint is refused by its push service until then.
+- The console doesn't show problems: it has no notifications page.

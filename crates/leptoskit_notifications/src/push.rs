@@ -1269,6 +1269,29 @@ pub async fn import_push_endpoints(
 	crate::service::push::import(cx.tx(), push, &endpoints).await
 }
 
+/// The public half of the key this service signs its web pushes with,
+/// unpadded base64url: what a browser subscribes with, and so what
+/// [`EnrollOptions::from_service`](crate::browser::EnrollOptions::from_service)
+/// asks for. `None` when Web Push isn't set up on this server. The private
+/// half never leaves the service.
+///
+/// The app's server may ask as well, to put the key in a page it renders.
+///
+/// # Errors
+///
+/// [`rpc::Error::Forbidden`] for anyone but a signed-in person or the app's
+/// server.
+#[rpc::query(service = "notifications")]
+pub async fn web_push_key(cx: &rpc::QueryCx) -> rpc::Result<Option<String>> {
+	if cx.identity().caller.as_deref() != Some(rpc::server::APP_CALLER) {
+		crate::service::me(cx.identity())?;
+	}
+
+	Ok(crate::service::push::web_push_key(
+		cx.get::<crate::service::push::Push>(),
+	))
+}
+
 /// Registers one push endpoint for the signed-in person: their app hands
 /// over the credential its platform issued, and the service holds it
 /// against their id, read from the forwarded identity and never from an

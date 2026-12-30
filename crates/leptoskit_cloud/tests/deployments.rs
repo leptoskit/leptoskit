@@ -716,6 +716,16 @@ async fn revoking_a_worker_gives_its_tenants_new_values() {
 }
 
 #[tokio::test]
+async fn a_tenants_web_push_key_is_made_once() {
+	notifications::a_tenants_web_push_key_is_made_once(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_tenants_own_web_push_key_is_the_only_one() {
+	notifications::a_tenants_own_web_push_key_is_the_only_one(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_hub_serves_only_its_own_cluster() {
 	notifications::a_hub_serves_only_its_own_cluster(&support::app().await).await;
 }

@@ -828,9 +828,10 @@ pub struct Database {
 
 /// An environment's hosted notifications: its tenant on its cluster's
 /// shared hub. The cluster's worker makes its database; this row is what
-/// the control plane decided, the role's password and the token the app
-/// and the hub share, both sealed with the organisation's data key and
-/// bound to this row. No operation returns either.
+/// the control plane decided, the role's password, the token the app and
+/// the hub share, and the private key its web pushes are signed with, each
+/// sealed with the organisation's data key and bound to this row. Only the
+/// hub's own operation returns them.
 #[table(name = "notification_tenants", index(cluster_id))]
 pub struct NotificationTenant {
 	pub id: Id<Self>,
@@ -860,6 +861,18 @@ pub struct NotificationTenant {
 	pub next_sealed_password: Option<Vec<u8>>,
 	#[db(secret)]
 	pub next_sealed_token: Option<Vec<u8>>,
+	/// Counts the web push keys it has had, from 1: what the private half
+	/// below is sealed to. Null, with the two below, for a tenant from
+	/// before they were made here, until its next deployment.
+	pub web_key_version: Option<i64>,
+	/// The public half of the key its web pushes are signed with, unpadded
+	/// base64url: what a browser subscribes with.
+	#[db(max_len = 100)]
+	pub web_public_key: Option<String>,
+	/// The private half. Browsers subscribed with the public one stop being
+	/// reachable without it.
+	#[db(secret)]
+	pub sealed_web_key: Option<Vec<u8>>,
 	/// Whether a release that uses it has been applied, so its database
 	/// exists.
 	pub ready: bool,
@@ -875,6 +888,8 @@ pub struct NotificationTenant {
 	pub hub_state: Option<String>,
 	#[db(max_len = 500)]
 	pub hub_reason: Option<String>,
+	/// The push providers the hub serves it without, and why.
+	pub hub_problems: Option<Json<Vec<crate::notifications::ProviderProblem>>>,
 	pub reported_version: Option<i64>,
 	pub reported_at: Option<Timestamp>,
 	/// Where the next usage report must start.

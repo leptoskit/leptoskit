@@ -1,8 +1,8 @@
 //! A hub against a scripted control plane, with each tenant's database in
 //! memory: it opens the tenants it is given, routes each request to the
 //! tenant its path or host names and no other, counts accepted pushes once,
-//! keeps a tenant it can't serve apart with its reason, and drops the ones
-//! it is told to.
+//! serves one without a push provider that is half set up, keeps one it
+//! can't serve apart with its reason, and drops the ones it is told to.
 
 #![cfg(unix)]
 
@@ -23,6 +23,7 @@ use leptoskit_cloud::notifications::TenantConfig;
 use leptoskit_cloud::notifications::TenantReport;
 use leptoskit_cloud::notifications::TenantSecrets;
 use leptoskit_cloud::notifications::UsageReport;
+use leptoskit_cloud::notifications::WebPushSecrets;
 use leptoskit_cloud::workers::RuntimeValue;
 use leptoskit_cloud_notifications::Cursor;
 use leptoskit_cloud_notifications::Hub;
@@ -200,8 +201,32 @@ fn tenant(tenant: Uuid, version: i64, host: &str, settings: &[(&str, &str)]) -> 
 				.iter()
 				.map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
 				.collect(),
+			web_push: None,
 			next: None,
 		},
+	}
+}
+
+/// The example key pair of RFC 8291, section 5.
+const WEB_PRIVATE: &str = "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw";
+const WEB_PUBLIC: &str =
+	"BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8";
+
+/// `config`, with a web push key made for it.
+fn keyed(mut config: TenantConfig) -> TenantConfig {
+	config.secrets.web_push = Some(WebPushSecrets {
+		private_key: WEB_PRIVATE.to_owned(),
+		public_key: WEB_PUBLIC.to_owned(),
+	});
+	config
+}
+
+fn changed(tenants: Vec<TenantConfig>) -> TenantChanges {
+	TenantChanges {
+		changed: tenants,
+		removed: Vec::new(),
+		more: false,
+		paused: Vec::new(),
 	}
 }
 
@@ -260,7 +285,7 @@ async fn a_hub_serves_each_tenant_apart_and_counts_its_pushes_once() {
 	let hub = Hub::new(Arc::clone(&memory) as Arc<dyn Open>);
 	let base = serve(&hub).await;
 
-	// Two tenants, and one whose push settings are half there.
+	// Two tenants, and one whose settings make no sense.
 	plane.answer(TenantChanges {
 		changed: vec![
 			tenant(A, 1, "a.apps.example.test", &[]),
@@ -280,7 +305,7 @@ async fn a_hub_serves_each_tenant_apart_and_counts_its_pushes_once() {
 			C,
 			2,
 			"c.apps.example.test",
-			&[("LEPTOSKIT_NOTIFICATIONS_APNS_KEY_ID", "ABC123")],
+			&[("LEPTOSKIT_NOTIFICATIONS_RETENTION_INBOX_DAYS", "soon")],
 		)],
 		removed: Vec::new(),
 		more: false,
@@ -291,7 +316,11 @@ async fn a_hub_serves_each_tenant_apart_and_counts_its_pushes_once() {
 	assert_eq!(round.opened, vec![A, B]);
 	assert_eq!(round.failed.len(), 1);
 	assert_eq!(round.failed[0].0, C);
-	assert!(round.failed[0].1.contains("APNS"), "{:?}", round.failed);
+	assert!(
+		round.failed[0].1.contains("INBOX_DAYS"),
+		"{:?}",
+		round.failed
+	);
 
 	assert_eq!(round.unreachable, None);
 	assert_eq!(hub.serving(), BTreeMap::from([(A, 1), (B, 4)]));
@@ -302,7 +331,7 @@ async fn a_hub_serves_each_tenant_apart_and_counts_its_pushes_once() {
 	assert_eq!((reports[0].tenant, reports[0].version), (A, 1));
 	assert_eq!((reports[1].tenant, reports[1].version), (B, 4));
 	assert!(
-		matches!(&reports[2].state, HubState::Failed { reason } if reason.contains("APNS")),
+		matches!(&reports[2].state, HubState::Failed { reason } if reason.contains("INBOX_DAYS")),
 		"{reports:?}"
 	);
 	assert_eq!(usage, Vec::new());
@@ -465,19 +494,13 @@ async fn a_hub_serves_each_tenant_apart_and_counts_its_pushes_once() {
 
 	// A tenant whose settings fail says why without showing them, even
 	// where the service's own words would quote one.
-	let secret = "production-not-quite";
+	let secret = "sixty-five-days";
 	plane.answer(TenantChanges {
 		changed: vec![tenant(
 			C,
 			3,
 			"c.apps.example.test",
-			&[
-				("LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8", "not a key"),
-				("LEPTOSKIT_NOTIFICATIONS_APNS_KEY_ID", "ABC123"),
-				("LEPTOSKIT_NOTIFICATIONS_APNS_TEAM_ID", "TEAM123"),
-				("LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC", "com.example.notes"),
-				("LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT", secret),
-			],
+			&[("LEPTOSKIT_NOTIFICATIONS_RETENTION_INBOX_DAYS", secret)],
 		)],
 		removed: Vec::new(),
 		more: false,
@@ -486,10 +509,8 @@ async fn a_hub_serves_each_tenant_apart_and_counts_its_pushes_once() {
 	let round = hub.round(&plane, later).await;
 	assert_eq!(round.failed.len(), 1, "{round:?}");
 	let reason = &round.failed[0].1;
-	assert!(
-		reason.contains("APNS_ENVIRONMENT is \"[redacted]\""),
-		"{reason}"
-	);
+	assert!(reason.contains("INBOX_DAYS"), "{reason}");
+	assert!(reason.contains("[redacted]"), "{reason}");
 	assert!(!reason.contains(secret), "{reason}");
 
 	// A removed tenant is served no more.
@@ -507,6 +528,147 @@ async fn a_hub_serves_each_tenant_apart_and_counts_its_pushes_once() {
 		(code, body.as_str()),
 		(404, "no notifications are served here")
 	);
+}
+
+/// The public web push key the tenant at `base` gives its app, or `None`.
+async fn web_push_key(base: &str, tenant: Uuid) -> Option<String> {
+	reqwest::Client::new()
+		.post(format!(
+			"{base}/t/{}{PREFIX}/rpc/web_push_key",
+			tenant.simple()
+		))
+		.bearer_auth(token(tenant))
+		.json(&json!({}))
+		.send()
+		.await
+		.expect("answers")
+		.error_for_status()
+		.expect("the app may ask")
+		.json()
+		.await
+		.expect("a key or null")
+}
+
+/// A provider whose settings don't hold together is off, and said to be:
+/// the inbox and the other providers are served.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_half_configured_provider_takes_nothing_else_down() {
+	let plane = Scripted::default();
+	let memory = Arc::new(Memory::default());
+	let hub = Hub::new(Arc::clone(&memory) as Arc<dyn Open>);
+	let base = serve(&hub).await;
+	let not_a_key = "pasted-into-the-wrong-field";
+
+	plane.answer(changed(vec![keyed(tenant(
+		A,
+		1,
+		"a.apps.example.test",
+		&[
+			("LEPTOSKIT_NOTIFICATIONS_APNS_KEY_ID", "ABC123"),
+			("LEPTOSKIT_NOTIFICATIONS_FCM_SERVICE_ACCOUNT", not_a_key),
+		],
+	))]));
+	let round = hub.round(&plane, leptoskit_db::now()).await;
+
+	assert_eq!(round.failed, Vec::new());
+	assert_eq!(round.opened, vec![A]);
+
+	let (reports, _) = plane.last_report();
+	assert_eq!(reports.len(), 1);
+	assert_eq!(reports[0].state, HubState::Serving);
+	assert_eq!(round.problems, vec![(A, reports[0].problems.clone())]);
+
+	let problems = &reports[0].problems;
+	assert_eq!(
+		problems
+			.iter()
+			.map(|problem| problem.provider.as_str())
+			.collect::<Vec<_>>(),
+		["apns", "fcm"]
+	);
+	assert!(
+		problems[0].reason.contains("APNS_KEY_P8") && problems[0].reason.contains("APNS_TOPIC"),
+		"it names what is missing: {problems:?}"
+	);
+	assert!(!format!("{problems:?}").contains(not_a_key), "{problems:?}");
+
+	// The inbox answers, and web push has its key.
+	let by_path = format!("{base}/t/{}{PREFIX}/rpc/send_status", A.simple());
+	assert_eq!(status(&by_path, None, &token(A)).await.0, 404);
+	assert_eq!(web_push_key(&base, A).await.as_deref(), Some(WEB_PUBLIC));
+
+	// Set right, nothing is said any more.
+	plane.answer(changed(vec![keyed(tenant(
+		A,
+		2,
+		"a.apps.example.test",
+		&[],
+	))]));
+	hub.round(&plane, leptoskit_db::now()).await;
+	assert_eq!(plane.last_report().0[0].problems, Vec::new());
+}
+
+/// The key LeptosKit Cloud made signs a tenant's web pushes unless the
+/// tenant set one: then only its own does, and half of one is a problem,
+/// never signed over with the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tenants_own_web_push_key_wins_over_the_managed_one() {
+	let plane = Scripted::default();
+	let memory = Arc::new(Memory::default());
+	let hub = Hub::new(Arc::clone(&memory) as Arc<dyn Open>);
+	let base = serve(&hub).await;
+	let subject = "LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT";
+
+	plane.answer(changed(vec![
+		// No settings at all, and only a contact.
+		keyed(tenant(A, 1, "a.apps.example.test", &[])),
+		keyed(tenant(
+			B,
+			1,
+			"b.apps.example.test",
+			&[(subject, "mailto:push@example.test")],
+		)),
+		// Half a pair of its own.
+		keyed(tenant(
+			C,
+			1,
+			"c.apps.example.test",
+			&[(
+				"LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_PUBLIC_KEY",
+				WEB_PUBLIC,
+			)],
+		)),
+	]));
+	let round = hub.round(&plane, leptoskit_db::now()).await;
+
+	assert_eq!(round.opened, vec![A, B, C]);
+	assert_eq!(web_push_key(&base, A).await.as_deref(), Some(WEB_PUBLIC));
+	assert_eq!(web_push_key(&base, B).await.as_deref(), Some(WEB_PUBLIC));
+	assert_eq!(web_push_key(&base, C).await, None);
+	assert_eq!(round.problems.len(), 1, "{:?}", round.problems);
+	assert_eq!(round.problems[0].0, C);
+	assert_eq!(round.problems[0].1[0].provider, "web_push");
+	assert!(
+		round.problems[0].1[0].reason.contains("VAPID_PRIVATE_KEY"),
+		"{:?}",
+		round.problems
+	);
+
+	// A contact no push vendor takes is said too, without the private key.
+	plane.answer(changed(vec![keyed(tenant(
+		B,
+		2,
+		"b.apps.example.test",
+		&[(subject, "push at example")],
+	))]));
+	let round = hub.round(&plane, leptoskit_db::now()).await;
+	assert_eq!(round.opened, vec![B]);
+	assert!(
+		round.problems[0].1[0].reason.contains("subject"),
+		"{:?}",
+		round.problems
+	);
+	assert!(!format!("{round:?}").contains(WEB_PRIVATE), "{round:?}");
 }
 
 #[path = "../../leptoskit_cloud/tests/support/postgres.rs"]
