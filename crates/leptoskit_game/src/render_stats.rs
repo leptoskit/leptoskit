@@ -24,7 +24,8 @@ use leptoskit_3d::GpuFrameTime;
 /// ```
 ///
 /// Systems run before the frame they are in is drawn, so they read the frame
-/// before it.
+/// before it. [`TextureStats`](crate::TextureStats) reports image and texture
+/// memory alongside these timings.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RenderStats {
 	/// Frames presented so far.
@@ -68,4 +69,36 @@ pub struct RenderStats {
 	/// [`Render3dSettings::resolution`](crate::Render3dSettings::resolution) is
 	/// below 1.
 	pub picture: (u32, u32),
+}
+
+/// Headless frames and frames presented to a window or canvas report
+/// the same memory totals.
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
+pub(crate) fn record_textures(world: &mut crate::World, renderer: &leptoskit_3d::Renderer) {
+	*world.get_or_insert_default::<crate::TextureStats>() = renderer.texture_stats();
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn a_game_can_read_its_texture_budget_after_drawing() {
+	use std::sync::Arc;
+
+	use leptoskit_3d::Asset;
+	use leptoskit_canvas::leptoskit_gpu::GpuHub;
+
+	if GpuHub::global().device(None).is_err() {
+		return eprintln!("skipping: no GPU");
+	}
+
+	let mut world = crate::World::new();
+	let quad = Asset::textured_quad(1.0, 1.0, 2, 2, vec![255; 16], true);
+	world.spawn((
+		crate::Transform3d::default(),
+		crate::Mesh3d::new(Arc::new(quad)),
+	));
+	let mut renderer = crate::GameRenderer3d::new().unwrap();
+	renderer.render_frame(&mut world, None, 16, 16).unwrap();
+	let stats = world.get::<crate::TextureStats>().unwrap();
+	assert_eq!(stats.image_bytes, 16);
+	assert_eq!(stats.texture_bytes, 16 + 4);
 }

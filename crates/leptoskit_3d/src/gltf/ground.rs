@@ -212,18 +212,20 @@ fn without_ending(name: &str) -> &str {
 /// Checks that textures can be the layers of one.
 fn alike(images: &[NamedImage]) -> Result<(), LoadError> {
 	let (first, others) = images.split_first().expect("a ground has a layer");
+	let layout_of =
+		|image: &NamedImage| layout(&image.resident().expect("still loading the ground"));
 
 	match others
 		.iter()
-		.find(|other| layout(&other.image) != layout(&first.image))
+		.find(|other| layout_of(other) != layout_of(first))
 	{
 		None => Ok(()),
 		Some(other) => Err(LoadError::Image(format!(
 			"a ground's layers must be alike, but {} is {} and {} is {}",
 			first.name,
-			layout(&first.image),
+			layout_of(first),
 			other.name,
-			layout(&other.image),
+			layout_of(other),
 		))),
 	}
 }

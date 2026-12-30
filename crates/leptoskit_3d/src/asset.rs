@@ -1,8 +1,8 @@
 //! A loaded model: meshes, materials, the node tree, skins, and animation
 //! clips, decoded once and shared by every instance in every scene.
 
+pub(crate) use crate::image::NamedImage;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use glam::Mat4;
 use glam::Quat;
@@ -470,25 +470,6 @@ impl Image {
 	}
 }
 
-/// One of an asset's images. Assets whose files show the same picture hold
-/// the same one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct NamedImage {
-	/// What this asset's file calls it, for messages. Empty when it has no
-	/// name.
-	pub name: String,
-	pub image: Arc<Image>,
-}
-
-impl From<Image> for NamedImage {
-	fn from(image: Image) -> Self {
-		Self {
-			name: String::new(),
-			image: Arc::new(image),
-		}
-	}
-}
-
 /// The triangles of one node of a model that have one material. See
 /// [`Asset::pieces`].
 #[derive(Clone, Copy, Debug)]
@@ -570,6 +551,17 @@ pub struct Asset {
 }
 
 impl Asset {
+	pub(crate) fn all_images(&self) -> impl Iterator<Item = &NamedImage> {
+		self.images
+			.iter()
+			.chain(self.grounds.iter().flat_map(|ground| {
+				std::iter::once(&ground.mask)
+					.chain(&ground.colors)
+					.chain(&ground.normals)
+					.chain(&ground.surfaces)
+			}))
+	}
+
 	/// The animation clips' names, in file order.
 	pub fn clip_names(&self) -> impl Iterator<Item = &str> {
 		self.clips.iter().map(|clip| clip.name.as_str())

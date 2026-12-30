@@ -138,6 +138,26 @@ The engine uses the mips in a KTX2 file as they are, so the tool that writes the
 - Average colours as light, not as the sRGB values in the file. Otherwise fine patterns get darker from afar.
 - For a cut-out material (`alphaMode` `MASK`), scale each mip's alpha so that the same share of it passes the cutoff. Otherwise leaves, nets, and eyebrows thin out and vanish from afar.
 
+### Free the image after upload
+
+By default a model keeps its pictures so it can draw again if the GPU goes away. If the pictures are files beside the model, a desktop game can give back that memory and reopen the files when needed.
+
+```rust
+use leptoskit::game::leptoskit_3d::Asset;
+
+let folder = std::path::PathBuf::from("assets/village");
+let bytes = std::fs::read(folder.join("square.glb"))?;
+let square = Asset::from_slice_with_reloadable_images(&bytes, move |path| {
+	std::fs::read(folder.join(path)).map_err(|error| error.to_string())
+})?;
+```
+
+The reader gets paths relative to the model. Once all the materials have their textures, the model lets go of the external images, including ground layers. Pictures embedded in the model stay in memory. Another model that keeps a shared picture can still hold its bytes.
+
+Keep the files unchanged. Renderers sharing a GPU reuse its textures. A new GPU can call the reader again during upload. A missing or changed file leaves its slot empty, names the file in the log and adds to `FrameStats::unreadable_textures`. The reader runs synchronously, so keep it independent of the renderer. On the web, use this only if you can supply the bytes synchronously. If you need to fetch them over the network, keep the default.
+
+`Renderer::texture_stats()` reports the bytes of images still held by uploaded models and the bytes of their GPU textures. Freeing an image makes its memory available for reuse. The process or WebAssembly heap can stay the same size.
+
 ### Shine
 
 Three things in the file decide how much a material shines, besides its roughness:

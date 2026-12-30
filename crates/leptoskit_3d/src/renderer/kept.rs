@@ -1007,9 +1007,10 @@ pub(super) mod tests {
 
 	/// A box of wet earth.
 	pub(in crate::renderer) fn mud() -> Asset {
-		let texture = |name: &str| NamedImage {
-			name: name.to_owned(),
-			image: Arc::new(Image::from_pixels(1, 1, vec![128; 4])),
+		let texture = |name: &str| {
+			let mut image = NamedImage::from(Image::from_pixels(1, 1, vec![128; 4]));
+			name.clone_into(&mut image.name);
+			image
 		};
 		let mut mud = Asset::box_mesh([1.0; 3], ProceduralMaterial::new());
 		mud.grounds.push(Ground {

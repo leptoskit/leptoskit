@@ -67,6 +67,7 @@ impl Running {
 		world.get_or_insert_default::<Interpolation>();
 		world.get_or_insert_default::<Pointer>();
 		world.insert(RenderStats::default());
+		world.insert(crate::TextureStats::default());
 
 		Self {
 			app,

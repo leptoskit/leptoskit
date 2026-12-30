@@ -628,6 +628,7 @@ mod native_impl {
 				}
 			}
 
+			crate::render_stats::record_textures(world, &self.renderer);
 			Ok(rgba)
 		}
 	}

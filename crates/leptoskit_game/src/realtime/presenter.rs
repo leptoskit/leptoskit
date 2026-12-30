@@ -261,6 +261,7 @@ impl Presenter {
 			},
 		)?;
 		self.renderer.gpu().queue().present(picture);
+		crate::render_stats::record_textures(world, &self.renderer);
 
 		Ok((Outcome::Presented(drawn), waited))
 	}
