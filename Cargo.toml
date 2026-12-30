@@ -455,6 +455,8 @@ solana_kit_leptoskit = { path = "crates/solana_kit_leptoskit", version = "0.5.2"
 # internal and unpublished
 android_apk = { path = "setup/android_apk" }
 gallery_verify = { path = "examples/gallery/verify" }
+leptoskit_cms = { path = "crates/leptoskit_cms" }
+leptoskit_cms_macros = { path = "crates/leptoskit_cms_macros" }
 leptoskit_docs_site = { path = "docs/site" }
 
 # Distribution profile for release builds.
