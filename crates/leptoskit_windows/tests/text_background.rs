@@ -244,7 +244,8 @@ fn a_label_shows_the_picture_behind_it() {
 
 #[test]
 fn a_label_over_a_spinner_turns_with_it() {
-	let spinner = ActivityIndicator(true).class("absolute inset-0");
+	// Its dots go around in a ring of 65, partly under the label.
+	let spinner = ActivityIndicator(true).class("absolute left-0 top-0 w-60 h-24");
 	let shown = show(&card(spinner, label("")));
 	let first = shown.pixels(LABEL);
 
