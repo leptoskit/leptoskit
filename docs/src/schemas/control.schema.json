@@ -435,6 +435,15 @@
 						"key": {
 							"description": "A named key (`enter`, `tab`, `escape`, `backspace`, `delete`,\n`space`, `up`, `down`, `left`, `right`, `pageup`, `pagedown`,\n`home`, `end`), one character, or a combination like `cmd+a`. On\nphones also their buttons: `home`, and on Android `back`,\n`recents`, `volume_up`, and `volume_down`.",
 							"type": "string"
+						},
+						"times": {
+							"description": "How often to press it, once when unset: `shift+right` 6 times\nselects a word of six letters.",
+							"type": [
+								"integer",
+								"null"
+							],
+							"format": "uint32",
+							"minimum": 0
 						}
 					},
 					"additionalProperties": false,
@@ -462,6 +471,25 @@
 						},
 						"locator": {
 							"description": "What to hold.",
+							"$ref": "#/$defs/Locator"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"locator"
+					]
+				},
+				{
+					"description": "Tap an element twice in a row: a double click on a Mac or a web page,\nwhich opens a file or selects a word.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "double_tap"
+						},
+						"locator": {
+							"description": "What to tap.",
 							"$ref": "#/$defs/Locator"
 						}
 					},
@@ -1200,6 +1228,32 @@
 						"action": {
 							"type": "string",
 							"const": "tap_point"
+						},
+						"x": {
+							"description": "Horizontal offset from the left edge.",
+							"type": "integer",
+							"format": "int64"
+						},
+						"y": {
+							"description": "Vertical offset from the top edge.",
+							"type": "integer",
+							"format": "int64"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"x",
+						"y"
+					]
+				},
+				{
+					"description": "Tap a viewport point twice in a row, as to zoom in on a map.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "double_tap_point"
 						},
 						"x": {
 							"description": "Horizontal offset from the left edge.",

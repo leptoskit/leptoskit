@@ -184,6 +184,8 @@ const context = {
 	lk: (args) =>
 		sh(lk, options.remote ? [...args, "--remote", options.remote] : args),
 	here,
+	/** Where the records of this run go. */
+	out,
 };
 
 if (options.app && !context.sh("ls", ["-d", options.app]).ok) {
