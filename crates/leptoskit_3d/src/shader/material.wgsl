@@ -5,7 +5,8 @@
 // The parts of the shader that this pipeline has, which `MeshClass` in `gpu.rs`
 // chooses. Code that is compiled in slows a frame down even where it never runs,
 // so what only some scenes or materials use goes behind a bit of this.
-// 1: `LAYERS`, 2: `STYLES`, 4: `TIDAL`, 8: `COVERS_SAMPLES`, 16: `THIN`.
+// 1: `LAYERS`, 2: `STYLES`, 4: `TIDAL`, 8: `COVERS_SAMPLES`, 16: `THIN`,
+// 32: `SKIN`.
 override PARTS: u32 = 3u;
 
 struct Material {
@@ -19,7 +20,8 @@ struct Material {
 	// spread, bit 6 its spread is in spread_texture, bit 7 occlusion is in
 	// surface_texture, bits 8..12 TEXCOORD_1 selector, bit 16 extended PBR, bits
 	// 17 and 18 the colour of `thin` is also in base_texture, and its share in
-	// that alpha, bits 19 and 20 they are in emissive_texture);
+	// that alpha, bits 19 and 20 they are in emissive_texture, bit 21 the green of
+	// that is how thick skin is);
 	// w: alpha cutoff as bits.
 	flags: vec4<u32>,
 	// clearcoat, clearcoat_roughness, ior, specular_factor.
@@ -30,20 +32,25 @@ struct Material {
 	sheen: vec4<f32>,
 	// iridescence, iridescence_ior, iridescence_thickness_nm, anisotropy_rotation.
 	iridescence_aniso: vec4<f32>,
-	// transmission, thickness, inv_attenuation_distance, subsurface.
+	// transmission, thickness, inv_attenuation_distance, pad.
 	transmission_vol: vec4<f32>,
 	// attenuation_color.rgb, pad.
 	attenuation_color: vec4<f32>,
-	// subsurface_color.rgb, pad.
-	subsurface_color: vec4<f32>,
+	// How far red, green, and blue light goes under skin before it turns, and how
+	// thick the body is, in metres.
+	body: vec4<f32>,
 	// The colour of the light that comes through a thin surface, and how much
-	// of what it scatters does.
+	// of what it scatters does. For skin, those of the light that gets under it.
 	thin: vec4<f32>,
 }
 
 // Whether this pipeline draws thin surfaces, such as leaves, which let through
 // some of the light that falls on them from behind.
 override THIN: bool = (PARTS & 16u) != 0u;
+
+// Whether this pipeline draws bodies that light gets into and leaves again close
+// by, such as skin.
+override SKIN: bool = (PARTS & 32u) != 0u;
 
 @group(1) @binding(0) var<uniform> material: Material;
 
@@ -112,6 +119,10 @@ struct Surface {
 	coverage: f32,
 	// The light that comes through it from behind, as `Material.thin`.
 	thin: vec4<f32>,
+	// Of skin: how far it is to the other side, in metres, and how much the surface
+	// turns along each metre, in radians.
+	thickness: f32,
+	bend: f32,
 }
 
 // The surface's own normal, before a normal map, on the side that is seen.

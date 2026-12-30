@@ -173,6 +173,44 @@ A leaf with the sun behind it glows, and without that glow a tree at noon looks 
 - **A material has room for one more texture**, for the colour or for the share (`diffuseTransmissionTexture`, in its alpha), and only if it has no emissive texture. The log names a material with more, and its light comes through evenly.
 - **Its shadow stays whole**: a leaf lets no light through onto what is behind it.
 
+### Skin
+
+Light gets into skin, spreads, and comes out again a millimetre or so away, red light the furthest. Without that, a face looks like painted clay: pores are hard and grey, and ears stay dark with the sun behind them. Three glTF extensions together say how it works, for skin, wax, or milk:
+
+```json
+{
+	"name": "skin",
+	"pbrMetallicRoughness": {
+		"baseColorTexture": { "index": 0 },
+		"metallicFactor": 0
+	},
+	"extensions": {
+		"KHR_materials_transmission": { "transmissionFactor": 0.64 },
+		"KHR_materials_volume": {
+			"thicknessFactor": 0.03,
+			"thicknessTexture": { "index": 1 },
+			"attenuationDistance": 0.0016,
+			"attenuationColor": [0.37, 0.09, 0.018]
+		},
+		"KHR_materials_scatter": {
+			"scatterStrengthFactor": 1,
+			"multiscatterColorTexture": { "index": 0 }
+		}
+	}
+}
+```
+
+- **`transmissionFactor`** is how much of the light gets in. The rest comes back from the surface in the base colour.
+- **`multiscatterColorTexture`** and **`multiscatterColorFactor`** are the colour that light comes out in. The base colour texture works well, and costs nothing to read twice.
+- **`attenuationDistance`** and **`attenuationColor`** say how far light goes before it hits something: after that many metres, that much of its red, green, and blue is left. The numbers above are 1.6 mm for red, 0.7 mm for green, and 0.4 mm for blue. They have to be in the model's true size.
+- **`thicknessTexture`** says in its green channel how thick the body is, as a part of `thicknessFactor` in metres. Thin parts, such as ears, let the sun through. Give everything else its full thickness: eyelids, lips, and the sides of a nose are thin too, but behind them is more of the head, and they would glow red. Without the texture, everything is as thick as the factor says. A material that also has an emissive texture can't read it, and the log names such a material.
+
+Pores and wrinkles belong in a normal map. Store it as PNG, or as BC5 in a KTX2 file: from those the engine knows how rough small bumps are together, and the highlights on a face stay calm. A normal map in BC7 or ASTC doesn't say, so its bumps glitter.
+
+`KHR_materials_scatter` is [still a draft](https://github.com/KhronosGroup/glTF/pull/2579), so its names can change. Without a `KHR_materials_volume` it describes a thin sheet, much as [`KHR_materials_diffuse_transmission`](#leaves) does. `scatterStrengthTexture` isn't read.
+
+For a shape made in code, use `ProceduralMaterial::subsurface`: `.subsurface(0.6, [1.0, 0.35, 0.2], 0.001)` is near to skin.
+
 ### Ground
 
 One texture repeated over a whole place looks like wallpaper. A ground is made of up to three layers of earth instead, such as dry clay, damp clay, and silt. A mask that lies over the whole place says where each one shows, where it's wet, and where water stands.
