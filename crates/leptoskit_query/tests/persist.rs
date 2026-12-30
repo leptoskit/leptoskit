@@ -762,3 +762,68 @@ fn online_manager_metered_state_defaults_false_and_updates_reactively() {
 
 	owner.cleanup();
 }
+
+#[tokio::test(start_paused = true)]
+async fn unchanged_snapshots_skip_redundant_storage_writes() {
+	let _lock = FOCUS_TEST_LOCK.lock().await;
+	let client = quiet_client();
+	let storage = MemoryCacheStorage::new();
+	let scope = named_scope("dedupe-persist", Counter::new());
+	let unnamed = QueryScope::<u32, u32, Boom>::new(|key| async move { Ok(key) }).with_ssr();
+
+	let handle = client.persist_with(
+		storage.clone(),
+		PersistOptions::new().with_debounce(Duration::from_millis(100)),
+	);
+	handle.ready().await;
+
+	let t0 = now_ms();
+	client.set_query_data_at(&scope, 1, 100, t0);
+	tokio::time::sleep(Duration::from_millis(200)).await;
+	settle().await;
+	assert_eq!(storage.write_count(), 1);
+
+	// Re-writing identical data + timestamp ticks `data_update_count` without
+	// changing persisted content -> must not write again.
+	client.set_query_data_at(&scope, 1, 100, t0);
+	tokio::time::sleep(Duration::from_millis(200)).await;
+	settle().await;
+	assert_eq!(
+		storage.write_count(),
+		1,
+		"identical persisted state must not trigger a redundant disk write"
+	);
+
+	// Removing an unpersisted (unnamed) query emits `CacheEvent::Removed`
+	// without changing persisted queries -> must not write again.
+	client.set_query_data(&unnamed, 9, 900);
+	client.remove_queries(QueryFilter::key(&unnamed, &9));
+	tokio::time::sleep(Duration::from_millis(200)).await;
+	settle().await;
+	assert_eq!(
+		storage.write_count(),
+		1,
+		"removing an unpersisted query must not trigger a redundant disk write"
+	);
+
+	// Explicit flush when nothing changed also skips a redundant write.
+	handle.flush().await;
+	assert_eq!(storage.write_count(), 1);
+
+	// A genuine data change writes to storage as expected.
+	client.set_query_data_at(&scope, 1, 200, t0 + 1_000);
+	handle.flush().await;
+	assert_eq!(storage.write_count(), 2);
+
+	let decoded = decode_snapshot(
+		&storage.bytes().expect("saved"),
+		"",
+		Duration::from_hours(24),
+		now_ms(),
+	)
+	.expect("decodes");
+	assert_eq!(decoded.queries.len(), 1);
+	assert_eq!(decoded.queries[0].data, serde_json::json!(200));
+
+	drop(handle);
+}

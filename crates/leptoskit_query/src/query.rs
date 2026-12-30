@@ -343,7 +343,7 @@ where
 	/// Missing data is always stale; static data never is, not even when
 	/// invalidated; otherwise an invalidation or age decides.
 	pub(crate) fn is_stale_for(&self, stale_time: StaleTime) -> bool {
-		Self::stale(
+		is_stale_state(
 			self.has_data_untracked(),
 			self.signals.meta.get_untracked(),
 			stale_time,
@@ -353,7 +353,7 @@ where
 	/// Whether the data is stale under `stale_time`, subscribing to the
 	/// signals that decide it.
 	pub(crate) fn is_stale_for_tracked(&self, stale_time: StaleTime) -> bool {
-		Self::stale(
+		is_stale_state(
 			self.signals.data.with(Option::is_some),
 			self.signals.meta.get(),
 			stale_time,
@@ -367,23 +367,6 @@ where
 			.lock()
 			.settled_at
 			.is_some_and(|settled_at| now_ms().saturating_sub(settled_at) < millis(window))
-	}
-
-	fn stale(has_data: bool, meta: QueryMeta, stale_time: StaleTime) -> bool {
-		if !has_data {
-			return true;
-		}
-
-		if stale_time == StaleTime::Static {
-			return false;
-		}
-
-		if meta.is_invalidated {
-			return true;
-		}
-
-		meta.data_updated_at
-			.is_none_or(|updated_at| stale_time.is_stale_at(updated_at, now_ms()))
 	}
 
 	// ---- observers ---------------------------------------------------------
@@ -520,20 +503,22 @@ where
 	/// first runs — so `is_loading()` is true the instant a fetch is requested
 	/// and a query with no data goes back to pending at once.
 	fn begin_fetch(&self, start: FetchStart, direction: Option<FetchDirection>) {
-		self.update_meta(|meta| {
-			meta.failure_count = 0;
-			meta.fetch_direction = direction;
-		});
-		Self::set_signal(&self.signals.failure_reason, None);
+		batch(|| {
+			self.update_meta(|meta| {
+				meta.failure_count = 0;
+				meta.fetch_direction = direction;
+			});
+			Self::set_signal(&self.signals.failure_reason, None);
 
-		if !start.had_data {
-			Self::set_signal(&self.signals.error, None);
-		}
+			if !start.had_data {
+				Self::set_signal(&self.signals.error, None);
+			}
 
-		self.set_fetch_status(if start.paused {
-			FetchStatus::Paused
-		} else {
-			FetchStatus::Fetching
+			self.set_fetch_status(if start.paused {
+				FetchStatus::Paused
+			} else {
+				FetchStatus::Fetching
+			});
 		});
 	}
 
@@ -600,8 +585,10 @@ where
 					})
 				},
 				|failures, error| {
-					self.update_meta(|meta| meta.failure_count = failures);
-					Self::set_signal(&self.signals.failure_reason, Some(error.clone()));
+					batch(|| {
+						self.update_meta(|meta| meta.failure_count = failures);
+						Self::set_signal(&self.signals.failure_reason, Some(error.clone()));
+					});
 				},
 				|paused| {
 					self.set_fetch_status(if paused {
@@ -666,7 +653,7 @@ where
 		}
 	}
 
-	fn on_success(&self, data: T) {
+	fn set_data_if_changed(&self, data: T) {
 		let keep_existing = self.data_eq.as_ref().is_some_and(|eq| {
 			self.signals.data.with_untracked(|existing| {
 				existing
@@ -678,7 +665,10 @@ where
 		if !keep_existing {
 			self.signals.data.set(Some(data));
 		}
+	}
 
+	fn on_success(&self, data: T) {
+		self.set_data_if_changed(data);
 		Self::set_signal(&self.signals.error, None);
 		Self::set_signal(&self.signals.failure_reason, None);
 		self.update_meta(|meta| {
@@ -723,12 +713,14 @@ where
 
 	fn write_data(&self, data: T, updated_at: Option<u64>) {
 		self.last_fetch.lock().unread = false;
-		self.signals.data.set(Some(data));
-		Self::set_signal(&self.signals.error, None);
-		self.update_meta(|meta| {
-			meta.data_updated_at = Some(updated_at.unwrap_or_else(now_ms));
-			meta.data_update_count += 1;
-			meta.is_invalidated = false;
+		batch(|| {
+			self.set_data_if_changed(data);
+			Self::set_signal(&self.signals.error, None);
+			self.update_meta(|meta| {
+				meta.data_updated_at = Some(updated_at.unwrap_or_else(now_ms));
+				meta.data_update_count += 1;
+				meta.is_invalidated = false;
+			});
 		});
 	}
 
@@ -754,12 +746,14 @@ where
 	/// Writes an error as if a fetch had failed, preserving any cached data.
 	pub(crate) fn set_error(&self, error: E, updated_at: Option<u64>) {
 		self.last_fetch.lock().unread = false;
-		Self::set_signal(&self.signals.failure_reason, Some(error.clone()));
-		Self::set_signal(&self.signals.error, Some(error));
-		self.update_meta(|meta| {
-			meta.error_updated_at = Some(updated_at.unwrap_or_else(now_ms));
-			meta.error_update_count += 1;
-			meta.failure_count = meta.failure_count.saturating_add(1);
+		batch(|| {
+			Self::set_signal(&self.signals.failure_reason, Some(error.clone()));
+			Self::set_signal(&self.signals.error, Some(error));
+			self.update_meta(|meta| {
+				meta.error_updated_at = Some(updated_at.unwrap_or_else(now_ms));
+				meta.error_update_count += 1;
+				meta.failure_count = meta.failure_count.saturating_add(1);
+			});
 		});
 		self.emit(CacheEvent::Updated);
 	}
@@ -817,12 +811,14 @@ where
 			return;
 		};
 
-		Self::set_signal(&self.signals.failure_reason, Some(error.clone()));
-		self.signals.error.set(Some(error));
-		self.update_meta(|meta| {
-			meta.error_updated_at = Some(updated_at);
-			meta.error_update_count += 1;
-			meta.failure_count = failure_count;
+		batch(|| {
+			Self::set_signal(&self.signals.failure_reason, Some(error.clone()));
+			self.signals.error.set(Some(error));
+			self.update_meta(|meta| {
+				meta.error_updated_at = Some(updated_at);
+				meta.error_update_count += 1;
+				meta.failure_count = failure_count;
+			});
 		});
 		self.emit(CacheEvent::Updated);
 	}
@@ -841,11 +837,13 @@ where
 		self.fetch_generation.fetch_add(1, Ordering::SeqCst);
 		*self.in_flight.lock() = None;
 		*self.last_fetch.lock() = LastFetch::default();
-		Self::set_signal(&self.signals.data, None);
-		Self::set_signal(&self.signals.error, None);
-		Self::set_signal(&self.signals.failure_reason, None);
-		self.update_meta(|meta| *meta = QueryMeta::default());
-		self.set_fetch_status(FetchStatus::Idle);
+		batch(|| {
+			Self::set_signal(&self.signals.data, None);
+			Self::set_signal(&self.signals.error, None);
+			Self::set_signal(&self.signals.failure_reason, None);
+			self.update_meta(|meta| *meta = QueryMeta::default());
+			self.set_fetch_status(FetchStatus::Idle);
+		});
 		self.emit(CacheEvent::Updated);
 	}
 
@@ -987,6 +985,24 @@ where
 			meta: self.signals.meta.get_untracked(),
 		}
 	}
+}
+
+/// Whether cached data with `has_data` and `meta` is stale under `stale_time`.
+pub(crate) fn is_stale_state(has_data: bool, meta: QueryMeta, stale_time: StaleTime) -> bool {
+	if !has_data {
+		return true;
+	}
+
+	if stale_time == StaleTime::Static {
+		return false;
+	}
+
+	if meta.is_invalidated {
+		return true;
+	}
+
+	meta.data_updated_at
+		.is_none_or(|updated_at| stale_time.is_stale_at(updated_at, now_ms()))
 }
 
 /// The type-erased face of a query, for the cache's maps and filters.
