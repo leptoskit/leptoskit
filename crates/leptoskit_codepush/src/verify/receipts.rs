@@ -248,6 +248,10 @@ pub fn verify_content_digest(header_value: &str, body: &[u8]) -> Result<(), Rece
 /// originating HTTP request method, target, body, and optional client nonce.
 #[must_use]
 pub fn request_binding_digest(context: &ReceiptRequestContext<'_>) -> String {
+	hex::encode(request_binding_digest_bytes(context))
+}
+
+fn request_binding_digest_bytes(context: &ReceiptRequestContext<'_>) -> [u8; 32] {
 	let mut body_hex = [0u8; 64];
 	let _ = hex::encode_to_slice(Sha256::digest(context.body), &mut body_hex);
 
@@ -277,7 +281,7 @@ pub fn request_binding_digest(context: &ReceiptRequestContext<'_>) -> String {
 	hasher.update(context.nonce.unwrap_or("").as_bytes());
 	hasher.update(b"\n");
 	hasher.update(body_hex);
-	hex::encode(hasher.finalize())
+	hasher.finalize().into()
 }
 
 /// Parameters for signing an HTTP response via [`sign_http_receipt`].
@@ -322,20 +326,16 @@ pub fn sign_http_receipt(
 
 	let content_digest = content_digest_sha256(input.response_body);
 	let request_digest = request_binding_digest(&input.request);
-	let sig_params = format_signature_params(input.created, input.expires, input.key_id);
-	let signature_base = build_signature_base(
+	let signature_input = format_signature_input(input.created, input.expires, input.key_id);
+	let sig_params = &signature_input[SIGNATURE_LABEL_PREFIX.len()..];
+	let sig = with_signature_base(
 		input.status,
 		&content_digest,
 		input.release_id,
 		&request_digest,
-		&sig_params,
+		sig_params,
+		|base| signing_key.sign(base),
 	);
-	let sig = signing_key.sign(signature_base.as_bytes());
-
-	let mut signature_input =
-		String::with_capacity(SIGNATURE_LABEL_PREFIX.len() + sig_params.len());
-	signature_input.push_str(SIGNATURE_LABEL_PREFIX);
-	signature_input.push_str(&sig_params);
 
 	let mut signature = String::with_capacity(SIGNATURE_HEADER_PREFIX.len() + 88 + 1);
 	signature.push_str(SIGNATURE_HEADER_PREFIX);
@@ -483,18 +483,16 @@ impl ReceiptMachine {
 			return Err(self.fail(ReceiptError::UntrustedKey(parsed.key_id.clone())));
 		};
 
-		let base = build_signature_base(
+		let verified = with_signature_base(
 			parsed.status,
 			&parsed.content_digest,
 			&parsed.release_id,
 			&parsed.request_digest,
 			&parsed.sig_params,
+			|base| verifying_key.verify_strict(base, &parsed.signature).is_ok(),
 		);
 
-		if verifying_key
-			.verify_strict(base.as_bytes(), &parsed.signature)
-			.is_err()
-		{
+		if !verified {
 			return Err(self.fail(ReceiptError::InvalidSignature));
 		}
 
@@ -520,14 +518,15 @@ impl ReceiptMachine {
 		request: &ReceiptRequestContext<'_>,
 	) -> Result<(), ReceiptError> {
 		self.require_stage(ReceiptStage::SignatureVerified, "verify_request_binding")?;
-		let expected = request_binding_digest(request);
+		let mut expected_hex = [0u8; 64];
+		let _ = hex::encode_to_slice(request_binding_digest_bytes(request), &mut expected_hex);
 		let actual = self
 			.parsed
 			.as_ref()
 			.map(|p| p.request_digest.as_str())
 			.unwrap_or_default();
 
-		if !constant_time_eq(expected.as_bytes(), actual.as_bytes()) {
+		if !constant_time_eq(&expected_hex, actual.as_bytes()) {
 			return Err(self.fail(ReceiptError::RequestBindingMismatch));
 		}
 
@@ -634,28 +633,34 @@ fn validate_header_token(field: &'static str, value: &str) -> Result<(), Receipt
 	Ok(())
 }
 
-fn format_signature_params(created: u64, expires: u64, key_id: &str) -> String {
+fn format_signature_input(created: u64, expires: u64, key_id: &str) -> String {
 	use std::fmt::Write as _;
 
-	let mut out =
-		String::with_capacity(COVERED_COMPONENTS.len() + key_id.len() + SIGNATURE_TAG.len() + 64);
+	let mut out = String::with_capacity(
+		SIGNATURE_LABEL_PREFIX.len()
+			+ COVERED_COMPONENTS.len()
+			+ key_id.len()
+			+ SIGNATURE_TAG.len()
+			+ 64,
+	);
 	let _ = write!(
 		out,
-		"{COVERED_COMPONENTS};created={created};expires={expires};keyid=\"{key_id}\";alg=\"ed25519\";tag=\"{SIGNATURE_TAG}\""
+		"{SIGNATURE_LABEL_PREFIX}{COVERED_COMPONENTS};created={created};expires={expires};keyid=\"{key_id}\";alg=\"ed25519\";tag=\"{SIGNATURE_TAG}\""
 	);
 	out
 }
 
-fn build_signature_base(
+const STACK_SIG_BASE_BYTES: usize = 512;
+
+fn with_signature_base<R>(
 	status: u16,
 	content_digest: &str,
 	release_id: &str,
 	request_digest: &str,
 	sig_params: &str,
-) -> String {
-	use std::fmt::Write as _;
-
-	let capacity = 96
+	f: impl FnOnce(&[u8]) -> R,
+) -> R {
+	let est = 96
 		+ HEADER_CONTENT_DIGEST.len()
 		+ content_digest.len()
 		+ HEADER_RELEASE.len()
@@ -663,16 +668,72 @@ fn build_signature_base(
 		+ HEADER_REQUEST_DIGEST.len()
 		+ request_digest.len()
 		+ sig_params.len();
-	let mut out = String::with_capacity(capacity);
-	let _ = write!(
+
+	if est <= STACK_SIG_BASE_BYTES {
+		let mut stack = [0u8; STACK_SIG_BASE_BYTES];
+
+		if let Some(len) = write_signature_base_slice(
+			&mut stack,
+			status,
+			content_digest,
+			release_id,
+			request_digest,
+			sig_params,
+		) {
+			return f(&stack[..len]);
+		}
+	}
+
+	let mut heap = Vec::with_capacity(est);
+	let _ = write_signature_base_io(
+		&mut heap,
+		status,
+		content_digest,
+		release_id,
+		request_digest,
+		sig_params,
+	);
+	f(&heap)
+}
+
+fn write_signature_base_slice(
+	buf: &mut [u8],
+	status: u16,
+	content_digest: &str,
+	release_id: &str,
+	request_digest: &str,
+	sig_params: &str,
+) -> Option<usize> {
+	let total = buf.len();
+	let mut cursor = buf;
+	write_signature_base_io(
+		&mut cursor,
+		status,
+		content_digest,
+		release_id,
+		request_digest,
+		sig_params,
+	)
+	.ok()?;
+	Some(total - cursor.len())
+}
+
+fn write_signature_base_io(
+	out: &mut impl std::io::Write,
+	status: u16,
+	content_digest: &str,
+	release_id: &str,
+	request_digest: &str,
+	sig_params: &str,
+) -> std::io::Result<()> {
+	write!(
 		out,
 		"\"@status\": {status}\n\
 		 \"{HEADER_CONTENT_DIGEST}\": {content_digest}\n\
 		 \"{HEADER_RELEASE}\": {release_id}\n\
 		 \"{HEADER_REQUEST_DIGEST}\": {request_digest}\n\
 		 \"@signature-params\": {sig_params}"
-	);
-	out
+	)
 }
 
 fn parse_receipt_headers(

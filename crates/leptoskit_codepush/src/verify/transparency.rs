@@ -93,8 +93,9 @@ impl SignedCheckpoint {
 		key: &SigningKey,
 	) -> Self {
 		let root_hex = hex::encode(root_hash);
-		let message = checkpoint_message(origin, tree_size, &root_hex, timestamp_unix);
-		let sig = key.sign(&message);
+		let sig = with_checkpoint_message(origin, tree_size, &root_hex, timestamp_unix, |msg| {
+			key.sign(msg)
+		});
 		Self {
 			origin: origin.to_owned(),
 			tree_size,
@@ -120,14 +121,15 @@ impl SignedCheckpoint {
 
 		let root = decode_hash(&self.root_hash)?;
 		let sig_bytes = decode_signature(&self.signature)?;
-		let message = checkpoint_message(
+		let sig = Signature::from_bytes(&sig_bytes);
+		with_checkpoint_message(
 			&self.origin,
 			self.tree_size,
 			&self.root_hash,
 			self.timestamp_unix,
-		);
-		key.verify_strict(&message, &Signature::from_bytes(&sig_bytes))
-			.map_err(|_| TransparencyError::BadSignature)?;
+			|msg| key.verify_strict(msg, &sig),
+		)
+		.map_err(|_| TransparencyError::BadSignature)?;
 		Ok(root)
 	}
 }
@@ -216,7 +218,9 @@ impl MerkleLog {
 			return Self::default();
 		}
 
-		let mut levels = vec![leaves];
+		let height = (usize::BITS - leaves.len().leading_zeros()) as usize + 1;
+		let mut levels = Vec::with_capacity(height);
+		levels.push(leaves);
 
 		while levels.last().is_some_and(|level| level.len() >= 2) {
 			let prev = levels.last().expect("non-empty levels");
@@ -438,11 +442,11 @@ pub fn hash_leaf(entry: &[u8]) -> [u8; 32] {
 /// Computes the RFC 6962 interior node hash `SHA256(0x01 || left || right)`.
 #[must_use]
 pub fn hash_children(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
-	let mut hasher = Sha256::new();
-	hasher.update([NODE_PREFIX]);
-	hasher.update(left);
-	hasher.update(right);
-	hasher.finalize().into()
+	let mut buf = [0u8; 65];
+	buf[0] = NODE_PREFIX;
+	buf[1..33].copy_from_slice(left);
+	buf[33..65].copy_from_slice(right);
+	Sha256::digest(buf).into()
 }
 
 /// Verifies that `entry` is included at `proof.leaf_index` under `expected_root`.
@@ -457,25 +461,26 @@ pub fn verify_inclusion(
 		));
 	}
 
-	let siblings = decode_hashes(&proof.hashes)?;
 	let mut hash = hash_leaf(entry);
 	let mut idx = proof.leaf_index;
 	let mut last = proof.tree_size - 1;
 
-	for sibling in &siblings {
+	for hex_sibling in &proof.hashes {
+		let sibling = decode_hash(hex_sibling)?;
+
 		if last == 0 {
 			return Err(TransparencyError::InclusionMismatch);
 		}
 
 		if idx & 1 == 1 || idx == last {
-			hash = hash_children(sibling, &hash);
+			hash = hash_children(&sibling, &hash);
 
 			while idx != 0 && idx & 1 == 0 {
 				idx >>= 1;
 				last >>= 1;
 			}
 		} else {
-			hash = hash_children(&hash, sibling);
+			hash = hash_children(&hash, &sibling);
 		}
 
 		idx >>= 1;
@@ -509,13 +514,17 @@ pub fn verify_consistency(
 		};
 	}
 
-	let hashes = decode_hashes(&proof.hashes)?;
-
-	if hashes.is_empty() {
+	if proof.hashes.is_empty() {
 		return Err(TransparencyError::ConsistencyMismatch);
 	}
 
-	verify_consistency_nodes(old_root, new_root, proof.old_size, proof.new_size, &hashes)
+	verify_consistency_nodes(
+		old_root,
+		new_root,
+		proof.old_size,
+		proof.new_size,
+		&proof.hashes,
+	)
 }
 
 /// Explicit state of a client-side transparency log monitor.
@@ -654,18 +663,54 @@ impl TransparencyMonitor {
 	}
 }
 
-fn checkpoint_message(
+const STACK_CHECKPOINT_MSG_BYTES: usize = 256;
+
+fn with_checkpoint_message<R>(
 	origin: &str,
 	tree_size: u64,
 	root_hex: &str,
 	timestamp_unix: u64,
-) -> Vec<u8> {
-	use std::io::Write as _;
+	f: impl FnOnce(&[u8]) -> R,
+) -> R {
+	let est = CHECKPOINT_CONTEXT.len() + origin.len() + root_hex.len() + 48;
 
-	let mut msg = Vec::with_capacity(CHECKPOINT_CONTEXT.len() + origin.len() + root_hex.len() + 48);
-	msg.extend_from_slice(CHECKPOINT_CONTEXT);
-	let _ = write!(msg, "{origin}\n{tree_size}\n{root_hex}\n{timestamp_unix}\n");
-	msg
+	if est <= STACK_CHECKPOINT_MSG_BYTES {
+		let mut stack = [0u8; STACK_CHECKPOINT_MSG_BYTES];
+
+		if let Some(len) =
+			write_checkpoint_msg_slice(&mut stack, origin, tree_size, root_hex, timestamp_unix)
+		{
+			return f(&stack[..len]);
+		}
+	}
+
+	let mut heap = Vec::with_capacity(est);
+	let _ = write_checkpoint_msg_io(&mut heap, origin, tree_size, root_hex, timestamp_unix);
+	f(&heap)
+}
+
+fn write_checkpoint_msg_slice(
+	buf: &mut [u8],
+	origin: &str,
+	tree_size: u64,
+	root_hex: &str,
+	timestamp_unix: u64,
+) -> Option<usize> {
+	let total = buf.len();
+	let mut cursor = buf;
+	write_checkpoint_msg_io(&mut cursor, origin, tree_size, root_hex, timestamp_unix).ok()?;
+	Some(total - cursor.len())
+}
+
+fn write_checkpoint_msg_io(
+	out: &mut impl std::io::Write,
+	origin: &str,
+	tree_size: u64,
+	root_hex: &str,
+	timestamp_unix: u64,
+) -> std::io::Result<()> {
+	out.write_all(CHECKPOINT_CONTEXT)?;
+	write!(out, "{origin}\n{tree_size}\n{root_hex}\n{timestamp_unix}\n")
 }
 
 const fn largest_power_of_two_less_than(n: usize) -> usize {
@@ -673,12 +718,15 @@ const fn largest_power_of_two_less_than(n: usize) -> usize {
 	1_usize << (usize::BITS - 1 - (n - 1).leading_zeros())
 }
 
+/// Evaluates RFC 6962 §2.1.4 consistency verification by tracking the old-tree
+/// (`fr`) and new-tree (`sr`) running hashes as proof nodes are decoded in one
+/// pass without allocating a decoded vector.
 fn verify_consistency_nodes(
 	old_root: &[u8; 32],
 	new_root: &[u8; 32],
 	old_size: u64,
 	new_size: u64,
-	hashes: &[[u8; 32]],
+	hashes: &[String],
 ) -> Result<(), TransparencyError> {
 	let shift = old_size.trailing_zeros();
 	let mut fn_idx = (old_size - 1) >> shift;
@@ -687,24 +735,27 @@ fn verify_consistency_nodes(
 	let (mut fr, mut sr, rest) = if old_size.is_power_of_two() {
 		(*old_root, *old_root, hashes)
 	} else {
-		(hashes[0], hashes[0], &hashes[1..])
+		let first = decode_hash(&hashes[0])?;
+		(first, first, &hashes[1..])
 	};
 
-	for node in rest {
+	for hex_node in rest {
+		let node = decode_hash(hex_node)?;
+
 		if sn_idx == 0 {
 			return Err(TransparencyError::ConsistencyMismatch);
 		}
 
 		if fn_idx & 1 == 1 || fn_idx == sn_idx {
-			fr = hash_children(node, &fr);
-			sr = hash_children(node, &sr);
+			fr = hash_children(&node, &fr);
+			sr = hash_children(&node, &sr);
 
 			while fn_idx != 0 && fn_idx & 1 == 0 {
 				fn_idx >>= 1;
 				sn_idx >>= 1;
 			}
 		} else {
-			sr = hash_children(&sr, node);
+			sr = hash_children(&sr, &node);
 		}
 
 		fn_idx >>= 1;
@@ -729,10 +780,6 @@ fn decode_signature(value: &str) -> Result<[u8; 64], TransparencyError> {
 	hex::decode_to_slice(value, &mut out)
 		.map_err(|_| TransparencyError::InvalidHex("signature"))?;
 	Ok(out)
-}
-
-fn decode_hashes(values: &[String]) -> Result<Vec<[u8; 32]>, TransparencyError> {
-	values.iter().map(|v| decode_hash(v)).collect()
 }
 
 #[cfg(test)]

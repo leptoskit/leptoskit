@@ -202,7 +202,7 @@ async fn sign_response(
 
 	if insert_receipt_headers(
 		&mut resp_parts.headers,
-		&receipt,
+		receipt,
 		signer.release_header.as_ref(),
 	)
 	.is_err()
@@ -219,31 +219,33 @@ async fn sign_response(
 
 fn insert_receipt_headers(
 	headers: &mut axum::http::HeaderMap,
-	signed: &leptoskit_codepush::verify::SignedReceiptHeaders,
+	signed: leptoskit_codepush::verify::SignedReceiptHeaders,
 	cached_release: Option<&HeaderValue>,
 ) -> Result<(), axum::http::header::InvalidHeaderValue> {
+	use axum::body::Bytes;
+
 	headers.insert(
 		HeaderName::from_static(HEADER_CONTENT_DIGEST),
-		HeaderValue::from_str(&signed.content_digest)?,
+		HeaderValue::from_maybe_shared(Bytes::from(signed.content_digest))?,
 	);
 
 	let release_val = match cached_release {
 		Some(value) => value.clone(),
-		None => HeaderValue::from_str(&signed.release_id)?,
+		None => HeaderValue::from_maybe_shared(Bytes::from(signed.release_id))?,
 	};
 
 	headers.insert(HeaderName::from_static(HEADER_RELEASE), release_val);
 	headers.insert(
 		HeaderName::from_static(HEADER_REQUEST_DIGEST),
-		HeaderValue::from_str(&signed.request_digest)?,
+		HeaderValue::from_maybe_shared(Bytes::from(signed.request_digest))?,
 	);
 	headers.insert(
 		HeaderName::from_static(HEADER_SIGNATURE_INPUT),
-		HeaderValue::from_str(&signed.signature_input)?,
+		HeaderValue::from_maybe_shared(Bytes::from(signed.signature_input))?,
 	);
 	headers.insert(
 		HeaderName::from_static(HEADER_SIGNATURE),
-		HeaderValue::from_str(&signed.signature)?,
+		HeaderValue::from_maybe_shared(Bytes::from(signed.signature))?,
 	);
 	Ok(())
 }

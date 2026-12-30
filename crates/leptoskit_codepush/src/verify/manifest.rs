@@ -132,8 +132,7 @@ impl FrontendAssetManifest {
 
 	/// Deterministic SHA-256 digest of the canonical compact JSON bytes.
 	pub fn canonical_sha256(&self) -> Result<String, serde_json::Error> {
-		let bytes = serde_json::to_vec(self)?;
-		Ok(hex::encode(Sha256::digest(&bytes)))
+		canonical_json_sha256(self, self.entries.len().saturating_mul(220) + 96)
 	}
 
 	/// Validates manifest format, version, paths, and digest syntax.
@@ -212,8 +211,11 @@ pub struct CapabilityManifest {
 impl CapabilityManifest {
 	/// Deterministic SHA-256 digest of the canonical compact JSON bytes.
 	pub fn canonical_sha256(&self) -> Result<String, serde_json::Error> {
-		let bytes = serde_json::to_vec(self)?;
-		Ok(hex::encode(Sha256::digest(&bytes)))
+		let est = 512
+			+ self.egress_origins.len().saturating_mul(48)
+			+ self.secrets.len().saturating_mul(64)
+			+ self.analytics_events.len().saturating_mul(96);
+		canonical_json_sha256(self, est)
 	}
 
 	/// Validates manifest format, tracking posture, and optional RPC digest.
@@ -245,6 +247,15 @@ impl CapabilityManifest {
 
 		Ok(())
 	}
+}
+
+fn canonical_json_sha256<T: Serialize>(
+	value: &T,
+	estimated_bytes: usize,
+) -> Result<String, serde_json::Error> {
+	let mut bytes = Vec::with_capacity(estimated_bytes);
+	serde_json::to_writer(&mut bytes, value)?;
+	Ok(hex::encode(Sha256::digest(&bytes)))
 }
 
 fn is_lower_sha256(value: &str) -> bool {

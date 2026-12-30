@@ -184,6 +184,11 @@ struct ResolvedPins {
 	receipt_keys: Vec<(String, VerifyingKey)>,
 }
 
+struct BodyFetch {
+	status: u16,
+	body: Vec<u8>,
+}
+
 struct HttpFetch {
 	status: u16,
 	headers: Vec<(String, String)>,
@@ -191,10 +196,11 @@ struct HttpFetch {
 }
 
 struct PrefetchedArtifacts {
-	transparency: Result<HttpFetch>,
+	deployment: Result<BodyFetch>,
+	transparency: Result<BodyFetch>,
 	root_html: Result<HttpFetch>,
-	assets_manifest: Result<HttpFetch>,
-	capabilities: Result<HttpFetch>,
+	assets_manifest: Result<BodyFetch>,
+	capabilities: Result<BodyFetch>,
 	receipt: Option<(String, Result<HttpFetch>)>,
 }
 
@@ -232,13 +238,19 @@ pub(crate) fn verify_live_with_agent(
 	let mut machine = VerificationMachine::new();
 	let mut anomalies = Vec::new();
 
-	let verified = verify_policy_step(agent, &pins, args.state.as_deref(), now_unix, &mut machine)?;
-
-	// Fetch independent post-policy verification artifacts concurrently to
-	// collapse 5 sequential HTTP RTTs into 1, then feed `VerificationMachine`
-	// in strict deterministic order.
+	// Fetch all 6 known verification endpoints concurrently in RTT 1, then
+	// validate `deployment.json` first and drive `VerificationMachine` in strict
+	// fail-closed order so invalid policies still abort before any other claim.
 	let prefetched =
-		prefetch_post_policy_artifacts(agent, &pins.fetch_origin, args.receipt_path.as_deref())?;
+		prefetch_all_artifacts(agent, &pins.fetch_origin, args.receipt_path.as_deref())?;
+
+	let verified = verify_policy_response(
+		prefetched.deployment,
+		&pins,
+		args.state.as_deref(),
+		now_unix,
+		&mut machine,
+	)?;
 
 	verify_transparency_response(
 		prefetched.transparency,
@@ -283,7 +295,7 @@ pub(crate) fn verify_live_with_agent(
 	})
 }
 
-fn prefetch_post_policy_artifacts(
+fn prefetch_all_artifacts(
 	agent: &ureq::Agent,
 	origin: &str,
 	receipt_path: Option<&str>,
@@ -299,16 +311,18 @@ fn prefetch_post_policy_artifacts(
 		None
 	};
 
+	let deploy_url = format!("{origin}{WELL_KNOWN_DEPLOYMENT}");
 	let trans_url = format!("{origin}{WELL_KNOWN_TRANSPARENCY}");
 	let root_url = format!("{origin}/");
 	let assets_url = format!("{origin}{WELL_KNOWN_ASSETS}");
 	let caps_url = format!("{origin}{WELL_KNOWN_CAPABILITIES}");
 
 	std::thread::scope(|scope| {
-		let t_handle = scope.spawn(|| fetch_url(agent, &trans_url, MAX_ARTIFACT_BYTES, None));
+		let deploy_handle = scope.spawn(|| fetch_body_only(agent, &deploy_url, MAX_ARTIFACT_BYTES));
+		let trans_handle = scope.spawn(|| fetch_body_only(agent, &trans_url, MAX_ARTIFACT_BYTES));
 		let html_handle = scope.spawn(|| fetch_url(agent, &root_url, MAX_ARTIFACT_BYTES, None));
-		let assets_handle = scope.spawn(|| fetch_url(agent, &assets_url, MAX_ARTIFACT_BYTES, None));
-		let caps_handle = scope.spawn(|| fetch_url(agent, &caps_url, MAX_ARTIFACT_BYTES, None));
+		let assets_handle = scope.spawn(|| fetch_body_only(agent, &assets_url, MAX_ARTIFACT_BYTES));
+		let caps_handle = scope.spawn(|| fetch_body_only(agent, &caps_url, MAX_ARTIFACT_BYTES));
 		let receipt_handle = receipt_nonce.map(|(path, nonce)| {
 			let url = format!("{origin}{path}");
 			scope.spawn(move || {
@@ -323,7 +337,10 @@ fn prefetch_post_policy_artifacts(
 		});
 
 		Ok(PrefetchedArtifacts {
-			transparency: t_handle
+			deployment: deploy_handle
+				.join()
+				.unwrap_or_else(|_| Err(anyhow!("deployment policy fetch worker panicked"))),
+			transparency: trans_handle
 				.join()
 				.unwrap_or_else(|_| Err(anyhow!("transparency fetch worker panicked"))),
 			root_html: html_handle
@@ -449,9 +466,25 @@ pub(crate) fn build_http_agent() -> ureq::Agent {
 	ureq::Agent::config_builder()
 		.timeout_global(Some(Duration::from_secs(HTTP_TIMEOUT_SECONDS)))
 		.max_redirects(0)
+		.max_idle_connections_per_host(MAX_ASSET_FETCH_CONCURRENCY)
 		.http_status_as_error(false)
 		.build()
 		.into()
+}
+
+fn fetch_body_only(agent: &ureq::Agent, url: &str, limit: u64) -> Result<BodyFetch> {
+	let mut response = agent
+		.get(url)
+		.call()
+		.with_context(|| format!("HTTP GET {url} failed"))?;
+	let status = response.status().as_u16();
+	let body = response
+		.body_mut()
+		.with_config()
+		.limit(limit)
+		.read_to_vec()
+		.with_context(|| format!("failed to read response body from {url}"))?;
+	Ok(BodyFetch { status, body })
 }
 
 fn fetch_url(
@@ -493,15 +526,15 @@ fn fetch_url(
 	})
 }
 
-fn verify_policy_step(
-	agent: &ureq::Agent,
+fn verify_policy_response(
+	fetched: Result<BodyFetch>,
 	pins: &ResolvedPins,
 	state_path: Option<&Path>,
 	now_unix: u64,
 	machine: &mut VerificationMachine,
 ) -> Result<Verified> {
 	let url = format!("{}{WELL_KNOWN_DEPLOYMENT}", pins.fetch_origin);
-	let resp = fetch_url(agent, &url, MAX_ARTIFACT_BYTES, None)?;
+	let resp = fetched?;
 
 	if resp.status != 200 {
 		return fail_machine(
@@ -566,7 +599,7 @@ fn verify_policy_step(
 }
 
 fn verify_transparency_response(
-	fetched: Result<HttpFetch>,
+	fetched: Result<BodyFetch>,
 	pins: &ResolvedPins,
 	verified: &Verified,
 	state_path: Option<&Path>,
@@ -737,7 +770,7 @@ fn check_and_store_checkpoint(
 )]
 fn verify_frontend_assets_response(
 	agent: &ureq::Agent,
-	fetched: Result<HttpFetch>,
+	fetched: Result<BodyFetch>,
 	pins: &ResolvedPins,
 	verified: &Verified,
 	sri_checked: bool,
@@ -830,7 +863,7 @@ fn verify_single_live_asset(
 ) -> std::result::Result<(), AssetCheckFailure> {
 	let url = format!("{origin}{path}");
 	let resp =
-		fetch_url(agent, &url, MAX_ASSET_BYTES, None).map_err(AssetCheckFailure::Transport)?;
+		fetch_body_only(agent, &url, MAX_ASSET_BYTES).map_err(AssetCheckFailure::Transport)?;
 
 	if resp.status != 200 {
 		return Err(AssetCheckFailure::Mismatch(format!(
@@ -898,6 +931,7 @@ impl AssetWorkerPool<'_> {
 
 			if let Err(failure) = verify_single_live_asset(self.agent, self.origin, path, entry) {
 				self.record_failure(idx, failure);
+
 				return;
 			}
 		}
@@ -969,7 +1003,7 @@ fn verify_each_live_asset(
 }
 
 fn verify_capabilities_response(
-	fetched: Result<HttpFetch>,
+	fetched: Result<BodyFetch>,
 	pins: &ResolvedPins,
 	verified: &Verified,
 	anomalies: &mut Vec<String>,
@@ -1039,9 +1073,7 @@ fn inspect_root_html_response(
 		.as_deref()
 		.is_some_and(|header| !header.contains("'unsafe-eval'"));
 	let html_text = String::from_utf8_lossy(&resp.body);
-	let sri_attributes_found = html_text.matches("integrity=\"sha384-").count()
-		+ html_text.matches("integrity=\"sha256-").count()
-		+ html_text.matches("integrity=\"sha512-").count();
+	let sri_attributes_found = count_sri_attributes(&html_text);
 
 	if !csp_present {
 		anomalies.push("root HTML response has no Content-Security-Policy header".to_owned());
@@ -1056,6 +1088,26 @@ fn inspect_root_html_response(
 		csp_forbids_unsafe_eval,
 		sri_attributes_found,
 	}
+}
+
+fn count_sri_attributes(html: &str) -> usize {
+	const PREFIX: &str = "integrity=\"sha";
+	let mut count = 0usize;
+	let mut offset = 0usize;
+
+	while let Some(rel) = html[offset..].find(PREFIX) {
+		let alg_start = offset + rel + PREFIX.len();
+
+		if let Some(alg) = html.as_bytes().get(alg_start..alg_start + 4)
+			&& matches!(alg, b"384-" | b"256-" | b"512-")
+		{
+			count += 1;
+		}
+
+		offset = alg_start;
+	}
+
+	count
 }
 
 fn verify_receipt_response(

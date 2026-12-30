@@ -5,7 +5,7 @@
 //! than the tenant container, an application process cannot forge or intercept
 //! its own `CloudAttestation` or transparency proofs.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::RwLock;
 
@@ -182,7 +182,7 @@ struct WitnessState {
 	log: MerkleLog,
 	latest_checkpoint: Option<SignedCheckpoint>,
 	latest_checkpoint_json: Option<Bytes>,
-	records: BTreeMap<String, CachedOriginRecord>,
+	records: HashMap<String, CachedOriginRecord>,
 }
 
 /// Edge-owned witness signer and append-only Merkle transparency log for
@@ -231,7 +231,7 @@ impl CloudWitnessService {
 				log: MerkleLog::new(),
 				latest_checkpoint: None,
 				latest_checkpoint_json: None,
-				records: BTreeMap::new(),
+				records: HashMap::new(),
 			}),
 		}
 	}
@@ -510,11 +510,45 @@ impl CloudWitnessService {
 	}
 }
 
+const MAX_STACK_ORIGIN_BYTES: usize = 256;
+const HTTPS_PREFIX: &[u8] = b"https://";
+
+/// Normalizes `origin` in a stack buffer for typical hostnames so hot-path
+/// `GET /.well-known/*` lookups allocate zero heap memory, falling back to heap
+/// allocation only for unusually long origins and checking both exact and
+/// implicit `https://` forms.
 fn lookup_cached_origin<'a>(
-	records: &'a BTreeMap<String, CachedOriginRecord>,
+	records: &'a HashMap<String, CachedOriginRecord>,
 	origin: &str,
 ) -> Option<&'a CachedOriginRecord> {
-	let normalized = normalize_origin(origin);
+	let trimmed = origin.trim().trim_end_matches('/');
+
+	if trimmed.len() + HTTPS_PREFIX.len() <= MAX_STACK_ORIGIN_BYTES {
+		let mut buf = [0u8; MAX_STACK_ORIGIN_BYTES];
+		buf[..HTTPS_PREFIX.len()].copy_from_slice(HTTPS_PREFIX);
+
+		for (dst, src) in buf[HTTPS_PREFIX.len()..].iter_mut().zip(trimmed.bytes()) {
+			*dst = src.to_ascii_lowercase();
+		}
+
+		let direct =
+			std::str::from_utf8(&buf[HTTPS_PREFIX.len()..HTTPS_PREFIX.len() + trimmed.len()])
+				.ok()?;
+
+		if let Some(cached) = records.get(direct) {
+			return Some(cached);
+		}
+
+		if direct.starts_with("https://") || direct.starts_with("http://") {
+			return None;
+		}
+
+		let https_form = std::str::from_utf8(&buf[..HTTPS_PREFIX.len() + trimmed.len()]).ok()?;
+
+		return records.get(https_form);
+	}
+
+	let normalized = normalize_origin(trimmed);
 
 	if let Some(cached) = records.get(&normalized) {
 		return Some(cached);
@@ -595,7 +629,7 @@ async fn get_cloud_attestation(
 	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
 		return StatusCode::BAD_REQUEST.into_response();
 	};
-	let Some(body) = witness.attestation_bytes_for_origin(&origin) else {
+	let Some(body) = witness.attestation_bytes_for_origin(origin) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
 
@@ -610,7 +644,7 @@ async fn get_transparency(
 	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
 		return StatusCode::BAD_REQUEST.into_response();
 	};
-	let Some(body) = witness.transparency_bytes_for_origin(&origin) else {
+	let Some(body) = witness.transparency_bytes_for_origin(origin) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
 
@@ -625,7 +659,7 @@ async fn get_trust_score(
 	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
 		return StatusCode::BAD_REQUEST.into_response();
 	};
-	let Some(body) = witness.trust_score_bytes_for_origin(&origin) else {
+	let Some(body) = witness.trust_score_bytes_for_origin(origin) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
 
@@ -655,11 +689,12 @@ async fn get_consistency_proof(
 	}
 }
 
-fn resolve_requested_origin(query_origin: Option<&str>, headers: &HeaderMap) -> Option<String> {
-	if let Some(origin) = query_origin
-		&& !origin.trim().is_empty()
-	{
-		return Some(origin.trim().to_owned());
+fn resolve_requested_origin<'a>(
+	query_origin: Option<&'a str>,
+	headers: &'a HeaderMap,
+) -> Option<&'a str> {
+	if let Some(origin) = query_origin.map(str::trim).filter(|s| !s.is_empty()) {
+		return Some(origin);
 	}
 
 	headers
@@ -667,7 +702,6 @@ fn resolve_requested_origin(query_origin: Option<&str>, headers: &HeaderMap) -> 
 		.and_then(|value| value.to_str().ok())
 		.map(str::trim)
 		.filter(|host| !host.is_empty())
-		.map(|host| format!("https://{host}"))
 }
 
 fn normalize_origin(raw: &str) -> String {

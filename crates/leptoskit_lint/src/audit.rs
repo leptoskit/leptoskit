@@ -11,23 +11,33 @@
 //! - How many `unsafe` blocks/items and custom `build.rs` files exist?
 
 use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::Read as _;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicU8;
 use std::sync::atomic::Ordering;
 
+use ignore::ParallelVisitor;
+use ignore::ParallelVisitorBuilder;
+use ignore::WalkState;
 use leptoskit_config::AuditabilityProfile;
 use leptoskit_config::LeptoskitConfig;
 use leptoskit_config::LintConfig;
 use leptoskit_config::LintRules;
 use leptoskit_config::TrackingPolicy;
-use rayon::prelude::*;
+use regex::bytes::RegexSet;
+use regex::bytes::RegexSetBuilder;
 use serde::Deserialize;
 use serde::Serialize;
 
 use crate::LintError;
 use crate::auditability::check_auditability_and_unsafe;
-use crate::prefilter::needs_ast_scan;
+use crate::prefilter::ScanAction;
+use crate::prefilter::classify_source;
+use crate::unsafe_scan::count_unsafe_lexical;
 
 const TRACKING_CRATE_PREFIXES: &[&str] = &[
 	"leptoskit_analytics",
@@ -51,6 +61,7 @@ const PENALTY_DISABLED_SECURITY_HEADER: u8 = 8;
 const PENALTY_OPAQUE_BUILD_SCRIPT: u8 = 10;
 
 const MAX_SIGNAL_SCAN_BYTES: usize = 2 * 1024 * 1024;
+const INITIAL_FILE_BUFFER_BYTES: usize = 64 * 1024;
 
 const BIT_WELL_KNOWN: u8 = 1 << 0;
 const BIT_RECEIPTS: u8 = 1 << 1;
@@ -63,29 +74,26 @@ const BIT_ENFORCED_NATIVE: u8 = 1 << 7;
 
 const ALL_SIGNAL_BITS: u8 = u8::MAX;
 
-const WELL_KNOWN_PATTERNS: &[&str] = &[
-	"verification_router",
-	"WELL_KNOWN_DEPLOYMENT",
-	"/.well-known/leptoskit/",
-];
-const RECEIPT_PATTERNS: &[&str] = &[
-	"signed_receipts_middleware",
-	"ReceiptSigner",
-	"sign_http_receipt",
-];
-const RPC_CONTRACT_PATTERNS: &[&str] = &[
-	"#[rpc::query",
-	"#[rpc::mutation",
-	"#[leptoskit_rpc::",
-	"#[api",
-	"leptoskit_rpc::",
-	"rpc_router",
-];
-const RPC_SPEC_PATTERNS: &[&str] = &["export_if_requested", "api_spec_sha256", "rpc::spec::"];
-const SRI_PATTERNS: &[&str] = &["integrity_map", "sri_sha384"];
-const CSP_PATTERNS: &[&str] = &["strict_csp_layer", "strict_csp_from_capabilities"];
-const ENV_PATTERNS: &[&str] = &["std::env::var", "env::var("];
-const NATIVE_ENFORCEMENT_PATTERNS: &[&str] = &["PluginPolicy", "verify_provenance"];
+/// Single-pass ASCII SIMD multi-pattern matcher whose pattern index `i` maps
+/// directly to signal bit `1 << i`.
+fn signal_regex_set() -> &'static RegexSet {
+	static SET: OnceLock<RegexSet> = OnceLock::new();
+	SET.get_or_init(|| {
+		RegexSetBuilder::new([
+			r"verification_router|WELL_KNOWN_DEPLOYMENT|/\.well-known/leptoskit/",
+			r"signed_receipts_middleware|ReceiptSigner|sign_http_receipt",
+			r"#\[rpc::query|#\[rpc::mutation|#\[leptoskit_rpc::|#\[api|leptoskit_rpc::|rpc_router",
+			r"export_if_requested|api_spec_sha256|rpc::spec::",
+			r"integrity_map|sri_sha384",
+			r"strict_csp_layer|strict_csp_from_capabilities",
+			r"std::env::var|env::var\(",
+			r"PluginPolicy|verify_provenance",
+		])
+		.unicode(false)
+		.build()
+		.expect("valid static source-signal regex set")
+	})
+}
 
 /// Static verification-wiring signals observed across workspace `.rs` files
 /// during [`audit_project_with_signals`].
@@ -544,6 +552,20 @@ struct FileAuditOutcome {
 	issues: Vec<AuditIssue>,
 }
 
+struct WorkerScratch {
+	file_bytes: Vec<u8>,
+	unescape_buf: String,
+}
+
+impl WorkerScratch {
+	fn new() -> Self {
+		Self {
+			file_bytes: Vec::with_capacity(INITIAL_FILE_BUFFER_BYTES),
+			unescape_buf: String::new(),
+		}
+	}
+}
+
 fn audit_sources(
 	root: &Path,
 	collect_signals: bool,
@@ -555,118 +577,186 @@ fn audit_sources(
 		..LintConfig::default()
 	};
 	let strict_rules = strict_config.effective_rules();
-	let files = collect_rust_files(root)?;
 	let signal_bits = AtomicU8::new(0);
-	let signals_ref = collect_signals.then_some(&signal_bits);
+	let shared = Mutex::new(WalkAuditTotals::default());
+	let mut builder = AuditWalkerBuilder {
+		root,
+		strict_rules: &strict_rules,
+		signal_bits: collect_signals.then_some(&signal_bits),
+		shared: &shared,
+	};
 
-	// `par_iter()` over a sorted slice preserves exact input order on `collect()`,
-	// keeping emitted issues and build scripts deterministic without extra sorts.
-	let per_file: Vec<FileAuditOutcome> = files
-		.par_iter()
-		.map(|path| audit_single_file(root, path, &strict_rules, signals_ref))
-		.collect::<Result<Vec<_>, LintError>>()?;
+	ignore::WalkBuilder::new(root)
+		.require_git(false)
+		.filter_entry(|entry| {
+			!matches!(
+				entry.file_name().to_str(),
+				Some("target" | ".git" | "node_modules" | ".leptoskit" | "dist")
+			)
+		})
+		.build_parallel()
+		.visit(&mut builder);
 
-	let mut unsafe_occurrences = 0usize;
-	let mut build_scripts = Vec::new();
+	let mut totals = shared
+		.into_inner()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
 
-	for outcome in per_file {
-		if let Some(script) = outcome.build_script {
-			build_scripts.push(script);
-		}
-
-		unsafe_occurrences += outcome.unsafe_occurrences;
-		issues.extend(outcome.issues);
+	if let Some(error) = totals.first_error {
+		return Err(error);
 	}
 
-	build_scripts.sort();
+	totals.build_scripts.sort();
+	totals.file_issues.sort_by(|a, b| a.0.cmp(&b.0));
+
+	for (_, file_issues) in totals.file_issues {
+		issues.extend(file_issues);
+	}
+
 	machine.advance(
 		AuditStage::SourceAudited,
 		format!(
 			"scanned {} Rust file(s), {} build script(s), {} unsafe occurrence(s)",
-			files.len(),
-			build_scripts.len(),
-			unsafe_occurrences
+			totals.rust_files_scanned,
+			totals.build_scripts.len(),
+			totals.unsafe_occurrences
 		),
 	);
 
 	Ok(SourceAuditStats {
-		rust_files_scanned: files.len(),
-		unsafe_occurrences,
-		build_scripts,
+		rust_files_scanned: totals.rust_files_scanned,
+		unsafe_occurrences: totals.unsafe_occurrences,
+		build_scripts: totals.build_scripts,
 		signals: SourceSignals::from_bits(signal_bits.load(Ordering::Relaxed)),
 	})
 }
 
-/// Reads one Rust source file, updates shared verification-wiring signal bits
-/// if requested, applies the sound byte pre-filter, and runs the single-pass
-/// AST visitor only when findings or `unsafe` items are possible.
+/// Reads one Rust source file into `scratch.file_bytes`, updates shared
+/// verification-wiring signal bits if requested, classifies the file via the
+/// SIMD pre-filter, and dispatches either skip, lexical `unsafe` counting, or
+/// full `syn` AST auditing.
 fn audit_single_file(
 	root: &Path,
 	path: &Path,
 	strict_rules: &LintRules,
 	signal_bits: Option<&AtomicU8>,
+	scratch: &mut WorkerScratch,
 ) -> Result<FileAuditOutcome, LintError> {
 	let is_build_script = path.file_name().is_some_and(|name| name == "build.rs");
 	let relative_path = path.strip_prefix(root).unwrap_or(path);
-	let source = std::fs::read_to_string(path).map_err(|source| LintError::Read {
-		path: path.to_path_buf(),
-		source,
-	})?;
+	let source = read_file_into(path, &mut scratch.file_bytes)?;
 
 	if let Some(bits) = signal_bits
 		&& source.len() <= MAX_SIGNAL_SCAN_BYTES
 		&& !relative_path_has_component(relative_path, "pkg")
 	{
-		update_signal_bits(&source, bits);
+		update_signal_bits(source, bits);
 	}
 
-	let make_relative_str = || {
-		relative_path
-			.to_string_lossy()
-			.replace(std::path::MAIN_SEPARATOR, "/")
-	};
-	let build_script = is_build_script.then(make_relative_str);
+	let build_script = is_build_script.then(|| format_relative_path(relative_path));
 
-	if !needs_ast_scan(&source, is_build_script) {
-		return Ok(FileAuditOutcome {
+	match classify_source(source, is_build_script, &mut scratch.unescape_buf) {
+		ScanAction::Skip => Ok(FileAuditOutcome::empty(build_script)),
+
+		ScanAction::CountUnsafeOnly => match count_unsafe_lexical(source) {
+			Some(unsafe_occurrences) => Ok(FileAuditOutcome {
+				build_script,
+				unsafe_occurrences,
+				issues: Vec::new(),
+			}),
+			None => Ok(audit_with_syn(
+				source,
+				path,
+				relative_path,
+				strict_rules,
+				build_script,
+			)),
+		},
+
+		ScanAction::FullAst => Ok(audit_with_syn(
+			source,
+			path,
+			relative_path,
+			strict_rules,
+			build_script,
+		)),
+	}
+}
+
+impl FileAuditOutcome {
+	const fn empty(build_script: Option<String>) -> Self {
+		Self {
 			build_script,
 			unsafe_occurrences: 0,
 			issues: Vec::new(),
-		});
+		}
 	}
+}
 
-	let Ok(parsed) = syn::parse_file(&source) else {
-		return Ok(FileAuditOutcome {
-			build_script,
-			unsafe_occurrences: 0,
-			issues: Vec::new(),
-		});
+fn format_relative_path(relative_path: &Path) -> String {
+	relative_path
+		.to_string_lossy()
+		.replace(std::path::MAIN_SEPARATOR, "/")
+}
+
+fn audit_with_syn(
+	source: &str,
+	path: &Path,
+	relative_path: &Path,
+	strict_rules: &LintRules,
+	build_script: Option<String>,
+) -> FileAuditOutcome {
+	let Ok(parsed) = syn::parse_file(source) else {
+		return FileAuditOutcome::empty(build_script);
 	};
 
 	let (findings, unsafe_occurrences) =
 		check_auditability_and_unsafe(&parsed, Some(path), strict_rules, true);
 
-	let issues = if findings.is_empty() {
-		Vec::new()
-	} else {
-		let relative = build_script.clone().unwrap_or_else(make_relative_str);
-		findings
-			.into_iter()
-			.map(|finding| AuditIssue {
-				code: finding.rule.name().to_owned(),
-				severity: AuditSeverity::Critical,
-				file: Some(relative.clone()),
-				line: Some(finding.start.line),
-				message: finding.message,
-				help: finding.help,
-			})
-			.collect()
-	};
+	if findings.is_empty() {
+		return FileAuditOutcome {
+			build_script,
+			unsafe_occurrences,
+			issues: Vec::new(),
+		};
+	}
 
-	Ok(FileAuditOutcome {
+	let relative = build_script
+		.clone()
+		.unwrap_or_else(|| format_relative_path(relative_path));
+	let issues = findings
+		.into_iter()
+		.map(|finding| AuditIssue {
+			code: finding.rule.name().to_owned(),
+			severity: AuditSeverity::Critical,
+			file: Some(relative.clone()),
+			line: Some(finding.start.line),
+			message: finding.message,
+			help: finding.help,
+		})
+		.collect();
+
+	FileAuditOutcome {
 		build_script,
 		unsafe_occurrences,
 		issues,
+	}
+}
+
+fn read_file_into<'a>(path: &Path, buf: &'a mut Vec<u8>) -> Result<&'a str, LintError> {
+	buf.clear();
+	let mut file = File::open(path).map_err(|source| LintError::Read {
+		path: path.to_path_buf(),
+		source,
+	})?;
+
+	file.read_to_end(buf).map_err(|source| LintError::Read {
+		path: path.to_path_buf(),
+		source,
+	})?;
+
+	std::str::from_utf8(buf).map_err(|err| LintError::Read {
+		path: path.to_path_buf(),
+		source: std::io::Error::new(std::io::ErrorKind::InvalidData, err),
 	})
 }
 
@@ -675,19 +765,8 @@ fn relative_path_has_component(path: &Path, component_name: &str) -> bool {
 		.any(|comp| comp.as_os_str() == component_name)
 }
 
-const SIGNAL_MATCHERS: &[(u8, &[&str])] = &[
-	(BIT_WELL_KNOWN, WELL_KNOWN_PATTERNS),
-	(BIT_RECEIPTS, RECEIPT_PATTERNS),
-	(BIT_RPC_CONTRACTS, RPC_CONTRACT_PATTERNS),
-	(BIT_RPC_SPEC, RPC_SPEC_PATTERNS),
-	(BIT_SRI, SRI_PATTERNS),
-	(BIT_STRICT_CSP, CSP_PATTERNS),
-	(BIT_USES_ENV_VAR, ENV_PATTERNS),
-	(BIT_ENFORCED_NATIVE, NATIVE_ENFORCEMENT_PATTERNS),
-];
-
-/// Updates shared atomic verification-wiring bits, skipping any category
-/// already observed by another Rayon worker thread.
+/// Updates shared atomic verification-wiring bits in one ASCII SIMD pass,
+/// skipping completely once every category has already been observed.
 fn update_signal_bits(source: &str, bits: &AtomicU8) {
 	let current = bits.load(Ordering::Relaxed);
 
@@ -695,50 +774,141 @@ fn update_signal_bits(source: &str, bits: &AtomicU8) {
 		return;
 	}
 
-	let mut newly_found = 0u8;
+	let matches = signal_regex_set().matches(source.as_bytes());
 
-	for &(bit, patterns) in SIGNAL_MATCHERS {
-		if current & bit == 0 && contains_any(source, patterns) {
-			newly_found |= bit;
-		}
+	if !matches.matched_any() {
+		return;
 	}
 
-	if newly_found != 0 {
+	let mut newly_found = 0u8;
+
+	for idx in matches {
+		newly_found |= 1u8 << idx;
+	}
+
+	if newly_found & !current != 0 {
 		bits.fetch_or(newly_found, Ordering::Relaxed);
 	}
 }
 
-fn contains_any(content: &str, needles: &[&str]) -> bool {
-	needles.iter().any(|needle| content.contains(needle))
+#[derive(Default)]
+struct WalkAuditTotals {
+	rust_files_scanned: usize,
+	unsafe_occurrences: usize,
+	build_scripts: Vec<String>,
+	file_issues: Vec<(PathBuf, Vec<AuditIssue>)>,
+	first_error: Option<LintError>,
 }
 
-fn collect_rust_files(root: &Path) -> Result<Vec<PathBuf>, LintError> {
-	let walk = ignore::WalkBuilder::new(root)
-		.require_git(false)
-		.filter_entry(|entry| {
-			!matches!(
-				entry.file_name().to_str(),
-				Some("target" | ".git" | "node_modules" | ".leptoskit" | "dist")
-			)
-		})
-		.build();
-	let mut files = Vec::new();
+impl WalkAuditTotals {
+	fn record_outcome(&mut self, path: &Path, outcome: FileAuditOutcome) {
+		self.rust_files_scanned += 1;
+		self.unsafe_occurrences += outcome.unsafe_occurrences;
 
-	for entry in walk {
-		let entry = entry.map_err(|source| LintError::Walk {
-			path: root.to_path_buf(),
-			source,
-		})?;
+		if let Some(script) = outcome.build_script {
+			self.build_scripts.push(script);
+		}
 
-		if entry.file_type().is_some_and(|kind| kind.is_file())
-			&& entry.path().extension().is_some_and(|ext| ext == "rs")
-		{
-			files.push(entry.into_path());
+		if !outcome.issues.is_empty() {
+			self.file_issues.push((path.to_path_buf(), outcome.issues));
 		}
 	}
 
-	files.sort();
-	Ok(files)
+	fn record_error(&mut self, err: LintError) {
+		if self.first_error.is_none() {
+			self.first_error = Some(err);
+		}
+	}
+}
+
+struct AuditWalkerBuilder<'a> {
+	root: &'a Path,
+	strict_rules: &'a LintRules,
+	signal_bits: Option<&'a AtomicU8>,
+	shared: &'a Mutex<WalkAuditTotals>,
+}
+
+struct AuditWalkerVisitor<'a> {
+	root: &'a Path,
+	strict_rules: &'a LintRules,
+	signal_bits: Option<&'a AtomicU8>,
+	shared: &'a Mutex<WalkAuditTotals>,
+	scratch: WorkerScratch,
+	local: WalkAuditTotals,
+}
+
+impl<'s> ParallelVisitorBuilder<'s> for AuditWalkerBuilder<'s> {
+	fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
+		Box::new(AuditWalkerVisitor {
+			root: self.root,
+			strict_rules: self.strict_rules,
+			signal_bits: self.signal_bits,
+			shared: self.shared,
+			scratch: WorkerScratch::new(),
+			local: WalkAuditTotals::default(),
+		})
+	}
+}
+
+impl ParallelVisitor for AuditWalkerVisitor<'_> {
+	/// Audits each `.rs` file directly inside the parallel walker thread so
+	/// directory entries remain warm in the page/dentry cache and no 3k-path
+	/// intermediate buffer is allocated or sorted.
+	fn visit(&mut self, entry: Result<ignore::DirEntry, ignore::Error>) -> WalkState {
+		let entry = match entry {
+			Ok(entry) => entry,
+			Err(source) => {
+				self.local.record_error(LintError::Walk {
+					path: self.root.to_path_buf(),
+					source,
+				});
+
+				return WalkState::Quit;
+			}
+		};
+
+		if !entry.file_type().is_some_and(|kind| kind.is_file())
+			|| entry.path().extension().is_none_or(|ext| ext != "rs")
+		{
+			return WalkState::Continue;
+		}
+
+		let path = entry.path();
+
+		match audit_single_file(
+			self.root,
+			path,
+			self.strict_rules,
+			self.signal_bits,
+			&mut self.scratch,
+		) {
+			Ok(outcome) => {
+				self.local.record_outcome(path, outcome);
+				WalkState::Continue
+			}
+			Err(err) => {
+				self.local.record_error(err);
+				WalkState::Quit
+			}
+		}
+	}
+}
+
+impl Drop for AuditWalkerVisitor<'_> {
+	fn drop(&mut self) {
+		let mut totals = self
+			.shared
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		totals.rust_files_scanned += self.local.rust_files_scanned;
+		totals.unsafe_occurrences += self.local.unsafe_occurrences;
+		totals.build_scripts.append(&mut self.local.build_scripts);
+		totals.file_issues.append(&mut self.local.file_issues);
+
+		if totals.first_error.is_none() {
+			totals.first_error = self.local.first_error.take();
+		}
+	}
 }
 
 fn compute_score_and_verdict(issues: &[AuditIssue], has_config: bool) -> (u8, AuditVerdict) {
