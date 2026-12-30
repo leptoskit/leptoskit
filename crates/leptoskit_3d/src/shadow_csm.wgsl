@@ -14,6 +14,9 @@ struct ShadowPass {
 	// x: the least depth a vertex may have. 0 for the sun on a device that
 	// cannot clamp pixels to the near plane; far below 0 otherwise.
 	least_depth: vec4<f32>,
+	// Which texel the world's origin falls on (xy), and how far patterns have moved on in
+	// this frame (z).
+	pattern: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> shadow_pass: ShadowPass;
@@ -152,7 +155,18 @@ fn vs_cutout_skinned(
 	return Cutout(place_skinned(vertex, skin, instance), cutout.uv, cutout.color.a);
 }
 
-// Drops what the material cuts out, by the rule `read_surface` draws it with.
+// The material's bit for a shadow that is as thin as its alpha says.
+const BY_ALPHA: u32 = 0x1000000u;
+
+// Another number from 0 to 1 for every texel, spread evenly between neighbours. It counts
+// from the world's origin, so that it stays where it is as the map follows the camera.
+fn pattern_at(texel: vec2<f32>) -> f32 {
+	let place = floor(texel) - shadow_pass.pattern.xy;
+	return fract(52.9829189 * fract(dot(place, vec2<f32>(0.06711056, 0.00583715))) + shadow_pass.pattern.z);
+}
+
+// Drops what the material cuts out, by the rule `read_surface` draws it with. Hair drops
+// as many texels as its alpha lets light through, and what reads the map takes their mean.
 //
 // It reads the full-size texture. Smaller mips average a net's cords and holes
 // into one alpha below the cutoff, and the net would cast nothing. The filter
@@ -164,7 +178,11 @@ fn fs_cutout(in: Cutout) {
 		let uv = select(in.uv.xy, in.uv.zw, (material.flags.z & 256u) != 0u);
 		alpha *= textureSampleLevel(base_texture, material_sampler, uv, 0.0).a;
 	}
-	if (alpha < bitcast<f32>(material.flags.w)) {
+	var least = bitcast<f32>(material.flags.w);
+	if ((material.flags.z & BY_ALPHA) != 0u) {
+		least = 1.0 - pattern_at(in.clip.xy);
+	}
+	if (alpha < least) {
 		discard;
 	}
 }
