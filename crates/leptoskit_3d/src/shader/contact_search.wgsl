@@ -1,6 +1,6 @@
 // Finds how much light what is close to each surface keeps from it: how much of
-// the sky's, and whether it stands before the sun. It reads only the depth of the
-// scene, which is drawn before anything is lit.
+// the sky's, how much of what the surface mirrors, and whether it stands before the
+// sun. It reads only the depth of the scene, which is drawn before anything is lit.
 //
 // Three passes, each one triangle over its target:
 //
@@ -17,8 +17,8 @@
 @group(0) @binding(0) var<uniform> contact: Contact;
 @group(0) @binding(1) var depths: texture_depth_2d;
 @group(0) @binding(2) var coarse: texture_2d<f32>;
-@group(0) @binding(3) var looks: texture_2d<u32>;
-@group(0) @binding(4) var last_found: texture_2d<u32>;
+@group(0) @binding(3) var looks: texture_2d<f32>;
+@group(0) @binding(4) var last_found: texture_2d<f32>;
 @group(0) @binding(5) var nearest: sampler;
 
 const PI: f32 = 3.14159265;
@@ -37,6 +37,10 @@ const FURTHEST_LOOK: f32 = 768.0;
 const FADES: vec2<f32> = vec2<f32>(3.0, 12.0);
 // How thick what stands before the sun is taken to be, in metres.
 const SUN_THICK: f32 = 0.04;
+// How closely what a surface mirrors lies around one way, seen straight on: light that is
+// `x` off that way, as a cosine, counts for `exp(LOBE * (x - 1))`. This is for a roughness
+// of about 0.45, which wet things, eyes and skin are near enough to.
+const LOBE: f32 = 8.0;
 // How far off a plane through a pixel others are on the same surface, for each metre
 // that they're away.
 const SAME: f32 = 0.004;
@@ -114,6 +118,45 @@ fn light_before(side: Side, near: vec4<f32>, beside: vec4<f32>) -> vec4<f32> {
 	return select(part / side.whole, vec4<f32>(1.0), angle >= vec4<f32>(side.end));
 }
 
+// Which of the 31 parts of a side's light come from no further than `wide`, in radians,
+// off a way in its plane: a bit for each. `way` is to the viewer (x) and to the side (y).
+fn parts_around(side: Side, way: vec2<f32>, wide: f32) -> u32 {
+	let middle = angles_of(way.xxxx).x * sign(way.y);
+	let angle = vec2<f32>(middle - wide, middle + wide);
+	// The way turned by as much, which is close enough for a small turn.
+	let less = 1.0 - 0.5 * wide * wide;
+	let x = way.x * less + vec2<f32>(way.y, -way.y) * wide;
+	let y = way.y * less + vec2<f32>(-way.x, way.x) * wide;
+	let share = (y * (side.cosine * y - side.sine * x) + angle * side.sine) / side.whole;
+	let ends = select(select(share, vec2<f32>(1.0), angle >= vec2<f32>(side.end)), vec2<f32>(0.0), angle <= vec2<f32>(0.0));
+	// One of them at least.
+	let first = u32(round(clamp(ends.x, 0.0, 30.0 / 31.0) * 31.0));
+	let last = max(u32(round(clamp(ends.y, 0.0, 1.0) * 31.0)), first + 1u);
+	return (1u << last) - (1u << first);
+}
+
+// How much of what a surface mirrors is behind the `hidden` parts of a side's light, where
+// all sides together have it once. `normal` is the surface's, to the viewer (x) and to the
+// side (y).
+fn hidden_mirrored(side: Side, hidden: u32, normal: vec2<f32>) -> f32 {
+	// Which way a flat mirror would show, and how much of that lies in this plane.
+	let way = 2.0 * normal.x * normal - vec2<f32>(1.0, 0.0);
+	let within = length(way);
+	// At a glancing angle a rough surface mirrors from fewer ways.
+	let lobe = LOBE / max(normal.x, 0.1);
+	let parts = parts_around(side, way / within, 1.5 * inverseSqrt(lobe * within));
+
+	// Where the way is on the other side, or below the surface, the closest one that isn't
+	// counts: the one to the viewer, or the one along the surface.
+	let is_here = way.y > 0.0 && way.x * side.cosine + way.y * side.sine > 0.0;
+	let closest = select(max(way.x, way.y * side.cosine - way.x * side.sine), within, is_here);
+	// There's more around a surface the further it is off the viewer. The mean of all sides
+	// comes close to the last line.
+	let had = exp(lobe * (closest - 1.0)) * (max(way.y, 0.0) + 0.1)
+		/ (0.056 + 0.103 * normal.x);
+	return had * f32(countOneBits(hidden & parts)) / f32(countOneBits(parts));
+}
+
 // What a look far from its pixel sees at `place`, between the pixels that `fs_far`
 // kept: how near it is, and how much nearer for each pixel along the way. It may
 // lean as `own` does, the surface that looks.
@@ -129,9 +172,10 @@ fn far_look(place: vec2<f32>, way: vec2<f32>, own: vec2<f32>) -> vec2<f32> {
 	return vec2<f32>(four.w + dot(nearer, spot - texel), dot(nearer, way) * 0.25);
 }
 
-// How much of the sky is hidden on one side, by four looks that go out from `pixel`.
-// Each stands for a part of the way, and those get longer as they go.
-fn hidden_sky(pixel: vec2<f32>, here: vec3<f32>, normal: vec3<f32>, lean: vec2<f32>, way: vec2<f32>, reach: f32, start: f32) -> f32 {
+// How much of the sky is hidden on one side (x), and of what the surface mirrors (y), by
+// four looks that go out from `pixel`. Each stands for a part of the way, and those get
+// longer as they go.
+fn hidden_sky(pixel: vec2<f32>, here: vec3<f32>, normal: vec3<f32>, lean: vec2<f32>, way: vec2<f32>, reach: f32, start: f32) -> vec2<f32> {
 	let begin = vec4<f32>(0.0, 0.25, 0.5, 0.75);
 	let end = begin + 0.25;
 	let share = begin + 0.25 * start;
@@ -181,7 +225,7 @@ fn hidden_sky(pixel: vec2<f32>, here: vec3<f32>, normal: vec3<f32>, lean: vec2<f
 	let rises = (low_near * side.cosine + low * (to_side * side.sine - flat) > vec4<f32>(0.0))
 		| (high_near * side.cosine + high * (to_side * side.sine - flat) > vec4<f32>(0.0));
 	if (!any(counts & rises)) {
-		return 0.0;
+		return vec2<f32>(0.0);
 	}
 
 	// It hides what is between the end that comes first on the way from the viewer to
@@ -199,7 +243,10 @@ fn hidden_sky(pixel: vec2<f32>, here: vec3<f32>, normal: vec3<f32>, lean: vec2<f
 	// Light from there counts for as much of the normal as lies in the plane.
 	let through = vec3<f32>(across.y * toward.z, -across.x * toward.z, across.x * toward.y - across.y * toward.x) / to_side;
 	let off = dot(normal, through);
-	return f32(countOneBits(hidden)) / 31.0 * 0.5 * side.whole * sqrt(max(1.0 - off * off, 0.0));
+	let sky = f32(countOneBits(hidden)) / 31.0 * 0.5 * side.whole * sqrt(max(1.0 - off * off, 0.0));
+	let facing = dot(normal, toward);
+	let sideways = (dot(across, normal.xy) - to_near * facing) / to_side;
+	return vec2<f32>(sky, hidden_mirrored(side, hidden, vec2<f32>(facing, sideways)));
 }
 
 // Which of four looks along the way to the sun see something before it. `share`s of
@@ -223,25 +270,11 @@ fn before_sun(pixel: vec2<f32>, here: vec3<f32>, normal: vec3<f32>, facing: f32,
 	return is_seen(x, y) & (height > 0.0005 * here.z * facing * nearness) & (height < SUN_THICK * facing * nearness);
 }
 
-// What one look finds: 10 bits for how much of the sky's light it hides, where 1 is
-// what all sides together get and one of them gets up to 4; 6 bits for the sun's;
-// and the distance.
-fn look(sky: f32, sun: f32, distance: f32) -> u32 {
-	return u32(round(clamp(sky * 0.25, 0.0, 1.0) * 1023.0))
-		| (u32(round(clamp(sun, 0.0, 1.0) * 63.0)) << 10u)
-		| pack2x16float(vec2<f32>(0.0, min(distance, FURTHEST)));
-}
-
-fn hidden_sky_in(looks: vec4<u32>) -> vec4<f32> {
-	return vec4<f32>(looks & vec4<u32>(1023u)) * (4.0 / 1023.0);
-}
-
-fn hidden_sun_in(looks: vec4<u32>) -> vec4<f32> {
-	return vec4<f32>((looks >> vec4<u32>(10u)) & vec4<u32>(63u)) / 63.0;
-}
-
+// What one look finds. x is how far away the surface is, below 0 where something is before
+// the sun. y is how much of the sky is hidden, where all sides together have 1 and one of
+// them up to 4, and z is how much of what the surface mirrors.
 @fragment
-fn fs_near(@builtin(position) position: vec4<f32>) -> @location(0) vec4<u32> {
+fn fs_near(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 	let texel = floor(position.xy);
 	let pixel = min(texel * 2.0 + contact.places.xy, contact.size.xy - 1.0);
 	// A gather begins below on the left and goes round. The first of these has the
@@ -253,7 +286,7 @@ fn fs_near(@builtin(position) position: vec4<f32>) -> @location(0) vec4<u32> {
 	let distance = 1.0 / near.y;
 	let reach = contact.size.z * near.y / contact.across.x;
 	if (before.y >= 1.0 || max(reach, contact.sun.w * near.y / contact.across.x) < FADES.x) {
-		return vec4<u32>(look(0.0, 0.0, distance));
+		return vec4<f32>(min(distance, FURTHEST), 0.0, 0.0, 0.0);
 	}
 	// How much nearer the surface is for each pixel to the right and down, on the side
 	// where it goes on.
@@ -273,7 +306,7 @@ fn fs_near(@builtin(position) position: vec4<f32>) -> @location(0) vec4<u32> {
 	let start = fract(f32(block.x * 8u + block.y * 4u + corner.x * 2u + corner.y) / 16.0 + contact.pattern.y);
 
 	// All sides together get 1, and each half of that on average.
-	let sky = hidden_sky(pixel, here, normal, lean, way, reach, start) * 2.0 * smoothstep(FADES.x, FADES.y, reach);
+	let hidden = hidden_sky(pixel, here, normal, lean, way, reach, start) * vec2<f32>(2.0, 1.0) * smoothstep(FADES.x, FADES.y, reach);
 	// Where the surface faces away from the sun, there is none to hide.
 	var sun = 0.0;
 	if (contact.sun.w > 0.0 && dot(normal, contact.sun.xyz) > 0.0) {
@@ -284,7 +317,7 @@ fn fs_near(@builtin(position) position: vec4<f32>) -> @location(0) vec4<u32> {
 		let fading = select(vec4<f32>(0.0), 1.0 - smoothstep(vec4<f32>(0.7), vec4<f32>(1.0), shares + 0.5), far_hidden);
 		sun = select(max(max(fading.x, fading.y), max(fading.z, fading.w)), 1.0, any(near_hidden));
 	}
-	return vec4<u32>(look(sky, sun, distance));
+	return vec4<f32>(select(distance, -distance, sun > start), hidden, 0.0);
 }
 
 // How much four texels count that are `off` a surface.
@@ -292,22 +325,29 @@ fn on_surface(off: vec4<f32>, room: f32) -> vec4<f32> {
 	return clamp(2.0 - abs(off) / room, vec4<f32>(0.0), vec4<f32>(1.0));
 }
 
+// The mean of 16 texels, by how much each of them counts.
+fn mean_of(values: mat4x4<f32>, counts: mat4x4<f32>, count: f32) -> f32 {
+	return (dot(values[0], counts[0]) + dot(values[1], counts[1]) + dot(values[2], counts[2]) + dot(values[3], counts[3])) / count;
+}
+
 @fragment
-fn fs_even(@builtin(position) position: vec4<f32>) -> @location(0) vec4<u32> {
+fn fs_even(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 	let size = vec2<f32>(textureDimensions(looks));
 	let texel = floor(position.xy);
 	// The 4 x 4 around it, from one before to two after. A gather begins below on the
 	// left and goes round, so the second of the first four is the texel itself.
-	let four = array<vec4<u32>, 4>(
-		textureGather(0, looks, nearest, texel / size),
-		textureGather(0, looks, nearest, (texel + vec2<f32>(2.0, 0.0)) / size),
-		textureGather(0, looks, nearest, (texel + vec2<f32>(0.0, 2.0)) / size),
-		textureGather(0, looks, nearest, (texel + 2.0) / size),
-	);
-	let far_0 = distances_in(four[0]);
-	let far_1 = distances_in(four[1]);
-	let far_2 = distances_in(four[2]);
-	let far_3 = distances_in(four[3]);
+	let at_0 = texel / size;
+	let at_1 = (texel + vec2<f32>(2.0, 0.0)) / size;
+	let at_2 = (texel + vec2<f32>(0.0, 2.0)) / size;
+	let at_3 = (texel + 2.0) / size;
+	let seen_0 = textureGather(0, looks, nearest, at_0);
+	let seen_1 = textureGather(0, looks, nearest, at_1);
+	let seen_2 = textureGather(0, looks, nearest, at_2);
+	let seen_3 = textureGather(0, looks, nearest, at_3);
+	let far_0 = abs(seen_0);
+	let far_1 = abs(seen_1);
+	let far_2 = abs(seen_2);
+	let far_3 = abs(seen_3);
 	let distance = far_0.y;
 	let slope = vec2<f32>(
 		smaller(far_1.x - distance, distance - far_0.x),
@@ -318,18 +358,31 @@ fn fs_even(@builtin(position) position: vec4<f32>) -> @location(0) vec4<u32> {
 	let above = slope.y * vec4<f32>(0.0, 0.0, -1.0, -1.0);
 	let below = slope.y * vec4<f32>(2.0, 2.0, 1.0, 1.0);
 	let room = SAME * distance;
-	let on_0 = on_surface(far_0 - left - above, room);
-	let on_1 = on_surface(far_1 - right - above, room);
-	let on_2 = on_surface(far_2 - left - below, room);
-	let on_3 = on_surface(far_3 - right - below, room);
-	let count = dot(on_0 + on_1 + on_2 + on_3, vec4<f32>(1.0));
-	let sky_0 = hidden_sky_in(four[0]);
-	let sky_1 = hidden_sky_in(four[1]);
-	let sky_2 = hidden_sky_in(four[2]);
-	let sky_3 = hidden_sky_in(four[3]);
-	let mean = (dot(sky_0, on_0) + dot(sky_1, on_1) + dot(sky_2, on_2) + dot(sky_3, on_3)) / count;
-	let squares = (dot(sky_0 * sky_0, on_0) + dot(sky_1 * sky_1, on_1) + dot(sky_2 * sky_2, on_2) + dot(sky_3 * sky_3, on_3)) / count;
-	let sun = (dot(hidden_sun_in(four[0]), on_0) + dot(hidden_sun_in(four[1]), on_1) + dot(hidden_sun_in(four[2]), on_2) + dot(hidden_sun_in(four[3]), on_3)) / count;
+	let on = mat4x4<f32>(
+		on_surface(far_0 - left - above, room),
+		on_surface(far_1 - right - above, room),
+		on_surface(far_2 - left - below, room),
+		on_surface(far_3 - right - below, room),
+	);
+	let count = dot(on[0] + on[1] + on[2] + on[3], vec4<f32>(1.0));
+	let sky_0 = textureGather(1, looks, nearest, at_0);
+	let sky_1 = textureGather(1, looks, nearest, at_1);
+	let sky_2 = textureGather(1, looks, nearest, at_2);
+	let sky_3 = textureGather(1, looks, nearest, at_3);
+	let mean = mean_of(mat4x4<f32>(sky_0, sky_1, sky_2, sky_3), on, count);
+	let squares = mean_of(mat4x4<f32>(sky_0 * sky_0, sky_1 * sky_1, sky_2 * sky_2, sky_3 * sky_3), on, count);
+	let zero = vec4<f32>(0.0);
+	let sun = mean_of(mat4x4<f32>(step(zero, seen_0), step(zero, seen_1), step(zero, seen_2), step(zero, seen_3)), on, count);
+	let mirrored = 1.0 - mean_of(
+		mat4x4<f32>(
+			textureGather(2, looks, nearest, at_0),
+			textureGather(2, looks, nearest, at_1),
+			textureGather(2, looks, nearest, at_2),
+			textureGather(2, looks, nearest, at_3),
+		),
+		on,
+		count,
+	);
 
 	// The same place in the last frame, if it was seen.
 	let here = vec4<f32>(at_one(texel * 2.0 + contact.places.xy) * distance, 1.0);
@@ -337,10 +390,12 @@ fn fs_even(@builtin(position) position: vec4<f32>) -> @location(0) vec4<u32> {
 	let last_pixel = vec2<f32>(dot(contact.last_x, here), dot(contact.last_y, here)) / last_distance;
 	let at = (last_pixel - 0.5 - contact.last.xy) * 0.5;
 	let base = floor(at);
-	let last = textureGather(0, last_found, nearest, (base + 1.0) / size);
+	let last_at = (base + 1.0) / size;
 	let last_room = 0.01 * last_distance + abs(slope.x) + abs(slope.y);
-	let shares = gather_shares(at - base) * on_surface(distances_in(last) - last_distance, last_room);
-	let share = dot(shares, vec4<f32>(1.0));
+	let last_off = textureGather(0, last_found, nearest, last_at) - last_distance;
+	let all_shares = gather_shares(at - base) * on_surface(last_off, last_room);
+	let share = dot(all_shares, vec4<f32>(1.0));
+	let shares = all_shares / max(share, 1.0e-4);
 	let was_seen = contact.last.z > 0.0
 		&& share > 0.1
 		&& all(last_pixel >= vec2<f32>(0.0))
@@ -350,16 +405,16 @@ fn fs_even(@builtin(position) position: vec4<f32>) -> @location(0) vec4<u32> {
 	// come close or gone, and so it has if what was kept is off.
 	let open = clamp(1.0 - mean, 0.0, 1.0);
 	let spread = sqrt(max(squares - mean * mean, 0.0));
-	let last_open = dot(sky_in(last), shares) / max(share, 1.0e-4);
+	let last_open = dot(textureGather(1, last_found, nearest, last_at), shares);
 	let held = clamp(last_open, open - spread, open + spread);
-	let last_frames = dot(frames_in(last), shares) / max(share, 1.0e-4);
+	let last_frames = dot(floor(textureGather(3, last_found, nearest, last_at)), shares);
 	let frames = select(0.0, select(last_frames, min(last_frames, 2.0), abs(held - last_open) > 0.02), was_seen);
-	let sky = mix(held, open, 1.0 / (frames + 1.0));
-
-	// Rounded up or down in turns, or the mean would stop short of where it goes.
-	let turn = fract(52.9829189 * fract(dot(texel, vec2<f32>(0.06711056, 0.00583715))) + contact.pattern.x);
-	let bits = u32(clamp(sky, 0.0, 1.0) * 255.0 + turn)
-		| (u32(min(frames + 1.5, 7.0)) << 8u)
-		| (u32((1.0 - min(sun, 1.0)) * 31.0 + turn) << 11u);
-	return vec4<u32>(bits | pack2x16float(vec2<f32>(0.0, distance)));
+	let new_share = 1.0 / (frames + 1.0);
+	let last_mirrored = dot(textureGather(2, last_found, nearest, last_at), shares);
+	return vec4<f32>(
+		distance,
+		mix(held, open, new_share),
+		mix(last_mirrored, clamp(mirrored, 0.0, 1.0), new_share),
+		floor(min(frames + 1.5, 7.0)) + 0.5 * sun,
+	);
 }

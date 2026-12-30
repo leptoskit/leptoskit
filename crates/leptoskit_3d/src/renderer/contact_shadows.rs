@@ -346,8 +346,8 @@ fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 			uniform_entry(0, stage, false),
 			texture(1, T::Depth),
 			texture(2, T::Float { filterable: false }),
-			texture(3, T::Uint),
-			texture(4, T::Uint),
+			texture(3, T::Float { filterable: false }),
+			texture(4, T::Float { filterable: false }),
 			wgpu::BindGroupLayoutEntry {
 				ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
 				..crate::gpu::sampler_entry(5)

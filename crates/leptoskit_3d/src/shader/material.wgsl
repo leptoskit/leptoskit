@@ -114,6 +114,8 @@ struct Surface {
 	roughness: f32,
 	// Ambient occlusion, 1 for none.
 	ao: f32,
+	// The same for what it mirrors, with contact shadows: see `mirrored_past`.
+	mirrored: vec2<f32>,
 	// How strongly it reflects, next to an ordinary surface.
 	strength: f32,
 	// The share of a pixel's samples that it covers.
@@ -162,6 +164,7 @@ fn bare_surface(in: Varyings, front: bool) -> Surface {
 	surface.has_tangent = has_tangent;
 	surface.n = geo_n;
 	surface.ao = 1.0;
+	surface.mirrored = vec2<f32>(1.0);
 	surface.strength = 1.0;
 	surface.coverage = 1.0;
 	return surface;

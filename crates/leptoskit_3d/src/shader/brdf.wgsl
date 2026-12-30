@@ -76,6 +76,17 @@ fn reflection_occlusion(
 	return select(seen, 1.0, ao >= 1.0) * above * above;
 }
 
+// What of a reflection gets past a surface's own hollows and what is close, for contact
+// shadows: x is the `ao` for `reflection_occlusion`, and y is how much of the rest does.
+//
+// `close.z` was found for the way that the reflection comes from. It fits a surface up to
+// a roughness of 0.5. A rougher one mirrors from more and more of the sky, and the cone
+// around its normal, `close.x`, is closer.
+fn mirrored_past(ao: f32, close: vec3<f32>, roughness: f32) -> vec2<f32> {
+	let rough = clamp(2.0 * roughness - 1.0, 0.0, 1.0);
+	return vec2<f32>(min(ao, mix(1.0, close.x, rough)), mix(close.z, 1.0, rough));
+}
+
 // How much light from `l` gets past the real surface to a bump on it. A
 // normal map can turn a bump to a light that the surface faces away from,
 // which must not light it (Chiang and others, "Taming the Shadow

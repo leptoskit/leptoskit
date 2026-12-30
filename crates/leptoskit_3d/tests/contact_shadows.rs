@@ -782,3 +782,257 @@ fn a_reflection_keeps_all_of_its_light() {
 		assert!(mirrored > 0.95, "the reflection keeps {mirrored} at {x}");
 	}
 }
+
+/// A thing that a ray can meet.
+#[derive(Clone, Copy)]
+enum Shape {
+	/// Where its middle is, and its radius.
+	Ball(Vec3, f32),
+	Block(Block),
+}
+
+impl Shape {
+	/// How far a ray goes until it meets this.
+	fn before(self, from: Vec3, way: Vec3) -> Option<f32> {
+		match self {
+			Self::Block(block) => block.before(from, way),
+			Self::Ball(middle, radius) => {
+				let to = middle - from;
+				let along = to.dot(way);
+				let inside = radius * radius - to.length_squared() + along * along;
+				(inside >= 0.0 && along > 0.0).then(|| along - inside.sqrt())
+			}
+		}
+	}
+
+	/// Which way its surface faces at a `place` on it.
+	fn normal(self, place: Vec3) -> Vec3 {
+		match self {
+			Self::Ball(middle, _) => (place - middle).normalize(),
+			Self::Block(block) => {
+				let out = (place - Vec3::from(block.middle)) / Vec3::from(block.size);
+				let axis = Vec3::AXES[out.abs().max_position()];
+				axis * out.dot(axis).signum()
+			}
+		}
+	}
+
+	fn drawn(self, material: ProceduralMaterial) -> (Asset, Vec3) {
+		match self {
+			Self::Ball(middle, radius) => (Asset::sphere(radius, 128, 96, material), middle),
+			Self::Block(block) => (
+				Asset::box_mesh(block.size, material),
+				Vec3::from(block.middle),
+			),
+		}
+	}
+}
+
+/// Which of these a ray meets first, and how far away.
+fn first_before(shapes: &[Shape], from: Vec3, way: Vec3) -> Option<(usize, f32)> {
+	shapes
+		.iter()
+		.enumerate()
+		.filter_map(|(which, shape)| Some((which, shape.before(from, way)?)))
+		.min_by(|one, other| one.1.total_cmp(&other.1))
+}
+
+/// How much of what a `place` on metal mirrors `to_eye` comes from beyond the reach of
+/// contact shadows. The rays go where little mirrors of the same roughness send them.
+fn mirrored_by_rays(
+	others: &[Shape],
+	place: Vec3,
+	normal: Vec3,
+	to_eye: Vec3,
+	roughness: f32,
+) -> f32 {
+	const RAYS: u32 = 144;
+	const GOLDEN_ANGLE: f32 = 2.399_963;
+
+	let spread = roughness.powi(4);
+	let turned = Quat::from_rotation_arc(Vec3::Z, normal);
+	let (mut open, mut all) = (0.0, 0.0);
+
+	for ray in 0..RAYS {
+		let part = (ray as f32 + 0.5) / RAYS as f32;
+		let up = ((1.0 - part) / (1.0 + (spread - 1.0) * part)).sqrt();
+		let around = Vec2::from_angle(ray as f32 * GOLDEN_ANGLE) * (1.0 - up * up).sqrt();
+		let mirror = turned * around.extend(up);
+		let way = (-to_eye).reflect(mirror);
+		let rises = way.dot(normal);
+
+		if rises <= 0.0 {
+			continue;
+		}
+
+		let unshaded = rises / (rises + (spread + (1.0 - spread) * rises * rises).sqrt());
+		let weight = unshaded * mirror.dot(to_eye) / up;
+		all += weight;
+
+		if first_before(others, place, way).is_none_or(|(_, distance)| distance > NATURAL.sky) {
+			open += weight;
+		}
+	}
+
+	open / all
+}
+
+/// Metal things on level metal ground, with the same sky all around.
+struct Mirrors {
+	name: &'static str,
+	things: Vec<Shape>,
+	eye: [f32; 3],
+	at: [f32; 3],
+}
+
+/// How much of what it mirrors gets to one pixel.
+struct Mirrored {
+	found: f32,
+	wanted: f32,
+}
+
+impl Mirrors {
+	/// A chin above a neck, a wall behind, things that touch, and an eye between its lids.
+	fn all() -> [Self; 4] {
+		let ball = |middle: [f32; 3], radius| Shape::Ball(middle.into(), radius);
+		let block = |size, middle| Shape::Block(Block { size, middle });
+		[
+			Self {
+				name: "a chin",
+				things: vec![
+					ball([0.0, 1.0, 0.0], 0.09),
+					block([0.12, 0.5, 0.1], [0.0, 0.8, -0.1]),
+				],
+				eye: [0.06, 0.8, 0.44],
+				at: [0.0, 0.93, 0.0],
+			},
+			Self {
+				name: "a wall",
+				things: vec![block([3.0, 0.5, 0.2], [0.0, 0.25, -0.6])],
+				eye: [0.2, 0.7, 1.7],
+				at: [0.0, 0.1, -0.2],
+			},
+			Self {
+				name: "balls",
+				things: vec![
+					ball([-0.1, 0.12, 0.0], 0.12),
+					ball([0.15, 0.1, 0.05], 0.1),
+					ball([0.0, 0.07, 0.25], 0.07),
+				],
+				eye: [0.13, 0.35, 0.8],
+				at: [0.0, 0.08, 0.05],
+			},
+			Self {
+				name: "an eye",
+				things: vec![
+					ball([0.0, 1.0, 0.0], 0.012),
+					block([0.06, 0.012, 0.03], [0.0, 1.0125, 0.0]),
+					block([0.06, 0.012, 0.03], [0.0, 0.987, -0.001]),
+				],
+				eye: [0.01, 1.006, 0.08],
+				at: [0.0, 1.0, 0.0],
+			},
+		]
+	}
+
+	/// What gets to the pixels that aren't at an edge, for metal of a `roughness`.
+	fn seen(&self, gpu: &Gpu, roughness: f32) -> Vec<Mirrored> {
+		const EVERY: usize = 6;
+		const AT_AN_EDGE: f32 = 3.0;
+
+		let ground = Shape::Block(Block {
+			size: [12.0, 1.0, 12.0],
+			middle: [0.0, -0.4995, 0.0],
+		});
+		let shapes: Vec<_> = self.things.iter().copied().chain([ground]).collect();
+		let mut scene = Scene::new(gpu, SKY, self.eye, self.at);
+		let sky = HdrImage {
+			width: 16,
+			height: 8,
+			pixels: vec![[0.8, 0.8, 0.8, 1.0]; 16 * 8],
+		};
+		scene.renderer.bake_and_set_environment(&sky, 16).unwrap();
+
+		for shape in &shapes {
+			let (asset, middle) = shape.drawn(grey().metallic(1.0).roughness(roughness));
+			scene.add(
+				&asset,
+				Transform::from_translation(middle.x, middle.y, middle.z),
+			);
+		}
+
+		let found = scene.shares(NATURAL).shares;
+		let turned = look_at_mat3(scene.eye, scene.at, Vec3::Y).transpose();
+		let ahead = 0.5 * HEIGHT as f32 / (0.5 * FIELD_OF_VIEW).tan();
+		let way_to = |pixel: Vec2| {
+			let out = pixel + 0.5 - Vec2::new(WIDTH as f32, HEIGHT as f32) * 0.5;
+			turned * Vec3::new(out.x, -out.y, -ahead).normalize()
+		};
+
+		(0..HEIGHT)
+			.step_by(EVERY)
+			.flat_map(|y| (0..WIDTH).step_by(EVERY).map(move |x| (x, y)))
+			.filter_map(|(x, y)| {
+				let pixel = Vec2::new(x as f32, y as f32);
+				let way = way_to(pixel);
+				let (which, distance) = first_before(&shapes, scene.eye, way)?;
+				let inside = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+					.iter()
+					.all(|to| {
+						first_before(&shapes, scene.eye, way_to(pixel + to * AT_AN_EDGE))
+							.is_some_and(|(other, _)| other == which)
+					});
+
+				inside.then(|| {
+					let place = scene.eye + way * distance;
+					let mut others = shapes.clone();
+					let normal = others.remove(which).normal(place);
+					Mirrored {
+						found: found[(y * WIDTH + x) as usize],
+						wanted: mirrored_by_rays(&others, place, normal, -way, roughness),
+					}
+				})
+			})
+			.collect()
+	}
+}
+
+/// A cheek mirrors the neck behind it and not the sky, and water the wall at its shore.
+#[test]
+fn what_is_near_hides_what_surfaces_mirror() {
+	const NEAR_ENOUGH: f32 = 0.13;
+
+	let Some(gpu) = gpu() else { return };
+
+	for mirrors in Mirrors::all() {
+		let seen = mirrors.seen(gpu, 0.45);
+		let squares = seen.iter().map(|one| (one.found - one.wanted).powi(2));
+		let off = (squares.sum::<f32>() / seen.len() as f32).sqrt();
+		println!("{}: {off} off in {} pixels", mirrors.name, seen.len());
+		assert!(
+			off < NEAR_ENOUGH,
+			"{}: {off} away from what rays find",
+			mirrors.name
+		);
+	}
+}
+
+/// The light in an eye is what makes it alive.
+#[test]
+fn smooth_things_keep_what_they_mirror() {
+	const LOST: f32 = 0.04;
+
+	let Some(gpu) = gpu() else { return };
+
+	for (mirrors, roughness) in Mirrors::all()
+		.iter()
+		.flat_map(|mirrors| [(mirrors, 0.2), (mirrors, 0.45)])
+	{
+		let seen = mirrors.seen(gpu, roughness);
+		let open: Vec<_> = seen.iter().filter(|one| one.wanted > 0.95).collect();
+		let lost = open.iter().map(|one| one.wanted - one.found).sum::<f32>() / open.len() as f32;
+		let name = mirrors.name;
+		println!("{name}, {roughness}: {lost} lost in {} pixels", open.len());
+		assert!(lost < LOST, "{name}, {roughness}: {lost} is lost");
+	}
+}

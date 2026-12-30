@@ -2,6 +2,6 @@
 
 const CONTACT_SHADOWS: bool = false;
 
-fn light_past_contact(pixel: vec2<f32>, view_depth: f32) -> vec2<f32> {
-	return vec2<f32>(1.0);
+fn light_past_contact(pixel: vec2<f32>, view_depth: f32) -> vec3<f32> {
+	return vec3<f32>(1.0);
 }
