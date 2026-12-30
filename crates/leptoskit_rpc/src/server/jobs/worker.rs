@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::future::Future;
 use std::hash::BuildHasher;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -13,6 +15,7 @@ use std::sync::atomic::AtomicI64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use futures::FutureExt;
 use leptoskit_db::Actor;
 use leptoskit_db::Connection;
 use leptoskit_db::Context;
@@ -796,10 +799,10 @@ async fn run_handler(registration: &'static JobRegistration, job: ClaimedJob<'_>
 		job.settings.state.clone(),
 	);
 
-	let running = (registration.handler)(JobRun {
+	let running = contain_panic((registration.handler)(JobRun {
 		cx,
 		arguments: job.row.arguments.0.clone(),
-	});
+	}));
 	let beat = job.heartbeat.then(|| {
 		tokio::spawn(beat(
 			job.system.clone(),
@@ -836,6 +839,20 @@ async fn run_handler(registration: &'static JobRegistration, job: ClaimedJob<'_>
 			error: error.message().to_owned(),
 		},
 	}
+}
+
+/// Runs a job's own code, with a panic in it as a failure worth retrying.
+///
+/// A worker is one task, so an escaping panic would end the worker rather than
+/// the job, and leave the job's heartbeat renewing a lease nobody works on.
+/// The panic's message stays in the server's log, where the panic hook wrote
+/// it: it can quote the data the job was handling, and the job's row is shown
+/// to whoever may see the job.
+async fn contain_panic<T>(run: impl Future<Output = crate::Result<T>>) -> crate::Result<T> {
+	AssertUnwindSafe(run)
+		.catch_unwind()
+		.await
+		.unwrap_or_else(|_| Err(Error::retry("the job panicked")))
 }
 
 /// Keeps a running job's lease, writes its progress a few times a second,
@@ -988,7 +1005,7 @@ pub(crate) async fn sweep_failures(
 			Some(handler) => {
 				let owner = owner_actor(&row.owner);
 				let context = owner_context(owner);
-				let result = handler(FailureRun {
+				let result = contain_panic(handler(FailureRun {
 					db: db
 						.with_context(context.clone())
 						.system("run a job's on_failure"),
@@ -997,7 +1014,7 @@ pub(crate) async fn sweep_failures(
 					arguments: row.arguments.0,
 					error: row.error.unwrap_or_default(),
 					attempts: row.attempts,
-				})
+				}))
 				.await;
 				ran += 1;
 				// A mutation that can't succeed, such as one whose arguments no
