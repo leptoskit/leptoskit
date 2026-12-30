@@ -949,6 +949,35 @@ While it is held, gravity and other bodies leave it alone, and its `Collider` is
 
 A second hand on the same thing, with `reach_for`, is a step behind while the first moves it. For a large basket, move the basket yourself and let both hands reach for it, as above. Holding something takes about a third of a microsecond a step.
 
+### Talk
+
+A voice that comes from a still face sounds as if it came from somewhere else. Give someone the recording of a line, and when each of its letters is said, and their lips, jaw, and brows go along with it:
+
+```rust
+// Once, where the line is loaded.
+let voice = AudioClip::new(48_000, samples);
+let line = Arc::new(Speech::new(&voice, &letters));
+
+// Later, in the step in which the sound starts.
+character.say(&line);
+```
+
+A `Letter` is one character of the text and the seconds at which it begins and ends. Services that make voices from text can send these with the sound. ElevenLabs does when you ask for timestamps: take its `normalized_alignment`, in which numbers are written out as words. For the recording of an actor, a tool called a forced aligner finds them.
+
+The letters say which way the lips go, and the voice says how far. So lips meet for every _m_, _b_, and _p_, are round for _go_ and _two_, and the lower one slips under the teeth for _f_ and _v_. Someone who speaks up opens their mouth further, and shuts it in a pause. Brows go up a little with the loudest words, and more with a question. Nobody says what is in square brackets, such as `[softly]`.
+
+- `character.saying()` is the second of the recording they are at, or `None` when they are done.
+- `character.hush()` interrupts them, and so does another line. The mouth gets there softly.
+- `character.say_from(&line, seconds)` begins in the middle. Lines run on the clock of the game. If your sound can start late or stop to load, call this on every step with where the sound is, and the lips stay with it.
+
+All of it goes on top of [the face they have](#faces), so people can smile while they talk. For hands and nods that go with the words, [lay a motion over the one they play](#lay-one-motion-over-another).
+
+The model needs the mouth shapes that ARKit names. `jawOpen` is the one it can't do without, and `mouthClose` lets the lips meet while the jaw is open. The others are `mouthPucker`, `mouthFunnel`, `mouthRollLower`, `mouthRollUpper`, `browInnerUp`, and the left and right ones of `mouthLowerDown`, `mouthUpperUp`, `mouthStretch`, `mouthSmile`, `mouthPress`, and `browOuterUp`. Give `jawOpen` to all that hangs on the jaw: the lower teeth, the tongue, and a beard. What doesn't have it stays where it is when the jaw drops.
+
+Letters go by English spelling, and a name goes by its letters. For another language, or a laugh, pass no letters (`&[]`). The jaw then follows how loud the voice is, but the lips never meet, which shows up close.
+
+A `Speech` takes about 1.5 milliseconds to work out for ten seconds of voice, so make it where you load the sound. After that, someone who talks costs hardly more than someone who is silent.
+
 ### Faces
 
 A face in a model is a set of shapes, called morph targets: a jaw that drops, a corner of the mouth that rises. Models made for face capture name them the way ARKit does, such as `jawOpen` and `mouthSmileLeft`. Where a model writes `mouthSmile_L` instead, both names work in your code. A clip that moves a face plays on a `Character` like the rest of it.

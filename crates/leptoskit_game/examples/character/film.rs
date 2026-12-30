@@ -37,6 +37,8 @@ use crate::Cast;
 use crate::Dice;
 use crate::STEP;
 use crate::give;
+use crate::talk;
+use crate::talk::Line;
 use crate::terrain::Terrain;
 use crate::touch::Scene;
 
@@ -460,6 +462,19 @@ fn of_looks(name: &str) -> Option<Film> {
 
 			film
 		}
+		"talk" => {
+			let mut film = film("Saying a line", vec![Order::Wait(PAUSE)])
+				.seen_from(Vec3::new(-0.45, 1.6, 1.3), 1.35);
+			film.sun.direction = [0.35, -0.5, -0.8];
+			(film.sun.intensity, film.sun.ambient) = IN_THE_FACE;
+			// Whoever they talk to is beside the camera.
+			film.ball = Some(Ball {
+				path: |_| Some(Vec3::new(-0.9, 1.5, 1.4)),
+				since: 0.0,
+			});
+
+			film
+		}
 		"watch" => {
 			let mut film = film("Watching someone who walks past", walk_and_stop(4.0))
 				.beside(("walks: ", true), ("watches: ", true))
@@ -618,7 +633,7 @@ fn walk_and_stop(seconds: f32) -> Vec<Order> {
 
 impl Film {
 	/// Films it with one of `casts` for each role, and the last for all that
-	/// are left.
+	/// are left. If the first has a line to say, the film is as long as that.
 	pub fn shoot(self, casts: &[Cast], credit: &str, to: &Path) -> Result<(), Box<dyn Error>> {
 		let mut app = GameApp::new();
 		let ground = self.ground;
@@ -643,8 +658,14 @@ impl Film {
 		let watches = self.roles.iter().map(|role| (role.watches, role.notices));
 		let watches: Vec<_> = watches.collect();
 		let last = casts.len() - 1;
-		let people: Vec<Entity> = self
-			.roles
+		let line = casts[0].line.as_ref();
+		let mut roles = self.roles;
+
+		if let Some(line) = line {
+			roles[0].orders = vec![Order::Wait(line.seconds())];
+		}
+
+		let people: Vec<Entity> = roles
 			.into_iter()
 			.enumerate()
 			.map(|(index, role)| cast_role(world, &casts[index.min(last)], role))
@@ -666,7 +687,7 @@ impl Film {
 		};
 		let camera = world.spawn((lens, Transform3d::IDENTITY));
 		let mut session = GameSession::new(app, WIDTH, HEIGHT);
-		let mut film = Projector::open(to)?;
+		let mut film = Projector::open(to, line)?;
 		let mut time = 0.0;
 
 		while people.iter().any(|person| {
@@ -676,6 +697,12 @@ impl Film {
 			let world = session.app_mut().world_mut();
 
 			notice(world, &people, &watches, time);
+
+			if let Some(line) = line
+				&& let Some(character) = world.get_component_mut::<Character>(people[0])
+			{
+				line.direct(character, time);
+			}
 
 			if let Some(scene) = self.scene {
 				scene.direct(world, &casts[0].clips, (&people, &things), time);
@@ -884,12 +911,21 @@ struct Projector {
 }
 
 impl Projector {
-	fn open(to: &Path) -> Result<Self, Box<dyn Error>> {
-		let ffmpeg = Command::new("ffmpeg")
+	fn open(to: &Path, line: Option<&Line>) -> Result<Self, Box<dyn Error>> {
+		let mut ffmpeg = Command::new("ffmpeg");
+		ffmpeg
 			.args(["-v", "error", "-y"])
 			.args(["-f", "rawvideo", "-pix_fmt", "rgba"])
 			.args(["-s", &format!("{WIDTH}x{HEIGHT}")])
-			.args(["-r", "60", "-i", "-"])
+			.args(["-r", "60", "-i", "-"]);
+
+		if let Some(line) = line {
+			ffmpeg
+				.args(["-itsoffset", &talk::BEGINS.to_string(), "-i"])
+				.arg(&line.voice);
+		}
+
+		let ffmpeg = ffmpeg
 			.args(["-c:v", "libx264", "-preset", "fast", "-crf", "18"])
 			.args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"])
 			.arg(to)

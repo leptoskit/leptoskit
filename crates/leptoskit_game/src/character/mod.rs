@@ -124,6 +124,12 @@
 //! [`Character::let_go`] puts it down or throws it. Someone's own step puts it
 //! there, so it is never late.
 //!
+//! # They talk
+//!
+//! [`Character::say`] moves the lips, the jaw, and the brows along with a
+//! recording. A [`Speech`] is what a face does in one line, worked out once from
+//! the sound and from when each [`Letter`] is said.
+//!
 //! # Faces
 //!
 //! A clip's own face plays with it: what it does to the model's morph targets
@@ -165,9 +171,12 @@ mod motion;
 mod pose;
 mod reach;
 mod sole;
+mod speech;
+mod spelling;
 mod stand;
 mod steps;
 mod tread;
+mod voice;
 
 use std::sync::Arc;
 
@@ -192,6 +201,8 @@ use leptoskit_3d::PartPose;
 pub use motion::Motion;
 pub use motion::Motions;
 pub use motion::Stride;
+pub use speech::Letter;
+pub use speech::Speech;
 
 use crate::ecs::Entity;
 use crate::ecs::GameApp;
@@ -540,6 +551,56 @@ impl Character {
 	pub fn face(&self, shape: &str) -> Option<f32> {
 		let shape = self.body.shape_named(shape)?;
 		Some(self.shown.face[shape])
+	}
+
+	/// Says `speech` from its beginning: the lips, the jaw, and the brows go along
+	/// with it from the next step on. Start the sound in the same step.
+	///
+	/// ```
+	/// use std::sync::Arc;
+	///
+	/// use leptoskit_game::Character;
+	/// use leptoskit_game::Speech;
+	///
+	/// fn greet(character: &mut Character, line: &Arc<Speech>) {
+	/// 	// Not over what they are saying already.
+	/// 	if character.saying().is_none() {
+	/// 		character.say(line);
+	/// 	}
+	/// }
+	/// ```
+	///
+	/// It goes on top of the face that the motion and [`Self::set_face`] give, so
+	/// people can smile while they talk. Somebody who says something else already
+	/// is interrupted. The model needs the mouth shapes of `ARKit`, `jawOpen`
+	/// first of all. That it has none is reported once.
+	pub fn say(&mut self, speech: &Arc<Speech>) {
+		self.say_from(speech, 0.0);
+	}
+
+	/// Says `speech` as it is at this many `seconds` of the recording.
+	///
+	/// Speech otherwise runs on the clock of the game. A sound may not: it can
+	/// begin late, stop to load, or play slower. Then call this on every step with
+	/// where the sound is, and the lips stay with it.
+	pub fn say_from(&mut self, speech: &Arc<Speech>, seconds: f32) {
+		if self.body.lips.can_speak() {
+			self.face.voice.say(Some((speech, seconds)));
+		} else {
+			self.report_no_shape("jawOpen");
+		}
+	}
+
+	/// Says no more. The mouth shuts softly. It does so by itself at the end of a
+	/// line.
+	pub fn hush(&mut self) {
+		self.face.voice.say(None);
+	}
+
+	/// The second of the recording at which somebody is who says something.
+	#[must_use]
+	pub fn saying(&self) -> Option<f32> {
+		self.face.voice.second()
 	}
 
 	/// Whether the character blinks. It does unless this says otherwise, when
@@ -900,7 +961,7 @@ impl Character {
 		self.face.step(
 			seconds,
 			seed,
-			(&self.body.lids, &self.body.caps),
+			(&self.body.lids, &self.body.lips, &self.body.caps),
 			&mut self.shown.face,
 		);
 	}
