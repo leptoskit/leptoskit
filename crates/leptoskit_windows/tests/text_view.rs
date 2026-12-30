@@ -59,13 +59,20 @@ use windows::core::w;
 
 const CF_UNICODETEXT: u32 = 13;
 
+/// Serializes tests that move desktop focus or touch the shared clipboard.
+static DESKTOP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Fixture {
+	_desktop: std::sync::MutexGuard<'static, ()>,
 	window: WindowsWindow,
 	surface: NativeSurface<WindowsBackend>,
 	node: leptoskit_yoga::NodeId,
 }
 
 fn create_fixture(root: &Element) -> Fixture {
+	let desktop = DESKTOP
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
 	let window = WindowsWindow::new("TextView", 480, 320).unwrap();
 	let mut backend = WindowsBackend::new().unwrap();
 	backend.set_dpi(window.dpi());
@@ -78,6 +85,7 @@ fn create_fixture(root: &Element) -> Fixture {
 	window.show();
 	window.pump_messages();
 	Fixture {
+		_desktop: desktop,
 		window,
 		surface,
 		node,
@@ -103,17 +111,6 @@ fn edit_controls(root: HWND) -> Vec<HWND> {
 	// SAFETY: `found` lives for the duration of `EnumChildWindows`.
 	let _ = unsafe { EnumChildWindows(Some(root), Some(visit), LPARAM((&raw mut found) as isize)) };
 	found
-}
-
-fn first_textarea_node(
-	surface: &NativeSurface<WindowsBackend>,
-	root: HWND,
-) -> leptoskit_yoga::NodeId {
-	let edits = edit_controls(root);
-	assert!(!edits.is_empty(), "expected at least one EDIT control");
-	let _ = surface;
-	// The fixture root is either the TextArea itself or a View containing it as child 0.
-	surface.root().unwrap()
 }
 
 fn utf16(text: &str) -> Vec<u16> {
@@ -177,13 +174,12 @@ fn em_getsel(hwnd: HWND) -> (u32, u32) {
 
 #[test]
 fn exact_line_endings_and_bounded_readback() {
-	let root = TextArea().class("w-60 h-32");
+	let root = TextArea().aria_label("Editor").class("w-60 h-32");
 	let fixture = create_fixture(&root);
-	let node = first_textarea_node(&fixture.surface, fixture.window.handle());
 	let view = fixture
 		.surface
 		.backend()
-		.attach_text_view(node, TextViewConfig::default(), Rc::new(|_| {}))
+		.attach_text_view(fixture.node, TextViewConfig::default(), Rc::new(|_| {}))
 		.unwrap();
 
 	let lf = utf16("a\nbc");
@@ -221,7 +217,7 @@ fn exact_line_endings_and_bounded_readback() {
 
 #[test]
 fn issue_1509_decline_accept_and_app_undo() {
-	let root = TextArea().class("w-60 h-32");
+	let root = TextArea().aria_label("Editor").class("w-60 h-32");
 	let fixture = create_fixture(&root);
 	let edit = edit_controls(fixture.window.handle())[0];
 
@@ -306,25 +302,22 @@ fn issue_1509_decline_accept_and_app_undo() {
 fn pending_edits_are_revoked_on_rebind_focus_and_selection_changes() {
 	let root = View()
 		.class("p-2")
-		.child(TextArea().class("w-40 h-20"))
-		.child(TextInput().class("w-40 h-10"));
+		.child(TextArea().aria_label("Editor").class("w-40 h-20"))
+		.child(TextInput().aria_label("Other").class("w-40 h-10"));
 	let fixture = create_fixture(&root);
-	let edits = edit_controls(fixture.window.handle());
-	assert_eq!(edits.len(), 2);
-	let (area_hwnd, other_hwnd) = (edits[0], edits[1]);
+	let &[area_node, other_node] = fixture.surface.children(fixture.node) else {
+		panic!("expected TextArea and TextInput children");
+	};
+	let area_hwnd = fixture.surface.backend().control(area_node).unwrap();
+	let other_hwnd = fixture.surface.backend().control(other_node).unwrap();
 
-	// Attach directly to the TextArea child node isn't exposed by `fixture.node`,
-	// so test single TextArea for rebind & selection revocation.
-	let single_root = TextArea().class("w-40 h-20");
-	let single = create_fixture(&single_root);
-	let single_edit = edit_controls(single.window.handle())[0];
 	let count = Rc::new(Cell::new(0_usize));
 	let count_cb = Rc::clone(&count);
-	let view = single
+	let view = fixture
 		.surface
 		.backend()
 		.attach_text_view(
-			single.node,
+			area_node,
 			TextViewConfig::default(),
 			Rc::new(move |_| count_cb.set(count_cb.get() + 1)),
 		)
@@ -338,7 +331,7 @@ fn pending_edits_are_revoked_on_rebind_focus_and_selection_changes() {
 	// so the intent is bound and queued before `rebind`.
 	unsafe {
 		SendMessageW(
-			single_edit,
+			area_hwnd,
 			WM_CHAR,
 			Some(WPARAM(usize::from(b'Z'))),
 			Some(LPARAM(1)),
@@ -348,30 +341,30 @@ fn pending_edits_are_revoked_on_rebind_focus_and_selection_changes() {
 	let old_binding = view.binding();
 	let new_binding = view.rebind(&text, TextSelection::new(1, 3)).unwrap();
 	assert_ne!(old_binding, new_binding);
-	single.window.pump_messages();
+	fixture.window.pump_messages();
 	assert_eq!(count.get(), 0);
 
 	// 2. Selection change via EM_SETSEL revokes queued WM_CHAR('Z').
 	// SAFETY: Live EDIT control.
 	unsafe {
 		SendMessageW(
-			single_edit,
+			area_hwnd,
 			WM_CHAR,
 			Some(WPARAM(usize::from(b'Z'))),
 			Some(LPARAM(1)),
 		);
 		assert!(view.has_pending_edits());
-		SendMessageW(single_edit, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(4)));
+		SendMessageW(area_hwnd, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(4)));
 	}
-	single.window.pump_messages();
+	fixture.window.pump_messages();
 	assert_eq!(count.get(), 0);
 
 	// 3. Focus change revokes queued WM_CHAR('Z').
-	// SAFETY: Move focus from single_edit to other_hwnd.
+	// SAFETY: Move focus from area_hwnd to other_hwnd.
 	unsafe {
-		let _ = SetFocus(Some(single_edit));
+		let _ = SetFocus(Some(area_hwnd));
 		SendMessageW(
-			single_edit,
+			area_hwnd,
 			WM_CHAR,
 			Some(WPARAM(usize::from(b'Z'))),
 			Some(LPARAM(1)),
@@ -379,14 +372,13 @@ fn pending_edits_are_revoked_on_rebind_focus_and_selection_changes() {
 		assert!(view.has_pending_edits());
 		let _ = SetFocus(Some(other_hwnd));
 	}
-	single.window.pump_messages();
+	fixture.window.pump_messages();
 	assert_eq!(count.get(), 0);
-	let _ = area_hwnd;
 }
 
 #[test]
 fn full_width_directed_selection_above_65535() {
-	let root = TextArea().class("w-60 h-32");
+	let root = TextArea().aria_label("Editor").class("w-60 h-32");
 	let fixture = create_fixture(&root);
 	let edit = edit_controls(fixture.window.handle())[0];
 	let captured = Rc::new(RefCell::new(None::<TextSelection>));
@@ -419,7 +411,7 @@ fn full_width_directed_selection_above_65535() {
 
 #[test]
 fn clipboard_bulk_paste_bounds_and_sequence_check() {
-	let root = TextArea().class("w-60 h-32");
+	let root = TextArea().aria_label("Editor").class("w-60 h-32");
 	let fixture = create_fixture(&root);
 	let edit = edit_controls(fixture.window.handle())[0];
 	let last_bulk = Rc::new(RefCell::new(None));
@@ -517,7 +509,7 @@ fn clipboard_bulk_paste_bounds_and_sequence_check() {
 
 #[test]
 fn surrogates_ime_modes_and_blocked_routes() {
-	let root = TextArea().class("w-60 h-32");
+	let root = TextArea().aria_label("Editor").class("w-60 h-32");
 	let fixture = create_fixture(&root);
 	let edit = edit_controls(fixture.window.handle())[0];
 	let events = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -606,7 +598,7 @@ fn surrogates_ime_modes_and_blocked_routes() {
 
 #[test]
 fn window_close_veto_and_callback_retirement() {
-	let root = TextArea().class("w-60 h-32");
+	let root = TextArea().aria_label("Editor").class("w-60 h-32");
 	let fixture = create_fixture(&root);
 
 	let view_token = Rc::new(());
