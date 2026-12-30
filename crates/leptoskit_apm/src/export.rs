@@ -142,9 +142,11 @@ async fn accepted(mut response: reqwest::Response, protocol: Protocol) -> bool {
 		== 0
 }
 
-/// OTLP delta histograms for completed windows. Timestamps and uint64 values
-/// follow OTLP JSON encoding. A retry can repeat a delta after an ambiguous
-/// transport failure; use a backend that deduplicates time-series timestamps.
+/// OTLP delta histograms for completed windows, plus optional cumulative
+/// counters and gauges for zero-PII network evidence when recorded. Timestamps
+/// and uint64 values follow OTLP JSON encoding. A retry can repeat a delta
+/// after an ambiguous transport failure; use a backend that deduplicates
+/// time-series timestamps.
 #[must_use]
 pub fn otlp_metrics(snapshot: &Snapshot, sent_through: u64) -> serde_json::Value {
 	let completed =
@@ -192,5 +194,162 @@ pub fn otlp_metrics(snapshot: &Snapshot, sent_through: u64) -> serde_json::Value
 	.into_iter()
 	.map(|(key, value)| json!({"key":key,"value":{"stringValue":value}}))
 	.collect::<Vec<_>>();
-	json!({"resourceMetrics":[{"resource":{"attributes":attributes},"scopeMetrics":[{"scope":{"name":"leptoskit_apm","version":env!("CARGO_PKG_VERSION")},"metrics":[{"name":"leptoskit.operation.duration","unit":"ms","histogram":{"aggregationTemporality":1,"dataPoints":points}}]}]}]})
+
+	let mut metrics = vec![json!({
+		"name": "leptoskit.operation.duration",
+		"unit": "ms",
+		"histogram": {
+			"aggregationTemporality": 1,
+			"dataPoints": points,
+		},
+	})];
+
+	if let Some(net) = &snapshot.network {
+		append_network_metrics(&mut metrics, snapshot, net);
+	}
+
+	json!({"resourceMetrics":[{"resource":{"attributes":attributes},"scopeMetrics":[{"scope":{"name":"leptoskit_apm","version":env!("CARGO_PKG_VERSION")},"metrics":metrics}]}]})
+}
+
+fn otlp_cumulative_sum(
+	name: &str,
+	unit: &str,
+	start_nano: &str,
+	time_nano: &str,
+	value: u64,
+) -> serde_json::Value {
+	json!({
+		"name": name,
+		"unit": unit,
+		"sum": {
+			"aggregationTemporality": 2,
+			"isMonotonic": true,
+			"dataPoints": [{
+				"attributes": [],
+				"startTimeUnixNano": start_nano,
+				"timeUnixNano": time_nano,
+				"asInt": value.to_string(),
+			}],
+		},
+	})
+}
+
+fn otlp_int_gauge(
+	name: &str,
+	unit: &str,
+	start_nano: &str,
+	time_nano: &str,
+	value: u64,
+) -> serde_json::Value {
+	json!({
+		"name": name,
+		"unit": unit,
+		"gauge": {
+			"dataPoints": [{
+				"attributes": [],
+				"startTimeUnixNano": start_nano,
+				"timeUnixNano": time_nano,
+				"asInt": value.to_string(),
+			}],
+		},
+	})
+}
+
+fn otlp_double_gauge(
+	name: &str,
+	unit: &str,
+	start_nano: &str,
+	time_nano: &str,
+	value: f64,
+) -> serde_json::Value {
+	json!({
+		"name": name,
+		"unit": unit,
+		"gauge": {
+			"dataPoints": [{
+				"attributes": [],
+				"startTimeUnixNano": start_nano,
+				"timeUnixNano": time_nano,
+				"asDouble": value,
+			}],
+		},
+	})
+}
+
+fn append_network_metrics(
+	metrics: &mut Vec<serde_json::Value>,
+	snapshot: &Snapshot,
+	net: &NetworkEvidence,
+) {
+	let start_nano = snapshot
+		.started_unix_seconds
+		.saturating_mul(1_000_000_000)
+		.to_string();
+	let time_nano = snapshot
+		.observed_unix_seconds
+		.max(snapshot.started_unix_seconds)
+		.saturating_mul(1_000_000_000)
+		.to_string();
+
+	metrics.push(otlp_cumulative_sum(
+		"leptoskit.network.rx_bytes",
+		"By",
+		&start_nano,
+		&time_nano,
+		net.rx_bytes,
+	));
+	metrics.push(otlp_cumulative_sum(
+		"leptoskit.network.tx_bytes",
+		"By",
+		&start_nano,
+		&time_nano,
+		net.tx_bytes,
+	));
+	metrics.push(otlp_cumulative_sum(
+		"leptoskit.network.decoded_bytes",
+		"By",
+		&start_nano,
+		&time_nano,
+		net.decoded_bytes,
+	));
+	metrics.push(otlp_cumulative_sum(
+		"leptoskit.network.failovers",
+		"1",
+		&start_nano,
+		&time_nano,
+		net.failovers,
+	));
+	metrics.push(otlp_cumulative_sum(
+		"leptoskit.network.route_upgrades",
+		"1",
+		&start_nano,
+		&time_nano,
+		net.route_upgrades,
+	));
+	metrics.push(otlp_int_gauge(
+		"leptoskit.network.offline_queue_depth",
+		"1",
+		&start_nano,
+		&time_nano,
+		net.offline_queue_depth,
+	));
+	metrics.push(otlp_int_gauge(
+		"leptoskit.network.offline_queue_max_depth",
+		"1",
+		&start_nano,
+		&time_nano,
+		net.offline_queue_max_depth,
+	));
+
+	if let Some(ratio) = net.compression_ratio
+		&& ratio.is_finite()
+	{
+		metrics.push(otlp_double_gauge(
+			"leptoskit.network.compression_ratio",
+			"1",
+			&start_nano,
+			&time_nano,
+			ratio,
+		));
+	}
 }

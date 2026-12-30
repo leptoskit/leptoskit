@@ -455,7 +455,7 @@ pub(crate) fn compile_scoped(
 	known: Option<&ScopeSet>,
 	kept: Option<&KeptNodes<'_>>,
 ) -> ScopedTree {
-	compile_scoped_inner(element, known, kept, false)
+	compile_scoped_inner(element, known, kept, false, false)
 }
 
 /// Like [`compile_scoped`], but preserves deferred reactive regions (`For`,
@@ -467,7 +467,7 @@ pub(crate) fn compile_scoped_reactive(
 	known: Option<&ScopeSet>,
 	kept: Option<&KeptNodes<'_>>,
 ) -> ScopedTree {
-	compile_scoped_inner(element, known, kept, true)
+	compile_scoped_inner(element, known, kept, true, false)
 }
 
 fn compile_scoped_inner(
@@ -475,6 +475,7 @@ fn compile_scoped_inner(
 	known: Option<&ScopeSet>,
 	kept: Option<&KeptNodes<'_>>,
 	defer_regions: bool,
+	omit_tailwind: bool,
 ) -> ScopedTree {
 	if !defer_regions {
 		element.expand_regions();
@@ -485,7 +486,7 @@ fn compile_scoped_inner(
 		.validate()
 		.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
 
-	let mut sheets = Sheets::new(known, kept, defer_regions);
+	let mut sheets = Sheets::new(known, kept, defer_regions, omit_tailwind);
 	let mut labels = Labels::default();
 	let mut scan = TreeScan::default();
 	scan_element_tree(&element, &mut labels, &mut scan);
@@ -542,7 +543,7 @@ pub(crate) fn compile_region_children(
 		scan_element_tree(child, &mut labels, &mut scan);
 	}
 
-	let mut sheets = Sheets::new(known, None, true);
+	let mut sheets = Sheets::new(known, None, true, false);
 	let root_path = NodePath::root();
 	#[cfg(feature = "devtools")]
 	let child_paths = root_path.children(&keyed_items);
@@ -603,6 +604,9 @@ struct Sheets<'a> {
 	kept: Option<&'a KeptNodes<'a>>,
 	/// Whether to preserve deferred regions on `VElement.region`.
 	defer_regions: bool,
+	/// Whether to omit inline Tailwind utility rules (when static Tailwind CSS
+	/// is linked in the document).
+	omit_tailwind: bool,
 	/// Whether the element being compiled is inside a memoized one, so
 	/// whether it depends on the rest of the tree matters.
 	tracking: bool,
@@ -626,12 +630,14 @@ impl<'a> Sheets<'a> {
 		known: Option<&'a ScopeSet>,
 		kept: Option<&'a KeptNodes<'a>>,
 		defer_regions: bool,
+		omit_tailwind: bool,
 	) -> Self {
 		Self {
 			map: BTreeMap::new(),
 			known,
 			kept,
 			defer_regions,
+			omit_tailwind,
 			tracking: false,
 			tainted: false,
 			keepable: false,
@@ -682,14 +688,7 @@ pub(crate) fn mark_root(root: &mut VNode, scope: String) {
 }
 
 /// Stamps `data-lk-root="<scope>"` onto every embedded native root marked by
-/// [`compile_html_scoped`].
-#[cfg_attr(
-	not(all(target_arch = "wasm32", feature = "csr")),
-	expect(
-		dead_code,
-		reason = "used by browser mount_html_to_body and hydrate_html_body"
-	)
-)]
+/// [`compile_html_with_options`] or [`compile_html_scoped`].
 pub(crate) fn mark_native_roots(node: &mut VNode, scope: &str) {
 	match node {
 		VNode::Element(el) => {
@@ -715,25 +714,71 @@ pub(crate) fn mark_native_roots(node: &mut VNode, scope: &str) {
 	}
 }
 
-/// Compiles an [`HtmlNode`] into a [`VNode`], collecting stylesheets and scan
-/// metadata from any embedded [`HtmlNode::Native`] elements.
+/// Compiles an [`HtmlNode`] into a [`VNode`], collecting deduplicated
+/// stylesheets and scan metadata from any embedded [`HtmlNode::Native`]
+/// elements.
 pub fn compile_html(node: &HtmlNode, stylesheets: &mut Vec<String>, scan: &mut TreeScan) -> VNode {
-	match node {
-		HtmlNode::Element(el) => {
-			VNode::Element(Box::new(compile_html_element(el, stylesheets, scan)))
+	compile_html_with_options(node, stylesheets, scan, false)
+}
+
+/// Like [`compile_html`], merging all embedded [`HtmlNode::Native`] subtrees
+/// into one deduplicated stylesheet (a single `Theme::css()` + `defaults()`
+/// block and deduplicated element/motion scopes) and optionally omitting
+/// inline Tailwind utility rules when `omit_tailwind` is `true`.
+pub(crate) fn compile_html_with_options(
+	node: &HtmlNode,
+	stylesheets: &mut Vec<String>,
+	scan: &mut TreeScan,
+	omit_tailwind: bool,
+) -> VNode {
+	let mut sheets = BTreeMap::new();
+	let mut has_native = false;
+	let mut vnode = compile_html_collect(node, &mut sheets, scan, &mut has_native, omit_tailwind);
+
+	if has_native {
+		let (root_scope, stylesheet) = styles::assemble_stylesheet(&sheets);
+		mark_native_roots(&mut vnode, &root_scope);
+
+		if !stylesheet.is_empty() {
+			stylesheets.push(stylesheet);
 		}
+	}
+
+	vnode
+}
+
+fn compile_html_collect(
+	node: &HtmlNode,
+	sheets: &mut BTreeMap<String, String>,
+	scan: &mut TreeScan,
+	has_native: &mut bool,
+	omit_tailwind: bool,
+) -> VNode {
+	match node {
+		HtmlNode::Element(el) => VNode::Element(Box::new(compile_html_element_collect(
+			el,
+			sheets,
+			scan,
+			has_native,
+			omit_tailwind,
+		))),
 		HtmlNode::Text(text) => VNode::Text(text.clone()),
 		HtmlNode::Raw(raw) => VNode::RawHtml(raw.clone()),
 		HtmlNode::Fragment(children) => VNode::Fragment(
 			children
 				.iter()
-				.map(|child| compile_html(child, stylesheets, scan))
+				.map(|child| compile_html_collect(child, sheets, scan, has_native, omit_tailwind))
 				.collect(),
 		),
 		HtmlNode::Native(element) => {
-			let compiled = compile_element((**element).clone());
-			if !compiled.stylesheet.is_empty() {
-				stylesheets.push(compiled.stylesheet);
+			*has_native = true;
+			let mut compiled =
+				compile_scoped_inner((**element).clone(), None, None, false, omit_tailwind);
+			if let VNode::Element(el) = &mut compiled.root {
+				el.is_root = true;
+			}
+			for (scope, css) in compiled.sheets {
+				sheets.entry(scope).or_insert(css);
 			}
 
 			scan.merge(compiled.scan);
@@ -818,10 +863,12 @@ fn compile_html_element_scoped(
 	out
 }
 
-fn compile_html_element(
+fn compile_html_element_collect(
 	el: &HtmlElement,
-	stylesheets: &mut Vec<String>,
+	sheets: &mut BTreeMap<String, String>,
 	scan: &mut TreeScan,
+	has_native: &mut bool,
+	omit_tailwind: bool,
 ) -> VElement {
 	let mut out = VElement::new(el.tag.clone());
 	out.namespace = el.namespace;
@@ -837,7 +884,7 @@ fn compile_html_element(
 	out.children = el
 		.children
 		.iter()
-		.map(|child| compile_html(child, stylesheets, scan))
+		.map(|child| compile_html_collect(child, sheets, scan, has_native, omit_tailwind))
 		.collect();
 	out
 }
@@ -999,13 +1046,14 @@ fn resolve_element_class_and_sheet(
 			String::new()
 		};
 
-		let sheet = styles::scoped_sheet(
+		let sheet = styles::scoped_sheet_with_tailwind(
 			scope,
 			base,
 			element.classes(),
 			element.kind,
 			styles_active,
 			&motion,
+			sheets.omit_tailwind,
 		);
 		sheets.map.insert(scope.to_owned(), sheet);
 	}
@@ -1707,13 +1755,16 @@ fn build_typed_velement(
 			}
 
 			let svg = styles::vector_svg(props.drawing.as_ref());
-			let mut dummy_sheets = Vec::new();
+			let mut dummy_sheets = BTreeMap::new();
 			let mut dummy_scan = TreeScan::default();
+			let mut dummy_has_native = false;
 			el.children
-				.push(VNode::Element(Box::new(compile_html_element(
+				.push(VNode::Element(Box::new(compile_html_element_collect(
 					&svg,
 					&mut dummy_sheets,
 					&mut dummy_scan,
+					&mut dummy_has_native,
+					false,
 				))));
 			el
 		}

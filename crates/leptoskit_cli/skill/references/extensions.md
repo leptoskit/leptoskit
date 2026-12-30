@@ -55,4 +55,5 @@ lk test extension                                  # automated surface, worker, 
 - **Firefox:** Install Firefox 138+ and `geckodriver` (or set `LEPTOSKIT_FIREFOX` / `LEPTOSKIT_GECKODRIVER`), include `"firefox"` in `[extension].browsers`, and set `[extension.firefox].id` + `data_collection`.
 - **Safari:** Automatically embedded inside your macOS (`Contents/PlugIns/SafariExtension.appex`) and iOS (`SafariExtension` Xcode target) builds when `"safari"` is in `[extension].browsers`.
 - **Code push rule:** Code push cannot be enabled when `"extension"` is in `app.platforms` (extension stores forbid remote code updates).
+- **Independent origin verification (`leptoskit_extension::verify`):** Browser extensions can independently verify a live LeptosKit web origin's `/.well-known/leptoskit/*` artifacts against pinned Ed25519 keys via `verify_origin_evidence` and render an extension-owned status pill with `ExtensionVerificationBadge` (outside the page DOM).
 - Explain every requested permission in `store/permissions.toml` for `lk publish`.

@@ -299,6 +299,54 @@ pub(crate) fn arena_dispose_at(key: ArenaKey, disposed_at: Option<&'static Locat
 	}
 }
 
+/// Disposes every key in `keys` in LIFO order while acquiring `ARENA.write()`
+/// once, then drops all removed values and emits disposal records after the
+/// arena write lock is released so user `Drop` impls never deadlock on arena
+/// re-entrancy.
+pub(crate) fn arena_dispose_batch(
+	keys: &[ArenaKey],
+	disposed_at: Option<&'static Location<'static>>,
+) {
+	match keys {
+		[] => return,
+		[single] => {
+			arena_dispose_at(*single, disposed_at);
+			return;
+		}
+		_ => {}
+	}
+
+	let mut values: Vec<Arc<dyn Any + Send + Sync>> = Vec::with_capacity(keys.len());
+	let mut records: Vec<DisposalRecord> = Vec::new();
+	let mut arena = ARENA.write();
+
+	for &key in keys.iter().rev() {
+		if let Some((value, record)) = arena.remove(key, disposed_at) {
+			values.push(value);
+
+			if let Some(record) = record {
+				records.push(record);
+			}
+		}
+	}
+
+	// Drop all removed values outside `ARENA.write()` so user `Drop` impls
+	// (including nested `Owner::cleanup` calls) can safely re-enter the arena.
+	drop(arena);
+	drop(values);
+
+	for record in records {
+		observer::emit_disposed(&record);
+		flight_recorder::record(
+			FlightEventKind::Disposed,
+			record.disposed_tx,
+			Some(record.node),
+			disposed_at,
+			None,
+		);
+	}
+}
+
 /// Looks up the disposal tombstone for a disposed node id, if still retained.
 #[must_use]
 pub fn disposal_record(node: NodeId) -> Option<DisposalRecord> {
@@ -770,9 +818,7 @@ impl Owner {
 			cleanup();
 		}
 
-		for key in keys.into_iter().rev() {
-			arena_dispose_at(key, trigger);
-		}
+		arena_dispose_batch(&keys, trigger);
 	}
 
 	/// Resets this owner in place between effect re-runs: disposes children,
@@ -803,9 +849,7 @@ impl Owner {
 			cleanup();
 		}
 
-		for key in keys.into_iter().rev() {
-			arena_dispose_at(key, None);
-		}
+		arena_dispose_batch(&keys, None);
 	}
 
 	/// Detaches this owner from its parent's children list when its owning

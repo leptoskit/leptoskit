@@ -631,11 +631,14 @@ fn serialized_queries(html: &str) -> Vec<(u64, String)> {
 	let Some((json, _)) = rest.split_once("</script>") else {
 		return Vec::new();
 	};
-	let map: std::collections::BTreeMap<u64, String> =
+	let map: std::collections::BTreeMap<u64, Value> =
 		serde_json::from_str(json).expect("a hydration payload map");
 	map.into_iter()
 		.filter_map(|(number, entry)| {
-			let value: Value = serde_json::from_str(&entry).ok()?;
+			let value = match entry {
+				Value::String(raw) => serde_json::from_str(&raw).ok()?,
+				other => other,
+			};
 			let name = value.get("data")?.get("scope_name")?.as_str()?;
 			Some((number, name.to_owned()))
 		})

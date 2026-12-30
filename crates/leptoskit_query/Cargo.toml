@@ -38,6 +38,7 @@ futures = { workspace = true }
 leptoskit_db = { workspace = true, optional = true }
 leptoskit_log = { workspace = true }
 leptoskit_reactive = { workspace = true }
+leptoskit_wire = { workspace = true, features = ["std"] }
 parking_lot = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
