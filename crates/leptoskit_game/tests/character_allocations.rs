@@ -12,6 +12,7 @@ use std::sync::Arc;
 use counters::ALLOCATIONS;
 use counters::COUNTING;
 use glam::Vec3;
+use leptoskit_game::AudioClip;
 use leptoskit_game::Body;
 use leptoskit_game::Character;
 use leptoskit_game::CharacterPlugin;
@@ -20,10 +21,12 @@ use leptoskit_game::Cue;
 use leptoskit_game::Entity;
 use leptoskit_game::GameApp;
 use leptoskit_game::Hand;
+use leptoskit_game::Letter;
 use leptoskit_game::Motion;
 use leptoskit_game::Motions;
 use leptoskit_game::Reach;
 use leptoskit_game::RigidBody;
+use leptoskit_game::Speech;
 use leptoskit_game::Touch;
 use leptoskit_game::Transform3d;
 
@@ -91,9 +94,9 @@ fn use_hand(character: &mut Character, place: &Transform3d, toy: Toy, frame: usi
 }
 
 /// The allocations of `frames` frames, in which each of `people` changes motion
-/// every ten, and what lies over it every thirty, and has one hand on something
-/// and the other on its way to or from something that moves, or around something
-/// it carries.
+/// every ten, and what lies over it every thirty, says one line after another,
+/// and has one hand on something and the other on its way to or from something
+/// that moves, or around something it carries.
 fn allocations(people: usize, frames: usize) -> usize {
 	let body = Arc::new(Body::new(&figure::labelled(1.0)).unwrap());
 	let motions = Arc::new(
@@ -103,6 +106,9 @@ fn allocations(people: usize, frames: usize) -> usize {
 			.and_then(|motions| motions.with(&body, &Motion::new("wave")))
 			.unwrap(),
 	);
+	let line = [('m', 0.0, 0.1), ('u', 0.1, 0.3), ('m', 0.3, 0.4)];
+	let line = line.map(|(letter, start, end)| Letter { letter, start, end });
+	let line = Arc::new(Speech::new(&AudioClip::sine(1000.0, 0.5, 48_000), &line));
 	let mut app = GameApp::new();
 	app.add_plugin(CharacterPlugin);
 	let floor = Transform3d::from_xyz(0.0, -0.5, 0.0);
@@ -130,6 +136,11 @@ fn allocations(people: usize, frames: usize) -> usize {
 			app.world_mut()
 				.for_each::<(&mut Character, &mut Transform3d, &Toy)>(|(character, place, toy)| {
 					character.play(Cue::new(motion).over(0.3));
+
+					if character.saying().is_none() {
+						character.say(&line);
+					}
+
 					character.set_layer("wave", (frame / 30 % 2) as f32, 0.2);
 
 					use_hand(character, place, *toy, frame);

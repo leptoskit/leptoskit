@@ -20,6 +20,7 @@ use super::idle::Shoulder;
 use super::idle::Upper;
 use super::pose::Pose;
 use super::sole::Sole;
+use super::voice::Lips;
 use crate::Error;
 
 /// What a model calls the bones a [`Character`](super::Character) has to know
@@ -246,6 +247,7 @@ pub struct Body {
 	pub(super) shapes: Vec<Shape>,
 	/// The lids of its eyes, the left one's first.
 	pub(super) lids: [Lids; 2],
+	pub(super) lips: Lips,
 	pub(super) caps: Vec<Cap>,
 	pub(super) faintest_shape: f32,
 	/// From the model's space to the one the hips sit in.
@@ -338,6 +340,7 @@ impl Body {
 				.iter()
 				.filter_map(|twist| find_twist(&bones, twist))
 				.collect(),
+			lips: Lips::find(&shapes),
 			lids: Lids::both(&shapes, upper.eyes.len() == 2),
 			upper,
 			sight: None,

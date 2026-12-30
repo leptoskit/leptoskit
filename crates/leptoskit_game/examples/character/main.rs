@@ -28,6 +28,9 @@
 //!
 //!   `give` also needs `give`, `take`, and `carry_right`.
 //!
+//!   `talk` needs `--say voice.mp3 letters.tsv` as well: a recorded line, and when
+//!   each letter is said. [`Line::read`] has more about that.
+//!
 //!   `<name>:0` stays close to the face of the first person in it, and `:1` to
 //!   that of the second. `--and other.glb` gives the second a model of their
 //!   own, with the motions that come after it.
@@ -35,6 +38,7 @@
 mod film;
 mod give;
 mod soles;
+mod talk;
 mod terrain;
 mod touch;
 
@@ -58,6 +62,7 @@ use leptoskit_game::Motions;
 use leptoskit_game::Touch;
 use leptoskit_game::Transform3d;
 use leptoskit_game::World;
+use talk::Line;
 use terrain::Terrain;
 
 pub const STEP: f32 = 1.0 / 60.0;
@@ -93,6 +98,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 	let (mut motions, mut layers) = (Motions::new(), Vec::new());
 	let mut commands = Vec::new();
 	let mut credit = String::new();
+	let mut says = None;
 
 	while let Some(argument) = arguments.next() {
 		match argument.as_str() {
@@ -117,12 +123,18 @@ fn main() -> Result<(), Box<dyn Error>> {
 				clips = Arc::clone(&body);
 				(motions, layers) = (Motions::new(), Vec::new());
 			}
+			"--say" => {
+				let voice = arguments.next().ok_or("which recording?")?;
+				let letters = arguments.next().ok_or("which letters?")?;
+				says = Some(Line::read(&voice, &letters)?);
+			}
 			"--credit" => credit = arguments.next().ok_or("which credit?")?,
 			_ => commands.push(argument),
 		}
 	}
 
 	casts.push(Cast::new(body, &clips, motions, layers));
+	casts[0].line = says;
 	let stage = &casts[0];
 	let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
 
@@ -184,6 +196,8 @@ pub struct Cast {
 	pub body: Arc<Body>,
 	/// The file that its clips are in, for their labels.
 	pub clips: Arc<Asset>,
+	/// What it says in a film.
+	pub line: Option<Line>,
 }
 
 impl Cast {
@@ -194,6 +208,7 @@ impl Cast {
 			layers,
 			body,
 			clips: Arc::clone(clips.model()),
+			line: None,
 		}
 	}
 

@@ -588,10 +588,20 @@ pub fn sitting() -> Arc<Asset> {
 
 /// The same with a face that cannot blink.
 pub fn without_eyelids() -> Arc<Asset> {
+	renamed(b"eyeBlink", b"eyeOther")
+}
+
+/// The same with a mouth that cannot open.
+pub fn without_a_jaw() -> Arc<Asset> {
+	renamed(b"jawOpen", b"jawLeft")
+}
+
+/// The same with another name for a shape, which has to be as long.
+fn renamed<const N: usize>(from: &[u8; N], to: &[u8; N]) -> Arc<Asset> {
 	let mut file = glb(1.0, &CLIPS);
 
-	while let Some(at) = file.windows(8).position(|name| name == b"eyeBlink") {
-		file[at..at + 8].copy_from_slice(b"eyeOther");
+	while let Some(at) = file.windows(N).position(|name| name == from) {
+		file[at..at + N].copy_from_slice(to);
 	}
 
 	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))

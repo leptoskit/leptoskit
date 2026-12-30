@@ -13,6 +13,8 @@ use leptoskit_3d::Asset;
 use super::blend::Spring;
 use super::blend::settle;
 use super::chance::Rhythm;
+use super::voice::Lips;
+use super::voice::Voice;
 
 /// How a [`Spring`] is pulled to be there in a second, but for a fiftieth.
 const PULL: f32 = 6.0;
@@ -303,6 +305,8 @@ pub(super) struct Face {
 	stares_from: Option<f64>,
 	/// The age it last blinked at for a reason.
 	blinked_at: Option<f64>,
+	/// What it says.
+	pub voice: Voice,
 }
 
 /// A shape on its way to a weight, or there.
@@ -348,12 +352,12 @@ impl Face {
 
 	/// Moves on by `step` seconds and puts everything on top of `weights`, the
 	/// face the motion gives. The moments of the blinks are drawn from `seed`,
-	/// and `lids` are what shuts the eyes.
+	/// `lids` are what shuts the eyes, and `mouth` what a voice moves.
 	pub fn step(
 		&mut self,
 		step: f32,
 		seed: u64,
-		(lids, caps): (&[Lids], &[Cap]),
+		(lids, mouth, caps): (&[Lids], &Lips, &[Cap]),
 		weights: &mut [f32],
 	) {
 		self.age += f64::from(step);
@@ -371,6 +375,7 @@ impl Face {
 
 		self.set
 			.retain(|set| set.goal != 0.0 || set.weight.at != 0.0);
+		self.voice.step(step, mouth, weights);
 		let shut = self.blinks(seed);
 
 		for lids in lids {
@@ -427,7 +432,7 @@ mod tests {
 		(0..steps)
 			.map(|_| {
 				let mut weights = [clip];
-				face.step(STEP, 0, (&[], &[]), &mut weights);
+				face.step(STEP, 0, (&[], &Lips::default(), &[]), &mut weights);
 				weights[0]
 			})
 			.collect()
@@ -441,7 +446,7 @@ mod tests {
 
 		for step in 0..36_000 {
 			let mut weights = [0.0];
-			face.step(STEP, seed, (&[EYE], &[]), &mut weights);
+			face.step(STEP, seed, (&[EYE], &Lips::default(), &[]), &mut weights);
 			let open = weights[0] == 0.0;
 
 			if was_open && !open {
@@ -637,7 +642,7 @@ mod tests {
 
 		for _ in 0..240 {
 			let mut weights = [0.0];
-			face.step(STEP, 3, (&[EYE], &[]), &mut weights);
+			face.step(STEP, 3, (&[EYE], &Lips::default(), &[]), &mut weights);
 			let weight = weights[0];
 
 			if face.age > 0.2 {
@@ -662,7 +667,7 @@ mod tests {
 		// Ten minutes, with blinks at the very end of their stretch.
 		for _ in 0..36_000 {
 			let mut weights = [0.0];
-			face.step(STEP, 7, (&[EYE], &[]), &mut weights);
+			face.step(STEP, 7, (&[EYE], &Lips::default(), &[]), &mut weights);
 			let opened = last - weights[0];
 			assert!(opened < 0.2, "{opened} in a step, at {} s", face.age);
 			last = weights[0];
@@ -676,7 +681,7 @@ mod tests {
 		let mut face = Face::default();
 		let step = |face: &mut Face| {
 			let mut weights = [0.0];
-			face.step(STEP, seed, (&[EYE], &[]), &mut weights);
+			face.step(STEP, seed, (&[EYE], &Lips::default(), &[]), &mut weights);
 			weights[0]
 		};
 
