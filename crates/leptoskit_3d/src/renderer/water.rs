@@ -783,9 +783,23 @@ impl ScenePass for Water {
 			sky: None,
 			background: None,
 			clear: wgpu::Color::TRANSPARENT,
-			depth_load: wgpu::LoadOp::Clear(FAR_DEPTH),
 			..*frame
 		};
+
+		if let (Some(depth_first), true) = (frame.depth_first, frame.views.len() > 1) {
+			depth_first.record(
+				encoder,
+				&reflected,
+				1,
+				instances,
+				morphs,
+				&targets.reflection.attachments.depth,
+				profiler
+					.as_deref_mut()
+					.and_then(|p| p.render_pass_timestamps("reflection_depth_first")),
+			);
+		}
+
 		for (index, name, pass) in [
 			(0, "scene_main", &targets.scene),
 			(1, "water_reflection", &targets.reflection),

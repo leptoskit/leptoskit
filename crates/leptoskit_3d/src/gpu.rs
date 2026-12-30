@@ -884,7 +884,7 @@ pub(crate) struct ForwardPlus {
 	/// Whether they read shadow maps: `SHADOW_MAPS` in the shader.
 	pub shadows: bool,
 	/// Whether they have contact shadows. The scene's depth is then drawn before
-	/// them.
+	/// them in every view, and they draw only what is exactly as near.
 	pub contact: bool,
 }
 
@@ -1240,19 +1240,7 @@ impl Shared {
 		device: &wgpu::Device,
 		forward_plus: &ForwardPlus,
 	) -> (&wgpu::PipelineLayout, &wgpu::ShaderModule) {
-		let shared = self.forward_plus.get_or_init(|| ForwardPlusShared {
-			mesh_layout: device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-				label: Some("leptoskit_3d forward+ meshes"),
-				bind_group_layouts: &[
-					Some(&self.globals_layout),
-					Some(&self.material_layout),
-					Some(&self.morph_layout),
-					Some(&forward_plus.group3),
-				],
-				immediate_size: 0,
-			}),
-			mesh_shaders: Default::default(),
-		});
+		let shared = self.forward_plus_shared(device, &forward_plus.group3);
 		let shader = shared.mesh_shaders[usize::from(forward_plus.contact)].get_or_init(|| {
 			let source = forward_plus.shader().source(SurfaceKind::Material);
 			device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1261,6 +1249,43 @@ impl Shared {
 			})
 		});
 		(&shared.mesh_layout, shader)
+	}
+
+	fn forward_plus_shared(
+		&self,
+		device: &wgpu::Device,
+		group3: &wgpu::BindGroupLayout,
+	) -> &ForwardPlusShared {
+		self.forward_plus.get_or_init(|| ForwardPlusShared {
+			mesh_layout: device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+				label: Some("leptoskit_3d forward+ meshes"),
+				bind_group_layouts: &[
+					Some(&self.globals_layout),
+					Some(&self.material_layout),
+					Some(&self.morph_layout),
+					Some(group3),
+				],
+				immediate_size: 0,
+			}),
+			mesh_shaders: Default::default(),
+		})
+	}
+
+	/// Has `source` draw the meshes with contact shadows, on a device that has drawn
+	/// none.
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub fn set_contact_shader(
+		&self,
+		device: &wgpu::Device,
+		group3: &wgpu::BindGroupLayout,
+		source: String,
+	) {
+		let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+			label: Some("leptoskit_3d test meshes"),
+			source: wgpu::ShaderSource::Wgsl(source.into()),
+		});
+		let shared = self.forward_plus_shared(device, group3);
+		assert!(shared.mesh_shaders[1].set(module).is_ok());
 	}
 
 	fn ground(&self, device: &wgpu::Device) -> &GroundShared {
@@ -1631,6 +1656,8 @@ impl Shared {
 		variant: Variant,
 	) -> wgpu::RenderPipeline {
 		let forward_plus = pipelines.forward_plus.as_ref();
+		let has_depth =
+			!variant.blend && forward_plus.is_some_and(|forward_plus| forward_plus.contact);
 		let stereo = pipelines.multiview_mask.is_some();
 		let vertex = wgpu::vertex_attr_array![
 			0 => Float32x3,
@@ -1725,10 +1752,15 @@ impl Shared {
 			},
 			// Blended draws test depth but do not write depth or stencil, so
 			// what is behind them still blends in and stays outside the figure
-			// stencil mask.
+			// stencil mask. The others find their own depth already there where it
+			// was drawn first, so the holes in a leaf aren't lit to be thrown away.
 			depth_stencil: Some(depth_state(
-				!variant.blend,
-				wgpu::CompareFunction::LessEqual,
+				!variant.blend && !has_depth,
+				if has_depth {
+					wgpu::CompareFunction::Equal
+				} else {
+					wgpu::CompareFunction::LessEqual
+				},
 				pipelines.stencil,
 				!variant.blend,
 			)),
