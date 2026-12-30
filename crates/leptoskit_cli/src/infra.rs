@@ -24,6 +24,7 @@ pub(crate) mod apm;
 pub(crate) mod approvals;
 mod build;
 mod ci;
+pub mod ergonomics;
 pub(crate) mod graph;
 mod operations;
 mod plugins;
@@ -46,6 +47,54 @@ use resources::resources;
 /// Managed infrastructure operations. `lk tofu` is an alias.
 #[derive(Debug, clap::Subcommand)]
 pub enum InfraCommand {
+	/// Scaffolds a validated `[infra]` (and optional `[cms]`) block in
+	/// `leptoskit.toml` for one-off self-hosted Hetzner or `DigitalOcean` servers.
+	Init {
+		/// Compute provider (`hetzner` or `digitalocean`).
+		#[arg(long, value_enum, default_value_t = ergonomics::InfraInitProvider::Hetzner)]
+		provider: ergonomics::InfraInitProvider,
+		/// Public application hostname (for example `app.example.com`).
+		#[arg(long, default_value = "app.example.com")]
+		domain: String,
+		/// Provider region/location override (defaults to `hel1` or `ams3`).
+		#[arg(long)]
+		location: Option<String>,
+		/// Provider server size override (defaults to `cx23` or `s-2vcpu-4gb`).
+		#[arg(long)]
+		server_type: Option<String>,
+		/// Administrator source CIDR permitted to SSH (no world-open rule).
+		#[arg(long, default_value = "192.0.2.0/24")]
+		ssh_cidr: String,
+		/// Built-in plugins to enable (`cms`, `apm`, `cache`, `relay`), comma-separated.
+		#[arg(long, value_delimiter = ',')]
+		plugins: Vec<String>,
+		/// Target config path (defaults to `leptoskit.toml`).
+		#[arg(long)]
+		out: Option<PathBuf>,
+		/// Replace an existing `[infra]` table.
+		#[arg(long)]
+		force: bool,
+		/// Emit machine-readable JSON output.
+		#[arg(long)]
+		json: bool,
+	},
+	/// Validates `[infra]` and prints or runs the safe `generate -> plan ->
+	/// apply -> prepare -> deploy` rollout sequence.
+	#[command(disable_version_flag = true)]
+	Up {
+		/// Preview the rollout steps without executing provider changes.
+		#[arg(long)]
+		dry_run: bool,
+		/// Acknowledge saved-plan review requirements.
+		#[arg(long)]
+		yes: bool,
+		/// Release image version tag for the deploy step.
+		#[arg(long)]
+		version: Option<String>,
+		/// Emit machine-readable JSON output.
+		#[arg(long)]
+		json: bool,
+	},
 	/// Install checked graph artifacts on trusted Linux hosts.
 	Release {
 		#[command(subcommand)]
@@ -263,6 +312,43 @@ pub struct ReleaseArgs {
 
 /// Runs a managed infrastructure command from the nearest project.
 pub fn run(command: InfraCommand) -> Result<()> {
+	if let InfraCommand::Init {
+		provider,
+		domain,
+		location,
+		server_type,
+		ssh_cidr,
+		plugins,
+		out,
+		force,
+		json,
+	} = &command
+	{
+		let cwd =
+			std::env::current_dir().context("could not determine current working directory")?;
+		let report = ergonomics::init_infra_config(
+			&cwd,
+			*provider,
+			domain,
+			location.as_deref(),
+			server_type.as_deref(),
+			ssh_cidr,
+			plugins,
+			out.as_deref(),
+			*force,
+		)?;
+		if *json {
+			println!("{}", serde_json::to_string_pretty(&report)?);
+		} else {
+			println!(
+				"Initialized `[infra]` ({}, {}, {}) in {}",
+				report.provider, report.domain, report.server_type, report.config_path
+			);
+			println!("Next: review placeholder IDs, then run `lk infra up --dry-run`.");
+		}
+		return Ok(());
+	}
+
 	if let InfraCommand::BuildVerified(args) = &command {
 		return verified::run(args);
 	}
@@ -272,6 +358,28 @@ pub fn run(command: InfraCommand) -> Result<()> {
 	}
 
 	let (config, root) = LeptoskitConfig::load()?;
+
+	if let InfraCommand::Up {
+		dry_run,
+		yes,
+		version,
+		json,
+	} = &command
+	{
+		let report = ergonomics::plan_or_run_infra_up(&config, *dry_run, *yes, version.as_deref())?;
+		if *json {
+			println!("{}", serde_json::to_string_pretty(&report)?);
+		} else {
+			println!(
+				"Self-hosted infra rollout plan for `{}` ({}, {}):",
+				report.project_name, report.domain, report.provider
+			);
+			for (idx, step) in report.steps.iter().enumerate() {
+				println!("  {}. {step}", idx + 1);
+			}
+		}
+		return Ok(());
+	}
 
 	if let InfraCommand::Release { command } = &command {
 		return graph::release::run(&root, &config, command);
@@ -303,6 +411,7 @@ pub fn run(command: InfraCommand) -> Result<()> {
 	run_managed(command, &config, &root)
 }
 
+#[allow(clippy::too_many_lines)]
 fn run_managed(command: InfraCommand, config: &LeptoskitConfig, root: &Path) -> Result<()> {
 	let infra = settings(config)?;
 	ensure!(
@@ -313,6 +422,9 @@ fn run_managed(command: InfraCommand, config: &LeptoskitConfig, root: &Path) -> 
 	let dir = directory(root, infra);
 
 	match command {
+		InfraCommand::Init { .. } | InfraCommand::Up { .. } => {
+			unreachable!("handled before run_managed")
+		}
 		InfraCommand::Release { command } => graph::release::run(root, config, &command),
 		InfraCommand::Graph { unit } => graph::print(config, &unit),
 		InfraCommand::BuildVerified(args) => verified::run(&args),

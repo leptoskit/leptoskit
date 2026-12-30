@@ -15,11 +15,17 @@ use crate::cms::CmsSlotValue;
 use crate::cms::SetSlotRequest;
 use crate::cms::SlotValueKind;
 use crate::cms::audit_project_cms;
+use crate::cms::diff_slot;
 use crate::cms::get_entry;
 use crate::cms::list_entries;
+use crate::cms::mint_preview_url;
 use crate::cms::publish_draft;
+use crate::cms::redirect_add;
+use crate::cms::release_publish;
 use crate::cms::rollback_slot;
+use crate::cms::search_entries;
 use crate::cms::set_slot;
+use crate::cms::slot_history;
 
 /// Tool names routed to this module by the MCP dispatcher.
 pub(super) const NAMES: &[&str] = &[
@@ -29,6 +35,12 @@ pub(super) const NAMES: &[&str] = &[
 	"cms_set_draft",
 	"cms_publish",
 	"cms_rollback",
+	"cms_search",
+	"cms_diff",
+	"cms_history",
+	"cms_create_preview_url",
+	"cms_release_publish",
+	"cms_redirect_add",
 ];
 
 /// Tool schemas advertised in `tools/list`.
@@ -40,6 +52,12 @@ pub(super) fn tools() -> Vec<Value> {
 		cms_set_draft_schema(),
 		cms_publish_schema(),
 		cms_rollback_schema(),
+		cms_search_schema(),
+		cms_diff_schema(),
+		cms_history_schema(),
+		cms_create_preview_url_schema(),
+		cms_release_publish_schema(),
+		cms_redirect_add_schema(),
 	]
 }
 
@@ -52,6 +70,12 @@ pub(super) fn call(name: &str, arguments: &Value) -> Value {
 		"cms_set_draft" => call_cms_set_draft(arguments),
 		"cms_publish" => call_cms_publish(arguments),
 		"cms_rollback" => call_cms_rollback(arguments),
+		"cms_search" => call_cms_search(arguments),
+		"cms_diff" => call_cms_diff(arguments),
+		"cms_history" => call_cms_history(arguments),
+		"cms_create_preview_url" => call_cms_create_preview_url(arguments),
+		"cms_release_publish" => call_cms_release_publish(arguments),
+		"cms_redirect_add" => call_cms_redirect_add(arguments),
 		other => super::failure(&format!("unknown CMS tool `{other}`")),
 	}
 }
@@ -417,6 +441,269 @@ fn call_cms_rollback(arguments: &Value) -> Value {
 	};
 	match rollback_slot(&dir, store.as_deref(), key, locale, revision, actor) {
 		Ok(outcome) => json_ok(&outcome),
+		Err(err) => super::failure(&err.to_string()),
+	}
+}
+
+fn cms_search_schema() -> Value {
+	json!({
+		"name": "cms_search",
+		"description": "Searches published CMS entries and drafts by keyword.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"query": { "type": "string", "description": "Search terms" },
+				"locale": { "type": "string", "description": "Optional locale filter" },
+				"limit": { "type": "integer", "minimum": 1, "description": "Maximum results (default 20)" },
+				"path": { "type": "string" },
+				"store": { "type": "string" }
+			},
+			"required": ["query"],
+			"additionalProperties": false
+		}
+	})
+}
+
+fn cms_diff_schema() -> Value {
+	json!({
+		"name": "cms_diff",
+		"description": "Diffs a CMS slot's live revision against its pending draft (or two explicit revisions).",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"key": { "type": "string" },
+				"locale": { "type": "string" },
+				"from_revision": { "type": "integer", "minimum": 1 },
+				"to_revision": { "type": "integer", "minimum": 1 },
+				"path": { "type": "string" },
+				"store": { "type": "string" }
+			},
+			"required": ["key"],
+			"additionalProperties": false
+		}
+	})
+}
+
+fn cms_history_schema() -> Value {
+	json!({
+		"name": "cms_history",
+		"description": "Lists immutable revision history for a CMS slot.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"key": { "type": "string" },
+				"locale": { "type": "string" },
+				"path": { "type": "string" },
+				"store": { "type": "string" }
+			},
+			"required": ["key"],
+			"additionalProperties": false
+		}
+	})
+}
+
+fn cms_create_preview_url_schema() -> Value {
+	json!({
+		"name": "cms_create_preview_url",
+		"description": "Mints a time-limited HMAC-SHA256 signed preview URL (private no-store, noindex) for a CMS draft or Content Release.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"key": { "type": "string" },
+				"locale": { "type": "string" },
+				"release": { "type": "string" },
+				"origin": { "type": "string", "description": "App origin URL (default http://127.0.0.1:3000)" },
+				"ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
+				"path": { "type": "string" },
+				"store": { "type": "string" }
+			},
+			"required": ["key"],
+			"additionalProperties": false
+		}
+	})
+}
+
+fn cms_release_publish_schema() -> Value {
+	json!({
+		"name": "cms_release_publish",
+		"description": "Atomically publishes a Content Release after checking workflow review and agent-publish gates across every staged slot.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"release": { "type": "string", "description": "Release ID or name" },
+				"actor_kind": { "type": "string", "enum": ["agent", "human"] },
+				"actor_id": { "type": "string" },
+				"review_approved": { "type": "boolean" },
+				"path": { "type": "string" },
+				"store": { "type": "string" }
+			},
+			"required": ["release"],
+			"additionalProperties": false
+		}
+	})
+}
+
+fn cms_redirect_add_schema() -> Value {
+	json!({
+		"name": "cms_redirect_add",
+		"description": "Adds a cycle-checked 301 redirect for a renamed CMS route or slug.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"from": { "type": "string", "description": "Source path starting with /" },
+				"to": { "type": "string", "description": "Target path starting with /" },
+				"path": { "type": "string" },
+				"store": { "type": "string" }
+			},
+			"required": ["from", "to"],
+			"additionalProperties": false
+		}
+	})
+}
+
+fn call_cms_search(arguments: &Value) -> Value {
+	let dir = match resolve_dir(arguments) {
+		Ok(dir) => dir,
+		Err(err) => return err,
+	};
+	let Some(query) = arguments.get("query").and_then(Value::as_str) else {
+		return super::failure("`query` is required");
+	};
+	let locale = arguments.get("locale").and_then(Value::as_str);
+	let limit = arguments
+		.get("limit")
+		.and_then(Value::as_u64)
+		.map_or(20, |v| usize::try_from(v).unwrap_or(20));
+	let store = optional_store(arguments);
+	match search_entries(&dir, store.as_deref(), query, locale, limit) {
+		Ok(hits) => json_ok(&hits),
+		Err(err) => super::failure(&err.to_string()),
+	}
+}
+
+fn call_cms_diff(arguments: &Value) -> Value {
+	let dir = match resolve_dir(arguments) {
+		Ok(dir) => dir,
+		Err(err) => return err,
+	};
+	let Some(key) = arguments.get("key").and_then(Value::as_str) else {
+		return super::failure("`key` is required");
+	};
+	let store = optional_store(arguments);
+	let locale = arguments.get("locale").and_then(Value::as_str);
+	let from_rev = arguments.get("from_revision").and_then(Value::as_u64);
+	let to_rev = arguments.get("to_revision").and_then(Value::as_u64);
+	match diff_slot(&dir, store.as_deref(), key, locale, from_rev, to_rev) {
+		Ok(diff) => json_ok(&diff),
+		Err(err) => super::failure(&err.to_string()),
+	}
+}
+
+fn call_cms_history(arguments: &Value) -> Value {
+	let dir = match resolve_dir(arguments) {
+		Ok(dir) => dir,
+		Err(err) => return err,
+	};
+	let Some(key) = arguments.get("key").and_then(Value::as_str) else {
+		return super::failure("`key` is required");
+	};
+	let store = optional_store(arguments);
+	let locale = arguments.get("locale").and_then(Value::as_str);
+	match slot_history(&dir, store.as_deref(), key, locale) {
+		Ok(history) => json_ok(&history),
+		Err(err) => super::failure(&err.to_string()),
+	}
+}
+
+fn call_cms_create_preview_url(arguments: &Value) -> Value {
+	let dir = match resolve_dir(arguments) {
+		Ok(dir) => dir,
+		Err(err) => return err,
+	};
+	let Some(key) = arguments.get("key").and_then(Value::as_str) else {
+		return super::failure("`key` is required");
+	};
+	let store = optional_store(arguments);
+	let locale = arguments.get("locale").and_then(Value::as_str);
+	let release = arguments.get("release").and_then(Value::as_str);
+	let origin = arguments
+		.get("origin")
+		.and_then(Value::as_str)
+		.unwrap_or("http://127.0.0.1:3000");
+	let ttl = arguments
+		.get("ttl_seconds")
+		.and_then(Value::as_u64)
+		.unwrap_or(3600);
+	match mint_preview_url(
+		&dir,
+		store.as_deref(),
+		key,
+		locale,
+		release,
+		origin,
+		ttl,
+		None,
+	) {
+		Ok(link) => json_ok(&link),
+		Err(err) => super::failure(&err.to_string()),
+	}
+}
+
+fn call_cms_release_publish(arguments: &Value) -> Value {
+	let dir = match resolve_dir(arguments) {
+		Ok(dir) => dir,
+		Err(err) => return err,
+	};
+	let Some(release) = arguments.get("release").and_then(Value::as_str) else {
+		return super::failure("`release` is required");
+	};
+	let store = optional_store(arguments);
+	let review_approved = arguments
+		.get("review_approved")
+		.and_then(Value::as_bool)
+		.unwrap_or(false);
+	let actor_kind = arguments
+		.get("actor_kind")
+		.and_then(Value::as_str)
+		.unwrap_or("agent");
+	let actor_id = arguments
+		.get("actor_id")
+		.and_then(Value::as_str)
+		.unwrap_or(if actor_kind == "human" {
+			"reviewer"
+		} else {
+			"mcp-agent"
+		})
+		.to_owned();
+	let actor = match actor_kind {
+		"human" => CmsActor::Human { id: actor_id },
+		"agent" => CmsActor::Agent { token_id: actor_id },
+		other => {
+			return super::failure(&format!(
+				"invalid `actor_kind` `{other}`; expected \"agent\" or \"human\""
+			));
+		}
+	};
+	match release_publish(&dir, store.as_deref(), release, &actor, review_approved) {
+		Ok(rel) => json_ok(&rel),
+		Err(err) => super::failure(&err.to_string()),
+	}
+}
+
+fn call_cms_redirect_add(arguments: &Value) -> Value {
+	let dir = match resolve_dir(arguments) {
+		Ok(dir) => dir,
+		Err(err) => return err,
+	};
+	let Some(from) = arguments.get("from").and_then(Value::as_str) else {
+		return super::failure("`from` is required");
+	};
+	let Some(to) = arguments.get("to").and_then(Value::as_str) else {
+		return super::failure("`to` is required");
+	};
+	let store = optional_store(arguments);
+	match redirect_add(&dir, store.as_deref(), from, to) {
+		Ok(table) => json_ok(&table),
 		Err(err) => super::failure(&err.to_string()),
 	}
 }

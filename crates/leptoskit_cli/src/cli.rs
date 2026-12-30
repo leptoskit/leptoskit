@@ -392,6 +392,10 @@ pub enum Command {
 			        --db to Postgres instead of SQLite"
 		)]
 		cloud: bool,
+		/// Scaffold an official CMS template (`blog`, `docs`, `changelog`,
+		/// `landing`, or `portfolio`) ready for local editing or Cloud deploy.
+		#[arg(long, value_parser = crate::cloud::self_host::parse_official_template)]
+		template: Option<String>,
 	},
 	/// Runs every platform you have set up, and rebuilds them on change.
 	///
@@ -1513,6 +1517,7 @@ fn reexec_with_env(missing_env: &[(String, String)]) -> anyhow::Result<Option<i3
 /// # Errors
 ///
 /// Returns an error when any step of the command fails.
+#[allow(clippy::too_many_lines)]
 pub fn run(cli: Cli) -> anyhow::Result<()> {
 	let env_lookup = |key: &str| std::env::var(key).ok();
 	let active_flavor = effective_flavor(&cli, &env_lookup);
@@ -1578,6 +1583,12 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Generate { kind } => generate_command(kind),
 		Command::New {
 			path,
+			name,
+			template: Some(template),
+			..
+		} => scaffold_new_template(&template, Path::new(&path), name.as_deref()),
+		Command::New {
+			path,
 			platform,
 			native_target,
 			name,
@@ -1588,6 +1599,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			frontends,
 			web_only,
 			cloud,
+			template: None,
 		} => run(Cli {
 			app_target: None,
 			flavor: None,
@@ -1670,6 +1682,21 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			Ok(())
 		}
 	}
+}
+
+fn scaffold_new_template(template: &str, path: &Path, name: Option<&str>) -> anyhow::Result<()> {
+	let report = crate::cloud::self_host::scaffold_cms_template_project(
+		template, path, name, None, None, false,
+	)?;
+	println!(
+		"Scaffolded CMS `{}` template project `{}` in {}",
+		report.template, report.package_name, report.target_dir
+	);
+	println!(
+		"Next: cd {} && lk cms audit --deny-warnings && lk dev",
+		report.target_dir
+	);
+	Ok(())
 }
 
 fn format(args: &leptoskit_fmt::cli::FormatArgs) -> anyhow::Result<()> {
