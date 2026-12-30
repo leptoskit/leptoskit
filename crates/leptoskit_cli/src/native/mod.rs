@@ -1654,7 +1654,8 @@ fn write_assets(
 ) -> Result<()> {
 	let generated = generated_dir(root, target);
 	// A missing face fails every build. The Apple and Android hosts register
-	// the declared faces from the manifest; the others draw the system font.
+	// the declared faces from the manifest, and the Linux and Windows ones from
+	// their registrant; the others draw the system font.
 	if matches!(target, Target::Macos | Target::Ios | Target::IosSimulator) || target.is_android() {
 		crate::fonts::write_manifest(root, config, &generated.join("mobile"))?;
 		crate::theme::write_manifest(config, &generated.join("mobile"))?;

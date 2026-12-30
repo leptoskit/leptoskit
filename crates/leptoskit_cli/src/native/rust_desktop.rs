@@ -73,12 +73,28 @@ pub fn generate(
 		application_id,
 	);
 
+	let fonts = install_fonts(config, target)?;
+
 	if let DesktopCodePush::Enabled(provenance) = desktop_codepush {
 		let allowed_names: Vec<&str> = implementations
 			.iter()
 			.map(|(_, plugin, _)| plugin.name.as_str())
 			.collect();
-		write_codepush_section(&mut registrant, config, provenance, &allowed_names)?;
+		write_codepush_section(
+			&mut registrant,
+			config,
+			provenance,
+			&allowed_names,
+			fonts.as_ref(),
+		)?;
+	} else if let Some(fonts) = &fonts {
+		registrant.push_str(
+			"/// Prepares what the app draws with before any guest code runs.\n\
+			 pub fn configure<B: leptoskit::native::NativeBackend>(_host: &mut \
+			 leptoskit::wasm::WasmHost<B>) {\n",
+		);
+		registrant.push_str(fonts);
+		registrant.push_str("}\n\n");
 	} else {
 		registrant.push_str(
 			"// Runners made before plugins ran on this platform call this, and it does \
@@ -129,11 +145,51 @@ pub fn generate(
 	write(&generated.join("registrant.rs"), &registrant)
 }
 
+/// Installs the declared fonts, with the build's manifest for `MANIFEST`.
+const INSTALL_FONTS: &str = r#"    // The files are in the assets folder beside the executable.
+    let fonts = leptoskit::native::fonts::Fonts::from_json(MANIFEST.as_bytes())
+        .expect("the build wrote these fonts");
+    let installed = leptoskit::native::asset::bundled_folder()
+        .map_err(|error| error.to_string())
+        .and_then(|folder| {
+            leptoskit::native::fonts::install(fonts, folder)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        });
+
+    if let Err(error) = installed {
+        eprintln!("leptoskit: the app's fonts are unavailable: {error}");
+    }
+"#;
+
+/// The statements that install the fonts `[theme.fonts]` declares, or `None`
+/// when it declares none or the platform draws none.
+///
+/// They go in the registrant, which every build writes, so an app made before
+/// its platform drew declared fonts needs no change to its own runner.
+fn install_fonts(config: &LeptoskitConfig, target: Target) -> Result<Option<String>> {
+	let declares_fonts = config
+		.theme
+		.as_ref()
+		.is_some_and(|theme| !theme.fonts.is_empty());
+
+	if !declares_fonts || !matches!(target, Target::Linux | Target::Windows) {
+		return Ok(None);
+	}
+
+	let manifest = String::from_utf8(crate::fonts::manifest(config)?)?;
+
+	Ok(Some(
+		INSTALL_FONTS.replace("MANIFEST", &format!("{manifest:?}")),
+	))
+}
+
 fn write_codepush_section(
 	registrant: &mut String,
 	config: &LeptoskitConfig,
 	provenance: Option<&leptoskit_config::CodePushProvenance>,
 	allowed_names: &[&str],
+	fonts: Option<&String>,
 ) -> Result<()> {
 	writeln!(
 		registrant,
@@ -173,9 +229,10 @@ fn write_codepush_section(
 		 leptoskit::wasm::WasmHost<B>) {\n\
 		     host.set_plugin_policy(Some(\n\
 		         leptoskit::wasm::PluginPolicy::from_plugins(ALLOWED_PLUGINS.iter().copied()),\n\
-		     ));\n\
-		 }\n\n",
+		     ));\n",
 	);
+	registrant.extend(fonts.map(String::as_str));
+	registrant.push_str("}\n\n");
 
 	Ok(())
 }
@@ -560,6 +617,54 @@ mod tests {
 				);
 			}
 			assert!(registrant.ends_with("    Ok(())\n}\n"));
+			std::fs::remove_dir_all(root).unwrap();
+		}
+	}
+
+	#[test]
+	fn desktop_registrants_install_the_declared_fonts() {
+		let mut config: LeptoskitConfig = toml::from_str(
+			"[app]\nname = \"field\"\n\n[theme.fonts.hand]\nfaces = [\n\t{ file = \
+			 \"fonts/Regular.ttf\" },\n\t{ file = \"fonts/Bold.ttf\", weight = 700 },\n]\n",
+		)
+		.unwrap();
+
+		config.codepush.public_keys = vec!["1".repeat(64)];
+
+		// Code push writes the same function, with its plugin policy.
+		for (target, codepush) in [Target::Linux, Target::Windows, Target::Tui]
+			.into_iter()
+			.flat_map(|target| [(target, false), (target, true)])
+		{
+			config.codepush.enabled = codepush;
+			let platform = target.platform();
+			let root = std::env::temp_dir()
+				.canonicalize()
+				.unwrap()
+				.join(format!("leptoskit-{platform}-fonts-{}", std::process::id()));
+			write(
+				&root.join(format!("{platform}/Cargo.toml")),
+				"# owned manifest",
+			)
+			.unwrap();
+			let registry = registry(&root, &format!("field_{platform}"));
+			let path = root.join(format!(".leptoskit/{platform}/registrant.rs"));
+			generate(&root, &config, &registry, target).unwrap();
+			let registrant = std::fs::read_to_string(&path).unwrap();
+			let draws_fonts = target != Target::Tui;
+			assert_eq!(registrant.contains("set_plugin_policy"), codepush);
+
+			assert_eq!(
+				registrant.contains("leptoskit::native::fonts::install(fonts, folder)"),
+				draws_fonts,
+				"{platform}:\n{registrant}"
+			);
+			assert_eq!(
+				registrant.contains("fonts/Bold.ttf"),
+				draws_fonts,
+				"{platform}:\n{registrant}"
+			);
+
 			std::fs::remove_dir_all(root).unwrap();
 		}
 	}

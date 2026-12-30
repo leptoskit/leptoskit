@@ -10,6 +10,7 @@ use leptoskit_native::FontWeight;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeProps;
 use leptoskit_native::SelectRow;
+use leptoskit_native::TextStyle;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Controls::*;
@@ -356,11 +357,8 @@ pub(crate) fn draw_line(widget: &Widget, draw: &DRAWITEMSTRUCT) {
 		space.right -= padding;
 
 		if let Some(row) = row {
-			let heading = matches!(row, SelectRow::Heading(_)).then(|| {
-				let mut style = widget.props.borrow().text_style();
-				style.font_weight = FontWeight::Bold;
-				Font::new(style, widget.scale())
-			});
+			let heading = matches!(row, SelectRow::Heading(_))
+				.then(|| Font::new(heading_style(&widget.props.borrow()), widget.scale()));
 			let font = heading
 				.as_ref()
 				.map_or_else(|| widget.font.borrow().0, |font| font.0);
@@ -373,6 +371,15 @@ pub(crate) fn draw_line(widget: &Widget, draw: &DRAWITEMSTRUCT) {
 			let _ = DrawFocusRect(draw.hDC, &raw const draw.rcItem);
 		}
 	}
+}
+
+/// How a group's heading is written: in bold, with the family's own bold face
+/// when the app declares one.
+fn heading_style(props: &NativeProps) -> TextStyle {
+	let mut style = props.text_style();
+	style.font_weight = FontWeight::Bold;
+	style.face = props.font_face(FontWeight::Bold.value(), style.italic);
+	style
 }
 
 fn draw_label(dc: HDC, label: &str, mut space: RECT, color: Color) {
@@ -472,10 +479,48 @@ pub(crate) fn paint(widget: &Widget, control: HWND) -> bool {
 
 #[cfg(test)]
 mod tests {
+	use std::path::Path;
+
+	use leptoskit_native::FontFamily;
+	use leptoskit_native::NativeProps;
+	use leptoskit_native::RareProps;
 	use leptoskit_native::SelectOption;
 	use leptoskit_native::components::Select;
+	use leptoskit_native::fonts::DeclaredFamily;
+	use leptoskit_native::fonts::FontFace;
+	use leptoskit_native::fonts::Fonts;
 
 	use super::choosable;
+	use super::heading_style;
+
+	#[test]
+	fn a_heading_is_in_the_bold_face_of_its_family() {
+		let face = |file: &str, weight: u16| FontFace {
+			file: file.to_owned(),
+			weight: [weight; 2],
+			italic: false,
+		};
+		let fonts = Fonts {
+			families: vec![DeclaredFamily {
+				name: "display".to_owned(),
+				family: "display".to_owned(),
+				faces: vec![face("regular.ttf", 400), face("bold.ttf", 700)],
+			}],
+		};
+		leptoskit_native::fonts::install(fonts, Path::new("assets")).expect("one set of fonts");
+		let props = NativeProps {
+			rare: RareProps {
+				font_family: Some(FontFamily::Declared(0)),
+				..RareProps::default()
+			}
+			.into(),
+			..NativeProps::default()
+		};
+		let file = |style: leptoskit_native::TextStyle| style.face.map(|face| face.index);
+
+		assert_eq!(file(props.text_style()), Some(0));
+		assert_eq!(file(heading_style(&props)), Some(1));
+	}
 
 	#[test]
 	fn the_arrow_keys_pass_over_lines_that_cannot_be_chosen() {
