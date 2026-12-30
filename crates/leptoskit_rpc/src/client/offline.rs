@@ -111,8 +111,8 @@ where
 /// Approximate serialized byte cost of one queued call for enforcing
 /// [`MAX_OFFLINE_QUEUE_BYTES`].
 #[must_use]
-pub(crate) fn estimate_call_bytes(call: &QueuedCall) -> usize {
-	serde_json::to_vec(call).map_or(0, |bytes| bytes.len())
+fn estimate_call_bytes(call: &QueuedCall) -> usize {
+	crate::live::json_encoded_len(call).unwrap_or(0)
 }
 
 /// Trims oldest entries from the front of `calls` until both

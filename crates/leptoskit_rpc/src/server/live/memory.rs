@@ -16,6 +16,7 @@ use axum::http::HeaderMap;
 use axum::http::HeaderName;
 use axum::http::HeaderValue;
 use leptoskit_query::BoxFuture;
+use leptoskit_wire::SchemaCache;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
 
@@ -33,7 +34,7 @@ use crate::live::Reassembled;
 use crate::live::WS_CHUNK_BYTES;
 use crate::live::WireError;
 use crate::live::chunk_binary_frame;
-use crate::live::encode_wire_frame;
+use crate::live::encode_wire_frame_cached;
 use crate::server::transport::socket::read;
 use crate::server::transport::socket::read_wire;
 
@@ -219,7 +220,11 @@ impl Transport for Pipe {
 				outgoing: Arc::new(tokio::sync::Mutex::new(outgoing)),
 				pending_rx: Arc::new(tokio::sync::Mutex::new(std::collections::VecDeque::new())),
 				next_transfer_id: Arc::new(std::sync::atomic::AtomicU32::new(1)),
-				tx_reassembler: Arc::new(Mutex::new(FrameReassembler::new())),
+				rx_wire: Arc::new(Mutex::new(RxWire {
+					reassembler: FrameReassembler::new(),
+					schema_cache: SchemaCache::new(),
+				})),
+				tx_schema_cache: Arc::new(Mutex::new(SchemaCache::new())),
 				down: Arc::new(tokio::sync::Mutex::new(down)),
 				generation,
 				silent_before: Arc::clone(&pipe.silent_before),
@@ -231,13 +236,19 @@ impl Transport for Pipe {
 	}
 }
 
+struct RxWire {
+	reassembler: FrameReassembler,
+	schema_cache: SchemaCache,
+}
+
 /// One in-memory connection.
 struct Memory {
 	frames: mpsc::Sender<Incoming>,
 	outgoing: Arc<tokio::sync::Mutex<mpsc::Receiver<Outbound>>>,
 	pending_rx: Arc<tokio::sync::Mutex<std::collections::VecDeque<WireMessage>>>,
 	next_transfer_id: Arc<std::sync::atomic::AtomicU32>,
-	tx_reassembler: Arc<Mutex<FrameReassembler>>,
+	rx_wire: Arc<Mutex<RxWire>>,
+	tx_schema_cache: Arc<Mutex<SchemaCache>>,
 	down: Arc<tokio::sync::Mutex<watch::Receiver<(u64, bool)>>>,
 	generation: u64,
 	silent_before: Arc<AtomicU64>,
@@ -281,7 +292,7 @@ impl Connection for Memory {
 		let frames = self.frames.clone();
 		let silenced = self.is_silenced();
 		let traffic = Arc::clone(&self.traffic);
-		let reassembler = Arc::clone(&self.tx_reassembler);
+		let rx_wire = Arc::clone(&self.rx_wire);
 		Box::pin(async move {
 			traffic.frames_sent.fetch_add(1, Ordering::Relaxed);
 			traffic
@@ -291,9 +302,9 @@ impl Connection for Memory {
 				return Ok(());
 			}
 			let incoming = {
-				let mut guard = reassembler.lock().unwrap_or_else(PoisonError::into_inner);
-				match guard.push_binary(bytes) {
-					Reassembled::Complete(full) => Some(read_wire(&full)),
+				let mut guard = rx_wire.lock().unwrap_or_else(PoisonError::into_inner);
+				match guard.reassembler.push_binary(bytes) {
+					Reassembled::Complete(full) => Some(read_wire(&full, &mut guard.schema_cache)),
 					Reassembled::Pending => None,
 					Reassembled::Invalid(reason) => {
 						Some(Incoming::Invalid(WireError::invalid(reason)))
@@ -327,6 +338,7 @@ impl Connection for Memory {
 		let outgoing = Arc::clone(&self.outgoing);
 		let pending_rx = Arc::clone(&self.pending_rx);
 		let next_transfer_id = Arc::clone(&self.next_transfer_id);
+		let tx_schema_cache = Arc::clone(&self.tx_schema_cache);
 		let down = Arc::clone(&self.down);
 		let generation = self.generation;
 		let silent_before = Arc::clone(&self.silent_before);
@@ -355,7 +367,7 @@ impl Connection for Memory {
 							}
 
 							if wire {
-								let Ok(bytes) = encode_wire_frame(frame.as_ref()) else {
+								let Some(bytes) = encode_memory_wire(&tx_schema_cache, frame.as_ref()) else {
 									continue;
 								};
 								let transfer_id = next_transfer_id.fetch_add(1, Ordering::Relaxed);
@@ -385,4 +397,14 @@ impl Connection for Memory {
 			}
 		})
 	}
+}
+
+fn encode_memory_wire(
+	tx_schema_cache: &Mutex<SchemaCache>,
+	frame: &crate::live::ServerFrame,
+) -> Option<Vec<u8>> {
+	let mut cache = tx_schema_cache
+		.lock()
+		.unwrap_or_else(PoisonError::into_inner);
+	encode_wire_frame_cached(&mut cache, frame).ok()
 }

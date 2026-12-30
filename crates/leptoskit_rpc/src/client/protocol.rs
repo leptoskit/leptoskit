@@ -13,6 +13,8 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
+use std::sync::RwLock;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -240,6 +242,39 @@ fn auth_hash(header: Option<&str>) -> u64 {
 	hash
 }
 
+/// Shared future for single-flight deduplication of concurrent identical `GET`
+/// requests on both native and `wasm32`.
+type InFlightFuture = futures::future::Shared<BoxFuture<'static, Result<HttpResponse, FnError>>>;
+
+struct InFlightEntry {
+	id: u64,
+	future: InFlightFuture,
+}
+
+/// Ensures an entry is removed from [`Inner::in_flight`] both on normal
+/// completion and when every waiter cancels before the request settles.
+struct InFlightGuard<H> {
+	inner: Arc<Inner<H>>,
+	key: CacheKey,
+	id: u64,
+}
+
+impl<H> Drop for InFlightGuard<H> {
+	fn drop(&mut self) {
+		let mut in_flight = self
+			.inner
+			.in_flight
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner);
+		if in_flight
+			.get(&self.key)
+			.is_some_and(|entry| entry.id == self.id)
+		{
+			in_flight.remove(&self.key);
+		}
+	}
+}
+
 /// The client over the routes, for one platform's HTTP.
 pub(crate) struct Remote<H> {
 	inner: Arc<Inner<H>>,
@@ -247,6 +282,9 @@ pub(crate) struct Remote<H> {
 
 struct Inner<H> {
 	origin: String,
+	/// Optional dynamic origin updated by `MultiRouteTransport` on failover and
+	/// make-before-break upgrades so HTTP calls stay on the active route.
+	active_origin: Option<Arc<RwLock<Option<String>>>>,
 	/// Where the operations mount, such as `/rpc`: the configuration's
 	/// `[rpc].path`.
 	path: String,
@@ -255,10 +293,25 @@ struct Inner<H> {
 	transport: crate::wire::Transport,
 	protocol: Option<Arc<str>>,
 	etag_cache: Mutex<EtagCache>,
+	/// Set once this remote observes HTTP `405` on a `GET` query so subsequent
+	/// queries skip the extra round-trip against legacy POST-only origins.
+	post_only: AtomicBool,
+	/// Active in-flight `GET` requests keyed by `(url, accept, auth_gen, auth_hash)`.
+	in_flight: Mutex<HashMap<CacheKey, InFlightEntry>>,
+	next_in_flight_id: AtomicU64,
 }
 
 impl<H: Http> Remote<H> {
 	pub(crate) fn new(config: ClientConfig, protocol: NonZeroU32, http: H) -> Self {
+		Self::with_active_origin(config, protocol, http, None)
+	}
+
+	pub(crate) fn with_active_origin(
+		config: ClientConfig,
+		protocol: NonZeroU32,
+		http: H,
+		active_origin: Option<Arc<RwLock<Option<String>>>>,
+	) -> Self {
 		Self {
 			inner: Arc::new(Inner {
 				origin: config
@@ -266,18 +319,38 @@ impl<H: Http> Remote<H> {
 					.unwrap_or_default()
 					.trim_end_matches('/')
 					.to_owned(),
+				active_origin,
 				path: config.rpc_path,
 				http,
 				credentials: config.credentials,
 				transport: config.transport,
 				protocol: (protocol.get() > 1).then(|| Arc::from(protocol.to_string())),
 				etag_cache: Mutex::new(EtagCache::default()),
+				post_only: AtomicBool::new(false),
+				in_flight: Mutex::new(HashMap::new()),
+				next_in_flight_id: AtomicU64::new(1),
 			}),
 		}
 	}
 }
 
 impl<H: Http> Inner<H> {
+	fn current_origin(&self) -> String {
+		if let Some(slot) = &self.active_origin
+			&& let Some(origin) = slot
+				.read()
+				.unwrap_or_else(PoisonError::into_inner)
+				.as_deref()
+		{
+			return origin.trim_end_matches('/').to_owned();
+		}
+		self.origin.clone()
+	}
+
+	fn endpoint_url(&self, name: &'static str) -> String {
+		format!("{}{}/{}", self.current_origin(), self.path, name)
+	}
+
 	async fn authorization(&self) -> Result<Option<String>, FnError> {
 		match &self.credentials {
 			Some(credentials) => credentials.authorization().await,
@@ -327,20 +400,72 @@ impl<H: Http> Inner<H> {
 	}
 
 	/// Sends one conditional `GET` request backed by the client's bounded
-	/// `ETag` cache, handling `304 Not Modified` and credential refresh.
+	/// `ETag` cache, deduplicating concurrent identical in-flight `GET`s so
+	/// callers share a single network round-trip.
 	async fn send_get_cached(
-		&self,
+		self: &Arc<Self>,
 		url: &str,
 		accept: &'static str,
 	) -> Result<HttpResponse, FnError> {
-		let mut authorization = self.authorization().await?;
-		let mut auth_gen = AUTH_GENERATION.load(Ordering::SeqCst);
-		let mut cache_key = CacheKey {
+		let authorization = self.authorization().await?;
+		let auth_gen = AUTH_GENERATION.load(Ordering::SeqCst);
+		let cache_key = CacheKey {
 			url: url.to_owned(),
 			accept,
 			auth_gen,
 			auth_hash: auth_hash(authorization.as_deref()),
 		};
+
+		let shared = {
+			let mut in_flight = self
+				.in_flight
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner);
+			if let Some(existing) = in_flight.get(&cache_key) {
+				existing.future.clone()
+			} else {
+				let id = self.next_in_flight_id.fetch_add(1, Ordering::Relaxed);
+				let inner = Arc::clone(self);
+				let key_for_guard = cache_key.clone();
+				let key_for_exec = cache_key.clone();
+				let url = url.to_owned();
+				let work: BoxFuture<'static, Result<HttpResponse, FnError>> =
+					Box::pin(async move {
+						let guard = InFlightGuard {
+							inner: Arc::clone(&inner),
+							key: key_for_guard,
+							id,
+						};
+						let result = inner
+							.execute_get_cached(url, accept, authorization, key_for_exec)
+							.await;
+						drop(guard);
+						result
+					});
+				let future = futures::FutureExt::shared(work);
+				in_flight.insert(
+					cache_key,
+					InFlightEntry {
+						id,
+						future: future.clone(),
+					},
+				);
+				future
+			}
+		};
+
+		shared.await
+	}
+
+	/// Executes the underlying conditional `GET` request, handling `401`
+	/// credential refresh, `304 Not Modified` cache hits, and `ETag` updates.
+	async fn execute_get_cached(
+		&self,
+		url: String,
+		accept: &'static str,
+		mut authorization: Option<String>,
+		mut cache_key: CacheKey,
+	) -> Result<HttpResponse, FnError> {
 		let mut cached = self
 			.etag_cache
 			.lock()
@@ -349,7 +474,7 @@ impl<H: Http> Inner<H> {
 
 		let make_request = |auth: Option<String>, if_none_match: Option<String>| HttpRequest {
 			method: HttpMethod::Get,
-			url: url.to_owned(),
+			url: url.clone(),
 			authorization: auth,
 			idempotency_key: None,
 			if_none_match,
@@ -374,9 +499,9 @@ impl<H: Http> Inner<H> {
 			};
 			if renewed {
 				authorization = self.authorization().await?;
-				auth_gen = AUTH_GENERATION.load(Ordering::SeqCst);
+				let auth_gen = AUTH_GENERATION.load(Ordering::SeqCst);
 				cache_key = CacheKey {
-					url: url.to_owned(),
+					url: url.clone(),
 					accept,
 					auth_gen,
 					auth_hash: auth_hash(authorization.as_deref()),
@@ -434,7 +559,7 @@ impl<H: Http> Inner<H> {
 		body: bytes::Bytes,
 		idempotency_key: Option<String>,
 	) -> Result<HttpResponse, FnError> {
-		let url = format!("{}{}/{}", self.origin, self.path, name);
+		let url = self.endpoint_url(name);
 		// Keep v1's receipt-backed retries. Explicit generations are sent once,
 		// even if the server drops the answer after committing a write.
 		let attempts = if idempotency_key.is_some() && self.protocol.is_none() {
@@ -470,13 +595,12 @@ impl<H: Http> Inner<H> {
 		}
 	}
 
-	async fn call(
+	async fn call_json_bytes(
 		&self,
 		name: &'static str,
-		arguments: Value,
+		body: bytes::Bytes,
 		idempotency_key: Option<String>,
 	) -> Result<Value, FnError> {
-		let body = bytes::Bytes::from(arguments.to_string().into_bytes());
 		let response = self
 			.send_with_retries(
 				name,
@@ -489,24 +613,51 @@ impl<H: Http> Inner<H> {
 		decode(&response)
 	}
 
-	async fn call_query(&self, name: &'static str, arguments: Value) -> Result<Value, FnError> {
-		let base = format!("{}{}/{}", self.origin, self.path, name);
-		let url = if arguments.as_object().is_some_and(serde_json::Map::is_empty) {
-			base
+	async fn call(
+		&self,
+		name: &'static str,
+		arguments: Value,
+		idempotency_key: Option<String>,
+	) -> Result<Value, FnError> {
+		let body = bytes::Bytes::from(arguments.to_string().into_bytes());
+		self.call_json_bytes(name, body, idempotency_key).await
+	}
+
+	async fn call_query(
+		self: &Arc<Self>,
+		name: &'static str,
+		arguments: Value,
+	) -> Result<Value, FnError> {
+		if self.post_only.load(Ordering::Relaxed) {
+			return self.call(name, arguments, None).await;
+		}
+
+		let base = self.endpoint_url(name);
+		let (url, serialized) = if arguments.as_object().is_some_and(serde_json::Map::is_empty) {
+			(base, None)
 		} else {
 			let json = arguments.to_string();
 			let encoded = percent_encoding::utf8_percent_encode(&json, QUERY_ENCODE_SET);
-			format!("{base}?input={encoded}")
+			(format!("{base}?input={encoded}"), Some(json))
 		};
 
 		if url.len() > MAX_GET_URL_BYTES {
-			return self.call(name, arguments, None).await;
+			let body = match serialized {
+				Some(json) => bytes::Bytes::from(json.into_bytes()),
+				None => bytes::Bytes::from_static(b"{}"),
+			};
+			return self.call_json_bytes(name, body, None).await;
 		}
 
 		let response = self.send_get_cached(&url, crate::JSON_CONTENT_TYPE).await?;
 		if response.status == 405 {
-			// Older POST-only server: fall back transparently without failing.
-			return self.call(name, arguments, None).await;
+			// Older POST-only server: remember and fall back transparently without failing.
+			self.post_only.store(true, Ordering::Relaxed);
+			let body = match serialized {
+				Some(json) => bytes::Bytes::from(json.into_bytes()),
+				None => bytes::Bytes::from_static(b"{}"),
+			};
+			return self.call_json_bytes(name, body, None).await;
 		}
 
 		decode(&response)
@@ -532,13 +683,21 @@ impl<H: Http> Inner<H> {
 	}
 
 	async fn call_wire_query(
-		&self,
+		self: &Arc<Self>,
 		name: &'static str,
 		arguments: bytes::Bytes,
 	) -> Result<bytes::Bytes, FnError> {
-		let base = format!("{}{}/{}", self.origin, self.path, name);
-		let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&arguments);
-		let url = format!("{base}?w={encoded}");
+		if self.post_only.load(Ordering::Relaxed) {
+			return self.call_wire(name, arguments, None).await;
+		}
+
+		let base = self.endpoint_url(name);
+		let url = if arguments.is_empty() {
+			base
+		} else {
+			let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&arguments);
+			format!("{base}?w={encoded}")
+		};
 
 		if url.len() > MAX_GET_URL_BYTES {
 			return self.call_wire(name, arguments, None).await;
@@ -548,6 +707,7 @@ impl<H: Http> Inner<H> {
 			.send_get_cached(&url, self.transport.accept_header())
 			.await?;
 		if response.status == 405 {
+			self.post_only.store(true, Ordering::Relaxed);
 			return self.call_wire(name, arguments, None).await;
 		}
 
@@ -641,5 +801,230 @@ impl Http for Unreachable {
 			 browser, `guest` for a native app, or `server` with a database for server rendering"
 				.to_owned(),
 		))))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::collections::VecDeque;
+	use std::sync::atomic::AtomicUsize;
+
+	use serde_json::json;
+
+	use super::*;
+
+	type DelayedAnswer = (Duration, Result<HttpResponse, FnError>);
+
+	#[derive(Clone, Default)]
+	struct DelayedScript {
+		answers: Arc<Mutex<VecDeque<DelayedAnswer>>>,
+		sent: Arc<Mutex<Vec<HttpRequest>>>,
+		calls: Arc<AtomicUsize>,
+	}
+
+	impl DelayedScript {
+		fn push(self, delay: Duration, status: u16, body: &str, etag: Option<&str>) -> Self {
+			self.answers.lock().unwrap().push_back((
+				delay,
+				Ok(HttpResponse {
+					status,
+					body: bytes::Bytes::copy_from_slice(body.as_bytes()),
+					etag: etag.map(str::to_owned),
+				}),
+			));
+			self
+		}
+
+		fn sent(&self) -> Vec<HttpRequest> {
+			self.sent.lock().unwrap().clone()
+		}
+	}
+
+	impl Http for DelayedScript {
+		fn send(&self, request: HttpRequest) -> BoxFuture<'static, Result<HttpResponse, FnError>> {
+			self.calls.fetch_add(1, Ordering::SeqCst);
+			self.sent.lock().unwrap().push(request);
+			let (delay, answer) = self
+				.answers
+				.lock()
+				.unwrap()
+				.pop_front()
+				.expect("a scripted HTTP answer");
+			Box::pin(async move {
+				if !delay.is_zero() {
+					tokio::time::sleep(delay).await;
+				}
+				answer
+			})
+		}
+	}
+
+	#[tokio::test]
+	async fn post_only_origin_is_remembered_after_405_for_json_and_wire_queries() {
+		let script = DelayedScript::default()
+			.push(Duration::ZERO, 405, "", None)
+			.push(Duration::ZERO, 200, "\"first\"", None)
+			.push(Duration::ZERO, 200, "\"second\"", None)
+			.push(Duration::ZERO, 200, "wire-ok", None);
+		let client = Remote::new(
+			ClientConfig::new().origin("https://legacy.example"),
+			NonZeroU32::MIN,
+			script.clone(),
+		);
+
+		assert_eq!(
+			client.call_query("notes", json!({ "n": 1 })).await.unwrap(),
+			json!("first")
+		);
+		assert_eq!(
+			client.call_query("notes", json!({ "n": 2 })).await.unwrap(),
+			json!("second")
+		);
+		assert_eq!(
+			client
+				.call_wire_query("notes", bytes::Bytes::from_static(b"abc"))
+				.await
+				.unwrap(),
+			bytes::Bytes::from_static(b"wire-ok")
+		);
+
+		let sent = script.sent();
+		assert_eq!(sent.len(), 4, "subsequent queries must skip GET after 405");
+		assert_eq!(sent[0].method, HttpMethod::Get);
+		assert_eq!(sent[1].method, HttpMethod::Post);
+		assert_eq!(sent[1].body.as_ref(), br#"{"n":1}"#);
+		assert_eq!(sent[2].method, HttpMethod::Post);
+		assert_eq!(sent[2].body.as_ref(), br#"{"n":2}"#);
+		assert_eq!(sent[3].method, HttpMethod::Post);
+
+		// Wire 405 also marks the remote POST-only.
+		let wire_script = DelayedScript::default()
+			.push(Duration::ZERO, 405, "", None)
+			.push(Duration::ZERO, 200, "w1", None)
+			.push(Duration::ZERO, 200, "w2", None);
+		let wire_client = Remote::new(
+			ClientConfig::new()
+				.origin("https://legacy-wire.example")
+				.wire(),
+			NonZeroU32::MIN,
+			wire_script.clone(),
+		);
+		assert_eq!(
+			wire_client
+				.call_wire_query("items", bytes::Bytes::new())
+				.await
+				.unwrap(),
+			bytes::Bytes::from_static(b"w1")
+		);
+		assert_eq!(
+			wire_client
+				.call_wire_query("items", bytes::Bytes::new())
+				.await
+				.unwrap(),
+			bytes::Bytes::from_static(b"w2")
+		);
+		let sent = wire_script.sent();
+		assert_eq!(sent.len(), 3);
+		assert_eq!(sent[0].method, HttpMethod::Get);
+		assert_eq!(sent[0].url, "https://legacy-wire.example/rpc/items");
+		assert_eq!(sent[1].method, HttpMethod::Post);
+		assert_eq!(sent[2].method, HttpMethod::Post);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn concurrent_identical_get_queries_share_one_in_flight_request() {
+		let script = DelayedScript::default()
+			.push(
+				Duration::from_millis(50),
+				200,
+				r#"["alpha","beta"]"#,
+				Some("W/\"v1\""),
+			)
+			.push(Duration::ZERO, 304, "", Some("W/\"v1\""));
+		let client = Remote::new(
+			ClientConfig::new().origin("https://api.example"),
+			NonZeroU32::MIN,
+			script.clone(),
+		);
+
+		let (r1, r2, r3, r4, r5) = tokio::join!(
+			client.call_query("feed", json!({ "limit": 20 })),
+			client.call_query("feed", json!({ "limit": 20 })),
+			client.call_query("feed", json!({ "limit": 20 })),
+			client.call_query("feed", json!({ "limit": 20 })),
+			client.call_query("feed", json!({ "limit": 20 })),
+		);
+		let expected = json!(["alpha", "beta"]);
+		for result in [r1, r2, r3, r4, r5] {
+			assert_eq!(result.unwrap(), expected);
+		}
+		assert_eq!(
+			script.calls.load(Ordering::SeqCst),
+			1,
+			"five concurrent identical GET queries must fire one HTTP request"
+		);
+
+		// Once settled, the next sequential call revalidates with If-None-Match.
+		let next = client
+			.call_query("feed", json!({ "limit": 20 }))
+			.await
+			.unwrap();
+		assert_eq!(next, expected);
+		let sent = script.sent();
+		assert_eq!(sent.len(), 2);
+		assert_eq!(sent[1].if_none_match.as_deref(), Some("W/\"v1\""));
+	}
+
+	#[tokio::test]
+	async fn wire_query_omits_query_param_when_arguments_empty() {
+		let script = DelayedScript::default()
+			.push(Duration::ZERO, 200, "empty", None)
+			.push(Duration::ZERO, 200, "nonempty", None);
+		let client = Remote::new(
+			ClientConfig::new().origin("https://wire.example").wire(),
+			NonZeroU32::MIN,
+			script.clone(),
+		);
+
+		client
+			.call_wire_query("ping", bytes::Bytes::new())
+			.await
+			.unwrap();
+		client
+			.call_wire_query("ping", bytes::Bytes::from_static(b"\x01\x02"))
+			.await
+			.unwrap();
+
+		let sent = script.sent();
+		assert_eq!(sent[0].url, "https://wire.example/rpc/ping");
+		assert_eq!(sent[1].url, "https://wire.example/rpc/ping?w=AQI");
+	}
+
+	#[tokio::test]
+	async fn dynamic_active_origin_updates_http_requests_across_failover() {
+		let script = DelayedScript::default()
+			.push(Duration::ZERO, 200, "1", None)
+			.push(Duration::ZERO, 200, "2", None);
+		let active_origin = Arc::new(RwLock::new(Some("https://lan.local:4242/".to_owned())));
+		let client = Remote::with_active_origin(
+			ClientConfig::new().origin("https://fallback.example"),
+			NonZeroU32::MIN,
+			script.clone(),
+			Some(Arc::clone(&active_origin)),
+		);
+
+		assert_eq!(
+			client.call_query("count", json!({})).await.unwrap(),
+			json!(1)
+		);
+		*active_origin.write().unwrap() = Some("https://public.example".to_owned());
+		assert_eq!(
+			client.call("bump", json!({}), Key::None).await.unwrap(),
+			json!(2)
+		);
+
+		let sent = script.sent();
+		assert_eq!(sent[0].url, "https://lan.local:4242/rpc/count");
+		assert_eq!(sent[1].url, "https://public.example/rpc/bump");
 	}
 }

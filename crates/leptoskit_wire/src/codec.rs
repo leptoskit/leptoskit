@@ -457,9 +457,10 @@ pub fn from_bytes_with<T: DeserializeOwned>(
 		} else {
 			let (table, root_ty) =
 				crate::direct_de::SchemaTableRef::decode_with_root(&mut bcur, limits)?;
+			let owned_cache = core::cell::OnceCell::new();
 
 			crate::direct_de::deserialize_direct(
-				crate::direct_de::SchemaView::Borrowed(&table),
+				crate::direct_de::SchemaView::Borrowed(&table, &owned_cache),
 				root_ty,
 				&mut bcur,
 				limits,
@@ -590,8 +591,7 @@ pub fn to_json_value_with(
 ) -> Result<serde_json::Value> {
 	let frame = decode_frame(bytes, external_schema, limits)?;
 	let mut cur = crate::column::ColCursor::for_col(&frame.root);
-	let dv = crate::column::extract_dyn_row(&frame.root, &mut cur);
-	Ok(dv.to_json())
+	Ok(crate::column::extract_json_row(&frame.root, &mut cur))
 }
 
 /// Encodes an untyped `serde_json::Value` into a self-describing LKW v1 frame
@@ -740,7 +740,7 @@ impl SchemaCache {
 			return Ok(frame);
 		}
 
-		let schema = Schema::new(table, root)?;
+		let schema = Schema::from_fingerprint(table, root, fingerprint);
 		let mut full =
 			Vec::with_capacity(header_len + self.scratch.len() + (buf.len() - header_len));
 		full.resize(header_len, 0);
@@ -803,5 +803,88 @@ impl SchemaCache {
 		bcur.finish()?;
 		self.insert_entry(embedded);
 		Ok(value)
+	}
+
+	/// Encodes a `serde_json::Value` using full columnar Struct-of-Arrays
+	/// encoding, embedding the `SchemaTable` only on first sight and omitting
+	/// it on every subsequent frame with the same schema fingerprint.
+	#[cfg(feature = "json")]
+	pub fn encode_json_value(
+		&mut self,
+		value: &serde_json::Value,
+		mut options: Options,
+	) -> Result<Vec<u8>> {
+		let col = crate::ser::json_value_to_column(value);
+		let mut table = SchemaTable::new();
+		let root = col.infer_type(&mut table);
+
+		self.scratch.clear();
+		table.encode(&mut self.scratch);
+		write_uvarint(&mut self.scratch, u64::from(root));
+		let fingerprint = xxhash_rust::xxh3::xxh3_64(&self.scratch);
+		options.include_schema_hash = true;
+
+		let header_len = 10usize;
+		if self.by_fingerprint.contains_key(&fingerprint) {
+			let mut buf = Vec::with_capacity(header_len + 64);
+			buf.resize(header_len, 0);
+			encode_root(&mut buf, &col);
+			let frame = finish_frame_in_place(buf, header_len, false, Some(fingerprint), options)?;
+			self.touch(fingerprint);
+			return Ok(frame);
+		}
+
+		let schema = Schema::from_fingerprint(table, root, fingerprint);
+		let mut buf = Vec::with_capacity(header_len + self.scratch.len() + 64);
+		buf.resize(header_len, 0);
+		buf.extend_from_slice(&self.scratch);
+		encode_root(&mut buf, &col);
+		let frame = finish_frame_in_place(buf, header_len, true, Some(fingerprint), options)?;
+		self.insert_entry(schema);
+		Ok(frame)
+	}
+
+	/// Decodes a frame produced by [`Self::encode_json_value`] or
+	/// [`from_json_value`] directly into a `serde_json::Value`, caching newly
+	/// observed schemas for subsequent schema-reference frames.
+	#[cfg(feature = "json")]
+	pub fn decode_json_value(
+		&mut self,
+		bytes: &[u8],
+		limits: &Limits,
+	) -> Result<serde_json::Value> {
+		let (hdr, body) = decode_header_and_body(bytes, limits)?;
+		let mut bcur = Cursor::new(body.as_slice());
+
+		if !hdr.self_describing {
+			let hash = hdr.wire_hash.ok_or(Error::MissingExternalSchema)?;
+			let root = {
+				let ext = self
+					.by_fingerprint
+					.get(&hash)
+					.ok_or(Error::MissingExternalSchema)?;
+				let root = decode_root(&ext.table, ext.root, &mut bcur, limits)?;
+				bcur.finish()?;
+				root
+			};
+			self.touch(hash);
+			let mut cur = crate::column::ColCursor::for_col(&root);
+			return Ok(crate::column::extract_json_row(&root, &mut cur));
+		}
+
+		let embedded = Schema::decode(&mut bcur, limits)?;
+		if let Some(expected) = hdr.wire_hash
+			&& embedded.fingerprint != expected
+		{
+			return Err(Error::SchemaMismatch {
+				expected,
+				actual: embedded.fingerprint,
+			});
+		}
+		let root = decode_root(&embedded.table, embedded.root, &mut bcur, limits)?;
+		bcur.finish()?;
+		self.insert_entry(embedded);
+		let mut cur = crate::column::ColCursor::for_col(&root);
+		Ok(crate::column::extract_json_row(&root, &mut cur))
 	}
 }
