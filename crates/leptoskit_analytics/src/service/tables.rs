@@ -335,6 +335,58 @@ pub struct Dashboard {
 	pub updated_at: Timestamp,
 }
 
+/// Crashes with the same cause, counted together. Rows are few: the service
+/// keeps at most [`Config::max_issues`](super::crash_store::Config).
+#[table(name = "crash_issues", index(last_seen))]
+pub struct CrashIssue {
+	/// A hash of what the crashes have in common.
+	#[db(key)]
+	pub id: Uuid,
+	/// Whether the app's own server reported it, which nobody else can.
+	pub server: bool,
+	/// [`Kind`](crate::crash::Kind), as text.
+	#[db(max_len = 20)]
+	pub kind: String,
+	#[db(max_len = 64)]
+	pub error: String,
+	/// The line or the function to look at first.
+	#[db(max_len = 200)]
+	pub culprit: String,
+	/// `open`, `resolved`, or `ignored`.
+	#[db(max_len = 20)]
+	pub status: String,
+	pub first_seen: Timestamp,
+	pub last_seen: Timestamp,
+	#[db(max_len = 40)]
+	pub first_version: String,
+	/// The newest version it happened in.
+	#[db(max_len = 40)]
+	pub last_version: String,
+	/// How many visits it happened in.
+	pub sessions: i64,
+	/// How many times it happened.
+	pub times: i64,
+	/// The version it was fixed in: a crash in a newer one opens it again.
+	#[db(max_len = 40)]
+	pub resolved_version: Option<String>,
+	pub resolved_at: Option<Timestamp>,
+	pub reopened_at: Option<Timestamp>,
+}
+
+/// The newest reports of each issue.
+#[table(name = "crash_reports", index(issue_id, at), index(at))]
+pub struct CrashReport {
+	/// Made by the client, so a report sent twice is stored once.
+	#[db(key)]
+	pub id: Uuid,
+	pub issue_id: Uuid,
+	/// The visit, which nothing links to a person.
+	pub session: Uuid,
+	pub at: Timestamp,
+	/// The [`Report`](crate::crash::Report), as its JSON.
+	pub report: String,
+}
+
 leptoskit_db::export_schema!();
 
 /// Every migration, embedded for the service to apply when it starts.

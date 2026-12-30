@@ -10,10 +10,15 @@
 //! Both validate on the request's task ([`accept`]), queue the rows, and
 //! answer once the batch writer has committed them ([`ingest`]).
 //!
+//! Crash reports come in on their own, at `POST v1/crashes`, which takes
+//! [`crash::Report`](crate::crash::Report)s and nothing else
+//! ([`crash_store`]).
+//!
 //! With only the `ops` feature, this module is the service's reads: the
-//! operations in [`query`] and [`read`] and the views they answer with,
-//! for a caller such as the admin or the app's own server. Their bodies,
-//! and the rest of the service, come with the `service` feature.
+//! operations in [`query`], [`read`], and [`crashes`] and the views they
+//! answer with, for a caller such as the admin or the app's own server.
+//! Their bodies, and the rest of the service, come with the `service`
+//! feature.
 
 #[cfg(feature = "service")]
 pub mod accept;
@@ -21,6 +26,9 @@ pub mod accept;
 pub mod catalogue;
 #[cfg(feature = "service")]
 pub mod channel;
+#[cfg(feature = "service")]
+pub mod crash_store;
+pub mod crashes;
 #[cfg(feature = "service")]
 pub mod groups;
 

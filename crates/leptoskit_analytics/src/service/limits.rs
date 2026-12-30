@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::time::Instant;
 
@@ -41,7 +42,7 @@ struct Bucket {
 /// seen once don't hold memory forever.
 const SWEEP_AT: usize = 100_000;
 
-/// Token buckets by `distinct_id`.
+/// Token buckets by sender, such as a `distinct_id`.
 pub struct Limiter {
 	rate: Rate,
 	buckets: Mutex<HashMap<String, Bucket>>,
@@ -58,6 +59,21 @@ impl Limiter {
 	/// Removes from `rows` those over their `distinct_id`'s limit at `now`,
 	/// and returns how many it removed.
 	pub fn admit(&self, rows: &mut Vec<Row>, now: Instant) -> u32 {
+		let mut buckets = self.buckets(now);
+		let before = rows.len();
+		rows.retain(|row| {
+			row.source == Source::Server || self.take_from(&mut buckets, &row.distinct_id, now)
+		});
+		(before - rows.len()) as u32
+	}
+
+	/// Whether `sender` is within its limit at `now`, counting this once.
+	pub fn take(&self, sender: &str, now: Instant) -> bool {
+		self.take_from(&mut self.buckets(now), sender, now)
+	}
+
+	/// The buckets, without the refilled ones once there are too many.
+	fn buckets(&self, now: Instant) -> MutexGuard<'_, HashMap<String, Bucket>> {
 		let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
 
 		if buckets.len() > SWEEP_AT {
@@ -65,27 +81,24 @@ impl Limiter {
 			buckets.retain(|_, bucket| now.duration_since(bucket.at).as_secs_f64() < full);
 		}
 
-		let before = rows.len();
-		rows.retain(|row| {
-			if row.source == Source::Server {
-				return true;
-			}
+		buckets
+	}
 
-			let bucket = buckets.entry(row.distinct_id.clone()).or_insert(Bucket {
-				tokens: self.rate.burst,
-				at: now,
-			});
-			let refill = now.duration_since(bucket.at).as_secs_f64() * self.rate.per_second;
-			bucket.tokens = (bucket.tokens + refill).min(self.rate.burst);
-			bucket.at = now;
-			if bucket.tokens >= 1.0 {
-				bucket.tokens -= 1.0;
-				true
-			} else {
-				false
-			}
+	fn take_from(&self, buckets: &mut HashMap<String, Bucket>, sender: &str, now: Instant) -> bool {
+		let bucket = buckets.entry(sender.to_owned()).or_insert(Bucket {
+			tokens: self.rate.burst,
+			at: now,
 		});
-		(before - rows.len()) as u32
+		let refill = now.duration_since(bucket.at).as_secs_f64() * self.rate.per_second;
+		bucket.tokens = (bucket.tokens + refill).min(self.rate.burst);
+		bucket.at = now;
+		let has_token = bucket.tokens >= 1.0;
+
+		if has_token {
+			bucket.tokens -= 1.0;
+		}
+
+		has_token
 	}
 }
 

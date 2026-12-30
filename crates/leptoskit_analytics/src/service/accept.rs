@@ -377,6 +377,12 @@ fn row(
 		return Err("invalid_name");
 	}
 
+	// Other libraries send crashes as an event with the error's message, which
+	// can say what someone was doing. `v1/crashes` takes them without it.
+	if name == "$exception" {
+		return Err("crash_reports_only");
+	}
+
 	if !valid_name(&distinct_id) {
 		return Err("invalid_distinct_id");
 	}

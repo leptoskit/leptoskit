@@ -22,6 +22,7 @@
 //! `docs/agents/analytics-service.md`.
 
 pub mod client;
+pub mod crash;
 #[cfg(feature = "insights")]
 pub mod query;
 pub mod wire;
