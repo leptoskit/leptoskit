@@ -86,24 +86,24 @@ Every `lk cloud` subcommand accepts `--json`, `--url <origin>`, `--org <slug>`, 
 
 <!-- {=cloudCommands} -->
 
-| Command                                                         | What it does                                                                                                  |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `lk cloud login` / `logout` / `whoami`                          | Authenticate with the control plane (device code) and inspect current identity and organizations              |
-| `lk cloud launch`                                               | Create, link, preview cost, and ship the first deployment in one step                                         |
-| `lk cloud project ...` / `lk cloud link <slug>`                 | Manage projects or bind `leptoskit.toml` to an existing cloud project                                         |
-| `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`    | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                        |
-| `lk cloud deployments` / `rollback` / `cancel`                  | List recent deployments, roll back to an earlier one, or stop one that is still queued or building            |
-| `lk cloud env ...`                                              | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                     |
-| `lk cloud preview ...`                                          | Run each pull request's version of the app at its own address (`setup`, `deploy`, `remove`)                   |
-| `lk cloud var ...` / `lk cloud secret ...`                      | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`)     |
-| `lk cloud domain ...`                                           | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                    |
-| `lk cloud db ...`                                               | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)       |
-| `lk cloud notifications` / `lk cloud users ...`                 | Inspect hosted notifications and manage hosted app users                                                      |
-| `lk cloud test ...`                                             | Configure per-environment Test & Seeding MCP, mint environment-bound test tokens, and print MCP client config |
-| `lk cloud publish` / `lk cloud publications`                    | Build and upload store artifacts on a remote build worker using environment secrets                           |
-| `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing                   |
-| `lk cloud invite redeem <code>` / `lk cloud waitlist join`      | Redeem an operator invite code or join an invite-only cloud's waitlist                                        |
-| `lk cloud token ...` / `lk cloud org ...` / `lk cloud open`     | Create scoped CI tokens, manage organizations, or open the live HTTPS URL in a browser                        |
+| Command                                                                | What it does                                                                                                  |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `lk cloud login` / `logout` / `whoami`                                 | Authenticate with the control plane (device code) and inspect current identity and organizations              |
+| `lk cloud launch`                                                      | Create, link, preview cost, and ship the first deployment in one step                                         |
+| `lk cloud project ...` / `lk cloud link <slug>`                        | Manage projects or bind `leptoskit.toml` to an existing cloud project                                         |
+| `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`           | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                        |
+| `lk cloud deployments` / `rollback` / `cancel`                         | List recent deployments, roll back to an earlier one, or stop one that is still queued or building            |
+| `lk cloud env ...`                                                     | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                     |
+| `lk cloud preview ...`                                                 | Run each pull request's version of the app at its own address (`setup`, `deploy`, `remove`)                   |
+| `lk cloud var ...` / `lk cloud secret ...`                             | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`)     |
+| `lk cloud domain ...`                                                  | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                    |
+| `lk cloud db ...`                                                      | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)       |
+| `lk cloud notifications` / `notifications test` / `lk cloud users ...` | Inspect hosted notifications, send a test to your own devices, and manage hosted app users                    |
+| `lk cloud test ...`                                                    | Configure per-environment Test & Seeding MCP, mint environment-bound test tokens, and print MCP client config |
+| `lk cloud publish` / `lk cloud publications`                           | Build and upload store artifacts on a remote build worker using environment secrets                           |
+| `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate`        | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing                   |
+| `lk cloud invite redeem <code>` / `lk cloud waitlist join`             | Redeem an operator invite code or join an invite-only cloud's waitlist                                        |
+| `lk cloud token ...` / `lk cloud org ...` / `lk cloud open`            | Create scoped CI tokens, manage organizations, or open the live HTTPS URL in a browser                        |
 
 <!-- {/cloudCommands} -->
 
@@ -211,6 +211,25 @@ Database: ntf_0a1b2c3d4e5f60718293a4b5c6d7e8f9
 Web push needs no setup: each environment gets a signing key of its own, and your web app [asks the service for the public half](notifications/push-setup.md#web-push-on-leptoskit-cloud).
 
 A provider that is only half set up, such as an APNs key without its team ID, is off until you fix it, and gets a line of its own saying what is missing. The inbox and the other providers keep working. Its database isn't backed up on a schedule yet.
+
+To see a push arrive, send yourself one:
+
+```sh
+lk cloud notifications test
+lk cloud notifications test -e staging
+```
+
+```text
+ok      LeptosKit Cloud serves this app's notifications
+ok      You have an account in the app
+ok      The notifications service took the test
+ok      You have a device with notifications on
+ok      A push provider took the push
+  Browser: sent
+  Apple device: not sent: its registration has ended: open the app on it and turn notifications on again
+```
+
+It goes to your own devices and never to anyone else's. Sign in to the app with an address you have confirmed on LeptosKit Cloud, and turn notifications on there first. When something is wrong, the list stops at the step that failed and says what to do, and the command fails. The text is always the same and shows nothing from your app. You need to be allowed to manage the app's users, and an API token can't send one. Each push a provider takes counts like any other.
 
 Each push a provider accepts counts toward the `notification_pushes` line of `lk cloud usage`, over all of an organisation's projects. Every plan includes a monthly allowance of them, and a paid plan pays per 1,000 beyond it. On Hobby, pushes stop for the rest of the month once the allowance is used: `lk cloud notifications` says `Pushes are paused`, each push that would have gone out is kept as skipped with the reason `paused`, and everything else, the inbox and its live updates included, keeps working. Pushes start again on the first of the next month (UTC), or within a couple of minutes of the organisation moving to a paid plan. The few a service sends in the couple of minutes before it stops are free, up to the allowance again.
 

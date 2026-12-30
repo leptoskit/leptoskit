@@ -630,12 +630,35 @@ pub(super) fn db(command: &DbCommand, args: &CloudArgs, context: &Context) -> Re
 	}
 }
 
-pub(super) fn notifications(args: &CloudArgs, context: &Context) -> Result<Value> {
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum NotificationsCommand {
+	/// Sends a test notification to your own devices, and says which step
+	/// failed if none got it. It goes to the account in the app that has
+	/// your confirmed LeptosKit Cloud address, and to nobody else.
+	Test,
+}
+
+pub(super) fn notifications(
+	command: Option<&NotificationsCommand>,
+	args: &CloudArgs,
+	context: &Context,
+) -> Result<Value> {
 	let Target {
 		organization,
 		project,
 		environment,
 	} = Target::of(args, context)?;
+
+	if let Some(NotificationsCommand::Test) = command {
+		return value(context.client.test_notification(
+			leptoskit_cloud::notifications::TestNotification {
+				organization,
+				project,
+				environment,
+			},
+		)?);
+	}
+
 	value(
 		context
 			.client
@@ -746,6 +769,81 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 	}
 
 	lines.join("\n")
+}
+
+/// The steps of a test notification in the order they happen, as the cloud
+/// names each and as a person reads it.
+const TEST_STEPS: [(&str, &str); 5] = [
+	("service", "LeptosKit Cloud serves this app's notifications"),
+	("account", "You have an account in the app"),
+	("send", "The notifications service took the test"),
+	("device", "You have a device with notifications on"),
+	("provider", "A push provider took the push"),
+];
+
+/// `lk cloud notifications test` for a person: each step it passed, the one
+/// that failed and what to do about it, and each device.
+pub(super) fn notification_test_text(result: &Value) -> String {
+	let failed = result["failed"]["step"].as_str();
+	let mut lines = Vec::new();
+
+	for (step, text) in TEST_STEPS {
+		if failed != Some(step) {
+			lines.push(format!("ok      {text}"));
+			continue;
+		}
+
+		lines.push(format!("failed  {text}"));
+		lines.push(format!(
+			"        {}",
+			super::printable(result["failed"]["reason"].as_str().unwrap_or_default())
+		));
+		break;
+	}
+
+	for device in result["devices"].as_array().into_iter().flatten() {
+		let platform = match device["platform"].as_str().unwrap_or_default() {
+			"apns" => "Apple device".to_owned(),
+			"fcm" => "Android device".to_owned(),
+			"web_push" => "Browser".to_owned(),
+			other => super::printable(other),
+		};
+		let outcome = if device["accepted"] == true {
+			"sent".to_owned()
+		} else {
+			format!(
+				"not sent: {}",
+				super::printable(device["reason"].as_str().unwrap_or_default())
+			)
+		};
+		lines.push(format!("  {platform}: {outcome}"));
+	}
+
+	if failed.is_none() {
+		lines.push(
+			"If nothing shows on the device, look at its own settings: notifications for the app \
+			 or the browser, and Do Not Disturb or Focus."
+				.to_owned(),
+		);
+	}
+
+	lines.join("\n")
+}
+
+/// An error for a test notification that reached no device, so a script
+/// sees it; what failed is printed already.
+pub(super) fn notification_test_outcome(args: &CloudArgs, result: &Value) -> Result<()> {
+	let tested = matches!(
+		args.command,
+		super::CloudCommand::Notifications {
+			command: Some(NotificationsCommand::Test)
+		}
+	);
+	anyhow::ensure!(
+		!tested || result["failed"].is_null(),
+		"The test notification reached none of your devices."
+	);
+	Ok(())
 }
 
 /// Human-readable formatting for `lk cloud env wake`.

@@ -1033,6 +1033,10 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		"notifications",
 		Requirement::Project(Permission::ViewProjects),
 	),
+	(
+		"test_notification",
+		Requirement::Project(Permission::ManageUsers),
+	),
 	("domains", Requirement::Project(Permission::ViewProjects)),
 	(
 		"attach_domain",

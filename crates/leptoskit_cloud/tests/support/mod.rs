@@ -21,6 +21,7 @@ pub mod invites;
 pub mod leaving;
 pub mod limits;
 pub mod merging;
+pub mod notification_test;
 pub mod notifications;
 pub mod organizations;
 pub mod pictures;

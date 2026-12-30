@@ -3466,7 +3466,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month",
+          "summary": "Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month. `test` sends one to your own devices",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -3474,7 +3474,27 @@
               " ",
               "="
             ]
-          }
+          },
+          "commands": [
+            {
+              "path": [
+                "cloud",
+                "notifications",
+                "test"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Sends a test notification to your own devices, and says which step failed if none got it. It goes to the account in the app that has your confirmed LeptosKit Cloud address, and to nobody else",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              }
+            }
+          ]
         },
         {
           "path": [

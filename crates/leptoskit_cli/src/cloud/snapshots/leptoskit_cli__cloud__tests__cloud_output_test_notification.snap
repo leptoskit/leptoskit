@@ -1,0 +1,11 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args, &output)"
+---
+ok      LeptosKit Cloud serves this app's notifications
+ok      You have an account in the app
+ok      The notifications service took the test
+ok      You have a device with notifications on
+ok      A push provider took the push
+  Browser: sent
+If nothing shows on the device, look at its own settings: notifications for the app or the browser, and Do Not Disturb or Focus.

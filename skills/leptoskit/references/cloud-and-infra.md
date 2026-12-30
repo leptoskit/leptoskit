@@ -41,24 +41,24 @@ lk cloud logs --follow
 
 <!-- {=cloudCommands} -->
 
-| Command                                                         | What it does                                                                                                  |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `lk cloud login` / `logout` / `whoami`                          | Authenticate with the control plane (device code) and inspect current identity and organizations              |
-| `lk cloud launch`                                               | Create, link, preview cost, and ship the first deployment in one step                                         |
-| `lk cloud project ...` / `lk cloud link <slug>`                 | Manage projects or bind `leptoskit.toml` to an existing cloud project                                         |
-| `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`    | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                        |
-| `lk cloud deployments` / `rollback` / `cancel`                  | List recent deployments, roll back to an earlier one, or stop one that is still queued or building            |
-| `lk cloud env ...`                                              | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                     |
-| `lk cloud preview ...`                                          | Run each pull request's version of the app at its own address (`setup`, `deploy`, `remove`)                   |
-| `lk cloud var ...` / `lk cloud secret ...`                      | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`)     |
-| `lk cloud domain ...`                                           | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                    |
-| `lk cloud db ...`                                               | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)       |
-| `lk cloud notifications` / `lk cloud users ...`                 | Inspect hosted notifications and manage hosted app users                                                      |
-| `lk cloud test ...`                                             | Configure per-environment Test & Seeding MCP, mint environment-bound test tokens, and print MCP client config |
-| `lk cloud publish` / `lk cloud publications`                    | Build and upload store artifacts on a remote build worker using environment secrets                           |
-| `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing                   |
-| `lk cloud invite redeem <code>` / `lk cloud waitlist join`      | Redeem an operator invite code or join an invite-only cloud's waitlist                                        |
-| `lk cloud token ...` / `lk cloud org ...` / `lk cloud open`     | Create scoped CI tokens, manage organizations, or open the live HTTPS URL in a browser                        |
+| Command                                                                | What it does                                                                                                  |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `lk cloud login` / `logout` / `whoami`                                 | Authenticate with the control plane (device code) and inspect current identity and organizations              |
+| `lk cloud launch`                                                      | Create, link, preview cost, and ship the first deployment in one step                                         |
+| `lk cloud project ...` / `lk cloud link <slug>`                        | Manage projects or bind `leptoskit.toml` to an existing cloud project                                         |
+| `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`           | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                        |
+| `lk cloud deployments` / `rollback` / `cancel`                         | List recent deployments, roll back to an earlier one, or stop one that is still queued or building            |
+| `lk cloud env ...`                                                     | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                     |
+| `lk cloud preview ...`                                                 | Run each pull request's version of the app at its own address (`setup`, `deploy`, `remove`)                   |
+| `lk cloud var ...` / `lk cloud secret ...`                             | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`)     |
+| `lk cloud domain ...`                                                  | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                    |
+| `lk cloud db ...`                                                      | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)       |
+| `lk cloud notifications` / `notifications test` / `lk cloud users ...` | Inspect hosted notifications, send a test to your own devices, and manage hosted app users                    |
+| `lk cloud test ...`                                                    | Configure per-environment Test & Seeding MCP, mint environment-bound test tokens, and print MCP client config |
+| `lk cloud publish` / `lk cloud publications`                           | Build and upload store artifacts on a remote build worker using environment secrets                           |
+| `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate`        | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing                   |
+| `lk cloud invite redeem <code>` / `lk cloud waitlist join`             | Redeem an operator invite code or join an invite-only cloud's waitlist                                        |
+| `lk cloud token ...` / `lk cloud org ...` / `lk cloud open`            | Create scoped CI tokens, manage organizations, or open the live HTTPS URL in a browser                        |
 
 <!-- {/cloudCommands} -->
 
