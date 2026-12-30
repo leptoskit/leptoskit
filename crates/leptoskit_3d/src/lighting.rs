@@ -643,7 +643,7 @@ pub(crate) struct ModernLightingState {
 }
 
 /// What [`ContactMap::found`] holds in each texel.
-pub(crate) const CONTACT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
+pub(crate) const CONTACT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// How much light what is close to each surface keeps from it, for the meshes to
 /// read. `shader/contact_map.wgsl` says what is in there.
@@ -743,7 +743,7 @@ impl ModernLightingState {
 				crate::gpu::texture_entry(
 					8,
 					wgpu::ShaderStages::FRAGMENT,
-					wgpu::TextureSampleType::Uint,
+					wgpu::TextureSampleType::Float { filterable: false },
 					wgpu::TextureViewDimension::D2,
 				),
 				uniform_entry(9, wgpu::ShaderStages::FRAGMENT, false),

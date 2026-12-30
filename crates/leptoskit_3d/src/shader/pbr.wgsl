@@ -35,6 +35,15 @@ fn surface_reflectance(surface: Surface) -> Reflectance {
 	);
 }
 
+// How much of what the surface reflects from the direction `r` reaches it.
+fn reflection_past(surface: Surface, r: vec3<f32>, v: vec3<f32>, n_dot_v: f32, roughness: f32) -> f32 {
+	if (CONTACT_SHADOWS) {
+		let past = surface.mirrored;
+		return reflection_occlusion(r, v, surface.geo_n, n_dot_v, roughness, past.x) * past.y;
+	}
+	return reflection_occlusion(r, v, surface.geo_n, n_dot_v, roughness, surface.ao);
+}
+
 // `sun` is how much of the sun reaches the surface.
 fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
 	let n = surface.n;
@@ -73,7 +82,7 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32
 	let mirrored = environment_brdf(reflectance.specular, reflectance.edge, roughness, n_dot_v);
 	let reflected = sky_radiance_at(share, r, roughness)
 		* mirrored
-		* reflection_occlusion(r, v, surface.geo_n, n_dot_v, roughness, surface.ao);
+		* reflection_past(surface, r, v, n_dot_v, roughness);
 	var scattered = vec3<f32>(0.0);
 	if (!SKIN) {
 		scattered = reflectance.diffuse * irradiance(n) * sky_left_near(share, n, surface.ao);
@@ -195,7 +204,7 @@ fn shade_extended_pbr(
 	let mirrored = environment_brdf(env_spec_f0, reflectance.edge, roughness, n_dot_v);
 	let reflected = sky_radiance_at(share, r_vec, roughness)
 		* mirrored
-		* reflection_occlusion(r_vec, v, geo_n, n_dot_v, roughness, ao);
+		* reflection_past(surface, r_vec, v, n_dot_v, roughness);
 	let light = irradiance(n);
 	let left = sky_left_near(share, n, ao);
 	var scattered = vec3<f32>(0.0);
@@ -253,7 +262,7 @@ fn shade_extended_pbr(
 		let cc_r_vec = reflect(-v, geo_n);
 		let cc_env = sky_radiance_at(share, cc_r_vec, cc_r)
 			* environment_brdf(vec3<f32>(0.04), 1.0, cc_r, cc_ndv)
-			* reflection_occlusion(cc_r_vec, v, geo_n, cc_ndv, cc_r, ao) * cc * strength;
+			* reflection_past(surface, cc_r_vec, v, cc_ndv, cc_r) * cc * strength;
 		result = result * (1.0 - cc * cc_f_env) + cc_direct + cc_env;
 	}
 

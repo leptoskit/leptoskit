@@ -1,5 +1,11 @@
 // What the passes in `contact_search.wgsl` find, and what they and the meshes
-// read of it. Every texel stands for one pixel in 2 x 2, another in each frame.
+// read of it. Every texel stands for one pixel in 2 x 2, another in each frame. In it are:
+//
+// - x: how far away the surface is, in metres.
+// - y: how much of the sky's light reaches it.
+// - z: how much reaches it of what it mirrors.
+// - w: how many frames those are the mean of, plus half of how much of the sun's light
+//   reaches it.
 
 struct Contact {
 	// xyz: the way to the sun from the viewer, x to the right, y down, and z ahead;
@@ -30,31 +36,6 @@ struct Contact {
 
 // The furthest that anything is told apart from the sky.
 const FURTHEST: f32 = 60000.0;
-
-// The distances of four texels. They fill the high half of each.
-fn distances_in(found: vec4<u32>) -> vec4<f32> {
-	return vec4<f32>(
-		unpack2x16float(found.x).y,
-		unpack2x16float(found.y).y,
-		unpack2x16float(found.z).y,
-		unpack2x16float(found.w).y,
-	);
-}
-
-// How much of the sky's light reaches the surface: 8 bits.
-fn sky_in(found: vec4<u32>) -> vec4<f32> {
-	return vec4<f32>(found & vec4<u32>(255u)) / 255.0;
-}
-
-// How many frames that is the mean of: 3 bits.
-fn frames_in(found: vec4<u32>) -> vec4<f32> {
-	return vec4<f32>((found >> vec4<u32>(8u)) & vec4<u32>(7u));
-}
-
-// How much of the sun's light reaches it: 5 bits.
-fn sun_in(found: vec4<u32>) -> vec4<f32> {
-	return vec4<f32>((found >> vec4<u32>(11u)) & vec4<u32>(31u)) / 31.0;
-}
 
 // The shares of a gather's four texels for a place `part` of the way between them.
 fn gather_shares(part: vec2<f32>) -> vec4<f32> {

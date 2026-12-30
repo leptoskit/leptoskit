@@ -4,7 +4,8 @@
 /// folds of clothes. Without it, whatever stands in the shade seems to float.
 ///
 /// What's close to a surface keeps some of the sky's light from it, and of the light
-/// that a room or a street gives back. It has nothing to do with the sun, whose
+/// that a room or a street gives back. A shiny surface doesn't mirror the sky where
+/// something close is in the way. It has nothing to do with the sun, whose
 /// shadows [`Op::SetShadows`](crate::Op::SetShadows) draws, apart from
 /// [`sun`](Self::sun).
 ///

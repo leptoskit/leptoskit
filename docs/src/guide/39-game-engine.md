@@ -456,12 +456,12 @@ settings.post_process.anti_aliasing = AntiAliasing::OverTime;
 settings.post_process.contact_shadows = Some(ContactShadows::natural());
 ```
 
-Feet now stand on the sand, the inside of a sleeve is dark, and folds, ears, and eyes get their depth.
+Feet now stand on the sand, the inside of a sleeve is dark, and folds, ears, and eyes get their depth. Shiny things stop mirroring the sky where something is in the way: wet stone beside a wall, or a jaw above a neck.
 
 - **`sky`** is how close something has to be to shade a surface, in metres. It's half a metre in `natural()`, the right size for people and what they hold. For a roof high above, [use light probes](#keep-the-sky-from-under-a-roof).
 - **`sun`** is how far each surface looks toward the sun for something in between: 20 cm in `natural()`. It finds shadows that are too small for a shadow map, such as those of wood shavings. With 0, nothing looks.
 
-It costs up to 0.8 ms a frame at 2560×1440 on an M4. In a forest it can even save time, because leaves behind other leaves are no longer lit. Only what's in the picture casts shade, so the underside of a stool stays a little too bright.
+It costs up to 0.9 ms a frame at 2560×1440 on an M4. In a forest it can even save time, because leaves behind other leaves are no longer lit. Only what's in the picture casts shade, so the underside of a stool stays a little too bright.
 
 It needs `AntiAliasing::OverTime`, and works where that does: in a window, and in a browser with WebGPU. Toon and print styles go without it.
 
