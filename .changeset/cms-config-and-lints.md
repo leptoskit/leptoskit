@@ -4,7 +4,7 @@
 "leptoskit_cli": minor
 ---
 
-# `[cms]` configuration, static CMS lint rules, docs, and agent skill
+# Add `[cms]` settings, CMS lint rules, and an agent skill
 
 Adds the `[cms]` configuration table (`mode`, `studio_enabled`, `studio_path`, `space`, `locales`, `default_locale`, `strict_keys`, `[cms.workflow]`, `[cms.media]`, `[cms.cache]` with `default_freshness` / `client_persist` / `loading_delay_ms` / `live_only_slots`, `[cms.environments]`, and `[cms.sites.<name>]`) with full validation and updated JSON Schema contracts (`leptoskit.v0.schema.json`).
 
