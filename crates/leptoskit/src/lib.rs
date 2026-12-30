@@ -32,6 +32,8 @@
 //! - `server` — the Axum server toolkit, with `axum`, `tokio`, `tower`,
 //!   `tower_http`, and `leptoskit_web::axum` re-exported so a deployment
 //!   depends on `leptoskit` alone (the `server` feature);
+//! - `wire` — the schema-aware, adaptive columnar binary wire format (`LKW v1`)
+//!   (the `wire` feature, also enabled by `rpc`);
 //! - `query` — cached, deduplicated async state in the style of React Query:
 //!   queries, infinite queries, and mutations (the `query` feature).
 //! - `aria` — headless accessible components: disclosure, toggle buttons, tabs,
@@ -481,6 +483,10 @@ pub mod rpc {
 	//! client every platform calls them with.
 	pub use leptoskit_rpc::*;
 }
+
+/// Schema-aware, adaptive columnar binary wire format (`LKW v1`).
+#[cfg(feature = "wire")]
+pub use leptoskit_wire as wire;
 
 #[cfg(feature = "use")]
 pub mod hooks {
