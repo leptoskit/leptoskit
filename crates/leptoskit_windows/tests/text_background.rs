@@ -5,6 +5,7 @@
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
+use std::time::Duration;
 
 use leptoskit_native::Color;
 use leptoskit_native::Element;
@@ -224,6 +225,84 @@ fn a_label_shows_a_faded_drawing_behind_it() {
 }
 
 #[test]
+fn a_label_shows_the_picture_behind_it() {
+	let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("behind-a-label.png");
+	image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 255, 255]))
+		.save(&file)
+		.unwrap();
+	let source = file.to_str().unwrap();
+	// One that has no room yet isn't painted, here or there.
+	let empty = Image(source).class("absolute left-8 top-8 w-0 h-0");
+	let picture = Image(source).class("absolute inset-0");
+	let shown = show(&card(
+		View().class("absolute inset-0").child(picture).child(empty),
+		label("Save"),
+	));
+
+	shown.assert_black_on(BLUE, LABEL, "over a picture");
+}
+
+#[test]
+fn a_label_over_a_spinner_turns_with_it() {
+	let spinner = ActivityIndicator(true).class("absolute inset-0");
+	let shown = show(&card(spinner, label("")));
+	let first = shown.pixels(LABEL);
+
+	assert!(first.iter().any(|pixel| *pixel != first[0]), "it shows");
+	assert!(
+		(0..100).any(|_| {
+			std::thread::sleep(Duration::from_millis(20));
+			shown.window.pump_messages();
+			shown.pixels(LABEL) != first
+		}),
+		"the piece behind the label moves too"
+	);
+}
+
+/// Only what shows of a long label is painted, and it has to be the right part.
+#[test]
+fn a_long_label_in_a_page_shows_what_is_behind_each_part() {
+	let shown = show(
+		&View().class("w-full h-full bg-white").child(
+			ScrollView().class("absolute left-0 top-0 w-60 h-24").child(
+				View()
+					.class("relative w-40 h-[288px]")
+					.child(View().class("absolute left-0 top-0 w-40 h-36 bg-[#ff0000]"))
+					.child(View().class("absolute left-0 top-36 w-40 h-36 bg-[#0000ff]"))
+					.child(Text("").class("absolute left-4 top-0 w-32 h-[288px]")),
+			),
+		),
+	);
+	let is = |color: Rgb, place, case: &str| {
+		let stray = shown
+			.pixels(place)
+			.into_iter()
+			.find(|pixel| *pixel != color);
+		assert_eq!(stray, None, "{case}");
+	};
+	is(RED, [18, 2, 140, 94], "before it scrolls");
+
+	scroll_down(&shown);
+	is(RED, [18, 2, 140, 46], "above the edge between the colors");
+	is(BLUE, [18, 50, 140, 94], "below it");
+}
+
+/// Scrolls the only page in the window by what shows of it.
+fn scroll_down(shown: &Shown) {
+	let page = page(shown.window.handle()).expect("the page has a scroll bar");
+	// SAFETY: The page belongs to this thread.
+	unsafe {
+		SendMessageW(
+			page,
+			WM_VSCROLL,
+			Some(WPARAM(SB_PAGEDOWN.0 as usize)),
+			Some(LPARAM(0)),
+		);
+	}
+	shown.window.pump_messages();
+}
+
+#[test]
 fn a_label_over_a_page_follows_its_scrolling() {
 	let shown = show(
 		&View()
@@ -240,17 +319,7 @@ fn a_label_over_a_page_follows_its_scrolling() {
 	);
 	shown.assert_black_on(RED, LABEL, "before it scrolls");
 
-	let page = page(shown.window.handle()).expect("the page has a scroll bar");
-	// SAFETY: The page belongs to this thread.
-	unsafe {
-		SendMessageW(
-			page,
-			WM_VSCROLL,
-			Some(WPARAM(SB_PAGEDOWN.0 as usize)),
-			Some(LPARAM(0)),
-		);
-	}
-	shown.window.pump_messages();
+	scroll_down(&shown);
 	shown.assert_black_on(BLUE, LABEL, "after it scrolled");
 }
 

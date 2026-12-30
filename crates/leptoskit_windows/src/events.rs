@@ -744,6 +744,11 @@ fn frame_message(
 			unsafe {
 				let _ = InvalidateRect(Some(hwnd), None, false);
 			}
+
+			if widget.kind == NativeKind::ActivityIndicator {
+				crate::behind::repaint_labels_over(widget);
+			}
+
 			Some(LRESULT(0))
 		}
 
@@ -787,7 +792,6 @@ fn frame_message(
 				unsafe {
 					SetTextColor(dc, rgb(widget.foreground()));
 					SetBkMode(dc, TRANSPARENT);
-					let _ = SetBrushOrgEx(dc, 0, 0, None);
 				}
 				let filled = behind.0;
 				widget.behind.replace(Some(behind));
@@ -994,7 +998,6 @@ fn paint(widget: &Widget, hwnd: HWND) {
 		GetClientRect(hwnd, &raw mut bounds).expect("owned frame has a client rectangle");
 
 		if let Some(behind) = crate::behind::brush(widget, hwnd, dc) {
-			let _ = SetBrushOrgEx(dc, 0, 0, None);
 			FillRect(dc, &raw const bounds, behind.0);
 		} else {
 			FillRect(dc, &raw const bounds, widget.brush.borrow().0);
