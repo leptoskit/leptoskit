@@ -28,16 +28,48 @@ use crate::backend::wide;
 
 type ResizeListener = Rc<dyn Fn(f32, f32, u32)>;
 
+/// Decision returned by a [`CloseListener`] when `WM_CLOSE` arrives.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CloseDecision {
+	/// Allow the window to close and destroy itself.
+	Allow,
+	/// Keep the window open and ignore the close request.
+	Veto,
+}
+
+/// Callback invoked on `WM_CLOSE` to approve or veto closing a window.
+pub type CloseListener = Rc<dyn Fn() -> CloseDecision>;
+
 #[derive(Default)]
 struct HostState {
 	resize: RefCell<Option<ResizeListener>>,
+	close: RefCell<Option<CloseListener>>,
 	root: RefCell<Weak<Widget>>,
 	dpi: Cell<u32>,
 	backend_host: RefCell<Option<Rc<Cell<HWND>>>>,
 	parking: Cell<HWND>,
 	closed: Cell<bool>,
+	destroyed: Cell<bool>,
+	active_callbacks: Cell<usize>,
 	/// Whether Windows announced a changed setting nobody has asked about.
 	settings_changed: Cell<bool>,
+}
+
+struct ActiveHostCallback(Rc<HostState>);
+
+impl ActiveHostCallback {
+	fn enter(state: &Rc<HostState>) -> Self {
+		state.active_callbacks.set(state.active_callbacks.get() + 1);
+		Self(Rc::clone(state))
+	}
+}
+
+impl Drop for ActiveHostCallback {
+	fn drop(&mut self) {
+		self.0
+			.active_callbacks
+			.set(self.0.active_callbacks.get().saturating_sub(1));
+	}
 }
 
 /// Says that an application stopped and why, in a message box, and returns
@@ -351,6 +383,41 @@ impl WindowsWindow {
 		*self.state.resize.borrow_mut() = Some(listener);
 	}
 
+	/// Installs a callback consulted on `WM_CLOSE` so the application can keep
+	/// the window open when it returns [`CloseDecision::Veto`].
+	pub fn set_close_listener(&self, listener: CloseListener) {
+		*self.state.close.borrow_mut() = Some(listener);
+	}
+
+	/// Clears the installed close listener, allowing future `WM_CLOSE` requests
+	/// to close the window.
+	pub fn clear_close_listener(&self) {
+		let _ = self.state.close.take();
+	}
+
+	/// Sends `WM_CLOSE` to this window, consulting any installed
+	/// [`CloseListener`].
+	pub fn request_close(&self) -> windows::core::Result<()> {
+		if !self.is_open() {
+			return Ok(());
+		}
+
+		// SAFETY: `self.hwnd` is a live window owned by this thread.
+		unsafe {
+			SendMessageW(self.hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
+		}
+		Ok(())
+	}
+
+	/// Whether this window has finished `WM_NCDESTROY`, cleared its resize and
+	/// close listeners, and has no listener callbacks currently executing.
+	pub fn callbacks_retired(&self) -> bool {
+		self.state.destroyed.get()
+			&& self.state.resize.borrow().is_none()
+			&& self.state.close.borrow().is_none()
+			&& self.state.active_callbacks.get() == 0
+	}
+
 	/// Shows the window without transferring ownership.
 	pub fn show(&self) {
 		if !self.is_open() {
@@ -611,6 +678,27 @@ unsafe extern "system" fn window_proc(
 		}
 	}
 
+	if message == WM_CLOSE && !pointer.is_null() {
+		// SAFETY: Retain the context while a close callback may destroy or
+		// mutate the host.
+		let context = unsafe {
+			Rc::increment_strong_count(pointer);
+			Rc::from_raw(pointer)
+		};
+		let listener = context.close.borrow().clone();
+
+		if let Some(listener) = listener {
+			let _guard = ActiveHostCallback::enter(&context);
+
+			if listener() == CloseDecision::Veto {
+				return LRESULT(0);
+			}
+		}
+
+		// SAFETY: Close was allowed; forward to DefWindowProcW to destroy.
+		return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+	}
+
 	if message == WM_SIZE && !pointer.is_null() {
 		// SAFETY: Retain the context while a resize callback may destroy the
 		// host.
@@ -621,6 +709,7 @@ unsafe extern "system" fn window_proc(
 		let listener = context.resize.borrow().clone();
 
 		if let Some(listener) = listener {
+			let _guard = ActiveHostCallback::enter(&context);
 			let dpi = context.dpi.get();
 			let scale = dpi as f32 / 96.0;
 			listener(
@@ -659,9 +748,14 @@ unsafe extern "system" fn window_proc(
 	}
 
 	if message == WM_NCDESTROY && !pointer.is_null() {
-		// SAFETY: Clear and release the installed userdata exactly once.
+		// SAFETY: Clear listeners and release the installed userdata exactly
+		// once.
 		unsafe {
-			(*pointer).closed.set(true);
+			let state = &*pointer;
+			let _ = state.resize.take();
+			let _ = state.close.take();
+			state.closed.set(true);
+			state.destroyed.set(true);
 			SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
 			drop(Rc::from_raw(pointer));
 		}
