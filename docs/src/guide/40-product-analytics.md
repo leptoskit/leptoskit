@@ -159,6 +159,27 @@ for series in &trends.series {
 
 Supported query kinds include `Trends` (`Math::Total`, `UniquePersons`, `UniqueSessions`, optional `Breakdown`, `PropertyFilter`, `Hour`/`Day`/`Week`/`Month` intervals), `Funnels`, `Retention`, `WebOverview`, `Events`, and `Actors`. Every response includes the SQL statements, bound parameters, timings, and row counts. Save queries as **insights** (`create_insight`) and arrange them into **dashboards** (`create_dashboard`, including built-in `web_overview_insights()`).
 
+## Crash reports
+
+The service also keeps crash reports, apart from events and people. It groups crashes with the same cause into one issue, and says when it started, which versions have it, and how many visits met it.
+
+A crash's message often quotes what someone was doing, such as whom they paid. So a report has no message and no other free text. It holds the kind of error, the source line, the names of the functions that were running, the route's pattern, and the versions of the app and the operating system. Reports from one visit share a random id that is never saved and that nothing links to a person. The service refuses a report with anything else in it.
+
+Your server reads them with the operations in `leptoskit_analytics::service::crashes`, which only the app can call:
+
+- `crash_issues` lists issues, and `crash_issue` answers one with its newest reports.
+- `set_crash_status` marks an issue `resolved`, `ignored`, or `open`. A resolved issue opens again when a newer version crashes the same way.
+- `delete_crash` deletes an issue and its reports.
+
+A crash is deleted 90 days after it happened. `LEPTOSKIT_ANALYTICS_CRASH_DAYS` changes that, and `0` takes no reports and deletes those already kept:
+
+```toml
+[services.analytics.env]
+LEPTOSKIT_ANALYTICS_CRASH_DAYS = "30"
+```
+
+Anyone can send a report, as with events, so there are limits. Visitors together can send 20 reports a second and 50 new issues an hour, with some room for bursts. The service keeps at most 1,000 issues with the newest 100 reports of each, and counts the rest. Reports from your own server aren't limited, and nobody else can send one in its name.
+
 ## Record events from any HTTP client
 
 Scripts, cron jobs, or external tools can post JSON batches directly:

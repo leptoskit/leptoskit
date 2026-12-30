@@ -1,0 +1,62 @@
+error[E0277]: the trait bound `Message: crash::sealed::Sealed` is not satisfied
+ --> tests/ui/crash_text_field.rs:5:16
+  |
+5 | impl Field for Message {
+  |                ^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `crash::sealed::Sealed` is not implemented for `Message`
+ --> tests/ui/crash_text_field.rs:3:1
+  |
+3 | struct Message(String);
+  | ^^^^^^^^^^^^^^
+  = help: the following other types implement trait `crash::sealed::Sealed`:
+            ErrorName
+            Few<T, MAX>
+            Frame
+            Id
+            Kind
+            Option<T>
+            Place
+            Reports
+          and $N others
+note: required by a bound in `leptoskit_analytics::crash::Field`
+ --> src/crash.rs
+  |
+  | pub trait Field: sealed::Sealed {
+  |                  ^^^^^^^^^^^^^^ required by this bound in `Field`
+  = note: `Field` is a "sealed trait", because to implement it you also need to implement `leptoskit_analytics::crash::sealed::Sealed`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
+  = help: the following types implement the trait:
+            leptoskit_analytics::crash::Reports
+            leptoskit_analytics::crash::Report
+            leptoskit_analytics::crash::Frame
+            leptoskit_analytics::crash::Place
+            leptoskit_analytics::crash::Kind
+            leptoskit_analytics::crash::Platform
+            leptoskit_analytics::crash::ErrorName
+            leptoskit_analytics::crash::Symbol
+          and $N others
+
+error[E0277]: a crash report can't hold a `String`
+  --> tests/ui/crash_text_field.rs:16:9
+   |
+16 |     report(String::from("Paid Jane 20"));
+   |     ------ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `leptoskit_analytics::crash::Field` is not implemented for `String`
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = note: a report holds no free text, because text about a crash can hold what someone was doing: use a number, a list of choices, or one of the types in `crash`
+   = help: the following other types implement trait `leptoskit_analytics::crash::Field`:
+             ErrorName
+             Few<T, MAX>
+             Frame
+             Id
+             Kind
+             Message
+             Option<T>
+             Place
+           and $N others
+note: required by a bound in `report`
+  --> tests/ui/crash_text_field.rs:11:23
+   |
+11 | fn report(field: impl Field) {
+   |                       ^^^^^ required by this bound in `report`
