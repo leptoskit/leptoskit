@@ -6277,6 +6277,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_cms_studio"
+version = "0.5.2"
+dependencies = [
+ "leptoskit_canvist",
+ "leptoskit_cms",
+ "leptoskit_config",
+ "leptoskit_lint",
+ "leptoskit_native",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "leptoskit_codepush"
 version = "0.5.2"
 dependencies = [

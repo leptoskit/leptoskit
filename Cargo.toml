@@ -457,6 +457,7 @@ android_apk = { path = "setup/android_apk" }
 gallery_verify = { path = "examples/gallery/verify" }
 leptoskit_cms = { path = "crates/leptoskit_cms" }
 leptoskit_cms_macros = { path = "crates/leptoskit_cms_macros" }
+leptoskit_cms_studio = { path = "crates/leptoskit_cms_studio" }
 leptoskit_docs_site = { path = "docs/site" }
 
 # Distribution profile for release builds.
