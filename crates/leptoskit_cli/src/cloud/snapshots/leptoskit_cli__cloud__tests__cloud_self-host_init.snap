@@ -1,0 +1,79 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Generates an inspectable `cloud-platform.toml` for running your own LeptosKit Cloud instance (with control plane, workers, notifications, and CMS Hub guidance) plus the matching `[cloud]` app snippet
+
+Usage: init [OPTIONS]
+
+Options:
+      --preset <PRESET>
+          Topology preset
+
+          Possible values:
+          - single-box:   Single Hetzner Cloud box running control plane, shared Postgres, build worker, notifications hub, and CMS hub
+          - growth:       Multi-node Hetzner Cloud topology with dedicated platform, build, and tenant pools
+          - existing-ssh: Bring-your-own Ubuntu 24.04 x86-64 host reachable over SSH (`provider = "existing"`)
+          
+          [default: single-box]
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
+
+      --json
+          Prints the documented JSON result
+
+      --name <NAME>
+          Platform resource prefix
+          
+          [default: my-cloud]
+
+      --domain <DOMAIN>
+          Public console/API domain (without scheme, for example `cloud.example.com`)
+          
+          [default: cloud.example.com]
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --apps-domain <APPS_DOMAIN>
+          Wildcard base domain for deployed apps (for example `apps.example.com`)
+          
+          [default: apps.example.com]
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+      --region <REGION>
+          Primary region slug
+          
+          [default: eu]
+
+      --admin-cidr <ADMIN_CIDR>
+          Administrator CIDR allowed to reach the cluster API & SSH
+          
+          [default: 192.0.2.0/24]
+
+      --operator-email <OPERATOR_EMAIL>
+          Bootstrap operator email address
+          
+          [default: operator@example.com]
+
+      --host-ip <HOST_IP>
+          Public IPv4 address used by `--preset existing-ssh`
+          
+          [default: 203.0.113.10]
+
+      --out <OUT>
+          Output path for the generated platform config
+          
+          [default: cloud-platform.toml]
+
+      --force
+          Overwrite an existing `cloud-platform.toml`
+
+  -h, --help
+          Print help (see a summary with '-h')

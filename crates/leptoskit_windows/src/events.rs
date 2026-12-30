@@ -55,16 +55,36 @@ pub(crate) struct EventSink {
 	pub listener: RefCell<Option<EventListener>>,
 	pub keys: RefCell<Option<KeyListener>>,
 	suppressed: Cell<usize>,
+	active_callbacks: Cell<usize>,
 	/// The widgets under the pointer that track it, innermost first.
 	pub pointed: RefCell<Vec<Weak<Widget>>>,
 }
 
 pub(crate) struct Suppression(Rc<EventSink>);
 
+pub(crate) struct ActiveSinkCallback(Rc<EventSink>);
+
+impl Drop for ActiveSinkCallback {
+	fn drop(&mut self) {
+		self.0
+			.active_callbacks
+			.set(self.0.active_callbacks.get().saturating_sub(1));
+	}
+}
+
 impl EventSink {
 	pub fn suppress(self: &Rc<Self>) -> Suppression {
 		self.suppressed.set(self.suppressed.get() + 1);
 		Suppression(Rc::clone(self))
+	}
+
+	pub fn enter_callback(self: &Rc<Self>) -> ActiveSinkCallback {
+		self.active_callbacks.set(self.active_callbacks.get() + 1);
+		ActiveSinkCallback(Rc::clone(self))
+	}
+
+	pub fn has_active_callbacks(&self) -> bool {
+		self.active_callbacks.get() != 0
 	}
 
 	/// Whether a batch is being applied, which no listener hears events in.
@@ -79,7 +99,7 @@ impl EventSink {
 			.flatten()
 	}
 
-	pub fn emit(&self, widget: &Widget, event: NativeEvent) {
+	pub fn emit(self: &Rc<Self>, widget: &Widget, event: NativeEvent) {
 		if self.suppressed.get() != 0 || !widget.interactive() {
 			return;
 		}
@@ -87,6 +107,7 @@ impl EventSink {
 		let listener = self.listener.borrow().clone();
 
 		if let Some(listener) = listener {
+			let _guard = self.enter_callback();
 			listener(widget.id, event);
 		}
 	}
@@ -177,6 +198,10 @@ unsafe extern "system" fn subclass(
 
 			if Some(hwnd) == widget.control {
 				widget.control_alive.set(false);
+
+				if let Some(text_view) = widget.text_view.take() {
+					text_view.retire_on_destroy();
+				}
 			}
 
 			if Some(hwnd) == widget.document {
@@ -301,6 +326,10 @@ unsafe extern "system" fn subclass(
 	}
 
 	if context.control {
+		if let Some(result) = text_view_control_message(&widget, hwnd, message, wparam, lparam) {
+			return result;
+		}
+
 		if let Some(result) = control_message(&widget, hwnd, message, wparam, lparam) {
 			return result;
 		}
@@ -332,6 +361,28 @@ fn wanted_keys(kind: NativeKind, wparam: WPARAM, wanted: isize) -> isize {
 	}
 
 	wanted
+}
+
+fn text_view_control_message(
+	widget: &Widget,
+	hwnd: HWND,
+	message: u32,
+	wparam: WPARAM,
+	lparam: LPARAM,
+) -> Option<LRESULT> {
+	let text_view = widget.text_view.borrow().clone()?;
+
+	if message == WM_GETDLGCODE {
+		// SAFETY: Querying native keyboard preferences with the original
+		// message.
+		let wanted = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+		let wanted = wanted_keys(widget.kind, wparam, wanted.0);
+		return Some(LRESULT(crate::text_view::wanted_keys(
+			&text_view, wparam, wanted,
+		)));
+	}
+
+	crate::text_view::control_message(&text_view, hwnd, message, wparam, lparam)
 }
 
 fn control_message(
@@ -606,6 +657,22 @@ fn radio_arrow(widget: &Rc<Widget>, backward: bool) {
 	propose(&target, NativeEvent::Toggle { checked: true });
 }
 
+fn control_command_event(widget: &Widget, control: HWND, notification: u32) -> Option<NativeEvent> {
+	match (widget.kind, notification) {
+		(NativeKind::Button | NativeKind::Pressable, BN_CLICKED) => Some(NativeEvent::Press),
+		(NativeKind::Switch | NativeKind::Checkbox, BN_CLICKED) => Some(NativeEvent::Toggle {
+			checked: !widget.props.borrow().checked.unwrap_or(false),
+		}),
+		(NativeKind::Radio, BN_CLICKED) => Some(NativeEvent::Toggle { checked: true }),
+		(kind, EN_CHANGE) if kind.is_text_field() && widget.text_view.borrow().is_none() => {
+			Some(NativeEvent::Change {
+				value: crate::backend::edit_text(widget.kind, control),
+			})
+		}
+		_ => None,
+	}
+}
+
 fn frame_message(
 	widget: &Rc<Widget>,
 	hwnd: HWND,
@@ -678,21 +745,7 @@ fn frame_message(
 				}
 			}
 
-			let event = match (widget.kind, notification) {
-				(NativeKind::Button | NativeKind::Pressable, BN_CLICKED) => {
-					Some(NativeEvent::Press)
-				}
-				(NativeKind::Switch | NativeKind::Checkbox, BN_CLICKED) => {
-					Some(NativeEvent::Toggle {
-						checked: !widget.props.borrow().checked.unwrap_or(false),
-					})
-				}
-				(NativeKind::Radio, BN_CLICKED) => Some(NativeEvent::Toggle { checked: true }),
-				(kind, EN_CHANGE) if kind.is_text_field() => Some(NativeEvent::Change {
-					value: crate::backend::edit_text(widget.kind, control),
-				}),
-				_ => None,
-			};
+			let event = control_command_event(widget, control, notification);
 
 			if let Some(event) = event {
 				propose(widget, event);

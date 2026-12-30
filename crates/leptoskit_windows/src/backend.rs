@@ -139,6 +139,8 @@ pub(crate) struct Widget {
 	pub tooltip: RefCell<Option<Tooltip>>,
 	/// Whether an empty text area last drew its placeholder.
 	pub hinted: Cell<bool>,
+	/// Optional opt-in controlled text view attached to a `TextArea`.
+	pub text_view: RefCell<Option<Rc<crate::text_view::TextViewState>>>,
 	/// This widget, for the callbacks of the windows it owns.
 	this: Weak<Self>,
 }
@@ -327,6 +329,18 @@ impl WindowsBackend {
 	/// [`NativeEvent::Key`]: leptoskit_native::NativeEvent::Key
 	pub fn set_key_listener(&mut self, listener: KeyListener) {
 		*self.sink.keys.borrow_mut() = Some(listener);
+	}
+
+	/// Drops the installed event and key listeners so captured references are
+	/// released deterministically.
+	pub fn clear_listeners(&mut self) {
+		let _ = self.sink.listener.take();
+		let _ = self.sink.keys.take();
+	}
+
+	/// Whether an event or key listener callback is currently executing.
+	pub fn has_active_callbacks(&self) -> bool {
+		self.sink.has_active_callbacks()
 	}
 
 	/// The outer window whose frame is controlled by Yoga.
@@ -1306,6 +1320,10 @@ impl Widget {
 		unsafe {
 			match self.kind {
 				kind if kind.is_text_field() => {
+					if self.text_view.borrow().is_some() {
+						return;
+					}
+
 					// A field without a text belongs to the person typing in it.
 					let value = props
 						.field_text()
@@ -1446,6 +1464,7 @@ impl Widget {
 		if let Some(control) = self.control
 			&& emptied
 			&& self.kind.is_text_field()
+			&& self.text_view.borrow().is_none()
 		{
 			let _suppressed = self.sink.suppress();
 			// SAFETY: The live edit window belongs to this widget.
@@ -1578,7 +1597,7 @@ impl Widget {
 		}
 
 		if self.kind.is_text_field() {
-			update_input(control, props, rtl);
+			update_input(control, props, rtl, self.text_view.borrow().is_some());
 			// A text area's placeholder is drawn here, not by Windows.
 			// SAFETY: The edit control is live.
 			unsafe {
@@ -1959,6 +1978,10 @@ impl Widget {
 		self.animating.set(false);
 		self.tooltip.take();
 
+		if let Some(text_view) = self.text_view.take() {
+			text_view.retire_on_destroy();
+		}
+
 		for child in self.children.borrow().iter() {
 			child.destroy();
 		}
@@ -2194,6 +2217,7 @@ impl NativeBackend for WindowsBackend {
 			lines: (kind == NativeKind::Select).then(crate::select::Lines::default),
 			tooltip: RefCell::default(),
 			hinted: Cell::new(false),
+			text_view: RefCell::default(),
 			this: this.clone(),
 		});
 		install_subclass(&widget, frame, false);
@@ -2495,7 +2519,7 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 
 /// Aligns an edit control's text by physical side and sets its placeholder
 /// cue banner.
-fn update_input(control: HWND, props: &NativeProps, rtl: bool) {
+fn update_input(control: HWND, props: &NativeProps, rtl: bool, controlled_text_view: bool) {
 	let alignment =
 		match (props.text_align.unwrap_or_default(), rtl) {
 			(leptoskit_native::TextAlign::Start, false)
@@ -2521,16 +2545,20 @@ fn update_input(control: HWND, props: &NativeProps, rtl: bool) {
 				wide(props.placeholder.as_deref().unwrap_or("")).as_ptr() as isize,
 			)),
 		);
-		// A read-only field refuses edits but stays selectable and copyable.
+		// A controlled TextView keeps the native EDIT permanently read-only
+		// and unlimited so proposals never mutate or truncate in place.
+		let read_only = controlled_text_view || props.read_only == Some(true);
 		SendMessageW(
 			control,
 			EM_SETREADONLY,
-			Some(WPARAM(usize::from(props.read_only == Some(true)))),
+			Some(WPARAM(usize::from(read_only))),
 			None,
 		);
-		// The longest value the field accepts, the way HTML's `maxlength`
-		// behaves.
-		let limit = props.max_length.unwrap_or(0);
+		let limit = if controlled_text_view {
+			0
+		} else {
+			props.max_length.unwrap_or(0)
+		};
 		SendMessageW(control, EM_LIMITTEXT, Some(WPARAM(limit)), None);
 	}
 }

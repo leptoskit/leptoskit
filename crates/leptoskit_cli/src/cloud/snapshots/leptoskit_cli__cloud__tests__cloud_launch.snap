@@ -2,7 +2,7 @@
 source: crates/leptoskit_cli/src/cloud/tests.rs
 expression: help
 ---
-Creates & links a cloud project if needed, previews cost, and ships the first deployment
+Creates & links a cloud project if needed, previews cost, and ships the first deployment. Pass `--template <blog|docs|changelog|landing|portfolio>` to launch an official CMS site directly with zero Rust compile time
 
 Usage: launch [OPTIONS]
 
@@ -22,17 +22,23 @@ Options:
       --org <ORG>
           Organization slug; defaults to [cloud].organization or your personal one
 
-  -y, --yes
-          Skip interactive confirmation after printing the release preview
+      --template <TEMPLATE>
+          Launch a pre-built official CMS template (`blog`, `docs`, `changelog`, `landing`, or `portfolio`) directly onto LeptosKit Cloud
 
-      --detach
-          Return as soon as the deployment is queued without following logs
+      --domain <DOMAIN>
+          Custom domain to attach when launching a CMS template (for example `blog.example.com`)
 
       --project <PROJECT>
           Project slug; defaults to [cloud].project
 
   -e, --environment <ENVIRONMENT>
           Environment name, for the commands about one; defaults to production
+
+  -y, --yes
+          Skip interactive confirmation after printing the release preview
+
+      --detach
+          Return as soon as the deployment is queued without following logs
 
   -h, --help
           Print help
