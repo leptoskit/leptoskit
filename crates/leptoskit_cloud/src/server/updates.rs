@@ -1002,27 +1002,27 @@ pub(crate) async fn publish_native_release(
 	cx: &rpc::ActionCx,
 	args: PublishNativeArgs,
 ) -> rpc::Result<NativeReleaseSummary> {
-	let services = services(cx.context())?;
-	let allow_http_external = services.origin().starts_with("http://");
-	let (signed_manifest, rollout_percent, has_manifest_sig) =
-		validate_native_publish(&args, allow_http_external)?;
-
 	let upload_ids: Vec<Uuid> = args
 		.objects
 		.iter()
 		.filter_map(|obj| obj.upload_id)
 		.collect();
-	let uploads = if upload_ids.is_empty() {
-		Vec::new()
-	} else {
-		cx.query(LoadUploadsOp {
+
+	// Authorize the caller on the target project/environment before inspecting
+	// or validating the release payload (even when all objects use external URLs).
+	let uploads = cx
+		.query(LoadUploadsOp {
 			organization: args.organization.clone(),
 			project: args.project.clone(),
 			environment: args.environment.clone(),
 			upload_ids: upload_ids.clone(),
 		})
-		.await?
-	};
+		.await?;
+
+	let services = services(cx.context())?;
+	let allow_http_external = services.origin().starts_with("http://");
+	let (signed_manifest, rollout_percent, has_manifest_sig) =
+		validate_native_publish(&args, allow_http_external)?;
 
 	let objects_map = resolve_native_uploads(&args, &uploads, &signed_manifest.manifest)?;
 

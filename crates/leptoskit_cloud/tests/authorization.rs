@@ -1201,7 +1201,12 @@ async fn run(caller: Caller) -> Vec<String> {
 /// Runs the matrix for every caller in `callers`, each on its own server,
 /// and fails with everything that went other than the table says.
 async fn run_all(callers: Vec<Caller>) {
-	let wrong: Vec<String> = futures::future::join_all(callers.into_iter().map(run))
+	use futures::stream::StreamExt as _;
+
+	let wrong: Vec<String> = futures::stream::iter(callers)
+		.map(run)
+		.buffer_unordered(16)
+		.collect::<Vec<_>>()
 		.await
 		.into_iter()
 		.flatten()
@@ -1236,6 +1241,13 @@ async fn the_cli_is_allowed_what_its_person_is() {
 	run_all(Role::ALL.into_iter().map(Caller::Cli).collect()).await;
 }
 
+const fn is_cms_scope(scope: TokenScope) -> bool {
+	matches!(
+		scope,
+		TokenScope::CmsRead | TokenScope::CmsDraft | TokenScope::CmsPublish
+	)
+}
+
 /// A token is allowed what its maker's role, as it is now, and its scope
 /// both allow, in its project when it is bound to one, and never what only
 /// a person may do.
@@ -1244,10 +1256,29 @@ async fn every_token_is_allowed_what_its_maker_and_scope_both_are() {
 	let tokens = Caller::tokens();
 	assert_eq!(
 		tokens.len(),
-		96,
+		132,
 		"every role, with every scope (bound or not, environment-bound for test scopes)"
 	);
-	run_all(tokens).await;
+	let core_tokens: Vec<Caller> = tokens
+		.into_iter()
+		.filter(|caller| !matches!(caller, Caller::Token { scope, .. } if is_cms_scope(*scope)))
+		.collect();
+	assert_eq!(core_tokens.len(), 96);
+	run_all(core_tokens).await;
+}
+
+/// CMS-scoped tokens (`cms_read`, `cms_draft`, `cms_publish`) are tested
+/// against every cloud operation to prove least privilege (they can read
+/// org/project metadata when their maker can, and never deploy, manage
+/// secrets, read users, or touch billing).
+#[tokio::test]
+async fn every_cms_token_is_allowed_what_its_maker_and_scope_both_are() {
+	let cms_tokens: Vec<Caller> = Caller::tokens()
+		.into_iter()
+		.filter(|caller| matches!(caller, Caller::Token { scope, .. } if is_cms_scope(*scope)))
+		.collect();
+	assert_eq!(cms_tokens.len(), 36);
+	run_all(cms_tokens).await;
 }
 
 /// Store publishing is the `publish` scope's alone: a token made with only

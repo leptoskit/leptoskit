@@ -327,6 +327,10 @@ fn describe(permission: Permission) -> &'static str {
 		Permission::ManageProductionTestMcp => "configure Test & Seeding MCP in production",
 		Permission::UseTestMcp => "use Test & Seeding MCP outside production",
 		Permission::UseProductionTestMcp => "use Test & Seeding MCP in production",
+		Permission::CmsRead => "read CMS content and schemas",
+		Permission::CmsDraft => "edit CMS drafts and mint previews",
+		Permission::CmsPublish => "publish, schedule, or roll back CMS content",
+		Permission::CmsManage => "manage CMS spaces, schemas, and redirects",
 	}
 }
 

@@ -180,6 +180,8 @@ pub enum HostedService {
 	/// `leptoskit_notifications`, served by the cluster's notifications hub:
 	/// see [`crate::notifications`].
 	Notifications,
+	/// `leptoskit_cms`, served by the cluster's CMS hub: see [`crate::cms`].
+	Cms,
 }
 
 impl HostedService {
@@ -187,7 +189,13 @@ impl HostedService {
 	/// is, if any.
 	#[must_use]
 	pub fn for_crate(name: &str) -> Option<Self> {
-		(name == crate::notifications::CRATE).then_some(Self::Notifications)
+		if name == crate::notifications::CRATE {
+			Some(Self::Notifications)
+		} else if name == crate::cms::CRATE {
+			Some(Self::Cms)
+		} else {
+			None
+		}
 	}
 }
 
