@@ -509,7 +509,12 @@ fn run_native(
 		safari::prepare(&config, release)?;
 	}
 
-	project::generate(&root, &config, &registry, target, release)?;
+	match &signing {
+		Some(signing::Signing::Ios(ios)) => {
+			project::generate_signed(&root, &config, &registry, target, release, Some(ios))?;
+		}
+		_ => project::generate(&root, &config, &registry, target, release)?,
+	}
 
 	if matches!(target, Target::Linux | Target::Windows | Target::Tui) {
 		return build_desktop_runner(&root, &config, &registry, target, release, &build_dir);

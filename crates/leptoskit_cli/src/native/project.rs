@@ -16,6 +16,7 @@ use super::registry::Flavour;
 use super::registry::Implementation;
 use super::registry::Registry;
 use super::registry::RustRegistration;
+use super::signing::IosSigning;
 
 /// Validate destination support before writing any generated source.
 pub fn generate(
@@ -24,6 +25,18 @@ pub fn generate(
 	registry: &Registry,
 	target: Target,
 	release: bool,
+) -> Result<()> {
+	generate_signed(root, config, registry, target, release, None)
+}
+
+/// [`generate`], for a build signed with `ios_signing`.
+pub(super) fn generate_signed(
+	root: &Path,
+	config: &leptoskit_config::LeptoskitConfig,
+	registry: &Registry,
+	target: Target,
+	release: bool,
+	ios_signing: Option<&IosSigning>,
 ) -> Result<()> {
 	for warning in registry.warnings() {
 		eprintln!("{warning}");
@@ -58,7 +71,7 @@ pub fn generate(
 		Target::Windows | Target::Linux | Target::Tui => {
 			unreachable!("desktop registrant generated above")
 		}
-		Target::Ios | Target::IosSimulator => ios::generate(root, config, registry),
+		Target::Ios | Target::IosSimulator => ios::generate(root, config, registry, ios_signing),
 		Target::Android => android(root, config, registry, "arm64-v8a"),
 		Target::AndroidX86_64 => android(root, config, registry, "x86_64"),
 		Target::Quest => android_host(
@@ -923,9 +936,11 @@ fn copy_kotlin(package: &Path, destination: &Path, prefix: &str) -> Result<()> {
 }
 
 fn quote(path: &Path) -> Result<String> {
-	Ok(serde_json::to_string(
-		path.to_str().context("native build path is not UTF-8")?,
-	)?)
+	quote_text(path.to_str().context("native build path is not UTF-8")?)
+}
+
+fn quote_text(text: &str) -> Result<String> {
+	Ok(serde_json::to_string(text)?)
 }
 
 pub(super) fn write(path: &Path, content: &str) -> Result<()> {

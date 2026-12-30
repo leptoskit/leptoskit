@@ -114,7 +114,7 @@ The rest comes from the environment:
 
 **Automatic signing** is the simplest. With the three App Store Connect key variables, the same ones [`leptoskit publish app_store`](24-publishing.md#the-app-store) uses, Xcode signs in with the key and makes the certificate and profile it needs, so it works on a build machine with nothing installed. Make the key in App Store Connect under **Users and Access**, **Integrations**, **App Store Connect API**, with the App Manager role. Without the key, Xcode uses the account signed in under **Xcode**, **Settings**, **Accounts**. A key given as text is written to a private temporary file for Xcode, and removed when the build ends.
 
-**Manual signing** names a certificate and a provisioning profile you've already installed in this Mac's keychain and in `~/Library/MobileDevice/Provisioning Profiles`. The profile must be for `native.package_id` and match the export method: an App Store profile for `app-store-connect`, an ad hoc one for `ad-hoc`.
+**Manual signing** names a certificate and a provisioning profile you've already installed in this Mac's keychain and in `~/Library/MobileDevice/Provisioning Profiles`. The profile must be for `native.package_id` and match the export method: an App Store profile for `app-store-connect`, an ad hoc one for `ad-hoc`. Xcode gives them to your app alone, not to the Swift packages your plugins bring.
 
 A device build without `--release` stays unsigned for running from Xcode, and simulator builds are signed ad hoc.
 
@@ -177,5 +177,5 @@ No store takes it. `--unsigned` is never chosen for you: a release without its s
 
 ## What doesn't work yet
 
-- **Manual signing with a Safari extension, or with plugins that use CocoaPods:** manual signing names one provisioning profile, which Xcode applies to every target it builds, and the extension needs its own while the pods' targets refuse one. The build says so before compiling; use automatic signing for such an app.
+- **Manual signing with a Safari extension, or with plugins that use CocoaPods:** manual signing names one provisioning profile, for the app itself. A Safari extension needs its own, and signing by hand beside CocoaPods hasn't been proved to work. The build says so before compiling; use automatic signing for such an app.
 - **A killed build** leaves a base64 keystore or an App Store Connect key it wrote in the system's temporary directory, readable only by you. A build that ends, successfully or not, removes it.
