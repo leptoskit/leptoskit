@@ -483,6 +483,7 @@ mod tests {
 
 	use leptoskit_native::FontFamily;
 	use leptoskit_native::NativeProps;
+	use leptoskit_native::RareProps;
 	use leptoskit_native::SelectOption;
 	use leptoskit_native::components::Select;
 	use leptoskit_native::fonts::DeclaredFamily;
@@ -508,7 +509,11 @@ mod tests {
 		};
 		leptoskit_native::fonts::install(fonts, Path::new("assets")).expect("one set of fonts");
 		let props = NativeProps {
-			font_family: Some(FontFamily::Declared(0)),
+			rare: RareProps {
+				font_family: Some(FontFamily::Declared(0)),
+				..RareProps::default()
+			}
+			.into(),
 			..NativeProps::default()
 		};
 		let file = |style: leptoskit_native::TextStyle| style.face.map(|face| face.index);
