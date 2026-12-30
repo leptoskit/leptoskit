@@ -1122,6 +1122,21 @@ jobs:
             ${{ runner.temp }}/mobile-codepush-android/screenshots
           if-no-files-found: ignore
 
+  # The database and sign-in apps `leptoskit new` writes, built and used from
+  # their native guest to their server. A pull request runs them only when it
+  # changes what they are made of. The release pull request already runs the
+  # same workflow from ci.yml.
+  generated-projects:
+    name: verify generated projects
+    needs: gate
+    if: >-
+      ${{
+      !cancelled() && needs.gate.result == 'success' &&
+      fromJSON(needs.gate.outputs.decisions)['generated-projects'] &&
+      github.head_ref != 'monochange/release/release'
+      }}
+    uses: ./.github/workflows/project-acceptance.yml
+
   ci-verify:
     name: ci gatekeeper outcome
     needs:
@@ -1141,6 +1156,7 @@ jobs:
       - android-clippy
       - android-probe
       - android-codepush
+      - generated-projects
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read

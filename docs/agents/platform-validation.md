@@ -215,6 +215,8 @@ cargo nextest run -p leptoskit_cli --test db --run-ignored ignored-only \
   -E 'test(the_database_scaffold_migrates_and_serves) | test(the_auth_scaffold_signs_people_in)'
 ```
 
+`devenv shell test:projects` runs both with the other generated-app journeys, as `project-acceptance.yml` does in CI. `main-verification.yml` calls that workflow on every push to `main`, and on a pull request that changes the scaffold templates, these tests, or the query, RPC, auth, or HTTP plugin code (`[ci.jobs.generated-projects]` in `monochange.toml`). It is one job of about 20 minutes. The release pull request and a release run it too.
+
 They are interpreter and HTTP integration tests. They do not prove the AppKit, UIKit, Android, GTK, or Win32 widget layers, and they do not use a simulator, emulator, or device.
 
 ## Code push journey
@@ -267,7 +269,7 @@ Run `49197568368` (`publish.yml` for `v0.5.1` on `45e37b927d564d284fc8180c322a72
 Cache trust and isolation rules:
 
 - **Trusted `main`-only writers:** Every `Swatinem/rust-cache` and `actions/cache/save` step in `ci.yml`, `main-verification.yml`, `native-ui.yml`, `docs.yml`, `project-acceptance.yml`, `sdk-acceptance.yml`, and `performance.yml` restricts saves to `github.ref == 'refs/heads/main'` (and `inputs.publish != true` in `docs.yml`). Pull requests and tags restore `refs/heads/main` caches read-only and never write PR- or tag-scoped caches into the shared 10 GiB repository cache budget.
-- **Shared Linux dependency key (`linux-rust-deps`):** `ci.yml` (`unit-tests`), `project-acceptance.yml` (`projects`), and `sdk-acceptance.yml` (`sdk`) share `shared-key: linux-rust-deps` with identical `CARGO_*`, `CC`, and `CXX` environment variables (`CARGO_TERM_COLOR=always`, `CARGO_NET_RETRY=10`, `CARGO_BUILD_JOBS=4`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CC=gcc`, `CXX=g++`). `project-acceptance.yml` scopes `CARGO_BUILD_JOBS=2` to its `exercise generated applications` step so nested builds retain their memory ceiling without changing the cache environment hash.
+- **Shared Linux dependency key (`linux-rust-deps`):** `ci.yml` (`unit-tests`), `project-acceptance.yml` (`projects`), and `sdk-acceptance.yml` (`sdk`) share `shared-key: linux-rust-deps` (which `project-acceptance.yml` only restores, because it also runs beside `unit-tests` on `main`) with identical `CARGO_*`, `CC`, and `CXX` environment variables (`CARGO_TERM_COLOR=always`, `CARGO_NET_RETRY=10`, `CARGO_BUILD_JOBS=4`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CC=gcc`, `CXX=g++`). `project-acceptance.yml` scopes `CARGO_BUILD_JOBS=2` to its `exercise generated applications` step so nested builds retain their memory ceiling without changing the cache environment hash.
 - **Cold release artifact builds:** `devtools-ui` (running in parallel with `project-acceptance`) and `validate-crates` in `publish.yml` run without `Swatinem/rust-cache` so shipped DevTools/admin artifacts and packaged crates build cold with zero cache-poisoning surface and zero dead tag-scoped cache uploads (`zizmor` passes with zero suppressions).
 
 Run the offline cache and runner policy suite with `bash setup/scripts/tests/test_release_cache_and_runners.sh`.

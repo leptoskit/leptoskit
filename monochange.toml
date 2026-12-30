@@ -1463,6 +1463,28 @@ paths = [
 	"setup/scripts/android_emulator_journey.sh",
 ]
 
+# `.github/workflows/main-verification.yml`: `project-acceptance.sh` builds the
+# apps `leptoskit new` writes and uses them end to end. Paths rather than
+# packages: a generated app depends on most of the workspace, so its packages
+# would start this 20-minute job on nearly every pull request. A push to `main`
+# covers the rest.
+[ci.jobs.generated-projects]
+default = "skip"
+paths = [
+	"crates/leptoskit_cli/src/new_project/**",
+	"crates/leptoskit_cli/tests/db.rs",
+	"crates/leptoskit_cli/tests/db/**",
+	"crates/leptoskit_cli/tests/universal.rs",
+	"crates/leptoskit_cli/tests/flavors.rs",
+	"crates/leptoskit_cli/tests/analytics.rs",
+	"crates/leptoskit_auth/src/**",
+	"crates/leptoskit_auth_ui/src/**",
+	"crates/leptoskit_plugin_http/src/**",
+	"crates/leptoskit_query/src/**",
+	"crates/leptoskit_rpc/src/**",
+	"setup/scripts/project-acceptance.sh",
+]
+
 # Each mobile journey builds native_conformance from leptoskit_testing and its
 # workspace dependencies. Match the shared runner sources and each platform's
 # fixture separately: both fixture trees live inside the same Cargo package.
