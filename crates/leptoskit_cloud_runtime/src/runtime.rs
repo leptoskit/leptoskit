@@ -187,4 +187,9 @@ pub trait Runtime: Send + Sync {
 		environment: &EnvironmentRef,
 		hibernate: bool,
 	) -> RuntimeFuture<'_, Result<(), RuntimeError>>;
+	/// Marks the start of a new multi-environment observation tick so adapters
+	/// that cache cluster-wide telemetry (such as Prometheus or kubelet
+	/// summaries) refresh their snapshot for the tick instead of serving stale
+	/// entries from an earlier tick.
+	fn begin_scrape_tick(&self) {}
 }

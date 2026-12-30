@@ -646,14 +646,16 @@ pub async fn operators(db: &Db) -> Result<Vec<String>, OperatorError> {
 		.order_by(|operator| operator.created_at.asc())
 		.all(&db)
 		.await?;
-	let mut out = Vec::with_capacity(rows.len());
-
-	for row in rows {
-		let email = primary_email(&db, row.account_id).await?;
-		out.push(email.unwrap_or_else(|| row.account_id.to_string()));
-	}
-
-	Ok(out)
+	let emails = primary_emails(&db, rows.iter().map(|row| row.account_id)).await?;
+	Ok(rows
+		.into_iter()
+		.map(|row| {
+			emails
+				.get(&row.account_id)
+				.cloned()
+				.unwrap_or_else(|| row.account_id.to_string())
+		})
+		.collect())
 }
 
 /// Why an operator command failed.
@@ -712,7 +714,14 @@ pub(crate) async fn primary_emails(
 	db: &impl leptoskit_db::Read,
 	accounts: impl IntoIterator<Item = Id<Account>>,
 ) -> leptoskit_db::Result<HashMap<Id<Account>, String>> {
-	let accounts: Vec<Id<Account>> = accounts.into_iter().collect();
+	let mut accounts: Vec<Id<Account>> = accounts.into_iter().collect();
+
+	if accounts.is_empty() {
+		return Ok(HashMap::new());
+	}
+
+	accounts.sort_unstable();
+	accounts.dedup();
 	let mut chosen: HashMap<Id<Account>, leptoskit_auth::EmailAddress> =
 		HashMap::with_capacity(accounts.len());
 
@@ -750,4 +759,78 @@ pub(crate) async fn is_operator(
 		.first(db)
 		.await?
 		.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+	use chrono::TimeDelta;
+
+	use super::*;
+
+	#[tokio::test]
+	async fn primary_emails_and_operators_batch_handles_empty_and_fallbacks() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let system = db.system("test: operators and primary emails");
+
+		assert!(
+			primary_emails(&system, std::iter::empty())
+				.await
+				.expect("empty primary emails")
+				.is_empty()
+		);
+		assert!(operators(&db).await.expect("empty operators").is_empty());
+
+		let now = leptoskit_db::now();
+		let primary_email = leptoskit_db::Email::parse("primary@example.com").expect("email");
+		let first_account = leptoskit_auth::ensure_verified_email_account(&system, &primary_email)
+			.await
+			.expect("insert first account");
+		let second_account: Id<Account> = Id::new();
+		let third_email = leptoskit_db::Email::parse("third@example.com").expect("email");
+		let third_account = leptoskit_auth::ensure_verified_email_account(&system, &third_email)
+			.await
+			.expect("insert third account");
+
+		let map = primary_emails(
+			&system,
+			[first_account, first_account, second_account, third_account],
+		)
+		.await
+		.expect("batched emails");
+		assert_eq!(map.len(), 2);
+		assert_eq!(
+			map.get(&first_account).map(String::as_str),
+			Some("primary@example.com")
+		);
+		assert_eq!(
+			map.get(&third_account).map(String::as_str),
+			Some("third@example.com")
+		);
+		assert!(!map.contains_key(&second_account));
+
+		let first_op = NewOperator {
+			account_id: first_account,
+		}
+		.insert(&system)
+		.await
+		.expect("insert first op");
+		Operator::update()
+			.filter(|op| op.id.eq(first_op.id))
+			.set(|op| op.created_at, now - TimeDelta::minutes(5))
+			.run(&system)
+			.await
+			.expect("backdate first op");
+		NewOperator {
+			account_id: second_account,
+		}
+		.insert(&system)
+		.await
+		.expect("insert second op");
+
+		let list = operators(&db).await.expect("list operators");
+		assert_eq!(
+			list,
+			vec!["primary@example.com".to_owned(), second_account.to_string()]
+		);
+	}
 }

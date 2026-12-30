@@ -55,7 +55,7 @@ leptoskit_idp = { workspace = true, optional = true }
 leptoskit_mcp = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, features = ["client"] }
 # `server`: the S3-compatible object store.
-reqwest = { workspace = true, optional = true, features = ["rustls-tls"] }
+reqwest = { workspace = true, optional = true, features = ["brotli", "gzip", "rustls-tls"] }
 rusty-s3 = { workspace = true, optional = true, features = ["rustcrypto"] }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -78,7 +78,7 @@ futures = { workspace = true }
 leptoskit_auth = { workspace = true, features = ["platform"] }
 leptoskit_axum = { workspace = true }
 leptoskit_mcp = { workspace = true, features = ["sqlite"] }
-reqwest = { workspace = true, features = ["json", "rustls-tls"] }
+reqwest = { workspace = true, features = ["brotli", "gzip", "json", "rustls-tls"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
@@ -98,6 +98,7 @@ archive = ["dep:flate2", "dep:ignore", "dep:tar"]
 # `leptoskit_cloud_app` turns it on; the CLI and the dashboard never do.
 server = [
 	"dep:ed25519-dalek",
+	"dep:flate2",
 	"dep:futures",
 	"dep:getrandom",
 	"dep:hex",

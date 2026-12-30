@@ -98,6 +98,12 @@ pub(crate) struct RegistryIndex {
 	pub release: ChannelIndex,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub rollout: Option<SignedRollout>,
+	/// Container SHA-256 hashes for which this release has a published delta.
+	/// `None` means the index predates delta advertisements, so clients probe
+	/// as before; `Some(bases)` is authoritative, so clients skip the delta
+	/// request when their running container hash is absent.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub delta_bases: Option<Vec<String>>,
 }
 
 impl RegistryIndex {
@@ -115,7 +121,7 @@ impl RegistryIndex {
 	}
 
 	pub fn bytes(&self) -> Result<Vec<u8>, CodePushError> {
-		let bytes = serde_json::to_vec_pretty(self)?;
+		let bytes = serde_json::to_vec(self)?;
 
 		if bytes.len() as u64 > ObjectKind::Index.max_bytes() {
 			return Err(CodePushError::Malformed("index exceeds 2 MiB".into()));
@@ -154,7 +160,9 @@ impl RegistryIndex {
 	) -> Result<Option<Rollout>, CodePushError> {
 		let next = self.verify(track)?;
 
-		if let Some(previous) = previous.filter(|previous| *previous != self) {
+		if let Some(previous) = previous
+			.filter(|previous| previous.release != self.release || previous.rollout != self.rollout)
+		{
 			let old = previous.verify(track)?;
 			let before = &previous.release.manifest;
 			let after = &self.release.manifest;
@@ -563,5 +571,60 @@ mod tests {
 		assert_eq!(parse_delta_file_name(&format!("{HASH}jsondelta")), None);
 		assert_eq!(parse_delta_file_name(&format!("{HASH}.json")), None);
 		assert_eq!(parse_delta_file_name("x.jsondelta"), None);
+	}
+
+	#[test]
+	fn registry_index_serializes_compactly_and_deserializes_legacy_pretty_json() {
+		let manifest = BundleManifest {
+			format_version: crate::manifest::MANIFEST_FORMAT_VERSION,
+			app: "app".to_owned(),
+			channel: "production".to_owned(),
+			version: Version::new(1, 0, 0),
+			build: 2,
+			entry: "app.wasm".to_owned(),
+			files: Vec::new(),
+			created_unix: 100,
+			mandatory: false,
+		};
+		let release = ChannelIndex {
+			format_version: INDEX_FORMAT_VERSION,
+			manifest,
+			signature: None,
+		};
+		let index = RegistryIndex {
+			release: release.clone(),
+			rollout: None,
+			delta_bases: Some(vec![HASH.to_owned()]),
+		};
+
+		let compact = index.bytes().expect("compact bytes");
+		assert!(
+			!compact.contains(&b'\n'),
+			"index.json must serialize compactly without pretty-printing"
+		);
+		assert_eq!(
+			RegistryIndex::parse(&compact).expect("parse compact"),
+			index
+		);
+
+		// Legacy pretty-printed index without `delta_bases` parses with `delta_bases: None`.
+		let legacy = serde_json::to_vec_pretty(&release).expect("legacy pretty json");
+		let parsed_legacy = RegistryIndex::parse(&legacy).expect("parse legacy");
+		assert_eq!(parsed_legacy.release, release);
+		assert_eq!(parsed_legacy.delta_bases, None);
+
+		// Empty `delta_bases: Some(vec![])` stays distinct from legacy `None`.
+		let no_deltas = RegistryIndex {
+			release,
+			rollout: None,
+			delta_bases: Some(Vec::new()),
+		};
+		let encoded = no_deltas.bytes().expect("no-delta bytes");
+		assert_eq!(
+			RegistryIndex::parse(&encoded)
+				.expect("parse empty delta_bases")
+				.delta_bases,
+			Some(Vec::new())
+		);
 	}
 }

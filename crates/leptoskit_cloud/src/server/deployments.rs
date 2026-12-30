@@ -7,6 +7,7 @@
 //! `reconcile` and `revoke_worker`; and the sweeper.
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 use leptoskit_auth::Organization;
@@ -411,6 +412,49 @@ fn better_cluster_candidate(
 	u128::from(cand_placed) * cur_weight < u128::from(cur_placed) * cand_weight
 }
 
+/// Maximum cluster IDs per batched `IN (...)` lookup, below SQLite's parameter limit.
+const CLUSTER_BATCH: usize = 500;
+
+/// Minimal placement projection for counting active environments per cluster
+/// without loading full `Placement` rows.
+#[derive(leptoskit_db::Shape)]
+#[db(from = Placement)]
+struct PlacementCluster {
+	cluster_id: Id<Cluster>,
+}
+
+/// Counts non-removing placements for each cluster in `cluster_ids` using
+/// batched `IN (...)` queries instead of one `COUNT(*)` query per cluster.
+pub(crate) async fn cluster_placement_counts(
+	db: &impl leptoskit_db::Read,
+	cluster_ids: &[Id<Cluster>],
+) -> leptoskit_db::Result<HashMap<Id<Cluster>, u64>> {
+	if cluster_ids.is_empty() {
+		return Ok(HashMap::new());
+	}
+
+	let mut ids = cluster_ids.to_vec();
+	ids.sort_unstable();
+	ids.dedup();
+	let mut counts: HashMap<Id<Cluster>, u64> = HashMap::with_capacity(ids.len());
+
+	for batch in ids.chunks(CLUSTER_BATCH) {
+		let rows: Vec<PlacementCluster> = Placement::query()
+			.filter(|placement| {
+				placement.cluster_id.in_list(batch.to_vec()) & placement.removing.eq(false)
+			})
+			.shape()
+			.all(db)
+			.await?;
+
+		for row in rows {
+			*counts.entry(row.cluster_id).or_insert(0) += 1;
+		}
+	}
+
+	Ok(counts)
+}
+
 /// The cluster a new environment in `region` goes to: among non-draining
 /// clusters below their `max_environments` cap, the one with the lowest
 /// weighted utilization, ties going to the oldest `created_at`.
@@ -418,24 +462,26 @@ async fn choose_cluster(
 	db: &impl leptoskit_db::Read,
 	region: &str,
 ) -> rpc::Result<Option<Cluster>> {
-	let clusters = Cluster::query()
+	let candidates: Vec<Cluster> = Cluster::query()
 		.filter(|cluster| cluster.region.eq(region))
 		.order_by(|cluster| cluster.created_at.asc())
 		.all(db)
-		.await?;
-	let mut eligible = Vec::new();
+		.await?
+		.into_iter()
+		.filter(|cluster| !cluster.facts.0.draining)
+		.collect();
 
-	for cluster in clusters {
-		if cluster.facts.0.draining {
-			continue;
-		}
+	if candidates.is_empty() {
+		return Ok(None);
+	}
 
-		let id = cluster.id;
-		// One being removed doesn't load its cluster.
-		let placed = Placement::query()
-			.filter(|placement| placement.cluster_id.eq(id) & placement.removing.eq(false))
-			.count(db)
-			.await?;
+	let ids: Vec<Id<Cluster>> = candidates.iter().map(|cluster| cluster.id).collect();
+	// One being removed doesn't load its cluster.
+	let counts = cluster_placement_counts(db, &ids).await?;
+	let mut eligible = Vec::with_capacity(candidates.len());
+
+	for cluster in candidates {
+		let placed = counts.get(&cluster.id).copied().unwrap_or(0);
 
 		if cluster_is_eligible(placed, &cluster.facts.0) {
 			eligible.push((placed, cluster));
@@ -4137,5 +4183,108 @@ mod tests {
 		assert!(!better_cluster_candidate(
 			2_000_000, &huge_b, 1_000_000, &huge_a, true
 		));
+	}
+
+	#[tokio::test]
+	async fn cluster_placement_counts_and_choose_cluster_handle_empty_and_removing() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let system = db.system("test: cluster placement counts");
+
+		assert!(
+			cluster_placement_counts(&system, &[])
+				.await
+				.expect("empty counts")
+				.is_empty()
+		);
+		assert!(
+			choose_cluster(&system, "eu-central")
+				.await
+				.expect("empty region")
+				.is_none()
+		);
+
+		let busy = crate::tables::NewCluster {
+			name: "eu-busy".to_owned(),
+			region: "eu-central".to_owned(),
+			facts: Json(ClusterFacts::default()),
+			capacity_notes: String::new(),
+		}
+		.insert(&system)
+		.await
+		.expect("busy cluster");
+		let quiet = crate::tables::NewCluster {
+			name: "eu-quiet".to_owned(),
+			region: "eu-central".to_owned(),
+			facts: Json(ClusterFacts::default()),
+			capacity_notes: String::new(),
+		}
+		.insert(&system)
+		.await
+		.expect("quiet cluster");
+		let draining = crate::tables::NewCluster {
+			name: "eu-draining".to_owned(),
+			region: "eu-central".to_owned(),
+			facts: Json(ClusterFacts {
+				draining: true,
+				..ClusterFacts::default()
+			}),
+			capacity_notes: String::new(),
+		}
+		.insert(&system)
+		.await
+		.expect("draining cluster");
+
+		for index in 0..2 {
+			NewPlacement {
+				environment_id: Id::new(),
+				cluster_id: busy.id,
+				hostname: format!("busy-{index}.apps.example.test"),
+				removing: false,
+				migrations: Json(Vec::new()),
+				schema_uncertain: false,
+				suspended_reason: None,
+			}
+			.insert(&system)
+			.await
+			.expect("busy placement");
+		}
+		// Removing placements must not count toward cluster load.
+		NewPlacement {
+			environment_id: Id::new(),
+			cluster_id: quiet.id,
+			hostname: "quiet-removing.apps.example.test".to_owned(),
+			removing: true,
+			migrations: Json(Vec::new()),
+			schema_uncertain: false,
+			suspended_reason: None,
+		}
+		.insert(&system)
+		.await
+		.expect("removing placement");
+		NewPlacement {
+			environment_id: Id::new(),
+			cluster_id: quiet.id,
+			hostname: "quiet-live.apps.example.test".to_owned(),
+			removing: false,
+			migrations: Json(Vec::new()),
+			schema_uncertain: false,
+			suspended_reason: None,
+		}
+		.insert(&system)
+		.await
+		.expect("live placement");
+
+		let counts = cluster_placement_counts(&system, &[busy.id, quiet.id, draining.id])
+			.await
+			.expect("counts");
+		assert_eq!(counts.get(&busy.id).copied(), Some(2));
+		assert_eq!(counts.get(&quiet.id).copied(), Some(1));
+		assert_eq!(counts.get(&draining.id).copied(), None);
+
+		let chosen = choose_cluster(&system, "eu-central")
+			.await
+			.expect("choose")
+			.expect("cluster chosen");
+		assert_eq!(chosen.id, quiet.id);
 	}
 }

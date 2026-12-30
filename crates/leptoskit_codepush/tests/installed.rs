@@ -3643,3 +3643,294 @@ fn upgrading_a_legacy_installation_to_a_strict_track_starts_with_the_new_baselin
 		UpdateStatus::Staged
 	);
 }
+
+#[test]
+fn installed_conditional_polling_persists_etag_and_reuses_304_across_restarts() {
+	use leptoskit_codepush::FetchOutcome;
+
+	struct EtagRegistry {
+		inner: Registry,
+		index_bytes_sent: usize,
+		not_modified_hits: usize,
+	}
+
+	impl Transport for EtagRegistry {
+		fn fetch(&mut self, url: &str) -> Result<Vec<u8>, CodePushError> {
+			self.inner.fetch(url)
+		}
+
+		fn fetch_if_modified(
+			&mut self,
+			url: &str,
+			max_bytes: u64,
+			if_none_match: Option<&str>,
+		) -> Result<FetchOutcome, CodePushError> {
+			let body = self.inner.fetch_within(url, max_bytes)?;
+			if !url.ends_with("/index.json") {
+				return Ok(FetchOutcome::Modified { body, etag: None });
+			}
+
+			let etag = format!("\"{}\"", leptoskit_codepush::hash_bytes(&body));
+			if if_none_match == Some(etag.as_str()) {
+				self.not_modified_hits += 1;
+				return Ok(FetchOutcome::NotModified);
+			}
+
+			self.index_bytes_sent += body.len();
+			Ok(FetchOutcome::Modified {
+				body,
+				etag: Some(etag),
+			})
+		}
+	}
+
+	let directory = tempfile::tempdir().expect("installed");
+	let baseline = native_bundle(0, BASELINE);
+	let v1 = native_bundle(1, REPLACEMENT);
+
+	let mut registry = EtagRegistry {
+		inner: Registry::new(v1),
+		index_bytes_sent: 0,
+		not_modified_hits: 0,
+	};
+
+	let mut installed =
+		InstalledBundles::open(directory.path(), &baseline, configuration()).expect("open");
+	assert_eq!(
+		installed.sync_with(&mut registry).expect("stage").status,
+		UpdateStatus::Staged
+	);
+	let trial = installed.launch().expect("trial");
+	installed.confirm(&trial.metadata.receipt).expect("confirm");
+
+	let sent_after_install = registry.index_bytes_sent;
+	assert!(sent_after_install > 0);
+
+	// In-memory conditional poll transfers 0 bytes on 304.
+	assert_eq!(
+		installed.sync_with(&mut registry).expect("poll 1").status,
+		UpdateStatus::Current
+	);
+	assert_eq!(registry.index_bytes_sent, sent_after_install);
+	assert_eq!(registry.not_modified_hits, 1);
+	drop(installed);
+
+	// Cold restart loads `index_etag` from `state.json` and still gets 304.
+	let mut reopened =
+		InstalledBundles::open(directory.path(), &baseline, configuration()).expect("reopen");
+	assert_eq!(
+		reopened.sync_with(&mut registry).expect("poll 2").status,
+		UpdateStatus::Current
+	);
+	assert_eq!(registry.index_bytes_sent, sent_after_install);
+	assert_eq!(registry.not_modified_hits, 2);
+	drop(reopened);
+
+	// Changing the configured server URL invalidates the persisted ETag scope.
+	let mut relocated_config = configuration();
+	relocated_config.server = "https://other-registry.example".to_owned();
+	let mut relocated =
+		InstalledBundles::open(directory.path(), &baseline, relocated_config).expect("relocated");
+	assert_eq!(
+		relocated
+			.sync_with(&mut registry)
+			.expect("relocated poll")
+			.status,
+		UpdateStatus::Current
+	);
+	assert!(registry.index_bytes_sent > sent_after_install);
+	let sent_after_relocate = registry.index_bytes_sent;
+	drop(relocated);
+
+	// Legacy `state.json` without `index_etag` remains deserializable.
+	edit_state(directory.path(), |state| {
+		let object = state.as_object_mut().expect("state object");
+		object.remove("index_etag");
+		object.remove("index_etag_scope");
+	});
+	let mut legacy =
+		InstalledBundles::open(directory.path(), &baseline, configuration()).expect("legacy open");
+	assert_eq!(
+		legacy.sync_with(&mut registry).expect("legacy poll").status,
+		UpdateStatus::Current
+	);
+	assert!(registry.index_bytes_sent > sent_after_relocate);
+}
+
+#[cfg(all(feature = "http", feature = "server"))]
+fn gzip_test_router(
+	store: leptoskit_codepush::ReleaseStore,
+	small_payload: &[u8],
+	seen_gzip_header: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> axum::Router {
+	use std::io::Write as _;
+	use std::sync::Arc;
+	use std::sync::atomic::Ordering;
+
+	use axum::http::HeaderMap;
+	use axum::http::HeaderValue;
+	use axum::http::StatusCode;
+	use axum::http::header;
+	use axum::response::IntoResponse;
+	use axum::routing::get;
+	use flate2::Compression;
+	use flate2::write::GzEncoder;
+
+	fn gzip_bytes(data: &[u8]) -> Vec<u8> {
+		let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+		encoder.write_all(data).expect("write");
+		encoder.finish().expect("finish")
+	}
+
+	let small_gzipped = gzip_bytes(small_payload);
+	let bomb_gzipped = gzip_bytes(&vec![b'A'; 64 * 1024]);
+
+	leptoskit_codepush::codepush_router(store)
+		.route(
+			"/gzip",
+			get(move |headers: HeaderMap| {
+				let seen = Arc::clone(&seen_gzip_header);
+				let body = small_gzipped.clone();
+				async move {
+					if headers
+						.get(header::ACCEPT_ENCODING)
+						.and_then(|value| value.to_str().ok())
+						.is_some_and(|value| value.contains("gzip"))
+					{
+						seen.fetch_add(1, Ordering::Relaxed);
+					}
+					(
+						StatusCode::OK,
+						[(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"))],
+						body,
+					)
+						.into_response()
+				}
+			}),
+		)
+		.route(
+			"/bomb",
+			get(move || {
+				let body = bomb_gzipped.clone();
+				async move {
+					(
+						StatusCode::OK,
+						[(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"))],
+						body,
+					)
+						.into_response()
+				}
+			}),
+		)
+}
+
+#[cfg(all(feature = "http", feature = "server"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn http_transport_negotiates_gzip_bounds_expansion_and_handles_304() {
+	use std::sync::Arc;
+	use std::sync::atomic::AtomicUsize;
+	use std::sync::atomic::Ordering;
+
+	use leptoskit_codepush::FetchOutcome;
+	use leptoskit_codepush::installed::HttpTransport;
+
+	let seen_gzip_header = Arc::new(AtomicUsize::new(0));
+	let small_payload = b"hello compressed codepush world".repeat(16);
+
+	let temporary = tempfile::tempdir().expect("fixture");
+	let source = temporary.path().join("replacement");
+	fs::create_dir(&source).expect("source");
+	fs::write(source.join("app.wasm"), REPLACEMENT).expect("module");
+	fs::write(
+		source.join("runtime.json"),
+		serde_json::to_vec(&contract()).expect("descriptor"),
+	)
+	.expect("runtime");
+	let store =
+		leptoskit_codepush::ReleaseStore::open(temporary.path().join("registry")).expect("store");
+	store
+		.ingest_directory(
+			&publisher(),
+			"counter",
+			"production",
+			&Version::new(1, 0, 0),
+			1,
+			&source,
+			false,
+		)
+		.expect("publish");
+
+	let router = gzip_test_router(store, &small_payload, Arc::clone(&seen_gzip_header));
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+		.await
+		.expect("bind");
+	let address = listener.local_addr().expect("address");
+	let server = tokio::spawn(async move {
+		axum::serve(listener, router).await.expect("serve");
+	});
+
+	let base = format!("http://{address}");
+	let expected_small = small_payload.clone();
+	let installed_path = temporary.path().join("installed");
+	let mut config = configuration();
+	config.server = base.clone();
+	config.allow_http = true;
+
+	tokio::task::spawn_blocking(move || {
+		let mut transport = HttpTransport::new(true);
+
+		// 1. Gzip negotiation + decompression.
+		let decoded = transport
+			.fetch_within(&format!("{base}/gzip"), 4096)
+			.expect("gzip fetch");
+		assert_eq!(decoded, expected_small);
+
+		// 2. Bounded gzip decompression rejects expansion over `max_bytes`.
+		let bomb_err = transport
+			.fetch_within(&format!("{base}/bomb"), 4096)
+			.expect_err("gzip bomb must be rejected");
+		assert!(
+			matches!(bomb_err, CodePushError::Transport(_)),
+			"{bomb_err:?}"
+		);
+
+		// 3. Real `codepush_router` `ETag` + `If-None-Match` -> `304 Not Modified`.
+		let index_url = format!("{base}/counter/production/index.json");
+		let FetchOutcome::Modified { body, etag } = transport
+			.fetch_if_modified(&index_url, 2 * 1024 * 1024, None)
+			.expect("initial index")
+		else {
+			panic!("expected 200 Modified on initial fetch");
+		};
+		assert!(!body.is_empty());
+		let etag = etag.expect("server must emit ETag");
+		assert_eq!(
+			transport
+				.fetch_if_modified(&index_url, 2 * 1024 * 1024, Some(&etag))
+				.expect("conditional index"),
+			FetchOutcome::NotModified
+		);
+
+		// 4. `InstalledBundles::sync()` reuses its pooled `HttpTransport` across calls.
+		let baseline = native_bundle(0, BASELINE);
+		let mut installed =
+			InstalledBundles::open(&installed_path, &baseline, config).expect("open");
+		assert_eq!(
+			installed.sync().expect("first sync").status,
+			UpdateStatus::Staged
+		);
+		let launch = installed.launch().expect("launch");
+		installed
+			.confirm(&launch.metadata.receipt)
+			.expect("confirm");
+		assert_eq!(
+			installed.sync().expect("repeat sync").status,
+			UpdateStatus::Current
+		);
+	})
+	.await
+	.expect("worker");
+
+	server.abort();
+	assert_eq!(seen_gzip_header.load(Ordering::Relaxed), 1);
+}

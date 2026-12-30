@@ -69,6 +69,7 @@ pub mod store;
 pub mod verify;
 
 pub use client::CodePushClient;
+pub use client::FetchOutcome;
 pub use client::FileTransport;
 pub use client::SyncReport;
 pub use client::Transport;
@@ -96,6 +97,8 @@ pub use provenance::SignedApproval;
 pub use provenance::SourceApproval;
 pub use provenance::VerifiedSource;
 pub use publish::Bucket;
+pub use publish::ObjectHead;
+pub use publish::ObjectMetadata;
 pub use publish::PublishReport;
 pub use publish::PullReport;
 pub use publish::publish_channel;
