@@ -17,7 +17,6 @@ use rayon::prelude::*;
 use crate::Diagnostic;
 use crate::LintError;
 use crate::check::ComponentNames;
-use crate::check::check_file_at;
 
 /// What a run over a set of paths found.
 #[derive(Debug, Default)]
@@ -171,18 +170,24 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 				return Ok(None);
 			}
 
-			// Components declared in one file are called from others, so every
-			// file's components are known before any file is checked. syn's
-			// trees cannot cross threads, so the check parses again.
-			let components = syn::parse_file(&source).ok().map(|parsed| {
-				let mut components = ComponentNames::default();
-				components.collect(&parsed);
-				components
-			});
+			// Components and CMS slot enums declared in one file are referenced
+			// from others, so every file's declarations and usages are known
+			// before any file is checked. syn's trees cannot cross threads, so
+			// the check parses again.
+			let (components, cms_facts) = match syn::parse_file(&source) {
+				Ok(parsed) => {
+					let mut components = ComponentNames::default();
+					components.collect(&parsed);
+					let facts = crate::cms::collect_file_facts(&parsed, &source, path.clone());
+					(Some(components), Some(facts))
+				}
+				Err(_) => (None, None),
+			};
 			Ok(Some(SourceFile {
 				path,
 				source,
 				components,
+				cms_facts,
 				scope,
 			}))
 		})
@@ -190,13 +195,27 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 		.collect::<Result<Vec<_>, LintError>>()?;
 
 	let mut components = ComponentNames::built_in();
+	let mut cms_catalogs: HashMap<Option<PathBuf>, (Arc<Scope>, crate::cms::CmsSlotCatalog)> =
+		HashMap::new();
 
 	for file in &sources {
 		if let Some(declared) = &file.components {
 			components.extend(declared);
 		}
+		if let Some(facts) = &file.cms_facts {
+			let entry = cms_catalogs
+				.entry(file.scope.root.clone())
+				.or_insert_with(|| {
+					(
+						Arc::clone(&file.scope),
+						crate::cms::CmsSlotCatalog::default(),
+					)
+				});
+			entry.1.extend(facts);
+		}
 	}
 
+	let empty_catalog = crate::cms::CmsSlotCatalog::default();
 	let mut report = Report {
 		files: sources.len(),
 		..Report::default()
@@ -213,12 +232,16 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 			};
 			let rules = file.scope.config.effective_rules();
 			let lines: Vec<&str> = file.source.lines().collect();
-			Ok(check_file_at(
+			let catalog = cms_catalogs
+				.get(&file.scope.root)
+				.map_or(&empty_catalog, |(_, catalog)| catalog);
+			Ok(crate::check::check_file_with_cms(
 				&parsed,
 				&file.source,
 				Some(&file.path),
 				&file.scope.config,
 				&components,
+				catalog,
 			)
 			.into_iter()
 			.map(|finding| Diagnostic {
@@ -240,6 +263,21 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 		}
 	}
 
+	for (scope, catalog) in cms_catalogs.values() {
+		let rules = scope.config.effective_rules();
+		if rules.cms_unused_slot == LintLevel::Allow {
+			continue;
+		}
+		for (path, source_line, finding) in catalog.unused_findings() {
+			report.diagnostics.push(Diagnostic {
+				level: rules.cms_unused_slot,
+				path,
+				source_line,
+				finding,
+			});
+		}
+	}
+
 	report.diagnostics.sort_by(|left, right| {
 		(&left.path, left.finding.start).cmp(&(&right.path, right.finding.start))
 	});
@@ -252,6 +290,8 @@ struct SourceFile {
 	source: String,
 	/// The components the file declares; `None` when it does not parse.
 	components: Option<ComponentNames>,
+	/// CMS slot declarations and references collected from this file.
+	cms_facts: Option<crate::cms::CmsFileFacts>,
 	scope: Arc<Scope>,
 }
 

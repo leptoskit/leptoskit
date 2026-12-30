@@ -25,6 +25,7 @@ pub mod application;
 pub mod assets;
 pub mod cli;
 pub mod cloud;
+pub mod cms;
 pub mod deployment;
 pub mod extension;
 pub mod flavor;
@@ -55,6 +56,17 @@ pub use cli::CliConfig;
 pub use cloud::CloudConfig;
 pub use cloud::CloudVerificationMode;
 pub use cloud::CloudVerifyConfig;
+pub use cms::CmsCacheConfig;
+pub use cms::CmsConfig;
+pub use cms::CmsEnvironmentBinding;
+pub use cms::CmsEnvironmentsConfig;
+pub use cms::CmsFreshnessPolicy;
+pub use cms::CmsImageFormat;
+pub use cms::CmsMediaConfig;
+pub use cms::CmsMode;
+pub use cms::CmsSiteConfig;
+pub use cms::CmsSiteTheme;
+pub use cms::CmsWorkflowConfig;
 pub use extension::Browser;
 pub use extension::ContentScript;
 pub use extension::ExtensionConfig;
@@ -196,6 +208,10 @@ pub struct LeptoskitConfig {
 	/// once `lk cloud launch` has run, or when written by hand.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub cloud: Option<CloudConfig>,
+	/// Database-backed dynamic content, Canvist collaborative editing, attached
+	/// blogs/sub-sites, media optimization, and agent CMS workflows (`[cms]`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub cms: Option<CmsConfig>,
 	/// The leptos and leptoskit plugins activated for this project.
 	pub plugins: Vec<PluginSpec>,
 	/// Services: other processes the app runs beside its server, each with
@@ -253,6 +269,7 @@ impl Default for LeptoskitConfig {
 			extension: None,
 			publish: PublishConfig::default(),
 			cloud: None,
+			cms: None,
 			plugins: Vec::new(),
 			services: BTreeMap::new(),
 			artifacts: BTreeMap::new(),
@@ -1579,6 +1596,19 @@ pub struct LintRules {
 	pub no_response_cloaking: LintLevel,
 	/// Disallow `build.rs` invoking shells, network tools, or opaque codegen.
 	pub no_opaque_build_script: LintLevel,
+	/// Disallow raw magic-string slot keys passed to CMS components (`cms::Slot`,
+	/// `cms::ImageSlot`, `cms::Region`, `cms::Zone`); prefer `#[derive(cms::Slots)]`
+	/// enums implementing `CmsSlotKey`.
+	pub cms_no_raw_key: LintLevel,
+	/// Flag `#[derive(cms::Slots)]` enum variants that are never referenced in
+	/// the project.
+	pub cms_unused_slot: LintLevel,
+	/// Flag references to `#[derive(cms::Slots)]` variants marked deprecated.
+	pub cms_deprecated_slot: LintLevel,
+	/// Require `.fallback(...)` or `.empty_if_unpublished()` on CMS slot,
+	/// image, region, and document components unless the slot variant defines a
+	/// default fallback.
+	pub cms_missing_fallback: LintLevel,
 }
 
 impl Default for LintRules {
@@ -1597,6 +1627,10 @@ impl Default for LintRules {
 			no_raw_env_secret: LintLevel::Allow,
 			no_response_cloaking: LintLevel::Allow,
 			no_opaque_build_script: LintLevel::Allow,
+			cms_no_raw_key: LintLevel::Warn,
+			cms_unused_slot: LintLevel::Warn,
+			cms_deprecated_slot: LintLevel::Warn,
+			cms_missing_fallback: LintLevel::Warn,
 		}
 	}
 }
@@ -5235,6 +5269,10 @@ impl LeptoskitConfig {
 			cloud.resolved(self).map_err(ConfigError::InvalidCloud)?;
 		}
 
+		if let Some(problem) = self.cms.as_ref().and_then(|cms| cms.problem(self)) {
+			return Err(ConfigError::InvalidCms(problem));
+		}
+
 		if let Some(problem) = self.verify.as_ref().and_then(VerifyConfig::problem) {
 			return Err(ConfigError::InvalidVerify(problem));
 		}
@@ -5865,6 +5903,9 @@ pub enum ConfigError {
 	/// `[cloud]` can't work as written.
 	#[error("invalid [cloud]: {0}")]
 	InvalidCloud(cloud::CloudError),
+	/// `[cms]` can't work as written.
+	#[error("invalid [cms]: {0}")]
+	InvalidCms(String),
 	/// `[verify]` can't work as written.
 	#[error("invalid [verify]: {0}")]
 	InvalidVerify(String),

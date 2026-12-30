@@ -365,6 +365,71 @@ sleep = "never"
 | `[cloud.test_mcp]`               | disabled                                         | Per-environment Test & Seeding MCP limits (`allowed_domains`, `max_active_users`, `max_ttl_minutes`, `rpc_bridge`, and `[cloud.test_mcp.production]`).                                                                                                                             |
 | `[cloud.environments.<name>]`    | `size = "xs"`, `min = 0` (`1` with live queries) | Per-environment process sizing, replica bounds (`max` up to 20), scale-to-zero (`sleep = "when-idle"` requires `min = 0`; defaults to match `min`), custom domains, and per-service overrides under `services.<name>`.                                                             |
 
+## `[cms]`
+
+Configures database-backed dynamic content, Canvist collaborative editing, attached blog/docs/changelog sub-sites, media optimization, and AI-agent editorial workflows (see [Dynamic content and CMS](48-cms.md)).
+
+> **Status:** `[cms]` parsing, JSON schema validation, and the four static CMS rules in `leptoskit lint` are active today; the runtime `leptoskit_cms` crate, Canvist Studio, and LeptosKit Cloud CMS Hub are rolling out next.
+
+```toml
+[cms]
+mode = "auto" # "auto" | "embedded" | "service" | "cloud"
+studio_enabled = true
+studio_path = "/_leptoskit/cms"
+locales = ["en", "fr"]
+default_locale = "en"
+strict_keys = true
+
+[cms.workflow]
+require_review_for = ["privacy-policy", "terms-of-use"]
+allow_agent_publish = false
+
+[cms.media]
+bucket = "cms-media"
+max_upload_mb = 25
+formats = ["avif", "webp"]
+strip_exif = true
+
+[cms.cache]
+default_freshness = "stale-while-revalidate" # "stale-while-revalidate" | "max-stale" | "live-only" | "immutable"
+s_maxage_seconds = 3600
+stale_while_revalidate_seconds = 86400
+edge_purge = true
+client_persist = true
+loading_delay_ms = 200
+live_only_slots = ["pricing.*"]
+
+[cms.environments]
+preview = "mirror-production" # "mirror-production" | "fork-production" | "isolated"
+staging = "fork-production"
+
+[cms.sites.blog]
+subdomain = "blog" # exactly one of `subdomain`, `domain`, or `mount`
+template = "blog" # built-in template or `frontend = "<name>"`
+collections = ["posts", "authors"]
+theme = "inherit" # "inherit" | "custom"
+og_cards = true
+rss = true
+sitemap = true
+llms_txt = true
+```
+
+| Key                   | Default                                                           | Meaning                                                                                                                                                                                      |
+| --------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`             | `true`                                                            | Turns CMS support on when `[cms]` is present (`false` disables validation and enforcement for a flavor/environment).                                                                         |
+| `mode`                | `"auto"`                                                          | `"auto"` (Cloud CMS Hub on LeptosKit Cloud, embedded in `lk dev` / standalone), `"embedded"`, `"service"` (`[services.cms]`), or `"cloud"` (requires `[cloud]`).                             |
+| `studio_enabled`      | `true`                                                            | Whether to mount the lazy Canvist Studio on the app's own origin.                                                                                                                            |
+| `studio_path`         | `"/_leptoskit/cms"`                                               | Path prefix for the app-mounted Studio and preview routes (cannot overlap `/pkg`, `/api`, `/live`, or `/_leptoskit/services`).                                                               |
+| `space`               | project-owned                                                     | Optional shared organization-level CMS space slug.                                                                                                                                           |
+| `locales`             | `["en"]`                                                          | Enabled lowercase BCP-47 content locales (non-empty, unique).                                                                                                                                |
+| `default_locale`      | `"en"`                                                            | Fallback locale; must appear in `locales`.                                                                                                                                                   |
+| `strict_keys`         | `true`                                                            | Automatically elevates `cms_no_raw_key` to `"deny"` in `leptoskit lint` unless `[lint.rules]` overrides it explicitly.                                                                       |
+| `[cms.workflow]`      | `require_review_for = []`, `allow_agent_publish = false`          | Slugs requiring human review before publish, and whether AI agents may publish directly to production.                                                                                       |
+| `[cms.media]`         | `bucket = "cms-media"`, `max_upload_mb = 25`, `["avif", "webp"]`  | Media bucket slug, max upload MiB (`1..=512`), emitted responsive image formats, and `strip_exif` (`true`).                                                                                  |
+| `[cms.cache]`         | `stale-while-revalidate`, `client_persist = true`, `200 ms` delay | Default freshness policy (`stale-while-revalidate`, `max-stale`, `live-only`/`no-stale`, `immutable`), CDN `s_maxage_seconds`/`stale_while_revalidate_seconds`, `edge_purge`, local persistence, anti-flash `loading_delay_ms` (`0..=5000`), and `live_only_slots` patterns. |
+| `[cms.environments]`  | `preview = "mirror-production"`, `staging = "fork-production"`    | How non-production environments bind to production CMS data (`"mirror-production"`, `"fork-production"`, or `"isolated"`).                                                                   |
+| `[cms.sites.<name>]`  | none                                                              | Attached content sites: set **exactly one** of `subdomain`, `domain`, or `mount`, and at most one of `template` (`blog`, `docs`, `changelog`, `landing`, `portfolio`, or `https://`) or `frontend`. |
+
 ## `[verify]`
 
 Declares reproducible release identity, trusted signing keys, transparency log anchoring, and behavioral capabilities for [Verifying a release](30-verifying-releases.md). Generate the initial table with `leptoskit verify init`.
@@ -413,7 +478,7 @@ DATABASE_URL = "Primary Postgres database connection string"
 
 ## `[lint]`
 
-Controls `leptoskit lint` syntax, accessibility, and anti-obfuscation checks (see [Linting](23-linting.md)).
+Controls `leptoskit lint` syntax, accessibility, CMS content-safety, and anti-obfuscation checks (see [Linting](23-linting.md)).
 
 ```toml
 [lint]
@@ -425,6 +490,7 @@ exclude = ["tests/fixtures/**"]
 [lint.rules]
 component_attribute = "deny"
 markup_style = "deny"
+cms_no_raw_key = "deny"
 ```
 
 | Key            | Default     | Meaning                                                                                                                                                  |
@@ -433,7 +499,7 @@ markup_style = "deny"
 | `auditability` | none        | Preset enabling all six anti-obfuscation rules at `"standard"` (`warn`) or `"strict"` (`deny`). `leptoskit verify audit` always evaluates them strictly. |
 | `clippy`       | `true`      | Runs `cargo clippy` alongside LeptosKit lint rules (`--no-clippy` skips it for one run).                                                                 |
 | `exclude`      | `[]`        | Relative glob patterns skipped by LeptosKit lint rules.                                                                                                  |
-| `[lint.rules]` | per-rule    | Per-rule level (`"allow"`, `"warn"`, `"deny"`) across all 13 rules (7 UI/builder + 6 anti-obfuscation).                                                  |
+| `[lint.rules]` | per-rule    | Per-rule level (`"allow"`, `"warn"`, `"deny"`) across all 17 rules (7 UI/builder + 6 anti-obfuscation + 4 CMS).                                          |
 
 ## Using the configuration from Rust
 

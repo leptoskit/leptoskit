@@ -159,9 +159,16 @@ pub(crate) fn lint_config(
 	}
 	#[derive(Default, Deserialize)]
 	#[serde(default)]
+	struct CmsHint {
+		enabled: Option<bool>,
+		strict_keys: Option<bool>,
+	}
+	#[derive(Default, Deserialize)]
+	#[serde(default)]
 	struct Document {
 		lint: crate::LintConfig,
 		app: App,
+		cms: Option<CmsHint>,
 		frontends: BTreeMap<String, Frontend>,
 		targets: BTreeMap<String, Target>,
 	}
@@ -169,21 +176,40 @@ pub(crate) fn lint_config(
 		path: path.to_owned(),
 		source,
 	})?;
+	let raw_table: toml::Table = toml::from_str(raw).unwrap_or_default();
+	let explicit_cms_no_raw_key = raw_table
+		.get("lint")
+		.and_then(toml::Value::as_table)
+		.and_then(|lint| lint.get("rules"))
+		.and_then(toml::Value::as_table)
+		.is_some_and(|rules| rules.contains_key("cms_no_raw_key"));
+	let strict_cms_keys = document
+		.cms
+		.as_ref()
+		.is_some_and(|cms| cms.enabled.unwrap_or(true) && cms.strict_keys.unwrap_or(true));
+	let apply_cms_strict = |mut lint: crate::LintConfig| {
+		if strict_cms_keys && !explicit_cms_no_raw_key {
+			lint.rules.cms_no_raw_key = crate::LintLevel::Deny;
+		}
+		lint
+	};
 	let Some(name) = requested.or(document.app.default_target.as_deref()) else {
-		return Ok(document.lint);
+		return Ok(apply_cms_strict(document.lint));
 	};
 	let target = document
 		.targets
 		.get(name)
 		.ok_or_else(|| invalid(format!("unknown target `{name}`")))?;
 	let Some(name) = &target.frontend else {
-		return Ok(document.lint);
+		return Ok(apply_cms_strict(document.lint));
 	};
 	let frontend = document
 		.frontends
 		.get(name)
 		.ok_or_else(|| invalid(format!("unknown frontend `{name}`")))?;
-	Ok(frontend.lint.clone().unwrap_or(document.lint))
+	Ok(apply_cms_strict(
+		frontend.lint.clone().unwrap_or(document.lint),
+	))
 }
 
 fn name_valid(name: &str) -> bool {

@@ -78,6 +78,17 @@
 				}
 			]
 		},
+		"cms": {
+			"description": "Database-backed dynamic content, Canvist collaborative editing, attached\nblogs/sub-sites, media optimization, and agent CMS workflows (`[cms]`).",
+			"anyOf": [
+				{
+					"$ref": "#/$defs/CmsConfig"
+				},
+				{
+					"type": "null"
+				}
+			]
+		},
 		"codepush": {
 			"description": "Over-the-air update settings.",
 			"$ref": "#/$defs/CodePushConfig",
@@ -2096,6 +2107,393 @@
 					"description": "Anchor every signed cloud witness attestation into the cloud's\nappend-only Merkle transparency log (default `true`).",
 					"type": "boolean",
 					"default": true
+				}
+			},
+			"additionalProperties": false
+		},
+		"CmsCacheConfig": {
+			"description": "`[cms.cache]`: instant-first caching, freshness policies, anti-flash\nloading delay, and tag-based edge invalidation.",
+			"type": "object",
+			"properties": {
+				"client_persist": {
+					"description": "Persist non-`live-only` CMS snapshots locally on the client so repeat\nvisits and terrible/offline connections render cached content instantly\n(default `true`). `live-only` slots are never persisted locally.",
+					"type": "boolean",
+					"default": true
+				},
+				"default_freshness": {
+					"description": "Default freshness policy applied to CMS slots unless overridden per slot\nvia `#[cms(freshness = \"...\")]` or `live_only_slots` (default\n`\"stale-while-revalidate\"`).",
+					"$ref": "#/$defs/CmsFreshnessPolicy",
+					"default": "stale-while-revalidate"
+				},
+				"edge_purge": {
+					"description": "Automatically purge matching edge cache tags (such as Cloudflare\nCache-Tags) on every publish or rollback (default `true`).",
+					"type": "boolean",
+					"default": true
+				},
+				"live_only_slots": {
+					"description": "Slot keys (such as `\"pricing.pro-monthly\"`) or wildcard prefixes ending\nin `\".*\"` (such as `\"pricing.*\"`) that must never be served from stale\ncache at the edge or on the client.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"loading_delay_ms": {
+					"description": "Anti-flash delay in milliseconds before revealing loading chrome or a\nskeleton on `live-only` or cold uncached slots (`0..=5000`, default\n`200`). Fast loads complete before the delay so users never see a\nskeleton flash.",
+					"type": "integer",
+					"format": "uint32",
+					"default": 200,
+					"maximum": 5000,
+					"minimum": 0
+				},
+				"s_maxage_seconds": {
+					"description": "Shared CDN cache lifetime (`s-maxage`) in seconds for published pages\n(default `3600`).",
+					"type": "integer",
+					"format": "uint32",
+					"default": 3600,
+					"minimum": 0
+				},
+				"stale_while_revalidate_seconds": {
+					"description": "Stale-while-revalidate window in seconds after `s_maxage_seconds`\nexpires (default `86400`).",
+					"type": "integer",
+					"format": "uint32",
+					"default": 86400,
+					"minimum": 0
+				}
+			},
+			"additionalProperties": false
+		},
+		"CmsConfig": {
+			"description": "Top-level `[cms]` configuration in `leptoskit.toml`.",
+			"type": "object",
+			"properties": {
+				"cache": {
+					"description": "Edge CDN caching and instant invalidation settings (`[cms.cache]`).",
+					"$ref": "#/$defs/CmsCacheConfig"
+				},
+				"default_locale": {
+					"description": "Fallback locale used when a requested translation is missing (default\n`\"en\"`). Must appear in `locales`.",
+					"type": "string",
+					"default": "en"
+				},
+				"enabled": {
+					"description": "Enables CMS support for this application (default `true` when `[cms]` is\npresent).",
+					"type": "boolean",
+					"default": true
+				},
+				"environments": {
+					"description": "How non-production environments (`preview`, `staging`) bind to\nproduction CMS content (`[cms.environments]`).",
+					"$ref": "#/$defs/CmsEnvironmentsConfig"
+				},
+				"locales": {
+					"description": "Enabled content locales (BCP-47 lowercase tags such as `\"en\"`, `\"fr\"`,\n`\"en-gb\"`). Defaults to `[\"en\"]`.",
+					"type": "array",
+					"default": [
+						"en"
+					],
+					"items": {
+						"type": "string"
+					}
+				},
+				"media": {
+					"description": "Media uploads, responsive image formats, and privacy stripping\n(`[cms.media]`).",
+					"$ref": "#/$defs/CmsMediaConfig"
+				},
+				"mode": {
+					"description": "Where the CMS runtime runs:\n- `\"auto\"` (default): managed Cloud CMS Hub on LeptosKit Cloud, embedded\n  in-process in `lk dev` and standalone servers;\n- `\"embedded\"`: in-process inside the app server on the app's database;\n- `\"service\"`: dedicated `[services.cms]` sidecar process;\n- `\"cloud\"`: explicitly require a LeptosKit Cloud CMS Hub.",
+					"$ref": "#/$defs/CmsMode",
+					"default": "auto"
+				},
+				"sites": {
+					"description": "Attached content sites served on subdomains, custom domains, or path\nprefixes (for example `[cms.sites.blog]`).",
+					"type": "object",
+					"additionalProperties": {
+						"$ref": "#/$defs/CmsSiteConfig"
+					}
+				},
+				"space": {
+					"description": "Optional shared organization-level CMS space slug. When omitted, the\nproject owns its own isolated space.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Slug"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"strict_keys": {
+					"description": "Enforces typed `#[derive(cms::Slots)]` enum keys instead of raw magic\nstrings by raising `cms_no_raw_key` to an error in `lk lint` (default\n`true`).",
+					"type": "boolean",
+					"default": true
+				},
+				"studio_enabled": {
+					"description": "Whether to mount the lazy-loaded Canvist Studio on the app's own origin\n(default `true`). Set `false` in production if editors only use the\nLeptosKit Cloud Console.",
+					"type": "boolean",
+					"default": true
+				},
+				"studio_path": {
+					"description": "Path prefix where the app-hosted Studio and preview endpoints mount\n(default `\"/_leptoskit/cms\"`).",
+					"type": "string",
+					"default": "/_leptoskit/cms"
+				},
+				"workflow": {
+					"description": "Editorial review gates and AI agent publishing rules (`[cms.workflow]`).",
+					"$ref": "#/$defs/CmsWorkflowConfig"
+				}
+			},
+			"additionalProperties": false
+		},
+		"CmsEnvironmentBinding": {
+			"description": "How a non-production environment binds to production CMS data.",
+			"oneOf": [
+				{
+					"description": "Read-only view of production's published snapshot with an ephemeral\nscratch overlay for preview writes.",
+					"type": "string",
+					"const": "mirror-production"
+				},
+				{
+					"description": "Isolated writable copy forked from production when the environment is\ncreated, promotable back via `lk cms promote`.",
+					"type": "string",
+					"const": "fork-production"
+				},
+				{
+					"description": "Empty, fully independent CMS space.",
+					"type": "string",
+					"const": "isolated"
+				}
+			]
+		},
+		"CmsEnvironmentsConfig": {
+			"description": "`[cms.environments]`: non-production content binding policy.",
+			"type": "object",
+			"properties": {
+				"preview": {
+					"description": "Binding used by pull-request preview environments (default\n`\"mirror-production\"`).",
+					"$ref": "#/$defs/CmsEnvironmentBinding",
+					"default": "mirror-production"
+				},
+				"staging": {
+					"description": "Binding used by staging environments (default `\"fork-production\"`).",
+					"$ref": "#/$defs/CmsEnvironmentBinding",
+					"default": "fork-production"
+				}
+			},
+			"additionalProperties": false
+		},
+		"CmsFreshnessPolicy": {
+			"description": "Freshness policy controlling whether a CMS slot may render cached data\nimmediately while revalidating or must always require a live read.",
+			"oneOf": [
+				{
+					"description": "Render cached/SSR content immediately (`0 ms`) and refresh silently in\nthe background. Best for blogs, marketing sections, and editorial pages.",
+					"type": "string",
+					"const": "stale-while-revalidate"
+				},
+				{
+					"description": "Render cached content immediately while younger than\n`s_maxage_seconds + stale_while_revalidate_seconds`; once older, wait\nfor a fresh read before displaying.",
+					"type": "string",
+					"const": "max-stale"
+				},
+				{
+					"description": "Never display stale cached content (for example live prices, inventory,\nor real-time rates). Bypasses client persistent storage and edge stale\ncaches; shows `.pending(...)` or `.unavailable(...)` when a live read\ncannot complete.",
+					"type": "string",
+					"const": "live-only"
+				},
+				{
+					"description": "Immutable content-addressed snapshot cached indefinitely until its\nrevision hash changes.",
+					"type": "string",
+					"const": "immutable"
+				}
+			]
+		},
+		"CmsImageFormat": {
+			"description": "Output image formats generated by the CMS media pipeline.",
+			"oneOf": [
+				{
+					"description": "AVIF responsive variant.",
+					"type": "string",
+					"const": "avif"
+				},
+				{
+					"description": "WebP responsive variant.",
+					"type": "string",
+					"const": "webp"
+				},
+				{
+					"description": "PNG fallback variant.",
+					"type": "string",
+					"const": "png"
+				},
+				{
+					"description": "JPEG fallback variant.",
+					"type": "string",
+					"const": "jpeg"
+				}
+			]
+		},
+		"CmsMediaConfig": {
+			"description": "`[cms.media]`: media bucket, upload limits, responsive formats, and privacy.",
+			"type": "object",
+			"properties": {
+				"bucket": {
+					"description": "Logical bucket slug used for CMS media assets (default `\"cms-media\"`).",
+					"type": "string",
+					"default": "cms-media"
+				},
+				"formats": {
+					"description": "Responsive image formats emitted for uploaded raster images (default\n`[\"avif\", \"webp\"]`).",
+					"type": "array",
+					"default": [
+						"avif",
+						"webp"
+					],
+					"items": {
+						"$ref": "#/$defs/CmsImageFormat"
+					}
+				},
+				"max_upload_mb": {
+					"description": "Maximum single upload size in megabytes (`1..=512`, default `25`).",
+					"type": "integer",
+					"format": "uint32",
+					"default": 25,
+					"maximum": 512,
+					"minimum": 1
+				},
+				"strip_exif": {
+					"description": "Strip EXIF metadata (such as GPS coordinates and camera serials) from\nuploaded images by default (`true`).",
+					"type": "boolean",
+					"default": true
+				}
+			},
+			"additionalProperties": false
+		},
+		"CmsMode": {
+			"description": "Where the CMS engine, Canvist CRDT rooms, and media pipeline run.",
+			"oneOf": [
+				{
+					"description": "Managed Cloud CMS Hub on LeptosKit Cloud; embedded in-process in `lk dev`\nand single-node self-hosted servers.",
+					"type": "string",
+					"const": "auto"
+				},
+				{
+					"description": "Embedded directly in the app's server binary using the app's database.",
+					"type": "string",
+					"const": "embedded"
+				},
+				{
+					"description": "Separate `[services.cms]` sidecar process with its own database.",
+					"type": "string",
+					"const": "service"
+				},
+				{
+					"description": "Explicitly requires a LeptosKit Cloud CMS Hub (`[cloud]` must be set).",
+					"type": "string",
+					"const": "cloud"
+				}
+			]
+		},
+		"CmsSiteConfig": {
+			"description": "`[cms.sites.<name>]`: an attached blog, docs, changelog, or landing site\nserved from the same project and CMS space.",
+			"type": "object",
+			"properties": {
+				"collections": {
+					"description": "Collection slugs surfaced by this site (when empty, uses the template's\ndefault collections).",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"domain": {
+					"description": "Explicit custom hostname for this site (for example\n`\"blog.example.com\"`). Mutually exclusive with `subdomain` and `mount`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"frontend": {
+					"description": "Workspace frontend key declared under `[frontends]` that renders this\nsite. Mutually exclusive with `template`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"llms_txt": {
+					"description": "Serve `/llms.txt` Markdown index of published content for AI agents\n(default `true`).",
+					"type": "boolean",
+					"default": true
+				},
+				"mount": {
+					"description": "Path prefix on the main application origin (for example `\"/blog\"`).\nMutually exclusive with `subdomain` and `domain`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"og_cards": {
+					"description": "Auto-render `OpenGraph` (`og:image`) PNG cards server-side via Canvist\n`headless-scene` (default `true`).",
+					"type": "boolean",
+					"default": true
+				},
+				"rss": {
+					"description": "Serve `/rss.xml`, `/atom.xml`, and `/feed.json` (default `true`).",
+					"type": "boolean",
+					"default": true
+				},
+				"sitemap": {
+					"description": "Serve `/sitemap.xml` and `/robots.txt` using canonical URLs (default\n`true`).",
+					"type": "boolean",
+					"default": true
+				},
+				"subdomain": {
+					"description": "Subdomain label attached under the environment's primary custom domain\n(for example `\"blog\"` → `blog.example.com`). Mutually exclusive with\n`domain` and `mount`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"template": {
+					"description": "Built-in template (`\"blog\"`, `\"docs\"`, `\"changelog\"`, `\"landing\"`,\n`\"portfolio\"`) or `https://` template repository URL. Mutually exclusive\nwith `frontend`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"theme": {
+					"description": "Whether this site inherits `[theme]` tokens from `leptoskit.toml`\n(`\"inherit\"`, default) or uses CMS-managed theme tokens (`\"custom\"`).",
+					"$ref": "#/$defs/CmsSiteTheme",
+					"default": "inherit"
+				}
+			},
+			"additionalProperties": false
+		},
+		"CmsSiteTheme": {
+			"description": "Theme inheritance mode for an attached `[cms.sites.<name>]` site.",
+			"oneOf": [
+				{
+					"description": "Inherit `[theme]` colors, lengths, and fonts from `leptoskit.toml`.",
+					"type": "string",
+					"const": "inherit"
+				},
+				{
+					"description": "Use theme overrides stored inside the CMS space.",
+					"type": "string",
+					"const": "custom"
+				}
+			]
+		},
+		"CmsWorkflowConfig": {
+			"description": "`[cms.workflow]`: review gates and agent publishing controls.",
+			"type": "object",
+			"properties": {
+				"allow_agent_publish": {
+					"description": "Whether AI agents authenticating with scoped MCP/CLI tokens may publish\ndirectly to production without creating a reviewable draft first\n(default `false`).",
+					"type": "boolean"
+				},
+				"require_review_for": {
+					"description": "Collection or singleton slugs that require human review before\npublishing (for example `[\"privacy-policy\", \"terms-of-use\"]`).",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				}
 			},
 			"additionalProperties": false
@@ -4171,6 +4569,10 @@
 					"$ref": "#/$defs/LintRules",
 					"default": {
 						"children_last": "warn",
+						"cms_deprecated_slot": "warn",
+						"cms_missing_fallback": "warn",
+						"cms_no_raw_key": "warn",
+						"cms_unused_slot": "warn",
 						"color_literal": "allow",
 						"component_attribute": "warn",
 						"image_label": "warn",
@@ -4214,6 +4616,26 @@
 			"properties": {
 				"children_last": {
 					"description": "Builder trees set their properties before their children.",
+					"$ref": "#/$defs/LintLevel",
+					"default": "warn"
+				},
+				"cms_deprecated_slot": {
+					"description": "Flag references to `#[derive(cms::Slots)]` variants marked deprecated.",
+					"$ref": "#/$defs/LintLevel",
+					"default": "warn"
+				},
+				"cms_missing_fallback": {
+					"description": "Require `.fallback(...)` or `.empty_if_unpublished()` on CMS slot,\nimage, region, and document components unless the slot variant defines a\ndefault fallback.",
+					"$ref": "#/$defs/LintLevel",
+					"default": "warn"
+				},
+				"cms_no_raw_key": {
+					"description": "Disallow raw magic-string slot keys passed to CMS components (`cms::Slot`,\n`cms::ImageSlot`, `cms::Region`, `cms::Zone`); prefer `#[derive(cms::Slots)]`\nenums implementing `CmsSlotKey`.",
+					"$ref": "#/$defs/LintLevel",
+					"default": "warn"
+				},
+				"cms_unused_slot": {
+					"description": "Flag `#[derive(cms::Slots)]` enum variants that are never referenced in\nthe project.",
 					"$ref": "#/$defs/LintLevel",
 					"default": "warn"
 				},

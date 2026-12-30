@@ -50,11 +50,23 @@ pub enum Rule {
 	/// Build scripts (`build.rs`) executing network clients or opaque shell
 	/// commands break hermetic reproducible builds.
 	NoOpaqueBuildScript,
+	/// Raw magic-string keys passed to CMS slot/image/region/zone components
+	/// bypass compile-time checks and pre-deploy orphan/deprecation detection.
+	CmsNoRawKey,
+	/// A `#[derive(cms::Slots)]` enum variant declared in the project is never
+	/// referenced anywhere in source.
+	CmsUnusedSlot,
+	/// Source code still references a `#[derive(cms::Slots)]` variant marked
+	/// deprecated.
+	CmsDeprecatedSlot,
+	/// A CMS slot, image slot, region, or document view omits `.fallback(...)`,
+	/// `.empty_if_unpublished()`, and any variant-level `#[cms(fallback = "...")]`.
+	CmsMissingFallback,
 }
 
 impl Rule {
 	/// Every rule, in catalog order.
-	pub const ALL: [Self; 13] = [
+	pub const ALL: [Self; 17] = [
 		Self::ComponentAttribute,
 		Self::MarkupStyle,
 		Self::RedundantView,
@@ -68,6 +80,10 @@ impl Rule {
 		Self::NoRawEnvSecret,
 		Self::NoResponseCloaking,
 		Self::NoOpaqueBuildScript,
+		Self::CmsNoRawKey,
+		Self::CmsUnusedSlot,
+		Self::CmsDeprecatedSlot,
+		Self::CmsMissingFallback,
 	];
 
 	/// The six opt-in anti-obfuscation rules governed by `[lint].auditability`.
@@ -78,6 +94,14 @@ impl Rule {
 		Self::NoRawEnvSecret,
 		Self::NoResponseCloaking,
 		Self::NoOpaqueBuildScript,
+	];
+
+	/// The four CMS content-safety rules.
+	pub const CMS: [Self; 4] = [
+		Self::CmsNoRawKey,
+		Self::CmsUnusedSlot,
+		Self::CmsDeprecatedSlot,
+		Self::CmsMissingFallback,
 	];
 
 	/// Whether this rule belongs to the opt-in anti-obfuscation auditability suite.
@@ -91,6 +115,18 @@ impl Rule {
 				| Self::NoRawEnvSecret
 				| Self::NoResponseCloaking
 				| Self::NoOpaqueBuildScript
+		)
+	}
+
+	/// Whether this rule checks CMS slot key hygiene and fallbacks.
+	#[must_use]
+	pub const fn is_cms(self) -> bool {
+		matches!(
+			self,
+			Self::CmsNoRawKey
+				| Self::CmsUnusedSlot
+				| Self::CmsDeprecatedSlot
+				| Self::CmsMissingFallback
 		)
 	}
 
@@ -111,6 +147,10 @@ impl Rule {
 			Self::NoRawEnvSecret => "no_raw_env_secret",
 			Self::NoResponseCloaking => "no_response_cloaking",
 			Self::NoOpaqueBuildScript => "no_opaque_build_script",
+			Self::CmsNoRawKey => "cms_no_raw_key",
+			Self::CmsUnusedSlot => "cms_unused_slot",
+			Self::CmsDeprecatedSlot => "cms_deprecated_slot",
+			Self::CmsMissingFallback => "cms_missing_fallback",
 		}
 	}
 
@@ -131,6 +171,10 @@ impl Rule {
 			Self::NoRawEnvSecret => rules.no_raw_env_secret,
 			Self::NoResponseCloaking => rules.no_response_cloaking,
 			Self::NoOpaqueBuildScript => rules.no_opaque_build_script,
+			Self::CmsNoRawKey => rules.cms_no_raw_key,
+			Self::CmsUnusedSlot => rules.cms_unused_slot,
+			Self::CmsDeprecatedSlot => rules.cms_deprecated_slot,
+			Self::CmsMissingFallback => rules.cms_missing_fallback,
 		}
 	}
 }
