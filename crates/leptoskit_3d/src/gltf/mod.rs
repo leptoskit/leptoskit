@@ -83,6 +83,7 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
 	"KHR_materials_transmission",
 	"KHR_materials_volume",
 	"KHR_materials_diffuse_transmission",
+	"KHR_materials_scatter",
 	"KHR_texture_transform",
 	"KHR_texture_basisu",
 ];
@@ -847,8 +848,6 @@ impl UvTransform {
 	}
 
 	fn new(transform: &json::TextureTransform) -> Self {
-		let finite = |value: f32, fallback: f32| if value.is_finite() { value } else { fallback };
-
 		Self {
 			offset: transform.offset.map(|value| finite(value, 0.0)),
 			rotation: finite(transform.rotation, 0.0),
@@ -866,6 +865,95 @@ impl UvTransform {
 			self.offset[1] - sin * u + cos * v,
 		]
 	}
+}
+
+/// `value`, or `fallback` if it is no number.
+fn finite(value: f32, fallback: f32) -> f32 {
+	if value.is_finite() { value } else { fallback }
+}
+
+/// What becomes of the light that gets into a material.
+struct Inside {
+	/// The share that comes out as through glass.
+	transmission: f32,
+	thin: Option<Thin>,
+	scatter: Option<Scatter>,
+}
+
+/// Reads what `extensions` say of the light that gets in, with `texture` to look up
+/// their textures.
+fn inside_of(
+	extensions: &json::MaterialExtensions,
+	mut texture: impl FnMut(&Option<json::TextureInfo>) -> Result<Option<TextureRef>, LoadError>,
+) -> Result<Inside, LoadError> {
+	let transmission = extensions
+		.transmission
+		.as_ref()
+		.map_or(0.0, |v| finite(v.transmission_factor, 0.0).clamp(0.0, 1.0));
+	let thin = match &extensions.diffuse_transmission {
+		Some(sheet) if sheet.diffuse_transmission_factor > 0.0 => Some(Thin {
+			share: sheet.diffuse_transmission_factor.min(1.0),
+			share_texture: texture(&sheet.diffuse_transmission_texture)?,
+			color: sheet
+				.diffuse_transmission_color_factor
+				.map(|value| finite(value, 1.0).clamp(0.0, 1.0)),
+			color_texture: texture(&sheet.diffuse_transmission_color_texture)?,
+		}),
+		_ => None,
+	};
+	let clear = Inside {
+		transmission,
+		thin,
+		scatter: None,
+	};
+	let Some(scatter) = &extensions.scatter else {
+		return Ok(clear);
+	};
+
+	if transmission <= 0.0 || scatter.scatter_strength_factor <= 0.0 {
+		return Ok(clear);
+	}
+
+	let strength = scatter.scatter_strength_factor.min(1.0);
+	let forward = finite(scatter.scatter_anisotropy, 0.0).clamp(-0.999, 0.999);
+	let mut sheet = Thin {
+		share: transmission,
+		share_texture: None,
+		color: scatter
+			.multiscatter_color_factor
+			.map(|value| finite(value, 1.0).clamp(0.0, 1.0)),
+		color_texture: texture(&scatter.multiscatter_color_texture)?,
+	};
+	let body = extensions.volume.as_ref();
+
+	let Some(volume) = body.filter(|volume| volume.thickness_factor > 0.0) else {
+		// Without a volume it is a sheet that lets some of what it scatters through,
+		// and the rest of what gets in as glass does.
+		sheet.share *= strength * (1.0 + forward) / 2.0;
+		return Ok(Inside {
+			transmission: transmission * (1.0 - strength),
+			thin: Some(sheet),
+			scatter: None,
+		});
+	};
+	let path = Scatter::path(
+		finite(volume.attenuation_distance, f32::MAX).max(0.0),
+		volume.attenuation_color.map(|value| finite(value, 1.0)),
+		forward,
+	);
+	sheet.color = sheet.color.map(|value| value * strength);
+
+	Ok(Inside {
+		// What gets in does not come out as through glass.
+		transmission: 0.0,
+		thin: clear.thin,
+		scatter: Some(Scatter {
+			sheet,
+			path,
+			thickness: volume.thickness_factor.min(Scatter::THICKEST),
+			thickness_texture: texture(&volume.thickness_texture)?,
+		}),
+	})
 }
 
 /// Reads the materials, then appends a default one for primitives that
@@ -894,28 +982,16 @@ fn load_materials(
 
 			Ok(texture)
 		};
-		let finite = |value: f32, fallback: f32| if value.is_finite() { value } else { fallback };
-		let thin = match &ext.diffuse_transmission {
-			Some(sheet) if sheet.diffuse_transmission_factor > 0.0 => Some(Thin {
-				share: sheet.diffuse_transmission_factor.min(1.0),
-				share_texture: slot(
-					sheet
-						.diffuse_transmission_texture
-						.as_ref()
-						.map(|t| (t.index, coordinate_set(t.tex_coord, &t.extensions))),
-				)?,
-				color: sheet
-					.diffuse_transmission_color_factor
-					.map(|value| finite(value, 1.0).clamp(0.0, 1.0)),
-				color_texture: slot(
-					sheet
-						.diffuse_transmission_color_texture
-						.as_ref()
-						.map(|t| (t.index, coordinate_set(t.tex_coord, &t.extensions))),
-				)?,
-			}),
-			_ => None,
+		let mut texture = |info: &Option<json::TextureInfo>| {
+			let info = info.as_ref();
+			slot(info.map(|t| (t.index, coordinate_set(t.tex_coord, &t.extensions))))
 		};
+		let Inside {
+			transmission,
+			thin,
+			scatter,
+		} = inside_of(ext, &mut texture)?;
+
 		asset.materials.push(Material {
 			name: material.name.clone().unwrap_or_default(),
 			base_color: pbr
@@ -1018,10 +1094,7 @@ fn load_materials(
 			iridescence_thickness: ext.iridescence.as_ref().map_or(400.0, |v| {
 				finite(v.iridescence_thickness_maximum, 400.0).clamp(100.0, 1200.0)
 			}),
-			transmission: ext
-				.transmission
-				.as_ref()
-				.map_or(0.0, |v| finite(v.transmission_factor, 0.0).clamp(0.0, 1.0)),
+			transmission,
 			thickness: ext
 				.volume
 				.as_ref()
@@ -1036,9 +1109,8 @@ fn load_materials(
 			attenuation_color: ext.volume.as_ref().map_or([1.0; 3], |v| {
 				v.attenuation_color.map(|c| finite(c, 1.0).clamp(0.0, 1.0))
 			}),
-			subsurface: 0.0,
-			subsurface_color: [1.0, 0.25, 0.15],
 			thin,
+			scatter,
 			ground: grounds.read(material, document, resolve)?,
 		});
 	}

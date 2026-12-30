@@ -4680,7 +4680,7 @@ fn extended_pbr_clearcoat_sheen_iridescence_transmission_anisotropy_and_sss_rend
 		ProceduralMaterial::new()
 			.base_color([0.65, 0.5, 0.45, 1.0])
 			.roughness(0.75)
-			.subsurface(0.9, [1.0, 0.2, 0.1]),
+			.subsurface(0.9, [1.0, 0.2, 0.1], 0.01),
 	);
 
 	// Clearcoat must add a bright specular highlight on top of matte red.

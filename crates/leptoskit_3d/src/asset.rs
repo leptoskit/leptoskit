@@ -291,12 +291,10 @@ pub(crate) struct Material {
 	pub attenuation_distance: f32,
 	/// `KHR_materials_volume` linear RGB attenuation tint.
 	pub attenuation_color: [f32; 3],
-	/// Subsurface scattering wrap/translucency strength in `[0, 1]`.
-	pub subsurface: f32,
-	/// Subsurface scattering linear RGB tint.
-	pub subsurface_color: [f32; 3],
 	/// What comes through it from behind.
 	pub thin: Option<Thin>,
+	/// How light spreads under it.
+	pub scatter: Option<Scatter>,
 	/// The [`Ground`] it is part of. Its own textures then only stand in for
 	/// what a GPU cannot read of that.
 	pub ground: Option<usize>,
@@ -315,6 +313,43 @@ pub(crate) struct Thin {
 	pub color_texture: Option<TextureRef>,
 }
 
+/// `KHR_materials_scatter` in a `KHR_materials_volume`: a body that light gets
+/// into, and leaves again close by, such as skin or wax.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Scatter {
+	/// How much of the light goes in, and the colour of what comes out. Where the
+	/// body is thin, some of it leaves by the other side.
+	pub sheet: Thin,
+	/// How far red, green, and blue light goes on average before it turns, in
+	/// metres.
+	pub path: [f32; 3],
+	/// How far it is to the other side, in metres.
+	pub thickness: f32,
+	/// Its green channel multiplies `thickness`.
+	pub thickness_texture: Option<TextureRef>,
+}
+
+impl Scatter {
+	/// So thick, in metres, that no light comes through.
+	pub const THICKEST: f32 = 1.0e3;
+
+	/// `path` in metres, within what the shader can work with. Light that goes on
+	/// for a metre is in glass.
+	pub fn sane_path(path: f32) -> f32 {
+		path.clamp(1.0e-7, 1.0)
+	}
+
+	/// The path of light through a volume that lets `color` through `distance`
+	/// metres of it. `forward` is how much its light tends to keep its way, from
+	/// -1 to 1: that takes it further.
+	pub fn path(distance: f32, color: [f32; 3], forward: f32) -> [f32; 3] {
+		color.map(|color| {
+			let straight = distance / -color.clamp(1.0e-6, 1.0 - 1.0e-6).ln();
+			Self::sane_path(straight / (1.0 - forward))
+		})
+	}
+}
+
 impl Material {
 	/// Returns `true` when any extended PBR property differs from baseline metallic-roughness.
 	#[must_use]
@@ -326,8 +361,8 @@ impl Material {
 	}
 
 	/// Whether there is more to its light than one surface that reflects: a
-	/// clear coat, sheen, brushed or iridescent metal, glass, or skin. Drawing
-	/// it takes a larger shader, so it costs more.
+	/// clear coat, sheen, brushed or iridescent metal, or glass. Drawing it takes
+	/// a larger shader, so it costs more.
 	#[must_use]
 	pub fn has_layers(&self) -> bool {
 		self.clearcoat > 0.0
@@ -335,7 +370,6 @@ impl Material {
 			|| self.anisotropy.abs() > 1.0e-4
 			|| self.iridescence > 0.0
 			|| self.transmission > 0.0
-			|| self.subsurface > 0.0
 	}
 }
 
@@ -375,8 +409,7 @@ impl Default for Material {
 			thickness: 0.0,
 			attenuation_distance: f32::INFINITY,
 			attenuation_color: [1.0; 3],
-			subsurface: 0.0,
-			subsurface_color: [1.0, 0.25, 0.15],
+			scatter: None,
 			thin: None,
 			ground: None,
 		}

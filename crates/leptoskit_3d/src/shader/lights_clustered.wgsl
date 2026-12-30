@@ -84,7 +84,7 @@ fn punctual_light(
 		let inv_dist = inverseSqrt(max(dist_sq, 1.0e-6));
 		let l = to_light * inv_dist;
 		// It shines on one side of a thin surface or the other.
-		let behind = THIN && dot(n, l) < 0.0;
+		let behind = (THIN || SKIN) && dot(n, l) < 0.0;
 		let lit_n = select(n, -n, behind);
 		let lit_geo_n = select(geo_n, -geo_n, behind);
 		let n_dot_l = clamp(dot(lit_n, l), 0.0, 1.0);
@@ -112,7 +112,11 @@ fn punctual_light(
 		var shadow = 1.0;
 		let shadow_slot = i32(light.extra.z);
 		if (shadow_slot >= 0 && lighting.shadow_params.x > 0.5) {
-			shadow = sample_local_shadow(world_pos, lit_geo_n, u32(shadow_slot));
+			var place = world_pos;
+			if (SKIN && behind) {
+				place += l * sent.past;
+			}
+			shadow = sample_local_shadow(place, lit_geo_n, u32(shadow_slot));
 		}
 
 		let h = safe_normalize(l + v, n);
@@ -121,8 +125,12 @@ fn punctual_light(
 		let fresnel = fresnel_schlick(reflectance.specular, reflectance.edge, v_dot_h);
 		let spec = distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * fresnel;
 		let radiance = light.color_intensity.rgb * (light.color_intensity.w * atten * shadow);
-		let sent = select(reflectance.diffuse * (1.0 - fresnel) / PI + spec, reflectance.through / PI, behind);
-		total += sent * radiance * n_dot_l * bump_light(lit_n, lit_geo_n, l);
+		let color = select(reflectance.diffuse * (1.0 - fresnel) / PI + spec, reflectance.through / PI, behind);
+		let bumpy = n_dot_l * bump_light(lit_n, lit_geo_n, l);
+		total += color * radiance * bumpy;
+		if (SKIN) {
+			send(radiance, fresnel, dot(geo_n, l) * dot(geo_n, n), bumpy);
+		}
 	}
 	return total;
 }

@@ -217,6 +217,8 @@ pub struct MaterialExtensions {
 	pub volume: Option<MaterialVolume>,
 	#[serde(rename = "KHR_materials_diffuse_transmission")]
 	pub diffuse_transmission: Option<MaterialDiffuseTransmission>,
+	#[serde(rename = "KHR_materials_scatter")]
+	pub scatter: Option<MaterialScatter>,
 }
 
 #[derive(Deserialize)]
@@ -313,6 +315,7 @@ pub struct MaterialTransmission {
 #[serde(default, rename_all = "camelCase")]
 pub struct MaterialVolume {
 	pub thickness_factor: f32,
+	pub thickness_texture: Option<TextureInfo>,
 	pub attenuation_distance: f32,
 	pub attenuation_color: [f32; 3],
 }
@@ -321,6 +324,7 @@ impl Default for MaterialVolume {
 	fn default() -> Self {
 		Self {
 			thickness_factor: 0.0,
+			thickness_texture: None,
 			attenuation_distance: f32::INFINITY,
 			attenuation_color: [1.0; 3],
 		}
@@ -344,6 +348,27 @@ impl Default for MaterialDiffuseTransmission {
 			diffuse_transmission_texture: None,
 			diffuse_transmission_color_factor: [1.0; 3],
 			diffuse_transmission_color_texture: None,
+		}
+	}
+}
+
+/// [A draft](https://github.com/KhronosGroup/glTF/pull/2579) in December 2026.
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaterialScatter {
+	pub scatter_strength_factor: f32,
+	pub multiscatter_color_factor: [f32; 3],
+	pub multiscatter_color_texture: Option<TextureInfo>,
+	pub scatter_anisotropy: f32,
+}
+
+impl Default for MaterialScatter {
+	fn default() -> Self {
+		Self {
+			scatter_strength_factor: 0.0,
+			multiscatter_color_factor: [1.0; 3],
+			multiscatter_color_texture: None,
+			scatter_anisotropy: 0.0,
 		}
 	}
 }

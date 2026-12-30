@@ -12,7 +12,6 @@ use crate::asset::Ground;
 use crate::asset::Material;
 use crate::asset::SamplerDesc;
 use crate::asset::TextureRef;
-use crate::asset::Thin;
 use crate::gpu::Shared;
 use crate::mips::Cover;
 use crate::mips::TextureUse;
@@ -63,20 +62,22 @@ struct MaterialUniform {
 	sheen: [f32; 4],
 	/// `[iridescence, iridescence_ior, iridescence_thickness_nm, anisotropy_rotation]`.
 	iridescence_aniso: [f32; 4],
-	/// `[transmission, thickness, inv_attenuation_distance, subsurface]`.
+	/// `[transmission, thickness, inv_attenuation_distance, 0.0]`.
 	transmission_vol: [f32; 4],
 	/// `[attenuation_color.rgb, 0.0]`.
 	attenuation_color: [f32; 4],
-	/// `[subsurface_color.rgb, 0.0]`.
-	subsurface_color: [f32; 4],
-	/// `[thin.color.rgb, thin.share]`.
+	/// `[scatter.path, scatter.thickness]`.
+	body: [f32; 4],
+	/// `[thin.color.rgb, thin.share]`, or those of `scatter.sheet`.
 	thin: [f32; 4],
 }
 
-/// Which textures say what comes through a thin material.
+/// Which textures say what comes through a thin material, or out of skin.
 struct Sheet {
 	/// The one that is bound where another material has its glow.
 	bound: Option<TextureRef>,
+	/// What that one holds.
+	holds: TextureUse,
 	/// Bits of the texture mask.
 	mask: u32,
 }
@@ -86,19 +87,31 @@ impl Sheet {
 	const IN_BASE: [u32; 2] = [1 << 17, 1 << 18];
 	/// They come from the texture that is bound for them.
 	const BOUND: [u32; 2] = [1 << 19, 1 << 20];
+	/// How thick skin is comes from the green of the texture that is bound.
+	const THICKNESS: u32 = 1 << 21;
 
-	/// A stage can read only so many textures, so a sheet has room for one
-	/// besides its base texture, and only if it does not glow.
-	fn new(material: &Material, thin: &Thin) -> Self {
+	/// What `material` reads for the light that comes through it or out of it, if
+	/// any does.
+	///
+	/// A stage can read only so many textures, so there is room for one besides the
+	/// base texture, and only if the material does not glow.
+	fn new(material: &Material) -> Option<Self> {
+		let (thin, thickness) = match (&material.scatter, &material.thin) {
+			(Some(scatter), _) => (&scatter.sheet, scatter.thickness_texture),
+			(None, thin) => (thin.as_ref()?, None),
+		};
 		let place = |texture: TextureRef| (texture.image, texture.tex_coord);
 		let base = material.base_color_texture.map(place);
 		let textures = [thin.color_texture, thin.share_texture];
-		let bound = textures
-			.into_iter()
-			.flatten()
-			.find(|&texture| Some(place(texture)) != base)
+		let bound = thickness
+			.or_else(|| {
+				let mut others = textures.into_iter().flatten();
+				others.find(|&texture| Some(place(texture)) != base)
+			})
 			.filter(|_| material.emissive_texture.is_none());
-		let mut mask = 0;
+		let measures = thickness.is_some() && bound.is_some();
+		let mut mask = if measures { Self::THICKNESS } else { 0 };
+		let mut is_whole = thickness.is_none() || measures;
 
 		for (index, texture) in textures.into_iter().enumerate() {
 			let texture = texture.map(place);
@@ -109,18 +122,30 @@ impl Sheet {
 
 			if texture == base {
 				mask |= Self::IN_BASE[index];
-			} else if texture == bound.map(place) {
+			} else if texture == bound.map(place) && !measures {
 				mask |= Self::BOUND[index];
 			} else {
-				log::warn!(
-					"the material {:?} has more textures than a thin one can read, so its light comes through \
-					 as if it were even",
-					material.name
-				);
+				is_whole = false;
 			}
 		}
 
-		Self { bound, mask }
+		if !is_whole {
+			log::warn!(
+				"the material {:?} has more textures than a thin one or skin can read, so its light \
+				 comes through as if it were even",
+				material.name
+			);
+		}
+
+		Some(Self {
+			bound,
+			holds: if measures {
+				TextureUse::Data
+			} else {
+				TextureUse::Color(Cover::Ignored)
+			},
+			mask,
+		})
 	}
 }
 
@@ -437,10 +462,7 @@ impl GpuAsset {
 
 		for material in &asset.materials {
 			let ground = material.ground.and_then(|index| grounds[index].as_ref());
-			let sheet = material
-				.thin
-				.as_ref()
-				.map(|thin| Sheet::new(material, thin));
+			let sheet = Sheet::new(material);
 			let through = sheet.as_ref().and_then(|sheet| sheet.bound);
 			let slots = match ground {
 				None => [
@@ -455,7 +477,9 @@ impl GpuAsset {
 			};
 
 			let color = TextureUse::Color(material.alpha.into());
-			let glow = TextureUse::Color(Cover::Ignored);
+			let glow = sheet
+				.as_ref()
+				.map_or(TextureUse::Color(Cover::Ignored), |sheet| sheet.holds);
 			let bound = [
 				textures.texture(slots[0], color),
 				textures.texture(slots[1], TextureUse::Data),
@@ -528,6 +552,7 @@ impl GpuAsset {
 				0.0
 			};
 
+			let scatter = material.scatter.as_ref();
 			let uniform = MaterialUniform {
 				base_color: material.base_color,
 				emissive: [
@@ -567,27 +592,24 @@ impl GpuAsset {
 					material.iridescence_thickness,
 					material.anisotropy_rotation,
 				],
-				transmission_vol: [
-					material.transmission,
-					material.thickness,
-					inv_atten,
-					material.subsurface,
-				],
+				transmission_vol: [material.transmission, material.thickness, inv_atten, 0.0],
 				attenuation_color: [
 					material.attenuation_color[0],
 					material.attenuation_color[1],
 					material.attenuation_color[2],
 					0.0,
 				],
-				subsurface_color: [
-					material.subsurface_color[0],
-					material.subsurface_color[1],
-					material.subsurface_color[2],
-					0.0,
-				],
-				thin: material.thin.as_ref().map_or([0.0; 4], |thin| {
-					glam::Vec3::from(thin.color).extend(thin.share).to_array()
+				body: scatter.map_or([0.0; 4], |scatter| {
+					glam::Vec3::from(scatter.path)
+						.extend(scatter.thickness)
+						.to_array()
 				}),
+				thin: scatter
+					.map(|scatter| &scatter.sheet)
+					.or(material.thin.as_ref())
+					.map_or([0.0; 4], |thin| {
+						glam::Vec3::from(thin.color).extend(thin.share).to_array()
+					}),
 			};
 			let uniform = buffer(
 				"leptoskit_3d material",

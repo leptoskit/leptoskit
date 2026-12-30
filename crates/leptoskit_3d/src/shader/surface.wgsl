@@ -37,6 +37,15 @@ fn covered(alpha: f32, cutoff: f32) -> f32 {
 	return clamp((alpha - cutoff) / max(fwidth(alpha), 1.0e-4) + 0.5, 0.0, 1.0);
 }
 
+// How far it is to the other side of skin, in metres.
+fn thickness_of(in: Varyings) -> f32 {
+	if ((material.flags.z & 2097152u) == 0u) {
+		return material.body.w;
+	}
+	let uv = slot_uv(in.uv, material.flags.z, 4096u);
+	return material.body.w * textureSample(emissive_texture, material_sampler, uv).g;
+}
+
 // Reads the material's textures, dropping fragments a masked material cuts
 // out. Unlit materials have no use for the second half, so they skip it.
 fn read_surface(in: Varyings, front: bool) -> Surface {
@@ -80,7 +89,7 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 	}
 	surface.base = base;
 	surface.emissive = emissive;
-	if (THIN) {
+	if (THIN || SKIN) {
 		var sheet = vec4<f32>(1.0);
 		if ((mask & 1572864u) != 0u) {
 			sheet = textureSample(emissive_texture, material_sampler, uv_emissive);

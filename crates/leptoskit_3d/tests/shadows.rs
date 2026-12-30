@@ -1013,22 +1013,29 @@ fn a_shadow_starts_at_the_foot_in_a_coarse_map_too() {
 	}
 }
 
-/// The far side of a body gets none of the sun, whatever its material would let
-/// wrap round it.
+/// Light spreads under skin to where the surface already faces away from the sun.
+/// A body's own shade must not hide it there, and that of a wall must.
 #[test]
-fn the_far_side_of_a_body_is_in_its_own_shade() {
+fn the_soft_edge_of_shade_on_skin_is_lit_until_something_stands_before_it() {
 	let Some(gpu) = gpu() else { return };
-	let mut scene = Scene::new(gpu, sun(20.0, 90.0), game_shadows());
-	let skin = ProceduralMaterial::new().subsurface(1.0, [1.0; 3]);
-	scene.add(&Arc::new(Asset::box_mesh([2.0; 3], skin)));
-	scene.camera = Camera::new([-5.0, 0.6, 0.5], [0.0, 0.5, 0.0]);
+	let toward = sun(20.0, 90.0);
+	let mut scene = Scene::new(gpu, toward, game_shadows());
+	let skin = ProceduralMaterial::new().subsurface(1.0, [1.0; 3], 0.1);
+	let ball = scene.add(&Arc::new(Asset::sphere(1.0, 96, 64, skin)));
+	let middle = Vec3::new(0.0, 1.5, 0.0);
+	scene.place(ball, Block::new([0.0, 0.0], 1.0, [1.5, 1.5]));
+	scene.camera = Camera::new([0.0, 1.5, 4.0], middle.to_array());
 
-	let far_side = Vec3::new(-1.0, 0.5, 0.0);
-	let (x, y) = scene.camera.pixel(far_side).unwrap();
+	let past_the_edge = middle + (Vec3::Z - toward * 0.06).normalize();
+	let (x, y) = scene.camera.pixel(past_the_edge).unwrap();
 	let without = scene.draw(false)[((y * WIDTH + x) * 4) as usize];
-	assert!(without > 100, "light wraps round where nothing casts");
-	let light = scene.sunlight_at(&[far_side])[0];
-	assert!(light < 0.01, "and with shadows it gets {light}");
+	assert!(without > 30, "{without} where nothing casts");
+	let light = scene.sunlight_at(&[past_the_edge])[0];
+	assert!(light > 0.9, "{light} in its own shade");
+
+	scene.add_block(Block::new([12.0, 0.0], 8.0, [0.0, 16.0]));
+	let light = scene.sunlight_at(&[past_the_edge])[0];
+	assert!(light < 0.01, "{light} behind a wall");
 }
 
 /// The narrow face of a trunk that the sun only grazes: bare, it is lit evenly

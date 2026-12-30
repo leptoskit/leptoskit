@@ -115,6 +115,11 @@ fn base_alpha(uv: vec2<f32>) -> f32 {
 	return 1.0;
 }
 
+// Nor is it skin.
+fn thickness_of(in: Varyings) -> f32 {
+	return 0.0;
+}
+
 fn read_surface(in: Varyings, front: bool) -> Surface {
 	var surface = bare_surface(in, front);
 	let at = in.world_depth.xz;

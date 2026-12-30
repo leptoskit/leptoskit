@@ -32,7 +32,7 @@ const EXACT_CLIP: [&str; 2] = [
 ];
 
 /// The modules every variant has.
-const COMMON: [Module; 15] = [
+const COMMON: [Module; 16] = [
 	module!("sky.wgsl"),
 	module!("globals.wgsl"),
 	module!("inputs.wgsl"),
@@ -40,6 +40,7 @@ const COMMON: [Module; 15] = [
 	module!("material.wgsl"),
 	module!("brdf.wgsl"),
 	module!("environment.wgsl"),
+	module!("skin.wgsl"),
 	module!("sky_background.wgsl"),
 	module!("pbr.wgsl"),
 	module!("toon.wgsl"),

@@ -234,7 +234,7 @@ fn a_style_needs_full_pipelines_and_no_others() {
 }
 
 /// What else a scene of plain surfaces can meet, and what draws it.
-fn newcomers() -> [(Asset, Variant); 4] {
+fn newcomers() -> [(Asset, Variant); 5] {
 	let edges = Variant {
 		covers_samples: true,
 		..Variant::simplest(MeshClass::Plain)
@@ -246,6 +246,10 @@ fn newcomers() -> [(Asset, Variant); 4] {
 			Variant::simplest(MeshClass::Tidal),
 		),
 		(leaf(), Variant::simplest(MeshClass::Thin)),
+		(
+			ball(plain().subsurface(1.0, [1.0; 3], 0.001)),
+			Variant::simplest(MeshClass::Skin),
+		),
 		(ball(plain().alpha_mask(0.5)), edges),
 	]
 }

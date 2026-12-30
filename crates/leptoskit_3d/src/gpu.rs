@@ -213,6 +213,12 @@ impl Gpu {
 /// draw gets the smallest class that has all it needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum MeshClass {
+	/// As [`Plain`](Self::Plain), and light spreads under the surface, as in
+	/// [`Scatter`](crate::asset::Scatter). Classes are drawn in this order, and skin
+	/// hides teeth, gums, and most of the eyes.
+	Skin,
+	/// As [`Full`](Self::Full), and light spreads under the surface.
+	FullSkin,
 	/// Physically based shading of an ordinary surface, with any index of
 	/// refraction and strength of reflection.
 	Plain,
@@ -236,7 +242,9 @@ pub(crate) enum MeshClass {
 }
 
 impl MeshClass {
-	pub const ALL: [Self; 9] = [
+	pub const ALL: [Self; 11] = [
+		Self::Skin,
+		Self::FullSkin,
 		Self::Plain,
 		Self::Layered,
 		Self::Full,
@@ -261,6 +269,8 @@ impl MeshClass {
 			}
 		} else if material.tidal {
 			if layers { Self::FullTidal } else { Self::Tidal }
+		} else if material.scatter.is_some() {
+			if layers { Self::FullSkin } else { Self::Skin }
 		} else if material.thin.is_some() {
 			if layers { Self::FullThin } else { Self::Thin }
 		} else if layers {
@@ -276,6 +286,7 @@ impl MeshClass {
 			Self::Plain | Self::Layered | Self::Full => Self::Full,
 			Self::Tidal | Self::FullTidal => Self::FullTidal,
 			Self::Thin | Self::FullThin => Self::FullThin,
+			Self::Skin | Self::FullSkin => Self::FullSkin,
 			Self::Ground | Self::FullGround => Self::FullGround,
 		}
 	}
@@ -300,6 +311,13 @@ impl MeshClass {
 				Self::Layered,
 				Self::Plain,
 			],
+			Self::Skin | Self::FullSkin => &[
+				Self::FullSkin,
+				Self::Skin,
+				Self::Full,
+				Self::Layered,
+				Self::Plain,
+			],
 			Self::Ground | Self::FullGround => &[Self::FullGround, Self::Ground],
 		}
 	}
@@ -316,6 +334,7 @@ impl MeshClass {
 		const STYLES: u32 = 2;
 		const TIDAL: u32 = 4;
 		const THIN: u32 = 16;
+		const SKIN: u32 = 32;
 
 		match self {
 			Self::Plain | Self::Ground => 0,
@@ -325,6 +344,8 @@ impl MeshClass {
 			Self::FullTidal => LAYERS | STYLES | TIDAL,
 			Self::Thin => THIN,
 			Self::FullThin => LAYERS | STYLES | THIN,
+			Self::Skin => SKIN,
+			Self::FullSkin => LAYERS | STYLES | SKIN,
 		}
 	}
 }

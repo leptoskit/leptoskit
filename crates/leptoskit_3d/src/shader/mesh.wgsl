@@ -26,18 +26,30 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	}
 	// Looked up before the material, which costs less: see `sun_visibility_at`.
 	var sun = 1.0;
+	var bend = 0.0;
+	var thickness = 0.0;
 	if (!toon && material.flags.y == 0u) {
 		var lit_normal = own_normal(in, front);
 		if (THIN) {
 			// The sun shines on one side of it or the other.
 			lit_normal *= select(-1.0, 1.0, dot(lit_normal, globals.light_direction.xyz) >= 0.0);
 		}
-		sun = sun_visibility_at(in.clip.xy, globals.pattern, in.world_depth.xyz, lit_normal, in.world_depth.w);
+		var lit_place = in.world_depth.xyz;
+		if (SKIN) {
+			bend = bend_of(lit_normal, lit_place);
+			thickness = thickness_of(in);
+			let way = way_in(lit_normal, globals.light_direction.xyz, thickness, widest_edge(bend));
+			lit_place += globals.light_direction.xyz * way.w;
+			lit_normal = way.xyz;
+		}
+		sun = sun_visibility_at(in.clip.xy, globals.pattern, lit_place, lit_normal, in.world_depth.w);
 		if (CONTACT_SHADOWS) {
 			sun = min(sun, close.y);
 		}
 	}
 	var surface = read_surface(in, front);
+	surface.bend = bend;
+	surface.thickness = thickness;
 	if (CONTACT_SHADOWS) {
 		surface.ao = min(surface.ao, close.x);
 	}

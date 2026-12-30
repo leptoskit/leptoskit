@@ -21,8 +21,10 @@ fn surface_reflectance(surface: Surface) -> Reflectance {
 		specular = min(vec3<f32>(r_ior * r_ior) * material.specular_color_aniso.rgb, vec3<f32>(1.0)) * surface.strength;
 	}
 	var through = vec3<f32>(0.0);
-	if (THIN) {
+	if (THIN || SKIN) {
 		transmission += (1.0 - transmission) * surface.thin.w;
+	}
+	if (THIN) {
 		through = surface.thin.rgb * surface.thin.w * (1.0 - metallic);
 	}
 	return Reflectance(
@@ -50,6 +52,9 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32
 	let specular = distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * fresnel;
 	let direct = (reflectance.diffuse * (1.0 - fresnel) / PI + specular)
 		* globals.light_color.rgb * globals.light_direction.w * n_dot_l * bump_light(n, surface.geo_n, l) * sun;
+	if (SKIN) {
+		sent.past = way_past(surface.thickness);
+	}
 	let punctual = punctual_light(
 		in.world_depth.xyz,
 		in.clip.xy,
@@ -64,13 +69,21 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32
 
 	let strength = globals.light_color.w;
 	let r = reflect(-v, n);
+	let mirrored = environment_brdf(reflectance.specular, reflectance.edge, roughness, n_dot_v);
 	let reflected = sky_radiance(r, roughness)
-		* environment_brdf(reflectance.specular, reflectance.edge, roughness, n_dot_v)
+		* mirrored
 		* reflection_occlusion(r, v, surface.geo_n, n_dot_v, roughness, surface.ao);
-	let ambient = (reflectance.diffuse * irradiance(n) * surface.ao + reflected) * strength;
+	var scattered = vec3<f32>(0.0);
+	if (!SKIN) {
+		scattered = reflectance.diffuse * irradiance(n) * surface.ao;
+	}
+	let ambient = (scattered + reflected) * strength;
 	// Chosen last, not returned early: measured on an M4, an early return made
 	// a busy frame with shadow maps about 2% slower.
 	var color = direct + punctual + ambient + surface.emissive;
+	if (SKIN) {
+		color += light_from_skin(surface, reflectance.diffuse, fresnel, mirrored, sun);
+	}
 	if (LAYERS && (material.flags.z & 65536u) != 0u) {
 		color = shade_extended_pbr(surface, reflectance, v, sun) + punctual;
 	}
@@ -92,8 +105,7 @@ fn light_through(surface: Surface, color: vec3<f32>, sun: f32) -> vec3<f32> {
 }
 
 // Evaluates extended glTF 2.0 PBR materials: IOR/specular, iridescence,
-// anisotropy, clearcoat, sheen, transmission + Beer-Lambert volume, and
-// subsurface scattering.
+// anisotropy, clearcoat, sheen, and transmission + Beer-Lambert volume.
 fn shade_extended_pbr(surface: Surface, reflectance: Reflectance, v: vec3<f32>, sun: f32) -> vec3<f32> {
 	let base_rgb = surface.base.rgb;
 	let roughness = surface.roughness;
@@ -157,17 +169,7 @@ fn shade_extended_pbr(surface: Surface, reflectance: Reflectance, v: vec3<f32>, 
 
 	let light_rad = globals.light_color.rgb * globals.light_direction.w * sun;
 	let bump_rad = light_rad * n_dot_l * bump_light(n, geo_n, l);
-	var direct = (diffuse_color * (vec3<f32>(1.0) - fresnel) / PI + specular) * bump_rad;
-
-	// Subsurface scattering wrap-diffuse + backlit translucency.
-	let sss = material.transmission_vol.w;
-	if (sss > 0.0) {
-		let wrap = clamp((dot(n, l) + 0.5) / 1.5, 0.0, 1.0);
-		let back_dir = safe_normalize(l + n * 0.4, l);
-		let trans_lobe = pow(clamp(dot(v, -back_dir), 0.0, 1.0), 3.0);
-		let sss_tint = material.subsurface_color.rgb * base_rgb;
-		direct += sss_tint * (wrap * 0.45 + trans_lobe * 0.85) * sss * light_rad / PI;
-	}
+	let direct = (diffuse_color * (vec3<f32>(1.0) - fresnel) / PI + specular) * bump_rad;
 
 	let strength = globals.light_color.w;
 	let r_vec = reflect(-v, n);
@@ -182,10 +184,15 @@ fn shade_extended_pbr(surface: Surface, reflectance: Reflectance, v: vec3<f32>, 
 		);
 		env_spec_f0 = mix(specular_color, env_irid, irid_factor);
 	}
+	let mirrored = environment_brdf(env_spec_f0, reflectance.edge, roughness, n_dot_v);
 	let reflected = sky_radiance(r_vec, roughness)
-		* environment_brdf(env_spec_f0, reflectance.edge, roughness, n_dot_v)
+		* mirrored
 		* reflection_occlusion(r_vec, v, geo_n, n_dot_v, roughness, ao);
-	var ambient = (diffuse_color * irradiance(n) * ao + reflected) * strength;
+	var scattered = vec3<f32>(0.0);
+	if (!SKIN) {
+		scattered = diffuse_color * irradiance(n) * ao;
+	}
+	var ambient = (scattered + reflected) * strength;
 
 	// Transmission + Beer-Lambert volume attenuation.
 	if (transmission > 0.0) {
@@ -205,6 +212,9 @@ fn shade_extended_pbr(surface: Surface, reflectance: Reflectance, v: vec3<f32>, 
 	}
 
 	var result = direct + ambient;
+	if (SKIN) {
+		result += light_from_skin(surface, reflectance.diffuse, fresnel, mirrored, sun);
+	}
 
 	// Sheen micro-fiber grazing lobe (KHR_materials_sheen).
 	let sheen_rgb = material.sheen.rgb;

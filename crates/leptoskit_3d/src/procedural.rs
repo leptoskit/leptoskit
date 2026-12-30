@@ -23,6 +23,8 @@ use crate::asset::InkVertex;
 use crate::asset::Material;
 use crate::asset::Mesh;
 use crate::asset::Primitive;
+use crate::asset::Scatter;
+use crate::asset::Thin;
 use crate::asset::Vertex;
 use crate::bvh::MeshBvh;
 use crate::tangent::generate_tangents;
@@ -52,6 +54,19 @@ impl ProceduralMaterial {
 				..Material::default()
 			},
 		}
+	}
+
+	/// The material, once everything about it is said.
+	fn finish(self) -> Material {
+		let mut material = self.inner;
+		let [red, green, blue, _] = material.base_color;
+
+		if let Some(scatter) = &mut material.scatter {
+			// Light comes out in the colour that the surface has.
+			scatter.sheet.color = [red, green, blue];
+		}
+
+		material
 	}
 
 	/// Gives it a name, which a [`Piece`](crate::Piece) of the model has too.
@@ -163,11 +178,26 @@ impl ProceduralMaterial {
 		self
 	}
 
-	/// Sets subsurface scattering strength in `[0, 1]` and linear RGB scatter tint.
+	/// Lets light into the surface, as into skin or wax: `factor` of what it
+	/// scatters, in `[0, 1]`, spreads under it first and comes out close by.
+	///
+	/// `depth` is how far that is, in metres, and `color` how far red, green, and
+	/// blue light gets next to that. For skin, 0.001 and `[1.0, 0.35, 0.2]` are
+	/// near.
 	#[must_use]
-	pub fn subsurface(mut self, factor: f32, color: [f32; 3]) -> Self {
-		self.inner.subsurface = factor.clamp(0.0, 1.0);
-		self.inner.subsurface_color = color.map(|c| c.clamp(0.0, 1.0));
+	pub fn subsurface(mut self, factor: f32, color: [f32; 3], depth: f32) -> Self {
+		let path = color.map(|color| color.clamp(0.0, 1.0) * depth);
+		self.inner.scatter = (factor > 0.0).then(|| Scatter {
+			sheet: Thin {
+				share: factor.min(1.0),
+				share_texture: None,
+				color: [1.0; 3],
+				color_texture: None,
+			},
+			path: path.map(Scatter::sane_path),
+			thickness: Scatter::THICKEST,
+			thickness_texture: None,
+		});
 		self
 	}
 
@@ -315,7 +345,7 @@ impl Asset {
 				target_names: Vec::new(),
 				weights: Vec::new(),
 			}],
-			materials: vec![material.inner],
+			materials: vec![material.finish()],
 			images: Vec::new(),
 			grounds: Vec::new(),
 			skins: Vec::new(),
