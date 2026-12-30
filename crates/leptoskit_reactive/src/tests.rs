@@ -603,6 +603,45 @@ fn effect_reruns_reuse_child_owner_without_leaking_zombies() {
 }
 
 #[test]
+fn a_disposed_owner_leaves_its_parent() {
+	let parent = Owner::new_root(None);
+	parent.child().dispose();
+	let kept = parent.child();
+	assert_eq!(parent.child_count(), 1);
+	parent.cleanup();
+	kept.dispose();
+	assert_eq!(parent.child_count(), 0);
+}
+
+#[test]
+fn an_owner_keeps_the_contexts_it_inherits() {
+	let app = Owner::new_root(None);
+	app.with(|| provide_context(1_u8));
+	let screen = app.child();
+	let build = app.child();
+	build.with(|| {
+		provide_context("build");
+		provide_context(1_u16);
+	});
+	let part = build.child();
+	part.with(|| provide_context(2_u16));
+	let value = screen.child();
+	value.with(|| provide_context(3_u32));
+	part.with(|| provide_context(4_u32));
+
+	value.inherit_contexts(&part);
+	build.dispose();
+	value.with(|| {
+		assert_eq!(use_context::<&'static str>(), Some("build"));
+		assert_eq!(use_context::<u16>(), Some(2), "the nearer one wins");
+		assert_eq!(use_context::<u32>(), Some(3), "its own one stays");
+		// Still the app's, not a copy.
+		app.with(|| provide_context(5_u8));
+		assert_eq!(use_context::<u8>(), Some(5));
+	});
+}
+
+#[test]
 fn batch_flushes_more_than_100_distinct_effects_without_false_cycle_panic() {
 	let owner = fresh_owner();
 	let runs = Arc::new(AtomicUsize::new(0));

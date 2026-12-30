@@ -29,6 +29,7 @@ use leptoskit_native::reactive::Show;
 use leptoskit_native::remember::remember;
 use leptoskit_reactive::Get as _;
 use leptoskit_reactive::GetUntracked as _;
+use leptoskit_reactive::Memo;
 use leptoskit_reactive::Owner;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set as _;
@@ -239,6 +240,53 @@ fn a_part_of_the_screen_keeps_what_it_remembers() {
 	part.set(0);
 	part.set(3);
 	shows(&["part 3 built 1"]);
+	handle.dispose();
+}
+
+/// The screen and each of its parts render under an effect of their own, which
+/// disposes what it made before it runs again. What a remembered value was made
+/// from stays with the value.
+#[test]
+fn what_a_remembered_value_is_made_from_survives_rebuilds() {
+	let owner = Owner::new();
+	let (screen, part, price) =
+		owner.with(|| (RwSignal::new(1_u32), RwSignal::new(1_u32), RwSignal::new(5)));
+
+	let total = move || remember(move || Memo::new(move |_| price.get() * 2)).get();
+	let dom = MemoryDom::new();
+	let handle = dom.mount_element(move || {
+		let total_here = total();
+		View()
+			.child(Text(format!(
+				"screen {} {}",
+				screen.get(),
+				total_here.get()
+			)))
+			.child(Show(
+				move || part.get() > 0,
+				move || Text(format!("part {} {}", part.get(), total().get())),
+			))
+	});
+
+	let shows = |texts: [&str; 2]| {
+		let html = dom.to_html();
+
+		for text in texts {
+			assert!(html.contains(text), "{text} in {html}");
+		}
+	};
+	shows(["screen 1 10", "part 1 10"]);
+
+	part.set(2);
+	part.set(3);
+	shows(["screen 1 10", "part 3 10"]);
+
+	screen.set(2);
+	screen.set(3);
+	shows(["screen 3 10", "part 3 10"]);
+
+	price.set(6);
+	shows(["screen 3 12", "part 3 12"]);
 	handle.dispose();
 }
 
