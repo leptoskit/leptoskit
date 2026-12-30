@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "09b7bbf89b1f079ec29c9264b9579877f82f209903260337a8f9180e4b4c0ab7",
+  "admin_schema_json": "994eb864f61c695ed1629559d06043c1a756f85df2ba3fd2d9bb834218620ced",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -69,6 +69,8 @@ expression: snapshot
       "cloud_invites_expires_at_idx",
       "cloud_invites_prefix_key",
       "clusters_name_key",
+      "codepush_releases_environment_id_app_channel_created_at_idx",
+      "codepush_releases_environment_id_app_channel_version_build_key",
       "control_env_snapshots_slot_key",
       "dashboards_created_at_idx",
       "database_backups_environment_id_created_at_idx",
@@ -141,6 +143,8 @@ expression: snapshot
       "mcp_personal_access_tokens_expires_at_idx",
       "mcp_personal_access_tokens_token_hash_key",
       "meter_exports_organization_id_period_meter_key",
+      "native_app_releases_environment_id_channel_created_at_idx",
+      "native_app_releases_environment_id_channel_version_key",
       "notification_category_preferences_category_opted_out_idx",
       "notification_category_preferences_person_category_key",
       "notification_leases_environment_id_idx",
@@ -203,6 +207,10 @@ expression: snapshot
       "tenants_personal_owner_key",
       "topic_subscriptions_person_topic_key",
       "topic_subscriptions_topic_person_idx",
+      "update_retention_policies_environment_id_key",
+      "update_uploads_environment_id_idx",
+      "update_uploads_expires_at_idx",
+      "update_uploads_object_key_key",
       "usage_totals_organization_id_period_idx",
       "usage_totals_organization_id_project_id_period_meter_key",
       "variables_environment_id_name_key",
@@ -247,6 +255,7 @@ expression: snapshot
       "cloud_invite_redemptions",
       "cloud_invites",
       "clusters",
+      "codepush_releases",
       "contexts",
       "control_env_snapshots",
       "dashboards",
@@ -290,6 +299,7 @@ expression: snapshot
       "log_chunks",
       "mcp_personal_access_tokens",
       "meter_exports",
+      "native_app_releases",
       "notification_category_preferences",
       "notification_leases",
       "notification_messages",
@@ -323,6 +333,8 @@ expression: snapshot
       "source_archives",
       "tenants",
       "topic_subscriptions",
+      "update_retention_policies",
+      "update_uploads",
       "usage_totals",
       "variables",
       "vault_data_keys",
@@ -374,8 +386,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 367,
-    "sql_sha256": "9d227b0b3a6a57a901192ef314f4cf3a2fca041d4aaa7d2778e629d5577f6c9d"
+    "objects": 379,
+    "sql_sha256": "a88809732ce4d0c1257225392a7b4931b5fc3e845da6a822e902a02736295512"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -456,8 +468,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "8013413b35d0f693b4991b3ef405068b09f721c4ed6adca222f2fdc9a2b3800a",
-  "format": 34,
+  "fingerprint": "cf5b1c84e43cd393af9d80758fb319739c397bd329f95d8af8a2851bede547f5",
+  "format": 35,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -523,6 +535,8 @@ expression: snapshot
       "cloud_invites_expires_at_idx",
       "cloud_invites_prefix_key",
       "clusters_name_key",
+      "codepush_releases_environment_id_app_channel_created_at_idx",
+      "codepush_releases_environment_id_app_channel_version_build_key",
       "control_env_snapshots_slot_key",
       "dashboards_created_at_idx",
       "database_backups_environment_id_created_at_idx",
@@ -595,6 +609,8 @@ expression: snapshot
       "mcp_personal_access_tokens_expires_at_idx",
       "mcp_personal_access_tokens_token_hash_key",
       "meter_exports_organization_id_period_meter_key",
+      "native_app_releases_environment_id_channel_created_at_idx",
+      "native_app_releases_environment_id_channel_version_key",
       "notification_category_preferences_category_opted_out_idx",
       "notification_category_preferences_person_category_key",
       "notification_leases_environment_id_idx",
@@ -657,6 +673,10 @@ expression: snapshot
       "tenants_personal_owner_key",
       "topic_subscriptions_person_topic_key",
       "topic_subscriptions_topic_person_idx",
+      "update_retention_policies_environment_id_key",
+      "update_uploads_environment_id_idx",
+      "update_uploads_expires_at_idx",
+      "update_uploads_object_key_key",
       "usage_totals_organization_id_period_idx",
       "usage_totals_organization_id_project_id_period_meter_key",
       "variables_environment_id_name_key",
@@ -701,6 +721,7 @@ expression: snapshot
       "cloud_invite_redemptions",
       "cloud_invites",
       "clusters",
+      "codepush_releases",
       "contexts",
       "control_env_snapshots",
       "dashboards",
@@ -744,6 +765,7 @@ expression: snapshot
       "log_chunks",
       "mcp_personal_access_tokens",
       "meter_exports",
+      "native_app_releases",
       "notification_category_preferences",
       "notification_leases",
       "notification_messages",
@@ -777,6 +799,8 @@ expression: snapshot
       "source_archives",
       "tenants",
       "topic_subscriptions",
+      "update_retention_policies",
+      "update_uploads",
       "usage_totals",
       "variables",
       "vault_data_keys",
@@ -828,7 +852,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 367,
-    "sql_sha256": "9d227b0b3a6a57a901192ef314f4cf3a2fca041d4aaa7d2778e629d5577f6c9d"
+    "objects": 379,
+    "sql_sha256": "a88809732ce4d0c1257225392a7b4931b5fc3e845da6a822e902a02736295512"
   }
 }

@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use tempfile::NamedTempFile;
 
+use super::commands::Crate;
 use super::directory;
 use super::sha256;
 use super::write_once;
@@ -37,6 +38,8 @@ pub(super) struct Project<'a> {
 	output: &'a Path,
 	source: PathBuf,
 	digest: String,
+	/// The app's own commands, when it has any.
+	pub(super) commands: Option<Crate>,
 }
 
 pub(super) fn executable(name: &str, target: &str) -> String {
@@ -82,6 +85,7 @@ impl<'a> Project<'a> {
 			output,
 			source,
 			digest,
+			commands: None,
 		})
 	}
 
@@ -139,6 +143,11 @@ impl<'a> Project<'a> {
 			fs::read(&artifact).with_context(|| format!("reading {}", artifact.display()))?;
 
 		verify_target(&bytes, target)?;
+
+		if let Some(commands) = &self.commands {
+			commands.check(&artifact, target)?;
+		}
+
 		let dir = directory(&directory(self.output, "bin")?, target)?;
 		let receipt = self.receipt(target, &bytes);
 		let binary = dir.join(&receipt.executable);

@@ -75,8 +75,10 @@ use sha2::Sha256;
 /// (`environment_id` on `api_tokens`), and per-environment Test & Seeding MCP
 /// policies (`environment_test_policies`). Format 33 adds the pictures of
 /// organisations and projects there. Format 34 adds whether a project's logo
-/// was taken away (`projects.picture_removed`).
-pub const GENERATION_FORMAT: u32 = 34;
+/// was taken away (`projects.picture_removed`). Format 35 adds the app
+/// updates the cloud hosts: code push and desktop releases, their uploads,
+/// and how many of each to keep.
+pub const GENERATION_FORMAT: u32 = 35;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

@@ -669,6 +669,13 @@ fn spawn_relaunch(
 	Ok(())
 }
 
+#[cfg_attr(
+	not(unix),
+	allow(
+		clippy::unnecessary_wraps,
+		reason = "only Unix has a mode to set, and setting it can fail"
+	)
+)]
 fn set_executable_if_unix(path: &Path) -> Result<(), Error> {
 	#[cfg(unix)]
 	{
