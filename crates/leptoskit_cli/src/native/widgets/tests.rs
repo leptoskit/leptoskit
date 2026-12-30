@@ -262,6 +262,28 @@ fn the_macos_extension_reaches_one_folder_of_the_app_s() {
 }
 
 #[test]
+fn the_macos_extension_runs_on_the_app_s_processors() {
+	let config = config(WIDGETS);
+	let root = temporary();
+	apple::generate_macos(root.path(), &config, &registry()).unwrap();
+	let dir = root.path().join(".leptoskit/macos/Widgets");
+	let project = std::fs::read_to_string(dir.join("Widgets.xcodeproj/project.pbxproj")).unwrap();
+	assert!(
+		!project.contains("ARCHS"),
+		"the build decides, not the project"
+	);
+
+	for architectures in ["arm64", "x86_64", "x86_64 arm64"] {
+		let build = apple::macos_build(&dir, architectures);
+		let argument = format!("ARCHS={architectures}");
+		assert!(
+			build.get_args().any(|given| given == argument.as_str()),
+			"{build:?}"
+		);
+	}
+}
+
+#[test]
 fn android_resources_are_valid_and_complete() {
 	let config = config(WIDGETS);
 	let files = android::resources(&config).unwrap();

@@ -203,7 +203,7 @@ pub fn build(
 	}
 
 	if super::widgets::apple::configured(config, true) {
-		super::widgets::apple::assemble_macos(root, &bundle)?;
+		super::widgets::apple::assemble_macos(root, &bundle, &binary)?;
 	}
 
 	// The profile goes in before the signature seals the bundle.
