@@ -620,6 +620,24 @@ impl MemoryCmsOrigin {
 		guard.redirects.add_redirect(from, to)
 	}
 
+	/// Collects every [`SlotValue`] referenced by any active draft or immutable
+	/// historical revision across all keys and locales (used by reference-counted
+	/// media GC so rollbacks never produce broken images).
+	#[must_use]
+	pub fn all_referenced_values(&self) -> Vec<SlotValue> {
+		let guard = self.state.read().expect("cms origin lock");
+		let mut out = Vec::new();
+		for item in guard.items.values() {
+			if let Some(draft) = &item.draft {
+				out.push(draft.value.clone());
+			}
+			for rec in &item.revisions {
+				out.push(rec.value.clone());
+			}
+		}
+		out
+	}
+
 	/// Resolves a `301` redirect for `path`, if registered.
 	#[must_use]
 	pub fn resolve_redirect(&self, path: &str) -> Option<String> {
@@ -627,7 +645,10 @@ impl MemoryCmsOrigin {
 		guard.redirects.resolve(path).map(ToOwned::to_owned)
 	}
 
-	fn fetch_sync(&self, key: &str, locale: &str, if_none_match: Option<&str>) -> OriginFetch {
+	/// Synchronous published lookup with default-locale fallback and `ETag`
+	/// `304 Not Modified` check.
+	#[must_use]
+	pub fn fetch_sync(&self, key: &str, locale: &str, if_none_match: Option<&str>) -> OriginFetch {
 		let guard = self.state.read().expect("cms origin lock");
 		let primary = guard
 			.items

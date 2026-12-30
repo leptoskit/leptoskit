@@ -15,7 +15,9 @@ rust-version.workspace = true
 description = "Instant-first, type-safe CMS runtime for LeptosKit with Canvist rich-text/canvas models, L0/L1/L2 stale-while-revalidate caching, and strict live-only freshness."
 
 [dependencies]
+axum = { workspace = true, optional = true }
 hex = { workspace = true }
+leptoskit_canvist = { workspace = true, optional = true }
 leptoskit_cms_macros = { workspace = true }
 leptoskit_config = { workspace = true }
 leptoskit_native = { workspace = true }
@@ -26,8 +28,15 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 
+[features]
+default = []
+# Embedded Axum HTTP routes, Streamable HTTP MCP 2026-07-28, and Canvist CRDT draft rooms.
+server = ["dep:axum", "dep:leptoskit_canvist"]
+
 [dev-dependencies]
+http-body-util = { workspace = true }
 leptoskit_lint = { workspace = true }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

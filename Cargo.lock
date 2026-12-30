@@ -5950,6 +5950,8 @@ dependencies = [
  "js-sys",
  "leptoskit_native",
  "leptoskit_web",
+ "serde",
+ "serde_json",
  "unicode-segmentation",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -6246,7 +6248,10 @@ dependencies = [
 name = "leptoskit_cms"
 version = "0.5.2"
 dependencies = [
+ "axum",
  "hex",
+ "http-body-util",
+ "leptoskit_canvist",
  "leptoskit_cms_macros",
  "leptoskit_config",
  "leptoskit_lint",
@@ -6257,6 +6262,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
 ]
 
 [[package]]

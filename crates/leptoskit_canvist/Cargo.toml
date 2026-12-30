@@ -22,6 +22,8 @@ canvist_extension_history = { workspace = true }
 canvist_extension_ink = { workspace = true, optional = true }
 canvist_extension_paragraph = { workspace = true }
 canvist_headless = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 leptoskit_native = { workspace = true }

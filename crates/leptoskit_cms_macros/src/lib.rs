@@ -66,6 +66,18 @@ pub fn derive_collection(input: TokenStream) -> TokenStream {
 	}
 }
 
+/// Derives `leptoskit_cms::CmsBlock` for a typed visual page-builder section
+/// usable inside `cms::Zone` drag-and-drop layouts.
+///
+/// Supported attributes: `#[cms(kind = "hero-banner", title = "Hero Banner", category = "Marketing")]`.
+#[proc_macro_derive(Block, attributes(cms))]
+pub fn derive_block(input: TokenStream) -> TokenStream {
+	match expand_block(&syn::parse_macro_input!(input as DeriveInput)) {
+		Ok(tokens) => tokens.into(),
+		Err(error) => error.to_compile_error().into(),
+	}
+}
+
 fn cms_crate_path() -> Tokens {
 	match proc_macro_crate::crate_name("leptoskit_cms") {
 		Ok(FoundCrate::Itself) => {
@@ -536,6 +548,72 @@ fn expand_collection(input: &DeriveInput) -> syn::Result<Tokens> {
 			const TITLE: &'static str = #title;
 			const ROUTE: ::core::option::Option<&'static str> = #route;
 			const LOCALIZED: bool = #localized;
+		}
+	})
+}
+
+fn expand_block(input: &DeriveInput) -> syn::Result<Tokens> {
+	let Data::Struct(data_struct) = &input.data else {
+		return Err(syn::Error::new_spanned(
+			&input.ident,
+			"`#[derive(cms::Block)]` can only be derived on structs",
+		));
+	};
+
+	let mut kind: Option<String> = None;
+	let mut title: Option<String> = None;
+	let mut category: Option<String> = None;
+
+	for attr in input.attrs.iter().filter(|a| a.path().is_ident("cms")) {
+		attr.parse_nested_meta(|meta| {
+			if meta.path.is_ident("kind") {
+				kind = Some(meta.value()?.parse::<LitStr>()?.value());
+				Ok(())
+			} else if meta.path.is_ident("title") {
+				title = Some(meta.value()?.parse::<LitStr>()?.value());
+				Ok(())
+			} else if meta.path.is_ident("category") {
+				category = Some(meta.value()?.parse::<LitStr>()?.value());
+				Ok(())
+			} else {
+				Err(meta.error(
+					"unsupported `#[cms(...)]` block option; expected `kind`, `title`, or `category`",
+				))
+			}
+		})?;
+	}
+
+	let ident = &input.ident;
+	let kind = kind.unwrap_or_else(|| ident.to_string().to_case(Case::Kebab));
+	let title = title.unwrap_or_else(|| ident.to_string());
+	let category = category.unwrap_or_else(|| "General".to_owned());
+
+	let field_names: Vec<String> = match &data_struct.fields {
+		Fields::Named(named) => named
+			.named
+			.iter()
+			.filter_map(|f| f.ident.as_ref().map(ToString::to_string))
+			.collect(),
+		Fields::Unnamed(_) | Fields::Unit => Vec::new(),
+	};
+	let props_json: Vec<String> = field_names
+		.iter()
+		.map(|name| format!("\"{name}\":{{\"type\":\"string\"}}"))
+		.collect();
+	let schema_json = format!(
+		"{{\"type\":\"object\",\"properties\":{{{}}}}}",
+		props_json.join(",")
+	);
+
+	let cms = cms_crate_path();
+	let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+
+	Ok(quote! {
+		impl #impl_generics #cms::CmsBlock for #ident #ty_generics #where_clause {
+			const KIND: &'static str = #kind;
+			const TITLE: &'static str = #title;
+			const CATEGORY: &'static str = #category;
+			const SCHEMA_JSON: &'static str = #schema_json;
 		}
 	})
 }
