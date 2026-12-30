@@ -30,6 +30,7 @@ pub mod cargo_messages;
 
 pub mod cli;
 pub mod cloud;
+pub mod cms;
 pub mod codepush;
 pub mod compress;
 

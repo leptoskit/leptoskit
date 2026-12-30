@@ -2,7 +2,7 @@
 
 Use LeptosKit CMS whenever a user asks for **dynamic content**, **editable website sections** (Privacy Policy, Terms of Use, About Us, hero copy, banners, images), **live prices or real-time CMS slots**, **a blog** (standalone, `/blog`, or `blog.<domain>`), **Canvist collaborative rich-text / visual editing**, or **AI-agent content updates via CLI/MCP without code deploys**.
 
-> **REQUIRED — Honest current status (always tell the user in every CMS answer):** `[cms]` config parsing/validation in `leptoskit_config`, the JSON schema (`leptoskit.v0.schema.json`), and all four static CMS lint rules in `leptoskit_lint` (`cms_no_raw_key`, `cms_unused_slot`, `cms_deprecated_slot`, `cms_missing_fallback`) are **live today**. The `leptoskit_cms` / `leptoskit_cms_macros` runtime crates, lazy Canvist Studio, `lk cms` CLI, and LeptosKit Cloud CMS Hub are **rolling out next** — ALWAYS state this clearly so users know what runs right now vs. what ships in the next slices.
+> **REQUIRED — Honest current status (always tell the user in every CMS answer):** `[cms]` config parsing/validation in `leptoskit_config`, the JSON schema (`leptoskit.v0.schema.json`), all four static CMS lint rules in `leptoskit_lint`, the `leptoskit_cms` / `leptoskit_cms_macros` workspace runtime crates (`DelayedLoading`, instant SWR + LKW/LZ4 cache, strict `live-only` enforcement), the `cms` benchmark suite, and local `lk cms` CLI + `lk mcp` `cms_*` developer tools are **live today** (note `leptoskit_cms` and `leptoskit_cms_macros` are workspace crates with `publish = false` pending crates.io placeholder publish). Lazy Canvist Studio Wasm UI and the hosted LeptosKit Cloud CMS Hub are **rolling out next** — ALWAYS state this clearly so users know what runs right now vs. what ships in the next slices.
 
 ## Quick decision tree
 
@@ -263,14 +263,22 @@ pub fn LandingPage() -> Element {
 
 ## Pre-deploy checks & AI agent content workflow
 
-Before every deployment:
+Live today in `lk` (`leptoskit_cli`):
 
 ```bash
-lk lint --deny-warnings          # runs cms_no_raw_key, cms_unused_slot, cms_deprecated_slot, cms_missing_fallback + UI/clippy rules
+lk lint --deny-warnings                               # runs cms_no_raw_key, cms_unused_slot, cms_deprecated_slot, cms_missing_fallback + UI/clippy rules
+lk cms init                                           # initializes .leptoskit/cms-store.json from [cms]
+lk cms audit --deny-warnings                          # validates [cms], typed slot enums, lint rules, and orphaned store keys
+lk cms set home.hero "New headline" --draft           # saves a reviewable draft without changing live content
+lk cms publish home.hero --review-approved            # promotes draft live (enforces allow_agent_publish & require_review_for)
+lk cms rollback home.hero --revision 1                # atomic rollback to an earlier immutable revision
+lk cms export --out cms-backup.json                   # portable JSON snapshot (compatible with leptoskit_cms::FileCmsOrigin)
 ```
 
-When the CMS runtime & Cloud Hub ship:
+Connected developer MCP tools (`lk mcp serve` / `lk mcp http`): `cms_audit`, `cms_list`, `cms_get`, `cms_set_draft`, `cms_publish` (fails closed as an `InReview` draft when `allow_agent_publish = false`), and `cms_rollback`.
+
+Rolling out next with Canvist Studio & LeptosKit Cloud CMS Hub:
 
 - **Humans** collaborate in real time via Canvist CRDT (`canvist_crdt` / `canvist_collab`) inside Cloud Console or `[cms].studio_path` using dedicated `editor` / `author` roles (no `deploy` or secrets access).
-- **AI agents** update content without code releases using scoped tokens (`cms:read`, `cms:draft`, `cms:publish`) via `lk cms` CLI or Streamable HTTP MCP `2026-07-28` (`/api/{org}/{project}/{env}/cms-mcp` on Cloud, `/_leptoskit/cms/mcp` self-hosted). Draft updates apply as CRDT operations so concurrent human edits are never clobbered.
+- **Hosted remote MCP `2026-07-28`** at `/api/{org}/{project}/{env}/cms-mcp` on Cloud and `/_leptoskit/cms/mcp` self-hosted with scoped tokens (`cms:read`, `cms:draft`, `cms:publish`) and live Cloudflare Cache-Tag purge.
 - **Deployment portability:** the exact same `[cms]` config runs on Managed LeptosKit Cloud (`cloud.leptoskit.dev`), Self-Hosted LeptosKit Cloud (`leptoskit_cloud_platform`), one-off Linux servers (`lk infra`), and `lk dev`.

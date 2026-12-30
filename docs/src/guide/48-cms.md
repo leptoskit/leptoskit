@@ -1,6 +1,6 @@
 # Dynamic content and CMS
 
-> **Current status:** `[cms]` configuration validation, the public JSON schema, and all four CMS static lint rules in `leptoskit lint` (`cms_no_raw_key`, `cms_unused_slot`, `cms_deprecated_slot`, `cms_missing_fallback`) are live today. The runtime `leptoskit_cms` / `leptoskit_cms_macros` crates, Canvist Studio, `lk cms` CLI commands, and LeptosKit Cloud CMS Hub are rolling out in subsequent releases — do not claim live CMS publishing or Cloud CMS Hub hosting until those crates ship.
+> **Current status:** `[cms]` configuration validation, the JSON schema, all four CMS static lint rules in `leptoskit lint`, the `leptoskit_cms` / `leptoskit_cms_macros` runtime crates (instant SWR + LKW v1/LZ4 snapshot caching, strict `live-only` zero-stale enforcement, Canvist-compatible `RichTextView`, `DelayedLoading` / `LoadingState`), the `cms` fast-lane benchmark suite, and local `lk cms` CLI + `cms_*` developer MCP tools are live in the workspace today (`leptoskit_cms` and `leptoskit_cms_macros` remain `publish = false` pending crates.io placeholder registration). Lazy Canvist Studio Wasm UI and the hosted LeptosKit Cloud CMS Hub are rolling out in subsequent releases.
 
 Hardcoding legal pages, marketing copy, hero images, or blog posts in Rust source forces a full code build and deployment every time a teammate fixes a typo or updates a privacy policy. LeptosKit CMS replaces static regions with database-backed content edited collaboratively through **Canvist** (rich text, inline Ink drawings, and visual Canvist Canvas scenes) or by AI agents over **CLI and MCP**, while keeping compile-time Rust safety and zero editor Wasm on public pages.
 
@@ -144,7 +144,7 @@ Waiting on a network round-trip before rendering page copy makes a site feel slu
 
 - **Default (`stale-while-revalidate` + `client_persist = true`):** published blog posts, legal pages, and marketing sections render **immediately** from SSR HTML or the persisted local snapshot cache, even on terrible internet or offline, and update silently in the background when a newer revision arrives.
 - **Never-stale data (`freshness = "live-only"`):** some values—like **live prices, inventory counts, or exchange rates**—must **never** show stale cached data because users can make decisions on outdated numbers. Mark those slots `freshness = "live-only"` (or list them in `[cms.cache].live_only_slots`) so they bypass client persistence and edge stale caches completely, and handle loading/failure with `.pending_after_ms(...)` and `.unavailable(...)`.
-- **No skeleton flash on fast loads:** LeptosKit provides `Skeleton(width, height)`, `SkeletonCircle(diameter)`, `SkeletonText(lines)`, and `ActivityIndicator`, but skeleton loaders are a last resort, not the default. With `stale-while-revalidate` most slots render real content immediately with zero loading state; for `live-only` slots, `[cms.cache].loading_delay_ms` (default `200`) delays showing loading chrome so fast responses never flash a skeleton.
+- **No skeleton flash on fast loads:** LeptosKit provides `Skeleton(width, height)`, `SkeletonCircle(diameter)`, `SkeletonText(lines)`, `ActivityIndicator`, `LoadingState(label)`, and zero-JS anti-flash `DelayedLoading(delay_ms, child)`, keeping skeleton loaders as a delayed last resort rather than the default. With `stale-while-revalidate` most slots render real content immediately with zero loading state; for `live-only` slots, `[cms.cache].loading_delay_ms` (default `200`) delays showing loading chrome so fast responses never flash a skeleton.
 
 ```toml
 [cms.cache]
@@ -172,6 +172,21 @@ pub fn PricingCard() -> Element {
 		.render(|price| Text(price.formatted).class("text-3xl font-bold"))
 }
 ```
+
+## Updating content with `lk cms` and MCP (no code deploy)
+
+Manage drafts, live revisions, rollbacks, and pre-deploy slot audits directly from the CLI or any AI agent connected to `lk mcp serve`:
+
+```bash
+lk cms init                                                 # initialize .leptoskit/cms-store.json from [cms]
+lk cms audit --deny-warnings                                # verify [cms], typed slot enums, lint rules, and orphaned store keys
+lk cms set home.hero-title "New headline" --draft           # save a reviewable draft without changing live content
+lk cms publish home.hero-title --review-approved            # promote draft to live (enforces [cms.workflow] gates)
+lk cms rollback home.hero-title --revision 1                # instant atomic rollback to an earlier revision
+lk cms export --out cms-backup.json                         # portable JSON export for backup or self-hosted migration
+```
+
+AI agents connected via `lk mcp serve` or `lk mcp http` can call `cms_audit`, `cms_list`, `cms_get`, `cms_set_draft`, `cms_publish` (which fails closed when `allow_agent_publish = false`, preserving the proposed content as an `InReview` draft), and `cms_rollback`.
 
 ## Catching broken keys before deployment (`lk lint`)
 

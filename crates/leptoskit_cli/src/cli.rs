@@ -253,6 +253,12 @@ pub enum Command {
 		#[command(subcommand)]
 		command: crate::verify::VerifyCommand,
 	},
+	/// Manages CMS slots, drafts, publishing, rollbacks, and pre-deploy slot
+	/// audits without code redeploys.
+	Cms {
+		#[command(subcommand)]
+		command: crate::cms::CmsCommand,
+	},
 	/// Upgrades leptoskit.toml to the current configuration schema.
 	Migrate {
 		/// A specific file; otherwise finds the nearest leptoskit.toml.
@@ -1469,6 +1475,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Infra { command } => crate::console::infra(command),
 		Command::Deploy(args) => crate::console::deploy(&args),
 		Command::Verify { command } => crate::verify::run(command),
+		Command::Cms { command } => crate::cms::run(command),
 		Command::Migrate {
 			file,
 			dry_run,
