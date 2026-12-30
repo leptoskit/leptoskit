@@ -38,11 +38,14 @@ lk cloud login
 # 3. Create and link the project, then ship the first release
 lk cloud launch
 
-# 4. Ship subsequent changes, check readiness, and stream logs
+# 4. Ship subsequent changes, verify the newest deployment, check readiness, and stream logs
 lk deploy
+lk cloud deployments
 lk cloud status
 lk cloud logs --follow
 ```
+
+> `lk cloud link <slug>` only writes `[cloud]` in `leptoskit.toml`; it does not install CI or enable automatic deploy.
 
 <!-- {/cloudQuickstart} -->
 
@@ -106,7 +109,23 @@ Every `lk cloud` subcommand accepts `--json`, `--url <origin>`, `--org <slug>`, 
 
 An API token needs the `publish` scope to call `lk cloud publish`; the `deploy` scope alone doesn't publish to a store. The command uploads the source archive first, so the token needs `deploy` as well, as in `lk cloud token create ci --scope deploy --scope publish`.
 
-Like `cargo`, `lk cloud` also dispatches external subcommands: any executable named `leptoskit-cloud-<name>` installed beside `lk` or on `PATH` can be run as `lk cloud <name> [ARGS]...` (for example `lk cloud platform up ...`, `lk cloud worker run ...`, or `lk cloud control serve ...` for self-hosted cloud operators).
+Like `cargo`, `lk cloud` also dispatches external subcommands: any executable named `leptoskit-cloud-<name>` installed beside `lk` or on `PATH` can be run as `lk cloud <name> [ARGS]...` (for example `lk cloud platform up ...`, `lk cloud worker run ...`, or `lk cloud control serve ...` for self-hosted cloud operators). Check `lk cloud --help` and `lk cloud <subcommand> --help` for the commands your CLI version supports.
+
+### Shipping a linked repository
+
+When `[cloud].project` is set in `leptoskit.toml`, `lk deploy` targets LeptosKit Cloud. Linking a folder once with `lk cloud link <slug>` only writes the link into `leptoskit.toml` (`project`, and `organization` or a non-default `url` when needed); it does **not** install a workflow or turn on automatic deployment.
+
+LeptosKit Cloud does not deploy from a Git push or merge by itself today: it deploys an uploaded source archive, so the newest commit in your repository only ships when something runs `lk cloud deploy`. To deploy on merge, add a release workflow to your repository that runs `lk cloud deploy` with a deploy-scoped token (`lk cloud token create ci-deploy --scope deploy`, stored as `LEPTOSKIT_CLOUD_TOKEN` in CI). Without that workflow, run `lk cloud deploy` (or `lk deploy`) yourself from the clean merged checkout; merging alone leaves production unchanged.
+
+`lk cloud deploy` packs the current checkout, including uncommitted edits. With `--detach` it returns once the deployment is queued. It follows the build and rollout by default, but check the result yourself:
+
+1. **Verify the newest deployment is live and ready.** `lk cloud deployments` lists deployments newest first. Confirm the highest-numbered deployment is `live` and is the release you sent (match the number printed by `lk cloud deploy` or CI). Source details are shown where Cloud has them — a rollback target or a Git commit when the source is Git — but an upload deployment may not name a commit; a previously live deployment that has been replaced is `superseded` in JSON and printed as `ran` in the human list, which may be eligible for rollback. A `live` state alone is not a health check: `lk cloud status` shows the hostname and whether each process is ready, and `lk cloud logs` (optionally `--since-minutes`, `--process`, or `--contains`) shows runtime errors. A queued deployment, a successful command exit, or a green CI job does not mean the new version is serving.
+2. **Keep the previous live release serving on failure.** A failed rollout leaves the previously live deployment serving; check `lk cloud status` to confirm its processes are ready instead of assuming it is healthy. Do not roll back a healthy live deployment because a newer deployment failed or an unrelated app bug exists; fix the app and ship again.
+3. **Roll back only when needed.** If the live release is unhealthy or wrong and an earlier deployment previously ran and is eligible for rollback, `lk cloud rollback <number>` starts a new deployment from that earlier one using its existing image (no rebuild). It is refused (`rollback_unavailable`) when that deployment was never live, its image is gone, or the database's migrations do not match. `lk cloud cancel <number>` only stops a deployment still queued or building; it does not change what is live.
+
+You do not get Kubernetes credentials or direct administration of the managed database for a Cloud app. Schema changes ship as committed app migrations, and database operations use the supported CLI surface: `lk cloud db show`, `lk cloud db backups`, `lk cloud db backup`, `lk cloud db restore <backup-id> --confirm <project>/<environment>`, and `lk cloud env wake`. Put secret values in Cloud secrets (`lk cloud secret set <NAME> --from-env <VAR>` or stdin), never in the repository or `leptoskit.toml`. For managed Postgres TLS, Cloud sets `DATABASE_URL` and, when the cluster has its own authority, `PGSSLROOTCERT` (see [Managed Postgres](cloud/postgres.md#managed-postgres-tiers-backups-and-hibernation)); never disable certificate verification or copy/rotate the CA by hand.
+
+There are no `lk cloud releases`, `lk cloud reconcile`, or `lk cloud db tls ...` commands. If a deployment cannot be fixed in the app — for example repeated builder or cluster unavailability, or a managed database certificate failure caused by the platform — contact your Cloud operator with the project, environment, deployment number and source metadata (a commit when recorded), deployment state, status summary, and the relevant log lines with secrets redacted.
 
 <Callout kind="note" title="Secrets stay out of shell history">
 
@@ -492,5 +511,6 @@ LeptosKit Cloud hosts your Rust server, web bundle, database, backend APIs, and 
 - The Solana collector needs an operator-configured conversion between catalogue currency and token mint. It collects the catalogue base and any enabled metered usage within the signed period allowance.
 - Shared Postgres supports on-demand backups and restores when the worker has a backup store. Dedicated sizes `s`, `m`, and `l` run in the environment namespace on clusters with CloudNativePG. Keep idle hibernation disabled for workloads with dedicated Postgres or SQLite volumes because hibernation removes that namespace.
 - **Object storage & store publishing:** `[cloud.storage.buckets.<name>]` schema validation and static web-asset offloading are in place, while automatic per-bucket provisioning and live macOS App Store worker pools are still in progress.
+- **Automatic Git deploys:** not built. The deploy API accepts uploaded source archives (Git and starter sources answer `source_unavailable`), so a push or merge does not deploy by itself; release CI must be a repository workflow that runs `lk cloud deploy`. `lk cloud link` only writes `[cloud]` in `leptoskit.toml`.
 
 <!-- {/cloudLimits} -->
