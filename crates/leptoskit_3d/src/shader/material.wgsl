@@ -131,6 +131,17 @@ fn own_normal(in: Varyings, front: bool) -> vec3<f32> {
 	return normalize(in.normal) * select(-1.0, 1.0, front);
 }
 
+// How far a surface turns for each metre that it comes nearer to `l`, in radians, where
+// `l` grazes it. It takes derivatives, so all fragments have to call it.
+//
+// It counts turns to the side too. Where a nose bends in and then out again there is
+// none towards `l`, though the surface there is not flat.
+fn bend_toward(normal: vec3<f32>, position: vec3<f32>, l: vec3<f32>) -> f32 {
+	let nearer = dot(position, l);
+	let way = vec2<f32>(dpdx(nearer), dpdy(nearer));
+	return length(dpdx(normal) * way.x + dpdy(normal) * way.y) / max(dot(way, way), 1.0e-20);
+}
+
 // The surface before any texture is read: smooth, and facing the viewer.
 fn bare_surface(in: Varyings, front: bool) -> Surface {
 	var surface: Surface;

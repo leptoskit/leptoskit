@@ -35,6 +35,7 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 			lit_normal *= select(-1.0, 1.0, dot(lit_normal, globals.light_direction.xyz) >= 0.0);
 		}
 		var lit_place = in.world_depth.xyz;
+		let bend_to_sun = bend_toward(lit_normal, lit_place, globals.light_direction.xyz);
 		if (SKIN) {
 			bend = bend_of(lit_normal, lit_place);
 			thickness = thickness_of(in);
@@ -42,7 +43,7 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 			lit_place += globals.light_direction.xyz * way.w;
 			lit_normal = way.xyz;
 		}
-		sun = sun_visibility_at(in.clip.xy, globals.pattern, lit_place, lit_normal, in.world_depth.w);
+		sun = sun_visibility_at(in.clip.xy, globals.pattern, lit_place, lit_normal, bend_to_sun, in.world_depth.w);
 		if (CONTACT_SHADOWS) {
 			sun = min(sun, close.y);
 		}

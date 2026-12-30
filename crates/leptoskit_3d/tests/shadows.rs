@@ -1038,6 +1038,125 @@ fn the_soft_edge_of_shade_on_skin_is_lit_until_something_stands_before_it() {
 	assert!(light < 0.01, "{light} behind a wall");
 }
 
+/// How bright a pixel has to be before a test reads anything from it.
+const READABLE: u8 = 60;
+/// The sun's own width in degrees, and the width of one behind thin cloud.
+const SUN_WIDTHS: [f32; 2] = [0.53, 26.9];
+
+/// One map for the whole distance, so its texels are wide even close by.
+fn one_map(max_distance: f32) -> ShadowConfig {
+	ShadowConfig {
+		enabled: true,
+		cascades: 1,
+		resolution: 1024,
+		max_distance,
+		..ShadowConfig::default()
+	}
+}
+
+/// How many pixels are lit of a nose, a cheek, and the crease between them, with a head
+/// behind them that hides the sun. They are a few times as large as life, as the maps'
+/// texels are here.
+fn lit_through_a_head(gpu: &Gpu, skin: &ProceduralMaterial, shadows: ShadowConfig) -> usize {
+	const LIT: u8 = 20;
+	const BULGE: f32 = 0.35;
+	const CREASE: Vec3 = Vec3::new(0.0, 1.5, -0.32);
+	const PAST_THEM: Vec3 = Vec3::new(2.0 * BULGE, -1.3 * BULGE, 0.0);
+	const BEHIND: [f32; 2] = [17.0, 205.0];
+	const FINE: [u32; 2] = [96, 64];
+
+	let toward = sun(BEHIND[0], BEHIND[1]);
+	let mut scene = Scene::new(gpu, toward, shadows);
+	scene.add_block(Block::new([0.0, -1.7], 2.8, [0.0, 3.6]));
+	let bulge = Arc::new(Asset::sphere(BULGE, FINE[0], FINE[1], skin.clone()));
+
+	for side in [-0.25, 0.25] {
+		let node = scene.add(&bulge);
+		scene.place(node, Block::new([side, CREASE.z], 0.0, [CREASE.y; 2]));
+	}
+
+	// Bright enough to see it where it all but grazes them.
+	let across = toward.cross(Vec3::Y).normalize();
+	scene.apply([sunlight(toward, (across + toward * 0.1).normalize())]);
+	scene.camera = Camera::new([0.0, CREASE.y, 2.4], CREASE.to_array());
+
+	let picture = scene.draw(true);
+	let (left, top) = scene.camera.pixel(CREASE - PAST_THEM).unwrap();
+	let (right, bottom) = scene.camera.pixel(CREASE + PAST_THEM).unwrap();
+	let rows = (top..bottom).map(|y| y * WIDTH);
+	rows.flat_map(|row| row + left..row + right)
+		.filter(|pixel| picture[*pixel as usize * 4] > LIT)
+		.count()
+}
+
+#[test]
+fn no_sun_comes_through_a_head_to_the_nose_before_it() {
+	let Some(gpu) = gpu() else { return };
+	let dry = ProceduralMaterial::new().roughness(1.0);
+	let skin = dry.clone().subsurface(1.0, [1.0; 3], 0.01);
+
+	for maps in [game_shadows(), one_map(60.0), one_map(20.0)] {
+		let lit = SUN_WIDTHS.map(|sun_width| {
+			let shadows = ShadowConfig { sun_width, ..maps };
+			[&dry, &skin].map(|material| lit_through_a_head(gpu, material, shadows))
+		});
+		let reach = maps.max_distance;
+		assert_eq!(lit, [[0; 2]; 2], "lit pixels, with maps over {reach} m");
+	}
+}
+
+/// The least of the sun that a limb keeps where it shines on it, with nothing to shade
+/// it but itself.
+fn least_light(gpu: &Gpu, limb: &Arc<Asset>, lean: f32, toward: Vec3, sun_width: f32) -> f32 {
+	let shadows = ShadowConfig {
+		sun_width,
+		..one_map(60.0)
+	};
+	let mut scene = Scene::new(gpu, toward, shadows);
+	let node = scene.add(limb);
+	let middle = Vec3::new(0.0, 1.5, 0.0);
+	scene.apply([
+		Op::SetTransform {
+			node,
+			transform: Transform::from_translation(middle.x, middle.y, middle.z)
+				.with_rotation(Quat::from_rotation_z(lean).to_array()),
+		},
+		Op::SetVisible {
+			node: GROUND,
+			visible: false,
+		},
+	]);
+	scene.camera = Camera::new([0.0, middle.y, 2.4], middle.to_array());
+
+	let without = scene.draw(false);
+	let with = scene.draw(true);
+	let pixels = without.iter().zip(&with).step_by(4);
+	pixels
+		.filter(|(without, _)| **without > READABLE)
+		.map(|(without, with)| linear(*with) / linear(*without))
+		.fold(1.0, f32::min)
+}
+
+#[test]
+fn a_limb_does_not_shade_itself_in_a_coarse_map() {
+	const SUNS: [[f32; 2]; 4] = [[4.0, 90.0], [17.0, 80.0], [35.0, 100.0], [60.0, 60.0]];
+	const LEANS: [f32; 2] = [0.0, 0.9];
+	const RADIUS: f32 = 0.12;
+	const NEARLY_ALL: f32 = 0.95;
+
+	let Some(gpu) = gpu() else { return };
+	let dry = ProceduralMaterial::new().roughness(1.0);
+	let limb = Arc::new(Asset::capsule(RADIUS, 0.5, 32, 12, dry));
+
+	for [elevation, azimuth] in SUNS {
+		let toward = sun(elevation, azimuth);
+		let light = [0.0, SUN_WIDTHS[0]]
+			.map(|sun_width| LEANS.map(|lean| least_light(gpu, &limb, lean, toward, sun_width)));
+		let least = light.as_flattened().iter().copied().fold(1.0, f32::min);
+		assert!(least > NEARLY_ALL, "a sun {elevation}° up: {light:?}");
+	}
+}
+
 /// The narrow face of a trunk that the sun only grazes: bare, it is lit evenly
 /// from its foot to its top, and under leaves it shows their shade and no more.
 #[test]
