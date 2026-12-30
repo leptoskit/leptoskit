@@ -1,11 +1,15 @@
 //! Draws the scene's depth before the scene.
 //!
 //! What has to know how far away everything is can then run before anything is
-//! lit. The meshes are drawn over the same depth, so what others hide isn't lit
-//! either.
+//! lit. The meshes are drawn over the same depth and keep only what is exactly as near,
+//! so neither what others hide nor the holes in a leaf are lit.
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
 
 use super::FAR_DEPTH;
 use super::FramePass;
+use super::GLOBALS_STRIDE;
 use super::over_time::HIDDEN;
 use super::over_time::hidden_side;
 use crate::gpu::Gpu;
@@ -84,12 +88,14 @@ impl DepthFirst {
 		}))
 	}
 
-	/// Draws the depth of all that the first view of `frame` shows and nothing
-	/// shines through.
+	/// Draws the depth of all that one view of `frame` shows and nothing shines
+	/// through.
+	#[allow(clippy::too_many_arguments)]
 	pub fn record(
 		&self,
 		encoder: &mut wgpu::CommandEncoder,
 		frame: &FramePass<'_>,
+		view: usize,
 		instances: &Growable,
 		morph_sums: &wgpu::BindGroup,
 		depth: &wgpu::TextureView,
@@ -112,9 +118,9 @@ impl DepthFirst {
 		let Some(instances) = &instances.buffer else {
 			return;
 		};
-		let [x, y, width, height] = frame.views[0].viewport;
+		let [x, y, width, height] = frame.views[view].viewport;
 		pass.set_viewport(x, y, width, height, 0.0, 1.0);
-		pass.set_bind_group(0, frame.globals, &[0]);
+		pass.set_bind_group(0, frame.globals, &[(view as u64 * GLOBALS_STRIDE) as u32]);
 		pass.set_vertex_buffer(1, instances.slice(..));
 
 		let mut last_pipeline = None;
@@ -123,7 +129,7 @@ impl DepthFirst {
 		for draw in frame.draws {
 			// A mesh whose pipeline is still compiled isn't in the picture yet.
 			let is_seen = !draw.variant.blend
-				&& draw.view_mask & 1 != 0
+				&& draw.view_mask & (1 << view) != 0
 				&& frame.pipelines.mesh(draw.variant).is_some();
 
 			if !is_seen {

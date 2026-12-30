@@ -1,7 +1,7 @@
 //! Finds how much light what is close to each surface keeps from it, before the
 //! meshes are lit.
 //!
-//! [`ContactShade`] draws the scene's depth, looks around in that
+//! [`ContactShade`] looks around in the depth that [`super::depth_first`] draws
 //! (`shader/contact_search.wgsl` says how), and keeps what it found for the next
 //! frame to go on from. The meshes read what [`ContactShade::begin`] returns.
 
@@ -13,7 +13,6 @@ use glam::DVec3;
 use glam::Vec3;
 
 use super::ViewParams;
-use super::depth_first::DepthFirst;
 use super::over_time::Frame;
 use super::over_time::GOLDEN;
 use super::over_time::begin_pass;
@@ -186,7 +185,6 @@ impl Textures {
 }
 
 pub(super) struct ContactShade {
-	pub depth_first: DepthFirst,
 	layout: wgpu::BindGroupLayout,
 	/// One for each of [`PASSES`].
 	pipelines: [wgpu::RenderPipeline; 3],
@@ -219,7 +217,6 @@ impl ContactShade {
 			|format| scene_texture(device, [1, 1], format, wgpu::TextureUsages::TEXTURE_BINDING);
 
 		Self {
-			depth_first: DepthFirst::new(gpu),
 			pipelines: PASSES.map(|(entry, _, format)| {
 				device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 					label,

@@ -70,6 +70,7 @@ use meshes::has_style;
 mod contact_shadows;
 use contact_shadows::ContactShade;
 mod depth_first;
+use depth_first::DepthFirst;
 mod moved;
 use moved::Moved;
 mod over_time;
@@ -754,8 +755,8 @@ struct FramePass<'a> {
 	occluded: bool,
 	/// Whether the picture is mixed with the ones before it.
 	smooths: bool,
-	/// What the depth of its views begins with.
-	depth_load: wgpu::LoadOp<f32>,
+	/// What draws the depth of each view before the view itself, if anything does.
+	depth_first: Option<&'a DepthFirst>,
 }
 
 /// How large things look in one view: its view matrix, its focal length in
@@ -1851,6 +1852,8 @@ pub struct Renderer {
 	last_dt: f32,
 	/// What finds the contact shadows, while there are any.
 	contact_shade: Option<ContactShade>,
+	/// What draws the depth they need, there as long as they are.
+	depth_first: Option<DepthFirst>,
 }
 
 impl Renderer {
@@ -1916,6 +1919,7 @@ impl Renderer {
 			shadow_plan: ShadowPlan::default(),
 			last_dt: 1.0 / 60.0,
 			contact_shade: None,
+			depth_first: None,
 		}
 	}
 
@@ -2495,16 +2499,15 @@ impl Renderer {
 			use_stencil,
 			occluded,
 			smooths,
-			depth_load: if contact.is_some() {
-				wgpu::LoadOp::Load
-			} else {
-				wgpu::LoadOp::Clear(FAR_DEPTH)
-			},
+			depth_first: contact.as_ref().and(self.depth_first.as_ref()),
 		};
 
-		if let (Some((settings, depth)), Some(over_time), Some(contacts)) =
-			(&contact, &over_time, &mut self.contact_shade)
-		{
+		if let (Some((settings, depth)), Some(over_time), Some(contacts), Some(depth_first)) = (
+			&contact,
+			&over_time,
+			&mut self.contact_shade,
+			frame.depth_first,
+		) {
 			let view = &drawn_views[0];
 			let mut profiler = self
 				.timestamp_profiler
@@ -2513,9 +2516,10 @@ impl Renderer {
 			let timestamps = profiler
 				.as_deref_mut()
 				.and_then(|profiler| profiler.render_pass_timestamps("depth_first"));
-			contacts.depth_first.record(
+			depth_first.record(
 				&mut encoder,
 				&frame,
+				0,
 				&self.instances,
 				self.scratch.morph_sums.group(&self.shared),
 				depth,
@@ -3327,9 +3331,14 @@ impl Renderer {
 			let shade = self
 				.contact_shade
 				.get_or_insert_with(|| ContactShade::new(gpu, size));
+			self.depth_first.get_or_insert_with(|| DepthFirst::new(gpu));
 			shade.begin(gpu, size)
 		});
 		let is_over = map.is_none() && self.contact_shade.take().is_some();
+
+		if is_over {
+			self.depth_first = None;
+		}
 
 		if let Some(lighting) = self
 			.modern_lighting
@@ -3882,7 +3891,11 @@ fn record_pass_inner(
 		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
 			view: &attachments.depth,
 			depth_ops: Some(wgpu::Operations {
-				load: frame.depth_load,
+				load: if frame.depth_first.is_some() {
+					wgpu::LoadOp::Load
+				} else {
+					wgpu::LoadOp::Clear(FAR_DEPTH)
+				},
 				store: if attachments.store_depth {
 					wgpu::StoreOp::Store
 				} else {
