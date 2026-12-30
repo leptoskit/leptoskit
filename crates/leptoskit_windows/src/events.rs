@@ -744,6 +744,11 @@ fn frame_message(
 			unsafe {
 				let _ = InvalidateRect(Some(hwnd), None, false);
 			}
+
+			if widget.kind == NativeKind::ActivityIndicator {
+				crate::behind::repaint_labels_over(widget);
+			}
+
 			Some(LRESULT(0))
 		}
 
@@ -776,12 +781,30 @@ fn frame_message(
 			Some(LRESULT(0))
 		}
 		WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN | WM_CTLCOLORLISTBOX => {
+			let dc = HDC(wparam.0 as *mut _);
+
+			// The label draws its text on the picture this brush fills it with.
+			if let Some(control) = widget.control
+				&& let Some(behind) = crate::behind::brush(widget, control, dc)
+			{
+				// SAFETY: As below; the widget keeps the brush until the next
+				// query.
+				unsafe {
+					SetTextColor(dc, rgb(widget.foreground()));
+					SetBkMode(dc, TRANSPARENT);
+				}
+				let filled = behind.0;
+				widget.behind.replace(Some(behind));
+
+				return Some(LRESULT(filled.0 as isize));
+			}
+
 			let foreground = widget.foreground();
 			let background = widget.background();
 			// SAFETY: Windows supplied this DC for the synchronous color query.
 			unsafe {
-				SetTextColor(HDC(wparam.0 as *mut _), rgb(foreground));
-				SetBkColor(HDC(wparam.0 as *mut _), rgb(background));
+				SetTextColor(dc, rgb(foreground));
+				SetBkColor(dc, rgb(background));
 			}
 			Some(LRESULT(widget.brush.borrow().0.0 as isize))
 		}
@@ -921,6 +944,7 @@ fn scroll_to(widget: &Rc<Widget>, offset: [i32; 2]) {
 	let offset = widget.scroll.get();
 
 	if offset != previous {
+		crate::behind::repaint_labels_over(widget);
 		widget.sink.emit(
 			widget,
 			NativeEvent::Scroll {
@@ -966,14 +990,36 @@ fn paint_hint(widget: &Widget, control: HWND) {
 }
 
 fn paint(widget: &Widget, hwnd: HWND) {
-	let props = widget.props.borrow();
 	let mut paint = PAINTSTRUCT::default();
 	let mut bounds = RECT::default();
 	// SAFETY: Begin/EndPaint bracket all use of this thread-local paint DC.
 	unsafe {
 		let dc = BeginPaint(hwnd, &raw mut paint);
 		GetClientRect(hwnd, &raw mut bounds).expect("owned frame has a client rectangle");
-		FillRect(dc, &raw const bounds, widget.brush.borrow().0);
+
+		if let Some(behind) = crate::behind::brush(widget, hwnd, dc) {
+			FillRect(dc, &raw const bounds, behind.0);
+		} else {
+			FillRect(dc, &raw const bounds, widget.brush.borrow().0);
+		}
+
+		// The frame around a scroll document draws the border.
+		if widget.document != Some(hwnd) {
+			paint_content(widget, dc, bounds, POINT::default());
+		}
+
+		let _ = EndPaint(hwnd, &raw const paint);
+	}
+}
+
+/// Paints what a widget draws over its background into `dc`, with the frame's
+/// top left corner at `at`.
+pub(crate) fn paint_content(widget: &Widget, dc: HDC, bounds: RECT, at: POINT) {
+	let props = widget.props.borrow();
+	// SAFETY: The caller lends a live DC, which gets its state back.
+	unsafe {
+		let mut before = POINT::default();
+		let _ = SetViewportOrgEx(dc, at.x, at.y, Some(&raw mut before));
 		let previous_font = SelectObject(dc, widget.font.borrow().0.into());
 		let foreground = widget.foreground();
 
@@ -1017,13 +1063,9 @@ fn paint(widget: &Widget, hwnd: HWND) {
 			}
 		}
 
-		let border = if widget.document == Some(hwnd) {
-			0
-		} else {
-			(props.border_width.unwrap_or(0.0) * widget.scale())
-				.round()
-				.max(0.0) as i32
-		};
+		let border = (props.border_width.unwrap_or(0.0) * widget.scale())
+			.round()
+			.max(0.0) as i32;
 
 		if border > 0 {
 			let brush = Brush::new(props.border_color.unwrap_or(foreground));
@@ -1039,13 +1081,13 @@ fn paint(widget: &Widget, hwnd: HWND) {
 			}
 		}
 
+		SelectObject(dc, previous_font);
+		let _ = SetViewportOrgEx(dc, before.x, before.y, None);
+
 		// The drawing is content, painted over the background and border.
 		if let Some(vector) = widget.vector.borrow().as_ref() {
-			vector.paint(dc, [0.0, 0.0]);
+			vector.paint(dc, [at.x as f32, at.y as f32]);
 		}
-
-		SelectObject(dc, previous_font);
-		let _ = EndPaint(hwnd, &raw const paint);
 	}
 }
 

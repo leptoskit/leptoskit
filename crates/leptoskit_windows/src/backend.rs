@@ -111,6 +111,9 @@ pub(crate) struct Widget {
 	pub dark: Cell<bool>,
 	pub font: RefCell<Font>,
 	pub brush: RefCell<Brush>,
+	/// What the control of a label last filled its background with, when that
+	/// is more than one color.
+	pub behind: RefCell<Option<Brush>>,
 	pub image: RefCell<Option<image::RgbaImage>>,
 	pub rive: RefCell<Option<crate::rive::Bitmap>>,
 	pub image_error: RefCell<Option<String>>,
@@ -679,7 +682,36 @@ impl Widget {
 		}
 	}
 
-	fn clips(&self) -> bool {
+	/// This widget, for what outlives a borrow of it.
+	pub fn this(&self) -> Option<Rc<Self>> {
+		self.this.upgrade()
+	}
+
+	pub fn is_label(&self) -> bool {
+		matches!(
+			self.kind,
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText
+		)
+	}
+
+	/// Whether this is a label that has no background of its own.
+	pub fn shows_behind(&self) -> bool {
+		self.is_label()
+			&& self
+				.props
+				.borrow()
+				.background
+				.is_none_or(|color| color.alpha() == 0)
+	}
+
+	/// Whether the frame draws more than a color and a border.
+	pub fn has_picture(&self) -> bool {
+		self.vector.borrow().is_some()
+			|| self.image.borrow().is_some()
+			|| self.rive.borrow().is_some()
+	}
+
+	pub fn clips(&self) -> bool {
 		let props = self.props.borrow();
 		self.kind == NativeKind::ScrollView
 			|| props.clip == Some(true)
@@ -692,7 +724,7 @@ impl Widget {
 	/// as they do on every other backend. A transparent, unclipped drawing
 	/// likewise only covers its ink. A root always paints the backend's
 	/// default background over the host.
-	fn paints_frame(&self) -> bool {
+	pub fn paints_frame(&self) -> bool {
 		let props = self.props.borrow();
 		!matches!(self.kind, NativeKind::View | NativeKind::Vector)
 			|| self.parent.borrow().upgrade().is_none()
@@ -715,6 +747,13 @@ impl Widget {
 			&& props.border_width.unwrap_or(0.0) <= 0.0
 			&& self.children.borrow().is_empty())
 		.then_some(alpha)
+	}
+
+	/// How opaque the group window is, from 0 to 1.
+	pub fn group_opacity(&self) -> f32 {
+		self.props.borrow().opacity.unwrap_or(1.0).clamp(0.0, 1.0)
+			* f32::from(self.backdrop_alpha().unwrap_or(u8::MAX))
+			/ 255.0
 	}
 
 	/// The color this widget's frame fills with.
@@ -845,9 +884,7 @@ impl Widget {
 		};
 
 		let scale = self.scale();
-		let opacity = self.props.borrow().opacity.unwrap_or(1.0).clamp(0.0, 1.0)
-			* f32::from(self.backdrop_alpha().unwrap_or(u8::MAX))
-			/ 255.0;
+		let opacity = self.group_opacity();
 		// SAFETY: The group encloses the union of visible overflow while the
 		// actual frame retains Yoga's dimensions. Native group alpha therefore
 		// composites overlapping descendants together, rather than fading each
@@ -1626,7 +1663,7 @@ impl Widget {
 	/// Where the standard control goes in its frame, in pixels: inside the
 	/// border, and for text inside the padding too, since layout gives a frame
 	/// its element's whole box.
-	fn control_box(&self) -> RECT {
+	pub fn control_box(&self) -> RECT {
 		let [_, _, width, height] = self.layout.get();
 		let scale = self.scale();
 		let props = self.props.borrow();
@@ -1747,11 +1784,8 @@ impl Widget {
 		}
 	}
 
-	pub fn update_region(&self) {
-		if !self.alive.get() {
-			return;
-		}
-
+	/// The shape of a frame with round corners. The caller owns the region.
+	pub fn rounded_region(&self) -> Option<HRGN> {
 		let [_, _, width, height] = self.layout.get();
 		let scale = self.scale();
 		let radius = (self
@@ -1767,13 +1801,21 @@ impl Widget {
 			(width * scale).round() as i32,
 			(height * scale).round() as i32,
 		];
+		// SAFETY: The region is a new handle, which goes to the caller.
+		(radius > 0).then(|| unsafe {
+			CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2)
+		})
+	}
+
+	pub fn update_region(&self) {
+		if !self.alive.get() {
+			return;
+		}
+
 		// SAFETY: The region is transferred to Windows on success, otherwise
 		// deleted here. A parent region clips its entire HWND subtree.
 		unsafe {
-			if radius > 0 {
-				let region =
-					CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
-
+			if let Some(region) = self.rounded_region() {
 				if SetWindowRgn(self.frame, Some(region), true) == 0 {
 					let _ = DeleteObject(region.into());
 					panic!("Windows could not apply a widget clipping region");
@@ -2084,6 +2126,9 @@ impl NativeBackend for WindowsBackend {
 			return false;
 		}
 
+		drop(storage);
+		crate::behind::repaint_labels_over(widget);
+
 		// SAFETY: Invalidate the owned native image window; painting reuses the
 		// DIB.
 		unsafe { InvalidateRect(Some(widget.frame), None, false).as_bool() }
@@ -2133,6 +2178,7 @@ impl NativeBackend for WindowsBackend {
 			dark: Cell::new(self.dark),
 			font: RefCell::new(Font::new(props.text_style(), self.dpi.get() as f32 / 96.0)),
 			brush: RefCell::new(Brush::new(Color::rgba(255, 255, 255, 255))),
+			behind: RefCell::default(),
 			image: RefCell::default(),
 			rive: RefCell::default(),
 			image_error: RefCell::default(),
