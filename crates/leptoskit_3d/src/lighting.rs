@@ -17,6 +17,7 @@ use crate::graph::GpuTimestampProfiler;
 use crate::protocol::PunctualLight;
 use crate::protocol::PunctualLightKind;
 use crate::protocol::ShadowConfig;
+use crate::renderer::ViewParams;
 use crate::sanitize::MAX_PUNCTUAL_LIGHTS;
 use crate::shader::MeshShader;
 use crate::shader::SurfaceKind;
@@ -166,6 +167,32 @@ pub struct CsmCascades {
 	pub count: usize,
 }
 
+impl CsmCascades {
+	/// Whether something between these `corners` may be shaded by the map `index`,
+	/// because the maps for its distance, from `nearest` on, don't reach it: see
+	/// `covering` in `shader/shadows_cascaded.wgsl`.
+	fn falls_back(
+		&self,
+		nearest: usize,
+		index: usize,
+		corners: &(impl Iterator<Item = Vec3> + Clone),
+		config: &ShadowConfig,
+	) -> bool {
+		let covers = |map: usize| {
+			let matrix = &self.matrices[map];
+			let border = COVER_BORDER * self.texels[map] + config.normal_bias.abs();
+			let [x, y, z] = [0, 1, 2].map(|row| 1.0 - border * matrix.row(row).truncate().length());
+			corners.clone().all(|corner| {
+				let at = matrix.transform_point3(corner);
+				at.x.abs() <= x && at.y.abs() <= y && at.z <= z
+			})
+		};
+		let next = nearest + 1;
+		let is_last = index == self.count - 1;
+		!covers(nearest) && (index == next || is_last && !covers(next))
+	}
+}
+
 impl Default for CsmCascades {
 	fn default() -> Self {
 		Self {
@@ -208,6 +235,10 @@ const COARSE_BLUR: f32 = 2.5;
 /// than the filter reads for the smallest blurs, in texels.
 const SEARCH_REACH: f32 = 4.0;
 
+/// How far inside a map's edge a place has to lie to be read there, in texels, and a
+/// little more: `is_covered` in `shader/shadows_cascaded.wgsl`.
+const COVER_BORDER: f32 = 6.0;
+
 /// How much a shadow softens for each metre from what casts it: the tangent of
 /// half the sun's width.
 fn sun_tangent(config: &ShadowConfig) -> f32 {
@@ -243,6 +274,21 @@ fn slice_corners(inv_view: &Mat4, projection: &Mat4, start: f32, end: f32) -> [V
 		});
 		inv_view.transform_point3(Vec3::new(x, y, -ahead))
 	})
+}
+
+/// The corners of what is left of a slice where the view's near end cuts through it,
+/// as the surface of water does through what it reflects. Below there is nothing to
+/// see.
+fn seen_part(view: &ViewParams, slice: &[Vec3; 8]) -> impl Iterator<Item = Vec3> + Clone {
+	let slice = *slice;
+	let near_end = (view.projection * view.view).row(2);
+	let past = slice.map(|corner| near_end.dot(corner.extend(1.0)));
+	let whole = (0..8).filter(move |corner| past[*corner] >= 0.0);
+	let edges = (0..8).flat_map(|corner| [1, 2, 4].map(|bit| (corner, corner | bit)));
+	let cuts = edges
+		.filter(move |(from, to)| (past[*from] < 0.0) != (past[*to] < 0.0))
+		.map(move |(from, to)| slice[from].lerp(slice[to], past[from] / (past[from] - past[to])));
+	whole.map(move |corner| slice[corner]).chain(cuts)
 }
 
 /// Computes Practical Split Scheme cascade depths and texel-snapped orthographic
@@ -389,17 +435,14 @@ pub(crate) struct ShadowPlan {
 }
 
 impl ShadowPlan {
-	/// Plans the maps `config` asks for, around one view. With shadows off there
-	/// are none.
+	/// Plans the maps `config` asks for, around the first of `views`. With shadows
+	/// off there are none.
 	///
-	/// Where that view is `alone`, a cascade is only drawn with what can shade
-	/// the part of it that the view sees. Other views, such as the other eye or
-	/// a reflection, read more of the same maps.
+	/// A cascade is only drawn with what can shade the parts of it that the views
+	/// see: the camera's, and a reflection's or the other eye's.
 	pub fn update(
 		&mut self,
-		view: Mat4,
-		projection: Mat4,
-		alone: bool,
+		views: &[ViewParams],
 		light_toward: Vec3,
 		punctual_lights: &[PunctualLight],
 		config: &ShadowConfig,
@@ -412,8 +455,10 @@ impl ShadowPlan {
 			return;
 		}
 
-		let (near, far) = extract_near_far(projection);
-		self.cascades = compute_csm_cascades(view, projection, near, far, light_toward, config);
+		let main = &views[0];
+		let (near, far) = extract_near_far(main.projection);
+		self.cascades =
+			compute_csm_cascades(main.view, main.projection, near, far, light_toward, config);
 		self.spots.extend(
 			punctual_lights
 				.iter()
@@ -426,57 +471,83 @@ impl ShadowPlan {
 				.map(|(index, light)| (index, compute_spot_shadow_matrix(light))),
 		);
 
-		let inv_view = view.inverse();
-		let mut start = near;
+		for index in 0..self.cascades.count {
+			self.volumes.add_map();
 
-		let cascades = &self.cascades;
-		let last = cascades.count - 1;
-		let tangent = sun_tangent(config);
-		// The widest that anything can blur, in metres.
-		let size = config.resolution as f32 * cascades.texels[last];
-		let widest = tangent * (CASTER_DEPTH + size);
-
-		for (index, matrix) in cascades.matrices[..cascades.count].iter().enumerate() {
-			if !alone {
-				self.volumes.push(CasterVolume::sun(matrix));
-				continue;
+			for (number, view) in views.iter().enumerate() {
+				self.add_casters(index, view, number == 0, near, light_toward, config);
 			}
-
-			let end = cascades.splits[index];
-			let corners = slice_corners(&inv_view, &projection, start, end);
-			// What blurs more than this is read from the next map.
-			let blur = if index == last {
-				widest
-			} else {
-				widest.min(COARSE_BLUR * cascades.texels[index + 1])
-			};
-
-			let margin = blur
-				+ config.normal_bias.abs()
-				+ (look_distance(config) + SEARCH_REACH) * cascades.texels[index];
-			self.volumes
-				.push(CasterVolume::sun_on_slice(&corners, light_toward, margin));
-
-			// What shades the nearer slices from far enough off to be looked for
-			// here: from where it blurs by a texel.
-			if index > 0 && tangent > 0.0 {
-				let nearer = slice_corners(&inv_view, &projection, near, start);
-				let lowest = nearer
-					.iter()
-					.map(|corner| corner.dot(light_toward))
-					.fold(f32::INFINITY, f32::min);
-				self.volumes.widen(
-					CasterVolume::sun_on_slice(&nearer, light_toward, widest)
-						.beyond(light_toward, lowest + cascades.texels[index] / tangent),
-				);
-			}
-
-			// The end of each cascade fades into the start of the next.
-			start = end * (1.0 - CASCADE_BLEND);
 		}
 
 		for (_, matrix) in &self.spots {
 			self.volumes.push(CasterVolume::spot(matrix));
+		}
+	}
+
+	/// Lets the last map, the cascade `index`, be drawn with what can shade the
+	/// parts of it that `view` sees. The maps lie around the `main` view, which
+	/// begins `near` metres ahead.
+	fn add_casters(
+		&mut self,
+		index: usize,
+		view: &ViewParams,
+		is_main: bool,
+		near: f32,
+		light_toward: Vec3,
+		config: &ShadowConfig,
+	) {
+		let cascades = &self.cascades;
+		let last = cascades.count - 1;
+		let texel = cascades.texels[index];
+		let tangent = sun_tangent(config);
+		// The widest that anything can blur, in metres.
+		let size = config.resolution as f32 * cascades.texels[last];
+		let widest = tangent * (CASTER_DEPTH + size);
+		// What blurs more than this is read from the next map.
+		let blur = if index == last {
+			widest
+		} else {
+			widest.min(COARSE_BLUR * cascades.texels[index + 1])
+		};
+		let margin =
+			blur + config.normal_bias.abs() + (look_distance(config) + SEARCH_REACH) * texel;
+
+		let inv_view = view.view.inverse();
+		let between = |start, end| slice_corners(&inv_view, &view.projection, start, end);
+		// The end of each cascade fades into the start of the next.
+		let start_of = |index: usize| match index.checked_sub(1) {
+			Some(before) => cascades.splits[before] * (1.0 - CASCADE_BLEND),
+			None => near,
+		};
+		let slice_of = |index| between(start_of(index), cascades.splits[index]);
+		let shades =
+			|corners: &[Vec3; 8]| CasterVolume::sun_on_slice(corners, light_toward, margin);
+		self.volumes.widen(shades(&slice_of(index)));
+
+		// Another view reads a coarser map where the one for a distance doesn't reach.
+		let elsewhere = if is_main { 0 } else { index };
+		let fallen_back = (0..elsewhere)
+			.map(|nearer| (nearer, slice_of(nearer)))
+			.filter(|(nearer, slice)| {
+				cascades.falls_back(*nearer, index, &seen_part(view, slice), config)
+			});
+
+		for (_, slice) in fallen_back {
+			self.volumes.widen(shades(&slice));
+		}
+
+		// What shades the nearer slices from far enough off to be looked for here:
+		// from where it blurs by a texel.
+		if index > 0 && tangent > 0.0 {
+			let nearer = between(near, start_of(index));
+			let lowest = nearer
+				.iter()
+				.map(|corner| corner.dot(light_toward))
+				.fold(f32::INFINITY, f32::min);
+			self.volumes.widen(
+				CasterVolume::sun_on_slice(&nearer, light_toward, widest)
+					.beyond(light_toward, lowest + texel / tangent),
+			);
 		}
 	}
 
@@ -1465,35 +1536,143 @@ mod tests {
 		}
 	}
 
-	/// The other eye and a reflection see beside the first view, and read the
-	/// same maps there.
+	/// A view of all of its target.
+	fn seen(view: Mat4, projection: Mat4) -> ViewParams {
+		ViewParams {
+			view,
+			projection,
+			viewport: [0.0, 0.0, 64.0, 64.0],
+		}
+	}
+
+	/// The camera at `eye`, and what water at the world's origin reflects to it.
+	fn over_water(eye: Vec3, look: Vec3) -> [ViewParams; 2] {
+		let projection = glam::camera::rh::proj::directx::perspective(0.8, 1.6, 0.1, 400.0);
+		let camera = seen(look_to_rh(eye, look, Vec3::Y), projection);
+		let (view, projection) = crate::renderer::water::mirrored(&camera, 0.0);
+		[camera, seen(view, projection)]
+	}
+
+	fn small_box(at: Vec3) -> crate::asset::Aabb {
+		crate::asset::Aabb {
+			min: at - 0.02,
+			max: at + 0.02,
+		}
+	}
+
+	/// The map for what a view sees at `point`, `ahead` metres away, and the one that
+	/// the shader reads: `cascade_at` and `covering` in `shader/shadows_cascaded.wgsl`.
+	fn map_read(
+		cascades: &CsmCascades,
+		point: Vec3,
+		ahead: f32,
+		sooner: f32,
+	) -> Option<(usize, usize)> {
+		let last = cascades.count - 1;
+		let passed = |split: &f32| ahead >= split * (1.0 - sooner);
+		let first = cascades.splits[..=last]
+			.iter()
+			.filter(|split| passed(split))
+			.count();
+		let first = first.min(last);
+		let covers = |map: usize| {
+			let at = cascades.matrices[map].transform_point3(point);
+			let resolution = cascade_width(cascades, map) / cascades.texels[map];
+			at.truncate().abs().max_element() <= 1.0 - 8.0 / resolution && at.z < 1.0
+		};
+		[first, (first + 1).min(last), last]
+			.into_iter()
+			.find(|map| covers(*map))
+			.map(|map| (first, map))
+	}
+
+	fn cascade_width(cascades: &CsmCascades, map: usize) -> f32 {
+		2.0 / cascades.matrices[map].row(0).truncate().length()
+	}
+
+	/// Places all over what `view` shows, and how far ahead of it each is.
+	fn places(view: &ViewParams) -> impl Iterator<Item = (Vec3, f32)> {
+		let inverse = view.view.inverse();
+		let widths = [view.projection.x_axis.x, view.projection.y_axis.y];
+		let clip = view.projection * view.view;
+
+		(0..16 * 16 * 24)
+			.map(move |place| {
+				let side = |step: i32| (step % 16) as f32 / 7.5 - 1.0;
+				let ahead = 0.3 * 1.29_f32.powi(place / 256);
+				let across = Vec3::new(side(place) / widths[0], side(place / 16) / widths[1], -1.0);
+				(inverse.transform_point3(across * ahead), ahead)
+			})
+			.filter(move |(place, _)| clip.row(2).dot(place.extend(1.0)) >= 0.0)
+	}
+
+	/// Looks at places all over each picture, and at what stands between each and the
+	/// sun. The map that is read there has to hold it, and so do the coarser ones that
+	/// are searched for what blurs over their texels.
 	#[test]
-	fn only_a_view_that_is_alone_leaves_out_what_shades_beside_it() {
-		let projection = glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 100.0);
+	fn the_maps_hold_all_that_shades_what_any_view_shows() {
 		let config = ShadowConfig {
 			enabled: true,
-			cascades: 1,
-			max_distance: 10.0,
+			cascades: 3,
+			resolution: 1536,
+			max_distance: 120.0,
+			sun_width: 0.53,
 			..ShadowConfig::default()
 		};
-		let maps_with = |alone: bool, x: f32| {
-			let mut plan = ShadowPlan::default();
-			plan.update(Mat4::IDENTITY, projection, alone, Vec3::Y, &[], &config);
-			assert_eq!(plan.maps(), 1);
-			let at = Vec3::new(x, 0.0, -5.0);
-			plan.volumes.holding(&crate::asset::Aabb {
-				min: at - 0.1,
-				max: at + 0.1,
-			})
-		};
+		let mut fell_back = 0;
 
-		// At 5 m the view reaches 2.1 m to each side, and the map further.
-		for alone in [true, false] {
-			assert_eq!(maps_with(alone, 1.8), 1, "in the view");
-			assert_eq!(maps_with(alone, 40.0), 0, "past the map");
+		for (height, down, sun) in [
+			(1.7, -0.05, Vec3::new(0.3, 0.2, 0.9)),
+			(1.7, -0.4, Vec3::new(-0.8, 0.5, -0.4)),
+			(9.0, -0.2, Vec3::new(0.2, 1.0, 0.1)),
+			(30.0, -0.9, Vec3::new(0.9, 0.12, -0.2)),
+		] {
+			let toward_sun = sun.normalize();
+			let [camera, water] =
+				over_water(Vec3::new(40.0, height, -12.0), Vec3::new(0.4, down, -1.0));
+			// It sees much that the map for its distance leaves out.
+			let aside = look_to_rh(Vec3::new(28.0, height, -20.0), Vec3::X, Vec3::Y);
+			let views = [camera, water, seen(aside, camera.projection)];
+			let mut plan = ShadowPlan::default();
+			plan.update(&views, toward_sun, &[], &config);
+
+			for view in &views {
+				let read: Vec<_> = places(view)
+					.flat_map(|(place, ahead)| {
+						[0.0, CASCADE_BLEND].map(|sooner| (place, ahead, sooner))
+					})
+					.filter_map(|(place, ahead, sooner)| {
+						let (first, map) = map_read(&plan.cascades, place, ahead, sooner)?;
+						fell_back += usize::from(map > first);
+						Some((place, map))
+					})
+					.collect();
+				assert!(read.len() > 1_000, "only {} places", read.len());
+
+				for (place, map) in read {
+					assert_shaded(&plan, place, map, toward_sun, sun_tangent(&config));
+				}
+			}
 		}
 
-		assert_eq!([true, false].map(|alone| maps_with(alone, -3.5)), [0, 1]);
+		assert!(fell_back > 100, "only {fell_back} read another map");
+	}
+
+	/// Whatever stands between `place` and the sun has to be in `map`, and in each
+	/// coarser one whose texels it blurs over.
+	fn assert_shaded(plan: &ShadowPlan, place: Vec3, map: usize, toward_sun: Vec3, tangent: f32) {
+		let texels = &plan.cascades.texels[..plan.cascades.count];
+
+		for away in [0.1, 2.0, 15.0, 60.0, 200.0] {
+			let held = plan.volumes.holding(&small_box(place + toward_sun * away));
+
+			for (needed, texel) in texels.iter().enumerate().skip(map) {
+				assert!(
+					held & 1 << needed != 0 || needed > map && tangent * away <= 1.1 * texel,
+					"map {needed} lacks what is {away} m from {place}"
+				);
+			}
+		}
 	}
 
 	/// Both maps are read where one cascade eases into the next.
@@ -1507,7 +1686,7 @@ mod tests {
 			..ShadowConfig::default()
 		};
 		let mut plan = ShadowPlan::default();
-		plan.update(Mat4::IDENTITY, projection, true, Vec3::Y, &[], &config);
+		plan.update(&[seen(Mat4::IDENTITY, projection)], Vec3::Y, &[], &config);
 		let maps_at = |share: f32| {
 			let at = Vec3::NEG_Z * plan.cascades.splits[0] * share;
 			plan.volumes.holding(&crate::asset::Aabb {
@@ -1531,7 +1710,7 @@ mod tests {
 			..ShadowConfig::default()
 		};
 		let mut plan = ShadowPlan::default();
-		plan.update(Mat4::IDENTITY, projection, true, Vec3::Y, &[], &config);
+		plan.update(&[seen(Mat4::IDENTITY, projection)], Vec3::Y, &[], &config);
 		plan
 	}
 

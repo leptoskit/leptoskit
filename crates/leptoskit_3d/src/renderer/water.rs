@@ -657,25 +657,15 @@ impl ScenePass for Water {
 		{
 			return Ok(None);
 		}
-		// Reflect in Y, then flip camera X to keep the original winding.
-		let reflect = Mat4::from_translation(Vec3::Y * (2. * self.level))
-			* Mat4::from_scale(Vec3::new(1., -1., 1.));
-		let view = Mat4::from_scale(Vec3::new(-1., 1., 1.)) * eye.view * reflect;
-		// Oblique near plane for WebGPU's 0..w clip space. The bed must
-		// never obscure a post seen from the virtual camera under the water.
-		let plane = view.inverse().transpose() * Vec4::new(0., 1., 0., -self.level);
-		let corner =
-			eye.projection.inverse() * Vec4::new(plane.x.signum(), plane.y.signum(), 1., 1.);
-		let mut rows = eye.projection.transpose();
-		rows.z_axis = plane / plane.dot(corner).max(0.00001);
 		// The unresolved slope footprint spreads mostly along the
 		// vertical. Keep horizontal samples for thin posts and ropes.
 		let scale_x = if self.quality == Quality::Full { 2 } else { 4 };
 
 		let [_, _, w, h] = eye.viewport;
+		let (view, projection) = mirrored(&eye, self.level);
 		Ok(Some(ViewParams {
 			view,
-			projection: rows.transpose(),
+			projection,
 			viewport: [
 				0.,
 				0.,
@@ -875,6 +865,21 @@ impl ScenePass for Water {
 		let targets = self.targets.as_ref()?;
 		Some(&targets.scene.attachments.depth)
 	}
+}
+
+/// The view and projection that see what water at `level` reflects to `eye`.
+pub(crate) fn mirrored(eye: &ViewParams, level: f32) -> (Mat4, Mat4) {
+	// Reflect in Y, then flip camera X to keep the original winding.
+	let reflect =
+		Mat4::from_translation(Vec3::Y * (2. * level)) * Mat4::from_scale(Vec3::new(1., -1., 1.));
+	let view = Mat4::from_scale(Vec3::new(-1., 1., 1.)) * eye.view * reflect;
+	// Oblique near plane for WebGPU's 0..w clip space. The bed must
+	// never obscure a post seen from the virtual camera under the water.
+	let plane = view.inverse().transpose() * Vec4::new(0., 1., 0., -level);
+	let corner = eye.projection.inverse() * Vec4::new(plane.x.signum(), plane.y.signum(), 1., 1.);
+	let mut rows = eye.projection.transpose();
+	rows.z_axis = plane / plane.dot(corner).max(0.00001);
+	(view, rows.transpose())
 }
 
 #[repr(C)]
