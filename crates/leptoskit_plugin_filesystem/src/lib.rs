@@ -322,7 +322,8 @@ fn encode_guest_write(
 				return Err(Error::TooLarge);
 			}
 
-			let mut input = request(path, false)?;
+			let mut input = Encoder::with_capacity(path.len() + bytes.len() + 16);
+			input.bytes(path.as_bytes())?;
 			input.bytes(bytes)?;
 			Ok((WRITE, input.finish()))
 		}
@@ -341,8 +342,10 @@ fn encode_guest_rename(
 ) -> Result<(MethodId, Bytes), Error> {
 	match root {
 		StorageRoot::Data => {
+			validate_path(source, false)?;
 			validate_path(destination, false)?;
-			let mut input = request(source, false)?;
+			let mut input = Encoder::with_capacity(source.len() + destination.len() + 8);
+			input.bytes(source.as_bytes())?;
 			input.bytes(destination.as_bytes())?;
 			Ok((RENAME, input.finish()))
 		}

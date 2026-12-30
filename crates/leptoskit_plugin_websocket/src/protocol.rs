@@ -19,15 +19,19 @@ pub fn open(url: &str, protocols: &[String]) -> Result<Bytes, Error> {
 		return Err(Error::TooLarge);
 	}
 
-	let mut out = Encoder::default();
-	out.bytes(url.as_bytes())?;
-	out.u32(protocols.len() as u32);
-
+	let mut capacity = 8 + url.len();
 	for value in protocols {
 		if value.len() > MAX_PROTOCOL_BYTES {
 			return Err(Error::TooLarge);
 		}
+		capacity += 4 + value.len();
+	}
 
+	let mut out = Encoder::with_capacity(capacity);
+	out.bytes(url.as_bytes())?;
+	out.u32(protocols.len() as u32);
+
+	for value in protocols {
 		out.bytes(value.as_bytes())?;
 	}
 
@@ -81,7 +85,14 @@ pub fn decode_id(bytes: &[u8]) -> Result<ConnectionId, Error> {
 }
 /// Encodes text, binary, or the end of the receive stream.
 pub fn message(value: Option<&Message>) -> Result<Bytes, Error> {
-	let mut out = Encoder::default();
+	let capacity = match value {
+		None => 4,
+		Some(message) => {
+			let len = u32::try_from(message.len()).map_err(|_| Error::TooLarge)?;
+			8_usize.checked_add(len as usize).ok_or(Error::TooLarge)?
+		}
+	};
+	let mut out = Encoder::with_capacity(capacity);
 
 	match value {
 		None => out.u32(0),
@@ -111,11 +122,26 @@ pub fn decode_message(bytes: &[u8]) -> Result<Option<Message>, Error> {
 	input.finish()?;
 	Ok(value)
 }
-/// Encodes a send request.
+/// Encodes a send request in one allocation, matching the embedded `message`
+/// frame expected by [`decode_send`].
 pub fn send(connection: ConnectionId, value: &Message) -> Result<Bytes, Error> {
-	let mut out = Encoder::default();
+	let (tag, payload) = match value {
+		Message::Text(text) => (1_u32, text.as_bytes()),
+		Message::Binary(bytes) => (2_u32, bytes.as_slice()),
+	};
+	let inner_len = u32::try_from(payload.len())
+		.ok()
+		.and_then(|len| len.checked_add(8))
+		.ok_or(Error::TooLarge)?;
+	let capacity = 8_usize
+		.checked_add(inner_len as usize)
+		.ok_or(Error::TooLarge)?;
+
+	let mut out = Encoder::with_capacity(capacity);
 	out.u32(connection.0);
-	out.bytes(&message(Some(value))?)?;
+	out.u32(inner_len);
+	out.u32(tag);
+	out.bytes(payload)?;
 	Ok(out.finish())
 }
 /// Decodes a send request.
@@ -128,7 +154,9 @@ pub fn decode_send(bytes: &[u8]) -> Result<(ConnectionId, Message), Error> {
 }
 /// Encodes an explicit close request.
 pub fn close(connection: ConnectionId, code: u16, reason: &str) -> Result<Bytes, Error> {
-	let mut out = Encoder::default();
+	let len = u32::try_from(reason.len()).map_err(|_| Error::TooLarge)?;
+	let capacity = 12_usize.checked_add(len as usize).ok_or(Error::TooLarge)?;
+	let mut out = Encoder::with_capacity(capacity);
 	out.u32(connection.0);
 	out.u32(u32::from(code));
 	out.bytes(reason.as_bytes())?;
@@ -145,15 +173,20 @@ pub fn decode_close(bytes: &[u8]) -> Result<(ConnectionId, u16, String), Error> 
 }
 /// Encodes the server-selected subprotocol, if one was negotiated.
 pub fn protocol(value: Option<&str>) -> Result<Bytes, Error> {
-	let mut out = Encoder::default();
-
-	match value {
-		None => out.u32(0),
+	let capacity = match value {
+		None => 4,
 		Some(protocol) => {
 			if protocol.len() > MAX_PROTOCOL_BYTES {
 				return Err(Error::TooLarge);
 			}
+			8 + protocol.len()
+		}
+	};
+	let mut out = Encoder::with_capacity(capacity);
 
+	match value {
+		None => out.u32(0),
+		Some(protocol) => {
 			out.u32(1);
 			out.bytes(protocol.as_bytes())?;
 		}
@@ -319,5 +352,26 @@ mod tests {
 		);
 
 		assert_eq!(decode_protocol(&[]).unwrap_err(), Error::InvalidArgument);
+	}
+
+	#[test]
+	fn send_wire_format_matches_embedded_message_frame_for_text_and_binary() {
+		let id = ConnectionId(42);
+		for value in [
+			Message::Text(String::new()),
+			Message::Text("hello world".into()),
+			Message::Binary(Vec::new()),
+			Message::Binary(vec![0x5a; 32 * 1024]),
+		] {
+			let single_pass = send(id, &value).unwrap();
+			let mut legacy = Encoder::default();
+			legacy.u32(id.0);
+			legacy.bytes(&message(Some(&value)).unwrap()).unwrap();
+			let legacy_bytes = legacy.finish();
+
+			assert_eq!(single_pass, legacy_bytes);
+			assert_eq!(single_pass.len(), 16 + value.len());
+			assert_eq!(decode_send(&single_pass).unwrap(), (id, value));
+		}
 	}
 }

@@ -13,6 +13,9 @@ use super::*;
 
 const BROTLI_BUFFER_BYTES: usize = 4096;
 const COMPRESSED_WIRE_OVERHEAD: usize = 1024;
+const MAX_PREALLOC_BYTES: usize = 1024 * 1024;
+const DECOMPRESS_SLICE_BYTES: usize = 8 * 1024;
+const DECOMPRESS_YIELD_BYTES: usize = 32 * 1024;
 
 #[derive(Debug)]
 struct Resolver {
@@ -66,15 +69,23 @@ struct BoundedWriter {
 }
 
 impl BoundedWriter {
-	fn new(limit: usize) -> Self {
+	fn with_capacity(limit: usize, capacity: usize) -> Self {
 		Self {
-			buf: Vec::new(),
+			buf: Vec::with_capacity(capacity.min(limit)),
 			limit,
 		}
 	}
 
 	fn into_bytes(self) -> Vec<u8> {
 		self.buf
+	}
+}
+
+fn body_initial_capacity(content_length: Option<u64>, max_body_bytes: usize) -> usize {
+	let cap = max_body_bytes.min(MAX_PREALLOC_BYTES);
+	match content_length {
+		Some(size) => usize::try_from(size).map_or(cap, |size| size.min(cap)),
+		None => 0,
 	}
 }
 
@@ -100,19 +111,29 @@ enum ResponseDecoder {
 }
 
 impl ResponseDecoder {
-	fn new(encoding: ContentEncoding, limit: usize) -> Self {
+	fn new(encoding: ContentEncoding, limit: usize, initial_capacity: usize) -> Self {
+		let capacity = initial_capacity.min(limit);
 		match encoding {
-			ContentEncoding::Plain => Self::Plain(Vec::new()),
-			ContentEncoding::Gzip => {
-				Self::Gzip(Box::new(GzDecoder::new(BoundedWriter::new(limit))))
-			}
-			ContentEncoding::Deflate => {
-				Self::Deflate(Box::new(ZlibDecoder::new(BoundedWriter::new(limit))))
-			}
+			ContentEncoding::Plain => Self::Plain(Vec::with_capacity(capacity)),
+			ContentEncoding::Gzip => Self::Gzip(Box::new(GzDecoder::new(
+				BoundedWriter::with_capacity(limit, capacity),
+			))),
+			ContentEncoding::Deflate => Self::Deflate(Box::new(ZlibDecoder::new(
+				BoundedWriter::with_capacity(limit, capacity),
+			))),
 			ContentEncoding::Brotli => Self::Brotli(Box::new(DecompressorWriter::new(
-				BoundedWriter::new(limit),
+				BoundedWriter::with_capacity(limit, capacity),
 				BROTLI_BUFFER_BYTES,
 			))),
+		}
+	}
+
+	fn decoded_len(&self) -> usize {
+		match self {
+			Self::Plain(body) => body.len(),
+			Self::Gzip(decoder) => decoder.get_ref().buf.len(),
+			Self::Deflate(decoder) => decoder.get_ref().buf.len(),
+			Self::Brotli(decoder) => decoder.get_ref().buf.len(),
 		}
 	}
 
@@ -158,7 +179,7 @@ impl Client {
 	/// Builds a scoped client with TLS certificate validation, no automatic
 	/// redirects, no ambient proxy, and no cookie jar. Unless the caller
 	/// supplies an explicit `Accept-Encoding` header, native requests advertise
-	/// `Accept-Encoding: br, gzip` and decode `br`, `gzip`/`x-gzip`, and
+	/// `Accept-Encoding: br, gzip, deflate` and decode `br`, `gzip`/`x-gzip`, and
 	/// `deflate` responses incrementally within `max_body_bytes`.
 	pub fn new(config: Config) -> Result<Self, Error> {
 		config.validate()?;
@@ -190,7 +211,7 @@ impl Client {
 		if auto_decode {
 			builder = builder.header(
 				reqwest::header::ACCEPT_ENCODING,
-				reqwest::header::HeaderValue::from_static("br, gzip"),
+				reqwest::header::HeaderValue::from_static("br, gzip, deflate"),
 			);
 		}
 
@@ -270,14 +291,14 @@ async fn read_body(
 		}
 	};
 
-	if response
-		.content_length()
-		.is_some_and(|size| size > wire_limit as u64)
-	{
+	let content_length = response.content_length();
+	if content_length.is_some_and(|size| size > wire_limit as u64) {
 		return Err(Error::TooLarge);
 	}
 
+	let initial_capacity = body_initial_capacity(content_length, max_body_bytes);
 	let mut wire_bytes = 0_usize;
+	let mut work_since_yield = 0_usize;
 	let mut decoder: Option<ResponseDecoder> = None;
 
 	while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
@@ -288,15 +309,44 @@ async fn read_body(
 			return Err(Error::TooLarge);
 		}
 		wire_bytes += chunk.len();
-		decoder
-			.get_or_insert_with(|| ResponseDecoder::new(encoding, max_body_bytes))
-			.write_chunk(&chunk, max_body_bytes)?;
+		let active = decoder.get_or_insert_with(|| {
+			ResponseDecoder::new(encoding, max_body_bytes, initial_capacity)
+		});
+		if encoding == ContentEncoding::Plain {
+			active.write_chunk(&chunk, max_body_bytes)?;
+		} else {
+			decode_compressed_chunk(active, &chunk, max_body_bytes, &mut work_since_yield).await?;
+		}
 	}
 
 	match decoder {
 		Some(decoder) => decoder.finish(),
 		None => Ok(Vec::new()),
 	}
+}
+
+async fn decode_compressed_chunk(
+	decoder: &mut ResponseDecoder,
+	chunk: &[u8],
+	max_body_bytes: usize,
+	work_since_yield: &mut usize,
+) -> Result<(), Error> {
+	for slice in chunk.chunks(DECOMPRESS_SLICE_BYTES) {
+		let before = decoder.decoded_len();
+		decoder.write_chunk(slice, max_body_bytes)?;
+		let produced = decoder.decoded_len().saturating_sub(before);
+		*work_since_yield = work_since_yield
+			.saturating_add(produced)
+			.saturating_add(slice.len());
+		if *work_since_yield >= DECOMPRESS_YIELD_BYTES {
+			*work_since_yield = 0;
+			tokio::task::yield_now().await;
+		} else {
+			tokio::task::coop::consume_budget().await;
+		}
+	}
+
+	Ok(())
 }
 
 fn parse_content_encoding(headers: &[Header]) -> Result<ContentEncoding, Error> {
@@ -425,7 +475,7 @@ mod tests {
 
 	#[test]
 	fn bounded_writer_enforces_exact_limit_and_translates_sentinel() {
-		let mut writer = BoundedWriter::new(4);
+		let mut writer = BoundedWriter::with_capacity(4, 0);
 		writer.write_all(b"ab").unwrap();
 		writer.write_all(b"cd").unwrap();
 		let overflow = writer.write(b"e").unwrap_err();
@@ -434,5 +484,83 @@ mod tests {
 
 		let other = io::Error::new(io::ErrorKind::InvalidData, "corrupt");
 		assert!(matches!(decode_error(&other), Error::Transport(_)));
+	}
+
+	#[test]
+	fn body_initial_capacity_caps_spoofed_and_oversized_hints() {
+		assert_eq!(body_initial_capacity(None, 4 * 1024 * 1024), 0);
+		assert_eq!(body_initial_capacity(Some(0), 4 * 1024 * 1024), 0);
+		assert_eq!(body_initial_capacity(Some(512), 4 * 1024 * 1024), 512);
+		assert_eq!(
+			body_initial_capacity(Some(4 * 1024 * 1024), 4 * 1024 * 1024),
+			MAX_PREALLOC_BYTES
+		);
+		assert_eq!(body_initial_capacity(Some(10 * 1024 * 1024), 4096), 4096);
+		assert_eq!(
+			body_initial_capacity(Some(u64::MAX), 4 * 1024 * 1024),
+			MAX_PREALLOC_BYTES
+		);
+
+		let writer = BoundedWriter::with_capacity(8, 1024);
+		assert!(writer.buf.capacity() >= 8 && writer.buf.capacity() < 1024);
+
+		let ResponseDecoder::Plain(plain) =
+			ResponseDecoder::new(ContentEncoding::Plain, 4096, 1024)
+		else {
+			panic!("expected plain decoder");
+		};
+		assert!(plain.capacity() >= 1024);
+
+		let ResponseDecoder::Gzip(gzip) = ResponseDecoder::new(ContentEncoding::Gzip, 4096, 1024)
+		else {
+			panic!("expected gzip decoder");
+		};
+		assert!(gzip.get_ref().buf.capacity() >= 1024);
+	}
+
+	#[tokio::test]
+	async fn compressed_chunk_decoding_yields_cooperatively_and_enforces_byte_cap() {
+		use std::sync::atomic::AtomicBool;
+		use std::sync::atomic::Ordering;
+
+		use flate2::Compression;
+		use flate2::write::GzEncoder;
+
+		let payload: Vec<u8> = (0_usize..96 * 1024)
+			.map(|index| ((index * 31 + 17) & 0xff) as u8)
+			.collect();
+		let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+		encoder.write_all(&payload).unwrap();
+		let compressed = encoder.finish().unwrap();
+
+		let peer_ran = Arc::new(AtomicBool::new(false));
+		let peer_flag = Arc::clone(&peer_ran);
+		let peer = tokio::spawn(async move {
+			peer_flag.store(true, Ordering::SeqCst);
+		});
+
+		let mut decoder = ResponseDecoder::new(ContentEncoding::Gzip, payload.len(), 0);
+		let mut work_since_yield = 0;
+		decode_compressed_chunk(
+			&mut decoder,
+			&compressed,
+			payload.len(),
+			&mut work_since_yield,
+		)
+		.await
+		.unwrap();
+		assert!(
+			peer_ran.load(Ordering::SeqCst),
+			"compressed decoding should yield to peer tasks after exceeding DECOMPRESS_YIELD_BYTES"
+		);
+		peer.await.unwrap();
+		assert_eq!(decoder.finish().unwrap(), payload);
+
+		let mut capped = ResponseDecoder::new(ContentEncoding::Gzip, 4096, 0);
+		let mut capped_work = 0;
+		let err = decode_compressed_chunk(&mut capped, &compressed, 4096, &mut capped_work)
+			.await
+			.unwrap_err();
+		assert!(matches!(err, Error::TooLarge));
 	}
 }

@@ -7911,6 +7911,7 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "leptoskit_bridge",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -7921,6 +7922,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

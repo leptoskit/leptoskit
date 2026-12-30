@@ -258,6 +258,7 @@ async fn gzip_response_is_requested_and_decoded_with_headers_stripped() {
 		let accept = header_value(&head, "accept-encoding").expect("default Accept-Encoding");
 		assert!(accept.contains("br"));
 		assert!(accept.contains("gzip"));
+		assert!(accept.contains("deflate"));
 		let len = compressed.len();
 		let response_head = format!(
 			"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {len}\r\nX-Reply: \
