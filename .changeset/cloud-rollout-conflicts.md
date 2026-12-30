@@ -10,7 +10,7 @@ LeptosKit Cloud now gives apps the certificate authority of their Postgres serve
 Any other change made on the cluster that a release would undo still refuses the release. The error now names the object, the fields, and what set them, and never what is in them:
 
 ```text
-Deployment/app is in conflict: something else set fields this release sets too: `.spec.replicas` belongs to `kubectl-edit`. Undo that change on the cluster, then deploy again
+Deployment/app is in conflict: something else has set fields that this release sets too. Contact LeptosKit Cloud support with this message: `.spec.replicas` belongs to `kubectl-edit`
 ```
 
 `RuntimeError::Conflict` now carries the `object` and the `reason`, and `Applied` lists what a release left as it was in `kept`.

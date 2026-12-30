@@ -20,6 +20,8 @@ const FIELD_CONFLICT: &str = "FieldManagerConflict";
 /// How many fields an error names. A Deployment made by something else would
 /// have dozens.
 const NAMED_FIELDS: usize = 5;
+/// Someone who deploys to the cloud can't change the cluster, and never has to.
+pub(super) const ASK_SUPPORT: &str = "Contact LeptosKit Cloud support with this message";
 
 /// The error for a refused write to `kind`/`name`.
 pub(super) fn write_error(kind: &str, name: &str, error: kube::Error) -> RuntimeError {
@@ -49,11 +51,11 @@ pub(super) fn conflict_error(kind: &str, name: &str, status: &Status) -> Runtime
 		fields.push(format!("and {} more", causes.len() - NAMED_FIELDS));
 	}
 
+	// What to do comes first: a deployment's sheet cuts a long reason short.
 	RuntimeError::Conflict {
 		object: format!("{kind}/{name}"),
 		reason: format!(
-			"something else set fields this release sets too: {}. Undo that change on the \
-			 cluster, then deploy again",
+			"something else has set fields that this release sets too. {ASK_SUPPORT}: {}",
 			fields.join(", ")
 		),
 	}

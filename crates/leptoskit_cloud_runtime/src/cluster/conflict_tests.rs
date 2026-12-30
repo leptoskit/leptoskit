@@ -74,6 +74,16 @@ fn authority_added_by_hand(directory: &str, extra: &Value) -> Value {
 	live
 }
 
+/// What Kubernetes records of the authority someone added to `live`.
+fn by_hand_mut(live: &mut Value) -> &mut Value {
+	live["metadata"]["managedFields"]
+		.as_array_mut()
+		.unwrap()
+		.iter_mut()
+		.find(|entry| entry["manager"] == "kubectl-edit")
+		.unwrap()
+}
+
 async fn database_server(script: Script) -> TestServer {
 	let (mut cluster, script, task) = server(script).await;
 	cluster.secrets = SecretValues::new(BTreeMap::from([(
@@ -143,6 +153,161 @@ async fn a_release_keeps_the_postgres_authority_someone_gave_the_deployment() {
 	}
 }
 
+/// Who may have set the authority, as Kubernetes records it. Nobody can look
+/// on the cluster of an app that isn't theirs, so it can't matter who did.
+const OWNERS: [(&str, &str); 13] = [
+	("kubectl-edit", "Update"),
+	("kubectl-set", "Update"),
+	("kubectl-patch", "Update"),
+	("kubectl-replace", "Update"),
+	("kubectl-create", "Update"),
+	("kubectl-client-side-apply", "Update"),
+	("kubectl", "Apply"),
+	("kube", "Update"),
+	("unknown", "Update"),
+	// Something of LeptosKit's own that wrote without applying.
+	(FIELD_MANAGER, "Update"),
+	(SLEEP_FIELD_MANAGER, "Update"),
+	("leptoskit-cloud-worker", "Apply"),
+	("dashboard", "Update"),
+];
+
+#[tokio::test]
+async fn a_release_is_applied_whoever_set_the_authority() {
+	let mut releases = tokio::task::JoinSet::new();
+
+	for (manager, operation) in OWNERS {
+		releases.spawn(async move {
+			let mut live = authority_added_by_hand("/etc/leptoskit/postgres-ca", &json!({}));
+			let owner = by_hand_mut(&mut live);
+			owner["manager"] = json!(manager);
+			owner["operation"] = json!(operation);
+
+			let (cluster, script, task) = database_server(Script {
+				live_deployments: Some(vec![live]),
+				..Script::default()
+			})
+			.await;
+			let applied = cluster.apply(&release()).await;
+			let applied = applied.unwrap_or_else(|error| panic!("{manager}: {error}"));
+
+			let script = script.lock().unwrap();
+			let live = &script.live_deployments.as_ref().unwrap()[0];
+			let container = &live["spec"]["template"]["spec"]["containers"][0];
+			assert_eq!(applied.kept, [KEPT.replace("kubectl-edit", manager)]);
+			assert_eq!(container["env"][0]["value"], BY_HAND, "{manager}");
+			assert_eq!(forced_deployments(&script), 0, "{manager}");
+			task.abort();
+		});
+	}
+
+	while let Some(released) = releases.join_next().await {
+		released.unwrap();
+	}
+}
+
+#[tokio::test]
+async fn a_release_keeps_a_variable_that_was_set_alone() {
+	let mut live = authority_added_by_hand("/etc/by-hand", &json!({}));
+	let container = &mut live["spec"]["template"]["spec"]["containers"][0];
+	container["volumeMounts"] = json!([]);
+	live["spec"]["template"]["spec"]["volumes"] = json!([]);
+	let owned = &mut by_hand_mut(&mut live)["fieldsV1"]["f:spec"]["f:template"]["f:spec"];
+	owned.as_object_mut().unwrap().remove("f:volumes");
+	owned["f:containers"]["k:{\"name\":\"app\"}"]
+		.as_object_mut()
+		.unwrap()
+		.remove("f:volumeMounts");
+
+	let (cluster, script, task) = database_server(Script {
+		live_deployments: Some(vec![live]),
+		..Script::default()
+	})
+	.await;
+	let applied = cluster.apply(&release()).await.unwrap();
+
+	let script = script.lock().unwrap();
+	let live = &script.live_deployments.as_ref().unwrap()[0];
+	assert_eq!(applied.kept, [KEPT]);
+	assert_eq!(
+		live["spec"]["template"]["spec"]["containers"][0]["env"],
+		json!([{"name": "PGSSLROOTCERT", "value": BY_HAND}])
+	);
+	assert_eq!(forced_deployments(&script), 0);
+	task.abort();
+}
+
+#[test]
+fn every_field_of_the_authority_can_be_left_alone() {
+	let secrets = SecretValues::new(BTreeMap::from([(
+		"DATABASE_URL".to_owned(),
+		DATABASE_URL.to_owned(),
+	)]))
+	.with_postgres_ca("certificates");
+	let manifest = manifests(&release(), &ClusterProfile::platform_defaults(), &secrets)
+		.unwrap()
+		.into_iter()
+		.find(|object| object.kind() == "Deployment")
+		.map(|object| serde_json::to_value(object).unwrap())
+		.unwrap();
+	let left_alone = |fields: &[&str]| {
+		let causes: Vec<Value> = fields
+			.iter()
+			.map(|field| {
+				json!({
+					"reason": "FieldManagerConflict",
+					"message": "conflict with \"unknown\" using apps/v1",
+					"field": format!(".spec.template.spec.{field}")
+				})
+			})
+			.collect();
+		let status = serde_json::from_value(json!({"code": 409, "details": {"causes": causes}}));
+		conflicts::without_authority(&manifest, &status.unwrap())
+			.map(|without| without.manifest["spec"]["template"]["spec"].clone())
+	};
+	let volume = "volumes[name=\"leptoskit-postgres-ca\"]";
+	let mount = "containers[name=\"app\"].volumeMounts[mountPath=\"/etc/leptoskit/postgres-ca\"]";
+	let variable = "containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value";
+
+	for field in [
+		"secret",
+		"secret.secretName",
+		"secret.items",
+		"secret.defaultMode",
+	] {
+		let pod = left_alone(&[&format!("{volume}.{field}")]).unwrap();
+		let volumes = pod["volumes"].as_array().unwrap();
+		assert!(
+			volumes.contains(&json!({"name": "leptoskit-postgres-ca"})),
+			"{field}: {pod}"
+		);
+	}
+
+	for field in ["name", "readOnly", "subPath"] {
+		let pod = left_alone(&[&format!("{mount}.{field}")]).unwrap();
+		let mounts = pod["containers"][0]["volumeMounts"].as_array().unwrap();
+		assert!(
+			mounts.contains(&json!({"mountPath": "/etc/leptoskit/postgres-ca"})),
+			"{field}: {pod}"
+		);
+	}
+
+	let all = [
+		variable,
+		&format!("{mount}.name"),
+		&format!("{volume}.secret.secretName"),
+	];
+	assert!(left_alone(&all).is_some());
+
+	// Anything beside it is the release's to set.
+	for other in [
+		"containers[name=\"app\"].image",
+		"volumes[name=\"data\"].secret",
+	] {
+		assert!(left_alone(&[variable, other]).is_none(), "{other}");
+	}
+}
+
 #[tokio::test]
 async fn a_release_keeps_the_certificates_volume_someone_set_under_the_same_name() {
 	let volume = json!({"name": "leptoskit-postgres-ca", "secret": {"secretName": "by-hand"}});
@@ -156,13 +321,7 @@ async fn a_release_keeps_the_certificates_volume_someone_set_under_the_same_name
 	pod["containers"][0]["env"][0]["value"] = json!("/etc/leptoskit/postgres-ca/ca.crt");
 	pod["containers"][0]["volumeMounts"] = json!([mount]);
 	pod["volumes"] = json!([volume]);
-	let owned = live["metadata"]["managedFields"]
-		.as_array_mut()
-		.unwrap()
-		.iter_mut()
-		.find(|entry| entry["manager"] == "kubectl-edit")
-		.unwrap();
-	owned["fieldsV1"]["f:spec"]["f:template"]["f:spec"]["f:volumes"] = json!({
+	by_hand_mut(&mut live)["fieldsV1"]["f:spec"]["f:template"]["f:spec"]["f:volumes"] = json!({
 		"k:{\"name\":\"leptoskit-postgres-ca\"}": {
 			".": {}, "f:name": {}, "f:secret": {"f:secretName": {}}
 		}
@@ -230,10 +389,11 @@ async fn a_change_the_release_would_undo_refuses_it_and_is_named() {
 	.await;
 	assert_eq!(
 		error,
-		"Deployment/app is in conflict: something else set fields this release sets too: \
+		"Deployment/app is in conflict: something else has set fields that this release sets too. \
+		 Contact LeptosKit Cloud support with this message: \
 		 `.spec.template.spec.containers[name=\"app\"].image` belongs to `kubectl-edit`, \
 		 `.spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value` belongs \
-		 to `kubectl-edit`. Undo that change on the cluster, then deploy again"
+		 to `kubectl-edit`"
 	);
 }
 
@@ -318,6 +478,7 @@ fn a_conflict_says_who_scales_leaves_out_values_and_stays_short() {
 	let many = error(vec![cause(".spec.x", "conflict with \"other\""); 7]);
 	assert_eq!(many.matches("`.spec.x`").count(), 5, "{many}");
 	assert!(many.contains("and 2 more"), "{many}");
+	assert!(many.find("Contact LeptosKit Cloud support") < many.find("`.spec.x`"));
 
 	// Without a field, it is only that the object changed since it was read.
 	assert_eq!(

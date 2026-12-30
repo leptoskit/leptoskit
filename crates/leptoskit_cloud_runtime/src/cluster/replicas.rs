@@ -23,6 +23,7 @@ use super::OWNER;
 use super::SELECTOR;
 use super::SLEEP_FIELD_MANAGER;
 use super::api_error;
+use super::conflicts::ASK_SUPPORT;
 use super::conflicts::HTTP_CONFLICT;
 use super::conflicts::changed_meanwhile;
 use super::conflicts::conflict_error;
@@ -171,9 +172,10 @@ impl Cluster {
 		if !safe_to_restore_replicas(applied) {
 			return Err(RuntimeError::Conflict {
 				object: format!("{DEPLOYMENT}/{name}"),
-				reason: "it is at zero replicas, and something other than the runtime decides how \
-				         many it has"
-					.to_owned(),
+				reason: format!(
+					"it is at zero replicas, and something other than the runtime decides how \
+					 many it has. {ASK_SUPPORT}"
+				),
 			});
 		}
 
