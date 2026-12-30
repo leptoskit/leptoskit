@@ -547,7 +547,12 @@ impl ReceiptMachine {
 		trusted_keys: &[(String, VerifyingKey)],
 		now_unix: u64,
 	) -> ReceiptReport {
-		let mut machine = Self::new();
+		let mut machine = Self {
+			stage: ReceiptStage::Initial,
+			parsed: None,
+			failure: None,
+			transitions: Vec::with_capacity(4),
+		};
 
 		if machine.parse_headers(headers, now_unix).is_ok()
 			&& machine.verify_body_digest(response_body).is_ok()
@@ -555,7 +560,8 @@ impl ReceiptMachine {
 		{
 			let _ = machine.verify_request_binding(request);
 		}
-		machine.report()
+
+		machine.into_report()
 	}
 
 	/// Produces a serializable snapshot of the verification state and audit log.
@@ -570,6 +576,34 @@ impl ReceiptMachine {
 			expires: self.parsed.as_ref().map(|p| p.expires),
 			failure: self.failure.clone(),
 			transitions: self.transitions.clone(),
+		}
+	}
+
+	/// Consumes this verification machine and moves its audit log into a
+	/// [`ReceiptReport`] without cloning strings or transitions.
+	#[must_use]
+	pub fn into_report(self) -> ReceiptReport {
+		let verified = self.is_verified();
+
+		let (key_id, release_id, created, expires) = match self.parsed {
+			Some(parsed) => (
+				Some(parsed.key_id),
+				Some(parsed.release_id),
+				Some(parsed.created),
+				Some(parsed.expires),
+			),
+			None => (None, None, None, None),
+		};
+
+		ReceiptReport {
+			stage: self.stage,
+			verified,
+			key_id,
+			release_id,
+			created,
+			expires,
+			failure: self.failure,
+			transitions: self.transitions,
 		}
 	}
 
@@ -633,9 +667,31 @@ fn validate_header_token(field: &'static str, value: &str) -> Result<(), Receipt
 	Ok(())
 }
 
-fn format_signature_input(created: u64, expires: u64, key_id: &str) -> String {
-	use std::fmt::Write as _;
+fn push_u64_decimal(out: &mut String, value: u64) {
+	let mut digits = [0u8; 20];
+	let slice = format_u64_bytes(&mut digits, value);
+	// SAFETY: `format_u64_bytes` writes only ASCII digits `'0'..='9'`.
+	let text = std::str::from_utf8(slice).unwrap_or("0");
+	out.push_str(text);
+}
 
+fn format_u64_bytes(buf: &mut [u8; 20], mut value: u64) -> &[u8] {
+	let mut pos = buf.len();
+
+	loop {
+		pos -= 1;
+		buf[pos] = b'0' + (value % 10) as u8;
+		value /= 10;
+
+		if value == 0 {
+			break;
+		}
+	}
+
+	&buf[pos..]
+}
+
+fn format_signature_input(created: u64, expires: u64, key_id: &str) -> String {
 	let mut out = String::with_capacity(
 		SIGNATURE_LABEL_PREFIX.len()
 			+ COVERED_COMPONENTS.len()
@@ -643,10 +699,18 @@ fn format_signature_input(created: u64, expires: u64, key_id: &str) -> String {
 			+ SIGNATURE_TAG.len()
 			+ 64,
 	);
-	let _ = write!(
-		out,
-		"{SIGNATURE_LABEL_PREFIX}{COVERED_COMPONENTS};created={created};expires={expires};keyid=\"{key_id}\";alg=\"ed25519\";tag=\"{SIGNATURE_TAG}\""
-	);
+	out.push_str(SIGNATURE_LABEL_PREFIX);
+	out.push_str(COVERED_COMPONENTS);
+	out.push_str(";created=");
+	push_u64_decimal(&mut out, created);
+	out.push_str(";expires=");
+	push_u64_decimal(&mut out, expires);
+	out.push_str(";keyid=\"");
+
+	out.push_str(key_id);
+	out.push_str("\";alg=\"ed25519\";tag=\"");
+	out.push_str(SIGNATURE_TAG);
+	out.push('"');
 	out
 }
 
@@ -660,80 +724,41 @@ fn with_signature_base<R>(
 	sig_params: &str,
 	f: impl FnOnce(&[u8]) -> R,
 ) -> R {
-	let est = 96
-		+ HEADER_CONTENT_DIGEST.len()
-		+ content_digest.len()
-		+ HEADER_RELEASE.len()
-		+ release_id.len()
-		+ HEADER_REQUEST_DIGEST.len()
-		+ request_digest.len()
-		+ sig_params.len();
+	let mut status_digits = [0u8; 20];
+	let status_bytes = format_u64_bytes(&mut status_digits, u64::from(status));
+	let parts: [&[u8]; 10] = [
+		b"\"@status\": ",
+		status_bytes,
+		b"\n\"content-digest\": ",
+		content_digest.as_bytes(),
+		b"\n\"x-leptoskit-release\": ",
+		release_id.as_bytes(),
+		b"\n\"x-leptoskit-request-digest\": ",
+		request_digest.as_bytes(),
+		b"\n\"@signature-params\": ",
+		sig_params.as_bytes(),
+	];
+	let total_len: usize = parts.iter().map(|part| part.len()).sum();
 
-	if est <= STACK_SIG_BASE_BYTES {
+	if total_len <= STACK_SIG_BASE_BYTES {
 		let mut stack = [0u8; STACK_SIG_BASE_BYTES];
+		let mut offset = 0usize;
 
-		if let Some(len) = write_signature_base_slice(
-			&mut stack,
-			status,
-			content_digest,
-			release_id,
-			request_digest,
-			sig_params,
-		) {
-			return f(&stack[..len]);
+		for part in parts {
+			stack[offset..offset + part.len()].copy_from_slice(part);
+			offset += part.len();
 		}
+
+		return f(&stack[..total_len]);
 	}
 
-	let mut heap = Vec::with_capacity(est);
-	let _ = write_signature_base_io(
-		&mut heap,
-		status,
-		content_digest,
-		release_id,
-		request_digest,
-		sig_params,
-	);
+	let mut heap = Vec::with_capacity(total_len);
+
+	for part in parts {
+		heap.extend_from_slice(part);
+	}
+
 	f(&heap)
-}
-
-fn write_signature_base_slice(
-	buf: &mut [u8],
-	status: u16,
-	content_digest: &str,
-	release_id: &str,
-	request_digest: &str,
-	sig_params: &str,
-) -> Option<usize> {
-	let total = buf.len();
-	let mut cursor = buf;
-	write_signature_base_io(
-		&mut cursor,
-		status,
-		content_digest,
-		release_id,
-		request_digest,
-		sig_params,
-	)
-	.ok()?;
-	Some(total - cursor.len())
-}
-
-fn write_signature_base_io(
-	out: &mut impl std::io::Write,
-	status: u16,
-	content_digest: &str,
-	release_id: &str,
-	request_digest: &str,
-	sig_params: &str,
-) -> std::io::Result<()> {
-	write!(
-		out,
-		"\"@status\": {status}\n\
-		 \"{HEADER_CONTENT_DIGEST}\": {content_digest}\n\
-		 \"{HEADER_RELEASE}\": {release_id}\n\
-		 \"{HEADER_REQUEST_DIGEST}\": {request_digest}\n\
-		 \"@signature-params\": {sig_params}"
-	)
 }
 
 fn parse_receipt_headers(
