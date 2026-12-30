@@ -6,8 +6,10 @@
 //! incompressible media formats.
 
 use axum::body::HttpBody;
+use axum::http::HeaderName;
 use axum::http::Response;
 use axum::http::header;
+use leptoskit_codepush::verify::receipts::HEADER_CONTENT_DIGEST;
 use tower_http::compression::CompressionLayer;
 use tower_http::compression::CompressionLevel;
 use tower_http::compression::Predicate;
@@ -90,6 +92,9 @@ impl Default for CompressionOptions {
 /// - the response already carries a `Content-Encoding` header (preserving
 ///   precompressed `.br` and `.gz` static assets);
 /// - the response carries a `Content-Range` header (partial responses);
+/// - the response already carries a `Content-Digest` header (preserving
+///   RFC 9530 signed receipts when [`serve_listener_with`](crate::serve_listener_with)
+///   wraps a router with compression);
 /// - the known body size (from [`HttpBody::size_hint`] or `Content-Length`) is
 ///   strictly below `min_bytes`;
 /// - the `Content-Type` media type (case-insensitive, before any `;`
@@ -130,9 +135,18 @@ impl Predicate for DynamicCompressionPredicate {
 	where
 		B: HttpBody,
 	{
+		let status = response.status();
+		if status.is_informational()
+			|| status == axum::http::StatusCode::NO_CONTENT
+			|| status == axum::http::StatusCode::NOT_MODIFIED
+		{
+			return false;
+		}
+
 		let headers = response.headers();
 		if headers.contains_key(header::CONTENT_ENCODING)
 			|| headers.contains_key(header::CONTENT_RANGE)
+			|| headers.contains_key(HeaderName::from_static(HEADER_CONTENT_DIGEST))
 		{
 			return false;
 		}
@@ -381,6 +395,13 @@ mod tests {
 			HeaderValue::from_static("bytes 0-1023/2048"),
 		);
 		assert!(!predicate.should_compress(&partial));
+
+		let mut digested = response_with(Some("application/json"), 1024);
+		digested.headers_mut().insert(
+			HeaderName::from_static(HEADER_CONTENT_DIGEST),
+			HeaderValue::from_static("sha-256=:AAAA:"),
+		);
+		assert!(!predicate.should_compress(&digested));
 
 		// Streaming body with unknown exact size falls back to Content-Length.
 		let mut streaming_small = streaming_response("x");

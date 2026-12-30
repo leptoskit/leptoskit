@@ -2,6 +2,7 @@
 //! `MemorySharedContext` dehydration, `<head>` metadata flushing, and CSP
 //! nonces).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::Duration;
 
@@ -20,6 +21,7 @@ use crate::vdom::TreeScan;
 use crate::vdom::VNode;
 use crate::vdom::compile_element;
 use crate::vdom::compile_html;
+use crate::vdom::compile_html_with_options;
 use crate::vdom::write_vnode_html;
 
 /// DOM `id` of the `<script type="application/json">` element carrying
@@ -250,6 +252,54 @@ fn page_language(node: &VNode) -> Option<&str> {
 	}
 }
 
+/// Returns `true` when `trimmed` is valid JSON that can be embedded directly
+/// as a raw JSON value inside the hydration payload map without ambiguity.
+///
+/// JSON strings (starting with `"`), as well as non-JSON text, remain
+/// string-encoded so `parse_hydration_payload` can cleanly distinguish a
+/// quoted JSON string entry (e.g. `"\"server-seeded\""`) from a legacy
+/// double-encoded object/array string (`"{\"a\":1}"`).
+fn is_embeddable_raw_json(trimmed: &str) -> bool {
+	let Some(&first) = trimmed.as_bytes().first() else {
+		return false;
+	};
+
+	if first == b'"' {
+		return false;
+	}
+
+	serde_json::from_str::<serde::de::IgnoredAny>(trimmed).is_ok()
+}
+
+/// Serializes the SSR hydration payload map in deterministic key order,
+/// embedding valid non-string JSON entries directly as raw JSON to avoid
+/// double-encoding and `\"` quote bloat.
+fn serialize_hydration_payload(ordered: &BTreeMap<u64, String>) -> String {
+	let capacity = ordered.values().map(String::len).sum::<usize>() + ordered.len() * 8 + 2;
+	let mut out = String::with_capacity(capacity);
+	out.push('{');
+
+	for (idx, (id, value)) in ordered.iter().enumerate() {
+		if idx > 0 {
+			out.push(',');
+		}
+
+		let _ = write!(out, "\"{id}\":");
+		let trimmed = value.trim();
+
+		if is_embeddable_raw_json(trimmed) {
+			out.push_str(trimmed);
+		} else if let Ok(encoded) = serde_json::to_string(value) {
+			out.push_str(&encoded);
+		} else {
+			out.push_str("\"\"");
+		}
+	}
+
+	out.push('}');
+	out
+}
+
 fn assemble_document(
 	options: &SsrOptions,
 	meta: &MetaContext,
@@ -259,7 +309,12 @@ fn assemble_document(
 ) -> SsrOutput {
 	let mut stylesheets = Vec::new();
 	let mut scan = TreeScan::default();
-	let vnode = compile_html(node, &mut stylesheets, &mut scan);
+	let vnode = compile_html_with_options(
+		node,
+		&mut stylesheets,
+		&mut scan,
+		options.shell.static_tailwind,
+	);
 
 	let mut body_html = String::new();
 	write_vnode_html(&mut body_html, &vnode);
@@ -323,25 +378,23 @@ fn assemble_document(
 
 	if !payload_map.is_empty() {
 		// Serialize with deterministic BTreeMap key order for snapshot stability.
-		let ordered: std::collections::BTreeMap<u64, String> = payload_map.into_iter().collect();
+		let ordered: BTreeMap<u64, String> = payload_map.into_iter().collect();
+		let json = serialize_hydration_payload(&ordered);
+		let safe_json = escape_json_for_script(&json);
+		html.push_str("<script id=\"");
+		html.push_str(HYDRATION_SCRIPT_ID);
+		html.push_str("\" type=\"application/json\"");
 
-		if let Ok(json) = serde_json::to_string(&ordered) {
-			let safe_json = escape_json_for_script(&json);
-			html.push_str("<script id=\"");
-			html.push_str(HYDRATION_SCRIPT_ID);
-			html.push_str("\" type=\"application/json\"");
+		if let Some(nonce) = &options.shell.csp_nonce {
+			html.push_str(" nonce=\"");
 
-			if let Some(nonce) = &options.shell.csp_nonce {
-				html.push_str(" nonce=\"");
-
-				write_escaped_attr(&mut html, nonce);
-				html.push('"');
-			}
-
-			html.push('>');
-			html.push_str(&safe_json);
-			html.push_str("</script>");
+			write_escaped_attr(&mut html, nonce);
+			html.push('"');
 		}
+
+		html.push('>');
+		html.push_str(&safe_json);
+		html.push_str("</script>");
 	}
 
 	html.push_str("</body></html>");
@@ -350,5 +403,181 @@ fn assemble_document(
 		html,
 		settled,
 		hydration_entries,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use leptoskit_native::components::Button;
+	use leptoskit_native::components::Text;
+	use leptoskit_native::components::View;
+	use leptoskit_yoga::Dimension;
+
+	use super::*;
+	use crate::dom::parse_hydration_payload;
+	use crate::html::div;
+
+	fn extract_hydration_script(html: &str) -> &str {
+		let marker = format!("id=\"{HYDRATION_SCRIPT_ID}\" type=\"application/json\">");
+		let start = html.find(&marker).expect("hydration script tag") + marker.len();
+		let end = html[start..].find("</script>").expect("closing script") + start;
+		&html[start..end]
+	}
+
+	#[test]
+	fn ssr_hydration_payload_embeds_raw_json_without_double_encoding_and_roundtrips() {
+		let output = render_document_sync(
+			&SsrOptions::default(),
+			|| {},
+			|| {
+				let shared = Owner::current_shared_context().expect("ssr shared context");
+				let id0 = shared.next_id();
+				shared.write_data(
+					id0,
+					r#"{"data":{"user":"Ada","tags":["rust","wasm"]},"updated_at":1700000000}"#
+						.to_owned(),
+				);
+				let id1 = shared.next_id();
+				shared.write_data(id1, r#"[1,true,null,"</script>"]"#.to_owned());
+				let id2 = shared.next_id();
+				shared.write_data(id2, "42".to_owned());
+				let id3 = shared.next_id();
+				shared.write_data(id3, r#""server-seeded""#.to_owned());
+				let id4 = shared.next_id();
+				shared.write_data(id4, "plain non-json text".to_owned());
+				div().text("ok").into()
+			},
+		);
+
+		assert_eq!(output.hydration_entries, 5);
+		let script_body = extract_hydration_script(&output.html);
+
+		// Raw JSON objects/arrays/numbers appear directly without double-quoted `\"` bloat.
+		assert!(
+			script_body.contains(
+				r#""0":{"data":{"user":"Ada","tags":["rust","wasm"]},"updated_at":1700000000}"#
+			),
+			"expected raw JSON object without double-encoding: {script_body}"
+		);
+		assert!(
+			!script_body.contains(r#"\"data\""#),
+			"unexpected double-escaped JSON keys: {script_body}"
+		);
+		assert!(
+			script_body.contains(r#""1":[1,true,null,"<\/script>"]"#),
+			"expected raw JSON array with script breakout escaped: {script_body}"
+		);
+		assert!(
+			script_body.contains(r#""2":42"#),
+			"expected raw JSON number: {script_body}"
+		);
+
+		// Round-trips cleanly through the hydration payload decoder.
+		let decoded = parse_hydration_payload(script_body);
+		assert_eq!(decoded.len(), 5);
+
+		let val0: serde_json::Value = serde_json::from_str(&decoded[&0]).unwrap();
+		assert_eq!(val0["data"]["user"], "Ada");
+		assert_eq!(val0["data"]["tags"][1], "wasm");
+		assert_eq!(val0["updated_at"], 1_700_000_000);
+
+		let val1: serde_json::Value = serde_json::from_str(&decoded[&1]).unwrap();
+		assert_eq!(val1[0], 1);
+		assert_eq!(val1[1], serde_json::Value::Bool(true));
+		assert_eq!(val1[2], serde_json::Value::Null);
+		assert_eq!(val1[3], "</script>");
+
+		assert_eq!(serde_json::from_str::<u64>(&decoded[&2]).unwrap(), 42);
+		assert_eq!(
+			serde_json::from_str::<String>(&decoded[&3]).unwrap(),
+			"server-seeded"
+		);
+		assert_eq!(decoded[&4], "plain non-json text");
+	}
+
+	#[test]
+	fn multiple_native_subtrees_in_one_ssr_document_deduplicate_base_defaults() {
+		let output = render_document_sync(
+			&SsrOptions::default(),
+			|| {},
+			|| {
+				div()
+					.child(HtmlNode::native(View().class("p-4").child(Text("Header"))))
+					.child(HtmlNode::native(View().class("p-4").child(Text("Footer"))))
+					.into()
+			},
+		);
+
+		let reset = "appearance:none;margin:0;border:0 solid transparent;";
+		assert_eq!(
+			output.html.matches(reset).count(),
+			1,
+			"base defaults should be emitted once per document: {}",
+			output.html
+		);
+		assert_eq!(
+			output.html.matches("padding-top:1rem;").count(),
+			1,
+			"identical scoped rules should be deduplicated across native subtrees: {}",
+			output.html
+		);
+		assert_eq!(
+			output.html.matches("data-lk-root=\"").count(),
+			4,
+			"two selector occurrences in the single root rule plus two native root elements: {}",
+			output.html
+		);
+	}
+
+	#[test]
+	fn ssr_static_tailwind_omits_inline_utility_rules_while_keeping_base_and_controls() {
+		let app = || {
+			HtmlNode::native(
+				View()
+					.class("p-4 rounded-xl")
+					.with_style(|s| s.width = Dimension::Points(230.0))
+					.child(Button("Save")),
+			)
+		};
+
+		let with_inline = render_document_sync(
+			&SsrOptions::new(ShellOptions::new("demo").static_tailwind(false)),
+			|| {},
+			app,
+		);
+		assert!(
+			with_inline.html.contains("padding-top:1rem;"),
+			"inline Tailwind utility CSS expected when static_tailwind is false: {}",
+			with_inline.html
+		);
+		assert!(with_inline.html.contains("width:230px;"));
+
+		let with_static = render_document_sync(
+			&SsrOptions::new(ShellOptions::new("demo").static_tailwind(true)),
+			|| {},
+			app,
+		);
+		assert!(
+			with_static
+				.html
+				.contains(r#"<link rel="stylesheet" href="/pkg/leptoskit-tailwind.css">"#),
+			"{}",
+			with_static.html
+		);
+		assert!(
+			!with_static.html.contains("padding-top:1rem;"),
+			"inline Tailwind utility CSS should be omitted when static_tailwind is true: {}",
+			with_static.html
+		);
+		assert!(
+			with_static.html.contains("width:230px;"),
+			"typed base styles must remain in <style data-lk-styles>: {}",
+			with_static.html
+		);
+		assert!(
+			with_static.html.contains("filter:opacity(0.7);"),
+			"control rules must remain in <style data-lk-styles>: {}",
+			with_static.html
+		);
 	}
 }

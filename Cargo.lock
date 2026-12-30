@@ -5477,6 +5477,7 @@ dependencies = [
  "leptoskit_wearos",
  "leptoskit_web",
  "leptoskit_windows",
+ "leptoskit_wire",
  "leptoskit_yoga",
  "monosecret",
  "wasm_split_helpers",
