@@ -98,7 +98,7 @@ pub fn run(dir: &str, port: Option<u16>) -> Result<()> {
 		};
 		let proxy = crate::services::proxy::router(routes, app_address);
 		runtime.spawn(async move {
-			if let Err(error) = axum::serve(listener, proxy).await {
+			if let Err(error) = leptoskit_axum::serve_listener(listener, proxy).await {
 				crate::ui::warning(format_args!("the services' proxy stopped: {error}"));
 			}
 		});

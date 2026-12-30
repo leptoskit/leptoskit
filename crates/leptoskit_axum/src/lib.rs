@@ -11,6 +11,7 @@
 //!
 //! - static asset serving for wasm builds, with pre-compressed brotli and gzip,
 //!   through [`dev_router`];
+//! - dynamic Brotli and Gzip response compression with [`compression_layer`];
 //! - the code push release registry, mounted from
 //!   [`leptoskit_codepush::codepush_router`];
 //! - a ready-to-run [`serve`] for `leptoskit dev` and production static
@@ -78,11 +79,17 @@ use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeader;
 use tower_http::set_header::SetResponseHeaderLayer;
 
+pub mod compression;
 mod health;
 pub mod receipts;
 pub mod service;
 pub mod verification;
 
+pub use compression::CompressionOptions;
+pub use compression::DEFAULT_MIN_COMPRESSION_BYTES;
+pub use compression::DynamicCompressionPredicate;
+pub use compression::compression_layer;
+pub use compression::compression_layer_with;
 pub use health::Check;
 pub use health::GracefulShutdown;
 pub use health::Readiness;
@@ -141,10 +148,11 @@ impl ServeOptions {
 
 /// The router every leptoskit server shares.
 ///
-/// Serves static assets with pre-compressed brotli and gzip, answers health
-/// checks at `/_leptoskit/health`, and mounts the code push registry under
-/// `/api/codepush` when a store is configured. Unknown paths under
-/// `/api/codepush` are `404 Not Found`.
+/// Serves static assets with pre-compressed brotli and gzip, compresses
+/// eligible dynamic responses on the fly through [`compression_layer`],
+/// answers health checks at `/_leptoskit/health`, and mounts the code push
+/// registry under `/api/codepush` when a store is configured. Unknown paths
+/// under `/api/codepush` are `404 Not Found`.
 ///
 /// Requests no static file matches fall back to `index.html` (when one
 /// exists) only if they look like client-side routes: the method is `GET` or
@@ -161,15 +169,23 @@ pub fn dev_router(options: &ServeOptions) -> Router {
 		);
 	}
 
-	router.fallback_service(static_service(&options.dist_dir))
+	router
+		.fallback_service(static_service(&options.dist_dir))
+		.layer(compression_layer())
 }
 
 /// The built site's static files, for a server-rendered app's own router.
 ///
 /// Mount it as the fallback behind your leptos routes, so pages render on
 /// the server and everything else (`pkg/`, `public/` assets) comes from the
-/// built site with the same precompressed serving and `Vary` header as
-/// [`dev_router`]:
+/// built site with the same precompressed serving, `Vary`, and
+/// `Cache-Control` headers as [`dev_router`]:
+///
+/// - content-hashed assets (see [`is_content_hashed_asset`]) receive
+///   `Cache-Control: public, max-age=31536000, immutable`;
+/// - unhashed static files receive
+///   `Cache-Control: public, max-age=0, must-revalidate`;
+/// - SPA fallback responses carry `Cache-Control: no-cache` and an `ETag`.
 ///
 /// ```no_run
 /// # let site_root = std::path::Path::new("dist");
@@ -182,6 +198,80 @@ pub fn dev_router(options: &ServeOptions) -> Router {
 /// [`dev_router`]) gets `index.html` when the site has one.
 pub fn static_files(dist_dir: &Path) -> Router {
 	Router::new().fallback_service(static_service(dist_dir))
+}
+
+const IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+const REVALIDATE_CACHE_CONTROL: &str = "public, max-age=0, must-revalidate";
+
+/// Reports whether a static asset request path carries a content hash, making
+/// it safe to cache with `Cache-Control: public, max-age=31536000, immutable`.
+///
+/// Recognises:
+/// - content-addressed asset directories containing `/assets/<16+ hex chars>/…`
+///   (the layout used by LeptosKit Cloud asset manifests);
+/// - filenames whose stem ends with `.<8+ hex chars>` or `-<8+ hex chars>`
+///   (including source maps and minified bundles such as `app.deadbeef.js.map`
+///   or `app-deadbeef.min.js`).
+#[must_use]
+pub fn is_content_hashed_asset(path: &str) -> bool {
+	let path = path.split(['?', '#']).next().unwrap_or(path);
+	if path.is_empty() || path.ends_with('/') {
+		return false;
+	}
+
+	if has_hashed_assets_dir(path) {
+		return true;
+	}
+
+	let file_name = path.rsplit('/').next().unwrap_or_default();
+	let Some((stem, extension)) = file_name.rsplit_once('.') else {
+		return false;
+	};
+	if stem.is_empty() || extension.is_empty() {
+		return false;
+	}
+
+	has_hashed_stem(stem)
+		|| stem
+			.rsplit_once('.')
+			.is_some_and(|(inner_stem, inner_ext)| {
+				matches!(inner_ext, "js" | "css" | "mjs" | "cjs" | "wasm" | "min")
+					&& has_hashed_stem(inner_stem)
+			})
+}
+
+fn has_hashed_assets_dir(path: &str) -> bool {
+	let mut saw_assets = false;
+	let mut saw_hash_dir = false;
+
+	for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+		if saw_hash_dir {
+			return true;
+		}
+		if saw_assets {
+			if segment.len() >= 16 && is_hex(segment) {
+				saw_hash_dir = true;
+				continue;
+			}
+			saw_assets = false;
+		}
+		if segment == "assets" {
+			saw_assets = true;
+		}
+	}
+
+	false
+}
+
+fn has_hashed_stem(stem: &str) -> bool {
+	let Some((prefix, hash)) = stem.rsplit_once(['.', '-']) else {
+		return false;
+	};
+	!prefix.is_empty() && hash.len() >= 8 && is_hex(hash)
+}
+
+fn is_hex(value: &str) -> bool {
+	!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 mod associations;
@@ -197,38 +287,139 @@ async fn not_found(uri: Uri) -> Response {
 	(StatusCode::NOT_FOUND, format!("no route for {uri}")).into_response()
 }
 
-/// Static files with brotli and gzip negotiation.
+/// Attaches smart `Cache-Control` headers to successful static responses that
+/// do not already set one.
+#[derive(Clone)]
+struct StaticCacheControl<S> {
+	inner: S,
+}
+
+impl<S, B> tower::Service<Request> for StaticCacheControl<S>
+where
+	S: tower::Service<
+			Request,
+			Response = axum::http::Response<B>,
+			Error = std::convert::Infallible,
+		>,
+	S::Future: Send + 'static,
+	B: 'static,
+{
+	type Error = std::convert::Infallible;
+	type Future = std::pin::Pin<
+		Box<dyn Future<Output = Result<axum::http::Response<B>, std::convert::Infallible>> + Send>,
+	>;
+	type Response = axum::http::Response<B>;
+
+	fn poll_ready(
+		&mut self,
+		context: &mut std::task::Context<'_>,
+	) -> std::task::Poll<Result<(), Self::Error>> {
+		self.inner.poll_ready(context)
+	}
+
+	fn call(&mut self, request: Request) -> Self::Future {
+		let cache_control = {
+			let path = request
+				.extensions()
+				.get::<axum::extract::OriginalUri>()
+				.map_or_else(|| request.uri().path(), |original| original.0.path());
+			if is_content_hashed_asset(path) {
+				IMMUTABLE_CACHE_CONTROL
+			} else {
+				REVALIDATE_CACHE_CONTROL
+			}
+		};
+		let future = self.inner.call(request);
+		Box::pin(async move {
+			let mut response = future.await?;
+			let cacheable = matches!(
+				response.status(),
+				StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::NOT_MODIFIED
+			);
+			if cacheable && !response.headers().contains_key(header::CACHE_CONTROL) {
+				response.headers_mut().insert(
+					header::CACHE_CONTROL,
+					HeaderValue::from_static(cache_control),
+				);
+			}
+			Ok(response)
+		})
+	}
+}
+
+/// Static files with brotli and gzip negotiation and smart `Cache-Control`.
 ///
 /// `ServeDir` picks `foo.br` or `foo.gz` over `foo` from `Accept-Encoding`
 /// (release builds write both) but does not say so, so every response
-/// carries `Vary: Accept-Encoding` to stop shared caches from serving
-/// compressed bytes to clients that never asked for them.
+/// carries `Vary: accept-encoding` to stop shared caches from serving
+/// compressed bytes to clients that never asked for them. Successful
+/// responses without a `Cache-Control` header get long-lived immutable
+/// caching for content-hashed paths and revalidation for unhashed files.
 fn static_service(
 	dist_dir: &Path,
-) -> SetResponseHeader<ServeDir<spa_fallback::SpaFallback>, HeaderValue> {
+) -> StaticCacheControl<SetResponseHeader<ServeDir<spa_fallback::SpaFallback>, HeaderValue>> {
 	let index_dir = dist_dir.to_path_buf();
 	let files = ServeDir::new(dist_dir)
 		.precompressed_br()
 		.precompressed_gzip()
 		.fallback(spa_fallback::service(index_dir));
-	SetResponseHeaderLayer::if_not_present(
+	let with_vary = SetResponseHeaderLayer::if_not_present(
 		header::VARY,
 		HeaderValue::from_static("accept-encoding"),
 	)
-	.layer(files)
+	.layer(files);
+	StaticCacheControl { inner: with_vary }
 }
 
 /// The single-page-application fallback: `index.html` for client routes.
 mod spa_fallback {
+	use std::sync::Arc;
+	use std::time::SystemTime;
+
+	use axum::body::Bytes;
+	use tokio::sync::RwLock;
+
 	use super::*;
+
+	const SPA_CACHE_CONTROL: &str = "no-cache";
+
+	#[derive(Clone, Copy, PartialEq, Eq)]
+	struct FileStamp {
+		len: u64,
+		modified: Option<SystemTime>,
+	}
+
+	struct CachedIndex {
+		index_stamp: FileStamp,
+		br_stamp: Option<FileStamp>,
+		gz_stamp: Option<FileStamp>,
+		identity: Bytes,
+		br: Option<Bytes>,
+		gzip: Option<Bytes>,
+		etag: HeaderValue,
+	}
+
+	struct ReadIndexError;
+
+	struct SpaRequest {
+		client_route: bool,
+		is_head: bool,
+		uri: Uri,
+		accept_encoding: Option<String>,
+		if_none_match: Vec<String>,
+	}
 
 	#[derive(Clone)]
 	pub(crate) struct SpaFallback {
 		dir: PathBuf,
+		cache: Arc<RwLock<Option<Arc<CachedIndex>>>>,
 	}
 
 	pub(crate) fn service(dir: PathBuf) -> SpaFallback {
-		SpaFallback { dir }
+		SpaFallback {
+			dir,
+			cache: Arc::new(RwLock::new(None)),
+		}
 	}
 
 	impl tower::Service<Request> for SpaFallback {
@@ -246,18 +437,227 @@ mod spa_fallback {
 		}
 
 		fn call(&mut self, request: Request) -> Self::Future {
-			let dir = self.dir.clone();
-			let client_route = is_client_route(&request);
-			let uri = request.uri().clone();
-			let accept_encoding = request
-				.headers()
-				.get(header::ACCEPT_ENCODING)
-				.and_then(|value| value.to_str().ok())
-				.map(str::to_owned);
-			Box::pin(async move {
-				Ok(spa_response(&dir, client_route, uri, accept_encoding.as_deref()).await)
-			})
+			let fallback = self.clone();
+			let spa_request = SpaRequest {
+				client_route: is_client_route(&request),
+				is_head: *request.method() == Method::HEAD,
+				uri: request.uri().clone(),
+				accept_encoding: combine_header_values(request.headers(), &header::ACCEPT_ENCODING),
+				if_none_match: collect_header_values(request.headers(), &header::IF_NONE_MATCH),
+			};
+			Box::pin(async move { Ok(fallback.respond(spa_request).await) })
 		}
+	}
+
+	impl SpaFallback {
+		async fn load_cached_index(&self) -> Result<Option<Arc<CachedIndex>>, ReadIndexError> {
+			let index_path = self.dir.join("index.html");
+			let Some(index_stamp) = file_stamp(&index_path).await else {
+				let has_cached = self.cache.read().await.is_some();
+				if has_cached {
+					*self.cache.write().await = None;
+				}
+				return Ok(None);
+			};
+
+			let br_path = self.dir.join("index.html.br");
+			let gz_path = self.dir.join("index.html.gz");
+			let (br_stamp, gz_stamp) = tokio::join!(file_stamp(&br_path), file_stamp(&gz_path));
+
+			{
+				let guard = self.cache.read().await;
+				if let Some(cached) = guard.as_ref()
+					&& cached.index_stamp == index_stamp
+					&& cached.br_stamp == br_stamp
+					&& cached.gz_stamp == gz_stamp
+				{
+					return Ok(Some(Arc::clone(cached)));
+				}
+			}
+
+			let identity = tokio::fs::read(&index_path)
+				.await
+				.map(Bytes::from)
+				.map_err(|_| ReadIndexError)?;
+			let ((br_stamp, br), (gz_stamp, gzip)) = tokio::join!(
+				read_optional_variant(&br_path, br_stamp),
+				read_optional_variant(&gz_path, gz_stamp),
+			);
+			let etag = weak_etag(&identity);
+			let entry = Arc::new(CachedIndex {
+				index_stamp,
+				br_stamp,
+				gz_stamp,
+				identity,
+				br,
+				gzip,
+				etag,
+			});
+			*self.cache.write().await = Some(Arc::clone(&entry));
+			Ok(Some(entry))
+		}
+
+		async fn respond(&self, request: SpaRequest) -> Response {
+			if !request.client_route {
+				return not_found(request.uri).await;
+			}
+
+			let cached = match self.load_cached_index().await {
+				Ok(Some(cached)) => cached,
+				Ok(None) => return not_found(request.uri).await,
+				Err(ReadIndexError) => {
+					return (
+						StatusCode::INTERNAL_SERVER_ERROR,
+						"could not read index.html",
+					)
+						.into_response();
+				}
+			};
+
+			if if_none_match_matches(&request.if_none_match, &cached.etag) {
+				let mut response = Response::new(Body::empty());
+				*response.status_mut() = StatusCode::NOT_MODIFIED;
+				let headers = response.headers_mut();
+				headers.insert(header::ETAG, cached.etag.clone());
+				headers.insert(
+					header::CACHE_CONTROL,
+					HeaderValue::from_static(SPA_CACHE_CONTROL),
+				);
+				headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+				return response;
+			}
+
+			// Prefer precompressed brotli, then gzip, matching ServeDir's
+			// negotiation so SPA client routes pay the same small payload cost as
+			// direct hits on `/`.
+			let accept_encoding = request.accept_encoding.as_deref();
+			let (bytes, encoding) = if let (Some(accept), Some(br)) = (accept_encoding, &cached.br)
+				&& accepts_encoding(accept, "br")
+			{
+				(br.clone(), Some(HeaderValue::from_static("br")))
+			} else if let (Some(accept), Some(gzip)) = (accept_encoding, &cached.gzip)
+				&& accepts_encoding(accept, "gzip")
+			{
+				(gzip.clone(), Some(HeaderValue::from_static("gzip")))
+			} else {
+				(cached.identity.clone(), None)
+			};
+
+			let content_length = bytes.len();
+			let body = if request.is_head {
+				Body::empty()
+			} else {
+				Body::from(bytes)
+			};
+			let mut response = Response::new(body);
+			let headers = response.headers_mut();
+			headers.insert(
+				header::CONTENT_TYPE,
+				HeaderValue::from_static("text/html; charset=utf-8"),
+			);
+			headers.insert(header::CONTENT_LENGTH, HeaderValue::from(content_length));
+			headers.insert(
+				header::CACHE_CONTROL,
+				HeaderValue::from_static(SPA_CACHE_CONTROL),
+			);
+			headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+			headers.insert(header::ETAG, cached.etag.clone());
+
+			if let Some(encoding) = encoding {
+				headers.insert(header::CONTENT_ENCODING, encoding);
+			}
+
+			response
+		}
+	}
+
+	async fn file_stamp(path: &Path) -> Option<FileStamp> {
+		let metadata = tokio::fs::metadata(path).await.ok()?;
+		metadata.is_file().then(|| FileStamp {
+			len: metadata.len(),
+			modified: metadata.modified().ok(),
+		})
+	}
+
+	async fn read_optional_variant(
+		path: &Path,
+		stamp: Option<FileStamp>,
+	) -> (Option<FileStamp>, Option<Bytes>) {
+		let Some(stamp) = stamp else {
+			return (None, None);
+		};
+		match tokio::fs::read(path).await {
+			Ok(bytes) => (Some(stamp), Some(Bytes::from(bytes))),
+			Err(_) => (None, None),
+		}
+	}
+
+	fn weak_etag(bytes: &[u8]) -> HeaderValue {
+		let digest = leptoskit_codepush::hash_bytes(bytes);
+		let prefix = digest.get(..32).unwrap_or(&digest);
+		let mut tag = String::with_capacity(3 + prefix.len() + 1);
+		tag.push_str("W/\"");
+		tag.push_str(prefix);
+		tag.push('"');
+		HeaderValue::from_str(&tag).expect("hex weak etag is valid ASCII")
+	}
+
+	fn strip_weak_prefix(tag: &str) -> &str {
+		tag.strip_prefix("W/").unwrap_or(tag)
+	}
+
+	/// RFC 9110 §13.1.2 weak `If-None-Match` comparison against `etag`.
+	fn if_none_match_matches(if_none_match: &[String], etag: &HeaderValue) -> bool {
+		let Ok(etag_str) = etag.to_str() else {
+			return false;
+		};
+		let target = strip_weak_prefix(etag_str);
+
+		for value in if_none_match {
+			for candidate in value.split(',').map(str::trim) {
+				if candidate == "*"
+					|| (!candidate.is_empty() && strip_weak_prefix(candidate) == target)
+				{
+					return true;
+				}
+			}
+		}
+
+		false
+	}
+
+	fn combine_header_values(
+		headers: &axum::http::HeaderMap,
+		name: &header::HeaderName,
+	) -> Option<String> {
+		let mut values = headers
+			.get_all(name)
+			.iter()
+			.filter_map(|value| value.to_str().ok());
+		let first = values.next()?;
+		let Some(second) = values.next() else {
+			return Some(first.to_owned());
+		};
+		let mut combined = String::with_capacity(first.len() + 2 + second.len());
+		combined.push_str(first);
+		combined.push_str(", ");
+		combined.push_str(second);
+		for rest in values {
+			combined.push_str(", ");
+			combined.push_str(rest);
+		}
+		Some(combined)
+	}
+
+	fn collect_header_values(
+		headers: &axum::http::HeaderMap,
+		name: &header::HeaderName,
+	) -> Vec<String> {
+		headers
+			.get_all(name)
+			.iter()
+			.filter_map(|value| value.to_str().ok().map(str::to_owned))
+			.collect()
 	}
 
 	/// Whether a request no file matched is a client-side route.
@@ -295,68 +695,21 @@ mod spa_fallback {
 		false
 	}
 
-	async fn spa_response(
-		dir: &Path,
-		client_route: bool,
-		uri: Uri,
-		accept_encoding: Option<&str>,
-	) -> Response {
-		let index = dir.join("index.html");
-
-		if !client_route || !index.is_file() {
-			return not_found(uri).await;
-		}
-
-		// Prefer precompressed brotli, then gzip, matching ServeDir's
-		// negotiation so SPA client routes pay the same small payload cost as
-		// direct hits on `/`.
-		let (path, encoding) = match accept_encoding {
-			Some(accept)
-				if accepts_encoding(accept, "br") && dir.join("index.html.br").is_file() =>
-			{
-				(
-					dir.join("index.html.br"),
-					Some(HeaderValue::from_static("br")),
-				)
-			}
-			Some(accept)
-				if accepts_encoding(accept, "gzip") && dir.join("index.html.gz").is_file() =>
-			{
-				(
-					dir.join("index.html.gz"),
-					Some(HeaderValue::from_static("gzip")),
-				)
-			}
-			_ => (index, None),
-		};
-
-		match tokio::fs::read(&path).await {
-			Ok(body) => {
-				let mut response = Response::new(Body::from(body));
-				response.headers_mut().insert(
-					header::CONTENT_TYPE,
-					HeaderValue::from_static("text/html; charset=utf-8"),
-				);
-
-				if let Some(encoding) = encoding {
-					response
-						.headers_mut()
-						.insert(header::CONTENT_ENCODING, encoding);
-				}
-
-				response
-			}
-			Err(_) => (
-				StatusCode::INTERNAL_SERVER_ERROR,
-				"could not read index.html",
-			)
-				.into_response(),
-		}
-	}
-
 	#[cfg(test)]
 	mod tests {
+		use http_body_util::BodyExt as _;
+
 		use super::*;
+
+		async fn body_bytes(response: Response) -> Vec<u8> {
+			response
+				.into_body()
+				.collect()
+				.await
+				.expect("collect body")
+				.to_bytes()
+				.to_vec()
+		}
 
 		#[test]
 		fn accept_encoding_negotiation_respects_q_zero() {
@@ -368,23 +721,176 @@ mod spa_fallback {
 			assert!(!accepts_encoding("gzip;q=0.000", "gzip"));
 		}
 
+		#[test]
+		fn if_none_match_weak_comparison_handles_lists_and_wildcard() {
+			let etag = HeaderValue::from_static(r#"W/"0123456789abcdef""#);
+			assert!(if_none_match_matches(
+				&[r#"W/"0123456789abcdef""#.to_owned()],
+				&etag
+			));
+			assert!(if_none_match_matches(
+				&[r#""0123456789abcdef""#.to_owned()],
+				&etag
+			));
+			assert!(if_none_match_matches(
+				&[r#"W/"other", W/"0123456789abcdef""#.to_owned()],
+				&etag
+			));
+			assert!(if_none_match_matches(&["*".to_owned()], &etag));
+			assert!(!if_none_match_matches(
+				&[r#"W/"different""#.to_owned()],
+				&etag
+			));
+			assert!(!if_none_match_matches(&[String::new()], &etag));
+			assert!(!if_none_match_matches(&[], &etag));
+		}
+
 		#[tokio::test]
 		async fn spa_fallback_serves_precompressed_variants_when_present() {
-			let dir =
-				std::env::temp_dir().join(format!("leptoskit-axum-spa-{}", std::process::id()));
+			let dir = std::env::temp_dir().join(format!(
+				"leptoskit-axum-spa-precompressed-{}",
+				std::process::id()
+			));
 			let _ = std::fs::remove_dir_all(&dir);
 			std::fs::create_dir_all(&dir).unwrap();
 			std::fs::write(dir.join("index.html"), b"<html>raw</html>").unwrap();
 			std::fs::write(dir.join("index.html.gz"), b"gz-bytes").unwrap();
 			std::fs::write(dir.join("index.html.br"), b"br-bytes").unwrap();
 
+			let fallback = service(dir.clone());
 			let uri: Uri = "/settings/profile".parse().unwrap();
-			let br = spa_response(&dir, true, uri.clone(), Some("gzip, br")).await;
+
+			let br = fallback
+				.respond(SpaRequest {
+					client_route: true,
+					is_head: false,
+					uri: uri.clone(),
+					accept_encoding: Some("gzip, br".to_owned()),
+					if_none_match: Vec::new(),
+				})
+				.await;
+			assert_eq!(br.status(), StatusCode::OK);
 			assert_eq!(br.headers().get(header::CONTENT_ENCODING).unwrap(), "br");
-			let gz = spa_response(&dir, true, uri.clone(), Some("gzip, br;q=0")).await;
+			assert_eq!(br.headers().get(header::CACHE_CONTROL).unwrap(), "no-cache");
+			assert_eq!(br.headers().get(header::VARY).unwrap(), "accept-encoding");
+			assert_eq!(br.headers().get(header::CONTENT_LENGTH).unwrap(), "8");
+			let etag = br.headers().get(header::ETAG).unwrap().clone();
+			assert_eq!(body_bytes(br).await, b"br-bytes");
+
+			let gz = fallback
+				.respond(SpaRequest {
+					client_route: true,
+					is_head: false,
+					uri: uri.clone(),
+					accept_encoding: Some("gzip, br;q=0".to_owned()),
+					if_none_match: Vec::new(),
+				})
+				.await;
+			assert_eq!(gz.status(), StatusCode::OK);
 			assert_eq!(gz.headers().get(header::CONTENT_ENCODING).unwrap(), "gzip");
-			let raw = spa_response(&dir, true, uri, None).await;
+			assert_eq!(gz.headers().get(header::ETAG).unwrap(), &etag);
+			assert_eq!(body_bytes(gz).await, b"gz-bytes");
+
+			let raw = fallback
+				.respond(SpaRequest {
+					client_route: true,
+					is_head: false,
+					uri: uri.clone(),
+					accept_encoding: None,
+					if_none_match: Vec::new(),
+				})
+				.await;
+			assert_eq!(raw.status(), StatusCode::OK);
 			assert!(raw.headers().get(header::CONTENT_ENCODING).is_none());
+			assert_eq!(raw.headers().get(header::CONTENT_LENGTH).unwrap(), "16");
+			assert_eq!(raw.headers().get(header::ETAG).unwrap(), &etag);
+			assert_eq!(body_bytes(raw).await, b"<html>raw</html>");
+
+			let head = fallback
+				.respond(SpaRequest {
+					client_route: true,
+					is_head: true,
+					uri: uri.clone(),
+					accept_encoding: Some("br".to_owned()),
+					if_none_match: Vec::new(),
+				})
+				.await;
+			assert_eq!(head.status(), StatusCode::OK);
+			assert_eq!(head.headers().get(header::CONTENT_ENCODING).unwrap(), "br");
+			assert_eq!(head.headers().get(header::CONTENT_LENGTH).unwrap(), "8");
+			assert_eq!(head.headers().get(header::ETAG).unwrap(), &etag);
+			assert!(body_bytes(head).await.is_empty());
+
+			let not_modified = fallback
+				.respond(SpaRequest {
+					client_route: true,
+					is_head: false,
+					uri,
+					accept_encoding: Some("br".to_owned()),
+					if_none_match: vec![etag.to_str().unwrap().to_owned()],
+				})
+				.await;
+			assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+			assert_eq!(not_modified.headers().get(header::ETAG).unwrap(), &etag);
+			assert_eq!(
+				not_modified.headers().get(header::CACHE_CONTROL).unwrap(),
+				"no-cache"
+			);
+			assert!(body_bytes(not_modified).await.is_empty());
+
+			let _ = std::fs::remove_dir_all(&dir);
+		}
+
+		#[tokio::test]
+		async fn spa_fallback_revalidates_cache_when_index_changes_or_disappears() {
+			let dir = std::env::temp_dir().join(format!(
+				"leptoskit-axum-spa-revalidate-{}",
+				std::process::id()
+			));
+			let _ = std::fs::remove_dir_all(&dir);
+			std::fs::create_dir_all(&dir).unwrap();
+			std::fs::write(dir.join("index.html"), b"<html>v1</html>").unwrap();
+
+			let fallback = service(dir.clone());
+			let uri: Uri = "/dashboard".parse().unwrap();
+
+			let first = fallback
+				.respond(SpaRequest {
+					client_route: true,
+					is_head: false,
+					uri: uri.clone(),
+					accept_encoding: None,
+					if_none_match: Vec::new(),
+				})
+				.await;
+			let first_etag = first.headers().get(header::ETAG).unwrap().clone();
+			assert_eq!(body_bytes(first).await, b"<html>v1</html>");
+
+			std::fs::write(dir.join("index.html"), b"<html>version-two</html>").unwrap();
+			let second = fallback
+				.respond(SpaRequest {
+					client_route: true,
+					is_head: false,
+					uri: uri.clone(),
+					accept_encoding: None,
+					if_none_match: vec![first_etag.to_str().unwrap().to_owned()],
+				})
+				.await;
+			assert_eq!(second.status(), StatusCode::OK);
+			assert_ne!(second.headers().get(header::ETAG).unwrap(), &first_etag);
+			assert_eq!(body_bytes(second).await, b"<html>version-two</html>");
+
+			std::fs::remove_file(dir.join("index.html")).unwrap();
+			let missing = fallback
+				.respond(SpaRequest {
+					client_route: true,
+					is_head: false,
+					uri,
+					accept_encoding: None,
+					if_none_match: Vec::new(),
+				})
+				.await;
+			assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
 			let _ = std::fs::remove_dir_all(&dir);
 		}
@@ -469,6 +975,12 @@ pub async fn serve_listener(
 /// chose another one first, so server rendering can spawn: leptos resources,
 /// `leptoskit::query` caches, and live subscriptions all start tasks there.
 ///
+/// Eligible dynamic responses are compressed on the fly through
+/// [`compression_layer`]; responses that already carry `Content-Encoding`,
+/// `Content-Range`, or `Content-Digest`, payloads smaller than
+/// [`DEFAULT_MIN_COMPRESSION_BYTES`], and streaming or pre-compressed media
+/// types pass through unchanged.
+///
 /// When the signal arrives, the server:
 ///
 /// 1. fails `shutdown`'s [`Readiness`], so `/readyz` answers `503`;
@@ -526,6 +1038,7 @@ pub async fn serve_listener_with(
 		}
 		None => router,
 	};
+	let router = router.layer(compression_layer());
 	let GracefulShutdown {
 		readiness,
 		drain_delay,
@@ -570,6 +1083,13 @@ pub async fn serve_listener_with(
 /// server has by never finishing a request.
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Initial HTTP/2 per-stream flow-control window (2 MiB).
+const HTTP2_INITIAL_STREAM_WINDOW_SIZE: u32 = 2 * 1024 * 1024;
+/// Initial HTTP/2 connection-level flow-control window (4 MiB).
+const HTTP2_INITIAL_CONNECTION_WINDOW_SIZE: u32 = 4 * 1024 * 1024;
+/// Maximum HTTP/2 frame payload size advertised to peers (64 KiB).
+const HTTP2_MAX_FRAME_SIZE: u32 = 64 * 1024;
+
 /// Accepts and serves connections until `stop` resolves, then stops
 /// accepting and waits for the connections in flight to finish.
 ///
@@ -593,10 +1113,17 @@ async fn serve_connections(
 		.http1()
 		.timer(TokioTimer::new())
 		.header_read_timeout(HEADER_READ_TIMEOUT);
-	// The CONNECT protocol carries WebSockets over HTTP/2.
+	// The CONNECT protocol carries WebSockets over HTTP/2. Explicit 2 MiB
+	// stream / 4 MiB connection windows and 64 KiB frames avoid RFC 9113's
+	// small defaults on high-BDP links (`adaptive_window(true)` in hyper
+	// resets both initial windows back to 65,535 bytes, so we keep explicit
+	// windows instead of chaining it).
 	builder
 		.http2()
 		.timer(TokioTimer::new())
+		.initial_stream_window_size(Some(HTTP2_INITIAL_STREAM_WINDOW_SIZE))
+		.initial_connection_window_size(Some(HTTP2_INITIAL_CONNECTION_WINDOW_SIZE))
+		.max_frame_size(Some(HTTP2_MAX_FRAME_SIZE))
 		.enable_connect_protocol();
 	let connections = Connections::new();
 	let mut stop = std::pin::pin!(stop);
@@ -706,5 +1233,53 @@ pub async fn shutdown_signal() {
 	tokio::select! {
 		() = ctrl_c => {},
 		() = terminate => {},
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::is_content_hashed_asset;
+
+	#[test]
+	fn is_content_hashed_asset_classifies_hashed_and_unhashed_paths() {
+		for hashed in [
+			"/pkg/app.a1b2c3d4.wasm",
+			"/pkg/app-0123456789abcdef.js",
+			"/pkg/app.DEADBEEF.css",
+			"/pkg/app.a1b2c3d4.js.map",
+			"/pkg/app-deadbeef.min.js",
+			"/assets/0123456789abcdef/pkg/app.js",
+			"/site/assets/0123456789abcdef0123456789abcdef/style.css",
+			"/assets/assets/0123456789abcdef/app.wasm",
+			"/pkg/app.a1b2c3d4.wasm?v=1",
+		] {
+			assert!(
+				is_content_hashed_asset(hashed),
+				"expected {hashed} to be classified as content-hashed"
+			);
+		}
+
+		for unhashed in [
+			"",
+			"/",
+			"/index.html",
+			"/pkg/app.js",
+			"/pkg/app_bg.wasm",
+			"/pkg/app.min.js",
+			"/pkg/app-1234567.js",
+			"/pkg/app-nothexzz.js",
+			"/pkg/.a1b2c3d4.js",
+			"/pkg/a1b2c3d4.js",
+			"/pkg/app.a1b2c3d4.",
+			"/assets/0123456789abcde/app.js",
+			"/assets/0123456789abcdef/",
+			"/assets/0123456789abcdef",
+			"/settings/profile",
+		] {
+			assert!(
+				!is_content_hashed_asset(unhashed),
+				"expected {unhashed} to be classified as unhashed"
+			);
+		}
 	}
 }

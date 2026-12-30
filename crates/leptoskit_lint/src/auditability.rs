@@ -28,7 +28,7 @@ use syn::visit::Visit;
 use crate::Finding;
 use crate::Rule;
 
-const SECRET_ENV_MARKERS: &[&str] = &[
+pub(crate) const SECRET_ENV_MARKERS: &[&str] = &[
 	"SECRET",
 	"TOKEN",
 	"PASSWORD",
@@ -42,7 +42,7 @@ const SECRET_ENV_MARKERS: &[&str] = &[
 	"DATABASE_URL",
 ];
 
-const CLOAKING_HEADER_MARKERS: &[&str] = &[
+pub(crate) const CLOAKING_HEADER_MARKERS: &[&str] = &[
 	"user-agent",
 	"x-forwarded-for",
 	"x-real-ip",
@@ -81,6 +81,18 @@ pub(crate) fn check_auditability(
 	file_path: Option<&Path>,
 	rules: &LintRules,
 ) -> Vec<Finding> {
+	check_auditability_and_unsafe(file, file_path, rules, false).0
+}
+
+/// Checks `file` against enabled anti-obfuscation rules and optionally counts
+/// `unsafe` blocks, functions, traits, and impls in the same AST traversal.
+#[must_use]
+pub(crate) fn check_auditability_and_unsafe(
+	file: &syn::File,
+	file_path: Option<&Path>,
+	rules: &LintRules,
+	count_unsafe: bool,
+) -> (Vec<Finding>, usize) {
 	let is_build_script = file_path
 		.and_then(Path::file_name)
 		.is_some_and(|name| name == "build.rs");
@@ -88,15 +100,19 @@ pub(crate) fn check_auditability(
 	let mut visitor = AuditabilityVisitor {
 		rules,
 		is_build_script,
+		count_unsafe,
+		unsafe_occurrences: 0,
 		findings: Vec::new(),
 	};
 	visitor.visit_file(file);
-	visitor.findings
+	(visitor.findings, visitor.unsafe_occurrences)
 }
 
 struct AuditabilityVisitor<'a> {
 	rules: &'a LintRules,
 	is_build_script: bool,
+	count_unsafe: bool,
+	unsafe_occurrences: usize,
 	findings: Vec<Finding>,
 }
 
@@ -116,18 +132,16 @@ impl AuditabilityVisitor<'_> {
 		});
 	}
 
-	fn check_eval_call(&mut self, call: &ExprCall) {
+	fn check_eval_call(&mut self, call: &ExprCall, path: &syn::Path) {
 		if !self.enabled(Rule::NoDynamicEval) {
 			return;
 		}
 
-		let path = call_path_string(&call.func);
-
-		if is_dynamic_eval_path(&path) {
+		if let Some(matched) = match_dynamic_eval_path(path) {
 			self.push(
 				Rule::NoDynamicEval,
 				call.span(),
-				format!("dynamic JavaScript execution via `{path}` defeats static verification"),
+				format!("dynamic JavaScript execution via `{matched}` defeats static verification"),
 				"dynamic code execution",
 				"replace dynamic eval with typed Rust / WebAssembly logic compiled into the \
 				 verified bundle"
@@ -136,14 +150,8 @@ impl AuditabilityVisitor<'_> {
 		}
 	}
 
-	fn check_inline_js_call(&mut self, call: &ExprCall) {
-		if !self.enabled(Rule::NoOpaqueInlineJs) {
-			return;
-		}
-
-		let path = call_path_string(&call.func);
-
-		if !path.ends_with("RawHtml::trusted") {
+	fn check_inline_js_call(&mut self, call: &ExprCall, path: &syn::Path) {
+		if !self.enabled(Rule::NoOpaqueInlineJs) || !path_ends_with_raw_html_trusted(path) {
 			return;
 		}
 
@@ -151,35 +159,25 @@ impl AuditabilityVisitor<'_> {
 			return;
 		};
 
-		if let Some(literal) = string_literal(first) {
-			let lower = literal.to_ascii_lowercase();
-
-			if lower.contains("<script") || lower.contains("javascript:") {
-				self.push(
-					Rule::NoOpaqueInlineJs,
-					call.span(),
-					"`RawHtml::trusted` embeds executable JavaScript outside the verified bundle"
-						.to_owned(),
-					"opaque inline JavaScript",
-					"move interactive behavior into compiled Rust components or a static asset \
-					 covered by Subresource Integrity"
-						.to_owned(),
-				);
-			}
+		if let Some(literal) = string_literal(first)
+			&& (contains_ascii_icase(&literal, b"<script")
+				|| contains_ascii_icase(&literal, b"javascript:"))
+		{
+			self.push(
+				Rule::NoOpaqueInlineJs,
+				call.span(),
+				"`RawHtml::trusted` embeds executable JavaScript outside the verified bundle"
+					.to_owned(),
+				"opaque inline JavaScript",
+				"move interactive behavior into compiled Rust components or a static asset \
+				 covered by Subresource Integrity"
+					.to_owned(),
+			);
 		}
 	}
 
-	fn check_raw_env_secret(&mut self, call: &ExprCall) {
-		if !self.enabled(Rule::NoRawEnvSecret) {
-			return;
-		}
-
-		let path = call_path_string(&call.func);
-
-		if !matches!(
-			path.as_str(),
-			"std::env::var" | "env::var" | "std::env::var_os" | "env::var_os"
-		) {
+	fn check_raw_env_secret(&mut self, call: &ExprCall, path: &syn::Path) {
+		if !self.enabled(Rule::NoRawEnvSecret) || !is_raw_env_var_path(path) {
 			return;
 		}
 
@@ -212,9 +210,8 @@ impl AuditabilityVisitor<'_> {
 			return;
 		};
 		let text = value.value();
-		let lower = text.to_ascii_lowercase();
 
-		if contains_unpinned_remote_script(&lower) {
+		if contains_unpinned_remote_script(&text) {
 			self.push(
 				Rule::NoUnpinnedExternalAssets,
 				literal.span(),
@@ -237,11 +234,16 @@ impl AuditabilityVisitor<'_> {
 		let Some(attr_name) = args.next().and_then(string_literal) else {
 			return;
 		};
+
+		if !matches!(attr_name.as_str(), "src" | "href") {
+			return;
+		}
+
 		let Some(attr_val) = args.next().and_then(string_literal) else {
 			return;
 		};
 
-		if matches!(attr_name.as_str(), "src" | "href") && is_remote_executable_url(&attr_val) {
+		if is_remote_executable_url(&attr_val) {
 			self.push(
 				Rule::NoUnpinnedExternalAssets,
 				call.span(),
@@ -256,14 +258,14 @@ impl AuditabilityVisitor<'_> {
 		}
 	}
 
-	fn check_build_script_call(&mut self, call: &ExprCall) {
+	fn check_build_script_call(&mut self, call: &ExprCall, path: &syn::Path) {
 		if !self.is_build_script || !self.enabled(Rule::NoOpaqueBuildScript) {
 			return;
 		}
 
-		let path = call_path_string(&call.func);
+		let path_str = format_path(path);
 
-		if path.ends_with("Command::new")
+		if path_str.ends_with("Command::new")
 			&& let Some(binary) = call.args.first().and_then(string_literal)
 			&& is_opaque_build_binary(&binary)
 		{
@@ -284,13 +286,13 @@ impl AuditabilityVisitor<'_> {
 
 		if BUILD_SCRIPT_NETWORK_MARKERS
 			.iter()
-			.any(|marker| path.contains(marker))
+			.any(|marker| path_str.contains(marker))
 		{
 			self.push(
 				Rule::NoOpaqueBuildScript,
 				call.span(),
 				format!(
-					"`build.rs` references network API `{path}`, breaking hermetic reproducible builds"
+					"`build.rs` references network API `{path_str}`, breaking hermetic reproducible builds"
 				),
 				"network access in build script",
 				"remove network calls from `build.rs` so offline reproducible builds succeed"
@@ -304,15 +306,7 @@ impl AuditabilityVisitor<'_> {
 			return;
 		}
 
-		let cond_text = collect_expr_text(&branch.cond).to_ascii_lowercase();
-		let has_header = CLOAKING_HEADER_MARKERS
-			.iter()
-			.any(|marker| cond_text.contains(marker));
-		let has_target = CLOAKING_TARGET_MARKERS
-			.iter()
-			.any(|marker| cond_text.contains(marker));
-
-		if has_header && has_target {
+		if expr_has_cloaking_markers(&branch.cond) {
 			self.push(
 				Rule::NoResponseCloaking,
 				branch.if_token.span,
@@ -328,6 +322,38 @@ impl AuditabilityVisitor<'_> {
 }
 
 impl<'ast> Visit<'ast> for AuditabilityVisitor<'_> {
+	fn visit_expr_unsafe(&mut self, node: &'ast syn::ExprUnsafe) {
+		if self.count_unsafe {
+			self.unsafe_occurrences += 1;
+		}
+
+		syn::visit::visit_expr_unsafe(self, node);
+	}
+
+	fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+		if self.count_unsafe && matches!(node.sig.safety, syn::Safety::Unsafe(_)) {
+			self.unsafe_occurrences += 1;
+		}
+
+		syn::visit::visit_item_fn(self, node);
+	}
+
+	fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+		if self.count_unsafe && node.unsafety.is_some() {
+			self.unsafe_occurrences += 1;
+		}
+
+		syn::visit::visit_item_impl(self, node);
+	}
+
+	fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
+		if self.count_unsafe && node.unsafety.is_some() {
+			self.unsafe_occurrences += 1;
+		}
+
+		syn::visit::visit_item_trait(self, node);
+	}
+
 	fn visit_attribute(&mut self, attr: &'ast Attribute) {
 		if self.enabled(Rule::NoOpaqueInlineJs)
 			&& attr
@@ -353,10 +379,14 @@ impl<'ast> Visit<'ast> for AuditabilityVisitor<'_> {
 	}
 
 	fn visit_expr_call(&mut self, call: &'ast ExprCall) {
-		self.check_eval_call(call);
-		self.check_inline_js_call(call);
-		self.check_raw_env_secret(call);
-		self.check_build_script_call(call);
+		if let Expr::Path(expr_path) = call.func.as_ref() {
+			let path = &expr_path.path;
+			self.check_eval_call(call, path);
+			self.check_inline_js_call(call, path);
+			self.check_raw_env_secret(call, path);
+			self.check_build_script_call(call, path);
+		}
+
 		syn::visit::visit_expr_call(self, call);
 	}
 
@@ -386,17 +416,76 @@ impl<'ast> Visit<'ast> for AuditabilityVisitor<'_> {
 	}
 }
 
-fn call_path_string(expr: &Expr) -> String {
-	let Expr::Path(expr_path) = expr else {
-		return String::new();
-	};
-	expr_path
-		.path
-		.segments
+fn format_path(path: &syn::Path) -> String {
+	use std::fmt::Write as _;
+
+	let mut out = String::new();
+
+	for (index, seg) in path.segments.iter().enumerate() {
+		if index > 0 {
+			out.push_str("::");
+		}
+
+		let _ = write!(out, "{}", seg.ident);
+	}
+
+	out
+}
+
+const DYNAMIC_EVAL_PATHS: &[(&[&str], &str)] = &[
+	(&["eval"], "eval"),
+	(&["js_sys", "eval"], "js_sys::eval"),
+	(&["Function", "new_no_args"], "Function::new_no_args"),
+	(&["Function", "new_with_args"], "Function::new_with_args"),
+	(
+		&["js_sys", "Function", "new_no_args"],
+		"js_sys::Function::new_no_args",
+	),
+	(
+		&["js_sys", "Function", "new_with_args"],
+		"js_sys::Function::new_with_args",
+	),
+];
+
+fn path_matches_segments(path: &syn::Path, expected: &[&str]) -> bool {
+	path.segments.len() == expected.len()
+		&& path
+			.segments
+			.iter()
+			.zip(expected)
+			.all(|(seg, name)| seg.ident == *name)
+}
+
+fn match_dynamic_eval_path(path: &syn::Path) -> Option<&'static str> {
+	DYNAMIC_EVAL_PATHS
 		.iter()
-		.map(|seg| seg.ident.to_string())
-		.collect::<Vec<_>>()
-		.join("::")
+		.find(|(expected, _)| path_matches_segments(path, expected))
+		.map(|(_, label)| *label)
+}
+
+fn path_ends_with_raw_html_trusted(path: &syn::Path) -> bool {
+	let len = path.segments.len();
+
+	if len < 2 || path.segments[len - 1].ident != "trusted" {
+		return false;
+	}
+
+	let prev = &path.segments[len - 2].ident;
+	prev == "RawHtml" || prev.to_string().ends_with("RawHtml")
+}
+
+fn is_raw_env_var_path(path: &syn::Path) -> bool {
+	let segs = &path.segments;
+
+	match segs.len() {
+		2 => segs[0].ident == "env" && (segs[1].ident == "var" || segs[1].ident == "var_os"),
+		3 => {
+			segs[0].ident == "std"
+				&& segs[1].ident == "env"
+				&& (segs[2].ident == "var" || segs[2].ident == "var_os")
+		}
+		_ => false,
+	}
 }
 
 fn string_literal(expr: &Expr) -> Option<String> {
@@ -410,75 +499,172 @@ fn string_literal(expr: &Expr) -> Option<String> {
 	Some(value.value())
 }
 
-fn is_dynamic_eval_path(path: &str) -> bool {
-	matches!(
-		path,
-		"eval"
-			| "js_sys::eval"
-			| "Function::new_no_args"
-			| "Function::new_with_args"
-			| "js_sys::Function::new_no_args"
-			| "js_sys::Function::new_with_args"
-	)
-}
-
 fn looks_like_secret_env(name: &str) -> bool {
-	let upper = name.to_ascii_uppercase();
 	SECRET_ENV_MARKERS
 		.iter()
-		.any(|marker| upper.contains(marker))
+		.any(|marker| contains_ascii_icase(name, marker.as_bytes()))
 }
 
-fn contains_unpinned_remote_script(lower: &str) -> bool {
-	let has_remote_script = lower.contains("<script")
-		&& (lower.contains("src=\"http://")
-			|| lower.contains("src=\"https://")
-			|| lower.contains("src='http://")
-			|| lower.contains("src='https://"));
-	has_remote_script && !lower.contains("integrity=")
+fn contains_unpinned_remote_script(text: &str) -> bool {
+	if !contains_ascii_icase(text, b"<script") {
+		return false;
+	}
+
+	let has_remote_src = contains_ascii_icase(text, b"src=\"http://")
+		|| contains_ascii_icase(text, b"src=\"https://")
+		|| contains_ascii_icase(text, b"src='http://")
+		|| contains_ascii_icase(text, b"src='https://");
+	has_remote_src && !contains_ascii_icase(text, b"integrity=")
 }
 
 fn is_remote_executable_url(url: &str) -> bool {
-	let lower = url.to_ascii_lowercase();
-	let is_remote = lower.starts_with("http://") || lower.starts_with("https://");
+	let is_remote =
+		starts_with_ascii_icase(url, b"http://") || starts_with_ascii_icase(url, b"https://");
+
+	if !is_remote {
+		return false;
+	}
+
 	let path_part = url.split('?').next().unwrap_or(url);
-	let is_script_or_wasm = Path::new(path_part).extension().is_some_and(|ext| {
+	Path::new(path_part).extension().is_some_and(|ext| {
 		ext.eq_ignore_ascii_case("js")
 			|| ext.eq_ignore_ascii_case("mjs")
 			|| ext.eq_ignore_ascii_case("wasm")
-	});
-	is_remote && is_script_or_wasm
+	})
 }
 
 fn is_opaque_build_binary(binary: &str) -> bool {
 	let name = Path::new(binary)
 		.file_name()
 		.and_then(|s| s.to_str())
-		.unwrap_or(binary)
-		.to_ascii_lowercase();
-	BUILD_SCRIPT_SHELL_BINARIES.contains(&name.as_str())
-		|| matches!(
-			name.as_str(),
-			"curl" | "wget" | "python" | "python3" | "node"
-		)
+		.unwrap_or(binary);
+	BUILD_SCRIPT_SHELL_BINARIES
+		.iter()
+		.any(|shell| name.eq_ignore_ascii_case(shell))
+		|| name.eq_ignore_ascii_case("curl")
+		|| name.eq_ignore_ascii_case("wget")
+		|| name.eq_ignore_ascii_case("python")
+		|| name.eq_ignore_ascii_case("python3")
+		|| name.eq_ignore_ascii_case("node")
 }
 
-fn collect_expr_text(expr: &Expr) -> String {
-	struct TextCollector(String);
+/// Checks whether `expr` contains both a cloaking request-header marker and a
+/// cloaking bot/verifier target marker without allocating a concatenated string.
+///
+/// Because every [`CLOAKING_HEADER_MARKERS`] entry contains `-` (illegal in Rust
+/// identifiers), header markers can only appear in string literals. Phase 1
+/// scans string literals only, skipping 99%+ of `if` conditions with zero
+/// identifier stringification. Phase 2 runs only when a header marker matched
+/// but a target marker has not yet been seen in literals.
+fn expr_has_cloaking_markers(expr: &Expr) -> bool {
+	struct LitScanner {
+		has_header: bool,
+		has_target: bool,
+	}
 
-	impl<'ast> Visit<'ast> for TextCollector {
+	impl<'ast> Visit<'ast> for LitScanner {
 		fn visit_lit_str(&mut self, lit: &'ast syn::LitStr) {
-			self.0.push(' ');
-			self.0.push_str(&lit.value());
-		}
+			if self.has_header && self.has_target {
+				return;
+			}
 
-		fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
-			self.0.push(' ');
-			self.0.push_str(&ident.to_string());
+			let value = lit.value();
+
+			if !self.has_header
+				&& CLOAKING_HEADER_MARKERS
+					.iter()
+					.any(|marker| contains_ascii_icase(&value, marker.as_bytes()))
+			{
+				self.has_header = true;
+			}
+
+			if !self.has_target
+				&& CLOAKING_TARGET_MARKERS
+					.iter()
+					.any(|marker| contains_ascii_icase(&value, marker.as_bytes()))
+			{
+				self.has_target = true;
+			}
 		}
 	}
 
-	let mut collector = TextCollector(String::new());
-	collector.visit_expr(expr);
-	collector.0
+	let mut lit_scanner = LitScanner {
+		has_header: false,
+		has_target: false,
+	};
+	lit_scanner.visit_expr(expr);
+
+	if !lit_scanner.has_header {
+		return false;
+	}
+
+	if lit_scanner.has_target {
+		return true;
+	}
+
+	struct IdentTargetScanner {
+		has_target: bool,
+	}
+
+	impl<'ast> Visit<'ast> for IdentTargetScanner {
+		fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
+			if self.has_target {
+				return;
+			}
+
+			let text = ident.to_string();
+
+			if CLOAKING_TARGET_MARKERS
+				.iter()
+				.any(|marker| contains_ascii_icase(&text, marker.as_bytes()))
+			{
+				self.has_target = true;
+			}
+		}
+	}
+
+	let mut ident_scanner = IdentTargetScanner { has_target: false };
+	ident_scanner.visit_expr(expr);
+	ident_scanner.has_target
+}
+
+#[inline]
+fn starts_with_ascii_icase(haystack: &str, prefix: &[u8]) -> bool {
+	haystack
+		.as_bytes()
+		.get(..prefix.len())
+		.is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+#[inline]
+pub(crate) fn contains_ascii_icase(haystack: &str, needle: &[u8]) -> bool {
+	let hay = haystack.as_bytes();
+	let needle_len = needle.len();
+
+	if needle_len == 0 {
+		return true;
+	}
+
+	if hay.len() < needle_len {
+		return false;
+	}
+
+	let first_lower = needle[0].to_ascii_lowercase();
+	let first_upper = first_lower.to_ascii_uppercase();
+	let last_start = hay.len() - needle_len;
+	let mut pos = 0;
+
+	while pos <= last_start {
+		let byte = hay[pos];
+
+		if (byte == first_lower || byte == first_upper)
+			&& hay[pos..pos + needle_len].eq_ignore_ascii_case(needle)
+		{
+			return true;
+		}
+
+		pos += 1;
+	}
+
+	false
 }

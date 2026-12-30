@@ -434,6 +434,18 @@ impl QueryClient {
 			.set_data(data, Some(updated_at));
 	}
 
+	/// Writes an error into the cache as if a fetch had failed, preserving any
+	/// cached data so callers can keep showing stale content alongside the
+	/// failure.
+	pub fn set_query_error<K, T, E>(&self, scope: &QueryScope<K, T, E>, key: K, error: E)
+	where
+		K: QueryKey,
+		T: QueryData,
+		E: QueryError,
+	{
+		self.get_or_create(scope, key).set_error(error, None);
+	}
+
 	/// Updates cached data from its current value.
 	///
 	/// Returning `None` leaves the cache untouched and creates no query, as
@@ -680,13 +692,55 @@ impl QueryClient {
 		DehydratedState { queries }
 	}
 
+	/// Serializes every matching successful query whose scope has a codec and a
+	/// stable name, silently skipping unnamed scopes instead of panicking, and
+	/// preserves unexpired pending-hydration entries not already represented by
+	/// a live query.
+	#[must_use]
+	pub fn dehydrate_persistable(&self, filter: &QueryFilter) -> DehydratedState {
+		let cache = &self.inner.cache;
+		let all_live = cache.all();
+		let mut live_ids = std::collections::HashSet::with_capacity(all_live.len());
+		let mut queries = Vec::new();
+
+		for query in all_live {
+			live_ids.insert((query.scope_id(), query.key_hash()));
+			if !filter.matches(&query) || !query.is_scope_named() {
+				continue;
+			}
+			let Some(dehydrated) = query.dehydrate() else {
+				continue;
+			};
+			// Colliding keys would be indistinguishable on the other side.
+			if cache.unique(query.scope_id(), query.key_hash()).is_none() {
+				continue;
+			}
+			queries.push(dehydrated);
+		}
+
+		for pending in cache.pending_hydrations() {
+			if !live_ids.contains(&(pending.scope, pending.key_hash))
+				&& filter.matches_dehydrated(&pending)
+			{
+				queries.push(pending);
+			}
+		}
+
+		DehydratedState { queries }
+	}
+
 	/// Restores dehydrated data, now for queries that exist and as soon as
 	/// they are created for the rest. Fresher local data is kept, and data
 	/// whose query is not created within the default gc time is dropped.
 	pub fn hydrate(&self, state: DehydratedState) {
-		for query in state.queries {
-			self.inner.cache.hydrate(query, self.waiting_gc_time());
-		}
+		self.hydrate_with_gc_time(state, self.waiting_gc_time());
+	}
+
+	/// Like [`hydrate`](Self::hydrate), but with an explicit [`GcTime`] for
+	/// entries waiting on queries that have not been created yet (for example
+	/// [`GcTime::Never`] for persisted snapshots).
+	pub fn hydrate_with_gc_time(&self, state: DehydratedState, gc_time: GcTime) {
+		self.inner.cache.hydrate_many(state.queries, gc_time);
 	}
 }
 

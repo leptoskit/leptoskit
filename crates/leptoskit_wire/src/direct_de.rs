@@ -101,7 +101,8 @@ impl<'a> SchemaTableRef<'a> {
 		let table = Self { types };
 		table.validate_refs()?;
 		let root = u32::try_from(cur.read_uvarint()?).map_err(|_| Error::InvalidVarint)?;
-		let _ = SchemaView::Borrowed(&table).resolve(root)?;
+		let empty_cache = core::cell::OnceCell::new();
+		let _ = SchemaView::Borrowed(&table, &empty_cache).resolve(root)?;
 		Ok((table, root))
 	}
 
@@ -316,7 +317,10 @@ fn decode_typedef_ref<'a>(cur: &mut Cursor<'a>, limits: &Limits) -> Result<TypeD
 // ---------------------------------------------------------------------------
 #[derive(Clone, Copy)]
 pub(crate) enum SchemaView<'a> {
-	Borrowed(&'a SchemaTableRef<'a>),
+	Borrowed(
+		&'a SchemaTableRef<'a>,
+		&'a core::cell::OnceCell<SchemaTable>,
+	),
 	Owned(&'a SchemaTable),
 }
 
@@ -472,22 +476,24 @@ impl<'a> SchemaView<'a> {
 			other => {
 				let idx = (other - builtin::FIRST_COMPOUND) as usize;
 				match self {
-					Self::Borrowed(t) => match t.types.get(idx).ok_or(Error::UnknownTypeId(id))? {
-						TypeDefRef::FixedBytes(n) => Ok(ResolvedView::FixedBytes(*n)),
-						TypeDefRef::Option(inner) => Ok(ResolvedView::Option(*inner)),
-						TypeDefRef::Seq(elem) => Ok(ResolvedView::Seq(*elem)),
-						TypeDefRef::FixedArray { elem, len } => Ok(ResolvedView::FixedArray {
-							elem: *elem,
-							len: *len,
-						}),
-						TypeDefRef::Tuple(v) => Ok(ResolvedView::Tuple(v)),
-						TypeDefRef::Map { key, value } => Ok(ResolvedView::Map {
-							key: *key,
-							value: *value,
-						}),
-						TypeDefRef::Struct(f) => Ok(ResolvedView::Struct(FieldSlice::Ref(f))),
-						TypeDefRef::Enum(v) => Ok(ResolvedView::Enum(VariantSlice::Ref(v))),
-					},
+					Self::Borrowed(t, _) => {
+						match t.types.get(idx).ok_or(Error::UnknownTypeId(id))? {
+							TypeDefRef::FixedBytes(n) => Ok(ResolvedView::FixedBytes(*n)),
+							TypeDefRef::Option(inner) => Ok(ResolvedView::Option(*inner)),
+							TypeDefRef::Seq(elem) => Ok(ResolvedView::Seq(*elem)),
+							TypeDefRef::FixedArray { elem, len } => Ok(ResolvedView::FixedArray {
+								elem: *elem,
+								len: *len,
+							}),
+							TypeDefRef::Tuple(v) => Ok(ResolvedView::Tuple(v)),
+							TypeDefRef::Map { key, value } => Ok(ResolvedView::Map {
+								key: *key,
+								value: *value,
+							}),
+							TypeDefRef::Struct(f) => Ok(ResolvedView::Struct(FieldSlice::Ref(f))),
+							TypeDefRef::Enum(v) => Ok(ResolvedView::Enum(VariantSlice::Ref(v))),
+						}
+					}
 
 					Self::Owned(t) => match t.resolve(id)? {
 						ResolvedType::Compound(TypeDef::FixedBytes(n)) => {
@@ -536,10 +542,10 @@ impl<'a> SchemaView<'a> {
 		}
 	}
 
-	fn as_owned_table(self) -> Cow<'a, SchemaTable> {
+	fn as_owned_table(self) -> &'a SchemaTable {
 		match self {
-			Self::Owned(t) => Cow::Borrowed(t),
-			Self::Borrowed(t) => Cow::Owned(t.to_owned_table()),
+			Self::Owned(t) => t,
+			Self::Borrowed(t, cache) => cache.get_or_init(|| t.to_owned_table()),
 		}
 	}
 }
@@ -682,9 +688,9 @@ impl<'a, 'c> DirectDeserializer<'a, '_, 'c> {
 
 		// General columnar sequence: decode only this sequence into a Column and stream it out.
 		let owned = self.schema.as_owned_table();
-		let mut col = empty_col_for_type(&owned, elem_ty, self.limits, self.depth + 1)?;
+		let mut col = empty_col_for_type(owned, elem_ty, self.limits, self.depth + 1)?;
 		decode_column_into(
-			&owned,
+			owned,
 			elem_ty,
 			self.cur,
 			len,
@@ -740,10 +746,10 @@ impl<'a, 'c> DirectDeserializer<'a, '_, 'c> {
 		}
 
 		let owned = self.schema.as_owned_table();
-		let mut kcol = empty_col_for_type(&owned, key_ty, self.limits, self.depth + 1)?;
-		let mut vcol = empty_col_for_type(&owned, val_ty, self.limits, self.depth + 1)?;
+		let mut kcol = empty_col_for_type(owned, key_ty, self.limits, self.depth + 1)?;
+		let mut vcol = empty_col_for_type(owned, val_ty, self.limits, self.depth + 1)?;
 		decode_column_into(
-			&owned,
+			owned,
 			key_ty,
 			self.cur,
 			len,
@@ -752,7 +758,7 @@ impl<'a, 'c> DirectDeserializer<'a, '_, 'c> {
 			self.depth + 1,
 		)?;
 		decode_column_into(
-			&owned,
+			owned,
 			val_ty,
 			self.cur,
 			len,
@@ -1089,10 +1095,10 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 				}
 
 				let owned = self.schema.as_owned_table();
-				let mut kcol = empty_col_for_type(&owned, key, self.limits, self.depth + 1)?;
-				let mut vcol = empty_col_for_type(&owned, value, self.limits, self.depth + 1)?;
+				let mut kcol = empty_col_for_type(owned, key, self.limits, self.depth + 1)?;
+				let mut vcol = empty_col_for_type(owned, value, self.limits, self.depth + 1)?;
 				decode_column_into(
-					&owned,
+					owned,
 					key,
 					self.cur,
 					len,
@@ -1101,7 +1107,7 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 					self.depth + 1,
 				)?;
 				decode_column_into(
-					&owned,
+					owned,
 					value,
 					self.cur,
 					len,
@@ -2000,8 +2006,8 @@ fn skip_row(
 
 				if is_columnar {
 					let owned = schema.as_owned_table();
-					let mut col = empty_col_for_type(&owned, elem_ty, limits, depth + 1)?;
-					decode_column_into(&owned, elem_ty, cur, len, &mut col, limits, depth + 1)?;
+					let mut col = empty_col_for_type(owned, elem_ty, limits, depth + 1)?;
+					decode_column_into(owned, elem_ty, cur, len, &mut col, limits, depth + 1)?;
 				} else {
 					for _ in 0..len {
 						skip_row(schema, elem_ty, cur, limits, depth + 1)?;
@@ -2033,10 +2039,10 @@ fn skip_row(
 
 				if is_columnar {
 					let owned = schema.as_owned_table();
-					let mut kcol = empty_col_for_type(&owned, key, limits, depth + 1)?;
-					let mut vcol = empty_col_for_type(&owned, value, limits, depth + 1)?;
-					decode_column_into(&owned, key, cur, len, &mut kcol, limits, depth + 1)?;
-					decode_column_into(&owned, value, cur, len, &mut vcol, limits, depth + 1)?;
+					let mut kcol = empty_col_for_type(owned, key, limits, depth + 1)?;
+					let mut vcol = empty_col_for_type(owned, value, limits, depth + 1)?;
+					decode_column_into(owned, key, cur, len, &mut kcol, limits, depth + 1)?;
+					decode_column_into(owned, value, cur, len, &mut vcol, limits, depth + 1)?;
 				} else {
 					for _ in 0..len {
 						skip_row(schema, key, cur, limits, depth + 1)?;

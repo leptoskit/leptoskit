@@ -1264,7 +1264,7 @@ def _apply_patch(value: Any, patch: Any) -> Any:
 
 
 def _apply_rows(value: Any, patch: dict[str, Any]) -> Any:
-    """Removes rows first, then replaces matching ids or inserts new rows."""
+    """Removes rows first, upserts rows by position, then applies sparse row modifications."""
     if not isinstance(value, list):
         return value
     remove = patch.get("remove")
@@ -1290,7 +1290,61 @@ def _apply_rows(value: Any, patch: dict[str, Any]) -> Any:
         else:
             items.insert(at, row)
 
+    modifies = patch.get("modify")
+
+    for mod in modifies if isinstance(modifies, list) else []:
+        _apply_row_modify(items, mod)
+
     return items
+
+
+def _apply_row_modify(items: list[Any], mod: Any) -> None:
+    if not isinstance(mod, dict):
+        return
+    row_id = mod.get("id")
+
+    if not isinstance(row_id, str):
+        return
+    index = next(
+        (i for i, item in enumerate(items) if isinstance(item, dict) and item.get("id") == row_id),
+        None,
+    )
+
+    if index is None:
+        return
+    row = dict(items[index])
+    unset = mod.get("unset")
+
+    if isinstance(unset, list):
+        for key in unset:
+            if isinstance(key, str):
+                row.pop(key, None)
+    changed = mod.get("set")
+
+    if isinstance(changed, dict):
+        row.update(changed)
+    deltas = mod.get("text")
+
+    if isinstance(deltas, list):
+        for delta in deltas:
+            if not isinstance(delta, dict):
+                continue
+            field = delta.get("field")
+            offset = delta.get("offset")
+            chunk = delta.get("chunk")
+
+            if (
+                isinstance(field, str)
+                and isinstance(chunk, str)
+                and isinstance(offset, int)
+                and not isinstance(offset, bool)
+                and offset >= 0
+            ):
+                existing = row.get(field)
+
+                if isinstance(existing, str) and len(existing.encode("utf-8")) == offset:
+                    row[field] = existing + chunk
+    items[index] = row
 
 
 def _wire_error(err: Any) -> LiveError:

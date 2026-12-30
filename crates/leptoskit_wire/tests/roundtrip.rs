@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 
 use leptoskit_wire::Compression;
+use leptoskit_wire::DEFAULT_SCHEMA_CACHE_ENTRIES;
 use leptoskit_wire::Error;
 use leptoskit_wire::Limits;
 use leptoskit_wire::Options;
 use leptoskit_wire::SchemaCache;
+use leptoskit_wire::extract_schema;
 use leptoskit_wire::from_bytes;
 use leptoskit_wire::from_bytes_with;
 use leptoskit_wire::to_bytes;
@@ -782,4 +784,400 @@ fn enum_variant_newtype_tuple_and_struct_interop() {
 		from_bytes::<Vec<NativeEnum>>(&sdk_col).unwrap(),
 		native_rows
 	);
+}
+
+#[test]
+fn schema_cache_default_capacity_clamping_and_clear() {
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	struct Msg {
+		id: u64,
+	}
+
+	assert_eq!(DEFAULT_SCHEMA_CACHE_ENTRIES, 512);
+	assert_eq!(SchemaCache::DEFAULT_MAX_ENTRIES, 512);
+	assert_eq!(SchemaCache::new().max_entries(), 512);
+	assert_eq!(SchemaCache::default().max_entries(), 512);
+	assert_eq!(SchemaCache::with_max_entries(0).max_entries(), 1);
+
+	let mut cache = SchemaCache::with_max_entries(4);
+	let f1 = cache.encode(&Msg { id: 1 }, Options::fast()).unwrap();
+	let f2 = cache.encode(&Msg { id: 2 }, Options::fast()).unwrap();
+	assert_eq!(cache.len(), 1);
+	assert!(f2.len() < f1.len());
+
+	cache.clear();
+	assert!(cache.is_empty());
+	assert_eq!(cache.len(), 0);
+	assert_eq!(cache.max_entries(), 4);
+
+	// After clear, the next encode re-emits a self-describing frame that a fresh receiver can decode.
+	let f3 = cache.encode(&Msg { id: 3 }, Options::fast()).unwrap();
+	assert_eq!(f3.len(), f1.len());
+	let mut fresh_rx = SchemaCache::new();
+	assert_eq!(
+		fresh_rx
+			.decode::<Msg>(&f3, &Limits::default(), false)
+			.unwrap(),
+		Msg { id: 3 }
+	);
+}
+
+#[test]
+fn schema_cache_bounded_lru_eviction_and_resync() {
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	struct Alpha {
+		a: u64,
+	}
+
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	struct Beta {
+		b: String,
+	}
+
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	struct Gamma {
+		c: bool,
+		d: i32,
+	}
+
+	let limits = Limits::default();
+	let mut tx = SchemaCache::with_max_entries(2);
+	let mut rx = SchemaCache::with_max_entries(2);
+
+	// 1. Insert Alpha and Beta: both caches hold [Alpha, Beta].
+	let a1 = tx.encode(&Alpha { a: 1 }, Options::fast()).unwrap();
+	let b1 = tx
+		.encode(&Beta { b: "one".into() }, Options::fast())
+		.unwrap();
+	assert_eq!(tx.len(), 2);
+	assert_eq!(
+		rx.decode::<Alpha>(&a1, &limits, false).unwrap(),
+		Alpha { a: 1 }
+	);
+	assert_eq!(
+		rx.decode::<Beta>(&b1, &limits, false).unwrap(),
+		Beta { b: "one".into() }
+	);
+	assert_eq!(rx.len(), 2);
+
+	// 2. Touch Alpha so Beta becomes least-recently-used: order is now [Beta, Alpha].
+	let a2 = tx.encode(&Alpha { a: 2 }, Options::fast()).unwrap();
+	assert!(a2.len() < a1.len());
+	assert_eq!(
+		rx.decode::<Alpha>(&a2, &limits, false).unwrap(),
+		Alpha { a: 2 }
+	);
+	assert_eq!(tx.len(), 2);
+	assert_eq!(rx.len(), 2);
+
+	// 3. Encode Gamma: both caches evict Beta and retain [Alpha, Gamma].
+	let g1 = tx
+		.encode(&Gamma { c: true, d: -7 }, Options::fast())
+		.unwrap();
+	assert_eq!(tx.len(), 2);
+	assert_eq!(
+		rx.decode::<Gamma>(&g1, &limits, false).unwrap(),
+		Gamma { c: true, d: -7 }
+	);
+	assert_eq!(rx.len(), 2);
+
+	// 4. Alpha is still cached (compact frame), fails on an empty cache, succeeds on rx.
+	let a3 = tx.encode(&Alpha { a: 3 }, Options::fast()).unwrap();
+	assert!(a3.len() < a1.len());
+	let mut empty_rx = SchemaCache::with_max_entries(2);
+	assert!(matches!(
+		empty_rx.decode::<Alpha>(&a3, &limits, false),
+		Err(Error::MissingExternalSchema)
+	));
+	assert_eq!(
+		rx.decode::<Alpha>(&a3, &limits, false).unwrap(),
+		Alpha { a: 3 }
+	);
+
+	// 5. Beta was evicted, so encode automatically re-emits it as self-describing;
+	//    both rx (capacity 2) and a brand-new receiver decode it cleanly.
+	let b2 = tx
+		.encode(&Beta { b: "two".into() }, Options::fast())
+		.unwrap();
+	assert_eq!(b2.len(), b1.len());
+	assert_eq!(tx.len(), 2);
+	assert_eq!(
+		rx.decode::<Beta>(&b2, &limits, false).unwrap(),
+		Beta { b: "two".into() }
+	);
+	assert_eq!(rx.len(), 2);
+	assert_eq!(
+		empty_rx.decode::<Beta>(&b2, &limits, false).unwrap(),
+		Beta { b: "two".into() }
+	);
+}
+
+#[test]
+fn schema_cache_capacity_one_alternating_schemas() {
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	struct Alpha {
+		a: u64,
+	}
+
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	struct Beta {
+		b: String,
+	}
+
+	let limits = Limits::default();
+	let mut tx1 = SchemaCache::with_max_entries(1);
+	let mut rx1 = SchemaCache::with_max_entries(1);
+	for i in 0..4u64 {
+		let fa = tx1.encode(&Alpha { a: i }, Options::fast()).unwrap();
+		assert_eq!(tx1.len(), 1);
+		assert_eq!(
+			rx1.decode::<Alpha>(&fa, &limits, false).unwrap(),
+			Alpha { a: i }
+		);
+		assert_eq!(rx1.len(), 1);
+
+		let fb = tx1
+			.encode(
+				&Beta {
+					b: format!("msg-{i}"),
+				},
+				Options::fast(),
+			)
+			.unwrap();
+		assert_eq!(tx1.len(), 1);
+		assert_eq!(
+			rx1.decode::<Beta>(&fb, &limits, false).unwrap(),
+			Beta {
+				b: format!("msg-{i}"),
+			}
+		);
+		assert_eq!(rx1.len(), 1);
+	}
+}
+
+#[test]
+fn schema_cache_insert_enforces_bound_and_recency() {
+	#[derive(Serialize, Deserialize)]
+	struct S1 {
+		x: u32,
+	}
+	#[derive(Serialize, Deserialize)]
+	struct S2 {
+		y: String,
+	}
+	#[derive(Serialize, Deserialize)]
+	struct S3 {
+		z: f64,
+	}
+
+	let s1 = extract_schema(&S1 { x: 1 }, false).unwrap();
+	let s2 = extract_schema(&S2 { y: "a".into() }, false).unwrap();
+	let s3 = extract_schema(&S3 { z: 1.5 }, false).unwrap();
+
+	let mut cache = SchemaCache::with_max_entries(2);
+	cache.insert(s1.clone());
+	cache.insert(s2);
+	assert_eq!(cache.len(), 2);
+
+	// Re-inserting s1 refreshes its recency, so inserting s3 evicts s2 instead of s1.
+	cache.insert(s1);
+	cache.insert(s3);
+	assert_eq!(cache.len(), 2);
+
+	// Encoding S1 must hit the cache (compact frame -> fails on empty receiver),
+	// whereas encoding S2 must miss and emit a self-describing frame.
+	let f_s1 = cache.encode(&S1 { x: 9 }, Options::fast()).unwrap();
+	let f_s2 = cache
+		.encode(&S2 { y: "b".into() }, Options::fast())
+		.unwrap();
+	assert_eq!(cache.len(), 2);
+
+	let mut empty = SchemaCache::new();
+	assert!(matches!(
+		empty.decode::<S1>(&f_s1, &Limits::default(), false),
+		Err(Error::MissingExternalSchema)
+	));
+	let decoded_s2: S2 = empty.decode(&f_s2, &Limits::default(), false).unwrap();
+	assert_eq!(decoded_s2.y, "b");
+}
+
+#[cfg(feature = "json")]
+#[test]
+fn serde_json_value_and_internally_tagged_flatten_roundtrip() {
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	struct Meta {
+		seq: u64,
+		note: Option<String>,
+	}
+
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	#[serde(tag = "type", rename_all = "snake_case")]
+	enum LiveEnvelope {
+		Ping,
+		Patch {
+			channel: String,
+			payload: serde_json::Value,
+			bytes: Vec<u8>,
+		},
+		Batch {
+			items: Vec<Meta>,
+		},
+		Wrapped(Meta),
+	}
+
+	#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+	struct FlattenedMsg {
+		id: u64,
+		#[serde(flatten)]
+		meta: Meta,
+		#[serde(flatten)]
+		extra: BTreeMap<String, serde_json::Value>,
+	}
+
+	let limits = Limits::default();
+	let mut tx = SchemaCache::with_max_entries(4);
+	let mut rx = SchemaCache::with_max_entries(4);
+
+	let json_values = vec![
+		serde_json::Value::Null,
+		serde_json::json!(true),
+		serde_json::json!(-42),
+		serde_json::json!(3.25),
+		serde_json::json!("hello"),
+		serde_json::json!([]),
+		serde_json::json!([1]),
+		serde_json::json!([1, "two", null, {"k": [true, 2.5]}]),
+		serde_json::json!({}),
+		serde_json::json!({"only": 1}),
+		serde_json::json!({"a": 1, "b": "two", "c": null, "d": {"nested": [1, 2, 3, 4]}}),
+	];
+
+	for val in &json_values {
+		let direct = to_bytes_with(val, Options::fast()).unwrap();
+		let back: serde_json::Value = from_bytes_with(&direct, None, &limits, false).unwrap();
+		assert_eq!(&back, val);
+
+		let cached = tx.encode(val, Options::fast()).unwrap();
+		let back_cached: serde_json::Value = rx.decode(&cached, &limits, false).unwrap();
+		assert_eq!(&back_cached, val);
+	}
+
+	let envelopes = vec![
+		LiveEnvelope::Ping,
+		LiveEnvelope::Patch {
+			channel: "todos".into(),
+			payload: serde_json::json!({"op": "replace", "items": [1, 2, 3, 4]}),
+			bytes: vec![1, 2, 3, 4, 5],
+		},
+		LiveEnvelope::Batch {
+			items: (0..6)
+				.map(|seq| Meta {
+					seq,
+					note: (seq % 2 == 0).then(|| format!("n-{seq}")),
+				})
+				.collect(),
+		},
+		LiveEnvelope::Wrapped(Meta {
+			seq: 99,
+			note: None,
+		}),
+	];
+
+	for env in &envelopes {
+		let direct = to_bytes_with(env, Options::fast()).unwrap();
+		let back: LiveEnvelope = from_bytes_with(&direct, None, &limits, false).unwrap();
+		assert_eq!(&back, env);
+
+		let cached = tx.encode(env, Options::fast()).unwrap();
+		let back_cached: LiveEnvelope = rx.decode(&cached, &limits, false).unwrap();
+		assert_eq!(&back_cached, env);
+	}
+
+	let mut extra = BTreeMap::new();
+	extra.insert("tag".into(), serde_json::json!("v1"));
+	extra.insert("count".into(), serde_json::json!(7));
+	let flattened = FlattenedMsg {
+		id: 12,
+		meta: Meta {
+			seq: 34,
+			note: Some("ok".into()),
+		},
+		extra,
+	};
+	let flat_direct = to_bytes_with(&flattened, Options::fast()).unwrap();
+	let flat_back: FlattenedMsg = from_bytes_with(&flat_direct, None, &limits, false).unwrap();
+	assert_eq!(flat_back, flattened);
+
+	let flat_cached = tx.encode(&flattened, Options::fast()).unwrap();
+	let flat_cached_back: FlattenedMsg = rx.decode(&flat_cached, &limits, false).unwrap();
+	assert_eq!(flat_cached_back, flattened);
+
+	let col_vals: Vec<serde_json::Value> = (0..10)
+		.map(|i| serde_json::json!({"i": i, "s": format!("v-{i}"), "even": i % 2 == 0}))
+		.collect();
+	let col_bytes = tx.encode(&col_vals, Options::fast()).unwrap();
+	let col_back: Vec<serde_json::Value> = rx.decode(&col_bytes, &limits, false).unwrap();
+	assert_eq!(col_back, col_vals);
+
+	assert!(tx.len() <= 4);
+	assert!(rx.len() <= 4);
+}
+
+#[test]
+fn schema_cache_json_value_omits_repeated_schema_and_recovers_after_eviction() {
+	let limits = Limits::default();
+	let mut tx = SchemaCache::with_max_entries(2);
+	let mut rx = SchemaCache::with_max_entries(2);
+
+	let make_delta = |offset: usize, chunk: &str| {
+		serde_json::json!({
+			"type": "transition",
+			"version": offset,
+			"updates": [{
+				"id": 1,
+				"patch": {
+					"remove": [],
+					"upsert": [],
+					"modify": [{
+						"id": "msg-1",
+						"text": [{
+							"field": "body",
+							"offset": offset,
+							"chunk": chunk
+						}]
+					}]
+				}
+			}]
+		})
+	};
+
+	let first_val = make_delta(0, "hello world ");
+	let second_val = make_delta(12, "next token! ");
+
+	let f1 = tx.encode_json_value(&first_val, Options::lz4()).unwrap();
+	let f2 = tx.encode_json_value(&second_val, Options::lz4()).unwrap();
+
+	assert!(
+		f2.len() < f1.len() / 2,
+		"cached schema-ref JSON frame ({} B) should be less than half of first self-describing frame ({} B)",
+		f2.len(),
+		f1.len()
+	);
+
+	assert_eq!(rx.decode_json_value(&f1, &limits).unwrap(), first_val);
+	assert_eq!(rx.decode_json_value(&f2, &limits).unwrap(), second_val);
+
+	// Evict the delta schema with two distinct schemas, then re-send delta: tx must re-emit self-describing.
+	let other_a = serde_json::json!({"alpha": 1, "flag": true});
+	let other_b = serde_json::json!({"beta": "two", "items": [{"k": 1}, {"k": 2}]});
+	let fa = tx.encode_json_value(&other_a, Options::lz4()).unwrap();
+	let fb = tx.encode_json_value(&other_b, Options::lz4()).unwrap();
+	assert_eq!(rx.decode_json_value(&fa, &limits).unwrap(), other_a);
+	assert_eq!(rx.decode_json_value(&fb, &limits).unwrap(), other_b);
+
+	let third_val = make_delta(24, "after eviction");
+	let f3 = tx.encode_json_value(&third_val, Options::lz4()).unwrap();
+	assert_eq!(rx.decode_json_value(&f3, &limits).unwrap(), third_val);
+	assert_eq!(tx.len(), 2);
+	assert_eq!(rx.len(), 2);
 }

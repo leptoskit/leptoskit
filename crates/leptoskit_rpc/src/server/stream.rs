@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
@@ -51,6 +52,34 @@ pub type Open = fn(Value, StreamOpen, StreamSink) -> BoxFuture<'static, ()>;
 
 inventory::collect!(StreamRegistration);
 
+struct StreamIndex {
+	app: HashMap<&'static str, &'static StreamRegistration>,
+	services: HashMap<&'static str, HashMap<&'static str, &'static StreamRegistration>>,
+}
+
+static STREAM_INDEX: LazyLock<StreamIndex> = LazyLock::new(|| {
+	let mut app = HashMap::new();
+	let mut services: HashMap<&'static str, HashMap<&'static str, &'static StreamRegistration>> =
+		HashMap::new();
+
+	for registration in inventory::iter::<StreamRegistration>() {
+		match registration.service {
+			None => {
+				app.entry(registration.name).or_insert(registration);
+			}
+			Some(service) => {
+				services
+					.entry(service)
+					.or_default()
+					.entry(registration.name)
+					.or_insert(registration);
+			}
+		}
+	}
+
+	StreamIndex { app, services }
+});
+
 /// The app's stream called `name`: never a service's. See
 /// [`registration_in`].
 #[must_use]
@@ -62,8 +91,13 @@ pub fn registration(name: &str) -> Option<&'static StreamRegistration> {
 /// for the app's own).
 #[must_use]
 pub fn registration_in(service: Option<&str>, name: &str) -> Option<&'static StreamRegistration> {
-	inventory::iter::<StreamRegistration>()
-		.find(|registration| registration.service == service && registration.name == name)
+	match service {
+		None => STREAM_INDEX.app.get(name).copied(),
+		Some(service) => STREAM_INDEX
+			.services
+			.get(service)
+			.and_then(|ops| ops.get(name).copied()),
+	}
 }
 
 /// Decodes the arguments of `S` and pumps it: the `open` a
@@ -222,7 +256,7 @@ impl StreamOpen {
 pub(crate) struct Frame {
 	pub(crate) stream: u32,
 	pub(crate) generation: Arc<()>,
-	pub(crate) text: String,
+	pub(crate) payload: ServerFrame,
 	pub(crate) terminal: bool,
 }
 
@@ -357,7 +391,7 @@ impl StreamSink {
 						cursor,
 					};
 
-					if !self.send(&frame).await {
+					if !self.send(frame).await {
 						return;
 					}
 				}
@@ -384,15 +418,15 @@ impl StreamSink {
 	}
 
 	async fn end(&self, reason: EndReason) {
-		self.send(&reason.frame(self.stream)).await;
+		self.send(reason.frame(self.stream)).await;
 	}
 
-	async fn send(&self, frame: &ServerFrame) -> bool {
-		let Ok(text) = serde_json::to_string(frame) else {
+	async fn send(&self, frame: ServerFrame) -> bool {
+		let Ok(size) = crate::live::json_encoded_len(&frame) else {
 			return false;
 		};
 
-		if text.len() > MAX_FRAME_BYTES {
+		if size > MAX_FRAME_BYTES {
 			let error = WireError {
 				status: 413,
 				message: format!("a stream frame may contain at most {MAX_FRAME_BYTES} bytes"),
@@ -400,24 +434,24 @@ impl StreamSink {
 				retry_after: None,
 			};
 
-			if let Ok(text) = serde_json::to_string(&EndReason::Failed(error).frame(self.stream)) {
-				let _ = self.enqueue(text, true).await;
-			}
+			let _ = self
+				.enqueue(EndReason::Failed(error).frame(self.stream), true)
+				.await;
 
 			return false;
 		}
 
-		self.enqueue(text, matches!(frame, ServerFrame::End { .. }))
-			.await
+		let terminal = matches!(frame, ServerFrame::End { .. });
+		self.enqueue(frame, terminal).await
 	}
 
-	async fn enqueue(&self, text: String, terminal: bool) -> bool {
+	async fn enqueue(&self, payload: ServerFrame, terminal: bool) -> bool {
 		let sent = self
 			.out
 			.send(Frame {
 				stream: self.stream,
 				generation: Arc::clone(&self.generation),
-				text,
+				payload,
 				terminal,
 			})
 			.await
@@ -548,9 +582,9 @@ impl StreamSet {
 		self.frames.recv().await
 	}
 
-	/// The text to send for a frame a stream produced, unless the stream
-	/// was cancelled or replaced since. A stream's last frame closes it.
-	pub(crate) fn accept(&mut self, frame: Frame) -> Option<String> {
+	/// The frame a stream produced, unless the stream was cancelled or
+	/// replaced since. A stream's last frame closes it.
+	pub(crate) fn accept(&mut self, frame: Frame) -> Option<ServerFrame> {
 		let running = self.running.get(&frame.stream)?;
 
 		if !Arc::ptr_eq(&running.generation, &frame.generation) {
@@ -561,13 +595,13 @@ impl StreamSet {
 			self.running.remove(&frame.stream);
 		}
 
-		Some(frame.text)
+		Some(frame.payload)
 	}
 
 	/// Stops every stream still running. Returns what to send: the frames
 	/// they had already produced, then an interrupted end for each that
 	/// hadn't finished.
-	pub(crate) async fn interrupt(&mut self) -> Vec<String> {
+	pub(crate) async fn interrupt(&mut self) -> Vec<ServerFrame> {
 		for running in self.running.values() {
 			running.task.abort();
 		}
@@ -576,17 +610,17 @@ impl StreamSet {
 			let _ = (&mut running.task).await;
 		}
 
-		let mut texts = Vec::new();
+		let mut frames = Vec::new();
 
 		while let Ok(frame) = self.frames.try_recv() {
-			texts.extend(self.accept(frame));
+			frames.extend(self.accept(frame));
 		}
 
 		for (stream, _) in self.running.drain() {
-			texts.extend(serde_json::to_string(&EndReason::Interrupted.frame(stream)).ok());
+			frames.push(EndReason::Interrupted.frame(stream));
 		}
 
-		texts
+		frames
 	}
 
 	/// Stops every stream, saying nothing: the connection is gone.

@@ -6,6 +6,40 @@ use std::sync::Mutex;
 use crate::*;
 
 #[derive(Default)]
+struct NetworkCounters {
+	observed: bool,
+	rx_bytes: u64,
+	tx_bytes: u64,
+	decoded_bytes: u64,
+	failovers: u64,
+	route_upgrades: u64,
+	offline_queue_depth: u64,
+	offline_queue_max_depth: u64,
+}
+
+impl NetworkCounters {
+	fn snapshot(&self) -> Option<NetworkEvidence> {
+		if !self.observed {
+			return None;
+		}
+
+		let compression_ratio = (self.rx_bytes > 0 && self.decoded_bytes > 0)
+			.then(|| self.decoded_bytes as f64 / self.rx_bytes as f64);
+
+		Some(NetworkEvidence {
+			rx_bytes: self.rx_bytes,
+			tx_bytes: self.tx_bytes,
+			decoded_bytes: self.decoded_bytes,
+			compression_ratio,
+			failovers: self.failovers,
+			route_upgrades: self.route_upgrades,
+			offline_queue_depth: self.offline_queue_depth,
+			offline_queue_max_depth: self.offline_queue_max_depth,
+		})
+	}
+}
+
+#[derive(Default)]
 struct State {
 	series: BTreeMap<SeriesKey, VecDeque<Window>>,
 	recent: VecDeque<Correlation>,
@@ -14,6 +48,7 @@ struct State {
 	evicted: u64,
 	invalid: u64,
 	browser_rejected: u64,
+	network: NetworkCounters,
 }
 
 struct Inner {
@@ -164,21 +199,55 @@ impl Analytics {
 	/// Records overload at the public ingestion boundary without retaining its
 	/// payload.
 	pub fn reject_browser_batch(&self) {
-		let mut state = self
-			.0
+		let mut state = self.lock_state();
+		state.browser_rejected = state.browser_rejected.saturating_add(1);
+	}
+
+	/// Records aggregate wire transfer and decoded byte counts without
+	/// retaining URLs, hosts, headers, or payloads.
+	pub fn record_wire_transfer(&self, tx_bytes: u64, rx_bytes: u64, decoded_bytes: u64) {
+		let mut state = self.lock_state();
+		state.network.observed = true;
+		state.network.tx_bytes = state.network.tx_bytes.saturating_add(tx_bytes);
+		state.network.rx_bytes = state.network.rx_bytes.saturating_add(rx_bytes);
+		state.network.decoded_bytes = state.network.decoded_bytes.saturating_add(decoded_bytes);
+	}
+
+	/// Records a transport or route failover without retaining endpoint
+	/// addresses or error payloads.
+	pub fn record_route_failover(&self) {
+		let mut state = self.lock_state();
+		state.network.observed = true;
+		state.network.failovers = state.network.failovers.saturating_add(1);
+	}
+
+	/// Records a transport route upgrade without retaining endpoint addresses.
+	pub fn record_route_upgrade(&self) {
+		let mut state = self.lock_state();
+		state.network.observed = true;
+		state.network.route_upgrades = state.network.route_upgrades.saturating_add(1);
+	}
+
+	/// Records the current offline outbox queue depth and updates the
+	/// high-water mark for this process.
+	pub fn record_offline_queue_depth(&self, depth: usize) {
+		let mut state = self.lock_state();
+		let depth = depth as u64;
+		state.network.observed = true;
+		state.network.offline_queue_depth = depth;
+		state.network.offline_queue_max_depth = state.network.offline_queue_max_depth.max(depth);
+	}
+
+	fn lock_state(&self) -> std::sync::MutexGuard<'_, State> {
+		self.0
 			.state
 			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
-		state.browser_rejected = state.browser_rejected.saturating_add(1);
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
 	}
 
 	#[must_use]
 	pub fn snapshot(&self) -> Snapshot {
-		let mut state = self
-			.0
-			.state
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let mut state = self.lock_state();
 		let now = (self.0.clock)().max(state.latest);
 		state.latest = now;
 		let start = now / self.0.limits.window_seconds * self.0.limits.window_seconds;
@@ -187,6 +256,7 @@ impl Analytics {
 			host: None,
 			export: None,
 			reactive: capture_reactive_evidence(),
+			network: state.network.snapshot(),
 			format_version: 1,
 			resource: self.0.resource.clone(),
 			started_unix_seconds: self.0.started,

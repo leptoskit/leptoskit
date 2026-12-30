@@ -23,6 +23,7 @@ static FOCUS_LISTENERS: LazyLock<Listeners<bool>> = LazyLock::new(Listeners::def
 static FOCUS_DETECTED: LazyLock<ArcTrigger> = LazyLock::new(ArcTrigger::new);
 
 static ONLINE: LazyLock<ReactiveCell<bool>> = LazyLock::new(|| ReactiveCell::new(true));
+static METERED: LazyLock<ReactiveCell<bool>> = LazyLock::new(|| ReactiveCell::new(false));
 static ONLINE_LISTENERS: LazyLock<Listeners<bool>> = LazyLock::new(Listeners::default);
 static ONLINE_WAITERS: Mutex<Vec<oneshot::Sender<()>>> = Mutex::new(Vec::new());
 
@@ -96,6 +97,26 @@ impl OnlineManager {
 	#[must_use]
 	pub fn is_online_untracked() -> bool {
 		ONLINE.get_untracked()
+	}
+
+	/// Whether the active network link is metered (for example cellular or
+	/// browser data-saver mode); reactive. Defaults to `false`.
+	#[must_use]
+	pub fn is_metered() -> bool {
+		METERED.get()
+	}
+
+	/// Whether the active network link is metered, without subscribing.
+	#[must_use]
+	pub fn is_metered_untracked() -> bool {
+		METERED.get_untracked()
+	}
+
+	/// Reports whether the active network link is metered (for example from
+	/// `leptoskit_plugin_network` on native hosts or `NetworkInformation` in
+	/// the browser).
+	pub fn set_metered(metered: bool) {
+		let _ = METERED.replace_if_changed(metered);
 	}
 
 	/// Sets the network status.
