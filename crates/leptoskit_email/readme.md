@@ -30,4 +30,5 @@ Responsive, cross-client transactional HTML email components (`Html`, `Head`, `P
   - Outlook MSO ghost-table width constraints for `Container`
   - Bulletproof `Button` padding with MSO `mso-font-width` and `mso-text-raise` hair-space spacers
   - Hidden `Preview` preheader padded with spam-filter-safe zero-width characters
+- **Your brand, once**: `Brand::new("Harbor", Color::hex(0x1f5f8b))` gives light and dark colors, readable buttons, a header and a footer. `brand.email(subject)` lays out content of your own in it.
 - **Automatic plain-text fallback**: `render(&email)` produces both `html` and `text` from one component tree.
