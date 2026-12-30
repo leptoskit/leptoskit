@@ -21,7 +21,8 @@ struct Material {
 	// surface_texture, bits 8..12 TEXCOORD_1 selector, bit 16 extended PBR, bits
 	// 17 and 18 the colour of `thin` is also in base_texture, and its share in
 	// that alpha, bits 19 and 20 they are in emissive_texture, bit 21 the green of
-	// that is how thick skin is);
+	// that is how thick skin is, bits 22 and 23 specular_factor is scaled by the
+	// alpha of surface_texture or of occlusion_texture);
 	// w: alpha cutoff as bits.
 	flags: vec4<u32>,
 	// clearcoat, clearcoat_roughness, ior, specular_factor.

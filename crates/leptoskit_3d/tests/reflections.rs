@@ -132,6 +132,49 @@ fn specular_strength_scales_every_reflection() {
 	}
 }
 
+/// The alpha of glTF's `specularTexture` scales `specularFactor`, if the
+/// material reads that texture anyway. One that it does not leaves the factor.
+#[test]
+fn a_shared_texture_says_how_strongly_a_surface_reflects() {
+	const ROUGH: f32 = 0.4;
+	const FACTOR: f32 = 0.5;
+	const DIM: u8 = 102;
+	const DIMMED: f32 = FACTOR * 0.4;
+	const SHARED: &str = r#""metallicRoughnessTexture":{"index":0}"#;
+	const COVERED: &str = r#""occlusionTexture":{"index":0}"#;
+	const BESIDE: &str = r#""occlusionTexture":{"index":1}"#;
+
+	let Some(gpu) = gpu() else { return };
+	let holding = |alpha: u8| Picture::new(4, 4, |_, _| [255, 255, 0, alpha]).png();
+	let images = [holding(DIM), holding(255)];
+
+	for (surface, more, reads, strength) in [
+		("", COVERED, r#""index":0"#, DIMMED),
+		(SHARED, "", r#""index":0"#, DIMMED),
+		(SHARED, COVERED, r#""index":0"#, DIMMED),
+		(SHARED, BESIDE, r#""index":0"#, DIMMED),
+		(SHARED, BESIDE, r#""index":1"#, FACTOR),
+		("", BESIDE, r#""index":0"#, FACTOR),
+		("", COVERED, r#""index":0,"texCoord":1"#, FACTOR),
+		("", "", r#""index":0"#, FACTOR),
+	] {
+		let comma = |part: &str| if part.is_empty() { "" } else { "," };
+		let material = format!(
+			r#""pbrMetallicRoughness":{{"baseColorFactor":[0,0,0,1],"metallicFactor":0,"roughnessFactor":{ROUGH}{}{surface}}},{more}{}"extensions":{{"KHR_materials_specular":{{"specularFactor":{FACTOR},"specularTexture":{{{reads}}}}}}}"#,
+			comma(surface),
+			comma(more),
+		);
+		let textured = Card::new(4.0, 1.0, &material, &images);
+		let textured = in_every_light(gpu, &textured, 45.0);
+		let plain = in_every_light(gpu, &shiny(ROUGH, strength), 45.0);
+
+		for ((light, textured), (_, plain)) in textured.iter().zip(&plain) {
+			let most_off = textured.furthest(plain);
+			assert!(most_off <= 1, "{light}, {most_off} off: {material}");
+		}
+	}
+}
+
 /// glTF's defaults, written out, look like a material that says nothing.
 #[test]
 fn default_reflections_can_be_written_out() {

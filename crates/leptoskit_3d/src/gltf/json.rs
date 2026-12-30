@@ -249,8 +249,10 @@ impl Default for MaterialIor {
 
 #[derive(Deserialize)]
 #[serde(default, rename_all = "camelCase")]
+#[allow(clippy::struct_field_names)]
 pub struct MaterialSpecular {
 	pub specular_factor: f32,
+	pub specular_texture: Option<TextureInfo>,
 	pub specular_color_factor: [f32; 3],
 }
 
@@ -258,6 +260,7 @@ impl Default for MaterialSpecular {
 	fn default() -> Self {
 		Self {
 			specular_factor: 1.0,
+			specular_texture: None,
 			specular_color_factor: [1.0; 3],
 		}
 	}

@@ -1058,6 +1058,19 @@ fn load_materials(
 				.specular
 				.as_ref()
 				.map_or(1.0, |v| finite(v.specular_factor, 1.0).clamp(0.0, 1.0)),
+			specular_texture: ext
+				.specular
+				.as_ref()
+				.and_then(|v| v.specular_texture.as_ref())
+				.map(|t| {
+					texture_ref(
+						document,
+						t.index,
+						coordinate_set(t.tex_coord, &t.extensions),
+					)
+				})
+				.transpose()?
+				.flatten(),
 			specular_color: ext.specular.as_ref().map_or([1.0; 3], |v| {
 				v.specular_color_factor
 					.map(|c| finite(c, 1.0).clamp(0.0, 1.0))
