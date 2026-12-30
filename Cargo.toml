@@ -458,6 +458,7 @@ gallery_verify = { path = "examples/gallery/verify" }
 leptoskit_cms = { path = "crates/leptoskit_cms" }
 leptoskit_cms_macros = { path = "crates/leptoskit_cms_macros" }
 leptoskit_cms_studio = { path = "crates/leptoskit_cms_studio" }
+leptoskit_cms_templates = { path = "crates/leptoskit_cms_templates" }
 leptoskit_docs_site = { path = "docs/site" }
 
 # Distribution profile for release builds.

@@ -729,10 +729,8 @@ impl CmsConfig {
 		let mut seen_mounts: Vec<(String, String)> = Vec::new();
 
 		for (name, site) in &self.sites {
-			if let Err(reason) = Slug::parse(name) {
-				return Some(format!(
-					"cms.sites.{name}: site name must be a valid slug: {reason}"
-				));
+			if let Err(reason) = validate_slug_like("cms.sites", name) {
+				return Some(reason);
 			}
 
 			let placement_count = usize::from(site.subdomain.is_some())
