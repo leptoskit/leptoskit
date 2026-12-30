@@ -224,7 +224,8 @@ fn issue_1509_decline_accept_and_app_undo() {
 	let seen = Rc::new(RefCell::new(Vec::<(TextSelection, Arc<[u16]>)>::new()));
 	let accept = Rc::new(Cell::new(false));
 	let view_slot: Rc<RefCell<Option<TextView>>> = Rc::new(RefCell::new(None));
-	let history: Rc<RefCell<Vec<(Vec<u16>, TextSelection)>>> = Rc::new(RefCell::new(Vec::new()));
+	type Snapshot = (Vec<u16>, TextSelection);
+	let history: Rc<RefCell<Vec<Snapshot>>> = Rc::new(RefCell::new(Vec::new()));
 
 	let seen_cb = Rc::clone(&seen);
 	let accept_cb = Rc::clone(&accept);
@@ -635,16 +636,16 @@ fn window_close_veto_and_callback_retirement() {
 	assert!(fixture.window.is_open());
 
 	// Attach a second TextView and leave it attached so WM_NCDESTROY retires it.
-	let view2_token = Rc::new(());
-	let view2_weak = Rc::downgrade(&view2_token);
-	let view2 = fixture
+	let attached_token = Rc::new(());
+	let attached_weak = Rc::downgrade(&attached_token);
+	let attached_view = fixture
 		.surface
 		.backend()
 		.attach_text_view(
 			fixture.node,
 			TextViewConfig::default(),
 			Rc::new(move |_| {
-				let _ = &view2_token;
+				let _ = &attached_token;
 			}),
 		)
 		.unwrap();
@@ -662,6 +663,6 @@ fn window_close_veto_and_callback_retirement() {
 	assert!(!fixture.window.is_open());
 	assert!(fixture.window.callbacks_retired());
 	assert!(close_weak.upgrade().is_none());
-	assert!(view2.callbacks_retired());
-	assert!(view2_weak.upgrade().is_none());
+	assert!(attached_view.callbacks_retired());
+	assert!(attached_weak.upgrade().is_none());
 }
