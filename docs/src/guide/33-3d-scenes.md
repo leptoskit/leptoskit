@@ -140,9 +140,10 @@ The engine uses the mips in a KTX2 file as they are, so the tool that writes the
 
 ### Shine
 
-Two things in the file decide how much a material shines, besides its roughness:
+Three things in the file decide how much a material shines, besides its roughness:
 
 - **`specularFactor`** in `KHR_materials_specular` is how strongly it reflects the sun, lamps, and the sky. Leave it at 1 for most things. Dry earth in low sun looks glazed at 1 and dusty at about 0.03, and 0 reflects nothing.
+- **`specularTexture`** in the same extension weakens that from place to place, by its alpha. An eye needs it: brow and lid keep the sky out of its upper half. Put the alpha in the same picture as the occlusion or the metallic-roughness texture, with the same texture coordinates, because only a picture that the material shows already is read. The log says so if it is another one, and the material then shines as `specularFactor` says.
 - **`occlusionTexture`** says where the sky is hidden. It also takes reflections out of creases, so give one to anything with folds, such as a face. Without it, nostrils and lips get pale edges.
 
 Base colour and emissive textures are always read as sRGB and all others as plain numbers, as glTF says, even if the KTX2 file is labelled differently. Normal maps need only red and green, with green pointing up.

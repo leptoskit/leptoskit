@@ -263,6 +263,10 @@ pub(crate) struct Material {
 	pub ior: f32,
 	/// `KHR_materials_specular` scalar factor (default `1.0`).
 	pub specular_factor: f32,
+	/// What scales that by its alpha. Its image is only decoded if another
+	/// texture of the material shows it too: the shader has no slot for this
+	/// one alone.
+	pub specular_texture: Option<TextureRef>,
 	/// `KHR_materials_specular` linear RGB color factor (default `[1.0; 3]`).
 	pub specular_color: [f32; 3],
 	/// `KHR_materials_clearcoat` strength in `[0, 1]`.
@@ -395,6 +399,7 @@ impl Default for Material {
 			tidal: false,
 			ior: 1.5,
 			specular_factor: 1.0,
+			specular_texture: None,
 			specular_color: [1.0; 3],
 			clearcoat: 0.0,
 			clearcoat_roughness: 0.0,

@@ -149,6 +149,34 @@ impl Sheet {
 	}
 }
 
+/// The bit of the texture mask that says which texture's alpha scales how
+/// strongly `material` reflects, or 0 if none does.
+///
+/// A stage can read only so many textures, so it has to be one that the
+/// material reads anyway.
+fn strength_bit(material: &Material) -> u32 {
+	const IN_SURFACE: u32 = 1 << 22;
+	const IN_OCCLUSION: u32 = 1 << 23;
+
+	let place = |texture: TextureRef| (texture.image, texture.tex_coord);
+	let Some(strength) = material.specular_texture.map(place) else {
+		return 0;
+	};
+
+	if material.metallic_roughness_texture.map(place) == Some(strength) {
+		IN_SURFACE
+	} else if material.occlusion_texture.map(place) == Some(strength) {
+		IN_OCCLUSION
+	} else {
+		log::warn!(
+			"the material {:?} keeps its specularTexture apart from its occlusion and its \
+			 roughness, so it reflects as strongly all over as its specularFactor says",
+			material.name
+		);
+		0
+	}
+}
+
 /// How many mips of a layer's normals [`GroundUniform`] describes, enough for
 /// one 4096 texels wide.
 const GROUND_MIPS: usize = 13;
@@ -524,8 +552,11 @@ impl GpuAsset {
 				}
 			}
 
+			let strength = ground.map_or_else(|| strength_bit(material), |_| 0);
+			mask |= strength;
+
 			let extended = match ground {
-				None => material.has_extended_pbr(),
+				None => material.has_extended_pbr() || strength != 0,
 				// Ground says for itself how strongly it reflects.
 				Some(_) => Material {
 					specular_factor: 1.0,
