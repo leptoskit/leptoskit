@@ -103,6 +103,18 @@ const CONE: f32 = 0.12;
 // the light.
 const LEAST_COSINE: f32 = 0.01;
 
+// How much further towards the sun a bent surface may come than a circle of its bend
+// does. Triangles are flat where their normals bend, and 1 would show each of them.
+const BENDS: f32 = 2.5;
+
+// What bends gets less steep the further it is followed. This is how steep it still is
+// where the filter reads furthest, some six texels off, next to within one texel.
+const FURTHEST_STEEP: f32 = 0.4;
+
+// A rise in metres that no surface has within a few texels: that of a plane, which
+// nothing holds back.
+const UNBENT: f32 = 1.0e4;
+
 // The share of each cascade, at its far end, that eases into the next one, and
 // of the last that eases into light: `CASCADE_BLEND` in lighting.rs.
 const CASCADE_BLEND: f32 = 0.1;
@@ -173,9 +185,18 @@ fn in_texels(point: vec2<f32>, cascade: u32) -> vec2<f32> {
 	return (point * map.scale.xy + map.offset.xy) / lighting.shadow_extra.y - 0.5;
 }
 
+// How much nearer to the sun a bent surface comes at most, in metres, over a way of
+// `across` metres to the side. By the edge of shade a plane comes nearer by a hundred
+// times that. But what bends soon turns to face the sun: a ball comes nearer by the root
+// of 2 x its radius x `across`. Without this, a whole head was no more than the slope of
+// its own nose, and the sun came through it.
+fn rise_over(across: f32, bend: f32) -> f32 {
+	return BENDS * sqrt(2.0 * across / max(bend, 1.0e-8));
+}
+
 // Looks at four texels near a point, `base` and the next ones, for what stands
-// close, and for what stands far right over them.
-fn look_at(point: vec3<f32>, facing: vec3<f32>, cascade: u32, base: vec2<f32>) -> Look {
+// close, and for what stands far right over them. `rise` is `rise_over` a texel.
+fn look_at(point: vec3<f32>, facing: vec3<f32>, rise: f32, cascade: u32, base: vec2<f32>) -> Look {
 	let map = lighting.cascades[cascade];
 	let texel = map.scale.w;
 	let depth = point.z * map.scale.z + map.offset.z;
@@ -189,10 +210,12 @@ fn look_at(point: vec3<f32>, facing: vec3<f32>, cascade: u32, base: vec2<f32>) -
 	// Where the surface climbs toward the light from texel to texel, each is held
 	// against the surface as it is there. Where it falls, against the point: what
 	// lies below that, such as the ground at the foot of a wall, is not in its way.
-	let slope = facing.xy / max(facing.z, LEAST_COSINE) * vec2<f32>(texel, -texel);
 	let first = base - in_texels(point.xy, cascade) - facing.xy * vec2<f32>(RAISE, -RAISE);
-	let climb = slope.x * (first.x + vec4<f32>(0.0, 1.0, 1.0, 0.0))
-		+ slope.y * (first.y + vec4<f32>(1.0, 1.0, 0.0, 0.0));
+	let along = facing.x * (first.x + vec4<f32>(0.0, 1.0, 1.0, 0.0))
+		- facing.y * (first.y + vec4<f32>(1.0, 1.0, 0.0, 0.0));
+	// The line that lies on the curve of `rise_over` a texel off, and above it elsewhere:
+	// a root for each texel cost 0.1 ms more on an M4.
+	let climb = max(along * (texel / max(facing.z, LEAST_COSINE)), (along - 1.0) * (0.5 * rise));
 	let away = (around - depth) / map.scale.z - facing.z * RAISE * texel;
 	let blur = away * (lighting.shadow_extra.z / texel);
 	let is_close = clamp((FAR_BLUR + 0.5 - blur) * 2.0, vec4<f32>(0.0), vec4<f32>(1.0));
@@ -275,8 +298,9 @@ fn filter_read(reads: Filter, offset: vec2<f32>, share: f32) -> f32 {
 }
 
 // How much of the sun gets past what stands far, given its mean blur in metres:
-// eight points of a Vogel disc, which shows no grid.
-fn filter_far(point: vec3<f32>, facing: vec3<f32>, cascade: u32, last: u32, blur: f32, turn: vec2<f32>) -> f32 {
+// eight points of a Vogel disc, which shows no grid. `steepest` is the most that the
+// surface comes nearer to the sun over a texel, for each metre.
+fn filter_far(point: vec3<f32>, facing: vec3<f32>, steepest: f32, cascade: u32, last: u32, blur: f32, turn: vec2<f32>) -> f32 {
 	let least = COARSE_BLUR * vec3<f32>(
 		lighting.cascades[1].scale.w,
 		lighting.cascades[2].scale.w,
@@ -293,7 +317,8 @@ fn filter_far(point: vec3<f32>, facing: vec3<f32>, cascade: u32, last: u32, blur
 	let texels = blur / texel;
 
 	var reads: Filter;
-	reads.lean = facing.xy / max(facing.z, LEAST_COSINE) * vec2<f32>(-texel, texel) * map.scale.z;
+	let steep = min(1.0 / max(facing.z, LEAST_COSINE), FURTHEST_STEEP * steepest) * texel;
+	reads.lean = facing.xy * vec2<f32>(-steep, steep) * map.scale.z;
 	reads.at = point * map.scale.xyz + map.offset.xyz;
 	reads.at.z -= abs(reads.lean.x) + abs(reads.lean.y);
 	reads.layer = i32(layer);
@@ -376,7 +401,14 @@ fn softened_together(shade: vec4<f32>, off: vec2<f32>, corner: vec2<f32>, side: 
 // It takes derivatives, so a fragment shader has to call it where all of its
 // fragments go. Look the sun up before anything that need not come first, too:
 // on an M4, after the material's textures, it cost 0.4 ms more at 1920×1080.
-fn sun_visibility_at(pixel: vec2<f32>, phase: f32, world_position: vec3<f32>, normal: vec3<f32>, view_depth: f32) -> f32 {
+fn sun_visibility_at(
+	pixel: vec2<f32>,
+	phase: f32,
+	world_position: vec3<f32>,
+	normal: vec3<f32>,
+	bend: f32,
+	view_depth: f32,
+) -> f32 {
 	if (!SHADOW_MAPS || lighting.shadow_params.x < 0.5) {
 		return 1.0;
 	}
@@ -403,7 +435,8 @@ fn sun_visibility_at(pixel: vec2<f32>, phase: f32, world_position: vec3<f32>, no
 
 	// Close together, they read four texels each around their middle, against the
 	// depth there: with one of its own for each, their marks would show.
-	let spread = quad_mean(vec4<f32>(abs(point.xy - middle.xy), 0.0, 0.0), side);
+	let facing_it = f32(facing.z >= 0.0);
+	let spread = quad_mean(vec4<f32>(abs(point.xy - middle.xy), facing_it, 0.0), side);
 	let together = has_width && max(spread.x, spread.y) < TOGETHER * map.scale.w;
 	let own = in_texels(point.xy, cascade);
 	let aimed = own + turned(vec2<f32>(0.7071068), turn) * map.offset.w;
@@ -411,18 +444,21 @@ fn sun_visibility_at(pixel: vec2<f32>, phase: f32, world_position: vec3<f32>, no
 	let corner = place * 2.0 - 1.0;
 	let base = select(floor(aimed), center + corner, together);
 
-	// The far side of a surface is in its own shade, whatever the map says.
-	let reads = facing.z >= 0.0 && left > 0.0 && is_covered(in_cascade(point, cascade));
+	// The far side of a surface is in its own shade, whatever the map says. But by the
+	// edge of shade, a pixel that is on it still reads for the others of its four: their
+	// own texels alone can all be too far off to count.
+	let reads = spread.z > 0.0 && left > 0.0 && is_covered(in_cascade(point, cascade));
+	let rise = rise_over(map.scale.w, bend);
 	var found = Look(vec4<f32>(-1.0), 0.0, vec2<f32>(0.0));
 	if (reads) {
-		found = look_at(select(point, middle.xyz, together), facing, cascade, base);
+		found = look_at(select(point, middle.xyz, together), facing, rise, cascade, base);
 		found.far += look_around(point, cascade, last, turn, SEARCH * (1.0 + noise));
 	}
 	let weight = f32(reads);
 	let shared_look = quad_mean(vec4<f32>(found.far, found.contact, weight), side);
 	var past = 1.0;
 	if (reads && shared_look.y > 0.0) {
-		past = filter_far(point, facing, cascade, last, shared_look.x / shared_look.y, turn);
+		past = filter_far(point, facing, rise / map.scale.w, cascade, last, shared_look.x / shared_look.y, turn);
 	}
 
 	let sharp = blended(found.shade, raised(aimed, facing, found.contact) - base);
@@ -449,12 +485,12 @@ fn sun_past(point: vec3<f32>, facing: vec3<f32>, cascade: u32, last: u32) -> f32
 		let turn = quarter_turn(place);
 		if (has_width) {
 			let base = floor(own) + place * 2.0 - 1.0;
-			let found = look_at(point, facing, cascade, base);
+			let found = look_at(point, facing, UNBENT, cascade, base);
 			near += softened(found.shade, base - raised(own, facing, found.contact));
 			far += found.far + look_around(point, cascade, last, turn, SEARCH * 1.5);
 		} else {
 			let aimed = own + turned(vec2<f32>(0.7071068), turn) * radius;
-			let found = look_at(point, facing, cascade, floor(aimed));
+			let found = look_at(point, facing, UNBENT, cascade, floor(aimed));
 			near += vec2<f32>(blended(found.shade, raised(aimed, facing, found.contact) - floor(aimed)), 1.0);
 			far += found.far;
 		}
@@ -463,7 +499,7 @@ fn sun_past(point: vec3<f32>, facing: vec3<f32>, cascade: u32, last: u32) -> f32
 	if (far.y <= 0.0) {
 		return lit;
 	}
-	return min(lit, filter_far(point, facing, cascade, last, far.x / far.y, vec2<f32>(1.0, 0.0)));
+	return min(lit, filter_far(point, facing, UNBENT, cascade, last, far.x / far.y, vec2<f32>(1.0, 0.0)));
 }
 
 // How much of the sun reaches a point, from 0 to 1. Takes no material or
