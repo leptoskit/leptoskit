@@ -35,6 +35,7 @@ server = ["dep:axum", "dep:leptoskit_canvist"]
 
 [dev-dependencies]
 http-body-util = { workspace = true }
+leptoskit_canvist = { workspace = true }
 leptoskit_lint = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 

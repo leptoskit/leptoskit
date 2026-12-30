@@ -1,6 +1,6 @@
 # Dynamic content and CMS
 
-> **Current status:** `[cms]` configuration validation, the JSON schema, all four CMS static lint rules in `leptoskit lint`, the `leptoskit_cms` / `leptoskit_cms_macros` runtime crates (instant SWR + LKW v1/LZ4 snapshot caching, strict `live-only` zero-stale enforcement, Canvist-compatible `RichTextView`, `DelayedLoading` / `LoadingState`), the `cms` fast-lane benchmark suite, and local `lk cms` CLI + `cms_*` developer MCP tools are live in the workspace today (`leptoskit_cms` and `leptoskit_cms_macros` remain `publish = false` pending crates.io placeholder registration). Lazy Canvist Studio Wasm UI and the hosted LeptosKit Cloud CMS Hub are rolling out in subsequent releases.
+> **Current status:** All six CMS roadmap phases are implemented across the workspace: `[cms]` config validation and JSON schemas (`leptoskit_config`), all four pre-deploy static lint rules (`leptoskit_lint`), collaborative Canvist CRDT + visual Canvas OG card rendering (`leptoskit_canvist`), the instant-first `leptoskit_cms` / `leptoskit_cms_macros` runtime (`#[derive(cms::Slots)]`, `Document`, `Collection`, `Block`, SWR + LKW/LZ4 caching, strict `live-only` enforcement, Content Releases, search, signed previews, media pipeline, and Axum + MCP `2026-07-28` server routes), lazy-loaded `leptoskit_cms_studio` UI, official `leptoskit_cms_templates` (`blog`, `docs`, `changelog`, `landing`, `portfolio`), multi-tenant `leptoskit_cloud` / `leptoskit_cloud_cms` hub + editorial RBAC + `cms_read`/`cms_draft`/`cms_publish` token scopes, and full `lk cms`, `lk mcp`, `lk cloud self-host`, `lk cloud launch --template`, `lk cloud eject`, `lk new --template`, and `lk infra init|up` CLI ergonomics. The new workspace crates (`leptoskit_canvist`, `leptoskit_cms`, `leptoskit_cms_macros`, `leptoskit_cms_studio`, `leptoskit_cms_templates`, `leptoskit_cloud_cms`) remain `publish = false` pending crates.io placeholder reservation and trusted publishing enrollment.
 
 Hardcoding legal pages, marketing copy, hero images, or blog posts in Rust source forces a full code build and deployment every time a teammate fixes a typo or updates a privacy policy. LeptosKit CMS replaces static regions with database-backed content edited collaboratively through **Canvist** (rich text, inline Ink drawings, and visual Canvist Canvas scenes) or by AI agents over **CLI and MCP**, while keeping compile-time Rust safety and zero editor Wasm on public pages.
 
@@ -8,7 +8,7 @@ Hardcoding legal pages, marketing copy, hero images, or blog posts in Rust sourc
 
 ### 1. Dynamic sections and legal pages on an existing app
 
-Add `[cms]` to `leptoskit.toml` so editors and AI agents can update Privacy Policy, Terms of Use, About Us copy, banners, and images without redeploying code:
+Add `[cms]` to `leptoskit.toml` (or run `lk cms add legal`) so editors and AI agents can update Privacy Policy, Terms of Use, About Us copy, banners, and images without redeploying code:
 
 ```toml
 [cms]
@@ -24,7 +24,7 @@ allow_agent_publish = false # AI agents create reviewable drafts by default
 
 ### 2. An existing app plus a blog (subdomain or path)
 
-Attach a blog (or docs, changelog, landing, or portfolio site) directly inside the same `leptoskit.toml` under `[cms.sites.<name>]`. Choose **exactly one** placement per site: `subdomain`, `domain`, or `mount`.
+Attach a blog (or docs, changelog, landing, or portfolio site) directly inside the same `leptoskit.toml` under `[cms.sites.<name>]` (or run `lk cms add blog --subdomain blog` / `lk cms add blog --mount /blog`). Choose **exactly one** placement per site: `subdomain`, `domain`, or `mount`.
 
 ```toml
 [cloud]
@@ -41,7 +41,7 @@ subdomain = "blog" # serves blog.acme.com (or use `mount = "/blog"` on the main 
 template = "blog" # built-in template ("blog" | "docs" | "changelog" | "landing" | "portfolio") or `frontend = "<name>"`
 collections = ["posts", "authors"]
 theme = "inherit" # inherits `[theme]` colors, lengths, and fonts from leptoskit.toml
-og_cards = true # auto-renders OpenGraph PNGs via Canvist headless-scene
+og_cards = true # auto-renders 1200x630 OpenGraph PNGs via Canvist CanvasArtboard
 rss = true
 sitemap = true
 llms_txt = true
@@ -49,12 +49,12 @@ llms_txt = true
 
 ### 3. A standalone blog or multi-locale content site
 
-Host a dedicated blog on LeptosKit Cloud, a self-hosted LeptosKit Cloud, or your own Linux server (`lk infra`) with localized fallback chains and automatic responsive image variants:
+Launch a zero-compile official template straight onto LeptosKit Cloud (`lk cloud launch --template blog --domain blog.example.com`) and eject to Rust source later whenever you want (`lk cloud eject blog`), or scaffold a standalone repository from day one with `lk new my_blog --template blog`:
 
 ```toml
 [cms]
 mode = "auto"
-locales = ["en", "fr"]
+locales = ["en", "fr", "de"]
 default_locale = "en"
 
 [cms.media]
@@ -69,13 +69,13 @@ stale_while_revalidate_seconds = 86400
 edge_purge = true
 
 [cms.sites.blog]
-domain = "blog.example.com"
+domain = "blog.example.com" # standalone sites use `domain` (never `mount = "/"`)
 template = "blog"
 ```
 
-## Type-safe slot enums (zero magic strings)
+## Type-safe slot enums, documents, collections, and drag-and-drop blocks
 
-Magic string keys like `cms::ImageSlot("about.office-photo")` silently drift when pages are refactored, leaving dead entries in the database or typos that only fail after deployment. LeptosKit CMS uses **typed Rust enums** deriving `cms::Slots`:
+Magic string keys like `cms::ImageSlot("about.office-photo")` silently drift when pages are refactored, leaving dead entries in the database or typos that only fail after deployment. LeptosKit CMS uses **typed Rust enums** deriving `cms::Slots`, structured structs deriving `cms::Document` / `cms::Collection`, and composable page sections deriving `cms::Block`:
 
 ```rust,ignore
 use leptoskit::prelude::*;
@@ -89,6 +89,8 @@ pub enum SiteSlots {
 	AboutOfficePhoto,
 	#[cms(key = "site.announcement")]
 	SiteAnnouncement,
+	#[cms(key = "landing.main")]
+	LandingMain,
 	#[cms(key = "home.old-banner", deprecated = "Migrate to SiteSlots::SiteAnnouncement")]
 	HomeOldBanner,
 }
@@ -114,6 +116,14 @@ pub struct BlogPost {
 	pub body: cms::RichText,
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, cms::Block)]
+#[cms(block = "hero_banner", title = "Hero Banner")]
+pub struct HeroBanner {
+	pub eyebrow: String,
+	pub headline: String,
+	pub cta_label: String,
+}
+
 #[component]
 pub fn AboutPage() -> Element {
 	View()
@@ -135,16 +145,27 @@ pub fn AboutPage() -> Element {
 						.child(cms::RichTextView(&doc.body))
 				}),
 		)
+		.child(
+			cms::Zone(SiteSlots::LandingMain)
+				.fallback(|| default_landing_sections())
+				.render(|sections| View().class("gap-10").children(sections)),
+		)
 }
 ```
+
+## Canvist collaborative editing, Canvas OG cards, and lazy Studio
+
+- **Real-time Canvist CRDT editing:** `leptoskit_canvist::CollabRoom` persists incremental `CVDL` deltas and compacted `CVSN` snapshots guarded by `DecodeLimits::relay_default()`, with live presence cursors and anchored review comments. Humans editing in Studio and AI agents patching drafts over MCP merge cleanly without clobbering each other's changes.
+- **Visual Canvas artboards and automatic OG cards:** `leptoskit_canvist::CanvasArtboard` supports `{{post.title}}` / `{{site.domain}}` template bindings, XML-safe SVG export, and deterministic `1200×630` RGBA PNG rendering (`render_og_png`) for social share cards when `og_cards = true`.
+- **Lazy-loaded Studio (`leptoskit_cms_studio`):** provides six workspace tabs — **Documents**, **Slots**, **Visual Builder**, **Content Releases**, **Media**, and **Redirects** — mounted only at `[cms].studio_path` (default `/_leptoskit/cms`) or inside the LeptosKit Cloud Console. Public readers download **0 KiB** of Canvist editor or Studio Wasm.
 
 ## Instant-first caching, live-only data, and loading states
 
 Waiting on a network round-trip before rendering page copy makes a site feel sluggish—especially on mobile or poor connections. LeptosKit CMS defaults to **instant-first rendering**:
 
-- **Default (`stale-while-revalidate` + `client_persist = true`):** published blog posts, legal pages, and marketing sections render **immediately** from SSR HTML or the persisted local snapshot cache, even on terrible internet or offline, and update silently in the background when a newer revision arrives.
-- **Never-stale data (`freshness = "live-only"`):** some values—like **live prices, inventory counts, or exchange rates**—must **never** show stale cached data because users can make decisions on outdated numbers. Mark those slots `freshness = "live-only"` (or list them in `[cms.cache].live_only_slots`) so they bypass client persistence and edge stale caches completely, and handle loading/failure with `.pending_after_ms(...)` and `.unavailable(...)`.
-- **No skeleton flash on fast loads:** LeptosKit provides `Skeleton(width, height)`, `SkeletonCircle(diameter)`, `SkeletonText(lines)`, `ActivityIndicator`, `LoadingState(label)`, and zero-JS anti-flash `DelayedLoading(delay_ms, child)`, keeping skeleton loaders as a delayed last resort rather than the default. With `stale-while-revalidate` most slots render real content immediately with zero loading state; for `live-only` slots, `[cms.cache].loading_delay_ms` (default `200`) delays showing loading chrome so fast responses never flash a skeleton.
+- **Default (`stale-while-revalidate` + `client_persist = true`):** published blog posts, legal pages, and marketing sections render **immediately** (`< 1 ms`) from SSR HTML or the persisted local `leptoskit_wire` (`LKW v1 + LZ4`) snapshot cache, even on terrible internet or offline, and update silently in the background via singleflight coalescing and `ETag` `304 Not Modified`.
+- **Never-stale data (`freshness = "live-only"`):** values like **live prices, inventory counts, or exchange rates** must **never** show stale cached data because users make decisions on outdated numbers. Mark those slots `freshness = "live-only"` (or list them in `[cms.cache].live_only_slots`) so they structurally bypass L0/L1 persistence and stale edge caches, and handle loading/failure with `.pending_after_ms(...)` and `.unavailable(...)`.
+- **No skeleton flash on fast loads:** LeptosKit provides `Skeleton(width, height)`, `SkeletonCircle(diameter)`, `SkeletonText(lines)`, `ActivityIndicator`, `LoadingState(label)`, and zero-JS anti-flash `DelayedLoading(delay_ms, child)`, keeping skeleton loaders as a delayed last resort. For `live-only` slots, `[cms.cache].loading_delay_ms` (default `200`) prevents flashing a skeleton when responses arrive quickly.
 
 ```toml
 [cms.cache]
@@ -173,20 +194,45 @@ pub fn PricingCard() -> Element {
 }
 ```
 
-## Updating content with `lk cms` and MCP (no code deploy)
+## Official templates, SEO, feeds, redirects, and media safety
 
-Manage drafts, live revisions, rollbacks, and pre-deploy slot audits directly from the CLI or any AI agent connected to `lk mcp serve`:
+`leptoskit_cms_templates` ships five official templates (`blog`, `docs`, `changelog`, `landing`, `portfolio`) that inherit `[theme]` tokens from `leptoskit.toml` and automatically emit:
+
+- Canonical `<link rel="canonical">`, localized `<link rel="alternate" hreflang="...">` + `x-default`, `X-Robots-Tag: noindex` on `*.leptoskit.app` staging/preview hosts, OpenGraph / Twitter meta tags, and JSON-LD structured data.
+- Automatic RSS 2.0 (`/rss.xml`), Atom (`/atom.xml`), JSON Feed (`/feed.json`), XML Sitemap (`/sitemap.xml`), and LLM-readable index (`/llms.txt`).
+- Automatic `301` redirects on slug renames with chain flattening and cycle rejection (`lk cms redirect add /posts/old /posts/new`).
+- Verified media uploads (`lk cms media register` / `MediaPipeline`) that check magic bytes, strip EXIF, reject SVG XSS payloads (`image/svg+xml`), serve with `X-Content-Type-Options: nosniff` + sandbox CSP, and block deleting assets still referenced by historical revisions.
+
+## Editorial roles, scoped tokens, CLI, and MCP (no code deploy)
+
+Manage drafts, atomic multi-entry Content Releases, signed previews, redirects, media, rollbacks, and environment promotions directly from `lk cms` or any AI agent connected via MCP:
 
 ```bash
-lk cms init                                                 # initialize .leptoskit/cms-store.json from [cms]
-lk cms audit --deny-warnings                                # verify [cms], typed slot enums, lint rules, and orphaned store keys
-lk cms set home.hero-title "New headline" --draft           # save a reviewable draft without changing live content
-lk cms publish home.hero-title --review-approved            # promote draft to live (enforces [cms.workflow] gates)
-lk cms rollback home.hero-title --revision 1                # instant atomic rollback to an earlier revision
-lk cms export --out cms-backup.json                         # portable JSON export for backup or self-hosted migration
+lk cms init                                                           # initialize .leptoskit/cms-store.json from [cms]
+lk cms add blog --subdomain blog                                      # add [cms.sites.blog] and scaffold src/cms_slots.rs
+lk cms audit --deny-warnings                                          # verify [cms], typed slot enums, lint rules, and orphaned store keys
+lk cms set home.hero "New headline" --draft                           # save a reviewable draft without changing live content
+lk cms create posts launch-day --title "Launch Day" --body "# Hello"  # create a structured collection document
+lk cms diff home.hero                                                 # inspect live vs pending draft changes
+lk cms preview home.hero --origin https://acme.com --ttl-seconds 3600 # mint HMAC-SHA256 signed preview URL (no-store, noindex)
+lk cms publish home.hero --review-approved                            # promote draft to live (enforces [cms.workflow] gates)
+lk cms release create q2-launch                                       # create an atomic multi-entry Content Release
+lk cms release add q2-launch home.hero "Q2 Release"                   # stage multiple coordinated changes into the release
+lk cms release schedule q2-launch --at 2027-01-15T09:00:00Z           # schedule UTC release publication
+lk cms release publish q2-launch --review-approved                    # atomically publish every staged entry
+lk cms release rollback q2-launch                                     # atomically revert every entry to pre-release revisions
+lk cms redirect add /posts/old-slug /posts/new-slug                   # add 301 redirect with cycle detection
+lk cms media register hero-photo https://cdn.example.com/hero.webp --alt "Studio" --mime-type image/webp
+lk cms promote --from staging.json --to prod.json --dry-run           # preview cross-environment content promotion
+lk cms schema check                                                   # compare typed #[derive(cms::Slots)] against stored keys
+lk cms rollback home.hero --revision 1                                # instant atomic rollback to an earlier revision
+lk cms export --out cms-backup.json                                   # portable JSON export for backup or migration
 ```
 
-AI agents connected via `lk mcp serve` or `lk mcp http` can call `cms_audit`, `cms_list`, `cms_get`, `cms_set_draft`, `cms_publish` (which fails closed when `allow_agent_publish = false`, preserving the proposed content as an `InReview` draft), and `cms_rollback`.
+- **Local developer MCP (`lk mcp serve` / `lk mcp http`):** exposes 12 CMS tools — `cms_audit`, `cms_list`, `cms_get`, `cms_set_draft`, `cms_publish` (fails closed as `InReview` when `allow_agent_publish = false`), `cms_rollback`, `cms_search`, `cms_diff`, `cms_history`, `cms_create_preview_url`, `cms_release_publish`, and `cms_redirect_add`.
+- **Hosted & embedded remote MCP `2026-07-28`:** exposed over Streamable HTTP at `POST /api/{org}/{project}/{env}/cms-mcp` on LeptosKit Cloud and `/_leptoskit/cms/mcp` on embedded/self-hosted deployments.
+- **Least-privilege editorial RBAC & tokens:** non-developer roles (`Editor`, `Author`, `Viewer`) and scoped Cloud tokens (`lk cloud token create content-bot --scope cms_draft` or `--scope cms_read` / `--scope cms_publish`) keep content agents strictly isolated from `deploy`, `secrets`, `publish`, and billing operations.
+- **Spend-cap safety:** if a Cloud organization exceeds its monthly spend cap, CMS writes return `402 Payment Required` while public reads and `/export` stay online so live sites never go dark and content can always be exported.
 
 ## Catching broken keys before deployment (`lk lint`)
 
@@ -207,10 +253,10 @@ See [Linting](23-linting.md#cms-rules) for configuration and per-line allow dire
 
 ## Deployment tracks
 
-`[cms]` works with the same configuration across every deployment track:
+`[cms]` works with the exact same `leptoskit.toml` configuration across all three deployment tracks, and `lk cms export` / `lk cms import` migrates content freely between them:
 
-- **Managed LeptosKit Cloud (`cloud.leptoskit.dev`):** runs an always-on cluster CMS Hub (`mode = "auto"` or `"cloud"`) so collaborative Canvist editing, scheduled publishes, and MCP updates keep working even while hobby apps sleep (`min = 0`).
-- **Self-hosted LeptosKit Cloud:** runs the same cluster CMS Hub on your own cluster configured via `leptoskit_cloud_platform`.
-- **One-off self-hosted servers (`lk infra`) and local dev (`lk dev`):** embeds the CMS engine in-process (`mode = "auto"` or `"embedded"`) or runs it as a `[services.cms]` sidecar (`mode = "service"`), using your app's Postgres or SQLite database.
+1. **Managed LeptosKit Cloud (`cloud.leptoskit.dev`):** runs the always-on multi-tenant cluster CMS Hub (`mode = "auto"` or `"cloud"`) so collaborative Canvist editing, scheduled Content Releases, and MCP updates keep working even while hobby apps sleep (`min = 0`). Launch official templates directly with `lk cloud launch --template blog --domain blog.example.com` and eject to Rust source anytime with `lk cloud eject blog`.
+2. **Self-hosted LeptosKit Cloud (`lk cloud self-host`):** run the exact same control plane, workers, notifications hub, and CMS Hub on your own Hetzner Cloud or SSH Linux box. Generate a validated `cloud-platform.toml` with `lk cloud self-host init --preset single-box` (`single-box`, `growth`, or `existing-ssh`), inspect the deployment plan with `lk cloud self-host up --dry-run`, and point apps at your instance via `[cloud].url`.
+3. **One-off self-hosted servers (`lk infra`) and local dev (`lk dev`):** scaffold a Hetzner or DigitalOcean deployment with optional built-in plugins via `lk infra init --provider hetzner --domain app.example.com --plugins cms,apm,cache`, review the plan with `lk infra up --dry-run` (preserving OpenTofu saved-plan checks), and run the CMS engine embedded in-process (`mode = "auto"` / `"embedded"`) or as a sidecar (`mode = "service"`).
 
 See [Choosing how to deploy](39-choosing-how-to-deploy.md) and [LeptosKit Cloud](41-leptoskit-cloud.md) for deployment details.
