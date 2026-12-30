@@ -1033,10 +1033,54 @@ fn is_managed_conflict(detail: &str) -> bool {
 	const PREFIXES: [&str; 2] = ["never became ready: the cluster: ", "the cluster: "];
 
 	let detail = detail.trim().trim_end_matches('.');
-
-	PREFIXES
+	let Some(error) = PREFIXES
 		.iter()
-		.any(|prefix| detail.strip_prefix(prefix) == Some(CONFLICT))
+		.find_map(|prefix| detail.strip_prefix(prefix))
+	else {
+		return false;
+	};
+
+	error == CONFLICT || is_named_conflict(error)
+}
+
+/// Whether `error` is one of the runtime's named conflicts: an ASCII-letter
+/// object kind and name with one of its fixed reasons. Unrecognized error
+/// prose is left to the app startup path.
+fn is_named_conflict(error: &str) -> bool {
+	if error
+		== "an object of the environment is in conflict: it was changed at the same moment; \
+		    try again"
+	{
+		return true;
+	}
+
+	let Some((object, reason)) = error.split_once(" is in conflict: ") else {
+		return false;
+	};
+	let Some((kind, name)) = object.split_once('/') else {
+		return false;
+	};
+
+	!kind.is_empty()
+		&& kind.chars().all(|c| c.is_ascii_alphabetic())
+		&& !name.is_empty()
+		&& name
+			.chars()
+			.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+		&& is_conflict_reason(reason)
+}
+
+/// The stable reasons the runtime's named conflicts carry.
+fn is_conflict_reason(reason: &str) -> bool {
+	const OWNERSHIP: &str = "something else set fields this release sets too: ";
+
+	matches!(
+		reason,
+		"it was changed while the release was applied; deploy again"
+			| "it is at zero replicas, and something other than the runtime decides how many it has"
+	) || reason
+		.strip_prefix(OWNERSHIP)
+		.is_some_and(|fields| !fields.trim().is_empty())
 }
 
 pub(super) fn failed_text(
@@ -1800,6 +1844,8 @@ mod tests {
 			"rollback",
 			"roll back",
 			"reconcile",
+			"Undo",
+			"kubectl",
 			"patch",
 			"secret",
 		] {
@@ -1919,6 +1965,138 @@ mod tests {
 			)],
 		);
 		assert!(!build.contains("Cloud rollout conflict"), "{build}");
+	}
+
+	#[test]
+	fn managed_rollout_conflict_recognizes_named_conflicts_without_leaking_details() {
+		use leptoskit_cloud::deployment::Blocker;
+		use leptoskit_cloud::deployment::Stage;
+
+		let render = |lines: &[deployments::Line]| {
+			failed_text(
+				15,
+				Stage::RollingOut,
+				Blocker::NotReady,
+				lines,
+				"production",
+				"",
+				&Standing {
+					serving: Some(true),
+					roll_back: true,
+					at_cap: None,
+				},
+			)
+		};
+
+		let ownership = "never became ready: the cluster: Deployment/app is in conflict: something \
+		 else set fields this release sets too: `.spec.template.spec.containers[name=\"app\"].image` \
+		 belongs to `kubectl-edit`, `.spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value` \
+		 belongs to `kubectl-edit`. Undo that change on the cluster, then deploy again";
+		let out = render(&[
+			failed_server_line(ownership),
+			deployments::Line {
+				kind: deployments::LineKind::Migrations,
+				title: "Migrations".to_owned(),
+				detail: "the new server may have applied them before it stopped".to_owned(),
+				stamp: deployments::Stamp::Failed,
+				stamped_at: None,
+				steps: Vec::new(),
+			},
+		]);
+		assert!(
+			out.starts_with("Deployment #15 failed while rolling out: a Cloud rollout conflict.")
+		);
+		assert!(!out.contains("Undo"), "{out}");
+		assert!(!out.contains(".spec"), "{out}");
+		assert!(!out.contains("kubectl-edit"), "{out}");
+		assert!(!out.contains("deploy again"), "{out}");
+		assert!(!out.contains("lk cloud rollback"), "{out}");
+		assert!(
+			out.contains("  Migrations: the new server may have applied them before it stopped."),
+			"{out}"
+		);
+
+		let long = format!(
+			"never became ready: the cluster: Deployment/app is in conflict: something else set \
+			 fields this release sets too: {}",
+			"`.spec.template.spec.containers[name=\"app\"].env[name=\"TOKEN\"]` belongs to \
+			 `kubectl-edit`, "
+				.repeat(8)
+		);
+		let truncated = format!("{}…", long.get(..500).unwrap());
+		assert!(!truncated.contains("Undo"), "{truncated}");
+		let out = render(&[failed_server_line(&truncated)]);
+		assert!(
+			out.starts_with("Deployment #15 failed while rolling out: a Cloud rollout conflict."),
+			"{truncated}\n{out}"
+		);
+		assert!(!out.contains("kubectl-edit"), "{truncated}\n{out}");
+		assert!(!out.contains("lk cloud rollback"), "{truncated}\n{out}");
+
+		for detail in [
+			"never became ready: the cluster: Deployment/app is in conflict: it was changed while \
+			 the release was applied; deploy again",
+			"the cluster: Secret/app-secrets is in conflict: something else set fields this release \
+			 sets too: `.data.DATABASE_URL` belongs to `kubectl-patch`. Undo that change on the \
+			 cluster, then deploy again.",
+			"never became ready: the cluster: Deployment/app is in conflict: it is at zero \
+			 replicas, and something other than the runtime decides how many it has",
+			"never became ready: the cluster: an object of the environment is in conflict: it was \
+			 changed at the same moment; try again",
+		] {
+			let out = render(&[failed_server_line(detail)]);
+			assert!(
+				out.starts_with(
+					"Deployment #15 failed while rolling out: a Cloud rollout conflict."
+				),
+				"{detail}\n{out}"
+			);
+			assert!(!out.contains("Undo"), "{detail}\n{out}");
+			assert!(!out.contains("kubectl"), "{detail}\n{out}");
+			assert!(!out.contains("lk cloud rollback"), "{detail}\n{out}");
+		}
+	}
+
+	#[test]
+	fn named_conflict_lookalikes_keep_app_startup_advice() {
+		use leptoskit_cloud::deployment::Blocker;
+		use leptoskit_cloud::deployment::Stage;
+
+		for detail in [
+			"never became ready: CrashLoopBackOff: Deployment/app is in conflict: something else set \
+			 fields this release sets too: `.spec.replicas` belongs to `kubectl-edit`. Undo that \
+			 change on the cluster, then deploy again",
+			"never became ready: the cluster: Deployment/app is in conflict: app exited with code 1",
+			"never became ready: the cluster: Deployment/app is in conflict: it was changed while \
+			 the release was applied; deploy again and tell the app",
+			"never became ready: the cluster: Deployment2/app is in conflict: it was changed while \
+			 the release was applied; deploy again",
+			"never became ready: the cluster: Deployment is in conflict: it was changed while the \
+			 release was applied; deploy again",
+			"never became ready: the cluster: Deployment/app is in conflict: something else set \
+			 fields this release sets too: ",
+		] {
+			let out = failed_text(
+				15,
+				Stage::RollingOut,
+				Blocker::NotReady,
+				&[failed_server_line(detail)],
+				"production",
+				"",
+				&Standing {
+					serving: Some(true),
+					roll_back: true,
+					at_cap: None,
+				},
+			);
+			assert!(!out.contains("Cloud rollout conflict"), "{detail}\n{out}");
+			assert!(
+				out.contains("See what the app printed as it started"),
+				"{detail}\n{out}"
+			);
+			assert!(out.contains("Fix it, then deploy again"), "{detail}\n{out}");
+			assert!(out.contains("lk cloud rollback"), "{detail}\n{out}");
+		}
 	}
 
 	#[test]
