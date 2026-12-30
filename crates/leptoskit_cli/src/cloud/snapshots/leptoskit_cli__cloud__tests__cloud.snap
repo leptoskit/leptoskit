@@ -7,7 +7,9 @@ Primary managed hosting track (LeptosKit Cloud): login, launch, deploy, status, 
 Usage: cloud [OPTIONS] <COMMAND>
 
 Commands:
-  launch         Creates & links a cloud project if needed, previews cost, and ships the first deployment
+  launch         Creates & links a cloud project if needed, previews cost, and ships the first deployment. Pass `--template <blog|docs|changelog|landing|portfolio>` to launch an official CMS site directly with zero Rust compile time
+  self-host      Generates and orchestrates your own self-hosted LeptosKit Cloud instance (`init` writes `cloud-platform.toml`; `up` plans or runs the rollout)
+  eject          Ejects a template-backed CMS site (`blog`, `docs`, `changelog`, `landing`, `portfolio`) into an editable local Rust + `leptoskit.toml` workspace while preserving your CMS space binding
   deploy         Packs, uploads, and deploys the current project to LeptosKit Cloud
   status         Shows the observed status, hostname, and process readiness of an environment
   logs           Reads recent runtime logs for an environment (pass `--follow` to stream)
