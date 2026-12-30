@@ -45,6 +45,8 @@ use crate::lighting::ShadowPlan;
 use crate::morph_sums::MorphSource;
 use crate::morph_sums::MorphSums;
 use crate::post::HdrPostProcessor;
+use crate::probes::gpu::ProbesUniform;
+use crate::probes::gpu::SceneProbes;
 use crate::protocol::Backdrop;
 use crate::protocol::Blend;
 use crate::protocol::EnvironmentProbe;
@@ -341,6 +343,7 @@ pub(crate) struct GlobalsUniform {
 	/// The haze that the clear air close by would have.
 	clear_air: f32,
 	_padding: [f32; 2],
+	probes: ProbesUniform,
 }
 
 /// A view's style, as the shader's `style`, `shade`, `ink`, `ink_noise`,
@@ -1644,6 +1647,7 @@ impl FrameScratch {
 				double_sided: material.double_sided,
 				mirrored,
 				covers_samples: false,
+				probes: false,
 			},
 			asset: part.slot,
 			material: primitive.material,
@@ -1800,6 +1804,8 @@ pub struct Renderer {
 	environment: Option<Arc<BakedEnvironment>>,
 	/// The scene's sky, while it has one.
 	sky: Option<SceneSky>,
+	/// How much of the sky is seen, while there is a sky and the scene knows.
+	probes: Option<SceneProbes>,
 	rdg_pool: TransientTexturePool,
 	last_profile: FrameProfile,
 	timestamp_profiler: Option<GpuTimestampProfiler>,
@@ -1875,6 +1881,7 @@ impl Renderer {
 			stats: FrameStats::default(),
 			environment: None,
 			sky: None,
+			probes: None,
 			rdg_pool: TransientTexturePool::new(),
 			last_profile: FrameProfile::default(),
 			timestamp_profiler: None,
@@ -2303,10 +2310,11 @@ impl Renderer {
 		// samples would count twice.
 		let covers_samples = samples > 1 && self.hides_all(target);
 		let styled = has_style(&self.world);
+		let probes = self.probes.is_some();
 		let FrameScratch { draws, assets, .. } = &mut self.scratch;
 
 		for draw in draws {
-			draw.variant = draw.variant.styled(styled);
+			draw.variant = draw.variant.in_scene(styled, probes);
 			draw.variant.covers_samples = covers_samples && draw.is_masked(assets);
 		}
 
@@ -2815,6 +2823,7 @@ impl Renderer {
 	fn update_sky(&mut self, encoder: &mut wgpu::CommandEncoder) {
 		let Some(wanted) = &self.world.settings.sky else {
 			if self.sky.take().is_some() {
+				self.probes = None;
 				self.data_gen = self.data_gen.wrapping_add(1);
 			}
 
@@ -2827,8 +2836,33 @@ impl Renderer {
 			self.data_gen = self.data_gen.wrapping_add(1);
 		}
 
+		let mut wanted = *wanted;
+
+		if self.world.light_probes.is_some() && !has_style(&self.world) {
+			// What comes from below is no longer the open ground's light.
+			wanted.ground = [0.0; 3];
+		}
+
 		if let Some(sky) = &mut self.sky {
-			sky.update(self.gpu.queue(), encoder, wanted, self.frames);
+			sky.update(self.gpu.queue(), encoder, &wanted, self.frames);
+		}
+
+		self.update_probes();
+	}
+
+	/// Keeps the probes in step with the scene's, and with its sky.
+	fn update_probes(&mut self) {
+		let wanted = self.world.light_probes.as_ref();
+		let shown = self.probes.as_ref().map(|probes| &probes.source);
+
+		if shown.map(Arc::as_ptr) != wanted.map(Arc::as_ptr) {
+			let (device, queue) = (self.gpu.device(), self.gpu.queue());
+			self.probes = wanted.map(|probes| SceneProbes::new(device, queue, probes));
+			self.data_gen = self.data_gen.wrapping_add(1);
+		}
+
+		if let (Some(probes), Some(sky)) = (&mut self.probes, &self.sky) {
+			probes.update(self.gpu.queue(), sky.light.as_mapped());
 		}
 	}
 
@@ -2893,6 +2927,11 @@ impl Renderer {
 		} as f32;
 		let sky_uniform = sky.map(SkyLight::drawn).unwrap_or_default();
 		let air = sky.map_or([0.0, 1.0, 0.0, 0.0], SkyLight::air);
+		let probes = self
+			.probes
+			.as_ref()
+			.map(|probes| probes.uniform)
+			.unwrap_or_default();
 		let encode_param = if is_hdr {
 			-1.0
 		} else if scene_format.is_srgb() {
@@ -2943,6 +2982,7 @@ impl Renderer {
 				pattern: phase,
 				clear_air: sky.map_or(0.0, SkyLight::clear_air),
 				_padding: [0.0; 2],
+				probes,
 			};
 
 			let start = index * GLOBALS_STRIDE as usize;
@@ -3038,6 +3078,13 @@ impl Renderer {
 		};
 		// Only a sky has haze, so without one any texture will do.
 		let air_view = self.sky.as_ref().map_or(&self.shared.white, SceneSky::air);
+		let no_probes = &self.shared.no_probes;
+		let (probe_index, probe_light) = self
+			.probes
+			.as_ref()
+			.map_or((&no_probes.index, &no_probes.light), |probes| {
+				(&probes.index, &probes.light)
+			});
 		let (layout, size) = if multiview {
 			(
 				&self.shared.multiview(self.gpu.device()).globals_layout,
@@ -3083,6 +3130,14 @@ impl Renderer {
 					wgpu::BindGroupEntry {
 						binding: 5,
 						resource: wgpu::BindingResource::TextureView(air_view),
+					},
+					wgpu::BindGroupEntry {
+						binding: 6,
+						resource: wgpu::BindingResource::TextureView(probe_index),
+					},
+					wgpu::BindGroupEntry {
+						binding: 7,
+						resource: wgpu::BindingResource::TextureView(probe_light),
 					},
 				],
 			})

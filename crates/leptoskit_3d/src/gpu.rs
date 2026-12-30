@@ -17,6 +17,7 @@ use std::sync::atomic::Ordering;
 use crate::asset::Asset;
 use crate::asset::Material;
 use crate::environment;
+use crate::probes::gpu::NoProbes;
 use crate::shader::MeshShader;
 use crate::shader::SurfaceKind;
 use crate::sky::SkyShared;
@@ -356,7 +357,7 @@ impl MeshClass {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[allow(
 	clippy::struct_excessive_bools,
-	reason = "five orthogonal pipeline flags"
+	reason = "six orthogonal pipeline flags"
 )]
 pub(crate) struct Variant {
 	pub class: MeshClass,
@@ -367,13 +368,16 @@ pub(crate) struct Variant {
 	/// Whether it covers a share of a pixel's samples, where a texture cuts it
 	/// out. Otherwise it covers all of a pixel or nothing.
 	pub covers_samples: bool,
+	/// Whether the scene has probes that say how much of the sky a place sees.
+	pub probes: bool,
 }
 
 impl Variant {
 	/// How many variants a set has. Each class has one set for what covers whole
-	/// pixels and one for what covers samples.
+	/// pixels and one for what covers samples, and both again for scenes with
+	/// probes.
 	const IN_SET: usize = 16;
-	const SETS: usize = MeshClass::ALL.len() * 2;
+	const SETS: usize = MeshClass::ALL.len() * 4;
 
 	/// The one of `class` for a mesh with nothing special about it.
 	pub fn simplest(class: MeshClass) -> Self {
@@ -384,6 +388,7 @@ impl Variant {
 			double_sided: false,
 			mirrored: false,
 			covers_samples: false,
+			probes: false,
 		}
 	}
 
@@ -396,17 +401,24 @@ impl Variant {
 			double_sided: flags & 2 != 0,
 			mirrored: flags & 1 != 0,
 			covers_samples: false,
+			probes: false,
 		})
 	}
 
-	/// The one that draws the same in a scene that has a style, or none.
-	pub fn styled(self, styled: bool) -> Self {
+	/// The one that draws the same in another scene: one that has a style, or
+	/// none, and probes, or none. A style's light is flat, and has no use for
+	/// probes.
+	pub fn in_scene(self, styled: bool, probes: bool) -> Self {
 		let class = if styled {
 			self.class.full()
 		} else {
 			self.class
 		};
-		Self { class, ..self }
+		Self {
+			class,
+			probes: probes && !styled,
+			..self
+		}
 	}
 
 	/// The constant that tells the shader what it has in it.
@@ -416,21 +428,28 @@ impl Variant {
 	/// it has for a new one, and compiles it again.
 	pub fn parts(self) -> (&'static str, f64) {
 		const COVERS_SAMPLES: u32 = 8;
+		const PROBES: u32 = 64;
 		let covers = u32::from(self.covers_samples) * COVERS_SAMPLES;
-		("PARTS", f64::from(self.class.parts() | covers))
+		let probes = u32::from(self.probes) * PROBES;
+		("PARTS", f64::from(self.class.parts() | covers | probes))
 	}
 
 	/// The place of its set among all sets.
 	fn set(self) -> usize {
-		self.class as usize * 2 + usize::from(self.covers_samples)
+		let flags = [self.probes, self.covers_samples];
+		flags.into_iter().fold(self.class as usize, with_flag)
 	}
 
 	/// Its place among all variants.
 	fn index(self) -> usize {
 		let flags = [self.skinned, self.blend, self.double_sided, self.mirrored];
-		let index = |index, flag| index * 2 + usize::from(flag);
-		flags.into_iter().fold(self.set(), index)
+		flags.into_iter().fold(self.set(), with_flag)
 	}
+}
+
+/// `index` with one more digit, in twos.
+fn with_flag(index: usize, flag: bool) -> usize {
+	index * 2 + usize::from(flag)
 }
 
 fn buffer_layout<T>(
@@ -515,7 +534,7 @@ fn color_target(format: wgpu::TextureFormat, blend: bool) -> [Option<wgpu::Color
 /// and optional hardware stereo multiview mask.
 pub(crate) struct Pipelines {
 	/// By [`Variant::index`], compiled by [`Shared::compile_mesh`].
-	meshes: [OnceLock<wgpu::RenderPipeline>; Variant::SETS * Variant::IN_SET],
+	meshes: Box<[OnceLock<wgpu::RenderPipeline>]>,
 	/// The sets that a thread is on, or was, by [`Variant::set`].
 	started: [AtomicBool; Variant::SETS],
 	pub shadow: wgpu::RenderPipeline,
@@ -552,15 +571,20 @@ impl Pipelines {
 
 	/// The pipeline that draws `variant`, or one that stands in while that is
 	/// compiled, if there is any. One that covers whole pixels has rougher edges,
-	/// but draws the same surface.
+	/// but draws the same surface. One without probes has too much of the sky's
+	/// light, and comes last.
 	pub fn mesh(&self, variant: Variant) -> Option<&wgpu::RenderPipeline> {
 		let classes = std::iter::once(&variant.class).chain(variant.class.stand_ins());
-		classes
-			.flat_map(|class| {
-				[variant.covers_samples, false].map(|covers_samples| Variant {
-					class: *class,
-					covers_samples,
-					..variant
+		[variant.probes, false]
+			.into_iter()
+			.flat_map(|probes| {
+				classes.clone().flat_map(move |class| {
+					[variant.covers_samples, false].map(|covers_samples| Variant {
+						class: *class,
+						covers_samples,
+						probes,
+						..variant
+					})
 				})
 			})
 			.find_map(|variant| self.meshes[variant.index()].get())
@@ -581,6 +605,7 @@ impl Pipelines {
 			for variant in Variant::all(first.class) {
 				let variant = Variant {
 					covers_samples: first.covers_samples,
+					probes: first.probes,
 					..variant
 				};
 
@@ -833,6 +858,7 @@ pub(crate) struct Shared {
 	pub linear_sampler: wgpu::Sampler,
 	pub white: wgpu::TextureView,
 	pub no_occlusion: wgpu::TextureView,
+	pub no_probes: NoProbes,
 	pub no_morphs: wgpu::BindGroup,
 	pub no_morphs_view: wgpu::TextureView,
 	pipelines: Mutex<HashMap<PipelineKey, Arc<Pipelines>>>,
@@ -1068,6 +1094,8 @@ impl Shared {
 				texture_entry(3, S::VERTEX | S::FRAGMENT, unfiltered, D::D2),
 				texture_entry(4, S::FRAGMENT, unfiltered, D::D2),
 				texture_entry(5, S::FRAGMENT, filtered, D::D2),
+				texture_entry(6, S::FRAGMENT, T::Uint, D::D3),
+				texture_entry(7, S::FRAGMENT, filtered, D::D3),
 			],
 		});
 		let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1166,6 +1194,7 @@ impl Shared {
 				wgpu::TextureFormat::R32Float,
 				&0.0_f32.to_le_bytes(),
 			),
+			no_probes: NoProbes::new(device),
 			no_morphs,
 			no_morphs_view: no_morph_texture,
 			globals_layout,
@@ -1307,6 +1336,8 @@ impl Shared {
 						texture_entry(3, S::VERTEX | S::FRAGMENT, unfiltered, D::D2),
 						texture_entry(4, S::FRAGMENT, unfiltered, D::D2),
 						texture_entry(5, S::FRAGMENT, filtered, D::D2),
+						texture_entry(6, S::FRAGMENT, T::Uint, D::D3),
+						texture_entry(7, S::FRAGMENT, filtered, D::D3),
 					],
 				});
 			let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1554,7 +1585,9 @@ impl Shared {
 			knockouts: OnceLock::new(),
 			knockouts_solid: OnceLock::new(),
 			sky: OnceLock::new(),
-			meshes: [const { OnceLock::new() }; Variant::SETS * Variant::IN_SET],
+			meshes: (0..Variant::SETS * Variant::IN_SET)
+				.map(|_| OnceLock::new())
+				.collect(),
 			started: [const { AtomicBool::new(false) }; Variant::SETS],
 			shadow: self.shadow_pipeline(device, format, multisample, stencil, multiview_mask),
 			background: self.background_pipeline(
@@ -2065,12 +2098,15 @@ mod tests {
 		use super::Variant;
 
 		let variants = MeshClass::ALL.into_iter().flat_map(|class| {
-			[false, true].into_iter().flat_map(move |covers_samples| {
-				Variant::all(class).map(move |variant| Variant {
-					covers_samples,
-					..variant
+			[(false, false), (false, true), (true, false), (true, true)]
+				.into_iter()
+				.flat_map(move |(probes, covers_samples)| {
+					Variant::all(class).map(move |variant| Variant {
+						covers_samples,
+						probes,
+						..variant
+					})
 				})
-			})
 		});
 		assert!(
 			variants

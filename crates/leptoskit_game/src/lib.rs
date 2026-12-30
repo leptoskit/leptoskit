@@ -211,6 +211,7 @@ pub use render3d::DirectionalLight3d;
 pub use render3d::GameRenderer3d;
 #[cfg(not(target_arch = "wasm32"))]
 pub use render3d::GameSession;
+pub use render3d::LightProbes3d;
 pub use render3d::Mesh3d;
 pub use render3d::PointLight3d;
 pub use render3d::Render3dSettings;

@@ -39,7 +39,9 @@ impl Renderer {
 	/// still loading. A `capture` is drawn once and kept, so it waits, as a still
 	/// does.
 	pub(super) fn compile_meshes(&mut self, pipelines: &Arc<Pipelines>, capture: bool) -> bool {
-		let usual = usual_classes(has_style(&self.world));
+		let styled = has_style(&self.world);
+		let usual = usual_classes(styled);
+		let probes = self.probes.is_some();
 		let is_new = pipelines.is_new();
 		let is_kept = capture || self.still;
 		let waits = is_kept || is_new || self.frames == 0;
@@ -76,11 +78,13 @@ impl Renderer {
 
 		if !waits {
 			for class in usual {
-				pipelines.start(&self.gpu, Variant::simplest(*class));
+				let first = Variant::simplest(*class).in_scene(styled, probes);
+				pipelines.start(&self.gpu, first);
 			}
 		} else if is_new && !is_kept && self.scratch.draws.is_empty() {
 			// The models are still loading. The first to come in finds these.
 			for variant in Variant::all(usual[0]) {
+				let variant = variant.in_scene(styled, probes);
 				self.shared
 					.compile_mesh(self.gpu.device(), pipelines, variant);
 			}
@@ -96,10 +100,15 @@ impl Renderer {
 	/// The variants that the next frame is likely to draw.
 	pub(super) fn expected_meshes(&self) -> Vec<Variant> {
 		let styled = has_style(&self.world);
+		let probes = self.probes.is_some();
 		let mut expected: Vec<Variant> = Variant::all(usual_classes(styled)[0]).collect();
 		// These are the last frame's, which may have had another style.
-		let draws = self.scratch.draws.iter();
-		expected.extend(draws.map(|draw| draw.variant.styled(styled)));
+		expected.extend(self.scratch.draws.iter().map(|draw| draw.variant));
+
+		for variant in &mut expected {
+			*variant = variant.in_scene(styled, probes);
+		}
+
 		expected.sort_unstable();
 		expected.dedup();
 		expected

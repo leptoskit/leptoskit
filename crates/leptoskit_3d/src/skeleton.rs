@@ -289,7 +289,7 @@ impl Asset {
 	}
 
 	/// The matrix from each part's space to the model's, at rest.
-	fn rest_matrices(&self) -> Vec<Mat4> {
+	pub(crate) fn rest_matrices(&self) -> Vec<Mat4> {
 		let mut matrices = vec![Mat4::IDENTITY; self.nodes.len()];
 		let mut ahead: Vec<(usize, Mat4)> = self
 			.roots

@@ -57,6 +57,21 @@ struct Globals {
 	// The haze that the clear air close by would have: its density times how far
 	// from the viewer it starts.
 	clear_air: f32,
+	probes: Probes,
+}
+
+// The scene's light probes, which `probes.wgsl` reads. All zeroes without any.
+struct Probes {
+	// xyz: where bricks of probes are measured from.
+	origin: vec4<f32>,
+	// xyz: the first cell of their index, counted from there.
+	first: vec4<f32>,
+	// xyz: its last cell, counted from the first.
+	last: vec4<f32>,
+	// xyz: one over the size of the light's texture.
+	texel: vec4<f32>,
+	// The open sky's light, as `sky_share_at` gives it.
+	open: vec4<f32>,
 }
 
 // Whether a height is under water: 0 above it and in a scene without any, 1

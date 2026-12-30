@@ -6,7 +6,7 @@
 // chooses. Code that is compiled in slows a frame down even where it never runs,
 // so what only some scenes or materials use goes behind a bit of this.
 // 1: `LAYERS`, 2: `STYLES`, 4: `TIDAL`, 8: `COVERS_SAMPLES`, 16: `THIN`,
-// 32: `SKIN`.
+// 32: `SKIN`, 64: `PROBES`.
 override PARTS: u32 = 3u;
 
 struct Material {

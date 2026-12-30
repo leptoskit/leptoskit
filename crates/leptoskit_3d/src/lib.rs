@@ -80,6 +80,8 @@ mod morph_sums;
 #[cfg(feature = "renderer")]
 mod post;
 #[cfg(feature = "renderer")]
+mod probes;
+#[cfg(feature = "renderer")]
 pub mod procedural;
 #[cfg(feature = "renderer")]
 mod raycast;
@@ -260,6 +262,14 @@ pub use pointer::PointerPhase;
 pub use post::local_exposure_shader_source;
 #[cfg(feature = "renderer")]
 pub use post::post_shader_source;
+#[cfg(feature = "renderer")]
+pub use probes::LightProbes;
+#[cfg(feature = "renderer")]
+pub use probes::ProbeSettings;
+#[cfg(feature = "renderer")]
+pub use probes::ProbesError;
+#[cfg(feature = "renderer")]
+pub use probes::Standing;
 #[cfg(feature = "renderer")]
 pub use procedural::ProceduralMaterial;
 #[cfg(feature = "renderer")]
