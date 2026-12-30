@@ -1072,12 +1072,14 @@ fn is_named_conflict(error: &str) -> bool {
 
 /// The stable reasons the runtime's named conflicts carry.
 fn is_conflict_reason(reason: &str) -> bool {
-	const OWNERSHIP: &str = "something else set fields this release sets too: ";
+	const OWNERSHIP: &str = "something else has set fields that this release sets too. Contact \
+	                          LeptosKit Cloud support with this message: ";
 
 	matches!(
 		reason,
 		"it was changed while the release was applied; deploy again"
-			| "it is at zero replicas, and something other than the runtime decides how many it has"
+			| "it is at zero replicas, and something other than the runtime decides how many it has. \
+			   Contact LeptosKit Cloud support with this message"
 	) || reason
 		.strip_prefix(OWNERSHIP)
 		.is_some_and(|fields| !fields.trim().is_empty())
@@ -1844,7 +1846,8 @@ mod tests {
 			"rollback",
 			"roll back",
 			"reconcile",
-			"Undo",
+			"belongs to",
+			"with this message",
 			"kubectl",
 			"patch",
 			"secret",
@@ -1918,10 +1921,6 @@ mod tests {
 				 it before applying",
 			),
 			failed_server_line(
-				"never became ready: the cluster: Deployment/app is in conflict: something else \
-				 set fields",
-			),
-			failed_server_line(
 				"CrashLoopBackOff: the environment already holds a different release; reconcile it \
 				 before applying",
 			),
@@ -1989,9 +1988,10 @@ mod tests {
 		};
 
 		let ownership = "never became ready: the cluster: Deployment/app is in conflict: something \
-		 else set fields this release sets too: `.spec.template.spec.containers[name=\"app\"].image` \
-		 belongs to `kubectl-edit`, `.spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value` \
-		 belongs to `kubectl-edit`. Undo that change on the cluster, then deploy again";
+		 else has set fields that this release sets too. Contact LeptosKit Cloud support with this \
+		 message: `.spec.template.spec.containers[name=\"app\"].image` belongs to \
+		 `kubectl-edit`, `.spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value` \
+		 belongs to `kubectl-edit`";
 		let out = render(&[
 			failed_server_line(ownership),
 			deployments::Line {
@@ -2006,9 +2006,10 @@ mod tests {
 		assert!(
 			out.starts_with("Deployment #15 failed while rolling out: a Cloud rollout conflict.")
 		);
-		assert!(!out.contains("Undo"), "{out}");
 		assert!(!out.contains(".spec"), "{out}");
 		assert!(!out.contains("kubectl-edit"), "{out}");
+		assert!(!out.contains("belongs to"), "{out}");
+		assert!(!out.contains("with this message"), "{out}");
 		assert!(!out.contains("deploy again"), "{out}");
 		assert!(!out.contains("lk cloud rollback"), "{out}");
 		assert!(
@@ -2017,30 +2018,33 @@ mod tests {
 		);
 
 		let long = format!(
-			"never became ready: the cluster: Deployment/app is in conflict: something else set \
-			 fields this release sets too: {}",
+			"never became ready: the cluster: Deployment/app is in conflict: something else has \
+			 set fields that this release sets too. Contact LeptosKit Cloud support with this \
+			 message: {}",
 			"`.spec.template.spec.containers[name=\"app\"].env[name=\"TOKEN\"]` belongs to \
 			 `kubectl-edit`, "
 				.repeat(8)
 		);
 		let truncated = format!("{}…", long.get(..500).unwrap());
-		assert!(!truncated.contains("Undo"), "{truncated}");
+		assert!(truncated.contains("with this message: "), "{truncated}");
 		let out = render(&[failed_server_line(&truncated)]);
 		assert!(
 			out.starts_with("Deployment #15 failed while rolling out: a Cloud rollout conflict."),
 			"{truncated}\n{out}"
 		);
 		assert!(!out.contains("kubectl-edit"), "{truncated}\n{out}");
+		assert!(!out.contains("belongs to"), "{truncated}\n{out}");
 		assert!(!out.contains("lk cloud rollback"), "{truncated}\n{out}");
 
 		for detail in [
 			"never became ready: the cluster: Deployment/app is in conflict: it was changed while \
 			 the release was applied; deploy again",
-			"the cluster: Secret/app-secrets is in conflict: something else set fields this release \
-			 sets too: `.data.DATABASE_URL` belongs to `kubectl-patch`. Undo that change on the \
-			 cluster, then deploy again.",
+			"the cluster: Secret/app-secrets is in conflict: something else has set fields that this \
+			 release sets too. Contact LeptosKit Cloud support with this message: \
+			 `.data.DATABASE_URL` belongs to `kubectl-patch`.",
 			"never became ready: the cluster: Deployment/app is in conflict: it is at zero \
-			 replicas, and something other than the runtime decides how many it has",
+			 replicas, and something other than the runtime decides how many it has. Contact \
+			 LeptosKit Cloud support with this message",
 			"never became ready: the cluster: an object of the environment is in conflict: it was \
 			 changed at the same moment; try again",
 		] {
@@ -2051,7 +2055,8 @@ mod tests {
 				),
 				"{detail}\n{out}"
 			);
-			assert!(!out.contains("Undo"), "{detail}\n{out}");
+			assert!(!out.contains("belongs to"), "{detail}\n{out}");
+			assert!(!out.contains("with this message"), "{detail}\n{out}");
 			assert!(!out.contains("kubectl"), "{detail}\n{out}");
 			assert!(!out.contains("lk cloud rollback"), "{detail}\n{out}");
 		}
@@ -2063,9 +2068,9 @@ mod tests {
 		use leptoskit_cloud::deployment::Stage;
 
 		for detail in [
-			"never became ready: CrashLoopBackOff: Deployment/app is in conflict: something else set \
-			 fields this release sets too: `.spec.replicas` belongs to `kubectl-edit`. Undo that \
-			 change on the cluster, then deploy again",
+			"never became ready: CrashLoopBackOff: Deployment/app is in conflict: something else \
+			 has set fields that this release sets too. Contact LeptosKit Cloud support with \
+			 this message: `.spec.replicas` belongs to `kubectl-edit`",
 			"never became ready: the cluster: Deployment/app is in conflict: app exited with code 1",
 			"never became ready: the cluster: Deployment/app is in conflict: it was changed while \
 			 the release was applied; deploy again and tell the app",
@@ -2073,8 +2078,9 @@ mod tests {
 			 the release was applied; deploy again",
 			"never became ready: the cluster: Deployment is in conflict: it was changed while the \
 			 release was applied; deploy again",
-			"never became ready: the cluster: Deployment/app is in conflict: something else set \
-			 fields this release sets too: ",
+			"never became ready: the cluster: Deployment/app is in conflict: something else has set \
+			 fields that this release sets too. Contact LeptosKit Cloud support with this \
+			 message:",
 		] {
 			let out = failed_text(
 				15,
