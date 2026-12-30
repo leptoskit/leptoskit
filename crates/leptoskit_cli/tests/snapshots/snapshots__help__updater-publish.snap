@@ -1,0 +1,19 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Publishes a staged native desktop release (signed manifest, artifacts, and `LKD2` binary deltas) to LeptosKit Cloud
+
+Usage: leptoskit updater publish [OPTIONS]
+
+Options:
+      --app-target <NAME>          Select a named target from the root leptoskit.toml
+      --store <STORE>              Local release store directory; defaults to `updater-releases/` [default: updater-releases]
+      --channel <CHANNEL>          Release channel to publish [default: stable]
+      --flavor <NAME>              Select a named flavor from the root leptoskit.toml
+      --version <VERSION>          Specific version to publish (defaults to the channel's latest)
+      --org <ORG>                  LeptosKit Cloud organization slug
+      --project <PROJECT>          LeptosKit Cloud project slug
+  -e, --environment <ENVIRONMENT>  LeptosKit Cloud environment name (defaults to `production`)
+      --url <URL>                  LeptosKit Cloud origin override
+  -h, --help                       Print help

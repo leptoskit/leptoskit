@@ -440,13 +440,19 @@ fn run_managed(command: InfraCommand, config: &LeptoskitConfig, root: &Path) -> 
 				store,
 				channel: Some(channel),
 				platform: Some(platform),
-				location: crate::s3::S3Location {
-					endpoint: format!("https://{}.r2.cloudflarestorage.com", infra.account_id),
-					bucket: infra.updates_bucket.clone(),
-					region: "auto".into(),
-					prefix: None,
-					path_style: false,
-				},
+				cloud: false,
+				org: None,
+				project: None,
+				environment: None,
+				url: None,
+				endpoint: Some(format!(
+					"https://{}.r2.cloudflarestorage.com",
+					infra.account_id
+				)),
+				bucket: Some(infra.updates_bucket.clone()),
+				region: "auto".into(),
+				prefix: None,
+				path_style: false,
 			})
 		}
 		InfraCommand::Backup { out, upload } => backup(&dir, infra, &out, upload),
