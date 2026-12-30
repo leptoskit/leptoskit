@@ -111,6 +111,7 @@ pub fn resolve_shard(arguments: &Run) -> Result<Option<crate::Shard>, CommandErr
 				"--shard-index {index} must be less than --shard-count 1"
 			)));
 		}
+
 		return Ok(None);
 	}
 
@@ -222,10 +223,13 @@ pub async fn run(arguments: Run, mut shutdown: watch::Receiver<bool>) -> Result<
 	let mut hub = Hub::new(Arc::new(Connect {
 		connections: arguments.connections,
 	}));
+
 	if let Some(shard) = shard {
 		hub = hub.with_shard(shard);
 	}
+
 	let listener = tokio::net::TcpListener::bind(arguments.listen).await?;
+
 	if let Some(shard) = shard {
 		eprintln!(
 			"leptoskit-cloud-notifications: {} (shard {}/{}) serves on {} and asks {} every {}s",

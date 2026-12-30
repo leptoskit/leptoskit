@@ -212,33 +212,17 @@ fn compact_updates_cannot_select_another_nodes_asset_or_bypass_binding_limits() 
 }
 
 #[test]
-fn compact_updates_cannot_hide_retained_scene_bytes_from_the_property_limit() {
+fn a_scene_may_come_with_more_than_64_kilobytes_of_properties() {
 	let mut initial = content();
-	initial["padding"] = serde_json::json!("x".repeat(60000));
-	let update = serde_json::json!({"rive_inputs": {}, "text": "x".repeat(6000)});
+	initial["padding"] = serde_json::json!("x".repeat(100_000));
+	let update = serde_json::json!({
+		"rive_inputs": {},
+		"accessibility_label": "x".repeat(6000),
+	});
 	let mut host = WasmHost::headless(guest(16, &[initial, update]).as_bytes()).unwrap();
-	assert!(
-		host.start(128.0, 128.0)
-			.unwrap_err()
-			.to_string()
-			.contains("render property limit exceeded by retained Rive scene")
-	);
-	assert!(host.surface().root().is_none());
-	assert!(host.render_error().is_some());
-	assert!(!host.rive_needs_frame());
-
-	assert!(
-		!host
-			.tick_rive(Duration::ZERO, RiveEnvironment::default())
-			.unwrap()
-	);
-	let mut image = Image::default();
-	assert!(
-		!host
-			.tick_rive_with(Duration::ZERO, RiveEnvironment::default(), &mut image)
-			.unwrap()
-	);
-	assert_eq!(image.0, [] as [u8; 0]);
+	host.start(128.0, 128.0).unwrap();
+	assert!(host.surface().root().is_some());
+	assert!(host.render_error().is_none());
 }
 
 #[test]
@@ -291,44 +275,4 @@ fn repeated_compact_updates_release_the_previous_update_payload() {
 	let mut host = WasmHost::headless(guest(16, &props).as_bytes()).unwrap();
 	host.start(128.0, 128.0).unwrap();
 	assert!(host.has_rive_players());
-}
-
-#[test]
-fn compact_updates_cannot_return_the_retained_scene_budget_to_other_nodes() {
-	let mut initial = content();
-	initial["padding"] = serde_json::json!("");
-	let padding = 65510 - serde_json::to_vec(&initial).unwrap().len();
-	initial["padding"] = serde_json::json!("x".repeat(padding));
-	let initial = initial.to_string().replace('"', "\\22");
-	let extra = serde_json::json!({"text": "x".repeat(1000)}).to_string();
-	let extra_len = extra.len();
-	let extra = extra.replace('"', "\\22");
-
-	let wasm = format!(
-		r#"(module
- (import "leptoskit" "node_create" (func $create (param i64 i32)))
- (import "leptoskit" "node_set_props" (func $props (param i64 i32 i32)))
- (memory (export "memory") 2)
- (global $id (mut i64) (i64.const 1))
- (data (i32.const 0) "{initial}")
- (data (i32.const 65510) "{{\22rive_inputs\22:{{}}}}")
- (data (i32.const 65536) "{extra}")
- (func (export "leptoskit_main")
-   (loop $build
-     (call $create (global.get $id) (i32.const 16))
-     (call $props (global.get $id) (i32.const 0) (i32.const 65510))
-     (call $props (global.get $id) (i32.const 65510) (i32.const 18))
-     (global.set $id (i64.add (global.get $id) (i64.const 1)))
-     (br_if $build (i64.le_u (global.get $id) (i64.const 64)))))
- (func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32)
-   (call $props (i64.const 65) (i32.const 65536) (i32.const {extra_len}))
-   i32.const 0))"#
-	);
-	let mut host = WasmHost::headless(wasm.as_bytes()).unwrap();
-	host.start(128.0, 128.0).unwrap();
-	let error = host
-		.dispatch_wire(1, leptoskit_wasm::EventKind::Press, None)
-		.unwrap_err()
-		.to_string();
-	assert!(error.contains("render retained property limit"), "{error}");
 }

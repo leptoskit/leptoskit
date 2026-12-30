@@ -3,15 +3,18 @@
 //! open, and what each entry does.
 
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use insta::assert_snapshot;
 use leptoskit_auth::client;
+use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::NativeKind;
 use leptoskit_query::QueryClient;
 use leptoskit_reactive::Owner;
+use leptoskit_reactive::RenderEffect;
 use leptoskit_reactive::untrack;
 use leptoskit_testing::Finder;
 use leptoskit_testing::WidgetTester;
@@ -87,6 +90,7 @@ fn permissions(role: &str) -> Value {
 			"members:read",
 			"organization:update"
 		]),
+		"contractor" => json!([]),
 		_ => json!(["members:read"]),
 	}
 }
@@ -341,7 +345,7 @@ struct Screen {
 }
 
 impl Screen {
-	fn open<V: IntoView>(session: Session, draw: impl Fn() -> V + 'static) -> Self {
+	fn prepare(session: Session) -> Owner {
 		leptoskit_reactive::Executor::init_custom_executor(Still);
 		let owner = Owner::new();
 		owner.with(|| {
@@ -477,10 +481,48 @@ impl Screen {
 			);
 			screens::provide(Appearance::default());
 		});
+		owner
+	}
+
+	fn open<V: IntoView>(session: Session, draw: impl Fn() -> V + 'static) -> Self {
+		let owner = Self::prepare(session);
 		let drawing = owner.clone();
 		let tester = WidgetTester::new(
 			// The tester draws again on `pump`, so drawing tracks nothing.
 			move || drawing.with(|| untrack(|| draw().into_view())),
+			480.0,
+			3200.0,
+		)
+		.expect("the screen draws");
+
+		Self { tester, owner }
+	}
+
+	/// A screen that draws again only when a signal it reads with `get`
+	/// changes, as the browser does, so a field read with `get_untracked`
+	/// stays at the value it was drawn with.
+	fn open_tracked<V: IntoView>(
+		session: Session,
+		draw: impl Fn() -> V + Send + Sync + 'static,
+	) -> Self {
+		let owner = Self::prepare(session);
+		let drawn = Arc::new(Mutex::new(None::<Element>));
+		let painted = Arc::clone(&drawn);
+		let drawing = owner.clone();
+		owner.with(|| {
+			RenderEffect::new(move |_| {
+				*painted.lock().expect("the drawn screen") =
+					Some(drawing.with(|| draw().into_view()));
+			});
+		});
+		let tester = WidgetTester::new(
+			move || {
+				drawn
+					.lock()
+					.expect("the drawn screen")
+					.clone()
+					.expect("the screen was drawn")
+			},
 			480.0,
 			3200.0,
 		)
@@ -500,6 +542,27 @@ impl Screen {
 		self.tester
 			.tap(&Finder::role(kind, name))
 			.unwrap_or_else(|error| panic!("tapping {name}: {error}"));
+	}
+
+	/// Whether the button `name` can't act now: disabled, for want of
+	/// something, or busy, while a change runs. A busy one stays pressable,
+	/// so focus never lands on a control that then goes away.
+	fn waits(&self, name: &str) -> bool {
+		let props = self
+			.tester
+			.find(&Finder::role(NativeKind::Button, name))
+			.unwrap_or_else(|error| panic!("{name}: {error}"))
+			.props;
+		props.enabled == Some(false) || props.aria().busy == Some(true)
+	}
+
+	/// Whether the page says `words`, whichever of their spaces hold them
+	/// together.
+	fn says(&self, words: &str) -> bool {
+		self.tester
+			.semantics()
+			.replace("\\u{a0}", " ")
+			.contains(&format!(" \"{words}\""))
 	}
 
 	fn has(&self, finder: &Finder) -> bool {
@@ -629,6 +692,7 @@ fn manage_organization_runs_the_apps_own_route() {
 	};
 	assert!(at("Manage organization") < at("Globex"));
 	assert!(at("Globex") < at("Personal account"));
+
 	assert!(at("Personal account") < at("Initech"));
 	assert!(at("Initech") < at("Create organization"));
 
@@ -719,7 +783,9 @@ fn an_admin_changes_the_organizations_profile() {
 	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
 
 	assert_snapshot!(screen.tester.semantics());
-	assert_eq!(screen.button("Save").props.enabled, Some(false));
+	// Save stays pressable, with nothing changed and while saving, so focus
+	// never lands on a control that then goes away.
+	assert_ne!(screen.button("Save").props.enabled, Some(false));
 	assert!(
 		!screen.has(&Finder::role(NativeKind::Button, "Delete organization")),
 		"only owners delete it"
@@ -730,11 +796,30 @@ fn an_admin_changes_the_organizations_profile() {
 		.enter_text(&Finder::label("Name"), "Acme Labs")
 		.expect("the name");
 
-	assert_eq!(screen.button("Save").props.enabled, Some(true));
-
 	screen.tap(NativeKind::Button, "Save");
 
-	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+	assert_ne!(screen.button("Working…").props.enabled, Some(false));
+}
+
+#[test]
+fn typing_keeps_the_profile_fields_showing_what_was_typed() {
+	let mut screen = Screen::open_tracked(IN_ACME, OrganizationProfile::new);
+
+	for (label, text) in [
+		("Name", "Acme Labs"),
+		("Short name", "acme-labs"),
+		("Logo", "https://acme.example/logo.png"),
+	] {
+		screen
+			.tester
+			.enter_text(&Finder::label(label), text)
+			.unwrap_or_else(|error| panic!("typing {label}: {error}"));
+		let field = screen
+			.tester
+			.find(&Finder::label(label))
+			.unwrap_or_else(|error| panic!("the {label} field: {error}"));
+		assert_eq!(field.props.value.as_deref(), Some(text), "{label}");
+	}
 }
 
 #[test]
@@ -747,7 +832,7 @@ fn a_member_sees_the_profile_and_may_leave() {
 	screen.tap(NativeKind::Button, "Leave organization");
 	screen.tap(NativeKind::Button, "Leave Acme Corp");
 
-	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+	assert!(screen.waits("Working…"));
 }
 
 #[test]
@@ -787,10 +872,10 @@ fn an_admin_manages_members_and_invitations() {
 
 	assert_snapshot!(screen.tester.semantics());
 	assert!(
-		!screen.has(&Finder::role(
-			NativeKind::Pressable,
-			"Role of ada@example.com"
-		)),
+		!screen
+			.tester
+			.semantics()
+			.contains("button \"Role of ada@example.com"),
 		"not their own role"
 	);
 	assert!(
@@ -801,7 +886,7 @@ fn an_admin_manages_members_and_invitations() {
 		"only owners touch owners"
 	);
 
-	screen.tap(NativeKind::Pressable, "Role of bob@example.com");
+	screen.tap(NativeKind::Pressable, "Role of bob@example.com: Member");
 
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Billing")));
 	assert!(
@@ -812,9 +897,8 @@ fn an_admin_manages_members_and_invitations() {
 	screen.tap(NativeKind::Button, "Admin");
 
 	assert!(!screen.has(&Finder::role(NativeKind::Button, "Billing")));
-	assert_eq!(
-		screen.button("Remove bob@example.com").props.enabled,
-		Some(false),
+	assert!(
+		screen.waits("Remove bob@example.com"),
 		"waits while the role changes"
 	);
 }
@@ -829,7 +913,7 @@ fn an_owner_may_change_another_owner() {
 		"Remove grace@example.com"
 	)));
 
-	screen.tap(NativeKind::Pressable, "Role of grace@example.com");
+	screen.tap(NativeKind::Pressable, "Role of grace@example.com: Owner");
 
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Owner")));
 }
@@ -838,12 +922,8 @@ fn an_owner_may_change_another_owner() {
 fn inviting_someone_waits_while_it_sends() {
 	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
 	screen.tap(NativeKind::Button, "Members");
-	let role = screen
-		.tester
-		.find(&Finder::role(NativeKind::Pressable, "Role"))
-		.expect("the role to give");
-	assert_eq!(role.props.aria().description.as_deref(), Some("Member"));
-	assert_eq!(screen.button("Send invitation").props.enabled, Some(false));
+	assert_eq!(chooser(&screen, "Role").0.as_deref(), Some("Member"));
+	assert!(screen.waits("Send invitation"));
 
 	screen
 		.tester
@@ -851,7 +931,7 @@ fn inviting_someone_waits_while_it_sends() {
 		.expect("the address");
 	screen.tap(NativeKind::Button, "Send invitation");
 
-	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+	assert!(screen.waits("Working…"));
 }
 
 #[test]
@@ -878,6 +958,22 @@ fn the_apps_own_pages_come_after_members() {
 }
 
 #[test]
+fn a_role_that_does_not_see_members_has_no_members_page() {
+	let mut screen = Screen::open(Session::In("contractor"), || {
+		OrganizationProfile::new().page("Billing", |organization| {
+			leptoskit_native::components::Text(format!("Invoices of {}", organization.name))
+		})
+	});
+
+	assert!(!screen.has(&Finder::text("Members")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Leave organization")));
+
+	screen.tap(NativeKind::Button, "Billing");
+
+	assert!(screen.has(&Finder::text("Invoices of Acme Corp")));
+}
+
+#[test]
 fn the_join_page_shows_the_invitation_above_sign_in() {
 	let screen = Screen::open(Session::SignedOut, || JoinOrganization::new(Some(TOKEN)));
 
@@ -896,8 +992,8 @@ fn signed_in_the_join_page_joins() {
 
 	screen.tap(NativeKind::Button, "Join");
 
-	assert_eq!(screen.button("Working…").props.enabled, Some(false));
-	assert_eq!(screen.button("Decline").props.enabled, Some(false));
+	assert!(screen.waits("Working…"));
+	assert!(screen.waits("Decline"));
 }
 
 #[test]
@@ -923,6 +1019,7 @@ fn the_menu_suggests_organizations_the_persons_address_lets_them_join() {
 	assert!(at("Suggestions") < at("Hooli"));
 	assert!(at("Umbrella") < at("Create organization"));
 	assert!(screen.has(&Finder::text("For people at hooli.example")));
+
 	assert!(screen.has(&Finder::text("Requested")));
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Request to join")));
 
@@ -957,19 +1054,15 @@ fn an_admin_sees_the_organizations_domains_on_the_general_page() {
 		.tester
 		.find(&Finder::role(
 			NativeKind::Pressable,
-			"How people at acme.com join",
+			"How people at acme.com join: Anyone there can join",
 		))
 		.expect("acme.com's enrollment");
-	assert_eq!(
-		verified.props.aria().description.as_deref(),
-		Some("Anyone there can join")
-	);
 	assert_eq!(verified.props.enabled, Some(true));
 	let unverified = screen
 		.tester
 		.find(&Finder::role(
 			NativeKind::Pressable,
-			"How people at acme.org join",
+			"How people at acme.org join: Invitation only",
 		))
 		.expect("acme.org's enrollment");
 	assert_eq!(
@@ -986,18 +1079,17 @@ fn an_admin_sees_the_organizations_domains_on_the_general_page() {
 #[test]
 fn an_admin_changes_how_people_at_a_domain_join() {
 	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
-	screen.tap(NativeKind::Pressable, "How people at acme.com join");
+	screen.tap(
+		NativeKind::Pressable,
+		"How people at acme.com join: Anyone there can join",
+	);
 
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Invitation only")));
 
 	screen.tap(NativeKind::Button, "Anyone there can ask to join");
 
 	assert!(!screen.has(&Finder::role(NativeKind::Button, "Invitation only")));
-	assert_eq!(
-		screen.button("Remove acme.com").props.enabled,
-		Some(false),
-		"waits while it changes"
-	);
+	assert!(screen.waits("Remove acme.com"), "waits while it changes");
 }
 
 #[test]
@@ -1008,7 +1100,7 @@ fn verifying_a_domain_offers_a_code_or_a_dns_record() {
 	assert_snapshot!(screen.tester.semantics());
 	assert!(screen.has(&Finder::text("_huddle-challenge.acme.org")));
 	assert!(screen.has(&Finder::text("huddle-domain-verification=fedcba9876543210")));
-	assert_eq!(screen.button("Send a code").props.enabled, Some(false));
+	assert!(screen.waits("Send a code"));
 
 	screen.tap(NativeKind::Button, "Cancel");
 
@@ -1021,8 +1113,8 @@ fn verifying_a_domain_offers_a_code_or_a_dns_record() {
 		.expect("the address");
 	screen.tap(NativeKind::Button, "Send a code");
 
-	assert_eq!(screen.button("Working…").props.enabled, Some(false));
-	assert_eq!(screen.button("Check DNS record").props.enabled, Some(false));
+	assert!(screen.waits("Working…"));
+	assert!(screen.waits("Check DNS record"));
 }
 
 #[test]
@@ -1031,8 +1123,8 @@ fn checking_a_domains_dns_record_waits_while_it_looks() {
 	screen.tap(NativeKind::Button, "Verify acme.org");
 	screen.tap(NativeKind::Button, "Check DNS record");
 
-	assert_eq!(screen.button("Working…").props.enabled, Some(false));
-	assert_eq!(screen.button("Remove acme.org").props.enabled, Some(false));
+	assert!(screen.waits("Working…"));
+	assert!(screen.waits("Remove acme.org"));
 }
 
 #[test]
@@ -1040,7 +1132,7 @@ fn adding_a_domain_waits_while_it_runs() {
 	let mut screen = Screen::open(IN_ACME, OrganizationProfile::new);
 	screen.tap(NativeKind::Button, "Add domain");
 
-	assert_eq!(screen.button("Add").props.enabled, Some(false));
+	assert!(screen.waits("Add"));
 
 	screen
 		.tester
@@ -1048,7 +1140,7 @@ fn adding_a_domain_waits_while_it_runs() {
 		.expect("the domain");
 	screen.tap(NativeKind::Button, "Add");
 
-	assert_eq!(screen.button("Working…").props.enabled, Some(false));
+	assert!(screen.waits("Working…"));
 }
 
 #[test]
@@ -1074,17 +1166,8 @@ fn an_admin_answers_requests_to_join() {
 
 	screen.tap(NativeKind::Button, "Accept the request from linus@acme.com");
 
-	assert_eq!(
-		screen
-			.button("Decline the request from linus@acme.com")
-			.props
-			.enabled,
-		Some(false)
-	);
-	assert_eq!(
-		screen.button("Remove bob@example.com").props.enabled,
-		Some(false)
-	);
+	assert!(screen.waits("Decline the request from linus@acme.com"));
+	assert!(screen.waits("Remove bob@example.com"));
 }
 
 #[test]
@@ -1147,9 +1230,8 @@ fn an_owner_sets_up_single_sign_on() {
 	screen.tap(NativeKind::Button, "Set up single sign-on");
 
 	assert_snapshot!(screen.tester.semantics());
-	assert_eq!(
-		screen.button("Save single sign-on").props.enabled,
-		Some(false),
+	assert!(
+		screen.waits("Save single sign-on"),
 		"it needs a name, an issuer, and a client ID"
 	);
 	assert!(screen.has(&Finder::text(
@@ -1166,34 +1248,22 @@ fn an_owner_sets_up_single_sign_on() {
 			.enter_text(&Finder::label(label), text)
 			.unwrap_or_else(|error| panic!("{label}: {error}"));
 	}
-	screen.tap(NativeKind::Pressable, "Two-step verification");
+	screen.tap(
+		NativeKind::Pressable,
+		"Two-step verification: Ask for their own too",
+	);
 	screen.tap(NativeKind::Button, "Trust the provider's");
 
-	assert!(screen.has(&Finder::role(
-		NativeKind::Pressable,
-		"Two-step verification"
-	)));
 	assert_eq!(
-		screen
-			.tester
-			.find(&Finder::role(
-				NativeKind::Pressable,
-				"Two-step verification"
-			))
-			.expect("the second step's menu")
-			.props
-			.aria()
-			.description
-			.as_deref(),
+		chooser(&screen, "Two-step verification").0.as_deref(),
 		Some("Trust the provider's")
 	);
 
 	screen.tap(NativeKind::Button, "Save single sign-on");
 
 	let saving = screen.button("Save single sign-on");
-	assert_eq!(saving.props.enabled, Some(false));
 	assert_eq!(saving.props.aria().busy, Some(true));
-	assert_eq!(screen.button("Cancel").props.enabled, Some(false));
+	assert!(screen.waits("Cancel"));
 }
 
 #[test]
@@ -1222,12 +1292,8 @@ fn single_sign_on_is_tested_before_its_turned_on() {
 	screen.tap(NativeKind::Button, "Test single sign-on");
 	let testing = screen.button("Test single sign-on");
 	assert_eq!(testing.props.aria().busy, Some(true));
-	assert_eq!(testing.props.enabled, Some(false));
 	assert!(screen.has(&Finder::text("Working…")));
-	assert_eq!(
-		screen.button("Turn on single sign-on").props.enabled,
-		Some(false)
-	);
+	assert!(screen.waits("Turn on single sign-on"));
 
 	// It failed: why, as the server says it.
 	let mut failed = off.clone();
@@ -1291,7 +1357,7 @@ fn an_owner_sees_what_to_enter_for_saml_and_its_certificates() {
 		),
 		"For acme.com".to_owned(),
 	] {
-		assert!(screen.has(&Finder::text(&text)), "{text}");
+		assert!(screen.says(&text), "{text}");
 	}
 	assert!(screen.has(&Finder::text("Entity ID (audience)")));
 	assert!(
@@ -1348,17 +1414,14 @@ fn an_owner_sets_up_single_sign_on_over_saml() {
 	);
 	assert!(screen.has(&Finder::label("Client ID")));
 
-	screen.tap(NativeKind::Pressable, "Protocol");
+	screen.tap(NativeKind::Pressable, "Protocol: OpenID Connect");
 	screen.tap(NativeKind::Button, "SAML");
 
 	assert_snapshot!(screen.tester.semantics());
 	assert!(!screen.has(&Finder::text("Redirect URI")));
 	assert!(!screen.has(&Finder::label("Client ID")));
 	assert!(screen.has(&Finder::text("Entity ID (audience)")));
-	assert_eq!(
-		screen.button("Save single sign-on").props.enabled,
-		Some(false)
-	);
+	assert!(screen.waits("Save single sign-on"));
 
 	let enter = |screen: &mut Screen, label: &str, text: &str| {
 		screen
@@ -1395,13 +1458,12 @@ fn an_owner_sets_up_single_sign_on_over_saml() {
 		screen.has(&Finder::text("By redirect")),
 		"as every identity provider takes them"
 	);
-	screen.tap(NativeKind::Pressable, "Sign-in requests");
+	screen.tap(NativeKind::Pressable, "Sign-in requests: By redirect");
 	screen.tap(NativeKind::Button, "By form post (HTTP POST)");
 	assert!(screen.has(&Finder::text("By form post (HTTP POST)")));
 
-	assert_eq!(
-		screen.button("Save single sign-on").props.enabled,
-		Some(false),
+	assert!(
+		screen.waits("Save single sign-on"),
 		"without metadata, it needs a certificate too"
 	);
 
@@ -1441,20 +1503,19 @@ fn editing_a_saml_connection_keeps_its_certificates() {
 		"filled in from what's saved"
 	);
 
-	screen.tap(NativeKind::Pressable, "Protocol");
+	screen.tap(NativeKind::Pressable, "Protocol: SAML");
 	screen.tap(NativeKind::Button, "OpenID Connect");
 
 	assert!(screen.has(&Finder::text("Redirect URI")));
-	assert_eq!(
-		screen.button("Save single sign-on").props.enabled,
-		Some(false),
+	assert!(
+		screen.waits("Save single sign-on"),
 		"OpenID Connect needs its own issuer and client"
 	);
 	assert!(screen.has(&Finder::text(
 		"Leave it empty for a public client, which PKCE protects."
 	)));
 
-	screen.tap(NativeKind::Pressable, "Protocol");
+	screen.tap(NativeKind::Pressable, "Protocol: OpenID Connect");
 	screen.tap(NativeKind::Button, "SAML");
 
 	assert_eq!(
@@ -1496,10 +1557,7 @@ fn turning_single_sign_on_off_waits_while_it_runs() {
 	let mut screen = Screen::open(Session::In("owner"), OrganizationProfile::new);
 	screen.tap(NativeKind::Button, "Turn off single sign-on");
 
-	assert_eq!(
-		screen.button("Edit single sign-on").props.enabled,
-		Some(false)
-	);
+	assert!(screen.waits("Edit single sign-on"));
 }
 
 #[test]
@@ -1513,11 +1571,8 @@ fn removing_single_sign_on_asks_first() {
 
 	screen.tap(NativeKind::Button, "Remove single sign-on");
 
-	assert_eq!(screen.button("Working…").props.enabled, Some(false));
-	assert_eq!(
-		screen.button("Edit single sign-on").props.enabled,
-		Some(false)
-	);
+	assert!(screen.waits("Working…"));
+	assert!(screen.waits("Edit single sign-on"));
 }
 
 /// Fills in Acme's directory sync with `directory`.
@@ -1538,16 +1593,24 @@ fn with_policy(screen: &mut Screen, policy: leptoskit_auth::OrganizationPolicy) 
 	screen.fill(|cache| cache.set_query_data(&client::organization_policy(), acme, policy));
 }
 
-/// What a chooser on the page shows, and whether it can be used.
+/// A menu button's value, read from its name ("Label: value"), and
+/// whether it can be pressed.
 fn chooser(screen: &Screen, label: &str) -> (Option<String>, Option<bool>) {
+	let outline = screen.tester.semantics();
+	let prefix = format!("button \"{label}: ");
+	let value = outline
+		.lines()
+		.find_map(|line| line.trim().strip_prefix(prefix.as_str()))
+		.and_then(|rest| rest.split('"').next())
+		.map_or_else(|| panic!("{label} in {outline}"), str::to_owned);
 	let chooser = screen
 		.tester
-		.find(&Finder::role(NativeKind::Pressable, label))
+		.find(&Finder::role(
+			NativeKind::Pressable,
+			format!("{label}: {value}"),
+		))
 		.unwrap_or_else(|error| panic!("{label}: {error}"));
-	(
-		chooser.props.aria().description.clone(),
-		chooser.props.enabled,
-	)
+	(Some(value), chooser.props.enabled)
 }
 
 #[test]
@@ -1581,7 +1644,7 @@ fn an_owner_sets_how_members_sign_in() {
 		 provider that breaks can't lock everyone out."
 	)));
 
-	screen.tap(NativeKind::Pressable, "Sign in again");
+	screen.tap(NativeKind::Pressable, "Sign in again: Not asked");
 	for choice in [
 		"Not asked",
 		"Every hour",
@@ -1597,9 +1660,16 @@ fn an_owner_sets_how_members_sign_in() {
 	}
 	screen.tap(NativeKind::Button, "Every day");
 
+	let two_step = screen
+		.tester
+		.find(&Finder::role(
+			NativeKind::Pressable,
+			"Members' two-step verification: Optional",
+		))
+		.expect("the two-step menu");
 	assert_eq!(
-		chooser(&screen, "Members' two-step verification").1,
-		Some(false),
+		two_step.props.aria().busy,
+		Some(true),
 		"waits while it saves"
 	);
 }
@@ -1631,7 +1701,7 @@ fn the_policy_shows_what_it_asks_now() {
 		Some("Every 12 hours")
 	);
 
-	screen.tap(NativeKind::Pressable, "Sign in again");
+	screen.tap(NativeKind::Pressable, "Sign in again: Every 12 hours");
 	assert!(
 		screen.has(&Finder::role(NativeKind::Button, "Every 12 hours")),
 		"hours the menu wouldn't offer stay a choice"
@@ -1653,7 +1723,12 @@ fn single_sign_on_is_asked_for_only_while_its_on() {
 	});
 
 	assert!(screen.has(&Finder::text("Sign-in policy")));
-	assert!(!screen.has(&Finder::role(NativeKind::Pressable, "Sign in through")));
+	assert!(
+		!screen
+			.tester
+			.semantics()
+			.contains("button \"Sign in through:")
+	);
 
 	with_policy(
 		&mut screen,
@@ -1811,11 +1886,11 @@ fn an_owner_sees_directory_sync_after_single_sign_on() {
 	for text in [
 		format!("https://huddle.example/auth/scim/{ACME}/v2"),
 		"SCIM token".to_owned(),
-		"Ends in Qx7w · made 4 December 2026".to_owned(),
+		"Ends in Qx7w, made 4 December 2026".to_owned(),
 		"Last synced 5 December 2026, 08:31 UTC".to_owned(),
 		"12 people, 11 active".to_owned(),
 	] {
-		assert!(screen.has(&Finder::text(&text)), "{text}");
+		assert!(screen.says(&text), "{text}");
 	}
 	assert!(
 		!screen.has(&Finder::text(
@@ -1851,7 +1926,6 @@ fn making_the_first_token_waits_while_it_runs() {
 	screen.tap(NativeKind::Button, "Make a token");
 
 	let making = screen.button("Working…");
-	assert_eq!(making.props.enabled, Some(false));
 	assert_eq!(making.props.aria().busy, Some(true));
 }
 
@@ -1890,16 +1964,16 @@ fn a_new_token_shows_once_until_its_copied() {
 		"lkscim_c2VjcmV0LXRva2VuLWZvci1hY21l",
 		"Copy the token now: it won't be shown again. Enter it at your identity provider as the \
 		 bearer or API token.",
-		"Ends in YWNl · made 5 December 2026",
+		"Ends in YWNl, made 5 December 2026",
 		"Not synced yet",
 		"No one synced yet",
 	] {
-		assert!(screen.has(&Finder::text(text)), "{text}");
+		assert!(screen.says(text), "{text}");
 	}
 
 	screen.tap(NativeKind::Button, "I've copied it");
 	assert!(!screen.has(&Finder::text("lkscim_c2VjcmV0LXRva2VuLWZvci1hY21l")));
-	assert!(screen.has(&Finder::text("Ends in YWNl · made 5 December 2026")));
+	assert!(screen.says("Ends in YWNl, made 5 December 2026"));
 }
 
 #[test]
@@ -1919,8 +1993,8 @@ fn a_new_token_asks_first_and_waits_while_it_runs() {
 
 	screen.tap(NativeKind::Button, "New token");
 
-	assert_eq!(screen.button("Working…").props.enabled, Some(false));
-	assert_eq!(screen.button("Cancel").props.enabled, Some(false));
+	assert!(screen.waits("Working…"));
+	assert!(screen.waits("Cancel"));
 }
 
 #[test]
@@ -1941,7 +2015,6 @@ fn turning_directory_sync_off_asks_first() {
 	screen.tap(NativeKind::Button, "Turn off directory sync");
 
 	let working = screen.button("Working…");
-	assert_eq!(working.props.enabled, Some(false));
 	assert_eq!(working.props.aria().busy, Some(true));
 }
 
@@ -1989,7 +2062,6 @@ fn an_owner_chooses_what_their_it_admin_sets_up() {
 	screen.tap(NativeKind::Button, "Make a link");
 
 	let making = screen.button("Working…");
-	assert_eq!(making.props.enabled, Some(false));
 	assert_eq!(making.props.aria().busy, Some(true));
 }
 
@@ -2027,9 +2099,9 @@ fn a_new_setup_link_shows_once_until_its_copied() {
 		"We emailed this link to it@contractor.example. You'll only see it here this once.",
 		"https://huddle.example/setup?setup=lksetup_a-token-from-the-setup-link",
 		"For it@contractor.example, who hasn't opened it yet",
-		"Sets up single sign-on and directory sync · works until 12 December 2026",
+		"Sets up single sign-on and directory sync; works until 12 December 2026",
 	] {
-		assert!(screen.has(&Finder::text(text)), "{text}");
+		assert!(screen.says(text), "{text}");
 	}
 	assert!(
 		!screen.has(&Finder::role(NativeKind::Button, "Make a link")),
@@ -2065,7 +2137,6 @@ fn an_owner_sees_who_opened_the_setup_link_and_ends_it() {
 
 	let ending = screen.button("End the setup link");
 	assert!(screen.has(&Finder::text("Working…")));
-	assert_eq!(ending.props.enabled, Some(false));
 	assert_eq!(ending.props.aria().busy, Some(true));
 }
 
@@ -2093,7 +2164,6 @@ fn signed_in_the_setup_page_starts() {
 	screen.tap(NativeKind::Button, "Start");
 
 	let starting = screen.button("Working…");
-	assert_eq!(starting.props.enabled, Some(false));
 	assert_eq!(starting.props.aria().busy, Some(true));
 }
 
@@ -2164,6 +2234,7 @@ fn an_it_admin_sets_up_only_what_the_link_covers() {
 	// They prove domains, but only members remove them or choose who
 	// joins.
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Verify acme.org")));
+
 	assert!(!screen.has(&Finder::role(NativeKind::Button, "Remove acme.com")));
 	assert!(!screen.has(&Finder::role(
 		NativeKind::Pressable,
@@ -2178,7 +2249,6 @@ fn saying_done_ends_the_link() {
 	screen.tap(NativeKind::Button, "I'm done");
 
 	let finishing = screen.button("Working…");
-	assert_eq!(finishing.props.enabled, Some(false));
 	assert_eq!(finishing.props.aria().busy, Some(true));
 
 	screen.owner.with(|| {

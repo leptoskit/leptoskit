@@ -1,14 +1,18 @@
 //! `leptoskit-cloud-control`'s commands.
 //!
 //! `serve` runs the control plane, `migrate` brings its database up to
-//! date, and `operator` grants, revokes, and lists the people who run the
-//! cloud. Every command reads its configuration from the environment
+//! date, `relay` gives the reviews people share their public addresses, and
+//! `operator` grants, revokes, and lists the people who run the cloud. Every
+//! command reads its configuration from the environment
 //! ([`config`]), and refuses to start when it is incomplete or unsafe.
 
+#[cfg(feature = "ssr")]
+pub mod codes;
 pub mod config;
 #[cfg(feature = "ssr")]
 pub mod console;
 mod pages;
+mod relay;
 
 use std::net::SocketAddr;
 
@@ -44,6 +48,9 @@ pub enum Command {
 	},
 	/// Applies the database's pending migrations.
 	Migrate,
+	/// Serves the relay, which gives the reviews people share their public
+	/// addresses. It needs no database and no secret.
+	Relay,
 	/// Manages operators: the people who run the cloud.
 	#[command(subcommand)]
 	Operator(OperatorCommand),
@@ -156,6 +163,7 @@ pub async fn run_with_extra_env(
 
 			Ok(())
 		}
+		Command::Relay => relay::serve(config::RelayConfig::from_vars(vars)?).await,
 		Command::Operator(command) => {
 			let database = DatabaseUrl::from_vars(vars)?;
 			let max_connections = config::db_max_connections(vars, &database)?;
@@ -186,6 +194,7 @@ async fn operator(db: &Db, command: OperatorCommand, vars: Vars<'_>) -> Result<(
 					config::bootstrap_operator_email(vars),
 					Ok(Some(configured)) if configured == email.trim().to_ascii_lowercase()
 				);
+
 				if configured && operators(db).await?.is_empty() {
 					println!(
 						"{email} is the address {} names, and no operator remains: the next start \
@@ -234,9 +243,12 @@ async fn serve(config: ServeConfig) -> Result<(), Error> {
 	let site = config.site.clone();
 	let control = Control::start(&db, config.control_for(address)).await?;
 	let readiness = Readiness::new();
+
 	let own = Router::new().merge(readiness.routes());
 	#[cfg(feature = "ssr")]
-	let own = own.merge(console::routes(site));
+	let own = own
+		.merge(console::routes(site))
+		.merge(codes::routes(db.clone()));
 	let router = router(&control, own);
 	let live = control.live().clone();
 	let shutdown = GracefulShutdown::new()
@@ -246,12 +258,14 @@ async fn serve(config: ServeConfig) -> Result<(), Error> {
 			live.drain();
 		});
 	announce(address, dev);
+
 	if unpriced {
 		println!(
 			"running unpriced: nothing is billed, capped, or limited ({}=true)",
 			config::ALLOW_UNPRICED
 		);
 	}
+
 	leptoskit_axum::serve_listener_with(listener, router, shutdown)
 		.await
 		.map_err(|error| Error::Serve(error.to_string()))
@@ -273,7 +287,8 @@ async fn serve(config: ServeConfig) -> Result<(), Error> {
 pub fn router(control: &Control, own: Router) -> Router {
 	let own = own
 		.layer(control.auth().layer())
-		.layer(control.idp().layer());
+		.layer(control.idp().layer())
+		.layer(leptoskit_axum::compression_layer());
 	control
 		.router()
 		.fallback_service(own)

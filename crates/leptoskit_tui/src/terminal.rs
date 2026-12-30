@@ -64,12 +64,23 @@ impl FrameWriter {
 			.unwrap_or_else(|| Buffer::new(next.width(), next.height()));
 		let changed = diff(&previous, next, self.depth, out)?;
 
-		// Writing cells moves the cursor, so a visible one goes back to the
-		// caret after every changed frame.
-		let cursor_moved = previous.cursor() != next.cursor();
+		// Writing cells moves the cursor, so it goes back after every changed
+		// frame: a visible one to the caret, and a hidden one to the focused
+		// control, where a screen reader reads it.
+		let waits_at = |frame: &Buffer| match frame.cursor() {
+			Some(_) => None,
+			None => frame.hidden_cursor(),
+		};
+		let cursor_moved =
+			previous.cursor() != next.cursor() || waits_at(&previous) != waits_at(next);
 
 		if changed || cursor_moved {
 			out.write_all(&cursor_sequence(next.cursor()))?;
+
+			if let Some((col, row)) = waits_at(next) {
+				write!(out, "\x1b[{};{}H", row + 1, col + 1)?;
+			}
+
 			out.flush()?;
 		}
 
@@ -290,6 +301,7 @@ impl From<crossterm::event::KeyEvent> for Key {
 			crossterm::event::KeyCode::PageUp => KeyCode::PageUp,
 			crossterm::event::KeyCode::PageDown => KeyCode::PageDown,
 			crossterm::event::KeyCode::Esc => KeyCode::Escape,
+			crossterm::event::KeyCode::F(number) => KeyCode::Function(number),
 			_ => KeyCode::Other,
 		};
 

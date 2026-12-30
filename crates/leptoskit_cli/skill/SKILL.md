@@ -1,6 +1,6 @@
 ---
 name: leptoskit
-description: Build, run, test, debug, and ship full-stack Rust apps with leptoskit—one typed builder UI tree rendering to browser DOM (SSR, hydration, islands) and real native widgets on iOS, Android, macOS, Windows, Linux, terminal, browser extensions, and experimental HarmonyOS, Meta Quest, Wear OS, and watchOS, plus RPC/LKW wire, SQLite/Postgres DB, auth/OIDC IdP, real-time live queries, notifications, app MCP servers, runtime generative UI, DevTools/trace replay, and LeptosKit Cloud or self-hosted infra.
+description: Build, run, test, debug, and ship full-stack Rust apps with leptoskit—one typed builder UI tree rendering to browser DOM (SSR, hydration, islands) and real native widgets on iOS, Android, macOS, Windows, Linux, terminal, browser extensions, and experimental HarmonyOS, Meta Quest, Wear OS, and watchOS, plus RPC/LKW wire, SQLite/Postgres DB, auth/OIDC IdP, real-time live queries, notifications, app MCP servers, runtime generative UI, DevTools/trace replay, and LeptosKit Cloud or self-hosted infra. Also controls any app on iOS simulators, Android emulators, phones, desktops, and websites (`lk device`, `lk mcp serve`): use it to open, tap, type, scroll, read the screen, or take a screenshot there, with or without a leptoskit project.
 ---
 
 # leptoskit
@@ -11,7 +11,7 @@ leptoskit is a full-stack Rust toolkit for taking an app from one codebase to ev
 
 - **One UI, real native widgets:** describe screens once as a tree of typed Rust builders (`View`, `Text`, `Button`, `TextInput`, `ScrollView`, …) styled with built-in Tailwind. On the web, `leptoskit_web` renders directly to the DOM with SSR, CSR, hydration, or partial-hydration islands; on macOS (AppKit), iOS (UIKit), Android, Linux (GTK 4), Windows (Win32), the terminal, browser extensions, and experimental HarmonyOS, Meta Quest, Wear OS, and watchOS it renders real native controls with no web view and built-in signed WebAssembly over-the-air updates.
 - **Full-stack by default:** typed RPC queries, mutations, channels, and binary `LKW v1` wire transport (`leptoskit_rpc`, `leptoskit_wire`), file-based routing, cached queries, Rust-struct SQLite and Postgres schemas and SQL migrations (`leptoskit_db`), passkeys/OAuth/OIDC IdP (`leptoskit_auth`, `leptoskit_idp`), durable notifications and transactional HTML email (`leptoskit_notifications`, `leptoskit_email`), background jobs, real-time live queries, product analytics (`leptoskit_analytics`), and 95+ native device plugins live in one workspace configured by `leptoskit.toml`.
-- **Built for AI agents:** compiler-checked builder syntax (`[lint] markup = "builder"`), first-class app MCP servers (`leptoskit::mcp` with OAuth 2.1, scoped PATs, MRTR confirmations, MCP Apps, and 10 provider plugins), a built-in CLI developer MCP server (`lk mcp serve` / `lk mcp http`) for live DevTools, reactive-graph forensics, offline crash replay, device control, and cloud deploys, safe runtime generative UI (`leptoskit_agent_ui`), offline-embedded `lk skill` docs, and `llms.txt` documentation.
+- **Built for AI agents:** compiler-checked builder syntax (`[lint] markup = "builder"`), first-class app MCP servers (`leptoskit::mcp` with OAuth 2.1, scoped PATs, MRTR confirmations, MCP Apps, and 10 provider plugins), a built-in CLI developer MCP server (`lk mcp serve` / `lk mcp http`) for live DevTools, reactive-graph forensics, offline crash replay, control of any app on simulators, emulators, phones, desktops, and websites (`lk device`), and cloud deploys, safe runtime generative UI (`leptoskit_agent_ui`), offline-embedded `lk skill` docs, and `llms.txt` documentation.
 - **Two clear ways to ship:** deploy straight from `leptoskit.toml` to **LeptosKit Cloud** (`lk cloud launch` / `lk deploy`), or self-host on your own Linux VMs with **OpenTofu + Kamal** (`lk infra`).
 
 <!-- {/leptoskitOverview} -->
@@ -27,23 +27,24 @@ The CLI (`leptoskit` or short alias `lk`) runs from the project root and embeds 
 
 <!-- {=cliCommandTable} -->
 
-| Command                                       | What it does                                                                                                                                        |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lk new <name>`                               | Scaffold a full-stack universal app (`--web-only`, `--db`, `--auth`, `--cloud`, `--extension`, `--frontends`)                                       |
-| `lk dev`                                      | Run the development server, live-reload web client, local services, and native guest watcher                                                        |
-| `lk build --platform <p>`                     | Compile for `web`, `ios`, `android`, `macos`, `windows`, `linux`, `tui`, `extension`, `quest`, `harmonyos`, `watchos`, or `wearos`                  |
-| `lk doctor`                                   | Check required toolchains, SDKs, targets, and project configuration (`--all` for all local targets)                                                 |
-| `lk lint` / `lk format`                       | Enforce builder/accessibility/component rules and format Rust sources                                                                               |
-| `lk routes` / `lk l10n`                       | Generate or check (`--check`) file-based routes and typed ARB translations                                                                          |
-| `lk db ...`                                   | Check schemas, create/apply/rollback SQL migrations, open DB studio                                                                                 |
-| `lk rpc ...`                                  | Export RPC contract specs and generate TypeScript, Python, Dart, Go, Rust, OpenAPI, or CLI clients                                                  |
-| `lk mcp ...`                                  | Run the CLI developer MCP server (`serve`/`http`) or manage your app's MCP server (`enable`, `spec`, `list`, `doctor`, `plugin`, `install`, `call`) |
-| `lk skill [list\|show\|install]`              | Read or install the offline-embedded LeptosKit agent skill (all domains & references)                                                               |
-| `lk debug ...` / `lk device ...` / `lk test`  | Run component/device tests, inspect live DevTools, control devices, or replay `.lktrace` crashes                                                    |
-| `lk codepush ...`                             | Keygen, bundle, Ed25519-sign, publish, and roll back over-the-air native Wasm releases                                                              |
-| `lk publish ...`                              | Build, sign, and upload to App Store Connect, Google Play, Meta Horizon, Solana dApp Store, and browser extension stores                            |
-| `lk cloud ...` / `lk infra ...` / `lk deploy` | Deploy to managed LeptosKit Cloud or self-host on your own VMs with OpenTofu + Kamal                                                                |
-| `lk verify ...`                               | Record, check, and independently reproduce hermetic backend bundles and signed deployment policies                                                  |
+| Command                                       | What it does                                                                                                                                                                                                                                       |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lk new <name>`                               | Scaffold a full-stack universal app (`--web-only`, `--db`, `--auth`, `--cloud`, `--extension`, `--frontends`)                                                                                                                                      |
+| `lk dev`                                      | Run the development server, live-reload web client, local services, and native guest watcher                                                                                                                                                       |
+| `lk build --platform <p>`                     | Compile for `web`, `ios`, `android`, `macos`, `windows`, `linux`, `tui`, `extension`, `quest`, `harmonyos`, `watchos`, or `wearos`                                                                                                                 |
+| `lk doctor`                                   | Check required toolchains, SDKs, targets, and project configuration (`--all` for all local targets)                                                                                                                                                |
+| `lk lint` / `lk format`                       | Enforce builder/accessibility/component rules and format Rust sources                                                                                                                                                                              |
+| `lk routes` / `lk l10n`                       | Generate or check (`--check`) file-based routes and typed ARB translations                                                                                                                                                                         |
+| `lk db ...`                                   | Check schemas, create/apply/rollback SQL migrations, open DB studio                                                                                                                                                                                |
+| `lk rpc ...`                                  | Export RPC contract specs and generate TypeScript, Python, Dart, Go, Rust, OpenAPI, or CLI clients                                                                                                                                                 |
+| `lk mcp ...`                                  | Run the CLI developer MCP server (`serve`/`http`) or manage your app's MCP server (`enable`, `spec`, `list`, `doctor`, `plugin`, `install`, `call`)                                                                                                |
+| `lk skill [list\|show\|install]`              | Read or install the offline-embedded LeptosKit agent skill (all domains & references)                                                                                                                                                              |
+| `lk device ...`                               | Control any app on simulators, emulators, phones, desktops, and websites: read the screen, tap, type, scroll, take screenshots                                                                                                                     |
+| `lk debug ...` / `lk test`                    | Run component/device tests, inspect live DevTools, or replay `.lktrace` crashes                                                                                                                                                                    |
+| `lk codepush ...`                             | Keygen, bundle, Ed25519-sign, independently approve (`approve`/`attach`), roll out, and publish native Wasm updates                                                                                                                                |
+| `lk publish ...`                              | Build, sign, and upload to App Store Connect, Google Play, Meta Horizon, Solana dApp Store, and browser extension stores                                                                                                                           |
+| `lk cloud ...` / `lk infra ...` / `lk deploy` | Deploy to managed LeptosKit Cloud (verifiable via `[cloud.verify]`) or self-host on your own VMs with OpenTofu + Kamal                                                                                                                             |
+| `lk verify ...`                               | Initialize `[verify]`, build/reproduce hermetic backend/website/Wasm guest bundles (`build`, `reproduce`, `guest-build`), audit source safety (`audit`), compute a 0–100 Trust Score (`score`), and verify live deployments (`live`, `deployment`) |
 
 <!-- {/cliCommandTable} -->
 
@@ -73,7 +74,8 @@ my_app/
 
 ## Working rules
 
-- **Read `leptoskit.toml` first:** `[app].platforms`, `[lint]`, `[rpc]`, `[db]`, `[auth]`, `[mcp]`, `[extension]`, `[publish]`, `[cloud]`, and `[infra]` drive every command.
+- **Read `leptoskit.toml` first:** `[app].platforms`, `[app].display_name`, `[env]`, `[flavors]`, `[lint]`, `[rpc]`, `[db]`, `[auth]`, `[mcp]`, `[extension]`, `[codepush]`, `[verify]`, `[publish]`, `[cloud]`, and `[infra]` drive every command. Pass `--flavor <name>` (or `LEPTOSKIT_FLAVOR`) to build staging/beta apps side by side (flavor web output goes to `.leptoskit/flavors/<name>/dist`, never `dist/`); `[env]` is for public build-time values only (never secrets). Server/remote commands (`cloud`, `infra`, `deploy`, `console`, `admin`, `release`, `verify`, `workspace`), host scaffolding, and HarmonyOS refuse flavors — use Cloud environments (`-e staging`) for servers.
+- **Recommended for LeptosKit Cloud (opt-in):** Whenever configuring or deploying a production app on LeptosKit Cloud, recommend enabling `[cloud.verify]` (`enabled = true`, `mode = "witnessed"`, `require_reproducible = true`, `transparency_log = true`) alongside `[verify]` and `[lint] auditability = "strict"` (it is opt-in, not enabled by default; see `references/verification-and-auditing.md` and `references/cloud-and-infra.md`). LeptosKit Cloud does not act on `[cloud.verify]` yet, so say that it protects nothing today.
 - **Scaffolding flags:** `lk new my_app` defaults to SSR (`app.render = "ssr"`), file routing (`[[plugins]] name = "router"`), an Axum server, and native runners. Pass `--web-only` to skip native host folders, `--db postgres|sqlite`, `--auth`, `--extension`, `--cloud` (adds `[cloud]` and defaults `--auth` to Postgres), or `--frontends landing,app,admin` for multi-app workspaces.
 - **Generated files:** Never hand-edit `src/routes.rs`, generated `l10n` output, `.leptoskit/`, or `dist/`. Regenerate routes with `lk routes` (or `lk dev` / `lk build`).
 - **Builder syntax:** Respect `[lint].markup` (default `"builder"`). Never leave raw `view!` blocks in builder projects. Run `lk lint --deny-warnings` and `lk format` before finishing.
@@ -160,7 +162,7 @@ default_transport = "wire"
 
 <!-- {=codePushOverview} -->
 
-For an internal iOS or Android build, or an Android build you distribute directly, you can use strict code push tracks to deliver a UI fix to a specific native build. Run `lk native bundle` to compile the WebAssembly guest, `lk codepush release` to sign it, and `lk codepush publish` to upload it. The host verifies the signature and runtime requirements and rolls back a failed launch. Interpreting WebAssembly does not authorize downloaded code. Confirm that your distribution permits the update before publishing.
+For internal iOS, Android, macOS, Windows, or Linux builds, or direct Android and desktop distributions, you can use signed code push releases to deliver UI and guest-logic updates without rebuilding the native shell. On desktop, code push supports seamless in-app hot refresh without restarting the process as well as `next-launch` and `force-restart` activation modes, plus automatic cleanup of old bundles. Run `lk native bundle` to compile the WebAssembly guest, `lk codepush release` to sign it (with optional compact `LKD2` binary deltas), and `lk codepush publish --cloud` (for LeptosKit Cloud) or `--endpoint`/`--bucket` (for S3/CDN) to upload it. The host verifies the signature and runtime requirements and rolls back a failed launch. Interpreting WebAssembly does not authorize downloaded code. Confirm that your distribution permits the update before publishing.
 
 <!-- {/codePushOverview} -->
 
@@ -201,37 +203,52 @@ For offline `.lktrace` crash files recorded from native Wasm guests:
 
 <!-- {/mcpTraceTools} -->
 
-When driving simulators, emulators, or desktop windows:
+## Controlling any app on a device (`lk device`)
 
 <!-- {=deviceSnapshotLoop} -->
 
-Prefer `snapshot` over `screenshot` when driving simulators, emulators, or desktop windows:
+LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows, whatever app is on them. Read the screen, act on what it lists, and read it again:
 
-1. Call `snapshot` to capture the accessibility tree with stable `@eN` locator refs (and `eN@<hash>` drift guards). Pass `unchanged_since` to skip redundant payload transfer when the UI has not changed.
-2. Call `control` using the `@eN` ref (press, type, scroll, back, deep link) rather than fragile pixel coordinates.
-3. Fall back to `screenshot` only when inspecting visual styling or pixel layout; `max_edge` defaults to `1568` px (pass `0` for native resolution) and returns `scale_x` / `scale_y` factors when mapping coordinates.
+1. Take a `snapshot`: the screen as text, with a ref such as `@e3` for everything that takes input. It is cheaper than a `screenshot` and leaves nothing to guess.
+2. Act on a ref or on visible text (`tap`, `enter_text`, `scroll_to`, `press_key`, `back`). Refs stay valid for later commands, and an element that moved or is under the keyboard is found again.
+3. End the action with the new screen: `--show` on the command line, or a `snapshot` step at the end of the MCP `control` call. Several steps in one call save a round trip each.
+4. Take a `screenshot` only to judge how something looks.
 
 <!-- {/deviceSnapshotLoop} -->
+
+```bash
+lk device list
+lk device open Settings --device <id> --show
+lk device tap "General" --device <id> --show
+```
+
+The [device-control](references/device-control.md) reference has every command and step.
+
+## Showing a change to a person (`lk review`)
+
+After a change to the interface, offer the person a guided review instead of screenshots: `lk review` runs the app before and after the change side by side, and they use both. See [references/mcp-and-agents.md](references/mcp-and-agents.md) for how to lead one.
 
 ## Topic references (read with `lk skill show <topic>`)
 
 Every capability in leptoskit has a dedicated reference file embedded in the CLI:
 
-| Topic (`lk skill show <topic>`) | File                                                                       | Covers                                                                                                                                                                                                  |
-| ------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `components`                    | [references/components.md](references/components.md)                       | Every built-in primitive, form control, UI kit builder, helper, reactive control flow, `#[derive(Props)]`/`#[slot]`, and all first-party UI crates                                                      |
-| `styling-and-assets`            | [references/styling-and-assets.md](references/styling-and-assets.md)       | Built-in Tailwind subset, layout defaults, `[theme]` tokens, `[theme.fonts]`, `asset://`, safe areas, dark mode, accessibility, `l10n` & RTL                                                            |
-| `state-and-routing`             | [references/state-and-routing.md](references/state-and-routing.md)         | Signals, `remember`, `#[derive(Store, Patch)]`, context, file routing (`src/routes/`), stacks/tabs/drawers, SSR, hydration, islands, Axum server setup                                                  |
-| `rpc-and-data`                  | [references/rpc-and-data.md](references/rpc-and-data.md)                   | `#[rpc::query]` / `#[rpc::mutation]` / `#[server]`, LKW v1 binary wire, generated SDKs, `leptoskit_query`, `leptoskit_form`, `leptoskit_table`, `leptoskit_virtual`                                     |
-| `database-and-auth`             | [references/database-and-auth.md](references/database-and-auth.md)         | `leptoskit_db` (`#[table]`, SQLite/Postgres, migrations), `leptoskit_auth` (passkeys, 20 OAuth providers, TOTP, wallets), `leptoskit_idp`, security & scale                                             |
-| `realtime-and-services`         | [references/realtime-and-services.md](references/realtime-and-services.md) | Live queries, channels, presence, background jobs (`lk jobs`), durable notifications & push, HTML email, product analytics, embedded admin, `[services.*]`                                              |
-| `mcp-and-agents`                | [references/mcp-and-agents.md](references/mcp-and-agents.md)               | App MCP servers (`leptoskit::mcp` `2026-07-28`, best practices, MRTR, Tasks, MCP Apps, OAuth 2.1, PATs, codegen, `leptoskit_mcp_ui`), CLI `lk mcp`, `leptoskit_agent_ui`                                |
-| `media-and-motion`              | [references/media-and-motion.md](references/media-and-motion.md)           | Transitions, keyframes, `Motion`/`Pose`/`Spring`, Ding toasts (`Toaster`), Rive, `Scene3d`, `leptoskit_xr` AR/VR, audio/recorder, `Video`/`Camera`/`Map`/`LivePhoto`, Canvist ink, `lk game`, `Gesture` |
-| `testing-and-debugging`         | [references/testing-and-debugging.md](references/testing-and-debugging.md) | `WidgetTester`, `leptoskit_testing_library`, `lk test`, all 7 lint rules, DevTools (`expose`), device automation, remote device bridges, `.lktrace` replay                                              |
-| `cloud-and-infra`               | [references/cloud-and-infra.md](references/cloud-and-infra.md)             | LeptosKit Cloud quickstart, commands, Postgres, buckets, Solana/Stripe billing, cloud MCP security rules, self-hosted `lk infra` (OpenTofu + Kamal + APM), `lk verify`                                  |
-| `platforms`                     | [references/platforms.md](references/platforms.md)                         | `leptoskit::target` (`PlatformSwitch`, `PlatformCapabilities`, `platform_module!`), host projects, runtime plugins, per-platform capabilities & gaps, code push                                         |
-| `publishing`                    | [references/publishing.md](references/publishing.md)                       | `lk publish` upload vs `--submit`, release signing env vars, listings, screenshots, `next-steps.json`, store dashboards, CI release workflow                                                            |
-| `extensions`                    | [references/extensions.md](references/extensions.md)                       | Browser extension surfaces, `entry!`, isolated Shadow DOM content scripts, devtools panels, `BrowserSwitch`, Safari bundling, Chrome/Firefox dev & test                                                 |
+| Topic (`lk skill show <topic>`) | File                                                                               | Covers                                                                                                                                                                                                   |
+| ------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `components`                    | [references/components.md](references/components.md)                               | Every built-in primitive, form control, UI kit builder, helper, reactive control flow, `#[derive(Props)]`/`#[slot]`, and all first-party UI crates                                                       |
+| `styling-and-assets`            | [references/styling-and-assets.md](references/styling-and-assets.md)               | Built-in Tailwind subset, layout defaults, `[theme]` tokens, `[theme.fonts]`, `asset://`, safe areas, dark mode, accessibility, `l10n` & RTL                                                             |
+| `state-and-routing`             | [references/state-and-routing.md](references/state-and-routing.md)                 | Signals, `remember`, `#[derive(Store, Patch)]`, context, file routing (`src/routes/`), stacks/tabs/drawers, SSR, hydration, islands, Axum server setup                                                   |
+| `rpc-and-data`                  | [references/rpc-and-data.md](references/rpc-and-data.md)                           | `#[rpc::query]` / `#[rpc::mutation]` / `#[server]`, LKW v1 binary wire, generated SDKs, `leptoskit_query`, `leptoskit_form`, `leptoskit_table`, `leptoskit_virtual`                                      |
+| `database-and-auth`             | [references/database-and-auth.md](references/database-and-auth.md)                 | `leptoskit_db` (`#[table]`, SQLite/Postgres, migrations), `leptoskit_auth` (passkeys, 20 OAuth providers, TOTP, wallets), `leptoskit_idp`, security & scale                                              |
+| `realtime-and-services`         | [references/realtime-and-services.md](references/realtime-and-services.md)         | Live queries, channels, presence, background jobs (`lk jobs`), durable notifications & push, HTML email, product analytics, embedded admin, `[services.*]`                                               |
+| `mcp-and-agents`                | [references/mcp-and-agents.md](references/mcp-and-agents.md)                       | App MCP servers (`leptoskit::mcp` `2026-07-28`, best practices, MRTR, Tasks, MCP Apps, OAuth 2.1, PATs, codegen, `leptoskit_mcp_ui`), CLI `lk mcp`, `leptoskit_agent_ui`                                 |
+| `media-and-motion`              | [references/media-and-motion.md](references/media-and-motion.md)                   | Transitions, keyframes, `Motion`/`Pose`/`Spring`, Ding toasts (`Toaster`), Rive, `Scene3d`, `leptoskit_xr` AR/VR, audio/recorder, `Video`/`Camera`/`Map`/`LivePhoto`, Canvist ink, `lk game`, `Gesture`  |
+| `device-control`                | [references/device-control.md](references/device-control.md)                       | `lk device` and the MCP `control` tools: read the screen of any app on a simulator, emulator, phone, desktop, or website, tap, type, scroll, and take screenshots; every step; devices on other machines |
+| `testing-and-debugging`         | [references/testing-and-debugging.md](references/testing-and-debugging.md)         | `WidgetTester`, `leptoskit_testing_library`, `lk test`, all 13 lint rules (7 UI/builder + 6 anti-obfuscation), DevTools (`expose`), `.lktrace` replay                                                    |
+| `cloud-and-infra`               | [references/cloud-and-infra.md](references/cloud-and-infra.md)                     | LeptosKit Cloud quickstart, recommended `[cloud.verify]` verified deployments, Postgres, buckets, Solana/Stripe billing, cloud MCP security rules, self-hosted `lk infra` (OpenTofu + Kamal + APM)       |
+| `platforms`                     | [references/platforms.md](references/platforms.md)                                 | `leptoskit::target` (`PlatformSwitch`, `PlatformCapabilities`, `platform_module!`), host projects, runtime plugins, per-platform capabilities & gaps, code push & `[codepush.provenance]`                |
+| `publishing`                    | [references/publishing.md](references/publishing.md)                               | `lk publish` upload vs `--submit`, release signing env vars, listings, screenshots, `next-steps.json`, store dashboards, CI release workflow                                                             |
+| `extensions`                    | [references/extensions.md](references/extensions.md)                               | Browser extension surfaces, `entry!`, isolated Shadow DOM content scripts, devtools panels, `BrowserSwitch`, independent origin verification (`leptoskit_extension::verify`), Chrome/Firefox/Safari      |
+| `verification-and-auditing`     | [references/verification-and-auditing.md](references/verification-and-auditing.md) | Full-stack verification (`lk verify init`/`live`/`audit`/`score`/`build`/`reproduce`/`guest-build`), 100-point Trust Score, Policy v3, `[cloud.verify]` & RA-TLS, RFC 9421 receipts, SRI/CSP, MCP tools  |
 
 ## Online Markdown docs
 

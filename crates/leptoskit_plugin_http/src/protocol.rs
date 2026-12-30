@@ -53,14 +53,36 @@ fn url(input: &mut Decoder<'_>) -> Result<String, Error> {
 	Ok(value.to_owned())
 }
 
-/// Encodes a typed guest request. The host still validates all scopes and
-/// limits.
-pub fn encode_request(request: &Request) -> Result<Bytes, Error> {
-	if request.url.len() > MAX_URL {
+fn encoded_frame_len(url: &str, headers: &[Header], body: &[u8]) -> Result<usize, Error> {
+	if url.len() > MAX_URL || headers.len() > MAX_HEADERS || u32::try_from(body.len()).is_err() {
 		return Err(Error::TooLarge);
 	}
 
-	let mut out = Encoder::default();
+	// Fixed fields: method/status (4) + url len (4) + header count (4) + body len (4).
+	let mut total = 16_usize
+		.checked_add(url.len())
+		.and_then(|size| size.checked_add(body.len()))
+		.ok_or(Error::TooLarge)?;
+
+	for header in headers {
+		if u32::try_from(header.name.len()).is_err() || u32::try_from(header.value.len()).is_err() {
+			return Err(Error::TooLarge);
+		}
+		total = total
+			.checked_add(8)
+			.and_then(|size| size.checked_add(header.name.len()))
+			.and_then(|size| size.checked_add(header.value.len()))
+			.ok_or(Error::TooLarge)?;
+	}
+
+	Ok(total)
+}
+
+/// Encodes a typed guest request. The host still validates all scopes and
+/// limits.
+pub fn encode_request(request: &Request) -> Result<Bytes, Error> {
+	let capacity = encoded_frame_len(&request.url, &request.headers, &request.body)?;
+	let mut out = Encoder::with_capacity(capacity);
 	out.u32(match request.method {
 		Method::Get => 0,
 		Method::Head => 1,
@@ -104,11 +126,8 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, Error> {
 
 /// Encodes status, visible headers and binary body without a JSON envelope.
 pub fn encode_response(response: &Response) -> Result<Bytes, Error> {
-	if response.url.len() > MAX_URL {
-		return Err(Error::TooLarge);
-	}
-
-	let mut out = Encoder::default();
+	let capacity = encoded_frame_len(&response.url, &response.headers, &response.body)?;
+	let mut out = Encoder::with_capacity(capacity);
 	out.u32(u32::from(response.status));
 	out.bytes(response.url.as_bytes())?;
 	headers_out(&mut out, &response.headers)?;
@@ -212,6 +231,7 @@ mod tests {
 			body: vec![],
 		};
 		let encoded = encode_response(&response).unwrap();
+
 		assert_eq!(decode_response(&encoded).unwrap(), response);
 
 		for status in [99, 600, u32::from(u16::MAX) + 1] {
@@ -228,5 +248,49 @@ mod tests {
 			..response
 		};
 		assert_eq!(encode_response(&long).unwrap_err(), Error::TooLarge);
+	}
+
+	#[test]
+	fn encoded_frame_len_matches_actual_encoded_byte_length() {
+		let empty_req = Request::get("https://example.test/");
+		assert_eq!(
+			encoded_frame_len(&empty_req.url, &empty_req.headers, &empty_req.body).unwrap(),
+			encode_request(&empty_req).unwrap().len()
+		);
+
+		let large_req = Request {
+			method: Method::Post,
+			url: "https://example.test/upload".into(),
+			headers: vec![
+				Header {
+					name: "content-type".into(),
+					value: b"application/octet-stream".to_vec(),
+				},
+				Header {
+					name: "x-trace-id".into(),
+					value: b"abc123".to_vec(),
+				},
+			],
+			body: vec![0xab; 256 * 1024],
+		};
+		let encoded_req = encode_request(&large_req).unwrap();
+		assert_eq!(
+			encoded_frame_len(&large_req.url, &large_req.headers, &large_req.body).unwrap(),
+			encoded_req.len()
+		);
+		assert_eq!(decode_request(&encoded_req).unwrap().body.len(), 256 * 1024);
+
+		let large_resp = Response {
+			status: 200,
+			url: large_req.url,
+			headers: large_req.headers,
+			body: large_req.body,
+		};
+		let encoded_resp = encode_response(&large_resp).unwrap();
+		assert_eq!(
+			encoded_frame_len(&large_resp.url, &large_resp.headers, &large_resp.body).unwrap(),
+			encoded_resp.len()
+		);
+		assert_eq!(decode_response(&encoded_resp).unwrap(), large_resp);
 	}
 }

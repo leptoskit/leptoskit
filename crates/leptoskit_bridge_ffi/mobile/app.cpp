@@ -781,6 +781,23 @@ Java_dev_leptoskit_mobile_NativeDevtools_highlight(JNIEnv* env, jclass, jlongArr
     return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_dev_leptoskit_mobile_NativeDevtools_overlay(JNIEnv* env, jclass) {
+    return array(env, lk_devtools_overlay());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_leptoskit_mobile_NativeDevtools_press(JNIEnv* env, jclass, jbyteArray button,
+    jbyteArray written) {
+    BorrowedArray name(env, button);
+    BorrowedArray text(env, written);
+
+    if (!name.valid() || !text.valid()) return JNI_FALSE;
+
+    return lk_devtools_press(name.data(), name.size(), text.data(), text.size()) == 1 ? JNI_TRUE
+                                                                                      : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_leptoskit_mobile_NativeDevtools_pick(JNIEnv*, jclass, jlong view, jfloat x, jfloat y) {
     if (view < 0) return JNI_FALSE;
@@ -979,6 +996,21 @@ Java_dev_leptoskit_mobile_NativeApp_guestEvent(JNIEnv* env, jclass, jlong handle
 
     return lk_guest_event(guest(handle), static_cast<size_t>(node), static_cast<uint32_t>(kind),
         value.data(), value.size());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_leptoskit_mobile_NativeApp_guestKey(JNIEnv* env, jclass, jlong handle,
+    jlong node, jbyteArray press, jboolean typing) {
+    BorrowedArray value(env, press);
+
+    if (!value.valid() || node < 0) return -1;
+
+    return lk_guest_key(guest(handle), static_cast<size_t>(node), value.data(), value.size(), typing == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_leptoskit_mobile_NativeApp_guestEventsSettled(JNIEnv*, jclass, jlong handle) {
+    return lk_guest_events_settled(guest(handle)) == 1 ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL

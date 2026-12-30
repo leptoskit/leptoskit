@@ -71,6 +71,7 @@ internal object ApplicationWire {
 
         for (time in listOf(facts.installTime, facts.updateTime)) {
             val millis = time?.takeIf { it >= 0 }
+
             u32(if (millis == null) 0 else 1)
             word.clear()
             output.write(word.putLong(millis ?: 0).array(), 0, Long.SIZE_BYTES)

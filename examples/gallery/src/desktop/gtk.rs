@@ -13,6 +13,8 @@ use std::time::Duration;
 use leptoskit::gtk::GtkBackend;
 use leptoskit::gtk::gtk;
 use leptoskit::gtk::gtk::prelude::*;
+use leptoskit_native::EventOutcome;
+use leptoskit_native::NativeEvent;
 use leptoskit_yoga::NodeId;
 
 use crate::Assets;
@@ -116,6 +118,17 @@ pub fn open(slug: &str, assets: Assets) -> Result<Host, String> {
 			{
 				session.dispatch(node, &event);
 			}
+		});
+
+		let weak = Rc::downgrade(&session);
+		backend.set_key_listener(move |node, key| {
+			weak.upgrade().map_or(EventOutcome::Unhandled, |session| {
+				session
+					.try_borrow_mut()
+					.map_or(EventOutcome::Unhandled, |mut session| {
+						session.dispatch(node, &NativeEvent::Key(key.clone()))
+					})
+			})
 		});
 
 		let weak = Rc::downgrade(&session);

@@ -18,6 +18,12 @@
 //! removed is no longer known, and is kept as printed. A chunk expires with
 //! the log's retention, and the sweeper deletes its row and its object.
 
+use std::borrow::Cow;
+use std::io::Read as _;
+use std::io::Write as _;
+
+use futures::StreamExt as _;
+use futures::TryStreamExt as _;
 use leptoskit_db::Id;
 use leptoskit_db::Timestamp;
 use leptoskit_rpc as rpc;
@@ -49,6 +55,15 @@ const MAX_PAGE_BYTES: usize = 256 * 1024;
 
 /// The most chunks one page reads.
 const MAX_PAGE_CHUNKS: u64 = 200;
+
+/// Maximum concurrent object-store reads for log chunks.
+const MAX_CONCURRENT_LOG_GETS: usize = 16;
+
+/// Gzip magic header bytes (`RFC 1952`).
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+/// Maximum decompressed size of one log chunk, guarding against gzip bombs.
+const MAX_DECOMPRESSED_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 
 /// How far back `runtime_logs` looks unless asked.
 const DEFAULT_SINCE_MINUTES: u32 = 60;
@@ -366,16 +381,103 @@ fn after(spans: &mut Vec<(usize, usize)>, text: &str, marker: &str, span: impl F
 	}
 }
 
-/// Reads one chunk's lines; a chunk whose object is missing has none.
-async fn chunk_lines(
+/// Gzip-compresses JSON-encoded log chunk bytes for object storage.
+pub(crate) fn compress_chunk(json: &[u8]) -> rpc::Result<Vec<u8>> {
+	let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+	encoder
+		.write_all(json)
+		.and_then(|()| encoder.finish())
+		.map_err(|_| rpc::Error::server("couldn't compress a log chunk"))
+}
+
+/// Decodes a stored log chunk, transparently gunzipping compressed chunks
+/// (bounded by [`MAX_DECOMPRESSED_CHUNK_BYTES`]) while remaining backward
+/// compatible with legacy uncompressed JSON chunks.
+pub(crate) fn decode_chunk(bytes: &[u8]) -> rpc::Result<Vec<StoredLine>> {
+	let json: Cow<'_, [u8]> = if bytes.starts_with(&GZIP_MAGIC) {
+		let decoder = flate2::read::GzDecoder::new(bytes);
+		let mut out = Vec::new();
+		let limit = u64::try_from(MAX_DECOMPRESSED_CHUNK_BYTES + 1).unwrap_or(u64::MAX);
+		decoder
+			.take(limit)
+			.read_to_end(&mut out)
+			.map_err(|_| rpc::Error::server("a log chunk in the store is malformed"))?;
+
+		if out.len() > MAX_DECOMPRESSED_CHUNK_BYTES {
+			return Err(rpc::Error::server("a log chunk in the store is too large"));
+		}
+
+		Cow::Owned(out)
+	} else {
+		Cow::Borrowed(bytes)
+	};
+
+	serde_json::from_slice(&json)
+		.map_err(|_| rpc::Error::server("a log chunk in the store is malformed"))
+}
+
+/// Reads one chunk's lines by object key; a missing object has none.
+async fn chunk_lines_by_key(
 	store: &super::storage::ObjectStore,
-	chunk: &LogChunk,
+	object_key: &str,
 ) -> rpc::Result<Vec<StoredLine>> {
-	let Some(bytes) = store.get(Bucket::Logs, &chunk.object_key).await? else {
+	let Some(bytes) = store.get(Bucket::Logs, object_key).await? else {
 		return Ok(Vec::new());
 	};
-	serde_json::from_slice(&bytes)
-		.map_err(|_| rpc::Error::server("a log chunk in the store is malformed"))
+	decode_chunk(&bytes)
+}
+
+/// Fetches a wave of log chunks concurrently, restoring the input chunk order
+/// before returning.
+async fn fetch_chunk_wave(
+	store: &super::storage::ObjectStore,
+	wave: &[&LogChunk],
+) -> rpc::Result<Vec<Vec<StoredLine>>> {
+	let keys: Vec<(usize, String)> = wave
+		.iter()
+		.enumerate()
+		.map(|(index, chunk)| (index, chunk.object_key.clone()))
+		.collect();
+	let mut fetched: Vec<(usize, Vec<StoredLine>)> = futures::stream::iter(keys)
+		.map(|(index, key)| async move {
+			let lines = chunk_lines_by_key(store, &key).await?;
+			Ok::<_, rpc::Error>((index, lines))
+		})
+		.buffer_unordered(MAX_CONCURRENT_LOG_GETS)
+		.try_collect()
+		.await?;
+	fetched.sort_unstable_by_key(|(index, _)| *index);
+	Ok(fetched.into_iter().map(|(_, lines)| lines).collect())
+}
+
+/// Reads matching chunks in concurrent waves of [`MAX_CONCURRENT_LOG_GETS`],
+/// preserving chunk order and stopping once `limit` or [`MAX_PAGE_BYTES`] is
+/// reached.
+async fn collect_page(
+	store: &super::storage::ObjectStore,
+	chunks: &[LogChunk],
+	after: u64,
+	limit: usize,
+	keep: &(impl Fn(&StoredLine) -> bool + Sync),
+) -> rpc::Result<(Vec<LogEntry>, bool)> {
+	let relevant: Vec<&LogChunk> = chunks
+		.iter()
+		.filter(|chunk| u64::try_from(chunk.first_line + chunk.lines).unwrap_or_default() > after)
+		.collect();
+	let mut lines = Vec::new();
+	let mut bytes = 0;
+
+	for wave in relevant.chunks(MAX_CONCURRENT_LOG_GETS) {
+		let batches = fetch_chunk_wave(store, wave).await?;
+
+		for (chunk, stored) in wave.iter().zip(batches) {
+			if fill(&mut lines, &mut bytes, limit, chunk, stored, after, keep) {
+				return Ok((lines, true));
+			}
+		}
+	}
+
+	Ok((lines, false))
 }
 
 /// A page's size: `limit`, or the default, at most [`MAX_LOG_PAGE`].
@@ -483,23 +585,8 @@ pub(crate) async fn build_page(
 		.limit(MAX_PAGE_CHUNKS)
 		.all(cx.db())
 		.await?;
-	let mut lines = Vec::new();
-	let mut bytes = 0;
-	let mut full = false;
-
-	for chunk in chunks
-		.iter()
-		.filter(|chunk| u64::try_from(chunk.first_line + chunk.lines).unwrap_or_default() > after)
-	{
-		let stored = chunk_lines(&services.shipping().store, chunk).await?;
-
-		if fill(&mut lines, &mut bytes, limit, chunk, stored, after, &|_| {
-			true
-		}) {
-			full = true;
-			break;
-		}
-	}
+	let (lines, full) =
+		collect_page(&services.shipping().store, &chunks, after, limit, &|_| true).await?;
 
 	Ok(LogPage {
 		next: full.then(|| lines.last().map(|line| line.n)).flatten(),
@@ -578,21 +665,8 @@ pub(crate) async fn runtime_logs(
 				.as_ref()
 				.is_none_or(|needle| line.text.contains(needle.as_str()))
 	};
-	let mut lines = Vec::new();
-	let mut bytes = 0;
-	let mut full = false;
-
-	for chunk in chunks
-		.iter()
-		.filter(|chunk| u64::try_from(chunk.first_line + chunk.lines).unwrap_or_default() > after)
-	{
-		let stored = chunk_lines(&services.shipping().store, chunk).await?;
-
-		if fill(&mut lines, &mut bytes, limit, chunk, stored, after, &keep) {
-			full = true;
-			break;
-		}
-	}
+	let (lines, full) =
+		collect_page(&services.shipping().store, &chunks, after, limit, &keep).await?;
 
 	Ok(LogPage {
 		next: full.then(|| lines.last().map(|line| line.n)).flatten(),
@@ -676,6 +750,7 @@ mod tests {
 		assert_eq!(redacted[0], "the secret is [redacted]");
 		assert_eq!(redacted[1], "[redacted], and the key is");
 		assert_eq!(redacted[2], "lkw_0123456789ab_[redacted]");
+
 		assert_eq!(redacted[3], "[redacted]");
 		assert_eq!(redacted[4], "nothing here");
 	}
@@ -714,6 +789,7 @@ mod tests {
 		assert_eq!(redacted.len(), 1000);
 		assert_eq!(redacted[0], "sig=[redacted]");
 		assert_eq!(redacted[999], "[redacted]");
+
 		assert_eq!(spans_of(&"lkw_".repeat(16_000)), 0);
 	}
 
@@ -746,5 +822,141 @@ mod tests {
 		assert_eq!(chunk_digest(["a", "b"]), chunk_digest(["a", "b"]));
 		assert_ne!(chunk_digest(["a", "b"]), chunk_digest(["ab"]));
 		assert_ne!(chunk_digest(["a", "b"]), chunk_digest(["b", "a"]));
+	}
+
+	#[test]
+	fn compressed_chunk_round_trips_and_reads_legacy_uncompressed_json() {
+		let now = leptoskit_db::now();
+		let lines = vec![
+			StoredLine {
+				at: now,
+				process: Some("app".to_owned()),
+				pod: Some("app-0".to_owned()),
+				text: "compiling leptoskit_cloud".to_owned(),
+			},
+			StoredLine {
+				at: now,
+				process: None,
+				pod: None,
+				text: "finished release build".to_owned(),
+			},
+		];
+		let json = serde_json::to_vec(&lines).expect("serialize lines");
+		let compressed = compress_chunk(&json).expect("compress chunk");
+		assert!(compressed.starts_with(&GZIP_MAGIC));
+
+		let from_gzip = decode_chunk(&compressed).expect("decode compressed chunk");
+		assert_eq!(from_gzip, lines);
+
+		let from_legacy = decode_chunk(&json).expect("decode legacy uncompressed chunk");
+		assert_eq!(from_legacy, lines);
+	}
+
+	#[test]
+	fn decode_chunk_rejects_corrupt_gzip_and_oversized_decompressed_payloads() {
+		let corrupt = [0x1f, 0x8b, 0x08, 0x00, 0xff, 0xff, 0x00];
+		assert!(decode_chunk(&corrupt).is_err());
+
+		// A highly compressible payload exceeding `MAX_DECOMPRESSED_CHUNK_BYTES`
+		// must be rejected without expanding unboundedly in memory.
+		let oversized = vec![b'a'; MAX_DECOMPRESSED_CHUNK_BYTES + 1024];
+		let bomb = compress_chunk(&oversized).expect("compress oversized payload");
+		assert!(bomb.len() < 64 * 1024);
+		assert!(decode_chunk(&bomb).is_err());
+	}
+
+	#[tokio::test]
+	async fn collect_page_preserves_order_across_concurrent_multi_chunk_reads() {
+		use super::super::storage::ObjectStore;
+		use super::super::storage::StorageConfig;
+		use super::super::storage::log_key;
+
+		let dir = tempfile::tempdir().expect("temp storage");
+		let store = ObjectStore::new(
+			&StorageConfig::Local {
+				directory: dir.path().to_owned(),
+			},
+			"http://127.0.0.1",
+		)
+		.expect("local store");
+		let organization_id = Id::new();
+		let environment_id = Id::new();
+		let now = leptoskit_db::now();
+		let mut chunks = Vec::new();
+		let mut next_line = 1_i64;
+
+		// Write 24 chunks (> MAX_CONCURRENT_LOG_GETS = 16) mixing gzipped and
+		// legacy uncompressed JSON to exercise concurrent waves and backward
+		// compatibility together.
+		for seq in 0_i64..24 {
+			let first_line = format!("chunk-{seq:02}-line-0");
+			let second_line = format!("chunk-{seq:02}-line-1");
+			let stored = vec![
+				StoredLine {
+					at: now,
+					process: None,
+					pod: None,
+					text: first_line.clone(),
+				},
+				StoredLine {
+					at: now,
+					process: None,
+					pod: None,
+					text: second_line.clone(),
+				},
+			];
+			let json = serde_json::to_vec(&stored).expect("serialize");
+			let payload = if seq % 2 == 0 {
+				compress_chunk(&json).expect("compress")
+			} else {
+				json
+			};
+			let key = log_key(
+				organization_id.uuid(),
+				environment_id.uuid(),
+				uuid::Uuid::now_v7(),
+			);
+			let bytes = i64::try_from(payload.len()).expect("len");
+			store.put(Bucket::Logs, &key, payload).await.expect("put");
+			chunks.push(LogChunk {
+				id: Id::new(),
+				kind: LogKind::Build,
+				organization_id,
+				environment_id,
+				deployment_id: None,
+				job_id: None,
+				attempt: 1,
+				seq,
+				first_line: next_line,
+				lines: 2,
+				bytes,
+				digest: chunk_digest([first_line.as_str(), second_line.as_str()]),
+				object_key: key,
+				expires_at: now + chrono::TimeDelta::days(1),
+				created_at: now,
+			});
+			next_line += 2;
+		}
+
+		let (all_lines, full) = collect_page(&store, &chunks, 0, 100, &|_| true)
+			.await
+			.expect("collect all");
+		assert!(!full);
+		assert_eq!(all_lines.len(), 48);
+
+		for (idx, entry) in all_lines.iter().enumerate() {
+			let seq = idx / 2;
+			let offset = idx % 2;
+			assert_eq!(entry.n, u64::try_from(idx + 1).expect("line number"));
+			assert_eq!(entry.text, format!("chunk-{seq:02}-line-{offset}"));
+		}
+
+		let (paged, paged_full) = collect_page(&store, &chunks, 10, 15, &|_| true)
+			.await
+			.expect("collect page");
+		assert!(paged_full);
+		assert_eq!(paged.len(), 15);
+		assert_eq!(paged[0].n, 11);
+		assert_eq!(paged[14].n, 25);
 	}
 }

@@ -591,6 +591,7 @@ fn workspace_paths_with_spaces_are_quoted_and_kept_inside_the_context() {
 	write(&app, "rust-toolchain.toml", &toolchain);
 	let rust_version = super::toolchain_channel(&toolchain_file).unwrap_or_else(|| "1".to_owned());
 	let project = Project::read(&app, &config).unwrap();
+
 	assert_eq!(project.app_dir, "apps/my app");
 	assert_eq!(
 		project.toolchain_file.as_deref(),
@@ -948,6 +949,7 @@ fn an_excluded_local_dependency_cannot_hide_an_external_dependency() {
 	let mut server = std::fs::read_to_string(&manifest).unwrap();
 	server.push_str("local = { path = \"../../../local\" }\n");
 	std::fs::write(manifest, server).unwrap();
+
 	let app = root.path().join("apps/notes");
 	let error = generate(&app, &config, Target::Docker, false).unwrap_err();
 	assert!(format!("{error:#}").contains("outside the Cargo workspace"));
@@ -1062,6 +1064,7 @@ fn a_service_database_without_an_app_database_is_on_a_volume() {
 		"{compose}"
 	);
 	let dockerfile = std::fs::read_to_string(root.path().join("Dockerfile")).unwrap();
+
 	assert!(
 		dockerfile.contains("mkdir -p /data /volumes/exports"),
 		"{dockerfile}"
@@ -1106,6 +1109,7 @@ fn kubernetes_names_and_users_suit_the_kubelet() {
 	write(root.path(), "Cargo.toml", &cargo);
 	let config = LeptoskitConfig::from_toml(&toml, root.path()).expect("config");
 	generate(root.path(), &config, Target::Kubernetes, false).expect("kubernetes");
+
 	let kubernetes = std::fs::read_to_string(root.path().join("kubernetes.yaml")).unwrap();
 
 	// Resource names, container names, labels, claims, and the Ingress's

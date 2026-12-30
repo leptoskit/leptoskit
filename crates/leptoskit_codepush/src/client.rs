@@ -52,6 +52,21 @@ use crate::signing::ReleaseSignature;
 use crate::signing::TrustedKeys;
 use crate::store::ReleaseStore;
 
+/// The result of a conditional fetch ([`Transport::fetch_if_modified`]).
+#[allow(variant_size_differences)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchOutcome {
+	/// The server answered `304 Not Modified` for the supplied `ETag`.
+	NotModified,
+	/// The server returned a representation along with its `ETag` if present.
+	Modified {
+		/// The response body bytes.
+		body: Vec<u8>,
+		/// The response `ETag` header value, if any.
+		etag: Option<String>,
+	},
+}
+
 /// How a client fetches bytes from the release registry.
 pub trait Transport {
 	/// Fetches `url`, returning the body of a successful response.
@@ -84,6 +99,23 @@ pub trait Transport {
 
 		Ok(body)
 	}
+
+	/// Fetches `url` within `max_bytes`, sending `If-None-Match` when
+	/// `if_none_match` is `Some`.
+	///
+	/// HTTP transports should override this to forward `If-None-Match`, return
+	/// [`FetchOutcome::NotModified`] on HTTP `304`, and capture the response
+	/// `ETag` header on `200`. The default delegates to [`Self::fetch_within`]
+	/// without a validator so existing transports continue working unchanged.
+	fn fetch_if_modified(
+		&mut self,
+		url: &str,
+		max_bytes: u64,
+		_if_none_match: Option<&str>,
+	) -> Result<FetchOutcome, CodePushError> {
+		let body = self.fetch_within(url, max_bytes)?;
+		Ok(FetchOutcome::Modified { body, etag: None })
+	}
 }
 
 impl<T: Transport + ?Sized> Transport for &mut T {
@@ -93,6 +125,15 @@ impl<T: Transport + ?Sized> Transport for &mut T {
 
 	fn fetch_within(&mut self, url: &str, max_bytes: u64) -> Result<Vec<u8>, CodePushError> {
 		(**self).fetch_within(url, max_bytes)
+	}
+
+	fn fetch_if_modified(
+		&mut self,
+		url: &str,
+		max_bytes: u64,
+		if_none_match: Option<&str>,
+	) -> Result<FetchOutcome, CodePushError> {
+		(**self).fetch_if_modified(url, max_bytes, if_none_match)
 	}
 }
 
@@ -141,6 +182,15 @@ impl Transport for FileTransport {
 
 	fn fetch_within(&mut self, url: &str, max_bytes: u64) -> Result<Vec<u8>, CodePushError> {
 		let path = decode_path(url.strip_prefix("file://").unwrap_or(url))?;
+		// Windows verbatim paths from canonicalize require backslashes even
+		// in the URL suffix the client appends to the store root.
+		#[cfg(windows)]
+		let path = if path.starts_with(r"\\?\") {
+			path.replace('/', r"\")
+		} else {
+			path
+		};
+
 		let file = std::fs::File::open(&path).map_err(|error| {
 			if error.kind() == std::io::ErrorKind::NotFound {
 				CodePushError::NotFound(path)
@@ -149,6 +199,7 @@ impl Transport for FileTransport {
 			}
 		})?;
 		let mut bytes = Vec::new();
+
 		file.take(max_bytes.saturating_add(1))
 			.read_to_end(&mut bytes)?;
 
@@ -211,9 +262,13 @@ pub struct UpdateOffer {
 	pub signature: Option<ReleaseSignature>,
 	/// The full container download URL.
 	pub download_url: String,
-	/// The delta download URL, when the server can serve one against the
+	/// The JSON delta download URL, when the server can serve one against the
 	/// client's version.
 	pub delta_url: Option<String>,
+	/// The compact `LKD2` binary delta download URL, preferred over
+	/// `delta_url` when present on the server.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub binary_delta_url: Option<String>,
 	/// The hash of the base the delta expects, verified before applying.
 	pub delta_base_hash: Option<String>,
 }
@@ -229,6 +284,12 @@ pub struct SyncReport {
 	pub used_delta: bool,
 }
 
+enum IndexFetch {
+	Missing,
+	NotModified,
+	Loaded(Box<(RegistryIndex, Option<String>)>),
+}
+
 /// The updater.
 pub struct CodePushClient<T: Transport> {
 	transport: T,
@@ -239,6 +300,9 @@ pub struct CodePushClient<T: Transport> {
 	current_build: u64,
 	/// The bytes of the currently running container.
 	current_container: Vec<u8>,
+	/// Precomputed or lazily cached SHA-256 of the running container when callers
+	/// defer reading container bytes until a delta is actually offered.
+	current_container_hash: Option<String>,
 	/// The publisher keys releases must be signed by.
 	trusted_keys: TrustedKeys,
 	/// The largest container the client accepts, downloaded or rebuilt.
@@ -246,6 +310,13 @@ pub struct CodePushClient<T: Transport> {
 	/// The source approvals releases must carry, when the host requires them.
 	provenance: Option<ProvenancePolicy>,
 	native_track: Option<crate::installed::NativeTrack>,
+	/// Cached `(ETag, RegistryIndex)` from the last verified index fetch.
+	cached_index: Option<(String, RegistryIndex)>,
+	/// Persisted `ETag` from a settled non-governed poll, used to short-circuit
+	/// `304 Not Modified` without an in-memory index copy.
+	settled_etag: Option<String>,
+	/// Whether to probe compact `LKD2` `.lkdelta` files before `.jsondelta`.
+	prefer_binary_deltas: bool,
 }
 
 impl<T: Transport> CodePushClient<T> {
@@ -278,17 +349,66 @@ impl<T: Transport> CodePushClient<T> {
 			current_version,
 			current_build,
 			current_container,
+			current_container_hash: None,
 			trusted_keys,
 			max_container_bytes: crate::manifest::MAX_CONTAINER_BYTES,
 			provenance: None,
 			native_track: None,
+			cached_index: None,
+			settled_etag: None,
+			prefer_binary_deltas: false,
 		}
+	}
+
+	/// Enables requesting compact `LKD2` binary deltas (`.lkdelta`) before
+	/// falling back to `.jsondelta` or the full container.
+	#[must_use]
+	pub const fn with_binary_deltas(mut self, prefer: bool) -> Self {
+		self.prefer_binary_deltas = prefer;
+		self
 	}
 
 	/// The installed host has already verified the channel against this pin.
 	pub(crate) fn with_native_track(mut self, track: crate::installed::NativeTrack) -> Self {
 		self.native_track = Some(track);
 		self
+	}
+
+	/// Seeds the client with an `ETag` previously observed when this device had
+	/// no pending update on a non-governed channel, so [`Self::check`] sends
+	/// `If-None-Match` and treats `304 Not Modified` as up to date.
+	#[must_use]
+	pub fn with_index_etag(mut self, etag: impl Into<String>) -> Self {
+		self.settled_etag = Some(etag.into());
+		self
+	}
+
+	/// The `ETag` of the last verified `index.json`, if the registry sent one.
+	pub fn index_etag(&self) -> Option<&str> {
+		self.cached_index
+			.as_ref()
+			.map(|(etag, _)| etag.as_str())
+			.or(self.settled_etag.as_deref())
+	}
+
+	pub(crate) fn with_cached_index(mut self, etag: String, index: RegistryIndex) -> Self {
+		self.cached_index = Some((etag, index));
+		self.settled_etag = None;
+		self
+	}
+
+	pub(crate) fn take_cached_index(&mut self) -> Option<(String, RegistryIndex)> {
+		self.cached_index.take()
+	}
+
+	pub(crate) fn with_current_container_hash(mut self, hash: String) -> Self {
+		self.current_container_hash = Some(hash);
+		self
+	}
+
+	pub(crate) fn set_current_container(&mut self, container: Vec<u8>) {
+		self.current_container = container;
+		self.current_container_hash = None;
 	}
 
 	/// Requires every release to carry source approvals that satisfy
@@ -329,12 +449,22 @@ impl<T: Transport> CodePushClient<T> {
 	/// newest release is not newer than the running one (a CDN still serving
 	/// the previous index, say), is up to date.
 	///
-	/// An offer always names the delta from the running container by that
-	/// container's hash; whether the registry has it is only known by asking,
-	/// and [`Self::sync`] falls back to the full container when it does not.
+	/// When the index advertises `delta_bases`, an offer names a delta only
+	/// when the running container's hash is listed, skipping a 404 probe.
+	/// Legacy indexes omit `delta_bases`, so an offer names the delta by the
+	/// running container's hash and [`Self::sync`] falls back to the full
+	/// container on a miss.
 	pub fn check(&mut self) -> Result<UpdatePlan, CodePushError> {
-		let Some(index) = self.fetch_index()? else {
-			return Ok(UpdatePlan::UpToDate);
+		let (index, loaded_etag) = match self.fetch_index(self.native_track.is_none())? {
+			IndexFetch::Missing => return Ok(UpdatePlan::UpToDate),
+			IndexFetch::NotModified => match &self.cached_index {
+				Some((_, cached)) => (cached.clone(), None),
+				None => return Ok(UpdatePlan::UpToDate),
+			},
+			IndexFetch::Loaded(loaded) => {
+				let (index, etag) = *loaded;
+				(index, Some(etag))
+			}
 		};
 
 		if self.native_track.is_some() || index.rollout.is_some() {
@@ -345,11 +475,17 @@ impl<T: Transport> CodePushClient<T> {
 
 		self.verify_release(&index.release.manifest, index.release.signature.as_ref())?;
 
+		if let Some(etag) = loaded_etag {
+			self.record_verified_index(&index, etag);
+		}
+
 		if !self.is_newer(&index.release.manifest) {
 			return Ok(UpdatePlan::UpToDate);
 		}
 
-		Ok(UpdatePlan::Available(Box::new(self.offer(index.release))))
+		Ok(UpdatePlan::Available(Box::new(
+			self.offer(index.release, index.delta_bases.as_deref()),
+		)))
 	}
 
 	/// Fetches one bounded index, even when the release is current or older.
@@ -364,8 +500,20 @@ impl<T: Transport> CodePushClient<T> {
 		&mut self,
 		now: u64,
 	) -> Result<Option<(UpdateOffer, Option<SignedRollout>)>, CodePushError> {
-		let Some(index) = self.fetch_index()? else {
-			return Ok(None);
+		let (index, loaded_etag) = match self.fetch_index(false)? {
+			IndexFetch::Missing => return Ok(None),
+			IndexFetch::NotModified => {
+				let Some((_, cached)) = &self.cached_index else {
+					return Err(CodePushError::Transport(
+						"unexpected 304 Not Modified without cached index".into(),
+					));
+				};
+				(cached.clone(), None)
+			}
+			IndexFetch::Loaded(loaded) => {
+				let (index, etag) = *loaded;
+				(index, Some(etag))
+			}
 		};
 		let track = Track {
 			app: &self.app,
@@ -386,46 +534,107 @@ impl<T: Transport> CodePushClient<T> {
 			&self.channel,
 			self.native_track.as_ref(),
 		)?;
-		Ok(Some((self.offer(index.release), index.rollout)))
+
+		if let Some(etag) = loaded_etag {
+			self.record_verified_index(&index, etag);
+		}
+
+		let offer = self.offer(index.release, index.delta_bases.as_deref());
+		Ok(Some((offer, index.rollout)))
 	}
 
-	fn fetch_index(&mut self) -> Result<Option<RegistryIndex>, CodePushError> {
+	fn record_verified_index(&mut self, index: &RegistryIndex, etag: Option<String>) {
+		self.settled_etag = None;
+		self.cached_index = etag.map(|tag| (tag, index.clone()));
+	}
+
+	fn fetch_index(&mut self, allow_settled_etag: bool) -> Result<IndexFetch, CodePushError> {
 		let index_url = self.url(&ObjectKey::index(&self.app, &self.channel));
+		let settled_etag = allow_settled_etag
+			.then_some(self.settled_etag.as_deref())
+			.flatten();
+		let if_none_match = self
+			.cached_index
+			.as_ref()
+			.map(|(etag, _)| etag.as_str())
+			.or(settled_etag);
 
 		// The index has a tighter bound than releases, and it is read on
 		// every check, so the transport stops reading at that bound.
-		let body = match self
-			.transport
-			.fetch_within(&index_url, ObjectKind::Index.max_bytes())
-		{
-			Ok(body) => body,
-
-			Err(CodePushError::NotFound(_)) => return Ok(None),
-			Err(error) => return Err(error),
-		};
-
-		RegistryIndex::parse(&body).map(Some)
+		match self.transport.fetch_if_modified(
+			&index_url,
+			ObjectKind::Index.max_bytes(),
+			if_none_match,
+		) {
+			Ok(FetchOutcome::NotModified) => {
+				if if_none_match.is_some() {
+					Ok(IndexFetch::NotModified)
+				} else {
+					Err(CodePushError::Transport(
+						"unexpected 304 Not Modified without If-None-Match".into(),
+					))
+				}
+			}
+			Ok(FetchOutcome::Modified { body, etag }) => {
+				let index = RegistryIndex::parse(&body)?;
+				Ok(IndexFetch::Loaded(Box::new((index, etag))))
+			}
+			Err(CodePushError::NotFound(_)) => {
+				self.cached_index = None;
+				self.settled_etag = None;
+				Ok(IndexFetch::Missing)
+			}
+			Err(error) => Err(error),
+		}
 	}
 
-	fn offer(&self, index: ChannelIndex) -> UpdateOffer {
+	fn current_container_hash(&mut self) -> Option<String> {
+		if let Some(hash) = &self.current_container_hash {
+			return Some(hash.clone());
+		}
+
+		if self.current_container.is_empty() {
+			return None;
+		}
+
+		let hash = hash_bytes(&self.current_container);
+		self.current_container_hash = Some(hash.clone());
+		Some(hash)
+	}
+
+	fn offer(&mut self, index: ChannelIndex, delta_bases: Option<&[String]>) -> UpdateOffer {
 		let manifest = index.manifest;
 		let (app, channel) = (manifest.app.as_str(), manifest.channel.as_str());
 		let (version, build) = (&manifest.version, manifest.build);
 		let release = ObjectKey::release(app, channel, version, build);
-		// Without a running container there is nothing to patch, so there is
-		// no point asking for a delta.
-		let delta = (self.is_newer(&manifest) && !self.current_container.is_empty())
-			.then(|| hash_bytes(&self.current_container))
+		// Without a running container there is nothing to patch. When the
+		// index advertises available delta bases (`Some`), skip the delta
+		// request unless our running container hash is listed. Legacy indexes
+		// omit `delta_bases` (`None`), so we probe as before.
+		let delta = self
+			.is_newer(&manifest)
+			.then(|| self.current_container_hash())
+			.flatten()
+			.filter(|base_hash| delta_bases.is_none_or(|bases| bases.contains(base_hash)))
 			.and_then(|base_hash| {
-				let key = ObjectKey::delta(app, channel, version, build, &base_hash)?;
-				Some((key, base_hash))
+				let json_key = ObjectKey::delta(app, channel, version, build, &base_hash)?;
+				let bin_key = self
+					.prefer_binary_deltas
+					.then(|| ObjectKey::binary_delta(app, channel, version, build, &base_hash))
+					.flatten();
+				Some((json_key, bin_key, base_hash))
 			});
+
 		UpdateOffer {
 			download_url: format!("/{}", release.url_path()),
 			delta_url: delta
 				.as_ref()
-				.map(|(key, _)| format!("/{}", key.url_path())),
-			delta_base_hash: delta.map(|(_, base_hash)| base_hash),
+				.map(|(json_key, _, _)| format!("/{}", json_key.url_path())),
+			binary_delta_url: delta
+				.as_ref()
+				.and_then(|(_, bin_key, _)| bin_key.as_ref())
+				.map(|key| format!("/{}", key.url_path())),
+			delta_base_hash: delta.map(|(_, _, base_hash)| base_hash),
 			manifest,
 			signature: index.signature,
 		}
@@ -476,27 +685,29 @@ impl<T: Transport> CodePushClient<T> {
 	/// carry the signed manifest and match every file hash in it before
 	/// anything is staged.
 	///
-	/// When the offer includes a delta, the delta is tried first; if fetching,
-	/// parsing, or applying it fails for any reason (not on the registry,
-	/// stale base, corrupt bytes, over the size cap), the sync falls back to
-	/// the full download and reports `used_delta: false`. Failures of the full
-	/// download or of container verification are returned as errors.
+	/// When the offer includes a delta, the compact `LKD2` binary delta is
+	/// tried first, then the JSON delta; if fetching, parsing, or applying
+	/// fails for any reason (not on the registry, stale base, corrupt bytes,
+	/// over the size cap), the sync falls back to the full download and reports
+	/// `used_delta: false`. Failures of the full download or of container
+	/// verification are returned as errors.
 	///
 	/// The release replaces `staging_dir` whole: it is written to a temporary
 	/// directory next to it and renamed into place, so files of the previous
 	/// release do not survive, and a sync that fails leaves the previous
 	/// staging as it was.
 	pub fn sync(&mut self, staging_dir: &Path) -> Result<SyncReport, CodePushError> {
-		let Some(download) = self.download_verified()? else {
+		let UpdatePlan::Available(offer) = self.check()? else {
 			return Ok(SyncReport {
 				updated: false,
 				version: None,
 				used_delta: false,
 			});
 		};
-		let parsed = read_container(&download.container)?;
+		let (download, parsed) = self.download_offer_parsed(*offer)?;
 		stage(staging_dir, &parsed)?;
 		self.current_container = download.container;
+		self.current_container_hash = None;
 		self.current_version = download.manifest.version.clone();
 		self.current_build = download.manifest.build;
 
@@ -529,7 +740,10 @@ impl<T: Transport> CodePushClient<T> {
 	) -> Result<ReleaseApprovals, CodePushError> {
 		let url = self.url(&ObjectKey::approvals_of(manifest));
 
-		match self.transport.fetch(&url) {
+		match self
+			.transport
+			.fetch_within(&url, ObjectKind::Approvals.max_bytes())
+		{
 			Ok(body) => ReleaseApprovals::from_slice(&body),
 			Err(CodePushError::NotFound(_)) => Ok(ReleaseApprovals::empty()),
 			Err(error) => Err(error),
@@ -546,6 +760,17 @@ impl<T: Transport> CodePushClient<T> {
 		&mut self,
 		offer: UpdateOffer,
 	) -> Result<VerifiedDownload, CodePushError> {
+		self.download_offer_parsed(offer)
+			.map(|(download, _)| download)
+	}
+
+	/// Downloads, authenticates, and returns both the [`VerifiedDownload`] and
+	/// its already-verified [`crate::manifest::Container`] so callers do not
+	/// decompress and re-hash the container a second time.
+	pub(crate) fn download_offer_parsed(
+		&mut self,
+		offer: UpdateOffer,
+	) -> Result<(VerifiedDownload, crate::manifest::Container), CodePushError> {
 		let (approvals, source) = if self.provenance.is_some() {
 			let approvals = self.fetch_approvals(&offer.manifest)?;
 			let policy = self.provenance.as_ref().expect("checked above");
@@ -555,9 +780,19 @@ impl<T: Transport> CodePushClient<T> {
 			(None, None)
 		};
 
-		let delta_bytes = match (offer.delta_url.as_ref(), offer.delta_base_hash.as_ref()) {
-			(Some(delta_url), Some(base_hash)) => self.fetch_delta(delta_url, base_hash).ok(),
-			_ => None,
+		let delta_bytes = if let Some(base_hash) = offer.delta_base_hash.as_deref() {
+			offer
+				.binary_delta_url
+				.as_deref()
+				.and_then(|url| self.fetch_binary_delta(url, base_hash).ok())
+				.or_else(|| {
+					offer
+						.delta_url
+						.as_deref()
+						.and_then(|url| self.fetch_delta(url, base_hash).ok())
+				})
+		} else {
+			None
 		};
 
 		let used_delta = delta_bytes.is_some();
@@ -587,14 +822,16 @@ impl<T: Transport> CodePushClient<T> {
 			.signature
 			.ok_or_else(|| CodePushError::Unsigned(parsed.manifest.bundle_hash()))?;
 
-		Ok(VerifiedDownload {
+		let download = VerifiedDownload {
 			container: container_bytes,
-			manifest: parsed.manifest,
+			manifest: parsed.manifest.clone(),
 			signature,
 			used_delta,
 			approvals,
 			source,
-		})
+		};
+
+		Ok((download, parsed))
 	}
 
 	/// Fails when `len` bytes are over [`Self::with_max_container_bytes`].
@@ -609,16 +846,66 @@ impl<T: Transport> CodePushClient<T> {
 		Ok(())
 	}
 
-	/// Fetches the offered delta and applies it to the running container,
-	/// returning the patched container bytes.
+	/// Fetches the compact `LKD2` binary delta and applies it directly to the
+	/// running container using the cached base hash.
+	fn fetch_binary_delta(
+		&mut self,
+		delta_url: &str,
+		base_hash: &str,
+	) -> Result<Vec<u8>, CodePushError> {
+		let url = self.resolve(delta_url);
+		let delta_bytes = self
+			.transport
+			.fetch_within(&url, self.max_container_bytes)?;
+		self.within_limit("binary delta", delta_bytes.len())?;
+		let current_hash = self
+			.current_container_hash()
+			.unwrap_or_else(|| hash_bytes(&self.current_container));
+
+		if current_hash != base_hash {
+			return Err(CodePushError::DeltaBaseMismatch {
+				expected: base_hash.to_owned(),
+				actual: current_hash,
+			});
+		}
+
+		crate::delta::apply_binary_delta(
+			&self.current_container,
+			Some(&current_hash),
+			&delta_bytes,
+			self.max_container_bytes,
+		)
+	}
+
+	/// Fetches the offered delta (either JSON `.jsondelta` or compact `LKD2`
+	/// binary delta) and applies it to the running container, returning the
+	/// patched container bytes.
 	fn fetch_delta(&mut self, delta_url: &str, base_hash: &str) -> Result<Vec<u8>, CodePushError> {
 		let url = self.resolve(delta_url);
 		let delta_bytes = self
 			.transport
 			.fetch_within(&url, self.max_container_bytes)?;
 		self.within_limit("delta", delta_bytes.len())?;
+		let current_hash = self
+			.current_container_hash()
+			.unwrap_or_else(|| hash_bytes(&self.current_container));
+
+		if delta_bytes.starts_with(crate::delta::BINARY_DELTA_MAGIC) {
+			if current_hash != base_hash {
+				return Err(CodePushError::DeltaBaseMismatch {
+					expected: base_hash.to_owned(),
+					actual: current_hash,
+				});
+			}
+			return crate::delta::apply_binary_delta(
+				&self.current_container,
+				Some(&current_hash),
+				&delta_bytes,
+				self.max_container_bytes,
+			);
+		}
+
 		let delta: crate::delta::Delta = serde_json::from_slice(&delta_bytes)?;
-		let current_hash = hash_bytes(&self.current_container);
 
 		if delta.base_hash != base_hash || delta.base_hash != current_hash {
 			return Err(CodePushError::DeltaBaseMismatch {
@@ -627,7 +914,12 @@ impl<T: Transport> CodePushClient<T> {
 			});
 		}
 
-		crate::delta::apply_delta_within(&self.current_container, &delta, self.max_container_bytes)
+		crate::delta::apply_delta_with_base_hash(
+			&self.current_container,
+			&current_hash,
+			&delta,
+			self.max_container_bytes,
+		)
 	}
 
 	/// Resolves an offer URL: they are path-absolute (`/app/channel/...`),
@@ -755,6 +1047,19 @@ impl ReleaseStore {
 					encode_component(&current.to_string())
 				)
 			}),
+			binary_delta_url: current_hash
+				.as_deref()
+				.and_then(|hash| {
+					ObjectKey::binary_delta(
+						&latest.app,
+						&latest.channel,
+						&latest.version,
+						latest.build,
+						hash,
+					)
+				})
+				.filter(|key| self.object_exists(key).unwrap_or(false))
+				.map(|key| format!("/{}", key.url_path())),
 			delta_base_hash: current_hash.filter(|_| has_delta),
 			manifest: latest,
 			signature: index.signature,

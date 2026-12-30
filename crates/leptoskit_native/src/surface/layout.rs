@@ -9,6 +9,7 @@ use super::Frame;
 use super::HitArea;
 use super::HitBounds;
 use super::NativeSurface;
+use super::SidewaysScroll;
 use super::TEXT_FIELD_CHROME_HEIGHT;
 use super::measured_content;
 use super::text_sizes::Request;
@@ -24,6 +25,53 @@ impl<B: NativeBackend> NativeSurface<B> {
 		};
 		#[cfg(feature = "devtools")]
 		let layout_start = std::time::Instant::now();
+		let pass = self.yoga.current_pass() + 1;
+		self.calculate_layout(root);
+
+		for round in 0..3 {
+			if !self.make_room_for_scroll_bars(round > 0) {
+				break;
+			}
+
+			self.calculate_layout(root);
+		}
+
+		let mut frames = if self.frames.get(root.index()).copied().flatten().is_none() {
+			MutationList::with_capacity(self.shadows.len())
+		} else {
+			MutationList::new()
+		};
+
+		self.overlays.clear();
+		self.layout_changes.clear();
+		self.collect_frames(root, 0.0, 0.0, 0.0, pass, &mut frames);
+
+		self.place_popovers(pass, &mut frames);
+		self.keep_rtl_scrolls(&mut frames);
+		self.scroll_to_reveals(&mut frames);
+		#[cfg(feature = "devtools")]
+		let frames_len = frames.len();
+		self.backend.apply_owned(frames);
+		#[cfg(feature = "devtools")]
+		{
+			let commit = self.devtools.finish(frames_len, layout_start);
+
+			if let Some(observer) = &mut self.devtools.observer {
+				observer(&commit);
+			}
+		}
+
+		for idx in 0..self.layout_changes.len() {
+			let (id, rect) = self.layout_changes[idx];
+
+			if self.is_alive(id) {
+				let _ = self.dispatch_event(id, &crate::NativeEvent::Layout(rect));
+			}
+		}
+	}
+
+	/// Lays the whole tree out in the viewport.
+	fn calculate_layout(&mut self, root: NodeId) {
 		let available = Size::new(
 			AvailableSpace::Definite(self.viewport.width.max(0.0)),
 			AvailableSpace::Definite(self.viewport.height.max(0.0)),
@@ -83,6 +131,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			text_sizes.insert(slot, content, request, size);
 			size
 		};
+
 		// A container root fills the viewport's width, as its `<div>` does on
 		// the web, so a screen that centres its content centres it on the
 		// screen. Text and controls keep their intrinsic width there too.
@@ -93,39 +142,48 @@ impl<B: NativeBackend> NativeSurface<B> {
 			self.yoga
 				.calculate_layout_with_measure(root, available, &mut measure);
 		}
+	}
 
-		let pass = self.yoga.current_pass();
-		let mut frames = if self.frames.get(root.index()).copied().flatten().is_none() {
-			MutationList::with_capacity(self.shadows.len())
-		} else {
-			MutationList::new()
-		};
-
-		self.overlays.clear();
-		self.layout_changes.clear();
-		self.collect_frames(root, 0.0, 0.0, pass, &mut frames);
-
-		self.place_popovers(pass, &mut frames);
-		self.scroll_to_reveals(&mut frames);
-		#[cfg(feature = "devtools")]
-		let frames_len = frames.len();
-		self.backend.apply_owned(frames);
-		#[cfg(feature = "devtools")]
-		{
-			let commit = self.devtools.finish(frames_len, layout_start);
-
-			if let Some(observer) = &mut self.devtools.observer {
-				observer(&commit);
-			}
+	/// Gives a scroll view whose content is higher than itself room for the
+	/// bar the backend puts beside it, and takes the room back once the
+	/// content fits. Returns whether that made any content narrower or wider,
+	/// so that it has to be laid out again.
+	///
+	/// The room is between the border and the padding, where CSS has it. Less
+	/// of it can make content higher, in a scroll view inside this one too, so
+	/// this is asked again after that layout. Then it takes no room back
+	/// (`only_more`), or content that fits only without a bar would never
+	/// settle.
+	fn make_room_for_scroll_bars(&mut self, only_more: bool) -> bool {
+		if self.scroll_bar_rooms.is_empty() {
+			return false;
 		}
 
-		for idx in 0..self.layout_changes.len() {
-			let (id, rect) = self.layout_changes[idx];
+		let bar = self.backend.scroll_bar_width();
+		let mut changed = false;
 
-			if self.is_alive(id) {
-				let _ = self.dispatch_event(id, &crate::NativeEvent::Layout(rect));
+		for (&id, room) in &mut self.scroll_bar_rooms {
+			let bottom = self.shadows[id.index()]
+				.children
+				.iter()
+				.filter(|child| !self.shadows[child.index()].is_open_overlay())
+				.map(|&child| self.yoga.layout(child))
+				.fold(0.0_f32, |bottom, child| bottom.max(child.y + child.height));
+			let view = self.yoga.layout(id).height - self.yoga.style(id).border.bottom;
+			let wanted = if bottom > view { bar } else { 0.0 };
+
+			if wanted.to_bits() == room.to_bits() || (only_more && wanted < *room) {
+				continue;
 			}
+
+			let mut style = self.yoga.style(id).clone();
+			style.border.right += wanted - *room;
+			self.yoga.set_style(id, style);
+			*room = wanted;
+			changed = true;
 		}
+
+		changed
 	}
 
 	/// Answers the reveals this commit asked for, now that every frame is
@@ -168,8 +226,12 @@ impl<B: NativeBackend> NativeSurface<B> {
 			});
 			// Across the way the view scrolls, the least movement is right
 			// whatever was asked for along it.
+			let rtl_start = self
+				.rtl_scrolls
+				.get(&view)
+				.map_or(0.0, |scroll| scroll.most());
 			let x = crate::ScrollAlign::Nearest.offset(
-				target.left - frame.left,
+				target.left - frame.left + rtl_start,
 				target.width,
 				frame.width,
 				current_x,
@@ -185,31 +247,95 @@ impl<B: NativeBackend> NativeSurface<B> {
 				continue;
 			}
 
-			let mut props = self.shadows[view.index()].props.clone();
-
-			if let Some(rare) = props.rare.get_mut_if_set() {
-				rare.focus_request = None;
-				rare.reveal = None;
-				rare.scroll_offset = None;
-			}
-
-			out.push(Mutation::UpdateProps {
-				id: view,
-				props: Box::new(props.clone()),
-			});
-			props.scroll_offset = Some(crate::ScrollOffset::new(x, y).animated());
-			out.push(Mutation::UpdateProps {
-				id: view,
-				props: Box::new(props),
-			});
-
+			self.scroll_view_to(view, crate::ScrollOffset::new(x, y).animated(), out);
 			self.scrolled.borrow_mut().insert(view, (x, y));
 		}
 	}
 
+	/// Tells the backend to scroll a view, also when it was given the same
+	/// offset before: it forgets that one first.
+	fn scroll_view_to(&self, view: NodeId, offset: crate::ScrollOffset, out: &mut MutationList) {
+		let mut props = self.shadows[view.index()].props.clone();
+		self.text_scale.apply(&mut props);
+
+		if let Some(rare) = props.rare.get_mut_if_set() {
+			rare.focus_request = None;
+			rare.reveal = None;
+			rare.scroll_offset = None;
+		}
+
+		out.push(Mutation::UpdateProps {
+			id: view,
+			props: Box::new(props.clone()),
+		});
+		props.scroll_offset = Some(offset);
+		out.push(Mutation::UpdateProps {
+			id: view,
+			props: Box::new(props),
+		});
+	}
+
+	/// Keeps each right-to-left scroll view as far from its right end as it
+	/// was, now that its content or the view has another width. A new one
+	/// starts at that end.
+	fn keep_rtl_scrolls(&mut self, out: &mut MutationList) {
+		for (id, scroll) in std::mem::take(&mut self.rtl_scroll_changes) {
+			let before = self.rtl_scrolls.insert(id, scroll);
+
+			if before.map_or(0.0_f32, SidewaysScroll::most).to_bits() == scroll.most().to_bits() {
+				continue;
+			}
+
+			let known = self.scrolled.borrow().get(&id).copied();
+			let mut offset = match (before, known) {
+				(Some(before), Some((x, y))) => crate::ScrollOffset::new(before.most() - x, y),
+				_ => self.shadows[id.index()]
+					.props
+					.scroll_offset
+					.unwrap_or_default(),
+			};
+			let left = (scroll.most() - offset.x).max(0.0);
+			offset.x = scroll.left_offset(offset.x);
+			offset.animated = false;
+
+			self.scroll_view_to(id, offset, out);
+			self.scrolled.borrow_mut().insert(id, (left, offset.y));
+		}
+	}
+
+	/// How far a right-to-left scroll view's children move to the right, so
+	/// that all of them have a place to scroll to: what overflows the view
+	/// overflows to its left, and backends scroll from zero up.
+	fn rtl_scroll_shift(&mut self, id: NodeId) -> f32 {
+		let view = self.yoga.layout(id).width;
+		let (mut least, mut most) = (0.0_f32, 0.0_f32);
+
+		for &child in &self.shadows[id.index()].children {
+			if !self.shadows[child.index()].is_open_overlay() {
+				let child = self.yoga.layout(child);
+				least = least.min(child.x);
+				most = most.max(child.x + child.width);
+			}
+		}
+
+		let scroll = SidewaysScroll {
+			content: (most - least).max(view),
+			view,
+		};
+
+		if self.rtl_scrolls.get(&id) != Some(&scroll) {
+			self.rtl_scroll_changes.push((id, scroll));
+		}
+
+		-least
+	}
+
 	/// Pushes changed frames for a subtree and rebuilds its hit areas.
-	/// `origin_x` and `origin_y` are the parent's viewport position, and the
-	/// returned tuple is `(subtree_bounds, subtree_has_open_overlay)`.
+	/// `origin_x` and `origin_y` are the parent's viewport position, `shift`
+	/// is how far to the right the backend is told its children are (see
+	/// [`Self::rtl_scroll_shift`]), and the returned tuple is
+	/// `(subtree_bounds, subtree_has_open_overlay)`. Bounds are those of a
+	/// screen nobody has scrolled yet, so the shift is not in them.
 	///
 	/// An open overlay is not part of its parent's subtree here: it is
 	/// placed in the viewport (see [`Self::overlay_frame`] for the frame
@@ -222,6 +348,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		id: NodeId,
 		origin_x: f32,
 		origin_y: f32,
+		shift: f32,
 		pass: u64,
 		out: &mut MutationList,
 	) -> (HitBounds, bool) {
@@ -240,7 +367,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 		self.place(
 			id,
-			(layout.x, layout.y),
+			(layout.x + shift, layout.y),
 			(origin_x + layout.x, origin_y + layout.y),
 			pass,
 			out,
@@ -305,12 +432,22 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let mut mono_y = child_count >= 8;
 		let mut mono_x = child_count >= 8;
 
+		let shift = if shadow.kind != NativeKind::ScrollView {
+			0.0
+		} else if shadow.props.is_rtl() {
+			self.rtl_scroll_shift(id)
+		} else {
+			self.rtl_scrolls.remove(&id);
+			0.0
+		};
+
 		let mut prev_bottom = f32::NEG_INFINITY;
 		let mut prev_right = f32::NEG_INFINITY;
 
 		for index in 0..child_count {
 			let child = self.shadows[idx].children[index];
-			let (child_bounds, child_overlay) = self.collect_frames(child, left, top, pass, out);
+			let (child_bounds, child_overlay) =
+				self.collect_frames(child, left, top, shift, pass, out);
 			has_overlay |= child_overlay;
 
 			if overflows {
@@ -385,7 +522,12 @@ impl<B: NativeBackend> NativeSurface<B> {
 				.as_ref()
 				.and_then(|overlay| overlay.anchor.as_deref())
 				.and_then(|anchor| self.node_with_id(anchor))
-				.map(|anchor| self.hit_areas[anchor.index()]);
+				.map(|anchor| {
+					let area = self.hit_areas[anchor.index()];
+					let (x, y) = self.scrolled_away(anchor);
+
+					(area.left - x, area.top - y, area.width, area.height)
+				});
 			let placement = shadow
 				.props
 				.overlay
@@ -402,7 +544,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			// viewport's top start corner.
 			let position = anchor.map_or((0.0, 0.0), |anchor| {
 				placement.position(
-					(anchor.left, anchor.top, anchor.width, anchor.height),
+					anchor,
 					(layout.width, layout.height),
 					(self.viewport.width, self.viewport.height),
 				)
@@ -418,6 +560,90 @@ impl<B: NativeBackend> NativeSurface<B> {
 			let frame = self.overlay_frame(position, parent);
 			self.place(id, frame, position, pass, out);
 		}
+	}
+
+	/// Moves open popovers along with their anchors, once the platform has
+	/// scrolled `view` and [`Self::note_scroll`] knows how far. Returns
+	/// whether any popover hangs in it.
+	///
+	/// A host calls it after each scroll. It does nothing for a backend whose
+	/// platform moves a popover with its anchor.
+	pub fn follow_scroll(&mut self, view: NodeId) -> bool {
+		if !self.backend.popovers_stay_put()
+			|| !self.overlays.iter().any(|&id| self.hangs_in(id, view))
+		{
+			return false;
+		}
+
+		self.commit_layout();
+
+		true
+	}
+
+	/// Whether an open popover's anchor is inside `view`, which moves it.
+	fn hangs_in(&self, popover: NodeId, view: NodeId) -> bool {
+		let mut next = self.shadows[popover.index()]
+			.props
+			.overlay
+			.as_ref()
+			.and_then(|overlay| overlay.anchor.as_deref())
+			.and_then(|anchor| self.node_with_id(anchor));
+
+		while let Some(id) = next {
+			if id == view {
+				return true;
+			}
+
+			let shadow = &self.shadows[id.index()];
+			next = shadow.parent.filter(|_| !shadow.is_open_overlay());
+		}
+
+		false
+	}
+
+	/// How far the scroll views around a node have moved it from where layout
+	/// put it. A backend that shows overlays as containers moves those along
+	/// with the node.
+	fn scrolled_away(&self, id: NodeId) -> (f32, f32) {
+		let mut away = (0.0, 0.0);
+
+		if !self.backend.presents_overlays() {
+			return away;
+		}
+
+		let mut next = Some(id);
+
+		while let Some(id) = next {
+			let shadow = &self.shadows[id.index()];
+
+			// Its place is in the viewport, whatever is scrolled around it.
+			if shadow.is_open_overlay() {
+				break;
+			}
+
+			next = shadow.parent;
+
+			if shadow.kind != NativeKind::ScrollView {
+				continue;
+			}
+
+			// Right to left, the content starts at the end of the way there
+			// is to scroll.
+			let start = self
+				.rtl_scrolls
+				.get(&id)
+				.map_or(0.0, |scroll| scroll.most());
+
+			if let Some((x, y)) = self.scrolled.borrow().get(&id) {
+				away.0 += x - start;
+				away.1 += y;
+			} else if let Some(offset) = shadow.props.scroll_offset {
+				away.0 += if start > 0.0 { -offset.x } else { offset.x };
+				away.1 += offset.y;
+			}
+		}
+
+		away
 	}
 
 	/// The frame origin the backend is given for an overlay at `position`

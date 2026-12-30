@@ -50,6 +50,7 @@ where
 		if !compiled.stylesheet.is_empty() {
 			crate::dom::sync_island_stylesheet(&style_name, &compiled.stylesheet);
 		}
+
 		#[cfg(not(all(target_arch = "wasm32", feature = "csr")))]
 		let _ = &style_name;
 		compiled.root
@@ -70,10 +71,12 @@ pub fn render_island<P: Serialize>(
 	ssr_content: VNode,
 ) -> VNode {
 	let props_json = serde_json::to_string(props).expect("island props must serialize to JSON");
+
 	let children = match ssr_content {
 		VNode::Fragment(nodes) => nodes,
 		other => vec![other],
 	};
+
 	VNode::Island(Box::new(VIsland {
 		name: name.into(),
 		props_json,
@@ -139,6 +142,7 @@ pub fn unmount_disconnected_islands() {
 				let _ = el.remove_event_listener_with_callback("focusin", func);
 				let _ = el.remove_event_listener_with_callback("click", func);
 			}
+
 			keep
 		});
 	});
@@ -170,9 +174,11 @@ pub fn hydrate_islands() {
 		else {
 			continue;
 		};
+
 		if element.get_attribute("data-lk-hydrated").as_deref() == Some("true") {
 			continue;
 		}
+
 		if element.get_attribute("data-lk-lazy").as_deref() == Some("true") {
 			attach_lazy_trigger(&element);
 		} else {

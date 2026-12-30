@@ -26,6 +26,23 @@ impl<T: ?Sized> Id<T> {
 		Self::from_uuid(Uuid::now_v7())
 	}
 
+	/// A new, time-ordered ID stamped with `timestamp` instead of the current
+	/// clock, so historical rows seeded in the past preserve chronological
+	/// ordering for cursor pagination by `id`.
+	///
+	/// Timestamps before the Unix epoch are clamped to the epoch.
+	#[cfg(feature = "server")]
+	pub fn at(timestamp: crate::Timestamp) -> Self {
+		let secs = u64::try_from(timestamp.timestamp()).unwrap_or(0);
+		let nanos = if timestamp.timestamp() < 0 {
+			0
+		} else {
+			timestamp.timestamp_subsec_nanos()
+		};
+		let ts = uuid::Timestamp::from_unix(uuid::NoContext, secs, nanos);
+		Self::from_uuid(Uuid::new_v7(ts))
+	}
+
 	/// The ID with this UUID. Explicit, so that an `Id<Post>` never becomes
 	/// an `Id<User>` by accident.
 	pub const fn from_uuid(uuid: Uuid) -> Self {
@@ -163,5 +180,26 @@ impl<T: ?Sized> schemars::JsonSchema for Id<T> {
 
 	fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
 		Uuid::json_schema(generator)
+	}
+}
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn historical_ids_preserve_chronological_order() {
+		let older = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("timestamp");
+		let newer = chrono::DateTime::from_timestamp(1_700_086_400, 0).expect("timestamp");
+		let pre_epoch = chrono::DateTime::from_timestamp(-100, 0).expect("timestamp");
+
+		let id_pre = Id::<()>::at(pre_epoch);
+		let id_older = Id::<()>::at(older);
+		let id_newer = Id::<()>::at(newer);
+		let id_now = Id::<()>::new();
+
+		assert!(id_pre < id_older);
+		assert!(id_older < id_newer);
+		assert!(id_newer < id_now);
 	}
 }

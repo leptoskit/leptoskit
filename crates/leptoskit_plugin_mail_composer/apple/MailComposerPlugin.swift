@@ -86,6 +86,7 @@ public final class MailComposerPlugin: NativePlugin {
 
     public init(context: NativePluginContext) {
         self.context = context
+
         #if canImport(MessageUI) && os(iOS)
         service = SystemMailComposer()
         #else
@@ -121,6 +122,7 @@ public final class MailComposerPlugin: NativePlugin {
 
     private func availability() -> MailAvailability {
         #if canImport(MessageUI) && os(iOS)
+
         if busy { return .busy }
 
         if !service.canSend { return .absent }
@@ -133,6 +135,7 @@ public final class MailComposerPlugin: NativePlugin {
             return .inactive
         }
         #else
+
         return .unsupported
         #endif
     }

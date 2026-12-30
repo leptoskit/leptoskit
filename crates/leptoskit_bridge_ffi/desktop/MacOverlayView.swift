@@ -33,6 +33,12 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
     private var panel: MacSheetPanel?
     private var host: NSWindow?
     private var popover: NSPopover?
+    /// Set while the keyboard goes back to the window behind a popover, which is no wish to close it.
+    private var isLeavingKeyboard = false
+    /// What had the keyboard when a popover opened, or its anchor when nothing had, and the text selected
+    /// in it. It gets the keyboard back when the popover closes.
+    private weak var opener: NSView?
+    private var openerSelection: NSRange?
 
     init(_ presentation: Presentation) {
         self.presentation = presentation
@@ -90,6 +96,16 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
         switch presentation {
         case .sheet: panel
         case .popover: content.window
+        }
+    }
+
+    /// The light or dark look the app chose for itself. The overlay is in a window of its own, which would
+    /// otherwise take the Mac's.
+    var look: NSAppearance? {
+        didSet {
+            guard look !== oldValue else { return }
+            panel?.appearance = look
+            popover?.appearance = look
         }
     }
 
@@ -152,6 +168,11 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
         let above = placement?.hasPrefix("above") ?? false
         // The edge follows the anchor's own coordinates: in a flipped view the largest y is the bottom.
         let edge: NSRectEdge = above == anchor.isFlipped ? .minY : .maxY
+        // Showing it moves the window's own first responder into the popover.
+        let editor = anchor.window?.firstResponder as? NSTextView
+        let field = editor?.isFieldEditor == true ? editor?.delegate as? NSView : nil
+        opener = field ?? anchor.window?.firstResponder as? NSView ?? anchor
+        openerSelection = field == nil ? nil : editor?.selectedRange
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge)
 
         return popover.isShown
@@ -164,7 +185,33 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
             self.host = nil
         }
 
-        if let popover, popover.isShown { popover.close() }
+        if let popover, popover.isShown {
+            // AppKit calls a popover shown until it has faded out, and one opened again in that time would
+            // stay away. Closing at once keeps its answer true to what the app asked for.
+            let first = opener?.window?.firstResponder
+            let isInside = first === opener?.window || (first as? NSView)?.isDescendant(of: content) == true
+            popover.animates = false
+            popover.close()
+            popover.animates = true
+
+            if isInside { returnKeyboard() }
+        }
+    }
+
+    /// Gives the keyboard back to what had it before the popover took it. AppKit does so for a field, and
+    /// selects its text, which the next key would replace.
+    private func returnKeyboard() {
+        guard let opener, opener.canBecomeKeyView, opener.window?.makeFirstResponder(opener) == true else { return }
+
+        if let openerSelection { (opener as? NSTextField)?.currentEditor()?.selectedRange = openerSelection }
+    }
+
+    /// Gives the keyboard back to the window behind a popover whose own window has taken it.
+    func leaveKeyboard(to window: NSWindow) {
+        guard presentation == .popover, content.window?.isKeyWindow == true else { return }
+        isLeavingKeyboard = true
+        window.makeKey()
+        isLeavingKeyboard = false
     }
 
     /// Asks to close as Escape does. The overlay stays until the app closes it.
@@ -176,7 +223,7 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
     }
 
     func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        onDismiss?()
+        if !isLeavingKeyboard { onDismiss?() }
 
         // The app closes it by sending the next tree without it open.
         return false

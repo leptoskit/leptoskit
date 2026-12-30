@@ -13,6 +13,7 @@ use crate::backend::MutationList;
 use crate::backend::NativeBackend;
 use crate::element::Element;
 use crate::element::InheritedProps;
+use crate::element::Pointed;
 use crate::element::ResolvedOwn;
 use crate::props::NativeKind;
 use crate::props::NativeProps;
@@ -32,12 +33,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			.pressed
 			.filter(|&id| self.is_committed(id))
 			.map(|id| self.path_to(id));
-		let context = StyleContext {
-			viewport: self.viewport,
-			dark: self.dark,
-			safe_area: self.safe_area,
-			active: false,
-		};
+		let context = self.style_context();
 		if self.kept.is_empty() {
 			self.uses_viewport = false;
 			self.uses_safe_area = false;
@@ -52,10 +48,15 @@ impl<B: NativeBackend> NativeSurface<B> {
 		} else {
 			MutationList::new()
 		};
+		let pointed = held.as_deref().map(|path| Pointed {
+			path,
+			pressed: true,
+			hovered: false,
+		});
 		let new_root = if source.tree_declares_relationships() {
 			self.record_tree_context_flags(&source);
 
-			let (element, relationships) = source.resolved_tracking(&context, held.as_deref());
+			let (element, relationships) = source.resolved_tracking(&context, pointed);
 			self.relationships = relationships;
 
 			match self.root {
@@ -71,7 +72,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 					&source,
 					&context,
 					InheritedProps::default(),
-					held.as_deref(),
+					pointed,
 					&mut mutations,
 				),
 				Some(root) => self.update_source_node(
@@ -79,7 +80,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 					&source,
 					&context,
 					InheritedProps::default(),
-					held.as_deref(),
+					pointed,
 					&mut mutations,
 				),
 			}
@@ -97,7 +98,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 		{
 			self.pressed = None;
 			self.commit_source();
+			return;
 		}
+
+		self.restyle_hovered();
 	}
 
 	/// Records whether `element` depends on viewport, safe area, dark mode, or
@@ -222,7 +226,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		source: &Element,
 		context: &StyleContext,
 		parent_inherited: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 		out: &mut MutationList,
 	) -> NodeId {
 		if let Some(vars) = source
@@ -232,10 +236,17 @@ impl<B: NativeBackend> NativeSurface<B> {
 			.and_then(|rare| rare.theme_vars.as_ref())
 		{
 			crate::Theme::with_css_vars(vars, || {
-				self.build_source_subtree_inner(slot, source, context, parent_inherited, held, out)
+				self.build_source_subtree_inner(
+					slot,
+					source,
+					context,
+					parent_inherited,
+					pointed,
+					out,
+				)
 			})
 		} else {
-			self.build_source_subtree_inner(slot, source, context, parent_inherited, held, out)
+			self.build_source_subtree_inner(slot, source, context, parent_inherited, pointed, out)
 		}
 	}
 
@@ -245,26 +256,23 @@ impl<B: NativeBackend> NativeSurface<B> {
 		source: &Element,
 		context: &StyleContext,
 		parent_inherited: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 		out: &mut MutationList,
 	) -> NodeId {
 		self.record_element_context_flags(source);
-		let resolved = source.resolve_own_into(context, parent_inherited, held);
+		let resolved = source.resolve_own_into(context, parent_inherited, pointed);
 		let child_inherited = InheritedProps::from_props(&resolved.props);
 		let id = self.create_resolved_node(slot, resolved, source, out);
 
 		for (index, child) in source.children.iter().enumerate() {
-			let child_held = match held {
-				Some([first, rest @ ..]) if *first == index => Some(rest),
-				_ => None,
-			};
+			let child_pointed = pointed.and_then(|pointed| pointed.child(index));
 
 			self.build_source_subtree(
 				Some((id, index)),
 				child,
 				context,
 				child_inherited,
-				child_held,
+				child_pointed,
 				out,
 			);
 		}
@@ -280,7 +288,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		source: &Element,
 		context: &StyleContext,
 		parent_inherited: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 		out: &mut MutationList,
 	) -> NodeId {
 		if let Some(vars) = source
@@ -290,10 +298,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 			.and_then(|rare| rare.theme_vars.as_ref())
 		{
 			crate::Theme::with_css_vars(vars, || {
-				self.update_source_node_inner(id, source, context, parent_inherited, held, out)
+				self.update_source_node_inner(id, source, context, parent_inherited, pointed, out)
 			})
 		} else {
-			self.update_source_node_inner(id, source, context, parent_inherited, held, out)
+			self.update_source_node_inner(id, source, context, parent_inherited, pointed, out)
 		}
 	}
 
@@ -303,11 +311,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 		source: &Element,
 		context: &StyleContext,
 		parent_inherited: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 		out: &mut MutationList,
 	) -> NodeId {
 		self.record_element_context_flags(source);
-		let resolved = source.resolve_own_into(context, parent_inherited, held);
+		let resolved = source.resolve_own_into(context, parent_inherited, pointed);
 
 		if !self.keeps_identity_parts(id, resolved.kind, &resolved.props) {
 			let slot = self.node_slot(id);
@@ -316,17 +324,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 			let new_id = self.create_resolved_node(slot, resolved, source, out);
 
 			for (index, child) in source.children.iter().enumerate() {
-				let child_held = match held {
-					Some([first, rest @ ..]) if *first == index => Some(rest),
-					_ => None,
-				};
+				let child_pointed = pointed.and_then(|pointed| pointed.child(index));
 
 				self.build_source_subtree(
 					Some((new_id, index)),
 					child,
 					context,
 					child_inherited,
-					child_held,
+					child_pointed,
 					out,
 				);
 			}
@@ -348,17 +353,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 				match reused[index] {
 					Some((child_id, _)) if keeps && self.kept.contains(&child_id) => {}
 					Some((child_id, previous)) => {
-						let child_held = match held {
-							Some([first, rest @ ..]) if *first == previous => Some(rest),
-							_ => None,
-						};
+						let child_pointed = pointed.and_then(|pointed| pointed.child(previous));
 
 						self.update_source_node(
 							child_id,
 							child,
 							context,
 							child_inherited,
-							child_held,
+							child_pointed,
 							out,
 						);
 					}
@@ -389,17 +391,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 				continue;
 			}
 
-			let child_held = match held {
-				Some([first, rest @ ..]) if *first == index => Some(rest),
-				_ => None,
-			};
+			let child_pointed = pointed.and_then(|pointed| pointed.child(index));
 
 			self.update_source_node(
 				child_id,
 				&source.children[index],
 				context,
 				child_inherited,
-				child_held,
+				child_pointed,
 				out,
 			);
 		}
@@ -407,17 +406,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 		for (offset, child) in source.children[common..new_len].iter().enumerate() {
 			let index = common + offset;
 
-			let child_held = match held {
-				Some([first, rest @ ..]) if *first == index => Some(rest),
-				_ => None,
-			};
+			let child_pointed = pointed.and_then(|pointed| pointed.child(index));
 
 			self.build_source_subtree(
 				Some((id, index)),
 				child,
 				context,
 				child_inherited,
-				child_held,
+				child_pointed,
 				out,
 			);
 		}
@@ -441,6 +437,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 	) -> NodeId {
 		let id = self.allocate(resolved.kind);
 		let kind = resolved.kind;
+
+		if kind == NativeKind::ScrollView && self.backend.scroll_bar_width() > 0.0 {
+			self.scroll_bar_rooms.insert(id, 0.0);
+		}
+
 		self.yoga.set_style(id, resolved.style);
 
 		if measured_content(kind, &resolved.props).is_some() {
@@ -637,6 +638,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// knows where the widget is, by scrolling the scroll view that holds it.
 	fn props_to_send(&mut self, id: NodeId, props: &NativeProps) -> NativeProps {
 		let mut props = props.clone();
+		self.text_scale.apply(&mut props);
 		let Some(rare) = props.rare.get_mut_if_set() else {
 			return props;
 		};
@@ -650,6 +652,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 			&& reveal.serial > self.reveal_answered
 		{
 			self.reveals.push((id, reveal));
+		}
+
+		// The app counts a right-to-left view's offset from the right. A view
+		// not laid out yet gets its offset once it is.
+		if let Some(offset) = &mut rare.scroll_offset
+			&& let Some(scroll) = self.rtl_scrolls.get(&id)
+		{
+			offset.x = scroll.left_offset(offset.x);
 		}
 
 		props
@@ -726,7 +736,13 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 			self.shadows[idx].classes = classes.split_whitespace().map(str::to_owned).collect();
 		}
-		self.yoga.set_style(id, resolved.style);
+		let mut style = resolved.style;
+
+		if let Some(room) = self.scroll_bar_rooms.get(&id) {
+			style.border.right += room;
+		}
+
+		self.yoga.set_style(id, style);
 	}
 
 	/// How `id`'s children map onto `children` when any of them is keyed:
@@ -897,6 +913,8 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.meta_dirty[id.index()] = true;
 		self.subtree_has_overlay[id.index()] = false;
 		self.scrolled.borrow_mut().remove(&id);
+		self.rtl_scrolls.remove(&id);
+		self.scroll_bar_rooms.remove(&id);
 		out.push(Mutation::Delete { id });
 		self.pending_free.push(id);
 	}

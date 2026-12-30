@@ -27,7 +27,20 @@ impl HomeWidgets {
 		Snapshot::decode(&self.0.call(GET, &kind.encode()?)?.await?)
 	}
 
-	/// Removes the published snapshot for `kind`.
+	/// Publishes what a widget shows, and refreshes it when it changed. The
+	/// app declares the widget under `[[native.widgets]]`, and the build
+	/// generates the extension that draws it.
+	pub async fn publish(self, widget: &layout::Widget) -> Result<(), Error> {
+		self.empty(PUBLISH, &widget.encode()?).await
+	}
+
+	/// Waits for the next press of a button in one of the app's widgets. Call
+	/// it in a loop from one task.
+	pub async fn next_press(self) -> Result<layout::Press, Error> {
+		layout::Press::decode(&self.0.call(NEXT_PRESS, &[])?.await?)
+	}
+
+	/// Removes the published snapshot and widget for `kind`.
 	pub async fn clear(self, kind: &Kind) -> Result<(), Error> {
 		self.empty(CLEAR, &kind.encode()?).await
 	}

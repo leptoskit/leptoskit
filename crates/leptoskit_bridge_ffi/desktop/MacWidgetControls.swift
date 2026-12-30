@@ -7,12 +7,62 @@ final class MacChoiceButton: NSButton {
 
 /// Native macOS pop-up dropdown button for `Select` widgets.
 final class MacSelectButton: NSPopUpButton {
-    var optionValues: [String] = []
+    /// The option each line of the menu stands for. A heading and the placeholder stand for none.
+    private(set) var optionValues: [String?] = []
+
+    func show(_ props: WidgetProps) {
+        let options = props.selectOptions ?? []
+        optionValues = []
+        removeAllItems()
+        // Else AppKit turns every option on that has an action.
+        autoenablesItems = false
+
+        if !options.contains(where: { $0.value == props.value }) {
+            // Without a line for it, AppKit would show the first option as if the app had chosen it.
+            let item = NSMenuItem(title: props.placeholder ?? "", action: nil, keyEquivalent: "")
+            item.isHidden = true
+            add(item, value: nil)
+        }
+        var group: String?
+
+        for option in options {
+            if let next = option.group, next != group { add(heading(next), value: nil) }
+            group = option.group
+            let item = NSMenuItem(title: option.label, action: nil, keyEquivalent: "")
+            item.isEnabled = option.disabled != true
+            add(item, value: option.value)
+        }
+        selectItem(at: optionValues.firstIndex { $0 != nil && $0 == props.value } ?? 0)
+    }
+
+    private func heading(_ title: String) -> NSMenuItem {
+        if #available(macOS 14.0, *) { return .sectionHeader(title: title) }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+
+        return item
+    }
+
+    /// Adds a line by itself: `addItem(withTitle:)` drops an earlier one of the same name.
+    private func add(_ item: NSMenuItem, value: String?) {
+        menu?.addItem(item)
+        optionValues.append(value)
+    }
+}
+
+/// A slider's cell, whose knob VoiceOver would find in the place of a slider that the app hides from it.
+final class MacSliderCell: NSSliderCell {
+    override func accessibilityChildren() -> [Any]? { isAccessibilityElement() ? super.accessibilityChildren() : [] }
 }
 
 /// Keyboard and accessibility increments use the guest's step grid.
 final class MacValueSlider: NSSlider {
     var state = WidgetSlider.initial
+
+    override static var cellClass: AnyClass? {
+        get { MacSliderCell.self }
+        set { super.cellClass = newValue }
+    }
 
     private func step(_ forward: Bool) -> Bool {
         guard isEnabled else { return false }
@@ -34,6 +84,150 @@ final class MacValueSlider: NSSlider {
     override func accessibilityPerformDecrement() -> Bool { step(false) }
 }
 
+/// A cell that keeps a field's one line of text inside the app's padding, centered from top to bottom.
+/// AppKit's own cells draw it against the top edge, however tall the field is.
+@MainActor
+protocol MacFieldCell: NSTextFieldCell {
+    /// The app's padding and borders, or nil for the cell's own insets.
+    var insets: WidgetInsets? { get set }
+}
+
+extension MacFieldCell {
+    /// Where the text goes in a field of `bounds`; AppKit would put it in `natural`.
+    fileprivate func textRect(_ bounds: NSRect, natural: NSRect) -> NSRect {
+        var rect = insets?.inset(bounds) ?? natural
+
+        guard let font else { return rect }
+
+        let line = (font.ascender - font.descender + font.leading).rounded(.up)
+        let top = ((rect.height - line) / 2).rounded(.down)
+        rect.origin.y += top
+        rect.size.height = max(line, rect.height - top)
+
+        return rect
+    }
+}
+
+final class MacTextFieldCell: NSTextFieldCell, MacFieldCell {
+    var insets: WidgetInsets?
+    /// Whether AppKit is placing the field editor in a rectangle that is already the text's.
+    private var isPlaced = false
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        isPlaced ? rect : textRect(rect, natural: super.drawingRect(forBounds: rect))
+    }
+
+    override func edit(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?, event: NSEvent?
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.edit(withFrame: text, in: controlView, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?,
+        start: Int, length: Int
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.select(
+            withFrame: text, in: controlView, editor: editor, delegate: delegate, start: start, length: length)
+    }
+}
+
+/// The masked twin of `MacTextFieldCell`.
+final class MacSecureTextFieldCell: NSSecureTextFieldCell, MacFieldCell {
+    var insets: WidgetInsets?
+    private var isPlaced = false
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        isPlaced ? rect : textRect(rect, natural: super.drawingRect(forBounds: rect))
+    }
+
+    override func edit(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?, event: NSEvent?
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.edit(withFrame: text, in: controlView, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?,
+        start: Int, length: Int
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.select(
+            withFrame: text, in: controlView, editor: editor, delegate: delegate, start: start, length: length)
+    }
+}
+
+/// Holds one password field, which it fills, and puts macOS's password menu under it.
+///
+/// macOS opens the menu 5 points below the field's `frame.minY`, as its parent view counts. That is under
+/// the field where y counts upwards, and on top of the text in the renderer's flipped views. This view is
+/// not flipped, so the menu opens under it.
+final class MacPasswordPlace: NSView {
+    private let field: NSView
+
+    /// Takes the place `field` was laid out in.
+    init(for field: NSView) {
+        self.field = field
+        super.init(frame: field.frame)
+        wantsLayer = true
+        field.frame = bounds
+        addSubview(field)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        field.frame = bounds
+    }
+
+    /// The view that stands for `widget` among its parent's children: its place, or the widget itself.
+    static func of(_ widget: NSView) -> NSView { widget.superview as? MacPasswordPlace ?? widget }
+
+    /// Takes the field out again, with the frame it was laid out in.
+    func empty() {
+        field.removeFromSuperview()
+        field.frame = frame
+    }
+}
+
+/// The text view inside a `MacTextArea`, whose padding can differ on every edge.
+final class MacAreaTextView: NSTextView {
+    /// The app's padding and borders, or nil for AppKit's own insets.
+    var insets: WidgetInsets? {
+        didSet {
+            guard insets != oldValue else { return }
+            let inset = insets ?? .zero
+            textContainerInset = NSSize(
+                width: (inset.left + inset.right) / 2, height: (inset.top + inset.bottom) / 2)
+            // Inside the app's padding, text starts where a label's or a field's does.
+            textContainer?.lineFragmentPadding = insets == nil ? 5 : 2
+            invalidateTextContainerOrigin()
+        }
+    }
+
+    override var textContainerOrigin: NSPoint {
+        insets.map { NSPoint(x: $0.left, y: $0.top) } ?? super.textContainerOrigin
+    }
+
+    /// Tab leaves the text for the next control, as in a form on the web. Option and Tab still type a tab.
+    override func insertTab(_ sender: Any?) { window?.selectKeyView(following: self) }
+
+    override func insertBacktab(_ sender: Any?) { window?.selectKeyView(preceding: self) }
+}
+
 /// Several lines of editable text: a text view inside a scroll view. Return
 /// adds a line, the text wraps at the view's width, and the view scrolls its
 /// own content. AppKit's text view has no placeholder, so a label over the
@@ -44,7 +238,7 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
-    let text = NSTextView()
+    let text = MacAreaTextView()
     private let hint = Hint(labelWithString: "")
     private var maxLength: Int?
     var onChange: ((String) -> Void)?
@@ -52,8 +246,7 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        hasVerticalScroller = true
-        autohidesScrollers = true
+        showBars(horizontal: false)
         drawsBackground = false
         text.isRichText = false
         text.allowsUndo = true
@@ -65,8 +258,11 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         text.delegate = self
         documentView = text
-        hint.textColor = .placeholderTextColor
         hint.isHidden = true
+        hint.usesSingleLineMode = false
+        hint.lineBreakMode = .byWordWrapping
+        hint.cell?.wraps = true
+        hint.cell?.isScrollable = false
         text.addSubview(hint)
     }
 
@@ -76,25 +272,32 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
     override func layout() {
         super.layout()
         let inset = text.textContainerInset
-        let padding = text.textContainer?.lineFragmentPadding ?? 0
-        hint.frame = NSRect(
-            x: inset.width + padding, y: inset.height,
-            width: max(0, text.bounds.width - 2 * (inset.width + padding)),
-            height: hint.intrinsicContentSize.height)
+        let origin = text.textContainerOrigin
+        // The hint is itself a label, whose cell insets its text by the same 2 points as `TextLabel`.
+        let padding = (text.textContainer?.lineFragmentPadding ?? 0) - 2
+        let width = max(0, text.bounds.width - 2 * (inset.width + padding))
+        let height = hint.cell?.cellSize(
+            forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height ?? 0
+        hint.frame = NSRect(x: origin.x + padding, y: origin.y, width: width, height: height)
     }
 
-    func apply(_ props: WidgetProps, font: NSFont, color: NSColor, alignment: NSTextAlignment) {
+    func apply(
+        _ props: WidgetProps, font: NSFont, color: NSColor, placeholder: NSColor, alignment: NSTextAlignment
+    ) {
         let value = props.value ?? props.text ?? ""
 
-        if text.string != value { text.string = value }
+        text.replaceText(with: value)
         maxLength = props.maxLength
         hint.stringValue = props.placeholder ?? ""
+        text.setAccessibilityPlaceholderValue(props.placeholder)
         hint.font = font
+        hint.textColor = placeholder
         hint.alignment = alignment
         hint.isHidden = !value.isEmpty
         text.font = font
         text.textColor = color
         text.alignment = alignment
+        text.insets = props.contentInsets
         // A read-only area refuses edits but stays selectable and copyable.
         text.isEditable = props.enabled != false && props.readOnly != true
         text.isSelectable = props.enabled != false
@@ -116,7 +319,7 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         // to `maxLength` before the proposal leaves.
         if let max = maxLength, value.count > max {
             value = String(value.prefix(max))
-            text.string = value
+            text.replaceText(with: value)
         }
         hint.isHidden = !value.isEmpty
         onChange?(value)
@@ -124,6 +327,51 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
 
     func textDidBeginEditing(_ notification: Notification) { onFocus?(true) }
     func textDidEndEditing(_ notification: Notification) { onFocus?(false) }
+}
+
+extension NSView {
+    /// The view that takes the keyboard for a widget, and that VoiceOver should know by its name: of a text area,
+    /// the text and not the scroll view around it.
+    var keyboardTarget: NSView { (self as? MacTextArea)?.text ?? self }
+}
+
+extension NSTextField {
+    /// Shows `new` text, leaving the caret of a person typing at the text being typed.
+    func replaceText(with new: String) {
+        guard stringValue != new else { return }
+        let old = stringValue
+        let caret = currentEditor()?.caret
+        stringValue = new
+        currentEditor()?.putCaretBack(caret, from: old, to: new)
+    }
+}
+
+extension NSTextView {
+    /// Shows `new` text, leaving the caret of a person typing at the text being typed.
+    func replaceText(with new: String) {
+        guard string != new else { return }
+        let old = string
+        let caret = window?.firstResponder === self ? self.caret : nil
+        string = new
+        putCaretBack(caret, from: old, to: new)
+    }
+}
+
+extension NSText {
+    fileprivate var caret: Int { NSMaxRange(selectedRange) }
+
+    /// AppKit leaves a field's caret as far along as it was, and moves an area's to the end of new text. This
+    /// puts it before the same text as it was, or as far along as the new text reaches: the rule of
+    /// `caret_in_new_text` in `leptoskit_native`.
+    fileprivate func putCaretBack(_ caret: Int?, from old: String, to new: String) {
+        guard let caret else { return }
+        let after = (old as NSString).substring(from: min(caret, old.utf16.count))
+        let length = new.utf16.count
+        // `hasSuffix` takes an accent of its own and one in its letter for the same, which differ in length.
+        let stays = new.utf16.reversed().starts(with: after.utf16.reversed())
+        let place = stays ? length - after.utf16.count : min(caret, length)
+        selectedRange = NSRange(location: place, length: 0)
+    }
 }
 
 extension MacWidgetRenderer {
@@ -168,8 +416,8 @@ extension MacWidgetRenderer {
         guard let id = node(control) else { return }
         let idx = control.indexOfSelectedItem
 
-        guard idx >= 0, idx < control.optionValues.count else { return }
-        event(id, 1, control.optionValues[idx])
+        guard control.optionValues.indices.contains(idx), let value = control.optionValues[idx] else { return }
+        event(id, 1, value)
 
         if let props = properties[id] { MacControlStyle.apply(props, to: control) }
     }
@@ -184,7 +432,8 @@ extension MacWidgetRenderer {
         let checked: Bool
 
         if let button = control as? MacChoiceButton {
-            checked = button.radio || button.state == .on
+            // AppKit goes from mixed to a state of its own choosing.
+            checked = button.radio || properties[id]?.checked != true
         } else {
             checked = (control as? NSSwitch)?.state == .on
         }
@@ -215,24 +464,12 @@ enum MacControlStyle {
         if let control = widget as? NSSwitch { control.state = props.checked == true ? .on : .off }
 
         if let control = widget as? MacChoiceButton {
-            control.state = props.checked == true ? .on : .off
+            control.allowsMixedState = !control.radio && props.isMixed
+            control.state = control.allowsMixedState ? .mixed : props.checked == true ? .on : .off
             control.isBordered = false
         }
 
-        if let control = widget as? MacSelectButton {
-            let options = props.selectOptions ?? []
-            control.optionValues = options.map(\.value)
-            control.removeAllItems()
-
-            for option in options {
-                control.addItem(withTitle: option.label)
-                control.lastItem?.isEnabled = option.disabled != true
-            }
-
-            if let selected = props.value, let idx = control.optionValues.firstIndex(of: selected) {
-                control.selectItem(at: idx)
-            }
-        }
+        (widget as? MacSelectButton)?.show(props)
 
         if let well = widget as? NSColorWell, let hex = props.value, let parsed = parseHexColor(hex) {
             well.color = parsed
@@ -245,8 +482,9 @@ enum MacControlStyle {
             control.minValue = state.min
             control.maxValue = state.max
             control.doubleValue = state.value
-            control.setAccessibilityValue(
-                props.aria?.resolvedValueText ?? NSNumber(value: (props.slider ?? .initial).value))
+            control.setAccessibilityValue(NSNumber(value: state.value))
+            // Without words VoiceOver says how far along the slider is, "25%" for 3 of 1 to 9.
+            control.setAccessibilityValueDescription(props.aria?.resolvedValueText ?? state.value.formatted())
         }
 
         if let control = widget as? NSProgressIndicator {
@@ -290,5 +528,33 @@ enum MacControlStyle {
         let bVal = Int(max(0, min(255, (srgb.blueComponent * 255).rounded())))
 
         return String(format: "#%02x%02x%02x", rVal, gVal, bVal)
+    }
+}
+
+extension NSView {
+    /// Shows a control in the light or dark theme its text can be read in. AppKit picks the fill of a field and
+    /// a button, and the color of a selection, to suit its own text. An app's color goes with its page instead:
+    /// white text on a dark page cannot be read on the light theme's white field. A color that shows on either
+    /// fill leaves the app's theme, as `dark_fill` in `leptoskit_appkit` does.
+    func suitFill(to text: UInt32?) {
+        let name: NSAppearance.Name? = switch text.map(Self.luminance) {
+        // Where the contrast with the light theme's white field, and with the dark one's #1e1e1e, falls under
+        // 2 to 1.
+        case let light? where light > 0.475: .darkAqua
+        case let dark? where dark < 0.076: .aqua
+        default: nil
+        }
+
+        if appearance?.name != name { appearance = name.flatMap(NSAppearance.init(named:)) }
+    }
+
+    private static func luminance(_ rgba: UInt32) -> Double {
+        let linear = [24, 16, 8].map { (shift: UInt32) in
+            let value = Double((rgba >> shift) & 255) / 255
+
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
     }
 }

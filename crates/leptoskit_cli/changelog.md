@@ -10,7 +10,778 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 #### Generated hosts deliver app-shortcut launches
 
-New iOS, Android, and macOS hosts call `noteLaunch` for home-screen quick actions, launcher shortcuts, and dock-menu picks when `app-shortcuts` is selected. Android activities use `singleTop` so a warm shortcut launch reaches `onNewIntent`.
+New iOS, Android, and macOS hosts call `noteLaunch` for home-screen quick actions, launcher shortcuts, and dock-menu picks when `app-shortcuts` is selected.
+
+Android activities use `singleTop` so a warm shortcut launch reaches `onNewIntent`.
+
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
+
+### Features
+
+#### Give every pull request a preview
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1677](https://github.com/leptoskit/leptoskit/pull/1677)
+
+`lk cloud preview setup` writes a GitHub workflow that runs each pull request's version of the app at an address of its own on LeptosKit Cloud:
+
+```sh
+lk cloud preview setup --from staging
+```
+
+One comment on the pull request has the address, a code to scan with a phone, and a link to the app without the change. It is kept up to date with each commit. The preview is removed when the pull request closes.
+
+`lk cloud preview deploy` and `lk cloud preview remove` do the same from a computer or another CI.
+
+#### Agents find device control, and what is off the screen
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1752](https://github.com/leptoskit/leptoskit/pull/1752)
+
+Agents that use the CLI or its MCP server are now told that LeptosKit controls devices: any app on simulators, emulators, phones, and desktops, and websites. `lk skill show device-control` has it on one page, `lk mcp serve` explains it when an agent connects, and `lk device --help` begins with the loop to follow and the commands used most.
+
+```sh
+lk skill show device-control
+```
+
+A step that names something beside the screen, further down the page or on another page of an iPhone's home screen, now scrolls to it first. `scroll-to "Settings"` on the home screen goes to the page with Settings instead of opening the search.
+
+#### Tell TalkBack about roles and states
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1569](https://github.com/leptoskit/leptoskit/pull/1569)
+
+In a generated Android app, TalkBack now hears each element's role, its place in a list, and whether it is checked, pressed, selected, expanded, required, invalid, or read-only. A person can expand and collapse a control with TalkBack's own actions. Dialogs announce themselves by name, and a named link or picture reads as one item.
+
+Apps built on the `leptoskit_android` backend get the same. Before, that backend ignored every role, state, and live region, and swapped the expand and collapse actions.
+
+`Status` and `Alert` announce their changes in generated apps without `aria_live`. HarmonyOS reads an element's description and value text, and a named link or picture as one item.
+
+#### Android screens are read five times faster
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1756](https://github.com/leptoskit/leptoskit/pull/1756)
+
+`lk device snapshot` and the steps that look for an element take about half a second on Android where they took three, and they also read a screen that never stands still, such as a running timer or the "About phone" page, where `uiautomator` gives up. The snapshot now tells where a slider is, what is a heading, whether a menu is expanded, the suggestions that lie over an app, and what the keyboard covers.
+
+Text in any language and emoji, `source`, and the names of the apps need no driver on Android any more: `lk device open "YT Music" --device <ID>` opens the app that has this name under its icon. LeptosKit puts a small helper in the device's `/data/local/tmp` for this, and installs nothing.
+
+The first start of an app on a slow emulator no longer fails after two seconds, and neither does one that begins by asking for a permission. When an app really doesn't come to the front, the error says what is there instead.
+
+- **Host signed CLI downloads with your Cloud app.** Set `[cli.publish].provider` to `"cloud"` and pin your public key. Run `lk cli publish` to stage a release and `lk deploy` to verify it and serve downloads at `/assets/cli/index.html`. Local, S3 and GitHub releases also include the download page. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1502](https://github.com/leptoskit/leptoskit/pull/1502)
+
+#### Build and ship an app command-line client
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1501](https://github.com/leptoskit/leptoskit/pull/1501)
+
+Use `lk cli enable`, `generate`, and `publish` to turn scoped, annotated RPCs into grouped commands with login and offline discovery. Use `[cli].operations` to narrow the selection. The optional native release workflow uses `lk cli spec` to share only the selected operations and schemas across Linux, macOS and Windows builds.
+
+Publish checksummed archives and a signed manifest locally, to S3 or to GitHub Releases. The CLI keeps the signing seed out of the environment of build tools, plugins, the server and upload commands.
+
+- **Inspect command trees offline.** Run `lk snapshot` or append `--snapshot` to a command to get its options and subcommands as MonoChange JSON. Generated RPC CLIs support the same discovery commands without signing in or contacting a server. If you keep an existing generated CLI manifest, add `monochange_snapshot = "0.1.4"` to its dependencies when regenerating. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1494](https://github.com/leptoskit/leptoskit/pull/1494)
+
+#### Check and download signed app CLI releases
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1504](https://github.com/leptoskit/leptoskit/pull/1504)
+
+Pin `[cli.publish].public_key` to give the generated CLI an `update --check` command. Use `update --download PATH` to save a verified newer archive for the current platform without installing or running it. Cloud builds use the embedded origin by default. Other hosts can supply `--manifest-url`.
+
+For every provider, `lk cli publish` now stops before building if the signing key differs from the pinned public key. Dry runs still use a temporary key.
+
+#### Submit signed iOS and Mac App Store releases
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1522](https://github.com/leptoskit/leptoskit/pull/1522)
+
+Use `lk publish apple` to check a verified IPA or Mac App Store PKG, upload it once and submit the exact build for manual release. Use `--resume` after an interrupted upload. Developer ID downloads still use `lk publish macos`.
+
+The command checks the distribution signature, signing team, embedded App Store profile and disabled CodePush before reading upload credentials. It leaves live privacy policies untouched.
+
+#### Tell VoiceOver about roles and states
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1578](https://github.com/leptoskit/leptoskit/pull/1578)
+
+In a generated macOS or iOS app, VoiceOver now hears the role, states, description, and value text you declare with ARIA: headings, links, tabs, toggle buttons, custom checkboxes and switches, selected and expanded items, dialogs, lists, and landmarks. `Status` and `Alert` announce their changes.
+
+A named view that holds other elements stays a group you can move into, so its contents are no longer hidden from VoiceOver. A named link or picture reads as one item. An `Image` with a description is found on iOS, and one without is skipped.
+
+Apps built on the `leptoskit_appkit` and `leptoskit_uikit` backends get the same. A checkbox on iOS says "on" and "off" as a switch does, and a radio button says that it is selected.
+
+#### Install the released CLI in generated Dockerfiles
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1528](https://github.com/leptoskit/leptoskit/pull/1528)
+
+`leptoskit generate deploy` writes a Dockerfile that downloads the released `leptoskit` binary and checks its checksum, instead of compiling the CLI with `cargo install`. The first image build of an app is several minutes shorter. The binaryen download is now pinned by checksum too, as esbuild's is.
+
+An existing Dockerfile keeps its `cargo install` line until you run `leptoskit generate deploy --force`.
+
+#### Cancel a Cloud deployment, and read clearer refusals
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1545](https://github.com/leptoskit/leptoskit/pull/1545)
+
+`lk cloud cancel <number>` stops a deployment that is still queued or building, before it changes what the environment runs.
+
+`lk cloud env update --process <name>` changes the scale of one of an environment's services. Without it, the app's scale changes, as before.
+
+When Cloud refuses something, `lk` now prints the server's own sentence and the command to run next, with the organisation, project, environment and `--url` you typed already filled in.
+
+#### Deploy apps that use PostGIS or pgvector to LeptosKit Cloud
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1621](https://github.com/leptoskit/leptoskit/pull/1621)
+
+An app whose migrations run `CREATE EXTENSION IF NOT EXISTS postgis`, `vector` or `pgrouting` now deploys to LeptosKit Cloud without help from the cluster's operator, on a cluster whose Postgres image has them. Only a superuser may create these extensions, so the first migration used to fail.
+
+`lk cloud deploy` reads the extensions from `[db].migrations`, and the cluster worker creates them as the administrator before the app starts. They go in a schema named `extensions` that the app's role can use but not change, on the database's search path. An extension that was added by hand stays where it is.
+
+Backups of such a database can be restored too. `lk cloud db restore` used to fail on the extension, and now creates it in the new copy first.
+
+- **Deploy whole apps without a Dockerfile.** `lk deploy` now generates a Dockerfile for an app that has none and sends it with the source, so the hosted build includes the browser bundle and the app's services. Before, such an app was built as its server alone. Nothing is written to your project, and a Dockerfile of your own is still used as it is. If one can't be generated, `lk deploy` says why. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1531](https://github.com/leptoskit/leptoskit/pull/1531)
+
+#### See whether a cloud's workers are working
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1744](https://github.com/leptoskit/leptoskit/pull/1744)
+
+`lk cloud operator workers` lists the workers paired with a cloud and when each last asked for work, and `lk cloud operator jobs` lists what waits for them:
+
+```sh
+lk cloud operator workers
+lk cloud operator jobs
+```
+
+A running worker asks all the time, so one that hasn't for a few minutes is stopped or can't reach the cloud. A deployment that no build worker picked up now points operators to this list.
+
+#### Move a Cloud project to another organisation
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1562](https://github.com/leptoskit/leptoskit/pull/1562)
+
+`lk cloud project transfer notes --to acme --confirm notes` moves a project, such as one of your own, to another organisation where you may make projects.
+
+- Everything in it moves too: environments, secrets, databases and their backups, domains, notifications and history. What it runs keeps running at the same addresses, and nothing restarts.
+- The new organisation's roles decide who can see it. The roles people had on the project and the API tokens bound to it stop working.
+- What it uses from then on is on the new organisation's bill.
+- It's refused while a deployment or backup is under way, and when the project doesn't fit the new organisation's plan. `--slug` gives it another slug when its own is taken there.
+- The command also changes the link in the folder's `leptoskit.toml`.
+
+Run the Cloud migrations before upgrading.
+
+#### Give people roles on single Cloud projects
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1561](https://github.com/leptoskit/leptoskit/pull/1561)
+
+Someone in an organisation can now have a role on one project: admin, developer or viewer. It adds to their role in the organisation, and the stronger of the two counts.
+
+- The new contributor role is for people from outside the team. A contributor sees only the projects they're given, and not who else is in the organisation.
+- `lk cloud project access` lists who can see a project and why. `lk cloud project grant <email> --role developer` gives someone a role on it, and `lk cloud project revoke <email>` takes it back. `lk cloud org access` lists every such role in an organisation.
+- `lk cloud org invite acme cy@example.com --role contributor --on web:developer` invites someone to the projects they're for. The email names them.
+- A project's admins say who works on it, without being admins of the organisation.
+- Each request now finds out what its caller may do with one database query. It took up to four before.
+
+Run the Cloud migrations before upgrading.
+
+#### Per-environment Test & Seeding MCP for LeptosKit Cloud
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1612](https://github.com/leptoskit/leptoskit/pull/1612)
+
+LeptosKit Cloud deployments now provide a dedicated, per-environment Streamable HTTP MCP (`2026-07-28`) endpoint (`/api/{org}/{project}/{env}/test-mcp`) so AI agents and QA teams can create synthetic test users, sign in via one-time browser links or short-lived bearer tokens, read intercepted verification emails, seed backdated historical data with typed `#[mcp::fixture]` handlers, call app RPCs under real row-level security, and clean up entire test runs—while strictly isolating real customer accounts and keeping production locked behind a three-key defense.
+
+- **`leptoskit_db`:** Added `Id::at(Timestamp)` for backdated UUIDv7 primary keys and `insert_row` / `insert_rows` for seeding rows with explicit IDs.
+- **`leptoskit_config`:** Added `[cloud.test_mcp]`, `[cloud.test_mcp.production]`, and non-production `[cloud.environments.<name>].test_mcp` configuration with updated JSON schemas.
+- **`leptoskit_auth`:** Added `auth.test_accounts` synthetic-user tracking, `Purpose::TestSignIn` one-time sign-in links (`/auth/test-sign-in`), in-memory `TestInterceptMailer` / `TestMailbox` isolation, fail-closed `TestEnvironmentKind` detection from `LEPTOSKIT_ENVIRONMENT_KIND`, and `/auth/test/*` platform endpoints that refuse real accounts (`403 not_synthetic_account`).
+- **`leptoskit_mcp` & `leptoskit_mcp_macros`:** Added `#[mcp::fixture(canary = ..., environments = [...])]`, `FixtureCx` (`create_user`, `require_synthetic`, `backdate_days`/`backdate_hours`, `id_at`, `insert_row`/`insert_rows`, `as_synthetic`), and `TestHarness` (`/_leptoskit/test/*`).
+- **`leptoskit_cloud`, `leptoskit_cli` & `leptoskit_cloud_app`:** Added `LEPTOSKIT_ENVIRONMENT_KIND` release injection, environment-bound `test_data` / `test_canary` API tokens, per-environment `EnvironmentTestPolicy` (`Disabled`, `Enabled`, time-boxed `Window`, bounded `Canary`) requiring Owner/Admin fresh-MFA on `Production`, the Streamable HTTP Test MCP server, `lk cloud test {status, enable, disable, token create, mcp-config}`, read-only `cloud_test_status` in `lk mcp`, and the Console UI Test & Seeding MCP card.
+
+- **Publish a signed rollout without replacing the release.** Use `lk codepush rollout` to pause, resume, expand or withdraw the latest release and set security deadlines. Publish and pull keep the signed policy with its release in one index. Rust hosts can fetch both with `CodePushClient::latest_with_rollout` even when the release is already installed. Legacy checks refuse governed indexes. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1513](https://github.com/leptoskit/leptoskit/pull/1513)
+
+#### Drive phones with refs that stay valid
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1746](https://github.com/leptoskit/leptoskit/pull/1746)
+
+`lk device snapshot` prints refs such as `@e3`, and every later command takes them, on iPhones as on Android:
+
+```sh
+lk device snapshot --device "$ID" --app com.example.app
+lk device tap @e3 --device "$ID" --show
+lk device enter-text @e5 "ada@example.com" --device "$ID"
+```
+
+Before it touches an element, a command finds where that element is now. It scrolls it out from under the keyboard, and it taps a wide settings row on its switch. `--show` prints the screen afterwards.
+
+- An app, a text, a URL, and a colour mode are plain arguments: `open com.example.app`, `type-text "Ada"`, `open-url https://example.com`, `appearance dark`. The options still work.
+- New commands and steps: `press-key`, `scroll`, `scroll-to`, `hold`, `back`, `rotate`, and `swipe`; `tap --at X,Y`; `screenshot --out PATH`.
+- `lk device run` takes the file as its argument, a file with only the steps, and the target as options. A locator can be `"@e3"` or `"Save"`, and an application `"com.example.app"`.
+- `enter_text` by ref replaces the text of the input. It used to add to it.
+- Android finds elements by text and id, types, and presses keys without Appium.
+- Snapshots leave out scroll bars, keyboard keys, and what a sheet covers, and say what is further down the page.
+
+#### Control phones faster, by app name, in plain words
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1751](https://github.com/leptoskit/leptoskit/pull/1751)
+
+An action that prints the new screen takes 3 to 5 seconds on an iPhone simulator, where it took 8 to 22. The accessibility tree is read as JSON, which WebDriverAgent writes much faster than XML, and a session opens without collecting the device's log.
+
+```sh
+lk device apps --device "$ID"
+lk device open Settings --device "$ID" --show
+lk device enter-text Volume "70%" --device "$ID"
+```
+
+- `lk device apps` (`list_apps` in a document) lists the installed apps. Every command that takes an app also takes its name.
+- `enter-text` sets sliders, and the wheels of an iPhone's date and time pickers.
+- `snapshot` lines up everything on one level, calls headings `heading`, keeps the name of a card that is partly scrolled away, and gives a web page's drop-down a ref.
+- `swipe 200,600 200,200` and `screenshot home.png` work without options.
+- The MCP tools `control`, `snapshot`, and `read_logs` answer in plain text in place of JSON, with up to four screenshots as pictures. A run that takes longer than 50 seconds answers "Not done yet", and the same call again returns its result.
+- When no Appium server answers, the error comes after 10 seconds and says how to install and start one. When a Mac asks for a password before its apps may be controlled, the error says so.
+- `rotate` turns the phone back and says why when the app on the screen has only one orientation.
+
+#### Add DirectHost direct-native runtime and iOS AOT support
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1486](https://github.com/leptoskit/leptoskit/pull/1486)
+
+- Add `leptoskit_native::DirectHost` (re-exported from `leptoskit::native` and `leptoskit::prelude`) to render portable Rust views directly onto `NativeSurface` without linking `wasmi`, `wasmtime`, or the Wasm wire ABI. Supports reactive signals, bindings, `For`/`Show` regions, `remember` screen state, `direct::viewport()`/`direct::unchanged()`, and `Element::memo` subtree skipping.
+- Skip Wasm guest compilation and `app.wasm`/`app.cwasm` bundling in `leptoskit native build` for Linux, Windows, and TUI desktop runners that mount through `DirectHost`.
+- Export `leptoskit::wasm` when `leptoskit/compiled-only` is enabled, and configure Wasmtime explicit bounds checks (`signals_based_traps(false)`, zero guard reservation) for `aarch64-apple-ios` and `aarch64-apple-ios-sim` via `leptoskit_wasm::precompile_ios`.
+- Add the `screen-direct.*` native benchmark suite to `leptoskit_bench` to compare direct-native execution alongside `wasmi` and `wasmtime` across all native targets (including iOS).
+
+- **Enforce signed rollouts for native tracks.** Sign a rollout before publishing to a strict native track. The installer remembers policy changes across restarts, stages eligible updates silently and checks permission again at cold start and health confirmation. Hosts can report protected work and snooze interruptions. Apps without native tracks keep their existing lifecycle. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1514](https://github.com/leptoskit/leptoskit/pull/1514)
+
+#### Review the native app on a phone
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1643](https://github.com/leptoskit/leptoskit/pull/1643)
+
+`lk review --phone` builds the native app of both versions for the LeptosKit app on your phone. Scan the code, and the app in your hand switches between before and after when you or the agent do so on the computer, and stays on the screen you were on.
+
+The phone tells the review what it shows. The page follows it from screen to screen, lists what is different there, and outlines it in the native app. Press **Comment** on the computer and tap an element on the phone to say something about it.
+
+Away from your network, `lk review --host my-mac.tail1234.ts.net` puts your computer's Tailscale name in the link. The LeptosKit app takes addresses of a Tailscale network now.
+
+A server that offers development guests can name a DevTools hub with each one, in the `leptoskit-devtools` header (`leptoskit_codepush::dev::HUB_HEADER`). An app reports to it while it runs that guest, through `Reporter::source_to`. It has to be a path on the server the guest came from. Debug builds of an app with the `dev-client` plugin include the reporter.
+
+#### Guided reviews of a change with `lk review`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1640](https://github.com/leptoskit/leptoskit/pull/1640)
+
+`lk review` runs your app before and after a change, side by side, and shows you around. Both versions are the app itself: tap through either one, and the other follows. The page lists what is different on the screen you have open and outlines it in both.
+
+```sh
+lk review --open       # this branch, with the edits you haven't committed
+lk review --pr 42      # a pull request, without touching your files
+lk review --expose     # also on your phone, with a code to scan
+```
+
+Press **Comment** and tap an element to say something about it. An agent gets your words with the element, the screen, and the line of code, through `lk review wait` or the new MCP tools `review_status`, `review_wait`, `review_act`, and `review_plan`. When it changes the code, the page in front of you loads the new build.
+
+A tour says what changed and what to try, step by step. It is a small TOML or JSON file, or a code block marked `leptoskit-review` in a pull request's description.
+
+The new `leptoskit_review` crate holds the tour, the conversation, and the comparison of two element trees. Apps report one more DevTools capability, `Annotations`, and draw labelled outlines when they get `Command::Annotate`.
+
+#### Run app-owned Rust services on HarmonyOS
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1540](https://github.com/leptoskit/leptoskit/pull/1540)
+
+HarmonyOS apps run app-owned Rust services (`rust-service-factory`), which the build used to leave out with a warning. The generated page starts the service before the guest, pumps when the service has an answer, and lets its work finish after the page closes. A project with its own `Index.ets` adds one line before `runtime.start`:
+
+```ts
+runtime.activate(() => this.wake());
+```
+
+`wake` is the current template's method that pumps and publishes. Starting the guest without it now fails with "the app's Rust service must be activated before the guest starts" on every platform, where the message used to blame the viewport.
+
+- **Hear about new health data on iOS and watchOS.** `guest::Health::wait_for_change` waits until any of the given types is written to, and says which. HealthKit wakes the app in the background for it, so generated iOS apps call `HealthPlugin.registerLaunchHandlers()` at launch and are signed with the HealthKit background delivery entitlement. A project with its own `App.swift` adds the call to `application(_:didFinishLaunchingWithOptions:)`. Other platforms answer `Unavailable`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1540](https://github.com/leptoskit/leptoskit/pull/1540)
+
+#### Keyboard shortcuts and `on_key` on Mac, iPhone and Android
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1598](https://github.com/leptoskit/leptoskit/pull/1598)
+
+Generated Mac, iPhone, iPad and Android apps now hear the keyboard. `on_key` gets each key press before the focused control acts on it, and `use_shortcut` runs wherever focus is, as on every other platform. The arrow keys work in `Tabs`, `RadioGroup` and `Menu`. iPhone, iPad and Android hear a connected keyboard, not the one on the screen.
+
+A pressable on iPhone and iPad can now take the keys of a connected keyboard, and shows a ring while it has them. Space and Return press it.
+
+`on_focus` and `on_blur` now also run when the app moves focus itself, such as with a `FocusRequest`.
+
+`F1` to `F12` have the names browsers give them.
+
+#### Keyboard shortcuts and `on_key` on Linux and Windows
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1592](https://github.com/leptoskit/leptoskit/pull/1592)
+
+Linux and Windows apps now hear the keyboard. `on_key` gets each key press before the focused control acts on it, and `use_shortcut` runs wherever focus is, as on the web. The arrow keys work in `Tabs`, `RadioGroup` and `Menu`, and the arrow keys, Enter and Escape work in a `ComboBox` on Linux.
+
+Shortcuts also run in terminal apps, where `Shortcut::primary` means Ctrl on every computer, and `F1` to `F12` reach `on_key` there.
+
+A new app has this from the start. An app made with an earlier version keeps its own `linux/src/main.rs` and `windows/src/main.rs`: compare them with a newly generated app and add the `set_key_listener` call. An app that hosts `GtkBackend` or `WindowsBackend` itself does the same:
+
+```rust
+backend.set_key_listener(move |node, key| {
+	surface.dispatch_event(node, &NativeEvent::Key(key.clone()))
+});
+```
+
+On Linux, a menu that was opened a second time closed again at once. It now stays open.
+
+A recorded trace no longer shows the letters a person typed when it is set to hide text.
+
+- **Package a sandboxed macOS app for App Store Connect.** Use `lk native build macos --release --unsigned --build-number` with a fixed build number, then `lk native package-mac-app-store` to sign a single-executable app and create a verified installer for separate upload. The command requires reviewed sandbox entitlements, a matching distribution profile and both Mac App Store signing identities. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1510](https://github.com/leptoskit/leptoskit/pull/1510)
+
+#### Drop a macOS app's interface down from the menu bar
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1543](https://github.com/leptoskit/leptoskit/pull/1543)
+
+`[native.panel]` with `mode = "menu-bar"` shows a macOS app in a panel that slides down from its menu-bar item, instead of in a window opened from a menu:
+
+```toml
+[native]
+mode = "menu-bar"
+
+[native.panel]
+width = 360
+height = 480
+symbol = "waveform"
+```
+
+A second click, a click elsewhere, Escape, or another app or Space puts it away. It takes the keyboard without bringing the app forward, stays inside the screen, and fades instead of sliding with Reduce Motion. An app with its own Swift host uses the same class, `MacStatusPanel`, with any view controller, and the build warns when such a host leaves `[native.panel]` unused.
+
+`ConfigError` gains `InvalidPanel`.
+
+#### Home-screen and desktop widgets, described in Rust
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1541](https://github.com/leptoskit/leptoskit/pull/1541)
+
+Put your app's status and its main buttons on an iPhone's home screen or Lock Screen, a Mac's desktop, or an Android home screen. Describe the widget with `leptoskit_plugin_home_widgets::layout`, declare it in `leptoskit.toml`, and call `HomeWidgets::publish` whenever something it shows changes:
+
+```toml
+[[native.widgets]]
+kind = "status"
+name = "Status"
+sizes = ["small", "medium"]
+```
+
+The build generates the WidgetKit extension or App Widget that draws it, and releases sign it along with the app. `HomeWidgets::next_press` tells a running app which button someone pressed. A Swift host that keeps running without a window can use `LeptosKitWidgetHost` instead.
+
+iOS needs an App Group, set as `app-group` under `[native.ios]`. Build with `--without-widgets` for the Mac App Store, or for iOS with a manual provisioning profile. The new [widgets guide](https://leptoskit.dev/docs/guide/44-widgets.html) covers the rest.
+
+#### Open a review in the LeptosKit app from a link
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1669](https://github.com/leptoskit/leptoskit/pull/1669)
+
+With `lk review --phone`, the review's page has **Open in the app** on a phone. One press goes from the browser to the LeptosKit app, which runs the native app before and after the change. So one code is enough: scan it with the phone's camera, look around in the browser, and go on in the app.
+
+The link is `leptoskit://open?url=<address>`, and any page can have one. The LeptosKit app names the computer it leads to, and waits for a press on **Open**. Build the app again from `examples/dev_client` to have it.
+
+#### Open a shared review by signing in
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1673](https://github.com/leptoskit/leptoskit/pull/1673)
+
+The link that `lk review --share` prints has a key in it, so it opens the review for whoever reads it. Now the address without the key works too. It has people sign in to LeptosKit Cloud, and opens for the person who shares the review and for everyone who may deploy the project. So it can go on a public pull request:
+
+```text
+https://r-….example.com          the guided review
+https://r-….example.com/before   the app without the change
+https://r-….example.com/after    the app with it
+https://r-….example.com/code.svg a code to scan, for a comment
+```
+
+The console's new page `/review` asks before it opens one. Behind it are two operations, `open_review` and `admit_reviewer`. A relay of your own knows nobody, so its reviews still open only with the key.
+
+- **Upload a signed Play bundle for draft or managed review.** Use `lk publish play-artifact` to verify a signed Android release with Code Push disabled. Upload a draft or submit an existing production app's update for review after the owner confirms managed publishing is on. The private receipt records the last verified status in `observed`. Use `--resume` to refresh it without repeating uploads or commits. The command flags immediate publication of a new submission so the owner can check Play Console. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1523](https://github.com/leptoskit/leptoskit/pull/1523)
+- **Preflight Mac App Store, Microsoft Store and AppGallery.** Add preflight-only `[publish.mac_app_store]`, `[publish.microsoft_store]`, and `[publish.appgallery]` tables and check them with `lk publish --preflight`, reporting them in `preflight_only`. These store names require `--preflight`. To submit a signed package for a sandboxed Mac app, use the separate `lk publish apple --platform macos` command. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1511](https://github.com/leptoskit/leptoskit/pull/1511)
+- **Check store listings before building a release.** Run `lk publish --preflight` to check local store files without credentials, builds or uploads. Pass `--json` to separate errors from warnings and manual checks in CI. An explicit build number must match the counter in `build.json` when present. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1506](https://github.com/leptoskit/leptoskit/pull/1506)
+
+#### Put a guided review on its pull request
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1673](https://github.com/leptoskit/leptoskit/pull/1673)
+
+`lk review --comment` writes the review's address on the pull request, with a code to scan and links to the app before and after the change:
+
+```sh
+lk review --pr 42 --comment
+```
+
+There is one comment. It is brought up to date when the review starts again, and says so when it stops. Whoever opens the links signs in first, so nothing in the comment lets anyone in by itself.
+
+- **Capture iOS and Android release evidence.** Run `lk release evidence` from a clean checkout to prepare an unsigned native build and print the receipt path and digest for `lk release plan`. Automatic updates require a verified native track. The plan pins the shipped channel and host configuration together with the candidate Wasm and runtime files. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1517](https://github.com/leptoskit/leptoskit/pull/1517)
+- **Plan native releases offline.** Run `lk release plan --input release.json` to compare a release commit with a shipped native build. The JSON decision identifies releases that need store review, rejects incompatible version choices and limits over-the-air updates to verified guest changes on permitted distributions. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1517](https://github.com/leptoskit/leptoskit/pull/1517)
+
+#### Lead a guided review from the phone
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1664](https://github.com/leptoskit/leptoskit/pull/1664)
+
+`leptoskit review --phone` now shows a card over the app on your phone, so you don't need the computer beside you. It says what changed at each step and what to try there, switches between **Before** and **After**, and takes comments: press **Comment**, tap an element, and write what should be different. After the last step you can approve the change or ask for more.
+
+**Hide** folds the card away, and it can be dragged to the top of the screen. It follows dark mode and the text size of the phone.
+
+The review decides what the card says and what its buttons do, with the new `Command::Panel` and `Event::Pressed`. The LeptosKit app on your phone needs to be built once with this version.
+
+- **Check every supported RPC client baseline.** `lk rpc check --manifest rpc-clients.json` checks the current spec against every still-supported client protocol generation's frozen baseline, including the current generation, and enforces an explicit protocol minimum, staged deprecation, and retirement rules. Protocol generations stay independent of native app releases and code-push bundle versions. `--against` still checks one baseline. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1526](https://github.com/leptoskit/leptoskit/pull/1526)
+
+#### Mirror controls, grids, and sideways scrolling
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1567](https://github.com/leptoskit/leptoskit/pull/1567)
+
+In a right-to-left language, sliders and progress bars fill from the right on every platform, the web's `Switch` turns on towards the left, and the left arrow key raises a slider. Grids place their columns from the right on native platforms, as they do in a browser.
+
+A sideways `ScrollView` starts at its right end and reaches everything in it. Its `scroll_offset` and its scroll events count from there too, so a sideways `VirtualList`, `DynamicVirtualList`, or `VirtualGrid` works in either direction without changes.
+
+Generated Android apps declare `android:supportsRtl="true"`, without which Android ignores an app's direction. Set it to `false` in your own manifest to opt out. HarmonyOS apps align and shape right-to-left text.
+
+The terminal now scrolls to a `ScrollView`'s `scroll_offset` and to a revealed element, and so do apps built on the `leptoskit_android` backend.
+
+#### Give a review a link that opens anywhere
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1647](https://github.com/leptoskit/leptoskit/pull/1647)
+
+`lk review --share` gives a guided review a public address, also when it runs on a computer nobody can reach, such as an agent's container. The page, the version before, and the version after each get a name at a relay. The link stays the same the next time you review that branch or pull request.
+
+```sh
+export LEPTOSKIT_RELAY=https://reviews.example.com LEPTOSKIT_RELAY_TOKEN=…
+lk review --share
+```
+
+`lk review relay https://reviews.example.com` runs a relay on a server of yours, behind anything that ends TLS for the domain and the names right under it.
+
+The new `leptoskit_relay` crate has both sides. The computer calls the relay, and one WebSocket carries every request back to it, with streaming bodies and WebSockets.
+
+In the review, tapping an element now puts the cursor in the comment. Before, what you typed still went to the app.
+
+#### Share a review through LeptosKit Cloud
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1667](https://github.com/leptoskit/leptoskit/pull/1667)
+
+`lk review --share` needs no relay of your own any more. Sign in, and the review gets a link that opens anywhere:
+
+```sh
+lk cloud login
+lk review --share
+```
+
+`LEPTOSKIT_RELAY` and `LEPTOSKIT_RELAY_TOKEN` still name another relay, which goes first.
+
+`leptoskit-cloud-control relay` serves the addresses, at the origin `LEPTOSKIT_CLOUD_RELAY` names. It has no database and no secret: it checks the tickets that the new operation `share_review` gives a signed-in computer with the control plane's published keys. An API token needs the `deploy` scope for one. `leptoskit-cloud-platform` generates the relay beside the control plane, and an update of the cluster brings it.
+
+`leptoskit_idp::verify_jwt` checks a token of a named type against a document of published keys, for a service that only has those.
+
+#### `lk device` finds what is further down a page
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1756](https://github.com/leptoskit/leptoskit/pull/1756)
+
+- On an iPhone, a snapshot tells what is further down a page that ends above a tab bar or a keyboard, as every LeptosKit app with tabs does. `lk device tap "Place order"` scrolls there. Before, such elements were missing from the snapshot, or were touched through the tab bar.
+- `enter-text Donation 35%` sets an iPhone's slider to within a percent. It stopped a few percent off before.
+- With words and a control of one name on the screen, such as "Media volume" over its slider, commands use the control.
+- `tap --at`, `hold --at`, `swipe`, `pan`, `pinch`, and `screenshot` steps work on Android through `adb` alone. They asked for an Appium driver.
+- Commands can be written the way the steps are: `lk device enter_text` and `scroll_to`, and also `type` and `press`.
+- `lk skill show device-control` prints the page about all this. The installed skill pointed to it without having it.
+- An input's value shows where its lines end, as in `value="First\nSecond"`. A line break looked like a space, so an agent took the input for a single line.
+
+- **Submit a verified APK for Solana dApp Store review.** Run `lk publish solana-artifact --preflight` to verify the Android build, its dedicated signing certificate and disabled CodePush offline. On Unix, `--submit` requires explicit spending and release approvals, persistent private state and a protected executable digest for `solana-kit-publisher` 0.1.5 built from `4dea5e9f7c72e028e1b609fb17b89223163dbb4d`. Approval makes the release public immediately. Use `--submit --resume` only after an acknowledged interruption. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1524](https://github.com/leptoskit/leptoskit/pull/1524)
+
+#### New projects are easier to read and to hear
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1584](https://github.com/leptoskit/leptoskit/pull/1584)
+
+The app that `leptoskit new` makes had black tab labels on a nearly black bar on phones, white strips behind the status bar, and screens that ran under the tab bar with large text. Its tabs are now readable, its background covers the whole screen, and every screen scrolls.
+
+Titles are headings, every control has a name for a screen reader, and the notes screen of `--db` and `--auth` projects announces when it is saving, saved, or failed.
+
+- **New projects name every page and mark its main part.** Every page of a project from `leptoskit new` had the app's name as its title, and none had a main landmark, so tabs, history entries and screen readers couldn't tell the pages apart or skip to their content. Each screen has a title now, on the server and in the browser, set by a `title` function in the app crate's `src/lib.rs`. The scroll view in `_layout.rs` is the page's `<main>`, and so is the sign-in screen from `leptoskit generate auth`. The starters pass every check of axe, a common accessibility checker. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1641](https://github.com/leptoskit/leptoskit/pull/1641)
+
+#### Build-time static Tailwind CSS and slimmer Wasm bundles
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1485](https://github.com/leptoskit/leptoskit/pull/1485)
+
+- Extract static Tailwind utilities at build time into `pkg/leptoskit-tailwind.css` for release web and browser extension builds, stripping the runtime Tailwind parser, palette tables, and CSS emitter from the `.wasm` binary while automatically falling back when dynamic class parsing (`try_class`, `Tailwind::parse`, `leptoskit_agent_ui`, `leptoskit_auth_ui`) is used.
+- Target-gate `leptoskit_yoga`'s layout solver, `leptoskit_native`'s `NativeSurface` / gesture arena, and `leptoskit`'s `config` / `plugin` crates off `wasm32` targets, and parse SSR hydration payloads without pulling `serde_json` into browser clients.
+- Gate `--emit-relocs` on actual `#[lazy]` / `wasm_split` usage, make `schemars` optional behind `server` in scaffolded `shared` crates, and count `pkg/*.css` honestly in `BundleReport` and `size_bench.ts`.
+
+- **Target updates to an eligible native build.** Set `[codepush.native_track]` with `distribution = "internal"` on iOS or Android, or `"direct"` on Android. Strict releases require a positive `--build-number` and cannot target mobile stores. Archive the generated `codepush.json` and point `baseline` at that file to release a compatible guest. Strict hosts reject updates for a different track, a different major or a version below the native baseline. Existing configurations keep their current channels. Rust callers constructing `UpdateConfiguration` directly can set `track: None` for the existing behavior. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1514](https://github.com/leptoskit/leptoskit/pull/1514)
+
+#### Follow the text size people set on their device
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1582](https://github.com/leptoskit/leptoskit/pull/1582)
+
+Text in an iOS, Windows, or Linux app now grows with the text size the person chose in their device's settings, as it already did in a generated Android app. The app measures the larger text and lays the screen out again, also when the setting changes while it runs.
+
+A new iOS, Windows, or Linux app does this by itself, and so does an existing iOS app after its next build. In an existing Windows or Linux app, add a line to your host program before it calls `start`:
+
+```rust
+// linux/src/main.rs
+if let Some(settings) = gtk::Settings::default() {
+	host.set_text_scale(leptoskit::gtk::text_scale(&settings));
+}
+
+// windows/src/main.rs
+app.set_text_scale(WindowsWindow::text_scale());
+```
+
+To follow a change while the app runs, call it again from `connect_gtk_xft_dpi_notify` on Linux, or when `WindowsWindow::take_settings_change` returns true on Windows.
+
+`NativeSurface`, `WasmHost`, and `DirectHost` have `set_text_scale`, and `leptoskit_gtk::text_scale`, `WindowsWindow::text_scale`, `AndroidBackend::text_scale`, and `leptoskit_uikit::text_scale` read the setting. `UIKitHost` follows it by itself. `WidgetTester::set_text_scale(2.0)` shows a test what someone with text twice as large sees.
+
+#### Write numbers, prices, and dates in every language
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1570](https://github.com/leptoskit/leptoskit/pull/1570)
+
+A message can say how to write a placeholder, and each language does it its own way: `{total, number, ::currency/EUR}` is `€1,234.50` in English and `1.234,50 €` in German. There are formats for grouped numbers, percentages, currencies, short forms such as `1.2K`, dates, and times, for more than 600 locales. Flutter's `format` and `optionalParameters` in an `@key` entry work too. A date is a `leptoskit_l10n::DateTime`, and the `chrono` feature converts `chrono`'s types into it.
+
+Messages can use `selectordinal` for places such as `1st` and `22nd`, and `offset:` in a plural.
+
+**Changed:** `#` in a plural now groups large numbers the way the language does, so 1500 items read `1,500 items`. Run `leptoskit l10n` to rewrite your module. A plain `{count}` still shows the number as it is.
+
+**Fixed:** plurals chose the wrong form for some numbers in Belarusian, Lithuanian, Latvian, and Icelandic, and a `many` form in French, Italian, Spanish, Catalan, or Portuguese never showed. The rules now come straight from Unicode's CLDR 49 and pass every sample it publishes, and the `intl_pluralrules` dependency is gone.
+
+#### Web pages draw their first frame in the app's fonts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1559](https://github.com/leptoskit/leptoskit/pull/1559)
+
+A page that uses `[theme.fonts]` is drawn in those fonts from its first frame. Before, text showed in a system font until the font file arrived, then changed and moved. There is nothing to change in an app.
+
+The build cuts each family's upright faces nearest weight 400 and 700 down to the Latin letters, digits, and punctuation, about 20 KB for one weight, and puts them in the page's styles. A browser fetches the font file only for other characters or another face. A page carries up to 96 KB of letters, and preloads the file of a body face that doesn't fit. A Content Security Policy has to allow `font-src data:`, or the text waits for the file as before.
+
+Text that does wait for a file no longer moves when it arrives. The build reads each face's letter widths and line height, and declares a fallback of the same size after it: Arial for most fonts, bold Arial from weight 600, and Courier New for a monospace font. The variable that names the family, such as `--hand`, includes the fallback.
+
+The new `preload` key changes how a family loads. Set it to `true` when your pages are in another script, such as Greek or Japanese, to fetch the whole file along with the page too. Set it to `false` for a family that only some pages use, to do neither:
+
+```toml
+[theme.fonts.display]
+preload = false
+faces = [{ file = "fonts/Display.ttf" }]
+```
+
+Server-rendered pages now get their `[theme]` colors, lengths, and fonts. Before, only `index.html` linked them, so a server-rendered app drew `font-[var(--hand)]` in the system font and `bg-brand` without a color unless it served and linked both stylesheets itself. The build writes them to `leptoskit-head.html`, and `ShellOptions::from_env()` puts them inline at the start of every document's `<head>`. If your app links `leptoskit-theme.css` or `leptoskit-fonts.css` by hand, remove those links.
+
+A server that builds its own `ShellOptions` names the file with `theme_head_file`, and one that writes its own document includes `ShellOptions::theme_head()`. `ShellOptions` has a new public field, so code that lists every field needs `theme_head_file` or `..ShellOptions::default()`.
+
+### Fixes
+
+- **Android apps show ColorPicker.** A `ColorPicker` was blank in generated Android apps. It is now a button in the app's colour that opens a palette, with a field for any other `#rrggbb`. TalkBack says its label and its colour. Generated Android projects ship one more Kotlin file, `NativeColorButton.kt`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1632](https://github.com/leptoskit/leptoskit/pull/1632)
+
+#### TalkBack skips empty texts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1741](https://github.com/leptoskit/leptoskit/pull/1741)
+
+An empty `Text` in a labelled part of an Android app was a stop of its own: TalkBack said nothing there, and on Android 16 it read a guess at the whole screen. An app with a `ToastViewport` had two of them.
+
+A radio button drawn by the app, as in `SegmentedControl`, now says "selected" as Android's own does, and not "checked".
+
+#### Enter submits a field once, and TalkBack stays on it
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1740](https://github.com/leptoskit/leptoskit/pull/1740)
+
+In an Android app, pressing Enter in a text field moved focus to the whole page, and TalkBack read out everything on it. TalkBack now stays on the field. So does focus after Enter on a hardware keyboard, where the next Tab used to start from the top of the page.
+
+On Android 15 and later, Enter on a hardware keyboard also submitted the field twice.
+
+- **TalkBack returns to the field it was on.** When an Android app moved focus to a field, as a form does with the first one that is wrong, a password manager's suggestions opened over it. Once they closed, TalkBack went back to the button pressed before instead of the field and its error. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1748](https://github.com/leptoskit/leptoskit/pull/1748)
+- **Android apps open a `Popover` again.** A generated Android app stopped when it opened a `Popover`, and so a `Menu` or `ComboBox`. The view the popover holds already had a parent, which Android's popup window refuses. It now opens. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1594](https://github.com/leptoskit/leptoskit/pull/1594)
+
+#### Going back leads to the link that was opened
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1754](https://github.com/leptoskit/leptoskit/pull/1754)
+
+In a native app, going back moved a screen reader's cursor to the heading of the screen, and someone in a long list had to find their place again. It now moves to the link they had followed, or to the heading when the link is gone. Links in a `For` are built later, and there it is still the heading.
+
+`Arrival::lead_to` is new, for an app with a router of its own.
+
+#### Fit text for people who turned on bold text
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1586](https://github.com/leptoskit/leptoskit/pull/1586)
+
+Someone can ask their device for bold text everywhere. iOS and Android 12 and later then draw every label heavier, which also makes it wider.
+
+- An iOS app measures its text again when Bold Text is switched on or off while it runs. Before, the heavier labels were cut off until the app was started again.
+- On iOS, a `TextArea` placeholder that is longer than its line continues on the next one in apps built on `leptoskit_uikit`. Before, it ran out of its box.
+- An Android app measures its text as heavy as Android draws it. Before, long labels lost their end.
+
+An iOS host you wrote around a `NativeSurface` yourself calls `leptoskit_uikit::fonts_changed()` and then `refresh_text_measurer` when `legibilityWeight` changes. `UIKitHost` does this by itself.
+
+#### Web pages in Android's Chrome stay readable
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1757](https://github.com/leptoskit/leptoskit/pull/1757)
+
+Chrome stops telling what is on a web page five seconds after the first look at it, unless a screen reader is on. `lk device snapshot` then showed the toolbar and an empty page. LeptosKit now notices, takes Chrome to the background and back, and reads the page. What was typed and which input has the focus stay as they were.
+
+An Android slider that isn't "clickable" gets a ref too, and its name means the slider even with the same words beside it. When a step does need an Appium driver on Android and none can start, the error says which steps don't.
+
+- **Build the CLI once in a source checkout.** Building `leptoskit_cli` from a checkout compiled it again every time, even when nothing had changed, because its build script watched a file that only a release has. Cargo now reuses the finished build. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1769](https://github.com/leptoskit/leptoskit/pull/1769)
+
+#### `ComboBox` works on every native platform
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1599](https://github.com/leptoskit/leptoskit/pull/1599)
+
+An option of a `ComboBox` could not be picked with a mouse or a finger in a native app, only with the keyboard. It can now.
+
+The list also took the keyboard away from its field on Windows and Android. On Windows it closed as soon as it opened, and on Android the field could not be typed in while it showed. On Linux the field selected its text when the list opened, so the second letter typed replaced the first. Typing now goes on while the list is open, and the arrow keys, Enter and Escape work, on iOS and Android with a keyboard connected.
+
+This holds for any `Popover` whose `initial_focus` names an element outside it: focus stays with that element. A press elsewhere still asks to close it, and so does going to another app on Windows and the Back gesture on Android.
+
+On Linux, under X11 without a compositing window manager, a press in any `Popover` could go to what was behind it, so menus could not be clicked either. That is fixed too.
+
+In generated iPhone and iPad apps, an open `Popover` closed by itself when accessibility software read the screen. It now closes only after a touch outside. A list under a field low on the screen opens above it when the on-screen keyboard leaves no room below.
+
+When a menu closes, focus goes back to its button in generated Mac, iPhone and iPad apps too, and a field that gets focus back on the Mac keeps its caret rather than selecting its text.
+
+- **`lk dev` keeps the app running while it rebuilds.** `lk dev` used to stop the app's server before it built a change, so the page stopped answering until the build was done, and stayed down when the build failed. The version you have now keeps running until the next one is ready. On Windows, where a running program can't be replaced, it still stops first. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1640](https://github.com/leptoskit/leptoskit/pull/1640)
+- **DevTools takes Skribble's Notebook look.** DevTools now matches the website and docs: white paper with deep indigo ink, a deep indigo night, a brighter yellow for the selected row and the main button, and plain Skribble Noto lettering in place of the sketch hand. Card edges, controls and the main button are drawn at three line weights, so the things you press stand out most. In a forced colour theme, as with more contrast, text now sets in the system's own typeface. The plain page the hub serves when it has no DevTools build uses the same colours. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1537](https://github.com/leptoskit/leptoskit/pull/1537)
+
+#### DevTools shows pages the server rendered
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1640](https://github.com/leptoskit/leptoskit/pull/1640)
+
+DevTools showed an empty element tree for an app whose first page came from its server, which includes every app `lk new` makes. The page now carries each element's source line, component, and key after it hydrates, so the tree, the inspector, and picking work there.
+
+New apps also tell DevTools about their router, so the route panel can open a screen. In an app that doesn't, DevTools loads the address instead of refusing. Reloading a page no longer leaves its old session in the list for a minute.
+
+#### Lay out right-to-left languages from the root
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1564](https://github.com/leptoskit/leptoskit/pull/1564)
+
+Set the direction once, on the outermost element, and everything inside follows: `View().direction(l10n.locale().direction())`. Before, an Arabic or Hebrew screen had to set `Direction::Rtl` on every element. `Locale::direction` says which way a language runs.
+
+Tailwind's logical utilities work on every platform: `ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `border-s`, `border-e`, and `rounded-s`, `-e`, `-ss`, `-se`, `-es`, `-ee`. The `ltr:` and `rtl:` variants apply a class in one direction only.
+
+On the web, an element that sets its direction gets the HTML `dir` attribute instead of the CSS `direction` property.
+
+`Direction` is in the prelude, and has a third value, `Inherit`, and it is the default. A `match` over it needs one more arm; `Direction::is_rtl` is usually shorter.
+
+- **Typing on an iPhone no longer presses the page's Done.** For a moment after typing, iOS reports the keyboard's input view as large as the screen. A command that ran right then took the whole page for covered by the keyboard and pressed "Done" in the navigation bar to close it. In a new contact that saved it half filled in. LeptosKit now goes by the keys. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1757](https://github.com/leptoskit/leptoskit/pull/1757)
+
+#### Say which language a screen is in
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1634](https://github.com/leptoskit/leptoskit/pull/1634)
+
+`Element::language` names the language of an element and everything inside it, so a screen reader speaks Arabic with an Arabic voice instead of an English one. Set it on the outermost element, beside the direction:
+
+```rust
+View().language(l10n.locale()).direction(l10n.locale().direction())
+```
+
+On the web it is HTML's `lang` attribute, and the outermost element's is also the `lang` of a server-rendered page. VoiceOver and TalkBack get it in generated iOS and Android apps. Words in another language can name their own.
+
+#### Keep typed text in fields without a value
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1581](https://github.com/leptoskit/leptoskit/pull/1581)
+
+A text field that you give no `value` now keeps what the person types on every platform. Before, it lost each letter on the web, in the terminal, and on Linux and Windows as soon as the app redrew the screen, for example to show how many letters were typed. Generated iOS, Android, and macOS apps lost the text when anything else about the field changed.
+
+A field with a `value` works as before: it goes back to the value you render. When you take the value away, the field empties once and then belongs to the person typing in it.
+
+`NumberInput` now takes typed numbers in the terminal, where only the Up and Down keys worked, and it shows its value and reports changes on Windows, where it did neither. `NativeKind::is_text_field` tells a backend which kinds a person types into.
+
+On HarmonyOS, submitting a field without a `value` now sends the text in it instead of nothing.
+
+Backends can ask `NativeProps::field_text` and `NativeProps::field_text_after` what to write into a field.
+
+- **Say where `FileInput` works.** The documentation said that `FileInput` opens a document picker in desktop and mobile apps. It draws nothing there. It now says so, and names `leptoskit_plugin_document_picker`, which opens the system's picker in iOS, Android, and macOS apps. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1743](https://github.com/leptoskit/leptoskit/pull/1743)
+
+#### Name the right focus variant
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1734](https://github.com/leptoskit/leptoskit/pull/1734)
+
+`focus:bg-sky-100` stops an app, because the variant is `focus-visible:`. The error says so now, and the guide and the agent skill list the variant and say which platforms use it.
+
+The skill also said that native apps ignore `hover:`. macOS, Windows and Linux windows show it.
+
+- **Check mobile rollout decisions from a Wasm guest.** On iOS and Android, `leptoskit::guest::rollout` lets an app check for a signed deadline, protect an operation before it starts and acknowledge recovery after saving. An explicit disabled reply keeps the app's existing flow. A missing or failed host cannot grant new sensitive work. Cancelling a wait or closing the guest never clears the hold on updates. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1515](https://github.com/leptoskit/leptoskit/pull/1515)
+- **VoiceOver goes through a scrolled page in order.** On iOS, swiping through a page that was scrolled part of the way jumped to the tab bar in the middle of it, and stuck at the page's last element. VoiceOver now goes through all of a `ScrollView` before what is around it. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1742](https://github.com/leptoskit/leptoskit/pull/1742)
+- **Know what runs after a review starts again.** A review remembers what was said when you start it again, and it remembered its builds too. So the page, the phone, and the agent took both versions for running while they were still being built. Now they wait for the new builds. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1672](https://github.com/leptoskit/leptoskit/pull/1672)
+- **Read tables with VoiceOver on macOS.** A `Table` in a generated Mac app was a table by name only: VoiceOver found neither its rows and columns nor the header over a cell. It now tells how large the table is, where each cell is, and which column and row headers belong to it, as it already does on iOS. A `grid` or `treegrid` counts as a table too. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1706](https://github.com/leptoskit/leptoskit/pull/1706)
+- **Build Mac apps behind a compiler cache.** `lk build --platform macos` now tells the compiler where Apple's SDK is. When a compiler cache stood in for Xcode's compiler, a build used to stop with `'os/log.h' file not found` unless you set `SDKROOT` yourself. A value you set still wins. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1544](https://github.com/leptoskit/leptoskit/pull/1544)
+
+#### Install iOS and Android updates at the next cold start
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1515](https://github.com/leptoskit/leptoskit/pull/1515)
+
+When `codepush.json` carries a release `track` object, the generated iOS and Android hosts drop the update bar. Each launch picks one release and keeps it for the whole process, so rotating, reopening a scene, or resuming from the background never swaps the running code or loses what the user typed. After the first confirmed screen, the host checks once in the background and stores any newer release. It installs at the next cold start, as a trial that rolls back if its first screen fails.
+
+While a release waits, a small dismissible card says it installs the next time the app opens. It follows the system's colours and text size, never takes focus, and offers no restart. Configurations without a `track` keep the update bar unchanged.
+
+- **Free the native build lock as soon as a build ends.** `lk` now frees the lock on an app's native build the moment the build or lint ends. If `lk` was starting another program at that instant, the lock could stay held a little longer, and the next step stopped with "another native prepare or build is running for this application". _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1549](https://github.com/leptoskit/leptoskit/pull/1549)
+
+#### Expand binary render wire and optimize native renderers
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1481](https://github.com/leptoskit/leptoskit/pull/1481)
+
+- Switch the macOS host controller from `lk_app_render` JSON decoding to `lk_app_render_pending` and `lk_app_render_binary`, matching iOS and Android.
+- Expand the `LKB1` binary render transaction (bits 27–30) with typed encodings for `id`, `scroll_offset`, `focused`, `focus_request`, `overlay`, `slider`, `progress`, text-input props (`read_only`, `max_length`, `autocorrect`, `autocomplete`, `keyboard`, `capitalize`, `submit_label`), and all 21 platform-rendered `aria` fields across Rust, Swift, and Kotlin, eliminating `NativeProps::clone()` and JSON serialization on virtualized lists, scroll views, overlays, inputs, and ARIA widgets.
+- Avoid O(N) per-child `NSView.subviews` copies on macOS append (`MacWidgetRenderer`) and track active overlays, scroll views, editors, and Rive nodes in sets on macOS, iOS, and Android so post-commit sweeps are O(1) when absent.
+- Skip redundant release-mode Wasm guest `Element::validate()` (the host validates every assembled tree natively), reuse leaf elements by value without constructing dummy `Element::view()` placeholders, and add `font_family` to `LogBudget`'s O(1) prop-size fast path.
+
+#### Each page keeps its own remembered state
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1747](https://github.com/leptoskit/leptoskit/pull/1747)
+
+A component that calls `remember` and is used on two pages carried its value from one page to the next: text typed into a search box on one page showed up in the box on another, and an open menu stayed open. Generated routes now keep a value for each page, and a layout keeps its own as before. Run `leptoskit routes` once to update `routes.rs`.
+
+An app that writes its `Render` by hand can wrap each page in the new `remember::within`.
+
+#### Tooltips, hover styles and right-clicks in desktop windows
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1533](https://github.com/leptoskit/leptoskit/pull/1533)
+
+- `Element::tooltip("Rename")` shows the platform's own tooltip: `title` in a browser, and the system tooltip in macOS, Windows, and Linux windows.
+- `hover:` classes now apply in macOS, Windows, and Linux windows, as they do on the web. The window restyles the element itself, so moving the pointer never runs the app. `NativeSurface::hover` and `NativeSurface::hovered` do the same for a custom host.
+- `Element::on_hover` and `Element::on_context_menu` report from macOS, Windows, and Linux windows, which ignored them before. On Windows the menu key reports as well, and on a Mac so does a Control-click.
+- `DirectHost` now applies `active:` and `hover:` classes too, and `WidgetTester` has `hover` and `leave`.
+- Only elements that use one of these are tracked (`RareProps::tracks_hover`, `tracks_context_menu`, and `tooltip`), and phones and watches are never sent them.
+
+- **Show a download notice only while an update is eligible.** The iOS and Android hosts recheck a staged release without consuming the app's one-time rollout prompts. The notice stays hidden during protected work and snoozes. Dismissing a download hides the same bundle across windows and restarts. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1515](https://github.com/leptoskit/leptoskit/pull/1515)
+
+#### Slim native host features, linker flags, and size profiles
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1480](https://github.com/leptoskit/leptoskit/pull/1480)
+
+- Generate native host manifests with `leptoskit_bridge_ffi`'s slim `app-core` feature and enable `updates`, `codepush-http`, `dev-reload`, `detailed-errors`, and `rive` only when the app or build mode requires them.
+- Gate desktop runner `dev-reload` and `rive` hooks behind optional features and drop unused `codepush-http` from TUI runners; apply `bundle.optimize` release profiles to Linux, Windows, and TUI desktop runners too.
+- Disable default `wat` and `detailed-errors` features on `leptoskit_wasm` in the `leptoskit` facade crate.
+- Gate the full Rust widget backends in `leptoskit_appkit` and `leptoskit_uikit` behind a default `backend` feature so `leptoskit_bridge_ffi` only compiles `AppKitTextMeasurer` and `UIKitTextMeasurer` for generated macOS and iOS apps.
+- Add `strip = "symbols"` and `opt-level = 3` overrides for hot runtime crates (`wasmi`, `wasmi_core`, `wasmi_ir`, `leptoskit_yoga`, `leptoskit_native`) in `HOST_SMALLEST_PROFILE`.
+- Add `-fvisibility=hidden -fvisibility-inlines-hidden -Wl,--exclude-libs,ALL -Wl,--icf=safe` to Android CMake builds and Swift `-Osize` + whole-module optimization + Clang `-Os` to Apple Release builds.
+
+- **Release builds keep a `leptoskit_*` app's dynamic classes.** A release web or extension build turns Tailwind classes into a stylesheet ahead of time, and keeps the runtime parser when the app makes classes as it runs, such as `.class(format!("pl-[{}px]", depth * 16))`. That check skipped every package whose name starts with `leptoskit_`, including the app being built, so those classes had no styles. The app being built is now always checked. DevTools was affected: its release build lost the logo mark and the tree's indentation. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1539](https://github.com/leptoskit/leptoskit/pull/1539)
+
+#### Say why a Windows or Linux app stopped
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1750](https://github.com/leptoskit/leptoskit/pull/1750)
+
+When a new Windows or Linux app can't go on, a message shows the reason after its window closes, and screen readers read it. Until now the window closed without a word, and the reason went only to the terminal.
+
+An app made before this keeps its own `main`, so change the last lines of `windows/src/main.rs` and `linux/src/main.rs`:
+
+```rust
+fn main() -> runtime::AppResult<()> {
+	application::run().inspect_err(|error| {
+		leptoskit::windows::show_stopped("My App", &error.to_string());
+	})
+}
+```
+
+On Linux it is `leptoskit::gtk::show_stopped`.
+
+#### Optional wasmi host feature, cached wasm-opt, fast imports
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1482](https://github.com/leptoskit/leptoskit/pull/1482)
+
+- Make `wasmi` optional behind the default `interpreted` feature on `leptoskit_wasm` and add `compiled-only` features on `leptoskit` and `leptoskit_bridge_ffi` so precompiled Wasmtime AOT hosts without OTA Wasm fallback can omit `wasmi` (~647 KB / 30% smaller stripped host shared library).
+- Cut `leptoskit_wasm` `node_insert` hot-path map lookups from 11 to 4, avoid allocating in `budget::commit_bytes` when no node sets `id` or `aria`, and cache the host `wasmtime::Engine` in a `OnceLock` across precompiled guest loads.
+- Add content-addressed caching (`optimize_guest_cached`) for native guest `wasm-opt` runs under `<target_dir>/leptoskit/cache/guest-opt/`.
+
+- **`wasmtime` is 51.0.2.** `wasmtime` moves from 51.0.1 to 51.0.2, and the 26 crates it ships and compiles with move with it (`cranelift-*`, `pulley-*`, `winch-codegen` and the `wasmtime-*` crates). Wasmtime's runtime runs a native app's guest when the app was compiled ahead of time, and the `leptoskit` CLI's build tools use its compiler. 51.0.1 has three published security advisories: a nested Wasm entry on an async fiber gets a fresh stack limit and lets a guest abort the host (RUSTSEC-2026-0691), Winch's `table.copy`, `table.fill` and `table.init` desynchronise the native stack pointer and can let a guest corrupt host memory (RUSTSEC-2026-0692), and GC on another thread misses Wasm stack roots and corrupts the GC heap, panicking the host (RUSTSEC-2026-0693). 51.0.2 fixes each of them. The patch release changes Wasmtime's internals, not the features leptoskit enables, so nothing in leptoskit's own API changed. Whether any of the advisories was reachable through the way leptoskit uses Wasmtime was not assessed; the update is made because the CLI ships it to users. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1491](https://github.com/leptoskit/leptoskit/pull/1491)
+
+#### Windows apps start and resize again
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1679](https://github.com/leptoskit/leptoskit/pull/1679)
+
+A generated Windows app stopped with "RefCell already mutably borrowed" as soon as its window got a size, which is when it opens. The runner in `windows/src/main.rs` held on to the app while it mounted it.
+
+Apps that already exist keep their own `windows/src/main.rs`. In `install_viewport`, give the call to the plugins a statement of its own:
+
+```rust
+let pumped = plugins.borrow_mut().pump(&mut host.borrow_mut());
+let result = pumped
+	.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
+	.and_then(|()| remount(&window, &host.borrow(), &mounted));
+```
+
+#### `sr-only` leaves words to screen readers
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1627](https://github.com/leptoskit/leptoskit/pull/1627)
+
+The class `sr-only` takes an element out of sight and out of the layout, and screen readers still get it, on every platform. `not-sr-only` shows it again, as in `sr-only md:not-sr-only`. Both were refused as unknown classes.
+
+`ToastViewport` uses it for the words it has screen readers announce. They used to show as plain text in the corner of the screen, beside the toast itself.
 
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
@@ -41,15 +812,31 @@ Reduces Wasm binary size and runtime overhead across the LeptosKit stack:
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1241](https://github.com/leptoskit/leptoskit/pull/1241)
 
-`leptoskit generate auth --idp` no longer ejects every screen. It mounts `leptoskit::auth_ui`'s drop-in ones, as a plain run does, and adds `/consent` and `/device`, which mount `Consent` and `DeviceCode`, and a `/sign-in` that goes back to `/oauth/authorize` with `?return_to=`. The account page lists the person's connected apps by itself, so there are no `/connected-apps` or `/developer-apps` pages, and the drop-in screens go back to the app with `go_to`, so there's no `navigate_with` step. `--idp --eject` writes their source as before, and an app that ejected its screens keeps them.
+`leptoskit generate auth --idp` no longer ejects every screen.
 
-`leptoskit auth idp enable` does the same in one command: `[auth.idp]` in leptoskit.toml, the `idp` feature, the screens, and the provider's builder on the server, then lists what's left to wire. It takes `--eject` and `--force` too.
+It mounts `leptoskit::auth_ui`'s drop-in ones, as a plain run does, and adds `/consent` and `/device`, which mount `Consent` and `DeviceCode`, and a `/sign-in` that goes back to `/oauth/authorize` with `?return_to=`.
+
+The account page lists the person's connected apps by itself, so there are no `/connected-apps` or `/developer-apps` pages, and the drop-in screens go back to the app with `go_to`, so there's no `navigate_with` step.
+
+`--idp --eject` writes their source as before, and an app that ejected its screens keeps them.
+
+`leptoskit auth idp enable` does the same in one command: `[auth.idp]` in leptoskit.toml, the `idp` feature, the screens, and the provider's builder on the server, then lists what's left to wire.
+
+It takes `--eject` and `--force` too.
 
 #### Sign in with another leptoskit app by its address
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1237](https://github.com/leptoskit/leptoskit/pull/1237)
 
-`kind = "leptoskit"`, or `Provider::leptoskit`, signs in with another leptoskit app from its `issuer` alone: "Sign in with MyApp", with no client ID and nothing registered there. This app serves a metadata document about itself at `/auth/client/{id}` (`Auth::client_document`), and sends that document's URL as its client ID. The other app, with `[auth.idp] client_documents = true`, reads the document and asks each person once whether to let this app in. This app needs an `https` `[auth] origin`, or `http` on `localhost` while the other app is there too. Without `client_documents` there, starting a sign-in fails with an error that says so.
+`kind = "leptoskit"`, or `Provider::leptoskit`, signs in with another leptoskit app from its `issuer` alone: "Sign in with MyApp", with no client ID and nothing registered there.
+
+This app serves a metadata document about itself at `/auth/client/{id}` (`Auth::client_document`), and sends that document's URL as its client ID.
+
+The other app, with `[auth.idp] client_documents = true`, reads the document and asks each person once whether to let this app in.
+
+This app needs an `https` `[auth] origin`, or `http` on `localhost` while the other app is there too.
+
+Without `client_documents` there, starting a sign-in fails with an error that says so.
 
 `leptoskit auth provider add myapp --app https://myapp.com` writes the table, and `leptoskit auth doctor` says where the document is and what the other app needs.
 
@@ -57,11 +844,17 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1237](https://
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1268](https://github.com/leptoskit/leptoskit/pull/1268)
 
-`leptoskit_auth`'s client has a query or a change for each organization route, the same in the browser, in native apps, and while the server renders a page: `use_organizations()`, `use_active_organization()`, `members()`, `organization_invitations()`, `my_invitations()`, and `invitation()`, and `organization_roles()` read them, and `create_organization()`, `update_organization()`, `delete_organization()`, `set_member_role()`, `remove_member()`, `leave_organization()`, `invite_member()`, `revoke_invitation()`, `accept_invitation()`, `accept_my_invitation()`, `decline_invitation()`, and `choose_organization()` change them and refresh what they touch. The new `GET /auth/session/organization` answers which organization the session works in, `GET /auth/organizations/roles` (`Auth::organization_roles`, `RoleInfo`) lists the roles to choose from with the default one marked, and `ActiveOrganization::can` checks a permission, with an owner allowed everything.
+`leptoskit_auth`'s client has a query or a change for each organization route, the same in the browser, in native apps, and while the server renders a page: `use_organizations()`, `use_active_organization()`, `members()`, `organization_invitations()`, `my_invitations()`, and `invitation()`, and `organization_roles()` read them, and `create_organization()`, `update_organization()`, `delete_organization()`, `set_member_role()`, `remove_member()`, `leave_organization()`, `invite_member()`, `revoke_invitation()`, `accept_invitation()`, `accept_my_invitation()`, `decline_invitation()`, and `choose_organization()` change them and refresh what they touch.
 
-`leptoskit_auth_ui` adds `OrganizationSwitcher`, like Clerk's `<OrganizationSwitcher />`: the organization the session works in, with its logo or initials, and a menu that switches to the person's other organizations or their personal account, joins the ones they were invited to, and makes a new one in a dialog. "Manage organization" opens `OrganizationProfile` in a dialog, or runs `.manage_organization(..)`, `.on_switch(..)` runs after a switch, and `Element::OrganizationButton` and `Element::OrganizationLogo` take more classes.
+The new `GET /auth/session/organization` answers which organization the session works in, `GET /auth/organizations/roles` (`Auth::organization_roles`, `RoleInfo`) lists the roles to choose from with the default one marked, and `ActiveOrganization::can` checks a permission, with an owner allowed everything.
 
-`OrganizationProfile`, like Clerk's `<OrganizationProfile />`, is the organization's page: General changes its name, short name and logo, leaves it, and deletes it for an owner who types its name and confirms it's them; Members lists everyone with their roles, invites people by email with a role, and revokes unanswered invitations, each as far as the person's role allows; `.page(..)` adds the app's own pages. `JoinOrganization` is the page an invitation's link opens: who invited them to what, then Join or Decline, with the sign-in screen first for someone signed out.
+`leptoskit_auth_ui` adds `OrganizationSwitcher`, like Clerk's `<OrganizationSwitcher />`: the organization the session works in, with its logo or initials, and a menu that switches to the person's other organizations or their personal account, joins the ones they were invited to, and makes a new one in a dialog.
+
+"Manage organization" opens `OrganizationProfile` in a dialog, or runs `.manage_organization(..)`, `.on_switch(..)` runs after a switch, and `Element::OrganizationButton` and `Element::OrganizationLogo` take more classes.
+
+`OrganizationProfile`, like Clerk's `<OrganizationProfile />`, is the organization's page: General changes its name, short name and logo, leaves it, and deletes it for an owner who types its name and confirms it's them; Members lists everyone with their roles, invites people by email with a role, and revokes unanswered invitations, each as far as the person's role allows; `.page(..)` adds the app's own pages.
+
+`JoinOrganization` is the page an invitation's link opens: who invited them to what, then Join or Decline, with the sign-in screen first for someone signed out.
 
 With `[auth.organizations]`, `lk generate auth` puts `OrganizationSwitcher` in the bar over the app and adds `/organization` and `/join` routes (or `auth::screens().organization()` and `.join(invitation)` for apps without the file router).
 
@@ -69,11 +862,29 @@ With `[auth.organizations]`, `lk generate auth` puts `OrganizationSwitcher` in t
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1320](https://github.com/leptoskit/leptoskit/pull/1320)
 
-`OrganizationProfile`'s General page has an "IT admin setup" section for members with `sso:manage`. They choose what the link sets up, of the domains, single sign-on, and directory sync the server offers, and may give the IT admin's address to email it to. "Make a link" asks them to confirm it's them when the sign-in is old. The link is shown once, until they say they've copied it. Then the section says who it's for or who opened it, what it sets up, and until when, with End.
+`OrganizationProfile`'s General page has an "IT admin setup" section for members with `sso:manage`.
 
-`OrganizationSetup` is the page the link opens, at `setup_page`. It says who asked the IT admin to set up what, and that they won't join the organization, with the sign-in screen first for someone signed out, then Start. Once they've opened it, it shows only the sections the link covers, the same ones the organization page shows, without removing domains or choosing who joins through them, and "I'm done", which ends the link. `lk generate auth` mounts it at `/setup` for `[auth.organizations]`.
+They choose what the link sets up, of the domains, single sign-on, and directory sync the server offers, and may give the IT admin's address to email it to.
 
-The client has `setup_link()`, `create_setup_link()`, `revoke_setup_link()`, `setup_invitation()`, `claim_setup_link()`, and `finish_setup()`, with `Api::setup_link` and `Api::setup_invitation` for a custom client. `SetupInvitation::access` is the organization as the IT admin sets it up, once the link is theirs. `Messages` has the words, from `setup_link_title` to `setup_finished`, and `SetupPart` names each part.
+"Make a link" asks them to confirm it's them when the sign-in is old.
+
+The link is shown once, until they say they've copied it.
+
+Then the section says who it's for or who opened it, what it sets up, and until when, with End.
+
+`OrganizationSetup` is the page the link opens, at `setup_page`.
+
+It says who asked the IT admin to set up what, and that they won't join the organization, with the sign-in screen first for someone signed out, then Start.
+
+Once they've opened it, it shows only the sections the link covers, the same ones the organization page shows, without removing domains or choosing who joins through them, and "I'm done", which ends the link.
+
+`lk generate auth` mounts it at `/setup` for `[auth.organizations]`.
+
+The client has `setup_link()`, `create_setup_link()`, `revoke_setup_link()`, `setup_invitation()`, `claim_setup_link()`, and `finish_setup()`, with `Api::setup_link` and `Api::setup_invitation` for a custom client.
+
+`SetupInvitation::access` is the organization as the IT admin sets it up, once the link is theirs.
+
+`Messages` has the words, from `setup_link_title` to `setup_finished`, and `SetupPart` names each part.
 
 #### Auto-install [theme] tokens across web and native hosts
 
@@ -87,7 +898,9 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1317](https://
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1340](https://github.com/leptoskit/leptoskit/pull/1340) · _Related issues:_ [#1243](https://github.com/leptoskit/leptoskit/issues/1243), [#1244](https://github.com/leptoskit/leptoskit/issues/1244)
 
-`leptoskit build --timings` and `leptoskit dev --timings` print a per-phase timing breakdown covering codegen, parallel server and Wasm client compiles, `wasm-bindgen`/`wasm-opt`, assets, and precompression. On Linux, host builds automatically use `mold` or `lld` when installed on `PATH` unless the workspace already configures a linker or `LEPTOSKIT_LINKER=default` is set.
+`leptoskit build --timings` and `leptoskit dev --timings` print a per-phase timing breakdown covering codegen, parallel server and Wasm client compiles, `wasm-bindgen`/`wasm-opt`, assets, and precompression.
+
+On Linux, host builds automatically use `mold` or `lld` when installed on `PATH` unless the workspace already configures a linker or `LEPTOSKIT_LINKER=default` is set.
 
 #### Support monorepo contexts, Dockerfiles, and services
 
@@ -103,15 +916,37 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1458](https://
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1148](https://github.com/leptoskit/leptoskit/pull/1148) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142)
 
-An operator can now put an organisation on a plan without payment: `lk cloud operator plan grant <org> --plan pro --days 30` for a month, or with no `--days` until `lk cloud operator plan revoke <org>`. `lk cloud operator plan list` shows every live grant and when it ends. A plan is granted only to an organisation nothing pays for: granting one to an organisation with a running subscription is refused with `subscribed`, naming the plan it pays for. An organisation on a grant may subscribe, and the grant outlasts the subscription's events: while it lasts the organisation stays on the granted plan, and when it ends, on its date or revoked, the organisation is on the plan its subscription pays for, or on `hobby`. Nothing is deleted when a plan ends; environments the new plan doesn't allow are put to sleep.
+An operator can now put an organisation on a plan without payment: `lk cloud operator plan grant <org> --plan pro --days 30` for a month, or with no `--days` until `lk cloud operator plan revoke <org>`.
 
-On a granted plan with a monthly price and no subscription paying, usage stops at what the plan includes, as it does on a free plan: deploys are refused, environments sleep, hosted pushes pause (from the start of the month on a plan that includes none), and the spend cap can't be raised. A grant decides nothing once its date has passed, whether or not the sweeper has ended it yet, and an environment is woken or put to sleep only by the plan in force when that is queued.
+`lk cloud operator plan list` shows every live grant and when it ends.
 
-A subscription is always charged for the plan it was started on, on Stripe and on Solana, never for a granted one. From the moment an organisation holds a grant or a trial, no usage beyond a plan's allowance is charged for the rest of that calendar month (UTC), nor for any later month in which it still holds the grant at any moment, even after the grant ends or once a subscription starts; what was already charged stays charged. A plan with no monthly price is priced by agreement and keeps the catalogue's own limits; the default catalogue now has such a plan, `staff`, for operators to grant themselves.
+A plan is granted only to an organisation nothing pays for: granting one to an organisation with a running subscription is refused with `subscribed`, naming the plan it pays for.
 
-Invites can carry a plan: `lk cloud operator invite issue --plan pro --plan-days 30` gives that plan to whoever redeems it, replacing a trial or an expired grant; an already-admitted organisation with a live non-trial grant or a running subscription keeps its plan and is refused with `plan_not_applied` without consuming a use. Someone admitted with an invite by an earlier release who redeems it again spends no second use. Issue invites with a plan once every control-plane pod runs this release.
+An organisation on a grant may subscribe, and the grant outlasts the subscription's events: while it lasts the organisation stays on the granted plan, and when it ends, on its date or revoked, the organisation is on the plan its subscription pays for, or on `hobby`.
 
-A control plane can give every new personal organisation a trial with `LEPTOSKIT_CLOUD_TRIAL_PLAN` and `LEPTOSKIT_CLOUD_TRIAL_DAYS` (`[scaling] trial_plan` and `trial_days` in the platform config), once per person. It refuses to start with a trial plan its catalogue doesn't have. `lk cloud billing status` shows the grant or trial and when it ends.
+Nothing is deleted when a plan ends; environments the new plan doesn't allow are put to sleep.
+
+On a granted plan with a monthly price and no subscription paying, usage stops at what the plan includes, as it does on a free plan: deploys are refused, environments sleep, hosted pushes pause (from the start of the month on a plan that includes none), and the spend cap can't be raised.
+
+A grant decides nothing once its date has passed, whether or not the sweeper has ended it yet, and an environment is woken or put to sleep only by the plan in force when that is queued.
+
+A subscription is always charged for the plan it was started on, on Stripe and on Solana, never for a granted one.
+
+From the moment an organisation holds a grant or a trial, no usage beyond a plan's allowance is charged for the rest of that calendar month (UTC), nor for any later month in which it still holds the grant at any moment, even after the grant ends or once a subscription starts; what was already charged stays charged.
+
+A plan with no monthly price is priced by agreement and keeps the catalogue's own limits; the default catalogue now has such a plan, `staff`, for operators to grant themselves.
+
+Invites can carry a plan: `lk cloud operator invite issue --plan pro --plan-days 30` gives that plan to whoever redeems it, replacing a trial or an expired grant; an already-admitted organisation with a live non-trial grant or a running subscription keeps its plan and is refused with `plan_not_applied` without consuming a use.
+
+Someone admitted with an invite by an earlier release who redeems it again spends no second use.
+
+Issue invites with a plan once every control-plane pod runs this release.
+
+A control plane can give every new personal organisation a trial with `LEPTOSKIT_CLOUD_TRIAL_PLAN` and `LEPTOSKIT_CLOUD_TRIAL_DAYS` (`[scaling] trial_plan` and `trial_days` in the platform config), once per person.
+
+It refuses to start with a trial plan its catalogue doesn't have.
+
+`lk cloud billing status` shows the grant or trial and when it ends.
 
 When it starts, a control plane asks the payment provider about every running Stripe subscription once, before it exports any metered usage, so a plan change it missed is charged on the right plan.
 
@@ -125,7 +960,15 @@ An organisation's owner can now give it a new slug, a new name, or both: `rename
 lk cloud org rename ana --slug ana-lima
 ```
 
-Everything the organisation has is found by its ID, so projects, environments, tokens, members, billing, logs and image repositories follow the new slug without moving. Deployed environments keep their addresses. The old slug is free for anyone at once and nothing redirects from it, so update `[cloud].organization` in any `leptoskit.toml` that names it, and use `--org` with the new one. A slug can't change while one of the organisation's deployments is in flight (`deployment_in_flight`), and a slug in use is refused (`slug_taken`). Only an owner may rename, and only when signed in as themselves: API tokens can't.
+Everything the organisation has is found by its ID, so projects, environments, tokens, members, billing, logs and image repositories follow the new slug without moving.
+
+Deployed environments keep their addresses.
+
+The old slug is free for anyone at once and nothing redirects from it, so update `[cloud].organization` in any `leptoskit.toml` that names it, and use `--org` with the new one.
+
+A slug can't change while one of the organisation's deployments is in flight (`deployment_in_flight`), and a slug in use is refused (`slug_taken`).
+
+Only an owner may rename, and only when signed in as themselves: API tokens can't.
 
 #### `lk cloud users` finds and helps an app's users
 
@@ -151,9 +994,15 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1389](https://
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1390](https://github.com/leptoskit/leptoskit/pull/1390)
 
-LeptosKit Cloud's API tokens have a `users` scope, which reads an environment's app's users and organisations: `lk cloud users summary`, `list`, `show` and `activity`, and `lk cloud users orgs list` and `show`, so a script or an agent can look someone up. Make one with `lk cloud token create support --scope users`.
+LeptosKit Cloud's API tokens have a `users` scope, which reads an environment's app's users and organisations: `lk cloud users summary`, `list`, `show` and `activity`, and `lk cloud users orgs list` and `show`, so a script or an agent can look someone up.
 
-A token with it changes nothing. Every change to an app's users needs a sign-in from the last five minutes, which a token never has, so the cloud refuses one with `person_required` and the CLI asks for `lk cloud login`. The app's own auth refuses one too, since the cloud's token for a token's call says nobody signed in.
+Make one with `lk cloud token create support --scope users`.
+
+A token with it changes nothing.
+
+Every change to an app's users needs a sign-in from the last five minutes, which a token never has, so the cloud refuses one with `person_required` and the CLI asks for `lk cloud login`.
+
+The app's own auth refuses one too, since the cloud's token for a token's call says nobody signed in.
 
 - `TokenScope::Users` grants `Permission::ViewUsers` alone, which is no longer a person's only. Owners, admins and developers may give it.
 
@@ -161,9 +1010,19 @@ A token with it changes nothing. Every change to an app's users needs a sign-in 
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1149](https://github.com/leptoskit/leptoskit/pull/1149) · _Related issues:_ [#1142](https://github.com/leptoskit/leptoskit/issues/1142)
 
-On an invite-only cloud, someone who has signed in without an invite can now join a waitlist with `lk cloud waitlist join`, using the email address they verified. Joining again keeps their place, and `lk cloud whoami` says whether they are still waiting.
+On an invite-only cloud, someone who has signed in without an invite can now join a waitlist with `lk cloud waitlist join`, using the email address they verified.
 
-Operators see everyone who joined, oldest first, with `lk cloud operator waitlist list`, and let someone in with `lk cloud operator waitlist admit <id>`. That admits the account, makes the person's organisation on the trial, or on a plan the operator names with `--plan pro --days 30`, and mails them that they're in. Someone who joined and then redeemed an invite or accepted an organisation's invitation is shown as in already. A plan named on admission is a grant like any other: it is never given to an organisation a subscription pays for, never replaces a plan an operator or an invite already granted, and while it lasts no usage beyond its allowance is charged. Someone who is in already another way is only marked in, with no plan and no second mail; the command says when either happens.
+Joining again keeps their place, and `lk cloud whoami` says whether they are still waiting.
+
+Operators see everyone who joined, oldest first, with `lk cloud operator waitlist list`, and let someone in with `lk cloud operator waitlist admit <id>`.
+
+That admits the account, makes the person's organisation on the trial, or on a plan the operator names with `--plan pro --days 30`, and mails them that they're in.
+
+Someone who joined and then redeemed an invite or accepted an organisation's invitation is shown as in already.
+
+A plan named on admission is a grant like any other: it is never given to an organisation a subscription pays for, never replaces a plan an operator or an invite already granted, and while it lasts no usage beyond its allowance is charged.
+
+Someone who is in already another way is only marked in, with no plan and no second mail; the command says when either happens.
 
 Accepting an organisation's invitation from two places at once now answers both the same, instead of refusing one with a conflict.
 
@@ -183,15 +1042,21 @@ The DevTools interface in `devtools/` now builds and runs natively on Linux (GTK
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1297](https://github.com/leptoskit/leptoskit/pull/1297)
 
-`leptoskit dev` now serves the compiled guests of your native apps on a loopback port, so only the apps it launched on this machine, in a simulator or emulator, and a phone plugged in over USB can reach them. To load the app on a phone over Wi-Fi, pass `--expose-guests`: the printed link and QR code then carry a token made for this run, and the server refuses any guest request whose link does not carry it before it serves or waits for anything, so someone else on the network can no longer download your unreleased guest from the right port.
+`leptoskit dev` now serves the compiled guests of your native apps on a loopback port, so only the apps it launched on this machine, in a simulator or emulator, and a phone plugged in over USB can reach them.
 
-`leptoskit_codepush::dev`'s `guest_path` now takes that token, and new `fresh_token` and `token_matches` helpers mint one and check a presented one in constant time, so a host can check the same kind of token before it follows a development guest. `leptoskit_plugin_dev_client`'s `session_link` takes the token for the link it renders, and `guest_url` refuses an address that carries no token.
+To load the app on a phone over Wi-Fi, pass `--expose-guests`: the printed link and QR code then carry a token made for this run, and the server refuses any guest request whose link does not carry it before it serves or waits for anything, so someone else on the network can no longer download your unreleased guest from the right port.
+
+`leptoskit_codepush::dev`'s `guest_path` now takes that token, and new `fresh_token` and `token_matches` helpers mint one and check a presented one in constant time, so a host can check the same kind of token before it follows a development guest.
+
+`leptoskit_plugin_dev_client`'s `session_link` takes the token for the link it renders, and `guest_url` refuses an address that carries no token.
 
 #### Subsecond theme and `.class(...)` hot-patching in dev
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1341](https://github.com/leptoskit/leptoskit/pull/1341) · _Closed issues:_ [#1243](https://github.com/leptoskit/leptoskit/issues/1243), [#1244](https://github.com/leptoskit/leptoskit/issues/1244)
 
-`leptoskit dev` now skips Cargo entirely when only `[theme]` changes in `leptoskit.toml`, refreshing web theme and font stylesheets in milliseconds. For `.rs` edits that change only string literals inside `.class("...")` calls, the dev loop verifies the edit with `syn`, compiles the updated Tailwind CSS directly into `dist/_leptoskit/hot-patch.css` and `hot-patch.json` in subsecond time, and falls back cleanly on structural Rust edits.
+`leptoskit dev` now skips Cargo entirely when only `[theme]` changes in `leptoskit.toml`, refreshing web theme and font stylesheets in milliseconds.
+
+For `.rs` edits that change only string literals inside `.class("...")` calls, the dev loop verifies the edit with `syn`, compiles the updated Tailwind CSS directly into `dist/_leptoskit/hot-patch.css` and `hot-patch.json` in subsecond time, and falls back cleanly on structural Rust edits.
 
 #### Control devices on other machines with named remotes
 
@@ -199,7 +1064,11 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1357](https://
 
 `leptoskit device` and `leptoskit mcp` can now discover and control simulators, phones, emulators, AVDs, and macOS/Linux desktops attached to other machines without installing anything on those machines.
 
-Register a remote once in `$XDG_CONFIG_HOME/leptoskit/devices.toml` using `leptoskit device remote add <name> ssh://[user@]host[:port]` or `adb://host[:port]`, inspect configured remotes with `remote list` and `remote check`, or discover Tailscale and `~/.ssh/config` candidates with `remote scan [--add]`. `leptoskit device list` merges local and remote devices concurrently (with `--local` and repeatable `--remote <name>` filters) and reports unreachable remotes instead of failing. Passing a unique `--device <id>` automatically routes commands to the machine holding that device, while control documents and MCP tools (`list_devices`, `control`, `screenshot`, `read_logs`) accept configured remote names only and automatically tunnel Appium traffic over SSH when needed.
+Register a remote once in `$XDG_CONFIG_HOME/leptoskit/devices.toml` using `leptoskit device remote add <name> ssh://[user@]host[:port]` or `adb://host[:port]`, inspect configured remotes with `remote list` and `remote check`, or discover Tailscale and `~/.ssh/config` candidates with `remote scan [--add]`.
+
+`leptoskit device list` merges local and remote devices concurrently (with `--local` and repeatable `--remote <name>` filters) and reports unreachable remotes instead of failing.
+
+Passing a unique `--device <id>` automatically routes commands to the machine holding that device, while control documents and MCP tools (`list_devices`, `control`, `screenshot`, `read_logs`) accept configured remote names only and automatically tunnel Appium traffic over SSH when needed.
 
 #### Compact device snapshots with refs and four device steps
 
@@ -217,7 +1086,9 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1380](https://
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1449](https://github.com/leptoskit/leptoskit/pull/1449)
 
-The interface the DevTools hub serves (and the browser panel frames) follows the project's design language in its "Working" register: the sketch and mono lettering, paper and ink tokens in light and dark, hairline rules, and state shown as an icon and a word as well as a colour. Highlights:
+The interface the DevTools hub serves (and the browser panel frames) follows the project's design language in its "Working" register: the sketch and mono lettering, paper and ink tokens in light and dark, hairline rules, and state shown as an icon and a word as well as a colour.
+
+Highlights:
 
 - Every list (queries, forms, state, calls, commits) sizes its columns from what it holds and cuts text at whole words, never mid-word, from 320px phones to wide windows and in the 1000×560 browser panel.
 - Values and tree rows that differ on the app's other platforms are marked, and a toolbar button (or Alt+Up and Alt+Down) steps through them.
@@ -263,9 +1134,17 @@ A device that signs in with the device flow can now ask for a recent sign-in, as
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1224](https://github.com/leptoskit/leptoskit/pull/1224)
 
-`leptoskit generate auth` and `leptoskit new --auth` now mount `leptoskit::auth_ui`'s drop-in screens (`SignIn`, `Account`, and `UserButton`) from one small `src/auth/mod.rs`, which the app restyles in its `appearance()`. They turn on leptoskit's `auth-ui` feature, and with the file router write `/sign-in` and `/account`. Signed in, `auth::screens().gate(..)` shows the app under a bar with the user button.
+`leptoskit generate auth` and `leptoskit new --auth` now mount `leptoskit::auth_ui`'s drop-in screens (`SignIn`, `Account`, and `UserButton`) from one small `src/auth/mod.rs`, which the app restyles in its `appearance()`.
 
-`leptoskit generate auth --eject` writes the screens' source into `src/auth/` as before, with `/sign-in`, `/devices`, and `/security`. `--idp` ejects too, since its screens have no drop-in version yet, and a run in an app that ejected its screens before keeps them. The ejected screens gain `Screens::account`, so an `/account` route written before ejecting still builds.
+They turn on leptoskit's `auth-ui` feature, and with the file router write `/sign-in` and `/account`.
+
+Signed in, `auth::screens().gate(..)` shows the app under a bar with the user button.
+
+`leptoskit generate auth --eject` writes the screens' source into `src/auth/` as before, with `/sign-in`, `/devices`, and `/security`.
+
+`--idp` ejects too, since its screens have no drop-in version yet, and a run in an app that ejected its screens before keeps them.
+
+The ejected screens gain `Screens::account`, so an `/account` route written before ejecting still builds.
 
 - **Add MCP provider plugin codegen and CLI commands.** Add `leptoskit_mcp_codegen` and app-facing `leptoskit mcp` CLI commands (`enable`, `spec`, `list`, `doctor`, `plugin generate [--check]`, `plugin list`, `install`, and `call`) with extensible `ProviderPlugin` / `ProviderRegistry` support, `[mcp.plugins.custom.<id>]` template/command hooks, deterministic `.mcpb` Desktop Extension bundles, `TOOLS.md` review tables for Meta Muse, Official MCP Registry `server.json`, marketplace indexes, and safe local JSON config installation. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1373](https://github.com/leptoskit/leptoskit/pull/1373)
 
@@ -290,7 +1169,9 @@ plugins = ["location"]
 foreground-only = true
 ```
 
-When `foreground-only = true` is set, the iOS host requires only `NSLocationWhenInUseUsageDescription` and does not add `location` to `UIBackgroundModes`, and the Android manifest omits `ACCESS_BACKGROUND_LOCATION` and `FOREGROUND_SERVICE_LOCATION` (keeping only `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION`). At runtime in a foreground-only host, `request_background_permission` and `start_updates` with `background: true` return `Unavailable` explicitly instead of silently doing nothing or raising an OS exception, while all foreground permission, fix, and update paths work unchanged.
+When `foreground-only = true` is set, the iOS host requires only `NSLocationWhenInUseUsageDescription` and does not add `location` to `UIBackgroundModes`, and the Android manifest omits `ACCESS_BACKGROUND_LOCATION` and `FOREGROUND_SERVICE_LOCATION` (keeping only `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION`).
+
+At runtime in a foreground-only host, `request_background_permission` and `start_updates` with `background: true` return `Unavailable` explicitly instead of silently doing nothing or raising an OS exception, while all foreground permission, fix, and update paths work unchanged.
 
 When the setting is omitted (or `foreground-only = false`), generated output and runtime behaviour stay unchanged.
 
@@ -300,7 +1181,11 @@ When the setting is omitted (or `foreground-only = false`), generated output and
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1152](https://github.com/leptoskit/leptoskit/pull/1152)
 
-Release builds of a native app now compile its wasm guest with a `leptoskit-guest` profile: `release` with fat LTO and one codegen unit at `opt-level = 3`, whatever `bundle.optimize` says. The guest runs under an interpreter, which executes size-optimized code far slower. On leptoskit's screen benchmark, after `wasm-opt`, this profile made scrolling a list 5% to 7% cheaper and the module 5% smaller than plain `release`, while `optimize = "smallest"`'s `opt-level = "z"` had made the same scrolling 56% to 59% more expensive.
+Release builds of a native app now compile its wasm guest with a `leptoskit-guest` profile: `release` with fat LTO and one codegen unit at `opt-level = 3`, whatever `bundle.optimize` says.
+
+The guest runs under an interpreter, which executes size-optimized code far slower.
+
+On leptoskit's screen benchmark, after `wasm-opt`, this profile made scrolling a list 5% to 7% cheaper and the module 5% smaller than plain `release`, while `optimize = "smallest"`'s `opt-level = "z"` had made the same scrolling 56% to 59% more expensive.
 
 `optimize = "smallest"` still shrinks web clients and native host libraries, a debug build still compiles its guest with plain `release` so rebuilds stay quick, and `bundle.cargo_profile` still picks your own profile for both.
 
@@ -368,7 +1253,9 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1405](https://
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1251](https://github.com/leptoskit/leptoskit/pull/1251)
 
-After someone signs in with a password, and its second step when the account has one, the browser client asks the password manager to save a passkey quietly with WebAuthn conditional create. Google Password Manager in Chrome and Apple Passwords in Safari 18 and later do, so the next sign-in can use the passkey instead.
+After someone signs in with a password, and its second step when the account has one, the browser client asks the password manager to save a passkey quietly with WebAuthn conditional create.
+
+Google Password Manager in Chrome and Apple Passwords in Safari 18 and later do, so the next sign-in can use the passkey instead.
 
 - `POST /auth/passkey/upgrade/options` and `POST /auth/passkey/upgrade` (`Auth::begin_passkey_upgrade`, `Auth::finish_passkey_upgrade`) take the saved passkey for a session signed in within ten minutes. The passkey is named like any other and the account is emailed.
 - Nobody confirms a passkey saved this way, so `Passkey::automatic` and `PasskeyInfo::automatic` mark it, and it turns on no two-step verification and brings no recovery codes until the person adds an authenticator or a passkey themselves. Signing in with it still checks the person, at `aal2`.
@@ -381,31 +1268,69 @@ The auth tables gain `auth_passkeys.automatic`: run `lk db migration create` in 
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1257](https://github.com/leptoskit/leptoskit/pull/1257)
 
-Apps can now ask for proof a person, not a bot, is there before a sign-in code is emailed (which signs in, signs up, and resets a password) and before a password is checked. Cloudflare Turnstile is built in: turn on `leptoskit`'s `auth-turnstile` feature (`leptoskit_auth`'s `turnstile`) on the server and add `[auth.human_check]` with `kind = "turnstile"`, the widget's `site_key`, and `secret_env` (default `TURNSTILE_SECRET_KEY`). `AuthBuilder::human_check` takes `auth::Turnstile` or any `auth::HumanCheck` of your own.
+Apps can now ask for proof a person, not a bot, is there before a sign-in code is emailed (which signs in, signs up, and resets a password) and before a password is checked.
 
-A request without proof is refused with `AuthError::NotHuman` (`human_check`) before rate limits count it. The browser client then reads `GET /auth/human-check`, runs Turnstile's widget in `interaction-only` mode, showing its box over the page only when Turnstile asks something, and sends the request again with the token in the `leptoskit-human` header; after that it runs the check first. The server accepts a token only from `siteverify`, only for its action (`send_code` or `password_sign_in`), and only on the host of `[auth] origin`, and refuses when Cloudflare can't be reached.
+Cloudflare Turnstile is built in: turn on `leptoskit`'s `auth-turnstile` feature (`leptoskit_auth`'s `turnstile`) on the server and add `[auth.human_check]` with `kind = "turnstile"`, the widget's `site_key`, and `secret_env` (default `TURNSTILE_SECRET_KEY`).
 
-Native apps can't run the widget yet: their requests carry `leptoskit-client: native`, and `native_apps = true` lets them through without a token, which any client can claim. `leptoskit generate auth` turns `auth-turnstile` on for the server when `[auth.human_check]` is set, and `leptoskit auth doctor` checks the secret and warns about native apps.
+`AuthBuilder::human_check` takes `auth::Turnstile` or any `auth::HumanCheck` of your own.
+
+A request without proof is refused with `AuthError::NotHuman` (`human_check`) before rate limits count it.
+
+The browser client then reads `GET /auth/human-check`, runs Turnstile's widget in `interaction-only` mode, showing its box over the page only when Turnstile asks something, and sends the request again with the token in the `leptoskit-human` header; after that it runs the check first.
+
+The server accepts a token only from `siteverify`, only for its action (`send_code` or `password_sign_in`), and only on the host of `[auth] origin`, and refuses when Cloudflare can't be reached.
+
+Native apps can't run the widget yet: their requests carry `leptoskit-client: native`, and `native_apps = true` lets them through without a token, which any client can claim.
+
+`leptoskit generate auth` turns `auth-turnstile` on for the server when `[auth.human_check]` is set, and `leptoskit auth doctor` checks the secret and warns about native apps.
 
 #### Confirm a password sign-in from a new device by email
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1256](https://github.com/leptoskit/leptoskit/pull/1256)
 
-A right password on a device that hasn't signed in to the account before, on an account with no second step, no longer signs in on its own: the server emails the person a sign-in code, saying which device and where it was, and answers `AuthError::NewDevice` (403 `new_device`). Entering the code with `verify_email_code` finishes signing in, and the device is known from then on. Accounts with a second step get that step instead, as before. Clerk calls this device trust.
+A right password on a device that hasn't signed in to the account before, on an account with no second step, no longer signs in on its own: the server emails the person a sign-in code, saying which device and where it was, and answers `AuthError::NewDevice` (403 `new_device`).
 
-Browsers are known by the `__Host-device` cookie they already had. Native apps now get a device key from the server in `Tokens::device_key` the first time they sign in on a device; the client keeps it in the secure store, past sign-out, and sends it as the `leptoskit-device` header (`DEVICE_KEY_HEADER`). Custom `Credentials` stores can implement `device_key`, which defaults to none.
+Entering the code with `verify_email_code` finishes signing in, and the device is known from then on.
 
-`[auth.passwords] confirm_new_devices = false` (`PasswordOptions::confirm_new_devices`) turns it off. `EmailRenderer` gains `new_device_code`, which renders the built-in email unless you override it. The drop-in `SignIn` and the screens `lk generate auth --passwords` writes move to the code step with a message saying why.
+Accounts with a second step get that step instead, as before.
+
+Clerk calls this device trust.
+
+Browsers are known by the `__Host-device` cookie they already had.
+
+Native apps now get a device key from the server in `Tokens::device_key` the first time they sign in on a device; the client keeps it in the secure store, past sign-out, and sends it as the `leptoskit-device` header (`DEVICE_KEY_HEADER`).
+
+Custom `Credentials` stores can implement `device_key`, which defaults to none.
+
+`[auth.passwords] confirm_new_devices = false` (`PasswordOptions::confirm_new_devices`) turns it off.
+
+`EmailRenderer` gains `new_device_code`, which renders the built-in email unless you override it.
+
+The drop-in `SignIn` and the screens `lk generate auth --passwords` writes move to the code step with a message saying why.
 
 #### Organizations: teams, roles, and invitations by email
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1264](https://github.com/leptoskit/leptoskit/pull/1264)
 
-`leptoskit_auth`'s new `organizations` feature (`auth-organizations` in `leptoskit`) and `[auth.organizations]` (or `AuthBuilder::organizations` with `OrganizationOptions`) let people make organizations, invite others by email, and give each member a role. `owner` may do everything, `admin` may change the organization and its members, `member` may see who else is there, and `[auth.organizations.roles]` adds the app's own roles and permissions, such as `billing = ["billing:manage"]`; `Auth::organization_allows` checks one. Every organization keeps an owner: its last one can't leave, step down, or delete their account while others are in it.
+`leptoskit_auth`'s new `organizations` feature (`auth-organizations` in `leptoskit`) and `[auth.organizations]` (or `AuthBuilder::organizations` with `OrganizationOptions`) let people make organizations, invite others by email, and give each member a role.
 
-An invitation's emailed link (`EmailRenderer::organization_invitation`) opens the app's `invitation_page` (`/join` by default), works once for `invitation_days` (7), and only for someone signed in with the invited address. Each session works in one organization, which `GET /auth/session` reports as `organization` with its role and permissions; `POST /auth/session/organization` switches it, and a new sign-in starts where the last one was. Deleting an account deletes the organizations it was alone in, and merging accounts moves memberships. The routes live under `/auth/organizations`, `/auth/invitations`, and `/auth/session/organization`, and exist only when the app has organizations. `lk generate auth` turns `auth-organizations` on for the server when the table is there.
+`owner` may do everything, `admin` may change the organization and its members, `member` may see who else is there, and `[auth.organizations.roles]` adds the app's own roles and permissions, such as `billing = ["billing:manage"]`; `Auth::organization_allows` checks one.
 
-Auth tables gain `organizations`, `memberships`, `invitations`, and `sessions.organization_id`, with new event kinds for making, deleting, joining, leaving, removal, role changes, and invitations: run `lk db migration create` in apps with their own migrations. LeptosKit Cloud has its migration.
+Every organization keeps an owner: its last one can't leave, step down, or delete their account while others are in it.
+
+An invitation's emailed link (`EmailRenderer::organization_invitation`) opens the app's `invitation_page` (`/join` by default), works once for `invitation_days` (7), and only for someone signed in with the invited address.
+
+Each session works in one organization, which `GET /auth/session` reports as `organization` with its role and permissions; `POST /auth/session/organization` switches it, and a new sign-in starts where the last one was.
+
+Deleting an account deletes the organizations it was alone in, and merging accounts moves memberships.
+
+The routes live under `/auth/organizations`, `/auth/invitations`, and `/auth/session/organization`, and exist only when the app has organizations.
+
+`lk generate auth` turns `auth-organizations` on for the server when the table is there.
+
+Auth tables gain `organizations`, `memberships`, `invitations`, and `sessions.organization_id`, with new event kinds for making, deleting, joining, leaving, removal, role changes, and invitations: run `lk db migration create` in apps with their own migrations.
+
+LeptosKit Cloud has its migration.
 
 #### Passkey managers drop removed passkeys
 
@@ -431,11 +1356,19 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1323](https://
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1138](https://github.com/leptoskit/leptoskit/pull/1138)
 
-A build worker's caches are now named by the organisation's and project's IDs instead of their slugs: the folder that holds Cargo, sccache and BuildKit state (`tenants/org_<id>/project_<id>`), the remote S3 cache, and the fallback Dockerfile's cache mounts. A slug can be given up and taken by another organisation, and a cache named by it would have handed the new holder the last one's compiled output and private checkouts. `claim` sends the IDs with every build and publish as `tenant`, read from the job's row, so a build queued before a slug changed is named the same as one queued after. A job from a control plane that sends no IDs is still named by its slugs, apart from any ID's.
+A build worker's caches are now named by the organisation's and project's IDs instead of their slugs: the folder that holds Cargo, sccache and BuildKit state (`tenants/org_<id>/project_<id>`), the remote S3 cache, and the fallback Dockerfile's cache mounts.
+
+A slug can be given up and taken by another organisation, and a cache named by it would have handed the new holder the last one's compiled output and private checkouts.
+
+`claim` sends the IDs with every build and publish as `tenant`, read from the job's row, so a build queued before a slug changed is named the same as one queued after.
+
+A job from a control plane that sends no IDs is still named by its slugs, apart from any ID's.
 
 The upgrade costs each project one cold build on each worker; the caches named by slugs expire as any unused cache does, after 7 idle days by default.
 
-Solana collection is now settled against the organisation ID a quote names. `reserve_solana_collection` and `record_solana_collection` take `organization_id` in place of the `organization` slug, and `lk cloud operator solana collect` sends it, so a slug that changes hands between quoting and recording never moves a payment to another organisation.
+Solana collection is now settled against the organisation ID a quote names.
+
+`reserve_solana_collection` and `record_solana_collection` take `organization_id` in place of the `organization` slug, and `lk cloud operator solana collect` sends it, so a slug that changes hands between quoting and recording never moves a payment to another organisation.
 
 #### Keep tenant Cargo configuration off the build worker's host
 
@@ -443,7 +1376,9 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1279](https://
 
 A cloud build's first step for a project without a Dockerfile, `lk generate deploy --target docker`, now runs under the same sandbox runner as the build steps it precedes, instead of directly on the worker host.
 
-The installed-service fetch inside generation no longer reads the project's `.cargo/config.toml`: resolving a `[services]` entry runs cargo from a directory outside the project, because cargo discovers configuration from the working directory, and a tenant's checked-in configuration names programs cargo executes while resolving (a registry credential provider above all). On your own machine this means fetch resolves from the default registry source: a project-level mirror or credential provider in `.cargo/config.toml` no longer applies to installed-service fetching, while the `--no-deps` metadata reads keep honouring it.
+The installed-service fetch inside generation no longer reads the project's `.cargo/config.toml`: resolving a `[services]` entry runs cargo from a directory outside the project, because cargo discovers configuration from the working directory, and a tenant's checked-in configuration names programs cargo executes while resolving (a registry credential provider above all).
+
+On your own machine this means fetch resolves from the default registry source: a project-level mirror or credential provider in `.cargo/config.toml` no longer applies to installed-service fetching, while the `--no-deps` metadata reads keep honouring it.
 
 - **Devtools tools only call a loopback http hub.** The devtools MCP tools and `lk debug` find the hub through `.leptoskit/devtools.json`. A file naming any other origin is now refused before anything is sent: only plain http on the machine's loopback, without a path, query, fragment or credentials — the shape `leptoskit dev` itself writes. The tools also no longer follow redirects, so a `devtools.json` committed to a cloned repository can no longer point those requests somewhere else. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1301](https://github.com/leptoskit/leptoskit/pull/1301)
 
@@ -451,19 +1386,53 @@ The installed-service fetch inside generation no longer reads the project's `.ca
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1235](https://github.com/leptoskit/leptoskit/pull/1235)
 
-With `[auth.idp] client_documents = true`, or `IdpBuilder::client_documents`, an app can send the URL of a metadata document describing it as its `client_id`, as MCP clients such as Claude and VS Code do (Client ID Metadata Documents). Nobody registers it first. The provider fetches the document, checks it, and keeps it as an app of its own, so grants and pairwise subjects carry on. It fetches the document again after its `Cache-Control` says, between five minutes and a day. Discovery says `client_id_metadata_document_supported`. `client_document_hosts` limits which hosts documents may come from.
+With `[auth.idp] client_documents = true`, or `IdpBuilder::client_documents`, an app can send the URL of a metadata document describing it as its `client_id`, as MCP clients such as Claude and VS Code do (Client ID Metadata Documents).
 
-Such an app is public with PKCE or uses `private_key_jwt`, with keys in `jwks` or at `jwks_uri`. It can't act as itself or introspect tokens, and people always consent to it. A document that can't be fetched or used stops the sign-in on the provider's error page, which says why. The provider fetches only from public addresses, which it resolves itself and then connects to. It follows no redirects, uses no proxy, reads at most 5 KB, and gives up after five seconds. `ClientDocuments::fetch_with` swaps in a fetcher of your own.
+Nobody registers it first.
 
-`AppInfo.site` carries the document's host to consent, device and connected-app screens. `ConsentRequest.returns_to_device` flags such an app sending people back to their own device, where any app could be listening. The generated consent page shows both, and `leptoskit auth idp client list` marks these apps. The clients table's `client_id` now holds up to 2048 characters, and the new `document_refresh_at` column records when to fetch again. Both need a migration.
+The provider fetches the document, checks it, and keeps it as an app of its own, so grants and pairwise subjects carry on.
+
+It fetches the document again after its `Cache-Control` says, between five minutes and a day.
+
+Discovery says `client_id_metadata_document_supported`.
+
+`client_document_hosts` limits which hosts documents may come from.
+
+Such an app is public with PKCE or uses `private_key_jwt`, with keys in `jwks` or at `jwks_uri`.
+
+It can't act as itself or introspect tokens, and people always consent to it.
+
+A document that can't be fetched or used stops the sign-in on the provider's error page, which says why.
+
+The provider fetches only from public addresses, which it resolves itself and then connects to.
+
+It follows no redirects, uses no proxy, reads at most 5 KB, and gives up after five seconds.
+
+`ClientDocuments::fetch_with` swaps in a fetcher of your own.
+
+`AppInfo.site` carries the document's host to consent, device and connected-app screens.
+
+`ConsentRequest.returns_to_device` flags such an app sending people back to their own device, where any app could be listening.
+
+The generated consent page shows both, and `leptoskit auth idp client list` marks these apps.
+
+The clients table's `client_id` now holds up to 2048 characters, and the new `document_refresh_at` column records when to fetch again.
+
+Both need a migration.
 
 #### Give Linux apps the display frame clock
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1188](https://github.com/leptoskit/leptoskit/pull/1188)
 
-`leptoskit::guest::next_frame` answered `Unavailable` on Linux, because the GTK runner offered no frame clock, so an app animating there could only follow a timer. `PluginHost` now offers one: `enable_frames` registers it, `wants_frame` says whether the guest waits for a frame, and `frame` resolves every wait and lets the guest render inside the same callback. `Frame` is re-exported from `leptoskit_bridge_ffi::app`.
+`leptoskit::guest::next_frame` answered `Unavailable` on Linux, because the GTK runner offered no frame clock, so an app animating there could only follow a timer.
 
-The Linux runner that `leptoskit new` writes turns it on and drives it from the window's GTK frame clock, only while the guest waits, so an idle app draws no frames. An existing Linux runner gets it by calling `plugins.enable_frames(&mut host)?` after `generated::plugins` and running `PluginHost::frame` from a tick callback while `wants_frame` holds; see the runner template's `GuestWake`.
+`PluginHost` now offers one: `enable_frames` registers it, `wants_frame` says whether the guest waits for a frame, and `frame` resolves every wait and lets the guest render inside the same callback.
+
+`Frame` is re-exported from `leptoskit_bridge_ffi::app`.
+
+The Linux runner that `leptoskit new` writes turns it on and drives it from the window's GTK frame clock, only while the guest waits, so an idle app draws no frames.
+
+An existing Linux runner gets it by calling `plugins.enable_frames(&mut host)?` after `generated::plugins` and running `PluginHost::frame` from a tick callback while `wants_frame` holds; see the runner template's `GuestWake`.
 
 #### Add MCP config, RPC dispatch seam, and OAuth hardening
 
@@ -491,7 +1460,13 @@ Each sign-in provider now has an `email_trust`, which says which of its email ad
 
 Set it with `[auth.providers.<id>] email_trust` or `Provider::email_trust(EmailTrust::…)`.
 
-**This changes what an existing app believes.** Google and Apple now default to `"authoritative"`, and every other provider to `"never"`. Before, every provider's flag was believed except Microsoft's, Facebook's, X's, Spotify's, Reddit's, Amazon's, Notion's, and TikTok's. A provider that checked an address once, when the account was made, still says so after the mailbox has changed hands, and some let an administrator set any address, so believing them let someone claim an address before its owner signed up. To keep the old behaviour for a provider, set `email_trust = "verified"` on it, for example for your company's own sign-in.
+**This changes what an existing app believes.** Google and Apple now default to `"authoritative"`, and every other provider to `"never"`.
+
+Before, every provider's flag was believed except Microsoft's, Facebook's, X's, Spotify's, Reddit's, Amazon's, Notion's, and TikTok's.
+
+A provider that checked an address once, when the account was made, still says so after the mailbox has changed hands, and some let an administrator set any address, so believing them let someone claim an address before its owner signed up.
+
+To keep the old behaviour for a provider, set `email_trust = "verified"` on it, for example for your company's own sign-in.
 
 - An address the provider doesn't vouch for stays on the connected account. The person adds it with the emailed code from `add_email`. `IdentityInfo::email_confirmed` says whether a connected account's address is already one of the account's confirmed addresses, so an app can offer to add it.
 - Addresses already on accounts stay where they are.
@@ -503,7 +1478,9 @@ Set it with `[auth.providers.<id>] email_trust` or `Provider::email_trust(EmailT
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1202](https://github.com/leptoskit/leptoskit/pull/1202)
 
-The list of signed-in devices now tells devices apart the way people do. Each `Device` gains:
+The list of signed-in devices now tells devices apart the way people do.
+
+Each `Device` gains:
 
 - `browser` and `browser_version`, such as "Edge" and "131.0.2903.86". Browsers built on Chrome, such as Edge, Opera, Samsung Internet, Vivaldi, and Electron apps, are named as themselves rather than as Chrome.
 - `os`: iOS, iPadOS, Android, ChromeOS, Windows, macOS, or Linux.
@@ -511,13 +1488,23 @@ The list of signed-in devices now tells devices apart the way people do. Each `D
 - `ip_address`: where it was last used from.
 - `place`: that address's city and country, when something says.
 
-A session notes a new address, with its place, and a browser's new version at most once a minute, alongside its last use, and a token refresh notes them too. A place the new address has no answer for clears the old one, so a city never names an address it wasn't seen at.
+A session notes a new address, with its place, and a browser's new version at most once a minute, alongside its last use, and a token refresh notes them too.
+
+A place the new address has no answer for clears the old one, so a city never names an address it wasn't seen at.
 
 The "where you're signed in" screen from `leptoskit generate auth` names each one like "Chrome 131 on macOS" and shows where it was last used, such as "Lagos, NG · 203.0.113.9".
 
-Where a request came from comes from the edge network in front of the server: `[auth] location_headers = "cloudflare"`, `"vercel"`, or `"cloudfront"` reads the city and country headers each one sets, and `AuthBuilder::locate(EdgeHeaders::…)` does the same in code. Any other source, such as a GeoIP database, plugs in through the `Locate` trait or a closure. Only the city and the country are kept.
+Where a request came from comes from the edge network in front of the server: `[auth] location_headers = "cloudflare"`, `"vercel"`, or `"cloudfront"` reads the city and country headers each one sets, and `AuthBuilder::locate(EdgeHeaders::…)` does the same in code.
 
-The `auth` pack's `sessions` table gains the private `user_agent`, `ip_address`, `city`, and `country` columns, so apps generate a migration with `lk db migration create`. Sessions from before it fill these in the next time they're used. LeptosKit Cloud's migrations are included.
+Any other source, such as a GeoIP database, plugs in through the `Locate` trait or a closure.
+
+Only the city and the country are kept.
+
+The `auth` pack's `sessions` table gains the private `user_agent`, `ip_address`, `city`, and `country` columns, so apps generate a migration with `lk db migration create`.
+
+Sessions from before it fill these in the next time they're used.
+
+LeptosKit Cloud's migrations are included.
 
 - **Keep saved traces in the order they were saved.** A trace saved in the same millisecond as the one before it now gets a later id, so `lk trace list` shows it first. Before, the two ids tied and the list fell back to their names, which put them in the wrong order on Windows, where the clock is coarse. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1439](https://github.com/leptoskit/leptoskit/pull/1439)
 - **`wasmtime` is 51.0.1.** `wasmtime` moves from 51.0.0 to 51.0.1, and the 26 crates it ships and compiles with move with it (`cranelift-*`, `pulley-*`, `winch-codegen` and the `wasmtime-*` crates). Wasmtime's runtime runs a native app's guest when the app was compiled ahead of time, and the `leptoskit` CLI's build tools use its compiler. 51.0.0 has 13 published security advisories, ranging from a guest crashing its host to a guest using far more time than its fuel allows, and 51.0.1 fixes each of them. The patch release changes Wasmtime's internals, not the features leptoskit enables, so nothing in leptoskit's own API changed. Whether any of the advisories was reachable through the way leptoskit uses Wasmtime was not assessed; the update is made because the CLI ships it to users. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1353](https://github.com/leptoskit/leptoskit/pull/1353)
@@ -530,11 +1517,21 @@ The `auth` pack's `sessions` table gains the private `user_agent`, `ip_address`,
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [38de332](https://github.com/leptoskit/leptoskit/commit/38de3321ec0e87eac83e8446a55a319f7b7978c0)
 
-The admin has a **Messaging** area, in the rail and in the phone's tab bar, with a **Notifications** page. Connect it with `lk admin serve --notifications-url <address>` and `LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN` (or `LEPTOSKIT_SERVICE_NOTIFICATIONS_URL`), or with `.notifications(NotificationsService::new(url, token))` on the builder. The admin's server calls the service as the app, as your site's server does, and the token never reaches a page.
+The admin has a **Messaging** area, in the rail and in the phone's tab bar, with a **Notifications** page.
 
-Once connected, the page shows four figures read from the service: the people a send to everyone reaches, the people with a live device on APNs, FCM and Web Push, the sends of the last seven days, and how much of the last 30 days' inbox rows were read. Before it's connected it names the variables to set, and when the service doesn't answer it says so instead of guessing.
+Connect it with `lk admin serve --notifications-url <address>` and `LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN` (or `LEPTOSKIT_SERVICE_NOTIFICATIONS_URL`), or with `.notifications(NotificationsService::new(url, token))` on the builder.
 
-`.notification_roles(NotificationRoles::default())` sets who may read, compose, send, and broadcast. By default the admin roles may read, compose and send, and sending to everyone or to more than 10,000 people also needs `notifications.broadcast`, a role your site gives nobody until you decide who should have it. `Admin::may` and `NotificationRoles::needed_to_send` answer those questions for the screens that send.
+The admin's server calls the service as the app, as your site's server does, and the token never reaches a page.
+
+Once connected, the page shows four figures read from the service: the people a send to everyone reaches, the people with a live device on APNs, FCM and Web Push, the sends of the last seven days, and how much of the last 30 days' inbox rows were read.
+
+Before it's connected it names the variables to set, and when the service doesn't answer it says so instead of guessing.
+
+`.notification_roles(NotificationRoles::default())` sets who may read, compose, send, and broadcast.
+
+By default the admin roles may read, compose and send, and sending to everyone or to more than 10,000 people also needs `notifications.broadcast`, a role your site gives nobody until you decide who should have it.
+
+`Admin::may` and `NotificationRoles::needed_to_send` answer those questions for the screens that send.
 
 `leptoskit_admin_pages` gains `Page::Notifications`, `Section::Notifications` and the `model::notifications` types the page is drawn from.
 
@@ -542,33 +1539,57 @@ Once connected, the page shows four figures read from the service: the people a 
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [f27ae38](https://github.com/leptoskit/leptoskit/commit/f27ae387d95da689ab715abb6e63edbac1dad9d7)
 
-`lk` no longer carries the admin, or the analytics service it reads, so it builds faster for everyone who doesn't run one. Install the admin on the machine that does, at the version of your `lk`:
+`lk` no longer carries the admin, or the analytics service it reads, so it builds faster for everyone who doesn't run one.
+
+Install the admin on the machine that does, at the version of your `lk`:
 
 ```sh
 cargo install leptoskit_admin --version <lk --version> --locked
 ```
 
-`lk admin` runs `leptoskit-admin` with the same arguments and points its deployment worker at that `lk`, so `lk admin serve …` works as before once it's installed. Until then, `lk admin` prints the install command. Run `leptoskit-admin serve` directly with `--lk <path>` or `LEPTOSKIT_CLI`, or let it find `lk` on the `PATH`.
+`lk admin` runs `leptoskit-admin` with the same arguments and points its deployment worker at that `lk`, so `lk admin serve …` works as before once it's installed.
+
+Until then, `lk admin` prints the install command.
+
+Run `leptoskit-admin serve` directly with `--lk <path>` or `LEPTOSKIT_CLI`, or let it find `lk` on the `PATH`.
 
 #### The admin's pages start moving to Rust in the browser
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [7af0a28](https://github.com/leptoskit/leptoskit/commit/7af0a28a094034a9ef5649ac6fee38e6c4eecf93) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-The admin's pages now live in a new crate, `leptoskit_admin_pages`, which builds for the server and for Wasm. `leptoskit_admin` renders a page there from a small model, and the browser hydrates the same component tree, so the page's behaviour is Rust instead of the hand-written `admin.mjs`.
+The admin's pages now live in a new crate, `leptoskit_admin_pages`, which builds for the server and for Wasm.
 
-The Glossary is the first page to move. Its theme switch, account menu, search, ⌘K (Ctrl+K elsewhere) to find a screen, and Shift+W for Workings mode all run in Wasm. Every other page still uses `admin.mjs` for now.
+`leptoskit_admin` renders a page there from a small model, and the browser hydrates the same component tree, so the page's behaviour is Rust instead of the hand-written `admin.mjs`.
 
-Build the client with `leptoskit build --release --platform web` in `crates/leptoskit_admin_pages`, and give the admin its output directory with the new `AdminBuilder::client_dir`, or `lk admin serve --client-dir` (also read from `LEPTOSKIT_ADMIN_CLIENT_DIR`). The admin serves it from `/_leptoskit/admin/pkg/`. Without it, moved pages render but don't respond to presses.
+The Glossary is the first page to move.
 
-`Environment` now comes from `leptoskit_admin_pages` and is re-exported as before. Parsing one fails with `UnknownEnvironment` instead of `AdminError::Config`.
+Its theme switch, account menu, search, ⌘K (Ctrl+K elsewhere) to find a screen, and Shift+W for Workings mode all run in Wasm.
+
+Every other page still uses `admin.mjs` for now.
+
+Build the client with `leptoskit build --release --platform web` in `crates/leptoskit_admin_pages`, and give the admin its output directory with the new `AdminBuilder::client_dir`, or `lk admin serve --client-dir` (also read from `LEPTOSKIT_ADMIN_CLIENT_DIR`).
+
+The admin serves it from `/_leptoskit/admin/pkg/`.
+
+Without it, moved pages render but don't respond to presses.
+
+`Environment` now comes from `leptoskit_admin_pages` and is re-exported as before.
+
+Parsing one fails with `UnknownEnvironment` instead of `AdminError::Config`.
 
 #### Android alarms that run app code
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [24d6fbc](https://github.com/leptoskit/leptoskit/commit/24d6fbcae5293e9d397cd1d06938ce3ced7f6b54) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-`leptoskit_plugin_android_alarm_manager` ports Flutter's `android_alarm_manager_plus`. Guests schedule one-shot and repeating Android `AlarmManager` alarms by integer ID, with exact, wakeup, allow-while-idle, alarm-clock and reschedule-on-reboot options, check and request the Android 12+ exact-alarm permission (or fall back to inexact timing), cancel and list alarms, and receive fired alarms through a bounded on-device queue that survives process death: `next()` waits for one, `drain()` takes the ones that fired while the app wasn't running. An alarm marked `headless` starts the app's guest without a window when no guest is running, so `handle_launch` can run app code for it within an eight-second budget. iOS, macOS, Windows, Linux, HarmonyOS and the browser return `Unavailable`.
+`leptoskit_plugin_android_alarm_manager` ports Flutter's `android_alarm_manager_plus`.
 
-The plugin declares its alarm and boot receivers with the `android-receivers` runtime metadata, which the host-project docs now describe. The Android host gains `NativeHeadlessGuest`, which runs the bundled guest with no window for a receiver or job and discards what it draws.
+Guests schedule one-shot and repeating Android `AlarmManager` alarms by integer ID, with exact, wakeup, allow-while-idle, alarm-clock and reschedule-on-reboot options, check and request the Android 12+ exact-alarm permission (or fall back to inexact timing), cancel and list alarms, and receive fired alarms through a bounded on-device queue that survives process death: `next()` waits for one, `drain()` takes the ones that fired while the app wasn't running.
+
+An alarm marked `headless` starts the app's guest without a window when no guest is running, so `handle_launch` can run app code for it within an eight-second budget. iOS, macOS, Windows, Linux, HarmonyOS and the browser return `Unavailable`.
+
+The plugin declares its alarm and boot receivers with the `android-receivers` runtime metadata, which the host-project docs now describe.
+
+The Android host gains `NativeHeadlessGuest`, which runs the bundled guest with no window for a receiver or job and discards what it draws.
 
 - **Opt-in FCM for generated Android apps.** `[native.android] push = true` writes the Firebase messaging dependency into `.leptoskit/android/plugin-dependencies.txt`, writes `.leptoskit/android/gradle-plugins.txt` (the Google services plugin id, applied by the app's Gradle script), generates `LeptosKitMessagingService.kt` — whose `onNewToken` lands FCM registration-token refreshes in the notifications plugin's broker — and declares that service in the manifest. With push off, none of it is written and stale copies are removed, so existing apps generate byte-for-byte as before. Generation with push on stops before any write when the `notifications` plugin is not selected, when the app author's `google-services.json` is missing, or when the app's `build.gradle.kts` doesn't read the generated plugins file, naming the file and the lines to add. New scaffolds apply the generated plugins list and put the Google services plugin on the classpath, and the Android snapshots cover the whole opt-in and opt-out. _Owner:_ Ifiok Jr. · _Introduced in:_ [b782f13](https://github.com/leptoskit/leptoskit/commit/b782f1372a8b11ae1338a003c937282609188021) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
@@ -576,7 +1597,9 @@ The plugin declares its alarm and boot receivers with the `android-receivers` ru
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [a2c1046](https://github.com/leptoskit/leptoskit/commit/a2c1046eefd13e501c0f9b8b0b0f6b8290ffb285)
 
-Route metrics and product analytics shared the name "analytics". The infra plugin that turns on route metrics, its settings and its command now say `apm`, so "analytics" means product analytics only:
+Route metrics and product analytics shared the name "analytics".
+
+The infra plugin that turns on route metrics, its settings and its command now say `apm`, so "analytics" means product analytics only:
 
 | Before                       | Now                    |
 | ---------------------------- | ---------------------- |
@@ -587,9 +1610,19 @@ Route metrics and product analytics shared the name "analytics". The infra plugi
 
 Rename the table in `leptoskit.toml`, and rename `LEPTOSKIT_ANALYTICS_READ_KEY` and `LEPTOSKIT_ANALYTICS_WRITE_KEY` wherever you keep them, such as your CI secrets.
 
-The old names keep working until the next release, and each one prints a warning naming the new one. Setting both tables is an error. Until then, generated deployments also give the app the old variable names, so an app still on the previous `leptoskit_apm` keeps reporting. The generated CI workflow reads each key from its new secret name, or else its old one.
+The old names keep working until the next release, and each one prints a warning naming the new one.
 
-`leptoskit_config::infra::InfraAnalytics` is now `InfraApm`. The old name is a deprecated alias. Read the plugin with `InfraPlugins::apm()`, which takes either table.
+Setting both tables is an error.
+
+Until then, generated deployments also give the app the old variable names, so an app still on the previous `leptoskit_apm` keeps reporting.
+
+The generated CI workflow reads each key from its new secret name, or else its old one.
+
+`leptoskit_config::infra::InfraAnalytics` is now `InfraApm`.
+
+The old name is a deprecated alias.
+
+Read the plugin with `InfraPlugins::apm()`, which takes either table.
 
 - **`lk admin serve --analytics-url`.** `lk admin serve` connects the admin's Analytics area to your site's analytics service. It takes the address from `--analytics-url`, or from `LEPTOSKIT_SERVICE_ANALYTICS_URL` when the flag isn't given, and the token from `LEPTOSKIT_SERVICE_ANALYTICS_TOKEN`. If an address is given but the token is missing, it stops and says which variable to set. With neither, the Analytics pages explain how to connect. _Owner:_ Ifiok Jr. · _Introduced in:_ [60e11ae](https://github.com/leptoskit/leptoskit/commit/60e11ae75fdffff7d6da8bc30d4369aced2e9d41) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 - **`lk admin serve`.** `lk admin serve --project <repo> --url <admin origin> --main-site <site origin> --client-id <id>` runs the admin for the repositories you name, with the deployment service and its worker inside it. It reads the client secret your site issued from `LEPTOSKIT_ADMIN_CLIENT_SECRET`, its session keys from `LEPTOSKIT_ADMIN_KEYS`, and the deployment service's owner credential from `LEPTOSKIT_CONTROL_KEY`. `--role` changes which role gets in, and `--environment` labels a staging admin. _Owner:_ Ifiok Jr. · _Introduced in:_ [c3f0a63](https://github.com/leptoskit/leptoskit/commit/c3f0a63a4bb79a192f4abb5aabdb45dcfe308222) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
@@ -631,11 +1664,25 @@ Adds `lk cloud env wake`, seven new AI-agent cloud MCP tools, updated public clo
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [3d2887b](https://github.com/leptoskit/leptoskit/commit/3d2887b72737ef9972a8374a5a6d79b24500ff5a) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-When an organisation on a plan that costs nothing has used its plan's `notification_pushes` allowance for the month, LeptosKit Cloud stops its hosted notifications from sending pushes until the next month or until it moves to a paid plan. The inbox, live updates and every other operation keep working, and `lk cloud notifications` says `Pushes are paused`. The pushes a service sends before it hears are free up to the allowance again, so they don't reach the free plan's spend cap and stop deploys; past twice the allowance they are priced and reach it, as before. A free plan that lists no `notification_pushes` allowance is billed as before. The price itself is the operator's catalogue: for example 10,000 pushes a month on every plan, then 10 cents per 1,000 on paid plans.
+When an organisation on a plan that costs nothing has used its plan's `notification_pushes` allowance for the month, LeptosKit Cloud stops its hosted notifications from sending pushes until the next month or until it moves to a paid plan.
 
-The control plane's `notification_tenants` answer gains `paused`, the cluster's tenants whose pushes are stopped, and the `notifications` summary gains `pushes_paused`; both default to empty and `false`. The hub stops and starts each tenant's pushes on its answer without reopening it.
+The inbox, live updates and every other operation keep working, and `lk cloud notifications` says `Pushes are paused`.
 
-`leptoskit_notifications` gains `service::push::Paused`, a switch on `service::push::Push` that a server's runner can flip while it runs. While it is on, each push is skipped with the new delivery reason `paused`, and `send_test` is refused with a `400`. Code that builds `Push` by hand adds `paused: Paused::default()`.
+The pushes a service sends before it hears are free up to the allowance again, so they don't reach the free plan's spend cap and stop deploys; past twice the allowance they are priced and reach it, as before.
+
+A free plan that lists no `notification_pushes` allowance is billed as before.
+
+The price itself is the operator's catalogue: for example 10,000 pushes a month on every plan, then 10 cents per 1,000 on paid plans.
+
+The control plane's `notification_tenants` answer gains `paused`, the cluster's tenants whose pushes are stopped, and the `notifications` summary gains `pushes_paused`; both default to empty and `false`.
+
+The hub stops and starts each tenant's pushes on its answer without reopening it.
+
+`leptoskit_notifications` gains `service::push::Paused`, a switch on `service::push::Push` that a server's runner can flip while it runs.
+
+While it is on, each push is skipped with the new delivery reason `paused`, and `send_test` is refused with a `400`.
+
+Code that builds `Push` by hand adds `paused: Paused::default()`.
 
 #### Add Solana pull collector, overages, and operator CLI
 
@@ -643,7 +1690,17 @@ _Owner:_ Ifiok Jr. · _Introduced in:_ [ca36a24](https://github.com/leptoskit/le
 
 Adds an operator-driven Solana recurring pull collector, opt-in Solana metered overages, operator invite CLI commands, and a live Solana devnet verification test.
 
-Set `LEPTOSKIT_CLOUD_SOLANA_COLLECTION_RATE` to a JSON object containing the catalogue `currency`, the exact `mint`, and a positive integer `atomic_per_minor` before collecting. The collector skips new charges without a matching rate. It converts the catalogue monthly base and eligible metered usage, then applies the on-chain limits. Each collection reserves the signed transaction and its conversion terms before broadcast. If the CLI disconnects, the next run checks that signature against the configured cluster before it can collect again. Replaying a settled signature returns the original ledger timestamp.
+Set `LEPTOSKIT_CLOUD_SOLANA_COLLECTION_RATE` to a JSON object containing the catalogue `currency`, the exact `mint`, and a positive integer `atomic_per_minor` before collecting.
+
+The collector skips new charges without a matching rate.
+
+It converts the catalogue monthly base and eligible metered usage, then applies the on-chain limits.
+
+Each collection reserves the signed transaction and its conversion terms before broadcast.
+
+If the CLI disconnects, the next run checks that signature against the configured cluster before it can collect again.
+
+Replaying a settled signature returns the original ledger timestamp.
 
 - **Operator collection RPCs (`leptoskit_cloud`):** adds operator-only `solana_collectible_subscriptions` and idempotent `record_solana_collection` RPC operations (`access::OPERATIONS`, `operator`, `server::operator`, `server::solana_payments`) so operators inspect due recurring pulls and pending metered overages without placing a puller private key on the control plane, then record confirmed `TransferSubscription` signatures with `meter_exports`, audit trail, and immediate on-chain resync.
 - **Solana metered overages (`leptoskit_cloud`):** adds opt-in `SolanaPaymentsConfig::allow_overages` (`LEPTOSKIT_CLOUD_SOLANA_OVERAGES=true`, default `false`). When enabled on paid Solana organisations, lifts the `cap_above_plan` spend-cap clamp, tracks collected overage minor units in `meter_exports`, surfaces uncollected overages in `solana_collectible_subscriptions`, and preserves strict spend-cap auto-sleep enforcement.
@@ -664,13 +1721,17 @@ Adds dual-provider Stripe and on-chain Solana Subscriptions billing (`pina-rs/so
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [69fa363](https://github.com/leptoskit/leptoskit/commit/69fa3630f7e712bf92d0bfb4dbbe876ed087a80a)
 
-`leptoskit_deploy_console` has a new `host` feature with what `lk console serve` uses to host the service: `host::CommandRunner`, the worker that carries out each operation by running `lk` in the repository, plus `host::data_directory`, `host::directory_lock` and `host::open_service`. An app that embeds the service, and the admin's own binary, no longer need `leptoskit_cli` as a library to run the same worker:
+`leptoskit_deploy_console` has a new `host` feature with what `lk console serve` uses to host the service: `host::CommandRunner`, the worker that carries out each operation by running `lk` in the repository, plus `host::data_directory`, `host::directory_lock` and `host::open_service`.
+
+An app that embeds the service, and the admin's own binary, no longer need `leptoskit_cli` as a library to run the same worker:
 
 ```toml
 leptoskit_deploy_console = { version = "0.4", features = ["host"] }
 ```
 
-`leptoskit_cli::console::CommandRunner` still re-exports it. The `leptoskit_cli::console::runner` module is gone; use the re-export or the new path.
+`leptoskit_cli::console::CommandRunner` still re-exports it.
+
+The `leptoskit_cli::console::runner` module is gone; use the re-export or the new path.
 
 - **`leptoskit dev` serves phone guests on the local network and prints a QR code for them.** The LeptosKit app scans that code, or takes the address, and runs the unsigned debug guest. Only a local `http` or `https` address is accepted. _Owner:_ Ifiok Jr. · _Introduced in:_ [a7b4d40](https://github.com/leptoskit/leptoskit/commit/a7b4d400154fef9c3dcc13e434766a66240c90b2) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
@@ -712,17 +1773,41 @@ Add `[publish.quest]` configuration and `leptoskit publish quest` to build a rel
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [442b38b](https://github.com/leptoskit/leptoskit/commit/442b38b81352231ebb9810f646247bd548ed353c) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Native builds now resolve a typed host capability descriptor from the destination flavour, the plugin registrations they actually generated, and the non-secret plugin options. `native bundle` writes `capabilities.json` beside the bundle with a stable SHA-256 digest, and the mobile host embeds the same descriptor in `codepush.json`.
+Native builds now resolve a typed host capability descriptor from the destination flavour, the plugin registrations they actually generated, and the non-secret plugin options.
 
-`[native]` gains `required-plugins`, `optional-plugins`, `required-capabilities`, and `optional-capabilities`. A required plugin or capability the selected host cannot run fails the build before packaging, regardless of `missing-plugins`; an optional omission warns with the platform and reason. Existing `plugins` and `missing-plugins` keep their behavior when no requirement lists are set, and a capability declaration never grants access.
+`native bundle` writes `capabilities.json` beside the bundle with a stable SHA-256 digest, and the mobile host embeds the same descriptor in `codepush.json`.
 
-Signed releases carry versioned required/optional requirements in `runtime.json`. The installed host checks them against its own descriptor before staging or activating an update; unsupported, unknown, or experimental-without-opt-in requirements are refused. Releases built before this format still pass the legacy ABI, shell, and plugin checks and are reported as legacy, never as verified-compatible. Unknown contract versions and conflicting or duplicate entries are rejected.
+`[native]` gains `required-plugins`, `optional-plugins`, `required-capabilities`, and `optional-capabilities`.
 
-Guest requirements bind the bridge protocol as well as the rendering ABI. Explicitly optional plugins no longer enter the legacy required-plugin list. Watch preparation checks requirements before writing its stubs and emits a descriptor; standalone bundles place host evidence beside the output directory.
+A required plugin or capability the selected host cannot run fails the build before packaging, regardless of `missing-plugins`; an optional omission warns with the platform and reason.
 
-Updates whose older-style plugin grants have no available implementation report `incomplete` while preserving the existing missing-plugin fallback. Explicit required entries still reject unavailable plugins; explicit optional entries may be omitted. A versioned host descriptor must agree with its own grant list before it can check a release.
+Existing `plugins` and `missing-plugins` keep their behavior when no requirement lists are set, and a capability declaration never grants access.
 
-Generated iOS and Android update controls show whether host requirements were checked, plugin availability remains incomplete, or only legacy checks ran. A missing report from an older runtime is shown as unreported. None of these states claims that the updated app passed device tests.
+Signed releases carry versioned required/optional requirements in `runtime.json`.
+
+The installed host checks them against its own descriptor before staging or activating an update; unsupported, unknown, or experimental-without-opt-in requirements are refused.
+
+Releases built before this format still pass the legacy ABI, shell, and plugin checks and are reported as legacy, never as verified-compatible.
+
+Unknown contract versions and conflicting or duplicate entries are rejected.
+
+Guest requirements bind the bridge protocol as well as the rendering ABI.
+
+Explicitly optional plugins no longer enter the legacy required-plugin list.
+
+Watch preparation checks requirements before writing its stubs and emits a descriptor; standalone bundles place host evidence beside the output directory.
+
+Updates whose older-style plugin grants have no available implementation report `incomplete` while preserving the existing missing-plugin fallback.
+
+Explicit required entries still reject unavailable plugins; explicit optional entries may be omitted.
+
+A versioned host descriptor must agree with its own grant list before it can check a release.
+
+Generated iOS and Android update controls show whether host requirements were checked, plugin availability remains incomplete, or only legacy checks ran.
+
+A missing report from an older runtime is shown as unreported.
+
+None of these states claims that the updated app passed device tests.
 
 The descriptor also names `host.timer` where the generated host enables the reserved `leptoskit.timer` plugin, so `required-capabilities = ["host.timer"]` fails before packaging on hosts that run no guest and is checked by code push on older store builds.
 
@@ -745,7 +1830,9 @@ faces = [
 faces = [{ file = "fonts/Recursive.ttf", weight = [300, 1000] }]
 ```
 
-`font-[var(--hand)]` now draws the family on the web, iOS, Android, and macOS, and every text inside the element inherits it. Faces are matched by weight and style as `@font-face` rules are, a variable face draws the weight asked for on its `wght` axis, and layout measures each label in the face that draws it.
+`font-[var(--hand)]` now draws the family on the web, iOS, Android, and macOS, and every text inside the element inherits it.
+
+Faces are matched by weight and style as `@font-face` rules are, a variable face draws the weight asked for on its `wght` axis, and layout measures each label in the face that draws it.
 
 - The build checks every declared file and stops with an error naming the `[theme.fonts]` entry and the path it looked at when a file is missing or isn't a TrueType or OpenType font.
 - Native builds write `fonts.json` beside the app bundle; the generated iOS, Android, and macOS hosts register the files before their first layout. The web build writes and links `leptoskit-fonts.css`.
@@ -757,13 +1844,33 @@ faces = [{ file = "fonts/Recursive.ttf", weight = [300, 1000] }]
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [7f60843](https://github.com/leptoskit/leptoskit/commit/7f60843eba43202f72117226374f71d7b4f6528d) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-**Android.** The scaffold's Gradle script applies Google's services plugin by id (`apply(plugin = plugin)`); the earlier `apply(plugin)` asked Gradle for a script file of that name and failed every push-enabled build. An app scaffolded with the earlier line gets a generation error that names the one-word change. The generated messaging service is declared with the `com.google.firebase.MESSAGING_EVENT` intent filter, so Firebase delivers token refreshes to it instead of to its own default service. The manifest names a default notification channel, `leptoskit.notifications.default`, which the notifications plugin creates at startup, and the notification icon when `[app.icons] notification` generated one. Release builds get R8 keep rules for the Firebase names the plugin looks up by reflection, the plugin finds the task's listener methods on the public `Task` type, and Firebase without configuration answers `firebase-not-configured` even when its exception arrives wrapped by the reflective call.
+**Android.** The scaffold's Gradle script applies Google's services plugin by id (`apply(plugin = plugin)`); the earlier `apply(plugin)` asked Gradle for a script file of that name and failed every push-enabled build.
 
-**Android channels.** The FCM transport sends `android.channel_id` under the `leptoskit.notifications.` prefix the plugin creates channels with, so a send that names `inbox` reaches the channel the app configured as `inbox`. An id that already carries the prefix is sent unchanged.
+An app scaffolded with the earlier line gets a generation error that names the one-word change.
+
+The generated messaging service is declared with the `com.google.firebase.MESSAGING_EVENT` intent filter, so Firebase delivers token refreshes to it instead of to its own default service.
+
+The manifest names a default notification channel, `leptoskit.notifications.default`, which the notifications plugin creates at startup, and the notification icon when `[app.icons] notification` generated one.
+
+Release builds get R8 keep rules for the Firebase names the plugin looks up by reflection, the plugin finds the task's listener methods on the public `Task` type, and Firebase without configuration answers `firebase-not-configured` even when its exception arrives wrapped by the reflective call.
+
+**Android channels.** The FCM transport sends `android.channel_id` under the `leptoskit.notifications.` prefix the plugin creates channels with, so a send that names `inbox` reaches the channel the app configured as `inbox`.
+
+An id that already carries the prefix is sent unchanged.
 
 **iOS and macOS.** The permission request asks for alerts, badges, and sounds, so a push's `aps.badge` and `aps.sound` take effect where the person allows them; it asked for alerts only.
 
-**macOS.** A push-enabled Mac app (`[native.macos] aps-environment`) now needs `[native.macos] provisioning-profile`, a new setting naming the profile to embed: Apple's push entitlement is restricted, and macOS refuses to launch an app that claims it without a matching embedded profile. Generation stops without the profile. `leptoskit build --platform macos` embeds it at `Contents/embedded.provisionprofile` and signs with the identity in `LEPTOSKIT_MACOS_IDENTITY`, refusing to ad-hoc sign; `--release --unsigned` builds without the push entitlement. `leptoskit publish macos` embeds the profile before signing with the Developer ID identity. This follows Apple's signing rules and has not been run against a real Apple developer account. Apps without `aps-environment` generate and sign exactly as before.
+**macOS.** A push-enabled Mac app (`[native.macos] aps-environment`) now needs `[native.macos] provisioning-profile`, a new setting naming the profile to embed: Apple's push entitlement is restricted, and macOS refuses to launch an app that claims it without a matching embedded profile.
+
+Generation stops without the profile.
+
+`leptoskit build --platform macos` embeds it at `Contents/embedded.provisionprofile` and signs with the identity in `LEPTOSKIT_MACOS_IDENTITY`, refusing to ad-hoc sign; `--release --unsigned` builds without the push entitlement.
+
+`leptoskit publish macos` embeds the profile before signing with the Developer ID identity.
+
+This follows Apple's signing rules and has not been run against a real Apple developer account.
+
+Apps without `aps-environment` generate and sign exactly as before.
 
 **Web.** The receiver worker claims the pages already open when it activates, so a click can route the tab a person enrolled from, and a click on an action button adds the button's id to the opened address as `lka`.
 
@@ -773,11 +1880,25 @@ The guide's samples no longer stop on iOS and macOS at `configure_channel` or en
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [b1d0c8b](https://github.com/leptoskit/leptoskit/commit/b1d0c8b741c4bd284362b53d998bd3c0b7b707cc) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-A push used to end at the banner: nothing told the app which notification was tapped, a push that arrived while an iOS or macOS app was open showed nothing, an Android app in the foreground dropped it, and a silent data message ran no app code. One receiver now answers all of it on iOS, macOS, Android, and the web.
+A push used to end at the banner: nothing told the app which notification was tapped, a push that arrived while an iOS or macOS app was open showed nothing, an Android app in the foreground dropped it, and a silent data message ran no app code.
 
-`leptoskit_notifications` gains the `receive` module, built with the `native` or `browser` feature. `Received` is `Opened` (a tap: the notification's id, the send's `link`, the pressed action's id, the send's `data`, a local notification's id, and `launched` for the tap that started the app), `Shown` (a notification arrived while the app was open), or `Data` (a silent data message with its `data` and `badge`). `Opened::route(inbox_route)` answers where the tap should go. `native::Receiver` and `browser::Receiver` both have `new`, `next`, and `pending`, and answer the launching tap first. Where nothing can be received they answer `ReceiveError::Unavailable`.
+One receiver now answers all of it on iOS, macOS, Android, and the web.
 
-`leptoskit_plugin_notifications` gains method `RECEIVED` (10) on iOS, macOS, and Android, with `ReceivedItem`, `ReceivedKind`, `encode_received_wait`, `decode_received_wait`, and `guest::Notifications::received`. The host keeps the sixteen most recent items and hands each over once. On iOS and macOS a notification-centre delegate shows a notification while the app is open and records taps; on Android the plugin posts a push that Firebase hands to a foreground app, reads a tap from the activity's intent, and a local `show()` now opens the app when tapped.
+`leptoskit_notifications` gains the `receive` module, built with the `native` or `browser` feature.
+
+`Received` is `Opened` (a tap: the notification's id, the send's `link`, the pressed action's id, the send's `data`, a local notification's id, and `launched` for the tap that started the app), `Shown` (a notification arrived while the app was open), or `Data` (a silent data message with its `data` and `badge`).
+
+`Opened::route(inbox_route)` answers where the tap should go.
+
+`native::Receiver` and `browser::Receiver` both have `new`, `next`, and `pending`, and answer the launching tap first.
+
+Where nothing can be received they answer `ReceiveError::Unavailable`.
+
+`leptoskit_plugin_notifications` gains method `RECEIVED` (10) on iOS, macOS, and Android, with `ReceivedItem`, `ReceivedKind`, `encode_received_wait`, `decode_received_wait`, and `guest::Notifications::received`.
+
+The host keeps the sixteen most recent items and hands each over once.
+
+On iOS and macOS a notification-centre delegate shows a notification while the app is open and records taps; on Android the plugin posts a push that Firebase hands to a foreground app, reads a tap from the activity's intent, and a local `show()` now opens the app when tapped.
 
 `leptoskit_cli` generates the host side: new iOS and macOS apps install the delegate before launch finishes and forward `didReceiveRemoteNotification`, an iOS app with `aps-environment` set declares the `remote-notification` background mode, and the generated Android messaging service forwards `onMessageReceived`.
 
@@ -817,7 +1938,9 @@ let rpc = Server::new(db)
 - `Server::guard(impl Guard)` runs an app's own check before every call. A `Guard` sees a `Call`: the operation's name and kind, the identity, the client's address, and whether it came over HTTP or a live connection. `Live` and `LiveStreams` take the same `guard`, `rate_limit`, and `client_ip_header`, and `Server::live()` passes its server's on.
 - The HTTP routes now identify the caller and run the guards before reading the request body, so a refused caller costs no more than their headers. Calls the server makes in process while it renders a page are not checked again.
 
-Rate limiting is opt-in for existing apps. New database and sign-in projects from `leptoskit new` start with `Server::new(db).rate_limit(RateLimit::new())` in the backend's `operations`.
+Rate limiting is opt-in for existing apps.
+
+New database and sign-in projects from `leptoskit new` start with `Server::new(db).rate_limit(RateLimit::new())` in the backend's `operations`.
 
 `Registration` has a new `limits` field: code that builds one by hand adds `limits: OperationLimits::NONE`.
 
@@ -827,13 +1950,29 @@ Rate limiting is opt-in for existing apps. New database and sign-in projects fro
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [832bc2b](https://github.com/leptoskit/leptoskit/commit/832bc2b072feb4541efe34a14c6f53f8a220d6a7) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-`leptoskit_plugin_sharing` now covers Flutter `share_plus`'s features. A share can carry up to 32 files, optionally with text: `File::app("exports/report.pdf")` names a file in your app's files directory (the root the `filesystem` plugin writes), and `File::bytes("chart.png", bytes)` shares data from memory, each with an optional MIME type and display name. `with_subject` sets the email subject, `with_title` the sheet or chooser title, `with_anchor` where the iPad popover or macOS picker points, and `excluding` leaves iOS activities out of the sheet.
+`leptoskit_plugin_sharing` now covers Flutter `share_plus`'s features.
 
-`share` now returns a `ShareResult`: `Success` with the destination the user picked (the iOS activity type, the macOS service title, or the Android component), `Dismissed`, or `Unavailable` when the platform cannot tell, as in browsers. A result never confirms delivery. On Android this replaces the old behaviour, where dismissing the chooser and choosing an app looked the same.
+A share can carry up to 32 files, optionally with text: `File::app("exports/report.pdf")` names a file in your app's files directory (the root the `filesystem` plugin writes), and `File::bytes("chart.png", bytes)` shares data from memory, each with an optional MIME type and display name.
 
-Native hosts check that an app file stays inside the files directory, refusing symlinks that lead out of it, and copy shared files into a private cache that the next file share clears. On Android the plugin ships its own `FileProvider` and grants read access only to the chosen app, only for those copies; it adds `androidx.core:core`. Browsers share in-memory files through Web Share Level 2 and return `Unavailable`, without a download fallback, when they cannot. Windows and Linux still have no native share sheet.
+`with_subject` sets the email subject, `with_title` the sheet or chooser title, `with_anchor` where the iPad popover or macOS picker points, and `excluding` leaves iOS activities out of the sheet.
 
-Breaking: the wire protocol is versioned and changed. The previous request (a kind and one value) and its empty reply are refused, `share` returns `ShareResult` instead of `()`, `web::share` resolves to a `ShareResult` (a browser cancellation is `Dismissed`, no longer a `Cancelled` error, and an iOS or macOS dismissal is `Dismissed` rather than a `Cancelled` error), and `Content::as_str` and `Content::is_url` are replaced by `shared_text`, `shared_url`, `shared_files`, `subject` and `title`.
+`share` now returns a `ShareResult`: `Success` with the destination the user picked (the iOS activity type, the macOS service title, or the Android component), `Dismissed`, or `Unavailable` when the platform cannot tell, as in browsers.
+
+A result never confirms delivery.
+
+On Android this replaces the old behaviour, where dismissing the chooser and choosing an app looked the same.
+
+Native hosts check that an app file stays inside the files directory, refusing symlinks that lead out of it, and copy shared files into a private cache that the next file share clears.
+
+On Android the plugin ships its own `FileProvider` and grants read access only to the chosen app, only for those copies; it adds `androidx.core:core`.
+
+Browsers share in-memory files through Web Share Level 2 and return `Unavailable`, without a download fallback, when they cannot.
+
+Windows and Linux still have no native share sheet.
+
+Breaking: the wire protocol is versioned and changed.
+
+The previous request (a kind and one value) and its empty reply are refused, `share` returns `ShareResult` instead of `()`, `web::share` resolves to a `ShareResult` (a browser cancellation is `Dismissed`, no longer a `Cancelled` error, and an iOS or macOS dismissal is `Dismissed` rather than a `Cancelled` error), and `Content::as_str` and `Content::is_url` are replaced by `shared_text`, `shared_url`, `shared_files`, `subject` and `title`.
 
 The CLI reads a new `android-file-providers` plugin metadata key: it copies the plugin's paths XML into the generated resources and declares an unexported `FileProvider` in the generated Android manifest.
 
@@ -841,9 +1980,15 @@ The CLI reads a new `android-file-providers` plugin metadata key: it copies the 
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [bc777be](https://github.com/leptoskit/leptoskit/commit/bc777be7e731ed407411c613932e51233849ce5e)
 
-`solana_kit_leptoskit` now lives in the LeptosKit workspace. The adapter offers an Android Mobile Wallet Adapter connection, a local signing session on supported native hosts, browser wallet controls, and host-routed Solana RPC and REST transports.
+`solana_kit_leptoskit` now lives in the LeptosKit workspace.
 
-The Android generator lets a selected runtime plugin list direct Cargo dependency aliases in `android-source-dependencies`. It copies those dependencies' Kotlin alongside the plugin. The Solana plugin uses this to register its LeptosKit bridge wrapper while sharing wallet discovery, launch, and entropy with Solana Kit.
+The adapter offers an Android Mobile Wallet Adapter connection, a local signing session on supported native hosts, browser wallet controls, and host-routed Solana RPC and REST transports.
+
+The Android generator lets a selected runtime plugin list direct Cargo dependency aliases in `android-source-dependencies`.
+
+It copies those dependencies' Kotlin alongside the plugin.
+
+The Solana plugin uses this to register its LeptosKit bridge wrapper while sharing wallet discovery, launch, and entropy with Solana Kit.
 
 - **`leptoskit new` opens on a home screen, a kit of the shared controls, and a list of the platforms the app runs on, in a tab bar.** The home screen still counts with **Add one**. _Owner:_ Ifiok Jr. · _Introduced in:_ [a7b4d40](https://github.com/leptoskit/leptoskit/commit/a7b4d400154fef9c3dcc13e434766a66240c90b2) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
@@ -865,34 +2010,68 @@ Adds sensor-first wearable application APIs, watch host packaging, and wearable 
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [b47bc2e](https://github.com/leptoskit/leptoskit/commit/b47bc2e41920c89e7382665a7fccab1c9508de9d) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Add a separate `leptoskit.workspace.toml` manifest and `lk workspace explain` / `check`. Each application references its own configuration. Startup dependencies are validated independently of call bindings, so bidirectional calls do not become readiness cycles. Unknown references, escaping paths, repeated configurations, conflicting managed identities, and duplicate binding variables fail before a build starts.
+Add a separate `leptoskit.workspace.toml` manifest and `lk workspace explain` / `check`.
 
-The versioned report exposes only selected configuration and environment variable names. It explicitly marks artifacts, API compatibility, database ownership, service identity, and deployment as not checked. Workspace inspection runs no plugin programs or build tools. Image creation, binding injection, change impact, and release orchestration remain future consumers of this graph.
+Each application references its own configuration.
+
+Startup dependencies are validated independently of call bindings, so bidirectional calls do not become readiness cycles.
+
+Unknown references, escaping paths, repeated configurations, conflicting managed identities, and duplicate binding variables fail before a build starts.
+
+The versioned report exposes only selected configuration and environment variable names.
+
+It explicitly marks artifacts, API compatibility, database ownership, service identity, and deployment as not checked.
+
+Workspace inspection runs no plugin programs or build tools.
+
+Image creation, binding injection, change impact, and release orchestration remain future consumers of this graph.
 
 #### Release independently built workspace applications
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [b47bc2e](https://github.com/leptoskit/leptoskit/commit/b47bc2e41920c89e7382665a7fccab1c9508de9d) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Add `workspace plan` and `workspace deploy` for a set of prebuilt, independently pinned image descriptors. Plans freeze the workspace, parsed app configurations, artifact pins, readiness order, and credential variable references. Execution stages exact descriptors, invokes the existing managed release checks in each app directory, and retains a durable progress journal when a later app fails.
+Add `workspace plan` and `workspace deploy` for a set of prebuilt, independently pinned image descriptors.
 
-Add `deploy --reuse-current` to revalidate a current verified release without booting it again. Reuse checks current authorization, descriptor identity, recorded configuration, database history, image identity, running-container membership, effective app environment, and `/readyz`. Older history without configuration evidence requires a new version. Changed credentials fail reuse rather than being silently ignored. Successful release operation state is now written after backup installation and pruning finish.
+Plans freeze the workspace, parsed app configurations, artifact pins, readiness order, and credential variable references.
 
-Workspace retries revalidate every selected app, including previously completed entries; the journal never authorizes reuse. Automatic builds, source-change impact, private networking, caller identity, and cross-application compatibility remain separate work.
+Execution stages exact descriptors, invokes the existing managed release checks in each app directory, and retains a durable progress journal when a later app fails.
+
+Add `deploy --reuse-current` to revalidate a current verified release without booting it again.
+
+Reuse checks current authorization, descriptor identity, recorded configuration, database history, image identity, running-container membership, effective app environment, and `/readyz`.
+
+Older history without configuration evidence requires a new version.
+
+Changed credentials fail reuse rather than being silently ignored.
+
+Successful release operation state is now written after backup installation and pruning finish.
+
+Workspace retries revalidate every selected app, including previously completed entries; the journal never authorizes reuse.
+
+Automatic builds, source-change impact, private networking, caller identity, and cross-application compatibility remain separate work.
 
 #### Estimated depth for phones that measure none
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [b878753](https://github.com/leptoskit/leptoskit/commit/b878753721d8c81819b8b332cc0a7b9455097c86) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-The `xr` plugin now gives depth to phones whose platform has none: the Solana Seeker and other phones without ARCore, ARCore phones without the Depth API, and iPhones without LiDAR. Put the `leptoskit_depth` model in the app's `assets/` folder and name it:
+The `xr` plugin now gives depth to phones whose platform has none: the Solana Seeker and other phones without ARCore, ARCore phones without the Depth API, and iPhones without LiDAR.
+
+Put the `leptoskit_depth` model in the app's `assets/` folder and name it:
 
 ```toml
 [native.plugin-options.xr]
 depth-model = "depth/depth_anything_v2_metric_indoor_small.onnx"
 ```
 
-The native app loads the model in the background when it starts and checks it against `leptoskit_depth::MODEL`; a missing or different file is logged and leaves depth off. Once it has loaded, sessions on those phones offer `Features::DEPTH`: the model reads about one camera picture a second on its own thread, and the newest reading becomes the frame's depth, so a `Scene3d` over the camera hides things behind real furniture and `DEPTH` hit tests reach the room. Phones that measure depth keep their own.
+The native app loads the model in the background when it starts and checks it against `leptoskit_depth::MODEL`; a missing or different file is logged and leaves depth off.
 
-A reading can be a second old, so hit tests cast against it from where the phone was when the picture was taken (`XrFrame::depth_view`), and occlusion turns it to the current view (`XrFrame::depth_transform`, built on `hit_test::view_to_view`). The new `depth-estimation` feature adds `host::ModelEstimator` and `host::install_depth_model`, for hosts that load the model themselves; `leptoskit build` turns it on only for apps that set `depth-model`.
+Once it has loaded, sessions on those phones offer `Features::DEPTH`: the model reads about one camera picture a second on its own thread, and the newest reading becomes the frame's depth, so a `Scene3d` over the camera hides things behind real furniture and `DEPTH` hit tests reach the room.
+
+Phones that measure depth keep their own.
+
+A reading can be a second old, so hit tests cast against it from where the phone was when the picture was taken (`XrFrame::depth_view`), and occlusion turns it to the current view (`XrFrame::depth_transform`, built on `hit_test::view_to_view`).
+
+The new `depth-estimation` feature adds `host::ModelEstimator` and `host::install_depth_model`, for hosts that load the model themselves; `leptoskit build` turns it on only for apps that set `depth-model`.
 
 `DepthEstimator::latest` now returns a `DepthEstimate`, the depth with the view and time of the frame it was read from, and `CameraFrame` carries that frame's `view` in place of `pose`.
 
@@ -904,21 +2083,39 @@ Nothing here has run on a phone yet.
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [c215d24](https://github.com/leptoskit/leptoskit/commit/c215d24d84051613fef7bf2171094a72208dabce) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-A `Scene3d` whose backdrop is `Backdrop::Camera` now draws over the camera while an `xr` session runs on a phone. The generated iOS and Android apps hand the scene the session's newest frame: the camera picture behind the models, turned upright for the screen's rotation and cropped to fill the view, the session's own viewpoint in place of the scene's camera, and the room's measured depth hiding the parts of the scene behind real things. Start the session with `Features::CAMERA_IMAGE` (and `Features::DEPTH` for occlusion). Without a session the scene draws as before, transparent behind its models.
+A `Scene3d` whose backdrop is `Backdrop::Camera` now draws over the camera while an `xr` session runs on a phone.
 
-Android phones without ARCore, such as the Solana Seeker, now show the back camera in `Orientation` sessions too, through Camera2, with the rotation sensor turning the view and the camera's own field of view keeping the scene to the picture's scale. Such a session leaves the picture out, rather than failing, until the user allows the camera, unless it requires `CAMERA_IMAGE`.
+The generated iOS and Android apps hand the scene the session's newest frame: the camera picture behind the models, turned upright for the screen's rotation and cropped to fill the view, the session's own viewpoint in place of the scene's camera, and the room's measured depth hiding the parts of the scene behind real things.
+
+Start the session with `Features::CAMERA_IMAGE` (and `Features::DEPTH` for occlusion).
+
+Without a session the scene draws as before, transparent behind its models.
+
+Android phones without ARCore, such as the Solana Seeker, now show the back camera in `Orientation` sessions too, through Camera2, with the rotation sensor turning the view and the camera's own field of view keeping the scene to the picture's scale.
+
+Such a session leaves the picture out, rather than failing, until the user allows the camera, unless it requires `CAMERA_IMAGE`.
 
 On Android a `Scene3d` showing the camera moves below the window's own views, so the interface laid over it stays visible.
 
-For hosts that draw scenes themselves, `leptoskit_3d::host::Hub::set_camera_feed` takes the picture a camera backdrop draws over, `View::set_rotation` the interface's rotation, and the bridge adds `lk_scene3d_view_set_rotation` and `lk_scene3d_view_shows_camera`. `leptoskit_xr`'s new `scene3d` feature makes the plugin's sessions that feed, and `leptoskit build` turns it on, with any other async plugin's `scene3d` feature, when the app shows 3D scenes. `leptoskit_xr::host::install_depth_estimator` (or `XrRuntime::set_depth_estimator`) takes a `DepthEstimator`, which turns small CPU copies of the camera picture (`CameraFrame`, with the camera's `Intrinsics`) into depth for phones that measure none.
+For hosts that draw scenes themselves, `leptoskit_3d::host::Hub::set_camera_feed` takes the picture a camera backdrop draws over, `View::set_rotation` the interface's rotation, and the bridge adds `lk_scene3d_view_set_rotation` and `lk_scene3d_view_shows_camera`.
+
+`leptoskit_xr`'s new `scene3d` feature makes the plugin's sessions that feed, and `leptoskit build` turns it on, with any other async plugin's `scene3d` feature, when the app shows 3D scenes.
+
+`leptoskit_xr::host::install_depth_estimator` (or `XrRuntime::set_depth_estimator`) takes a `DepthEstimator`, which turns small CPU copies of the camera picture (`CameraFrame`, with the camera's `Intrinsics`) into depth for phones that measure none.
 
 #### Immersive sessions from Meta Quest panel apps
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [e897f31](https://github.com/leptoskit/leptoskit/commit/e897f31c27dbc9cb0c39378f56f705e9ef8e83f8) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-A Quest app now draws its 3D scene into the headset. Start an `ImmersiveVr` or `ImmersiveAr` session and choose the scene with the new `Session::present(Some(scene_id))`: each eye sees the scene from the player's eye, over passthrough in `ImmersiveAr`. An app built with `[native.quest] immersive = false`, a 2D panel, opens an immersive activity over the panel for the session and comes back to the panel in Horizon Home when the session ends, while its code keeps running and receiving frames.
+A Quest app now draws its 3D scene into the headset.
 
-`leptoskit build --platform quest` declares that activity in every Quest app, marks a panel app's launcher with Horizon OS's 2D category and targets Horizon OS v69, and turns on `leptoskit_xr`'s new `quest` feature (or any async plugin's `quest` feature). For hosts that draw scenes themselves, `leptoskit_3d::host::Hub::draw_scene` draws a scene on another device, such as a headset's, and `Hub::forget_device` moves scenes off it again.
+Start an `ImmersiveVr` or `ImmersiveAr` session and choose the scene with the new `Session::present(Some(scene_id))`: each eye sees the scene from the player's eye, over passthrough in `ImmersiveAr`.
+
+An app built with `[native.quest] immersive = false`, a 2D panel, opens an immersive activity over the panel for the session and comes back to the panel in Horizon Home when the session ends, while its code keeps running and receiving frames.
+
+`leptoskit build --platform quest` declares that activity in every Quest app, marks a panel app's launcher with Horizon OS's 2D category and targets Horizon OS v69, and turns on `leptoskit_xr`'s new `quest` feature (or any async plugin's `quest` feature).
+
+For hosts that draw scenes themselves, `leptoskit_3d::host::Hub::draw_scene` draws a scene on another device, such as a headset's, and `Hub::forget_device` moves scenes off it again.
 
 None of this has run on a headset yet.
 
@@ -926,9 +2123,19 @@ None of this has run on a headset yet.
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [996f9b1](https://github.com/leptoskit/leptoskit/commit/996f9b1814996e5f6b3f565803d53266c3359e78) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-The new `leptoskit_xr` crate and its `xr` plugin put an app in the real world. Start a session in the best mode the device has — `PhoneAr` through ARKit on iOS and ARCore on Android, `ImmersiveVr` and `ImmersiveAr` on headsets through OpenXR, WebXR in the browser, or `Orientation`, which turns the view with the phone on any device — and read a stream of frames: where the viewer is, each view's projection, the floors, tables, and walls found so far, pinned anchors, the room's light, and controllers and hands. Hit tests find where a tap or a controller's ray meets the real world, against planes and, on phones that measure it, the depth of the room. The camera and depth pictures stay in the native app for the renderer, and the frames your code receives are capped at `[native.plugin-options.xr] max-frame-rate`, always the newest. A recording replays a session exactly, for tests and simulators, with `replay = "…"`.
+The new `leptoskit_xr` crate and its `xr` plugin put an app in the real world.
 
-`leptoskit build --platform quest` builds the Android project as a Meta Quest app, with the manifest Horizon OS expects: OpenXR, head tracking, optional hand tracking and passthrough, the supported headsets, and a full-screen immersive launcher. `[native.quest]` configures it, and `leptoskit dev --platform quest` installs onto a connected headset.
+Start a session in the best mode the device has — `PhoneAr` through ARKit on iOS and ARCore on Android, `ImmersiveVr` and `ImmersiveAr` on headsets through OpenXR, WebXR in the browser, or `Orientation`, which turns the view with the phone on any device — and read a stream of frames: where the viewer is, each view's projection, the floors, tables, and walls found so far, pinned anchors, the room's light, and controllers and hands.
+
+Hit tests find where a tap or a controller's ray meets the real world, against planes and, on phones that measure it, the depth of the room.
+
+The camera and depth pictures stay in the native app for the renderer, and the frames your code receives are capped at `[native.plugin-options.xr] max-frame-rate`, always the newest.
+
+A recording replays a session exactly, for tests and simulators, with `replay = "…"`.
+
+`leptoskit build --platform quest` builds the Android project as a Meta Quest app, with the manifest Horizon OS expects: OpenXR, head tracking, optional hand tracking and passthrough, the supported headsets, and a full-screen immersive launcher.
+
+`[native.quest]` configures it, and `leptoskit dev --platform quest` installs onto a connected headset.
 
 With the `3d` feature, `host::scene3d::draw` draws a `leptoskit_3d` scene into a session: the camera picture behind it, real-world depth hiding what is behind real things, and one view per eye on a headset.
 
@@ -945,7 +2152,9 @@ The backends build for their platforms but have not yet run on a device, so trea
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [6f7114d](https://github.com/leptoskit/leptoskit/commit/6f7114d8355acef2a1e98cba223a58c5a7a15f5b) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Generated Android projects now compile: the platform inventories include `NativeCamera.kt`, `NativeMap.kt`, `NativeLivePhoto.kt`, and `NativeServiceWakeBroker.kt`, so `NativeWidgetRenderer` and `LeptosKitView` resolve the views they draw and the background wake they install. The macOS and iOS inventories likewise include `NativeCamera.swift`, `NativeMap.swift`, and `NativeLivePhoto.swift`, which their widget renderers already used.
+Generated Android projects now compile: the platform inventories include `NativeCamera.kt`, `NativeMap.kt`, `NativeLivePhoto.kt`, and `NativeServiceWakeBroker.kt`, so `NativeWidgetRenderer` and `LeptosKitView` resolve the views they draw and the background wake they install.
+
+The macOS and iOS inventories likewise include `NativeCamera.swift`, `NativeMap.swift`, and `NativeLivePhoto.swift`, which their widget renderers already used.
 
 A test now fails when a shipped Kotlin or Swift source refers to a type declared only in a file the platform inventory leaves out, so this class of missing source is caught before Gradle or Xcode sees it.
 
@@ -955,7 +2164,9 @@ A test now fails when a shipped Kotlin or Swift source refers to a type declared
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [c0c5013](https://github.com/leptoskit/leptoskit/commit/c0c5013b708e17723cb48062036b40f22f694a57) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Generated Android and Quest projects now link. The host's `CMakeLists.txt` names the Rust archive and a fixed list of NDK libraries, and a static archive carries none of Cargo's link directives, so a plugin whose Rust code uses a platform library outside that list failed at `ld.lld` with undefined symbols — `AAudio_createStreamBuilder` and its neighbours once the audio plugin was selected.
+Generated Android and Quest projects now link.
+
+The host's `CMakeLists.txt` names the Rust archive and a fixed list of NDK libraries, and a static archive carries none of Cargo's link directives, so a plugin whose Rust code uses a platform library outside that list failed at `ld.lld` with undefined symbols — `AAudio_createStreamBuilder` and its neighbours once the audio plugin was selected.
 
 The Android host build now asks rustc for the libraries the archive needs (`cargo rustc -- --print native-static-libs`) and writes them into the generated link line, in rustc's order and without repeats, so any plugin's libraries (`aaudio`, `OpenSLES`, `mediandk`, `camera2ndk`, `EGL`, `GLESv3`, `vulkan`, …) arrive with the plugin rather than with a list the CLI has to keep in step.
 
@@ -967,7 +2178,9 @@ The Android host build now asks rustc for the libraries the archive needs (`carg
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [a93214e](https://github.com/leptoskit/leptoskit/commit/a93214edc8e5f6c7999c628285093f15cf188639) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-The Back gesture and Back button in an Android app now go back one route through the file router, and leave the app only from the first route. Before, Back always left the app: Android 16 delivers Back to an app that targets it only through an `OnBackInvokedCallback`, which the generated activity never registered, and on every Android version the host's question to the router went nowhere.
+The Back gesture and Back button in an Android app now go back one route through the file router, and leave the app only from the first route.
+
+Before, Back always left the app: Android 16 delivers Back to an app that targets it only through an `OnBackInvokedCallback`, which the generated activity never registered, and on every Android version the host's question to the router went nowhere.
 
 - `leptoskit_wasm`: `WasmHost::system_back` offers Back to the guest's optional `leptoskit_system_back` export, then flushes and commits what changed. A guest without the export answers `EventOutcome::Unhandled`, and the platform leaves.
 - `leptoskit_bridge_ffi`: `lk_guest_system_back` offers Back on the guest thread, and `lk_guest_take_system_back` takes the answers in order. `LeptosKitApplicationView.offerSystemBack` now takes a callback, `(Boolean) -> Unit`, that runs on the main thread with `true` when the router went back.
@@ -979,9 +2192,17 @@ Apps scaffolded before this keep leaving on Back until they copy the new `MainAc
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [c5db144](https://github.com/leptoskit/leptoskit/commit/c5db144b468b11cafed744ffb4ac59356e8488d9) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-`leptoskit device sanity` on an iOS simulator now boots that simulator before `simctl install`. A shut-down simulator refuses the install. One that is already booted stays up: the boot step treats that state as success. A sanity run that does not install, and a run on a real iPhone, still do not boot.
+`leptoskit device sanity` on an iOS simulator now boots that simulator before `simctl install`.
 
-Pointer actions sent to a macOS session use a mouse. Mac2 does not accept a touch pointer. iOS, Android, Linux, Windows, and the web still send touch.
+A shut-down simulator refuses the install.
+
+One that is already booted stays up: the boot step treats that state as success.
+
+A sanity run that does not install, and a run on a real iPhone, still do not boot.
+
+Pointer actions sent to a macOS session use a mouse.
+
+Mac2 does not accept a touch pointer. iOS, Android, Linux, Windows, and the web still send touch.
 
 - **Refuse graph-root auth generation before writes.** Auth generation checks that it is running in an application configuration before writing client screens or dependency features. Deployment graph roots now fail before any generation writes, including with `--force`, instead of rejecting the application-only auth settings after partially changing a workspace client. _Owner:_ Ifiok Jr. · _Introduced in:_ [ac480c5](https://github.com/leptoskit/leptoskit/commit/ac480c5935b3132c20821e2b5143b1e3e5c884fe) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 - **Generate auth in the selected backend package.** Auth generation follows `build.server_package`, including a named target's resolved backend, while keeping client selection independent. It defaults to `app.name` when no server package is configured. The generator no longer writes server modules or dependency features into an unselected package that happens to share the application's name. _Owner:_ Ifiok Jr. · _Introduced in:_ [3bfdd7f](https://github.com/leptoskit/leptoskit/commit/3bfdd7fec9c797b7262acefce6264a7124887ef8) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
@@ -991,7 +2212,9 @@ Pointer actions sent to a macOS session use a mouse. Mac2 does not accept a touc
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [78c0bf4](https://github.com/leptoskit/leptoskit/commit/78c0bf47afd1e2e6c741d5d3cb79f0692ef0b985) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-An app that declares `[services.notifications]` with `crate = "leptoskit_notifications"` runs no process for it in LeptosKit Cloud. Its environment becomes a tenant of its cluster's notifications hub, a worker of the new role `notifications`:
+An app that declares `[services.notifications]` with `crate = "leptoskit_notifications"` runs no process for it in LeptosKit Cloud.
+
+Its environment becomes a tenant of its cluster's notifications hub, a worker of the new role `notifications`:
 
 - `lk cloud deploy` reports the service as `hosted = "notifications"`, with whether the app forwards identity. The build worker builds nothing for it.
 - A deployment makes the tenant once: a database of its own, `ntf_` and the environment's ID, on the cluster's Postgres server, and a token the app and the hub share, both sealed in the vault. A cluster without a hub or a Postgres server refuses the deployment as `notifications_unavailable`.
@@ -1004,7 +2227,13 @@ An app that declares `[services.notifications]` with `crate = "leptoskit_notific
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [101b2ee](https://github.com/leptoskit/leptoskit/commit/101b2ee1e7acf5a060554a6a0bd7c9f597ff7903) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-`leptoskit_cloud::publishing` adds `publish`, which builds an uploaded archive for its stores and uploads it on one of the organisation's build workers, as `lk publish` does, with the environment's secrets named as `lk publish` reads them. `publication`, `publications` and `publication_log` read a publish back, with its report and its log. A publish is never run twice, since it may have reached a store. `JobKind`, `JobInput` and `JobOutcome` gain `Publish`; store credentials may now be set as secrets, and no release is given them.
+`leptoskit_cloud::publishing` adds `publish`, which builds an uploaded archive for its stores and uploads it on one of the organisation's build workers, as `lk publish` does, with the environment's secrets named as `lk publish` reads them.
+
+`publication`, `publications` and `publication_log` read a publish back, with its report and its log.
+
+A publish is never run twice, since it may have reached a store.
+
+`JobKind`, `JobInput` and `JobOutcome` gain `Publish`; store credentials may now be set as secrets, and no release is given them.
 
 `leptoskit publish` takes a keystore's `_BASE64` variable in place of its path for Google Play and the Solana dApp Store, and with `LEPTOSKIT_PUBLISH_CONTENTS_ONLY=1` refuses a credential that names a file.
 
@@ -1021,11 +2250,25 @@ _Owner:_ Ifiok Jr. · _Introduced in:_ [101b2ee](https://github.com/leptoskit/le
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [bbc358b](https://github.com/leptoskit/leptoskit/commit/bbc358babf47a0c482e74527c7011408f620dfe8) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Layouts can export `navigator()` returning a typed `Stack`, `Tabs`, or `Drawer`. Folder groups like `(tabs)/` stay URL-less; the navigator return value chooses the chrome. Tab and drawer roots are `impl Into<Route>`, not string names. Stacks can present matched routes as a sheet or modal above the previous screen, and optionally offer an edge hit target for Back.
+Layouts can export `navigator()` returning a typed `Stack`, `Tabs`, or `Drawer`.
 
-`Navigation::open_url` / `open_url_with` turn incoming URLs into typed routes (custom schemes and `http(s)`). `apply_activations` drains a host deep-link queue into the router. `bind_system_back` and `leptoskit_system_back` let Android system Back pop router history when the host offers it. Generated Android activities call into that path before finishing.
+Folder groups like `(tabs)/` stay URL-less; the navigator return value chooses the chrome.
 
-[`examples/file_routes`](https://github.com/leptoskit/leptoskit/tree/main/examples/file_routes) shows Stack + Tabs + Drawer, deep links, and Back. True UIKit interactive-pop and AppKit history swipe still need host presentation; the guide names those gaps.
+Tab and drawer roots are `impl Into<Route>`, not string names.
+
+Stacks can present matched routes as a sheet or modal above the previous screen, and optionally offer an edge hit target for Back.
+
+`Navigation::open_url` / `open_url_with` turn incoming URLs into typed routes (custom schemes and `http(s)`).
+
+`apply_activations` drains a host deep-link queue into the router.
+
+`bind_system_back` and `leptoskit_system_back` let Android system Back pop router history when the host offers it.
+
+Generated Android activities call into that path before finishing.
+
+[`examples/file_routes`](https://github.com/leptoskit/leptoskit/tree/main/examples/file_routes) shows Stack + Tabs + Drawer, deep links, and Back.
+
+True UIKit interactive-pop and AppKit history swipe still need host presentation; the guide names those gaps.
 
 #### Repair the failures blocking the push gate
 
@@ -1033,7 +2276,9 @@ _Owner:_ Ifiok Jr. · _Introduced in:_ [81054a0](https://github.com/leptoskit/le
 
 Test-only fixes: a missing semicolon in a `leptoskit_cloud_runtime` test that clippy rejects with `semicolon_if_nothing_returned`, the `pushes_paused` field in a `leptoskit_cli` cloud test's notifications fixture, the `lk cloud notifications` help and output snapshots that `leptoskit_cli` was missing or held stale, and the migration count a `leptoskit_notifications` restart test pins, which the push acceptance ledger's migration left behind.
 
-The demo's generation fixture also builds its git repository outside the one a `pre-push` hook names, so the hook's own tests no longer stage into the repository being pushed. Its pinned workspace schema snapshot is refreshed for the notification tenant, lease, and push-acceptance tables that landed after it was pinned.
+The demo's generation fixture also builds its git repository outside the one a `pre-push` hook names, so the hook's own tests no longer stage into the repository being pushed.
+
+Its pinned workspace schema snapshot is refreshed for the notification tenant, lease, and push-acceptance tables that landed after it was pinned.
 
 - **Fix wearable wire codecs, watch plugins, and host builds.** Fixes cross-platform wire mismatches in Health (`ABSENT_LENGTH`, `ANDROID_TYPES` / `HARMONY_TYPES` bitmask preserving `HRV_RMSSD`, and exercise `Activity` codes 8..14), HarmonyOS Pedometer (`bounded_reply` 36-byte framing) and Battery charge state mapping, and BLE 16-bit/128-bit UUID normalization. Fixes Apple/Android runtime bugs across `ble`, `watch-sync`, `wearable`, and watchOS `haptics`, adds `Reading::Ecg` for `SensorMask::ECG`, fixes `RotaryState` wrap-around detent math, adds watchOS 10 support to `LeptosKitBridge` and wearable SwiftPM manifests, enables native plugin resolution and unified output paths for `wearos`, `watchos`, and `harmonyos` in `leptoskit_cli`, and adds the wearable crates to CI unit tests. _Owner:_ Ifiok Jr. · _Introduced in:_ [21a5f55](https://github.com/leptoskit/leptoskit/commit/21a5f55fea25e9c1f043da51aae77bcc6296aeb3) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 - **Builder lint keeps the SSR shell; apps pin Rust.** `markup = "builder"` no longer reports ordinary HTML tags in the SSR document `shell` (`<html>`, `<head>`, …)—only leptoskit component trees. The agent skill and linting guide say the same. Deploy generation names `--sdk-path` when a path dependency sits outside the workspace. (New apps already pin `rust-toolchain.toml` from the matching scaffold work.) _Owner:_ Ifiok Jr. · _Introduced in:_ [d6f5489](https://github.com/leptoskit/leptoskit/commit/d6f5489be53cd5b202bfd0f8476839a9ce508d41) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
@@ -1042,7 +2287,11 @@ The demo's generation fixture also builds its git repository outside the one a `
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [1bd0618](https://github.com/leptoskit/leptoskit/commit/1bd0618c284e4dff885524d3d6a23db9cfc668f8) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-`leptoskit new --auth` and `leptoskit generate auth` now use isomorphic effects for the sign-in screen's mount step, the provider-notice step, and the post-sign-in navigation. `Effect::new` is compiled out in a native guest (the generated app does not enable leptos's `effects` feature), so the screen could stay on "Checking whether you're signed in…" forever. The effects still skip server rendering, so the first server HTML matches the browser's first render.
+`leptoskit new --auth` and `leptoskit generate auth` now use isomorphic effects for the sign-in screen's mount step, the provider-notice step, and the post-sign-in navigation.
+
+`Effect::new` is compiled out in a native guest (the generated app does not enable leptos's `effects` feature), so the screen could stay on "Checking whether you're signed in…" forever.
+
+The effects still skip server rendering, so the first server HTML matches the browser's first render.
 
 The generated notes journey is now exercised end to end in the real interpreter: the optimized guest loads and refreshes notes over the HTTP plugin, validates the draft, shows pending/saved/failed saves, signs in through the development mailbox, switches accounts without showing the previous account's rows, and rejects late list and save replies after their screen is disposed.
 
@@ -1050,7 +2299,9 @@ The generated `add_note` operation trims the body before it checks the note's le
 
 The sign-in countdown is tested apart from its executor: a host timer counts the whole wait down, a missing or rejected timer leaves the server's message and a usable manual retry without claiming time passed, a newer refusal or starting over stops an older countdown, and disposing the screen stops it without touching a disposed signal.
 
-`leptoskit generate auth` on an existing database app still adds the screens and asks the app to call `auth::provide()` and put `auth::screens().gate(…)` in front of its own home screen. Rewriting an app's root automatically is not safe, so that manual step stays open; the journey covers the fully scaffolded `--auth` app, which is already wired.
+`leptoskit generate auth` on an existing database app still adds the screens and asks the app to call `auth::provide()` and put `auth::screens().gate(…)` in front of its own home screen.
+
+Rewriting an app's root automatically is not safe, so that manual step stays open; the journey covers the fully scaffolded `--auth` app, which is already wired.
 
 - **Wait for Caddy to finish executing under its dedicated account before checking graph release readiness.** Recheck process identity and socket ownership after probing so systemd startup and process replacement cannot produce premature restoration or a false ready result. _Owner:_ Ifiok Jr. · _Introduced in:_ [7c788ae](https://github.com/leptoskit/leptoskit/commit/7c788ae0d8522dc8f0576961ef4bcb9121603f70) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 - **Keep graph placement separate from application frontends.** Graph artifact placement uses `[infra.frontends.<name>]`. Application build frontends keep their existing top-level `[frontends.<name>]` contract. This avoids colliding configuration types when named application targets and deployment graphs are used in the same toolkit. Graph unit identifiers such as `frontends.docs` and all ownership, route and recovery checks are unchanged. _Owner:_ Ifiok Jr. · _Introduced in:_ [7c788ae](https://github.com/leptoskit/leptoskit/commit/7c788ae0d8522dc8f0576961ef4bcb9121603f70) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
@@ -1062,15 +2313,23 @@ The sign-in countdown is tested apart from its executor: a host timer counts the
 
 #### Linux pointer gestures from `leptoskit device` no longer pause for about fifteen seconds when the pointer is already on the point.
 
-`xdotool mousemove --sync` waits for a motion event that never arrives in that case, so a tap followed by a long press or a pan at the same point stalled. The move is sent without that wait.
+`xdotool mousemove --sync` waits for a motion event that never arrives in that case, so a tap followed by a long press or a pan at the same point stalled.
+
+The move is sent without that wait.
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [86bb058](https://github.com/leptoskit/leptoskit/commit/86bb058f3c5c948f444fe75099ec639b02e7933d) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Opening a Linux app also waits until one of its windows is visible, the process exits, or two seconds pass. Gestures used to be injected the moment the process was spawned, which is before the window is mapped, so the tap and the long press landed on the desktop.
+Opening a Linux app also waits until one of its windows is visible, the process exits, or two seconds pass.
 
-Opening an Android app waits until that package is the focused window, then a little longer, or two seconds pass. `am start` was returning while the launcher was still focused, and the focus line itself updates before the activity accepts a tap, so the sanity tap and long press never reached the activity.
+Gestures used to be injected the moment the process was spawned, which is before the window is mapped, so the tap and the long press landed on the desktop.
 
-`leptoskit device boot` of an AVD that is already running fails immediately and names the emulator serial, instead of starting a second emulator and waiting out the boot deadline. If the emulator process exits before the device is online, the boot fails then, instead of blocking on `adb wait-for-device`.
+Opening an Android app waits until that package is the focused window, then a little longer, or two seconds pass.
+
+`am start` was returning while the launcher was still focused, and the focus line itself updates before the activity accepts a tap, so the sanity tap and long press never reached the activity.
+
+`leptoskit device boot` of an AVD that is already running fails immediately and names the emulator serial, instead of starting a second emulator and waiting out the boot deadline.
+
+If the emulator process exits before the device is online, the boot fails then, instead of blocking on `adb wait-for-device`.
 
 - **Cloud tools on `lk mcp` take no `url`.** The `lk mcp` cloud tools (`cloud_estimate`, `cloud_deploy`, `cloud_status`, `cloud_logs`, `cloud_secrets_list`) take no `url` argument. It came from the model or the client, and with `LEPTOSKIT_CLOUD_TOKEN` set one tool call could send that token to any origin the argument named. The tools now choose the cloud as `lk cloud` does without `--url`: `LEPTOSKIT_CLOUD_URL`, then `[cloud].url` in `leptoskit.toml`, then the hosted cloud. The token still goes only to the hosted cloud or to the origin `LEPTOSKIT_CLOUD_URL` names; when `leptoskit.toml` alone points somewhere else, the tool refuses and says to set `LEPTOSKIT_CLOUD_URL`. _Owner:_ Ifiok Jr. · _Introduced in:_ [637cdc4](https://github.com/leptoskit/leptoskit/commit/637cdc48582dd612b257fb3728c590854bc56a86) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 - **More ergonomic multi-frontend scaffold.** `--frontends` alone scaffolds landing, app, and admin. Ports are stable per kind. The product app under `apps/app` uses the workspace name as its Cargo package. Frontend names trim whitespace and accept ASCII case; `ApplicationKind` gains `FromStr`, `Display`, and helpers used by the scaffold. Each frontend app uses the same file-router defaults as a normal `leptoskit new`. _Owner:_ Ifiok Jr. · _Introduced in:_ [fa8c81a](https://github.com/leptoskit/leptoskit/commit/fa8c81afb142de65ec3b1f0908c787ac164cb306) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
@@ -1082,11 +2341,25 @@ Opening an Android app waits until that package is the focused window, then a li
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [f740aa1](https://github.com/leptoskit/leptoskit/commit/f740aa1e5c264305477d17f75c66296993833da2) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-On Android a `Modal` is now a dialog in a window of its own: it dims the screen, keeps touches, the keyboard and TalkBack to itself, and is as large as what the modal holds. A `Popover` is a popup window placed beside its anchor where `placement` says. The Back gesture, Escape and a touch outside ask to dismiss. A dialog stays until your `open` signal closes it. The Back gesture closes a popup window before your app hears of it, so a popover your app keeps open is shown again. `initial_focus` moves focus to the named element when the overlay opens. This holds for generated Android apps (the Kotlin renderer) and for Rust hosts on `AndroidBackend`.
+On Android a `Modal` is now a dialog in a window of its own: it dims the screen, keeps touches, the keyboard and TalkBack to itself, and is as large as what the modal holds.
+
+A `Popover` is a popup window placed beside its anchor where `placement` says.
+
+The Back gesture, Escape and a touch outside ask to dismiss.
+
+A dialog stays until your `open` signal closes it.
+
+The Back gesture closes a popup window before your app hears of it, so a popover your app keeps open is shown again.
+
+`initial_focus` moves focus to the named element when the overlay opens.
+
+This holds for generated Android apps (the Kotlin renderer) and for Rust hosts on `AndroidBackend`.
 
 What differs from the web: the modal's own background is not drawn, because the dialog dims the screen, and a dialog needs an Activity behind the view the tree is mounted in.
 
-`WidgetHost` gains `overlayShown`, `overlayDialog` and `overlayPopup`. Generated Android projects ship one more Kotlin file, `NativeOverlayView.kt`.
+`WidgetHost` gains `overlayShown`, `overlayDialog` and `overlayPopup`.
+
+Generated Android projects ship one more Kotlin file, `NativeOverlayView.kt`.
 
 This also restores two things the Android host needed to compile: an import in `WidgetHost.kt` and the `Dismiss` case in the probe.
 
@@ -1094,21 +2367,43 @@ This also restores two things the Android host needed to compile: an import in `
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [9055533](https://github.com/leptoskit/leptoskit/commit/905553347de313983dc7fadd12b419d286dabe38) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-On iOS a `Modal` is now a form sheet: it dims the screen, keeps touches and VoiceOver to itself, and gives focus back when it closes. A `Popover` is a system popover pointing at its anchor, on an iPhone as well as an iPad. A swipe down on the sheet, a press outside the popover, Escape on a hardware keyboard and the VoiceOver escape gesture all ask to dismiss, and the overlay stays until your `open` signal closes it. `initial_focus` raises the keyboard for a field and moves the VoiceOver cursor for anything else. This holds for generated iOS apps (the Swift renderer) and for Rust hosts on `UIKitBackend`.
+On iOS a `Modal` is now a form sheet: it dims the screen, keeps touches and VoiceOver to itself, and gives focus back when it closes.
+
+A `Popover` is a system popover pointing at its anchor, on an iPhone as well as an iPad.
+
+A swipe down on the sheet, a press outside the popover, Escape on a hardware keyboard and the VoiceOver escape gesture all ask to dismiss, and the overlay stays until your `open` signal closes it.
+
+`initial_focus` raises the keyboard for a field and moves the VoiceOver cursor for anything else.
+
+This holds for generated iOS apps (the Swift renderer) and for Rust hosts on `UIKitBackend`.
 
 What differs from the web: a sheet is as large as what the modal holds on an iPad and as wide as the screen on an iPhone, and the modal's own background is not drawn; and a popover is centred on its anchor, so `placement` picks above or below only.
 
-`UIKitBackend` gains `overlay_shown`, `overlay_controller`, `perform_dismiss` and `present_overlays`. A controller that mounts the tree itself calls `present_overlays` from `viewDidAppear:`; `UIKitHost` does so already. Generated iOS projects ship one more Swift file, `MobileOverlayView.swift`.
+`UIKitBackend` gains `overlay_shown`, `overlay_controller`, `perform_dismiss` and `present_overlays`.
+
+A controller that mounts the tree itself calls `present_overlays` from `viewDidAppear:`; `UIKitHost` does so already.
+
+Generated iOS projects ship one more Swift file, `MobileOverlayView.swift`.
 
 #### macOS shows Modal as a sheet and Popover as NSPopover
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [4cba9d4](https://github.com/leptoskit/leptoskit/commit/4cba9d4cc9bafbfdd824dfca3ce310b3ad3cda0d) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-On macOS a `Modal` is now a sheet on the app's window: it dims the window, keeps clicks and the keyboard to itself, and gives focus back when it closes. A `Popover` is an `NSPopover` pointing at its anchor. Escape asks to dismiss either one, and a press outside asks to dismiss a popover. `initial_focus` moves focus into the overlay when it opens. This holds for generated macOS apps (the Swift renderer) and for Rust hosts on `AppKitBackend`.
+On macOS a `Modal` is now a sheet on the app's window: it dims the window, keeps clicks and the keyboard to itself, and gives focus back when it closes.
+
+A `Popover` is an `NSPopover` pointing at its anchor.
+
+Escape asks to dismiss either one, and a press outside asks to dismiss a popover.
+
+`initial_focus` moves focus into the overlay when it opens.
+
+This holds for generated macOS apps (the Swift renderer) and for Rust hosts on `AppKitBackend`.
 
 What differs from the web: a sheet is as large as what the modal holds and the modal's own background is not drawn; a sheet has no outside to press; and a popover is centred on its anchor, so `placement` picks above or below only.
 
-`AppKitBackend` gains `overlay_shown`, `overlay_window` and `perform_dismiss`, and `open_window` shows overlays that were already open. Generated macOS projects ship one more Swift file, `MacOverlayView.swift`.
+`AppKitBackend` gains `overlay_shown`, `overlay_window` and `perform_dismiss`, and `open_window` shows overlays that were already open.
+
+Generated macOS projects ship one more Swift file, `MacOverlayView.swift`.
 
 #### Smaller web Wasm, lazy listeners & precompressed serving
 
@@ -1130,7 +2425,9 @@ _Owner:_ Ifiok Jr. · _Introduced in:_ [42c3217](https://github.com/leptoskit/le
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [da4763e](https://github.com/leptoskit/leptoskit/commit/da4763e983262b2144684984245a2bf27b5a61f5) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-An Android app whose `leptoskit.toml` had an empty `[native.plugin-options.websocket]` built, installed, and then stopped at launch with `NativeApplicationInitializationFailure: register plugin: InvalidArgument`. The WebSocket plugin can't start without `origins`, the build only checked that the table was there, and the error didn't say which plugin had failed.
+An Android app whose `leptoskit.toml` had an empty `[native.plugin-options.websocket]` built, installed, and then stopped at launch with `NativeApplicationInitializationFailure: register plugin: InvalidArgument`.
+
+The WebSocket plugin can't start without `origins`, the build only checked that the table was there, and the error didn't say which plugin had failed.
 
 `leptoskit build` now stops with the plugin and the option it needs:
 
@@ -1148,9 +2445,13 @@ rust-async = true
 required-options = ["origins"]
 ```
 
-`http` and `websocket` require `origins`, `shell` requires `commands`, and `xr` requires nothing. Each crate's tests hold its factory to its list.
+`http` and `websocket` require `origins`, `shell` requires `commands`, and `xr` requires nothing.
 
-When a plugin still fails to start, the error names it: ``register plugin `websocket`: InvalidArgument``. Generated registrants install every plugin through the new `App::register`, and a host directory that can't be used is reported as `app context: …` rather than as a plugin's failure.
+Each crate's tests hold its factory to its list.
+
+When a plugin still fails to start, the error names it: ``register plugin `websocket`: InvalidArgument``.
+
+Generated registrants install every plugin through the new `App::register`, and a host directory that can't be used is reported as `app context: …` rather than as a plugin's failure.
 
 The `shell` plugin is now left out of iOS, Android, and HarmonyOS builds, where it can't start processes and its factory always failed, which also stopped the app at launch.
 
@@ -1171,11 +2472,23 @@ _Owner:_ Ifiok Jr. · _Introduced in:_ [e47b3de](https://github.com/leptoskit/le
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [0036fe4](https://github.com/leptoskit/leptoskit/commit/0036fe4b9d010f4c568d160e88d4550b2aa5e38a) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Add a `leptoskit_plugin_recorder` crate with a typed binary guest client, Swift and Kotlin handlers, and automatic native registration under the runtime name `recorder`. It records the microphone continuously in the background as timed audio segments: AAC-LC, mono, `.m4a`, rotated at each boundary with no gap between segments, for apps that upload and transcribe each segment themselves.
+Add a `leptoskit_plugin_recorder` crate with a typed binary guest client, Swift and Kotlin handlers, and automatic native registration under the runtime name `recorder`.
 
-`start` takes a directory inside the app's own data or cache directories and a segment length (default 300 s, clamped 5–3600 s), sample rate (default 16 kHz), AAC bitrate (default 24 kbps) and activity threshold (default −45 dBFS). `next_segment` is a cancellable wait that returns each finished segment with its path, start time, duration, size, peak level and `active_ms` — the milliseconds of 30 ms frames above the threshold — so the app can skip uploading quiet segments without decoding them. The plugin never deletes a delivered segment and never decides whether one is silent; the app owns both choices. `status` reports idle, recording, interrupted (a call or Siri), silenced (Android: another app holds the microphone) or failed with a reason, plus the open segment's start time.
+It records the microphone continuously in the background as timed audio segments: AAC-LC, mono, `.m4a`, rotated at each boundary with no gap between segments, for apps that upload and transcribe each segment themselves.
 
-A small append-only journal beside the segments survives a crash: the next `start` (or a `recover` call) delivers leftover finalised files as `ended_by = recovered` segments and deletes the truncated files that cannot be read, reporting each deletion once. iOS records through an `AVAudioEngine` input tap into an AAC `AVAudioFile`, configures `.playAndRecord` with `.mixWithOthers`, `.allowBluetooth` and `.defaultToSpeaker` so the owner's music and calls keep working, closes the segment on an interruption and resumes when the system allows it, and rebuilds the tap on route changes and after a media services reset; recording can only start in the foreground, and the `audio` background mode keeps it running. Android records `AudioRecord` PCM into a `MediaCodec` AAC encoder and `MediaMuxer` on its own thread, reports `silenced` through the audio recording callback, and requires the `background` plugin's microphone-typed foreground service for background recording — which Android 14 cannot start from `BOOT_COMPLETED`, so the owner must open the app once after a reboot. The `background` plugin now exposes the running service's type mask so `start` can fail with a clear error instead of recording into a process the system will kill.
+`start` takes a directory inside the app's own data or cache directories and a segment length (default 300 s, clamped 5–3600 s), sample rate (default 16 kHz), AAC bitrate (default 24 kbps) and activity threshold (default −45 dBFS).
+
+`next_segment` is a cancellable wait that returns each finished segment with its path, start time, duration, size, peak level and `active_ms` — the milliseconds of 30 ms frames above the threshold — so the app can skip uploading quiet segments without decoding them.
+
+The plugin never deletes a delivered segment and never decides whether one is silent; the app owns both choices.
+
+`status` reports idle, recording, interrupted (a call or Siri), silenced (Android: another app holds the microphone) or failed with a reason, plus the open segment's start time.
+
+A small append-only journal beside the segments survives a crash: the next `start` (or a `recover` call) delivers leftover finalised files as `ended_by = recovered` segments and deletes the truncated files that cannot be read, reporting each deletion once. iOS records through an `AVAudioEngine` input tap into an AAC `AVAudioFile`, configures `.playAndRecord` with `.mixWithOthers`, `.allowBluetooth` and `.defaultToSpeaker` so the owner's music and calls keep working, closes the segment on an interruption and resumes when the system allows it, and rebuilds the tap on route changes and after a media services reset; recording can only start in the foreground, and the `audio` background mode keeps it running.
+
+Android records `AudioRecord` PCM into a `MediaCodec` AAC encoder and `MediaMuxer` on its own thread, reports `silenced` through the audio recording callback, and requires the `background` plugin's microphone-typed foreground service for background recording — which Android 14 cannot start from `BOOT_COMPLETED`, so the owner must open the app once after a reboot.
+
+The `background` plugin now exposes the running service's type mask so `start` can fail with a clear error instead of recording into a process the system will kill.
 
 - **Release web builds minify the JavaScript glue, its snippets, and the chunk loader with esbuild, next to `wasm-opt`.** Export names and `import.meta` stay, so the page's imports keep working. `esbuild` comes with the development environment; a machine without it can set `bundle.wasm_opt = false` to skip both. _Owner:_ Ifiok Jr. · _Introduced in:_ [f5104c6](https://github.com/leptoskit/leptoskit/commit/f5104c6f382ac2e42b512fb160280ee8d375cb9e) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 - **Configured RPC endpoints now work for clients alongside the server configuration.** The clients previously called the compile-time defaults: the app's own client posted every call to `/rpc/<op>`, the browser's server-sent events fallback opened `/live/events` and posted frames to `/live/frames`, and the exported spec described every operation at `/rpc/<op>` however the app was configured. The spec export now carries both mounts (`rpc_path` and `live_path`, spec version 4), composes every rpc operation's route from the configured prefix — a service's spec under the service's own prefix — and the foreign and generated SDK clients call those routes and open that socket, so `leptoskit rpc generate` output follows the configuration. The app's own client follows it too: `leptoskit dev` and `leptoskit build` compile the browser and native clients with `LEPTOSKIT_RPC_PATH` and `LEPTOSKIT_RPC_LIVE_PATH` from `leptoskit.toml`, and `ClientConfig::rpc_path`/`live_path` name the mounts by hand for builds that don't go through the CLI. A service's operations keep the default mounts under the service's prefix: `[rpc].path` moves the app's own. Defaults are unchanged (`/rpc`, `/live`, legacy `/api`), as are scope lookup, auth headers, service credentials, and service origin isolation. _Owner:_ Ifiok Jr. · _Introduced in:_ [8bd1891](https://github.com/leptoskit/leptoskit/commit/8bd1891b8d987c9abe19128343e7107d706ecd88) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
@@ -1184,23 +2497,47 @@ A small append-only journal beside the segments survives a crash: the next `star
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [8bd1891](https://github.com/leptoskit/leptoskit/commit/8bd1891b8d987c9abe19128343e7107d706ecd88) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-`RpcConfig.path`, `live_path`, and `transports` were accepted and validated but no server read them: every app served `/rpc` and `/live` whatever the config said. Now they decide the mounts, once, at the app's entrypoint.
+`RpcConfig.path`, `live_path`, and `transports` were accepted and validated but no server read them: every app served `/rpc` and `/live` whatever the config said.
 
-The generated app reads `[rpc]` from `leptoskit.toml` and applies it: operation routes serve at `path` (with the JSON routes kept on the legacy `/api` prefix while JSON is a transport), and `Server::rpc_config` carries the resolved live mount through `Server::live`. `Live` takes the same config, so a router built by hand mounts the socket at `live_path` — `/live` while the config stays at its defaults — with its server-sent events and frame posts right next to it. `path` without `live_path` moves the socket to `{path}/live`; an explicit `live_path` mounts it anywhere.
+Now they decide the mounts, once, at the app's entrypoint.
 
-`leptoskit rpc spec` exports the configured live mount, so regenerated clients open their socket where the app serves it. Generated HTTP calls still name the compile-time `/rpc/<op>` route: keep the default `path` when generated clients call the app directly, and use a custom one behind a proxy or gateway that remounts the prefix.
+The generated app reads `[rpc]` from `leptoskit.toml` and applies it: operation routes serve at `path` (with the JSON routes kept on the legacy `/api` prefix while JSON is a transport), and `Server::rpc_config` carries the resolved live mount through `Server::live`.
+
+`Live` takes the same config, so a router built by hand mounts the socket at `live_path` — `/live` while the config stays at its defaults — with its server-sent events and frame posts right next to it.
+
+`path` without `live_path` moves the socket to `{path}/live`; an explicit `live_path` mounts it anywhere.
+
+`leptoskit rpc spec` exports the configured live mount, so regenerated clients open their socket where the app serves it.
+
+Generated HTTP calls still name the compile-time `/rpc/<op>` route: keep the default `path` when generated clients call the app directly, and use a custom one behind a proxy or gateway that remounts the prefix.
 
 #### Preserve null, empty collections and omitted arguments in generated SDK requests.
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [51224bf](https://github.com/leptoskit/leptoskit/commit/51224bf974470ffc7ad6154c57e515f4f83556d3) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Query and form encoders now match the server's serde_qs 1.1 protocol: explicit null is a bare key and an empty collection is `key=`. JSON and live encoders keep explicit null, and required nullable arguments in Go and Rust keep their keys. Python optional arguments use the exported `UNSET` for omission and `None` for explicit null. Generated Rust and CLI packages need `serde_qs` 1.1.3; update an existing package's manifest when regenerating its code.
+Query and form encoders now match the server's serde_qs 1.1 protocol: explicit null is a bare key and an empty collection is `key=`.
 
-Clients, OpenAPI, AsyncAPI and compatibility checks now follow each argument's `required` flag rather than inferring it from nullability. Specs from `#[api]` functions mark `Option` arguments optional, because the server reads a missing key as `None`. The spec format is now version 4; older specs still load, and their nullable arguments stay optional. A spec written by this version needs an equally new CLI to generate clients.
+JSON and live encoders keep explicit null, and required nullable arguments in Go and Rust keep their keys.
 
-In regenerated Dart clients, `Option` arguments become optional `Presence<T?>` parameters instead of required `T?` ones. Omit them, or pass `Presence.present(value)`.
+Python optional arguments use the exported `UNSET` for omission and `None` for explicit null.
 
-Strict diagnostics report a Go or Rust optional nullable argument only when its schema declares a default, and no longer report a Dart query/form limitation that the encoder now handles. Mandatory SDK acceptance decodes generated HTTP requests with the server codec.
+Generated Rust and CLI packages need `serde_qs` 1.1.3; update an existing package's manifest when regenerating its code.
+
+Clients, OpenAPI, AsyncAPI and compatibility checks now follow each argument's `required` flag rather than inferring it from nullability.
+
+Specs from `#[api]` functions mark `Option` arguments optional, because the server reads a missing key as `None`.
+
+The spec format is now version 4; older specs still load, and their nullable arguments stay optional.
+
+A spec written by this version needs an equally new CLI to generate clients.
+
+In regenerated Dart clients, `Option` arguments become optional `Presence<T?>` parameters instead of required `T?` ones.
+
+Omit them, or pass `Presence.present(value)`.
+
+Strict diagnostics report a Go or Rust optional nullable argument only when its schema declares a default, and no longer report a Dart query/form limitation that the encoder now handles.
+
+Mandatory SDK acceptance decodes generated HTTP requests with the server codec.
 
 - **New apps write builder lint to match the starter screens.** `leptoskit new` now sets `[lint] markup = "builder"` with `markup_style` and `component_attribute` denied, so a fresh scaffold's builder home screen is clean under `leptoskit lint --deny-warnings`. The skill, creating guide, linting guide, and small-bundles guide match: omitted `render` still defaults to csr in the schema, but new projects keep the explicit ssr they already write. _Owner:_ Ifiok Jr. · _Introduced in:_ [5d86470](https://github.com/leptoskit/leptoskit/commit/5d86470b55f2b640a68a13c6097503dc23cfea84) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 - **Generated servers find `LeptoskitConfig` again.** The database and auth server templates read `[rpc]` through `leptoskit::LeptoskitConfig`, which `leptoskit` exports only from `leptoskit::config` and its prelude, so a newly generated project didn't compile. They now name `leptoskit::config::LeptoskitConfig`. _Owner:_ Ifiok Jr. · _Introduced in:_ [ef5e7c5](https://github.com/leptoskit/leptoskit/commit/ef5e7c58952db616d3de126653148ae14add82a0) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
@@ -1212,7 +2549,9 @@ Strict diagnostics report a Go or Rust optional nullable argument only when its 
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [7237130](https://github.com/leptoskit/leptoskit/commit/723713098b125431f6e762cbf4b6f3ebe5506a23) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Android, iOS and macOS install the scene asset reader before starting the guest. Models queued before the first native scene view exists now load from the app bundle on a cold launch.
+Android, iOS and macOS install the scene asset reader before starting the guest.
+
+Models queued before the first native scene view exists now load from the app bundle on a cold launch.
 
 Generated Axum route lists also return their owned paths directly, keeping generated apps free of redundant conversion warnings.
 
@@ -1220,9 +2559,13 @@ Generated Axum route lists also return their owned paths directly, keeping gener
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [363ebad](https://github.com/leptoskit/leptoskit/commit/363ebadd2effe51d9b954c31ab0b6bcbfdc46ab8) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Web apps can enable the `service-worker` feature to register a worker script, exchange messages, describe caching strategies, open Cache Storage, and manage Web Push subscriptions. Calls return `Unavailable` outside a secure browser context.
+Web apps can enable the `service-worker` feature to register a worker script, exchange messages, describe caching strategies, open Cache Storage, and manage Web Push subscriptions.
 
-Browser extensions gain long-lived `runtime::connect` ports (with `Background::on_connect`), storage `clear` / `keys` / `get_bytes_in_use`, and permissions `get_all` / `on_added` / `on_removed`. The generated background worker keeps ports alive so the wasm side can post and disconnect by id.
+Calls return `Unavailable` outside a secure browser context.
+
+Browser extensions gain long-lived `runtime::connect` ports (with `Background::on_connect`), storage `clear` / `keys` / `get_bytes_in_use`, and permissions `get_all` / `on_added` / `on_removed`.
+
+The generated background worker keeps ports alive so the wasm side can post and disconnect by id.
 
 - **SSR apps now register every file route with `leptos_axum`, and the server render reads the request URL instead of always opening on Home.** _Owner:_ Ifiok Jr. · _Introduced in:_ [363c36e](https://github.com/leptoskit/leptoskit/commit/363c36ed87c461f093d2a4c53a090ef8606f9228) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
@@ -1230,7 +2573,9 @@ Browser extensions gain long-lived `runtime::connect` ports (with `Background::o
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [c451911](https://github.com/leptoskit/leptoskit/commit/c451911f920e3f81df7154ede1e9cc0bff52ff10) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-A page that rendered a query on the server now hydrates as the same page in the browser. Before, only a query's data was carried, so a query that failed on the server started from "loading" in the browser, leptos reported a hydration mismatch, and the page stopped updating.
+A page that rendered a query on the server now hydrates as the same page in the browser.
+
+Before, only a query's data was carried, so a query that failed on the server started from "loading" in the browser, leptos reported a hydration mismatch, and the page stopped updating.
 
 - `QueryScope::with_ssr_errors` (and `with_error_codec`) streams a server render's error alongside the data, so the browser shows the same error first. RPC queries and paginated queries opt in, and `FnError` is now `Serialize` and `Deserialize`.
 - A query seeded from the server doesn't fetch while the page hydrates. Its mount refetch — stale data in the background, or a retry after an error — starts once hydration has finished, so the first render matches the server's HTML.
@@ -1239,9 +2584,13 @@ A page that rendered a query on the server now hydrates as the same page in the 
 
 Apps using `render = "ssr"` should read queries inside `<Suspense>`; outside a boundary the server renders whatever the query holds at that moment.
 
-New apps put their web adapter inside that boundary, including the database and sign-in scaffolds. Existing portable apps should wrap the closure that calls `leptoskit::web::render` in the same way.
+New apps put their web adapter inside that boundary, including the database and sign-in scaffolds.
 
-Generated browser entrypoints configure the RPC and auth clients inside the mount callback, after leptos has set up its executor and owner, so the live socket starts on the first page load. A query observer reads `enabled` without subscribing while it binds or runs its refetch interval, so an `enabled` closure that reads another query no longer logs a reactive-tracking warning on every page.
+Existing portable apps should wrap the closure that calls `leptoskit::web::render` in the same way.
+
+Generated browser entrypoints configure the RPC and auth clients inside the mount callback, after leptos has set up its executor and owner, so the live socket starts on the first page load.
+
+A query observer reads `enabled` without subscribing while it binds or runs its refetch interval, so an `enabled` closure that reads another query no longer logs a reactive-tracking warning on every page.
 
 #### A release build refuses a binaryen that breaks hydration
 
@@ -1249,7 +2598,15 @@ _Owner:_ Ifiok Jr. · _Introduced in:_ [6dfaf8f](https://github.com/leptoskit/le
 
 Binaryen 108 and 109 write every WebAssembly table export with index 0, so `wasm-opt` left a release client's `__wbindgen_externrefs` export pointing at its function table and the browser threw `RangeError: WebAssembly.Table.grow()` before any page hydrated — every route still answered `200`, so the site looked deployed and did nothing.
 
-`leptoskit build --release` now reads `wasm-opt --version` before compiling and stops when the release is older than 110. The error names the version it found, why those releases corrupt table exports, the binaryen 132 leptoskit tests with, and the two ways out: install a supported binaryen, or set `bundle.wasm_opt = false`. Every path that runs `wasm-opt` — the web client's modules and a native guest — goes through the same check. A `--version` line with no release number is warned about once and accepted, so an unrecognized line cannot stop a build that would have worked. `leptoskit doctor` reports the binaryen it finds, and reports the same fix when it is too old.
+`leptoskit build --release` now reads `wasm-opt --version` before compiling and stops when the release is older than 110.
+
+The error names the version it found, why those releases corrupt table exports, the binaryen 132 leptoskit tests with, and the two ways out: install a supported binaryen, or set `bundle.wasm_opt = false`.
+
+Every path that runs `wasm-opt` — the web client's modules and a native guest — goes through the same check.
+
+A `--version` line with no release number is warned about once and accepted, so an unrecognized line cannot stop a build that would have worked.
+
+`leptoskit doctor` reports the binaryen it finds, and reports the same fix when it is too old.
 
 The [installation guide](https://leptoskit.dev/docs/guide/01-installation.html#binaryen) now states the minimum and tested versions, says that Debian bookworm and Ubuntu 24.04 ship binaryen 108, and has copy-paste Docker snippets that install binaryen 132 with SHA-256 checks for amd64 and arm64 on both Debian/Ubuntu and Alpine.
 
@@ -1259,11 +2616,17 @@ The [installation guide](https://leptoskit.dev/docs/guide/01-installation.html#b
 
 _Owner:_ Ifiok Jr. · _Introduced in:_ [b47bc2e](https://github.com/leptoskit/leptoskit/commit/b47bc2e41920c89e7382665a7fccab1c9508de9d) · _Last updated in:_ [0345a2b](https://github.com/leptoskit/leptoskit/commit/0345a2ba9c6a078d0c676584c2142cbab8ce1d89)
 
-Managed image configuration accepts a registry hostname with a numeric port and an image repository under that registry. Invalid ports, embedded credentials, paths in registry authorities, and tagged image repositories remain rejected.
+Managed image configuration accepts a registry hostname with a numeric port and an image repository under that registry.
 
-Verified image packaging accepts `--service <infra.name>` to include Kamal’s required service label in the independently pinned image configuration. Reusing an image checks the label along with the rest of that configuration.
+Invalid ports, embedded credentials, paths in registry authorities, and tagged image repositories remain rejected.
 
-Deployment accepts Docker’s null defaults for absent Podman `Cmd`, `OnBuild`, and `Volumes` inspection fields while still requiring the exact content-addressed image ID. Non-null changes remain rejected.
+Verified image packaging accepts `--service <infra.name>` to include Kamal’s required service label in the independently pinned image configuration.
+
+Reusing an image checks the label along with the rest of that configuration.
+
+Deployment accepts Docker’s null defaults for absent Podman `Cmd`, `OnBuild`, and `Volumes` inspection fields while still requiring the exact content-addressed image ID.
+
+Non-null changes remain rejected.
 
 ## [0.3.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.3.0) (2026-11-06)
 
@@ -1273,9 +2636,15 @@ Deployment accepts Docker’s null defaults for absent Podman `Cmd`, `OnBuild`, 
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #429](https://github.com/leptoskit/leptoskit/pull/429)
 
-`leptoskit_cli` is the `leptoskit` and `lk` command: scaffold a project with `new`, run every platform at once with `dev`, then `build`, `serve`, and `test`. It also writes routes, translations, and database migrations, generates sign-in screens and plugins, ships code push releases, uploads to the app and extension stores with `publish`, drives devices and simulators (also over MCP), and lints and formats the code.
+`leptoskit_cli` is the `leptoskit` and `lk` command: scaffold a project with `new`, run every platform at once with `dev`, then `build`, `serve`, and `test`.
 
-Deployment lives here too: `infra` manages OpenTofu infrastructure, `deploy` releases a commit or rolls back, `console` hosts or connects to the self-hosted deployment service, or pairs a worker with the hosted LeptosKit app, and `verify` reproduces backend builds and checks signed deployment policies. New projects resolve their development secrets through Monosecret, and `leptoskit dev --no-secrets` uses the existing environment. The binary is a thin wrapper over the library, so tooling can drive the same commands directly.
+It also writes routes, translations, and database migrations, generates sign-in screens and plugins, ships code push releases, uploads to the app and extension stores with `publish`, drives devices and simulators (also over MCP), and lints and formats the code.
+
+Deployment lives here too: `infra` manages OpenTofu infrastructure, `deploy` releases a commit or rolls back, `console` hosts or connects to the self-hosted deployment service, or pairs a worker with the hosted LeptosKit app, and `verify` reproduces backend builds and checks signed deployment policies.
+
+New projects resolve their development secrets through Monosecret, and `leptoskit dev --no-secrets` uses the existing environment.
+
+The binary is a thin wrapper over the library, so tooling can drive the same commands directly.
 
 ### Features
 
@@ -1283,9 +2652,17 @@ Deployment lives here too: `infra` manages OpenTofu infrastructure, `deploy` rel
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #506](https://github.com/leptoskit/leptoskit/pull/506)
 
-Set `native.experimental-rust-plugins = true` in `leptoskit.toml` to use the experimental pure-Rust `clipboard` and `haptics` plugins on iOS, macOS, and Android in place of their Swift and Kotlin versions. Without the setting, builds keep the Swift and Kotlin versions.
+Set `native.experimental-rust-plugins = true` in `leptoskit.toml` to use the experimental pure-Rust `clipboard` and `haptics` plugins on iOS, macOS, and Android in place of their Swift and Kotlin versions.
 
-A plugin of your own can do the same in its `[package.metadata.leptoskit.runtime]` tables. With `rust-context = true`, its factory receives a `leptoskit_bridge::AppContext`, whose `platform()` lends the host's native handles: the `JavaVM` and app `Context` on Android, and the on-screen view controller on iOS and macOS. With `rust-main-thread = true`, its calls run on the platform's UI thread, which UIKit, AppKit, and most Android UI APIs require (`App::install_main` installs such a plugin by hand). Mark a platform's registration `experimental = true` to use it only when the setting is on.
+Without the setting, builds keep the Swift and Kotlin versions.
+
+A plugin of your own can do the same in its `[package.metadata.leptoskit.runtime]` tables.
+
+With `rust-context = true`, its factory receives a `leptoskit_bridge::AppContext`, whose `platform()` lends the host's native handles: the `JavaVM` and app `Context` on Android, and the on-screen view controller on iOS and macOS.
+
+With `rust-main-thread = true`, its calls run on the platform's UI thread, which UIKit, AppKit, and most Android UI APIs require (`App::install_main` installs such a plugin by hand).
+
+Mark a platform's registration `experimental = true` to use it only when the setting is on.
 
 ### Fixes
 

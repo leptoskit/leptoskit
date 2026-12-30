@@ -1,13 +1,18 @@
 //! The device command surface: every action command builds the document it
 //! stands for, without needing a device attached.
 
+use leptoskit_cli::device::AppArgs;
 use leptoskit_cli::device::AppearanceArg;
 use leptoskit_cli::device::BrowserArg;
 use leptoskit_cli::device::DeviceCommand;
 use leptoskit_cli::device::DeviceKindArg;
 use leptoskit_cli::device::LocatorArgs;
 use leptoskit_cli::device::TargetArgs;
+use leptoskit_cli::device::TextArgs;
+use leptoskit_cli::device::ThenArgs;
 use leptoskit_cli::device::document;
+use leptoskit_testing::control::Locator;
+use leptoskit_testing::control::Point;
 use leptoskit_testing::control::Step;
 use leptoskit_testing::control::TargetKind;
 
@@ -22,6 +27,21 @@ fn target(kind: DeviceKindArg, device: Option<&str>) -> TargetArgs {
 		browser: None,
 		endpoint: None,
 		headful: false,
+		wait: None,
+	}
+}
+
+fn words(text: &str) -> TextArgs {
+	TextArgs {
+		words: Some(text.to_owned()),
+		text: None,
+	}
+}
+
+fn app(name: &str) -> AppArgs {
+	AppArgs {
+		name: Some(name.to_owned()),
+		identifier: None,
 	}
 }
 
@@ -36,6 +56,7 @@ fn web() -> TargetArgs {
 		browser: Some(BrowserArg::Firefox),
 		endpoint: None,
 		headful: true,
+		wait: None,
 	}
 }
 
@@ -46,6 +67,8 @@ fn every_action_command_builds_its_document() {
 			DeviceCommand::Screenshot {
 				target: target(DeviceKindArg::Android, Some("emulator-5554")),
 				label: "home".to_owned(),
+				path: None,
+				out: None,
 			},
 			"device_screenshot",
 			TargetKind::Android,
@@ -54,6 +77,8 @@ fn every_action_command_builds_its_document() {
 			DeviceCommand::Screenshot {
 				target: web(),
 				label: "page".to_owned(),
+				path: None,
+				out: None,
 			},
 			"screenshot",
 			TargetKind::Web,
@@ -65,6 +90,8 @@ fn every_action_command_builds_its_document() {
 					locator_text: Some("Go".to_owned()),
 					..Default::default()
 				},
+				at: None,
+				then: ThenArgs::default(),
 			},
 			"tap",
 			TargetKind::Web,
@@ -76,7 +103,8 @@ fn every_action_command_builds_its_document() {
 					locator_css: Some("#name".to_owned()),
 					..Default::default()
 				},
-				text: "hi".to_owned(),
+				text: words("hi"),
+				then: ThenArgs::default(),
 			},
 			"enter_text",
 			TargetKind::Web,
@@ -84,7 +112,8 @@ fn every_action_command_builds_its_document() {
 		(
 			DeviceCommand::TypeText {
 				target: web(),
-				text: "hi".to_owned(),
+				text: words("hi"),
+				then: ThenArgs::default(),
 			},
 			"type_text",
 			TargetKind::Web,
@@ -107,7 +136,7 @@ fn every_action_command_builds_its_document() {
 					locator_id: Some("title".to_owned()),
 					..Default::default()
 				},
-				text: "Welcome".to_owned(),
+				text: words("Welcome"),
 			},
 			"expect_text",
 			TargetKind::Web,
@@ -120,7 +149,8 @@ fn every_action_command_builds_its_document() {
 		(
 			DeviceCommand::StartApp {
 				target: target(DeviceKindArg::IosSimulator, Some("udid")),
-				identifier: "dev.app".to_owned(),
+				app: app("dev.app"),
+				then: ThenArgs::default(),
 			},
 			"start_app",
 			TargetKind::IosSimulator,
@@ -128,7 +158,7 @@ fn every_action_command_builds_its_document() {
 		(
 			DeviceCommand::StopApp {
 				target: target(DeviceKindArg::Android, Some("serial")),
-				identifier: "dev.app".to_owned(),
+				app: app("dev.app"),
 			},
 			"stop_app",
 			TargetKind::Android,
@@ -161,6 +191,7 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 				depth: Some(2),
 				unchanged_since: Some("0123456789ab".to_owned()),
 				driver: false,
+				show: false,
 				json: false,
 			},
 			"snapshot",
@@ -172,7 +203,10 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 				device: Some("serial".to_owned()),
 				remote: None,
 				local: false,
-				url: "https://example.com/?a=1&b=two".to_owned(),
+				app: None,
+				address: Some("https://example.com/?a=1&b=two".to_owned()),
+				url: None,
+				then: ThenArgs::default(),
 			},
 			"open_url",
 			TargetKind::Android,
@@ -180,7 +214,8 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 		(
 			DeviceCommand::Appearance {
 				target: target(DeviceKindArg::IosSimulator, Some("udid")),
-				mode: AppearanceArg::Dark,
+				colors: Some(AppearanceArg::Dark),
+				mode: None,
 			},
 			"set_appearance",
 			TargetKind::IosSimulator,
@@ -188,7 +223,7 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 		(
 			DeviceCommand::ClearAppData {
 				target: target(DeviceKindArg::Android, Some("serial")),
-				identifier: "dev.example.app".to_owned(),
+				app: app("dev.example.app"),
 			},
 			"clear_app_data",
 			TargetKind::Android,
@@ -200,6 +235,8 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 					locator_ref: Some("e3".to_owned()),
 					..Default::default()
 				},
+				at: None,
+				then: ThenArgs::default(),
 			},
 			"tap",
 			TargetKind::Android,
@@ -211,7 +248,8 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 					locator_ref: Some("@e2".to_owned()),
 					..Default::default()
 				},
-				text: "hello".to_owned(),
+				text: words("hello"),
+				then: ThenArgs::default(),
 			},
 			"enter_text",
 			TargetKind::Android,
@@ -238,21 +276,260 @@ fn web_targets_carry_their_browser_and_headful_choice() {
 }
 
 #[test]
-fn run_reads_documents_from_stdin_shape() {
-	// The parse itself is covered by the testing crate; here the reader must
-	// reject a file that does not exist.
-	let error = document(DeviceCommand::Run {
-		from: "leptoskit-no-such-journey.json".to_owned(),
-	})
+fn run_reads_a_file_with_only_its_steps() {
+	let path = std::env::temp_dir().join(format!("leptoskit-steps-{}.json", std::process::id()));
+	std::fs::write(
+		&path,
+		r#"[{"action": "tap", "locator": "Sign in"}, {"action": "snapshot"}]"#,
+	)
+	.unwrap();
+	let run = |file: String, target: TargetArgs| {
+		document(DeviceCommand::Run {
+			file,
+			from: None,
+			target,
+		})
+	};
+	let file = path.display().to_string();
+	let mut phone = target(DeviceKindArg::Android, Some("emulator-5554"));
+	phone.app = Some("dev.example.app".to_owned());
+	let built = run(file.clone(), phone).unwrap();
+	assert_eq!(built.target.device.as_deref(), Some("emulator-5554"));
+	assert_eq!(
+		built.target.application,
+		Some(leptoskit_testing::native::Application::Identifier(
+			"dev.example.app".to_owned()
+		))
+	);
+	let names: Vec<_> = built.steps.iter().map(Step::action_name).collect();
+	assert_eq!(names, ["tap", "snapshot"]);
+
+	let nowhere = TargetArgs {
+		kind: None,
+		..target(DeviceKindArg::Android, None)
+	};
+	let error = format!("{:#}", run(file, nowhere).unwrap_err());
+	assert!(error.contains("--device"), "{error}");
+	std::fs::remove_file(path).unwrap();
+
+	let missing = run(
+		"leptoskit-no-such-journey.json".to_owned(),
+		target(DeviceKindArg::Android, None),
+	)
 	.unwrap_err();
-	assert!(error.to_string().contains("reading"));
+	assert!(missing.to_string().contains("reading"), "{missing}");
+}
+
+#[test]
+fn run_options_win_over_the_files_target() {
+	let written = serde_json::json!({
+		"target": {
+			"kind": "ios_simulator",
+			"device": "A",
+			"remote": "studio",
+			"application": "dev.example.one",
+			"wait_seconds": 3,
+		},
+		"steps": [],
+	});
+	let none = leptoskit_testing::control::inventory::Inventory::empty();
+	let bare = TargetArgs {
+		kind: None,
+		..target(DeviceKindArg::Android, None)
+	};
+	let complete = leptoskit_cli::device::complete_document;
+	let kept = complete(written.clone(), &bare, &none).unwrap();
+	assert_eq!(kept.target.device.as_deref(), Some("A"));
+	assert_eq!(kept.target.remote.as_deref(), Some("studio"));
+
+	let other = target(DeviceKindArg::Android, Some("emulator-5554"));
+	let changed = complete(written, &other, &none).unwrap();
+	assert_eq!(changed.target.kind, TargetKind::Android);
+	assert_eq!(changed.target.device.as_deref(), Some("emulator-5554"));
+	assert_eq!(changed.target.remote, None);
+	assert_eq!(changed.target.wait_seconds, 3);
+}
+
+#[test]
+fn an_action_can_end_with_the_screen_and_take_a_point() {
+	let phone = || target(DeviceKindArg::IosSimulator, Some("udid"));
+	let tap = |element: Option<&str>, at: Option<Point>| {
+		document(DeviceCommand::Tap {
+			target: phone(),
+			locator: LocatorArgs {
+				element: element.map(str::to_owned),
+				..Default::default()
+			},
+			at,
+			then: ThenArgs { show: true },
+		})
+	};
+	let by_ref = tap(Some("@e3"), None).unwrap();
+	assert!(matches!(
+		&by_ref.steps[..],
+		[Step::Tap { locator: Locator::Ref(id) }, Step::Snapshot { .. }] if id == "@e3"
+	));
+	let by_text = tap(Some("Save"), None).unwrap();
+	assert!(matches!(
+		&by_text.steps[0],
+		Step::Tap { locator: Locator::Text(text) } if text == "Save"
+	));
+	let place = Point { x: 20, y: 40 };
+	let by_point = tap(None, Some(place)).unwrap();
+	assert!(matches!(by_point.steps[0], Step::TapPoint { x: 20, y: 40 }));
+	assert!(tap(Some("Save"), Some(place)).is_err());
+	let nowhere = tap(None, None).unwrap_err().to_string();
+	assert!(nowhere.contains("--at"), "{nowhere}");
+}
+
+#[test]
+fn every_new_step_has_its_command() {
+	use clap::Parser;
+
+	for (line, action) in [
+		("press-key cmd+a", "press_key"),
+		("scroll", "scroll"),
+		("scroll up --within @e2 --pages 1.5", "scroll"),
+		("scroll-to Bluetooth --direction down", "scroll_to"),
+		("swipe 10,20 30,40", "swipe"),
+		("swipe --from 10,20 --to 30,40", "swipe"),
+		("drag @e3 540,1000", "drag"),
+		("drag-and-drop Clock @e9 --hold 1200", "drag"),
+		("drag --from Clock --to 540,1000", "drag"),
+		("drag @e3 --after @e9", "drag"),
+		("drag --from @e3 --before Eggs", "drag"),
+		("hold Row --duration 900", "hold"),
+		("long-press --at 10,20", "long_press"),
+		("back", "back"),
+		("rotate landscape", "rotate"),
+		("tap Save", "tap"),
+		("tap --at 10,20", "tap_point"),
+		// Places on a Mac's screen that is to the left of the first, or above.
+		("tap --at -201,-730", "tap_point"),
+		("hold --at -10,20", "long_press"),
+		("swipe --from -10,20 --to -30,40", "swipe"),
+		("drag --from -5,5 --to -540,1000", "drag"),
+		("double-tap Notes", "double_tap"),
+		("double-click --at 10,20", "double_tap_point"),
+	] {
+		let words = ["lk", "device"].into_iter().chain(line.split(' ')).chain([
+			"--kind",
+			"ios-simulator",
+			"--device",
+			"udid",
+			"--show",
+		]);
+		let cli = leptoskit_cli::cli::Cli::try_parse_from(words)
+			.unwrap_or_else(|error| panic!("{line}: {error}"));
+		let leptoskit_cli::cli::Command::Device { command } = cli.command else {
+			panic!("{line}");
+		};
+		let built = document(command).unwrap_or_else(|error| panic!("{line}: {error}"));
+		let names: Vec<_> = built.steps.iter().map(Step::action_name).collect();
+		assert_eq!(names, [action, "snapshot"], "{line}");
+	}
+}
+
+#[test]
+fn a_drag_ends_in_one_place() {
+	use clap::Parser;
+
+	for (line, end) in [
+		("@e3 @e9", Some(serde_json::json!("@e9"))),
+		(
+			"@e3 --before Eggs",
+			Some(serde_json::json!({"before": "Eggs"})),
+		),
+		("@e3 --after @e9", Some(serde_json::json!({"after": "@e9"}))),
+		("@e3", None),
+		("--from @e3", None),
+		("@e3 @e9 --after @e9", None),
+	] {
+		let words = ["lk", "device", "drag", "--kind", "android", "--device", "x"];
+		let cli = leptoskit_cli::cli::Cli::try_parse_from(words.into_iter().chain(line.split(' ')))
+			.unwrap_or_else(|error| panic!("{line}: {error}"));
+		let leptoskit_cli::cli::Command::Device { command } = cli.command else {
+			panic!("{line}");
+		};
+		let built = document(command)
+			.map(|document| serde_json::to_value(&document.steps[0]).unwrap()["end"].clone());
+
+		match end {
+			Some(end) => assert_eq!(built.unwrap(), written(&end), "{line}"),
+			None => assert!(built.unwrap_err().to_string().contains("--after"), "{line}"),
+		}
+	}
+}
+
+/// The long form of an end of a drag.
+fn written(end: &serde_json::Value) -> serde_json::Value {
+	let end: leptoskit_testing::control::DragEnd = serde_json::from_value(end.clone()).unwrap();
+	serde_json::to_value(end).unwrap()
+}
+
+#[test]
+fn a_command_takes_its_value_with_or_without_the_option() {
+	use clap::Parser;
+
+	let steps = |line: &[&str]| {
+		let words = ["lk", "device"]
+			.iter()
+			.chain(line)
+			.chain(&["--kind", "android", "--device", "serial"]);
+		let cli = leptoskit_cli::cli::Cli::try_parse_from(words)
+			.unwrap_or_else(|error| panic!("{line:?}: {error}"));
+		let leptoskit_cli::cli::Command::Device { command } = cli.command else {
+			panic!("{line:?}");
+		};
+		let built = document(command).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+		serde_json::to_value(built.steps).unwrap()
+	};
+
+	for (plain, option) in [
+		(
+			&["enter-text", "Name", "Ada Lovelace"][..],
+			&["enter-text", "Name", "--text", "Ada Lovelace"][..],
+		),
+		(&["type-text", "Ada"], &["type-text", "--text", "Ada"]),
+		(
+			&["expect-text", "@e1", "Ada"],
+			&["expect-text", "--locator-ref", "@e1", "--text", "Ada"],
+		),
+		(
+			&["open-url", "https://example.com/?a=1"],
+			&["open-url", "--url", "https://example.com/?a=1"],
+		),
+		(&["appearance", "dark"], &["appearance", "--mode", "dark"]),
+		(
+			&["open", "com.example.app"],
+			&["launch", "--identifier", "com.example.app"],
+		),
+		(
+			&["start-app", "com.example.app"],
+			&["start-app", "--app", "com.example.app"],
+		),
+		(
+			&["stop-app", "com.example.app"],
+			&["stop-app", "--identifier", "com.example.app"],
+		),
+		(&["install", "app.apk"], &["install", "--path", "app.apk"]),
+	] {
+		assert_eq!(steps(plain), steps(option), "{plain:?}");
+	}
+
+	// Text that starts with a dash needs the option.
+	assert_eq!(
+		steps(&["enter-text", "Discount", "--text", "-5%"])[0]["text"],
+		"-5%"
+	);
 }
 
 #[test]
 fn install_open_and_sanity_build_documents() {
 	let install = document(DeviceCommand::Install {
 		target: target(DeviceKindArg::Android, Some("emulator-5554")),
-		path: "app.apk".to_owned(),
+		package: Some("app.apk".to_owned()),
+		path: None,
 	})
 	.unwrap();
 	assert_eq!(install.steps[0].action_name(), "install_app");
@@ -261,14 +538,16 @@ fn install_open_and_sanity_build_documents() {
 	open_target.app = Some("dev.example.app".to_owned());
 	let open = document(DeviceCommand::Open {
 		target: open_target,
-		identifier: None,
+		app: AppArgs::default(),
+		then: ThenArgs::default(),
 	})
 	.unwrap();
 	assert_eq!(open.steps[0].action_name(), "open_app");
 	assert!(
 		document(DeviceCommand::Open {
 			target: target(DeviceKindArg::Android, Some("emulator-5554")),
-			identifier: None,
+			app: AppArgs::default(),
+			then: ThenArgs::default(),
 		})
 		.is_err()
 	);
@@ -296,6 +575,7 @@ fn install_open_and_sanity_build_documents() {
 		pointer: false,
 	})
 	.unwrap();
+
 	assert!(
 		driven
 			.steps
@@ -420,6 +700,8 @@ fn run_executes_documents_and_prints_their_outcome() {
 			..web()
 		},
 		label: "journey".to_owned(),
+		path: None,
+		out: None,
 	})
 	.unwrap();
 	leptoskit_cli::device::execute(&built).unwrap();
@@ -576,18 +858,6 @@ fn commands_resolve_against_a_given_inventory() {
 }
 
 #[test]
-fn documents_read_from_any_reader() {
-	let document = leptoskit_cli::device::read_document_from(
-		std::io::Cursor::new(
-			br#"{"schema_version":1,"target":{"kind":"web","url":"https://example.com"},"steps":[]}"#,
-		),
-		"the pipe",
-	)
-	.unwrap();
-	assert_eq!(document.target.url.as_deref(), Some("https://example.com"));
-}
-
-#[test]
 fn every_kind_and_browser_argument_maps_to_its_target() {
 	use leptoskit_cli::device::BrowserArg;
 	use leptoskit_cli::device::DeviceKindArg;
@@ -634,6 +904,7 @@ fn resolving_without_any_target_names_the_mistake() {
 		browser: None,
 		endpoint: None,
 		headful: false,
+		wait: None,
 	}
 	.resolve()
 	.unwrap_err();
@@ -651,6 +922,8 @@ fn screenshots_of_desktop_targets_use_the_session_camera() {
 	let built = document(DeviceCommand::Screenshot {
 		target: target(DeviceKindArg::Macos, None),
 		label: "window".to_owned(),
+		path: None,
+		out: None,
 	})
 	.unwrap();
 	assert!(matches!(built.steps[0], Step::Screenshot { .. }));
@@ -662,6 +935,7 @@ fn the_cli_dispatch_reaches_the_device_section() {
 	use leptoskit_cli::cli::Command;
 	leptoskit_cli::cli::run(Cli {
 		app_target: None,
+		flavor: None,
 		command: Command::Device {
 			command: DeviceCommand::List {
 				json: true,
@@ -671,6 +945,317 @@ fn the_cli_dispatch_reaches_the_device_section() {
 		},
 	})
 	.unwrap();
+}
+
+/// Puts an `adb` in this directory that lists one emulator and answers
+/// everything else with `script`. Returns a `PATH` that finds it first.
+#[cfg(unix)]
+fn with_fake_adb(directory: &std::path::Path, script: &str) -> String {
+	let script = format!(
+		"if [ \"$1\" = devices ]; then\n\
+		   printf 'List of devices attached\\nemulator-5554 device model:Test\\n'\n\
+		   exit 0\n\
+		 fi\n\
+		 {script}"
+	);
+	with_fake(directory, "adb", &script)
+}
+
+/// Puts a `tool` in this directory that runs `script`. Returns a `PATH` that
+/// finds it first.
+#[cfg(unix)]
+fn with_fake(directory: &std::path::Path, tool: &str, script: &str) -> String {
+	// The launcher runs the script beside it. Starting a file this test had just
+	// written fails now and then: see the launcher.
+	std::os::unix::fs::symlink(
+		concat!(
+			env!("CARGO_MANIFEST_DIR"),
+			"/tests/fixtures/fake_launcher.sh"
+		),
+		directory.join(tool),
+	)
+	.unwrap();
+	std::fs::write(directory.join(format!("{tool}.sh")), script).unwrap();
+
+	format!(
+		"{}:{}",
+		directory.display(),
+		std::env::var("PATH").unwrap_or_default()
+	)
+}
+
+/// Types "Zoë" into a Mac app, with a stand-in for the process that keeps the
+/// clipboard. Returns what that was told, and what the command said.
+#[cfg(unix)]
+fn type_zoe(taken: &str, replies: Vec<(&'static str, serde_json::Value)>) -> (String, String) {
+	let temp = tempfile::tempdir().unwrap();
+	let path = with_fake(
+		temp.path(),
+		"osascript",
+		&format!(
+			"cd '{}'\n\
+			 while read -r line; do echo \"$line\" >> told; echo ready; {taken}; done\n\
+			 echo 'gave it back' >> told\n",
+			temp.path().display()
+		),
+	);
+	let mut all = vec![
+		("GET /status ", serde_json::json!({ "ready": true })),
+		("POST /session ", serde_json::json!({ "sessionId": "s" })),
+		("POST /session/s/timeouts ", serde_json::Value::Null),
+		// The driver reads the clipboard that the stand-in keeps.
+		("/execute/sync ", serde_json::json!("bGVwdG9za2l0")),
+		("POST /session/s/actions ", serde_json::Value::Null),
+	];
+	all.extend(replies);
+	all.push(("DELETE /session/s ", serde_json::Value::Null));
+
+	let ran = std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+		.current_dir(temp.path())
+		.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+		.env("PATH", path)
+		.args(["device", "type-text", "Zoë", "--kind", "macos", "--app"])
+		.args(["com.apple.TextEdit", "--endpoint", &fake_driver(all)])
+		.output()
+		.unwrap();
+	let said = [ran.stdout, ran.stderr].concat();
+
+	(
+		std::fs::read_to_string(temp.path().join("told")).unwrap(),
+		String::from_utf8_lossy(&said).into_owned(),
+	)
+}
+
+/// An app that is busy pastes late, and must not find there what the person had
+/// copied.
+#[cfg(unix)]
+#[test]
+fn the_clipboard_of_a_mac_is_given_back_once_the_app_has_pasted() {
+	let (told, said) = type_zoe("echo taken", Vec::new());
+	assert_eq!(told, "bGVwdG9za2l0\nWm/Dqw==\ngave it back\n", "{said}");
+	assert!(said.contains("\"passed\": true"), "{said}");
+
+	let answers = ("GET /session/s/source ", serde_json::json!("<App/>"));
+	let (told, said) = type_zoe("true", vec![answers]);
+	assert!(told.ends_with("gave it back\n"), "{told}");
+	assert!(said.contains("nothing pasted the text"), "{said}");
+
+	let (told, said) = type_zoe("true", Vec::new());
+	assert!(!told.contains("gave it back"), "{told}");
+	assert!(said.contains("not on the clipboard any more"), "{said}");
+}
+
+/// A Mac behind a remote knows its apps by name, and starts only what it has.
+#[cfg(unix)]
+#[test]
+fn an_app_of_a_mac_far_away_goes_by_its_name() {
+	let temp = tempfile::tempdir().unwrap();
+	let lk = |arguments: &[&str]| {
+		let ran = std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+			.current_dir(temp.path())
+			.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+			.env("PATH", format!("{}:/usr/bin:/bin", temp.path().display()))
+			.args(["device"])
+			.args(arguments)
+			.output()
+			.unwrap();
+		String::from_utf8([ran.stdout, ran.stderr].concat()).unwrap()
+	};
+	// The command comes last, behind the name of the host.
+	let run_last = "for command; do :; done; exec /bin/sh -c \"$command\"";
+	with_fake(temp.path(), "ssh", run_last);
+	with_fake(
+		temp.path(),
+		"osascript",
+		"printf 'com.apple.Notes\\tNotes\\ncom.google.Chrome\\tGoogle Chrome\\n'",
+	);
+	let opened = temp.path().join("opened");
+	with_fake(
+		temp.path(),
+		"open",
+		&format!("echo \"$@\" >> '{}'", opened.display()),
+	);
+	lk(&["remote", "add", "lab", "ssh://stubhost"]);
+	let there = ["--kind", "macos", "--remote", "lab"];
+
+	let said = lk(&[&["apps"], &there[..]].concat());
+	assert!(said.contains("Google Chrome  com.google.Chrome"), "{said}");
+
+	lk(&[&["open", "chrome"], &there[..]].concat());
+	let said = lk(&[&["open", "Paint"], &there[..]].concat());
+	assert!(said.contains("no app here is called"), "{said}");
+	assert_eq!(
+		std::fs::read_to_string(opened).unwrap(),
+		"-b com.google.Chrome\n"
+	);
+
+	// The commands after it are for that app.
+	let kept = std::fs::read_dir(temp.path().join("target/leptoskit-control/refs"))
+		.unwrap()
+		.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+		.collect::<Vec<_>>();
+	assert_eq!(
+		kept,
+		[r#"{"kind":"identifier","value":"com.google.Chrome"}"#]
+	);
+}
+
+/// Chrome hides a page from Android, but answers over its debugging socket.
+#[cfg(unix)]
+#[test]
+fn cli_snapshot_asks_a_page_that_its_browser_hides() {
+	use std::process::Command;
+
+	let screen = r#"<hierarchy rotation="0" width="1080" height="2400"><node class="android.widget.FrameLayout" package="com.android.chrome" bounds="[0,0][1080,2400]"><node class="android.widget.FrameLayout" package="com.android.chrome" content-desc="Web View" focusable="true" bounds="[0,100][1080,2400]" hidden-page="true" devtools="chrome_devtools_remote" /><node class="android.widget.EditText" text="shop.test/cart" resource-id="com.android.chrome:id/url_bar" bounds="[0,100][1080,260]" /></node></hierarchy>"#;
+	let tabs = serde_json::json!([
+		{ "type": "page", "title": "News", "url": "https://news.test/" },
+		{
+			"type": "page",
+			"title": "Cart",
+			"url": "https://shop.test/cart",
+			"webSocketDebuggerUrl": "ws://localhost/devtools/page/7",
+		},
+	])
+	.to_string();
+	// The page is asked until it says the same thing twice.
+	let answers = [1, 2].map(|id| {
+		let answer = serde_json::json!({ "id": id, "result": { "result": { "value": {
+			"title": "Cart", "ready": true, "width": 1080, "height": 2140, "scrollable": false,
+			"elements": [[0, [40, 40, 500, 140], {
+				"class": "android.widget.CheckBox", "text": "Gift wrap", "clickable": true,
+				"checkable": true, "checked": "true", "enabled": true,
+			}]],
+		} } } })
+		.to_string();
+		let size = u16::try_from(answer.len()).unwrap().to_be_bytes();
+		[&[0x81, 126], &size[..], answer.as_bytes()].concat()
+	});
+
+	let temp = tempfile::tempdir().unwrap();
+	std::fs::write(temp.path().join("screen"), screen).unwrap();
+	std::fs::write(temp.path().join("tabs"), &tabs).unwrap();
+	std::fs::write(temp.path().join("answers"), answers.concat()).unwrap();
+	let path = with_fake_adb(
+		temp.path(),
+		&format!(
+			"cd '{}'\n\
+			 case \"$*\" in\n\
+			   *'leptoskit.Screen tree'*) cat screen;;\n\
+			   *' raw localabstract:chrome_devtools_remote')\n\
+			     read -r asked\n\
+			     case \"$asked\" in\n\
+			       'GET /json/list '*) printf 'HTTP/1.1 200 OK\\r\\nContent-Length:{}\\r\\n\\r\\n'; cat tabs;;\n\
+			       'GET /devtools/page/7 '*) printf 'HTTP/1.1 101 Switching\\r\\n\\r\\n'; cat answers;;\n\
+			     esac\n\
+			     cat > /dev/null;;\n\
+			   *) exit 1;;\n\
+			 esac\n",
+			temp.path().display(),
+			tabs.len()
+		),
+	);
+
+	let ran = Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+		.current_dir(temp.path())
+		.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+		.env("PATH", &path)
+		.env_remove("ANDROID_HOME")
+		.env_remove("ANDROID_SDK_ROOT")
+		.args(["device", "snapshot", "--device", "emulator-5554"])
+		.output()
+		.unwrap();
+	let printed = String::from_utf8_lossy(&ran.stdout);
+
+	assert!(ran.status.success(), "{ran:?}");
+	assert!(printed.contains("webview \"Cart\""), "{printed}");
+	assert!(
+		printed.contains("checkbox \"Gift wrap\" checked"),
+		"{printed}"
+	);
+}
+
+/// On a Mac the other tools can take 20 seconds to list what they know.
+#[cfg(unix)]
+#[test]
+fn cli_asks_only_adb_about_a_device_that_adb_knows() {
+	use std::process::Command;
+
+	let temp = tempfile::tempdir().unwrap();
+	let asked = temp.path().join("asked");
+	let slow = format!("echo \"$0 $*\" >> '{}'\n", asked.display());
+	let answer = "case \"$*\" in *'wm size'*) echo 'Physical size: 1080x2400';; esac\n";
+	let path = with_fake_adb(temp.path(), answer);
+
+	for tool in ["emulator", "xcrun"] {
+		with_fake(temp.path(), tool, &slow);
+	}
+
+	let ran = Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+		.current_dir(temp.path())
+		.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+		.env("PATH", &path)
+		.env_remove("ANDROID_HOME")
+		.env_remove("ANDROID_SDK_ROOT")
+		.args(["device", "tap", "--at", "540,300"])
+		.args(["--device", "emulator-5554"])
+		.output()
+		.unwrap();
+
+	assert!(ran.status.success(), "{ran:?}");
+	assert_eq!(std::fs::read_to_string(&asked).unwrap_or_default(), "");
+}
+
+/// Gestures on an Android device need no app, and no driver.
+#[cfg(unix)]
+#[test]
+fn cli_gestures_on_android_go_through_adb_alone() {
+	use std::process::Command;
+
+	let temp = tempfile::tempdir().unwrap();
+	let calls = temp.path().join("calls");
+	let path = with_fake_adb(
+		temp.path(),
+		&format!(
+			"case \"$*\" in *'wm size'*) echo 'Physical size: 1080x2400';; esac\n\
+			 echo \"$@\" >> '{}'\n",
+			calls.display()
+		),
+	);
+
+	for (arguments, sent) in [
+		(
+			&["swipe", "540,1900", "540,600"][..],
+			"input swipe 540 1900 540 600",
+		),
+		(
+			&["drag", "416,477", "540,1000"],
+			"input motionevent DOWN 416 477",
+		),
+		(&["tap", "--at", "540,300"], "input tap 540 300"),
+		(
+			&["double-tap", "--at", "540,300"],
+			"input tap 540 300 && sleep 0.080 && input tap 540 300",
+		),
+		(&["hold", "--at", "540,300"], "input swipe 540 300 540 300"),
+	] {
+		std::fs::write(&calls, "").unwrap();
+		let ran = Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+			.current_dir(temp.path())
+			.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+			.env("PATH", &path)
+			// The adb of an installed SDK goes before the one on the PATH.
+			.env_remove("ANDROID_HOME")
+			.env_remove("ANDROID_SDK_ROOT")
+			.arg("device")
+			.args(arguments)
+			.args(["--device", "emulator-5554"])
+			.output()
+			.unwrap();
+		let calls = std::fs::read_to_string(&calls).unwrap();
+
+		assert!(ran.status.success(), "{arguments:?}: {ran:?}");
+		assert!(calls.contains(sent), "{arguments:?} sent {calls}");
+	}
 }
 
 #[cfg(unix)]

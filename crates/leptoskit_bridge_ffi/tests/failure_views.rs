@@ -70,19 +70,19 @@ fn luminance(argb: u32) -> f64 {
 
 #[test]
 fn every_android_failure_message_is_a_native_failure_view() {
-	let mut descriptions = Vec::new();
+	let mut names = Vec::new();
 
 	for (name, source) in kotlin_sources() {
 		for line in source.lines() {
 			if line.contains("\"leptoskit-error\"") {
-				descriptions.push(format!("{name}: {}", line.trim()));
+				names.push(format!("{name}: {}", line.trim()));
 			}
 		}
 	}
 
 	assert_eq!(
-		descriptions,
-		["LeptosKitView.kt: const val DESCRIPTION = \"leptoskit-error\"".to_owned()],
+		names,
+		["LeptosKitView.kt: const val ID = \"leptoskit-error\"".to_owned()],
 		"build failure messages with NativeFailureView.create, not a TextView of their own"
 	);
 }
@@ -100,6 +100,7 @@ fn the_failure_view_brings_its_own_readable_colors_and_fills_the_app() {
 		for required in [
 			"setTextColor(TEXT)",
 			"setBackgroundColor(BACKGROUND)",
+			"accessibilityDelegate = Identified",
 			"FrameLayout.LayoutParams.MATCH_PARENT,\n                    \
 			 FrameLayout.LayoutParams.MATCH_PARENT,",
 		] {
@@ -108,6 +109,11 @@ fn the_failure_view_brings_its_own_readable_colors_and_fills_the_app() {
 				"NativeFailureView lacks `{required}`"
 			);
 		}
+
+		assert!(
+			!view.contains("contentDescription ="),
+			"TalkBack says a contentDescription instead of the message"
+		);
 
 		let (text, background) = (color(&view, "TEXT"), color(&view, "BACKGROUND"));
 		assert_eq!(text >> 24, 0xFF, "the text is opaque");

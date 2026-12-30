@@ -144,6 +144,7 @@ impl ConnectAi {
 			.unwrap_or_else(|| "Connect AI Assistants".to_owned());
 
 		let mut registry = ProviderCardRegistry::with_builtins(&endpoint, &slug);
+
 		if let Some(customizer) = &self.customizer {
 			customizer(&mut registry);
 		}
@@ -197,6 +198,7 @@ impl ConnectAi {
 								if let Some(cb) = &copy_endpoint_cb {
 									cb(endpoint_for_copy.clone());
 								}
+
 								copied_label.set(Some("endpoint".to_owned()));
 							}),
 					),
@@ -236,6 +238,7 @@ fn render_deeplink_action(
 
 	if let Some(handler) = on_open_url {
 		let target = url.to_owned();
+
 		return Button(label)
 			.class(button_class)
 			.on_press(move || handler(target.clone()));
@@ -295,6 +298,7 @@ fn render_provider_card(
 				} else {
 					Some(toggle_id.clone())
 				};
+
 				expanded.set(next);
 			}),
 	);
@@ -352,6 +356,7 @@ fn render_card_details(
 						if let Some(cb) = &on_copy {
 							cb(cmd_for_copy.clone());
 						}
+
 						copied_label.set(Some(copy_key.clone()));
 					}),
 			)

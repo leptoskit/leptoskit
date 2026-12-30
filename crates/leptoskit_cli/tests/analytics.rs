@@ -183,6 +183,7 @@ fn an_app_installs_analytics_records_an_event_and_reads_it_back() {
 			 leptoskit::server::axum::routing::get(analytics_round_trip));"
 		),
 	);
+
 	let source = std::fs::read_to_string(&main).expect("read src/main.rs");
 	std::fs::write(&main, format!("{source}{ROUND_TRIP}")).expect("write src/main.rs");
 

@@ -164,6 +164,7 @@ fn Tab(
 	} else {
 		colors.muted
 	};
+
 	let icon = Vector(ViewBox::new(0.0, 0.0, 24.0, 24.0).expect("valid icon bounds"))
 		.path(
 			VectorPath::new(PathData::parse(path).expect("valid icon path")).stroke(

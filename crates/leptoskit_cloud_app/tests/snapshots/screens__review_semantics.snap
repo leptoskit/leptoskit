@@ -1,0 +1,13 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: desktop.semantics()
+---
+main
+  link "LeptosKit Cloud: your projects"
+  button "Switch to dark appearance"
+  heading(1) "Open this review?"
+  text "Someone is showing a change to an app, before and after, from their own computer. You can use both versions and say what should be different."
+  text "It opens for the person who shares it, and for everyone who may deploy web in\u{a0}acme."
+  text "You're signed in as ana@example.com. The review learns that it's you."
+  button "Open the review"
+  button "Sign out"

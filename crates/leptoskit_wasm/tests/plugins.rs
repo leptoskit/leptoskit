@@ -466,6 +466,22 @@ fn plugin_payload_copies_consume_fuel() {
 	assert!(matches!(error, WasmError::OutOfFuel), "{error}");
 }
 
+fn register_rollout(host: &mut WasmHost<HeadlessBackend>, last: u32) -> leptoskit_bridge::PluginId {
+	let methods = (0..=last).map(MethodId);
+	let plugin = host
+		.plugins()
+		.register("leptoskit.rollout", methods.clone())
+		.unwrap();
+
+	for method in methods {
+		host.plugins().grant(plugin, method, true).unwrap();
+	}
+
+	plugin
+}
+
+/// Drive the same compiled guest against missing, pre-receipt and current hosts.
+/// Every response resumes exactly one step so an implicit fallback fails the next assertion.
 #[test]
 fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 	let Some(wasm) = common::load_guest_fixture(common::GuestFixture {
@@ -492,15 +508,15 @@ fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 	assert_eq!(result.plugin, probe);
 	assert_eq!(result.payload.as_ref(), b"missing");
 
+	let (mut older, probe) = new_host();
+	register_rollout(&mut older, 4);
+	older.start(100.0, 100.0).unwrap();
+	let result = older.plugins().next_request().unwrap();
+	assert_eq!(result.plugin, probe);
+	assert_eq!(result.payload.as_ref(), b"older");
+
 	let (mut host, probe) = new_host();
-	let methods = [0, 1, 2, 3, 4].map(MethodId);
-	let rollout = host
-		.plugins()
-		.register("leptoskit.rollout", methods)
-		.unwrap();
-	for method in methods {
-		host.plugins().grant(rollout, method, true).unwrap();
-	}
+	let rollout = register_rollout(&mut host, 6);
 	host.start(100.0, 100.0).unwrap();
 	let resume = |host: &mut WasmHost<HeadlessBackend>, id, reply| {
 		host.plugins().complete(id, reply).unwrap();
@@ -515,6 +531,21 @@ fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 		assert_eq!(request.payload.as_ref(), bytes);
 		request.id
 	};
+	let empty = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+	let receipt = b"0123456789abcdef0123456789abcdef";
+
+	for reply in [
+		Bytes::from_static(&[0]),
+		Bytes::from([empty.as_slice(), b"malformed"].concat()),
+		Bytes::from([empty.as_slice(), receipt].concat()),
+	] {
+		let id = next(&mut host, rollout, 5, &[0]);
+		resume(&mut host, id, Ok(reply));
+	}
+
+	let id = next(&mut host, rollout, 6, &[&[1][..], receipt].concat());
+	resume(&mut host, id, Ok(Bytes::copy_from_slice(&empty)));
+
 	let denied = [1, 7, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 	for reply in [
 		Ok(Bytes::from_static(&[0])),
@@ -530,8 +561,8 @@ fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 	let cancelled = next(&mut host, rollout, 1, &[1, 1, 1]);
 	let barrier = next(&mut host, probe, 0, b"cancel");
 	resume(&mut host, barrier, Ok(Bytes::new()));
+
 	assert_eq!(host.plugins().next_cancelled(), Some(cancelled));
-	let empty = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 	let granted = Bytes::from([empty.as_slice(), b"old"].concat());
 	assert_eq!(
 		host.plugins().complete(cancelled, Ok(granted)),
@@ -565,4 +596,85 @@ fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 	resume(&mut host, passed, Ok(Bytes::new()));
 	assert!(host.plugins().next_request().is_none());
 	assert_eq!(host.plugins().buffered_bytes(), 0);
+}
+
+#[test]
+fn plugin_policy_enforces_allowlist_and_persists_across_replace_guest() {
+	use leptoskit_wasm::PluginPolicy;
+
+	// Guest attempts:
+	// 1. resolve("secret") -> must fail with PermissionDenied (-3) even though registered!
+	// 2. resolve("echo")   -> must succeed (>= 0)
+	// 3. submit(echo, method=99) -> must fail with PermissionDenied (-3) even though granted!
+	// 4. submit(echo, method=7)  -> must succeed (>= 0)
+	let module = r#"(module
+		(import "leptoskit_plugins_v1" "resolve" (func $resolve (param i32 i32) (result i64)))
+		(import "leptoskit_plugins_v1" "submit" (func $submit (param i32 i32 i32 i32) (result i64)))
+		(memory (export "memory") 1)
+		(data (i32.const 0) "secretechohello")
+		(global $echo (mut i32) (i32.const 0))
+		(func (export "leptoskit_main")
+			;; "secret" (0..6) must be PermissionDenied = -(2) - 1 = -3
+			(if (i64.ne (call $resolve (i32.const 0) (i32.const 6)) (i64.const -3))
+				(then unreachable))
+			;; "echo" (6..10) must resolve
+			(global.set $echo (i32.wrap_i64 (call $resolve (i32.const 6) (i32.const 4))))
+			(if (i32.lt_s (global.get $echo) (i32.const 0))
+				(then unreachable))
+			;; method 99 is NOT in policy's allowed_methods -> PermissionDenied (-3)
+			(if (i64.ne
+				(call $submit (global.get $echo) (i32.const 99) (i32.const 10) (i32.const 5))
+				(i64.const -3))
+				(then unreachable))
+			;; method 7 IS allowed -> positive call id
+			(if (i64.lt_s
+				(call $submit (global.get $echo) (i32.const 7) (i32.const 10) (i32.const 5))
+				(i64.const 0))
+				(then unreachable)))
+		(func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32) i32.const 0)
+	)"#;
+
+	let mut host = WasmHost::headless(module.as_bytes()).unwrap();
+	let policy = PluginPolicy::deny_all().with_methods("echo", [7]);
+	host.set_plugin_policy(Some(policy.clone()));
+	assert_eq!(host.plugin_policy(), Some(&policy));
+
+	let secret = host.plugins().register("secret", [MethodId(1)]).unwrap();
+	host.plugins().grant(secret, MethodId(1), true).unwrap();
+	let echo = host
+		.plugins()
+		.register("echo", [ECHO_METHOD, MethodId(99)])
+		.unwrap();
+	host.plugins().grant(echo, ECHO_METHOD, true).unwrap();
+	host.plugins().grant(echo, MethodId(99), true).unwrap();
+
+	host.start(100.0, 100.0).unwrap();
+	let req = host
+		.plugins()
+		.next_request()
+		.expect("allowed method queued");
+	assert_eq!(req.method, ECHO_METHOD);
+	assert_eq!(req.payload.as_ref(), b"hello");
+	assert!(host.plugins().next_request().is_none());
+
+	// Replacing the guest preserves the host-owned PluginPolicy automatically.
+	host.replace_guest(module.as_bytes()).unwrap();
+	assert_eq!(host.plugin_policy(), Some(&policy));
+
+	let secret2 = host.plugins().register("secret", [MethodId(1)]).unwrap();
+	host.plugins().grant(secret2, MethodId(1), true).unwrap();
+	let echo2 = host
+		.plugins()
+		.register("echo", [ECHO_METHOD, MethodId(99)])
+		.unwrap();
+	host.plugins().grant(echo2, ECHO_METHOD, true).unwrap();
+	host.plugins().grant(echo2, MethodId(99), true).unwrap();
+
+	host.start(100.0, 100.0).unwrap();
+	let req2 = host
+		.plugins()
+		.next_request()
+		.expect("allowed method queued after replace_guest");
+	assert_eq!(req2.method, ECHO_METHOD);
+	assert!(host.plugins().next_request().is_none());
 }

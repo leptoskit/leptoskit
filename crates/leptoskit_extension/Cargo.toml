@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_extension"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 categories = ["web-programming", "wasm", "gui"]
 edition.workspace = true
@@ -14,6 +14,7 @@ description = "Browser extensions for leptoskit apps: the surfaces' runtime and 
 
 [dependencies]
 futures = { workspace = true }
+leptoskit_codepush = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

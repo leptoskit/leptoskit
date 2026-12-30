@@ -43,7 +43,7 @@ The host owns native tray resources and returns opaque IDs. `remove` purges the 
 
 Events use a fixed 64-slot queue. Adjacent pointer moves for the same icon coalesce; click order is preserved. Full queues drop new events and report `lost`; consumers must not assume press/release pairs remain complete after loss. Wakeups coalesce until drain. IDs are never reused, including across successive host owners. Native resources are capped at 16 icons on macOS/Windows and one on Linux. The Linux cap avoids competing upstream menu-change watcher receivers.
 
-Menus are optional `Rc<leptoskit_plugin_menu::DesktopMenu>` owners. The tray retains the wrapper, preserving native items and ID mappings. Menu activation uses that crate's separate bounded event channel, which the application installs explicitly. The tray does not replace or steal muda's menu callback. Call `set_menu` to replace/remove a menu; item updates use the menu wrapper. A retained external menu remains usable after its tray is removed.
+Menus are optional `Rc<leptoskit_plugin_menu::DesktopMenu>` owners. The tray retains the wrapper, preserving native items and ID mappings. Menu activation uses that crate's separate bounded event channel, which the application installs explicitly. The tray does not replace or steal muda's menu callback. Call `set_menu` to replace/remove a menu, and `set_menu_on_left_click(id, false)` to open it on a right click only, when a left click shows something else; item updates use the menu wrapper. A retained external menu remains usable after its tray is removed.
 
 Platform contracts:
 

@@ -79,7 +79,9 @@ class CameraPlugin(
         payload: ByteBuffer,
     ): ByteArray {
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         if (method !in methods) throw PluginException(PluginException.UNAVAILABLE)
+
         return when (method) {
             0 -> {
                 create(CameraWire.create(payload))
@@ -110,10 +112,12 @@ class CameraPlugin(
     override fun close() {
         closed = true
         ArrayList(sessions.keys).forEach { releaseQuiet(it) }
+
         if (NativeCameraBinding.attach != null) {
             NativeCameraBinding.attach = null
             NativeCameraBinding.detach = null
         }
+
         provider = null
     }
 
@@ -126,7 +130,9 @@ class CameraPlugin(
             } else {
                 CameraSelector.DEFAULT_FRONT_CAMERA
             }
+
         val preview = Preview.Builder().build()
+
         val imageCapture =
             ImageCapture
                 .Builder()
@@ -138,6 +144,7 @@ class CameraPlugin(
         val id = nextId
         nextId = if (nextId == Int.MAX_VALUE) 1 else nextId + 1
         sessions[id] = Session(facing, camera, imageCapture, preview)
+
         return CameraWire.sessionId(id)
     }
 
@@ -146,6 +153,7 @@ class CameraPlugin(
         enabled: Boolean,
     ) {
         val session = sessions[id] ?: throw PluginException(PluginException.INVALID_ARGUMENT)
+
         if (!session.torchAvailable) throw PluginException(PluginException.UNAVAILABLE)
         session.camera?.cameraControl?.enableTorch(enabled)
         session.torchOn = enabled
@@ -158,9 +166,11 @@ class CameraPlugin(
         requireCameraPermission()
         val session = sessions[id] ?: throw PluginException(PluginException.INVALID_ARGUMENT)
         val bytes = captureJpeg(session.imageCapture)
+
         if (bytes.size > (maxBytes.toLong() and 0xFFFF_FFFFL)) {
             throw PluginException(PluginException.TOO_LARGE)
         }
+
         val file = File(appContext.cacheDir, "leptoskit-camera-${System.nanoTime()}.jpg")
         file.parentFile?.mkdirs()
         file.writeBytes(bytes)
@@ -197,9 +207,11 @@ class CameraPlugin(
             (view.parent as? ViewGroup)?.removeView(view)
         }
         sessions.remove(id)?.let { session ->
+
             if (session.torchOn && session.torchAvailable) {
                 session.camera?.cameraControl?.enableTorch(false)
             }
+
             session.active = false
             session.camera = null
         }
@@ -211,6 +223,7 @@ class CameraPlugin(
         val granted =
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
+
         if (!granted) throw PluginException(PluginException.PERMISSION_DENIED)
     }
 
@@ -255,10 +268,13 @@ class CameraPlugin(
                 done.countDown()
             }
         }
+
         if (!done.await(10, TimeUnit.SECONDS)) {
             throw PluginException(PluginException.UNAVAILABLE)
         }
+
         error.get()?.let { throw PluginException(PluginException.UNAVAILABLE, it) }
+
         return result.get()
     }
 
@@ -292,6 +308,7 @@ class CameraPlugin(
         val buffer = image.planes[0].buffer
         val bytes = ByteArray(buffer.remaining())
         buffer.get(bytes)
+
         if (image.format == ImageFormat.JPEG) return bytes
         // Fallback for YUV preview buffers when JPEG is unavailable.
         val yuv =
@@ -304,15 +321,18 @@ class CameraPlugin(
             )
         val out = ByteArrayOutputStream()
         yuv.compressToJpeg(Rect(0, 0, image.width, image.height), 90, out)
+
         return out.toByteArray()
     }
 
     private fun lifecycleOwner(): LifecycleOwner {
         var current: Context? = hostContext
+
         while (current is ContextWrapper) {
             if (current is LifecycleOwner) return current
             current = current.baseContext
         }
+
         throw PluginException(PluginException.UNAVAILABLE)
     }
 
@@ -323,6 +343,7 @@ class CameraPlugin(
         val session = sessions[id] ?: return
         handler.post {
             val existing = surfaces[id]
+
             if (existing?.parent === frame) return@post
             (existing?.parent as? ViewGroup)?.removeView(existing)
             val view =
@@ -346,6 +367,7 @@ class CameraPlugin(
             val child = frame.getChildAt(0) as? PreviewView ?: return@post
             val id = surfaces.entries.firstOrNull { it.value === child }?.key
             frame.removeAllViews()
+
             if (id != null) {
                 sessions[id]?.preview?.setSurfaceProvider(null)
                 surfaces.remove(id)

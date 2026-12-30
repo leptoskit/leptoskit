@@ -7,6 +7,7 @@ on:
       - "crates/leptoskit_cloud/**"
       - "crates/leptoskit_cloud_app/**"
       - "crates/leptoskit_cloud_notifications/**"
+      - "crates/leptoskit_cloud_platform/**"
       - "crates/leptoskit_cloud_runtime/**"
       - "crates/leptoskit_cloud_worker/**"
       - "crates/leptoskit_config/**"
@@ -21,6 +22,7 @@ on:
       - ".github/workflows/cloud-images.yml"
       - "setup/scripts/cloud_images_*.sh"
       - "setup/scripts/cloud_builder_smoke.sh"
+      - "setup/scripts/cloud_candidate_browser_smoke.*"
   pull_request:
     paths:
       - "crates/leptoskit_cloud_app/Dockerfile"
@@ -29,6 +31,7 @@ on:
       - ".github/workflows/cloud-images.yml"
       - "setup/scripts/cloud_images_*.sh"
       - "setup/scripts/cloud_builder_smoke.sh"
+      - "crates/leptoskit_cloud_app/tests/console_image_*.mjs"
   workflow_dispatch:
     inputs:
       platforms:
@@ -382,7 +385,12 @@ jobs:
 
           # Rehearsals build exactly like a release and skip every registry write.
           if [ "${PUBLISH}" != "true" ]; then
-            docker buildx build "${build_args[@]}" .
+            if [ "${IMAGE_NAME}-${ARCH}" = "leptoskit-cloud-control-amd64" ]; then
+              docker buildx build "${build_args[@]}" --load --tag cloud-console-smoke .
+              echo "console_image=$(docker image inspect --format '{{.Id}}' cloud-console-smoke)" >> "$GITHUB_OUTPUT"
+            else
+              docker buildx build "${build_args[@]}" .
+            fi
             smoke_builder
             echo "built=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -403,6 +411,24 @@ jobs:
             || fail "Buildx returned no manifest digest for ${IMAGE_NAME} (${PLATFORM})."
           printf '%s\n' "$digest" > "${IMAGE_NAME}-${ARCH}.digest"
           echo "built=true" >> "$GITHUB_OUTPUT"
+
+      # A rehearsal publishes nothing for the `console` job to pull, so the
+      # image it just built is opened here.
+      - name: setup Deno
+        if: steps.build.outputs.console_image != ''
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+
+      - name: open the built console in Chrome
+        if: steps.build.outputs.console_image != ''
+        timeout-minutes: 7
+        env:
+          LEPTOSKIT_CLOUD_CONTROL_IMAGE: ${{ steps.build.outputs.console_image }}
+        run: |
+          set -euo pipefail
+          deno test --allow-env --allow-read --allow-net --allow-run --allow-write \
+            crates/leptoskit_cloud_app/tests/console_image_browser.mjs
 
       - name: upload arch digest
         if: steps.build.outputs.built == 'true'
@@ -499,3 +525,39 @@ jobs:
           name: leptoskit-cloud-notifications-digest
           path: published-digests/leptoskit-cloud-notifications.digest.txt
           if-no-files-found: error
+
+  # Main hears about a console that doesn't start before it is released. A
+  # release's own images get the same check from `deploy-cloud-release.yml`.
+  console:
+    name: open the published console in Chrome
+    needs: [guard, digests]
+    if: >-
+      !cancelled() &&
+      needs.digests.result == 'success' &&
+      needs.guard.outputs.mode == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: checkout trusted revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.guard.outputs.checkout_ref || github.sha }}
+          persist-credentials: false
+
+      - name: setup Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+
+      - name: run browser smoke against the published control digest
+        env:
+          CONTROL_DIGEST: ${{ needs.digests.outputs.control_digest }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash setup/scripts/cloud_candidate_browser_smoke.sh

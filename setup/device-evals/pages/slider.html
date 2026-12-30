@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Volume</title>
+		<link rel="stylesheet" href="style.css" />
+		<script src="send.js"></script>
+	</head>
+	<body>
+		<main>
+			<h1>Sound</h1>
+			<label>Volume <input id="volume" type="range" min="0" max="100" value="20" /></label>
+			<p>Now <output id="now">20</output></p>
+			<button id="apply">Apply</button>
+			<script>
+				volume.addEventListener("input", () => (now.textContent = volume.value));
+				apply.addEventListener("click", () => send("volume", { value: volume.value }));
+			</script>
+		</main>
+	</body>
+</html>

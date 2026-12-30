@@ -6,7 +6,7 @@ In the generated app, a label is a lightweight view that draws its text with App
 
 macOS is leptoskit's reference backend: every screenshot on this site is a leptoskit screen committed as real AppKit views.
 
-The [shell plugin](plugin-inventory.md) groups each permitted command with its descendants and terminates that group when the invocation ends. Commands that deliberately leave the group need additional containment from the host. Desktop lifecycle plugins (`power_monitor`, `deep_link`, `updater`, single-instance handoff) are host-constructed; see [Electron concepts](electron.md).
+The [shell plugin](plugin-inventory.md) groups each permitted command with its descendants and terminates that group when the invocation ends. Commands that deliberately leave the group need additional containment from the host. The native [`updater` plugin](plugin-inventory.md) auto-registers on macOS when `[updater].enabled = true` and `"updater"` is in `native.plugins`; other desktop lifecycle plugins (`power_monitor`, `deep_link`, single-instance handoff) are host-constructed; see [Electron concepts](electron.md).
 
 ## Build and run
 
@@ -72,7 +72,7 @@ Use the full certificate names for your team and an unexpired [Mac App Store pro
 - The app's own [fonts](../guide/42-fonts.md) ship as `Contents/Resources/fonts.json` and files under `Contents/Resources/assets`, and draw as on iOS. The `leptoskit_appkit` backend crate draws and measures them too once its host [installs them](../guide/42-fonts.md#hosts-you-write-yourself).
 - [Sign-in](../guide/auth/native.md) works as on iOS: the system's passkey sheet and Sign in with Apple's own sheet once the app has its associated domain, which the generated project doesn't add yet, and other providers in an `ASWebAuthenticationSession`.
 - Labels in the generated app can't be selected, as on iOS and Android. AppKit's own labels also darken glyph edges slightly with private font dilation that no public API offers, so text there is a shade lighter than in an `NSTextField`.
-- The generated macOS app doesn't check for [code push](../guide/05-code-push.md) updates; ship a new build to update it. The iOS and Android apps do.
+- The generated macOS app checks for [code push](../guide/05-code-push.md) updates (supporting seamless in-app hot refresh without restarting, rollback, and old-version cleanup) and auto-registers the native [`[updater]`](../guide/05-code-push.md#native-desktop-auto-updater) plugin when enabled. Signed updates (`codesign` + Ed25519) are required by default on macOS. Keep code push disabled for Mac App Store builds.
 - AppKit follows the system's light or dark appearance until the app calls `NativeSurface::set_dark_mode`. An app with a fixed light theme should call `set_dark_mode(false)` before it shows its first screen, and an app that lets people choose calls [`appearance::set`](../guide/07-shared-components.md#let-people-choose-light-or-dark).
 
 ## Application menus
@@ -95,9 +95,46 @@ let lease = macos::ApplicationMenu::install(definition, &application)?;
 
 Keep the lease for as long as the menu should stay installed; dropping it restores the previous menu when nothing else replaced the slot. Duplicate accelerator chords in one tree are rejected before any native allocation; hosts can still call `DesktopMenu::set_accelerator` later to change or clear a row. Status-item / tray menus reuse the same `DesktopMenu` through `leptoskit_plugin_tray::TrayHost::set_menu` and do not take this lease. Menu is a host-owned desktop API, not a guest plugin: list it as a host dependency, not under `native.plugins`. See the [plugin inventory](plugin-inventory.md) for Windows and Linux parity.
 
+## A panel under the menu bar
+
+An app can live in the menu bar and drop its interface down under its item, with no window and nothing in the Dock:
+
+```toml
+[native]
+mode = "menu-bar"
+
+[native.panel]
+width = 360
+height = 480
+symbol = "waveform"
+```
+
+A click on the item opens the panel and another puts it away. So does a click anywhere else, Escape, Command-W, or going to another app or Space. A right click opens a menu with Quit. The panel takes the keyboard without bringing the app forward, so the person's own window stays where it was, and with Reduce Motion it fades instead of sliding.
+
+- `width` and `height` are in points. A screen too short for the panel gets a shorter one, so let the content scroll.
+- `symbol` is an [SF Symbol](https://developer.apple.com/sf-symbols/) name. Without one, the item shows the app's name.
+- The system's popover material shows wherever your root view has no background. Give the root a background colour for a solid panel.
+- The interface starts with the first click and keeps running while the panel is away, so later openings are immediate.
+
+The table changes the stock host only, and the build warns when an app's own `App.swift` leaves it unused. An app with its own `App.swift` uses the same class, `MacStatusPanel`, which is part of every generated macOS project:
+
+```swift
+private lazy var panel = MacStatusPanel(size: NSSize(width: 360, height: 480)) { [weak self] in
+    self?.makeController()
+}
+
+@objc private func click(_ button: NSStatusBarButton) {
+    panel.toggle(from: button)
+}
+```
+
+It holds any `NSViewController`, says when it opens and closes through `onOpenChange`, and lets go of its content with `discard()`. Windows and Linux have no such panel yet: `[native.panel]` is ignored there. Their tray icons come from `leptoskit_plugin_tray`.
+
 ## Desktop widgets
 
-The [`home-widgets`](plugin-inventory.md) plugin works on macOS the same way as on iOS: it publishes a snapshot and asks WidgetKit to reload timelines. Your app still owns the Widget extension and needs an App Group for a shared suite. macOS Notification Center widgets are not generated for you.
+Put a status and its main buttons on the desktop or in Notification Center, on macOS 14 and later. Describe the widget in Rust, declare it under `[[native.widgets]]`, and the build generates the WidgetKit extension inside your app. A press on one of its buttons reaches your running app, which suits an app that stays in the menu bar. [Home-screen and desktop widgets](../guide/44-widgets.md) shows how.
+
+Widgets are for apps you ship with your Developer ID. Build with `--without-widgets` for the [Mac App Store](#package-a-single-app-for-the-mac-app-store).
 
 ## Receive dropped files
 

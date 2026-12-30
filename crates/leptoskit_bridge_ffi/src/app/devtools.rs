@@ -60,7 +60,7 @@ pub(super) struct Devtools {
 impl Devtools {
 	/// Starts reporting `host`'s tree, when this process reports to a hub.
 	pub(super) fn attach(host: &mut WasmHost<HeadlessBackend>) -> Option<Self> {
-		let source = crate::devtools::reporter()?.source();
+		let source = crate::devtools::source()?;
 		let commits = Rc::new(RefCell::new(VecDeque::new()));
 		let observed = Rc::clone(&commits);
 		host.surface_mut()

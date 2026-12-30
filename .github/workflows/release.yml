@@ -83,6 +83,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # The newest main, not the push that started this run. A run can wait hours for a runner,
+          # and monochange refuses to write a release prepared from a main that has moved since.
+          # When the newest main is itself a release, it has no changesets and nothing is written.
+          ref: main
           # monochange reads history to build the changelog, so a shallow clone would produce a
           # release PR with an incomplete entry list.
           fetch-depth: 0
@@ -113,8 +117,8 @@ jobs:
           #
           # The published crate uses `#![feature(coverage_attribute)]`, so the source fallback
           # needs RUSTC_BOOTSTRAP under the repository's stable toolchain.
-          cargo binstall --no-confirm --disable-strategies compile monochange@0.26.0 \
-            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.26.0 monochange
+          cargo binstall --no-confirm --disable-strategies compile monochange@0.27.1 \
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.27.1 monochange
 
       - name: validate the release configuration
         run: monochange step validate
@@ -211,8 +215,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cargo binstall --no-confirm --disable-strategies compile monochange@0.26.0 \
-            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.26.0 monochange
+          cargo binstall --no-confirm --disable-strategies compile monochange@0.27.1 \
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.27.1 monochange
 
       - name: validate the release configuration
         run: monochange step validate
@@ -342,8 +346,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cargo binstall --no-confirm --disable-strategies compile monochange@0.26.0 \
-            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.26.0 monochange
+          cargo binstall --no-confirm --disable-strategies compile monochange@0.27.1 \
+            || RUSTC_BOOTSTRAP=1 cargo install --locked --version 0.27.1 monochange
 
       - name: confirm the commit is a release commit
         id: record

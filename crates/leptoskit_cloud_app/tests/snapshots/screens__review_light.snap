@@ -1,0 +1,15 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Light))"
+---
+"LeptosKit Cloud"                            #2a1a40 on #ffffff 15.91
+"Open this review?"                          #2a1a40 on #ffffff 15.91
+"Someone is showing a change to an app, b"   #4f4264 on #ffffff  9.15
+"It opens for the person who shares it, a"   #4f4264 on #ffffff  9.15
+"web"                                        #2a1a40 on #ffddef 12.76
+"in\u{a0}"                                   #4f4264 on #ffffff  9.15
+"acme"                                       #2a1a40 on #ffddef 12.76
+"."                                          #4f4264 on #ffffff  9.15
+"You're signed in as ana@example.com. The"   #2a1a40 on #ffffff 15.91
+"Open the review"                            #2a1a40 on #fadb2c 11.54
+"Sign out"                                   #2a1a40 on #ffffff 15.91

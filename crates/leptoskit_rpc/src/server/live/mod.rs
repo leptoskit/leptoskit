@@ -121,6 +121,9 @@ struct Inner {
 	stall: std::time::Duration,
 	/// What runs before every operation a connection sends.
 	guards: super::Guards,
+	/// Identifies this change-log timeline in `Welcome` and `Resume` frames so
+	/// restored backups never match stale client version numbers.
+	log_epoch: String,
 	shared: Arc<Shared>,
 }
 
@@ -216,6 +219,7 @@ impl Live {
 				live_path: crate::live::LIVE_PATH.to_owned(),
 				stall: STALL,
 				guards: super::Guards::default(),
+				log_epoch: random_epoch(),
 				shared: Arc::new(Shared {
 					drain: broadcast::channel(8).0,
 					stats: Stats::default(),
@@ -230,6 +234,22 @@ impl Live {
 				}),
 			}),
 		}
+	}
+
+	/// Sets the change-log epoch announced in `Welcome` frames and matched on
+	/// `Resume`. Servers sharing one database cluster should pass the same
+	/// epoch; changing it (for example after restoring a backup) forces every
+	/// reconnecting client to take a clean full snapshot.
+	#[must_use]
+	pub fn log_epoch(self, epoch: impl Into<String>) -> Self {
+		let epoch = epoch.into();
+		self.with(|inner| inner.log_epoch = epoch)
+	}
+
+	/// The change-log epoch this server announces.
+	#[must_use]
+	pub fn epoch(&self) -> &str {
+		&self.inner.log_epoch
 	}
 
 	/// Tells callers apart with `identify`, such as `leptoskit_auth`'s
@@ -452,9 +472,7 @@ impl Live {
 			channel: wire_channel(channel).to_owned(),
 			members: self.presence_members(channel),
 		};
-		let Some(outbound) = Outbound::frame(&frame, None) else {
-			return;
-		};
+		let outbound = Outbound::from_frame(frame, None);
 
 		for sender in senders {
 			let _ = sender.try_send(outbound.clone());
@@ -487,6 +505,7 @@ impl Live {
 			live_path: self.inner.live_path.clone(),
 			stall: self.inner.stall,
 			guards: self.inner.guards.clone(),
+			log_epoch: self.inner.log_epoch.clone(),
 			shared: Arc::clone(&self.inner.shared),
 		};
 		change(&mut inner);
@@ -650,13 +669,15 @@ async fn run_query(
 	})
 	.await
 	.map_err(|error| WireError::new(&error))?;
+
 	let value = match value {
 		crate::wire::WireBody::Json(value) => value,
 		crate::wire::WireBody::Wire(bytes) => {
 			leptoskit_wire::to_json_value(&bytes).unwrap_or(Value::Null)
 		}
 	};
-	let size = serde_json::to_vec(&value).map_or(0, |bytes| bytes.len());
+
+	let size = crate::live::json_encoded_len(&value).unwrap_or(0);
 
 	if size > MAX_RESULT_BYTES {
 		return Err(WireError {
@@ -671,4 +692,21 @@ async fn run_query(
 	}
 
 	Ok((value, sink.take()))
+}
+
+/// Generates a 128-bit random hex epoch identifier for a [`Live`] instance.
+fn random_epoch() -> String {
+	use std::fmt::Write as _;
+
+	let mut bytes = [0_u8; 16];
+	if getrandom::fill(&mut bytes).is_err() {
+		let fallback = leptoskit_query::now_ms().to_le_bytes();
+		bytes[..8].copy_from_slice(&fallback);
+	}
+
+	let mut hex = String::with_capacity(32);
+	for byte in bytes {
+		let _ = write!(hex, "{byte:02x}");
+	}
+	hex
 }

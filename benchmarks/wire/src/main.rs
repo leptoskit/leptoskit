@@ -24,7 +24,6 @@ use serde::Serialize;
 // ---------------------------------------------------------------------------
 // Compression helpers (simulate HTTPS gzip / brotli transport compression)
 // ---------------------------------------------------------------------------
-
 fn gzip_size(data: &[u8]) -> usize {
 	let mut enc = GzEncoder::new(Vec::new(), GzCompression::default());
 	enc.write_all(data).unwrap();
@@ -42,7 +41,6 @@ fn brotli_size(data: &[u8]) -> usize {
 // ---------------------------------------------------------------------------
 // Timing helper (median of samples after warmup)
 // ---------------------------------------------------------------------------
-
 fn bench_us<F: FnMut() -> usize>(iters: usize, mut f: F) -> f64 {
 	// Warmup
 	for _ in 0..(iters / 10).max(2) {
@@ -102,7 +100,6 @@ fn print_table(title: &str, rows: &[Row]) {
 // ---------------------------------------------------------------------------
 // Workload 1: Tiny RPC Request (`GetNote { id: 42 }`)
 // ---------------------------------------------------------------------------
-
 #[derive(
 	Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
@@ -119,7 +116,6 @@ struct PbGetNote {
 // ---------------------------------------------------------------------------
 // Workload 2: Single User Profile
 // ---------------------------------------------------------------------------
-
 #[derive(
 	Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
@@ -181,7 +177,6 @@ struct PbUserProfile {
 // ---------------------------------------------------------------------------
 // Workload 3: 1,000-Row DB Query Table (Notes / Tasks)
 // ---------------------------------------------------------------------------
-
 #[derive(
 	Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
@@ -246,7 +241,6 @@ struct PbNoteList {
 // ---------------------------------------------------------------------------
 // Workload 4: 10,000-Row Quant Sensor / Biometric Time Series
 // ---------------------------------------------------------------------------
-
 #[derive(
 	Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
@@ -306,7 +300,6 @@ struct PbSensorBatch {
 // ---------------------------------------------------------------------------
 // Workload 5: 500-Message Chat Feed with Rich Rust ADTs & Nested Vecs
 // ---------------------------------------------------------------------------
-
 #[derive(
 	Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
@@ -355,7 +348,6 @@ struct ChatMessage {
 // ---------------------------------------------------------------------------
 // Workload 6: 2,000 Rich Rust ADT UI/Telemetry Events (Hard for Protobuf!)
 // ---------------------------------------------------------------------------
-
 #[derive(
 	Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
@@ -378,7 +370,6 @@ enum UiEvent {
 // ---------------------------------------------------------------------------
 // Workload 7: Binary Media Bundle (16 KiB Thumbnail + Metadata)
 // ---------------------------------------------------------------------------
-
 #[derive(
 	Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
@@ -413,7 +404,6 @@ struct PbMediaBundle {
 // ---------------------------------------------------------------------------
 // Workload 8: 500-Row Sparse Wide Analytics Table (20 fields, ~80% None/false)
 // ---------------------------------------------------------------------------
-
 #[derive(
 	Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
 )]
@@ -444,7 +434,6 @@ struct SparseEvent {
 // LK Pod baseline helper (exact PR #790 wire overhead: 14B LK01 header +
 // u16 struct version per struct + u32 lengths + fixed LE ints + u16 enum tags)
 // ---------------------------------------------------------------------------
-
 fn lk_pod_encode_notes(notes: &[NoteRow]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(notes.len() * 120);
 	out.extend_from_slice(b"LK01");
@@ -462,6 +451,7 @@ fn lk_pod_encode_notes(notes: &[NoteRow]) -> Vec<u8> {
 		out.extend_from_slice(n.author_name.as_bytes());
 		out.extend_from_slice(&(n.title.len() as u32).to_le_bytes());
 		out.extend_from_slice(n.title.as_bytes());
+
 		out.extend_from_slice(&(n.url.len() as u32).to_le_bytes());
 		out.extend_from_slice(n.url.as_bytes());
 		out.extend_from_slice(&n.created_at_ms.to_le_bytes());
@@ -515,6 +505,7 @@ fn lk_pod_encode_sensors(samples: &[SensorSample]) -> Vec<u8> {
 		out.extend_from_slice(&s.accel_x.to_le_bytes());
 		out.extend_from_slice(&s.accel_y.to_le_bytes());
 		out.extend_from_slice(&s.accel_z.to_le_bytes());
+
 		out.extend_from_slice(&s.skin_temp_c.to_le_bytes());
 		out.push(s.battery_pct);
 		out.push(u8::from(s.worn));
@@ -537,7 +528,6 @@ fn lk_pod_encode_sensors(samples: &[SensorSample]) -> Vec<u8> {
 // ---------------------------------------------------------------------------
 // Generic runner for all Serde + rkyv formats (+ optional Prost + LK Pod)
 // ---------------------------------------------------------------------------
-
 fn run_suite<T, P>(
 	title: &str,
 	value: &T,

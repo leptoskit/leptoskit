@@ -113,6 +113,18 @@ fn rive_server_markup_names_the_canvas_without_serializing_its_asset() {
 }
 
 #[test]
+fn a_tooltip_is_the_title_beside_the_accessible_name() {
+	let html = render(Pressable("Rename the clip").tooltip("Rename \"clip\"")).to_html();
+	assert!(html.contains("aria-label=\"Rename the clip\""), "{html}");
+	assert!(html.contains("title=\"Rename &quot;clip&quot;\""), "{html}");
+	assert!(
+		!render(Pressable("Rename the clip"))
+			.to_html()
+			.contains("title=")
+	);
+}
+
+#[test]
 fn rich_pressables_render_semantic_buttons_with_an_explicit_action_name() {
 	let html = render(
 		Pressable("Open <profile>")
@@ -972,17 +984,55 @@ fn styled_runs_render_as_inline_spans_in_a_block() {
 	let html = render(element).to_html();
 
 	assert!(html.contains("display:block;"), "{html}");
-	assert!(
-		html.contains("<span style=\"font-style:italic;\">let </span>"),
-		"{html}"
-	);
-	assert!(
-		html.contains(
-			"<span style=\"color:#e06c75ff;background-color:#000000ff;font-weight:700;\">x</span>"
-		),
-		"{html}"
+	assert_eq!(run_rule(&html, "let "), "font-style:italic;");
+	assert_eq!(
+		run_rule(&html, "x"),
+		"color:#e06c75ff;background-color:#000000ff;font-weight:700;"
 	);
 	assert!(html.contains("<span> = 1</span>"), "{html}");
+}
+
+/// The rule of the class on the run that shows `text`.
+fn run_rule<'a>(html: &'a str, text: &str) -> &'a str {
+	let (before, _) = html
+		.split_once(&format!("\">{text}</"))
+		.unwrap_or_else(|| panic!("no styled run shows {text}: {html}"));
+	let (_, class) = before.rsplit_once("class=\"").expect("a class");
+	let (_, rule) = html
+		.split_once(&format!(".{class}{{"))
+		.unwrap_or_else(|| panic!("no rule for {class}: {html}"));
+	rule.split_once('}').expect("the end of the rule").0
+}
+
+/// A policy with `style-src-attr 'none'` ignores every `style` attribute, and
+/// allows the page's own stylesheet.
+#[test]
+fn styled_runs_need_no_style_attribute() {
+	let run = leptoskit_native::TextSpan::new;
+	let html = render(View().children([
+		Text("").spans([run("first").bold(), run(" and "), run("second").bold()]),
+		Text("").spans([
+			run("third").bold(),
+			run("link").bold().href("https://leptoskit.dev"),
+			run("unsafe").bold().href("javascript:alert(1)"),
+		]),
+	]))
+	.to_html();
+
+	assert!(!html.contains(" style="), "{html}");
+	for text in ["first", "second", "third", "link", "unsafe"] {
+		assert_eq!(run_rule(&html, text), "font-weight:700;", "{text}");
+	}
+	assert_eq!(
+		html.matches("{font-weight:700;}").count(),
+		1,
+		"runs that look the same share one rule: {html}"
+	);
+	assert!(
+		html.contains("<a href=\"https://leptoskit.dev\" class="),
+		"{html}"
+	);
+	assert!(!html.contains("javascript:"), "{html}");
 }
 
 #[test]
@@ -1028,16 +1078,13 @@ fn typed_weights_and_line_heights_render_as_css() {
 	)
 	.to_html();
 	assert!(fixed.contains("font-weight:100;"), "{fixed}");
-	assert!(fixed.contains("line-height:22px;"), "{fixed}");
+	assert!(fixed.contains("line-height:1.375rem;"), "{fixed}");
 
 	let span = render(
 		Text("").spans([leptoskit_native::TextSpan::new("light").weight(FontWeight::Light)]),
 	)
 	.to_html();
-	assert!(
-		span.contains("<span style=\"font-weight:300;\">light</span>"),
-		"{span}"
-	);
+	assert_eq!(run_rule(&span, "light"), "font-weight:300;");
 }
 
 #[test]
@@ -1341,7 +1388,23 @@ fn compositions_emit_scoped_grid_clipping_and_scroll_css_on_the_web() {
 	assert!(html.contains("grid-template-columns:minmax(0px,1fr) minmax(0px,1fr);"));
 	assert!(html.contains("overflow:auto;"));
 	assert!(html.contains("border-radius:8px;"));
-	assert!(html.contains("direction:rtl;"));
+	assert!(html.contains(" dir=\"rtl\""), "{html}");
+}
+
+#[test]
+fn a_page_says_which_language_it_is_in() {
+	let html = render(
+		View()
+			.language("ar")
+			.child(Text("مرحبا"))
+			.child(Text("Per aspera").language("la")),
+	)
+	.to_html();
+	assert!(html.contains(" lang=\"ar\""), "{html}");
+	assert!(html.contains(" lang=\"la\""), "{html}");
+	// A tag is letters, digits and hyphens.
+	let html = render(View().language("\"><b>")).to_html();
+	assert!(!html.contains("lang"), "{html}");
 }
 
 #[test]
@@ -1771,7 +1834,7 @@ fn sticky_overflow_axes_z_index_shadow_corner_radii_theme_scope_and_rich_spans()
 		html.contains(r#"<a href="https://leptoskit.dev/guide""#),
 		"{html}"
 	);
-	assert!(html.contains("font-size:15px;"), "{html}");
+	assert!(html.contains("font-size:0.9375rem;"), "{html}");
 	assert!(html.contains("text-decoration:underline;"), "{html}");
 	assert!(!html.contains("javascript:"), "{html}");
 }

@@ -69,6 +69,22 @@ struct MacButtonPaintTests {
         #expect(button.frame == frame)
     }
 
+    /// The title takes the app's text color with AppKit's own chrome too, until the app has none for it.
+    @Test func nativeButtonPaintsItsTitleInTheAppsColor() throws {
+        let button = try makeButton()
+        button.frame = CGRect(x: 0, y: 0, width: Self.naturalWidth, height: Self.nativeHeight)
+        let size = button.fittingSize
+        try apply(["text": Self.journey], to: button)
+        #expect(try ButtonPaint.capture(button).pixels == 0)
+        try apply(["text": Self.journey, "color": UInt32(0xff0000ff)], to: button)
+        #expect(button.isBordered)
+        #expect(button.title == Self.journey)
+        #expect(button.fittingSize == size)
+        #expect(try ButtonPaint.capture(button).pixels > 0)
+        try apply(["text": Self.journey], to: button)
+        #expect(try ButtonPaint.capture(button).pixels == 0)
+    }
+
     /// A borderless control paints the complete title within its content-sized allocation.
     @Test func customButtonUsesContentSizedPaint() throws {
         let button = try makeButton(fontSize: Self.customFont)

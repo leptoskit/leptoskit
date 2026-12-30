@@ -324,6 +324,55 @@ async fn retry_decides_per_error() {
 }
 
 #[tokio::test]
+async fn a_final_error_shows_at_once_and_others_are_retried() {
+	let attempts = Counter::new();
+	let scope: QueryScope<bool, u32, Boom> = {
+		let attempts = attempts.clone();
+		QueryScope::new(move |found: bool| {
+			let attempts = attempts.clone();
+			async move {
+				attempts.hit();
+				Err(Boom(if found { "down" } else { "not found" }))
+			}
+		})
+	}
+	.with_name("final_errors")
+	.with_retry_delay(Duration::from_millis(1))
+	.with_final_errors(|error: &Boom| error.0 == "not found");
+	let mut seen = 0;
+	let mut tries = || {
+		let before = std::mem::replace(&mut seen, attempts.get());
+		attempts.get() - before
+	};
+
+	// By the scope's own count, and by the app's when the scope has none.
+	for (scope, defaults) in [
+		(scope.clone().with_retry(2), QueryDefaults::new()),
+		(
+			scope.clone(),
+			QueryDefaults::new().with_retry(RetryPolicy::Count(2)),
+		),
+	] {
+		let client = QueryClient::new().with_defaults(defaults);
+		assert_eq!(
+			client.fetch_query(&scope, false).await,
+			Err(Boom("not found"))
+		);
+		assert_eq!(tries(), 1, "asking again finds nothing either");
+		assert_eq!(client.fetch_query(&scope, true).await, Err(Boom("down")));
+		assert_eq!(tries(), 3, "one attempt plus two retries");
+	}
+
+	// Someone who reads the error decides for themselves.
+	let scope = scope.with_retry(Retry::decide(|failures, _: &Boom| failures < 1));
+	assert_eq!(
+		quiet_client().fetch_query(&scope, false).await,
+		Err(Boom("not found"))
+	);
+	assert_eq!(tries(), 2);
+}
+
+#[tokio::test]
 async fn invalidation_refetches_active_queries_only() {
 	let client = quiet_client();
 	let calls = Counter::new();
@@ -1440,4 +1489,301 @@ fn a_watcher_may_cancel_a_fetch_as_it_starts() {
 	finished
 		.recv_timeout(Duration::from_secs(10))
 		.expect("the fetch deadlocked against its own watcher");
+}
+
+#[derive(Debug)]
+struct CountedValue {
+	value: u32,
+	clones: Arc<AtomicU32>,
+}
+
+impl PartialEq for CountedValue {
+	fn eq(&self, other: &Self) -> bool {
+		self.value == other.value
+	}
+}
+
+impl Eq for CountedValue {}
+
+impl CountedValue {
+	fn new(value: u32, clones: &Arc<AtomicU32>) -> Self {
+		Self {
+			value,
+			clones: Arc::clone(clones),
+		}
+	}
+}
+
+impl Clone for CountedValue {
+	fn clone(&self) -> Self {
+		self.clones.fetch_add(1, Ordering::SeqCst);
+		Self {
+			value: self.value,
+			clones: Arc::clone(&self.clones),
+		}
+	}
+}
+
+fn counted_scope(data_clones: &Arc<AtomicU32>) -> QueryScope<u32, CountedValue, CountedValue> {
+	let data_clones = Arc::clone(data_clones);
+	QueryScope::new(move |key: u32| {
+		let data_clones = Arc::clone(&data_clones);
+		async move { Ok(CountedValue::new(key * 10, &data_clones)) }
+	})
+	.with_name("counted-zero-clone")
+	.with_stale_time(Duration::from_secs(60))
+}
+
+fn read_predicates(
+	query: QueryHandle<CountedValue, CountedValue>,
+) -> (QueryStatus, bool, bool, bool, bool, bool) {
+	(
+		query.status(),
+		query.is_pending(),
+		query.is_loading(),
+		query.is_success(),
+		query.is_error(),
+		query.is_placeholder_data(),
+	)
+}
+
+#[tokio::test]
+async fn status_predicates_and_select_do_not_clone_data_or_error() {
+	let client = quiet_client();
+	let data_clones = Arc::new(AtomicU32::new(0));
+	let error_clones = Arc::new(AtomicU32::new(0));
+	let scope = counted_scope(&data_clones);
+
+	let (owner, (query, selected, memo)) = owned(|| {
+		let query = use_query_in(
+			client.clone(),
+			scope.clone(),
+			|| 1,
+			QueryObserverOptions::new().with_enabled(|| false),
+		);
+		let selected = query.select(|item| item.value);
+		let memo = query.select_memo(|item| item.value);
+		(query, selected, memo)
+	});
+
+	// Pending state (no data, no error).
+	assert_eq!(
+		read_predicates(query),
+		(QueryStatus::Pending, true, false, false, false, false)
+	);
+	assert_eq!(selected.get_untracked(), None);
+	assert_eq!(memo.get_untracked(), None);
+	assert_eq!(data_clones.load(Ordering::SeqCst), 0);
+
+	// Success state (own data present).
+	client.set_query_data(&scope, 1, CountedValue::new(42, &data_clones));
+	data_clones.store(0, Ordering::SeqCst);
+	error_clones.store(0, Ordering::SeqCst);
+
+	assert_eq!(
+		read_predicates(query),
+		(QueryStatus::Success, false, false, true, false, false)
+	);
+	assert_eq!(selected.get_untracked(), Some(42));
+	assert_eq!(memo.get_untracked(), Some(42));
+	assert_eq!(
+		(
+			data_clones.load(Ordering::SeqCst),
+			error_clones.load(Ordering::SeqCst)
+		),
+		(0, 0)
+	);
+
+	// Error state (both stale data and error present).
+	client.set_query_error(&scope, 1, CountedValue::new(99, &error_clones));
+	data_clones.store(0, Ordering::SeqCst);
+	error_clones.store(0, Ordering::SeqCst);
+
+	assert_eq!(
+		read_predicates(query),
+		(QueryStatus::Error, false, false, false, true, false)
+	);
+	assert!(query.is_refetch_error());
+	assert_eq!(
+		(
+			data_clones.load(Ordering::SeqCst),
+			error_clones.load(Ordering::SeqCst)
+		),
+		(0, 0)
+	);
+	owner.cleanup();
+}
+
+#[tokio::test]
+async fn placeholder_predicates_and_select_do_not_clone_data() {
+	let client = quiet_client();
+	let data_clones = Arc::new(AtomicU32::new(0));
+	let scope = counted_scope(&data_clones);
+
+	// Placeholder::Value state (no own data).
+	let placeholder_clones = Arc::new(AtomicU32::new(0));
+	let (ph_owner, (ph_query, ph_select, ph_memo)) = owned(|| {
+		let query = use_query_in(
+			client.clone(),
+			scope.clone(),
+			|| 2,
+			QueryObserverOptions::new()
+				.with_enabled(|| false)
+				.with_placeholder_data(CountedValue::new(7, &placeholder_clones)),
+		);
+		let selected = query.select(|item| item.value);
+		let memo = query.select_memo(|item| item.value);
+		(query, selected, memo)
+	});
+	placeholder_clones.store(0, Ordering::SeqCst);
+
+	assert_eq!(
+		read_predicates(ph_query),
+		(QueryStatus::Success, false, false, true, false, true)
+	);
+	assert_eq!(ph_select.get_untracked(), Some(7));
+	assert_eq!(ph_memo.get_untracked(), Some(7));
+	assert_eq!(placeholder_clones.load(Ordering::SeqCst), 0);
+	ph_owner.cleanup();
+
+	// Placeholder::KeepPrevious state (switched from key 10 to empty key 11).
+	client.set_query_data(&scope, 10, CountedValue::new(100, &data_clones));
+	let key = ArcRwSignal::new(10_u32);
+	let (kp_owner, (kp_query, kp_select, kp_memo)) = {
+		let key = key.clone();
+		owned(|| {
+			let query = use_query_in(
+				client.clone(),
+				scope.clone(),
+				move || key.get(),
+				QueryObserverOptions::new()
+					.with_enabled(|| false)
+					.keep_previous_data(),
+			);
+			let selected = query.select(|item| item.value);
+			let memo = query.select_memo(|item| item.value);
+			(query, selected, memo)
+		})
+	};
+	key.set(11);
+	wait_for("rebound to placeholder", || kp_query.is_placeholder_data()).await;
+	data_clones.store(0, Ordering::SeqCst);
+
+	assert_eq!(
+		read_predicates(kp_query),
+		(QueryStatus::Success, false, false, true, false, true)
+	);
+	assert_eq!(kp_select.get_untracked(), Some(100));
+	assert_eq!(kp_memo.get_untracked(), Some(100));
+	assert_eq!(data_clones.load(Ordering::SeqCst), 0);
+	kp_owner.cleanup();
+}
+
+#[tokio::test]
+async fn set_query_data_with_data_eq_skips_equal_notifications() {
+	let client = quiet_client();
+	let scope: QueryScope<u32, (u32, &'static str), Boom> =
+		QueryScope::new(|key: u32| async move { Ok((key, "fetched")) })
+			.with_name("set-data-eq")
+			.with_data_eq(|old, new| old.0 == new.0);
+
+	client.set_query_data(&scope, 1, (10, "first"));
+
+	let notifications = Arc::new(AtomicU32::new(0));
+	let (owner, query) = owned(|| {
+		let query = use_query_in(
+			client.clone(),
+			scope.clone(),
+			|| 1,
+			QueryObserverOptions::new().with_enabled(|| false),
+		);
+		let tracked = query;
+		let notifications = Arc::clone(&notifications);
+		Effect::new_isomorphic(move |_| {
+			let _ = tracked.data();
+			notifications.fetch_add(1, Ordering::SeqCst);
+		});
+		query
+	});
+	settle().await;
+	let before = notifications.load(Ordering::SeqCst);
+
+	// Equal according to `data_eq`: keeps existing value and skips waking data observers.
+	client.set_query_data(&scope, 1, (10, "second"));
+	settle().await;
+	assert_eq!(notifications.load(Ordering::SeqCst), before);
+	assert_eq!(query.data(), Some((10, "first")));
+	assert_eq!(query.meta().data_update_count, 2);
+
+	// Clears errors while still skipping data observer wakeups when equal.
+	client.set_query_error(&scope, 1, Boom("transient"));
+	assert!(query.is_error());
+	client.set_query_data(&scope, 1, (10, "third"));
+	settle().await;
+	assert_eq!(notifications.load(Ordering::SeqCst), before);
+	assert_eq!(query.error(), None);
+	assert!(query.is_success());
+	assert_eq!(query.meta().data_update_count, 3);
+
+	// Unequal value wakes data observers and replaces cached data.
+	client.set_query_data(&scope, 1, (20, "changed"));
+	settle().await;
+	assert_eq!(notifications.load(Ordering::SeqCst), before + 1);
+	assert_eq!(query.data(), Some((20, "changed")));
+
+	owner.cleanup();
+}
+
+#[tokio::test]
+async fn batched_transitions_flush_once_per_operation() {
+	let client = quiet_client();
+	let scope = doubler(Counter::new()).with_stale_time(Duration::from_secs(60));
+	let flushes = Arc::new(AtomicU32::new(0));
+
+	let (owner, (query, watcher)) = owned(|| {
+		let query = use_query_in(
+			client.clone(),
+			scope.clone(),
+			|| 1,
+			QueryObserverOptions::new().with_enabled(|| false),
+		);
+		let tracked = query;
+		let flushes = Arc::clone(&flushes);
+		let watcher = ImmediateEffect::new_isomorphic(move || {
+			let _ = (
+				tracked.with_data(|value| *value),
+				tracked.error(),
+				tracked.fetch_status(),
+				tracked.meta(),
+			);
+			flushes.fetch_add(1, Ordering::SeqCst);
+		});
+		(query, watcher)
+	});
+	assert_eq!(flushes.load(Ordering::SeqCst), 1, "initial watcher run");
+
+	client.set_query_data(&scope, 1, 42);
+	assert_eq!(
+		flushes.load(Ordering::SeqCst),
+		2,
+		"write_data flushes once across data + meta"
+	);
+
+	client.set_query_error(&scope, 1, Boom("err"));
+	assert_eq!(
+		flushes.load(Ordering::SeqCst),
+		3,
+		"set_error flushes once across failure_reason + error + meta"
+	);
+
+	drop(client.reset_queries(QueryFilter::key(&scope, &1)));
+	assert_eq!(
+		flushes.load(Ordering::SeqCst),
+		4,
+		"reset flushes once across data + error + failure_reason + meta + fetch_status"
+	);
+	assert!(query.is_pending());
+
+	watcher.dispose();
+	owner.cleanup();
 }

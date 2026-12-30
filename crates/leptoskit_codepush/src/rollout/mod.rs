@@ -22,7 +22,7 @@
 //! #     created_unix: 1, mandatory: false,
 //! # };
 //! # let offer = UpdateOffer { signature: Some(key.sign(&manifest)), manifest,
-//! #     download_url: String::new(), delta_url: None, delta_base_hash: None };
+//! #     download_url: String::new(), delta_url: None, binary_delta_url: None, delta_base_hash: None };
 //! # let pinned_keys = TrustedKeys::new([key.public_key()])?;
 //! # let local_id = [3; 16];
 //! let control = Rollout {
@@ -310,17 +310,14 @@ impl SignedRollout {
 		Ok(statement)
 	}
 
-	fn verify(
+	fn authenticate(
 		&self,
 		track: Track<'_>,
 		offer: &UpdateOffer,
-		now: u64,
 	) -> Result<Statement, CodePushError> {
 		let manifest = &offer.manifest;
 		track.keys.verify(manifest, offer.signature.as_ref())?;
-		let statement = self.bound_statement(track, manifest)?;
-		statement.rollout.check_expiry(now)?;
-		Ok(statement)
+		self.bound_statement(track, manifest)
 	}
 
 	/// Authenticate the binding even for an expired revision being renewed.
@@ -352,8 +349,12 @@ impl SignedRollout {
 }
 
 impl Rollout {
+	fn expired(&self, now: u64) -> bool {
+		now >= self.expires_unix
+	}
+
 	pub(crate) fn check_expiry(&self, now: u64) -> Result<(), CodePushError> {
-		if now >= self.expires_unix {
+		if self.expired(now) {
 			return Err(invalid("expired control"));
 		}
 

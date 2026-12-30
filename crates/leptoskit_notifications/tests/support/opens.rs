@@ -78,11 +78,13 @@ async fn call(
 		.post(format!("http://{address}{PREFIX}/rpc/{operation}"))
 		.json(&args)
 		.timeout(Duration::from_secs(60));
+
 	let request = match caller {
 		As::App => request.bearer_auth(TOKEN),
 		As::Person(person) => request.bearer_auth(signed_in(person)),
 		As::Nobody => request,
 	};
+
 	let response = request.send().await.unwrap();
 
 	(response.status().as_u16(), response.text().await.unwrap())
@@ -352,6 +354,7 @@ pub async fn a_report_counts_what_became_of_a_sends_rows(address: std::net::Sock
 	);
 
 	let mut ids = Vec::new();
+
 	for who in &people[..5] {
 		ids.push(row_id(db, "report-1", *who).await);
 	}

@@ -98,6 +98,7 @@ public object RemoteRegistration {
 
         if (!shaped) {
             note(FailureCode.TOKEN_SHAPE)
+
             return
         }
 
@@ -137,6 +138,7 @@ public object RemoteRegistration {
      * ever reach the top. */
     private fun nextRevision(): Long {
         val next = snapshot.revision + 1
+
         return if (next == 0L) Long.MAX_VALUE else next
     }
 
@@ -306,6 +308,7 @@ public object ReceivedNotifications {
     ) {
         if (title == null && body == null) {
             note(MESSAGE, "", data)
+
             return
         }
 
@@ -439,6 +442,7 @@ internal object SystemFirebaseRegistrar : FirebaseRegistrar {
             val tasks = Class.forName(TASK, false, loader)
             val success = Class.forName(SUCCESS, false, loader)
             val failure = Class.forName(FAILURE, false, loader)
+
             val listener =
                 Proxy.newProxyInstance(loader, arrayOf(success, failure)) { proxy, method, arguments ->
                     when (method.name) {
@@ -586,6 +590,7 @@ class NotificationsPlugin internal constructor(
          */
         internal fun resolveSmallIcon(context: Context): Int {
             val id = context.resources.getIdentifier("ic_notification", "drawable", context.packageName)
+
             return if (id != 0) id else android.R.drawable.ic_dialog_info
         }
 
@@ -836,6 +841,7 @@ class NotificationsPlugin internal constructor(
      */
     private suspend fun registerRemote(payload: ByteBuffer): ByteArray {
         empty(payload)
+
         if (closed) throw PluginException(PluginException.CANCELLED)
         currentCoroutineContext().ensureActive()
 
@@ -877,6 +883,7 @@ class NotificationsPlugin internal constructor(
             val snapshot = RemoteRegistration.current()
 
             if (snapshot.revision != since) return snapshot
+
             if (waited >= remoteWaitLimitMillis) return snapshot
 
             delay(REMOTE_WAIT_SLICE_MILLIS)
@@ -933,6 +940,7 @@ class NotificationsPlugin internal constructor(
         if (bytes.size > maximum) {
             throw PluginException(PluginException.TOO_LARGE)
         }
+
         data.putInt(bytes.size)
         data.put(bytes)
     }

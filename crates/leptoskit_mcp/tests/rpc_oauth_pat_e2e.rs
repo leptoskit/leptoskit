@@ -242,7 +242,7 @@ impl E2eApp {
 			.unwrap();
 		assert_eq!(sent.status(), StatusCode::NO_CONTENT);
 		let mail = self.mailbox.latest_to(email).unwrap();
-		let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+		let code = mail.code().unwrap().to_owned();
 		let verify = self
 			.router
 			.clone()
@@ -1186,6 +1186,7 @@ async fn only_the_grant_owner_can_approve_one_exact_cli_write() {
 	assert!(html.contains("publish_note"));
 	assert!(html.contains("A note &lt;script&gt;"));
 	assert!(!html.contains("<script>"));
+
 	let nonce = approval_nonce(&html);
 	assert_eq!(
 		app.review(path, &ada, Some(id)).await.status(),

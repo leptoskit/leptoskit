@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use crate::BuildConfig;
+use crate::CodePushConfig;
 use crate::ConfigError;
 use crate::DbConfig;
 use crate::LeptoskitConfig;
@@ -17,6 +18,7 @@ use crate::PluginSpec;
 use crate::RenderMode;
 use crate::RouterConfig;
 use crate::ServeConfig;
+use crate::UpdaterConfig;
 use crate::infra::InfraConfig;
 
 /// Files copied for one frontend. Inputs never change the Cargo project root.
@@ -87,6 +89,14 @@ pub struct TargetConfig {
 	pub build: Option<BuildConfig>,
 	/// Native configuration for this destination.
 	pub native: Option<NativeConfig>,
+	/// Replaces the entire application code push policy. Enabling it requires
+	/// an internal iOS, Android, macOS, Linux, or Windows track, or a direct
+	/// Android, macOS, Linux, or Windows track.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub codepush: Option<CodePushConfig>,
+	/// Replaces the native desktop auto-updater configuration for this target.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub updater: Option<UpdaterConfig>,
 	/// Listener settings for this destination.
 	pub serve: Option<ServeConfig>,
 	/// Database used by this target, independent of other targets.
@@ -192,19 +202,51 @@ impl LeptoskitConfig {
 			.unwrap_or(&self.app.name)
 	}
 
-	/// Default output, isolated by target. An explicit `--out` still wins.
+	/// Default output, isolated by target and flavor. An explicit `--out` still wins.
+	///
+	/// When a flavor is selected, the output sits under `.leptoskit/` so a
+	/// flavor build never shares `dist/` with production.
 	pub fn output_directory(&self, requested: &str) -> PathBuf {
-		match (&self.selected_target, requested) {
-			(Some(target), "dist") => PathBuf::from("dist").join(target),
-			_ => requested.into(),
+		if requested != "dist" {
+			return requested.into();
+		}
+
+		match (&self.selected_target, &self.selected_flavor) {
+			(Some(target), Some(flavor)) => PathBuf::from(".leptoskit/targets")
+				.join(target)
+				.join("flavors")
+				.join(&flavor.name)
+				.join("dist"),
+			(Some(target), None) => PathBuf::from("dist").join(target),
+			(None, Some(flavor)) => PathBuf::from(".leptoskit/flavors")
+				.join(&flavor.name)
+				.join("dist"),
+			(None, None) => PathBuf::from("dist"),
 		}
 	}
 
-	/// Build records use the target's identity while Cargo keeps one root.
+	/// Output for commands that redirect only for flavors: `dist` resolves to
+	/// the flavor's output when a flavor is selected, and every other path is
+	/// returned unchanged, including when only a target is selected.
+	pub fn flavor_output_directory(&self, requested: &str) -> PathBuf {
+		if self.selected_flavor.is_some() && requested == "dist" {
+			self.output_directory(requested)
+		} else {
+			requested.into()
+		}
+	}
+
+	/// Build records use the target and flavor identity while Cargo keeps one root.
 	pub fn artifact_root(&self, root: &Path) -> PathBuf {
-		match &self.selected_target {
-			Some(target) => root.join(".leptoskit/targets").join(target),
-			None => root.to_path_buf(),
+		match (&self.selected_target, &self.selected_flavor) {
+			(Some(target), Some(flavor)) => root
+				.join(".leptoskit/targets")
+				.join(target)
+				.join("flavors")
+				.join(&flavor.name),
+			(Some(target), None) => root.join(".leptoskit/targets").join(target),
+			(None, Some(flavor)) => root.join(".leptoskit/flavors").join(&flavor.name),
+			(None, None) => root.to_path_buf(),
 		}
 	}
 
@@ -215,17 +257,21 @@ impl LeptoskitConfig {
 	pub fn resolve_target(&self, requested: Option<&str>) -> Result<Self, ConfigError> {
 		let Some(name) = requested.or(self.app.default_target.as_deref()) else {
 			self.validate()?;
+
 			return Ok(self.clone());
 		};
 		let target = self
 			.targets
 			.get(name)
 			.ok_or_else(|| invalid(format!("unknown target `{name}`")))?;
+
 		if let Some(reason) = &target.unavailable {
 			return Err(invalid(format!("target `{name}` is unavailable: {reason}")));
 		}
+
 		self.validate()?;
 		let config = self.project_target(name, target)?;
+
 		config.validate()?;
 		Ok(config)
 	}
@@ -236,11 +282,20 @@ impl LeptoskitConfig {
 		config.targets.clear();
 		config.app.default_target = None;
 		config.selected_target = Some(name.into());
+
+		if let Some(flavor) = &mut config.selected_flavor
+			&& let Some(target_base) = self.target_base_package_ids.get(name)
+		{
+			flavor.base_package_id.clone_from(target_base);
+		}
+
 		config.app.default_platform = target.platform;
 		config.app.platforms = vec![target.platform];
 		config.publish = self.publish.for_platform(target.platform);
+
 		config.db.clone_from(&target.db);
 		config.infra.clone_from(&target.infra);
+
 		if let Some(frontend) = &target.frontend {
 			let frontend = self.frontends.get(frontend).ok_or_else(|| {
 				invalid(format!(
@@ -256,26 +311,69 @@ impl LeptoskitConfig {
 			config.build.inputs.clone_from(&frontend.inputs);
 			config.app.render = frontend.render;
 			config.router.clone_from(&frontend.router);
+
 			if let Some(lint) = &frontend.lint {
 				config.lint.clone_from(lint);
 			}
+
 			config.plugins.extend(frontend.plugins.iter().cloned());
 		} else {
 			config.build.client_package = None;
 			config.router = None;
 		}
+
 		if let Some(build) = &target.build {
 			config.build.clone_from(build);
 		}
+
 		if let Some(native) = &target.native {
 			config.native.clone_from(native);
 		}
+
+		if let Some(policy) = &target.codepush {
+			let distribution = policy
+				.native_track
+				.as_ref()
+				.map(|track| track.distribution.as_str());
+
+			match (target.platform, distribution) {
+				(_, None) if !policy.enabled => {}
+				(
+					Platform::Ios
+					| Platform::Android
+					| Platform::Macos
+					| Platform::Linux
+					| Platform::Windows,
+					Some("internal"),
+				)
+				| (
+					Platform::Android | Platform::Macos | Platform::Linux | Platform::Windows,
+					Some("direct"),
+				) => {}
+				_ => {
+					return Err(invalid(format!(
+						"targets.{name}.codepush needs a native_track with distribution internal \
+						 for iOS, Android, macOS, Linux, or Windows, or direct for Android, macOS, \
+						 Linux, or Windows"
+					)));
+				}
+			}
+
+			config.codepush.clone_from(policy);
+		}
+
+		if let Some(updater) = &target.updater {
+			config.updater.clone_from(updater);
+		}
+
 		if config.native.package_id.is_empty() {
 			config.native.package_id = crate::default_package_id(&config.app.name);
 		}
+
 		if let Some(serve) = &target.serve {
 			config.serve.clone_from(serve);
 		}
+
 		config.services = target
 			.services
 			.iter()
@@ -301,9 +399,12 @@ impl LeptoskitConfig {
 					"frontends.{name} needs a valid name and package"
 				)));
 			}
+
 			validate_inputs(&frontend.inputs)?;
 		}
+
 		validate_inputs(&self.build.inputs)?;
+
 		if let Some(name) = &self.app.default_target
 			&& !self.targets.contains_key(name)
 		{
@@ -311,15 +412,18 @@ impl LeptoskitConfig {
 				"app.default_target names unknown target `{name}`"
 			)));
 		}
+
 		for (name, target) in &self.targets {
 			if !name_valid(name) {
 				return Err(invalid(format!("invalid target name `{name}`")));
 			}
+
 			if !self.app.platforms.contains(&target.platform) {
 				return Err(invalid(format!(
 					"targets.{name}.platform must be in app.platforms"
 				)));
 			}
+
 			if target
 				.services
 				.iter()
@@ -358,12 +462,161 @@ fn validate_inputs(inputs: &FrontendInputs) -> Result<(), ConfigError> {
 			)));
 		}
 	}
+
 	Ok(())
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	const MOBILE: &str = r#"
+		[app]
+		name = "phone"
+		platforms = ["ios", "android", "macos"]
+		default_platform = "ios"
+		[targets.store]
+		platform = "ios"
+		[targets.store.codepush]
+		enabled = false
+		[targets.legacy]
+		platform = "ios"
+		[targets.test]
+		platform = "ios"
+		[targets.test.codepush]
+		enabled = true
+		server = "https://internal.invalid"
+		public_keys = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+		[targets.test.codepush.native_track]
+		distribution = "internal"
+	"#;
+
+	#[test]
+	fn codepush_overrides_replace_the_whole_policy_and_stay_on_their_target() {
+		let root = Path::new("/project");
+		let config = LeptoskitConfig::from_toml(MOBILE, root).unwrap();
+		assert_eq!(
+			config.resolve_target(None).unwrap().codepush,
+			CodePushConfig::default()
+		);
+		let mut config = LeptoskitConfig::from_toml(
+			&format!(
+				r#"{MOBILE}
+			[codepush]
+			enabled = true
+			allow_http = true
+			channel = "legacy"
+			server = "https://legacy.invalid"
+			public_keys = ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+			mandatory = true
+			staging_dir = "shared"
+		"#
+			),
+			root,
+		)
+		.unwrap();
+		config.app.default_target = Some("store".into());
+		let internal = config.resolve_target(Some("test")).unwrap();
+		assert!(internal.codepush.enabled);
+		assert_eq!(internal.codepush.server, "https://internal.invalid");
+
+		assert_eq!(internal.codepush.public_keys, ["a".repeat(64)]);
+		assert_eq!(internal.codepush.channel, "production");
+		assert!(!internal.codepush.allow_http && !internal.codepush.mandatory);
+		assert_eq!(internal.codepush.staging_dir, "codepush");
+		assert!(internal.resolve_target(Some("store")).is_err());
+		let store = config.resolve_target(None).unwrap();
+		assert_eq!(store.codepush, CodePushConfig::default());
+		assert!(store.resolve_target(Some("test")).is_err());
+		assert!(!store.to_toml_string().unwrap().contains("internal.invalid"));
+		let legacy = config.resolve_target(Some("legacy")).unwrap();
+		assert_eq!(legacy.codepush, config.codepush);
+		assert!(legacy.codepush.native_track.is_none());
+		assert_eq!(config.resolve_target(Some("test")).unwrap(), internal);
+	}
+
+	#[test]
+	fn target_codepush_requires_explicit_opt_in_and_a_matching_track() {
+		let parse = |raw: &str| LeptoskitConfig::from_toml(raw, Path::new("/project"));
+		let disabled = parse(&MOBILE.replace("enabled = true", "")).unwrap();
+		assert!(
+			!disabled
+				.resolve_target(Some("test"))
+				.unwrap()
+				.codepush
+				.enabled
+		);
+		let no_track = MOBILE
+			.split("[targets.test.codepush.native_track]")
+			.next()
+			.unwrap();
+		assert!(parse(no_track).is_err());
+
+		for distribution in ["app-store", "google-play", "direct", "Internal", ""] {
+			assert!(parse(&MOBILE.replace("\"internal\"", &format!("{distribution:?}"))).is_err());
+		}
+
+		let mut config = parse(MOBILE).unwrap();
+
+		// Desktop platforms support both internal and direct CodePush tracks.
+		config.targets.get_mut("test").unwrap().platform = Platform::Macos;
+		assert!(config.validate().is_ok());
+		config
+			.targets
+			.get_mut("test")
+			.unwrap()
+			.codepush
+			.as_mut()
+			.unwrap()
+			.native_track
+			.as_mut()
+			.unwrap()
+			.distribution = "direct".into();
+		assert!(config.validate().is_ok());
+		// Non-native targets (like web) still cannot opt into CodePush tracks.
+		config.app.platforms.push(Platform::Web);
+		config.targets.get_mut("test").unwrap().platform = Platform::Web;
+		assert!(config.validate().is_err());
+		config.targets.get_mut("test").unwrap().platform = Platform::Android;
+		assert!(config.validate().is_ok());
+		config
+			.targets
+			.get_mut("test")
+			.unwrap()
+			.codepush
+			.as_mut()
+			.unwrap()
+			.native_track
+			.as_mut()
+			.unwrap()
+			.distribution = "internal".into();
+		assert!(config.validate().is_ok());
+		config
+			.targets
+			.get_mut("test")
+			.unwrap()
+			.codepush
+			.as_mut()
+			.unwrap()
+			.native_track
+			.as_mut()
+			.unwrap()
+			.distribution = "direct".into();
+		assert!(config.validate().is_ok());
+
+		for missing in ["server =", "public_keys ="] {
+			let incomplete = MOBILE
+				.lines()
+				.filter(|line| !line.trim_start().starts_with(missing))
+				.collect::<Vec<_>>()
+				.join("\n");
+			let with_root = format!(
+				"{incomplete}\n[codepush]\nserver='https://root.invalid'\npublic_keys=['{}']",
+				"b".repeat(64)
+			);
+			assert!(parse(&with_root).is_err());
+		}
+	}
 
 	#[test]
 	fn lint_selection_keeps_frontend_rules_and_exclusions_together() {
@@ -395,12 +648,15 @@ mod tests {
 			"default_target = \"desktop\"",
 			"default_target = \"landing\"",
 		);
+
 		assert_eq!(lint_config(&default_landing, path, None).unwrap(), landing);
+
 		for target in [None, Some("desktop"), Some("relay")] {
 			let lint = lint_config(raw, path, target).unwrap();
 			assert_eq!(lint.markup, crate::MarkupStyle::Builder);
 			assert_eq!(lint.exclude, ["crates/site/**"]);
 		}
+
 		assert!(lint_config(raw, path, Some("missing")).is_err());
 		assert!(
 			lint_config(
@@ -443,7 +699,13 @@ mod tests {
 		assert_eq!(landing.server_package(), "landing_server");
 		assert_eq!(landing.build.inputs.assets, Path::new("assets/landing"));
 		assert_eq!(landing.output_directory("dist"), Path::new("dist/landing"));
+
 		assert_eq!(landing.output_directory("custom"), Path::new("custom"));
+		assert_eq!(landing.flavor_output_directory("dist"), Path::new("dist"));
+		assert_eq!(
+			landing.flavor_output_directory("custom"),
+			Path::new("custom")
+		);
 		assert_eq!(relay.server_package(), "relay");
 		assert!(relay.build.client_package.is_none());
 		assert_ne!(landing.artifact_root(root), relay.artifact_root(root));

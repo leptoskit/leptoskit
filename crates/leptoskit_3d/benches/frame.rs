@@ -331,9 +331,11 @@ mod native {
 		let mut world = scene(&[asset], "idle", &[]);
 		world.apply((1..6).map(|node| Op::Remove { node: NodeId(node) }));
 		let mut print = Print::default();
+
 		if !knockout {
 			print.knockout_width = 0.0;
 		}
+
 		world.apply([
 			Op::SetTransform {
 				node: NodeId(0),

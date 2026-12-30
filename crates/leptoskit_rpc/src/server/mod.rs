@@ -21,6 +21,7 @@ mod ambient;
 mod approval;
 #[cfg(feature = "live")]
 pub mod channel;
+
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod cx;
 #[cfg(any(feature = "live-streams", feature = "postgres", feature = "sqlite"))]
@@ -45,6 +46,7 @@ pub(crate) mod respond;
 mod roles;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod run;
+
 #[cfg(feature = "db")]
 mod services;
 #[cfg(any(feature = "live-streams", feature = "postgres", feature = "sqlite"))]
@@ -58,6 +60,7 @@ pub(crate) mod transport;
 #[cfg(any(feature = "live-streams", feature = "postgres", feature = "sqlite"))]
 pub(crate) fn mount_path(path: &str) -> String {
 	let trimmed = path.trim_matches('/');
+
 	if trimmed.is_empty() {
 		crate::live::LIVE_PATH.to_owned()
 	} else {
@@ -79,6 +82,7 @@ pub use channel::ChannelRegistration;
 pub use cx::MutationCx;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use cx::QueryCx;
+
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use cx::ReadSink;
 #[cfg(any(feature = "live-streams", feature = "postgres", feature = "sqlite"))]
@@ -389,12 +393,60 @@ pub fn registration(name: &str) -> Option<&'static Registration> {
 	registration_in(None, name)
 }
 
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+struct RegistrationIndex {
+	app: std::collections::HashMap<&'static str, &'static Registration>,
+	services: std::collections::HashMap<
+		&'static str,
+		std::collections::HashMap<&'static str, &'static Registration>,
+	>,
+}
+
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+static REGISTRATION_INDEX: std::sync::LazyLock<RegistrationIndex> =
+	std::sync::LazyLock::new(|| {
+		let mut app = std::collections::HashMap::new();
+		let mut services: std::collections::HashMap<
+			&'static str,
+			std::collections::HashMap<&'static str, &'static Registration>,
+		> = std::collections::HashMap::new();
+
+		for registration in inventory::iter::<Registration>() {
+			match registration.service {
+				None => {
+					app.entry(registration.name).or_insert(registration);
+				}
+				Some(service) => {
+					services
+						.entry(service)
+						.or_default()
+						.entry(registration.name)
+						.or_insert(registration);
+				}
+			}
+		}
+
+		RegistrationIndex { app, services }
+	});
+
 /// The operation called `name` that a server for `service` serves (`None`
 /// for the app's own): see [`Registration::served_by`].
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub fn registration_in(service: Option<&str>, name: &str) -> Option<&'static Registration> {
-	inventory::iter::<Registration>()
-		.find(|registration| registration.name == name && registration.served_by(service))
+	match service {
+		None => REGISTRATION_INDEX.app.get(name).copied(),
+		Some(service) => REGISTRATION_INDEX
+			.services
+			.get(service)
+			.and_then(|ops| ops.get(name).copied())
+			.or_else(|| {
+				REGISTRATION_INDEX
+					.app
+					.get(name)
+					.copied()
+					.filter(|registration| registration.is_builtin())
+			}),
+	}
 }
 
 /// Two operations share a name.

@@ -11,6 +11,7 @@ use leptoskit_idp::client::decide_device;
 use leptoskit_idp::client::device_request;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
@@ -217,9 +218,11 @@ impl DeviceState {
 
 		match (self.request.data(), self.request.error()) {
 			(Some(request), _) => self.ask(&request),
+
 			(None, Some(error)) if error.error == "not_found" => {
 				self.enter_code(Some(Problem::Wrong))
 			}
+
 			(None, Some(error)) => {
 				let request = self.request;
 				Self::titled(unloaded(Some(error), move || drop(request.refetch())))
@@ -266,8 +269,9 @@ impl DeviceState {
 						.aria_required(true)
 						.placeholder("WDJB-MJHT")
 						.autocomplete("one-time-code")
-						.value(typed.get_untracked())
+						.value(typed.get())
 						.on_change(move |text| typed.set(text.to_owned()))
+						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter(move || this.send()))
 						.class(appearance.class(Part::Input)),
 				))
@@ -366,6 +370,7 @@ impl DeviceState {
 						"reauthenticate" => Some(again.sign_in_again.clone()),
 						_ => None,
 					};
+
 					let retry = again.clone();
 					this.confirm
 						.refused(&args.error, why, move || this.send_answer(retry.clone()));

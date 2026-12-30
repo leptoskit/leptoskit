@@ -255,6 +255,16 @@ use real system sensors, desktop has no sensor, and the browser uses Generic Sen
 `DeviceMotion`.
 <!-- {/p_accelerometerSummary} -->
 
+<!-- {@p_accessibilitySummary} -->
+Add `{{ plugin_accessibility.package.name }}` as a direct dependency and select the
+`{{ plugin_accessibility.package.metadata.leptoskit.runtime.name }}` plugin in
+`native.plugins`; the generated iOS, Android, macOS, Windows, Linux, terminal, and
+HarmonyOS apps discover it from Cargo metadata and register it. Guests enable the `guest`
+feature and reuse `guest::Accessibility` rather than resolving the plugin on every call. A
+setting the platform doesn't tell apps about is `None`, and an announcement succeeds
+whether or not a screen reader is running.
+<!-- {/p_accessibilitySummary} -->
+
 <!-- {@p_android_alarm_managerSummary} -->
 Add `{{ plugin_android_alarm_manager.package.name }}` as a direct dependency and select
 the `{{ plugin_android_alarm_manager.package.metadata.leptoskit.runtime.name }}` plugin
@@ -744,10 +754,9 @@ outcomes and never invents a success.
 <!-- {@p_localizationSummary} -->
 Add `{{ plugin_localization.package.name }}` as a direct dependency and select the
 `{{ plugin_localization.package.metadata.leptoskit.runtime.name }}` plugin in
-`native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
-Linux, Windows, and terminal hosts automatically register it where it has a Rust
-implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
-explicit registration in a custom host. Guests enable the `guest` feature and reuse
+`native.plugins`; the generated iOS, Android, macOS, Windows, Linux, terminal, and
+HarmonyOS apps discover it from Cargo metadata and register it. A host you wrote yourself
+registers it explicitly. Guests enable the `guest` feature and reuse
 `guest::Localization` rather than resolving the plugin on every call. Each snapshot
 reflects current platform state, no global locale is mutated, and a host should re-query
 after the application resumes.
@@ -1410,9 +1419,10 @@ Add `{{ plugin_home_widgets.package.name }}` as a direct dependency and select t
 Linux, Windows, and terminal hosts automatically register it where it has a Rust
 implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
 explicit registration in a custom host. Guests enable the `guest` feature and reuse
-`guest::HomeWidgets` rather than resolving the plugin on every call. The plugin
-publishes bounded snapshot text for `WidgetKit` and Android App Widgets and asks the OS
-to reload them; it does not draw the widget UI or scaffold the extension target.
+`guest::HomeWidgets` rather than resolving the plugin on every call. An app describes a
+widget once in Rust and declares it under `[[native.widgets]]`; the macOS, iOS, and
+Android builds generate the `WidgetKit` extension or App Widget that draws it and passes
+on its button presses.
 <!-- {/p_home_widgetsSummary} -->
 
 <!-- {@p_live_activitiesSummary} -->
@@ -1477,12 +1487,13 @@ lifecycle events from its event loop; idle-time queries work on Windows today an
 <!-- {/p_power_monitorSummary} -->
 
 <!-- {@p_updaterSummary} -->
-Native hosts construct `Updater` with an explicit `Backend` that knows how to check,
-download, and install a new native executable. There is no automatic `native.plugins`
-registration and no built-in update server. The default `UnavailableBackend` keeps
-unsupported targets compiling. Guest bundle / Wasm over-the-air updates remain
-`leptoskit_codepush`; this crate is the installed-application updater surface, matching
-Electron's `autoUpdater` responsibility without shipping a specific feed format.
+Full native desktop auto-updater for macOS, Windows, and Linux, matching and extending Electron's `autoUpdater`, with automatic `native.plugins = ["updater"]` host registration from `[updater]` in `leptoskit.toml`:
+
+- Built-in **LeptosKit Cloud** update feeds (`/_leptoskit/updates/...`) and configurable **self-hosted** update servers (`updater_router` / `lk updater serve`) or CDNs.
+- User-prompted updates (`UpdateMode::Prompt`), **forced / mandatory background updates** (`UpdateMode::ForceBackground` or `mandatory: true`) that download, atomically replace, and restart at runtime, and `InstallOnQuit`.
+- Per-OS signing policies (**signed required on macOS and Windows** via Ed25519 + `codesign` / Authenticode; **optional/configurable on Linux**).
+- Constant-memory (64 KiB RAM) streaming downloads with HTTP `Range` resume and **`LKD2` binary delta patching**.
+- Crash-safe atomic replacement, rollback tracking, and **automatic cleanup of old versions** (`RetentionPolicy` & `VersionStore::cleanup`).
 <!-- {/p_updaterSummary} -->
 
 <!-- {@serviceWorkerSummary} -->
@@ -1551,6 +1562,12 @@ deterministic record-and-replay of native Wasm guests. It has no platform code, 
 hosts, replayers, CLI commands, and debugger front ends share one format.
 <!-- {/traceSummary} -->
 
+<!-- {@reviewSummary} -->
+Guided reviews for leptoskit apps: the tour of a change, the room that the reviewer
+and the agent share while they walk through it, and what changed on screen between the
+version before the change and the one after it.
+<!-- {/reviewSummary} -->
+
 <!-- {@adminSummary} -->
 Deployable admin web application for a leptoskit site covering product analytics,
 messaging, infrastructure status, accounts, organizations, and interactive guides,
@@ -1603,7 +1620,9 @@ with isolated per-environment Postgres databases and push transport credentials.
 Responsive, cross-client transactional HTML email components (`Html`, `Head`, `Preview`,
 `Body`, `Container`, `Section`, `Row`, `Column`, `Heading`, `Text`, `Button`, `Link`,
 `Img`, `Markdown`, `Badge`, `Callout`) with pixel-based Tailwind utilities and automatic
-plain-text fallback rendering.
+plain-text fallback rendering, and the emails most apps send (a sign-in code or link, a
+welcome, an invitation, a security notice, a reminder, a receipt) laid out in a `Brand`
+you describe once.
 <!-- {/emailSummary} -->
 
 <!-- {@gameSummary} -->
@@ -1678,7 +1697,7 @@ iOS, watchOS, macOS, Android, Wear OS, and HarmonyOS.
 Add `{{ plugin_dev_client.package.name }}` as a direct dependency and select the
 `{{ plugin_dev_client.package.metadata.leptoskit.runtime.name }}` plugin in
 `native.plugins`. Connects a development phone to a local `leptoskit dev` session via
-the run's scoped QR-code capability URL, restricting connections to local network hosts.
+the run's scoped QR-code capability URL, on the local network or over `https`.
 <!-- {/p_dev_clientSummary} -->
 
 <!-- {@p_watch_syncSummary} -->

@@ -40,7 +40,8 @@ const LIST: &str = "flex-col min-w-[240px] max-h-[280px] overflow-scroll rounded
                     border-[var(--admin-line-strong)] bg-[var(--admin-surface)] p-1";
 
 /// One zone in the list.
-const OPTION: &str = "flex-row rounded-md px-2 py-1 text-sm text-[var(--admin-ink)] cursor-pointer";
+const OPTION: &str =
+	"flex-row rounded-md px-2 py-1 text-[15px] text-[var(--admin-ink)] cursor-pointer";
 
 /// The zone the arrow keys are on.
 const ACTIVE: &str = "bg-[var(--admin-sunken)]";
@@ -326,12 +327,12 @@ fn labelled(id: &str, label: &str, help: Option<String>, input: Element) -> Elem
 		.child(
 			field
 				.label_element()
-				.class("text-sm font-semibold text-[var(--admin-ink-2)]"),
+				.class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
 		)
 		.child(field.wire(input));
 
 	if let Some(help) = field.help_element() {
-		column = column.child(help.class("text-xs text-[var(--admin-ink-3)]"));
+		column = column.child(help.class("text-[13px] text-[var(--admin-ink-3)]"));
 	}
 
 	column
@@ -432,12 +433,12 @@ fn zone_picker(writing: Writing, fields: &DeliveryFields) -> Element {
 		.child(
 			field
 				.label_element()
-				.class("text-sm font-semibold text-[var(--admin-ink-2)]"),
+				.class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
 		)
 		.child(combobox);
 
 	if let Some(help) = field.help_element() {
-		column = column.child(help.class("text-xs text-[var(--admin-ink-3)]"));
+		column = column.child(help.class("text-[13px] text-[var(--admin-ink-3)]"));
 	}
 
 	column
@@ -500,14 +501,13 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 				.child(
 					View()
 						.class(if index == selected {
-							"h-4 w-4 shrink-0 rounded-full border-[5px] border-[var(--admin-ink)]"
+							style::RADIO_CHOSEN
 						} else {
-							"h-4 w-4 shrink-0 rounded-full border-2 \
-							 border-[var(--admin-line-strong)]"
+							style::RADIO
 						})
 						.aria_hidden(true),
 				)
-				.child(Text((*option).to_owned()).class("text-sm text-[var(--admin-ink)]")),
+				.child(Text((*option).to_owned()).class("text-[15px] text-[var(--admin-ink)]")),
 		);
 	}
 
@@ -519,7 +519,7 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 		View()
 			.class("flex-col gap-1")
 			.test_id("field:when")
-			.child(Text("When").class("text-sm font-semibold text-[var(--admin-ink-2)]"))
+			.child(Text("When").class("text-[15px] font-semibold text-[var(--admin-ink-2)]"))
 			.child(
 				Element::from(group)
 					.aria_label("When")
@@ -621,7 +621,8 @@ fn tests(writing: Writing) -> Element {
 		.class("flex-col gap-2 border-t border-[var(--admin-line)] pt-3")
 		.test_id("composer-test")
 		.child(
-			Heading(4, "Test on my devices").class("text-sm font-semibold text-[var(--admin-ink)]"),
+			Heading(4, "Test on my devices")
+				.class("text-[15px] font-semibold text-[var(--admin-ink)]"),
 		)
 		.child(
 			Text(
@@ -639,7 +640,7 @@ fn tests(writing: Writing) -> Element {
 				.test_id(format!("device:{}", device.label))
 				.child(
 					Text(device.label.clone())
-						.class("text-sm font-semibold text-[var(--admin-ink)]"),
+						.class("text-[15px] font-semibold text-[var(--admin-ink)]"),
 				)
 				.child(Text(device.detail.clone()).class(style::MUTED))
 				.child(if device.live {

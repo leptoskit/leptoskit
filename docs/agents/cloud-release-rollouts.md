@@ -1,6 +1,61 @@
 # Cloud release rollouts
 
-[`setup/scripts/deploy_cloud_release.sh`](../../setup/scripts/deploy_cloud_release.sh) rolls an existing LeptosKit Cloud installation onto one released image set. It is for an installed cluster, not first-time provisioning: it never runs `bootstrap`, never applies generated YAML directories, and never writes CNPG's `control-app`, a cold-backup Secret, or the notifications `hub-pairing` Secret.
+Merging a release pull request brings LeptosKit Cloud to that release, with nothing to do by hand. `publish.yml` dispatches [`deploy-cloud-release.yml`](../../.github/workflows/deploy-cloud-release.yml), whose one step with credentials runs [`setup/scripts/release_cloud.sh`](../../setup/scripts/release_cloud.sh):
+
+1. **Checks.** [`deploy_cloud_release.sh`](../../setup/scripts/deploy_cloud_release.sh) with `LK_DEPLOY_PREFLIGHT=1`: the release is newer than what runs, the workloads are the ones it knows, and mail works. Nothing changes before all of that holds.
+2. **The cluster's settings and nodes.** [`update_cloud_platform.sh`](../../setup/scripts/update_cloud_platform.sh) has the cluster [update itself](#the-cluster-updates-itself).
+3. **Images and Secrets.** `deploy_cloud_release.sh` again, for real. The images are what step 2 rolled out, so this syncs the Secrets and checks that everything serves.
+
+Before that step's credentials exist, the workflow checks the release and its images, and [`cloud_candidate_browser_smoke.sh`](../../setup/scripts/cloud_candidate_browser_smoke.sh) opens the released console in Chrome. A console that crashes as it starts still answers `/readyz`, so nothing later would notice. `cloud-images.yml` does the same with each image it publishes from `main`, which is where to see it first: a release that fails there needs a new release.
+
+An audited rollback is step 3 alone: an older release's settings may not be what the newer database and nodes need.
+
+`deploy_cloud_release.sh` is for an installed cluster, not first-time provisioning: it never applies generated YAML directories, and never writes CNPG's `control-app`, a cold-backup Secret, or the notifications `hub-pairing` Secret.
+
+## The cluster updates itself
+
+The release's identity can't change the cluster's settings, and no copy of the access that can leaves the cluster. A cluster whose [platform declaration](cloud-platform.md) has an `[updates]` section keeps, in the namespace `leptoskit-platform`:
+
+| Resource                                              | What it is for                                                                                                    |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `ConfigMap/platform-config`                           | The declaration, as its author wrote it. A release generates the settings from it.                                |
+| `CronJob/platform-update`                             | A suspended template that never runs by itself. Its Job runs the worker image the cluster has now.                |
+| `ServiceAccount/platform-updater`                     | A cluster administrator. Only pods of this namespace can use it.                                                  |
+| `Role/leptoskit-release-updates`                      | Lets the release's identity read the template, create Jobs, and read them, their pods and their logs.             |
+| `ValidatingAdmissionPolicy/leptoskit-release-updates` | Refuses any Job of the release's identity whose pod isn't an exact copy of the template's, or that runs it twice. |
+
+What a release wants is in its Job's annotations: its name, commit and channel, the four image digests, and `apply` or `check`. `leptoskit-cloud-platform begin-update` checks them, waits for another update to end, and starts a second Job, `<name>-run`, in the release's own worker image. The settings a release needs come with that image, since `leptoskit-cloud-platform` is in it. `leptoskit-cloud-platform update` then:
+
+1. applies everything as a server-side dry run, and looks for the Secrets that only an operator can make. If something is refused or missing it stops here, and names it.
+2. sets up the nodes whose [bootstrap script](cloud-platform.md#generated-files-and-topology) changed since `leptoskit.dev/setup` was last written on them, one at a time. The script runs as a unit of the node's own systemd, because it restarts k3s. If it fails, or k3s isn't healthy within five minutes of it, the files it writes are put back and the update stops. Copies and a log are in `/var/lib/leptoskit/setup/<id>` on the node.
+3. applies the settings in the order `up` does, waiting for charts and operators on the way.
+4. migrates the database, then rolls out the control plane, the workers and the hub. One that doesn't become ready within its deadline goes back to what it ran before, and the update stops.
+
+Running it again for the same release changes nothing. It never deletes a resource that a release stops generating: that needs a migration step of its own. A node that isn't in the cluster yet, or one more than a Kubernetes minor version behind, is refused, and is for `up`.
+
+Its log ends up in this repository's public Actions log. It names objects, and replaces the declaration's addresses, account ids and people with `[private]`.
+
+A cluster without the template keeps getting its images: the run carries a warning, "Cluster settings were not updated".
+
+### Turn it on
+
+Once per cluster, as an administrator of it:
+
+1. Add `[updates]` to the declaration, and `image_pull_secret = "<name>"` if the images are private. Leave the versions in `[addons]` out, so that each release brings the ones it was tested with.
+2. Create the pull Secret in `leptoskit-platform`, `kube-system`, `leptoskit-cloud-control` and `leptoskit-notifications`, and renew it there before its token ends.
+3. Run `leptoskit-cloud-platform up`. On a cluster that has drifted from its declaration, apply the generated files whose names start with `00-namespaces` and `70-updates` instead, and dispatch the deploy workflow with `preflight_only=true` to see what a release would change.
+
+Where a cluster was changed by hand, an update puts back what the declaration says. So compare the two before turning updates on (`kubectl diff -f` with what `generate` writes), and put every change that should stay into the declaration. These settings are there for that:
+
+- `[registry] frozen = true` leaves a Zot alone whose logins or rules were changed by hand.
+- `[control_plane] backup_secret` names the Secret with the key for the control plane's backups, if that isn't the object storage's own.
+- `ssh_cidrs` says where nodes answer SSH, if not only `admin_cidrs`. The first update writes the firewall anew.
+- `[addons] cloudflare_api_secret` can be left out behind a tunnel that ends TLS at Cloudflare. No certificate is made for the origin then.
+- `[postgres] image` is the image of the shared databases.
+
+An update removes what a workload it rolls out was given by hand, such as a second container. Annotations on its pods stay, and so does anything on other objects.
+
+To change the declaration later, edit `ConfigMap/platform-config`; the next release applies it.
 
 ## Targets and image discovery
 
@@ -45,7 +100,7 @@ All inputs come from environment variables, never CLI arguments. Passing argumen
 The reviewed credential wrapper (`setup/scripts/with_cloud_release_secrets.sh`, backed by `deploy/cloud/monosecret.toml`) resolves the seven `LK_*` values in one batch, scrubs `OP_SERVICE_ACCOUNT_TOKEN`, preserves the release variables, and runs:
 
 ```sh
-setup/scripts/with_cloud_release_secrets.sh setup/scripts/deploy_cloud_release.sh
+setup/scripts/with_cloud_release_secrets.sh setup/scripts/release_cloud.sh
 ```
 
 The adapter also works directly from raw `LK_*` environment variables and unsets every `LK_*` credential and `OP_SERVICE_ACCOUNT_TOKEN` before invoking any `kubectl` child. Secret values are written only into mode-`0600` merge-patch files and passed via `--patch-file`, never in argv, stdout, stderr, or logs.
@@ -62,7 +117,18 @@ Before contacting any cluster, the adapter runs `kubectl config view --raw -o js
 
 The adapter records `leptoskit.dev/release`, `leptoskit.dev/revision`, and `leptoskit.dev/image-digest` annotations on each rolled workload (metadata and pod template) and migration Job. Before any Secret patch, Job create, or workload patch, it reads `leptoskit.dev/release` on `Deployment/leptoskit-cloud-control/control`. If the cluster already runs a newer semantic version than `RELEASE_TAG`, the run fails immediately with zero mutations.
 
-Set `LK_DEPLOY_PREFLIGHT=1` (or dispatch `.github/workflows/deploy-cloud-release.yml` on `main` with `preflight_only=true`) to run the same input validation, offline kubeconfig gate, live inspection, stale tag guard, named `kubectl auth can-i` probes, and `--dry-run=server` for every Secret patch, Job create, and Deployment/StatefulSet patch without persisting changes. Both workflows also set `LK_DEPLOY_VERIFY_SMTP=1`, so `preflight_only=true` / `dry_run=true` runs `notify_cloud_secret_change.sh <auth-json> --verify-connectivity` (TCP connect, strict TLS via `SMTP_SSL` or `STARTTLS`, `EHLO`, `AUTH`, `NOOP`, `QUIT` — never `MAIL FROM`, `RCPT TO`, or `DATA`) on the production runner with zero cluster mutations and zero sent emails, reporting only non-secret diagnostics (`scheme`, `port`, error class / SMTP code) on failure. On live runs where an alert is due, the same SMTP preflight runs before any Secret or Deployment is mutated. On normal live rollouts, `deploy-cloud-release.yml` sets `LK_DEPLOY_VERIFY_READYZ=1` so the run also verifies `https://<LEPTOSKIT_CLOUD_ORIGIN>/readyz` returns HTTP 200 after the workloads converge.
+Set `LK_DEPLOY_PREFLIGHT=1` (or dispatch `.github/workflows/deploy-cloud-release.yml` on `main` with `preflight_only=true`) to run the same input validation, offline kubeconfig gate, live inspection, stale tag guard, named `kubectl auth can-i` probes, and `--dry-run=server` for every Secret patch, Job create, and Deployment/StatefulSet patch without persisting changes. The workflow's `browser-smoke` job runs before `deploy` (and so also for a `preflight_only` dispatch): it drives the packaged console through [its journeys](cloud.md) in headless Chrome against a disposable local control plane, reads no production credential, and writes nothing outside the runner. Both workflows also set `LK_DEPLOY_VERIFY_SMTP=1`, so `preflight_only=true` / `dry_run=true` runs `notify_cloud_secret_change.sh <auth-json> --verify-connectivity` (TCP connect, strict TLS via `SMTP_SSL` or `STARTTLS`, `EHLO`, `AUTH`, `NOOP`, `QUIT` — never `MAIL FROM`, `RCPT TO`, or `DATA`) on the production runner with zero cluster mutations and zero sent emails, reporting only non-secret diagnostics (`scheme`, `port`, error class / SMTP code) on failure. On live runs where an alert is due, the same SMTP preflight runs before any Secret or Deployment is mutated. On normal live rollouts, `deploy-cloud-release.yml` sets `LK_DEPLOY_VERIFY_READYZ=1` so the run also verifies `https://<LEPTOSKIT_CLOUD_ORIGIN>/readyz` returns HTTP 200 after the workloads converge.
+
+### Workers that end when they start
+
+No worker has a probe that tells Kubernetes whether it works, so one that ends whenever it is started is ready each time it is looked at, and its rollout completes. The adapter looks for that itself:
+
+- A preflight names every container of the live workloads that isn't running, or that has restarted, with when it last ended, its exit code and Kubernetes' reason. One that isn't running is a warning on the run. It changes nothing, so it also answers "why does nothing get built?" on a cluster nobody can reach.
+- A rollout looks at the workers again after 20 seconds, and fails when one stopped or restarted.
+
+A build or cluster worker leaves the error it ended with in `/dev/termination-log`, and both show it. The log is public: a worker's errors name paths, settings and the control plane's address, never a key. No other container's last words are shown.
+
+`lk cloud operator workers` shows when each worker last asked the control plane for work, which also covers one that runs and can't reach it.
 
 ## Secrets and migration Job
 
@@ -73,7 +139,7 @@ Secret names and key names are discovered from `Deployment/leptoskit-cloud-contr
 
 Only those discovered fields are merge-patched; unrelated keys are preserved, and `control-app` is explicitly refused. Plain-text SMTP env values, optional `secretKeyRef`s, or mismatched Secret references stop the rollout before mutation.
 
-Because a completed Kubernetes Job is immutable, the adapter clones live `Job/leptoskit-cloud-control/control-migrate` into `control-migrate-<release-sha-12>-<control-digest-12>` before patching any workload. It strips all server-defaulted metadata and controller fields (`status`, `spec.selector`, `spec.manualSelector`, `metadata.uid`, `resourceVersion`, `creationTimestamp`, `generation`, `managedFields`, `kubectl.kubernetes.io/last-applied-configuration`, `spec.template.metadata.creationTimestamp`, and `batch.kubernetes.io/controller-uid`, `batch.kubernetes.io/job-name`, `controller-uid`, `job-name` labels) so the API server assigns a fresh selector, while preserving operator annotations and the full pod/container `securityContext`, `automountServiceAccountToken`, env, volumes, placement, and resources.
+The cluster's own update runs the migration under the same name, and leaves `Job/control-migrate` behind suspended, with the release's image and settings, for the adapter to clone. Because a completed Kubernetes Job is immutable, the adapter clones live `Job/leptoskit-cloud-control/control-migrate` into `control-migrate-<release-sha-12>-<control-digest-12>` before patching any workload. It strips all server-defaulted metadata and controller fields (`status`, `spec.selector`, `spec.manualSelector`, `metadata.uid`, `resourceVersion`, `creationTimestamp`, `generation`, `managedFields`, `kubectl.kubernetes.io/last-applied-configuration`, `spec.template.metadata.creationTimestamp`, and `batch.kubernetes.io/controller-uid`, `batch.kubernetes.io/job-name`, `controller-uid`, `job-name` labels) so the API server assigns a fresh selector, while preserving operator annotations and the full pod/container `securityContext`, `automountServiceAccountToken`, env, volumes, placement, and resources.
 
 Migration Jobs are resumable:
 
@@ -156,7 +222,7 @@ To roll out a verified Cloud change on protected `main` without cutting a full 1
 
 - **Manual-only, safe by default:** `deploy-cloud-candidate.yml` triggers only on `workflow_dispatch` (never automatically on push, PR, or schedule) and defaults `preflight_only: true` so an accidental default dispatch performs only dry-run and SMTP checks.
 - **Provenance and ordering preflight:** [`setup/scripts/cloud_candidate_preflight.sh`](../../setup/scripts/cloud_candidate_preflight.sh) proves `candidate_sha` is on protected `origin/main` and `HEAD`, has a successful completed `ci.yml` run on `main`, has all four verified immutable multi-arch digests from trusted workflow provenance (`REQUIRE_REUSE=1`, never mutable tags; optional operator digest pins must supply all four and match provenance), and is a descendant of the newest public stable release unless an explicit audited rollback is requested. The `deploy` job repeats `--release-order-only` immediately before reading `OP_SERVICE_ACCOUNT_TOKEN`.
-- **Browser smoke before credentials:** [`setup/scripts/cloud_candidate_browser_smoke.sh`](../../setup/scripts/cloud_candidate_browser_smoke.sh) pulls the exact immutable `leptoskit-cloud-control@sha256:...` digest (refusing mutable tags) and delegates directly to `crates/leptoskit_cloud_app/tests/console_image_browser.mjs` when present in the checkout, or runs the loopback headless-Chrome smoke in [`setup/scripts/cloud_candidate_browser_smoke.mjs`](../../setup/scripts/cloud_candidate_browser_smoke.mjs) (temp SQLite DB, zero production credentials) before the `deploy` job starts.
+- **Browser smoke before credentials:** [`setup/scripts/cloud_candidate_browser_smoke.sh`](../../setup/scripts/cloud_candidate_browser_smoke.sh) pulls the exact immutable `leptoskit-cloud-control@sha256:...` digest (refusing mutable tags) and delegates directly to `crates/leptoskit_cloud_app/tests/console_image_browser.mjs` when present in the checkout, or runs the loopback headless-Chrome smoke in [`setup/scripts/cloud_candidate_browser_smoke.mjs`](../../setup/scripts/cloud_candidate_browser_smoke.mjs) (temp SQLite DB, zero production credentials) before the `deploy` job starts. The suite is taken from the image's own revision, so a console change on `main` since then can't fail it. A rollback always runs the loopback smoke, so nothing but a console that doesn't start holds it up.
 - **Shared lock, human review, and release integrity:** `deploy-cloud-candidate.yml` runs inside the protected `cloud-production` environment and shares the `cloud-production` concurrency lock (`cancel-in-progress: false`) with `deploy-cloud-release.yml` and `sync-cloud-secrets.yml`. `deploy_cloud_release.sh` in `LK_DEPLOY_MODE=candidate` stamps `cloud-<sha12>` and `leptoskit.dev/deploy-channel: candidate`, proves forward git ancestry from the live cluster revision before mutating anything, and blocks stale stable releases from overwriting a newer live Cloud candidate.
 - **Audited rollback:** Pass `rollback=true` with `expected_live_revision` (Compare-And-Swap against live `Deployment/control` `leptoskit.dev/revision`) and a single-line `rollback_reason` (<= 200 chars). Rollback is permitted only in `LK_DEPLOY_MODE=candidate`, records `leptoskit.dev/rollback-from-revision`, `leptoskit.dev/rollback-reason`, and `leptoskit.dev/rollback-at` on `Deployment/control`, preserves canonical `vMAJOR.MINOR.PATCH` when rolling back to a verified public stable release commit, and replays idempotently on partial failure.
 
@@ -165,6 +231,7 @@ To roll out a verified Cloud change on protected `main` without cutting a full 1
 Run the offline regression suites:
 
 ```sh
+setup/scripts/release_cloud_test.sh
 setup/scripts/deploy_cloud_release_test.sh
 setup/scripts/tests/test_cloud_release.sh
 setup/scripts/tests/test_cloud_images_reuse.sh

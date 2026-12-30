@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::access::ProjectRole;
 use crate::size::Scale;
 use crate::size::Size;
 use crate::size::Sleep;
@@ -68,6 +69,81 @@ impl ProcessScale {
 			max: 1,
 			sleep: Sleep::WhenIdle,
 		}
+	}
+
+	/// The scale nearest this one that a plan allows, given its largest
+	/// size, its most instances and whether it asks every process to sleep
+	/// when idle: the same range where it fits, the size brought down to
+	/// the largest, the most to the plan's, and the fewest to none where
+	/// the plan asks for sleep. The console's over-the-limits card and the
+	/// server's refusal offer it alike.
+	#[must_use]
+	pub fn within(&self, largest: Size, most: u32, sleeps: bool) -> Self {
+		let max = self.max.clamp(1, most.max(1));
+		let min = if sleeps { 0 } else { self.min.min(max) };
+		Self {
+			size: self.size.min(largest),
+			min,
+			max,
+			sleep: Sleep::for_min(min),
+		}
+	}
+
+	/// [`within`](Self::within) a plan's limits as the catalogue states
+	/// them: a plan without a largest size allows `xl`, and one without a
+	/// most allows the cloud's own ([`MAX_REPLICAS`](crate::size::MAX_REPLICAS)).
+	/// The one way back within a plan that the server's refusal, the
+	/// console's over-the-limits card and its scale row all offer.
+	#[must_use]
+	pub fn within_plan(
+		&self,
+		max_size: Option<Size>,
+		max_replicas: Option<u32>,
+		require_sleep: bool,
+	) -> Self {
+		self.within(
+			max_size.unwrap_or(Size::Xl),
+			max_replicas.unwrap_or(crate::size::MAX_REPLICAS),
+			require_sleep,
+		)
+	}
+
+	/// The flags of `lk cloud env update` that set this scale:
+	/// `--size s --min 0 --max 1 --sleep when-idle`.
+	#[must_use]
+	pub fn flags(&self) -> String {
+		format!(
+			"--size {} --min {} --max {} --sleep {}",
+			self.size, self.min, self.max, self.sleep
+		)
+	}
+
+	/// The `leptoskit.toml` keys that change this scale into `to`, as
+	/// they're written there and quoted as code: `` `size = "xs"` ``,
+	/// `` `min = 0` ``. A service has no `sleep` key (`app` is false): it
+	/// sleeps as the app does. The server's refusals and the console's
+	/// scale row both name them, from here.
+	#[must_use]
+	pub fn keys_to(&self, to: &Self, app: bool) -> Vec<String> {
+		let mut keys = Vec::new();
+
+		if self.size != to.size {
+			keys.push(format!("`size = \"{}\"`", to.size));
+		}
+
+		if self.min != to.min {
+			keys.push(format!("`min = {}`", to.min));
+		}
+
+		if self.max != to.max {
+			keys.push(format!("`max = {}`", to.max));
+		}
+
+		if app && self.sleep != to.sleep {
+			keys.push(format!("`sleep = \"{}\"`", to.sleep));
+		}
+
+		keys
 	}
 
 	/// Checks the `[cloud]` rules: `min <= max`, `1 <= max <= 20`, and
@@ -222,7 +298,14 @@ pub struct ProjectSummary {
 	pub slug: String,
 	pub name: String,
 	pub region: String,
+	/// What the caller is on it: the stronger of what their role in the
+	/// organisation makes them and the role they were given here.
+	pub role: ProjectRole,
 	pub created_at: Timestamp,
+	/// Its logo's address on the control plane, when it has one
+	/// ([`crate::pictures::address`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub picture: Option<String>,
 }
 
 /// An environment and its scale.
@@ -238,8 +321,27 @@ pub struct EnvironmentSummary {
 	/// Whether the scale was changed here since the last deployment's
 	/// `leptoskit.toml`.
 	pub scale_differs: bool,
+	/// Set by [`update_environment`] when it queued a release at the new
+	/// scale, which restarts the environment at it now; otherwise the scale
+	/// takes effect at the next deployment.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub restarts: bool,
+	/// Set by [`update_environment`] on an environment the cloud stopped
+	/// over its plan's limits: each process still over them after the
+	/// change, with a scale the plan allows.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub still_over: Vec<ProcessOver>,
 	pub created_at: Timestamp,
 	pub updated_at: Timestamp,
+}
+
+/// A process over its plan's limits, and the scale nearest its own that
+/// the plan allows ([`ProcessScale::within_plan`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProcessOver {
+	/// `app`, or a service's name.
+	pub process: String,
+	pub fits: ProcessScale,
 }
 
 /// A project with its environments, and what `lk cloud launch` found.
@@ -259,8 +361,20 @@ pub struct CreatedProject {
 	pub detected: Detected,
 }
 
-/// The organisation's projects that the caller can see: all of them, or a
-/// project-bound token's one.
+/// A project where it went, and what stopped reaching it on the way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TransferredProject {
+	/// The slug of the organisation it is in now.
+	pub organization: String,
+	pub project: ProjectSummary,
+	/// How many API tokens bound to it were revoked.
+	pub revoked_tokens: u64,
+	/// How many roles people had been given on it were taken back.
+	pub removed_roles: u64,
+}
+
+/// The organisation's projects that the caller can see: all of them, the
+/// ones a contributor was given, or a project-bound token's one.
 ///
 /// # Errors
 ///
@@ -331,6 +445,125 @@ pub async fn delete_project(
 	confirm: String,
 ) -> rpc::Result<()> {
 	crate::server::projects::delete_project(cx, &organization, &project, &confirm).await
+}
+
+/// Moves a project to another organisation the caller is in, with its
+/// environments, deployments, variables, secrets, databases and their
+/// backups, and domains. What it runs keeps running where it is.
+///
+/// The API tokens bound to it are revoked, and the roles people were given
+/// on it are taken back: the new organisation's roles decide who reaches
+/// it. What it used before stays the old organisation's to pay for.
+///
+/// # Arguments
+///
+/// - `to`: the slug of the organisation it goes to, where the caller may
+///   create projects.
+/// - `slug`: its slug there; the one it has when left out.
+/// - `confirm`: its slug now, typed back.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller is a person who is an owner or admin of
+/// the organisation it is in; `Invalid` (`confirmation_mismatch`,
+/// `same_organization`); `Conflict` (`slug_taken`) when the other
+/// organisation has a project of that slug, and (`deployment_in_flight`)
+/// while anything is being deployed, backed up, restored or published;
+/// `Forbidden` (`quota_exceeded`, `spend_cap_reached`) when the other
+/// organisation's plan wouldn't allow the project as it is.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "projects")]
+#[rpc::mutation]
+pub async fn transfer_project(
+	cx: &rpc::MutationCx,
+	organization: String,
+	project: String,
+	to: String,
+	#[serde(default)] slug: Option<String>,
+	confirm: String,
+) -> rpc::Result<TransferredProject> {
+	Box::pin(crate::server::transfers::transfer_project(
+		cx,
+		&organization,
+		&project,
+		&to,
+		slug,
+		&confirm,
+	))
+	.await
+}
+
+/// Gives a project a logo, in place of any it had. A new logo has a new
+/// address, and the old one stops answering. It stays with the project
+/// when it moves to another organisation.
+///
+/// # Arguments
+///
+/// - `png`: the picture, in base64: a PNG, square, 32 to 512 pixels a side,
+///   and at most 256 KiB. The console makes one from whatever is picked.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller may change the project's environments;
+/// `Invalid` (`invalid_picture`) for anything but such a PNG.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "projects")]
+#[rpc::mutation(rate_limit = 30 / 1h, max_body = 400KiB)]
+pub async fn set_project_picture(
+	cx: &rpc::MutationCx,
+	organization: String,
+	project: String,
+	png: String,
+) -> rpc::Result<ProjectSummary> {
+	crate::server::pictures::set_project_picture(cx, &organization, &project, &png).await
+}
+
+/// What came of a logo a deploy offered ([`suggest_project_picture`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SuggestedPicture {
+	/// Whether the project took it as its logo.
+	pub used: bool,
+	/// The project, with the logo it has now.
+	pub project: ProjectSummary,
+}
+
+/// Offers a project a logo, such as the app's own icon, which `lk cloud
+/// deploy` sends. The project keeps it only when it has no logo and nobody
+/// has taken one away; otherwise nothing changes and the answer says so.
+/// It never replaces a logo.
+///
+/// # Arguments
+///
+/// - `png`: as [`set_project_picture`] takes it.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller may deploy the project; `Invalid`
+/// (`invalid_picture`) for anything [`set_project_picture`] refuses.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "projects")]
+#[rpc::mutation(rate_limit = 30 / 1h, max_body = 400KiB)]
+pub async fn suggest_project_picture(
+	cx: &rpc::MutationCx,
+	organization: String,
+	project: String,
+	png: String,
+) -> rpc::Result<SuggestedPicture> {
+	crate::server::pictures::suggest_project_picture(cx, &organization, &project, &png).await
+}
+
+/// Takes a project's logo away, so its first letter shows instead. One
+/// without a logo stays as it is. A deploy doesn't offer it the app's icon
+/// afterwards, until someone gives it a logo again.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller may change the project's environments.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "projects")]
+#[rpc::mutation(rate_limit = 30 / 1h)]
+pub async fn remove_project_picture(
+	cx: &rpc::MutationCx,
+	organization: String,
+	project: String,
+) -> rpc::Result<ProjectSummary> {
+	crate::server::pictures::remove_project_picture(cx, &organization, &project).await
 }
 
 /// A project's environments, `production` first.
@@ -440,6 +673,25 @@ pub async fn environment_status(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_scale_within_a_plan_keeps_what_fits() {
+		let big = ProcessScale {
+			size: Size::L,
+			min: 2,
+			max: 5,
+			sleep: Sleep::Never,
+		};
+		// A sleep-only plan of one `xs` instance.
+		let hobby = big.within_plan(Some(Size::Xs), Some(1), true);
+		assert_eq!(hobby.flags(), "--size xs --min 0 --max 1 --sleep when-idle");
+		assert!(hobby.check().is_ok());
+		// No instance limit: the instances are kept, the size brought down.
+		let roomy = big.within_plan(Some(Size::M), None, false);
+		assert_eq!(roomy.flags(), "--size m --min 2 --max 5 --sleep never");
+		// No limits at all: nothing changes.
+		assert_eq!(big.within_plan(None, None, false), big);
+	}
 
 	#[test]
 	fn detected_names_are_names_never_values() {

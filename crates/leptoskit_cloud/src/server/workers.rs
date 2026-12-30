@@ -9,6 +9,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use futures::StreamExt as _;
+use futures::TryStreamExt as _;
 use leptoskit_cloud_runtime::LogLine;
 use leptoskit_cloud_runtime::Observed;
 use leptoskit_cloud_runtime::ProcessState;
@@ -92,6 +94,12 @@ const POLL: Duration = Duration::from_secs(1);
 /// many, never hide one it may.
 const CANDIDATES: u64 = 100;
 
+/// Maximum concurrent object-store writes for log chunks.
+const MAX_CONCURRENT_LOG_PUTS: usize = 16;
+
+/// Maximum IDs per batched `IN (...)` lookup, below SQLite's parameter limit.
+const IN_LIST_BATCH: usize = 500;
+
 fn not_held(job: Uuid) -> rpc::Error {
 	rpc::Error::not_found(format!(
 		"job_not_held: this worker doesn't hold job {job}; its lease may have run out"
@@ -103,6 +111,25 @@ fn pairing_invalid() -> rpc::Error {
 		"pairing_invalid: that pairing code is unknown, used, or expired; ask an operator for a \
 		 new one",
 	)
+}
+
+fn build_summary(
+	worker: &Worker,
+	organization: Option<String>,
+	cluster: Option<String>,
+) -> WorkerSummary {
+	WorkerSummary {
+		id: worker.id.uuid(),
+		name: worker.name.clone(),
+		role: worker.role,
+		prefix: worker.prefix.clone(),
+		organization,
+		cluster,
+		capabilities: worker.capabilities.0.clone(),
+		paired_at: worker.created_at,
+		last_seen_at: worker.last_seen_at,
+		revoked_at: worker.revoked_at,
+	}
 }
 
 /// `worker` as operators see it, with its organisation's and cluster's
@@ -127,18 +154,65 @@ pub(crate) async fn summary(
 		None => None,
 	};
 
-	Ok(WorkerSummary {
-		id: worker.id.uuid(),
-		name: worker.name.clone(),
-		role: worker.role,
-		prefix: worker.prefix.clone(),
-		organization,
-		cluster,
-		capabilities: worker.capabilities.0.clone(),
-		paired_at: worker.created_at,
-		last_seen_at: worker.last_seen_at,
-		revoked_at: worker.revoked_at,
-	})
+	Ok(build_summary(worker, organization, cluster))
+}
+
+/// `workers` as operators see them, resolving organisation slugs and cluster
+/// names in batched queries instead of per-worker lookups.
+pub(crate) async fn summaries(
+	db: &impl super::organizations::Directory,
+	workers: &[Worker],
+) -> rpc::Result<Vec<WorkerSummary>> {
+	if workers.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let mut organization_ids: Vec<Id<leptoskit_auth::Organization>> = workers
+		.iter()
+		.filter_map(|worker| worker.organization_id)
+		.collect();
+	organization_ids.sort_unstable();
+	organization_ids.dedup();
+
+	let mut organizations: HashMap<Id<leptoskit_auth::Organization>, String> =
+		HashMap::with_capacity(organization_ids.len());
+
+	for batch in organization_ids.chunks(IN_LIST_BATCH) {
+		for org in super::organizations::Org::all_of(db, batch.to_vec()).await? {
+			organizations.insert(org.id, org.slug);
+		}
+	}
+
+	let mut cluster_ids: Vec<Id<crate::tables::Cluster>> = workers
+		.iter()
+		.filter_map(|worker| worker.cluster_id)
+		.collect();
+	cluster_ids.sort_unstable();
+	cluster_ids.dedup();
+
+	let mut clusters: HashMap<Id<crate::tables::Cluster>, String> =
+		HashMap::with_capacity(cluster_ids.len());
+
+	for batch in cluster_ids.chunks(IN_LIST_BATCH) {
+		for cluster in crate::tables::Cluster::query()
+			.filter(|row| row.id.in_list(batch.to_vec()))
+			.all(db)
+			.await?
+		{
+			clusters.insert(cluster.id, cluster.name);
+		}
+	}
+
+	Ok(workers
+		.iter()
+		.map(|worker| {
+			let organization = worker
+				.organization_id
+				.and_then(|id| organizations.get(&id).cloned());
+			let cluster = worker.cluster_id.and_then(|id| clusters.get(&id).cloned());
+			build_summary(worker, organization, cluster)
+		})
+		.collect())
 }
 
 pub(crate) async fn pair(
@@ -253,6 +327,7 @@ pub(crate) async fn claim(
 	cx: &rpc::ActionCx,
 	wait_seconds: Option<u32>,
 	max_in_flight: Option<u32>,
+	image_uploads: bool,
 ) -> rpc::Result<Option<Assignment>> {
 	worker(cx.context())?;
 	let services = services(cx.context())?.clone();
@@ -266,7 +341,12 @@ pub(crate) async fn claim(
 		tokio::pin!(notified);
 		notified.as_mut().enable();
 
-		if let Some(assignment) = Box::pin(cx.mutate(ClaimJob { max_in_flight })).await? {
+		if let Some(assignment) = Box::pin(cx.mutate(ClaimJob {
+			max_in_flight,
+			image_uploads,
+		}))
+		.await?
+		{
 			return Ok(Some(assignment));
 		}
 
@@ -289,6 +369,8 @@ pub(crate) async fn claim(
 struct ClaimJob {
 	#[serde(default)]
 	max_in_flight: Option<u32>,
+	#[serde(default)]
+	image_uploads: bool,
 }
 
 impl rpc::Operation for ClaimJob {
@@ -302,7 +384,7 @@ impl rpc::Operation for ClaimJob {
 		self,
 		cx: &rpc::MutationCx,
 	) -> impl Future<Output = rpc::Result<Option<Assignment>>> + Send {
-		claim_job(cx, self.max_in_flight)
+		claim_job(cx, self)
 	}
 }
 
@@ -375,17 +457,14 @@ async fn busy_environments(
 		.collect())
 }
 
-async fn claim_job(
-	cx: &rpc::MutationCx,
-	max_in_flight: Option<u32>,
-) -> rpc::Result<Option<Assignment>> {
+async fn claim_job(cx: &rpc::MutationCx, asked: ClaimJob) -> rpc::Result<Option<Assignment>> {
 	let caller = worker(cx.context())?;
 	let services = services(cx.context())?;
 	let tx = cx.tx();
 	let row = live_worker(tx, caller).await?;
 	let worker_id = row.id;
 	let settings = services.shipping().settings;
-	ensure_claim_capacity(tx, &row, max_in_flight, &settings).await?;
+	ensure_claim_capacity(tx, &row, asked.max_in_flight, &settings).await?;
 
 	let kinds: Vec<JobKind> = match row.role {
 		// It serves its cluster's tenants, which it asks for itself.
@@ -415,6 +494,7 @@ async fn claim_job(
 		organization: row.organization_id,
 		cluster: row.cluster_id,
 		capabilities: &row.capabilities.0,
+		image_uploads: asked.image_uploads,
 	};
 	// Role, organisation, and cluster are decided by the query, so another
 	// tenant's or another cluster's queue never fills a page; capabilities
@@ -534,6 +614,7 @@ async fn claim_job(
 		lease_seconds: settings.lease_seconds(),
 		input: jobs::assignment_input(services, &job.input.0, tenant, settings.download)?,
 		secrets,
+		image_pull: jobs::image_pull(services, &job.input.0),
 	}))
 }
 
@@ -570,6 +651,22 @@ async fn held(tx: &Tx, caller: &WorkerCaller, id: Uuid) -> rpc::Result<Job> {
 		.first(tx)
 		.await?
 		.ok_or_else(|| not_held(id))
+}
+
+/// The job `id` while this worker holds its run `attempt`.
+pub(crate) async fn held_attempt(
+	tx: &Tx,
+	caller: &WorkerCaller,
+	id: Uuid,
+	attempt: u32,
+) -> rpc::Result<Job> {
+	let job = held(tx, caller, id).await?;
+
+	if i64::from(attempt) != job.attempt {
+		return Err(not_held(id));
+	}
+
+	Ok(job)
 }
 
 pub(crate) async fn renew(cx: &rpc::MutationCx, job: Uuid) -> rpc::Result<Renewed> {
@@ -633,8 +730,9 @@ pub(crate) async fn append_log(
 			text,
 		})
 		.collect();
-	let bytes = serde_json::to_vec(&stored)
+	let json = serde_json::to_vec(&stored)
 		.map_err(|_| rpc::Error::server("couldn't write a log chunk"))?;
+	let bytes = logs::compress_chunk(&json)?;
 	let chunk = cx
 		.mutate(AppendChunk {
 			job,
@@ -684,12 +782,7 @@ async fn append_chunk(cx: &rpc::MutationCx, args: AppendChunk) -> rpc::Result<St
 	let caller = worker(cx.context())?;
 	let services = services(cx.context())?;
 	let tx = cx.tx();
-	let mut job = held(tx, caller, args.job).await?;
-
-	if i64::from(args.attempt) != job.attempt {
-		return Err(not_held(args.job));
-	}
-
+	let mut job = held_attempt(tx, caller, args.job, args.attempt).await?;
 	let job_id = job.id;
 	let attempt = job.attempt;
 	let seq = i64::from(args.seq);
@@ -1095,6 +1188,7 @@ pub(crate) async fn finish(
 				&row,
 				outcome,
 				services.origin(),
+				services.shipping(),
 			))
 			.await?;
 		}
@@ -1260,13 +1354,12 @@ pub(crate) async fn report_status(
 		})
 		.await?;
 
-	for (key, (_, bytes)) in received.chunks.iter().zip(groups) {
-		services
-			.shipping()
-			.store
-			.put(Bucket::Logs, key, bytes)
-			.await?;
-	}
+	let writes: Vec<(String, Vec<u8>)> = received
+		.chunks
+		.into_iter()
+		.zip(groups.into_iter().map(|(_, bytes)| bytes))
+		.collect();
+	put_log_chunks(&services.shipping().store, writes).await?;
 
 	Ok(received.status)
 }
@@ -1347,53 +1440,88 @@ pub(crate) async fn report_status_batch(
 	}
 
 	let persisted = cx.mutate(ReportStatusBatch { items: prepared }).await?;
+	let mut writes = Vec::new();
 
 	for (index, keys) in persisted.chunk_keys {
-		if let Some(blobs) = item_bytes.get(index) {
-			for (key, bytes) in keys.iter().zip(blobs.iter()) {
-				services
-					.shipping()
-					.store
-					.put(Bucket::Logs, key, bytes.clone())
-					.await?;
-			}
+		if let Some(blobs) = item_bytes.get_mut(index) {
+			writes.extend(keys.into_iter().zip(std::mem::take(blobs)));
 		}
 	}
+
+	put_log_chunks(&services.shipping().store, writes).await?;
 
 	Ok(persisted.report)
 }
 
+/// Writes log chunk objects concurrently with bounded parallelism.
+async fn put_log_chunks(
+	store: &super::storage::ObjectStore,
+	writes: Vec<(String, Vec<u8>)>,
+) -> rpc::Result<()> {
+	if writes.is_empty() {
+		return Ok(());
+	}
+
+	futures::stream::iter(writes)
+		.map(|(key, bytes)| async move {
+			store.put(Bucket::Logs, &key, bytes).await?;
+			Ok::<(), rpc::Error>(())
+		})
+		.buffer_unordered(MAX_CONCURRENT_LOG_PUTS)
+		.try_collect::<Vec<()>>()
+		.await?;
+	Ok(())
+}
+
 /// `lines` in runs whose stored object stays under
 /// [`MAX_SMALL_OBJECT`](super::storage::MAX_SMALL_OBJECT), which is all the
-/// log readers read, each with its bytes as stored.
+/// log readers read, each gzip-compressed as stored.
 fn status_chunks(lines: &[StoredLine]) -> rpc::Result<Vec<(&[StoredLine], Vec<u8>)>> {
-	let limit = super::storage::MAX_SMALL_OBJECT;
+	// Reserve 1 KiB of headroom below `MAX_SMALL_OBJECT` so even incompressible
+	// JSON payloads stay strictly under the store read limit after gzip framing.
+	status_chunks_with_limit(lines, super::storage::MAX_SMALL_OBJECT - 1024)
+}
+
+fn status_chunks_with_limit(
+	lines: &[StoredLine],
+	limit: usize,
+) -> rpc::Result<Vec<(&[StoredLine], Vec<u8>)>> {
 	let mut chunks = Vec::new();
+	let mut json = Vec::new();
+	let mut encoded_line = Vec::new();
 	let mut start = 0;
 
-	while start < lines.len() {
-		// `[` and `]`, then each line and the comma before the next.
-		let mut size = 2;
-		let mut end = start;
+	for (index, line) in lines.iter().enumerate() {
+		encoded_line.clear();
+		serde_json::to_writer(&mut encoded_line, line)
+			.map_err(|_| rpc::Error::server("couldn't write a log chunk"))?;
 
-		while end < lines.len() {
-			let line = serde_json::to_vec(&lines[end])
-				.map_err(|_| rpc::Error::server("couldn't write a log chunk"))?;
-			let next = size + line.len() + usize::from(end > start);
-
-			if next > limit && end > start {
-				break;
-			}
-
-			size = next;
-			end += 1;
+		if json.is_empty() {
+			json.push(b'[');
+			json.extend_from_slice(&encoded_line);
+			start = index;
+			continue;
 		}
 
-		let group = &lines[start..end];
-		let bytes = serde_json::to_vec(group)
-			.map_err(|_| rpc::Error::server("couldn't write a log chunk"))?;
-		chunks.push((group, bytes));
-		start = end;
+		// `,` + `encoded_line` + closing `]`.
+		if json.len() + 1 + encoded_line.len() + 1 > limit {
+			json.push(b']');
+			let compressed = logs::compress_chunk(&json)?;
+			chunks.push((&lines[start..index], compressed));
+			json.clear();
+			json.push(b'[');
+			json.extend_from_slice(&encoded_line);
+			start = index;
+		} else {
+			json.push(b',');
+			json.extend_from_slice(&encoded_line);
+		}
+	}
+
+	if !json.is_empty() {
+		json.push(b']');
+		let compressed = logs::compress_chunk(&json)?;
+		chunks.push((&lines[start..], compressed));
 	}
 
 	Ok(chunks)
@@ -2182,5 +2310,118 @@ mod tests {
 	fn a_pairing_code_has_the_length_the_constant_says() {
 		let code = format!("lkp_{}", "a".repeat(PAIRING_CODE_LEN));
 		assert!(is_pairing_code(&code));
+	}
+
+	#[test]
+	fn status_chunks_serializes_splits_and_round_trips_through_gzip() {
+		assert!(status_chunks(&[]).expect("empty").is_empty());
+
+		let now = leptoskit_db::now();
+		let lines: Vec<StoredLine> = (0..6)
+			.map(|index| StoredLine {
+				at: now,
+				process: Some("web".to_owned()),
+				pod: Some("web-0".to_owned()),
+				text: format!("runtime line {index} with payload"),
+			})
+			.collect();
+
+		let single = status_chunks(&lines).expect("single chunk");
+		assert_eq!(single.len(), 1);
+		assert_eq!(single[0].0.len(), lines.len());
+		assert!(single[0].1.starts_with(&[0x1f, 0x8b]));
+		assert_eq!(
+			logs::decode_chunk(&single[0].1).expect("decode single"),
+			lines
+		);
+
+		let split = status_chunks_with_limit(&lines, 240).expect("split chunks");
+		assert!(split.len() >= 2);
+		let mut decoded = Vec::new();
+
+		for (group, payload) in split {
+			assert!(payload.starts_with(&[0x1f, 0x8b]));
+			let chunk_lines = logs::decode_chunk(&payload).expect("decode split chunk");
+			assert_eq!(chunk_lines.as_slice(), group);
+			decoded.extend(chunk_lines);
+		}
+
+		assert_eq!(decoded, lines);
+	}
+
+	#[tokio::test]
+	async fn workers_summaries_batches_organizations_and_clusters_including_empty() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let system = db.system("test: worker summaries");
+		assert!(summaries(&system, &[]).await.expect("empty").is_empty());
+
+		let org = super::super::organizations::made(&db, "worker-batch-org", "hobby").await;
+		let cluster = crate::tables::NewCluster {
+			name: "eu-batch".to_owned(),
+			region: "eu-central".to_owned(),
+			facts: Json(crate::operator::ClusterFacts::default()),
+			capacity_notes: String::new(),
+		}
+		.insert(&system)
+		.await
+		.expect("cluster");
+
+		let shared = NewWorker {
+			name: "shared-builder".to_owned(),
+			role: WorkerRole::Build,
+			organization_id: None,
+			cluster_id: None,
+			prefix: "aaaaaaaaaaaa".to_owned(),
+			secret_hash: vec![1; 32],
+			capabilities: Json(Vec::new()),
+			last_seen_at: None,
+			revoked_at: None,
+		}
+		.insert(&system)
+		.await
+		.expect("shared worker");
+		let dedicated = NewWorker {
+			name: "org-builder".to_owned(),
+			role: WorkerRole::Build,
+			organization_id: Some(org.id),
+			cluster_id: None,
+			prefix: "bbbbbbbbbbbb".to_owned(),
+			secret_hash: vec![2; 32],
+			capabilities: Json(vec!["linux-x86_64".to_owned()]),
+			last_seen_at: None,
+			revoked_at: None,
+		}
+		.insert(&system)
+		.await
+		.expect("dedicated worker");
+		let cluster_worker = NewWorker {
+			name: "cluster-agent".to_owned(),
+			role: WorkerRole::Cluster,
+			organization_id: None,
+			cluster_id: Some(cluster.id),
+			prefix: "cccccccccccc".to_owned(),
+			secret_hash: vec![3; 32],
+			capabilities: Json(Vec::new()),
+			last_seen_at: None,
+			revoked_at: None,
+		}
+		.insert(&system)
+		.await
+		.expect("cluster worker");
+
+		let rows = [shared, dedicated, cluster_worker];
+		let batched = summaries(&system, &rows).await.expect("batched summaries");
+		assert_eq!(batched.len(), 3);
+		assert_eq!(batched[0].organization, None);
+		assert_eq!(batched[0].cluster, None);
+		assert_eq!(batched[1].organization.as_deref(), Some("worker-batch-org"));
+		assert_eq!(batched[1].cluster, None);
+		assert_eq!(batched[2].organization, None);
+		assert_eq!(batched[2].cluster.as_deref(), Some("eu-batch"));
+
+		for (row, item) in rows.iter().zip(&batched) {
+			let single = summary(&system, row).await.expect("single summary");
+			assert_eq!(&single, item);
+		}
 	}
 }

@@ -9,5 +9,6 @@ Usage: leptoskit cli spec [OPTIONS] --out <OUT>
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --out <OUT>          Write the spec to this file relative to the project root
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
   -h, --help               Print help
   -V, --version            Print version

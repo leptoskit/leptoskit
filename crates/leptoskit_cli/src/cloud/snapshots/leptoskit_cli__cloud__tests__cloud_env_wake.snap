@@ -2,7 +2,7 @@
 source: crates/leptoskit_cli/src/cloud/tests.rs
 expression: help
 ---
-Wakes an idle-hibernated environment by queueing a resume release
+Restarts an environment the cloud stopped: one hibernating, or one stopped over the plan's limits once every process fits
 
 Usage: wake [OPTIONS] [NAME]
 

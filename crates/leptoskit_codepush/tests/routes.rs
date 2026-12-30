@@ -425,10 +425,21 @@ async fn admission_includes_unconsumed_bodies_and_recovers_after_cancellation() 
 		responses.push(response);
 	}
 
-	let response = request(&router, "/app/production/check?version=0.0.0&build=0").await;
+	// Download slots are full, so another download is rejected with 503.
+	let response = request(&router, "/app/production/1.1.0%2B2/release.lkb").await;
 	assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+	// Lightweight metadata polls use an independent budget and are not starved
+	// by slow binary downloads.
+	let poll = request(&router, "/app/production/index.json").await;
+	assert_eq!(poll.status(), StatusCode::OK);
+	drop(poll);
+	let check = request(&router, "/app/production/check?version=0.0.0&build=0").await;
+	assert_eq!(check.status(), StatusCode::OK);
+	drop(check);
+
 	responses.pop();
-	let response = request(&router, "/app/production/check?version=0.0.0&build=0").await;
+	let response = request(&router, "/app/production/1.1.0%2B2/release.lkb").await;
 	assert_eq!(response.status(), StatusCode::OK);
 	drop(response);
 	drop(responses);
@@ -533,6 +544,7 @@ async fn a_governed_channel_serves_the_whole_policy_and_refuses_legacy_plans() {
 		channel: "production",
 		keys: &keys,
 	};
+
 	for (revision, status) in [(1, Status::Running), (2, Status::Paused)] {
 		let policy = Rollout {
 			revision,
@@ -541,6 +553,7 @@ async fn a_governed_channel_serves_the_whole_policy_and_refuses_legacy_plans() {
 			basis_points: 500,
 			requirement: Requirement::Optional,
 		};
+
 		store.set_rollout(track, &signer, policy, 1).unwrap();
 		let response = request(&router, "/app/production/index.json").await;
 		assert_eq!(response.status(), StatusCode::OK);
@@ -555,4 +568,246 @@ async fn a_governed_channel_serves_the_whole_policy_and_refuses_legacy_plans() {
 		let legacy = request(&router, "/app/production/check?version=0.1.0&build=0").await;
 		assert_eq!(legacy.status(), StatusCode::CONFLICT);
 	}
+}
+
+#[tokio::test]
+async fn mutable_routes_emit_sha256_etag_and_answer_if_none_match_with_304() {
+	let scratch = Scratch::new("etag-304");
+	let (store, _) = store(&scratch);
+	let manifest = store
+		.latest("app", "production")
+		.expect("latest")
+		.expect("release")
+		.manifest;
+	let statement = SourceApproval::new(
+		&manifest,
+		"https://github.com/example/app",
+		"0123456789abcdef0123456789abcdef01234567",
+	)
+	.expect("statement");
+	let approval =
+		SignedApproval::sign(&statement, &ReleaseSigningKey::from_seed(&[0x21; 32])).expect("sign");
+	store.attach_approvals(&[approval]).expect("attach");
+
+	let router = codepush_router(store.clone());
+	let approvals_path = format!("/{}", ObjectKey::approvals_of(&manifest).url_path());
+
+	for path in ["/app/production/index.json", approvals_path.as_str()] {
+		let initial = request(&router, path).await;
+		assert_eq!(initial.status(), StatusCode::OK, "{path}");
+		assert_eq!(initial.headers()[header::CACHE_CONTROL], "no-cache");
+		let etag = initial
+			.headers()
+			.get(header::ETAG)
+			.expect("etag header")
+			.to_str()
+			.expect("ascii etag")
+			.to_owned();
+		let body = axum::body::to_bytes(initial.into_body(), 2 * 1024 * 1024)
+			.await
+			.expect("body");
+		assert_eq!(etag, format!("\"{}\"", hash_bytes(&body)), "{path}");
+
+		let weak_tag = format!("W/{etag}");
+		let list_tag = format!("\"0000\", {weak_tag}, \"ffff\"");
+		for inm in [etag.as_str(), weak_tag.as_str(), list_tag.as_str(), "*"] {
+			let conditional = router
+				.clone()
+				.oneshot(
+					Request::builder()
+						.uri(path)
+						.header(header::IF_NONE_MATCH, inm)
+						.body(Body::empty())
+						.expect("request"),
+				)
+				.await
+				.expect("response");
+			assert_eq!(
+				conditional.status(),
+				StatusCode::NOT_MODIFIED,
+				"{path} with If-None-Match: {inm}"
+			);
+			assert_eq!(conditional.headers()[header::ETAG], etag.as_str());
+			assert_eq!(conditional.headers()[header::CACHE_CONTROL], "no-cache");
+			let empty = axum::body::to_bytes(conditional.into_body(), 1024)
+				.await
+				.expect("empty body");
+			assert!(empty.is_empty(), "304 must carry an empty body");
+		}
+
+		// Non-matching tag returns 200 with the full representation.
+		let miss = router
+			.clone()
+			.oneshot(
+				Request::builder()
+					.uri(path)
+					.header(header::IF_NONE_MATCH, "\"0000\"")
+					.body(Body::empty())
+					.expect("request"),
+			)
+			.await
+			.expect("response");
+		assert_eq!(miss.status(), StatusCode::OK, "{path}");
+		assert_eq!(miss.headers()[header::ETAG], etag.as_str());
+		let miss_body = axum::body::to_bytes(miss.into_body(), 2 * 1024 * 1024)
+			.await
+			.expect("body");
+		assert_eq!(miss_body, body);
+	}
+
+	// Publishing a newer release changes `index.json` and invalidates the old ETag.
+	let before_etag = request(&router, "/app/production/index.json")
+		.await
+		.headers()[header::ETAG]
+		.to_str()
+		.expect("etag")
+		.to_owned();
+	let v3_dir = scratch.0.join("three");
+	std::fs::create_dir_all(&v3_dir).expect("mkdir");
+	std::fs::write(v3_dir.join("app.wasm"), b"\0asm\x01\0\0\0v3").expect("write");
+	store
+		.ingest_directory(
+			&ReleaseSigningKey::from_seed(&[0x11; 32]),
+			"app",
+			"production",
+			&Version::new(1, 2, 0),
+			3,
+			&v3_dir,
+			false,
+		)
+		.expect("ingest v3");
+
+	let updated = router
+		.clone()
+		.oneshot(
+			Request::builder()
+				.uri("/app/production/index.json")
+				.header(header::IF_NONE_MATCH, &before_etag)
+				.body(Body::empty())
+				.expect("request"),
+		)
+		.await
+		.expect("response");
+	assert_eq!(updated.status(), StatusCode::OK);
+	assert_ne!(
+		updated.headers()[header::ETAG].to_str().expect("etag"),
+		before_etag
+	);
+}
+
+#[tokio::test]
+async fn metadata_and_download_concurrency_budgets_are_isolated() {
+	let scratch = Scratch::new("split-budgets");
+	let (store, _) = store(&scratch);
+	let router = codepush_router(store);
+
+	// Saturate all 64 metadata poll slots.
+	let mut metadata_responses = Vec::new();
+	for _ in 0..64 {
+		let response = request(&router, "/app/production/index.json").await;
+		assert_eq!(response.status(), StatusCode::OK);
+		metadata_responses.push(response);
+	}
+
+	assert_eq!(
+		request(&router, "/app/production/index.json")
+			.await
+			.status(),
+		StatusCode::SERVICE_UNAVAILABLE
+	);
+
+	// Binary downloads remain available on their own semaphore even while
+	// metadata slots are saturated.
+	let download = request(&router, "/app/production/1.1.0%2B2/release.lkb").await;
+	assert_eq!(download.status(), StatusCode::OK);
+	drop(download);
+
+	metadata_responses.pop();
+	assert_eq!(
+		request(&router, "/app/production/index.json")
+			.await
+			.status(),
+		StatusCode::OK
+	);
+}
+
+#[tokio::test]
+async fn static_routes_serve_precompressed_br_and_gzip_sidecars() {
+	let scratch = Scratch::new("precompressed");
+	let (store, _) = store(&scratch);
+	let sig_key = ObjectKey::signature("app", "production", &Version::new(1, 1, 0), 2);
+	let sig_path = store.root().join(sig_key.as_str());
+	std::fs::write(format!("{}.gz", sig_path.display()), b"precompressed-gz").expect("gz");
+	std::fs::write(format!("{}.br", sig_path.display()), b"precompressed-br").expect("br");
+
+	let index_path = store.root().join("app/production/index.json");
+	std::fs::write(format!("{}.gz", index_path.display()), b"index-gz").expect("index gz");
+
+	let router = codepush_router(store);
+	let sig_url = format!("/{}", sig_key.url_path());
+
+	let br_resp = router
+		.clone()
+		.oneshot(
+			Request::builder()
+				.uri(&sig_url)
+				.header(header::ACCEPT_ENCODING, "br, gzip")
+				.body(Body::empty())
+				.expect("request"),
+		)
+		.await
+		.expect("response");
+	assert_eq!(br_resp.status(), StatusCode::OK);
+	assert_eq!(br_resp.headers()[header::CONTENT_ENCODING], "br");
+	assert_eq!(br_resp.headers()[header::VARY], "accept-encoding");
+	assert_eq!(
+		axum::body::to_bytes(br_resp.into_body(), 1024)
+			.await
+			.expect("body")
+			.as_ref(),
+		b"precompressed-br"
+	);
+
+	let gz_resp = router
+		.clone()
+		.oneshot(
+			Request::builder()
+				.uri(&sig_url)
+				.header(header::ACCEPT_ENCODING, "gzip")
+				.body(Body::empty())
+				.expect("request"),
+		)
+		.await
+		.expect("response");
+	assert_eq!(gz_resp.status(), StatusCode::OK);
+	assert_eq!(gz_resp.headers()[header::CONTENT_ENCODING], "gzip");
+	assert_eq!(
+		axum::body::to_bytes(gz_resp.into_body(), 1024)
+			.await
+			.expect("body")
+			.as_ref(),
+		b"precompressed-gz"
+	);
+
+	let index_gz = router
+		.clone()
+		.oneshot(
+			Request::builder()
+				.uri("/app/production/index.json")
+				.header(header::ACCEPT_ENCODING, "gzip")
+				.body(Body::empty())
+				.expect("request"),
+		)
+		.await
+		.expect("response");
+	assert_eq!(index_gz.status(), StatusCode::OK);
+	assert_eq!(index_gz.headers()[header::CONTENT_ENCODING], "gzip");
+	assert!(index_gz.headers().contains_key(header::ETAG));
+	assert_eq!(
+		axum::body::to_bytes(index_gz.into_body(), 1024)
+			.await
+			.expect("body")
+			.as_ref(),
+		b"index-gz"
+	);
 }

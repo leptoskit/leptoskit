@@ -33,7 +33,7 @@
 
 ## Overview
 
-Headless tables for the leptoskit element tree, ported from [TanStack Table](https://tanstack.com/table) at its core: typed `Column`s describe how a row's cells read, sort, and filter; `TableState` holds what the screen did to the rows; pure reducers (`for_header_press`, `for_filter`, `for_page`) propose the next state; and `DataTable` renders the whole grid — header buttons, `aria-sort`, cells, a filter field, pagination, in words `TableLabels` lets you translate — as ARIA roles over the shared tree. Generated Apple and Android hosts do not yet forward most roles and states to assistive technology.
+Headless tables for the leptoskit element tree, ported from [TanStack Table](https://tanstack.com/table) at its core: typed `Column`s describe how a row's cells read, sort, and filter; `TableState` holds what the screen did to the rows; pure reducers (`for_header_press`, `for_filter`, `for_page`) propose the next state; and `DataTable` renders the whole grid — header buttons, `aria-sort`, cells, a filter field, pagination, in words `TableLabels` lets you translate — as ARIA roles over the shared tree.
 
 ## Columns
 
@@ -43,7 +43,7 @@ A `Column` is data, not state: build the set once. `.sortable()` sorts lexically
 
 The pipeline runs in the `TanStack` order — filter, sort (stable), paginate — and `DataTable` is one composition of the result: build a custom grid from `rows` and the same `table`/`row`/`columnheader`/`cell` roles when it is not the one you want. `DataTable` hands every interaction back as the whole next `TableState` through one `on_change`.
 
-The roles reach screen readers on the web, macOS, Windows, and Linux. iOS and Android have no table roles, so their screen readers read the cells as text in order. `aria-sort` reaches the web only; on native platforms the sorted header shows its ▲ or ▼ without announcing the direction.
+The roles reach screen readers on the web, macOS, Windows, and Linux, and a generated Android app tells TalkBack the row and column of each cell. iOS has no table roles, so VoiceOver reads the headers and cells in order. The button of the sorted column says which way it sorts on every platform, in words `TableLabels` lets you translate.
 
 Use the crate directly or enable `leptoskit`'s `table` feature and import `leptoskit::table::*`.
 

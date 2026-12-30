@@ -1,16 +1,7 @@
 ---
 source: crates/leptoskit_cli/src/cloud/tests.rs
-expression: human(&output)
+expression: "format_human(&args, &output)"
 ---
-created_at: 2026-11-18T00:00:00Z
-id: 00000000-0000-0000-0000-000000000001
-kind: staging
-name: staging
-revision: 7
-scale: app: max: 1
-min: 0
-size: xs
-sleep: when-idle
-services: 
-scale_differs: false
-updated_at: 2026-11-18T00:00:00Z
+Saved staging's scale: `app` at `xs`, one instance, sleeping when idle.
+It takes effect when staging first ships.
+The next deployment keeps this scale; after that `leptoskit.toml` sets the scale again, so set it under `[cloud.environments.staging]` there to keep it.

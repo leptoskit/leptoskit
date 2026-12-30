@@ -455,9 +455,11 @@ fn cargo_metadata(
 		.args(["metadata", "--format-version", "1", "--manifest-path"])
 		.arg(manifest)
 		.args(args);
+
 	if let Some(directory) = working_directory {
 		command.current_dir(directory);
 	}
+
 	let output = command.output().context("could not run cargo metadata")?;
 	anyhow::ensure!(
 		output.status.success(),
@@ -1063,6 +1065,7 @@ pub fn listing(services: &[Service], config: &LeptoskitConfig, root: &Path) -> L
 					pool: settings.pool,
 				},
 			});
+
 			let volumes = settings
 				.volumes
 				.iter()

@@ -179,6 +179,7 @@ pub fn source_fingerprint_sql(dialect: Dialect, row: Option<&str>, sources: &[St
 		Some(row) => format!("{row}.{}", quote_identifier(name)),
 		None => quote_identifier(name),
 	};
+
 	let parts: Vec<String> = sources
 		.iter()
 		.map(|source| {

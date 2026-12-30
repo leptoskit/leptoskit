@@ -54,7 +54,7 @@ impl ksni::Tray for Model {
 		}
 	}
 
-	fn activate(&mut self, _: i32, _: i32) {
+	fn activate(&mut self, _: i32, _: i32, _: Option<String>) {
 		self.events.push(Event {
 			id: self.id,
 			kind: EventKind::Activated(Button::Left),
@@ -63,7 +63,7 @@ impl ksni::Tray for Model {
 		});
 	}
 
-	fn secondary_activate(&mut self, _: i32, _: i32) {
+	fn secondary_activate(&mut self, _: i32, _: i32, _: Option<String>) {
 		self.events.push(Event {
 			id: self.id,
 			kind: EventKind::Activated(Button::Middle),
@@ -78,9 +78,9 @@ impl ksni::Tray for Model {
 			.map_or_else(Vec::new, |menu| project_menu(&menu.items()))
 	}
 
-	// A watcher that disappears after registration ends the service, so later
-	// operations report `Unavailable` instead of updating an unseen item.
-	fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
+	// A tray that becomes unavailable after registration ends the service, so
+	// later operations report `Unavailable` instead of updating an unseen item.
+	fn tray_unavailable(&self, _reason: ksni::Error) -> bool {
 		false
 	}
 }
@@ -143,8 +143,17 @@ impl NativeTray {
 		self.update(|_| {})
 	}
 
+	/// The desktop opens the menu, and never on a left click.
+	pub(super) fn set_menu_on_left_click(&self, enabled: bool) -> Result<(), Error> {
+		if enabled || self.handle.is_stopped() {
+			Err(Error::Unavailable)
+		} else {
+			Ok(())
+		}
+	}
+
 	pub(super) fn bounds(&self) -> Result<Option<Rect>, Error> {
-		if self.handle.is_closed() {
+		if self.handle.is_stopped() {
 			Err(Error::Unavailable)
 		} else {
 			Ok(None)
@@ -207,7 +216,7 @@ fn project_nodes(
 					ksni::menu::StandardItem {
 						label: label(&item.text()),
 						enabled: item.is_enabled(),
-						activate: Box::new(move |_| {
+						activate: Box::new(move |_, _| {
 							if item.is_enabled() && parents.iter().all(SubmenuSnapshot::is_enabled)
 							{
 								(item.activate)();
@@ -224,7 +233,7 @@ fn project_nodes(
 						label: label(&item.text()),
 						enabled: item.is_enabled(),
 						checked: item.is_checked(),
-						activate: Box::new(move |_| {
+						activate: Box::new(move |_, _| {
 							if item.is_enabled() && parents.iter().all(SubmenuSnapshot::is_enabled)
 							{
 								(item.activate)();
@@ -237,7 +246,7 @@ fn project_nodes(
 				MenuItemKindSnapshot::Submenu(item) => {
 					let mut parents = ancestors.to_vec();
 					parents.push(item.clone());
-					ksni::menu::SubMenu {
+					ksni::menu::Submenu {
 						label: label(&item.text()),
 						enabled: item.is_enabled(),
 						submenu: project_nodes(&item.items(), &parents),
@@ -317,9 +326,9 @@ mod tests {
 		assert!(matches!(model.status(), ksni::Status::Passive));
 
 		assert!(model.menu().is_empty());
-		assert!(!model.watcher_offline(ksni::OfflineReason::No));
-		model.activate(0, 0);
-		model.secondary_activate(0, 0);
+		assert!(!model.tray_unavailable(ksni::Error::NoWatcher));
+		model.activate(0, 0, None);
+		model.secondary_activate(0, 0, None);
 		let kinds = model
 			.events
 			.queue
@@ -379,6 +388,7 @@ mod tests {
 			panic!("command projects to a standard item")
 		};
 		assert_eq!(open.label, "__Open");
+
 		assert!(open.enabled);
 
 		assert!(matches!(items[1], MenuItem::Separator));
@@ -386,7 +396,7 @@ mod tests {
 			panic!("toggle projects to a checkmark")
 		};
 		assert!(pin.checked && !pin.enabled);
-		let MenuItem::SubMenu(more) = &items[3] else {
+		let MenuItem::Submenu(more) = &items[3] else {
 			panic!("submenu projects to a submenu")
 		};
 		let MenuItem::Standard(nested) = &more.submenu[0] else {
@@ -394,11 +404,11 @@ mod tests {
 		};
 
 		while muda::MenuEvent::receiver().try_recv().is_ok() {}
-		(open.activate)(&mut model);
+		(open.activate)(&mut model, None);
 		assert!(muda::MenuEvent::receiver().try_recv().is_ok());
 		// Disabling the parent after projection still suppresses its children.
 		menu.set_enabled("more", false).unwrap();
-		(nested.activate)(&mut model);
+		(nested.activate)(&mut model, None);
 		assert!(muda::MenuEvent::receiver().try_recv().is_err());
 	}
 
@@ -435,7 +445,7 @@ mod tests {
 		assert!(!unsupported.enabled);
 
 		while muda::MenuEvent::receiver().try_recv().is_ok() {}
-		(pin.activate)(&mut model);
+		(pin.activate)(&mut model, None);
 		assert!(muda::MenuEvent::receiver().try_recv().is_ok());
 
 		let panicking = Arc::new(Events {
@@ -448,7 +458,7 @@ mod tests {
 			.ids
 			.insert("leptoskit-tray-3".into(), TrayId(3));
 		model.events = Arc::clone(&panicking);
-		model.activate(0, 0);
+		model.activate(0, 0, None);
 		let batch = panicking.queue.lock().drain();
 		assert!(batch.wake_failed);
 		assert_eq!(batch.events.len(), 1);

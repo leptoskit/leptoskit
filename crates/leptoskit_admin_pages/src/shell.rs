@@ -66,6 +66,7 @@ const ICON_RETENTION: &str = "M4 6h16|M4 12h11|M4 18h6";
 const ICON_LIBRARY: &str = "M4 4h16v16H4z|M4 10h16|M10 10v10";
 const ICON_PEOPLE: &str = "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21c0-4 4-6 8-6s8 2 8 6";
 const ICON_BELL: &str = "M6 16V11a6 6 0 0 1 12 0v5l2 2H4z|M10 20a2 2 0 0 0 4 0";
+
 const ICON_AUDIENCES: &str = "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M3 19c0-3 3-5 6-5s6 2 6 5|M16 \
                               5a3 3 0 0 1 0 6|M18 14c2 .6 3 2.4 3 5";
 const ICON_USERS: &str = "M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z|M9.5 12l2 2 3.5-4";
@@ -88,7 +89,7 @@ pub fn mark(size: f32) -> Element {
 		.aria_hidden(true)
 		.child(
 			View()
-				.class("absolute rounded-[3px] bg-[var(--admin-ember)]")
+				.class("absolute rounded-[3px] bg-[var(--admin-mark-ember)]")
 				.class(format!(
 					"left-0 top-[{}] h-[{}] w-[{}]",
 					px(4.0),
@@ -98,7 +99,7 @@ pub fn mark(size: f32) -> Element {
 		)
 		.child(
 			View()
-				.class("absolute rounded-[3px] bg-[var(--admin-ember-warm)]")
+				.class("absolute rounded-[3px] bg-[var(--admin-mark-warm)]")
 				.class(format!(
 					"left-[{}] top-[{}] h-[{}] w-[{}]",
 					px(14.0),
@@ -109,7 +110,7 @@ pub fn mark(size: f32) -> Element {
 		)
 		.child(
 			View()
-				.class("absolute rounded-[3px] bg-[var(--admin-mint)] -rotate-12")
+				.class("absolute rounded-[3px] bg-[var(--admin-mark-mint)] -rotate-12")
 				.class(format!(
 					"left-[{}] top-0 h-[{}] w-[{}]",
 					px(15.0),
@@ -131,25 +132,14 @@ struct RailItem {
 fn rail_item(item: RailItem) -> Element {
 	let mut row = View()
 		.class(
-			"relative flex-row items-center gap-2.5 rounded-lg px-2.5 py-[7px] \
+			"relative flex-row items-center gap-2.5 rounded-lg border-2 px-2 py-[5px] \
 			 max-lg:justify-center",
 		)
 		.class(if item.selected {
-			"bg-[var(--admin-sunken)] text-[var(--admin-ink)]"
+			"border-[var(--admin-ink)] bg-[var(--admin-sunken)] text-[var(--admin-ink)]"
 		} else {
-			"text-[var(--admin-ink-2)]"
+			"border-transparent text-[var(--admin-ink-2)]"
 		});
-
-	if item.selected {
-		row = row.child(
-			View()
-				.class(
-					"absolute -left-2.5 top-1.5 bottom-1.5 w-[3px] rounded-[3px] \
-					 bg-[var(--admin-ember)]",
-				)
-				.aria_hidden(true),
-		);
-	}
 
 	if item.indent {
 		row = row.child(
@@ -167,7 +157,7 @@ fn rail_item(item: RailItem) -> Element {
 		}))
 		.child(
 			Text(item.label.clone())
-				.class("min-w-0 flex-1 truncate text-sm max-lg:hidden")
+				.class("min-w-0 flex-1 truncate text-[15px] max-lg:hidden")
 				.class(if item.selected { "font-semibold" } else { "" })
 				.test_id("rail-label"),
 		);
@@ -175,7 +165,7 @@ fn rail_item(item: RailItem) -> Element {
 	if let Some(count) = item.count {
 		row = row.child(
 			Text(count)
-				.class("text-[11px] tabular-nums text-[var(--admin-ink-3)] max-lg:hidden")
+				.class("text-[13px] tabular-nums text-[var(--admin-ink-3)] max-lg:hidden")
 				.test_id("rail-label"),
 		);
 	}
@@ -364,7 +354,7 @@ pub fn tab_bar(section: &Section, viewer: &Viewer, search: Element) -> Element {
 						"text-[var(--admin-ink-3)]"
 					})
 					.child(icon(icon_path))
-					.child(Text(label.to_owned()).class("text-[11px] font-semibold")),
+					.child(Text(label.to_owned()).class("text-[13px] font-semibold")),
 			);
 
 		if on {
@@ -386,10 +376,12 @@ pub fn tab_bar(section: &Section, viewer: &Viewer, search: Element) -> Element {
 	let messaging = matches!(section, Section::Notifications | Section::Audiences);
 	let users = matches!(section, Section::Users | Section::Organizations);
 	let learn = matches!(section, Section::Learn | Section::Glossary);
+
 	let infra_href = match viewer.projects.first() {
 		Some(project) if viewer.projects.len() == 1 => {
 			format!("{BASE}/infra/projects/{project}/overview")
 		}
+
 		_ => format!("{BASE}/infra/projects"),
 	};
 
@@ -429,7 +421,7 @@ pub fn tab_bar(section: &Section, viewer: &Viewer, search: Element) -> Element {
 pub fn search_open() -> Element {
 	Button("⌘K")
 		.aria_label("Find a screen")
-		.class("flex-1 text-[11px] font-semibold text-[var(--admin-ink-3)] cursor-pointer")
+		.class("flex-1 text-[13px] font-semibold text-[var(--admin-ink-3)] cursor-pointer")
 		.test_id("search-open")
 }
 
@@ -481,7 +473,7 @@ pub fn pulse(viewer: &Viewer) -> Element {
 #[must_use]
 pub fn pulse_of(pulse: Option<&crate::model::Pulse>) -> Element {
 	const CLASS: &str = "flex-row items-center gap-2 rounded-full border \
-	                     border-[var(--admin-line)] px-2.5 py-1 cursor-pointer \
+	                     border-[var(--admin-line-strong)] px-2.5 py-1 cursor-pointer \
 	                     hover:bg-[var(--admin-sunken)] max-sm:hidden";
 
 	let Some(pulse) = pulse else {
@@ -490,7 +482,9 @@ pub fn pulse_of(pulse: Option<&crate::model::Pulse>) -> Element {
 			.class(CLASS)
 			.test_id("live-pulse")
 			.child(View().class("h-[7px] w-[7px] rounded-full bg-[var(--admin-ink-3)]"))
-			.child(Text("Not listening").class("text-xs text-[var(--admin-ink-2)] max-md:hidden"));
+			.child(
+				Text("Not listening").class("text-[13px] text-[var(--admin-ink-2)] max-md:hidden"),
+			);
 	};
 
 	#[expect(clippy::cast_precision_loss, reason = "counts for drawing")]
@@ -515,7 +509,7 @@ pub fn pulse_of(pulse: Option<&crate::model::Pulse>) -> Element {
 		)
 		.child(
 			Text(format!("{:.0}/s", pulse.per_second))
-				.class("text-xs tabular-nums text-[var(--admin-ink-2)]")
+				.class("text-[13px] tabular-nums text-[var(--admin-ink-2)]")
 				.test_id("pulse-rate"),
 		)
 }
@@ -658,6 +652,7 @@ impl Shell {
 		let confirm = shell.confirm;
 		provide_context(drawers);
 		provide_context(confirm);
+
 		provide_context(tail);
 		provide_context(components::Notes::new());
 		// While the confirm sheet asks, no shortcut runs: its keys are its
@@ -699,6 +694,7 @@ impl Shell {
 		} else {
 			("dark", leptoskit::appearance::Appearance::Dark)
 		};
+
 		self.appearance.set(Some(next.to_owned()));
 		leptoskit::appearance::set(appearance);
 		browser::set_cookie(&format!(
@@ -734,7 +730,7 @@ impl Shell {
 					)
 					.child(
 						Status(self.notice.get())
-							.class("text-sm font-semibold text-[var(--admin-bad)]")
+							.class("text-[15px] font-semibold text-[var(--admin-bad)]")
 							.test_id("notice"),
 					)
 					.child(content),
@@ -772,8 +768,8 @@ impl Shell {
 		View()
 			.class(
 				"relative h-14 shrink-0 flex-row items-center gap-3 border-b \
-				 border-[var(--admin-line)] bg-[var(--admin-surface)] px-4 max-sm:gap-1.5 \
-				 max-sm:px-3",
+				 border-[var(--admin-line)] bg-[var(--admin-surface)] px-4 max-sm:gap-1 \
+				 max-sm:px-2",
 			)
 			.role(Role::Banner)
 			.test_id("top-bar")
@@ -786,7 +782,7 @@ impl Shell {
 			.child(pulse_of(self.tail.pulse().as_ref()))
 			.child(
 				View()
-					.class("flex-row items-center gap-3 max-sm:gap-1.5")
+					.class("flex-row items-center gap-3 max-sm:gap-1")
 					.test_id("top-actions")
 					.child(self.workings_switch())
 					.child(self.theme_button())
@@ -811,8 +807,8 @@ impl Shell {
 
 		View()
 			.class(
-				"max-w-[360px] flex-1 flex-row items-center gap-2 rounded-lg border \
-				 border-[var(--admin-line)] bg-[var(--admin-sunken)] px-2.5 py-1",
+				"max-w-[360px] flex-1 flex-row items-center gap-2 rounded-lg border-[1.5px] \
+				 border-[var(--admin-control-line)] bg-[var(--admin-sunken)] px-2.5 py-1",
 			)
 			.class(if self.search_open.get() {
 				""
@@ -824,7 +820,9 @@ impl Shell {
 				TextInput()
 					.placeholder("Find screens, projects, lessons…")
 					.aria_label("Find screens, projects, and lessons")
-					.class("min-w-0 flex-1 bg-transparent py-0.5 text-sm text-[var(--admin-ink)]")
+					.class(
+						"min-w-0 flex-1 bg-transparent py-0.5 text-[15px] text-[var(--admin-ink)]",
+					)
 					.test_id("search")
 					.value(query.get())
 					.focus_on(self.search)
@@ -832,7 +830,7 @@ impl Shell {
 					.on(NativeEventSlot::Submit, go_first),
 			)
 			.child(Text("⌘K").class(
-				"rounded border border-[var(--admin-line-strong)] px-1.5 text-xs \
+				"rounded border border-[var(--admin-line-strong)] px-1.5 text-[13px] \
 				 text-[var(--admin-ink-3)]",
 			))
 	}
@@ -849,7 +847,7 @@ impl Shell {
 		let mut results = View()
 			.class(
 				"absolute left-1/2 top-[52px] w-[360px] -translate-x-1/2 flex-col rounded-xl \
-				 border border-[var(--admin-line)] bg-[var(--admin-surface)] p-1.5 text-sm \
+				 border border-[var(--admin-line-strong)] bg-[var(--admin-surface)] p-1.5 text-[15px] \
 				 max-sm:left-4 max-sm:right-4 max-sm:w-auto max-sm:translate-x-0",
 			)
 			.role(Role::ListBox)
@@ -890,7 +888,7 @@ impl Shell {
 			.aria_label("Show workings (Shift+W)")
 			.class(
 				"flex-row items-center gap-2 rounded-lg px-1.5 py-1 cursor-pointer \
-				 hover:bg-[var(--admin-sunken)]",
+				 hover:bg-[var(--admin-sunken)] max-sm:px-0.5",
 			)
 			.test_id("workings-mode")
 			.on_press(move || shell.toggle_workings())
@@ -900,7 +898,7 @@ impl Shell {
 					.class(if on {
 						"bg-[var(--admin-mint)]"
 					} else {
-						"bg-[var(--admin-line-strong)]"
+						"bg-[var(--admin-control-line)]"
 					})
 					.test_id("workings-track")
 					.aria_hidden(true)
@@ -927,7 +925,8 @@ impl Shell {
 		Button("◐")
 			.aria_label("Switch between light and dark")
 			.class(
-				"h-8 w-8 items-center justify-center rounded-lg border border-[var(--admin-line)] \
+				"h-8 w-8 items-center justify-center rounded-lg border-[1.5px] \
+				 border-[var(--admin-control-line)] \
 				 bg-[var(--admin-surface)] text-base text-[var(--admin-ink)] cursor-pointer \
 				 hover:bg-[var(--admin-sunken)]",
 			)
@@ -948,8 +947,8 @@ impl Shell {
 				Button(viewer.initials())
 					.aria_label(format!("Signed in as {}", viewer.who))
 					.class(
-						"h-[30px] w-[30px] items-center justify-center rounded-full border \
-						 border-[var(--admin-line-strong)] bg-[var(--admin-sunken)] text-xs \
+						"h-[30px] w-[30px] items-center justify-center rounded-full border-[1.5px] \
+						 border-[var(--admin-control-line)] bg-[var(--admin-sunken)] text-[13px] \
 						 font-semibold text-[var(--admin-ink)] cursor-pointer",
 					)
 					.test_id("avatar"),
@@ -972,7 +971,7 @@ impl Shell {
 			let mut panel = std::mem::replace(list, View())
 				.test_id("avatar-menu")
 				.class(
-					"w-64 flex-col gap-2 rounded-xl border border-[var(--admin-line)] \
+					"w-64 flex-col gap-2 rounded-xl border border-[var(--admin-line-strong)] \
 					 bg-[var(--admin-surface)] p-3",
 				);
 
@@ -988,7 +987,7 @@ impl Shell {
 					.child(Text("Signed in as").class(style::LABEL))
 					.child(
 						Text(viewer.who.clone())
-							.class("text-sm font-semibold text-[var(--admin-ink)]"),
+							.class("text-[15px] font-semibold text-[var(--admin-ink)]"),
 					),
 			);
 			*list = panel;
@@ -1028,24 +1027,81 @@ fn asks(page: &Page) -> bool {
 
 /// The stylesheet of a page this crate builds: the faces, the colour
 /// tokens, and the little the class compiler can't say.
+///
+/// The faces ship one weight each, and the browser never fakes a bolder
+/// one: hierarchy is size, ink and face. In a sentence, a semibold run is
+/// thickened by a hair of stroke, and a bold one (code) is in the mono
+/// face, as on the website. Someone who asks their device for
+/// more contrast gets its own faces, whose weights are real, on plain paper.
 #[must_use]
 pub fn stylesheet() -> String {
-	format!(
-		"@font-face{{font-family:\"Skribble Sketch\";src:url({BASE}/assets/sketch.woff2) \
-		 format(\"woff2\");font-display:swap}}@font-face{{font-family:\"Skribble \
-		 Mono\";src:url({BASE}/assets/mono.woff2) \
-		 format(\"woff2\");font-display:swap}}{tokens}html,body{{margin:0;height:100%;background:\
-		 var(--admin-paper)}}body{{font-family:var(--admin-font-sans);-webkit-font-smoothing:\
-		 antialiased}}:focus-visible{{outline:2px solid \
-		 var(--admin-ember);outline-offset:2px}}[data-testid=top-bar]{{z-index:\
-		 30}}[data-testid=search-results]{{z-index:45}}@media \
-		 (max-width:389px){{[data-testid=top-bar]{{height:auto;flex-wrap:wrap;padding-block:6px}}\
-		 [data-testid=top-actions]{{margin-left:auto}}[data-testid=tab-bar]>*{{flex-basis:auto}}\
-		 [data-testid=search-results]{{top:100%}}}}@media \
-		 (prefers-reduced-motion:reduce){{*{{animation:none!important;transition:none!\
-		 important}}}}",
-		tokens = style::tokens_css()
-	)
+	const PAGE_CSS: &str = r#"
+html,body { margin:0; height:100%; background:var(--admin-paper) }
+body {
+	font-family:var(--admin-font-text);
+	font-synthesis:none;
+	-webkit-font-smoothing:antialiased;
+}
+:is(button,input,textarea,select) { font-family:inherit }
+span[style*="font-weight:600"] { -webkit-text-stroke:.035em; paint-order:stroke fill }
+span[style*="font-weight:700"] { font-family:var(--admin-font-mono); font-size:.9em }
+[data-testid=main] {
+	background-image:radial-gradient(color-mix(in srgb,var(--admin-ink) var(--admin-dots),transparent) 1px,transparent 1px);
+	background-size:24px 24px;
+}
+::placeholder { color:var(--admin-ink-3); opacity:1 }
+[data-testid=stat-tiles] { container-type:inline-size }
+@container (max-width:680px) {
+	[data-testid=stat-tiles]>* { grid-template-columns:repeat(2,minmax(0,1fr))!important }
+}
+@container (max-width:400px) {
+	[data-testid=stat-tiles]>* { grid-template-columns:minmax(0,1fr)!important }
+}
+:focus-visible,[data-lk-style]:focus-visible {
+	outline:3px dashed var(--admin-ember-text);
+	outline-offset:4px;
+	clip-path:none!important;
+}
+[data-lk-style]:has(>:focus-visible) { clip-path:none!important }
+[data-testid=top-bar] { z-index:30 }
+[data-testid=tab-bar]>* { flex-basis:auto!important }
+[data-testid=search-results] { z-index:45 }
+@media (max-width:639px) {
+	[data-testid=top-bar] { height:auto; min-height:56px; flex-wrap:wrap; padding-block:6px }
+	[data-testid=top-actions] { margin-left:auto }
+	[data-testid=search-results] { top:100% }
+}
+@media (prefers-contrast:more),(forced-colors:active) {
+	:root {
+		--admin-font-text:var(--admin-sans);
+		--admin-font-mono:var(--admin-mono);
+	}
+	[data-testid=main] { background-image:none }
+	span[style*="font-weight:600"] { -webkit-text-stroke:0 }
+}
+@media (prefers-reduced-motion:reduce) {
+	* { animation:none!important; transition:none!important }
+}
+"#;
+	let face = |family: &str, file: &str, range: &str| {
+		format!(
+			"@font-face{{font-family:\"{family}\";src:url({BASE}/assets/{file}) \
+			 format(\"woff2\");font-display:swap{range}}}"
+		)
+	};
+
+	[
+		face("Skribble Noto", style::TEXT_FONT, ""),
+		face("Skribble Mono", style::MONO_FONT, ""),
+		face(
+			"Skribble Arrows",
+			style::MONO_FONT,
+			";unicode-range:U+2190-2199,U+25B2,U+25BC",
+		),
+		style::tokens_css(),
+		PAGE_CSS.to_owned(),
+	]
+	.concat()
 }
 
 /// What only a browser can do. On the server, each is nothing.
@@ -1110,6 +1166,7 @@ mod browser {
 				return;
 			};
 			let _ = request.headers().set("content-type", "application/json");
+
 			let Some(window) = web_sys::window() else {
 				return;
 			};

@@ -78,6 +78,9 @@ pub struct DeploymentArgs {
 	/// A file remembering the newest policy seen, so an older one is refused.
 	#[arg(long)]
 	state: Option<PathBuf>,
+	/// Emit the explicit verification state machine report as JSON.
+	#[arg(long)]
+	json: bool,
 }
 
 /// What a deployment key holder approves.
@@ -100,6 +103,9 @@ pub(crate) struct Policy {
 	pub(crate) expires_at: u64,
 	/// The releases the origins may serve.
 	pub(crate) releases: Vec<Release>,
+	/// Optional version 3 transparency log checkpoint reference.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) transparency: Option<TransparencyBinding>,
 }
 
 /// One approved release, as `verify build` describes it.
@@ -111,6 +117,15 @@ pub(crate) struct Release {
 	pub(crate) executable_sha256: String,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) backend: Option<BackendBinding>,
+	/// Version 3 binding covering the reproduced frontend asset tree.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) frontend: Option<FrontendBinding>,
+	/// Version 3 SHA-256 of the exported `leptoskit_rpc` `ApiSpec`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) api_spec_sha256: Option<String>,
+	/// Version 3 SHA-256 of the canonical `CapabilityManifest`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) capabilities_sha256: Option<String>,
 }
 
 /// Version two binds every descriptor field through its exact byte digest.
@@ -119,6 +134,25 @@ pub(crate) struct Release {
 pub(crate) struct BackendBinding {
 	pub(crate) descriptor_sha256: String,
 	pub(crate) engine_image_id: String,
+}
+
+/// Version three binds the reproduced web frontend asset manifest and root hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrontendBinding {
+	pub(crate) assets_root_sha256: String,
+	pub(crate) manifest_sha256: String,
+	pub(crate) asset_count: u64,
+}
+
+/// Version three binds a policy into a public append-only transparency log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TransparencyBinding {
+	pub(crate) log_origin: String,
+	pub(crate) tree_size: u64,
+	pub(crate) leaf_index: u64,
+	pub(crate) root_hash: String,
 }
 
 /// A Dead Simple Signing Envelope, as in-toto uses.
@@ -149,14 +183,7 @@ struct State {
 
 /// DSSE's pre-authentication encoding: what is actually signed.
 fn pae(payload: &[u8]) -> Vec<u8> {
-	let mut encoded = format!(
-		"DSSEv1 {} {PAYLOAD_TYPE} {} ",
-		PAYLOAD_TYPE.len(),
-		payload.len()
-	)
-	.into_bytes();
-	encoded.extend_from_slice(payload);
-	encoded
+	leptoskit_codepush::verify::dsse_pae(PAYLOAD_TYPE, payload)
 }
 
 /// `https://host[:port]` with no path, query, fragment, or credentials.
@@ -177,7 +204,7 @@ pub(crate) fn origin(value: &str) -> Result<String> {
 /// Checks a policy's own form, independent of time and of any verifier.
 pub(crate) fn validate(policy: &Policy) -> Result<()> {
 	ensure!(
-		matches!(policy.format_version, FORMAT_VERSION | 2) && policy.kind == KIND,
+		matches!(policy.format_version, FORMAT_VERSION | 2 | 3) && policy.kind == KIND,
 		"unsupported deployment policy format or kind"
 	);
 	super::validate_repository(&policy.repository)?;
@@ -207,31 +234,86 @@ pub(crate) fn validate(policy: &Policy) -> Result<()> {
 		"the policy must approve at least one release"
 	);
 
+	validate_transparency(policy.format_version, policy.transparency.as_ref())?;
+
 	for release in &policy.releases {
-		ensure!(
-			policy.format_version == 2 || release.backend.is_none(),
-			"legacy policies cannot bind backend evidence"
-		);
+		validate_release(policy.format_version, release)?;
+	}
 
-		if let Some(binding) = &release.backend {
-			ensure!(
-				super::digest_is_valid(&binding.descriptor_sha256)
-					&& binding
-						.engine_image_id
-						.strip_prefix("sha256:")
-						.is_some_and(super::digest_is_valid),
-				"invalid backend binding"
-			);
-		}
+	Ok(())
+}
 
+fn validate_transparency(version: u32, binding: Option<&TransparencyBinding>) -> Result<()> {
+	let Some(binding) = binding else {
+		return Ok(());
+	};
+	ensure!(
+		version >= 3,
+		"legacy policies cannot bind transparency log checkpoints"
+	);
+	ensure!(
+		origin(&binding.log_origin)? == binding.log_origin,
+		"transparency log_origin must be canonical"
+	);
+	ensure!(
+		binding.tree_size > 0
+			&& binding.leaf_index < binding.tree_size
+			&& super::digest_is_valid(&binding.root_hash),
+		"invalid transparency log binding"
+	);
+	Ok(())
+}
+
+fn validate_release(version: u32, release: &Release) -> Result<()> {
+	ensure!(
+		version >= 2 || release.backend.is_none(),
+		"legacy policies cannot bind backend evidence"
+	);
+
+	if let Some(binding) = &release.backend {
 		ensure!(
-			super::is_commit(&release.commit)
-				&& super::digest_is_valid(&release.inventory_sha256)
-				&& super::digest_is_valid(&release.executable_sha256),
-			"each release needs a full commit ID and lowercase SHA-256 digests"
+			super::digest_is_valid(&binding.descriptor_sha256)
+				&& binding
+					.engine_image_id
+					.strip_prefix("sha256:")
+					.is_some_and(super::digest_is_valid),
+			"invalid backend binding"
 		);
 	}
 
+	let has_v3 = release.frontend.is_some()
+		|| release.api_spec_sha256.is_some()
+		|| release.capabilities_sha256.is_some();
+	ensure!(
+		version >= 3 || !has_v3,
+		"frontend, API spec, and capability bindings require policy format_version 3"
+	);
+
+	if let Some(frontend) = &release.frontend {
+		ensure!(
+			super::digest_is_valid(&frontend.assets_root_sha256)
+				&& super::digest_is_valid(&frontend.manifest_sha256)
+				&& frontend.asset_count > 0,
+			"invalid frontend binding"
+		);
+	}
+
+	for digest in [
+		release.api_spec_sha256.as_deref(),
+		release.capabilities_sha256.as_deref(),
+	]
+	.into_iter()
+	.flatten()
+	{
+		ensure!(super::digest_is_valid(digest), "invalid v3 release digest");
+	}
+
+	ensure!(
+		super::is_commit(&release.commit)
+			&& super::digest_is_valid(&release.inventory_sha256)
+			&& super::digest_is_valid(&release.executable_sha256),
+		"each release needs a full commit ID and lowercase SHA-256 digests"
+	);
 	Ok(())
 }
 
@@ -313,13 +395,7 @@ pub(crate) fn verify(
 	let keyid = envelope
 		.signatures
 		.iter()
-		.find_map(|signature| {
-			let bytes: [u8; 64] = STANDARD.decode(&signature.sig).ok()?.try_into().ok()?;
-			let signature_bytes = Signature::from_bytes(&bytes);
-			keys.iter()
-				.find(|key| key.verify_strict(&message, &signature_bytes).is_ok())
-				.map(|key| hex::encode(key.as_bytes()))
-		})
+		.find_map(|signature| find_matching_policy_key(signature, &message, keys))
 		.context("no signature on the policy is from a key you trust")?;
 
 	// Only now, with the bytes authenticated, is the policy parsed.
@@ -351,6 +427,39 @@ pub(crate) fn verify(
 		policy,
 		keyid,
 	})
+}
+
+fn find_matching_policy_key(
+	signature: &EnvelopeSignature,
+	message: &[u8],
+	keys: &[VerifyingKey],
+) -> Option<String> {
+	let mut sig_buf = [0u8; 96];
+	let decoded_len = STANDARD.decode_slice(&signature.sig, &mut sig_buf).ok()?;
+	let bytes: [u8; 64] = sig_buf[..decoded_len].try_into().ok()?;
+	let signature_bytes = Signature::from_bytes(&bytes);
+
+	let mut hinted_index = None;
+
+	if keys.len() > 1 {
+		let mut hint = [0u8; 32];
+
+		if hex::decode_to_slice(&signature.keyid, &mut hint).is_ok()
+			&& let Some(idx) = keys.iter().position(|key| key.as_bytes() == &hint)
+		{
+			if keys[idx].verify_strict(message, &signature_bytes).is_ok() {
+				return Some(hex::encode(keys[idx].as_bytes()));
+			}
+
+			hinted_index = Some(idx);
+		}
+	}
+
+	keys.iter()
+		.enumerate()
+		.filter(|(idx, _)| Some(*idx) != hinted_index)
+		.find(|(_, key)| key.verify_strict(message, &signature_bytes).is_ok())
+		.map(|(_, key)| hex::encode(key.as_bytes()))
 }
 
 /// Refuses a policy older than, or conflicting with, the newest one
@@ -495,18 +604,56 @@ pub(super) fn deployment(args: &DeploymentArgs) -> Result<()> {
 	match &args.state {
 		Some(path) => remember(path, &verified)?,
 		None => {
-			if args.policy.is_none() {
+			if args.policy.is_none() && !args.json {
 				println!("Pass --state to refuse older policies on later checks.");
 			}
 		}
 	}
 
+	if args.json {
+		let mut machine = leptoskit_codepush::verify::VerificationMachine::new();
+		let commit = verified
+			.policy
+			.releases
+			.first()
+			.map(|r| r.commit.clone())
+			.unwrap_or_default();
+		let _ = machine.apply(
+			leptoskit_codepush::verify::VerificationEvent::VerifyPolicy {
+				origin: origin.clone(),
+				repository: verified.policy.repository.clone(),
+				deployment: verified.policy.deployment.clone(),
+				sequence: verified.policy.sequence,
+				policy_sha256: verified.sha256.clone(),
+				signer_keyid: verified.keyid.clone(),
+				commit,
+			},
+			now,
+		);
+		println!("{}", serde_json::to_string_pretty(&machine.report())?);
+
+		return Ok(());
+	}
+
+	print_verified_policy(&origin, &verified);
+	Ok(())
+}
+
+fn print_verified_policy(origin: &str, verified: &Verified) {
 	let policy = &verified.policy;
 	println!(
 		"{origin} serves the {} deployment of {} (policy {}, signed by {})",
 		policy.deployment, policy.repository, policy.sequence, verified.keyid
 	);
 	println!("valid until {}", timestamp(policy.expires_at));
+
+	if let Some(tlog) = &policy.transparency {
+		println!(
+			"transparency log: {} (leaf {} of {}, root {})",
+			tlog.log_origin, tlog.leaf_index, tlog.tree_size, tlog.root_hash
+		);
+	}
+
 	println!("approved releases:");
 
 	for release in &policy.releases {
@@ -524,6 +671,21 @@ pub(super) fn deployment(args: &DeploymentArgs) -> Result<()> {
 			}
 			None => println!("    backend descriptor/image authorization: absent"),
 		}
+
+		if let Some(frontend) = &release.frontend {
+			println!(
+				"    frontend assets root SHA-256 {}  manifest {} ({} assets)",
+				frontend.assets_root_sha256, frontend.manifest_sha256, frontend.asset_count
+			);
+		}
+
+		if let Some(api) = &release.api_spec_sha256 {
+			println!("    API spec SHA-256 {api}");
+		}
+
+		if let Some(caps) = &release.capabilities_sha256 {
+			println!("    capabilities SHA-256 {caps}");
+		}
 	}
 
 	println!(
@@ -534,7 +696,6 @@ pub(super) fn deployment(args: &DeploymentArgs) -> Result<()> {
 		"Not verified: that the server at {origin} runs an approved release. That needs runtime \
 		 attestation, which leptoskit does not provide yet."
 	);
-	Ok(())
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ use std::panic::Location;
 use std::sync::Arc;
 use std::sync::Weak;
 
+use crate::edges::EdgeList;
 use crate::flight_recorder;
 use crate::flight_recorder::FlightEventKind;
 use crate::id::NodeId;
@@ -85,6 +86,17 @@ pub trait Subscriber: ReactiveNode {
 		true
 	}
 
+	/// Marks this subscriber dirty after an upstream memo finished recomputing
+	/// with a changed value.
+	///
+	/// Effects that are currently executing and still `Clean` (meaning they are
+	/// pulling that memo right now and have not observed a new write since
+	/// starting) override this to avoid scheduling a redundant second run.
+	#[doc(hidden)]
+	fn mark_dirty_from_memo(&self) {
+		self.mark_dirty();
+	}
+
 	/// Removes this subscriber from all recorded upstream sources.
 	fn clear_sources(&self, subscriber: &AnySubscriber);
 }
@@ -154,6 +166,14 @@ impl AnySubscriber {
 	pub fn mark_dirty(&self) {
 		if let Some(sub) = self.1.upgrade() {
 			sub.mark_dirty();
+		}
+	}
+
+	/// Marks this subscriber dirty after an upstream memo recomputed with a
+	/// changed value.
+	pub(crate) fn mark_dirty_from_memo(&self) {
+		if let Some(sub) = self.1.upgrade() {
+			sub.mark_dirty_from_memo();
 		}
 	}
 
@@ -320,15 +340,26 @@ pub(crate) fn finish_write_tx(should_flush: bool) {
 	}
 }
 
-struct BatchGuard {
-	outermost: bool,
+/// RAII guard that increments `BATCH_DEPTH` for the duration of a [`batch`] or
+/// subscriber notification fan-out, flushing pending effects when the outermost
+/// guard drops without unwinding.
+pub(crate) struct BatchGuard;
+
+impl BatchGuard {
+	#[inline]
+	#[must_use]
+	pub(crate) fn enter() -> Self {
+		BATCH_DEPTH.set(BATCH_DEPTH.get().saturating_add(1));
+		Self
+	}
 }
 
 impl Drop for BatchGuard {
 	fn drop(&mut self) {
-		BATCH_DEPTH.set(BATCH_DEPTH.get().saturating_sub(1));
+		let next_depth = BATCH_DEPTH.get().saturating_sub(1);
+		BATCH_DEPTH.set(next_depth);
 
-		if self.outermost && HAS_PENDING.get() {
+		if next_depth == 0 && HAS_PENDING.get() && !std::thread::panicking() {
 			flush_effects();
 		}
 	}
@@ -337,15 +368,11 @@ impl Drop for BatchGuard {
 /// Batches multiple signal writes so subscribed effects flush once when `fun`
 /// finishes.
 pub fn batch<T>(fun: impl FnOnce() -> T) -> T {
-	let depth = BATCH_DEPTH.get();
-	let outermost = depth == 0;
-
-	if outermost {
+	if BATCH_DEPTH.get() == 0 {
 		CURRENT_TX.set(TxId::next());
 	}
 
-	BATCH_DEPTH.set(depth.saturating_add(1));
-	let _guard = BatchGuard { outermost };
+	let _guard = BatchGuard::enter();
 	fun()
 }
 
@@ -409,6 +436,7 @@ pub fn flush_effects() {
 
 		if total_runs > MAX_FLUSH_PASSES {
 			let node_id = effect.node_id();
+
 			let node_runs = match per_node_runs.binary_search_by_key(&node_id, |(id, _)| *id) {
 				Ok(index) => {
 					per_node_runs[index].1 += 1;
@@ -522,6 +550,7 @@ pub(crate) fn track_source(source: &dyn Source, any_source: &dyn Fn() -> AnySour
 
 		if observer::has_observer() {
 			let src_id = source.node_id();
+
 			if let Some(sub_id) = subscriber.node_id() {
 				observer::emit_subscribed(src_id, sub_id);
 			}
@@ -632,6 +661,7 @@ impl<T> SmallList<T> {
 	#[inline(never)]
 	fn spill_and_push(&mut self, value: T) {
 		let prev = std::mem::replace(self, Self::Empty);
+
 		if let Self::One(first) = prev {
 			*self = Self::Many(vec![first, value]);
 		}
@@ -697,7 +727,7 @@ impl<T> IntoIterator for SmallList<T> {
 /// Shared subscriber list helper used by signals, triggers, and memos.
 #[derive(Default)]
 pub(crate) struct SubscriberSet {
-	subscribers: SmallList<AnySubscriber>,
+	subscribers: EdgeList<AnySubscriber>,
 }
 
 impl SubscriberSet {
@@ -707,16 +737,11 @@ impl SubscriberSet {
 	}
 
 	pub(crate) fn add(&mut self, subscriber: AnySubscriber) {
-		if !self.subscribers.any(|existing| existing == &subscriber) {
-			self.subscribers.push(subscriber);
-		}
+		self.subscribers.insert(subscriber);
 	}
 
 	pub(crate) fn remove(&mut self, source_id: NodeId, subscriber: &AnySubscriber) {
-		let before = self.subscribers.len();
-		self.subscribers.retain(|existing| existing != subscriber);
-
-		if self.subscribers.len() < before
+		if self.subscribers.remove(subscriber)
 			&& observer::has_observer()
 			&& let Some(sub_id) = subscriber.node_id()
 		{
@@ -726,11 +751,11 @@ impl SubscriberSet {
 
 	pub(crate) fn clear(&mut self, source_id: NodeId) {
 		if observer::has_observer() {
-			for sub in self.subscribers.as_slice() {
+			self.subscribers.for_each(|sub| {
 				if let Some(sub_id) = sub.node_id() {
 					observer::emit_unsubscribed(source_id, sub_id);
 				}
-			}
+			});
 		}
 
 		self.subscribers.clear();
@@ -742,8 +767,39 @@ impl SubscriberSet {
 		if self.subscribers.is_empty() {
 			return SmallList::Empty;
 		}
+
 		self.subscribers.retain(|sub| sub.1.strong_count() > 0);
-		self.subscribers.clone()
+		self.subscribers.snapshot()
+	}
+}
+
+/// The sources a [`Subscriber`] has read, each once, for a renderer that
+/// implements one.
+#[derive(Default)]
+pub struct SourceSet(EdgeList<AnySource>);
+
+impl SourceSet {
+	/// Records `source`. Returns whether it was not recorded yet.
+	pub fn insert(&mut self, source: AnySource) -> bool {
+		self.0.insert(source)
+	}
+
+	/// How many sources were read.
+	#[must_use]
+	pub fn len(&self) -> usize {
+		self.0.len()
+	}
+
+	/// Whether nothing was read.
+	#[must_use]
+	pub fn is_empty(&self) -> bool {
+		self.0.is_empty()
+	}
+
+	/// Takes the sources out, to unsubscribe from each of them without
+	/// holding on to the set.
+	pub fn take(&mut self) -> impl Iterator<Item = AnySource> + use<> {
+		self.0.take().into_iter()
 	}
 }
 

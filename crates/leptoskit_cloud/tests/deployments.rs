@@ -22,8 +22,10 @@ use support::billing;
 use support::config;
 use support::databases;
 use support::domains;
+use support::images;
 use support::limits;
 use support::notifications;
+use support::previews;
 use support::publishing;
 use support::review;
 use support::shipping;
@@ -540,6 +542,16 @@ async fn deployments_are_live() {
 }
 
 #[tokio::test]
+async fn a_pipeline_makes_and_removes_a_preview() {
+	previews::a_pipeline_makes_and_removes_a_preview(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn previews_keep_away_from_other_environments() {
+	previews::previews_keep_away_from_other_environments(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn variables_and_secrets_reach_the_release() {
 	config::variables_and_secrets_reach_the_release(&support::app().await).await;
 }
@@ -666,6 +678,11 @@ async fn a_shared_database_routes_through_the_pooler_and_carries_its_quota() {
 		&support::app().await,
 	)
 	.await;
+}
+
+#[tokio::test]
+async fn a_shared_database_carries_the_extensions_its_app_needs() {
+	databases::a_shared_database_carries_the_extensions_its_app_needs(&support::app().await).await;
 }
 
 #[tokio::test]
@@ -821,15 +838,11 @@ async fn rollback_is_refused_once_the_spend_cap_is_reached() {
 	);
 
 	// The third minute is past a cap of zero. `deploy` is refused, and
-	// `rollback` answers exactly as it does: for the owner, a developer and
-	// a deploy token alike.
+	// `rollback` answers exactly as it does: to the owner, a developer and a
+	// deploy token, each told what they themselves can do about it.
 	shop.ship("production", b"third", &[]).await;
 	assert_eq!(cap_reached().await, true);
 	let digest = shop.upload(b"fourth").await;
-	let deployed = shop
-		.deploy("production", &digest, json!({ "database": "sqlite" }))
-		.await;
-	deployed.refused(403, "spend_cap_reached");
 	let dev = app
 		.join(shop.as_ana(), &shop.org, "dev@example.com", "developer")
 		.await;
@@ -839,6 +852,21 @@ async fn rollback_is_refused_once_the_spend_cap_is_reached() {
 		support::As::Session(&dev),
 		support::As::Bearer(&token),
 	] {
+		let deployed = app
+			.call(
+				"deploy",
+				json!({
+					"organization": shop.org,
+					"project": "notes",
+					"environment": "production",
+					"source": { "kind": "upload", "archive": digest },
+					"config": { "app": { "database": "sqlite" } },
+					"host": "ana-laptop",
+				}),
+				caller,
+			)
+			.await;
+		deployed.refused(403, "spend_cap_reached");
 		let rolled = rollback(caller).await;
 		rolled.refused(403, "spend_cap_reached");
 		assert_eq!(rolled.text, deployed.text, "the refusal `deploy` gives");
@@ -1829,4 +1857,43 @@ async fn a_zero_byte_sweep_keeps_the_meter_moving() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;
 	billing::a_zero_byte_sweep_keeps_the_meter_moving(&app).await;
+}
+
+/// A control plane that stores the images builds make itself.
+async fn storing_images() -> support::App {
+	support::app_with(
+		leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await,
+		images::stored_here,
+	)
+	.await
+}
+
+#[tokio::test]
+async fn an_image_is_stored_and_only_its_project_can_pull_it() {
+	images::an_image_is_stored_and_only_its_project_can_pull_it(&storing_images().await).await;
+}
+
+#[tokio::test]
+async fn layers_are_shared_within_a_project_and_go_with_it() {
+	images::layers_are_shared_within_a_project_and_go_with_it(&storing_images().await).await;
+}
+
+#[tokio::test]
+async fn a_transferred_project_keeps_its_images() {
+	images::a_transferred_project_keeps_its_images(&storing_images().await).await;
+}
+
+#[tokio::test]
+async fn an_image_that_never_arrived_fails_its_deployment() {
+	images::an_image_that_never_arrived_fails_its_deployment(&storing_images().await).await;
+}
+
+#[tokio::test]
+async fn only_the_builds_worker_hands_over_one_image() {
+	images::only_the_builds_worker_hands_over_one_image(&storing_images().await).await;
+}
+
+#[tokio::test]
+async fn a_registry_of_the_operators_is_pushed_to() {
+	images::a_registry_of_the_operators_is_pushed_to(&support::app().await).await;
 }

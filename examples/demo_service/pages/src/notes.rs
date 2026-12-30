@@ -220,6 +220,7 @@ impl Page {
 
 		if let Some(problem) = self.draft_problem() {
 			self.field_problem(problem);
+
 			return;
 		}
 
@@ -384,7 +385,7 @@ pub(crate) fn open(shell: &Shell, welcome: &Arc<Welcome>, state: &State) {
 
 fn avatar_class(ada: bool) -> &'static str {
 	if ada {
-		"bg-[var(--admin-ember)] text-[#fffdf8] border border-[var(--admin-ember)]"
+		"bg-[var(--admin-ember-fill)] text-[var(--admin-on-ember)] border border-[var(--admin-ember-fill)]"
 	} else {
 		"bg-[var(--admin-sunken)] text-[var(--admin-ink)] border border-[var(--admin-line-strong)]"
 	}
@@ -417,6 +418,7 @@ fn account_menu(page: &Page) -> Element {
 		let page = page.clone();
 		move || page.switch()
 	};
+
 	let sign_out = {
 		let page = page.clone();
 		move || page.sign_out()
@@ -457,11 +459,13 @@ fn account_menu(page: &Page) -> Element {
 	// The menu names its parts by id; the page's styles and tests know them
 	// by test id, and the list opens with who is signed in.
 	let mut menu = Element::from(menu);
+
 	if let Some(list) = menu.children.get_mut(1) {
 		let mut panel = taken(list).test_id("menu-panel").class(
 			"w-[300px] flex-col gap-1 rounded-xl border border-[var(--admin-line)] \
 			 bg-[var(--admin-surface)] p-3",
 		);
+
 		for (each, id) in
 			panel
 				.children
@@ -575,7 +579,7 @@ fn admin_card(welcome: &Welcome) -> Element {
 		.children(Fragment::new().with(body))
 }
 
-/// A short aside in the margin's hand.
+/// A short aside in the margin.
 fn margin_note(text: &str) -> Element {
 	View()
 		.class(
@@ -583,7 +587,7 @@ fn margin_note(text: &str) -> Element {
 				       bg-[var(--admin-mint-wash)] px-3 py-2",
 		)
 		.child(Text(text.to_owned()).class(
-			"flex-1 font-[var(--admin-font-note)] text-[16px] leading-snug \
+			"flex-1 text-[16px] leading-snug \
 				       text-[var(--admin-ink-2)]",
 		))
 }
@@ -744,12 +748,16 @@ fn saved_notes(state: State, notes: &[Note]) -> Element {
 	let empty = match state.listing.get() {
 		Listing::Loading => Some("Loading your notes…"),
 		Listing::Failed => Some("Couldn't load your notes. Reload the page to try again."),
+
 		Listing::SignedOut if notes.is_empty() => Some("Sign in again to see your notes."),
+
 		Listing::Ready if notes.is_empty() => {
 			Some("Nothing saved yet. Your first note will be here, and only you can read it.")
 		}
+
 		Listing::Ready | Listing::SignedOut => None,
 	};
+
 	let fresh = state.fresh.get();
 	let items = notes
 		.iter()
@@ -784,6 +792,7 @@ fn notebook(page: &Page) -> Element {
 	let used = length(&draft);
 	let over = used > max_chars;
 	let full = notes.len() >= max_notes;
+
 	let saving = state.saving.get();
 	let invalid = state.field_error.with(Option::is_some);
 	let error = state.field_error.get().unwrap_or_else(|| {
@@ -808,6 +817,7 @@ fn notebook(page: &Page) -> Element {
 	} else {
 		"text-[12.5px] tabular-nums text-[var(--admin-ink-3)]"
 	};
+
 	let change = move |value: &str| {
 		state.draft.set(value.to_owned());
 		state.field_error.set(None);
@@ -930,12 +940,16 @@ fn how_you_got_here(ada: bool) -> Element {
 		"Your emailed code came through a real sign-in. The admin will check your ID token's roles \
 		 and find no admin."
 	};
+
 	let steps = ["Send", "Mail", "Read", "Verify", "Session"]
 		.map(|step| {
 			View()
 				.role(Role::ListItem)
-				.class("rounded-full border border-[#5ef2c2]/60 px-2.5 py-px")
-				.child(Text(format!("✓ {step}")).class("text-xs font-semibold text-[#5ef2c2]"))
+				.class("rounded-full border border-[var(--admin-mint)] px-2.5 py-px")
+				.child(
+					Text(format!("✓ {step}"))
+						.class("text-xs font-semibold text-[var(--admin-mint)]"),
+				)
 		})
 		.to_vec();
 
@@ -949,9 +963,12 @@ fn how_you_got_here(ada: bool) -> Element {
 			View()
 				.class("flex-row items-center gap-2.5")
 				.child(chrome::piece())
-				.child(Text("How you got here").class("text-[15px] font-semibold text-[#f4efe8]")),
+				.child(
+					Text("How you got here")
+						.class("text-[15px] font-semibold text-[var(--admin-on-underside)]"),
+				),
 		)
-		.child(Text(how).class("text-[13.5px] leading-relaxed text-[#c9c0d0]"))
+		.child(Text(how).class("text-[13.5px] leading-relaxed text-[var(--admin-on-underside-2)]"))
 		.child(
 			View()
 				.class("flex-row flex-wrap gap-1.5 pt-1")

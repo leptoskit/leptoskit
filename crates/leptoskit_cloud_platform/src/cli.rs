@@ -89,6 +89,29 @@ pub enum Operation {
 		#[arg(long, default_value = "root")]
 		ssh_user: String,
 	},
+	/// Start the update a release asked for, from the Job it started
+	/// (`UPDATE_JOB`). Runs in the cluster.
+	BeginUpdate {
+		/// The cluster this is, as `<region>/<cluster>`.
+		#[arg(long)]
+		cluster: String,
+		/// The cluster's own copy of the operator TOML file.
+		#[arg(long)]
+		config: PathBuf,
+	},
+	/// Bring this cluster's nodes, settings and workloads to a release. Runs
+	/// in the cluster, in that release's image.
+	Update {
+		/// The cluster this is, as `<region>/<cluster>`.
+		#[arg(long)]
+		cluster: String,
+		/// The cluster's own copy of the operator TOML file.
+		#[arg(long)]
+		config: PathBuf,
+		/// What to bring it to.
+		#[command(flatten)]
+		release: ReleaseArguments,
+	},
 	/// Print the validated default `LeptosKit` Cloud price catalogue JSON to
 	/// stdout.
 	Catalogue,
@@ -123,6 +146,77 @@ pub enum Operation {
 	},
 }
 
+/// The release `update` brings a cluster to.
+#[derive(Debug, clap::Args)]
+pub struct ReleaseArguments {
+	/// Its tag, or `cloud-` and twelve digits of its commit.
+	#[arg(long = "release")]
+	name: String,
+	/// The commit it is made from.
+	#[arg(long)]
+	revision: String,
+	/// `release` or `candidate`.
+	#[arg(long, default_value = "release")]
+	channel: String,
+	/// Digest of the control plane's image.
+	#[arg(long)]
+	control_digest: String,
+	/// Digest of the cluster worker's image.
+	#[arg(long)]
+	worker_digest: String,
+	/// Digest of the build worker's image.
+	#[arg(long)]
+	builder_digest: String,
+	/// Digest of the notifications hub's image.
+	#[arg(long)]
+	notifications_digest: String,
+	/// Only find out whether it could be done.
+	#[arg(long)]
+	check: bool,
+}
+
+impl ReleaseArguments {
+	fn release(&self) -> crate::update::Release {
+		crate::update::Release {
+			name: self.name.clone(),
+			revision: self.revision.clone(),
+			channel: self.channel.clone(),
+			images: crate::config::ReleaseImages {
+				control: self.control_digest.clone(),
+				worker: self.worker_digest.clone(),
+				builder: self.builder_digest.clone(),
+				notifications: self.notifications_digest.clone(),
+			},
+			check: self.check,
+		}
+	}
+}
+
+/// Runs a part of an update with the real cluster, saying what goes on as it
+/// goes on, without `private`.
+fn update_session(
+	private: &[String],
+	update: impl FnOnce(&mut crate::update::Session<'_>) -> Result<(), PlatformError>,
+) -> Result<String, PlatformError> {
+	let work = std::env::temp_dir().join(format!("leptoskit-update-{}", std::process::id()));
+	std::fs::create_dir_all(&work)?;
+	let result = update(&mut crate::update::Session {
+		runner: &mut crate::up::SystemRunner,
+		say: &mut |line| {
+			let mut out = std::io::stdout().lock();
+			// Nobody reading along is no reason to stop half way.
+			let _ = writeln!(out, "{}", crate::update::redacted(line, private));
+			let _ = out.flush();
+		},
+		pause: &mut |time| std::thread::sleep(time),
+		work: &work,
+	});
+	std::fs::remove_dir_all(&work)?;
+	result.map(|()| String::new()).map_err(|error| {
+		PlatformError::Invalid(crate::update::redacted(&error.to_string(), private))
+	})
+}
+
 impl Cli {
 	/// Execute a local command, returning output suitable for stdout.
 	///
@@ -142,6 +236,29 @@ impl Cli {
 			Operation::CostModel { json: false } => {
 				return Ok(crate::pricing::render_cost_model_table());
 			}
+			Operation::BeginUpdate { cluster, config } => {
+				let job = std::env::var("UPDATE_JOB").map_err(|_| {
+					PlatformError::Invalid("UPDATE_JOB names the Job this runs in".into())
+				})?;
+				return update_session(&[], |session| {
+					crate::update::begin(session, &job, cluster, &config.to_string_lossy())
+				});
+			}
+			Operation::Update {
+				cluster,
+				config,
+				release,
+			} => {
+				let release = release.release();
+				release.validate()?;
+				let config = PlatformConfig::for_release(
+					&std::fs::read_to_string(config)?,
+					&release.images,
+				)?;
+				return update_session(&crate::update::private_words(&config), |session| {
+					crate::update::run(session, &config, cluster, &release)
+				});
+			}
 			_ => {}
 		}
 
@@ -154,7 +271,8 @@ impl Cli {
 		else {
 			unreachable!("config-free subcommands return above");
 		};
-		let config = PlatformConfig::parse(&std::fs::read_to_string(config)?)?;
+		let declaration = std::fs::read_to_string(config)?;
+		let config = PlatformConfig::parse(&declaration)?;
 
 		match &self.command {
 			Operation::Check { .. } => Ok("configuration valid\n".into()),
@@ -162,6 +280,7 @@ impl Cli {
 			Operation::Generate { out, .. } => {
 				let mut files = crate::tofu::generate(&config)?;
 				files.extend(crate::addons::generate(&config)?);
+				files.extend(crate::addons::declarations(&config, &declaration)?);
 				write_files(out, "generate", &files)
 			}
 			Operation::Bootstrap { outputs, out, .. } => {
@@ -190,6 +309,7 @@ impl Cli {
 					skip_apply: *skip_apply,
 					kubeconfig: kubeconfig.clone(),
 					ssh_user: ssh_user.clone(),
+					declaration,
 				};
 				if *dry_run {
 					let mut runner = crate::up::DryRunRunner::default();
@@ -251,7 +371,10 @@ impl Cli {
 
 				Ok(rendered)
 			}
-			Operation::Catalogue | Operation::CostModel { .. } => {
+			Operation::Catalogue
+			| Operation::CostModel { .. }
+			| Operation::BeginUpdate { .. }
+			| Operation::Update { .. } => {
 				unreachable!("config-free subcommands return above")
 			}
 		}

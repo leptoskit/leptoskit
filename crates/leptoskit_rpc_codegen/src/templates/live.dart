@@ -1040,7 +1040,8 @@ Object? _applyPatch(Object? value, Object? patch) {
   return _applyRows(value, patch);
 }
 
-/// Removes rows first, then replaces matching ids or inserts new rows.
+/// Removes rows first, upserts rows by position, then applies sparse row
+/// modifications.
 Object? _applyRows(Object? value, Map<dynamic, dynamic> patch) {
   if (value is! List) {
     return value;
@@ -1073,7 +1074,78 @@ Object? _applyRows(Object? value, Map<dynamic, dynamic> patch) {
     }
   }
 
+  final modifies = patch['modify'];
+
+  for (final mod in modifies is List ? modifies : const <Object?>[]) {
+    _applyRowModify(items, mod);
+  }
+
   return items;
+}
+
+void _applyRowModify(List<Object?> items, Object? mod) {
+  if (mod is! Map) {
+    return;
+  }
+
+  final id = mod['id'];
+
+  if (id is! String) {
+    return;
+  }
+
+  final index = items.indexWhere((item) => item is Map && item['id'] == id);
+
+  if (index < 0) {
+    return;
+  }
+
+  final target = items[index];
+
+  if (target is! Map) {
+    return;
+  }
+
+  final row = Map<String, Object?>.from(target);
+  final unset = mod['unset'];
+
+  if (unset is List) {
+    for (final key in unset) {
+      if (key is String) {
+        row.remove(key);
+      }
+    }
+  }
+
+  final changed = mod['set'];
+
+  if (changed is Map) {
+    row.addAll(Map<String, Object?>.from(changed));
+  }
+
+  final deltas = mod['text'];
+
+  if (deltas is List) {
+    for (final delta in deltas) {
+      if (delta is! Map) {
+        continue;
+      }
+
+      final field = delta['field'];
+      final offset = delta['offset'];
+      final chunk = delta['chunk'];
+
+      if (field is String && chunk is String && offset is int && offset >= 0) {
+        final existing = row[field];
+
+        if (existing is String && utf8.encode(existing).length == offset) {
+          row[field] = '$existing$chunk';
+        }
+      }
+    }
+  }
+
+  items[index] = row;
 }
 
 LiveError _wireError(Object? err) {

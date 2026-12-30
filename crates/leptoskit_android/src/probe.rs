@@ -413,6 +413,10 @@ pub extern "system" fn Java_dev_leptoskit_widgets_ProbeActivity_nativeMount(
 		..State::default()
 	}));
 	surface.borrow_mut().set_dark_mode(false);
+	let text_scale = surface.borrow().backend().text_scale();
+	surface
+		.borrow_mut()
+		.set_text_scale(text_scale.expect("fixture Android host reports its text size"));
 	surface.borrow_mut().set_viewport(width, height);
 	let element = {
 		let guard = state.lock().expect("fixture state");

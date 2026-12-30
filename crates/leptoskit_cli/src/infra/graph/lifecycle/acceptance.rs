@@ -53,6 +53,7 @@ fn real_local_saved_plan_inspection_and_apply() {
 		serde_json::from_slice::<Value>(&public).unwrap(),
 		serde_json::json!({"fixture":"graph-provisioning-fixture"})
 	);
+
 	assert!(
 		!String::from_utf8(public)
 			.unwrap()

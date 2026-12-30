@@ -2,6 +2,54 @@ import CLeptosKitBridge
 import Foundation
 import LeptosKitBridge
 
+/// Decide before opening a store or reusing another scene's session. A rejected
+/// track runs the embedded guest but must never grant the legacy rollout bypass.
+enum MobileUpdateMode {
+    case disabled, legacy, quiet, blocked
+
+    static func resolve(
+        _ configuration: Data, development: Bool,
+        package: String? = Bundle.main.bundleIdentifier, info: [String: Any]? = Bundle.main.infoDictionary
+    ) -> Self {
+        guard let settings = try? JSONSerialization.jsonObject(with: configuration) as? [String: Any],
+              let enabled = settings["enabled"] as? NSNumber, CFGetTypeID(enabled) == CFBooleanGetTypeID()
+        else { return .blocked }
+
+        guard enabled.boolValue else { return .disabled }
+
+        guard let track = settings["track"] as? [String: Any] else {
+            // Older hosts also accepted a channel name in place of a track object.
+            let value = settings["track"]
+
+            guard value == nil || value is NSNull || value is String,
+                  (settings["channel"] as? String)?.hasPrefix("native-v1-") != true
+            else { return .blocked }
+
+            return development ? .disabled : .legacy
+        }
+
+        let runtime = settings["runtime"] as? [String: Any]
+        let host = runtime?["host"] as? [String: Any]
+
+        #if os(macOS)
+        let expectedPlatform = "macos"
+        #else
+        let expectedPlatform = "ios"
+        #endif
+
+        guard host?["platform"] as? String == expectedPlatform,
+              let package, !package.isEmpty, track["package_id"] as? String == package,
+              let version = info?["CFBundleShortVersionString"] as? String, !version.isEmpty,
+              track["native_version"] as? String == version,
+              let build = track["native_build"] as? NSNumber, CFGetTypeID(build) == CFNumberGetTypeID(),
+              !CFNumberIsFloatType(build), let number = UInt64(build.stringValue), number > 0,
+              info?["CFBundleVersion"] as? String == String(number)
+        else { return .blocked }
+
+        return .quiet
+    }
+}
+
 /// Only report store availability after confirming a suitable build for this installation.
 public enum RolloutConnectivity: String, Sendable {
     case offline, online
@@ -14,7 +62,12 @@ public enum RolloutWork: Sendable {
     case running, safePoint
     case unsaved(sensitive: Bool), inFlight(sensitive: Bool)
     case completed(token: String)
+    /// Only for a single owner excluding grants throughout save and acknowledgement.
     case savedOrRecovered
+    /// Before an app-wide save. Supersedes the previous receipt without observing policy.
+    case captureRecovery
+    /// After durable reconciliation. A later grant invalidates the receipt even after completion.
+    case acknowledgeRecovery(receipt: String)
 
     fileprivate func request(_ connectivity: RolloutConnectivity) throws -> Data {
         var fields: [String: Any] = ["connectivity": connectivity.rawValue]
@@ -31,6 +84,10 @@ public enum RolloutWork: Sendable {
             fields["work"] = "completed"
             fields["token"] = token
         case .savedOrRecovered: fields["work"] = "saved_or_recovered"
+        case .captureRecovery: fields["work"] = "capture_recovery"
+        case .acknowledgeRecovery(let receipt):
+            fields["work"] = "acknowledge_recovery"
+            fields["token"] = receipt
         }
 
         return try JSONSerialization.data(withJSONObject: fields)
@@ -63,7 +120,7 @@ public struct RolloutDecision: Decodable, Sendable {
 public struct RolloutObservation: Decodable, Sendable {
     /// Nil before a signed offer arrives. Protected work still needs its token.
     public let decision: RolloutDecision?
-    /// Present only for an admitted begin.
+    /// An admission token for a granted begin, or a recovery receipt for captureRecovery only.
     public let token: String?
 }
 
@@ -100,6 +157,12 @@ struct NativeSyncReport: Decodable, Sendable {
     }
 }
 
+struct NativeCleanupReport: Decodable, Sendable {
+    let removedReleases: Int
+    let removedTempFiles: Int
+    let bytesReclaimed: UInt64
+}
+
 private struct ReleaseFailure: Error, LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -132,6 +195,39 @@ final class NativeReleases: Sendable {
         }
     }
 
+    func launchStagedInApp() async throws -> NativeLaunchBundle? {
+        try await worker.perform { state in
+            let handle = try state.open()
+            var wasm = lk_buffer()
+            var metadata = lk_buffer()
+            let status = lk_updates_launch_staged(handle, &wasm, &metadata)
+            defer {
+                lk_buffer_release(wasm)
+                lk_buffer_release(metadata)
+            }
+
+            if status == 0 { return nil }
+            try state.check(status)
+            return NativeLaunchBundle(
+                wasm: state.copy(wasm),
+                metadata: try JSONDecoder().decode(NativeLaunch.self, from: state.copy(metadata))
+            )
+        }
+    }
+
+    func cleanup() async throws -> NativeCleanupReport {
+        try await worker.perform { state in
+            var report = lk_buffer()
+            let status = lk_updates_cleanup(try state.open(), &report)
+            defer { lk_buffer_release(report) }
+            try state.check(status)
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+
+            return try decoder.decode(NativeCleanupReport.self, from: state.copy(report))
+        }
+    }
+
     func sync() async throws -> NativeSyncReport {
         try await worker.perform { state in
             var metadata = lk_buffer()
@@ -154,9 +250,11 @@ final class NativeReleases: Sendable {
         let request = Data(#"{"work":"notice","connectivity":"offline"}"#.utf8)
 
         return try await worker.perform { state in
+
             guard let bundle = try state.observe(request, as: Notice.self).eligible else { return nil }
 
             if let file = state.dismissal, FileManager.default.fileExists(atPath: file.path),
+
                 try Data(contentsOf: file) == Data(bundle.utf8) { return nil }
             return bundle
         }
@@ -286,10 +384,20 @@ private final class ReleaseState: @unchecked Sendable {
 
         if let handle { return handle }
         let manager = FileManager.default
-        var directory = try manager.url(
+        var baseDirectory = try manager.url(
             for: .applicationSupportDirectory, in: .userDomainMask,
             appropriateFor: nil, create: true
-        ).appendingPathComponent("LeptosKitReleases", isDirectory: true)
+        )
+
+        #if os(macOS)
+
+        if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
+            baseDirectory = baseDirectory.appendingPathComponent(bundleId, isDirectory: true)
+        }
+
+        #endif
+        var directory = baseDirectory.appendingPathComponent("LeptosKitReleases", isDirectory: true)
+
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true

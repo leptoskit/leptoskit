@@ -46,13 +46,20 @@ use objc2_app_kit::NSAccessibilityRowRole;
 use objc2_app_kit::NSAccessibilityScrollBarRole;
 use objc2_app_kit::NSAccessibilitySliderRole;
 use objc2_app_kit::NSAccessibilitySplitterRole;
+use objc2_app_kit::NSAccessibilitySwitchSubrole;
+use objc2_app_kit::NSAccessibilityTabButtonSubrole;
 use objc2_app_kit::NSAccessibilityTabGroupRole;
 use objc2_app_kit::NSAccessibilityTableRole;
 use objc2_app_kit::NSAccessibilityTextFieldRole;
+use objc2_app_kit::NSAccessibilityToggleSubrole;
 use objc2_app_kit::NSAccessibilityToolbarRole;
+use objc2_app_kit::NSControl;
+use objc2_app_kit::NSScrollView;
+use objc2_app_kit::NSTextView;
 use objc2_app_kit::NSView;
 use objc2_foundation::NSArray;
 use objc2_foundation::NSDictionary;
+use objc2_foundation::NSNumber;
 use objc2_foundation::NSString;
 use objc2_foundation::ns_string;
 
@@ -62,9 +69,13 @@ fn ns_role(role: Role) -> Option<&'static NSAccessibilityRole> {
 	// SAFETY: AppKit exports these immutable role-name statics.
 	unsafe {
 		match role {
-			Role::Button => Some(NSAccessibilityButtonRole),
+			// `apply` adds the subrole that makes it a switch, as `NSSwitch`
+			// reports itself.
+			Role::Button | Role::Switch => Some(NSAccessibilityButtonRole),
 			Role::Checkbox | Role::MenuItemCheckbox => Some(NSAccessibilityCheckBoxRole),
-			Role::MenuItemRadio | Role::Radio => Some(NSAccessibilityRadioButtonRole),
+			// `apply` adds the subrole that makes it a tab, as a tab of
+			// `NSTabView` reports itself.
+			Role::MenuItemRadio | Role::Radio | Role::Tab => Some(NSAccessibilityRadioButtonRole),
 			Role::RadioGroup => Some(NSAccessibilityRadioGroupRole),
 			Role::Slider => Some(NSAccessibilitySliderRole),
 			Role::SpinButton => Some(NSAccessibilityIncrementorRole),
@@ -95,39 +106,37 @@ fn ns_role(role: Role) -> Option<&'static NSAccessibilityRole> {
 			Role::Group => Some(NSAccessibilityGroupRole),
 			Role::Separator => Some(NSAccessibilitySplitterRole),
 			Role::Tooltip => Some(NSAccessibilityHelpTagRole),
-			Role::TabList | Role::Tab => Some(NSAccessibilityTabGroupRole),
+			Role::TabList => Some(NSAccessibilityTabGroupRole),
 			_ => None,
 		}
 	}
 }
 
-/// Whether the element's content is one announced unit, so children leave
-/// the accessibility tree.
-fn absorbs_children(role: Option<Role>) -> bool {
-	match role {
-		None
-		| Some(
-			Role::Alert
-			| Role::AlertDialog
-			| Role::Figure
-			| Role::Heading
-			| Role::Img
-			| Role::Log
-			| Role::Marquee
-			| Role::Note
-			| Role::Paragraph
-			| Role::Status
-			| Role::Term
-			| Role::Timer
-			| Role::Tooltip,
-		) => true,
-		Some(role) => role.is_interactive(),
+/// Whether `VoiceOver` finds a control. Most of AppKit's leave that to their
+/// cell.
+fn set_found(view: &NSView, found: bool) {
+	if let Some(cell) = view.downcast_ref::<NSControl>().and_then(NSControl::cell) {
+		cell.setAccessibilityElement(found);
+	} else if view.downcast_ref::<NSTextView>().is_some() {
+		view.setAccessibilityElement(found);
+
+		if let Some(scroll) = view.enclosingScrollView() {
+			scroll.setAccessibilityElement(found);
+		}
 	}
 }
 
 /// Applies the accessibility properties of one widget.
 pub(super) fn apply(view: &NSView, props: &NativeProps, kind: NativeKind) {
+	// `VoiceOver` should know the text that takes the keyboard by the app's
+	// name, and not the scroll view around it.
+	let text = view
+		.downcast_ref::<NSScrollView>()
+		.filter(|_| kind == NativeKind::TextArea)
+		.and_then(NSScrollView::documentView);
+	let view = text.as_deref().unwrap_or(view);
 	let aria = props.aria();
+	set_found(view, !aria.is_hidden());
 	let label = props
 		.accessibility_label
 		.as_deref()
@@ -139,6 +148,14 @@ pub(super) fn apply(view: &NSView, props: &NativeProps, kind: NativeKind) {
 		view.setAccessibilityElement(false);
 
 		return;
+	}
+
+	if kind == NativeKind::Pressable {
+		// The app may stop hiding it, or take back its role.
+		view.setAccessibilityElement(true);
+		// SAFETY: AppKit exports this immutable role-name static.
+		view.setAccessibilityRole(Some(unsafe { NSAccessibilityButtonRole }));
+		view.setAccessibilityRoleDescription(None);
 	}
 
 	let help = aria.description.as_deref().map(NSString::from_str);
@@ -159,23 +176,59 @@ pub(super) fn apply(view: &NSView, props: &NativeProps, kind: NativeKind) {
 		view.setAccessibilityRoleDescription(Some(&NSString::from_str(description)));
 	}
 
-	let value = aria
+	// A toggle button is a checkbox of its own kind, as an `NSButton` that
+	// stays pressed reports itself.
+	if aria.pressed.is_some() {
+		// SAFETY: AppKit exports this immutable role-name static.
+		view.setAccessibilityRole(Some(unsafe { NSAccessibilityCheckBoxRole }));
+	}
+
+	// SAFETY: AppKit exports these immutable subrole-name statics.
+	let subrole = unsafe {
+		if aria.role == Some(Role::Switch) {
+			Some(NSAccessibilitySwitchSubrole)
+		} else if aria.role == Some(Role::Tab) {
+			Some(NSAccessibilityTabButtonSubrole)
+		} else if aria.pressed.is_some() {
+			Some(NSAccessibilityToggleSubrole)
+		} else {
+			None
+		}
+	};
+
+	if subrole.is_some() || kind == NativeKind::Pressable {
+		view.setAccessibilitySubrole(subrole);
+	}
+
+	let value: Option<Retained<AnyObject>> = aria
 		.value_text
 		.as_deref()
-		.map(NSString::from_str)
-		.or_else(|| checked_value(aria.role, aria.checked).map(NSString::from_str));
+		.map(|text| NSString::from_str(text).into())
+		.or_else(|| {
+			checked_value(aria.role, aria.checked)
+				.or_else(|| (aria.role == Some(Role::Tab)).then(|| aria.is_chosen().into()))
+				.or_else(|| aria.pressed.map(tristate_value))
+				.map(|state| NSNumber::new_isize(state).into())
+		});
 
-	if let Some(value) = value.as_deref() {
+	if value.is_some() || kind == NativeKind::Pressable {
 		// SAFETY: a string is a valid accessibility value object for any
-		// role that accepts one.
+		// role that accepts one, a number is one for a checkbox, and none
+		// clears it.
 		unsafe {
-			let _: () = msg_send![view, setAccessibilityValue: value];
+			let _: () = msg_send![view, setAccessibilityValue: value.as_deref()];
 		}
 	}
 
-	view.setAccessibilitySelected(aria.selected == Some(true));
-	view.setAccessibilityExpanded(aria.expanded == Some(true));
+	view.setAccessibilitySelected(aria.is_chosen());
 	view.setAccessibilityRequired(aria.required == Some(true));
+
+	// Setting it at all says that the element opens something.
+	if let Some(expanded) = aria.expanded {
+		view.setAccessibilityExpanded(expanded);
+	} else if view.isAccessibilityExpanded() {
+		view.setAccessibilityExpanded(false);
+	}
 
 	if let Some(orientation) = aria.orientation {
 		view.setAccessibilityOrientation(match orientation {
@@ -198,10 +251,14 @@ pub(super) fn apply(view: &NSView, props: &NativeProps, kind: NativeKind) {
 			|| aria.live_text.is_some();
 		view.setAccessibilityElement(element);
 
-		if element && absorbs_children(aria.role) {
+		if label.is_some() && aria.role.is_some_and(Role::reads_as_one) {
 			let children = NSArray::new();
 			// SAFETY: an empty array is always a valid children list.
 			unsafe { view.setAccessibilityChildren(Some(&children)) };
+		} else if element && aria.role.is_none() && kind == NativeKind::View {
+			// A bare custom view reports itself as unknown.
+			// SAFETY: AppKit exports this immutable role-name static.
+			view.setAccessibilityRole(Some(unsafe { NSAccessibilityGroupRole }));
 		}
 	} else if kind == NativeKind::Vector {
 		// A named drawing is an image; an unnamed one is decoration.
@@ -215,8 +272,10 @@ pub(super) fn apply(view: &NSView, props: &NativeProps, kind: NativeKind) {
 	}
 }
 
-/// The announced value of a custom checkbox-style control.
-fn checked_value(role: Option<Role>, checked: Option<Tristate>) -> Option<&'static str> {
+/// The value of a custom checkbox-style control, which AppKit's own controls
+/// report as a number: `VoiceOver` says it in the user's language, and as on
+/// or off for a switch.
+fn checked_value(role: Option<Role>, checked: Option<Tristate>) -> Option<isize> {
 	let custom = matches!(
 		role,
 		Some(Role::Checkbox | Role::MenuItemCheckbox | Role::Switch)
@@ -226,11 +285,44 @@ fn checked_value(role: Option<Role>, checked: Option<Tristate>) -> Option<&'stat
 		return None;
 	}
 
-	checked.map(|state| match state {
-		Tristate::True => "checked",
-		Tristate::False => "unchecked",
-		Tristate::Mixed => "mixed",
-	})
+	// A switch is always on or off, and off until the app says otherwise.
+	let checked = checked.or_else(|| (role == Some(Role::Switch)).then_some(Tristate::False));
+
+	checked.map(tristate_value)
+}
+
+fn tristate_value(state: Tristate) -> isize {
+	match state {
+		Tristate::False => 0,
+		Tristate::True => 1,
+		Tristate::Mixed => 2,
+	}
+}
+
+/// Whether a view is a hint, such as a `Tooltip`.
+pub(super) fn is_hint(view: &NSView) -> bool {
+	// SAFETY: Every view answers this method of the `NSAccessibility`
+	// protocol, and AppKit exports the role's name.
+	unsafe {
+		let role: Option<Retained<NSString>> = msg_send![view, accessibilityRole];
+		role.is_some_and(|role| *role == *NSAccessibilityHelpTagRole)
+	}
+}
+
+/// The label of a view, or else the text that is its value.
+pub(super) fn own_words(view: &NSView) -> Option<String> {
+	// SAFETY: As in `is_hint`. A value can be any object.
+	let (label, value): (Option<Retained<NSString>>, Option<Retained<AnyObject>>) = unsafe {
+		(
+			msg_send![view, accessibilityLabel],
+			msg_send![view, accessibilityValue],
+		)
+	};
+
+	label
+		.or_else(|| value.and_then(|value| value.downcast::<NSString>().ok()))
+		.map(|own| own.to_string())
+		.filter(|own| !own.is_empty())
 }
 
 /// Announces live-region text as a screen-reader notification.
@@ -244,7 +336,7 @@ pub(super) fn announce(view: &NSView, text: &str, live: Live) {
 	};
 
 	let announcement: Retained<AnyObject> = NSString::from_str(text).into();
-	let priority: Retained<AnyObject> = objc2_foundation::NSNumber::new_isize(priority.0).into();
+	let priority: Retained<AnyObject> = NSNumber::new_isize(priority.0).into();
 	let info;
 	// SAFETY: AppKit exports these immutable user-info keys, and the
 	// dictionary holds exactly the announcement string and its priority.
@@ -257,5 +349,41 @@ pub(super) fn announce(view: &NSView, text: &str, live: Live) {
 			NSAccessibilityAnnouncementRequestedNotification,
 			Some(&info),
 		);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn switches_are_buttons_that_are_on_or_off() {
+		// SAFETY: AppKit exports this immutable role-name static.
+		assert_eq!(
+			ns_role(Role::Switch),
+			Some(unsafe { NSAccessibilityButtonRole })
+		);
+
+		for (checked, value) in [
+			(None, 0),
+			(Some(Tristate::False), 0),
+			(Some(Tristate::True), 1),
+		] {
+			assert_eq!(checked_value(Some(Role::Switch), checked), Some(value));
+		}
+	}
+
+	#[test]
+	fn only_checkbox_style_roles_have_a_checked_value() {
+		assert_eq!(
+			checked_value(Some(Role::Checkbox), Some(Tristate::Mixed)),
+			Some(2)
+		);
+		assert_eq!(checked_value(Some(Role::Checkbox), None), None);
+		assert_eq!(
+			checked_value(Some(Role::Button), Some(Tristate::True)),
+			None
+		);
+		assert_eq!(checked_value(None, Some(Tristate::True)), None);
 	}
 }

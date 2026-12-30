@@ -84,9 +84,9 @@ pub struct Saved {
 pub struct Letter {
 	/// The address it was sent to.
 	pub to: String,
-	/// Its subject, which ends with the code.
+	/// Its subject.
 	pub subject: String,
-	/// Its text.
+	/// Its text, which has the code.
 	pub text: String,
 	/// The mailer's receipt for it, which names this one message.
 	pub receipt: String,

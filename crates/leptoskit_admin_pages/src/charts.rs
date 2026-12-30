@@ -1,5 +1,5 @@
 //! Charts: paths computed in Rust and drawn as `Vector`s, with labels as
-//! text laid out around the plot, so they stay `text-xs` at any width.
+//! text laid out around the plot, so they stay 13px at any width.
 
 use leptoskit::native::vector::Paint;
 use leptoskit::native::vector::PathData;
@@ -120,6 +120,7 @@ pub fn line_chart(chart: &LineChart, label: &str) -> Element {
 	for step in 0..4 {
 		#[expect(clippy::cast_precision_loss, reason = "four gridlines")]
 		let y = HEIGHT - HEIGHT * (step as f32) / 3.0;
+
 		if let Ok(data) = PathData::line(Point { x: 0.0, y }, Point { x: WIDTH, y }) {
 			grid = grid.path(VectorPath::new(data).stroke(stroke(1.0)));
 		}
@@ -142,7 +143,7 @@ pub fn line_chart(chart: &LineChart, label: &str) -> Element {
 		plot = plot.child(
 			Text(marker.label.clone())
 				.class(
-					"absolute top-0 ml-1 rounded bg-[var(--admin-surface)] px-1 text-[11px] \
+					"absolute top-0 ml-1 rounded bg-[var(--admin-surface)] px-1 text-[13px] \
 					 font-semibold text-[var(--admin-ink-2)]",
 				)
 				.class(format!("left-[{percent}%]"))
@@ -184,6 +185,7 @@ pub fn line_chart(chart: &LineChart, label: &str) -> Element {
 						y: y_of(*value, ceiling),
 					});
 				}
+
 				None if !run.is_empty() => runs.push(std::mem::take(&mut run)),
 				None => {}
 			}
@@ -220,7 +222,7 @@ pub fn line_chart(chart: &LineChart, label: &str) -> Element {
 		.aria_hidden(true)
 		.children((0..4).rev().map(|step| {
 			Text((chart.format)(ceiling * f64::from(step) / 3.0))
-				.class("text-[11px] tabular-nums text-[var(--admin-ink-3)] leading-none")
+				.class("text-[13px] tabular-nums text-[var(--admin-ink-3)] leading-none")
 		}));
 
 	let mut legend = View().class("flex-row flex-wrap gap-x-4 gap-y-1");
@@ -243,7 +245,7 @@ pub fn line_chart(chart: &LineChart, label: &str) -> Element {
 				)
 				.child(
 					Text(format!("{} · {last}", series.name))
-						.class("text-xs text-[var(--admin-ink-2)]"),
+						.class("text-[13px] text-[var(--admin-ink-2)]"),
 				),
 		);
 	}
@@ -255,7 +257,7 @@ pub fn line_chart(chart: &LineChart, label: &str) -> Element {
 				.child(View().class("h-0.5 w-4 bg-[var(--admin-ink-3)]"))
 				.child(
 					Text(format!("{name} · {}", (chart.format)(*value)))
-						.class("text-xs text-[var(--admin-ink-2)]"),
+						.class("text-[13px] text-[var(--admin-ink-2)]"),
 				),
 		);
 	}
@@ -322,6 +324,7 @@ pub fn sparkline(values: &[f64]) -> Element {
 			} else {
 				index as f32 / (values.len() - 1) as f32 * 100.0
 			},
+
 			y: 22.0 - (value / highest) as f32 * 20.0,
 		})
 		.collect();
@@ -399,6 +402,7 @@ pub fn trend_sparkline(values: &[f64], class: &str) -> Element {
 			} else {
 				index as f32 / (values.len() - 1) as f32 * 97.0
 			},
+
 			y: 25.0 - (value / highest) as f32 * 22.0,
 		})
 		.collect();

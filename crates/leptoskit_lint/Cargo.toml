@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_lint"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 categories = ["development-tools"]
 edition.workspace = true
@@ -33,6 +33,8 @@ leptoskit_config = { workspace = true }
 # with span locations on.
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 rayon = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 syn = { workspace = true, features = ["full", "visit"] }
 thiserror = { workspace = true }
 

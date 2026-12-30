@@ -8,7 +8,7 @@ New projects include a manifest. Install [Monosecret](https://ifiokjr.github.io/
 leptoskit dev
 ```
 
-The CLI runs development through `monosecret run`. Resolution failures stop startup; they never fall back to an unconfigured server. Existing projects keep their current behavior until you add `monosecret.toml`. Use `leptoskit dev --no-secrets` when your deployment host already supplies the environment.
+The CLI runs development through `monosecret run` (and passes `--profile <flavor>` when a [flavor](46-flavors.md) is active, `monosecret.toml` declares `[profiles.<flavor>]`, and `MONOSECRET_PROFILE` is unset). Resolution failures stop startup; they never fall back to an unconfigured server. Existing projects keep their current behavior until you add `monosecret.toml`. Use `leptoskit dev --no-secrets` when your deployment host already supplies the environment.
 
 ## Declare the names
 

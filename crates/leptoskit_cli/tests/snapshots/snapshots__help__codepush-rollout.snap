@@ -12,7 +12,9 @@ Options:
       --store <STORE>
           Release store directory [default: releases]
       --channel <CHANNEL>
-          Release channel, as passed to `release` [default: production]
+          Release channel, as passed to `release`. Defaults to the flavor's `codepush.channel` when a flavor is active, otherwise `production`
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
       --platform <PLATFORM>
           Resolve the channel for this application platform
       --signing-key <PATH>

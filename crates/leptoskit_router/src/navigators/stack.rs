@@ -41,6 +41,7 @@ type SurfaceRenderer = Arc<dyn Fn(Presentation, Element) -> Element + Send + Syn
 #[derive(Clone)]
 pub struct Stack<R> {
 	gesture: StackGesture,
+	back_title: String,
 	presentations: Vec<(Presentation, PresentMatch<R>)>,
 	surface: Option<SurfaceRenderer>,
 }
@@ -50,6 +51,7 @@ impl<R> std::fmt::Debug for Stack<R> {
 		formatter
 			.debug_struct("Stack")
 			.field("gesture", &self.gesture)
+			.field("back_title", &self.back_title)
 			.field("presentations", &self.presentations.len())
 			.field("surface", &self.surface.is_some())
 			.finish()
@@ -61,6 +63,7 @@ impl<R> Stack<R> {
 	pub fn new() -> Self {
 		Self {
 			gesture: StackGesture::None,
+			back_title: "Back".to_owned(),
 			presentations: Vec::new(),
 			surface: None,
 		}
@@ -81,6 +84,14 @@ where
 	#[must_use]
 	pub fn gesture(mut self, gesture: StackGesture) -> Self {
 		self.gesture = gesture;
+		self
+	}
+
+	/// Sets what a screen reader calls the [`StackGesture::EdgeSwipe`] target,
+	/// for an app in another language. It is "Back" unless told otherwise.
+	#[must_use]
+	pub fn back_title(mut self, title: impl Into<String>) -> Self {
+		self.back_title = title.into();
 		self
 	}
 
@@ -133,7 +144,7 @@ where
 
 		match self.gesture {
 			StackGesture::None => body,
-			StackGesture::EdgeSwipe => edge_swipe(body, navigation),
+			StackGesture::EdgeSwipe => edge_swipe(body, navigation, &self.back_title),
 		}
 	}
 }
@@ -177,7 +188,7 @@ where
 	}
 }
 
-fn edge_swipe<R>(children: Element, navigation: &Router<R>) -> Element
+fn edge_swipe<R>(children: Element, navigation: &Router<R>, back_title: &str) -> Element
 where
 	R: Routable + Clone + PartialEq + Send + Sync + 'static,
 {
@@ -191,8 +202,8 @@ where
 		.test_id("stack-edge-swipe")
 		.child(children)
 		.child(
-			Pressable("Back")
-				.class("absolute left-0 top-0 bottom-0 w-4")
+			Pressable(back_title)
+				.class("absolute start-0 top-0 bottom-0 w-4")
 				.test_id("stack-edge-hit")
 				.on_press(move || {
 					back.back();

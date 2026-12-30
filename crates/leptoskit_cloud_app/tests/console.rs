@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use leptoskit_auth::EdgeHeaders;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
+use leptoskit_cloud::operator::ClusterFacts;
 use leptoskit_cloud::server::Control;
 use leptoskit_cloud::server::ControlConfig;
 use leptoskit_cloud::server::DEFAULT_REGION;
@@ -17,9 +18,14 @@ use leptoskit_cloud::server::OAuthApp;
 use leptoskit_cloud::server::SharedMailer;
 use leptoskit_cloud::server::ShippingSettings;
 use leptoskit_cloud::server::StorageConfig;
+use leptoskit_cloud::tables::NewCluster;
+use leptoskit_cloud::tables::NewPlacement;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::SignIn;
+use leptoskit_cloud_app::server::codes;
 use leptoskit_cloud_app::server::console;
+use leptoskit_db::Id;
+use leptoskit_db::Json;
 use leptoskit_router::Routable as _;
 use reqwest::redirect::Policy;
 use serde_json::Value;
@@ -194,7 +200,8 @@ impl Console {
 					directory: storage.path().to_owned(),
 				},
 				apps_domain: "apps.example.test".to_owned(),
-				registry: "registry.example.test/cloud".to_owned(),
+				relay: None,
+				registry: Some("registry.example.test/cloud".to_owned()),
 				catalogue: None,
 				// The console is the test's subject: it runs unpriced, as a
 				// dev control plane's operator writes.
@@ -214,7 +221,10 @@ impl Console {
 		)
 		.await
 		.expect("the control plane starts");
-		let router = leptoskit_cloud_app::server::router(&control, console::routes(None));
+		let router = leptoskit_cloud_app::server::router(
+			&control,
+			console::routes(None).merge(codes::routes(db.clone())),
+		);
 		tokio::spawn(async move {
 			leptoskit_axum::axum::serve(listener, router)
 				.await
@@ -248,6 +258,7 @@ impl Console {
 		let content_security_policy = header(reqwest::header::CONTENT_SECURITY_POLICY);
 		let x_content_type_options = header(reqwest::header::X_CONTENT_TYPE_OPTIONS);
 		let referrer_policy = header(reqwest::header::REFERRER_POLICY);
+
 		Page {
 			status: response.status().as_u16(),
 			location,
@@ -268,10 +279,12 @@ impl Console {
 			reqwest::header::ACCEPT,
 			"text/html,application/xhtml+xml,*/*;q=0.8",
 		);
+
 		let request = match cookie {
 			Some(cookie) => request.header("cookie", cookie),
 			None => request,
 		};
+
 		self.send(request).await
 	}
 
@@ -281,10 +294,12 @@ impl Console {
 			.post(format!("{}{path}", self.origin))
 			.header("origin", &self.origin)
 			.json(body);
+
 		let request = match cookie {
 			Some(cookie) => request.header("cookie", cookie),
 			None => request,
 		};
+
 		self.send(request).await
 	}
 
@@ -414,6 +429,7 @@ fn only_the_framework_loader(path: &str, html: &str) {
 		"id=\"{}\" type=\"application/json\"",
 		leptoskit::web::HYDRATION_SCRIPT_ID
 	);
+
 	for script in &scripts {
 		let data = script.contains(&hydration_marker);
 		assert!(
@@ -481,12 +497,12 @@ async fn signed_out_visits_are_sent_to_sign_in_and_back() {
 	}
 
 	let sign_in = app.get("/sign-in?next=%2Forganizations", None).await;
-	sign_in.expect(200).shows("Sign here.");
+	sign_in.expect(200).shows("One account for your apps");
 	only_the_framework_loader("/sign-in", &sign_in.text);
 	app.get("/sign-in/email?to=ana%40example.com", None)
 		.await
 		.expect(200)
-		.shows("Check your email.")
+		.shows("Check your email")
 		.shows("ana@example.com");
 	app.get("/sign-in/email", None)
 		.await
@@ -501,14 +517,13 @@ async fn signed_in_pages_render_with_their_status() {
 	let cookie = Some(ana.as_str());
 
 	let welcome = app.get("/welcome", cookie).await;
-	welcome.expect(200).shows("Hello, ana.");
+	welcome.expect(200).shows("Ship your first app");
 	only_the_framework_loader("/welcome", &welcome.text);
 	let personal = welcome
 		.text
-		.split("Your projects live at ")
+		.split("Projects in ")
 		.nth(1)
-		.and_then(|rest| rest.split('/').nth(1))
-		.and_then(|rest| rest.split(['.', '<']).next())
+		.and_then(|rest| rest.split(['<', '"']).next())
 		.expect("the welcome names the organisation")
 		.to_owned();
 
@@ -518,10 +533,10 @@ async fn signed_in_pages_render_with_their_status() {
 	app.get("/sign-in", cookie).await.redirects_to("/welcome");
 
 	for (path, heading) in [
-		("/organizations", "Organisations"),
+		("/organizations", "Your organisations"),
 		("/account", "Account"),
-		(&format!("/{personal}"), "Ship your first app"),
-		("/device", "Enter the code your terminal shows."),
+		(&format!("/{personal}"), "No projects yet"),
+		("/device", "Sign in a terminal"),
 		(&format!("/{personal}/settings/billing"), "Billing"),
 	] {
 		let page = app.get(path, cookie).await;
@@ -553,13 +568,11 @@ async fn signed_in_pages_render_with_their_status() {
 		),
 		(
 			format!("/{personal}/notes/production/users"),
-			"Nothing has shipped to production yet, so its app has no users or organisations to \
-			 show.",
+			"No app users yet",
 		),
 		(
 			format!("/{personal}/notes/production/organizations"),
-			"Nothing has shipped to production yet, so its app has no users or organisations to \
-			 show.",
+			"No app organisations yet",
 		),
 	] {
 		let page = app.get(&path, cookie).await;
@@ -572,16 +585,19 @@ async fn signed_in_pages_render_with_their_status() {
 		format!("/{personal}/notes/nope"),
 		format!("/{personal}/notes/nope/users"),
 	] {
-		app.get(&path, cookie).await.expect(404).shows("Not here.");
+		app.get(&path, cookie)
+			.await
+			.expect(404)
+			.shows("Page not found");
 	}
 
 	let missing = app.get("/someone-else", cookie).await;
-	missing.expect(404).shows("Not here.");
+	missing.expect(404).shows("Page not found");
 	only_the_framework_loader("/someone-else", &missing.text);
 	app.get("/acme/notes/production/42", cookie)
 		.await
 		.expect(404)
-		.shows("Not here.");
+		.shows("Page not found");
 }
 
 /// The console's queries in the order `Console::new` makes them, by the
@@ -615,11 +631,14 @@ fn serialized_queries(html: &str) -> Vec<(u64, String)> {
 	let Some((json, _)) = rest.split_once("</script>") else {
 		return Vec::new();
 	};
-	let map: std::collections::BTreeMap<u64, String> =
+	let map: std::collections::BTreeMap<u64, Value> =
 		serde_json::from_str(json).expect("a hydration payload map");
 	map.into_iter()
 		.filter_map(|(number, entry)| {
-			let value: Value = serde_json::from_str(&entry).ok()?;
+			let value = match entry {
+				Value::String(raw) => serde_json::from_str(&raw).ok()?,
+				other => other,
+			};
 			let name = value.get("data")?.get("scope_name")?.as_str()?;
 			Some((number, name.to_owned()))
 		})
@@ -649,6 +668,7 @@ async fn pages_number_their_queries_in_the_order_the_console_makes_them() {
 		.await
 		.expect(200)
 		.json();
+
 	let device = format!(
 		"/device?user_code={}",
 		started["user_code"].as_str().expect("a user code")
@@ -820,10 +840,12 @@ async fn devices_show_the_place_the_edge_says_they_signed_in_from() {
 async fn the_faces_and_the_mark_are_served_and_kept() {
 	let _one = one_server().await;
 	let app = Console::start(false).await;
-	let font = app.get("/_leptoskit/fonts/skribble-mono.woff2", None).await;
+	let font = app
+		.get("/_leptoskit/fonts/skribble-mono-playful.woff2", None)
+		.await;
 	font.expect(200);
 	assert_eq!(font.content_type.as_deref(), Some("font/woff2"));
-	app.get("/_leptoskit/fonts/skribble-sketch.woff2", None)
+	app.get("/_leptoskit/fonts/skribble-noto.woff2", None)
 		.await
 		.expect(200);
 
@@ -857,6 +879,67 @@ async fn the_faces_and_the_mark_are_served_and_kept() {
 		!sign_in.text.contains("href=\"data:,\""),
 		"/sign-in still links an empty icon"
 	);
+}
+
+/// A pull request's comment shows a code for its preview, which anyone's
+/// phone can open. The cloud draws one for what it serves, and for nothing
+/// else.
+#[tokio::test]
+async fn a_code_opens_an_environment_and_nothing_else() {
+	let _one = one_server().await;
+	let console = Console::start(false).await;
+	let system = console.db.system("test");
+	let cluster = NewCluster {
+		name: "eu-one".to_owned(),
+		region: DEFAULT_REGION.to_owned(),
+		facts: Json(ClusterFacts::default()),
+		capacity_notes: String::new(),
+	}
+	.insert(&system)
+	.await
+	.expect("a cluster");
+
+	for (hostname, removing) in [
+		("pr-42-notes-acme.apps.example.test", false),
+		("pr-41-notes-acme.apps.example.test", true),
+	] {
+		NewPlacement {
+			environment_id: Id::new(),
+			cluster_id: cluster.id,
+			hostname: hostname.to_owned(),
+			removing,
+			migrations: Json(Vec::new()),
+			schema_uncertain: false,
+			suspended_reason: None,
+		}
+		.insert(&system)
+		.await
+		.expect("a placement");
+	}
+
+	let code = async |hostname: &str| {
+		console
+			.get(&format!("/_leptoskit/codes/{hostname}"), None)
+			.await
+	};
+	let served = code("pr-42-notes-acme.apps.example.test.svg").await;
+	assert_eq!(served.status, 200);
+	assert_eq!(served.content_type.as_deref(), Some("image/svg+xml"));
+	assert_eq!(
+		served.cache_control.as_deref(),
+		Some("public, max-age=3600")
+	);
+	let expected =
+		leptoskit::auth::client::qr_code("https://pr-42-notes-acme.apps.example.test/").unwrap();
+	assert_eq!(served.text, expected.svg(8));
+
+	for other in [
+		"pr-42-notes-acme.apps.example.test",
+		"pr-41-notes-acme.apps.example.test.svg",
+		"elsewhere.example.com.svg",
+	] {
+		assert_eq!(code(other).await.status, 404, "{other}");
+	}
 }
 
 #[tokio::test]
@@ -964,12 +1047,14 @@ async fn no_site_can_frame_a_console_page() {
 
 	let ana = app.sign_in("ana@example.com").await;
 	let cookie = Some(ana.as_str());
+
 	for path in ["/account", "/device", "/ana/settings/billing"] {
 		app.get(path, cookie)
 			.await
 			.expect(200)
 			.carries_the_page_headers(path);
 	}
+
 	let device = app.device_page().await;
 	app.get(&device, cookie)
 		.await
@@ -978,7 +1063,9 @@ async fn no_site_can_frame_a_console_page() {
 		.carries_the_page_headers(&device);
 
 	// What isn't a page keeps its own headers.
-	let font = app.get("/_leptoskit/fonts/skribble-mono.woff2", None).await;
+	let font = app
+		.get("/_leptoskit/fonts/skribble-mono-playful.woff2", None)
+		.await;
 	font.expect(200);
 	assert_eq!(
 		font.cache_control.as_deref(),
@@ -1015,6 +1102,7 @@ async fn no_page_the_console_answers_with_can_be_framed() {
 			"/sign-in/email?to=ana%40example.com",
 		] {
 			let page = app.get(path, cookie).await;
+
 			if page.is_html() {
 				page.refuses_to_be_framed(path);
 			}
@@ -1082,9 +1170,9 @@ async fn invite_only_cloud_gates_unadmitted_accounts_to_invitations_until_redeem
 	let invite_page = app.get("/invitations", cookie).await;
 	invite_page
 		.expect(200)
-		.shows("Enter your invite code.")
+		.shows("Enter your invite code")
 		.shows("guest@example.com")
-		.shows("lk cloud invite redeem &lt;code&gt;")
+		.shows("lk cloud invite redeem")
 		.shows("Sign out")
 		.shows("<label")
 		.shows("for=\"invite-code\"")
@@ -1111,5 +1199,5 @@ async fn invite_only_cloud_gates_unadmitted_accounts_to_invitations_until_redeem
 	app.get("/organizations", cookie)
 		.await
 		.expect(200)
-		.shows("Organisations");
+		.shows("Your organisations");
 }

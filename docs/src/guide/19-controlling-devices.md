@@ -22,21 +22,28 @@ Every action command prints a JSON outcome and exits non-zero when its step fail
 ```sh
 leptoskit device boot "278DD3BE-CDCE-4D60-B5CE-A998A979A078"   # a simulator UDID or AVD name
 leptoskit device snapshot --device SM02E4060324957             # compact screen tree with refs
-leptoskit device tap --device SM02E4060324957 --locator-ref e1 # tap ref from the last snapshot
-leptoskit device screenshot --device SM02E4060324957           # the whole screen, no driver needed
-leptoskit device start-app --device SM02E4060324957 --identifier dev.example.app
-leptoskit device open-url --device SM02E4060324957 --url "https://example.com"
-leptoskit device appearance --device SM02E4060324957 --mode dark
-leptoskit device clear-app-data --device SM02E4060324957 --identifier dev.example.app
-leptoskit device tap --device emulator-5554 --app dev.example.app --locator-text "Sign in"
-leptoskit device expect-text --device emulator-5554 --app dev.example.app --locator-id title --text "Welcome"
+leptoskit device tap @e1 --device SM02E4060324957             # tap a ref from that snapshot
+leptoskit device tap "Sign in" --device SM02E4060324957 --show   # or a text, and print the new screen
+leptoskit device enter-text @e2 "ada@example.com" --device SM02E4060324957
+leptoskit device press-key enter --device SM02E4060324957
+leptoskit device scroll-to "Privacy" --device SM02E4060324957
+leptoskit device back --device SM02E4060324957
+leptoskit device rotate landscape --device SM02E4060324957
+leptoskit device screenshot home.png --device SM02E4060324957  # the whole screen, no driver needed
+leptoskit device apps --device SM02E4060324957                 # what is installed, by name and id
+leptoskit device open Settings --device SM02E4060324957         # by name, or by id: dev.example.app
+leptoskit device open-url "https://example.com" --device SM02E4060324957
+leptoskit device appearance dark --device SM02E4060324957
+leptoskit device clear-app-data dev.example.app --device SM02E4060324957
+leptoskit device expect-text --locator-id title --text "Welcome" --device emulator-5554
 leptoskit device logs --device SM02E4060324957 --tail 100
-leptoskit device install --kind android --device emulator-5554 --path app.apk
-leptoskit device open --kind android --device emulator-5554 --app dev.example.app
+leptoskit device install app.apk --device emulator-5554
 leptoskit device sanity --kind android --device emulator-5554 --app dev.example.app --path app.apk
 ```
 
 `--device` looks the id up in the inventory to pick the target kind; `--url https://example.com` targets a website; `--app` names the app a UI session attaches to (an installed identity, a path with a separator, or `desktop` for the whole screen on Windows and Linux).
+
+Wherever a command takes an app, the name under its icon does too: `open Settings`, `--app Calendar`. So does a part of the app's id: `open "trail notes"` finds `dev.example.trail_notes`. A name that fits no app, or several, is an error that lists the choices.
 
 ## Reading the screen cheaply and acting by ref
 
@@ -44,11 +51,12 @@ A full-resolution screenshot or a raw accessibility XML `source` dump can cost t
 
 <!-- {=deviceSnapshotLoop} -->
 
-Prefer `snapshot` over `screenshot` when driving simulators, emulators, or desktop windows:
+LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows, whatever app is on them. Read the screen, act on what it lists, and read it again:
 
-1. Call `snapshot` to capture the accessibility tree with stable `@eN` locator refs (and `eN@<hash>` drift guards). Pass `unchanged_since` to skip redundant payload transfer when the UI has not changed.
-2. Call `control` using the `@eN` ref (press, type, scroll, back, deep link) rather than fragile pixel coordinates.
-3. Fall back to `screenshot` only when inspecting visual styling or pixel layout; `max_edge` defaults to `1568` px (pass `0` for native resolution) and returns `scale_x` / `scale_y` factors when mapping coordinates.
+1. Take a `snapshot`: the screen as text, with a ref such as `@e3` for everything that takes input. It is cheaper than a `screenshot` and leaves nothing to guess.
+2. Act on a ref or on visible text (`tap`, `enter_text`, `scroll_to`, `press_key`, `back`). Refs stay valid for later commands, and an element that moved or is under the keyboard is found again.
+3. End the action with the new screen: `--show` on the command line, or a `snapshot` step at the end of the MCP `control` call. Several steps in one call save a round trip each.
+4. Take a `screenshot` only to judge how something looks.
 
 <!-- {/deviceSnapshotLoop} -->
 
@@ -58,15 +66,21 @@ Example `snapshot` output:
 screen 1080x2400 hash=7c3a91e04b12
 @e1 button "Sign in" id=login_button
 @e2 textfield "Email" value="a@example.com" focused
-    text "Forgot your password?"
+text "Forgot your password?"
 @e3 switch "Remember me" checked
 ```
 
-When `enter-text` (or `enter_text`) targets a ref, it taps the element and types at the cursor without clearing text that is already in the field, and each newline (`\n`) sends Enter.
+Below the tree, a snapshot says what else matters: that a keyboard is open and from which height it covers the screen, and which elements are further down the page.
+
+`enter-text` (or `enter_text`) replaces what the input holds. To add to it, tap the input and use `type-text`. A newline (`\n`) in either presses Enter.
+
+On a phone, `enter-text` also sets controls that take no typing. A slider goes to a part of its length (`enter-text Volume "70%"`), and a wheel of an iPhone's date or time picker goes to a value it has (`enter-text @e11 "15"`), each wheel by its own ref.
+
+Add `--show` to an action to print the screen as it is afterwards, in place of a second command.
 
 Useful options on `snapshot`:
 
-- `--interactive`: print only actionable elements (those that receive a ref).
+- `--interactive`: print only actionable elements (those that receive a ref). A last line says when texts were left out, and the hash changes with them.
 - `--depth <n>`: stop after `n` kept nesting levels.
 - `--unchanged-since <hash>`: return `unchanged hash=<hex>` without writing an artifact when the screen hash has not changed, so polling a loading screen costs almost nothing.
 - `--driver`: on Android, read through an Appium driver session instead of `adb`.
@@ -74,11 +88,13 @@ Useful options on `snapshot`:
 
 How each target handles `snapshot`:
 
-- **Android (`android`)**: runs `adb exec-out uiautomator dump /dev/tty` directly — no Appium server needed — unless the document already has a driver session open or sets `driver: true`. Follow-up `tap` and `enter_text` by ref inject input through `adb` directly, and `adb` ref tables are persisted under `<target.artifacts>/refs/` so separate CLI commands can reuse them.
-- **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and follow-up ref actions dispatch pointer taps and keystrokes through that session. Driver snapshot refs live only in memory for the current run and are **not** persisted across commands (closing a driver session can quit and relaunch the app, invalidating coordinates); put `snapshot` and its follow-up ref actions in one `device run` document.
+- **Android (`android`)**: reads through `adb` in about half a second, with no Appium server, unless the document already has a driver session open or sets `driver: true`. LeptosKit puts a helper of 20 KB in the device's `/data/local/tmp` the first time, starts it with Android's own `app_process`, and installs nothing. It also reads a screen that never stands still, such as a running timer, where `uiautomator` gives up. Actions by ref, text, or id go through `adb` too, and so does text in any language.
+
+  Unless a screen reader is on, Chrome leaves out whether a box on a web page is ticked and how far a slider goes, and [since version 158](https://github.com/software-mansion/argent/issues/2113) everything else on the page as well. The Chrome on the emulators of Android 11 and 12 also forgets an input once it is tapped. LeptosKit then asks the page itself, over the socket that `chrome://inspect` uses. What a page shows in a frame from another site stays closed to it: the frame says only where it is from. The web view of an app has that socket only when its developer allows debugging. Without it a box says `value="state unknown"`, so look at a screenshot, and a page that shows nothing is sent to the background and back, which takes about a second and keeps what was typed. A page that can't be read at all says `value="contents unknown"`.
+- **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and actions by ref go through that session. On iOS, leave `--app` out to work with whatever app is on the screen.
 - **Web, Windows, and Linux (`web`, `windows`, `linux`)**: `snapshot` is not supported yet; use `source` instead.
 
-Refs are recorded positions from the last snapshot, not live element handles. Take a new `snapshot` whenever the screen changes (or pass `eN@<hash>` to reject stale refs). Ref locators only support `tap` and `enter_text`; use `text`, `id`, or `accessibility_id` locators for `expect_visible`, `expect_absent`, and `expect_text`.
+Refs stay valid for the commands that follow; the last snapshot's table is saved under `<target.artifacts>/refs/`. An action looks at the screen again before it touches an element: one that moved is found where it is now, one under the keyboard is scrolled into the open, and one that is gone is an error that asks for a new snapshot. Pass `eN@<hash>` to accept only the refs of one particular snapshot. A ref names something already found, so `expect_visible`, `expect_absent`, and `expect_text` take a `text`, `id`, or `accessibility_id` instead.
 
 ## One document for whole journeys
 
@@ -112,19 +128,42 @@ The unit of composition is the [control document](https://leptoskit.dev/schemas/
 ```
 
 ```sh
-leptoskit device run --from journey.json
-cat journey.json | leptoskit device run --from -
+leptoskit device run journey.json
+cat journey.json | leptoskit device run
+```
+
+A file can also hold only the steps, with the target as options, and both `application` and `locator` have a short form: `"@e3"` is a ref from the last snapshot, and any other string is visible text.
+
+```sh
+echo '[{"action": "tap", "locator": "Sign in"}, {"action": "snapshot"}]' |
+	leptoskit device run --device emulator-5554 --app dev.example.app
 ```
 
 The reply reports every step with its status, any text it read, and its artifact paths; screenshots are real pixels and sources are the real accessibility tree or DOM.
 
 ### The steps
 
-Driver steps work through one W3C session per run: `tap`, `enter_text`, `type_text`, `press_key`, `swipe`, `expect_visible`, `expect_absent`, `expect_text`, `alert_text`, `accept_alert`, `dismiss_alert`, `screenshot`, `source`, `native_command`, and `perform_actions` for raw W3C action sequences. `locator` picks controls by `accessibility_id`, `text`, `id`, `xpath` everywhere, `css` on websites, or `ref` (`e1` / `@e1` from the last `snapshot`) for `tap` and `enter_text`.
+Driver steps work through one W3C session per run: `tap`, `double_tap`, `hold`, `enter_text`, `type_text`, `press_key`, `scroll`, `scroll_to`, `back`, `rotate`, `swipe`, `drag`, `expect_visible`, `expect_absent`, `expect_text`, `alert_text`, `accept_alert`, `dismiss_alert`, `screenshot`, `source`, `native_command`, and `perform_actions` for raw W3C action sequences. `locator` picks controls by `accessibility_id`, `text`, `id`, `xpath` everywhere, `css` on websites, or `ref` (`e1` / `@e1` from the last `snapshot`) for `tap`, `double_tap`, `hold`, `enter_text`, `drag`, and the `within` of `scroll`. On Android these steps run through `adb`, without a session, unless the document needs one for something else.
+
+`press_key` takes `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows (`up`, `down`, `left`, `right`), `pageup`, `pagedown`, `home`, `end`, one character, or a combination such as `cmd+a`, and with `times` presses it several times. On phones it also presses their buttons: `home`, and on Android `back`, `recents`, `volume_up`, and `volume_down`. `scroll` moves 0.6 of a screen unless `pages` says otherwise, and reports when nothing moved. `scroll_to` stops when part of an element's text or its id is on the screen.
+
+`swipe` moves at once from one point to another, which scrolls a page or turns it. `drag` picks something up first, such as an app's icon, a row of a list, or a card on a website: the finger rests (`hold_ms`), moves for 600 milliseconds (`duration_ms`), and rests again before it lets go. The first rest is 800 milliseconds. In an iPhone's apps it is 450, because a longer one opens a menu under the finger and the drag ends on one of its buttons; a web page there needs 700. Each end of a drag is a locator, or a point as `"200,640"`, `[200, 640]`, or `{"x": 200, "y": 640}`:
+
+```json
+{ "action": "drag", "start": "@e3", "end": "200,640" }
+```
+
+A row that is dropped on another one takes its place in some lists and ends up inside of it in others. To move a row in its list, end the drag between two rows with `before` or `after`, or on the command line with `--before` or `--after`:
+
+```json
+{ "action": "drag", "start": "Milk", "end": { "after": "Eggs" } }
+```
+
+On an iPhone's home screen, neither LeptosKit nor Apple's own UI tests could move an icon in the iOS 27 simulator: the finger opens the search or turns the page.
 
 Device steps need no driver at all: `boot` and `shutdown` manage simulators and emulators, `start_emulator` boots an AVD detached and waits for it, `start_app` and `stop_app` launch and terminate installed apps, `install_app` installs an `.apk`, `.ipa`, or `.app` (on the desktop it checks that the path exists), `open_app` launches that app, `snapshot` captures a compact accessibility tree with refs via `adb` on Android (or through the driver session on iOS, macOS, and when `driver: true`), `wait` sleeps up to 60,000 milliseconds, `open_url` opens a URL or deep link on Android and iOS simulators, `set_appearance` switches `light` or `dark` mode on Android and iOS simulators, `clear_app_data` runs `pm clear` on Android, `device_screenshot` captures the whole screen, `device_tap`, `device_swipe`, and `device_key` inject input on Android, and `logs` reads recent `logcat` or unified logs.
 
-`tap_point`, `long_press`, `pan`, and `pinch` are driver steps. A tap does not move. A long press holds for 600 milliseconds when you leave the duration out, which is past a 500 millisecond long press. A pan drags from `start` to `end`. A pinch moves two pointers from `start_span` apart to `end_span` apart around one point. `inject_tap`, `inject_long_press`, `inject_pan`, and `inject_pinch` do the same without a UI session: `adb` on Android, including a two-finger pinch, and `xdotool` on Linux for the one-pointer gestures. `xdotool` cannot pinch.
+`tap_point`, `double_tap_point`, `long_press`, `pan`, and `pinch` are driver steps, and on Android they go through `adb` like the others. A tap does not move. A long press holds for 600 milliseconds when you leave the duration out, which is past a 500 millisecond long press. A pan drags from `start` to `end`. A pinch moves two pointers from `start_span` apart to `end_span` apart around one point. `inject_tap`, `inject_long_press`, `inject_pan`, and `inject_pinch` do the same without a UI session: `adb` on Android, including a two-finger pinch, and `xdotool` on Linux for the one-pointer gestures. `xdotool` cannot pinch.
 
 ## A sanity pass
 
@@ -139,7 +178,7 @@ Device steps need no driver at all: `boot` and `shutdown` manage simulators and 
 
 `--driver` uses the UI session instead, which is how Linux pinches. A mouse session on macOS or Windows has one pointer, so pinch is reported as omitted rather than run. The reply is one JSON document: the step outcome, plus `gestures`, `omitted`, `arena`, and `notes`.
 
-Android and Linux feed those pointers into the [gesture arena](38-gestures.md). A tap, a 600 millisecond hold, an 80 point drag, and a two-finger pinch are the same gestures `Gesture::tap`, `Gesture::long_press`, `Gesture::pan`, and `Gesture::pinch` recognize. On iOS, macOS, and Windows the widgets still receive presses and clicks; the controller injects the other gestures for the operating system.
+Android's widget backend and Linux feed those pointers into the [gesture arena](38-gestures.md#where-it-runs). A tap, a 600 millisecond hold, an 80 point drag, and a two-finger pinch are the same gestures `Gesture::tap`, `Gesture::long_press`, `Gesture::pan`, and `Gesture::pinch` recognize. On iOS, macOS, and Windows, and in the Android app that `leptoskit build` makes, the widgets still receive presses and clicks; the controller injects the other gestures for the operating system.
 
 ### What each target needs
 
@@ -147,7 +186,7 @@ Android and Linux feed those pointers into the [gesture arena](38-gestures.md). 
 | --------------- | -------------- | ----------------------------------------- | ---------------------------------------------------------------------------- |
 | `ios_simulator` | simulator UDID | Appium with XCUITest                      | boot, shutdown, apps, open_url, set_appearance, screenshot, logs             |
 | `ios_device`    | device UDID    | Appium with XCUITest                      | apps, (snapshot and screenshot via the UI session)                           |
-| `android`       | adb serial     | Appium with UI Automator 2                | everything, including snapshot, ref tap/text, open_url, appearance, and logs |
+| `android`       | adb serial     | nothing more than `adb`                   | everything, including snapshot, ref tap/text, open_url, appearance, and logs |
 | `macos`         | —              | Appium with Mac2, `--app` bundle id       | none; drive the app through the session                                      |
 | `windows`       | —              | Appium driver, `--app` or `--desktop`     | none; drive the app through the session                                      |
 | `linux`         | —              | KDE AT-SPI driver, `--app` or `--desktop` | none; drive the app through the session                                      |
@@ -155,7 +194,56 @@ Android and Linux feed those pointers into the [gesture arena](38-gestures.md). 
 
 Native UI sessions expect an Appium server at `LEPTOSKIT_APPIUM_ENDPOINT` (default `http://127.0.0.1:4723`) — the same provisioned drivers the native tests use. Website sessions spawn `chromedriver`, `geckodriver`, or `safaridriver` themselves (Safari needs "Allow remote automation" enabled once in Safari's Developer settings), run headless unless `headless` is `false`, and clean both the browser and the driver up when the run ends. Device steps shell out to the platform tools directly, so they work with no Appium server at all.
 
+When no Appium server answers, the error says how to install and start one:
+
+```sh
+npm install --global appium
+appium driver install xcuitest   # iPhones and iPads; mac2 for Mac apps
+appium
+```
+
 HarmonyOS devices cannot be driven yet; the experimental ArkUI host has no automation driver.
+
+### Mac apps
+
+A Mac shows many apps at once, so open one first, by its name or its bundle id. The commands after it are for the same app:
+
+```sh
+leptoskit device apps --kind macos                             # what is installed, by name and id
+leptoskit device open TextEdit --kind macos --show
+leptoskit device enter-text @e1 "Dear Ada" --kind macos
+leptoskit device press-key cmd+s --kind macos --show
+```
+
+`--app Preview` sends a command to another app, and the ones after it too. LeptosKit remembers the app where it keeps the refs, in `target/leptoskit-control` of the directory you are in, so name it again when you change directories.
+
+The Mac needs two things first. Someone with an administrator's password runs `automationmodetool enable-automationmode-without-authentication` once, which lets tests control apps. And the screen has to be unlocked for as long as you use it.
+
+A command works with the app as it is and leaves it open, so nothing that wasn't saved is lost between two commands. LeptosKit moves the real mouse and types on the real keyboard, so nobody else can use the Mac at that moment.
+
+**Windows.** A snapshot lists the windows from front to back, each with what a person sees of it. One further back says `behind another window`: tap it to bring it to the front. A dialog that hangs from a window has to be answered first, so it is all that the snapshot shows of that window. A question from a web page is a `dialog` in the snapshot, and the page does nothing else until you answer it.
+
+**Menus.** Tap a menu, then its item: `tap File`, `tap "Export as PDF"`. While a menu is open, the snapshot shows only the menu, because it takes every click. `escape` closes it. Some items show only while `option` is held, such as "Save As…" in place of "Duplicate". The snapshot lists both, and a tap on either holds the key if it has to. An item can't be tapped while its menu is closed, and the error then says which menu it is in. A shortcut such as `cmd+s` saves you the menu.
+
+**Clicks.** `hold` without a time is a right click, which opens the menu of what is under the mouse. `double_tap` (`double-click` works too) is a double click: it opens a file in Finder and selects a word in a text.
+
+**Controls.** `enter-text` picks from a pop-up menu too, by the name of the choice (`enter-text "File Format" "Plain Text"`), and moves a slider to a part of its length (`"70%"`). `back` presses `cmd+[`, which goes back in Finder, Safari, and System Settings.
+
+**Saving a file.** `press-key cmd+s` asks a new document for its name. `enter-text "Save As" "/Users/ada/Notes/list"` goes to the folder and types the name. Then tap `Save`. In Apple's apps `cmd+shift+s` doesn't open this panel, but duplicates the document. In a panel that opens a file, `cmd+shift+g` opens a field for its path.
+
+**Text.** `enter-text` looks at the input afterwards, and types the text again if letters are missing. Programs that listen to the keyboard, such as launchers and dictation tools, sometimes swallow one. `type-text` doesn't look, because it only types where the focus is.
+
+macOS doesn't tell LeptosKit where a word in a text is, so you can't tap one by its name. Search for it to select it: `press-key cmd+f`, `type-text closed`, `press-key enter`, `press-key escape`.
+
+A line with characters outside of plain English text, such as é, →, or 🎉, is pasted, because many apps get those wrong when they are typed. LeptosKit puts the line on the Mac's clipboard, waits until the app has taken it, and then puts back what you had copied. If the app hangs, LeptosKit doesn't put it back, because the app could still paste it. On a Mac that you reach over the network it can put back only one text, picture, or link. A field that forbids pasting doesn't take such a line.
+
+**Scrolling.** `scroll` turns the wheel over the largest part of the front window that scrolls, or over the one that `--within` names. `scroll-to` looks through all of them.
+
+**Links.** `open-url` opens a link in the default browser, or with `--app Safari` in the app you name.
+
+**Screenshots.** A screenshot shows only the windows and open menus of the app that you named. What lies between them is grey, so other windows stay private. The picture has one pixel for each point, and LeptosKit says where it starts: `add 24 to its x and 136 to its y` turns a place in the picture into one for `tap --at`. You need that when the snapshot doesn't list what you want to click. On a Retina screen, a picture with all of its pixels is saved beside it, with `-2x` in its name. On a screen to the left of the first one, or above it, coordinates are negative, as in `tap --at -201,-730` or `swipe --from -200,40 --to -200,400`.
+
+**Wrong places.** An app can tell others the wrong places of what it shows. Apple's Chess lists its squares upside down, so a tap on `e2` clicks `e7`. When nothing changes after a click, the snapshot ends with a line that says so: take a screenshot, and click the place that you see with `tap --at`.
 
 ## Devices on other machines
 
@@ -237,6 +325,20 @@ Current limits for remotes:
 ```
 
 Five tools cover device control: `list_devices` reports the merged local and remote inventory (accepting optional `local` and `remotes` filters), `control` runs a whole document (its JSON Schema ships with the tool, so clients validate journeys before sending them), `snapshot` returns the compact screen tree with `@eN` refs for `tap` and `enter_text`, `screenshot` returns the capture as image content (scaled so its longest edge is at most `max_edge` pixels, default `1568`, `0` for original resolution) alongside the full-resolution artifact path, original and returned dimensions, and per-axis coordinate scale factors (`scale_x` and `scale_y`), and `read_logs` reads recent Android or iOS simulator logs (accepting an optional configured `remote` name).
+
+`control`, `snapshot`, and `read_logs` answer in plain text, with a numbered line for each step and the screen as `snapshot` prints it. The first four screenshots of a run come along as pictures.
+
+```text
+1. open_app: done
+2. tap: tapped button "General" at 201,406
+3. snapshot:
+screen 402x874 hash=a5f41b914255
+navbar "General"
+  @e1 button "Settings" id=BackButton
+…
+```
+
+MCP clients give up on a tool that takes too long, often after a minute, while a first iPhone session can take several. A run that isn't finished after 50 seconds therefore answers "Not done yet" and carries on. The same call again returns its result, without running the steps twice.
 
 `leptoskit mcp http --port 7331` accepts the identical JSON-RPC messages as POST bodies on loopback — no MCP client required. The first start generates a bearer token, prints it once, and keeps it in a private file under your configuration directory; every start after that reuses it. Point your client's HTTP entry at the server with that token in an `Authorization` header:
 

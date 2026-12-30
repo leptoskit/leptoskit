@@ -136,7 +136,7 @@ impl Trusted {
 /// Who acts for the platform, from a token it signed, and what it lets them
 /// do.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PlatformActor {
+pub struct PlatformActor {
 	/// The platform's name and theirs, as the audit trail says it.
 	pub name: String,
 	/// The one thing the token lets them do.
@@ -145,12 +145,41 @@ pub(crate) struct PlatformActor {
 	pub authenticated_at: Timestamp,
 	/// Why, as they said it.
 	pub reason: Option<String>,
+	/// Cloud-attested environment kind, if present in the token.
+	pub env_kind: Option<crate::TestEnvironmentKind>,
+	/// Cloud-attested environment slug, if present in the token.
+	pub env_name: Option<String>,
+	/// Optional Cloud-side test bounds carried by a test-harness token.
+	pub test_policy: Option<crate::PlatformTestPolicy>,
 }
 
 impl Auth {
 	/// Whether the app trusts a platform to act on its accounts.
 	pub fn has_platform(&self) -> bool {
 		self.inner.platform.is_some()
+	}
+
+	/// Verifies a platform-signed `lk-platform+jwt` token and ensures it
+	/// authorizes `expected_operation`. Single-use (`jti` consumed via the
+	/// rate limiter).
+	///
+	/// # Errors
+	///
+	/// [`AuthError::PlatformToken`] when the app trusts no platform, the token
+	/// fails signature/audience/expiry/replay checks, or its operation does not
+	/// match `expected_operation`.
+	pub async fn verify_platform_token(
+		&self,
+		token: &str,
+		expected_operation: PlatformOperation,
+	) -> Result<PlatformActor> {
+		let actor = self.platform_actor(token).await?;
+		if actor.operation != expected_operation {
+			return Err(AuthError::PlatformToken(
+				"the platform's token is for another operation",
+			));
+		}
+		Ok(actor)
 	}
 
 	/// Who acts for the platform, from `token`, after checking it: the
@@ -255,6 +284,11 @@ fn check(platform: &Platform, claims: &PlatformClaims, now: i64) -> Result<Platf
 				.collect::<String>()
 		})
 		.filter(|reason| !reason.is_empty());
+	let env_name = claims
+		.env_name
+		.as_deref()
+		.map(|name| name.trim().chars().take(64).collect::<String>())
+		.filter(|name| !name.is_empty());
 	let authenticated_at = Timestamp::from_timestamp(claims.auth_time, 0).ok_or(
 		AuthError::PlatformToken("the platform's token has times that don't fit"),
 	)?;
@@ -264,6 +298,9 @@ fn check(platform: &Platform, claims: &PlatformClaims, now: i64) -> Result<Platf
 		operation: claims.operation,
 		authenticated_at,
 		reason,
+		env_kind: claims.env_kind,
+		env_name,
+		test_policy: claims.test_policy.clone(),
 	})
 }
 
@@ -291,6 +328,9 @@ mod tests {
 			jti: "0123456789abcdef".into(),
 			operation: PlatformOperation::Disable,
 			reason: Some("  ".into()),
+			env_kind: None,
+			env_name: None,
+			test_policy: None,
 		}
 	}
 

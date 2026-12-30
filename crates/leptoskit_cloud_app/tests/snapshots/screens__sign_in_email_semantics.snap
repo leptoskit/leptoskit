@@ -4,9 +4,14 @@ expression: desktop.semantics()
 ---
 main
   text "LeptosKit Cloud"
-  heading(1) "Check your email."
-  text "We sent a code to ana@example.com."
-  textbox "Code from the email"
+  button "Switch to dark appearance"
+  heading(1) "Check your email"
+  text "A code is on its way to ana@example.com. It\u{a0}works for 10\u{a0}minutes."
+  text "Code from the email"
+  textbox "Code from the email" [required=true] description="A code is on its way to ana@example.com. It\u{a0}works for 10 minutes. Eight letters and digits, such as K7QM-R2XD ; the dash can be left out. Not there after a minute? Look in spam, or send a new one\u{a0}below."
+  text "Eight letters and digits, such as K7QM-R2XD; the dash can be left out. Not there after a minute? Look in spam, or send a new one\u{a0}below."
   button "Continue"
   button "Use a different email"
-  button "Send another code"
+  button "Send a new code"
+  status "" live=polite atomic
+  text ""

@@ -32,7 +32,6 @@
 //! service worker; those calls return [`Error::Unavailable`]. Extension
 //! background workers use [`leptoskit_extension`](https://docs.rs/leptoskit_extension)
 //! instead.
-
 mod cache;
 mod js;
 mod messages;

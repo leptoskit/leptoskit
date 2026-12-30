@@ -43,7 +43,9 @@
 //!   key payloads are
 //!   `{"key":"p","ctrl":true,"alt":false,"shift":false,"meta":false}`, where a
 //!   host that predates `meta` leaves it out and the module reads it as
-//!   `false`. A module that predates key events answers them `0`, unhandled;
+//!   `false`. On a device whose shortcuts use ⌘ the payload also has
+//!   `"command":true`. A module that predates key events answers them `0`,
+//!   unhandled;
 //! - `leptoskit_alloc(len) -> ptr` — *optional*, but required to receive
 //!   payload events: without it those dispatches fail with
 //!   [`WasmError::MissingExport`]. It returns a non-zero pointer to `len`
@@ -109,17 +111,19 @@
 //!   descendants, and refuses to nest deeper than [`MAX_TREE_DEPTH`].
 //! - `node_delete` destroys one node and detaches it from its parent; its
 //!   children become parentless and must be reattached or deleted.
-//! - `commit` renders the single parentless node as the root. Committing with
-//!   more than one parentless node traps, and committing with no nodes at all
-//!   leaves the previous interface on screen.
+//! - `commit` renders the single parentless node as the root, once the guest
+//!   returns: a guest that commits several times in one call shows the last,
+//!   and edits after it wait for the next. Committing with more than one
+//!   parentless node traps, and committing with no nodes at all leaves the
+//!   previous interface on screen.
 //!
-//! Rendering also limits live nodes to [`MAX_RENDER_NODES`], each property
-//! JSON payload to [`MAX_NODE_PROPERTY_BYTES`], and their retained total to
-//! [`MAX_RENDER_PROPERTY_BYTES`]. Replacing or deleting properties returns
-//! their allowance. These limits survive fuel resets. Host rendering work
-//! has a separate per-entry allowance, [`MAX_RENDER_WORK`], so repeatedly
-//! assembling a tree cannot evade instruction fuel. Exceeding a rendering
-//! limit traps and disables further guest entry until the host is reloaded.
+//! What an app shows is limited by the memory it may use and by the
+//! instructions it may run in one entry. The host has limits of its own on
+//! live nodes ([`MAX_RENDER_NODES`]), on the property bytes it keeps for them
+//! ([`MAX_RENDER_PROPERTY_BYTES`]), and on the work it does for one entry
+//! ([`MAX_RENDER_WORK`]), each set where a guest that keeps its own tree runs
+//! out of memory or instructions first. Exceeding one traps and disables
+//! further guest entry until the host is reloaded.
 //!
 //! ## Memory ownership
 //!
@@ -138,10 +142,12 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::VecDeque;
+use std::collections::hash_map::Entry;
 
 use leptoskit_native::Element;
 use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
+use leptoskit_native::HoverTracking;
 use leptoskit_native::NativeBackend;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
@@ -159,13 +165,11 @@ mod shims;
 
 mod trace;
 
-pub use budget::MAX_NODE_PROPERTY_BYTES;
-pub use budget::MAX_RENDER_ALLOCATED_NODES;
-pub use budget::MAX_RENDER_COMMIT_BYTES;
 pub use budget::MAX_RENDER_MUTATION_BYTES;
 pub use budget::MAX_RENDER_NODES;
 pub use budget::MAX_RENDER_PROPERTY_BYTES;
 pub use budget::MAX_RENDER_WORK;
+pub use plugins::PluginPolicy;
 pub use trace::RecordOptions;
 
 /// Fast non-cryptographic hasher for internal wire-id maps.
@@ -323,16 +327,17 @@ impl EventKind {
 pub const MAX_TREE_DEPTH: usize = 256;
 
 /// The fuel granted to each wasm entry point unless
-/// [`WasmHost::set_fuel_budget`] overrides it: enough for a rebuild, small
-/// enough that an infinite loop in a bad bundle gives up.
-pub const DEFAULT_FUEL_BUDGET: u64 = 2_000_000_000;
+/// [`WasmHost::set_fuel_budget`] overrides it: several seconds of work, so a
+/// slow turn finishes, yet an infinite loop in a bad bundle gives up.
+pub const DEFAULT_FUEL_BUDGET: u64 = 10_000_000_000;
 
-/// The linear-memory ceiling per host: 64 MiB (1,024 WebAssembly pages).
+/// The linear-memory ceiling per host: 512 MiB (8,192 WebAssembly pages).
 ///
 /// The single-memory limit makes this a total linear-memory budget, including
-/// memories the guest does not export. Interpreter metadata and host-side
-/// allocations are separate from this budget.
-pub const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+/// memories the guest does not export. A guest takes memory as it needs it, so
+/// this is what the largest app may use, not what any app does. Interpreter
+/// metadata and host-side allocations are separate from this budget.
+pub const MAX_MEMORY_BYTES: usize = 512 * 1024 * 1024;
 
 /// The element ceiling for each of a host's two permitted tables.
 ///
@@ -352,21 +357,15 @@ const MAX_ROUTED_CANCELLATIONS: usize = 64;
 /// How many requests or cancellations one timer turn moves.
 const TIMER_TURN: usize = 64;
 
-/// A commit waiting for the host loop to render it.
+/// The whole tree under a committed root, assembled because nothing usable was
+/// committed before, the root changed, or the tree resolves relationships.
 #[derive(Debug)]
-enum PendingCommit {
-	/// The whole tree, assembled because nothing usable was committed
-	/// before, the root changed, or the tree resolves relationships.
-	Full {
-		tree: Box<Element>,
-		root: i64,
-		structure: incremental::Structure,
-	},
-	/// Only the regions changed since the last commit.
-	Patch(incremental::WirePatches),
+struct Assembled {
+	tree: Element,
+	structure: incremental::Structure,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct HostNode {
 	kind: Option<NativeKind>,
 	wire: WireNode,
@@ -382,6 +381,9 @@ struct HostNode {
 	walk: incremental::Walk,
 }
 
+/// Nodes changed since a commit, each as the commit left it.
+type Uncommitted = HashMap<i64, Option<Box<HostNode>>, FastHash>;
+
 /// What the host accumulates between `node_*` calls and a `commit`.
 ///
 /// `children` and `parent` always describe a forest: every node has at most
@@ -389,6 +391,8 @@ struct HostNode {
 #[derive(Debug, Default)]
 struct HostState {
 	plugins: leptoskit_bridge::Bridge,
+	plugin_policy: Option<PluginPolicy>,
+	resolved_plugin_names: HashMap<u32, String>,
 	nodes: HashMap<i64, HostNode, FastHash>,
 	budget: budget::RenderBudget,
 	/// Every node without a parent; a commit renders the only one.
@@ -404,7 +408,13 @@ struct HostState {
 	/// Whether the committed tree declares accessibility relationships, so
 	/// the next commit must be complete.
 	relationships: bool,
-	pending: Option<PendingCommit>,
+	/// The root the guest last committed, until the host renders it. A
+	/// commit only asks: the host renders once, when the guest returns,
+	/// however many times it was asked meanwhile.
+	requested: Option<i64>,
+	/// The nodes the guest changed after that commit, as the commit left
+	/// them, or `None` for one that did not exist; see [`Self::preserve`].
+	uncommitted: Uncommitted,
 	commits: u32,
 	/// The notional length of the wasm-bindgen externref table, grown by
 	/// [`shims`] when a guest links wasm-bindgen's runtime.
@@ -445,6 +455,85 @@ struct HostState {
 }
 
 impl HostState {
+	/// Keeps node `id` as the last commit left it, before a call changes it.
+	///
+	/// A commit shows the tree as it was when the guest called it, but the
+	/// host renders only once the guest returns. A guest that commits last,
+	/// as one built with leptoskit does, keeps nothing.
+	#[inline]
+	fn preserve(&mut self, id: i64) {
+		if self.requested.is_some() {
+			self.preserve_now(id);
+		}
+	}
+
+	#[cold]
+	#[inline(never)]
+	fn preserve_now(&mut self, id: i64) {
+		if let Entry::Vacant(entry) = self.uncommitted.entry(id) {
+			entry.insert(self.nodes.get(&id).cloned().map(Box::new));
+		}
+	}
+
+	/// Puts back the nodes changed after the commit being rendered, and
+	/// returns them as the guest left them, for [`Self::replay`].
+	fn rewind(&mut self) -> Uncommitted {
+		let mut edits = std::mem::take(&mut self.uncommitted);
+
+		if edits.is_empty() {
+			return edits;
+		}
+
+		self.exchange(&mut edits);
+		let Self {
+			nodes,
+			dirty_props,
+			dirty_structure,
+			..
+		} = self;
+		dirty_props.retain(|id| nodes.get(id).is_some_and(|node| node.dirty_props));
+		dirty_structure.retain(|id| nodes.get(id).is_some_and(|node| node.dirty_structure));
+
+		edits
+	}
+
+	/// Applies the edits [`Self::rewind`] returned again. Every node they
+	/// touch counts as changed since the commit just rendered.
+	fn replay(&mut self, mut edits: Uncommitted) {
+		if edits.is_empty() {
+			return;
+		}
+
+		self.exchange(&mut edits);
+
+		for id in edits.into_keys() {
+			let Some(node) = self.nodes.get_mut(&id) else {
+				continue;
+			};
+			node.dirty_props = true;
+			node.dirty_structure = true;
+			self.dirty_props.push(id);
+			self.dirty_structure.push(id);
+		}
+
+		// A commit that could not be rendered leaves its own changes listed.
+		for dirty in [&mut self.dirty_props, &mut self.dirty_structure] {
+			dirty.sort_unstable();
+			dirty.dedup();
+		}
+	}
+
+	/// Swaps each of `kept` with the node the tree holds under its id.
+	fn exchange(&mut self, kept: &mut Uncommitted) {
+		for (&id, kept) in kept {
+			let current = match kept.take() {
+				Some(node) => self.nodes.insert(id, *node),
+				None => self.nodes.remove(&id),
+			};
+			*kept = current.map(Box::new);
+		}
+	}
+
 	#[inline]
 	fn mark_dirty_structure(&mut self, id: i64) {
 		if let Some(node) = self.nodes.get_mut(&id)
@@ -480,6 +569,14 @@ impl HostState {
 
 	/// Detaches `child` from its parent, if it has one.
 	fn detach(&mut self, child: i64) {
+		if self.requested.is_some() {
+			self.preserve_now(child);
+
+			if let Some(parent) = self.nodes.get(&child).and_then(|node| node.parent) {
+				self.preserve_now(parent);
+			}
+		}
+
 		let Some(parent) = self
 			.nodes
 			.get_mut(&child)
@@ -510,10 +607,10 @@ impl HostState {
 	}
 
 	fn check_nodes(&mut self, additional: usize) -> Result<(), HostTrap> {
-		if additional > MAX_RENDER_NODES - self.nodes.len() {
-			return Err(self
-				.budget
-				.reject("render node limit exceeded; reload the guest"));
+		if additional > self.budget.max_nodes - self.nodes.len() {
+			return Err(self.budget.reject(
+				"the app put more than a million elements on the screen; reload the guest",
+			));
 		}
 
 		Ok(())
@@ -528,31 +625,18 @@ impl HostState {
 	}
 
 	/// [`Self::assemble`] with the same budget a guest's `commit` pays.
-	fn assemble_checked(&mut self, root: i64) -> Result<PendingCommit, HostTrap> {
+	fn assemble_checked(&mut self, root: i64) -> Result<Assembled, HostTrap> {
 		self.budget
 			.charge(self.nodes.len() * 256 + self.budget.property_bytes)?;
-		let pending = self.assemble(root)?;
-		let PendingCommit::Full { tree, .. } = &pending else {
-			unreachable!("assembly builds the whole tree");
-		};
-		let bytes = budget::commit_bytes(tree, self.budget.property_bytes).ok_or_else(|| {
-			self.budget
-				.reject("render commit byte limit exceeded; reload the guest")
-		})?;
-		self.budget.charge(bytes)?;
-		Ok(pending)
+		self.assemble(root)
 	}
 
 	/// Assembles and validates the whole tree under `root`.
-	fn assemble(&mut self, root: i64) -> Result<PendingCommit, HostTrap> {
+	fn assemble(&mut self, root: i64) -> Result<Assembled, HostTrap> {
 		let (tree, structure, _) = self.assemble_subtree(root, false, None)?;
 		tree.validate()
 			.map_err(|error| host_trap(error.to_string()))?;
-		Ok(PendingCommit::Full {
-			tree: Box::new(tree),
-			root,
-			structure,
-		})
+		Ok(Assembled { tree, structure })
 	}
 }
 
@@ -751,6 +835,12 @@ fn in_export(export: &str, error: WasmError) -> WasmError {
 			other
 		}
 	}
+}
+
+/// Names the import whose tree could not be rendered. A commit is rendered
+/// after the guest returns, so no engine names it.
+fn in_commit(trap: &HostTrap) -> HostTrap {
+	host_trap(format!("commit: {trap}"))
 }
 
 /// Runs one wasm app against a native backend.
@@ -962,6 +1052,10 @@ impl<B: NativeBackend> WasmHost<B> {
 		}
 
 		let active_trace = self.runtime.state_mut().trace.take();
+		runtime
+			.state_mut()
+			.plugin_policy
+			.clone_from(&self.runtime.state().plugin_policy);
 
 		if let Some(mut session) = active_trace {
 			if let trace::Session::Recording(recorder) = &mut session {
@@ -1183,6 +1277,14 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.surface.tick_rive_with(elapsed, environment, presenter)
 	}
 
+	/// Lays the interface out again after the scroll bars of the backend
+	/// have changed; see [`NativeSurface::scroll_bars_changed`].
+	pub fn scroll_bars_changed(&mut self) {
+		if self.render_error().is_none() {
+			self.surface.scroll_bars_changed();
+		}
+	}
+
 	/// Updates the viewport and re-evaluates retained responsive utilities.
 	/// Any replacement widgets keep their original guest event targets.
 	///
@@ -1191,7 +1293,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// as it was, and the next [`Self::start`] or [`Self::dispatch`] returns
 	/// the error.
 	pub fn set_viewport(&mut self, width: f32, height: f32) {
-		if !self.allow_render(self.committed_nodes()) {
+		if self.render_error().is_some() {
 			return;
 		}
 
@@ -1222,7 +1324,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// Updates the host appearance and re-evaluates retained `dark:` utilities.
 	/// Any replacement widgets keep their original guest event targets.
 	pub fn set_dark_mode(&mut self, dark: bool) {
-		if !self.allow_render(self.committed_nodes()) {
+		if self.render_error().is_some() {
 			return;
 		}
 
@@ -1231,10 +1333,25 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.resync_map();
 	}
 
+	/// Shows text at the size the person chose for their device; see
+	/// [`NativeSurface::set_text_scale`](leptoskit_native::NativeSurface::set_text_scale).
+	/// Call it with the platform's setting before [`Self::start`], and again
+	/// when the setting changes.
+	pub fn set_text_scale(&mut self, scale: leptoskit_native::TextScale) {
+		if self.surface.text_scale() == scale || self.render_error().is_some() {
+			return;
+		}
+
+		self.record_input(leptoskit_trace::Input::TextScale {
+			factor: scale.factor(),
+		});
+		self.surface.set_text_scale(scale);
+	}
+
 	/// Refreshes native font metrics after the host's font or DPI changes.
 	/// Any replacement widgets retain their original guest event targets.
 	pub fn refresh_text_measurer(&mut self) {
-		if !self.allow_render(self.committed_nodes()) {
+		if self.render_error().is_some() {
 			return;
 		}
 
@@ -1245,7 +1362,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// Changes native backend settings and refreshes layout and event targets.
 	/// Hosts use this when a window moves to a display with a different DPI.
 	pub fn update_backend(&mut self, update: impl FnOnce(&mut B)) {
-		if !self.allow_render(self.committed_nodes()) {
+		if self.render_error().is_some() {
 			return;
 		}
 
@@ -1584,9 +1701,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Ok(EventOutcome::Unhandled);
 		}
 
-		if !self.allow_render(self.committed_nodes()) {
-			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
-		}
+		self.check_render()?;
 
 		let result = (|| {
 			self.refuel()?;
@@ -1610,7 +1725,8 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.drain_commit()
 	}
 
-	/// The number of commits the module has made.
+	/// The number of commits the module has made. The host renders once per
+	/// entry, so several made in one turn show as one.
 	pub fn commits(&self) -> u32 {
 		self.runtime.state().commits
 	}
@@ -1642,6 +1758,21 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// [`DEFAULT_FUEL_BUDGET`].
 	pub fn set_fuel_budget(&mut self, fuel: u64) {
 		self.fuel_budget = fuel;
+	}
+
+	/// Installs or clears a host-owned [`PluginPolicy`] allowlist governing
+	/// which plugins and methods the guest may resolve or invoke.
+	///
+	/// The policy is automatically preserved across [`Self::replace_guest`] so
+	/// code-push guest updates cannot widen host capabilities.
+	pub fn set_plugin_policy(&mut self, policy: Option<PluginPolicy>) {
+		self.runtime.state_mut().plugin_policy = policy;
+	}
+
+	/// Returns the currently active host-owned [`PluginPolicy`], if any.
+	#[must_use]
+	pub fn plugin_policy(&self) -> Option<&PluginPolicy> {
+		self.runtime.state().plugin_policy.as_ref()
 	}
 
 	/// Runs `leptoskit_main` and commits the initial tree.
@@ -1678,7 +1809,9 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// [`NativeEvent::PressIn`] and [`NativeEvent::PressOut`] stay on the
 	/// host: they hold and release the control's `active:` styles through
 	/// [`NativeSurface::press_in`] without running the guest, and report
-	/// [`EventOutcome::Unhandled`].
+	/// [`EventOutcome::Unhandled`]. A [`NativeEvent::Hover`] applies `hover:`
+	/// styles the same way through [`NativeSurface::hover`], and reaches the
+	/// guest only where the element handles it.
 	pub fn dispatch(
 		&mut self,
 		target: NodeId,
@@ -1688,9 +1821,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Err(error);
 		}
 
-		if !self.allow_render(self.committed_nodes()) {
-			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
-		}
+		self.check_render()?;
 
 		if !self.surface.is_alive(target) {
 			return Ok(EventOutcome::Unhandled);
@@ -1709,8 +1840,38 @@ impl<B: NativeBackend> WasmHost<B> {
 				self.check_backend()?;
 				return Ok(EventOutcome::Unhandled);
 			}
+			NativeEvent::Hover { entered } => {
+				self.surface.hover(target, *entered);
+				// `hover:` utilities may only change color, opacity, or cursor,
+				// so `restyle_pointed` updates props in place without ever
+				// inserting, removing, replacing, or reordering tree nodes.
+				self.check_backend()?;
+
+				// An element that only restyles has nothing to tell the
+				// guest, so moving the pointer never runs it.
+				if self.surface.props(target).tracks_hover == Some(HoverTracking::Style) {
+					return Ok(EventOutcome::Unhandled);
+				}
+			}
 			_ => {}
 		}
+
+		// The surface lays out by how far a view is scrolled, also when the
+		// guest does not listen.
+		let scrolled;
+		let event = if let NativeEvent::Scroll { offset_x, offset_y } = *event {
+			let (offset_x, offset_y) = self.surface.note_scroll(target, offset_x, offset_y);
+
+			if self.surface.follow_scroll(target) {
+				self.resync_map();
+				self.check_backend()?;
+			}
+
+			scrolled = NativeEvent::Scroll { offset_x, offset_y };
+			&scrolled
+		} else {
+			event
+		};
 
 		let Some(wire_id) = self.runtime.state().wire_for_node(target.index()) else {
 			return Ok(EventOutcome::Unhandled);
@@ -1748,9 +1909,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Err(error);
 		}
 
-		if !self.allow_render(self.committed_nodes()) {
-			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
-		}
+		self.check_render()?;
 
 		let decision = self.surface.pointer(sample);
 		self.drain_gesture_events()?;
@@ -1767,9 +1926,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Err(error);
 		}
 
-		if !self.allow_render(self.committed_nodes()) {
-			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
-		}
+		self.check_render()?;
 
 		let decision = self.surface.advance_gestures(now_ms);
 		self.drain_gesture_events()?;
@@ -1880,7 +2037,13 @@ impl<B: NativeBackend> WasmHost<B> {
 				EventKind::ValueChange,
 				Some(self.value_payload(target, *value)?),
 			),
-			NativeEvent::Key(key) => (EventKind::Key, Some(serde_json::to_string(key).ok()?)),
+			NativeEvent::Key(key) => (
+				EventKind::Key,
+				Some(key_payload(
+					key,
+					leptoskit_native::props::primary_is_command(),
+				)?),
+			),
 			NativeEvent::Pointer(pointer) => (
 				EventKind::Pointer,
 				Some(serde_json::to_string(pointer).ok()?),
@@ -2037,71 +2200,64 @@ impl<B: NativeBackend> WasmHost<B> {
 		Ok((ptr, len))
 	}
 
-	/// The number of wire nodes in the committed tree.
-	fn committed_nodes(&self) -> usize {
-		self.runtime.state().committed.node_by_wire.len()
-	}
-
-	/// Hands a pending commit to the surface and resyncs the id map.
+	/// Renders the tree the guest last committed, if it committed since the
+	/// host last rendered, and resyncs the id map.
+	///
+	/// This is where a commit's work happens, once per guest entry: a turn
+	/// that commits for every part it changed costs what one commit of all
+	/// of them does.
 	fn drain_commit(&mut self) -> Result<(), WasmError> {
-		let Some(pending) = self.runtime.state_mut().pending.take() else {
+		let state = self.runtime.state_mut();
+		let Some(root) = state.requested.take() else {
 			return Ok(());
 		};
+		let edits = state.rewind();
+		let rendered = self.render_commit(root);
+		self.runtime.state_mut().replay(edits);
+		rendered?;
+		self.check_backend()?;
+		self.deliver_layout_changes()
+	}
 
-		let pending = match pending {
-			PendingCommit::Patch(patches) => {
-				let nodes = patches.nodes();
+	/// Renders the tree under `root`: the regions changed since the last
+	/// commit, or every node when they cannot be patched in place.
+	fn render_commit(&mut self, root: i64) -> Result<(), WasmError> {
+		let state = self.runtime.state_mut();
+		let planned = state
+			.plan_patches(root)
+			.map_err(|error| in_commit(&error))?;
+		let patching = planned.is_some();
 
-				if !self.allow_render(nodes) {
-					return Err(
-						host_trap(self.render_error().expect("rendering was rejected")).into(),
-					);
+		if let Some(patches) = planned {
+			state.clear_dirty();
+
+			match incremental::apply(&mut self.surface, state, patches) {
+				Ok(true) => {
+					state.relationships = self.surface.resolves_relationships();
+					return Ok(());
 				}
-
-				let state = self.runtime.state_mut();
-
-				match incremental::apply(&mut self.surface, state, patches) {
-					Ok(true) => {
-						state.relationships = self.surface.resolves_relationships();
-						self.check_backend()?;
-						return self.deliver_layout_changes();
-					}
-					// The surface found something that resolves across the
-					// whole tree; commit all of it.
-					Ok(false) => {
-						let root = state.committed.root.expect("patches follow a commit");
-						let assembled = state.assemble_checked(root);
-						assembled.map_err(|error| self.reject_patch(error))?
-					}
-					Err(error) => return Err(self.reject_patch(error)),
-				}
+				// The surface found something that resolves across the whole
+				// tree; commit all of it.
+				Ok(false) => {}
+				Err(error) => return Err(self.reject_patch(error)),
 			}
-			full @ PendingCommit::Full { .. } => full,
-		};
-
-		let PendingCommit::Full {
-			tree,
-			root,
-			structure,
-		} = pending
-		else {
-			unreachable!("patches were applied above");
-		};
-
-		// Replacing a held widget can trigger a second reconciliation to
-		// release its active styles. Reserve both complete trees before the
-		// renderer allocates any widgets.
-		if !self.allow_render(structure.len()) {
-			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
 		}
 
-		self.surface.set_owned_root(*tree);
+		let state = self.runtime.state_mut();
+		let Assembled { tree, structure } = match state.assemble_checked(root) {
+			Ok(assembled) => assembled,
+			// The patches already took the changes they were made of.
+			Err(error) if patching => return Err(self.reject_patch(in_commit(&error))),
+			Err(error) => return Err(in_commit(&error).into()),
+		};
+		state.clear_dirty();
+
+		self.surface.set_owned_root(tree);
 		let state = self.runtime.state_mut();
 		state.committed.reset(root, structure);
 		state.relationships = self.surface.resolves_relationships();
 		self.resync_map();
-		self.check_backend()?;
-		self.deliver_layout_changes()
+		Ok(())
 	}
 
 	fn deliver_layout_changes(&mut self) -> Result<(), WasmError> {
@@ -2142,26 +2298,10 @@ impl<B: NativeBackend> WasmHost<B> {
 		error.into()
 	}
 
-	fn allow_render(&mut self, nodes: usize) -> bool {
-		if self.render_error().is_some() {
-			return false;
-		}
-
-		if self
-			.surface
-			.allocated_nodes()
-			.saturating_add(nodes.saturating_mul(2))
-			> MAX_RENDER_ALLOCATED_NODES
-		{
-			self.runtime
-				.state_mut()
-				.budget
-				.stop("render allocation limit exceeded; reload the guest");
-
-			return false;
-		}
-
-		true
+	/// The error that stopped rendering, if one did.
+	fn check_render(&self) -> Result<(), WasmError> {
+		self.render_error()
+			.map_or(Ok(()), |error| Err(host_trap(error).into()))
 	}
 
 	fn check_backend(&mut self) -> Result<(), WasmError> {
@@ -2221,6 +2361,18 @@ fn unix_ms() -> i64 {
 		.map_or(0, |elapsed| {
 			i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
 		})
+}
+
+/// A key as the guest reads it, which says so on a device whose shortcuts use
+/// ⌘: the same module runs everywhere and can't tell.
+fn key_payload(press: &leptoskit_native::KeyPress, command: bool) -> Option<String> {
+	let mut payload = serde_json::to_string(press).ok()?;
+
+	if command {
+		payload.insert_str(1, r#""command":true,"#);
+	}
+
+	Some(payload)
 }
 
 fn serialize_value(value: &str) -> String {

@@ -39,7 +39,8 @@ data class QuickTileData(
 /**
  * Publishes snapshot, timeline, and Quick Settings tile bytes for Android App
  * Widgets / Jetpack Glance / `TileService` and asks AppWidgetManager to refresh
- * providers. Does not declare or draw a widget provider; the app still owns its
+ * providers. `[[native.widgets]]` has the build generate providers that draw the
+ * layouts this stores; for snapshots, timelines, and tiles the app still owns its
  * `AppWidgetProvider` and `TileService` subclasses.
  */
 class HomeWidgetsPlugin(
@@ -61,6 +62,8 @@ class HomeWidgetsPlugin(
             RELOAD_CONTROLS,
             SET_QUICK_TILE,
             GET_QUICK_TILE,
+            PUBLISH,
+            NEXT_PRESS,
         )
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -103,6 +106,8 @@ class HomeWidgetsPlugin(
                     throw PluginException(PluginException.NATIVE)
                 }
 
+                WidgetPublications.remove(context, kind)
+                draw(kind)
                 byteArrayOf()
             }
 
@@ -154,6 +159,21 @@ class HomeWidgetsPlugin(
                 readBytes(TILE_PREFIX + id)
             }
 
+            PUBLISH -> {
+                val raw = ByteArray(payload.remaining())
+                payload.duplicate().get(raw)
+                val kind = WidgetContent.decode(payload).kind
+                // A launcher redraws a widget only so often, so one that
+                // already shows this is left alone.
+                if (WidgetPublications.write(context, kind, raw)) draw(kind)
+                byteArrayOf()
+            }
+
+            NEXT_PRESS -> {
+                empty(payload)
+                WidgetPresses.next(context).encode(System.currentTimeMillis())
+            }
+
             else -> {
                 throw PluginException(PluginException.UNAVAILABLE)
             }
@@ -175,6 +195,7 @@ class HomeWidgetsPlugin(
         val encoded =
             prefs.getString(key, null)
                 ?: throw PluginException(PluginException.UNAVAILABLE)
+
         return android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
     }
 
@@ -189,42 +210,34 @@ class HomeWidgetsPlugin(
             .array()
     }
 
+    /** Draws the generated widget [kind], if the app has one. */
+    private fun draw(kind: String) {
+        providers()
+            .filter { it.kind == kind }
+            .forEach { LeptosKitWidgetProvider.draw(context, it.component, kind) }
+    }
+
     private fun reload(kind: String?) {
         val manager = AppWidgetManager.getInstance(context) ?: throw PluginException(PluginException.UNAVAILABLE)
         val providers = providers()
 
         if (providers.isEmpty()) throw PluginException(PluginException.UNAVAILABLE)
 
+        // A kind no provider draws is still accepted: its snapshot may be waiting
+        // for a widget the person hasn't added.
         for (provider in providers) {
-            if (kind != null && !provider.className.contains(kind, ignoreCase = true)) {
-                // Kind filtering is best-effort by provider class name; apps that
-                // need exact mapping should name providers after their kinds.
-                continue
-            }
+            if (kind != null && !provider.draws(kind)) continue
 
-            val ids = manager.getAppWidgetIds(provider)
+            val ids = manager.getAppWidgetIds(provider.component)
 
             if (ids.isEmpty()) continue
 
             val intent =
                 Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
-                    component = provider
+                    component = provider.component
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
                 }
             context.sendBroadcast(intent)
-        }
-
-        if (kind != null) {
-            val matched =
-                providers.any { provider ->
-                    provider.className.contains(kind, ignoreCase = true) &&
-                        manager.getAppWidgetIds(provider).isNotEmpty()
-                }
-            // Reload with an unknown kind is still accepted when no providers match:
-            // the snapshot may be waiting for a future pin.
-            if (!matched && providers.none { it.className.contains(kind, ignoreCase = true) }) {
-                // Fall through: still accepted. Snapshot storage is the source of truth.
-            }
         }
     }
 
@@ -234,22 +247,34 @@ class HomeWidgetsPlugin(
 
         if (providers.isEmpty()) return INSTALLED_NONE
         // Unmatched kinds report None — never fall back to every provider's pins.
-        val matching = providers.filter { it.className.contains(kind, ignoreCase = true) }
+        val matching = providers.filter { it.draws(kind) }
 
         if (matching.isEmpty()) return INSTALLED_NONE
 
-        return if (matching.any { manager.getAppWidgetIds(it).isNotEmpty() }) {
+        return if (matching.any { manager.getAppWidgetIds(it.component).isNotEmpty() }) {
             INSTALLED_SOME
         } else {
             INSTALLED_NONE
         }
     }
 
-    private fun providers(): List<ComponentName> {
+    private class Provider(
+        val component: ComponentName,
+        /** The widget a generated provider draws, from its manifest metadata. */
+        val kind: String?,
+    ) {
+        /**
+         * An app's own provider names no kind, so its class name decides; name
+         * it after its kind.
+         */
+        fun draws(kind: String) = this.kind?.equals(kind) ?: component.className.contains(kind, ignoreCase = true)
+    }
+
+    private fun providers(): List<Provider> {
         val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).setPackage(context.packageName)
         val flags =
             if (android.os.Build.VERSION.SDK_INT >= 33) {
-                PackageManager.ResolveInfoFlags.of(PackageManager.GET_RECEIVERS.toLong())
+                PackageManager.ResolveInfoFlags.of(PackageManager.GET_META_DATA.toLong())
             } else {
                 null
             }
@@ -259,11 +284,14 @@ class HomeWidgetsPlugin(
                 context.packageManager.queryBroadcastReceivers(intent, flags)
             } else {
                 @Suppress("DEPRECATION")
-                context.packageManager.queryBroadcastReceivers(intent, PackageManager.GET_RECEIVERS)
+                context.packageManager.queryBroadcastReceivers(intent, PackageManager.GET_META_DATA)
             }
         return resolved.mapNotNull { info ->
             val receiver = info.activityInfo ?: return@mapNotNull null
-            ComponentName(receiver.packageName, receiver.name)
+            Provider(
+                ComponentName(receiver.packageName, receiver.name),
+                receiver.metaData?.getString(LeptosKitWidgetProvider.KIND),
+            )
         }
     }
 
@@ -281,6 +309,8 @@ class HomeWidgetsPlugin(
         private const val RELOAD_CONTROLS = 10
         private const val SET_QUICK_TILE = 11
         private const val GET_QUICK_TILE = 12
+        private const val PUBLISH = 13
+        private const val NEXT_PRESS = 14
         const val PREFS = "leptoskit.home_widgets"
         const val PREFIX = "leptoskit.home-widgets."
         const val TIMELINE_PREFIX = "leptoskit.home-widgets.timeline."
@@ -296,6 +326,7 @@ class HomeWidgetsPlugin(
             kind: String,
         ): WidgetSnapshotData? {
             val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
             val encoded = prefs.getString(PREFIX + kind, null) ?: return null
             return try {
                 val raw = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
@@ -312,6 +343,7 @@ class HomeWidgetsPlugin(
             id: String,
         ): QuickTileData? {
             val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
             val encoded = prefs.getString(TILE_PREFIX + id, null) ?: return null
             return try {
                 val raw = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
@@ -328,7 +360,7 @@ private fun empty(payload: ByteBuffer) {
 }
 
 /** HTTP(S) or an app deep-link scheme; rejects javascript/data/file/blob/vbscript. */
-private fun isAllowedUrl(url: String): Boolean {
+internal fun isAllowedUrl(url: String): Boolean {
     if (url.any { it.code < 32 || it.code == 127 }) return false
     val separator = url.indexOf(':')
 
@@ -370,6 +402,7 @@ private fun sliceRaw(
         it.limit(end)
         it.get(raw)
     }
+
     return raw
 }
 
@@ -423,39 +456,51 @@ private class TimelinePayload(
         fun decode(payload: ByteBuffer): TimelinePayload {
             val start = payload.position()
             val reader = Reader(payload, 32 * 4096)
+
             if (reader.u32() != 1) throw PluginException(PluginException.INVALID_ARGUMENT)
             val surface = reader.u32()
+
             if (surface !in 0..6) throw PluginException(PluginException.INVALID_ARGUMENT)
             val policyTag = reader.u32()
+
             val policySeconds = reader.u32()
             when (policyTag) {
                 0, 2 -> if (policySeconds != 0) throw PluginException(PluginException.INVALID_ARGUMENT)
                 1 -> if (policySeconds <= 0) throw PluginException(PluginException.INVALID_ARGUMENT)
                 else -> throw PluginException(PluginException.INVALID_ARGUMENT)
             }
+
             val count = reader.u32()
+
             if (count <= 0) throw PluginException(PluginException.INVALID_ARGUMENT)
+
             if (count > 32) throw PluginException(PluginException.TOO_LARGE)
             var expectedKind: String? = null
             var prevEpoch = 0L
+
             for (index in 0 until count) {
                 val lo = reader.u32().toLong() and 0xFFFF_FFFFL
                 val hi = reader.u32().toLong() and 0xFFFF_FFFFL
                 val epoch = lo or (hi shl 32)
+
                 if (index > 0 && java.lang.Long.compareUnsigned(epoch, prevEpoch) < 0) {
                     throw PluginException(PluginException.INVALID_ARGUMENT)
                 }
+
                 prevEpoch = epoch
                 val snapBytes = reader.rawBytes(Snapshot.MAX_SNAPSHOT)
                 val snap = Snapshot.decode(ByteBuffer.wrap(snapBytes))
+
                 if (expectedKind == null) {
                     expectedKind = snap.kind
                 } else if (expectedKind != snap.kind) {
                     throw PluginException(PluginException.INVALID_ARGUMENT)
                 }
             }
+
             reader.finish()
             val raw = sliceRaw(payload, start, payload.position())
+
             return TimelinePayload(expectedKind!!, raw)
         }
     }
@@ -464,12 +509,14 @@ private class TimelinePayload(
 private object ControlPayload {
     fun decode(payload: ByteBuffer) {
         val reader = Reader(payload, 2048)
+
         if (reader.u32() != 1) throw PluginException(PluginException.INVALID_ARGUMENT)
         reader.identifier()
         reader.text(128, multiline = false, required = true)
         reader.text(128, multiline = false, required = false)
         reader.identifier()
         val kindTag = reader.u32()
+
         if (kindTag !in 0..2) throw PluginException(PluginException.INVALID_ARGUMENT)
         reader.identifier()
         reader.finish()
@@ -484,12 +531,15 @@ private class QuickTilePayload(
         fun decode(payload: ByteBuffer): QuickTilePayload {
             val start = payload.position()
             val reader = Reader(payload, 2048)
+
             if (reader.u32() != 1) throw PluginException(PluginException.INVALID_ARGUMENT)
             val id = reader.identifier()
             val label = reader.text(128, multiline = false, required = true)
             val subtitle = reader.text(128, multiline = false, required = false)
+
             val iconName = reader.identifier()
             val state = reader.u32()
+
             if (state !in 0..2) throw PluginException(PluginException.INVALID_ARGUMENT)
             val actionId = reader.identifier()
             reader.finish()
@@ -502,7 +552,7 @@ private class QuickTilePayload(
     }
 }
 
-private class Reader(
+internal class Reader(
     private val buffer: ByteBuffer,
     maximum: Int,
 ) {
@@ -522,11 +572,14 @@ private class Reader(
 
     fun rawBytes(maximum: Int): ByteArray {
         val length = u32()
+
         if (length < 0 || length > maximum || length > buffer.remaining()) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
+
         val bytes = ByteArray(length)
         buffer.get(bytes)
+
         return bytes
     }
 

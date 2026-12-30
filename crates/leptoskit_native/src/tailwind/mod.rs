@@ -17,8 +17,9 @@
 //! `env(safe-area-inset-*)`, which needs `viewport-fit=cover`; native hosts
 //! supply [`StyleContext::safe_area`].
 //! `sm`/`md`/`lg`/`xl`/`2xl`, their `max-*` counterparts, arbitrary pixel
-//! widths (`min-[968px]`, `max-[968px]`), `dark`, `active`, `hover`,
-//! `starting` (the look a widget enters from, as CSS `@starting-style`),
+//! widths (`min-[968px]`, `max-[968px]`), `dark`, `ltr`, `rtl`, `active`,
+//! `hover`, `disabled`, `starting` (the look a widget enters from, as CSS
+//! `@starting-style`),
 //! and trailing `!`
 //! (or the older leading `!`) are supported. Dark mode follows the system
 //! preference on the web unless the document's root element carries
@@ -28,10 +29,19 @@
 //! styles an enabled control while it is held down: CSS `:active` on the web,
 //! and [`StyleContext::active`] on native, which the surface sets for the
 //! control the user is pressing. `hover` styles an element while a mouse
-//! pointer rests over it, on the web only (CSS `:hover` behind
-//! `@media (hover:hover)`, so touch screens never keep it); native hosts
+//! pointer rests over it: CSS `:hover` behind `@media (hover:hover)` on the
+//! web, and [`StyleContext::hover`] in a macOS, Windows, or Linux window,
+//! which the surface sets for the elements under the pointer. Touch screens
 //! accept the class and never apply it, so hover may only change colors,
-//! opacity, and the cursor: polish, never layout or meaning.
+//! opacity, and the cursor: polish, never layout or meaning. `disabled`
+//! styles a control that cannot be used right now, and what is inside it, on
+//! every platform.
+//!
+//! `ms`, `me`, `ps`, `pe`, `start`, `end`, `border-s`, `border-e`, and
+//! `rounded-s`, `-e`, `-ss`, `-se`, `-es`, `-ee` name the start or the end of
+//! a line instead of the left or the right, so one class string mirrors with
+//! the element's writing direction. `ltr:` and `rtl:` hold in one direction
+//! only, for what does not mirror by itself.
 //!
 //! `font-[var(--name)]` chooses a family the app declares as
 //! `[theme.fonts.name]` in `leptoskit.toml`, on every platform: the web
@@ -46,11 +56,16 @@
 //! keeps proportional digits, wrapping, and normal spacing, and native hosts
 //! draw their own pointer.
 //!
+//! `sr-only` takes words out of sight and leaves them to screen readers, on
+//! every platform; `not-sr-only` shows them again, as in `sr-only
+//! md:not-sr-only` for a label that a phone has no room for. Use `hidden` for
+//! what nobody should get.
+//!
 //! Classes have deterministic stylesheet precedence, independent of their
 //! input order: base rules precede conditional rules, larger minimum widths
 //! override smaller ones, broad spacing precedes axes and individual edges,
 //! pressed rules override all of those (as the extra specificity of `:active`
-//! does in CSS), and important rules win. Conflicting utilities of equal rank
+//! does in CSS), disabled rules override those, and important rules win. Conflicting utilities of equal rank
 //! use lexical class order. As with Tailwind, avoid specifying competing
 //! utilities for the same property and variant. The exact ordering of such
 //! conflicts is not a compatibility promise with Tailwind's upstream compiler.
@@ -100,6 +115,7 @@ use std::fmt::Write;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use leptoskit_yoga::Direction;
 use leptoskit_yoga::Rect;
 use leptoskit_yoga::Size;
 use leptoskit_yoga::Style;
@@ -132,6 +148,19 @@ pub struct StyleContext {
 	/// [`NativeSurface`](crate::NativeSurface) sets it only for the control
 	/// the user holds.
 	pub active: bool,
+	/// Whether a pointer rests over the element being styled, so `hover:`
+	/// utilities apply, as CSS `:hover` does. Resolving a whole tree with it
+	/// set shows every element hovered;
+	/// [`NativeSurface`](crate::NativeSurface) sets it only for the elements
+	/// under the pointer.
+	pub hover: bool,
+	/// The writing direction the element being styled sits in, which an
+	/// element that leaves its own at [`Direction::Inherit`] takes. `rtl:`
+	/// and `ltr:` utilities and those that name a start or an end, such as
+	/// `ms-4`, resolve against the element's own direction. Resolving a whole
+	/// tree with it set gives the root that direction, as `dir` on the
+	/// `<html>` element does.
+	pub direction: Direction,
 }
 
 /// The most distinct class strings [`Tailwind::parse`] keeps parsed.
@@ -447,6 +476,7 @@ fn find_active_token(classes: &str) -> Option<&str> {
 					if &token[start..index] == "active" {
 						return true;
 					}
+
 					start = index + 1;
 				}
 				_ => {}
@@ -479,6 +509,7 @@ fn normalize_raw_classes(classes: &str) -> Box<str> {
 
 	if already_normalized {
 		let mut prev: Option<&str> = None;
+
 		for token in classes.split(' ') {
 			if let Some(prev) = prev
 				&& prev >= token
@@ -521,6 +552,7 @@ const FLAG_ARRANGES: u16 = 1 << 6;
 ))]
 const FLAG_RAW: u16 = 1 << 7;
 const FLAG_ARRANGES_CHILDREN: u16 = 1 << 8;
+const FLAG_HOVER: u16 = 1 << 9;
 
 #[derive(PartialEq)]
 struct TailwindInner {
@@ -630,15 +662,18 @@ struct Conditions {
 	max_width: Option<u16>,
 	dark: bool,
 	active: bool,
-	/// `hover:`, while a mouse pointer rests over the element. The web
-	/// only: native hosts never apply it.
+	/// `hover:`, while a mouse pointer rests over the element.
 	hover: bool,
 	/// `focus-visible:`, while the element has visible keyboard focus. The web
 	/// only: native hosts draw their own focus rings.
 	focus_visible: bool,
+	/// `disabled:`, while the control the element is, or is in, is disabled.
+	disabled: bool,
 	/// `starting:`, the look a widget enters from, as CSS
 	/// `@starting-style`. It never applies on its own.
 	starting: bool,
+	/// `ltr:` or `rtl:`, the writing direction the rule holds in.
+	direction: Option<Direction>,
 }
 
 impl Tailwind {
@@ -698,6 +733,10 @@ impl Tailwind {
 
 			if rule.conditions.starting {
 				flags |= FLAG_STARTING;
+			}
+
+			if rule.conditions.hover {
+				flags |= FLAG_HOVER;
 			}
 
 			if rule.conditions.dark || rule.declarations.iter().any(Declaration::uses_var_color) {
@@ -802,11 +841,17 @@ impl Tailwind {
 		}
 
 		let mut flags = FLAG_RAW | token_layout_flags(classes);
+
 		if tokens_may_scroll(classes) {
 			flags |= FLAG_MAY_SCROLL;
 		}
+
 		if find_active_token(classes).is_some() {
 			flags |= FLAG_ACTIVE;
+		}
+
+		if classes.contains("hover:") {
+			flags |= FLAG_HOVER;
 		}
 
 		#[cfg(any(
@@ -822,6 +867,7 @@ impl Tailwind {
 		} else {
 			classes.into()
 		};
+
 		#[cfg(not(any(
 			test,
 			all(
@@ -961,6 +1007,7 @@ impl Tailwind {
 			if inner.flags & FLAG_RAW != 0 {
 				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_viewport());
 			}
+
 			inner.flags & FLAG_VIEWPORT != 0
 		})
 	}
@@ -985,6 +1032,7 @@ impl Tailwind {
 			if inner.flags & FLAG_RAW != 0 {
 				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_safe_area());
 			}
+
 			inner.flags & FLAG_SAFE_AREA != 0
 		})
 	}
@@ -997,6 +1045,15 @@ impl Tailwind {
 		self.0
 			.as_deref()
 			.is_some_and(|inner| inner.flags & FLAG_ARRANGES != 0)
+	}
+
+	/// Whether any rule styles the element while the pointer rests over it.
+	#[doc(hidden)]
+	#[inline]
+	pub fn uses_hover(&self) -> bool {
+		self.0
+			.as_deref()
+			.is_some_and(|inner| inner.flags & FLAG_HOVER != 0)
 	}
 
 	/// Whether any rule depends on `StyleContext::dark`.
@@ -1019,6 +1076,7 @@ impl Tailwind {
 			if inner.flags & FLAG_RAW != 0 {
 				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_dark());
 			}
+
 			inner.flags & FLAG_DARK != 0
 		})
 	}
@@ -1049,11 +1107,15 @@ impl Tailwind {
 			} else {
 				props.sanitize_motion();
 			}
+
 			return;
 		}
 
+		// A disabled control passes this down to what it holds.
+		let disabled = props.enabled == Some(false);
+
 		for rule in &inner.rules {
-			if rule.conditions.active(context) {
+			if rule.conditions.active(context) && (disabled || !rule.conditions.disabled) {
 				for declaration in &rule.declarations {
 					declaration.apply(style, props, context);
 				}
@@ -1083,11 +1145,14 @@ impl Tailwind {
 		props: &mut NativeProps,
 		context: &StyleContext,
 	) {
+		let disabled = props.enabled == Some(false);
 		let mut starting = inner
 			.rules
 			.iter()
 			.filter(|rule| {
-				rule.conditions.starting && rule.conditions.active_when_starting(context)
+				rule.conditions.starting
+					&& rule.conditions.active_when_starting(context)
+					&& (disabled || !rule.conditions.disabled)
 			})
 			.peekable();
 
@@ -1260,6 +1325,13 @@ impl Rule {
 		css.push('.');
 		escape_identifier(&self.class, css);
 
+		// Without specificity of its own, so precedence stays the rules' order.
+		match conditions.direction {
+			Some(Direction::Rtl) => css.push_str(":where(:dir(rtl))"),
+			Some(_) => css.push_str(":where(:dir(ltr))"),
+			None => {}
+		}
+
 		// Disabled links render without an `href`, which browsers would
 		// still mark `:active` under the pointer; native controls never
 		// press while disabled.
@@ -1273,6 +1345,12 @@ impl Rule {
 
 		if conditions.active {
 			css.push_str(":active:not([aria-disabled=true])");
+		}
+
+		// The control or anything in it, as on native, where a disabled
+		// control disables what it holds.
+		if conditions.disabled {
+			css.push_str(":is(:disabled,[aria-disabled=true],:disabled *,[aria-disabled=true] *)");
 		}
 
 		css.push('{');
@@ -1318,8 +1396,29 @@ impl Rule {
 				continue;
 			}
 
+			if let Some(direction) = match variant {
+				"ltr" => Some(Direction::Ltr),
+				"rtl" => Some(Direction::Rtl),
+				_ => None,
+			} {
+				if conditions
+					.direction
+					.replace(direction)
+					.is_some_and(|other| other != direction)
+				{
+					return Err("`ltr` and `rtl` never hold together".to_owned());
+				}
+
+				continue;
+			}
+
 			if variant == "active" {
 				conditions.active = true;
+				continue;
+			}
+
+			if variant == "disabled" {
+				conditions.disabled = true;
 				continue;
 			}
 
@@ -1364,6 +1463,10 @@ impl Rule {
 					return Ok(Self::passthrough(class));
 				}
 
+				if variant == "focus" {
+					return Err("unsupported variant `focus`, use `focus-visible`".to_owned());
+				}
+
 				return Err(format!("unsupported variant `{variant}`"));
 			};
 			conditions.min_width = Some(
@@ -1395,7 +1498,7 @@ impl Rule {
 			}
 		};
 
-		// Native hosts never hover, so a hover may change how an element
+		// A touch screen never hovers, so a hover may change how an element
 		// looks but never its layout or anything a reader would miss.
 		if conditions.hover
 			&& !declarations.iter().all(|declaration| {
@@ -1430,29 +1533,23 @@ impl Rule {
 		})
 	}
 
-	fn precedence(
-		&self,
-	) -> (
-		bool,
-		bool,
-		bool,
-		bool,
-		bool,
-		bool,
-		u16,
-		Reverse<u16>,
-		u16,
-		&str,
-	) {
+	/// Where the rule stands in the sheet: later rules win.
+	fn precedence(&self) -> ([bool; 8], u16, Reverse<u16>, u16, &str) {
+		let conditions = self.conditions;
+
 		(
-			self.important,
-			self.conditions.starting,
-			self.conditions.active,
-			self.conditions.focus_visible,
-			self.conditions.hover,
-			self.conditions.dark,
-			self.conditions.min_width.unwrap_or(0),
-			Reverse(self.conditions.max_width.unwrap_or(u16::MAX)),
+			[
+				self.important,
+				conditions.starting,
+				conditions.disabled,
+				conditions.active,
+				conditions.focus_visible,
+				conditions.hover,
+				conditions.dark,
+				conditions.direction.is_some(),
+			],
+			conditions.min_width.unwrap_or(0),
+			Reverse(conditions.max_width.unwrap_or(u16::MAX)),
 			self.order,
 			&self.class,
 		)
@@ -1467,10 +1564,13 @@ impl Conditions {
 	/// Whether the rule applies when a widget is entering: the rule's other
 	/// conditions hold, whether or not it is a `starting:` rule.
 	fn active_when_starting(self, context: &StyleContext) -> bool {
-		!self.hover
-			&& !self.focus_visible
+		!self.focus_visible
+			&& (!self.hover || context.hover)
 			&& (!self.dark || context.dark)
 			&& (!self.active || context.active)
+			&& self
+				.direction
+				.is_none_or(|direction| direction.is_rtl() == context.direction.is_rtl())
 			&& self
 				.min_width
 				.is_none_or(|min| context.viewport.width >= f32::from(min))
@@ -1568,6 +1668,7 @@ impl Tailwind {
 			return Self::parse(&inner.classes)
 				.map_or_else(|_| Vec::new(), |parsed| parsed.explain(context));
 		}
+
 		inner
 			.rules
 			.iter()
@@ -1596,6 +1697,10 @@ fn variant(conditions: &Conditions) -> Option<String> {
 		parts.push("dark".to_owned());
 	}
 
+	if let Some(direction) = conditions.direction {
+		parts.push(if direction.is_rtl() { "rtl" } else { "ltr" }.to_owned());
+	}
+
 	if let Some(min) = conditions.min_width {
 		parts.push(format!("min-width: {min}px"));
 	}
@@ -1608,7 +1713,14 @@ fn variant(conditions: &Conditions) -> Option<String> {
 		parts.push("active".to_owned());
 	}
 
-	// `hover:` rules never reach here either: no native host applies them.
+	if conditions.hover {
+		parts.push("hover".to_owned());
+	}
+
+	if conditions.disabled {
+		parts.push("disabled".to_owned());
+	}
+
 	// `starting:` rules never reach here: they apply only while a widget
 	// enters, so `explain` leaves them out.
 	(!parts.is_empty()).then(|| parts.join(", "))
@@ -1624,8 +1736,23 @@ mod cache_tests {
 	use super::PARSED_MAX_BYTES;
 	use super::StyleContext;
 	use super::Tailwind;
+	use super::Theme;
 	use super::recent_set;
 	use crate::NativeProps;
+
+	/// What `parse` returns when no theme changed while it ran. A theme that
+	/// changes empties every thread's cache, and the tests beside these change
+	/// it, so a second parse can miss through no fault of the cache.
+	fn under_one_theme<T>(parse: impl Fn() -> T) -> T {
+		loop {
+			let generation = Theme::generation();
+			let parsed = parse();
+
+			if Theme::generation() == generation {
+				return parsed;
+			}
+		}
+	}
 
 	#[test]
 	fn long_class_strings_parse_without_being_retained() {
@@ -1658,8 +1785,12 @@ mod cache_tests {
 
 	#[test]
 	fn a_recent_hit_hands_back_the_cached_parse() {
-		let first = Tailwind::parse("gap-3 flex-row").unwrap();
-		let again = Tailwind::parse(&String::from("gap-3 flex-row")).unwrap();
+		let (first, again) = under_one_theme(|| {
+			(
+				Tailwind::parse("gap-3 flex-row").unwrap(),
+				Tailwind::parse(&String::from("gap-3 flex-row")).unwrap(),
+			)
+		});
 		assert!(first.same_classes(&again));
 
 		assert!(matches!((&first.0, &again.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b)));
@@ -1672,12 +1803,15 @@ mod cache_tests {
 		assert!(Tailwind::from_guest_raw("").is_empty());
 		assert!(Tailwind::from_guest_raw("   \t\n ").is_empty());
 
-		let raw =
-			Tailwind::from_guest_raw("flex-row gap-2 md:overflow-scroll dark:active:opacity-50");
-		let again = Tailwind::from_guest_raw(&String::from(
-			"flex-row gap-2 md:overflow-scroll dark:active:opacity-50",
-		));
+		let classes = "flex-row gap-2 md:overflow-scroll dark:active:opacity-50";
+		let (raw, again) = under_one_theme(|| {
+			(
+				Tailwind::from_guest_raw(classes),
+				Tailwind::from_guest_raw(&String::from(classes)),
+			)
+		});
 		assert!(raw.same_classes(&again));
+
 		assert!(matches!((&raw.0, &again.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b)));
 
 		assert!(raw.may_scroll());

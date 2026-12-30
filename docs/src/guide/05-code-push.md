@@ -2,11 +2,13 @@
 
 <!-- {=codePushOverview} -->
 
-For an internal iOS or Android build, or an Android build you distribute directly, you can use strict code push tracks to deliver a UI fix to a specific native build. Run `lk native bundle` to compile the WebAssembly guest, `lk codepush release` to sign it, and `lk codepush publish` to upload it. The host verifies the signature and runtime requirements and rolls back a failed launch. Interpreting WebAssembly does not authorize downloaded code. Confirm that your distribution permits the update before publishing.
+For internal iOS, Android, macOS, Windows, or Linux builds, or direct Android and desktop distributions, you can use signed code push releases to deliver UI and guest-logic updates without rebuilding the native shell. On desktop, code push supports seamless in-app hot refresh without restarting the process as well as `next-launch` and `force-restart` activation modes, plus automatic cleanup of old bundles. Run `lk native bundle` to compile the WebAssembly guest, `lk codepush release` to sign it (with optional compact `LKD2` binary deltas), and `lk codepush publish --cloud` (for LeptosKit Cloud) or `--endpoint`/`--bucket` (for S3/CDN) to upload it. The host verifies the signature and runtime requirements and rolls back a failed launch. Interpreting WebAssembly does not authorize downloaded code. Confirm that your distribution permits the update before publishing.
 
 <!-- {/codePushOverview} -->
 
-The generated iOS and Android hosts support over-the-air code push updates; generated macOS, Windows, Linux, and HarmonyOS hosts do not run automatic update checks yet.
+When a [flavor](46-flavors.md) is active, `--channel` defaults to the flavor's `codepush.channel` instead of `production`.
+
+Generated iOS, Android, macOS, Windows, and Linux hosts all support over-the-air code push updates; HarmonyOS and watch hosts do not run code push yet. For shipping full native desktop binaries (new native plugins, OS entitlements, or host upgrades), see [Native desktop auto-updater](#native-desktop-auto-updater) below.
 
 To see a release's whole life in one process — signing, serving, staging on a device, a delta, refusing a release that crashes, and mirroring a channel to a bucket — run the `release_lifecycle` example in [`leptoskit_codepush`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_codepush/examples/release_lifecycle.rs): `cargo run -p leptoskit_codepush --example release_lifecycle`.
 
@@ -67,6 +69,60 @@ The planner compares both committed trees, including deleted files, both paths o
 
 For MonoChange releases, keep the first-parent history and the original `.monochange/releases/<id>/release.json` files. The planner supports schema 0.12 with a single primary package or a group containing one package. It checks each new record at the commit that introduced it, including its target, filename, version and build counter. It recognizes the listed changeset deletions, `CHANGELOG.md`, `WHATS_NEW.md` and versioned JSON release notes. Editing an earlier record, adding unrelated files or supplying inconsistent metadata blocks code push.
 
+### Approve a release before the merge commit exists
+
+When MonoChange has prepared the release files, you can review the exact Git tree before the final commit ID is known. From the reviewed release checkout, run `git --no-replace-objects rev-parse --verify 'HEAD^{tree}'`. Save that full lowercase ID with a `tree:` prefix in `candidate.commit`. Keep the request outside the tree and protect its exact bytes and lowercase SHA-256 separately. If merging changes the tree, review the new tree and request again.
+
+For example, assume Whelmo shipped iOS 1.0.0 build 1. Save this as `whelmo-ios.json`, replacing both placeholders with the corresponding full Git IDs.
+
+```json
+{
+	"app_id": "dev.leptoskit.quant",
+	"target": "ios",
+	"platform": "ios",
+	"distribution": "app-store",
+	"intent": "patch",
+	"shipped": { "commit": "<shipped commit>", "version": "1.0.0", "build": 1 },
+	"candidate": {
+		"commit": "tree:<reviewed tree>",
+		"version": "1.0.1",
+		"build": 2
+	}
+}
+```
+
+For OpenBudgetFun on Google Play, assume Android 1.0.0 build 2 shipped. Use that app's release tree and shipped commit in `openbudget-android.json`.
+
+```json
+{
+	"app_id": "com.openbudget.app",
+	"target": "android",
+	"platform": "android",
+	"distribution": "google-play",
+	"intent": "patch",
+	"shipped": { "commit": "<shipped commit>", "version": "1.0.0", "build": 2 },
+	"candidate": {
+		"commit": "tree:<reviewed tree>",
+		"version": "1.0.1",
+		"build": 3
+	}
+}
+```
+
+After the merge, run the matching command from each app's Git root. Supply the approved digest from protected storage and the full commit ID from the verified merge event.
+
+```bash
+lk release plan --input "$RELEASE_DIR/whelmo-ios.json" \
+  --request-sha256 "$WHELMO_REQUEST_SHA256" --merged-commit "$WHELMO_MERGED_COMMIT"
+
+lk release plan --input "$RELEASE_DIR/openbudget-android.json" \
+  --request-sha256 "$OPENBUDGET_REQUEST_SHA256" --merged-commit "$OPENBUDGET_MERGED_COMMIT"
+```
+
+Both flags are required together. The planner checks the raw request digest, verifies that `HEAD` equals the supplied commit and compares its tree with the approved ID. It substitutes the commit in memory and prints the usual plan with the resolved `candidate.commit`. A compatible patch in either example still takes the `store` route. A native change on the same major produces `reject`.
+
+Always include `shipped` in a tree request. Only the first release uses `"intent": "bootstrap"` and `"shipped": null`. Keep real commit IDs for `shipped` and any `previous` guest. Include archived evidence pins as usual. Tree approval grants no permission to distribute code. Your release job must independently verify the merged release pull request and tag, protect approvals and retain the decision by release ID.
+
 ### Supply build evidence
 
 Keep the evidence for each native build so you can check future guests against the host you shipped. On an iOS or Android build machine, start in a clean Git root at the candidate's full commit ID. Put the trusted request outside the checkout. Supply a nonempty JSON object describing your persistent data, such as `{"database_schema":3,"preferences":1}`. Keep secrets out of it. The planner compares the exact bytes.
@@ -86,6 +142,47 @@ An `ota` plan includes the shipped app and signed channel in `ota.app` and `ota.
 
 Pin the digest independently of the app code. Only promote the receipt to `shipped.evidence` once you have verified those prepared inputs went into the distributed build. A receipt covers preparation and cannot attest to later packaging or signing changes. Without that assurance, omit evidence and use the store route.
 
+### Stage an approved guest in a local store
+
+Suppose your internal iOS target `phone` for `example.app` needs a 1.0.1 fix while 2.x is already active. Keep the 1.0.0 build 1 receipt in `first/`. Prepare 1.0.1 build 2 with `intent` set to `patch` and the first receipt pinned under `shipped.evidence`. Save the second receipt in `second/` and pin it under `candidate.evidence`. Both builds need the same strict track settings and publisher trust. Use the complete request that produced the `ota` plan.
+
+For example, save this request as `delivery-1.json` beside both directories, substituting the full commit IDs and receipt digests from the two builds.
+
+```json
+{
+	"app_id": "example.app",
+	"target": "phone",
+	"platform": "ios",
+	"distribution": "internal",
+	"intent": "patch",
+	"shipped": {
+		"commit": "<shipped commit>",
+		"version": "1.0.0",
+		"build": 1,
+		"evidence": { "path": "first/receipt.json", "sha256": "<first digest>" }
+	},
+	"candidate": {
+		"commit": "<fix commit>",
+		"version": "1.0.1",
+		"build": 2,
+		"evidence": { "path": "second/receipt.json", "sha256": "<second digest>" }
+	}
+}
+```
+
+Have the reviewer retain the SHA-256 of the final request bytes independently. In this example the trusted job supplies that lowercase hex digest as `APPROVED_REQUEST_SHA256` and MonoSecret injects the existing `LEPTOSKIT_CODEPUSH_SIGNING_KEY`. Run from the Git root. Only pass `--policy-approved` after confirming this distribution permits this specific guest.
+
+```bash
+msr --reason "Stage the approved internal iOS 1.0.1 fix" \
+  lk release deliver --input "$RELEASE_DIR/delivery-1.json" \
+  --request-sha256 "$APPROVED_REQUEST_SHA256" --store "$RELEASE_DIR/origin" \
+  --revision 1 --expires-unix 2000000000 --basis-points 10000 --policy-approved
+```
+
+This example admits all installations on the shipped 1.0.0 track. Use a future Unix expiry and choose the initial cohort before approval (100 basis points admits 1%). The command plans again, signs only the pinned `app.wasm` and `runtime.json`, and writes the release and signed rollout to the local store. It prints the release ID, destination, version, build, bundle hash and policy as JSON. It never uploads the update.
+
+Keep the whole store, including its private `.deliver` journal, on a trusted local filesystem with a writable parent. Retry with the identical request bytes, key and options before expiry. For a later guest, keep `shipped` unchanged, move the last delivered `candidate` including its receipt pin to `previous`, and use a higher revision. The store must still contain that release and its decision. A changed retry, a stale revision or a different native track cannot replace an approved decision. Use `lk codepush rollout` for subsequent policy changes.
+
 ## The release flow
 
 ```bash
@@ -100,6 +197,47 @@ leptoskit codepush publish --platform ios --channel production --endpoint https:
 3. **`release`** packs a built directory into a release: a single-file container with a content-hashed manifest, signed with your publisher key. It also computes a binary delta from the channel's previous release, and keeps it when it's at most three quarters of the size of the full container.
 4. **`publish`** uploads the channel to an S3-compatible bucket. A CDN in front of the bucket is the whole registry. If you'd rather run a server, `leptoskit codepush serve` serves the same files over HTTP under `/api/codepush`.
 5. **Devices download, try, and confirm.** In the generated iOS and Android hosts, the user taps **Check for update**. The [`CodePushClient`](https://docs.rs/leptoskit_codepush) reads the channel's `index.json` and checks its signature before downloading anything. If the release is newer than what the device runs, it asks for the delta from its exact current release, downloads the full container if there isn't one, and verifies every hash. `InstalledBundles` then checks `runtime.json` against the installed shell and stores the signed container. **Activate update** runs it as a trial, and the release becomes the device's working release only after it renders native controls. See [native application projects](../platforms/host-projects.md#code-push-in-the-generated-apps) for the full lifecycle. With a release track, the hosts skip the buttons and install updates at the next cold start instead; see [quiet updates](../platforms/host-projects.md#quiet-updates).
+
+## Keep a store build separate from internal updates
+
+To ship an iOS app through the App Store and test updates on an internal iOS build, give each build a named target. In this example both use the existing `phone` frontend. Replace the example registry and key placeholder with your HTTPS registry and the 64 hexadecimal characters of your publisher's public key.
+
+```toml
+[codepush]
+enabled = false
+
+[targets.store]
+platform = "ios"
+frontend = "phone"
+
+[targets.store.codepush]
+enabled = false
+
+[targets.testing]
+platform = "ios"
+frontend = "phone"
+
+[targets.testing.codepush]
+enabled = true
+server = "https://updates.example.org"
+public_keys = ["<publisher public key>"]
+
+[targets.testing.codepush.native_track]
+distribution = "internal"
+```
+
+Select the destination explicitly for each build.
+
+```bash
+lk --app-target store native build ios --release --build-number 47
+lk --app-target testing native build ios --release --export-method ad-hoc --build-number 47
+```
+
+The store build has code push disabled. The testing build accepts only its strict internal track. Use `--app-target testing` for the corresponding guest and code push commands. For release planning and evidence, set `target` and `distribution` in the request to `store` and `app-store`, or to `testing` and `internal`. Native builds for the same platform share a generated directory. Use separate clean checkouts for concurrent builds and archive each build's files before rebuilding.
+
+On Android use `platform = "android"` and keep the Google Play target disabled. An enabled Android override accepts `internal` or `direct`. Use `direct` only when distributing outside a store.
+
+Each override replaces the whole `[codepush]` table. Omitted settings use their built-in defaults, including `enabled = false`. Supply the registry, keys, track and any required source approval policy in the override itself. A target without an override uses the app-wide policy. Without a selection or an `app.default_target`, the app-wide policy also applies. Changes to these settings require a new native build.
 
 ## Keep updates on the native build they target
 
@@ -129,7 +267,9 @@ lk codepush rollout --platform ios --channel production --revision 1 \
 
 A Rust host uses `InstalledBundles::sync_with` to check the control even when the guest is already staged. It can download silently during a session. Report unsaved edits and outstanding operations through `observe_rollout`, then report `Work::SavedOrRecovered` after saving or reconciling them. Use `snooze_rollout_until` to defer interruptions. A trial can start only on the first `launch` after opening the installer at cold start. Keep one owner for the entire session.
 
-Offline, the last signed control can authorize a trial until it expires. A received pause keeps staged bytes, and withdrawal discards them. Neither recalls a confirmed guest. Keep the installer directory private and exclude it from backups. A damaged policy record blocks new trials. Restoring the entire directory, including the selector and version floor, can restore earlier authority. Detecting that requires a trusted counter outside the restored storage. Expiry also depends on the device clock.
+Offline, the last signed control can authorize a trial until it expires. After expiry, `observe_rollout` still records work and returns `Action::Recovery` without a prompt. Let users finish, save and recover their work. Only an overdue security minimum on a running rollout restricts new sensitive operations, and only for admitted installations still below that minimum. A higher signed revision must renew the control before an update can proceed.
+
+A received pause keeps staged bytes, and withdrawal discards them. Neither recalls a confirmed guest. Keep the installer directory private and exclude it from backups. A damaged policy record blocks new trials. Restoring the entire directory, including the selector and version floor, can restore earlier authority. Detecting that requires a trusted counter outside the restored storage. Expiry also depends on the device clock.
 
 ## Code push with no server
 
@@ -352,7 +492,7 @@ Anyone who holds the secret key can ship code to your users. Keep it in a secret
 
 A publisher signature tells a device who shipped a release. It doesn't tell anyone what the release was built from: whoever holds your publisher key can sign a bundle built from code that was never pushed anywhere. If your app's source is public on GitHub, you can ask independent people, called approvers, to rebuild each release from a commit and vouch that they got the same files. Your app then installs only releases that enough of them vouched for.
 
-The iOS and Android apps `leptoskit new` generates check approvals before they download a release and again every time they launch one. The generated macOS, Windows, and Linux apps don't install code push releases yet, so there is nothing for them to check. HarmonyOS has no code push, and web apps don't use it.
+The generated iOS, Android, macOS, Windows, and Linux hosts check source approvals before downloading a release and again every time they launch one. Generated Linux, Windows, and terminal Rust desktop runners also pin `[codepush.provenance]` constants and enforce `WasmHost::set_plugin_policy` from `[native].plugins` (with a host-owned GTK 4 verification bar in `leptoskit_gtk::verification`). HarmonyOS, watches, and browser extensions have no code push, and web apps don't use it.
 
 ### An example
 
@@ -428,11 +568,143 @@ The installed native app pins the policy. Changing approvers requires a new nati
 
 ### Rebuilding the same bytes
 
-Approvals only work when building the same commit gives the same bytes on someone else's machine. Pin the Rust toolchain in `rust-toolchain.toml`, commit `Cargo.lock`, and don't put timestamps, absolute paths, or machine names into your bundle. When something differs, `approve` names the first file that does, so the approver can tell you what to fix.
+Approvals only work when building the same commit gives the same bytes on someone else's machine. Pin the Rust toolchain in `rust-toolchain.toml`, commit `Cargo.lock`, and don't put timestamps, absolute paths, or machine names into your bundle. For hermetic, containerized `wasm32-unknown-unknown` double-builds that enforce byte-for-byte reproducibility inside an offline digest-pinned container, use `leptoskit verify guest-build` (see [Reproducible native Wasm guest builds](30-verifying-releases.md#reproducible-native-wasm-guest-builds)). When something differs, `approve` names the first file that does, so the approver can tell you what to fix.
 
 ### Approvals in the registry
 
 A release's approvals live at `<app>/<channel>/<version>+<build>/approvals/<bundle hash>.json`. Unlike every other release file, it grows after the release is published, so it is cached for 60 seconds like `index.json`, and `serve` sends it with `Cache-Control: no-cache`. `publish` uploads the store's approvals for every release, keeping any approvals the bucket already has. A bucket or CDN can withhold approvals, but it can't forge one.
+
+## Desktop code push (macOS, Windows, and Linux)
+
+When you ship a UI or business-logic fix to a desktop app without changing native host plugins or OS entitlements, code push updates the WebAssembly guest directly on macOS, Windows, and Linux. Because the Wasm runtime pools its engine and swaps the guest module in place, desktop apps can **hot-refresh inside the running window without restarting the process**.
+
+Configure desktop code push in `leptoskit.toml`:
+
+```toml
+[codepush]
+enabled = true
+server = "https://cloud.leptoskit.dev/_leptoskit/codepush/acme/studio/production"
+public_keys = ["<your 64-hex Ed25519 publisher public key>"]
+activation = "in-app" # "in-app" (hot refresh, no restart), "next-launch", or "force-restart"
+retain_previous_versions = 2
+
+[codepush.native_track]
+distribution = "direct" # "direct" or "internal" on macOS, Windows, and Linux
+```
+
+Build, sign with compact `LKD2` binary deltas, publish directly to LeptosKit Cloud (or any S3 bucket), and prune old releases:
+
+```bash
+lk native bundle --target macos --out dist/macos
+lk codepush release --from dist/macos --platform macos --binary-deltas \
+  --signing-key ~/.config/leptoskit/codepush.key
+lk codepush publish --cloud --platform macos --org acme --project studio
+lk codepush prune --cloud --platform macos --keep-previous 2
+```
+
+- **In-app hot refresh (`activation = "in-app"`):** stages the update in the background, verifies its Ed25519 signature and runtime contract, swaps the running Wasm guest in place via `launch_staged_in_app()` / `replace_guest`, and rolls back automatically to the previous working bundle if the trial traps before rendering.
+- **Automatic cleanup:** after confirming a new bundle, the host automatically prunes older cached bundles beyond `retain_previous_versions` so old versions do not accumulate on users' disks. On LeptosKit Cloud, the background sweeper prunes superseded releases on the server according to each environment's retention policy.
+- **Mac App Store builds:** keep `codepush.enabled = false` on Mac App Store targets (use `[targets.store.codepush]`) and ship updates through App Store Connect instead.
+
+## Native desktop auto-updater
+
+Code push updates your WebAssembly guest, but adding native plugins, updating the Rust host binary, or changing macOS/Windows entitlements requires updating the installed desktop application itself. `[updater]` (powered by `leptoskit_plugin_updater`) gives macOS, Windows, and Linux apps an Electron `autoUpdater`-class pipeline with built-in **LeptosKit Cloud** hosting and full **self-hosted** support.
+
+### Configure `[updater]`
+
+Enable the updater in `leptoskit.toml` and include `"updater"` in `native.plugins`. When `[cloud]` is configured, `provider` defaults to `"cloud"`; otherwise set `provider = "custom"` and `server` to your own update server or static CDN:
+
+```toml
+[native]
+plugins = ["updater"]
+
+[updater]
+enabled = true
+provider = "cloud" # or "custom" with server = "https://updates.example.com"
+channel = "stable"
+mode = "prompt" # "prompt", "force-background", or "install-on-quit"
+check_interval_secs = 3600
+public_keys = ["<64-hex Ed25519 public key from `lk updater keygen`>"]
+retain_previous_versions = 1
+max_cache_mib = 512
+
+[updater.signing]
+macos = "required" # default: Ed25519 + macOS codesign / Team ID required
+windows = "required" # default: Ed25519 + Windows Authenticode required
+linux = "optional" # default: verified when signed, unsigned allowed unless set to "required"
+```
+
+Generated macOS, Windows, and Linux hosts synthesize the `updater` plugin configuration automatically from `[updater]` — no duplicate `[native.plugin-options.updater]` table is needed.
+
+### Update modes and forced background updates
+
+- **`prompt` (default):** checks in the background and reports `Status::Available { version, notes, mandatory }` / `Status::Ready { version, mandatory }` so your UI can display a "This app is ready to update" banner with a restart button. If a release is marked `--mandatory` (or the installed version is below `--minimum-version`), the updater automatically escalates to a background download, atomic swap, and restart.
+- **`force-background`:** downloads every eligible update in the background (using compact `LKD2` binary deltas and 64 KiB streaming `Range` resume when available), atomically replaces the installed app bundle or executable at runtime, and relaunches into the new version.
+- **`install-on-quit`:** downloads and stages the update silently in the background and swaps it in when the user closes the app.
+
+From shared Rust UI code, query or trigger updates through `leptoskit_plugin_updater::guest::UpdaterClient`:
+
+```rust,ignore
+use leptoskit_plugin_updater::Status;
+use leptoskit_plugin_updater::guest::UpdaterClient;
+
+let client = UpdaterClient::new()?;
+match client.check().await? {
+	Status::Available { version, .. } => {
+		client.download().await?;
+		// Show "Version {version} is ready — Restart to update", then:
+		client.install_and_restart().await?;
+	}
+	Status::Ready { .. } => {
+		client.install_and_restart().await?;
+	}
+	_ => {}
+}
+// Reclaim disk space on demand (also runs automatically after every confirmed update):
+let freed = client.cleanup().await?;
+```
+
+### Signing policy by operating system
+
+- **macOS and Windows (`required` by default):** releases must be signed with an Ed25519 key (`--signing-key` or `LEPTOSKIT_UPDATER_SIGNING_KEY`) pinned in `[updater].public_keys`, and the installer verifies OS-native signatures (`codesign --verify --deep --strict` + optional Team ID on macOS; Authenticode verification on Windows) before replacing the running app. LeptosKit Cloud rejects unsigned macOS and Windows uploads at publish time.
+- **Linux (`optional` by default):** signed Linux releases are verified whenever a signature or trusted key is present, while unsigned Linux artifacts are allowed unless you set `[updater.signing] linux = "required"`.
+
+### Ship updates on LeptosKit Cloud or your own server
+
+Generate a signing key once, stage a signed release with automatic `LKD2` binary deltas against the previous release, and publish it to LeptosKit Cloud or serve it yourself:
+
+```bash
+# 1. Create an Ed25519 updater signing key (pin the printed public key in [updater].public_keys)
+lk updater keygen --out ~/.config/leptoskit/updater.key
+
+# 2. Sign a desktop build and compute LKD2 binary deltas against the previous version
+lk updater release --version 1.2.0 --target macos-aarch64 \
+  --artifact dist/MyApp-1.2.0-arm64.tar.gz \
+  --signing-key ~/.config/leptoskit/updater.key \
+  --cloud --org acme --project studio --os-signed
+
+# 3a. Publish to LeptosKit Cloud (serves /_leptoskit/updates/{org}/{project}/{env}/{channel}/...)
+lk updater publish --channel stable --org acme --project studio
+
+# 3b. Or self-host without LeptosKit Cloud (or embed `leptoskit_plugin_updater::updater_router` in Axum)
+lk updater serve --store updater-releases --port 4200
+```
+
+Manage staged rollouts and automatic old-version cleanup on LeptosKit Cloud or in a local store:
+
+```bash
+# Adjust a Cloud release's rollout cohort (0..=100%) or pause it
+lk updater rollout --release-id <UUID> --percent 25
+
+# Configure automatic Cloud retention (sweeper prunes older releases and reclaims object storage)
+lk updater retention --codepush-keep 3 --native-keep 2
+
+# Prune older releases immediately (Cloud or local store)
+lk updater prune --cloud --channel stable --keep-previous 2
+lk updater prune --store updater-releases --channel stable --keep-previous 1
+```
+
+On user devices, `AutoUpdater::confirm_and_cleanup()` (run automatically on boot by the `updater` plugin) confirms the newly launched version, rolls back automatically if a trial crashes before confirmation, deletes Windows `.old` executables and orphaned `.part` downloads, and removes backup versions beyond `retain_previous_versions` or `max_cache_mib`.
 
 ## Delivering updates safely
 

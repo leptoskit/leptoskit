@@ -26,6 +26,7 @@ fn sql_of(query: &Query, dialect: Dialect) -> String {
 		printed.push_str(sql);
 		printed.push_str("\n\n");
 	};
+
 	match &planned {
 		plan::Plan::Trends {
 			current, previous, ..
@@ -62,12 +63,14 @@ fn sql_of(query: &Query, dialect: Dialect) -> String {
 			if let Some(previous) = previous_stats {
 				print(&previous.name, &previous.sql);
 			}
+
 			print(&pages.name, &pages.sql);
 			print(&dimensions.name, &dimensions.sql);
 		}
 		plan::Plan::Events { page } => print(&page.name, &page.sql),
 		plan::Plan::Actors(actors) => print(&actors.name, &actors.sql),
 	}
+
 	printed
 }
 

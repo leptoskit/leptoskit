@@ -18,6 +18,7 @@ fn android_portrait_applies_to_the_launchers_in_the_checked_in_wrapper() {
 	let owned = root.join("android/app/src/main/AndroidManifest.xml");
 	let generated = root.join(".leptoskit/android/AndroidManifest.xml");
 	fixture(&root.join("android/Cargo.toml"), "");
+
 	for source in [
 		"android/proguard-rules.pro",
 		"android/NativePlugin.kt",
@@ -47,9 +48,11 @@ fn android_portrait_applies_to_the_launchers_in_the_checked_in_wrapper() {
 			  </application>
 			</manifest>"#
 		);
+		// Every Android build also lays out from right to left; see `with_rtl`.
+		let unoriented = source.replace("<application>", r#"<application a:supportsRtl="true">"#);
 		fixture(&owned, &source);
 		generate(&root, &config, &registry, Target::Android, false).unwrap();
-		assert_eq!(std::fs::read_to_string(&generated).unwrap(), source);
+		assert_eq!(std::fs::read_to_string(&generated).unwrap(), unoriented);
 
 		config.native.orientation = portrait;
 		generate(&root, &config, &registry, Target::Android, false).unwrap();
@@ -68,6 +71,7 @@ fn android_portrait_applies_to_the_launchers_in_the_checked_in_wrapper() {
 			Some("portrait")
 		);
 		assert_eq!(orientation(".AlternateActivity"), Some("portrait"));
+
 		assert_eq!(orientation(".SettingsActivity"), Some("landscape"));
 		assert_eq!(orientation(".Alternate"), None);
 
@@ -98,7 +102,7 @@ fn android_portrait_applies_to_the_launchers_in_the_checked_in_wrapper() {
 
 		config.native.orientation = None;
 		generate(&root, &config, &registry, Target::Android, false).unwrap();
-		assert_eq!(std::fs::read_to_string(&generated).unwrap(), source);
+		assert_eq!(std::fs::read_to_string(&generated).unwrap(), unoriented);
 		assert_eq!(std::fs::read_to_string(&owned).unwrap(), source);
 	}
 }
@@ -117,6 +121,7 @@ fn ios_portrait_applies_to_the_plist_used_by_the_universal_app() {
 	let registry = metadata_registry(&root, &[]);
 	let mut config = config();
 	let portrait = config.native.orientation.take();
+
 	let owned = root.join("ios/Info.plist");
 	let generated = root.join(".leptoskit/ios/Info.plist");
 	fixture(&root.join("ios/Cargo.toml"), "");
@@ -172,6 +177,7 @@ fn ios_portrait_applies_to_the_plist_used_by_the_universal_app() {
 				]))
 			);
 		}
+
 		assert_eq!(
 			plist.get("NSCameraUsageDescription"),
 			source.get("NSCameraUsageDescription")

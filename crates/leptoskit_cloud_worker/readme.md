@@ -63,13 +63,15 @@ For each `build_server` job the worker downloads the source archive, checks its 
 
 The command runs with a cleared environment and:
 
-| Variable                 | What it is                                                                                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LEPTOSKIT_BUILD_SOURCE` | The source directory, which is also where the command starts.                                                                                     |
-| `LEPTOSKIT_BUILD_INPUT`  | A JSON file: the deployment, the archive's digest, the toolchain, the targets, where to push the image (`image_repository`), and the app's facts. |
-| `LEPTOSKIT_BUILD_OUTPUT` | Where the command writes how the build ended.                                                                                                     |
-| `HOME`, `TMPDIR`         | Empty directories that are deleted with the source.                                                                                               |
-| `PATH`                   | The worker's own, with any variable named by `--build-env`.                                                                                       |
+| Variable                 | What it is                                                                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LEPTOSKIT_BUILD_SOURCE` | The source directory, which is also where the command starts.                                                                                                                         |
+| `LEPTOSKIT_BUILD_INPUT`  | A JSON file: the deployment, the archive's digest, the toolchain, the targets, the image's name (`image_repository`), where to leave the image (`image_layout`), and the app's facts. |
+| `LEPTOSKIT_BUILD_OUTPUT` | Where the command writes how the build ended.                                                                                                                                         |
+| `HOME`, `TMPDIR`         | Empty directories that are deleted with the source.                                                                                                                                   |
+| `PATH`                   | The worker's own, with any variable named by `--build-env`.                                                                                                                           |
+
+When the input has an `image_layout`, the cloud stores the image itself: write it to that directory as an [OCI image layout](https://github.com/opencontainers/image-spec/blob/v1.1.1/image-layout.md), one image for one platform with no attestations, and push nothing. The worker hands it over when the command has succeeded, and needs no registry login. `docker buildx build --provenance=false --sbom=false --output type=oci,tar=false,dest=<image_layout>` does it. Without one, the image goes to the operator's registry: push it to `image_repository`.
 
 What the command prints, on either stream, is the build's log. It writes one of these to `LEPTOSKIT_BUILD_OUTPUT`:
 
@@ -173,6 +175,8 @@ Before a release that has a managed database, the worker makes sure of its role 
 An environment whose notifications the cluster's hub serves has a second database and role on the same server, `ntf_` and its ID in hex, made and checked the same way with each release that uses the service, from the password leased as `LEPTOSKIT_NOTIFICATIONS_DATABASE_URL`. That lease is the worker's alone: it is taken out of the values the release's runtime is given, so no process and no Kubernetes Secret holds it, and a release whose lease logs in as another role, or whose password is among the values the processes are given, is refused. Removing the environment drops this database and role too.
 
 `sslmode=disable` in the administrator's address connects without TLS, for a server on the same machine only. Any other mode, or none, requires TLS, with no fallback to plain text, and a certificate that the webpki roots or `--postgres-ca` vouch for.
+
+Apps check that server too. A release with a shared database gets the certificates from `--postgres-ca` and every `--postgres-shard-ca` in a Secret, `postgres-ca`, that its processes with `DATABASE_URL` read as the file `PGSSLROOTCERT` names. Only certificates are copied, never a key in the same file. The worker reads its files again with each status report, and gives a renewed authority to the environments it follows. With `--status-interval-seconds 0` there are no such reports, so a running app gets a renewed authority only with its next deployment. It can't renew those files itself: keep them up to date, or libpq in an app stops connecting when the old authority ends.
 
 The shared server has no disk quota per environment, and 20 connections for each environment can use up its `max_connections`. Every environment's role can see the names of the others' databases and roles, and who is connected. Keep the administrator's `pg_hba.conf` entry to the worker's address: every environment's pods can reach the server.
 

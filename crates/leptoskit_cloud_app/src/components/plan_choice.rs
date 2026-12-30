@@ -5,12 +5,12 @@
 use std::sync::Arc;
 
 use leptoskit::native::Keyboard;
-use leptoskit::native::Role;
-use leptoskit::native::Tristate;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 
-use super::field;
-use super::focus_ring;
+use super::Choice;
+use super::Choosable;
+use super::field_focused_hinted;
 use crate::console::Console;
 use crate::style;
 
@@ -61,6 +61,17 @@ pub struct PlanChoice {
 	pub days_label: String,
 	/// What's wrong with the days.
 	pub days_problem: Option<String>,
+	/// What's wrong with the choice, such as none made: said under the
+	/// choices, and read with the one focus goes to.
+	pub problem: Option<String>,
+	/// What the choice means, said under the choices and read with the one
+	/// focus lands on, such as what the usual plan is.
+	pub note: Option<String>,
+	/// Moves focus to the days field, for a problem with them.
+	pub days_focus: Option<FocusRequest>,
+	/// Where Enter in the days field goes, when a field follows it: the
+	/// key then says Next. With none, Enter sends the form.
+	pub days_next: Option<FocusRequest>,
 	/// Whether it can be changed: not while its form is being sent.
 	pub enabled: bool,
 }
@@ -69,7 +80,8 @@ impl PlanChoice {
 	/// The choices as a radio group, then the days once a plan is chosen.
 	/// `choose` and `type_days` change the form; Enter in the days field
 	/// does `submit`, and Escape anywhere in it does `cancel`, when given.
-	/// `focus` moves keyboard focus to the chosen option once, when given.
+	/// `focus` moves keyboard focus to the group's Tab stop once, when given:
+	/// the chosen option, or the first.
 	pub fn build(
 		&self,
 		console: &Console,
@@ -79,82 +91,62 @@ impl PlanChoice {
 		cancel: Option<KeyAction>,
 		focus: Option<FocusRequest>,
 	) -> Element {
-		let options = self
-			.none
-			.iter()
-			.map(|none| (None, none.clone()))
-			.chain(
-				self.plans
-					.iter()
-					.map(|(slug, name)| (Some(slug.clone()), name.clone())),
-			)
-			.map(|(slug, name)| {
-				let selected = slug == self.chosen;
-				let id = format!("{}-plan-{}", self.id, slug.as_deref().unwrap_or("none"));
-				let mut choice = Pressable(name.clone())
-					.role(Role::Radio)
-					.enabled(self.enabled)
-					.aria_checked(if selected {
-						Tristate::True
-					} else {
-						Tristate::False
-					})
-					.class(if selected {
-						style::CHOICE_SELECTED
-					} else {
-						style::CHOICE
-					})
-					.test_id(&id)
-					.on_press({
-						let choose = choose.clone();
-						move || choose(slug.clone())
-					})
-					.children(selected.then(|| Text("✓").aria_hidden(true)))
-					.child(Text(name));
+		let mut chooser = Choice {
+			id: format!("{}-plan", self.id),
+			label: self.label.clone(),
+			options: self
+				.none
+				.iter()
+				.map(|none| Choosable {
+					value: None,
+					key: "none".to_owned(),
+					name: none.clone(),
+				})
+				.chain(self.plans.iter().map(|(slug, name)| Choosable {
+					value: Some(slug.clone()),
+					key: slug.clone(),
+					name: name.clone(),
+				}))
+				.collect(),
+			// With no usual plan to fall back on, none chosen is no option
+			// chosen.
+			chosen: Some(self.chosen.clone()),
+			// Without a usual plan to fall back on, a plan must be chosen.
+			required: self.none.is_none(),
+			problem: self.problem.clone(),
+			note: self.note.clone(),
+			enabled: self.enabled,
+		}
+		.build(
+			console.focus,
+			choose,
+			cancel.clone(),
+			focus.unwrap_or_default(),
+		);
 
-				if selected && let Some(request) = focus {
-					choice = choice.focus_on(request);
-				}
-
-				focus_ring(console.focus, &id, choice)
-			});
-		let escape = cancel.clone();
-		let group = View()
-			.class("flex-row flex-wrap gap-2")
-			.role(Role::RadioGroup)
-			.accessibility_label(self.label.clone())
-			.on_key(move |key| {
-				if let Some(cancel) = &escape
-					&& key.is("Escape", false, false, false)
-				{
-					cancel();
-					return EventOutcome::Handled;
-				}
-
-				EventOutcome::Unhandled
-			})
-			.children(options);
-		let mut chooser = View()
-			.class("flex-col gap-1.5 w-full")
-			.child(
-				Text(self.label.clone())
-					.class(style::LABEL)
-					.aria_hidden(true),
-			)
-			.child(group);
-
-		if self.chosen.is_some() {
+		// Shown once a plan is chosen; where there's no usual plan to fall
+		// back on, from the start, so the card's "for as long as you say"
+		// has its field in sight.
+		if self.chosen.is_some() || self.none.is_none() {
 			let typing = console.typing;
+			let next = self.days_next;
 			let input = TextInput()
+				.submit_label(if next.is_some() {
+					SubmitLabel::Next
+				} else {
+					SubmitLabel::Go
+				})
 				.value(self.days.clone())
 				.keyboard(Keyboard::Number)
-				.placeholder("Until it's taken away")
 				.autocomplete("off")
-				.enabled(self.enabled)
+				.read_only(!self.enabled)
 				.on_change(move |text: &str| type_days(text))
 				.on_key(move |key| {
 					if key.is("Enter", false, false, false) {
-						submit();
+						match next {
+							Some(next) => next.request(),
+							None => submit(),
+						}
 						return EventOutcome::Handled;
 					}
 
@@ -176,14 +168,27 @@ impl PlanChoice {
 					EventOutcome::Unhandled
 				});
 
+			let input = match self.days_focus {
+				Some(days) => input.focus_on(days),
+				None => input,
+			};
+
+			// A count: in the mono face and as wide as Operator's other counts.
+			let input = input.class(style::MONO).class(style::NUMBER_INPUT);
+
 			chooser = chooser.child(
-				field(
+				field_focused_hinted(
 					&format!("{}-days", self.id),
 					&self.days_label,
 					input,
 					self.days_problem.as_deref(),
+					// What an empty field means stays said as it's typed in,
+					// as the invite's expiry says it.
+					Text("Left empty, it lasts until it's revoked.").class(style::MUTED),
 				)
-				.class("max-w-[240px]"),
+				// A field of its own under the choices, as far from them as
+				// the form's fields are from each other.
+				.class("mt-3"),
 			);
 		}
 

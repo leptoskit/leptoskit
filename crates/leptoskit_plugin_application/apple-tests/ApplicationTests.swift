@@ -112,11 +112,14 @@ func realBundleFactsDescribeTheTestRunner() async throws {
     #expect(facts.build == bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
     let updated = try #require(facts.updateTime)
     #expect(updated <= Date())
+
     #if os(macOS)
     #expect(facts.installerStore == nil)
+
     if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil {
         #expect(facts.installTime == nil, "an unsandboxed Mac app has no container to date")
     }
+
     #endif
     let data = try await ApplicationPlugin().invoke(method: 0, payload: payload())
     #expect(data.prefix(4) == Data([2, 0, 0, 0]))

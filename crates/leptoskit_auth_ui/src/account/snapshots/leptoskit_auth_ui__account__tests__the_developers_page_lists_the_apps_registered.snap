@@ -4,15 +4,16 @@ expression: screen.tester.semantics()
 ---
 heading(1) "Account"
 text "Manage your account info."
-navigation "Account"
-  button "Profile"
-  button "Security"
-  button "Developers" [current=page]
-  button "Billing"
-region "Developers"
+tablist "Account"
+  tab "Profile"
+  tab "Security"
+  tab "Developers" [selected=true]
+  tab "Billing"
+tabpanel "Developers"
   heading(2) "Developers"
   heading(3) "Your apps"
   text "Apps of yours that sign people in with their account here. Each person decides what one may do."
+  status "" live=polite atomic
   text "Notes"
   text "Client ID: notes-web"
   text "Comes back to https://notes.example/auth/callback"

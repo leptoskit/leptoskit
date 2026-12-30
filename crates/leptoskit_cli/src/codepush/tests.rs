@@ -344,13 +344,16 @@ fn run_scenario(scenario: &str) {
 			};
 			if scenario == "release-strict" {
 				let mut command = release_command();
+
 				if let crate::cli::CodepushCommand::Release { platform, .. } = &mut command {
 					*platform = Some(Platform::Ios);
 				}
+
 				super::run(command).unwrap();
 				run("1", "running", "publisher.key").unwrap();
 				return;
 			}
+
 			assert!(run("1", "running", "other.key").is_err());
 			run("1", "running", "publisher.key").unwrap();
 			assert!(run("1", "paused", "publisher.key").is_err());
@@ -361,6 +364,7 @@ fn run_scenario(scenario: &str) {
 			if let crate::cli::CodepushCommand::Release { platform, .. } = &mut command {
 				*platform = Some(Platform::Ios);
 			}
+
 			assert!(
 				super::run(command)
 					.unwrap_err()
@@ -378,7 +382,7 @@ fn run_scenario(scenario: &str) {
 			super::run(crate::cli::CodepushCommand::Approve {
 				release: None,
 				store: "store".to_owned(),
-				channel: "production".to_owned(),
+				channel: Some("production".to_owned()),
 				platform: None,
 				version: Some("1.0.0".to_owned()),
 				build: Some(1),
@@ -403,7 +407,7 @@ fn run_scenario(scenario: &str) {
 			let error = super::run(crate::cli::CodepushCommand::Approve {
 				release: None,
 				store: "store".to_owned(),
-				channel: "production".to_owned(),
+				channel: Some("production".to_owned()),
 				platform: None,
 				version: Some("1.0.0".to_owned()),
 				build: Some(1),
@@ -447,6 +451,7 @@ fn rollout_targets_the_resolved_platform_and_uses_the_publisher_key() {
 	std::fs::write(root.join("leptoskit.toml"), format!(
 		"[app]\nname = \"Notes\"\nversion = \"1.0.0\"\nplatforms = [\"web\", \"ios\"]\n[codepush]\npublic_keys = [\"{}\"]\n", key.public_key().to_hex()
 	)).unwrap();
+
 	let store = ReleaseStore::open(root.join("store")).unwrap();
 	let channel = "production-ios";
 	store
@@ -478,6 +483,7 @@ fn rollout_targets_the_resolved_platform_and_uses_the_publisher_key() {
 		keys.clone(),
 	);
 	let (offer, signed) = client.latest_with_rollout(1).unwrap().unwrap();
+
 	let policy = RolloutState::default()
 		.accept(track, &offer, &signed.unwrap(), 1)
 		.unwrap();
@@ -529,10 +535,11 @@ fn release_command() -> crate::cli::CodepushCommand {
 	crate::cli::CodepushCommand::Release {
 		from: "bundle".to_owned(),
 		store: "store".to_owned(),
-		channel: "production".to_owned(),
+		channel: Some("production".to_owned()),
 		platform: None,
 		mandatory: false,
 		signing_key: Some("publisher.key".to_owned()),
+		binary_deltas: false,
 	}
 }
 
@@ -654,7 +661,7 @@ fn approve_names_a_missing_target() {
 	let error = super::run(crate::cli::CodepushCommand::Approve {
 		release: None,
 		store: "store".to_owned(),
-		channel: "production".to_owned(),
+		channel: Some("production".to_owned()),
 		platform: None,
 		version: Some("1.0.0".to_owned()),
 		build: None,
@@ -670,4 +677,27 @@ fn approve_names_a_missing_target() {
 		error.contains("pass --release <PATH>, or --version and --build"),
 		"{error}"
 	);
+}
+
+#[test]
+fn effective_channel_uses_flavor_channel_unless_explicit() {
+	use leptoskit_config::LeptoskitConfig;
+
+	let plain = LeptoskitConfig::from_toml_with_flavor(
+		"[app]\nname = \"water\"\n",
+		Path::new("/tmp/water"),
+		None,
+	)
+	.unwrap();
+	assert_eq!(super::effective_channel(None, &plain), "production");
+	assert_eq!(super::effective_channel(Some("beta"), &plain), "beta");
+
+	let staging = LeptoskitConfig::from_toml_with_flavor(
+		"[app]\nname = \"water\"\n[flavors.staging]\n",
+		Path::new("/tmp/water"),
+		Some("staging"),
+	)
+	.unwrap();
+	assert_eq!(super::effective_channel(None, &staging), "staging");
+	assert_eq!(super::effective_channel(Some("custom"), &staging), "custom");
 }

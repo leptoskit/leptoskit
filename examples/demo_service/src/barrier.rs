@@ -72,6 +72,7 @@ fn sync_tree(dir: &Path) -> Result<()> {
 			let kind = entry
 				.file_type()
 				.with_context(|| format!("inspecting {}", path.display()))?;
+
 			if kind.is_dir() {
 				directories.push(path.clone());
 				walk.push(path);
@@ -84,9 +85,11 @@ fn sync_tree(dir: &Path) -> Result<()> {
 	for file in files {
 		sync_file(&file)?;
 	}
+
 	for directory in directories.iter().rev() {
 		sync_dir(directory)?;
 	}
+
 	Ok(())
 }
 

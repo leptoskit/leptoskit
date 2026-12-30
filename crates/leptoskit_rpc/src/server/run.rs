@@ -67,6 +67,7 @@ pub(super) fn authorize_agent(
 	if required_confirmation(service, name, identity)?.is_some() {
 		return Err(super::approval::denied());
 	}
+
 	Ok(())
 }
 
@@ -89,14 +90,17 @@ pub(super) fn required_confirmation(
 	let confirmation = descriptor.agent.filter(|agent| {
 		agent.confirm.is_some() || agent.effect == crate::spec::AgentEffect::Destructive
 	});
+
 	if confirmation.is_none()
 		&& matches!(identity.context.get::<AgentAccess>(), Some(AgentAccess::Session(account)) if !account.is_empty())
 	{
 		return Ok(None);
 	}
+
 	if !identity.has_agent_scopes(descriptor.scopes) {
 		return Err(Error::forbidden("missing required operation scopes"));
 	}
+
 	Ok(confirmation)
 }
 
@@ -119,6 +123,7 @@ where
 					Error::invalid(format!("the arguments of `{}` don't fit: {error}", O::NAME))
 				})?
 			}
+
 			WireArgs::Wire(bytes) => {
 				leptoskit_wire::from_bytes_with(bytes, None, &leptoskit_wire::Limits::rpc(), true)
 					.map_err(|error| {
@@ -147,6 +152,7 @@ where
 				return Err(super::approval::denied());
 			}
 		}
+
 		let output = O::Context::dispatch_recording(
 			&invocation.db,
 			invocation.identity,

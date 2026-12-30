@@ -28,7 +28,12 @@ Agent & offline documentation:
   lk skill list             List every embedded documentation topic (100% offline)
   lk skill show <topic>     Read a full guide offline (e.g. components, mcp-and-agents, platforms)
   lk skill install          Install the skill into .claude/skills and .agents/skills
-  lk mcp serve              Start the developer MCP server (DevTools, trace replay, devices, cloud)
+  lk mcp serve              Start the developer MCP server (devices, DevTools, trace replay, cloud)
+
+Control any app on a simulator, emulator, phone, desktop, or website:
+  lk device list            Print the ids of everything attached
+  lk device snapshot --device <ID>            Read the screen as text
+  lk device tap \"Sign in\" --device <ID> --show   Act on it, and print the new screen
 
 Quick start:
   lk new my_app             Scaffold a universal web + native app (--web-only, --db, --auth, --cloud)
@@ -50,6 +55,9 @@ pub struct Cli {
 	/// Select a named target from the root leptoskit.toml.
 	#[arg(long, global = true, value_name = "NAME")]
 	pub app_target: Option<String>,
+	/// Select a named flavor from the root leptoskit.toml.
+	#[arg(long, alias = "flavour", global = true, value_name = "NAME")]
+	pub flavor: Option<String>,
 	#[command(subcommand)]
 	pub command: Command,
 }
@@ -267,8 +275,9 @@ pub enum Command {
 		#[command(subcommand)]
 		command: crate::testing::TestCommand,
 	},
-	/// Controls attached devices, apps, and websites: list, boot, drive, and
-	/// inspect them, one command or one JSON document at a time.
+	/// Controls simulators, emulators, phones, desktop apps, and websites:
+	/// reads what is on the screen, taps, types, and scrolls.
+	#[command(long_about = crate::device::HELP)]
 	Device {
 		#[command(subcommand)]
 		command: crate::device::DeviceCommand,
@@ -417,6 +426,8 @@ pub enum Command {
 		/// The port the `DevTools` hub binds; defaults to 7340.
 		#[arg(long, value_name = "PORT")]
 		devtools_port: Option<u16>,
+		#[command(flatten)]
+		led: dev::Led,
 		/// Serve the database studio beside the app, as `leptoskit db studio`
 		/// does.
 		#[arg(long)]
@@ -431,6 +442,12 @@ pub enum Command {
 		#[arg(long)]
 		expose_guests: bool,
 	},
+	/// Runs the app before and after a change, side by side, with a guided
+	/// tour that an agent leads and a person answers.
+	///
+	/// Open the printed link, or scan its code with `--expose`. The other
+	/// subcommands are for the agent: they follow the review that is running.
+	Review(crate::review::ReviewArgs),
 	/// Builds or runs a game: Rust gameplay, leptoskit menus, a wgpu picture.
 	Game {
 		#[command(subcommand)]
@@ -540,6 +557,12 @@ pub enum Command {
 	Codepush {
 		#[command(subcommand)]
 		command: CodepushCommand,
+	},
+	/// Manages signed native desktop auto-updater releases, binary deltas,
+	/// LeptosKit Cloud hosting, self-hosted feeds, and old-version cleanup.
+	Updater {
+		#[command(subcommand)]
+		command: UpdaterCommand,
 	},
 	/// Checks the local environment for missing tooling: the tools every
 	/// build uses, then each native platform the project targets; exits
@@ -711,9 +734,10 @@ pub enum CodepushCommand {
 		/// The release store directory; defaults to `releases/`.
 		#[arg(long, default_value = "releases")]
 		store: String,
-		/// The release channel.
-		#[arg(long, default_value = "production")]
-		channel: String,
+		/// The release channel. Defaults to the flavor's `codepush.channel`
+		/// when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
 		/// Application platform; native releases use a platform-specific
 		/// channel.
 		#[arg(long)]
@@ -725,6 +749,10 @@ pub enum CodepushCommand {
 		/// read from the `LEPTOSKIT_CODEPUSH_SIGNING_KEY` environment variable.
 		#[arg(long, value_name = "PATH")]
 		signing_key: Option<String>,
+		/// Also emit compact `LKD2` binary deltas (`.lkdelta`) alongside JSON
+		/// deltas for faster desktop and mobile patching.
+		#[arg(long)]
+		binary_deltas: bool,
 	},
 	/// Signs a rollout for the latest local release. Run `publish` to update a bucket.
 	Rollout(codepush::RolloutArgs),
@@ -761,9 +789,10 @@ pub enum CodepushCommand {
 		/// `--build`; defaults to `releases/`.
 		#[arg(long, default_value = "releases")]
 		store: String,
-		/// The release channel, with `--version`.
-		#[arg(long, default_value = "production")]
-		channel: String,
+		/// The release channel, with `--version`. Defaults to the flavor's
+		/// `codepush.channel` when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
 		/// Application platform, with `--version`; native releases use a
 		/// platform-specific channel.
 		#[arg(long)]
@@ -808,25 +837,60 @@ pub enum CodepushCommand {
 		#[arg(required = true, value_name = "APPROVAL")]
 		approvals: Vec<String>,
 	},
-	/// Uploads a channel's releases to an S3-compatible bucket (Backblaze
-	/// B2, Cloudflare R2, AWS S3), so a CDN can serve updates with no server.
+	/// Uploads a channel's releases to LeptosKit Cloud (`--cloud`) or an
+	/// S3-compatible bucket (Backblaze B2, Cloudflare R2, AWS S3), so a CDN
+	/// can serve updates with no server.
 	///
-	/// Credentials come from `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and
-	/// optionally `AWS_SESSION_TOKEN`. Release files are uploaded before the
-	/// channel's `index.json`, so devices never see a half-published release.
+	/// For S3 buckets, credentials come from `AWS_ACCESS_KEY_ID`,
+	/// `AWS_SECRET_ACCESS_KEY`, and optionally `AWS_SESSION_TOKEN`. Release
+	/// files are uploaded before the channel's `index.json`, so devices never
+	/// see a half-published release.
 	Publish {
 		/// The release store directory; defaults to `releases/`.
 		#[arg(long, default_value = "releases")]
 		store: String,
-		/// The channel to publish.
-		#[arg(long, default_value = "production")]
-		channel: String,
+		/// The channel to publish. Defaults to the flavor's `codepush.channel`
+		/// when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
 		/// Application platform; native releases use a platform-specific
 		/// channel.
 		#[arg(long)]
 		platform: Option<leptoskit_config::Platform>,
-		#[command(flatten)]
-		location: S3Location,
+		/// Publish directly to LeptosKit Cloud instead of an S3 bucket.
+		#[arg(long)]
+		cloud: bool,
+		/// LeptosKit Cloud organization slug (with `--cloud`).
+		#[arg(long)]
+		org: Option<String>,
+		/// LeptosKit Cloud project slug (with `--cloud`).
+		#[arg(long)]
+		project: Option<String>,
+		/// LeptosKit Cloud environment name (with `--cloud`; defaults to `production`).
+		#[arg(long, short = 'e', alias = "env")]
+		environment: Option<String>,
+		/// LeptosKit Cloud origin override (with `--cloud`).
+		#[arg(long, value_name = "URL")]
+		url: Option<String>,
+		/// The S3 API endpoint, such as
+		/// `https://<account id>.r2.cloudflarestorage.com` or
+		/// `https://s3.us-west-004.backblazeb2.com`.
+		#[arg(long, value_name = "URL", required_unless_present = "cloud")]
+		endpoint: Option<String>,
+		/// The bucket name.
+		#[arg(long, required_unless_present = "cloud")]
+		bucket: Option<String>,
+		/// The bucket's region; `auto` suits R2.
+		#[arg(long, default_value = "auto")]
+		region: String,
+		/// A key prefix inside the bucket, so one bucket can hold more than the
+		/// registry.
+		#[arg(long)]
+		prefix: Option<String>,
+		/// Addresses the bucket by path (`<endpoint>/<bucket>`) instead of by
+		/// subdomain, for `MinIO` and other local servers.
+		#[arg(long)]
+		path_style: bool,
 	},
 	/// Copies a channel's newest release from an S3-compatible bucket into
 	/// the store, verified against `codepush.public_keys`, so `release` can
@@ -837,9 +901,10 @@ pub enum CodepushCommand {
 		/// The release store directory; defaults to `releases/`.
 		#[arg(long, default_value = "releases")]
 		store: String,
-		/// The channel to pull.
-		#[arg(long, default_value = "production")]
-		channel: String,
+		/// The channel to pull. Defaults to the flavor's `codepush.channel`
+		/// when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
 		/// Application platform; native releases use a platform-specific
 		/// channel.
 		#[arg(long)]
@@ -868,9 +933,10 @@ pub enum CodepushCommand {
 		/// The release store directory; defaults to `releases/`.
 		#[arg(long, default_value = "releases")]
 		store: String,
-		/// The channel to check.
-		#[arg(long, default_value = "production")]
-		channel: String,
+		/// The channel to check. Defaults to the flavor's `codepush.channel`
+		/// when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
 		/// Application platform; native releases use a platform-specific
 		/// channel.
 		#[arg(long)]
@@ -881,6 +947,254 @@ pub enum CodepushCommand {
 		/// The build number a hypothetical client runs.
 		#[arg(long, default_value_t = 1)]
 		build: u64,
+	},
+	/// Cleans up older CodePush releases locally or on LeptosKit Cloud,
+	/// keeping the active release plus `--keep-previous` older versions.
+	#[allow(clippy::doc_markdown)]
+	Prune {
+		/// The local release store directory; defaults to `releases/`.
+		#[arg(long, default_value = "releases")]
+		store: String,
+		/// The channel to prune. Defaults to the flavor's `codepush.channel`
+		/// when a flavor is active, otherwise `production`.
+		#[arg(long)]
+		channel: Option<String>,
+		/// Application platform; native releases use a platform-specific
+		/// channel.
+		#[arg(long)]
+		platform: Option<leptoskit_config::Platform>,
+		/// Number of previous releases to retain for rollback.
+		#[arg(long, default_value_t = 2)]
+		keep_previous: u32,
+		/// Prune hosted CodePush releases on LeptosKit Cloud instead of the
+		/// local store.
+		#[arg(long)]
+		cloud: bool,
+		/// LeptosKit Cloud organization slug (with `--cloud`).
+		#[arg(long)]
+		org: Option<String>,
+		/// LeptosKit Cloud project slug (with `--cloud`).
+		#[arg(long)]
+		project: Option<String>,
+		/// LeptosKit Cloud environment name (with `--cloud`; defaults to `production`).
+		#[arg(long, short = 'e', alias = "env")]
+		environment: Option<String>,
+		/// LeptosKit Cloud origin override (with `--cloud`).
+		#[arg(long, value_name = "URL")]
+		url: Option<String>,
+	},
+}
+
+/// Subcommands for full native desktop auto-updates (macOS, Windows, Linux).
+#[derive(Debug, Subcommand)]
+#[allow(clippy::doc_markdown)]
+pub enum UpdaterCommand {
+	/// Generates an Ed25519 signing keypair for `[updater].public_keys`.
+	Keygen {
+		/// Where to write the secret key; never overwritten.
+		#[arg(long, value_name = "PATH")]
+		out: String,
+	},
+	/// Signs a native desktop artifact, generates `LKD2` binary deltas against
+	/// the previous release, and stages it in a local release store.
+	#[command(disable_version_flag = true)]
+	Release {
+		/// Release SemVer version (defaults to `app.version` in `leptoskit.toml`).
+		#[arg(long)]
+		version: Option<String>,
+		/// Release channel (for example `stable`, `beta`, `canary`).
+		#[arg(long, default_value = "stable")]
+		channel: String,
+		/// Desktop target key (`macos-aarch64`, `macos-x86_64`,
+		/// `macos-universal`, `windows-x86_64`, `windows-aarch64`,
+		/// `linux-x86_64`, `linux-aarch64`). Defaults to the current host.
+		#[arg(long)]
+		target: Option<String>,
+		/// Path to the packaged artifact (`.tar.gz`, `.zip`, `.dmg`, `.exe`,
+		/// `.msi`, `.AppImage`, or standalone executable).
+		#[arg(long, value_name = "FILE")]
+		artifact: String,
+		/// Local release store directory; defaults to `updater-releases/`.
+		#[arg(long, default_value = "updater-releases")]
+		store: String,
+		/// Public feed base URL embedded in the signed manifest.
+		#[arg(long, value_name = "URL")]
+		public_url: Option<String>,
+		/// Derive `--public-url` automatically for LeptosKit Cloud hosting.
+		#[arg(long)]
+		cloud: bool,
+		/// LeptosKit Cloud organization slug (with `--cloud`).
+		#[arg(long)]
+		org: Option<String>,
+		/// LeptosKit Cloud project slug (with `--cloud`).
+		#[arg(long)]
+		project: Option<String>,
+		/// LeptosKit Cloud environment name (with `--cloud`; defaults to `production`).
+		#[arg(long, short = 'e', alias = "env")]
+		environment: Option<String>,
+		/// LeptosKit Cloud origin override (with `--cloud`).
+		#[arg(long, value_name = "URL")]
+		url: Option<String>,
+		/// Optional human-readable release notes shown in update prompts.
+		#[arg(long)]
+		notes: Option<String>,
+		/// Mark the release mandatory so clients download in the background
+		/// and restart into the new version automatically.
+		#[arg(long)]
+		mandatory: bool,
+		/// Optional minimum version; older installations treat this release
+		/// as mandatory.
+		#[arg(long)]
+		minimum_version: Option<String>,
+		/// Staged rollout percentage (`0..=100`).
+		#[arg(long, default_value_t = 100)]
+		rollout: u8,
+		/// File holding the Ed25519 signing key; falls back to
+		/// `LEPTOSKIT_UPDATER_SIGNING_KEY`.
+		#[arg(long, value_name = "PATH")]
+		signing_key: Option<String>,
+		/// Mark the artifact as already signed by the OS toolchain (`codesign`
+		/// / notarization on macOS, Authenticode on Windows).
+		#[arg(long)]
+		os_signed: bool,
+		/// Allow staging an unsigned release (permitted on Linux by default;
+		/// macOS and Windows require signed releases by default).
+		#[arg(long)]
+		allow_unsigned: bool,
+	},
+	/// Publishes a staged native desktop release (signed manifest, artifacts,
+	/// and `LKD2` binary deltas) to LeptosKit Cloud.
+	#[command(disable_version_flag = true)]
+	Publish {
+		/// Local release store directory; defaults to `updater-releases/`.
+		#[arg(long, default_value = "updater-releases")]
+		store: String,
+		/// Release channel to publish.
+		#[arg(long, default_value = "stable")]
+		channel: String,
+		/// Specific version to publish (defaults to the channel's latest).
+		#[arg(long)]
+		version: Option<String>,
+		/// LeptosKit Cloud organization slug.
+		#[arg(long)]
+		org: Option<String>,
+		/// LeptosKit Cloud project slug.
+		#[arg(long)]
+		project: Option<String>,
+		/// LeptosKit Cloud environment name (defaults to `production`).
+		#[arg(long, short = 'e', alias = "env")]
+		environment: Option<String>,
+		/// LeptosKit Cloud origin override.
+		#[arg(long, value_name = "URL")]
+		url: Option<String>,
+	},
+	/// Runs a self-hosted native desktop auto-updater server with HTTP `Range`
+	/// resume and `LKD2` binary delta delivery.
+	Serve {
+		/// Local release store directory; defaults to `updater-releases/`.
+		#[arg(long, default_value = "updater-releases")]
+		store: String,
+		/// Bind address; defaults to `127.0.0.1`.
+		#[arg(long, default_value = "127.0.0.1")]
+		address: String,
+		/// TCP port to listen on; defaults to 4200.
+		#[arg(long, default_value_t = crate::updater::DEFAULT_UPDATER_PORT)]
+		port: u16,
+	},
+	/// Checks a live LeptosKit Cloud or custom update server and verifies the
+	/// manifest signature.
+	#[command(disable_version_flag = true)]
+	Check {
+		/// Feed base URL (defaults to `[updater].server` in `leptoskit.toml`).
+		#[arg(long, value_name = "URL")]
+		server: Option<String>,
+		/// Release channel to query.
+		#[arg(long, default_value = "stable")]
+		channel: String,
+		/// Desktop target key to inspect (defaults to the current host).
+		#[arg(long)]
+		target: Option<String>,
+		/// Installed SemVer version to compare against.
+		#[arg(long)]
+		version: Option<String>,
+		/// Trusted Ed25519 hex public key (defaults to `[updater].public_keys`).
+		#[arg(long)]
+		public_key: Option<String>,
+		/// Allow plaintext HTTP for local development servers.
+		#[arg(long)]
+		allow_http: bool,
+	},
+	/// Cleans up old native desktop releases locally or on LeptosKit Cloud.
+	Prune {
+		/// Local release store directory; defaults to `updater-releases/`.
+		#[arg(long, default_value = "updater-releases")]
+		store: String,
+		/// Release channel to prune.
+		#[arg(long, default_value = "stable")]
+		channel: String,
+		/// Previous versions to retain for rollback.
+		#[arg(long, default_value_t = 2)]
+		keep_previous: u32,
+		/// Prune hosted native releases on LeptosKit Cloud instead of locally.
+		#[arg(long)]
+		cloud: bool,
+		/// LeptosKit Cloud organization slug (with `--cloud`).
+		#[arg(long)]
+		org: Option<String>,
+		/// LeptosKit Cloud project slug (with `--cloud`).
+		#[arg(long)]
+		project: Option<String>,
+		/// LeptosKit Cloud environment name (with `--cloud`; defaults to `production`).
+		#[arg(long, short = 'e', alias = "env")]
+		environment: Option<String>,
+		/// LeptosKit Cloud origin override (with `--cloud`).
+		#[arg(long, value_name = "URL")]
+		url: Option<String>,
+	},
+	/// Adjusts staged rollout percentage or active status for a Cloud release.
+	Rollout {
+		/// Native release UUID returned by `lk updater publish`.
+		#[arg(long)]
+		release_id: String,
+		/// Rollout percentage (`0..=100`).
+		#[arg(long)]
+		percent: u8,
+		/// Optionally activate or deactivate the release.
+		#[arg(long)]
+		active: Option<bool>,
+		/// LeptosKit Cloud organization slug.
+		#[arg(long)]
+		org: Option<String>,
+		/// LeptosKit Cloud project slug.
+		#[arg(long)]
+		project: Option<String>,
+		/// LeptosKit Cloud environment name (defaults to `production`).
+		#[arg(long, short = 'e', alias = "env")]
+		environment: Option<String>,
+		/// LeptosKit Cloud origin override.
+		#[arg(long, value_name = "URL")]
+		url: Option<String>,
+	},
+	/// Inspects or updates automatic old-version cleanup retention on LeptosKit Cloud.
+	Retention {
+		/// Previous CodePush releases retained per `(app, channel)`.
+		#[arg(long)]
+		codepush_keep: Option<u32>,
+		/// Previous native desktop releases retained per channel.
+		#[arg(long)]
+		native_keep: Option<u32>,
+		/// LeptosKit Cloud organization slug.
+		#[arg(long)]
+		org: Option<String>,
+		/// LeptosKit Cloud project slug.
+		#[arg(long)]
+		project: Option<String>,
+		/// LeptosKit Cloud environment name (defaults to `production`).
+		#[arg(long, short = 'e', alias = "env")]
+		environment: Option<String>,
+		/// LeptosKit Cloud origin override.
+		#[arg(long, value_name = "URL")]
+		url: Option<String>,
 	},
 }
 
@@ -922,18 +1236,36 @@ pub fn main() {
 		return;
 	};
 
-	if cli
-		.app_target
-		.as_ref()
-		.is_some_and(|target| std::env::var("LEPTOSKIT_APP_TARGET").ok().as_ref() != Some(target))
-	{
-		if let Err(error) = run(cli) {
-			crate::ui::error(&error);
+	let env_lookup = |key: &str| std::env::var(key).ok();
+	let active_flavor = effective_flavor(&cli, &env_lookup);
 
+	if let Err(error) = refuse_flavor_for_command(&cli.command, active_flavor.as_deref()) {
+		crate::ui::error(&error);
+		std::process::exit(1);
+	}
+
+	let missing_env = match child_env_overrides(&cli, active_flavor.as_deref(), &env_lookup) {
+		Ok(overrides) => overrides,
+		Err(error) => {
+			crate::ui::error(&error);
 			std::process::exit(1);
 		}
+	};
 
-		return;
+	match reexec_with_env(&missing_env) {
+		Ok(Some(code)) => std::process::exit(code),
+		Ok(None) => {}
+		Err(error) => {
+			crate::ui::error(&error);
+			std::process::exit(1);
+		}
+	}
+
+	if std::env::var_os(crate::secrets::RESOLVED).is_none()
+		&& let Some(flavor) = active_flavor.as_deref()
+		&& let Ok((config, _)) = leptoskit_config::LeptoskitConfig::load()
+	{
+		eprintln!("flavor: {flavor} ({})", config.native.package_id);
 	}
 
 	if let Command::Dev { no_secrets, .. } = &cli.command {
@@ -953,22 +1285,165 @@ pub fn main() {
 	}
 }
 
+fn command_refuses_flavor(command: &Command) -> Option<&'static str> {
+	match command {
+		Command::Cloud(_) => Some("cloud"),
+		Command::Infra { .. } => Some("infra"),
+		Command::Deploy(_) => Some("deploy"),
+		Command::Console { .. } => Some("console"),
+		Command::Admin { .. } => Some("admin"),
+		Command::Release { .. } => Some("release"),
+		Command::Verify { .. } => Some("verify"),
+		Command::Workspace { .. } => Some("workspace"),
+		_ => None,
+	}
+}
+
+pub(crate) fn refuse_flavor_for_command(
+	command: &Command,
+	flavor: Option<&str>,
+) -> anyhow::Result<()> {
+	let Some(flavor) = flavor.filter(|name| !name.is_empty()) else {
+		return Ok(());
+	};
+
+	if let Some(name) = command_refuses_flavor(command) {
+		anyhow::bail!(
+			"`leptoskit {name}` does not accept flavor `{flavor}`: flavors are for the app \
+			 people install, not server or remote-build commands. Stage servers with Cloud \
+			 environments (for example `lk cloud deploy -e {flavor}`), and set \
+			 `LEPTOSKIT_FLAVOR={flavor}` on the server at run time if it serves app associations."
+		);
+	}
+
+	Ok(())
+}
+
+fn effective_flavor(cli: &Cli, env_lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+	if let Some(flavor) = &cli.flavor {
+		return Some(flavor.clone());
+	}
+
+	if let Some(flavor) = env_lookup(leptoskit_config::FLAVOR_ENV).filter(|v| !v.is_empty()) {
+		return Some(flavor);
+	}
+
+	if matches!(cli.command, Command::Dev { .. })
+		&& let Ok(root) = leptoskit_config::LeptoskitConfig::find_root()
+		&& let Ok(config) = leptoskit_config::LeptoskitConfig::load_from_with_flavor(&root, None)
+		&& config.flavors.contains_key("dev")
+	{
+		return Some("dev".to_owned());
+	}
+	None
+}
+
+pub(crate) fn child_env_overrides(
+	cli: &Cli,
+	active_flavor: Option<&str>,
+	env_lookup: &dyn Fn(&str) -> Option<String>,
+) -> anyhow::Result<Vec<(String, String)>> {
+	let root = leptoskit_config::LeptoskitConfig::find_root().ok();
+	child_env_overrides_from(cli, active_flavor, root.as_deref(), env_lookup)
+}
+
+pub(crate) fn child_env_overrides_from(
+	cli: &Cli,
+	active_flavor: Option<&str>,
+	root: Option<&Path>,
+	env_lookup: &dyn Fn(&str) -> Option<String>,
+) -> anyhow::Result<Vec<(String, String)>> {
+	let current_target = env_lookup(leptoskit_config::APP_TARGET_ENV);
+	let current_flavor = env_lookup(leptoskit_config::FLAVOR_ENV);
+	let desired_target = cli.app_target.as_deref();
+
+	let mut overrides = Vec::new();
+
+	if let Some(target) = desired_target
+		&& current_target.as_deref() != Some(target)
+	{
+		overrides.push((
+			leptoskit_config::APP_TARGET_ENV.to_owned(),
+			target.to_owned(),
+		));
+	}
+
+	if let Some(flavor) = active_flavor
+		&& current_flavor.as_deref() != Some(flavor)
+	{
+		overrides.push((leptoskit_config::FLAVOR_ENV.to_owned(), flavor.to_owned()));
+	}
+
+	let Some(root) = root else {
+		return Ok(overrides);
+	};
+
+	let loaded = leptoskit_config::LeptoskitConfig::load_from_with_flavor(root, active_flavor);
+
+	let config = match loaded {
+		Ok(config) => config,
+		Err(error) => {
+			if cli.flavor.is_some() || active_flavor.is_some() {
+				return Err(error.into());
+			}
+			return Ok(overrides);
+		}
+	};
+
+	let target_name = desired_target.or(current_target.as_deref());
+
+	let resolved = match config.resolve_target(target_name) {
+		Ok(resolved) => resolved,
+		Err(error) => {
+			if cli.flavor.is_some() || active_flavor.is_some() {
+				return Err(error.into());
+			}
+			return Ok(overrides);
+		}
+	};
+
+	for (key, value) in &resolved.env {
+		if env_lookup(key).is_none() {
+			overrides.push((key.clone(), value.clone()));
+		}
+	}
+
+	Ok(overrides)
+}
+
+fn reexec_with_env(missing_env: &[(String, String)]) -> anyhow::Result<Option<i32>> {
+	if missing_env.is_empty() {
+		return Ok(None);
+	}
+
+	let mut command = std::process::Command::new(std::env::current_exe()?);
+	command.args(std::env::args_os().skip(1));
+
+	for (key, value) in missing_env {
+		command.env(key, value);
+	}
+
+	let status = command.status()?;
+	Ok(Some(status.code().unwrap_or(1)))
+}
+
 /// Runs a parsed command.
 ///
 /// # Errors
 ///
 /// Returns an error when any step of the command fails.
 pub fn run(cli: Cli) -> anyhow::Result<()> {
+	let env_lookup = |key: &str| std::env::var(key).ok();
+	let active_flavor = effective_flavor(&cli, &env_lookup);
+	refuse_flavor_for_command(&cli.command, active_flavor.as_deref())?;
+
 	// Re-exec with a child-only environment. All nested loaders and Cargo
-	// subprocesses then agree on the target without mutating process globals.
-	if let Some(target) = &cli.app_target
-		&& std::env::var("LEPTOSKIT_APP_TARGET").ok().as_ref() != Some(target)
-	{
-		let status = std::process::Command::new(std::env::current_exe()?)
-			.args(std::env::args_os().skip(1))
-			.env("LEPTOSKIT_APP_TARGET", target)
-			.status()?;
-		anyhow::ensure!(status.success(), "target `{target}` command failed");
+	// subprocesses then agree on the target, flavor, and `[env]` without
+	// mutating process globals.
+	let missing_env = child_env_overrides(&cli, active_flavor.as_deref(), &env_lookup)?;
+
+	if let Some(code) = reexec_with_env(&missing_env)? {
+		anyhow::ensure!(code == 0, "command exited with status {code}");
 
 		return Ok(());
 	}
@@ -1033,6 +1508,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			cloud,
 		} => run(Cli {
 			app_target: None,
+			flavor: None,
 			command: Command::Generate {
 				kind: GenerateCommand::App {
 					path,
@@ -1058,6 +1534,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			devices,
 			no_devtools,
 			devtools_port,
+			led,
 			studio,
 			timings,
 			expose_guests,
@@ -1070,11 +1547,13 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 				devices: &devices,
 				no_devtools,
 				devtools_port,
+				led: &led,
 				studio,
 				expose_guests,
 				browser,
 			})
 		}
+		Command::Review(arguments) => crate::review::run(&arguments),
 		Command::Game { command } => crate::game::run(command),
 		Command::Build {
 			release,
@@ -1097,26 +1576,30 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Auth { command } => crate::auth_command::run(command),
 		Command::Release { command } => crate::release::run(command),
 		Command::Codepush { command } => codepush::run(command),
+		Command::Updater { command } => crate::updater::run(command),
 		Command::Doctor { all } => doctor::run(all),
 		Command::Budgets => crate::budgets::run(),
 		Command::Workspace { command } => crate::workspace::run(command),
 
-		Command::Format(args) => match leptoskit_fmt::cli::execute(&args) {
-			Outcome::Formatted => Ok(()),
-			Outcome::WouldFormat(files) => {
-				anyhow::bail!(
-					"{files} file(s) would be reformatted; run `{} format`",
-					invoked_name()
-				)
-			}
-			Outcome::Failed => anyhow::bail!("formatting failed"),
-		},
-
+		Command::Format(args) => format(&args),
 		Command::Lint(args) => crate::lint::run(&args),
 		Command::Completions { shell } => {
 			completions(shell);
 			Ok(())
 		}
+	}
+}
+
+fn format(args: &leptoskit_fmt::cli::FormatArgs) -> anyhow::Result<()> {
+	match leptoskit_fmt::cli::execute(args) {
+		Outcome::Formatted => Ok(()),
+		Outcome::WouldFormat(files) => {
+			anyhow::bail!(
+				"{files} file(s) would be reformatted; run `{} format`",
+				invoked_name()
+			)
+		}
+		Outcome::Failed => anyhow::bail!("formatting failed"),
 	}
 }
 
@@ -1233,3 +1716,109 @@ pub fn invoked_name() -> &'static str {
 pub const REBUILD_DEBOUNCE: Duration = Duration::from_millis(150);
 
 use clap::CommandFactory;
+
+#[cfg(test)]
+mod flavor_tests {
+	use super::*;
+
+	#[test]
+	fn flavour_alias_parses_as_flavor() {
+		let cli = Cli::try_parse_from(["leptoskit", "--flavour", "staging", "targets"]).unwrap();
+		assert_eq!(cli.flavor.as_deref(), Some("staging"));
+	}
+
+	#[test]
+	fn refuses_server_and_remote_commands_by_flag_and_env() {
+		let refused_args: [&[&str]; 8] = [
+			&["leptoskit", "cloud", "status"],
+			&["leptoskit", "infra", "graph"],
+			&["leptoskit", "deploy"],
+			&["leptoskit", "console", "serve", "--project", "."],
+			&["leptoskit", "admin", "serve"],
+			&[
+				"leptoskit",
+				"release",
+				"evidence",
+				"--input",
+				"release.json",
+				"--data",
+				"data.json",
+				"--out",
+				"out",
+			],
+			&["leptoskit", "verify", "keygen", "--out", "key.pem"],
+			&["leptoskit", "workspace", "check"],
+		];
+
+		for args in refused_args {
+			// By flag
+			let mut with_flag = vec![args[0], "--flavor", "staging"];
+			with_flag.extend_from_slice(&args[1..]);
+			let cli = Cli::try_parse_from(&with_flag).unwrap();
+			let err = refuse_flavor_for_command(&cli.command, cli.flavor.as_deref())
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("staging"), "{err}");
+			assert!(err.contains("LEPTOSKIT_FLAVOR"), "{err}");
+
+			// By environment variable
+			let cli = Cli::try_parse_from(args).unwrap();
+			let err = refuse_flavor_for_command(&cli.command, Some("staging"))
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("staging"), "{err}");
+			assert!(err.contains("LEPTOSKIT_FLAVOR"), "{err}");
+		}
+
+		// Allowed command succeeds.
+		let build = Cli::try_parse_from(["leptoskit", "--flavor", "staging", "build"]).unwrap();
+		assert!(refuse_flavor_for_command(&build.command, build.flavor.as_deref()).is_ok());
+	}
+
+	#[test]
+	fn child_env_overrides_respects_existing_env_and_is_idempotent() {
+		let temp = tempfile::tempdir().unwrap();
+		std::fs::write(
+			temp.path().join("leptoskit.toml"),
+			r#"
+[app]
+name = "water"
+
+[env]
+API_URL = "https://water.example"
+LOG_LEVEL = "info"
+
+[flavors.staging]
+env.API_URL = "https://staging.water.example"
+"#,
+		)
+		.unwrap();
+
+		let cli = Cli::try_parse_from(["leptoskit", "--flavor", "staging", "targets"]).unwrap();
+
+		let result =
+			child_env_overrides_from(&cli, Some("staging"), Some(temp.path()), &|key| match key {
+				"LOG_LEVEL" => Some("debug".to_owned()),
+				_ => None,
+			});
+
+		let second =
+			child_env_overrides_from(&cli, Some("staging"), Some(temp.path()), &|key| match key {
+				"LEPTOSKIT_FLAVOR" => Some("staging".to_owned()),
+				"API_URL" => Some("https://staging.water.example".to_owned()),
+				"LOG_LEVEL" => Some("debug".to_owned()),
+				_ => None,
+			});
+
+		let overrides = result.unwrap();
+		assert!(overrides.contains(&("LEPTOSKIT_FLAVOR".to_owned(), "staging".to_owned())));
+		assert!(overrides.contains(&(
+			"API_URL".to_owned(),
+			"https://staging.water.example".to_owned()
+		)));
+		// Already set env var wins and is not overridden.
+		assert!(!overrides.iter().any(|(k, _)| k == "LOG_LEVEL"));
+		// Second pass finds nothing to do.
+		assert!(second.unwrap().is_empty());
+	}
+}

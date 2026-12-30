@@ -79,7 +79,7 @@ VOLUME /data
 # These secrets come from the environment when the container starts, never
 # from this file:
 #   AUTH_ENCRYPTION_KEYS
-USER app
+USER 10001:10001
 EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
   CMD ["curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:3000/healthz"]

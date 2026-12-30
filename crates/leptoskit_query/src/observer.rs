@@ -41,6 +41,7 @@ use crate::query::ObserverEntry;
 use crate::query::Query;
 use crate::query::QueryCells;
 use crate::query::QueryInfo;
+use crate::query::is_stale_state;
 use crate::scope::QueryData;
 use crate::scope::QueryError;
 use crate::scope::QueryKey;
@@ -290,6 +291,13 @@ where
 		let left = self.registration.lock().take();
 		drop(left);
 
+		if !matches!(
+			self.placeholder,
+			Placeholder::KeepPrevious | Placeholder::Compute(_)
+		) {
+			return;
+		}
+
 		let Some(previous) = previous else {
 			return;
 		};
@@ -535,6 +543,7 @@ where
 	// ---- reading -----------------------------------------------------------
 	fn with_query<R>(&self, read: impl FnOnce(Option<&Access<T, E>>) -> R) -> R {
 		let query = self.current.get();
+
 		if let Some(query) = &query {
 			Self::hold_suspense(query);
 		}
@@ -544,6 +553,12 @@ where
 
 	fn own_data(&self) -> Option<T> {
 		self.with_query(|query| query.and_then(|query| query.signals().data.get()))
+	}
+
+	fn has_own_data(&self) -> bool {
+		self.with_query(|query| {
+			query.is_some_and(|query| query.signals().data.with(Option::is_some))
+		})
 	}
 
 	fn placeholder_data(&self) -> Option<T> {
@@ -557,14 +572,48 @@ where
 		}
 	}
 
+	fn has_placeholder_data(&self) -> bool {
+		match &self.placeholder {
+			Placeholder::None => false,
+			Placeholder::KeepPrevious => self.previous_data.with(Option::is_some),
+			Placeholder::Value(_) => true,
+			Placeholder::Compute(compute) => self
+				.previous_data
+				.with(|previous| compute(previous.as_ref()).is_some()),
+		}
+	}
+
+	fn with_placeholder_data<R>(&self, read: impl FnOnce(&T) -> R) -> Option<R> {
+		match &self.placeholder {
+			Placeholder::None => None,
+			Placeholder::KeepPrevious => self
+				.previous_data
+				.with(|previous| previous.as_ref().map(read)),
+			Placeholder::Value(value) => Some(read(value)),
+			Placeholder::Compute(compute) => {
+				let computed = self
+					.previous_data
+					.with(|previous| compute(previous.as_ref()));
+				computed.as_ref().map(read)
+			}
+		}
+	}
+
 	pub(crate) fn data(&self) -> Option<T> {
 		self.own_data().or_else(|| self.placeholder_data())
 	}
 
 	pub(crate) fn with_data<R>(&self, read: impl FnOnce(&T) -> R) -> Option<R> {
-		self.with_query(|query| {
-			query.and_then(|query| query.signals().data.with(|data| data.as_ref().map(read)))
-		})
+		match self.with_query(|query| match query {
+			Some(query) => query.signals().data.with(|data| match data.as_ref() {
+				Some(data) => Ok(read(data)),
+				None => Err(read),
+			}),
+			None => Err(read),
+		}) {
+			Ok(value) => Some(value),
+			Err(read) => self.with_placeholder_data(read),
+		}
 	}
 
 	pub(crate) fn error(&self) -> Option<E> {
@@ -572,7 +621,12 @@ where
 	}
 
 	pub(crate) fn status(&self) -> QueryStatus {
-		status_of(self.data().is_some(), self.error().is_some())
+		self.with_query(|query| {
+			let has_own = query.is_some_and(|query| query.signals().data.with(Option::is_some));
+			let has_data = has_own || self.has_placeholder_data();
+			let has_error = query.is_some_and(|query| query.signals().error.with(Option::is_some));
+			status_of(has_data, has_error)
+		})
 	}
 
 	pub(crate) fn fetch_status(&self) -> FetchStatus {
@@ -600,7 +654,7 @@ where
 	}
 
 	pub(crate) fn is_placeholder_data(&self) -> bool {
-		self.own_data().is_none() && self.placeholder_data().is_some()
+		!self.has_own_data() && self.has_placeholder_data()
 	}
 
 	pub(crate) fn is_stale(&self) -> bool {
@@ -617,26 +671,48 @@ where
 	}
 
 	pub(crate) fn get(&self) -> QueryResult<T, E> {
-		let own = self.own_data();
-		let placeholder = if own.is_none() {
-			self.placeholder_data()
-		} else {
-			None
-		};
+		self.with_query(|query| {
+			let own = query.and_then(|query| query.signals().data.get());
+			let placeholder = if own.is_none() {
+				self.placeholder_data()
+			} else {
+				None
+			};
+			let is_placeholder_data = own.is_none() && placeholder.is_some();
 
-		QueryResult {
-			is_placeholder_data: own.is_none() && placeholder.is_some(),
-			state: QueryState {
-				data: own.or(placeholder),
-				error: self.error(),
-				fetch_status: self.fetch_status(),
-				failure_reason: self.failure_reason(),
-				meta: self.meta(),
-			},
-			is_stale: self.is_stale(),
-			is_enabled: self.is_enabled(),
-			is_fetched_after_mount: self.is_fetched_after_mount(),
-		}
+			let (error, fetch_status, failure_reason, meta, is_stale) = match query {
+				Some(query) => {
+					let signals = query.signals();
+					let error = signals.error.get();
+					let fetch_status = signals.fetch_status.get();
+					let failure_reason = signals.failure_reason.get();
+					let meta = signals.meta.get();
+					let stale_time = self.effective_options(query).stale_time;
+					let is_stale = is_stale_state(own.is_some(), meta, stale_time);
+					(error, fetch_status, failure_reason, meta, is_stale)
+				}
+				None => (None, FetchStatus::Idle, None, QueryMeta::default(), true),
+			};
+
+			let (bound_data, bound_error) = self.bound_counts.get();
+			let is_fetched_after_mount =
+				meta.data_update_count > bound_data || meta.error_update_count > bound_error;
+			let is_enabled = query.is_some() && (self.enabled)();
+
+			QueryResult {
+				is_placeholder_data,
+				state: QueryState {
+					data: own.or(placeholder),
+					error,
+					fetch_status,
+					failure_reason,
+					meta,
+				},
+				is_stale,
+				is_enabled,
+				is_fetched_after_mount,
+			}
+		})
 	}
 
 	// ---- acting ------------------------------------------------------------
@@ -737,6 +813,7 @@ mod tests {
 		let weak = Arc::downgrade(&observer);
 		observer.fetch_after_hydration(&query);
 		drop(observer);
+
 		assert!(
 			weak.upgrade().is_none(),
 			"a deferred mount must not retain its observer"

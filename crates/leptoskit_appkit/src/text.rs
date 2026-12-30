@@ -93,14 +93,19 @@ pub(crate) fn ns_color(color: Color) -> Retained<NSColor> {
 
 /// Resolves logical alignment against the node's layout direction.
 pub(crate) fn ns_alignment(style: TextStyle) -> NSTextAlignment {
-	match (style.text_align, style.direction) {
-		(TextAlign::Start, Direction::Ltr) | (TextAlign::End, Direction::Rtl) => {
-			NSTextAlignment::Left
-		}
+	match (style.text_align, style.direction.is_rtl()) {
+		(TextAlign::Start, false) | (TextAlign::End, true) => NSTextAlignment::Left,
 		(TextAlign::Center, _) => NSTextAlignment::Center,
-		(TextAlign::End, Direction::Ltr) | (TextAlign::Start, Direction::Rtl) => {
-			NSTextAlignment::Right
-		}
+		(TextAlign::End, false) | (TextAlign::Start, true) => NSTextAlignment::Right,
+	}
+}
+
+/// The base direction AppKit orders a paragraph's mixed text in.
+pub(crate) const fn ns_writing_direction(direction: Direction) -> NSWritingDirection {
+	if direction.is_rtl() {
+		NSWritingDirection::RightToLeft
+	} else {
+		NSWritingDirection::LeftToRight
 	}
 }
 
@@ -120,10 +125,7 @@ pub(crate) fn attributed_string(
 	let font = font(style);
 	let paragraph = NSMutableParagraphStyle::new();
 	paragraph.setAlignment(ns_alignment(style));
-	paragraph.setBaseWritingDirection(match style.direction {
-		Direction::Ltr => NSWritingDirection::LeftToRight,
-		Direction::Rtl => NSWritingDirection::RightToLeft,
-	});
+	paragraph.setBaseWritingDirection(ns_writing_direction(style.direction));
 
 	paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
 

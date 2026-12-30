@@ -48,6 +48,7 @@ mod direct_ser;
 pub mod error;
 pub mod limits;
 pub mod lz4;
+
 pub mod schema;
 pub mod ser;
 pub mod value;
@@ -55,6 +56,7 @@ pub mod varint;
 
 pub use codec::CONTENT_TYPE;
 pub use codec::Compression;
+pub use codec::DEFAULT_SCHEMA_CACHE_ENTRIES;
 pub use codec::DecodedFrame;
 pub use codec::LIVE_SUBPROTOCOL;
 pub use codec::MAGIC;

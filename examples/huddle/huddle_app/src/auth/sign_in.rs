@@ -186,12 +186,14 @@ impl SignIn {
 
 		let step = match session {
 			Some(Some(_)) => self.signed_in(),
+
 			Some(None) => match (self.second.get(), self.sent_to.get(), self.outcome.get()) {
 				(Some(prompt), ..) => self.second_step(&prompt),
 				(None, Some(email), _) => self.code_step(&email),
 				(None, None, Some(ProviderOutcome::EmailInUse)) => self.email_in_use(),
 				(None, None, _) => self.email_step(),
 			},
+
 			None => match self.session.error().filter(|_| self.mounted.get()) {
 				Some(error) => self.unreachable(&error),
 				None => Status("Checking whether you're signed in…").class("text-slate-300"),
@@ -238,7 +240,7 @@ impl SignIn {
 					// Offers saved passkeys in the field's suggestions.
 					.autocomplete("username webauthn")
 					.placeholder("you@example.com")
-					.value(email.get_untracked())
+					.value(email.get())
 					.on_change(move |text| email.set(text.to_owned()))
 					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
 			)
@@ -414,7 +416,7 @@ impl SignIn {
 					.aria_label("Code")
 					.aria_required(true)
 					.placeholder("ABCD-EFGH")
-					.value(code.get_untracked())
+					.value(code.get())
 					.on_change(move |text| code.set(text.to_owned()))
 					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
 			)
@@ -477,7 +479,7 @@ impl SignIn {
 					.aria_label("Authenticator or recovery code")
 					.aria_required(true)
 					.placeholder("123456")
-					.value(code.get_untracked())
+					.value(code.get())
 					.on_change(move |text| code.set(text.to_owned()))
 					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
 			)
@@ -897,7 +899,6 @@ mod tests {
 	// private signals, so these tests drive the same screen the app mounts
 	// from this module. They share the binary with the room's tokio test, so
 	// they run on the same executor instead of installing their own.
-
 	use leptoskit::query::QueryClient;
 	use leptoskit::query::QueryDefaults;
 	use leptoskit::query::RetryPolicy;

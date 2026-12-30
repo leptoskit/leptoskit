@@ -238,9 +238,11 @@ pub(crate) async fn attach_domain(
 	// Reject hostnames under any registered cluster's multi-cluster
 	// `ingress_domain` even when that domain sits outside `apps_domain`.
 	let clusters = crate::tables::Cluster::query().all(cx.tx()).await?;
+
 	for cluster in clusters {
 		if let Some(domain) = cluster.facts.0.ingress_domain.as_deref() {
 			let domain = domain.to_ascii_lowercase();
+
 			if at_or_under(hostname, &domain) {
 				return Err(invalid(format!(
 					"`{hostname}` is under `{domain}`, which is the cloud's own"
@@ -248,6 +250,7 @@ pub(crate) async fn attach_domain(
 			}
 		}
 	}
+
 	let target = target(cx.tx(), environment_id).await?;
 	let rows = Domain::query()
 		.filter(|row| row.environment_id.eq(environment_id))

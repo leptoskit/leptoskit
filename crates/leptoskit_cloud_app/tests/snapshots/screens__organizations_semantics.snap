@@ -1,37 +1,48 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 563
 expression: desktop.semantics()
 ---
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  link "LeptosKit Cloud: your projects"
+  link "Account"
+  status "" live=polite atomic
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account"
-navigation "Console"
-  text "ana"
-  button "Switch organisation" [current=page]
-  textbox "Filter projects"
-  button "Projects"
-  button "New project"
-  button "Billing"
-  button "Organisation settings"
+  link "Your account"
+navigation "Console: ana"
+  link "Your organisations" [current=page]
+  link "Projects"
+  link "New project"
+  group "Personal account"
+    link "Billing"
+    link "Settings for ana"
 main
-  heading(1) "Organisations"
-  button "Create an organisation"
+  heading(1) "Your organisations"
+  button "New organisation"
   list "Your organisations"
     listitem
-      button "ana: projects"
-      text "/ana"
-      text "Owner"
-      text "Hobby"
-      text "Personal"
+      link "ana: projects"
+      text "Address: /ana"
+      list
+        listitem
+          text "Current"
+        listitem
+          text "Personal"
+        listitem
+          text "Owner"
+        listitem
+          text "Hobby plan"
     listitem
-      button "Acme: projects"
-      text "/acme"
-      text "Developer"
-      text "Hobby"
+      link "Acme: projects"
+      text "Address: /acme"
+      list
+        listitem
+          text "Developer"
+        listitem
+          text "Hobby plan"
 navigation "Sections"
-  button "Apps"
-  button "You" [current=page]
+  link "Projects"
+  link "Billing"
+  link "Settings for ana"
+  link "Account" [current=location]

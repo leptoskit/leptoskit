@@ -88,6 +88,7 @@ impl<T> ReactiveCell<T> {
 			if !should_replace(&guard) {
 				return;
 			}
+
 			mem::replace(&mut *guard, value)
 		};
 		drop(previous);
@@ -105,6 +106,7 @@ impl<T> ReactiveCell<T> {
 			if *guard == value {
 				return None;
 			}
+
 			mem::replace(&mut *guard, value)
 		};
 		self.trigger.notify();

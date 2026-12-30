@@ -102,6 +102,7 @@ mod idp;
 mod layout;
 mod marks;
 mod merge;
+
 mod messages;
 pub mod operator;
 mod organizations;
@@ -132,6 +133,7 @@ pub use messages::English;
 pub use messages::Messages;
 pub use messages::SetupPart;
 pub use messages::provide_messages;
+pub use messages::seconds_in_words;
 pub use messages::sentence;
 pub use messages::use_messages;
 pub use organizations::JoinOrganization;

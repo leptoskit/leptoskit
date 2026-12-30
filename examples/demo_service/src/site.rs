@@ -79,7 +79,7 @@ use crate::visitors::seconds_until_next_midnight;
 /// The faces the admin draws with, served from this site so a page never
 /// reaches another origin for them.
 const SKETCH_FONT: &[u8] =
-	include_bytes!("../../../crates/leptoskit_admin/assets/fonts/SkribbleNotoSketch-Latin.woff2");
+	include_bytes!("../../../crates/leptoskit_admin/assets/fonts/SkribbleNoto-Latin.woff2");
 const MONO_FONT: &[u8] =
 	include_bytes!("../../../crates/leptoskit_admin/assets/fonts/SkribbleMonoPlayful-Latin.woff2");
 

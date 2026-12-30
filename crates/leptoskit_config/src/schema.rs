@@ -32,7 +32,54 @@ pub fn configuration(id: &str) -> Schema {
 			}
 		}
 	}]);
+	definitions["UpdaterConfig"]["allOf"] = serde_json::json!([{
+		"if": {
+			"required": ["enabled", "provider"],
+			"properties": {
+				"enabled": { "const": true },
+				"provider": { "const": "custom" }
+			}
+		},
+		"then": {
+			"required": ["server"],
+			"properties": {
+				"server": { "pattern": "\\S" }
+			}
+		}
+	}]);
+	// Only target overrides require a native track. Root policies retain
+	// their existing opt-in and legacy channel semantics.
+	definitions["TargetConfig"]["allOf"] = serde_json::json!([{
+		"if": {
+			"required": ["codepush"],
+			"properties": { "codepush": {
+				"type": "object",
+				"anyOf": [
+					{ "required": ["enabled"], "properties": { "enabled": { "const": true } } },
+					{ "required": ["native_track"], "properties": { "native_track": { "type": "object" } } }
+				]
+			} }
+		},
+		"then": {
+			"required": ["platform"],
+			"properties": { "codepush": {
+				"required": ["native_track"],
+				"properties": { "native_track": { "type": "object" } }
+			} },
+			"anyOf": [
+				{ "properties": {
+					"platform": { "enum": ["ios", "android", "macos", "linux", "windows"] },
+					"codepush": { "properties": { "native_track": { "properties": { "distribution": { "const": "internal" } } } } }
+				} },
+				{ "properties": {
+					"platform": { "enum": ["android", "macos", "linux", "windows"] },
+					"codepush": { "properties": { "native_track": { "properties": { "distribution": { "const": "direct" } } } } }
+				} }
+			]
+		}
+	}]);
 	let target = &mut definitions["RpcTarget"];
+
 	target["required"] = serde_json::json!(["language"]);
 	target["properties"]["language"]["enum"] = serde_json::json!(RPC_TARGETS);
 
@@ -106,4 +153,12 @@ pub(crate) fn plugin_options(_: &mut schemars::SchemaGenerator) -> Schema {
 
 pub(crate) fn version(_: &mut schemars::SchemaGenerator) -> Schema {
 	schemars::json_schema!({ "type": "integer", "const": SCHEMA_VERSION })
+}
+
+pub(crate) fn flavors(_: &mut schemars::SchemaGenerator) -> Schema {
+	schemars::json_schema!({
+		"type": "object",
+		"propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+		"additionalProperties": { "$ref": "#" }
+	})
 }

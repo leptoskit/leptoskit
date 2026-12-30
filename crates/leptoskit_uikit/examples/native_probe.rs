@@ -16,6 +16,8 @@ mod probe {
 	use std::sync::Arc;
 	use std::sync::atomic::AtomicBool;
 	use std::sync::atomic::Ordering;
+	use std::time::Duration;
+	use std::time::Instant;
 
 	use leptoskit_native::Color;
 	use leptoskit_native::Drawing;
@@ -32,12 +34,14 @@ mod probe {
 	use leptoskit_native::Progress;
 	use leptoskit_native::ProgressValue;
 	use leptoskit_native::RadioGroup;
+	use leptoskit_native::Role;
 	use leptoskit_native::SliderState;
 	use leptoskit_native::Stroke;
 	use leptoskit_native::StrokeScaling;
 	use leptoskit_native::TextAlign;
 	use leptoskit_native::TextMeasurer;
 	use leptoskit_native::TextStyle;
+	use leptoskit_native::Tristate;
 	use leptoskit_native::VectorPath;
 	use leptoskit_native::VectorScaling;
 	use leptoskit_native::ViewBox;
@@ -63,10 +67,13 @@ mod probe {
 	use objc2_core_foundation::CGRect;
 	use objc2_core_foundation::CGSize;
 	use objc2_core_graphics::CGPath;
+	use objc2_foundation::NSDate;
 	use objc2_foundation::NSHomeDirectory;
 	use objc2_foundation::NSNumber;
 	use objc2_foundation::NSObjectNSDelayedPerforming;
 	use objc2_foundation::NSObjectNSKeyValueCoding;
+	use objc2_foundation::NSRunLoop;
+	use objc2_foundation::NSSet;
 	use objc2_foundation::NSString;
 	use objc2_foundation::NSURL;
 	use objc2_quartz_core::CAShapeLayer;
@@ -75,23 +82,31 @@ mod probe {
 	use objc2_quartz_core::kCALineCapRound;
 	use objc2_ui_kit::NSObjectUIAccessibility;
 	use objc2_ui_kit::NSObjectUIAccessibilityAction;
+	use objc2_ui_kit::UIAccessibilityTraitButton;
 	use objc2_ui_kit::UIAccessibilityTraitImage;
+	use objc2_ui_kit::UIAccessibilityTraitLink;
+	use objc2_ui_kit::UIAccessibilityTraitNotEnabled;
 	use objc2_ui_kit::UIActivityIndicatorView;
 	use objc2_ui_kit::UIApplication;
 	use objc2_ui_kit::UIButton;
 	use objc2_ui_kit::UIControlEvents;
 	use objc2_ui_kit::UICoordinateSpace;
+	use objc2_ui_kit::UIEvent;
 	use objc2_ui_kit::UIImageView;
 	use objc2_ui_kit::UIKeyInput;
 	use objc2_ui_kit::UILabel;
+	use objc2_ui_kit::UIPopoverPresentationController;
 	use objc2_ui_kit::UIProgressView;
 	use objc2_ui_kit::UIScrollView;
 	use objc2_ui_kit::UISlider;
 	use objc2_ui_kit::UISwitch;
 	use objc2_ui_kit::UITextContentTypeNewPassword;
 	use objc2_ui_kit::UITextField;
+	use objc2_ui_kit::UITextInput;
+	use objc2_ui_kit::UITouch;
 	use objc2_ui_kit::UIUserInterfaceStyle;
 	use objc2_ui_kit::UIView;
+	use objc2_ui_kit::UIViewController;
 	use objc2_ui_kit::UIWindow;
 
 	type Surface = Rc<RefCell<NativeSurface<UIKitBackend>>>;
@@ -503,6 +518,7 @@ mod probe {
 		passed.push(checks.disabled_and_hidden().into());
 		passed.push(checks.button_press_phases().into());
 		passed.push(checks.scrolling_and_hit_testing().into());
+		passed.push(checks.pressable_semantics().into());
 
 		passed.push(checks.animations().into());
 		passed.push(checks.appearance().into());
@@ -536,8 +552,8 @@ mod probe {
 		);
 		overlays(window, mtm);
 		passed.push(
-			"PASS\tmodals present as sheets and popovers from their anchors, and ask before \
-			 closing"
+			"PASS\tmodals present as sheets and popovers from their anchors, ask before closing, \
+			 wait for each other, and give focus back"
 				.into(),
 		);
 		assert!(surface.borrow().backend().mount(root, &controller));
@@ -608,12 +624,37 @@ mod probe {
 			let label = &*self.label;
 			let image = &*self.image;
 			let scroll = &*self.scroll;
+			let mtm = self.mtm;
 			assert!(label.window().is_some());
 			assert!(image.image().is_some(), "packaged resource loads");
 			modify(surface, "image", |props| {
 				props.source = Some("resource://probe-image.bmp".into());
 			});
 			assert!(image.image().is_some(), "gallery BMP decodes in UIKit");
+			let reads_as = |name: Option<&str>, role: Option<Role>| {
+				modify(surface, "image", |props| {
+					props.accessibility_label = name.map(str::to_owned);
+					props.aria_mut().role = role;
+				});
+
+				(
+					image.isAccessibilityElement(mtm),
+					image.accessibilityTraits(mtm),
+				)
+			};
+			// SAFETY: UIKit exports these immutable trait bit flags.
+			let (picture, link) = unsafe { (UIAccessibilityTraitImage, UIAccessibilityTraitLink) };
+			assert_eq!(
+				reads_as(Some("A lake"), None),
+				(true, picture),
+				"a named picture reads as an image"
+			);
+			assert_eq!(
+				reads_as(Some("Lake photos"), Some(Role::Link)),
+				(true, link),
+				"a picture reads as the role the app gives it"
+			);
+			assert!(!reads_as(None, None).0, "an unnamed picture is decorative");
 
 			let local_image = format!("{}/Documents/a local image.png", NSHomeDirectory());
 			std::fs::write(&local_image, include_bytes!("../probe/probe-image.png"))
@@ -889,6 +930,35 @@ mod probe {
 			"PASS\tf64 slider grids survive normalized UIKit coordinates and accessibility steps"
 		}
 
+		/// The caret stays at the text being typed when the app replaces it.
+		fn caret_stays(&self) {
+			let input = &*self.input;
+			let start = input.beginningOfDocument();
+			let place = input
+				.positionFromPosition_offset(&start, 6)
+				.expect("a place behind the first word");
+			let range = input.textRangeFromPosition_toPosition(&place, &place);
+			input.setSelectedTextRange(range.as_deref());
+
+			for (text, caret) in [
+				("Our shared editable text", 10),
+				("Shared editable text", 6),
+			] {
+				modify(self.surface, "input", |props| {
+					props.value = Some(text.into());
+				});
+				let selected = input.selectedTextRange().expect("a caret");
+				assert_eq!(
+					input.offsetFromPosition_toPosition(
+						&input.beginningOfDocument(),
+						&selected.end()
+					),
+					caret,
+					"the caret stays behind the word being typed in {text:?}"
+				);
+			}
+		}
+
 		fn editors(&self) -> &'static str {
 			let surface = self.surface;
 			let events = &self.events;
@@ -983,6 +1053,7 @@ mod probe {
 				input.text().expect("rejected native key input").to_string(),
 				"Shared editable text"
 			);
+			self.caret_stays();
 			let delegate = input.delegate().expect("native text delegate");
 			// SAFETY: The delegate conforms to UITextFieldDelegate and this
 			// field is live.
@@ -1154,6 +1225,66 @@ mod probe {
 			});
 			assert!(!button.accessibilityViewIsModal(mtm));
 			"PASS\tnative scrolling accessibility activation, composed hit testing, and modal reset"
+		}
+
+		/// `VoiceOver` finds a pressable as one control, and one with the switch
+		/// role exactly as it finds `UISwitch`.
+		fn pressable_semantics(&self) -> &'static str {
+			let mtm = self.mtm;
+			let pressable = &*self.pressable;
+			let value = |view: &UIView| view.accessibilityValue(mtm).map(|value| value.to_string());
+			// SAFETY: UIKit exports these immutable trait bit flags.
+			let (button, not_enabled) =
+				unsafe { (UIAccessibilityTraitButton, UIAccessibilityTraitNotEnabled) };
+
+			assert!(pressable.isAccessibilityElement(mtm));
+			assert_eq!(pressable.accessibilityTraits(mtm), button);
+			assert_eq!(
+				pressable
+					.accessibilityLabel(mtm)
+					.map(|label| label.to_string()),
+				Some("pressable".to_owned())
+			);
+
+			let native = UISwitch::new(mtm);
+
+			for (checked, on) in [
+				(Some(Tristate::True), true),
+				(Some(Tristate::False), false),
+				(None, false),
+			] {
+				modify(self.surface, "pressable", |props| {
+					props.aria_mut().role = Some(Role::Switch);
+					props.aria_mut().checked = checked;
+				});
+				native.setOn(on);
+				assert_eq!(
+					pressable.accessibilityTraits(mtm),
+					native.accessibilityTraits(mtm)
+				);
+				assert_eq!(value(pressable), value(&native));
+				assert!(pressable.accessibilityActivate(mtm));
+			}
+
+			modify(self.surface, "pressable", |props| {
+				props.aria_mut().role = None;
+				props.aria_mut().checked = None;
+				props.enabled = Some(false);
+			});
+			assert_eq!(pressable.accessibilityTraits(mtm), button | not_enabled);
+			assert_eq!(value(pressable), None);
+
+			modify(self.surface, "pressable", |props| {
+				props.enabled = None;
+				props.aria_mut().hidden = Some(true);
+			});
+			assert!(!pressable.isAccessibilityElement(mtm));
+			modify(self.surface, "pressable", |props| {
+				props.aria_mut().hidden = None;
+			});
+			assert!(pressable.isAccessibilityElement(mtm));
+			assert_eq!(pressable.accessibilityTraits(mtm), button);
+			"PASS\tpressables are one named button, and switches match UISwitch"
 		}
 
 		fn animations(&self) -> &'static str {
@@ -1624,13 +1755,16 @@ mod probe {
 		use leptoskit_native::components::View;
 
 		View()
-			.class("w-full h-full")
+			.class("w-full h-full justify-center")
 			.child(Button("Menu").id("menu").class("w-20 h-10"))
 			.child(
 				Modal(confirming).class("bg-black").child(
-					View()
-						.class("w-64 h-32")
-						.child(TextInput().id("reason").class("w-48 h-8")),
+					View().class("w-64 h-32").child(
+						TextInput()
+							.id("reason")
+							.aria_label("Reason")
+							.class("w-48 h-8"),
+					),
 				),
 			)
 			.child(
@@ -1641,6 +1775,53 @@ mod probe {
 			.child(Element::text("After").class("h-5"))
 	}
 
+	/// Lets the run loop turn until `done` holds, for five seconds at most.
+	/// UIKit finishes showing an overlay and taking it down on a later turn,
+	/// even without animation.
+	fn settle(done: impl Fn() -> bool) {
+		let deadline = Instant::now() + Duration::from_secs(5);
+
+		while !done() && Instant::now() < deadline {
+			NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.01));
+		}
+	}
+
+	/// UIKit asks whether a popover may close when a finger comes down
+	/// outside it, and also when assistive technology reads the screen.
+	fn popover_closes_on_outside_touch(
+		presentation: &UIPopoverPresentationController,
+		window: &UIWindow,
+		events: &RefCell<Vec<(NodeId, NativeEvent)>>,
+		popover: NodeId,
+	) {
+		let delegate = presentation.delegate().expect("popover delegate");
+		// SAFETY: The delegate implements this method, as its presentation
+		// asks it to.
+		let asked =
+			|| unsafe { msg_send![&*delegate, presentationControllerShouldDismiss: presentation] };
+		let closes: bool = asked();
+		assert!(!closes, "the app closes a popover, not UIKit");
+		assert!(
+			events.borrow().is_empty(),
+			"assistive technology reading the screen does not ask to close a popover"
+		);
+
+		let mtm = presentation.mtm();
+		let touches = NSSet::from_retained_slice(&[UITouch::new(mtm)]);
+		let recognizer = window
+			.gestureRecognizers()
+			.and_then(|recognizers| recognizers.lastObject())
+			.expect("a recognizer for touches outside");
+		recognizer.touchesBegan_withEvent(&touches, &UIEvent::new(mtm));
+		let closes: bool = asked();
+		assert!(!closes, "the app closes a popover, not UIKit");
+		assert_eq!(
+			events.borrow_mut().drain(..).collect::<Vec<_>>(),
+			vec![(popover, NativeEvent::Dismiss)],
+			"a touch outside asks to close the popover, once"
+		);
+	}
+
 	/// Opens the fixture's popover and checks where it hangs from.
 	fn popover_hangs(
 		surface: &Surface,
@@ -1649,11 +1830,9 @@ mod probe {
 		popover: NodeId,
 	) {
 		surface.borrow_mut().set_root(&overlay_page(false, true));
-		assert_eq!(
-			surface.borrow().backend().overlay_shown(popover),
-			Some(true),
-			"an open popover is presented"
-		);
+		let shown = || surface.borrow().backend().overlay_shown(popover);
+		settle(|| shown() == Some(true));
+		assert_eq!(shown(), Some(true), "an open popover is presented");
 		let hanging = surface
 			.borrow()
 			.backend()
@@ -1680,12 +1859,112 @@ mod probe {
 			objc2_ui_kit::UIPopoverArrowDirection::Down,
 			"a popover above its anchor points down at it"
 		);
+		let window = anchor.window().expect("the anchor's window");
+		popover_closes_on_outside_touch(&presentation, &window, events, popover);
 
 		assert!(surface.borrow().backend().perform_dismiss(popover));
 		assert_eq!(
 			events.borrow_mut().drain(..).collect::<Vec<_>>(),
 			vec![(popover, NativeEvent::Dismiss)]
 		);
+	}
+
+	/// UIKit shows nothing over an overlay that is leaving the screen, so what
+	/// opens meanwhile waits for its turn.
+	fn overlay_turns(
+		surface: &Surface,
+		host: &UIViewController,
+		modal: NodeId,
+		popover: NodeId,
+		how: &str,
+	) {
+		let render = |confirming, menu| {
+			surface
+				.borrow_mut()
+				.set_root(&overlay_page(confirming, menu));
+		};
+		let shown = |node| surface.borrow().backend().overlay_shown(node) == Some(true);
+		let first = |node| {
+			let overlay = surface.borrow().backend().overlay_controller(node);
+			let above = host.presentedViewController();
+
+			shown(node) && above.is_some() && above == overlay
+		};
+		let empty = || host.presentedViewController().is_none();
+
+		render(false, true);
+		settle(|| first(popover));
+		render(true, false);
+		settle(|| first(modal));
+		assert!(
+			first(modal),
+			"a modal opens as the menu that asked for it closes, {how}"
+		);
+		render(false, true);
+		settle(|| first(popover));
+		assert!(first(popover), "a popover opens as a modal closes, {how}");
+		render(false, false);
+		render(false, true);
+		settle(|| first(popover));
+		assert!(
+			first(popover),
+			"a popover opened again while it closes comes back, {how}"
+		);
+		render(true, true);
+		settle(|| shown(modal));
+		assert!(shown(modal), "a modal opens over a popover, {how}");
+		render(true, false);
+		settle(|| first(modal));
+		assert!(
+			first(modal),
+			"a modal stays open when the popover under it closes, {how}"
+		);
+		render(false, false);
+		settle(empty);
+		render(false, true);
+		render(false, false);
+		settle(empty);
+		assert!(empty(), "a popover closed while it opens goes away, {how}");
+	}
+
+	/// Focus goes into a modal that names where, and back when it closes.
+	fn overlay_focus(window: &UIWindow, mtm: MainThreadMarker) {
+		use leptoskit_native::components::Modal;
+		use leptoskit_native::components::TextInput;
+		use leptoskit_native::components::View;
+
+		let field = |name| {
+			TextInput()
+				.id(name)
+				.aria_label(name)
+				.class("w-48 h-8")
+				.value("Text")
+		};
+		let page = |asking: bool| {
+			View()
+				.class("w-full h-full")
+				.child(field("title"))
+				.child(Modal(asking).initial_focus("reason").child(field("reason")))
+		};
+		let surface = mounted_fixture(&page(false), window, mtm);
+		let title = native::<UITextField>(&surface, "title");
+		let reason = native::<UITextField>(&surface, "reason");
+		assert!(title.becomeFirstResponder());
+		surface.borrow_mut().set_root(&page(true));
+		settle(|| reason.isFirstResponder());
+		assert!(
+			reason.isFirstResponder(),
+			"focus moves to the field the modal names"
+		);
+		surface.borrow_mut().set_root(&page(false));
+		settle(|| title.isFirstResponder());
+		assert!(
+			title.isFirstResponder(),
+			"focus goes back to the field that had it when the modal closes"
+		);
+		title.resignFirstResponder();
+		let host = window.rootViewController().expect("probe controller");
+		settle(|| host.presentedViewController().is_none());
 	}
 
 	fn overlays(window: &UIWindow, mtm: MainThreadMarker) {
@@ -1771,8 +2050,14 @@ mod probe {
 		assert!(!surface.borrow().backend().perform_dismiss(popover));
 
 		surface.borrow_mut().set_root(&overlay_page(false, false));
+		settle(|| host.presentedViewController().is_none());
 		assert_eq!(shown(modal), Some(false));
 		assert!(host.presentedViewController().is_none());
+		overlay_turns(&surface, &host, modal, popover, "without animation");
+		UIView::setAnimationsEnabled(true, mtm);
+		overlay_turns(&surface, &host, modal, popover, "with animation");
+		UIView::setAnimationsEnabled(false, mtm);
+		events.borrow_mut().clear();
 
 		popover_hangs(&surface, &events, button, popover);
 
@@ -1780,8 +2065,10 @@ mod probe {
 		surface
 			.borrow_mut()
 			.set_root(&Element::text("Gone").class("w-full h-8"));
+		settle(|| host.presentedViewController().is_none());
 		assert!(host.presentedViewController().is_none());
 		drop(surface);
+		overlay_focus(window, mtm);
 		UIView::setAnimationsEnabled(animated, mtm);
 	}
 

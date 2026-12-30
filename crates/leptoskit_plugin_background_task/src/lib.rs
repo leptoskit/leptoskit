@@ -88,9 +88,11 @@ impl Register {
 	/// Rejects empty/NUL/oversized names and out-of-range intervals.
 	pub fn new(name: impl Into<String>, minimum_interval_secs: u32) -> Result<Self, Error> {
 		let name = validate_name(name.into())?;
+
 		if !(MIN_INTERVAL_SECS..=MAX_INTERVAL_SECS).contains(&minimum_interval_secs) {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self {
 			name,
 			minimum_interval_secs,
@@ -167,6 +169,7 @@ fn validate_name(name: String) -> Result<String, Error> {
 	if name.is_empty() || name.contains('\0') || name.len() > MAX_NAME_BYTES {
 		return Err(Error::InvalidArgument);
 	}
+
 	Ok(name)
 }
 
@@ -202,6 +205,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		validate(method, &payload)?;
+
 		match method {
 			STATUS => Ok(Bytes::copy_from_slice(&Status::Unavailable.encode())),
 			_ => Err(Error::Unavailable),
@@ -292,6 +296,7 @@ mod tests {
 		] {
 			assert_eq!(Status::decode(&u32::to_le_bytes(value)), Ok(expected));
 		}
+
 		for bytes in [&[][..], &[1], &[1, 0, 0], &[1, 0, 0, 0, 0], &[3, 0, 0, 0]] {
 			assert_eq!(Status::decode(bytes), Err(Error::InvalidArgument));
 		}
@@ -310,6 +315,7 @@ mod tests {
 			Register::new("sync", MIN_INTERVAL_SECS - 1),
 			Err(Error::InvalidArgument)
 		);
+
 		assert_eq!(
 			Register::new("sync", MAX_INTERVAL_SECS + 1),
 			Err(Error::InvalidArgument)

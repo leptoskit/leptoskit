@@ -15,25 +15,28 @@ devenv shell fix:all       # autofix everything fixable
 
 A Cursor cloud agent prepares the same shell with `.cursor/install.sh`: single-user Nix (flakes and `nix-command` on), devenv on `PATH` for login and non-login shells, and the public devenv and nix-community binary caches so the shell is substituted instead of built from source. The script is safe to run again. It then runs `devenv shell -- true` and `install:all`. macOS, iOS, Windows, Android emulators, and the HarmonyOS device SDK are not part of that Linux VM. Pull requests do not run those journeys either.
 
-| Script                 | What it does                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| `lint:clippy`          | clippy on this machine's target, failing on any warning, cargo's own included. |
-| `lint:clippy:wasm`     | clippy for the browser and guest code, which only compiles for wasm.           |
-| `lint:monostyle`       | Holds the tree to monostyle's 80 floor and `devenv.nix` to 100.                |
-| `test:sdk`             | Runs all generated clients against the live server; missing toolchains fail.   |
-| `test:projects`        | Runs generated DB, auth and universal apps; missing tools or journeys fail.    |
-| `test:browser`         | Runs the `leptoskit_testing_library` suite in Chrome.                          |
-| `coverage:all`         | Workspace coverage, held to the coverage gate (below).                         |
-| `docs:build`           | Builds the docs site into `docs/dist`.                                         |
-| `docs:serve`           | Serves the docs site on port 4400, rebuilt and reloaded on edits.              |
-| `schema:update`        | Regenerates the public configuration schemas from the Rust types.              |
-| `schema:check`         | Fails when the committed schemas drift from the Rust types.                    |
-| `ios_sim_run`          | Runs the platform probe on the iOS simulator.                                  |
-| `android_emulator_run` | Runs the platform probe on an Android device or emulator.                      |
-| `test:harmonyos`       | Checks HarmonyOS render mutations and widget state without an SDK.             |
-| `bench:build`          | Benchmarks cached and incremental web builds with `hyperfine`.                 |
-| `benchmark:docs`       | Reruns the comparison benchmarks and regenerates the docs tables.              |
-| `security:zizmor`      | Audits the GitHub Actions workflows and composite actions offline.             |
+| Script                 | What it does                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `lint:clippy`          | clippy on this machine's target, failing on any warning, cargo's own included.             |
+| `lint:clippy:wasm`     | clippy for the browser and guest code, which only compiles for wasm.                       |
+| `lint:monostyle`       | Holds the tree to Monostyle's 80 readability and complexity floor and `devenv.nix` to 100. |
+| `test:sdk`             | Runs all generated clients against the live server; missing toolchains fail.               |
+| `test:projects`        | Runs generated DB, auth and universal apps; missing tools or journeys fail.                |
+| `test:browser`         | Runs the `leptoskit_testing_library` suite in Chrome.                                      |
+| `test:mutants`         | Names the changes to this branch's code that no test notices (below).                      |
+| `coverage:all`         | Workspace coverage, held to the coverage gate (below).                                     |
+| `docs:build`           | Builds the docs site into `docs/dist`.                                                     |
+| `docs:serve`           | Serves the docs site on port 4400, rebuilt and reloaded on edits.                          |
+| `schema:update`        | Regenerates the public configuration schemas from the Rust types.                          |
+| `schema:check`         | Fails when the committed schemas drift from the Rust types.                                |
+| `ios_sim_run`          | Runs the platform probe on the iOS simulator.                                              |
+| `android_emulator_run` | Runs the platform probe on an Android device or emulator.                                  |
+| `test:harmonyos`       | Checks HarmonyOS render mutations and widget state without an SDK.                         |
+| `bench:build`          | Benchmarks cached and incremental web builds with `hyperfine`.                             |
+| `benchmark:docs`       | Reruns the comparison benchmarks and regenerates the docs tables.                          |
+| `security:zizmor`      | Audits the GitHub Actions workflows and composite actions offline.                         |
+
+Git hooks are installed by devenv. The pre-commit hook scans staged changes for secrets and formats the workspace with `fix:format`; the pre-push hook scans the commits actually being pushed for secrets, checks formatting of the files they change, and blocks Monostyle readability drops against each commit's merge-base with `origin/main` (skipping with a message when that merge-base is unavailable). For new branches it queries the actual push URL instead of local tracking refs. CI checks pull request merges against `HEAD^1` and runs the heavier checks on every pull request. `devenv shell lint:push` runs the full local lint and test suite by hand.
 
 Editor settings live in `setup/editors`. Run `setup:vscode` or `setup:helix` to copy them into place.
 
@@ -72,6 +75,12 @@ The `coverage gate` job merges both Linux reports with the browser, iOS, and And
 `leptoskit_use` is held to 100% separately, natively (`coverage:use`) and in the browser (`coverage:use:browser`).
 
 The Windows and macOS desktop suites, the Firefox runs, and the other iOS and Android steps (the platform probe, the widget journey, the generated app tests, and code push) are not instrumented: their failures fail CI, but their coverage is not counted, so code that only compiles for Windows or macOS shows up in the job summary as changed files without a coverage record.
+
+## Mutation testing
+
+Coverage shows which lines run, not whether a test would notice a mistake in them. `devenv shell -- test:mutants` changes this branch's code a little at a time, such as `<` for `<=`, and names the changes that no test notices. Give it `package <name>` for a whole package.
+
+GitHub does the same for the lines that a pull request changes under `crates/`. The report is in the run's summary, with a warning beside each line, and doesn't fail the check. Every Saturday it tests all the code of the core packages. [docs/agents/mutation-testing.md](docs/agents/mutation-testing.md) says what to do with the result and what is left out.
 
 ## Snapshot tests
 
@@ -113,7 +122,7 @@ devenv shell schema:check
 devenv shell docs:build
 ```
 
-Do not edit generated JSON by hand. `schema:check` runs in local lint and pre-push checks and in CI. Tests validate real project configurations against the schema, and the docs workflow verifies that the built site contains the exact committed schema bytes.
+Do not edit generated JSON by hand. `schema:check` runs in local lint, `lint:push`, and CI. Tests validate real project configurations against the schema, and the docs workflow verifies that the built site contains the exact committed schema bytes.
 
 When configuration types in `leptoskit_config` change, run `devenv shell schema:update` and verify with `devenv shell schema:check`. When bumping `SCHEMA_VERSION` for a future major schema version:
 
@@ -125,7 +134,7 @@ When configuration types in `leptoskit_config` change, run `devenv shell schema:
 
 The [benchmarks page](docs/src/benchmarks.md) publishes two kinds of numbers:
 
-- **Against itself, on every pull request.** The `benchmarks` workflow rebuilds the fixture app with the base and head builds of the CLI and measures both in the same job, on the same runner, in the same headless Chromium. Regressions against [`benchmarks/policy.json`](benchmarks/policy.json) are flagged in a sticky PR comment, and fail-level regressions fail the job. The escape hatch is `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS=true`.
+- **Against itself, on every pull request.** The `performance` workflow (`.github/workflows/performance.yml`) measures base and head side by side in alternating rounds on one runner. Fast-lane suites (`verify`, `rpc`, `reactive-query`) post the sticky **`Leptoskit Performance Report`** PR comment within minutes; rendering/device suites (`linux`, `web`, `android`, `ios`) update that same sticky comment when finished. Regressions against [`benchmarks/policy.json`](benchmarks/policy.json) are surfaced prominently in a red `> [!CAUTION]` banner and job annotations as **advisory** (merge is not blocked unless `LEPTOSKIT_FAIL_ON_BENCH_REGRESSIONS=true`), while correctness _gates_ fail CI unless `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS=true`. See [`docs/agents/performance.md`](docs/agents/performance.md) for local commands.
 - **Against the competition, on demand.** The tables on the page are static reference data, regenerated with `devenv shell -- benchmark:docs`, never on every PR. The methodology lives in [`benchmarks/README.md`](benchmarks/README.md).
 
 The native table has a column for every `benchmarks/results/native-<platform>.json` present. `benchmark:native` measures the host, and `benchmark:native:ios` runs on the booted iOS simulator. The `device comparison` workflow (`workflow_dispatch`) runs both the simulator and an Android emulator and uploads the JSON to commit. The pull-request comment also carries this section, measured on the CI host for base and head. `benchmark:size` regenerates the app-size table. `cargo bench -p leptoskit_fmt` runs the formatter benchmarks quoted in the formatting guide.
@@ -143,12 +152,14 @@ Releases go through [monochange](https://crates.io/crates/monochange) changesets
 3. The `release` workflow keeps one release pull request open that summarises the pending changesets. The monochange GitHub App writes the verified release commit and opens the pull request as the monochange bot, so the release PR runs its own workflows without a personal access token. Merging it cuts the release.
 4. The merge pushes the tag, drafts the GitHub release, and dispatches the `publish` workflow. That workflow publishes every crate to crates.io in dependency order.
 
+A release that adds a crate needs one step by hand first, because crates.io only lets a person create one. The release pull request's `every crate is registered` check fails until it's done and prints the two commands to run.
+
 Every published crate releases together as one version group under a single tag.
 
 ## Shared documentation
 
 Crate summaries in `.templates/crates.t.md` feed both each crate's README and its opening Rust doc comment. `.templates/native-hosts.t.md` owns the limits of generated native hosts; `.templates/badges.t.md` reads the MSRV from `Cargo.toml`. Edit the provider rather than a generated consumer.
 
-Run `devenv shell docs:update` after changing templates or their Cargo data, then `devenv shell lint:docs`. The latter runs `mdt check` and is part of `lint:all` and the pre-push checks. `fix:format` also synchronizes templates. MDT runs dprint on Markdown consumers; provider files are excluded from dprint so formatting cannot rewrite template syntax. Rust consumers use MDT's `linePrefix` transformer to retain doc-comment prefixes.
+Run `devenv shell docs:update` after changing templates or their Cargo data, then `devenv shell lint:docs`. The latter runs `mdt check` and is part of `lint:all`, `lint:push`, and CI. `fix:format` also synchronizes templates. MDT runs dprint on Markdown consumers; provider files are excluded from dprint so formatting cannot rewrite template syntax. Rust consumers use MDT's `linePrefix` transformer to retain doc-comment prefixes.
 
 For a new shared fact, add a named provider to a `*.t.md` file and consumers where that fact is repeated. Keep API-specific item docs next to their code. Do not infer platform support from a shared API: check runtime metadata, registration paths, and the renderer actually used by generated apps.

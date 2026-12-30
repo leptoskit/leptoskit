@@ -172,7 +172,9 @@ fn minimal_sleeping_app() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 		}],
 		policy: Policy {
 			runtime_class: Some("gvisor".to_owned()),
+			confidential: None,
 			egress: Egress::Internet,
+			egress_allowlist: Vec::new(),
 			quota: Quota {
 				cpu_millis: 1000,
 				memory_mib: 256,
@@ -292,7 +294,9 @@ fn app_with_services() -> (ReleaseSpec, ClusterProfile, SecretValues) {
 		],
 		policy: Policy {
 			runtime_class: Some("gvisor".to_owned()),
+			confidential: None,
 			egress: Egress::Internet,
+			egress_allowlist: Vec::new(),
 			quota: Quota {
 				cpu_millis: 14000,
 				memory_mib: 4096,
@@ -362,6 +366,66 @@ fn a_minimal_sleeping_app() {
 	insta::assert_snapshot!(as_yaml(&objects));
 }
 
+/// The login a release's images are pulled with is one Secret of its
+/// namespace, which its pods name beside the cluster's own.
+#[test]
+fn images_that_need_a_login_are_pulled_with_it() {
+	let (mut spec, mut cluster, secrets) = minimal_sleeping_app();
+	spec.processes[0].image = image("cloud.example.test/org/project");
+	cluster.image_pull_secret = Some("mirror".to_owned());
+	let secrets = secrets.with_image_pull("cloud.example.test", "org/project", "lki_the-password");
+	assert!(!format!("{secrets:?}").contains("lki_the-password"));
+
+	let objects = build(&spec, &cluster, &secrets);
+	let logins: Vec<&core::Secret> = objects
+		.iter()
+		.filter_map(|object| match object {
+			Object::Secret(secret) => Some(secret),
+			_ => None,
+		})
+		.collect();
+	let [login] = logins[..] else {
+		panic!("{logins:?}");
+	};
+
+	assert_eq!(login.metadata.name.as_deref(), Some("image-pull"));
+	assert_eq!(
+		login.type_.as_deref(),
+		Some("kubernetes.io/dockerconfigjson")
+	);
+	let data = login.data.as_ref().expect("data");
+	let config: serde_json::Value =
+		serde_json::from_slice(&data[".dockerconfigjson"].0).expect("JSON");
+	assert_eq!(
+		config,
+		serde_json::json!({
+			"auths": {
+				"cloud.example.test": {
+					"username": "org/project",
+					"password": "lki_the-password",
+				},
+			},
+		})
+	);
+
+	let pods: Vec<Vec<&str>> = objects
+		.iter()
+		.filter_map(|object| match object {
+			Object::Deployment(deployment) => deployment.spec.as_ref(),
+			_ => None,
+		})
+		.map(|deployment| {
+			let pod = deployment.template.spec.as_ref().expect("a pod");
+			pod.image_pull_secrets
+				.iter()
+				.flatten()
+				.map(|secret| secret.name.as_str())
+				.collect()
+		})
+		.collect();
+	assert_eq!(pods, [["mirror", "image-pull"]]);
+}
+
 #[test]
 fn one_xs_app_has_room_for_its_rolling_surge() {
 	let (mut spec, cluster, secrets) = minimal_sleeping_app();
@@ -402,6 +466,7 @@ fn one_xs_app_has_room_for_its_rolling_surge() {
 fn every_process_may_migrate_or_restore_before_liveness_checks() {
 	let (spec, cluster, secrets) = app_with_services();
 	let mut volumes = 0;
+
 	for object in build(&spec, &cluster, &secrets) {
 		let Object::Deployment(deployment) = object else {
 			continue;
@@ -414,6 +479,7 @@ fn every_process_may_migrate_or_restore_before_liveness_checks() {
 			.expect("pod");
 		let security = pod.security_context.expect("pod security");
 		let container = &pod.containers[0];
+
 		let probe = container.startup_probe.as_ref().expect("startup probe");
 		assert_eq!(probe.failure_threshold, Some(300));
 		assert_eq!(probe.period_seconds, Some(1));
@@ -433,6 +499,7 @@ fn every_process_may_migrate_or_restore_before_liveness_checks() {
 			assert_eq!(security.fs_group, None);
 		}
 	}
+
 	assert_eq!(volumes, 1);
 }
 
@@ -773,6 +840,7 @@ fn the_sleeper_wakes_on_its_routes() {
 		.service
 		.as_ref()
 		.unwrap();
+
 	assert_eq!(backend.name, "http-interceptor");
 	assert_eq!(backend.port.as_ref().unwrap().number, Some(8080));
 	let external = objects
@@ -990,6 +1058,7 @@ fn tenant_placement_tmp_limit_and_profile_json_round_trip() {
 		.expect("matchConstraints")
 		.resource_rules
 		.expect("resourceRules");
+
 	assert_eq!(rules[0].resources.as_deref(), Some(&["*/*".to_owned()][..]));
 	let validations = spec.validations.expect("validations");
 	assert_eq!(validations.len(), 2);
@@ -1302,6 +1371,16 @@ fn an_app_with_a_dedicated_database_renders_cnpg_cluster_pooler_and_policy() {
 	let yaml = as_yaml(&objects);
 	insta::assert_snapshot!("an_app_with_a_dedicated_database", yaml);
 
+	// The authority CloudNativePG keeps beside its key, and not that key; and
+	// a certificate good for the name the address gives.
+	assert_eq!(
+		authority_of(&pod_of(&objects, "app")),
+		Some((
+			"/etc/leptoskit/postgres-ca/ca.crt".to_owned(),
+			"db-ca".to_owned()
+		))
+	);
+
 	// Structural checks: Cluster/db, Pooler/db-pooler, Secret/db-credentials,
 	// and NetworkPolicy.
 	assert!(
@@ -1388,4 +1467,393 @@ fn uploaded_assets_redirect_only_this_releases_hosts_to_the_immutable_directory(
 			)
 		);
 	}
+}
+
+const AUTHORITY: &str = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+
+/// `name`'s Deployment, and the pod it makes.
+fn pod_of(objects: &[Object], name: &str) -> serde_json::Value {
+	let deployment = objects
+		.iter()
+		.find(|object| object.kind() == "Deployment" && object.name() == Some(name))
+		.expect("its Deployment");
+	serde_json::to_value(deployment).expect("json")["spec"]["template"]["spec"].clone()
+}
+
+/// The file `pod`'s container is told to read the authority from, when the
+/// pod really has it: the mount, and the one key of the Secret behind it.
+fn authority_of(pod: &serde_json::Value) -> Option<(String, String)> {
+	let container = &pod["containers"][0];
+	let file = container["env"]
+		.as_array()?
+		.iter()
+		.find(|variable| variable["name"] == "PGSSLROOTCERT")?["value"]
+		.as_str()?;
+	let (directory, key) = file.rsplit_once('/')?;
+	let mount = container["volumeMounts"]
+		.as_array()?
+		.iter()
+		.find(|mount| mount["mountPath"] == directory)?;
+	assert_eq!(mount["readOnly"], true);
+	// A file mounted by `subPath` never sees its Secret change.
+	assert_eq!(mount["subPath"], serde_json::Value::Null);
+	let secret = &pod["volumes"]
+		.as_array()?
+		.iter()
+		.find(|volume| volume["name"] == mount["name"])?["secret"];
+	assert_eq!(
+		secret["items"],
+		serde_json::json!([{"key": key, "path": key}])
+	);
+
+	Some((file.to_owned(), secret["secretName"].as_str()?.to_owned()))
+}
+
+#[test]
+fn an_app_on_the_shared_server_is_given_its_authority() {
+	let (mut spec, cluster, _) = app_with_services();
+	spec.processes[0].secret_env =
+		BTreeMap::from([("DATABASE_URL".to_owned(), "DATABASE_URL".to_owned())]);
+	spec.policy.database = Some(DatabaseAccess {
+		namespace: "database".to_owned(),
+		port: 5432,
+		pooler_port: None,
+	});
+	let values = || {
+		SecretValues::new(BTreeMap::from([
+			(
+				"DATABASE_URL".to_owned(),
+				"postgres://env:pw@shared-pooler-rw.database.svc:5432/env?sslmode=require"
+					.to_owned(),
+			),
+			("search-token".to_owned(), "token".to_owned()),
+		]))
+	};
+	let secret = |objects: &[Object]| {
+		objects
+			.iter()
+			.find(|object| object.kind() == "Secret" && object.name() == Some("postgres-ca"))
+			.map(|object| serde_json::to_value(object).expect("json"))
+	};
+
+	// Without one, on a cluster whose server a public authority signed,
+	// nothing is said about it.
+	let objects = build(&spec, &cluster, &values());
+	assert_eq!(authority_of(&pod_of(&objects, "app")), None);
+	assert_eq!(secret(&objects), None);
+
+	let objects = build(&spec, &cluster, &values().with_postgres_ca(AUTHORITY));
+	assert_eq!(
+		authority_of(&pod_of(&objects, "app")),
+		Some((
+			"/etc/leptoskit/postgres-ca/ca.crt".to_owned(),
+			"postgres-ca".to_owned()
+		))
+	);
+	assert_eq!(
+		secret(&objects).expect("its Secret")["data"],
+		serde_json::json!({
+			"ca.crt": serde_json::to_value(ByteString(AUTHORITY.into())).unwrap()
+		})
+	);
+	// A service without the address isn't told of it.
+	assert_eq!(authority_of(&pod_of(&objects, "search")), None);
+
+	// An app that names its own authority keeps it.
+	spec.processes[0].env =
+		BTreeMap::from([("PGSSLROOTCERT".to_owned(), "/app/own.crt".to_owned())]);
+	let objects = build(&spec, &cluster, &values().with_postgres_ca(AUTHORITY));
+	let pod = pod_of(&objects, "app");
+	assert_eq!(
+		pod["containers"][0]["env"],
+		serde_json::json!([{"name": "PGSSLROOTCERT", "value": "/app/own.crt"}])
+	);
+	assert_eq!(secret(&objects), None);
+}
+
+fn app_with_ca_and_volumes(volumes: &[(&str, &str)]) -> serde_json::Value {
+	let (mut spec, cluster, _) = app_with_services();
+	let app = &mut spec.processes[0];
+	app.scale.min = 1;
+	app.scale.max = 1;
+	app.secret_env
+		.insert("DATABASE_URL".into(), "DATABASE_URL".into());
+	app.volumes = volumes
+		.iter()
+		.map(|&(name, path)| Volume {
+			name: name.to_owned(),
+			mount_path: path.to_owned(),
+			size_gib: 1,
+		})
+		.collect();
+	let values = SecretValues::new(BTreeMap::from([
+		("DATABASE_URL".into(), "postgres://shared/env".into()),
+		("search-token".into(), "token".into()),
+	]))
+	.with_postgres_ca(AUTHORITY);
+	let pod = pod_of(&build(&spec, &cluster, &values), "app");
+
+	let sources = pod["volumes"].as_array().unwrap();
+	let mounts = pod["containers"][0]["volumeMounts"].as_array().unwrap();
+
+	for &(name, path) in volumes {
+		let mut matching = sources.iter().filter(|source| source["name"] == name);
+		assert_eq!(
+			matching.next().unwrap()["persistentVolumeClaim"]["claimName"],
+			format!("app-{name}")
+		);
+		assert!(matching.next().is_none(), "duplicate volume {name}");
+		let mut at_path = mounts.iter().filter(|mount| mount["mountPath"] == path);
+		assert_eq!(at_path.next().unwrap()["name"], name);
+		assert!(at_path.next().is_none(), "duplicate mount at {path}");
+	}
+
+	pod
+}
+
+#[test]
+fn the_postgres_ca_keeps_an_apps_volume_names_free() {
+	let pod = app_with_ca_and_volumes(&[
+		("leptoskit-postgres-ca", "/data"),
+		("leptoskit-postgres-ca-1", "/more"),
+	]);
+	assert_eq!(
+		authority_of(&pod),
+		Some((
+			"/etc/leptoskit/postgres-ca/ca.crt".to_owned(),
+			"postgres-ca".to_owned()
+		))
+	);
+}
+
+#[test]
+fn the_postgres_ca_uses_a_free_mount_and_tells_the_app_where() {
+	let pod = app_with_ca_and_volumes(&[
+		("data", "/etc/leptoskit/postgres-ca"),
+		("more", "/etc/leptoskit/postgres-ca-1"),
+	]);
+	assert_eq!(
+		authority_of(&pod),
+		Some((
+			"/etc/leptoskit/postgres-ca-2/ca.crt".to_owned(),
+			"postgres-ca".to_owned()
+		))
+	);
+}
+
+#[test]
+fn the_postgres_ca_is_never_mounted_inside_an_apps_volume() {
+	for (volumes, file) in [
+		(vec![("data", "/etc")], "/leptoskit-postgres-ca/ca.crt"),
+		(
+			vec![("data", "/etc/leptoskit/")],
+			"/leptoskit-postgres-ca/ca.crt",
+		),
+		(
+			vec![
+				("data", "/etc/leptoskit"),
+				("more", "/leptoskit-postgres-ca"),
+			],
+			"/leptoskit-postgres-ca-1/ca.crt",
+		),
+		// A neighbour isn't above it.
+		(
+			vec![("data", "/etc/lepto")],
+			"/etc/leptoskit/postgres-ca/ca.crt",
+		),
+	] {
+		assert_eq!(
+			authority_of(&app_with_ca_and_volumes(&volumes)),
+			Some((file.to_owned(), "postgres-ca".to_owned())),
+			"{volumes:?}"
+		);
+	}
+}
+
+#[test]
+fn egress_allowlist_replaces_open_internet_policy() {
+	let (mut spec, cluster, secrets) = minimal_sleeping_app();
+	spec.policy.egress_allowlist = vec!["203.0.113.0/24".to_owned(), "198.51.100.7/32".to_owned()];
+
+	let objects = build(&spec, &cluster, &secrets);
+	let policies: Vec<serde_json::Value> = objects
+		.iter()
+		.filter_map(|obj| {
+			let value = serde_json::to_value(obj).ok()?;
+			(value["kind"] == "NetworkPolicy").then_some(value)
+		})
+		.collect();
+
+	assert!(
+		!policies
+			.iter()
+			.any(|p| p["metadata"]["name"] == "allow-internet"),
+		"allow-internet must not be emitted when egress_allowlist is configured"
+	);
+	let allowlist = policies
+		.iter()
+		.find(|p| p["metadata"]["name"] == "allow-egress-allowlist")
+		.expect("allow-egress-allowlist NetworkPolicy emitted");
+	let peers = allowlist["spec"]["egress"][0]["to"]
+		.as_array()
+		.expect("egress peers");
+	let cidrs: Vec<&str> = peers
+		.iter()
+		.map(|peer| peer["ipBlock"]["cidr"].as_str().unwrap())
+		.collect();
+	assert_eq!(cidrs, vec!["203.0.113.0/24", "198.51.100.7/32"]);
+}
+
+#[test]
+fn verified_release_admission_policy_pins_digests_and_blocks_host_escalation() {
+	let digest = "a".repeat(64);
+	let image = format!("ghcr.io/acme/notes@sha256:{digest}");
+	let (policy, binding) = leptoskit_cloud_runtime::verified_release_admission_policy(
+		"lk-0123456789abcdef0123",
+		std::slice::from_ref(&image),
+	);
+
+	assert_eq!(
+		policy.metadata.name.as_deref(),
+		Some("leptoskit-verified-release-lk-0123456789abcdef0123")
+	);
+	assert_eq!(
+		binding.spec.policy_name,
+		"leptoskit-verified-release-lk-0123456789abcdef0123"
+	);
+	assert_eq!(binding.spec.validation_actions, vec!["Deny"]);
+
+	let spec = policy.spec.expect("policy spec");
+	assert_eq!(spec.failure_policy.as_deref(), Some("Fail"));
+	let validations = spec.validations.expect("validations");
+	assert_eq!(validations.len(), 3);
+	assert!(validations[0].expression.contains(&image));
+	assert!(validations[1].expression.contains("hostNetwork"));
+	assert!(
+		validations[2]
+			.expression
+			.contains("allowPrivilegeEscalation")
+	);
+}
+
+#[test]
+fn confidential_release_emits_tcp_passthrough_and_tee_runtime_class() {
+	let (mut spec, cluster, secrets) = minimal_sleeping_app();
+	spec.processes[0].scale = Scale {
+		min: 1,
+		max: 2,
+		sleep: false,
+	};
+	spec.policy.quota = Quota::for_processes(&spec.processes);
+	spec.policy.confidential = Some(leptoskit_cloud_runtime::ConfidentialTee::AmdSevSnp);
+	spec.policy.runtime_class = Some("kata-cc-snp".to_owned());
+
+	let objects = build(&spec, &cluster, &secrets);
+	let values: Vec<serde_json::Value> = objects
+		.iter()
+		.map(|obj| serde_json::to_value(obj).expect("serialize object"))
+		.collect();
+
+	assert!(
+		!values.iter().any(|v| v["kind"] == "Ingress"),
+		"confidential releases must never emit gateway-terminating HTTP Ingress objects"
+	);
+
+	let passthrough = values
+		.iter()
+		.find(|v| v["kind"] == "IngressRouteTCP")
+		.expect("IngressRouteTCP emitted for confidential release");
+	assert_eq!(passthrough["apiVersion"], "traefik.io/v1alpha1");
+	assert_eq!(passthrough["metadata"]["name"], "notes.leptoskit.app");
+	assert_eq!(
+		passthrough["spec"]["entryPoints"],
+		serde_json::json!(["websecure"])
+	);
+	assert_eq!(passthrough["spec"]["tls"]["passthrough"], true);
+	assert_eq!(
+		passthrough["spec"]["routes"][0]["match"],
+		"HostSNI(`notes.leptoskit.app`)"
+	);
+	assert_eq!(
+		passthrough["spec"]["routes"][0]["services"][0]["name"],
+		"app"
+	);
+	assert_eq!(passthrough["spec"]["routes"][0]["services"][0]["port"], 443);
+
+	let service = values
+		.iter()
+		.find(|v| v["kind"] == "Service" && v["metadata"]["name"] == "app")
+		.expect("app Service emitted");
+	assert_eq!(service["spec"]["ports"][0]["port"], 443);
+	assert_eq!(service["spec"]["ports"][0]["name"], "https");
+
+	let deployment = values
+		.iter()
+		.find(|v| v["kind"] == "Deployment" && v["metadata"]["name"] == "app")
+		.expect("app Deployment emitted");
+	assert_eq!(
+		deployment["spec"]["template"]["spec"]["runtimeClassName"],
+		"kata-cc-snp"
+	);
+	assert!(
+		deployment["spec"]["template"]["spec"]["containers"][0]["readinessProbe"]["tcpSocket"]
+			.is_object(),
+		"confidential pods must use TCP probes rather than plaintext HTTP probes"
+	);
+}
+
+#[test]
+fn confidential_runtime_class_and_exec_block_admission_policy() {
+	use leptoskit_cloud_runtime::ConfidentialTee;
+	use leptoskit_cloud_runtime::confidential_exec_block_admission_policy;
+	use leptoskit_cloud_runtime::confidential_runtime_class;
+
+	for (tee, expected_class, expected_label) in [
+		(ConfidentialTee::AmdSevSnp, "kata-cc-snp", "amd-sev-snp"),
+		(ConfidentialTee::IntelTdx, "kata-cc-tdx", "intel-tdx"),
+		(ConfidentialTee::Contrast, "contrast", "contrast"),
+	] {
+		let rc = confidential_runtime_class(tee);
+		assert_eq!(rc["apiVersion"], "node.k8s.io/v1");
+		assert_eq!(rc["kind"], "RuntimeClass");
+		assert_eq!(rc["metadata"]["name"], expected_class);
+		assert_eq!(rc["handler"], expected_class);
+		assert_eq!(
+			rc["scheduling"]["nodeSelector"]["leptoskit.dev/tee"],
+			expected_label
+		);
+		assert_eq!(rc["scheduling"]["tolerations"][0]["value"], expected_label);
+		assert_eq!(rc["scheduling"]["tolerations"][0]["effect"], "NoSchedule");
+	}
+
+	let (policy, binding) = confidential_exec_block_admission_policy("lk-0123456789abcdef0123");
+	assert_eq!(
+		policy.metadata.name.as_deref(),
+		Some("leptoskit-confidential-no-exec-lk-0123456789abcdef0123")
+	);
+	assert_eq!(binding.spec.validation_actions, vec!["Deny"]);
+	let spec = policy.spec.expect("policy spec");
+	assert_eq!(spec.failure_policy.as_deref(), Some("Fail"));
+	let rules = spec
+		.match_constraints
+		.expect("match constraints")
+		.resource_rules
+		.expect("resource rules");
+	let resources = rules[0].resources.as_ref().expect("resources");
+
+	for blocked in [
+		"pods/exec",
+		"pods/attach",
+		"pods/portforward",
+		"pods/ephemeralcontainers",
+	] {
+		assert!(
+			resources.iter().any(|r| r == blocked),
+			"must block {blocked}"
+		);
+	}
+	assert_eq!(
+		spec.validations.expect("validations")[0].expression,
+		"false"
+	);
 }

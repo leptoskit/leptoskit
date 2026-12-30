@@ -409,9 +409,26 @@ async fn facade_analytics_and_tokens_match_the_http_api() {
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(value["instances"], 1);
 
+	// The last hour holds the minute under way from its first second on, which a
+	// range up to that second leaves out.
+	let minute = snapshot.series[0].windows[0].start_unix_seconds;
+	assert!(
+		service
+			.fleet(&read, "notes", minute - 3600, minute)
+			.unwrap()
+			.series
+			.is_empty()
+	);
+	let hour = service.last_hour(&read, "notes", minute).unwrap();
+	assert_eq!(hour.series[0].windows[0].start_unix_seconds, minute);
+
 	let ingest = Principal::scoped(Scope::Ingest, "notes");
 	assert!(matches!(
 		service.fleet(&ingest, "notes", from, to),
+		Err(FacadeError::Forbidden)
+	));
+	assert!(matches!(
+		service.last_hour(&ingest, "notes", minute),
 		Err(FacadeError::Forbidden)
 	));
 	assert_eq!(

@@ -216,6 +216,7 @@ async fn a_signed_in_persons_live_events_update_when_they_capture() {
 		.await
 		.unwrap();
 	socket.send(send(json!({ "type": "hello" }))).await.unwrap();
+
 	socket
 		.send(send(
 			json!({ "type": "sub", "id": 1, "query": "mine", "args": { "limit": 10 } }),

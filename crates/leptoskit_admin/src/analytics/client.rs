@@ -109,6 +109,7 @@ impl Connection {
 					 the same LEPTOSKIT_SERVICE_ANALYTICS_TOKEN the main site's server has."
 				)
 			}
+
 			_ => format!("The analytics service answered with an error: {message}"),
 		})
 	}

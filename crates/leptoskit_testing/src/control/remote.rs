@@ -50,8 +50,19 @@ pub const REMOTE_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(15);
 /// Contains neither single quotes nor backslashes so that wrapping it in one
 /// single-quoted argument inside `sh -c '...' _ <base64>` parses identically in
 /// `sh`, `bash`, `zsh`, `fish`, and Nushell.
-const SSH_BOOTSTRAP: &str =
-	r#"eval "$(printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D)""#;
+///
+/// The exit code comes back in words too, after what the script itself printed
+/// on standard error: Tailscale's SSH server on a Mac always reports success.
+const SSH_BOOTSTRAP: &str = r#"(eval "$(printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D)"); code=$?; echo "leptoskit-exit:$code" >&2; exit $code"#;
+
+/// Takes the exit code of a remote script out of what was printed on standard
+/// error.
+pub(super) fn take_exit_code(stderr: &mut String) -> Option<i32> {
+	let (at, _) = stderr.rmatch_indices("leptoskit-exit:").next()?;
+	let code = stderr[at..].split_once(':')?.1.trim().parse().ok()?;
+	stderr.truncate(at);
+	Some(code)
+}
 
 /// Transport used to talk to a remote machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1638,6 +1649,33 @@ mod tests {
 		let out = tools::run_feeding(&mut cmd, Duration::from_secs(5), Some(payload)).unwrap();
 		assert!(out.success(), "{out:?}");
 		assert_eq!(out.raw, payload);
+
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	/// Tailscale's SSH server on a Mac says that every command succeeded.
+	#[cfg(unix)]
+	#[test]
+	fn a_remote_command_fails_even_when_the_server_says_that_it_succeeded() {
+		let dir = std::env::temp_dir().join(format!("leptoskit-ssh-code-{}", std::process::id()));
+		let stub = write_stub_ssh(&dir);
+		let honest = std::fs::read_to_string(&stub).unwrap();
+		std::fs::write(
+			&stub,
+			honest.replace("exec /bin/sh -c \"$1\"", "/bin/sh -c \"$1\"; exit 0"),
+		)
+		.unwrap();
+		let remote = Remote::new("studio", "ssh://macbookpro", None, vec![]).unwrap();
+		let ran = |script: &str| {
+			let mut command =
+				ssh_command_with(stub.as_os_str(), &remote, script, 10, None).unwrap();
+			tools::run(&mut command, Duration::from_secs(5)).unwrap()
+		};
+
+		let failed = ran("echo out; printf why >&2; exec sh -c 'exit 97'");
+		assert_eq!(failed.code, Some(97));
+		assert_eq!((&*failed.stdout, &*failed.stderr), ("out\n", "why"));
+		assert!(ran("exit 0").success());
 
 		let _ = std::fs::remove_dir_all(&dir);
 	}

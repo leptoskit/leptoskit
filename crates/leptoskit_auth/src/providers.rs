@@ -393,6 +393,7 @@ impl Auth {
 						.await?
 				}
 			};
+
 			refuse_unusable(&Account::get(&tx, account).await?)?;
 			self.check_gate(&tx, &profile.attempt(&flow.provider))
 				.await?;
@@ -410,6 +411,7 @@ impl Auth {
 						Some(sso.organization),
 					)
 					.await?;
+
 				return Ok(ProviderResult::SecondFactor(challenge));
 			}
 
@@ -421,6 +423,7 @@ impl Auth {
 			} else {
 				(Aal::One, None)
 			};
+
 			let mut sign_in = self
 				.start_session(
 					&tx,
@@ -470,6 +473,7 @@ impl Auth {
 				.await?;
 				return Ok((holder.account_id, false));
 			}
+
 			Some(unconfirmed) => {
 				EmailAddress::query()
 					.filter(|email| email.id.eq(unconfirmed.id))

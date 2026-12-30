@@ -268,6 +268,11 @@ mod linux {
 			.map_err(|error| format!("{error:?}"))?;
 		host.refresh_menu(id)
 			.map_err(|error| format!("{error:?}"))?;
+		host.set_menu_on_left_click(id, false).unwrap();
+		assert!(matches!(
+			host.set_menu_on_left_click(id, true),
+			Err(Error::Unavailable)
+		));
 		assert!(matches!(host.bounds(id), Ok(None)));
 		assert_eq!(host.drain().events, [] as [Event; 0]);
 

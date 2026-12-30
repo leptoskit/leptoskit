@@ -1,9 +1,10 @@
 ---
 source: crates/leptoskit_tui/tests/render.rs
-expression: "lines(tree, 12, 5).join(\"\\n\")"
+expression: "lines(&tree, 12, 6).join(\"\\n\")"
 ---
 [x]done     
 [ ]todo     
             
+[-]some     
 [●]  on     
 [○]  off

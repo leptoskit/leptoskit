@@ -134,6 +134,7 @@ async fn snapshot(db: &Db) -> Vec<String> {
 		Dialect::Sqlite => (SQLITE_CATALOG, ""),
 		Dialect::Postgres => (POSTGRES_CATALOG, " "),
 	};
+
 	let mut lines = Vec::new();
 
 	for query in queries {
@@ -374,6 +375,7 @@ async fn seed_backfill_sources(dialect: Dialect, db: &Db) -> ([(Uuid, u32); 9], 
 		Dialect::Sqlite => i32::from(value).to_string(),
 		Dialect::Postgres => value.to_string(),
 	};
+
 	let subscribe = |who: Uuid, topic: &str, on: u32| {
 		format!(
 			"INSERT INTO topic_subscriptions (id, person, topic, created_at) VALUES ({}, {}, \

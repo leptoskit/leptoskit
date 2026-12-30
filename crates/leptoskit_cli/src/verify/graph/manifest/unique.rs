@@ -30,12 +30,15 @@ impl<'de> Visitor<'de> for Check {
 
 	fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
 		let mut keys = BTreeSet::new();
+
 		while let Some(key) = map.next_key::<String>()? {
 			if !keys.insert(key) {
 				return Err(A::Error::custom("duplicate JSON key"));
 			}
+
 			map.next_value::<Unique>()?;
 		}
+
 		Ok(Unique)
 	}
 

@@ -97,6 +97,7 @@ pub fn components() -> Components {
 				)),
 				None => None,
 			};
+
 			Ok(hero(start, next, children))
 		})
 		.with("Gallery", |_props, children| {
@@ -247,6 +248,7 @@ fn player(props: &Props<'_>, children: Children) -> Result<HtmlNode, PropError> 
 	}
 	let raw_title = props.require("title")?;
 	let title = leptoskit_docs::smart_quotes(raw_title);
+
 	let description = props.require("description")?;
 
 	let width = props.parse::<u32>("width")?.unwrap_or(PHONE.0);

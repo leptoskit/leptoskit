@@ -29,6 +29,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -314,6 +329,27 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "piper",
+]
+
+[[package]]
+name = "brotli"
+version = "8.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5cc91aac060a7a1e25823bdccbfb6af1875b88f17c6daac97894eed8207166b3"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+ "brotli-decompressor",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "5.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -899,6 +935,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fnv"
+version = "1.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
+
+[[package]]
 name = "foldhash"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1205,6 +1247,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "h2"
+version = "0.4.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8"
+dependencies = [
+ "atomic-waker",
+ "bytes",
+ "fnv",
+ "futures-core",
+ "futures-sink",
+ "http",
+ "indexmap",
+ "slab",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1331,7 +1392,9 @@ checksum = "2c3e324da4c95177d6291d4c8730197c0d1822f8a9766814a4a44fa5ab797c9c"
 dependencies = [
  "atomic-waker",
  "bytes",
+ "futures-channel",
  "futures-core",
+ "h2",
  "http",
  "http-body",
  "httparse",
@@ -1511,6 +1574,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1528,15 +1601,6 @@ checksum = "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01"
 dependencies = [
  "block-padding",
  "generic-array",
-]
-
-[[package]]
-name = "intl_pluralrules"
-version = "7.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "078ea7b7c29a2b4df841a7f6ac8775ff6074020c6776d48491ce2268e068f972"
-dependencies = [
- "unic-langid",
 ]
 
 [[package]]
@@ -1648,9 +1712,9 @@ dependencies = [
 
 [[package]]
 name = "js-sys"
-version = "0.3.107"
+version = "0.3.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+checksum = "7883d941dae510fb2d978fc3fe018c71c9e2892fd38854de3e8b92c2e5ad9cc5"
 dependencies = [
  "cfg-if",
  "futures-util",
@@ -1699,7 +1763,7 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "leptoskit"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_3d",
  "leptoskit_android",
@@ -1731,7 +1795,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_3d"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "bytemuck",
  "glam",
@@ -1755,7 +1819,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_android"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "jni",
  "leptoskit_native",
@@ -1766,14 +1830,14 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_animation"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "leptoskit_appkit"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_native",
  "leptoskit_yoga",
@@ -1787,7 +1851,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_auth"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1815,7 +1879,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_bridge"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "bytes",
  "futures",
@@ -1828,7 +1892,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_bridge_ffi"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_appkit",
  "leptoskit_bridge",
@@ -1845,14 +1909,14 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_canvas"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "leptoskit_codepush"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -1871,7 +1935,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_config"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "semver",
  "serde",
@@ -1883,7 +1947,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_db"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "chrono",
  "leptoskit_db_macros",
@@ -1895,7 +1959,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_db_macros"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "convert_case",
  "proc-macro-crate",
@@ -1909,7 +1973,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_devtools"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "gloo-net",
  "gloo-timers",
@@ -1929,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_devtools_protocol"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1938,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_gpu"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_log",
  "log",
@@ -1949,7 +2013,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_idp"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "chrono",
  "leptoskit_auth",
@@ -1962,11 +2026,12 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_l10n"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
- "intl_pluralrules",
  "js-sys",
+ "leptoskit_plugin_localization",
  "leptoskit_reactive",
+ "leptoskit_yoga",
  "thiserror 2.0.21",
  "unic-langid",
  "web-sys",
@@ -1974,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_log"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "cc",
  "leptoskit_reactive",
@@ -1985,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_macros"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1994,7 +2059,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_native"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "futures",
  "leptoskit_3d",
@@ -2013,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_config",
  "serde",
@@ -2024,21 +2089,21 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_android_intent"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_bridge",
 ]
 
 [[package]]
 name = "leptoskit_plugin_app_shortcuts"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_bridge",
 ]
 
 [[package]]
 name = "leptoskit_plugin_crypto"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "getrandom 0.4.3",
  "leptoskit_bridge",
@@ -2047,14 +2112,14 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_dev_client"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_bridge",
 ]
 
 [[package]]
 name = "leptoskit_plugin_devtools"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_bridge",
  "leptoskit_devtools_protocol",
@@ -2064,7 +2129,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_filesystem"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "cap-std",
  "fs4",
@@ -2079,15 +2144,17 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_home_widgets"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_bridge",
 ]
 
 [[package]]
 name = "leptoskit_plugin_http"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
+ "brotli",
+ "flate2",
  "leptoskit_bridge",
  "reqwest",
  "thiserror 2.0.21",
@@ -2097,7 +2164,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_linking"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_bridge",
  "objc2-app-kit",
@@ -2109,14 +2176,40 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_live_activities"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_bridge",
 ]
 
 [[package]]
+name = "leptoskit_plugin_localization"
+version = "0.5.2"
+dependencies = [
+ "iana-time-zone",
+ "js-sys",
+ "leptoskit_bridge",
+ "sys-locale",
+ "unic-langid",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "leptoskit_plugin_network"
+version = "0.5.2"
+dependencies = [
+ "futures",
+ "gloo-events",
+ "if-addrs",
+ "js-sys",
+ "leptoskit_bridge",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "leptoskit_plugin_passkeys"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_bridge",
  "serde",
@@ -2125,7 +2218,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_posture"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "futures",
  "gloo-events",
@@ -2137,7 +2230,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_secure_store"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "dirs",
  "fs4",
@@ -2148,7 +2241,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_store"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "cap-std",
  "leptoskit_bridge",
@@ -2161,15 +2254,25 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_updater"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "flate2",
+ "getrandom 0.4.3",
+ "hex",
  "leptoskit_bridge",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "leptoskit_plugin_web_auth"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_bridge",
  "open",
@@ -2178,28 +2281,31 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_websocket"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "futures",
  "gloo-timers",
  "js-sys",
  "leptoskit_bridge",
+ "rustls",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
  "url",
  "wasm-bindgen",
  "web-sys",
+ "webpki-roots 1.0.11",
 ]
 
 [[package]]
 name = "leptoskit_query"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "futures",
  "leptoskit_bridge",
  "leptoskit_log",
  "leptoskit_reactive",
+ "leptoskit_wire",
  "parking_lot",
  "send_wrapper",
  "serde",
@@ -2211,7 +2317,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_reactive"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "parking_lot",
  "tokio",
@@ -2220,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rive"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -2236,7 +2342,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rive_runtime"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "cc",
  "flate2",
@@ -2246,7 +2352,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_router"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_native",
  "leptoskit_reactive",
@@ -2259,7 +2365,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_router_macros"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2268,8 +2374,9 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rpc"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "futures",
  "http",
@@ -2277,13 +2384,16 @@ dependencies = [
  "leptoskit_bridge",
  "leptoskit_log",
  "leptoskit_plugin_crypto",
+ "leptoskit_plugin_filesystem",
  "leptoskit_plugin_http",
+ "leptoskit_plugin_network",
  "leptoskit_plugin_store",
  "leptoskit_plugin_websocket",
  "leptoskit_query",
  "leptoskit_reactive",
  "leptoskit_rpc_macros",
  "leptoskit_wire",
+ "percent-encoding",
  "schemars",
  "send_wrapper",
  "serde",
@@ -2295,7 +2405,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rpc_macros"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -2306,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_testing"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_native",
  "leptoskit_yoga",
@@ -2316,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_trace"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -2329,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_uikit"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_native",
  "leptoskit_yoga",
@@ -2344,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_use"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "futures",
  "js-sys",
@@ -2359,7 +2469,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_wasm"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "leptoskit_bridge",
  "leptoskit_log",
@@ -2378,7 +2488,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_web"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "js-sys",
  "leptoskit_log",
@@ -2397,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_wire"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "flate2",
  "serde",
@@ -2407,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_yoga"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "serde",
 ]
@@ -3323,6 +3433,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -3895,6 +4006,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "tar"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4071,6 +4191,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "libc",
  "pin-project-lite",
  "tokio",
 ]
@@ -4408,11 +4529,12 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.130"
+version = "0.2.129"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+checksum = "9bb54f33acc68fd454578d9820b0bde1a1a3d17aa17bb7b6595806d02886d409"
 dependencies = [
  "cfg-if",
+ "once_cell",
  "rustversion",
  "serde",
  "serde_json",
@@ -4422,9 +4544,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.80"
+version = "0.4.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
+checksum = "3cbab34de2d982e9b48e18d216d04c4a6f641066ff19ffb699980f591ee3610e"
 dependencies = [
  "js-sys",
  "tokio",
@@ -4433,9 +4555,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.130"
+version = "0.2.129"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+checksum = "2e29d0c35b16e224a7eeb5cd2d25e3e1968fbd65604117b44d3b789d00ee8535"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -4443,9 +4565,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.130"
+version = "0.2.129"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+checksum = "6f501a8bc3719dba86ef8ae4728879c08001bea749eb1333ac5b91e040e2a6b7"
 dependencies = [
  "bumpalo",
  "proc-macro2",
@@ -4456,9 +4578,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.130"
+version = "0.2.129"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+checksum = "23f0c9c52aa7cd7d77769a4cfe2a9adb1b331f489a41d912ce14513d5ab995c6"
 dependencies = [
  "unicode-ident",
 ]
@@ -4605,9 +4727,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.107"
+version = "0.3.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+checksum = "88261b9deccee56594c11a3460c462c41f58d148598fe70ad77070126a68aba4"
 dependencies = [
  "js-sys",
  "wasm-bindgen",

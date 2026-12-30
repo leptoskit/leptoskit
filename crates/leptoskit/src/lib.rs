@@ -32,6 +32,8 @@
 //! - `server` — the Axum server toolkit, with `axum`, `tokio`, `tower`,
 //!   `tower_http`, and `leptoskit_web::axum` re-exported so a deployment
 //!   depends on `leptoskit` alone (the `server` feature);
+//! - `wire` — the schema-aware, adaptive columnar binary wire format (`LKW v1`)
+//!   (the `wire` feature, also enabled by `rpc`);
 //! - `query` — cached, deduplicated async state in the style of React Query:
 //!   queries, infinite queries, and mutations (the `query` feature).
 //! - `aria` — headless accessible components: disclosure, toggle buttons, tabs,
@@ -482,6 +484,10 @@ pub mod rpc {
 	pub use leptoskit_rpc::*;
 }
 
+/// Schema-aware, adaptive columnar binary wire format (`LKW v1`).
+#[cfg(feature = "wire")]
+pub use leptoskit_wire as wire;
+
 #[cfg(feature = "use")]
 pub mod hooks {
 	//! Cross-platform reactive utilities, enabled by the `use` feature.
@@ -662,7 +668,6 @@ pub mod platform {
 	//! assert_eq!(state.dynamic_island().unwrap().compact_trailing, "4m");
 	//! # }
 	//! ```
-
 	/// Android explicit/implicit intents, choosers, broadcasts, and `intent:`
 	/// URIs (`android-intent` feature).
 	#[cfg(feature = "android-intent")]
@@ -799,6 +804,7 @@ pub mod prelude {
 	pub use leptoskit_native::view::IntoView;
 	pub use leptoskit_yoga::Align;
 	pub use leptoskit_yoga::Dimension;
+	pub use leptoskit_yoga::Direction;
 	pub use leptoskit_yoga::FlexDirection;
 	pub use leptoskit_yoga::JustifyContent;
 	pub use leptoskit_yoga::Style;

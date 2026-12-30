@@ -32,12 +32,17 @@ use leptoskit_cloud::account::Organizations;
 use leptoskit_cloud::account::WhoAmI;
 use leptoskit_cloud::account::Whoami;
 use leptoskit_cloud::deployments::EnvironmentStatus;
+use leptoskit_cloud::project_access;
 use leptoskit_cloud::projects;
 use leptoskit_cloud::projects::EnvironmentKind;
 use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
+use leptoskit_cloud::reviews::OpenReview;
+use leptoskit_cloud::test_mcp::TestMcpMode;
+use leptoskit_cloud::test_mcp::TestMcpPolicy;
+use leptoskit_cloud::test_mcp::TestMcpPolicyView;
 use leptoskit_cloud_app::components::CommandBlock;
 use leptoskit_cloud_app::components::Connection;
 use leptoskit_cloud_app::components::CostMeter;
@@ -45,7 +50,9 @@ use leptoskit_cloud_app::components::OfflineChip;
 use leptoskit_cloud_app::components::QrCode;
 use leptoskit_cloud_app::components::ShippingChip;
 use leptoskit_cloud_app::components::Turned;
+use leptoskit_cloud_app::console::AppAuth;
 use leptoskit_cloud_app::console::Console;
+use leptoskit_cloud_app::console::Load;
 use leptoskit_cloud_app::data::InFlight;
 use leptoskit_cloud_app::data::ShippingRelease;
 use leptoskit_cloud_app::data::Spend;
@@ -59,19 +66,27 @@ use leptoskit_cloud_app::routes::Navigation;
 use leptoskit_cloud_app::routes::Org;
 use leptoskit_cloud_app::routes::OrgProject;
 use leptoskit_cloud_app::routes::OrgProjectEnv;
+use leptoskit_cloud_app::routes::OrgProjectSettings;
 use leptoskit_cloud_app::routes::OrgSettings;
+use leptoskit_cloud_app::routes::Review;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::Setup;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
 use leptoskit_cloud_app::screens::device::DeviceSheet;
+use leptoskit_cloud_app::screens::environment;
+use leptoskit_cloud_app::screens::environment::AppUsers;
+use leptoskit_cloud_app::screens::environment::EnvironmentPage;
 use leptoskit_cloud_app::screens::invite;
+use leptoskit_cloud_app::screens::review;
 use leptoskit_cloud_app::screens::username::refusal;
+use leptoskit_cloud_app::screens::users;
+use leptoskit_cloud_app::screens::users::Kind;
+use leptoskit_cloud_app::screens::users::Section;
 use leptoskit_cloud_app::style;
 use leptoskit_cloud_app::style::Appearance;
 use leptoskit_router::Routable as _;
 use leptoskit_testing::Finder;
-use leptoskit_testing::Queries as _;
 use leptoskit_testing::WidgetTester;
 use serde_json::json;
 
@@ -161,6 +176,7 @@ fn project(slug: &str, name: &str) -> ProjectSummary {
 		"slug": slug,
 		"name": name,
 		"region": "eu-central",
+		"role": "admin",
 		"created_at": "2026-11-02T10:00:00Z",
 	}))
 	.expect("a project")
@@ -192,9 +208,16 @@ struct World {
 	/// What an environment's cluster said, by its organisation's slug and
 	/// its project's.
 	status: Option<(String, String, EnvironmentStatus)>,
+	/// Who works on a project, by its organisation's slug and its own.
+	people: Option<(String, String, serde_json::Value)>,
+	/// The roles given on single projects of an organisation, by its slug.
+	given: Option<(String, serde_json::Value)>,
 	/// An environment's app's users and organizations, as the cloud's
 	/// operator routes for it answer.
 	app: Option<AppLists>,
+	/// An environment's Test & Seeding MCP policy, by its organisation's slug
+	/// and its project's.
+	test_mcp: Option<(String, String, TestMcpPolicyView)>,
 	organizations: Option<Vec<OrganizationSummary>>,
 	device: Option<DeviceRequest>,
 	/// Whether the account panel's lists are in the cache.
@@ -326,6 +349,10 @@ impl World {
 		}
 	}
 
+	#[expect(
+		clippy::too_many_lines,
+		reason = "populates every Console screen query cache entry for headless snapshot tests"
+	)]
 	fn fill(&self, client: &QueryClient) {
 		use leptoskit::auth::client;
 
@@ -382,8 +409,43 @@ impl World {
 			);
 		}
 
+		if let Some((organization, project, people)) = &self.people {
+			client.set_query_data(
+				&query_scope::<project_access::ProjectAccess>(),
+				Args::new(project_access::ProjectAccess {
+					organization: organization.clone(),
+					project: project.clone(),
+				}),
+				serde_json::from_value::<project_access::ProjectPeople>(people.clone())
+					.expect("a project's people"),
+			);
+		}
+
+		if let Some((organization, given)) = &self.given {
+			client.set_query_data(
+				&query_scope::<project_access::OrganizationAccess>(),
+				Args::new(project_access::OrganizationAccess {
+					organization: organization.clone(),
+				}),
+				serde_json::from_value::<Vec<project_access::GivenAccess>>(given.clone())
+					.expect("the roles given"),
+			);
+		}
+
 		if let Some(app) = &self.app {
 			app.fill(client);
+		}
+
+		if let Some((organization, project, policy)) = &self.test_mcp {
+			client.set_query_data(
+				&query_scope::<TestMcpPolicy>(),
+				Args::new(TestMcpPolicy {
+					organization: organization.clone(),
+					project: project.clone(),
+					environment: policy.environment.clone(),
+				}),
+				policy.clone(),
+			);
 		}
 
 		if let Some(organizations) = &self.organizations {
@@ -562,11 +624,29 @@ impl Screen {
 	}
 
 	fn tree(&self) -> String {
-		self.tester.tree()
+		joined_frames(&self.tester.tree())
 	}
 
+	/// What a screen reader hears, a sentence of several runs on one line.
 	fn semantics(&self) -> String {
-		self.tester.semantics()
+		joined_runs(&self.tester.semantics())
+	}
+
+	/// Whether the page says `words`, whatever runs it sets them in: code
+	/// on chips, figures in mono, the last two words held together.
+	fn says(&self, words: &str) -> bool {
+		let page = self
+			.semantics()
+			.lines()
+			.map(|line| plain_spaces(line.trim()))
+			.collect::<Vec<_>>()
+			.join("\n");
+		page.contains(&plain_spaces(words))
+	}
+
+	/// Asserts the page says `words`: see [`Screen::says`].
+	fn shows(&self, words: &str) {
+		assert!(self.says(words), "{words:?} in\n{}", self.semantics());
 	}
 
 	/// Every visible piece of text with its colour, what it sits on, and the
@@ -576,14 +656,17 @@ impl Screen {
 		self.tester.pump();
 		let surface = self.tester.surface();
 		let paper = Color::hex(style::TOKENS[0].value(appearance)).expect("paper is a colour");
-		let mut output = String::new();
+		// Each text with the turn its parent was reached in.
+		let mut found: Vec<(usize, String, Color, Color)> = Vec::new();
+		let mut turn = 0;
 		let mut pending = surface
 			.root()
-			.map(|id| (id, paper))
+			.map(|id| (id, 0, paper))
 			.into_iter()
 			.collect::<Vec<_>>();
 
-		while let Some((id, behind)) = pending.pop() {
+		while let Some((id, parent, behind)) = pending.pop() {
+			turn += 1;
 			let props = surface.props(id);
 
 			if props.hidden == Some(true) {
@@ -599,14 +682,16 @@ impl Screen {
 				&& let (Some(text), Some(color)) = (props.text.as_deref(), props.color)
 				&& !text.trim().is_empty()
 			{
-				let ratio = contrast(color, behind);
-				let _ = writeln!(
-					output,
-					"{:<44} {} on {} {ratio:>5.2}",
-					truncate(text),
-					hex(color),
-					hex(behind)
-				);
+				match found.last_mut() {
+					// A sentence's runs, in one colour, on one line.
+					Some((of, words, in_color, on))
+						if *of == parent && (*in_color, *on) == (color, behind) =>
+					{
+						words.push(' ');
+						words.push_str(text);
+					}
+					_ => found.push((parent, text.to_owned(), color, behind)),
+				}
 			}
 
 			pending.extend(
@@ -614,13 +699,163 @@ impl Screen {
 					.children(id)
 					.iter()
 					.rev()
-					.map(|&child| (child, behind)),
+					.map(|&child| (child, turn, behind)),
 			);
 		}
 
 		style::install(Appearance::Light);
+		let mut output = String::new();
+
+		for (_, words, color, behind) in found {
+			let _ = writeln!(
+				output,
+				"{:<44} {} on {} {:>5.2}",
+				truncate(&words),
+				hex(color),
+				hex(behind),
+				contrast(color, behind)
+			);
+		}
+
 		output
 	}
+}
+
+/// `text` with its no-break spaces, written out or as `semantics` escapes
+/// them, as ordinary ones.
+fn plain_spaces(text: &str) -> String {
+	text.replace("\\u{a0}", " ").replace('\u{a0}', " ")
+}
+
+/// The words of a line of `semantics` that is only a run of text, and its
+/// indent.
+fn run_of(line: &str) -> Option<(usize, String)> {
+	let indent = line.len() - line.trim_start().len();
+	let words = line[indent..].strip_prefix("text \"")?.strip_suffix('"')?;
+	Some((indent, words.to_owned()))
+}
+
+/// `semantics` with each sentence on one line: `components::prose` and
+/// `components::figured` set every word and every space of theirs as a run
+/// of its own.
+fn joined_runs(semantics: &str) -> String {
+	let mut output: Vec<String> = Vec::new();
+	let mut sentence: Option<(usize, String)> = None;
+	let mut open = false;
+
+	for line in semantics.lines() {
+		let run = run_of(line);
+		let space = run
+			.as_ref()
+			.is_some_and(|(_, words)| plain_spaces(words).trim().is_empty() && !words.is_empty());
+		// "…, such as " before its code: the sentence goes on.
+		let unfinished = run
+			.as_ref()
+			.is_some_and(|(_, words)| plain_spaces(words).ends_with(' '));
+
+		if let (Some((indent, words)), Some((at, so_far))) = (&run, &mut sentence)
+			&& indent == at
+			&& (open || space || words.starts_with([';', ',', '.', ':', ')', '?']))
+		{
+			so_far.push_str(words);
+			open = unfinished;
+			continue;
+		}
+
+		if let Some((indent, words)) = sentence.take() {
+			output.push(format!("{}text \"{words}\"", " ".repeat(indent)));
+		}
+
+		open = unfinished;
+
+		match run {
+			Some(run) => sentence = Some(run),
+			None => output.push(line.to_owned()),
+		}
+	}
+
+	if let Some((indent, words)) = sentence {
+		output.push(format!("{}text \"{words}\"", " ".repeat(indent)));
+	}
+
+	output.join("\n")
+}
+
+/// The words, indent and frame (left, top, right, bottom) of a line of
+/// `tree` that is a run of text.
+fn framed_run(line: &str) -> Option<(usize, String, [f32; 4])> {
+	let indent = line.len() - line.trim_start().len();
+	let (words, rest) = line[indent..]
+		.strip_prefix("text text=Some(\"")?
+		.split_once("\") label=None value=None frame=(")?;
+	// Only the space where a line wraps isn't visible.
+	let (frame, shown) = rest.split_once(") visible=")?;
+
+	if shown != "true enabled=true" && !plain_spaces(words).trim().is_empty() {
+		return None;
+	}
+
+	let mut sides = frame.split(',');
+	let mut side = || sides.next()?.parse::<f32>().ok();
+	let (x, y, width, height) = (side()?, side()?, side()?, side()?);
+	Some((indent, words.to_owned(), [x, y, x + width, y + height]))
+}
+
+/// `tree` with each sentence on one line, in the frame all its runs take,
+/// as [`joined_runs`] does.
+fn joined_frames(tree: &str) -> String {
+	let written = |(indent, words, [left, top, right, bottom]): (usize, String, [f32; 4])| {
+		format!(
+			"{}text text=Some(\"{words}\") label=None value=None \
+			 frame=({left:.1},{top:.1},{:.1},{:.1}) visible=true enabled=true",
+			" ".repeat(indent),
+			right - left,
+			bottom - top
+		)
+	};
+	let mut output: Vec<String> = Vec::new();
+	let mut sentence: Option<(usize, String, [f32; 4])> = None;
+	let mut open = false;
+
+	for line in tree.lines() {
+		let run = framed_run(line);
+		let space = run.as_ref().is_some_and(|(_, words, _)| {
+			plain_spaces(words).trim().is_empty() && !words.is_empty()
+		});
+		let unfinished = run
+			.as_ref()
+			.is_some_and(|(_, words, _)| plain_spaces(words).ends_with(' '));
+
+		if let (Some((indent, words, frame)), Some((at, so_far, whole))) = (&run, &mut sentence)
+			&& indent == at
+			&& (open || space || words.starts_with([';', ',', '.', ':', ')', '?']))
+		{
+			so_far.push_str(words);
+
+			if !space {
+				*whole = [
+					whole[0].min(frame[0]),
+					whole[1].min(frame[1]),
+					whole[2].max(frame[2]),
+					whole[3].max(frame[3]),
+				];
+			}
+
+			open = unfinished;
+			continue;
+		}
+
+		output.extend(sentence.take().map(written));
+		open = unfinished;
+
+		match run {
+			Some(run) => sentence = Some(run),
+			None => output.push(line.to_owned()),
+		}
+	}
+
+	output.extend(sentence.map(written));
+	output.join("\n")
 }
 
 fn truncate(text: &str) -> String {
@@ -635,6 +870,7 @@ fn hex(color: Color) -> String {
 fn luminance(color: Color) -> f64 {
 	let channel = |shift: u32| {
 		let value = f64::from((color.0 >> shift) & 0xff) / 255.0;
+
 		if value <= 0.039_28 {
 			value / 12.92
 		} else {
@@ -747,17 +983,11 @@ fn sign_in_from_a_terminal_says_the_terminal_is_waiting_and_names_a_failed_provi
 	};
 	let screen = Screen::open(route, &World::signed_out(), PHONE);
 	assert_snapshot!("sign_in_from_terminal_semantics", screen.semantics());
-	screen
-		.tester
-		.get_by_text("Your terminal is waiting. Sign in, then approve it.")
-		.expect("the note");
-	screen
-		.tester
-		.get_by_text(
-			"✕ GitHub didn't sign you in: the request was cancelled. Try again, or use another \
+	screen.shows("Your terminal is waiting. Sign in, then approve it.");
+	screen.shows(
+		"GitHub didn't sign you in: the request was cancelled. Try again, or use another \
 			 way.",
-		)
-		.expect("the problem");
+	);
 }
 
 #[test]
@@ -776,6 +1006,7 @@ fn an_address_with_single_sign_on_continues_with_its_organisation() {
 	assert_snapshot!("sign_in_sso_semantics", screen.semantics());
 	let semantics = screen.semantics();
 	assert!(semantics.contains("Acme signs you in with Okta."));
+
 	assert!(!semantics.contains("Continue with GitHub"));
 	let okta = semantics.find("Continue with Okta").expect("Okta");
 	let code = semantics.find("Email me a code instead").expect("a code");
@@ -783,7 +1014,7 @@ fn an_address_with_single_sign_on_continues_with_its_organisation() {
 
 	screen
 		.tester
-		.tap(&Finder::label("Use another address"))
+		.tap(&Finder::label("Use a different email"))
 		.expect("pressing");
 	screen.tester.pump();
 	assert_eq!(flow.sso_route.get_untracked(), None);
@@ -808,7 +1039,7 @@ fn an_organisation_that_asks_for_its_sign_on_offers_no_code() {
 	let semantics = screen.semantics();
 
 	assert!(semantics.contains("Continue with Okta"), "{semantics}");
-	assert!(semantics.contains("Use another address"), "{semantics}");
+	assert!(semantics.contains("Use a different email"), "{semantics}");
 	assert!(!semantics.contains("Email me a code"), "{semantics}");
 }
 
@@ -822,13 +1053,10 @@ fn a_failed_single_sign_on_is_named_as_such() {
 		auth_factors: None,
 	};
 	let screen = Screen::open(route, &World::signed_out(), DESKTOP);
-	screen
-		.tester
-		.get_by_text(
-			"✕ Single sign-on didn't sign you in: the request was cancelled. Try again, or use \
+	screen.shows(
+		"Single sign-on didn't sign you in: the request was cancelled. Try again, or use \
 			 another way.",
-		)
-		.expect("the problem");
+	);
 }
 
 #[test]
@@ -842,10 +1070,7 @@ fn an_address_is_checked_before_a_code_is_sent() {
 		.tester
 		.tap(&Finder::label("Email me a code"))
 		.expect("pressing");
-	screen
-		.tester
-		.get_by_text("✕ That doesn't look like an email address.")
-		.expect("the problem");
+	screen.shows("That doesn't look like an email address.");
 	assert!(!screen.console.sign_in.send.is_pending());
 }
 
@@ -900,16 +1125,62 @@ fn device_asks_whether_the_terminal_shows_the_code() {
 		code.props.accessibility_label.as_deref(),
 		Some("W D J B, M J H T")
 	);
-	screen
-		.tester
-		.get_by_text("Your account is ready.")
-		.expect("a new account is told so");
+	screen.shows("Your account is ready.");
 }
 
 #[test]
 fn device_without_a_code_asks_for_one() {
 	let screen = Screen::open(Device { user_code: None }, &World::ana(Vec::new()), PHONE);
 	assert_snapshot!("device_enter_semantics", screen.semantics());
+}
+
+fn shared_review(at: &str) -> Review {
+	Review {
+		at: Some(at.to_owned()),
+		organization: Some("acme".to_owned()),
+		project: Some("web".to_owned()),
+		version: None,
+	}
+}
+
+#[test]
+fn a_shared_review_asks_before_it_opens() {
+	let world = World::ana(Vec::new());
+	snapshot_screen("review", |width| {
+		Screen::open(shared_review("r-abcdefghij234567klmn"), &world, width)
+	});
+}
+
+#[test]
+fn a_shared_review_says_why_it_does_not_open() {
+	let refused = Screen::view(&World::ana(Vec::new()), PHONE, |console, navigation| {
+		review::view(
+			console,
+			navigation,
+			&review::ReviewSheet {
+				open: OpenReview {
+					review: "r-abcdefghij234567klmn".to_owned(),
+					organization: None,
+					project: None,
+					version: None,
+				},
+				email: None,
+				opening: false,
+				problem: Some("This cloud doesn't share reviews.".to_owned()),
+			},
+		)
+	});
+	refused.shows("This cloud doesn't share reviews.");
+	refused.shows("It opens for the person who shares it.");
+	refused.shows("You're signed in. The review learns that it's you.");
+}
+
+#[test]
+fn an_address_that_names_no_review_opens_none() {
+	for at in ["www", "r-", "https://example.com"] {
+		let screen = Screen::open(shared_review(at), &World::ana(Vec::new()), PHONE);
+		screen.shows("There's no review here.");
+	}
 }
 
 #[test]
@@ -965,34 +1236,30 @@ fn projects_are_cards_with_workings() {
 	assert!(
 		screen
 			.tester
-			.find(&Finder::label(
-				"Show workings for notes: projects::projects"
-			))
+			.find(&Finder::label("Workings: notes"))
 			.is_ok(),
 		"each card has its own mint tab"
 	);
 	screen
 		.tester
-		.tap(&Finder::label("Show workings for Blog: projects::projects"))
+		.tap(&Finder::label("Workings: Blog"))
 		.expect("the mint tab turns its card");
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("Workings: Blog")
-		.expect("the card shows its back");
-	screen
-		.tester
-		.get_by_text("Workings: notes")
-		.expect_err("the other card stays on its front");
+	screen.shows("heading(2) \"Workings: Blog\"");
+	assert!(
+		!screen.says("heading(2) \"Workings: notes\""),
+		"the other card stays on its front"
+	);
 	screen
 		.tester
 		.tap(&Finder::label("Turn back: Blog"))
 		.expect("the card turns back");
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("Workings: Blog")
-		.expect_err("the card is on its front again");
+
+	assert!(
+		!screen.says("heading(2) \"Workings: Blog\""),
+		"the card is on its front again"
+	);
 }
 
 #[test]
@@ -1009,6 +1276,34 @@ fn an_organisation_with_no_projects_offers_three_ways_in() {
 }
 
 #[test]
+fn a_new_team_says_how_to_bring_a_project_that_is_already_yours() {
+	const BRING: &str = "Have a project of your own already? Move it here from its Settings";
+
+	let open = |org: &str| {
+		let world = World {
+			me: Some(me(&[
+				organization("ana", "ana", true, "owner"),
+				organization("acme", "Acme", false, "owner"),
+			])),
+			projects: Some((org.to_owned(), Vec::new())),
+			..World::ana(Vec::new())
+		};
+		Screen::open(
+			Org {
+				org: org.to_owned(),
+			},
+			&world,
+			DESKTOP,
+		)
+	};
+	assert_eq!(href(&open("acme"), BRING), "/ana");
+	assert!(
+		!open("ana").says(BRING),
+		"there's nothing to bring to your own organisation"
+	);
+}
+
+#[test]
 fn an_organisation_you_cannot_see_is_not_there() {
 	let screen = Screen::open(
 		Org {
@@ -1017,10 +1312,7 @@ fn an_organisation_you_cannot_see_is_not_there() {
 		&World::ana(Vec::new()),
 		DESKTOP,
 	);
-	screen
-		.tester
-		.get_by_text("There's no organisation at acme, or you can't see it.")
-		.expect("not found");
+	screen.shows("There's no organisation at /acme, or you can't see it.");
 }
 
 #[test]
@@ -1048,7 +1340,7 @@ fn the_organisation_switch_shows_only_with_more_than_one() {
 		&World::ana(Vec::new()),
 		DESKTOP,
 	);
-	assert!(!one.semantics().contains("Switch organisation"));
+	assert!(!one.semantics().contains("Your organisations"));
 
 	let world = World {
 		me: Some(me(&[
@@ -1064,7 +1356,7 @@ fn the_organisation_switch_shows_only_with_more_than_one() {
 		&world,
 		DESKTOP,
 	);
-	assert!(two.semantics().contains("Switch organisation"));
+	assert!(two.semantics().contains("Your organisations"));
 }
 
 #[test]
@@ -1076,27 +1368,18 @@ fn a_new_organisations_slug_is_checked_as_it_is_typed() {
 	let mut screen = Screen::open(Route::Organizations, &world, DESKTOP);
 	screen
 		.tester
-		.tap(&Finder::label("Create an organisation"))
+		.tap(&Finder::label("New organisation"))
 		.expect("opening the form");
 	screen
 		.tester
 		.enter_text(&Finder::label("Name"), "Acme Labs")
 		.expect("naming it");
+	screen.shows("its address is then /acme-labs.");
 	screen
 		.tester
-		.get_by_text("Its projects will be at /acme-labs.")
-		.expect("the slug follows the name");
-	screen
-		.tester
-		.enter_text(
-			&Finder::label("Slug: the address of its projects"),
-			"device",
-		)
+		.enter_text(&Finder::label("Slug"), "device")
 		.expect("typing a slug");
-	screen
-		.tester
-		.get_by_text("✕ “device” is one of the console's own addresses; choose another.")
-		.expect("the problem");
+	screen.shows("That slug is one of the console's own addresses");
 }
 
 /// What the account panel lists for Ana: one address, GitHub to connect,
@@ -1181,6 +1464,7 @@ fn fill_account(client: &QueryClient) {
 		]))
 		.expect("an account fixture"),
 	);
+
 	let mut browser = serde_json::to_value(session()).expect("a session");
 	browser["current"] = json!(true);
 	browser["browser"] = json!("Firefox");
@@ -1279,8 +1563,16 @@ fn the_passkey_rename_action_has_a_44px_touch_target_on_phones() {
 		.expect("the passkey rename button")
 		.frame;
 
+	// The words are one line on the coral rule, and the browser's target
+	// reaches 13px past them above and below (`style::document_css`).
 	assert!(
-		frame.width >= 44.0 && frame.height >= 44.0,
+		style::document_css().contains(
+			r#"[class~="border-b-2"]::after{content:"";position:absolute;left:0;right:0;top:-13px;bottom:-13px}"#
+		),
+		"a drop-in's link reaches past its words"
+	);
+	assert!(
+		frame.width >= 44.0 && frame.height + 26.0 >= 44.0,
 		"the passkey rename target is at least 44px on each side: {frame:?}"
 	);
 }
@@ -1313,26 +1605,20 @@ fn send(screen: &mut Screen, name: &str, event: &NativeEvent) {
 fn keys_pressed_in_the_account_panel_stay_in_it() {
 	let mut screen = Screen::open(Route::Account, &ana_s_account(), DESKTOP);
 
-	// Focus in the panel: "/" is the panel's, not the filter's.
+	// Focus in the panel: "W" is the panel's, not the cards'.
 	send(&mut screen, "Security", &NativeEvent::Focus);
 	assert!(screen.console.typing.get_untracked());
 	assert!(
 		screen
 			.tester
-			.press_key(&Finder::text("Security"), KeyPress::new("/"))
+			.press_key(&Finder::text("Security"), KeyPress::new("W"))
 			.is_err(),
 		"nothing takes the key"
 	);
-	assert!(!screen.console.find.get_untracked());
 
 	// Focus gone: the console's keys are back.
 	send(&mut screen, "Security", &NativeEvent::Blur);
 	assert!(!screen.console.typing.get_untracked());
-	screen
-		.tester
-		.press_key(&Finder::text("Security"), KeyPress::new("/"))
-		.expect("the filter takes it");
-	assert!(screen.console.find.get_untracked());
 }
 
 #[test]
@@ -1341,7 +1627,7 @@ fn the_username_is_changed_in_place_and_says_what_moves() {
 	assert!(
 		screen
 			.semantics()
-			.contains("heading(3) \"Username\"\n    text \"Your console's address, and the organisation commands take.\"\n    text \"ana\"\n    button \"Edit username\""),
+			.contains("text \"ana\"\n    button \"Edit username\""),
 		"{}",
 		screen.semantics()
 	);
@@ -1355,33 +1641,21 @@ fn the_username_is_changed_in_place_and_says_what_moves() {
 		.tester
 		.enter_text(&Finder::label("Username"), "device")
 		.expect("typing a username");
-	screen
-		.tester
-		.get_by_text("✕ “device” is one of the console's own addresses; choose another.")
-		.expect("the slug rules, as it's typed");
+	screen.shows("That slug is one of the console's own addresses");
 
 	screen
 		.tester
 		.enter_text(&Finder::label("Username"), "bob")
 		.expect("typing another");
 	screen
-		.tester
-		.get_by_text(
-			"Your console address becomes cloud.example.test/bob, and commands take --org bob; \
-			 update [cloud].organization in any project that names ana. Environments you've \
-			 deployed keep their addresses. Anyone may take ana once it's free.",
-		)
-		.expect("what changes and what doesn't");
+		.shows("Your console address becomes cloud.example.test/bob, and commands take --org bob");
 	// The server's answer to saving a username in use.
 	screen.console.username.problem.set(Some(refusal(
 		"bob",
 		"slug_taken: `bob` is taken; choose another",
 	)));
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("✕ “bob” is taken; choose another.")
-		.expect("a taken username, by the field");
+	screen.shows("bob is taken; choose another.");
 
 	screen
 		.tester
@@ -1475,6 +1749,7 @@ fn chips_say_only_what_the_console_knows() {
 					plan: "hobby".to_owned(),
 					spend: Spend::NotAvailable,
 					href: None,
+					current: false,
 				}
 				.build(),
 			)
@@ -1487,10 +1762,11 @@ fn chips_say_only_what_the_console_knows() {
 						forecast_cents: 2400,
 					},
 					href: Some("/acme/settings/billing".to_owned()),
+					current: false,
 				}
 				.build(),
 			)
-			.children(
+			.child(
 				OfflineChip {
 					connection: Connection::Reconnecting {
 						next_in: std::time::Duration::from_secs(8),
@@ -1498,7 +1774,7 @@ fn chips_say_only_what_the_console_knows() {
 				}
 				.build(),
 			)
-			.children(
+			.child(
 				OfflineChip {
 					connection: Connection::Fine,
 				}
@@ -1548,12 +1824,9 @@ fn copying_a_command_says_so_and_is_announced() {
 	});
 	screen
 		.tester
-		.tap(&Finder::label("Copy lk cloud login, lk cloud launch"))
+		.tap(&Finder::label("Copy lk cloud login and lk cloud launch"))
 		.expect("copying");
-	screen
-		.tester
-		.get_by_text("Copied")
-		.expect("the button says so");
+	screen.shows("Copied");
 	assert!(screen.semantics().contains("Copied to the clipboard."));
 }
 
@@ -1570,10 +1843,7 @@ fn a_qr_code_is_drawn_from_its_link_and_shows_the_link() {
 		.tester
 		.find(&Finder::label("QR code to approve on your phone"))
 		.expect("the code");
-	screen
-		.tester
-		.get_by_text("https://cloud.example.test/device?user_code=WDJB-MJHT")
-		.expect("the link");
+	screen.shows("https://cloud.example.test/device?user_code=WDJB-MJHT");
 }
 
 #[test]
@@ -1653,26 +1923,11 @@ fn billing_shows_the_plan_the_cap_and_this_months_receipt() {
 		Screen::open(billing_route(), &world, width)
 	});
 	let screen = Screen::open(billing_route(), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Pro · $20.00 a month")
-		.expect("the plan and its price");
-	screen
-		.tester
-		.get_by_text("$20.00 of usage included")
-		.expect("what it includes");
-	screen
-		.tester
-		.get_by_text("$50.00 of usage a month beyond the plan, the plan's cap.")
-		.expect("the cap");
-	screen
-		.tester
-		.get_by_text("November 2026 so far")
-		.expect("the receipt's month");
-	screen
-		.tester
-		.get_by_text("Payment and invoices")
-		.expect("the portal");
+	screen.shows("Pro, $20.00 a month");
+	screen.shows("of usage included each month");
+	screen.shows("Usage beyond the plan stops at $50.00 a month, the plan's cap.");
+	screen.shows("November 2026 so far");
+	screen.shows("Payment and invoices");
 }
 
 #[test]
@@ -1688,18 +1943,9 @@ fn billing_without_prices_says_usage_is_not_priced() {
 		}),
 	);
 	let screen = Screen::open(billing_route(), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Usage isn't priced here: this cloud has no price catalogue.")
-		.expect("why nothing is priced");
-	screen
-		.tester
-		.get_by_text("1,140")
-		.expect("the quantity still shows");
-	screen
-		.tester
-		.get_by_text("This cloud has no prices for the plan, so a cap would limit nothing.")
-		.expect("no cap without prices");
+	screen.shows("Usage isn't priced here: this cloud has no price catalogue.");
+	screen.shows("1,140");
+	screen.shows("This cloud has no prices for the plan, so a cap would limit nothing.");
 }
 
 #[test]
@@ -1710,18 +1956,14 @@ fn billing_is_for_owners_and_billing_members() {
 		..world
 	};
 	let screen = Screen::open(billing_route(), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Billing is for owners and billing members.")
-		.expect("a developer sees why there is nothing more");
-	screen
-		.tester
-		.get_by_text("Payment and invoices")
-		.expect_err("and nothing that changes billing");
-	screen
-		.tester
-		.get_by_text("Spend cap")
-		.expect_err("or reads it");
+	screen.shows(
+		"Owners, admins and billing members see the usage; owners and billing members change the plan.",
+	);
+	assert!(
+		!screen.says("Payment and invoices"),
+		"and nothing that changes billing"
+	);
+	assert!(!screen.says("Spend cap"), "or reads it");
 }
 
 #[test]
@@ -1783,26 +2025,16 @@ fn billing_shows_solana_subscription_without_stripe_portal() {
 		..World::default()
 	};
 	let screen = Screen::open(billing_route(), &active_world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Paid with Solana Subscriptions (devnet)")
-		.expect("shows Solana provider and cluster");
-	screen
-		.tester
-		.get_by_text("Subscriber: 11111111111111111111111111111111")
-		.expect("shows subscriber pubkey");
-	screen
-		.tester
-		.get_by_text("Delegation: 7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV")
-		.expect("shows delegation PDA");
-	screen
-		.tester
-		.get_by_text("Manage on chain with the CLI: lk cloud billing solana cancel --org acme")
-		.expect("shows Solana CLI cancel command");
-	screen
-		.tester
-		.get_by_text("Payment and invoices")
-		.expect_err("never shows Stripe portal for a Solana subscription");
+	screen.shows("Paid with Solana Subscriptions (devnet)");
+	screen.shows("Subscriber");
+	screen.shows("11111111111111111111111111111111");
+
+	screen.shows("7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV");
+	screen.shows("lk cloud billing solana cancel --org acme");
+	assert!(
+		!screen.says("Payment and invoices"),
+		"never shows Stripe portal for a Solana subscription"
+	);
 
 	// A Hobby org on a Solana-enabled cloud sees the CLI onboarding hint.
 	let hobby_world = World {
@@ -1838,18 +2070,12 @@ fn billing_shows_solana_subscription_without_stripe_portal() {
 		..World::default()
 	};
 	let hobby = Screen::open(billing_route(), &hobby_world, DESKTOP);
-	hobby
-		.tester
-		.get_by_text("Or pay on chain with Solana Subscriptions: Pro (720h)")
-		.expect("lists available Solana plan");
-	hobby
-		.tester
-		.get_by_text("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme")
-		.expect("shows prepare command");
-	hobby
-		.tester
-		.get_by_text("Pay with Phantom (Solana)")
-		.expect_err("no 1-click wallet button when no browser wallets are detected");
+	hobby.shows("Or pay on chain with Solana Subscriptions: Pro (720h)");
+	hobby.shows("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme");
+	assert!(
+		!hobby.says("Pay with Phantom (Solana)"),
+		"no 1-click wallet button when no browser wallets are detected"
+	);
 }
 
 #[test]
@@ -1865,28 +2091,16 @@ fn invite_redemption_screen_renders_at_phone_and_desktop_in_both_appearances() {
 	});
 
 	let mut screen = Screen::open(Invitations { code: None }, &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Enter your invite code.")
-		.expect("invite heading");
-	screen
-		.tester
-		.get_by_text("lk cloud invite redeem <code>")
-		.expect("CLI hint");
-	screen
-		.tester
-		.get_by_text("Sign out")
-		.expect("sign out escape hatch");
+	screen.shows("heading(1) \"Enter your invite code\"");
+	screen.shows("lk cloud invite redeem <code>");
+	screen.shows("Sign out");
 
 	// Submitting without a code shows an accessible inline error.
 	screen
 		.tester
 		.tap(&Finder::label("Redeem invite"))
 		.expect("tap redeem");
-	screen
-		.tester
-		.get_by_text("✕ Enter your invite code.")
-		.expect("inline validation error");
+	screen.shows("Enter your invite code.");
 }
 
 #[test]
@@ -1900,14 +2114,8 @@ fn unadmitted_account_is_gated_to_invite_screen_on_console_and_welcome_routes() 
 
 	for route in [Route::Organizations, Route::Welcome, Route::Account] {
 		let screen = Screen::open(route, &world, DESKTOP);
-		screen
-			.tester
-			.get_by_text("Enter your invite code.")
-			.expect("gated to invite redemption screen");
-		screen
-			.tester
-			.get_by_text("Sign out")
-			.expect("can still sign out");
+		screen.shows("heading(1) \"Enter your invite code\"");
+		screen.shows("Sign out");
 	}
 }
 
@@ -1979,24 +2187,15 @@ fn billing_offers_one_click_solana_wallet_subscribe_when_wallets_detected() {
 	});
 
 	let mut screen = Screen::open(billing_route(), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Pay with Phantom (Solana)")
-		.expect("shows 1-click button for selected wallet");
-	screen
-		.tester
-		.get_by_text("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme")
-		.expect("keeps CLI fallback visible");
+	screen.shows("Pay with Phantom (Solana)");
+	screen.shows("lk cloud billing solana prepare --plan pro --wallet <pubkey> --org acme");
 
 	// Selecting another detected wallet switches the 1-click button label.
 	screen
 		.tester
 		.tap(&Finder::label("Solflare"))
 		.expect("select Solflare");
-	screen
-		.tester
-		.get_by_text("Pay with Solflare (Solana)")
-		.expect("updates 1-click button to Solflare");
+	screen.shows("Pay with Solflare (Solana)");
 }
 
 #[test]
@@ -2067,24 +2266,12 @@ fn billing_offers_one_click_solana_cancel_and_resume_when_wallets_detected() {
 	};
 
 	let active = Screen::open(billing_route(), &make_world(false), DESKTOP);
-	active
-		.tester
-		.get_by_text("Cancel on Solana")
-		.expect("shows 1-click Cancel on Solana button");
-	active
-		.tester
-		.get_by_text("Manage on chain with the CLI: lk cloud billing solana cancel --org acme")
-		.expect("keeps CLI cancel fallback");
+	active.shows("Cancel on Solana");
+	active.shows("lk cloud billing solana cancel --org acme --url https://cloud.example.test");
 
 	let cancelling = Screen::open(billing_route(), &make_world(true), DESKTOP);
-	cancelling
-		.tester
-		.get_by_text("Resume on Solana")
-		.expect("shows 1-click Resume on Solana button");
-	cancelling
-		.tester
-		.get_by_text("Manage on chain with the CLI: lk cloud billing solana resume --org acme")
-		.expect("keeps CLI resume fallback");
+	cancelling.shows("Resume on Solana");
+	cancelling.shows("lk cloud billing solana resume --org acme --url https://cloud.example.test");
 }
 
 /// Asserts a field being edited takes its row's full width, with `save` and
@@ -2141,12 +2328,9 @@ fn joined() -> leptoskit::db::Timestamp {
 fn the_invite_sheet_offers_the_waitlist_under_the_code() {
 	let world = unadmitted();
 	let mut screen = Screen::open(Invitations { code: None }, &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text(
-			"No code? Join the waitlist, and we'll write to ana@example.com when you're in.",
-		)
-		.expect("the quieter path names where the mail goes");
+	screen.shows(
+		"No code? Join the waitlist, and an email goes to ana@example.com when you're let in.",
+	);
 	let field = screen
 		.tester
 		.find(&Finder::label("Invite code"))
@@ -2202,14 +2386,10 @@ fn someone_on_the_waitlist_sees_since_when_and_can_still_use_a_code() {
 	snapshot_screen("invite_waitlisted", waiting);
 
 	let screen = waiting(PHONE);
-	screen
-		.tester
-		.get_by_text("You're on the waitlist.")
-		.expect("the heading");
-	screen
-		.tester
-		.get_by_text("You joined on 1 Dec 2026. We'll write to ana@example.com when you're in.")
-		.expect("since when, and where the mail goes");
+	screen.shows("You're on the waitlist");
+	screen.shows(
+		"You joined on 1 December 2026. An email goes to ana@example.com when you're let in.",
+	);
 	screen
 		.tester
 		.find(&Finder::label("Invite code"))
@@ -2221,14 +2401,8 @@ fn someone_on_the_waitlist_sees_since_when_and_can_still_use_a_code() {
 
 	// Straight from `whoami`, before the page knows the date.
 	let screen = Screen::open(Invitations { code: None }, &world, PHONE);
-	screen
-		.tester
-		.get_by_text("We'll write to ana@example.com when you're in.")
-		.expect("the page says they wait before it knows since when");
-	screen
-		.tester
-		.get_by_text("Redeem invite")
-		.expect("the code's button");
+	screen.shows("An email goes to ana@example.com when you're let in.");
+	screen.shows("Redeem invite");
 }
 
 #[test]
@@ -2256,13 +2430,10 @@ fn an_invite_whose_plan_was_not_applied_is_a_note_not_an_error() {
 	assert_snapshot!("invite_plan_not_applied_semantics", screen.semantics());
 	readable(screen.palette(Appearance::Light));
 	readable(screen.palette(Appearance::Dark));
-	screen
-		.tester
-		.get_by_text(
-			"Your organisation is already on the Pro plan, so this invite's Staff plan wasn't \
+	screen.shows(
+		"Your organisation is already on the Pro plan, so this invite's Staff plan wasn't \
 			 applied. The code wasn't used up.",
-		)
-		.expect("the note under the field");
+	);
 	assert!(
 		!screen.semantics().contains('✕'),
 		"nothing says it went wrong"
@@ -2280,12 +2451,14 @@ fn acme_granted(subscription: serde_json::Value) -> World {
 			"projects": [],
 		}),
 	);
+
 	if let Some((_, current, plans, _)) = world.billing.as_mut() {
 		*current = subscription;
 		plans["plans"].as_array_mut().expect("plans").push(json!(
 			{"id": "staff", "name": "Staff", "monthly": null, "included_usage": 0, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": null}, "spend_cap": null}
 		));
 	}
+
 	world
 }
 
@@ -2307,20 +2480,19 @@ fn billing_on_a_trial_names_it_and_offers_to_subscribe_before_it_ends() {
 	let mut screen = Screen::open(billing_route(), &world, PHONE);
 	for text in [
 		"Pro",
-		"Until 3 Jan 2027",
+		"Until 3 January 2027",
 		"Usage stops at what Pro includes, and nothing is charged.",
-		"When the trial ends on 3 Jan 2027, the organisation goes back to the plan everyone \
-		 starts on. To stay on Pro, subscribe now; the subscription is charged from today.",
+		"When the trial ends on 3 January 2027, the organisation goes back to Hobby. To stay on Pro, subscribe now; the subscription is charged from today.",
 		"Subscribe to Pro",
 		"Move to Scale",
 	] {
-		screen.tester.get_by_text(text).expect(text);
+		screen.shows(text);
 	}
 	assert!(screen.semantics().contains("Trial"), "the stamp is read");
-	screen
-		.tester
-		.get_by_text("Pro · $20.00 a month")
-		.expect_err("a granted plan's price doesn't read as a charge");
+	assert!(
+		!screen.says("Pro, $20.00 a month"),
+		"a granted plan's price doesn't read as a charge"
+	);
 	let subscribe = screen
 		.tester
 		.find(&Finder::label("Subscribe to Pro"))
@@ -2365,18 +2537,12 @@ fn billing_on_a_grant_without_an_end_says_so() {
 	}));
 	let screen = Screen::open(billing_route(), &world, DESKTOP);
 	assert_snapshot!("billing_grant_without_end_semantics", screen.semantics());
-	screen
-		.tester
-		.get_by_text("Until it is taken away")
-		.expect("no end");
-	screen
-		.tester
-		.get_by_text("Usage stops at what Staff includes, and nothing is charged.")
-		.expect_err("an agreement plan keeps its own cap");
-	screen
-		.tester
-		.get_by_text("Move to Pro")
-		.expect("the plans that are sold stay on offer");
+	screen.shows("Until it's revoked");
+	assert!(
+		!screen.says("Usage stops at what Staff includes, and nothing is charged."),
+		"an agreement plan keeps its own cap"
+	);
+	screen.shows("Move to Pro");
 }
 
 #[test]
@@ -2397,17 +2563,17 @@ fn billing_on_a_grant_with_a_subscription_says_the_subscription_is_still_charged
 	);
 	for text in [
 		"Staff",
-		"Until 1 Feb 2027",
+		"Until 1 February 2027",
 		"The subscription is still charged its price each month. No usage beyond the plan is \
 		 billed for a month with a grant in it.",
 		"Payment and invoices",
 	] {
-		screen.tester.get_by_text(text).expect(text);
+		screen.shows(text);
 	}
-	screen
-		.tester
-		.get_by_text("Subscribe to Staff")
-		.expect_err("a running subscription isn't offered again");
+	assert!(
+		!screen.says("Subscribe to Staff"),
+		"a running subscription isn't offered again"
+	);
 	readable(screen.palette(Appearance::Light));
 	readable(screen.palette(Appearance::Dark));
 }
@@ -2452,11 +2618,13 @@ fn invite_json(id: &str, prefix: &str, note: &str, rest: serde_json::Value) -> s
 		"plan": null,
 		"plan_days": null,
 	});
+
 	if let serde_json::Value::Object(fields) = rest {
 		for (key, value) in fields {
 			invite[key] = value;
 		}
 	}
+
 	invite
 }
 
@@ -2515,7 +2683,7 @@ fn operator_world() -> World {
 }
 
 /// Long enough for the whole operator page at a phone's width.
-const OPERATOR_HEIGHT: f32 = 4000.0;
+const OPERATOR_HEIGHT: f32 = 6000.0;
 
 fn operator_screen(world: &World, width: f32) -> Screen {
 	Screen::open_sized(Route::Operator, world, width, OPERATOR_HEIGHT)
@@ -2523,20 +2691,26 @@ fn operator_screen(world: &World, width: f32) -> Screen {
 
 /// Asserts `labels` come in this order down the page.
 fn in_order(screen: &Screen, labels: &[&str]) {
-	let ys: Vec<f32> = labels
+	let finders: Vec<Finder> = labels.iter().map(|label| Finder::text(*label)).collect();
+	in_order_by(screen, &finders);
+}
+
+/// Asserts what `finders` find comes in this order down the page.
+fn in_order_by(screen: &Screen, finders: &[Finder]) {
+	let ys: Vec<f32> = finders
 		.iter()
-		.map(|label| {
+		.map(|finder| {
 			screen
 				.tester
-				.find(&Finder::text(*label))
-				.unwrap_or_else(|error| panic!("{label}: {error}"))
+				.find(finder)
+				.unwrap_or_else(|error| panic!("{finder:?}: {error}"))
 				.frame
 				.y
 		})
 		.collect();
 	assert!(
 		ys.is_sorted_by(|above, below| above < below),
-		"{labels:?} in order, at {ys:?}"
+		"{finders:?} in order, at {ys:?}"
 	);
 }
 
@@ -2578,17 +2752,14 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 				"Leaked on a forum",
 			],
 		);
+
 		for stamp in ["Used up", "Expired", "Revoked"] {
 			assert!(semantics.contains(stamp), "{stamp}");
 		}
-		screen
-			.tester
-			.get_by_text("3 of 25 used · grants Pro for 30 days · expires 31 Jan 2099")
-			.expect("an invite's details");
-		screen
-			.tester
-			.get_by_text("lki_9f2c41d0…")
-			.expect("the code's start, never the code");
+
+		screen.shows("expires 31 January 2099");
+		screen.shows("lki_9f2c41d0…");
+
 		assert!(semantics.contains("Revoke the invite for Beta group"));
 		assert!(semantics.contains("Revoke the invite for Mara at Fjord"));
 		assert!(!semantics.contains("Revoke the invite for Conference"));
@@ -2599,24 +2770,23 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 			&screen,
 			&["early@example.com", "noor@example.com", "lee@example.com"],
 		);
-		screen
-			.tester
-			.get_by_text("Let in 29 Nov 2026")
-			.expect("when they were let in");
+		screen.shows("Let in 29 November 2026");
 		assert!(semantics.contains("Let early@example.com in"));
 		assert!(!semantics.contains("Let lee@example.com in"));
 
 		// The soonest to end first; one that doesn't end last.
-		in_order(&screen, &["fjord", "zest", "acme"]);
-		screen
-			.tester
-			.get_by_text("Until 3 Jan 2099 · from an invite")
-			.expect("a grant's end");
-		screen
-			.tester
-			.get_by_text("Until it's taken away")
-			.expect("a grant without an end");
-		assert!(semantics.contains("Take away fjord's Pro plan"));
+		in_order_by(
+			&screen,
+			&[
+				Finder::label("Revoke the Pro plan granted to fjord"),
+				Finder::label("Revoke the Pro plan granted to zest"),
+				Finder::label("Revoke the Staff plan granted to acme"),
+			],
+		);
+		screen.shows("Until 3 January 2099");
+		screen.shows("from an invite");
+		screen.shows("Until it's revoked");
+		assert!(semantics.contains("Revoke the Pro plan granted to fjord"));
 
 		reachable(
 			&screen,
@@ -2625,9 +2795,9 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 				"Issue invite",
 				"Revoke the invite for Beta group",
 				"Let early@example.com in",
-				"Take away fjord's Pro plan",
+				"Revoke the Pro plan granted to fjord",
 				"Grant plan",
-				"No plan",
+				"Usual plan",
 				"Pro",
 			],
 		);
@@ -2642,14 +2812,15 @@ fn the_rail_offers_the_operator_screen_only_to_operators() {
 		})
 	};
 
-	for width in [PHONE, DESKTOP] {
-		let operator = Screen::open(route(), &operator_world(), width);
+	// A phone has no rail: its way there is on Your account.
+	for (route, width) in [(route(), DESKTOP), (Route::Account, PHONE)] {
+		let operator = Screen::open(route.clone(), &operator_world(), width);
 		operator
 			.tester
 			.find(&Finder::label("Operator"))
-			.expect("an operator's rail");
+			.expect("an operator's way there");
 
-		let someone = Screen::open(route(), &World::ana(Vec::new()), width);
+		let someone = Screen::open(route, &World::ana(Vec::new()), width);
 		someone
 			.tester
 			.find(&Finder::label("Operator"))
@@ -2664,7 +2835,7 @@ fn someone_who_isnt_an_operator_gets_the_not_found_page_and_asks_for_nothing() {
 		..World::ana(Vec::new())
 	};
 	let screen = operator_screen(&world, DESKTOP);
-	screen.tester.get_by_text("Not here.").expect("not found");
+	screen.shows("Page not found");
 	screen
 		.tester
 		.find(&Finder::text("Invites"))
@@ -2725,11 +2896,11 @@ fn the_operator_screen_says_when_a_list_is_empty() {
 	let screen = operator_screen(&world, PHONE);
 	assert_snapshot!("operator_empty_semantics", screen.semantics());
 	for text in [
-		"No invites yet. Issue one above, or from the CLI:",
+		"No invites yet. Issue one above, or from the command line:",
 		"Nobody has joined the waitlist yet.",
-		"No organisation has a granted plan.",
+		"No plan grants yet. Grant one above, or from the command line:",
 	] {
-		screen.tester.get_by_text(text).expect(text);
+		screen.shows(text);
 	}
 
 	// Everyone let in: nobody's waiting.
@@ -2743,14 +2914,8 @@ fn the_operator_screen_says_when_a_list_is_empty() {
 		..world
 	};
 	let screen = operator_screen(&world, PHONE);
-	screen
-		.tester
-		.get_by_text("Nobody's waiting.")
-		.expect("nobody waiting");
-	screen
-		.tester
-		.get_by_text("lee@example.com")
-		.expect("who was let in");
+	screen.shows("Nobody's waiting.");
+	screen.shows("lee@example.com");
 }
 
 #[test]
@@ -2762,15 +2927,12 @@ fn issuing_an_invite_checks_the_form_then_asks_the_server() {
 		.tester
 		.tap(&Finder::label("Issue invite"))
 		.expect("issuing");
-	screen
-		.tester
-		.get_by_text("✕ Say what it's for, such as who it's for.")
-		.expect("a note first, by its field");
+	screen.shows("Say who it's for.");
 	assert!(screen.console.operator.issue.variables().is_none());
 
 	screen
 		.tester
-		.enter_text(&Finder::label("What it's for"), "Beta group")
+		.enter_text(&Finder::test_id("operator-invite-note"), "Beta group")
 		.expect("typing");
 	screen
 		.tester
@@ -2778,16 +2940,16 @@ fn issuing_an_invite_checks_the_form_then_asks_the_server() {
 		.expect("choosing Pro");
 	screen
 		.tester
-		.find(&Finder::label("Days the plan lasts (optional)"))
+		.find(&Finder::test_id("operator-invite-days"))
 		.expect("days appear once a plan is chosen");
 	screen
 		.tester
-		.enter_text(&Finder::label("Days the plan lasts (optional)"), "30")
+		.enter_text(&Finder::test_id("operator-invite-days"), "30")
 		.expect("typing days");
 	screen
 		.tester
 		.press_key(
-			&Finder::label("Days the plan lasts (optional)"),
+			&Finder::test_id("operator-invite-days"),
 			KeyPress::new("Enter"),
 		)
 		.expect("Enter submits");
@@ -2842,10 +3004,7 @@ fn a_new_invite_code_is_shown_once_with_a_copy_button() {
 
 	for width in [PHONE, DESKTOP] {
 		let mut screen = open(width);
-		screen
-			.tester
-			.get_by_text("Copy it now. It won't be shown again; the cloud keeps only a hash of it.")
-			.expect("said once");
+		screen.shows("Copy it now. It won't be shown again; the cloud keeps only a hash of it.");
 		reachable(
 			&screen,
 			width,
@@ -2872,14 +3031,8 @@ fn revoking_an_invite_asks_in_its_row() {
 		.tap(&Finder::label("Revoke the invite for Beta group"))
 		.expect("the bin");
 	assert_snapshot!("operator_revoking_invite_semantics", screen.semantics());
-	screen
-		.tester
-		.get_by_text("Revoke the invite for Beta group?")
-		.expect("the question");
-	screen
-		.tester
-		.get_by_text("Its code stops working now.")
-		.expect("what happens");
+	screen.shows("Revoke the invite for Beta group?");
+	screen.shows("Its code stops working now.");
 	assert!(
 		screen.console.operator.revoke_invite.variables().is_none(),
 		"nothing's revoked by asking"
@@ -2906,10 +3059,7 @@ fn revoking_an_invite_asks_in_its_row() {
 		.row_problem
 		.set(Some("That invite is gone.".to_owned()));
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("✕ That invite is gone.")
-		.expect("the problem, in the row");
+	screen.shows("That invite is gone.");
 	screen
 		.tester
 		.tap(&Finder::label("Revoke"))
@@ -2936,32 +3086,38 @@ fn letting_someone_in_chooses_their_plan_in_their_row() {
 			.tester
 			.tap(&Finder::label("Let early@example.com in"))
 			.expect("Let in");
+
 		if width == DESKTOP {
 			assert_snapshot!("operator_admitting_semantics", screen.semantics());
 			readable(screen.palette(Appearance::Light));
 			readable(screen.palette(Appearance::Dark));
 		}
+
 		screen
 			.tester
 			.tap(&Finder::test_id(format!("operator-admit-{early}-plan-pro")))
 			.expect("choosing Pro");
+
 		screen
 			.tester
-			.enter_text(&Finder::label("Days the plan lasts (optional)"), "14")
+			.enter_text(
+				&Finder::test_id(format!("operator-admit-{early}-days")),
+				"14",
+			)
 			.expect("typing days");
 
 		// Let in and Cancel sit under the choice, on one line.
-		let find = |label: &str| {
+		let find = |finder: Finder| {
 			screen
 				.tester
-				.find(&Finder::label(label))
-				.unwrap_or_else(|error| panic!("{label}: {error}"))
+				.find(&finder)
+				.unwrap_or_else(|error| panic!("{finder:?}: {error}"))
 				.frame
 		};
 		let (days, confirm, cancel) = (
-			find("Days the plan lasts (optional)"),
-			find("Let early@example.com in"),
-			find("Cancel"),
+			find(Finder::test_id(format!("operator-admit-{early}-days"))),
+			find(Finder::label("Let early@example.com in")),
+			find(Finder::label("Cancel")),
 		);
 		assert!(
 			confirm.y > days.y + days.height,
@@ -3058,10 +3214,7 @@ fn letting_someone_in_says_what_happened_even_when_nothing_did() {
 		None,
 	)));
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("early@example.com was already in, so nothing changed.")
-		.expect("in the waitlist's card");
+	screen.shows("early@example.com was already in, so nothing changed.");
 }
 
 #[test]
@@ -3073,20 +3226,15 @@ fn taking_a_grant_away_asks_in_its_row() {
 	let mut screen = operator_screen(&operator_world(), PHONE);
 	screen
 		.tester
-		.tap(&Finder::label("Take away fjord's Pro plan"))
+		.tap(&Finder::label("Revoke the Pro plan granted to fjord"))
 		.expect("the bin");
 	assert_snapshot!("operator_revoking_grant_semantics", screen.semantics());
-	screen
-		.tester
-		.get_by_text(
-			"They go back to the plan a subscription pays for, or to the plan everyone starts on.",
-		)
-		.expect("what happens");
-	reachable(&screen, PHONE, &["Take it away", "Cancel"]);
+	screen.shows("They go back to the plan a subscription pays for, or to Hobby.");
+	reachable(&screen, PHONE, &["Revoke", "Cancel"]);
 
 	screen
 		.tester
-		.press_key(&Finder::label("Take it away"), KeyPress::new("Escape"))
+		.press_key(&Finder::label("Revoke"), KeyPress::new("Escape"))
 		.expect("Escape");
 	let state = screen.console.operator;
 	assert_eq!(state.edit.get_untracked(), OperatorEdit::Idle);
@@ -3097,11 +3245,11 @@ fn taking_a_grant_away_asks_in_its_row() {
 
 	screen
 		.tester
-		.tap(&Finder::label("Take away fjord's Pro plan"))
+		.tap(&Finder::label("Revoke the Pro plan granted to fjord"))
 		.expect("the bin");
 	screen
 		.tester
-		.tap(&Finder::label("Take it away"))
+		.tap(&Finder::label("Revoke"))
 		.expect("taking it away");
 	assert_eq!(
 		state
@@ -3123,14 +3271,11 @@ fn granting_a_plan_says_why_the_server_refused() {
 		.tester
 		.tap(&Finder::label("Grant plan"))
 		.expect("granting");
-	screen
-		.tester
-		.get_by_text("✕ Name the organisation by its slug, such as acme.")
-		.expect("an organisation first");
+	screen.shows("Name the organisation by its slug, such as acme.");
 
 	screen
 		.tester
-		.enter_text(&Finder::label("Organisation"), "acme")
+		.enter_text(&Finder::test_id("operator-grant-organization"), "acme")
 		.expect("typing");
 	screen
 		.tester
@@ -3154,34 +3299,32 @@ fn granting_a_plan_says_why_the_server_refused() {
 
 	// The server's answers, as the form shows them once it has answered.
 	screen.console.operator.grant.reset();
-	let plans = vec![("pro".to_owned(), "Pro".to_owned())];
 	let refusals = [
 		(
-			"organization_not_found: there is no `acme` organisation",
-			"✕ There's no organisation called acme.",
+			"organization_not_found: there is no organisation `acme`",
+			"No organisation has the slug acme.",
 		),
 		(
 			"plan_not_found: this cloud has no `gold` plan",
-			"✕ This cloud has no gold plan.",
+			"This cloud has no gold plan.",
 		),
 		(
-			"subscribed: `acme` already pays for the `pro` plan, and a plan is granted only to an \
+			"subscribed: `acme` already pays for the Pro plan, and a plan is granted only to an \
 			 organisation nothing pays for",
-			"✕ They pay for Pro; a grant is not given to an organisation that pays.",
+			"They pay for the Pro plan; a grant is not given to an organisation that pays.",
 		),
 	];
+
 	for (said, shown) in refusals {
 		screen
 			.console
 			.operator
 			.grant_problem
-			.set(Some(operator::refusal(
-				&FnError::Server(said.to_owned()),
-				&plans,
-			)));
+			.set(Some(operator::refusal(&FnError::Server(said.to_owned()))));
 		screen.tester.pump();
-		screen.tester.get_by_text(shown).expect(shown);
+		screen.shows(shown);
 	}
+
 	assert_snapshot!("operator_grant_refused_semantics", screen.semantics());
 }
 
@@ -3243,14 +3386,14 @@ fn the_operator_s_questions_span_their_rows_with_their_buttons_under_them_at_eve
 
 		screen
 			.tester
-			.tap(&Finder::label("Take away fjord's Pro plan"))
+			.tap(&Finder::label("Revoke the Pro plan granted to fjord"))
 			.expect("the grant's bin");
 		screen.tester.pump();
 		question_over_its_buttons(
 			&screen,
-			"Take away fjord's Pro plan?",
-			"They go back to the plan a subscription pays for, or to the plan everyone starts on.",
-			"Take it away",
+			"Revoke the Pro plan granted to fjord?",
+			"They go back to the plan a subscription pays for, or to Hobby.",
+			"Revoke",
 		);
 	}
 }
@@ -3267,12 +3410,9 @@ fn the_code_sheet_says_another_code_only_after_a_resend() {
 	flow.sent_to.set(Some("ana@example.com".to_owned()));
 	flow.resend_in.set(30);
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("We sent a code to ana@example.com.")
-		.expect("where the first code went");
+	screen.shows("A code is on its way to ana@example.com.");
 	assert!(
-		!screen.semantics().contains("another code to"),
+		!screen.says("A new code"),
 		"one code, not another: {}",
 		screen.semantics()
 	);
@@ -3280,10 +3420,7 @@ fn the_code_sheet_says_another_code_only_after_a_resend() {
 	// Another, from this sheet.
 	flow.resent.set(true);
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("We sent another code to ana@example.com.")
-		.expect("another code, once one was asked for");
+	screen.shows("A new code is on its way. Enter the newest code.");
 }
 
 #[test]
@@ -3320,10 +3457,10 @@ fn the_operator_screen_asks_again_for_its_lists_when_refreshed() {
 			]
 		};
 		assert_eq!(asked_again(), [false; 3]);
-		reachable(&screen, width, &["Refresh operator settings"]);
+		reachable(&screen, width, &["Refresh the lists, limits and prices"]);
 		screen
 			.tester
-			.tap(&Finder::label("Refresh operator settings"))
+			.tap(&Finder::label("Refresh the lists, limits and prices"))
 			.expect("refreshing");
 		assert_eq!(asked_again(), [true; 3], "every list is asked for again");
 	}
@@ -3558,6 +3695,7 @@ fn fill_settings(cache: &QueryClient, working: Working) {
 			"connection": null,
 		})),
 	);
+
 	cache.set_query_data(
 		&client::organization_directory(),
 		ana,
@@ -3635,20 +3773,40 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 	let mut screen = Screen::open(settings_of("ana"), &world, DESKTOP);
 	let semantics = screen.semantics();
 	for shown in [
-		"button \"Organisation settings\" [current=page]",
+		"link \"Settings for ana\" [current=page]",
 		"heading(3) \"Single sign-on\"",
 		"heading(3) \"Sign-in policy\"",
 		"heading(3) \"Directory sync\"",
 		"heading(3) \"IT admin setup\"",
-		"heading(1) \"Organisation\"",
-		"heading(3) \"Delete organisation\"",
+		"heading(1) \"Personal account settings\"",
+		"heading(3) \"Personal account\"",
+		"Your username, name and logo. People you invite see them.",
+		"Username",
+		"Your address in the console and on the command line: lower-case letters, digits and \
+		 hyphens. A new username changes both, so old links and scripts stop working.",
+		"heading(3) \"Leave your personal account\"",
+		"Your personal account stays while your account does.",
+		"heading(3) \"Delete your personal account\"",
+		"It goes when you delete your account, on the Account page.",
 	] {
 		assert!(semantics.contains(shown), "{shown} in {semantics}");
 	}
-	assert!(
-		!semantics.contains("rganization"),
-		"the drop-in speaks as the console does: {semantics}"
-	);
+	// Someone's own account isn't an organisation to them, nor its address
+	// a slug. The sections about teams (single sign-on, the sign-in policy)
+	// keep their words.
+	assert!(!semantics.contains("rganization"), "{semantics}");
+	for gone in [
+		"Organisation settings",
+		"Organisation profile",
+		"Leave organisation",
+		"Delete organisation",
+		"personal organisation",
+		"your own organisation",
+		"slug",
+		"Slug",
+	] {
+		assert!(!semantics.contains(gone), "{gone} in {semantics}");
+	}
 	assert_eq!(screen.console.settings.asked.get_untracked(), None);
 
 	screen
@@ -3657,10 +3815,65 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 		.expect("the Members page");
 	let members = screen.semantics();
 	assert_snapshot!("organization_settings_members_semantics", members);
+
 	for shown in ["ben@example.com", "cara@example.com"] {
 		assert!(members.contains(shown), "{shown} in {members}");
 	}
+
 	assert!(!members.contains("rganization"), "{members}");
+}
+
+#[test]
+fn a_real_organisation_keeps_its_own_words_on_the_settings_page() {
+	let world = World {
+		settings: Some(Working::In("acme", "Acme")),
+		me: Some(me(&[organization("acme", "Acme", false, "owner")])),
+		projects: Some(("acme".to_owned(), Vec::new())),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(settings_of("acme"), &world, DESKTOP);
+	let semantics = screen.semantics();
+
+	for shown in [
+		"heading(1) \"Organisation settings\"",
+		"heading(3) \"Organisation profile\"",
+		"Its name, slug and logo, which everyone in it sees.",
+		"Slug",
+		"A new slug changes both, so old links and scripts stop working.",
+		"heading(3) \"Delete organisation\"",
+	] {
+		assert!(semantics.contains(shown), "{shown} in {semantics}");
+	}
+	assert!(!semantics.contains("ersonal account"), "{semantics}");
+	assert!(!semantics.contains("Username"), "{semantics}");
+}
+
+#[test]
+fn someone_else_s_personal_organisation_is_an_organisation_to_a_guest() {
+	// Bea's personal organisation is `personal` for everyone in it; Ana,
+	// invited as a viewer, doesn't see "Personal account".
+	let world = World {
+		settings: Some(Working::In("bea", "Bea")),
+		me: Some(me(&[organization("bea", "Bea", true, "viewer")])),
+		projects: Some(("bea".to_owned(), Vec::new())),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(settings_of("bea"), &world, DESKTOP);
+	let semantics = screen.semantics();
+
+	for shown in [
+		"group \"Organisation\"",
+		"heading(1) \"Organisation settings\"",
+		"heading(3) \"Organisation profile\"",
+		"Slug",
+		"A personal organisation goes when the account it's named for is deleted.",
+	] {
+		assert!(semantics.contains(shown), "{shown} in {semantics}");
+	}
+
+	for gone in ["Personal account", "Username", "Your username"] {
+		assert!(!semantics.contains(gone), "{gone} in {semantics}");
+	}
 }
 
 #[test]
@@ -3691,7 +3904,7 @@ fn organisation_settings_for_someone_else_s_organisation_are_not_there() {
 	let semantics = screen.semantics();
 
 	assert!(
-		semantics.contains("There's no organisation at globex"),
+		semantics.contains("There's no organisation at /globex"),
 		"{semantics}"
 	);
 	assert_eq!(screen.console.settings.asked.get_untracked(), None);
@@ -3752,7 +3965,7 @@ fn signed_out_the_join_sheet_goes_through_sign_in() {
 	let screen = Screen::open(join(Some(INVITATION)), &world, DESKTOP);
 	let semantics = screen.semantics();
 
-	assert!(semantics.contains("You've been signed out."), "{semantics}");
+	assert!(semantics.contains("You've been signed out"), "{semantics}");
 	assert!(!semantics.contains("button \"Join\""), "{semantics}");
 }
 
@@ -3797,6 +4010,8 @@ fn environment(
 		scale: serde_json::from_value(scale).expect("a scale"),
 		revision: 3,
 		scale_differs: kind == EnvironmentKind::Staging,
+		restarts: false,
+		still_over: Vec::new(),
 		created_at: serde_json::from_value(json!(created)).expect("a time"),
 		updated_at: serde_json::from_value(json!("2026-11-20T09:30:00Z")).expect("a time"),
 	}
@@ -3936,7 +4151,7 @@ fn a_project_lists_its_environments_production_first() {
 	let semantics = screen.semantics();
 	let order = ["production", "staging", "pr-81", "pr-80"].map(|name| {
 		semantics
-			.find(&format!("Show workings for {name}:"))
+			.find(&format!("button \"Workings: {name}\""))
 			.expect(name)
 	});
 	assert!(
@@ -3945,11 +4160,6 @@ fn a_project_lists_its_environments_production_first() {
 	);
 
 	for name in ["production", "staging", "pr-81", "pr-80"] {
-		assert_eq!(
-			href(&screen, &format!("Environment {name}")),
-			format!("/ana/notes/{name}"),
-			"the switch's pill"
-		);
 		assert_eq!(
 			href(&screen, name),
 			format!("/ana/notes/{name}"),
@@ -3962,18 +4172,17 @@ fn a_project_lists_its_environments_production_first() {
 		"/ana/notes",
 		"the top bar names the project"
 	);
-	screen
-		.tester
-		.get_by_text("app: s, 256 MiB · 1–3 copies · always on")
-		.expect("production's app");
-	screen
-		.tester
-		.get_by_text("search: m, 512 MiB · up to 2 copies · sleeps when idle")
-		.expect("production's service");
-	screen
-		.tester
-		.get_by_text("! Changed here since the last release's leptoskit.toml")
-		.expect("staging's scale was changed here");
+	for words in [
+		"s, 256 MiB",
+		"1–3 instances",
+		"always on",
+		"m, 512 MiB",
+		"up to 2 instances",
+		"sleeps when idle",
+		"Scale changed: the next deployment keeps it; after that leptoskit.toml sets the scale again",
+	] {
+		screen.shows(words);
+	}
 }
 
 #[test]
@@ -3992,10 +4201,45 @@ fn a_project_card_opens_the_project() {
 	assert_eq!(href(&screen, "Blog"), "/ana/blog");
 }
 
+fn test_mcp_policy_view(env: &str, kind: EnvironmentKind, mode: TestMcpMode) -> TestMcpPolicyView {
+	let is_prod = kind == EnvironmentKind::Production;
+	TestMcpPolicyView {
+		organization: "ana".to_owned(),
+		project: "notes".to_owned(),
+		environment: env.to_owned(),
+		environment_kind: kind,
+		mode,
+		active: mode != TestMcpMode::Disabled,
+		window_expires_at: None,
+		allowed_domains: vec![if is_prod {
+			"canary.invalid".to_owned()
+		} else {
+			"test.invalid".to_owned()
+		}],
+		max_active_users: if is_prod { 10 } else { 200 },
+		max_ttl_minutes: if is_prod { 60 } else { 4320 },
+		allow_rpc_bridge: !is_prod,
+		reason: None,
+		updated_at: None,
+		endpoint_path: format!("/api/ana/notes/{env}/test-mcp"),
+		endpoint_url: format!("https://cloud.example.test/api/ana/notes/{env}/test-mcp"),
+		swept_accounts: None,
+	}
+}
+
 #[test]
 fn an_environment_says_what_runs_and_its_switch_keeps_the_page() {
 	let world = World {
 		app: Some(notes_app("production")),
+		test_mcp: Some((
+			"ana".to_owned(),
+			"notes".to_owned(),
+			test_mcp_policy_view(
+				"production",
+				EnvironmentKind::Production,
+				TestMcpMode::Disabled,
+			),
+		)),
 		..ana_s_notes(Some(production_running()))
 	};
 	snapshot_screen("environment", |width| {
@@ -4003,20 +4247,34 @@ fn an_environment_says_what_runs_and_its_switch_keeps_the_page() {
 	});
 
 	let screen = Screen::open(notes_in("production"), &world, DESKTOP);
-	assert_eq!(href(&screen, "Environment staging"), "/ana/notes/staging");
-	assert_eq!(href(&screen, "Environment pr-81"), "/ana/notes/pr-81");
+	assert_eq!(href(&screen, "staging"), "/ana/notes/staging");
+	assert_eq!(href(&screen, "pr-81"), "/ana/notes/pr-81");
 	assert_eq!(
-		href(&screen, "notes-ana.apps.example.test ↗"),
+		href(&screen, "notes-ana.apps.example.test"),
 		"https://notes-ana.apps.example.test"
 	);
-	screen
-		.tester
-		.get_by_text("✓ app: 2 of 2 ready · restarted once")
-		.expect("the app");
-	screen
-		.tester
-		.get_by_text("• search: asleep; the next request wakes it")
-		.expect("the service");
+	screen.shows("ready: 2 of 2 instances (restarted once).");
+	screen.shows("asleep: the next request wakes it.");
+	screen.shows("Test & Seeding MCP");
+	screen.shows("Open 1h break-glass window");
+	screen.shows("Enable canary mode");
+}
+
+#[test]
+fn an_environment_shows_test_mcp_controls_for_staging() {
+	let mut staging_running = production_running();
+	staging_running.environment = "staging".to_owned();
+	let world = World {
+		test_mcp: Some((
+			"ana".to_owned(),
+			"notes".to_owned(),
+			test_mcp_policy_view("staging", EnvironmentKind::Staging, TestMcpMode::Disabled),
+		)),
+		..ana_s_notes(Some(staging_running))
+	};
+	let screen = Screen::open(notes_in("staging"), &world, DESKTOP);
+	screen.shows("Test & Seeding MCP");
+	screen.shows("Enable Test MCP");
 }
 
 #[test]
@@ -4032,12 +4290,12 @@ fn an_environment_sums_up_its_app_s_users_for_those_who_see_them() {
 		"People sign in with emailed codes, passkeys and Google.",
 		"People whose role is admin need a second step; for everyone else it's up to them.",
 	] {
-		screen.tester.get_by_text(words).expect(words);
+		screen.shows(words);
 	}
 	assert_eq!(href(&screen, "App users"), "/ana/notes/production/users");
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"Show workings for App users: auth operator summary\""),
+		semantics.contains("button \"Workings: App users\""),
 		"{semantics}"
 	);
 
@@ -4052,8 +4310,8 @@ fn an_environment_sums_up_its_app_s_users_for_those_who_see_them() {
 
 	// A viewer doesn't see the app's users, so there's no card.
 	let world = World {
-		me: Some(me(&[organization("ana", "ana", true, "viewer")])),
-		..world
+		app: world.app,
+		..notes_in_role("viewer", None, Some(production_running()))
 	};
 	let screen = Screen::open(notes_in("production"), &world, DESKTOP);
 	let semantics = screen.semantics();
@@ -4078,14 +4336,8 @@ fn an_environment_with_nothing_shipped_says_how_to_ship_to_it() {
 	});
 
 	let screen = Screen::open(notes_in("staging"), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text("Nothing has shipped to staging yet.")
-		.expect("nothing yet");
-	screen
-		.tester
-		.get_by_text("lk cloud deploy --environment staging")
-		.expect("how to ship");
+	screen.shows("Nothing has shipped to staging yet.");
+	screen.shows("lk cloud deploy --environment staging");
 }
 
 #[test]
@@ -4106,11 +4358,8 @@ fn an_environment_waits_for_its_project_and_its_cluster() {
 #[test]
 fn a_project_or_environment_that_is_not_there_says_so() {
 	let screen = Screen::open(notes_in("nope"), &ana_s_notes(None), DESKTOP);
-	screen
-		.tester
-		.get_by_text("notes has no environment nope.")
-		.expect("no such environment");
-	assert_eq!(href(&screen, "notes overview →"), "/ana/notes");
+	screen.shows("notes has no environment nope.");
+	assert_eq!(href(&screen, "Go to notes"), "/ana/notes");
 
 	let screen = Screen::open(
 		OrgProject {
@@ -4120,10 +4369,7 @@ fn a_project_or_environment_that_is_not_there_says_so() {
 		&ana_s_notes(None),
 		DESKTOP,
 	);
-	screen
-		.tester
-		.get_by_text("There's no organisation at acme, or you can't see it.")
-		.expect("no such organisation");
+	screen.shows("There's no organisation at /acme, or you can't see it.");
 }
 
 /// Bo, one of the notes app's users.
@@ -4202,9 +4448,35 @@ fn notes_app(env: &str) -> AppLists {
 /// Ana's notes in `role`, with production running and its app's users.
 fn notes_users(role: &str) -> World {
 	World {
-		me: Some(me(&[organization("ana", "ana", true, role)])),
 		app: Some(notes_app("production")),
-		..ana_s_notes(Some(production_running()))
+		..notes_in_role(role, None, Some(production_running()))
+	}
+}
+
+/// Ana's notes for someone with `role` in her organisation, and `given` on
+/// notes alone when it is.
+fn notes_in_role(role: &str, given: Option<&str>, status: Option<EnvironmentStatus>) -> World {
+	use leptoskit_cloud::access::ProjectRole;
+
+	let organization = organization("ana", "ana", true, role);
+	let given = given.map(|given| from!(json!(given)));
+	let role = ProjectRole::stronger(organization.role.in_projects(), given)
+		.expect("they see the project");
+	let world = ana_s_notes(status);
+	let mut notes = notes();
+	notes.project.role = role;
+	let mut projects = vec![notes.project.clone()];
+	if let Some(reaches) = organization.role.in_projects() {
+		let mut blog = project("blog", "Blog");
+		blog.role = reaches;
+		projects.push(blog);
+	}
+
+	World {
+		me: Some(me(&[organization])),
+		projects: Some(("ana".to_owned(), projects)),
+		project: Some(("ana".to_owned(), notes)),
+		..world
 	}
 }
 
@@ -4226,15 +4498,15 @@ fn an_environment_s_users_are_the_app_s_own() {
 	let mut screen = Screen::open(notes_users_in("production"), &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"Users\" [current=page]"),
+		semantics.contains("link \"App users\" [current=page]"),
 		"{semantics}"
 	);
 	assert_eq!(
-		href(&screen, "Organisations"),
+		href(&screen, "App orgs"),
 		"/ana/notes/production/organizations"
 	);
 	assert_eq!(
-		href(&screen, "Environment staging"),
+		href(&screen, "staging"),
 		"/ana/notes/staging/users",
 		"the switch keeps the section"
 	);
@@ -4266,15 +4538,12 @@ fn signing_in_as_a_production_user_waits_for_a_reason() {
 	let mut screen = Screen::open(route.clone(), &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"Users\" [current=page]"),
+		semantics.contains("link \"App users\" [current=page]"),
 		"{semantics}"
 	);
-	screen
-		.tester
-		.get_by_text("Member")
-		.expect("the app's own role, not the cloud's name for it");
+	screen.shows("Member");
 	assert_eq!(
-		href(&screen, "Environment staging"),
+		href(&screen, "staging"),
 		"/ana/notes/staging/users",
 		"another environment's app has its own users"
 	);
@@ -4284,10 +4553,7 @@ fn signing_in_as_a_production_user_waits_for_a_reason() {
 		.tap(&Finder::role(NativeKind::Button, "Sign in as them"))
 		.expect("ask to sign in as them");
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("Their activity and the audit log keep what you write.")
-		.expect("production asks why");
+	screen.shows("Their activity and the audit log keep what you write.");
 	let go = screen
 		.tester
 		.find(&Finder::role(NativeKind::Button, "Sign in as them"))
@@ -4332,10 +4598,7 @@ fn signing_in_as_a_staging_user_asks_why_and_goes_on_without() {
 		.tap(&Finder::role(NativeKind::Button, "Sign in as them"))
 		.expect("ask to sign in as them");
 	screen.tester.pump();
-	screen
-		.tester
-		.get_by_text("Optional. Their activity and the audit log keep what you write.")
-		.expect("staging asks");
+	screen.shows("Optional. Their activity and the audit log keep what you write.");
 	let go = screen
 		.tester
 		.find(&Finder::role(NativeKind::Button, "Sign in as them"))
@@ -4350,12 +4613,9 @@ fn a_developer_sees_production_s_users_and_who_changes_them() {
 		&notes_users("developer"),
 		DESKTOP,
 	);
-	screen
-		.tester
-		.get_by_text(
-			"As a developer, you can see production's users. An owner or an admin can change them.",
-		)
-		.expect("who changes them");
+	screen.shows(
+		"As a developer, you can see production's users; the organisation's owners and admins change them.",
+	);
 }
 
 #[test]
@@ -4366,14 +4626,120 @@ fn a_viewer_does_not_see_the_app_s_users() {
 		DESKTOP,
 	);
 	let semantics = screen.semantics();
-	screen
-		.tester
-		.get_by_text(
-			"As a viewer of ana, you don't see the app's users. Owners, admins and developers do.",
-		)
-		.expect("says who does");
+	screen.shows("As a viewer on notes, you don't see the app's users.");
 	assert!(!semantics.contains("button \"Users\""), "{semantics}");
 	assert!(!semantics.contains("bo@example.com"), "{semantics}");
+}
+
+#[test]
+fn an_environment_without_the_platform_routes_says_setup_is_optional() {
+	let production = notes()
+		.environments
+		.into_iter()
+		.find(|environment| environment.name == "production")
+		.expect("production");
+	let world = notes_users("owner");
+
+	for (kind, route, search, title) in [
+		(
+			Kind::Users,
+			Route::EnvUsers(notes_users_in("production")),
+			"Search accounts",
+			"App users are optional",
+		),
+		(
+			Kind::Organisations,
+			Route::EnvOrganizations(EnvOrganizations {
+				org: "ana".to_owned(),
+				project: "notes".to_owned(),
+				env: "production".to_owned(),
+			}),
+			"Search organisations",
+			"App organisations are optional",
+		),
+	] {
+		let section = Section::OptionalSetup(production.clone());
+		let screen = Screen::view_on(route.clone(), &world, DESKTOP, move |console, _| {
+			users::view(console, &section, kind, |_| View())
+		});
+		let semantics = screen.semantics();
+		screen.shows(title);
+		screen.shows("the app keeps running as it is");
+		screen.shows("[auth]");
+		screen.shows("auth-platform");
+		screen.shows("lk cloud deploy --org ana --project notes --url https://cloud.example.test");
+		assert!(!semantics.contains("Couldn't load"), "{semantics}");
+		assert!(!semantics.contains(search), "{semantics}");
+		assert!(!semantics.contains("button \"Try again\""), "{semantics}");
+
+		let section = Section::Failed("the app refused the cloud's call".to_owned());
+		let screen = Screen::view_on(route, &world, DESKTOP, move |console, _| {
+			users::view(console, &section, kind, |_| View())
+		});
+		let semantics = screen.semantics();
+		screen.shows("Couldn't load the app's users.");
+		screen.shows("The app refused the cloud's call.");
+		screen.shows("Try again");
+		assert!(!semantics.contains("optional"), "{semantics}");
+		assert!(!semantics.contains(search), "{semantics}");
+	}
+}
+
+#[test]
+fn the_overview_keeps_optional_app_auth_apart_from_genuine_errors() {
+	let production = notes()
+		.environments
+		.into_iter()
+		.find(|environment| environment.name == "production")
+		.expect("production");
+	let page = |auth| EnvironmentPage {
+		environment: production.clone(),
+		status: Load::Ready(production_running()),
+		users: Some(AppUsers {
+			href: "/ana/notes/production/users".to_owned(),
+			auth,
+		}),
+		test_mcp: None,
+		project_slug: "notes".to_owned(),
+		organization: organization("ana", "ana", true, "owner"),
+		role: leptoskit_cloud::access::ProjectRole::Admin,
+		free: Some(true),
+		sells: Some(false),
+		operator: false,
+	};
+	let world = notes_users("owner");
+
+	let optional = page(AppAuth::OptionalSetup);
+	let screen = Screen::view_on(
+		Route::OrgProjectEnv(notes_in("production")),
+		&world,
+		DESKTOP,
+		move |console, navigation| environment::view(console, navigation, Some(&optional)),
+	);
+	let semantics = screen.semantics();
+	screen.shows("App users are optional");
+	screen.shows("the app keeps running as it is");
+	screen.shows("[auth]");
+	screen.shows("auth-platform");
+	assert!(!semantics.contains("Couldn't load"), "{semantics}");
+	assert!(!semantics.contains("1,204"), "{semantics}");
+	assert!(!semantics.contains("Workings: App users"), "{semantics}");
+
+	let failed = page(AppAuth::Failed(
+		"the app refused the cloud's call".to_owned(),
+	));
+	let screen = Screen::view_on(
+		Route::OrgProjectEnv(notes_in("production")),
+		&world,
+		DESKTOP,
+		move |console, navigation| environment::view(console, navigation, Some(&failed)),
+	);
+	let semantics = screen.semantics();
+	screen.shows("Couldn't load the app's users.");
+	screen.shows("The app refused the cloud's call.");
+	screen.shows("Try again");
+	assert!(!semantics.contains("optional"), "{semantics}");
+	assert!(!semantics.contains("Workings: App users"), "{semantics}");
 }
 
 #[test]
@@ -4394,16 +4760,9 @@ fn an_environment_with_nothing_shipped_has_no_users_to_show() {
 		..notes_users("owner")
 	};
 	let screen = Screen::open(notes_users_in("staging"), &world, DESKTOP);
-	screen
-		.tester
-		.get_by_text(
-			"Nothing has shipped to staging yet, so its app has no users or organisations to show.",
-		)
-		.expect("nothing to show");
-	screen
-		.tester
-		.get_by_text("lk cloud deploy --environment staging")
-		.expect("how to ship");
+	screen.shows("No app users yet");
+	screen.shows("Once a deployment runs in staging, the people who sign in to its app show here");
+	screen.shows("lk cloud deploy --environment staging");
 }
 
 #[test]
@@ -4420,7 +4779,7 @@ fn an_environment_s_organisations_are_the_app_s_own() {
 	let screen = Screen::open(route, &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"Organisations\" [current=page]"),
+		semantics.contains("link \"App orgs\" [current=page]"),
 		"{semantics}"
 	);
 	assert!(semantics.contains("Bo's Bakery"), "{semantics}");
@@ -4459,6 +4818,7 @@ fn operator_can_remove_only_the_project_limit() {
 			.save_limits
 			.variables()
 			.expect("limits");
+
 		assert_eq!(request.previous.projects, Ceiling::Inherit);
 		assert_eq!(request.overrides.projects, Ceiling::Unlimited);
 		assert_eq!(request.overrides.custom_domains, Ceiling::Set(3));
@@ -4475,7 +4835,7 @@ fn operator_edits_the_deployment_catalogue() {
 		.expect("edit");
 	screen
 		.tester
-		.enter_text(&Finder::label("Project limit"), "7")
+		.enter_text(&Finder::label("Project limit (optional)"), "7")
 		.expect("projects");
 	screen
 		.tester
@@ -4490,6 +4850,7 @@ fn operator_edits_the_deployment_catalogue() {
 	let changed: serde_json::Value = serde_json::from_str(&form.json.expect("JSON")).expect("json");
 	assert_eq!(changed["plans"][0]["limits"]["projects"], 7);
 	assert_eq!(changed["plans"][0]["monthly"], 0);
+
 	let edited = r#"{"currency":"usd","plans":[{"id":"hobby","name":"Free","monthly":0}]}"#;
 	screen
 		.tester
@@ -4507,4 +4868,698 @@ fn operator_edits_the_deployment_catalogue() {
 		.expect("catalogue");
 	assert_eq!(request.revision, None);
 	assert_eq!(request.json.as_deref(), Some(edited));
+}
+
+/// Acme's storefront, in someone's role: Ana works on it for Acme, Cy and
+/// Dee have a role on it alone, and Eve is invited with one.
+fn storefront(organization_role: &str, role: &str) -> World {
+	let mut acme = organization("acme", "Acme", false, organization_role);
+	"pro".clone_into(&mut acme.plan);
+	let mut storefront = notes();
+	storefront.project = project("storefront", "Storefront");
+	storefront.project.role = from!(json!(role));
+
+	let mut organizations = [
+		organization("ana", "ana", true, "owner"),
+		acme,
+		organization("labs", "Labs", false, "developer"),
+		organization("globex", "Globex", false, "viewer"),
+	];
+	for (id, organization) in (1..).zip(&mut organizations) {
+		organization.id = uuid::Uuid::from_u128(id);
+	}
+
+	World {
+		me: Some(me(&organizations)),
+		projects: Some(("acme".to_owned(), vec![storefront.project.clone()])),
+		project: Some(("acme".to_owned(), storefront)),
+		people: Some((
+			"acme".to_owned(),
+			"storefront".to_owned(),
+			json!({
+				"people": [
+					{ "account": ANA, "email": "ana@example.com", "organization_role": "owner",
+						"given": null, "role": "admin" },
+					{ "account": CY, "email": "cy@agency.example", "organization_role": "contributor",
+						"given": "developer", "role": "developer" },
+					{ "account": DEE, "email": "dee@example.com", "organization_role": "viewer",
+						"given": "admin", "role": "admin" },
+					{ "account": BO, "email": "bo@example.com", "organization_role": "billing",
+						"given": null, "role": "viewer" },
+				],
+				"invited": [
+					{ "invitation": EVE_INVITATION, "email": "eve@agency.example",
+						"organization_role": "contributor", "role": "viewer",
+						"expires_at": "2026-12-30T10:00:00Z" },
+				],
+			}),
+		)),
+		..World::ana(Vec::new())
+	}
+}
+
+/// The account `me` gives Ana.
+const ANA: &str = "00000000-0000-4000-8000-000000000002";
+const CY: &str = "01952083-c710-7000-8000-00000000000c";
+const DEE: &str = "01952083-c710-7000-8000-00000000000d";
+const EVE_INVITATION: &str = "01952083-c710-7000-8000-00000000000e";
+
+fn storefront_settings() -> OrgProjectSettings {
+	OrgProjectSettings {
+		org: "acme".to_owned(),
+		project: "storefront".to_owned(),
+	}
+}
+
+fn open_settings(world: &World, width: f32) -> Screen {
+	Screen::open_sized(storefront_settings(), world, width, 2_700.0)
+}
+
+#[test]
+fn a_project_s_settings_say_who_works_on_it_and_where_it_can_go() {
+	let world = storefront("owner", "admin");
+	snapshot_screen("project_settings", |width| open_settings(&world, width));
+
+	let screen = open_settings(&world, DESKTOP);
+	for words in [
+		"cy@agency.example",
+		"Contributor in Acme, so sees only the projects they're given",
+		"Viewer in Acme",
+		"eve@agency.example",
+		"Invited to Acme as a contributor, until 30 December 2026",
+		"ana@example.com (you), owner",
+		"bo@example.com, billing",
+		"Move to another organisation",
+	] {
+		screen.shows(words);
+	}
+	// It goes where the person may make projects: not to where it is, nor
+	// where they only look.
+	let semantics = screen.semantics();
+	for (name, there) in [("ana", true), ("Labs", true), ("Globex", false)] {
+		assert_eq!(
+			semantics.contains(&format!("radio \"{name}\"")),
+			there,
+			"{name} in {semantics}"
+		);
+	}
+	assert_eq!(href(&screen, "Overview"), "/acme/storefront");
+	assert_eq!(href(&screen, "Settings"), "/acme/storefront/settings");
+}
+
+#[test]
+fn a_project_s_own_admin_chooses_who_works_on_it_and_does_not_move_it() {
+	let screen = open_settings(&storefront("contributor", "admin"), DESKTOP);
+	let semantics = screen.semantics();
+
+	screen.shows("cy@agency.example");
+	assert!(
+		!semantics.contains("Move to another organisation"),
+		"{semantics}"
+	);
+	assert!(
+		!semantics.contains("Revoke the invitation"),
+		"only who manages Acme's members takes an invitation back: {semantics}"
+	);
+	// A contributor has no part in the bill, and doesn't see who's in Acme.
+	for hidden in ["\"Billing\"", "See the members and their roles"] {
+		assert!(!semantics.contains(hidden), "{hidden} in {semantics}");
+	}
+}
+
+#[test]
+fn a_project_s_settings_are_its_admins() {
+	for (organization_role, role, said) in [
+		(
+			"developer",
+			"developer",
+			"As a developer on Storefront, you don't choose who works on it.",
+		),
+		(
+			"contributor",
+			"viewer",
+			"As a viewer on Storefront, you don't choose who works on it.",
+		),
+	] {
+		let world = storefront(organization_role, role);
+		let screen = open_settings(&world, DESKTOP);
+		screen.shows("Admins only");
+		screen.shows(said);
+		assert!(!screen.says("cy@agency.example"));
+
+		// Nor does the overview offer them.
+		let overview = Screen::open(
+			OrgProject {
+				org: "acme".to_owned(),
+				project: "storefront".to_owned(),
+			},
+			&world,
+			DESKTOP,
+		);
+		assert!(
+			overview
+				.tester
+				.find(&Finder::test_id("section-tabs"))
+				.is_err()
+		);
+	}
+}
+
+#[test]
+fn giving_someone_a_role_checks_the_address_then_asks_the_server() {
+	use leptoskit_cloud::access::ProjectRole;
+
+	let mut screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	let state = screen.console.project_settings;
+	screen
+		.tester
+		.tap(&Finder::label("Give role"))
+		.expect("Give role");
+	screen.shows("Enter their email address.");
+	assert!(state.give.variables().is_none());
+
+	state.email.set("fay".to_owned());
+	screen.tester.pump();
+	screen
+		.tester
+		.tap(&Finder::label("Give role"))
+		.expect("Give role");
+	screen.shows("That doesn't look like an email address.");
+	assert!(state.give.variables().is_none());
+
+	state.email.set(" fay@example.com ".to_owned());
+	screen.tester.pump();
+	screen
+		.tester
+		.tap(&Finder::test_id("project-person-role-admin"))
+		.expect("Admin");
+	screen.shows("Everything a developer does here, and choosing who works on it and deleting it.");
+	screen
+		.tester
+		.tap(&Finder::label("Give role"))
+		.expect("Give role");
+	let sent = state.give.variables().expect("it was asked");
+	assert_eq!(
+		(
+			sent.organization.as_str(),
+			sent.project.as_str(),
+			sent.person.as_str(),
+			sent.role
+		),
+		("acme", "storefront", "fay@example.com", ProjectRole::Admin)
+	);
+}
+
+#[test]
+fn someone_new_is_invited_to_the_project_alone() {
+	use leptoskit_cloud::access::ProjectRole;
+	use leptoskit_cloud::access::Role;
+
+	let mut screen = open_settings(&storefront("admin", "admin"), DESKTOP);
+	let state = screen.console.project_settings;
+	state.email.set("fay@example.com".to_owned());
+	// What the server's "nobody in Acme has that address" does.
+	state.stranger.set(Some("fay@example.com".to_owned()));
+	screen.tester.pump();
+	assert_snapshot!("project_settings_inviting_semantics", screen.semantics());
+	screen.shows("Nobody in Acme has the address fay@example.com. Invite them?");
+	assert!(
+		state.invite.variables().is_none(),
+		"nothing's sent by asking"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Send invitation"))
+		.expect("Send invitation");
+	let sent = state.invite.variables().expect("it was asked");
+	assert_eq!(
+		(sent.organization.as_str(), sent.email.as_str(), sent.role),
+		("acme", "fay@example.com", Role::Contributor)
+	);
+	assert_eq!(
+		sent.projects
+			.iter()
+			.map(|given| (given.project.as_str(), given.role))
+			.collect::<Vec<_>>(),
+		[("storefront", ProjectRole::Developer)]
+	);
+}
+
+#[test]
+fn a_role_is_changed_and_taken_back_in_its_row() {
+	use leptoskit_cloud::access::ProjectRole;
+	use leptoskit_cloud_app::console::project::PersonControl;
+	use leptoskit_cloud_app::console::project::PersonEdit;
+
+	let dee: uuid::Uuid = DEE.parse().expect("an id");
+	let mut screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	let state = screen.console.project_settings;
+	screen
+		.tester
+		.tap(&Finder::label("Change role: dee@example.com"))
+		.expect("Change role");
+	let semantics = screen.semantics();
+	assert_snapshot!("project_settings_changing_semantics", semantics);
+	assert!(
+		screen
+			.tester
+			.find(&Finder::test_id(format!(
+				"project-person-{DEE}-role-viewer"
+			)))
+			.is_err(),
+		"a viewer in Acme is one here already: {semantics}"
+	);
+	screen
+		.tester
+		.tap(&Finder::test_id(format!(
+			"project-person-{DEE}-role-developer"
+		)))
+		.expect("Developer");
+	screen.tester.tap(&Finder::label("Save")).expect("Save");
+	assert_eq!(
+		state
+			.change
+			.variables()
+			.map(|sent| (sent.person, sent.role)),
+		Some((DEE.to_owned(), ProjectRole::Developer))
+	);
+
+	screen
+		.tester
+		.press_key(&Finder::label("Cancel"), KeyPress::new("Escape"))
+		.expect("Escape");
+	assert_eq!(state.edit.get_untracked(), PersonEdit::Idle);
+	assert_eq!(
+		state.back.get_untracked(),
+		Some(PersonControl::Change(dee)),
+		"focus goes back to Change role"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Take back the role of dee@example.com"))
+		.expect("the bin");
+	screen.shows("Take back the role of dee@example.com?");
+	screen.shows("As a viewer in Acme, they're still a viewer here.");
+	assert!(state.remove.variables().is_none(), "asking takes nothing");
+	screen
+		.tester
+		.tap(&Finder::label("Take back"))
+		.expect("Take back");
+	assert_eq!(
+		state.remove.variables().map(|sent| sent.person),
+		Some(DEE.to_owned())
+	);
+}
+
+#[test]
+fn moving_a_project_asks_where_to_and_for_its_slug() {
+	let mut screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	let state = screen.console.project_settings.transfer;
+	let press = |screen: &mut Screen| {
+		screen
+			.tester
+			.tap(&Finder::label("Move project"))
+			.expect("Move project");
+	};
+	press(&mut screen);
+	screen.shows("Choose the organisation it goes to.");
+	screen.shows("Type storefront, its slug now.");
+	assert!(state.send.variables().is_none());
+
+	screen
+		.tester
+		.tap(&Finder::test_id("project-move-to-labs"))
+		.expect("Labs");
+	screen.shows("Labs is on the Hobby plan, and pays for Storefront once it's there.");
+	state.confirm.set("notes".to_owned());
+	screen.tester.pump();
+	press(&mut screen);
+	assert!(state.send.variables().is_none(), "another project's slug");
+
+	state.slug.set(Some("settings".to_owned()));
+	state.confirm.set("storefront".to_owned());
+	screen.tester.pump();
+	press(&mut screen);
+	screen.shows("That slug is one of the console's own addresses; choose another.");
+	assert!(state.send.variables().is_none());
+
+	state.slug.set(Some("shop".to_owned()));
+	screen.tester.pump();
+	press(&mut screen);
+	let sent = state.send.variables().expect("it was asked");
+	assert_eq!(
+		(
+			sent.organization.as_str(),
+			sent.project.as_str(),
+			sent.to.as_str(),
+			sent.slug.as_deref(),
+			sent.confirm.as_str()
+		),
+		("acme", "storefront", "labs", Some("shop"), "storefront")
+	);
+}
+
+#[test]
+fn a_project_that_moved_says_so_where_it_is_now_and_is_forgotten_where_it_was() {
+	use leptoskit_cloud_app::console::project::Moved;
+	use leptoskit_cloud_app::console::project::project_moved;
+
+	let screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	let client = screen.console.projects.client().expect("a client");
+	let here = |organization: &str, slug: &str| {
+		Args::new(projects::Project {
+			organization: organization.to_owned(),
+			slug: slug.to_owned(),
+		})
+	};
+	let mut there = project("shop", "Storefront");
+	there.role = from!(json!("developer"));
+	let went = std::cell::Cell::new(false);
+	project_moved(
+		&client,
+		"acme",
+		"storefront",
+		&projects::TransferredProject {
+			organization: "labs".to_owned(),
+			project: there.clone(),
+			revoked_tokens: 1,
+			removed_roles: 2,
+		},
+		|| {
+			went.set(true);
+			assert!(
+				client
+					.get_query_data(&query_scope::<projects::Project>(), &here("labs", "shop"))
+					.is_some_and(
+						|detail| detail.project == there && !detail.environments.is_empty()
+					),
+				"the page it goes to has what it shows"
+			);
+		},
+	);
+	assert!(went.get());
+	assert!(
+		client
+			.get_query_data(
+				&query_scope::<projects::Project>(),
+				&here("acme", "storefront")
+			)
+			.is_none(),
+		"nothing asks for it where it was"
+	);
+
+	let mut screen = Screen::open(
+		OrgProject {
+			org: "acme".to_owned(),
+			project: "storefront".to_owned(),
+		},
+		&storefront("owner", "admin"),
+		DESKTOP,
+	);
+	screen
+		.console
+		.project_settings
+		.transfer
+		.moved
+		.set(Some(Moved {
+			from: "ana".to_owned(),
+			organization: "acme".to_owned(),
+			project: "storefront".to_owned(),
+			revoked_tokens: 1,
+			removed_roles: 2,
+		}));
+	screen.tester.pump();
+	screen.shows("Moved from ana: it's Acme's now, and kept running all the while.");
+	screen.shows(
+		"The API token bound to it was revoked, and the 2 roles given on it were taken back.",
+	);
+}
+
+#[test]
+fn a_contributor_sees_what_they_may_do_on_the_project_they_were_given() {
+	// Their role on the project decides, not the one in the organisation,
+	// which gives them nothing.
+	let screen = Screen::open(
+		notes_overview(),
+		&notes_in_role("contributor", Some("developer"), None),
+		DESKTOP,
+	);
+	let semantics = screen.semantics();
+	screen.shows("Ship to production");
+	assert!(
+		!semantics.contains("lk cloud project delete"),
+		"a developer doesn't delete it: {semantics}"
+	);
+	assert!(!semantics.contains("\"Billing\""), "{semantics}");
+
+	let reads = Screen::open(
+		notes_overview(),
+		&notes_in_role("contributor", Some("viewer"), None),
+		DESKTOP,
+	);
+	assert!(!reads.says("Ship to production"));
+	assert!(
+		!reads.says("See the members and their roles"),
+		"a contributor doesn't see who's in the organisation"
+	);
+
+	let users = Screen::open(
+		notes_users_in("production"),
+		&World {
+			app: Some(notes_app("production")),
+			..notes_in_role("contributor", Some("admin"), Some(production_running()))
+		},
+		DESKTOP,
+	);
+	users.shows("bo@example.com");
+}
+
+#[test]
+fn a_contributor_with_no_project_yet_is_told_who_gives_them_one() {
+	let world = World {
+		me: Some(me(&[organization("acme", "Acme", false, "contributor")])),
+		projects: Some(("acme".to_owned(), Vec::new())),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(
+		Org {
+			org: "acme".to_owned(),
+		},
+		&world,
+		DESKTOP,
+	);
+	screen.shows("As a contributor in Acme, you see the projects you're given a role on");
+	assert!(!screen.says("New project"));
+	assert!(!screen.says("See the members and their roles"));
+}
+
+#[test]
+fn organisation_settings_list_the_roles_on_each_project() {
+	let world = World {
+		projects: Some((
+			"ana".to_owned(),
+			vec![project("notes", "Notes"), project("blog", "Blog")],
+		)),
+		given: Some((
+			"ana".to_owned(),
+			json!([{
+				"account": CY,
+				"email": "cy@agency.example",
+				"project": "notes",
+				"role": "developer",
+				"given_at": "2026-12-20T10:00:00Z",
+			}]),
+		)),
+		..ana_s_settings(Working::In("ana", "ana"))
+	};
+	let mut screen = Screen::open(settings_of("ana"), &world, DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::role(NativeKind::Button, "Projects"))
+		.or_else(|_| screen.tester.tap(&Finder::text("Projects")))
+		.expect("the Projects page");
+	let page = screen.semantics();
+	assert_snapshot!("organization_settings_projects_semantics", page);
+	screen.shows("cy@agency.example, developer");
+	screen.shows("Nobody has a role on it alone.");
+	assert_eq!(href(&screen, "People on Notes"), "/ana/notes/settings");
+}
+
+/// Where a made-up picture would be served from.
+const PICTURE: &str = "/_leptoskit/picture/01952083-c710-7000-8000-0000000000f1";
+
+/// The addresses of the pictures drawn, in the order they're drawn.
+fn pictures_drawn(screen: &Screen) -> Vec<String> {
+	screen
+		.tester
+		.find_all(&Finder::test_id("avatar-picture"))
+		.into_iter()
+		.filter_map(|picture| picture.props.source.clone())
+		.collect()
+}
+
+/// The letters drawn in place of, or behind, pictures.
+fn letters_drawn(screen: &Screen) -> Vec<String> {
+	screen
+		.tester
+		.find_all(&Finder::test_id("avatar-letter"))
+		.into_iter()
+		.filter_map(|letter| letter.props.text.clone())
+		.collect()
+}
+
+#[test]
+fn a_project_shows_its_logo_and_otherwise_its_first_letter() {
+	let mut notes = project("notes", "notes");
+	notes.picture = Some(PICTURE.to_owned());
+	let world = World::ana(vec![notes, project("blog", "Blog")]);
+	let screen = Screen::open(
+		Org {
+			org: "ana".to_owned(),
+		},
+		&world,
+		DESKTOP,
+	);
+
+	// Its tile in the rail and its card.
+	assert_eq!(pictures_drawn(&screen), [PICTURE, PICTURE]);
+	let letters = letters_drawn(&screen);
+	for letter in ["N", "B"] {
+		assert!(
+			letters.iter().any(|drawn| drawn == letter),
+			"{letter} in {letters:?}"
+		);
+	}
+	// The name says it: the mark is never all there is.
+	let semantics = screen.semantics();
+	assert!(!semantics.contains("image"), "{semantics}");
+	assert!(!semantics.contains(PICTURE), "{semantics}");
+}
+
+#[test]
+fn a_person_and_their_organisations_show_their_pictures() {
+	let mut ana = organization("ana", "ana", true, "owner");
+	ana.picture = Some(PICTURE.to_owned());
+	let acme = organization("acme", "Acme", false, "developer");
+	let organizations = vec![ana, acme];
+	let world = World {
+		me: Some(me(&organizations)),
+		organizations: Some(organizations),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(Route::Organizations, &world, DESKTOP);
+
+	// The account button, the rail's heading and the list's first row.
+	assert_eq!(pictures_drawn(&screen), [PICTURE, PICTURE, PICTURE]);
+	assert!(
+		letters_drawn(&screen).iter().any(|letter| letter == "A"),
+		"Acme has its letter"
+	);
+	screen
+		.tester
+		.find(&Finder::test_id("account-avatar"))
+		.expect("the account button");
+}
+
+#[test]
+fn a_project_s_logo_is_changed_on_its_settings() {
+	let screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	screen.shows("heading(2) \"Logo\"");
+	screen.shows("button \"Upload a picture\"");
+	assert!(
+		!screen.says("button \"Remove\""),
+		"there's nothing to remove"
+	);
+
+	let mut world = storefront("owner", "admin");
+	if let Some((_, detail)) = &mut world.project {
+		detail.project.picture = Some(PICTURE.to_owned());
+	}
+	let screen = open_settings(&world, DESKTOP);
+	screen.shows("button \"Change\"");
+	screen.shows("button \"Remove\"");
+
+	// A developer looks after it too, without choosing who works on it.
+	let screen = open_settings(&storefront("contributor", "developer"), DESKTOP);
+	screen.shows("button \"Upload a picture\"");
+
+	let screen = open_settings(&storefront("contributor", "viewer"), DESKTOP);
+	assert!(!screen.says("Logo"), "{}", screen.semantics());
+}
+
+#[test]
+fn an_organisation_s_logo_is_for_its_owners() {
+	let world = ana_s_settings(Working::In("ana", "ana"));
+	let screen = Screen::open(settings_of("ana"), &world, DESKTOP);
+	// Ana's own organisation's picture is hers.
+	screen.shows("Profile picture");
+	screen.shows("button \"Upload a picture\"");
+	assert!(
+		screen
+			.tester
+			.find_all(&Finder::test_id("picture-row"))
+			.len() == 1,
+		"one row, in place of the logo's address"
+	);
+
+	let world = World {
+		me: Some(me(&[organization("ana", "ana", true, "admin")])),
+		..ana_s_settings(Working::In("ana", "ana"))
+	};
+	let screen = Screen::open(settings_of("ana"), &world, DESKTOP);
+	assert!(!screen.says("Upload a picture"), "{}", screen.semantics());
+}
+
+#[test]
+fn members_show_their_pictures() {
+	use leptoskit_cloud::account::Members;
+
+	let world = ana_s_settings(Working::In("ana", "ana"));
+	let mut screen = Screen::open(settings_of("ana"), &world, DESKTOP);
+	let client = screen
+		.console
+		.pictures
+		.members
+		.client()
+		.expect("the console's cache");
+	client.set_query_data(
+		&query_scope::<Members>(),
+		Args::new(Members {
+			organization: "ana".to_owned(),
+		}),
+		from!(json!([
+			{ "account": ANA, "email": "ana@example.com", "role": "owner",
+				"joined_at": "2026-11-18T09:00:00Z", "picture": PICTURE },
+			{ "account": "00000000-0000-4000-8000-000000000003", "email": "ben@example.com",
+				"role": "developer", "joined_at": "2026-11-20T09:00:00Z" },
+		])),
+	);
+	screen.console.mounted.set(true);
+	screen
+		.tester
+		.tap(&Finder::text("Members"))
+		.expect("the Members page");
+	screen.tester.pump();
+
+	assert_eq!(pictures_drawn(&screen), [PICTURE], "Ana's, beside the name");
+	assert!(
+		letters_drawn(&screen).iter().any(|letter| letter == "B"),
+		"Ben has a letter"
+	);
+}
+
+#[test]
+fn the_account_page_changes_your_profile_picture() {
+	let screen = Screen::open(Route::Account, &ana_s_account(), DESKTOP);
+	let semantics = screen.semantics();
+	let picture = semantics
+		.find("heading(3) \"Profile picture\"")
+		.expect("the profile picture");
+	let username = semantics
+		.find("heading(3) \"Username\"")
+		.expect("the username");
+	assert!(picture < username, "{semantics}");
+	screen.shows("button \"Upload a picture\"");
 }

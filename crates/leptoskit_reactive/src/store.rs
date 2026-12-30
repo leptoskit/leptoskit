@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt;
 use std::hash::BuildHasher;
 use std::hash::Hash;
@@ -47,16 +48,26 @@ use crate::traits::WithUntracked;
 /// A field path inside a store, encoded as zero-based field indices.
 pub type StorePath = Vec<usize>;
 
+/// Maximum number of unique triggers deduplicated via linear scan before
+/// switching [`TriggerBatch`] to a [`HashSet`] index.
+const LINEAR_DEDUP_LIMIT: usize = 16;
+
 #[derive(Default)]
 struct TriggerNode {
 	trigger: Option<ArcTrigger>,
 	children: Vec<(usize, Self)>,
 }
 
+struct IndexedTriggerBatch {
+	list: Vec<ArcTrigger>,
+	seen: HashSet<NodeId>,
+}
+
 enum TriggerBatch {
 	Empty,
 	One(ArcTrigger),
 	Many(Vec<ArcTrigger>),
+	Indexed(Box<IndexedTriggerBatch>),
 }
 
 impl TriggerBatch {
@@ -67,31 +78,78 @@ impl TriggerBatch {
 				if deduplicate && first.id() == trigger.id() {
 					return;
 				}
+
 				let first = first.clone();
 				*self = Self::Many(vec![first, trigger.clone()]);
 			}
 			Self::Many(list) => {
-				if deduplicate && list.iter().any(|existing| existing.id() == trigger.id()) {
+				if !deduplicate {
+					list.push(trigger.clone());
 					return;
 				}
-				list.push(trigger.clone());
+
+				let id = trigger.id();
+
+				if list.len() <= LINEAR_DEDUP_LIMIT
+					&& list.iter().any(|existing| existing.id() == id)
+				{
+					return;
+				}
+
+				if list.len() < LINEAR_DEDUP_LIMIT {
+					list.push(trigger.clone());
+					return;
+				}
+
+				self.promote_and_push(trigger, id);
+			}
+			Self::Indexed(indexed) => {
+				if !deduplicate || indexed.seen.insert(trigger.id()) {
+					indexed.list.push(trigger.clone());
+				}
 			}
 		}
 	}
 
+	#[cold]
+	#[inline(never)]
+	fn promote_and_push(&mut self, trigger: &ArcTrigger, id: NodeId) {
+		let Self::Many(list) = mem::replace(self, Self::Empty) else {
+			return;
+		};
+
+		let mut seen = HashSet::with_capacity(list.len().saturating_mul(2));
+
+		for existing in &list {
+			seen.insert(existing.id());
+		}
+
+		let mut indexed = IndexedTriggerBatch { list, seen };
+
+		if indexed.seen.insert(id) {
+			indexed.list.push(trigger.clone());
+		}
+
+		*self = Self::Indexed(Box::new(indexed));
+	}
+
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	fn dispatch(self) {
-		match self {
-			Self::Empty => {}
-			Self::One(trigger) => trigger.notify(),
-			Self::Many(list) => {
-				graph::batch(|| {
-					for trigger in list {
-						trigger.notify();
-					}
-				});
+		let list = match self {
+			Self::Empty => return,
+			Self::One(trigger) => {
+				trigger.notify();
+				return;
 			}
-		}
+			Self::Many(list) => list,
+			Self::Indexed(indexed) => indexed.list,
+		};
+
+		graph::batch(|| {
+			for trigger in list {
+				trigger.notify();
+			}
+		});
 	}
 }
 
@@ -106,6 +164,7 @@ impl TriggerNode {
 		if let Some(pos) = self.children.iter().position(|(key, _)| *key == segment) {
 			return &mut self.children[pos].1;
 		}
+
 		self.children.push((segment, Self::default()));
 		&mut self
 			.children
@@ -793,6 +852,7 @@ impl<T: Send + Sync + 'static> StoreAccess for Store<T> {
 		if !graph::has_active_observer() {
 			return;
 		}
+
 		if let Some(inner) = arena_get::<StoreInner<T>>(self.key) {
 			inner.triggers.track(path);
 		}
@@ -1058,14 +1118,18 @@ where
 	#[inline]
 	fn with_path<R>(&self, fun: impl FnOnce(&[usize]) -> R) -> R {
 		let depth = self.path_depth();
+
 		if depth == 1 {
 			return fun(&[self.index]);
 		}
+
 		if depth <= 8 {
 			let mut buf = [0_usize; 8];
 			let len = self.fill_path(&mut buf);
+
 			return fun(&buf[..len]);
 		}
+
 		let path = self.full_path();
 		fun(&path)
 	}
@@ -1171,6 +1235,7 @@ where
 
 	fn fill_path(&self, out: &mut [usize]) -> usize {
 		let written = self.inner.fill_path(out);
+
 		if written < out.len() {
 			out[written] = self.index;
 			written + 1
@@ -1193,6 +1258,7 @@ where
 		if !graph::has_active_observer() {
 			return;
 		}
+
 		self.with_path(|path| self.inner.track_path(path));
 	}
 }
@@ -1249,6 +1315,7 @@ where
 		if !graph::has_active_observer() {
 			return self.try_read_level(fun);
 		}
+
 		self.with_path(|path| self.try_track_and_read_level(path, fun))
 	}
 

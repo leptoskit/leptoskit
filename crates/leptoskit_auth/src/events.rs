@@ -30,7 +30,7 @@ pub(crate) async fn record(
 	record_with(connection, account, kind, None, request).await
 }
 
-async fn record_with(
+pub(crate) async fn record_with(
 	connection: &impl Connection,
 	account: Option<Id<Account>>,
 	kind: EventKind,

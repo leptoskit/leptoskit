@@ -165,7 +165,7 @@ mod application {
 
 	pub(super) fn run() -> runtime::AppResult<()> {
 		let options = TuiOptions {
-			title: "__NAME__".into(),
+			title: super::generated::DISPLAY_NAME.into(),
 			..TuiOptions::default()
 		};
 		let mut terminal = Terminal::new(&options)?;

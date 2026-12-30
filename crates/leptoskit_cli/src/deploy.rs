@@ -862,8 +862,9 @@ fn has_manifest_in_ancestors(root: &Path) -> bool {
 	root.ancestors().any(|dir| dir.join("Cargo.toml").is_file())
 }
 
-/// A path with `/` separators, for Docker and Compose files.
-fn path_to_slashes(path: &Path) -> String {
+/// A path with `/` separators, for Docker and Compose files, and for what
+/// names a file as `leptoskit.toml` does.
+pub(crate) fn path_to_slashes(path: &Path) -> String {
 	path.to_string_lossy().replace('\\', "/")
 }
 
@@ -1113,7 +1114,7 @@ fn toolchain_channel(file: &Path) -> Option<String> {
 	release.then_some(channel)
 }
 
-fn read_manifest(manifest: &Path) -> Result<Option<toml::Table>> {
+pub(crate) fn read_manifest(manifest: &Path) -> Result<Option<toml::Table>> {
 	let Ok(contents) = std::fs::read_to_string(manifest) else {
 		return Ok(None);
 	};
@@ -1123,7 +1124,7 @@ fn read_manifest(manifest: &Path) -> Result<Option<toml::Table>> {
 		.with_context(|| format!("could not parse {}", manifest.display()))
 }
 
-fn package_name(document: &toml::Table) -> Option<&str> {
+pub(crate) fn package_name(document: &toml::Table) -> Option<&str> {
 	document
 		.get("package")
 		.and_then(|package| package.get("name"))
@@ -1186,6 +1187,7 @@ const WORKSPACE_DOCKERIGNORE: &str = "\
 /// binaryen, selecting the npm platform package by architecture.
 fn esbuild_install_block() -> String {
 	let mut archives = String::new();
+
 	for (machine, package, checksum) in ESBUILD_ARCHIVES {
 		let _ = writeln!(
 			archives,
@@ -1221,6 +1223,7 @@ RUN case \"$(uname -m)\" in \\
 /// The `ARG` and `RUN` block that installs the pinned binaryen archive.
 fn binaryen_install_block() -> String {
 	let mut archives = String::new();
+
 	for (machine, checksum) in BINARYEN_ARCHIVES {
 		let _ = writeln!(archives, "      {machine}) checksum={checksum} ;; \\");
 	}
@@ -1562,9 +1565,11 @@ VOLUME {DATA_DIR}
 		)
 	};
 
+	// Kubernetes only believes that an image doesn't run as root when it names
+	// its user by number, and refuses to start it otherwise.
 	let _ = write!(
 		out,
-		"USER app
+		"USER {APP_UID}:{APP_UID}
 EXPOSE {port}
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \\
 {health}

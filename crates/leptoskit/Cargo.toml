@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 categories = ["wasm", "web-programming", "gui"]
 documentation = "https://docs.rs/leptoskit"
@@ -59,6 +59,7 @@ leptoskit_watch = { workspace = true, optional = true }
 leptoskit_watchos = { workspace = true, optional = true }
 leptoskit_wearos = { workspace = true, optional = true }
 leptoskit_web = { workspace = true, optional = true }
+leptoskit_wire = { workspace = true, optional = true, features = ["std", "json"] }
 leptoskit_yoga = { workspace = true }
 monosecret = { workspace = true }
 wasm_split_helpers = { workspace = true }
@@ -130,11 +131,13 @@ server = [
 	"leptoskit_mcp?/server",
 	"leptoskit_rpc?/server",
 ]
+## Schema-aware, adaptive columnar binary wire format (`LKW v1`): `leptoskit::wire`.
+wire = ["dep:leptoskit_wire"]
 ## Operations: `leptoskit::rpc`, with `#[rpc::query]`, `#[rpc::mutation]`, and
 ## the client that calls them. `web` and `guest` pick how the client reaches
 ## the server; `server` serves them and calls them in process while rendering,
 ## and `db-server`, `db-postgres`, and `db-sqlite` run them on the database.
-rpc = ["dep:leptoskit_rpc", "leptoskit_rpc/client", "leptoskit_auth?/rpc", "leptoskit_devtools?/rpc"]
+rpc = ["dep:leptoskit_rpc", "leptoskit_rpc/client", "wire", "leptoskit_auth?/rpc", "leptoskit_devtools?/rpc"]
 # The server side of `#[api]` through `leptoskit::rpc` (with `crate =
 # "leptoskit::rpc"`): registers the function descriptions and adds the `spec`
 # module. Enable it from the app's own `ssr` feature, next to `leptos/ssr`.
@@ -170,6 +173,7 @@ guest = [
 	"leptoskit_idp?/guest",
 	"leptoskit_rpc?/guest",
 	"leptoskit_devtools?/guest",
+	"leptoskit_l10n?/native",
 	"leptoskit_3d?/guest",
 	"leptoskit_plugin_android_intent?/guest",
 	"leptoskit_plugin_app_shortcuts?/guest",
@@ -389,6 +393,8 @@ android-intent = ["dep:leptoskit_plugin_android_intent"]
 menu = ["dep:leptoskit_plugin_menu"]
 window-state = ["dep:leptoskit_plugin_window_state"]
 updater = ["dep:leptoskit_plugin_updater"]
+updater-http = ["updater", "leptoskit_plugin_updater/http"]
+updater-server = ["updater", "leptoskit_plugin_updater/server"]
 # Convenience bundle for iOS/Android OS surfaces (Live Activities, Widgets,
 # Control Center, Quick Settings, Spotlight, Handoff, incoming shares, Intents,
 # and iOS/iPadOS menu bars).

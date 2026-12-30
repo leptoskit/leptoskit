@@ -95,7 +95,7 @@ fn cloud_node(
 	// The baseline exists before VM creation, closing the initial cloud-init
 	// window without depending on addresses that OpenTofu has not allocated
 	// yet.
-	doc["resource"]["hcloud_firewall"]["baseline"] = json!({"name":format!("{scope}-bootstrap"),"rule":[rule("tcp","22",&config.admin_cidrs)],"apply_to":[{"label_selector":format!("leptoskit-cloud={scope}")}]});
+	doc["resource"]["hcloud_firewall"]["baseline"] = json!({"name":format!("{scope}-bootstrap"),"rule":[rule("tcp","22",config.ssh_sources())],"apply_to":[{"label_selector":format!("leptoskit-cloud={scope}")}]});
 	// Attach the peer-dependent firewall separately, avoiding a server/firewall
 	// dependency cycle. Initial cloud-init installs an admin-only host
 	// firewall.
@@ -123,7 +123,7 @@ pub(crate) fn initial_cloud_init(config: &PlatformConfig) -> String {
 		 ct state established,related accept; iifname lo accept; ip protocol icmp accept; ip6 \
 		 nexthdr icmpv6 accept; ip saddr {{ {} }} tcp dport 22 accept; }} }}",
 		config
-			.admin_cidrs
+			.ssh_sources()
 			.iter()
 			.filter(|s| !s.contains(':'))
 			.cloned()
@@ -141,7 +141,7 @@ pub(crate) fn rules(
 	machine: &Machine<'_>,
 	peers: &[Machine<'_>],
 ) -> Vec<Value> {
-	let mut rules = vec![rule("tcp", "22", &config.admin_cidrs)];
+	let mut rules = vec![rule("tcp", "22", config.ssh_sources())];
 
 	if machine.node.role() == Role::Server {
 		rules.push(rule("tcp", "6443", &config.admin_cidrs));

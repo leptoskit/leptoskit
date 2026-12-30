@@ -10,6 +10,7 @@ mod delete;
 #[cfg(feature = "idp")]
 mod developers;
 pub(crate) mod devices;
+
 mod emails;
 pub(crate) mod merge;
 mod passkeys;
@@ -25,7 +26,6 @@ use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::PublicSession;
 use leptoskit_auth::client::mfa;
 use leptoskit_auth::client::use_auth;
-use leptoskit_native::Current;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::Role;
@@ -40,7 +40,6 @@ use leptoskit_query::QueryObserverOptions;
 use leptoskit_query::use_query_with;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::RwSignal;
-use leptoskit_reactive::Set;
 
 use self::activity::ActivityState;
 #[cfg(feature = "idp")]
@@ -225,9 +224,11 @@ impl Account {
 			.chain(self.pages.iter().map(|page| page.label.clone()))
 			.collect();
 		let showing = state.showing.get().min(labels.len() - 1);
+
 		let page = match showing {
 			PROFILE => state.profile(self.details.as_ref()),
 			SECURITY => state.security(self.delete, self.deleted.as_ref()),
+
 			#[cfg(feature = "idp")]
 			DEVELOPERS if developers => state.developers.view(),
 			other => vec![(self.pages[other - 2 - usize::from(developers)].render)()],
@@ -240,9 +241,10 @@ impl Account {
 				.child(
 					View()
 						.class(appearance.class(Part::PageBody))
-						// A region, not `main`: the app's own page holds the
-						// panel, often in its `main` already, or in a dialog.
-						.role(Role::Region)
+						// The chosen tab's panel, not `main`: the app's own page
+						// holds it, often in its `main` already, or in a dialog.
+						.role(Role::TabPanel)
+						.id("account-section")
 						.aria_label(labels[showing].clone())
 						.child(
 							Heading(2, labels[showing].clone())
@@ -296,6 +298,9 @@ pub(crate) struct AccountState {
 	activity: ActivityState,
 	delete: DeleteState,
 	showing: RwSignal<usize>,
+	/// The chosen section's tab, which takes focus when the arrow keys
+	/// choose another.
+	tab_focus: leptoskit_native::FocusRequest,
 }
 
 impl AccountState {
@@ -334,6 +339,7 @@ impl AccountState {
 			activity: ActivityState::new(on(SECURITY)),
 			delete: DeleteState::new(proof),
 			showing,
+			tab_focus: leptoskit_native::FocusRequest::new(),
 		}
 	}
 
@@ -342,27 +348,16 @@ impl AccountState {
 		let appearance = use_appearance();
 		let messages = use_messages();
 		let title = messages.account_title();
-		let navigation = View()
-			.class(appearance.class(Part::Navigation))
-			.role(Role::Navigation)
-			.aria_label(title.clone())
-			.children(labels.iter().enumerate().map(|(index, label)| {
-				let pages = self.showing;
-				let current = index == showing;
-
-				Button(label.clone())
-					.aria_current(if current {
-						Current::Page
-					} else {
-						Current::False
-					})
-					.on_press(move || pages.set(index))
-					.class(appearance.class(if current {
-						Part::NavigationItemActive
-					} else {
-						Part::NavigationItem
-					}))
-			}));
+		// Tabs, not a navigation landmark: they choose which section the
+		// page shows, and the page's heading already names it.
+		let navigation = crate::parts::section_tabs(
+			title.clone(),
+			labels,
+			showing,
+			self.showing,
+			self.tab_focus,
+			"account-section",
+		);
 
 		View()
 			.class(appearance.class(Part::Sidebar))
@@ -379,9 +374,7 @@ impl AccountState {
 
 	/// Profile's sections, in order.
 	fn profile(&self, details: Option<&Render>) -> Vec<Element> {
-		self.merge
-			.view()
-			.into_iter()
+		std::iter::once(self.merge.view())
 			.chain(details.map(|details| details()))
 			.chain([self.emails.view()])
 			.chain(self.connected.view())

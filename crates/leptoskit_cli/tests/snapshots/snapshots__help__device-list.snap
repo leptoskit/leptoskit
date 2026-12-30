@@ -9,6 +9,7 @@ Usage: leptoskit device list [OPTIONS]
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --json               Print the machine-readable inventory instead of a table
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --local              List local devices only and skip configured remotes
       --remote <NAME>      Limit remote discovery to these configured remote names (in addition to local devices). Repeatable
   -h, --help               Print help

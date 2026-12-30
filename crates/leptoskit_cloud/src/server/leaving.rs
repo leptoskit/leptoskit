@@ -179,7 +179,7 @@ pub(crate) async fn before_deleting(
 
 	if renews(tx, organization_id).await? {
 		first.push(format!(
-			"cancel {}'s subscription on its Billing page",
+			"cancel the subscription of {} in the console's Billing",
 			organization.slug
 		));
 	}
@@ -232,17 +232,25 @@ async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_auth:
 			})
 			.all(&directory)
 			.await?;
+
 		for invitation in sent {
 			rows.close_invitation(invitation.id, InvitationOutcome::Revoked)
 				.await?;
 		}
+
 		// Their personal organisation, if others are in it, carries on as
 		// a team's.
-		Tenant::update()
+		// Their picture was its logo, and it doesn't stay as the team's.
+		let personal = Tenant::update()
 			.filter(|row| row.id.eq(organization_id) & row.personal_owner.eq(Some(account)))
 			.set(|row| row.personal_owner, None)
 			.run(tx)
 			.await?;
+
+		if personal > 0 {
+			super::pictures::forget_personal(tx, &actor, organization_id, CLIENT).await?;
+		}
+
 		audit::record(
 			tx,
 			&actor,

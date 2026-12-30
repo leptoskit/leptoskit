@@ -57,7 +57,7 @@ extension UIKitControls {
 
         let root = host.subviews[0]
 
-        guard let toggle = root.subviews[0] as? UISwitch,
+        guard let toggle = (root.subviews[0] as? MobileSwitch)?.control,
               let checkbox = root.subviews[1] as? UIButton,
               let radio = root.subviews[2] as? UIButton,
               let slider = root.subviews[3] as? UISlider,
@@ -76,6 +76,26 @@ extension UIKitControls {
         try valueControls(renderer, controls, render: render)
         try keyboardControls(renderer, host: host, controls: controls, render: render)
         try keyboardViewportControls()
+        try lateAnswerControls()
+        try numberFieldControls()
+    }
+
+    private func numberFieldControls() throws {
+        for (props, keyboard, meaning) in [
+            ("{}", UIKeyboardType.numbersAndPunctuation, "a number field asks for digits and a minus sign"),
+            (#"{"keyboard":"number"}"#, .numberPad, "and for the keyboard the app chose, when it did")
+        ] {
+            let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+            let renderer = MobileWidgetRenderer(view: host, devtools: nil)
+            defer { renderer.close() }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let json = """
+            {"version":1,"root":1,"mutations":[{"Create":{"id":1,"kind":"number_input","props":\(props)}}]}
+            """
+            try renderer.render(decoder.decode(Transaction.self, from: Data(json.utf8)))
+            record((host.subviews.first as? UITextField)?.keyboardType == keyboard, meaning)
+        }
     }
 
     private func keyboardViewportControls() throws {
@@ -103,6 +123,7 @@ extension UIKitControls {
             return
         }
 
+        record(scroll.shouldGroupAccessibilityChildren, "VoiceOver goes through a scrolled page in one go")
         record(field.becomeFirstResponder(), "the lower editor receives focus")
         host.frame.size.height = 320
         try render("""
@@ -113,6 +134,78 @@ extension UIKitControls {
         scroll.contentOffset = .zero
         try render("")
         record(scroll.contentOffset == .zero, "an unrelated render preserves manual scroll while editing")
+    }
+
+    /// A guest on its own thread answers after the person has typed on.
+    private func lateAnswerControls() throws {
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        window?.rootViewController?.view.addSubview(host)
+        let renderer = MobileWidgetRenderer(view: host, devtools: nil)
+        defer { renderer.close(); host.removeFromSuperview() }
+        renderer.answersLater = true
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func render(_ mutations: String) throws {
+            let json = "{\"version\":1,\"root\":1,\"mutations\":[\(mutations)]}"
+            try renderer.render(decoder.decode(Transaction.self, from: Data(json.utf8)))
+        }
+        func answer(_ props: String) throws { try render("{\"UpdateProps\":{\"id\":1,\"props\":\(props)}}") }
+        try render("""
+        {"Create":{"id":1,"kind":"text_input","props":{"value":""}}},
+        {"UpdateLayout":{"id":1,"x":0,"y":0,"width":320,"height":44}}
+        """)
+        guard let field = host.subviews.first as? UITextField, field.becomeFirstResponder() else {
+            record(false, "the late answer fixture creates a focused text field")
+
+            return
+        }
+        func cursor() -> Int? {
+            field.selectedTextRange.map { field.offset(from: field.beginningOfDocument, to: $0.end) }
+        }
+        func shows(_ text: String, _ offset: Int) -> Bool { field.text == text && cursor() == offset }
+
+        field.insertText("h")
+        field.insertText("e")
+        // The answer to the first letter arrives after the second was typed.
+        try answer("{\"value\":\"h\"}")
+        record(shows("he", 2), "a letter typed before the answer stays")
+        try answer("{\"value\":\"he\"}")
+        renderer.settleEdits()
+        record(shows("he", 2), "an accepted edit leaves the text and the cursor alone")
+
+        field.insertText("y")
+        try answer("{\"value\":\"H E Y\"}")
+        renderer.settleEdits()
+        record(shows("H E Y", 5), "a rewritten edit shows the guest's text with the cursor at its end")
+
+        if let middle = field.position(from: field.beginningOfDocument, offset: 3) {
+            field.selectedTextRange = field.textRange(from: middle, to: middle)
+        }
+        field.insertText("x")
+        record(shows("H Ex Y", 4), "a letter lands where the cursor is")
+        renderer.settleEdits()
+        record(shows("H E Y", 3), "a refused letter goes, and the cursor goes back")
+
+        // An accent of its own, and then one in its letter: the same text to Swift, and not as long.
+        try answer("{\"value\":\"cafe\\u0301\"}")
+
+        if let beforeE = field.position(from: field.beginningOfDocument, offset: 3) {
+            field.selectedTextRange = field.textRange(from: beforeE, to: beforeE)
+        }
+        try answer("{\"value\":\"1 caf\\u00e9\"}")
+        record(shows("1 caf\u{E9}", 3), "the cursor counts an accent as the text has it")
+
+        try answer("{\"value\":\"\"}")
+        try answer("{}")
+        field.insertText("mine")
+        renderer.settleEdits()
+        record(shows("mine", 4), "a field without a value keeps what was typed")
+        try answer("{\"placeholder\":\"Name\"}")
+        record(shows("mine", 4), "it also keeps it when something else about the field changes")
+        try answer("{\"value\":\"Ada\"}")
+        renderer.settleEdits()
+        try answer("{}")
+        record(shows("", 0), "a field whose value is taken away starts empty")
     }
 
     private func selectionControls(
@@ -142,8 +235,9 @@ extension UIKitControls {
         radio.sendActions(for: .touchUpInside)
         record(events.last?.node == 4 && events.last?.text == "{\"checked\":true}",
             "selected radio never proposes false")
-        record(radio.accessibilityTraits.contains(.selected) && radio.accessibilityValue == "1",
+        record(radio.accessibilityTraits.contains(.selected) && radio.accessibilityValue == nil,
             "radio exposes selection to VoiceOver")
+        record(isClearInTheCorner(radio), "a chosen radio button has no box behind its circle")
         var failure: Error?
         renderer.onEvent = { id, _, payload in
             do {
@@ -155,6 +249,23 @@ extension UIKitControls {
         record(!toggle.isOn && failure == nil, "accepted switch proposal retains synchronous guest state")
         checkbox.sendActions(for: .touchUpInside)
         record(!checkbox.isSelected && failure == nil, "accepted checkbox proposal retains synchronous guest state")
+    }
+
+    /// Whether nothing is drawn in the corner of the button's picture, which a circle leaves free.
+    private func isClearInTheCorner(_ button: UIButton) -> Bool {
+        button.layoutIfNeeded()
+        guard let picture = button.imageView, picture.bounds.width > 1 else { return false }
+        let corner = picture.convert(picture.bounds, to: button).origin
+        var pixel = [UInt8](repeating: 0, count: 4)
+        return pixel.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.translateBy(x: -corner.x, y: -corner.y)
+            button.layer.render(in: context)
+            return bytes[3] == 0
+        }
     }
 
     private func valueControls(
@@ -239,7 +350,7 @@ extension UIKitControls {
     }
 }
 
-private struct InteractionEvent {
+struct InteractionEvent {
     let node: Int
     let kind: UInt32
     let text: String

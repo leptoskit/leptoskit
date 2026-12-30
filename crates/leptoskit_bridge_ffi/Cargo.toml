@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_bridge_ffi"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 edition.workspace = true
 homepage.workspace = true
@@ -123,6 +123,12 @@ leptoskit_log = { workspace = true, features = ["testing"] }
 leptoskit_rive = { workspace = true }
 tempfile = { workspace = true }
 wasmi = { workspace = true, features = ["wat"] }
+
+# The app `setup/scripts/harmonyos_bridge_test.sh` runs the bridge with.
+[[example]]
+name = "harmonyos_test_host"
+crate-type = ["staticlib"]
+required-features = ["app"]
 
 [lints]
 workspace = true

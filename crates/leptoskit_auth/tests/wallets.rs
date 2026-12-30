@@ -251,9 +251,7 @@ async fn email_sign_in(app: &App, browser: &mut Browser, address: &str) {
 		.mailbox
 		.latest_to(address)
 		.unwrap()
-		.subject
-		.rsplit(' ')
-		.next()
+		.code()
 		.unwrap()
 		.to_owned();
 	let response = browser
@@ -1144,9 +1142,7 @@ async fn wallet_messages_need_an_origin() {
 	let code = mailbox
 		.latest_to("ada@example.com")
 		.unwrap()
-		.subject
-		.rsplit(' ')
-		.next()
+		.code()
 		.unwrap()
 		.to_owned();
 	let me = good

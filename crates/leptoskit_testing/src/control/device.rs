@@ -11,13 +11,17 @@ use std::time::Instant;
 
 use super::Appearance;
 use super::Error;
+use super::Orientation;
 use super::Point;
 use super::Target;
 use super::TargetKind;
+use super::android;
 use super::remote;
 use super::remote::Remote;
 use super::snapshot;
 use super::tools;
+use crate::capture::Screenshot;
+use crate::native::Application;
 
 fn device_id(target: &Target) -> Result<&str, Error> {
 	target
@@ -203,8 +207,9 @@ pub fn start_emulator(
 	Ok(())
 }
 
-/// How long to wait for an Android activity to take focus after `am start`.
-const ANDROID_FOCUS_GRACE: Duration = Duration::from_secs(2);
+/// How long to wait for an Android activity to take focus after `am start`. The
+/// first start of an app after its installation takes several seconds.
+const ANDROID_FOCUS_GRACE: Duration = Duration::from_secs(15);
 
 /// How long to keep waiting after the focus line updates. On an API 35
 /// emulator the activity is named as the focused window a few hundred
@@ -311,18 +316,25 @@ fn wait_until_focused(
 	let deadline = Instant::now() + grace;
 
 	loop {
-		if android_window_focused(remote, serial, package) {
+		let focused = android_focus(remote, serial);
+
+		if focused.as_deref().is_some_and(|focused| {
+			// An app may start by asking for a permission, in a window of the
+			// system's.
+			is_of_package(focused, package) || focused.contains("permissioncontroller/")
+		}) {
 			thread::sleep(ANDROID_FOCUS_SETTLE);
 
 			return Ok(());
 		}
 
 		if Instant::now() >= deadline {
+			let front = focused.unwrap_or_else(|| "nothing".to_owned());
 			return Err(Error::Tool {
 				name: "adb".to_owned(),
 				detail: format!(
-					"{package} never became the focused window; a gesture would hit whatever is \
-					 in front"
+					"{package} never became the focused window; in front is {front}, which is what \
+					 a gesture would hit"
 				),
 			});
 		}
@@ -331,14 +343,11 @@ fn wait_until_focused(
 	}
 }
 
-fn android_window_focused(remote: Option<&Remote>, serial: &str, package: &str) -> bool {
-	let Ok(mut command) = tools::adb_shell_command(remote, serial, &["dumpsys", "window"]) else {
-		return false;
-	};
-	let Ok(output) = tools::run(&mut command, Duration::from_secs(3)) else {
-		return false;
-	};
-	window_focus_contains(&output.stdout, package)
+/// The window that has the focus, as `package/activity` or its title.
+fn android_focus(remote: Option<&Remote>, serial: &str) -> Option<String> {
+	let mut command = tools::adb_shell_command(remote, serial, &["dumpsys", "window"]).ok()?;
+	let output = tools::run(&mut command, Duration::from_secs(3)).ok()?;
+	focused_window(&output.stdout).map(str::to_owned)
 }
 
 fn package_of(identifier: &str) -> &str {
@@ -349,13 +358,18 @@ fn package_of(identifier: &str) -> &str {
 		.unwrap_or(identifier)
 }
 
-/// Whether `dump` from `dumpsys window` shows `package` as the focused window.
-fn window_focus_contains(dump: &str, package: &str) -> bool {
-	let marker = format!("{package}/");
-	dump.lines().any(|line| {
-		let line = line.trim();
-		line.starts_with("mCurrentFocus=") && line.contains(&marker)
-	})
+/// The focused window in a dump of `dumpsys window`: the last word in
+/// `mCurrentFocus=Window{44bded6 u0 com.android.chrome/.Main}`.
+fn focused_window(dump: &str) -> Option<&str> {
+	dump.lines()
+		.filter_map(|line| line.trim().strip_prefix("mCurrentFocus=Window{"))
+		.find_map(|window| window.trim_end_matches('}').splitn(3, ' ').nth(2))
+}
+
+fn is_of_package(window: &str, package: &str) -> bool {
+	window
+		.strip_prefix(package)
+		.is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Launches an installed app and returns the tool's output, which carries
@@ -539,23 +553,69 @@ pub fn screenshot(
 /// Builds the remote POSIX script for capturing an iOS simulator screenshot to
 /// a temporary file, streaming it back on stdout, and deleting it on exit or
 /// hang-up.
-fn simctl_screenshot_script(extra_paths: &[String], udid: &str) -> Result<String, Error> {
+fn simctl_screenshot_script(
+	extra_paths: &[String],
+	udid: &str,
+	display: Option<&str>,
+) -> Result<String, Error> {
 	remote::validate_no_nul(udid, "simulator UDID")?;
 	let quoted_udid = remote::posix_quote(udid);
+	let display = display.map_or_else(String::new, |display| {
+		format!(" {}", remote::posix_quote(&format!("--display={display}")))
+	});
 	Ok(format!(
 		"{}\
 		tmpbase=\"${{TMPDIR:-/tmp}}\"\n\
 		case \"$tmpbase\" in -*) tmpbase=\"./$tmpbase\" ;; esac\n\
 		tmp=$(mktemp -- \"$tmpbase/leptoskit-shot.XXXXXX\") || exit 1\n\
 		trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\n\
-		xcrun simctl io {quoted_udid} screenshot --type=png \"$tmp\" >/dev/null && cat -- \"$tmp\"\n",
+		xcrun simctl io {quoted_udid} screenshot --type=png{display} \"$tmp\" >/dev/null && cat -- \"$tmp\"\n",
 		remote::path_preamble(extra_paths)
 	))
 }
 
+/// The two displays of an iPhone that folds, by the names `simctl` has for
+/// them: the outer one, and the one inside.
+const FOLDING_DISPLAYS: [&str; 2] = ["primary", "primary-1"];
+
 fn simctl_screenshot(
 	remote: Option<&Remote>,
 	udid: &str,
+	timeout: Duration,
+) -> Result<Vec<u8>, Error> {
+	match simctl_picture(remote, udid, None, timeout) {
+		Err(Error::Tool { detail, .. }) if detail.contains("--display") => {}
+		picture => return picture,
+	}
+
+	// `simctl` doesn't tell which of them is on, and takes a picture of
+	// either.
+	let pictures = FOLDING_DISPLAYS
+		.map(|display| simctl_picture(remote, udid, Some(display), timeout))
+		.into_iter()
+		.collect::<Result<Vec<_>, _>>()?;
+
+	Ok(lit(pictures))
+}
+
+/// The first picture that shows something, else the first. A display that is
+/// off is one colour from edge to edge.
+fn lit(mut pictures: Vec<Vec<u8>>) -> Vec<u8> {
+	let shows_something = |picture: &Vec<u8>| {
+		Screenshot::from_png(picture.clone())
+			.and_then(|picture| picture.distinct_colors(1))
+			.is_ok_and(|colors| colors > 1)
+	};
+	let index = pictures.iter().position(shows_something).unwrap_or(0);
+
+	pictures.swap_remove(index)
+}
+
+/// A picture of one display of a simulator, or of its only one.
+fn simctl_picture(
+	remote: Option<&Remote>,
+	udid: &str,
+	display: Option<&str>,
 	timeout: Duration,
 ) -> Result<Vec<u8>, Error> {
 	let Some(remote) = remote else {
@@ -568,7 +628,13 @@ fn simctl_screenshot(
 				.as_nanos()
 		));
 		let mut command = tools::simctl();
-		command.args(["io", udid, "screenshot"]).arg(&path);
+		command.args(["io", udid, "screenshot"]);
+
+		if let Some(display) = display {
+			command.arg(format!("--display={display}"));
+		}
+
+		command.arg(&path);
 
 		let bytes = match super::tool(&mut command, timeout) {
 			Ok(_) => std::fs::read(&path),
@@ -590,7 +656,7 @@ fn simctl_screenshot(
 		)));
 	}
 
-	let script = simctl_screenshot_script(&remote.path, udid)?;
+	let script = simctl_screenshot_script(&remote.path, udid, display)?;
 	let mut command = remote::ssh_command(remote, &script)?;
 	Ok(tools::run_checked(Some(remote), "simctl", &mut command, timeout)?.raw)
 }
@@ -611,6 +677,20 @@ pub fn tap_point(
 	let mut command = tools::adb_shell_command(remote, serial, &["input", "tap", &xs, &ys])?;
 	tools::run_checked(remote, "adb", &mut command, timeout)?;
 	Ok(())
+}
+
+/// Taps absolute screen pixels twice in a row with Android's input tool.
+pub(super) fn double_tap_point(
+	target: &Target,
+	remote: Option<&Remote>,
+	at: Point,
+	timeout: Duration,
+) -> Result<(), Error> {
+	only(target, TargetKind::Android, "coordinate taps")?;
+	let serial = device_id(target)?;
+	require_on_display(remote, serial, &[(at.x, at.y)], timeout)?;
+	let plan = super::gestures::android_double_tap(serial, at)?;
+	run_plan(remote, &plan, timeout).map(|_| ())
 }
 
 /// Drags between absolute screen pixels with Android's input tool.
@@ -675,6 +755,72 @@ pub fn key(
 	Ok(())
 }
 
+/// Runs the `input` words of one key press on an Android device.
+pub(super) fn press(
+	target: &Target,
+	remote: Option<&Remote>,
+	words: &[String],
+	timeout: Duration,
+) -> Result<(), Error> {
+	only(target, TargetKind::Android, "key presses")?;
+	let words: Vec<&str> = words.iter().map(String::as_str).collect();
+	let mut command = tools::adb_shell_command(remote, device_id(target)?, &words)?;
+	tools::run_checked(remote, "adb", &mut command, timeout)?;
+	Ok(())
+}
+
+/// Turns an Android device, and keeps it from turning back by itself.
+pub(super) fn rotate(
+	target: &Target,
+	remote: Option<&Remote>,
+	orientation: Orientation,
+	timeout: Duration,
+) -> Result<(), Error> {
+	only(target, TargetKind::Android, "rotation")?;
+	let serial = device_id(target)?;
+	let turn = match orientation {
+		Orientation::Portrait => "0",
+		Orientation::Landscape => "1",
+	};
+
+	for (setting, value) in [("accelerometer_rotation", "0"), ("user_rotation", turn)] {
+		let mut command = tools::adb_shell_command(
+			remote,
+			serial,
+			&["settings", "put", "system", setting, value],
+		)?;
+		tools::run_checked(remote, "adb", &mut command, timeout)?;
+	}
+
+	Ok(())
+}
+
+/// Empties the focused Android input: selects all of it, then deletes.
+pub(super) fn clear_text(
+	target: &Target,
+	remote: Option<&Remote>,
+	timeout: Duration,
+) -> Result<(), Error> {
+	let words = |words: &[&str]| {
+		words
+			.iter()
+			.map(|word| (*word).to_owned())
+			.collect::<Vec<_>>()
+	};
+	press(
+		target,
+		remote,
+		&words(&["input", "keycombination", "CTRL_LEFT", "A"]),
+		timeout,
+	)?;
+	press(
+		target,
+		remote,
+		&words(&["input", "keyevent", "DEL"]),
+		timeout,
+	)
+}
+
 /// Builds the `adb exec-out uiautomator dump /dev/tty` command for Android
 /// screen snapshots.
 pub(crate) fn snapshot_dump_command(
@@ -688,15 +834,22 @@ pub(crate) fn snapshot_dump_command(
 	)
 }
 
-/// Captures the Android accessibility XML via `adb exec-out uiautomator dump
-/// /dev/tty`, retrying once after a short pause if the screen is animating.
-pub fn android_uiautomator_dump(
+/// Reads the Android accessibility tree as XML, with Android's own
+/// `uiautomator` where the helper doesn't start. That one gives up on a screen
+/// that never stands still.
+pub fn android_screen(
 	target: &Target,
 	remote: Option<&Remote>,
 	timeout: Duration,
 ) -> Result<String, Error> {
-	only(target, TargetKind::Android, "android uiautomator dump")?;
+	only(target, TargetKind::Android, "the Android screen reader")?;
 	let serial = device_id(target)?;
+
+	match android::tree(remote, serial, timeout) {
+		Ok(tree) => return Ok(tree),
+		Err(error @ Error::Timeout(_)) => return Err(error),
+		Err(_) => {}
+	}
 
 	for attempt in 0..2 {
 		let mut command = snapshot_dump_command(remote, serial)?;
@@ -830,9 +983,9 @@ pub(crate) fn input_text_commands(
 	Ok(commands)
 }
 
-/// Types text into the focused Android input via `adb shell input text`.
-/// Types at the current cursor position without clearing existing text;
-/// newlines send Enter (`keyevent 66`).
+/// Types text into the focused Android input, after what it holds. The keys of
+/// a US keyboard are pressed one by one, newlines as Enter (`keyevent 66`);
+/// other characters are put in at once.
 pub fn input_text(
 	target: &Target,
 	remote: Option<&Remote>,
@@ -842,11 +995,30 @@ pub fn input_text(
 	only(target, TargetKind::Android, "device text input")?;
 	let serial = device_id(target)?;
 
+	if !text.is_ascii() {
+		return android::enter(remote, serial, text, false, timeout);
+	}
+
 	for mut command in input_text_commands(remote, serial, text)? {
 		tools::run_checked(remote, "adb", &mut command, timeout)?;
 	}
 
 	Ok(())
+}
+
+/// Types text into the focused Android input in place of what it holds.
+pub fn replace_text(
+	target: &Target,
+	remote: Option<&Remote>,
+	text: &str,
+	timeout: Duration,
+) -> Result<(), Error> {
+	if !text.is_ascii() {
+		return android::enter(remote, device_id(target)?, text, true, timeout);
+	}
+
+	clear_text(target, remote, timeout)?;
+	input_text(target, remote, text, timeout)
 }
 
 /// Builds the platform command for [`open_url`].
@@ -882,14 +1054,46 @@ pub(crate) fn open_url_command(
 			let command = tools::simctl_command(remote, &["openurl", id, url], &[])?;
 			Ok(("simctl", command))
 		}
+		TargetKind::Macos => Ok(("open", mac_open_url(target, remote, url)?)),
 		kind => Err(Error::Configuration(format!(
-			"open_url is not supported on {} (supported on android and ios_simulator)",
+			"open_url is not supported on {} (supported on android, ios_simulator, and macos)",
 			kind.as_str()
 		))),
 	}
 }
 
-/// Opens a URL or deep link on an Android device or iOS simulator.
+/// `open <url>` on a Mac, in the target's app when it has one.
+fn mac_open_url(target: &Target, remote: Option<&Remote>, url: &str) -> Result<Command, Error> {
+	if url.starts_with('-') {
+		return Err(Error::Configuration(format!("{url:?} is not a url")));
+	}
+
+	let mut arguments = Vec::new();
+
+	if let Some(Application::Identifier(app)) = &target.application {
+		arguments.extend(["-b".to_owned(), app.clone()]);
+	}
+
+	arguments.push(url.to_owned());
+
+	match remote {
+		None => {
+			let mut command = Command::new("open");
+			command.args(arguments);
+			Ok(command)
+		}
+		Some(remote) if remote.is_ssh() => {
+			remote::ssh_exec_command(remote, &[], "open", &arguments)
+		}
+		Some(remote) => Err(Error::Configuration(format!(
+			"a Mac isn't reached through adb:// remote {:?}",
+			remote.name
+		))),
+	}
+}
+
+/// Opens a URL or deep link on an Android device, an iOS simulator, or a Mac:
+/// there in the target's app, or else in the default browser.
 pub fn open_url(
 	target: &Target,
 	remote: Option<&Remote>,
@@ -1516,6 +1720,29 @@ pub fn inject_pan(
 	run_plan(remote, &plan, timeout).map(|_| ())
 }
 
+/// Picks up what is at `start` on an Android device and puts it down at `end`.
+pub(super) fn drag(
+	target: &Target,
+	remote: Option<&Remote>,
+	start: Point,
+	end: Point,
+	hold_ms: u64,
+	duration_ms: u64,
+	timeout: Duration,
+) -> Result<(), Error> {
+	only(target, TargetKind::Android, "a drag without a driver")?;
+	let serial = device_id(target)?;
+	require_on_display(
+		remote,
+		serial,
+		&[(start.x, start.y), (end.x, end.y)],
+		timeout,
+	)?;
+	let plan = super::gestures::android_drag(serial, start, end, hold_ms, duration_ms)?;
+
+	run_plan(remote, &plan, timeout).map(|_| ())
+}
+
 fn reject_remote_xdotool(remote: Option<&Remote>, action: &str) -> Result<(), Error> {
 	if let Some(remote) = remote {
 		return Err(Error::Configuration(format!(
@@ -2113,6 +2340,7 @@ mod plan_tests {
 			.is_err()
 		);
 		assert!(inject_pinch(&android, None, 40, 40, 20, 40, 300, timeout).is_err());
+
 		assert!(inject_tap(&target(TargetKind::Android, None), None, 1, 1, timeout).is_err());
 		assert!(inject_tap(&linux, None, -1, 1, timeout).is_err());
 
@@ -2133,15 +2361,14 @@ mod plan_tests {
 	fn window_focus_matches_the_package_component() {
 		let focused =
 			"mCurrentFocus=Window{abc u0 dev.leptoskit.sanity/dev.leptoskit.sanity.MainActivity}\n";
-		assert!(super::window_focus_contains(
-			focused,
-			"dev.leptoskit.sanity"
-		));
-		assert!(!super::window_focus_contains(focused, "dev.other"));
-		assert!(!super::window_focus_contains(
-			"mCurrentFocus=Window{abc u0 com.android.launcher3/com.android.launcher3.Launcher}\n",
-			"dev.leptoskit.sanity",
-		));
+		let window = super::focused_window(focused).unwrap();
+		assert!(super::is_of_package(window, "dev.leptoskit.sanity"));
+		assert!(!super::is_of_package(window, "dev.leptoskit"));
+		assert_eq!(super::focused_window("mCurrentFocus=null\n"), None);
+		assert_eq!(
+			super::focused_window("  mCurrentFocus=Window{1f u0 NotificationShade}\n"),
+			Some("NotificationShade")
+		);
 		assert_eq!(super::parse_emulator_avd_name("api35\nOK\n"), Some("api35"));
 		assert_eq!(
 			super::parse_emulator_avd_name("api35\r\nOK\r\n"),
@@ -2302,10 +2529,38 @@ mod plan_tests {
 		);
 	}
 
+	#[test]
+	fn an_iphone_that_folds_gives_the_picture_of_the_display_that_is_on() {
+		let picture = |colors: [u8; 2]| {
+			let mut bytes = Vec::new();
+			let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+			encoder.set_color(png::ColorType::Grayscale);
+			let mut writer = encoder.write_header().unwrap();
+			writer.write_image_data(&colors).unwrap();
+			writer.finish().unwrap();
+			bytes
+		};
+		let (off, app) = (picture([0, 0]), picture([0, 255]));
+
+		assert_eq!(super::lit(vec![app.clone(), off.clone()]), app);
+		assert_eq!(super::lit(vec![off.clone(), app.clone()]), app);
+		// An app that fills the screen with black looks the same.
+		assert_eq!(super::lit(vec![off.clone(), off.clone()]), off);
+
+		let script = |display| super::simctl_screenshot_script(&[], "UDID-1", display).unwrap();
+		assert!(script(None).contains("screenshot --type=png \"$tmp\""));
+		assert!(
+			script(Some("primary-1"))
+				.contains("screenshot --type=png '--display=primary-1' \"$tmp\""),
+			"{}",
+			script(Some("primary-1"))
+		);
+	}
+
 	#[cfg(unix)]
 	#[test]
 	fn remote_temp_scripts_trap_hup_and_clean_up_on_sighup() {
-		let shot = super::simctl_screenshot_script(&[], "UDID-1").unwrap();
+		let shot = super::simctl_screenshot_script(&[], "UDID-1", None).unwrap();
 		assert!(
 			shot.contains("trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM"),
 			"{shot}"
@@ -2538,6 +2793,27 @@ mod plan_tests {
 	}
 
 	#[test]
+	fn a_mac_opens_a_url_in_the_app_that_is_controlled() {
+		let words = |target: &Target, url: &str| {
+			let (_, command) = super::open_url_command(target, None, url)?;
+			Ok::<_, Error>(format!("{command:?}"))
+		};
+		let mut mac = target(TargetKind::Macos, None);
+		assert_eq!(
+			words(&mac, "https://example.com/?a=1&b=2").unwrap(),
+			r#""open" "https://example.com/?a=1&b=2""#
+		);
+		mac.application = Some(crate::native::Application::Identifier(
+			"com.apple.Safari".to_owned(),
+		));
+		assert_eq!(
+			words(&mac, "https://example.com").unwrap(),
+			r#""open" "-b" "com.apple.Safari" "https://example.com""#
+		);
+		assert!(words(&mac, "-a Terminal").is_err());
+	}
+
+	#[test]
 	fn new_tool_commands_reject_unsupported_targets_and_preserve_shell_quoting() {
 		// Unsupported targets fail with a clear "not supported on <kind>" message.
 		for unsupported in [
@@ -2548,10 +2824,14 @@ mod plan_tests {
 			TargetKind::Web,
 		] {
 			let t = target(unsupported, Some("id"));
-			let err = super::open_url_command(&t, None, "https://example.com")
-				.unwrap_err()
-				.to_string();
-			assert!(err.contains("not supported on"), "{unsupported:?}: {err}");
+
+			if unsupported != TargetKind::Macos {
+				let err = super::open_url_command(&t, None, "https://example.com")
+					.unwrap_err()
+					.to_string();
+				assert!(err.contains("not supported on"), "{unsupported:?}: {err}");
+			}
+
 			let err = super::set_appearance_command(&t, None, super::Appearance::Dark)
 				.unwrap_err()
 				.to_string();

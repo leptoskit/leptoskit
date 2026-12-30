@@ -325,6 +325,7 @@ mod tests {
 		round_trip(&Present { scene: Some(7) });
 		round_trip(&Present { scene: None });
 		assert!(decode::<Present>(&[0, 0, 0, 0, 7, 0, 0, 0]).is_err());
+
 		round_trip(&Prepare {
 			mode: Mode::PhoneAr,
 			install: true,

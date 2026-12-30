@@ -445,9 +445,7 @@ async fn email_sign_in(app: &App, browser: &mut Browser, address: &str) {
 		.mailbox
 		.latest_to(address)
 		.unwrap()
-		.subject
-		.rsplit(' ')
-		.next()
+		.code()
 		.unwrap()
 		.to_owned();
 	let response = browser

@@ -11,9 +11,12 @@ use leptoskit_codepush::Bucket;
 use leptoskit_codepush::ChannelIndex;
 use leptoskit_codepush::CodePushClient;
 use leptoskit_codepush::CodePushError;
+use leptoskit_codepush::FetchOutcome;
 use leptoskit_codepush::FileTransport;
+use leptoskit_codepush::ObjectHead;
 use leptoskit_codepush::ObjectKey;
 use leptoskit_codepush::ObjectKind;
+use leptoskit_codepush::ObjectMetadata;
 use leptoskit_codepush::ProvenancePolicy;
 use leptoskit_codepush::PullReport;
 use leptoskit_codepush::ReleaseApprovals;
@@ -1308,10 +1311,18 @@ fn the_store_directory_is_the_static_layout() {
 #[test]
 fn a_store_directory_serves_clients_as_plain_files() {
 	let scratch = Scratch::new("file-registry");
-	let (_, v1_container) = staging_history(&scratch);
+	let (store, v1_container) = staging_history(&scratch);
+	let root = store.root().canonicalize().expect("canonical store root");
+	let base = format!("file://{}", root.display());
+	assert_eq!(
+		FileTransport
+			.fetch(&format!("{base}/app/staging/0.9.0%2B1/release.lkb"))
+			.expect("read a release through its encoded URL"),
+		v1_container
+	);
 	let mut client = CodePushClient::new(
 		FileTransport,
-		format!("file://{}", scratch.path.join("releases").display()),
+		base,
 		"app",
 		"staging",
 		Version::new(0, 9, 0),
@@ -2032,7 +2043,6 @@ fn pulling_rejects_an_oversized_index_before_deserializing() {
 }
 
 // Source approvals in the store, the bucket, and the client.
-
 const REPOSITORY: &str = "https://github.com/example/app";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -2303,6 +2313,7 @@ mod rollout_transport {
 			revision,
 			status,
 			expires_unix: EXPIRY,
+
 			basis_points: if revision < 3 { 500 } else { 10_000 },
 			requirement: Requirement::Optional,
 		}
@@ -2366,6 +2377,7 @@ mod rollout_transport {
 				.1
 				.is_some()
 		);
+
 		assert!(matches!(
 			read(vec![0; ObjectKind::Index.max_bytes() as usize + 1]),
 			Err(CodePushError::Malformed(_))
@@ -2427,6 +2439,7 @@ mod rollout_transport {
 			);
 			assert!(client.check().is_err());
 			assert!(client.latest_with_rollout(EXPIRY).is_err());
+
 			for object in &objects {
 				assert_eq!(
 					store.read_object(&object.key).unwrap().as_ref(),
@@ -2468,6 +2481,7 @@ mod rollout_transport {
 		set(&store, 2, Status::Paused);
 		let paused = std::fs::read(store.root().join(INDEX)).unwrap();
 		set(&store, 3, Status::Running);
+
 		let mut bucket = RacingBucket {
 			initial: Some(initial),
 			paused,
@@ -2489,6 +2503,7 @@ mod rollout_transport {
 			|bucket: &mut MemoryBucket| pull_channel(&runner, "app", "staging", bucket, &trusted());
 		let publish = |bucket: &mut MemoryBucket| publish_channel(&store, "app", "staging", bucket);
 		set(&store, 1, Status::Running);
+
 		bucket.puts.clear();
 		bucket.fail_after = Some(0);
 		assert!(publish(&mut bucket).is_err());
@@ -2510,6 +2525,7 @@ mod rollout_transport {
 		set(&store, 3, Status::Running);
 		publish(&mut bucket).unwrap();
 		let latest = bucket.objects[INDEX].clone();
+
 		for _ in 0..2 {
 			assert!(matches!(
 				pull(&mut bucket).unwrap(),
@@ -2519,6 +2535,7 @@ mod rollout_transport {
 				}
 			));
 		}
+
 		for stale in [first, second, legacy] {
 			bucket.objects.insert(INDEX.into(), stale);
 			assert!(pull(&mut bucket).is_err());
@@ -2539,6 +2556,7 @@ mod rollout_transport {
 		let mut value: serde_json::Value = serde_json::from_slice(&original).unwrap();
 		value["rollout"]["signature"] = "00".repeat(64).into();
 		let forged = serde_json::to_vec(&value).unwrap();
+
 		bucket.objects.get_mut(INDEX).unwrap().bytes = forged.clone();
 		assert!(
 			staging_client(bucket.responses(), Vec::new())
@@ -2576,6 +2594,7 @@ mod rollout_transport {
 		let before = std::fs::read(store.root().join(INDEX)).unwrap();
 		let mut bucket = MemoryBucket::default();
 		assert!(publish_channel(&store, "app", "staging", &mut bucket).is_err());
+
 		store
 			.ingest_directory(
 				&publisher(),
@@ -2590,6 +2609,7 @@ mod rollout_transport {
 		assert_eq!(std::fs::read(store.root().join(INDEX)).unwrap(), before);
 		assert!(publish_channel(&store, "app", "staging", &mut bucket).is_err());
 		assert!(bucket.puts.is_empty());
+
 		for invalid in [old, policy(3, Status::Running), policy(4, Status::Running)] {
 			assert!(
 				store
@@ -2597,12 +2617,14 @@ mod rollout_transport {
 					.is_err()
 			);
 		}
+
 		set(&store, 5, Status::Running);
 		set(&store, 5, Status::Running);
 		publish_channel(&store, "app", "staging", &mut bucket).unwrap();
 		let mut value: serde_json::Value =
 			serde_json::from_slice(&bucket.objects[INDEX].bytes).unwrap();
 		let previous: serde_json::Value = serde_json::from_slice(&before).unwrap();
+
 		for control in [previous["rollout"].clone(), serde_json::Value::Null] {
 			value["rollout"] = control;
 			bucket.objects.get_mut(INDEX).unwrap().bytes = serde_json::to_vec(&value).unwrap();
@@ -2613,4 +2635,400 @@ mod rollout_transport {
 			);
 		}
 	}
+}
+
+#[test]
+fn index_json_is_compact_and_clients_still_accept_pretty_legacy_indexes() {
+	let scratch = Scratch::new("compact-index");
+	let (store, _) = staging_history(&scratch);
+	let index_bytes =
+		std::fs::read(store.root().join("app/staging/index.json")).expect("read index.json");
+	assert!(
+		!index_bytes.contains(&b'\n'),
+		"stored index.json must use compact JSON"
+	);
+	let value: serde_json::Value = serde_json::from_slice(&index_bytes).expect("valid json");
+	assert!(
+		value["delta_bases"].is_array(),
+		"modern index advertises delta_bases"
+	);
+
+	// A legacy pretty-printed `ChannelIndex` without `delta_bases` still checks cleanly.
+	let channel_index = store
+		.index("app", "staging")
+		.expect("index")
+		.expect("present");
+	let pretty_legacy = serde_json::to_vec_pretty(&channel_index).expect("pretty legacy json");
+	assert!(pretty_legacy.contains(&b'\n'));
+	let mut responses = published(&store, "staging").responses();
+	responses.insert(format!("{REGISTRY}/app/staging/index.json"), pretty_legacy);
+	let mut client = staging_client(responses, Vec::new());
+	let UpdatePlan::Available(offer) = client.check().expect("check legacy pretty index") else {
+		panic!("expected update offer");
+	};
+	assert_eq!(offer.manifest.version, Version::new(1, 0, 0));
+}
+
+#[test]
+fn client_conditional_polling_transfers_zero_bytes_on_304() {
+	struct ConditionalTransport {
+		responses: HashMap<String, Vec<u8>>,
+		index_bytes_transferred: usize,
+		not_modified_count: usize,
+		seen_if_none_match: Vec<Option<String>>,
+	}
+
+	impl Transport for ConditionalTransport {
+		fn fetch(&mut self, url: &str) -> Result<Vec<u8>, CodePushError> {
+			self.responses
+				.get(url)
+				.cloned()
+				.ok_or_else(|| CodePushError::NotFound(url.to_owned()))
+		}
+
+		fn fetch_if_modified(
+			&mut self,
+			url: &str,
+			max_bytes: u64,
+			if_none_match: Option<&str>,
+		) -> Result<FetchOutcome, CodePushError> {
+			if url.ends_with("/index.json") {
+				self.seen_if_none_match
+					.push(if_none_match.map(str::to_owned));
+			}
+
+			let body = self.fetch_within(url, max_bytes)?;
+			let etag = format!("\"{}\"", hash_bytes(&body));
+
+			if if_none_match == Some(etag.as_str()) {
+				self.not_modified_count += 1;
+				return Ok(FetchOutcome::NotModified);
+			}
+
+			if url.ends_with("/index.json") {
+				self.index_bytes_transferred += body.len();
+			}
+
+			Ok(FetchOutcome::Modified {
+				body,
+				etag: Some(etag),
+			})
+		}
+	}
+
+	let scratch = Scratch::new("client-304");
+	let (store, v1_container) = staging_history(&scratch);
+	let transport = ConditionalTransport {
+		responses: published(&store, "staging").responses(),
+		index_bytes_transferred: 0,
+		not_modified_count: 0,
+		seen_if_none_match: Vec::new(),
+	};
+
+	let mut client = CodePushClient::new(
+		transport,
+		REGISTRY,
+		"app",
+		"staging",
+		Version::new(0, 9, 0),
+		1,
+		v1_container,
+		trusted(),
+	);
+
+	let staging = scratch.path.join("staged");
+	let first = client.sync(&staging).expect("first sync");
+	assert!(first.updated);
+	let first_etag = client.index_etag().expect("cached etag").to_owned();
+
+	// Subsequent check sends `If-None-Match` and receives 304 without body bytes.
+	let second = client.sync(&staging).expect("second sync");
+	assert!(!second.updated);
+	assert_eq!(client.index_etag(), Some(first_etag.as_str()));
+
+	// Fresh client seeded with `with_index_etag` also short-circuits on 304.
+	let mut seeded_transport = ConditionalTransport {
+		responses: published(&store, "staging").responses(),
+		index_bytes_transferred: 0,
+		not_modified_count: 0,
+		seen_if_none_match: Vec::new(),
+	};
+	let mut seeded = CodePushClient::new(
+		&mut seeded_transport,
+		REGISTRY,
+		"app",
+		"staging",
+		Version::new(1, 0, 0),
+		2,
+		Vec::new(),
+		trusted(),
+	)
+	.with_index_etag(&first_etag);
+	assert_eq!(seeded.check().expect("seeded check"), UpdatePlan::UpToDate);
+	drop(seeded);
+	assert_eq!(seeded_transport.index_bytes_transferred, 0);
+	assert_eq!(seeded_transport.not_modified_count, 1);
+	assert_eq!(seeded_transport.seen_if_none_match, [Some(first_etag)]);
+}
+
+#[test]
+fn delta_bases_skips_wasted_404_probe_and_preserves_legacy_fallback() {
+	struct RecordingTransport {
+		responses: HashMap<String, Vec<u8>>,
+		urls: Vec<String>,
+	}
+
+	impl Transport for RecordingTransport {
+		fn fetch(&mut self, url: &str) -> Result<Vec<u8>, CodePushError> {
+			self.urls.push(url.to_owned());
+			self.responses
+				.get(url)
+				.cloned()
+				.ok_or_else(|| CodePushError::NotFound(url.to_owned()))
+		}
+	}
+
+	let scratch = Scratch::new("delta-bases");
+	let (store, v1_container) = staging_history(&scratch);
+	let responses = published(&store, "staging").responses();
+	let foreign = b"foreign container with no published delta".to_vec();
+
+	// 1. Modern index with `delta_bases`: absent base skips the `/deltas/` 404 probe.
+	let mut absent_transport = RecordingTransport {
+		responses: responses.clone(),
+		urls: Vec::new(),
+	};
+	let mut absent_client = CodePushClient::new(
+		&mut absent_transport,
+		REGISTRY,
+		"app",
+		"staging",
+		Version::new(0, 9, 0),
+		1,
+		foreign.clone(),
+		trusted(),
+	);
+	let report = absent_client
+		.sync(&scratch.path.join("staged_absent"))
+		.expect("sync absent");
+	assert!(report.updated && !report.used_delta);
+	drop(absent_client);
+	assert!(
+		absent_transport
+			.urls
+			.iter()
+			.all(|url| !url.contains("/deltas/")),
+		"client must skip delta GET when base is absent from delta_bases: {:?}",
+		absent_transport.urls
+	);
+
+	// 2. Modern index with `delta_bases`: present base still fetches and applies delta.
+	let mut present_transport = RecordingTransport {
+		responses: responses.clone(),
+		urls: Vec::new(),
+	};
+	let mut present_client = CodePushClient::new(
+		&mut present_transport,
+		REGISTRY,
+		"app",
+		"staging",
+		Version::new(0, 9, 0),
+		1,
+		v1_container,
+		trusted(),
+	);
+	let report = present_client
+		.sync(&scratch.path.join("staged_present"))
+		.expect("sync present");
+	assert!(report.updated && report.used_delta);
+	drop(present_client);
+	assert!(
+		present_transport
+			.urls
+			.iter()
+			.any(|url| url.contains("/deltas/")),
+		"client must fetch delta when base is listed in delta_bases: {:?}",
+		present_transport.urls
+	);
+
+	// 3. Legacy index without `delta_bases`: client still probes the delta URL.
+	let legacy_index = store
+		.index("app", "staging")
+		.expect("index")
+		.expect("present");
+	let mut legacy_responses = responses;
+	legacy_responses.insert(
+		format!("{REGISTRY}/app/staging/index.json"),
+		serde_json::to_vec(&legacy_index).expect("legacy json"),
+	);
+	let mut legacy_transport = RecordingTransport {
+		responses: legacy_responses,
+		urls: Vec::new(),
+	};
+	let mut legacy_client = CodePushClient::new(
+		&mut legacy_transport,
+		REGISTRY,
+		"app",
+		"staging",
+		Version::new(0, 9, 0),
+		1,
+		foreign,
+		trusted(),
+	);
+	let report = legacy_client
+		.sync(&scratch.path.join("staged_legacy"))
+		.expect("sync legacy");
+	assert!(report.updated && !report.used_delta);
+	drop(legacy_client);
+	assert!(
+		legacy_transport
+			.urls
+			.iter()
+			.any(|url| url.contains("/deltas/")),
+		"legacy indexes without delta_bases must still probe deltas: {:?}",
+		legacy_transport.urls
+	);
+}
+
+#[derive(Clone, Copy)]
+enum HeadMode {
+	Sha256,
+	QuotedSha256Etag,
+	Md5EtagOnly,
+}
+
+struct HeadBucket {
+	inner: MemoryBucket,
+	mode: HeadMode,
+	head_calls: Vec<String>,
+	get_calls: Vec<String>,
+}
+
+impl Bucket for HeadBucket {
+	fn get(&mut self, key: &ObjectKey) -> Result<Option<Vec<u8>>, CodePushError> {
+		self.get_calls.push(key.as_str().to_owned());
+		self.inner.get(key)
+	}
+
+	fn head(&mut self, key: &ObjectKey) -> Result<ObjectHead, CodePushError> {
+		self.head_calls.push(key.as_str().to_owned());
+		let Some(object) = self.inner.objects.get(key.as_str()) else {
+			return Ok(ObjectHead::Missing);
+		};
+		let content_length = Some(object.bytes.len() as u64);
+		let metadata = match self.mode {
+			HeadMode::Sha256 => ObjectMetadata {
+				content_length,
+				sha256: Some(hash_bytes(&object.bytes)),
+				etag: None,
+			},
+			HeadMode::QuotedSha256Etag => ObjectMetadata {
+				content_length,
+				sha256: None,
+				etag: Some(format!("\"{}\"", hash_bytes(&object.bytes))),
+			},
+			HeadMode::Md5EtagOnly => ObjectMetadata {
+				content_length,
+				sha256: None,
+				etag: Some("\"d41d8cd98f00b204e9800998ecf8427e\"".to_owned()),
+			},
+		};
+		Ok(ObjectHead::Present(metadata))
+	}
+
+	fn put(&mut self, object: &StaticObject) -> Result<(), CodePushError> {
+		self.inner.put(object)
+	}
+}
+
+#[test]
+fn publish_prefers_bucket_head_for_dedup_and_falls_back_when_no_sha256() {
+	let scratch = Scratch::new("head-publish");
+	let (store, _) = staging_history(&scratch);
+
+	// Resuming an interrupted publish deduplicates via `HEAD` with 0 `GET` calls
+	// on release artifacts for both explicit SHA-256 and strong quoted SHA-256 ETags.
+	for mode in [HeadMode::Sha256, HeadMode::QuotedSha256Etag] {
+		let mut bucket = HeadBucket {
+			inner: MemoryBucket {
+				fail_after: Some(3),
+				..MemoryBucket::default()
+			},
+			mode,
+			head_calls: Vec::new(),
+			get_calls: Vec::new(),
+		};
+		assert!(publish_channel(&store, "app", "staging", &mut bucket).is_err());
+
+		bucket.inner.fail_after = None;
+		bucket.head_calls.clear();
+		bucket.get_calls.clear();
+
+		let report = publish_channel(&store, "app", "staging", &mut bucket).expect("resume");
+		assert_eq!(report.already_present, 3);
+		assert_eq!(report.written, 3);
+		assert!(
+			!bucket.head_calls.is_empty(),
+			"publish must probe objects via HEAD"
+		);
+		assert!(
+			bucket
+				.get_calls
+				.iter()
+				.all(|key| key.ends_with("/index.json")),
+			"HEAD dedup must not GET release files: {:?}",
+			bucket.get_calls
+		);
+	}
+
+	// Conflicting object with a different length is rejected via `HEAD` without `GET`.
+	let mut conflict_bucket = HeadBucket {
+		inner: MemoryBucket::default(),
+		mode: HeadMode::Sha256,
+		head_calls: Vec::new(),
+		get_calls: Vec::new(),
+	};
+	let lkb = ObjectKey::release("app", "staging", &Version::new(0, 9, 0), 1);
+	conflict_bucket
+		.put(&StaticObject {
+			key: lkb,
+			bytes: b"impostor".to_vec(),
+		})
+		.expect("seed conflict");
+	assert!(matches!(
+		publish_channel(&store, "app", "staging", &mut conflict_bucket),
+		Err(CodePushError::RegistryConflict(_))
+	));
+	assert!(
+		conflict_bucket
+			.get_calls
+			.iter()
+			.all(|key| key.ends_with("/index.json")),
+		"length/digest conflict must fail from HEAD without downloading: {:?}",
+		conflict_bucket.get_calls
+	);
+
+	// A bucket whose HEAD returns only an MD5 ETag falls back cleanly to GET.
+	let mut md5_bucket = HeadBucket {
+		inner: MemoryBucket {
+			fail_after: Some(2),
+			..MemoryBucket::default()
+		},
+		mode: HeadMode::Md5EtagOnly,
+		head_calls: Vec::new(),
+		get_calls: Vec::new(),
+	};
+	assert!(publish_channel(&store, "app", "staging", &mut md5_bucket).is_err());
+	md5_bucket.inner.fail_after = None;
+	md5_bucket.get_calls.clear();
+	let report = publish_channel(&store, "app", "staging", &mut md5_bucket).expect("fallback");
+	assert_eq!(report.already_present, 2);
+	assert!(
+		md5_bucket
+			.get_calls
+			.iter()
+			.any(|key| key.ends_with("/release.lkb")),
+		"non-SHA-256 HEAD must fall back to GET for byte comparison: {:?}",
+		md5_bucket.get_calls
+	);
 }

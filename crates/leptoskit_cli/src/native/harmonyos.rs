@@ -362,6 +362,14 @@ pub(super) fn scaffold(root: &Path, config: &LeptoskitConfig) -> Result<()> {
 }
 
 fn scaffold_into(host: &Path, config: &LeptoskitConfig) -> Result<()> {
+	if let Some(flavor) = &config.selected_flavor {
+		anyhow::bail!(
+			"cannot scaffold HarmonyOS host files while flavor `{}` is active; run this command \
+			 without a flavor",
+			flavor.name
+		);
+	}
+
 	let package = if config.native.package_id.is_empty() {
 		leptoskit_config::default_package_id(&config.app.name)
 	} else {
@@ -370,7 +378,7 @@ fn scaffold_into(host: &Path, config: &LeptoskitConfig) -> Result<()> {
 
 	let version = config.app.version.to_string();
 	let context = ScaffoldContext {
-		app_name: &config.app.name,
+		app_name: config.display_name(),
 		package_id: &package,
 		version: &version,
 	};
@@ -422,9 +430,7 @@ pub(super) fn build(root: &Path, target: Target, release: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-	use super::super::registry::Capability;
 	use super::super::registry::HostCapabilities;
-	use super::super::registry::Missing;
 	use super::*;
 
 	#[test]
@@ -616,14 +622,18 @@ mod tests {
 				.to_string()
 				.contains("no harmonyos/Missing.ts")
 		);
-		// The HarmonyOS host never activates Rust services, so a service
-		// beside an ArkTS plugin isn't registered at all.
+		// A service runs beside an ArkTS plugin: the bridge activates it.
 		registry.plugins[0].rust_service_factory = Some("service".into());
 		let capabilities = HostCapabilities::of(Target::Harmonyos);
 		assert_eq!(
 			registry.plugins[0].implementation(Target::Harmonyos, capabilities),
-			Err(Missing::HostCannotRun(Capability::Service))
+			Ok(Implementation::Hybrid {
+				service: "service",
+				native: Box::new(Implementation::ArkTs { ty: "Missing" }),
+			})
 		);
+		let rust = project::rust_registrant(&registry, Target::Harmonyos, None).unwrap();
+		assert!(rust.contains("app.defer_service("), "{rust}");
 
 		// Neither a linked source nor a linked output directory is followed.
 		#[cfg(unix)]

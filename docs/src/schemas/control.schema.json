@@ -47,56 +47,78 @@
 			]
 		},
 		"Application": {
-			"description": "An application artifact, installed identity, or the whole desktop.",
-			"oneOf": [
+			"description": "The app: an installed identity such as `com.example.app`, a path, or `desktop` for the whole Windows or Linux screen.",
+			"anyOf": [
 				{
-					"description": "An app path on the driver host: .app/.ipa, .apk, .exe, or Linux command.\nmacOS needs an application bundle, not a bare executable.",
-					"type": "object",
-					"properties": {
-						"kind": {
-							"type": "string",
-							"const": "path"
-						},
-						"value": {
-							"type": "string"
-						}
-					},
-					"additionalProperties": false,
-					"required": [
-						"kind",
-						"value"
-					]
+					"type": "string"
 				},
 				{
-					"description": "Installed bundle/package identity. Android also needs\n`appium:appActivity`.",
-					"type": "object",
-					"properties": {
-						"kind": {
-							"type": "string",
-							"const": "identifier"
+					"description": "The object form of an application, which is also what options serialize to.",
+					"oneOf": [
+						{
+							"description": "An app path on the driver host: .app/.ipa, .apk, .exe, or Linux command.\nmacOS needs an application bundle, not a bare executable.",
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"const": "path"
+								},
+								"value": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": false,
+							"required": [
+								"kind",
+								"value"
+							]
 						},
-						"value": {
-							"type": "string"
+						{
+							"description": "Installed bundle/package identity.",
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"const": "identifier"
+								},
+								"value": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": false,
+							"required": [
+								"kind",
+								"value"
+							]
+						},
+						{
+							"description": "The desktop accessibility root, including dialogs from other processes.",
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"const": "desktop"
+								}
+							},
+							"additionalProperties": false,
+							"required": [
+								"kind"
+							]
+						},
+						{
+							"description": "Whatever app an iPhone or iPad shows, and its home screen.",
+							"type": "object",
+							"properties": {
+								"kind": {
+									"type": "string",
+									"const": "foreground"
+								}
+							},
+							"additionalProperties": false,
+							"required": [
+								"kind"
+							]
 						}
-					},
-					"additionalProperties": false,
-					"required": [
-						"kind",
-						"value"
-					]
-				},
-				{
-					"description": "The desktop accessibility root, including dialogs from other processes.",
-					"type": "object",
-					"properties": {
-						"kind": {
-							"type": "string",
-							"const": "desktop"
-						}
-					},
-					"additionalProperties": false,
-					"required": [
-						"kind"
 					]
 				}
 			]
@@ -121,116 +143,198 @@
 				}
 			]
 		},
-		"Locator": {
-			"description": "A semantic selector, resolved afresh before every action.",
+		"Direction": {
+			"description": "Which part of the content to move towards.",
 			"oneOf": [
 				{
-					"description": "Accessibility identifier, `AutomationId`, Android content description,\nor on the web `aria-label`/`data-testid`.",
+					"description": "Towards the start of the page.",
+					"type": "string",
+					"const": "up"
+				},
+				{
+					"description": "Towards the end of the page.",
+					"type": "string",
+					"const": "down"
+				},
+				{
+					"description": "Towards what is left of the screen.",
+					"type": "string",
+					"const": "left"
+				},
+				{
+					"description": "Towards what is right of the screen.",
+					"type": "string",
+					"const": "right"
+				}
+			]
+		},
+		"DragEnd": {
+			"description": "Where a drag starts or ends. A string: `@e3` is a ref from the last snapshot, `120,300` a point, and any other string visible text. A drag onto a row can put things inside of it; to move something in a list, end at `{\"before\": \"@e3\"}` or `{\"after\": \"@e3\"}`.",
+			"anyOf": [
+				{
+					"$ref": "#/$defs/Locator"
+				},
+				{
+					"$ref": "#/$defs/Point"
+				},
+				{
 					"type": "object",
 					"properties": {
-						"by": {
-							"type": "string",
-							"const": "accessibility_id"
-						},
-						"value": {
-							"type": "string"
+						"before": {
+							"$ref": "#/$defs/Locator"
 						}
 					},
 					"additionalProperties": false,
 					"required": [
-						"by",
-						"value"
+						"before"
 					]
 				},
 				{
-					"description": "Visible text or accessible name.",
 					"type": "object",
 					"properties": {
-						"by": {
-							"type": "string",
-							"const": "text"
-						},
-						"value": {
-							"type": "string"
+						"after": {
+							"$ref": "#/$defs/Locator"
 						}
 					},
 					"additionalProperties": false,
 					"required": [
-						"by",
-						"value"
+						"after"
 					]
+				}
+			]
+		},
+		"Locator": {
+			"description": "What to act on. A string: `@e3` is a ref from the last snapshot, any other string is visible text. Or an object that names its strategy.",
+			"anyOf": [
+				{
+					"type": "string"
 				},
 				{
-					"description": "Native resource or HTML element id.",
-					"type": "object",
-					"properties": {
-						"by": {
-							"type": "string",
-							"const": "id"
+					"oneOf": [
+						{
+							"description": "Accessibility identifier, `AutomationId`, Android content description,\nor on the web `aria-label`/`data-testid`.",
+							"type": "object",
+							"properties": {
+								"by": {
+									"type": "string",
+									"const": "accessibility_id"
+								},
+								"value": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": false,
+							"required": [
+								"by",
+								"value"
+							]
 						},
-						"value": {
-							"type": "string"
+						{
+							"description": "Visible text or accessible name.",
+							"type": "object",
+							"properties": {
+								"by": {
+									"type": "string",
+									"const": "text"
+								},
+								"value": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": false,
+							"required": [
+								"by",
+								"value"
+							]
+						},
+						{
+							"description": "Native resource or HTML element id.",
+							"type": "object",
+							"properties": {
+								"by": {
+									"type": "string",
+									"const": "id"
+								},
+								"value": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": false,
+							"required": [
+								"by",
+								"value"
+							]
+						},
+						{
+							"description": "A CSS selector; web targets only.",
+							"type": "object",
+							"properties": {
+								"by": {
+									"type": "string",
+									"const": "css"
+								},
+								"value": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": false,
+							"required": [
+								"by",
+								"value"
+							]
+						},
+						{
+							"description": "An explicit `XPath` into the native tree or the DOM.",
+							"type": "object",
+							"properties": {
+								"by": {
+									"type": "string",
+									"const": "xpath"
+								},
+								"value": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": false,
+							"required": [
+								"by",
+								"value"
+							]
+						},
+						{
+							"description": "A ref from the last `snapshot` step: `\"e3\"`, `\"@e3\"`, or pinned to\nthat snapshot as `\"e3@<hash>\"`.",
+							"type": "object",
+							"properties": {
+								"by": {
+									"type": "string",
+									"const": "ref"
+								},
+								"value": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": false,
+							"required": [
+								"by",
+								"value"
+							]
 						}
-					},
-					"additionalProperties": false,
-					"required": [
-						"by",
-						"value"
 					]
+				}
+			]
+		},
+		"Orientation": {
+			"description": "Which way up a phone or tablet is held, for [`Step::Rotate`].",
+			"oneOf": [
+				{
+					"description": "Upright.",
+					"type": "string",
+					"const": "portrait"
 				},
 				{
-					"description": "A CSS selector; web targets only.",
-					"type": "object",
-					"properties": {
-						"by": {
-							"type": "string",
-							"const": "css"
-						},
-						"value": {
-							"type": "string"
-						}
-					},
-					"additionalProperties": false,
-					"required": [
-						"by",
-						"value"
-					]
-				},
-				{
-					"description": "An explicit `XPath` into the native tree or the DOM.",
-					"type": "object",
-					"properties": {
-						"by": {
-							"type": "string",
-							"const": "xpath"
-						},
-						"value": {
-							"type": "string"
-						}
-					},
-					"additionalProperties": false,
-					"required": [
-						"by",
-						"value"
-					]
-				},
-				{
-					"description": "A short ref from the last `snapshot` step (e.g. `\"e3\"`, `\"@e3\"`, or\npinned `\"e3@<hash>\"` / `\"@e3@<hash>\"`). Supported by `tap` and\n`enter_text` only.",
-					"type": "object",
-					"properties": {
-						"by": {
-							"type": "string",
-							"const": "ref"
-						},
-						"value": {
-							"type": "string"
-						}
-					},
-					"additionalProperties": false,
-					"required": [
-						"by",
-						"value"
-					]
+					"description": "On its side.",
+					"type": "string",
+					"const": "landscape"
 				}
 			]
 		},
@@ -278,7 +382,7 @@
 					]
 				},
 				{
-					"description": "Replace the text of a visible enabled input. When targeting a snapshot\nref (`{\"by\": \"ref\", ...}`), taps the element and types at the cursor\nwithout clearing existing text; a newline (`\\n`) sends Enter.",
+					"description": "Replace the text of a visible enabled input. A newline (`\\n`) presses\nEnter. Also turns an iPhone's picker wheel to a value, such as `15`,\nmoves a slider, to `70%`, and picks from a Mac's pop-up menu, by the name\nof the choice.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -286,11 +390,11 @@
 							"const": "enter_text"
 						},
 						"locator": {
-							"description": "The input to write into.",
+							"description": "The input to write into, or the wheel, slider, or pop-up menu to set.",
 							"$ref": "#/$defs/Locator"
 						},
 						"text": {
-							"description": "The full replacement text.",
+							"description": "The full replacement text, or the value.",
 							"type": "string"
 						}
 					},
@@ -302,7 +406,7 @@
 					]
 				},
 				{
-					"description": "Type into whatever currently has focus.",
+					"description": "Type into whatever currently has focus, after the text it holds.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -321,7 +425,7 @@
 					]
 				},
 				{
-					"description": "Press one key or W3C key sequence on whatever has focus.",
+					"description": "Press one key, or a combination of keys.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -329,8 +433,17 @@
 							"const": "press_key"
 						},
 						"key": {
-							"description": "A single character, like `a`, or a W3C key like `\\u{e006}` for\nenter.",
+							"description": "A named key (`enter`, `tab`, `escape`, `backspace`, `delete`,\n`space`, `up`, `down`, `left`, `right`, `pageup`, `pagedown`,\n`home`, `end`), one character, or a combination like `cmd+a`. On\nphones also their buttons: `home`, and on Android `back`,\n`recents`, `volume_up`, and `volume_down`.",
 							"type": "string"
+						},
+						"times": {
+							"description": "How often to press it, once when unset: `shift+right` 6 times\nselects a word of six letters.",
+							"type": [
+								"integer",
+								"null"
+							],
+							"format": "uint32",
+							"minimum": 0
 						}
 					},
 					"additionalProperties": false,
@@ -340,7 +453,197 @@
 					]
 				},
 				{
-					"description": "Drag from one point to another.",
+					"description": "Press an element and keep holding it: a long press. On a Mac, a right\nclick, unless it says how long to hold.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "hold"
+						},
+						"duration_ms": {
+							"description": "How long to hold it; 600 milliseconds when unset.",
+							"type": [
+								"integer",
+								"null"
+							],
+							"format": "uint64",
+							"minimum": 0
+						},
+						"locator": {
+							"description": "What to hold.",
+							"$ref": "#/$defs/Locator"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"locator"
+					]
+				},
+				{
+					"description": "Tap an element twice in a row: a double click on a Mac or a web page,\nwhich opens a file or selects a word.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "double_tap"
+						},
+						"locator": {
+							"description": "What to tap.",
+							"$ref": "#/$defs/Locator"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"locator"
+					]
+				},
+				{
+					"description": "Scroll the page to show more of it.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "scroll"
+						},
+						"direction": {
+							"description": "The part of the page to show: `down` shows what comes next.",
+							"$ref": "#/$defs/Direction"
+						},
+						"pages": {
+							"description": "How far to scroll, in screens; 0.6 when unset.",
+							"type": [
+								"number",
+								"null"
+							],
+							"format": "double"
+						},
+						"within": {
+							"description": "The list or area to scroll, by its snapshot ref; the middle of the\nscreen when unset.",
+							"anyOf": [
+								{
+									"$ref": "#/$defs/Locator"
+								},
+								{
+									"type": "null"
+								}
+							]
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"direction"
+					]
+				},
+				{
+					"description": "Scroll until an element is on the screen.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "scroll_to"
+						},
+						"direction": {
+							"description": "Look only this way; when unset, down to the end and then up.",
+							"anyOf": [
+								{
+									"$ref": "#/$defs/Direction"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"locator": {
+							"description": "The text or id to look for. Part of an element's text is enough.",
+							"$ref": "#/$defs/Locator"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"locator"
+					]
+				},
+				{
+					"description": "Go back one page. In a Mac's app, what `cmd+[` does there.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "back"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action"
+					]
+				},
+				{
+					"description": "Turn a phone or tablet upright or on its side.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "rotate"
+						},
+						"orientation": {
+							"description": "How to hold it.",
+							"$ref": "#/$defs/Orientation"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"orientation"
+					]
+				},
+				{
+					"description": "Pick something up, such as an app's icon or a row of a list, and put it\ndown elsewhere. The finger rests before it moves; `swipe` moves at once,\nwhich scrolls the page.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "drag"
+						},
+						"duration_ms": {
+							"description": "How long the move takes; 600 milliseconds when unset.",
+							"type": [
+								"integer",
+								"null"
+							],
+							"format": "uint64",
+							"minimum": 0
+						},
+						"end": {
+							"description": "Where to put it down.",
+							"$ref": "#/$defs/DragEnd"
+						},
+						"hold_ms": {
+							"description": "How long the finger rests before it moves; when unset, 800\nmilliseconds, or 450 in an iPhone's apps, where more opens a menu.",
+							"type": [
+								"integer",
+								"null"
+							],
+							"format": "uint64",
+							"minimum": 0
+						},
+						"start": {
+							"description": "What to pick up.",
+							"$ref": "#/$defs/DragEnd"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"start",
+						"end"
+					]
+				},
+				{
+					"description": "Drag from one point to another, as a flick moves a page.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -486,13 +789,13 @@
 						},
 						"label": {
 							"description": "Names the saved file.",
-							"type": "string"
+							"type": "string",
+							"default": "screenshot"
 						}
 					},
 					"additionalProperties": false,
 					"required": [
-						"action",
-						"label"
+						"action"
 					]
 				},
 				{
@@ -569,7 +872,7 @@
 					]
 				},
 				{
-					"description": "Open a URL or deep link on an Android device or iOS simulator.",
+					"description": "Open a URL or deep link on an Android device, an iOS simulator, or a\nMac. There, the target's application opens it, or else the default one.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -604,6 +907,20 @@
 					"required": [
 						"action",
 						"mode"
+					]
+				},
+				{
+					"description": "List the apps on an Android device, iOS simulator, or Mac, with the ids\nthat open them.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "list_apps"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action"
 					]
 				},
 				{
@@ -785,13 +1102,13 @@
 						},
 						"label": {
 							"description": "Names the saved file.",
-							"type": "string"
+							"type": "string",
+							"default": "screenshot"
 						}
 					},
 					"additionalProperties": false,
 					"required": [
-						"action",
-						"label"
+						"action"
 					]
 				},
 				{
@@ -931,7 +1248,33 @@
 					]
 				},
 				{
-					"description": "Hold a viewport point. 600 milliseconds when unset, past a 500\nmillisecond long press.",
+					"description": "Tap a viewport point twice in a row, as to zoom in on a map.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "double_tap_point"
+						},
+						"x": {
+							"description": "Horizontal offset from the left edge.",
+							"type": "integer",
+							"format": "int64"
+						},
+						"y": {
+							"description": "Vertical offset from the top edge.",
+							"type": "integer",
+							"format": "int64"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"x",
+						"y"
+					]
+				},
+				{
+					"description": "Hold a viewport point. 600 milliseconds when unset, past a 500\nmillisecond long press; on a Mac, a right click when unset.",
 					"type": "object",
 					"properties": {
 						"action": {

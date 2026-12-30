@@ -2,11 +2,14 @@
 //! atomic writes, sidecar ownership metadata, integrity verification, and
 //! expiry cleanup.
 
+use std::future;
 use std::path::Path;
 use std::path::PathBuf;
 
 use chrono::DateTime;
 use chrono::Utc;
+use futures::StreamExt as _;
+use futures::TryStreamExt as _;
 use leptoskit_cloud::workers::MAX_BACKUP_LOCATION;
 use sha2::Digest as _;
 use tokio::io::AsyncReadExt as _;
@@ -17,6 +20,9 @@ use crate::s3::S3Client;
 
 /// Maximum size of a backup `.meta.json` sidecar file.
 const MAX_META_BYTES: u64 = 64 * 1024;
+
+/// Maximum concurrent S3 object `GET` or `DELETE` calls during backup cleanup.
+const S3_PRUNE_CONCURRENCY: usize = 16;
 
 /// Ownership and integrity metadata written alongside every dump so a restore
 /// can prove the dump belongs to the target database and has not been altered.
@@ -543,6 +549,7 @@ async fn prune_local_expired(root: &Path, now: DateTime<Utc>) -> Result<usize, S
 			let Ok(raw) = tokio::fs::read(&meta_path).await else {
 				continue;
 			};
+
 			let Ok(meta) = serde_json::from_slice::<BackupMetadata>(&raw) else {
 				continue;
 			};
@@ -564,27 +571,41 @@ async fn prune_local_expired(root: &Path, now: DateTime<Utc>) -> Result<usize, S
 async fn prune_s3_expired(client: &S3Client, now: DateTime<Utc>) -> Result<usize, String> {
 	let prefix = client.prefixed_key("backups/");
 	let keys = client.list_keys(&prefix).await?;
-	let mut removed = 0_usize;
-
-	for key in keys {
-		let Some(stem) = key.strip_suffix(".meta.json") else {
-			continue;
-		};
-		let Ok(raw) = client.get_object(&key, Some(MAX_META_BYTES)).await else {
-			continue;
-		};
-
-		let Ok(meta) = serde_json::from_slice::<BackupMetadata>(&raw) else {
-			continue;
-		};
-
-		if meta.expires_at <= now {
+	let candidates: Vec<(String, String)> = keys
+		.into_iter()
+		.filter_map(|key| {
+			let stem = key.strip_suffix(".meta.json")?;
 			let dump_key = format!("{stem}.dump");
+			Some((key, dump_key))
+		})
+		.collect();
+
+	let expired: Vec<(String, String)> = futures::stream::iter(candidates)
+		.map(|(meta_key, dump_key)| async move {
+			let raw = client
+				.get_object(&meta_key, Some(MAX_META_BYTES))
+				.await
+				.ok()?;
+			let meta = serde_json::from_slice::<BackupMetadata>(&raw).ok()?;
+			(meta.expires_at <= now).then_some((meta_key, dump_key))
+		})
+		.buffer_unordered(S3_PRUNE_CONCURRENCY)
+		.filter_map(future::ready)
+		.collect()
+		.await;
+
+	let removed = expired.len();
+	futures::stream::iter(expired)
+		.map(|(meta_key, dump_key)| async move {
+			// Delete the dump before its sidecar so a partial failure leaves
+			// the backup discoverable on the next cleanup pass.
 			client.delete_object(&dump_key).await?;
-			client.delete_object(&key).await?;
-			removed += 1;
-		}
-	}
+			client.delete_object(&meta_key).await?;
+			Ok::<(), String>(())
+		})
+		.buffer_unordered(S3_PRUNE_CONCURRENCY)
+		.try_collect::<Vec<()>>()
+		.await?;
 
 	Ok(removed)
 }
@@ -633,15 +654,13 @@ async fn delete_local_for_database(root: &Path, database: &str) -> Result<usize,
 async fn delete_s3_for_database(client: &S3Client, database: &str) -> Result<usize, String> {
 	let prefix = client.prefixed_key(&format!("backups/{database}/"));
 	let keys = client.list_keys(&prefix).await?;
-	let mut removed = 0_usize;
+	let removed = keys.iter().filter(|key| is_dump_extension(key)).count();
 
-	for key in keys {
-		if is_dump_extension(&key) {
-			removed += 1;
-		}
-
-		client.delete_object(&key).await?;
-	}
+	futures::stream::iter(keys)
+		.map(|key| async move { client.delete_object(&key).await })
+		.buffer_unordered(S3_PRUNE_CONCURRENCY)
+		.try_collect::<Vec<()>>()
+		.await?;
 
 	Ok(removed)
 }
@@ -677,9 +696,27 @@ async fn write_and_sync(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+	use std::collections::BTreeMap;
+	use std::sync::Arc;
+	use std::sync::Mutex;
+	use std::sync::atomic::AtomicUsize;
+	use std::sync::atomic::Ordering;
+	use std::time::Duration;
+
 	use chrono::Duration as ChronoDuration;
+	use leptoskit_axum::axum::Router;
+	use leptoskit_axum::axum::body::Bytes;
+	use leptoskit_axum::axum::extract::State;
+	use leptoskit_axum::axum::http::Method;
+	use leptoskit_axum::axum::http::StatusCode;
+	use leptoskit_axum::axum::http::Uri;
+	use leptoskit_axum::axum::response::IntoResponse as _;
+	use leptoskit_axum::axum::response::Response;
+	use leptoskit_axum::axum::routing::any;
 
 	use super::*;
+	use crate::s3::S3Credentials;
+	use crate::s3::S3Target;
 
 	#[tokio::test]
 	async fn local_store_round_trips_verifies_ownership_integrity_and_prunes_expired() {
@@ -760,5 +797,324 @@ mod tests {
 		let pruned = store.prune_expired(Utc::now()).await.expect("prune");
 		assert_eq!(pruned, 1);
 		assert!(!on_disk.exists());
+	}
+
+	#[derive(Default)]
+	struct FakeS3State {
+		objects: Mutex<BTreeMap<String, Vec<u8>>>,
+		active_gets: AtomicUsize,
+		peak_gets: AtomicUsize,
+		active_deletes: AtomicUsize,
+		peak_deletes: AtomicUsize,
+		delete_order: Mutex<Vec<String>>,
+		fail_delete_path: Mutex<Option<String>>,
+		delay: Duration,
+	}
+
+	struct InFlightGuard<'a>(&'a AtomicUsize);
+
+	impl Drop for InFlightGuard<'_> {
+		fn drop(&mut self) {
+			self.0.fetch_sub(1, Ordering::SeqCst);
+		}
+	}
+
+	fn enter_inflight<'a>(active: &'a AtomicUsize, peak: &AtomicUsize) -> InFlightGuard<'a> {
+		let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+		peak.fetch_max(current, Ordering::SeqCst);
+		InFlightGuard(active)
+	}
+
+	fn list_s3_response(state: &FakeS3State, bucket: &str, query: &str) -> Response {
+		let requested_prefix = url::form_urlencoded::parse(query.as_bytes())
+			.find_map(|(key, value)| (key == "prefix").then(|| value.into_owned()))
+			.unwrap_or_default();
+		let bucket_prefix = format!("{bucket}/");
+		let guard = state.objects.lock().expect("lock");
+		let mut xml = String::from("<ListBucketResult>");
+
+		for full_key in guard.keys() {
+			if let Some(rel) = full_key.strip_prefix(&bucket_prefix)
+				&& rel.starts_with(&requested_prefix)
+			{
+				xml.push_str("<Contents><Key>");
+				xml.push_str(rel);
+				xml.push_str("</Key></Contents>");
+			}
+		}
+
+		xml.push_str("</ListBucketResult>");
+		(StatusCode::OK, xml).into_response()
+	}
+
+	async fn fake_s3_handler(
+		State(state): State<Arc<FakeS3State>>,
+		method: Method,
+		uri: Uri,
+		body: Bytes,
+	) -> Response {
+		let path = uri.path().trim_start_matches('/');
+
+		if method == Method::GET && uri.query().is_some_and(|q| q.contains("list-type=2")) {
+			return list_s3_response(&state, path, uri.query().unwrap_or_default());
+		}
+
+		match method {
+			Method::PUT => {
+				state
+					.objects
+					.lock()
+					.expect("lock")
+					.insert(path.to_owned(), body.to_vec());
+				StatusCode::OK.into_response()
+			}
+			Method::GET => {
+				let _guard = enter_inflight(&state.active_gets, &state.peak_gets);
+
+				if !state.delay.is_zero() {
+					tokio::time::sleep(state.delay).await;
+				}
+
+				let found = state.objects.lock().expect("lock").get(path).cloned();
+
+				match found {
+					Some(bytes) => (StatusCode::OK, bytes).into_response(),
+					None => StatusCode::NOT_FOUND.into_response(),
+				}
+			}
+			Method::DELETE => {
+				let _guard = enter_inflight(&state.active_deletes, &state.peak_deletes);
+
+				if !state.delay.is_zero() {
+					tokio::time::sleep(state.delay).await;
+				}
+
+				let should_fail =
+					state.fail_delete_path.lock().expect("lock").as_deref() == Some(path);
+
+				if should_fail {
+					return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+				}
+
+				state
+					.delete_order
+					.lock()
+					.expect("lock")
+					.push(path.to_owned());
+				state.objects.lock().expect("lock").remove(path);
+				StatusCode::NO_CONTENT.into_response()
+			}
+			_ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+		}
+	}
+
+	async fn spawn_fake_s3(
+		delay: Duration,
+	) -> (BackupStore, Arc<FakeS3State>, tokio::task::JoinHandle<()>) {
+		let state = Arc::new(FakeS3State {
+			delay,
+			..Default::default()
+		});
+		let app = Router::new()
+			.fallback(any(fake_s3_handler))
+			.with_state(Arc::clone(&state));
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+			.await
+			.expect("bind");
+		let addr = listener.local_addr().expect("addr");
+		let task = tokio::spawn(async move {
+			leptoskit_axum::axum::serve(listener, app)
+				.await
+				.expect("serve");
+		});
+		let client = S3Client::new(
+			S3Target {
+				bucket: "test-backups".to_owned(),
+				endpoint: format!("http://{addr}"),
+				region: "auto".to_owned(),
+				prefix: Some("prod".to_owned()),
+			},
+			S3Credentials::new("AKIA-TEST", "test-secret").expect("creds"),
+		)
+		.expect("s3 client");
+		(BackupStore::s3(client), state, task)
+	}
+
+	fn seed_s3_backup(
+		state: &FakeS3State,
+		bucket_prefix: &str,
+		env_id: Uuid,
+		backup_id: Uuid,
+		expires_at: DateTime<Utc>,
+	) -> (String, String) {
+		let db_name = format!("env_{}", env_id.simple());
+		let payload = b"PGDMP-test-payload";
+		let meta = BackupMetadata {
+			backup_id,
+			environment_id: env_id,
+			database: db_name.clone(),
+			expires_at,
+			sha256: hex::encode(sha2::Sha256::digest(payload)),
+			bytes: payload.len() as u64,
+		};
+		let dump_path = format!("{bucket_prefix}/backups/{db_name}/{backup_id}.dump");
+		let meta_path = format!("{bucket_prefix}/backups/{db_name}/{backup_id}.meta.json");
+		let meta_bytes = serde_json::to_vec(&meta).expect("encode meta");
+
+		let mut objects = state.objects.lock().expect("lock");
+		objects.insert(dump_path.clone(), payload.to_vec());
+		objects.insert(meta_path.clone(), meta_bytes);
+		(dump_path, meta_path)
+	}
+
+	#[tokio::test]
+	async fn s3_prune_expired_inspects_and_deletes_concurrently() {
+		let (store, state, task) = spawn_fake_s3(Duration::from_millis(25)).await;
+		let now = Utc::now();
+		let bucket_prefix = "test-backups/prod";
+		let alpha_env = Uuid::from_u128(10);
+		let beta_env = Uuid::from_u128(11);
+
+		let mut expired_pairs = Vec::new();
+
+		for idx in 0..6_u128 {
+			let env = if idx.is_multiple_of(2) {
+				alpha_env
+			} else {
+				beta_env
+			};
+			expired_pairs.push(seed_s3_backup(
+				&state,
+				bucket_prefix,
+				env,
+				Uuid::from_u128(1_000 + idx),
+				now - ChronoDuration::hours(1),
+			));
+		}
+
+		let mut active_pairs = Vec::new();
+
+		for idx in 0..3_u128 {
+			active_pairs.push(seed_s3_backup(
+				&state,
+				bucket_prefix,
+				alpha_env,
+				Uuid::from_u128(2_000 + idx),
+				now + ChronoDuration::hours(24),
+			));
+		}
+
+		let malformed_meta = format!("{bucket_prefix}/backups/corrupt.meta.json");
+		let unrelated_note = format!("{bucket_prefix}/backups/readme.txt");
+		{
+			let mut objects = state.objects.lock().expect("lock");
+			objects.insert(malformed_meta.clone(), b"{not-json".to_vec());
+			objects.insert(unrelated_note.clone(), b"keep".to_vec());
+		}
+
+		let pruned = store.prune_expired(now).await.expect("prune expired");
+		assert_eq!(pruned, 6);
+		assert!(state.peak_gets.load(Ordering::SeqCst) > 1);
+		assert!(state.peak_deletes.load(Ordering::SeqCst) > 1);
+
+		let remaining = state.objects.lock().expect("lock").clone();
+
+		for (dump_path, meta_path) in &expired_pairs {
+			assert!(!remaining.contains_key(dump_path));
+			assert!(!remaining.contains_key(meta_path));
+		}
+
+		for (dump_path, meta_path) in &active_pairs {
+			assert!(remaining.contains_key(dump_path));
+			assert!(remaining.contains_key(meta_path));
+		}
+
+		assert!(remaining.contains_key(&malformed_meta));
+		assert!(remaining.contains_key(&unrelated_note));
+
+		// For each expired backup, the dump must be deleted before its sidecar.
+		let delete_order = state.delete_order.lock().expect("lock").clone();
+
+		for (dump_path, meta_path) in &expired_pairs {
+			let dump_pos = delete_order
+				.iter()
+				.position(|entry| entry == dump_path)
+				.expect("dump deleted");
+			let meta_pos = delete_order
+				.iter()
+				.position(|entry| entry == meta_path)
+				.expect("meta deleted");
+			assert!(dump_pos < meta_pos);
+		}
+
+		// A delete failure propagates an error and leaves that backup's
+		// sidecar intact for retry.
+		let (failing_dump, failing_meta) = seed_s3_backup(
+			&state,
+			bucket_prefix,
+			alpha_env,
+			Uuid::from_u128(3_000),
+			now - ChronoDuration::hours(2),
+		);
+		*state.fail_delete_path.lock().expect("lock") = Some(failing_dump);
+		assert!(store.prune_expired(now).await.is_err());
+		assert!(
+			state
+				.objects
+				.lock()
+				.expect("lock")
+				.contains_key(&failing_meta)
+		);
+
+		task.abort();
+	}
+
+	#[tokio::test]
+	async fn s3_delete_for_database_removes_only_target_database_concurrently() {
+		let (store, state, task) = spawn_fake_s3(Duration::from_millis(25)).await;
+		let now = Utc::now();
+		let bucket_prefix = "test-backups/prod";
+		let alpha_env = Uuid::from_u128(20);
+		let beta_env = Uuid::from_u128(21);
+		let alpha_db = format!("env_{}", alpha_env.simple());
+
+		for idx in 0..4_u128 {
+			seed_s3_backup(
+				&state,
+				bucket_prefix,
+				alpha_env,
+				Uuid::from_u128(4_000 + idx),
+				now + ChronoDuration::hours(24),
+			);
+		}
+
+		let mut beta_pairs = Vec::new();
+
+		for idx in 0..2_u128 {
+			beta_pairs.push(seed_s3_backup(
+				&state,
+				bucket_prefix,
+				beta_env,
+				Uuid::from_u128(5_000 + idx),
+				now + ChronoDuration::hours(24),
+			));
+		}
+
+		let removed = store
+			.delete_for_database(&alpha_db)
+			.await
+			.expect("delete db");
+		assert_eq!(removed, 4);
+		assert!(state.peak_deletes.load(Ordering::SeqCst) > 1);
+
+		let remaining = state.objects.lock().expect("lock").clone();
+		assert_eq!(remaining.len(), 4);
+
+		for (dump_path, meta_path) in &beta_pairs {
+			assert!(remaining.contains_key(dump_path));
+			assert!(remaining.contains_key(meta_path));
+		}
+
+		task.abort();
 	}
 }

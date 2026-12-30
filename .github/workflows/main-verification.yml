@@ -59,7 +59,7 @@ jobs:
 
       - name: decide which jobs must run
         id: gate
-        uses: monochange/actions/ci@9a38cba7f11b10c228efce7d3a4015a92c922455 # v0.12.6
+        uses: monochange/actions/ci@2f87f22e513c4f1012ebeccf9f3e7f7121ed1336 # v0.13.0
         with:
           on-error: run-all
 
@@ -380,7 +380,7 @@ jobs:
         run: |
           set -euo pipefail
           LEPTOSKIT_REQUIRE_JNI_TESTS=1 \
-            cargo test --locked --package leptoskit_bridge_ffi --features async-host \
+            cargo test --locked --package leptoskit_bridge_ffi --features app,async-host \
               --test jni_async_lifecycle
           cargo build --locked --package leptoskit_bridge_ffi
           mkdir -p target/plugin-jni
@@ -467,6 +467,7 @@ jobs:
           set -euo pipefail
           deno test crates/leptoskit_rive/tests/lifecycle.mjs
           deno test crates/leptoskit_app/tests/landing.mjs
+          deno test --allow-read docs/site/tests/play_frame.mjs
           cargo test --locked --package leptoskit_rive --package leptoskit_native \
             --package leptoskit_wasm --package leptoskit_bridge_ffi \
             --features leptoskit_rive/native,leptoskit_rive/serde,leptoskit_native/rive,leptoskit_native/serde,leptoskit_wasm/rive,leptoskit_bridge_ffi/app \
@@ -497,6 +498,8 @@ jobs:
             --package leptoskit_plugin_speech \
             --package leptoskit_plugin_video \
             --package leptoskit_sensor
+          cargo test --locked --target wasm32-unknown-unknown \
+            --package leptoskit_router --features web --lib
 
   windows-clippy:
     name: Windows Clippy (${{ matrix.shard }})
@@ -646,7 +649,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['windows-cli-tests'] }}
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -675,6 +678,37 @@ jobs:
             export PATH="/c/Strawberry/perl/bin:$PATH"
           fi
           bash setup/scripts/test-shard.sh windows-cli --tests --no-fail-fast
+
+      # The tests above build the CLI. The runner it writes into every app is
+      # a template, which nothing else on Windows compiles or starts.
+      - name: start a generated Windows app
+        shell: pwsh
+        run: ./setup/scripts/windows_app_start.ps1
+
+  mac-widgets:
+    name: Mac app widget tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['mac-widgets'] }}
+    # GitHub has more of these free than of `macos-latest`, which the iOS jobs need.
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: test the renderer of generated Mac apps
+        shell: bash
+        run: |
+          cargo build --locked --package leptoskit_bridge_ffi --features async-host
+          swift test --package-path crates/leptoskit_bridge_ffi -Xlinker -L -Xlinker "$PWD/target/debug"
 
   ios-probe:
     name: iOS simulator platform probe
@@ -745,6 +779,45 @@ jobs:
       - name: run iOS simulator platform probe
         shell: bash
         run: bash setup/scripts/ios_probe_run.sh
+
+  ios-controls:
+    name: iOS app control checks
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios-controls'] }}
+    # GitHub has more of these free than of `macos-latest`, which the jobs below need.
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    env:
+      CONTROLS: crates/leptoskit_bridge_ffi/ios-controls
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: build the app
+        shell: bash
+        run: bash "$CONTROLS/build.sh" "$RUNNER_TEMP/controls"
+
+      - name: boot iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl create "Leptoskit iOS controls" "iPhone 17")"
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$udid" -b
+
+      - name: run the checks
+        shell: bash
+        run: bash "$CONTROLS/run.sh" "$SIMULATOR_UDID" "$RUNNER_TEMP/controls/Controls.app" "$RUNNER_TEMP/receipt"
+
+      - name: retain the results and a screenshot
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-controls
+          path: ${{ runner.temp }}/receipt
+          if-no-files-found: ignore
 
   ios-codepush:
     name: iOS simulator code push and rollback journey
@@ -1061,7 +1134,9 @@ jobs:
       - windows-probe
       - windows-cli-lib
       - windows-cli-tests
+      - mac-widgets
       - ios-probe
+      - ios-controls
       - ios-codepush
       - android-clippy
       - android-probe
@@ -1099,7 +1174,7 @@ jobs:
             monochange-ci-memory-
 
       - name: verify gate decisions against the actual outcomes
-        uses: monochange/actions/ci@9a38cba7f11b10c228efce7d3a4015a92c922455 # v0.12.6
+        uses: monochange/actions/ci@2f87f22e513c4f1012ebeccf9f3e7f7121ed1336 # v0.13.0
         with:
           mode: verify
           needs: ${{ toJSON(needs) }}

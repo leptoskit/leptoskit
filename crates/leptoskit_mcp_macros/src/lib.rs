@@ -22,6 +22,7 @@
 
 mod app;
 mod event;
+mod fixture;
 mod parse;
 mod prompt;
 mod resource;
@@ -83,6 +84,23 @@ pub fn app(args: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn event(args: TokenStream, item: TokenStream) -> TokenStream {
 	event::expand_event(args.into(), item.into())
+		.unwrap_or_else(syn::Error::into_compile_error)
+		.into()
+}
+
+/// Registers a typed UAT / seeding fixture callable through LeptosKit Cloud's
+/// Test & Seeding MCP (`leptoskit_mcp::TestHarness`).
+///
+/// By default (`canary = false`), a fixture is only listed and callable in
+/// non-production environment kinds (`staging`, `preview`, `development`).
+/// Pass `canary = true` to mark a fixture safe for bounded synthetic canary
+/// testing in `production`-kind environments (which also requires
+/// `[cloud.test_mcp.production] allow_canary = true` and an active Cloud
+/// window/canary policy). Optionally pass `environments = ["staging", "uat"]`
+/// to further restrict by environment kind or slug.
+#[proc_macro_attribute]
+pub fn fixture(args: TokenStream, item: TokenStream) -> TokenStream {
+	fixture::expand_fixture(args.into(), item.into())
 		.unwrap_or_else(syn::Error::into_compile_error)
 		.into()
 }
@@ -288,5 +306,65 @@ mod tests {
 		.unwrap_err()
 		.to_string();
 		assert!(review_err.contains("sensitive_write"));
+	}
+
+	#[test]
+	fn fixture_macro_emits_descriptor_and_requires_canary_for_production_env() {
+		let expanded = crate::fixture::expand_fixture(
+			quote!(
+				title = "Seed notes",
+				environments = ["staging", "uat"]
+			),
+			quote! {
+				/// Seed historical notes for a synthetic user.
+				///
+				/// # Arguments
+				///
+				/// * `days` - Number of past days to backfill.
+				pub async fn seed_notes(cx: &FixtureCx, days: u32, tag: Option<String>) -> Result<serde_json::Value, McpError> {
+					let _ = (cx, days, tag);
+					Ok(serde_json::Value::Null)
+				}
+			},
+		)
+		.expect("fixture expansion")
+		.to_string();
+
+		assert!(expanded.contains("pub async fn seed_notes"));
+		if cfg!(feature = "server") {
+			assert!(expanded.contains("FixtureDescriptor"));
+			assert!(expanded.contains("canary : false"));
+			assert!(expanded.contains("staging"));
+			assert!(expanded.contains("uat"));
+			assert!(expanded.contains("Number of past days to backfill."));
+		}
+
+		let canary_ok = crate::fixture::expand_fixture(
+			quote!(canary = true, environments = ["staging", "production"]),
+			quote! {
+				pub async fn canary_probe(cx: &FixtureCx) -> Result<(), McpError> {
+					let _ = cx;
+					Ok(())
+				}
+			},
+		)
+		.expect("canary fixture expansion")
+		.to_string();
+		if cfg!(feature = "server") {
+			assert!(canary_ok.contains("canary : true"));
+		}
+
+		let err = crate::fixture::expand_fixture(
+			quote!(environments = ["production"]),
+			quote! {
+				pub async fn bad_prod(cx: &FixtureCx) -> Result<(), McpError> {
+					let _ = cx;
+					Ok(())
+				}
+			},
+		)
+		.unwrap_err()
+		.to_string();
+		assert!(err.contains("canary = true"), "{err}");
 	}
 }

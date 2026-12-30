@@ -1296,6 +1296,7 @@ fn the_auth_table_reads_where_requests_come_from_and_its_switches() {
 	assert!(!kept.auth.expect("auth").account_deletion);
 	assert!(auth.automatic_passkeys, "on unless turned off");
 	let asked = load("auth_asked", "[auth]\nautomatic_passkeys = false\n").expect("load");
+
 	assert!(!asked.auth.expect("auth").automatic_passkeys);
 }
 
@@ -1550,6 +1551,51 @@ fn auth_settings_are_checked() {
 }
 
 #[test]
+fn a_menu_bar_panel_is_checked() {
+	let config = |native: &str| {
+		LeptoskitConfig::from_toml(
+			&format!("[app]\nname = \"counter\"\n\n[native]\n{native}"),
+			std::path::Path::new("counter"),
+		)
+	};
+	let loaded = config("mode = \"menu-bar\"\n[native.panel]\nsymbol = \"circle.fill\"").unwrap();
+	let panel = loaded.native.panel.expect("the table turns the panel on");
+	assert_eq!((panel.width, panel.height), (360, 480));
+	assert_eq!(panel.symbol.as_deref(), Some("circle.fill"));
+	assert!(
+		config("mode = \"menu-bar\"")
+			.unwrap()
+			.native
+			.panel
+			.is_none()
+	);
+
+	for (native, reason) in [
+		("[native.panel]", "menu-bar"),
+		(
+			"mode = \"menu-bar\"\n[native.panel]\nwidth = 40",
+			"120 to 2000",
+		),
+		(
+			"mode = \"menu-bar\"\n[native.panel]\nheight = 4000",
+			"120 to 2000",
+		),
+		(
+			"mode = \"menu-bar\"\n[native.panel]\nsymbol = \"\\\"; exit(0)\"",
+			"SF Symbol",
+		),
+		(
+			"mode = \"menu-bar\"\n[native.panel]\nsymbol = \"\"",
+			"SF Symbol",
+		),
+	] {
+		let error = config(native).unwrap_err();
+		assert!(matches!(error, ConfigError::InvalidPanel(_)), "{error}");
+		assert!(error.to_string().contains(reason), "{native}: {error}");
+	}
+}
+
+#[test]
 fn native_app_associations_are_checked() {
 	let config = |native: &str| {
 		LeptoskitConfig::from_toml(
@@ -1738,6 +1784,7 @@ fn a_bot_check_is_off_unless_set_up() {
 	assert_eq!(organizations.max_owned, 10);
 	assert_eq!(organizations.invitation_days, 3);
 	assert_eq!(organizations.invitation_page, "/join");
+
 	assert_eq!(organizations.setup_page, "/setup");
 	assert_eq!(organizations.default_role, "member");
 	assert_eq!(organizations.roles["billing"], ["billing:manage"]);
@@ -2072,6 +2119,7 @@ fn backend_selection_is_independent_of_client_rendering() {
 	config.serve.probes = true;
 	assert!(config.validate().is_err());
 	config.build.backend = None;
+
 	assert!(config.backend_enabled(false).is_err());
 }
 

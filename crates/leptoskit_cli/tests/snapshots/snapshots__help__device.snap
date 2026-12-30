@@ -2,36 +2,67 @@
 source: crates/leptoskit_cli/tests/snapshots.rs
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
-Controls attached devices, apps, and websites: list, boot, drive, and inspect them, one command or one JSON document at a time
+Controls any app on simulators, emulators, phones, and desktops, and websites.
+
+Read the screen, act on what it lists, and read it again:
+
+  lk device list
+  lk device open "Settings" --device <ID> --show
+  lk device snapshot --device <ID>
+  lk device tap @e3 --device <ID> --show
+  lk device enter-text "Email" "ada@example.com" --device <ID> --show
+
+`@e3` is a ref from the last snapshot; visible text works too. `--show` prints
+the screen after the action. A website takes `--url` in place of `--device`.
+
+`lk skill show device-control` has more.
 
 Usage: leptoskit device [OPTIONS] <COMMAND>
 
 Commands:
   list            Lists everything attached right now, locally and on configured remotes: simulators, phones, emulators, AVDs, desktops, and local browsers with installed drivers
-  remote          Manages configured remote machines (`ssh://` or `adb://`)
-  boot            Boots a simulator or AVD and waits for it to finish
-  shutdown        Shuts a simulator down, or stops the emulator behind a serial
-  run             Runs one control document from a file or standard input
+  snapshot        Prints what is on the screen, with a ref (`@e1`, `@e2`, …) for every element that takes input. The other commands take those refs, as in `tap @e3`
+  open            Opens an installed app, or launches a desktop binary [alias: launch]
+  tap             Taps an element, or a point with `--at`
+  double-tap      Taps an element twice in a row: a double click on a Mac or a web page, which opens a file or selects a word [alias: double-click]
+  enter-text      Replaces the text of an input, or sets a slider (`70%`) or an iPhone's picker wheel (`15`)
+  type-text       Types after the text of whatever has focus
+  press-key       Presses a key: `enter`, `tab`, `escape`, `backspace`, an arrow such as `down`, a character, or a combination such as `cmd+a`
+  hold            Presses an element and keeps holding it: a long press, or on a Mac a right click [alias: long-press]
+  scroll          Scrolls the page to show more of it
+  scroll-to       Scrolls until an element is on the screen. Part of its text is enough
+  drag            Picks something up and puts it down elsewhere: an app's icon, or a row of a list
+  swipe           Moves a finger from one point to another at once, as to turn a page
+  back            Goes back one page
+  rotate          Turns a phone or tablet upright or on its side
+  run             Runs several steps in one go, from a JSON file or standard input
   screenshot      Saves a screenshot: the device's whole screen, or the app's window when `--app` or `--url` names a session
-  tap             Clicks a visible control
-  enter-text      Replaces the text of a visible input
-  type-text       Types into whatever has focus
-  expect-visible  Waits for exactly one visible control
-  expect-text     Waits for a control's exact visible text
-  source          Reads the accessibility tree or page source
-  snapshot        Reads a compact screen tree with refs (`@e1`, `@e2`, …) that `tap` and `enter-text` can target via `--locator-ref`
-  open-url        Opens a URL or deep link on an Android device or iOS simulator
-  appearance      Sets light or dark appearance on an Android device or iOS simulator
-  clear-app-data  Clears an installed Android app's stored data (`pm clear`)
+  apps            Lists the apps on an Android device, iOS simulator, or Mac, with their ids
+  open-url        Opens a URL or deep link on an Android device, an iOS simulator, or a Mac
   start-app       Launches an installed app by bundle id or package
   stop-app        Terminates an installed app
-  logs            Reads recent system logs
+  expect-visible  Waits for exactly one visible control
+  expect-text     Waits for a control's exact visible text
+  appearance      Sets light or dark appearance on an Android device or iOS simulator
   install         Installs an app package, or checks that a desktop path exists
-  open            Opens an installed app, or launches a desktop binary
+  clear-app-data  Clears an installed Android app's stored data (`pm clear`)
+  logs            Reads recent system logs
+  source          Reads the accessibility tree or page source
+  boot            Boots a simulator or AVD and waits for it to finish
+  shutdown        Shuts a simulator down, or stops the emulator behind a serial
+  remote          Manages configured remote machines (`ssh://` or `adb://`)
   sanity          Installs, opens, and runs tap, long press, pan, and pinch where the target can inject them
   help            Print this message or the help of the given subcommand(s)
 
 Options:
-      --app-target <NAME>  Select a named target from the root leptoskit.toml
-  -h, --help               Print help
-  -V, --version            Print version
+      --app-target <NAME>
+          Select a named target from the root leptoskit.toml
+
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version

@@ -25,8 +25,10 @@ class VideoThumbnailsPlugin(
         payload: ByteBuffer,
     ): ByteArray {
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         if (method != 0) throw PluginException(PluginException.UNAVAILABLE)
         val request = VideoThumbnailsWire.getThumbnail(payload)
+
         return extract(request)
     }
 
@@ -36,9 +38,11 @@ class VideoThumbnailsPlugin(
 
     private fun extract(request: GetThumbnail): ByteArray {
         val uri = Uri.parse(request.uri)
+
         if (uri.scheme != "file" && uri.scheme != "content") {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
+
         val retriever = MediaMetadataRetriever()
         try {
             if (uri.scheme == "file") {
@@ -46,6 +50,7 @@ class VideoThumbnailsPlugin(
             } else {
                 retriever.setDataSource(hostContext, uri)
             }
+
             val bitmap =
                 retriever.getFrameAtTime(
                     request.timeMs * 1000L,
@@ -57,6 +62,7 @@ class VideoThumbnailsPlugin(
                     "lk-video-thumb-${UUID.randomUUID()}.jpg",
                 )
             FileOutputStream(file).use { output ->
+
                 if (!bitmap.compress(Bitmap.CompressFormat.JPEG, request.quality, output)) {
                     throw PluginException(PluginException.UNAVAILABLE)
                 }

@@ -4,7 +4,7 @@
 //! grid, and sparklines.
 //!
 //! Plots are `Vector`s stretched over a box of fixed aspect; every label is
-//! text laid out around them, so it stays `text-xs` at any width. Points
+//! text laid out around them, so it stays 13px at any width. Points
 //! you can press are full-height columns over the plot, not the 2px line.
 
 use leptoskit::native::Role;
@@ -339,12 +339,12 @@ pub fn trend(chart: &Trend, label: &str) -> Element {
 					.child(
 						Text(name)
 							.class(
-								"min-w-0 shrink truncate text-[11px] font-semibold leading-tight",
+								"min-w-0 shrink truncate text-[13px] font-semibold leading-tight",
 							)
 							.class(style::series(slot)),
 					)
 					.child(Text(value).class(
-						"shrink-0 text-[11px] leading-tight tabular-nums text-[var(--admin-ink-3)]",
+						"shrink-0 text-[13px] leading-tight tabular-nums text-[var(--admin-ink-3)]",
 					)),
 			);
 		}
@@ -356,7 +356,7 @@ pub fn trend(chart: &Trend, label: &str) -> Element {
 		.aria_hidden(true)
 		.children((0..5).rev().map(|step| {
 			Text((chart.format)(top * f64::from(step) / 4.0))
-				.class("-my-1.5 text-[11px] tabular-nums leading-none text-[var(--admin-ink-3)]")
+				.class("-my-1.5 text-[13px] tabular-nums leading-none text-[var(--admin-ink-3)]")
 		}));
 
 	let mut legend = View().class("flex-row flex-wrap gap-x-4 gap-y-1");
@@ -370,7 +370,7 @@ pub fn trend(chart: &Trend, label: &str) -> Element {
 						.class("h-0.5 w-4 rounded-full")
 						.class(fill(line.slot)),
 				)
-				.child(Text(line.name.clone()).class("text-xs text-[var(--admin-ink-2)]")),
+				.child(Text(line.name.clone()).class("text-[13px] text-[var(--admin-ink-2)]")),
 		);
 	}
 
@@ -384,7 +384,7 @@ pub fn trend(chart: &Trend, label: &str) -> Element {
 						.child(View().class("h-0.5 w-1.5 bg-[var(--admin-ink-3)]"))
 						.child(View().class("h-0.5 w-1.5 bg-[var(--admin-ink-3)]")),
 				)
-				.child(Text("Previous period").class("text-xs text-[var(--admin-ink-2)]")),
+				.child(Text("Previous period").class("text-[13px] text-[var(--admin-ink-2)]")),
 		);
 	}
 
@@ -478,11 +478,12 @@ pub fn bar_list(head: (&str, &str), rows: &[Bar], empty: &str) -> Element {
 				} else {
 					row.label.clone()
 				})
-				.class("relative min-w-0 flex-1 truncate text-sm text-[var(--admin-ink)]"),
+				.class("relative min-w-0 flex-1 truncate text-[15px] text-[var(--admin-ink)]"),
 			)
 			.child(
-				Text(format::count(row.value))
-					.class("relative text-sm font-semibold tabular-nums text-[var(--admin-ink)]"),
+				Text(format::count(row.value)).class(
+					"relative text-[15px] font-semibold tabular-nums text-[var(--admin-ink)]",
+				),
 			);
 		list = list.child(match &row.href {
 			Some(href) => super::swap::link(
@@ -568,14 +569,14 @@ pub fn funnel(steps: &[Step], height: &'static str) -> Element {
 
 	for (index, step) in steps.iter().enumerate() {
 		if let Some(conversion) = step.conversion {
-			row = row.child(
-				View()
-					.class("w-16 shrink-0 flex-col items-center gap-0.5 pb-3 max-sm:w-10")
-					.child(
-						Text(format!("↘ {}", format::share(conversion)))
-							.class("text-xs font-semibold tabular-nums text-[var(--admin-ink)]"),
-					),
-			);
+			row =
+				row.child(
+					View()
+						.class("w-16 shrink-0 flex-col items-center gap-0.5 pb-3 max-sm:w-10")
+						.child(Text(format!("↘ {}", format::share(conversion))).class(
+							"text-[13px] font-semibold tabular-nums text-[var(--admin-ink)]",
+						)),
+				);
 		}
 
 		let filled = step.count as f64 / first;
@@ -628,11 +629,11 @@ pub fn funnel(steps: &[Step], height: &'static str) -> Element {
 				.class("min-w-0 flex-1 flex-col items-center gap-1.5")
 				.child(
 					Text(format::thousands(step.count))
-						.class("text-sm font-semibold tabular-nums text-[var(--admin-ink)]"),
+						.class("text-[15px] font-semibold tabular-nums text-[var(--admin-ink)]"),
 				)
 				.child(column)
 				.child(Text(format!("{}. {}", index + 1, step.name)).class(
-					"w-full truncate text-center text-xs font-semibold text-[var(--admin-ink-2)]",
+					"w-full truncate text-center text-[13px] font-semibold text-[var(--admin-ink-2)]",
 				)),
 		);
 		previous = Some(step.count);
@@ -725,10 +726,13 @@ pub fn retention(cohorts: &[Cohort], period: &str, mean: &[f64]) -> Element {
 	let mut mean_row = View()
 		.class("flex-row items-center gap-1")
 		.test_id("retention-mean")
-		.child(Text("Mean").class("w-20 shrink-0 text-sm font-semibold text-[var(--admin-ink)]"))
 		.child(
-			Text(format::thousands(total))
-				.class("w-16 shrink-0 text-sm font-semibold tabular-nums text-[var(--admin-ink)]"),
+			Text("Mean").class("w-20 shrink-0 text-[15px] font-semibold text-[var(--admin-ink)]"),
+		)
+		.child(
+			Text(format::thousands(total)).class(
+				"w-16 shrink-0 text-[15px] font-semibold tabular-nums text-[var(--admin-ink)]",
+			),
 		);
 
 	for (index, share) in mean.iter().enumerate() {
@@ -753,11 +757,12 @@ pub fn retention(cohorts: &[Cohort], period: &str, mean: &[f64]) -> Element {
 		let mut row = View()
 			.class("flex-row items-center gap-1")
 			.child(
-				Text(cohort.label.clone()).class("w-20 shrink-0 text-sm text-[var(--admin-ink)]"),
+				Text(cohort.label.clone())
+					.class("w-20 shrink-0 text-[15px] text-[var(--admin-ink)]"),
 			)
 			.child(
 				Text(format::thousands(cohort.size))
-					.class("w-16 shrink-0 text-sm tabular-nums text-[var(--admin-ink-2)]"),
+					.class("w-16 shrink-0 text-[15px] tabular-nums text-[var(--admin-ink-2)]"),
 			);
 
 		for (index, returned) in cohort.returns.iter().enumerate() {

@@ -98,7 +98,7 @@ class NativeHeadlessGuest(
                     context,
                 )
             check(app != 0L) { "Cannot create application" }
-            checkStatus(NativeApp.setTextMeasurer(app, NativeTextMeasurer(context.resources.displayMetrics)))
+            checkStatus(NativeApp.setTextMeasurer(app, NativeTextMeasurer(context.resources)))
             checkStatus(NativeApp.activateService(app, services))
             register(NativeApp.plugins(app), dispatcher)
             // Nothing here is ever on screen, so plugins keep the camera off.

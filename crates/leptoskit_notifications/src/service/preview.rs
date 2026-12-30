@@ -44,11 +44,13 @@ pub(crate) fn previews(
 			spec.expires_at,
 			text.options.push_ttl,
 		),
+
 		badge: match text.options.badge {
 			Some(BadgeSetting::Unread) => Some(sample.unread.unwrap_or(1)),
 			Some(BadgeSetting::Set(set)) => Some(set),
 			None => None,
 		},
+
 		options: text.options.into_owned(),
 	};
 

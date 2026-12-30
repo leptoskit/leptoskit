@@ -1,11 +1,17 @@
 //! `leptoskit-cloud-worker`.
 
+#[cfg(unix)]
+use std::path::Path;
 use std::process::ExitCode;
 
 #[cfg(unix)]
 use clap::Parser as _;
 #[cfg(unix)]
 use leptoskit_cloud_worker::cli::Command;
+#[cfg(unix)]
+use leptoskit_cloud_worker::cli::TERMINATION_LOG;
+#[cfg(unix)]
+use leptoskit_cloud_worker::cli::leave_last_words;
 
 /// Turns the first interrupt or termination signal into a request to stop
 /// after the job in hand, and ends the process at the second.
@@ -49,6 +55,7 @@ async fn main() -> ExitCode {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(error) => {
 			eprintln!("leptoskit-cloud-worker: {error}");
+			leave_last_words(Path::new(TERMINATION_LOG), &error);
 			ExitCode::FAILURE
 		}
 	}

@@ -18,9 +18,14 @@ use leptoskit_cloud::deployments;
 use leptoskit_cloud::domains;
 use leptoskit_cloud::notifications;
 use leptoskit_cloud::operator;
+use leptoskit_cloud::previews;
+use leptoskit_cloud::project_access;
 use leptoskit_cloud::projects;
 use leptoskit_cloud::publishing;
+use leptoskit_cloud::reviews;
+use leptoskit_cloud::test_mcp;
 use leptoskit_cloud::tokens;
+use leptoskit_cloud::updates;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -109,6 +114,18 @@ impl Client {
 			origin,
 			api_token,
 		})
+	}
+
+	/// The same connection, with each request giving up after `timeout`:
+	/// for work a command can do without, so a slow cloud doesn't hold it up.
+	#[must_use]
+	pub fn waiting_at_most(&self, timeout: Duration) -> Self {
+		Self {
+			origin: self.origin.clone(),
+			agent: transport::agent_waiting(&self.origin, timeout),
+			store: self.store.clone(),
+			api_token: self.api_token.clone(),
+		}
 	}
 
 	/// Whether the cloud is on this machine, as in tests and a local stack.
@@ -530,10 +547,20 @@ operations! {
 	project: projects::Project => projects::ProjectDetail,
 	create_project: projects::CreateProject => projects::CreatedProject,
 	delete_project: projects::DeleteProject => (),
+	transfer_project: projects::TransferProject => projects::TransferredProject,
+	project_access: project_access::ProjectAccess => project_access::ProjectPeople,
+	organization_access: project_access::OrganizationAccess => Vec<project_access::GivenAccess>,
+	set_project_access: project_access::SetProjectAccess => project_access::ProjectPerson,
+	remove_project_access: project_access::RemoveProjectAccess => (),
+	set_project_picture: projects::SetProjectPicture => projects::ProjectSummary,
+	remove_project_picture: projects::RemoveProjectPicture => projects::ProjectSummary,
+	suggest_project_picture: projects::SuggestProjectPicture => projects::SuggestedPicture,
 	environments: projects::Environments => Vec<projects::EnvironmentSummary>,
 	create_environment: projects::CreateEnvironment => projects::EnvironmentSummary,
 	update_environment: projects::UpdateEnvironment => projects::EnvironmentSummary,
 	delete_environment: projects::DeleteEnvironment => (),
+	prepare_preview: previews::PreparePreview => previews::PreparedPreview,
+	remove_preview: previews::RemovePreview => (),
 	tokens: tokens::Tokens => Vec<tokens::TokenSummary>,
 	create_token: tokens::CreateToken => tokens::CreatedToken,
 	revoke_token: tokens::RevokeToken => (),
@@ -555,6 +582,7 @@ operations! {
 	environment_status: projects::EnvironmentStatus => deployments::EnvironmentStatus,
 	wake_environment: deployments::WakeEnvironment => deployments::WakeResult,
 	rollback: deployments::Rollback => deployments::DeploymentSummary,
+	cancel_deployment: deployments::CancelDeployment => deployments::DeploymentSummary,
 	begin_upload: deployments::BeginUpload => deployments::BeganUpload,
 	complete_upload: deployments::CompleteUpload => deployments::ArchiveSummary,
 	database: databases::Database => Option<databases::DatabaseSummary>,
@@ -579,9 +607,26 @@ operations! {
 	revoke_plan_grant: operator::RevokePlanGrant => operator::PlanGrantSummary,
 	plan_grants: operator::PlanGrants => Vec<operator::PlanGrantSummary>,
 	waitlist: operator::Waitlist => Vec<operator::WaitlistEntrySummary>,
+	workers: operator::Workers => Vec<leptoskit_cloud::workers::WorkerSummary>,
+	jobs: operator::Jobs => Vec<operator::JobSummary>,
 	admit_from_waitlist: operator::AdmitFromWaitlist => operator::WaitlistEntrySummary,
 	solana_collectible_subscriptions: operator::SolanaCollectibleSubscriptions => Vec<operator::CollectibleSolanaSubscription>,
 	reserve_solana_collection: operator::ReserveSolanaCollection => (),
 	reconcile_solana_collections: operator::ReconcileSolanaCollections => (),
 	record_solana_collection: operator::RecordSolanaCollection => operator::RecordedSolanaCollection,
+	share_review: reviews::ShareReview => reviews::RelayTicket,
+	admit_reviewer: reviews::AdmitReviewer => reviews::Reviewer,
+	test_mcp_policy: test_mcp::TestMcpPolicy => test_mcp::TestMcpPolicyView,
+	configure_test_mcp: test_mcp::ConfigureTestMcp => test_mcp::TestMcpPolicyView,
+	create_test_mcp_token: test_mcp::CreateTestMcpToken => tokens::CreatedToken,
+	begin_update_upload: updates::BeginUpdateUpload => updates::BeganUpdateUpload,
+	publish_codepush_release: updates::PublishCodepushRelease => updates::CodepushReleaseSummary,
+	codepush_releases: updates::CodepushReleases => Vec<updates::CodepushReleaseSummary>,
+	prune_codepush_releases: updates::PruneCodepushReleases => updates::UpdatePruneSummary,
+	publish_native_release: updates::PublishNativeRelease => updates::NativeReleaseSummary,
+	set_native_release_rollout: updates::SetNativeReleaseRollout => updates::NativeReleaseSummary,
+	native_releases: updates::NativeReleases => Vec<updates::NativeReleaseSummary>,
+	update_retention: updates::UpdateRetention => updates::UpdateRetentionSummary,
+	set_update_retention: updates::SetUpdateRetention => updates::UpdateRetentionSummary,
+	prune_native_releases: updates::PruneNativeReleases => updates::UpdatePruneSummary,
 }

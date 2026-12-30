@@ -70,6 +70,8 @@ private fun invoke(
     }
 }
 
+private const val RECEIPT = "0123456789abcdef0123456789abcdef"
+
 /** The store directory: one confirmed build, an optional staged build and an optional trial. */
 private class Disk {
     var confirmed = 1L
@@ -170,6 +172,7 @@ private class Store(
         disk.dismissed = bundle
     }
 
+    // Capture returns the wire receipt without adding a grant or clearing the fake disk.
     override fun observeRollout(
         work: RolloutWork,
         connectivity: RolloutConnectivity,
@@ -177,6 +180,14 @@ private class Store(
     ) {
         observations.add(work)
         check(connectivity == RolloutConnectivity.OFFLINE)
+
+        if (work == RolloutWork.CaptureRecovery) {
+            check(active.isEmpty())
+            answers.add { completion(Result.success(RolloutObservation(null, RECEIPT))) }
+
+            return
+        }
+
         val decision = RolloutDecision(RolloutDecision.Action.RECOVERY, RolloutDecision.Urgency.GRACE, 4_000_000_000L, false)
         val token =
             when (work) {
@@ -184,15 +195,20 @@ private class Store(
                 is RolloutWork.Unsaved -> "edit"
                 else -> null
             }
+
         if (token != null) {
             check(active.add(token))
             disk.dirty = true
         }
+
         if (work is RolloutWork.Completed) check(active.remove(work.token))
-        if (work == RolloutWork.SavedOrRecovered) {
+
+        if (work == RolloutWork.SavedOrRecovered || work is RolloutWork.AcknowledgeRecovery) {
+            if (work is RolloutWork.AcknowledgeRecovery) check(work.receipt == RECEIPT)
             check(active.isEmpty())
             disk.dirty = false
         }
+
         answers.add { completion(Result.success(RolloutObservation(decision, token))) }
     }
 
@@ -303,6 +319,28 @@ private suspend fun guestRollout(
     check(store.observations.last() == RolloutWork.Completed("test-token"))
     call(3, byteArrayOf(0))
     check(store.observations.last() == RolloutWork.SavedOrRecovered)
+
+    val captureMethod = 5
+    val acknowledgeMethod = 6
+    val receipt = call(captureMethod, byteArrayOf(0))
+    check(receipt.contentEquals(byteArrayOf(1) + ByteArray(11) + RECEIPT.toByteArray()))
+    val saved = byteArrayOf(0) + receipt.copyOfRange(12, receipt.size)
+    check(call(acknowledgeMethod, saved).contentEquals(expected))
+    check(store.observations.last() == RolloutWork.AcknowledgeRecovery(RECEIPT))
+    val disabled = NativeRolloutPlugin(null)
+    check(disabled.invoke(captureMethod, ByteBuffer.wrap(byteArrayOf(0))).contentEquals(byteArrayOf(0)))
+    check(disabled.invoke(acknowledgeMethod, ByteBuffer.wrap(saved)).contentEquals(byteArrayOf(0)))
+    val invalid = byteArrayOf(0) + ByteArray(RECEIPT.length) { -1 }
+
+    for ((method, bytes) in listOf(captureMethod to probe, acknowledgeMethod to byteArrayOf(0), acknowledgeMethod to invalid)) {
+        try {
+            plugin.invoke(method, ByteBuffer.wrap(bytes))
+            error("malformed recovery request reached the store")
+        } catch (error: PluginException) {
+            check(error.code == PluginException.INVALID_ARGUMENT)
+        }
+    }
+
     val before = store.observations.size
     val cancelled = async(start = CoroutineStart.UNDISPATCHED) { plugin.invoke(1, ByteBuffer.wrap(begin)) }
     cancelled.cancelAndJoin()
@@ -381,6 +419,64 @@ private fun noticeDecisions(
     check(session.announcesUpdate && !session.takeAnnouncement() && store.syncs == 1)
     check(store.observations.none { it == RolloutWork.SafePoint })
     println("PASS invalid policy and snooze hide the card, no repeated speech, prompt consumption or second sync")
+}
+
+private suspend fun installedIdentity() {
+    val apk = InstalledPackage("dev.leptoskit.test", "1.0.0", 1)
+    val valid =
+        """
+        {"enabled":true,"runtime":{"host":{"platform":"android"}},
+         "track":{"package_id":"dev.leptoskit.test","native_version":"1.0.0","native_build":1,
+                  "logical_channel":"milestone","distribution":"internal"}}
+        """.trimIndent()
+    val disk = Disk().apply { staged = 2 }
+    val store = Store(disk)
+    val rejected =
+        listOf(
+            valid.replace(apk.id, "dev.leptoskit.other"),
+            valid.replace(apk.version, "1.0.1"),
+            valid.replace("android", "ios"),
+            valid.replace("package_id", "missing"),
+            valid.replace("runtime", "missing"),
+            """{"enabled":true,"track":{}}""",
+            """{"enabled":true,"track":[]}""",
+            """{"enabled":true,"channel":"native-v1-missing"}""",
+            "{",
+        ) + listOf("2", "1.0", "true", "null", "\"1\"").map { valid.replace("\"native_build\":1", "\"native_build\":" + it) }
+
+    fun mode(
+        json: String,
+        development: Boolean = false,
+    ) = NativeUpdateMode.resolve(json.toByteArray(), development) { apk }
+
+    check(mode(valid) == NativeUpdateMode.QUIET)
+    check(mode(valid, true) == NativeUpdateMode.QUIET)
+    check(NativeUpdateMode.resolve(valid.toByteArray(), false) { null } == NativeUpdateMode.BLOCKED)
+    check(mode("""{"enabled":false,"track":{}}""") == NativeUpdateMode.DISABLED)
+    check(mode("""{"enabled":true}""") == NativeUpdateMode.LEGACY)
+    check(mode("""{"enabled":true,"track":"production"}""") == NativeUpdateMode.LEGACY)
+    check(mode("""{"enabled":true}""", true) == NativeUpdateMode.DISABLED)
+    for (json in rejected) {
+        val result = mode(json)
+        check(result == NativeUpdateMode.BLOCKED && mode(json, true) == NativeUpdateMode.BLOCKED)
+        check(result.session { error("opened a store before verifying the APK") } == null)
+    }
+    val session = checkNotNull(mode(valid).session { store })
+    val view = application(session)
+    put(view, "blocked", true)
+    val plugin = NativeRolloutPlugin(view.rollout)
+    try {
+        plugin.invoke(1, ByteBuffer.wrap(byteArrayOf(0, 1, 1)))
+        error("unverified APK admitted work or claimed disabled updates")
+    } catch (error: PluginException) {
+        check(error.code == PluginException.UNAVAILABLE)
+    }
+    for (json in rejected) {
+        check(mode(json).session { store } == null)
+    }
+    check(store.launches == 0 && store.syncs == 0 && disk.staged == 2L && store.observations.isEmpty())
+    NativeQuietUpdates.endProcess()
+    println("PASS installed APK identity, mismatches, unavailable package, disabled and legacy, no store or rollout bypass")
 }
 
 private suspend fun firstProcess(disk: Disk) {
@@ -527,6 +623,7 @@ private fun closedProcess() {
 
 fun main() =
     runBlocking {
+        installedIdentity()
         val disk = Disk()
         firstProcess(disk)
         dismissedReopen(disk)

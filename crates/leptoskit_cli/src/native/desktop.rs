@@ -1,6 +1,7 @@
 //! Local macOS development bundles; `leptoskit publish macos` signs them
 //! for distribution.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -58,17 +59,16 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, registry: &Registry) -> R
 	)?;
 	let app_source = super::host_dir(root, Target::Macos).join("App.swift");
 	let app = std::fs::read_to_string(&app_source)?;
-	// App-owned custom hosts keep their lifecycle. The stock host gains a
-	// status item with a lazy window; it starts no guest interpreter at launch.
-	let app = if config.native.mode == leptoskit_config::application::NativeMode::MenuBar
-		&& app == include_str!("templates/MacApp.swift")
-	{
-		include_str!("templates/MacMenuBarApp.swift")
-	} else {
-		&app
-	};
-	write(&directory.join("Sources/App.swift"), app)?;
+
+	if let Some(warning) = unused_panel_warning(&config.native, &app, &app_source) {
+		crate::ui::warning(warning);
+	}
+
+	let app = resident_host(&config.native, &app).map_or(app, Cow::into_owned);
+
+	write(&directory.join("Sources/App.swift"), &app)?;
 	write_macos_entitlements(root, config)?;
+	super::widgets::apple::generate_macos(root, config, registry)?;
 	let mut sources = vec!["App.swift".to_owned(), "GeneratedPlugins.swift".to_owned()];
 
 	for source in super::project::platform_sources::MACOS {
@@ -103,6 +103,51 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, registry: &Registry) -> R
 	)?;
 
 	Ok(())
+}
+
+/// The host a menu-bar app gets in place of the stock one: its interface in a
+/// panel under the status item with `[native.panel]`, or else in a window that
+/// opens from the item's menu. Neither starts the guest at launch. An app's
+/// own host keeps its lifecycle, so there is nothing to replace.
+fn resident_host(native: &leptoskit_config::NativeConfig, host: &str) -> Option<Cow<'static, str>> {
+	if native.mode != leptoskit_config::application::NativeMode::MenuBar
+		|| host != include_str!("templates/MacApp.swift")
+	{
+		return None;
+	}
+	let Some(panel) = &native.panel else {
+		return Some(include_str!("templates/MacMenuBarApp.swift").into());
+	};
+	Some(
+		include_str!("templates/MacPanelApp.swift")
+			.replace("__PANEL_WIDTH__", &panel.width.to_string())
+			.replace("__PANEL_HEIGHT__", &panel.height.to_string())
+			// Validated to be letters, digits and dots.
+			.replace(
+				"__PANEL_SYMBOL__",
+				panel.symbol.as_deref().unwrap_or_default(),
+			)
+			.into(),
+	)
+}
+
+/// `[native.panel]` only shapes the generated host. An app with its own
+/// `App.swift` has to open the panel there, so say so when it does not.
+fn unused_panel_warning(
+	native: &leptoskit_config::NativeConfig,
+	host: &str,
+	path: &Path,
+) -> Option<String> {
+	(native.panel.is_some()
+		&& resident_host(native, host).is_none()
+		&& !host.contains("MacStatusPanel"))
+	.then(|| {
+		format!(
+			"warning: [native.panel] has no effect, because {} is not the stock host. Restore the \
+			 stock file, or open a `MacStatusPanel` from it.",
+			path.display()
+		)
+	})
 }
 
 pub fn build(
@@ -155,6 +200,10 @@ pub fn build(
 			&bundle,
 			&root.join(crate::extension::OUTPUT).join("safari"),
 		)?;
+	}
+
+	if super::widgets::apple::configured(config, true) {
+		super::widgets::apple::assemble_macos(root, &bundle)?;
 	}
 
 	// The profile goes in before the signature seals the bundle.
@@ -384,6 +433,7 @@ fn write_macos_entitlements(root: &Path, config: &LeptoskitConfig) -> Result<()>
 		if std::fs::symlink_metadata(&path).is_ok() {
 			std::fs::remove_file(&path)?;
 		}
+
 		return Ok(());
 	};
 
@@ -412,6 +462,20 @@ fn assemble(
 		&super::generated_dir(root, Target::Macos).join("assets/app.wasm"),
 		&bundle.join("Resources/app.wasm"),
 	)?;
+
+	for file in ["app.lkb", "codepush.json"] {
+		let source = super::generated_dir(root, Target::Macos)
+			.join("mobile")
+			.join(file);
+		let dest = bundle.join("Resources").join(file);
+
+		if source.is_file() {
+			copy(&source, &dest)?;
+		} else if dest.exists() {
+			std::fs::remove_file(&dest)?;
+		}
+	}
+
 	// The typefaces `[theme.fonts]` declares, which the host registers from
 	// the staged `assets/` before its first layout.
 	copy(
@@ -419,9 +483,11 @@ fn assemble(
 		&bundle.join("Resources/fonts.json"),
 	)?;
 	let theme_manifest = super::generated_dir(root, Target::Macos).join("mobile/theme.json");
+
 	if theme_manifest.is_file() {
 		copy(&theme_manifest, &bundle.join("Resources/theme.json"))?;
 	}
+
 	// The app's `assets/`, staged for the bundle, where `asset://` images,
 	// 3D models, and sounds read it.
 	super::sync_folder(
@@ -436,7 +502,7 @@ fn assemble(
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
 				include_str!("templates/MacInfo.plist")
 					.replace("__PACKAGE__", &config.native.package_id)
-					.replace("__NAME__", &config.app.name)
+					.replace("__NAME__", config.display_name())
 					.replace(
 						"__VERSION__",
 						&format!(
@@ -452,28 +518,58 @@ fn assemble(
 	// `app.icon` becomes the bundle's `.icns`, which Info.plist names.
 	let resources = bundle.join("Resources");
 	let icon = crate::icons::write(root, config, crate::icons::Platform::Macos, &resources)?;
-	let info = if icon || unsigned_release {
-		let mut plist = plist::Value::from_reader_xml(info.as_bytes())
-			.context("hosts/macos/Info.plist isn't a property list")?;
-		let entries = plist
-			.as_dictionary_mut()
-			.context("hosts/macos/Info.plist must contain a dictionary")?;
-		if icon {
-			entries.insert("CFBundleIconFile".into(), "AppIcon".into());
-		}
-		if unsigned_release {
-			super::mac_app_store::mark_release(entries, config, build_number)?;
-		}
-		let mut xml = Vec::new();
-		plist.to_writer_xml(&mut xml)?;
-
-		String::from_utf8(xml)?
-	} else {
-		info
-	};
+	let info = patch_macos_info_plist(info, config, icon, unsigned_release, build_number)?;
 
 	write(&bundle.join("Info.plist"), &info)?;
 	Ok(application)
+}
+
+/// Applies icon, display name, flavor bundle ID, and release metadata to a
+/// macOS `Info.plist`.
+pub(super) fn patch_macos_info_plist(
+	info: String,
+	config: &LeptoskitConfig,
+	icon: bool,
+	unsigned_release: bool,
+	build_number: Option<u64>,
+) -> Result<String> {
+	let display_name = config.app.display_name.as_deref();
+	let has_flavor = config.selected_flavor.is_some();
+
+	if !icon && !unsigned_release && display_name.is_none() && !has_flavor {
+		return Ok(info);
+	}
+
+	let mut plist = plist::Value::from_reader_xml(info.as_bytes())
+		.context("hosts/macos/Info.plist isn't a property list")?;
+	let entries = plist
+		.as_dictionary_mut()
+		.context("hosts/macos/Info.plist must contain a dictionary")?;
+
+	if icon {
+		entries.insert("CFBundleIconFile".into(), "AppIcon".into());
+	}
+
+	if let Some(name) = display_name {
+		entries.insert("CFBundleDisplayName".into(), name.into());
+		entries.insert("CFBundleName".into(), name.into());
+	}
+
+	if has_flavor {
+		entries.insert(
+			"CFBundleIdentifier".into(),
+			config.native.package_id.as_str().into(),
+		);
+	}
+
+	if unsigned_release {
+		super::mac_app_store::mark_release(entries, config, build_number)?;
+	}
+
+	let mut xml = Vec::new();
+	plist.to_writer_xml(&mut xml)?;
+
+	Ok(String::from_utf8(xml)?)
 }
 
 #[cfg(test)]

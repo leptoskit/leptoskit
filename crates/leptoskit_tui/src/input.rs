@@ -63,6 +63,7 @@ pub fn key_press(key: Key) -> Option<leptoskit_native::KeyPress> {
 		KeyCode::PageUp => ("PageUp".to_owned(), false),
 		KeyCode::PageDown => ("PageDown".to_owned(), false),
 		KeyCode::Escape => ("Escape".to_owned(), false),
+		KeyCode::Function(number) => (format!("F{number}"), false),
 		KeyCode::Other => return None,
 	};
 
@@ -78,6 +79,7 @@ pub fn key_press(key: Key) -> Option<leptoskit_native::KeyPress> {
 
 /// The keys the backend routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(variant_size_differences, reason = "a character is four bytes")]
 pub enum KeyCode {
 	/// A character key, including space.
 	Char(char),
@@ -109,6 +111,8 @@ pub enum KeyCode {
 	PageDown,
 	/// Escape.
 	Escape,
+	/// A function key: 1 for F1.
+	Function(u8),
 	/// A key the backend does not route, which every widget ignores.
 	Other,
 }
@@ -232,13 +236,6 @@ pub(crate) fn paste_text(backend: &mut TuiBackend, text: &str) -> Vec<Dispatch> 
 		return Vec::new();
 	};
 
-	if !matches!(
-		backend.node(focused).map(|node| node.kind),
-		Some(NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput)
-	) {
-		return Vec::new();
-	}
-
 	let Some(draft) = backend.drafts.get(focused.index()).and_then(Option::as_ref) else {
 		return Vec::new();
 	};
@@ -254,11 +251,7 @@ pub(crate) fn paste_text(backend: &mut TuiBackend, text: &str) -> Vec<Dispatch> 
 	}
 
 	let max_length = props.max_length;
-	let format = backend
-		.node(focused)
-		.filter(|node| node.kind == NativeKind::TextInput)
-		.and(props.keyboard)
-		.and_then(Keyboard::date_time_format);
+	let kind = backend.node(focused).map(|node| node.kind);
 
 	let mut chars: Vec<char> = draft.value.chars().collect();
 	let mut caret = draft.caret.min(chars.len());
@@ -269,7 +262,7 @@ pub(crate) fn paste_text(backend: &mut TuiBackend, text: &str) -> Vec<Dispatch> 
 			break;
 		}
 
-		if format.is_some_and(|format| !takes(format, ch) || chars.len() >= format.len()) {
+		if !takes(kind, props.keyboard, chars.len(), ch) {
 			continue;
 		}
 
@@ -457,10 +450,17 @@ fn slider_key(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 		.step()
 		.unwrap_or(if span > 0.0 { span / 20.0 } else { 1.0 });
 	let value = state.value();
+	// The lower values are where the line starts.
+	let (lower, higher) = if node.props.is_rtl() {
+		(KeyCode::Right, KeyCode::Left)
+	} else {
+		(KeyCode::Left, KeyCode::Right)
+	};
 
 	let proposed = match key.code {
-		KeyCode::Left | KeyCode::Down => value - step,
-		KeyCode::Right | KeyCode::Up => value + step,
+		code if code == lower || code == KeyCode::Down => value - step,
+
+		code if code == higher || code == KeyCode::Up => value + step,
 		KeyCode::Home => state.min(),
 		KeyCode::End => state.max(),
 		_ => return Vec::new(),
@@ -530,11 +530,27 @@ fn scroll_to(backend: &mut TuiBackend, id: NodeId, y: f32) -> Vec<Dispatch> {
 		.collect()
 }
 
-/// Whether a date or time field in `format`, such as `YYYY-MM-DD`, takes
-/// `ch`: a digit, or one of the format's separators (`-`, `:`, and the `T`
-/// between a date and a time).
-fn takes(format: &str, ch: char) -> bool {
-	ch.is_ascii_digit() || (matches!(ch, '-' | ':' | 'T') && format.contains(ch))
+/// Whether a field that holds `length` characters takes `ch` as well.
+///
+/// A terminal has no date or time picker, so a date or time field takes the
+/// digits and separators of its ISO format, such as `YYYY-MM-DD`, up to the
+/// format's length. A number field takes what a number is written with.
+fn takes(kind: Option<NativeKind>, keyboard: Option<Keyboard>, length: usize, ch: char) -> bool {
+	match kind {
+		Some(NativeKind::NumberInput) => {
+			ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.' | 'e' | 'E')
+		}
+		Some(NativeKind::TextInput) => {
+			keyboard
+				.and_then(Keyboard::date_time_format)
+				.is_none_or(|format| {
+					length < format.len()
+						&& (ch.is_ascii_digit()
+							|| (matches!(ch, '-' | ':' | 'T') && format.contains(ch)))
+				})
+		}
+		_ => true,
+	}
 }
 
 /// Edits a field's draft, returning the change or submit event.
@@ -556,16 +572,8 @@ fn edit_field(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 	}
 
 	let max_length = props.max_length;
-	let multiline = backend
-		.node(id)
-		.is_some_and(|node| node.kind == NativeKind::TextArea);
-	// A terminal has no date or time picker: a date or time field takes the
-	// digits and separators of its ISO format, up to the format's length.
-	let format = backend
-		.node(id)
-		.filter(|node| node.kind == NativeKind::TextInput)
-		.and(props.keyboard)
-		.and_then(Keyboard::date_time_format);
+	let kind = backend.node(id).map(|node| node.kind);
+	let multiline = kind == Some(NativeKind::TextArea);
 
 	let mut chars: Vec<char> = draft.value.chars().collect();
 	let caret = draft.caret.min(chars.len());
@@ -578,7 +586,7 @@ fn edit_field(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 			if max_length.is_some_and(|max| chars.len() >= max) {
 				return Vec::new();
 			}
-			if format.is_some_and(|format| !takes(format, ch) || chars.len() >= format.len()) {
+			if !takes(kind, props.keyboard, chars.len(), ch) {
 				return Vec::new();
 			}
 
@@ -809,6 +817,7 @@ fn click(backend: &mut TuiBackend, hit: NodeId, x: f32, y: f32) -> Vec<Dispatch>
 	}
 
 	let mut events = backend.set_focus(nearest_focusable(backend, hit));
+	backend.keep_page();
 	let Some(node) = backend.node(hit) else {
 		return events;
 	};
@@ -827,6 +836,7 @@ fn click(backend: &mut TuiBackend, hit: NodeId, x: f32, y: f32) -> Vec<Dispatch>
 				x,
 				frame.x,
 				frame.width,
+				node.props.is_rtl(),
 			)
 		}),
 		NativeKind::Select => select_step(node, 1).map(|value| NativeEvent::Change { value }),
@@ -857,12 +867,14 @@ fn slider_click(
 	x: f32,
 	frame_x: f32,
 	frame_width: f32,
+	rtl: bool,
 ) -> Option<NativeEvent> {
 	if frame_width <= 0.0 {
 		return None;
 	}
 
-	let ratio = f64::from(((x - frame_x) / frame_width).clamp(0.0, 1.0));
+	let from_left = f64::from(((x - frame_x) / frame_width).clamp(0.0, 1.0));
+	let ratio = if rtl { 1.0 - from_left } else { from_left };
 
 	Some(NativeEvent::ValueChange {
 		value: state.min() + ratio * (state.max() - state.min()),
@@ -958,12 +970,9 @@ fn number_key(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 			.and_then(|s| s.parse::<f64>().ok())
 			.filter(|s| s.is_finite() && *s > 0.0)
 			.unwrap_or(1.0);
-		let current = node
-			.props
-			.value
-			.as_deref()
-			.or(node.props.text.as_deref())
-			.and_then(|s| s.trim().parse::<f64>().ok())
+		let current = backend
+			.draft(id)
+			.and_then(|draft| draft.value.trim().parse::<f64>().ok())
 			.filter(|v| v.is_finite())
 			.unwrap_or(0.0);
 		let delta = if key.code == KeyCode::Up { step } else { -step };
@@ -981,6 +990,13 @@ fn number_key(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 		} else {
 			format!("{next}")
 		};
+
+		// The app writes the next number into a field it gives a value.
+		if node.props.field_text().is_none() {
+			backend.commit_draft(id, &formatted);
+			set_caret(backend, id, formatted.chars().count());
+		}
+
 		return vec![Dispatch {
 			node: id,
 			event: NativeEvent::Change { value: formatted },

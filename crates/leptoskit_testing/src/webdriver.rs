@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use reqwest::Method;
 use reqwest::Url;
+use reqwest::blocking::RequestBuilder;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -117,6 +118,8 @@ pub(crate) struct Limits {
 	/// Deadline for observable UI conditions, including every read the wait
 	/// makes.
 	pub wait: Duration,
+	/// How long nothing at all may listen on the driver's address.
+	pub starting: Duration,
 	/// The implicit wait the driver itself applies. KDE's AT-SPI driver needs
 	/// a positive interval to traverse the tree; every other driver gets zero
 	/// so the client's outer wait owns the deadline.
@@ -150,7 +153,7 @@ impl Session {
 				.filter(|duration| !duration.is_zero())
 				.ok_or_else(|| Error::Timeout("session startup".to_owned()))
 		};
-		connection.wait_ready(remaining()?)?;
+		connection.wait_ready(remaining()?, limits.starting)?;
 		let response =
 			connection.request(Method::POST, &["session"], Some(capabilities), remaining()?)?;
 		let id = response
@@ -224,13 +227,33 @@ impl Session {
 		body: Option<&Value>,
 		timeout: Duration,
 	) -> Result<Value, Error> {
+		self.connection
+			.request(method, &self.path(tail)?, body, timeout)
+	}
+
+	/// [`Self::command`], and asks Appium to leave what is sent and answered out
+	/// of its log.
+	pub fn unlogged_command(
+		&self,
+		method: Method,
+		tail: &[&str],
+		body: Option<&Value>,
+	) -> Result<Value, Error> {
+		let request = self
+			.connection
+			.prepare(method, &self.path(tail)?)?
+			.header("X-Appium-Is-Sensitive", "true");
+		Connection::send(request, body, self.command)
+	}
+
+	fn path<'a>(&'a self, tail: &[&'a str]) -> Result<Vec<&'a str>, Error> {
 		let id = self
 			.id
 			.as_deref()
 			.ok_or_else(|| Error::Configuration("session is closed".to_owned()))?;
 		let mut path = vec!["session", id];
 		path.extend_from_slice(tail);
-		self.connection.request(method, &path, body, timeout)
+		Ok(path)
 	}
 
 	/// Captures the driver's actual pixels as PNG bytes.
@@ -274,6 +297,44 @@ impl Session {
 		Ok(())
 	}
 
+	/// Replaces the text of the input that has focus.
+	pub fn replace_focused_text(&self, text: &str) -> Result<(), Error> {
+		let element = self.wait("an input to take the focus", |remaining| {
+			match self.request(Method::GET, &["element", "active"], None, remaining) {
+				Ok(value) => Ok(value
+					.get(ELEMENT_KEY)
+					.and_then(Value::as_str)
+					.map(str::to_owned)),
+				Err(Error::Driver { code, .. }) if code == "no such element" => Ok(None),
+				Err(error) => Err(error),
+			}
+		})?;
+		self.command(
+			Method::POST,
+			&["element", &element, "clear"],
+			Some(&serde_json::json!({})),
+		)?;
+
+		if text.is_empty() {
+			return Ok(());
+		}
+
+		self.set_value(&element, text)
+	}
+
+	/// Sends `text` to one element.
+	pub fn set_value(&self, id: &str, text: &str) -> Result<(), Error> {
+		self.command(
+			Method::POST,
+			&["element", id, "value"],
+			Some(&serde_json::json!({
+				"text": text,
+				"value": text.chars().map(|c| c.to_string()).collect::<Vec<_>>()
+			})),
+		)?;
+		Ok(())
+	}
+
 	pub(crate) fn element_bool(
 		&self,
 		id: &str,
@@ -285,31 +346,48 @@ impl Session {
 			.ok_or_else(|| Error::Response(format!("element {property} is not boolean")))
 	}
 
+	/// How long one command may take.
+	pub(crate) fn patience(&self) -> Duration {
+		self.command
+	}
+
+	/// The ids of every element that `selector` matches, shown or not.
+	pub(crate) fn elements(
+		&self,
+		selector: &Selector,
+		timeout: Duration,
+	) -> Result<Vec<String>, Error> {
+		let body = serde_json::to_value(selector)?;
+		self.request(Method::POST, &["elements"], Some(&body), timeout)?
+			.as_array()
+			.ok_or_else(|| Error::Response("elements is not an array".to_owned()))?
+			.iter()
+			.map(|element| {
+				element
+					.get(ELEMENT_KEY)
+					.and_then(Value::as_str)
+					.map(str::to_owned)
+					.ok_or_else(|| Error::Response("missing W3C element ID".to_owned()))
+			})
+			.collect()
+	}
+
 	pub(crate) fn visible_elements(
 		&self,
 		selector: &Selector,
 		timeout: Duration,
 	) -> Result<Vec<String>, Error> {
 		let start = Instant::now();
-		let body = serde_json::to_value(selector)?;
-		let value = self.request(Method::POST, &["elements"], Some(&body), timeout)?;
-		let elements = value
-			.as_array()
-			.ok_or_else(|| Error::Response("elements is not an array".to_owned()))?;
 		let mut visible = Vec::new();
 
-		for element in elements {
-			let id = element
-				.get(ELEMENT_KEY)
-				.and_then(Value::as_str)
-				.ok_or_else(|| Error::Response("missing W3C element ID".to_owned()))?;
+		for id in self.elements(selector, timeout)? {
 			let remaining = timeout
 				.checked_sub(start.elapsed())
 				.filter(|time| !time.is_zero())
 				.ok_or_else(|| Error::Timeout(format!("resolving {selector:?}")))?;
 
-			if self.element_bool(id, "displayed", remaining)? {
-				visible.push(id.to_owned());
+			if self.element_bool(&id, "displayed", remaining)? {
+				visible.push(id);
 			}
 		}
 
@@ -412,8 +490,12 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-	pub fn wait_ready(&self, timeout: Duration) -> Result<(), Error> {
-		let deadline = Instant::now() + timeout;
+	/// Waits until the driver says it is ready, for at most `timeout`. An
+	/// address that still refuses connections after `starting` is given up on:
+	/// nobody started a driver there.
+	pub fn wait_ready(&self, timeout: Duration, starting: Duration) -> Result<(), Error> {
+		let began = Instant::now();
+		let deadline = began + timeout;
 
 		loop {
 			let remaining = deadline
@@ -443,7 +525,8 @@ impl Connection {
 					));
 				}
 
-				Err(Error::Transport(error)) if error.is_connect() || error.is_timeout() => {}
+				Err(Error::Transport(error))
+					if (error.is_connect() && began.elapsed() < starting) || error.is_timeout() => {}
 
 				Err(error) => return Err(error),
 			}
@@ -482,12 +565,24 @@ impl Connection {
 		body: Option<&Value>,
 		timeout: Duration,
 	) -> Result<Value, Error> {
+		Self::send(self.prepare(method, segments)?, body, timeout)
+	}
+
+	fn prepare(&self, method: Method, segments: &[&str]) -> Result<RequestBuilder, Error> {
 		let mut url = self.endpoint.clone();
 		url.path_segments_mut()
 			.map_err(|()| Error::Configuration("endpoint cannot contain path segments".to_owned()))?
 			.pop_if_empty()
 			.extend(segments);
-		let mut request = self.client.request(method, url).timeout(timeout);
+		Ok(self.client.request(method, url))
+	}
+
+	fn send(
+		request: RequestBuilder,
+		body: Option<&Value>,
+		timeout: Duration,
+	) -> Result<Value, Error> {
+		let mut request = request.timeout(timeout);
 
 		if let Some(body) = body {
 			request = request.json(body);

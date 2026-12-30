@@ -40,6 +40,7 @@ const OPTIONAL_PLUGINS: &[(&str, &str)] = &[
 	("network-info", "leptoskit_plugin_network_info"),
 	("application", "leptoskit_plugin_application"),
 	("localization", "leptoskit_plugin_localization"),
+	("accessibility", "leptoskit_plugin_accessibility"),
 	("accelerometer", "leptoskit_plugin_accelerometer"),
 	("device_motion", "leptoskit_plugin_device_motion"),
 	("gyroscope", "leptoskit_plugin_gyroscope"),
@@ -110,6 +111,7 @@ const OPTIONAL_PLUGINS: &[(&str, &str)] = &[
 ];
 
 const ANDROID_TESTS: &[&str] = &[
+	"leptoskit_bridge_ffi/android-tests/AccessibilityTest.kt",
 	"leptoskit_bridge_ffi/android-tests/ActivityResultBrokerTest.kt",
 	"leptoskit_bridge_ffi/android-tests/NativeVectorViewTest.kt",
 	"leptoskit_bridge_ffi/android-tests/NativeFailureViewTest.kt",
@@ -127,6 +129,7 @@ const ANDROID_TESTS: &[&str] = &[
 	"leptoskit_plugin_device/tests/android/DevicePluginTest.kt",
 	"leptoskit_plugin_device/tests/android/DeviceWireFixtures.kt",
 	"leptoskit_plugin_localization/tests/android/LocalizationPluginTest.kt",
+	"leptoskit_plugin_accessibility/tests/android/AccessibilityPluginTest.kt",
 	"leptoskit_sensor/android-tests/MotionSensorTest.kt",
 	"leptoskit_sensor/android-tests/SensorEncodingTest.kt",
 	"leptoskit_plugin_health/tests/android/HealthWireTest.kt",
@@ -555,6 +558,7 @@ fn main() -> Result<()> {
 	} else {
 		"native_plugin_suite"
 	};
+
 	run(Command::new(&cli)
 		.args(["generate", "app"])
 		.arg(&destination)
@@ -566,6 +570,7 @@ fn main() -> Result<()> {
 	} else {
 		configure(&destination, &sdk)?;
 	}
+
 	run(Command::new(&cli)
 		.current_dir(&destination)
 		.args(["native", "prepare", &args.target]))?;
@@ -647,6 +652,19 @@ fn configure(destination: &Path, sdk: &Path) -> Result<()> {
 			plugins.push((*name).into());
 		}
 
+		// `HomeWidgetsPluginTest` draws from the layouts this generates.
+		let widget = toml::toml! {
+			kind = "status"
+			name = "Status"
+			sizes = ["small", "medium", "large"]
+		};
+		native.insert("widgets".into(), vec![widget].into());
+		let ios = native
+			.entry("ios")
+			.or_insert_with(|| toml::Table::new().into())
+			.as_table_mut()
+			.context("native.ios must be a table")?;
+		ios.insert("app-group".into(), "group.dev.leptoskit.suite".into());
 		Ok(())
 	})?;
 
@@ -696,6 +714,7 @@ fn configure(destination: &Path, sdk: &Path) -> Result<()> {
 		tests.join("LoggingFileTest.kt"),
 		include_str!("../tests/fixtures/native_plugin_suite/LoggingFileTest.kt"),
 	)?;
+
 	for &(name, source) in WRAPPERS {
 		let wrapper = tests.join(name);
 		anyhow::ensure!(
@@ -705,6 +724,7 @@ fn configure(destination: &Path, sdk: &Path) -> Result<()> {
 		);
 		std::fs::write(wrapper, source)?;
 	}
+
 	Ok(())
 }
 
@@ -797,6 +817,7 @@ fn suite_guest() -> Result<String> {
 	);
 	source = source.replacen(ready, &format!("{ready}\n\talarm_launch();"), 1);
 	source.push('\n');
+
 	source.push_str(include_str!(
 		"../tests/fixtures/native_plugin_suite/workers.rs"
 	));

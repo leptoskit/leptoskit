@@ -496,8 +496,8 @@ pub fn panel(drawer: &Drawer) -> Element {
 	let mut close = Button("Close")
 		.aria_label("Close workings (W)")
 		.class(
-			"shrink-0 rounded-lg border border-[#4a3f58] px-2.5 py-1 text-xs text-[#c9c0d0] \
-			 cursor-pointer hover:text-white",
+			"shrink-0 rounded-lg border border-[var(--admin-on-underside-3)] px-2.5 py-1 text-[13px] text-[var(--admin-on-underside-2)] \
+			 cursor-pointer hover:text-[var(--admin-on-underside)]",
 		)
 		.test_id("workings-close");
 
@@ -514,21 +514,27 @@ pub fn panel(drawer: &Drawer) -> Element {
 		)
 		.child(
 			View()
-				.class("mt-1 h-3.5 w-3.5 shrink-0 rounded-[3px] bg-[#5ef2c2] -rotate-12")
+				.class("mt-1 h-3.5 w-3.5 shrink-0 rounded-[3px] bg-[var(--admin-mint)] -rotate-12")
 				.aria_hidden(true),
 		)
 		.child(
 			View()
 				.class("min-w-0 flex-1 flex-col gap-0.5")
-				.child(Heading(2, "Workings").class("text-base font-semibold text-[#f4efe8]"))
-				.child(Text(drawer.title.clone()).class("text-xs text-[#9d93a8]"))
+				.child(
+					Heading(2, "Workings")
+						.class("text-lg leading-snug text-[var(--admin-on-underside)]"),
+				)
+				.child(
+					Text(drawer.title.clone())
+						.class("text-[13px] text-[var(--admin-on-underside-3)]"),
+				)
 				// What a builder change just changed.
 				.child(
 					Status(match workings {
 						Some(workings) if workings.is_open(&drawer.id) => workings.change(),
 						_ => String::new(),
 					})
-					.class("text-xs font-semibold text-[#5ef2c2]")
+					.class("text-[13px] font-semibold text-[var(--admin-mint)]")
 					.test_id("drawer-changed"),
 				),
 		)
@@ -565,8 +571,8 @@ pub fn panel(drawer: &Drawer) -> Element {
 		"Copy all"
 	})
 	.class(
-		"rounded-lg border border-[#5ef2c2] bg-[#5ef2c2] px-3 py-1.5 text-xs font-semibold \
-		 text-[#0f0b16] cursor-pointer hover:opacity-90",
+		"rounded-lg border border-[var(--admin-mint)] bg-[var(--admin-mint)] px-3 py-1.5 text-[13px] font-semibold \
+		 text-[var(--admin-on-mint)] cursor-pointer hover:opacity-90",
 	)
 	.test_id("copy-all");
 
@@ -597,12 +603,12 @@ pub fn panel(drawer: &Drawer) -> Element {
 							Pressable(guide)
 								.href(href)
 								.class(
-									"rounded-lg border border-[#4a3f58] px-3 py-1.5 \
-									 cursor-pointer hover:border-[#c9c0d0]",
+									"rounded-lg border border-[var(--admin-on-underside-3)] px-3 py-1.5 \
+									 cursor-pointer hover:border-[var(--admin-on-underside-2)]",
 								)
-								.child(
-									Text("Open docs").class("text-xs font-semibold text-[#c9c0d0]"),
-								),
+								.child(Text("Open docs").class(
+									"text-[13px] font-semibold text-[var(--admin-on-underside-2)]",
+								)),
 						),
 				),
 		)
@@ -615,13 +621,13 @@ fn station_view(drawer: &str, station: &Station, index: usize, count: usize) -> 
 	// The rail runs from the first dot to the last.
 	let line = match (index, count) {
 		(_, 1) => None,
-		(0, _) => Some("absolute left-[6px] top-6 bottom-0 w-0.5 bg-[#14bf9b]"),
+		(0, _) => Some("absolute left-[6px] top-6 bottom-0 w-0.5 bg-[var(--admin-mint)]"),
 
 		(last, count) if last + 1 == count => {
-			Some("absolute left-[6px] top-0 h-6 w-0.5 bg-[#5ef2c2]")
+			Some("absolute left-[6px] top-0 h-6 w-0.5 bg-[var(--admin-mint)]")
 		}
 
-		_ => Some("absolute left-[6px] top-0 bottom-0 w-0.5 bg-[#14bf9b]"),
+		_ => Some("absolute left-[6px] top-0 bottom-0 w-0.5 bg-[var(--admin-mint)]"),
 	};
 
 	let mut view = View()
@@ -661,7 +667,9 @@ fn station_view(drawer: &str, station: &Station, index: usize, count: usize) -> 
 
 	if let Some(workings) = workings {
 		toggle = toggle
-			.class("flex-row items-center justify-end pr-2 text-sm text-[#9d93a8]")
+			.class(
+				"flex-row items-center justify-end pr-2 text-[15px] text-[var(--admin-on-underside-3)]",
+			)
 			.on_press(move || workings.toggle_station(&key));
 	}
 
@@ -670,7 +678,7 @@ fn station_view(drawer: &str, station: &Station, index: usize, count: usize) -> 
 			View()
 				.class(
 					"absolute left-0 top-[18px] h-3.5 w-3.5 rounded-full border-[3px] \
-					 border-[#5ef2c2] bg-[var(--admin-underside)]",
+					 border-[var(--admin-mint)] bg-[var(--admin-underside)]",
 				)
 				.aria_hidden(true)
 				.test_id("station-dot"),
@@ -680,9 +688,13 @@ fn station_view(drawer: &str, station: &Station, index: usize, count: usize) -> 
 				.class("flex-row flex-wrap items-end gap-2 max-sm:pr-8")
 				.test_id("station-head")
 				.child(
-					Heading(3, station.name.clone()).class("text-sm font-semibold text-[#f4efe8]"),
+					Heading(3, station.name.clone())
+						.class("text-[15px] font-semibold text-[var(--admin-on-underside)]"),
 				)
-				.child(Text(station.source.clone()).class("text-xs text-[#9d93a8]")),
+				.child(
+					Text(station.source.clone())
+						.class("max-w-full text-[13px] text-[var(--admin-on-underside-3)]"),
+				),
 		)
 		.child(toggle);
 
@@ -694,7 +706,10 @@ fn station_view(drawer: &str, station: &Station, index: usize, count: usize) -> 
 			""
 		})
 		.test_id("station-body")
-		.child(components::prose(&station.why).class("text-[13px] leading-normal text-[#c9c0d0]"));
+		.child(
+			components::prose(&station.why)
+				.class("text-[13px] leading-normal text-[var(--admin-on-underside-2)]"),
+		);
 
 	view.child(station_body(drawer, station, body))
 }
@@ -708,10 +723,10 @@ fn station_body(drawer: &str, station: &Station, view: Element) -> Element {
 
 			for (tone, item) in items {
 				let color = match tone {
-					Tone::Good => "text-[#5fd08a]",
-					Tone::Warn => "text-[#e3b341]",
-					Tone::Bad => "text-[#ff8a9e]",
-					Tone::Info => "text-[#c9c0d0]",
+					Tone::Good => "text-[var(--admin-underside-good)]",
+					Tone::Warn => "text-[var(--admin-underside-warn)]",
+					Tone::Bad => "text-[var(--admin-underside-bad)]",
+					Tone::Info => "text-[var(--admin-on-underside-2)]",
 				};
 
 				let icon = match tone {
@@ -721,19 +736,19 @@ fn station_body(drawer: &str, station: &Station, view: Element) -> Element {
 					Tone::Info => "•",
 				};
 
-				list = list.child(
-					View()
-						.class("flex-row gap-2")
-						.child(
-							Text(icon)
-								.class("w-4 shrink-0 text-sm font-semibold")
-								.class(color),
-						)
-						.child(
-							components::prose(item)
-								.class("min-w-0 flex-1 text-[13px] text-[#f4efe8]"),
-						),
-				);
+				list =
+					list.child(
+						View()
+							.class("flex-row gap-2")
+							.child(
+								Text(icon)
+									.class("w-4 shrink-0 text-[15px] font-semibold")
+									.class(color),
+							)
+							.child(components::prose(item).class(
+								"min-w-0 flex-1 text-[13px] text-[var(--admin-on-underside)]",
+							)),
+					);
 			}
 
 			view.child(list)
@@ -741,7 +756,7 @@ fn station_body(drawer: &str, station: &Station, view: Element) -> Element {
 		Body::Tabs(tabs) => view.children(ask_tabs(drawer, station, tabs)),
 		Body::Missing(reason) => view.child(components::prose(reason).class(
 			"rounded-[10px] border border-[var(--admin-underside-line)] px-3 py-2 text-[13px] \
-				 text-[#9d93a8]",
+				 text-[var(--admin-on-underside-3)]",
 		)),
 	}
 }
@@ -784,12 +799,12 @@ fn ask_tabs(drawer: &str, station: &Station, tabs: &[Tab]) -> [Element; 2] {
 			.tab_index(if on { 0 } else { -1 })
 			.class(
 				"rounded-lg border px-3 py-1 text-[13px] font-semibold cursor-pointer \
-				 hover:text-white",
+				 hover:text-[var(--admin-on-underside)]",
 			)
 			.class(if workings.is_some() && on {
-				"border-[#5ef2c2] text-[#5ef2c2]"
+				"border-[var(--admin-mint)] text-[var(--admin-mint)]"
 			} else {
-				"border-[#4a3f58] text-[#c9c0d0]"
+				"border-[var(--admin-on-underside-3)] text-[var(--admin-on-underside-2)]"
 			})
 			.test_id(format!("ask-tab:{}", tab.name.to_lowercase()));
 
@@ -862,12 +877,12 @@ fn live_ask_tabs(
 			set.tab(index, tab.name.clone())
 				.class(
 					"rounded-lg border px-3 py-1 text-[13px] font-semibold cursor-pointer \
-					 hover:text-white",
+					 hover:text-[var(--admin-on-underside)]",
 				)
 				.class(if index == selected {
-					"border-[#5ef2c2] text-[#5ef2c2]"
+					"border-[var(--admin-mint)] text-[var(--admin-mint)]"
 				} else {
-					"border-[#4a3f58] text-[#c9c0d0]"
+					"border-[var(--admin-on-underside-3)] text-[var(--admin-on-underside-2)]"
 				})
 				.test_id(format!("ask-tab:{name}")),
 		);

@@ -440,6 +440,7 @@ fn historical_recovery_checks_exact_retained_files_without_regenerating_them() {
 	assert!(inputs::generated(&dir, &config).is_err());
 	let expected = serde_json::to_value(&pins).unwrap();
 	assert_eq!(inputs::historical(&dir, &config, &expected).unwrap(), pins);
+
 	fs::write(dir.join("main.tf.json"), b"changed").unwrap();
 	assert!(inputs::historical(&dir, &config, &expected).is_err());
 	fs::write(dir.join("main.tf.json"), old).unwrap();

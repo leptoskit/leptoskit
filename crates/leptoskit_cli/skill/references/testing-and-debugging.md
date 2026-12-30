@@ -1,4 +1,4 @@
-# Testing, Linting, Formatting, DevTools, Device Control & Trace Replay
+# Testing, Linting, Formatting, DevTools & Trace Replay
 
 ## Component & integration testing (`leptoskit_testing`)
 
@@ -13,6 +13,8 @@ tester.get_by_text("Count: 1")?;
 assert!(tester.query_by_text("Count: 0")?.is_none());
 ```
 
+`tester.set_text_scale(2.0)` lays the screen out for someone who doubled the text size on their device; give boxes that hold text `min-h-*`, not `h-*`.
+
 Run tests with the CLI:
 
 ```bash
@@ -24,12 +26,14 @@ lk test extension                   # Chrome for Testing (--browser firefox for 
 ## Linting & formatting (`lk lint`, `lk format`)
 
 ```bash
-lk lint --deny-warnings             # runs leptoskit's 7 rules + clippy side by side
+lk lint --deny-warnings             # runs leptoskit's 13 rules (7 UI + 6 opt-in auditability) + clippy side by side
 lk lint --workspaces --deny-warnings # from a multi-app monorepo root
 lk format                           # rustfmt + layout formatting (--check in CI)
 ```
 
 ### Built-in lint rules (`[lint.rules]` in `leptoskit.toml`)
+
+UI & builder rules (default `"warn"` except `color_literal`, which defaults to `"allow"`):
 
 1. `component_attribute` — requires `#[component]` on PascalCase component functions returning views
 2. `markup_style` — enforces `[lint].markup = "builder"` (default), `"view"`, or `"any"`
@@ -38,6 +42,15 @@ lk format                           # rustfmt + layout formatting (--check in CI
 5. `children_last` — enforces setting builder props before `.child(...)` / `.children(...)`
 6. `image_label` — requires `.aria_label(...)` / `.accessibility_label(...)` or `.aria_hidden(true)` on `Image`
 7. `color_literal` — flags hand-written hex/RGB colors outside theme tokens (off by default)
+
+Anti-obfuscation & verification rules (default `"allow"`; enable all six at once with `[lint] auditability = "standard"` or `"strict"`, and always evaluated strictly by `lk verify audit`):
+
+8. `no_dynamic_eval` — catches `js_sys::eval`, `Function::new_*`, and `.eval(...)`
+9. `no_opaque_inline_js` — catches `#[wasm_bindgen(inline_js = ...)]` and `RawHtml::trusted` containing `<script>` or `javascript:`
+10. `no_unpinned_external_assets` — catches external `<script>` or `.js`/`.wasm` URLs without `integrity=`
+11. `no_raw_env_secret` — catches direct `std::env::var` reads of secret-looking env vars outside `[verify.capabilities.secrets]`
+12. `no_response_cloaking` — catches branching on `User-Agent`/forwarded IP/client-hint headers with bot/verifier identifiers
+13. `no_opaque_build_script` — catches `build.rs` invoking network clients or opaque shells (`curl`, `wget`, `sh`, `bash`, `python`, `node`)
 
 `lk lint` skips Clippy on host crates not listed in `[app].platforms`, so `--web-only` or non-Linux hosts pass cleanly without unrelated SDKs.
 
@@ -76,38 +89,7 @@ Over MCP (`lk mcp serve` / `lk mcp http`):
 
 ## Driving simulators, emulators & devices (`lk device`)
 
-<!-- {=deviceSnapshotLoop} -->
-
-Prefer `snapshot` over `screenshot` when driving simulators, emulators, or desktop windows:
-
-1. Call `snapshot` to capture the accessibility tree with stable `@eN` locator refs (and `eN@<hash>` drift guards). Pass `unchanged_since` to skip redundant payload transfer when the UI has not changed.
-2. Call `control` using the `@eN` ref (press, type, scroll, back, deep link) rather than fragile pixel coordinates.
-3. Fall back to `screenshot` only when inspecting visual styling or pixel layout; `max_edge` defaults to `1568` px (pass `0` for native resolution) and returns `scale_x` / `scale_y` factors when mapping coordinates.
-
-<!-- {/deviceSnapshotLoop} -->
-
-Useful CLI commands:
-
-```bash
-lk device list
-lk device snapshot --device <id> --interactive --depth 6
-lk device tap --device <id> --locator-ref e1
-lk device enter-text --device <id> --locator-ref e2 --text "hello\n"
-lk device open-url --device <id> --url "myapp://notes/42"
-lk device appearance --device <id> --mode dark
-lk device clear-app-data --device <id>
-lk device sanity --device <id>
-lk device run --device <id> journey.json   # single-session scripted run (required for iOS/macOS ref reuse)
-```
-
-Remote devices attached to another machine (e.g. a Mac with iOS Simulator):
-
-```bash
-lk device remote add mac-mini ssh://user@mac-mini.local
-lk device remote scan --add
-lk device remote check
-lk device snapshot --remote mac-mini --device <id>
-```
+`lk device` reads and controls whatever is on a simulator, an emulator, a phone, a desktop, or a website. It has its own reference: [device-control.md](device-control.md) (`lk skill show device-control`).
 
 ## Offline crash debugging & trace replay (`.lktrace`)
 
@@ -131,3 +113,15 @@ Native Wasm guests record deterministic `.lktrace` files under `.leptoskit/trace
 3. **Time-travel:** `lk debug replay <id> --until <step> --depth 4` (or MCP `trace_inspect`) to print the exact element tree right before the crash.
 4. **Fix & rebuild:** patch your Rust component or handler and rebuild the native guest.
 5. **Verify fix:** `lk debug replay <id> --guest <new_app.wasm>` to confirm the crash is `NotReproduced`.
+
+## Cloud UAT & Test Seeding MCP (`lk cloud test`)
+
+For deployed staging, preview, or bounded production canary environments on LeptosKit Cloud, use the environment's dedicated Test & Seeding MCP (`/api/{org}/{project}/{env}/test-mcp`) instead of mutating databases manually or touching real accounts:
+
+1. **Discover policy & fixtures:** `initialize` (`2026-07-28`), read `test://guide`, and call `tools/list` / `test_policy`.
+2. **Create a synthetic user:** call `test_create_user` with a unique `run_id` and an allowed synthetic email domain (`*.invalid` / `*.example`).
+3. **Seed historical data:** call `fixture_<name>` (built with `#[mcp::fixture]`, `FixtureCx::backdate_days`, `Id::at(ts)`, and `cx.insert_rows(...)`).
+4. **Reproduce & verify:** call `test_call_rpc` under real RLS as the synthetic user, mint a one-time browser login link or bearer token with `test_sign_in_user`, and inspect intercepted verification emails/OTPs via `test_inbox`.
+5. **Clean up:** always call `test_cleanup_run` with your `run_id` and verify `test_list_users` has zero remaining accounts for the run.
+
+See `references/mcp-and-agents.md` and `references/cloud-and-infra.md` for `#[mcp::fixture]`, `TestHarness`, `lk cloud test`, and three-key production Canary/Window controls.

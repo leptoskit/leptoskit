@@ -30,9 +30,8 @@ type OnSelect = Arc<dyn Fn(usize) + Send + Sync>;
 /// select it, and take focus with them. Enter and Space activate the focused
 /// tab.
 ///
-/// The web and the terminal deliver key presses. The other backends do not
-/// yet, and they also ignore `tabindex`, so every tab stays reachable with
-/// Tab there, as before.
+/// iOS and Android hear the keys of a connected keyboard. The native backends
+/// ignore `tabindex`, so every tab is in the Tab order there.
 ///
 /// ```
 /// use leptoskit_aria::Tabs;

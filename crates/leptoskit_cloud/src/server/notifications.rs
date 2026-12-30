@@ -37,6 +37,7 @@ use super::organizations::Org;
 use super::projects::environment;
 use super::secret;
 use super::services;
+use super::transfers::Rekeying;
 use super::vault;
 use super::vault::Place;
 use super::vault::TenantPlace;
@@ -262,7 +263,7 @@ pub(crate) async fn ensure(
 		// An environment stays on its cluster, and its tenant with it.
 		if row.cluster_id != cluster {
 			return Err(rpc::Error::conflict(format!(
-				"notifications_moved: `{}`'s notifications are on another cluster than its \
+				"notifications_moved: the notifications of `{}` are on another cluster than its \
 				 deployments; ask the operator",
 				environment.name
 			)));
@@ -317,6 +318,44 @@ fn place_at(row: &NotificationTenant, version: i64) -> TenantPlace {
 		tenant: row.id,
 		version,
 	}
+}
+
+/// Gives `row` to another organisation: its password and token, and those
+/// replacing them, are opened with the old one's data key and sealed with
+/// the new one's. The values stay, so the hub and the app go on as they are.
+///
+/// # Errors
+///
+/// `Server` (`vault_unavailable`) when the vault can't open them.
+pub(crate) fn seal_again(row: &mut NotificationTenant, keys: &Rekeying) -> rpc::Result<()> {
+	let again = |sealed: &Sealed<'_>, which: TenantValue, value: &[u8]| {
+		let old = place_at(row, sealed.version);
+		let new = TenantPlace {
+			organization: keys.into,
+			..old
+		};
+		keys.new
+			.seal_tenant(&new, which, &keys.old.open_tenant(&old, which, value)?)
+	};
+	let both = |sealed: &Sealed<'_>| {
+		Ok::<_, rpc::Error>((
+			again(sealed, TenantValue::Password, sealed.password)?,
+			again(sealed, TenantValue::Token, sealed.token)?,
+		))
+	};
+	let (password, token) = both(&current(row))?;
+	let replacing = next(row).as_ref().map(both).transpose()?;
+
+	row.sealed_password = password;
+	row.sealed_token = token;
+
+	if let Some((password, token)) = replacing {
+		row.next_sealed_password = Some(password);
+		row.next_sealed_token = Some(token);
+	}
+
+	row.organization_id = keys.into;
+	Ok(())
 }
 
 /// A tenant's sealed password and token at one credential version: its
@@ -441,6 +480,7 @@ pub(crate) async fn step(
 			storage_limit_bytes: None,
 			dedicated: false,
 			shard: None,
+			extensions: BTreeSet::new(),
 		}))
 }
 
@@ -630,7 +670,9 @@ pub(crate) async fn for_rollback(
 ) -> rpc::Result<(DatabaseStep, ClusterNotifications, Uuid)> {
 	let unavailable = |why: &str| {
 		rpc::Error::conflict(format!(
-			"rollback_unavailable: #{number} uses hosted notifications, and {why}"
+			"rollback_unavailable: deployment #{number} of `{}` uses hosted notifications, and \
+			 {why}",
+			environment.name
 		))
 	};
 	let Some(row) = for_environment(db, environment.id).await? else {
@@ -782,7 +824,7 @@ pub(crate) async fn credentials(
 	// A row whose owners aren't the release's is never opened for it.
 	if row.organization_id != organization.id || row.cluster_id != cluster || row.removing {
 		return Ok(Err(format!(
-			"`{}`'s notifications aren't on this release's cluster",
+			"the notifications of `{}` aren't on this release's cluster",
 			environment.name
 		)));
 	}

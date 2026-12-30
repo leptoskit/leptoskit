@@ -4,6 +4,7 @@ use leptoskit_native::Element;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::PathData;
 use leptoskit_native::ProgressValue;
+use leptoskit_native::ScrollOffset;
 use leptoskit_native::VectorPath;
 use leptoskit_native::ViewBox;
 use leptoskit_native::components::ActivityIndicator;
@@ -19,6 +20,7 @@ use leptoskit_native::components::RadioGroup;
 use leptoskit_native::components::ScrollView;
 use leptoskit_native::components::Slider;
 use leptoskit_native::components::SliderState;
+use leptoskit_native::components::Status;
 use leptoskit_native::components::Switch;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
@@ -30,6 +32,7 @@ use leptoskit_tui::Key;
 use leptoskit_tui::KeyCode;
 use leptoskit_tui::TuiBackend;
 use leptoskit_tui::TuiColor;
+use leptoskit_yoga::Direction;
 
 /// Renders a tree at a terminal size and returns its rows.
 fn lines(tree: &Element, cols: u16, rows: u16) -> Vec<String> {
@@ -102,10 +105,15 @@ fn boolean_controls_draw_their_states() {
 	let tree = Column()
 		.child(Row().child(Checkbox(true)).child(Text("done")))
 		.child(Row().child(Checkbox(false)).child(Text("todo")))
+		.child(
+			Row()
+				.child(Checkbox(false).indeterminate(true))
+				.child(Text("some")),
+		)
 		.child(Row().child(Switch(true)).child(Text("on")))
 		.child(Row().child(Switch(false)).child(Text("off")));
 
-	insta::assert_snapshot!(lines(&tree, 12, 5).join("\n"));
+	insta::assert_snapshot!(lines(&tree, 12, 6).join("\n"));
 }
 
 #[test]
@@ -124,6 +132,17 @@ fn a_slider_draws_its_track_and_knob() {
 	let row = lines(&Slider(state), 25, 1);
 
 	assert_eq!(row[0].trim(), "────●──────────────────");
+}
+
+#[test]
+fn bars_fill_from_the_right_in_a_right_to_left_language() {
+	let slider = Slider(SliderState::new(0.0, 10.0, 2.0, None).unwrap());
+	let row = lines(&slider.direction(Direction::Rtl), 25, 1);
+	assert_eq!(row[0].trim(), "──────────────────●────");
+
+	let half = LinearProgressIndicator(Progress::Determinate(ProgressValue::new(0.5).unwrap()));
+	let row = lines(&half.direction(Direction::Rtl), 24, 1);
+	assert_eq!(row[0].trim_end(), "░".repeat(11) + &"█".repeat(12));
 }
 
 #[test]
@@ -269,6 +288,19 @@ fn hidden_and_translucent_subtrees_disappear() {
 	let rows = lines(&tree, 20, 3);
 	assert_eq!(rows[0].trim(), "visible");
 	assert_eq!(rows[1], " ".repeat(20));
+}
+
+#[test]
+fn words_for_screen_readers_only_take_no_room() {
+	let tree = Column()
+		.child(Text("before"))
+		.child(Status("3 suggestions").class("sr-only"))
+		.child(Text("after"));
+
+	let rows = lines(&tree, 20, 3);
+	assert_eq!(rows[0].trim(), "before");
+	assert_eq!(rows[1].trim(), "after");
+	assert_eq!(rows[2], " ".repeat(20));
 }
 
 #[test]
@@ -436,4 +468,33 @@ fn escape_sequences_in_widget_text_cannot_reach_the_terminal() {
 		!text.contains("\u{1b}[6n"),
 		"no device query leaves the renderer: {text:?}"
 	);
+}
+
+#[test]
+fn a_scroll_view_shows_the_offset_it_is_given() {
+	let rows = |offset: f32| {
+		ScrollView()
+			.class("h-[32px] w-full")
+			.scroll_offset(ScrollOffset::new(0.0, offset))
+			.children((0..6).map(|row| Text(format!("row {row}")).class("h-[16px] shrink-0")))
+	};
+	let mut surface = surface(&rows(32.0), 10, 2);
+	let shown =
+		|surface: &NativeSurface<TuiBackend>| surface.backend().render(10, 2).to_plain_lines();
+
+	assert_eq!(shown(&surface)[0].trim(), "row 2");
+	surface.set_root(&rows(1_000.0));
+	assert_eq!(shown(&surface)[1].trim(), "row 5");
+}
+
+#[test]
+fn a_right_to_left_strip_shows_its_right_end_first() {
+	let strip = ScrollView()
+		.direction(Direction::Rtl)
+		.class("flex-row w-[80px] h-[16px]")
+		.children(["one", "two", "three"].map(|word| Text(word).class("w-[48px] shrink-0")));
+	let row = &lines(&strip, 10, 1)[0];
+
+	assert!(row.trim_end().ends_with("one"), "{row:?}");
+	assert!(!row.contains("three"), "{row:?}");
 }

@@ -10,12 +10,41 @@ use super::*;
 
 pub(super) async fn run(probe: Client) {
 	let start = || begin(Work::InFlight, true, Online);
+
 	if Client::new("leptoskit.rollout").is_err() {
 		assert_eq!(start().await, Err(Error::Unavailable));
+		assert!(matches!(capture_recovery().await, Err(Error::Unavailable)));
 		probe.call(MethodId(0), b"missing").unwrap().await.unwrap();
+
 		return;
 	}
 
+	match capture_recovery().await {
+		Err(Error::Unavailable) => {
+			probe.call(MethodId(0), b"older").unwrap().await.unwrap();
+
+			return;
+		}
+		Ok(RecoveryCapture::Disabled) => guarded_recovery().await,
+		_ => panic!("expected an explicit disabled reply"),
+	}
+
+	admission(probe).await;
+}
+
+async fn guarded_recovery() {
+	assert!(matches!(capture_recovery().await, Err(Error::Native)));
+	let RecoveryCapture::Captured(receipt) = capture_recovery().await.unwrap() else {
+		panic!("expected a recovery receipt")
+	};
+	assert_eq!(
+		saved_or_recovered_with(receipt, Online).await,
+		Ok(Enabled(None))
+	);
+}
+
+async fn admission(probe: Client) {
+	let start = || begin(Work::InFlight, true, Online);
 	assert_eq!(start().await, Ok(Admission::Disabled));
 	assert_eq!(start().await, Err(Error::Native));
 	assert_eq!(start().await, Err(Error::Unavailable));

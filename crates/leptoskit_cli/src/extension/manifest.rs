@@ -59,7 +59,7 @@ pub fn display_name(input: &ManifestInput<'_>) -> String {
 		.extension
 		.name
 		.clone()
-		.unwrap_or_else(|| input.config.app.name.clone())
+		.unwrap_or_else(|| input.config.display_name().to_owned())
 }
 
 /// The manifest for one browser family.
@@ -166,6 +166,7 @@ fn insert_surfaces(manifest: &mut Map<String, Value>, input: &ManifestInput<'_>,
 				if let Some(open_at_install) = panel.and_then(|page| page.open_at_install) {
 					sidebar.insert("open_at_install".into(), json!(open_at_install));
 				}
+
 				manifest.insert("sidebar_action".into(), Value::Object(sidebar));
 			}
 			Browser::Safari => {}

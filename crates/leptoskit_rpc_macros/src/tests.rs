@@ -889,8 +889,10 @@ mod operations {
 
 		// Every registration is behind the feature.
 		let file: syn::File = syn::parse_str(&server).expect("valid Rust");
+
 		for item in &file.items {
 			let text = quote::ToTokens::to_token_stream(item).to_string();
+
 			if text.contains("inventory") {
 				assert!(text.starts_with("# [cfg (feature = \"server\")]"), "{text}");
 			}

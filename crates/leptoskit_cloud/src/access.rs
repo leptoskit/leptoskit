@@ -5,33 +5,57 @@
 //! Every operation names the permission it needs, and the server decides it
 //! here and nowhere else:
 //!
-//! | Permission            | Level        | owner | admin | developer | billing | viewer | API token        |
-//! | --------------------- | ------------ | :---: | :---: | :-------: | :-----: | :----: | ---------------- |
-//! | `view_organization`   | organisation |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    | any scope        |
-//! | `view_projects`       | project      |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    | any scope        |
-//! | `manage_members`      | organisation |   ✓   |   ✓   |           |         |        | never: a person  |
-//! | `manage_owners`       | organisation |   ✓   |       |           |         |        | never: a person  |
-//! | `manage_tokens`       | organisation |   ✓   |   ✓   |           |         |        | never: a person  |
-//! | `create_project`      | organisation |   ✓   |   ✓   |     ✓     |         |        | `manage`         |
-//! | `manage_environments` | project      |   ✓   |   ✓   |     ✓     |         |        | `manage`         |
-//! | `delete_project`      | project      |   ✓   |   ✓   |           |         |        | `admin`          |
-//! | `delete_environment`  | project      |   ✓   |   ✓   |           |         |        | `admin`          |
-//! | `deploy`              | project      |   ✓   |   ✓   |     ✓     |         |        | `deploy`         |
-//! | `publish`             | project      |   ✓   |   ✓   |     ✓     |         |        | `publish`        |
-//! | `manage_config`       | project      |   ✓   |   ✓   |     ✓     |         |        | `manage`         |
-//! | `view_billing`          | organisation |   ✓   |   ✓   |           |    ✓    |        | `billing`        |
-//! | `manage_billing`        | organisation |   ✓   |       |           |    ✓    |        | never: a person  |
-//! | `manage_crypto_billing` | organisation |   ✓   |       |           |    ✓    |        | `billing`        |
-//! | `view_users`              | project      |   ✓   |   ✓   |     ✓     |         |        | `users`          |
-//! | `manage_users`            | project      |   ✓   |   ✓   |     ✓     |         |        | never: a person  |
-//! | `manage_production_users` | project      |   ✓   |   ✓   |           |         |        | never: a person  |
-//! | `delete_users`            | project      |   ✓   |   ✓   |           |         |        | never: a person  |
+//! | Permission                | Level        | owner | admin | developer | billing | viewer | contributor | API token       |
+//! | ------------------------- | ------------ | :---: | :---: | :-------: | :-----: | :----: | :---------: | --------------- |
+//! | `view_organization`       | organisation |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    |      ✓      | any scope       |
+//! | `view_members`            | organisation |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    |             | any scope       |
+//! | `view_projects`           | project      |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    |             | any scope       |
+//! | `manage_members`          | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
+//! | `manage_owners`           | organisation |   ✓   |       |           |         |        |             | never: a person |
+//! | `manage_tokens`           | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
+//! | `create_project`          | organisation |   ✓   |   ✓   |     ✓     |         |        |             | `manage`        |
+//! | `transfer_project`        | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
+//! | `manage_project_access`   | project      |   ✓   |   ✓   |           |         |        |             | never: a person |
+//! | `manage_environments`     | project      |   ✓   |   ✓   |     ✓     |         |        |             | `manage`        |
+//! | `delete_project`          | project      |   ✓   |   ✓   |           |         |        |             | `admin`         |
+//! | `delete_environment`      | project      |   ✓   |   ✓   |           |         |        |             | `admin`         |
+//! | `deploy`                  | project      |   ✓   |   ✓   |     ✓     |         |        |             | `deploy`        |
+//! | `publish`                 | project      |   ✓   |   ✓   |     ✓     |         |        |             | `publish`       |
+//! | `manage_config`           | project      |   ✓   |   ✓   |     ✓     |         |        |             | `manage`        |
+//! | `view_billing`            | organisation |   ✓   |   ✓   |           |    ✓    |        |             | `billing`       |
+//! | `manage_billing`          | organisation |   ✓   |       |           |    ✓    |        |             | never: a person |
+//! | `manage_crypto_billing`   | organisation |   ✓   |       |           |    ✓    |        |             | `billing`       |
+//! | `view_users`              | project      |   ✓   |   ✓   |     ✓     |         |        |             | `users`         |
+//! | `manage_users`            | project      |   ✓   |   ✓   |     ✓     |         |        |             | never: a person |
+//! | `manage_production_users` | project      |   ✓   |   ✓   |           |         |        |             | never: a person |
+//! | `delete_users`            | project      |   ✓   |   ✓   |           |         |        |             | never: a person |
 //!
-//! A person, signed in themselves or through the CLI, has their role's
+//! # One project at a time
+//!
+//! A role in the organisation reaches every project in it, except a
+//! contributor's, which reaches none. Someone can also have a
+//! [`ProjectRole`] on one project, which adds to their role there:
+//!
+//! | On a project | as an organisation's | may there                                                    |
+//! | ------------ | -------------------- | ------------------------------------------------------------ |
+//! | admin        | owner or admin       | every project-level permission above                         |
+//! | developer    | developer            | what a developer may                                         |
+//! | viewer       | viewer or billing    | `view_projects`                                              |
+//!
+//! The stronger of the two decides, project by project, and nothing takes
+//! away: a role on a project never gives less than the organisation's role
+//! does. So a contributor sees the projects they were given a role on and
+//! no other, a viewer can deploy the one project they're a developer on,
+//! and an owner or admin is an admin of every project. A role on a project
+//! gives nothing at the organisation's level, so a project's admin still
+//! can't transfer it out of the organisation, or invite anyone new.
+//!
+//! A person, signed in themselves or through the CLI, has their roles'
 //! permissions. A token has a permission when one of its scopes grants it
-//! *and* its creator's current role does, so a token never outlives a
+//! *and* its creator's current roles do, so a token never outlives a
 //! demotion. A token bound to one project has no organisation-level
-//! permission except `view_organization`, and sees no other project.
+//! permission except `view_organization` and `view_members`, and sees no
+//! other project.
 //!
 //! Some permissions only a person has, whatever a token's scopes
 //! ([`Permission::requires_person`]): who is in an organisation, with what
@@ -39,6 +63,12 @@
 //! and a token that could hand them out could turn itself into a
 //! membership or a token that outlives its own scopes, expiry, and
 //! revocation.
+//!
+//! A preview (`prepare_preview`, `remove_preview`) is made and removed by
+//! whatever may deploy (`deploy`), since a pipeline does both for each pull
+//! request. Its variables and secrets come from another environment of the
+//! project, never production, and whoever may deploy there can read them
+//! already, by deploying code that does.
 //!
 //! The deletions need the `admin` scope by name: no narrower scope grants
 //! them, which is how "a scope that names them" reads for the six scopes
@@ -108,44 +138,214 @@ pub enum Role {
 	/// Reads everything except secret values.
 	#[db(rename = "viewer")]
 	Viewer,
+	/// Only the projects they're given a [`ProjectRole`] on: they see no
+	/// other project, and not who else is in the organisation.
+	#[db(rename = "contributor")]
+	Contributor,
+}
+
+/// What someone is on one project, beside their [`Role`] in its
+/// organisation. The stronger of the two decides what they may do there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, leptoskit_db::Enum)]
+pub enum ProjectRole {
+	/// Everything in the project, deleting it and choosing who works on it
+	/// included.
+	#[db(rename = "admin")]
+	Admin,
+	/// Ships it and changes its environments and configuration, as an
+	/// organisation's developer does.
+	#[db(rename = "developer")]
+	Developer,
+	/// Reads everything in it except secret values.
+	#[db(rename = "viewer")]
+	Viewer,
+}
+
+impl ProjectRole {
+	/// Every project role, strongest first.
+	pub const ALL: [Self; 3] = [Self::Admin, Self::Developer, Self::Viewer];
+
+	/// The role as a sentence names it: "an admin".
+	#[must_use]
+	pub const fn in_a_sentence(self) -> &'static str {
+		match self {
+			Self::Admin => "an admin",
+			Self::Developer => "a developer",
+			Self::Viewer => "a viewer",
+		}
+	}
+
+	/// Those who have the role, as a sentence names them: "admins".
+	#[must_use]
+	pub const fn plural(self) -> &'static str {
+		match self {
+			Self::Admin => "admins",
+			Self::Developer => "developers",
+			Self::Viewer => "viewers",
+		}
+	}
+
+	/// Whether this role on a project has `permission` there. Never for
+	/// one at the organisation's level.
+	#[must_use]
+	pub const fn allows(self, permission: Permission) -> bool {
+		if !permission.is_project_level() {
+			return false;
+		}
+
+		match self {
+			Self::Admin => true,
+			Self::Developer => !matches!(
+				permission,
+				Permission::ManageProjectAccess
+					| Permission::DeleteProject
+					| Permission::DeleteEnvironment
+					| Permission::ManageProductionUsers
+					| Permission::DeleteUsers
+					| Permission::ManageProductionTestMcp
+					| Permission::UseProductionTestMcp
+			),
+			Self::Viewer => matches!(permission, Permission::ViewProjects),
+		}
+	}
+
+	/// Whether this role gives everything `other` does.
+	#[must_use]
+	pub const fn covers(self, other: Self) -> bool {
+		matches!(
+			(self, other),
+			(Self::Admin, _)
+				| (Self::Developer, Self::Developer | Self::Viewer)
+				| (Self::Viewer, Self::Viewer)
+		)
+	}
+
+	/// The stronger of the two roles, either of which may be missing.
+	#[must_use]
+	pub const fn stronger(one: Option<Self>, other: Option<Self>) -> Option<Self> {
+		match (one, other) {
+			(Some(one), Some(other)) => Some(if one.covers(other) { one } else { other }),
+			(Some(only), None) | (None, Some(only)) => Some(only),
+			(None, None) => None,
+		}
+	}
+}
+
+/// The project roles that [`ProjectRole::allows`] `permission`, as a
+/// sentence lists them: "admins and developers".
+#[must_use]
+pub fn who_may_on_a_project(permission: Permission) -> String {
+	listed(
+		ProjectRole::ALL
+			.into_iter()
+			.filter(|role| role.allows(permission))
+			.map(ProjectRole::plural),
+	)
+}
+
+/// The roles that [`Role::allows`] `permission`, as a sentence lists them:
+/// "owners, admins and developers". Derived from the rule, so the words
+/// never drift from it.
+#[must_use]
+pub fn who_may(permission: Permission) -> String {
+	listed(
+		Role::ALL
+			.into_iter()
+			.filter(|role| role.allows(permission))
+			.map(Role::plural),
+	)
+}
+
+/// `roles` as a sentence lists them: "owners, admins and developers".
+fn listed(roles: impl Iterator<Item = &'static str>) -> String {
+	let roles: Vec<&str> = roles.collect();
+
+	match roles.as_slice() {
+		[] => "no one".to_owned(),
+		[one] => (*one).to_owned(),
+		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+	}
 }
 
 impl Role {
 	/// Every role, strongest first.
-	pub const ALL: [Self; 5] = [
+	pub const ALL: [Self; 6] = [
 		Self::Owner,
 		Self::Admin,
 		Self::Developer,
 		Self::Billing,
 		Self::Viewer,
+		Self::Contributor,
 	];
 
+	/// The role as a sentence names it: "a viewer", "an admin". The
+	/// console, the CLI and the server's refusals all say it so.
+	#[must_use]
+	pub const fn in_a_sentence(self) -> &'static str {
+		match self {
+			Self::Owner => "an owner",
+			Self::Admin => "an admin",
+			Self::Developer => "a developer",
+			Self::Billing => "a billing member",
+			Self::Viewer => "a viewer",
+			Self::Contributor => "a contributor",
+		}
+	}
+
+	/// Those who have the role, as a sentence names them: "owners".
+	#[must_use]
+	pub const fn plural(self) -> &'static str {
+		match self {
+			Self::Owner => "owners",
+			Self::Admin => "admins",
+			Self::Developer => "developers",
+			Self::Billing => "billing members",
+			Self::Viewer => "viewers",
+			Self::Contributor => "contributors",
+		}
+	}
+
+	/// What this role is on every project in the organisation, without a
+	/// [`ProjectRole`] of its own there. `None` for a contributor, who only
+	/// reaches the projects they're given.
+	#[must_use]
+	pub const fn in_projects(self) -> Option<ProjectRole> {
+		match self {
+			Self::Owner | Self::Admin => Some(ProjectRole::Admin),
+			Self::Developer => Some(ProjectRole::Developer),
+			Self::Billing | Self::Viewer => Some(ProjectRole::Viewer),
+			Self::Contributor => None,
+		}
+	}
+
 	/// Whether this role has `permission`: the table in the [module
-	/// docs](self).
+	/// docs](self). For a project-level one, on every project in the
+	/// organisation.
 	#[must_use]
 	pub const fn allows(self, permission: Permission) -> bool {
+		if permission.is_project_level() {
+			return match self.in_projects() {
+				Some(role) => role.allows(permission),
+				None => false,
+			};
+		}
+
 		match permission {
-			Permission::ViewOrganization | Permission::ViewProjects => true,
+			Permission::ViewOrganization => true,
+			Permission::ViewMembers => !matches!(self, Self::Contributor),
 			Permission::ManageOwners => matches!(self, Self::Owner),
 			Permission::ViewBilling => matches!(self, Self::Owner | Self::Admin | Self::Billing),
 			Permission::ManageBilling | Permission::ManageCryptoBilling => {
 				matches!(self, Self::Owner | Self::Billing)
 			}
-			Permission::ManageMembers
-			| Permission::ManageTokens
-			| Permission::DeleteProject
-			| Permission::DeleteEnvironment
-			| Permission::ManageProductionUsers
-			| Permission::DeleteUsers => matches!(self, Self::Owner | Self::Admin),
-			Permission::CreateProject
-			| Permission::ManageEnvironments
-			| Permission::Deploy
-			| Permission::Publish
-			| Permission::ManageConfig
-			| Permission::ViewUsers
-			| Permission::ManageUsers => {
+			Permission::CreateProject => {
 				matches!(self, Self::Owner | Self::Admin | Self::Developer)
 			}
+			Permission::ManageMembers | Permission::ManageTokens | Permission::TransferProject => {
+				matches!(self, Self::Owner | Self::Admin)
+			}
+			// Every project-level permission is decided above.
+			_ => false,
 		}
 	}
 
@@ -161,8 +361,8 @@ impl Role {
 
 	/// Whether someone with this role may give a token `scope`: owners any,
 	/// admins all but `billing`, developers what they do day to day, an
-	/// app's users included, and billing and viewers what they can already
-	/// see or pay for.
+	/// app's users and non-production test data included, and billing and
+	/// viewers what they can already see or pay for. A contributor gives none.
 	#[must_use]
 	pub const fn grants(self, scope: TokenScope) -> bool {
 		match self {
@@ -176,10 +376,12 @@ impl Role {
 						| TokenScope::Manage
 						| TokenScope::Publish
 						| TokenScope::Users
+						| TokenScope::TestData
 				)
 			}
 			Self::Billing => matches!(scope, TokenScope::Read | TokenScope::Billing),
 			Self::Viewer => matches!(scope, TokenScope::Read),
+			Self::Contributor => false,
 		}
 	}
 }
@@ -207,11 +409,20 @@ pub enum TokenScope {
 	/// Reading an environment's app's users and organizations. Changing
 	/// them needs a recent sign-in, so it stays a person's.
 	Users,
+	/// Environment-bound Test & Seeding MCP access for one non-production
+	/// (`staging` or `preview`) environment. Grants no control-plane read or
+	/// write permissions outside that environment's Test MCP.
+	TestData,
+	/// Environment-bound Test & Seeding MCP access for one `production`
+	/// environment (bounded Canary Mode or active break-glass window). Grants
+	/// no control-plane read or write permissions outside that environment's
+	/// Test MCP.
+	TestCanary,
 }
 
 impl TokenScope {
 	/// Every scope.
-	pub const ALL: [Self; 7] = [
+	pub const ALL: [Self; 9] = [
 		Self::Read,
 		Self::Deploy,
 		Self::Manage,
@@ -219,6 +430,8 @@ impl TokenScope {
 		Self::Billing,
 		Self::Admin,
 		Self::Users,
+		Self::TestData,
+		Self::TestCanary,
 	];
 
 	/// The scope as the wire spells it.
@@ -232,18 +445,30 @@ impl TokenScope {
 			Self::Billing => "billing",
 			Self::Admin => "admin",
 			Self::Users => "users",
+			Self::TestData => "test_data",
+			Self::TestCanary => "test_canary",
 		}
 	}
 
-	/// Whether this scope grants `permission`: every scope reads, `manage`
+	/// Whether a token carrying this scope must be bound to one specific
+	/// project environment (and grants no general control-plane read access).
+	#[must_use]
+	pub const fn requires_environment(self) -> bool {
+		matches!(self, Self::TestData | Self::TestCanary)
+	}
+
+	/// Whether this scope grants `permission`: standard scopes read, `manage`
 	/// creates and changes projects and environments, `admin` deletes them,
 	/// `billing` reads billing and manages Solana crypto subscriptions,
-	/// `users` reads an app's users, and none grants what only a person may
-	/// do ([`Permission::requires_person`]).
+	/// `users` reads an app's users, `test_data` and `test_canary` grant ONLY
+	/// their respective Test MCP permission (least privilege), and none grants
+	/// what only a person may do ([`Permission::requires_person`]).
 	#[must_use]
 	pub const fn allows(self, permission: Permission) -> bool {
 		match permission {
-			Permission::ViewOrganization | Permission::ViewProjects => true,
+			Permission::ViewOrganization | Permission::ViewMembers | Permission::ViewProjects => {
+				!self.requires_environment()
+			}
 			Permission::CreateProject
 			| Permission::ManageEnvironments
 			| Permission::ManageConfig => {
@@ -258,13 +483,19 @@ impl TokenScope {
 				matches!(self, Self::Billing)
 			}
 			Permission::ViewUsers => matches!(self, Self::Users),
+			Permission::UseTestMcp => matches!(self, Self::TestData),
+			Permission::UseProductionTestMcp => matches!(self, Self::TestCanary),
 			Permission::ManageMembers
 			| Permission::ManageOwners
 			| Permission::ManageTokens
+			| Permission::ManageProjectAccess
+			| Permission::TransferProject
 			| Permission::ManageBilling
 			| Permission::ManageUsers
 			| Permission::ManageProductionUsers
-			| Permission::DeleteUsers => false,
+			| Permission::DeleteUsers
+			| Permission::ManageTestMcp
+			| Permission::ManageProductionTestMcp => false,
 		}
 	}
 }
@@ -278,8 +509,10 @@ impl std::fmt::Display for TokenScope {
 /// One thing an operation needs the caller to be allowed to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Permission {
-	/// See the organisation and who is in it.
+	/// See the organisation, and the projects in it one can see.
 	ViewOrganization,
+	/// See who is in the organisation, with what role.
+	ViewMembers,
 	/// See projects and their environments.
 	ViewProjects,
 	/// Invite people, list and revoke invitations, and change or remove
@@ -290,8 +523,12 @@ pub enum Permission {
 	ManageOwners,
 	/// List, create, and revoke API tokens.
 	ManageTokens,
-	/// Create a project.
+	/// Create a project, or bring one in from another organisation.
 	CreateProject,
+	/// Transfer a project to another organisation.
+	TransferProject,
+	/// Say who works on a project, and with what [`ProjectRole`].
+	ManageProjectAccess,
 	/// Create environments and change their scale.
 	ManageEnvironments,
 	/// Delete a project, with every environment in it.
@@ -322,17 +559,30 @@ pub enum Permission {
 	ManageProductionUsers,
 	/// Delete one of an environment's users or organizations.
 	DeleteUsers,
+	/// Enable, disable, or mint tokens for Test & Seeding MCP on non-production
+	/// environments.
+	ManageTestMcp,
+	/// Configure break-glass windows, Canary Mode, or mint `test_canary` tokens
+	/// on `production` environments.
+	ManageProductionTestMcp,
+	/// Invoke Test & Seeding MCP tools on a non-production environment.
+	UseTestMcp,
+	/// Invoke Test & Seeding MCP tools on a `production` environment.
+	UseProductionTestMcp,
 }
 
 impl Permission {
 	/// Every permission.
-	pub const ALL: [Self; 19] = [
+	pub const ALL: [Self; 26] = [
 		Self::ViewOrganization,
+		Self::ViewMembers,
 		Self::ViewProjects,
 		Self::ManageMembers,
 		Self::ManageOwners,
 		Self::ManageTokens,
 		Self::CreateProject,
+		Self::TransferProject,
+		Self::ManageProjectAccess,
 		Self::ManageEnvironments,
 		Self::DeleteProject,
 		Self::DeleteEnvironment,
@@ -346,6 +596,10 @@ impl Permission {
 		Self::ManageUsers,
 		Self::ManageProductionUsers,
 		Self::DeleteUsers,
+		Self::ManageTestMcp,
+		Self::ManageProductionTestMcp,
+		Self::UseTestMcp,
+		Self::UseProductionTestMcp,
 	];
 
 	/// The permission's name, as errors and the docs spell it.
@@ -353,11 +607,14 @@ impl Permission {
 	pub const fn name(self) -> &'static str {
 		match self {
 			Self::ViewOrganization => "view_organization",
+			Self::ViewMembers => "view_members",
 			Self::ViewProjects => "view_projects",
 			Self::ManageMembers => "manage_members",
 			Self::ManageOwners => "manage_owners",
 			Self::ManageTokens => "manage_tokens",
 			Self::CreateProject => "create_project",
+			Self::TransferProject => "transfer_project",
+			Self::ManageProjectAccess => "manage_project_access",
 			Self::ManageEnvironments => "manage_environments",
 			Self::DeleteProject => "delete_project",
 			Self::DeleteEnvironment => "delete_environment",
@@ -371,17 +628,22 @@ impl Permission {
 			Self::ManageUsers => "manage_users",
 			Self::ManageProductionUsers => "manage_production_users",
 			Self::DeleteUsers => "delete_users",
+			Self::ManageTestMcp => "manage_test_mcp",
+			Self::ManageProductionTestMcp => "manage_production_test_mcp",
+			Self::UseTestMcp => "use_test_mcp",
+			Self::UseProductionTestMcp => "use_production_test_mcp",
 		}
 	}
 
 	/// Whether only a person may have this permission, signed in themselves
 	/// or through the CLI: never an API token, whatever its scopes. Who is
-	/// in an organisation, with what role, and which tokens act in it are
-	/// the authority to act there. A token that could invite someone,
+	/// in an organisation, with what role there and on its projects, which
+	/// tokens act in it, and which organisation a project is in are the
+	/// authority to act there. A token that could invite someone,
 	/// change a role, or make a token could turn itself into a membership
 	/// or a credential that outlives its own scopes, expiry, and
 	/// revocation, so only people hand those out. Changing an app's users
-	/// is a person's too, since it needs a recent sign-in.
+	/// or Test MCP policy is a person's too.
 	#[must_use]
 	pub const fn requires_person(self) -> bool {
 		matches!(
@@ -389,10 +651,14 @@ impl Permission {
 			Self::ManageMembers
 				| Self::ManageOwners
 				| Self::ManageTokens
+				| Self::TransferProject
+				| Self::ManageProjectAccess
 				| Self::ManageBilling
 				| Self::ManageUsers
 				| Self::ManageProductionUsers
 				| Self::DeleteUsers
+				| Self::ManageTestMcp
+				| Self::ManageProductionTestMcp
 		)
 	}
 
@@ -404,6 +670,7 @@ impl Permission {
 		matches!(
 			self,
 			Self::ViewProjects
+				| Self::ManageProjectAccess
 				| Self::ManageEnvironments
 				| Self::DeleteProject
 				| Self::DeleteEnvironment
@@ -414,14 +681,26 @@ impl Permission {
 				| Self::ManageUsers
 				| Self::ManageProductionUsers
 				| Self::DeleteUsers
+				| Self::ManageTestMcp
+				| Self::ManageProductionTestMcp
+				| Self::UseTestMcp
+				| Self::UseProductionTestMcp
 		)
 	}
 
 	/// Whether a token bound to one project may have this permission: the
-	/// project-level ones, and seeing the organisation it belongs to.
+	/// project-level ones, and seeing the organisation it belongs to and
+	/// who is in it.
 	#[must_use]
 	pub const fn reaches_project_tokens(self) -> bool {
-		self.is_project_level() || matches!(self, Self::ViewOrganization)
+		self.is_project_level() || matches!(self, Self::ViewOrganization | Self::ViewMembers)
+	}
+
+	/// Whether a token bound to one environment may have this permission:
+	/// only invoking that environment's Test & Seeding MCP.
+	#[must_use]
+	pub const fn reaches_environment_tokens(self) -> bool {
+		matches!(self, Self::UseTestMcp | Self::UseProductionTestMcp)
 	}
 }
 
@@ -433,6 +712,9 @@ pub enum Requirement {
 	/// A person, never a token: creating an organisation and accepting an
 	/// invitation act for someone, not for an organisation.
 	Person,
+	/// A person, or a token with a scope that gives `permission`. It reaches
+	/// no organisation, so nobody's role comes into it.
+	Scope(Permission),
 	/// `permission` in the organisation the arguments name.
 	Organization(Permission),
 	/// `permission` in the project the arguments name.
@@ -471,8 +753,16 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		Requirement::Organization(Permission::ManageOwners),
 	),
 	(
+		"set_organization_picture",
+		Requirement::Organization(Permission::ManageOwners),
+	),
+	(
+		"remove_organization_picture",
+		Requirement::Organization(Permission::ManageOwners),
+	),
+	(
 		"members",
-		Requirement::Organization(Permission::ViewOrganization),
+		Requirement::Organization(Permission::ViewMembers),
 	),
 	(
 		"invite_member",
@@ -523,6 +813,38 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		Requirement::Project(Permission::DeleteProject),
 	),
 	(
+		"transfer_project",
+		Requirement::Project(Permission::TransferProject),
+	),
+	(
+		"project_access",
+		Requirement::Project(Permission::ManageProjectAccess),
+	),
+	(
+		"organization_access",
+		Requirement::Organization(Permission::ManageMembers),
+	),
+	(
+		"set_project_access",
+		Requirement::Project(Permission::ManageProjectAccess),
+	),
+	(
+		"remove_project_access",
+		Requirement::Project(Permission::ManageProjectAccess),
+	),
+	(
+		"set_project_picture",
+		Requirement::Project(Permission::ManageEnvironments),
+	),
+	(
+		"remove_project_picture",
+		Requirement::Project(Permission::ManageEnvironments),
+	),
+	(
+		"suggest_project_picture",
+		Requirement::Project(Permission::Deploy),
+	),
+	(
 		"environments",
 		Requirement::Project(Permission::ViewProjects),
 	),
@@ -538,6 +860,8 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		"delete_environment",
 		Requirement::Project(Permission::DeleteEnvironment),
 	),
+	("prepare_preview", Requirement::Project(Permission::Deploy)),
+	("remove_preview", Requirement::Project(Permission::Deploy)),
 	(
 		"environment_status",
 		Requirement::Project(Permission::ViewProjects),
@@ -557,6 +881,46 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	(
 		"publication_log",
 		Requirement::Project(Permission::ViewProjects),
+	),
+	(
+		"begin_update_upload",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"publish_codepush_release",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"codepush_releases",
+		Requirement::Project(Permission::ViewProjects),
+	),
+	(
+		"prune_codepush_releases",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"publish_native_release",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"set_native_release_rollout",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"native_releases",
+		Requirement::Project(Permission::ViewProjects),
+	),
+	(
+		"update_retention",
+		Requirement::Project(Permission::ViewProjects),
+	),
+	(
+		"set_update_retention",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"prune_native_releases",
+		Requirement::Project(Permission::Publish),
 	),
 	(
 		"preview_release",
@@ -628,11 +992,26 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		"detach_domain",
 		Requirement::Project(Permission::ManageConfig),
 	),
+	(
+		"test_mcp_policy",
+		Requirement::Project(Permission::ViewProjects),
+	),
+	(
+		"configure_test_mcp",
+		Requirement::Project(Permission::ManageTestMcp),
+	),
+	(
+		"create_test_mcp_token",
+		Requirement::Project(Permission::ManageTestMcp),
+	),
 	("plans", Requirement::SignedIn),
+	("share_review", Requirement::Scope(Permission::Deploy)),
+	("open_review", Requirement::Person),
+	("admit_reviewer", Requirement::Scope(Permission::Deploy)),
 	("usage", Requirement::Organization(Permission::ViewBilling)),
 	(
 		"estimate",
-		Requirement::Organization(Permission::ViewProjects),
+		Requirement::Organization(Permission::ViewOrganization),
 	),
 	(
 		"set_spend_cap",
@@ -670,6 +1049,8 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("claim", Requirement::Worker),
 	("renew", Requirement::Worker),
 	("append_log", Requirement::Worker),
+	("begin_image_upload", Requirement::Worker),
+	("complete_image_upload", Requirement::Worker),
 	("finish", Requirement::Worker),
 	("report_status", Requirement::Worker),
 	("report_status_batch", Requirement::Worker),
@@ -713,7 +1094,7 @@ pub fn requirement(name: &str) -> Option<Requirement> {
 
 /// Organisation slugs the console's own routes use, so `/<org>` can never
 /// shadow one: `/sign-in`, `/device`, `/welcome`, and the rest.
-pub const RESERVED_ORGANIZATION_SLUGS: [&str; 8] = [
+pub const RESERVED_ORGANIZATION_SLUGS: [&str; 9] = [
 	"sign-in",
 	"device",
 	"welcome",
@@ -722,6 +1103,7 @@ pub const RESERVED_ORGANIZATION_SLUGS: [&str; 8] = [
 	"account",
 	"organizations",
 	"operator",
+	"review",
 ];
 
 /// Project slugs the console's `/<org>/…` routes use.
@@ -738,45 +1120,85 @@ mod tests {
 
 	#[test]
 	fn the_table_is_the_module_docs() {
-		let expected: [(Permission, [bool; 5]); 19] = [
-			(Permission::ViewOrganization, [true, true, true, true, true]),
-			(Permission::ViewProjects, [true, true, true, true, true]),
-			(Permission::ManageMembers, [true, true, false, false, false]),
-			(Permission::ManageOwners, [true, false, false, false, false]),
-			(Permission::ManageTokens, [true, true, false, false, false]),
-			(Permission::CreateProject, [true, true, true, false, false]),
-			(
-				Permission::ManageEnvironments,
-				[true, true, true, false, false],
-			),
-			(Permission::DeleteProject, [true, true, false, false, false]),
-			(
-				Permission::DeleteEnvironment,
-				[true, true, false, false, false],
-			),
-			(Permission::Deploy, [true, true, true, false, false]),
-			(Permission::Publish, [true, true, true, false, false]),
-			(Permission::ManageConfig, [true, true, true, false, false]),
-			(Permission::ViewBilling, [true, true, false, true, false]),
-			(Permission::ManageBilling, [true, false, false, true, false]),
-			(
-				Permission::ManageCryptoBilling,
-				[true, false, false, true, false],
-			),
-			(Permission::ViewUsers, [true, true, true, false, false]),
-			(Permission::ManageUsers, [true, true, true, false, false]),
-			(
-				Permission::ManageProductionUsers,
-				[true, true, false, false, false],
-			),
-			(Permission::DeleteUsers, [true, true, false, false, false]),
+		// Owner, admin, developer, billing, viewer, contributor.
+		let expected: [(Permission, &str); 26] = [
+			(Permission::ViewOrganization, "✓✓✓✓✓✓"),
+			(Permission::ViewMembers, "✓✓✓✓✓·"),
+			(Permission::ViewProjects, "✓✓✓✓✓·"),
+			(Permission::ManageMembers, "✓✓····"),
+			(Permission::ManageOwners, "✓·····"),
+			(Permission::ManageTokens, "✓✓····"),
+			(Permission::CreateProject, "✓✓✓···"),
+			(Permission::TransferProject, "✓✓····"),
+			(Permission::ManageProjectAccess, "✓✓····"),
+			(Permission::ManageEnvironments, "✓✓✓···"),
+			(Permission::DeleteProject, "✓✓····"),
+			(Permission::DeleteEnvironment, "✓✓····"),
+			(Permission::Deploy, "✓✓✓···"),
+			(Permission::Publish, "✓✓✓···"),
+			(Permission::ManageConfig, "✓✓✓···"),
+			(Permission::ViewBilling, "✓✓·✓··"),
+			(Permission::ManageBilling, "✓··✓··"),
+			(Permission::ManageCryptoBilling, "✓··✓··"),
+			(Permission::ViewUsers, "✓✓✓···"),
+			(Permission::ManageUsers, "✓✓✓···"),
+			(Permission::ManageProductionUsers, "✓✓····"),
+			(Permission::DeleteUsers, "✓✓····"),
+			(Permission::ManageTestMcp, "✓✓✓···"),
+			(Permission::ManageProductionTestMcp, "✓✓····"),
+			(Permission::UseTestMcp, "✓✓✓···"),
+			(Permission::UseProductionTestMcp, "✓✓····"),
 		];
+		assert_eq!(expected.map(|(permission, _)| permission), Permission::ALL);
 
-		for (permission, roles) in expected {
-			for (role, allowed) in Role::ALL.into_iter().zip(roles) {
-				assert_eq!(role.allows(permission), allowed, "{role} {permission:?}");
+		for (permission, marks) in expected {
+			let roles: String = Role::ALL
+				.into_iter()
+				.map(|role| if role.allows(permission) { '✓' } else { '·' })
+				.collect();
+			assert_eq!(roles, marks, "{permission:?}");
+		}
+	}
+
+	#[test]
+	fn a_role_on_a_project_gives_what_the_same_role_gives_everywhere() {
+		for permission in Permission::ALL {
+			for (on_a_project, everywhere) in [
+				(ProjectRole::Admin, Role::Admin),
+				(ProjectRole::Developer, Role::Developer),
+				(ProjectRole::Viewer, Role::Viewer),
+			] {
+				assert_eq!(
+					on_a_project.allows(permission),
+					permission.is_project_level() && everywhere.allows(permission),
+					"{on_a_project} {permission:?}"
+				);
+				assert_eq!(everywhere.in_projects(), Some(on_a_project));
 			}
 		}
+
+		assert_eq!(Role::Owner.in_projects(), Some(ProjectRole::Admin));
+		assert_eq!(Role::Billing.in_projects(), Some(ProjectRole::Viewer));
+		assert_eq!(Role::Contributor.in_projects(), None);
+	}
+
+	#[test]
+	fn the_stronger_project_role_covers_the_other() {
+		for one in ProjectRole::ALL {
+			for other in ProjectRole::ALL {
+				let covers = Permission::ALL
+					.into_iter()
+					.all(|permission| one.allows(permission) || !other.allows(permission));
+				assert_eq!(one.covers(other), covers, "{one} {other}");
+				let stronger = ProjectRole::stronger(Some(one), Some(other)).unwrap();
+				assert!(stronger.covers(one) && stronger.covers(other));
+			}
+
+			assert_eq!(ProjectRole::stronger(Some(one), None), Some(one));
+			assert_eq!(ProjectRole::stronger(None, Some(one)), Some(one));
+		}
+
+		assert_eq!(ProjectRole::stronger(None, None), None);
 	}
 
 	#[test]
@@ -827,6 +1249,33 @@ mod tests {
 		assert!(Role::Developer.grants(TokenScope::Users));
 		assert!(!Role::Billing.grants(TokenScope::Users));
 		assert!(!Role::Viewer.grants(TokenScope::Users));
+		assert!(!Role::Contributor.grants(TokenScope::Read));
+	}
+
+	#[test]
+	fn test_mcp_scopes_are_strictly_least_privilege() {
+		let non_prod: Vec<TokenScope> = TokenScope::ALL
+			.into_iter()
+			.filter(|scope| scope.allows(Permission::UseTestMcp))
+			.collect();
+		assert_eq!(non_prod, [TokenScope::TestData]);
+		let prod: Vec<TokenScope> = TokenScope::ALL
+			.into_iter()
+			.filter(|scope| scope.allows(Permission::UseProductionTestMcp))
+			.collect();
+		assert_eq!(prod, [TokenScope::TestCanary]);
+		assert!(TokenScope::TestData.requires_environment());
+		assert!(TokenScope::TestCanary.requires_environment());
+		assert!(!TokenScope::TestData.allows(Permission::ViewOrganization));
+		assert!(!TokenScope::TestData.allows(Permission::ViewProjects));
+
+		assert!(!TokenScope::TestCanary.allows(Permission::ViewOrganization));
+		assert!(!TokenScope::TestCanary.allows(Permission::UseTestMcp));
+		assert!(Role::Developer.grants(TokenScope::TestData));
+		assert!(!Role::Developer.grants(TokenScope::TestCanary));
+		assert!(Role::Admin.grants(TokenScope::TestCanary));
+		assert!(Role::Owner.grants(TokenScope::TestCanary));
+		assert!(!Role::Viewer.grants(TokenScope::TestData));
 	}
 
 	#[test]
@@ -841,8 +1290,14 @@ mod tests {
 	#[test]
 	fn every_scope_reads_and_none_grants_more_than_its_role_could() {
 		for scope in TokenScope::ALL {
-			assert!(scope.allows(Permission::ViewOrganization));
-			assert!(scope.allows(Permission::ViewProjects));
+			if scope.requires_environment() {
+				assert!(!scope.allows(Permission::ViewOrganization));
+				assert!(!scope.allows(Permission::ViewMembers));
+				assert!(!scope.allows(Permission::ViewProjects));
+			} else {
+				assert!(scope.allows(Permission::ViewOrganization));
+				assert!(scope.allows(Permission::ViewProjects));
+			}
 		}
 
 		// A role may only give scopes whose permissions it has itself, so a
@@ -863,7 +1318,7 @@ mod tests {
 	}
 
 	#[test]
-	fn only_people_manage_members_tokens_and_the_spend_cap() {
+	fn only_people_decide_who_may_act_and_what_may_be_spent() {
 		let person_only: Vec<Permission> = Permission::ALL
 			.into_iter()
 			.filter(|permission| permission.requires_person())
@@ -874,10 +1329,14 @@ mod tests {
 				Permission::ManageMembers,
 				Permission::ManageOwners,
 				Permission::ManageTokens,
+				Permission::TransferProject,
+				Permission::ManageProjectAccess,
 				Permission::ManageBilling,
 				Permission::ManageUsers,
 				Permission::ManageProductionUsers,
 				Permission::DeleteUsers,
+				Permission::ManageTestMcp,
+				Permission::ManageProductionTestMcp,
 			]
 		);
 
@@ -895,8 +1354,9 @@ mod tests {
 				let expected = match giver {
 					Role::Owner => true,
 					Role::Admin => role != Role::Owner,
-					Role::Developer | Role::Billing | Role::Viewer => false,
+					Role::Developer | Role::Billing | Role::Viewer | Role::Contributor => false,
 				};
+
 				assert_eq!(giver.may_give(role), expected, "{giver} {role}");
 			}
 		}
@@ -918,6 +1378,7 @@ mod tests {
 			Some(Requirement::Organization(Permission::ManageMembers))
 		);
 		assert_eq!(requirement("rpc.inbox"), Some(Requirement::Builtin));
+
 		assert_eq!(
 			requirement("deploy"),
 			Some(Requirement::Project(Permission::Deploy))
@@ -930,6 +1391,13 @@ mod tests {
 	#[test]
 	fn roles_and_scopes_spell_themselves_like_the_wire() {
 		for role in Role::ALL {
+			assert_eq!(
+				serde_json::to_string(&role).unwrap(),
+				format!("\"{}\"", role.as_str())
+			);
+		}
+
+		for role in ProjectRole::ALL {
 			assert_eq!(
 				serde_json::to_string(&role).unwrap(),
 				format!("\"{}\"", role.as_str())

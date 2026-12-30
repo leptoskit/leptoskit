@@ -12,9 +12,11 @@
 //! run entering / layout transitions play the springs; others still show the
 //! correct resting phase (compact circle or open pill) without interpolating.
 //!
-//! Drive phase and life timers with [`Toaster::poll`]: pass a monotonic
-//! `Instant` from the host clock or from tests. Auto-dismiss pauses while
-//! [`Toaster::pause`] is held (hover / focus), like Ding.
+//! Drive phase and life timers with [`Toaster::poll_at`], which takes the time
+//! on any clock and says how long to wait until the next call. Where
+//! `Instant::now` works, which is not in an app that runs as Wasm,
+//! [`Toaster::poll`] takes that instead. Auto-dismiss pauses while
+//! [`Toaster::pause_at`] is held (hover / focus), like Ding.
 
 #![allow(non_snake_case)]
 
@@ -33,11 +35,13 @@ use leptoskit_yoga::Dimension;
 use leptoskit_yoga::JustifyContent;
 use leptoskit_yoga::PositionType;
 use leptoskit_yoga::Rect;
+use leptoskit_yoga::Style;
 
 use super::Button;
 use super::Text;
 use super::Vector;
 use super::View;
+use super::labels::component_labels;
 use crate::Color;
 use crate::Element;
 use crate::FontWeight;
@@ -54,6 +58,8 @@ pub const MORPH_SPRING: Spring = Spring::new(340.0, 27.0);
 /// Ding stack spring: tight shuffle with no wobble.
 pub const STACK_SPRING: Spring = Spring::new(400.0, 36.0);
 
+/// The widest a centered toast gets, buttons included.
+const MAX_TOAST_WIDTH: f32 = 600.0;
 /// Compact shape size, matching Ding's `--tst-size`.
 pub const TOAST_SIZE: f32 = 44.0;
 /// Default auto-close when the toast is not sticky.
@@ -62,6 +68,8 @@ pub const DEFAULT_DURATION: Duration = Duration::from_millis(5_000);
 pub const OPEN_DELAY: Duration = Duration::from_millis(450);
 /// Text erase + shrink back to the shape.
 pub const CLOSING_DURATION: Duration = Duration::from_millis(340);
+/// How long the live regions keep the words of a toast that has just come.
+const NEWS_DURATION: Duration = Duration::from_secs(1);
 /// Shape leaves the screen.
 pub const EXIT_DURATION: Duration = Duration::from_millis(220);
 
@@ -399,9 +407,10 @@ pub struct ToasterState {
 	pub toasts: Vec<ToastItem>,
 	/// Stack anchor.
 	pub position: ToastPosition,
-	/// Polite live-region text.
+	/// Polite live-region text. Empty again a second after a toast has come:
+	/// a screen reader has said it by then and finds the words on the toast.
 	pub status: String,
-	/// Assertive live-region text.
+	/// Assertive live-region text, empty again after a second too.
 	pub alert: String,
 }
 
@@ -416,13 +425,25 @@ impl Default for ToasterState {
 	}
 }
 
+/// What one toast waits for, on the clock [`Toaster::poll_at`] is given.
 #[derive(Debug)]
 struct Entry {
-	phase_at: Option<Instant>,
-	life_started: Option<Instant>,
+	phase_at: Option<Duration>,
+	life_started: Option<Duration>,
 	remaining: Duration,
 	base: Duration,
 	paused: bool,
+}
+
+impl Entry {
+	/// When the toast changes next, if a poll has set that.
+	fn due(&self) -> Option<Duration> {
+		self.phase_at.or_else(|| {
+			let started = self.life_started.filter(|_| !self.paused)?;
+
+			Some(started.saturating_add(self.remaining))
+		})
+	}
 }
 
 /// Ding-style toaster: one live toast that morphs, with timed phases.
@@ -436,6 +457,11 @@ pub struct Toaster {
 	owner: HashMap<String, String>,
 	counter: u64,
 	announce_flip: bool,
+	/// When the live regions lose their words, once a poll has set it.
+	news_until: Option<Duration>,
+	/// The first instant [`Self::poll`] or [`Self::pause`] was given, which is
+	/// zero on the clock they pass on.
+	epoch: Option<Instant>,
 }
 
 impl Default for Toaster {
@@ -455,6 +481,8 @@ impl Toaster {
 			owner: HashMap::new(),
 			counter: 0,
 			announce_flip: false,
+			news_until: None,
+			epoch: None,
 		}
 	}
 
@@ -676,13 +704,21 @@ impl Toaster {
 		}
 	}
 
-	/// Pauses auto-dismiss for one toast, or every toast when `id` is `None`.
+	/// Pauses auto-dismiss as [`Self::pause_at`] does, for a host that drives
+	/// the toasts with [`Self::poll`].
 	pub fn pause(&mut self, id: Option<&str>, now: Instant) {
+		let now = self.since_epoch(now);
+		self.pause_at(id, now);
+	}
+
+	/// Pauses auto-dismiss for one toast, or every toast when `id` is `None`.
+	/// `now` is on the clock that [`Self::poll_at`] is given.
+	pub fn pause_at(&mut self, id: Option<&str>, now: Duration) {
 		let Some(id) = id else {
 			let ids: Vec<_> = self.entries.keys().cloned().collect();
 
 			for id in ids {
-				self.pause(Some(&id), now);
+				self.pause_at(Some(&id), now);
 			}
 
 			return;
@@ -699,12 +735,16 @@ impl Toaster {
 		entry.paused = true;
 
 		if let Some(started) = entry.life_started.take() {
-			let elapsed = now.saturating_duration_since(started);
-			entry.remaining = entry.remaining.saturating_sub(elapsed);
+			let elapsed = now.saturating_sub(started);
+			// Zero would keep the toast for good.
+			entry.remaining = entry
+				.remaining
+				.saturating_sub(elapsed)
+				.max(Duration::from_millis(1));
 		}
 	}
 
-	/// Resumes auto-dismiss after [`Self::pause`].
+	/// Resumes auto-dismiss after [`Self::pause_at`].
 	pub fn resume(&mut self, id: Option<&str>) {
 		let Some(id) = id else {
 			let ids: Vec<_> = self.entries.keys().cloned().collect();
@@ -722,11 +762,22 @@ impl Toaster {
 		}
 	}
 
-	/// Advances phase and life timers. Call from the host clock or tests.
+	/// Advances the toasts as [`Self::poll_at`] does, by the system's clock.
 	///
-	/// `now` should be monotonic. Phase deadlines are absolute instants
-	/// recorded on the first poll after a phase change.
-	pub fn poll(&mut self, now: Instant) {
+	/// `Instant::now` panics in an app that runs as Wasm, which is every web
+	/// app and every generated native app. Those call [`Self::poll_at`].
+	pub fn poll(&mut self, now: Instant) -> Option<Duration> {
+		let now = self.since_epoch(now);
+		self.poll_at(now)
+	}
+
+	/// Advances phase and life timers to `now`, the time on any clock that only
+	/// goes forward. Use the same clock for every call.
+	///
+	/// Returns how long to wait before the next call, or `None` when nothing
+	/// changes until a toast is shown, updated, resumed or dismissed. Call it
+	/// after each of these too.
+	pub fn poll_at(&mut self, now: Duration) -> Option<Duration> {
 		let ids: Vec<_> = self
 			.state
 			.toasts
@@ -735,13 +786,32 @@ impl Toaster {
 			.collect();
 
 		for id in ids {
-			self.poll_one(&id, now);
+			while self.poll_one(&id, now) {}
 		}
+
+		if !(self.state.status.is_empty() && self.state.alert.is_empty())
+			&& now >= *self.news_until.get_or_insert(now + NEWS_DURATION)
+		{
+			self.forget_news();
+		}
+
+		self.entries
+			.values()
+			.filter_map(Entry::due)
+			.chain(self.news_until)
+			.min()
+			.map(|due| due.saturating_sub(now))
 	}
 
-	fn poll_one(&mut self, id: &str, now: Instant) {
+	fn since_epoch(&mut self, now: Instant) -> Duration {
+		now.saturating_duration_since(*self.epoch.get_or_insert(now))
+	}
+
+	/// Whether this moved the toast into another phase, whose own time starts
+	/// with the next call.
+	fn poll_one(&mut self, id: &str, now: Duration) -> bool {
 		let Some(phase) = self.find(id).map(|toast| toast.phase) else {
-			return;
+			return false;
 		};
 		let mut open_due = false;
 		let mut close_due = false;
@@ -750,7 +820,7 @@ impl Toaster {
 
 		{
 			let Some(entry) = self.entries.get_mut(id) else {
-				return;
+				return false;
 			};
 
 			match phase {
@@ -765,7 +835,7 @@ impl Toaster {
 					if !entry.paused && !entry.remaining.is_zero() {
 						let started = *entry.life_started.get_or_insert(now);
 
-						if now.saturating_duration_since(started) >= entry.remaining {
+						if now.saturating_sub(started) >= entry.remaining {
 							entry.life_started = None;
 							life_due = true;
 						}
@@ -802,6 +872,8 @@ impl Toaster {
 		if exit_due {
 			self.forget(id);
 		}
+
+		open_due || life_due || close_due
 	}
 
 	fn bump(&mut self, id: &str) {
@@ -924,6 +996,16 @@ impl Toaster {
 		} else {
 			self.state.status = text;
 		}
+
+		self.news_until = None;
+	}
+
+	/// Empties the live regions. A screen reader that goes through the page
+	/// would find a toast's words twice, and still once it is gone.
+	fn forget_news(&mut self) {
+		self.state.status.clear();
+		self.state.alert.clear();
+		self.news_until = None;
 	}
 
 	fn forget(&mut self, id: &str) {
@@ -931,6 +1013,11 @@ impl Toaster {
 		self.owner.remove(id);
 		self.live.retain(|_, live| live != id);
 		self.state.toasts.retain(|toast| toast.id != id);
+
+		// The app may poll no longer without a toast.
+		if self.state.toasts.is_empty() {
+			self.forget_news();
+		}
 	}
 
 	fn resolve(&self, id: &str) -> String {
@@ -1036,11 +1123,14 @@ pub fn Toast(
 		18.0
 	};
 
+	// The viewport's live regions say what it shows. As one of them itself, it
+	// would be said twice.
 	let mut pill = View()
-		.role(Role::Status)
 		.test_id(format!("toast-{}", item.id))
 		.background(Color::rgba(255, 255, 255, 255))
 		.color(Color::rgba(0x0f, 0x0f, 0x13, 255))
+		// White on a white page, it would only be words over other words.
+		.border(1.0, Color::rgba(0x0f, 0x0f, 0x13, 56))
 		.corner_radius(TOAST_SIZE / 2.0)
 		.layout_transition(Curve::spring(MORPH_SPRING))
 		.transition(Transition::spring(MORPH_SPRING))
@@ -1088,6 +1178,9 @@ pub fn Toast(
 				style.flex_direction = leptoskit_yoga::FlexDirection::Row;
 				style.align_items = BoxAlign::Center;
 				style.flex_wrap = leptoskit_yoga::FlexWrap::Wrap;
+				// Words that don't fit on a phone go on a second line.
+				style.flex_shrink = 1.0;
+				style.min_width = Dimension::Points(0.0);
 				style.gap = Rect::all_edges(
 					Dimension::Points(0.0),
 					Dimension::Points(8.0),
@@ -1187,7 +1280,7 @@ pub fn Toast(
 			let on_dismiss = Arc::clone(&on_dismiss);
 			body = body.child(
 				Button("×")
-					.accessibility_label("Dismiss notification")
+					.accessibility_label(component_labels().dismiss_notification)
 					.class("w-[30px] h-[30px] rounded-full")
 					.corner_radius(15.0)
 					.on_press(move || on_dismiss()),
@@ -1215,7 +1308,7 @@ pub fn Toast(
 					.background(item.kind.accent())
 					.with_style(move |style| {
 						style.height = Dimension::Points(3.0);
-						style.width = Dimension::Percent((progress * 100.0).clamp(0.0, 100.0));
+						style.width = Dimension::Percent(progress.clamp(0.0, 1.0));
 					}),
 			);
 		pill = pill.child(bar);
@@ -1224,10 +1317,66 @@ pub fn Toast(
 	pill
 }
 
+/// Insets that hold a box `edge` from the top or bottom, whichever the toasts
+/// are at.
+fn edge_inset(position: ToastPosition, edge: f32, left: f32, right: f32) -> Rect<Dimension> {
+	let (top, bottom) = if position.is_top() {
+		(Dimension::Points(edge), Dimension::Auto)
+	} else {
+		(Dimension::Auto, Dimension::Points(edge))
+	};
+
+	Rect::all_edges(
+		top,
+		Dimension::Points(right),
+		bottom,
+		Dimension::Points(left),
+	)
+}
+
+/// Puts the viewport where the toasts go and makes it no larger than they are:
+/// whatever it covers can't be pressed, nor found by touch with a screen
+/// reader.
+fn place_viewport(style: &mut Style, position: ToastPosition, empty: bool) {
+	style.position = PositionType::Absolute;
+	// A screen reader passes over a live region that is nowhere on the screen.
+	style.min_width = Dimension::Points(1.0);
+	style.min_height = Dimension::Points(1.0);
+
+	if empty {
+		style.inset = edge_inset(position, 0.0, 0.0, 0.0);
+		style.inset.right = Dimension::Auto;
+
+		return;
+	}
+
+	style.inset = edge_inset(position, 16.0, 16.0, 16.0);
+	style.max_width = Dimension::Percent(0.9);
+
+	match position {
+		// An app's own box around it can lay out in any direction, so the
+		// margins center it.
+		ToastPosition::TopCenter | ToastPosition::BottomCenter => {
+			style.max_width = Dimension::Points(MAX_TOAST_WIDTH);
+			style.margin.left = Dimension::Auto;
+			style.margin.right = Dimension::Auto;
+		}
+		ToastPosition::TopLeft | ToastPosition::BottomLeft => {
+			style.inset.right = Dimension::Auto;
+		}
+		ToastPosition::TopRight | ToastPosition::BottomRight => {
+			style.inset.left = Dimension::Auto;
+		}
+	}
+}
+
 /// Toast viewport: live regions plus the stacked pills.
 ///
 /// Place once near the root. Rebuild when [`Toaster::state`] changes after
 /// `show` / `poll` / `dismiss`. Stack index `0` is the newest toast.
+///
+/// It takes no more of the page than its toasts do, so the rest can still be
+/// pressed.
 #[allow(
 	clippy::needless_pass_by_value,
 	reason = "Arc callbacks are cloned per toast slot"
@@ -1241,27 +1390,21 @@ pub fn ToastViewport(
 	let position = state.position;
 	let mut viewport = View()
 		.role(Role::Region)
-		.accessibility_label("Notifications")
+		.accessibility_label(component_labels().notifications)
 		.test_id("toast-viewport")
-		.with_style(|style| {
-			style.position = PositionType::Absolute;
-			style.inset = Rect::all_edges(
-				Dimension::Points(0.0),
-				Dimension::Points(0.0),
-				Dimension::Points(0.0),
-				Dimension::Points(0.0),
-			);
-		});
+		.with_style(|style| place_viewport(style, position, state.toasts.is_empty()));
 
 	viewport = viewport.child(
 		View()
 			.role(Role::Status)
+			.class("sr-only")
 			.test_id("toast-live-status")
 			.child(Text(state.status.clone())),
 	);
 	viewport = viewport.child(
 		View()
 			.role(Role::Alert)
+			.class("sr-only")
 			.test_id("toast-live-alert")
 			.child(Text(state.alert.clone())),
 	);
@@ -1270,12 +1413,11 @@ pub fn ToastViewport(
 
 	for (index, item) in state.toasts.iter().enumerate() {
 		let stack_i = count - 1 - index;
-		let offset = stack_i as f32 * 10.0;
 		let id = item.id.clone();
 		let dismiss = Arc::clone(&on_dismiss);
 		let act = Arc::clone(&on_action);
 		let toast_id = id.clone();
-		let mut slot = Toast(
+		let toast = Toast(
 			item,
 			position,
 			Arc::new(move || dismiss(id.clone())),
@@ -1283,42 +1425,21 @@ pub fn ToastViewport(
 		)
 		.layout_transition(Curve::spring(STACK_SPRING))
 		.transition(Transition::spring(STACK_SPRING));
-
-		slot = slot.with_style(move |style| {
-			style.position = PositionType::Absolute;
-			let pad = Dimension::Points(16.0);
-			let stack = Dimension::Points(16.0 + offset);
-			style.inset = match position {
-				ToastPosition::TopCenter => {
-					Rect::all_edges(stack, Dimension::Auto, Dimension::Auto, Dimension::Auto)
-				}
-				ToastPosition::BottomCenter => {
-					Rect::all_edges(Dimension::Auto, Dimension::Auto, stack, Dimension::Auto)
-				}
-				ToastPosition::TopLeft => {
-					Rect::all_edges(stack, Dimension::Auto, Dimension::Auto, pad)
-				}
-				ToastPosition::TopRight => {
-					Rect::all_edges(stack, pad, Dimension::Auto, Dimension::Auto)
-				}
-				ToastPosition::BottomLeft => {
-					Rect::all_edges(Dimension::Auto, Dimension::Auto, stack, pad)
-				}
-				ToastPosition::BottomRight => {
-					Rect::all_edges(Dimension::Auto, pad, stack, Dimension::Auto)
-				}
+		let slot = View().with_style(|style| {
+			style.align_items = match position {
+				ToastPosition::TopCenter | ToastPosition::BottomCenter => BoxAlign::Center,
+				ToastPosition::TopLeft | ToastPosition::BottomLeft => BoxAlign::FlexStart,
+				ToastPosition::TopRight | ToastPosition::BottomRight => BoxAlign::FlexEnd,
 			};
-			if position.is_centered() {
-				style.align_self = BoxAlign::Center;
-				style.margin = Rect::all_edges(
-					Dimension::Points(0.0),
-					Dimension::Auto,
-					Dimension::Points(0.0),
-					Dimension::Auto,
-				);
+
+			// The newest toast makes the viewport as large as it is, and the
+			// others peek out from behind it.
+			if stack_i > 0 {
+				style.position = PositionType::Absolute;
+				style.inset = edge_inset(position, stack_i as f32 * 10.0, 0.0, 0.0);
 			}
 		});
-		viewport = viewport.child(slot);
+		viewport = viewport.child(slot.child(toast));
 	}
 
 	viewport
@@ -1378,6 +1499,65 @@ mod tests {
 		toaster.poll(start + OPEN_DELAY + DEFAULT_DURATION + CLOSING_DURATION); // arm exit
 		toaster.poll(start + OPEN_DELAY + DEFAULT_DURATION + CLOSING_DURATION + EXIT_DURATION);
 		assert_eq!(toaster.state().toasts.len(), 0);
+	}
+
+	/// An app that runs as Wasm has no `Instant`, and one that sleeps between
+	/// two polls has to know for how long.
+	#[test]
+	fn a_poll_on_any_clock_says_when_the_next_is_due() {
+		let mut toaster = Toaster::new();
+		let mut now = Duration::from_secs(1_787_000_000);
+		assert_eq!(toaster.poll_at(now), None);
+
+		toaster.success("Saved", ToastOptions::new());
+		let mut seen = Vec::new();
+
+		while let Some(wait) = toaster.poll_at(now) {
+			let phase = toaster.state().toasts[0].phase;
+			let news = !toaster.state().status.is_empty();
+			seen.push((phase, news, wait.as_millis()));
+			now += wait;
+		}
+
+		assert_eq!(
+			seen,
+			[
+				(ToastPhase::Enter, true, 450),
+				(ToastPhase::Open, true, 550),
+				(ToastPhase::Open, false, 4_450),
+				(ToastPhase::Closing, false, 340),
+				(ToastPhase::Exit, false, 220),
+			]
+		);
+		assert!(toaster.state().toasts.is_empty());
+	}
+
+	#[test]
+	fn nothing_is_due_while_a_toast_waits_for_the_user() {
+		let mut toaster = Toaster::new();
+		let now = Duration::from_secs(5);
+		toaster.poll_at(now);
+		toaster.error("Payment failed", ToastOptions::new());
+		toaster.poll_at(now);
+		assert_eq!(toaster.poll_at(now + NEWS_DURATION), None);
+
+		toaster.success("Paid", ToastOptions::new());
+		toaster.poll_at(now + NEWS_DURATION);
+		toaster.pause_at(None, now + NEWS_DURATION);
+		assert_eq!(toaster.poll_at(now + NEWS_DURATION * 2), None);
+		toaster.resume(None);
+		assert_eq!(
+			toaster.poll_at(now + NEWS_DURATION * 9),
+			Some(DEFAULT_DURATION)
+		);
+
+		// A poll that comes late finds the toast's time over.
+		toaster.pause_at(None, now + Duration::from_mins(1));
+		toaster.resume(None);
+		assert_eq!(
+			toaster.poll_at(now + Duration::from_mins(1)),
+			Some(Duration::from_millis(1))
+		);
 	}
 
 	#[test]
@@ -1563,6 +1743,40 @@ mod tests {
 		toaster.error("Boom", ToastOptions::new().description("card declined"));
 		assert!(toaster.state().alert.contains("Boom"));
 		assert!(toaster.state().alert.contains("card declined"));
+		assert_eq!(toaster.state().status, "");
+	}
+
+	#[test]
+	fn the_live_regions_keep_a_toast_s_words_for_a_second() {
+		let mut toaster = Toaster::new();
+		let start = Instant::now();
+		toaster.error("Payment failed", ToastOptions::new());
+		toaster.poll(start);
+		toaster.poll(start + OPEN_DELAY);
+		assert!(toaster.state().alert.contains("Payment failed"));
+		toaster.poll(start + NEWS_DURATION);
+		assert_eq!(toaster.state().alert, "");
+		assert_eq!(toaster.state().toasts[0].title, "Payment failed");
+
+		// What comes next has its own second.
+		let later = start + Duration::from_secs(10);
+		toaster.info("Trying again", ToastOptions::new());
+		toaster.poll(later);
+		assert!(toaster.state().status.contains("Trying again"));
+		toaster.poll(later + NEWS_DURATION);
+		assert_eq!(toaster.state().status, "");
+	}
+
+	#[test]
+	fn a_toast_that_goes_early_takes_its_words_along() {
+		let mut toaster = Toaster::new();
+		let start = Instant::now();
+		toaster.success("Saved", ToastOptions::new());
+		toaster.poll(start);
+		toaster.dismiss(None, true);
+		toaster.poll(start);
+		toaster.poll(start + EXIT_DURATION);
+		assert!(toaster.state().toasts.is_empty());
 		assert_eq!(toaster.state().status, "");
 	}
 

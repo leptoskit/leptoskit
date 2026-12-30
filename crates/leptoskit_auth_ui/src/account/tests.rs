@@ -5,11 +5,19 @@
 //! The "Confirm it's you" dialog stays in the tree while closed, as a
 //! `Modal` should, so the headless outline lists it; the backends hide it.
 
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::task::Context;
+use std::task::Waker;
+
 use insta::assert_snapshot;
 use leptoskit_auth::ActivityQuery;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::client;
+use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_native::components::Text;
 use leptoskit_query::QueryClient;
@@ -28,14 +36,84 @@ use crate::English;
 use crate::Messages;
 use crate::screens;
 
+thread_local! {
+	static CAPTURED: RefCell<Option<Vec<leptoskit_reactive::PinnedLocalFuture<()>>>> =
+		const { RefCell::new(None) };
+}
+
+/// Captures tasks spawned on this thread so a test can hold a mutation pending
+/// and then poll it to completion.
+struct CaptureTasks;
+
+impl CaptureTasks {
+	fn start() -> Self {
+		CAPTURED.with(|cell| *cell.borrow_mut() = Some(Vec::new()));
+		Self
+	}
+
+	fn poll() {
+		let waker = Waker::noop();
+		let mut cx = Context::from_waker(waker);
+
+		loop {
+			let tasks = CAPTURED.with(|cell| {
+				cell.borrow_mut()
+					.as_mut()
+					.map(std::mem::take)
+					.unwrap_or_default()
+			});
+
+			if tasks.is_empty() {
+				break;
+			}
+
+			let mut pending = Vec::new();
+
+			for mut task in tasks {
+				if task.as_mut().poll(&mut cx).is_pending() {
+					pending.push(task);
+				}
+			}
+
+			if !pending.is_empty() {
+				CAPTURED.with(|cell| {
+					if let Some(slot) = cell.borrow_mut().as_mut() {
+						slot.extend(pending);
+					}
+				});
+				break;
+			}
+		}
+	}
+}
+
+impl Drop for CaptureTasks {
+	fn drop(&mut self) {
+		CAPTURED.with(|cell| *cell.borrow_mut() = None);
+	}
+}
+
 /// An executor that drops what it's given: fetches never run, so the page
-/// draws from the cache the test filled.
+/// draws from the cache the test filled. Tests that opt in via [`CaptureTasks`]
+/// hold spawned tasks and poll them explicitly.
 struct Still;
 
 impl leptoskit_reactive::CustomExecutor for Still {
-	fn spawn(&self, _task: leptoskit_reactive::PinnedFuture<()>) {}
+	fn spawn(&self, task: leptoskit_reactive::PinnedFuture<()>) {
+		CAPTURED.with(|cell| {
+			if let Some(tasks) = cell.borrow_mut().as_mut() {
+				tasks.push(task);
+			}
+		});
+	}
 
-	fn spawn_local(&self, _task: leptoskit_reactive::PinnedLocalFuture<()>) {}
+	fn spawn_local(&self, task: leptoskit_reactive::PinnedLocalFuture<()>) {
+		CAPTURED.with(|cell| {
+			if let Some(tasks) = cell.borrow_mut().as_mut() {
+				tasks.push(task);
+			}
+		});
+	}
 }
 
 fn from<T: serde::de::DeserializeOwned>(value: Value) -> T {
@@ -206,6 +284,7 @@ impl World {
 			])),
 		);
 		cache.set_query_data(&client::merge_offer(), (), from(self.merge.clone()));
+
 		cache.set_query_data(
 			&client::wallet_settings(),
 			(),
@@ -368,7 +447,7 @@ impl Screen {
 			// The tester draws again on `pump`, so drawing tracks nothing.
 			move || drawing.with(|| untrack(|| account().into())),
 			1024.0,
-			2400.0,
+			4800.0,
 		)
 		.expect("the page draws");
 
@@ -394,9 +473,63 @@ impl Screen {
 			.unwrap_or(true)
 	}
 
+	/// Whether the button `name` can't act now: disabled, for want of
+	/// something, or busy, while a change runs. A busy one stays pressable,
+	/// so focus never lands on a control that then goes away.
+	fn waits(&self, name: &str) -> bool {
+		let props = self
+			.tester
+			.find(&Finder::role(NativeKind::Button, name))
+			.unwrap_or_else(|error| panic!("{name}: {error}"))
+			.props;
+		props.enabled == Some(false) || props.aria().busy == Some(true)
+	}
+
+	/// Whether the page says `words`, whichever of their spaces hold them
+	/// together.
+	fn says(&self, words: &str) -> bool {
+		self.tester
+			.semantics()
+			.replace("\\u{a0}", " ")
+			.contains(&format!(" \"{words}\""))
+	}
+
 	fn has(&self, finder: &Finder) -> bool {
 		!self.tester.find_all(finder).is_empty()
 	}
+
+	fn modal_open(&self, name: &str) -> bool {
+		modal_is_open(&self.tester, name)
+	}
+}
+
+fn modal_is_open(tester: &WidgetTester, name: &str) -> bool {
+	tester
+		.find_all(&Finder::role(NativeKind::Modal, name))
+		.into_iter()
+		.any(|modal| {
+			modal
+				.props
+				.overlay
+				.as_ref()
+				.is_some_and(|overlay| overlay.open)
+		})
+}
+
+fn dispatch_modal_dismiss(tester: &WidgetTester) {
+	let surface = tester.surface();
+	let mut stack = vec![surface.root().expect("committed root")];
+
+	while let Some(id) = stack.pop() {
+		if surface.kind(id) == NativeKind::Modal {
+			let _ = surface.dispatch_event(id, &NativeEvent::Dismiss);
+			return;
+		}
+
+		stack.extend(surface.children(id).iter().rev());
+	}
+
+	panic!("modal in tree")
 }
 
 fn refusal(error: &str) -> ErrorResponse {
@@ -439,7 +572,7 @@ fn the_factor_asked_for_first_is_marked_and_can_be_changed() {
 	assert!(!screen.has(&Finder::role(NativeKind::Button, "Ask for a passkey first")));
 	screen.tap(NativeKind::Button, "Ask for the authenticator app first");
 	assert!(
-		!screen.enabled(NativeKind::Button, "Turn off the authenticator app"),
+		screen.waits("Turn off the authenticator app"),
 		"one change at a time"
 	);
 
@@ -472,17 +605,14 @@ fn a_connected_app_can_be_disconnected() {
 	assert!(screen.has(&Finder::text("notes:read")));
 	screen.tap(NativeKind::Button, "Disconnect Notes CLI");
 
-	assert!(
-		!screen.enabled(NativeKind::Button, "Disconnect Editor"),
-		"one at a time"
-	);
+	assert!(screen.waits("Disconnect Editor"), "one at a time");
 }
 
 #[test]
 fn adding_an_address_waits_for_one() {
 	let mut screen = Screen::open(&World::default(), Account::new);
 	screen.tap(NativeKind::Button, "Add an email address");
-	assert!(!screen.enabled(NativeKind::Button, "Send a code"));
+	assert!(screen.waits("Send a code"));
 
 	screen
 		.tester
@@ -704,17 +834,17 @@ fn another_account_can_be_merged_in() {
 	assert_snapshot!(screen.tester.semantics());
 
 	let bring = Finder::role(NativeKind::Pressable, "Bring its data here");
-	let pressed = |screen: &Screen, finder: &Finder| {
+	let chosen = |screen: &Screen, finder: &Finder| {
 		screen
 			.tester
 			.find(finder)
 			.expect("the choice")
 			.props
 			.aria()
-			.pressed
+			.checked
 	};
 	assert_eq!(
-		pressed(&screen, &bring),
+		chosen(&screen, &bring),
 		Some(leptoskit_native::Tristate::True)
 	);
 
@@ -726,7 +856,7 @@ fn another_account_can_be_merged_in() {
 		))
 		.expect("choosing");
 	assert_eq!(
-		pressed(&screen, &bring),
+		chosen(&screen, &bring),
 		Some(leptoskit_native::Tristate::False)
 	);
 }
@@ -846,10 +976,7 @@ fn replacing_a_secret_or_deleting_an_app_asks_first() {
 		"The secret Notes has now stops working as soon as there's a new one."
 	)));
 	screen.tap(NativeKind::Button, "New secret");
-	assert!(
-		!screen.enabled(NativeKind::Button, "Delete Notes CLI"),
-		"one change at a time"
-	);
+	assert!(screen.waits("Delete Notes CLI"), "one change at a time");
 }
 
 #[cfg(feature = "idp")]
@@ -879,7 +1006,7 @@ fn registering_an_app_needs_a_name_and_an_address() {
 		.expect("typing");
 	screen.tap(NativeKind::Button, "Register without a secret");
 	assert!(!screen.has(&Finder::text("Give the app a name.")));
-	assert!(!screen.enabled(NativeKind::Button, "Working…"), "sending");
+	assert!(screen.waits("Working…"), "sending");
 
 	// The new secret shows once, until it's copied.
 	let made: leptoskit_idp::RegisteredApp = from(json!({
@@ -1078,6 +1205,249 @@ fn other_errors_are_not_a_request_for_proof() {
 }
 
 #[test]
+fn a_step_up_passkey_closes_the_dialog_until_it_finishes() {
+	let _tasks = CaptureTasks::start();
+	let mut screen = Screen::open(&World::default(), Account::new);
+	let original = Arc::new(AtomicBool::new(false));
+	let original_retry = Arc::clone(&original);
+
+	assert!(!screen.modal_open("Confirm it's you"));
+	assert!(
+		screen
+			.state()
+			.proof
+			.refused(&refusal("step_up_required"), move || {
+				original_retry.store(true, Ordering::SeqCst);
+			})
+	);
+	screen.tester.pump();
+
+	assert!(screen.modal_open("Confirm it's you"));
+	assert!(screen.state().proof.is_asking());
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
+
+	// Starting the passkey ceremony closes the modal so a password manager's
+	// overlay isn't trapped behind it, while keeping the waiting change.
+	screen.tap(NativeKind::Button, "Use a passkey");
+
+	assert!(!screen.modal_open("Confirm it's you"));
+	assert!(!screen.has(&Finder::text("Confirm it's you")));
+	assert!(screen.state().proof.is_asking());
+
+	// Pressing the original action again while the ceremony runs must not
+	// reopen the dialog or replace the waiting change.
+	let second = Arc::new(AtomicBool::new(false));
+	let second_retry = Arc::clone(&second);
+	assert!(
+		screen
+			.state()
+			.proof
+			.refused(&refusal("step_up_required"), move || {
+				second_retry.store(true, Ordering::SeqCst);
+			})
+	);
+	screen.tester.pump();
+	assert!(!screen.modal_open("Confirm it's you"));
+	assert!(screen.state().proof.is_asking());
+
+	// A dismiss event arriving while the passkey ceremony is pending must not
+	// drop the waiting change.
+	dispatch_modal_dismiss(&screen.tester);
+	screen.tester.pump();
+	assert!(screen.state().proof.is_asking());
+
+	// Once the passkey attempt fails, the dialog comes back with the problem
+	// shown and the options to try again or use another method.
+	CaptureTasks::poll();
+	screen.tester.pump();
+
+	assert!(screen.modal_open("Confirm it's you"));
+	assert!(screen.state().proof.is_asking());
+	assert!(screen.has(&Finder::text("Confirm it's you")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use a passkey")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Use another method")));
+
+	let semantics = screen.tester.semantics();
+	assert!(
+		semantics.contains("alert \""),
+		"expected an error alert when the dialog returns:\n{semantics}"
+	);
+	assert!(!original.load(Ordering::SeqCst));
+	assert!(!second.load(Ordering::SeqCst));
+}
+
+struct PasskeyRig {
+	_tasks: CaptureTasks,
+	_owner: Owner,
+	proof: crate::proof::Proof,
+	tester: WidgetTester,
+	outcome: Arc<std::sync::Mutex<Option<Result<leptoskit_auth::PublicSession, ErrorResponse>>>>,
+	calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl PasskeyRig {
+	fn open() -> Self {
+		let tasks = CaptureTasks::start();
+		leptoskit_reactive::Executor::init_custom_executor(Still);
+
+		let outcome = Arc::new(std::sync::Mutex::new(None));
+		let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+		let owner = Owner::new();
+		let proof = Self::build_proof(&owner, &outcome, &calls);
+		let drawing = owner.clone();
+		let tester = WidgetTester::new(
+			move || drawing.with(|| untrack(|| proof.view())),
+			VIEWPORT_WIDTH,
+			VIEWPORT_HEIGHT,
+		)
+		.expect("proof draws");
+
+		Self {
+			_tasks: tasks,
+			_owner: owner,
+			proof,
+			tester,
+			outcome,
+			calls,
+		}
+	}
+
+	fn build_proof(
+		owner: &Owner,
+		outcome: &Arc<
+			std::sync::Mutex<Option<Result<leptoskit_auth::PublicSession, ErrorResponse>>>,
+		>,
+		calls: &Arc<std::sync::atomic::AtomicUsize>,
+	) -> crate::proof::Proof {
+		let queued = Arc::clone(outcome);
+		let count = Arc::clone(calls);
+
+		owner.with(|| {
+			let cache = QueryClient::new();
+			cache.provide();
+			World::default().fill(&cache);
+			screens::provide(Appearance::default());
+
+			let mfa = leptoskit_query::use_query(client::mfa(), || ());
+			let scope = leptoskit_query::MutationScope::new(move |()| {
+				count.fetch_add(1, Ordering::SeqCst);
+				let result = queued
+					.lock()
+					.unwrap()
+					.take()
+					.expect("test queued a passkey outcome");
+				async move { result }
+			});
+
+			crate::proof::Proof::with_passkey_scope(mfa, scope)
+		})
+	}
+
+	fn start_passkey(&mut self, result: Result<leptoskit_auth::PublicSession, ErrorResponse>) {
+		*self.outcome.lock().unwrap() = Some(result);
+		self.tester
+			.tap(&Finder::role(NativeKind::Button, "Use a passkey"))
+			.expect("tap use passkey");
+	}
+
+	fn finish_passkey(&mut self) {
+		CaptureTasks::poll();
+		self.tester.pump();
+	}
+
+	fn is_open(&self) -> bool {
+		modal_is_open(&self.tester, "Confirm it's you")
+	}
+}
+
+const VIEWPORT_WIDTH: f32 = 1024.0;
+const VIEWPORT_HEIGHT: f32 = 1200.0;
+
+#[test]
+fn a_step_up_with_a_code_keeps_the_dialog_open() {
+	let mut screen = Screen::open(&World::default(), Account::new);
+	screen
+		.state()
+		.proof
+		.refused(&refusal("step_up_required"), || {});
+	screen.tester.pump();
+
+	screen.tap(NativeKind::Button, "Use another method");
+	screen
+		.tester
+		.enter_text(
+			&Finder::label("Code from your authenticator app, or a backup code"),
+			"123456",
+		)
+		.expect("typing");
+	screen.tap(NativeKind::Button, "Confirm");
+
+	assert!(screen.modal_open("Confirm it's you"));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Working…")));
+	assert!(screen.state().proof.is_asking());
+}
+
+#[test]
+fn a_step_up_passkey_returns_after_cancel_or_failure_and_runs_on_success() {
+	let mut rig = PasskeyRig::open();
+	let first_runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+	let first_retry = Arc::clone(&first_runs);
+
+	assert!(rig.proof.refused(&refusal("step_up_required"), move || {
+		first_retry.fetch_add(1, Ordering::SeqCst);
+	}));
+	rig.tester.pump();
+	assert!(rig.is_open());
+
+	// 1. Cancelled passkey: closes while pending, returns without an error alert.
+	rig.start_passkey(Err(refusal("cancelled")));
+	assert!(!rig.is_open());
+	assert!(rig.proof.is_asking());
+
+	rig.finish_passkey();
+	assert_eq!(rig.calls.load(Ordering::SeqCst), 1);
+	assert!(rig.is_open());
+	assert!(rig.proof.is_asking());
+	assert!(!rig.tester.semantics().contains("alert \""));
+
+	// 2. Failed passkey: closes while pending, returns with the problem shown.
+	rig.start_passkey(Err(refusal("passkey_failed")));
+	assert!(!rig.is_open());
+	assert!(rig.proof.is_asking());
+
+	rig.finish_passkey();
+	assert_eq!(rig.calls.load(Ordering::SeqCst), 2);
+	assert!(rig.is_open());
+	assert!(rig.proof.is_asking());
+	assert!(
+		!rig.tester
+			.find_all(&Finder::text(English.error(&refusal("passkey_failed"))))
+			.is_empty()
+	);
+
+	// 3. Successful passkey: ignores a second refusal while pending, runs the
+	// original retry once, and leaves the dialog closed.
+	rig.start_passkey(Ok(from(session())));
+	assert!(!rig.is_open());
+	assert!(rig.proof.is_asking());
+
+	let second_runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+	let second_retry = Arc::clone(&second_runs);
+	assert!(rig.proof.refused(&refusal("step_up_required"), move || {
+		second_retry.fetch_add(1, Ordering::SeqCst);
+	}));
+	rig.tester.pump();
+	assert!(!rig.is_open());
+
+	rig.finish_passkey();
+	assert_eq!(rig.calls.load(Ordering::SeqCst), 3);
+	assert!(!rig.is_open());
+	assert!(!rig.proof.is_asking());
+	assert_eq!(first_runs.load(Ordering::SeqCst), 1);
+	assert_eq!(second_runs.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn an_empty_history_says_so() {
 	let world = World {
 		activity: json!([]),
@@ -1107,10 +1477,7 @@ fn what_support_did_says_so() {
 	let at = serde_json::from_value(json!("2026-12-03T17:05:00Z")).unwrap();
 
 	assert!(screen.has(&Finder::text("Disabled the account")));
-	assert!(screen.has(&Finder::text(format!(
-		"{} · By support",
-		English.date_time(at)
-	))));
+	assert!(screen.says(&format!("{}, by support", English.date_time(at))));
 }
 
 #[test]

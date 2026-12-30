@@ -185,6 +185,7 @@ impl Idp {
 			Err(error @ IdpError::OAuth { .. }) => return Ok(AuthorizeOutcome::Invalid(error)),
 			Err(error) => return Err(error),
 		};
+
 		let Some(client) =
 			client.filter(|client| client.grant_types.contains(&GrantType::AuthorizationCode))
 		else {
@@ -260,6 +261,7 @@ impl Idp {
 			}
 
 			let again = checked.prompt == Prompt::Login;
+
 			return self.sign_in_redirect(original, &checked, again).await;
 		};
 
@@ -832,6 +834,7 @@ fn resolve_approved_scopes(requested: &[String], chosen: Option<&[String]>) -> R
 	};
 
 	let unique = crate::clients::dedupe(chosen.to_vec());
+
 	if unique.is_empty() {
 		return Err(IdpError::invalid_scope(
 			"approve at least one scope, or deny the request",

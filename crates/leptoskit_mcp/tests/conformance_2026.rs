@@ -46,6 +46,7 @@ async fn discover_names_versions_and_server_in_meta() {
 	assert_eq!(discover["_meta"][SERVER_INFO]["name"], "conformance");
 	assert_eq!(discover["_meta"][SERVER_INFO]["version"], "1.2.3");
 	assert!(discover["ttlMs"].is_u64());
+
 	assert_eq!(discover["cacheScope"], "public");
 	assert!(discover.get("serverInfo").is_none());
 }

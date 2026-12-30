@@ -1,0 +1,28 @@
+[package]
+name = "mutation_testing"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+rust-version.workspace = true
+description = "Runs cargo-mutants over the code a branch changes or over whole packages, and reports what the tests missed."
+
+[[bin]]
+name = "mutation_testing"
+path = "src/main.rs"
+
+[dependencies]
+# `span-locations` gives the lines an item covers outside a proc-macro.
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+syn = { workspace = true, features = ["full", "visit"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

@@ -28,11 +28,13 @@ pub fn Layout(children: Children, navigation: &Navigation) -> Element {
 
 	let width = match session {
 		Session::Checking | Session::SignedOut => "max-w-lg",
+
 		Session::SignedIn => match route {
 			Route::Library | Route::Reading | Route::Project(_) => "max-w-5xl",
 			_ => "max-w-3xl",
 		},
 	};
+
 	let header = View()
 		.class(width)
 		.class(

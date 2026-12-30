@@ -30,10 +30,13 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::Path;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use leptoskit_cloud::notifications::DATABASE_URL_LEASE;
 use leptoskit_cloud::release::DATABASE_URL;
 use leptoskit_cloud::workers::Assignment;
@@ -43,6 +46,7 @@ use leptoskit_cloud::workers::BackupTaken;
 use leptoskit_cloud::workers::DatabaseStep;
 use leptoskit_cloud::workers::DestroyEnvironmentInput;
 use leptoskit_cloud::workers::DestroyOutcome;
+use leptoskit_cloud::workers::ImagePull;
 use leptoskit_cloud::workers::JobInput;
 use leptoskit_cloud::workers::JobOutcome;
 use leptoskit_cloud::workers::ReleaseInput;
@@ -52,14 +56,19 @@ use leptoskit_cloud::workers::RestoreOutcome;
 use leptoskit_cloud::workers::SuspendEnvironmentInput;
 use leptoskit_cloud::workers::SuspendMode;
 use leptoskit_cloud::workers::SuspendOutcome;
+use leptoskit_cloud_runtime::Applied;
 use leptoskit_cloud_runtime::ClusterProfile;
 use leptoskit_cloud_runtime::DatabaseAccess;
 use leptoskit_cloud_runtime::EnvironmentRef;
 use leptoskit_cloud_runtime::PlatformService;
 use leptoskit_cloud_runtime::Policy;
+use leptoskit_cloud_runtime::ReleaseSpec;
 use leptoskit_cloud_runtime::Runtime;
 use leptoskit_cloud_runtime::RuntimeError;
 use leptoskit_cloud_runtime::SecretValues;
+use rustls::RootCertStore;
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject as _;
 
 use crate::backups::BackupMetadata;
 use crate::backups::BackupStore;
@@ -149,7 +158,7 @@ pub trait Databases: Send + Sync {
 #[derive(Clone, Debug)]
 pub struct Kubernetes {
 	profile: ClusterProfile,
-	kubeconfig: Option<std::path::PathBuf>,
+	kubeconfig: Option<PathBuf>,
 	deadline: Duration,
 	egress_metrics_url: Option<String>,
 }
@@ -169,7 +178,7 @@ impl Kubernetes {
 	/// The cluster `kubeconfig` names, for development.
 	#[must_use]
 	pub fn from_kubeconfig(
-		kubeconfig: std::path::PathBuf,
+		kubeconfig: PathBuf,
 		profile: ClusterProfile,
 		deadline: Duration,
 	) -> Self {
@@ -288,6 +297,39 @@ impl Bounds {
 	}
 }
 
+/// The certificates in `pem`, written anew, and nothing else it may hold, such
+/// as a key: they go to every app. None when there is no certificate, or when
+/// what is in a certificate's place isn't one.
+fn certificates_in(pem: &str) -> Option<String> {
+	const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+	const END: &str = "-----END CERTIFICATE-----";
+	const LINE: usize = 64;
+
+	let mut roots = RootCertStore::empty();
+	let mut certificates = String::new();
+
+	for rest in pem.split(BEGIN).skip(1) {
+		let (body, _) = rest.split_once(END)?;
+		let block = [BEGIN, body, END].concat();
+		let certificate = CertificateDer::from_pem_slice(block.as_bytes()).ok()?;
+		let mut encoded = BASE64.encode(&certificate);
+		// Base64 says nothing of what it encodes, which may be a key.
+		roots.add(certificate).ok()?;
+
+		certificates.extend([BEGIN, "\n"]);
+
+		while !encoded.is_empty() {
+			let rest = encoded.split_off(LINE.min(encoded.len()));
+			certificates.extend([encoded.as_str(), "\n"]);
+			encoded = rest;
+		}
+
+		certificates.extend([END, "\n"]);
+	}
+
+	(!certificates.is_empty()).then_some(certificates)
+}
+
 /// The name of `environment`'s managed database, and of its role, as the
 /// control plane makes it: `env_` and the environment's ID in hex.
 #[must_use]
@@ -335,6 +377,12 @@ pub struct ClusterRole {
 	databases: Option<Arc<dyn Databases>>,
 	/// Additional named shared Postgres shards (such as `"shared-2"`).
 	database_shards: BTreeMap<String, Arc<dyn Databases>>,
+	/// The files of the authorities that signed those servers' certificates.
+	postgres_cas: Vec<PathBuf>,
+	/// The authorities each tracked environment was given with a status report,
+	/// and when. A release takes its environment out: it may have read them
+	/// before that report, and written them after.
+	given_postgres_cas: Arc<std::sync::Mutex<BTreeMap<uuid::Uuid, GivenPostgresCa>>>,
 	backups: Option<BackupStore>,
 	/// Timestamp of the last periodic expired-backup cleanup pass so status
 	/// ticks prune expired dumps without scanning object storage on every tick.
@@ -359,6 +407,13 @@ pub struct ClusterRole {
 	/// same-millisecond bursts are neither dropped nor duplicated.
 	log_cursors: Arc<std::sync::Mutex<BTreeMap<uuid::Uuid, EnvLogCursor>>>,
 }
+
+/// The authorities an environment was given, and when.
+type GivenPostgresCa = (Arc<str>, std::time::Instant);
+
+/// How long an environment is taken to have the authorities it was given.
+/// Another worker's release may have written older ones since.
+const POSTGRES_CA_KEPT: Duration = Duration::from_hours(1);
 
 #[derive(Clone, Debug, Default)]
 struct EnvLogCursor {
@@ -466,6 +521,8 @@ impl ClusterRole {
 			place,
 			databases: None,
 			database_shards: BTreeMap::new(),
+			postgres_cas: Vec::new(),
+			given_postgres_cas: Arc::default(),
 			backups: None,
 			last_backup_prune: Arc::default(),
 			bounds: Bounds::default(),
@@ -502,6 +559,84 @@ impl ClusterRole {
 	) -> Self {
 		self.database_shards.insert(name.into(), databases);
 		self
+	}
+
+	/// Gives apps the certificates in the PEM file `path`: the authority
+	/// behind a shared Postgres server's certificate, for an app to check that
+	/// server with. Call it once for each authority.
+	#[must_use]
+	pub fn postgres_ca(mut self, path: PathBuf) -> Self {
+		if !self.postgres_cas.contains(&path) {
+			self.postgres_cas.push(path);
+		}
+
+		self
+	}
+
+	/// The certificates in every file [`postgres_ca`](Self::postgres_ca)
+	/// named, read again each time: `CloudNativePG` renews its authority, and
+	/// the files follow. None without a file.
+	async fn postgres_certificates(&self) -> Result<Option<String>, String> {
+		let mut certificates = String::new();
+
+		for path in &self.postgres_cas {
+			let pem = tokio::fs::read_to_string(path).await.map_err(|error| {
+				format!("the Postgres server's certificate authority couldn't be read: {error}")
+			})?;
+			// Left out, only the apps on that server would fail, with nothing
+			// to say why.
+			let found = certificates_in(&pem).ok_or(
+				"the Postgres server's certificate authority holds no certificate, or a damaged \
+				 one",
+			)?;
+			certificates.push_str(&found);
+		}
+
+		Ok((!certificates.is_empty()).then_some(certificates))
+	}
+
+	/// Gives each of `environments` the authorities as they are now, unless it
+	/// was given the same within [`POSTGRES_CA_KEPT`]. One that can't be
+	/// reached gets them the next time.
+	async fn renew_postgres_ca(&self, runtime: &dyn Runtime, environments: &[EnvironmentRef]) {
+		let certificates: Arc<str> = match self.postgres_certificates().await {
+			Ok(Some(certificates)) => certificates.into(),
+			Ok(None) => return,
+			Err(error) => {
+				eprintln!("leptoskit-cloud-worker: {error}");
+				return;
+			}
+		};
+
+		for environment in environments {
+			let id = environment.environment.id;
+			// Noted before it is done. A release that ends meanwhile takes the
+			// note away, whichever of the two wrote last.
+			if let Ok(mut given) = self.given_postgres_cas.lock() {
+				if given.get(&id).is_some_and(|(before, at)| {
+					*before == certificates && at.elapsed() < POSTGRES_CA_KEPT
+				}) {
+					continue;
+				}
+
+				given.insert(id, (Arc::clone(&certificates), std::time::Instant::now()));
+			}
+
+			if let Err(error) = runtime.renew_postgres_ca(environment, &certificates).await {
+				self.forget_postgres_ca(id);
+				eprintln!(
+					"leptoskit-cloud-worker: environment {id} didn't get the Postgres server's \
+					 renewed certificate authority: {error}"
+				);
+			}
+		}
+	}
+
+	/// Has the next status report give the environment the authorities again.
+	fn forget_postgres_ca(&self, environment_id: uuid::Uuid) {
+		if let Ok(mut given) = self.given_postgres_cas.lock() {
+			given.remove(&environment_id);
+		}
 	}
 
 	/// Stores and retrieves database backups in `backups`.
@@ -570,6 +705,8 @@ impl ClusterRole {
 		if let Ok(mut guard) = self.log_cursors.lock() {
 			guard.remove(&environment_id);
 		}
+
+		self.forget_postgres_ca(environment_id);
 
 		let db_name = format!("env_{}", environment_id.simple());
 
@@ -788,6 +925,11 @@ impl ClusterRole {
 				return Vec::new();
 			}
 		};
+
+		runtime.begin_scrape_tick();
+
+		self.renew_postgres_ca(runtime.as_ref(), &environments)
+			.await;
 
 		let db_sizes = Arc::new(self.meter_and_enforce_shared_databases().await);
 		let scraped = self
@@ -1071,7 +1213,8 @@ impl ClusterRole {
 		match &assignment.input {
 			JobInput::Release(input) => {
 				let secrets = assignment.secrets.clone().into_values();
-				JobOutcome::Release(self.release(input, secrets, log).await)
+				let image_pull = assignment.image_pull.clone();
+				JobOutcome::Release(self.release(input, secrets, image_pull, log).await)
 			}
 			JobInput::DestroyEnvironment(input) => {
 				JobOutcome::DestroyEnvironment(self.destroy(input, log).await)
@@ -1104,6 +1247,7 @@ impl ClusterRole {
 		&self,
 		input: &ReleaseInput,
 		mut secrets: BTreeMap<String, String>,
+		image_pull: Option<ImagePull>,
 		log: &LogSink,
 	) -> ReleaseOutcome {
 		// The notifications database's password is the worker's alone:
@@ -1243,7 +1387,27 @@ impl ClusterRole {
 
 		log.line(format!("worker: applying deployment #{}", spec.deployment));
 
-		let runtime = match self.place.runtime(SecretValues::new(secrets)).await {
+		let mut values = SecretValues::new(secrets);
+
+		if let Some(login) = image_pull {
+			values = values.with_image_pull(login.registry, login.username, login.password);
+		}
+
+		if input.database.as_ref().is_some_and(|step| !step.dedicated) {
+			match self.postgres_certificates().await {
+				Ok(Some(certificates)) => values = values.with_postgres_ca(certificates),
+				Ok(None) => {}
+				Err(reason) => {
+					log.line(format!("worker: the database: {reason}"));
+
+					return not_ready(format!("its database: {reason}"));
+				}
+			}
+		}
+
+		let gives_authority = values.postgres_ca().is_some();
+
+		let runtime = match self.place.runtime(values).await {
 			Ok(runtime) => runtime,
 			Err(error) => {
 				log.line(format!("worker: the cluster: {error}"));
@@ -1251,7 +1415,26 @@ impl ClusterRole {
 			}
 		};
 
-		match runtime.apply(spec).await {
+		let applied = runtime.apply(spec).await;
+
+		// Also after a release that failed: it writes its Secrets first.
+		if gives_authority {
+			self.forget_postgres_ca(spec.environment.environment.id);
+		}
+
+		self.applied(spec, applied, first, log)
+	}
+
+	/// What became of a release that was `applied`. A failure that no process
+	/// is to blame for goes to the `first` one.
+	fn applied(
+		&self,
+		spec: &ReleaseSpec,
+		applied: Result<Applied, RuntimeError>,
+		first: String,
+		log: &LogSink,
+	) -> ReleaseOutcome {
+		match applied {
 			Ok(applied) => {
 				self.track(spec.environment.clone());
 				log.line(format!(
@@ -1259,6 +1442,11 @@ impl ClusterRole {
 					applied.deployment,
 					applied.processes.join(", ")
 				));
+
+				for kept in applied.kept {
+					log.line(format!("worker: {kept}"));
+				}
+
 				ReleaseOutcome::Applied
 			}
 			Err(RuntimeError::NotReady { process, reason }) => {
@@ -1267,7 +1455,10 @@ impl ClusterRole {
 			}
 			Err(error) => {
 				log.line(format!("worker: the cluster: {error}"));
-				not_ready(format!("the cluster: {error}"))
+				ReleaseOutcome::NotReady {
+					process: first,
+					reason: format!("the cluster: {error}"),
+				}
 			}
 		}
 	}
@@ -1644,7 +1835,9 @@ mod tests {
 	fn policy(runtime_class: Option<&str>, database: Option<(&str, u16)>) -> Policy {
 		Policy {
 			runtime_class: runtime_class.map(str::to_owned),
+			confidential: None,
 			egress: Egress::Internet,
+			egress_allowlist: Vec::new(),
 			quota: Quota {
 				cpu_millis: 1000,
 				memory_mib: 256,
@@ -1793,6 +1986,14 @@ mod tests {
 		fake: Arc<leptoskit_cloud_runtime::testing::Fake>,
 		sizes: Arc<std::sync::Mutex<BTreeMap<String, u64>>>,
 		read_only: Arc<std::sync::Mutex<BTreeSet<String>>>,
+		/// Every authority an environment was given again.
+		renewed: Arc<std::sync::Mutex<Vec<String>>>,
+		/// The environment that can't be given one.
+		unreachable: Arc<std::sync::Mutex<Option<Uuid>>>,
+		/// Held, it keeps every renewal from ending.
+		gate: Arc<tokio::sync::Mutex<()>>,
+		/// The authority each release was given.
+		released: Arc<std::sync::Mutex<Vec<Option<String>>>>,
 	}
 
 	impl Recording {
@@ -1865,22 +2066,23 @@ mod tests {
 				database_url: secrets.get(DATABASE_URL).is_some(),
 				notifications: secrets.get(DATABASE_URL_LEASE).is_some(),
 			});
-			let fake = Arc::clone(&self.fake);
-			Box::pin(async move { Ok(Box::new(ArcRuntime(fake)) as Box<dyn Runtime>) })
+			self.released
+				.lock()
+				.expect("not poisoned")
+				.push(secrets.postgres_ca().map(str::to_owned));
+			let runtime = ArcRuntime(Arc::clone(&self.fake), self.clone());
+			Box::pin(async move { Ok(Box::new(runtime) as Box<dyn Runtime>) })
 		}
 	}
 
-	/// A shared fake, as a boxed runtime.
-	struct ArcRuntime(Arc<leptoskit_cloud_runtime::testing::Fake>);
+	/// A shared fake, as a boxed runtime, and what notes the renewals.
+	struct ArcRuntime(Arc<leptoskit_cloud_runtime::testing::Fake>, Recording);
 
 	impl Runtime for ArcRuntime {
 		fn apply(
 			&self,
-			spec: &leptoskit_cloud_runtime::ReleaseSpec,
-		) -> leptoskit_cloud_runtime::RuntimeFuture<
-			'_,
-			Result<leptoskit_cloud_runtime::Applied, RuntimeError>,
-		> {
+			spec: &ReleaseSpec,
+		) -> leptoskit_cloud_runtime::RuntimeFuture<'_, Result<Applied, RuntimeError>> {
 			self.0.apply(spec)
 		}
 
@@ -1919,6 +2121,28 @@ mod tests {
 		) -> leptoskit_cloud_runtime::RuntimeFuture<'_, Result<(), RuntimeError>> {
 			self.0.suspend(environment, hibernate)
 		}
+
+		fn renew_postgres_ca(
+			&self,
+			environment: &EnvironmentRef,
+			certificates: &str,
+		) -> leptoskit_cloud_runtime::RuntimeFuture<'_, Result<(), RuntimeError>> {
+			let unreachable = *self.1.unreachable.lock().expect("not poisoned");
+
+			if unreachable == Some(environment.environment.id) {
+				return Box::pin(async { Err(RuntimeError::Unavailable) });
+			}
+
+			self.1
+				.renewed
+				.lock()
+				.expect("not poisoned")
+				.push(certificates.to_owned());
+			Box::pin(async {
+				drop(self.1.gate.lock().await);
+				Ok(())
+			})
+		}
 	}
 
 	fn environment() -> EnvironmentRef {
@@ -1933,6 +2157,12 @@ mod tests {
 		}
 	}
 
+	fn another_environment() -> EnvironmentRef {
+		let mut another = environment();
+		another.environment.id = Uuid::from_u128(4);
+		another
+	}
+
 	fn step(name: String) -> DatabaseStep {
 		DatabaseStep {
 			role: name.clone(),
@@ -1942,6 +2172,7 @@ mod tests {
 			storage_limit_bytes: None,
 			dedicated: false,
 			shard: None,
+			extensions: BTreeSet::new(),
 		}
 	}
 
@@ -1949,7 +2180,7 @@ mod tests {
 	/// the notifications hub's databases.
 	fn release(platform: Vec<PlatformService>) -> ReleaseInput {
 		let environment = environment();
-		let spec = leptoskit_cloud_runtime::ReleaseSpec {
+		let spec = ReleaseSpec {
 			web_assets: None,
 			platform,
 			deployment: 7,
@@ -2063,6 +2294,7 @@ mod tests {
 			storage_limit_bytes: None,
 			dedicated: true,
 			shard: None,
+			extensions: BTreeSet::new(),
 		});
 
 		let mut secrets = BTreeMap::from([
@@ -2076,7 +2308,7 @@ mod tests {
 			),
 		]);
 		let outcome = role(&recording, None)
-			.release(&input, secrets.clone(), &log)
+			.release(&input, secrets.clone(), None, &log)
 			.await;
 		assert_eq!(outcome, ReleaseOutcome::Applied);
 		// Shared Postgres ensure() is NEVER called for dedicated databases.
@@ -2092,9 +2324,288 @@ mod tests {
 		// cluster.
 		let recording = Recording::default();
 		secrets.remove(leptoskit_cloud::release::DEDICATED_DATABASE_PASSWORD_SECRET);
-		let outcome = role(&recording, None).release(&input, secrets, &log).await;
+		let outcome = role(&recording, None)
+			.release(&input, secrets, None, &log)
+			.await;
 		assert!(matches!(outcome, ReleaseOutcome::NotReady { .. }));
 		assert_eq!(recording.asked(), Vec::new());
+	}
+
+	/// Two authorities. Their keys are gone.
+	const ONE: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIBhjCCAS2gAwIBAgIUMfrQwWJdosjMJqJOc+daQ8vWiz0wCgYIKoZIzj0EAwIw
+GDEWMBQGA1UEAwwNc2hhcmVkLWNhLW9uZTAgFw0yNjEyMjcxOTEzNDFaGA8yMTI2
+MTIwMzE5MTM0MVowGDEWMBQGA1UEAwwNc2hhcmVkLWNhLW9uZTBZMBMGByqGSM49
+AgEGCCqGSM49AwEHA0IABP0B9dMv2PvV4Mu3eoIExTSdlFTfNY9aY13nKy82vhey
+CF/G7ngRnvCXgQau009TPCfmBzYPhO+UaEnnifMxJSqjUzBRMB0GA1UdDgQWBBQe
+1m+imDNcdQnmxNdPiyMCc9kXdDAfBgNVHSMEGDAWgBQe1m+imDNcdQnmxNdPiyMC
+c9kXdDAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIG4EiR8pclj/
+5ZjkPHV5+7/qufGtzXCRWfxHR7SPv0AVAiB+76MedKx7d2e0sRYzli6Q1HlcveqO
+AO31vP/pNQfi0g==
+-----END CERTIFICATE-----
+";
+	const TWO: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIBhzCCAS2gAwIBAgIUaMAg02/7wh3QbkHyWFyJlOu6CXkwCgYIKoZIzj0EAwIw
+GDEWMBQGA1UEAwwNc2hhcmVkLWNhLXR3bzAgFw0yNjEyMjcxOTEzNDFaGA8yMTI2
+MTIwMzE5MTM0MVowGDEWMBQGA1UEAwwNc2hhcmVkLWNhLXR3bzBZMBMGByqGSM49
+AgEGCCqGSM49AwEHA0IABEhDj/NLwPVP8WfBjHcONEsprNlNtBD+LqKVNIU+svJa
+B21RK8vOlhS3LuqBe9r6INDSZDdI27CRQZAq1Ss2ls6jUzBRMB0GA1UdDgQWBBQJ
+qATU0lRepQRVMTdRoDk+pzuA5zAfBgNVHSMEGDAWgBQJqATU0lRepQRVMTdRoDk+
+pzuA5zAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIHkD4VTDEfld
+on+sIoYDioimiyeucDJrhtsd/AlwFL7jAiEA8z5rbmzhcOnDea1t2IUdhUvy6Vlp
+YWUKoMZOuxwmHeU=
+-----END CERTIFICATE-----
+";
+
+	#[test]
+	fn only_the_certificates_of_a_file_are_given_to_apps() {
+		let key = "-----BEGIN PRIVATE KEY-----\nCCCC\n-----END PRIVATE KEY-----\n";
+		assert_eq!(
+			certificates_in(&format!("shared-ca\n{ONE}{key}{TWO}")),
+			Some(format!("{ONE}{TWO}"))
+		);
+		assert_eq!(certificates_in(key), None);
+
+		// They are written the same way, however the file had them.
+		assert_eq!(
+			certificates_in(&ONE.replace('\n', "\r\n")),
+			Some(ONE.to_owned())
+		);
+
+		// What stands in a certificate's place and isn't one may be anything,
+		// and the others in its file say nothing about it.
+		let armored =
+			|body: &str| format!("-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n");
+		let (half, _) = ONE.split_at(ONE.len() / 2);
+		let body: String = ONE
+			.lines()
+			.skip(1)
+			.take(8)
+			.map(|line| line.to_owned() + "\n")
+			.collect();
+		// An Ed25519 key of nothing but zeros, as PKCS #8 has it.
+		let bare_key = BASE64.encode(
+			[
+				&b"\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20"[..],
+				&[0; 32],
+			]
+			.concat(),
+		) + "\n";
+
+		for damaged in [
+			half.to_owned(),
+			armored(""),
+			armored("AAAA\n"),
+			armored(&body),
+			armored(&format!("{body}{key}")),
+			armored(&bare_key),
+		] {
+			assert_eq!(certificates_in(&damaged), None, "{damaged}");
+			assert_eq!(
+				certificates_in(&format!("{ONE}{damaged}")),
+				None,
+				"{damaged}"
+			);
+			assert_eq!(
+				certificates_in(&format!("{damaged}{ONE}")),
+				None,
+				"{damaged}"
+			);
+		}
+	}
+
+	#[tokio::test]
+	async fn a_release_on_the_shared_server_is_given_every_servers_authority() {
+		let directory = tempfile::tempdir().expect("a directory");
+		let [first, second] = ["first", "second"].map(|name| directory.path().join(name));
+		std::fs::write(&first, ONE).expect("written");
+		std::fs::write(&second, TWO).expect("written");
+
+		let recording = Recording::default();
+		let (log, _lines) = LogSink::collecting();
+		let cluster = role(&recording, None)
+			.postgres_ca(first.clone())
+			.postgres_ca(second)
+			.postgres_ca(first.clone());
+		let mut input = release(Vec::new());
+		input.notifications = None;
+		let mut secrets = leased();
+		secrets.remove(DATABASE_URL_LEASE);
+
+		let outcome = cluster.release(&input, secrets.clone(), None, &log).await;
+		assert_eq!(outcome, ReleaseOutcome::Applied);
+
+		// A release without a database isn't told of one.
+		input.database = None;
+		let outcome = cluster.release(&input, secrets.clone(), None, &log).await;
+		assert_eq!(outcome, ReleaseOutcome::Applied);
+		let both = format!("{ONE}{TWO}");
+		assert_eq!(*recording.released.lock().unwrap(), [Some(both), None]);
+
+		// An authority that is empty or can't be read stops the release: its
+		// app would only fail to connect. The other server's doesn't make up
+		// for it.
+		input.database = release(Vec::new()).database;
+		std::fs::write(&first, "").expect("written");
+		let empty = cluster.release(&input, secrets.clone(), None, &log).await;
+		std::fs::remove_file(first).expect("removed");
+		let gone = cluster.release(&input, secrets, None, &log).await;
+
+		for (outcome, why) in [
+			(empty, "certificate authority holds no certificate"),
+			(gone, "certificate authority couldn't be read"),
+		] {
+			assert!(
+				matches!(&outcome, ReleaseOutcome::NotReady { reason, .. } if reason.contains(why)),
+				"{outcome:?}"
+			);
+		}
+
+		assert_eq!(recording.released.lock().unwrap().len(), 2);
+	}
+
+	#[tokio::test]
+	async fn a_renewed_authority_reaches_every_environment_once() {
+		let directory = tempfile::tempdir().expect("a directory");
+		let file = directory.path().join("ca.crt");
+		std::fs::write(&file, ONE).expect("written");
+		let recording = Recording::default();
+		let cluster = role(&recording, None).postgres_ca(file.clone());
+		let runtime = recording
+			.runtime(SecretValues::default())
+			.await
+			.expect("a runtime");
+		let environments = [environment(), another_environment()];
+		let renewed = || recording.renewed.lock().unwrap().clone();
+
+		// The worker can't know what was given before it started.
+		cluster
+			.renew_postgres_ca(runtime.as_ref(), &environments)
+			.await;
+		assert_eq!(renewed(), [ONE, ONE]);
+
+		cluster
+			.renew_postgres_ca(runtime.as_ref(), &environments)
+			.await;
+		assert_eq!(renewed().len(), 2);
+
+		std::fs::write(&file, TWO).expect("written");
+		cluster
+			.renew_postgres_ca(runtime.as_ref(), &environments)
+			.await;
+		assert_eq!(renewed()[2..], [TWO, TWO]);
+
+		// Half-written, it is left as it was.
+		std::fs::write(&file, "").expect("written");
+		cluster
+			.renew_postgres_ca(runtime.as_ref(), &environments)
+			.await;
+		assert_eq!(renewed().len(), 4);
+
+		// One that couldn't be reached is all that is left to do, also when
+		// the file goes back to what it was.
+		let second = environments[1].environment.id;
+		*recording.unreachable.lock().unwrap() = Some(second);
+		std::fs::write(&file, ONE).expect("written");
+		cluster
+			.renew_postgres_ca(runtime.as_ref(), &environments)
+			.await;
+		assert_eq!(renewed()[4..], [ONE]);
+		*recording.unreachable.lock().unwrap() = None;
+		cluster
+			.renew_postgres_ca(runtime.as_ref(), &environments)
+			.await;
+		assert_eq!(renewed()[5..], [ONE]);
+
+		*recording.unreachable.lock().unwrap() = Some(second);
+		std::fs::write(&file, TWO).expect("written");
+		cluster
+			.renew_postgres_ca(runtime.as_ref(), &environments)
+			.await;
+		*recording.unreachable.lock().unwrap() = None;
+		std::fs::write(&file, ONE).expect("written");
+		cluster
+			.renew_postgres_ca(runtime.as_ref(), &environments)
+			.await;
+		assert_eq!(renewed()[6..], [TWO, ONE, ONE]);
+	}
+
+	#[tokio::test]
+	async fn a_release_that_undoes_a_renewal_is_put_right() {
+		let directory = tempfile::tempdir().expect("a directory");
+		let file = directory.path().join("ca.crt");
+		std::fs::write(&file, ONE).expect("written");
+		let recording = Recording::default();
+		let cluster = role(&recording, None).postgres_ca(file);
+		let runtime = recording
+			.runtime(SecretValues::default())
+			.await
+			.expect("a runtime");
+		let environments = [environment(), another_environment()];
+		let renew = || cluster.renew_postgres_ca(runtime.as_ref(), &environments);
+
+		let renewed = || recording.renewed.lock().unwrap().len();
+
+		renew().await;
+		renew().await;
+		assert_eq!(renewed(), 2);
+
+		// The release may have read the authority before that renewal, and
+		// written it after. Its environment alone gets it again.
+		let (log, _lines) = LogSink::collecting();
+		let mut input = release(Vec::new());
+		input.notifications = None;
+		assert_eq!(input.spec.0.environment, environments[0]);
+		let mut secrets = leased();
+		secrets.remove(DATABASE_URL_LEASE);
+		let outcome = cluster.release(&input, secrets.clone(), None, &log).await;
+		assert_eq!(outcome, ReleaseOutcome::Applied);
+
+		renew().await;
+		renew().await;
+		assert_eq!(renewed(), 3);
+
+		// One that ends while its environment is given the authority counts as
+		// well: the renewal waits here until it has ended.
+		cluster.forget_postgres_ca(environments[0].environment.id);
+		let gate = Arc::clone(&recording.gate);
+		let held = gate.lock().await;
+		tokio::join!(renew(), async {
+			while renewed() < 4 {
+				tokio::task::yield_now().await;
+			}
+
+			let outcome = cluster.release(&input, secrets.clone(), None, &log).await;
+			assert_eq!(outcome, ReleaseOutcome::Applied);
+			drop(held);
+		});
+		renew().await;
+		renew().await;
+		assert_eq!(renewed(), 5);
+
+		// One that gives none out changes nothing.
+		input.database = None;
+		let outcome = cluster.release(&input, secrets, None, &log).await;
+		assert_eq!(outcome, ReleaseOutcome::Applied);
+		renew().await;
+		assert_eq!(renewed(), 5);
+
+		// Of another worker's releases it isn't told, so it doesn't rely on
+		// what it gave for long.
+		if let Some((_, at)) = cluster
+			.given_postgres_cas
+			.lock()
+			.unwrap()
+			.get_mut(&environments[1].environment.id)
+		{
+			*at = at.checked_sub(POSTGRES_CA_KEPT).expect("a time");
+		}
+
+		renew().await;
+		renew().await;
+		assert_eq!(renewed(), 6);
 	}
 
 	#[tokio::test]
@@ -2161,7 +2672,7 @@ mod tests {
 		let recording = Recording::default();
 		let (log, _lines) = LogSink::collecting();
 		let outcome = role(&recording, Some(hub()))
-			.release(&release(vec![hub()]), leased(), &log)
+			.release(&release(vec![hub()]), leased(), None, &log)
 			.await;
 
 		assert_eq!(outcome, ReleaseOutcome::Applied);
@@ -2193,7 +2704,7 @@ mod tests {
 		let mut input = release(vec![hub()]);
 		input.notifications = Some(step(format!("ntf_{}", Uuid::from_u128(9).simple())));
 		let outcome = role(&recording, Some(hub()))
-			.release(&input, leased(), &log)
+			.release(&input, leased(), None, &log)
 			.await;
 
 		assert_eq!(
@@ -2229,7 +2740,7 @@ mod tests {
 		] {
 			let recording = Recording::default();
 			let outcome = role(&recording, Some(hub()))
-				.release(&release(vec![hub()]), secrets, &log)
+				.release(&release(vec![hub()]), secrets, None, &log)
 				.await;
 			assert!(
 				matches!(&outcome, ReleaseOutcome::NotReady { reason, .. } if reason.starts_with("its notifications database: its")),
@@ -2243,7 +2754,7 @@ mod tests {
 		let mut secrets = leased();
 		secrets.remove(DATABASE_URL_LEASE);
 		let outcome = role(&recording, Some(hub()))
-			.release(&release(vec![hub()]), secrets, &log)
+			.release(&release(vec![hub()]), secrets, None, &log)
 			.await;
 		assert_eq!(
 			outcome,
@@ -2264,7 +2775,7 @@ mod tests {
 			..hub()
 		};
 		let outcome = role(&recording, Some(hub()))
-			.release(&release(vec![elsewhere]), leased(), &log)
+			.release(&release(vec![elsewhere]), leased(), None, &log)
 			.await;
 
 		assert_eq!(
@@ -2377,7 +2888,9 @@ mod tests {
 		};
 
 		// First apply a release so the environment is tracked and running.
-		let outcome = cluster.release(&release(Vec::new()), leased(), &log).await;
+		let outcome = cluster
+			.release(&release(Vec::new()), leased(), None, &log)
+			.await;
 		assert!(matches!(outcome, ReleaseOutcome::Applied));
 		assert!(is_tracked());
 
@@ -2445,7 +2958,7 @@ mod tests {
 		// and keeps notifications on the primary server.
 		let mut input = release(Vec::new());
 		input.database.as_mut().unwrap().shard = Some("shared-2".to_owned());
-		let outcome = cluster.release(&input, leased(), &log).await;
+		let outcome = cluster.release(&input, leased(), None, &log).await;
 		assert_eq!(outcome, ReleaseOutcome::Applied);
 
 		assert!(shard2.asked().iter().any(|asked| {
@@ -2464,7 +2977,7 @@ mod tests {
 		// 2. Unknown shard is refused before touching the cluster runtime.
 		let mut bad = release(Vec::new());
 		bad.database.as_mut().unwrap().shard = Some("shared-9".to_owned());
-		let outcome = cluster.release(&bad, leased(), &log).await;
+		let outcome = cluster.release(&bad, leased(), None, &log).await;
 		assert!(matches!(
 			outcome,
 			ReleaseOutcome::NotReady { reason, .. } if reason.contains("shared-9")

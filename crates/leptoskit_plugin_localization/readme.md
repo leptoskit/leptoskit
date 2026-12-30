@@ -35,14 +35,15 @@
 
 Ordered preferred locales, language and region codes, calendar identifier, timezone, first weekday, and clock preference. All snapshots reflect the current platform state. No process locale is changed and no locale snapshot is cached.
 
-Add this crate as a direct app dependency and `"localization"` to `native.plugins` for automatic Apple/Android registration. Rust desktop hosts register `desktop::Localization`; browser applications call `web::snapshot()`.
+Add this crate as a direct app dependency and `"localization"` to `native.plugins`, and every generated app registers it. A Rust host you wrote yourself registers `desktop::Localization`; browser applications call `web::snapshot()`.
 
-| Platform                 | Source and limits                                                                                                 |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| iOS/macOS native         | Foundation preferred languages, current calendar, timezone and hour cycle                                         |
-| Android                  | App configuration LocaleList, ICU calendar, system timezone and 24-hour setting                                   |
-| Rust macOS/Windows/Linux | OS preferred locales through sys-locale and IANA timezone; calendar, weekday and clock preferences remain unknown |
-| Browser                  | Navigator.languages and Intl.Locale/DateTimeFormat; first weekday stays unknown without Intl week-info support    |
+| Platform                                     | Source and limits                                                                                                 |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| iOS/macOS native                             | Foundation preferred languages, current calendar, timezone and hour cycle                                         |
+| Android                                      | App configuration LocaleList, ICU calendar, system timezone and 24-hour setting                                   |
+| Windows/Linux/terminal, and Rust macOS hosts | OS preferred locales through sys-locale and IANA timezone; calendar, weekday and clock preferences remain unknown |
+| HarmonyOS                                    | The app's own language, then the system's list; timezone, 24-hour setting and first weekday; calendar unknown     |
+| Browser                                      | Navigator.languages and Intl.Locale/DateTimeFormat; first weekday stays unknown without Intl week-info support    |
 
 Region is never inferred from language alone. First weekday is Monday=1 through Sunday=7. Gregorian identifiers are normalized to `gregory`; other identifiers retain the platform's vocabulary. Browser clock preference comes from Intl locale resolution and may differ from a separate OS clock setting. Desktop locale tags that cannot be parsed as Unicode language identifiers remain intact with unknown language/region fields.
 
@@ -52,7 +53,7 @@ Re-query when the app resumes to reflect settings changes. Locale change events,
 
 <!-- {=p_localizationSummary} -->
 
-Add `leptoskit_plugin_localization` as a direct dependency and select the `localization` plugin in `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated Linux, Windows, and terminal hosts automatically register it where it has a Rust implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require explicit registration in a custom host. Guests enable the `guest` feature and reuse `guest::Localization` rather than resolving the plugin on every call. Each snapshot reflects current platform state, no global locale is mutated, and a host should re-query after the application resumes.
+Add `leptoskit_plugin_localization` as a direct dependency and select the `localization` plugin in `native.plugins`; the generated iOS, Android, macOS, Windows, Linux, terminal, and HarmonyOS apps discover it from Cargo metadata and register it. A host you wrote yourself registers it explicitly. Guests enable the `guest` feature and reuse `guest::Localization` rather than resolving the plugin on every call. Each snapshot reflects current platform state, no global locale is mutated, and a host should re-query after the application resumes.
 
 <!-- {/p_localizationSummary} -->
 

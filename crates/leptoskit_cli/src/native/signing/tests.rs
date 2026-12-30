@@ -322,6 +322,7 @@ fn zip(entries: &[&str], before_directory: &[u8]) -> Vec<u8> {
 	out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
 	out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
 	out.extend_from_slice(&(directory.len() as u32).to_le_bytes());
+
 	out.extend_from_slice(&start.to_le_bytes());
 	out.extend_from_slice(&0_u16.to_le_bytes());
 	out
@@ -660,6 +661,18 @@ fn manual_ios_signing_names_its_identity_and_profile() {
 		.unwrap()
 		.to_string();
 	assert!(error.contains("Safari extension"), "{error}");
+
+	let widgets = config_for(
+		"\"ios\"",
+		"apple_team_id = \"ABCDE12345\"\nplugins = \
+		 [\"home-widgets\"]\n[native.ios]\nsigning-style = \"manual\"\napp-group = \
+		 \"group.com.example.notes\"\n[[native.widgets]]\nkind = \"status\"\nname = \"Status\"\n",
+	);
+	let error = IosSigning::resolve(root.path(), &widgets, &options, &env(&identity))
+		.err()
+		.unwrap()
+		.to_string();
+	assert!(error.contains("its widgets"), "{error}");
 }
 
 const P8: &str = "-----BEGIN PRIVATE \
@@ -714,6 +727,7 @@ fn automatic_ios_signing_signs_in_with_the_whole_app_store_connect_key() {
 			"issuer-1",
 		]
 	);
+
 	assert!(
 		!arguments
 			.iter()

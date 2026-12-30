@@ -540,8 +540,7 @@ fn finalize_build_output(
 		let assets_started = Instant::now();
 		collect_assets(config, root, out_dir)?;
 		write_web_branding(root, config, out_dir.as_std_path())?;
-		crate::theme::write_web(config, out_dir.as_std_path())?;
-		crate::fonts::write_web(root.as_std_path(), config, out_dir.as_std_path())?;
+		crate::web_head::write(root.as_std_path(), config, out_dir.as_std_path())?;
 		crate::tailwind::write_web(static_tailwind, out_dir.as_std_path())?;
 		timings.record(
 			"assets & fonts",
@@ -734,8 +733,7 @@ fn copy_assets_only(
 ) -> Result<BuildOutput> {
 	collect_assets(config, root, &out_dir)?;
 	write_web_branding(root, config, out_dir.as_std_path())?;
-	crate::theme::write_web(config, out_dir.as_std_path())?;
-	crate::fonts::write_web(root.as_std_path(), config, out_dir.as_std_path())?;
+	crate::web_head::write(root.as_std_path(), config, out_dir.as_std_path())?;
 	crate::ui::success(format_args!("copied assets into {out_dir}"));
 	Ok(BuildOutput {
 		out_dir,
@@ -753,8 +751,7 @@ fn refresh_theme_only(
 	out_dir: Utf8PathBuf,
 ) -> Result<BuildOutput> {
 	write_web_branding(root, config, out_dir.as_std_path())?;
-	crate::theme::write_web(config, out_dir.as_std_path())?;
-	crate::fonts::write_web(root.as_std_path(), config, out_dir.as_std_path())?;
+	crate::web_head::write(root.as_std_path(), config, out_dir.as_std_path())?;
 	crate::ui::success(format_args!("updated theme and fonts in {out_dir}"));
 	Ok(BuildOutput {
 		out_dir,
@@ -1122,6 +1119,7 @@ fn client_cargo_options(
 		platform,
 		release,
 	)?;
+
 	if static_tailwind.enabled {
 		client_options
 			.rustflags
@@ -1216,6 +1214,7 @@ pub fn bind_client(
 	} else {
 		fingerprint
 	};
+
 	let [glue, module] = wasm::bindgen_outputs(pkg_dir, &client.lib_name);
 	let chunks_present = || {
 		pkg_dir.join(split::MANIFEST).is_file()

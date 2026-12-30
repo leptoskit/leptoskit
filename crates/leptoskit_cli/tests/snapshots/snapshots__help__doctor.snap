@@ -9,5 +9,6 @@ Usage: leptoskit doctor [OPTIONS]
 Options:
       --all                Checks every native platform this machine can build, not just the project's
       --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
   -h, --help               Print help
   -V, --version            Print version

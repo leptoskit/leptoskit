@@ -377,6 +377,7 @@ impl ApiSpec {
 		parts: AppCliParts<'_>,
 	) -> Result<Generated, CodegenError> {
 		let selected = self.app_cli_operations()?;
+
 		if parts.updates.is_some()
 			&& let Some(op) = selected
 				.iter()

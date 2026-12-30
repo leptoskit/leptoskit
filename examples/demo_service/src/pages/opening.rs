@@ -26,7 +26,7 @@ pub(crate) fn opening() -> &'static str {
 fn render() -> String {
 	let tree = View()
 		.class(
-			"min-h-screen w-full items-center justify-center bg-[var(--admin-paper)] px-4 py-12 \
+			"min-h-screen w-full items-center justify-center bg-[var(--admin-paper)] font-[var(--admin-font-text)] px-4 py-12 \
 				       text-[var(--admin-ink)]",
 		)
 		.child(
@@ -41,17 +41,17 @@ fn render() -> String {
 						.test_id("assemble")
 						.child(
 							View()
-								.class("absolute left-0 top-3 h-[72px] w-[33px] rounded-[9px] bg-[var(--admin-ember)]")
+								.class("absolute left-0 top-3 h-[72px] w-[33px] rounded-[9px] bg-[var(--admin-mark-ember)]")
 								.test_id("assemble-1"),
 						)
 						.child(
 							View()
-								.class("absolute left-[42px] top-[51px] h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-ember-warm)]")
+								.class("absolute left-[42px] top-[51px] h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-mark-warm)]")
 								.test_id("assemble-2"),
 						)
 						.child(
 							View()
-								.class("absolute left-[45px] top-0 h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-mint)] -rotate-12")
+								.class("absolute left-[45px] top-0 h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-mark-mint)] -rotate-12")
 								.test_id("assemble-3"),
 						),
 				)
@@ -96,7 +96,7 @@ fn render() -> String {
 
 /// The page's own rules: the body's paper, and the mark assembling,
 /// which reduced motion turns into the finished mark.
-const OPENING_STYLE: &str = "html,body{margin:0;background:var(--admin-paper)}body{font-family:var(--admin-font-sans);\
+const OPENING_STYLE: &str = "html,body{margin:0;background:var(--admin-paper)}body{font-family:var(--admin-font-text);\
 	 -webkit-font-smoothing:antialiased}[data-testid=assemble-1]{animation:drop1 2.4s ease-out \
 	 infinite}[data-testid=assemble-2]{animation:drop2 2.4s ease-out \
 	 infinite}[data-testid=assemble-3]{animation:land 2.4s ease-out infinite}@keyframes \

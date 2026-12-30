@@ -31,9 +31,15 @@ int32_t lk_dev_next(lk_dev *development, lk_buffer *wasm) { abort(); }
 lk_buffer lk_dev_error(lk_dev *development) { abort(); }
 void lk_dev_destroy(lk_dev *development) { abort(); }
 
+/* Only the Mac host swaps a staged release into a running app. */
+int32_t lk_updates_launch_staged(lk_updates *updates, lk_buffer *wasm, lk_buffer *metadata) { abort(); }
+int32_t lk_updates_cleanup(lk_updates *updates, lk_buffer *report) { abort(); }
+
 /* These lifecycle fixtures have no DevTools hub. Overlay calls are unexpected. */
 int32_t lk_devtools_active(void) { return 0; }
 int32_t lk_devtools_highlight(lk_devtools_frame *out) { abort(); }
+lk_buffer lk_devtools_overlay(void) { abort(); }
+int32_t lk_devtools_press(const uint8_t *a, size_t b, const uint8_t *c, size_t d) { abort(); }
 int32_t lk_devtools_picking(void) { abort(); }
 int32_t lk_devtools_pick(size_t view, float x, float y) { abort(); }
 

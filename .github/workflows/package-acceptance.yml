@@ -1,0 +1,73 @@
+name: Published crate acceptance
+
+# Every crate a release publishes has to build on its own, from the files its
+# package holds. Inside the workspace another crate can switch on a feature it
+# forgot to ask for, so nothing else in CI notices.
+
+on:
+  workflow_call:
+    inputs:
+      revision:
+        description: Exact checkout revision, or the caller's commit when empty
+        type: string
+        default: ""
+  # Runs on a branch before a release does, for a change to a crate's features
+  # or to the files it ships.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Its own job, so a missing name shows within minutes and not after the builds.
+  names:
+    name: every crate is registered
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust
+
+      - name: check every crate has its name on crates.io
+        run: bash setup/scripts/check-crates-registered.sh
+
+  packages:
+    name: every crate and its consumers
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_NET_RETRY: "10"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust
+
+      - name: install the libraries the crates link
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libasound2-dev pkg-config
+
+      - name: verify every crate builds from its package
+        run: bash setup/scripts/package-crates.sh
+
+      - name: check independent consumers of the packaged crates
+        run: |
+          set -euo pipefail
+          bash setup/scripts/packaged-consumers.sh \
+            --archives "${CARGO_TARGET_DIR:-target}/package" \
+            --output "$RUNNER_TEMP/packaged-consumers"
+
+      - name: show why a consumer failed
+        if: failure()
+        run: tail -n 80 "$RUNNER_TEMP"/packaged-consumers/*/*.log || true

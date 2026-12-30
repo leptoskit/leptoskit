@@ -117,7 +117,8 @@ pub unsafe extern "C" fn lk_dev_open(
 /// Waits for a guest other than the running one. Returns 1 with an owned
 /// Wasm buffer in `wasm`, 0 when nothing changed within the server's wait,
 /// and -1 on failure, with the diagnostic in [`lk_dev_error`]. A returned
-/// guest counts as running from then on.
+/// guest counts as running from then on. The app created from it reports to
+/// the `DevTools` hub its server named, if this build can.
 ///
 /// # Safety
 /// `development` is exclusively borrowed on its thread. `wasm` points to
@@ -146,6 +147,7 @@ pub unsafe extern "C" fn lk_dev_next(development: *mut Development, wasm: *mut B
 		match development.guests.next_guest() {
 			Ok(Some(module)) => {
 				development.error.clear();
+				crate::devtools::served_by(development.guests.hub());
 				// SAFETY: The caller provides writable output storage.
 				unsafe { wasm.write(Buffer::new(module.into())) };
 				1

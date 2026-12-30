@@ -9,6 +9,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
 use leptoskit_native::Element;
+use leptoskit_native::Keyboard;
 use leptoskit_native::RadioGroup;
 use leptoskit_native::SliderState;
 use leptoskit_native::components::ActivityIndicator;
@@ -25,10 +26,17 @@ use leptoskit_yoga::Dimension;
 
 use crate::Theme;
 use crate::chart;
+use crate::dates;
 use crate::expr::display;
-use crate::expr::grouped;
-use crate::expr::money;
+use crate::figures;
+use crate::format::Format;
+use crate::format::currency;
+use crate::format::format_prop;
+use crate::format::symbol_prop;
+use crate::inputs;
+use crate::registry::ActionRefusal;
 use crate::registry::Component;
+use crate::registry::Content;
 use crate::registry::Context;
 use crate::registry::Input;
 use crate::registry::Prop;
@@ -51,11 +59,20 @@ pub(crate) fn all() -> Vec<Component> {
 		callout(),
 		divider(),
 		show(),
+		figures::each(),
+		inputs::tabs(),
+		inputs::tab(),
+		inputs::details(),
 		var(),
 		let_(),
 		stat(),
 		progress(),
 		spinner(),
+		figures::badge(),
+		figures::item(),
+		figures::sparkline(),
+		figures::gauge(),
+		figures::heatmap(),
 		chart::chart().inert(),
 		chart::series().inert(),
 		data_table(),
@@ -65,69 +82,19 @@ pub(crate) fn all() -> Vec<Component> {
 		stepper(),
 		number_field(),
 		text_field(),
+		inputs::date_field(),
 		choice(),
+		inputs::select(),
+		inputs::checklist(),
 		toggle(),
+		inputs::edit_list(),
 	]
 }
 
-// --- Formatting -------------------------------------------------------------
-
-/// A number as a document asked to show it: `money`, `percent` (of a
-/// fraction), or a plain `number`.
-pub(crate) fn shown(number: f64, format: &str) -> String {
-	if let Some(symbol) = format.strip_prefix("money") {
-		return money(number, if symbol.is_empty() { "$" } else { symbol });
-	}
-	if format == "percent" {
-		return format!("{}%", grouped(number * 100.0, 0));
-	}
-
-	let places = if (number * 100.0).round() % 100.0 == 0.0 {
-		0
-	} else {
-		2
-	};
-	grouped(number, places)
-}
-
-/// A value in a component, formatted when it is a number.
-fn shown_value(value: &Value, format: &str) -> String {
-	match value {
-		Value::Number(number) => shown(*number, format),
-		other => display(other),
-	}
-}
-
-fn format_prop() -> Prop {
-	Prop::text(
-		"format",
-		crate::doc_str!("How numbers show: `number`, `money`, or `percent` (of a fraction)."),
-	)
-	.default(crate::doc_str!("number"))
-}
-
-/// The `symbol` prop: the currency `format="money"` shows.
-pub(crate) fn symbol_prop() -> Prop {
-	Prop::text(
-		"symbol",
-		crate::doc_str!("The currency symbol `money` shows, such as `£` or `€`."),
-	)
-	.default(crate::doc_str!("$"))
-}
-
-/// The `format` a component shows its numbers in, with the currency symbol
-/// folded into `money` (`money£`), so that `shown` can draw it.
-pub(crate) fn format_of(props: &Props) -> String {
-	let format = props.text_or("format", "number");
-	if format == "money" {
-		format!("money{}", props.text_or("symbol", "$"))
-	} else {
-		format
-	}
-}
+// --- Shared pieces ----------------------------------------------------------
 
 /// The colour role for a tone a document names.
-fn tone(tone: &str) -> &'static str {
+pub(crate) fn tone(tone: &str) -> &'static str {
 	match tone {
 		"positive" | "tip" => "positive",
 		"negative" | "danger" => "negative",
@@ -150,29 +117,46 @@ fn gap(props: &Props, default: f64) -> Result<&'static str, String> {
 }
 
 /// A quiet line of text: a label, caption, or note.
-fn label(theme: &Theme, text: String) -> Element {
+pub(crate) fn label(theme: &Theme, text: String) -> Element {
 	Text(text)
 		.class("text-sm")
 		.class(theme.class("text", "muted"))
 }
 
 /// A secondary control's background: steppers, fields, unselected options.
-fn quiet(theme: &Theme, element: Element) -> Element {
+pub(crate) fn quiet(theme: &Theme, element: Element) -> Element {
 	element.class(theme.class("bg", "surface"))
 }
 
 /// A primary or selected control: accent background, on-accent text.
-fn loud(theme: &Theme, element: Element) -> Element {
+pub(crate) fn loud(theme: &Theme, element: Element) -> Element {
 	element
 		.class(theme.class("bg", "accent"))
 		.class(theme.class("text", "on-accent"))
 }
 
-fn round_step(value: f64) -> f64 {
+/// `field` set in from the sides of its box, which is `quiet` and rounded.
+///
+/// Native hosts draw a text field's words against its own edges, so the space
+/// at the sides belongs to the box around the field. `field` keeps the space
+/// above and below, which leaves the whole height of the box to tap.
+pub(crate) fn boxed_field(theme: &Theme, field: Element) -> Element {
+	quiet(theme, View().class("rounded-lg px-3 min-w-0 border"))
+		// On a card the box has the colour of what is behind it.
+		.class(theme.class("border", "line"))
+		.child(field.class("w-full min-w-0 border-0 bg-[#00000000] py-2"))
+}
+
+pub(crate) fn round_step(value: f64) -> f64 {
 	(value * 1_000_000.0).round() / 1_000_000.0
 }
 
-fn optional_number(props: &Props, name: &str) -> Result<Option<f64>, String> {
+/// A number as a field holds it: exact, without separators.
+pub(crate) fn typed(value: f64) -> String {
+	round_step(value).to_string()
+}
+
+pub(crate) fn optional_number(props: &Props, name: &str) -> Result<Option<f64>, String> {
 	if props.has(name) {
 		props.number(name).map(Some)
 	} else {
@@ -241,11 +225,16 @@ fn stack() -> Component {
 fn row() -> Component {
 	Component::new(
 		"Row",
-		crate::doc_str!("Content side by side, wrapping onto more lines on narrow screens."),
+		crate::doc_str!(
+			"Content side by side, wrapping onto more lines on narrow screens. For columns under \
+			 headings use `DataTable`."
+		),
 		|props, cx| {
 			let wrap = props.bool_or("wrap", true);
 			let equal = props.bool_or("equal", false);
-			let align = match props.text_or("align", "center").as_str() {
+			// Boxes of one width look like one row only at one height.
+			let usual = if equal { "stretch" } else { "center" };
+			let align = match props.text_or("align", usual).as_str() {
 				"start" => "items-start",
 				"end" => "items-end",
 				"stretch" => "items-stretch",
@@ -287,7 +276,7 @@ fn row() -> Component {
 	.prop(
 		Prop::bool(
 			"equal",
-			crate::doc_str!("Gives every item the same width, as for a row of stats."),
+			crate::doc_str!("Gives every item the same size, as for a row of stats."),
 		)
 		.default(crate::doc_str!("false")),
 	)
@@ -303,6 +292,7 @@ fn row() -> Component {
 			"align",
 			crate::doc_str!("Cross-axis alignment: `start`, `center`, `end`, or `stretch`."),
 		)
+		.one_of(["start", "center", "end", "stretch"])
 		.default(crate::doc_str!("center")),
 	)
 	.prop(
@@ -310,6 +300,7 @@ fn row() -> Component {
 			"justify",
 			crate::doc_str!("Spacing along the row: `start`, `center`, `end`, or `between`."),
 		)
+		.one_of(["start", "center", "end", "between"])
 		.default(crate::doc_str!("start")),
 	)
 	.children(crate::doc_str!("The items, left to right."))
@@ -389,6 +380,7 @@ fn callout() -> Component {
 			"kind",
 			crate::doc_str!("`note`, `tip`, `warning`, or `danger`."),
 		)
+		.one_of(["note", "tip", "warning", "danger"])
 		.default(crate::doc_str!("note")),
 	)
 	.prop(Prop::text(
@@ -440,6 +432,7 @@ fn show() -> Component {
 	.example(crate::doc_str!(
 		"<Show when={left < 0}>\n\nYou are over budget.\n\n</Show>"
 	))
+	.content(Content::When)
 	.inert()
 }
 
@@ -493,14 +486,15 @@ fn stat() -> Component {
 			)
 			.child(label(&theme, props.text("label")?))
 			.child(
-				Text(shown_value(props.get("value"), &format_of(props)))
+				Text(Format::of(props, cx).value(props.get("value")))
 					.class("text-2xl font-semibold"),
 			);
 
 			if props.has("delta") {
 				let delta = props.get("delta");
 				let falling = match delta {
-					Value::Number(number) => Some(*number < 0.0),
+					// Nothing changed is neither good nor bad.
+					Value::Number(number) => (*number != 0.0).then_some(*number < 0.0),
 					other => {
 						let text = display(other);
 						let text = text.trim_start();
@@ -515,7 +509,7 @@ fn stat() -> Component {
 				};
 
 				let good_when_rising = props.text_or("good", "up") != "down";
-				let mut shown = shown_value(delta, &format_of(props));
+				let mut shown = Format::of(props, cx).value(delta);
 				if let (Some(false), Value::Number(_)) = (falling, delta) {
 					shown.insert(0, '+');
 				}
@@ -533,6 +527,14 @@ fn stat() -> Component {
 				};
 
 				tile = tile.child(text.class(theme.class("text", role)));
+			}
+
+			if props.has("trend") {
+				let values = props.numbers("trend")?;
+				if values.len() > 1 {
+					cx.reserve(2)?;
+					tile = tile.child(chart::sparkline(cx, &values, "accent", 28.0)?);
+				}
 			}
 
 			if props.has("caption") {
@@ -561,8 +563,13 @@ fn stat() -> Component {
 			"good",
 			crate::doc_str!("Which direction is good news: `up` or `down`."),
 		)
+		.one_of(["up", "down"])
 		.default(crate::doc_str!("up")),
 	)
+	.prop(Prop::list(
+		"trend",
+		crate::doc_str!("How it got there: numbers to draw as a small line."),
+	))
 	.prop(Prop::text(
 		"caption",
 		crate::doc_str!("A quieter line under the number."),
@@ -571,6 +578,16 @@ fn stat() -> Component {
 		"<Stat label=\"Left to spend\" value={left} format=\"money\" delta={-120} />"
 	))
 	.inert()
+}
+
+/// `value` out of `max`. As a percentage that is one figure, and a part of a
+/// whole of 1 is a percentage already.
+pub(crate) fn amount_of(format: &Format, value: f64, max: f64) -> String {
+	if matches!(format, Format::Percent) {
+		format.shown(value / max)
+	} else {
+		format!("{} of {}", format.shown(value), format.shown(max))
+	}
 }
 
 fn progress() -> Component {
@@ -587,7 +604,7 @@ fn progress() -> Component {
 				return Err("`max` must be more than 0".to_owned());
 			}
 
-			let format = format_of(props);
+			let format = Format::of(props, cx);
 			let over = value > max;
 			let theme = cx.theme().clone();
 			let fill = if over {
@@ -597,7 +614,7 @@ fn progress() -> Component {
 			};
 
 			let fraction = (value / max).clamp(0.0, 1.0) as f32;
-			let amount = format!("{} of {}", shown(value, &format), shown(max, &format));
+			let amount = amount_of(&format, value, max);
 
 			let mut header = View().class("flex-row gap-2 items-center min-w-0");
 			if props.has("label") {
@@ -605,19 +622,14 @@ fn progress() -> Component {
 			}
 
 			header = header.child(
-				Text(amount)
+				Text(amount.clone())
 					.class("text-sm")
 					.class(theme.class("text", if over { "negative" } else { "muted" })),
 			);
 
 			Ok(View()
 				.class("flex-col gap-1.5 min-w-0")
-				.aria_label(format!(
-					"{}: {} of {}",
-					props.text_or("label", "Progress"),
-					shown(value, &format),
-					shown(max, &format)
-				))
+				.aria_label(format!("{}: {amount}", props.text_or("label", "Progress")))
 				.child(header)
 				.child(meter(&theme, fraction, fill, "h-2")))
 		},
@@ -632,6 +644,7 @@ fn progress() -> Component {
 			"tone",
 			crate::doc_str!("The fill: `accent`, `positive`, `warning`, or `negative`."),
 		)
+		.one_of(["accent", "positive", "warning", "negative"])
 		.default(crate::doc_str!("accent")),
 	)
 	.example(crate::doc_str!(
@@ -681,6 +694,26 @@ fn spinner() -> Component {
 	.inert()
 }
 
+/// Gives an item `parts` of its row, next to what the others have. A class
+/// such as `flex-1` would say one part in a browser, whatever the style says.
+pub(crate) fn parts_of_row(item: Element, parts: f32) -> Element {
+	item.class("min-w-0").with_style(|style| {
+		style.flex_grow = parts;
+		style.flex_shrink = 1.0;
+		style.flex_basis = Dimension::Percent(0.0);
+	})
+}
+
+/// How many letters the longest word of a cell has, within what a column can
+/// ask for.
+fn longest_word(text: &str) -> usize {
+	text.split_whitespace()
+		.map(|word| word.chars().count())
+		.max()
+		.unwrap_or_default()
+		.clamp(5, 16)
+}
+
 fn data_table() -> Component {
 	Component::new(
 		"DataTable",
@@ -702,40 +735,81 @@ fn data_table() -> Component {
 
 			let headers = props.texts("headers")?;
 			let money_columns = props.texts("money")?;
-			let symbol = props.text_or("symbol", "$");
+			let currency = currency(props, cx);
+			let date_columns = props.texts("dates")?;
 			let shown_rows = rows.len().min(MAX_TABLE_ROWS);
 			cx.reserve((shown_rows + 1) * (columns.len() + 2))?;
 			let theme = cx.theme().clone();
 			let rule = theme.class("bg", "line");
 
-			let header = View()
-				.class("flex-row min-w-0")
-				.children(columns.iter().enumerate().map(|(index, column)| {
-					let title = headers.get(index).unwrap_or(column);
-					View()
-						.class("flex-1 min-w-0 px-2 py-1.5")
-						.child(Text(title.clone()).class("text-sm font-semibold"))
-				}));
-
-			let mut table = View().class("flex-col min-w-0").child(header);
+			let titles: Vec<String> = columns
+				.iter()
+				.enumerate()
+				.map(|(index, column)| headers.get(index).unwrap_or(column).clone())
+				.collect();
+			// A column is as wide as its longest word asks for, so that a name
+			// does not run into the column beside it.
+			let mut widths: Vec<usize> = titles.iter().map(|title| longest_word(title)).collect();
+			let mut lines = Vec::with_capacity(shown_rows);
 			for row in &rows[..shown_rows] {
-				let cells = columns.iter().map(|column| {
-					let value = match row {
-						Value::Record(fields) => fields.get(column).cloned().unwrap_or_default(),
-						_ => Value::Null,
+				let line: Vec<String> = columns
+					.iter()
+					.map(|column| {
+						let value = match row {
+							Value::Record(fields) => {
+								fields.get(column).cloned().unwrap_or_default()
+							}
+							_ => Value::Null,
+						};
+						match &value {
+							Value::Number(number) if money_columns.contains(column) => {
+								currency.format(*number)
+							}
+							value if date_columns.contains(column) => {
+								dates::format(value, &Value::Null)
+									.map_or_else(|_| display(value), |date| display(&date))
+							}
+							value => display(value),
+						}
+					})
+					.collect();
+				for ((width, text), column) in widths.iter_mut().zip(&line).zip(&columns) {
+					// Where a date does not fit, its year goes below the day
+					// and the month, which stay together.
+					let day = text
+						.rsplit_once(' ')
+						.map_or(0, |(day, _)| day.chars().count());
+					let whole = if date_columns.contains(column) {
+						day.min(16)
+					} else {
+						0
 					};
-					let text = match (&value, money_columns.contains(column)) {
-						(Value::Number(number), true) => money(*number, &symbol),
-						(value, _) => display(value),
-					};
+					*width = longest_word(text).max(whole).max(*width);
+				}
+				lines.push(line);
+			}
 
-					View()
-						.class("flex-1 min-w-0 px-2 py-1.5")
-						.child(Text(text).class("text-sm"))
+			let cells = |texts: Vec<String>, class: &'static str| {
+				let cells = texts.into_iter().enumerate().map(|(index, text)| {
+					// Amounts line up on their last digit.
+					let end = if money_columns.contains(&columns[index]) {
+						"text-end"
+					} else {
+						""
+					};
+					parts_of_row(View(), widths[index] as f32)
+						.class("px-1 py-1.5 overflow-hidden")
+						.child(Text(text).class("text-sm").class(class).class(end))
 				});
+				View().class("flex-row min-w-0").children(cells)
+			};
+			let mut table = View()
+				.class("flex-col min-w-0")
+				.child(cells(titles, "font-semibold"));
+			for line in lines {
 				table = table
 					.child(View().class("h-px w-full").class(&rule))
-					.child(View().class("flex-row min-w-0").children(cells));
+					.child(cells(line, ""));
 			}
 
 			if rows.len() > shown_rows {
@@ -762,6 +836,10 @@ fn data_table() -> Component {
 	.prop(Prop::list(
 		"money",
 		crate::doc_str!("Fields to show as amounts."),
+	))
+	.prop(Prop::list(
+		"dates",
+		crate::doc_str!("Fields to show as dates, such as `9 Mar 2027`."),
 	))
 	.prop(symbol_prop())
 	.example(crate::doc_str!(
@@ -793,7 +871,7 @@ impl PressHints {
 /// Marks a control with the variable it changes and how to read its value
 /// (`number`, `text`, or `bool`), for a script that drives a document
 /// rendered on a server.
-fn binds(element: Element, input: &Input, kind: &str) -> Element {
+pub(crate) fn binds(element: Element, input: &Input, kind: &str) -> Element {
 	element
 		.data("agent-bind", input.name())
 		.data("agent-kind", kind)
@@ -801,7 +879,7 @@ fn binds(element: Element, input: &Input, kind: &str) -> Element {
 
 /// Marks a button with the value it sets a variable to, for a script that
 /// drives a document rendered on a server.
-fn sets(element: Element, input: &Input, value: &Value) -> Element {
+pub(crate) fn sets(element: Element, input: &Input, value: &Value) -> Element {
 	element
 		.data("agent-set", input.name())
 		.data("agent-to", value.to_json())
@@ -825,7 +903,12 @@ fn press(
 	let action = if props.has("action") {
 		let name = props.text("action")?;
 		let value = props.get("value").clone();
-		let handler = cx.action(&name, value.clone(), label);
+		let handler = match cx.check_action(&name, &value) {
+			Ok(()) => cx.action(&name, value.clone(), label),
+			// The user has not picked everything yet: the control waits.
+			Err(ActionRefusal::Value(_)) => None,
+			Err(ActionRefusal::Unknown(message)) => return Err(message),
+		};
 		if handler.is_some() {
 			hints.0.push(("agent-action", name));
 			hints.0.push(("agent-value", value.to_json()));
@@ -920,9 +1003,12 @@ fn button() -> Component {
 	)
 	.prop(
 		Prop::text("variant", crate::doc_str!("`primary` or `secondary`."))
+			.one_of(["primary", "secondary"])
 			.default(crate::doc_str!("primary")),
 	)
-	.children(crate::doc_str!("The label."))
+	.label(crate::doc_str!(
+		"The label. Formulas work: `Move {money(amount)}`."
+	))
 	.example(crate::doc_str!(
 		"<Button action=\"apply\" value={rent}>Use this rent</Button>"
 	))
@@ -1031,7 +1117,7 @@ fn slider() -> Component {
 				return Err("`step` must be more than 0 and at most `max - min`".to_owned());
 			}
 
-			let format = format_of(props);
+			let format = Format::of(props, cx);
 			let current = props.get("bind.value").as_number().unwrap_or(min);
 			let value = snap(current, min, max, step);
 			let name = props.text_or("label", "Value");
@@ -1043,7 +1129,7 @@ fn slider() -> Component {
 				.class("flex-row gap-2 items-center min-w-0")
 				.aria_hidden(true)
 				.child(Text(name.clone()).class("flex-1 min-w-0"))
-				.child(Text(shown(value, &format)).class("font-semibold"));
+				.child(Text(format.shown(value)).class("font-semibold"));
 
 			let control = if cx.widgets().controls() {
 				let state = SliderState::new(min, max, value, step)
@@ -1051,7 +1137,7 @@ fn slider() -> Component {
 				binds(Slider(state), &input, "number")
 					.class("w-full")
 					.aria_label(name)
-					.aria_value_text(shown(value, &format))
+					.aria_value_text(format.shown(value))
 					.on_value_change(move |value| input.set(Value::Number(round_step(value))))
 			} else {
 				cx.reserve(MAX_TRACK_STOPS + 4)?;
@@ -1088,7 +1174,7 @@ fn track(
 	(min, max, step): (f64, f64, Option<f64>),
 	value: f64,
 	name: &str,
-	format: &str,
+	format: &Format,
 ) -> Element {
 	let fine = step.unwrap_or((max - min) / 100.0);
 
@@ -1117,7 +1203,7 @@ fn track(
 			Button("")
 				.class("flex-1 h-6 rounded-md")
 				.class(theme.class("bg", if reached { "accent" } else { "line" }))
-				.aria_label(format!("Set {name} to {}", shown(target, format))),
+				.aria_label(format!("Set {name} to {}", format.shown(target))),
 			target,
 		)
 	});
@@ -1129,7 +1215,7 @@ fn track(
 				Button(symbol).class("w-8 h-8 rounded-lg font-semibold"),
 			)
 			.enabled(enabled)
-			.aria_label(format!("{verb} {name} by {}", shown(fine, format))),
+			.aria_label(format!("{verb} {name} by {}", format.shown(fine))),
 			value + direction * fine,
 		)
 	};
@@ -1157,7 +1243,7 @@ fn stepper() -> Component {
 			let step = props.number_or("step", 1.0)?.abs();
 			let min = optional_number(props, "min")?;
 			let max = optional_number(props, "max")?;
-			let format = format_of(props);
+			let format = Format::of(props, cx);
 			let current = props.get("bind.value").as_number().unwrap_or(0.0);
 			let theme = cx.theme().clone();
 
@@ -1196,19 +1282,17 @@ fn stepper() -> Component {
 						&input,
 						&target(-1.0),
 					)
-					.aria_label(format!("Decrease by {}", shown(step, &format)))
+					.aria_label(format!("Decrease by {}", format.shown(step)))
 					.on_press(change(-1.0)),
 				)
-				.child(
-					Text(shown(current, &format)).class("min-w-[88px] text-center font-semibold"),
-				)
+				.child(Text(format.shown(current)).class("min-w-[88px] text-center font-semibold"))
 				.child(
 					sets(
 						control("+", max.is_none_or(|max| current < max)),
 						&input,
 						&target(1.0),
 					)
-					.aria_label(format!("Increase by {}", shown(step, &format)))
+					.aria_label(format!("Increase by {}", format.shown(step)))
 					.on_press(change(1.0)),
 				))
 		},
@@ -1228,42 +1312,97 @@ fn stepper() -> Component {
 	))
 }
 
-fn field(props: &Props, cx: &Context, number: bool) -> Result<Element, String> {
-	let input = cx.input(props, "bind")?;
-	let initial = display(&input.current());
-	let theme = cx.theme().clone();
-	let kind = if number { "number" } else { "text" };
-	let mut field = binds(
-		quiet(&theme, TextInput().class("rounded-lg px-3 py-2 min-w-0")),
-		&input,
-		kind,
-	)
-	.value(initial)
-	.on_change(move |text| {
-		if number {
-			if let Some(value) = parse_number(text) {
-				input.set(Value::Number(value));
-			} else if text.trim().is_empty() {
-				input.set(Value::Number(0.0));
-			}
-		} else {
-			input.set(Value::Text(text.to_owned()));
-		}
-	});
-
-	if props.has("placeholder") {
-		field = field.placeholder(props.text("placeholder")?);
-	}
+/// A labelled field, with the currency symbol beside it for an amount.
+pub(crate) fn labelled(
+	theme: &Theme,
+	props: &Props,
+	field: Element,
+	symbol: Option<&str>,
+) -> Result<Element, String> {
+	let field = if props.has("placeholder") {
+		field.placeholder(props.text("placeholder")?)
+	} else {
+		field
+	};
+	let named = if props.has("label") {
+		field.aria_label(props.text("label")?)
+	} else {
+		field
+	};
+	let field = boxed_field(theme, named);
+	let control = match symbol {
+		Some(symbol) => View()
+			.class("flex-row gap-2 items-center min-w-0")
+			.child(label(theme, symbol.to_owned()).aria_hidden(true))
+			.child(field.class("flex-1")),
+		None => field,
+	};
 
 	if !props.has("label") {
-		return Ok(field);
+		return Ok(control);
 	}
 
-	let label_text = props.text("label")?;
 	Ok(View()
 		.class("flex-col gap-1 min-w-0")
-		.child(label(&theme, label_text.clone()))
-		.child(field.aria_label(label_text)))
+		.child(label(theme, props.text("label")?))
+		.child(control))
+}
+
+fn text_input(props: &Props, cx: &Context) -> Result<Element, String> {
+	let input = cx.input(props, "bind")?;
+	let theme = cx.theme().clone();
+	let limit = props.number_or("max", f64::INFINITY)?.max(0.0);
+	let field = binds(TextInput(), &input, "text")
+		.value(display(&input.current()))
+		.on_change(move |text| {
+			let text = if limit.is_finite() {
+				text.chars().take(limit as usize).collect()
+			} else {
+				text.to_owned()
+			};
+			input.set(Value::Text(text));
+		});
+	labelled(&theme, props, field, None)
+}
+
+fn number_input(props: &Props, cx: &Context) -> Result<Element, String> {
+	let input = cx.input(props, "bind")?;
+	let theme = cx.theme().clone();
+	let format = Format::of(props, cx);
+	let min = optional_number(props, "min")?;
+	let max = optional_number(props, "max")?;
+	let initial = match input.current() {
+		// £4.50 rather than 4.5, as the amount reads everywhere else.
+		Value::Number(number) => match &format {
+			Format::Money(currency) if number.fract() != 0.0 => currency.typed(number),
+			_ => typed(number),
+		},
+		other => display(&other),
+	};
+	let bounded = move |value: f64| {
+		let value = min.map_or(value, |min| value.max(min));
+		max.map_or(value, |max| value.min(max))
+	};
+	let mut field = binds(TextInput().keyboard(Keyboard::Decimal), &input, "number");
+
+	for (name, bound) in [("agent-min", min), ("agent-max", max)] {
+		if let Some(bound) = bound {
+			field = field.data(name, typed(bound));
+		}
+	}
+
+	let field = field.value(initial).on_change(move |text| {
+		if let Some(value) = parse_number(text) {
+			input.set(Value::Number(bounded(value)));
+		} else if text.trim().is_empty() {
+			input.set(Value::Number(bounded(0.0)));
+		}
+	});
+	let symbol = match &format {
+		Format::Money(currency) => Some(currency.symbol()),
+		Format::Number | Format::Percent => None,
+	};
+	labelled(&theme, props, field, symbol)
 }
 
 fn number_field() -> Component {
@@ -1272,7 +1411,7 @@ fn number_field() -> Component {
 		crate::doc_str!(
 			"A field where the user types a number into a variable, such as an amount."
 		),
-		|props, cx| field(props, cx, true),
+		|props, cx| number_input(props, cx),
 	)
 	.prop(
 		Prop::variable("bind", crate::doc_str!("The number variable it writes."))
@@ -1284,13 +1423,27 @@ fn number_field() -> Component {
 		"placeholder",
 		crate::doc_str!("Shown while the field is empty."),
 	))
+	.prop(Prop::number("min", crate::doc_str!("The lowest value.")))
+	.prop(Prop::number("max", crate::doc_str!("The highest value.")))
+	.prop(
+		Prop::text(
+			"format",
+			crate::doc_str!("`number`, or `money` to show the currency symbol beside the field."),
+		)
+		.default(crate::doc_str!("number"))
+		.one_of(["number", "money"]),
+	)
+	.prop(symbol_prop())
+	.example(crate::doc_str!(
+		"<NumberField bind=\"amount\" label=\"Amount\" format=\"money\" min={0} />"
+	))
 }
 
 fn text_field() -> Component {
 	Component::new(
 		"TextField",
 		crate::doc_str!("A field where the user types text into a variable, such as a note."),
-		|props, cx| field(props, cx, false),
+		|props, cx| text_input(props, cx),
 	)
 	.prop(
 		Prop::variable("bind", crate::doc_str!("The text variable it writes."))
@@ -1301,6 +1454,10 @@ fn text_field() -> Component {
 	.prop(Prop::text(
 		"placeholder",
 		crate::doc_str!("Shown while the field is empty."),
+	))
+	.prop(Prop::number(
+		"max",
+		crate::doc_str!("The most characters it takes."),
 	))
 }
 
@@ -1411,6 +1568,7 @@ fn choice() -> Component {
 				 ones."
 			),
 		)
+		.one_of(["buttons", "radio"])
 		.default(crate::doc_str!("buttons")),
 	)
 	.example(crate::doc_str!(
@@ -1469,6 +1627,7 @@ fn toggle() -> Component {
 	.prop(Prop::text("label", crate::doc_str!("What it turns on.")).required())
 	.prop(
 		Prop::text("kind", crate::doc_str!("`switch` or `checkbox`."))
+			.one_of(["switch", "checkbox"])
 			.default(crate::doc_str!("switch")),
 	)
 	.example(crate::doc_str!(

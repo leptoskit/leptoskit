@@ -10,12 +10,14 @@ use leptoskit_yoga::Size;
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::*;
-use windows::core::w;
+use windows::core::h;
+
+use crate::fonts::DeclaredFont;
 
 /// Measures text with independent GDI resources on the calling thread.
 ///
 /// No HWND, device context, or font crosses threads. Rendering uses the same
-/// Segoe UI family, logical pixel sizes, weights, and word-wrapping flags.
+/// fonts, logical pixel sizes, weights, and word-wrapping flags.
 #[derive(Debug, Clone, Copy)]
 pub struct WindowsTextMeasurer {
 	dpi: u32,
@@ -35,23 +37,32 @@ impl Default for WindowsTextMeasurer {
 	}
 }
 
-pub(crate) struct Font(pub HFONT);
+/// A font, and the style and scale it was made for.
+pub(crate) struct Font(pub HFONT, TextStyle, f32);
 
 impl Font {
 	pub fn new(style: TextStyle, scale: f32) -> Self {
-		// GDI picks the nearest weight Segoe UI has.
-		let weight = i32::from(style.font_weight.value());
+		let system = DeclaredFont {
+			family: h!("Segoe UI").clone(),
+			// GDI picks the nearest weight Segoe UI has.
+			weight: i32::from(style.font_weight.value()),
+			italic: false,
+		};
+		let face = style
+			.face
+			.and_then(crate::fonts::declared)
+			.unwrap_or(&system);
 
-		// SAFETY: All font parameters are values; the static family is
-		// terminated.
+		// SAFETY: All font parameters are values, and the family is
+		// terminated and outlives the call.
 		let font = unsafe {
 			CreateFontW(
 				-((style.font_size * scale).round().max(1.0) as i32),
 				0,
 				0,
 				0,
-				weight,
-				0,
+				face.weight,
+				u32::from(face.italic),
 				0,
 				0,
 				DEFAULT_CHARSET,
@@ -59,11 +70,11 @@ impl Font {
 				CLIP_DEFAULT_PRECIS,
 				CLEARTYPE_QUALITY,
 				u32::from(DEFAULT_PITCH.0),
-				w!("Segoe UI"),
+				&face.family,
 			)
 		};
 		assert!(!font.is_invalid(), "Windows could not allocate a font");
-		Self(font)
+		Self(font, style, scale)
 	}
 }
 
@@ -104,6 +115,18 @@ pub(crate) fn rgb(color: Color) -> COLORREF {
 	)
 }
 
+/// A placeholder's color: the text's, faded into what is behind it.
+pub(crate) fn faded(text: Color, behind: Color) -> Color {
+	let mix = |text: u8, behind: u8| ((u16::from(text) * 3 + u16::from(behind) * 2) / 5) as u8;
+
+	Color::rgba(
+		mix(text.red(), behind.red()),
+		mix(text.green(), behind.green()),
+		mix(text.blue(), behind.blue()),
+		255,
+	)
+}
+
 /// Draws `text` into `rect` on `dc`, doing nothing for empty text.
 ///
 /// An empty `Vec<u16>` has a dangling, non-null pointer, and `DrawTextW`
@@ -133,6 +156,27 @@ pub(crate) fn text_flags(style: TextStyle) -> DRAW_TEXT_FORMAT {
 		(TextAlign::Start, false) | (TextAlign::End, true) => DT_LEFT,
 		(TextAlign::Center, _) => DT_CENTER,
 		(TextAlign::End, false) | (TextAlign::Start, true) => DT_RIGHT,
+	}
+}
+
+impl Font {
+	/// Whether it suits `style` at `scale`.
+	pub fn fits(&self, style: TextStyle, scale: f32) -> bool {
+		self.1 == style && self.2.to_bits() == scale.to_bits()
+	}
+
+	/// The height of a line of text, in pixels.
+	pub fn line_height(&self) -> i32 {
+		let mut metrics = TEXTMETRICW::default();
+		// SAFETY: The local memory DC and font are used only on this thread.
+		unsafe {
+			let dc = CreateCompatibleDC(None);
+			let previous = SelectObject(dc, self.0.into());
+			let _ = GetTextMetricsW(dc, &raw mut metrics);
+			SelectObject(dc, previous);
+			let _ = DeleteDC(dc);
+		}
+		metrics.tmHeight
 	}
 }
 

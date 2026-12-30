@@ -1,6 +1,7 @@
 //! The question a row asks before doing something that can't be undone,
 //! such as removing a passkey or revoking an invite.
 
+use leptoskit::native::Role;
 use leptoskit::prelude::*;
 
 use super::Kind;
@@ -27,6 +28,9 @@ pub struct RowQuestion<'a> {
 	pub asked: String,
 	/// What answering it does, such as "It won't sign you in any more.".
 	pub consequence: &'a str,
+	/// How the confirming button looks: [`Kind::Danger`] for what can't be
+	/// undone.
+	pub kind: Kind,
 	/// The confirming button's word, such as "Remove".
 	pub answer: &'a str,
 	/// What that button says while the answer is carried out, such as
@@ -47,16 +51,20 @@ impl RowQuestion<'_> {
 		confirm: impl Fn() + Send + Sync + 'static,
 		cancel: impl Fn() + Send + Sync + 'static,
 	) -> Element {
+		// The question names the group its buttons are in, so landing on
+		// Cancel says what's being asked, and what would happen.
+		let named = self.asked.clone();
+		let described = self.consequence.to_owned();
 		let asked = View()
 			.class("flex-col w-full")
-			.child(Text(self.asked).class(style::BODY))
-			.child(Text(self.consequence).class(style::MUTED));
+			.child(Text(self.asked).class(style::BODY).aria_hidden(true))
+			.child(Text(self.consequence).class(style::MUTED).aria_hidden(true));
 		let buttons = [
 			focus_ring(
 				ring,
 				&format!("{}-confirm", self.id),
 				plain_button(
-					Kind::Danger,
+					self.kind,
 					self.answer,
 					self.busy.then_some(self.busy_answer),
 					confirm,
@@ -70,5 +78,8 @@ impl RowQuestion<'_> {
 		];
 
 		field_with_buttons(asked, buttons)
+			.role(Role::Group)
+			.accessibility_label(named)
+			.aria_description(described)
 	}
 }

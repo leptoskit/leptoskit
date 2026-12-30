@@ -40,6 +40,13 @@ pub(super) fn parse(utility: &str) -> Parsed {
 		return Ok((99, vec![Declaration::Truncate]));
 	}
 
+	// Every other utility overrides these, as in Tailwind.
+	match utility {
+		"sr-only" => return Ok((0, screen_reader_only(true))),
+		"not-sr-only" => return Ok((0, screen_reader_only(false))),
+		_ => {}
+	}
+
 	if let Some(declaration) = keyword(utility) {
 		let rank = match declaration {
 			Declaration::Flex(..) => 110,
@@ -118,6 +125,24 @@ pub(super) fn parse(utility: &str) -> Parsed {
 	}
 
 	Err(format!("unsupported utility `{utility}`"))
+}
+
+/// Takes an element out of sight without hiding it from screen readers: one
+/// pixel, outside the flow of the page. `false` puts it back.
+fn screen_reader_only(unseen: bool) -> Vec<Declaration> {
+	let (position, size, overflow) = if unseen {
+		(PositionType::Absolute, Length::Px(1.0), Overflow::Hidden)
+	} else {
+		(PositionType::Relative, Length::Auto, Overflow::Visible)
+	};
+
+	vec![
+		Declaration::Position(position),
+		Declaration::Size(SizeField::Width, size.clone()),
+		Declaration::Size(SizeField::Height, size),
+		Declaration::Overflow(overflow),
+		Declaration::Unseen(unseen),
+	]
 }
 
 fn z_index(utility: &str) -> Option<Parsed> {
@@ -236,6 +261,8 @@ fn spacing(utility: &str) -> Option<Parsed> {
 		"pr" => (EdgeField::Padding, &[Edge::Right][..], 202),
 		"pb" => (EdgeField::Padding, &[Edge::Bottom][..], 202),
 		"pl" => (EdgeField::Padding, &[Edge::Left][..], 202),
+		"ps" => (EdgeField::Padding, &[Edge::Start][..], 202),
+		"pe" => (EdgeField::Padding, &[Edge::End][..], 202),
 		"m" => (
 			EdgeField::Margin,
 			&[Edge::Top, Edge::Right, Edge::Bottom, Edge::Left][..],
@@ -247,6 +274,8 @@ fn spacing(utility: &str) -> Option<Parsed> {
 		"mr" => (EdgeField::Margin, &[Edge::Right][..], 202),
 		"mb" => (EdgeField::Margin, &[Edge::Bottom][..], 202),
 		"ml" => (EdgeField::Margin, &[Edge::Left][..], 202),
+		"ms" => (EdgeField::Margin, &[Edge::Start][..], 202),
+		"me" => (EdgeField::Margin, &[Edge::End][..], 202),
 		"inset" => (
 			EdgeField::Inset,
 			&[Edge::Top, Edge::Right, Edge::Bottom, Edge::Left][..],
@@ -256,6 +285,8 @@ fn spacing(utility: &str) -> Option<Parsed> {
 		"right" => (EdgeField::Inset, &[Edge::Right][..], 202),
 		"bottom" => (EdgeField::Inset, &[Edge::Bottom][..], 202),
 		"left" => (EdgeField::Inset, &[Edge::Left][..], 202),
+		"start" => (EdgeField::Inset, &[Edge::Start][..], 202),
+		"end" => (EdgeField::Inset, &[Edge::End][..], 202),
 		_ => {
 			if let Some(value) = utility.strip_prefix("inset-x-") {
 				return Some(edge_value(
@@ -325,6 +356,14 @@ fn edge_value(field: EdgeField, edges: &[Edge], rank: u16, value: &str, negative
 	if field == EdgeField::Padding
 		&& let Some(offset) = safe_offset
 	{
+		// CSS names the insets by side alone, so a start or an end has none.
+		if edges
+			.iter()
+			.any(|edge| matches!(edge, Edge::Start | Edge::End))
+		{
+			return Err("safe-area insets have sides: use `pl-safe` or `pr-safe`".to_owned());
+		}
+
 		let offset = Length::spacing(offset, false, false, false)?.absolute()?;
 		return Ok((
 			rank,
@@ -768,6 +807,12 @@ fn corner_rounded(utility: &str) -> Option<Parsed> {
 		"tr" => &[Corner::TopRight],
 		"br" => &[Corner::BottomRight],
 		"bl" => &[Corner::BottomLeft],
+		"s" => &[Corner::StartStart, Corner::EndStart],
+		"e" => &[Corner::StartEnd, Corner::EndEnd],
+		"ss" => &[Corner::StartStart],
+		"se" => &[Corner::StartEnd],
+		"es" => &[Corner::EndStart],
+		"ee" => &[Corner::EndEnd],
 		_ => return None,
 	};
 	let rank = if corners.len() == 1 { 302 } else { 301 };
@@ -829,6 +874,8 @@ fn edge_border(utility: &str) -> Option<Parsed> {
 		"l" => &[Edge::Left],
 		"x" => &[Edge::Left, Edge::Right],
 		"y" => &[Edge::Top, Edge::Bottom],
+		"s" => &[Edge::Start],
+		"e" => &[Edge::End],
 		_ => return None,
 	};
 

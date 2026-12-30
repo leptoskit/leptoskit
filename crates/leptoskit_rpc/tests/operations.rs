@@ -739,6 +739,7 @@ async fn server_code_calls_operations(db: &Db) {
 	assert!(count.as_u64().is_some_and(|count| count > 0));
 	let reads = sink.take();
 	assert_eq!(reads.len(), 1);
+
 	assert_eq!(reads[0].table, <Note as leptoskit_db::Table>::table_name());
 	assert_eq!(sink.take(), Vec::<leptoskit_db::ReadEntry>::new());
 

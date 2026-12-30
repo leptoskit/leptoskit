@@ -131,7 +131,7 @@ impl Screens {
 	// leptoskit: end organizations
 	pub fn gate(&self, home: impl FnOnce() -> Element) -> Element {
 		if !self.sign_in.is_signed_in() {
-			return self.sign_in.screen();
+			return self.sign_in.screen().role(leptoskit::native::Role::Main);
 		}
 
 		View()

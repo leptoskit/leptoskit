@@ -90,3 +90,18 @@ fn app_icon_names_the_launcher_icon_unless_the_app_does() {
 	);
 	assert_eq!(with_icon(&own).unwrap(), own);
 }
+
+#[test]
+fn views_may_lay_out_from_right_to_left_unless_the_app_says_no() {
+	let manifest = "<manifest xmlns:a=\"http://schemas.android.com/apk/res/android\"><application \
+	                a:label=\"Notes\"/></manifest>";
+	let output = with_rtl(manifest).unwrap();
+	assert!(
+		output.contains("<application a:supportsRtl=\"true\" a:label=\"Notes\"/>"),
+		"{output}"
+	);
+	assert_eq!(with_rtl(&output).unwrap(), output);
+
+	let own = output.replace("\"true\"", "\"false\"");
+	assert_eq!(with_rtl(&own).unwrap(), own);
+}

@@ -116,11 +116,208 @@ pub struct CloudConfig {
 	/// environment (`[cloud.storage.buckets.<name>]`).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub storage: Option<CloudStorage>,
+	/// Synthetic test user and fixture seeding policy for LeptosKit Cloud's
+	/// per-environment Test & Seeding MCP (`[cloud.test_mcp]`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub test_mcp: Option<CloudTestMcp>,
+	/// Platform-witnessed and confidential verification settings for
+	/// deployments running on LeptosKit Cloud (`[cloud.verify]`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub verify: Option<CloudVerifyConfig>,
 	/// Each environment's size, scale, and domains, by name, such as
 	/// `[cloud.environments.production]`. Production exists even when it
 	/// isn't listed.
 	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
 	pub environments: BTreeMap<String, CloudEnvironment>,
+}
+
+/// Isolation and attestation tier requested for verified LeptosKit Cloud
+/// deployments (`[cloud.verify].mode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CloudVerificationMode {
+	/// Standard cloud build without platform witness signing.
+	Standard,
+	/// LeptosKit Cloud signs SLSA provenance and serves edge-owned
+	/// `/.well-known/leptoskit/cloud-attestation.json` and transparency proofs.
+	#[default]
+	Witnessed,
+	/// Confidential computing (`kata-cc-snp`, `kata-cc-tdx`, or `contrast`)
+	/// with TCP TLS pass-through directly into the attested workload.
+	Confidential,
+}
+
+impl CloudVerificationMode {
+	/// Stable lowercase identifier for attestations and runtime policies.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Standard => "standard",
+			Self::Witnessed => "witnessed",
+			Self::Confidential => "confidential",
+		}
+	}
+}
+
+/// `[cloud.verify]`: platform-witnessed verifiable builds, edge-owned
+/// attestations, transparency anchoring, and egress CIDR allowlists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct CloudVerifyConfig {
+	/// Opts this project into verified LeptosKit Cloud builds and edge
+	/// attestations.
+	pub enabled: bool,
+	/// Requested verification tier (`standard`, `witnessed`, `confidential`).
+	pub mode: CloudVerificationMode,
+	/// Canonical public GitHub repository (`https://github.com/<owner>/<repo>`)
+	/// that verified cloud builds fetch from directly.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub repository: Option<String>,
+	/// Require deterministic double-build verification on the build worker
+	/// before publishing a verified release.
+	pub require_reproducible: bool,
+	/// Explicit public CIDR allowlist enforced via Kubernetes `NetworkPolicy`
+	/// (for example `["203.0.113.0/24"]`). When non-empty, open internet
+	/// egress is replaced by this allowlist.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub egress_allowlist: Vec<String>,
+	/// Anchor every signed cloud witness attestation into the cloud's
+	/// append-only Merkle transparency log (default `true`).
+	pub transparency_log: bool,
+}
+
+impl Default for CloudVerifyConfig {
+	fn default() -> Self {
+		Self {
+			enabled: false,
+			mode: CloudVerificationMode::Witnessed,
+			repository: None,
+			require_reproducible: false,
+			egress_allowlist: Vec::new(),
+			transparency_log: true,
+		}
+	}
+}
+
+/// `[cloud.test_mcp]`: synthetic test user and fixture seeding settings for
+/// LeptosKit Cloud's per-environment Test & Seeding MCP.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct CloudTestMcp {
+	/// Allowed email domains for synthetic test accounts in non-production
+	/// environments (defaults to `["test.invalid"]`).
+	#[serde(default = "default_test_domains")]
+	pub allowed_domains: Vec<String>,
+	/// Maximum active synthetic test accounts allowed simultaneously in a
+	/// non-production environment (default `200`, max `1000`).
+	#[cfg_attr(feature = "schema", schemars(range(min = 1, max = 1000)))]
+	#[serde(default = "default_non_prod_max_users")]
+	pub max_active_users: u32,
+	/// Maximum TTL in minutes for synthetic test accounts in non-production
+	/// environments (default `4320` = 72 hours, max `10080` = 7 days).
+	#[cfg_attr(feature = "schema", schemars(range(min = 1, max = 10080)))]
+	#[serde(default = "default_non_prod_max_ttl")]
+	pub max_ttl_minutes: u32,
+	/// Whether the Test MCP may invoke app `#[rpc::*]` operations acting as
+	/// a synthetic test account in non-production environments (default `true`).
+	#[serde(default = "default_true")]
+	pub rpc_bridge: bool,
+	/// Explicit app-side opt-in and hard bounds for protected/production
+	/// environments (`[cloud.test_mcp.production]`). Even when `allow_canary`
+	/// is `true`, production Test MCP stays closed until a Cloud Owner or
+	/// Admin activates a break-glass window or canary mode with fresh MFA.
+	#[serde(default)]
+	pub production: CloudProductionTestMcp,
+}
+
+impl Default for CloudTestMcp {
+	fn default() -> Self {
+		Self {
+			allowed_domains: default_test_domains(),
+			max_active_users: default_non_prod_max_users(),
+			max_ttl_minutes: default_non_prod_max_ttl(),
+			rpc_bridge: true,
+			production: CloudProductionTestMcp::default(),
+		}
+	}
+}
+
+/// `[cloud.test_mcp.production]`: explicit app-side opt-in and bounds for
+/// synthetic canary verification in `production`-kind / protected environments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct CloudProductionTestMcp {
+	/// Opts the compiled application into accepting Cloud-signed synthetic
+	/// canary requests on protected/production environments (default `false`).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub allow_canary: bool,
+	/// Allowed email domains for synthetic canary accounts in production
+	/// (defaults to `["canary.invalid", "test.invalid"]`).
+	#[serde(default = "default_prod_test_domains")]
+	pub allowed_domains: Vec<String>,
+	/// Non-operator app roles that synthetic canary accounts may be assigned in
+	/// production (default empty; `operator_roles` are always forbidden).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub allowed_roles: Vec<String>,
+	/// Maximum active synthetic canary accounts allowed simultaneously in
+	/// production (default `10`, hard ceiling `50`).
+	#[cfg_attr(feature = "schema", schemars(range(min = 1, max = 50)))]
+	#[serde(default = "default_prod_max_users")]
+	pub max_active_users: u32,
+	/// Maximum TTL in minutes for synthetic canary accounts in production
+	/// (default `60`, hard ceiling `1440` = 24 hours).
+	#[cfg_attr(feature = "schema", schemars(range(min = 1, max = 1440)))]
+	#[serde(default = "default_prod_max_ttl")]
+	pub max_ttl_minutes: u32,
+	/// Whether synthetic canary accounts may invoke the RPC bridge in
+	/// production (default `false`).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub allow_rpc_bridge: bool,
+}
+
+impl Default for CloudProductionTestMcp {
+	fn default() -> Self {
+		Self {
+			allow_canary: false,
+			allowed_domains: default_prod_test_domains(),
+			allowed_roles: Vec::new(),
+			max_active_users: default_prod_max_users(),
+			max_ttl_minutes: default_prod_max_ttl(),
+			allow_rpc_bridge: false,
+		}
+	}
+}
+
+fn default_test_domains() -> Vec<String> {
+	vec!["test.invalid".to_owned()]
+}
+
+fn default_prod_test_domains() -> Vec<String> {
+	vec!["canary.invalid".to_owned(), "test.invalid".to_owned()]
+}
+
+const fn default_non_prod_max_users() -> u32 {
+	200
+}
+
+const fn default_non_prod_max_ttl() -> u32 {
+	72 * 60
+}
+
+const fn default_prod_max_users() -> u32 {
+	10
+}
+
+const fn default_prod_max_ttl() -> u32 {
+	60
+}
+
+const fn default_true() -> bool {
+	true
 }
 
 /// `[cloud.storage]`: application-level S3-compatible object storage buckets
@@ -192,6 +389,10 @@ pub struct CloudEnvironment {
 	/// every live connection, so screens reconnect when it wakes.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub allow_sleep_with_live: bool,
+	/// Enables LeptosKit Cloud's Test & Seeding MCP for this non-production
+	/// environment (refused on `production`). Defaults to `false`.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub test_mcp: bool,
 	/// Custom hostnames the environment answers on, such as
 	/// `notes.example.com`: lower case, no wildcards.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
@@ -262,6 +463,10 @@ pub struct ResolvedEnvironment {
 	pub database: ResolvedDatabase,
 	/// Custom hostnames, in the order the table lists them.
 	pub domains: Vec<Domain>,
+	/// Whether `[cloud.environments.<name>] test_mcp = true` was requested
+	/// (always `false` on `production`).
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub test_mcp: bool,
 }
 
 /// A process's size and scale.
@@ -524,16 +729,263 @@ pub enum CloudError {
 		/// The bucket name as written.
 		name: String,
 	},
+	/// Static `test_mcp = true` was set on `[cloud.environments.production]`.
+	#[error(
+		"cloud.environments.production.test_mcp cannot be enabled statically; opt in on the app \
+		 with `[cloud.test_mcp.production] allow_canary = true` and open a break-glass window or \
+		 canary mode with `lk cloud test enable -e production`"
+	)]
+	ProductionTestMcpInEnv,
+	/// `[cloud.test_mcp]` contains an invalid setting.
+	#[error("cloud.test_mcp: {reason}")]
+	TestMcpInvalid {
+		/// What failed validation.
+		reason: String,
+	},
+	/// `[cloud.verify]` contains an invalid setting.
+	#[error("cloud.verify: {reason}")]
+	VerifyInvalid {
+		/// What failed validation.
+		reason: String,
+	},
+}
+
+fn check_test_domain(label: &str, domain: &str) -> Result<(), CloudError> {
+	let trimmed = domain.trim();
+	let valid = !trimmed.is_empty()
+		&& trimmed.len() <= 253
+		&& trimmed.contains('.')
+		&& !trimmed.starts_with('.')
+		&& !trimmed.ends_with('.')
+		&& !trimmed.contains("..")
+		&& trimmed.bytes().all(|byte| {
+			byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
+		});
+
+	if !valid {
+		return Err(CloudError::TestMcpInvalid {
+			reason: format!(
+				"{label}: `{domain}` must be a lowercase DNS domain such as `test.invalid`"
+			),
+		});
+	}
+
+	Ok(())
+}
+
+fn check_test_mcp(cfg: &CloudTestMcp) -> Result<(), CloudError> {
+	if cfg.allowed_domains.is_empty() || cfg.allowed_domains.len() > 16 {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "allowed_domains must contain 1 to 16 domains".to_owned(),
+		});
+	}
+
+	for domain in &cfg.allowed_domains {
+		check_test_domain("allowed_domains", domain)?;
+	}
+
+	if !(1..=1000).contains(&cfg.max_active_users) {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "max_active_users must be between 1 and 1000".to_owned(),
+		});
+	}
+
+	if !(1..=10_080).contains(&cfg.max_ttl_minutes) {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "max_ttl_minutes must be between 1 and 10080 (7 days)".to_owned(),
+		});
+	}
+
+	let prod = &cfg.production;
+
+	if prod.allowed_domains.is_empty() || prod.allowed_domains.len() > 16 {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "production.allowed_domains must contain 1 to 16 domains".to_owned(),
+		});
+	}
+
+	for domain in &prod.allowed_domains {
+		check_test_domain("production.allowed_domains", domain)?;
+	}
+
+	if !(1..=50).contains(&prod.max_active_users) {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "production.max_active_users must be between 1 and 50".to_owned(),
+		});
+	}
+
+	if !(1..=1440).contains(&prod.max_ttl_minutes) {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "production.max_ttl_minutes must be between 1 and 1440 (24 hours)".to_owned(),
+		});
+	}
+
+	if prod.allowed_roles.len() > 32
+		|| prod
+			.allowed_roles
+			.iter()
+			.any(|role| role.trim().is_empty() || role.len() > 64)
+	{
+		return Err(CloudError::TestMcpInvalid {
+			reason: "production.allowed_roles entries must be non-empty (at most 32 roles, 64 chars each)"
+				.to_owned(),
+		});
+	}
+	Ok(())
+}
+
+fn check_cloud_verify(cfg: &CloudVerifyConfig) -> Result<(), CloudError> {
+	if let Some(repo) = &cfg.repository {
+		let valid = repo
+			.strip_prefix("https://github.com/")
+			.and_then(|rest| rest.split_once('/'))
+			.is_some_and(|(owner, name)| {
+				!owner.is_empty()
+					&& !name.is_empty()
+					&& !name.contains('/')
+					&& !std::path::Path::new(name)
+						.extension()
+						.is_some_and(|ext| ext.eq_ignore_ascii_case("git"))
+			});
+
+		if !valid {
+			return Err(CloudError::VerifyInvalid {
+				reason: format!(
+					"repository `{repo}` must use canonical `https://github.com/<owner>/<repo>`"
+				),
+			});
+		}
+	}
+
+	if cfg.egress_allowlist.len() > 64 {
+		return Err(CloudError::VerifyInvalid {
+			reason: "egress_allowlist may contain at most 64 CIDRs".to_owned(),
+		});
+	}
+
+	for cidr in &cfg.egress_allowlist {
+		check_cidr(cidr)?;
+	}
+
+	Ok(())
+}
+
+/// Validates one public routable CIDR entry in `[cloud.verify].egress_allowlist`,
+/// rejecting malformed addresses, zero prefixes, and private/link-local/loopback
+/// ranges that would bypass cluster metadata and RFC 1918 isolation.
+fn check_cidr(cidr: &str) -> Result<(), CloudError> {
+	let Some((addr_str, prefix_str)) = cidr.split_once('/') else {
+		return Err(CloudError::VerifyInvalid {
+			reason: format!("egress_allowlist entry `{cidr}` must be a CIDR like `203.0.113.0/24`"),
+		});
+	};
+	let addr = addr_str
+		.parse::<std::net::IpAddr>()
+		.map_err(|_| CloudError::VerifyInvalid {
+			reason: format!("egress_allowlist entry `{cidr}` has an invalid IP address"),
+		})?;
+	let prefix = prefix_str
+		.parse::<u8>()
+		.map_err(|_| CloudError::VerifyInvalid {
+			reason: format!("egress_allowlist entry `{cidr}` has an invalid prefix length"),
+		})?;
+
+	match addr {
+		std::net::IpAddr::V4(ip) => check_v4_cidr(cidr, ip, prefix),
+		std::net::IpAddr::V6(ip) => check_v6_cidr(cidr, ip, prefix),
+	}
+}
+
+fn check_v4_cidr(cidr: &str, ip: std::net::Ipv4Addr, prefix: u8) -> Result<(), CloudError> {
+	const IPV4_BITS: u8 = 32;
+
+	if prefix == 0 || prefix > IPV4_BITS {
+		return Err(CloudError::VerifyInvalid {
+			reason: format!(
+				"egress_allowlist entry `{cidr}` prefix must be between 1 and {IPV4_BITS}"
+			),
+		});
+	}
+
+	if overlaps_blocked_v4(ip, prefix) {
+		return Err(CloudError::VerifyInvalid {
+			reason: format!(
+				"egress_allowlist entry `{cidr}` overlaps a private, link-local, loopback, or \
+				 reserved range"
+			),
+		});
+	}
+
+	Ok(())
+}
+
+fn check_v6_cidr(cidr: &str, ip: std::net::Ipv6Addr, prefix: u8) -> Result<(), CloudError> {
+	const IPV6_BITS: u8 = 128;
+
+	if prefix == 0 || prefix > IPV6_BITS {
+		return Err(CloudError::VerifyInvalid {
+			reason: format!(
+				"egress_allowlist entry `{cidr}` prefix must be between 1 and {IPV6_BITS}"
+			),
+		});
+	}
+
+	if overlaps_blocked_v6(ip, prefix) {
+		return Err(CloudError::VerifyInvalid {
+			reason: format!(
+				"egress_allowlist entry `{cidr}` overlaps a private, link-local, loopback, or \
+				 reserved range"
+			),
+		});
+	}
+
+	Ok(())
+}
+
+fn overlaps_blocked_v4(addr: std::net::Ipv4Addr, prefix: u8) -> bool {
+	use std::net::Ipv4Addr;
+
+	const IPV4_BITS: u8 = 32;
+	const BLOCKED: &[(Ipv4Addr, u8)] = &[
+		(Ipv4Addr::UNSPECIFIED, 8),
+		(Ipv4Addr::new(10, 0, 0, 0), 8),
+		(Ipv4Addr::new(100, 64, 0, 0), 10),
+		(Ipv4Addr::new(127, 0, 0, 0), 8),
+		(Ipv4Addr::new(169, 254, 0, 0), 16),
+		(Ipv4Addr::new(172, 16, 0, 0), 12),
+		(Ipv4Addr::new(192, 168, 0, 0), 16),
+		(Ipv4Addr::new(224, 0, 0, 0), 4),
+		(Ipv4Addr::new(240, 0, 0, 0), 4),
+	];
+
+	BLOCKED.iter().any(|&(blocked, blocked_prefix)| {
+		let min_prefix = prefix.min(blocked_prefix);
+		let mask = u32::MAX << (IPV4_BITS - min_prefix);
+		(u32::from(addr) & mask) == (u32::from(blocked) & mask)
+	})
+}
+
+fn overlaps_blocked_v6(addr: std::net::Ipv6Addr, prefix: u8) -> bool {
+	use std::net::Ipv6Addr;
+
+	const IPV6_BITS: u8 = 128;
+	const BLOCKED: &[(Ipv6Addr, u8)] = &[
+		(Ipv6Addr::UNSPECIFIED, IPV6_BITS),
+		(Ipv6Addr::LOCALHOST, IPV6_BITS),
+		(Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), 7),
+		(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 10),
+		(Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0), 8),
+	];
+
+	BLOCKED.iter().any(|&(blocked, blocked_prefix)| {
+		let min_prefix = prefix.min(blocked_prefix);
+		let mask = u128::MAX << (IPV6_BITS - min_prefix);
+		(u128::from(addr) & mask) == (u128::from(blocked) & mask)
+	})
 }
 
 impl CloudConfig {
-	/// Fills every default and checks every rule against the rest of the
-	/// app's configuration.
-	///
-	/// # Errors
-	///
-	/// The first problem, as a [`CloudError`] naming the table and key.
-	pub fn resolved(&self, app: &LeptoskitConfig) -> Result<ResolvedCloud, CloudError> {
+	fn validate_top_level(&self, app: &LeptoskitConfig) -> Result<(), CloudError> {
 		if app
 			.infra
 			.as_ref()
@@ -555,25 +1007,55 @@ impl CloudConfig {
 			check_dockerfile(dockerfile)?;
 		}
 
-		let mut storage = BTreeMap::new();
-		if let Some(table) = &self.storage {
-			for (name, bucket) in &table.buckets {
-				let slug = Slug::parse(name).map_err(|reason| CloudError::BucketName {
-					name: name.clone(),
-					reason,
-				})?;
-				if bucket.max_size_gb == Some(0) {
-					return Err(CloudError::BucketSize { name: name.clone() });
-				}
-				storage.insert(
-					slug,
-					ResolvedBucket {
-						public: bucket.public,
-						max_size_gb: bucket.max_size_gb,
-					},
-				);
-			}
+		if let Some(test_mcp) = &self.test_mcp {
+			check_test_mcp(test_mcp)?;
 		}
+
+		if let Some(verify) = &self.verify {
+			check_cloud_verify(verify)?;
+		}
+
+		Ok(())
+	}
+
+	fn resolved_storage(&self) -> Result<BTreeMap<Slug, ResolvedBucket>, CloudError> {
+		let mut storage = BTreeMap::new();
+
+		let Some(table) = &self.storage else {
+			return Ok(storage);
+		};
+
+		for (name, bucket) in &table.buckets {
+			let slug = Slug::parse(name).map_err(|reason| CloudError::BucketName {
+				name: name.clone(),
+				reason,
+			})?;
+
+			if bucket.max_size_gb == Some(0) {
+				return Err(CloudError::BucketSize { name: name.clone() });
+			}
+
+			storage.insert(
+				slug,
+				ResolvedBucket {
+					public: bucket.public,
+					max_size_gb: bucket.max_size_gb,
+				},
+			);
+		}
+
+		Ok(storage)
+	}
+
+	/// Fills every default and checks every rule against the rest of the
+	/// app's configuration.
+	///
+	/// # Errors
+	///
+	/// The first problem, as a [`CloudError`] naming the table and key.
+	pub fn resolved(&self, app: &LeptoskitConfig) -> Result<ResolvedCloud, CloudError> {
+		self.validate_top_level(app)?;
+		let storage = self.resolved_storage()?;
 
 		let database = self.resolved_database(app)?;
 		let facts = Facts {
@@ -703,11 +1185,16 @@ impl Facts<'_> {
 			domains.push(domain);
 		}
 
+		if name == PRODUCTION && table.test_mcp {
+			return Err(CloudError::ProductionTestMcpInEnv);
+		}
+
 		Ok(ResolvedEnvironment {
 			app,
 			services,
 			database: self.database,
 			domains,
+			test_mcp: table.test_mcp,
 		})
 	}
 
@@ -725,6 +1212,7 @@ impl Facts<'_> {
 			Some(Sleep::Never) => 1,
 			None => u32::from(keeps_live),
 		});
+
 		let scale = scale(at, min, table.max)?;
 		let sleep = table.sleep.unwrap_or(Sleep::for_min(min));
 		check_sleep(sleep, scale).map_err(|error| CloudError::Sleep {
@@ -955,6 +1443,7 @@ fn check_url(written: &str) -> Result<(), CloudError> {
 
 	match url.scheme() {
 		"https" => {}
+
 		"http" if local => {}
 		"http" => return problem("must use https://; only localhost may use http://"),
 		_ => return problem("must be an https:// address"),

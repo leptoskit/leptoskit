@@ -48,8 +48,10 @@ fn all_modes() -> Vec<Options> {
 #[test]
 fn every_truncated_prefix_is_rejected_without_panic() {
 	let data = sample_payload();
+
 	for opts in all_modes() {
 		let frame = to_bytes_with(&data, opts).unwrap();
+
 		for cut in 0..frame.len() {
 			let res = from_bytes_with::<Vec<Sample>>(&frame[..cut], None, &Limits::rpc(), false);
 			assert!(
@@ -72,6 +74,7 @@ fn trailing_garbage_is_rejected() {
 #[test]
 fn single_bit_flips_never_panic_or_oom() {
 	let limits = Limits::rpc();
+
 	for opts in all_modes() {
 		let frame = to_bytes_with(&sample_payload(), opts).unwrap();
 		// Flip every bit in header + every 3rd byte in body.
@@ -79,8 +82,10 @@ fn single_bit_flips_never_panic_or_oom() {
 			if byte_idx > 40 && byte_idx % 3 != 0 {
 				continue;
 			}
+
 			for bit in 0..8 {
 				let mut mutated = frame.clone();
+
 				mutated[byte_idx] ^= 1u8 << bit;
 				let _ = from_bytes_with::<Vec<Sample>>(&mutated, None, &limits, false);
 				let _ = decode_frame(&mutated, None, &limits);
@@ -151,10 +156,12 @@ fn rejects_allocation_and_decompression_bombs() {
 
 	// 4. Deep recursion bomb in DynValue (Seq inside Seq x 20 > max_depth 8).
 	let mut deep = vec![MAGIC, VERSION | 0x04, 0x00, 17]; // empty table, root = Dyn(17)
+
 	for _ in 0..20 {
 		deep.push(0x09); // Dyn::Seq
 		deep.push(0x01); // len = 1
 	}
+
 	deep.push(0x00); // Dyn::Null
 	assert!(matches!(
 		decode_frame(&deep, None, &limits),

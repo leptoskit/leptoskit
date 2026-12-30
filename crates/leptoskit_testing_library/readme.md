@@ -57,7 +57,6 @@ It mounts through the web renderer and shares finders with `leptoskit_testing`, 
 ## Use it
 
 ```rust,ignore
-use leptos::prelude::{Get, RwSignal, Update};
 use leptoskit::prelude::{Button, Element, Text, View, component};
 use leptoskit_testing_library::{Finder, Queries, Role, TestError, render};
 use wasm_bindgen_test::*;

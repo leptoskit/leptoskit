@@ -12,10 +12,14 @@
 //!
 //! [`panel`] is the browser `DevTools` panel: the extension build of this app,
 //! a small shell that frames the hub's interface rather than bundling it.
+//!
+//! [`review`] is the page of a guided review, which `lk review` serves from
+//! the same build.
 
 pub mod hub;
 pub mod model;
 pub mod panel;
+pub mod review;
 pub mod store;
 pub mod style;
 pub mod view;
@@ -28,6 +32,17 @@ pub mod view;
 pub fn start() {
 	store::restore_appearance();
 	store::restore_settings();
+
+	let is_review = web_sys::window()
+		.and_then(|window| window.location().pathname().ok())
+		.is_some_and(|path| path == review::ROUTE);
+
+	if is_review {
+		leptoskit_web::mount_element_to_body(review::view::page).forget();
+		review::browser::start();
+		return;
+	}
+
 	leptoskit_web::mount_element_to_body(view::page).forget();
 	hub::start();
 }

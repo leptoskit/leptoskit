@@ -138,11 +138,15 @@ impl Pool {
 	/// Starts a transaction with `command`, such as `BEGIN ISOLATION LEVEL
 	/// SERIALIZABLE`.
 	pub(crate) async fn begin_with(&self, command: &str) -> Result<Transaction> {
-		let client = self.client().await?;
-		client.batch_execute(command).await.map_err(error)?;
-		Ok(Transaction {
-			client: Some(client),
-		})
+		// A transaction before `BEGIN` is sent, so that one given up while the
+		// server answers closes its connection. Returned to the pool, it would
+		// be inside a transaction nobody commits, and the next user's writes
+		// with it.
+		let tx = Transaction {
+			client: Some(self.client().await?),
+		};
+		tx.client().batch_execute(command).await.map_err(error)?;
+		Ok(tx)
 	}
 }
 

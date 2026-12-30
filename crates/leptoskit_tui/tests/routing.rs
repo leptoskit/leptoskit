@@ -14,6 +14,7 @@ use leptoskit_tui::KeyCode;
 use leptoskit_tui::Mouse;
 use leptoskit_tui::TuiBackend;
 use leptoskit_tui::input::Dispatch;
+use leptoskit_yoga::Direction;
 
 fn surface(tree: &leptoskit_native::Element) -> NativeSurface<TuiBackend> {
 	let mut surface = NativeSurface::new(TuiBackend::new());
@@ -219,6 +220,23 @@ fn scroll_keys_page_home_and_end() {
 			.x)
 			.abs() < f32::EPSILON
 	);
+}
+
+#[test]
+fn right_lowers_a_slider_that_runs_from_right_to_left() {
+	let mut surface = surface(
+		&Column()
+			.direction(Direction::Rtl)
+			.child(Slider(SliderState::new(0.0, 4.0, 2.0, Some(1.0)).unwrap())),
+	);
+
+	for (code, expected) in [(KeyCode::Right, 1.0), (KeyCode::Left, 3.0)] {
+		let dispatches = keys(&mut surface, &[key(KeyCode::Tab), key(code)]);
+		assert!(matches!(
+			dispatches.last().map(|dispatch| &dispatch.event),
+			Some(leptoskit_native::NativeEvent::ValueChange { value }) if (*value - expected).abs() < f64::EPSILON
+		));
+	}
 }
 
 #[test]

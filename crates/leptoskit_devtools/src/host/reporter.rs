@@ -23,6 +23,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
 
+use leptoskit_devtools_protocol::Annotation;
 use leptoskit_devtools_protocol::CallRecord;
 use leptoskit_devtools_protocol::Capability;
 use leptoskit_devtools_protocol::Command;
@@ -33,8 +34,9 @@ use leptoskit_devtools_protocol::HISTORY;
 use leptoskit_devtools_protocol::Hello;
 use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::NodeRef;
+use leptoskit_devtools_protocol::Panel;
 use leptoskit_devtools_protocol::RpcAttempt;
-use leptoskit_devtools_protocol::SessionId;
+use leptoskit_devtools_protocol::Tone;
 use leptoskit_devtools_protocol::Tree;
 use leptoskit_devtools_protocol::TreePatch;
 
@@ -66,6 +68,10 @@ const GUEST_GRACE: Duration = Duration::from_millis(500);
 
 /// How long such a reporter waits at most, for a guest that never renders.
 const GUEST_WAIT: Duration = Duration::from_secs(3);
+
+/// How long the panel stays after its hub is gone, while the next one gets to
+/// know the app.
+const PANEL_GRACE: Duration = Duration::from_secs(3);
 
 /// The most values the reporter keeps for one guest.
 const MAX_GUEST_VALUES: usize = 1024;
@@ -107,6 +113,28 @@ pub struct Highlight {
 	/// node's own or an ancestor's, and the node's frame in the coordinates
 	/// that view lays its children out in (see [`Mirror::anchor`]).
 	pub anchor: Option<(u64, Frame)>,
+}
+
+impl Highlight {
+	/// A highlight of the node with `key`, which isn't found yet.
+	fn new(key: MatchKey) -> Self {
+		Self {
+			key,
+			node: None,
+			anchor: None,
+		}
+	}
+}
+
+/// An element the hub asked the app to outline, with a few words beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outline {
+	/// The element, and where a platform draws the outline.
+	pub at: Highlight,
+	/// A few words to show at the outline. They can be empty.
+	pub label: String,
+	/// What the outline means, which gives it its color.
+	pub tone: Tone,
 }
 
 /// A native host's report to the local hub.
@@ -190,10 +218,52 @@ impl Reporter {
 		}
 	}
 
+	/// A source for a guest that reports to the hub at `hub`, as the server it
+	/// came from asked. Once it renders, the session with another hub ends
+	/// and one with this hub starts.
+	#[must_use]
+	pub fn source_to(&self, hub: &str) -> Source {
+		let source = self.source();
+		let _ = self.sender.send(Message::Hub(source.id, hub.to_owned()));
+		source
+	}
+
 	/// What the hub last asked the app to highlight, if anything.
 	#[must_use]
 	pub fn highlight(&self) -> Option<Highlight> {
 		self.shared.highlight().clone()
+	}
+
+	/// What the hub last asked the app to outline, the most important first.
+	/// It is apart from [`Reporter::highlight`], which is what somebody
+	/// points at right now.
+	#[must_use]
+	pub fn outlines(&self) -> Vec<Outline> {
+		self.shared.outlines().clone()
+	}
+
+	/// The panel the hub last asked the app to show, if any.
+	///
+	/// Another guest can report to another hub, as the two versions of a
+	/// review do. The panel then stays for a moment, so that it doesn't flicker
+	/// while the new hub gets to know the app.
+	#[must_use]
+	pub fn panel(&self) -> Option<Panel> {
+		let shown = self.shared.panel();
+		shown
+			.until
+			.is_none_or(|until| Instant::now() < until)
+			.then(|| shown.panel.clone())
+			.flatten()
+	}
+
+	/// Tells the hub that somebody pressed the panel's button `button`, with
+	/// what they wrote in its field.
+	pub fn press(&self, button: impl Into<String>, text: impl Into<String>) {
+		let _ = self.sender.send(Message::Pressed {
+			button: button.into(),
+			text: text.into(),
+		});
 	}
 
 	/// Whether the hub asked to pick a node with the next tap.
@@ -316,10 +386,19 @@ impl Drop for Source {
 	}
 }
 
+/// The panel, and until when to show it once its hub is gone.
+#[derive(Default)]
+struct Shown {
+	panel: Option<Panel>,
+	until: Option<Instant>,
+}
+
 /// What the reporter's threads and the host share.
 #[derive(Default)]
 struct Shared {
 	highlight: Mutex<Option<Highlight>>,
+	outlines: Mutex<Vec<Outline>>,
+	panel: Mutex<Shown>,
 	picking: AtomicBool,
 	profiling: AtomicBool,
 	/// The open session, for the command thread.
@@ -337,6 +416,14 @@ impl Shared {
 			.unwrap_or_else(PoisonError::into_inner)
 	}
 
+	fn outlines(&self) -> MutexGuard<'_, Vec<Outline>> {
+		self.outlines.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+
+	fn panel(&self) -> MutexGuard<'_, Shown> {
+		self.panel.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+
 	fn session(&self) -> MutexGuard<'_, Option<HostAgent>> {
 		self.session.lock().unwrap_or_else(PoisonError::into_inner)
 	}
@@ -350,16 +437,23 @@ impl Shared {
 enum Message {
 	/// A source's render.
 	Batch(u64, Batch),
+	/// The hub a source reports to.
+	Hub(u64, String),
 	/// A source is gone.
 	Closed(u64),
 	/// A source's node was picked.
 	Picked(u64, u64),
 	/// A tap picked whatever the shown tree has under it.
 	Tap(u64, f32, f32),
+	/// Somebody pressed a button of the panel.
+	Pressed {
+		button: String,
+		text: String,
+	},
 	/// The hub sent a command.
 	Command(Command),
 	/// The hub forgot this session.
-	Gone(SessionId),
+	Gone(HostAgent),
 	/// A guest said what it feeds.
 	GuestHello(BTreeSet<Capability>),
 	/// A guest reported values.
@@ -411,6 +505,8 @@ struct Worker {
 	/// The open session.
 	agent: Option<HostAgent>,
 	sources: BTreeMap<u64, Mirror>,
+	/// The hubs of the sources that name one.
+	hubs: BTreeMap<u64, String>,
 	/// The source the session shows.
 	current: Option<u64>,
 	/// The tree the hub has.
@@ -422,7 +518,8 @@ struct Worker {
 	changed: bool,
 	/// Commits waiting to be sent, the newest [`HISTORY`] of them.
 	commits: VecDeque<CommitRecord>,
-	picked: Vec<Event>,
+	/// What somebody tapped for the hub, waiting to be sent.
+	taps: Vec<Event>,
 	/// The session's next commit number.
 	seq: u64,
 	/// Plugin calls waiting to be sent, the newest [`HISTORY`] of them.
@@ -460,12 +557,13 @@ impl Worker {
 			shared,
 			agent: None,
 			sources: BTreeMap::new(),
+			hubs: BTreeMap::new(),
 			current: None,
 			sent: None,
 			snapshot: true,
 			changed: false,
 			commits: VecDeque::new(),
-			picked: Vec::new(),
+			taps: Vec::new(),
 			seq: 0,
 			calls: VecDeque::new(),
 			calls_epoch: leptoskit_bridge::devtools::now_ms(),
@@ -540,7 +638,7 @@ impl Worker {
 			|| !self.commits.is_empty()
 			|| !self.calls.is_empty()
 			|| !self.rpc.is_empty()
-			|| !self.picked.is_empty()
+			|| !self.taps.is_empty()
 			|| (self.current.is_some() && !self.dirty.is_empty())
 	}
 
@@ -563,6 +661,9 @@ impl Worker {
 	fn handle(&mut self, message: Message) -> bool {
 		match message {
 			Message::Batch(id, batch) => self.apply(id, batch),
+			Message::Hub(id, hub) => {
+				self.hubs.insert(id, hub);
+			}
 			Message::Closed(id) => self.close(id),
 			Message::Picked(id, node) => self.pick(id, node),
 			Message::Tap(view, x, y) => {
@@ -575,13 +676,10 @@ impl Worker {
 					self.pick(current, node);
 				}
 			}
+			Message::Pressed { button, text } => self.taps.push(Event::Pressed { button, text }),
 			Message::Command(command) => self.command(command),
-			Message::Gone(session) => {
-				if self
-					.agent
-					.as_ref()
-					.is_some_and(|agent| *agent.session() == session)
-				{
+			Message::Gone(gone) => {
+				if self.agent.as_ref().is_some_and(|agent| agent.is(&gone)) {
 					self.disconnect();
 				}
 			}
@@ -681,8 +779,7 @@ impl Worker {
 
 		// A newer guest's first render replaces the tree the session shows.
 		if self.current != Some(id) && rendered && self.current.is_none_or(|current| id > current) {
-			self.current = Some(id);
-			self.snapshot = true;
+			self.show(Some(id));
 		}
 
 		if self.current == Some(id) {
@@ -704,16 +801,52 @@ impl Worker {
 	fn close(&mut self, id: u64) {
 		self.sources.remove(&id);
 		self.guests.remove(&id);
+		self.hubs.remove(&id);
 
 		if self.current == Some(id) {
-			self.current = self
+			let next = self
 				.sources
 				.iter()
 				.rev()
 				.find(|(_, mirror)| mirror.root().is_some())
 				.map(|(id, _)| *id);
-			self.snapshot = true;
+			self.show(next);
 		}
+	}
+
+	/// Shows a guest's tree in the session, with the hub that guest reports
+	/// to.
+	fn show(&mut self, id: Option<u64>) {
+		self.current = id;
+		self.snapshot = true;
+
+		let Some(hub) = id.and_then(|id| self.hubs.get(&id)) else {
+			return;
+		};
+
+		if *hub == self.hub {
+			return;
+		}
+
+		self.hub.clone_from(hub);
+		self.unreachable = false;
+
+		// The command thread waits on the old session until it ends. If the
+		// hub can't be told, the thread hears so from the same hub.
+		if let Some(agent) = &self.agent {
+			let _ = agent.end();
+		}
+
+		// What the last hub asked for, and what was meant for it.
+		*self.shared.highlight() = None;
+		self.shared.outlines().clear();
+		self.shared.picking.store(false, Ordering::Release);
+		self.shared.profiling.store(false, Ordering::Release);
+		self.commits.clear();
+		self.calls.clear();
+		self.rpc.clear();
+		self.taps.clear();
+		self.disconnect();
 	}
 
 	fn pick(&mut self, id: u64, node: u64) {
@@ -729,7 +862,7 @@ impl Worker {
 			.map(|node| node.key);
 
 		if let Some(key) = key {
-			self.picked.push(Event::Picked {
+			self.taps.push(Event::Picked {
 				node: NodeRef::Native(node),
 				key: key.clone(),
 			});
@@ -757,6 +890,9 @@ impl Worker {
 			| Command::SetQueryData { .. }
 			| Command::SetState { .. }
 			| Command::InspectReactiveGraph) => self.to_guest(command),
+			Command::Annotate { annotations } => self.outline(annotations),
+			Command::Panel { panel } => *self.shared.panel() = Shown { panel, until: None },
+			// Only the web agent edits classes.
 			Command::SetClasses { .. } => {}
 		}
 	}
@@ -764,11 +900,7 @@ impl Worker {
 	/// Highlights the node with `key`; an empty key clears the highlight.
 	fn highlight(&mut self, key: MatchKey) {
 		let highlight = (!key.as_str().is_empty()).then(|| {
-			let mut highlight = Highlight {
-				key,
-				node: None,
-				anchor: None,
-			};
+			let mut highlight = Highlight::new(key);
 
 			if let Some(tree) = self.current_tree() {
 				self.locate(&tree, &mut highlight);
@@ -777,6 +909,28 @@ impl Worker {
 			highlight
 		});
 		*self.shared.highlight() = highlight;
+	}
+
+	/// Outlines elements in place of the ones outlined before.
+	fn outline(&mut self, annotations: Vec<Annotation>) {
+		let tree = self.current_tree();
+		let outlines = annotations
+			.into_iter()
+			.map(|annotation| {
+				let mut at = Highlight::new(annotation.key);
+
+				if let Some(tree) = &tree {
+					self.locate(tree, &mut at);
+				}
+
+				Outline {
+					at,
+					label: annotation.label,
+					tone: annotation.tone,
+				}
+			})
+			.collect();
+		*self.shared.outlines() = outlines;
 	}
 
 	/// Finds the highlighted node in `tree`, the shown tree, and where a
@@ -835,6 +989,10 @@ impl Worker {
 
 	fn disconnect(&mut self) {
 		self.agent = None;
+		self.shared
+			.panel()
+			.until
+			.get_or_insert_with(|| Instant::now() + PANEL_GRACE);
 		self.shared.publish(None);
 		self.next_connect = Instant::now();
 	}
@@ -871,7 +1029,7 @@ impl Worker {
 		let Some(tree) = self.current_tree() else {
 			return;
 		};
-		self.refresh_highlight(&tree);
+		self.refresh_outlines(&tree);
 
 		let patch = match &self.sent {
 			Some(sent) if !self.snapshot && self.changed => diff(sent, &tree),
@@ -954,7 +1112,7 @@ impl Worker {
 				.drain(..)
 				.map(|attempt| Event::RpcAttempt { attempt }),
 		);
-		events.append(&mut self.picked);
+		events.append(&mut self.taps);
 	}
 
 	/// Hands the events to the hub, and decides when to try again.
@@ -981,10 +1139,15 @@ impl Worker {
 		}
 	}
 
-	/// Moves the highlight to where its node is in the new tree.
-	fn refresh_highlight(&self, tree: &Tree) {
+	/// Moves the highlight and the outlines to where their nodes are in the
+	/// new tree.
+	fn refresh_outlines(&self, tree: &Tree) {
 		if let Some(highlight) = self.shared.highlight().as_mut() {
 			self.locate(tree, highlight);
+		}
+
+		for outline in self.shared.outlines().iter_mut() {
+			self.locate(tree, &mut outline.at);
 		}
 	}
 }
@@ -1029,11 +1192,7 @@ impl Poller {
 				Err(error) if error.is::<SessionGone>() => {
 					gone = true;
 
-					if self
-						.sender
-						.send(Message::Gone(agent.session().clone()))
-						.is_err()
-					{
+					if self.sender.send(Message::Gone(agent.clone())).is_err() {
 						return;
 					}
 				}
@@ -1054,9 +1213,7 @@ impl Poller {
 			}
 
 			if let Some(open) = session.as_ref() {
-				let ours = polling
-					.as_ref()
-					.is_some_and(|agent| agent.session() == open.session());
+				let ours = polling.as_ref().is_some_and(|agent| agent.is(open));
 
 				if !ours {
 					*polling = Some(open.clone());

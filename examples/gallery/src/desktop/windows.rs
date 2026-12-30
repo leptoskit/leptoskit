@@ -12,6 +12,8 @@ use std::rc::Rc;
 
 use leptoskit::windows::WindowsBackend;
 use leptoskit::windows::WindowsWindow;
+use leptoskit_native::EventOutcome;
+use leptoskit_native::NativeEvent;
 use leptoskit_yoga::NodeId;
 use windows::Win32::UI::WindowsAndMessaging::BM_CLICK;
 use windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST;
@@ -137,6 +139,26 @@ pub fn open(slug: &str, assets: Assets) -> Result<Host, String> {
 				session.borrow_mut().dispatch(node, &event);
 				remount(&window, &session, &events_mounted);
 			}
+		}));
+	let (weak, weak_window, keys_mounted) = (
+		Rc::downgrade(&session),
+		Rc::downgrade(&window),
+		Rc::clone(&mounted),
+	);
+	session
+		.borrow_mut()
+		.surface
+		.backend_mut()
+		.set_key_listener(Rc::new(move |node, key| {
+			let (Some(session), Some(window)) = (weak.upgrade(), weak_window.upgrade()) else {
+				return EventOutcome::Unhandled;
+			};
+			let outcome = session
+				.borrow_mut()
+				.dispatch(node, &NativeEvent::Key(key.clone()));
+			remount(&window, &session, &keys_mounted);
+
+			outcome
 		}));
 	let (weak, weak_window) = (Rc::downgrade(&session), Rc::downgrade(&window));
 	let dpi = Cell::new(window.dpi());

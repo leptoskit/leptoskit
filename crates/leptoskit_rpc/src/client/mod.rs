@@ -64,6 +64,7 @@ mod paginated;
 mod protocol;
 #[cfg(all(feature = "services", not(target_arch = "wasm32")))]
 mod reqwest;
+pub mod routes;
 #[cfg(all(
 	feature = "server",
 	any(feature = "postgres", feature = "sqlite"),
@@ -82,20 +83,42 @@ pub use live::LiveState;
 pub use live::LiveStatus;
 pub use live::LiveStream;
 pub use live::StreamEvent;
+pub use live::WireStats;
+pub use live::flush_offline_queue;
 pub use live::live_mutation_scope;
+pub use live::notify_network_change;
 pub use live::reauthenticate;
 pub use live::use_channel;
 pub use live::use_live;
 pub use live::use_live_action;
 pub use live::use_live_mutation;
 pub use live::use_live_status;
+pub use offline::MAX_OFFLINE_QUEUE_BYTES;
+pub use offline::MAX_OFFLINE_QUEUE_CALLS;
 pub use offline::MemoryQueue;
+pub use offline::OfflinePrecondition;
 pub use offline::QueueStore;
 pub use offline::QueuedCall;
 pub use offline::QueuedKind;
+pub use offline::decode_queue_bytes;
+pub use offline::encode_queue_bytes;
 pub use paginated::PaginatedHandle;
 pub use paginated::use_live_paginated;
 pub use protocol::Credentials;
+pub use routes::DEFAULT_PREFLIGHT_TIMEOUT_MS;
+pub use routes::DEFAULT_SILENT_BACKOFF_BASE_MS;
+pub use routes::DEFAULT_SILENT_BACKOFF_MAX_MS;
+pub use routes::DEFAULT_UPGRADE_COOLDOWN_MS;
+pub use routes::EgressIpTracker;
+pub use routes::NoopPreflight;
+pub use routes::PreflightResult;
+pub use routes::RouteEndpoint;
+pub use routes::RouteKind;
+pub use routes::RouteMetrics;
+pub use routes::RoutePolicy;
+pub use routes::RoutePreflight;
+#[cfg(not(target_arch = "wasm32"))]
+pub use routes::detect_local_egress_ip;
 pub use stream::StreamHandle;
 pub use stream::StreamState;
 pub use stream::use_stream;
@@ -180,6 +203,7 @@ fn mount(value: Option<&str>, default: &str) -> String {
 	};
 
 	let trimmed = value.trim_matches('/');
+
 	if trimmed.is_empty() {
 		default.to_owned()
 	} else {
@@ -369,6 +393,17 @@ pub(crate) trait Api: Send + Sync + 'static {
 		key: Key,
 	) -> BoxFuture<'static, Result<Value, FnError>>;
 
+	/// Calls a read-only `Kind::Query` operation, allowing HTTP clients to
+	/// issue cacheable `GET` requests with `If-None-Match` / `ETag`
+	/// revalidation. Defaults to [`call`](Self::call).
+	fn call_query(
+		&self,
+		name: &'static str,
+		arguments: Value,
+	) -> BoxFuture<'static, Result<Value, FnError>> {
+		self.call(name, arguments, Key::None)
+	}
+
 	/// Preferred HTTP wire transport for typed RPC calls. Defaults to JSON.
 	fn transport(&self) -> crate::wire::Transport {
 		crate::wire::Transport::Json
@@ -387,6 +422,18 @@ pub(crate) trait Api: Send + Sync + 'static {
 			"this client does not support LKW wire transport".to_owned(),
 		))))
 	}
+
+	/// Calls a read-only `Kind::Query` operation with an LKW v1 binary wire
+	/// frame, allowing HTTP clients to issue cacheable `GET` requests with
+	/// `If-None-Match` / `ETag` revalidation. Defaults to
+	/// [`call_wire`](Self::call_wire).
+	fn call_wire_query(
+		&self,
+		name: &'static str,
+		arguments: bytes::Bytes,
+	) -> BoxFuture<'static, Result<bytes::Bytes, FnError>> {
+		self.call_wire(name, arguments, Key::None)
+	}
 }
 
 // Publish the app, its HTTP generation and its service cache together. A call
@@ -396,21 +443,29 @@ struct Clients {
 	protocol: NonZeroU32,
 	app: Arc<dyn Api>,
 	services: HashMap<&'static str, Arc<dyn Api>>,
+	#[cfg(all(feature = "services", not(target_arch = "wasm32")))]
+	app_services: HashMap<&'static str, Arc<dyn Api>>,
 }
 
 impl Clients {
-	fn new(config: ClientConfig, protocol: NonZeroU32) -> Self {
+	fn new(
+		config: ClientConfig,
+		protocol: NonZeroU32,
+		active_origin: Option<Arc<RwLock<Option<String>>>>,
+	) -> Self {
 		Self {
-			app: backend(config.clone(), protocol),
+			app: backend(config.clone(), protocol, active_origin),
 			config,
 			protocol,
 			services: HashMap::new(),
+			#[cfg(all(feature = "services", not(target_arch = "wasm32")))]
+			app_services: HashMap::new(),
 		}
 	}
 }
 
 static CLIENTS: LazyLock<RwLock<Clients>> =
-	LazyLock::new(|| RwLock::new(Clients::new(ClientConfig::default(), NonZeroU32::MIN)));
+	LazyLock::new(|| RwLock::new(Clients::new(ClientConfig::default(), NonZeroU32::MIN, None)));
 
 fn clients() -> std::sync::RwLockReadGuard<'static, Clients> {
 	CLIENTS.read().unwrap_or_else(PoisonError::into_inner)
@@ -446,9 +501,47 @@ pub fn configure_http_protocol(config: ClientConfig, generation: u32) -> crate::
 	Ok(())
 }
 
+/// Configures the app's RPC client with ranked multi-route failover endpoints
+/// (`Loopback -> Lan -> Tailnet -> Public -> Relay`) without changing
+/// [`ClientConfig`]'s struct layout.
+pub fn configure_routes(config: ClientConfig, routes: Vec<RouteEndpoint>, policy: RoutePolicy) {
+	configure_routes_with_preflight(config, routes, policy, NoopPreflight);
+}
+
+/// Like [`configure_routes`], installing a custom [`RoutePreflight`] probe
+/// that verifies server environment identity (`expected_env_id`) before
+/// credentials are sent over any candidate route.
+pub fn configure_routes_with_preflight(
+	mut config: ClientConfig,
+	routes: Vec<RouteEndpoint>,
+	policy: RoutePolicy,
+	preflight: impl RoutePreflight,
+) {
+	if config.origin.is_none()
+		&& let Some(first) = routes.iter().min_by_key(|route| route.kind)
+	{
+		config.origin = Some(first.origin.clone());
+	}
+	let active_origin = Arc::new(RwLock::new(
+		config
+			.origin
+			.as_deref()
+			.map(|origin| origin.trim_end_matches('/').to_owned()),
+	));
+	live::install_routes(
+		&config,
+		routes,
+		policy,
+		Arc::new(preflight),
+		Arc::clone(&active_origin),
+	);
+	let clients = Clients::new(config, NonZeroU32::MIN, Some(active_origin));
+	*CLIENTS.write().unwrap_or_else(PoisonError::into_inner) = clients;
+}
+
 fn install(config: ClientConfig, protocol: NonZeroU32) {
 	live::install(&config);
-	let clients = Clients::new(config, protocol);
+	let clients = Clients::new(config, protocol, None);
 	*CLIENTS.write().unwrap_or_else(PoisonError::into_inner) = clients;
 }
 
@@ -462,20 +555,42 @@ fn api() -> Arc<dyn Api> {
 	any(feature = "postgres", feature = "sqlite"),
 	not(target_arch = "wasm32")
 ))]
-fn backend(_config: ClientConfig, _protocol: NonZeroU32) -> Arc<dyn Api> {
+fn backend(
+	_config: ClientConfig,
+	_protocol: NonZeroU32,
+	_active_origin: Option<Arc<RwLock<Option<String>>>>,
+) -> Arc<dyn Api> {
 	Arc::new(server::InProcess)
 }
 
 /// In a native app: the HTTP plugin.
 #[cfg(all(feature = "guest", target_arch = "wasm32"))]
-fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
-	Arc::new(protocol::Remote::new(config, protocol, native::Plugin))
+fn backend(
+	config: ClientConfig,
+	protocol: NonZeroU32,
+	active_origin: Option<Arc<RwLock<Option<String>>>>,
+) -> Arc<dyn Api> {
+	Arc::new(protocol::Remote::with_active_origin(
+		config,
+		protocol,
+		native::Plugin,
+		active_origin,
+	))
 }
 
 /// In the browser: `fetch`.
 #[cfg(all(feature = "web", not(feature = "guest"), target_arch = "wasm32"))]
-fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
-	Arc::new(protocol::Remote::new(config, protocol, browser::Fetch))
+fn backend(
+	config: ClientConfig,
+	protocol: NonZeroU32,
+	active_origin: Option<Arc<RwLock<Option<String>>>>,
+) -> Arc<dyn Api> {
+	Arc::new(protocol::Remote::with_active_origin(
+		config,
+		protocol,
+		browser::Fetch,
+		active_origin,
+	))
 }
 
 /// Anywhere else there's no way to reach the server, and each call says so.
@@ -487,12 +602,24 @@ fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
 	),
 	all(any(feature = "guest", feature = "web"), target_arch = "wasm32"),
 )))]
-fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
-	Arc::new(protocol::Remote::new(
-		config,
-		protocol,
-		protocol::Unreachable,
-	))
+fn backend(
+	config: ClientConfig,
+	protocol: NonZeroU32,
+	active_origin: Option<Arc<RwLock<Option<String>>>>,
+) -> Arc<dyn Api> {
+	match active_origin {
+		Some(active_origin) => Arc::new(protocol::Remote::with_active_origin(
+			config,
+			protocol,
+			protocol::Unreachable,
+			Some(active_origin),
+		)),
+		None => Arc::new(protocol::Remote::new(
+			config,
+			protocol,
+			protocol::Unreachable,
+		)),
+	}
 }
 
 /// The client for an operation of `service`, or of the app for `None`.
@@ -691,6 +818,7 @@ impl AppCaller {
 				self.service
 			)))
 		};
+
 		finish_call::<O>(pending)
 	}
 }
@@ -710,9 +838,16 @@ enum PendingCall {
 }
 
 fn start_call<O: Operation>(api: &dyn Api, op: &O, key: Key) -> Result<PendingCall, FnError> {
+	let is_query = O::KIND == crate::Kind::Query;
 	match api.transport() {
 		crate::wire::Transport::Json => serde_json::to_value(op)
-			.map(|arguments| PendingCall::Json(api.call(O::NAME, arguments, key)))
+			.map(|arguments| {
+				if is_query {
+					PendingCall::Json(api.call_query(O::NAME, arguments))
+				} else {
+					PendingCall::Json(api.call(O::NAME, arguments, key))
+				}
+			})
 			.map_err(|error| FnError::Invalid(format!("the arguments aren't JSON: {error}"))),
 		crate::wire::Transport::Wire(compression) => {
 			let opts = leptoskit_wire::Options {
@@ -722,7 +857,12 @@ fn start_call<O: Operation>(api: &dyn Api, op: &O, key: Key) -> Result<PendingCa
 			};
 			leptoskit_wire::to_bytes_with(op, opts)
 				.map(|arguments| {
-					PendingCall::Wire(api.call_wire(O::NAME, bytes::Bytes::from(arguments), key))
+					let bytes = bytes::Bytes::from(arguments);
+					if is_query {
+						PendingCall::Wire(api.call_wire_query(O::NAME, bytes))
+					} else {
+						PendingCall::Wire(api.call_wire(O::NAME, bytes, key))
+					}
 				})
 				.map_err(|error| {
 					FnError::Invalid(format!("the arguments aren't valid LKW wire: {error}"))
@@ -790,6 +930,11 @@ impl<O: Operation> Args<O> {
 	pub fn into_inner(self) -> O {
 		self.op
 	}
+
+	/// The canonical JSON encoding computed when the key was created.
+	pub(crate) fn as_json(&self) -> &str {
+		&self.json
+	}
 }
 
 impl<O: Operation> From<O> for Args<O> {
@@ -852,8 +997,20 @@ where
 {
 	QueryScope::new(|args: Args<Q>| call(args.into_inner()))
 		.with_name(&scope_name(Q::SERVICE, Q::NAME))
+		.with_final_errors(turned_down)
 		.with_ssr()
 		.with_ssr_errors()
+}
+
+/// Whether the server itself answered with the error, as it would again: a
+/// query says so at once instead of asking three more times. Asking again
+/// may help with a lost connection, or a gateway answering for a server that
+/// is being replaced ([`FnError::Other`]).
+fn turned_down(error: &FnError) -> bool {
+	matches!(
+		error,
+		FnError::Refused { .. } | FnError::Invalid(_) | FnError::Server(_)
+	)
 }
 
 /// A background job's state: live over the app's socket when it has one,
@@ -875,6 +1032,7 @@ pub fn use_job(
 
 	let scope = QueryScope::new(|args: Args<crate::jobs::JobStatusArgs>| call(args.into_inner()))
 		.with_name("rpc:job_status")
+		.with_final_errors(turned_down)
 		.with_refetch_interval(std::time::Duration::from_secs(1));
 	use_query(scope, move || {
 		Args::new(crate::jobs::JobStatusArgs { id: id() })

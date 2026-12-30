@@ -213,9 +213,10 @@ async fn auth_is_configured_from_leptoskit_toml() {
 		json["text"]
 			.as_str()
 			.unwrap()
-			.contains("Your code to sign in")
+			.contains("Enter this code to sign in to Notes")
 	);
 	assert!(json["html"].as_str().unwrap().starts_with("<!DOCTYPE html"));
+
 	let header = |name: &str| headers[name].to_str().unwrap().to_owned();
 	let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(b"secret").unwrap();
 

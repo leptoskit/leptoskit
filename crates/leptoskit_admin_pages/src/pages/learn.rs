@@ -48,7 +48,7 @@ fn assembling(analytics: bool, infrastructure: bool, build: bool) -> Element {
 			.class(if earned {
 				class
 			} else {
-				"border-2 border-[var(--admin-line-strong)]"
+				"border-2 border-[var(--admin-control-line)]"
 			})
 	};
 
@@ -62,17 +62,17 @@ fn assembling(analytics: bool, infrastructure: bool, build: bool) -> Element {
 		.test_id("progress-mark")
 		.child(piece(
 			analytics,
-			"bg-[var(--admin-ember)]",
+			"bg-[var(--admin-mark-ember)]",
 			"left-0 top-4 h-24 w-11",
 		))
 		.child(piece(
 			infrastructure,
-			"bg-[var(--admin-ember-warm)]",
+			"bg-[var(--admin-mark-warm)]",
 			"left-14 top-[68px] h-11 w-11",
 		))
 		.child(piece(
 			build,
-			"bg-[var(--admin-mint)] -rotate-12",
+			"bg-[var(--admin-mark-mint)] -rotate-12",
 			"left-[60px] top-0 h-11 w-11",
 		))
 }
@@ -93,24 +93,24 @@ fn lesson_row(row: &LessonRow) -> Element {
 	.child(
 		View()
 			.class(
-				"flex-row items-center gap-3 rounded-lg border border-[var(--admin-line)] px-3 \
+				"flex-row items-center gap-3 rounded-lg border border-[var(--admin-line-strong)] px-3 \
 				 py-2.5",
 			)
 			.child(match &row.evidence {
 				Some(_) => components::status_word(Tone::Good, "").class("w-5"),
-				None => Text("○").class("w-5 text-sm text-[var(--admin-ink-3)]"),
+				None => Text("○").class("w-5 text-[15px] text-[var(--admin-ink-3)]"),
 			})
 			.child(
 				View()
 					.class("min-w-0 flex-1 flex-col gap-0.5")
 					.child(
 						Text(row.title.clone())
-							.class("text-sm font-semibold text-[var(--admin-ink)]"),
+							.class("text-[15px] font-semibold text-[var(--admin-ink)]"),
 					)
 					.child(
 						Text(row.evidence.clone().unwrap_or_else(|| row.check.clone()))
 							.class(style::MUTED)
-							.class("text-xs"),
+							.class("text-[13px]"),
 					)
 					.children(row.needs.iter().map(|needs| {
 						Text(needs.clone())
@@ -173,7 +173,7 @@ pub(crate) fn hub(learn: &Learn) -> Element {
 				1 => "One lesson to go.".to_owned(),
 				left => format!("{done} down. {left} to go."),
 			})
-			.class("text-xl text-center text-[var(--admin-ink)] font-[var(--admin-font-note)]"),
+			.class("text-xl text-center text-[var(--admin-ink)]"),
 		)
 		.child(
 			Text(format!(
@@ -194,10 +194,7 @@ pub(crate) fn hub(learn: &Learn) -> Element {
 		Some(next) => components::card("Up next")
 			.aside(format!("{} min · {}", next.minutes, next.track))
 			.test_id("up-next")
-			.child(
-				Heading(2, next.title.clone())
-					.class("text-2xl text-[var(--admin-ink)] font-[var(--admin-font-note)]"),
-			)
+			.child(Heading(2, next.title.clone()).class("text-2xl text-[var(--admin-ink)]"))
 			.child(
 				Text(next.body.clone())
 					.class(style::BODY)

@@ -155,8 +155,10 @@ function chromeExecutable() {
 	return found;
 }
 
-// Starts headless Chrome and returns it with its DevTools endpoint.
-export async function launch(profile) {
+// Starts headless Chrome and returns it with its DevTools endpoint. `extra`
+// adds flags a caller's checks need, such as `--ignore-certificate-errors`
+// for a self-signed local origin.
+export async function launch(profile, extra = []) {
 	const args = [
 		"--headless=new",
 		"--remote-debugging-port=0",
@@ -164,6 +166,7 @@ export async function launch(profile) {
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--window-size=1280,900",
+		...extra,
 		"about:blank",
 	];
 	// CI runners do not give Chrome the user namespaces its sandbox needs.

@@ -145,7 +145,16 @@ int32_t lk_app_close_poll(lk_closing_app *owner);
 void lk_app_close_release(lk_closing_app *owner);
 lk_bridge *lk_app_plugins(lk_app *app);
 int32_t lk_app_start(lk_app *app, float width, float height);
+/* Replaces the running Wasm guest in place while preserving the host surface
+ * and Rust plugins. A guest that fails to compile leaves the running guest
+ * intact. On 0, re-register platform plugins on lk_app_plugins(app) and call
+ * lk_app_start(app, width, height). */
+int32_t lk_app_replace_guest(lk_app *app, const uint8_t *wasm, size_t len);
 int32_t lk_app_resize(lk_app *app, float width, float height, bool dark);
+/* Lays out what scrolls beside a bar of width layout units, while there is more
+ * of it than fits. Call it before lk_app_start and when the bars change, on a
+ * platform whose bars take room from the content; 0 where they float over it. */
+int32_t lk_app_set_scroll_bar_width(lk_app *app, float width);
 
 /* Kinds: press 0, change 1, submit 2, focus 3, blur 4, scroll 5, toggle 6,
  * value change 7, press in 8, press out 9, dismiss 10, key 11, pointer 12,
@@ -153,6 +162,10 @@ int32_t lk_app_resize(lk_app *app, float width, float height, bool dark);
  * button's native pressed state; scroll and context menu carry {"x", "y"};
  * key carries KeyPress JSON; pointer/wheel/layout carry their struct JSON. */
 int32_t lk_app_event(lk_app *app, size_t node, uint32_t kind, const uint8_t *text, size_t len);
+/* Offers a key press (KeyPress JSON) to the guest before a control acts on it,
+ * at the focused node or the root. 1 when the guest handled it: the control
+ * should not see it. 0 when the control may have it, -1 on failure. */
+int32_t lk_app_key(lk_app *app, size_t node, const uint8_t *text, size_t len);
 int32_t lk_app_wake(lk_app *app);
 /* The display frame clock, for hosts with a display link: enable it before
  * starting the guest. Then 1 while the guest waits for a frame (run the display
@@ -275,6 +288,15 @@ void lk_updates_destroy(lk_updates *updates);
  * validates/starts the guest on its UI thread; on failure reject its receipt
  * and launch again. On failure outputs remain uninitialized. */
 int32_t lk_updates_launch(lk_updates *updates, lk_buffer *wasm, lk_buffer *metadata);
+/* Activates a staged CodePush candidate in-app without restarting the host
+ * process. Returns 1 when a staged candidate was selected and written to
+ * wasm/metadata (release both once), 0 when no staged candidate is waiting,
+ * and -1 on failure. */
+int32_t lk_updates_launch_staged(lk_updates *updates, lk_buffer *wasm, lk_buffer *metadata);
+/* Removes superseded releases and orphaned staging files from the device store.
+ * Returns 0 and owned JSON {removed_releases,removed_temp_files,
+ * bytes_reclaimed} on success; -1 on failure. */
+int32_t lk_updates_cleanup(lk_updates *updates, lk_buffer *report);
 /* Blocking HTTP + verification + atomic stage; never activates a guest.
  * Success metadata: {status:"current"|"staged",version:string,build:uint64,
  * contract:"verified"|"incomplete"|"legacy"}. Contract states compare declared
@@ -293,8 +315,15 @@ int32_t lk_updates_sync(lk_updates *updates, lk_buffer *metadata);
  * optional, grace (Unix seconds), restrict_new_sensitive_operations.
  * After launch, wait for a begin token before side effects. A restricted
  * sensitive begin returns no token. Complete each token once after settlement.
- * Only saved_or_recovered clears the durable hold, after all outstanding
- * work, including earlier sessions, is reconciled. Never gate reads or saves.
+ * Use saved_or_recovered only when one owner excludes grants throughout
+ * reconciliation and acknowledgement. For concurrent scenes, first send
+ * {"work":"capture_recovery","connectivity":"offline"} on a launched,
+ * enabled native track with no active work. This returns decision:null and
+ * a single-use recovery token without observing policy or changing the hold.
+ * After durably reconciling all scenes and earlier sessions, send
+ * "acknowledge_recovery" with that "token" and connectivity. Another capture,
+ * launch, grant (even if completed) or acknowledgement invalidates it. On
+ * failure never substitute saved_or_recovered. Never gate reads or saves.
  * A host-only passive query {"work":"notice","connectivity":"offline"}
  * instead returns {eligible:null|bundle_hash}. It checks a staged release
  * without consuming a guest prompt, settling work or starting a trial.
@@ -344,10 +373,17 @@ void lk_dev_destroy(lk_dev *development);
  * ignoring scrolling, and anchor the nearest view the platform draws, its own
  * or an ancestor's. The outline is the anchor's bounds when anchor is node,
  * and otherwise width by height at anchor_x, anchor_y in the anchor's child
- * coordinates (a scroll view's content). Picking is 1 while the hub waits for
- * a tap; pick takes that tap, given as the drawn view it landed in and the
- * point in its child coordinates, returning 1 when the tap is the hub's and
- * must not reach the app. */
+ * coordinates (a scroll view's content). Overlay is what else to draw, as
+ * JSON: {"outlines":[{"node","anchor","left","top","width","height","label",
+ * "tone"}],"panel":{"caption","title","text","choices":[{"id","label",
+ * "strong"}],"field","buttons":[{"id","label","strong"}]}}. The outlines are
+ * placed the same way, with tone look, added, removed, or changed. The panel
+ * is a card over the app, and every part of it can be missing. Overlay is
+ * empty with nothing to draw; release it. Press says which of the panel's
+ * buttons was pressed and what its field had in it. Picking is 1 while the hub
+ * waits for a tap; pick takes that tap, given as the drawn view it landed in
+ * and the point in its child coordinates, returning 1 when the tap is the
+ * hub's and must not reach the app. */
 typedef struct lk_devtools_frame {
     size_t node;
     float x;
@@ -361,6 +397,9 @@ typedef struct lk_devtools_frame {
 int32_t lk_devtools_hub(const uint8_t *url, size_t url_len, const uint8_t *app, size_t app_len);
 int32_t lk_devtools_active(void);
 int32_t lk_devtools_highlight(lk_devtools_frame *out);
+lk_buffer lk_devtools_overlay(void);
+int32_t lk_devtools_press(const uint8_t *button, size_t button_len, const uint8_t *written,
+                          size_t written_len);
 int32_t lk_devtools_picking(void);
 int32_t lk_devtools_pick(size_t view, float x, float y);
 
@@ -404,10 +443,29 @@ int32_t lk_guest_stop(lk_guest *guest);
 void lk_guest_ack(const lk_guest *guest);
 int32_t lk_guest_start(const lk_guest *guest, float width, float height);
 int32_t lk_guest_resize(const lk_guest *guest, float width, float height, bool dark);
+/* Shows text factor times its usual size, as the person chose for their device,
+ * where 1 is the platform's standard size. Call it before lk_guest_start and
+ * when the setting changes. A host that scales text itself, as Android does with
+ * scaled pixels, must not call it. */
+int32_t lk_guest_set_text_scale(const lk_guest *guest, float factor);
+/* Measures all text again. Call it when the person turns bold text on or off,
+ * which changes the system's fonts. */
+int32_t lk_guest_fonts_changed(const lk_guest *guest);
 /* lk_app_event's kinds. A scroll replaces a queued scroll of the same node; a
  * malformed event fails the guest. */
 int32_t lk_guest_event(const lk_guest *guest, size_t node, uint32_t kind,
                        const uint8_t *text, size_t len);
+/* lk_app_key for the guest thread, which it waits a moment for: the one call
+ * here that does. typing says that the key writes a character in a text field,
+ * and waits less. 0 when a busy guest gave no answer in time; it still hears
+ * the key. */
+int32_t lk_guest_key(const lk_guest *guest, size_t node, const uint8_t *text, size_t len,
+                     bool typing);
+/* 1 once the guest has finished every event it was sent, else 0. Read it after
+ * lk_guest_ack and before taking transactions, which then hold every answer: a
+ * text field keeps what was typed until this is 1. A notification follows a
+ * text edit once this is 1, even when nothing changed. */
+int32_t lk_guest_events_settled(const lk_guest *guest);
 /* A frame not yet taken is replaced: a slow guest skips to the newest. */
 int32_t lk_guest_frame(const lk_guest *guest, uint64_t timestamp_ns, uint64_t period_ns);
 /* 1 while the guest waits for a frame; a notification follows each change. */

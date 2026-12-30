@@ -7,6 +7,8 @@
 //! still deliver presses and clicks, and the controller injects the gestures
 //! for the operating system anyway.
 
+use std::fmt::Write as _;
+
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
@@ -497,6 +499,7 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 		TargetKind::Macos if identifier == "desktop" => Err(Error::Configuration(
 			"macOS opens an app path or a bundle id, not the desktop".to_owned(),
 		)),
+		// A path is a build of someone's own, whose last version may still run.
 		TargetKind::Macos if identifier.contains('/') => Ok(ToolPlan::Command {
 			program: "open".to_owned(),
 			args: vec!["-n".to_owned(), safe_path_arg(identifier)],
@@ -505,7 +508,7 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 
 		TargetKind::Macos => Ok(ToolPlan::Command {
 			program: "open".to_owned(),
-			args: vec!["-n".to_owned(), "-b".to_owned(), identifier.to_owned()],
+			args: vec!["-b".to_owned(), identifier.to_owned()],
 			detach: false,
 		}),
 		TargetKind::Linux if identifier.contains('/') => Ok(ToolPlan::Command {
@@ -578,6 +581,46 @@ pub fn tap_actions_with(pointer_type: &str, x: i64, y: i64) -> Result<Value, Err
 	))
 }
 
+/// W3C actions for two taps in a row on one point.
+///
+/// # Errors
+///
+/// A coordinate is negative.
+pub(super) fn double_tap_actions(pointer_type: &str, at: Point) -> Result<Value, Error> {
+	point(at.x, at.y)?;
+
+	Ok(two_taps(
+		pointer_type,
+		&json!({"type": "pointerMove", "duration": 0, "x": at.x, "y": at.y}),
+	))
+}
+
+/// W3C actions for two taps in a row on the middle of a driver's element.
+pub(super) fn double_tap_element_actions(pointer_type: &str, element: &str) -> Value {
+	two_taps(
+		pointer_type,
+		&json!({
+			"type": "pointerMove",
+			"duration": 0,
+			"origin": { crate::webdriver::ELEMENT_KEY: element },
+			"x": 0,
+			"y": 0
+		}),
+	)
+}
+
+/// Two taps where `reach` moves the pointer to.
+fn two_taps(pointer_type: &str, reach: &Value) -> Value {
+	let down = json!({"type": "pointerDown", "button": 0});
+	let up = json!({"type": "pointerUp", "button": 0});
+	let rest = json!({"type": "pause", "duration": 50});
+	pointer(
+		pointer_type,
+		"leptoskit-double-tap",
+		&json!([reach, down, rest, up, rest, down, rest, up]),
+	)
+}
+
 /// W3C actions for a long press held for `duration_ms`.
 ///
 /// # Errors
@@ -605,6 +648,35 @@ pub fn long_press_actions_with(
 		"leptoskit-long-press",
 		&json!([
 			{"type": "pointerMove", "duration": 0, "x": x, "y": y},
+			{"type": "pointerDown", "button": 0},
+			{"type": "pause", "duration": duration_ms},
+			{"type": "pointerUp", "button": 0}
+		]),
+	))
+}
+
+/// W3C actions that hold the middle of a driver's element for `duration_ms`.
+///
+/// # Errors
+///
+/// The duration is zero.
+pub(super) fn hold_element_actions(
+	pointer_type: &str,
+	element: &str,
+	duration_ms: u64,
+) -> Result<Value, Error> {
+	positive_duration(duration_ms)?;
+	Ok(pointer(
+		pointer_type,
+		"leptoskit-hold",
+		&json!([
+			{
+				"type": "pointerMove",
+				"duration": 0,
+				"origin": { crate::webdriver::ELEMENT_KEY: element },
+				"x": 0,
+				"y": 0
+			},
 			{"type": "pointerDown", "button": 0},
 			{"type": "pause", "duration": duration_ms},
 			{"type": "pointerUp", "button": 0}
@@ -701,6 +773,10 @@ pub fn pinch_actions_with(
 	]))
 }
 
+/// How long a swipe rests at most before it moves. Any longer and a slow swipe
+/// would be a long press, or on an iPhone take twice the time it was given.
+const SWIPE_REST_MS: u64 = 250;
+
 /// One pointer drag, the shape [`Step::Swipe`](super::Step::Swipe) sends.
 pub fn swipe_actions(pointer_type: &str, start: Point, end: Point, duration_ms: u64) -> Value {
 	pointer(
@@ -709,12 +785,120 @@ pub fn swipe_actions(pointer_type: &str, start: Point, end: Point, duration_ms: 
 		&json!([
 			{"type": "pointerMove", "duration": 0, "x": start.x, "y": start.y},
 			{"type": "pointerDown", "button": 0},
-			{"type": "pause", "duration": duration_ms},
+			{"type": "pause", "duration": duration_ms.min(SWIPE_REST_MS)},
 			{"type": "pointerMove", "duration": duration_ms, "origin": "pointer",
 			 "x": end.x - start.x, "y": end.y - start.y},
 			{"type": "pointerUp", "button": 0}
 		]),
 	)
+}
+
+/// How long a drag rests at its end, for what is under it to make room.
+const SETTLE_MS: u64 = 300;
+
+/// How many moves a mouse makes on the way. A browser's driver sends a move as
+/// one jump, however long it takes, and a page that follows the pointer itself
+/// spends the first one on picking the thing up.
+const MOUSE_MOVES: i64 = 20;
+
+/// W3C actions that pick something up at `start` and put it down at `end`.
+///
+/// # Errors
+///
+/// A duration is zero.
+pub(super) fn drag_actions(
+	pointer_type: &str,
+	start: Point,
+	end: Point,
+	hold_ms: u64,
+	duration_ms: u64,
+) -> Result<Value, Error> {
+	positive_duration(hold_ms)?;
+	positive_duration(duration_ms)?;
+	let to = |place: Point, duration: u64| json!({"type": "pointerMove", "duration": duration, "x": place.x, "y": place.y});
+	let mut actions = vec![
+		to(start, 0),
+		json!({"type": "pointerDown", "button": 0}),
+		json!({"type": "pause", "duration": hold_ms}),
+	];
+
+	if pointer_type == "touch" {
+		// WebDriverAgent leaves a pause out and spreads the next move over it
+		// as well. A move that goes nowhere keeps a finger still on an iPhone.
+		actions.extend([to(start, 0), to(end, duration_ms)]);
+	} else {
+		let part = |from: i64, to: i64, step: i64| from + (to - from) * step / MOUSE_MOVES;
+		actions.extend((1..=MOUSE_MOVES).map(|step| {
+			let place = Point {
+				x: part(start.x, end.x, step),
+				y: part(start.y, end.y, step),
+			};
+			to(place, duration_ms.div_ceil(MOUSE_MOVES.unsigned_abs()))
+		}));
+	}
+
+	actions.extend([
+		json!({"type": "pause", "duration": SETTLE_MS}),
+		json!({"type": "pointerUp", "button": 0}),
+	]);
+
+	Ok(pointer(pointer_type, "leptoskit-drag", &json!(actions)))
+}
+
+/// How long Android takes to start `input` for one event.
+const ANDROID_EVENT_MS: u64 = 20;
+
+/// How often a finger on Android says at the end of a drag where it is. Chrome
+/// needs a moment to lift a card, and never drops it when the finger is done
+/// moving by then.
+const ANDROID_SETTLE_MOVES: u64 = 5;
+
+/// adb arguments for a drag: one finger that rests before it moves.
+///
+/// `input draganddrop` rests exactly as long as the device's long press takes,
+/// and what is slower to notice it can't be given more time.
+///
+/// # Errors
+///
+/// A coordinate is negative, a duration is zero, or the serial is empty.
+pub(super) fn android_drag(
+	device: &str,
+	start: Point,
+	end: Point,
+	hold_ms: u64,
+	duration_ms: u64,
+) -> Result<ToolPlan, Error> {
+	point(start.x, start.y)?;
+	point(end.x, end.y)?;
+	positive_duration(hold_ms)?;
+	positive_duration(duration_ms)?;
+
+	let steps = (duration_ms / 60).clamp(4, 40);
+	let pause = seconds((duration_ms / steps).saturating_sub(ANDROID_EVENT_MS));
+	let mut script = format!(
+		"input motionevent DOWN {} {} || exit 1; sleep {}",
+		start.x,
+		start.y,
+		seconds(hold_ms)
+	);
+
+	let mut touch = |x: i64, y: i64, pause: &str| {
+		let _ = write!(script, "; input motionevent MOVE {x} {y}; sleep {pause}");
+	};
+
+	for step in 1..=steps {
+		let x = along(start.x, end.x, step, steps);
+		let y = along(start.y, end.y, step, steps);
+		touch(x, y, &pause);
+	}
+
+	for _ in 0..ANDROID_SETTLE_MOVES {
+		let pause = SETTLE_MS / ANDROID_SETTLE_MOVES - ANDROID_EVENT_MS;
+		touch(end.x, end.y, &seconds(pause));
+	}
+
+	let _ = write!(script, "; input motionevent UP {} {}", end.x, end.y);
+	adb(device, vec!["shell".to_owned(), script])
 }
 
 /// adb arguments for a tap.
@@ -734,6 +918,19 @@ pub fn android_tap(device: &str, x: i64, y: i64) -> Result<ToolPlan, Error> {
 			y.to_string(),
 		],
 	)
+}
+
+/// adb arguments for two taps in a row, in one command. Android takes a second
+/// tap for a new one before 40 milliseconds have passed, and after 300.
+///
+/// # Errors
+///
+/// A coordinate is negative, or the serial is empty.
+pub(super) fn android_double_tap(device: &str, at: Point) -> Result<ToolPlan, Error> {
+	point(at.x, at.y)?;
+	let tap = format!("input tap {} {}", at.x, at.y);
+	let script = format!("{tap} && sleep 0.080 && {tap}");
+	adb(device, vec!["shell".to_owned(), script])
 }
 
 /// adb arguments for a long press: a swipe that does not move.
@@ -1502,7 +1699,7 @@ mod tests {
 		);
 		let mac_id = open_plan(TargetKind::Macos, "dev.example.app").unwrap();
 		assert!(
-			matches!(mac_id, ToolPlan::Command { args, .. } if args == ["-n", "-b", "dev.example.app"])
+			matches!(mac_id, ToolPlan::Command { args, .. } if args == ["-b", "dev.example.app"])
 		);
 		assert!(open_plan(TargetKind::Macos, "desktop").is_err());
 		let linux = open_plan(TargetKind::Linux, "/usr/bin/app").unwrap();
@@ -1549,6 +1746,7 @@ mod tests {
 			MOVE_MS,
 		)
 		.unwrap();
+
 		assert_eq!(pan[0]["actions"][2]["x"], 10 + PAN_DISTANCE);
 		const _: () = assert!(PAN_DISTANCE > 18);
 		const _: () = assert!(HOLD_MS > 500);
@@ -1564,6 +1762,72 @@ mod tests {
 		assert!(pinch_actions(10, 10, 1, 80, 10).is_err());
 		assert!(pinch_actions(10, 10, 80, 400, 10).is_err());
 		assert!(pinch_actions(10, 10, 80, 80, 0).is_err());
+	}
+
+	#[test]
+	fn a_slow_swipe_is_no_long_press() {
+		let (from, to) = (Point { x: 10, y: 90 }, Point { x: 10, y: 20 });
+
+		for (duration, rest) in [(100, 100), (250, 250), (2000, 250)] {
+			let swipe = swipe_actions("touch", from, to, duration);
+			assert_eq!(swipe[0]["actions"][2]["duration"], rest);
+			assert_eq!(swipe[0]["actions"][3]["duration"], duration);
+		}
+	}
+
+	#[test]
+	fn a_drag_rests_moves_and_rests_again() {
+		let place = |x: i64| Point { x, y: 40 };
+		let drag = drag_actions("touch", place(10), place(90), 800, 600).unwrap();
+		assert_eq!(
+			drag[0]["actions"],
+			json!([
+				{"type": "pointerMove", "duration": 0, "x": 10, "y": 40},
+				{"type": "pointerDown", "button": 0},
+				{"type": "pause", "duration": 800},
+				{"type": "pointerMove", "duration": 0, "x": 10, "y": 40},
+				{"type": "pointerMove", "duration": 600, "x": 90, "y": 40},
+				{"type": "pause", "duration": 300},
+				{"type": "pointerUp", "button": 0}
+			])
+		);
+
+		// A page sees a mouse on its way, not only where it arrives.
+		let mouse = drag_actions("mouse", place(10), place(90), 800, 600).unwrap();
+		assert_eq!(
+			mouse[0]["actions"][3],
+			json!({"type": "pointerMove", "duration": 30, "x": 14, "y": 40})
+		);
+		assert_eq!(
+			mouse[0]["actions"][22],
+			json!({"type": "pointerMove", "duration": 30, "x": 90, "y": 40})
+		);
+		assert_eq!(mouse[0]["actions"][23]["type"], "pause");
+
+		assert!(drag_actions("touch", place(1), place(2), 0, 600).is_err());
+	}
+
+	#[test]
+	fn an_android_drag_is_one_finger_in_one_shell() {
+		let from = Point { x: 416, y: 477 };
+		let to = Point { x: 540, y: 1000 };
+		let ToolPlan::Adb { args, .. } = android_drag("emulator-5554", from, to, 800, 600).unwrap()
+		else {
+			panic!("a drag is an adb plan");
+		};
+		assert_eq!(args[0], "shell");
+		let script = &args[1];
+
+		assert!(
+			script.starts_with("input motionevent DOWN 416 477 || exit 1; sleep 0.800; "),
+			"{script}"
+		);
+		assert_eq!(script.matches("motionevent MOVE").count(), 15);
+		assert_eq!(script.matches("MOVE 540 1000; sleep 0.040").count(), 6);
+		assert!(script.ends_with("; input motionevent UP 540 1000"));
+
+		assert!(android_drag("serial", from, Point { x: -1, y: 0 }, 800, 600).is_err());
+		assert!(android_drag("serial", from, to, 0, 600).is_err());
 	}
 
 	#[test]
@@ -1629,6 +1893,7 @@ mod tests {
 		assert!(injects.len() >= 2, "down and the later positions");
 		let down = injects[0]["events"].as_array().expect("events");
 		assert!(event_has(down, "ABS_MT_SLOT", 0));
+
 		assert!(event_has(down, "ABS_MT_SLOT", 1));
 		assert!(event_has(down, "ABS_MT_POSITION_X", 160));
 		assert!(event_has(down, "ABS_MT_POSITION_X", 240));

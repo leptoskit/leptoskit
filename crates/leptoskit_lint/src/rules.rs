@@ -32,11 +32,29 @@ pub enum Rule {
 	/// Colors come from the theme rather than hand-written values. React
 	/// Native's `no-color-literals`. Off by default.
 	ColorLiteral,
+	/// Dynamic JS code execution (`js_sys::eval`, `Function::new_*`,
+	/// `Window::eval`) defeats static verification and CSP.
+	NoDynamicEval,
+	/// Opaque inline JS (`#[wasm_bindgen(inline_js = ...)]` or
+	/// `RawHtml::trusted` containing `<script>` / `javascript:`).
+	NoOpaqueInlineJs,
+	/// External `<script>` or stylesheet URLs loaded without pinned integrity
+	/// digests can mutate behavior after release verification.
+	NoUnpinnedExternalAssets,
+	/// Direct `std::env::var` reads of secret-looking environment variables
+	/// bypass `[verify.capabilities].secrets` declarations.
+	NoRawEnvSecret,
+	/// Branching responses on `User-Agent`, forwarded IPs, or client hints
+	/// alongside script/verifier strings can cloak behavior from auditors.
+	NoResponseCloaking,
+	/// Build scripts (`build.rs`) executing network clients or opaque shell
+	/// commands break hermetic reproducible builds.
+	NoOpaqueBuildScript,
 }
 
 impl Rule {
 	/// Every rule, in catalog order.
-	pub const ALL: [Self; 7] = [
+	pub const ALL: [Self; 13] = [
 		Self::ComponentAttribute,
 		Self::MarkupStyle,
 		Self::RedundantView,
@@ -44,7 +62,37 @@ impl Rule {
 		Self::ChildrenLast,
 		Self::ImageLabel,
 		Self::ColorLiteral,
+		Self::NoDynamicEval,
+		Self::NoOpaqueInlineJs,
+		Self::NoUnpinnedExternalAssets,
+		Self::NoRawEnvSecret,
+		Self::NoResponseCloaking,
+		Self::NoOpaqueBuildScript,
 	];
+
+	/// The six opt-in anti-obfuscation rules governed by `[lint].auditability`.
+	pub const AUDITABILITY: [Self; 6] = [
+		Self::NoDynamicEval,
+		Self::NoOpaqueInlineJs,
+		Self::NoUnpinnedExternalAssets,
+		Self::NoRawEnvSecret,
+		Self::NoResponseCloaking,
+		Self::NoOpaqueBuildScript,
+	];
+
+	/// Whether this rule belongs to the opt-in anti-obfuscation auditability suite.
+	#[must_use]
+	pub const fn is_auditability(self) -> bool {
+		matches!(
+			self,
+			Self::NoDynamicEval
+				| Self::NoOpaqueInlineJs
+				| Self::NoUnpinnedExternalAssets
+				| Self::NoRawEnvSecret
+				| Self::NoResponseCloaking
+				| Self::NoOpaqueBuildScript
+		)
+	}
 
 	/// The rule's key under `[lint.rules]`.
 	#[must_use]
@@ -57,6 +105,12 @@ impl Rule {
 			Self::ChildrenLast => "children_last",
 			Self::ImageLabel => "image_label",
 			Self::ColorLiteral => "color_literal",
+			Self::NoDynamicEval => "no_dynamic_eval",
+			Self::NoOpaqueInlineJs => "no_opaque_inline_js",
+			Self::NoUnpinnedExternalAssets => "no_unpinned_external_assets",
+			Self::NoRawEnvSecret => "no_raw_env_secret",
+			Self::NoResponseCloaking => "no_response_cloaking",
+			Self::NoOpaqueBuildScript => "no_opaque_build_script",
 		}
 	}
 
@@ -71,6 +125,12 @@ impl Rule {
 			Self::ChildrenLast => rules.children_last,
 			Self::ImageLabel => rules.image_label,
 			Self::ColorLiteral => rules.color_literal,
+			Self::NoDynamicEval => rules.no_dynamic_eval,
+			Self::NoOpaqueInlineJs => rules.no_opaque_inline_js,
+			Self::NoUnpinnedExternalAssets => rules.no_unpinned_external_assets,
+			Self::NoRawEnvSecret => rules.no_raw_env_secret,
+			Self::NoResponseCloaking => rules.no_response_cloaking,
+			Self::NoOpaqueBuildScript => rules.no_opaque_build_script,
 		}
 	}
 }

@@ -8,10 +8,12 @@
 //!    `LEPTOSKIT_BUILD_SOURCE`, generating one via `lk generate deploy --target
 //!    docker` (or a standard `LeptosKit` multi-stage fallback when `lk` is
 //!    unavailable) if the repository doesn't commit its own.
-//! 3. Builds and pushes the OCI image to `request.image_repository` using
-//!    rootless `BuildKit` (`buildctl-daemonless.sh` / `buildctl`) or `docker
-//!    buildx build --push`, importing persistent `BuildKit` cache layers only
-//!    when `index.json` exists and rotating exports atomically on success.
+//! 3. Builds the OCI image using rootless `BuildKit` (`buildctl-daemonless.sh`
+//!    / `buildctl`) or `docker buildx build`, importing persistent `BuildKit`
+//!    cache layers only when `index.json` exists and rotating exports
+//!    atomically on success. The image is written to `request.image_layout`,
+//!    for the worker to hand over, or without one pushed to
+//!    `request.image_repository`.
 //! 4. Extracts the immutable `sha256:…` digest from `BuildKit`'s bounded
 //!    metadata file and writes [`BuildOutcome`] JSON to
 //!    `LEPTOSKIT_BUILD_OUTPUT`.
@@ -183,6 +185,19 @@ pub struct BuildAppArgs {
 	/// Optional object-key prefix under the S3/R2 web assets bucket.
 	#[arg(long, env = "LEPTOSKIT_BUILD_WEB_ASSETS_S3_PREFIX")]
 	pub web_assets_s3_prefix: Option<String>,
+	/// Enable verified build mode: emit OCI provenance attestations on push
+	/// and attach a DSSE-signed SLSA v1 `VerificationBundle` to the build
+	/// output. Fails closed unless `--witness-key-file` is provided.
+	#[arg(
+		long,
+		env = "LEPTOSKIT_CLOUD_BUILDER_VERIFIED",
+		default_value_t = false
+	)]
+	pub verified: bool,
+	/// Path to a 32-byte raw or 64-hex Ed25519 signing key file used to sign
+	/// in-toto SLSA v1 provenance bundles in verified build mode.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_BUILDER_WITNESS_KEY_FILE")]
+	pub witness_key_file: Option<PathBuf>,
 }
 
 /// Validated S3-compatible remote `BuildKit` cache target (e.g. Cloudflare R2
@@ -313,8 +328,11 @@ struct BuildContext<'a> {
 	source: &'a Path,
 	dockerfile: PathBuf,
 	push_tag: String,
+	/// Where to write the image instead of pushing it.
+	image_layout: Option<&'a Path>,
 	platform: Option<&'a str>,
 	insecure_registry: bool,
+	verified: bool,
 	metadata_path: &'a Path,
 	cache: Option<&'a CachePlan>,
 	remote_cache: &'a RemoteCache,
@@ -327,15 +345,23 @@ async fn build_and_push(
 	source: &Path,
 	steps: &mut Vec<BuildStep>,
 ) -> Result<BuildServerOutput, String> {
+	let started_on = chrono::Utc::now();
 	let push_tag = format!(
 		"{}:d-{}",
 		request.image_repository, request.deployment.number
 	);
 	let cache_scope = cache_scope(request);
 	let remote_cache = validate_inputs(args, source, &push_tag, &cache_scope)?;
+	let witness_key = load_build_witness_key(args)?;
+
+	if let Some(layout) = &request.image_layout {
+		validate_csv_safe("image layout path", &layout.to_string_lossy())?;
+	}
+
 	let resolved_dockerfile = ensure_dockerfile(args, request, source, steps).await?;
 	let has_service_binaries = resolved_dockerfile.has_service_binaries;
 	let dockerfile = resolved_dockerfile.path;
+	number_user(&dockerfile).await?;
 	let resolved = resolve_backend(args.backend, args.daemon.is_some())?;
 
 	if matches!(resolved, ResolvedBackend::Docker) && args.insecure_registry {
@@ -367,8 +393,10 @@ async fn build_and_push(
 		source,
 		dockerfile,
 		push_tag,
+		image_layout: request.image_layout.as_deref(),
 		platform: args.platform.as_deref(),
 		insecure_registry: args.insecure_registry,
+		verified: args.verified,
 		metadata_path: metadata_file.path(),
 		cache: cache.as_ref(),
 		remote_cache: &remote_cache,
@@ -379,7 +407,12 @@ async fn build_and_push(
 	let build_started = Instant::now();
 	let status = invoke_backend(&resolved, daemon.as_ref(), &ctx).await?;
 	steps.push(BuildStep {
-		name: "container build & push".to_owned(),
+		name: if request.image_layout.is_some() {
+			"container build".to_owned()
+		} else {
+			"container build & push".to_owned()
+		},
+
 		millis: elapsed_millis(build_started),
 		cached_percent: None,
 	});
@@ -411,70 +444,129 @@ async fn build_and_push(
 		None
 	};
 	let web_assets = if let Some(assets_dir) = assets_dir {
-		let temp_stage = if web_assets_s3.is_some() && args.web_assets_staging_dir.is_none() {
-			Some(
-				tempfile::Builder::new()
-					.prefix("lk-web-assets-")
-					.tempdir()
-					.map_err(|error| {
-						format!("couldn't create temporary web assets staging dir: {error}")
-					})?,
-			)
-		} else {
-			None
-		};
-
-		let staging_dir = args
-			.web_assets_staging_dir
-			.clone()
-			.or_else(|| temp_stage.as_ref().map(|dir| dir.path().to_path_buf()));
-		let prefix = validate_web_assets_prefix(&args.web_assets_prefix)?;
-		let assets_started = Instant::now();
-		let stage_for_task = staging_dir.clone();
-		let mut offloaded = tokio::task::spawn_blocking(move || {
-			collect_and_stage_web_assets(&assets_dir, stage_for_task.as_deref(), &prefix)
-		})
-		.await
-		.map_err(|error| format!("static web assets staging task failed: {error}"))??;
-		steps.push(BuildStep {
-			name: "stage static web assets".to_owned(),
-			millis: elapsed_millis(assets_started),
-			cached_percent: None,
-		});
-
-		if let (Some(target), Some(stage)) = (web_assets_s3, staging_dir.as_deref()) {
-			let upload_started = Instant::now();
-			let credentials = crate::s3::S3Credentials::from_env()?;
-			let client = crate::s3::S3Client::new(target, credentials)?;
-			let summary =
-				upload_staged_web_assets(&client, stage, DEFAULT_WEB_ASSETS_UPLOAD_CONCURRENCY)
-					.await?;
-			steps.push(BuildStep {
-				name: "upload static web assets".to_owned(),
-				millis: elapsed_millis(upload_started),
-				cached_percent: None,
-			});
-
-			if let WebAssets::Offloaded(info) = &mut offloaded {
-				info.location = Some(summary.location);
-			}
-		}
-
-		Some(offloaded)
+		Some(stage_and_upload_web_assets(args, assets_dir, web_assets_s3, steps).await?)
 	} else {
 		Some(WebAssets::InImage {
 			path: "/app/dist".to_owned(),
 		})
 	};
 
-	Ok(build_server_output_for_processes(
+	let mut output = build_server_output_for_processes(
 		request,
-		digest,
+		digest.clone(),
 		args.port,
 		steps.clone(),
 		web_assets,
 		has_service_binaries,
-	))
+	);
+	attach_verification_bundle(
+		&mut output,
+		request,
+		&digest,
+		started_on,
+		witness_key.as_ref(),
+	)?;
+
+	Ok(output)
+}
+
+async fn stage_and_upload_web_assets(
+	args: &BuildAppArgs,
+	assets_dir: PathBuf,
+	web_assets_s3: Option<crate::s3::S3Target>,
+	steps: &mut Vec<BuildStep>,
+) -> Result<WebAssets, String> {
+	let temp_stage = if web_assets_s3.is_some() && args.web_assets_staging_dir.is_none() {
+		Some(
+			tempfile::Builder::new()
+				.prefix("lk-web-assets-")
+				.tempdir()
+				.map_err(|error| {
+					format!("couldn't create temporary web assets staging dir: {error}")
+				})?,
+		)
+	} else {
+		None
+	};
+
+	let staging_dir = args
+		.web_assets_staging_dir
+		.clone()
+		.or_else(|| temp_stage.as_ref().map(|dir| dir.path().to_path_buf()));
+	let prefix = validate_web_assets_prefix(&args.web_assets_prefix)?;
+	let assets_started = Instant::now();
+	let stage_for_task = staging_dir.clone();
+	let mut offloaded = tokio::task::spawn_blocking(move || {
+		collect_and_stage_web_assets(&assets_dir, stage_for_task.as_deref(), &prefix)
+	})
+	.await
+	.map_err(|error| format!("static web assets staging task failed: {error}"))??;
+	steps.push(BuildStep {
+		name: "stage static web assets".to_owned(),
+		millis: elapsed_millis(assets_started),
+		cached_percent: None,
+	});
+
+	if let (Some(target), Some(stage)) = (web_assets_s3, staging_dir.as_deref()) {
+		let upload_started = Instant::now();
+		let credentials = crate::s3::S3Credentials::from_env()?;
+		let client = crate::s3::S3Client::new(target, credentials)?;
+		let summary =
+			upload_staged_web_assets(&client, stage, DEFAULT_WEB_ASSETS_UPLOAD_CONCURRENCY).await?;
+		steps.push(BuildStep {
+			name: "upload static web assets".to_owned(),
+			millis: elapsed_millis(upload_started),
+			cached_percent: None,
+		});
+
+		if let WebAssets::Offloaded(info) = &mut offloaded {
+			info.location = Some(summary.location);
+		}
+	}
+
+	Ok(offloaded)
+}
+
+fn load_build_witness_key(
+	args: &BuildAppArgs,
+) -> Result<Option<ed25519_dalek::SigningKey>, String> {
+	if !args.verified {
+		return Ok(None);
+	}
+
+	let key_path = args.witness_key_file.as_deref().ok_or_else(|| {
+		"--verified requires --witness-key-file / LEPTOSKIT_CLOUD_BUILDER_WITNESS_KEY_FILE"
+			.to_owned()
+	})?;
+
+	crate::provenance::load_witness_signing_key(key_path).map(Some)
+}
+
+fn attach_verification_bundle(
+	output: &mut BuildServerOutput,
+	request: &BuildRequest,
+	digest: &Digest,
+	started_on: chrono::DateTime<chrono::Utc>,
+	witness_key: Option<&ed25519_dalek::SigningKey>,
+) -> Result<(), String> {
+	let Some(key) = witness_key else {
+		return Ok(());
+	};
+
+	let bundle = crate::provenance::build_verification_bundle(
+		request,
+		digest,
+		output.web_assets.as_ref(),
+		leptoskit_cloud::verify::CloudVerificationMode::Witnessed,
+		false,
+		crate::provenance::DEFAULT_BUILDER_ID,
+		started_on,
+		chrono::Utc::now(),
+		key,
+	)?;
+	output.verification = Some(Box::new(bundle));
+
+	Ok(())
 }
 
 fn validate_inputs(
@@ -485,6 +577,13 @@ fn validate_inputs(
 ) -> Result<RemoteCache, String> {
 	if args.port == 0 {
 		return Err("builder port must be non-zero".to_owned());
+	}
+
+	if args.verified && args.witness_key_file.is_none() {
+		return Err(
+			"--verified requires --witness-key-file / LEPTOSKIT_CLOUD_BUILDER_WITNESS_KEY_FILE"
+				.to_owned(),
+		);
 	}
 
 	validate_csv_safe("image tag", push_tag)?;
@@ -798,6 +897,7 @@ pub fn collect_and_stage_web_assets(
 					.collect::<Vec<_>>()
 					.join("/");
 				let blob = format!("blobs/sha256/{sha256}");
+
 				staged_blobs.push((path, sha256.clone()));
 				files.push(WebAssetEntry {
 					path: rel_posix,
@@ -1287,6 +1387,12 @@ fn push_remote_cache_args(
 	}
 }
 
+/// The output that writes an image to the directory `layout` as an OCI image
+/// layout.
+fn layout_output(layout: &Path) -> String {
+	format!("type=oci,tar=false,dest={}", layout.display())
+}
+
 fn buildctl_invocation(program: &Path, ctx: &BuildContext<'_>) -> CommandInvocation {
 	let filename = ctx
 		.dockerfile
@@ -1315,10 +1421,18 @@ fn buildctl_invocation(program: &Path, ctx: &BuildContext<'_>) -> CommandInvocat
 		args.push(format!("platform={platform}"));
 	}
 
-	let mut output_spec = format!("type=image,name={},push=true", ctx.push_tag);
+	let mut output_spec = ctx.image_layout.map_or_else(
+		|| format!("type=image,name={},push=true", ctx.push_tag),
+		layout_output,
+	);
 
-	if ctx.insecure_registry {
+	if ctx.insecure_registry && ctx.image_layout.is_none() {
 		output_spec.push_str(",registry.insecure=true");
+	}
+
+	if ctx.verified && ctx.image_layout.is_none() {
+		args.push("--opt".to_owned());
+		args.push("attest:provenance=mode=max".to_owned());
 	}
 
 	args.push("--output".to_owned());
@@ -1352,14 +1466,32 @@ fn docker_buildx_invocation(ctx: &BuildContext<'_>) -> CommandInvocation {
 	let mut args = vec![
 		"buildx".to_owned(),
 		"build".to_owned(),
-		"--push".to_owned(),
 		"--file".to_owned(),
 		ctx.dockerfile.display().to_string(),
-		"--tag".to_owned(),
-		ctx.push_tag.clone(),
 		"--metadata-file".to_owned(),
 		ctx.metadata_path.display().to_string(),
 	];
+
+	if let Some(layout) = ctx.image_layout {
+		// One image, and not an index of it and its attestations: what
+		// Buildx makes unless it is told not to.
+		args.extend([
+			"--provenance=false".to_owned(),
+			"--sbom=false".to_owned(),
+			"--output".to_owned(),
+			layout_output(layout),
+		]);
+	} else {
+		if ctx.verified {
+			args.push("--provenance=mode=max".to_owned());
+		}
+
+		args.extend([
+			"--push".to_owned(),
+			"--tag".to_owned(),
+			ctx.push_tag.clone(),
+		]);
+	}
 
 	if let Some(platform) = ctx.platform {
 		args.push("--platform".to_owned());
@@ -1643,12 +1775,17 @@ async fn extract_image_assets(
 	tokio::fs::create_dir(&context)
 		.await
 		.map_err(|error| error.to_string())?;
+	// An image in a layout is named by the context below, and one that was
+	// pushed by where it is.
+	let built = if ctx.image_layout.is_some() {
+		"built-image".to_owned()
+	} else {
+		format!("{repository}@{digest}")
+	};
+
 	tokio::fs::write(
 		context.join("Dockerfile"),
-		format!(
-			"FROM {repository}@{digest} AS built\nFROM scratch\nCOPY --from=built /app/dist/pkg/ \
-			 /\n"
-		),
+		format!("FROM {built} AS built\nFROM scratch\nCOPY --from=built /app/dist/pkg/ /\n"),
 	)
 	.await
 	.map_err(|error| error.to_string())?;
@@ -1668,6 +1805,21 @@ async fn extract_image_assets(
 		),
 		ResolvedBackend::Docker => (Path::new("docker"), vec!["buildx".into(), "build".into()]),
 	};
+
+	if let Some(layout) = ctx.image_layout {
+		match backend {
+			ResolvedBackend::Buildctl(_) => args.extend([
+				"--oci-layout".into(),
+				format!("built-layout={}", layout.display()),
+				"--opt".into(),
+				format!("context:built-image=oci-layout://built-layout@{digest}"),
+			]),
+			ResolvedBackend::Docker => args.extend([
+				"--build-context".into(),
+				format!("built-image=oci-layout://{}@{digest}", layout.display()),
+			]),
+		}
+	}
 
 	if let Some(platform) = ctx.platform {
 		match backend {
@@ -1779,6 +1931,86 @@ async fn dockerfile_has_service_binaries(path: &Path) -> bool {
 	}
 
 	String::from_utf8_lossy(&bytes).contains("/app/services")
+}
+
+/// The largest Dockerfile whose user is looked at.
+const MAX_DOCKERFILE_BYTES: u64 = 1024 * 1024;
+
+/// Writes the user of the extracted source's Dockerfile as a number, where
+/// that Dockerfile says which one it is.
+///
+/// Kubernetes starts no image that names its user, since only a number shows
+/// that it isn't root. `lk` 0.5.2 and before ended what they generate with
+/// `USER app`.
+async fn number_user(dockerfile: &Path) -> Result<(), String> {
+	let small = tokio::fs::metadata(dockerfile)
+		.await
+		.is_ok_and(|metadata| metadata.len() <= MAX_DOCKERFILE_BYTES);
+
+	if small
+		&& let Ok(text) = tokio::fs::read_to_string(dockerfile).await
+		&& let Some(numbered) = with_numbered_user(&text)
+	{
+		tokio::fs::write(dockerfile, numbered)
+			.await
+			.map_err(|error| {
+				format!("couldn't write the Dockerfile's user as a number: {error}")
+			})?;
+	}
+
+	Ok(())
+}
+
+/// The Dockerfile with its last stage's user as a number, or nothing when it
+/// is one already or the stage doesn't create it with one.
+fn with_numbered_user(dockerfile: &str) -> Option<String> {
+	let mut stage = 0;
+	let mut user = None;
+	let mut start = 0;
+	let mut continues = false;
+
+	for line in dockerfile.split_inclusive('\n') {
+		let end = start + line.len();
+
+		if !continues && let Some((instruction, rest)) = line.trim_start().split_once([' ', '\t']) {
+			if instruction.eq_ignore_ascii_case("FROM") {
+				(stage, user) = (start, None);
+			} else if instruction.eq_ignore_ascii_case("USER") {
+				user = Some(end - rest.trim_start().len());
+			}
+		}
+
+		continues = line.trim_end().ends_with('\\');
+		start = end;
+	}
+
+	let (before, from_user) = dockerfile.split_at(user?);
+	let name = from_user.split([':', ' ', '\t', '\r', '\n']).next()?;
+	let uid = created_uid(dockerfile.get(stage..)?, name)?;
+
+	Some(format!("{before}{uid}{}", &from_user[name.len()..]))
+}
+
+/// The number a stage's `useradd` or `adduser` gives the user `name`.
+fn created_uid(stage: &str, name: &str) -> Option<u32> {
+	let commands = stage.replace("\\\n", " ");
+
+	commands.split(['\n', ';', '&', '|']).find_map(|command| {
+		let words: Vec<&str> = command
+			.split_whitespace()
+			.skip_while(|word| !matches!(*word, "useradd" | "adduser"))
+			.flat_map(|word| word.split('='))
+			.collect();
+
+		if words.last() != Some(&name) {
+			return None;
+		}
+
+		let option = words
+			.iter()
+			.position(|word| matches!(*word, "--uid" | "-u"))?;
+		words.get(option + 1)?.parse().ok().filter(|uid| *uid != 0)
+	})
 }
 
 async fn ensure_dockerfile(
@@ -2121,6 +2353,7 @@ pub fn build_server_output_for_processes(
 		web_assets,
 		migrations: Vec::new(),
 		steps,
+		verification: None,
 	}
 }
 
@@ -2211,6 +2444,8 @@ mod tests {
 			web_assets_s3_endpoint: None,
 			web_assets_s3_region: None,
 			web_assets_s3_prefix: None,
+			verified: false,
+			witness_key_file: None,
 		}
 	}
 
@@ -2282,6 +2517,7 @@ mod tests {
 			toolchain: "stable".to_owned(),
 			targets: vec!["server".to_owned(), "web".to_owned()],
 			image_repository: "zot.registry.svc.cluster.local:5000/ana/notes".to_owned(),
+			image_layout: None,
 			app: AppFacts {
 				database: None,
 				live: false,
@@ -2329,6 +2565,7 @@ mod tests {
 		);
 		assert_eq!(mode & 0o777, 0o700);
 		assert_eq!(value("USER"), "buildkit");
+
 		let config = value("BUILDKITD_FLAGS");
 		let config = config.strip_prefix("--config ").unwrap();
 		assert!(!config.contains(' '));
@@ -2498,8 +2735,10 @@ mod tests {
 			source: dir.path(),
 			dockerfile: dir.path().join("Dockerfile"),
 			push_tag: "registry.example.com/ana/notes:d-7".to_owned(),
+			image_layout: None,
 			platform: Some("linux/amd64"),
 			insecure_registry: false,
+			verified: false,
 			metadata_path: Path::new("/tmp/meta.json"),
 			cache: None,
 			remote_cache: &remote,
@@ -2555,6 +2794,45 @@ mod tests {
 				"type=registry,ref=registry.example.com/cache:ana-notes,mode=max",
 			]
 		}));
+	}
+
+	#[test]
+	fn an_image_for_the_cloud_is_written_and_not_pushed() {
+		let remote = RemoteCache::default();
+		let ctx = BuildContext {
+			source: Path::new("/build/source"),
+			dockerfile: PathBuf::from("/build/source/Dockerfile"),
+			push_tag: "cloud.example.com/ana/notes:d-7".to_owned(),
+			image_layout: Some(Path::new("/build/scratch/image")),
+			platform: None,
+			insecure_registry: true,
+			verified: false,
+			metadata_path: Path::new("/tmp/meta.json"),
+			cache: None,
+			remote_cache: &remote,
+			sandbox_runner: None,
+		};
+		let output = [
+			"--output".to_owned(),
+			"type=oci,tar=false,dest=/build/scratch/image".to_owned(),
+		];
+
+		for invocation in [
+			buildctl_invocation(Path::new("buildctl"), &ctx),
+			docker_buildx_invocation(&ctx),
+		] {
+			assert!(
+				invocation.args.windows(2).any(|pair| pair == output),
+				"{invocation:?}"
+			);
+			assert!(
+				!invocation
+					.args
+					.iter()
+					.any(|arg| arg.contains("push") || arg.contains(&ctx.push_tag)),
+				"{invocation:?}"
+			);
+		}
 	}
 
 	#[test]
@@ -2768,6 +3046,50 @@ mod tests {
 		rotate_cache_export(Some(&plan)).await;
 
 		assert!(!plan.live_dir.exists(), "the export was kept");
+	}
+
+	#[test]
+	fn a_named_user_is_numbered_when_its_stage_creates_it() {
+		let generated = "FROM rust AS build\nRUN useradd --uid 7 app\nFROM debian\n# `app` is \
+		                 it\nRUN groupadd --system --gid 10001 app \\\n && useradd --system \
+		                 --uid 10001 --gid app --no-create-home app\nUSER app\nEXPOSE 3000\n";
+		let numbered = with_numbered_user(generated).unwrap();
+		assert_eq!(numbered, generated.replace("USER app", "USER 10001"));
+		assert_eq!(with_numbered_user(&numbered), None);
+
+		for (user, expected) in [
+			(
+				"RUN adduser -D -u 1000 web\nUSER web:web",
+				Some("USER 1000:web"),
+			),
+			(
+				"RUN useradd --uid=1001 web && true\nuser web",
+				Some("user 1001"),
+			),
+			// The last one counts.
+			(
+				"RUN useradd -u 5 a; useradd -u 6 b\nUSER a\nUSER b",
+				Some("USER 6"),
+			),
+			// It isn't this Dockerfile that knows the number.
+			("USER node", None),
+			("RUN useradd web\nUSER web", None),
+			("RUN useradd --uid 5 --gid web other\nUSER web", None),
+			("RUN useradd --uid 5 web\nUSER $WEB", None),
+			("RUN useradd -o -u 0 web\nUSER web", None),
+			("RUN useradd --uid 5 web && echo \\\n USER web", None),
+			("RUN useradd --uid 5 web\nUSER web\nFROM scratch", None),
+			("RUN true", None),
+		] {
+			let numbered = with_numbered_user(&format!("FROM debian\n{user}\n"));
+			assert_eq!(
+				numbered
+					.as_deref()
+					.map(|text| text.trim_end().lines().last().unwrap()),
+				expected,
+				"{user}"
+			);
+		}
 	}
 
 	#[tokio::test]
@@ -3222,5 +3544,59 @@ mod tests {
 		let unknown = validate_sandbox_profile(Some("untrusted-profile"), None)
 			.expect_err("unknown profile must fail");
 		assert!(unknown.contains("unknown sandbox profile"), "{unknown}");
+	}
+
+	#[test]
+	fn verified_mode_emits_provenance_flags_and_requires_witness_key() {
+		let dir = tempfile::tempdir().unwrap();
+		let mut args = sample_args(dir.path());
+		args.verified = true;
+		let err = validate_inputs(
+			&args,
+			dir.path(),
+			"registry.example.com/acme/notes:d-1",
+			"acme-notes",
+		)
+		.expect_err("--verified without --witness-key-file must fail closed");
+		assert!(err.contains("--witness-key-file"), "{err}");
+
+		args.witness_key_file = Some(dir.path().join("witness.key"));
+		validate_inputs(
+			&args,
+			dir.path(),
+			"registry.example.com/acme/notes:d-1",
+			"acme-notes",
+		)
+		.expect("verified inputs with key file validate");
+
+		let remote = RemoteCache::default();
+		let ctx = BuildContext {
+			source: dir.path(),
+			dockerfile: dir.path().join("Dockerfile"),
+			push_tag: "registry.example.com/acme/notes:d-1".to_owned(),
+			image_layout: None,
+			platform: None,
+			insecure_registry: false,
+			verified: true,
+			metadata_path: Path::new("/tmp/meta.json"),
+			cache: None,
+			remote_cache: &remote,
+			sandbox_runner: None,
+		};
+
+		let buildctl = buildctl_invocation(Path::new("/usr/bin/buildctl"), &ctx);
+		assert!(
+			buildctl
+				.args
+				.windows(2)
+				.any(|w| w == ["--opt", "attest:provenance=mode=max"]),
+			"{buildctl:?}"
+		);
+
+		let docker = docker_buildx_invocation(&ctx);
+		assert!(
+			docker.args.iter().any(|arg| arg == "--provenance=mode=max"),
+			"{docker:?}"
+		);
 	}
 }

@@ -86,6 +86,10 @@ pub struct TokenSummary {
 	pub scopes: Vec<TokenScope>,
 	/// The one project it may touch, when it is bound to one.
 	pub project: Option<String>,
+	/// The one environment it may touch, when it is bound to one (required for
+	/// `test_data` and `test_canary` tokens).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub environment: Option<String>,
 	pub expires_at: Timestamp,
 	/// When it last authenticated a request, to within a few minutes.
 	pub last_used_at: Option<Timestamp>,
@@ -140,26 +144,44 @@ pub async fn tokens(cx: &rpc::QueryCx, organization: String) -> rpc::Result<Vec<
 /// - `scopes`: what it may do; at least one, and only scopes the caller's role
 ///   may give.
 /// - `project`: the one project it may touch, when it should be bound to one.
-/// - `expires_in_days`: 30, 90, or 365; 90 when left out.
+/// - `environment`: the one environment it may touch (required for `test_data`
+///   and `test_canary` scopes).
+/// - `expires_in_days`: 30, 90, or 365; 90 when left out (for standard scopes).
+/// - `expires_in_hours`: 1..=720 hours (for `test_data` / `test_canary` scopes).
 ///
 /// # Errors
 ///
 /// `Forbidden` (`person_required`) for a token, and (`token_too_strong`) for
-/// scopes the caller's role can't give; `NotFound` for a project the
-/// organisation doesn't have; `Conflict` (`token_name_taken`) for a name a
-/// live token has.
+/// scopes the caller's role can't give; `NotFound` for a project or
+/// environment the organisation doesn't have; `Conflict` (`token_name_taken`)
+/// for a name a live token has.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "tokens")]
 #[rpc::action]
+#[expect(
+	clippy::too_many_arguments,
+	reason = "RPC action signature exposes optional project, environment, and expiry parameters on the wire"
+)]
 pub async fn create_token(
 	cx: &rpc::ActionCx,
 	organization: String,
 	name: String,
 	scopes: Vec<TokenScope>,
 	#[serde(default)] project: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")] environment: Option<String>,
 	#[serde(default)] expires_in_days: Option<u32>,
+	#[serde(default, skip_serializing_if = "Option::is_none")] expires_in_hours: Option<u32>,
 ) -> rpc::Result<CreatedToken> {
-	crate::server::tokens::create_token(cx, organization, name, scopes, project, expires_in_days)
-		.await
+	Box::pin(crate::server::tokens::create_token(
+		cx,
+		organization,
+		name,
+		scopes,
+		project,
+		environment,
+		expires_in_days,
+		expires_in_hours,
+	))
+	.await
 }
 
 /// Revokes a token: the next request with it is turned away.

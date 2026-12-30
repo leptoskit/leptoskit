@@ -71,6 +71,7 @@
 //!                     16 aria_set_size:u32, 17 aria_description:str,
 //!                     18 aria_role_description:str, 19 aria_value_text:str,
 //!                     20 tab_index:i32)
+//!                  12 content_insets (top:f32 right:f32 bottom:f32 left:f32)
 //!               31 rest str: every other set property, as the JSON object
 //!                  the JSON transaction sends for props
 //! str8        = length:u8 utf8
@@ -100,12 +101,19 @@
 //! Durations and delays are milliseconds. Every animation value arrives
 //! already sanitized: finite, bounded, and at most sixteen keyframes.
 
+use std::collections::BTreeMap;
 use std::io;
 
+use leptoskit_native::Appearance;
+use leptoskit_native::Backdrop;
 use leptoskit_native::BorderWidths;
+use leptoskit_native::BoxShadow;
 use leptoskit_native::Capitalize;
+use leptoskit_native::CornerRadii;
+use leptoskit_native::Drawing;
 use leptoskit_native::FontFamily;
 use leptoskit_native::FontWeight;
+use leptoskit_native::HoverTracking;
 use leptoskit_native::Keyboard;
 use leptoskit_native::LineHeight;
 use leptoskit_native::Mutation;
@@ -113,7 +121,11 @@ use leptoskit_native::NativeProps;
 use leptoskit_native::Overlay;
 use leptoskit_native::Placement;
 use leptoskit_native::Progress;
+use leptoskit_native::PropValue;
+use leptoskit_native::RadioGroup;
+use leptoskit_native::RevealRequest;
 use leptoskit_native::ScrollOffset;
+use leptoskit_native::SelectOption;
 use leptoskit_native::SliderState;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::TextAlign;
@@ -167,6 +179,7 @@ const ITALIC: u32 = 1 << 20;
 const LINE_HEIGHT: u32 = 1 << 21;
 const FONT_FAMILY: u32 = 1 << 22;
 const CHECKED: u32 = 1 << 23;
+
 const RUNNING: u32 = 1 << 24;
 const BORDER_WIDTHS: u32 = 1 << 25;
 const SPANS: u32 = 1 << 26;
@@ -184,10 +197,12 @@ const EXT_READ_ONLY: u32 = 1 << 4;
 const EXT_MAX_LENGTH: u32 = 1 << 5;
 const EXT_AUTOCORRECT: u32 = 1 << 6;
 const EXT_AUTOCOMPLETE: u32 = 1 << 7;
+
 const EXT_KEYBOARD: u32 = 1 << 8;
 const EXT_CAPITALIZE: u32 = 1 << 9;
 const EXT_SUBMIT_LABEL: u32 = 1 << 10;
 const EXT_ARIA: u32 = 1 << 11;
+const EXT_CONTENT_INSETS: u32 = 1 << 12;
 
 const ARIA_ROLE: u32 = 1 << 0;
 const ARIA_LEVEL: u32 = 1 << 1;
@@ -197,6 +212,7 @@ const ARIA_LIVE_TEXT: u32 = 1 << 4;
 const ARIA_EXPANDED: u32 = 1 << 5;
 const ARIA_SELECTED: u32 = 1 << 6;
 const ARIA_CHECKED: u32 = 1 << 7;
+
 const ARIA_PRESSED: u32 = 1 << 8;
 const ARIA_BUSY: u32 = 1 << 9;
 const ARIA_INVALID: u32 = 1 << 10;
@@ -465,10 +481,7 @@ impl Writer {
 		rest: Option<&str>,
 	) -> io::Result<()> {
 		if let Some(direction) = props.direction {
-			self.put(&[match direction {
-				leptoskit_yoga::Direction::Ltr => 0,
-				leptoskit_yoga::Direction::Rtl => 1,
-			}])?;
+			self.put(&[u8::from(direction.is_rtl())])?;
 		}
 
 		if let Some(italic) = props.italic {
@@ -598,6 +611,12 @@ impl Writer {
 			self.aria(aria)?;
 		}
 
+		if ext & EXT_CONTENT_INSETS != 0
+			&& let Some(insets) = props.content_insets
+		{
+			self.f32s(&[insets.top, insets.right, insets.bottom, insets.left])?;
+		}
+
 		Ok(())
 	}
 
@@ -633,6 +652,7 @@ impl Writer {
 		self.f64(slider.min())?;
 		self.f64(slider.max())?;
 		self.f64(slider.value())?;
+
 		if let Some(step) = slider.step() {
 			self.put(&[1])?;
 			self.f64(step)
@@ -685,63 +705,83 @@ impl Writer {
 		if let Some(role) = aria.role {
 			self.str8(role.wire_name())?;
 		}
+
 		if let Some(level) = aria.level {
 			self.u32(level)?;
 		}
+
 		if let Some(hidden) = aria.hidden {
 			self.put(&[u8::from(hidden)])?;
 		}
+
 		if let Some(live) = aria.live {
 			self.put(&[live_code(live)])?;
 		}
+
 		if let Some(live_text) = aria.live_text.as_deref() {
 			self.string(live_text)?;
 		}
+
 		if let Some(expanded) = aria.expanded {
 			self.put(&[u8::from(expanded)])?;
 		}
+
 		if let Some(selected) = aria.selected {
 			self.put(&[u8::from(selected)])?;
 		}
+
 		if let Some(checked) = aria.checked {
 			self.put(&[tristate_code(checked)])?;
 		}
+
 		if let Some(pressed) = aria.pressed {
 			self.put(&[tristate_code(pressed)])?;
 		}
+
 		if let Some(busy) = aria.busy {
 			self.put(&[u8::from(busy)])?;
 		}
+
 		if let Some(invalid) = aria.invalid {
 			self.put(&[invalid_code(invalid)])?;
 		}
+
 		if let Some(required) = aria.required {
 			self.put(&[u8::from(required)])?;
 		}
+
 		if let Some(read_only) = aria.read_only {
 			self.put(&[u8::from(read_only)])?;
 		}
+
 		if let Some(modal) = aria.modal {
 			self.put(&[u8::from(modal)])?;
 		}
+
 		if let Some(current) = aria.current {
 			self.put(&[current_code(current)])?;
 		}
+
 		if let Some(pos_in_set) = aria.pos_in_set {
 			self.u32(pos_in_set)?;
 		}
+
 		if let Some(set_size) = aria.set_size {
 			self.u32(set_size)?;
 		}
+
 		if let Some(description) = aria.description.as_deref() {
 			self.string(description)?;
 		}
+
 		if let Some(role_description) = aria.role_description.as_deref() {
 			self.string(role_description)?;
 		}
+
 		if let Some(value_text) = aria.value_text.as_deref() {
 			self.string(value_text)?;
 		}
+
 		if let Some(tab_index) = aria.tab_index {
 			self.put(&tab_index.to_le_bytes())?;
 		}
@@ -857,9 +897,18 @@ impl Writer {
 			])?;
 			self.put(&[u8::from(keyframes.alternate)])?;
 			self.easing(keyframes.easing)?;
-			self.put(&[u8::try_from(keyframes.frames.len()).map_err(|_| too_large("keyframes"))?])?;
+			let frames = &keyframes.frames;
+			// The record counts at most 255 keyframes. Of more, it carries that
+			// many evenly chosen ones, from the first to the last.
+			let count = u8::try_from(frames.len()).unwrap_or(u8::MAX);
+			self.put(&[count])?;
 
-			for frame in &keyframes.frames {
+			for index in 0..usize::from(count) {
+				let frame = &frames[if frames.len() > usize::from(count) {
+					index * (frames.len() - 1) / usize::from(count - 1)
+				} else {
+					index
+				}];
 				self.f32s(&[frame.offset])?;
 				self.visual(&frame.visual)?;
 				self.put(&[u8::from(frame.easing.is_some())])?;
@@ -934,9 +983,76 @@ impl Writer {
 	}
 }
 
-/// Encodes any property outside the typed `LKB1` bitset as JSON, returning
-/// `None` with zero cloning and zero JSON allocation when only typed fields
-/// are present.
+/// Whether this host's window has a pointer to rest or right-click with. A
+/// phone or watch is never sent tooltips, nor asked to track the pointer.
+const POINTER_HOST: bool = !cfg!(any(
+	target_os = "ios",
+	target_os = "watchos",
+	target_os = "android",
+	target_env = "ohos"
+));
+
+/// Borrowing view of the non-typed fields of [`NativeProps`] that ride in the
+/// JSON `rest` payload, matching [`leptoskit_native::RareProps`]'s exact serde
+/// field names, declaration order, and `skip_serializing_if` behavior without
+/// cloning.
+#[derive(serde::Serialize)]
+struct RestPropsRef<'a, R> {
+	#[serde(skip_serializing_if = "Option::is_none")]
+	aria: Option<&'a Aria>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	rive: Option<&'a R>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	scene3d: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	canvas: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	video: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	camera: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	map: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	live_photo: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	canvist_editor: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	max_length: Option<usize>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	backdrop: Option<&'a Backdrop>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	radio_group: Option<&'a RadioGroup>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	drawing: Option<&'a Drawing>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	corner_radii: Option<&'a CornerRadii>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	box_shadow: Option<&'a BoxShadow>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	z_index: Option<i32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	theme_vars: Option<&'a BTreeMap<String, String>>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	spans: Option<&'a [TextSpan]>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	reveal: Option<&'a RevealRequest>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	appearance: Option<&'a Appearance>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	select_options: Option<&'a [SelectOption]>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	tooltip: Option<&'a str>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	tracks_hover: Option<&'a HoverTracking>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	tracks_context_menu: Option<bool>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	extra: Option<&'a BTreeMap<String, PropValue>>,
+}
+
+/// Encodes any property outside the typed `LKB1` bitset as JSON without
+/// cloning [`NativeProps`], returning `None` with zero JSON allocation when
+/// only typed fields are present.
 fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	let NativeProps {
 		// Typed fields sent directly in the binary record.
@@ -986,6 +1102,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		keyboard: _,
 		capitalize: _,
 		submit_label: _,
+		content_insets: _,
 		// Conditionally typed fields.
 		aria,
 		spans,
@@ -1011,9 +1128,14 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		box_shadow,
 		z_index,
 		theme_vars,
+		tooltip,
+		tracks_hover,
+		tracks_context_menu,
 		extra,
 	} = rare;
 
+	let pointer_hints = POINTER_HOST
+		&& (tooltip.is_some() || tracks_hover.is_some() || tracks_context_menu.is_some());
 	let spans_in_binary = spans_use_binary(spans.as_deref());
 	let max_length_in_binary = max_length_uses_binary(*max_length);
 	let aria_in_binary = aria_uses_binary(aria.as_deref());
@@ -1035,6 +1157,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		|| box_shadow.is_some()
 		|| z_index.is_some()
 		|| theme_vars.is_some()
+		|| pointer_hints
 		|| (spans.is_some() && !spans_in_binary)
 		|| (max_length.is_some() && !max_length_in_binary)
 		|| (aria.is_some() && !aria_in_binary)
@@ -1044,55 +1167,34 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		return Ok(None);
 	}
 
-	let mut rest = props.clone();
-	rest.text = None;
-	rest.source = None;
-	rest.placeholder = None;
-	rest.value = None;
-	rest.accessibility_label = None;
-	rest.color = None;
-	rest.background = None;
-	rest.border_color = None;
-	rest.enabled = None;
-	rest.hidden = None;
-	rest.clip = None;
-	rest.corner_radius = None;
-	rest.border_width = None;
-	rest.opacity = None;
-	rest.font_size = None;
-	rest.font_weight = None;
-	rest.text_align = None;
-	rest.transform = None;
-	rest.animation = None;
-	rest.direction = None;
-	rest.italic = None;
-	rest.line_height = None;
-	rest.font_family = None;
-	rest.checked = None;
-	rest.running = None;
-	rest.border_widths = None;
-	rest.id = None;
-	rest.scroll_offset = None;
-	rest.focused = None;
-	rest.focus_request = None;
-	rest.overlay = None;
-	rest.slider = None;
-	rest.progress = None;
-	rest.read_only = None;
-	rest.autocorrect = None;
-	rest.autocomplete = None;
-	rest.keyboard = None;
-	rest.capitalize = None;
-	rest.submit_label = None;
-	if spans_in_binary {
-		rest.spans = None;
-	}
-	if max_length_in_binary {
-		rest.max_length = None;
-	}
-	if aria_in_binary {
-		rest.aria = None;
-	}
+	let rest = RestPropsRef {
+		aria: (!aria_in_binary).then_some(aria.as_deref()).flatten(),
+		rive: rive.as_deref(),
+		scene3d: *scene3d,
+		canvas: *canvas,
+		video: *video,
+		camera: *camera,
+		map: *map,
+		live_photo: *live_photo,
+		canvist_editor: *canvist_editor,
+		max_length: (!max_length_in_binary).then_some(*max_length).flatten(),
+		backdrop: backdrop.as_ref(),
+		radio_group: radio_group.as_ref(),
+		drawing: drawing.as_ref(),
+		corner_radii: corner_radii.as_ref(),
+		box_shadow: box_shadow.as_ref(),
+		z_index: *z_index,
+		theme_vars: theme_vars.as_ref(),
+		spans: (!spans_in_binary).then_some(spans.as_deref()).flatten(),
+		reveal: reveal.as_ref(),
+		appearance: appearance.as_ref(),
+		select_options: select_options.as_deref(),
+		tooltip: POINTER_HOST.then_some(tooltip.as_deref()).flatten(),
+		tracks_hover: POINTER_HOST.then_some(tracks_hover.as_ref()).flatten(),
+		tracks_context_menu: POINTER_HOST.then_some(*tracks_context_menu).flatten(),
+		extra: (!extra.is_empty()).then_some(extra),
+	};
+
 	serde_json::to_string(&rest)
 		.map(Some)
 		.map_err(io::Error::other)
@@ -1113,6 +1215,7 @@ fn ext_mask(props: &NativeProps) -> u32 {
 		(EXT_CAPITALIZE, props.capitalize.is_some()),
 		(EXT_SUBMIT_LABEL, props.submit_label.is_some()),
 		(EXT_ARIA, aria_uses_binary(props.aria.as_deref())),
+		(EXT_CONTENT_INSETS, props.content_insets.is_some()),
 	] {
 		if set {
 			ext |= bit;
@@ -1229,12 +1332,15 @@ fn aria_uses_binary(aria: Option<&Aria>) -> bool {
 
 /// Returns true when `spans` is present and every span uses only the four
 /// attributes encoded directly in the `LKB1` binary `SPANS` record. Spans
-/// carrying `font_size`, `underline`, or `href` ride in the JSON `rest`
-/// payload so older native binary decoders stay backward-compatible.
+/// carrying `font_size`, `underline`, or `href`, and more spans than the record
+/// can count, ride in the JSON `rest` payload so older native binary decoders
+/// stay backward-compatible.
 fn spans_use_binary(spans: Option<&[TextSpan]>) -> bool {
 	spans.is_some_and(|list| {
-		list.iter()
-			.all(|span| span.font_size.is_none() && span.underline.is_none() && span.href.is_none())
+		u16::try_from(list.len()).is_ok()
+			&& list.iter().all(|span| {
+				span.font_size.is_none() && span.underline.is_none() && span.href.is_none()
+			})
 	})
 }
 

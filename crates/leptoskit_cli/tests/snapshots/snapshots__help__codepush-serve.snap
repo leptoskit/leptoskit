@@ -10,6 +10,7 @@ Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --store <STORE>      The release store directory; defaults to `releases/` [default: releases]
       --dir <DIR>          The static directory served next to the update API [default: dist]
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --port <PORT>        The port to serve on; defaults to 4100
   -h, --help               Print help
   -V, --version            Print version

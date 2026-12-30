@@ -10,8 +10,16 @@
 //! process's one session, and every later app, such as a guest reloaded by
 //! `leptoskit dev`, reports through it.
 //!
+//! The server a development guest came from can name another hub, on itself
+//! (see [`leptoskit_codepush::dev::HUB_HEADER`]). That is how the LeptosKit
+//! app, which nobody launched with a hub, reports what it shows while it runs
+//! somebody else's guest. It is no more trusted than the launch hub: that
+//! server's code is what the app runs.
+//!
 //! Without the feature these functions do nothing, so platform hosts link
 //! the same symbols in every build.
+
+use crate::Buffer;
 
 /// A node the hub asked the app to highlight, for the platform to draw over.
 ///
@@ -60,7 +68,7 @@ pub unsafe extern "C" fn lk_devtools_hub(
 	app_len: usize,
 ) -> i32 {
 	// SAFETY: The caller lends both inputs for this call.
-	let (url, app) = unsafe { (text(url, url_len), text(app, app_len)) };
+	let (url, app) = unsafe { (text(url, url_len, MAX_NAME), text(app, app_len, MAX_NAME)) };
 
 	match (url, app) {
 		(Some(url), Some(app)) if configure(url, app) => 0,
@@ -90,6 +98,29 @@ pub unsafe extern "C" fn lk_devtools_highlight(out: *mut DevtoolsFrame) -> i32 {
 	}
 }
 
+/// What else the hub asked the app to draw over itself, as JSON, or nothing.
+/// A review outlines what a change did to a screen this way:
+///
+/// ```json
+/// {"outlines": [{"node": 4, "anchor": 4, "left": 0, "top": 0, "width": 80, "height": 20,
+///   "label": "New", "tone": "added"}],
+///  "panel": {"caption": "Step 2 of 3", "title": "The new button", "text": "It is green now.",
+///   "choices": [{"id": "after", "label": "After", "strong": true}],
+///   "field": "What should be different?", "buttons": [{"id": "send", "label": "Send"}]}}
+/// ```
+///
+/// `node`, `anchor`, and the frame are as in [`DevtoolsFrame`], with `left`
+/// and `top` in the anchor's child coordinates. `tone` is `look`, `added`,
+/// `removed`, or `changed`. Only elements on the screen are in the list.
+///
+/// The panel is a card for whoever holds the phone, and every part of it can
+/// be left out. A platform gives what was pressed on it to
+/// [`lk_devtools_press`]. The caller releases the buffer. Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn lk_devtools_overlay() -> Buffer {
+	Buffer::new(overlay().unwrap_or_default().into())
+}
+
 /// Whether the hub is waiting for a tap to pick a node (1) or not (0). The
 /// next press goes to the hub instead of the app. Any thread.
 #[unsafe(no_mangle)]
@@ -117,13 +148,39 @@ pub extern "C" fn lk_devtools_pick(view: usize, x: f32, y: f32) -> i32 {
 	i32::from(x.is_finite() && y.is_finite() && pick(view, x, y))
 }
 
-/// Borrows bounded UTF-8 input.
+/// Tells the hub that somebody pressed the panel's button with the id
+/// `button`, and what the panel's field had in it, if it has one. Returns 1
+/// when there is a hub to tell. Any thread.
+///
+/// # Safety
+/// `button` addresses `button_len` readable bytes of UTF-8 for this call, and
+/// `written` addresses `written_len`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_devtools_press(
+	button: *const u8,
+	button_len: usize,
+	written: *const u8,
+	written_len: usize,
+) -> i32 {
+	// SAFETY: The caller lends both inputs for this call.
+	let pressed =
+		unsafe { text(button, button_len, MAX_NAME).zip(text(written, written_len, MAX_WRITTEN)) };
+	i32::from(pressed.is_some_and(|(button, written)| press(button, written)))
+}
+
+/// The longest address or name a platform gives, in bytes.
+const MAX_NAME: usize = 4096;
+
+/// The most somebody can write in a panel at once, in bytes.
+const MAX_WRITTEN: usize = 64 * 1024;
+
+/// Borrows UTF-8 input of `most` bytes or fewer.
 ///
 /// # Safety
 /// `data` addresses `len` readable bytes, and is null only when `len` is 0.
-unsafe fn text<'a>(data: *const u8, len: usize) -> Option<&'a str> {
+unsafe fn text<'a>(data: *const u8, len: usize, most: usize) -> Option<&'a str> {
 	// SAFETY: The caller lends the bounded input for this call.
-	let bytes = unsafe { crate::development::input(data, len, 4096) }.ok()?;
+	let bytes = unsafe { crate::development::input(data, len, most) }.ok()?;
 	std::str::from_utf8(bytes).ok()
 }
 
@@ -134,11 +191,21 @@ use agent::configure;
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 use agent::highlighted;
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+use agent::overlay;
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 use agent::pick;
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 use agent::picking;
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
-pub(crate) use agent::reporter;
+use agent::press;
+#[cfg(all(
+	feature = "devtools",
+	feature = "dev-reload",
+	not(target_arch = "wasm32")
+))]
+pub(crate) use agent::served_by;
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+pub(crate) use agent::source;
 
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 mod agent {
@@ -146,22 +213,72 @@ mod agent {
 	use std::sync::OnceLock;
 	use std::sync::PoisonError;
 
+	use leptoskit_devtools::Outline;
 	use leptoskit_devtools::Reporter;
+	use leptoskit_devtools::Source;
 	use leptoskit_devtools_protocol::APP_ENV;
 	use leptoskit_devtools_protocol::Capability;
 	use leptoskit_devtools_protocol::HUB_ENV;
 	use leptoskit_devtools_protocol::Hello;
+	use leptoskit_devtools_protocol::Panel;
 	use leptoskit_devtools_protocol::Platform;
+	use leptoskit_devtools_protocol::Tone;
+	use serde::Serialize;
 
 	use super::DevtoolsFrame;
+
+	/// What a platform draws over the app, as `lk_devtools_overlay` says.
+	#[derive(Serialize)]
+	struct Overlay {
+		outlines: Vec<Placed>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		panel: Option<Panel>,
+	}
+
+	/// An outline of an element that is on the screen.
+	#[derive(Serialize)]
+	struct Placed {
+		node: u64,
+		anchor: u64,
+		left: f32,
+		top: f32,
+		width: f32,
+		height: f32,
+		label: String,
+		tone: Tone,
+	}
+
+	impl Placed {
+		fn new(outline: Outline) -> Option<Self> {
+			let (node, _) = outline.at.node?;
+			let (anchor, frame) = outline.at.anchor?;
+			Some(Self {
+				node,
+				anchor,
+				left: frame.x,
+				top: frame.y,
+				width: frame.width,
+				height: frame.height,
+				label: outline.label,
+				tone: outline.tone,
+			})
+		}
+	}
 
 	/// The hub and app name a platform host passed, which replace the
 	/// environment's.
 	static CONFIGURED: Mutex<Option<(String, String)>> = Mutex::new(None);
 
-	/// The process's report, which the first app created starts when there
-	/// is a hub to report to.
-	static REPORTER: OnceLock<Option<Reporter>> = OnceLock::new();
+	/// The hub that the server of the newest development guest named.
+	#[cfg(feature = "dev-reload")]
+	static SERVED: Mutex<Option<String>> = Mutex::new(None);
+
+	/// The hub this process was launched with, and the app's name.
+	static LAUNCHED: OnceLock<Option<(String, String)>> = OnceLock::new();
+
+	/// The process's report, which the first app created with a hub to report
+	/// to starts.
+	static REPORTER: OnceLock<Reporter> = OnceLock::new();
 
 	pub(super) fn configure(url: &str, app: &str) -> bool {
 		if !cfg!(debug_assertions) || leptoskit_devtools::loopback_hub(url).is_none() {
@@ -173,9 +290,31 @@ mod agent {
 		true
 	}
 
-	/// The process's report, started on first use when there is a hub.
-	pub(crate) fn reporter() -> Option<&'static Reporter> {
-		REPORTER.get_or_init(start).as_ref()
+	/// Notes the hub that the server of the guest about to run named.
+	#[cfg(feature = "dev-reload")]
+	pub(crate) fn served_by(hub: Option<&str>) {
+		*SERVED.lock().unwrap_or_else(PoisonError::into_inner) = hub.map(str::to_owned);
+	}
+
+	/// The report of the app being created, when there is a hub for it.
+	pub(crate) fn source() -> Option<Source> {
+		let launched = LAUNCHED.get_or_init(launched).as_ref();
+		#[cfg(feature = "dev-reload")]
+		let served = SERVED
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.clone();
+		#[cfg(not(feature = "dev-reload"))]
+		let served = None;
+		let hub = served.or_else(|| launched.map(|(hub, _)| hub.clone()))?;
+
+		if REPORTER.get().is_none() {
+			let app = launched.map_or("app", |(_, app)| app);
+			// Apps are created on one thread, so nobody else starts one.
+			let _ = REPORTER.set(start(&hub, app)?);
+		}
+
+		running().map(|reporter| reporter.source_to(&hub))
 	}
 
 	pub(super) fn highlighted() -> Option<DevtoolsFrame> {
@@ -194,6 +333,21 @@ mod agent {
 		})
 	}
 
+	pub(super) fn overlay() -> Option<String> {
+		let reporter = running()?;
+		let overlay = Overlay {
+			outlines: reporter
+				.outlines()
+				.into_iter()
+				.filter_map(Placed::new)
+				.collect(),
+			panel: reporter.panel(),
+		};
+		(!overlay.outlines.is_empty() || overlay.panel.is_some())
+			.then(|| serde_json::to_string(&overlay).ok())
+			.flatten()
+	}
+
 	pub(super) fn picking() -> bool {
 		running().is_some_and(Reporter::picking)
 	}
@@ -206,12 +360,19 @@ mod agent {
 		running().is_some_and(|reporter| reporter.tap(view as u64, x, y))
 	}
 
-	/// The process's report, if one started; never starts one.
-	fn running() -> Option<&'static Reporter> {
-		REPORTER.get()?.as_ref()
+	pub(super) fn press(button: &str, written: &str) -> bool {
+		running()
+			.inspect(|reporter| reporter.press(button, written))
+			.is_some()
 	}
 
-	fn start() -> Option<Reporter> {
+	/// The process's report, if one started; never starts one.
+	fn running() -> Option<&'static Reporter> {
+		REPORTER.get()
+	}
+
+	/// The hub `leptoskit dev` launched this process with.
+	fn launched() -> Option<(String, String)> {
 		let configured = CONFIGURED
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
@@ -233,9 +394,17 @@ mod agent {
 
 			return None;
 		};
+		Some((hub.to_owned(), app))
+	}
+
+	fn start(hub: &str, app: &str) -> Option<Reporter> {
+		let platform = platform();
+		// On a computer the guide is in a window beside the app.
+		let panel =
+			matches!(platform, Platform::Ios | Platform::Android).then_some(Capability::Panel);
 		let hello = Hello::new(
 			app,
-			platform(),
+			platform,
 			// The iOS Simulator names the device it simulates.
 			std::env::var("SIMULATOR_DEVICE_NAME").ok(),
 			[
@@ -243,8 +412,11 @@ mod agent {
 				Capability::Commits,
 				Capability::Calls,
 				Capability::Picking,
+				Capability::Annotations,
 				Capability::Profiling,
-			],
+			]
+			.into_iter()
+			.chain(panel),
 		);
 		// Each app's guest reports its own values through the `DevTools`
 		// plugin, and says what it feeds before the session opens.
@@ -279,6 +451,11 @@ fn highlighted() -> Option<DevtoolsFrame> {
 }
 
 #[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
+fn overlay() -> Option<String> {
+	None
+}
+
+#[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
 fn picking() -> bool {
 	false
 }
@@ -290,5 +467,16 @@ fn active() -> bool {
 
 #[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
 fn pick(_: usize, _: f32, _: f32) -> bool {
+	false
+}
+
+#[cfg(all(
+	feature = "dev-reload",
+	not(all(feature = "devtools", not(target_arch = "wasm32")))
+))]
+pub(crate) fn served_by(_: Option<&str>) {}
+
+#[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
+fn press(_: &str, _: &str) -> bool {
 	false
 }

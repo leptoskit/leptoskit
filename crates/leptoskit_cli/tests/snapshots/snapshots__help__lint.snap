@@ -25,6 +25,9 @@ Options:
       --deny-warnings
           Fail on warnings as well as errors
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
       --workspaces
           Discover and lint every `leptoskit.toml` project under the current directory (or given paths) and aggregate the results
 

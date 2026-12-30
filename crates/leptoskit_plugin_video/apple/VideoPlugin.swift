@@ -73,20 +73,24 @@ public final class VideoPlugin: NativePlugin {
 
     public func close() {
         closed = true
+
         for id in Array(players.keys) {
             try? release(id)
         }
+
         NativeVideoBinding.player = nil
     }
 
     private func create(_ url: URL) throws -> Data {
         let id = nextId
         nextId = nextId &+ 1
+
         if nextId == 0 { nextId = 1 }
         let player = AVPlayer(url: url)
         players[id] = player
         looping[id] = false
         observeEnd(id, player)
+
         return VideoWire.playerId(id)
     }
 
@@ -133,18 +137,22 @@ public final class VideoPlugin: NativePlugin {
         let item = player.currentItem
         let current = Self.milliseconds(player.currentTime())
         let duration: UInt32
+
         if let item, item.duration.isNumeric {
             duration = Self.milliseconds(item.duration)
         } else {
             duration = VideoWire.timeUnknown
         }
+
         let playing = player.rate != 0 && player.error == nil
+
         return VideoWire.status(playing: playing, currentMs: current, durationMs: duration)
     }
 
     private func release(_ id: UInt32) throws {
         guard players.removeValue(forKey: id) != nil else { throw PluginError.invalidArgument }
         looping.removeValue(forKey: id)
+
         if let observer = endObservers.removeValue(forKey: id) {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -154,6 +162,7 @@ public final class VideoPlugin: NativePlugin {
         if let observer = endObservers.removeValue(forKey: id) {
             NotificationCenter.default.removeObserver(observer)
         }
+
         guard let item = player.currentItem else { return }
         let observer = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
@@ -161,6 +170,7 @@ public final class VideoPlugin: NativePlugin {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
+
                 guard let self, self.looping[id] == true, let player = self.players[id] else { return }
                 player.seek(to: .zero)
                 player.play()
@@ -172,9 +182,11 @@ public final class VideoPlugin: NativePlugin {
     private static func milliseconds(_ time: CMTime) -> UInt32 {
         guard time.isNumeric else { return VideoWire.timeUnknown }
         let value = time.seconds * 1_000
+
         guard value.isFinite, value >= 0, value < Double(UInt32.max) else {
             return VideoWire.timeUnknown
         }
+
         return UInt32(value.rounded())
     }
 }

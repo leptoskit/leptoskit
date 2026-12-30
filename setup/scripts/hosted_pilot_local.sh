@@ -16,6 +16,7 @@ cleanup() {
 		kill -KILL "$BROKER_PID" 2>/dev/null || true
 		wait "$BROKER_PID" 2>/dev/null || true
 	fi
+
 	if [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
 		rm -rf -- "$TMP_DIR"
 	fi
@@ -25,6 +26,7 @@ trap cleanup EXIT
 run_with_timeout() {
 	local seconds="$1"
 	shift
+
 	if command -v timeout >/dev/null 2>&1; then
 		timeout "$seconds" "$@"
 	else
@@ -43,16 +45,20 @@ resolve_path() {
 
 pick_loopback_port() {
 	local port rc
+
 	for _ in $(seq 1 64); do
 		port=$((32768 + (RANDOM % 28232)))
 		rc=0
 		curl --silent --connect-timeout 1 --max-time 1 "http://127.0.0.1:${port}/" >/dev/null 2>&1 || rc=$?
+
 		if [[ "$rc" -eq 7 ]]; then
 			printf '%s\n' "$port"
+
 			return 0
 		fi
 	done
 	echo "could not find an available loopback port" >&2
+
 	return 1
 }
 
@@ -75,17 +81,21 @@ start_broker() {
 	BROKER_PID=$!
 
 	local waited=0
+
 	while [[ "$waited" -lt 300 ]]; do
 		if ! kill -0 "$BROKER_PID" 2>/dev/null; then
 			local code=0
 			wait "$BROKER_PID" || code=$?
 			BROKER_PID=""
 			echo "broker exited during startup: ${code}" >&2
+
 			return 1
 		fi
+
 		if hosted_pilot_request "$workdir" "$origin" "/healthz" "GET" 2>/dev/null &&
 			[[ "$HOSTED_PILOT_LAST_STATUS" == "200" ]]; then
 			BROKER_ORIGIN="$origin"
+
 			return 0
 		fi
 		sleep 0.1
@@ -93,6 +103,7 @@ start_broker() {
 	done
 
 	echo "broker did not become healthy" >&2
+
 	return 1
 }
 
@@ -105,12 +116,14 @@ stop_broker() {
 		kill -TERM "$pid" 2>/dev/null || true
 	fi
 	local waited=0
+
 	while kill -0 "$pid" 2>/dev/null; do
 		if [[ "$waited" -ge 300 ]]; then
 			kill -KILL "$pid" 2>/dev/null || true
 			wait "$pid" 2>/dev/null || true
 			BROKER_PID=""
 			echo "broker did not drain within 30 seconds" >&2
+
 			return 1
 		fi
 		sleep 0.1
@@ -121,6 +134,7 @@ stop_broker() {
 	BROKER_PID=""
 	if [[ "$code" -ne 0 ]]; then
 		echo "broker did not shut down cleanly: ${code}" >&2
+
 		return 1
 	fi
 }
@@ -132,8 +146,10 @@ run_operator() {
 	local subcmd="$1"
 	local out rc=0
 	out="$(run_with_timeout 30 "$binary" --data "$data" "$@" 2>/dev/null)" || rc=$?
+
 	if [[ "$rc" -ne 0 ]]; then
 		echo "operator command ${subcmd} failed: ${rc}" >&2
+
 		return 1
 	fi
 	printf '%s' "$out" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'

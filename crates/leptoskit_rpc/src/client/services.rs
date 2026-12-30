@@ -25,12 +25,12 @@
 //! for the person it renders for. Either way the service sees the same person,
 //! so a rendered page still holds only what that person's browser could fetch.
 
-#[cfg(target_arch = "wasm32")]
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
+use std::sync::RwLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
@@ -309,6 +309,7 @@ impl Inner {
 				Ok(None) => Answer::None,
 				Err(_) => Answer::Failed,
 			},
+
 			Err(_) => Answer::Failed,
 		};
 
@@ -422,41 +423,60 @@ fn backend(service: &'static str, config: &ClientConfig, protocol: NonZeroU32) -
 
 /// From a server: HTTP to the service's private URL.
 #[cfg(all(feature = "services", not(target_arch = "wasm32")))]
-fn backend(service: &'static str, _config: &ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
-	Arc::new(FromEnvironment::new(
-		service,
-		protocol,
-		super::reqwest::Reqwest::shared(),
-		|name| std::env::var(name).ok(),
-	))
+fn backend(service: &'static str, config: &ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
+	Arc::new(
+		FromEnvironment::new(
+			service,
+			protocol,
+			super::reqwest::Reqwest::shared(),
+			|name| std::env::var(name).ok(),
+		)
+		.with_transport(config.transport),
+	)
 }
 
 /// From a server, as the app: HTTP to the service's private URL, signed
 /// with the service's token. What [`call_as_app`](super::call_as_app)
-/// sends with; made for each call, since only explicit calls use it.
+/// sends with, cached per service so `ETag` caches and single-flight
+/// deduplication persist across calls.
 #[cfg(all(feature = "services", not(target_arch = "wasm32")))]
 pub(crate) fn as_app(service: &'static str) -> Arc<dyn Api> {
-	Arc::new(
-		FromEnvironment::new(
-			service,
-			super::clients().protocol,
-			super::reqwest::Reqwest::shared(),
-			|name| std::env::var(name).ok(),
+	if let Some(api) = super::clients().app_services.get(service) {
+		return Arc::clone(api);
+	}
+
+	let clients = &mut *super::CLIENTS
+		.write()
+		.unwrap_or_else(PoisonError::into_inner);
+	let api = clients.app_services.entry(service).or_insert_with(|| {
+		Arc::new(
+			FromEnvironment::new(
+				service,
+				clients.protocol,
+				super::reqwest::Reqwest::shared(),
+				|name| std::env::var(name).ok(),
+			)
+			.with_transport(clients.config.transport)
+			.signed_as_app(),
 		)
-		.signed_as_app(),
-	)
+	});
+	Arc::clone(api)
 }
 
 /// As [`as_app`], at `url` with `token` instead of the environment's: what
 /// [`AppCaller`](super::AppCaller) sends with.
 #[cfg(all(feature = "services", not(target_arch = "wasm32")))]
 pub(crate) fn as_app_at(service: &'static str, url: String, token: String) -> Arc<dyn Api> {
+	let (protocol, transport) = {
+		let clients = super::clients();
+		(clients.protocol, clients.config.transport)
+	};
 	let url_name = crate::service_env_name(service, "URL");
 	let token_name = crate::service_env_name(service, "TOKEN");
 	Arc::new(
 		FromEnvironment::new(
 			service,
-			super::clients().protocol,
+			protocol,
 			super::reqwest::Reqwest::shared(),
 			move |name| {
 				if name == url_name {
@@ -468,6 +488,7 @@ pub(crate) fn as_app_at(service: &'static str, url: String, token: String) -> Ar
 				}
 			},
 		)
+		.with_transport(transport)
 		.signed_as_app(),
 	)
 }
@@ -511,6 +532,15 @@ impl Api for Refuse {
 /// Reads an environment variable by name.
 type Lookup = dyn Fn(&str) -> Option<String> + Send + Sync;
 
+/// Cache key for persistent service [`Remote`](super::protocol::Remote) clients:
+/// `(service_origin, optional_bearer_token)`.
+type RemoteCacheKey = (String, Option<String>);
+
+/// Maximum distinct `(origin, token)` pairs cached in one [`FromEnvironment`]
+/// instance if environment variables rotate at runtime.
+#[cfg(any(test, all(feature = "services", not(target_arch = "wasm32"))))]
+const MAX_CACHED_REMOTES: usize = 16;
+
 /// A server's client for one service: reads where the service is, and its
 /// token, from the environment on each call, so a service started after the
 /// app is still found. It calls as an anonymous caller unless made with
@@ -525,12 +555,17 @@ type Lookup = dyn Fn(&str) -> Option<String> + Send + Sync;
 pub(crate) struct FromEnvironment<H> {
 	service: &'static str,
 	protocol: NonZeroU32,
+	transport: crate::wire::Transport,
 	http: H,
 	/// Whether calls carry the service's token, so the service identifies
 	/// them as the app.
 	as_app: bool,
 	/// Reads an environment variable: the process's own, or a test's.
 	lookup: Arc<Lookup>,
+	/// Persistent [`Remote`](super::protocol::Remote) clients for anonymous and
+	/// `as_app` calls so conditional-`GET` `ETag` caches, `405` POST-only memory,
+	/// and single-flight deduplication survive across calls.
+	remotes: RwLock<HashMap<RemoteCacheKey, Arc<super::protocol::Remote<H>>>>,
 }
 
 #[cfg_attr(
@@ -550,10 +585,19 @@ impl<H: super::protocol::Http + Clone> FromEnvironment<H> {
 		Self {
 			service,
 			protocol,
+			transport: ClientConfig::default().transport,
 			http,
 			as_app: false,
 			lookup: Arc::new(lookup),
+			remotes: RwLock::new(HashMap::new()),
 		}
+	}
+
+	/// Selects the wire transport for service calls.
+	#[must_use]
+	pub(crate) fn with_transport(mut self, transport: crate::wire::Transport) -> Self {
+		self.transport = transport;
+		self
 	}
 
 	/// Calls as the app: with `$LEPTOSKIT_SERVICE_<NAME>_TOKEN`.
@@ -570,6 +614,130 @@ impl<H: super::protocol::Http + Clone> FromEnvironment<H> {
 }
 
 #[cfg(any(test, all(feature = "services", not(target_arch = "wasm32"))))]
+impl<H: super::protocol::Http + Clone> FromEnvironment<H> {
+	fn resolve_target(&self, name: &'static str) -> Result<(String, Option<String>), FnError> {
+		let Some(url) = self.read("URL") else {
+			let variable = crate::service_env_name(self.service, "URL");
+			return Err(FnError::Other(format!(
+				"`{name}` runs in the `{}` service, and {variable} isn't set: run the app with \
+				 `leptoskit dev` or `leptoskit serve`, or set it to the service's private URL",
+				self.service
+			)));
+		};
+		let token = if self.as_app {
+			let Some(token) = self.read("TOKEN") else {
+				let variable = crate::service_env_name(self.service, "TOKEN");
+				return Err(FnError::Other(format!(
+					"`{name}` is called as the app, and {variable} isn't set: run the app with \
+					 `leptoskit dev` or `leptoskit serve`, or set it to the `{}` service's token",
+					self.service
+				)));
+			};
+			Some(token)
+		} else {
+			None
+		};
+		Ok((service_origin(Some(&url), self.service), token))
+	}
+
+	fn service_config(
+		&self,
+		origin: String,
+		credentials: Option<Arc<dyn super::Credentials>>,
+	) -> ClientConfig {
+		// A service keeps the toolkit's default mounts under its prefix:
+		// this build's `[rpc].path` moves the app's own operations.
+		ClientConfig {
+			origin: Some(origin),
+			credentials,
+			rpc_path: crate::RPC_ROUTE_PREFIX.to_owned(),
+			live_path: crate::live::LIVE_PATH.to_owned(),
+			transport: self.transport,
+			..ClientConfig::default()
+		}
+	}
+
+	fn cached_remote(
+		&self,
+		origin: String,
+		token: Option<String>,
+	) -> Arc<super::protocol::Remote<H>> {
+		let key = (origin.clone(), token.clone());
+		if let Some(remote) = self
+			.remotes
+			.read()
+			.unwrap_or_else(PoisonError::into_inner)
+			.get(&key)
+		{
+			return Arc::clone(remote);
+		}
+
+		let mut remotes = self.remotes.write().unwrap_or_else(PoisonError::into_inner);
+		if remotes.len() >= MAX_CACHED_REMOTES && !remotes.contains_key(&key) {
+			remotes.clear();
+		}
+		Arc::clone(remotes.entry(key).or_insert_with(|| {
+			let credentials = token.map(|tok| {
+				Arc::new(Bearer(format!("Bearer {tok}"))) as Arc<dyn super::Credentials>
+			});
+			Arc::new(super::protocol::Remote::new(
+				self.service_config(origin, credentials),
+				self.protocol,
+				self.http.clone(),
+			))
+		}))
+	}
+
+	fn dispatch<T, F>(&self, name: &'static str, send: F) -> BoxFuture<'static, Result<T, FnError>>
+	where
+		T: Send + 'static,
+		F: FnOnce(&super::protocol::Remote<H>) -> BoxFuture<'static, Result<T, FnError>>
+			+ Send
+			+ 'static,
+	{
+		let (origin, token) = match self.resolve_target(name) {
+			Ok(target) => target,
+			Err(error) => return Box::pin(std::future::ready(Err(error))),
+		};
+
+		#[cfg(any(feature = "postgres", feature = "sqlite"))]
+		if !self.as_app && crate::service::forwards_identity(self.service, &*self.lookup) {
+			// The request being rendered, read before the first await, while
+			// its context is current. Forwarded per-user calls use an isolated
+			// `Remote` so one user's `ETag` cache can never leak to another.
+			let parts = leptoskit_reactive::use_context::<http::request::Parts>();
+			let (service, lookup, http, protocol, transport) = (
+				self.service,
+				Arc::clone(&self.lookup),
+				self.http.clone(),
+				self.protocol,
+				self.transport,
+			);
+			return Box::pin(async move {
+				let credentials = match parts {
+					Some(parts) => forwarded(service, &parts, &*lookup).await,
+					None => None,
+				};
+
+				let config = ClientConfig {
+					origin: Some(origin),
+					credentials,
+					rpc_path: crate::RPC_ROUTE_PREFIX.to_owned(),
+					live_path: crate::live::LIVE_PATH.to_owned(),
+					transport,
+					..ClientConfig::default()
+				};
+				let remote = super::protocol::Remote::new(config, protocol, http);
+				send(&remote).await
+			});
+		}
+
+		let remote = self.cached_remote(origin, token);
+		send(remote.as_ref())
+	}
+}
+
+#[cfg(any(test, all(feature = "services", not(target_arch = "wasm32"))))]
 impl<H: super::protocol::Http + Clone> Api for FromEnvironment<H> {
 	/// Anonymous, signed as the app, or, while the server renders a page for
 	/// someone and the app forwards identity to the service, signed with
@@ -580,68 +748,36 @@ impl<H: super::protocol::Http + Clone> Api for FromEnvironment<H> {
 		arguments: Value,
 		key: Key,
 	) -> BoxFuture<'static, Result<Value, FnError>> {
-		let Some(url) = self.read("URL") else {
-			let variable = crate::service_env_name(self.service, "URL");
-			return Box::pin(std::future::ready(Err(FnError::Other(format!(
-				"`{name}` runs in the `{}` service, and {variable} isn't set: run the app with \
-				 `leptoskit dev` or `leptoskit serve`, or set it to the service's private URL",
-				self.service
-			)))));
-		};
-		let credentials = if self.as_app {
-			let Some(token) = self.read("TOKEN") else {
-				let variable = crate::service_env_name(self.service, "TOKEN");
-				return Box::pin(std::future::ready(Err(FnError::Other(format!(
-					"`{name}` is called as the app, and {variable} isn't set: run the app with \
-					 `leptoskit dev` or `leptoskit serve`, or set it to the `{}` service's token",
-					self.service
-				)))));
-			};
-			Some(Arc::new(Bearer(format!("Bearer {token}"))) as Arc<dyn super::Credentials>)
-		} else {
-			None
-		};
+		self.dispatch(name, move |remote| remote.call(name, arguments, key))
+	}
 
-		let origin = service_origin(Some(&url), self.service);
-		let protocol = self.protocol;
-		// A service keeps the toolkit's default mounts under its prefix:
-		// this build's `[rpc].path` moves the app's own operations.
-		let endpoints = ClientConfig {
-			rpc_path: crate::RPC_ROUTE_PREFIX.to_owned(),
-			live_path: crate::live::LIVE_PATH.to_owned(),
-			..ClientConfig::default()
-		};
+	fn call_query(
+		&self,
+		name: &'static str,
+		arguments: Value,
+	) -> BoxFuture<'static, Result<Value, FnError>> {
+		self.dispatch(name, move |remote| remote.call_query(name, arguments))
+	}
 
-		#[cfg(any(feature = "postgres", feature = "sqlite"))]
-		if !self.as_app && crate::service::forwards_identity(self.service, &*self.lookup) {
-			// The request being rendered, read before the first await, while
-			// its context is current.
-			let parts = leptoskit_reactive::use_context::<http::request::Parts>();
-			let (service, lookup, http) =
-				(self.service, Arc::clone(&self.lookup), self.http.clone());
-			return Box::pin(async move {
-				let credentials = match parts {
-					Some(parts) => forwarded(service, &parts, &*lookup).await,
-					None => None,
-				};
+	fn transport(&self) -> crate::wire::Transport {
+		self.transport
+	}
 
-				let config = ClientConfig {
-					origin: Some(origin),
-					credentials,
-					..endpoints
-				};
-				super::protocol::Remote::new(config, protocol, http)
-					.call(name, arguments, key)
-					.await
-			});
-		}
+	fn call_wire(
+		&self,
+		name: &'static str,
+		arguments: bytes::Bytes,
+		key: Key,
+	) -> BoxFuture<'static, Result<bytes::Bytes, FnError>> {
+		self.dispatch(name, move |remote| remote.call_wire(name, arguments, key))
+	}
 
-		let config = ClientConfig {
-			origin: Some(origin),
-			credentials,
-			..endpoints
-		};
-		super::protocol::Remote::new(config, protocol, self.http.clone()).call(name, arguments, key)
+	fn call_wire_query(
+		&self,
+		name: &'static str,
+		arguments: bytes::Bytes,
+	) -> BoxFuture<'static, Result<bytes::Bytes, FnError>> {
+		self.dispatch(name, move |remote| remote.call_wire_query(name, arguments))
 	}
 }
 
@@ -680,5 +816,140 @@ struct Bearer(String);
 impl super::Credentials for Bearer {
 	fn authorization(&self) -> BoxFuture<'_, Result<Option<String>, FnError>> {
 		Box::pin(std::future::ready(Ok(Some(self.0.clone()))))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::collections::VecDeque;
+
+	use serde_json::json;
+
+	use super::super::protocol::Http;
+	use super::super::protocol::HttpMethod;
+	use super::super::protocol::HttpRequest;
+	use super::super::protocol::HttpResponse;
+	use super::*;
+
+	#[derive(Clone, Default)]
+	struct ServiceScript {
+		answers: Arc<Mutex<VecDeque<HttpResponse>>>,
+		sent: Arc<Mutex<Vec<HttpRequest>>>,
+	}
+
+	impl ServiceScript {
+		fn answer(self, status: u16, body: &str, etag: Option<&str>) -> Self {
+			self.answers.lock().unwrap().push_back(HttpResponse {
+				status,
+				body: bytes::Bytes::copy_from_slice(body.as_bytes()),
+				etag: etag.map(str::to_owned),
+			});
+			self
+		}
+
+		fn sent(&self) -> Vec<HttpRequest> {
+			self.sent.lock().unwrap().clone()
+		}
+	}
+
+	impl Http for ServiceScript {
+		fn send(&self, request: HttpRequest) -> BoxFuture<'static, Result<HttpResponse, FnError>> {
+			self.sent.lock().unwrap().push(request);
+			let response = self
+				.answers
+				.lock()
+				.unwrap()
+				.pop_front()
+				.expect("a scripted service response");
+			Box::pin(std::future::ready(Ok(response)))
+		}
+	}
+
+	#[tokio::test]
+	async fn from_environment_call_query_reuses_etag_304_and_supports_wire() {
+		let lookup = |name: &str| match name {
+			"LEPTOSKIT_SERVICE_CATALOG_URL" => Some("http://127.0.0.1:4100/".to_owned()),
+			"LEPTOSKIT_SERVICE_CATALOG_TOKEN" => Some("app-secret".to_owned()),
+			_ => None,
+		};
+
+		// Anonymous service queries persist their ETag cache across calls.
+		let script = ServiceScript::default()
+			.answer(200, r#"["book"]"#, Some("W/\"cat-1\""))
+			.answer(304, "", Some("W/\"cat-1\""));
+		let client = FromEnvironment::new("catalog", NonZeroU32::MIN, script.clone(), lookup);
+		assert_eq!(client.transport(), crate::wire::Transport::Json);
+
+		assert_eq!(
+			client
+				.call_query("items", json!({ "limit": 5 }))
+				.await
+				.unwrap(),
+			json!(["book"])
+		);
+		assert_eq!(
+			client
+				.call_query("items", json!({ "limit": 5 }))
+				.await
+				.unwrap(),
+			json!(["book"])
+		);
+		let sent = script.sent();
+		assert_eq!(sent.len(), 2);
+		assert_eq!(sent[0].method, HttpMethod::Get);
+		assert!(
+			sent[0]
+				.url
+				.starts_with("http://127.0.0.1:4100/_leptoskit/services/catalog/rpc/items?input=")
+		);
+		assert_eq!(sent[0].if_none_match, None);
+		assert_eq!(sent[1].method, HttpMethod::Get);
+		assert_eq!(sent[1].if_none_match.as_deref(), Some("W/\"cat-1\""));
+		assert_eq!(sent[1].authorization, None);
+
+		// App-signed service queries also reuse their Remote cache and support LKW wire.
+		let wire_script = ServiceScript::default()
+			.answer(200, "wire-body", Some("W/\"w-1\""))
+			.answer(304, "", Some("W/\"w-1\""))
+			.answer(200, "wire-post", None);
+		let as_app_wire =
+			FromEnvironment::new("catalog", NonZeroU32::MIN, wire_script.clone(), lookup)
+				.with_transport(crate::wire::Transport::WIRE)
+				.signed_as_app();
+		assert_eq!(as_app_wire.transport(), crate::wire::Transport::WIRE);
+
+		assert_eq!(
+			as_app_wire
+				.call_wire_query("items", bytes::Bytes::new())
+				.await
+				.unwrap(),
+			bytes::Bytes::from_static(b"wire-body")
+		);
+		assert_eq!(
+			as_app_wire
+				.call_wire_query("items", bytes::Bytes::new())
+				.await
+				.unwrap(),
+			bytes::Bytes::from_static(b"wire-body")
+		);
+		assert_eq!(
+			as_app_wire
+				.call_wire("write", bytes::Bytes::from_static(b"raw"), Key::None)
+				.await
+				.unwrap(),
+			bytes::Bytes::from_static(b"wire-post")
+		);
+
+		let sent = wire_script.sent();
+		assert_eq!(sent.len(), 3);
+		assert_eq!(sent[0].method, HttpMethod::Get);
+		assert_eq!(
+			sent[0].url,
+			"http://127.0.0.1:4100/_leptoskit/services/catalog/rpc/items"
+		);
+		assert_eq!(sent[0].authorization.as_deref(), Some("Bearer app-secret"));
+		assert_eq!(sent[1].if_none_match.as_deref(), Some("W/\"w-1\""));
+		assert_eq!(sent[2].method, HttpMethod::Post);
+		assert_eq!(sent[2].content_type, crate::WIRE_CONTENT_TYPE);
 	}
 }

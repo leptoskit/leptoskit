@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
+
+### Features
+
+- **Review app commands in a signed-in browser.** Shared queries and ordinary writes keep working for the app's own authenticated sessions. Delegated calls still require the declared scopes. Set `cli = true` on a confirmed write and enable `Server::cli_approvals()` to let the grant owner review its exact arguments in a browser. Each approval expires after five minutes and works once. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1500](https://github.com/leptoskit/leptoskit/pull/1500)
+
+#### Show a refused query's answer at once
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1565](https://github.com/leptoskit/leptoskit/pull/1565)
+
+A query that your own server answers with an error, such as "not found" or "you may not see this", now shows it straight away, as the guide says. The browser used to ask three more times over seven seconds first, with the page still loading. A lost connection is still tried again, and so is a gateway's error page.
+
+`QueryScope::with_final_errors` does the same for your own scopes: name the errors that asking again won't change. `Retry::decide` still has the last word where you use it.
+
+- **Roll out HTTP protocol upgrades for older clients.** Use `Server::protocol_support` to advertise a supported range and warn older clients before retiring a generation. Existing `ClientConfig` literals and `client::configure(config)` calls keep working on headerless v1. Once every server supports the new generation, opt in with `client::configure_http_protocol(config, 2)?`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1525](https://github.com/leptoskit/leptoskit/pull/1525)
+- **Share scoped RPC operations with app commands and MCP.** Use `#[api(agent, scope = "notes:read", group = "notes", verb = "list")]` to publish a command description and an MCP tool from one Rust operation. `ApiSpec::app_cli_operations()` selects explicit commands and rejects ambiguous or unsafe exports. Delegated calls require verified scopes on the server. Writes with confirmation default to MCP only. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1495](https://github.com/leptoskit/leptoskit/pull/1495)
+
+### Fixes
+
+- **Reconnect new live clients when the server drains.** WebSocket and server-sent event clients now receive the reconnect request even when the server starts draining immediately after welcoming them. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1499](https://github.com/leptoskit/leptoskit/pull/1499)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

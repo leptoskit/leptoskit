@@ -16,6 +16,7 @@ pub const SAVE_LOCAL: u32 = 11;
 pub const METHODS: u32 = 12;
 pub const OPENED: u32 = 1;
 pub const CALL_BYTES: usize = 8;
+
 pub const POLL_BUDGET: usize = 32;
 
 #[cfg(feature = "wallet-host")]

@@ -1,10 +1,74 @@
+import GameController
 import LeptosKitBridge
 import UIKit
 
 /// A tappable container reporting holds from its touch's start to its end or
 /// cancellation; a recognized tap cancels the touch.
+///
+/// Assistive technology finds one control named by the app's label. The shared tree refuses anything
+/// interactive inside a pressable, so its content only decorates it.
 final class PressView: UIView {
     var onHold: ((Bool) -> Void)?
+    /// Whether a hardware keyboard is connected.
+    static var hasKeyboard: () -> Bool = { GCKeyboard.coalesced != nil }
+
+    /// Runs when assistive technology or a hardware keyboard activates the control.
+    var onActivate: (() -> Void)?
+    var onFocus: ((Bool) -> Void)?
+    /// Whether the app shows where the keyboard is by itself.
+    var drawsOwnFocus = false
+    private var ring: CALayer?
+
+    /// Keys go to the first responder, so a menu's item or a tab is one while the arrow keys walk through
+    /// them. Touch alone needs none, and taking it would put the software keyboard away.
+    override var canBecomeFirstResponder: Bool { isUserInteractionEnabled && Self.hasKeyboard() }
+
+    override func becomeFirstResponder() -> Bool {
+        let wasFirst = isFirstResponder
+        let became = super.becomeFirstResponder()
+
+        if became, !wasFirst { focused(true) }
+
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let wasFirst = isFirstResponder
+        let resigned = super.resignFirstResponder()
+
+        if resigned, wasFirst { focused(false) }
+
+        return resigned
+    }
+
+    /// UIKit draws a ring only around what Full Keyboard Access reaches, not around a first responder.
+    private func focused(_ isFocused: Bool) {
+        ring?.removeFromSuperlayer()
+        ring = nil
+
+        if isFocused, !drawsOwnFocus {
+            let ring = CALayer()
+            ring.frame = bounds
+            ring.borderWidth = 2
+            ring.borderColor = tintColor.resolvedColor(with: traitCollection).cgColor
+            ring.cornerRadius = layer.cornerRadius
+            layer.addSublayer(ring)
+            self.ring = ring
+        }
+        onFocus?(isFocused)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        ring?.frame = bounds
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard isUserInteractionEnabled, let onActivate else { return false }
+        onActivate()
+
+        return true
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         onHold?(true)
@@ -28,13 +92,28 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     static let pressIn: UInt32 = 8
     static let pressOut: UInt32 = 9
     static let dismiss: UInt32 = 10
-    static let key: UInt32 = 11
+    private static let focus: UInt32 = 3
+    private static let blur: UInt32 = 4
     let view: UIView
     private var widgets: [Int: UIView] = [:]
     var properties: [Int: WidgetProps] = [:]
+    /// Whether the guest answers events later, on its own thread, and ``settleEdits()`` follows.
+    var answersLater = false
+    /// Fields holding text the guest has not answered yet, which is newer than the value it last rendered.
+    private var edited: Set<Int> = []
     private var focusRequests: [Int: Bool] = [:]
     /// The widget this transaction asks to focus once, through `Element::focus_on`.
     private var focusTarget: Int?
+    /// Whether this transaction made something appear or go away.
+    private var rearranged = false
+    /// The widgets this transaction chose or let go of among others: tabs, segments and radio buttons.
+    private var rechosen: [UIView] = []
+    /// The widgets with another description now, as the header of a column that a table is sorted by.
+    private var redescribed: [UIView] = []
+    /// The list of suggestions VoiceOver's cursor was on before this transaction.
+    private var listRead: Int?
+    /// Where VoiceOver goes once the overlay that is closing has left the screen, unless another opens.
+    private weak var wayBack: UIView?
     private var dismissTap: UITapGestureRecognizer?
     /// Requested corner radii, fitted to each frame as layout changes it.
     private var radii: [Int: CGFloat] = [:]
@@ -55,6 +134,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var recycled = RecycledViews()
     private let scrolls = ScrollTracker()
     private let motion = LayerMotion()
+    private let dialogs = DrawnDialogs()
     private var renderedHeight: CGFloat?
     /// Removed widgets still on screen while they animate out, above the children the renderer counts.
     private let exits = ExitingViews<UIView>(
@@ -65,6 +145,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var open = true
     var onReady: (() -> Void)?
     var onEvent: ((Int, UInt32, String) -> Void)?
+    /// Offers a key press to the app, which says whether it took it: the node, the press as JSON, and
+    /// whether it types in a field.
+    var onKey: ((Int, String, Bool) -> Bool)?
     var onRiveViewportChange: (() -> Void)?
     /// The root widget's opaque background. Like a browser painting the whole
     /// canvas with the root element's background, the host paints it behind
@@ -75,6 +158,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var root: Int?
     /// The DevTools highlight and picking, in apps `leptoskit dev` reports to a hub.
     private(set) var devtools: DevtoolsOverlay?
+    /// What a guided review says, while there is one.
+    private(set) var guide: DevtoolsPanel?
     init(view: UIView, devtools link: DevtoolsLink? = DevtoolsLink.live()) {
         self.view = view
         super.init()
@@ -84,13 +169,36 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         tap.delegate = self
         view.addGestureRecognizer(tap)
         dismissTap = tap
+        // The first answer is always no: asking is what makes the system look for keyboards. Ask now, so the
+        // first menu a person opens has the answer.
+        _ = PressView.hasKeyboard()
 
         guard let link else { return }
         let overlay = DevtoolsOverlay(
             link: link, widget: { [weak self] in self?.widgets[$0] },
             node: { [weak self] view in self?.widgets[view.tag] === view ? view.tag : nil })
+        overlay.onGuide = { [weak self] in self?.show($0, press: link.press) }
         overlay.attach(to: view)
         devtools = overlay
+    }
+
+    /// Shows what a guided review says above everything else, or nothing.
+    private func show(_ says: DevtoolsGuide?, press: @escaping (String, String) -> Void) {
+        guard let says else {
+            guide?.removeFromSuperview()
+            guide = nil
+
+            return
+        }
+
+        let panel = guide ?? DevtoolsPanel(press: press)
+
+        if guide == nil {
+            panel.attach(to: view)
+            guide = panel
+        }
+
+        panel.show(says)
     }
     func close() {
         open = false
@@ -99,10 +207,13 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         dismissTap = nil
         view.endEditing(true)
         properties.removeAll()
+        edited.removeAll()
         focusRequests.removeAll()
         focusTarget = nil
         devtools?.close()
         devtools = nil
+        guide?.removeFromSuperview()
+        guide = nil
 
         onRiveViewportChange = nil
 
@@ -135,6 +246,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         // A text area scrolls its own text and reports no offsets.
         guard widgets[scrollView.tag] === scrollView, !(scrollView is UITextView) else { return }
 
+        for id in overlayIds { (widgets[id] as? MobileOverlayView)?.panel.place() }
+
         if applying { scrolls.movedWhileApplying(scrollView.tag) } else { reportScroll(scrollView.tag) }
     }
 
@@ -146,6 +259,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     func render(_ transaction: Transaction) throws {
         guard transaction.version == 1 else { throw PluginError.unavailable }
         applying = true
+        listRead = UIAccessibility.isVoiceOverRunning
+            ? overlayIds.first { (widgets[$0] as? MobileOverlayView)?.panel.hasCursor == true } : nil
         defer {
             applying = false
             scrolls.transactionApplied { [weak self] id in self?.reportScroll(id) }
@@ -163,23 +278,39 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             }
         }
 
+        applyAppearance(transaction.root)
         motion.finish(layer: { self.widgets[$0]?.layer }, props: { self.properties[$0] })
         exits.start(motion)
         scheduleReadiness(transaction.root)
 
         updateScrollSizes()
         scrollToTargets()
+        let left = dialogs.mark(widgets, in: view)
         updateCanvas(transaction.root)
         let requests = focusRequests
         focusRequests.removeAll()
 
         for (id, focused) in requests {
-            if focused { widgets[id]?.becomeFirstResponder() } else { widgets[id]?.resignFirstResponder() }
+            if !focused {
+                widgets[id]?.resignFirstResponder()
+            } else if widgets[id]?.becomeFirstResponder() == true, focusTarget.flatMap({ widgets[$0] }) is MobileLabel {
+                // VoiceOver follows the keyboard to the field a screen opens with, and not to its heading.
+                focusTarget = nil
+            }
         }
 
         presentOverlays()
-        moveFocus()
+        moveFocus(orBackTo: left)
         revealEditorAfterResize()
+    }
+
+    /// Gives native controls the light or dark look the app chose for itself, whatever the device shows. The
+    /// controller, which tells the guest what the device shows, does not take its look from its view.
+    private func applyAppearance(_ root: Int?) {
+        guard let root, let choice = properties[root]?.appearance else { return }
+        let style: UIUserInterfaceStyle = ["light": .light, "dark": .dark][choice] ?? .unspecified
+
+        if view.overrideUserInterfaceStyle != style { view.overrideUserInterfaceStyle = style }
     }
 
     /// Shows each open `Modal` and `Popover` and takes down each closed one, once the views they hold
@@ -187,18 +318,83 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     /// the popover's anchor, is in one, it stays down.
     private func presentOverlays() {
         guard !overlayIds.isEmpty else { return }
-
         // Lowest id first, so an overlay inside another finds the outer one already on screen.
-        for id in overlayIds.sorted() {
-            guard let overlay = widgets[id] as? MobileOverlayView, let state = properties[id]?.overlay
-            else { continue }
-            let anchor = state.open ? state.anchor.flatMap(named) : nil
-
-            if overlay.present(open: state.open, anchor: anchor, placement: state.placement),
-               let target = state.initialFocus.flatMap(named), !target.becomeFirstResponder() {
-                UIAccessibility.post(notification: .layoutChanged, argument: target)
+        let overlays = overlayIds.sorted().compactMap { id in
+            (widgets[id] as? MobileOverlayView).flatMap { overlay in
+                properties[id]?.overlay.map { (overlay, $0) }
             }
         }
+
+        // The closed ones go first, so one that opens in their place, as a question does after a press in a
+        // menu, sees that it has to wait for them.
+        for (overlay, state) in overlays where !state.open {
+            close(overlay)
+            returnKeyboard(from: overlay)
+
+            // A suggestion that was picked is gone, and its field has it.
+            if overlay.tag == listRead, focusTarget == nil {
+                focusTarget = state.anchor.flatMap(named)?.tag
+            }
+        }
+
+        for (overlay, state) in overlays where state.open {
+            let anchor = state.anchor.flatMap(named)
+            let first = overlay.isShown ? nil : firstResponder
+            let target = state.initialFocus.flatMap(named)
+            let isInside = target?.isDescendant(of: overlay.content) ?? true
+            let isHint = properties[overlay.tag]?.aria?.role == "tooltip"
+            let cursor = overlay.isShown ? nil : wayBack ?? UIAccessibility.cursor
+            // UIKit presents it over the app's view, not inside it.
+            overlay.controller.overrideUserInterfaceStyle = view.overrideUserInterfaceStyle
+
+            if !overlay.isShown { overlay.arrival = target.map { overlay.start(before: $0) ?? spoken($0) } }
+
+            guard overlay.present(anchor: anchor, placement: state.placement, onPage: !isInside || isHint)
+            else { continue }
+
+            if overlay.panel.isShown {
+                if isHint { WidgetAccessibility.say(overlay.content.spokenWords, from: overlay.content) }
+            } else {
+                (overlay.origin, wayBack) = (cursor, nil)
+            }
+
+            guard let target else { continue }
+
+            if isInside {
+                overlay.opener = first ?? anchor
+                target.becomeFirstResponder()
+            } else if !target.isFirstResponder {
+                // Someone who types is on the keyboard with VoiceOver, and stays there.
+                focus(target)
+            }
+        }
+    }
+
+    /// Takes an overlay down. VoiceOver would start at the top of the page, so it goes back to where it was.
+    private func close(_ overlay: MobileOverlayView) {
+        // One in another closes after it, and was opened from what is gone too.
+        wayBack = wayBack ?? overlay.origin
+        overlay.origin = nil
+        overlay.hide()
+    }
+
+    private func goBack() {
+        if let wayBack, wayBack.window != nil { UIAccessibility.post(notification: .layoutChanged, argument: wayBack) }
+        wayBack = nil
+    }
+
+    /// Gives the keyboard back to what had it before an overlay took it, or to the control the overlay
+    /// hangs from, unless something else has it by now.
+    private func returnKeyboard(from overlay: MobileOverlayView) {
+        guard let opener = overlay.opener else { return }
+        overlay.opener = nil
+
+        if firstResponder?.isDescendant(of: overlay.content) ?? true { opener.becomeFirstResponder() }
+    }
+
+    /// The widget with the keyboard.
+    private var firstResponder: UIView? {
+        widgets.values.first { $0.isFirstResponder }
     }
 
     /// The widget the app gave this `id`.
@@ -215,12 +411,14 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             guard let self, self.open, !self.applying, self.widgets[id] != nil else { return }
             self.onEvent?(id, Self.dismiss, "")
         }
-        overlay.onWindowChange = { [weak self] in
+        overlay.onPresses = { [weak self, weak overlay] in self?.handlePresses($0, in: overlay) ?? $0 }
+        overlay.onReady = { [weak self] in
             guard let self, self.open, !self.applying else { return }
             self.applying = true
             defer { self.applying = false }
             self.presentOverlays()
         }
+        overlay.onGone = { [weak self] in self?.goBack() }
 
         return overlay
     }
@@ -238,17 +436,49 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         overlay.styled()
     }
 
-    /// Carries out a one-shot focus request. A text field or text area takes
-    /// the keyboard; anything else takes the VoiceOver cursor, since iOS has
-    /// no keyboard focus for it without a hardware keyboard.
-    private func moveFocus() {
-        defer { focusTarget = nil }
-        guard let widget = focusTarget.flatMap({ widgets[$0] }) else { return }
+    /// Carries out a one-shot focus request. Without one VoiceOver stays where it is, but it has to be told
+    /// what came and went, or the next swipe passes over what a press just opened. And it says that a control
+    /// is the selected one now only when it is sent there again. It goes back to `left` when a dialog has closed.
+    private func moveFocus(orBackTo left: UIView?) {
+        defer { (focusTarget, rearranged, rechosen, redescribed) = (nil, false, [], []) }
 
-        if !widget.becomeFirstResponder() {
-            UIAccessibility.post(notification: .layoutChanged, argument: widget)
+        if let widget = focusTarget.flatMap({ widgets[$0] }) {
+            let opening = overlayIds.lazy.compactMap { self.widgets[$0] as? MobileOverlayView }
+                .first { $0.controller.isBeingPresented && widget.isDescendant(of: $0.content) }
+
+            // What is still opening or closing would take VoiceOver away again.
+            if let opening {
+                widget.becomeFirstResponder()
+                opening.arrival = spoken(widget)
+            } else if wayBack == nil {
+                focus(widget)
+            } else {
+                widget.becomeFirstResponder()
+                wayBack = widget
+            }
+        } else if !rechosen.isEmpty, let cursor = UIAccessibility.cursor, rechosen.contains(cursor) {
+            UIAccessibility.post(notification: .layoutChanged, argument: cursor)
+        } else {
+            if rearranged || left != nil { UIAccessibility.post(notification: .layoutChanged, argument: left) }
+
+            // Sent to a control it is on already, VoiceOver keeps quiet about a description.
+            if !redescribed.isEmpty, let cursor = UIAccessibility.cursor, redescribed.contains(cursor),
+               let hint = cursor.accessibilityHint {
+                WidgetAccessibility.say(hint, from: cursor)
+            }
         }
     }
+
+    /// Moves focus to a widget. A text field or text area takes the keyboard, and a pressable the keys of a
+    /// hardware keyboard, when there is one. VoiceOver goes along only when the keyboard comes up for it, which
+    /// it doesn't for a field that lets go of it while a button is pressed, so it is sent there too.
+    private func focus(_ widget: UIView) {
+        widget.becomeFirstResponder()
+        UIAccessibility.post(notification: .layoutChanged, argument: spoken(widget))
+    }
+
+    /// The part of a widget that VoiceOver stops at.
+    private func spoken(_ widget: UIView) -> UIView { (widget as? MobileSwitch)?.control ?? widget }
 
     private func updateCanvas(_ named: Int?) {
         if let named { root = named }
@@ -284,17 +514,25 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         switch item.kind {
         case "view", "View", "form", "Form", "hidden_input", "HiddenInput",
             "file_input", "FileInput":
-            widget = recycled.views.popLast() ?? UIView()
+            widget = recycled.views.popLast() ?? ContainerView()
         case "text", "text_run", "Text", "TextRun", "rich_text", "RichText": widget = makeLabel()
         case "button", "Button": widget = makeButton(item.id)
         case "pressable", "Pressable": widget = makePressable(item.id)
-        case "text_input", "TextInput", "password_input", "PasswordInput", "number_input", "NumberInput":
-            widget = makeTextField(item.id, secure: ["password_input", "PasswordInput"].contains(item.kind))
+        case "text_input", "TextInput": widget = makeTextField(item.id)
+        case "password_input", "PasswordInput": widget = makeTextField(item.id, secure: true)
+        case "number_input", "NumberInput":
+            let field = makeTextField(item.id)
+            // The keyboard Safari shows for one: the pads have no minus sign.
+            field.keyboardType = .numbersAndPunctuation
+            widget = field
         case "text_area", "TextArea": widget = makeTextArea()
         case "scroll_view", "ScrollView":
-            let scroll = UIScrollView()
+            let scroll = MobileScrollView()
             scroll.delegate = self
             scroll.keyboardDismissMode = .interactive
+            // VoiceOver goes by place on the screen, and a scrolled page lies under the bars around it: all of the
+            // page comes before what is beside it.
+            scroll.shouldGroupAccessibilityChildren = true
             widget = scroll
         case "image", "Image": widget = UIImageView()
         case "vector", "Vector": widget = VectorView()
@@ -327,13 +565,14 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
         try style(item.props, on: widget)
         scrolls.receive(item.props.scrollOffset, for: item.id)
+        dialogs.receive(item.props, for: item.id)
         motion.created(item.id, item.props)
     }
 
-    private func makeLabel() -> UILabel {
+    private func makeLabel() -> MobileLabel {
         if let label = recycled.labels.popLast() { return label }
 
-        let label = UILabel()
+        let label = MobileLabel()
         label.numberOfLines = 0
 
         return label
@@ -349,11 +588,25 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
             if item.props.focusRequest != nil { focusTarget = item.id }
 
+            if item.props.hidden != properties[item.id]?.hidden { rearranged = true }
+
             motion.willChange(item.id, widget.layer, from: properties[item.id], to: item.props)
+            // A field without a value keeps what the person typed, whatever else changes.
+            let keepsText = item.props.value == nil && properties[item.id]?.value == nil
             properties[item.id] = item.props
             radii[item.id] = item.props.cornerRadius
-            try style(item.props, on: widget)
+            var shown = item.props
+            if keepsText || edited.contains(item.id) { shown.value = typedText(in: widget) }
+            let isHeard = UIAccessibility.isVoiceOverRunning
+            let wasChosen = isHeard && widget.accessibilityTraits.contains(.selected)
+            // That of a field can change with every letter.
+            let isDescribed = isHeard && !(widget is UITextInput)
+            let hint = isDescribed ? widget.accessibilityHint : nil
+            try style(shown, on: widget)
+            if isHeard, widget.accessibilityTraits.contains(.selected) != wasChosen { rechosen.append(widget) }
+            if isDescribed, widget.accessibilityHint != hint { redescribed.append(widget) }
             scrolls.receive(item.props.scrollOffset, for: item.id)
+            dialogs.receive(item.props, for: item.id)
 
             (widget as? NativeScene3dView)?.show(scene: item.props.scene3d)
             (widget as? NativeVideoView)?.show(player: item.props.video)
@@ -386,15 +639,19 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             let count = childCounts[edge.parent, default: 0]
             let container = (parent as? MobileOverlayView)?.content ?? parent
             container.insertSubview(child, at: min(edge.index ?? count, count))
+            WidgetAccessibility.joined(child)
+            rearranged = true
             childCounts[edge.parent] = count + 1
         }
 
         if let edge = change.removeChild, let child = widgets[edge.child] {
             detach(child, exiting: properties[edge.child])
+            rearranged = true
         }
 
         if let item = change.delete {
             properties[item.id] = nil
+            edited.remove(item.id)
             focusRequests[item.id] = nil
             if focusTarget == item.id { focusTarget = nil }
             radii[item.id] = nil
@@ -402,6 +659,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             scrollViewIds.remove(item.id)
             riveIds.remove(item.id)
             scrolls.forget(item.id)
+            dialogs.forget(item.id)
             motion.forget(item.id)
             // A view still holding children cannot be handed out again.
             let empty = childCounts.removeValue(forKey: item.id) ?? 0 == 0
@@ -429,7 +687,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
         // An overlay off the tree has nothing to show over. One that is only moving shows again when
         // the transaction ends.
-        (child as? MobileOverlayView)?.hide()
+        (child as? MobileOverlayView).map(close)
 
         guard let container = child.superview else { return }
         // An overlay's children sit in its content view, and count as the overlay's.
@@ -448,6 +706,45 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         container.bringSubviewToFront(child)
         child.isUserInteractionEnabled = false
         exits.keep(child, props)
+    }
+
+    /// Sends what a person typed. The guest may refuse or rewrite it, so once it has answered, the field
+    /// shows the guest's value. Until then the field keeps the typed text: comparing it with the last value
+    /// at once would drop each letter typed before the answer.
+    ///
+    /// The keyboard of iOS 26 can report an edit for text the app has just put into the field. Nobody typed that,
+    /// and the guest won't answer it.
+    func edit(_ node: Int, _ text: String) {
+        guard !applying else { return }
+
+        if answersLater { edited.insert(node) }
+        event(node, 1, text)
+        if !answersLater { restoreText(node) }
+    }
+
+    /// Gives every edited field the guest's value, once the guest has answered every event it was sent.
+    func settleEdits() {
+        guard !edited.isEmpty else { return }
+        let fields = edited
+        edited.removeAll()
+        fields.forEach(restoreText)
+    }
+
+    /// A field without a value belongs to the person typing in it.
+    private func restoreText(_ node: Int) {
+        guard let value = properties[node]?.value else { return }
+
+        switch widgets[node] {
+        case let field as UITextField: field.replaceText(with: value)
+        case let area as MobileTextArea:
+            area.replaceText(with: value)
+            area.hint.isHidden = !value.isEmpty
+        default: break
+        }
+    }
+
+    private func typedText(in widget: UIView) -> String? {
+        (widget as? UITextField)?.text ?? (widget as? UITextView)?.text
     }
 
     func event(_ node: Int, _ kind: UInt32, _ text: String = "") {
@@ -469,38 +766,73 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         if let view = sender.view { event(view.tag, 0) }
     }
 
-    /// Delivers a hardware keyboard press to the focused widget, or the root widget when none is focused.
-    func handlePresses(_ presses: Set<UIPress>) {
-        guard open, !applying else { return }
-        let target = focusedNode() ?? root
-        guard let target else { return }
+    /// Reports that a widget gained or lost focus. The app moves focus while a transaction is applied, and
+    /// hears of that on the next turn.
+    func focusChanged(_ id: Int, _ focused: Bool) {
+        let kind = focused ? Self.focus : Self.blur
 
-        for press in presses {
-            guard let uiKey = press.key, let name = Self.keyName(for: uiKey) else { continue }
-            let flags = uiKey.modifierFlags
-            let payload: [String: Any] = [
-                "key": name,
-                "ctrl": flags.contains(.control),
-                "alt": flags.contains(.alternate),
-                "shift": flags.contains(.shift),
-                "meta": flags.contains(.command)
-            ]
+        if applying { Task { [weak self] in self?.event(id, kind) } } else { event(id, kind) }
+    }
+}
 
-            if let data = try? JSONSerialization.data(withJSONObject: payload),
-               let json = String(data: data, encoding: .utf8) {
-                event(target, Self.key, json)
-            }
+/// Presses on a hardware keyboard.
+extension MobileWidgetRenderer {
+    /// Offers key presses to the app before the view with focus acts on them, and returns those it left.
+    /// `overlay` is the one whose sheet or popover has the keyboard, when one is up.
+    ///
+    /// While a text field composes a character, as in Chinese, the keys belong to the input method.
+    func handlePresses(_ presses: Set<UIPress>, in overlay: MobileOverlayView? = nil) -> Set<UIPress> {
+        let editor = widgets.values.first { $0.isFirstResponder } as? UITextInput
+
+        guard open, !applying, editor?.markedTextRange == nil else { return presses }
+
+        return presses.filter { press in
+            guard let uiKey = press.key, let name = Self.keyName(for: uiKey) else { return true }
+
+            return !handleKey(name, uiKey.modifierFlags, in: overlay)
         }
     }
 
+    /// Offers one key press to the app. Space and Return press the control with focus when the app has no
+    /// other use for them. Returns whether the key has done something.
+    func handleKey(
+        _ name: String, _ modifiers: UIKeyModifierFlags = [], in overlay: MobileOverlayView? = nil
+    ) -> Bool {
+        guard let target = focusedNode() ?? overlay?.tag ?? root else { return false }
+        let payload: [String: Any] = [
+            "key": name,
+            "ctrl": modifiers.contains(.control),
+            "alt": modifiers.contains(.alternate),
+            "shift": modifiers.contains(.shift),
+            "meta": modifiers.contains(.command)
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let press = String(data: data, encoding: .utf8) else { return false }
+        let isChord = !modifiers.isDisjoint(with: [.control, .command])
+        let isTyping = widgets[target] is UITextInput && name.count == 1 && !isChord
+
+        if onKey?(target, press, isTyping) == true { return true }
+
+        guard let control = widgets[target] as? PressView, control.isFirstResponder, [" ", "Enter"].contains(name),
+              !isChord, !modifiers.contains(.alternate) else { return false }
+
+        return control.accessibilityActivate()
+    }
+
+    /// The widget with the keyboard: the first responder, or what Full Keyboard Access has reached.
     private func focusedNode() -> Int? {
-        for (nodeId, widget) in widgets where widget.isFirstResponder {
-            return nodeId
+        if let first = widgets.first(where: { $0.value.isFirstResponder }) { return first.key }
+        var cursor = UIFocusSystem.focusSystem(for: view)?.focusedItem as? UIView
+
+        while let current = cursor {
+            if widgets[current.tag] === current { return current.tag }
+            cursor = current.superview
         }
 
         return nil
     }
 
+    /// The name of the key as a browser gives it, or nil for one without a name, such as Shift alone.
     private static func keyName(for uiKey: UIKey) -> String? {
         switch uiKey.keyCode {
         case .keyboardReturnOrEnter, .keypadEnter: return "Enter"
@@ -517,10 +849,22 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         case .keyboardPageUp: return "PageUp"
         case .keyboardPageDown: return "PageDown"
         case .keyboardSpacebar: return " "
-        default:
-            let chars = uiKey.charactersIgnoringModifiers
-            return chars.isEmpty ? nil : chars
+        default: return characterName(for: uiKey)
         }
+    }
+
+    /// The character the key types, or the one on it when it is held with Command or Control. UIKit gives
+    /// the other keys without a character a name of its own.
+    private static func characterName(for uiKey: UIKey) -> String? {
+        let functionKeys = UIKeyboardHIDUsage.keyboardF1.rawValue...UIKeyboardHIDUsage.keyboardF12.rawValue
+
+        if functionKeys.contains(uiKey.keyCode.rawValue) {
+            return "F\(uiKey.keyCode.rawValue - functionKeys.lowerBound + 1)"
+        }
+        let isChord = !uiKey.modifierFlags.isDisjoint(with: [.control, .command])
+        let typed = isChord ? uiKey.charactersIgnoringModifiers : uiKey.characters
+
+        return typed.isEmpty || typed.hasPrefix("UIKeyInput") ? nil : typed
     }
 }
 
@@ -583,16 +927,32 @@ extension MobileWidgetRenderer {
         for id in scrollViewIds {
             guard let scroll = widgets[id] as? UIScrollView, !(scroll is UITextView) else { continue }
             let size = scroll.subviews.reduce(CGSize.zero) { size, child in
-
-                guard !exits.contains(child) else { return size }
+                // UIKit's scroll indicators are in there too, at the end of what is in sight.
+                guard widgets[child.tag] === child, !exits.contains(child) else { return size }
 
                 return CGSize(
                     width: max(size.width, child.frame.maxX),
                     height: max(size.height, child.frame.maxY))
             }
 
-            if scroll.contentSize != size { scroll.contentSize = size }
+            if scroll.contentSize != size {
+                scroll.contentSize = size
+                staysInside(scroll)
+            }
         }
+    }
+
+    /// Moves a scroll view back when what it holds got shorter than where it had scrolled to, which UIKit
+    /// leaves until the next touch. A scroll view someone is moving springs back by itself.
+    private func staysInside(_ scroll: UIScrollView) {
+        guard !scroll.isTracking, !scroll.isDecelerating else { return }
+        let inset = scroll.adjustedContentInset
+        let most = CGPoint(
+            x: max(-inset.left, scroll.contentSize.width + inset.right - scroll.bounds.width),
+            y: max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height))
+        let offset = CGPoint(x: min(scroll.contentOffset.x, most.x), y: min(scroll.contentOffset.y, most.y))
+
+        if scroll.contentOffset != offset { scroll.contentOffset = offset }
     }
 
     /// Scrolls each view whose target changed, once its frame and content size are current.

@@ -71,6 +71,7 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, Diagnostic> {
 
 	for _ in 0..MAX_REPAIRS {
 		let repaired = close_open_tags(&source[..end]);
+
 		let candidate = match &repaired {
 			Some(repaired) => Some(repaired.as_str()),
 			// `end` came from a `"\n\n"` boundary in `source`, so `&source[..end + 1]`
@@ -148,8 +149,10 @@ fn close_open_tags(prefix: &str) -> Option<String> {
 
 fn line_closes_tag(line: &str, name: &str) -> bool {
 	let mut rest = line;
+
 	while let Some(index) = rest.find("</") {
 		let after_open = &rest[index + 2..];
+
 		if let Some(after_name) = after_open.strip_prefix(name)
 			&& after_name.starts_with('>')
 		{
@@ -157,6 +160,7 @@ fn line_closes_tag(line: &str, name: &str) -> bool {
 		}
 		rest = after_open;
 	}
+
 	false
 }
 

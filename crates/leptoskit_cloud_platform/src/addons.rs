@@ -15,6 +15,7 @@ use crate::config::Pool;
 use crate::config::Registry;
 
 mod registry;
+pub(crate) mod updates;
 pub(crate) mod workloads;
 
 /// Origin shared with the `OpenTofu` tunnel configuration.
@@ -378,6 +379,98 @@ fn server_host_cidrs(cluster: &Cluster) -> Vec<String> {
 	cidrs
 }
 
+/// Has a `CloudNativePG` cluster run `image`. Without one the operator picks
+/// its default.
+fn set_image(cluster: &mut Value, image: Option<&str>) {
+	if let Some(image) = image {
+		cluster["spec"]["imageName"] = json!(image);
+	}
+}
+
+/// Backs `cluster` up in full every day, and once as soon as this is there: its
+/// write-ahead log can only be replayed on top of a full backup.
+fn daily_backup(namespace: &str, cluster: &str, schedule: &str) -> Value {
+	object(
+		"postgresql.cnpg.io/v1",
+		"ScheduledBackup",
+		&format!("{cluster}-daily"),
+		Some(namespace),
+		json!({
+			"spec": {
+				"schedule": schedule,
+				"immediate": true,
+				"backupOwnerReference": "self",
+				"cluster": {"name": cluster},
+				"method": "barmanObjectStore"
+			}
+		}),
+	)
+}
+
+/// The certificates of the origin's own, and who issues them. A tunnel that
+/// ends TLS at the edge needs none (see `addons.cloudflare_api_secret`).
+fn certificates(config: &PlatformConfig) -> Documents {
+	let Some(secret) = &config.addons.cloudflare_api_secret else {
+		return Vec::new();
+	};
+	let issuer = |name: &str, account: &str, solver: Value| {
+		(
+			"30-certificates",
+			object(
+				"cert-manager.io/v1",
+				"ClusterIssuer",
+				name,
+				None,
+				json!({"spec":{"acme":{
+					"server":"https://acme-v02.api.letsencrypt.org/directory",
+					"email":config.addons.acme_email,
+					"privateKeySecretRef":{"name":account},
+					"solvers":[solver]
+				}}}),
+			),
+		)
+	};
+	let mut documents = vec![issuer(
+		"apps",
+		"apps-acme-account",
+		json!({"dns01":{"cloudflare":{"apiTokenSecretRef":{"name":secret,"key":"api-token"}}}}),
+	)];
+
+	if config.edge.custom_domains == CustomDomains::CertManager {
+		documents.push(issuer(
+			"apps-http01",
+			"apps-http01-acme-account",
+			json!({"http01":{"ingress":{"ingressClassName":"traefik"}}}),
+		));
+	}
+
+	documents.push((
+		"30-certificates",
+		object(
+			"cert-manager.io/v1",
+			"Certificate",
+			"apps-wildcard",
+			Some("kube-system"),
+			json!({"spec":{
+				"secretName":"apps-wildcard-tls",
+				"issuerRef":{"name":"apps","kind":"ClusterIssuer"},
+				"dnsNames":[format!("*.{}",config.apps_domain)]
+			}}),
+		),
+	));
+	documents.push((
+		"30-certificates",
+		object(
+			"traefik.io/v1alpha1",
+			"TLSStore",
+			"default",
+			Some("kube-system"),
+			json!({"spec":{"defaultCertificate":{"secretName":"apps-wildcard-tls"}}}),
+		),
+	));
+	documents
+}
+
 /// Generate independent, ordered YAML documents per cluster without resolving
 /// secrets or contacting chart repositories.
 #[expect(
@@ -413,7 +506,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				// bridge.
 				traefik["providers"] =
 					json!({"kubernetesIngress":{"allowExternalNameServices":true}});
-				traefik["service"] = json!({"type":"ClusterIP"});
+				traefik["service"] = json!({"spec":{"type":"ClusterIP"}});
 				// Tunnel requests originate from connector pods, not Cloudflare
 				// IPs.
 				let trusted = if config.edge.mode == EdgeMode::Tunnel {
@@ -462,23 +555,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 						&traefik,
 					)?,
 				));
-				documents.push(("30-certificates",object("cert-manager.io/v1","ClusterIssuer","apps",None,json!({"spec":{"acme":{"server":"https://acme-v02.api.letsencrypt.org/directory","email":config.addons.acme_email,"privateKeySecretRef":{"name":"apps-acme-account"},"solvers":[{"dns01":{"cloudflare":{"apiTokenSecretRef":{"name":config.addons.cloudflare_api_secret,"key":"api-token"}}}}]}}}))));
-
-				if config.edge.custom_domains == CustomDomains::CertManager {
-					documents.push(("30-certificates",object("cert-manager.io/v1","ClusterIssuer","apps-http01",None,json!({"spec":{"acme":{"server":"https://acme-v02.api.letsencrypt.org/directory","email":config.addons.acme_email,"privateKeySecretRef":{"name":"apps-http01-acme-account"},"solvers":[{"http01":{"ingress":{"ingressClassName":"traefik"}}}]}}}))));
-				}
-
-				documents.push(("30-certificates",object("cert-manager.io/v1","Certificate","apps-wildcard",Some("kube-system"),json!({"spec":{"secretName":"apps-wildcard-tls","issuerRef":{"name":"apps","kind":"ClusterIssuer"},"dnsNames":[format!("*.{}",config.apps_domain)]}}))));
-				documents.push((
-					"30-certificates",
-					object(
-						"traefik.io/v1alpha1",
-						"TLSStore",
-						"default",
-						Some("kube-system"),
-						json!({"spec":{"defaultCertificate":{"secretName":"apps-wildcard-tls"}}}),
-					),
-				));
+				documents.extend(certificates(config));
 
 				if config.edge.mode == EdgeMode::Tunnel {
 					let cf_replicas = config.scaling.cloudflared_replicas.unwrap_or(2);
@@ -488,6 +565,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 						format!("{}m", config.scaling.cloudflared_cpu_millis.unwrap_or(500));
 					let mut pod = platform.clone();
 					pod["automountServiceAccountToken"] = json!(false);
+
 					pod["securityContext"] = json!({"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532,"seccompProfile":{"type":"RuntimeDefault"}});
 					pod["containers"] = json!([{"name":"cloudflared","image":"cloudflare/cloudflared:2026.11.0","args":["tunnel","--no-autoupdate","run"],"env":[{"name":"TUNNEL_TOKEN","valueFrom":{"secretKeyRef":{"name":"cloudflare-tunnel","key":"token"}}}],"resources":{"requests":{"cpu":"50m","memory":"64Mi"},"limits":{"cpu":cf_cpu,"memory":cf_memory}},"securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}}]);
 					documents.push(("40-tunnel",object("apps/v1","Deployment","cloudflared",Some("kube-system"),json!({"spec":{"replicas":cf_replicas,"selector":{"matchLabels":{"app":"cloudflared"}},"template":{"metadata":{"labels":{"app":"cloudflared"}},"spec":pod}}}))));
@@ -508,6 +586,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				&& let Registry::Zot {
 					auth_secret,
 					expose_ingress,
+					..
 				} = &config.registry
 			{
 				required.push(json!({"namespace":"registry","name":auth_secret,"keys":["htpasswd"],"purpose":"Authenticated registry push and pull","source":"operator bcrypt htpasswd file","createdBy":"operator"}));
@@ -518,8 +597,8 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				}
 			}
 
-			if runs_edge {
-				required.push(json!({"namespace":"cert-manager","name":config.addons.cloudflare_api_secret,"keys":["api-token"],"purpose":"DNS-01 challenge","source":"Cloudflare token with zone DNS edit and zone read","createdBy":"operator"}));
+			if runs_edge && let Some(secret) = &config.addons.cloudflare_api_secret {
+				required.push(json!({"namespace":"cert-manager","name":secret,"keys":["api-token"],"purpose":"DNS-01 challenge","source":"Cloudflare token with zone DNS edit and zone read","createdBy":"operator"}));
 				required.push(json!({"namespace":"cert-manager","name":"apps-acme-account","keys":["tls.key"],"purpose":"ACME account key","source":"cert-manager generates this; do not precreate","createdBy":"cert-manager"}));
 
 				if config.edge.custom_domains == CustomDomains::CertManager {
@@ -527,10 +606,10 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				}
 
 				required.push(json!({"namespace":"kube-system","name":"apps-wildcard-tls","keys":["tls.crt","tls.key"],"purpose":"Ingress default wildcard certificate","source":"Certificate apps-wildcard generates this; do not precreate","createdBy":"cert-manager"}));
+			}
 
-				if config.edge.mode == EdgeMode::Tunnel {
-					required.push(json!({"namespace":"kube-system","name":"cloudflare-tunnel","keys":["token"],"purpose":"Tunnel connector","source":"sensitive OpenTofu tunnel_token output","createdBy":"operator"}));
-				}
+			if runs_edge && config.edge.mode == EdgeMode::Tunnel {
+				required.push(json!({"namespace":"kube-system","name":"cloudflare-tunnel","keys":["token"],"purpose":"Tunnel connector","source":"sensitive OpenTofu tunnel_token output","createdBy":"operator"}));
 			}
 
 			if primary_edge && let Some(cp) = &config.control_plane {
@@ -551,6 +630,20 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				)?;
 				documents.extend(worker_docs);
 				required.extend(worker_secrets);
+
+				if let Some(updates) = &config.updates {
+					documents.extend(updates::documents(
+						config,
+						updates,
+						&workers.cluster_image,
+						&format!("{region}/{name}"),
+						&platform,
+					));
+					required.extend(workloads::pull_secret_requirement(
+						config,
+						updates::UPDATES_NAMESPACE,
+					));
+				}
 			}
 
 			documents.push((
@@ -577,7 +670,6 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					format!("shared-{shard}")
 				};
 
-				let backup_name = format!("{cluster_name}-daily");
 				let destination_path = if shard == 1 {
 					format!("s3://{}/{region}/{name}", config.postgres.wal_bucket)
 				} else {
@@ -587,70 +679,74 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					)
 				};
 
-				documents.push((
-					"30-database",
-					object(
-						"postgresql.cnpg.io/v1",
-						"Cluster",
-						&cluster_name,
-						Some("database"),
-						json!({
-							"spec": {
-								"instances": config.postgres.instances,
-								"enableSuperuserAccess": true,
-								"postgresql": {
-									"parameters": {
-										"max_connections": config.postgres.max_connections.to_string()
+				let mut shared = object(
+					"postgresql.cnpg.io/v1",
+					"Cluster",
+					&cluster_name,
+					Some("database"),
+					json!({
+						"spec": {
+							"instances": config.postgres.instances,
+							"enableSuperuserAccess": true,
+							"postgresql": {
+								"parameters": {
+									"max_connections": config.postgres.max_connections.to_string()
+								},
+								"pg_hba": [
+									"hostnossl all all 0.0.0.0/0 reject",
+									"hostnossl all all ::/0 reject",
+									"hostssl all all 0.0.0.0/0 scram-sha-256",
+									"hostssl all all ::/0 scram-sha-256"
+								]
+							},
+							"storage": {
+								"size": config.postgres.storage_size,
+								"storageClass": config.postgres.storage_class
+							},
+							"affinity": affinity,
+							"backup": {
+								"retentionPolicy": format!("{}d", config.postgres.retention_days),
+								"barmanObjectStore": {
+									"destinationPath": destination_path,
+									"endpointURL": backups_endpoint,
+									"s3Credentials": {
+										"accessKeyId": {"name": db_secret, "key": db_access},
+										"secretAccessKey": {"name": db_secret, "key": db_key}
 									},
-									"pg_hba": [
-										"hostnossl all all 0.0.0.0/0 reject",
-										"hostnossl all all ::/0 reject",
-										"hostssl all all 0.0.0.0/0 scram-sha-256",
-										"hostssl all all ::/0 scram-sha-256"
-									]
-								},
-								"storage": {
-									"size": config.postgres.storage_size,
-									"storageClass": config.postgres.storage_class
-								},
-								"affinity": affinity,
-								"backup": {
-									"retentionPolicy": format!("{}d", config.postgres.retention_days),
-									"barmanObjectStore": {
-										"destinationPath": destination_path,
-										"endpointURL": backups_endpoint,
-										"s3Credentials": {
-											"accessKeyId": {"name": db_secret, "key": db_access},
-											"secretAccessKey": {"name": db_secret, "key": db_key}
-										},
-										"wal": {"compression": "gzip"}
-									}
+									"wal": {"compression": "gzip"}
 								}
 							}
-						}),
-					),
-				));
+						}
+					}),
+				);
+				set_image(&mut shared, config.postgres.image.as_deref());
+
+				if config.postgres.pooler.enabled {
+					// The pooler answers apps with the server's certificate,
+					// which CloudNativePG makes for the server's own Services
+					// alone. An app checks the name it connected to.
+					let pooler = format!("{cluster_name}-pooler-rw");
+					shared["spec"]["certificates"]["serverAltDNSNames"] = json!([
+						pooler,
+						format!("{pooler}.database"),
+						format!("{pooler}.database.svc"),
+						format!("{pooler}.database.svc.cluster.local"),
+					]);
+				}
+
+				documents.push(("30-database", shared));
 				documents.push((
 					"30-database",
-					object(
-						"postgresql.cnpg.io/v1",
-						"ScheduledBackup",
-						&backup_name,
-						Some("database"),
-						json!({
-							"spec": {
-								"schedule": "0 0 2 * * *",
-								"backupOwnerReference": "self",
-								"cluster": {"name": cluster_name},
-								"method": "barmanObjectStore"
-							}
-						}),
-					),
+					daily_backup("database", &cluster_name, "0 0 2 * * *"),
 				));
 
 				if config.postgres.pooler.enabled {
 					let pooler = &config.postgres.pooler;
 					let pooler_name = format!("{cluster_name}-pooler-rw");
+					// The operator adds its own container to this list, and wants
+					// it to be there.
+					let mut pooler_pod = platform.clone();
+					pooler_pod["containers"] = json!([]);
 					documents.push((
 						"30-database",
 						object(
@@ -673,7 +769,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 										}
 									},
 									"template": {
-										"spec": platform
+										"spec": pooler_pod
 									}
 								}
 							}),
@@ -695,6 +791,38 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					format!("{}\n", serde_json::to_string_pretty(&document)?),
 				);
 			}
+		}
+	}
+
+	Ok(files)
+}
+
+/// The declaration for each cluster that updates itself, to be kept there
+/// (`70-updates`). It isn't part of [`generate`]: an update applies all of
+/// that, and must leave what it was declared by alone.
+///
+/// # Errors
+///
+/// When a document can't be written.
+pub fn declarations(
+	config: &PlatformConfig,
+	declaration: &str,
+) -> Result<Generated, PlatformError> {
+	let mut files = Generated::new();
+
+	if config.updates.is_none() {
+		return Ok(files);
+	}
+
+	for (region, entry) in &config.regions {
+		for name in entry.clusters.keys() {
+			files.insert(
+				format!("{region}/{name}/addons/70-updates-declaration.yaml"),
+				format!(
+					"{}\n",
+					serde_json::to_string_pretty(&updates::platform_config_document(declaration))?
+				),
+			);
 		}
 	}
 
@@ -742,4 +870,58 @@ fn platform_network_policies(cluster: &Cluster, namespaces: &[&str]) -> Document
 
 	docs.push(("10-policies",object("networking.k8s.io/v1","NetworkPolicy","tenant-dns",Some("kube-system"),json!({"spec":{"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}},"policyTypes":["Ingress"],"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"app.kubernetes.io/managed-by":"leptoskit-cloud"}}}],"ports":[{"protocol":"UDP","port":53},{"protocol":"TCP","port":53}]}]}}))));
 	docs
+}
+
+/// Generates the cluster-level Kubernetes manifests required to host
+/// confidential-computing tenants in `namespace`:
+///
+/// 1. The hardware TEE `node.k8s.io/v1` `RuntimeClass` matching `tee`, pinned
+///    to nodes labelled `leptoskit.dev/tee=<tee>` with a matching toleration.
+/// 2. The fail-closed `ValidatingAdmissionPolicy` and binding blocking
+///    `pods/exec`, `pods/attach`, `pods/portforward`, and ephemeral containers
+///    inside `namespace`.
+///
+/// # Errors
+///
+/// Returns [`PlatformError::Json`] if any typed admission manifest cannot be
+/// serialized to JSON.
+pub fn confidential_platform_addons(
+	tee: leptoskit_cloud_runtime::ConfidentialTee,
+	namespace: &str,
+) -> Result<Vec<Value>, PlatformError> {
+	let runtime_class = leptoskit_cloud_runtime::confidential_runtime_class(tee);
+	let (vap, vap_binding) =
+		leptoskit_cloud_runtime::confidential_exec_block_admission_policy(namespace);
+	Ok(vec![
+		runtime_class,
+		serde_json::to_value(vap)?,
+		serde_json::to_value(vap_binding)?,
+	])
+}
+
+#[cfg(test)]
+mod confidential_tests {
+	use leptoskit_cloud_runtime::ConfidentialTee;
+
+	use super::confidential_platform_addons;
+
+	#[test]
+	fn confidential_platform_addons_emits_runtime_class_and_exec_block_policy() {
+		let docs =
+			confidential_platform_addons(ConfidentialTee::AmdSevSnp, "lk-0123456789abcdef0123")
+				.expect("confidential addon documents serialize");
+		assert_eq!(docs.len(), 3);
+		assert_eq!(docs[0]["kind"], "RuntimeClass");
+		assert_eq!(docs[0]["metadata"]["name"], "kata-cc-snp");
+		assert_eq!(
+			docs[0]["scheduling"]["nodeSelector"]["leptoskit.dev/tee"],
+			"amd-sev-snp"
+		);
+		assert_eq!(docs[1]["kind"], "ValidatingAdmissionPolicy");
+		assert_eq!(
+			docs[1]["metadata"]["name"],
+			"leptoskit-confidential-no-exec-lk-0123456789abcdef0123"
+		);
+		assert_eq!(docs[2]["kind"], "ValidatingAdmissionPolicyBinding");
+	}
 }

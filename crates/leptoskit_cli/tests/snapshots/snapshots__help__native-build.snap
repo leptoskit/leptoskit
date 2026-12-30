@@ -32,6 +32,9 @@ Options:
       --release
           
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
       --unsigned
           Build the release without signing it: an APK or app no store takes, for measuring or testing. Without it, an Android, Quest, or iOS release is signed, or not built. A push-enabled macOS app is built ad-hoc signed and without its push entitlement
 
@@ -40,6 +43,9 @@ Options:
 
       --build-number <BUILD_NUMBER>
           The release's build number (Android versionCode, iOS and unsigned macOS `CFBundleVersion`). Each store upload needs a higher one
+
+      --without-widgets
+          Leave the widgets under `[[native.widgets]]` out of this build, as the Mac App Store and manual iOS signing need
 
   -h, --help
           Print help (see a summary with '-h')

@@ -105,6 +105,10 @@ pub struct ReleaseOptions {
 	/// macOS `CFBundleVersion`). Each store upload needs a higher one.
 	#[arg(long, requires = "release")]
 	pub build_number: Option<u64>,
+	/// Leave the widgets under `[[native.widgets]]` out of this build, as
+	/// the Mac App Store and manual iOS signing need.
+	#[arg(long, requires = "release")]
+	pub without_widgets: bool,
 }
 
 /// Reads one environment variable. Tests pass their own.
@@ -400,6 +404,13 @@ pub(crate) fn gradle_release(
 		"bundleRelease",
 	]);
 
+	if let Some(root) = android.parent().and_then(Path::parent) {
+		let init_script = super::project::android_flavor_init_script(root);
+		if init_script.is_file() {
+			tool = tool.args(["--init-script", &init_script.display().to_string()]);
+		}
+	}
+
 	if let Some(build_number) = build_number {
 		tool = tool.arg(format!("-Pleptoskit.versionCode={build_number}"));
 	}
@@ -498,6 +509,7 @@ fn central_directory(file: &mut std::fs::File) -> Result<(u64, u64)> {
 		.filter(|at| at + 22 <= buffer.len())
 		.context("not a ZIP archive")?;
 	let record = &buffer[at..at + 22];
+
 	let size = u32::from_le_bytes([record[12], record[13], record[14], record[15]]);
 	let offset = u32::from_le_bytes([record[16], record[17], record[18], record[19]]);
 	anyhow::ensure!(
@@ -658,6 +670,7 @@ impl IosSigning {
 					.all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()),
 			"the Apple team ID must be 10 uppercase letters or digits, such as ABCDE12345"
 		);
+
 		let style = match env(IOS_SIGNING_STYLE) {
 			Some(style) => style
 				.trim()
@@ -665,6 +678,7 @@ impl IosSigning {
 				.with_context(|| format!("{IOS_SIGNING_STYLE} isn't automatic or manual"))?,
 			None => config.native.ios.signing_style,
 		};
+
 		let method = options
 			.export_method
 			.unwrap_or(config.native.ios.export_method);
@@ -691,6 +705,12 @@ impl IosSigning {
 					!super::safari::configured(config),
 					"manual iOS signing names one provisioning profile, and this app also embeds \
 					 its Safari extension, which needs its own; use automatic signing"
+				);
+				anyhow::ensure!(
+					!super::widgets::apple::configured(config, false),
+					"manual iOS signing names one provisioning profile, and this app also embeds \
+					 its widgets, which need their own; use automatic signing, or \
+					 --without-widgets"
 				);
 				// The profile applies to every target Xcode builds, and the
 				// pods' own targets refuse one.

@@ -155,6 +155,20 @@ pub(crate) struct Inner {
 		allow(dead_code, reason = "only the organizations feature reads it")
 	)]
 	pub domain_records: Option<Arc<dyn crate::dns::RecordsFn>>,
+	/// App-side configuration for synthetic test accounts (`[cloud.test_mcp]`).
+	pub test_accounts: crate::TestAccountOptions,
+	/// Optional hook assigning non-operator roles to synthetic test accounts.
+	pub test_roles: Option<crate::test_accounts::TestRolesHook>,
+	/// Bounded in-memory mailbox capturing emails sent to active `*.invalid`
+	/// synthetic test accounts.
+	pub test_mailbox: crate::test_accounts::TestMailbox,
+	/// Optional override for the authoritative environment kind (otherwise read
+	/// from `LEPTOSKIT_ENVIRONMENT_KIND`, failing closed to `Production` in
+	/// release builds).
+	pub environment_kind_override: Option<crate::TestEnvironmentKind>,
+	/// Optional override for the environment slug (otherwise read from
+	/// `LEPTOSKIT_ENVIRONMENT`).
+	pub environment_name_override: Option<String>,
 }
 
 impl Auth {
@@ -204,12 +218,25 @@ impl Auth {
 			breaches: None,
 			organizations: None,
 			domain_records: None,
+			test_accounts: crate::TestAccountOptions::default(),
+			test_roles: None,
+			environment_kind_override: None,
+			environment_name_override: None,
 		}
 	}
 
 	/// The app's name, as emails say it.
 	pub fn app_name(&self) -> &str {
 		&self.inner.app_name
+	}
+
+	/// What a notice's message calls the app: what the rest of that email
+	/// calls it.
+	pub(crate) fn name_in_emails(&self) -> &str {
+		self.inner
+			.email_renderer
+			.app_name()
+			.unwrap_or(&self.inner.app_name)
 	}
 
 	/// The site's origin, such as `https://myapp.com`, if one was set.
@@ -283,6 +310,10 @@ pub struct AuthBuilder {
 	passwords: Option<crate::PasswordOptions>,
 	#[cfg(feature = "password")]
 	breaches: Option<Arc<dyn crate::BreachedPasswords>>,
+	test_accounts: crate::TestAccountOptions,
+	test_roles: Option<crate::test_accounts::TestRolesHook>,
+	environment_kind_override: Option<crate::TestEnvironmentKind>,
+	environment_name_override: Option<String>,
 }
 
 impl std::fmt::Debug for AuthBuilder {
@@ -308,8 +339,20 @@ impl AuthBuilder {
 		self
 	}
 
-	/// Customizes the HTML and plain-text templates used for sign-in codes and
-	/// account security notices. Defaults to [`DefaultEmailRenderer`].
+	/// The app's look, for every email auth sends: its name, colours, logo
+	/// and footer. Emails then call the app by the brand's name.
+	///
+	/// ```ignore
+	/// let brand = Brand::new("Notes", Color::hex(0x3b5bdb));
+	/// let auth = Auth::from_config(&db, &config)?.email_brand(brand).build()?;
+	/// ```
+	pub fn email_brand(self, brand: leptoskit_email::Brand) -> Self {
+		self.email_renderer(crate::BrandedEmailRenderer::new(brand))
+	}
+
+	/// Writes the emails auth sends in the app's own words and layout.
+	/// Defaults to [`DefaultEmailRenderer`]. To change only how they look,
+	/// set [`AuthBuilder::email_brand`].
 	pub fn email_renderer(mut self, renderer: impl EmailRenderer) -> Self {
 		self.email_renderer = Some(Arc::new(renderer));
 		self
@@ -646,6 +689,37 @@ impl AuthBuilder {
 		self
 	}
 
+	/// Configures synthetic test account limits, allowed domains, and optional
+	/// production canary opt-in. [`Auth::from_config`] populates this from
+	/// `[cloud.test_mcp]` in `leptoskit.toml`.
+	pub fn test_accounts(mut self, options: crate::TestAccountOptions) -> Self {
+		self.test_accounts = options;
+		self
+	}
+
+	/// Registers `R::assign_test_roles` to grant non-operator roles to newly
+	/// created synthetic test accounts inside the creation transaction.
+	pub fn on_test_roles<R: crate::TestRoles + 'static>(mut self) -> Self {
+		self.test_roles =
+			Some(|tx, account, roles| Box::pin(R::assign_test_roles(tx, account, roles)));
+		self
+	}
+
+	/// Overrides the deployment's authoritative environment kind instead of
+	/// reading `LEPTOSKIT_ENVIRONMENT_KIND` (primarily for tests and local
+	/// harnesses).
+	pub fn environment_kind(mut self, kind: crate::TestEnvironmentKind) -> Self {
+		self.environment_kind_override = Some(kind);
+		self
+	}
+
+	/// Overrides the deployment's environment slug instead of reading
+	/// `LEPTOSKIT_ENVIRONMENT` (primarily for tests and local harnesses).
+	pub fn environment_name(mut self, name: impl Into<String>) -> Self {
+		self.environment_name_override = Some(name.into());
+		self
+	}
+
 	/// The configured service.
 	///
 	/// # Errors
@@ -657,10 +731,20 @@ impl AuthBuilder {
 	/// that hosts no addresses is `EmailTrust::Authoritative`, or when a
 	/// [`leptoskit`](crate::Provider::leptoskit) provider can't reach this
 	/// app's metadata document: there's no origin, or it isn't `https`.
+	#[expect(
+		clippy::too_many_lines,
+		reason = "validates all AuthBuilder options and assembles the immutable Inner state in one place"
+	)]
 	pub fn build(self) -> Result<Auth> {
 		let mailer = self.mailer.ok_or_else(|| {
 			AuthError::Config("set a mailer, such as `Mailbox::new()` in development".into())
 		})?;
+		let test_mailbox = crate::test_accounts::TestMailbox::new();
+		let mailer: Arc<dyn Mailer> = Arc::new(crate::test_accounts::TestInterceptMailer::new(
+			mailer,
+			self.db.clone(),
+			test_mailbox.clone(),
+		));
 
 		if !self.mfa.required_for.is_empty() && self.roles.is_none() {
 			return Err(AuthError::Config(
@@ -813,6 +897,11 @@ impl AuthBuilder {
 				breaches,
 				domain_records,
 				organizations: self.organizations,
+				test_accounts: self.test_accounts,
+				test_roles: self.test_roles,
+				test_mailbox,
+				environment_kind_override: self.environment_kind_override,
+				environment_name_override: self.environment_name_override,
 			}),
 		})
 	}

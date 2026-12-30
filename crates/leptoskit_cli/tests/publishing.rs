@@ -66,14 +66,17 @@ fn preflight_checks_only_the_selected_stores_and_writes_nothing() {
 	let json = success(run(dir, &args));
 	let report: serde_json::Value = serde_json::from_str(&json).unwrap();
 	assert_eq!(report["ok"], true, "{json}");
+
 	assert_eq!(report["stores"], serde_json::json!(["play"]));
 	assert_eq!(report["version"], "1.2.3-beta.1");
 	assert_eq!(report["build_number"], 42);
 	assert_eq!(report["checked_in_build"], 42);
 	assert_eq!(report["errors"], serde_json::json!([]));
+
 	for key in ["warnings", "manual"] {
 		assert!(!report[key].as_array().unwrap().is_empty(), "{json}");
 	}
+
 	assert_eq!(success(run(dir, &args)), json);
 	assert_eq!(std::fs::read_dir(dir).unwrap().count(), 2);
 	assert_eq!(
@@ -154,6 +157,7 @@ fn preflight_skips_plugin_discovery() {
 	.unwrap();
 	let text = success(run(dir, &["--preflight"]));
 	assert!(!text.is_empty());
+
 	assert!(!dir.join("plugin-ran").exists());
 }
 
@@ -325,6 +329,7 @@ fn preflight_only_project() -> tempfile::TempDir {
 fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
 	let mut entries = Vec::new();
 	let mut pending = vec![root.to_path_buf()];
+
 	while let Some(dir) = pending.pop() {
 		for entry in std::fs::read_dir(&dir).unwrap() {
 			let entry = entry.unwrap();
@@ -334,6 +339,7 @@ fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
 				.unwrap()
 				.to_string_lossy()
 				.into_owned();
+
 			if entry.file_type().unwrap().is_dir() {
 				entries.push((format!("{relative}/"), Vec::new()));
 				pending.push(path);
@@ -342,6 +348,7 @@ fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
 			}
 		}
 	}
+
 	entries.sort();
 	entries
 }
@@ -356,6 +363,7 @@ fn preflight_checks_preflight_only_targets_and_writes_nothing() {
 	let report: serde_json::Value = serde_json::from_str(&json).unwrap();
 	assert_eq!(report["ok"], true, "{json}");
 	assert_eq!(report["stores"], serde_json::json!(["mac_app_store"]));
+
 	assert_eq!(
 		report["preflight_only"],
 		serde_json::json!(["mac_app_store"])
@@ -392,6 +400,7 @@ fn preflight_checks_preflight_only_targets_and_writes_nothing() {
 	);
 	assert_eq!(report["errors"], serde_json::json!([]));
 	assert_eq!(tree(dir), before);
+
 	assert!(!dir.join(".leptoskit").exists());
 }
 
@@ -437,9 +446,11 @@ app_id = "private-app-id"
 		.map(|error| error.as_str().unwrap())
 		.collect::<Vec<_>>()
 		.join("\n");
+
 	for store in ["mac_app_store", "microsoft_store", "appgallery"] {
 		assert!(errors.contains(store), "{store}: {errors}");
 	}
+
 	for private in [
 		"private-bad-id",
 		"private-category",
@@ -454,12 +465,14 @@ app_id = "private-app-id"
 fn publish_refuses_preflight_only_targets_and_reports_only_them() {
 	let root = preflight_only_project();
 	let dir = root.path();
+
 	for target in ["mac_app_store", "microsoft_store", "appgallery"] {
 		for extra in [&["--dry-run"][..], &[][..]] {
 			let mut arguments = vec![target];
 			arguments.extend(extra);
 			let output = run(dir, &arguments);
 			assert!(!output.status.success(), "{target} {extra:?}");
+
 			let stderr = String::from_utf8_lossy(&output.stderr);
 			assert!(
 				stderr.contains(&format!("`{target}` is a preflight-only target"))
@@ -507,9 +520,11 @@ fn publish_refuses_preflight_only_targets_and_reports_only_them() {
 	success(run(dir, &["workflow"]));
 	let workflow =
 		std::fs::read_to_string(dir.join(leptoskit_cli::new_project::RELEASE_WORKFLOW)).unwrap();
+
 	for target in ["mac_app_store", "microsoft_store", "appgallery"] {
 		assert!(!workflow.contains(target), "{workflow}");
 	}
+
 	let output = run(dir, &["--dry-run", "--json"]);
 	assert!(
 		output.status.success(),

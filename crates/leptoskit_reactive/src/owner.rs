@@ -169,12 +169,14 @@ impl Arena {
 				if self.tombstones.len() >= MAX_TOMBSTONES {
 					self.tombstones.pop_front();
 				}
+
 				self.tombstones.push_back((key, rec.clone()));
 			}
 			Some(rec)
 		} else {
 			None
 		};
+
 		entry.generation = entry.generation.wrapping_add(1).max(1);
 		self.free.push(key.slot);
 		Some((value, record))
@@ -283,6 +285,7 @@ pub(crate) fn arena_dispose_at(key: ArenaKey, disposed_at: Option<&'static Locat
 	if let Some((value, record)) = removed {
 		// Drop value outside the arena lock to prevent reentrancy deadlocks.
 		drop(value);
+
 		if let Some(record) = record {
 			observer::emit_disposed(&record);
 			flight_recorder::record(
@@ -293,6 +296,54 @@ pub(crate) fn arena_dispose_at(key: ArenaKey, disposed_at: Option<&'static Locat
 				None,
 			);
 		}
+	}
+}
+
+/// Disposes every key in `keys` in LIFO order while acquiring `ARENA.write()`
+/// once, then drops all removed values and emits disposal records after the
+/// arena write lock is released so user `Drop` impls never deadlock on arena
+/// re-entrancy.
+pub(crate) fn arena_dispose_batch(
+	keys: &[ArenaKey],
+	disposed_at: Option<&'static Location<'static>>,
+) {
+	match keys {
+		[] => return,
+		[single] => {
+			arena_dispose_at(*single, disposed_at);
+			return;
+		}
+		_ => {}
+	}
+
+	let mut values: Vec<Arc<dyn Any + Send + Sync>> = Vec::with_capacity(keys.len());
+	let mut records: Vec<DisposalRecord> = Vec::new();
+	let mut arena = ARENA.write();
+
+	for &key in keys.iter().rev() {
+		if let Some((value, record)) = arena.remove(key, disposed_at) {
+			values.push(value);
+
+			if let Some(record) = record {
+				records.push(record);
+			}
+		}
+	}
+
+	// Drop all removed values outside `ARENA.write()` so user `Drop` impls
+	// (including nested `Owner::cleanup` calls) can safely re-enter the arena.
+	drop(arena);
+	drop(values);
+
+	for record in records {
+		observer::emit_disposed(&record);
+		flight_recorder::record(
+			FlightEventKind::Disposed,
+			record.disposed_tx,
+			Some(record.node),
+			disposed_at,
+			None,
+		);
 	}
 }
 
@@ -604,6 +655,7 @@ impl Owner {
 	pub fn new() -> Self {
 		let parent = Self::current();
 		let owner = Self::create(parent.as_ref(), None, caller_location());
+
 		if let Some(parent) = parent {
 			parent.add_child(owner.clone());
 		}
@@ -722,6 +774,39 @@ impl Owner {
 		child
 	}
 
+	/// Lets this owner see the contexts that `from` sees and it does not.
+	///
+	/// For an owner that must outlive the one it was made under: a child of
+	/// `from` would be disposed with it, and an owner made elsewhere would not
+	/// find what was provided there. A nearer context wins over a further one,
+	/// and one this owner provides itself stays.
+	#[doc(hidden)]
+	pub fn inherit_contexts(&self, from: &Self) {
+		let mut above = Vec::new();
+		let mut current = Some(Arc::clone(&self.inner));
+
+		while let Some(node) = current {
+			above.push(node.id);
+			current = node.parent.as_ref().and_then(Weak::upgrade);
+		}
+
+		let mut current = Some(Arc::clone(&from.inner));
+
+		while let Some(node) = current
+			&& !above.contains(&node.id)
+		{
+			let contexts = node.state.lock().contexts.clone();
+			let mut state = self.inner.state.lock();
+
+			for (ty, context) in contexts {
+				state.contexts.entry(ty).or_insert(context);
+			}
+
+			drop(state);
+			current = node.parent.as_ref().and_then(Weak::upgrade);
+		}
+	}
+
 	fn add_child(&self, child: Self) {
 		self.inner.state.lock().children.push(child);
 	}
@@ -750,6 +835,7 @@ impl Owner {
 			if state.children.is_empty() && state.cleanups.is_empty() && state.keys.is_empty() {
 				return;
 			}
+
 			(
 				std::mem::take(&mut state.children),
 				std::mem::take(&mut state.cleanups),
@@ -765,9 +851,7 @@ impl Owner {
 			cleanup();
 		}
 
-		for key in keys.into_iter().rev() {
-			arena_dispose_at(key, trigger);
-		}
+		arena_dispose_batch(&keys, trigger);
 	}
 
 	/// Resets this owner in place between effect re-runs: disposes children,
@@ -782,6 +866,7 @@ impl Owner {
 			if state.children.is_empty() && state.cleanups.is_empty() && state.keys.is_empty() {
 				return;
 			}
+
 			(
 				std::mem::take(&mut state.children),
 				std::mem::take(&mut state.cleanups),
@@ -797,13 +882,11 @@ impl Owner {
 			cleanup();
 		}
 
-		for key in keys.into_iter().rev() {
-			arena_dispose_at(key, None);
-		}
+		arena_dispose_batch(&keys, None);
 	}
 
-	/// Detaches this owner from its parent's children list when its owning
-	/// effect is dropped before the parent owner cleans up.
+	/// Detaches this owner from its parent's children list when it ends before
+	/// the parent owner cleans up.
 	pub(crate) fn detach_from_parent(&self) {
 		if let Some(parent) = self.inner.parent.as_ref().and_then(Weak::upgrade) {
 			let mut state = parent.state.lock();
@@ -823,11 +906,13 @@ impl Owner {
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn dispose(self) {
 		let trigger = caller_location();
+		self.detach_from_parent();
 		self.cleanup_at(trigger);
 		let mut state = self.inner.state.lock();
 		state.disposed = true;
 		state.contexts.clear();
 		drop(state);
+
 		if observer::has_observer() {
 			observer::emit_disposed(&DisposalRecord {
 				node: self.inner.node_id,
@@ -912,8 +997,10 @@ pub fn expect_context<T: Clone + Send + Sync + 'static>() -> T {
 	if let Some(value) = use_context::<T>() {
 		return value;
 	}
+
 	let type_name = std::any::type_name::<T>();
 	let ancestry = Owner::current().map(|o| o.ancestry());
+
 	if let Some(loc) = caller_location() {
 		panic!(
 			"missing reactive context `{type_name}` at {}:{}:{} (owner ancestry: {ancestry:?})",
@@ -922,6 +1009,7 @@ pub fn expect_context<T: Clone + Send + Sync + 'static>() -> T {
 			loc.column(),
 		);
 	}
+
 	panic!("missing reactive context `{type_name}` (owner ancestry: {ancestry:?})");
 }
 

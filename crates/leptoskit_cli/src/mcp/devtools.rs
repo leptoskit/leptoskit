@@ -564,7 +564,7 @@ impl Hub {
 /// without a path, query, fragment or credentials, as the cloud client's
 /// origin check is. The serialization keeps no trailing slash, so callers
 /// append API paths directly.
-fn hub_origin(raw: &str) -> Result<String, String> {
+pub(crate) fn hub_origin(raw: &str) -> Result<String, String> {
 	let url = url::Url::parse(raw).map_err(|_| "the url does not parse".to_owned())?;
 
 	let ok = url.scheme() == "http"
@@ -603,7 +603,7 @@ fn config_file(start: &Path) -> Option<PathBuf> {
 }
 
 /// Whether a process is still running.
-fn process_alive(pid: u32) -> bool {
+pub(crate) fn process_alive(pid: u32) -> bool {
 	#[cfg(unix)]
 	{
 		let Some(pid) = i32::try_from(pid)

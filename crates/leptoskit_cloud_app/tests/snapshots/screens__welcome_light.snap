@@ -2,11 +2,45 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"LeptosKit Cloud"                            #34283f on #fffaf0 13.27
-"Hello, ana."                                #34283f on #fffaf0 13.27
-"Your projects live at cloud.example.test"   #584d60 on #fffaf0  7.63
-"You're on Hobby, and nothing here can ch"   #584d60 on #fffaf0  7.63
-"Do you have a leptoskit app already?"       #34283f on #fffaf0 13.27
-"Yes, ship it from my terminal"              #2a2033 on #ffcc4d 10.35
-"Not yet, ship a starter"                    #34283f on #fdf3e4 12.57
-"Look around first"                          #27348b on #fffaf0 10.35
+"LeptosKit Cloud"                            #2a1a40 on #ffffff 15.91
+"Ship your first app"                        #2a1a40 on #ffffff 15.91
+"Hello, ana. Your projects live at"          #2a1a40 on #ffffff 15.91
+"cloud.example.test/ana"                     #2a1a40 on #ffddef 12.76
+"."                                          #2a1a40 on #ffffff 15.91
+"Projects "                                  #2a1a40 on #ffffff 15.91
+"in\u{a0}ana"                                #2a1a40 on #ffffff 15.91
+"Change "                                    #2a1a40 on #ffffff 15.91
+"your\u{a0}username"                         #2a1a40 on #ffffff 15.91
+"Both steps use"                             #4f4264 on #ffffff  9.15
+"lk"                                         #2a1a40 on #ffddef 12.76
+","                                          #4f4264 on #ffffff  9.15
+"short for the"                              #4f4264 on #ffffff  9.15
+"leptoskit"                                  #2a1a40 on #ffddef 12.76
+"command\u{a0}line."                         #4f4264 on #ffffff  9.15
+"Installation"                               #2a1a40 on #ffffff 15.91
+"1"                                          #4f4264 on #ffffff  9.15
+"Make an app"                                #2a1a40 on #ffffff 15.91
+"Skip this if you have one."                 #4f4264 on #ffffff  9.15
+"Terminal"                                   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"$"                                          #4f4264 on #ffddef  7.34
+"lk new my-app --cloud"                      #2a1a40 on #ffddef 12.76
+"$"                                          #4f4264 on #ffddef  7.34
+"cd my-app"                                  #2a1a40 on #ffddef 12.76
+"2"                                          #4f4264 on #ffffff  9.15
+"Launch it"                                  #2a1a40 on #ffffff 15.91
+"In the app's folder, sign in once, then "   #4f4264 on #ffffff  9.15
+"Terminal"                                   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud login"                             #2a1a40 on #ffddef 12.76
+"--url https://cloud.example.test"           #4f4264 on #ffddef  7.34
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud launch"                            #2a1a40 on #ffddef 12.76
+"--url https://cloud.example.test"           #4f4264 on #ffddef  7.34
+"Launch makes the project, shows what it "   #6c5984 on #ffffff  6.18
+"Plan"                                       #4f4264 on #fef0fc  8.31
+"Hobby"                                      #2a1a40 on #fef0fc 14.45
+"Nothing charges you for it."                #6c5984 on #fef0fc  5.61
+"Or start with an "                          #2a1a40 on #ffffff 15.91
+"empty\u{a0}project"                         #2a1a40 on #ffffff 15.91

@@ -36,9 +36,13 @@ struct MediaLibraryListOptions: Equatable {
         var cursor = 0
         let kindRaw = try readU32(bytes, cursor: &cursor)
         let limit = try readU32(bytes, cursor: &cursor)
+
         guard cursor == bytes.count else { throw PluginError.invalidArgument }
+
         guard let kind = MediaLibraryKind(rawValue: kindRaw) else { throw PluginError.invalidArgument }
+
         guard limit > 0, limit <= maxList else { throw PluginError.invalidArgument }
+
         return MediaLibraryListOptions(kind: kind, limit: limit)
     }
 }
@@ -53,13 +57,17 @@ struct MediaLibrarySaveRequest: Equatable {
         var cursor = 0
         let kindRaw = try readU32(bytes, cursor: &cursor)
         let uri = try readString(bytes, cursor: &cursor)
+
         guard cursor == bytes.count else { throw PluginError.invalidArgument }
+
         guard let kind = MediaLibraryKind(rawValue: kindRaw), kind != .all else {
             throw PluginError.invalidArgument
         }
+
         guard !uri.isEmpty, uri.utf8.count <= maxUriBytes, !uri.contains("\0") else {
             throw PluginError.invalidArgument
         }
+
         return MediaLibrarySaveRequest(uri: uri, kind: kind)
     }
 }
@@ -80,6 +88,7 @@ struct MediaLibraryAsset: Equatable {
         appendU32(&data, width ?? UInt32.max)
         appendU32(&data, height ?? UInt32.max)
         appendU64(&data, creationTimeMs ?? UInt64.max)
+
         return data
     }
 }
@@ -87,10 +96,12 @@ struct MediaLibraryAsset: Equatable {
 func encodeAssets(_ assets: [MediaLibraryAsset]) throws -> Data {
     var data = Data()
     appendU32(&data, UInt32(assets.count))
+
     for asset in assets {
         let frame = try asset.encode()
         try appendBytes(&data, frame)
     }
+
     return data
 }
 
@@ -118,14 +129,18 @@ private func readU32(_ bytes: UnsafeRawBufferPointer, cursor: inout Int) throws 
     guard cursor + 4 <= bytes.count else { throw PluginError.invalidArgument }
     let value = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: cursor, as: UInt32.self))
     cursor += 4
+
     return value
 }
 
 private func readString(_ bytes: UnsafeRawBufferPointer, cursor: inout Int) throws -> String {
     let count = Int(try readU32(bytes, cursor: &cursor))
+
     guard cursor + count <= bytes.count else { throw PluginError.invalidArgument }
     let slice = UnsafeRawBufferPointer(rebasing: bytes[cursor..<(cursor + count)])
     cursor += count
+
     guard let value = String(bytes: slice, encoding: .utf8) else { throw PluginError.invalidArgument }
+
     return value
 }

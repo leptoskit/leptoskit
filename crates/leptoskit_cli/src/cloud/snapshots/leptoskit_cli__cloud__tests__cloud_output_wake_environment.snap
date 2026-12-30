@@ -1,6 +1,5 @@
 ---
 source: crates/leptoskit_cli/src/cloud/tests.rs
-expression: human(&output)
+expression: "format_human(&args, &output)"
 ---
-environment: production
-queued: true
+Waking production: it starts again in a moment.

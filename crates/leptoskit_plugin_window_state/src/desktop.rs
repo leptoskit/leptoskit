@@ -278,6 +278,7 @@ impl WindowOptions {
 		} else {
 			WindowLevel::Normal
 		};
+
 		self
 	}
 
@@ -391,6 +392,7 @@ impl WindowOptions {
 	/// nonpositive, or `min > max`.
 	pub fn validate(&self) -> Result<(), Error> {
 		let valid_positive = |value: f64| value.is_finite() && value > 0.0;
+
 		if !valid_positive(self.width) || !valid_positive(self.height) {
 			return Err(Error::InvalidGeometry);
 		}
@@ -406,11 +408,13 @@ impl WindowOptions {
 				return Err(Error::InvalidGeometry);
 			}
 		}
+
 		if let (Some(min_w), Some(max_w)) = (self.min_width, self.max_width)
 			&& min_w > max_w
 		{
 			return Err(Error::InvalidGeometry);
 		}
+
 		if let (Some(min_h), Some(max_h)) = (self.min_height, self.max_height)
 			&& min_h > max_h
 		{
@@ -592,6 +596,7 @@ impl WindowController for MemoryWindowController {
 		if !self.options.focusable {
 			return Err(Error::Unavailable);
 		}
+
 		self.visible = true;
 		self.minimized = false;
 		self.focused = true;

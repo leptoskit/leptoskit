@@ -258,3 +258,43 @@ fn backend_binding_requires_v2_and_preserves_replay_protection() {
 	let replay = check(&signed(&value, &key(1)), "https://example.com").unwrap();
 	assert!(remember(&state, &replay).is_err());
 }
+
+#[test]
+fn v3_policy_binds_frontend_api_capabilities_and_transparency() {
+	let mut value = policy();
+	value["releases"][0]["frontend"] = serde_json::json!({
+		"assets_root_sha256": "1".repeat(64),
+		"manifest_sha256": "2".repeat(64),
+		"asset_count": 3,
+	});
+	// Rejected under v1 and v2.
+	assert!(sign(&serde_json::to_vec(&value).unwrap(), &key(1)).is_err());
+	value["format_version"] = 2.into();
+	assert!(sign(&serde_json::to_vec(&value).unwrap(), &key(1)).is_err());
+
+	// Accepted under v3 with full bindings.
+	value["format_version"] = 3.into();
+	value["releases"][0]["api_spec_sha256"] = serde_json::json!("3".repeat(64));
+	value["releases"][0]["capabilities_sha256"] = serde_json::json!("4".repeat(64));
+	value["transparency"] = serde_json::json!({
+		"log_origin": "https://tlog.leptoskit.dev",
+		"tree_size": 10,
+		"leaf_index": 9,
+		"root_hash": "5".repeat(64),
+	});
+	let verified = check(&signed(&value, &key(1)), "https://example.com").unwrap();
+	assert_eq!(verified.policy.format_version, 3);
+	assert_eq!(
+		verified.policy.releases[0]
+			.frontend
+			.as_ref()
+			.unwrap()
+			.asset_count,
+		3
+	);
+	assert_eq!(verified.policy.transparency.as_ref().unwrap().leaf_index, 9);
+
+	// Invalid transparency bounds (leaf_index >= tree_size) are rejected.
+	value["transparency"]["leaf_index"] = 10.into();
+	assert!(sign(&serde_json::to_vec(&value).unwrap(), &key(1)).is_err());
+}

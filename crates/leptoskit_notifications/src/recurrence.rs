@@ -1083,6 +1083,7 @@ mod tests {
 			&|rule| rule.repeat = Repeat::Monthly { every: 1, day: 32 },
 			"repeat.monthly.day",
 		);
+
 		refused(
 			&|rule| rule.repeat = Repeat::Monthly { every: 13, day: 1 },
 			"repeat.monthly.every",
@@ -1170,6 +1171,7 @@ mod tests {
 			"expires_at",
 		);
 		refused(&|new| new.spec.label = Some("mine".into()), "label");
+
 		refused(&|new| new.spec.title = String::new(), "title");
 		refused(
 			&|new| new.target = SendTarget::Recipients(Vec::new()),

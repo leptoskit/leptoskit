@@ -46,11 +46,12 @@ impl Executor for CommandRunner {
 						bindings: bindings.as_ref(),
 						backend: state.as_ref(),
 					};
-					execute(
+					// It holds the app's whole configuration while it waits.
+					Box::pin(execute(
 						&environment,
 						source.as_ref().unwrap_or(&project),
 						&operation,
-					)
+					))
 					.await
 				}
 				Err(error) => Err(anyhow::anyhow!(
@@ -114,19 +115,19 @@ async fn execute(
 			"--push".into(),
 			"--reuse-existing".into(),
 		];
-		let built = run(environment, project, &prebuilt, &args, "build").await?;
+		let built = Box::pin(run(environment, project, &prebuilt, &args, "build")).await?;
 
 		if !built.succeeded {
 			return Ok(built);
 		}
 	}
-	run(
+	Box::pin(run(
 		environment,
 		project,
 		operation,
 		&arguments(&operation.intent.action),
 		"run",
-	)
+	))
 	.await
 }
 

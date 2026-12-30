@@ -193,6 +193,7 @@ impl Browser {
 		} else {
 			request.header(header::COOKIE, cookies)
 		};
+
 		let response = router
 			.clone()
 			.oneshot(request.body(body).unwrap())
@@ -463,7 +464,7 @@ impl World {
 			.await;
 		assert_eq!(sent.status(), StatusCode::NO_CONTENT);
 		let mail = self.mailbox.latest_to(address).unwrap();
-		let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+		let code = mail.code().unwrap().to_owned();
 		let verified = browser
 			.post_json(
 				&self.notes,
@@ -579,6 +580,7 @@ pub fn outline(html: &str) -> String {
 				if closing.trim() != "body" && closing.trim() != "html" {
 					stack.pop();
 				}
+
 				continue;
 			}
 
@@ -667,6 +669,7 @@ pub fn outline(html: &str) -> String {
 		} else {
 			&rest[text.len()..]
 		};
+
 		let text = text
 			.replace("&amp;", "&")
 			.replace("&lt;", "<")
@@ -760,6 +763,7 @@ pub async fn analytics_service() -> AnalyticsFixture {
 			}
 		},
 	));
+
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let url = format!("http://{}", listener.local_addr().unwrap());
 	tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -844,6 +848,7 @@ pub fn person(name: &str) -> uuid::Uuid {
 		"edsger" => 4,
 		other => panic!("no person called {other}"),
 	};
+
 	uuid::Uuid::from_u128(0x0A0A_0000_0000_7000_8000_0000_0000_0000 | n)
 }
 

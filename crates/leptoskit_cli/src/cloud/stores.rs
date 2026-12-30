@@ -70,7 +70,7 @@ pub(super) fn publish(
 		.file
 		.as_deref()
 		.and_then(Path::parent)
-		.context("Run `lk cloud publish` in a project with leptoskit.toml.")?;
+		.context("Publish from the app's folder, the one with leptoskit.toml.")?;
 	refuse_root(root)?;
 	super::ship::announce(
 		args,
@@ -215,13 +215,10 @@ fn follow(
 				limit: None,
 			})?;
 
-			for line in &page.lines {
-				anstream::eprintln!("{}", printable(&line.text));
-			}
+			super::deploy::print_lines(&page);
 
-			match page.next {
-				Some(next) if !page.lines.is_empty() => after = Some(next),
-				_ => break,
+			if !super::deploy::read_on(&page, &mut after) {
+				break;
 			}
 		}
 

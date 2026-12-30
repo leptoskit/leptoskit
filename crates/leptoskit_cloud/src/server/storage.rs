@@ -100,10 +100,30 @@ pub fn archive_key(organization: Uuid, archive: Uuid, digest: &Digest) -> String
 	format!("sources/{organization}/{archive}/{}", digest.hex())
 }
 
+/// The key a piece of an app's image is kept under: one per row, as an
+/// archive's is.
+#[must_use]
+pub fn image_key(organization: Uuid, object: Uuid, digest: &Digest) -> String {
+	format!("images/{organization}/{object}/{}", digest.hex())
+}
+
 /// The key a chunk of a log is kept under.
 #[must_use]
 pub fn log_key(organization: Uuid, environment: Uuid, chunk: Uuid) -> String {
 	format!("logs/{organization}/{environment}/{chunk}")
+}
+
+/// The key a hosted `CodePush` bundle or delta is kept under in `Bucket::Sources`.
+#[must_use]
+pub fn codepush_object_key(organization: Uuid, object: Uuid, digest: &Digest) -> String {
+	format!("codepush/{organization}/{object}/{}", digest.hex())
+}
+
+/// The key a hosted native desktop release artifact or binary delta is kept
+/// under in `Bucket::Sources`.
+#[must_use]
+pub fn native_update_object_key(organization: Uuid, object: Uuid, digest: &Digest) -> String {
+	format!("updates/{organization}/{object}/{}", digest.hex())
 }
 
 /// Whether `key` is one this module made: segments of lower-case letters,
@@ -397,6 +417,42 @@ impl ObjectStore {
 		}
 	}
 
+	/// Whether what was put at an address [`ObjectStore::presign_put`] signed
+	/// for `size` and `digest` is there. A store that checks what it is sent
+	/// against the SHA-256 in the address is only asked for the size; one
+	/// that doesn't has the object read back, as [`ObjectStore::verify`]
+	/// does.
+	///
+	/// # Errors
+	///
+	/// [`StoreError`] when the store can't be asked.
+	pub async fn arrived(
+		&self,
+		bucket: Bucket,
+		key: &str,
+		size: u64,
+		digest: &Digest,
+	) -> Result<Verification, StoreError> {
+		check_key(key)?;
+
+		let found = match &*self.inner {
+			Inner::S3(s3) if !s3.checksum_headers => {
+				return s3.verify(bucket, key, size, digest).await;
+			}
+
+			Inner::S3(s3) => s3.size(bucket, key).await?,
+			Inner::Local(local) => local.size(bucket, key).await?,
+		};
+
+		Ok(match found {
+			None => Verification::Missing,
+			Some(found) if found == size => Verification::Matches,
+			Some(found) => {
+				Verification::Mismatch(format!("it has {found} bytes, not the {size} promised"))
+			}
+		})
+	}
+
 	/// Stores a small object.
 	///
 	/// # Errors
@@ -423,6 +479,26 @@ impl ObjectStore {
 		match &*self.inner {
 			Inner::S3(s3) => s3.get(bucket, key).await,
 			Inner::Local(local) => local.get(bucket, key).await,
+		}
+	}
+
+	/// Streams an object of any size as an HTTP [`Body`] in 64 KiB chunks,
+	/// returning its byte length when known. Used by `CodePush` endpoints that
+	/// must answer `200 OK` directly without redirects.
+	///
+	/// # Errors
+	///
+	/// [`StoreError`] when the store can't be read.
+	pub async fn stream(
+		&self,
+		bucket: Bucket,
+		key: &str,
+	) -> Result<Option<(Body, Option<u64>)>, StoreError> {
+		check_key(key)?;
+
+		match &*self.inner {
+			Inner::S3(s3) => s3.stream(bucket, key).await,
+			Inner::Local(local) => local.stream(bucket, key).await,
 		}
 	}
 
@@ -596,6 +672,30 @@ impl S3Store {
 			.send()
 			.await
 			.map_err(|_| StoreError::Request(format!("HEAD {key} got no answer")))
+	}
+
+	async fn size(&self, bucket: Bucket, key: &str) -> Result<Option<u64>, StoreError> {
+		let response = self.head_plain(bucket, key).await?;
+
+		match response.status().as_u16() {
+			404 => Ok(None),
+
+			status if (200..300).contains(&status) => response
+				.headers()
+				.get("content-length")
+				.and_then(|value| value.to_str().ok())
+				.and_then(|value| value.parse::<u64>().ok())
+				.map(Some)
+				.ok_or_else(|| {
+					StoreError::Request(format!("HEAD {key} answered without a length"))
+				}),
+
+			status => Err(StoreError::Status {
+				method: "HEAD",
+				key: key.to_owned(),
+				status,
+			}),
+		}
 	}
 
 	async fn verify(
@@ -812,6 +912,48 @@ impl S3Store {
 		Ok(Some(out))
 	}
 
+	async fn stream(
+		&self,
+		bucket: Bucket,
+		key: &str,
+	) -> Result<Option<(Body, Option<u64>)>, StoreError> {
+		let url = self
+			.bucket(bucket)
+			.get_object(Some(&self.credentials), key)
+			.sign(SELF_PRESIGN);
+		let response = self
+			.client
+			.get(url.as_str())
+			.send()
+			.await
+			.map_err(|_| StoreError::Request(format!("GET {key} got no answer")))?;
+
+		match response.status().as_u16() {
+			404 => return Ok(None),
+
+			status if !(200..300).contains(&status) => {
+				return Err(StoreError::Status {
+					method: "GET",
+					key: key.to_owned(),
+					status,
+				});
+			}
+
+			_ => {}
+		}
+
+		let content_length = response.content_length();
+		let stream = futures::stream::unfold(Some(response), |state| async move {
+			let mut response = state?;
+			match response.chunk().await {
+				Ok(Some(chunk)) => Some((Ok::<_, std::io::Error>(chunk), Some(response))),
+				Ok(None) => None,
+				Err(error) => Some((Err(std::io::Error::other(error.to_string())), None)),
+			}
+		});
+		Ok(Some((Body::from_stream(stream), content_length)))
+	}
+
 	async fn delete(&self, bucket: Bucket, key: &str) -> Result<(), StoreError> {
 		let url = self
 			.bucket(bucket)
@@ -893,6 +1035,15 @@ impl LocalStore {
 		path
 	}
 
+	async fn size(&self, bucket: Bucket, key: &str) -> Result<Option<u64>, StoreError> {
+		match tokio::fs::metadata(self.path(bucket, key)).await {
+			Ok(metadata) => Ok(Some(metadata.len())),
+
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+			Err(error) => Err(StoreError::Io(error.kind().to_string())),
+		}
+	}
+
 	async fn verify(
 		&self,
 		bucket: Bucket,
@@ -963,6 +1114,22 @@ impl LocalStore {
 			}
 
 			Ok(bytes) => Ok(Some(bytes)),
+
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+			Err(error) => Err(StoreError::Io(format!("can't read {key}: {error}"))),
+		}
+	}
+
+	async fn stream(
+		&self,
+		bucket: Bucket,
+		key: &str,
+	) -> Result<Option<(Body, Option<u64>)>, StoreError> {
+		match tokio::fs::File::open(self.path(bucket, key)).await {
+			Ok(file) => {
+				let length = file.metadata().await.ok().map(|meta| meta.len());
+				Ok(Some((Body::from_stream(tokio_util_stream(file)), length)))
+			}
 
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
 			Err(error) => Err(StoreError::Io(format!("can't read {key}: {error}"))),
@@ -1089,6 +1256,7 @@ fn tokio_util_stream(
 			Err(error) => Some((Err(error), None)),
 		}
 	})
+	.fuse()
 }
 
 /// `PUT`: the body streams to a temporary file through SHA-256, and is
@@ -1345,21 +1513,96 @@ mod tests {
 		.unwrap()
 	}
 
+	fn s3_config(endpoint: &str) -> S3Config {
+		S3Config {
+			endpoint: url::Url::parse(endpoint).unwrap(),
+			region: "auto".to_owned(),
+			sources_bucket: "sources".to_owned(),
+			logs_bucket: "logs".to_owned(),
+			access_key_id: "AKIDEXAMPLE".to_owned(),
+			secret_access_key: SecretValue::new("wJalrXUtnFEMI-secret"),
+			path_style: true,
+			checksum_headers: true,
+		}
+	}
+
 	fn s3_store(endpoint: &str) -> ObjectStore {
 		ObjectStore::new(
-			&StorageConfig::S3(S3Config {
-				endpoint: url::Url::parse(endpoint).unwrap(),
-				region: "auto".to_owned(),
-				sources_bucket: "sources".to_owned(),
-				logs_bucket: "logs".to_owned(),
-				access_key_id: "AKIDEXAMPLE".to_owned(),
-				secret_access_key: SecretValue::new("wJalrXUtnFEMI-secret"),
-				path_style: true,
-				checksum_headers: true,
-			}),
+			&StorageConfig::S3(s3_config(endpoint)),
 			"https://cloud.example.com",
 		)
 		.unwrap()
+	}
+
+	/// A store that checks uploads against the SHA-256 in their address is
+	/// asked for the size alone, so a large object isn't read back; one that
+	/// doesn't has it read.
+	#[tokio::test]
+	async fn an_upload_is_read_back_only_when_the_store_didnt_check_it() {
+		let fake = fake_s3::Fake::default();
+		let endpoint = fake_s3::serve(fake.clone()).await;
+		let checking = s3_store(&endpoint);
+		let trusting = ObjectStore::new(
+			&StorageConfig::S3(S3Config {
+				checksum_headers: false,
+				..s3_config(&endpoint)
+			}),
+			"https://cloud.example.com",
+		)
+		.unwrap();
+		let bytes = b"a layer".to_vec();
+		let size = bytes.len() as u64;
+		let digest = digest_of(&bytes);
+		let key = image_key(Uuid::now_v7(), Uuid::now_v7(), &digest);
+		let read_back = || {
+			fake.requests
+				.lock()
+				.unwrap()
+				.iter()
+				.any(|request| request.starts_with("GET "))
+		};
+
+		for store in [&checking, &trusting] {
+			assert_eq!(
+				store
+					.arrived(Bucket::Sources, &key, size, &digest)
+					.await
+					.unwrap(),
+				Verification::Missing
+			);
+		}
+
+		checking
+			.put(Bucket::Sources, &key, bytes.clone())
+			.await
+			.unwrap();
+		assert_eq!(
+			checking
+				.arrived(Bucket::Sources, &key, size, &digest)
+				.await
+				.unwrap(),
+			Verification::Matches
+		);
+		assert!(!read_back());
+
+		for store in [&checking, &trusting] {
+			assert!(matches!(
+				store
+					.arrived(Bucket::Sources, &key, 3, &digest)
+					.await
+					.unwrap(),
+				Verification::Mismatch(_)
+			));
+		}
+
+		assert!(matches!(
+			trusting
+				.arrived(Bucket::Sources, &key, size, &digest_of(b"a liar!"))
+				.await
+				.unwrap(),
+			Verification::Mismatch(_)
+		));
+		assert!(read_back());
 	}
 
 	/// An upload address binds the size and the SHA-256 into its signature,
@@ -1491,14 +1734,8 @@ mod tests {
 		// GET cleanly.
 		let no_checksum = ObjectStore::new(
 			&StorageConfig::S3(S3Config {
-				endpoint: url::Url::parse(&endpoint).unwrap(),
-				region: "auto".to_owned(),
-				sources_bucket: "sources".to_owned(),
-				logs_bucket: "logs".to_owned(),
-				access_key_id: "AKIDEXAMPLE".to_owned(),
-				secret_access_key: SecretValue::new("wJalrXUtnFEMI-secret"),
-				path_style: true,
 				checksum_headers: false,
+				..s3_config(&endpoint)
 			}),
 			"https://cloud.example.com",
 		)

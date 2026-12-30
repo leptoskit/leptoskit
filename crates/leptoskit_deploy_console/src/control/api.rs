@@ -239,7 +239,26 @@ impl Service {
 		Ok(operation)
 	}
 
-	/// One project's analytics history over a bounded range of at most a day.
+	/// One project's analytics for the hour up to `at`, with the minute that is
+	/// under way.
+	pub fn last_hour(
+		&self,
+		principal: &Principal,
+		project: &str,
+		at: u64,
+	) -> Result<Fleet, FacadeError> {
+		if !principal.allows(project, Scope::Read) {
+			return Err(FacadeError::Forbidden);
+		}
+
+		self.0
+			.store
+			.last_hour(project, at)
+			.map_err(FacadeError::Invalid)
+	}
+
+	/// One project's analytics history over a bounded range of at most a day,
+	/// from `from` up to but not at `to`.
 	pub fn fleet(
 		&self,
 		principal: &Principal,
@@ -587,7 +606,8 @@ async fn fleet(
 	headers: HeaderMap,
 ) -> ApiResult<Json<Fleet>> {
 	let principal = service.auth(&headers, false).await?;
-	let to = range.to.unwrap_or_else(now);
+	// A range ends before `to`, and the minute under way may start right now.
+	let to = range.to.unwrap_or_else(|| now() + 1);
 	let from = range.from.unwrap_or_else(|| to.saturating_sub(3600));
 	// The analytics aggregation can touch a hundred thousand windows; keep it
 	// off the runtime's worker threads, as before.

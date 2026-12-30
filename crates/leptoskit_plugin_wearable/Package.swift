@@ -11,6 +11,7 @@ let package = Package(
             name: "LeptosKitWearable",
             dependencies: [.product(name: "LeptosKitBridge", package: "leptoskit_bridge_ffi")],
             path: "apple"
-        )
+        ),
+        .testTarget(name: "LeptosKitWearableTests", dependencies: ["LeptosKitWearable"], path: "apple-tests")
     ]
 )

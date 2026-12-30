@@ -29,11 +29,11 @@ use super::shipping::pair;
 use super::shipping::put;
 use super::shipping::register_cluster;
 
-/// Settings small enough for the scenarios here to reach their caps: 200
-/// bytes of log per build and 250 per organisation, counted as stored.
+/// Settings small enough for the scenarios here to reach their caps: 290
+/// bytes of log per build and 370 per organisation, counted as stored.
 pub fn settings(settings: &mut leptoskit_cloud::server::ShippingSettings) {
-	settings.build_log_cap = 200;
-	settings.organization_log_cap = 250;
+	settings.build_log_cap = 290;
+	settings.organization_log_cap = 370;
 }
 
 /// Finding 1. A digest's upload has one size: beginning it again with
@@ -168,21 +168,22 @@ pub async fn build_logs_are_capped(app: &App) {
 		.await
 		.expect(200);
 	let build = shop.build.take().await;
-	let sixty = "x".repeat(60);
-	shop.build.log(&build, 0, &[&sixty]).await.expect(200);
+	// High-entropy line (~173 bytes compressed): one fits under the 290-byte
+	// build cap, two (~346 bytes) don't.
+	let large = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\
+		!@#$%^&*()-_=+[]{}|;:,.<>?/~aB3$xY7&pQ9*mN2!kL5@";
+	shop.build.log(&build, 0, &[large]).await.expect(200);
 	// Sent again, a chunk isn't counted again.
-	shop.build.log(&build, 0, &[&sixty]).await.expect(200);
-	// The caps count a line as stored, not as sent: two are more than 200
-	// bytes, past the build's 200.
+	shop.build.log(&build, 0, &[large]).await.expect(200);
+	// The caps count a line as stored, not as sent: two are more than 290
+	// bytes, past the build's 290.
 	shop.build
-		.log(&build, 1, &[&sixty])
+		.log(&build, 1, &[large])
 		.await
 		.refused(409, "log_full");
 
-	shop.build
-		.log(&build, 1, &[&"w".repeat(39)])
-		.await
-		.expect(200);
+	// A small chunk (~73 bytes compressed) fits alongside the first (~246 <= 290).
+	shop.build.log(&build, 1, &["short"]).await.expect(200);
 	shop.build
 		.finish(&build, built(&build, b"chatty", &[]))
 		.await
@@ -190,15 +191,15 @@ pub async fn build_logs_are_capped(app: &App) {
 	let release = shop.cluster.take().await;
 	shop.cluster.finish(&release, applied()).await.expect(200);
 
-	// The organisation keeps 181 bytes or more of its 250 as stored: a
-	// second build can't add a line.
+	// The organisation keeps ~246 bytes of its 370 as stored: a second build
+	// can't add another large chunk (~419 > 370).
 	let digest = shop.upload(b"another chatty build").await;
 	shop.deploy("production", &digest, json!({}))
 		.await
 		.expect(200);
 	let build = shop.build.take().await;
 	shop.build
-		.log(&build, 0, &[&sixty])
+		.log(&build, 0, &[large])
 		.await
 		.refused(409, "log_full");
 
@@ -214,7 +215,7 @@ pub async fn build_logs_are_capped(app: &App) {
 		.expect("expire them");
 	let swept = shop.sweep().await;
 	assert_eq!(swept.log_chunks, 2, "{swept:?}");
-	shop.build.log(&build, 0, &[&sixty]).await.expect(200);
+	shop.build.log(&build, 0, &[large]).await.expect(200);
 }
 
 /// Finding 3. Renewing never takes a build's lease past its deadline, so

@@ -57,6 +57,7 @@ impl CompanionMessage {
 	) -> Result<Self, WatchError> {
 		let topic = topic.into();
 		let payload = payload.into();
+
 		if topic.is_empty()
 			|| topic.len() > MAX_TOPIC_BYTES
 			|| !topic
@@ -65,12 +66,14 @@ impl CompanionMessage {
 		{
 			return Err(WatchError::InvalidId(topic));
 		}
+
 		if payload.len() > MAX_PAYLOAD_BYTES {
 			return Err(WatchError::InvalidState(format!(
 				"companion payload is {} bytes; max is {MAX_PAYLOAD_BYTES}",
 				payload.len()
 			)));
 		}
+
 		Ok(Self {
 			topic,
 			payload,
@@ -169,15 +172,18 @@ impl CompanionLink for MemoryCompanionLink {
 				"no companion phone is paired".into(),
 			));
 		}
+
 		if message.delivery == DeliveryMode::Immediate && !self.state.reachable {
 			return Err(WatchError::Unavailable(
 				"companion phone is not currently reachable for immediate delivery".into(),
 			));
 		}
+
 		if message.delivery == DeliveryMode::ApplicationContext {
 			self.application_context
 				.insert(message.topic.clone(), message.payload.clone());
 		}
+
 		self.outgoing.push(message);
 		Ok(())
 	}

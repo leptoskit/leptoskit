@@ -91,14 +91,15 @@ fn row(person: &PersonRow) -> Element {
 				)
 				.child(components::avatar(
 					&person.name,
-					"h-8 w-8 text-xs leading-8",
+					"h-8 w-8 text-[13px] leading-8",
 				))
 				.child(
 					View()
 						.class("min-w-0 flex-1 flex-col")
 						.child(
-							Text(person.name.clone())
-								.class("truncate text-sm font-semibold text-[var(--admin-ink)]"),
+							Text(person.name.clone()).class(
+								"truncate text-[15px] font-semibold text-[var(--admin-ink)]",
+							),
 						)
 						.child(
 							Text(if person.identified {
@@ -111,11 +112,11 @@ fn row(person: &PersonRow) -> Element {
 				)
 				.child(
 					Text(person.plan.clone())
-						.class("w-20 text-sm text-[var(--admin-ink-2)] max-sm:hidden"),
+						.class("w-20 text-[15px] text-[var(--admin-ink-2)] max-sm:hidden"),
 				)
 				.child(
 					Text(format!("first seen {}", person.since))
-						.class("w-36 text-end text-xs text-[var(--admin-ink-3)] max-md:hidden"),
+						.class("w-36 text-end text-[13px] text-[var(--admin-ink-3)] max-md:hidden"),
 				),
 		)
 }
@@ -152,8 +153,8 @@ pub(crate) fn list(people: &People, search: Option<Search>) -> Element {
 			.placeholder(placeholder.to_owned())
 			.aria_label(label.to_owned())
 			.class(
-				"rounded-lg border border-[var(--admin-line-strong)] bg-[var(--admin-surface)] \
-				 px-3 py-2 text-sm text-[var(--admin-ink)]",
+				"rounded-lg border-[1.5px] border-[var(--admin-control-line)] bg-[var(--admin-surface)] \
+				 px-3 py-2 text-[15px] text-[var(--admin-ink)]",
 			)
 			.test_id(test_id.to_owned());
 
@@ -170,7 +171,9 @@ pub(crate) fn list(people: &People, search: Option<Search>) -> Element {
 		View()
 			.class("flex-col gap-1.5")
 			.class(width)
-			.child(Text(label.to_owned()).class("text-sm font-semibold text-[var(--admin-ink-2)]"))
+			.child(
+				Text(label.to_owned()).class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
+			)
 			.child(input)
 	};
 	let mut apply = Button("Filter")
@@ -190,7 +193,7 @@ pub(crate) fn list(people: &People, search: Option<Search>) -> Element {
 			&people.search,
 			search.map(|search| search.text),
 			"an email, an id, a name…",
-			"min-w-0 flex-1",
+			"min-w-[220px] flex-1",
 		))
 		.child(field(
 			"Property",
@@ -349,30 +352,29 @@ fn timeline(person: &Person) -> Element {
 	match &person.events {
 		Ok(events) => {
 			for event in events {
-				timeline =
-					timeline.child(
-						View()
-							.class(
-								"flex-row items-start gap-3 border-b border-[var(--admin-line)] py-2",
-							)
-							.test_id("timeline-event")
-							.child(Text(event.when.clone()).class(
-								"w-32 shrink-0 text-xs tabular-nums text-[var(--admin-ink-3)]",
-							))
-							.child(
-								View()
-									.class("min-w-0 flex-1 flex-col")
-									.child(name_row(&event.name, event.typed))
-									.child(
-										Text(event.detail.clone())
-											.class("truncate text-xs text-[var(--admin-ink-2)]"),
-									),
-							)
-							.child(Text(event.distinct_id.clone()).class(
-								"w-40 truncate text-end text-xs text-[var(--admin-ink-3)] \
+				timeline = timeline.child(
+					View()
+						.class(
+							"flex-row items-start gap-3 border-b border-[var(--admin-line)] py-2",
+						)
+						.test_id("timeline-event")
+						.child(Text(event.when.clone()).class(
+							"w-32 shrink-0 text-[13px] tabular-nums text-[var(--admin-ink-3)]",
+						))
+						.child(
+							View()
+								.class("min-w-0 flex-1 flex-col")
+								.child(name_row(&event.name, event.typed))
+								.child(
+									Text(event.detail.clone())
+										.class("truncate text-[13px] text-[var(--admin-ink-2)]"),
+								),
+						)
+						.child(Text(event.distinct_id.clone()).class(
+							"w-40 truncate text-end text-[13px] text-[var(--admin-ink-3)] \
 							 max-md:hidden",
-							)),
-					);
+						)),
+				);
 			}
 
 			if events.is_empty() {
@@ -401,15 +403,17 @@ fn sessions(person: &Person) -> Element {
 								.class("flex-row items-center justify-between gap-2")
 								.child(
 									Text(session.when.clone())
-										.class("text-sm font-semibold text-[var(--admin-ink)]"),
+										.class("text-[15px] font-semibold text-[var(--admin-ink)]"),
 								)
 								.child(
-									Text(session.length.clone())
-										.class("text-xs tabular-nums text-[var(--admin-ink-2)]"),
+									Text(session.length.clone()).class(
+										"text-[13px] tabular-nums text-[var(--admin-ink-2)]",
+									),
 								),
 						)
 						.child(
-							Text(session.line.clone()).class("text-xs text-[var(--admin-ink-3)]"),
+							Text(session.line.clone())
+								.class("text-[13px] text-[var(--admin-ink-3)]"),
 						),
 				);
 			}
@@ -441,7 +445,7 @@ pub(crate) fn person(person: &Person, actions: Option<Actions>) -> Element {
 				)
 				.child(
 					Text(value.clone())
-						.class("min-w-0 flex-1 truncate text-sm text-[var(--admin-ink)]"),
+						.class("min-w-0 flex-1 truncate text-[15px] text-[var(--admin-ink)]"),
 				)
 		}));
 

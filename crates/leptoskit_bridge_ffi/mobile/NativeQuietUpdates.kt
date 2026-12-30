@@ -1,10 +1,15 @@
 package dev.leptoskit.mobile
 
+import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import dev.leptoskit.bridge.NativePlugin
 import dev.leptoskit.bridge.PluginException
 import dev.leptoskit.bridge.utf8
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONException
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -22,6 +27,125 @@ interface RolloutUpdates {
         unixSeconds: Long,
         completion: (Result<Unit>) -> Unit,
     )
+}
+
+/** A failed identity check must not grant the guest's explicit disabled bypass. */
+internal object UnavailableRollout : RolloutUpdates {
+    override fun observeRollout(
+        work: RolloutWork,
+        connectivity: RolloutConnectivity,
+        completion: (Result<RolloutObservation>) -> Unit,
+    ) = completion(Result.failure(PluginException(PluginException.UNAVAILABLE)))
+
+    override fun snoozeRollout(
+        unixSeconds: Long,
+        completion: (Result<Unit>) -> Unit,
+    ) = completion(Result.failure(PluginException(PluginException.UNAVAILABLE)))
+}
+
+@Suppress("DEPRECATION")
+private fun Context.installedPackageInfo(): PackageInfo? =
+    try {
+        packageManager.getPackageInfo(packageName, 0)
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    } catch (error: RuntimeException) {
+        // The package service can be unavailable even for our own APK.
+        NativeLog.warn(NativeLog.BRIDGE, "Cannot read installed package", error)
+        null
+    }
+
+internal data class InstalledPackage(
+    val id: String,
+    val version: String,
+    val build: Long,
+) {
+    companion object {
+        @Suppress("DEPRECATION")
+        fun read(context: Context): InstalledPackage? {
+            val info = context.installedPackageInfo() ?: return null
+            val build = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
+
+            return InstalledPackage(info.packageName, info.versionName ?: return null, build)
+        }
+    }
+}
+
+private fun parseSettings(configuration: ByteArray): JSONObject? =
+    try {
+        JSONObject(configuration.toString(Charsets.UTF_8))
+    } catch (_: JSONException) {
+        null
+    }
+
+// Android's optLong also accepts numeric strings and truncates fractional builds.
+private fun JSONObject.nativeBuild(): Long? {
+    val value = opt("native_build")
+
+    if (value !is Int && value !is Long) return null
+
+    return value.toLong()
+}
+
+private fun InstalledPackage.matches(track: JSONObject): Boolean {
+    if (id.isBlank() || track.opt("package_id") != id) return false
+
+    if (version.isBlank() || track.opt("native_version") != version) return false
+
+    return build > 0 && track.nativeBuild() == build
+}
+
+/** Check the installed APK before opening a store or reusing another Activity's session. */
+internal enum class NativeUpdateMode {
+    DISABLED,
+    LEGACY,
+    QUIET,
+    BLOCKED,
+    ;
+
+    fun session(open: () -> NativeReleaseStore): NativeQuietUpdates? {
+        if (this != QUIET) return null
+
+        return NativeQuietUpdates.shared(open)
+    }
+
+    companion object {
+        fun resolve(
+            configuration: ByteArray,
+            development: Boolean,
+            installed: () -> InstalledPackage?,
+        ): NativeUpdateMode {
+            val settings = parseSettings(configuration) ?: return BLOCKED
+            val enabled = settings.opt("enabled") as? Boolean ?: return BLOCKED
+
+            if (!enabled) return DISABLED
+
+            val track = settings.optJSONObject("track") ?: return legacyMode(settings, development)
+
+            val apk = installed() ?: return BLOCKED
+
+            return if (settings.targetsAndroid() && apk.matches(track)) QUIET else BLOCKED
+        }
+
+        private fun JSONObject.targetsAndroid(): Boolean {
+            val host = optJSONObject("runtime")?.optJSONObject("host")
+
+            return host?.opt("platform") == "android"
+        }
+
+        private fun legacyMode(
+            settings: JSONObject,
+            development: Boolean,
+        ): NativeUpdateMode {
+            if (!settings.isNull("track") && settings.opt("track") !is String) return BLOCKED
+
+            val channel = settings.opt("channel") as? String
+
+            if (channel?.startsWith("native-v1-") == true) return BLOCKED
+
+            return if (development) DISABLED else LEGACY
+        }
+    }
 }
 
 /** The update-store calls the quiet session makes; completions arrive on the main thread. */
@@ -49,8 +173,8 @@ internal interface NativeReleaseStore :
 
 /**
  * Quiet code push for one process. A store build opts in by shipping
- * `codepush.json` with `enabled: true` and a `track` object; every other
- * configuration keeps the application view's own update bar.
+ * `codepush.json` with `enabled: true` and a `track` matching the installed
+ * APK. Legacy configurations keep the application view's own update bar.
  *
  * The first Activity selects the release this process runs. Every Activity
  * recreated later in the same process, after rotation, a theme change or a
@@ -72,10 +196,6 @@ internal class NativeQuietUpdates(
 
     companion object {
         private var process: NativeQuietUpdates? = null
-
-        /** Whether `codepush.json` asks for quiet updates: enabled, with a `track` object. */
-        fun isRequested(configuration: JSONObject): Boolean =
-            configuration.optBoolean("enabled") && configuration.optJSONObject("track") != null
 
         /** The process's session, opening the store with [open] the first time. */
         fun shared(open: () -> NativeReleaseStore): NativeQuietUpdates = process ?: NativeQuietUpdates(open()).also { process = it }
@@ -122,14 +242,22 @@ internal class NativeQuietUpdates(
         refreshNotice()
     }
 
+    // Capture must leave the current notice and any pending eligibility query alone.
     override fun observeRollout(
         work: RolloutWork,
         connectivity: RolloutConnectivity,
         completion: (Result<RolloutObservation>) -> Unit,
     ) {
+        if (work == RolloutWork.CaptureRecovery) {
+            store.observeRollout(work, connectivity, completion)
+
+            return
+        }
+
         val changesWork = work != RolloutWork.Running && work != RolloutWork.SafePoint
 
         if (changesWork) beginChange()
+
         store.observeRollout(work, connectivity) { result ->
             if (changesWork) changing--
             val action = result.getOrNull()?.decision?.action
@@ -268,13 +396,18 @@ internal class NativeRolloutPlugin(
     private val updates: RolloutUpdates?,
 ) : NativePlugin {
     override val name = "leptoskit.rollout"
-    override val methods = intArrayOf(0, 1, 2, 3, 4)
+    override val methods = intArrayOf(0, 1, 2, 3, 4, 5, 6)
     private var closed = false
 
     override fun close() {
         closed = true
     }
 
+    /**
+     * Only a missing session gets the disabled reply. A failed identity check supplies
+     * [UnavailableRollout] so the guest cannot bypass the gate. Check again after each
+     * suspension because a guest may close while the installer processes its call.
+     */
     override suspend fun invoke(
         method: Int,
         payload: ByteBuffer,
@@ -305,16 +438,8 @@ internal class NativeRolloutPlugin(
                 2 -> RolloutConnectivity.STORE_AVAILABLE
                 else -> invalid()
             }
-        val work =
-            when (method) {
-                0 -> if (input.flag()) RolloutWork.SafePoint else RolloutWork.Running
-                1 -> if (input.flag()) RolloutWork.InFlight(input.flag()) else RolloutWork.Unsaved(input.flag())
-                2 -> if (input.hasRemaining()) RolloutWork.Completed(input.utf8()) else invalid()
-                3 -> RolloutWork.SavedOrRecovered
-                else -> invalid()
-            }
 
-        if (method != 2 && input.hasRemaining()) invalid()
+        val work = input.work(method, connectivity)
         val result =
             suspendCancellableCoroutine<RolloutObservation> {
                 session.observeRollout(work, connectivity, it::resumeWith)
@@ -325,6 +450,21 @@ internal class NativeRolloutPlugin(
         return encode(result)
     }
 
+    // Check exact bounds before dispatch so a truncated receipt can never become a legacy save.
+    private fun ByteBuffer.work(
+        method: Int,
+        connectivity: RolloutConnectivity,
+    ): RolloutWork =
+        when {
+            method == 0 && remaining() == 1 -> if (flag()) RolloutWork.SafePoint else RolloutWork.Running
+            method == 1 && remaining() == 2 -> if (flag()) RolloutWork.InFlight(flag()) else RolloutWork.Unsaved(flag())
+            method == 2 && hasRemaining() -> RolloutWork.Completed(utf8())
+            method == 3 && !hasRemaining() -> RolloutWork.SavedOrRecovered
+            method == 5 && !hasRemaining() && connectivity == RolloutConnectivity.OFFLINE -> RolloutWork.CaptureRecovery
+            method == 6 && remaining() == 32 -> RolloutWork.AcknowledgeRecovery(utf8())
+            else -> invalid()
+        }
+
     private suspend fun ensureOpen() {
         coroutineContext.ensureActive()
 
@@ -333,15 +473,12 @@ internal class NativeRolloutPlugin(
 
     private fun invalid(): Nothing = throw PluginException(PluginException.INVALID_ARGUMENT)
 
-    private fun ByteBuffer.flag(): Boolean {
-        if (!hasRemaining()) invalid()
-
-        return when (get().toInt()) {
+    private fun ByteBuffer.flag(): Boolean =
+        when (get().toInt()) {
             0 -> false
             1 -> true
             else -> invalid()
         }
-    }
 
     // v1 header, then the opaque token. See leptoskit_bridge::guest::rollout.
     private fun encode(observation: RolloutObservation): ByteArray {

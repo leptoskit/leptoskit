@@ -38,6 +38,9 @@ pub const READ: MethodId = MethodId(4);
 pub const CHANGES_TOKEN: MethodId = MethodId(5);
 /// The changes after a token, as [`changes_request`] encodes it.
 pub const CHANGES: MethodId = MethodId(6);
+/// Waits for the store to change: a type mask and zero flags; replies with
+/// the mask of the types that did and zero flags.
+pub const WAIT_FOR_CHANGE: MethodId = MethodId(7);
 /// Complete native method table.
 pub const METHODS: &[MethodId] = &[
 	AVAILABILITY,
@@ -47,6 +50,7 @@ pub const METHODS: &[MethodId] = &[
 	READ,
 	CHANGES_TOKEN,
 	CHANGES,
+	WAIT_FOR_CHANGE,
 ];
 
 /// Native guest client. Requests never start until polled.
@@ -94,8 +98,8 @@ pub mod guest {
 			Grants::decode(&self.0.call(REQUEST, &request)?.await?)
 		}
 
-		/// One page of `data_type` samples overlapping `start_ms..end_ms`
-		/// (Unix milliseconds), oldest first. `page_size` is 1 to
+		/// One page of the `data_type` samples that start in
+		/// `start_ms..end_ms` (Unix milliseconds), oldest first. `page_size` is 1 to
 		/// [`MAX_PAGE_SIZE`]; pass the previous page's `next_page_token` for
 		/// the next. A page too large for the bridge fails with `TooLarge`:
 		/// ask for fewer samples.
@@ -122,6 +126,24 @@ pub mod guest {
 		pub async fn changes(self, token: &ChangesToken) -> Result<Changes, Error> {
 			let request = changes_request(token)?;
 			Changes::decode(&self.0.call(CHANGES, &request)?.await?)
+		}
+
+		/// Waits until samples of any of `types` are written or deleted, and
+		/// answers which types those are. Read them with [`Self::changes`].
+		/// The first call answers at once.
+		///
+		/// On iOS and watchOS this also asks the system to wake the app for
+		/// new data while it is in the background, for about 20 seconds or
+		/// until the next call, which says the last change was dealt with. The
+		/// app delegate calls `HealthPlugin.registerLaunchHandlers()` when
+		/// launch finishes; generated hosts already do.
+		///
+		/// Fails with `Unavailable` where the store doesn't announce changes
+		/// (Health Connect and HarmonyOS): ask for [`Self::changes`] now and
+		/// then instead.
+		pub async fn wait_for_change(self, types: &[DataType]) -> Result<DataTypes, Error> {
+			let request = types_request(DataTypes::of(types), 0)?;
+			decode_changed(&self.0.call(WAIT_FOR_CHANGE, &request)?.await?)
 		}
 	}
 }

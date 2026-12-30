@@ -108,6 +108,7 @@ fn replay_with_snapshots_inner(
 	snapshot_steps: &BTreeSet<u64>,
 ) -> Result<(ReplayReport, BTreeMap<u64, TreeSnapshot>), ReplayError> {
 	let found_digest = sha256_hex(guest_wasm);
+
 	if found_digest != trace.header.guest_sha256 {
 		return Err(ReplayError::GuestDigestMismatch {
 			expected: trace.header.guest_sha256.clone(),
@@ -163,6 +164,7 @@ fn replay_with_snapshots_inner(
 				expected: format!("guest to consume {kind_name}"),
 				found: "guest turn returned without consuming recorded input".to_owned(),
 			};
+
 			return Ok((build_report(&host, outcome, last_step), snapshots));
 		}
 
@@ -170,6 +172,7 @@ fn replay_with_snapshots_inner(
 
 		if let Some(outcome) = execute_step(&mut host, trace, entry.seq, entry.input) {
 			let reached = Some(host.replay_last_step());
+
 			return Ok((build_report(&host, outcome, reached), snapshots));
 		}
 
@@ -213,6 +216,7 @@ fn execute_step(
 					found: format!("wire_features={features}"),
 				});
 			}
+
 			Ok(())
 		}
 		Input::Viewport { width, height } => {
@@ -222,6 +226,10 @@ fn execute_step(
 		Input::Start => host.run_main_for_replay(),
 		Input::DarkMode { dark } => {
 			host.set_dark_mode(dark);
+			Ok(())
+		}
+		Input::TextScale { factor } => {
+			host.set_text_scale(leptoskit_native::TextScale::new(factor));
 			Ok(())
 		}
 		Input::Event {
@@ -269,6 +277,7 @@ fn classify_error(
 	}
 
 	let step = host.replay_last_step();
+
 	let observed = match error {
 		WasmError::Trap(message) => {
 			let panic = host.read_panic_info();

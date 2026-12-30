@@ -48,6 +48,7 @@ mod engine;
 #[cfg(feature = "service")]
 #[path = "support/local.rs"]
 mod local;
+
 #[cfg(feature = "service")]
 #[path = "support/opens.rs"]
 mod opens;
@@ -345,6 +346,7 @@ async fn a_topic_send_reaches_its_audience_once_on_postgres() {
 
 	// The fanout settles with the whole audience, once each.
 	let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+
 	loop {
 		let (status, body) = post(
 			&service,
@@ -448,6 +450,7 @@ async fn an_everyone_send_walks_the_registry_once_on_postgres() {
 
 	// The fanout settles with the whole registry, once each.
 	let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+
 	loop {
 		let (status, body) = post(
 			&service,
@@ -901,6 +904,7 @@ async fn a_test_send_holds_up_no_write_on_postgres() {
 	);
 	live.start().await.expect("live starts");
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+
 	let address = listener.local_addr().unwrap();
 	tokio::spawn(async move {
 		leptoskit_axum::axum::serve(listener, router).await.unwrap();
@@ -936,6 +940,7 @@ async fn a_test_send_holds_up_no_write_on_postgres() {
 
 		tokio::time::sleep(Duration::from_millis(25)).await;
 	}
+
 	assert_eq!(
 		provider.holding.load(Ordering::SeqCst),
 		1,
@@ -1181,6 +1186,7 @@ async fn device_details_are_replaced_and_targeted_on_postgres() {
 		["1", "fr-FR", "Europe/Paris"],
 		"replaced, with no rotation"
 	);
+
 	enroll(
 		BOB,
 		"2".repeat(64),
@@ -1202,6 +1208,7 @@ async fn device_details_are_replaced_and_targeted_on_postgres() {
 	assert_eq!(status, 200, "{body}");
 
 	let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+
 	loop {
 		let (status, body) = post(
 			&service,

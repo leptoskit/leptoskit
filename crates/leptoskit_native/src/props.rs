@@ -120,6 +120,16 @@ impl serde::Serialize for NativeKind {
 }
 
 impl NativeKind {
+	/// Whether a person types text into the kind: `TextInput`,
+	/// `PasswordInput`, `NumberInput`, and `TextArea`.
+	#[must_use]
+	pub const fn is_text_field(self) -> bool {
+		matches!(
+			self,
+			Self::TextInput | Self::PasswordInput | Self::NumberInput | Self::TextArea
+		)
+	}
+
 	/// The wire name of the kind, for serialization and tooling.
 	pub fn wire_name(self) -> &'static str {
 		match self {
@@ -427,6 +437,25 @@ pub struct NativeProps {
 	pub rare: Rare,
 }
 
+/// Where the caret goes in a text field the app writes `new` into while
+/// someone types in it: before the same text as it was, or as far along as
+/// the new text reaches.
+///
+/// A field that picks a suggestion puts its caret behind it, and one that
+/// groups the digits of a number keeps it at the digit being typed. The
+/// texts are slices of the units the platform counts its caret in.
+#[must_use]
+pub fn caret_in_new_text<T: PartialEq>(old: &[T], caret: usize, new: &[T]) -> usize {
+	let caret = caret.min(old.len());
+	let after = &old[caret..];
+
+	if new.ends_with(after) {
+		new.len() - after.len()
+	} else {
+		caret.min(new.len())
+	}
+}
+
 /// The props few widgets set, which [`NativeProps`] keeps in [`Rare`] and
 /// reaches by name through `Deref`: `props.checked` reads
 /// `props.rare.checked`.
@@ -588,6 +617,15 @@ pub struct RareProps {
 	/// rather than boxing the whole widget.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub border_widths: Option<BorderWidths>,
+	/// The space between a text widget's edges and its text: the padding and
+	/// borders of the element's own layout style, in layout units.
+	///
+	/// [`NativeSurface`](crate::NativeSurface) sets it on labels and text
+	/// fields as it resolves them, since a backend is given only the border
+	/// box. Setting it on an element has no effect. Percentage padding still
+	/// takes its space in layout but is left out here.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub content_insets: Option<leptoskit_yoga::Rect<f32>>,
 	/// Per-corner border radii (`rounded-t-*`, `rounded-tl-*`, …). Unset means
 	/// every corner uses [`corner_radius`](NativeProps::corner_radius).
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -673,9 +711,41 @@ pub struct RareProps {
 	/// The choices offered by a `Select` control, in display order.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub select_options: Option<Vec<SelectOption>>,
+	/// A short hint a desktop window shows while the pointer rests over the
+	/// widget, set by [`Element::tooltip`](crate::Element::tooltip).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub tooltip: Option<String>,
+	/// Why the backend reports the pointer entering and leaving this widget.
+	/// Unset, it reports nothing: see [`HoverTracking`].
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub tracks_hover: Option<HoverTracking>,
+	/// Whether the backend reports a secondary click on this widget as
+	/// [`NativeEvent::ContextMenu`], set by
+	/// [`Element::on_context_menu`](crate::Element::on_context_menu).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub tracks_context_menu: Option<bool>,
 	/// Platform-specific properties, keyed by name.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "BTreeMap::is_empty"))]
 	pub extra: BTreeMap<String, PropValue>,
+}
+
+/// Why a widget wants to know that the pointer rests over it.
+///
+/// Reports cost a crossing each, so a backend sends them only for widgets
+/// that carry this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+	feature = "serde",
+	derive(serde::Serialize, serde::Deserialize),
+	serde(rename_all = "snake_case")
+)]
+pub enum HoverTracking {
+	/// Its classes use `hover:`. The surface restyles it, and the app is not
+	/// told.
+	Style,
+	/// The app handles [`Element::on_hover`](crate::Element::on_hover), and
+	/// the surface restyles it too when its classes use `hover:`.
+	Handler,
 }
 
 /// One choice in a [`Select`](crate::components::Select) control.
@@ -771,6 +841,7 @@ impl RareProps {
 		running: None,
 		drawing: None,
 		border_widths: None,
+		content_insets: None,
 		corner_radii: None,
 		box_shadow: None,
 		z_index: None,
@@ -786,6 +857,9 @@ impl RareProps {
 		motion: None,
 		appearance: None,
 		select_options: None,
+		tooltip: None,
+		tracks_hover: None,
+		tracks_context_menu: None,
 		extra: BTreeMap::new(),
 	};
 }
@@ -921,6 +995,7 @@ impl fmt::Debug for Rare {
 			.field("running", &rare.running)
 			.field("drawing", &rare.drawing)
 			.field("border_widths", &rare.border_widths)
+			.field("content_insets", &rare.content_insets)
 			.field("corner_radii", &rare.corner_radii)
 			.field("box_shadow", &rare.box_shadow)
 			.field("z_index", &rare.z_index)
@@ -936,6 +1011,9 @@ impl fmt::Debug for Rare {
 			.field("motion", &rare.motion)
 			.field("appearance", &rare.appearance)
 			.field("select_options", &rare.select_options)
+			.field("tooltip", &rare.tooltip)
+			.field("tracks_hover", &rare.tracks_hover)
+			.field("tracks_context_menu", &rare.tracks_context_menu)
 			.field("extra", &rare.extra)
 			.finish()
 	}
@@ -1187,6 +1265,16 @@ impl ButtonType {
 }
 
 impl NativeProps {
+	/// What a screen reader says of a text: the app's label for it, or else
+	/// what it shows.
+	#[must_use]
+	pub fn spoken_text(&self) -> Option<&str> {
+		self.accessibility_label
+			.as_deref()
+			.or(self.text.as_deref())
+			.filter(|words| !words.is_empty())
+	}
+
 	/// The key in [`extra`](RareProps::extra) that holds accepted file MIME
 	/// types or extensions for a `FileInput` (e.g. `".png,.jpg,image/*"`).
 	pub const ACCEPT: &'static str = "accept";
@@ -1219,6 +1307,10 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that marks a `Checkbox` as mixed /
 	/// indeterminate.
 	pub const INDETERMINATE: &'static str = "indeterminate";
+	/// The key in [`extra`](RareProps::extra) that holds the language of an
+	/// element and everything inside it, set by
+	/// [`Element::language`](crate::Element::language).
+	pub const LANGUAGE: &'static str = "lang";
 	/// The key in [`extra`](RareProps::extra) that holds link relation tokens
 	/// (`rel="..."`) set by [`Element::rel`](crate::Element::rel).
 	pub const LINK_REL: &'static str = "link_rel";
@@ -1230,6 +1322,9 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that holds a date, time, or numeric
 	/// field's minimum value, set by [`Element::min`](crate::Element::min).
 	pub const MIN: &'static str = "min";
+	/// The key in [`extra`](RareProps::extra) that holds what a screen reader
+	/// without a word for it calls a mixed state.
+	pub const MIXED_LABEL: &'static str = "mixed_label";
 	/// The key in [`extra`](RareProps::extra) that marks a `Select` or file
 	/// input as allowing multiple selections.
 	pub const MULTIPLE: &'static str = "multiple";
@@ -1245,6 +1340,9 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that holds the sanitized HTML
 	/// fragment of a [`RichText`](crate::components::RichText) element.
 	pub const RICH_HTML: &'static str = "rich_html";
+	/// The key in [`extra`](RareProps::extra) that holds the app's word for the
+	/// element's role, for a screen reader without one.
+	pub const ROLE_LABEL: &'static str = "role_label";
 	/// The key in [`extra`](RareProps::extra) that holds a numeric or date/time
 	/// field's step increment (such as `"0.5"`, `"1"`, or `"any"`).
 	pub const STEP: &'static str = "step";
@@ -1284,6 +1382,22 @@ impl NativeProps {
 			text: Some(content.into()),
 			..Self::default()
 		}
+	}
+
+	/// The text the app gives a text field, or `None` for a field that
+	/// belongs to the person typing in it.
+	#[must_use]
+	pub fn field_text(&self) -> Option<&str> {
+		self.value.as_deref().or(self.text.as_deref())
+	}
+
+	/// What a backend writes into a text field when these props replace
+	/// `before`: the app's text, or nothing where the app had a text and
+	/// takes it away. `None` leaves what the person typed.
+	#[must_use]
+	pub fn field_text_after(&self, before: &Self) -> Option<&str> {
+		self.field_text()
+			.or_else(|| before.field_text().map(|_| ""))
 	}
 
 	/// The link target set by [`Element::href`](crate::Element::href), when
@@ -1337,6 +1451,24 @@ impl NativeProps {
 				}
 				_ => None,
 			},
+
+			_ => None,
+		}
+	}
+
+	/// The language tag set by [`Element::language`](crate::Element::language),
+	/// when it is made of letters, digits and hyphens as language tags are.
+	#[must_use]
+	pub fn language(&self) -> Option<&str> {
+		match self.extra.get(Self::LANGUAGE) {
+			Some(PropValue::Str(tag))
+				if !tag.is_empty()
+					&& tag
+						.bytes()
+						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') =>
+			{
+				Some(tag)
+			}
 
 			_ => None,
 		}
@@ -1625,6 +1757,13 @@ impl NativeProps {
 			})
 	}
 
+	/// Whether the element runs from right to left: its rows, its text, and
+	/// the way a slider or a progress bar fills.
+	#[must_use]
+	pub fn is_rtl(&self) -> bool {
+		self.direction.is_some_and(Direction::is_rtl)
+	}
+
 	/// The font these props measure and draw text with, resolving unset
 	/// fields to their defaults.
 	///
@@ -1639,7 +1778,7 @@ impl NativeProps {
 			font_size: self.font_size.unwrap_or(TextStyle::DEFAULT_FONT_SIZE),
 			font_weight,
 			text_align: self.text_align.unwrap_or_default(),
-			direction: self.direction.unwrap_or_default(),
+			direction: self.direction.unwrap_or_default().resolve(Direction::Ltr),
 			line_height: self.line_height.and_then(|line_height| {
 				line_height.points(self.font_size.unwrap_or(TextStyle::DEFAULT_FONT_SIZE))
 			}),
@@ -1869,14 +2008,15 @@ impl BoxShadow {
 }
 
 /// Where a scroll view's content is scrolled to: the content point at the
-/// view's top-left corner, in layout units.
+/// view's top corner where a line starts, in layout units. That is the left
+/// corner, or the right one in a right-to-left language.
 ///
 /// Platforms keep the offset inside the scrollable range, so a target past
 /// the end stops at the end.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ScrollOffset {
-	/// The horizontal offset.
+	/// The horizontal offset, from where a line starts.
 	pub x: f32,
 	/// The vertical offset.
 	pub y: f32,
@@ -2670,7 +2810,7 @@ pub struct GestureCallbackEvent {
 /// character (`"p"`, `"P"`, `"/"`), and the others are `"Enter"`,
 /// `"Escape"`, `"Tab"`, `"Backspace"`, `"Delete"`, `"ArrowUp"`,
 /// `"ArrowDown"`, `"ArrowLeft"`, `"ArrowRight"`, `"Home"`, `"End"`,
-/// `"PageUp"`, and `"PageDown"`.
+/// `"PageUp"`, `"PageDown"`, and `"F1"` to `"F12"`.
 ///
 /// A shortcut that should follow the platform asks [`KeyPress::is_primary`]:
 /// ⌘ on Apple platforms and control everywhere else.
@@ -2762,8 +2902,8 @@ impl KeyPress {
 	/// assert!(!saves(&KeyPress::new("Enter").ctrl().meta()));
 	/// ```
 	///
-	/// A terminal never hears ⌘, so a terminal app checks
-	/// [`ctrl`](KeyPress::ctrl) instead.
+	/// A terminal never hears ⌘, so in a terminal app control is the
+	/// modifier on a Mac too.
 	#[must_use]
 	pub fn is_primary(&self) -> bool {
 		if primary_is_command() {
@@ -2782,13 +2922,40 @@ pub fn register_primary_is_command_hook(hook: fn() -> bool) {
 	let _ = PRIMARY_IS_COMMAND_HOOK.set(hook);
 }
 
-/// Whether shortcuts on this device use ⌘ rather than control.
-fn primary_is_command() -> bool {
+/// Whether shortcuts on this device use ⌘ rather than control, as
+/// [`KeyPress::is_primary`] asks.
+#[must_use]
+pub fn primary_is_command() -> bool {
 	if let Some(hook) = PRIMARY_IS_COMMAND_HOOK.get() {
 		return hook();
 	}
 
-	cfg!(target_vendor = "apple")
+	cfg!(target_vendor = "apple") || HOST_USES_COMMAND.get()
+}
+
+thread_local! {
+	/// Whether the host of this WebAssembly app uses ⌘. The app is the same
+	/// everywhere, so the host says so with each key.
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static HOST_USES_COMMAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Reads the [`KeyPress`] a host sent as JSON, and whether that host uses ⌘.
+#[cfg(feature = "guest")]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn key_from_host(payload: &[u8]) -> Option<KeyPress> {
+	#[derive(serde::Deserialize)]
+	struct Sent {
+		#[serde(default)]
+		command: bool,
+		#[serde(flatten)]
+		press: KeyPress,
+	}
+
+	let Sent { command, press } = serde_json::from_slice(payload).ok()?;
+	HOST_USES_COMMAND.set(command);
+
+	Some(press)
 }
 
 /// Whether a browser's `navigator.platform` names an Apple device.

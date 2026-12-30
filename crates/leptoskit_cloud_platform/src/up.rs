@@ -17,7 +17,7 @@
 //!    `10-*` → `20-charts` (wait CRDs) → `21-http` (wait KEDA HTTP) → `30-*`
 //!    (wait CNPG + wildcard cert) → `40-tunnel` → `50-control-plane` (wait
 //!    migration + rollout) → `60-workers` (wait worker Deployment/StatefulSet
-//!    rollouts).
+//!    rollouts) → `70-updates`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -52,6 +52,9 @@ pub struct UpOptions {
 	pub kubeconfig: Option<PathBuf>,
 	/// SSH user for node bootstrap (default `root`).
 	pub ssh_user: String,
+	/// The declaration as its author wrote it: a cluster with `[updates]`
+	/// keeps it.
+	pub declaration: String,
 }
 
 /// Execution boundary for external CLI tools (`tofu`, `ssh`, `scp`, `kubectl`).
@@ -133,7 +136,7 @@ impl CommandRunner for DryRunRunner {
 }
 
 /// Strict phase ordering for `kubectl apply` and intervening readiness gates.
-const APPLY_PHASES: &[&str] = &[
+pub(crate) const APPLY_PHASES: &[&str] = &[
 	"00-namespaces",
 	"01-secrets",
 	"10-runtime",
@@ -147,6 +150,7 @@ const APPLY_PHASES: &[&str] = &[
 	"40-tunnel",
 	"50-control-plane",
 	"60-workers",
+	"70-updates",
 ];
 
 /// Executes the full idempotent `up` workflow and returns a human-readable
@@ -170,7 +174,8 @@ pub fn execute(
 
 	// 1. Phase-one generation: OpenTofu + Kubernetes manifests.
 	let mut phase1 = crate::tofu::generate(config)?;
-	let addon_files = crate::addons::generate(config)?;
+	let mut addon_files = crate::addons::generate(config)?;
+	addon_files.extend(crate::addons::declarations(config, &options.declaration)?);
 	phase1.extend(addon_files.clone());
 	crate::cli::write_generated_files(&options.out, "generate", &phase1)?;
 	writeln!(transcript, "phase 1: generated {} files", phase1.len())?;
@@ -410,7 +415,85 @@ fn worker_workload_kind(replicas: Option<u16>) -> &'static str {
 	}
 }
 
-fn wait_after_phase(
+/// Waits for something a chart makes: `kubectl wait` and `rollout status` fail
+/// at once for what isn't there yet.
+fn wait_until_made(
+	runner: &mut dyn CommandRunner,
+	kubeconfig: Option<&Path>,
+	namespace: &str,
+	object: &str,
+) -> Result<(), PlatformError> {
+	kubectl(
+		runner,
+		kubeconfig,
+		&[
+			"-n".into(),
+			namespace.into(),
+			"wait".into(),
+			"--for=create".into(),
+			object.into(),
+			"--timeout=600s".into(),
+		],
+	)?;
+	Ok(())
+}
+
+/// Has the pooler answer with the server's current certificate, without a
+/// restart, once that one is good for the pooler's own name.
+///
+/// `CloudNativePG` doesn't tell a `Pooler` that the server's certificate is
+/// another one: the pooler finds out when its own object changes, or up to ten
+/// hours later. Until then apps refuse it for the name it doesn't have.
+fn reload_pooler(
+	runner: &mut dyn CommandRunner,
+	kubeconfig: Option<&Path>,
+	cluster: &str,
+) -> Result<(), PlatformError> {
+	let pooler = format!("{cluster}-pooler-rw");
+
+	kubectl(
+		runner,
+		kubeconfig,
+		&[
+			"-n".into(),
+			"database".into(),
+			"wait".into(),
+			format!(
+				"--for=jsonpath={{.status.certificates.serverAltDNSNames[?(@==\"{pooler}\")]}}={pooler}"
+			),
+			format!("cluster/{cluster}"),
+			"--timeout=300s".into(),
+		],
+	)?;
+	let certificate = kubectl(
+		runner,
+		kubeconfig,
+		&[
+			"-n".into(),
+			"database".into(),
+			"get".into(),
+			format!("secret/{cluster}-server"),
+			"-o".into(),
+			"jsonpath={.metadata.resourceVersion}".into(),
+		],
+	)?;
+	kubectl(
+		runner,
+		kubeconfig,
+		&[
+			"-n".into(),
+			"database".into(),
+			"annotate".into(),
+			format!("pooler/{pooler}"),
+			format!("leptoskit.dev/server-certificate={}", certificate.trim()),
+			"--overwrite".into(),
+		],
+	)?;
+
+	Ok(())
+}
+
+pub(crate) fn wait_after_phase(
 	runner: &mut dyn CommandRunner,
 	kubeconfig: Option<&Path>,
 	config: &PlatformConfig,
@@ -425,6 +508,7 @@ fn wait_after_phase(
 				"crd/scaledobjects.keda.sh",
 				"crd/certificates.cert-manager.io",
 			] {
+				wait_until_made(runner, kubeconfig, "", crd)?;
 				kubectl(
 					runner,
 					kubeconfig,
@@ -438,6 +522,12 @@ fn wait_after_phase(
 			}
 		}
 		"21-http" => {
+			wait_until_made(
+				runner,
+				kubeconfig,
+				"keda",
+				"deployment/keda-add-ons-http-interceptor",
+			)?;
 			kubectl(
 				runner,
 				kubeconfig,
@@ -471,6 +561,10 @@ fn wait_after_phase(
 						"--timeout=600s".into(),
 					],
 				)?;
+
+				if config.postgres.pooler.enabled {
+					reload_pooler(runner, kubeconfig, &cluster_name)?;
+				}
 			}
 		}
 		"50-control-plane" => {
@@ -486,18 +580,21 @@ fn wait_after_phase(
 					"--timeout=300s".into(),
 				],
 			)?;
-			kubectl(
-				runner,
-				kubeconfig,
-				&[
-					"-n".into(),
-					"leptoskit-cloud-control".into(),
-					"rollout".into(),
-					"status".into(),
-					"deployment/control".into(),
-					"--timeout=300s".into(),
-				],
-			)?;
+
+			for deployment in ["deployment/control", "deployment/relay"] {
+				kubectl(
+					runner,
+					kubeconfig,
+					&[
+						"-n".into(),
+						"leptoskit-cloud-control".into(),
+						"rollout".into(),
+						"status".into(),
+						deployment.into(),
+						"--timeout=300s".into(),
+					],
+				)?;
+			}
 		}
 		"60-workers" => {
 			let cluster_kind = worker_workload_kind(config.scaling.cluster_worker_replicas);
@@ -558,6 +655,7 @@ mod tests {
 			skip_apply: false,
 			kubeconfig: Some(PathBuf::from("/tmp/k3s.yaml")),
 			ssh_user: "root".into(),
+			declaration: String::new(),
 		};
 
 		let transcript = execute(&config, &options, &mut runner).unwrap();
@@ -619,7 +717,11 @@ mod tests {
 		assert!(pos("keda-add-ons-http-interceptor") < pos("30-database-"));
 		assert!(pos("30-database-") < pos("cluster/shared"));
 
-		assert!(pos("cluster/shared") < pos("40-tunnel-"));
+		// The pooler hears of the certificate once that has the pooler's name.
+		assert!(pos("cluster/shared") < pos("serverAltDNSNames"));
+		assert!(pos("serverAltDNSNames") < pos("get secret/shared-server"));
+		assert!(pos("get secret/shared-server") < pos("annotate pooler/shared-pooler-rw"));
+		assert!(pos("annotate pooler/shared-pooler-rw") < pos("40-tunnel-"));
 	}
 
 	#[test]
@@ -636,6 +738,7 @@ mod tests {
 			skip_apply: false,
 			kubeconfig: None,
 			ssh_user: "root".into(),
+			declaration: String::new(),
 		};
 
 		execute(&config, &options, &mut runner).unwrap();
@@ -724,6 +827,7 @@ mod tests {
 			skip_apply: true,
 			kubeconfig: None,
 			ssh_user: "root".into(),
+			declaration: String::new(),
 		};
 
 		let transcript = execute(&config, &options, &mut runner).unwrap();
@@ -761,6 +865,7 @@ mod tests {
 			skip_apply: true,
 			kubeconfig: None,
 			ssh_user: "root".into(),
+			declaration: String::new(),
 		};
 		let transcript = execute(&config, &options, &mut runner).unwrap();
 		assert_eq!(runner.commands.len(), 0);

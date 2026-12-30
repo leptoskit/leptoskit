@@ -491,6 +491,7 @@ async fn an_app_proves_itself_with_the_keys_its_document_names() {
 			] }),
 		);
 		let mut signed = document();
+
 		signed["token_endpoint_auth_method"] = json!("private_key_jwt");
 		signed["jwks_uri"] = json!(keys);
 		web.publish(PARTNER, &signed);

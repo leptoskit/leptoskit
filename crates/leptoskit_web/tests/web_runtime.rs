@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use leptoskit_native::Color;
 use leptoskit_native::EventOutcome;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::PathData;
 use leptoskit_native::Role;
+use leptoskit_native::TextSpan;
 use leptoskit_native::VectorPath;
 use leptoskit_native::ViewBox;
 use leptoskit_native::components::Button;
@@ -23,9 +25,12 @@ use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::Vector;
 use leptoskit_native::components::View;
+use leptoskit_native::reactive::For;
+use leptoskit_native::reactive::Show;
 use leptoskit_native::remember::remember;
 use leptoskit_reactive::Get as _;
 use leptoskit_reactive::GetUntracked as _;
+use leptoskit_reactive::Memo;
 use leptoskit_reactive::Owner;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set as _;
@@ -181,6 +186,139 @@ fn memory_dom_reactive_updates_preserve_nodes_and_remember_state() {
 	assert_eq!(dom.stats().commits, commits_before);
 }
 
+/// `Show` and `For` update without the screen around them, and the screen is
+/// built again without them. Neither loses what was remembered inside.
+#[test]
+fn a_part_of_the_screen_keeps_what_it_remembers() {
+	let owner = Owner::new();
+	let (screen, part, rows) = owner.with(|| {
+		(
+			RwSignal::new(1_u32),
+			RwSignal::new(1_u32),
+			RwSignal::new(vec!["a", "b"]),
+		)
+	});
+	let count = || {
+		let builds = remember(|| 0_u32);
+		builds.set(builds.get_untracked() + 1);
+		builds.get_untracked()
+	};
+	let dom = MemoryDom::new();
+	let handle = dom.mount_element(move || {
+		View()
+			.child(Text(format!("screen {}", screen.get())))
+			.child(Show(
+				move || part.get() > 0,
+				move || Text(format!("part {} built {}", part.get(), count())),
+			))
+			.child(For(
+				move || rows.get(),
+				|row| *row,
+				move |row| Text(format!("row {row} built {}", count())),
+			))
+	});
+	let shows = |texts: &[&str]| {
+		let html = dom.to_html();
+		for text in texts {
+			assert!(html.contains(text), "{text} in {html}");
+		}
+	};
+	shows(&["part 1 built 1", "row a built 1", "row b built 1"]);
+	part.set(2);
+	shows(&["part 2 built 2", "row a built 1"]);
+	screen.set(2);
+	shows(&[
+		"screen 2",
+		"part 2 built 3",
+		"row a built 2",
+		"row b built 2",
+	]);
+	// A row takes its value with it, and a new one starts its own.
+	rows.set(vec!["c", "b"]);
+	shows(&["row c built 1", "row b built 3"]);
+	rows.set(vec!["b", "a"]);
+	shows(&["row b built 4", "row a built 1"]);
+	part.set(0);
+	part.set(3);
+	shows(&["part 3 built 1"]);
+	handle.dispose();
+}
+
+/// The screen and each of its parts render under an effect of their own, which
+/// disposes what it made before it runs again. What a remembered value was made
+/// from stays with the value.
+#[test]
+fn what_a_remembered_value_is_made_from_survives_rebuilds() {
+	let owner = Owner::new();
+	let (screen, part, price) =
+		owner.with(|| (RwSignal::new(1_u32), RwSignal::new(1_u32), RwSignal::new(5)));
+
+	let total = move || remember(move || Memo::new(move |_| price.get() * 2)).get();
+	let dom = MemoryDom::new();
+	let handle = dom.mount_element(move || {
+		let total_here = total();
+		View()
+			.child(Text(format!(
+				"screen {} {}",
+				screen.get(),
+				total_here.get()
+			)))
+			.child(Show(
+				move || part.get() > 0,
+				move || Text(format!("part {} {}", part.get(), total().get())),
+			))
+	});
+
+	let shows = |texts: [&str; 2]| {
+		let html = dom.to_html();
+
+		for text in texts {
+			assert!(html.contains(text), "{text} in {html}");
+		}
+	};
+	shows(["screen 1 10", "part 1 10"]);
+
+	part.set(2);
+	part.set(3);
+	shows(["screen 1 10", "part 3 10"]);
+
+	screen.set(2);
+	screen.set(3);
+	shows(["screen 3 10", "part 3 10"]);
+
+	price.set(6);
+	shows(["screen 3 12", "part 3 12"]);
+	handle.dispose();
+}
+
+/// An app that hydrates makes its state in the first build, under a root of its
+/// own, and its later builds only read it. A focus request kept there is still
+/// good after the screen is built again.
+#[test]
+fn a_focus_request_made_in_an_apps_own_root_survives_rebuilds() {
+	let owner = Owner::new();
+	let count = owner.with(|| RwSignal::new(1_u32));
+	let dom = MemoryDom::new();
+	let root = std::sync::OnceLock::new();
+	let handle = dom.mount_element(move || {
+		let (root, field) = root.get_or_init(|| {
+			let root = Owner::new_root(None);
+			let field = root.with(FocusRequest::new);
+			(root, field)
+		});
+		root.with(|| {
+			View()
+				.child(Text(format!("count {}", count.get())))
+				.child(TextInput().aria_label("Email").focus_on(field))
+		})
+	});
+	count.set(2);
+	count.set(3);
+	let html = dom.to_html();
+	assert!(html.contains("count 3"), "{html}");
+	handle.dispose();
+}
+
 #[test]
 fn keyed_reconciliation_reuses_nodes_and_minimizes_moves() {
 	let owner = Owner::new();
@@ -308,6 +446,61 @@ fn controlled_inputs_event_bubbling_and_disabled_guards() {
 	dom.dispatch_toggle(checkbox, true);
 	assert!(checked.get_untracked());
 	assert_eq!(dom.node_prop(checkbox, "checked").as_deref(), Some("true"));
+}
+
+#[test]
+fn a_field_without_a_value_keeps_what_the_person_typed() {
+	let owner = Owner::new();
+	let heard = owner.with(|| RwSignal::new(String::new()));
+	let shown = owner.with(|| RwSignal::new(None::<String>));
+	let dom = MemoryDom::new();
+	let _handle = dom.mount_element(move || {
+		let field = TextInput()
+			.test_id("name")
+			.aria_label("Name")
+			.placeholder(format!("{} letters", heard.get().len()))
+			.on_change(move |next| heard.set(next.to_owned()));
+
+		match shown.get() {
+			Some(value) => field.value(value),
+			None => field,
+		}
+	});
+	let input = dom.find_by_testid("name").unwrap();
+	assert_eq!(dom.node_attr(input, "value"), None);
+
+	dom.dispatch_input(input, "hi");
+	assert_eq!(heard.get_untracked(), "hi");
+	assert_eq!(
+		dom.node_attr(input, "placeholder").as_deref(),
+		Some("2 letters")
+	);
+	assert_eq!(dom.node_prop(input, "value").as_deref(), Some("hi"));
+
+	// The app's own value replaces it, and taking that away empties the field.
+	shown.set(Some("Ada".to_owned()));
+	assert_eq!(dom.node_prop(input, "value").as_deref(), Some("Ada"));
+	shown.set(None);
+	assert_eq!(
+		dom.node_prop(input, "value").unwrap_or_default(),
+		String::new()
+	);
+}
+
+#[test]
+fn a_page_is_in_the_language_of_its_outermost_element() {
+	let options = SsrOptions::new(ShellOptions::new("demo_app").lang("en-GB"));
+	let page = |node: HtmlNode| render_document_sync(&options, || {}, || node).html;
+
+	assert!(
+		page(View().language("ar").child(Text("مرحبا")).into())
+			.starts_with("<!DOCTYPE html><html lang=\"ar\"")
+	);
+	// Words in another language do not speak for the page.
+	let quote = View()
+		.child(Text("Her motto:"))
+		.child(Text("Per aspera").language("la"));
+	assert!(page(quote.into()).starts_with("<!DOCTYPE html><html lang=\"en-GB\""));
 }
 
 #[test]
@@ -976,6 +1169,33 @@ fn fine_grained_bindings_update_dom_in_place_without_screen_rebuild() {
 	assert_eq!(dom.stats().text_updates, updates_before);
 }
 
+/// A run that turns bold gets a class and its rule, and one that turns plain
+/// again loses the class.
+#[test]
+fn a_run_changes_its_style_in_place() {
+	let bold = Owner::new().with(|| RwSignal::new(false));
+	let dom = MemoryDom::new();
+	let handle = dom.mount_element(move || {
+		let run = TextSpan::new("total");
+		let run = if bold.get() { run.bold() } else { run };
+		View().child(Text("").spans([TextSpan::new("The "), run]))
+	});
+	let plain = "<span>The </span><span>total</span>";
+	assert!(dom.to_html().contains(plain), "{}", dom.to_html());
+
+	bold.set(true);
+	let html = dom.to_html();
+	assert!(!html.contains(" style="), "{html}");
+	let (before, _) = html.split_once("\">total<").expect("a styled run");
+	let (_, class) = before.rsplit_once("class=\"").expect("a class");
+	let rule = format!(".{class}{{font-weight:700;}}");
+	assert!(dom.stylesheet().contains(&rule), "{rule} in {html}");
+
+	bold.set(false);
+	assert!(dom.to_html().contains(plain), "{}", dom.to_html());
+	handle.dispose();
+}
+
 #[test]
 fn fine_grained_bindings_outperform_full_tree_rebuilds() {
 	let owner = Owner::new();
@@ -1365,11 +1585,19 @@ fn parse_hydration_payload_matches_serde_json_for_escapes_and_unicode() {
 	let surrogate = parse_hydration_payload(r#" { "7" : "hi \uD83D\uDE80" } "#);
 	assert_eq!(surrogate.get(&7).map(String::as_str), Some("hi 🚀"));
 
+	// Raw JSON values (objects, arrays, numbers, booleans, null) decode verbatim.
+	let raw = parse_hydration_payload(r#"{"1":123,"2":{"ok":true},"3":[1,null]}"#);
+	assert_eq!(raw.get(&1).map(String::as_str), Some("123"));
+	assert_eq!(raw.get(&2).map(String::as_str), Some(r#"{"ok":true}"#));
+	assert_eq!(raw.get(&3).map(String::as_str), Some("[1,null]"));
+
 	// Empty and malformed inputs fall back to empty map without panicking.
 	assert!(parse_hydration_payload("{}").is_empty());
 	assert!(parse_hydration_payload("not json").is_empty());
 	assert!(parse_hydration_payload(r#"{"bad":"key"}"#).is_empty());
-	assert!(parse_hydration_payload(r#"{"1":123}"#).is_empty());
+	assert!(parse_hydration_payload(r#"{"1":tru}"#).is_empty());
+	assert!(parse_hydration_payload(r#"{"1":01}"#).is_empty());
+	assert!(parse_hydration_payload(r#"{"1":}"#).is_empty());
 }
 
 #[test]
@@ -1388,4 +1616,87 @@ fn shell_options_links_static_tailwind_stylesheet_when_enabled() {
 		with.contains(r#"<link rel="stylesheet" href="/assets/pkg/leptoskit-tailwind.css">"#),
 		"{with}"
 	);
+}
+
+/// A folder of the test's own, removed when the test ends.
+struct SiteRoot(std::path::PathBuf);
+
+impl SiteRoot {
+	fn new(name: &str) -> Self {
+		let path = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+		std::fs::create_dir_all(&path).expect("the site root");
+		Self(path)
+	}
+
+	fn write_head(&self, html: &str) -> std::path::PathBuf {
+		let path = self.0.join("leptoskit-head.html");
+		std::fs::write(&path, html).expect("the fragment");
+		path
+	}
+}
+
+impl Drop for SiteRoot {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_dir_all(&self.0);
+	}
+}
+
+#[test]
+fn documents_start_with_the_theme_the_build_wrote() {
+	let site = SiteRoot::new("leptoskit-theme-head");
+	let file = site.write_head(
+		"<link rel=\"preload\" href=\"/assets/hand.ttf\" as=\"font\" \
+		 /><style>:root{--brand:#e4572e;}</style><script>document.fonts</script>",
+	);
+	let render = |options: &SsrOptions| {
+		render_document_sync(
+			options,
+			|| {},
+			|| {
+				if let Some(meta) = MetaContext::current() {
+					meta.add_head_node(html::style().raw_html(RawHtml::trusted("body{margin:0}")));
+				}
+				html::main().text("Hello").into()
+			},
+		)
+		.html
+	};
+
+	let options = SsrOptions::new(ShellOptions::new("demo").theme_head_file(&file));
+	let html = render(&options);
+	let theme = html
+		.find("<style>:root{--brand:#e4572e;}</style>")
+		.unwrap_or_else(|| panic!("the theme is not in {html}"));
+	assert!(html.contains("href=\"/assets/hand.ttf\""), "{html}");
+	assert!(
+		theme < html.find("body{margin:0}").expect("the app's own style"),
+		"the app's styles come later, so they can override the theme: {html}"
+	);
+	assert!(theme < html.find("</head>").expect("a head"), "{html}");
+
+	// A policy that only allows what has a nonce allows these.
+	let strict = SsrOptions::new(
+		ShellOptions::new("demo")
+			.theme_head_file(&file)
+			.csp_nonce("n0nce"),
+	);
+	let html = render(&strict);
+	assert!(
+		html.contains(
+			"<style nonce=\"n0nce\">:root{--brand:#e4572e;}</style><script \
+			 nonce=\"n0nce\">document.fonts</script>"
+		),
+		"{html}"
+	);
+
+	// `leptoskit dev` writes the file again on a `[theme]` edit, and the
+	// server that is already running serves the new one.
+	site.write_head("<style>:root{--brand:rebeccapurple;}</style>");
+	let html = render(&options);
+	assert!(html.contains("--brand:rebeccapurple;"), "{html}");
+	assert!(!html.contains("#e4572e"), "{html}");
+
+	// An app that drops its theme has no file, and that is not an error.
+	std::fs::remove_file(&file).expect("the fragment");
+	assert!(!render(&options).contains("--brand"));
 }

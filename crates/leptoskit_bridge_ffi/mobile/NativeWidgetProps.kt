@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -20,7 +21,6 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
-import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.CompoundButton
@@ -48,6 +48,13 @@ internal class NativeWidgetProps(
     /** The text style each label last received. */
     private val textStyles = WeakHashMap<TextView, TextStyle>()
     private val keyListeners = WeakHashMap<EditText, android.text.method.KeyListener?>()
+    val accessibility = NativeAccessibility()
+
+    /** The widget with input focus that the app has turned off. It stays on until focus has gone somewhere else. */
+    var turnedOff: View? = null
+
+    /** The padding each field's theme gave it, kept while the app sets its own. */
+    private val themePadding = WeakHashMap<TextView, Rect>()
 
     /**
      * Apply shared visual state before control-specific text and image state.
@@ -55,10 +62,14 @@ internal class NativeWidgetProps(
      * Each property is set only when it changes: a new or reused view
      * already holds most values, and every Android setter invalidates or
      * re-lays out the view, which added up across a screen of views.
+     *
+     * [keepsText] leaves a text field's words alone, while the guest has yet
+     * to answer newer ones than its value.
      */
     fun apply(
         widget: View,
         props: WidgetProps,
+        keepsText: Boolean = false,
     ) {
         val description = props.accessibilityLabel
 
@@ -69,7 +80,14 @@ internal class NativeWidgetProps(
         }
         val enabled = props.enabled ?: true
 
-        if (widget.isEnabled != enabled) widget.isEnabled = enabled
+        if (!enabled && widget.isEnabled && widget.isFocused) {
+            turnedOff?.takeIf { it !== widget }?.isEnabled = false
+            turnedOff = widget
+        } else {
+            if (widget === turnedOff) turnedOff = null
+
+            if (widget.isEnabled != enabled) widget.isEnabled = enabled
+        }
         val visibility = if (props.hidden == true) View.INVISIBLE else View.VISIBLE
 
         if (widget.visibility != visibility) widget.visibility = visibility
@@ -101,9 +119,9 @@ internal class NativeWidgetProps(
             widget.foreground = if (painted) null else widget.ripple
         }
 
-        if (widget is TextView) applyText(widget, props)
+        if (widget is TextView) applyText(widget, props, keepsText)
         applyControl(widget, props)
-        applyAria(widget, props)
+        accessibility.apply(widget, props)
 
         if (widget is NativeRiveImage) {
             widget.scaleType = ImageView.ScaleType.FIT_CENTER
@@ -120,74 +138,6 @@ internal class NativeWidgetProps(
         if (widget is NativeVectorView) applyVector(widget, props)
     }
 
-    /** Maps WAI-ARIA roles, states, live regions, and hints to Android accessibility APIs. */
-    private fun applyAria(
-        widget: View,
-        props: WidgetProps,
-    ) {
-        val aria = props.aria ?: return
-        if (aria.hidden != null) {
-            widget.importantForAccessibility =
-                if (aria.hidden) {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                } else {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                }
-        }
-        when (aria.live) {
-            "polite" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            "assertive" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-            "off" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
-        }
-        val valueText = aria.valueText
-        if (valueText != null && android.os.Build.VERSION.SDK_INT >= 30) {
-            widget.stateDescription = valueText
-        }
-        val role = aria.role
-        val hasSelected = aria.selected != null
-        val selected = aria.selected == true
-        val checked = aria.checked
-        val invalid = aria.invalid
-        val desc = aria.description
-        val roleDesc = aria.roleDescription
-        val posInSet = aria.posInSet
-        val setSize = aria.setSize
-
-        if (role != null || hasSelected || checked != null || invalid != null || desc != null || roleDesc != null || posInSet != null) {
-            widget.accessibilityDelegate =
-                object : View.AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(
-                        host: View,
-                        info: AccessibilityNodeInfo,
-                    ) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        if (role == "heading" && android.os.Build.VERSION.SDK_INT >= 28) info.isHeading = true
-                        when (role) {
-                            "button" -> info.className = Button::class.java.name
-                            "checkbox" -> info.className = android.widget.CheckBox::class.java.name
-                            "radio" -> info.className = android.widget.RadioButton::class.java.name
-                            "switch" -> info.className = Switch::class.java.name
-                            "slider" -> info.className = android.widget.SeekBar::class.java.name
-                            "progressbar" -> info.className = ProgressBar::class.java.name
-                            "textbox", "searchbox" -> info.className = EditText::class.java.name
-                        }
-                        if (hasSelected) info.isSelected = selected
-                        if (checked != null) {
-                            info.isCheckable = true
-                            info.isChecked = checked == "true"
-                        }
-                        if (invalid != null && invalid != "false") info.isContentInvalid = true
-                        if (desc != null && android.os.Build.VERSION.SDK_INT >= 26) info.hintText = desc
-                        if (roleDesc != null) info.extras.putCharSequence("AccessibilityNodeInfo.roleDescription", roleDesc)
-                        if (posInSet != null && setSize != null) {
-                            info.collectionItemInfo =
-                                AccessibilityNodeInfo.CollectionItemInfo.obtain(posInSet - 1, 1, 0, 1, false, selected)
-                        }
-                    }
-                }
-        }
-    }
-
     private fun applyControl(
         widget: View,
         props: WidgetProps,
@@ -195,7 +145,9 @@ internal class NativeWidgetProps(
         val tint = ColorStateList.valueOf(props.color?.let(NativeWidgetColor::argb) ?: 0xff2563eb.toInt())
         when (widget) {
             is CompoundButton -> {
-                widget.isChecked = props.checked ?: false
+                val mixed = widget is NativeCheckBox && props.mixed
+                (widget as? NativeCheckBox)?.mixed = mixed
+                widget.isChecked = props.checked == true && !mixed
                 val dark =
                     widget.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
                         android.content.res.Configuration.UI_MODE_NIGHT_YES
@@ -203,7 +155,7 @@ internal class NativeWidgetProps(
                     ColorStateList(
                         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                         intArrayOf(tint.defaultColor, if (dark) 0xffbbbbbb.toInt() else 0xff616161.toInt()),
-                    )
+                    ).takeUnless { mixed } ?: tint
 
                 if (widget is Switch) {
                     widget.thumbTintList = checkedTint
@@ -211,6 +163,10 @@ internal class NativeWidgetProps(
                 } else {
                     widget.buttonTintList = checkedTint
                 }
+            }
+
+            is NativeColorButton -> {
+                widget.show(props.value)
             }
 
             is NativeSelectSpinner -> {
@@ -224,8 +180,9 @@ internal class NativeWidgetProps(
                     widget.step = slider.step
                     val value = slider.value
                     widget.progress = (((value - widget.minimum) / (widget.maximum - widget.minimum)) * widget.max).toInt()
+                    widget.keyProgressIncrement = widget.increment()
 
-                    if (android.os.Build.VERSION.SDK_INT >= 30) widget.stateDescription = value.toString()
+                    if (android.os.Build.VERSION.SDK_INT >= 30) widget.stateDescription = NativeSlider.words(value)
                 }
                 widget.progressTintList = tint
                 widget.thumbTintList = tint
@@ -402,11 +359,42 @@ internal class NativeWidgetProps(
             if (rest == null || rest.isNull("drawing")) null else NativeVectorDrawing.decode(rest.getJSONObject("drawing"))
     }
 
+    /**
+     * Keeps a label's or a field's text inside the app's padding: layout gives
+     * the view its border box, so the view leaves the space itself. A field
+     * without any keeps its theme's.
+     */
+    private fun applyInsets(
+        widget: TextView,
+        insets: ContentInsets?,
+    ) {
+        val current = Rect(widget.paddingLeft, widget.paddingTop, widget.paddingRight, widget.paddingBottom)
+        val padding =
+            if (insets != null) {
+                if (widget is EditText && widget !in themePadding) themePadding[widget] = current
+                val scale = density()
+                // Rounded down, so the text keeps every pixel it was measured for.
+                Rect(
+                    (insets.left * scale).toInt(),
+                    (insets.top * scale).toInt(),
+                    (insets.right * scale).toInt(),
+                    (insets.bottom * scale).toInt(),
+                )
+            } else if (widget is NativeLabel) {
+                Rect()
+            } else {
+                themePadding.remove(widget) ?: return
+            }
+
+        if (current != padding) widget.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+    }
+
     private fun applyText(
         widget: TextView,
         props: WidgetProps,
+        keepsText: Boolean,
     ) {
-        val value = textValue(widget, props)
+        val value = if (keepsText) widget.text.toString() else textValue(widget, props)
         val fontSize = (props.fontSize ?: DEFAULT_FONT_SIZE).toFloat()
         // Text fields keep their own single-line height.
         val lineHeight =
@@ -422,14 +410,18 @@ internal class NativeWidgetProps(
                 textStyles[widget]?.spans != spans
 
         if (retext) {
+            val cursor = if (widget is EditText && widget.isFocused) TextCursor.of(widget) else null
             widget.text =
                 if (spans != null) {
                     buildSpans(spans, lineHeight)
                 } else {
                     ExactLineHeightSpan.lined(value, lineHeight)
                 }
+
+            if (widget is EditText) cursor?.restore(widget) ?: widget.setSelection(widget.text.length)
         }
         NativeTextLayout.apply(widget)
+        applyInsets(widget, props.contentInsets)
         val hint = props.placeholder
 
         if (widget.hint?.toString() != hint) widget.hint = hint
@@ -440,7 +432,7 @@ internal class NativeWidgetProps(
         if (widget is EditText) {
             val secure = widget.inputType and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_PASSWORD
             if (!secure) {
-                val keyboard = props.keyboard ?: "text"
+                val keyboard = props.keyboard ?: if (widget is NativeNumberField) "any_number" else "text"
                 val capitalize = props.capitalize ?: "none"
                 val autocorrect = props.autocorrect ?: true
                 var inputType =
@@ -450,6 +442,9 @@ internal class NativeWidgetProps(
                         "url" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
                         "number" -> InputType.TYPE_CLASS_NUMBER
                         "decimal" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                        "any_number" -> NativeNumberField.INPUT_TYPE
+                        "date" -> InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE
+                        "time" -> InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
                         else -> InputType.TYPE_CLASS_TEXT
                     }
                 if (inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT) {
@@ -490,12 +485,14 @@ internal class NativeWidgetProps(
             }
 
             // What the return key is named. A text area's return key adds a
-            // line, so it names no action.
+            // line, so it names no action. Without a name from the app the
+            // renderer chooses, by whether another field follows.
             val ime =
                 if (widget is NativeTextArea) {
                     EditorInfo.IME_FLAG_NO_ENTER_ACTION
                 } else {
-                    when (props.submitLabel ?: "done") {
+                    when (props.submitLabel) {
+                        null -> widget.imeOptions
                         "go" -> EditorInfo.IME_ACTION_GO
                         "next" -> EditorInfo.IME_ACTION_NEXT
                         "search" -> EditorInfo.IME_ACTION_SEARCH
@@ -618,10 +615,28 @@ internal class NativeWidgetProps(
         } else if (BundledAsset.isAsset(source)) {
             widget.setImageBitmap(BundledAsset.bitmap(widget.context, source))
         } else {
-            val uri = android.net.Uri.parse(source)
-            require(uri.scheme == "file") { "Image requires a readable file URL: $source" }
-            widget.setImageURI(uri)
-            check(widget.drawable != null) { "Cannot load image: $source" }
+            applyLocalImage(widget, source)
+        }
+    }
+
+    /** Shows the picture that a `file://` or `android.resource://` URI or a file's own path names. */
+    private fun applyLocalImage(
+        widget: ImageView,
+        source: String,
+    ) {
+        val parsed = android.net.Uri.parse(source)
+        val uri =
+            when (parsed.scheme) {
+                null -> android.net.Uri.fromFile(java.io.File(source))
+                "file", "android.resource" -> parsed
+                else -> null
+            }
+        // A null URI on its own leaves a bitmap that was set directly.
+        widget.setImageDrawable(null)
+        widget.setImageURI(uri)
+
+        if (widget.drawable == null) {
+            BundledAsset.unreadable(widget.context, "Image $source is not a picture in a local file or resource")
         }
     }
 
@@ -635,6 +650,29 @@ internal class NativeWidgetProps(
 
     private companion object {
         const val DEFAULT_FONT_SIZE = 14.0
+    }
+}
+
+/**
+ * Where a person was typing when the app replaced the text. Android moves the
+ * cursor to the start of new text, so the next letter would go in front.
+ */
+internal class TextCursor private constructor(
+    private val offset: Int,
+    private val after: String,
+) {
+    /** Before the same text as it was, or as far along as the new text reaches. */
+    fun restore(field: EditText) {
+        val text = field.text
+        field.setSelection(if (text.endsWith(after)) text.length - after.length else minOf(offset, text.length))
+    }
+
+    companion object {
+        /** Null for a field without a cursor. */
+        fun of(field: EditText): TextCursor? {
+            val offset = field.selectionEnd
+            return if (offset < 0) null else TextCursor(offset, field.text.substring(offset))
+        }
     }
 }
 
@@ -1302,26 +1340,28 @@ internal object BundledAsset {
 
     fun isAsset(source: String): Boolean = source.startsWith(SCHEME)
 
-    /** The asset's path inside the APK, or an error when it would leave the assets folder. */
-    fun path(source: String): String {
+    /** The asset's path inside the APK, or null when it would leave the assets folder. */
+    private fun path(source: String): String? {
         val path = source.removePrefix(SCHEME)
-        require(
+        val inside =
             path.isNotEmpty() && '\\' !in path && '\u0000' !in path &&
-                path.split('/').none { it.isEmpty() || it == "." || it == ".." },
-        ) { "$source is not an asset path inside the app's assets folder" }
+                path.split('/').none { it.isEmpty() || it == "." || it == ".." }
 
-        return "assets/$path"
+        return "assets/$path".takeIf { inside }
     }
 
-    /**
-     * The decoded picture. A debuggable build stops on a missing asset; a release build logs it
-     * and shows nothing.
-     */
+    /** The decoded picture, or null for one that is [unreadable]. */
     fun bitmap(
         context: android.content.Context,
         source: String,
     ): android.graphics.Bitmap? {
         val path = path(source)
+
+        if (path == null) {
+            unreadable(context, "$source is not an asset path inside the app's assets folder")
+            return null
+        }
+
         val bitmap =
             try {
                 context.assets.open(path).use(android.graphics.BitmapFactory::decodeStream)
@@ -1330,12 +1370,22 @@ internal object BundledAsset {
             }
 
         if (bitmap == null) {
-            val message = "Image $source is not in the app, or is not a PNG, JPEG, or WebP (looked for $path in the APK's assets)"
-            val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-            check(!debuggable) { message }
-            NativeLog.error(NativeLog.RENDER, message)
+            unreadable(
+                context,
+                "Image $source is not in the app, or is not a PNG, JPEG, or WebP (looked for $path in the APK's assets)",
+            )
         }
 
         return bitmap
+    }
+
+    /** A debuggable build stops on a picture it cannot show; a release build logs it and shows nothing. */
+    fun unreadable(
+        context: android.content.Context,
+        message: String,
+    ) {
+        val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        check(!debuggable) { message }
+        NativeLog.error(NativeLog.RENDER, message)
     }
 }

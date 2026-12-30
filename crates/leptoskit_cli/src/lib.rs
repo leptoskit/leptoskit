@@ -27,6 +27,7 @@ pub mod budgets;
 pub mod build;
 pub mod cache;
 pub mod cargo_messages;
+
 pub mod cli;
 pub mod cloud;
 pub mod codepush;
@@ -43,9 +44,11 @@ pub mod devtools;
 pub mod doctor;
 pub mod extension;
 mod fonts;
+
 pub mod game;
 pub mod generate;
 mod git;
+mod github;
 
 pub mod infra;
 
@@ -57,6 +60,7 @@ pub mod lint;
 pub mod mcp;
 pub mod migrate;
 pub mod native;
+
 pub mod new_project;
 
 pub mod plugin_command;
@@ -64,8 +68,10 @@ pub mod publish;
 pub mod release;
 pub mod render;
 pub mod report;
+pub mod review;
 pub mod routes;
 pub mod rpc;
+
 pub mod s3;
 pub mod serve_cmd;
 pub mod server;
@@ -79,8 +85,10 @@ pub mod testing;
 mod theme;
 pub mod trace_store;
 pub mod ui;
+pub mod updater;
 pub mod verify;
 pub mod wasm;
+mod web_head;
 pub mod workspace;
 
 mod secrets;

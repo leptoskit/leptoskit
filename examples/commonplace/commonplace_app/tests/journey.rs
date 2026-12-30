@@ -109,8 +109,8 @@ async fn sign_in_start_a_project_clip_and_cite() {
 				.unwrap();
 			tester.tap(&Finder::text("Email me a code")).unwrap();
 			until(&mut tester, &Finder::label("Code")).await;
-			let code = mailbox.latest_to("ada@example.com").unwrap().subject;
-			let code = code.rsplit(' ').next().unwrap();
+			let mail = mailbox.latest_to("ada@example.com").unwrap();
+			let code = mail.code().unwrap();
 			tester.enter_text(&Finder::label("Code"), code).unwrap();
 			tester.tap(&Finder::text("Sign in")).unwrap();
 			until(&mut tester, &Finder::text("Your projects")).await;

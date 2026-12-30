@@ -31,7 +31,11 @@
 
 pub use imp::CAN_COPY;
 pub use imp::copy;
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+pub(crate) use imp::get;
 pub use imp::open;
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+pub(crate) use imp::post;
 pub use imp::reconnect;
 pub use imp::refresh_now;
 pub use imp::retry;
@@ -897,13 +901,15 @@ mod imp {
 		waited.forget();
 	}
 
-	async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
+	/// Asks for something, and reads the JSON it answers.
+	pub async fn get<T: DeserializeOwned>(url: &str) -> Result<T, String> {
 		let window = web_sys::window().ok_or("there is no window")?;
 		let text = finish(JsFuture::from(window.fetch_with_str(url)).await).await?;
 		serde_json::from_str(&text).map_err(|error| error.to_string())
 	}
 
-	async fn post<T: Serialize>(url: &str, body: &T) -> Result<(), String> {
+	/// Sends something as JSON.
+	pub async fn post<T: Serialize>(url: &str, body: &T) -> Result<(), String> {
 		let window = web_sys::window().ok_or("there is no window")?;
 		let headers = web_sys::Headers::new().map_err(describe)?;
 		headers

@@ -13,10 +13,13 @@
 
 use std::sync::Arc;
 use std::sync::Weak;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use leptoskit_reactive::graph::AnySource;
 use leptoskit_reactive::graph::AnySubscriber;
 use leptoskit_reactive::graph::ReactiveNode;
+use leptoskit_reactive::graph::SourceSet;
 use leptoskit_reactive::graph::Subscriber;
 use leptoskit_reactive::graph::ToAnySubscriber;
 use leptoskit_reactive::sync::Mutex;
@@ -30,26 +33,19 @@ thread_local! {
 }
 
 /// Node ids whose regions changed since the last settle, in the order they
-/// changed. A container is listed once per turn.
+/// changed. A region that has not run since is listed once.
 pub(super) fn drain_dirty() -> Vec<i64> {
 	DIRTY.with(|dirty| std::mem::take(&mut *dirty.borrow_mut()))
-}
-
-fn queue(id: i64) {
-	DIRTY.with(|dirty| {
-		let mut dirty = dirty.borrow_mut();
-
-		if !dirty.contains(&id) {
-			dirty.push(id);
-		}
-	});
 }
 
 /// The subscription for one region node.
 pub(super) struct RegionSlot {
 	id: i64,
 	render: crate::reactive::RegionRender,
-	sources: Mutex<Vec<AnySource>>,
+	/// Whether the region is listed in [`DIRTY`] since it last ran. The guest
+	/// has one thread; the flag is atomic because a subscriber must be `Sync`.
+	queued: AtomicBool,
+	sources: Mutex<SourceSet>,
 	this: AnySubscriber,
 }
 
@@ -64,7 +60,8 @@ impl RegionSlot {
 			Self {
 				id,
 				render: region.into_render(),
-				sources: Mutex::new(Vec::new()),
+				queued: AtomicBool::new(false),
+				sources: Mutex::new(SourceSet::default()),
 				this: subscriber,
 			}
 		})
@@ -75,13 +72,25 @@ impl RegionSlot {
 	/// Binding reads inside the closure stay untracked: a label that changes
 	/// is a refresh, not a new row.
 	pub(super) fn evaluate(&self) -> Vec<(u64, Element)> {
+		self.queued.store(false, Ordering::Relaxed);
 		self.clear();
 		let render = Arc::clone(&self.render);
 		self.this.with_observer(|| guest_render_scope(|| render()))
 	}
 
+	/// Whether a signal the children read changed since they were built.
+	pub(super) fn queued(&self) -> bool {
+		self.queued.load(Ordering::Relaxed)
+	}
+
+	fn queue(&self) {
+		if !self.queued.swap(true, Ordering::Relaxed) {
+			DIRTY.with(|dirty| dirty.borrow_mut().push(self.id));
+		}
+	}
+
 	fn clear(&self) {
-		let sources = std::mem::take(&mut *self.sources.lock());
+		let sources = self.sources.lock().take();
 
 		for source in sources {
 			source.remove_subscriber(&self.this);
@@ -103,11 +112,11 @@ impl ToAnySubscriber for RegionSlot {
 
 impl ReactiveNode for RegionSlot {
 	fn mark_dirty(&self) {
-		queue(self.id);
+		self.queue();
 	}
 
 	fn mark_check(&self) {
-		queue(self.id);
+		self.queue();
 	}
 
 	fn mark_subscribers_check(&self) {}
@@ -119,11 +128,7 @@ impl ReactiveNode for RegionSlot {
 
 impl Subscriber for RegionSlot {
 	fn add_source(&self, source: AnySource) {
-		let mut sources = self.sources.lock();
-
-		if !sources.iter().any(|known| known == &source) {
-			sources.push(source);
-		}
+		self.sources.lock().insert(source);
 	}
 
 	fn clear_sources(&self, _subscriber: &AnySubscriber) {

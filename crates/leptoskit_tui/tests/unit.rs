@@ -349,7 +349,10 @@ fn crossterm_keys_map_to_routed_keys() {
 	assert!(key.ctrl);
 
 	let function = crossterm::event::KeyEvent::new(CKeyCode::F(1), KeyModifiers::NONE);
-	assert_eq!(Key::from(function).code, KeyCode::Other);
+	assert_eq!(Key::from(function).code, KeyCode::Function(1));
+
+	let media = crossterm::event::KeyEvent::new(CKeyCode::CapsLock, KeyModifiers::NONE);
+	assert_eq!(Key::from(media).code, KeyCode::Other);
 }
 
 #[test]
@@ -385,6 +388,7 @@ fn heavy_weights_draw_bold_and_light_weights_draw_regular() {
 		} else {
 			Attributes::EMPTY
 		};
+
 		assert_eq!(Attributes::for_weight(weight), expected, "{weight:?}");
 	}
 }

@@ -15,6 +15,7 @@ pub mod firefox;
 pub mod google;
 pub mod http;
 pub mod images;
+
 pub mod listing;
 
 pub mod macos;
@@ -25,6 +26,7 @@ pub mod quest;
 pub mod screenshots;
 pub mod secrets;
 pub mod solana;
+
 pub mod solana_artifact;
 pub mod steps;
 pub mod tools;
@@ -378,6 +380,7 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 	}
 
 	let (config, root) = LeptoskitConfig::load()?;
+
 	for store in &args.stores {
 		anyhow::ensure!(
 			!PREFLIGHT_ONLY_STORES.contains(&store.as_str()),
@@ -385,6 +388,7 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 			 `lk publish {store}` does not upload packages."
 		);
 	}
+
 	let credentials = Credentials::load(args.credentials.as_deref(), &root)?;
 
 	if args.stores.iter().any(|store| store == "screenshots") {
@@ -520,11 +524,42 @@ impl Extension {
 /// The app's name, as people see it.
 fn display_name(config: &LeptoskitConfig) -> String {
 	config
-		.extension
-		.as_ref()
-		.and_then(|extension| extension.name.clone())
+		.app
+		.display_name
+		.clone()
+		.or_else(|| {
+			config
+				.extension
+				.as_ref()
+				.and_then(|extension| extension.name.clone())
+		})
 		.or_else(|| config.auth.as_ref().and_then(|auth| auth.app_name.clone()))
 		.unwrap_or_else(|| config.app.name.clone())
+}
+
+#[cfg(test)]
+mod display_name_tests {
+	use super::*;
+
+	#[test]
+	fn display_name_prefers_app_display_name_over_auth_and_extension() {
+		let mut config = LeptoskitConfig::default();
+		config.app.name = "water".into();
+		config.auth = Some(leptoskit_config::AuthConfig {
+			app_name: Some("Water Auth".into()),
+			..leptoskit_config::AuthConfig::default()
+		});
+		assert_eq!(display_name(&config), "Water Auth");
+
+		config.extension = Some(leptoskit_config::ExtensionConfig {
+			name: Some("Water Ext".into()),
+			..leptoskit_config::ExtensionConfig::default()
+		});
+		assert_eq!(display_name(&config), "Water Ext");
+
+		config.app.display_name = Some("Water Staging".into());
+		assert_eq!(display_name(&config), "Water Staging");
+	}
 }
 
 /// `app.version` as Apple's version: up to three integers, so a
@@ -1000,11 +1035,7 @@ impl Session<'_> {
 			.to_string()
 	}
 
-	fn distribute_macos(
-		&self,
-		plan: &macos::Plan<'_>,
-		safari_entitlements: &Path,
-	) -> Result<macos::Artifacts> {
+	fn distribute_macos(&self, plan: &macos::Plan<'_>) -> Result<macos::Artifacts> {
 		let identity = self.credentials.require(macos::IDENTITY, macos::HOW)?;
 		let key = app_store::Key::from_credentials(self.credentials)?;
 		crate::native::run(crate::native::NativeCommand::Build {
@@ -1021,7 +1052,16 @@ impl Session<'_> {
 		})?;
 		std::fs::create_dir_all(plan.out)?;
 
-		std::fs::write(safari_entitlements, crate::native::safari::ENTITLEMENTS)?;
+		for (name, path) in plan.extensions {
+			let entitlements = if *name == crate::native::widgets::apple::NAME {
+				crate::native::widgets::apple::entitlements(self.config, true)?
+			} else {
+				crate::native::safari::ENTITLEMENTS.to_owned()
+			};
+
+			std::fs::write(path, entitlements)?;
+		}
+
 		std::fs::write(
 			plan.entitlements,
 			crate::native::desktop::distribution_entitlements(self.config)?,
@@ -1041,7 +1081,24 @@ impl Session<'_> {
 		let settings = self.config.publish.macos.clone().unwrap_or_default();
 		let out = self.root.join(OUTPUT).join("macos");
 		let version = apple_version(self.config);
-		let entitlements = out.join("SafariExtension.entitlements");
+		let extensions: Vec<_> = [
+			(
+				crate::native::safari::NAME,
+				crate::native::safari::configured(self.config),
+			),
+			(
+				crate::native::widgets::apple::NAME,
+				crate::native::widgets::apple::configured(self.config, true),
+			),
+		]
+		.into_iter()
+		.filter(|(_, configured)| *configured)
+		.map(|(name, _)| (name, out.join(format!("{name}.entitlements"))))
+		.collect();
+		let extensions: Vec<_> = extensions
+			.iter()
+			.map(|(name, path)| (*name, path.as_path()))
+			.collect();
 		let app_entitlements = out.join("App.entitlements");
 
 		// A push-enabled app is checked for its provisioning profile here,
@@ -1055,8 +1112,7 @@ impl Session<'_> {
 			version: &version,
 			build: self.args.build_number.explicit(),
 			identity: "",
-			safari_entitlements: crate::native::safari::configured(self.config)
-				.then_some(entitlements.as_path()),
+			extensions: &extensions,
 			entitlements: &app_entitlements,
 			provisioning_profile: profile.as_deref(),
 		};
@@ -1071,7 +1127,7 @@ impl Session<'_> {
 				self.name
 			)
 		} else {
-			let artifacts = self.distribute_macos(&plan, &entitlements)?;
+			let artifacts = self.distribute_macos(&plan)?;
 
 			if self.submit
 				&& let Some(repository) = &settings.github_release
@@ -1610,6 +1666,7 @@ fn solana_steps(run: &SolanaRun<'_>) -> Vec<Step> {
 			"the rejection email names the cause, and only a new submission clears it",
 			"the release shows as published in the portal",
 		));
+
 		return steps;
 	}
 

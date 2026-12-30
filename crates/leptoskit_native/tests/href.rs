@@ -3,8 +3,12 @@
 #[path = "support/href.rs"]
 mod targets;
 
+use leptoskit_native::NativeKind;
 use leptoskit_native::NativeProps;
 use leptoskit_native::PropValue;
+use leptoskit_native::Role;
+use leptoskit_native::StyleContext;
+use leptoskit_native::components::Link;
 use leptoskit_native::components::Pressable;
 
 #[test]
@@ -103,4 +107,29 @@ fn a_download_name_is_one_plain_file_name() {
 	}
 
 	assert_eq!(Pressable("Plain").href("/export").props.download(), None);
+}
+
+#[test]
+fn a_pressable_with_a_target_reads_as_a_link_on_native_platforms() {
+	let role = |element: leptoskit_native::Element| {
+		element
+			.resolved(&StyleContext::default())
+			.props
+			.aria()
+			.effective_role(NativeKind::Pressable)
+	};
+
+	assert_eq!(role(Link("Guide", "/guide")), Some(Role::Link));
+	assert_eq!(role(Pressable("Guide").href("/guide")), Some(Role::Link));
+	assert_eq!(role(Pressable("Save")), Some(Role::Button));
+	assert_eq!(
+		role(Pressable("Guide").href("javascript:alert(1)")),
+		Some(Role::Button)
+	);
+	assert_eq!(
+		role(Pressable("Alerts").href("/alerts").role(Role::Tab)),
+		Some(Role::Tab)
+	);
+	// The web has `<a href>` for this and needs no role.
+	assert_eq!(Link("Guide", "/guide").props.aria().role, None);
 }

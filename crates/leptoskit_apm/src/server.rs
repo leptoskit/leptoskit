@@ -124,6 +124,7 @@ pub fn mount(router: Router, config: ServerConfig) -> Result<(Router, Analytics)
 		.route(&format!("{PREFIX}.mjs"), get(sdk))
 		.layer(DefaultBodyLimit::max(16 * 1024))
 		.with_state(state);
+
 	let router = router
 		.merge(api)
 		.layer(axum::middleware::from_fn_with_state(
@@ -184,13 +185,16 @@ fn setting(lookup: Lookup<'_>, name: &'static str) -> Result<Option<String>, Ser
 	if let Some(value) = lookup(name)? {
 		return Ok(Some(value));
 	}
+
 	let Some((_, old)) = RENAMED.iter().find(|(new, _)| *new == name) else {
 		return Ok(None);
 	};
 	let value = lookup(old)?;
+
 	if value.is_some() {
 		eprintln!("warning: {old} is now {name}; the old name is accepted until the next release");
 	}
+
 	Ok(value)
 }
 
@@ -593,6 +597,7 @@ mod tests {
 		assert_eq!(config.public_origin, "https://notes.example");
 		assert_eq!(config.limits.retained_windows, 15);
 		assert_eq!(config.read_key, "a-read-key-of-thirty-two-characters!");
+
 		assert_eq!(config.browser_routes, ["/notes/{id}"]);
 	}
 

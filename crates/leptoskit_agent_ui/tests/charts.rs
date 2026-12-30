@@ -3,6 +3,8 @@
 use leptoskit_agent_ui::AgentUi;
 use leptoskit_agent_ui::Limits;
 use leptoskit_agent_ui::Widgets;
+use leptoskit_native::Color;
+use leptoskit_testing::Finder;
 use leptoskit_testing::Queries;
 use leptoskit_testing::WidgetTester;
 
@@ -49,6 +51,25 @@ fn bars_with_negative_values_draw_two_sides() {
 	tester.get_by_text("Jan").unwrap();
 }
 
+/// A year of months does not fit under a phone's chart, where each used to be
+/// cut to its first letter.
+#[test]
+fn months_share_labels_and_names_do_not() {
+	let ui = AgentUi::new();
+	let year = r#"<Chart labels={["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]} values={range(12)} />"#;
+	let tester = mount(&ui, year);
+	for month in ["Jan", "Mar", "Nov"] {
+		tester.get_by_text(month).unwrap();
+	}
+	assert!(tester.query_all_by_text("Feb").is_empty());
+
+	let names = r#"<Chart labels={["Groceries", "Eating out", "Transport", "Clothes", "Holiday", "Bills"]} values={range(6)} />"#;
+	let tester = mount(&ui, names);
+	for name in ["Groceries", "Eating out", "Bills"] {
+		tester.get_by_text(name).unwrap();
+	}
+}
+
 #[test]
 fn many_bars_thin_their_labels() {
 	let ui = AgentUi::new();
@@ -61,6 +82,21 @@ fn many_bars_thin_their_labels() {
 	);
 	let tester = mount(&ui, source);
 	assert_eq!(tester.get_all_by_text("0").unwrap().len(), 2);
+}
+
+/// Every sixth of thirty-one days is named, which leaves one bar to the last
+/// name: too narrow for a date, which would be drawn a letter to a line.
+#[test]
+fn a_last_label_without_room_is_left_out() {
+	let ui = AgentUi::new();
+	let labels: Vec<String> = (1..=31).map(|day| format!("{day} Dec")).collect();
+	let days: &'static str =
+		Box::leak(format!("<Chart labels={{{labels:?}}} values={{range(31)}} />").into_boxed_str());
+	let tester = mount(&ui, days);
+	for day in ["1 Dec", "7 Dec", "25 Dec"] {
+		tester.get_by_text(day).unwrap();
+	}
+	assert!(tester.query_all_by_text("31 Dec").is_empty());
 }
 
 #[test]
@@ -149,6 +185,20 @@ fn pies_and_donuts_split_a_whole() {
 	let tester = mount(&ui, source);
 	tester.get_by_text("Slice 1").unwrap();
 	tester.get_by_text("100%").unwrap();
+}
+
+/// A share given as a percentage says so once.
+#[test]
+fn a_pie_of_percentages_writes_each_once() {
+	for widgets in [Widgets::All, Widgets::Basic] {
+		let ui = AgentUi::new().widgets(widgets);
+		let tester = mount(
+			&ui,
+			"<Chart type=\"pie\" labels={[\"Rent\", \"Food\"]} values={[0.68, 0.32]} \
+			 format=\"percent\" />\n",
+		);
+		assert_eq!(tester.find_all(&Finder::text("68%")).len(), 1);
+	}
 }
 
 #[test]
@@ -336,4 +386,59 @@ fn money_shows_the_currency_symbol_a_document_names() {
 		assert!(text.contains("€2.5M"), "{text}");
 		assert!(!text.contains('$'), "{text}");
 	});
+}
+
+/// The backgrounds of the boxes `height` tall, in reading order.
+fn boxes(tester: &WidgetTester, height: f32) -> Vec<Option<Color>> {
+	let surface = tester.surface();
+	let mut found = Vec::new();
+	let mut pending: Vec<_> = surface.root().into_iter().collect();
+	while let Some(id) = pending.pop() {
+		if surface
+			.frame(id)
+			.is_some_and(|frame| (frame.height - height).abs() < 0.01)
+		{
+			found.push(surface.props(id).background);
+		}
+		pending.extend(surface.children(id).iter().rev().copied());
+	}
+	found
+}
+
+/// One rent day among small ones used to leave every other day alike.
+#[test]
+fn a_heatmap_ranks_its_squares_and_leaves_nothing_faintest() {
+	let ui = AgentUi::new();
+	let tester = mount(&ui, "<Heatmap values={[0, 18, 91, 40, 950]} columns={5} />");
+	// The first is the row that holds them.
+	let squares = &boxes(&tester, 20.0)[1..];
+	assert_eq!(squares.len(), 5);
+	for (one, other) in [(0, 1), (1, 2), (1, 3), (2, 3), (2, 4)] {
+		assert_ne!(squares[one], squares[other], "{one} and {other}");
+	}
+}
+
+#[test]
+fn a_target_takes_the_place_of_the_values_it_would_cross() {
+	let ui = AgentUi::new();
+	let plain = mount(&ui, "<Chart labels={[\"Jan\", \"Feb\"]} values={[3, 7]} />");
+	plain.get_by_text("3").unwrap();
+	let aimed = mount(
+		&ui,
+		"<Chart labels={[\"Jan\", \"Feb\"]} values={[3, 7]} target={5} />",
+	);
+	aimed.get_by_text("Target 5").unwrap();
+	assert!(aimed.query_by_text("3").unwrap().is_none());
+}
+
+#[test]
+fn a_row_below_zero_has_a_colour_of_its_own() {
+	let ui = AgentUi::new();
+	let tester = mount(
+		&ui,
+		"<Chart type=\"rows\" labels={[\"Rent\", \"Food\"]} values={[20, -20]} />",
+	);
+	let bars = boxes(&tester, 10.0);
+	assert_eq!(bars.len(), 2);
+	assert_ne!(bars[0], bars[1]);
 }

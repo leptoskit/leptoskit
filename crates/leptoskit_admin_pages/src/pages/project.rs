@@ -76,6 +76,7 @@ impl Actions {
 			self.notice
 				.set("Type an image tag or a git commit first.".to_owned());
 			self.version_field.request();
+
 			return;
 		}
 
@@ -106,6 +107,7 @@ impl Actions {
 				if matches!(request, Request::Plan | Request::Apply { .. }) {
 					crate::shell::preference(r#"{"kind":"use_note","note":"plan-review"}"#);
 				}
+
 				crate::go(&href);
 				return;
 			}
@@ -135,6 +137,7 @@ fn action_button(actions: Option<Actions>, action: &Action) -> Element {
 	} else {
 		action.label.clone()
 	};
+
 	let mut button = Button(label)
 		.class(action.kind.class_name())
 		.test_id(id)
@@ -170,14 +173,14 @@ fn operation_row(row: &Row) -> Element {
 				.child(components::status_word(row.tone, row.word.clone()).class("w-28 shrink-0"))
 				.child(
 					Text(row.action.clone())
-						.class("min-w-0 flex-1 truncate text-sm text-[var(--admin-ink)]"),
+						.class("min-w-0 flex-1 truncate text-[15px] text-[var(--admin-ink)]"),
 				)
 				.child(Text(row.actor.clone()).class(
-					"max-w-[200px] truncate text-xs text-[var(--admin-ink-3)] max-sm:hidden",
+					"max-w-[200px] truncate text-[13px] text-[var(--admin-ink-3)] max-sm:hidden",
 				))
 				.child(
 					Text(row.when.clone())
-						.class("w-24 text-end text-xs text-[var(--admin-ink-3)] tabular-nums"),
+						.class("w-24 text-end text-[13px] text-[var(--admin-ink-3)] tabular-nums"),
 				),
 		)
 }
@@ -245,7 +248,7 @@ pub(crate) fn page(project: &Project, actions: Option<Actions>) -> Element {
 				"The admin can't read this project's [infra]: {reason}. Actions still go to the \
 				 control service, which reads the file itself."
 			))
-			.class("text-sm text-[var(--admin-warn)]"),
+			.class("text-[15px] text-[var(--admin-warn)]"),
 		);
 	}
 
@@ -264,7 +267,7 @@ pub(crate) fn page(project: &Project, actions: Option<Actions>) -> Element {
 				)
 				.child(
 					Text(active.text.clone())
-						.class("flex-1 text-sm font-semibold text-[var(--admin-ink)]"),
+						.class("flex-1 text-[15px] font-semibold text-[var(--admin-ink)]"),
 				)
 				.child(components::link("Follow it", active.href.clone())),
 		);
@@ -306,7 +309,7 @@ fn health(health: &Health, actions: Option<Actions>) -> Vec<Element> {
 				Status(format!(
 					"The control service couldn't read measurements: {error}"
 				))
-				.class("text-sm text-[var(--admin-bad)]"),
+				.class("text-[15px] text-[var(--admin-bad)]"),
 			);
 		}
 		None => {}
@@ -457,7 +460,9 @@ fn topology(topology: Option<&Topology>) -> Element {
 				 border-[var(--admin-line-strong)] bg-[var(--admin-surface)] px-3 py-2",
 			)
 			.test_id("node")
-			.child(Text(title.to_owned()).class("text-sm font-semibold text-[var(--admin-ink)]"))
+			.child(
+				Text(title.to_owned()).class("text-[15px] font-semibold text-[var(--admin-ink)]"),
+			)
 			.child(Text(detail.to_owned()).class(style::LABEL))
 	};
 	let arrow = || {
@@ -567,7 +572,7 @@ fn changes(changes: &Changes, actions: Option<Actions>) -> Vec<Element> {
 						)
 						.child(
 							Text(change.label.clone())
-								.class("w-24 shrink-0 text-sm font-semibold")
+								.class("w-24 shrink-0 text-[15px] font-semibold")
 								.class(change.tone.text()),
 						)
 						.child(
@@ -578,7 +583,7 @@ fn changes(changes: &Changes, actions: Option<Actions>) -> Vec<Element> {
 
 					if change.persistent {
 						row = row.child(
-							Text("🔒 keeps data").class("text-xs text-[var(--admin-ink-3)]"),
+							Text("🔒 keeps data").class("text-[13px] text-[var(--admin-ink-3)]"),
 						);
 					}
 
@@ -607,7 +612,7 @@ fn changes(changes: &Changes, actions: Option<Actions>) -> Vec<Element> {
 					if let Some(blocker) = &change.blocker {
 						list = list.child(
 							Text(blocker.clone())
-								.class("text-sm text-[var(--admin-bad)]")
+								.class("text-[15px] text-[var(--admin-bad)]")
 								.test_id("blocker"),
 						);
 					}
@@ -625,7 +630,7 @@ fn changes(changes: &Changes, actions: Option<Actions>) -> Vec<Element> {
 		Apply::Blocked => {
 			buttons = buttons.child(
 				Text("Apply is off: this plan deletes something that keeps data.")
-					.class("text-sm font-semibold text-[var(--admin-bad)]"),
+					.class("text-[15px] font-semibold text-[var(--admin-bad)]"),
 			);
 		}
 		Apply::Ready(apply) => buttons = buttons.child(action_button(actions, apply)),
@@ -652,8 +657,8 @@ fn releases(releases: &Releases, actions: Option<Actions>) -> Vec<Element> {
 		.placeholder("v42 or a 40-character commit")
 		.aria_label("Image tag or git commit")
 		.class(
-			"rounded-lg border border-[var(--admin-line-strong)] bg-[var(--admin-surface)] px-3 \
-			 py-2 text-sm text-[var(--admin-ink)] max-w-[420px]",
+			"rounded-lg border-[1.5px] border-[var(--admin-control-line)] bg-[var(--admin-surface)] px-3 \
+			 py-2 text-[15px] text-[var(--admin-ink)] max-w-[420px]",
 		)
 		.test_id("version:deploy");
 

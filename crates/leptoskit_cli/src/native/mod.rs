@@ -26,6 +26,7 @@ mod lock;
 mod mac_app_store;
 mod machine_code;
 mod manifest;
+
 mod platforms;
 
 mod project;
@@ -37,6 +38,7 @@ mod registry;
 pub mod signing;
 mod watch;
 mod wearos;
+pub(crate) mod widgets;
 
 mod rust_desktop;
 pub(crate) mod safari;
@@ -424,9 +426,13 @@ fn run_native(
 	build: bool,
 	options: &signing::ReleaseOptions,
 ) -> Result<()> {
-	let (config, root) = LeptoskitConfig::load()?;
+	let (mut config, root) = LeptoskitConfig::load()?;
 	config.ensure_application_root()?;
 	check_track_build(&config, target, release, options)?;
+
+	if options.without_widgets {
+		config.native.widgets.clear();
+	}
 
 	if matches!(target, Target::Wearos | Target::Watchos)
 		&& !host_dir(&root, target).join("Cargo.toml").is_file()
@@ -504,6 +510,7 @@ fn run_native(
 	}
 
 	project::generate(&root, &config, &registry, target, release)?;
+
 	if matches!(target, Target::Linux | Target::Windows | Target::Tui) {
 		return build_desktop_runner(&root, &config, &registry, target, release, &build_dir);
 	}
@@ -693,7 +700,7 @@ fn run_bundle(out: &str, target: Option<Target>) -> Result<()> {
 		(registry.plugins, registry.missing)
 	};
 
-	let output = root.join(out);
+	let output = root.join(config.flavor_output_directory(out));
 	let contract = bundle(
 		&root, &config, &plugins, &missing, target, true, None, &output,
 	)?;
@@ -735,6 +742,10 @@ fn check_host(config: &LeptoskitConfig, target: Target, release: bool) -> Result
 		"Linux applications require Linux and GTK 4 development libraries"
 	);
 	let ohos_ndk = if matches!(target, Target::Harmonyos | Target::HarmonyosX86_64) {
+		anyhow::ensure!(
+			config.selected_flavor.is_none(),
+			"flavors are not supported on HarmonyOS yet"
+		);
 		harmonyos::validate(config)?;
 		Some(harmonyos::ndk()?)
 	} else {
@@ -847,12 +858,17 @@ const fn uses_bundle_container(target: Target) -> bool {
 	)
 }
 
+/// The plugin that lets an app run the guests of other people's servers.
+const DEV_CLIENT: &str = "dev-client";
+
 /// The features a bridge host build turns on: the plugins' (plus `scene3d` and
 /// `rive` when the app uses them), local bundle unpacking (`updates`) or remote
 /// `CodePush` (`codepush-http`), machine code (`compiled`) on supported release
 /// hosts, and debug-only capabilities (`dev-reload`, `detailed-errors`, and the
-/// `DevTools` agent when `leptoskit dev` runs a hub). Release builds never get
-/// `dev-reload`, `detailed-errors`, `wat`, or the `DevTools` agent (plan D4).
+/// `DevTools` agent when `leptoskit dev` runs a hub, or when the app runs
+/// guests whose servers name one, as the LeptosKit app does). Release builds
+/// never get `dev-reload`, `detailed-errors`, `wat`, or the `DevTools` agent
+/// (plan D4).
 fn host_features(
 	registry: &registry::Registry,
 	config: &LeptoskitConfig,
@@ -885,7 +901,13 @@ fn host_features(
 			features.push(feature.clone());
 		}
 
-		if devtools
+		let runs_others = config
+			.native
+			.plugins
+			.iter()
+			.any(|plugin| plugin == DEV_CLIENT);
+
+		if (devtools || runs_others)
 			&& target.reports_to_devtools()
 			&& let Some(feature) = &registry.devtools_feature
 		{
@@ -897,10 +919,21 @@ fn host_features(
 }
 
 /// The features a Rust desktop runner (`linux`, `windows`, `tui`) turns on:
-/// plugin and optional Rive features from `registry.host_features`, plus
-/// `dev-reload` in debug builds when the runner manifest declares it.
-fn desktop_host_features(registry: &registry::Registry, release: bool) -> Vec<String> {
+/// plugin and optional Rive features from `registry.host_features`, `codepush`
+/// when `CodePush` is enabled, plus `dev-reload` in debug builds when the runner
+/// manifest declares it.
+fn desktop_host_features(
+	registry: &registry::Registry,
+	config: &LeptoskitConfig,
+	release: bool,
+) -> Vec<String> {
 	let mut features = registry.host_features.clone();
+
+	if config.codepush.enabled
+		&& let Some(feature) = &registry.optional_features.codepush_http
+	{
+		features.push(feature.clone());
+	}
 
 	if !release && let Some(feature) = &registry.optional_features.dev_reload {
 		features.push(feature.clone());
@@ -946,7 +979,7 @@ fn build_desktop_runner(
 		)?;
 	}
 
-	let features = desktop_host_features(registry, release);
+	let features = desktop_host_features(registry, config, release);
 	rust_desktop::build(root, config, target, release, &features)
 }
 
@@ -1225,6 +1258,12 @@ fn gradle_build(root: &Path, target: Target, release: bool, build_number: Option
 		.current_dir(&android)
 		.args(["--no-daemon", "--console=plain", "--quiet"]);
 
+	let init_script = project::android_flavor_init_script(root);
+
+	if init_script.is_file() {
+		command.arg("--init-script").arg(init_script);
+	}
+
 	if let Some(java_home) = detect_android_java_home() {
 		command.env("JAVA_HOME", java_home);
 	}
@@ -1400,6 +1439,10 @@ fn report_application_size(root: &Path, target: Target, release: bool) {
 /// transport's TLS) compile with cc-rs, and a wrapped cc on PATH (nix, a
 /// sysroot prefix) rejects Apple targets. Empty off macOS, where there is no
 /// SDK to find.
+///
+/// A macOS build also gets the SDK itself. cc-rs names it to the compiler only
+/// when it sees Xcode's own path, so behind a compiler cache the system headers
+/// would go missing. An `SDKROOT` already set stays as it is.
 fn apple_cc_environment(target: Target) -> Vec<(String, String)> {
 	let sdk = match target {
 		Target::Ios => "iphoneos",
@@ -1417,6 +1460,14 @@ fn apple_cc_environment(target: Target) -> Vec<(String, String)> {
 		if let Some(plusplus) = xcrun_find(sdk, "clang++") {
 			environment.push((format!("CXX_{target_key}"), plusplus.display().to_string()));
 		}
+	}
+
+	if matches!(target, Target::Macos)
+		&& std::env::var_os("SDKROOT").is_none()
+		&& let Some(path) = xcrun_in(&search_path(), &["--sdk", sdk, "--show-sdk-path"])
+		&& path.is_dir()
+	{
+		environment.push(("SDKROOT".to_owned(), path.display().to_string()));
 	}
 
 	environment
@@ -1553,8 +1604,15 @@ fn check_track_build(
 	};
 
 	if !target.is_android()
-		&& !matches!(target, Target::Ios | Target::IosSimulator | Target::Watchos)
-	{
+		&& !matches!(
+			target,
+			Target::Ios
+				| Target::IosSimulator
+				| Target::Watchos
+				| Target::Macos
+				| Target::Linux
+				| Target::Windows
+		) {
 		return Ok(());
 	}
 	anyhow::ensure!(
@@ -1580,10 +1638,11 @@ fn check_track_build(
 }
 
 /// Writes what the target's shell bundles from the built guest. Desktop gets
-/// the raw Wasm. Mobile gets the guest inside its store container, which the
-/// update store verifies, and the update configuration, but never the Wasm a
-/// second time. The Apple and Android hosts also get `fonts.json`, the
-/// typefaces `[theme.fonts]` declares.
+/// the raw Wasm plus `app.lkb` and `codepush.json` when `CodePush` is enabled.
+/// Mobile gets the guest inside its store container, which the update store
+/// verifies, and the update configuration, without shipping raw Wasm twice.
+/// The Apple and Android hosts also get `fonts.json`, the typefaces
+/// `[theme.fonts]` declares.
 fn write_assets(
 	root: &Path,
 	config: &LeptoskitConfig,
@@ -1595,7 +1654,8 @@ fn write_assets(
 ) -> Result<()> {
 	let generated = generated_dir(root, target);
 	// A missing face fails every build. The Apple and Android hosts register
-	// the declared faces from the manifest; the others draw the system font.
+	// the declared faces from the manifest, and the Linux and Windows ones from
+	// their registrant; the others draw the system font.
 	if matches!(target, Target::Macos | Target::Ios | Target::IosSimulator) || target.is_android() {
 		crate::fonts::write_manifest(root, config, &generated.join("mobile"))?;
 		crate::theme::write_manifest(config, &generated.join("mobile"))?;
@@ -1603,13 +1663,44 @@ fn write_assets(
 		crate::fonts::check(root, config)?;
 	}
 
-	if matches!(
-		target,
-		Target::Macos | Target::Windows | Target::Linux | Target::Tui
-	) {
+	if matches!(target, Target::Tui) {
 		return project::copy(
 			&bundle_dir.join("app.wasm"),
 			&generated.join("assets/app.wasm"),
+		);
+	}
+
+	if matches!(target, Target::Macos | Target::Windows | Target::Linux) {
+		project::copy(
+			&bundle_dir.join("app.wasm"),
+			&generated.join("assets/app.wasm"),
+		)?;
+		let codepush_dir = if target == Target::Macos {
+			generated.join("mobile")
+		} else {
+			generated.join("assets")
+		};
+
+		if !config.codepush.enabled {
+			for stale in ["app.lkb", "codepush.json"] {
+				let path = codepush_dir.join(stale);
+
+				if path.exists() {
+					std::fs::remove_file(&path)?;
+				}
+			}
+
+			return Ok(());
+		}
+		return write_codepush_assets(
+			root,
+			config,
+			target,
+			bundle_dir,
+			release,
+			contract,
+			build_number,
+			&codepush_dir,
 		);
 	}
 
@@ -1621,8 +1712,30 @@ fn write_assets(
 		);
 	}
 
-	let assets = generated.join("mobile");
-	std::fs::create_dir_all(&assets)?;
+	write_codepush_assets(
+		root,
+		config,
+		target,
+		bundle_dir,
+		release,
+		contract,
+		build_number,
+		&generated.join("mobile"),
+	)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_codepush_assets(
+	root: &Path,
+	config: &LeptoskitConfig,
+	target: Target,
+	bundle_dir: &Path,
+	release: bool,
+	contract: &HostCapabilityDescriptor,
+	build_number: Option<u64>,
+	assets: &Path,
+) -> Result<()> {
+	std::fs::create_dir_all(assets)?;
 	let runtime = host_runtime_descriptor(root, config, target, contract);
 	let mut version = config.app.version.clone();
 	let mut update_config = serde_json::json!({
@@ -1634,7 +1747,7 @@ fn write_assets(
 	});
 	let channel = if let Some(settings) = &config.codepush.native_track {
 		// Apple stamps only the numeric marketing version.
-		if target.platform() == Platform::Ios {
+		if matches!(target.platform(), Platform::Ios | Platform::Macos) {
 			version = semver::Version::new(version.major, version.minor, version.patch);
 		}
 
@@ -1665,6 +1778,10 @@ fn write_assets(
 	// download.
 	if let Some(provenance) = &config.codepush.provenance {
 		update_config["provenance"] = serde_json::to_value(provenance)?;
+	}
+
+	if let Some(activation) = &config.codepush.activation {
+		update_config["activation"] = serde_json::to_value(activation)?;
 	}
 
 	std::fs::write(
@@ -2062,16 +2179,21 @@ fn strip_ansi(text: &str) -> String {
 /// The path of `tool` inside an SDK, from the `xcrun` on `PATH`: Xcode's own
 /// compiler, not whatever `cc` resolves to on the surrounding machine.
 fn xcrun_find(sdk: &str, tool: &str) -> Option<PathBuf> {
-	xcrun_find_in(
-		std::env::var_os("PATH").as_deref().unwrap_or_default(),
-		sdk,
-		tool,
-	)
+	xcrun_find_in(&search_path(), sdk, tool)
+}
+
+fn search_path() -> std::ffi::OsString {
+	std::env::var_os("PATH").unwrap_or_default()
 }
 
 /// [`xcrun_find`] over an explicit `PATH`, so the lookup is testable without
 /// mutating the environment.
 fn xcrun_find_in(search: &std::ffi::OsStr, sdk: &str, tool: &str) -> Option<PathBuf> {
+	xcrun_in(search, &["--sdk", sdk, "--find", tool]).filter(|path| path.is_file())
+}
+
+/// The path the first `xcrun` on `search` answers `arguments` with.
+fn xcrun_in(search: &std::ffi::OsStr, arguments: &[&str]) -> Option<PathBuf> {
 	let mut xcrun = None;
 
 	for directory in std::env::split_paths(&search) {
@@ -2083,18 +2205,15 @@ fn xcrun_find_in(search: &std::ffi::OsStr, sdk: &str, tool: &str) -> Option<Path
 		}
 	}
 
-	let output = Command::new(xcrun?)
-		.args(["--sdk", sdk, "--find", tool])
-		.output()
-		.ok()?;
+	let output = Command::new(xcrun?).args(arguments).output().ok()?;
 
 	if !output.status.success() {
 		return None;
 	}
 
 	let path = String::from_utf8(output.stdout).ok()?;
-	let path = PathBuf::from(path.trim());
-	path.is_file().then_some(path)
+	let path = path.trim();
+	(!path.is_empty()).then(|| PathBuf::from(path))
 }
 
 /// The NDK Gradle and the host build use: `ANDROID_NDK_HOME`, or the newest
@@ -2157,8 +2276,10 @@ mod tests {
 			baseline: None,
 		});
 		assert_eq!(track_build_number(false, None).unwrap(), 1);
+
 		for number in [None, Some(0)] {
 			options.build_number = number;
+
 			for target in [Target::Ios, Target::Android] {
 				assert!(
 					check_track_build(&config, target, true, &options)
@@ -2168,6 +2289,7 @@ mod tests {
 				);
 			}
 		}
+
 		options.build_number = Some(47);
 		assert!(
 			check_track_build(&config, Target::Ios, true, &options)
@@ -2241,6 +2363,7 @@ mod tests {
 		.unwrap();
 		let mobile = generated_dir(root, Target::Ios).join("mobile");
 		let embedded = std::fs::read(mobile.join("app.lkb")).unwrap();
+
 		let archived = std::fs::read(mobile.join("codepush.json")).unwrap();
 		let mut host: UpdateConfiguration = serde_json::from_slice(&archived).unwrap();
 		let track = host.track.as_ref().unwrap();
@@ -2257,6 +2380,7 @@ mod tests {
 		std::fs::write(root.join("shipped.json"), archived).unwrap();
 		std::fs::write(root.join("publisher.key"), publisher.to_hex()).unwrap();
 		std::fs::write(bundle.join("app.wasm"), b"\0asm\x01\0\0\0\0\x03\x01v2").unwrap();
+
 		for (major, scenario) in [(2, "release-wrong-major"), (1, "release-strict")] {
 			config.app.version = semver::Version::new(major, 2, 0);
 			std::fs::write(
@@ -2266,6 +2390,7 @@ mod tests {
 			.unwrap();
 			run_in_project(scenario, root);
 		}
+
 		host.server = root.join("store").display().to_string();
 		let mut installed =
 			InstalledBundles::open(&root.join("installed"), &embedded, host).unwrap();
@@ -2581,6 +2706,13 @@ mod tests {
 					}),
 					"the SDK compiler is named for {target:?}: {environment:?}"
 				);
+				// Only a macOS build is told where the SDK is, and only when
+				// the machine does not say already.
+				assert_eq!(
+					environment.iter().any(|(key, _)| key == "SDKROOT"),
+					target == Target::Macos && std::env::var_os("SDKROOT").is_none(),
+					"the SDK's own path for {target:?}: {environment:?}"
+				);
 			} else {
 				assert!(environment.is_empty(), "no SDK off macOS: {environment:?}");
 			}
@@ -2791,7 +2923,10 @@ mod tests {
 		std::fs::write(root.join("clang"), b"").unwrap();
 		std::fs::write(
 			root.join("xcrun"),
-			format!("#!/bin/sh\nprintf '%s\\n' \"{}/clang\"\n", root.display()),
+			format!(
+				"#!/bin/sh\ncase \"$*\" in\n*--find*) echo \"{}/clang\" ;;\n--silent) echo ;;\n*) echo \"/sdk/$*\" ;;\nesac\n",
+				root.display()
+			),
 		)
 		.unwrap();
 		std::fs::set_permissions(root.join("xcrun"), std::fs::Permissions::from_mode(0o755))
@@ -2802,6 +2937,13 @@ mod tests {
 			xcrun_find_in(std::ffi::OsStr::new("/nonexistent"), "macosx", "clang").is_none(),
 			"no xcrun on the search path finds nothing"
 		);
+
+		// Asked for a folder, it repeats the question, so the arguments show.
+		assert_eq!(
+			xcrun_in(root.as_os_str(), &["--sdk", "macosx", "--show-sdk-path"]),
+			Some(PathBuf::from("/sdk/--sdk macosx --show-sdk-path"))
+		);
+		assert_eq!(xcrun_in(root.as_os_str(), &["--silent"]), None);
 
 		std::fs::remove_dir_all(root).unwrap();
 	}
@@ -3412,15 +3554,22 @@ mod tests {
 		assert!(ios_debug.contains(&"leptoskit_bridge_ffi/detailed-errors".into()));
 		assert!(ios_debug.contains(&"leptoskit_bridge_ffi/devtools".into()));
 
-		// Desktop runners only enable `dev-reload` in debug builds.
+		// Desktop runners enable `dev-reload` in debug builds and `codepush`
+		// when CodePush is configured.
 		registry.optional_features.dev_reload = Some("dev-reload".into());
+		registry.optional_features.codepush_http = Some("codepush".into());
 		assert_eq!(
-			desktop_host_features(&registry, true),
+			desktop_host_features(&registry, &config, true),
 			["leptoskit_bridge_ffi/async-host"]
 		);
 		assert_eq!(
-			desktop_host_features(&registry, false),
+			desktop_host_features(&registry, &config, false),
 			["leptoskit_bridge_ffi/async-host", "dev-reload"]
+		);
+		config.codepush.enabled = true;
+		assert_eq!(
+			desktop_host_features(&registry, &config, true),
+			["leptoskit_bridge_ffi/async-host", "codepush"]
 		);
 	}
 

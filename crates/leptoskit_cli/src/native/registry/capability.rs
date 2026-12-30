@@ -291,7 +291,13 @@ pub(crate) fn documentation_table() -> String {
 fn runs_code_push(target: Target) -> bool {
 	matches!(
 		target,
-		Target::Ios | Target::IosSimulator | Target::Android | Target::AndroidX86_64
+		Target::Ios
+			| Target::IosSimulator
+			| Target::Android
+			| Target::AndroidX86_64
+			| Target::Macos
+			| Target::Linux
+			| Target::Windows
 	)
 }
 
@@ -363,7 +369,8 @@ fn host_capabilities(target: Target, host: HostCapabilities) -> Vec<CapabilityEn
 		entry(
 			CAP_HOST_UPDATE_CODEPUSH,
 			runs_code_push(target),
-			"automatic code push checks run only in the generated iOS and Android hosts",
+			"automatic code push checks run in the generated iOS, Android, macOS, Linux, and \
+			 Windows hosts",
 		),
 		entry(
 			CAP_HOST_TIMER,
@@ -480,12 +487,14 @@ fn unsupported(reason: Missing) -> (CapabilityState, Option<String>, Option<Stri
 			"requires native.experimental-rust-plugins = true; the only implementation is \
 			 experimental"
 		}
+
 		Missing::HostCannotRun(capability) => match capability {
 			Capability::Sync => "the host does not run synchronous Rust plugins yet",
 			Capability::Worker => "the host does not run worker or main-thread plugins yet",
 			Capability::Async => "the host does not run async plugins yet",
 			Capability::Service => "the host does not run plugin services yet",
 		},
+
 		Missing::Unavailable => "the plugin opts this destination out",
 	};
 
@@ -500,6 +509,7 @@ fn implementation_id(implementation: &Implementation<'_>) -> String {
 			Flavour::MainThread => "rust.main-thread".into(),
 			Flavour::Async => "rust.async".into(),
 		},
+
 		Implementation::Apple { .. } => "native.apple".into(),
 		Implementation::Android { .. } => "native.android".into(),
 		Implementation::ArkTs { .. } => "native.arkts".into(),

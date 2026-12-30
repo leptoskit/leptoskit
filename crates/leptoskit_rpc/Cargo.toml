@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_rpc"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 categories = ["web-programming", "gui"]
 edition.workspace = true
@@ -53,7 +53,7 @@ uuid = { workspace = true, optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 leptoskit_reactive = { workspace = true, features = ["tokio"] }
 # Calls to other services from a server; see the `services` feature.
-reqwest = { workspace = true, optional = true, features = ["rustls-tls"] }
+reqwest = { workspace = true, optional = true, features = ["rustls-tls", "gzip", "brotli"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Only the browser and guest clients open sockets, and both are wasm-only.
@@ -61,8 +61,12 @@ js-sys = { workspace = true, optional = true }
 leptoskit_plugin_websocket = { workspace = true, optional = true, default-features = false }
 leptoskit_bridge = { workspace = true, optional = true }
 leptoskit_plugin_crypto = { workspace = true, optional = true, features = ["guest"] }
+# Private filesystem for the compressed native offline outbox (`StorageRoot::Data`).
+leptoskit_plugin_filesystem = { workspace = true, optional = true, features = ["guest"] }
 leptoskit_plugin_http = { workspace = true, optional = true, features = ["guest"] }
-# Where a native app keeps the offline queue between runs.
+# Native connectivity and metered-network watcher bridged into `OnlineManager`.
+leptoskit_plugin_network = { workspace = true, optional = true, features = ["guest"] }
+# Legacy native outbox storage migrated from on first open and kept as fallback.
 leptoskit_plugin_store = { workspace = true, optional = true, features = ["guest"] }
 send_wrapper = { workspace = true, optional = true, features = ["futures"] }
 wasm-bindgen = { workspace = true, optional = true }
@@ -80,7 +84,7 @@ leptoskit_db = { workspace = true, features = ["postgres", "sqlite"] }
 leptoskit_rpc_codegen = { workspace = true, features = ["generators"] }
 parking_lot = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
 tower = { workspace = true, features = ["util"] }
 trybuild = { workspace = true }
@@ -102,7 +106,7 @@ axum = ["ssr", "dep:axum"]
 # The client: `client::call`, and the query and mutation scopes an app's
 # screens use, the same on every platform. On its own it has no way to reach
 # the server; `web`, `guest`, or `server` gives it one.
-client = ["dep:futures"]
+client = ["dep:base64", "dep:futures", "dep:percent-encoding"]
 # The client in the browser: same-origin `fetch`.
 web = [
 	"client",
@@ -116,14 +120,16 @@ web = [
 	"dep:wasm-bindgen-futures",
 	"dep:web-sys",
 ]
-# The client in a native app's Wasm guest: the HTTP plugin, and the crypto
-# plugin for idempotency keys when the app has it.
+# The client in a native app's Wasm guest: the HTTP plugin, compressed
+# filesystem outbox, network watcher, and the crypto plugin for idempotency keys.
 guest = [
 	"client",
 	"deflate",
 	"dep:leptoskit_bridge",
 	"dep:leptoskit_plugin_crypto",
+	"dep:leptoskit_plugin_filesystem",
 	"dep:leptoskit_plugin_http",
+	"dep:leptoskit_plugin_network",
 	"dep:leptoskit_plugin_store",
 	"dep:leptoskit_plugin_websocket",
 	"leptoskit_plugin_websocket/guest",
@@ -182,6 +188,10 @@ relay = ["live", "dep:async-nats", "dep:percent-encoding", "tokio/macros"]
 name = "rpc_http_bench"
 harness = false
 required-features = ["sqlite", "server", "client", "services"]
+
+[[example]]
+name = "rpc_wire_bench"
+required-features = ["live", "sqlite"]
 
 [lints]
 workspace = true

@@ -33,7 +33,7 @@ enum {
     quiet_launches, quiet_syncs, quiet_confirms, quiet_rejects, quiet_abandoned,
     quiet_hold_sync, quiet_hold_confirm, quiet_fail_sync, quiet_fail_build,
     quiet_confirmed, quiet_staged, quiet_trial,
-    quiet_dirty, quiet_busy, quiet_snoozed, quiet_invalid, quiet_notices, quiet_hold_notice, quiet_fields
+    quiet_dirty, quiet_busy, quiet_snoozed, quiet_invalid, quiet_notices, quiet_hold_notice, quiet_opens, quiet_fields
 };
 static _Atomic int quiet[quiet_fields];
 static uint32_t quiet_run;
@@ -148,16 +148,17 @@ lk_bridge *lk_app_plugins(lk_app *app) { return (lk_bridge *)app; }
 int64_t lk_bridge_register(lk_bridge *bridge, const uint8_t *name, size_t name_len,
     const uint32_t *methods, size_t method_count) {
     const char *rollout = "leptoskit.rollout";
-    if (!bridge || name_len != strlen(rollout) || memcmp(name, rollout, name_len) || method_count != 5) abort();
+    if (!bridge || name_len != strlen(rollout) || memcmp(name, rollout, name_len) || method_count != 7) abort();
     for (size_t i = 0; i < method_count; ++i) if (methods[i] != i) abort();
     return 1;
 }
 int32_t lk_bridge_grant(lk_bridge *bridge, uint32_t plugin, uint32_t method, bool allowed) {
-    if (!bridge || plugin != 1 || method >= 5 || !allowed) abort();
+    if (!bridge || plugin != 1 || method >= 7 || !allowed) abort();
     return 0;
 }
 int32_t lk_app_start(lk_app *app, float width, float height) { return 0; }
 int32_t lk_app_resize(lk_app *app, float width, float height, bool dark) { return 0; }
+int32_t lk_app_set_scroll_bar_width(lk_app *app, float width) { return 0; }
 int32_t lk_app_wake(lk_app *app) { return 0; }
 /* The fixture guest never schedules a timer. */
 int32_t lk_app_enable_timers(lk_app *app) { return 0; }
@@ -168,6 +169,7 @@ int32_t lk_app_enable_lifecycle(lk_app *app, int32_t state) { return 0; }
 int32_t lk_app_frame_requested(lk_app *app) { return 0; }
 int32_t lk_app_frame(lk_app *app, uint64_t timestamp_ns, uint64_t period_ns) { return 0; }
 int32_t lk_app_event(lk_app *app, size_t node, uint32_t kind, const uint8_t *text, size_t len) { return 0; }
+int32_t lk_app_key(lk_app *app, size_t node, const uint8_t *text, size_t len) { return 0; }
 int64_t lk_app_next_cancelled(lk_app *app) { return 0; }
 int32_t lk_app_next_request(lk_app *app, lk_request *request) {
     if (scenario != 3 || app->requested++) return 0;
@@ -271,6 +273,7 @@ lk_buffer lk_app_render_binary(lk_app *app) {
 lk_updates *lk_updates_open(const uint8_t *config, size_t config_len,
     const uint8_t *embedded, size_t embedded_len,
     const uint8_t *directory, size_t directory_len, lk_buffer *error) {
+    atomic_fetch_add(&quiet[quiet_opens], 1);
     return calloc(1, sizeof(lk_updates));
 }
 void lk_updates_destroy(lk_updates *updates) { free(updates); }
@@ -354,7 +357,15 @@ int32_t lk_updates_observe_rollout(lk_updates *updates, const uint8_t *request, 
         return 0;
     }
     if (strstr(input, "\"completed\"")) atomic_fetch_sub(&quiet[quiet_busy], 1);
-    if (strstr(input, "\"saved_or_recovered\"")) {
+    if (strstr(input, "\"capture_recovery\"")) {
+        if (fixture_quiet(quiet_busy) || !strstr(input, "\"offline\"")) return -1;
+        *report = bytes("{\"decision\":null,\"token\":\"0123456789abcdef0123456789abcdef\"}");
+        return 0;
+    }
+    if (strstr(input, "\"acknowledge_recovery\"")) {
+        if (!strstr(input, "\"token\":\"0123456789abcdef0123456789abcdef\"")) return -1;
+    }
+    if (strstr(input, "\"saved_or_recovered\"") || strstr(input, "\"acknowledge_recovery\"")) {
         if (fixture_quiet(quiet_busy)) return -1;
         fixture_quiet_set(quiet_dirty, 0);
     }
@@ -501,9 +512,15 @@ void lk_guest_ack(const lk_guest *guest) {}
 
 int32_t lk_guest_start(const lk_guest *guest, float width, float height) { return guest_step(guest); }
 int32_t lk_guest_resize(const lk_guest *guest, float width, float height, bool dark) { return guest_step(guest); }
+int32_t lk_guest_set_text_scale(const lk_guest *guest, float factor) { return guest_step(guest); }
+int32_t lk_guest_fonts_changed(const lk_guest *guest) { return guest_step(guest); }
 int32_t lk_guest_event(const lk_guest *guest, size_t node, uint32_t kind, const uint8_t *text, size_t len) {
     return 0;
 }
+int32_t lk_guest_key(const lk_guest *guest, size_t node, const uint8_t *text, size_t len, bool typing) {
+    return 0;
+}
+int32_t lk_guest_events_settled(const lk_guest *guest) { return 1; }
 /* The fixture guest never waits for a display frame, so the link stays paused. */
 int32_t lk_guest_frame(const lk_guest *guest, uint64_t timestamp_ns, uint64_t period_ns) { return 0; }
 int32_t lk_guest_frame_requested(const lk_guest *guest) { return 0; }

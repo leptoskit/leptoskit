@@ -61,5 +61,5 @@ where
 		.uri
 		.path_and_query()
 		.map_or_else(|| parts.uri.path().to_owned(), ToString::to_string);
-	Ok(Router::new(R::parse(&path)?))
+	Ok(Router::for_page(R::parse(&path)?))
 }

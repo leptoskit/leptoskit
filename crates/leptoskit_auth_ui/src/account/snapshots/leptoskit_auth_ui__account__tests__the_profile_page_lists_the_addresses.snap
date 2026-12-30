@@ -4,11 +4,12 @@ expression: screen.tester.semantics()
 ---
 heading(1) "Account"
 text "Manage your account info."
-navigation "Account"
-  button "Profile" [current=page]
-  button "Security"
-region "Profile"
+tablist "Account"
+  tab "Profile" [selected=true]
+  tab "Security"
+tabpanel "Profile"
   heading(2) "Profile"
+  status "" live=polite atomic
   heading(3) "Email addresses"
   text "Codes and notices about your account go to the primary one."
   text "ada@example.com"
@@ -19,19 +20,22 @@ region "Profile"
   text "ada@old.example"
   text "Unconfirmed"
   button "Remove ada@old.example"
+  status "" live=polite atomic
   button "Add an email address"
   heading(3) "Connected accounts"
   text "Sign in with these as well as your email address."
+  status "" live=polite atomic
   text "Google"
-  text "Ada Lovelace · connected 18 November 2026"
+  text "Ada Lovelace, connected\u{a0}18\u{a0}November\u{a0}2026"
   button "Disconnect Google"
   text "GitHub"
-  text "ada@users.example · connected 25 November 2026"
+  text "ada@users.example, connected\u{a0}25\u{a0}November\u{a0}2026"
   button "Add ada@users.example"
   button "Disconnect GitHub"
   button "Connect Apple"
   heading(3) "Wallets"
   text "Link a Solana wallet to show it's yours. Your wallet signs a message for this site, and nothing is sent on-chain. Linked wallets stay private unless you show them."
+  status "" live=polite atomic
   text "7xKX…gAsU"
   text "Private"
   text "Can sign in"

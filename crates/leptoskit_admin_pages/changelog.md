@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
+
+### Fixes
+
+- **Wrap admin toolbar controls on narrow phones.** The admin toolbar wraps its controls onto another row when they need more room on narrow phones. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1469](https://github.com/leptoskit/leptoskit/pull/1469)
+- **Match the admin to Skribble's Notebook look.** The admin now uses the same colours and lettering as the website, docs and Cloud: white paper, indigo ink, a yellow main button, and Skribble Noto for everything you read. Text is a little larger, the edges of inputs and buttons are easier to see, and the focus ring is a dashed line clear of the control. A device that asks for more contrast gets its own system lettering. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1542](https://github.com/leptoskit/leptoskit/pull/1542)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

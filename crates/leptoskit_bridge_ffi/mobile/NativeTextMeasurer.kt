@@ -1,8 +1,11 @@
 package dev.leptoskit.mobile
 
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.fonts.FontStyle
 import android.os.Build
 import android.text.BoringLayout
 import android.text.Layout
@@ -47,6 +50,22 @@ internal fun nativeTypeface(weight: Int): Typeface =
     }
 
 private const val SEMIBOLD = 600
+
+/** How much heavier than the app asks for a text view draws, for someone who turned on bold text. */
+internal fun boldText(configuration: Configuration): Int {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0
+    val heavier = configuration.fontWeightAdjustment
+
+    return if (heavier == Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED) 0 else heavier
+}
+
+/** The typeface a text view given this one draws in when text is [heavier] than usual. */
+internal fun Typeface.heavier(heavier: Int): Typeface =
+    if (heavier == 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        this
+    } else {
+        Typeface.create(this, (weight + heavier).coerceIn(FontStyle.FONT_WEIGHT_MIN, FontStyle.FONT_WEIGHT_MAX), isItalic)
+    }
 
 /**
  * Sets every line to [height] pixels with its glyphs centered in it, as CSS's
@@ -188,7 +207,10 @@ internal object NativeTextLayout {
  */
 internal class NativeTextMeasurer(
     private val metrics: DisplayMetrics,
+    private val heavier: Int = 0,
 ) {
+    constructor(resources: Resources) : this(resources.displayMetrics, boldText(resources.configuration))
+
     /** The paint the last measurement used; labels in one list share a style. */
     private var painted: TextPaint? = null
     private var paintedSize = Float.NaN
@@ -283,7 +305,8 @@ internal class NativeTextMeasurer(
             (existing ?: TextPaint(TextPaint.ANTI_ALIAS_FLAG)).apply {
                 textSize = NativeTextLayout.fontSize(size, metrics)
 
-                typeface = if (face == SYSTEM_FACE) nativeTypeface(weight) else NativeFonts.face(face, weight)
+                val chosen = if (face == SYSTEM_FACE) nativeTypeface(weight) else NativeFonts.face(face, weight)
+                typeface = chosen.heavier(heavier)
                 isAntiAlias = true
             }
         painted = paint

@@ -72,6 +72,7 @@ fn every_failed_call_names_its_plugin_method_call_and_error() {
 		} else {
 			Level::Warn
 		};
+
 		assert_eq!(record.level, expected, "{error:?}");
 		assert!(bridge.take_result(id).unwrap().is_some());
 	}

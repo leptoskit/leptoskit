@@ -95,9 +95,11 @@ impl Create {
 	/// Rejects empty, NUL, and oversized URIs.
 	pub fn new(uri: impl Into<String>) -> Result<Self, Error> {
 		let uri = uri.into();
+
 		if uri.is_empty() || uri.contains('\0') || uri.len() > MAX_URI_BYTES {
 			return Err(Error::InvalidArgument);
 		}
+
 		Ok(Self { uri })
 	}
 
@@ -197,9 +199,11 @@ impl Status {
 	/// Strictly validates a fixed 12-byte status reply.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		if input.u32()? != WIRE_VERSION {
 			return Err(Error::InvalidArgument);
 		}
+
 		let active = decode_flag(input.u32()?)?;
 		let playing = decode_flag(input.u32()?)?;
 		input.finish()?;
@@ -355,6 +359,7 @@ mod tests {
 		);
 		let mut trailing = Create::new("file:///x").unwrap().encode().unwrap().to_vec();
 		trailing.push(0);
+
 		assert_eq!(Create::decode(&trailing), Err(Error::InvalidArgument));
 
 		let start = StartPlayback {
@@ -403,6 +408,7 @@ mod tests {
 		let mut bad_flag = status.encode().to_vec();
 		bad_flag[4] = 2;
 		assert_eq!(Status::decode(&bad_flag), Err(Error::InvalidArgument));
+
 		let mut bad_playing = status.encode().to_vec();
 		bad_playing[8] = 3;
 		assert_eq!(Status::decode(&bad_playing), Err(Error::InvalidArgument));
@@ -455,6 +461,7 @@ mod tests {
 		);
 		assert_eq!(validate(MethodId(9), &[]), Err(Error::Unavailable));
 		assert_eq!(METHODS.len(), 5);
+
 		assert_eq!(NAME, "live-photo");
 		assert_eq!(decode_flag(0), Ok(false));
 		assert_eq!(decode_flag(1), Ok(true));

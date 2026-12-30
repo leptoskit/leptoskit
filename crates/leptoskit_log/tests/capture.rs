@@ -29,5 +29,6 @@ fn the_build_sets_the_level_unless_leptoskit_toml_does() {
 		} else {
 			LevelFilter::Warn
 		});
+
 	assert_eq!(leptoskit_log::level(), expected);
 }

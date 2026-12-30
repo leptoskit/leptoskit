@@ -34,7 +34,7 @@ The generated module calls `leptoskit_router` by name, so the app depends on it 
 
 ```toml
 [dependencies]
-leptoskit_router = "0.4"
+leptoskit_router = "0.5"
 
 [features]
 web = ["leptoskit/web", "leptoskit_router/web"]
@@ -128,6 +128,19 @@ pub fn navigator() -> Tabs<Route> {
 
 The layout still wraps the page for theme and spacing; the navigator adds the chrome around that layout's output. Switching tabs calls `replace` to go to the tab's root so nested history under another tab is not left on the stack. A tab root matches itself and routes under it by href; `/` matches only `/`, so a Today tab does not steal `/notes`.
 
+The screen gets the room the bar leaves. Return a `ScrollView` from the layout, and a screen that is too tall scrolls above the bar, on a small phone or when someone has large text turned on:
+
+```rust
+#[component]
+pub fn Layout(children: Children) -> Element {
+	ScrollView().class("flex-1 min-h-0").children(children)
+}
+```
+
+Each tab has its own copy of the layout, so a tab opens at the top wherever the last one was scrolled to. `Tabs::class` colors the screen and the bar together, such as `.class("bg-slate-950 text-white")`. When the tabs are the outermost part of your app, a phone also paints that background behind its status bar and home indicator.
+
+A screen reader hears that the bar is navigation and which tab is the current one, and the same for a drawer's rows. A drawer's button also says whether the panel is open.
+
 A stack at the root of the app presents some routes as a sheet or modal above the previous screen, and can offer an edge hit target for Back where a true UIKit interactive-pop gesture is not available yet:
 
 ```rust
@@ -145,9 +158,10 @@ pub fn navigator() -> Stack<Route> {
 }
 ```
 
-The built-in tab bar is a plain row of titles, and sheets sit on a plain white layer. Give them your app's look with `bar` and `surface`. `bar` receives every tab and whether it is selected; wrap what you draw for each tab in `bar.link`, which switches tabs the same way the built-in bar does:
+The built-in tab bar is a plain row of titles with the current one in bold, and sheets sit on a plain white layer. Give them your app's look with `bar` and `surface`. `bar` receives every tab and whether it is selected; wrap what you draw for each tab in `bar.link`, which switches tabs the same way the built-in bar does:
 
 ```rust
+use leptoskit::native::Current;
 use leptoskit_router::navigators::Tab;
 use leptoskit_router::navigators::TabBar;
 use leptoskit_router::navigators::Tabs;
@@ -159,15 +173,25 @@ pub fn navigator() -> Tabs<Route> {
 	])
 	.bar(|bar: &TabBar<'_, Route>| {
 		let tabs = bar.items().map(|(tab, selected)| {
-			let class = if selected { "font-bold" } else { "opacity-60" };
-			bar.link(tab, Text(tab.label().to_owned()).class(class))
+			let link = bar.link(tab, Text(tab.label().to_owned()));
+
+			if selected {
+				link.class("font-bold").aria_current(Current::Page)
+			} else {
+				link.class("opacity-60")
+			}
 		});
 		View()
+			.role(Role::Navigation)
 			.class("flex-row justify-around border-t p-2")
 			.children(tabs.collect::<Vec<_>>())
 	})
 }
 ```
+
+Your bar decides how the current tab looks, so mark it with `aria_current` too: a screen reader reads that out.
+
+On a page the bar is navigation with links. In an app of its own, a bar that holds nothing but its tabs is the platform's tab bar to a screen reader, which counts them: "Notes, tab, 2 of 3".
 
 `surface` receives the presentation and the route's screen, and returns the whole layer:
 
@@ -186,6 +210,8 @@ Stack::new()
 ```
 
 A drawer lists typed roots in a side panel. Open state lives on the router, so it survives re-renders. [`examples/file_routes`](https://github.com/leptoskit/leptoskit/tree/main/examples/file_routes) uses Stack at the root, Tabs under `(tabs)/`, and a Drawer under `settings/`.
+
+Two built-in labels are in English. In another language, set the words on the drawer's button with `Drawer::menu_title`, and what a screen reader calls the stack's edge target with `Stack::back_title`.
 
 ### Deep links and system Back
 
@@ -345,20 +371,33 @@ The router then matches the part of the path after it, so `/app/notes/42` is the
 
 ### The tab's title
 
-Name the screen with `leptoskit_router::set_title`, from an effect that reads the current route, so the browser tab and its history entries say where the person is:
+Give every screen a name with `leptoskit_router::set_title`, right where the app renders the current route:
 
 ```rust
-Effect::new(move |_| {
-	let title = match navigation.current() {
-		Route::Notes => "Notes",
-		Route::You => "You",
-		_ => "Notes",
-	};
-	leptoskit_router::set_title(title);
-});
+fn title(route: &Route) -> &'static str {
+	match route {
+		Route::Kit => "Kit · Field",
+		Route::Platforms => "Platforms · Field",
+		_ => "Field",
+	}
+}
+
+leptoskit_router::set_title(title(&navigation.current()));
+leptoskit::web::render(navigation.render())
 ```
 
-A server-rendered page writes its first title in its own `<title>`, and `set_title` keeps it right after that. Native windows keep the title they were opened with for now, and phones show none.
+On the server that is the page's `<title>`, in place of the one the app's shell set before. In the browser it follows the route, so the tab and its history entries say where the person is. Native windows keep the title they were opened with for now, and phones show none.
+
+### Say which screen it is
+
+When a screen changes, someone who doesn't see it has to be told where they are. The router does that, and a screen needs only a title and a level 1 heading, `Heading(1, "Kit")`:
+
+- **Web:** a browser has a screen reader say the title of each page it loads, but going from one route to another loads nothing. Once the new screen shows, the router has its title said, or its level 1 heading when the title stays the same. It says nothing for a screen whose heading your app focuses, because that is read out already.
+- **iOS and Android:** the cursor of VoiceOver or TalkBack moves to the new screen's level 1 heading. After a press on a tab it stays on the tab, as in the phone's own tab bars. After going back it moves to the link that was followed from the screen, if that is still there, so someone in a long list goes on from where they were.
+- **macOS, Windows and Linux:** the screen reader says the heading, and the keyboard stays where it is.
+- **Terminal:** the cursor waits on the heading until the next key.
+
+A heading that shows once its data is there is said then. A change of the query alone, such as a filter, says nothing.
 
 ## Generating `routes.rs`
 

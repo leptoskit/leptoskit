@@ -61,6 +61,7 @@ where
 		if let Some(effect) = stopped.lock().take() {
 			effect.dispose();
 		}
+
 		active.try_set(false);
 	});
 	let cleanup = Arc::clone(&stop);

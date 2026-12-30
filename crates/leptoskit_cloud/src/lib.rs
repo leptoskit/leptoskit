@@ -31,6 +31,8 @@
 //!   row; every operation answers a view type.
 //! - [`account`], [`tokens`], [`projects`], [`deployments`], [`operator`]: the
 //!   control plane's operations, as every client calls them.
+//! - [`project_access`]: who works on a project, beside those whose role in its
+//!   organisation reaches them all.
 //! - [`config`], [`domains`], [`databases`]: an environment's variables and
 //!   secrets, its custom domains, and its managed Postgres database.
 //! - [`billing`]: the plans, what an organisation used this month and what it
@@ -69,13 +71,18 @@ pub mod config;
 pub mod databases;
 pub mod deployment;
 pub mod deployments;
+
 pub mod domains;
 pub mod notifications;
 pub mod operator;
+pub mod pictures;
+pub mod previews;
 pub mod pricing;
+pub mod project_access;
 pub mod projects;
 pub mod publishing;
 pub mod release;
+pub mod reviews;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod size;
@@ -86,8 +93,11 @@ pub mod solana;
 // would otherwise compile rows it can't. Clients see view types instead.
 #[cfg(feature = "server")]
 pub mod tables;
+pub mod test_mcp;
 pub mod tokens;
+pub mod updates;
 pub mod users;
+pub mod verify;
 pub mod workers;
 
 leptoskit_rpc::scopes! {

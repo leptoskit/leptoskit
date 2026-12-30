@@ -399,6 +399,7 @@ mod tests {
 		);
 		std::fs::write(&path, format!("{json}\n")).unwrap();
 		assert!(configured_window(&contract, file, digest).is_err());
+
 		assert!(configured_window(&contract, Some(dir.path().as_os_str()), digest).is_err());
 	}
 }

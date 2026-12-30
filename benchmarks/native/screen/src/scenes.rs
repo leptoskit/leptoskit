@@ -163,6 +163,7 @@ fn scrolled(offset: f64) {
 				true
 			}
 		}
+
 		_ => false,
 	});
 
@@ -233,6 +234,7 @@ pub fn apply(step: Step) -> bool {
 				Screen::Ticker(frame) => *frame += 1,
 				Screen::Cards(_) | Screen::Feed(..) => *screen = Screen::Ticker(1),
 			},
+
 			Step::CreateCards => {
 				*screen = Screen::Cards(
 					(1..=CARDS)
@@ -298,6 +300,7 @@ fn swatch(index: usize) -> leptoskit_native::Color {
 	let hue = (index * 37 % 360) as f64 / 60.0;
 	let chroma = 0.6;
 	let second = chroma * (1.0 - (hue % 2.0 - 1.0).abs());
+
 	let (red, green, blue) = match hue as u32 {
 		0 => (chroma, second, 0.0),
 		1 => (second, chroma, 0.0),
@@ -306,6 +309,7 @@ fn swatch(index: usize) -> leptoskit_native::Color {
 		4 => (second, 0.0, chroma),
 		_ => (chroma, 0.0, second),
 	};
+
 	let channel = |value: f64| ((value + 0.2) * 255.0).round() as u8;
 
 	leptoskit_native::Color::rgba(channel(red), channel(green), channel(blue), 255)

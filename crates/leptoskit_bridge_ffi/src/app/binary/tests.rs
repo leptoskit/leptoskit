@@ -276,6 +276,7 @@ impl Reader<'_> {
 				1 => json!({ "fixed": self.f32() }),
 				tag => panic!("unknown line_height {tag}"),
 			};
+
 			props.insert("line_height".into(), height);
 		}
 
@@ -285,6 +286,7 @@ impl Reader<'_> {
 				1 => json!({ "declared": self.u32() }),
 				tag => panic!("unknown font_family {tag}"),
 			};
+
 			props.insert("font_family".into(), family);
 		}
 
@@ -320,9 +322,11 @@ impl Reader<'_> {
 			let mut offset = Map::new();
 			offset.insert("x".into(), self.f32().into());
 			offset.insert("y".into(), self.f32().into());
+
 			if self.u8() != 0 {
 				offset.insert("animated".into(), true.into());
 			}
+
 			props.insert("scroll_offset".into(), Value::Object(offset));
 		}
 
@@ -357,9 +361,11 @@ impl Reader<'_> {
 			let mut overlay = Map::new();
 			overlay.insert("open".into(), (self.u8() != 0).into());
 			let flags = self.u8();
+
 			if flags & 1 != 0 {
 				overlay.insert("anchor".into(), self.string().into());
 			}
+
 			if flags & 2 != 0 {
 				let placement = [
 					"below_start",
@@ -369,11 +375,14 @@ impl Reader<'_> {
 					"above",
 					"above_end",
 				][self.u8() as usize];
+
 				overlay.insert("placement".into(), placement.into());
 			}
+
 			if flags & 4 != 0 {
 				overlay.insert("initial_focus".into(), self.string().into());
 			}
+
 			props.insert("overlay".into(), Value::Object(overlay));
 		}
 
@@ -382,9 +391,11 @@ impl Reader<'_> {
 			slider.insert("min".into(), self.f64().into());
 			slider.insert("max".into(), self.f64().into());
 			slider.insert("value".into(), self.f64().into());
+
 			if self.u8() != 0 {
 				slider.insert("step".into(), self.f64().into());
 			}
+
 			props.insert("slider".into(), Value::Object(slider));
 		}
 
@@ -394,6 +405,7 @@ impl Reader<'_> {
 				1 => json!({ "determinate": self.f64() }),
 				tag => panic!("unknown progress {tag}"),
 			};
+
 			props.insert("progress".into(), progress);
 		}
 
@@ -442,6 +454,18 @@ impl Reader<'_> {
 		if has(11) {
 			props.insert("aria".into(), self.aria());
 		}
+
+		if has(12) {
+			props.insert(
+				"content_insets".into(),
+				json!({
+					"top": self.f32(),
+					"right": self.f32(),
+					"bottom": self.f32(),
+					"left": self.f32(),
+				}),
+			);
+		}
 	}
 
 	fn aria(&mut self) -> Value {
@@ -452,69 +476,90 @@ impl Reader<'_> {
 		if has(0) {
 			aria.insert("role".into(), self.str8().into());
 		}
+
 		if has(1) {
 			aria.insert("aria_level".into(), self.u32().into());
 		}
+
 		if has(2) {
 			aria.insert("aria_hidden".into(), (self.u8() != 0).into());
 		}
+
 		if has(3) {
 			let live = ["off", "polite", "assertive"][self.u8() as usize];
+
 			aria.insert("aria_live".into(), live.into());
 		}
+
 		if has(4) {
 			aria.insert("aria_live_text".into(), self.string().into());
 		}
+
 		if has(5) {
 			aria.insert("aria_expanded".into(), (self.u8() != 0).into());
 		}
+
 		if has(6) {
 			aria.insert("aria_selected".into(), (self.u8() != 0).into());
 		}
+
 		if has(7) {
 			let checked = ["false", "true", "mixed"][self.u8() as usize];
 			aria.insert("aria_checked".into(), checked.into());
 		}
+
 		if has(8) {
 			let pressed = ["false", "true", "mixed"][self.u8() as usize];
 			aria.insert("aria_pressed".into(), pressed.into());
 		}
+
 		if has(9) {
 			aria.insert("aria_busy".into(), (self.u8() != 0).into());
 		}
+
 		if has(10) {
 			let invalid = ["false", "true", "grammar", "spelling"][self.u8() as usize];
 			aria.insert("aria_invalid".into(), invalid.into());
 		}
+
 		if has(11) {
 			aria.insert("aria_required".into(), (self.u8() != 0).into());
 		}
+
 		if has(12) {
 			aria.insert("aria_read_only".into(), (self.u8() != 0).into());
 		}
+
 		if has(13) {
 			aria.insert("aria_modal".into(), (self.u8() != 0).into());
 		}
+
 		if has(14) {
 			let current =
 				["false", "true", "page", "step", "location", "date", "time"][self.u8() as usize];
 			aria.insert("aria_current".into(), current.into());
 		}
+
 		if has(15) {
 			aria.insert("aria_pos_in_set".into(), self.u32().into());
 		}
+
 		if has(16) {
 			aria.insert("aria_set_size".into(), self.u32().into());
 		}
+
 		if has(17) {
 			aria.insert("aria_description".into(), self.string().into());
 		}
+
 		if has(18) {
 			aria.insert("aria_role_description".into(), self.string().into());
 		}
+
 		if has(19) {
 			aria.insert("aria_value_text".into(), self.string().into());
 		}
+
 		if has(20) {
 			aria.insert("tab_index".into(), self.i32().into());
 		}
@@ -635,6 +680,12 @@ fn sample() -> (Option<usize>, Vec<Mutation>) {
 				right: 2.0,
 				bottom: 3.0,
 				left: 4.0,
+			}),
+			content_insets: Some(leptoskit_yoga::Rect {
+				top: 5.0,
+				right: 6.0,
+				bottom: 7.0,
+				left: 8.0,
 			}),
 			spans: Some(vec![
 				leptoskit_native::TextSpan::new("Card ")
@@ -801,6 +852,7 @@ fn virtual_list_rows_with_id_aria_and_scroll_offset_avoid_rest_json() {
 			..NativeProps::default()
 		}),
 	});
+
 	for i in 0..1_000_u32 {
 		mutations.push(Mutation::Create {
 			id: yoga.create_node(),
@@ -880,6 +932,36 @@ fn binary_encoding_eliminates_rest_json_and_shrinks_wire_bytes() {
 		json.len()
 	);
 	assert_eq!(decode(&bin), json_transaction(Some(0), &mutations));
+}
+
+/// A Mac window reads its tooltips and what to track from the JSON form.
+#[test]
+fn pointer_hints_reach_a_window_that_has_a_pointer() {
+	let id = Yoga::new().create_node();
+	let props = NativeProps {
+		rare: leptoskit_native::RareProps {
+			tooltip: Some("Rename".into()),
+			tracks_hover: Some(leptoskit_native::HoverTracking::Style),
+			tracks_context_menu: Some(true),
+			..Default::default()
+		}
+		.into(),
+		..NativeProps::default()
+	};
+	let mutations = [Mutation::UpdateProps {
+		id,
+		props: Box::new(props),
+	}];
+	let sent = decode(&encode(None, &mutations, usize::MAX).unwrap());
+	assert_eq!(sent, json_transaction(None, &mutations));
+	assert_eq!(
+		sent["mutations"][0]["UpdateProps"]["props"],
+		json!({
+			"tooltip": "Rename",
+			"tracks_hover": "style",
+			"tracks_context_menu": true,
+		})
+	);
 }
 
 #[test]
@@ -1016,4 +1098,290 @@ fn the_platform_decoders_fixture_matches_the_encoder() {
 		serde_json::from_slice::<Value>(&std::fs::read(&json_path).unwrap()).unwrap(),
 		json_transaction(root, &mutations)
 	);
+}
+
+/// The record counts keyframes in one byte.
+#[test]
+fn more_keyframes_than_the_record_counts_are_thinned_out() {
+	let id = Yoga::new().create_node();
+	let frames = 1_001_u16;
+	let animation = Animation {
+		keyframes: Some(Keyframes::new(
+			400.0,
+			(0..frames).map(|frame| Keyframe::at(f32::from(frame) / 1_000.0).opacity(0.5)),
+		)),
+		..Animation::default()
+	};
+	let mutations = [Mutation::UpdateProps {
+		id,
+		props: Box::new(NativeProps {
+			rare: leptoskit_native::RareProps {
+				animation: Some(Box::new(animation)),
+				..Default::default()
+			}
+			.into(),
+			..NativeProps::default()
+		}),
+	}];
+	let sent = decode(&encode(None, &mutations, usize::MAX).unwrap());
+	let frames = sent["mutations"][0]["UpdateProps"]["props"]["animation"]["keyframes"]["frames"]
+		.as_array()
+		.unwrap()
+		.clone();
+	let offsets: Vec<f64> = frames
+		.iter()
+		.map(|frame| frame["offset"].as_f64().unwrap())
+		.collect();
+	assert_eq!(offsets.len(), 255);
+	assert_eq!((offsets[0], offsets[254]), (0.0, 1.0));
+	assert!(offsets.is_sorted_by(|before, after| before < after));
+}
+
+/// The record counts spans in two bytes.
+#[test]
+fn more_spans_than_the_record_counts_ride_in_json() {
+	let id = Yoga::new().create_node();
+	let mutations = [Mutation::UpdateProps {
+		id,
+		props: Box::new(NativeProps {
+			rare: leptoskit_native::RareProps {
+				spans: Some(vec![leptoskit_native::TextSpan::new("a"); 70_000]),
+				..Default::default()
+			}
+			.into(),
+			..NativeProps::default()
+		}),
+	}];
+	assert_eq!(
+		decode(&encode(None, &mutations, usize::MAX).unwrap()),
+		json_transaction(None, &mutations)
+	);
+}
+
+fn legacy_rest_props(props: &NativeProps) -> NativeProps {
+	let mut rest = props.clone();
+	rest.text = None;
+	rest.source = None;
+	rest.placeholder = None;
+	rest.value = None;
+	rest.accessibility_label = None;
+	rest.color = None;
+	rest.background = None;
+	rest.border_color = None;
+	rest.enabled = None;
+	rest.hidden = None;
+	rest.clip = None;
+	rest.corner_radius = None;
+	rest.border_width = None;
+	rest.opacity = None;
+	rest.font_size = None;
+	rest.font_weight = None;
+	rest.text_align = None;
+	rest.transform = None;
+	rest.animation = None;
+	rest.direction = None;
+	rest.italic = None;
+	rest.line_height = None;
+	rest.font_family = None;
+	rest.checked = None;
+	rest.running = None;
+	rest.border_widths = None;
+	rest.id = None;
+	rest.scroll_offset = None;
+	rest.focused = None;
+	rest.focus_request = None;
+	rest.overlay = None;
+	rest.slider = None;
+	rest.progress = None;
+	rest.read_only = None;
+	rest.autocorrect = None;
+	rest.autocomplete = None;
+	rest.keyboard = None;
+	rest.capitalize = None;
+	rest.submit_label = None;
+	rest.content_insets = None;
+
+	if !super::POINTER_HOST {
+		rest.tooltip = None;
+		rest.tracks_hover = None;
+		rest.tracks_context_menu = None;
+	}
+
+	if super::spans_use_binary(rest.spans.as_deref()) {
+		rest.spans = None;
+	}
+
+	if super::max_length_uses_binary(rest.max_length) {
+		rest.max_length = None;
+	}
+
+	if super::aria_uses_binary(rest.aria.as_deref()) {
+		rest.aria = None;
+	}
+
+	rest
+}
+
+fn populated_props_with_rare_fields() -> NativeProps {
+	let rive = leptoskit_rive::Playback::new(
+		leptoskit_rive::Asset::new(b"RIVE\x07\x00\x00\x00scene").unwrap(),
+	);
+	NativeProps {
+		text: Some("Typed text".into()),
+		color: Some(Color(0x1122_33ff)),
+		background: Some(Color(0xffee_ddff)),
+		enabled: Some(true),
+		hidden: Some(false),
+		clip: Some(true),
+		corner_radius: Some(6.0),
+		font_size: Some(15.0),
+		font_weight: Some(FontWeight::Bold),
+		text_align: Some(TextAlign::Center),
+		direction: Some(leptoskit_yoga::Direction::Ltr),
+		italic: Some(true),
+		rare: leptoskit_native::RareProps {
+			// Typed fields that must be omitted from the JSON rest payload.
+			source: Some("https://example.invalid/avatar.png".into()),
+			accessibility_label: Some("Profile".into()),
+			id: Some("profile-card".into()),
+			border_width: Some(2.0),
+			border_color: Some(Color(0x4455_66ff)),
+			opacity: Some(0.9),
+			line_height: Some(leptoskit_native::LineHeight::Fixed(20.0)),
+			font_family: Some(leptoskit_native::FontFamily::Declared(1)),
+			placeholder: Some("Enter name".into()),
+			value: Some("Ada".into()),
+			transform: Some(Transform::rotate(12.0)),
+			animation: Some(Box::new(Animation {
+				layout: Some(Curve::spring(Spring::SNAPPY)),
+				..Animation::default()
+			})),
+			checked: Some(true),
+			running: Some(false),
+			border_widths: Some(leptoskit_native::BorderWidths {
+				top: 1.0,
+				right: 2.0,
+				bottom: 3.0,
+				left: 4.0,
+			}),
+			scroll_offset: Some(ScrollOffset::new(4.0, 8.0)),
+			focused: Some(true),
+			focus_request: Some(7),
+			overlay: Some(leptoskit_native::Overlay {
+				open: true,
+				anchor: Some("profile-card".into()),
+				placement: leptoskit_native::Placement::Below,
+				initial_focus: None,
+			}),
+			slider: Some(leptoskit_native::SliderState::new(0.0, 10.0, 5.0, Some(1.0)).unwrap()),
+			progress: Some(leptoskit_native::Progress::Indeterminate),
+			read_only: Some(false),
+			autocorrect: Some(true),
+			autocomplete: Some("name".into()),
+			keyboard: Some(leptoskit_native::Keyboard::Text),
+			capitalize: Some(leptoskit_native::Capitalize::Words),
+			submit_label: Some(leptoskit_native::SubmitLabel::Done),
+			content_insets: Some(leptoskit_yoga::Rect {
+				top: 1.0,
+				right: 2.0,
+				bottom: 3.0,
+				left: 4.0,
+			}),
+			// Conditionally typed fields configured to ride in the JSON rest payload.
+			aria: Some(Box::new(leptoskit_native::aria::Aria {
+				role: Some(leptoskit_native::aria::Role::Button),
+				controls: vec!["panel-1".into()],
+				..Default::default()
+			})),
+			spans: Some(vec![
+				leptoskit_native::TextSpan::new("Docs").href("https://leptoskit.dev"),
+			]),
+			max_length: usize::try_from(u64::from(u32::MAX) + 1).ok(),
+			// Non-typed rare fields that always ride in the JSON rest payload.
+			rive: Some(Box::new(rive)),
+			scene3d: Some(11),
+			canvas: Some(12),
+			video: Some(13),
+			camera: Some(14),
+			map: Some(15),
+			live_photo: Some(16),
+			canvist_editor: Some(17),
+			backdrop: Some(leptoskit_native::Backdrop::glass()),
+			radio_group: Some(leptoskit_native::RadioGroup::new("plan").unwrap()),
+			select_options: Some(vec![
+				leptoskit_native::SelectOption::new("pro", "Pro").group("Paid"),
+			]),
+			drawing: Some(leptoskit_native::Drawing::new(
+				leptoskit_native::ViewBox::UNIT,
+			)),
+			reveal: Some(leptoskit_native::RevealRequest {
+				serial: 9,
+				align: leptoskit_native::ScrollAlign::Center,
+			}),
+			appearance: Some(leptoskit_native::Appearance::Dark),
+			corner_radii: Some(leptoskit_native::CornerRadii {
+				top_left: 4.0,
+				top_right: 6.0,
+				bottom_right: 8.0,
+				bottom_left: 10.0,
+			}),
+			box_shadow: Some(leptoskit_native::BoxShadow::new(
+				1.0,
+				2.0,
+				6.0,
+				0.5,
+				Color(0x0000_0040),
+			)),
+			z_index: Some(42),
+			theme_vars: Some(std::collections::BTreeMap::from([(
+				"--brand".into(),
+				"#123456".into(),
+			)])),
+			tooltip: Some("Open profile".into()),
+			tracks_hover: Some(leptoskit_native::HoverTracking::Handler),
+			tracks_context_menu: Some(true),
+			extra: std::collections::BTreeMap::from([(
+				"cursor".into(),
+				leptoskit_native::PropValue::Str("pointer".into()),
+			)]),
+			motion: None,
+		}
+		.into(),
+	}
+}
+
+#[test]
+fn encode_rest_matches_legacy_clone_and_null_json_exactly() {
+	let props = populated_props_with_rare_fields();
+	let expected_rest = legacy_rest_props(&props);
+	let actual_json = super::encode_rest(&props).unwrap().unwrap();
+	let legacy_json = serde_json::to_string(&expected_rest).unwrap();
+	assert_eq!(actual_json, legacy_json);
+
+	let round_tripped: NativeProps = serde_json::from_str(&actual_json).unwrap();
+	assert_eq!(round_tripped, expected_rest);
+	assert!(round_tripped.text.is_none());
+	assert!(round_tripped.source.is_none());
+	assert!(round_tripped.animation.is_none());
+
+	// When conditional fields fit in the binary record, they are omitted from
+	// `rest` while other rare fields still serialize identically.
+	let mut binary_conditionals = props;
+	binary_conditionals.aria = Some(Box::new(leptoskit_native::aria::Aria {
+		role: Some(leptoskit_native::aria::Role::ListItem),
+		..Default::default()
+	}));
+	binary_conditionals.spans = Some(vec![leptoskit_native::TextSpan::new("plain")]);
+	binary_conditionals.max_length = Some(128);
+	let expected_conditional = legacy_rest_props(&binary_conditionals);
+	let actual_conditional = super::encode_rest(&binary_conditionals).unwrap().unwrap();
+	assert_eq!(
+		actual_conditional,
+		serde_json::to_string(&expected_conditional).unwrap()
+	);
+	let round_tripped: NativeProps = serde_json::from_str(&actual_conditional).unwrap();
+	assert_eq!(round_tripped, expected_conditional);
+	assert!(round_tripped.aria.is_none());
+	assert!(round_tripped.spans.is_none());
+	assert!(round_tripped.max_length.is_none());
 }

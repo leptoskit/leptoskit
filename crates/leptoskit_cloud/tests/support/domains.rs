@@ -59,7 +59,7 @@ fn publish(app: &App, summary: &Value) {
 
 /// Attaches `hostname` to Ana's production, publishes its record, and
 /// verifies it.
-async fn verified(shop: &Shop<'_>, hostname: &str) {
+pub async fn verified(shop: &Shop<'_>, hostname: &str) {
 	let attached = on(shop, "attach_domain", hostname).await;
 	publish(shop.app, &attached.expect(200).json());
 	let verified = on(shop, "verify_domain", hostname).await;

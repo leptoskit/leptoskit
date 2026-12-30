@@ -121,7 +121,7 @@ clippy = true
 exclude = ["tests/fixtures/**"]
 
 [lint.rules]
-# Each rule is "allow", "warn" (the default), or "deny".
+# Each rule is "allow", "warn", or "deny" (UI rules default to "warn", except color_literal and the 6 auditability rules which default to "allow").
 component_attribute = "deny"
 markup_style = "warn"
 redundant_view = "warn"
@@ -136,6 +136,25 @@ To allow one finding, put a comment on the line above it:
 ```rust,ignore
 // leptoskit-lint: allow(redundant_view)
 let row = View().child(icon);
+```
+
+## Verification & anti-obfuscation rules
+
+Projects that publish verifiable releases (`[verify]`) can turn on the six anti-obfuscation rules at once with `[lint] auditability = "standard"` (warns) or `"strict"` (denies), or enable any rule individually under `[lint.rules]`. Every anti-obfuscation rule defaults to `allow` unless opted in, and `leptoskit verify audit` always evaluates all six at `strict` level when auditing a repository.
+
+| Rule                          | What it catches                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `no_dynamic_eval`             | `js_sys::eval`, `Function::new_*`, and `.eval(...)` calls that execute unverified code at runtime                                                            |
+| `no_opaque_inline_js`         | `#[wasm_bindgen(inline_js = ...)]` and `RawHtml::trusted` containing `<script>` or `javascript:` URLs                                                        |
+| `no_unpinned_external_assets` | External `http://`/`https://` `<script>` tags or `.js`/`.wasm` URLs loaded without Subresource Integrity (`integrity=`)                                      |
+| `no_raw_env_secret`           | Direct `std::env::var` reads of secret-looking environment variables outside `[verify.capabilities.secrets]` (prefer `leptoskit::secrets::Client::from_env`) |
+| `no_response_cloaking`        | Branching on `User-Agent`, forwarded IPs, or client hints alongside crawler/verifier identifiers                                                             |
+| `no_opaque_build_script`      | `build.rs` scripts invoking network APIs or opaque shell/download tools (`curl`, `wget`, `sh`, `bash`, `python`, `node`)                                     |
+
+```toml
+[lint]
+markup = "builder"
+auditability = "strict"
 ```
 
 ## Working with coding agents

@@ -2,12 +2,12 @@
 source: crates/leptoskit_cli/src/cloud/tests.rs
 expression: help
 ---
-Lists pending invitations
+Lists the pending invitations of an organization: the one named, or else the selected one (`--org`, or `[cloud].organization` in `leptoskit.toml`)
 
-Usage: invitations [OPTIONS] <ORGANIZATION>
+Usage: invitations [OPTIONS] [ORGANIZATION]
 
 Arguments:
-  <ORGANIZATION>
+  [ORGANIZATION]
           
 
 Options:

@@ -13,6 +13,8 @@ Options:
           Select a named target from the root leptoskit.toml
       --approved-entitlements <APPROVED_ENTITLEMENTS>
           Reviewed App Sandbox plist with the team and application identifiers
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
       --provisioning-profile <PROVISIONING_PROFILE>
           Explicit Mac App Store distribution profile for this app
       --team-id <TEAM_ID>

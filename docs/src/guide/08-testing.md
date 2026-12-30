@@ -36,11 +36,13 @@ Actions re-query the current tree, reject ambiguous and disabled controls, dispa
 
 `hold(&finder)` holds a `Button` or `Pressable` down without releasing it, so you can assert its [pressed style](07-shared-components.md#style-the-pressed-state): after `tester.hold(&Finder::text("Add"))?`, `tester.find(&Finder::text("Add"))?.props.background` is its `active:` background. `release()` lets go without pressing; call `tap` for the activation a release usually brings. Neither runs handlers.
 
+`hover(&finder)` rests the pointer on an element, so you can assert its [`hover:` style](07-shared-components.md#respond-to-the-pointer), and runs its `on_hover` handler. `leave(&finder)` takes the pointer away again.
+
 `pump_until(&finder, max_pumps)` checks immediately and then advances at most that many render passes. Async test code must advance its runtime before calling `pump`. No arbitrary sleeps or unbounded “settle” loop are involved.
 
 Errors carry the tree, labels, values, frames, and visibility/enabled states. `resize` re-lays out for orientation and viewport tests. Dropping the tester drops the component closure, surface, and handlers.
 
-`WidgetTester::with_backend` accepts a real backend. An AppKit backend must be created and driven on the main thread. Headless metrics approximate fonts; use a platform backend for native text sizing and screenshots.
+`WidgetTester::with_backend` accepts a real backend. An AppKit backend must be created and driven on the main thread. Headless metrics approximate fonts; use a platform backend for native text sizing and screenshots. `set_text_scale(2.0)` lays the screen out for someone who [doubled the text size](15-accessibility.md#larger-text) on their device.
 
 ### Testing Library queries
 

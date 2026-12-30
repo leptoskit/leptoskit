@@ -10,6 +10,7 @@ import dev.leptoskit.bridge.NativePermissionBroker
 import dev.leptoskit.bridge.NativePermissionHost
 import dev.leptoskit.mobile.GeneratedPlugins
 import dev.leptoskit.mobile.LeptosKitApplicationView
+import dev.leptoskit.plugins.devclient.DevClientLink
 
 class MainActivity :
     Activity(),
@@ -47,6 +48,7 @@ class MainActivity :
         content = applicationView(this)
         setContentView(content)
         noteDeepLink(intent)
+        if (state == null) DevClientLink.open(this, intent)
     }
 
     @Deprecated("Android platform callback; routed through the file router when possible")
@@ -54,6 +56,7 @@ class MainActivity :
         if (offerSystemBack(content)) {
             return
         }
+
         @Suppress("DEPRECATION")
         super.onBackPressed()
     }
@@ -62,6 +65,7 @@ class MainActivity :
         super.onNewIntent(intent)
         setIntent(intent)
         noteDeepLink(intent)
+        DevClientLink.open(this, intent)
     }
 
     override fun onSaveInstanceState(state: Bundle) {
@@ -128,6 +132,7 @@ private fun offerSystemBack(content: LeptosKitApplicationView?): Boolean {
     if (content == null) {
         return false
     }
+
     return try {
         val method = content.javaClass.getMethod("offerSystemBack")
         method.invoke(content) as? Boolean == true
@@ -141,6 +146,7 @@ private fun noteDeepLink(intent: Intent?) {
     if (intent == null) {
         return
     }
+
     try {
         val plugin = Class.forName("dev.leptoskit.plugins.deeplink.DeepLinkPlugin")
         plugin.getMethod("noteIntentIfPresent", Intent::class.java).invoke(null, intent)

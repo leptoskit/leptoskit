@@ -185,6 +185,7 @@ max = 2
 	);
 	let search = production.services["search"];
 	assert_eq!(search.process.size, Size::M);
+
 	assert_eq!(
 		(search.process.scale.min(), search.process.scale.max()),
 		(1, 2)
@@ -228,6 +229,7 @@ min = 2
 	assert_eq!(staging.app.scale.max(), 2);
 	let preview = environment(&cloud, "preview");
 	assert_eq!(preview.app.sleep, Sleep::Never);
+
 	assert_eq!(preview.app.scale.max(), 2, "max defaults to min");
 }
 
@@ -723,4 +725,85 @@ dockerfile = "services/cloud/Dockerfile"
 		matches!(error, CloudError::SqliteSharedDatabase { .. }),
 		"{error}"
 	);
+}
+
+#[test]
+fn cloud_verify_validates() {
+	let config: LeptoskitConfig = toml::from_str(
+		r#"
+[cloud]
+project = "notes"
+
+[cloud.verify]
+enabled = true
+mode = "witnessed"
+repository = "https://github.com/acme/notes"
+require_reproducible = true
+egress_allowlist = ["203.0.113.0/24", "198.51.100.10/32", "2001:db8::/32"]
+transparency_log = true
+"#,
+	)
+	.expect("valid [cloud.verify] parses");
+	let cloud_cfg = config.cloud.as_ref().expect("[cloud]");
+	let verify = cloud_cfg.verify.as_ref().expect("[cloud.verify]");
+	assert!(verify.enabled);
+	assert_eq!(
+		verify.mode,
+		leptoskit_config::CloudVerificationMode::Witnessed
+	);
+	assert_eq!(verify.mode.as_str(), "witnessed");
+	assert!(verify.require_reproducible);
+	assert!(verify.transparency_log);
+	cloud_cfg
+		.resolved(&config)
+		.expect("[cloud.verify] resolves cleanly");
+
+	for bad_repo in [
+		"http://github.com/acme/notes",
+		"https://github.com/acme",
+		"https://github.com/acme/notes.git",
+		"https://github.com/acme/notes/extra",
+		"https://gitlab.com/acme/notes",
+	] {
+		let (error, _) = problem(&format!(
+			"[cloud]\nproject = \"notes\"\n[cloud.verify]\nenabled = true\nrepository = \"{bad_repo}\"\n"
+		));
+		assert!(
+			matches!(error, CloudError::VerifyInvalid { .. }),
+			"{bad_repo}: {error}"
+		);
+	}
+
+	for bad_cidr in [
+		"203.0.113.1",
+		"not-an-ip/24",
+		"203.0.113.0/0",
+		"203.0.113.0/33",
+		"169.254.169.254/32",
+		"10.0.0.0/8",
+		"172.16.0.0/12",
+		"192.168.1.0/24",
+		"127.0.0.0/8",
+		"0.0.0.0/1",
+		"fe80::/10",
+		"fc00::/7",
+		"::1/128",
+	] {
+		let (error, _) = problem(&format!(
+			"[cloud]\nproject = \"notes\"\n[cloud.verify]\nenabled = true\negress_allowlist = [\"{bad_cidr}\"]\n"
+		));
+		assert!(
+			matches!(error, CloudError::VerifyInvalid { .. }),
+			"{bad_cidr}: {error}"
+		);
+	}
+
+	let too_many = (0..65)
+		.map(|i| format!("\"203.0.113.{i}/32\""))
+		.collect::<Vec<_>>()
+		.join(", ");
+	let (error, _) = problem(&format!(
+		"[cloud]\nproject = \"notes\"\n[cloud.verify]\nenabled = true\negress_allowlist = [{too_many}]\n"
+	));
+	assert!(matches!(error, CloudError::VerifyInvalid { .. }));
 }

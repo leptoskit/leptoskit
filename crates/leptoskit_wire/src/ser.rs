@@ -1301,6 +1301,7 @@ fn struct_skip_field(
 	} else {
 		let pres = vec![false; s.rows + 1];
 		let idx = s.fields.len();
+
 		s.fields.push(FieldCol {
 			name: Cow::Borrowed(key),
 			present: Some(pres),
@@ -1755,21 +1756,35 @@ fn push_json_object(
 
 	if let Column::Struct(s) = col {
 		// Guard against pathological arrays of dynamic maps with disjoint random keys.
-		let mut new_keys = 0usize;
+		let cap_bound = if s.fields.len() + map.len() <= MAX_JSON_STRUCT_FIELDS {
+			s.fields.len() + map.len()
+		} else {
+			let mut new_keys = 0usize;
+			let mut check_cursor = 0usize;
 
-		for k in map.keys() {
-			if !s.fields.iter().any(|f| f.name.as_ref() == k.as_str()) {
-				new_keys += 1;
+			for k in map.keys() {
+				if let Some(f) = s.fields.get(check_cursor)
+					&& f.name.as_ref() == k.as_str()
+				{
+					check_cursor += 1;
+				} else if let Some(idx) =
+					s.fields.iter().position(|f| f.name.as_ref() == k.as_str())
+				{
+					check_cursor = idx + 1;
+				} else {
+					new_keys += 1;
+				}
 			}
-		}
 
-		if s.fields.len() + new_keys > MAX_JSON_STRUCT_FIELDS {
-			push_json_dyn(col, &serde_json::Value::Object(map.clone()));
+			if s.fields.len() + new_keys > MAX_JSON_STRUCT_FIELDS {
+				push_json_dyn(col, &serde_json::Value::Object(map.clone()));
 
-			return;
-		}
+				return;
+			}
+			s.fields.len() + new_keys
+		};
 
-		let mut seen = SeenBits::new(s.fields.len() + new_keys);
+		let mut seen = SeenBits::new(cap_bound);
 		let mut cursor = 0usize;
 
 		for (k, v) in map {
@@ -1781,6 +1796,7 @@ fn push_json_object(
 				Some(idx)
 			} else if let Some(idx) = s.fields.iter().position(|f| f.name.as_ref() == k.as_str()) {
 				cursor = idx + 1;
+
 				Some(idx)
 			} else {
 				None

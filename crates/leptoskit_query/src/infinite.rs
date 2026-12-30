@@ -267,6 +267,7 @@ where
 	E: QueryError,
 {
 	type Data = InfiniteData<T, P>;
+
 	type Error = E;
 	type Key = K;
 
@@ -391,6 +392,16 @@ where
 	#[must_use]
 	pub fn with_retry(mut self, retry: impl Into<Retry<E>>) -> Self {
 		self.scope = self.scope.with_retry(retry);
+		self
+	}
+
+	/// See [`QueryScope::with_final_errors`](crate::QueryScope::with_final_errors).
+	#[must_use]
+	pub fn with_final_errors(
+		mut self,
+		is_final: impl Fn(&E) -> bool + Send + Sync + 'static,
+	) -> Self {
+		self.scope = self.scope.with_final_errors(is_final);
 		self
 	}
 

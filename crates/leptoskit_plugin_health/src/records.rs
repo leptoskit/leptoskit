@@ -514,5 +514,16 @@ pub fn changes_request(token: &ChangesToken) -> Result<Vec<u8>, Error> {
 	Ok(Writer::default().str(&token.0)?.finish())
 }
 
+/// Decodes which types changed, as the reply to a wait says.
+pub fn decode_changed(payload: &[u8]) -> Result<DataTypes, Error> {
+	let mut reader = Reader::new(payload);
+	let types = DataTypes::from_bits(reader.u32()?)?;
+	let flags = reader.u32()?;
+	reader.finish()?;
+	(flags == 0 && !types.is_empty())
+		.then_some(types)
+		.ok_or(Error::InvalidArgument)
+}
+
 #[cfg(test)]
 mod tests;

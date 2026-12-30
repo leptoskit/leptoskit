@@ -20,8 +20,8 @@ name: deploy cloud candidate
 #     review gate), shares the `cloud-production` concurrency lock
 #     (`cancel-in-progress: false`) with `deploy-cloud-release.yml` and
 #     `sync-cloud-secrets.yml`, re-checks release ordering immediately before
-#     reading `OP_SERVICE_ACCOUNT_TOKEN`, and delegates to `deploy_cloud_release.sh`
-#     in `LK_DEPLOY_MODE=candidate`.
+#     reading `OP_SERVICE_ACCOUNT_TOKEN`, and delegates to `release_cloud.sh` in
+#     `LK_DEPLOY_MODE=candidate`. A rollback is of the images alone.
 on:
   workflow_dispatch:
     inputs:
@@ -50,7 +50,7 @@ on:
         default: ""
         type: string
       preflight_only:
-        description: "Run server-side dry-run + TLS SMTP connectivity preflight only (default true; zero cluster mutations)"
+        description: "Only find out whether it could be rolled out: server-side dry-runs and TLS SMTP connectivity (default true; what serves is not changed)"
         required: false
         default: true
         type: boolean
@@ -161,6 +161,19 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      # The journeys describe one console. They come from the image's own
+      # revision, so a change on main since then can't fail it; an image from
+      # before they existed gets the lightweight smoke.
+      - name: checkout the image's own journeys
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.preflight.outputs.candidate_sha }}
+          path: image-source
+          persist-credentials: false
+          sparse-checkout: |
+            crates/leptoskit_app/tests
+            crates/leptoskit_cloud_app/tests
+
       - name: setup Deno
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
@@ -170,6 +183,8 @@ jobs:
         env:
           CONTROL_DIGEST: ${{ needs.preflight.outputs.control_digest }}
           REGISTRY_TOKEN: ${{ github.token }}
+          CLOUD_SMOKE_CONSOLE_TEST: ${{ github.workspace }}/image-source/crates/leptoskit_cloud_app/tests/console_image_browser.mjs
+          ROLLBACK: ${{ inputs.rollback && '1' || '0' }}
         run: |
           set -euo pipefail
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
@@ -228,4 +243,4 @@ jobs:
           WORKER_DIGEST: ${{ needs.preflight.outputs.worker_digest }}
           BUILDER_DIGEST: ${{ needs.preflight.outputs.builder_digest }}
           NOTIFICATIONS_DIGEST: ${{ needs.preflight.outputs.notifications_digest }}
-        run: bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/deploy_cloud_release.sh
+        run: bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/release_cloud.sh

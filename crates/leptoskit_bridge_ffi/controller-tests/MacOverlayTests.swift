@@ -165,6 +165,17 @@ struct MacOverlayTests {
         ]}
         """))
         #expect(!overlay.isShown)
+
+        // The popover is still fading out when the app opens it again.
+        try renderer.render(decode("""
+        {"version":1,"mutations":[
+          {"UpdateProps":{"id":3,"props":{"overlay":{"open":true,"anchor":"me"}}}}
+        ]}
+        """))
+        #expect(overlay.isShown)
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        #expect(overlay.isShown)
+        #expect(item.window?.isVisible == true)
         renderer.close()
         window.close()
     }

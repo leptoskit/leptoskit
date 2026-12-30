@@ -2,31 +2,51 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: phone.tree()
 ---
-view text=None label=None value=None frame=(0.0,0.0,400.0,558.2) visible=true enabled=true
-  view text=None label=None value=None frame=(6.0,6.0,394.0,552.2) visible=true enabled=true
-  view text=None label=None value=None frame=(0.0,0.0,394.0,552.2) visible=true enabled=true
-    view text=None label=None value=None frame=(9.0,1.0,1.0,550.2) visible=true enabled=true
-    view text=None label=None value=None frame=(21.0,25.0,352.0,20.0) visible=true enabled=true
-      view text=None label=None value=None frame=(21.0,25.0,20.0,20.0) visible=true enabled=true
-        view text=None label=None value=None frame=(21.0,27.9,7.9,17.1) visible=true enabled=true
-        view text=None label=None value=None frame=(31.0,37.1,7.9,7.9) visible=true enabled=true
-        view text=None label=None value=None frame=(31.7,25.0,7.9,7.9) visible=true enabled=true
-      text text=Some("LeptosKit Cloud") label=None value=None frame=(49.0,26.0,154.3,18.0) visible=true enabled=true
-    view text=None label=None value=None frame=(21.0,65.0,352.0,173.4) visible=true enabled=true
-      text text=Some("You're on the waitlist.") label=None value=None frame=(21.0,65.0,352.0,64.4) visible=true enabled=true
-      text text=Some("You joined on 1 Dec 2026. We'll write to ana@example.com when you're in.") label=None value=None frame=(21.0,141.4,352.0,45.0) visible=true enabled=true
-      view text=None label=Some("Waiting since 1 Dec 2026") value=None frame=(21.0,198.4,108.0,40.0) visible=true enabled=true
-        text text=Some("WAITING") label=None value=None frame=(35.0,208.4,80.0,20.0) visible=true enabled=true
-    view text=None label=None value=None frame=(21.0,258.4,352.0,1.0) visible=true enabled=true
-    text text=Some("Have an invite code? It lets you in now.") label=None value=None frame=(21.0,279.4,352.0,22.5) visible=true enabled=true
-    view text=None label=None value=None frame=(21.0,321.9,352.0,69.2) visible=true enabled=true
-      text text=Some("Invite code") label=None value=None frame=(21.0,321.9,352.0,19.2) visible=true enabled=true
-      text_input text=None label=Some("Invite code") value=Some("") frame=(21.0,347.1,352.0,44.0) visible=true enabled=true
-    view text=None label=None value=None frame=(21.0,411.1,352.0,48.0) visible=true enabled=true
-      view text=None label=None value=None frame=(23.0,413.1,348.0,44.0) visible=true enabled=true
-        view text=None label=None value=None frame=(23.0,413.1,348.0,44.0) visible=true enabled=true
-        pressable text=None label=Some("Redeem invite") value=None frame=(23.0,413.1,348.0,44.0) visible=true enabled=true
-          text text=Some("Redeem invite") label=None value=None frame=(141.3,426.6,111.4,17.1) visible=true enabled=true
-    view text=None label=None value=None frame=(21.0,479.1,94.6,48.0) visible=true enabled=true
-      pressable text=None label=Some("Sign out") value=None frame=(23.0,481.1,90.6,44.0) visible=true enabled=true
-        text text=Some("Sign out") label=None value=None frame=(34.0,494.6,68.6,17.1) visible=true enabled=true
+view text=None label=None value=None frame=(0.0,0.0,400.0,615.7) visible=true enabled=true
+  view text=None label=None value=None frame=(0.0,0.0,400.0,615.7) visible=true enabled=true
+  view text=None label=None value=None frame=(0.0,0.0,400.0,615.7) visible=true enabled=true
+    view text=None label=None value=None frame=(17.0,25.0,366.0,28.0) visible=true enabled=true
+      pressable text=None label=Some("LeptosKit Cloud: your projects") value=None frame=(17.0,17.0,198.3,44.0) visible=true enabled=true
+        view text=None label=None value=None frame=(17.0,24.0,198.3,30.0) visible=true enabled=true
+          image text=None label=None value=None frame=(17.0,24.0,30.0,30.0) visible=true enabled=true
+          text text=Some("LeptosKit Cloud") label=None value=None frame=(61.0,30.0,154.3,18.0) visible=true enabled=true
+      view text=None label=None value=None frame=(223.3,39.0,115.7,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(347.0,17.0,44.0,44.0) visible=true enabled=true
+        view text=None label=None value=None frame=(347.0,17.0,44.0,44.0) visible=true enabled=true
+          view text=None label=None value=None frame=(347.0,17.0,44.0,44.0) visible=true enabled=true
+            pressable text=None label=Some("Switch to dark appearance") value=None frame=(347.0,17.0,44.0,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(360.0,30.0,18.0,18.0) visible=true enabled=true
+                vector text=None label=None value=None frame=(360.0,30.0,18.0,18.0) visible=true enabled=true
+              view text=None label=None value=None frame=(347.0,17.0,0.0,0.0) visible=false enabled=true
+                vector text=None label=None value=None frame=(347.0,17.0,0.0,0.0) visible=false enabled=true
+    view text=None label=None value=None frame=(17.0,73.0,366.0,205.1) visible=true enabled=true
+      text text=Some("You're on the waitlist") label=None value=None frame=(17.0,73.0,366.0,73.6) visible=true enabled=true
+      text text=Some("You joined on 1\u{a0}December\u{a0}2026. An email goes to ana@example.com when you're let in.") label=None value=None frame=(17.0,158.6,366.0,67.5) visible=true enabled=true
+      view text=None label=Some("Waiting since 1\u{a0}December\u{a0}2026") value=None frame=(17.0,238.1,108.0,40.0) visible=true enabled=true
+        text text=Some("Waiting") label=None value=None frame=(31.0,248.1,80.0,20.0) visible=true enabled=true
+    view text=None label=None value=None frame=(17.0,298.1,366.0,1.0) visible=true enabled=true
+    text text=Some("Have an invite code? It lets you in now.") label=None value=None frame=(17.0,319.1,366.0,22.5) visible=true enabled=true
+    view text=None label=None value=None frame=(17.0,361.6,366.0,101.1) visible=true enabled=true
+      text text=Some("Invite code") label=None value=None frame=(17.0,361.6,366.0,22.6) visible=true enabled=true
+      text_input text=None label=Some("Invite code") value=Some("") frame=(17.0,390.2,366.0,44.0) visible=true enabled=true
+      view text=None label=None value=None frame=(17.0,440.2,366.0,22.5) visible=true enabled=true
+        text text=Some("Your invite has it, ") label=None value=None frame=(17.0,440.2,161.1,22.5) visible=true enabled=true
+        view text=None label=None value=None frame=(186.1,440.2,127.7,22.5) visible=true enabled=true
+          text text=Some("starting\u{a0}") label=None value=None frame=(186.1,440.2,77.1,22.5) visible=true enabled=true
+          view text=None label=None value=None frame=(267.3,440.2,46.6,22.5) visible=true enabled=true
+            text text=Some("lki_.") label=None value=None frame=(267.3,440.2,46.6,22.5) visible=true enabled=true
+      view text=None label=None value=None frame=(17.0,361.6,1.0,1.0) visible=true enabled=true
+        view text=None label=None value=None frame=(17.0,361.6,1.0,24.0) visible=true enabled=true
+        view text=None label=None value=None frame=(17.0,385.6,1.0,0.0) visible=false enabled=true
+          text text=Some("") label=None value=None frame=(17.0,385.6,1.0,22.5) visible=true enabled=true
+    view text=None label=None value=None frame=(17.0,482.7,366.0,44.0) visible=true enabled=true
+      view text=None label=None value=None frame=(17.0,482.7,366.0,44.0) visible=true enabled=true
+        view text=None label=None value=None frame=(17.0,482.7,366.0,44.0) visible=true enabled=true
+        pressable text=None label=Some("Redeem invite") value=None frame=(17.0,482.7,366.0,44.0) visible=true enabled=true
+          text text=Some("Redeem invite") label=None value=None frame=(144.3,496.2,111.4,17.1) visible=true enabled=true
+    view text=None label=None value=None frame=(17.0,546.7,68.6,44.0) visible=true enabled=true
+      pressable text=None label=Some("Sign out") value=None frame=(17.0,546.7,68.6,44.0) visible=true enabled=true
+        view text=None label=None value=None frame=(17.0,558.7,68.6,20.1) visible=true enabled=true
+          view text=None label=None value=None frame=(17.0,558.7,68.6,20.1) visible=true enabled=true
+            text text=Some("Sign out") label=None value=None frame=(17.0,558.7,68.6,17.1) visible=true enabled=true
+            view text=None label=None value=None frame=(17.0,576.8,68.6,2.0) visible=true enabled=true

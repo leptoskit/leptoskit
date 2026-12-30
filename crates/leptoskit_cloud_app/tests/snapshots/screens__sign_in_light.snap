@@ -2,17 +2,14 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"LeptosKit Cloud"                            #34283f on #fffaf0 13.27
-"Sign here."                                 #34283f on #fffaf0 13.27
-"One account for your apps' servers, data"   #584d60 on #fffaf0  7.63
-"✓"                                          #1e7643 on #fffaf0  5.41
-"A server and database for one app, free"    #34283f on #fffaf0 13.27
-"✓"                                          #1e7643 on #fffaf0  5.41
-"Every release can be rolled back"           #34283f on #fffaf0 13.27
-"✓"                                          #1e7643 on #fffaf0  5.41
-"A spend cap from the first minute"          #34283f on #fffaf0 13.27
-"Continue with GitHub"                       #2a2033 on #ffcc4d 10.35
-"Email"                                      #584d60 on #fffaf0  7.63
-"Email me a code"                            #34283f on #fdf3e4 12.57
-"Google"                                     #27348b on #fffaf0 10.35
-"By continuing you accept the Terms and t"   #584d60 on #fffaf0  7.63
+"LeptosKit Cloud"                            #2a1a40 on #ffffff 15.91
+"Sign in"                                    #2a1a40 on #ffffff 15.91
+"One account for your apps' servers, data"   #4f4264 on #ffffff  9.15
+"Ship an app from its folder"                #2a1a40 on #ffffff 15.91
+"Go back to an earlier deployment that ra"   #2a1a40 on #ffffff 15.91
+"Start free, with no card asked for"         #2a1a40 on #ffffff 15.91
+"Continue with GitHub"                       #2a1a40 on #fadb2c 11.54
+"Email"                                      #2a1a40 on #ffffff 15.91
+"Email me a code"                            #2a1a40 on #fef0fc 14.45
+"Use Google"                                 #2a1a40 on #ffffff 15.91
+"By continuing you accept the Terms and t"   #4f4264 on #ffffff  9.15

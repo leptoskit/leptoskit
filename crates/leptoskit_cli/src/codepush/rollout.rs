@@ -20,9 +20,10 @@ pub struct RolloutArgs {
 	/// Release store directory.
 	#[arg(long, default_value = "releases")]
 	store: String,
-	/// Release channel, as passed to `release`.
-	#[arg(long, default_value = "production")]
-	channel: String,
+	/// Release channel, as passed to `release`. Defaults to the flavor's
+	/// `codepush.channel` when a flavor is active, otherwise `production`.
+	#[arg(long)]
+	channel: Option<String>,
 	/// Resolve the channel for this application platform.
 	#[arg(long)]
 	platform: Option<Platform>,
@@ -70,8 +71,9 @@ fn parse_minimum(value: &str) -> Result<ReleaseVersion, String> {
 impl RolloutArgs {
 	pub(super) fn run(self) -> Result<()> {
 		let (config, root) = LeptoskitConfig::load()?;
+		let requested_channel = super::effective_channel(self.channel.as_deref(), &config);
 		let (channel, baseline) =
-			super::release_target(&root, &config, &self.channel, self.platform)?;
+			super::release_target(&root, &config, requested_channel, self.platform)?;
 		let signer = super::load_signing_key(self.signing_key.as_deref())?;
 		let keys = if let Some(host) = &baseline {
 			TrustedKeys::from_hex(&host.public_keys)?

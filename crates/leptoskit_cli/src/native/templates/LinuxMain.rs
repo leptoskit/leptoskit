@@ -23,6 +23,8 @@ mod application {
 	use leptoskit::gtk::GtkBackend;
 	use leptoskit::gtk::gtk;
 	use leptoskit::gtk::gtk::prelude::*;
+	use leptoskit::native::EventOutcome;
+	use leptoskit::native::NativeEvent;
 	#[cfg(feature = "rive")]
 	use leptoskit::native::RiveEnvironment;
 	use leptoskit::wasm::WasmHost;
@@ -36,14 +38,15 @@ mod application {
 	type Failure = Rc<RefCell<Option<Box<dyn std::error::Error>>>>;
 	const INITIAL_WIDTH: i32 = 800;
 	const INITIAL_HEIGHT: i32 = 600;
-	/// How often a development session checks for a rebuilt guest.
-	#[cfg(feature = "dev-reload")]
-	const DEVELOPMENT_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+	/// How often a development or CodePush session polls for a replacement guest.
+	#[cfg(any(feature = "dev-reload", feature = "codepush"))]
+	const RELOAD_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
+	/// Boots the GTK 4 host, loading the active CodePush bundle when enabled
+	/// and rolling back to the embedded guest if startup fails.
 	pub(super) fn run() -> runtime::AppResult<()> {
 		gtk::init()?;
-		let wasm = runtime::guest("linux")?;
-		let mut host = runtime::host(GtkBackend::new(), &wasm)?;
+		let (codepush, wasm, mut host) = open_initial_host()?;
 
 		if let Err(error) = host.enable_timers() {
 			eprintln!("leptoskit: timers unavailable: {error}");
@@ -53,13 +56,23 @@ mod application {
 		let mut plugins = PluginHost::new(wake_from_plugin);
 		super::generated::plugins(&mut plugins, &mut host)?;
 		plugins.enable_frames(&mut host)?;
-		host.start(INITIAL_WIDTH as f32, INITIAL_HEIGHT as f32)?;
+
+		if let Some(settings) = gtk::Settings::default() {
+			host.set_text_scale(leptoskit::gtk::text_scale(&settings));
+		}
+
+		start_or_rollback(&mut host, &mut plugins, codepush.as_ref())?;
+
+		#[cfg(feature = "codepush")]
+		if let Some(session) = codepush.as_ref() {
+			session.confirm_initial();
+		}
 
 		let host = Rc::new(RefCell::new(host));
 		let plugins = Rc::new(RefCell::new(plugins));
 		let failure = Rc::new(RefCell::new(None));
 		let window = host.borrow().surface().backend().create_window(
-			"__NAME__",
+			super::generated::DISPLAY_NAME,
 			INITIAL_WIDTH,
 			INITIAL_HEIGHT,
 		);
@@ -91,7 +104,12 @@ mod application {
 		install_viewport(&host, &window, &frames, &wake);
 		let (settings, motion_listener, dark_listener) =
 			install_rive_environment(&host, &window, &frames);
+		let text_listener = install_text_scale(&host, &settings, &frames, &wake);
 		install_development(&host, &plugins, &wasm, &frames, &wake);
+		#[cfg(feature = "codepush")]
+		if let Some(session) = codepush {
+			install_codepush(&host, &plugins, session, &frames, &wake);
+		}
 
 		wake.arm();
 		frames.request();
@@ -100,12 +118,70 @@ mod application {
 		wake.stop();
 		settings.disconnect(motion_listener);
 		settings.disconnect(dark_listener);
+		settings.disconnect(text_listener);
 
 		if let Some(error) = failure.take() {
 			return Err(error);
 		}
 
 		Ok(())
+	}
+
+	#[cfg(feature = "codepush")]
+	type InitialSession = Option<runtime::codepush::Session>;
+	#[cfg(not(feature = "codepush"))]
+	type InitialSession = Option<()>;
+
+	fn open_initial_host() -> runtime::AppResult<(InitialSession, Vec<u8>, WasmHost<GtkBackend>)> {
+		#[cfg(feature = "codepush")]
+		let (codepush, wasm) =
+			match runtime::codepush::Session::open("linux", super::generated::APPLICATION_ID) {
+				Ok(Some((session, wasm))) => (Some(session), wasm),
+				Ok(None) => (None, runtime::guest("linux")?),
+				Err(error) => {
+					eprintln!("leptoskit codepush: falling back to embedded guest: {error}");
+					(None, runtime::guest("linux")?)
+				}
+			};
+		#[cfg(not(feature = "codepush"))]
+		let (codepush, wasm): (InitialSession, Vec<u8>) = (None, runtime::guest("linux")?);
+
+		let host = match runtime::host(GtkBackend::new(), &wasm) {
+			Ok(host) => host,
+			#[cfg(feature = "codepush")]
+			Err(error) if codepush.is_some() => {
+				eprintln!("leptoskit codepush: candidate failed to load, rolling back: {error}");
+				let fallback = codepush
+					.as_ref()
+					.expect("checked")
+					.reject_initial_and_fallback()?;
+				runtime::host(GtkBackend::new(), &fallback)?
+			}
+			Err(error) => return Err(error),
+		};
+
+		Ok((codepush, wasm, host))
+	}
+
+	fn start_or_rollback(
+		host: &mut WasmHost<GtkBackend>,
+		plugins: &mut PluginHost,
+		#[cfg(feature = "codepush")] codepush: Option<&runtime::codepush::Session>,
+		#[cfg(not(feature = "codepush"))] _codepush: Option<&()>,
+	) -> runtime::AppResult<()> {
+		let Err(error) = host.start(INITIAL_WIDTH as f32, INITIAL_HEIGHT as f32) else {
+			return Ok(());
+		};
+
+		#[cfg(feature = "codepush")]
+		if let Some(session) = codepush {
+			eprintln!("leptoskit codepush: candidate failed to start, rolling back: {error}");
+			let fallback = session.reject_initial_and_fallback()?;
+			return reload(host, plugins, &fallback);
+		}
+
+		let _ = plugins;
+		Err(error.into())
 	}
 
 	fn install_events(
@@ -120,33 +196,107 @@ mod application {
 		let event_failure = Rc::clone(failure);
 		let frames = Rc::clone(frames);
 		let wake = Rc::clone(wake);
-		host.borrow()
-			.surface()
-			.backend()
-			.set_event_listener(move |node, event| {
-				if event_failure.borrow().is_some() {
-					return;
-				}
+		let deliver = Rc::new(move |node, event: &NativeEvent| {
+			let Some(host) = weak.upgrade().filter(|_| event_failure.borrow().is_none()) else {
+				return EventOutcome::Unhandled;
+			};
+			let result = host.borrow_mut().dispatch(node, event);
 
-				let Some(host) = weak.upgrade() else {
-					return;
-				};
-				let result = host.borrow_mut().dispatch(node, &event);
-
-				if let Err(error) = result {
-					event_failure.replace(Some(error.into()));
-
-					close_window(&weak_window);
-				} else {
+			match result {
+				Ok(outcome) => {
 					frames.request();
 					wake.arm();
+
+					outcome
 				}
-			});
+				Err(error) => {
+					event_failure.replace(Some(error.into()));
+					close_window(&weak_window);
+
+					EventOutcome::Unhandled
+				}
+			}
+		});
+		let events = Rc::clone(&deliver);
+		let host = host.borrow();
+		let backend = host.surface().backend();
+		backend.set_event_listener(move |node, event| {
+			events(node, &event);
+		});
+		backend.set_key_listener(move |node, key| deliver(node, &NativeEvent::Key(key.clone())));
 	}
 
 	fn close_window(window: &gtk::glib::WeakRef<gtk::Window>) {
 		if let Some(window) = window.upgrade() {
 			window.close();
+		}
+	}
+
+	/// Swaps in verified background CodePush updates in place without
+	/// restarting the window, confirming and cleaning up superseded releases.
+	#[cfg(feature = "codepush")]
+	fn install_codepush(
+		host: &Host,
+		plugins: &Plugins,
+		session: runtime::codepush::Session,
+		frames: &Rc<RiveFrames>,
+		wake: &Rc<GuestWake>,
+	) {
+		let updates = session.spawn_background_sync();
+		let weak = Rc::downgrade(host);
+		let plugins = Rc::downgrade(plugins);
+		let frames = Rc::downgrade(frames);
+		let wake = Rc::downgrade(wake);
+		gtk::glib::timeout_add_local(RELOAD_POLL, move || {
+			let (Some(host), Some(plugins), Some(frames)) =
+				(weak.upgrade(), plugins.upgrade(), frames.upgrade())
+			else {
+				return gtk::glib::ControlFlow::Break;
+			};
+
+			match updates.try_recv() {
+				Ok(update) => {
+					apply_codepush_update(&host, &plugins, &session, &frames, &wake, update);
+
+					gtk::glib::ControlFlow::Break
+				}
+				Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
+				Err(std::sync::mpsc::TryRecvError::Disconnected) => gtk::glib::ControlFlow::Break,
+			}
+		});
+	}
+
+	#[cfg(feature = "codepush")]
+	fn apply_codepush_update(
+		host: &Host,
+		plugins: &Plugins,
+		session: &runtime::codepush::Session,
+		frames: &Rc<RiveFrames>,
+		wake: &std::rc::Weak<GuestWake>,
+		update: runtime::codepush::InAppUpdate,
+	) {
+		let result = reload(
+			&mut host.borrow_mut(),
+			&mut plugins.borrow_mut(),
+			&update.wasm,
+		);
+
+		if let Err(error) = result {
+			eprintln!("leptoskit codepush: in-app refresh failed: {error}");
+			session.reject_update(&update.receipt);
+			return;
+		}
+
+		session.confirm_update(&update.receipt);
+		eprintln!(
+			"leptoskit codepush: hot-refreshed to {} ({})",
+			update.version, update.build
+		);
+		frames.stop();
+		frames.request();
+
+		if let Some(wake) = wake.upgrade() {
+			wake.arm();
 		}
 	}
 
@@ -167,7 +317,7 @@ mod application {
 		let plugins = Rc::downgrade(plugins);
 		let frames = Rc::downgrade(frames);
 		let wake = Rc::downgrade(wake);
-		gtk::glib::timeout_add_local(DEVELOPMENT_POLL, move || {
+		gtk::glib::timeout_add_local(RELOAD_POLL, move || {
 			let (Some(host), Some(plugins), Some(frames)) =
 				(weak.upgrade(), plugins.upgrade(), frames.upgrade())
 			else {
@@ -203,7 +353,7 @@ mod application {
 
 	/// A guest that fails to load leaves the running one, and its plugins,
 	/// as they were.
-	#[cfg(feature = "dev-reload")]
+	#[cfg(any(feature = "dev-reload", feature = "codepush"))]
 	fn reload(
 		host: &mut WasmHost<GtkBackend>,
 		plugins: &mut PluginHost,
@@ -218,7 +368,6 @@ mod application {
 		let viewport = host.surface().viewport();
 		host.start(viewport.width, viewport.height)?;
 		host.pump_timers()?;
-		eprintln!("leptoskit dev: reloaded");
 		Ok(())
 	}
 
@@ -521,6 +670,26 @@ mod application {
 				.is_some_and(|name| name.to_ascii_lowercase().ends_with("-dark"))
 	}
 
+	/// Follows the text size in the desktop's settings while the app runs.
+	fn install_text_scale(
+		host: &Host,
+		settings: &gtk::Settings,
+		frames: &Rc<RiveFrames>,
+		wake: &Rc<GuestWake>,
+	) -> gtk::glib::SignalHandlerId {
+		let weak = Rc::downgrade(host);
+		let frames = Rc::clone(frames);
+		let wake = Rc::clone(wake);
+		settings.connect_gtk_xft_dpi_notify(move |settings| {
+			if let Some(host) = weak.upgrade() {
+				host.borrow_mut()
+					.set_text_scale(leptoskit::gtk::text_scale(settings));
+				frames.request();
+				wake.arm();
+			}
+		})
+	}
+
 	fn install_rive_environment(
 		host: &Host,
 		window: &gtk::Window,
@@ -557,7 +726,9 @@ mod application {
 
 #[cfg(target_os = "linux")]
 fn main() -> runtime::AppResult<()> {
-	application::run()
+	application::run().inspect_err(|error| {
+		leptoskit::gtk::show_stopped(generated::DISPLAY_NAME, &error.to_string());
+	})
 }
 
 #[cfg(not(target_os = "linux"))]

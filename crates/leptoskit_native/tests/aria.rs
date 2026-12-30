@@ -504,6 +504,50 @@ fn resolver_numbers_radio_options_and_keeps_explicit_positions() {
 }
 
 #[test]
+fn a_chosen_element_is_selected_current_or_the_checked_radio() {
+	let chosen = |element: Element| element.props.aria().is_chosen();
+
+	assert!(chosen(View().aria_selected(true)));
+	assert!(chosen(View().aria_current(Current::Page)));
+	assert!(!chosen(View().aria_current(Current::False)));
+	assert!(chosen(
+		View()
+			.role(Role::MenuItemRadio)
+			.aria_checked(Tristate::True)
+	));
+	assert!(!chosen(
+		View().role(Role::Checkbox).aria_checked(Tristate::True)
+	));
+}
+
+#[test]
+fn a_named_dialog_or_alert_still_shows_its_contents() {
+	for role in [
+		Role::Dialog,
+		Role::AlertDialog,
+		Role::Alert,
+		Role::Group,
+		Role::List,
+		Role::TabList,
+		Role::TabPanel,
+		Role::TreeItem,
+		Role::Row,
+	] {
+		assert!(!role.reads_as_one(), "{role}");
+	}
+
+	for role in [
+		Role::Button,
+		Role::Heading,
+		Role::Img,
+		Role::Tab,
+		Role::Switch,
+	] {
+		assert!(role.reads_as_one(), "{role}");
+	}
+}
+
+#[test]
 fn resolver_fills_live_text_and_inherits_hidden_semantics() {
 	let tree = View()
 		.child(
@@ -543,6 +587,11 @@ fn resolver_fills_live_text_and_inherits_hidden_semantics() {
 	assert_eq!(
 		resolved.children[1].props.aria().live_text.as_deref(),
 		Some("3 items in your cart")
+	);
+	assert_eq!(
+		resolved.children[1].props.aria().live,
+		Some(Live::Polite),
+		"a generated app's host sees what the role implies"
 	);
 	assert_eq!(
 		resolved.children[2].props.aria().live_text.as_deref(),
@@ -823,4 +872,79 @@ fn unknown_roles_fail_with_the_expected_shape() {
 
 	let error = serde_json::from_str::<Role>("\"holographic\"").expect_err("unknown role");
 	assert!(error.to_string().contains("unknown variant"), "{error}");
+}
+
+/// Each reference copies the text it names, so many references to a long text
+/// would take any amount of memory. What is past the bound is left out, and
+/// the app keeps running.
+#[test]
+fn many_references_to_a_long_text_stay_bounded() {
+	let text = "\u{e9}".repeat(100_000);
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_root(
+		&View()
+			.child(Text(text.clone()).id("long"))
+			.child(Text("Short").id("short"))
+			.children((0..512).map(|_| Button("Go").aria_labelled_by(["short", "long"]))),
+	);
+	let root = surface.root().unwrap();
+	let labels: Vec<String> = surface.children(root)[2..]
+		.iter()
+		.map(|&button| {
+			surface
+				.props(button)
+				.accessibility_label
+				.clone()
+				.unwrap_or_default()
+		})
+		.collect();
+	assert_eq!(labels[0], format!("Short {text}"));
+	let copied: usize = labels.iter().map(String::len).sum();
+	assert!(copied > 8 * 1024 * 1024, "{copied} bytes");
+	assert!(copied < 17 * 1024 * 1024, "{copied} bytes");
+}
+
+/// A region as the resolver leaves it, with the text inside it.
+fn region(role: Role, text: &str) -> Aria {
+	Aria {
+		role: Some(role),
+		live_text: Some(text.to_owned()),
+		..Aria::default()
+	}
+}
+
+#[test]
+fn a_status_speaks_when_its_text_changes_and_not_when_it_appears() {
+	let [none, empty] = [Aria::default(), region(Role::Status, "")];
+	let [saving, saved] = ["Saving", "Saved"].map(|text| region(Role::Status, text));
+
+	assert_eq!(saving.news(&none, NativeKind::View), None);
+	assert_eq!(
+		saved.news(&saving, NativeKind::View),
+		Some(("Saved", Live::Polite))
+	);
+	assert_eq!(
+		saved.news(&empty, NativeKind::View),
+		Some(("Saved", Live::Polite))
+	);
+	assert_eq!(saved.news(&saved, NativeKind::View), None);
+	assert_eq!(empty.news(&saved, NativeKind::View), None);
+}
+
+#[test]
+fn an_alert_speaks_as_soon_as_it_appears() {
+	let failed = region(Role::Alert, "Payment failed");
+
+	assert_eq!(
+		failed.news(&Aria::default(), NativeKind::View),
+		Some(("Payment failed", Live::Assertive))
+	);
+	assert_eq!(failed.news(&failed, NativeKind::View), None);
+}
+
+#[test]
+fn a_region_that_is_not_live_has_no_news() {
+	let [before, after] = ["One", "Two"].map(|text| region(Role::Group, text));
+
+	assert_eq!(after.news(&before, NativeKind::View), None);
 }

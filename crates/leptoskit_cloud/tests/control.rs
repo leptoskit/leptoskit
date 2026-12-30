@@ -10,12 +10,16 @@
 mod support;
 
 use leptoskit_cloud::server::Control;
+use support::access;
 use support::disabling;
 use support::grants;
 use support::leaving;
 use support::merging;
 use support::organizations;
+use support::pictures;
 use support::scenarios;
+use support::sharing;
+use support::transfers;
 use support::waitlist;
 
 #[tokio::test]
@@ -95,8 +99,110 @@ async fn merging_an_account_retires_its_credentials_and_moves_its_memberships() 
 }
 
 #[tokio::test]
+async fn merging_an_account_moves_its_roles_on_projects() {
+	merging::merging_an_account_moves_its_roles_on_projects(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_contributor_works_on_the_projects_they_are_given() {
+	access::a_contributor_works_on_the_projects_they_are_given(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_projects_admin_says_who_works_on_it() {
+	access::a_projects_admin_says_who_works_on_it(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn an_invitation_brings_its_projects() {
+	access::an_invitation_brings_its_projects(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_token_reaches_the_projects_its_maker_does() {
+	access::a_token_reaches_the_projects_its_maker_does(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn pictures_are_set_replaced_and_served() {
+	pictures::pictures_are_set_replaced_and_served(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn every_refused_picture_says_why() {
+	pictures::every_refused_picture_says_why(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn pictures_go_with_what_they_belong_to() {
+	pictures::pictures_go_with_what_they_belong_to(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_persons_picture_leaves_with_them() {
+	pictures::a_persons_picture_leaves_with_them(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_deploy_offers_a_logo_only_where_there_is_none() {
+	pictures::a_deploy_offers_a_logo_only_where_there_is_none(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transferred_project_keeps_running() {
+	transfers::a_transferred_project_keeps_running(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn only_who_runs_both_ends_transfers_a_project() {
+	transfers::only_who_runs_both_ends_transfers_a_project(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transfer_waits_for_what_is_under_way() {
+	transfers::a_transfer_waits_for_what_is_under_way(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transfer_fits_the_plan_it_goes_to() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	transfers::a_transfer_fits_the_plan_it_goes_to(&app).await;
+}
+
+#[tokio::test]
 async fn disabling_an_account_stops_its_api_tokens() {
 	disabling::disabling_an_account_stops_its_api_tokens(&support::app().await).await;
+}
+
+async fn sharing_app() -> support::App {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	support::app_with(db, |config| config.relay = Some(sharing::RELAY.to_owned())).await
+}
+
+#[tokio::test]
+async fn a_ticket_lets_an_account_in_at_the_relay() {
+	sharing::a_ticket_lets_an_account_in_at_the_relay(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn the_relay_takes_no_other_token() {
+	sharing::the_relay_takes_no_other_token(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn a_review_opens_to_who_may_deploy_it() {
+	sharing::a_review_opens_to_who_may_deploy_it(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn an_entry_opens_only_its_own_review() {
+	sharing::an_entry_opens_only_its_own_review(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn a_cloud_without_a_relay_shares_no_reviews() {
+	sharing::a_cloud_without_a_relay_shares_no_reviews(&support::app().await).await;
 }
 
 /// The CLI's client is registered once, however often the server starts.
@@ -287,6 +393,20 @@ async fn a_grant_wakes_and_sleeps_an_oversized_environment() {
 }
 
 #[tokio::test]
+async fn a_deploy_that_fits_starts_an_oversized_environment() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::a_deploy_that_fits_starts_an_oversized_environment(&app).await;
+}
+
+#[tokio::test]
+async fn each_process_is_brought_within_the_plan_in_turn() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::each_process_is_brought_within_the_plan_in_turn(&app).await;
+}
+
+#[tokio::test]
 async fn concurrent_grant_and_invite_mutations_retry_unique_races() {
 	let till = support::subscriptions::Till::default();
 	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
@@ -431,6 +551,7 @@ async fn a_trial_needs_a_plan_in_the_catalogue() {
 		};
 		assert!(error.to_string().contains("trial"), "{error}");
 	}
+
 	// Without a catalogue, nothing is a plan.
 	let db = sqlite().await;
 	let mut config = support::config(storage.path());
@@ -536,6 +657,25 @@ async fn concurrent_acceptances_of_an_invitation_answer_alike() {
 	waitlist::concurrent_acceptances_of_an_invitation_answer_alike(&app).await;
 }
 
+/// The words of an email's HTML without its tags: a long name has places to
+/// break inside it, each a tag of its own.
+fn words_of(html: &str) -> String {
+	let mut words = String::with_capacity(html.len());
+	let mut in_tag = false;
+
+	for character in html.chars() {
+		match character {
+			'<' => in_tag = true,
+			'>' => in_tag = false,
+
+			other if !in_tag => words.push(other),
+			_ => {}
+		}
+	}
+
+	words
+}
+
 #[tokio::test]
 async fn environment_variable_changes_email_all_active_admins_with_warning() {
 	use leptoskit_auth::Keys;
@@ -631,28 +771,33 @@ async fn environment_variable_changes_email_all_active_admins_with_warning() {
 			mail.subject,
 			"LeptosKit Cloud: 3 environment variables changed"
 		);
-		assert!(mail.text.contains("[ADDED] LEPTOSKIT_CLOUD_INVITE_ONLY"));
-		assert!(mail.text.contains("[CHANGED] LEPTOSKIT_CLOUD_MAIL_FROM"));
+		assert!(mail.text.contains("Added: LEPTOSKIT_CLOUD_INVITE_ONLY"));
+		assert!(mail.text.contains("Changed: LEPTOSKIT_CLOUD_MAIL_FROM"));
 		assert!(
 			mail.text
-				.contains("[REMOVED] LEPTOSKIT_CLOUD_STRIPE_TEST_MODE")
+				.contains("Removed: LEPTOSKIT_CLOUD_STRIPE_TEST_MODE")
 		);
-		assert!(mail.text.contains("WARNING"));
+		assert!(mail.text.contains("Didn't recognise this?"));
 		assert!(!mail.text.contains("SUPER-SECRET-SMTP-PASS"));
 		assert!(!mail.text.contains("new@example.test"));
+
 		assert!(!mail.text.contains("old@example.test"));
 		assert!(!mail.text.contains("SECRET-VAULT-RING-V1"));
 
 		let html = mail.html.as_deref().expect("branded HTML version");
 		assert!(html.starts_with("<!DOCTYPE html"));
-		assert!(html.contains("CONFIG ALERT"));
-		assert!(html.contains("LEPTOSKIT_CLOUD_INVITE_ONLY"));
-		assert!(html.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
-		assert!(html.contains("LEPTOSKIT_CLOUD_STRIPE_TEST_MODE"));
+		assert!(html.contains("Configuration alert"));
+		let shown = words_of(html);
+		assert!(shown.contains("LEPTOSKIT_CLOUD_INVITE_ONLY"), "{shown}");
+		assert!(shown.contains("LEPTOSKIT_CLOUD_MAIL_FROM"), "{shown}");
 		assert!(
-			html.contains("WASN&#x27;T EXPECTING THIS CHANGE?")
-				|| html.contains("WASN'T EXPECTING THIS CHANGE?")
+			shown.contains("LEPTOSKIT_CLOUD_STRIPE_TEST_MODE"),
+			"{shown}"
 		);
+		assert!(
+			html.contains("Didn&#x27;t recognise this?") || html.contains("Didn't recognise this?")
+		);
+
 		assert!(!html.contains("SUPER-SECRET-SMTP-PASS"));
 		assert!(!html.contains("new@example.test"));
 	}
@@ -718,6 +863,7 @@ async fn vault_key_rotation_and_retirement_env_change_alerts() {
 	let vault_k2_k1 = Keys::parse(&rotated_ring).expect("rotated key ring");
 	let mut rotated_env = base_env;
 	rotated_env.insert("LEPTOSKIT_CLOUD_VAULT_KEYS", &rotated_ring);
+
 	let rotated = support::app_with(db.clone(), |config| {
 		config.vault = vault_k2_k1;
 		config.environment_variables = rotated_env.clone();
@@ -750,7 +896,7 @@ async fn vault_key_rotation_and_retirement_env_change_alerts() {
 			.html
 			.as_deref()
 			.unwrap()
-			.contains("VAULT KEY RETIRED")
+			.contains("Vault key retired")
 	);
 }
 
@@ -832,6 +978,7 @@ async fn operator_pricing_survives_restart_and_preserves_personal_exceptions() {
 		.await
 		.expect(200)
 		.json();
+
 	assert_eq!(initial["effective"]["projects"], 1);
 	let limits = |overrides: Value| {
 		app.call(
@@ -955,6 +1102,7 @@ async fn operator_pricing_survives_restart_and_preserves_personal_exceptions() {
 		.expect(200)
 		.json();
 	assert_eq!(reset["plan"], "hobby");
+
 	assert!(reset["effective"]["projects"].is_null());
 	assert_eq!(
 		leptoskit_cloud::tables::AuditEvent::query()
@@ -1008,6 +1156,7 @@ async fn changing_one_organisations_scale_limits_affects_environment_updates() {
 			user,
 		)
 	};
+
 	update().await.refused(403, "quota_exceeded");
 	app.call(
 		"set_organization_limits",
@@ -1020,4 +1169,80 @@ async fn changing_one_organisations_scale_limits_affects_environment_updates() {
 	.await
 	.expect(200);
 	update().await.expect(200);
+}
+
+#[tokio::test]
+async fn discovery_emits_etag_cache_control_and_304() {
+	let app = support::app().await;
+	let url = format!("{}{}", app.origin, leptoskit_cloud::server::DISCOVERY_PATH);
+	let client = reqwest::Client::new();
+
+	let first = client.get(&url).send().await.expect("discovery request");
+	assert_eq!(first.status(), 200);
+	let etag = first
+		.headers()
+		.get("etag")
+		.expect("ETag header")
+		.to_str()
+		.expect("ASCII ETag")
+		.to_owned();
+	assert_eq!(
+		first
+			.headers()
+			.get("cache-control")
+			.expect("Cache-Control header")
+			.to_str()
+			.expect("ASCII Cache-Control"),
+		"public, max-age=300"
+	);
+	let body = first.bytes().await.expect("discovery body");
+	let expected_digest = support::shipping::digest_of(&body);
+	let expected_hex = expected_digest
+		.strip_prefix("sha256:")
+		.expect("sha256 prefix");
+	assert_eq!(etag, format!("\"{expected_hex}\""));
+
+	let cached = client
+		.get(&url)
+		.header("if-none-match", &etag)
+		.send()
+		.await
+		.expect("conditional discovery request");
+	assert_eq!(cached.status(), 304);
+	assert_eq!(
+		cached
+			.headers()
+			.get("etag")
+			.expect("304 ETag")
+			.to_str()
+			.expect("ASCII"),
+		etag
+	);
+	assert_eq!(
+		cached
+			.headers()
+			.get("cache-control")
+			.expect("304 Cache-Control")
+			.to_str()
+			.expect("ASCII"),
+		"public, max-age=300"
+	);
+	assert!(cached.bytes().await.expect("304 body").is_empty());
+
+	let weak = client
+		.get(&url)
+		.header("if-none-match", format!("W/{etag}"))
+		.send()
+		.await
+		.expect("weak conditional discovery request");
+	assert_eq!(weak.status(), 304);
+
+	let stale = client
+		.get(&url)
+		.header("if-none-match", "\"00000000\"")
+		.send()
+		.await
+		.expect("mismatched conditional discovery request");
+	assert_eq!(stale.status(), 200);
+	assert_eq!(stale.bytes().await.expect("refreshed body"), body);
 }

@@ -26,6 +26,7 @@ pub(crate) fn source(
 		selected.file_name() == Some(std::ffi::OsStr::new("Cargo.toml")),
 		"selected service input is not a Cargo manifest"
 	);
+
 	match declared {
 		ServiceSource::Package { name } => {
 			ensure!(
@@ -46,6 +47,7 @@ pub(crate) fn source(
 		}
 		_ => anyhow::bail!("service source association is unsupported"),
 	}
+
 	Ok(())
 }
 
@@ -80,6 +82,7 @@ pub(super) fn check(
 		project.join(original(&evidence.lock)?) == root.join("Cargo.lock"),
 		"captured lock is not the selected workspace lock"
 	);
+
 	if package.get("workspace").is_some() {
 		ensure!(
 			selected == root_manifest,
@@ -104,6 +107,7 @@ pub(super) fn check(
 			"selected package is outside its captured workspace"
 		);
 	}
+
 	ensure!(
 		workspace.get("workspace").is_some() || selected == root_manifest,
 		"workspace input does not declare a workspace"

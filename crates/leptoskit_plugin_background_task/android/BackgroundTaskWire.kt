@@ -26,6 +26,7 @@ internal object BackgroundTaskWire {
     fun status(value: Status): ByteArray {
         val buffer = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(value.code)
+
         return buffer.array()
     }
 
@@ -33,17 +34,22 @@ internal object BackgroundTaskWire {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val interval = readU32(bytes)
         val name = readString(bytes)
+
         if (bytes.hasRemaining()) throw invalid()
+
         if (interval !in MIN_INTERVAL..MAX_INTERVAL) throw invalid()
         validateName(name)
+
         return Register(name, interval)
     }
 
     fun name(payload: ByteBuffer): String {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val name = readString(bytes)
+
         if (bytes.hasRemaining()) throw invalid()
         validateName(name)
+
         return name
     }
 
@@ -57,15 +63,19 @@ internal object BackgroundTaskWire {
 private fun readU32(bytes: ByteBuffer): Int {
     if (bytes.remaining() < 4) throw invalid()
     val value = bytes.int
+
     if (value < 0) throw invalid()
+
     return value
 }
 
 private fun readString(bytes: ByteBuffer): String {
     val length = readU32(bytes)
+
     if (bytes.remaining() < length) throw invalid()
     val slice = ByteArray(length)
     bytes.get(slice)
+
     return try {
         Charsets.UTF_8
             .newDecoder()

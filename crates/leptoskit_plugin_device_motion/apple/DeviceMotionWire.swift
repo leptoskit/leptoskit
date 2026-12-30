@@ -14,12 +14,16 @@ enum DeviceMotionWire {
         guard payload.count == 4 else { throw PluginError.invalidArgument }
         let milliseconds = payload.withUnsafeBytes { bytes -> UInt32 in
             var value: UInt32 = 0
+
             for index in 0..<4 {
                 value |= UInt32(bytes[index]) << (8 * index)
             }
+
             return value
         }
+
         guard intervalRange.contains(milliseconds) else { throw PluginError.invalidArgument }
+
         return TimeInterval(milliseconds) / 1000.0
     }
 
@@ -46,13 +50,16 @@ enum DeviceMotionWire {
             timestamp, accelX, accelY, accelZ, gravityX, gravityY, gravityZ,
             rotationX, rotationY, rotationZ, attitudeAlpha, attitudeBeta, attitudeGamma
         ]
+
         guard timestamp >= 0, values.allSatisfy(\.isFinite) else { throw PluginError.native }
 
         var data = Data(capacity: readingBytes)
+
         for value in values {
             var little = value.bitPattern.littleEndian
             withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
         }
+
         return data
     }
 }

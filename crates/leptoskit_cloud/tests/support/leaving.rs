@@ -63,6 +63,7 @@ async fn subscribe(db: &Db, slug: &str) {
 		bill.status = active;
 		bill.cancel_at_period_end = Some(false);
 		bill.save(db).await.expect("subscribed");
+
 		return;
 	}
 
@@ -112,6 +113,7 @@ async fn ana_in_bobs_organization(app: &App) -> Ana {
 	)
 	.await
 	.expect(200);
+
 	let (token, _) = app
 		.token(As::Session(&cookie), &bobs, &["read"], None)
 		.await;
@@ -184,6 +186,7 @@ async fn left(app: &App, db: &Db, ana: &Ana) {
 			.status,
 		401
 	);
+
 	let pat = leptoskit_db::Email::parse("pat@example.com").expect("an address");
 	let to_pat = Invitation::query()
 		.filter(|row| row.organization_id.eq(id) & row.email.eq(pat.clone()))
@@ -234,9 +237,9 @@ pub async fn an_account_that_must_hand_things_over_first_says_what(app: &App) {
 	assert_eq!(
 		refused.json()["message"],
 		format!(
-			"before your account can go, delete the projects shop and web in {own}, cancel \
-			 {own}'s subscription on its Billing page, make someone else an owner of acme and \
-			 make someone else an operator of this cloud"
+			"before your account can go, delete the projects shop and web in {own}, cancel the \
+			 subscription of {own} in the console's Billing, make someone else an owner of acme \
+			 and make someone else an operator of this cloud"
 		)
 	);
 	// Nothing went.

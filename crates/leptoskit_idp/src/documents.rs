@@ -180,6 +180,7 @@ impl Documents {
 		}
 
 		let local = Url::parse(issuer).is_ok_and(|url| is_on_device(&url));
+
 		let fetch = match documents.fetch {
 			Some(fetch) => fetch,
 			None => Arc::new(Web::new(local)?),
@@ -320,8 +321,10 @@ impl Idp {
 				IdpError::OAuth { code, description } if code != "invalid_client" => {
 					refused(format!("isn't usable: {description}"))
 				}
+
 				other => other,
 			})?;
+
 		let fresh = fetched
 			.max_age
 			.unwrap_or(FRESH_BY_DEFAULT)
@@ -373,6 +376,7 @@ impl Idp {
 		keys: Option<Value>,
 	) -> Result<NewClientSpec> {
 		let invalid = |why: String| unusable(url, &why);
+
 		let auth_method = match metadata.token_endpoint_auth_method.as_deref() {
 			None | Some("none") => ClientAuth::None,
 			Some("private_key_jwt") => ClientAuth::PrivateKeyJwt,
@@ -383,6 +387,7 @@ impl Idp {
 				)));
 			}
 		};
+
 		let grant_types = registration::grant_types(metadata)?;
 
 		if grant_types.contains(&GrantType::ClientCredentials) {
@@ -690,6 +695,7 @@ impl Web {
 
 	async fn get(&self, url: &str, limit: usize) -> std::result::Result<Fetched, String> {
 		let parsed = Url::parse(url).map_err(|_| "it isn't a URL".to_owned())?;
+
 		let literal = match parsed.host() {
 			Some(url::Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
 			Some(url::Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),

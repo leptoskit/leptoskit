@@ -363,7 +363,7 @@ impl App {
 			.await;
 		assert_eq!(sent.status(), StatusCode::NO_CONTENT);
 		let mail = self.mailbox.latest_to(address).unwrap();
-		let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+		let code = mail.code().unwrap().to_owned();
 		let verified = self
 			.post_json(
 				"/auth/email/verify",
@@ -536,6 +536,7 @@ pub async fn signed_in_at(app: &App, then: leptoskit_db::Timestamp) -> leptoskit
 			format!("'{}'", then.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
 		),
 	};
+
 	app.db
 		.run_script(&format!("UPDATE {table} SET authenticated_at = {value}"))
 		.await

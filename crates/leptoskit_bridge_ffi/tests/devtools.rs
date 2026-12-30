@@ -26,15 +26,22 @@ use leptoskit_bridge_ffi::devtools::DevtoolsFrame;
 use leptoskit_bridge_ffi::devtools::lk_devtools_active;
 use leptoskit_bridge_ffi::devtools::lk_devtools_highlight;
 use leptoskit_bridge_ffi::devtools::lk_devtools_hub;
+use leptoskit_bridge_ffi::devtools::lk_devtools_overlay;
 use leptoskit_bridge_ffi::devtools::lk_devtools_pick;
 use leptoskit_bridge_ffi::devtools::lk_devtools_picking;
+use leptoskit_bridge_ffi::devtools::lk_devtools_press;
 use leptoskit_bridge_ffi::lk_buffer_release;
+use leptoskit_devtools_protocol::Annotation;
 use leptoskit_devtools_protocol::Command;
 use leptoskit_devtools_protocol::Event;
 use leptoskit_devtools_protocol::Hello;
+use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::Node;
 use leptoskit_devtools_protocol::NodeRef;
+use leptoskit_devtools_protocol::Panel;
+use leptoskit_devtools_protocol::PanelButton;
 use leptoskit_devtools_protocol::Snapshot;
+use leptoskit_devtools_protocol::Tone;
 use leptoskit_devtools_protocol::TreeOp;
 use serde_json::json;
 
@@ -413,7 +420,7 @@ fn tap(view: &Node, x: f32, y: f32) -> i32 {
 }
 
 /// The `index`th node the hub heard was picked.
-fn picked(hub: &Hub, index: usize) -> (NodeRef, leptoskit_devtools_protocol::MatchKey) {
+fn picked(hub: &Hub, index: usize) -> (NodeRef, MatchKey) {
 	hub.wait(&format!("pick {index}"), |state| {
 		state
 			.events
@@ -500,10 +507,126 @@ fn draws_highlights(hub: &Hub, session: &str, snapshot: &Snapshot) {
 	hub.send(
 		session,
 		Command::Highlight {
-			key: leptoskit_devtools_protocol::MatchKey::new(""),
+			key: MatchKey::new(""),
 		},
 	);
 	eventually("the highlight to clear", || highlighted().is_none());
+}
+
+/// What a platform reads to draw a review's outlines, or nothing.
+fn overlay() -> serde_json::Value {
+	let buffer = lk_devtools_overlay();
+	// SAFETY: The buffer has `len` readable bytes until it is released, once.
+	let text = unsafe {
+		let text = String::from_utf8(std::slice::from_raw_parts(buffer.data, buffer.len).to_vec());
+		lk_buffer_release(buffer);
+		text.unwrap()
+	};
+
+	if text.is_empty() {
+		serde_json::Value::Null
+	} else {
+		serde_json::from_str(&text).unwrap()
+	}
+}
+
+/// A review outlines several elements at a time, each with its words.
+fn draws_outlines(hub: &Hub, session: &str, snapshot: &Snapshot) {
+	let root = &snapshot.tree.nodes[0];
+	let container = by_id(snapshot, &root.children[2]);
+	let text = node(snapshot, "Text");
+	let annotation = |key, label: &str, tone| Annotation {
+		key,
+		label: label.to_owned(),
+		tone,
+	};
+	assert_eq!(overlay(), serde_json::Value::Null);
+	hub.send(
+		session,
+		Command::Annotate {
+			annotations: vec![
+				annotation(text.key.clone(), "Changed text", Tone::Changed),
+				annotation(container.key.clone(), "New", Tone::Added),
+				// Another screen's element isn't drawn.
+				annotation(MatchKey::new("elsewhere"), "New", Tone::Added),
+			],
+		},
+	);
+	eventually("the outlines", || !overlay().is_null());
+	let drawn = overlay();
+	let outlines = drawn["outlines"].as_array().unwrap();
+	assert_eq!(outlines.len(), 2, "{drawn}");
+	// A drawn element is outlined around its own view.
+	assert_eq!(outlines[0]["node"], id(text));
+	assert_eq!(outlines[0]["anchor"], id(text));
+	assert_eq!(outlines[0]["label"], "Changed text");
+	assert_eq!(outlines[0]["tone"], "changed");
+	// A layout-only container is placed in the nearest view.
+	assert_eq!(outlines[1]["anchor"], id(root));
+	assert_eq!(outlines[1]["tone"], "added");
+	assert!(outlines[1]["top"].as_f64().unwrap() > 0.0, "{drawn}");
+	// Pointing at something is apart from them.
+	assert!(highlighted().is_none());
+
+	hub.send(
+		session,
+		Command::Annotate {
+			annotations: Vec::new(),
+		},
+	);
+	eventually("the outlines to go", || overlay().is_null());
+}
+
+/// A review's panel is drawn by the platform, which says what is pressed.
+fn shows_a_panel(hub: &Hub, session: &str) {
+	hub.send(
+		session,
+		Command::Panel {
+			panel: Some(Panel {
+				title: "The new button".into(),
+				field: Some("What should be different?".into()),
+				buttons: vec![PanelButton {
+					id: "send".into(),
+					label: "Send".into(),
+					strong: true,
+				}],
+				..Panel::default()
+			}),
+		},
+	);
+	eventually("the panel", || !overlay().is_null());
+	assert_eq!(
+		overlay(),
+		serde_json::json!({
+			"outlines": [],
+			"panel": {
+				"title": "The new button",
+				"field": "What should be different?",
+				"buttons": [{"id": "send", "label": "Send", "strong": true}],
+			},
+		})
+	);
+	let (button, written) = ("send", "Größer, please");
+	// SAFETY: Both inputs live for the call.
+	let told = unsafe {
+		lk_devtools_press(
+			button.as_ptr(),
+			button.len(),
+			written.as_ptr(),
+			written.len(),
+		)
+	};
+	assert_eq!(told, 1);
+	let pressed = hub.wait("the press", |state| {
+		state.events.iter().find_map(|(_, event)| match event {
+			Event::Pressed { button, text } => Some((button.clone(), text.clone())),
+			_ => None,
+		})
+	});
+	assert_eq!(pressed, (button.to_owned(), written.to_owned()));
+
+	hub.send(session, Command::Panel { panel: None });
+	eventually("the panel to go", || overlay().is_null());
 }
 
 /// Taps pick whatever is under them, given in the coordinates of the drawn
@@ -611,6 +734,8 @@ fn an_app_reports_its_tree_commits_and_commands_across_a_reload() {
 	});
 
 	draws_highlights(&hub, &session, &snapshot);
+	draws_outlines(&hub, &session, &snapshot);
+	shows_a_panel(&hub, &session);
 	hub.send(&session, Command::RequestSnapshot);
 	hub.snapshot(1);
 

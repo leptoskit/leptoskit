@@ -23,6 +23,10 @@
 			"count": { "type": "int" }
 		}
 	},
+	"posted": "Posted on {when, date, full} with a {postage, number, ::currency/EUR} stamp",
+	"@posted": {
+		"description": "The postmark: the day it was sent, and what the stamp cost."
+	},
 	"weather": "{sky, select, sunny {The sun has not stopped shining.} rainy {It has rained every afternoon.} other {The weather keeps changing its mind.}}",
 	"signOff": "{traveler, select, female {She sends her love} male {He sends his love} other {They send their love}}",
 	"lettersWaiting": "{who, select, you {You have {count, plural, one {# letter} other {# letters}} waiting at home} other {{who} has {count, plural, one {# letter} other {# letters}} waiting at home}}",

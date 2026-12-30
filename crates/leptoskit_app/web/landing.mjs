@@ -227,18 +227,22 @@ if (sectionsButton && sectionsMenu && "popover" in HTMLElement.prototype) {
 }
 
 // Lettering -------------------------------------------------------------------
-// The docs' plain-lettering switch, saved where both sites read it.
+// The docs' lettering switch, saved where both sites read it, and named,
+// as the theme switch is, for the lettering it switches to (landing.css
+// writes that word beside "Aa").
 const letteringButton = document.getElementById("nav-lettering");
+const letteringAction = () =>
+	document.documentElement.dataset.lettering === "plain"
+		? "Switch to drawn lettering"
+		: "Switch to plain lettering";
 
 if (letteringButton) {
 	const root = document.documentElement;
-	const pressed = () =>
-		letteringButton.setAttribute(
-			"aria-pressed",
-			String(root.dataset.lettering === "plain"),
-		);
-	letteringButton.title = "Plain lettering";
-	pressed();
+	const name = () => {
+		letteringButton.setAttribute("aria-label", letteringAction());
+		letteringButton.title = letteringAction();
+	};
+	name();
 	letteringButton.addEventListener("click", () => {
 		const plain = root.dataset.lettering !== "plain";
 		if (plain) root.dataset.lettering = "plain";
@@ -248,7 +252,7 @@ if (letteringButton) {
 		} catch {
 			// Without storage the choice lasts until the page is left.
 		}
-		pressed();
+		name();
 	});
 }
 
@@ -257,8 +261,8 @@ if (letteringButton) {
 // rules still resolve against 16px while internal rem tracks double. Measure
 // viewport dimensions in actual root rem to switch cleanly into two-row/menu
 // and non-sticky header layouts, and under wider WCAG 1.4.12 spacing shed
-// words in turn (brand name -> "Plain" -> Examples into Sections menu) so the
-// header never stacks into three rows.
+// words in turn (brand name -> the switch's "Plain" or "Drawn" -> Examples
+// into Sections menu) so the header never stacks into three rows.
 const header = document.getElementById("header");
 
 if (header) {
@@ -346,15 +350,13 @@ const menuLettering = document.getElementById("menu-lettering");
 const menuTheme = document.getElementById("menu-theme");
 
 if (menuLettering && letteringButton) {
-	const sync = () =>
-		menuLettering.setAttribute(
-			"aria-pressed",
-			letteringButton.getAttribute("aria-pressed") || "false",
-		);
+	const sync = () => {
+		menuLettering.textContent = letteringAction();
+	};
 	sync();
-	new MutationObserver(sync).observe(letteringButton, {
+	new MutationObserver(sync).observe(document.documentElement, {
 		attributes: true,
-		attributeFilter: ["aria-pressed"],
+		attributeFilter: ["data-lettering"],
 	});
 	menuLettering.addEventListener("click", () => letteringButton.click());
 }

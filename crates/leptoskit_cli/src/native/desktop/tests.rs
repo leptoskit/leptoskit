@@ -30,6 +30,7 @@ fn mac_app_store_build_stamps_only_the_assembled_plist() {
 	let root = dir.path().canonicalize().unwrap();
 	let source = root.join("hosts/macos/Info.plist");
 	let template = include_str!("../templates/MacInfo.plist").replace("__VERSION__", "0.1.0");
+
 	write(&source, &template).unwrap();
 	write(&root.join("binary"), "host").unwrap();
 	write(&root.join(".leptoskit/assets/app.wasm"), "guest").unwrap();
@@ -327,6 +328,89 @@ fn menu_bar_mode_replaces_only_the_stock_host() {
 		std::fs::read_to_string(generated).unwrap(),
 		"// custom resident lifecycle"
 	);
+}
+
+/// `[native.panel]` turns the menu-bar host into one that drops a panel down,
+/// with the configured size and symbol written into it.
+#[test]
+fn a_menu_bar_panel_is_written_into_the_stock_host() {
+	let temporary = tempfile::tempdir().unwrap();
+	let root = std::fs::canonicalize(temporary.path()).unwrap();
+	let registry = clipboard_registry(&root);
+	write(
+		&root.join("hosts/macos/App.swift"),
+		include_str!("../templates/MacApp.swift"),
+	)
+	.unwrap();
+	let mut config = LeptoskitConfig::default();
+	config.native.mode = leptoskit_config::application::NativeMode::MenuBar;
+	config.native.panel = Some(leptoskit_config::PanelConfig {
+		width: 400,
+		height: 520,
+		symbol: Some("waveform.circle".into()),
+	});
+	generate(&root, &config, &registry).unwrap();
+
+	let sources = root.join(".leptoskit/macos/Sources");
+	let app = std::fs::read_to_string(sources.join("App.swift")).unwrap();
+
+	assert!(app.contains("NSSize(width: 400, height: 520)"), "{app}");
+	assert!(app.contains(r#"symbol = "waveform.circle""#), "{app}");
+	assert!(!app.contains("__PANEL"), "{app}");
+	assert!(sources.join("MacStatusPanel.swift").is_file());
+}
+
+#[test]
+fn a_panel_an_own_host_never_opens_is_called_out() {
+	let path = Path::new("macos/App.swift");
+	let stock = include_str!("../templates/MacApp.swift");
+	let mut native = LeptoskitConfig::default().native;
+	native.mode = leptoskit_config::application::NativeMode::MenuBar;
+	assert_eq!(unused_panel_warning(&native, "// own host", path), None);
+
+	native.panel = Some(leptoskit_config::PanelConfig {
+		width: 360,
+		height: 480,
+		symbol: None,
+	});
+	assert_eq!(unused_panel_warning(&native, stock, path), None);
+	assert_eq!(
+		unused_panel_warning(&native, "let panel = MacStatusPanel(", path),
+		None
+	);
+	let warning = unused_panel_warning(&native, "// own host", path).unwrap();
+	assert!(warning.contains("macos/App.swift"), "{warning}");
+}
+
+#[test]
+fn patch_macos_info_plist_updates_display_name_and_flavor_bundle_id() {
+	let raw = include_str!("../templates/MacInfo.plist")
+		.replace("__PACKAGE__", "com.example.notes")
+		.replace("__NAME__", "notes")
+		.replace("__VERSION__", "1.0.0");
+
+	let plain = LeptoskitConfig::from_toml_with_flavor(
+		"[app]\nname = \"notes\"\n[native]\npackage_id = \"com.example.notes\"\n",
+		Path::new("/tmp/notes"),
+		None,
+	)
+	.unwrap();
+	let untouched = patch_macos_info_plist(raw.clone(), &plain, false, false, None).unwrap();
+	assert_eq!(untouched, raw);
+
+	let flavored = LeptoskitConfig::from_toml_with_flavor(
+		"[app]\nname = \"notes\"\ndisplay_name = \"Notes\"\n[native]\npackage_id = \"com.example.notes\"\n[flavors.staging]\n",
+		Path::new("/tmp/notes"),
+		Some("staging"),
+	)
+	.unwrap();
+	let patched = patch_macos_info_plist(raw, &flavored, false, false, None).unwrap();
+	let plist = plist::Value::from_reader_xml(patched.as_bytes()).unwrap();
+	let dict = plist.as_dictionary().unwrap();
+	let get = |key: &str| dict.get(key).and_then(plist::Value::as_string);
+	assert_eq!(get("CFBundleDisplayName"), Some("Notes Staging"));
+	assert_eq!(get("CFBundleName"), Some("Notes Staging"));
+	assert_eq!(get("CFBundleIdentifier"), Some("com.example.notes.staging"));
 }
 
 /// `[native.macos] aps-environment` is the push opt-in: it alone writes

@@ -60,7 +60,7 @@ fn request() -> RequestInfo {
 /// The code in the newest email to `address`.
 fn code(mailbox: &Mailbox, address: &str) -> String {
 	let mail = mailbox.latest_to(address).expect("a code was sent");
-	mail.subject.rsplit(' ').next().unwrap().to_owned()
+	mail.code().unwrap().to_owned()
 }
 
 /// Signs in to `address` with an emailed code, making its account.
@@ -107,7 +107,7 @@ async fn an_address_is_added_with_a_code_sent_to_it() {
 			.await
 			.unwrap();
 		let mail = mailbox.latest_to(WORK).unwrap();
-		assert!(mail.subject.starts_with("Your Notes confirmation code: "));
+		assert_eq!(mail.subject, "Your Notes confirmation code");
 		assert!(mail.text.contains("add this address to your Notes account"));
 
 		let EmailConfirmed::Added(work) = auth
@@ -262,6 +262,7 @@ async fn the_primary_address_changes_and_the_old_one_hears() {
 		let notice = mailbox.latest_to(ADA).unwrap();
 		assert_eq!(notice.subject, "Notes: Your primary email address changed");
 		assert!(notice.text.contains(WORK));
+
 		assert!(
 			events(&db, me.account)
 				.await

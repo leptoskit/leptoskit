@@ -8,6 +8,7 @@
 	reason = "each test binary uses the helpers it needs from this shared module"
 )]
 
+pub mod access;
 pub mod backups;
 pub mod billing;
 pub mod config;
@@ -15,17 +16,22 @@ pub mod databases;
 pub mod disabling;
 pub mod domains;
 pub mod grants;
+pub mod images;
 pub mod invites;
 pub mod leaving;
 pub mod limits;
 pub mod merging;
 pub mod notifications;
 pub mod organizations;
+pub mod pictures;
+pub mod previews;
 pub mod publishing;
 pub mod review;
 pub mod scenarios;
+pub mod sharing;
 pub mod shipping;
 pub mod subscriptions;
+pub mod transfers;
 pub mod waitlist;
 
 use std::collections::HashMap;
@@ -313,7 +319,8 @@ pub fn config(storage: &std::path::Path) -> ControlConfig {
 			directory: storage.to_owned(),
 		},
 		apps_domain: APPS_DOMAIN.to_owned(),
-		registry: REGISTRY.to_owned(),
+		relay: None,
+		registry: Some(REGISTRY.to_owned()),
 		catalogue: None,
 		// Most tests are about none of the billing: they opt in to running
 		// unpriced, as an operator of a dev control plane writes. The ones

@@ -151,6 +151,27 @@ class NativeTextDrawTest {
         }
     }
 
+    /** Layout reserves the padding around a label's text, and the label draws inside it. */
+    @Test
+    fun paddedTextStartsInsideItsPadding() =
+        onMain {
+            val style = JSONObject().put("text", "HI").put("font_size", 20).put("color", BLACK)
+            val insets =
+                JSONObject()
+                    .put("top", 6)
+                    .put("right", 10)
+                    .put("bottom", 2)
+                    .put("left", 20)
+            val bare = Scene(context(1f), style).ink()
+            val scene = Scene(context(1f), JSONObject(style.toString()).put("content_insets", insets))
+            val padded = scene.ink()
+            val density = scene.text.resources.displayMetrics.density
+
+            assertEquals("the left of the ink", bare.left + 20 * density, padded.left.toFloat(), 1f)
+            assertEquals("the top of the ink", bare.top + 6 * density, padded.top.toFloat(), 1f)
+            assertEquals("the lines", 1, checkNotNull(scene.text.layout).lineCount)
+        }
+
     @Test
     fun lineHeightsGrowWithTheFontScaleExactlyAsFontSizesDo() =
         onMain {
@@ -215,6 +236,9 @@ class NativeTextDrawTest {
             val widest = if (fits) measured[0].toDouble() else VIEWPORT
             val tallest = if (fits) measured[1].toDouble() else VIEWPORT
             val props = JSONObject()
+            val padding = style.optJSONObject("content_insets")?.let(ContentInsets::fromJson)
+            val width = measured[0] + (padding?.let { it.left + it.right } ?: 0.0)
+            val tall = measured[1] + (padding?.let { it.top + it.bottom } ?: 0.0)
 
             if (clip) props.put("clip", true)
             val mutations =
@@ -224,7 +248,7 @@ class NativeTextDrawTest {
                     RenderMutation.Create(3, kind, WidgetProps.fromJson(style)),
                     RenderMutation.UpdateLayout(1, 0.0, 0.0, 2 * VIEWPORT, 2 * VIEWPORT),
                     RenderMutation.UpdateLayout(2, INSET, INSET, widest, tallest),
-                    RenderMutation.UpdateLayout(3, inset, inset, measured[0].toDouble(), measured[1].toDouble()),
+                    RenderMutation.UpdateLayout(3, inset, inset, width, tall),
                     RenderMutation.InsertChild(1, 2, 0),
                     RenderMutation.InsertChild(2, 3, 0),
                 )

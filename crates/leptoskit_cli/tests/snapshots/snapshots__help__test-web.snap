@@ -24,6 +24,9 @@ Options:
           
           [default: chrome]
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
       --timeout <TIMEOUT>
           Maximum build and test duration
           

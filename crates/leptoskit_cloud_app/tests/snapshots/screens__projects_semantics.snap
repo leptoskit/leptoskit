@@ -2,38 +2,54 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  link "LeptosKit Cloud: your projects"
+  navigation "Where you are"
+    link "ana: projects" [current=page]
+  status "" live=polite atomic
+  link "Hobby plan" description="Billing shows this month's spend."
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account"
-navigation "Console"
-  text "ana"
-  textbox "Filter projects"
-  button "Projects" [current=page]
+  link "Your account"
+navigation "Console: ana"
+  link "Projects" [current=page]
   list "Projects"
     listitem
-      button "notes"
+      link "notes"
     listitem
-      button "Blog"
-  button "New project"
-  button "Billing"
-  button "Organisation settings"
+      link "Blog"
+  status "" live=polite atomic
+  link "New project"
+  group "Personal account"
+    link "Billing"
+    link "Settings for ana"
 main
   heading(1) "Projects"
-  button "New project"
+  link "New project"
   list "Projects"
     listitem
-      button "notes"
-      button "Show workings for notes: projects::projects"
-      text "ana/notes"
-      text "Region eu-central · since 2 Nov 2026"
+      link "notes"
+      button "Workings: notes" description="How this card is made, and the command that shows it"
+      text "Address: /ana/notes"
+      list
+        listitem
+          text "Region"
+          text "eu-central"
+        listitem
+          text "Created 2\u{a0}November\u{a0}2026"
     listitem
-      button "Blog"
-      button "Show workings for Blog: projects::projects"
-      text "ana/blog"
-      text "Region eu-central · since 2 Nov 2026"
+      link "Blog"
+      button "Workings: Blog" description="How this card is made, and the command that shows it"
+      text "Address: /ana/blog"
+      list
+        listitem
+          text "Region"
+          text "eu-central"
+        listitem
+          text "Created 2\u{a0}November\u{a0}2026"
 navigation "Sections"
-  button "Apps" [current=page]
-  button "You"
+  link "Projects" [current=page]
+  link "Billing"
+  link "Settings for ana"
+  link "Account"

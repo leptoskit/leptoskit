@@ -45,7 +45,7 @@ jobs:
 
       - name: decide which jobs must run
         id: gate
-        uses: monochange/actions/ci@9a38cba7f11b10c228efce7d3a4015a92c922455 # v0.12.6
+        uses: monochange/actions/ci@2f87f22e513c4f1012ebeccf9f3e7f7121ed1336 # v0.13.0
         with:
           on-error: run-all
 
@@ -107,10 +107,16 @@ jobs:
           rm -r "$unpacked"
           echo "OHOS_SDK_HOME=$sdk" >> "$GITHUB_ENV"
 
-      - name: test render mutations, ArkTS plugin dispatch, and fold posture
+      - name: test render mutations, ArkTS plugin dispatch, and ArkTS plugins
         run: |
           deno test --config crates/leptoskit_platform_harmonyos/templates/deno.json crates/leptoskit_platform_harmonyos/templates/scene_test.ts crates/leptoskit_platform_harmonyos/templates/plugins_test.ts
           deno test --config crates/leptoskit_plugin_posture/harmonyos/deno.json crates/leptoskit_plugin_posture/harmonyos/posture_test.ts
+          deno test --config crates/leptoskit_plugin_health/harmonyos/deno.json crates/leptoskit_plugin_health/harmonyos/health_test.ts
+          deno test --config crates/leptoskit_plugin_localization/harmonyos/deno.json crates/leptoskit_plugin_localization/harmonyos/localization_test.ts
+          deno test --config crates/leptoskit_plugin_accessibility/harmonyos/deno.json crates/leptoskit_plugin_accessibility/harmonyos/accessibility_test.ts
+
+      - name: test the Node-API bridge with a Rust service
+        run: setup/scripts/harmonyos_bridge_test.sh
 
       - name: test host contracts and compiled Wasm counter
         run: |

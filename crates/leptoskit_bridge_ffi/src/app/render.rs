@@ -5,9 +5,10 @@ use std::io::Write;
 
 use leptoskit_native::Mutation;
 
-// A commit can replace both old and new trees. Allow JSON escaping and
-// fixed-size fields beyond the Wasm host's 4 MiB property and 4096 node caps.
-pub(super) const MAX_TRANSACTION_BYTES: usize = 64 * 1024 * 1024;
+// What one byte array on Android holds. The mutations are in memory already, and
+// what an app shows is limited by the memory its guest may use, so a
+// transaction has no smaller limit of its own.
+pub(super) const MAX_TRANSACTION_BYTES: usize = i32::MAX as usize;
 
 #[derive(serde::Serialize)]
 struct Transaction<'a> {

@@ -10,6 +10,7 @@ use leptoskit_native::components::CanvistEditor;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 use leptoskit_native::flatten::is_layout_only;
+#[cfg(feature = "serde")]
 use leptoskit_native::wire;
 
 #[test]
@@ -86,8 +87,11 @@ fn the_editor_is_a_text_box_with_its_own_wire_code() {
 	);
 	assert_eq!(NativeKind::CanvistEditor.wire_name(), "canvist_editor");
 	// Codes are append-only, so the editor keeps the code it was given.
-	assert_eq!(wire::kind_code(NativeKind::CanvistEditor), Some(25));
-	assert_eq!(wire::KINDS[25], NativeKind::CanvistEditor);
+	#[cfg(feature = "serde")]
+	{
+		assert_eq!(wire::kind_code(NativeKind::CanvistEditor), Some(25));
+		assert_eq!(wire::KINDS[25], NativeKind::CanvistEditor);
+	}
 
 	let props = NativeProps {
 		rare: leptoskit_native::RareProps {

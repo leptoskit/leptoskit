@@ -105,7 +105,7 @@ impl Server {
 			.await;
 		assert!(status.is_success());
 		let mail = self.mailbox.latest_to(email).unwrap();
-		let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+		let code = mail.code().unwrap().to_owned();
 		let (status, bytes) = self
 			.send(
 				"POST",

@@ -121,6 +121,7 @@ impl Shop {
 		app.project(As::Session(&ana), &org, "notes").await;
 		let system = app.system();
 		let production = environment(&system, "production").await;
+
 		let cluster = NewCluster {
 			name: "eu-one".to_owned(),
 			region: "eu-central".to_owned(),
@@ -170,7 +171,7 @@ impl Shop {
 			.await
 			.unwrap();
 		let mail = mailbox.latest_to("bo@notes.test").unwrap();
-		let code = mail.subject.rsplit(' ').next().unwrap();
+		let code = mail.code().unwrap();
 		let bo = auth
 			.verify_email_code("bo@notes.test", code, &RequestInfo::default())
 			.await
@@ -264,6 +265,7 @@ async fn the_team_reaches_the_apps_users_through_its_own_auth() {
 	shop.get(&format!("accounts/{bo}"), ana).await.expect(200);
 	// The query went on to the app; nothing else did.
 	let calls = shop.tenant.calls.lock().unwrap().clone();
+
 	assert_eq!(
 		calls[0],
 		(
@@ -322,6 +324,7 @@ async fn the_team_reaches_the_apps_users_through_its_own_auth() {
 		.await;
 	link.expect(200);
 	let url = link.json()["url"].as_str().unwrap().to_owned();
+
 	assert!(
 		url.starts_with(&format!("https://{HOSTNAME}/auth/impersonate?token=")),
 		"{url}"
@@ -374,6 +377,7 @@ async fn roles_decide_who_sees_and_who_changes() {
 	refused.expect(403);
 	assert_eq!(refused.json()["error"], "insufficient_role");
 	let hidden = shop.get("accounts", As::Session(&stranger)).await;
+
 	hidden.expect(404);
 	assert_eq!(hidden.json()["error"], "organization_not_found");
 	shop.get("accounts", As::Nobody).await.expect(401);
@@ -501,6 +505,73 @@ async fn an_environment_without_a_release_that_takes_the_call_says_so() {
 	let refused = shop.get("accounts", ana).await;
 	refused.expect(409);
 	assert_eq!(refused.json()["error"], "platform_unavailable");
+
+	// A release without the operator routes at all.
+	*shop.tenant.instead.lock().unwrap() = Some(AppAnswer {
+		status: 404,
+		body: b"not found".to_vec(),
+	});
+	let refused = shop.get("accounts", ana).await;
+	refused.expect(409);
+	assert_eq!(refused.json()["error"], "platform_unavailable");
+
+	// Genuine authorization failures stay visible, apart from the optional
+	// setup: a refused platform token, another structured 401, a bare 401,
+	// and a 403 from the app's own rules.
+	for (answer, status, code, message) in [
+		(
+			AppAnswer {
+				status: 401,
+				body: br#"{"error":"platform_token","message":"the platform's token is for another operation"}"#.to_vec(),
+			},
+			409,
+			"platform_token",
+			"the platform's token is for another operation",
+		),
+		(
+			AppAnswer {
+				status: 401,
+				body: br#"{"error":"token_expired","message":"sign in again"}"#.to_vec(),
+			},
+			409,
+			"token_expired",
+			"sign in again",
+		),
+		(
+			AppAnswer {
+				status: 401,
+				body: b"unauthorized".to_vec(),
+			},
+			409,
+			"unauthorized",
+			"the app refused the cloud's call; try again",
+		),
+		(
+			AppAnswer {
+				status: 403,
+				body: br#"{"error":"not_allowed","message":"you may not do that"}"#.to_vec(),
+			},
+			403,
+			"not_allowed",
+			"you may not do that",
+		),
+		(
+			AppAnswer {
+				status: 501,
+				body: br#"{"error":"unsupported","message":"this app has no organizations"}"#.to_vec(),
+			},
+			501,
+			"unsupported",
+			"this app has no organizations",
+		),
+	] {
+		*shop.tenant.instead.lock().unwrap() = Some(answer);
+		let refused = shop.get("accounts", ana).await;
+		refused.expect(status);
+		let body = refused.json();
+		assert_eq!(body["error"], code);
+		assert_eq!(body["message"], message);
+	}
 
 	// An app that isn't up.
 	*shop.tenant.instead.lock().unwrap() = Some(AppAnswer {

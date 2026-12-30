@@ -4,12 +4,14 @@ use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::client::EmailCode;
 use leptoskit_auth::client::SignInStep;
 use leptoskit_native::Element;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
 use leptoskit_query::ErrorArgs;
 use leptoskit_query::MutateCallbacks;
 use leptoskit_query::SuccessArgs;
+use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::Set;
 
@@ -49,8 +51,9 @@ impl SignInState {
 					// Offers the code from the email, where the system can.
 					.autocomplete("one-time-code")
 					.placeholder(messages.code_placeholder())
-					.value(code.get_untracked())
+					.value(code.get())
 					.on_change(move |text| code.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.verify_code()))
 					.class(appearance.class(Part::CodeInput)),
 			))
@@ -88,6 +91,7 @@ impl SignInState {
 
 		if code.is_empty() {
 			self.problem.set(Some(Problem::CodeMissing));
+
 			return;
 		}
 

@@ -1,0 +1,25 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Verify a live web origin end-to-end (policy, transparency, assets, capabilities, CSP/SRI, and receipts)
+
+Usage: leptoskit verify live [OPTIONS] <ORIGIN>
+
+Arguments:
+  <ORIGIN>  The live website or API origin to verify, such as `https://example.com`
+
+Options:
+      --app-target <NAME>              Select a named target from the root leptoskit.toml
+      --key <HEX>                      Pinned deployment public key in hex (repeat for multiple). Omit to read `[verify].deployment_keys` from `leptoskit.toml`
+      --flavor <NAME>                  Select a named flavor from the root leptoskit.toml
+      --repository <REPOSITORY>        Expected canonical GitHub repository (`https://github.com/<owner>/<repo>`)
+      --policy-origin <POLICY_ORIGIN>  Expected `https://` origin inside the signed policy when checking a local mirror or test server with `--allow-http`
+      --transparency-key <HEX>         Pinned Ed25519 transparency log public key in hex
+      --receipt-path <RECEIPT_PATH>    Optional API path (for example `/api/health`) to probe with a fresh nonce and verify its RFC 9421 / RFC 9530 signed HTTP receipt
+      --receipt-key <HEX>              Pinned Ed25519 public key(s) in hex for verifying signed HTTP receipts. Defaults to `--key` when omitted
+      --state <STATE>                  State file remembering the newest policy sequence and transparency checkpoint seen so rollbacks and equivocation are refused
+      --allow-http                     Permit plain `http://` origins for local loopback testing
+      --json                           Emit the structured verification report as JSON
+  -h, --help                           Print help
+  -V, --version                        Print version

@@ -28,7 +28,6 @@ import kotlin.math.sqrt
 @RunWith(AndroidJUnit4::class)
 class RecorderWireTest {
     // MARK: Wire framing
-
     @Test
     fun permissionAndRecoveryRepliesMatchTheRustFraming() {
         assertEquals(listOf<Byte>(2, 0, 0, 0), encodePermission(PERMISSION_DENIED).toList())
@@ -51,6 +50,7 @@ class RecorderWireTest {
         for (invalid in listOf("relative", "/a/../b", "/o\u0000k")) {
             assertStartRejected(start(invalid, 60, 16_000, 24_000, -45.0))
         }
+
         assertStartRejected(start("/d", 60, 4_000, 24_000, -45.0))
         assertStartRejected(start("/d", 60, 16_000, 24_000, 1.0))
         assertStartRejected(start("/d", 60, 16_000, 24_000, -120.0))
@@ -82,6 +82,7 @@ class RecorderWireTest {
         assertEquals(-12.5, Double.fromBits(reader.long), 0.0)
         assertEquals(42_000L, reader.long)
         assertEquals(ENDED_ROTATION, reader.int)
+
         assertEquals(0, reader.remaining())
 
         assertEquals(listOf<Byte>(0, 0, 0, 0), encodeAbsentSegment().toList())
@@ -114,7 +115,6 @@ class RecorderWireTest {
     }
 
     // MARK: Level math
-
     @Test
     fun frameLevelsMeasureRmsAndPeakAgainstFullScale() {
         // A full-scale sine: RMS −3.01 dBFS, peak 0 dBFS.
@@ -151,7 +151,6 @@ class RecorderWireTest {
     }
 
     // MARK: Rotation timing
-
     @Test
     fun segmentsRotateExactlyAtTheBoundary() {
         assertEquals(480, RecorderLevels.frameSamples(16_000))
@@ -171,7 +170,6 @@ class RecorderWireTest {
     }
 
     // MARK: Index journal and recovery
-
     @Test
     fun journalRoundTripsAndSkipsTornLines() {
         val directory = temporaryDirectory()
@@ -232,6 +230,7 @@ class RecorderWireTest {
             index.recordFinalised("seg-$number.m4a", 1, 10, -1.0, 0, ENDED_ROTATION)
             index.recordDelivered("seg-$number.m4a")
         }
+
         assertEquals(9, index.read().size)
 
         val keeping =
@@ -253,7 +252,6 @@ class RecorderWireTest {
     }
 
     // MARK: Plugin validation
-
     @Test
     fun statusReportsIdleAndStartRejectsBadDirectories() =
         runBlocking {
@@ -333,6 +331,7 @@ private fun stringField(reader: ByteBuffer): String {
     val length = reader.int
     val bytes = ByteArray(length)
     reader.get(bytes)
+
     return String(bytes, Charsets.UTF_8)
 }
 
@@ -350,5 +349,6 @@ private fun temporaryDirectory(): File {
     val directory = File.createTempFile("recorder-index", null)
     directory.delete()
     directory.mkdirs()
+
     return directory
 }

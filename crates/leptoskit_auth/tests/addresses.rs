@@ -29,7 +29,7 @@ async fn auth(rules: AddressRules, mailbox: &Mailbox) -> Auth {
 
 fn code(mailbox: &Mailbox, address: &str) -> String {
 	let mail = mailbox.latest_to(address).unwrap();
-	mail.subject.rsplit(' ').next().unwrap().to_owned()
+	mail.code().unwrap().to_owned()
 }
 
 async fn sign_in(auth: &Auth, mailbox: &Mailbox, address: &str) -> SignedIn {
@@ -126,6 +126,7 @@ async fn the_routes_say_why_an_address_is_refused() {
 	let bytes = response.into_body().collect().await.unwrap().to_bytes();
 	let body: Value = serde_json::from_slice(&bytes).unwrap();
 	assert_eq!(body["error"], "address_not_allowed");
+
 	assert!(
 		body["message"].as_str().unwrap().contains("throwaway"),
 		"{body}"

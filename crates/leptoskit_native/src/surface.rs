@@ -20,6 +20,7 @@ use crate::props::NativeKind;
 use crate::props::NativeProps;
 use crate::props::SharedTextMeasurer;
 use crate::props::TextStyle;
+use crate::text_scale::TextScale;
 
 #[cfg(feature = "devtools")]
 mod devtools;
@@ -51,6 +52,31 @@ pub struct Frame {
 	pub width: f32,
 	/// The border-box height.
 	pub height: f32,
+}
+
+/// The width of a scroll view and of what it holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SidewaysScroll {
+	content: f32,
+	view: f32,
+}
+
+impl SidewaysScroll {
+	/// The offset from the left that shows the right end of the content.
+	fn most(self) -> f32 {
+		(self.content - self.view).max(0.0)
+	}
+
+	/// The offset to give a backend, for one that counts from the right.
+	/// The start itself is asked for as the end of the content: a backend
+	/// stops there, also one whose scroll bar narrows the view.
+	fn left_offset(self, from_right: f32) -> f32 {
+		if from_right <= 0.0 && self.most() > 0.0 {
+			self.content
+		} else {
+			(self.most() - from_right).max(0.0)
+		}
+	}
 }
 
 /// A viewport-space box enclosing every point that can hit a node in a
@@ -423,10 +449,18 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// The app's choice, from [`Self::set_appearance`] or the root's
 	/// [`RareProps::appearance`](crate::RareProps::appearance).
 	appearance: crate::Appearance,
+	/// The device's text size, as the host last reported it. Shadow props
+	/// keep the app's own sizes; what a backend draws and measures is scaled.
+	text_scale: TextScale,
 	safe_area: Rect<f32>,
 	/// The control the user is holding down, resolved with its `active:`
 	/// utilities until it is released or leaves the tree.
 	pressed: Option<NodeId>,
+	/// The elements the pointer rests over, resolved with
+	/// their `hover:` utilities until it leaves or they do. Only elements
+	/// that ask through [`RareProps::tracks_hover`](crate::RareProps::tracks_hover)
+	/// are reported.
+	hovered: Vec<NodeId>,
 	/// Recognizers for pointers currently down. Interior mutability lets a
 	/// gesture callback rebuild the tree without borrowing the session.
 	gestures: RefCell<crate::gesture::Session>,
@@ -441,6 +475,15 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// from the scroll events dispatched through it, and from the offsets it
 	/// has sent.
 	scrolled: RefCell<std::collections::HashMap<NodeId, (f32, f32)>>,
+	/// How wide the content of each right-to-left scroll view is, and the
+	/// view itself. Its content starts at the right, and backends count from
+	/// the left.
+	rtl_scrolls: std::collections::HashMap<NodeId, SidewaysScroll>,
+	/// The entries of `rtl_scrolls` this layout pass changed.
+	rtl_scroll_changes: Vec<(NodeId, SidewaysScroll)>,
+	/// The room each scroll view leaves for the bar beside its content. Empty
+	/// on a backend whose bars take none.
+	scroll_bar_rooms: std::collections::HashMap<NodeId, f32>,
 	/// The committed nodes that the patch being reconciled keeps as they are
 	/// ([`Element::kept`]), with everything below them. Empty outside a patch.
 	kept: std::collections::HashSet<NodeId, crate::hash::FastHash>,
@@ -487,13 +530,18 @@ impl<B: NativeBackend> NativeSurface<B> {
 			dark: false,
 			system_dark: false,
 			appearance: crate::Appearance::System,
+			text_scale: TextScale::default(),
 			safe_area: Rect::default(),
 			pressed: None,
+			hovered: Vec::new(),
 			gestures: RefCell::default(),
 			focus_answered: 0,
 			reveal_answered: 0,
 			reveals: Vec::new(),
 			scrolled: RefCell::default(),
+			rtl_scrolls: std::collections::HashMap::new(),
+			rtl_scroll_changes: Vec::new(),
+			scroll_bar_rooms: std::collections::HashMap::new(),
 			kept: std::collections::HashSet::default(),
 			pending_free: Vec::new(),
 			layout_changes: Vec::new(),
@@ -521,6 +569,23 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// The committed root, if one has been set.
 	pub fn root(&self) -> Option<NodeId> {
 		self.root
+	}
+
+	/// Lays the interface out again, after the backend's
+	/// [`scroll_bar_width`](NativeBackend::scroll_bar_width) has changed.
+	pub fn scroll_bars_changed(&mut self) {
+		// A scroll view made while the bars took no room is not known yet.
+		let mut pending = Vec::from_iter(self.root);
+
+		while let Some(id) = pending.pop() {
+			if self.shadows[id.index()].kind == NativeKind::ScrollView {
+				self.scroll_bar_rooms.entry(id).or_insert(0.0);
+			}
+
+			pending.extend(&self.shadows[id.index()].children);
+		}
+
+		self.commit_layout();
 	}
 
 	/// The viewport the surface lays out against, in logical pixels.
@@ -592,6 +657,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// the device's setting.
 	pub fn is_dark(&self) -> bool {
 		self.dark
+	}
+
+	/// The text size the surface shows; see [`Self::set_text_scale`].
+	pub fn text_scale(&self) -> TextScale {
+		self.text_scale
 	}
 
 	/// Tells the backend the resolved appearance and resolves `dark:` again
@@ -675,6 +745,40 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.pressed
 	}
 
+	/// Follows the pointer onto or off an element, as a backend's
+	/// [`NativeEvent::Hover`](crate::NativeEvent::Hover) reports, and
+	/// re-renders it with or without its `hover:` utilities.
+	///
+	/// An element inside another is reported as well as the one around it,
+	/// so both can be hovered, as with CSS `:hover`. Detached, disabled, and
+	/// hidden elements are ignored.
+	pub fn hover(&mut self, target: NodeId, entered: bool) {
+		if entered {
+			if self.hovered.contains(&target)
+				|| !self.is_committed(target)
+				|| !self.event_path_is_active(target)
+			{
+				return;
+			}
+
+			self.hovered.push(target);
+		} else {
+			let before = self.hovered.len();
+			self.hovered.retain(|&id| id != target);
+
+			if self.hovered.len() == before || !self.is_committed(target) {
+				return;
+			}
+		}
+
+		self.restyle_pointed(target);
+	}
+
+	/// The elements the pointer rests over, in the order it reached them.
+	pub fn hovered(&self) -> &[NodeId] {
+		&self.hovered
+	}
+
 	/// Whether `id` still refers to a live node (matching both its dense slot
 	/// index and its generation).
 	#[inline]
@@ -738,6 +842,15 @@ impl<B: NativeBackend> NativeSurface<B> {
 		}
 
 		self.frames.get(id.index()).copied().flatten()
+	}
+
+	/// The sideways offset a platform reports, counted from the left, where
+	/// a scroll view's content is `x` from its start.
+	#[doc(hidden)]
+	pub fn platform_scroll_x(&self, view: NodeId, x: f32) -> f32 {
+		self.rtl_scrolls
+			.get(&view)
+			.map_or(x, |scroll| scroll.most() - x)
 	}
 
 	/// The committed children of a node, in order.
@@ -832,14 +945,17 @@ impl<B: NativeBackend> NativeSurface<B> {
 	}
 
 	/// What the surface resolves classes against: its viewport, appearance,
-	/// and safe area. `active` is unset; only [`Self::pressed`] has it.
-	#[cfg(feature = "devtools")]
+	/// and safe area. `active` and `hover` are unset; only [`Self::pressed`]
+	/// and [`Self::hovered`] have them. The tree starts out left to right.
+	#[doc(hidden)]
 	pub fn style_context(&self) -> crate::tailwind::StyleContext {
 		crate::tailwind::StyleContext {
 			viewport: self.viewport,
 			dark: self.dark,
 			safe_area: self.safe_area,
 			active: false,
+			hover: false,
+			direction: leptoskit_yoga::Direction::Ltr,
 		}
 	}
 

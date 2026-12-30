@@ -400,9 +400,9 @@ impl Toolchain {
 			.args(apk.sources)
 			.args([
 				"-language-version",
-				"2.1",
+				"2.2",
 				"-api-version",
-				"2.1",
+				"2.2",
 				"-no-stdlib",
 				"-classpath",
 			])
@@ -433,6 +433,7 @@ impl Toolchain {
 			.args(["-f", "-P", "16", "4"])
 			.arg(&unsigned)
 			.arg(&aligned))?;
+
 		let keystore = output.join("debug.keystore");
 
 		if !keystore.exists() {

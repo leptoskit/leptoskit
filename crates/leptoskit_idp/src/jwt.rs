@@ -207,6 +207,28 @@ pub(crate) fn parse(token: &str) -> Option<Unverified<'_>> {
 	})
 }
 
+/// The claims of `token`, a JWT of the type `typ` signed with one of the keys
+/// `jwks` publishes: the document at `/oauth/jwks`. `None` when it isn't one,
+/// and when it names a key `jwks` doesn't have, so read the document again
+/// before giving up on it.
+///
+/// It is the other side of [`Idp::sign_jwt`](crate::Idp::sign_jwt), for a
+/// service that shares the issuer's trust but not its database. It checks who
+/// signed the claims, and nothing they say: the issuer, the audience and the
+/// times are the caller's to check.
+#[must_use]
+pub fn verify_jwt(jwks: &Value, typ: &str, token: &str) -> Option<Value> {
+	let token = parse(token)?;
+	let kid = token.kid.as_deref()?;
+	let key = jwks
+		.get("keys")?
+		.as_array()?
+		.iter()
+		.find(|key| key.get("kid").and_then(Value::as_str) == Some(kid))
+		.and_then(PublicKey::from_jwk)?;
+	token.verify(&key, typ)
+}
+
 impl Unverified<'_> {
 	/// The claims, if `key` signed them with its own algorithm and the token
 	/// is of type `typ`.
@@ -393,6 +415,33 @@ pub(crate) mod tests {
 		Signer {
 			kid: "r1".into(),
 			key: PrivateKey::Rsa(Arc::new(rsa_key(TEST_RSA_KEY.as_bytes()).unwrap())),
+		}
+	}
+
+	#[test]
+	fn another_service_checks_a_token_with_the_published_keys() {
+		for signer in [key(7), rsa()] {
+			let jwks = json!({ "keys": [jwk("old", &public(&key(9))), jwk(&signer.kid, &public(&signer))] });
+			let token = sign(&signer, "ticket+jwt", &json!({ "sub": "a" })).unwrap();
+			assert_eq!(
+				verify_jwt(&jwks, "ticket+jwt", &token),
+				Some(json!({ "sub": "a" }))
+			);
+			assert_eq!(verify_jwt(&jwks, ACCESS_TOKEN_TYPE, &token), None);
+
+			// A key that isn't published, one of that name that is another, and
+			// a token that names none.
+			let other = json!({ "keys": [jwk("old", &public(&signer))] });
+			assert_eq!(verify_jwt(&other, "ticket+jwt", &token), None);
+			let swapped = json!({ "keys": [jwk(&signer.kid, &public(&key(9)))] });
+			assert_eq!(verify_jwt(&swapped, "ticket+jwt", &token), None);
+			assert_eq!(verify_jwt(&json!({}), "ticket+jwt", &token), None);
+			let (_, rest) = token.split_once('.').unwrap();
+			let nameless = format!(
+				"{}.{rest}",
+				base64url(br#"{"alg":"ES256","typ":"ticket+jwt"}"#)
+			);
+			assert_eq!(verify_jwt(&jwks, "ticket+jwt", &nameless), None);
 		}
 	}
 

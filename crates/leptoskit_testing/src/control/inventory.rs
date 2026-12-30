@@ -22,6 +22,12 @@ pub const SCHEMA_VERSION: u8 = 1;
 /// How long each listing tool may take.
 pub const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long [`find`] waits for `adb` before it asks the other tools too.
+const ADB_ALONE: Duration = Duration::from_secs(5);
+
+/// What a computer is called in its own list.
+pub(super) const THIS_COMPUTER: &str = "host";
+
 /// One attachable target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -187,6 +193,41 @@ impl Inventory {
 /// [`LIST_TIMEOUT`] costs that long once rather than once per tool.
 pub fn list() -> Inventory {
 	list_local()
+}
+
+/// Lists enough of this computer's devices to tell what `id` is.
+///
+/// `simctl` and `devicectl` can take 20 seconds each, so they are asked only
+/// for an id that neither `adb` nor this computer knows.
+pub fn find(id: &str) -> Inventory {
+	let mut known = this_computer();
+
+	if !is_apple_id(id) && !lists(&known, id) {
+		let android = tools::android_list(ADB_ALONE);
+		known.extend(android.iter().flat_map(|output| parse_android(output)));
+	}
+
+	if lists(&known, id) {
+		Inventory {
+			devices: known,
+			..Inventory::empty()
+		}
+	} else {
+		list_local()
+	}
+}
+
+fn lists(devices: &[Device], id: &str) -> bool {
+	devices.iter().any(|device| device.id == id)
+}
+
+/// Whether `id` looks like a simulator's or an iPhone's: groups of hexadecimal
+/// digits, 25 characters or more. An Android serial is shorter.
+fn is_apple_id(id: &str) -> bool {
+	id.len() >= 25
+		&& id
+			.chars()
+			.all(|character| character == '-' || character.is_ascii_hexdigit())
 }
 
 /// Lists local devices (when `include_local` is true) and every remote in
@@ -369,7 +410,7 @@ fn list_ssh_devices_with(
 	// and Linux remotes only.
 	if matches!(probe.os.as_deref(), Some("macos" | "linux")) {
 		devices.push(Device {
-			id: "host".to_owned(),
+			id: THIS_COMPUTER.to_owned(),
 			name: probe
 				.hostname
 				.clone()
@@ -601,10 +642,27 @@ fn list_local() -> Inventory {
 		.flatten()
 		.flatten()
 		.collect();
+	devices.extend(this_computer());
+
+	// `emulator -list-avds` has no state. Every AVD is recorded as shutdown,
+	// including the one whose emulator is already on this machine. Boot then
+	// looks like it has something to start.
+	note_running_avds(&mut devices, running_avd_name);
+
+	Inventory {
+		schema_version: SCHEMA_VERSION,
+		devices,
+		remotes: Vec::new(),
+	}
+}
+
+/// The desktop, then the browsers whose drivers are installed.
+fn this_computer() -> Vec<Device> {
+	let mut devices = Vec::new();
 
 	if DeviceKind::Host.target().is_some() {
 		devices.push(Device {
-			id: "host".to_owned(),
+			id: THIS_COMPUTER.to_owned(),
 			name: host_name(),
 			kind: DeviceKind::Host,
 			state: "available".to_owned(),
@@ -634,16 +692,7 @@ fn list_local() -> Inventory {
 		});
 	}
 
-	// `emulator -list-avds` has no state. Every AVD is recorded as shutdown,
-	// including the one whose emulator is already on this machine. Boot then
-	// looks like it has something to start.
-	note_running_avds(&mut devices, running_avd_name);
-
-	Inventory {
-		schema_version: SCHEMA_VERSION,
-		devices,
-		remotes: Vec::new(),
-	}
+	devices
 }
 
 fn host_name() -> String {
@@ -932,6 +981,20 @@ pub fn parse_avds(output: &str) -> Vec<Device> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn an_apple_id_is_told_from_an_android_serial() {
+		for apple in [
+			"5F0C1A7E-93B2-4D5C-8E61-2A7B90C4D3F1",
+			"00008110-001A2B3C4D5E6F70",
+			"00008110001a2b3c4d5e6f7000008110001a2b3c",
+		] {
+			assert!(is_apple_id(apple), "{apple}");
+		}
+		for other in ["emulator-5554", "R5CT10ABCDE", "192.168.1.20:5555", "host"] {
+			assert!(!is_apple_id(other), "{other}");
+		}
+	}
 
 	#[test]
 	fn simulators_parse_with_versions_and_skip_unavailable() {

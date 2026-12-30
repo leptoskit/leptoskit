@@ -14,6 +14,51 @@ fn document(raw: &str) -> Value {
 }
 
 #[test]
+fn enabled_target_codepush_requires_a_compatible_native_track() {
+	let schema = serde_json::to_value(schema::configuration(&schema_url())).unwrap();
+	let validator = jsonschema::validator_for(&schema).unwrap();
+	let mut target = serde_json::json!({
+		"platform": "ios",
+		"codepush": {
+			"enabled": true, "server": "https://internal.invalid", "public_keys": ["a".repeat(64)]
+		}
+	});
+	let valid =
+		|target: &Value| validator.is_valid(&serde_json::json!({"targets":{"phone":target}}));
+	assert!(!valid(&target));
+	target["codepush"]["native_track"] = serde_json::json!({"distribution":"internal"});
+	assert!(valid(&target));
+	target["codepush"]["native_track"]["distribution"] = "direct".into();
+
+	assert!(!valid(&target));
+	target["platform"] = "android".into();
+	assert!(valid(&target));
+
+	for desktop in ["macos", "linux", "windows"] {
+		target["platform"] = desktop.into();
+		target["codepush"]["native_track"]["distribution"] = "direct".into();
+		assert!(valid(&target), "expected {desktop} direct to be valid");
+		target["codepush"]["native_track"]["distribution"] = "internal".into();
+		assert!(valid(&target), "expected {desktop} internal to be valid");
+	}
+
+	target["codepush"]["native_track"]["distribution"] = "google-play".into();
+	assert!(!valid(&target));
+	target["codepush"] = serde_json::json!({"enabled":false});
+	assert!(valid(&target));
+
+	assert!(validator.is_valid(&document(&format!(
+		"[updater]\nenabled = true\nprovider = 'cloud'\nmode = 'force-background'\npublic_keys = \
+		 ['{}']\n[updater.signing]\nmacos = 'required'\nwindows = 'required'\nlinux = \
+		 'optional'\n",
+		"a".repeat(64)
+	))));
+	assert!(!validator.is_valid(&document(
+		"[updater]\nenabled = true\nprovider = 'custom'\n"
+	)));
+}
+
+#[test]
 fn graph_schema_requires_explicit_mode_and_rejects_managed_defaults() {
 	let schema = serde_json::to_value(schema::configuration(&schema_url())).unwrap();
 	let validator = jsonschema::validator_for(&schema).unwrap();

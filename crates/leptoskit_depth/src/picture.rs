@@ -100,6 +100,7 @@ impl Pixels {
 					&& cbcr.height >= y.height.div_ceil(2)
 			}
 		};
+
 		let (width, height) = self.size();
 
 		if width == 0 || height == 0 {
@@ -407,6 +408,7 @@ mod tests {
 		let rgb = Pixels::Rgb8(Plane::packed(1, 1, 3, vec![200, 100, 50]));
 		let rgba = Pixels::Rgba8(Plane::packed(1, 1, 4, vec![200, 100, 50, 255]));
 		let bgra = Pixels::Bgra8(Plane::packed(1, 1, 4, vec![50, 100, 200, 255]));
+
 		for pixels in [&rgb, &rgba, &bgra] {
 			pixels.check().unwrap();
 			assert_eq!(pixels.rgb(0, 0), [200.0, 100.0, 50.0]);

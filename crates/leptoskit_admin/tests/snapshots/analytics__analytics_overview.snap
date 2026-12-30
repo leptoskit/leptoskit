@@ -19,51 +19,52 @@ main [main]
       a label="Compare previous period" href=/_leptoskit/admin/analytics/overview?compare=0&from=2026-10-05&to=2026-11-02 current=page
         "Compare"
         "previous period"
-    div [grid-tiles]
-      div [stat:visitors]
-        "Visitors"
-        button [workings-tab:web] label="Show workings: $pageview → WebOverview"
-          div [mint-piece]
-          "Workings"
-          span [mint-source]
-            "$pageview → WebOverview"
-        span [stat-value]
-          "10"
-        <vector>
-        "Nothing in the period before to compare"
-      div [stat:pageviews]
-        "Pageviews"
-        button [workings-tab:web] label="Show workings: $pageview → WebOverview"
-          div [mint-piece]
-          "Workings"
-          span [mint-source]
-            "$pageview → WebOverview"
-        span [stat-value]
-          "20"
-        <vector>
-        "Nothing in the period before to compare"
-      div [stat:sessions]
-        "Sessions"
-        button [workings-tab:web] label="Show workings: sessions → WebOverview"
-          div [mint-piece]
-          "Workings"
-          span [mint-source]
-            "sessions → WebOverview"
-        span [stat-value]
-          "10"
-        <vector>
-        "Nothing in the period before to compare"
-      div [stat:bounce-rate]
-        "Bounce rate"
-        button [workings-tab:web] label="Show workings: sessions.is_bounce"
-          div [mint-piece]
-          "Workings"
-          span [mint-source]
-            "sessions.is_bounce"
-        span [stat-value]
-          "0.0%"
-        "No daily series yet"
-        "Nothing in the period before to compare"
+    div [stat-tiles]
+      div [grid-tiles]
+        div [stat:visitors]
+          "Visitors"
+          button [workings-tab:web] label="Show workings: $pageview → WebOverview"
+            div [mint-piece]
+            "Workings"
+            span [mint-source]
+              "$pageview → WebOverview"
+          span [stat-value]
+            "10"
+          <vector>
+          "Nothing in the period before to compare"
+        div [stat:pageviews]
+          "Pageviews"
+          button [workings-tab:web] label="Show workings: $pageview → WebOverview"
+            div [mint-piece]
+            "Workings"
+            span [mint-source]
+              "$pageview → WebOverview"
+          span [stat-value]
+            "20"
+          <vector>
+          "Nothing in the period before to compare"
+        div [stat:sessions]
+          "Sessions"
+          button [workings-tab:web] label="Show workings: sessions → WebOverview"
+            div [mint-piece]
+            "Workings"
+            span [mint-source]
+              "sessions → WebOverview"
+          span [stat-value]
+            "10"
+          <vector>
+          "Nothing in the period before to compare"
+        div [stat:bounce-rate]
+          "Bounce rate"
+          button [workings-tab:web] label="Show workings: sessions.is_bounce"
+            div [mint-piece]
+            "Workings"
+            span [mint-source]
+              "sessions.is_bounce"
+          span [stat-value]
+            "0.0%"
+          "No daily series yet"
+          "Nothing in the period before to compare"
     div [grid-main]
       div [visitors-card]
         "Visitors over time"

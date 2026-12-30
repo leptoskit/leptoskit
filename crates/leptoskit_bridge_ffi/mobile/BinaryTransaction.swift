@@ -69,6 +69,10 @@ private struct WidgetExtras: Decodable {
     let autocorrect: Bool?
     let submitLabel: String?
     let overlay: WidgetOverlay?
+    let appearance: String?
+    let tooltip: String?
+    let tracksHover: String?
+    let tracksContextMenu: Bool?
     let extra: WidgetExtraProps?
 }
 
@@ -86,6 +90,7 @@ private struct BinaryExtProps {
     var capitalize: String?
     var submitLabel: String?
     var aria: WidgetAria?
+    var contentInsets: WidgetInsets?
 }
 
 /// A cursor over one binary transaction; every read checks it stays in bounds.
@@ -242,7 +247,8 @@ private struct BinaryReader {
             accessibilityLabel: accessibilityLabel, color: color, background: background,
             enabled: enabled, hidden: hidden, clip: clip, cornerRadius: cornerRadius,
             borderWidth: borderWidth, borderWidths: borderWidths ?? extras?.borderWidths,
-            borderColor: borderColor, opacity: opacity, fontSize: fontSize, fontWeight: fontWeight,
+            contentInsets: ext?.contentInsets, borderColor: borderColor, opacity: opacity,
+            fontSize: fontSize, fontWeight: fontWeight,
             italic: italic ?? extras?.italic, fontFamily: fontFamily ?? extras?.fontFamily,
             lineHeight: lineHeight ?? extras?.lineHeight, textAlign: textAlign,
             direction: direction ?? extras?.direction, spans: spans ?? extras?.spans,
@@ -254,7 +260,9 @@ private struct BinaryReader {
             capitalize: ext?.capitalize ?? extras?.capitalize,
             autocorrect: ext?.autocorrect ?? extras?.autocorrect,
             submitLabel: ext?.submitLabel ?? extras?.submitLabel, overlay: ext?.overlay ?? extras?.overlay,
-            extra: extras?.extra)
+            appearance: extras?.appearance,
+            tooltip: extras?.tooltip, tracksHover: extras?.tracksHover,
+            tracksContextMenu: extras?.tracksContextMenu, extra: extras?.extra)
     }
 
     private mutating func scrollOffset() throws -> ScrollOffset {
@@ -282,8 +290,18 @@ private struct BinaryReader {
         if has(9) { props.capitalize = try choice(Self.capitalizes) }
         if has(10) { props.submitLabel = try choice(Self.submitLabels) }
         if has(11) { props.aria = try aria() }
+        if has(12) { props.contentInsets = try contentInsets() }
 
         return props
+    }
+
+    private mutating func contentInsets() throws -> WidgetInsets {
+        let top = try float()
+        let right = try float()
+        let bottom = try float()
+        let left = try float()
+
+        return WidgetInsets(top: top, right: right, bottom: bottom, left: left)
     }
 
     private mutating func overlay() throws -> WidgetOverlay {

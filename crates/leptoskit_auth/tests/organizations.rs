@@ -135,7 +135,7 @@ async fn try_sign_in(
 ) -> leptoskit_auth::Result<SignIn> {
 	auth.send_email_code(address, request).await?;
 	let mail = mailbox.latest_to(address).unwrap();
-	let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+	let code = mail.code().unwrap().to_owned();
 	let step = auth.verify_email_code(address, &code, request).await?;
 	Ok(step.signed_in().expect("no second step"))
 }
@@ -987,6 +987,18 @@ impl OnOrganization for Workspaces {
 
 			OrganizationChange::Invite { email, role } => format!("invite {email} {role}"),
 			OrganizationChange::Join { role, how, .. } => format!("join {role} {how:?}"),
+			OrganizationChange::Accept {
+				account,
+				membership,
+				..
+			} => {
+				// The membership is there, to point at.
+				let theirs = Membership::query()
+					.filter(|row| row.id.eq(membership) & row.account_id.eq(account))
+					.count(tx)
+					.await?;
+				format!("accept {theirs}")
+			}
 			OrganizationChange::Role { from, to, .. } => format!("role {from} {to}"),
 			OrganizationChange::Leave { role, how, .. } => format!("leave {role} {how:?}"),
 			_ => "something new".to_owned(),
@@ -1268,6 +1280,7 @@ async fn the_apps_hook_hears_each_change_and_may_refuse() {
 				"update Acme Labs acme by person",
 				"invite bob@example.com member by person",
 				"join member Invitation { invited_by: Some(ADA) } by person",
+				"accept 1 by person",
 				"role member billing by person",
 				"leave billing Removed by person",
 				"delete by person",

@@ -40,8 +40,8 @@ const RANDOM_SUFFIX_BYTES: usize = 5;
 /// invite-only control plane before redeeming an invite code.
 pub(crate) fn invite_required() -> rpc::Error {
 	rpc::Error::forbidden(
-		"invite_required: this cloud is currently invite-only; redeem an invite code with \
-		 `redeem_cloud_invite`",
+		"invite_required: this cloud is invite-only, so redeem an invite code with `lk cloud \
+		 invite redeem <code>`, or join its waitlist with `lk cloud waitlist join`",
 	)
 }
 
@@ -55,6 +55,7 @@ pub(crate) async fn is_admitted(
 	if super::is_operator(db, account).await? {
 		return Ok(true);
 	}
+
 	if CloudAdmission::query()
 		.filter(|row| row.account_id.eq(account) & row.admitted_at.is_not_null())
 		.exists(db)
@@ -62,9 +63,11 @@ pub(crate) async fn is_admitted(
 	{
 		return Ok(true);
 	}
+
 	if exists(db, account).await? {
 		return Ok(true);
 	}
+
 	Ok(super::organizations::is_in_any(db, account).await?)
 }
 
@@ -296,9 +299,11 @@ fn suffixed(base: &str, suffix: &str) -> String {
 	let suffix = format!("-{suffix}");
 	let keep = crate::slug::SLUG_MAX_LEN.saturating_sub(suffix.len());
 	let mut stem: String = base.chars().take(keep).collect();
+
 	while stem.ends_with('-') {
 		stem.pop();
 	}
+
 	format!("{stem}{suffix}")
 }
 

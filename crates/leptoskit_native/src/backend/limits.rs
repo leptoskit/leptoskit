@@ -201,14 +201,20 @@ impl LogBudget {
 		self.exceeded
 	}
 
+	/// About how many bytes were charged since the last drain: a bound while
+	/// there is room for one.
+	pub fn spent(&self) -> usize {
+		self.limit - self.remaining
+	}
+
 	/// Lowers the limit to `limit` when that is stricter; `held` is the
 	/// recorder's log.
 	pub fn restrict(&mut self, limit: usize, held: &[Mutation]) {
-		if !self.exact && self.limit - self.remaining > limit && !self.count_exactly(held) {
+		if !self.exact && self.spent() > limit && !self.count_exactly(held) {
 			return;
 		}
 
-		let spent = self.limit - self.remaining;
+		let spent = self.spent();
 		self.limit = self.limit.min(limit);
 		self.remaining = self.limit.saturating_sub(spent);
 		self.exceeded |= spent > self.limit;
@@ -359,11 +365,15 @@ fn rare_props_bound(rare: &crate::props::RareProps) -> Option<(usize, usize)> {
 		checked,
 		radio_group,
 		select_options,
+		tooltip,
+		tracks_hover,
+		tracks_context_menu,
 		slider,
 		progress,
 		running,
 		drawing,
 		border_widths,
+		content_insets,
 		corner_radii,
 		box_shadow,
 		z_index,
@@ -402,11 +412,15 @@ fn rare_props_bound(rare: &crate::props::RareProps) -> Option<(usize, usize)> {
 		|| checked.is_some()
 		|| radio_group.is_some()
 		|| select_options.is_some()
+		|| tooltip.is_some()
+		|| tracks_hover.is_some()
+		|| tracks_context_menu.is_some()
 		|| slider.is_some()
 		|| progress.is_some()
 		|| running.is_some()
 		|| drawing.is_some()
 		|| border_widths.is_some()
+		|| content_insets.is_some()
 		|| corner_radii.is_some()
 		|| box_shadow.is_some()
 		|| z_index.is_some()

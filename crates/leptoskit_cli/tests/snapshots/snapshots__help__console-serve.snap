@@ -10,6 +10,7 @@ Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --project <PROJECT>  
       --data <DATA>        
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --bind <BIND>        [default: 127.0.0.1:4700]
       --url <URL>          Public HTTPS origin, or localhost HTTP for local use [default: http://localhost:4700]
   -h, --help               Print help

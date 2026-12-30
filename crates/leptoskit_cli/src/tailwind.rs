@@ -167,6 +167,7 @@ fn rustflags_reach_cargo(variable: &dyn Fn(&str) -> Option<OsString>) -> bool {
 			return flags.to_string_lossy().contains(CFG_NAME);
 		}
 	}
+
 	true
 }
 
@@ -180,6 +181,7 @@ pub fn write_web(plan: &StaticTailwindPlan, out_dir: &Path) -> Result<()> {
 		if path.is_file() {
 			std::fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?;
 		}
+
 		return Ok(());
 	}
 
@@ -187,10 +189,12 @@ pub fn write_web(plan: &StaticTailwindPlan, out_dir: &Path) -> Result<()> {
 	std::fs::write(&path, &plan.css).with_context(|| format!("write {}", path.display()))?;
 
 	let index = out_dir.join("index.html");
+
 	if index.is_file() {
 		let html =
 			std::fs::read_to_string(&index).with_context(|| format!("read {}", index.display()))?;
 		let linked = link_stylesheet(&html);
+
 		if linked != html {
 			std::fs::write(&index, linked).with_context(|| format!("write {}", index.display()))?;
 		}
@@ -214,6 +218,7 @@ pub fn link_stylesheet(html: &str) -> String {
 	} else {
 		"/"
 	};
+
 	let href = format!("{prefix}pkg/{STYLESHEET}");
 	let link = format!("<link rel=\"stylesheet\" href=\"{href}\" />");
 
@@ -237,14 +242,17 @@ pub fn extract_stylesheet_from_roots(
 		if !root.path.is_dir() {
 			continue;
 		}
+
 		for entry in walkdir::WalkDir::new(&root.path) {
 			let entry = entry?;
 			let path = entry.path();
+
 			if let Some(skip) = &root.skip_subdir
 				&& path.starts_with(skip)
 			{
 				continue;
 			}
+
 			if !entry.file_type().is_file()
 				|| path.extension().and_then(|ext| ext.to_str()) != Some("rs")
 			{
@@ -253,9 +261,11 @@ pub fn extract_stylesheet_from_roots(
 			let source = std::fs::read_to_string(path)
 				.with_context(|| format!("read {}", path.display()))?;
 			let scan = scan_rust_source(&source, root.check_bailouts);
+
 			if scan.bailed_out {
 				return Ok(None);
 			}
+
 			candidates.extend(scan.candidates);
 		}
 	}
@@ -290,18 +300,21 @@ fn compile_candidates(candidates: &HashSet<String>, theme: Option<&ThemeConfig>)
 
 fn theme_overrides(theme: &ThemeConfig) -> ThemeOverrides {
 	let mut vars = BTreeMap::new();
+
 	for (key, value) in &theme.colors {
 		vars.insert(
 			format!("--{}", ThemeConfig::property_name(key)),
 			value.trim().to_owned(),
 		);
 	}
+
 	for (key, value) in &theme.lengths {
 		vars.insert(
 			format!("--{}", ThemeConfig::property_name(key)),
 			value.trim().to_owned(),
 		);
 	}
+
 	ThemeOverrides::from_css_vars(&vars)
 }
 
@@ -363,6 +376,7 @@ fn resolve_ui_source_roots(
 			"--manifest-path",
 		])
 		.arg(client_manifest);
+
 	if let Some(dir) = client_manifest.parent() {
 		meta_cmd.current_dir(dir);
 	}
@@ -370,6 +384,7 @@ fn resolve_ui_source_roots(
 	let output = meta_cmd
 		.output()
 		.context("could not run cargo metadata for static tailwind")?;
+
 	if !output.status.success() {
 		return Ok(None);
 	}
@@ -384,13 +399,13 @@ fn resolve_ui_source_roots(
 
 	let mut seen_paths = HashSet::new();
 	let mut roots = Vec::new();
+
 	for pkg in &metadata.packages {
 		if !active_packages.contains(&(pkg.name.clone(), pkg.version.clone())) {
 			continue;
 		}
 
 		let is_workspace = workspace_ids.contains(pkg.id.as_str());
-		let is_sdk_crate = pkg.name == "leptoskit" || pkg.name.starts_with("leptoskit_");
 		let is_ui_dep = pkg.name == "leptoskit_native"
 			|| pkg
 				.dependencies
@@ -401,11 +416,12 @@ fn resolve_ui_source_roots(
 			&& let Some(dir) = pkg.manifest_path.parent()
 		{
 			let src = dir.join("src");
+
 			if src.is_dir() && seen_paths.insert(src.clone()) {
 				let skip_subdir = (pkg.name == "leptoskit_native").then(|| src.join("tailwind"));
 				roots.push(SourceRoot {
 					path: src,
-					check_bailouts: is_workspace && !is_sdk_crate,
+					check_bailouts: checks_bailouts(&pkg.name, client_package, is_workspace),
 					skip_subdir,
 				});
 			}
@@ -413,6 +429,17 @@ fn resolve_ui_source_roots(
 	}
 
 	Ok(Some(roots))
+}
+
+/// Whether a dynamic class in `package` keeps runtime Tailwind in the build.
+///
+/// The framework's own crates parse classes as part of their job, so a
+/// `leptoskit_*` dependency doesn't count. The client itself always does: an app
+/// can carry that prefix too, as `leptoskit_devtools_ui` does, and its dynamic
+/// classes would otherwise vanish from release builds.
+fn checks_bailouts(package: &str, client_package: &str, is_workspace: bool) -> bool {
+	let is_sdk_crate = package == "leptoskit" || package.starts_with("leptoskit_");
+	package == client_package || (is_workspace && !is_sdk_crate)
 }
 
 /// Returns the exact `(name, version)` pairs compiled into `client_package` on
@@ -440,12 +467,15 @@ fn active_wasm_packages(
 			"--format",
 			"{p}",
 		]);
+
 	if no_default_features {
 		command.arg("--no-default-features");
 	}
+
 	if !features.is_empty() {
 		command.arg("--features").arg(features.join(","));
 	}
+
 	if let Some(dir) = client_manifest.parent() {
 		command.current_dir(dir);
 	}
@@ -453,23 +483,28 @@ fn active_wasm_packages(
 	let output = command
 		.output()
 		.context("could not run cargo tree for static tailwind")?;
+
 	if !output.status.success() {
 		return Ok(None);
 	}
 
 	let stdout = String::from_utf8_lossy(&output.stdout);
 	let mut packages = HashSet::new();
+
 	for line in stdout.lines() {
 		let mut parts = line.split_ascii_whitespace();
+
 		if let (Some(name), Some(version)) = (parts.next(), parts.next())
 			&& let Some(version) = version.strip_prefix('v')
 		{
 			packages.insert((name.to_owned(), version.to_owned()));
 		}
 	}
+
 	if packages.is_empty() {
 		return Ok(None);
 	}
+
 	Ok(Some(packages))
 }
 
@@ -496,9 +531,11 @@ fn scan_rust_source(source: &str, check_bailouts: bool) -> ScanResult {
 		// Line comment `//...`
 		if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
 			i += 2;
+
 			while i < len && bytes[i] != b'\n' {
 				i += 1;
 			}
+
 			continue;
 		}
 
@@ -564,9 +601,11 @@ fn scan_rust_source(source: &str, check_bailouts: bool) -> ScanResult {
 
 		if check_bailouts {
 			let ch = source[i..].chars().next().unwrap_or(' ');
+
 			if !ch.is_ascii_whitespace() {
 				code_buf.push(ch);
 			}
+
 			i += ch.len_utf8();
 		} else {
 			i += 1;
@@ -586,6 +625,7 @@ fn is_ident_continue(b: u8) -> bool {
 
 fn skip_block_comment(bytes: &[u8], mut i: usize) -> usize {
 	let mut depth = 1_usize;
+
 	while i < bytes.len() && depth > 0 {
 		if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
 			depth += 1;
@@ -597,35 +637,45 @@ fn skip_block_comment(bytes: &[u8], mut i: usize) -> usize {
 			i += 1;
 		}
 	}
+
 	i
 }
 
 fn skip_char_literal(bytes: &[u8], start: usize) -> Option<usize> {
 	let next = *bytes.get(start + 1)?;
+
 	if next == b'\\' {
 		let mut i = start + 3;
+
 		while i < bytes.len() && i <= start + 12 {
 			if bytes[i] == b'\'' {
 				return Some(i + 1);
 			}
+
 			if bytes[i] == b'\n' {
 				return None;
 			}
+
 			i += 1;
 		}
+
 		None
 	} else {
 		// Single UTF-8 char followed by `'`.
 		let mut i = start + 1;
+
 		while i < bytes.len() && i <= start + 5 {
 			if bytes[i] == b'\'' {
 				return Some(i + 1);
 			}
+
 			if bytes[i] == b'\n' {
 				return None;
 			}
+
 			i += 1;
 		}
+
 		None
 	}
 }
@@ -634,27 +684,35 @@ fn parse_raw_string(source: &str, r_pos: usize) -> Option<(String, usize)> {
 	let bytes = source.as_bytes();
 	let mut i = r_pos + 1;
 	let mut hashes = 0_usize;
+
 	while bytes.get(i) == Some(&b'#') {
 		hashes += 1;
 		i += 1;
 	}
+
 	if bytes.get(i) != Some(&b'"') {
 		return None;
 	}
+
 	let content_start = i + 1;
 	i = content_start;
+
 	while i < bytes.len() {
 		if bytes[i] == b'"' {
 			let mut matched = 0;
+
 			while matched < hashes && bytes.get(i + 1 + matched) == Some(&b'#') {
 				matched += 1;
 			}
+
 			if matched == hashes {
 				return Some((source[content_start..i].to_owned(), i + 1 + hashes));
 			}
 		}
+
 		i += 1;
 	}
+
 	None
 }
 
@@ -663,6 +721,7 @@ fn parse_normal_string(source: &str, quote_pos: usize) -> Option<(String, usize)
 	let mut i = quote_pos + 1;
 	let mut out = String::new();
 	let mut chunk = i;
+
 	while i < bytes.len() {
 		match bytes[i] {
 			b'"' => {
@@ -713,11 +772,13 @@ fn parse_normal_string(source: &str, quote_pos: usize) -> Option<(String, usize)
 						i += 1;
 					}
 				}
+
 				chunk = i;
 			}
 			_ => i += 1,
 		}
 	}
+
 	None
 }
 
@@ -729,14 +790,17 @@ fn skip_cfg_test_item(source: &str, hash_pos: usize) -> Option<usize> {
 	let mut i = hash_pos + 2;
 	let mut bracket_depth = 1_usize;
 	let attr_start = i;
+
 	while i < bytes.len() && bracket_depth > 0 {
 		match bytes[i] {
 			b'[' => bracket_depth += 1,
 			b']' => bracket_depth -= 1,
 			_ => {}
 		}
+
 		i += 1;
 	}
+
 	if bracket_depth != 0 {
 		return None;
 	}
@@ -749,6 +813,7 @@ fn skip_cfg_test_item(source: &str, hash_pos: usize) -> Option<usize> {
 		|| attr.starts_with("cfg(all(test,")
 		|| attr.contains(",test)")
 		|| attr.contains(",test,");
+
 	if !is_cfg_test {
 		return None;
 	}
@@ -759,6 +824,7 @@ fn skip_cfg_test_item(source: &str, hash_pos: usize) -> Option<usize> {
 			i += 1;
 		} else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
 			i += 2;
+
 			while i < bytes.len() && bytes[i] != b'\n' {
 				i += 1;
 			}
@@ -767,12 +833,14 @@ fn skip_cfg_test_item(source: &str, hash_pos: usize) -> Option<usize> {
 		} else if bytes[i] == b'#' && bytes.get(i + 1) == Some(&b'[') {
 			i += 2;
 			let mut depth = 1_usize;
+
 			while i < bytes.len() && depth > 0 {
 				match bytes[i] {
 					b'[' => depth += 1,
 					b']' => depth -= 1,
 					_ => {}
 				}
+
 				i += 1;
 			}
 		} else if bytes[i] == b';' {
@@ -783,6 +851,7 @@ fn skip_cfg_test_item(source: &str, hash_pos: usize) -> Option<usize> {
 			i += 1;
 		}
 	}
+
 	None
 }
 
@@ -790,24 +859,30 @@ fn skip_braced_block(source: &str, open_brace: usize) -> usize {
 	let bytes = source.as_bytes();
 	let mut i = open_brace + 1;
 	let mut depth = 1_usize;
+
 	while i < bytes.len() && depth > 0 {
 		if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
 			i += 2;
+
 			while i < bytes.len() && bytes[i] != b'\n' {
 				i += 1;
 			}
+
 			continue;
 		}
+
 		if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
 			i = skip_block_comment(bytes, i + 2);
 			continue;
 		}
+
 		if bytes[i] == b'"'
 			&& let Some((_, next)) = parse_normal_string(source, i)
 		{
 			i = next;
 			continue;
 		}
+
 		if bytes[i] == b'r'
 			&& (i == 0 || !is_ident_continue(bytes[i - 1]))
 			&& let Some((_, next)) = parse_raw_string(source, i)
@@ -815,19 +890,23 @@ fn skip_braced_block(source: &str, open_brace: usize) -> usize {
 			i = next;
 			continue;
 		}
+
 		if bytes[i] == b'\''
 			&& let Some(next) = skip_char_literal(bytes, i)
 		{
 			i = next;
 			continue;
 		}
+
 		match bytes[i] {
 			b'{' => depth += 1,
 			b'}' => depth -= 1,
 			_ => {}
 		}
+
 		i += 1;
 	}
+
 	i
 }
 
@@ -843,10 +922,13 @@ fn is_plausible_tailwind_token(token: &str) -> bool {
 	if token.is_empty() || token.len() > 80 {
 		return false;
 	}
+
 	let first = token.as_bytes()[0];
+
 	if !(first.is_ascii_lowercase() || first == b'-' || first == b'!' || first == b'[') {
 		return false;
 	}
+
 	token.bytes().all(|b| {
 		b.is_ascii_alphanumeric()
 			|| matches!(
@@ -896,6 +978,7 @@ mod tests {
 		assert!(set.contains("bg-[#123456]"));
 		assert!(set.contains("dark:text-white"));
 		assert!(set.contains("md:flex-row"));
+
 		assert!(set.contains("hover:bg-slate-100"));
 		assert!(set.contains("!items-center"));
 		assert!(!set.contains("hover:bg-pink-500"));
@@ -916,6 +999,21 @@ mod tests {
 			let dep_scan = scan_rust_source(sample, false);
 			assert!(!dep_scan.bailed_out);
 		}
+	}
+
+	#[test]
+	fn the_client_is_checked_for_dynamic_classes_whatever_its_name() {
+		assert!(checks_bailouts("shop_app", "shop_app", true));
+		assert!(checks_bailouts("shop_ui", "shop_app", true));
+		assert!(checks_bailouts(
+			"leptoskit_devtools_ui",
+			"leptoskit_devtools_ui",
+			true
+		));
+
+		assert!(!checks_bailouts("leptoskit_native", "shop_app", true));
+		assert!(!checks_bailouts("leptoskit", "leptoskit_devtools_ui", true));
+		assert!(!checks_bailouts("some_dependency", "shop_app", false));
 	}
 
 	#[test]

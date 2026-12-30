@@ -124,7 +124,7 @@ pub fn negotiate<'a>(preferred: &[Locale], supported: &'a [Locale]) -> Option<&'
 
 /// The script a locale is written in: the one its tag names, or else the
 /// one CLDR expects for its language and region.
-fn written_in(locale: &Locale) -> Option<&str> {
+pub(crate) fn written_in(locale: &Locale) -> Option<&str> {
 	locale
 		.script()
 		.or_else(|| likely_script(locale.language(), locale.region()))

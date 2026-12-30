@@ -169,6 +169,7 @@ fn retained_canvas_resolves_paths_and_pictures_and_tracks_generation() {
 		path: Path::new().circle(10.0, 10.0, 6.0),
 	}]);
 	assert_eq!(canvas.generation(), 2);
+
 	match &canvas.scene().commands[0] {
 		Command::FillPath { path, .. } => assert!(path.commands.len() > 5),
 		other => panic!("expected FillPath, got {other:?}"),
@@ -184,6 +185,7 @@ fn canvas_hub_enforces_bounds_and_renders_retained_canvas() {
 		hub.set_scene(CanvasId(id), Scene::new())
 			.expect("within canvas bound");
 	}
+
 	assert!(matches!(
 		hub.set_scene(CanvasId(MAX_CANVASES as u32), Scene::new()),
 		Err(HubError::TooManyCanvases)
@@ -210,9 +212,11 @@ fn canvas_hub_enforces_bounds_and_renders_retained_canvas() {
 			assert_eq!(&pixels[center..center + 4], &[255, 0, 0, 255]);
 			assert_eq!(&pixels[0..4], &[0, 0, 0, 0]);
 		}
+
 		Err(HubError::Render(err)) if err.is_unavailable() => {
 			eprintln!("skipping GPU assertion: {err}");
 		}
+
 		Err(err) => panic!("unexpected hub render error: {err}"),
 	}
 }

@@ -757,6 +757,7 @@ async fn the_app_mints_a_token_that_only_its_service_accepts_as_the_person() {
 	let forged = key
 		.mint(ADA, std::time::SystemTime::now(), IDENTITY_LIFETIME)
 		.replacen("lkid1.e", "lkid1.f", 1);
+
 	for token in [expired, forged] {
 		let service = echo_service(leptoskit_db::testing::sqlite().await);
 		let (status, body) = send(
@@ -832,15 +833,18 @@ async fn server_rendering_signs_a_services_calls_as_the_person_it_renders_for() 
 	let rendering_for = |person: Option<uuid::Uuid>| {
 		let owner = leptoskit_reactive::Owner::new();
 		let mut request = Request::builder();
+
 		if let Some(person) = person {
 			request = request.header("x-person", person.to_string());
 		}
+
 		let (parts, ()) = request.body(()).unwrap().into_parts();
 		owner.with(|| {
 			leptoskit_reactive::provide_context(parts);
 			client::call(hi())
 		})
 	};
+
 	let as_ada = Ok(format!("hi from person:{ADA}"));
 	let nobody = Ok("hi from nobody".to_owned());
 
@@ -878,6 +882,7 @@ where
 				return (refused, expiring);
 			}
 		}
+
 		panic!("the socket closed before saying how the sign-in went");
 	})
 	.await

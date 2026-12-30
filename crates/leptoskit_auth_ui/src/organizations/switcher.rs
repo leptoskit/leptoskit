@@ -32,6 +32,7 @@ use leptoskit_db::Id;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::Placement;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Heading;
@@ -205,8 +206,10 @@ impl OrganizationSwitcher {
 		let messages = use_messages();
 		let open = state.open.get();
 		let active = state.active.data().flatten();
+
 		let label = match &active {
 			Some(organization) => organization.name.clone(),
+
 			None if self.personal => messages.personal_account(),
 			None => messages.choose_organization(),
 		};
@@ -536,8 +539,9 @@ impl OrganizationSwitcher {
 								.aria_label(name_label)
 								.aria_required(true)
 								.autocomplete("organization")
-								.value(state.name.get_untracked())
+								.value(state.name.get())
 								.on_change(move |text| state.name.set(text.to_owned()))
+								.submit_label(SubmitLabel::Go)
 								.on_key(on_enter(send.clone()))
 								.class(appearance.class(Part::Input)),
 						))
@@ -549,8 +553,9 @@ impl OrganizationSwitcher {
 									TextInput()
 										.aria_label(slug_label)
 										.autocomplete("off")
-										.value(state.slug.get_untracked())
+										.value(state.slug.get())
 										.on_change(move |text| state.slug.set(text.to_owned()))
+										.submit_label(SubmitLabel::Go)
 										.on_key(on_enter(send.clone()))
 										.class(appearance.class(Part::Input)),
 								)
@@ -741,6 +746,7 @@ impl SwitcherState {
 	) {
 		let Some(asks) = asks else {
 			self.choose(Some(organization), switched);
+
 			return;
 		};
 
@@ -847,10 +853,12 @@ impl SwitcherState {
 	fn joined(&self, organization: OrganizationInfo, switched: Option<&Switched>) {
 		if let Some(need) = organization.needs.clone() {
 			self.asked.set(Some(Asked::Joined(organization.name, need)));
+
 			return;
 		}
 
 		self.open.set(false);
+
 		if let Some(switched) = switched {
 			switched(Some(ActiveOrganization::from(organization)));
 		}

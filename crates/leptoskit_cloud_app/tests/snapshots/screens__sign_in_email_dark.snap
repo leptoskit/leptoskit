@@ -2,10 +2,14 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
-"LeptosKit Cloud"                            #f3ebdf on #241e2b 13.71
-"Check your email."                          #f3ebdf on #241e2b 13.71
-"We sent a code to ana@example.com."         #c3bbb5 on #241e2b  8.56
-"Code from the email"                        #c3bbb5 on #241e2b  8.56
-"Continue"                                   #1d1722 on #f2c14e 10.45
-"Use a different email"                      #a9b4ff on #241e2b  8.23
-"Send another code"                          #a9b4ff on #241e2b  8.23
+"LeptosKit Cloud"                            #ffffff on #211a41 16.29
+"Check your email"                           #ffffff on #211a41 16.29
+"A code is on its way to ana@example.com."   #cacad3 on #211a41 10.01
+"Code from the email"                        #ffffff on #211a41 16.29
+"Eight letters and digits, such as"          #bcb1d3 on #211a41  8.04
+"K7QM-R2XD"                                  #ffffff on #342556 13.59
+";"                                          #bcb1d3 on #211a41  8.04
+"the dash can be left out. Not there afte"   #bcb1d3 on #211a41  8.04
+"Continue"                                   #181232 on #fadb2c 13.00
+"Use a different email"                      #ffffff on #211a41 16.29
+"Send a new code"                            #ffffff on #211a41 16.29

@@ -197,6 +197,7 @@ pub(super) fn run(
 
 				offers.clone()
 			};
+
 			let mut body = json!({ "parts": parts });
 
 			if let Some(email) = email {
@@ -227,7 +228,12 @@ pub(super) fn run(
 			organisation,
 			confirm,
 		} => {
-			super::super::confirm(organisation, confirm)?;
+			super::super::confirm(
+				organisation,
+				confirm,
+				"delete the organisation",
+				"the same slug or ID",
+			)?;
 			let id = organisation_id(place, context, organisation)?;
 			send(
 				args,
@@ -294,14 +300,15 @@ fn member_id(place: &Place, context: &Context, id: &str, member: &str) -> Result
 		})
 		.and_then(|known| known["account_id"].as_str());
 
-	match found {
-		Some(account) => Ok(account.to_owned()),
-		None => bail!(
-			"No member of {} has the address {}. Check `lk cloud users orgs show`.",
-			printable(overview["slug"].as_str().unwrap_or(id)),
+	let Some(account) = found else {
+		let organisation = printable(overview["slug"].as_str().unwrap_or(id));
+		bail!(
+			"No member of {organisation} has the address {}. `lk cloud users orgs show \
+			 {organisation}` lists them.",
 			printable(member)
-		),
-	}
+		)
+	};
+	Ok(account.to_owned())
 }
 
 /// `command`'s result, for a person.
@@ -371,6 +378,7 @@ fn list_text(search: Option<&str>, organisations: &Value) -> String {
 			Some(search) if !search.trim().is_empty() => {
 				format!("No organisation matches {}.", printable(search))
 			}
+
 			_ => "No organisations yet.".to_owned(),
 		};
 	}

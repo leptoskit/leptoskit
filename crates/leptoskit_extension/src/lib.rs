@@ -43,6 +43,7 @@ pub mod commands;
 pub mod context_menus;
 pub mod devtools;
 pub mod native_messaging;
+
 pub mod notifications;
 pub mod offscreen;
 pub mod omnibox;
@@ -54,6 +55,7 @@ pub mod side_panel;
 pub mod storage;
 mod surface;
 pub mod tabs;
+pub mod verify;
 pub mod windows;
 
 pub use background::Background;

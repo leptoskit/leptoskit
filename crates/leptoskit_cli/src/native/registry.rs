@@ -605,6 +605,10 @@ fn resolve_for_target_with_rive(
 	let is_desktop_runner = matches!(target, Some(Target::Linux | Target::Windows | Target::Tui));
 	let optional_features = if is_desktop_runner {
 		OptionalHostFeatures {
+			codepush_http: app
+				.features
+				.contains_key("codepush")
+				.then(|| "codepush".to_owned()),
 			dev_reload: app
 				.features
 				.contains_key("dev-reload")
@@ -1078,6 +1082,7 @@ fn validate_android_paths(plugin: &Plugin) -> Result<()> {
 		plugin.android_source_dependencies.is_empty() || plugin.android_type.is_some(),
 		"android-source-dependencies requires android-type"
 	);
+
 	for alias in &plugin.android_source_dependencies {
 		anyhow::ensure!(
 			identifier(alias, "_"),

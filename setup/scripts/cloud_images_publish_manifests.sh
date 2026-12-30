@@ -13,6 +13,7 @@ release_tag="${RELEASE_TAG:-}"
 expected_version="${VERSION_LABEL:-}"
 expected_arches_raw="${EXPECTED_ARCHES:-amd64 arm64}"
 reuse="${REUSE_VERIFIED_DIGESTS:-false}"
+
 digests_dir="${ARCH_DIGESTS_DIR:-digests}"
 out_dir="${PUBLISHED_DIGESTS_DIR:-published-digests}"
 work=""
@@ -120,6 +121,7 @@ resolve_source() {
 	file="${work}/source-${arch}.json"
 	read_manifest "${image}@${source}" "${file}" ||
 		fail "Cannot read ${image}@${source}: $(tr '\n' ' ' <"${err}")"
+
 	if jq -e '(.manifests | type) == "array"' "${file}" >/dev/null; then
 		resolved_manifest="$(jq -r --arg arch "${arch}" '
 			[.manifests[] | select((.platform.os // "") == "linux" and (.platform.architecture // "") == $arch) | .digest] | first // empty
@@ -142,6 +144,7 @@ verify_index() {
 	published_arches="$(jq -r '[.manifests[] | select((.platform.os // "") == "linux") | .platform.architecture] | sort | join(" ")' "${file}")"
 	[ "${published_arches}" = "${expected_platforms}" ] ||
 		fail "${where} publishes [${published_arches}], expected [${expected_platforms}]"
+
 	for arch in "${requested_arches[@]}"; do
 		digest="$(jq -r --arg arch "${arch}" '
 			[.manifests[] | select((.platform.os // "") == "linux" and (.platform.architecture // "") == $arch) | .digest] | first // empty
@@ -212,6 +215,7 @@ for index in "${!names[@]}"; do
 				echo "${tag_ref} already publishes ${published} for ${revision} (${expected_version}); reusing it."
 			else
 				message="$(tr '\n' ' ' <"${err}")"
+
 				manifest_absent "${message}" || fail "Cannot read ${tag_ref}: ${message}"
 
 				"$docker_cmd" buildx imagetools create --tag "${tag_ref}" "${image}@${reused_digest}" >/dev/null
@@ -222,11 +226,13 @@ for index in "${!names[@]}"; do
 				[ "${actual_children}" = "${expected_children}" ] ||
 					fail "${tag_ref} platform digests (${actual_children}) differ from verified reused source (${expected_children})"
 				published="$(confirm_digest "${tag_ref}" "${work}/release-${image_name}.json" "${work}/release-${image_name}-confirm.json")"
+
 				echo "Tagged ${tag_ref} from verified immutable ${image}@${reused_digest} -> ${published}."
 			fi
 		else
 			tag_names=("${revision}" "main")
 			tags=()
+
 			for tag in "${tag_names[@]}"; do
 				tags+=(--tag "${image}:${tag}")
 			done
@@ -236,13 +242,16 @@ for index in "${!names[@]}"; do
 			actual_children="$(extract_child_digests "${work}/main-${image_name}-${tag_names[0]}.json")"
 			[ "${actual_children}" = "${expected_children}" ] ||
 				fail "${image}:${tag_names[0]} platform digests differ from verified reused source"
+
 			for tag in "${tag_names[@]}"; do
 				actual="$(stable_digest "${image}:${tag}" "${work}/main-${image_name}-${tag}.json" "${work}/main-${image_name}-${tag}-confirm.json")"
+
 				[ "${actual}" = "${published}" ] || fail "${image}:${tag} points at ${actual}, expected ${published}"
 			done
 		fi
 	else
 		sources=()
+
 		for arch in "${requested_arches[@]}"; do
 			file="${digests_dir}/${image_name}-${arch}.digest"
 			[ -f "$file" ] || fail "Missing ${arch} digest for ${image_name}; refusing to publish a partial manifest."
@@ -262,6 +271,7 @@ for index in "${!names[@]}"; do
 				echo "${tag_ref} already publishes ${published} for ${revision}; reusing it."
 			else
 				message="$(tr '\n' ' ' <"${err}")"
+
 				manifest_absent "${message}" || fail "Cannot read ${tag_ref}: ${message}"
 
 				"$docker_cmd" buildx imagetools create --tag "${tag_ref}" "${sources[@]}" >/dev/null
@@ -273,12 +283,14 @@ for index in "${!names[@]}"; do
 		else
 			tag_names=("${revision}" "main")
 			tags=()
+
 			for tag in "${tag_names[@]}"; do
 				tags+=(--tag "${image}:${tag}")
 			done
 			"$docker_cmd" buildx imagetools create "${tags[@]}" "${sources[@]}" >/dev/null
 			published="$(stable_digest "${image}:${tag_names[0]}" "${work}/main-${image_name}-${tag_names[0]}.json" "${work}/main-${image_name}-${tag_names[0]}-confirm.json")"
 			verify_index "${image}" "${work}/main-${image_name}-${tag_names[0]}.json" "${image}:${tag_names[0]}"
+
 			for tag in "${tag_names[@]}"; do
 				actual="$(stable_digest "${image}:${tag}" "${work}/main-${image_name}-${tag}.json" "${work}/main-${image_name}-${tag}-confirm.json")"
 				[ "${actual}" = "${published}" ] || fail "${image}:${tag} points at ${actual}, expected ${published}"

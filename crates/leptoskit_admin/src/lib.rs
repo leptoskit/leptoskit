@@ -49,6 +49,7 @@ mod infra;
 mod learn;
 mod live;
 mod notifications;
+
 mod server;
 mod signin;
 mod users;
@@ -386,6 +387,7 @@ impl NotificationRoles {
 			SendAudience::People(people) if people <= self.broadcast_over => {
 				NotificationCapability::Send
 			}
+
 			_ => NotificationCapability::Broadcast,
 		}
 	}
@@ -720,6 +722,7 @@ impl AdminBuilder {
 		} else {
 			provider.scopes(["openid", "email", "profile", "roles"])
 		};
+
 		let mut auth = Auth::builder(&db, keys)
 			.app_name(format!("{} admin", self.app_name))
 			.origin(&origin)
@@ -743,11 +746,14 @@ impl AdminBuilder {
 		let auth = auth
 			.build()
 			.map_err(|error| AdminError::Config(error.to_string()))?;
+
 		let client = match &self.client_dir {
 			Some(directory) => client::Client::load(directory)?,
+
 			None if self.embedded_client => {
 				client::Client::embedded()?.unwrap_or_else(client::Client::absent)
 			}
+
 			None => client::Client::absent(),
 		};
 

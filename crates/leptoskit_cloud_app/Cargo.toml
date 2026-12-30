@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_cloud_app"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 categories = ["command-line-utilities", "web-programming"]
 edition.workspace = true
@@ -43,6 +43,8 @@ leptoskit_axum = { workspace = true, optional = true }
 # their bodies.
 leptoskit_cloud = { workspace = true }
 leptoskit_db = { workspace = true, optional = true }
+# `relay`: the public addresses of the reviews people share.
+leptoskit_relay = { workspace = true, optional = true, features = ["server"] }
 leptoskit_router = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -59,14 +61,18 @@ leptoskit_plugin_clipboard = { workspace = true, optional = true }
 # The device's light or dark setting, and the appearance the browser keeps.
 leptoskit_use = { workspace = true, optional = true, features = ["local-storage", "web"] }
 wasm-bindgen = { workspace = true, optional = true }
-# The address bar's host, and a full reload after signing out.
-web-sys = { workspace = true, optional = true, features = ["Location", "Window"] }
+# The address bar's host, a full reload after signing out, the document's
+# title as the route changes, and focus on the new page's heading.
+web-sys = { workspace = true, optional = true, features = ["AddEventListenerOptions", "Blob", "CanvasRenderingContext2d", "CssStyleDeclaration", "Document", "Element", "Event", "EventTarget", "File", "FileList", "HtmlCanvasElement", "HtmlElement", "HtmlImageElement", "HtmlInputElement", "Location", "Node", "NodeList", "Url", "Window"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 http-body-util = { workspace = true }
 insta = { workspace = true }
 leptoskit_cli = { workspace = true }
 leptoskit_cloud_platform = { workspace = true }
+# The app's configuration, for the CLI's logo test.
+leptoskit_config = { workspace = true }
+leptoskit_relay = { workspace = true }
 leptoskit_router_codegen = { workspace = true }
 leptoskit_testing = { workspace = true }
 reqwest = { workspace = true, features = ["json", "rustls-tls"] }
@@ -85,6 +91,7 @@ server = [
 	"dep:leptoskit_auth",
 	"dep:leptoskit_axum",
 	"dep:leptoskit_db",
+	"dep:leptoskit_relay",
 	"dep:tokio",
 	"dep:url",
 	"leptoskit_cloud/server",

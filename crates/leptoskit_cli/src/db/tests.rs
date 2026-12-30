@@ -1148,6 +1148,7 @@ fn postgres_live_check_reports_changed_and_missing_catalog_objects() {
 			.to_string()
 			.contains("missing live sequences")
 	);
+
 	execute("CREATE SEQUENCE live.fixture_sequence;");
 	check(&schema).unwrap();
 }
@@ -2261,6 +2262,30 @@ fn amend_mode_rewrites_the_draft_since_the_release() {
 		"{:?}",
 		amended.notes
 	);
+}
+
+/// `leptoskit new my-app --db` keeps the dash in the crate it makes, and
+/// `leptoskit db` asks cargo for that crate by name.
+#[test]
+fn the_tables_crate_of_an_app_with_a_dash_is_found() {
+	let root = tempfile::tempdir().unwrap();
+	let load = |db: &str| {
+		let config: leptoskit_config::LeptoskitConfig =
+			toml::from_str(&format!("[app]\nname = \"my-app\"\n\n[db]\n{db}")).unwrap();
+		Project::of(&config, root.path().to_path_buf())
+			.unwrap()
+			.package
+	};
+	let manifest = root.path().join("my-app_db/Cargo.toml");
+	std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+	assert_eq!(load(""), "my_app_db");
+
+	std::fs::write(&manifest, "[package]\nname = \"my_app_db\"\n").unwrap();
+	assert_eq!(load(""), "my_app_db");
+
+	std::fs::write(&manifest, "[package]\nname = \"my-app_db\"\n").unwrap();
+	assert_eq!(load(""), "my-app_db");
+	assert_eq!(load("crate = \"tables\"\n"), "tables");
 }
 
 #[test]
@@ -3393,6 +3418,7 @@ fn pushes_refuse_a_missing_pack_and_keep_its_pushed_state() {
 						 'users' AND column_name = 'bio'",
 			),
 		};
+
 		assert_eq!(count(), 1);
 
 		let without = Schema::new(dialect, Vec::new());
@@ -3586,6 +3612,7 @@ fn consolidating_reports_lost_pack_before_table_drift_without_writes() {
 	let error = super::consolidate(&project, &removed, &[], &[], &mut RequireHints)
 		.unwrap_err()
 		.to_string();
+
 	assert!(error.contains("--drop-pack sample"), "{error}");
 	assert_eq!(
 		std::fs::read(project.migrations_dir().join("registry.txt")).unwrap(),
@@ -3704,6 +3731,7 @@ mod services {
 			 \"2021\"\n\n[package.metadata.leptoskit.service]\nname = \"cards\"\nport = 3200\n",
 		);
 		write(root, "cards/src/main.rs", "fn main() {}\n");
+
 		let db = dialect.map_or_else(String::new, |dialect| {
 			format!("[db]\ndialect = \"{dialect}\"\ncrate = \"app\"\n\n")
 		});

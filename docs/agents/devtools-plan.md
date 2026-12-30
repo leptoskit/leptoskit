@@ -145,6 +145,7 @@ Agents talk HTTP with a long-poll, the same way native apps already fetch develo
 | `POST /agent/sessions`                        | `Hello`; returns the session ID                                 |
 | `POST /agent/sessions/{id}/events`            | A batch of events                                               |
 | `GET /agent/sessions/{id}/commands?after=<n>` | Long-poll for commands                                          |
+| `POST /agent/sessions/{id}/end`               | The app is closing, so its session ends now                     |
 | `GET /api/sessions`                           | Sessions, for front ends                                        |
 | `GET /api/sessions/{id}`                      | The hub's mirrored state for one session                        |
 | `GET /api/stream`                             | Server-sent events of every change                              |

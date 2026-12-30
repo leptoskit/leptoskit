@@ -5,6 +5,7 @@ set -euo pipefail
 
 DEVICE="D9DC1465-992F-41FE-A718-70CD3A9EFF23"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
 if [[ -n "${WDA_BUILD_SCRIPT:-}" ]]; then
 	WDA_SCRIPT="$(cd -- "$(dirname -- "$WDA_BUILD_SCRIPT")" && pwd -P)/$(basename -- "$WDA_BUILD_SCRIPT")"
 else
@@ -28,6 +29,7 @@ trap cleanup_case EXIT
 run_with_timeout() {
 	local seconds="$1"
 	shift
+
 	if command -v timeout >/dev/null 2>&1; then
 		timeout "$seconds" "$@"
 	elif command -v gtimeout >/dev/null 2>&1; then
@@ -237,6 +239,7 @@ test_persistent_destination_failure_obeys_deadline() {
 	run_case "persistent" 0
 	assert_ne "$CASE_RC" "0" "persistent should fail"
 	assert_eq "$(jq -r '.builds | length' "$CASE_STATE")" "1" "persistent build count"
+
 	if [[ "$CASE_STDERR" != *"could not use simulator"* ]]; then
 		fail "persistent stderr missing 'could not use simulator': $CASE_STDERR"
 	fi
@@ -251,6 +254,7 @@ test_compiler_failure_is_not_retried() {
 
 main() {
 	local test_fn
+
 	for test_fn in \
 		test_available_simulator_preserves_build_arguments \
 		test_ineligible_udid_never_starts_a_build \

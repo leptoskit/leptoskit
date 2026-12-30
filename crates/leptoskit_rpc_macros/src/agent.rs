@@ -33,6 +33,7 @@ impl Options {
 
 		match (key.to_string().as_str(), meta) {
 			("agent", Meta::Path(_)) if !self.enabled => self.enabled = true,
+
 			("destructive", Meta::Path(_)) if !self.destructive => self.destructive = true,
 			(name @ ("cli" | "mcp"), Meta::NameValue(pair)) => {
 				let slot = if name == "cli" {

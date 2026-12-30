@@ -297,7 +297,8 @@ pub struct Run {
 	)]
 	pub reconcile_on_start: bool,
 	/// Seconds between periodic `report_status` scrapes on a cluster worker.
-	/// Set to `0` to disable periodic status reporting.
+	/// Set to `0` to disable periodic status reporting. Running apps then get a
+	/// renewed `--postgres-ca` only with their next deployment.
 	#[arg(
 		long,
 		env = "LEPTOSKIT_CLOUD_WORKER_STATUS_INTERVAL_SECONDS",
@@ -393,6 +394,26 @@ pub enum CommandError {
 	Run(#[from] crate::run::RunError),
 	#[error("{0}")]
 	Usage(String),
+}
+
+/// Where Kubernetes reads a container's last words, which it keeps with the
+/// pod.
+pub const TERMINATION_LOG: &str = "/dev/termination-log";
+
+/// Leaves why the worker ended where the platform reads it: a worker that
+/// ends whenever it is started is otherwise only seen to restart. Kubernetes
+/// makes the file, so elsewhere there is none and nothing is written.
+pub fn leave_last_words(file: &std::path::Path, error: &CommandError) {
+	use std::io::Write as _;
+
+	if let Ok(mut file) = std::fs::OpenOptions::new()
+		.write(true)
+		.truncate(true)
+		.open(file)
+	{
+		// What wrote nothing is still told by the worker's log.
+		let _ = file.write_all(error.to_string().as_bytes());
+	}
 }
 
 /// The cluster's notifications hub, from `--notifications-namespace`,
@@ -1019,6 +1040,7 @@ fn build_cluster_worker(
 	};
 	let mut databases = None;
 	let mut shard_databases: Vec<(String, Arc<dyn crate::cluster::Databases>)> = Vec::new();
+	let mut postgres_cas = Vec::new();
 
 	if let Some(address) = arguments.postgres_url {
 		let Some(namespace) = arguments.postgres_namespace else {
@@ -1058,6 +1080,7 @@ fn build_cluster_worker(
 		};
 
 		let primary = build_pg(address.expose(), primary_ca.as_ref())?;
+		postgres_cas.extend(primary_ca.iter().chain(shard_cas.values()).cloned());
 
 		for shard in &arguments.postgres_shards {
 			let env_name = postgres_shard_env_var(shard);
@@ -1105,6 +1128,10 @@ fn build_cluster_worker(
 
 	if let Some(postgres) = databases {
 		cluster = cluster.databases(postgres);
+	}
+
+	for path in postgres_cas {
+		cluster = cluster.postgres_ca(path);
 	}
 
 	for (name, shard_db) in shard_databases {
@@ -1376,6 +1403,18 @@ mod tests {
 				.contains("--build-cache-max-used-percent"),
 			"{refused}"
 		);
+	}
+
+	#[test]
+	fn a_worker_that_ends_leaves_why_only_where_it_is_read() {
+		let directory = tempfile::tempdir().unwrap();
+		let file = directory.path().join("termination-log");
+		let error = CommandError::Usage("no sandbox".to_owned());
+		leave_last_words(&file, &error);
+		assert!(!file.exists(), "a file nothing reads was made");
+		std::fs::write(&file, "what an earlier one said, at length").unwrap();
+		leave_last_words(&file, &error);
+		assert_eq!(std::fs::read_to_string(&file).unwrap(), "no sandbox");
 	}
 
 	#[test]

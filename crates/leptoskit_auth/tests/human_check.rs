@@ -68,8 +68,10 @@ async fn siteverify() -> (String, Asked) {
 					_ if token == "elsewhere" => {
 						json!({ "success": true, "action": "send_code", "hostname": "evil.example" })
 					}
+
 					_ => json!({ "success": false, "error-codes": ["timeout-or-duplicate"] }),
 				};
+
 				(StatusCode::OK, Json(answer))
 			}
 		}),
@@ -209,6 +211,7 @@ async fn codes_and_passwords_ask_before_rate_limits_count() {
 			Err(AuthError::NotHuman)
 		));
 	}
+
 	assert!(mailbox.latest_to(ADA).is_none());
 	auth.send_email_code(ADA, &request(Some("good:send_code")))
 		.await
@@ -248,6 +251,7 @@ async fn call(router: &Router, method: &str, path: &str, headers: &[(&str, &str)
 	} else {
 		Body::empty()
 	};
+
 	let response = router
 		.clone()
 		.oneshot(builder.body(body).unwrap())

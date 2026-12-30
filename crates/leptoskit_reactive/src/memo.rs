@@ -8,6 +8,7 @@ use std::sync::Weak;
 use std::sync::atomic::AtomicU8;
 use std::sync::atomic::Ordering;
 
+use crate::edges::EdgeList;
 use crate::flight_recorder;
 use crate::flight_recorder::FlightEventKind;
 use crate::graph;
@@ -55,10 +56,10 @@ type ComputeFn<T> = dyn Fn(Option<&T>) -> T + Send + Sync;
 
 struct MemoMeta {
 	state: MemoState,
-	sources: SmallList<AnySource>,
+	sources: EdgeList<AnySource>,
 	/// Sources kept from the previous run while recomputing so steady-state
 	/// dependencies skip both `remove_subscriber` and `add_subscriber`.
-	prev_sources: SmallList<AnySource>,
+	prev_sources: EdgeList<AnySource>,
 	subscribers: SubscriberSet,
 }
 
@@ -85,8 +86,8 @@ impl MemoGraph {
 			state_atomic: AtomicU8::new(MemoState::Dirty as u8),
 			meta: Mutex::new(MemoMeta {
 				state: MemoState::Dirty,
-				sources: SmallList::new(),
-				prev_sources: SmallList::new(),
+				sources: EdgeList::default(),
+				prev_sources: EdgeList::default(),
 				subscribers: SubscriberSet::default(),
 			}),
 			self_sub,
@@ -105,15 +106,14 @@ impl MemoGraph {
 			if meta.sources.is_empty() && meta.prev_sources.is_empty() {
 				return;
 			}
-			(
-				std::mem::take(&mut meta.sources),
-				std::mem::take(&mut meta.prev_sources),
-			)
+
+			(meta.sources.take(), meta.prev_sources.take())
 		};
 
 		for source in old_sources {
 			source.remove_subscriber(&self.self_sub);
 		}
+
 		for source in prev_sources {
 			source.remove_subscriber(&self.self_sub);
 		}
@@ -142,17 +142,18 @@ impl MemoGraph {
 			let mut meta = self.meta.lock();
 			self.set_state(&mut meta, MemoState::Clean);
 			let mut stale = SmallList::new();
-			for old in meta.prev_sources.as_slice() {
-				if !meta.sources.any(|active| active == old) {
+			meta.prev_sources.for_each(|old| {
+				if !meta.sources.contains(old) {
 					stale.push(old.clone());
 				}
-			}
+			});
 			meta.prev_sources.clear();
 			let subs = if changed {
 				meta.subscribers.snapshot_live()
 			} else {
 				SmallList::new()
 			};
+
 			(subs, stale)
 		};
 
@@ -160,8 +161,12 @@ impl MemoGraph {
 			stale.remove_subscriber(&self.self_sub);
 		}
 
-		for sub in subs {
-			sub.mark_dirty();
+		if !subs.is_empty() {
+			let _batch = graph::BatchGuard::enter();
+
+			for sub in subs {
+				sub.mark_dirty_from_memo();
+			}
 		}
 
 		if let Some(timer) = timer {
@@ -188,8 +193,12 @@ impl MemoGraph {
 			meta.subscribers.snapshot_live()
 		};
 
-		for sub in subs {
-			sub.mark_check();
+		if !subs.is_empty() {
+			let _batch = graph::BatchGuard::enter();
+
+			for sub in subs {
+				sub.mark_check();
+			}
 		}
 	}
 
@@ -204,16 +213,24 @@ impl MemoGraph {
 			meta.subscribers.snapshot_live()
 		};
 
-		for sub in subs {
-			sub.mark_check();
+		if !subs.is_empty() {
+			let _batch = graph::BatchGuard::enter();
+
+			for sub in subs {
+				sub.mark_check();
+			}
 		}
 	}
 
 	fn mark_subscribers_check(&self) {
 		let subs = self.meta.lock().subscribers.snapshot_live();
 
-		for sub in subs {
-			sub.mark_check();
+		if !subs.is_empty() {
+			let _batch = graph::BatchGuard::enter();
+
+			for sub in subs {
+				sub.mark_check();
+			}
 		}
 	}
 
@@ -227,11 +244,12 @@ impl MemoGraph {
 			match meta.state {
 				MemoState::Clean => return false,
 				MemoState::Dirty => return true,
-				MemoState::Check => meta.sources.clone(),
+				MemoState::Check => meta.sources.snapshot(),
 			}
 		};
 
 		let mut any_changed = false;
+
 		for source in sources {
 			if source.update_if_necessary() {
 				any_changed = true;
@@ -243,10 +261,12 @@ impl MemoGraph {
 			true
 		} else {
 			let mut meta = self.meta.lock();
+
 			if meta.state == MemoState::Dirty {
 				true
 			} else {
 				self.set_state(&mut meta, MemoState::Clean);
+
 				false
 			}
 		}
@@ -265,23 +285,14 @@ impl MemoGraph {
 	}
 
 	fn add_source(&self, source: AnySource) {
-		let mut meta = self.meta.lock();
-
-		if !meta.sources.any(|existing| existing == &source) {
-			meta.sources.push(source);
-		}
+		self.meta.lock().sources.insert(source);
 	}
 
 	fn track_source_edge(&self, source: AnySource) -> bool {
 		let mut meta = self.meta.lock();
 
-		if meta.sources.any(|existing| existing == &source) {
-			return false;
-		}
-
-		let already_subscribed = meta.prev_sources.any(|prev| prev == &source);
-		meta.sources.push(source);
-		!already_subscribed
+		let already_subscribed = meta.prev_sources.contains(&source);
+		meta.sources.insert(source) && !already_subscribed
 	}
 }
 
@@ -311,12 +322,13 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 	}
 
 	fn recompute(&self) -> bool {
-		let (_eval_guard, tx, timer) = self.graph.begin_recompute();
+		let (eval_guard, tx, timer) = self.graph.begin_recompute();
 
 		let next = self.graph.self_sub.with_observer(|| {
 			let prev = self.value.read_recursive();
 			(self.compute)(prev.as_ref())
 		});
+		drop(eval_guard);
 
 		let changed = {
 			let mut slot = self.value.write();

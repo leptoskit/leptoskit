@@ -7,6 +7,10 @@
 //! which child lists changed (`dirty_structure`), and a commit hands the
 //! surface one [`SourcePatch`] per changed region.
 //!
+//! A `commit` only names the tree to show. The host plans and applies the
+//! patches once, when the guest returns, so a turn that commits for each part
+//! it changed costs what one commit of all of them does.
+//!
 //! The committed wire tree is mirrored in [`Committed`], apart from the
 //! guest's mutable forest, so widgets pair with wire ids even while the guest
 //! holds uncommitted edits.
@@ -98,16 +102,6 @@ pub(super) struct WireRegion {
 	/// The committed nodes a subtree patch keeps as they are, each sent as
 	/// an [`Element::kept`] stand-in rather than assembled.
 	pub kept: Vec<i64>,
-}
-
-impl WirePatches {
-	/// The number of wire nodes the patches render.
-	pub fn nodes(&self) -> usize {
-		self.regions
-			.iter()
-			.map(|region| region.structure.as_ref().map_or(1, Vec::len))
-			.sum()
-	}
 }
 
 /// What a patch plan's walk learned of a node's ancestors: how many levels
@@ -234,6 +228,7 @@ impl HostState {
 			} else {
 				self.charge_node(id)?;
 				let wire_node = self.nodes.get(&id);
+
 				let kind = wire_node.and_then(|node| node.kind);
 				patches.sources.push(SourcePatch::Node {
 					node,
@@ -246,6 +241,7 @@ impl HostState {
 					};
 					Self::fill_element(element, id, wire_node, &self.gesture_events)?;
 				}
+
 				patches.regions.push(WireRegion {
 					wire: id,
 					structure: None,
@@ -306,6 +302,7 @@ impl HostState {
 		let mut walked = std::mem::take(&mut self.walked);
 		walked.clear();
 		let reached = self.climb(id, root, stamp, &mut walked);
+
 		let answer = match reached {
 			// Levels from the node to the root, and whether the node or one
 			// above it changed its structure.
@@ -335,6 +332,7 @@ impl HostState {
 			Ok(None) => Ok(None),
 			Err(error) => Err(error),
 		};
+
 		self.walked = walked;
 		answer
 	}
@@ -558,6 +556,7 @@ impl HostState {
 					committed,
 				));
 				let (element, ..) = open.last_mut().expect("the node was just opened");
+
 				element.children.reserve_exact(count);
 
 				if let Some(node) = node {
@@ -630,6 +629,7 @@ pub(super) fn apply<B: NativeBackend>(
 			Some(structure) if !kept.is_empty() => {
 				remap_patched(surface, state, wire, after, structure, &kept);
 			}
+
 			Some(structure) => {
 				for old in state.committed.pre_order(wire) {
 					state.committed.children.remove(&old);

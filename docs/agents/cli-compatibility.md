@@ -17,7 +17,7 @@ Review the JSON and commit it with the CLI changes. Include a changeset and migr
 
 ## Read the report
 
-MonoChange 0.26 reads the baseline from disk even with `--base`. CI restores the base revision's file for classification and compares the fresh capture with the PR's file separately. MonoChange skips packages without changed files, so CI places its temporary capture inside the CLI crate and uses `--head HEAD` to include working tree changes. This also checks changes in dependencies. Updating the PR snapshot cannot erase a removal.
+MonoChange 0.27.1 reads the baseline from disk even with `--base`. CI restores the base revision's file for classification and compares the fresh capture with the PR's file separately. MonoChange skips packages without changed files, so CI places its temporary capture inside the CLI crate and uses `--head HEAD` to include working tree changes. This also checks changes in dependencies. Updating the PR snapshot cannot erase a removal.
 
 Use the package's `cli.recommendation` and `monochange/cli-surface` findings. The overall package recommendation includes Rust APIs and release history. A break requires review even if the capture is current. The check enforces coverage and freshness, and allows an intentional, reviewed break. Download `classification.json` for all native findings and `lk.json` for the CLI subset. The comment's fenced JSON includes the compared commits, check conclusion, status, severity and up to 20 findings, breaking changes first.
 
@@ -25,7 +25,7 @@ The affected-changeset comment covers release policy. MonoChange's `change-class
 
 ## Exercise the comparison locally
 
-This disposable fixture uses MonoChange's own command tree and removes `init`. Run inside `devenv shell` with MonoChange 0.26, Git and jq. It leaves the repository's snapshot untouched.
+This disposable fixture uses MonoChange's own command tree and removes `init`. Run inside `devenv shell` with MonoChange 0.27.1, Git and jq. It leaves the repository's snapshot untouched.
 
 ```bash
 (

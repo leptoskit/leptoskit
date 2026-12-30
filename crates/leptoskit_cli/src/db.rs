@@ -555,6 +555,20 @@ pub(crate) struct ServiceProject {
 	pub installed: Option<&'static str>,
 }
 
+/// The crate `leptoskit new my-app --db` made for the tables, when the
+/// settings name none. It keeps the app's dashes, `my-app_db`, where the
+/// default has none, and cargo tells the two apart.
+fn scaffolded_package(config: &LeptoskitConfig, db: &DbConfig, root: &Path) -> Option<String> {
+	if db.package.is_some() {
+		return None;
+	}
+
+	let name = format!("{}_db", config.app.name);
+	let manifest = crate::deploy::read_manifest(&root.join(&name).join("Cargo.toml")).ok()??;
+
+	(crate::deploy::package_name(&manifest)? == name).then_some(name)
+}
+
 impl Project {
 	/// The project's database settings, or an error naming what's missing
 	/// when it has none.
@@ -572,7 +586,8 @@ impl Project {
 	pub(crate) fn of(config: &LeptoskitConfig, root: PathBuf) -> Option<Self> {
 		let db = config.db.as_ref()?;
 		Some(Self {
-			package: db.package(&config.app),
+			package: scaffolded_package(config, db, &root)
+				.unwrap_or_else(|| db.package(&config.app)),
 			name: config.app.name.clone(),
 			config: db.clone(),
 			root,
@@ -603,6 +618,7 @@ impl Project {
 			.into_iter()
 			.find(|service| service.name() == name)
 			.with_context(|| format!("[services.{name}] didn't resolve"))?;
+
 		let (package, external) = match &service.code {
 			crate::services::Code::Workspace { package, .. } => (package.clone(), None),
 			crate::services::Code::External { package, manifest } => {
@@ -620,6 +636,7 @@ impl Project {
 				)
 			}
 		};
+
 		ensure!(
 			service.settings.database,
 			"[services.{name}] has no database of its own; set `database = true` in it, or in its \
@@ -644,6 +661,7 @@ impl Project {
 			branch_databases: app.as_ref().is_some_and(|app| app.config.branch_databases),
 			..defaults
 		};
+
 		let installed = match &service.settings.source {
 			leptoskit_config::ServiceSource::Crate { .. } => Some("a registry"),
 			leptoskit_config::ServiceSource::Git { .. } => Some("git"),
@@ -759,6 +777,7 @@ impl Project {
 		else {
 			let url = crate::services::database::sqlite_url(&self.root, &self.name)?;
 			println!("using the development database {url}");
+
 			return Ok((url, None));
 		};
 		// Only on the development Postgres does leptoskit create, drop, or

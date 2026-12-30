@@ -135,24 +135,27 @@ impl Pool {
 			.await
 			.map_err(DbError::connection)?;
 		let shared = self.shared.clone();
-		let connection = blocking(move || {
+
+		// The transaction is made where it starts, so that one given up before
+		// it is handed over still returns its connection. For an in-memory
+		// database, that connection is the data.
+		blocking(move || {
 			let connection = shared.check_out()?;
 
 			match connection.execute_batch("BEGIN IMMEDIATE") {
-				Ok(()) => Ok(connection),
+				Ok(()) => Ok(Transaction {
+					shared,
+					connection: Arc::new(Mutex::new(Some(connection))),
+					permit: Some(permit),
+				}),
 				Err(failure) => {
 					shared.check_in(connection);
+					drop(permit);
 					Err(error(failure))
 				}
 			}
 		})
-		.await?;
-
-		Ok(Transaction {
-			shared: self.shared.clone(),
-			connection: Arc::new(Mutex::new(Some(connection))),
-			permit: Some(permit),
-		})
+		.await
 	}
 
 	/// Runs `work` on a pooled connection, on the blocking pool.

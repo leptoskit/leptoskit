@@ -27,6 +27,7 @@ pub mod confirm;
 pub mod model;
 pub mod ops;
 pub mod pages;
+
 pub mod send_code;
 pub mod send_workings;
 pub mod shell;
@@ -67,6 +68,7 @@ pub(crate) fn go(address: &str) {
 	if let Some(window) = web_sys::window() {
 		let _ = window.location().assign(address);
 	}
+
 	#[cfg(not(all(feature = "hydrate", target_arch = "wasm32")))]
 	let _ = address;
 }
@@ -127,6 +129,7 @@ pub(crate) async fn post_json(path: &str, body: &str) -> Option<(bool, serde_jso
 				.ok()?
 				.dyn_into()
 				.ok()?;
+
 		let text = JsFuture::from(response.text().ok()?).await.ok()?;
 		let data = text
 			.as_string()
@@ -204,6 +207,7 @@ pub(crate) async fn get_json(path: &str, page: bool) -> Option<(bool, serde_json
 pub fn document() -> leptoskit_web::HtmlNode {
 	let model = leptoskit_reactive::use_context::<Model>()
 		.expect("the route provides the page it is rendering");
+
 	if let Some(meta) = leptoskit_web::MetaContext::current() {
 		meta.set_title(model.document_title());
 		meta.set_meta(
@@ -212,9 +216,11 @@ pub fn document() -> leptoskit_web::HtmlNode {
 		);
 		meta.set_meta("color-scheme", "light dark");
 		meta.set_meta("robots", "noindex");
+
 		if let Some(appearance) = &model.viewer.appearance {
 			meta.set_html_attr("data-lk-appearance", appearance);
 		}
+
 		meta.add_head_node(
 			leptoskit_web::html::style()
 				.raw_html(leptoskit_web::RawHtml::trusted(shell::stylesheet())),
@@ -226,6 +232,7 @@ pub fn document() -> leptoskit_web::HtmlNode {
 		&& shared.is_hydrating()
 	{
 		let id = shared.next_id();
+
 		if let Ok(json) = serde_json::to_string(&model) {
 			shared.write_data(id, json);
 		}

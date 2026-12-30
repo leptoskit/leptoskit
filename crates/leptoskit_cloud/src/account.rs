@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::access::Role;
 use crate::access::TokenScope;
+use crate::project_access::ProjectGrant;
 
 /// How the caller reached the cloud.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -41,6 +42,11 @@ pub struct OrganizationSummary {
 	/// The caller's role in it. A token has the role of the person it acts
 	/// for, narrowed by its scopes.
 	pub role: Role,
+	/// Its logo's address on the control plane, when it has one
+	/// ([`crate::pictures::address`]). A personal organisation's is its
+	/// person's picture.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub picture: Option<String>,
 }
 
 /// The API token a call came with: never its secret.
@@ -95,6 +101,101 @@ pub struct WhoAmI {
 	pub organizations: Vec<OrganizationSummary>,
 	/// The token, when the call came with one.
 	pub token: Option<CallerToken>,
+	/// For a person, how many unpaid organisations they may make and have
+	/// made, when the cloud limits it: New organisation says so before a
+	/// press is refused.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub organization_room: Option<OrganizationRoom>,
+}
+
+/// How many organisations one person may make without a paid subscription
+/// (on the starting plan or by grant), their personal one included, and how
+/// many they have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OrganizationRoom {
+	/// The most they may have.
+	pub limit: u64,
+	/// How many they have that count.
+	pub made: u64,
+	/// The starting plan, by name: "Hobby".
+	pub plan: String,
+	/// Whether this cloud sells subscriptions, which a paid organisation
+	/// doesn't count against.
+	pub sells: bool,
+}
+
+impl OrganizationRoom {
+	/// Whether another would be refused.
+	#[must_use]
+	pub const fn full(&self) -> bool {
+		self.made >= self.limit
+	}
+
+	/// The limit reached, as the console and a refused
+	/// `create_organization` both say it: "you've made 3 of the 3
+	/// organisations one person may make without a paid subscription"
+	/// where the cloud sells subscriptions, "… one person may make" where
+	/// it sells none.
+	#[must_use]
+	pub fn at_limit(&self) -> String {
+		let organizations = if self.limit == 1 {
+			"organisation"
+		} else {
+			"organisations"
+		};
+
+		// Where the cloud sells none, every one counts: a subscription isn't
+		// a way past it.
+		let unless = if self.sells {
+			" without a paid subscription"
+		} else {
+			""
+		};
+
+		format!(
+			"you've made {} of the {} {organizations} one person may make{unless}",
+			self.made, self.limit
+		)
+	}
+
+	/// What counts: "your personal one included, each one on the Hobby
+	/// plan or a granted plan".
+	#[must_use]
+	pub fn counted(&self) -> String {
+		format!(
+			"your personal one included, each one on the {} plan or a granted plan",
+			self.plan
+		)
+	}
+
+	/// What makes room, and where; for an `operator`, where the limit is
+	/// set too.
+	#[must_use]
+	pub fn way_on(&self, operator: bool) -> String {
+		format!(
+			"delete one you made and no longer need (the console's Organisation settings for it \
+			 has Delete, once its projects are gone), or {}",
+			self.or_else(operator)
+		)
+	}
+
+	/// The way on besides deleting one: "start a subscription for one of
+	/// them in its Billing", "raise `limits.organizations` of the Hobby
+	/// plan in this cloud's price catalogue" (for an `operator`), or "ask
+	/// this cloud's operators to raise the limit".
+	#[must_use]
+	pub fn or_else(&self, operator: bool) -> String {
+		if self.sells {
+			"start a subscription for one of them in its Billing".to_owned()
+		} else if operator {
+			format!(
+				"raise `limits.organizations` of the {} plan in this cloud's price catalogue",
+				self.plan
+			)
+		} else {
+			"ask this cloud's operators to raise the limit".to_owned()
+		}
+	}
 }
 
 /// Someone in an organisation.
@@ -105,6 +206,10 @@ pub struct Member {
 	pub email: Option<String>,
 	pub role: Role,
 	pub joined_at: Timestamp,
+	/// Their picture's address on the control plane, when they have one:
+	/// their personal organisation's logo.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub picture: Option<String>,
 }
 
 /// An invitation that hasn't been accepted, revoked, or let expire. Never
@@ -117,6 +222,9 @@ pub struct PendingInvitation {
 	pub invited_by: Uuid,
 	pub expires_at: Timestamp,
 	pub created_at: Timestamp,
+	/// The roles on projects it comes with, by the project's slug.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub projects: Vec<ProjectGrant>,
 }
 
 /// Who is calling: the person, how they reached the cloud, the
@@ -201,11 +309,51 @@ pub async fn rename_organization(
 	crate::server::account::rename_organization(cx, &organization, slug, name).await
 }
 
+/// Gives an organisation a logo, in place of any it had. For a personal
+/// organisation, it is its person's picture. A new logo has a new address,
+/// and the old one stops answering.
+///
+/// # Arguments
+///
+/// - `png`: the picture, in base64: a PNG, square, 32 to 512 pixels a side,
+///   and at most 256 KiB. The console makes one from whatever is picked.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller is a person who owns the organisation;
+/// `Invalid` (`invalid_picture`) for anything but such a PNG.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
+#[rpc::mutation(rate_limit = 30 / 1h, max_body = 400KiB)]
+pub async fn set_organization_picture(
+	cx: &rpc::MutationCx,
+	organization: String,
+	png: String,
+) -> rpc::Result<OrganizationSummary> {
+	crate::server::pictures::set_organization_picture(cx, &organization, &png).await
+}
+
+/// Takes an organisation's logo away, so its first letter shows instead.
+/// One without a logo stays as it is.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller is a person who owns the organisation.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
+#[rpc::mutation(rate_limit = 30 / 1h)]
+pub async fn remove_organization_picture(
+	cx: &rpc::MutationCx,
+	organization: String,
+) -> rpc::Result<OrganizationSummary> {
+	crate::server::pictures::remove_organization_picture(cx, &organization).await
+}
+
 /// Everyone in an organisation, with their role.
 ///
 /// # Errors
 ///
-/// `NotFound` for an organisation the caller can't see.
+/// `NotFound` for an organisation the caller can't see; `Forbidden` for a
+/// contributor, who sees the projects they work on and not who else is in
+/// it.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
 #[rpc::query]
 pub async fn members(cx: &rpc::QueryCx, organization: String) -> rpc::Result<Vec<Member>> {
@@ -216,11 +364,20 @@ pub async fn members(cx: &rpc::QueryCx, organization: String) -> rpc::Result<Vec
 /// once they sign in with that address. The link works once and lasts
 /// seven days. Inviting the same address again replaces the earlier link.
 ///
+/// # Arguments
+///
+/// - `role`: what they'll be in the organisation. A `contributor` sees only the
+///   projects they're given.
+/// - `projects`: the projects they're given a role on when they accept, each by
+///   its slug.
+///
 /// # Errors
 ///
 /// `Forbidden` unless the caller manages members (and, to invite an owner,
-/// is one); `Conflict` (`already_member`) when the address belongs to a
-/// member; `Invalid` for an address that isn't one.
+/// is one); `Invalid` for an address that isn't one, or a project named
+/// twice; `NotFound` (`project_not_found`) for a project the organisation
+/// doesn't have; `Conflict` (`already_reaches`) for a role on a project
+/// that `role` gives on every one.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
 #[rpc::mutation]
 pub async fn invite_member(
@@ -228,8 +385,9 @@ pub async fn invite_member(
 	organization: String,
 	email: String,
 	role: Role,
+	#[serde(default)] projects: Vec<ProjectGrant>,
 ) -> rpc::Result<PendingInvitation> {
-	crate::server::account::invite_member(cx, &organization, email, role).await
+	crate::server::account::invite_member(cx, &organization, email, role, projects).await
 }
 
 /// Accepts an invitation with the token from its link, as the signed-in
@@ -269,7 +427,7 @@ pub async fn redeem_cloud_invite(
 	cx: &rpc::MutationCx,
 	code: String,
 ) -> rpc::Result<OrganizationSummary> {
-	crate::server::account::redeem_cloud_invite(cx, code).await
+	Box::pin(crate::server::account::redeem_cloud_invite(cx, code)).await
 }
 
 /// Where the caller stands on an invite-only cloud's waitlist.

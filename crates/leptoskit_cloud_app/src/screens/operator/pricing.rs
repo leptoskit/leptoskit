@@ -4,7 +4,10 @@ use std::fmt::Display;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use leptoskit::native::Capitalize;
 use leptoskit::native::Keyboard;
+use leptoskit::native::Role;
+use leptoskit::native::Tristate;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit_cloud::operator::Ceiling;
@@ -15,13 +18,21 @@ use leptoskit_cloud::operator::SetPriceCatalogue;
 use leptoskit_cloud::pricing::Catalogue;
 use serde_json::Value;
 
-use super::text_input;
+use super::named;
 use crate::components::Kind;
 use crate::components::button;
+use crate::components::choice_mark;
 use crate::components::field;
+use crate::components::field_hinted;
 use crate::components::field_with_buttons;
+use crate::components::focus_ring;
 use crate::components::notice;
+use crate::components::plain_button;
 use crate::components::problem;
+use crate::components::prose;
+use crate::components::radio_step;
+use crate::components::raised;
+use crate::components::text_input;
 use crate::console::Console;
 use crate::console::LimitDraft;
 use crate::console::Load;
@@ -39,6 +50,7 @@ fn typed<T: Display>(limit: Ceiling<T>) -> String {
 fn parse<T: FromStr>(text: &str, label: &str) -> Result<Ceiling<T>, String> {
 	match text.trim() {
 		"" => Ok(Ceiling::Inherit),
+
 		value if value.eq_ignore_ascii_case("unlimited") => Ok(Ceiling::Unlimited),
 		value => value
 			.parse()
@@ -69,7 +81,8 @@ impl LimitDraft {
 			organizations: parse(&self.organizations, "organisations")?,
 			custom_domains: parse(&self.domains, "custom domains")?,
 			max_size: parse(&self.size, "process size")?,
-			max_replicas: parse(&self.replicas, "replicas")?,
+			max_replicas: parse(&self.replicas, "instances")?,
+
 			require_sleep: match self.sleep.trim() {
 				"" => None,
 				"true" => Some(true),
@@ -90,9 +103,11 @@ fn limit_lookup(console: &Console, saving: bool) -> Element {
 	let state = console.operator;
 	let lookup = move || {
 		let slug = state.limit_slug.get_untracked().trim().to_owned();
+
 		if !saving && !slug.is_empty() {
 			state.limit_draft.set(None);
 			state.save_limits.reset();
+
 			if state.lookup.get_untracked().as_ref() == Some(&slug) {
 				drop(state.limits.refetch());
 			} else {
@@ -102,7 +117,7 @@ fn limit_lookup(console: &Console, saving: bool) -> Element {
 	};
 
 	field_with_buttons(
-		field(
+		field_hinted(
 			"operator-limit-slug",
 			"Organisation slug",
 			text_input(
@@ -117,27 +132,29 @@ fn limit_lookup(console: &Console, saving: bool) -> Element {
 					state.save_limits.reset();
 				},
 				Arc::new(lookup),
+				None,
 			)
-			.placeholder("acme"),
+			.class(style::MONO)
+			.capitalize(Capitalize::None)
+			.autocorrect(false),
 			None,
+			prose(
+				"The slug in its address, such as `acme`. For one person's account, use their personal organisation's.",
+				style::MUTED,
+			),
 		),
 		[button(Kind::Secondary, "Look up limits", None, lookup).enabled(!saving)],
 	)
 }
 
-pub(super) fn limits(console: &Console) -> Vec<Element> {
+pub(super) fn limits(console: &Console, plans: &super::Catalogue) -> Vec<Element> {
 	let state = console.operator;
 	let saving = state.save_limits.is_pending();
-	let mut body = vec![
-		Text(
-			"Use a personal organisation’s slug to change one account. Its plan and billing stay the same.",
-		)
-		.class(style::SECONDARY),
-		limit_lookup(console, saving),
-	];
+	let mut body = vec![limit_lookup(console, saving)];
 	let Some(slug) = state.lookup.get() else {
 		return body;
 	};
+
 	let summary = match Load::of(&state.limits, rpc_problem) {
 		Load::Ready(summary) if summary.organization == slug => summary,
 		Load::Failed(error) => {
@@ -145,23 +162,37 @@ pub(super) fn limits(console: &Console) -> Vec<Element> {
 			return body;
 		}
 		_ => {
-			body.push(notice("Loading limits…"));
+			body.push(crate::screens::loading(
+				"Loading the limits",
+				&["h-11 w-full", "h-11 w-full"],
+			));
 			return body;
 		}
 	};
+
 	let current = summary.effective;
 	let draft = state
 		.limit_draft
 		.get()
 		.unwrap_or_else(|| LimitDraft::new(summary.clone(), summary.overrides));
+
 	body.push(
 		Heading(
 			3,
-			format!("{} · {}", draft.original.organization, draft.original.plan),
+			format!(
+				"{}, on {}",
+				draft.original.organization,
+				named(plans, &draft.original.plan)
+			),
 		)
-		.class(style::LABEL),
+		.class(style::STEP_TITLE)
+		.class("mt-2"),
 	);
-	body.push(Text("Leave a field blank to follow the plan. Enter unlimited to remove a ceiling. The current limits appear as hints.").class(style::SECONDARY));
+	body.push(prose(
+		"Leave a field blank to follow the plan, or type `unlimited` to lift the limit. \
+			 Each blank field shows the limit in force.",
+		style::SECONDARY,
+	));
 	let update = {
 		let draft = draft.clone();
 		move |change: fn(&mut LimitDraft, &str), value: &str| {
@@ -185,7 +216,10 @@ pub(super) fn limits(console: &Console) -> Vec<Element> {
 					!saving,
 					move |value| update(change, value),
 					Arc::new(|| {}),
+					None,
 				)
+				.capitalize(Capitalize::None)
+				.autocorrect(false)
 				.placeholder(hint),
 				None,
 			)
@@ -193,7 +227,7 @@ pub(super) fn limits(console: &Console) -> Vec<Element> {
 	body.push(field_with_buttons(
 		input(
 			"projects",
-			"Projects",
+			"Projects (optional)",
 			&draft.projects,
 			hint(current.projects),
 			|d, v| v.clone_into(&mut d.projects),
@@ -205,39 +239,41 @@ pub(super) fn limits(console: &Console) -> Vec<Element> {
 			.enabled(!saving),
 		],
 	));
+
 	if draft.original.personal {
 		body.push(input(
 			"organizations",
-			"Unpaid organisations",
+			"Unpaid organisations (optional)",
 			&draft.organizations,
 			hint(current.organizations),
 			|d, v| v.clone_into(&mut d.organizations),
 		));
 	}
+
 	body.push(input(
 		"domains",
-		"Custom domains",
+		"Custom domains (optional)",
 		&draft.domains,
 		hint(current.custom_domains),
 		|d, v| v.clone_into(&mut d.domains),
 	));
 	body.push(input(
 		"size",
-		"Largest process (xs, s, m, l, xl)",
+		"Largest process, xs to xl (optional)",
 		&draft.size,
 		hint(current.max_size),
 		|d, v| v.clone_into(&mut d.size),
 	));
 	body.push(input(
 		"replicas",
-		"Replicas per process",
+		"Instances per process (optional)",
 		&draft.replicas,
 		hint(current.max_replicas),
 		|d, v| v.clone_into(&mut d.replicas),
 	));
 	body.push(input(
 		"sleep",
-		"Require sleep (true or false)",
+		"Must sleep when idle, true or false (optional)",
 		&draft.sleep,
 		current.require_sleep.to_string(),
 		|d, v| v.clone_into(&mut d.sleep),
@@ -252,15 +288,17 @@ fn limit_actions(console: &Console, draft: LimitDraft, saving: bool) -> Vec<Elem
 	let state = console.operator;
 	let mut body = Vec::new();
 	let changes = draft.changes();
+
 	if let Err(error) = &changes {
 		body.push(problem(error));
 	}
+
 	let valid = changes.is_ok();
 	body.push(
 		View()
-			.class("flex-row flex-wrap gap-2")
-			.child(
-				button(
+			.class("flex-row flex-wrap gap-3")
+			.child(raised(
+				plain_button(
 					Kind::Primary,
 					"Save limits",
 					saving.then_some("Saving…"),
@@ -275,8 +313,8 @@ fn limit_actions(console: &Console, draft: LimitDraft, saving: bool) -> Vec<Elem
 						}
 					},
 				)
-				.enabled(valid && !saving),
-			)
+				.enabled(valid),
+			))
 			.child(
 				button(Kind::Quiet, "Clear overrides", None, move || {
 					let cleared =
@@ -287,11 +325,13 @@ fn limit_actions(console: &Console, draft: LimitDraft, saving: bool) -> Vec<Elem
 				.enabled(!saving),
 			),
 	);
+
 	if let Some(error) = state.save_limits.error() {
 		body.push(problem(rpc_problem(&error)));
 	} else if let Some(saved) = state.save_limits.data() {
 		body.push(notice(format!("Saved limits for {}.", saved.organization)));
 	}
+
 	body
 }
 
@@ -301,40 +341,65 @@ fn hint<T: Display>(value: Option<T>) -> String {
 
 pub(super) fn catalogue(console: &Console) -> Vec<Element> {
 	let state = console.operator;
+
 	let current = match Load::of(&state.catalogue, rpc_problem) {
 		Load::Ready(value) if value.json.is_some() => value,
 		Load::Ready(_) => {
 			return vec![
-				Text("Configure a deployment catalogue to enable pricing.").class(style::SECONDARY),
+				Text("This cloud has no price catalogue. Its deployment sets one up.")
+					.class(style::SECONDARY),
 			];
 		}
-		Load::Loading => return vec![notice("Loading prices…")],
+		Load::Loading => {
+			return vec![crate::screens::loading(
+				"Loading the prices",
+				&["h-11 w-full"],
+			)];
+		}
 		Load::Failed(error) => return vec![problem(error)],
 	};
+
 	let mut body = vec![
 		Text(if current.revision.is_some() {
-			"This cloud uses a saved catalogue. Restoring defaults uses the deployment file again."
+			"This cloud uses the catalogue saved here. Restore defaults goes back to the deployment's."
 		} else {
-			"This cloud uses the deployment catalogue. Saving changes here replaces it for everyone."
+			"This cloud uses its deployment's catalogue. Saving one here replaces it for everyone."
 		})
 		.class(style::SECONDARY),
 	];
+
 	if let Some(draft) = state.catalogue_draft.get() {
 		let busy = state.save_catalogue.is_pending();
 		let reset = draft.json.is_none();
+
 		if let Some(json) = draft.json {
-			body.push(Text("Prices use minor units. Changes affect all accounts, including usage estimates for this month. Update payment provider prices separately.").class(style::SECONDARY));
+			body.push(
+				Text(
+					"Prices are in minor units, such as cents. A change reaches every account, this \
+				 month's usage estimates included. Change the payment provider's prices \
+				 separately.",
+				)
+				.class(style::SECONDARY),
+			);
+
 			body.extend(editor(console, &json, busy));
 		} else {
-			body.push(Text("Replace all saved plans and prices with the deployment defaults? Organisation overrides will stay in place.").class(style::SECONDARY));
+			body.push(
+				Text(
+					"Replace every saved plan and price with the deployment's? Organisations keep \
+				 their own limits.",
+				)
+				.class(style::BODY),
+			);
 		}
+
 		body.push(
 			View()
-				.class("flex-row flex-wrap gap-2")
+				.class("flex-row flex-wrap gap-3")
 				.child(button(
 					Kind::Primary,
 					if reset {
-						"Confirm restore"
+						"Restore defaults"
 					} else {
 						"Save catalogue"
 					},
@@ -364,7 +429,7 @@ pub(super) fn catalogue(console: &Console) -> Vec<Element> {
 		let revision = current.revision;
 		body.push(
 			View()
-				.class("flex-row flex-wrap gap-2")
+				.class("flex-row flex-wrap gap-3")
 				.child(button(Kind::Secondary, "Edit catalogue", None, move || {
 					state.save_catalogue.reset();
 					state.editing_plan.set(Some(0));
@@ -383,12 +448,81 @@ pub(super) fn catalogue(console: &Console) -> Vec<Element> {
 				})),
 		);
 	}
+
 	if let Some(error) = state.save_catalogue.error() {
 		body.push(problem(rpc_problem(&error)));
 	} else if state.save_catalogue.data().is_some() {
 		body.push(notice("Catalogue updated."));
 	}
+
 	body
+}
+
+/// Which plan the fields under it are, as the plan choices are drawn: one
+/// Tab stop, and the arrow keys move between plans and open the one they
+/// reach.
+fn plan_tabs(
+	console: &Console,
+	names: Vec<String>,
+	selected: Option<usize>,
+	busy: bool,
+) -> Element {
+	let console = *console;
+	let open = console.operator.editing_plan;
+	let focus = console.operator.plan_focus;
+	let count = names.len();
+
+	View()
+		.class("flex-row flex-wrap gap-2")
+		.role(Role::RadioGroup)
+		.accessibility_label("Plan to edit")
+		.on_key(move |key| {
+			if !busy && let Some(next) = radio_step(key, selected, count) {
+				open.set(Some(next));
+				focus.request();
+				return EventOutcome::Handled;
+			}
+
+			EventOutcome::Unhandled
+		})
+		.children(names.into_iter().enumerate().map(move |(index, name)| {
+			let chosen = Some(index) == selected;
+			let mut choice = Pressable(name.clone())
+				.role(Role::Radio)
+				.tab_index(if selected.unwrap_or(0) == index {
+					0
+				} else {
+					-1
+				})
+				.aria_busy(busy)
+				.aria_checked(if chosen {
+					Tristate::True
+				} else {
+					Tristate::False
+				})
+				.class(if chosen {
+					style::CHOICE_SELECTED
+				} else {
+					style::CHOICE
+				})
+				.on_press(move || {
+					if !busy {
+						open.set(Some(index));
+					}
+				})
+				.child(choice_mark(chosen))
+				.child(Text(name));
+
+			if chosen {
+				choice = choice.focus_on(focus);
+			}
+
+			focus_ring(
+				console.focus,
+				&format!("operator-edit-plan-{index}"),
+				choice,
+			)
+		}))
 }
 
 /// Both editors work on the same revision and draft. Only offer the form for
@@ -397,34 +531,31 @@ fn editor(console: &Console, json: &str, busy: bool) -> Vec<Element> {
 	let state = console.operator;
 	let mut body = Vec::new();
 	let selected = state.editing_plan.get();
-	let mut tabs = View().class("flex-row flex-wrap gap-2");
+
 	if let Ok(catalogue) = serde_json::from_str::<Catalogue>(json) {
-		for (index, plan) in catalogue.plans().iter().enumerate() {
-			let kind = if Some(index) == selected {
-				Kind::Primary
-			} else {
-				Kind::Secondary
-			};
-			tabs = tabs.child(
-				button(kind, plan.name.clone(), None, move || {
-					state.editing_plan.set(Some(index));
-				})
-				.enabled(!busy),
-			);
-		}
+		let names = catalogue
+			.plans()
+			.iter()
+			.map(|plan| plan.name.clone())
+			.collect();
+		body.push(plan_tabs(console, names, selected, busy));
 	} else if selected.is_none() {
 		body.push(problem(
-			"Check the catalogue before switching back to the plan editor.",
+			"Check the catalogue before going back to one plan at a time.",
 		));
 	}
-	body.push(
-		tabs.child(
-			button(Kind::Quiet, "Edit JSON", None, move || {
-				state.editing_plan.set(None);
-			})
-			.enabled(!busy),
-		),
-	);
+
+	if selected.is_some() {
+		body.push(
+			View().class("flex-row").child(
+				plain_button(Kind::Secondary, "Edit JSON", None, move || {
+					state.editing_plan.set(None);
+				})
+				.enabled(!busy),
+			),
+		);
+	}
+
 	if let Some(index) = selected {
 		body.extend(plan_fields(console, json, index, busy));
 	} else {
@@ -447,6 +578,7 @@ fn editor(console: &Console, json: &str, busy: bool) -> Vec<Element> {
 			None,
 		));
 	}
+
 	body
 }
 
@@ -456,20 +588,30 @@ fn plan_fields(console: &Console, json: &str, index: usize, busy: bool) -> Vec<E
 		return vec![problem("Check the catalogue JSON.")];
 	};
 	let plan = &value["plans"][index];
-	let mut body = vec![Text("Leave a limit blank for unlimited. A blank monthly price means pricing by agreement. Edit JSON to change meter rates, allowances or the starting plan.").class(style::SECONDARY)];
+	let mut body = vec![
+		Text(
+			"Leave a limit blank for none, and the monthly price blank for a price by agreement. \
+			 Meter rates, allowances and the starting plan are in the JSON.",
+		)
+		.class(style::SECONDARY),
+	];
 	for (key, label) in [
 		("name", "Plan name"),
-		("monthly", "Monthly price"),
+		("monthly", "Monthly price (optional)"),
 		("included_usage", "Included usage"),
-		("spend_cap", "Spend cap"),
-		("projects", "Project limit"),
-		("custom_domains", "Domain limit"),
-		("organizations", "Unpaid organisation limit"),
-		("max_size", "Largest process (xs, s, m, l, xl)"),
-		("max_replicas", "Replicas per process"),
-		("require_sleep", "Require sleep (true or false)"),
+		("spend_cap", "Spend cap (optional)"),
+		("projects", "Project limit (optional)"),
+		("custom_domains", "Domain limit (optional)"),
+		("organizations", "Unpaid organisation limit (optional)"),
+		("max_size", "Largest process, xs to xl (optional)"),
+		("max_replicas", "Instances per process (optional)"),
+		(
+			"require_sleep",
+			"Must sleep when idle, true or false (optional)",
+		),
 	] {
 		let limit = !matches!(key, "name" | "monthly" | "included_usage" | "spend_cap");
+
 		if key == "organizations"
 			&& plan["id"]
 				!= value["starting_plan"]
@@ -483,11 +625,13 @@ fn plan_fields(console: &Console, json: &str, index: usize, busy: bool) -> Vec<E
 		} else {
 			&plan[key]
 		};
+
 		let text = match field_value {
 			Value::Null => String::new(),
 			Value::String(text) => text.clone(),
 			value => value.to_string(),
 		};
+
 		body.push(field(
 			&format!("operator-plan-{key}"),
 			label,
@@ -525,9 +669,11 @@ fn plan_fields(console: &Console, json: &str, index: usize, busy: bool) -> Vec<E
 					});
 				},
 				Arc::new(|| {}),
+				None,
 			),
 			None,
 		));
 	}
+
 	body
 }

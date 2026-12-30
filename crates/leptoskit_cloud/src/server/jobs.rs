@@ -24,11 +24,15 @@
 //!   with `builder_unavailable`. A release waits for its cluster's worker as
 //!   long as it takes: the cluster may be down, and the deployment stays
 //!   `rolling_out`;
-//! - deletes archives past their expiry that no deployment in flight uses, log
-//!   chunks past their retention, and the rows of backups past their expiry.
+//! - deletes archives past their expiry that no deployment in flight uses,
+//!   images nobody finished handing over or whose project is gone, log chunks
+//!   past their retention, and the rows of backups past their expiry.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
+use futures::StreamExt as _;
+use futures::TryStreamExt as _;
 use futures::future::BoxFuture;
 use leptoskit_auth::Organization;
 use leptoskit_db::Db;
@@ -69,6 +73,7 @@ use crate::workers::DeploymentRef;
 use crate::workers::DestroyEnvironmentInput;
 use crate::workers::DestroyOutcome;
 use crate::workers::Download;
+use crate::workers::ImagePull;
 use crate::workers::JobInput;
 use crate::workers::JobKind;
 use crate::workers::JobOutcome;
@@ -86,6 +91,12 @@ use crate::workers::WorkerRole;
 /// gets in its way.
 const RETRIES: u32 = 5;
 
+/// Maximum IDs per batched `IN (...)` lookup, below SQLite's parameter limit.
+const IN_LIST_BATCH: usize = 500;
+
+/// Maximum concurrent object-store deletions in a sweeper pass.
+pub(crate) const MAX_CONCURRENT_SWEEP_DELETES: usize = 16;
+
 /// A job's input as the database keeps it: a build names its archive by
 /// key, and `claim` turns that into a download address.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -101,6 +112,10 @@ pub enum StoredInput {
 		toolchain: String,
 		targets: Vec<String>,
 		image_repository: String,
+		/// Whether the cloud stores the image itself, so the worker hands it
+		/// over instead of pushing it.
+		#[serde(default)]
+		image_upload: bool,
 		app: AppFacts,
 	},
 	/// A release, as the worker gets it.
@@ -206,11 +221,15 @@ pub(crate) struct Taker<'a> {
 	pub(crate) organization: Option<Id<Organization>>,
 	pub(crate) cluster: Option<Id<Cluster>>,
 	pub(crate) capabilities: &'a [String],
+	/// Whether it can hand over an image for the cloud to store. A worker
+	/// older than that can only push to a registry.
+	pub(crate) image_uploads: bool,
 }
 
 /// Whether `taker` may take `job`: its role, its pool (a worker bound to an
 /// organisation takes only its jobs; the shared pool takes any), its
-/// cluster for a cluster job, and every capability the job requires.
+/// cluster for a cluster job, how it hands over a build's image, and every
+/// capability the job requires.
 pub(crate) fn takes(taker: &Taker<'_>, job: &Job) -> bool {
 	if job.kind.role() != taker.role {
 		return false;
@@ -233,6 +252,17 @@ pub(crate) fn takes(taker: &Taker<'_>, job: &Job) -> bool {
 	// isolates one job from the next on a worker: only a worker bound to
 	// the organisation takes one, never the shared pool.
 	if job.kind == JobKind::Publish && taker.organization.is_none() {
+		return false;
+	}
+
+	if !taker.image_uploads
+		&& matches!(
+			&job.input.0,
+			StoredInput::BuildServer {
+				image_upload: true,
+				..
+			}
+		) {
 		return false;
 	}
 
@@ -267,6 +297,23 @@ pub(crate) async fn tenant(db: &impl leptoskit_db::Read, job: &Job) -> rpc::Resu
 	}))
 }
 
+/// The login a cluster pulls `stored`'s images with, for a release of one
+/// this cloud stores.
+pub(crate) fn image_pull(services: &Services, stored: &StoredInput) -> Option<ImagePull> {
+	let StoredInput::Release(input) = stored else {
+		return None;
+	};
+	let spec = &input.spec.0;
+	let images = &services.shipping().images;
+	spec.processes.iter().find_map(|process| {
+		images.login(
+			&process.image.repository,
+			spec.environment.organization.id,
+			spec.environment.project.id,
+		)
+	})
+}
+
 /// The input a worker gets for `job`: a build's download address is made
 /// now, for `ttl`. A build and a publish carry `tenant`, from [`tenant`].
 ///
@@ -288,6 +335,7 @@ pub(crate) fn assignment_input(
 			toolchain,
 			targets,
 			image_repository,
+			image_upload,
 			app,
 		} => {
 			let presigned =
@@ -307,6 +355,7 @@ pub(crate) fn assignment_input(
 				toolchain: toolchain.clone(),
 				targets: targets.clone(),
 				image_repository: image_repository.clone(),
+				image_upload: *image_upload,
 				app: app.clone(),
 			})
 		}
@@ -351,21 +400,8 @@ pub(crate) fn assignment_input(
 	})
 }
 
-/// `job` as operators see it.
-///
-/// # Errors
-///
-/// When the database fails.
-pub(crate) async fn summary(
-	db: &impl super::organizations::Directory,
-	job: &Job,
-) -> rpc::Result<JobSummary> {
-	let deployment = match job.deployment_id {
-		Some(id) => deployment_ref(db, id).await?,
-		None => None,
-	};
-
-	Ok(JobSummary {
+fn build_summary(job: &Job, deployment: Option<DeploymentRef>) -> JobSummary {
+	JobSummary {
 		id: job.id.uuid(),
 		kind: job.kind,
 		state: job.state,
@@ -386,7 +422,157 @@ pub(crate) async fn summary(
 
 		created_at: job.created_at,
 		updated_at: job.updated_at,
-	})
+	}
+}
+
+/// `job` as operators see it.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn summary(
+	db: &impl super::organizations::Directory,
+	job: &Job,
+) -> rpc::Result<JobSummary> {
+	let deployment = match job.deployment_id {
+		Some(id) => deployment_ref(db, id).await?,
+		None => None,
+	};
+
+	Ok(build_summary(job, deployment))
+}
+
+/// `jobs` as operators see them, resolving all deployment references in
+/// batched queries instead of per-job lookups.
+///
+/// # Errors
+///
+/// When the database fails.
+pub(crate) async fn summaries(
+	db: &impl super::organizations::Directory,
+	jobs: &[Job],
+) -> rpc::Result<Vec<JobSummary>> {
+	if jobs.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let mut deployment_ids: Vec<Id<Deployment>> =
+		jobs.iter().filter_map(|job| job.deployment_id).collect();
+	deployment_ids.sort_unstable();
+	deployment_ids.dedup();
+	let refs = deployment_refs(db, &deployment_ids).await?;
+
+	Ok(jobs
+		.iter()
+		.map(|job| {
+			let deployment = job.deployment_id.and_then(|id| refs.get(&id).cloned());
+			build_summary(job, deployment)
+		})
+		.collect())
+}
+
+/// Resolves deployment references for `ids` in batched queries.
+async fn deployment_refs(
+	db: &impl super::organizations::Directory,
+	ids: &[Id<Deployment>],
+) -> rpc::Result<HashMap<Id<Deployment>, DeploymentRef>> {
+	if ids.is_empty() {
+		return Ok(HashMap::new());
+	}
+
+	let mut deployments = Vec::with_capacity(ids.len());
+
+	for batch in ids.chunks(IN_LIST_BATCH) {
+		deployments.extend(
+			Deployment::query()
+				.filter(|row| row.id.in_list(batch.to_vec()))
+				.all(db)
+				.await?,
+		);
+	}
+
+	if deployments.is_empty() {
+		return Ok(HashMap::new());
+	}
+
+	let mut organization_ids: Vec<Id<Organization>> =
+		deployments.iter().map(|row| row.organization_id).collect();
+	organization_ids.sort_unstable();
+	organization_ids.dedup();
+	let mut organizations: HashMap<Id<Organization>, String> =
+		HashMap::with_capacity(organization_ids.len());
+
+	for batch in organization_ids.chunks(IN_LIST_BATCH) {
+		for org in Org::all_of(db, batch.to_vec()).await? {
+			organizations.insert(org.id, org.slug);
+		}
+	}
+
+	let mut project_ids: Vec<Id<Project>> = deployments.iter().map(|row| row.project_id).collect();
+	project_ids.sort_unstable();
+	project_ids.dedup();
+	let mut projects: HashMap<Id<Project>, String> = HashMap::with_capacity(project_ids.len());
+
+	for batch in project_ids.chunks(IN_LIST_BATCH) {
+		for project in Project::query()
+			.filter(|row| row.id.in_list(batch.to_vec()))
+			.all(db)
+			.await?
+		{
+			projects.insert(project.id, project.slug);
+		}
+	}
+
+	let mut environment_ids: Vec<Id<Environment>> =
+		deployments.iter().map(|row| row.environment_id).collect();
+	environment_ids.sort_unstable();
+	environment_ids.dedup();
+	let mut environments: HashMap<Id<Environment>, String> =
+		HashMap::with_capacity(environment_ids.len());
+
+	for batch in environment_ids.chunks(IN_LIST_BATCH) {
+		for environment in Environment::query()
+			.filter(|row| row.id.in_list(batch.to_vec()))
+			.all(db)
+			.await?
+		{
+			environments.insert(environment.id, environment.name);
+		}
+	}
+
+	let mut out = HashMap::with_capacity(deployments.len());
+
+	for deployment in deployments {
+		let organization = organizations
+			.get(&deployment.organization_id)
+			.cloned()
+			.ok_or_else(|| leptoskit_db::DbError::NotFound {
+				table: "tenants".to_owned(),
+			})?;
+		let project = projects
+			.get(&deployment.project_id)
+			.cloned()
+			.ok_or_else(|| leptoskit_db::DbError::NotFound {
+				table: "projects".to_owned(),
+			})?;
+		let environment = environments
+			.get(&deployment.environment_id)
+			.cloned()
+			.ok_or_else(|| leptoskit_db::DbError::NotFound {
+				table: "environments".to_owned(),
+			})?;
+		out.insert(
+			deployment.id,
+			DeploymentRef {
+				organization,
+				project,
+				environment,
+				number: u64::try_from(deployment.number).unwrap_or_default(),
+			},
+		);
+	}
+
+	Ok(out)
 }
 
 /// Names a deployment by its organisation's, project's, and environment's
@@ -527,6 +713,8 @@ pub struct Swept {
 	pub unknown: u32,
 	/// Archives deleted.
 	pub archives: u32,
+	/// Pieces of images deleted.
+	pub images: u32,
 	/// Log chunks deleted.
 	pub log_chunks: u32,
 	/// Expired backups forgotten.
@@ -546,6 +734,8 @@ pub struct Swept {
 	pub hibernated: u32,
 	/// Expired distributed rate-limit window rows pruned.
 	pub rate_limit_windows: u32,
+	/// Expired update uploads and superseded CodePush/native releases pruned.
+	pub updates: u32,
 }
 
 /// Runs `work` in a serializable transaction, again when another
@@ -676,6 +866,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	}
 
 	swept.archives = sweep_archives(services, batch).await?;
+	swept.images = super::images::sweep(services, batch).await?;
 	swept.log_chunks = sweep_logs(services, batch).await?;
 	swept.abandoned += backups::sweep_unclaimed(db, batch).await?;
 	swept.backups = backups::sweep(db, batch).await?;
@@ -684,6 +875,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	// Before metered export and limit enforcement, so both read the plan
 	// each organisation is now on.
 	let (plan_grants, grants_woke) = super::plans::sweep(services).await?;
+
 	swept.plan_grants = plan_grants;
 
 	swept.meter_exports = super::subscriptions::export_metered_usage(services).await?;
@@ -693,6 +885,8 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	let hibernated = super::billing::hibernate_idle_environments(services).await?;
 	swept.hibernated = hibernated;
 	swept.rate_limit_windows = super::throttle::prune_expired(db, batch).await?;
+	swept.updates = super::updates::sweep(services, batch).await?;
+
 	sweep_expired_pairings(db, batch).await?;
 	sweep_terminal_jobs(db, batch).await?;
 
@@ -768,7 +962,7 @@ async fn sweep_archives(services: &Services, batch: u64) -> rpc::Result<u32> {
 		.limit(batch)
 		.all(db)
 		.await?;
-	let mut deleted = 0;
+	let mut keys = Vec::new();
 
 	for archive in expired {
 		let id = archive.id;
@@ -812,16 +1006,11 @@ async fn sweep_archives(services: &Services, batch: u64) -> rpc::Result<u32> {
 			// The row is gone first: an object without one is unreachable.
 			// The key is this row's own, so a later upload of the same bytes,
 			// which makes a new row, writes a key this can't delete.
-			services
-				.shipping()
-				.store
-				.delete(Bucket::Sources, &key)
-				.await?;
-			deleted += 1;
+			keys.push(key);
 		}
 	}
 
-	Ok(deleted)
+	delete_objects(&services.shipping().store, Bucket::Sources, keys).await
 }
 
 /// Deletes log chunks past their retention, and their objects.
@@ -833,7 +1022,7 @@ async fn sweep_logs(services: &Services, batch: u64) -> rpc::Result<u32> {
 		.limit(batch)
 		.all(db)
 		.await?;
-	let mut deleted = 0;
+	let mut keys = Vec::new();
 
 	for chunk in expired {
 		let id = chunk.id;
@@ -877,12 +1066,34 @@ async fn sweep_logs(services: &Services, batch: u64) -> rpc::Result<u32> {
 		.await?;
 
 		if let Some(key) = gone {
-			services.shipping().store.delete(Bucket::Logs, &key).await?;
-			deleted += 1;
+			keys.push(key);
 		}
 	}
 
-	Ok(deleted)
+	delete_objects(&services.shipping().store, Bucket::Logs, keys).await
+}
+
+/// Deletes `keys` from `bucket` concurrently with bounded parallelism,
+/// returning how many objects were deleted.
+pub(crate) async fn delete_objects(
+	store: &super::storage::ObjectStore,
+	bucket: Bucket,
+	keys: Vec<String>,
+) -> rpc::Result<u32> {
+	if keys.is_empty() {
+		return Ok(0);
+	}
+
+	let count = u32::try_from(keys.len()).unwrap_or(u32::MAX);
+	futures::stream::iter(keys)
+		.map(|key| async move {
+			store.delete(bucket, &key).await?;
+			Ok::<(), rpc::Error>(())
+		})
+		.buffer_unordered(MAX_CONCURRENT_SWEEP_DELETES)
+		.try_collect::<Vec<()>>()
+		.await?;
+	Ok(count)
 }
 
 #[cfg(test)]
@@ -943,6 +1154,7 @@ mod tests {
 			organization: None,
 			cluster: None,
 			capabilities: &capabilities,
+			image_uploads: true,
 		};
 		let dedicated = Taker {
 			organization: Some(acme),
@@ -968,6 +1180,7 @@ mod tests {
 			organization: None,
 			cluster: Some(cluster),
 			capabilities: &[],
+			image_uploads: false,
 		};
 		let mut release = job(JobKind::Release, acme, &[]);
 		assert!(!takes(&cluster_worker, &release));
@@ -1448,5 +1661,73 @@ mod tests {
 			(p2.identifier.as_str(), p2.delta, p2.target_quantity),
 			("lk:new", 25, 25)
 		);
+	}
+
+	#[tokio::test]
+	async fn jobs_summaries_handles_empty_sets_and_matches_single_summary() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let system = db.system("test: job summaries");
+
+		assert!(summaries(&system, &[]).await.expect("empty").is_empty());
+
+		let org = super::super::organizations::made(&db, "jobs-batch-org", "hobby").await;
+		let mut job_without_deployment = job(JobKind::DestroyEnvironment, org.id, &[]);
+		job_without_deployment.deployment_id = None;
+		let mut job_with_deleted_deployment = job(JobKind::BuildServer, org.id, &[]);
+		job_with_deleted_deployment.deployment_id = Some(Id::new());
+
+		let rows = [job_without_deployment, job_with_deleted_deployment];
+		let batched = summaries(&system, &rows).await.expect("batched");
+		assert_eq!(batched.len(), 2);
+
+		for (row, item) in rows.iter().zip(&batched) {
+			let single = summary(&system, row).await.expect("single");
+			assert_eq!(&single, item);
+		}
+	}
+
+	#[tokio::test]
+	async fn delete_objects_deletes_multiple_keys_concurrently_and_handles_empty() {
+		use super::super::storage::ObjectStore;
+		use super::super::storage::StorageConfig;
+		use super::super::storage::log_key;
+
+		let dir = tempfile::tempdir().expect("temp storage");
+		let store = ObjectStore::new(
+			&StorageConfig::Local {
+				directory: dir.path().to_owned(),
+			},
+			"http://127.0.0.1",
+		)
+		.expect("local store");
+
+		assert_eq!(
+			delete_objects(&store, Bucket::Logs, Vec::new())
+				.await
+				.expect("empty delete"),
+			0
+		);
+
+		let org_id = uuid::Uuid::now_v7();
+		let env_id = uuid::Uuid::now_v7();
+		let mut keys = Vec::new();
+
+		for index in 0..24 {
+			let key = log_key(org_id, env_id, uuid::Uuid::now_v7());
+			store
+				.put(Bucket::Logs, &key, format!("object-{index}").into_bytes())
+				.await
+				.expect("put");
+			keys.push(key);
+		}
+
+		let deleted = delete_objects(&store, Bucket::Logs, keys.clone())
+			.await
+			.expect("concurrent delete");
+		assert_eq!(deleted, 24);
+
+		for key in &keys {
+			assert_eq!(store.get(Bucket::Logs, key).await.expect("get"), None);
+		}
 	}
 }

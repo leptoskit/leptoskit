@@ -35,6 +35,7 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
         super.init(nibName: nil, bundle: nil)
         runtime = try NativeGuestRuntime(wasm: wasm, identifier: nil, owner: self, register: register)
         runtime?.onTransaction = { [weak self] bytes in try self?.renderer?.render(try Transaction(binary: bytes)) }
+        runtime?.onSettled = { [weak self] in self?.renderer?.settleEdits() }
         runtime?.onRiveFrame = { [weak self] node, width, height, pixels in
             try self?.renderer?.presentRive(node, width: width, height: height, pixels: pixels)
         }
@@ -53,10 +54,14 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
     }
 
     public override func loadView() {
-        view = UIView()
+        view = MobilePageView()
         view.backgroundColor = .systemBackground
         let renderer = MobileWidgetRenderer(view: view)
+        renderer.answersLater = true
         renderer.onEvent = { [weak self] node, kind, text in self?.runtime?.event(node, kind, text) }
+        renderer.onKey = { [weak self] node, press, typing in
+            self?.runtime?.key(node, press, typing: typing) ?? false
+        }
         renderer.onReady = { [weak self] in self?.onReady?() }
         renderer.onCanvasChange = { [weak self] in self?.onCanvasColorChange?() }
         self.renderer = renderer
@@ -86,16 +91,28 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        // A light or dark switch lays the guest out again, which passes it on.
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: Self, _) in
+        // A light or dark switch, or another text size or weight, lays the guest out again, which passes it on.
+        let traits: [UITrait] = [
+            UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self
+        ]
+        registerForTraitChanges(traits) { (controller: Self, _) in
             controller.view.setNeedsLayout()
         }
+    }
+
+    /// How much larger than usual the person wants body text, under Text Size and Larger Text in Settings.
+    private var textScale: CGFloat {
+        let body: CGFloat = 17
+
+        return UIFontMetrics(forTextStyle: .body).scaledValue(for: body, compatibleWith: traitCollection) / body
     }
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         do {
-            try runtime?.layout(size: view.bounds.size, dark: traitCollection.userInterfaceStyle == .dark)
+            try runtime?.layout(
+                size: view.bounds.size, dark: traitCollection.userInterfaceStyle == .dark, textScale: textScale,
+                boldText: traitCollection.legibilityWeight == .bold)
         } catch { fail(error) }
     }
 
@@ -125,9 +142,11 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
         renderer?.textFieldDidEndEditing(textField)
     }
 
+    /// A press the app takes ends here, before UIKit types it or moves a cursor with it.
     public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        renderer?.handlePresses(presses)
-        super.pressesBegan(presses, with: event)
+        let left = renderer?.handlePresses(presses) ?? presses
+
+        if !left.isEmpty { super.pressesBegan(left, with: event) }
     }
 
     private func fail(_ error: Error) {
@@ -157,5 +176,7 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
             label.topAnchor.constraint(equalTo: view.topAnchor, constant: Self.errorInset.height),
             label.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -Self.errorInset.height)
         ])
+        // What VoiceOver was on is gone, so it goes to the message and says it.
+        UIAccessibility.post(notification: .screenChanged, argument: label)
     }
 }

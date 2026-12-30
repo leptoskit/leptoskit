@@ -3,6 +3,8 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use leptoskit_native::Aria;
+use leptoskit_native::Live;
 use leptoskit_native::Mutation;
 use leptoskit_native::MutationList;
 use leptoskit_native::NativeBackend;
@@ -24,6 +26,7 @@ use objc2::rc::Retained;
 use objc2::rc::Weak;
 use objc2::rc::autoreleasepool;
 use objc2::sel;
+use objc2_app_kit::NSAccessibility;
 use objc2_app_kit::NSAppearance;
 use objc2_app_kit::NSAppearanceCustomization;
 use objc2_app_kit::NSAppearanceNameAqua;
@@ -34,6 +37,7 @@ use objc2_app_kit::NSBorderType;
 use objc2_app_kit::NSButton;
 use objc2_app_kit::NSButtonType;
 use objc2_app_kit::NSColor;
+use objc2_app_kit::NSControlSize;
 use objc2_app_kit::NSFocusRingType;
 use objc2_app_kit::NSImage;
 use objc2_app_kit::NSImageScaling;
@@ -42,9 +46,12 @@ use objc2_app_kit::NSLineBreakMode;
 use objc2_app_kit::NSProgressIndicator;
 use objc2_app_kit::NSProgressIndicatorStyle;
 use objc2_app_kit::NSScrollView;
+use objc2_app_kit::NSScroller;
+use objc2_app_kit::NSScrollerStyle;
 use objc2_app_kit::NSSecureTextField;
 use objc2_app_kit::NSSlider;
 use objc2_app_kit::NSSwitch;
+use objc2_app_kit::NSText;
 use objc2_app_kit::NSTextContent;
 use objc2_app_kit::NSTextContentType;
 use objc2_app_kit::NSTextContentTypeEmailAddress;
@@ -53,13 +60,13 @@ use objc2_app_kit::NSTextContentTypePassword;
 use objc2_app_kit::NSTextContentTypeUsername;
 use objc2_app_kit::NSTextField;
 use objc2_app_kit::NSTextFieldBezelStyle;
-use objc2_app_kit::NSTextView;
+use objc2_app_kit::NSUserInterfaceLayoutDirection;
 use objc2_app_kit::NSView;
 use objc2_app_kit::NSViewBoundsDidChangeNotification;
 use objc2_app_kit::NSWindowOrderingMode;
-use objc2_app_kit::NSWritingDirection;
 use objc2_foundation::NSNotificationCenter;
 use objc2_foundation::NSPoint;
+use objc2_foundation::NSRange;
 use objc2_foundation::NSRect;
 use objc2_foundation::NSSize;
 use objc2_foundation::NSString;
@@ -69,12 +76,16 @@ use objc2_quartz_core::kCACornerCurveContinuous;
 use crate::measure::AppKitTextMeasurer;
 use crate::overlay::Hanging;
 use crate::overlay::Sheet;
+use crate::pointer::Pointer;
 use crate::pressable::content_button;
 use crate::text::attributed_string;
 use crate::text::font;
 use crate::text::ns_alignment;
 use crate::text::ns_color;
+use crate::text::ns_writing_direction;
 use crate::text::text_color;
+use crate::text_box;
+use crate::text_box::AreaTextView;
 use crate::vector::VectorLayers;
 use crate::vector::VectorView;
 use crate::views::ActionTarget;
@@ -87,6 +98,7 @@ use crate::views::PlaceholderLabel;
 use crate::views::PressButton;
 use crate::views::RadioButton;
 use crate::views::RadioMember;
+use crate::views::show_placeholder;
 
 /// A [`NativeBackend`] that renders into real AppKit views.
 ///
@@ -162,9 +174,11 @@ struct Widget {
 	name: Option<String>,
 	/// What a `Modal` or `Popover` was last told to show.
 	overlay: Option<Overlay>,
-	/// The live-region text announced for this widget, if any, so changes
-	/// post exactly one announcement.
+	/// What the widget holds while it is a live region, so that each change
+	/// is announced once.
 	announced: Option<String>,
+	/// Whether the app hides it, from everyone or from assistive technology.
+	silent: bool,
 	/// The offset a scroll view was last told to scroll to. It scrolls when
 	/// the offset changes, and not again while it holds the same one.
 	scroll_offset: Option<leptoskit_native::ScrollOffset>,
@@ -173,6 +187,11 @@ struct Widget {
 	/// The corner radius the props ask for, kept to the view's size again
 	/// on each layout.
 	corner_radius: Option<f32>,
+	/// The tooltip, hover tracking, and secondary clicks of `view`.
+	pointer: Pointer,
+	/// Whether the text needs a dark fill (`true`) or a light one, when the
+	/// app's color for it settles that.
+	dark_fill: Option<bool>,
 }
 
 impl Widget {
@@ -181,6 +200,13 @@ impl Widget {
 		if let Control::Vector(layers) = &mut self.control {
 			layers.redraw();
 		}
+	}
+
+	/// Shows the view in the theme its text can be read in, or else in the
+	/// application's.
+	fn set_theme(&self, theme: Option<&NSAppearance>) {
+		let own = self.dark_fill.map(aqua);
+		self.view.setAppearance(own.as_deref().or(theme));
 	}
 
 	/// The view children are added to.
@@ -216,6 +242,9 @@ impl Widget {
 		self.name.clone_from(&props.id);
 		self.corner_radius = props.corner_radius;
 		self.overlay.clone_from(&props.overlay);
+		self.announced = (props.aria().effective_live(self.kind) != Live::Off)
+			.then(|| props.aria().live_text.clone().unwrap_or_default());
+		self.silent = props.hidden == Some(true) || props.aria().is_hidden();
 
 		// A sheet dims the window behind it, so the backdrop a modal draws
 		// on the web has nothing to cover here.
@@ -249,6 +278,14 @@ impl Widget {
 			| Control::Sheet(_)
 			| Control::Popover(_) => return None,
 		})
+	}
+
+	/// The editor of a text field that is being typed in.
+	fn editor(&self) -> Option<Retained<NSText>> {
+		match &self.control {
+			Control::Input { field, .. } => field.currentEditor(),
+			_ => None,
+		}
 	}
 }
 
@@ -304,7 +341,7 @@ enum Control {
 	/// it while it is empty, and the delegate its edits go to.
 	Area {
 		scroll: Retained<NSScrollView>,
-		text: Retained<NSTextView>,
+		text: Retained<AreaTextView>,
 		placeholder: Retained<PlaceholderLabel>,
 		target: Retained<ActionTarget>,
 	},
@@ -524,7 +561,6 @@ impl AppKitBackend {
 			NativeKind::ScrollView => build_scroll(mtm, target()),
 		};
 
-		view.setAppearance(self.appearance.as_deref());
 		Widget {
 			id,
 			kind,
@@ -535,10 +571,41 @@ impl AppKitBackend {
 			name: None,
 			overlay: None,
 			announced: None,
+			silent: false,
 			scroll_offset: None,
 			backdrop: None,
 			corner_radius: None,
+			dark_fill: None,
+			pointer: Pointer::default(),
 		}
+	}
+
+	/// Has `VoiceOver` say a hint that has just opened. Nothing in it takes
+	/// focus, so nobody would come to its words.
+	fn say_hint(&self, id: NodeId) {
+		let hint = &self.expect_widget(id).view;
+
+		if crate::accessibility::is_hint(hint) {
+			crate::accessibility::announce(hint, &self.words(id), Live::Polite);
+		}
+	}
+
+	/// What there is to read in a widget: its own label or value, or else all
+	/// the text in it.
+	fn words(&self, id: NodeId) -> String {
+		let Some(widget) = self.widget(id).filter(|widget| !widget.silent) else {
+			return String::new();
+		};
+
+		crate::accessibility::own_words(&widget.view).unwrap_or_else(|| {
+			widget
+				.children
+				.iter()
+				.map(|child| self.words(*child))
+				.filter(|words| !words.is_empty())
+				.collect::<Vec<_>>()
+				.join(" ")
+		})
 	}
 
 	/// The widget the app gave this `id`.
@@ -561,6 +628,14 @@ impl AppKitBackend {
 				continue;
 			};
 
+			let field = overlay
+				.initial_focus
+				.as_deref()
+				.filter(|_| overlay.open)
+				.and_then(|name| self.named(name))
+				.and_then(Widget::editor);
+			let selection = field.map(|editor| editor.selectedRange());
+
 			let shown = match self.widget(id).map(|widget| &widget.control) {
 				Some(Control::Sheet(_)) => self.refresh_sheet(id, overlay.open),
 				Some(Control::Popover(_)) => self.refresh_popover(id, &overlay),
@@ -568,7 +643,8 @@ impl AppKitBackend {
 			};
 
 			if shown {
-				self.focus_inside(id, overlay.initial_focus.as_deref());
+				self.focus_overlay(id, overlay.initial_focus.as_deref(), selection);
+				self.say_hint(id);
 			}
 		}
 	}
@@ -623,25 +699,32 @@ impl AppKitBackend {
 		}
 	}
 
-	/// Moves keyboard focus to the widget named `initial` inside an overlay
-	/// that has just been shown. Without a name, AppKit picks what its
-	/// window focuses first.
-	fn focus_inside(&self, id: NodeId, initial: Option<&str>) {
-		let Some(target) = initial
-			.and_then(|name| self.named(name))
-			.and_then(Widget::key_view)
-		else {
+	/// Moves keyboard focus to the widget named `initial`, now that an
+	/// overlay has just been shown. Without a name, AppKit picks what the
+	/// overlay's window focuses first.
+	///
+	/// A popover can name a widget outside it: the field above a list of
+	/// suggestions, which goes on being typed in. AppKit may have moved
+	/// focus into the list, so the field gets it back, with the text in it
+	/// selected as it was in `selection`.
+	fn focus_overlay(&self, id: NodeId, initial: Option<&str>, selection: Option<NSRange>) {
+		let Some(named) = initial.and_then(|name| self.named(name)) else {
 			return;
 		};
-		let widget = self.expect_widget(id);
-
-		let window = match &widget.control {
+		let Some(target) = named.key_view().filter(|_| named.editor().is_none()) else {
+			return;
+		};
+		let window = match &self.expect_widget(id).control {
 			Control::Sheet(sheet) => Some(sheet.window().retain()),
-			_ => widget.view.window(),
+			_ => target.window(),
 		};
 
 		if let Some(window) = window {
 			window.makeFirstResponder(Some(target));
+		}
+
+		if let (Some(selection), Some(editor)) = (selection, named.editor()) {
+			editor.setSelectedRange(selection);
 		}
 	}
 
@@ -658,16 +741,32 @@ impl AppKitBackend {
 			else {
 				continue;
 			};
-			let visible = scroll.contentSize();
-			let mut extent = NSSize::new(visible.width, visible.height);
+			let mut content = NSSize::ZERO;
 
 			for child in &document.subviews() {
 				let frame = child.frame();
-				extent.width = extent.width.max(frame.origin.x + frame.size.width);
-				extent.height = extent.height.max(frame.origin.y + frame.size.height);
+				content.width = content.width.max(frame.origin.x + frame.size.width);
+				content.height = content.height.max(frame.origin.y + frame.size.height);
 			}
 
-			document.setFrame(NSRect::new(NSPoint::ZERO, extent));
+			let fitted = || {
+				let visible = scroll.contentSize();
+				NSSize::new(
+					content.width.max(visible.width),
+					content.height.max(visible.height),
+				)
+			};
+
+			if document.frame().size == fitted() {
+				continue;
+			}
+
+			// The bars that the content needs come up first. A document as
+			// wide as the view was without them would bring up a second one
+			// below, only for the room that the first one takes.
+			document.setFrameSize(content);
+			scroll.reflectScrolledClipView(&scroll.contentView());
+			document.setFrameSize(fitted());
 		}
 	}
 
@@ -842,6 +941,7 @@ fn pixel_aligned(x: f32, y: f32, width: f32, height: f32, measured: bool) -> NSR
 /// A non-editable, wrapping label for `Text` and `TextRun`.
 fn build_label(mtm: MainThreadMarker) -> (Retained<NSView>, Control) {
 	let label = NSTextField::wrappingLabelWithString(&NSString::new(), mtm);
+	text_box::wrap_inside_padding(&label, mtm);
 	label.setEditable(false);
 	label.setSelectable(false);
 	label.setBezeled(false);
@@ -924,7 +1024,6 @@ fn build_toggle(
 		NSButtonType::Switch
 	});
 
-	button.setAllowsMixedState(false);
 	// SAFETY: the retained target implements toggle: with an action
 	// signature.
 	unsafe {
@@ -997,7 +1096,8 @@ fn build_input(
 	kind: NativeKind,
 	target: Retained<ActionTarget>,
 ) -> (Retained<NSView>, Control) {
-	let field = if kind == NativeKind::PasswordInput {
+	let secure = kind == NativeKind::PasswordInput;
+	let field = if secure {
 		Retained::into_super(NSSecureTextField::initWithFrame(
 			NSSecureTextField::alloc(mtm),
 			NSRect::ZERO,
@@ -1006,6 +1106,7 @@ fn build_input(
 		NSTextField::textFieldWithString(&NSString::new(), mtm)
 	};
 
+	text_box::center_inside_padding(&field, secure, mtm);
 	field.setBezelStyle(NSTextFieldBezelStyle::RoundedBezel);
 	field.setUsesSingleLineMode(true);
 	field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -1030,11 +1131,9 @@ fn build_area(
 	target: Retained<ActionTarget>,
 ) -> (Retained<NSView>, Control) {
 	let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
-	scroll.setHasVerticalScroller(true);
-	scroll.setHasHorizontalScroller(false);
-	scroll.setAutohidesScrollers(true);
+	show_bars(&scroll, false);
 
-	let text = NSTextView::initWithFrame(NSTextView::alloc(mtm), NSRect::ZERO);
+	let text = AreaTextView::new(mtm);
 	text.setRichText(false);
 	text.setAllowsUndo(true);
 	text.setVerticallyResizable(true);
@@ -1097,6 +1196,22 @@ fn build_image(mtm: MainThreadMarker) -> (Retained<NSView>, Control) {
 	)
 }
 
+/// Shows bars while there is something to scroll. They refuse the keyboard:
+/// while Keyboard Navigation is on, AppKit counts them among the controls that
+/// Tab goes to.
+fn show_bars(scroll: &NSScrollView, horizontal: bool) {
+	scroll.setHasVerticalScroller(true);
+	scroll.setHasHorizontalScroller(horizontal);
+	scroll.setAutohidesScrollers(true);
+
+	for bar in [scroll.verticalScroller(), scroll.horizontalScroller()]
+		.into_iter()
+		.flatten()
+	{
+		bar.setRefusesFirstResponder(true);
+	}
+}
+
 /// A scroll view over a flipped document view, reporting its scrolling to
 /// `target`.
 fn build_scroll(
@@ -1104,9 +1219,7 @@ fn build_scroll(
 	target: Retained<ActionTarget>,
 ) -> (Retained<NSView>, Control) {
 	let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
-	scroll.setHasVerticalScroller(true);
-	scroll.setHasHorizontalScroller(true);
-	scroll.setAutohidesScrollers(true);
+	show_bars(&scroll, true);
 	scroll.setDrawsBackground(false);
 	let document = FlippedView::new(mtm);
 	scroll.setDocumentView(Some(&document));
@@ -1135,6 +1248,12 @@ fn label_view(field: &NSTextField) -> Retained<NSView> {
 fn apply_common(view: &NSView, props: &NativeProps, kind: NativeKind) {
 	view.setHidden(props.hidden.unwrap_or(false));
 	view.setAlphaValue(f64::from(props.opacity.unwrap_or(1.0).clamp(0.0, 1.0)));
+	// Sliders, progress bars, and switches fill from the side a line starts.
+	view.setUserInterfaceLayoutDirection(if props.is_rtl() {
+		NSUserInterfaceLayoutDirection::RightToLeft
+	} else {
+		NSUserInterfaceLayoutDirection::LeftToRight
+	});
 	crate::accessibility::apply(view, props, kind);
 	let Some(layer) = view.layer() else {
 		return;
@@ -1184,6 +1303,63 @@ fn sync_corners(view: &NSView, kind: NativeKind, requested: Option<f32>) {
 	layer.setCornerCurve(curve);
 }
 
+/// The light or the dark appearance `AppKit` supplies.
+fn aqua(dark: bool) -> Retained<NSAppearance> {
+	// SAFETY: AppKit exports immutable appearance-name strings.
+	let name = unsafe {
+		if dark {
+			NSAppearanceNameDarkAqua
+		} else {
+			NSAppearanceNameAqua
+		}
+	};
+
+	NSAppearance::appearanceNamed(name).expect("AppKit supplies Aqua appearances")
+}
+
+/// Whether a control's text needs a dark fill (`true`) or a light one.
+///
+/// `AppKit` picks the fill of a field and a button, and the color of a
+/// selection, to suit its own text. An application's color goes with its page
+/// instead: white text on a dark page cannot be read on the light theme's
+/// white field. A color that shows on either fill gives `None`.
+fn dark_fill(kind: NativeKind, props: &NativeProps) -> Option<bool> {
+	if !matches!(
+		kind,
+		NativeKind::TextInput
+			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
+			| NativeKind::TextArea
+			| NativeKind::Button
+	) {
+		return None;
+	}
+
+	let color = props.color?;
+	let linear = |channel: u8| {
+		let value = f64::from(channel) / 255.0;
+
+		if value <= 0.040_45 {
+			value / 12.92
+		} else {
+			((value + 0.055) / 1.055).powf(2.4)
+		}
+	};
+	let luminance = 0.2126 * linear(color.red())
+		+ 0.7152 * linear(color.green())
+		+ 0.0722 * linear(color.blue());
+
+	// Where the contrast with the light theme's white field, and with the
+	// dark one's #1e1e1e, falls under 2 to 1.
+	if luminance > 0.475 {
+		Some(true)
+	} else if luminance < 0.076 {
+		Some(false)
+	} else {
+		None
+	}
+}
+
 /// How strongly a placeholder shows its field's text color.
 const PLACEHOLDER_OPACITY: f64 = 0.45;
 
@@ -1200,15 +1376,17 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 				props.text_style(),
 				&text_color(props.color),
 			));
+			text_box::set_insets(label, props.content_insets);
 		}
 		Control::Switch { switch, target } => {
-			target.sync_props(props);
+			let _ = target.sync_props(props);
 			switch.setState(isize::from(props.checked.unwrap_or(false)));
 			switch.setEnabled(enabled);
 		}
 		Control::Toggle { button, target, .. } => {
-			target.sync_props(props);
-			button.setState(isize::from(props.checked.unwrap_or(false)));
+			let _ = target.sync_props(props);
+			button.setAllowsMixedState(props.indeterminate());
+			button.setState(target.choice());
 			button.setTitle(&NSString::from_str(
 				props.text.as_deref().unwrap_or_default(),
 			));
@@ -1216,13 +1394,21 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			button.setEnabled(enabled);
 		}
 		Control::Slider { slider, target } => {
-			target.sync_props(props);
+			let _ = target.sync_props(props);
 			let state = props.slider.unwrap_or_default();
 			slider.setMinValue(state.min());
 			slider.setMaxValue(state.max());
 			slider.setDoubleValue(state.value());
 			slider.setAltIncrementValue(state.step().unwrap_or((state.max() - state.min()) / 10.0));
 			slider.setEnabled(enabled);
+			// Without words `VoiceOver` says how far along the slider is, "25%"
+			// for 3 of 1 to 9.
+			let words = props
+				.aria()
+				.value_text
+				.as_deref()
+				.map_or_else(|| state.value().to_string(), str::to_owned);
+			slider.setAccessibilityValueDescription(Some(&NSString::from_str(&words)));
 		}
 		Control::Progress {
 			indicator,
@@ -1266,7 +1452,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			button.setEnabled(enabled);
 		}
 		Control::Input { field, target } => {
-			target.sync_props(props);
+			let written = target.sync_props(props);
 			let custom = props.is_custom_drawn();
 			field.setBezeled(!custom);
 			field.setDrawsBackground(!custom);
@@ -1275,10 +1461,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			field.setFont(Some(&font(props.text_style())));
 			field.setTextColor(props.color.map(ns_color).as_deref());
 			field.setAlignment(ns_alignment(props.text_style()));
-			field.setBaseWritingDirection(match props.text_style().direction {
-				leptoskit_yoga::Direction::Ltr => NSWritingDirection::LeftToRight,
-				leptoskit_yoga::Direction::Rtl => NSWritingDirection::RightToLeft,
-			});
+			field.setBaseWritingDirection(ns_writing_direction(props.text_style().direction));
 
 			// A placeholder is the text color, faded; without a text color it
 			// is the system's secondary label color, which adapts to the
@@ -1295,19 +1478,14 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 				attributed_string(placeholder, props.text_style(), &placeholder_color)
 			});
 			field.setPlaceholderAttributedString(placeholder.as_deref());
+			text_box::set_insets(field, props.content_insets);
 			field.setContentType(content_type(props.text_content()));
 			// A read-only field refuses edits but stays selectable, so its
 			// value can still be selected and copied.
 			field.setEditable(props.read_only != Some(true));
 			field.setSelectable(true);
-			let value = props
-				.value
-				.as_deref()
-				.or(props.text.as_deref())
-				.unwrap_or_default();
-			// Rewriting an unchanged value would move the caret while typing.
-			if field.stringValue().to_string() != value {
-				field.setStringValue(&NSString::from_str(value));
+			if let Some(value) = written {
+				text_box::write_field(field, &value);
 			}
 
 			field.setEnabled(enabled);
@@ -1337,13 +1515,13 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 /// placeholder label drawn over the empty view.
 fn apply_area(
 	scroll: &NSScrollView,
-	text: &NSTextView,
+	text: &AreaTextView,
 	placeholder: &PlaceholderLabel,
 	target: &ActionTarget,
 	props: &NativeProps,
 	enabled: bool,
 ) {
-	target.sync_props(props);
+	let written = target.sync_props(props);
 	let custom = props.is_custom_drawn();
 	scroll.setBorderType(if custom {
 		NSBorderType::NoBorder
@@ -1358,10 +1536,7 @@ fn apply_area(
 	text.setFont(Some(&font));
 	text.setTextColor(Some(&text_color(props.color)));
 	text.setAlignment(ns_alignment(props.text_style()));
-	text.setBaseWritingDirection(match props.text_style().direction {
-		leptoskit_yoga::Direction::Ltr => NSWritingDirection::LeftToRight,
-		leptoskit_yoga::Direction::Rtl => NSWritingDirection::RightToLeft,
-	});
+	text.setBaseWritingDirection(ns_writing_direction(props.text_style().direction));
 
 	// A read-only or disabled view refuses edits; only a disabled
 	// one also refuses selection.
@@ -1372,14 +1547,8 @@ fn apply_area(
 	text.setAutomaticSpellingCorrectionEnabled(corrects);
 	text.setContinuousSpellCheckingEnabled(corrects);
 
-	let value = props
-		.value
-		.as_deref()
-		.or(props.text.as_deref())
-		.unwrap_or_default();
-	// Rewriting an unchanged value would move the caret while typing.
-	if text.string().to_string() != value {
-		text.setString(&NSString::from_str(value));
+	if let Some(value) = written {
+		text_box::write_area(text, &value);
 	}
 
 	// A text view has no placeholder, so a label over it stands in
@@ -1395,12 +1564,17 @@ fn apply_area(
 		props.text_style(),
 		&placeholder_color,
 	));
+	text.setAccessibilityPlaceholderValue(
+		props
+			.placeholder
+			.as_deref()
+			.map(NSString::from_str)
+			.as_deref(),
+	);
 	placeholder.sizeToFit();
-	// The text starts after the container's inset and its line
-	// fragment padding; the placeholder sits where the text would.
-	let inset = text.textContainerInset();
-	placeholder.setFrameOrigin(NSPoint::new(inset.width + 3.0, inset.height));
-	placeholder.setHidden(!value.is_empty() || props.placeholder.is_none());
+	// The placeholder sits where the text would.
+	placeholder.setFrameOrigin(text.set_insets(props.content_insets));
+	show_placeholder(text);
 }
 
 /// Loads an image from a `source`: an `asset://` file in the bundle's
@@ -1430,30 +1604,99 @@ fn load_image(source: &str) -> Option<Retained<NSImage>> {
 }
 
 impl AppKitBackend {
+	/// Has a screen reader say the alerts that came with a batch, once they are
+	/// in place.
+	fn say_new_alerts(&self, mutations: &MutationList) {
+		let absent = Aria::default();
+
+		for mutation in mutations.mutations() {
+			if let Mutation::Create { id, kind, props } = mutation
+				&& let Some((text, live)) = props.aria().news(&absent, *kind)
+				&& let Some(widget) = self.widget(*id)
+			{
+				crate::accessibility::announce(&widget.view, text, live);
+			}
+		}
+	}
+
+	/// Has the Tab key visit the views that came with a batch.
+	///
+	/// AppKit works out where Tab goes as a window opens, and leaves out every
+	/// view that comes later. Asked again, it does so at the next press.
+	fn refresh_tab_order(&self, mutations: &MutationList) {
+		let parents = mutations
+			.mutations()
+			.iter()
+			.filter_map(|mutation| match mutation {
+				Mutation::InsertChild { parent, .. } => self.widget(*parent),
+				_ => None,
+			});
+
+		for window in parents.filter_map(|parent| parent.view.window()) {
+			window.recalculateKeyViewLoop();
+		}
+	}
+
 	/// Moves keyboard focus to the widget the batch asks to focus, once its
 	/// views are in place.
 	///
 	/// A control that takes key focus becomes the window's first responder.
 	/// macOS gives buttons, switches and sliders key focus only while
 	/// Keyboard Navigation is on in System Settings, and never gives it to
-	/// text or containers, so those requests leave focus where it was.
+	/// text or containers, so those requests leave focus where it was. A
+	/// screen reader says the text instead.
 	/// Events stay held back as for the rest of the batch.
 	fn focus_requested(&self, mutations: &MutationList) {
-		let Some(target) = mutations
-			.focus_target()
-			.and_then(|id| self.widget(id))
-			.and_then(Widget::key_view)
-		else {
+		let Some(id) = mutations.focus_target() else {
+			return;
+		};
+		let Some(widget) = self.widget(id) else {
 			return;
 		};
 
-		if let Some(window) = target.window() {
-			window.makeFirstResponder(Some(target));
+		if let Some(target) = widget.key_view() {
+			if let Some(window) = target.window() {
+				window.makeFirstResponder(Some(target));
+			}
+
+			return;
+		}
+
+		let words = mutations
+			.mutations()
+			.iter()
+			.rev()
+			.find_map(|mutation| match mutation {
+				Mutation::Create {
+					id: named, props, ..
+				}
+				| Mutation::UpdateProps { id: named, props }
+					if *named == id =>
+				{
+					Some(props.spoken_text())
+				}
+				_ => None,
+			});
+
+		if let Some(words) = words.flatten() {
+			crate::accessibility::announce(&widget.view, words, Live::Polite);
 		}
 	}
 }
 
 impl NativeBackend for AppKitBackend {
+	fn scroll_bar_width(&self) -> f32 {
+		if NSScroller::preferredScrollerStyle(self.mtm) != NSScrollerStyle::Legacy {
+			return 0.0;
+		}
+
+		NSScroller::scrollerWidthForControlSize_scrollerStyle(
+			NSControlSize::Regular,
+			NSScrollerStyle::Legacy,
+			self.mtm,
+		) as f32
+	}
+
 	fn presents_overlays(&self) -> bool {
 		true
 	}
@@ -1511,28 +1754,18 @@ impl NativeBackend for AppKitBackend {
 
 	fn set_dark_mode(&mut self, dark: bool) {
 		let _events = self.sink.suppress();
-		// SAFETY: AppKit exports immutable appearance-name strings.
-		let name = unsafe {
-			if dark {
-				NSAppearanceNameDarkAqua
-			} else {
-				NSAppearanceNameAqua
-			}
-		};
+		let appearance = aqua(dark);
 
 		if self
 			.appearance
 			.as_ref()
-			.is_some_and(|current| current.name().isEqualToString(name))
+			.is_some_and(|current| current.name().isEqualToString(&appearance.name()))
 		{
 			return;
 		}
 
-		let appearance =
-			NSAppearance::appearanceNamed(name).expect("AppKit supplies Aqua appearances");
-
 		for widget in self.widgets.iter().flatten() {
-			widget.view.setAppearance(Some(&appearance));
+			widget.set_theme(Some(&appearance));
 		}
 
 		self.appearance = Some(appearance);
@@ -1574,7 +1807,9 @@ impl NativeBackend for AppKitBackend {
 			self.refresh_radios();
 			self.refresh_animations();
 			self.refresh_overlays();
+			self.refresh_tab_order(mutations);
 			self.focus_requested(mutations);
+			self.say_new_alerts(mutations);
 		});
 	}
 
@@ -1582,7 +1817,12 @@ impl NativeBackend for AppKitBackend {
 		let mut widget = self.build(id, kind);
 		apply_common(&widget.view, props, widget.kind);
 		widget.sync_backdrop(props);
+		widget
+			.pointer
+			.sync(self.mtm, &widget.view, id, &self.sink, props);
 		apply_control(&mut widget.control, props);
+		widget.dark_fill = dark_fill(kind, props);
+		widget.set_theme(self.appearance.as_deref());
 		widget.remember(props);
 
 		if self.widgets.len() <= id.index() {
@@ -1604,23 +1844,30 @@ impl NativeBackend for AppKitBackend {
 	}
 
 	fn update_props(&mut self, id: NodeId, props: &NativeProps) {
+		let mtm = self.mtm;
+		let sink = Rc::clone(&self.sink);
 		let widget = self.expect_widget_mut(id);
 		apply_common(&widget.view, props, widget.kind);
 		widget.sync_backdrop(props);
+		widget.pointer.sync(mtm, &widget.view, id, &sink, props);
 		apply_control(&mut widget.control, props);
+		let dark_fill = dark_fill(widget.kind, props);
+		let refilled = widget.dark_fill != dark_fill;
+		widget.dark_fill = dark_fill;
+		let before = Aria {
+			live: widget.announced.is_some().then_some(Live::Polite),
+			live_text: widget.announced.take(),
+			..Aria::default()
+		};
+
+		if let Some((text, live)) = props.aria().news(&before, widget.kind) {
+			crate::accessibility::announce(&widget.view, text, live);
+		}
+
 		widget.remember(props);
-		let live = props.aria().effective_live(widget.kind);
-		let announced = (live != leptoskit_native::Live::Off)
-			.then(|| props.aria().live_text.clone())
-			.flatten()
-			.filter(|text| !text.is_empty());
 
-		if announced != widget.announced {
-			if let Some(text) = &announced {
-				crate::accessibility::announce(&widget.view, text, live);
-			}
-
-			widget.announced = announced;
+		if refilled {
+			self.expect_widget(id).set_theme(self.appearance.as_deref());
 		}
 
 		self.note_scroll_offset(id, props);
@@ -1712,12 +1959,13 @@ impl NativeBackend for AppKitBackend {
 	}
 
 	fn delete(&mut self, id: NodeId) {
-		let Some(widget) = self.widgets.get_mut(id.index()).and_then(Option::take) else {
+		let Some(mut widget) = self.widgets.get_mut(id.index()).and_then(Option::take) else {
 			panic!("mutation deletes {id:?}, which the AppKit backend does not hold");
 		};
 		// The renderer detaches before deleting; this only guards against a
 		// view outliving its node inside a still-live parent.
 		deactivate_control(&widget.control);
+		widget.pointer.stop(&widget.view);
 
 		if widget.is_overlay() {
 			self.overlays.retain(|&existing| existing != id);

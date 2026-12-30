@@ -2,12 +2,12 @@
 source: crates/leptoskit_cli/src/cloud/tests.rs
 expression: help
 ---
-Lists the members of an organization
+Lists the members of an organization, with their roles: the one named, or else the selected one (`--org`, or `[cloud].organization` in `leptoskit.toml`)
 
-Usage: members [OPTIONS] <ORGANIZATION>
+Usage: members [OPTIONS] [ORGANIZATION]
 
 Arguments:
-  <ORGANIZATION>
+  [ORGANIZATION]
           
 
 Options:

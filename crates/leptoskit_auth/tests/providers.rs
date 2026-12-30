@@ -275,9 +275,7 @@ async fn confirm_address(app: &App, browser: &mut Browser, address: &str) {
 		.mailbox
 		.latest_to(address)
 		.unwrap()
-		.subject
-		.rsplit(' ')
-		.next()
+		.code()
 		.unwrap()
 		.to_owned();
 	let confirmed = browser
@@ -305,9 +303,7 @@ async fn email_sign_in(app: &App, browser: &mut Browser, address: &str) {
 		.mailbox
 		.latest_to(address)
 		.unwrap()
-		.subject
-		.rsplit(' ')
-		.next()
+		.code()
 		.unwrap()
 		.to_owned();
 	let response = browser
@@ -764,6 +760,7 @@ async fn google_github_microsoft_and_apple_each_work_their_own_way() {
 		.unwrap();
 	assert_eq!(identity.subject, "42");
 	assert_eq!(identity.name.as_deref(), Some("linus"));
+
 	assert_eq!(identity.email.as_deref(), Some("linus@example.com"));
 	assert!(!identity.email_verified);
 
@@ -1461,6 +1458,7 @@ async fn a_maximum_age_stripped_from_the_authorization_page_still_holds() {
 				ProviderOutcome::Failed("provider".into()),
 				"{auth_time:?}"
 			);
+
 			assert!(!browser.signed_in(), "{auth_time:?}");
 		}
 
@@ -1608,6 +1606,7 @@ async fn a_second_factor_keeps_when_the_person_signed_in_at_the_provider() {
 		);
 		let me = session_of(&laptop, &app).await;
 		assert!(me.mfa_at.is_some());
+
 		assert_eq!(me.authenticated_at.timestamp(), auth_time);
 		assert!(!me.authenticated_within(FRESH));
 	}

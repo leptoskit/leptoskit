@@ -587,6 +587,60 @@ pub fn wasm_in_messages(messages: impl BufRead, manifest: &Path) -> Result<Optio
 	Ok(wasm)
 }
 
+const WASM_RELEASE_PANIC_ENV: &str = "CARGO_PROFILE_RELEASE_PANIC";
+const WASM_RELEASE_STRIP_ENV: &str = "CARGO_PROFILE_RELEASE_STRIP";
+const WASM_RELEASE_BUILD_OVERRIDE_STRIP_ENV: &str = "CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP";
+
+/// A `cargo build --package <package> --lib --target wasm32-unknown-unknown`
+/// command carrying `options`.
+///
+/// For default release Wasm builds (`Optimize::Fast`, where `options.release`
+/// is set and no custom `--profile` overrides `release`), this passes
+/// `CARGO_PROFILE_RELEASE_PANIC=abort` and `CARGO_PROFILE_RELEASE_STRIP=symbols`
+/// when the caller and ambient environment did not already set them — cutting
+/// Wasm size without paying fat-LTO compile times or requiring manifest edits.
+/// When injecting `strip = "symbols"`, it also sets
+/// `CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=none` (unless overridden) so
+/// host proc-macros stay loadable on macOS 27 (`rust-lang/rust#157750`).
+#[must_use]
+pub fn wasm_build_command(root: &Path, package: &str, options: &CargoOptions) -> Command {
+	wasm_build_command_with_env(root, package, options, |name| {
+		std::env::var_os(name).is_some()
+	})
+}
+
+fn wasm_build_command_with_env(
+	root: &Path,
+	package: &str,
+	options: &CargoOptions,
+	mut env_is_set: impl FnMut(&str) -> bool,
+) -> Command {
+	let mut command = cargo_build_command(root, package, options);
+	command
+		.arg("--lib")
+		.arg("--target")
+		.arg(WASM_TARGET)
+		.arg("--message-format=json-render-diagnostics");
+
+	if options.release && options.profile.is_none() {
+		let mut is_unset = |key: &str| !options.env.contains_key(key) && !env_is_set(key);
+
+		if is_unset(WASM_RELEASE_PANIC_ENV) {
+			command.env(WASM_RELEASE_PANIC_ENV, "abort");
+		}
+
+		if is_unset(WASM_RELEASE_STRIP_ENV) {
+			command.env(WASM_RELEASE_STRIP_ENV, "symbols");
+
+			if is_unset(WASM_RELEASE_BUILD_OVERRIDE_STRIP_ENV) {
+				command.env(WASM_RELEASE_BUILD_OVERRIDE_STRIP_ENV, "none");
+			}
+		}
+	}
+
+	command
+}
+
 /// Compiles the client crate to wasm. Pure: runs cargo, returns the artifact.
 ///
 /// Only the library is built (`--lib`), so a package that is both the server
@@ -597,11 +651,7 @@ pub fn wasm_in_messages(messages: impl BufRead, manifest: &Path) -> Result<Optio
 /// and any target directory resolve exactly. Diagnostics reach the terminal
 /// through the same stream; see [`wasm_in_messages`].
 pub fn compile_wasm(root: &Path, client: &ClientInfo, options: &CargoOptions) -> Result<PathBuf> {
-	let mut child = cargo_build_command(root, &client.name, options)
-		.arg("--lib")
-		.arg("--target")
-		.arg(WASM_TARGET)
-		.arg("--message-format=json-render-diagnostics")
+	let mut child = wasm_build_command(root, &client.name, options)
 		.stdout(Stdio::piped())
 		.spawn()
 		.context("could not run cargo for the wasm build")?;
@@ -902,9 +952,11 @@ pub fn optimize_with(wasm_path: &Path, converge: bool) -> Result<()> {
 		.arg("--strip-debug")
 		.arg("--strip-producers")
 		.arg("--low-memory-unused");
+
 	if converge {
 		command.arg("--converge");
 	}
+
 	let status = command
 		.arg(wasm_path)
 		.arg("-o")
@@ -1115,6 +1167,7 @@ pub fn optimize_guest_cached(wasm_path: &Path, target_dir: &Path) -> Result<bool
 	{
 		std::fs::write(wasm_path, &bytes)
 			.with_context(|| format!("could not write cached guest {}", wasm_path.display()))?;
+
 		return Ok(true);
 	}
 
@@ -1785,6 +1838,7 @@ mod tests {
 		custom.extend_from_slice(&[1, 2, 3, 4]);
 		module.push(0);
 		module.push(custom.len() as u8);
+
 		module.extend_from_slice(&custom);
 
 		let stripped = strip_guest_metadata_bytes(&module).expect("strip succeeds");
@@ -1906,5 +1960,126 @@ mod tests {
 			mismatch_message_for(&Path::new(".").join("Cargo.lock"), &["0.2.130".to_owned()]);
 		assert!(dotted.contains("Cargo.lock"), "{dotted}");
 		assert!(!dotted.contains("--manifest-path"), "{dotted}");
+	}
+
+	fn command_envs(command: &Command) -> BTreeMap<String, Option<String>> {
+		command
+			.get_envs()
+			.map(|(key, value)| {
+				(
+					key.to_string_lossy().into_owned(),
+					value.map(|val| val.to_string_lossy().into_owned()),
+				)
+			})
+			.collect()
+	}
+
+	#[test]
+	fn default_release_wasm_builds_apply_abort_and_strip_env_defaults() {
+		let options = CargoOptions {
+			release: true,
+			..CargoOptions::default()
+		};
+		let command = wasm_build_command_with_env(Path::new("."), "app", &options, |_| false);
+		let envs = command_envs(&command);
+		assert_eq!(
+			envs.get(WASM_RELEASE_PANIC_ENV).and_then(Option::as_deref),
+			Some("abort")
+		);
+		assert_eq!(
+			envs.get(WASM_RELEASE_STRIP_ENV).and_then(Option::as_deref),
+			Some("symbols")
+		);
+		assert_eq!(
+			envs.get(WASM_RELEASE_BUILD_OVERRIDE_STRIP_ENV)
+				.and_then(Option::as_deref),
+			Some("none")
+		);
+
+		// Host builds share `cargo_build_command` and must not inherit Wasm
+		// panic/strip overrides.
+		let host = cargo_build_command(Path::new("."), "server", &options);
+		let host_envs = command_envs(&host);
+		assert!(!host_envs.contains_key(WASM_RELEASE_PANIC_ENV));
+		assert!(!host_envs.contains_key(WASM_RELEASE_STRIP_ENV));
+		assert!(!host_envs.contains_key(WASM_RELEASE_BUILD_OVERRIDE_STRIP_ENV));
+	}
+
+	#[test]
+	fn default_release_wasm_env_defaults_respect_user_and_plugin_overrides() {
+		let mut options = CargoOptions {
+			release: true,
+			..CargoOptions::default()
+		};
+		options
+			.env
+			.insert(WASM_RELEASE_PANIC_ENV.to_owned(), "unwind".to_owned());
+		let command = wasm_build_command_with_env(Path::new("."), "app", &options, |key| {
+			key == WASM_RELEASE_STRIP_ENV
+		});
+		let envs = command_envs(&command);
+		assert_eq!(
+			envs.get(WASM_RELEASE_PANIC_ENV).and_then(Option::as_deref),
+			Some("unwind")
+		);
+		assert!(!envs.contains_key(WASM_RELEASE_STRIP_ENV));
+		assert!(!envs.contains_key(WASM_RELEASE_BUILD_OVERRIDE_STRIP_ENV));
+
+		let ambient_override = wasm_build_command_with_env(
+			Path::new("."),
+			"app",
+			&CargoOptions {
+				release: true,
+				..CargoOptions::default()
+			},
+			|key| key == WASM_RELEASE_PANIC_ENV || key == WASM_RELEASE_BUILD_OVERRIDE_STRIP_ENV,
+		);
+		let ambient_envs = command_envs(&ambient_override);
+		assert!(!ambient_envs.contains_key(WASM_RELEASE_PANIC_ENV));
+		assert_eq!(
+			ambient_envs
+				.get(WASM_RELEASE_STRIP_ENV)
+				.and_then(Option::as_deref),
+			Some("symbols")
+		);
+		assert!(!ambient_envs.contains_key(WASM_RELEASE_BUILD_OVERRIDE_STRIP_ENV));
+	}
+
+	#[test]
+	fn dev_and_custom_profile_wasm_builds_do_not_inject_release_env_defaults() {
+		for options in [
+			CargoOptions::default(),
+			CargoOptions::default().with_dev_profile(),
+			CargoOptions {
+				release: true,
+				..CargoOptions::default()
+			}
+			.with_profile(SMALLEST_PROFILE, smallest_profile_config()),
+			CargoOptions {
+				release: true,
+				..CargoOptions::default()
+			}
+			.with_profile(GUEST_PROFILE, guest_profile_config()),
+			CargoOptions {
+				release: true,
+				..CargoOptions::default()
+			}
+			.with_profile("release", Vec::new()),
+		] {
+			let command = wasm_build_command_with_env(Path::new("."), "app", &options, |_| false);
+			let envs = command_envs(&command);
+			assert!(
+				!envs.contains_key(WASM_RELEASE_PANIC_ENV),
+				"unexpected panic override for {options:?}"
+			);
+			assert!(
+				!envs.contains_key(WASM_RELEASE_STRIP_ENV),
+				"unexpected strip override for {options:?}"
+			);
+			assert!(
+				!envs.contains_key(WASM_RELEASE_BUILD_OVERRIDE_STRIP_ENV),
+				"unexpected build-override strip for {options:?}"
+			);
+		}
 	}
 }

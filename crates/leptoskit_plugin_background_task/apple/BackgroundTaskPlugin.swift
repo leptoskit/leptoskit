@@ -25,6 +25,7 @@ public final class BackgroundTaskPlugin: NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard let method = Method(rawValue: method) else { throw PluginError.unavailable }
 
         switch method {

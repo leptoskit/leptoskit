@@ -713,6 +713,16 @@ impl Store {
 		Ok(())
 	}
 
+	/// The hour up to `at`, with the minute that is under way.
+	///
+	/// A range leaves out what starts at its end. In the first second of a
+	/// minute that would be the minute itself, so this one ends a second later.
+	pub fn last_hour(&self, project: &str, at: u64) -> Result<Fleet> {
+		self.fleet(project, at.saturating_sub(3600), at + 1)
+	}
+
+	/// The windows that start in a range of at most a day, from `from` up to
+	/// but not at `to`.
 	pub fn fleet(&self, project: &str, from: u64, to: u64) -> Result<Fleet> {
 		ensure!(to >= from && to - from <= 86400, "analytics_range_limit");
 		let from = from.max(now().saturating_sub(RETENTION));

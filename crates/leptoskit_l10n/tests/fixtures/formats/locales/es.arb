@@ -1,0 +1,15 @@
+{
+	"@@locale": "es",
+	"number": "{n, number}",
+	"euros": "{n, number, ::currency/EUR}",
+	"dollars": "{n, number, ::currency/USD unit-width-narrow}",
+	"yen": "{n, number, ::currency/JPY}",
+	"percent": "{n, number, percent}",
+	"short": "{n, number, ::compact-short}",
+	"long": "{n, number, ::compact-long}",
+	"day": "{when, date}",
+	"fullDay": "{when, date, full}",
+	"shortDay": "{when, date, ::yMMMEd}",
+	"clock": "{when, time, short}",
+	"moment": "{when, date, ::yMMMMdjm}"
+}

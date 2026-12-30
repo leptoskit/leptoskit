@@ -155,7 +155,7 @@ fn request() -> RequestInfo {
 async fn sign_in(app: &App, address: &str) -> SignedIn {
 	app.auth.send_email_code(address, &request()).await.unwrap();
 	let mail = app.mailbox.latest_to(address).unwrap();
-	let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+	let code = mail.code().unwrap().to_owned();
 	app.auth
 		.verify_email_code(address, &code, &request())
 		.await
@@ -309,9 +309,7 @@ impl Browser {
 			.mailbox
 			.latest_to(address)
 			.unwrap()
-			.subject
-			.rsplit(' ')
-			.next()
+			.code()
 			.unwrap()
 			.to_owned();
 		let verified = self
@@ -838,6 +836,7 @@ async fn a_test_sign_in_says_how_it_went_and_signs_no_one_in() {
 		assert!(test.domain_verified);
 		assert_eq!(test.subject.as_deref(), Some("okta-bob"));
 		assert!(!test.mfa);
+
 		assert_eq!(
 			test.claims,
 			["email", "email_verified", "groups", "name"],
@@ -1283,9 +1282,7 @@ async fn the_routes_set_it_up_and_find_it() {
 			.mailbox
 			.latest_to("ada@acme.com")
 			.unwrap()
-			.subject
-			.rsplit(' ')
-			.next()
+			.code()
 			.unwrap()
 			.to_owned();
 		let verified = browser
@@ -1569,6 +1566,7 @@ mod saml {
 			let root = document.root_element();
 			assert_eq!(root.tag_name().name(), "AuthnRequest");
 			assert_eq!(root.attribute("Destination"), Some(SSO_URL));
+
 			assert_eq!(
 				root.attribute("AssertionConsumerServiceURL"),
 				Some(format!("{ORIGIN}/auth/callback/{provider}").as_str())
@@ -2590,6 +2588,7 @@ mod saml {
 		assert_eq!(test.error, None, "{:?}", posted.saml_response);
 		assert_eq!(test.email, Some(Email::parse("carol@acme.com").unwrap()));
 		assert_eq!(test.subject.as_deref(), Some("carol@acme.com"));
+
 		assert!(test.domain_verified);
 
 		// On, Carol signs in, and joins Acme.

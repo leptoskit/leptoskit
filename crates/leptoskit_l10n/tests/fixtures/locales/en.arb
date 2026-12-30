@@ -48,6 +48,33 @@
 	"cartHeading": "{count, plural, one {Item} other {Items}}",
 	"merged": "{n, plural, =0 {none} =2 {none} =1 {just one} one {just one} other {# of them}}",
 	"sameAsOther": "{n, plural, =1 {# left} other {# left}}",
+	"place": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place",
+	"guests": "{count, plural, offset:1 =0 {Nobody comes} =1 {{host} comes} one {{host} and # other come} other {{host} and # others come}}",
+	"sent": "{count, plural, one {# message sent} other {# messages sent}}",
+	"balance": "Balance: {amount}",
+	"@balance": {
+		"placeholders": {
+			"amount": {
+				"type": "double",
+				"format": "simpleCurrency",
+				"optionalParameters": { "name": "EUR", "decimalDigits": 2 }
+			}
+		}
+	},
+	"posted": "Posted {when} by {author}",
+	"@posted": {
+		"placeholders": {
+			"when": { "type": "DateTime", "format": "yMMMd" },
+			"author": {}
+		}
+	},
+	"logged": "{when} {level}",
+	"@logged": {
+		"placeholders": {
+			"when": { "type": "DateTime", "format": "yyyy-MM-dd HH:mm:ss", "isCustomDateFormat": true }
+		}
+	},
+	"visits": "{count, number} visits, {count, plural, one {# today} other {# today}}, code {count}",
 	"@@last_modified": "2026-10-25T00:00:00Z"
 }
 

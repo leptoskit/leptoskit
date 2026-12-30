@@ -6,7 +6,10 @@ use std::time::Duration;
 use leptoskit_cloud::notifications;
 use leptoskit_cloud::workers;
 use leptoskit_cloud::workers::Assignment;
+use leptoskit_cloud::workers::BuiltImage;
 use leptoskit_cloud::workers::Finished;
+use leptoskit_cloud::workers::ImageBlob;
+use leptoskit_cloud::workers::ImageUpload;
 use leptoskit_cloud::workers::JobOutcome;
 use leptoskit_cloud::workers::PairedWorker;
 use leptoskit_cloud::workers::Renewed;
@@ -327,8 +330,54 @@ impl Control {
 			&workers::Claim {
 				wait_seconds: Some(wait_seconds),
 				max_in_flight: max_in_flight.filter(|&limit| limit > 1),
+				image_uploads: true,
 			},
 			Duration::from_secs(u64::from(wait_seconds)),
+		)
+		.await
+	}
+
+	/// Asks where to put `blobs`, the layers of the image `job` built.
+	///
+	/// # Errors
+	///
+	/// [`CallError`]; `job_not_held` for an attempt whose lease ran out.
+	pub async fn begin_image_upload(
+		&self,
+		job: Uuid,
+		attempt: u32,
+		blobs: Vec<ImageBlob>,
+	) -> Result<Vec<ImageUpload>, CallError> {
+		self.call(
+			&workers::BeginImageUpload {
+				job,
+				attempt,
+				blobs,
+			},
+			Duration::ZERO,
+		)
+		.await
+	}
+
+	/// Has the image `manifest` describes stored, once its layers are.
+	///
+	/// # Errors
+	///
+	/// [`CallError`]; `image_upload_missing` while a layer hasn't arrived.
+	pub async fn complete_image_upload(
+		&self,
+		job: Uuid,
+		attempt: u32,
+		manifest: String,
+	) -> Result<BuiltImage, CallError> {
+		self.call(
+			&workers::CompleteImageUpload {
+				job,
+				attempt,
+				manifest,
+			},
+			// The control plane asks its store about every layer first.
+			Duration::from_secs(30),
 		)
 		.await
 	}

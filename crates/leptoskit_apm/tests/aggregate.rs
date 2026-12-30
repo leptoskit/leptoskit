@@ -64,6 +64,7 @@ fn fixed_histograms_expire_and_handle_clock_steps() {
 	assert_eq!(analytics.snapshot().series[0].windows.len(), 2);
 	NOW.store(100, Ordering::Relaxed); // Clock cannot reopen old windows.
 	analytics.record(key.clone(), 50.0, None);
+
 	assert_eq!(analytics.snapshot().observed_unix_seconds, 180);
 	NOW.store(240, Ordering::Relaxed);
 	assert_eq!(
@@ -180,6 +181,7 @@ fn invalid_records_and_correlations_are_bounded_and_validated() {
 			.contains("private@")
 	);
 	NOW.store(1200, Ordering::Relaxed);
+
 	assert!(analytics.snapshot().recent.is_empty());
 }
 
@@ -199,5 +201,128 @@ fn context_deserialization_enforces_w3c_version_zero() {
 	] {
 		assert!(TraceContext::parse(value).is_none());
 		assert!(serde_json::from_value::<TraceContext>(serde_json::json!(value)).is_err());
+	}
+}
+
+#[test]
+fn snapshot_omits_network_field_until_network_event_is_recorded() {
+	let (_clock, analytics) = collector(Limits::default());
+	let initial = analytics.snapshot();
+	assert!(initial.network.is_none());
+
+	let initial_json = serde_json::to_value(&initial).unwrap();
+	assert!(initial_json.get("network").is_none());
+
+	let round_tripped: Snapshot = serde_json::from_value(initial_json).unwrap();
+	assert!(round_tripped.network.is_none());
+
+	analytics.record(key(Source::Backend, "/notes/{id}", Outcome::Ok), 12.0, None);
+	let after_http = analytics.snapshot();
+	assert!(after_http.network.is_none());
+	assert!(
+		serde_json::to_value(&after_http)
+			.unwrap()
+			.get("network")
+			.is_none()
+	);
+}
+
+#[test]
+fn network_telemetry_tracks_counters_peak_queue_depth_ratio_and_zero_pii_json() {
+	let (_clock, analytics) = collector(Limits::default());
+
+	analytics.record_wire_transfer(120, 250, 1000);
+	analytics.record_wire_transfer(80, 250, 500);
+	analytics.record_route_failover();
+	analytics.record_route_failover();
+	analytics.record_route_upgrade();
+	analytics.record_route_upgrade();
+	analytics.record_route_upgrade();
+	analytics.record_offline_queue_depth(4);
+	analytics.record_offline_queue_depth(17);
+	analytics.record_offline_queue_depth(3);
+	analytics.record_offline_queue_depth(0);
+
+	let snapshot = analytics.snapshot();
+	let expected = NetworkEvidence {
+		rx_bytes: 500,
+		tx_bytes: 200,
+		decoded_bytes: 1500,
+		compression_ratio: Some(3.0),
+		failovers: 2,
+		route_upgrades: 3,
+		offline_queue_depth: 0,
+		offline_queue_max_depth: 17,
+	};
+	assert_eq!(snapshot.network, Some(expected.clone()));
+
+	let snapshot_json = serde_json::to_value(&snapshot).unwrap();
+	let network_obj = snapshot_json["network"].as_object().unwrap();
+	let mut actual_keys: Vec<&str> = network_obj.keys().map(String::as_str).collect();
+	actual_keys.sort_unstable();
+	assert_eq!(
+		actual_keys,
+		[
+			"compression_ratio",
+			"decoded_bytes",
+			"failovers",
+			"offline_queue_depth",
+			"offline_queue_max_depth",
+			"route_upgrades",
+			"rx_bytes",
+			"tx_bytes",
+		]
+	);
+	assert!(network_obj.values().all(serde_json::Value::is_number));
+
+	let round_tripped: Snapshot = serde_json::from_value(snapshot_json).unwrap();
+	assert_eq!(round_tripped.network, Some(expected));
+}
+
+#[test]
+fn network_compression_ratio_handles_zero_bytes_and_saturating_counters() {
+	{
+		let (_clock, analytics) = collector(Limits::default());
+		analytics.record_wire_transfer(512, 0, 1024);
+
+		let snapshot = analytics.snapshot();
+		let net = snapshot.network.as_ref().unwrap();
+		assert_eq!(net.tx_bytes, 512);
+		assert_eq!(net.rx_bytes, 0);
+		assert_eq!(net.decoded_bytes, 1024);
+		assert_eq!(net.compression_ratio, None);
+
+		let json = serde_json::to_value(net).unwrap();
+		assert!(json.get("compression_ratio").is_none());
+	}
+
+	{
+		let (_clock, analytics) = collector(Limits::default());
+		analytics.record_wire_transfer(0, 256, 0);
+
+		let snapshot = analytics.snapshot();
+		let net = snapshot.network.as_ref().unwrap();
+		assert_eq!(net.rx_bytes, 256);
+		assert_eq!(net.decoded_bytes, 0);
+		assert_eq!(net.compression_ratio, None);
+		assert!(
+			serde_json::to_value(net)
+				.unwrap()
+				.get("compression_ratio")
+				.is_none()
+		);
+	}
+
+	{
+		let (_clock, analytics) = collector(Limits::default());
+		analytics.record_wire_transfer(u64::MAX, u64::MAX, u64::MAX);
+		analytics.record_wire_transfer(10, 20, 30);
+
+		let snapshot = analytics.snapshot();
+		let net = snapshot.network.unwrap();
+		assert_eq!(net.tx_bytes, u64::MAX);
+		assert_eq!(net.rx_bytes, u64::MAX);
+		assert_eq!(net.decoded_bytes, u64::MAX);
+		assert_eq!(net.compression_ratio, Some(1.0));
 	}
 }

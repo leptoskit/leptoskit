@@ -36,8 +36,8 @@ use crate::account::Member;
 use crate::account::OrganizationSummary;
 use crate::account::PendingInvitation;
 use crate::account::WhoAmI;
+use crate::project_access::ProjectGrant;
 use crate::tables::ApiToken;
-use crate::tables::Deployment;
 use crate::tables::Project;
 
 /// How long an invitation's link works.
@@ -117,6 +117,13 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 	};
 
 	let waitlisted = !admitted && super::waitlist::is_waiting(cx.db(), account).await?;
+	// Only a person makes organisations.
+	let organization_room = match caller {
+		Caller::Person { .. } => {
+			super::billing::organization_room(cx.db(), services.shipping(), account).await?
+		}
+		Caller::Token(_) => None,
+	};
 
 	Ok(WhoAmI {
 		account: account.uuid(),
@@ -127,6 +134,7 @@ pub(crate) async fn whoami(cx: &rpc::QueryCx) -> rpc::Result<WhoAmI> {
 		waitlisted,
 		organizations,
 		token,
+		organization_room,
 	})
 }
 
@@ -150,35 +158,31 @@ async fn visible_organizations(
 	caller: &Caller,
 	starting: &str,
 ) -> rpc::Result<Vec<OrganizationSummary>> {
-	let account = caller.account();
-	let memberships = Membership::query()
-		.filter(|member| member.account_id.eq(account))
-		.order_by(|member| member.created_at.asc())
-		.all(&db.directory()?)
-		.await?;
-	let mut out = Vec::with_capacity(memberships.len());
+	let mut visible = super::seen::organizations(db, caller.account()).await?;
 
-	for membership in memberships {
-		if caller
-			.token()
-			.is_some_and(|token| token.organization != membership.organization_id)
-		{
-			continue;
-		}
-
-		// Auth's organisations the cloud doesn't keep aren't its.
-		let Some(mut organization) = Org::find(db, membership.organization_id).await? else {
-			continue;
-		};
-		// The plan in force now, not one an ended grant left behind.
-		super::plans::current(db, starting, [&mut organization]).await?;
-		out.push(summary(
-			&organization,
-			Role::from_auth_name(&membership.role),
-		));
+	if let Some(token) = caller.token() {
+		visible.retain(|(organization, _)| organization.id == token.organization);
 	}
 
-	Ok(out)
+	// The plan in force now, not one an ended grant left behind.
+	super::plans::current(
+		db,
+		starting,
+		visible.iter_mut().map(|(organization, _)| organization),
+	)
+	.await?;
+	let mut pictures = super::pictures::of_organizations(
+		db,
+		visible.iter().map(|(organization, _)| organization.id),
+	)
+	.await?;
+	Ok(visible
+		.iter()
+		.map(|(organization, role)| OrganizationSummary {
+			picture: pictures.remove(&organization.id),
+			..summary(organization, *role)
+		})
+		.collect())
 }
 
 pub(crate) fn summary(organization: &Org, role: Role) -> OrganizationSummary {
@@ -189,7 +193,20 @@ pub(crate) fn summary(organization: &Org, role: Role) -> OrganizationSummary {
 		plan: organization.plan.clone(),
 		personal: organization.personal_owner.is_some(),
 		role,
+		picture: None,
 	}
+}
+
+/// `summary` of `organization` with its logo.
+async fn pictured(
+	db: &impl leptoskit_db::Read,
+	organization: &Org,
+	role: Role,
+) -> rpc::Result<OrganizationSummary> {
+	Ok(OrganizationSummary {
+		picture: super::pictures::of_organization(db, organization.id).await?,
+		..summary(organization, role)
+	})
 }
 
 /// Checks a slug for an organisation: the slug rules, and none of the
@@ -204,7 +221,7 @@ pub(crate) fn check_organization_slug(slug: &str) -> rpc::Result<()> {
 
 	if RESERVED_ORGANIZATION_SLUGS.contains(&slug) {
 		return Err(rpc::Error::invalid(format!(
-			"invalid_slug: `{slug}` is reserved for the console's own pages"
+			"invalid_slug: `{slug}` is one of the console's own addresses; choose another"
 		)));
 	}
 
@@ -304,7 +321,7 @@ pub(crate) async fn rename_organization(
 	let new_name = name.unwrap_or_else(|| old_name.clone());
 
 	if new_slug == old_slug && new_name == old_name {
-		return Ok(summary(&row, access.role));
+		return pictured(cx.tx(), &row, access.role).await;
 	}
 
 	if new_slug != old_slug {
@@ -328,7 +345,7 @@ pub(crate) async fn rename_organization(
 	)
 	.await?;
 
-	Ok(summary(&row, access.role))
+	pictured(cx.tx(), &row, access.role).await
 }
 
 /// `Conflict` (`deployment_in_flight`) while a deployment of `organization`
@@ -339,20 +356,18 @@ async fn refuse_while_deploying(
 	db: &impl leptoskit_db::Read,
 	organization: &Org,
 ) -> rpc::Result<()> {
-	let organization_id = organization.id;
-
-	if let Some(row) = Deployment::query()
-		.filter(|row| {
-			row.organization_id.eq(organization_id) & row.in_flight_environment.is_not_null()
-		})
-		.first(db)
-		.await?
-	{
+	if let Some(under_way) = super::deployments::under_way_in(db, organization.id).await? {
+		let super::deployments::UnderWay {
+			number,
+			project,
+			environment,
+			doing,
+		} = under_way;
 		return Err(rpc::Error::conflict(format!(
-			"deployment_in_flight: deployment #{} is {}; wait for it, or cancel it, before \
-			 changing the slug",
-			row.number,
-			row.state.0.name()
+			"deployment_in_flight: deployment #{number} of `{project}/{environment}` is {doing}, \
+			 and its build carries the slug; change the slug once it's done (`lk cloud \
+			 deployments --org {} --project {project} --environment {environment}` lists it)",
+			organization.slug
 		)));
 	}
 
@@ -399,31 +414,45 @@ pub(crate) fn slug_taken(error: leptoskit_db::DbError, slug: &str) -> rpc::Error
 }
 
 pub(crate) async fn members(cx: &rpc::QueryCx, organization: &str) -> rpc::Result<Vec<Member>> {
-	let access = authorize::organization(
-		cx.db(),
-		cx.context(),
-		organization,
-		Permission::ViewOrganization,
-	)
-	.await?;
+	let access =
+		authorize::organization(cx.db(), cx.context(), organization, Permission::ViewMembers)
+			.await?;
 	let services = services(cx.context())?;
 	let rows = super::organizations::members_of(cx.db(), access.organization.id).await?;
-	let mut out = Vec::with_capacity(rows.len());
-
-	for (row, role) in rows {
-		out.push(Member {
+	let mut emails =
+		super::primary_emails(services.db(), rows.iter().map(|(row, _)| row.account_id)).await?;
+	// Each person's picture is their personal organisation's logo: two
+	// statements for the whole list.
+	let personal = crate::tables::Tenant::query()
+		.filter(|tenant| {
+			tenant.personal_owner.in_list(
+				rows.iter()
+					.map(|(row, _)| row.account_id)
+					.collect::<Vec<_>>(),
+			)
+		})
+		.all(cx.db())
+		.await?;
+	let mut pictures =
+		super::pictures::of_organizations(cx.db(), personal.iter().map(|tenant| tenant.id)).await?;
+	let mut pictures: std::collections::HashMap<Id<Account>, String> = personal
+		.into_iter()
+		.filter_map(|tenant| Some((tenant.personal_owner?, pictures.remove(&tenant.id)?)))
+		.collect();
+	Ok(rows
+		.into_iter()
+		.map(|(row, role)| Member {
 			account: row.account_id.uuid(),
-			email: super::primary_email(services.db(), row.account_id).await?,
+			email: emails.remove(&row.account_id),
 			role,
 			joined_at: row.created_at,
-		});
-	}
-
-	Ok(out)
+			picture: pictures.remove(&row.account_id),
+		})
+		.collect())
 }
 
 /// An address as invitations keep it: trimmed, lowercased, and checked.
-fn normalize_email(email: &str) -> rpc::Result<leptoskit_db::Email> {
+pub(super) fn normalize_email(email: &str) -> rpc::Result<leptoskit_db::Email> {
 	leptoskit_db::Email::parse(email.trim().to_ascii_lowercase())
 		.map_err(|_| rpc::Error::invalid("invalid_email: that isn't an email address"))
 }
@@ -480,6 +509,7 @@ pub(crate) async fn invite_member(
 	organization: &str,
 	email: String,
 	role: Role,
+	grants: Vec<ProjectGrant>,
 ) -> rpc::Result<PendingInvitation> {
 	let access = authorize::organization(
 		cx.tx(),
@@ -491,6 +521,8 @@ pub(crate) async fn invite_member(
 	access.require_to_give(role)?;
 	let services = services(cx.context())?;
 	let email = normalize_email(&email)?;
+	let projects =
+		super::project_access::projects_to_invite(cx.tx(), &access, role, &grants).await?;
 	let organization_id = access.organization.id;
 	let now = leptoskit_db::now();
 	let directory = writing(cx.tx())?;
@@ -548,13 +580,18 @@ pub(crate) async fn invite_member(
 		})
 		.await
 		.map_err(auth_error)?;
+	super::project_access::invite_to(cx.tx(), invitation.id, &projects).await?;
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),
 		"invitation.create",
 		Some(organization_id),
 		None,
-		Some(format!("{} {email} as {role}", invitation.id)),
+		Some(format!(
+			"{} {email} as {role}{}",
+			invitation.id,
+			with_projects(&grants)
+		)),
 		&client(cx.context()),
 	)
 	.await?;
@@ -581,12 +618,15 @@ pub(crate) async fn invite_member(
 	let link = format!("{}{INVITATION_PAGE}?invitation={token}", services.origin());
 	let mail = super::emails::organization_invitation_mail(
 		email.to_string(),
-		inviter.as_deref(),
-		&access.organization.name,
-		role,
-		services.origin(),
-		&link,
-		invitation.expires_at,
+		&super::emails::OrganizationInvitation {
+			inviter: inviter.as_deref(),
+			organization: &access.organization.name,
+			role,
+			projects: &grants,
+			origin: services.origin(),
+			link: &link,
+			expires_at: invitation.expires_at,
+		},
 	);
 	let mailer = services.mailer().clone();
 	// The mail goes once the invitation exists, and never for a retried
@@ -596,10 +636,19 @@ pub(crate) async fn invite_member(
 		let _ = mailer.send(mail).await;
 	});
 
-	Ok(pending_of(&invitation))
+	Ok(pending_of(&invitation, grants))
 }
 
-fn pending_of(invitation: &Invitation) -> PendingInvitation {
+/// The projects an invitation comes with, as the audit log says them after
+/// its role: ", with web (developer), blog (viewer)". An entry holds only
+/// so much, so it names the first few and counts the rest.
+fn with_projects(grants: &[ProjectGrant]) -> String {
+	super::project_access::listed(grants, 5)
+		.map(|projects| format!(", with {projects}"))
+		.unwrap_or_default()
+}
+
+fn pending_of(invitation: &Invitation, projects: Vec<ProjectGrant>) -> PendingInvitation {
 	PendingInvitation {
 		id: invitation.id.uuid(),
 		email: invitation.email.to_string(),
@@ -610,6 +659,7 @@ fn pending_of(invitation: &Invitation) -> PendingInvitation {
 			.unwrap_or_default(),
 		expires_at: invitation.expires_at,
 		created_at: invitation.created_at,
+		projects,
 	}
 }
 
@@ -679,7 +729,7 @@ pub(crate) async fn accept_invitation(
 			.filter(|_| verified)
 			.ok_or_else(invalid)?;
 
-		return Ok(summary(&organization, role));
+		return pictured(cx.tx(), &organization, role).await;
 	}
 
 	if invitation.closed_at.is_some() || invitation.expires_at <= now {
@@ -707,11 +757,12 @@ pub(crate) async fn accept_invitation(
 
 	// Someone already in keeps their role. An acceptance racing this one to
 	// the membership retries, and answers as accepting again does.
-	let role = if let Some((_, existing)) = membership_of(cx.tx(), organization.id, account).await?
+	let (membership, role) = if let Some((membership, existing)) =
+		membership_of(cx.tx(), organization.id, account).await?
 	{
-		existing
+		(membership, existing)
 	} else {
-		organization_rows(&directory)
+		let membership = organization_rows(&directory)
 			.add_member(organization.id, account, offered.auth_name())
 			.await
 			.map_err(|error| match error {
@@ -719,13 +770,17 @@ pub(crate) async fn accept_invitation(
 				other => auth_error(other),
 			})?;
 
-		offered
+		(membership, offered)
 	};
 
 	organization_rows(&directory)
 		.close_invitation(invitation.id, InvitationOutcome::Accepted)
 		.await
 		.map_err(auth_error)?;
+
+	if let Some(inviter) = invitation.invited_by {
+		super::project_access::accept(cx.tx(), invitation.id, membership.id, inviter).await?;
+	}
 
 	// Team members invited into an existing organisation are automatically
 	// admitted when the control plane runs in invite-only mode.
@@ -744,7 +799,7 @@ pub(crate) async fn accept_invitation(
 	)
 	.await?;
 
-	Ok(summary(&organization, role))
+	pictured(cx.tx(), &organization, role).await
 }
 
 pub(crate) async fn redeem_cloud_invite(
@@ -789,7 +844,7 @@ pub(crate) async fn redeem_cloud_invite(
 	if super::plans::redeemed_by(tx, account, invite.id).await? {
 		let (org, role) = owned_personal_org(tx, services, account, &client_desc, trial).await?;
 
-		return Ok(summary(&org, role));
+		return pictured(tx, &org, role).await;
 	}
 
 	let now = leptoskit_db::now();
@@ -823,9 +878,11 @@ pub(crate) async fn redeem_cloud_invite(
 				offered_plan: invite_plan,
 			} if already_admitted => {
 				return Err(rpc::Error::conflict(format!(
-					"plan_not_applied: `{}` is already on the `{current_plan}` plan, so this \
-					 invite's `{invite_plan}` plan wasn't applied",
-					org.slug
+					"plan_not_applied: `{}` is already on the {} plan, so this invite's {} plan \
+					 wasn't applied",
+					org.slug,
+					super::billing::plan_named(&current_plan),
+					super::billing::plan_named(&invite_plan)
 				)));
 			}
 			super::plans::OfferOutcome::NoPlan
@@ -871,7 +928,7 @@ pub(crate) async fn redeem_cloud_invite(
 		cx.after_commit(async move { jobs::wake(&waker) });
 	}
 
-	Ok(summary(&org, role))
+	pictured(tx, &org, role).await
 }
 
 /// The caller's personal organisation, with the role their membership there
@@ -932,7 +989,13 @@ pub(crate) async fn invitations(
 		.order_by(|row| row.created_at.asc())
 		.all(&cx.db().directory()?)
 		.await?;
-	Ok(rows.iter().map(pending_of).collect())
+	let mut projects =
+		super::project_access::projects_of(cx.db(), rows.iter().map(|row| row.id).collect())
+			.await?;
+	Ok(rows
+		.iter()
+		.map(|row| pending_of(row, projects.remove(&row.id).unwrap_or_default()))
+		.collect())
 }
 
 pub(crate) async fn revoke_invitation(

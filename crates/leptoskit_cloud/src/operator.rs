@@ -215,8 +215,9 @@ pub struct ClusterPostgres {
 	pub host: String,
 	pub port: u16,
 	/// Whether it takes TLS connections: every `DATABASE_URL` ends
-	/// `?sslmode=require` or `?sslmode=disable`. It must be said. `require`
-	/// encrypts and doesn't check the server's certificate.
+	/// `?sslmode=require` or `?sslmode=disable`. It must be said. Whether
+	/// `require` checks the server's certificate is up to the client:
+	/// `leptoskit_db` does, with the authority the cluster's worker gives it.
 	pub tls: bool,
 	/// Optional `PgBouncer` pooler Service host (such as
 	/// `shared-pooler-rw.leptoskit-postgres.svc`). When set, app processes
@@ -327,6 +328,7 @@ impl ClusterPostgres {
 		]);
 		let total = 1_u64.saturating_add(self.shards.len() as u64);
 		let bucket = usize::try_from(hash % total).unwrap_or(0);
+
 		if bucket == 0 {
 			None
 		} else {
@@ -527,7 +529,7 @@ pub async fn issue_pairing(
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "operator")]
 #[rpc::mutation]
 pub async fn revoke_worker(cx: &rpc::MutationCx, worker: Uuid) -> rpc::Result<WorkerSummary> {
-	crate::server::operator::revoke_worker(cx, worker).await
+	Box::pin(crate::server::operator::revoke_worker(cx, worker)).await
 }
 
 /// Settles a job whose worker went quiet, from what the operator found the
@@ -852,7 +854,10 @@ pub async fn admit_from_waitlist(
 	plan: Option<String>,
 	days: Option<u32>,
 ) -> rpc::Result<WaitlistEntrySummary> {
-	crate::server::waitlist::admit_from_waitlist(cx, entry, plan, days).await
+	Box::pin(crate::server::waitlist::admit_from_waitlist(
+		cx, entry, plan, days,
+	))
+	.await
 }
 
 /// A Solana-billed organisation whose on-chain `SubscriptionDelegation` is due
@@ -1037,6 +1042,7 @@ pub async fn solana_collectible_subscriptions(
 		Some(slug) => crate::server::operator::Collectible::Slug(slug),
 		None => crate::server::operator::Collectible::All,
 	};
+
 	crate::server::operator::solana_collectible_subscriptions(cx, organization).await
 }
 

@@ -326,6 +326,7 @@ async fn out_of_order_native_results_keep_their_actual_call_identity() {
 		.submit(plugin, MethodId(0), Bytes::from_static(b"\x10\0\0\0{}"))
 		.unwrap();
 	driver.drain(&mut host).unwrap();
+
 	let ready = driver.next_completion().await.unwrap();
 	assert_eq!(driver.retained_jobs(), 1);
 	driver.deliver(&mut host, ready).unwrap();

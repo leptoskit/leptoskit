@@ -12,6 +12,7 @@ use leptoskit_auth::client::cancel_passkey_sign_in;
 use leptoskit_auth::client::provider_outcome;
 use leptoskit_native::Element;
 use leptoskit_native::Keyboard;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Image;
@@ -68,6 +69,7 @@ impl SignInState {
 		let looking = self.sso.is_pending();
 		let label = messages.email_label();
 		let hint = messages.email_hint();
+
 		let send = if looking {
 			messages.continue_button()
 		} else {
@@ -103,8 +105,9 @@ impl SignInState {
 							// Offers saved passkeys in the field's suggestions.
 							.autocomplete("username webauthn")
 							.placeholder(messages.email_placeholder())
-							.value(email.get_untracked())
+							.value(email.get())
 							.on_change(move |text| email.set(text.to_owned()))
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.submit_email()))
 							.class(appearance.class(Part::Input)),
 					)
@@ -138,6 +141,7 @@ impl SignInState {
 		} else {
 			Vec::new()
 		};
+
 		let problems: Vec<Element> = self
 			.provider
 			.error()
@@ -191,9 +195,11 @@ impl SignInState {
 			} else {
 				messages.sign_in_with_wallet(&app.name)
 			};
+
 			// A wallet app brings its own icon, as a data URL.
 			let icon = (!app.icon.is_empty())
 				.then(|| Image(app.icon.clone()).class(appearance.class(Part::ProviderIcon)));
+
 			buttons.push((
 				used,
 				provider_button(
@@ -320,6 +326,7 @@ impl SignInState {
 
 		if !looks_like_email(&email) {
 			self.problem.set(Some(Problem::EmailMissing));
+
 			return;
 		}
 

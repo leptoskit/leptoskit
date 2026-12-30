@@ -44,6 +44,7 @@ fn stale_queue_capacity_wakes_and_delivers_exactly_one_replacement() {
 	mailbox.send(command(1)).unwrap();
 	mailbox.send(command(2)).unwrap();
 	assert_eq!(mailbox.send(command(3)), Err(Error::Busy));
+
 	mailbox.flush(&mut context).unwrap();
 	assert_eq!(receiver.try_recv().unwrap().request.id, CallId(1));
 	assert!(wake_count.0.load(Ordering::Relaxed) > 0);
@@ -65,6 +66,7 @@ fn cancellation_discards_a_capacity_waiter_before_admitting_its_successor() {
 	mailbox.send(command(2)).unwrap();
 	mailbox.flush(&mut context).unwrap();
 	mailbox.clear();
+
 	mailbox.send(command(3)).unwrap();
 	mailbox.flush(&mut context).unwrap();
 	assert_eq!(receiver.try_recv().unwrap().request.id, CallId(1));

@@ -204,6 +204,7 @@ async fn mcp_requires_every_scope_and_verified_approval_before_execution() {
 			}}
 		})
 	};
+
 	assert!(
 		matches!(client.send("tools/call",Some(respond(2))).await, DispatchOutcome::Response(r) if r.error.is_some())
 	);
@@ -229,7 +230,7 @@ async fn app_sessions_keep_direct_access_without_granting_mcp_or_confirmation_au
 	let info = RequestInfo::default();
 	auth.send_email_code(email, &info).await.unwrap();
 	let mail = mailbox.latest_to(email).unwrap();
-	let code = mail.subject.split_whitespace().next_back().unwrap();
+	let code = mail.code().unwrap();
 
 	let signed = auth
 		.verify_email_code(email, code, &info)
@@ -266,6 +267,7 @@ async fn app_sessions_keep_direct_access_without_granting_mcp_or_confirmation_au
 			Err(rpc::Error::Forbidden(_))
 		));
 	}
+
 	let server = rpc::server::Server::new(db).identify(auth.clone());
 	assert!(
 		server

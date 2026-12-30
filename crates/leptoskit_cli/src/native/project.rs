@@ -1,4 +1,5 @@
-mod ios;
+pub(super) mod app_extension;
+pub(super) mod ios;
 pub(super) mod platform_sources;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -297,8 +298,8 @@ fn android_res_warning(root: &Path) -> Option<String> {
 	(!script.contains(".leptoskit/android/res")).then(|| {
 		format!(
 			"warning: {} doesn't add .leptoskit/android/res to the main source set's res \
-			 directories, so app.icon's launcher icons and app.launch_screen won't reach the app. \
-			 Add it next to the assets line, as `leptoskit new` writes it.",
+			 directories, so app.icon's launcher icons, app.launch_screen, and native.widgets \
+			 won't reach the app. Add it next to the assets line, as `leptoskit new` writes it.",
 			path.display()
 		)
 	})
@@ -375,6 +376,7 @@ fn android_host(
 	} else {
 		Target::Android
 	};
+
 	android_host_for(root, config, registry, target, abi, quest, None)
 }
 
@@ -409,6 +411,7 @@ fn android_host_for(
 	);
 
 	android_registrant(registry, target, &sources, &mut kotlin)?;
+
 	if push {
 		write(
 			&sources.join(MESSAGING_SERVICE_FILE),
@@ -417,6 +420,7 @@ fn android_host_for(
 	} else {
 		let _ = std::fs::remove_file(sources.join(MESSAGING_SERVICE_FILE));
 	}
+
 	let host = {
 		let candidate = super::host_dir(root, target);
 		if candidate.join("app/src/main/AndroidManifest.xml").is_file() {
@@ -462,11 +466,19 @@ fn android_host_for(
 		});
 	}
 
-	manifest = super::manifest::services::app_components(
-		&manifest,
-		&services,
-		&android_receivers(registry),
-	)?;
+	let mut receivers = android_receivers(registry);
+	// A watch and a headset have no home screen to put a widget on.
+	let widgets = target == Target::Android && super::widgets::android::configured(config);
+
+	if widgets {
+		write(
+			&sources.join(super::widgets::android::SOURCE),
+			&super::widgets::android::kotlin(config)?,
+		)?;
+		receivers.extend(super::widgets::android::receivers(config));
+	}
+
+	manifest = super::manifest::services::app_components(&manifest, &services, &receivers)?;
 	// `app.icon` becomes the launcher icons, in resources only leptoskit
 	// writes.
 	let res = dir.join("res");
@@ -475,11 +487,19 @@ fn android_host_for(
 		std::fs::remove_dir_all(&res)?;
 	}
 
+	if widgets {
+		for (path, xml) in super::widgets::android::resources(config)? {
+			write(&res.join(path), &xml)?;
+		}
+	}
+
 	let icon = crate::icons::write(root, config, crate::icons::Platform::Android, &res)?;
 
 	if icon {
 		manifest = super::manifest::with_icon(&manifest)?;
 	}
+
+	manifest = super::manifest::with_rtl(&manifest)?;
 
 	// `app.launch_screen` becomes a theme for the launcher activity, which
 	// extends the application's own.
@@ -512,7 +532,8 @@ fn android_host_for(
 	let launch_assets = launch
 		.as_ref()
 		.is_some_and(crate::launch::Launch::for_android);
-	if (icon || launch_assets)
+
+	if (icon || launch_assets || widgets)
 		&& let Some(warning) = android_res_warning(root)
 	{
 		crate::ui::warning(warning);
@@ -540,10 +561,34 @@ fn android_host_for(
 		manifest = super::manifest::with_meta_data(&manifest, &push_meta_data(icon))?;
 	}
 
+	let manifest = apply_android_host_overrides(root, target, config, manifest, quest, wearos)?;
+
+	write(&dir.join("AndroidManifest.xml"), &manifest)?;
+	write_android_cmake(root, target, registry, &[])
+}
+
+fn apply_android_host_overrides(
+	root: &Path,
+	target: Target,
+	config: &leptoskit_config::LeptoskitConfig,
+	mut manifest: String,
+	quest: Option<&leptoskit_config::QuestConfig>,
+	wearos: Option<&leptoskit_config::WearosConfig>,
+) -> Result<String> {
 	if target == Target::Android
 		&& let Some(leptoskit_config::NativeOrientation::Portrait) = config.native.orientation
 	{
-		manifest = super::manifest::with_portrait_launcher(&manifest, &config.native.package_id)?;
+		let namespace = config
+			.selected_flavor
+			.as_ref()
+			.map_or(config.native.package_id.as_str(), |flavor| {
+				flavor.base_package_id.as_str()
+			});
+		manifest = super::manifest::with_portrait_launcher(&manifest, namespace)?;
+	}
+
+	if config.app.display_name.is_some() {
+		manifest = super::manifest::with_label(&manifest, config.display_name())?;
 	}
 
 	// Quest packages the same host for the headset: its manifest says so.
@@ -557,8 +602,50 @@ fn android_host_for(
 		manifest = super::wearos::manifest(&manifest, wearos)?;
 	}
 
-	write(&dir.join("AndroidManifest.xml"), &manifest)?;
-	write_android_cmake(root, target, registry, &[])
+	write_android_flavor_init_script(root, config)?;
+	Ok(manifest)
+}
+
+fn write_android_flavor_init_script(
+	root: &Path,
+	config: &leptoskit_config::LeptoskitConfig,
+) -> Result<()> {
+	let init_script = android_flavor_init_script(root);
+	if let Some(flavor) = &config.selected_flavor {
+		write(
+			&init_script,
+			&android_flavor_init_script_contents(&flavor.name, &config.native.package_id),
+		)?;
+	} else if init_script.is_file() {
+		std::fs::remove_file(&init_script)?;
+	}
+	Ok(())
+}
+
+/// Relative path of the Gradle init script written when building an Android flavor.
+pub(super) const ANDROID_FLAVOR_INIT_SCRIPT: &str = ".leptoskit/android/flavor.init.gradle";
+
+/// Path to the Gradle init script written for an active Android flavor.
+pub(super) fn android_flavor_init_script(root: &Path) -> std::path::PathBuf {
+	root.join(ANDROID_FLAVOR_INIT_SCRIPT)
+}
+
+/// Contents of the Gradle init script that overrides `defaultConfig.applicationId`
+/// via `androidComponents.finalizeDsl` without modifying app-owned `build.gradle.kts`.
+pub(super) fn android_flavor_init_script_contents(flavor: &str, package_id: &str) -> String {
+	format!(
+		"// Generated by leptoskit for flavor `{flavor}`. Do not edit by hand.\n\
+		 allprojects {{ project ->\n\
+		 \tproject.plugins.withId(\"com.android.application\") {{\n\
+		 \t\tdef androidComponents = project.extensions.findByName(\"androidComponents\")\n\
+		 \t\tif (androidComponents != null) {{\n\
+		 \t\t\tandroidComponents.finalizeDsl {{ extension ->\n\
+		 \t\t\t\textension.defaultConfig.applicationId = \"{package_id}\"\n\
+		 \t\t\t}}\n\
+		 \t\t}}\n\
+		 \t}}\n\
+		 }}\n"
+	)
 }
 
 /// Generated directory for an Android or Wear OS host build.
@@ -654,6 +741,7 @@ fn android_file_providers(registry: &Registry, res: &Path, manifest: &str) -> Re
 				"file provider paths root must be <paths>: {}",
 				source.display()
 			);
+
 			write(
 				&res.join("xml").join(format!("{}.xml", provider.paths)),
 				&xml,
@@ -798,7 +886,9 @@ fn android_receivers(registry: &Registry) -> Vec<super::manifest::services::Rece
 		.map(|receiver| super::manifest::services::ReceiverComponent {
 			name: receiver.name.clone(),
 			exported: receiver.exported,
+			label: None,
 			actions: receiver.actions.clone(),
+			meta_data: Vec::new(),
 		})
 		.collect()
 }
@@ -1236,4 +1326,22 @@ pub unsafe extern "C" fn leptoskit_app_create_with_context(
 	}
 
 	Ok(rust)
+}
+
+#[cfg(test)]
+mod flavor_tests {
+	use super::*;
+
+	#[test]
+	fn android_init_script_uses_finalize_dsl_not_after_evaluate() {
+		let script = android_flavor_init_script_contents("staging", "com.example.water.staging");
+		assert!(script.contains("com.android.application"), "{script}");
+		assert!(script.contains("androidComponents.finalizeDsl"), "{script}");
+		assert!(
+			script
+				.contains("extension.defaultConfig.applicationId = \"com.example.water.staging\""),
+			"{script}"
+		);
+		assert!(!script.contains("afterEvaluate"), "{script}");
+	}
 }

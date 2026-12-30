@@ -32,6 +32,7 @@
 - [Localization](guide/19-localization.md)
 - [Gestures](guide/38-gestures.md)
 - [Foldable phones](guide/21-foldable-phones.md)
+- [Home-screen and desktop widgets](guide/44-widgets.md)
 
 # Platforms
 
@@ -160,6 +161,7 @@
 
 - [Services](guide/32-services.md)
   - [Product analytics](guide/40-product-analytics.md)
+- [Emails](guide/47-emails.md)
 - [Notifications](guide/notifications/readme.md)
   - [Sending](guide/notifications/sending.md)
   - [The inbox](guide/notifications/inbox.md)
@@ -182,6 +184,7 @@
 - [Testing](guide/08-testing.md)
 - [Controlling devices, apps, and browsers](guide/19-controlling-devices.md)
 - [Debugging with DevTools](guide/26-devtools.md)
+- [Guided reviews](guide/45-guided-reviews.md)
 - [Reading the runtime's log](guide/37-reading-logs.md)
 - [Replaying crashes with traces](guide/43-trace-replay.md)
 - [Linting](guide/23-linting.md)
@@ -193,6 +196,7 @@
 - [LeptosKit Cloud](guide/41-leptoskit-cloud.md)
   - [Plans, invites, and billing](guide/cloud/billing.md)
   - [Managed Postgres](guide/cloud/postgres.md)
+  - [Test & Seeding MCP](guide/cloud/test-mcp.md)
 - [Self-hosting a server](guide/24-deploying.md)
   - [Exporting deployment files](guide/deploying/export.md)
 - [Code push (over-the-air updates)](guide/05-code-push.md)
@@ -207,6 +211,7 @@
 # Reference
 
 - [Configuration](guide/03-configuration.md)
+- [Staging and production apps](guide/46-flavors.md)
 - [Component API reference](reference/components.md)
 - [The crates](reference/crates.md)
 - [Component macros](reference/view.md)

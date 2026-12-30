@@ -9,6 +9,7 @@ Usage: leptoskit build [OPTIONS]
 Options:
       --app-target <NAME>              Select a named target from the root leptoskit.toml
       --release                        Build in release mode
+      --flavor <NAME>                  Select a named flavor from the root leptoskit.toml
       --platform <PLATFORM>            The platform to build; defaults to the configuration's
       --optimize <OPTIMIZE>            How hard to optimize a release client for size, `fast` or `smallest`; defaults to `bundle.optimize`. Needs `--release`
       --out <OUT>                      Output directory: dist for applications, .leptoskit/graph/builds for captured graph artifacts. Recipe output paths remain declared
@@ -17,5 +18,6 @@ Options:
       --unsigned                       Build the release without signing it: an APK or app no store takes, for measuring or testing. Without it, an Android, Quest, or iOS release is signed, or not built. A push-enabled macOS app is built ad-hoc signed and without its push entitlement
       --export-method <EXPORT_METHOD>  Who an iOS release's `.ipa` is for: app-store-connect, ad-hoc, or development. Defaults to `native.ios.export-method`
       --build-number <BUILD_NUMBER>    The release's build number (Android versionCode, iOS and unsigned macOS `CFBundleVersion`). Each store upload needs a higher one
+      --without-widgets                Leave the widgets under `[[native.widgets]]` out of this build, as the Mac App Store and manual iOS signing need
   -h, --help                           Print help
   -V, --version                        Print version

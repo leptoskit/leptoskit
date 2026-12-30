@@ -5,6 +5,7 @@ use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_native::NativeProps;
 use leptoskit_native::SharedTextMeasurer;
+use leptoskit_native::caret_in_new_text;
 use leptoskit_yoga::NodeId;
 
 use crate::buffer::Buffer;
@@ -103,8 +104,17 @@ pub struct TuiBackend {
 	slots: Vec<Option<Node>>,
 	root: Option<NodeId>,
 	focus: Option<NodeId>,
+	/// The text a focus request named, such as the heading of a screen someone
+	/// came to. It takes no focus, but the terminal's cursor waits there until
+	/// the next key, so a screen reader reads it.
+	read: Option<NodeId>,
+	/// The widget that the cursor came to, for the pages around it to scroll
+	/// to once frames are in.
+	reveal: Option<NodeId>,
 	pub(crate) drafts: Vec<Option<Draft>>,
 	scrolls: Vec<Option<Scroll>>,
+	/// The scroll views given a new offset, to scroll once frames are in.
+	scroll_requests: Vec<NodeId>,
 	dark: bool,
 	/// The animation tick, advanced between repaints.
 	tick: u64,
@@ -131,6 +141,13 @@ impl TuiBackend {
 	/// The keyboard-focused widget, if any.
 	pub fn focused(&self) -> Option<NodeId> {
 		self.focus.filter(|&id| self.alive(id))
+	}
+
+	/// Where the terminal's cursor waits.
+	pub(crate) fn reads(&self) -> Option<NodeId> {
+		self.read
+			.filter(|&id| self.alive(id))
+			.or_else(|| self.focused())
 	}
 
 	/// The committed node, when it still exists.
@@ -348,6 +365,7 @@ impl TuiBackend {
 	/// Routes one key through the focused widget, updating drafts, scroll
 	/// offsets, and focus, and returning the shared events to dispatch.
 	pub fn handle_key(&mut self, key: &Key) -> Vec<Dispatch> {
+		self.read = None;
 		crate::input::handle_key(self, *key)
 	}
 
@@ -479,15 +497,67 @@ impl TuiBackend {
 
 	/// The events the backend raised on its own since the last call, such as
 	/// the `Blur` and `Focus` of a widget that asked for focus. Hosts
-	/// dispatch them after each commit.
+	/// dispatch them after each commit. The page also scrolls here to a
+	/// widget that focus came to, since its frame is known by then.
 	pub fn take_events(&mut self) -> Vec<Dispatch> {
+		if let Some(id) = self.reveal.take() {
+			self.bring_into_view(id);
+		}
+
 		std::mem::take(&mut self.pending)
+	}
+
+	/// Leaves the page where it is for the focus that just moved, which a
+	/// click does: what it lands on is on screen.
+	pub(crate) fn keep_page(&mut self) {
+		self.reveal = None;
+	}
+
+	/// Scrolls every page around a widget as little as it takes to show it.
+	fn bring_into_view(&mut self, id: NodeId) {
+		let Some(mut item) = self.node(id).map(|node| node.frame) else {
+			return;
+		};
+		let mut inside = id;
+
+		// An open overlay lies over the page, so the page stays.
+		while let Some(node) = self.node(inside).filter(|node| !node.is_open_overlay())
+			&& let Some(around) = node.parent
+			&& let Some(page) = self.node(around)
+		{
+			let (view, scrolls) = (page.frame, page.kind == NativeKind::ScrollView);
+
+			if scrolls {
+				let scroll = self.scroll(around).unwrap_or_default();
+				item.x -= scroll.x;
+				item.y -= scroll.y;
+				let [dx, dy] = [
+					distance([item.x, item.right()], view.width),
+					distance([item.y, item.bottom()], view.height),
+				];
+
+				if let Some(event) = self.scroll_by(around, dx, dy) {
+					let moved = self.scroll(around).unwrap_or_default();
+					item.x -= moved.x - scroll.x;
+					item.y -= moved.y - scroll.y;
+					self.pending.push(Dispatch {
+						node: around,
+						event,
+					});
+				}
+			}
+
+			item.x += view.x;
+			item.y += view.y;
+			inside = around;
+		}
 	}
 
 	/// Focuses a node, returning the `Blur` and `Focus` events the change
 	/// dispatches.
 	pub(crate) fn set_focus(&mut self, id: Option<NodeId>) -> Vec<Dispatch> {
 		let mut events = Vec::new();
+		self.read = None;
 
 		if self.focus != id {
 			if let Some(previous) = self.focus.take().filter(|&previous| self.alive(previous)) {
@@ -499,6 +569,7 @@ impl TuiBackend {
 
 			if let Some(id) = id.filter(|&id| self.alive(id)) {
 				self.focus = Some(id);
+				self.reveal = Some(id);
 				events.push(Dispatch {
 					node: id,
 					event: NativeEvent::Focus,
@@ -540,6 +611,34 @@ impl TuiBackend {
 		})
 	}
 
+	/// Scrolls each scroll view that was given a new offset, as far as its
+	/// content allows. A widget created in this batch has no frame until the
+	/// next one, so its request waits.
+	fn scroll_to_requests(&mut self) {
+		for id in std::mem::take(&mut self.scroll_requests) {
+			let Some((kind, offset, laid_out)) = self
+				.node(id)
+				.map(|node| (node.kind, node.props.scroll_offset, node.frame.width > 0.0))
+			else {
+				continue;
+			};
+			let Some(offset) = offset.filter(|_| kind == NativeKind::ScrollView) else {
+				continue;
+			};
+
+			if !laid_out {
+				self.scroll_requests.push(id);
+				continue;
+			}
+
+			let current = self.scrolls[id.index()].unwrap_or_default();
+
+			if let Some(event) = self.scroll_by(id, offset.x - current.x, offset.y - current.y) {
+				self.pending.push(Dispatch { node: id, event });
+			}
+		}
+	}
+
 	/// The size of a scroll view's content, in logical pixels relative to its
 	/// own origin, from the frames of everything inside it.
 	pub(crate) fn content_extent(&self, id: NodeId) -> Option<(f32, f32)> {
@@ -564,7 +663,6 @@ impl TuiBackend {
 	/// Replaces a field's draft, keeping the caret when the application echoed
 	/// the backend's proposal and clamping it otherwise.
 	pub(crate) fn commit_draft(&mut self, id: NodeId, value: &str) {
-		let chars = value.chars().count();
 		let draft = self.drafts[id.index()].get_or_insert_with(|| Draft {
 			value: String::new(),
 			caret: 0,
@@ -572,7 +670,9 @@ impl TuiBackend {
 		});
 
 		if draft.value != value && draft.emitted.as_deref() != Some(value) {
-			draft.caret = draft.caret.min(chars);
+			let [old, new] =
+				[draft.value.as_str(), value].map(|text| text.chars().collect::<Vec<_>>());
+			draft.caret = caret_in_new_text(&old, draft.caret, &new);
 		}
 
 		value.clone_into(&mut draft.value);
@@ -616,21 +716,28 @@ impl NativeBackend for TuiBackend {
 		true
 	}
 
+	fn popovers_stay_put(&self) -> bool {
+		true
+	}
+
 	fn apply(&mut self, mutations: &leptoskit_native::MutationList) {
 		for mutation in mutations.mutations() {
 			self.apply_one(mutation);
 		}
 
 		self.follow_overlays();
+		self.scroll_to_requests();
 
 		// A one-shot request moves focus once. A widget holding focus with
 		// `focused(true)` still takes it back, as it does after any commit.
-		if let Some(node) = mutations
-			.focus_target()
-			.filter(|&node| self.can_take_focus(node))
-		{
-			let events = self.set_focus(Some(node));
-			self.pending.extend(events);
+		if let Some(node) = mutations.focus_target() {
+			if self.can_take_focus(node) {
+				let events = self.set_focus(Some(node));
+				self.pending.extend(events);
+			} else {
+				self.read = Some(node);
+				self.reveal = Some(node);
+			}
 		}
 
 		self.claim_focus();
@@ -651,21 +758,18 @@ impl NativeBackend for TuiBackend {
 			frame: Frame::default(),
 		});
 
-		if matches!(
-			kind,
-			NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
-		) {
-			let value = props
-				.value
-				.as_deref()
-				.or(props.text.as_deref())
-				.unwrap_or_default();
+		if kind.is_text_field() {
+			let value = props.field_text().unwrap_or_default();
 
 			self.drafts[id.index()] = Some(Draft {
 				value: value.to_owned(),
 				caret: value.chars().count(),
 				emitted: None,
 			});
+		}
+
+		if props.scroll_offset.is_some() {
+			self.scroll_requests.push(id);
 		}
 
 		// The mutation stream creates the root before any other node, and a
@@ -680,17 +784,16 @@ impl NativeBackend for TuiBackend {
 			return;
 		};
 
+		if props.scroll_offset.is_some() && props.scroll_offset != node.props.scroll_offset {
+			self.scroll_requests.push(id);
+		}
+
+		let written = props.field_text_after(&node.props);
 		node.props = props.clone();
 
-		if matches!(
-			node.kind,
-			NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
-		) {
-			let value = props
-				.value
-				.as_deref()
-				.or(props.text.as_deref())
-				.unwrap_or_default();
+		if let Some(value) = written
+			&& node.kind.is_text_field()
+		{
 			self.commit_draft(id, value);
 		}
 	}
@@ -754,6 +857,16 @@ impl NativeBackend for TuiBackend {
 #[must_use]
 pub const fn viewport(cols: u16, rows: u16) -> (f32, f32) {
 	(cols as f32 * CELL_WIDTH, rows as f32 * CELL_HEIGHT)
+}
+
+/// How far to scroll for an item to be in a view of some length. The start of
+/// an item that is longer than the view matters most.
+fn distance([start, end]: [f32; 2], view: f32) -> f32 {
+	if start < 0.0 {
+		start
+	} else {
+		(end - view).clamp(0.0, start)
+	}
 }
 
 #[cfg(test)]

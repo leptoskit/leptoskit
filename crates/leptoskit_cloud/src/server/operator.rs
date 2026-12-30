@@ -1,6 +1,8 @@
 //! The bodies of [`crate::operator`]'s operations. Each one takes an
 //! operator: a person in the `operators` table, never a token or a worker.
 
+use std::collections::HashMap;
+
 use leptoskit_auth::Account;
 use leptoskit_auth::Organization;
 use leptoskit_db::Id;
@@ -77,6 +79,18 @@ pub(crate) async fn operator(
 	Ok(account)
 }
 
+fn build_cluster_summary(cluster: &Cluster, environments: u64) -> ClusterSummary {
+	ClusterSummary {
+		id: cluster.id.uuid(),
+		name: cluster.name.clone(),
+		region: cluster.region.clone(),
+		facts: cluster.facts.0.clone(),
+		capacity_notes: cluster.capacity_notes.clone(),
+		environments,
+		created_at: cluster.created_at,
+	}
+}
+
 async fn cluster_summary(
 	db: &impl leptoskit_db::Read,
 	cluster: &Cluster,
@@ -86,15 +100,7 @@ async fn cluster_summary(
 		.filter(|placement| placement.cluster_id.eq(id) & placement.removing.eq(false))
 		.count(db)
 		.await?;
-	Ok(ClusterSummary {
-		id: cluster.id.uuid(),
-		name: cluster.name.clone(),
-		region: cluster.region.clone(),
-		facts: cluster.facts.0.clone(),
-		capacity_notes: cluster.capacity_notes.clone(),
-		environments,
-		created_at: cluster.created_at,
-	})
+	Ok(build_cluster_summary(cluster, environments))
 }
 
 pub(crate) async fn clusters(cx: &rpc::QueryCx) -> rpc::Result<Vec<ClusterSummary>> {
@@ -103,13 +109,21 @@ pub(crate) async fn clusters(cx: &rpc::QueryCx) -> rpc::Result<Vec<ClusterSummar
 		.order_by(|cluster| cluster.created_at.asc())
 		.all(cx.db())
 		.await?;
-	let mut out = Vec::with_capacity(rows.len());
 
-	for row in &rows {
-		out.push(cluster_summary(cx.db(), row).await?);
+	if rows.is_empty() {
+		return Ok(Vec::new());
 	}
 
-	Ok(out)
+	let ids: Vec<Id<Cluster>> = rows.iter().map(|row| row.id).collect();
+	let counts = super::deployments::cluster_placement_counts(cx.db(), &ids).await?;
+
+	Ok(rows
+		.iter()
+		.map(|row| {
+			let environments = counts.get(&row.id).copied().unwrap_or(0);
+			build_cluster_summary(row, environments)
+		})
+		.collect())
 }
 
 /// The longest name a Postgres server is reached by.
@@ -427,7 +441,7 @@ pub(crate) async fn set_cluster_facts(
 
 	if facts.postgres.is_none() && super::databases::on_cluster(cx.tx(), cluster.id).await? {
 		return Err(rpc::Error::conflict(format!(
-			"cluster_has_databases: environments keep a database on `{name}`'s Postgres server, \
+			"cluster_has_databases: environments keep a database on the Postgres server of `{name}`, \
 			 so its facts must say where it is"
 		)));
 	}
@@ -436,8 +450,8 @@ pub(crate) async fn set_cluster_facts(
 		for shard in super::databases::in_use_shards_on_cluster(cx.tx(), cluster.id).await? {
 			if postgres.resolve_shard(Some(&shard)).is_none() {
 				return Err(rpc::Error::conflict(format!(
-					"cluster_has_databases: environments keep a database on `{name}`'s Postgres \
-					 shard `{shard}`, so its facts must keep that shard"
+					"cluster_has_databases: environments keep a database on shard `{shard}` of \
+					 the Postgres server of `{name}`, so its facts must keep that shard"
 				)));
 			}
 		}
@@ -454,8 +468,8 @@ pub(crate) async fn set_cluster_facts(
 
 	if facts.postgres.is_none() && super::notifications::on_cluster(cx.tx(), cluster.id).await? {
 		return Err(rpc::Error::conflict(format!(
-			"cluster_has_databases: environments keep a notifications database on `{name}`'s \
-			 Postgres server, so its facts must say where it is"
+			"cluster_has_databases: environments keep a notifications database on the \
+			 Postgres server of `{name}`, so its facts must say where it is"
 		)));
 	}
 
@@ -540,13 +554,7 @@ pub(crate) async fn workers(cx: &rpc::QueryCx) -> rpc::Result<Vec<WorkerSummary>
 		.order_by(|worker| worker.created_at.desc())
 		.all(cx.db())
 		.await?;
-	let mut out = Vec::with_capacity(rows.len());
-
-	for row in &rows {
-		out.push(super::workers::summary(cx.db(), row).await?);
-	}
-
-	Ok(out)
+	super::workers::summaries(cx.db(), &rows).await
 }
 
 pub(crate) async fn jobs(
@@ -563,13 +571,7 @@ pub(crate) async fn jobs(
 		.limit(MAX_JOBS)
 		.all(cx.db())
 		.await?;
-	let mut out = Vec::with_capacity(rows.len());
-
-	for row in &rows {
-		out.push(jobs::summary(cx.db(), row).await?);
-	}
-
-	Ok(out)
+	jobs::summaries(cx.db(), &rows).await
 }
 
 pub(crate) async fn issue_pairing(
@@ -660,7 +662,8 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 	let organization = match &args.organization {
 		Some(slug) => Some(Org::by_slug(cx.tx(), slug.as_str()).await?.ok_or_else(|| {
 			rpc::Error::not_found(format!(
-				"organization_not_found: there is no organisation `{slug}`"
+				"organization_not_found: no organisation has the slug `{}`",
+				super::shown(slug)
 			))
 		})?),
 		None => None,
@@ -1050,7 +1053,7 @@ async fn issue_invite(
 
 		None if args.plan_days.is_some() => {
 			return Err(rpc::Error::invalid(
-				"invalid_days: plan_days needs a plan to grant",
+				"invalid_days: a grant's length needs a plan to grant",
 			));
 		}
 
@@ -1063,8 +1066,8 @@ async fn issue_invite(
 
 	if !(1..=crate::operator::MAX_INVITE_USES).contains(&max_uses) {
 		return Err(rpc::Error::invalid(format!(
-			"invalid_max_uses: max_uses must be between 1 and {}",
-			crate::operator::MAX_INVITE_USES
+			"invalid_max_uses: an invite is used from 1 to {} times",
+			crate::billing::grouped(u64::from(crate::operator::MAX_INVITE_USES))
 		)));
 	}
 
@@ -1074,8 +1077,8 @@ async fn issue_invite(
 		Some(days) => {
 			if !(1..=crate::operator::MAX_INVITE_DAYS).contains(&days) {
 				return Err(rpc::Error::invalid(format!(
-					"invalid_expiry: expires_in_days must be between 1 and {}",
-					crate::operator::MAX_INVITE_DAYS
+					"invalid_expiry: an invite lasts from 1 to {} days",
+					crate::billing::grouped(u64::from(crate::operator::MAX_INVITE_DAYS))
 				)));
 			}
 
@@ -1238,7 +1241,7 @@ async fn load_collectible_candidates(
 		Collectible::Slug(slug) => {
 			let org = Org::by_slug(cx.db(), slug.as_str()).await?.ok_or_else(|| {
 				rpc::Error::not_found(format!(
-					"organization_not_found: there is no organisation `{}`",
+					"organization_not_found: no organisation has the slug `{}`",
 					super::shown(slug)
 				))
 			})?;
@@ -1246,9 +1249,9 @@ async fn load_collectible_candidates(
 		}
 		Collectible::Id(id) => {
 			let id = Id::<Organization>::from_uuid(*id);
-			let org = Org::find(cx.db(), id)
-				.await?
-				.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+			let org = Org::find(cx.db(), id).await?.ok_or_else(|| {
+				rpc::Error::not_found("organization_not_found: no organisation has that id")
+			})?;
 			Some(org)
 		}
 	};
@@ -1286,71 +1289,71 @@ async fn load_collectible_candidates(
 		return Ok(Vec::new());
 	}
 
-	let orgs: std::collections::HashMap<Id<Organization>, Org> = if let Some(org) = filter_org {
-		std::collections::HashMap::from([(org.id, org)])
-	} else {
-		let mut organizations = std::collections::HashMap::with_capacity(billing_accounts.len());
+	let orgs = load_candidate_orgs(cx.db(), filter_org, &billing_accounts).await?;
+	let configured_mint = services
+		.shipping()
+		.solana_payments
+		.as_ref()
+		.map(|config| config.mint.to_string());
+	let mut eligible = Vec::with_capacity(billing_accounts.len());
 
-		for batch in billing_accounts.chunks(SOLANA_ORG_BATCH) {
-			let ids: Vec<_> = batch.iter().map(|row| row.organization_id).collect();
-			let rows = Org::all_of(cx.db(), ids).await?;
-			organizations.extend(rows.into_iter().map(|org| (org.id, org)));
-		}
-
-		organizations
-	};
-
-	let billing_period = super::metering::period(leptoskit_db::now());
-	let mut out = Vec::with_capacity(billing_accounts.len());
-
-	for account in billing_accounts {
+	for account in &billing_accounts {
 		let Some(solana) = account.solana.as_ref().map(|row| &row.0) else {
 			continue;
 		};
 
-		if let Some(config) = &services.shipping().solana_payments
-			&& solana.mint != config.mint.to_string()
+		if configured_mint
+			.as_deref()
+			.is_some_and(|mint| solana.mint != mint)
 		{
 			continue;
 		}
-		let subscriber = solana.subscriber.clone();
-		let plan_pda = solana.plan_pda.clone();
 		let Some(org) = orgs.get(&account.organization_id) else {
 			continue;
 		};
 		// The subscription pays for the plan it was started on, whatever a
 		// grant gives the organisation meanwhile.
-		let Some(plan_slug) = account.subscribed_plan.clone() else {
+		let Some(plan_slug) = account.subscribed_plan.as_deref() else {
 			continue;
 		};
-		let (overage_amount_minor, spend_cap_minor) = super::billing::pending_solana_overage(
-			cx.db(),
-			services.shipping(),
-			org,
-			&account,
-			&billing_period,
-		)
-		.await?;
-		let org_id = org.id;
-		let last_receipt = crate::tables::PaymentEvent::query()
-			.filter(|row| {
-				row.organization_id.eq(Some(org_id)) & row.kind.eq(SOLANA_COLLECTION_EVENT_KIND)
-			})
-			.order_by(|row| row.created_at.desc())
-			.first(cx.db())
-			.await?;
+		eligible.push((org, account, solana, plan_slug));
+	}
+
+	if eligible.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let billing_period = super::metering::period(leptoskit_db::now());
+	let overage_inputs: Vec<(&Org, &crate::tables::BillingAccount)> = eligible
+		.iter()
+		.map(|&(org, account, _, _)| (org, account))
+		.collect();
+	let overages = super::billing::pending_solana_overages(
+		cx.db(),
+		services.shipping(),
+		&overage_inputs,
+		&billing_period,
+	)
+	.await?;
+	let org_ids: Vec<Id<Organization>> = eligible.iter().map(|&(org, _, _, _)| org.id).collect();
+	let last_receipts = latest_solana_receipts(cx.db(), &org_ids).await?;
+	let mut out = Vec::with_capacity(eligible.len());
+
+	for (org, _, solana, plan_slug) in eligible {
+		let (overage_amount_minor, spend_cap_minor) =
+			overages.get(&org.id).copied().unwrap_or((0, None));
+		let last_receipt = last_receipts.get(&org.id);
 
 		out.push(LoadedCollectibleCandidate {
 			settled: last_receipt
-				.as_ref()
 				.and_then(|r| r.collection_terms.as_ref())
 				.map(|j| j.0.clone()),
-			previous_receipt: last_receipt.as_ref().map(|row| row.id.uuid()),
+			previous_receipt: last_receipt.map(|row| row.id.uuid()),
 			organization_id: org.id.uuid(),
 			organization_slug: org.slug.clone(),
-			plan_slug,
-			subscriber,
-			plan_pda,
+			plan_slug: plan_slug.to_owned(),
+			subscriber: solana.subscriber.clone(),
+			plan_pda: solana.plan_pda.clone(),
 			billing_period: billing_period.clone(),
 			overage_amount_minor,
 			spend_cap_minor,
@@ -1359,6 +1362,61 @@ async fn load_collectible_candidates(
 	}
 
 	Ok(out)
+}
+
+async fn load_candidate_orgs(
+	db: &impl super::organizations::Directory,
+	filter_org: Option<Org>,
+	billing_accounts: &[crate::tables::BillingAccount],
+) -> leptoskit_db::Result<HashMap<Id<Organization>, Org>> {
+	if let Some(org) = filter_org {
+		return Ok(HashMap::from([(org.id, org)]));
+	}
+
+	let mut organizations = HashMap::with_capacity(billing_accounts.len());
+
+	for batch in billing_accounts.chunks(SOLANA_ORG_BATCH) {
+		let ids: Vec<_> = batch.iter().map(|row| row.organization_id).collect();
+		let rows = Org::all_of(db, ids).await?;
+		organizations.extend(rows.into_iter().map(|org| (org.id, org)));
+	}
+
+	Ok(organizations)
+}
+
+/// The most recent Solana collection receipt for each organisation in
+/// `organizations`, read together in batches.
+async fn latest_solana_receipts(
+	db: &impl leptoskit_db::Read,
+	organizations: &[Id<Organization>],
+) -> leptoskit_db::Result<HashMap<Id<Organization>, crate::tables::PaymentEvent>> {
+	if organizations.is_empty() {
+		return Ok(HashMap::new());
+	}
+
+	let mut ids = organizations.to_vec();
+	ids.sort_unstable();
+	ids.dedup();
+	let mut latest: HashMap<Id<Organization>, crate::tables::PaymentEvent> =
+		HashMap::with_capacity(ids.len());
+
+	for batch in ids.chunks(SOLANA_ORG_BATCH) {
+		for row in crate::tables::PaymentEvent::query()
+			.filter(|row| {
+				row.organization_id.in_list(batch.to_vec())
+					& row.kind.eq(SOLANA_COLLECTION_EVENT_KIND)
+			})
+			.order_by(|row| row.created_at.desc())
+			.all(db)
+			.await?
+		{
+			if let Some(org_id) = row.organization_id {
+				latest.entry(org_id).or_insert(row);
+			}
+		}
+	}
+
+	Ok(latest)
 }
 
 pub(crate) async fn solana_collectible_subscriptions(
@@ -1578,7 +1636,12 @@ pub(crate) async fn reconcile_collections(
 			.filter(|r| r.slug.eq(slug.as_str()))
 			.first(db)
 			.await?
-			.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+			.ok_or_else(|| {
+				rpc::Error::not_found(format!(
+					"organization_not_found: no organisation has the slug `{}`",
+					super::shown(&slug)
+				))
+			})?;
 		query = query.filter(|r| r.organization_id.eq(org.id));
 	}
 
@@ -1792,9 +1855,9 @@ async fn record_solana_collection_tx(
 	}
 
 	let org_id = Id::<Organization>::from_uuid(args.organization);
-	let org = Org::find(cx.tx(), org_id)
-		.await?
-		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+	let org = Org::find(cx.tx(), org_id).await?.ok_or_else(|| {
+		rpc::Error::not_found("organization_not_found: no organisation has that id")
+	})?;
 	// Serialize allocations against this billing account before comparing
 	// outstanding usage. On SQLite the mutation already owns the write
 	// transaction.
@@ -1906,9 +1969,9 @@ pub(crate) async fn record_solana_collection(
 	let signature =
 		super::subscriptions::validate_tx_signature(Some(tx_signature))?.ok_or_else(invalid)?;
 	let org_id = Id::<Organization>::from_uuid(organization);
-	let org = Org::find(services.db(), org_id)
-		.await?
-		.ok_or_else(|| rpc::Error::not_found("organization_not_found"))?;
+	let org = Org::find(services.db(), org_id).await?.ok_or_else(|| {
+		rpc::Error::not_found("organization_not_found: no organisation has that id")
+	})?;
 	let pending = crate::tables::CollectionAttempt::query()
 		.filter(|r| r.organization_id.eq(org.id))
 		.first(services.db())
@@ -2023,4 +2086,104 @@ pub(crate) async fn record_solana_collection(
 	}
 
 	Ok(outcome.receipt)
+}
+
+#[cfg(test)]
+mod tests {
+	use chrono::TimeDelta;
+
+	use super::*;
+	use crate::tables::NewPaymentEvent;
+	use crate::tables::PaymentEvent;
+
+	#[tokio::test]
+	async fn latest_solana_receipts_handles_empty_and_picks_newest_per_org() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let system = db.system("test: latest solana receipts");
+
+		let empty = latest_solana_receipts(&system, &[]).await.expect("empty");
+		assert!(empty.is_empty());
+
+		let first_org: Id<Organization> = Id::new();
+		let second_org: Id<Organization> = Id::new();
+		let missing_org: Id<Organization> = Id::new();
+		let now = leptoskit_db::now();
+
+		let older = NewPaymentEvent {
+			event: "solana:old".to_owned(),
+			kind: SOLANA_COLLECTION_EVENT_KIND.to_owned(),
+			organization_id: Some(first_org),
+			collection_terms: None,
+		}
+		.insert(&system)
+		.await
+		.expect("insert older");
+		PaymentEvent::update()
+			.filter(|row| row.id.eq(older.id))
+			.set(|row| row.created_at, now - TimeDelta::hours(2))
+			.run(&system)
+			.await
+			.expect("backdate older");
+
+		let newer = NewPaymentEvent {
+			event: "solana:new".to_owned(),
+			kind: SOLANA_COLLECTION_EVENT_KIND.to_owned(),
+			organization_id: Some(first_org),
+			collection_terms: None,
+		}
+		.insert(&system)
+		.await
+		.expect("insert newer");
+		PaymentEvent::update()
+			.filter(|row| row.id.eq(newer.id))
+			.set(|row| row.created_at, now - TimeDelta::hours(1))
+			.run(&system)
+			.await
+			.expect("backdate newer");
+
+		// A newer event of a different kind must not shadow the Solana receipt.
+		NewPaymentEvent {
+			event: "stripe:other".to_owned(),
+			kind: "invoice.paid".to_owned(),
+			organization_id: Some(first_org),
+			collection_terms: None,
+		}
+		.insert(&system)
+		.await
+		.expect("insert non-solana");
+
+		let second_receipt = NewPaymentEvent {
+			event: "solana:second".to_owned(),
+			kind: SOLANA_COLLECTION_EVENT_KIND.to_owned(),
+			organization_id: Some(second_org),
+			collection_terms: None,
+		}
+		.insert(&system)
+		.await
+		.expect("insert second");
+
+		// Unattributed event must be ignored.
+		NewPaymentEvent {
+			event: "solana:none".to_owned(),
+			kind: SOLANA_COLLECTION_EVENT_KIND.to_owned(),
+			organization_id: None,
+			collection_terms: None,
+		}
+		.insert(&system)
+		.await
+		.expect("insert none");
+
+		let receipts =
+			latest_solana_receipts(&system, &[first_org, first_org, second_org, missing_org])
+				.await
+				.expect("batched receipts");
+
+		assert_eq!(receipts.len(), 2);
+		assert_eq!(receipts.get(&first_org).map(|row| row.id), Some(newer.id));
+		assert_eq!(
+			receipts.get(&second_org).map(|row| row.id),
+			Some(second_receipt.id)
+		);
+		assert!(!receipts.contains_key(&missing_org));
+	}
 }

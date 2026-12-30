@@ -36,7 +36,7 @@ impl AsyncPlugin for AwaitCancellation {
 	}
 
 	fn methods(&self) -> &'static [MethodId] {
-		&[MethodId(0), MethodId(1)]
+		&[MethodId(0), MethodId(1), MethodId(2), MethodId(3)]
 	}
 
 	fn reply_limit(&self, _: MethodId) -> Result<usize, Error> {
@@ -53,6 +53,14 @@ impl AsyncPlugin for AwaitCancellation {
 			self.entered.fetch_add(1, Ordering::SeqCst);
 			if method == MethodId(0) {
 				return Ok(payload.into());
+			}
+
+			if method == MethodId(2) {
+				return Ok(Bytes::from(vec![0; self.limit]).into());
+			}
+
+			if method == MethodId(3) {
+				return Ok(Bytes::from(vec![0; self.limit + 1]).into());
 			}
 
 			cancellation.cancelled().await;
@@ -275,23 +283,159 @@ fn revoke_then_regrant_does_not_execute_old_job() {
 	);
 	assert_eq!(fixture.entered.load(Ordering::SeqCst), 0);
 }
+fn wait_for(count: &AtomicUsize, expected: usize) {
+	for _ in 0..500 {
+		if count.load(Ordering::SeqCst) == expected {
+			return;
+		}
+
+		std::thread::sleep(Duration::from_millis(1));
+	}
+
+	assert_eq!(count.load(Ordering::SeqCst), expected);
+}
+
+const LARGEST_REPLY: usize = 8 * 1024 * 1024;
+
 #[test]
-fn retained_reply_reservations_bound_admission_until_discarded() {
-	let fixture = Fixture::new(7 * 1024 * 1024);
+fn small_calls_to_a_plugin_that_allows_large_replies_all_succeed_at_once() {
+	let fixture = Fixture::new(LARGEST_REPLY);
+	let calls: Vec<_> = (0..32)
+		.map(|_| {
+			let (id, job) = fixture.job(0);
+			(id, start(job))
+		})
+		.collect();
+
+	for (id, receiver) in calls {
+		assert_eq!(finish(&fixture, id, &receiver).unwrap(), b"echo".as_slice());
+	}
+}
+#[test]
+fn a_call_past_the_reply_limit_waits_until_a_reply_is_released() {
+	let fixture = Fixture::new(LARGEST_REPLY);
 	let mut replies = Vec::new();
 
-	for _ in 0..3 {
-		let (_, job) = fixture.job(0);
+	for _ in 0..8 {
+		let (_, job) = fixture.job(2);
+		replies.push(start(job).recv_timeout(Duration::from_secs(5)).unwrap());
+	}
+
+	assert_eq!(fixture.entered.load(Ordering::SeqCst), 8);
+	let (waiting, job) = fixture.job(0);
+	let reply = start(job);
+	assert!(reply.recv_timeout(Duration::from_millis(50)).is_err());
+	assert_eq!(fixture.entered.load(Ordering::SeqCst), 8);
+
+	// Releasing a single retained reply frees room for the waiting call.
+	drop(replies.pop());
+	assert_eq!(
+		finish(&fixture, waiting, &reply).unwrap(),
+		b"echo".as_slice()
+	);
+	drop(replies);
+}
+#[test]
+fn a_waiting_call_is_cancelled_without_running() {
+	let mut fixture = Fixture::new(LARGEST_REPLY);
+	let mut replies = Vec::new();
+
+	for _ in 0..8 {
+		let (_, job) = fixture.job(2);
+		replies.push(start(job).recv_timeout(Duration::from_secs(5)).unwrap());
+	}
+
+	assert_eq!(fixture.entered.load(Ordering::SeqCst), 8);
+	let (id, job) = fixture.job(0);
+	// SAFETY: The token is retained before the job starts.
+	let token = unsafe { lk_async_cancellation_retain(job) };
+	let cancelled = start(job);
+	let closed = start(fixture.job(0).1);
+	// SAFETY: The token is live and released once, after its last borrow.
+	unsafe {
+		lk_async_cancel(token);
+		lk_async_cancellation_release(token);
+	}
+	assert_eq!(finish(&fixture, id, &cancelled), Err(Error::Cancelled));
+	fixture.close();
+
+	let reply = closed.recv_timeout(Duration::from_secs(5)).unwrap();
+	// SAFETY: No app exists; releasing the owned reply does not access one.
+	unsafe { lk_worker_reply_release(Box::into_raw(reply)) };
+	drop(replies);
+
+	assert_eq!(fixture.entered.load(Ordering::SeqCst), 8);
+}
+#[test]
+fn retained_replies_hold_their_size_until_discarded() {
+	let fixture = Fixture::new(LARGEST_REPLY);
+	let mut replies = Vec::new();
+
+	// Eight kept replies of the largest size fill the 64 MiB reply budget,
+	// so the next call waits until those replies are discarded.
+	for _ in 0..8 {
+		let (_, job) = fixture.job(2);
 		replies.push(start(job).recv_timeout(Duration::from_secs(5)).unwrap());
 	}
 
 	let (id, job) = fixture.job(0);
-	assert_eq!(finish(&fixture, id, &start(job)), Err(Error::Busy));
+	let waiting = start(job);
+	assert!(waiting.recv_timeout(Duration::from_millis(50)).is_err());
 	drop(replies);
+	assert_eq!(finish(&fixture, id, &waiting).unwrap(), b"echo".as_slice());
+}
+#[test]
+fn parked_calls_with_large_reply_limits_do_not_deadlock_small_calls() {
+	const WEBSOCKET_REPLY_LIMIT: usize = 4 * 1024 * 1024;
+	let fixture = Fixture::new(WEBSOCKET_REPLY_LIMIT);
 
-	let (id, job) = fixture.job(0);
+	// Sixteen parked calls with a 4 MiB reply limit (simulating idle WebSocket
+	// `receive()` calls) would have reserved 128 MiB upfront and deadlocked
+	// every subsequent call under the old `2 * reply_limit` scheme.
+	let parked: Vec<_> = (0..16)
+		.map(|_| {
+			let (id, job) = fixture.job(1);
+			// SAFETY: The token is retained before the job starts.
+			let token = unsafe { lk_async_cancellation_retain(job) };
+			(id, token, start(job))
+		})
+		.collect();
+	wait_for(&fixture.entered, 16);
+
+	// Sixteen concurrent small calls (simulating HTTP RPCs) all complete
+	// immediately while the parked calls remain pending.
+	let small_calls: Vec<_> = (0..16)
+		.map(|_| {
+			let (id, job) = fixture.job(0);
+			(id, start(job))
+		})
+		.collect();
+
+	for (id, receiver) in small_calls {
+		assert_eq!(finish(&fixture, id, &receiver).unwrap(), b"echo".as_slice());
+	}
+
+	for (id, token, receiver) in parked {
+		// SAFETY: The token is live and released once, after its last borrow.
+		unsafe {
+			lk_async_cancel(token);
+			lk_async_cancellation_release(token);
+		}
+		assert_eq!(finish(&fixture, id, &receiver), Err(Error::Cancelled));
+	}
+}
+#[test]
+fn reply_over_per_call_limit_is_rejected_and_releases_headroom() {
+	let fixture = Fixture::new(16);
+	let (oversize_id, oversize_job) = fixture.job(3);
 	assert_eq!(
-		finish(&fixture, id, &start(job)).unwrap(),
+		finish(&fixture, oversize_id, &start(oversize_job)),
+		Err(Error::TooLarge)
+	);
+
+	let (ok_id, ok_job) = fixture.job(0);
+	assert_eq!(
+		finish(&fixture, ok_id, &start(ok_job)).unwrap(),
 		b"echo".as_slice()
 	);
 }

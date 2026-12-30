@@ -455,7 +455,7 @@ pub(crate) fn compile_scoped(
 	known: Option<&ScopeSet>,
 	kept: Option<&KeptNodes<'_>>,
 ) -> ScopedTree {
-	compile_scoped_inner(element, known, kept, false)
+	compile_scoped_inner(element, known, kept, false, false)
 }
 
 /// Like [`compile_scoped`], but preserves deferred reactive regions (`For`,
@@ -467,7 +467,7 @@ pub(crate) fn compile_scoped_reactive(
 	known: Option<&ScopeSet>,
 	kept: Option<&KeptNodes<'_>>,
 ) -> ScopedTree {
-	compile_scoped_inner(element, known, kept, true)
+	compile_scoped_inner(element, known, kept, true, false)
 }
 
 fn compile_scoped_inner(
@@ -475,16 +475,18 @@ fn compile_scoped_inner(
 	known: Option<&ScopeSet>,
 	kept: Option<&KeptNodes<'_>>,
 	defer_regions: bool,
+	omit_tailwind: bool,
 ) -> ScopedTree {
 	if !defer_regions {
 		element.expand_regions();
 	}
+
 	#[cfg(debug_assertions)]
 	element
 		.validate()
 		.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
 
-	let mut sheets = Sheets::new(known, kept, defer_regions);
+	let mut sheets = Sheets::new(known, kept, defer_regions, omit_tailwind);
 	let mut labels = Labels::default();
 	let mut scan = TreeScan::default();
 	scan_element_tree(&element, &mut labels, &mut scan);
@@ -536,16 +538,18 @@ pub(crate) fn compile_region_children(
 
 	let mut labels = Labels::default();
 	let mut scan = TreeScan::default();
+
 	for child in &keyed_items {
 		scan_element_tree(child, &mut labels, &mut scan);
 	}
 
-	let mut sheets = Sheets::new(known, None, true);
+	let mut sheets = Sheets::new(known, None, true, false);
 	let root_path = NodePath::root();
 	#[cfg(feature = "devtools")]
 	let child_paths = root_path.children(&keyed_items);
 
 	let mut compiled = Vec::with_capacity(keyed_items.len());
+
 	for (index, child) in keyed_items.drain(..).enumerate() {
 		let next = Inherited {
 			root: false,
@@ -600,6 +604,9 @@ struct Sheets<'a> {
 	kept: Option<&'a KeptNodes<'a>>,
 	/// Whether to preserve deferred regions on `VElement.region`.
 	defer_regions: bool,
+	/// Whether to omit inline Tailwind utility rules (when static Tailwind CSS
+	/// is linked in the document).
+	omit_tailwind: bool,
 	/// Whether the element being compiled is inside a memoized one, so
 	/// whether it depends on the rest of the tree matters.
 	tracking: bool,
@@ -623,12 +630,14 @@ impl<'a> Sheets<'a> {
 		known: Option<&'a ScopeSet>,
 		kept: Option<&'a KeptNodes<'a>>,
 		defer_regions: bool,
+		omit_tailwind: bool,
 	) -> Self {
 		Self {
 			map: BTreeMap::new(),
 			known,
 			kept,
 			defer_regions,
+			omit_tailwind,
 			tracking: false,
 			tainted: false,
 			keepable: false,
@@ -651,6 +660,7 @@ impl<'a> Sheets<'a> {
 		base_is_block: bool,
 	) -> usize {
 		let ptr = classes.ptr_id();
+
 		let kind_tag = match kind {
 			NativeKind::View => 0,
 			NativeKind::Text => 1,
@@ -659,6 +669,7 @@ impl<'a> Sheets<'a> {
 			NativeKind::ScrollView => 4,
 			_ => 5,
 		};
+
 		let mixed = (ptr >> 4)
 			^ (ptr >> 11)
 			^ (kind_tag * 7)
@@ -677,14 +688,7 @@ pub(crate) fn mark_root(root: &mut VNode, scope: String) {
 }
 
 /// Stamps `data-lk-root="<scope>"` onto every embedded native root marked by
-/// [`compile_html_scoped`].
-#[cfg_attr(
-	not(all(target_arch = "wasm32", feature = "csr")),
-	expect(
-		dead_code,
-		reason = "used by browser mount_html_to_body and hydrate_html_body"
-	)
-)]
+/// [`compile_html_with_options`] or [`compile_html_scoped`].
 pub(crate) fn mark_native_roots(node: &mut VNode, scope: &str) {
 	match node {
 		VNode::Element(el) => {
@@ -710,25 +714,71 @@ pub(crate) fn mark_native_roots(node: &mut VNode, scope: &str) {
 	}
 }
 
-/// Compiles an [`HtmlNode`] into a [`VNode`], collecting stylesheets and scan
-/// metadata from any embedded [`HtmlNode::Native`] elements.
+/// Compiles an [`HtmlNode`] into a [`VNode`], collecting deduplicated
+/// stylesheets and scan metadata from any embedded [`HtmlNode::Native`]
+/// elements.
 pub fn compile_html(node: &HtmlNode, stylesheets: &mut Vec<String>, scan: &mut TreeScan) -> VNode {
-	match node {
-		HtmlNode::Element(el) => {
-			VNode::Element(Box::new(compile_html_element(el, stylesheets, scan)))
+	compile_html_with_options(node, stylesheets, scan, false)
+}
+
+/// Like [`compile_html`], merging all embedded [`HtmlNode::Native`] subtrees
+/// into one deduplicated stylesheet (a single `Theme::css()` + `defaults()`
+/// block and deduplicated element/motion scopes) and optionally omitting
+/// inline Tailwind utility rules when `omit_tailwind` is `true`.
+pub(crate) fn compile_html_with_options(
+	node: &HtmlNode,
+	stylesheets: &mut Vec<String>,
+	scan: &mut TreeScan,
+	omit_tailwind: bool,
+) -> VNode {
+	let mut sheets = BTreeMap::new();
+	let mut has_native = false;
+	let mut vnode = compile_html_collect(node, &mut sheets, scan, &mut has_native, omit_tailwind);
+
+	if has_native {
+		let (root_scope, stylesheet) = styles::assemble_stylesheet(&sheets);
+		mark_native_roots(&mut vnode, &root_scope);
+
+		if !stylesheet.is_empty() {
+			stylesheets.push(stylesheet);
 		}
+	}
+
+	vnode
+}
+
+fn compile_html_collect(
+	node: &HtmlNode,
+	sheets: &mut BTreeMap<String, String>,
+	scan: &mut TreeScan,
+	has_native: &mut bool,
+	omit_tailwind: bool,
+) -> VNode {
+	match node {
+		HtmlNode::Element(el) => VNode::Element(Box::new(compile_html_element_collect(
+			el,
+			sheets,
+			scan,
+			has_native,
+			omit_tailwind,
+		))),
 		HtmlNode::Text(text) => VNode::Text(text.clone()),
 		HtmlNode::Raw(raw) => VNode::RawHtml(raw.clone()),
 		HtmlNode::Fragment(children) => VNode::Fragment(
 			children
 				.iter()
-				.map(|child| compile_html(child, stylesheets, scan))
+				.map(|child| compile_html_collect(child, sheets, scan, has_native, omit_tailwind))
 				.collect(),
 		),
 		HtmlNode::Native(element) => {
-			let compiled = compile_element((**element).clone());
-			if !compiled.stylesheet.is_empty() {
-				stylesheets.push(compiled.stylesheet);
+			*has_native = true;
+			let mut compiled =
+				compile_scoped_inner((**element).clone(), None, None, false, omit_tailwind);
+			if let VNode::Element(el) = &mut compiled.root {
+				el.is_root = true;
+			}
+			for (scope, css) in compiled.sheets {
+				sheets.entry(scope).or_insert(css);
 			}
 
 			scan.merge(compiled.scan);
@@ -775,6 +825,7 @@ pub(crate) fn compile_html_scoped(
 			for (scope, css) in compiled.sheets {
 				sheets.entry(scope).or_insert(css);
 			}
+
 			scan.merge(compiled.scan);
 			compiled.root
 		}
@@ -812,10 +863,12 @@ fn compile_html_element_scoped(
 	out
 }
 
-fn compile_html_element(
+fn compile_html_element_collect(
 	el: &HtmlElement,
-	stylesheets: &mut Vec<String>,
+	sheets: &mut BTreeMap<String, String>,
 	scan: &mut TreeScan,
+	has_native: &mut bool,
+	omit_tailwind: bool,
 ) -> VElement {
 	let mut out = VElement::new(el.tag.clone());
 	out.namespace = el.namespace;
@@ -831,7 +884,7 @@ fn compile_html_element(
 	out.children = el
 		.children
 		.iter()
-		.map(|child| compile_html(child, stylesheets, scan))
+		.map(|child| compile_html_collect(child, sheets, scan, has_native, omit_tailwind))
 		.collect();
 	out
 }
@@ -901,11 +954,7 @@ fn depends_on_tree(element: &Element) -> bool {
 }
 
 fn announce_read_only(kind: NativeKind, props: &mut NativeProps) {
-	if matches!(
-		kind,
-		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
-	) && props.read_only == Some(true)
-	{
+	if kind.is_text_field() && props.read_only == Some(true) {
 		let aria = props.aria_mut();
 		aria.read_only = aria.read_only.or(Some(true));
 	}
@@ -996,13 +1045,15 @@ fn resolve_element_class_and_sheet(
 		} else {
 			String::new()
 		};
-		let sheet = styles::scoped_sheet(
+
+		let sheet = styles::scoped_sheet_with_tailwind(
 			scope,
 			base,
 			element.classes(),
 			element.kind,
 			styles_active,
 			&motion,
+			sheets.omit_tailwind,
 		);
 		sheets.map.insert(scope.to_owned(), sheet);
 	}
@@ -1150,6 +1201,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	if has_rare {
 		announce_read_only(kind, &mut props);
 	}
@@ -1158,6 +1210,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	// `data-*` attributes are for scripts that enhance server-rendered HTML,
 	// such as an MCP Apps widget, so the wasm client leaves them out.
 	#[cfg(not(target_arch = "wasm32"))]
@@ -1169,6 +1222,7 @@ fn compile_element_node(
 	} else {
 		Vec::new()
 	};
+
 	let focus_ring = (has_rare && props.draws_own_focus()).then(|| String::from("drawn"));
 	let focus_indicator = if has_rare {
 		props.focus_indicator().map(|shows| {
@@ -1188,6 +1242,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	let is_link = href.is_some();
 	let hidden = inherited.hidden || (has_rare && props.aria().hidden == Some(true));
 	let decorative = kind == NativeKind::Vector && !named && props.aria().role.is_none();
@@ -1203,6 +1258,12 @@ fn compile_element_node(
 		None
 	}
 	.or_else(|| (kind == NativeKind::ActivityIndicator).then(|| "Loading".to_owned()));
+	let tooltip = if has_rare {
+		props.tooltip.clone()
+	} else {
+		None
+	};
+
 	let custom_control = has_rare && semantics::custom_control(kind, props.aria());
 	let focused = has_rare && props.focused == Some(true);
 	let scroll = if has_rare {
@@ -1292,7 +1353,7 @@ fn compile_element_node(
 			.collect()
 	};
 
-	let semantic_attrs = if !has_rare
+	let mut semantic_attrs = if !has_rare
 		&& !hidden
 		&& !decorative
 		&& !matches!(
@@ -1316,19 +1377,22 @@ fn compile_element_node(
 			custom_control,
 		)
 	};
-	let is_text_input = matches!(
-		kind,
-		NativeKind::TextInput
-			| NativeKind::TextArea
-			| NativeKind::PasswordInput
-			| NativeKind::NumberInput
-	);
+
+	if let Some(dir) = semantics::dir(element.style.direction) {
+		semantic_attrs.push((Cow::Borrowed("dir"), dir.to_owned()));
+	}
+
+	if has_rare && let Some(language) = props.language() {
+		semantic_attrs.push((Cow::Borrowed("lang"), language.to_owned()));
+	}
+
+	let is_text_input = kind.is_text_field();
 
 	let mut content_nodes = Vec::new();
-	let mut input_text = String::new();
+	let mut input_text = None;
 
 	if is_text_input {
-		input_text = props.text.take().unwrap_or_default();
+		input_text = props.text.take();
 	} else if kind == NativeKind::RichText {
 		// Web renders the sanitized HTML fragment via `props.rich_html()`;
 		// `props.text` carries the plain-text fallback for native/TUI hosts.
@@ -1339,7 +1403,7 @@ fn compile_element_node(
 			.get_mut_if_set()
 			.and_then(|rare| rare.spans.take())
 	{
-		content_nodes.extend(spans.into_iter().map(compile_span));
+		content_nodes.extend(spans.into_iter().map(|span| compile_span(span, sheets)));
 	} else if let Some(text) = props.text.take()
 		&& !text.is_empty()
 	{
@@ -1351,6 +1415,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	let mut out = build_typed_velement(
 		kind,
 		tag,
@@ -1412,6 +1477,7 @@ fn compile_element_node(
 	// attribute.
 	out.set_attr("class", class);
 	out.set_attr_opt("aria-label", label);
+	out.set_attr_opt("title", tooltip);
 
 	if !enabled {
 		out.set_attr("aria-disabled", "true");
@@ -1444,7 +1510,9 @@ fn joined(mut content: Vec<VNode>, children: Vec<VNode>) -> Vec<VNode> {
 	content
 }
 
-fn compile_span(span: TextSpan) -> VNode {
+/// A run of text. Its look is a class with a rule in the scoped sheets, as an
+/// element's is, because a content policy may forbid `style` attributes.
+fn compile_span(span: TextSpan, sheets: &mut Sheets<'_>) -> VNode {
 	let style = styles::span_css(&span);
 	let safe_href = span
 		.href
@@ -1460,7 +1528,14 @@ fn compile_span(span: TextSpan) -> VNode {
 	}
 
 	if !style.is_empty() {
-		el.set_attr("style", style);
+		let scope = styles::span_scope(&style);
+
+		if sheets.needs(&scope) {
+			let sheet = styles::span_sheet(&scope, &style);
+			sheets.map.insert(scope.clone(), sheet);
+		}
+
+		el.set_attr("class", scope);
 	}
 
 	if !span.text.is_empty() {
@@ -1479,7 +1554,7 @@ fn build_typed_velement(
 	kind: NativeKind,
 	tag: Tag,
 	props: NativeProps,
-	input_text: String,
+	input_text: Option<String>,
 	content_nodes: Vec<VNode>,
 	child_nodes: Vec<VNode>,
 	enabled: bool,
@@ -1680,13 +1755,16 @@ fn build_typed_velement(
 			}
 
 			let svg = styles::vector_svg(props.drawing.as_ref());
-			let mut dummy_sheets = Vec::new();
+			let mut dummy_sheets = BTreeMap::new();
 			let mut dummy_scan = TreeScan::default();
+			let mut dummy_has_native = false;
 			el.children
-				.push(VNode::Element(Box::new(compile_html_element(
+				.push(VNode::Element(Box::new(compile_html_element_collect(
 					&svg,
 					&mut dummy_sheets,
 					&mut dummy_scan,
+					&mut dummy_has_native,
+					false,
 				))));
 			el
 		}
@@ -1742,7 +1820,7 @@ fn build_typed_velement(
 fn build_form_control_velement(
 	kind: NativeKind,
 	props: NativeProps,
-	input_text: String,
+	input_text: Option<String>,
 	enabled: bool,
 ) -> VElement {
 	match kind {
@@ -1761,7 +1839,7 @@ fn build_form_control_velement(
 			let name = props.name().map(str::to_owned);
 			let required = props.required();
 			let rare = props.rare.into_props();
-			let value = rare.value.unwrap_or(input_text);
+			let value = rare.value.or(input_text);
 			let autocorrect = rare.autocorrect.is_some_and(|a| !a);
 			let mut el = VElement::new("textarea");
 			el.set_attr_opt("name", name);
@@ -1780,10 +1858,12 @@ fn build_form_control_velement(
 				el.set_attr("spellcheck", "false");
 			}
 
-			el.set_attr("data-lk-value", value.clone());
-			el.set_prop("value", value.clone());
-			if !value.is_empty() {
-				el.children.push(VNode::Text(value));
+			if let Some(value) = value {
+				el.set_attr("data-lk-value", value.clone());
+				el.set_prop("value", value.clone());
+				if !value.is_empty() {
+					el.children.push(VNode::Text(value));
+				}
 			}
 
 			el
@@ -1803,7 +1883,7 @@ fn build_form_control_velement(
 			};
 
 			let rare = props.rare.into_props();
-			let value = rare.value.unwrap_or(input_text);
+			let value = rare.value.or(input_text);
 			let keyboard =
 				(kind == NativeKind::TextInput).then_some(rare.keyboard.unwrap_or_default());
 			let (typed, input_mode) = match keyboard {
@@ -1858,9 +1938,7 @@ fn build_form_control_velement(
 					.filter(|_| kind == NativeKind::TextInput)
 					.map(|s| s.wire_name().to_owned()),
 			);
-			el.set_attr("value", value.clone());
-			el.set_attr("data-lk-value", value.clone());
-			el.set_prop("value", value);
+			set_field_value(&mut el, value);
 			el
 		}
 		NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio => {
@@ -1941,14 +2019,28 @@ fn build_form_control_velement(
 	}
 }
 
-fn build_number_velement(props: NativeProps, input_text: String, enabled: bool) -> VElement {
+/// Shows the app's value in a field, and has the field go back to it after
+/// each change. A field without one belongs to the person typing in it.
+fn set_field_value(el: &mut VElement, value: Option<String>) {
+	if let Some(value) = value {
+		el.set_attr("value", value.clone());
+		el.set_attr("data-lk-value", value.clone());
+		el.set_prop("value", value);
+	}
+}
+
+fn build_number_velement(
+	props: NativeProps,
+	input_text: Option<String>,
+	enabled: bool,
+) -> VElement {
 	let name = props.name().map(str::to_owned);
 	let required = props.required();
 	let min = props.numeric_min().map(str::to_owned);
 	let max = props.numeric_max().map(str::to_owned);
 	let step = props.step().map(str::to_owned);
 	let rare = props.rare.into_props();
-	let value = rare.value.unwrap_or(input_text);
+	let value = rare.value.or(input_text);
 
 	let mut el = VElement::new("input");
 	el.set_attr("type", "number");
@@ -1962,9 +2054,7 @@ fn build_number_velement(props: NativeProps, input_text: String, enabled: bool) 
 	el.set_attr_opt("min", min);
 	el.set_attr_opt("max", max);
 	el.set_attr_opt("step", step);
-	el.set_attr("value", value.clone());
-	el.set_attr("data-lk-value", value.clone());
-	el.set_prop("value", value);
+	set_field_value(&mut el, value);
 	el
 }
 
@@ -2337,6 +2427,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			} else {
 				diff_children(&a.children, &b.children)
 			};
+
 			let children_changed = children
 				.iter()
 				.any(|op| !matches!(op, ChildOp::Keep { patch: None, .. }));
@@ -2388,23 +2479,29 @@ fn diff_attrs(
 	if old == new {
 		return Vec::new();
 	}
+
 	if old.len() == new.len() && old.iter().zip(new).all(|((k1, _), (k2, _))| k1 == k2) {
 		let mut patches = Vec::new();
+
 		for ((name, old_val), (_, new_val)) in old.iter().zip(new) {
 			if old_val != new_val {
 				patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
 			}
 		}
+
 		return patches;
 	}
+
 	let mut patches = Vec::new();
 
 	for (name, old_val) in old {
 		match new.iter().find(|(k, _)| k == name) {
 			None => patches.push(AttrPatch::Remove(name.clone())),
+
 			Some((_, new_val)) if new_val != old_val => {
 				patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
 			}
+
 			Some(_) => {}
 		}
 	}

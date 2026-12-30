@@ -133,7 +133,7 @@ fn terms(entries: &[(&'static str, &'static str)]) -> Element {
 		list = list.child(
 			View()
 				.class("flex-col gap-0.5 border-b border-[var(--admin-line)] pb-3")
-				.child(Text(*term).class("text-sm font-semibold text-[var(--admin-ink)]"))
+				.child(Text(*term).class("text-[15px] font-semibold text-[var(--admin-ink)]"))
 				.child(Text(*meaning).class(style::SECONDARY)),
 		);
 	}

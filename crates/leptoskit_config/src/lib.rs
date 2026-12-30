@@ -27,8 +27,11 @@ pub mod cli;
 pub mod cloud;
 pub mod deployment;
 pub mod extension;
+pub mod flavor;
 pub mod graph;
+
 pub mod infra;
+
 pub mod mcp;
 pub mod migration;
 pub mod publish;
@@ -36,6 +39,9 @@ pub mod publish;
 pub mod schema;
 
 pub mod services;
+pub mod updater;
+pub mod verify;
+pub mod widgets;
 pub mod workspace;
 
 pub use assets::AndroidIcons;
@@ -47,9 +53,14 @@ pub use assets::PlatformIcons;
 pub use assets::WebIcons;
 pub use cli::CliConfig;
 pub use cloud::CloudConfig;
+pub use cloud::CloudVerificationMode;
+pub use cloud::CloudVerifyConfig;
 pub use extension::Browser;
 pub use extension::ContentScript;
 pub use extension::ExtensionConfig;
+pub use flavor::APP_TARGET_ENV;
+pub use flavor::FLAVOR_ENV;
+pub use flavor::SelectedFlavor;
 pub use mcp::CustomMcpPluginConfig;
 pub use mcp::GoogleMcpConfig;
 pub use mcp::McpAuthMode;
@@ -66,6 +77,16 @@ pub use services::ServiceConfig;
 pub use services::ServiceManifest;
 pub use services::ServiceSource;
 pub use services::ServiceTrust;
+pub use updater::UpdaterConfig;
+pub use updater::UpdaterMode;
+pub use updater::UpdaterProvider;
+pub use updater::UpdaterSigningConfig;
+pub use updater::UpdaterSigningPolicy;
+pub use verify::AuditabilityProfile;
+pub use verify::CapabilitiesConfig;
+pub use verify::TrackingPolicy;
+pub use verify::TransparencyLogConfig;
+pub use verify::VerifyConfig;
 
 /// The file leptoskit looks for at a project root.
 pub const CONFIG_FILE: &str = "leptoskit.toml";
@@ -97,6 +118,22 @@ pub struct LeptoskitConfig {
 	/// The target resolved by the loader; never written into configuration.
 	#[serde(skip)]
 	pub selected_target: Option<String>,
+	/// Build-time public environment variables compiled into the app (read with
+	/// `env!`). Never put secrets here.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub env: BTreeMap<String, String>,
+	/// Named app flavors that override keys above them (for example
+	/// `[flavors.staging]`). The file without a flavor is production.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	#[cfg_attr(feature = "schema", schemars(schema_with = "schema::flavors"))]
+	pub flavors: BTreeMap<String, toml::Table>,
+	/// The flavor resolved by the loader; never written into configuration.
+	#[serde(skip)]
+	pub selected_flavor: Option<SelectedFlavor>,
+	/// Unflavored effective package IDs per target, used to preserve each
+	/// target's base namespace when resolving a target on a flavored config.
+	#[serde(skip)]
+	pub target_base_package_ids: BTreeMap<String, String>,
 	/// Configuration contract version. Version 0 is unstable; breaking changes
 	/// are expected until version 1. Omitted versions are accepted for existing
 	/// projects; `leptoskit migrate` writes the current version.
@@ -116,6 +153,10 @@ pub struct LeptoskitConfig {
 	pub native: NativeConfig,
 	/// Over-the-air update settings.
 	pub codepush: CodePushConfig,
+	/// Native desktop automatic update settings (`[updater]`). Omitted from
+	/// serialized configuration while it holds the defaults.
+	#[serde(skip_serializing_if = "UpdaterConfig::is_default")]
+	pub updater: UpdaterConfig,
 	/// The published RPC: what `leptoskit rpc` describes and generates
 	/// clients for.
 	pub rpc: RpcConfig,
@@ -177,6 +218,10 @@ pub struct LeptoskitConfig {
 	/// `Theme::install_maps`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub theme: Option<ThemeConfig>,
+	/// Full-stack release verification, transparency log, and behavioral
+	/// capabilities (`[verify]`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub verify: Option<VerifyConfig>,
 }
 
 impl Default for LeptoskitConfig {
@@ -185,6 +230,10 @@ impl Default for LeptoskitConfig {
 			frontends: BTreeMap::new(),
 			targets: BTreeMap::new(),
 			selected_target: None,
+			env: BTreeMap::new(),
+			flavors: BTreeMap::new(),
+			selected_flavor: None,
+			target_base_package_ids: BTreeMap::new(),
 			schema_version: SCHEMA_VERSION,
 			app: AppConfig::default(),
 			serve: ServeConfig::default(),
@@ -192,6 +241,7 @@ impl Default for LeptoskitConfig {
 			bundle: BundleConfig::default(),
 			native: NativeConfig::default(),
 			codepush: CodePushConfig::default(),
+			updater: UpdaterConfig::default(),
 			rpc: RpcConfig::default(),
 			cli: CliConfig::default(),
 			mcp: None,
@@ -209,6 +259,7 @@ impl Default for LeptoskitConfig {
 			format: FormatConfig::default(),
 			lint: LintConfig::default(),
 			theme: None,
+			verify: None,
 		}
 	}
 }
@@ -303,6 +354,7 @@ impl ThemeConfig {
 
 		for (index, pattern) in self.allow_classes.iter().enumerate() {
 			let trimmed = pattern.trim();
+
 			if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
 				return Some(format!(
 					"allow_classes[{index}]: class pattern must be a single non-empty token"
@@ -396,6 +448,14 @@ pub struct FontConfig {
 	pub family: Option<String>,
 	/// The family's files, at least one.
 	pub faces: Vec<FontFaceConfig>,
+	/// How web pages load the family before they first draw. When it isn't
+	/// set, a page carries the Latin letters of the family's body and bold
+	/// faces, so the first frame is drawn in them, and fetches a file only for
+	/// text that needs more of it. Set `true` for pages in another script, to
+	/// fetch the body face's whole file along with the page too. Set `false`
+	/// for a family that only some pages use, to do neither.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub preload: Option<bool>,
 }
 
 impl FontConfig {
@@ -638,7 +698,9 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 				"invalid rgb/rgba color `{value}`: do not mix `,` and `/`"
 			));
 		}
+
 		let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+
 		match parts.as_slice() {
 			[r, g, b] => ([*r, *g, *b], None),
 			[r, g, b, a] => ([*r, *g, *b], Some(*a)),
@@ -652,11 +714,14 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 		if alpha_part.contains('/') {
 			return Err(format!("invalid rgb/rgba color `{value}`: extra `/`"));
 		}
+
 		let parts: Vec<&str> = rgb_part.split_whitespace().collect();
 		let alpha_part = alpha_part.trim();
+
 		if alpha_part.is_empty() {
 			return Err(format!("invalid rgb/rgba color `{value}`: missing alpha"));
 		}
+
 		match parts.as_slice() {
 			[r, g, b] => ([*r, *g, *b], Some(alpha_part)),
 			_ => {
@@ -667,6 +732,7 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 		}
 	} else {
 		let parts: Vec<&str> = inner.split_whitespace().collect();
+
 		match parts.as_slice() {
 			[r, g, b] => ([*r, *g, *b], None),
 			_ => {
@@ -682,6 +748,7 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 			let n: f32 = percent
 				.parse()
 				.map_err(|_| format!("invalid channel `{channel}` in `{value}`"))?;
+
 			if !n.is_finite() || !(0.0..=100.0).contains(&n) {
 				return Err(format!(
 					"channel `{channel}` in `{value}` must be between 0% and 100%"
@@ -691,6 +758,7 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 			let n: f32 = channel
 				.parse()
 				.map_err(|_| format!("invalid channel `{channel}` in `{value}`"))?;
+
 			if !n.is_finite() || !(0.0..=255.0).contains(&n) {
 				return Err(format!(
 					"channel `{channel}` in `{value}` must be between 0 and 255"
@@ -704,6 +772,7 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 			let n: f32 = percent
 				.parse()
 				.map_err(|_| format!("invalid alpha `{alpha}` in `{value}`"))?;
+
 			if !n.is_finite() || !(0.0..=100.0).contains(&n) {
 				return Err(format!(
 					"alpha `{alpha}` in `{value}` must be between 0% and 100%"
@@ -713,6 +782,7 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 			let n: f32 = alpha
 				.parse()
 				.map_err(|_| format!("invalid alpha `{alpha}` in `{value}`"))?;
+
 			if !n.is_finite() || !(0.0..=1.0).contains(&n) {
 				return Err(format!(
 					"alpha `{alpha}` in `{value}` must be between 0 and 1"
@@ -760,6 +830,10 @@ pub struct AppConfig {
 	pub default_target: Option<String>,
 	/// The package name; defaults to the directory name.
 	pub name: String,
+	/// The human-readable name shown under the app icon and in window titles.
+	/// Defaults to `app.name` when omitted.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub display_name: Option<String>,
 	/// The semantic version of the app.
 	pub version: semver::Version,
 	/// The platform `leptoskit build` targets by default. `leptoskit dev` runs
@@ -794,6 +868,7 @@ impl Default for AppConfig {
 		Self {
 			default_target: None,
 			name: String::new(),
+			display_name: None,
 			version: semver::Version::new(0, 1, 0),
 			default_platform: Platform::Web,
 			platforms: Platform::APPLICATION.to_vec(),
@@ -814,10 +889,12 @@ impl AppConfig {
 			if !icons.enabled(platform) {
 				return None;
 			}
+
 			if let Some(path) = icons.image_for(platform) {
 				return Some(path.clone());
 			}
 		}
+
 		self.icon.clone()
 	}
 }
@@ -1392,6 +1469,9 @@ pub struct LintConfig {
 	/// Paths the leptoskit rules skip, as globs relative to the directory of
 	/// this `leptoskit.toml`, such as `tests/fixtures/**`.
 	pub exclude: Vec<String>,
+	/// Optional anti-obfuscation preset (`standard` warns, `strict` denies).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub auditability: Option<AuditabilityProfile>,
 	/// The level each rule reports at.
 	pub rules: LintRules,
 }
@@ -1402,6 +1482,7 @@ impl Default for LintConfig {
 			markup: MarkupStyle::default(),
 			clippy: true,
 			exclude: Vec::new(),
+			auditability: None,
 			rules: LintRules::default(),
 		}
 	}
@@ -1412,6 +1493,23 @@ impl LintConfig {
 	#[must_use]
 	pub fn is_default(&self) -> bool {
 		*self == Self::default()
+	}
+
+	/// Effective [`LintRules`] after applying the optional `auditability` preset.
+	#[must_use]
+	pub fn effective_rules(&self) -> LintRules {
+		let mut rules = self.rules.clone();
+
+		if let Some(profile) = self.auditability {
+			let floor = match profile {
+				AuditabilityProfile::Standard => LintLevel::Warn,
+				AuditabilityProfile::Strict => LintLevel::Deny,
+			};
+
+			rules.apply_auditability_floor(floor);
+		}
+
+		rules
 	}
 
 	/// Reads lint settings for `LEPTOSKIT_APP_TARGET` or `app.default_target`,
@@ -1469,6 +1567,18 @@ pub struct LintRules {
 	/// Colors come from the theme rather than hand-written values. Off by
 	/// default.
 	pub color_literal: LintLevel,
+	/// Disallow dynamic JavaScript evaluation (`eval`, `js_sys::Function`).
+	pub no_dynamic_eval: LintLevel,
+	/// Disallow opaque inline JavaScript or raw `<script>` injection.
+	pub no_opaque_inline_js: LintLevel,
+	/// Disallow external `<script>` / `<link>` assets lacking integrity pins.
+	pub no_unpinned_external_assets: LintLevel,
+	/// Disallow reading undeclared environment variables as secrets.
+	pub no_raw_env_secret: LintLevel,
+	/// Disallow branching HTML/JS responses on User-Agent or verifier headers.
+	pub no_response_cloaking: LintLevel,
+	/// Disallow `build.rs` invoking shells, network tools, or opaque codegen.
+	pub no_opaque_build_script: LintLevel,
 }
 
 impl Default for LintRules {
@@ -1481,6 +1591,30 @@ impl Default for LintRules {
 			children_last: LintLevel::Warn,
 			image_label: LintLevel::Warn,
 			color_literal: LintLevel::Allow,
+			no_dynamic_eval: LintLevel::Allow,
+			no_opaque_inline_js: LintLevel::Allow,
+			no_unpinned_external_assets: LintLevel::Allow,
+			no_raw_env_secret: LintLevel::Allow,
+			no_response_cloaking: LintLevel::Allow,
+			no_opaque_build_script: LintLevel::Allow,
+		}
+	}
+}
+
+impl LintRules {
+	/// Raises every auditability rule to at least `floor`.
+	pub fn apply_auditability_floor(&mut self, floor: LintLevel) {
+		for rule in [
+			&mut self.no_dynamic_eval,
+			&mut self.no_opaque_inline_js,
+			&mut self.no_unpinned_external_assets,
+			&mut self.no_raw_env_secret,
+			&mut self.no_response_cloaking,
+			&mut self.no_opaque_build_script,
+		] {
+			if *rule < floor {
+				*rule = floor;
+			}
 		}
 	}
 }
@@ -1775,6 +1909,14 @@ pub struct NativeConfig {
 	/// chrome, vibrancy/Mica backdrop, and close-to-tray behavior).
 	#[serde(skip_serializing_if = "DesktopWindowConfig::is_default")]
 	pub window: DesktopWindowConfig,
+	/// Widgets people can add to their home screen, desktop, or Lock Screen
+	/// on macOS, iOS, and Android. The app needs the `home-widgets` plugin.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub widgets: Vec<widgets::WidgetConfig>,
+	/// With `mode = "menu-bar"` on macOS, show the app in a panel that drops
+	/// down from its menu-bar item instead of in a window.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub panel: Option<PanelConfig>,
 	/// The initial viewport width for the headless layout pass.
 	pub viewport_width: f32,
 	/// The initial viewport height for the headless layout pass.
@@ -1812,6 +1954,8 @@ impl Default for NativeConfig {
 			watchos: WatchosConfig::default(),
 			harmonyos: HarmonyosConfig::default(),
 			window: DesktopWindowConfig::default(),
+			widgets: Vec::new(),
+			panel: None,
 			viewport_width: 390.0,
 			viewport_height: 844.0,
 		}
@@ -1904,6 +2048,60 @@ impl DesktopWindowConfig {
 	}
 }
 
+/// The panel under a menu-bar app's item, under `[native.panel]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct PanelConfig {
+	/// The panel's width in points.
+	#[cfg_attr(feature = "schema", schemars(range(min = 120, max = 2000)))]
+	pub width: u16,
+	/// The panel's height in points. A screen too short for it gets a
+	/// shorter panel.
+	#[cfg_attr(feature = "schema", schemars(range(min = 120, max = 2000)))]
+	pub height: u16,
+	/// The SF Symbol shown in the menu bar, such as `waveform`. Unset, or
+	/// when this macOS has no such symbol, the item shows the app's name.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(
+		feature = "schema",
+		schemars(regex(pattern = r"^[a-z0-9]+(?:\.[a-z0-9]+)*$"))
+	)]
+	pub symbol: Option<String>,
+}
+
+impl Default for PanelConfig {
+	fn default() -> Self {
+		Self {
+			width: 360,
+			height: 480,
+			symbol: None,
+		}
+	}
+}
+
+impl PanelConfig {
+	const POINTS: std::ops::RangeInclusive<u16> = 120..=2000;
+
+	/// What is wrong with these settings, if anything.
+	fn problem(&self) -> Option<&'static str> {
+		if !Self::POINTS.contains(&self.width) || !Self::POINTS.contains(&self.height) {
+			return Some("width and height must be from 120 to 2000 points");
+		}
+
+		// The name ends up in Swift source.
+		let symbol = self.symbol.as_deref()?;
+		let part = |part: &str| {
+			!part.is_empty()
+				&& part
+					.bytes()
+					.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+		};
+		(!symbol.split('.').all(part))
+			.then_some("symbol must be an SF Symbol name, such as `waveform` or `circle.fill`")
+	}
+}
+
 /// How `leptoskit build --release --platform ios` signs the app and exports
 /// its `.ipa`. Only settings that aren't secret live here: the team, the
 /// signing identity, the provisioning profile, and the App Store Connect key
@@ -1937,6 +2135,13 @@ pub struct IosConfig {
 	/// push entitlement.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub aps_environment: Option<ApsEnvironment>,
+	/// The App Group the app shares with its widgets, such as
+	/// `group.com.example.notes`: iOS gives the two separate storage, and this
+	/// is the part both can reach. An app with `[[native.widgets]]` needs
+	/// one. Automatic signing registers it with Apple; for manual signing,
+	/// add it to the provisioning profile.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub app_group: Option<String>,
 }
 
 /// Which APNs environment an Apple app's entitlement names — `aps-environment`
@@ -2571,6 +2776,20 @@ impl std::str::FromStr for NativeTarget {
 	}
 }
 
+/// How a downloaded `CodePush` Wasm release is activated by the host.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CodePushActivation {
+	/// Refresh the Wasm guest in place without restarting the native process.
+	#[default]
+	InApp,
+	/// Stage the release and activate it on the next launch.
+	NextLaunch,
+	/// Immediately replace the guest / restart once downloaded.
+	ForceRestart,
+}
+
 /// Over-the-air update settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2587,6 +2806,14 @@ pub struct CodePushConfig {
 	pub channel: String,
 	/// Whether updates install without asking.
 	pub mandatory: bool,
+	/// How downloaded `CodePush` updates activate (`in-app` hot refresh without
+	/// restarting, `next-launch`, or `force-restart`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub activation: Option<CodePushActivation>,
+	/// Number of previous verified `CodePush` releases to retain on disk for
+	/// automatic rollback before older versions are cleaned up.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub retain_previous_versions: Option<usize>,
 	/// The local staging directory, relative to the app data directory.
 	pub staging_dir: String,
 	/// The ed25519 public keys, hex encoded, whose signed releases the app
@@ -2608,7 +2835,8 @@ pub struct CodePushConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeTrackConfig {
-	/// `internal` for iOS or Android, or `direct` for Android only.
+	/// `internal` for iOS, Android, macOS, Linux, or Windows; or `direct` for
+	/// Android, macOS, Linux, or Windows.
 	pub distribution: String,
 	/// Path from the project root to the shipped host's archived
 	/// `codepush.json`. Required for native code push commands only.
@@ -2967,6 +3195,8 @@ impl Default for CodePushConfig {
 			server: String::new(),
 			channel: "production".to_owned(),
 			mandatory: false,
+			activation: None,
+			retain_previous_versions: None,
 			staging_dir: "codepush".to_owned(),
 			public_keys: Vec::new(),
 			provenance: None,
@@ -3844,7 +4074,7 @@ impl AuthOrganizationsConfig {
 /// accounts, `[auth.addresses]`. Each entry of `allow` and `block` is a
 /// domain such as `example.com`, every domain under one as
 /// `*.example.com`, or one address.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct AuthAddressesConfig {
@@ -4266,9 +4496,11 @@ impl AuthConfig {
 				None if matches!(method.as_str(), "email" | "password" | "passkey" | "wallet") => {
 					continue;
 				}
+
 				None => (None, method.as_str()),
 				Some((asked, id)) => (Some(asked), id),
 			};
+
 			let Some(provider) = self.providers.get(id) else {
 				return Some(format!(
 					"auth.methods names `{method}`, which isn't a way to sign in here: name \
@@ -4784,6 +5016,12 @@ impl LeptoskitConfig {
 		}
 	}
 
+	/// The name shown to users: `app.display_name` when set, otherwise `app.name`.
+	#[must_use]
+	pub fn display_name(&self) -> &str {
+		self.app.display_name.as_deref().unwrap_or(&self.app.name)
+	}
+
 	/// Loads and validates the configuration for the project rooted at `dir`.
 	///
 	/// # Errors
@@ -4799,6 +5037,21 @@ impl LeptoskitConfig {
 		Self::from_toml(&raw, dir)
 	}
 
+	/// Loads and validates the configuration for the project rooted at `dir`,
+	/// selecting an explicit flavor without reading `LEPTOSKIT_FLAVOR`.
+	///
+	/// # Errors
+	///
+	/// As [`load_from`](Self::load_from), plus flavor validation errors.
+	pub fn load_from_with_flavor(dir: &Path, flavor: Option<&str>) -> Result<Self, ConfigError> {
+		let path = dir.join(CONFIG_FILE);
+		let raw = std::fs::read_to_string(&path).map_err(|source| ConfigError::Read {
+			path: path.clone(),
+			source,
+		})?;
+		Self::from_toml_with_flavor(&raw, dir, flavor)
+	}
+
 	/// Parses and validates `leptoskit.toml`'s contents, as if read from the
 	/// project rooted at `dir`. A server embeds its configuration with this,
 	/// so it needs no file at runtime:
@@ -4807,10 +5060,30 @@ impl LeptoskitConfig {
 	/// let config = LeptoskitConfig::from_toml(include_str!("../../leptoskit.toml"), Path::new("my_app"))?;
 	/// ```
 	///
+	/// Reads `LEPTOSKIT_FLAVOR` from the environment to select a flavor when
+	/// set.
+	///
 	/// # Errors
 	///
 	/// As [`load_from`](Self::load_from), except for reading the file.
 	pub fn from_toml(raw: &str, dir: &Path) -> Result<Self, ConfigError> {
+		let flavor = std::env::var(FLAVOR_ENV)
+			.ok()
+			.filter(|name| !name.is_empty());
+		Self::from_toml_with_flavor(raw, dir, flavor.as_deref())
+	}
+
+	/// Parses and validates `leptoskit.toml`'s contents with an explicit flavor
+	/// instead of reading `LEPTOSKIT_FLAVOR`.
+	///
+	/// # Errors
+	///
+	/// As [`from_toml`](Self::from_toml), plus flavor validation errors.
+	pub fn from_toml_with_flavor(
+		raw: &str,
+		dir: &Path,
+		flavor: Option<&str>,
+	) -> Result<Self, ConfigError> {
 		let path = dir.join(CONFIG_FILE);
 		let config: Self = toml::from_str(raw).map_err(|source| match moved_key(raw) {
 			Some((from, to)) => ConfigError::MovedKey {
@@ -4823,9 +5096,10 @@ impl LeptoskitConfig {
 				source,
 			},
 		})?;
+
 		let config = config.with_defaults_from(dir);
 		config.validate()?;
-		Ok(config)
+		flavor::resolve_flavors(raw, &config, dir, flavor)
 	}
 
 	/// Checks settings that parse but cannot work together.
@@ -4886,11 +5160,13 @@ impl LeptoskitConfig {
 	///   beside it.
 	pub fn validate(&self) -> Result<(), ConfigError> {
 		self.validate_application()?;
+
 		if self.schema_version != SCHEMA_VERSION {
 			return Err(ConfigError::SchemaVersion(self.schema_version));
 		}
 
 		self.validate_app()?;
+		flavor::validate_env(&self.env)?;
 
 		if self.build.backend == Some(false)
 			&& (self.app.render.renders_on_server() || self.serve.probes)
@@ -4900,9 +5176,12 @@ impl LeptoskitConfig {
 			));
 		}
 		self.validate_codepush()?;
+		self.updater
+			.validate(self.cloud.as_ref(), &self.app.platforms)?;
 		self.validate_native()?;
 		self.validate_rpc()?;
 		self.cli.validate(&self.app.name)?;
+
 		self.validate_paths()?;
 
 		self.validate_db()?;
@@ -4954,6 +5233,10 @@ impl LeptoskitConfig {
 
 		if let Some(cloud) = &self.cloud {
 			cloud.resolved(self).map_err(ConfigError::InvalidCloud)?;
+		}
+
+		if let Some(problem) = self.verify.as_ref().and_then(VerifyConfig::problem) {
+			return Err(ConfigError::InvalidVerify(problem));
 		}
 
 		if builds_extension && self.codepush.enabled {
@@ -5008,6 +5291,8 @@ impl LeptoskitConfig {
 			}
 		}
 
+		flavor::validate_display_name(self.app.display_name.as_deref())?;
+
 		if let Some(problem) = self
 			.app
 			.launch_screen
@@ -5060,8 +5345,8 @@ impl LeptoskitConfig {
 		Ok(())
 	}
 
-	/// Native settings: plugin options, package id, Apple team, Android
-	/// certificates.
+	/// Native settings: plugin options, the menu-bar panel, package id, Apple
+	/// team, Android certificates.
 	fn validate_native(&self) -> Result<(), ConfigError> {
 		let package_id = &self.native.package_id;
 
@@ -5072,6 +5357,19 @@ impl LeptoskitConfig {
 		}
 
 		self.native.validate_requirements()?;
+		widgets::validate(&self.native)?;
+
+		if let Some(panel) = &self.native.panel {
+			if self.native.mode != application::NativeMode::MenuBar {
+				return Err(ConfigError::InvalidPanel(
+					"it needs `mode = \"menu-bar\"` under `[native]`",
+				));
+			}
+
+			if let Some(problem) = panel.problem() {
+				return Err(ConfigError::InvalidPanel(problem));
+			}
+		}
 
 		if !package_id.is_empty()
 			&& let Some(reason) = package_id_problem(package_id)
@@ -5382,6 +5680,9 @@ pub enum ConfigError {
 	/// A required/optional native capability or plugin declaration is invalid.
 	#[error("invalid native capability requirement: {0}")]
 	InvalidNativeRequirement(String),
+	/// A widget is malformed, or something it relies on is missing.
+	#[error("invalid native.widgets: {0}")]
+	InvalidWidgets(String),
 	/// No `leptoskit.toml` in this directory or any ancestor.
 	#[error("no {CONFIG_FILE} found in this directory or any ancestor")]
 	NotFound,
@@ -5457,6 +5758,9 @@ pub enum ConfigError {
 	/// `codepush.provenance` cannot work as a policy.
 	#[error("invalid codepush.provenance: {0}")]
 	InvalidCodePushProvenance(String),
+	/// `[updater]` can't work as written.
+	#[error("invalid [updater]: {0}")]
+	InvalidUpdater(String),
 	/// `native.package_id` is not a valid reverse-domain id.
 	#[error("invalid native.package_id `{package_id}`: {reason}")]
 	InvalidPackageId {
@@ -5465,6 +5769,9 @@ pub enum ConfigError {
 		/// What is wrong with it.
 		reason: &'static str,
 	},
+	/// `[native.panel]` cannot be used as it is written.
+	#[error("invalid native.panel: {0}")]
+	InvalidPanel(&'static str),
 	/// `native.apple_team_id` is not a ten-character Apple team ID.
 	#[error("invalid native.apple_team_id `{0}`: expected 10 uppercase letters or digits")]
 	InvalidAppleTeamId(String),
@@ -5558,9 +5865,34 @@ pub enum ConfigError {
 	/// `[cloud]` can't work as written.
 	#[error("invalid [cloud]: {0}")]
 	InvalidCloud(cloud::CloudError),
+	/// `[verify]` can't work as written.
+	#[error("invalid [verify]: {0}")]
+	InvalidVerify(String),
 	/// A `[services]` table can't work as written.
 	#[error("invalid [services]: {0}")]
 	InvalidServices(String),
+	/// `app.display_name` is blank or multi-line.
+	#[error("invalid app.display_name: {0}")]
+	InvalidDisplayName(String),
+	/// `[env]` has an invalid or reserved key.
+	#[error("invalid [env]: {0}")]
+	InvalidEnv(String),
+	/// A `[flavors.<name>]` table is invalid.
+	#[error("invalid flavor `{flavor}`: {reason}")]
+	InvalidFlavor {
+		/// The flavor name.
+		flavor: String,
+		/// What is wrong with it.
+		reason: String,
+	},
+	/// The requested flavor is not declared in `[flavors]`.
+	#[error("unknown flavor `{flavor}`{}", if available.is_empty() { "; no flavors are declared in leptoskit.toml".to_owned() } else { format!("; declared flavors: {available}") })]
+	UnknownFlavor {
+		/// The requested flavor name.
+		flavor: String,
+		/// Comma-separated list of declared flavors.
+		available: String,
+	},
 	/// An IO error.
 	#[error("io error")]
 	Io(#[from] std::io::Error),

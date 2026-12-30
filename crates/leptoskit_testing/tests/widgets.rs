@@ -141,6 +141,29 @@ fn tap_renders_the_new_count_and_requeries_after_replacement() {
 }
 
 #[test]
+fn the_pointer_shows_hover_styles_until_it_leaves() {
+	let mut tester = WidgetTester::new(
+		|| {
+			Element::view()
+				.class("w-full h-full")
+				.child(Element::button("Add").class("bg-indigo-500 hover:bg-indigo-700"))
+		},
+		390.0,
+		844.0,
+	)
+	.unwrap();
+	let add = Finder::text("Add");
+	let resting = tester.find(&add).unwrap().props;
+	tester.hover(&add).unwrap();
+	assert_ne!(
+		tester.find(&add).unwrap().props.background,
+		resting.background
+	);
+	tester.leave(&add).unwrap();
+	assert_eq!(tester.find(&add).unwrap().props, resting);
+}
+
+#[test]
 fn held_controls_show_pressed_styles_until_released_without_pressing() {
 	let presses = Arc::new(AtomicUsize::new(0));
 	let counted = Arc::clone(&presses);

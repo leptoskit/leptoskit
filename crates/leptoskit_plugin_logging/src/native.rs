@@ -195,6 +195,7 @@ impl FileSink {
 			std::fs::TryLockError::WouldBlock => Error::Busy,
 			std::fs::TryLockError::Error(error) => failure(&error),
 		})?;
+
 		Ok(lock)
 	}
 
@@ -548,6 +549,7 @@ mod tests {
 	#[test]
 	fn android_flock_path_excludes_independent_descriptors_until_final_owner_drops() {
 		let root = tempfile::tempdir().unwrap();
+
 		let path = root.path().join("synthetic-writer.lock");
 		let first = std::fs::OpenOptions::new()
 			.read(true)
@@ -646,6 +648,7 @@ mod tests {
 		.unwrap();
 		logger.write(&record(0)).unwrap();
 		let directory = root.path().join("logs");
+
 		let before = std::fs::read(directory.join(ACTIVE)).unwrap();
 		std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500)).unwrap();
 		let result = logger.write(&record(1));
@@ -703,6 +706,7 @@ mod tests {
 		input.level = Level::Error;
 		input.target = "../../outside".into();
 		input.message = "\n{\"spoof\":true}\n".into();
+
 		logger.write(&input).unwrap();
 		logger.close().unwrap();
 		let data = std::fs::read_to_string(root.path().join("logs/current.jsonl")).unwrap();

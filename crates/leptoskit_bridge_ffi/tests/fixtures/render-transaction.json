@@ -152,6 +152,12 @@
           "checked": true,
           "clip": true,
           "color": 287454207,
+          "content_insets": {
+            "bottom": 7.0,
+            "left": 8.0,
+            "right": 6.0,
+            "top": 5.0
+          },
           "corner_radius": 8.5,
           "direction": "Rtl",
           "enabled": false,

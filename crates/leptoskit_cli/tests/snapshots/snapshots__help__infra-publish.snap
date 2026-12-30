@@ -9,6 +9,7 @@ Usage: leptoskit infra publish [OPTIONS] --platform <PLATFORM>
 Options:
       --app-target <NAME>    Select a named target from the root leptoskit.toml
       --platform <PLATFORM>  Platform whose signed release to publish
+      --flavor <NAME>        Select a named flavor from the root leptoskit.toml
       --store <STORE>        Local release store [default: releases]
       --channel <CHANNEL>    Release channel [default: production]
   -h, --help                 Print help

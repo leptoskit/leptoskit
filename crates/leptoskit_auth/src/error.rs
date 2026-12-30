@@ -178,6 +178,15 @@ pub enum AuthError {
 	/// message says which.
 	#[error("{0}")]
 	PlatformToken(&'static str),
+	/// A platform test-account operation was refused by policy (for example,
+	/// targeting a real non-synthetic account, requesting a forbidden role,
+	/// exceeding active test-user caps, or calling a protected environment
+	/// without opting in).
+	#[error("{0}")]
+	TestRefused(Cow<'static, str>),
+	/// Creating a synthetic test account collided with an existing real account.
+	#[error("{0}")]
+	TestAccountConflict(Cow<'static, str>),
 	/// The organization doesn't allow it: the person's role there may not,
 	/// it would leave the organization without an owner, the request
 	/// breaks a rule, such as a slug with spaces, or the app's

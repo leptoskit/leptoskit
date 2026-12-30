@@ -22,6 +22,7 @@ public final class ApplicationPlugin: NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard method == 0 else { throw PluginError.unavailable }
+
         guard payload.count == 0 else { throw PluginError.invalidArgument }
 
         return try ApplicationWire.snapshot(facts())
@@ -88,6 +89,7 @@ extension ApplicationFacts {
     /// Reads `bundle` and the app's containers.
     static func read(bundle: Bundle, fileManager: FileManager = .default) -> ApplicationFacts {
         let info = { (key: String) in bundle.object(forInfoDictionaryKey: key) as? String }
+
         #if os(iOS)
         let installer = installerStore(
             receipt: bundle.appStoreReceiptURL,
@@ -100,6 +102,7 @@ extension ApplicationFacts {
         // Only sandboxed Mac apps have a container whose creation marks the install.
         let sandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
         let installed = sandboxed ? installTime(fileManager) : nil
+
         #endif
 
         return ApplicationFacts(

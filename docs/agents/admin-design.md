@@ -10,7 +10,7 @@ Every admin has charts and buttons. Ours **shows its workings**, the way a maths
 
 One rule carries the whole idea, and it comes straight from the logo:
 
-- **Ember is your app.** Ember is the data your app produced and the actions you take on it. The first chart series is ember, primary actions are ink with an ember accent.
+- **Ember is your app.** Ember is the data your app produced and the actions you take on it. The first chart series is ember, primary actions are sun in an ink frame.
 - **Mint is the machinery.** Mint means "this opens how it works". The mint piece in the logo is the part that arrives over the air; in the admin, mint is the part that arrives from underneath. Mint is never used for data and never for status.
 
 If something is mint, you can press it and learn something. That's the whole visual contract.
@@ -43,7 +43,7 @@ The drawer is honest about what it doesn't know. An untyped `capture("name", pro
 
 ### Why not a PostHog look
 
-PostHog's personality is a cartoon hedgehog and dense grey chrome. Grafana and Vercel are black glass. We're warm **paper and ink** from the leptoskit brand: an off-white page, near-black ink, hairline rules, one ember accent, and mint only for the machinery. The density is calm: fewer, larger cards with real numbers, not twenty sparkline tiles. The fun is in the details (the mint piece, the handwritten margin notes, the mark that assembles as you learn), not in decoration.
+PostHog's personality is a cartoon hedgehog and dense grey chrome. Grafana and Vercel are black glass. We're warm **paper and ink** from the leptoskit brand: a white page, indigo ink, drawn lettering, one ember accent (coral), and mint only for the machinery. The density is calm: fewer, larger cards with real numbers, not twenty sparkline tiles. The fun is in the details (the mint piece, the handwritten margin notes, the mark that assembles as you learn), not in decoration.
 
 ## 2. Pushback on the brief
 
@@ -106,36 +106,42 @@ Read this before designing interactions. leptoskit's Tailwind compiler is a stri
 
 ### Colour
 
-Each token has a light value and a `-dark` value. Use them as pairs, for example `bg-[var(--admin-surface)] dark:bg-[var(--admin-surface-dark)]`. Put the pairs in Rust constants in `leptoskit_admin::style` so screens never spell them out.
+The palette is Skribble's Notebook look, shared with the website, the docs and Cloud ([design-language.md](design-language.md#colour)): white paper and indigo ink, and at night deep indigo and white ink. `leptoskit_admin_pages::style` defines each token once per appearance, and its constants are the only place a class names one.
 
-| Token                    | Light     | Dark      | Use                                                     | Contrast        |
-| ------------------------ | --------- | --------- | ------------------------------------------------------- | --------------- |
-| `--admin-paper`          | `#faf6f0` | `#16111f` | page background (the brand's paper and ink)             |                 |
-| `--admin-surface`        | `#fffdf8` | `#1d1726` | cards, the rail, the top bar                            |                 |
-| `--admin-sunken`         | `#f3ede4` | `#251e30` | inputs, table headers, wells, chart plot area in tables |                 |
-| `--admin-line`           | `#e8e0d4` | `#30283c` | hairlines, card borders, gridlines                      |                 |
-| `--admin-line-strong`    | `#cdbfad` | `#4a3f58` | input borders, focused card, dividers you need to see   |                 |
-| `--admin-ink`            | `#16111f` | `#f4efe8` | body text, headings, primary button fill (light)        | 17.2:1 / 16.2:1 |
-| `--admin-ink-2`          | `#4d4558` | `#c9c0d0` | secondary text, axis labels                             | 8.5:1 / 9.9:1   |
-| `--admin-ink-3`          | `#6e6578` | `#9d93a8` | muted text, timestamps, placeholders                    | 5.1:1 / 6.0:1   |
-| `--admin-ember`          | `#e5304f` | `#ff5a73` | env pill, the logo's ember, focus ring                  |                 |
-| `--admin-ember-warm`     | `#ff7a45` | `#ff8a5c` | ember gradient top, primary button's offset block       |                 |
-| `--admin-mint`           | `#14bf9b` | `#5ef2c2` | the mint tab, the Workings rail, glossary underline     |                 |
-| `--admin-mint-text`      | `#0a6e59` | `#5ef2c2` | mint text on paper or wash                              | 5.5:1 / 13.2:1  |
-| `--admin-mint-wash`      | `#e3f6ee` | `#11302a` | changed-line highlight, margin note background          |                 |
-| `--admin-underside`      | `#16111f` | `#0f0b16` | the Workings drawer (always ink)                        |                 |
-| `--admin-underside-line` | `#30283c` | `#2a2236` | drawer rules                                            |                 |
+| Token                    | Light     | Dark      | Use                                                                                         | Contrast (light / dark)                 |
+| ------------------------ | --------- | --------- | ------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `--admin-paper`          | `#ffffff` | `#181232` | page background, with a faint dot every 24px                                                |                                         |
+| `--admin-surface`        | `#fef0fc` | `#211a41` | cards, the rail, the top bar                                                                |                                         |
+| `--admin-sunken`         | `#ffddef` | `#342556` | inputs, wells, table headers, skeletons                                                     |                                         |
+| `--admin-line`           | `#dfcde3` | `#474266` | hairlines between rows, gridlines (decorative)                                              |                                         |
+| `--admin-line-strong`    | `#958ea3` | `#77768b` | the surface pen, 1px: a card's, menu's or code block's edge                                 | 2.9:1 / 3.7:1 on surface (decorative)   |
+| `--admin-control-line`   | `#635876` | `#b1b0bd` | the control pen, 1.5px: inputs, radios, small and quiet buttons                             | 6.0:1 / 7.6:1 on surface                |
+| `--admin-action-line`    | `#45385b` | `#d7d7de` | the action pen, 1.5px: a secondary button's edge                                            | 9.7:1 / 11.4:1 on surface               |
+| `--admin-ink`            | `#2a1a40` | `#ffffff` | text, headings, the 2px frame of a primary button or a selection                            | 14.5:1 / 16.3:1 on surface              |
+| `--admin-ink-2`          | `#4f4264` | `#cacad3` | secondary text (80% ink)                                                                    | 8.3:1 / 10.0:1 on surface               |
+| `--admin-ink-3`          | `#6c5984` | `#bcb1d3` | quiet text: captions, timestamps, placeholders                                              | 5.6:1 / 8.0:1 (5.0:1 / 6.7:1 on sunken) |
+| `--admin-ember`          | `#fb6a50` | `#ff8c70` | coral: a live dot, a running operation; never text in light                                 | 2.6:1 / 7.2:1 on surface (non-text)     |
+| `--admin-ember-text`     | `#c0321b` | `#ff8c70` | coral words, the staging pill, the focus ring                                               | 5.1:1 / 7.2:1 on surface                |
+| `--admin-ember-fill`     | `#c0321b` | `#ff8c70` | the production pill, with `--admin-on-ember` (`#ffffff` / `#181232`) on it                  | 5.7:1 / 7.9:1                           |
+| `--admin-mint`           | `#2feda1` | `#2feda1` | the mint tab's piece, the Workings rail, with `--admin-on-mint` (`#181232`) on it           | 11.7:1                                  |
+| `--admin-mint-text`      | `#007048` | `#2feda1` | mint words on paper or wash                                                                 | 5.7:1 / 9.0:1 on the wash               |
+| `--admin-mint-wash`      | `#e1fcec` | `#152d52` | changed-line highlight, margin note background                                              |                                         |
+| `--admin-mark-ember`     | `#e5304f` | `#ff5a73` | the logo only, with `mark-warm` and `mark-mint`: the brand's own colours                    |                                         |
+| `--admin-button`         | `#fadb2c` | `#fadb2c` | sun: the primary button's fill, with `--admin-button-text` on it                            | 11.5:1 / 13.0:1                         |
+| `--admin-block`          | `#2a1a40` | `#ffffff` | the hard offset block under a primary button                                                |                                         |
+| `--admin-underside`      | `#2a1a40` | `#2a1a40` | the Workings drawer: ink in both themes, with its own `on-underside` text and state colours | white on it: 15.9:1                     |
+| `--admin-underside-well` | `#181232` | `#181232` | code in the drawer, and the scrim behind a dialog                                           | white on it: 17.9:1                     |
 
 Status colours are reserved for state, always shown with an icon and a word, never colour alone:
 
 | Token          | Light     | Dark      | Icon and word                      |
 | -------------- | --------- | --------- | ---------------------------------- |
-| `--admin-good` | `#1f7a45` | `#5fd08a` | ✓ Healthy, Succeeded, Create       |
-| `--admin-warn` | `#9a5b00` | `#e3b341` | ! Degraded, Waiting, Update        |
-| `--admin-bad`  | `#b8233f` | `#ff8a9e` | ✕ Failed, Blocked, Delete, Replace |
-| `--admin-info` | `#4d4558` | `#c9c0d0` | • Running, No change               |
+| `--admin-good` | `#007048` | `#4ad496` | ✓ Healthy, Succeeded, Create       |
+| `--admin-warn` | `#86520c` | `#fadb2c` | ! Degraded, Waiting, Update        |
+| `--admin-bad`  | `#ba3535` | `#f7857d` | ✕ Failed, Blocked, Delete, Replace |
+| `--admin-info` | `#6c5984` | `#bcb1d3` | • Running, No change               |
 
-All status text clears 4.8:1 on paper and 7.8:1 on the dark surface. Each has a `-wash` at 10% alpha for row backgrounds (`bg-[var(--admin-bad)]/10`).
+All status text clears 4.6:1 on paper, surface and sunken in light, and 5.6:1 at night. A tint for a row's background is the colour at 10 to 20% (`bg-[var(--admin-bad)]/10`); never the sun, which turns brown over indigo.
 
 Plan diffs use status colours plus a symbol and a word: `+ create`, `~ update`, `− delete`, `± replace`, never colour alone.
 
@@ -143,7 +149,7 @@ Plan diffs use status colours plus a symbol and a word: `+ create`, `~ update`, 
 
 Categorical, in this fixed order. Colour follows the entity, never its rank: a filter that removes series 2 doesn't repaint series 3.
 
-| Slot | Hue    | Light (on `#fffdf8`) | Dark (on `#1d1726`) |
+| Slot | Hue    | Light (on `#fef0fc`) | Dark (on `#211a41`) |
 | ---- | ------ | -------------------- | ------------------- |
 | 1    | ember  | `#e0492b`            | `#e8512f`           |
 | 2    | blue   | `#2f6fd6`            | `#3f7fe6`           |
@@ -158,7 +164,7 @@ Sequential (retention grid, heat tables), one hue, continuous:
 
 | Step      | Light     | Dark      |
 | --------- | --------- | --------- |
-| 0 (empty) | `#f3ede4` | `#251e30` |
+| 0 (empty) | `#ffddef` | `#342556` |
 | 1         | `#dde8fa` | `#1f2c48` |
 | 2         | `#b9cff3` | `#22396a` |
 | 3         | `#8db1ea` | `#2a4d8f` |
@@ -166,25 +172,26 @@ Sequential (retention grid, heat tables), one hue, continuous:
 | 5         | `#2f6fd6` | `#5b8ae6` |
 | 6         | `#1f53a8` | `#8fb2f2` |
 
-Cell text switches from `--admin-ink` to `#ffffff` (light) at step 4, and from `--admin-ink` (dark) to `#0f0b16` at step 5 in dark mode.
+Cell text switches at step 5 in both themes: from ink to white in light, and from white to `#181232` at night. A letter on a series colour is white in light and `#181232` at night (`--admin-on-series`).
 
 Mint never appears in a chart, and neither do status colours, except the APM error-rate line, which uses `--admin-bad` because it _is_ a status.
 
 ### Type
 
-The brand's Skribble Noto Sketch is lovely for the docs but tiring in a dense admin. So:
+The same two drawn faces as the website, the docs and Cloud. Skribble Noto is the reading face: plain enough for a dense table, where the Sketch hand it replaced was kept to margin notes. Each face ships one weight and the page sets `font-synthesis: none`, so hierarchy comes from size, ink and face, never a faked bold. The text face has no arrows, so its stack borrows Skribble Mono's; ✓, ✕ and ⌘ come from the system. Someone who asks for more contrast gets their device's own faces, whose bold is real (which is why a few classes still ask for `font-semibold`).
 
-| Role                           | Face                                           | Size and weight | Classes                                           |
-| ------------------------------ | ---------------------------------------------- | --------------- | ------------------------------------------------- |
-| Page title                     | system sans                                    | 24px semibold   | `text-2xl font-semibold leading-tight`            |
-| Section and card title         | system sans                                    | 16px semibold   | `text-base font-semibold`                         |
-| Body, table cells              | system sans                                    | 14px            | `text-sm leading-normal`                          |
-| Labels, axis ticks, timestamps | system sans                                    | 12px medium     | `text-xs font-medium`                             |
-| Hero number (stat tiles)       | system sans, tabular figures                   | 32px semibold   | `text-3xl font-semibold leading-none`             |
-| Code (Workings, TOML, SQL)     | Skribble Mono Playful, fallback `ui-monospace` | 13px            | `text-[13px] leading-relaxed` + mono family (gap) |
-| **Margin notes** (Learn)       | **Skribble Noto Sketch**                       | 15px            | `text-[15px] leading-snug` + note family (gap)    |
+| Role                                  | Face          | Size | Classes                                                       |
+| ------------------------------------- | ------------- | ---- | ------------------------------------------------------------- |
+| Page title                            | Skribble Noto | 30px | `PAGE_TITLE`: `text-3xl leading-tight`                        |
+| Section and card title                | Skribble Noto | 18px | `CARD_TITLE`: `text-lg leading-snug`                          |
+| Body, table cells, buttons, fields    | Skribble Noto | 15px | `BODY`: `text-[15px] leading-normal`                          |
+| Labels, axis ticks, timestamps, pills | Skribble Noto | 13px | `LABEL`: `text-[13px]`, the drawn face's floor                |
+| Margin notes (Learn)                  | Skribble Noto | 16px | `NOTE_TEXT`: `text-[16px] leading-snug`, on the mint wash     |
+| Group labels in capitals              | Skribble Mono | 12px | `GROUP_LABEL`: `text-[12px] tracking-wider`, the mono's floor |
+| Hero number (stat tiles)              | Skribble Mono | 30px | `HERO_NUMBER`: `text-3xl leading-none`                        |
+| Code (Workings, TOML, SQL)            | Skribble Mono | 13px | `CODE`, and `text-[13px] leading-relaxed` in blocks           |
 
-The handwriting is reserved for teaching. Anything written in the sketch face is the admin talking to you, like pencil notes in the margin of a textbook. Numbers are never handwritten.
+Both faces' figures share one width, so columns of numbers line up in either.
 
 ### Space, radius, elevation
 
@@ -192,9 +199,10 @@ The handwriting is reserved for teaching. Anything written in the sketch face is
 - Radius: cards `rounded-xl`, controls and inputs `rounded-lg`, chips and pills `rounded-full`, chart bars `rounded-[3px]` on the data end.
 - Elevation has three steps, all without shadows:
   1. **Page**: `--admin-paper`.
-  2. **Card**: `--admin-surface` with a `border border-[var(--admin-line)]`.
-  3. **Raised** (drawer, popovers, menus, the primary button): the brand's **hard offset block**. A sibling `View` positioned `absolute` behind the element at `translate-x-1 translate-y-1`, filled `--admin-ink` (light) or `--admin-mint` for Workings-related raised things. It's the docs' button hover effect, made without `box-shadow`. Pressing a raised button moves it onto its block (`active:translate-x-1 active:translate-y-1`), so it feels physically pressed.
-- Focus: a 2px `--admin-ember` ring drawn as `border-2` on a wrapper the focused signal turns on, never removed.
+  2. **Card**: `--admin-surface` with a `border border-[var(--admin-line-strong)]`, the surface pen.
+  3. **Raised** (drawer, popovers, menus, the primary button): the brand's **hard offset block**. A sibling `View` positioned `absolute` behind the element at `translate-x-1 translate-y-1`, filled `--admin-block`. It's the website's button, made without `box-shadow`. Pressing a raised button moves it onto its block (`active:translate-x-1 active:translate-y-1`), so it feels physically pressed.
+- Lines are three pens: surfaces 1px (`line-strong`), controls 1.5px (`control-line`, and `action-line` for a secondary button), and the primary button's frame and a selection 2px in full ink.
+- Focus: a 3px dashed `--admin-ember-text` ring, 4px clear of the control, never removed (`shell::stylesheet`).
 
 ### Motion
 
@@ -204,26 +212,26 @@ Short and purposeful: the drawer slides in from the right over 200ms `ease-out`;
 
 Every component lists its states. "Selected" and "focused" are component state turned into classes, as §4 explains.
 
-| Component                                         | Anatomy                                                                                                                                                                          | States                                                                                                                                                      |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Top bar**                                       | mark, app name, env pill, project switcher, ⌘K field, live pulse, Show workings switch, theme toggle, avatar menu                                                                | pulse: live / paused / disconnected (grey, "Reconnecting…")                                                                                                 |
-| **Rail**                                          | three group labels, items with icon + label + optional count                                                                                                                     | item: default / selected (ink text, `--admin-sunken` fill, 2px ember bar on the left) / focused                                                             |
-| **Button**                                        | primary (ink fill, paper text, ember-warm offset block), secondary (surface, line-strong border), quiet (text only), danger (bad text, bad border; filled only inside a confirm) | default / pressed / focused / disabled (ink-3 text, no block) / busy (spinner + verb in -ing: "Applying…")                                                  |
-| **Mint tab**                                      | the tilted mint piece + `Workings`, label in Workings mode                                                                                                                       | rest / pressed (tilt to 0°) / open (filled mint, ink text)                                                                                                  |
-| **Card**                                          | title row (title, period chip, mint tab, overflow menu), body, footer note                                                                                                       | loading (skeleton in `--admin-sunken`) / empty (teaching empty state) / error (message + retry + Workings stays available) / stale ("Paused: 2 min behind") |
-| **Stat tile**                                     | label, hero number, delta chip, sparkline                                                                                                                                        | delta up/down/flat with arrow and text ("▲ 12% vs last week"); delta colour is ink, never green/red, because "up" isn't always good                         |
-| **Chart frame**                                   | legend row, plot, x axis, y axis, tooltip                                                                                                                                        | idle / scrubbing (crosshair + tooltip) / pinned (tooltip stays, "Show people" action) / empty / partial (dashed last segment for the incomplete period)     |
-| **Bar list** (top pages, referrers, UTM, devices) | label, value, share bar behind the row                                                                                                                                           | row pressed → filters the whole page by that value (chip appears in the filter bar)                                                                         |
-| **Filter bar**                                    | date range, compare toggle, property filter chips, "test accounts excluded" chip                                                                                                 | chip default / editing / invalid (bad border + reason)                                                                                                      |
-| **Table**                                         | sortable header, rows, pagination                                                                                                                                                | row selected, row pressed (navigates), sort asc/desc, empty                                                                                                 |
-| **Diff list** (plan)                              | symbol + action word, `address`, resource type, the changed attributes collapsed                                                                                                 | per action colour; "blocked" rows carry the typed blocker                                                                                                   |
-| **Timeline**                                      | vertical rail with step dots, event title, time, duration, progress bar, log excerpt                                                                                             | pending / running (animated dot) / succeeded / failed / skipped / waiting for approval                                                                      |
-| **Workings drawer**                               | header (card title, close), station rail, station sections, footer (copy all, open docs)                                                                                         | closed / open / station collapsed / changed lines highlighted / "no type yet"                                                                               |
-| **Margin note**                                   | sketch-face text on mint wash, a mint pencil line on the left, "Got it"                                                                                                          | shown / dismissed / retired (after the thing is used 3 times)                                                                                               |
-| **Glossary term**                                 | dotted mint underline                                                                                                                                                            | pressed → popover with a one-line definition, an example, and "Show workings"                                                                               |
-| **Listening empty state**                         | what's missing, the exact code to add, a live checklist that ticks itself                                                                                                        | waiting (pulsing dot) / received ("First event arrived 2s ago") / timed out (troubleshooting steps)                                                         |
-| **Env pill**                                      | env name                                                                                                                                                                         | production / staging / development                                                                                                                          |
-| **Confirm sheet**                                 | what will happen in one sentence, the Workings summary, type-to-confirm for destructive actions, second-factor prompt when required                                              | ready / needs second factor / busy                                                                                                                          |
+| Component                                         | Anatomy                                                                                                                                                                     | States                                                                                                                                                      |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Top bar**                                       | mark, app name, env pill, project switcher, ⌘K field, live pulse, Show workings switch, theme toggle, avatar menu                                                           | pulse: live / paused / disconnected (grey, "Reconnecting…")                                                                                                 |
+| **Rail**                                          | three group labels, items with icon + label + optional count                                                                                                                | item: default / selected (ink text, `--admin-sunken` fill, 2px ink frame, as in Cloud) / focused                                                            |
+| **Button**                                        | primary (sun fill, 2px ink frame, ink offset block), secondary (surface, 1.5px action line), quiet (text only), danger (bad text, bad border; filled only inside a confirm) | default / pressed / focused / disabled (ink-3 text, no block) / busy (spinner + verb in -ing: "Applying…")                                                  |
+| **Mint tab**                                      | the tilted mint piece + `Workings`, label in Workings mode                                                                                                                  | rest / pressed (tilt to 0°) / open (filled mint, ink text)                                                                                                  |
+| **Card**                                          | title row (title, period chip, mint tab, overflow menu), body, footer note                                                                                                  | loading (skeleton in `--admin-sunken`) / empty (teaching empty state) / error (message + retry + Workings stays available) / stale ("Paused: 2 min behind") |
+| **Stat tile**                                     | label, hero number, delta chip, sparkline                                                                                                                                   | delta up/down/flat with arrow and text ("▲ 12% vs last week"); delta colour is ink, never green/red, because "up" isn't always good                         |
+| **Chart frame**                                   | legend row, plot, x axis, y axis, tooltip                                                                                                                                   | idle / scrubbing (crosshair + tooltip) / pinned (tooltip stays, "Show people" action) / empty / partial (dashed last segment for the incomplete period)     |
+| **Bar list** (top pages, referrers, UTM, devices) | label, value, share bar behind the row                                                                                                                                      | row pressed → filters the whole page by that value (chip appears in the filter bar)                                                                         |
+| **Filter bar**                                    | date range, compare toggle, property filter chips, "test accounts excluded" chip                                                                                            | chip default / editing / invalid (bad border + reason)                                                                                                      |
+| **Table**                                         | sortable header, rows, pagination                                                                                                                                           | row selected, row pressed (navigates), sort asc/desc, empty                                                                                                 |
+| **Diff list** (plan)                              | symbol + action word, `address`, resource type, the changed attributes collapsed                                                                                            | per action colour; "blocked" rows carry the typed blocker                                                                                                   |
+| **Timeline**                                      | vertical rail with step dots, event title, time, duration, progress bar, log excerpt                                                                                        | pending / running (animated dot) / succeeded / failed / skipped / waiting for approval                                                                      |
+| **Workings drawer**                               | header (card title, close), station rail, station sections, footer (copy all, open docs)                                                                                    | closed / open / station collapsed / changed lines highlighted / "no type yet"                                                                               |
+| **Margin note**                                   | drawn text on mint wash, a mint pencil line on the left, "Got it"                                                                                                           | shown / dismissed / retired (after the thing is used 3 times)                                                                                               |
+| **Glossary term**                                 | dotted mint underline                                                                                                                                                       | pressed → popover with a one-line definition, an example, and "Show workings"                                                                               |
+| **Listening empty state**                         | what's missing, the exact code to add, a live checklist that ticks itself                                                                                                   | waiting (pulsing dot) / received ("First event arrived 2s ago") / timed out (troubleshooting steps)                                                         |
+| **Env pill**                                      | env name                                                                                                                                                                    | production / staging / development                                                                                                                          |
+| **Confirm sheet**                                 | what will happen in one sentence, the Workings summary, type-to-confirm for destructive actions, second-factor prompt when required                                         | ready / needs second factor / busy                                                                                                                          |
 
 ## 6. Charts
 
@@ -251,7 +259,7 @@ Every chart has a **Table** toggle in its overflow menu that shows the same rows
 Teaching shows up in six places, from the least to the most intrusive. The rule: **teach in place, on the admin's own data, and stop teaching once they've got it.**
 
 1. **Glossary terms.** Domain words (bounce rate, distinct id, session, p95, plan, drift, replace, first release, maintenance) carry a dotted mint underline the first few times they appear on a screen. Pressing one opens a popover: one-sentence definition, a concrete example from this project ("A bounce is a session with one pageview and under 10 seconds. 41% of yesterday's sessions bounced."), and a link to the station of the Workings that computes it.
-2. **Margin notes.** Short notes in the sketch face on a mint wash, beside a new or tricky control: "Breakdowns split each line by a property. Try `$browser`." Each has **Got it**. Notes retire on their own after the person uses the control three times, so they never nag. At most one note per card and three per screen.
+2. **Margin notes.** Short notes on a mint wash, beside a new or tricky control: "Breakdowns split each line by a property. Try `$browser`." Each has **Got it**. Notes retire on their own after the person uses the control three times, so they never nag. At most one note per card and three per screen.
 3. **Workings.** The signature (§1). Every station starts with one plain sentence of why ("Typed events send no property names, so this event is 19 bytes instead of 214").
 4. **Listening empty states.** An empty chart never says "No data". It says what's missing, shows the exact code to add with a Copy button, and **listens**: a live checklist ("Add the analytics plugin ✓, Capture an event … waiting") ticks itself when the first matching event arrives, then the chart draws in. Infrastructure does the same for "no project yet": the `[infra]` table to add, then it detects the TOML and offers **Plan**.
 5. **Three-stop tours.** Each area has one tour of exactly three stops, on the person's own data: Analytics ("This is a visitor → this line is a query → open its workings"), Infrastructure ("This is what's serving → this is a change → this is how you undo it"). A stop is a margin note anchored to a real widget plus one thing to do; it advances when they do it. Tours start from an empty state or the Learn hub, and auto-start only once ever, on first sign-in, as a single dismissible offer.

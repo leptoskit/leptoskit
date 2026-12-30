@@ -10,8 +10,13 @@ name: deploy cloud production
 # Every input is untrusted. Before a kubeconfig exists, `preflight` proves that
 # the tag is a real release on main, that the public release is the newest
 # stable one, and that the four digests name the canonical GHCR version
-# manifests. The deployment job repeats the newest-release check immediately
-# before the one step that reads `OP_SERVICE_ACCOUNT_TOKEN`.
+# manifests. `browser-smoke` then opens the released console in Chrome, so a
+# release whose pages don't start never reaches production. The deployment job
+# repeats the newest-release check immediately before the one step that reads
+# `OP_SERVICE_ACCOUNT_TOKEN`.
+#
+# `release_cloud.sh` then has the cluster bring its own settings and nodes to
+# the release, and rolls out the images and Secrets.
 #
 # `concurrency` queues rather than cancels: interrupting a live rollout can
 # leave half a release serving. A queued stale run fails its own preflight
@@ -51,7 +56,7 @@ on:
         required: true
         type: string
       preflight_only:
-        description: "Run server-side dry-run + TLS SMTP connectivity preflight only (zero cluster mutations, zero email sent)"
+        description: "Only find out whether it could be rolled out: server-side dry-runs and TLS SMTP connectivity (what serves is not changed, no email is sent)"
         required: false
         default: false
         type: boolean
@@ -117,9 +122,59 @@ jobs:
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           bash setup/scripts/cloud_release_preflight.sh
 
+  # Boots the released control image on loopback, with no production
+  # credential, and signs in as far as the address check. A page that crashes
+  # as it starts still answers /readyz.
+  browser-smoke:
+    name: open the released console in Chrome
+    needs: preflight
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    # The journeys take a minute or two. `publish.yml` waits for two rollouts
+    # back to back, so this bound counts twice against its 230 minutes.
+    timeout-minutes: 7
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # The journeys describe one console. They come from the image's own
+      # revision, so a change on main since then can't fail it; an image from
+      # before they existed gets the lightweight smoke.
+      - name: checkout the image's own journeys
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.release_sha }}
+          path: image-source
+          persist-credentials: false
+          sparse-checkout: |
+            crates/leptoskit_app/tests
+            crates/leptoskit_cloud_app/tests
+
+      - name: setup Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+
+      - name: run browser smoke against the released control digest
+        env:
+          CONTROL_DIGEST: ${{ inputs.control_digest }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          CLOUD_SMOKE_CONSOLE_TEST: ${{ github.workspace }}/image-source/crates/leptoskit_cloud_app/tests/console_image_browser.mjs
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash setup/scripts/cloud_candidate_browser_smoke.sh
+
   deploy:
     name: roll out production
-    needs: preflight
+    needs: [preflight, browser-smoke]
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ vars.LEPTOSKIT_DEPLOY_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 90
@@ -164,4 +219,4 @@ jobs:
           WORKER_DIGEST: ${{ inputs.worker_digest }}
           BUILDER_DIGEST: ${{ inputs.builder_digest }}
           NOTIFICATIONS_DIGEST: ${{ inputs.notifications_digest }}
-        run: bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/deploy_cloud_release.sh
+        run: bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/release_cloud.sh
