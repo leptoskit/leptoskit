@@ -52,17 +52,24 @@ pub(crate) const STALL: Duration = Duration::from_secs(crate::live::HEARTBEAT_SE
 /// What a session writes for its transport to send.
 #[derive(Clone, Debug)]
 pub(crate) enum Outbound {
-	/// A server frame as JSON, with the version a transition brings the
-	/// client to, which server-sent events carry as the event's `id`.
-	Frame { text: String, version: Option<u64> },
+	/// A server frame, with the version a transition brings the client to,
+	/// which server-sent events carry as the event's `id`. Transports encode
+	/// the frame as JSON text (`leptoskit.live.v1.json` / SSE) or LKW v1
+	/// binary (`leptoskit.live.v1.wire`).
+	Frame {
+		frame: Arc<ServerFrame>,
+		version: Option<u64>,
+	},
 	/// A keep-alive: a WebSocket ping, or an event stream comment.
 	Heartbeat,
 }
 
 impl Outbound {
-	pub(crate) fn frame(frame: &ServerFrame, version: Option<u64>) -> Option<Self> {
-		let text = serde_json::to_string(frame).ok()?;
-		Some(Self::Frame { text, version })
+	pub(crate) fn from_frame(frame: ServerFrame, version: Option<u64>) -> Self {
+		Self::Frame {
+			frame: Arc::new(frame),
+			version,
+		}
 	}
 }
 

@@ -31,35 +31,35 @@ impl PendingTransition {
 	/// Called only after a transport slot has been reserved. No frame is lost
 	/// between constructing it and handing it to that slot.
 	pub(super) fn frame(&mut self) -> Option<(Outbound, bool)> {
+		// Envelope overhead for `{"type":"transition","from":<u64>,"to":<u64>,"updates":[...],"full":true}`.
+		const ENVELOPE_OVERHEAD: usize = 96;
 		let mut chunk = Vec::new();
+		let mut estimated_bytes = ENVELOPE_OVERHEAD;
 
 		while let Some(update) = self.updates.pop_front() {
-			chunk.push(update);
-			let preview = ServerFrame::Transition(Transition {
-				from: self.from,
-				to: self.to,
-				updates: chunk.clone(),
-				full: self.full,
-			});
+			let update_bytes = crate::live::json_encoded_len(&update).ok()?;
+			let sep = usize::from(!chunk.is_empty());
 
-			if serde_json::to_string(&preview).ok()?.len() > MAX_FRAME_BYTES && chunk.len() > 1 {
-				self.updates.push_front(chunk.pop().expect("just pushed"));
+			if !chunk.is_empty() && estimated_bytes + sep + update_bytes > MAX_FRAME_BYTES {
+				self.updates.push_front(update);
 				break;
 			}
+
+			estimated_bytes += sep + update_bytes;
+			chunk.push(update);
 		}
 
 		let complete = self.updates.is_empty();
-
 		let to = if complete { self.to } else { self.from };
-		let frame = Outbound::frame(
-			&ServerFrame::Transition(Transition {
+		let frame = Outbound::from_frame(
+			ServerFrame::Transition(Transition {
 				from: self.from,
 				to,
 				updates: chunk,
 				full: self.full,
 			}),
 			Some(to),
-		)?;
+		);
 		Some((frame, complete))
 	}
 }

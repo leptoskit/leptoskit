@@ -842,3 +842,331 @@ fn memo_detaches_dropped_dynamic_branch_dependency() {
 	});
 	owner.dispose();
 }
+
+#[test]
+fn diamond_render_effect_runs_once_without_stale_memo_glitch() {
+	let owner = fresh_owner();
+	owner.with(|| {
+		// Case 1: Memo created before RenderEffect (`source` -> `doubled`,
+		// `RenderEffect` reads both `source` and `doubled`).
+		let source = RwSignal::new(1_i32);
+		let doubled = Memo::new(move |_| source.get() * 10);
+		let seen = Arc::new(crate::sync::Mutex::new(Vec::new()));
+		let seen_c = Arc::clone(&seen);
+		let _eff = RenderEffect::new(move |_| {
+			seen_c.lock().push((source.get(), doubled.get()));
+		});
+
+		assert_eq!(*seen.lock(), vec![(1, 10)]);
+
+		source.set(2);
+		assert_eq!(
+			*seen.lock(),
+			vec![(1, 10), (2, 20)],
+			"RenderEffect must run once with consistent (new_signal, new_memo)"
+		);
+
+		// Case 2: RenderEffect subscribes to `sig` BEFORE `derived` subscribes
+		// to `sig`, so `sig`'s subscriber list visits `RenderEffect` first.
+		let sig = RwSignal::new(1_i32);
+		let enable = RwSignal::new(false);
+		let derived = Memo::new(move |_| if enable.get() { sig.get() * 10 } else { 0 });
+		let mid_fanout_log = Arc::new(crate::sync::Mutex::new(Vec::new()));
+		let mid_fanout_writer = Arc::clone(&mid_fanout_log);
+		let _eff2 = RenderEffect::new(move |_| {
+			mid_fanout_writer.lock().push((sig.get(), derived.get()));
+		});
+
+		assert_eq!(*mid_fanout_log.lock(), vec![(1, 0)]);
+
+		// Now `derived` subscribes to `sig` after `_eff2` is already registered.
+		enable.set(true);
+		assert_eq!(*mid_fanout_log.lock(), vec![(1, 0), (1, 10)]);
+
+		sig.set(5);
+		assert_eq!(
+			*mid_fanout_log.lock(),
+			vec![(1, 0), (1, 10), (5, 50)],
+			"mid-fan-out flush must not expose stale memo or double-run RenderEffect"
+		);
+
+		// Case 3: Memo -> Memo diamond where RenderEffect subscribes to `m1`
+		// before `m2` subscribes to `m1`.
+		let root = RwSignal::new(2_i32);
+		let m1 = Memo::new(move |_| root.get() * 3);
+		let gate = RwSignal::new(false);
+		let m2 = Memo::new(move |_| if gate.get() { m1.get() + 1 } else { 0 });
+		let memo_diamond_log = Arc::new(crate::sync::Mutex::new(Vec::new()));
+		let memo_diamond_writer = Arc::clone(&memo_diamond_log);
+		let _eff3 = RenderEffect::new(move |_| {
+			memo_diamond_writer.lock().push((m1.get(), m2.get()));
+		});
+
+		assert_eq!(*memo_diamond_log.lock(), vec![(6, 0)]);
+
+		gate.set(true);
+		assert_eq!(*memo_diamond_log.lock(), vec![(6, 0), (6, 7)]);
+
+		root.set(4);
+		assert_eq!(
+			*memo_diamond_log.lock(),
+			vec![(6, 0), (6, 7), (12, 13)],
+			"Memo fan-out must mark sibling memos before flushing RenderEffect"
+		);
+	});
+	owner.dispose();
+}
+
+#[test]
+fn effect_reuses_steady_state_sources_and_detaches_dynamic_branch() {
+	struct UnsubscribeLog {
+		edges: crate::sync::Mutex<Vec<(crate::NodeId, crate::NodeId)>>,
+	}
+
+	impl Observer for UnsubscribeLog {
+		fn unsubscribed(&self, source: crate::NodeId, subscriber: crate::NodeId) {
+			self.edges.lock().push((source, subscriber));
+		}
+	}
+
+	struct ClearObserverGuard;
+
+	impl Drop for ClearObserverGuard {
+		fn drop(&mut self) {
+			observer::clear_observer();
+		}
+	}
+
+	let _lock = OBSERVER_TEST_LOCK.lock();
+	let log = Arc::new(UnsubscribeLog {
+		edges: crate::sync::Mutex::new(Vec::new()),
+	});
+	let _prev = observer::set_observer(Arc::clone(&log) as Arc<dyn Observer>);
+	let _clear_observer = ClearObserverGuard;
+
+	let count_unsub = |src: crate::NodeId, sub: crate::NodeId| {
+		log.edges
+			.lock()
+			.iter()
+			.filter(|&&(s, e)| s == src && e == sub)
+			.count()
+	};
+
+	let owner = fresh_owner();
+	owner.with(|| {
+		let flag = RwSignal::new(true);
+		let a = RwSignal::new(10_i32);
+		let b = RwSignal::new(20_i32);
+		let seen = Arc::new(crate::sync::Mutex::new(Vec::new()));
+		let seen_c = Arc::clone(&seen);
+
+		let eff = Effect::new(move |_| {
+			let value = if flag.get() { a.get() } else { b.get() };
+			seen_c.lock().push(value);
+		});
+		let eff_id = eff.id();
+
+		assert_eq!(*seen.lock(), vec![10]);
+
+		// Steady-state re-runs keep unchanged edges subscribed without
+		// detaching and re-attaching upstream subscriber sets.
+		a.set(11);
+		a.set(12);
+		assert_eq!(*seen.lock(), vec![10, 11, 12]);
+		assert_eq!(count_unsub(flag.id(), eff_id), 0);
+		assert_eq!(count_unsub(a.id(), eff_id), 0);
+
+		// Switching branch from `a` to `b` must detach `a` while retaining
+		// `flag`.
+		flag.set(false);
+		assert_eq!(*seen.lock(), vec![10, 11, 12, 20]);
+		assert_eq!(count_unsub(flag.id(), eff_id), 0);
+		assert_eq!(count_unsub(a.id(), eff_id), 1);
+
+		// Future updates to detached `a` must not re-run the effect.
+		a.set(999);
+		assert_eq!(*seen.lock(), vec![10, 11, 12, 20]);
+
+		// Active branch `b` still triggers re-runs without detaching.
+		b.set(42);
+		assert_eq!(*seen.lock(), vec![10, 11, 12, 20, 42]);
+		assert_eq!(count_unsub(flag.id(), eff_id), 0);
+		assert_eq!(count_unsub(b.id(), eff_id), 0);
+
+		// Disposing the effect stops future runs on both `flag` and `b`.
+		eff.dispose();
+		assert!(eff.is_disposed());
+		flag.set(true);
+		b.set(100);
+		assert_eq!(*seen.lock(), vec![10, 11, 12, 20, 42]);
+	});
+	owner.dispose();
+}
+
+#[test]
+fn effect_panic_detaches_unread_prev_sources() {
+	let owner = fresh_owner();
+	owner.with(|| {
+		let should_panic = RwSignal::new(false);
+		let a = RwSignal::new(1_i32);
+		let b = RwSignal::new(2_i32);
+		let runs = Arc::new(AtomicUsize::new(0));
+		let runs_c = Arc::clone(&runs);
+
+		let _eff = Effect::new(move |_| {
+			runs_c.fetch_add(1, Ordering::SeqCst);
+			assert!(!should_panic.get(), "intentional effect panic");
+			let _ = (a.get(), b.get());
+		});
+
+		assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+		// Panicking after reading `should_panic` (before `a` and `b`) must
+		// still detach stale `a` and `b` via the RAII run guard.
+		let panic_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+			should_panic.set(true);
+		}));
+		assert!(panic_result.is_err());
+		assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+		// `a` and `b` were not read before the panic, so updating them must not
+		// re-run the effect.
+		a.set(10);
+		b.set(20);
+		assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+		// `should_panic` was read before the panic, so flipping it back
+		// recovers and re-subscribes to `a` and `b`.
+		should_panic.set(false);
+		assert_eq!(runs.load(Ordering::SeqCst), 3);
+
+		a.set(11);
+		assert_eq!(runs.load(Ordering::SeqCst), 4);
+	});
+	owner.dispose();
+}
+
+#[test]
+fn owner_cleanup_batches_disposal_and_drops_values_outside_arena_lock() {
+	struct ReentrantDrop {
+		label: &'static str,
+		order: Arc<crate::sync::Mutex<Vec<&'static str>>>,
+		other_signal: RwSignal<i32>,
+		reentered_ok: Arc<AtomicUsize>,
+	}
+
+	impl Drop for ReentrantDrop {
+		fn drop(&mut self) {
+			self.order.lock().push(self.label);
+			// Re-entering `ARENA` (both read and write) inside a `Drop` impl
+			// during `Owner::cleanup` must not deadlock.
+			let _ = self.other_signal.is_disposed();
+			let temp = RwSignal::new(7_i32);
+			assert_eq!(temp.get_untracked(), 7);
+			temp.dispose();
+			self.reentered_ok.fetch_add(1, Ordering::SeqCst);
+		}
+	}
+
+	let owner = fresh_owner();
+	let order = Arc::new(crate::sync::Mutex::new(Vec::new()));
+	let reentered_ok = Arc::new(AtomicUsize::new(0));
+
+	let (s1, s2, s3) = owner.with(|| {
+		let s1 = RwSignal::new(1_i32);
+		let _v1 = StoredValue::new(ReentrantDrop {
+			label: "first",
+			order: Arc::clone(&order),
+			other_signal: s1,
+			reentered_ok: Arc::clone(&reentered_ok),
+		});
+		let s2 = RwSignal::new(2_i32);
+		let _v2 = StoredValue::new(ReentrantDrop {
+			label: "second",
+			order: Arc::clone(&order),
+			other_signal: s2,
+			reentered_ok: Arc::clone(&reentered_ok),
+		});
+		let s3 = RwSignal::new(3_i32);
+		(s1, s2, s3)
+	});
+
+	assert!(!s1.is_disposed());
+	assert!(!s2.is_disposed());
+	assert!(!s3.is_disposed());
+
+	owner.cleanup();
+
+	assert!(s1.is_disposed());
+	assert!(s2.is_disposed());
+	assert!(s3.is_disposed());
+	assert_eq!(*order.lock(), vec!["second", "first"]);
+	assert_eq!(reentered_ok.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn store_large_patch_deduplicates_triggers_past_linear_threshold() {
+	#[derive(Clone, PartialEq)]
+	struct ManyFields(Vec<u32>);
+
+	impl PatchField for ManyFields {
+		fn patch_field(&mut self, new: Self, path: &mut StorePath, changed: &mut Vec<StorePath>) {
+			for (idx, (curr, next)) in self.0.iter_mut().zip(new.0).enumerate() {
+				path.push(idx);
+				curr.patch_field(next, path, changed);
+				path.pop();
+			}
+		}
+	}
+
+	let owner = fresh_owner();
+	owner.with(|| {
+		let total = 40_usize;
+		let changed_count = 32_usize;
+		let store = Store::new(ManyFields(vec![0; total]));
+
+		let root_hits = Arc::new(AtomicUsize::new(0));
+		let rc = Arc::clone(&root_hits);
+		let _e_root = Effect::new(move |_| {
+			let _ = store.with(|m| m.0.len());
+			rc.fetch_add(1, Ordering::SeqCst);
+		});
+
+		let mut field_hits = Vec::with_capacity(total);
+		let mut field_effects = Vec::with_capacity(total);
+
+		for idx in 0..total {
+			let subfield = store.subfield(idx, move |m| &m.0[idx], move |m| &mut m.0[idx]);
+			let hits = Arc::new(AtomicUsize::new(0));
+			let hits_c = Arc::clone(&hits);
+			let eff = Effect::new(move |_| {
+				let _ = subfield.get();
+				hits_c.fetch_add(1, Ordering::SeqCst);
+			});
+			field_hits.push(hits);
+			field_effects.push(eff);
+		}
+
+		assert_eq!(root_hits.load(Ordering::SeqCst), 1);
+
+		// Patch 32 fields (past `LINEAR_DEDUP_LIMIT = 16`): every path revisits
+		// the shared root trigger, which must be deduplicated cleanly.
+		let mut next = vec![0; total];
+		for slot in next.iter_mut().take(changed_count) {
+			*slot = 1;
+		}
+		store.patch(ManyFields(next));
+
+		assert_eq!(root_hits.load(Ordering::SeqCst), 2);
+		for (idx, hits) in field_hits.iter().enumerate() {
+			let expected = if idx < changed_count { 2 } else { 1 };
+			assert_eq!(
+				hits.load(Ordering::SeqCst),
+				expected,
+				"field {idx} run count mismatch"
+			);
+		}
+		drop(field_effects);
+	});
+	owner.dispose();
+}

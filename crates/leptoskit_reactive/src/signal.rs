@@ -90,8 +90,12 @@ impl SignalGraph {
 			subs
 		};
 
-		for sub in subs {
-			sub.mark_dirty();
+		if !subs.is_empty() {
+			let _batch = graph::BatchGuard::enter();
+
+			for sub in subs {
+				sub.mark_dirty();
+			}
 		}
 
 		graph::finish_write_tx(should_flush);
@@ -115,8 +119,12 @@ impl SignalGraph {
 			subs
 		};
 
-		for sub in subs {
-			sub.mark_check();
+		if !subs.is_empty() {
+			let _batch = graph::BatchGuard::enter();
+
+			for sub in subs {
+				sub.mark_check();
+			}
 		}
 	}
 

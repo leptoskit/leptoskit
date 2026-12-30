@@ -789,7 +789,7 @@ impl Fixture {
 			// Only the name, so the slug the other rows name stays.
 			"rename_organization" => json!({ "organization": organization, "name": "Renamed" }),
 			"set_organization_picture" => json!({ "organization": organization, "png": PNG }),
-			"set_project_picture" => {
+			"set_project_picture" | "suggest_project_picture" => {
 				json!({ "organization": organization, "project": "web", "png": PNG })
 			}
 			"remove_project_picture" => json!({ "organization": organization, "project": "web" }),

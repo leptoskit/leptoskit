@@ -9,6 +9,7 @@ pub mod client;
 mod credentials;
 pub(crate) mod deploy;
 mod external;
+pub mod logo;
 mod operator;
 mod preview;
 pub(crate) mod ship;

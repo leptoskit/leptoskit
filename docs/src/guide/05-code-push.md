@@ -492,7 +492,7 @@ Anyone who holds the secret key can ship code to your users. Keep it in a secret
 
 A publisher signature tells a device who shipped a release. It doesn't tell anyone what the release was built from: whoever holds your publisher key can sign a bundle built from code that was never pushed anywhere. If your app's source is public on GitHub, you can ask independent people, called approvers, to rebuild each release from a commit and vouch that they got the same files. Your app then installs only releases that enough of them vouched for.
 
-The iOS and Android apps `leptoskit new` generates check approvals before they download a release and again every time they launch one. The generated macOS, Windows, and Linux apps don't install code push releases yet, so there is nothing for them to check. HarmonyOS has no code push, and web apps don't use it.
+The iOS and Android apps `leptoskit new` generates check approvals before they download a release and again every time they launch one. Generated Linux, Windows, and terminal Rust desktop runners accept `codepush.enabled = true` only when `[codepush.provenance]` and `codepush.public_keys` are configured, pinning the provenance constants and enforcing `WasmHost::set_plugin_policy` from `[native].plugins` (with a host-owned GTK 4 verification bar in `leptoskit_gtk::verification`), though automatic background OTA downloads remain mobile-only. Generated macOS AppKit hosts do not install code push releases yet, HarmonyOS and browser extensions have no code push, and web apps don't use it.
 
 ### An example
 
@@ -568,7 +568,7 @@ The installed native app pins the policy. Changing approvers requires a new nati
 
 ### Rebuilding the same bytes
 
-Approvals only work when building the same commit gives the same bytes on someone else's machine. Pin the Rust toolchain in `rust-toolchain.toml`, commit `Cargo.lock`, and don't put timestamps, absolute paths, or machine names into your bundle. When something differs, `approve` names the first file that does, so the approver can tell you what to fix.
+Approvals only work when building the same commit gives the same bytes on someone else's machine. Pin the Rust toolchain in `rust-toolchain.toml`, commit `Cargo.lock`, and don't put timestamps, absolute paths, or machine names into your bundle. For hermetic, containerized `wasm32-unknown-unknown` double-builds that enforce byte-for-byte reproducibility inside an offline digest-pinned container, use `leptoskit verify guest-build` (see [Reproducible native Wasm guest builds](30-verifying-releases.md#reproducible-native-wasm-guest-builds)). When something differs, `approve` names the first file that does, so the approver can tell you what to fix.
 
 ### Approvals in the registry
 

@@ -144,6 +144,11 @@ async fn a_persons_picture_leaves_with_them() {
 }
 
 #[tokio::test]
+async fn a_deploy_offers_a_logo_only_where_there_is_none() {
+	pictures::a_deploy_offers_a_logo_only_where_there_is_none(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_transferred_project_keeps_running() {
 	transfers::a_transferred_project_keeps_running(&support::app().await).await;
 }

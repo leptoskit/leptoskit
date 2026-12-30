@@ -1120,9 +1120,7 @@ impl NativeBackend for GtkBackend {
 				button.upcast()
 			}
 			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
-				crate::theme::load();
-				let entry = gtk::Entry::new();
-				entry.add_css_class(crate::theme::FIELD);
+				let entry = crate::field::Field::new();
 				entry.set_visibility(kind != NativeKind::PasswordInput);
 				entry.set_input_purpose(match kind {
 					NativeKind::PasswordInput => gtk::InputPurpose::Password,
@@ -2198,6 +2196,10 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 		configure_entry(&entry, widget.kind, props, rtl);
 	}
 
+	if let Some(field) = widget.control.downcast_ref::<crate::field::Field>() {
+		field.set_insets(field_insets(props));
+	}
+
 	if let Some(view) = text_view(widget) {
 		configure_text_view(&view, props);
 		widget.frame.set_direction(widget.control.direction());
@@ -2462,12 +2464,11 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 		// Yoga sizes an input from its text. The theme's minimum (34px in
 		// Adwaita) would make the entry taller than that frame and
 		// center its text and placeholder below the visible area.
-		css.push_str("entry { min-height: 0; }");
+		// The space around the text is the text's own (`field_insets`).
+		css.push_str("entry { min-height: 0; padding: 0; }");
 
 		if props.is_custom_drawn() {
-			css.push_str(
-				"entry { background: transparent; border: 0; box-shadow: none; padding: 0; }",
-			);
+			css.push_str("entry { background: transparent; border: 0; box-shadow: none; }");
 		} else if own_text {
 			css.push_str(
 				"entry { background: transparent; border-color: alpha(currentColor, 0.3); \
@@ -2477,16 +2478,11 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 	}
 
 	if let Some(insets) = props.content_insets
-		&& let Some(node) = match kind {
-			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
-				Some("entry")
-			}
-			NativeKind::Select => Some("button"),
-			_ => None,
-		} {
+		&& kind == NativeKind::Select
+	{
 		write!(
 			css,
-			"{node} {{ padding: {}px {}px {}px {}px; }}",
+			"button {{ padding: {}px {}px {}px {}px; }}",
 			insets.top, insets.right, insets.bottom, insets.left
 		)
 		.expect("formatting a String cannot fail");
@@ -2520,6 +2516,20 @@ fn text_content(props: &NativeProps) -> crate::text::TextContent {
 		insets: props.content_insets.unwrap_or_default(),
 		hint: false,
 	}
+}
+
+/// The space around the text of a field on one line: the app's own, or what
+/// the theme leaves at the sides of a field that it draws.
+fn field_insets(props: &NativeProps) -> Rect<f32> {
+	props.content_insets.unwrap_or_else(|| {
+		let side = if props.is_custom_drawn() { 0.0 } else { 8.0 };
+		Rect {
+			top: 0.0,
+			right: side,
+			bottom: 0.0,
+			left: side,
+		}
+	})
 }
 
 /// The space around the text of a `TextArea`: the app's own, or some above
@@ -3372,6 +3382,8 @@ mod phase_tests {
 
 #[cfg(test)]
 mod gtk_tests {
+	mod field_presses;
+
 	use std::cell::RefCell;
 	use std::rc::Rc;
 	use std::slice;
@@ -3475,6 +3487,7 @@ mod gtk_tests {
 		a_select_proposes_only_what_a_person_chooses();
 		a_color_picker_shows_the_apps_color();
 		text_keeps_the_space_around_it();
+		field_presses::a_press_anywhere_in_a_field_reaches_its_text();
 		an_empty_text_area_shows_its_placeholder();
 		plain_controls_can_be_read_on_the_apps_page();
 		keys_reach_the_app_before_the_control();
@@ -4099,10 +4112,13 @@ mod gtk_tests {
 			main.iteration(true);
 		}
 
-		let entry = entry
-			.compute_bounds(&backend.view(line).expect("the field has a frame"))
+		let start = entry
+			.compute_point(
+				&backend.view(line).expect("the field has a frame"),
+				&gtk::graphene::Point::zero(),
+			)
 			.expect("the text is inside the field");
-		assert_eq!((entry.x(), entry.width()), (24.0, 200.0 - 24.0 - 40.0));
+		assert_eq!((start.x(), entry.width()), (24.0, 200 - 24 - 40));
 		assert_eq!(
 			[
 				view.top_margin(),

@@ -35,20 +35,36 @@ impl Http for Plugin {
 					value: value.as_bytes().to_vec(),
 				})
 				.collect();
+			let method = match request.method {
+				super::protocol::HttpMethod::Get => Method::Get,
+				super::protocol::HttpMethod::Post => Method::Post,
+			};
+			let body = if request.method == super::protocol::HttpMethod::Get {
+				Vec::new()
+			} else {
+				request.body.to_vec()
+			};
 			let plugin = HttpClient::connect().map_err(http_failed)?;
 			let response = plugin
 				.execute(leptoskit_plugin_http::Request {
-					method: Method::Post,
+					method,
 					url: request.url,
 					headers,
-					body: request.body.to_vec(),
+					body,
 				})
 				.await
 				.map_err(http_failed)?;
+			let etag = response
+				.headers
+				.iter()
+				.find(|header| header.name.eq_ignore_ascii_case("etag"))
+				.and_then(|header| std::str::from_utf8(&header.value).ok())
+				.map(str::to_owned);
 
 			Ok(HttpResponse {
 				status: response.status,
 				body: bytes::Bytes::from(response.body),
+				etag,
 			})
 		})
 	}

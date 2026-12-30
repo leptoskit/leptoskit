@@ -3,18 +3,27 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::Request;
 use axum::http::StatusCode;
 use http_body_util::BodyExt;
+use leptoskit_axum::GracefulShutdown;
 use leptoskit_axum::ServeError;
 use leptoskit_axum::ServeOptions;
 use leptoskit_axum::dev_router;
+use leptoskit_axum::is_content_hashed_asset;
 use leptoskit_axum::serve;
+use leptoskit_axum::serve_listener_with;
 use leptoskit_axum::serve_router;
 use leptoskit_axum::static_files;
 use leptoskit_codepush::ReleaseStore;
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
 use tower::util::ServiceExt;
 
 struct Scratch {
@@ -350,5 +359,316 @@ async fn prefers_precompressed_brotli_when_the_client_accepts_it() {
 		assert_eq!(header(&response, "content-encoding"), encoding, "{accepts}");
 		assert_eq!(header(&response, "content-type"), Some("application/wasm"));
 		assert_eq!(body_text(response).await, body, "{accepts}");
+	}
+}
+
+#[tokio::test]
+async fn static_files_sets_smart_cache_control_for_hashed_and_unhashed_assets() {
+	assert!(is_content_hashed_asset("/pkg/app.a1b2c3d4.wasm"));
+	assert!(is_content_hashed_asset("/pkg/chunk-0123456789abcdef.js"));
+	assert!(is_content_hashed_asset(
+		"/assets/0123456789abcdef0123456789abcdef/style.css"
+	));
+	assert!(!is_content_hashed_asset("/pkg/app.js"));
+	assert!(!is_content_hashed_asset("/pkg/app_bg.wasm"));
+	assert!(!is_content_hashed_asset("/index.html"));
+
+	let scratch = Scratch::new("cache_control");
+	std::fs::create_dir_all(scratch.path.join("pkg")).expect("pkg");
+	std::fs::create_dir_all(scratch.path.join("assets/0123456789abcdef0123456789abcdef"))
+		.expect("assets");
+	std::fs::write(scratch.path.join("index.html"), b"<html>home</html>").expect("write");
+	std::fs::write(scratch.path.join("pkg/app.js"), b"unhashed js").expect("write");
+	std::fs::write(scratch.path.join("pkg/app_bg.wasm"), b"unhashed wasm").expect("write");
+	std::fs::write(scratch.path.join("pkg/app.a1b2c3d4.wasm"), b"hashed wasm").expect("write");
+	std::fs::write(
+		scratch.path.join("pkg/chunk-0123456789abcdef.js"),
+		b"hashed js",
+	)
+	.expect("write");
+	std::fs::write(
+		scratch
+			.path
+			.join("assets/0123456789abcdef0123456789abcdef/style.css"),
+		b"body{}",
+	)
+	.expect("write");
+
+	let router = axum::Router::new().fallback_service(static_files(&scratch.path));
+
+	for path in [
+		"/pkg/app.a1b2c3d4.wasm",
+		"/pkg/chunk-0123456789abcdef.js",
+		"/assets/0123456789abcdef0123456789abcdef/style.css",
+	] {
+		let response = router
+			.clone()
+			.oneshot(Request::get(path).body(Body::empty()).unwrap())
+			.await
+			.expect("request");
+		assert_eq!(response.status(), StatusCode::OK, "{path}");
+		assert_eq!(
+			header(&response, "cache-control"),
+			Some("public, max-age=31536000, immutable"),
+			"{path}"
+		);
+		assert_eq!(header(&response, "vary"), Some("accept-encoding"), "{path}");
+	}
+
+	for path in ["/", "/index.html", "/pkg/app.js", "/pkg/app_bg.wasm"] {
+		let response = router
+			.clone()
+			.oneshot(Request::get(path).body(Body::empty()).unwrap())
+			.await
+			.expect("request");
+		assert_eq!(response.status(), StatusCode::OK, "{path}");
+		assert_eq!(
+			header(&response, "cache-control"),
+			Some("public, max-age=0, must-revalidate"),
+			"{path}"
+		);
+		assert_eq!(header(&response, "vary"), Some("accept-encoding"), "{path}");
+	}
+
+	// Partial (206) responses for hashed assets also receive immutable caching.
+	let partial = router
+		.clone()
+		.oneshot(
+			Request::get("/pkg/app.a1b2c3d4.wasm")
+				.header("range", "bytes=0-5")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.expect("range request");
+	assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+	assert_eq!(
+		header(&partial, "cache-control"),
+		Some("public, max-age=31536000, immutable")
+	);
+
+	// 404 responses do not receive a static Cache-Control header.
+	let missing = router
+		.oneshot(
+			Request::get("/pkg/missing.wasm")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.expect("missing request");
+	assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+	assert_eq!(header(&missing, "cache-control"), None);
+
+	// Nested mounts preserve OriginalUri so `/assets/<hash>/...` stays immutable.
+	let nested_dir = Scratch::new("nested_cache_control");
+	std::fs::write(nested_dir.path.join("bundle.js"), b"nested").expect("write");
+	let nested_router = axum::Router::new().nest_service(
+		"/assets/0123456789abcdef0123456789abcdef",
+		static_files(&nested_dir.path),
+	);
+	let nested = nested_router
+		.oneshot(
+			Request::get("/assets/0123456789abcdef0123456789abcdef/bundle.js")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.expect("nested request");
+	assert_eq!(nested.status(), StatusCode::OK);
+	assert_eq!(
+		header(&nested, "cache-control"),
+		Some("public, max-age=31536000, immutable")
+	);
+}
+
+#[tokio::test]
+async fn spa_fallback_emits_etag_handles_304_head_and_precompressed_variants() {
+	let scratch = Scratch::new("spa_etag_head");
+	let raw_html = b"<!doctype html><html><body>hello spa</body></html>";
+	let br_bytes = b"precompressed-br-html";
+	let gz_bytes = b"precompressed-gz-html";
+	std::fs::write(scratch.path.join("index.html"), raw_html).expect("write");
+	std::fs::write(scratch.path.join("index.html.br"), br_bytes).expect("write");
+	std::fs::write(scratch.path.join("index.html.gz"), gz_bytes).expect("write");
+
+	let router = dev_router(&ServeOptions::new(&scratch.path, "127.0.0.1", 0));
+	let send = |method: &str, accept: Option<&str>, inm: Option<&str>| {
+		let router = router.clone();
+		let mut req = Request::builder().method(method).uri("/app/dashboard");
+		if let Some(value) = accept {
+			req = req.header("accept-encoding", value);
+		}
+		if let Some(value) = inm {
+			req = req.header("if-none-match", value);
+		}
+		let request = req.body(Body::empty()).unwrap();
+		async move { router.oneshot(request).await.expect("request") }
+	};
+
+	let initial = send("GET", None, None).await;
+	assert_eq!(initial.status(), StatusCode::OK);
+	assert_eq!(
+		header(&initial, "content-type"),
+		Some("text/html; charset=utf-8")
+	);
+	assert_eq!(header(&initial, "cache-control"), Some("no-cache"));
+	assert_eq!(
+		header(&initial, "content-length"),
+		Some(raw_html.len().to_string().as_str())
+	);
+	let vary_values: Vec<&str> = initial
+		.headers()
+		.get_all("vary")
+		.iter()
+		.filter_map(|value| value.to_str().ok())
+		.collect();
+	assert_eq!(vary_values, ["accept-encoding"]);
+	let etag = header(&initial, "etag").expect("etag").to_owned();
+	assert!(etag.starts_with("W/\""), "expected weak etag, got {etag}");
+	assert_eq!(body_text(initial).await.as_bytes(), raw_html.as_slice());
+
+	// Matching If-None-Match returns 304 Not Modified with empty body.
+	let not_modified = send("GET", None, Some(&etag)).await;
+	assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+	assert_eq!(header(&not_modified, "etag"), Some(etag.as_str()));
+	assert_eq!(header(&not_modified, "cache-control"), Some("no-cache"));
+	assert_eq!(header(&not_modified, "vary"), Some("accept-encoding"));
+	assert!(body_text(not_modified).await.is_empty());
+
+	// HEAD returns headers and empty body for both identity and precompressed variants.
+	let head_raw = send("HEAD", None, None).await;
+	assert_eq!(head_raw.status(), StatusCode::OK);
+	assert_eq!(
+		header(&head_raw, "content-type"),
+		Some("text/html; charset=utf-8")
+	);
+	assert_eq!(
+		header(&head_raw, "content-length"),
+		Some(raw_html.len().to_string().as_str())
+	);
+	assert_eq!(header(&head_raw, "etag"), Some(etag.as_str()));
+	assert_eq!(header(&head_raw, "cache-control"), Some("no-cache"));
+	assert!(body_text(head_raw).await.is_empty());
+
+	let head_br = send("HEAD", Some("gzip, br"), None).await;
+	assert_eq!(head_br.status(), StatusCode::OK);
+	assert_eq!(header(&head_br, "content-encoding"), Some("br"));
+	assert_eq!(
+		header(&head_br, "content-length"),
+		Some(br_bytes.len().to_string().as_str())
+	);
+	assert_eq!(header(&head_br, "etag"), Some(etag.as_str()));
+	assert!(body_text(head_br).await.is_empty());
+
+	let head_not_modified = send("HEAD", None, Some(&etag)).await;
+	assert_eq!(head_not_modified.status(), StatusCode::NOT_MODIFIED);
+	assert!(body_text(head_not_modified).await.is_empty());
+
+	// Precompressed GET negotiates br, then gzip.
+	let get_br = send("GET", Some("gzip, br"), None).await;
+	assert_eq!(get_br.status(), StatusCode::OK);
+	assert_eq!(header(&get_br, "content-encoding"), Some("br"));
+	assert_eq!(header(&get_br, "etag"), Some(etag.as_str()));
+	assert_eq!(body_text(get_br).await.as_bytes(), br_bytes.as_slice());
+
+	let get_gz = send("GET", Some("br;q=0, gzip"), None).await;
+	assert_eq!(get_gz.status(), StatusCode::OK);
+	assert_eq!(header(&get_gz, "content-encoding"), Some("gzip"));
+	assert_eq!(header(&get_gz, "etag"), Some(etag.as_str()));
+	assert_eq!(body_text(get_gz).await.as_bytes(), gz_bytes.as_slice());
+}
+
+#[tokio::test]
+async fn serve_listener_with_advertises_tuned_http2_flow_control_and_connect_protocol() {
+	let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+	let address = listener.local_addr().expect("address");
+	let (stop, stopped) = oneshot::channel::<()>();
+	let shutdown = GracefulShutdown::new()
+		.drain_delay(Duration::ZERO)
+		.grace_period(Duration::from_secs(5))
+		.signal(async move {
+			let _ = stopped.await;
+		});
+	let server = tokio::spawn(serve_listener_with(listener, axum::Router::new(), shutdown));
+
+	let mut stream = TcpStream::connect(address).await.expect("connect");
+	// RFC 9113 client connection preface + empty client SETTINGS frame.
+	stream
+		.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00")
+		.await
+		.expect("write h2 preface");
+
+	let mut initial_stream_window = None;
+	let mut max_frame_size = None;
+	let mut connect_protocol = None;
+	let mut conn_window_increment = None;
+
+	tokio::time::timeout(Duration::from_secs(5), async {
+		while initial_stream_window.is_none() || conn_window_increment.is_none() {
+			let mut frame_header = [0_u8; 9];
+			stream
+				.read_exact(&mut frame_header)
+				.await
+				.expect("read h2 frame header");
+			let payload_len = (usize::from(frame_header[0]) << 16)
+				| (usize::from(frame_header[1]) << 8)
+				| usize::from(frame_header[2]);
+			let frame_type = frame_header[3];
+			let flags = frame_header[4];
+			let stream_id = u32::from_be_bytes([
+				frame_header[5],
+				frame_header[6],
+				frame_header[7],
+				frame_header[8],
+			]) & 0x7fff_ffff;
+			let mut payload = vec![0_u8; payload_len];
+			stream
+				.read_exact(&mut payload)
+				.await
+				.expect("read h2 frame payload");
+
+			if frame_type == 0x04 && (flags & 0x01) == 0 {
+				parse_h2_settings(
+					&payload,
+					&mut initial_stream_window,
+					&mut max_frame_size,
+					&mut connect_protocol,
+				);
+			} else if frame_type == 0x08 && stream_id == 0 && payload.len() == 4 {
+				let increment =
+					u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]])
+						& 0x7fff_ffff;
+				conn_window_increment = Some(increment);
+			}
+		}
+	})
+	.await
+	.expect("received h2 settings and connection window update");
+
+	assert_eq!(initial_stream_window, Some(2 * 1024 * 1024));
+	assert_eq!(max_frame_size, Some(64 * 1024));
+	assert_eq!(connect_protocol, Some(1));
+	assert_eq!(conn_window_increment, Some(4 * 1024 * 1024 - 65_535));
+
+	drop(stream);
+	stop.send(()).expect("signal");
+	server.await.expect("join").expect("clean stop");
+}
+
+fn parse_h2_settings(
+	payload: &[u8],
+	initial_stream_window: &mut Option<u32>,
+	max_frame_size: &mut Option<u32>,
+	connect_protocol: &mut Option<u32>,
+) {
+	for entry in payload.as_chunks::<6>().0 {
+		let id = u16::from_be_bytes([entry[0], entry[1]]);
+		let val = u32::from_be_bytes([entry[2], entry[3], entry[4], entry[5]]);
+		match id {
+			0x0004 => *initial_stream_window = Some(val),
+			0x0005 => *max_frame_size = Some(val),
+			0x0008 => *connect_protocol = Some(val),
+			_ => {}
+		}
 	}
 }

@@ -161,8 +161,12 @@ impl MemoGraph {
 			stale.remove_subscriber(&self.self_sub);
 		}
 
-		for sub in subs {
-			sub.mark_dirty();
+		if !subs.is_empty() {
+			let _batch = graph::BatchGuard::enter();
+
+			for sub in subs {
+				sub.mark_dirty_from_memo();
+			}
 		}
 
 		if let Some(timer) = timer {
@@ -189,8 +193,12 @@ impl MemoGraph {
 			meta.subscribers.snapshot_live()
 		};
 
-		for sub in subs {
-			sub.mark_check();
+		if !subs.is_empty() {
+			let _batch = graph::BatchGuard::enter();
+
+			for sub in subs {
+				sub.mark_check();
+			}
 		}
 	}
 
@@ -205,16 +213,24 @@ impl MemoGraph {
 			meta.subscribers.snapshot_live()
 		};
 
-		for sub in subs {
-			sub.mark_check();
+		if !subs.is_empty() {
+			let _batch = graph::BatchGuard::enter();
+
+			for sub in subs {
+				sub.mark_check();
+			}
 		}
 	}
 
 	fn mark_subscribers_check(&self) {
 		let subs = self.meta.lock().subscribers.snapshot_live();
 
-		for sub in subs {
-			sub.mark_check();
+		if !subs.is_empty() {
+			let _batch = graph::BatchGuard::enter();
+
+			for sub in subs {
+				sub.mark_check();
+			}
 		}
 	}
 
@@ -306,12 +322,13 @@ impl<T: PartialEq + Send + Sync + 'static> MemoInner<T> {
 	}
 
 	fn recompute(&self) -> bool {
-		let (_eval_guard, tx, timer) = self.graph.begin_recompute();
+		let (eval_guard, tx, timer) = self.graph.begin_recompute();
 
 		let next = self.graph.self_sub.with_observer(|| {
 			let prev = self.value.read_recursive();
 			(self.compute)(prev.as_ref())
 		});
+		drop(eval_guard);
 
 		let changed = {
 			let mut slot = self.value.write();

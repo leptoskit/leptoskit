@@ -8,12 +8,17 @@ use std::sync::RwLock;
 
 use axum::Router;
 use axum::extract::Request;
+use axum::http::HeaderMap;
 use axum::http::HeaderValue;
+use axum::http::StatusCode;
 use axum::http::header;
 use axum::response::IntoResponse;
 use axum::response::Response;
+use axum::routing::get;
 use axum::routing::post;
+use base64::Engine as _;
 use leptoskit_db::Db;
+use sha2::Digest as _;
 
 use super::Anonymous;
 use super::Identify;
@@ -333,15 +338,8 @@ impl Server {
 			}
 
 			for prefix in prefixes {
-				let server = self.clone();
 				let path = format!("{prefix}/{}", registration.name);
-				router = router.route(
-					&path,
-					post(move |request: Request| {
-						let server = server.clone();
-						async move { server.serve(registration, request).await }
-					}),
-				);
+				router = router.route(&path, self.operation_route(registration));
 			}
 		}
 
@@ -354,8 +352,31 @@ impl Server {
 		router
 	}
 
+	fn operation_route<S: Clone + Send + Sync + 'static>(
+		&self,
+		registration: &'static Registration,
+	) -> axum::routing::MethodRouter<S> {
+		let post_server = self.clone();
+		let post_handler = move |request: Request| {
+			let server = post_server.clone();
+			async move { server.serve(registration, request).await }
+		};
+
+		if registration.kind == Kind::Query {
+			let get_server = self.clone();
+			let get_handler = move |request: Request| {
+				let server = get_server.clone();
+				async move { server.serve(registration, request).await }
+			};
+			get(get_handler).post(post_handler)
+		} else {
+			post(post_handler)
+		}
+	}
+
 	async fn serve(&self, registration: &'static Registration, request: Request) -> Response {
 		let (parts, body) = request.into_parts();
+		let is_get = parts.method == http::Method::GET;
 
 		// Who is calling, and whether they may, before the body is read: a
 		// caller who is refused costs no more than their headers.
@@ -381,19 +402,25 @@ impl Server {
 		}
 
 		let limit = registration.limits.max_body.unwrap_or(self.inner.max_body);
-		let Ok(bytes) = axum::body::to_bytes(body, limit).await else {
-			return failure(&super::guard::too_large(limit));
-		};
-
 		let content_type = parts
 			.headers
 			.get(header::CONTENT_TYPE)
 			.and_then(|value| value.to_str().ok());
-		let request_transport =
-			match crate::wire::request_transport(content_type, self.inner.transports) {
-				Ok(transport) => transport,
-				Err(message) => return failure(&Error::invalid(message)),
+		let (request_transport, arguments) = if is_get {
+			match parse_get_args(parts.uri.query(), limit, self.inner.transports) {
+				Ok(parsed) => parsed,
+				Err(error) => return failure(&error),
+			}
+		} else {
+			let Ok(bytes) = axum::body::to_bytes(body, limit).await else {
+				return failure(&super::guard::too_large(limit));
 			};
+			match parse_post_args(content_type, bytes, self.inner.transports) {
+				Ok(parsed) => parsed,
+				Err(error) => return failure(&error),
+			}
+		};
+
 		let response_transport = crate::wire::response_transport(
 			parts
 				.headers
@@ -402,26 +429,6 @@ impl Server {
 			self.inner.transports,
 			request_transport,
 		);
-
-		let arguments = match request_transport {
-			crate::wire::Transport::Json => {
-				if bytes.is_empty() || bytes.iter().all(u8::is_ascii_whitespace) {
-					crate::wire::WireArgs::empty(request_transport)
-				} else {
-					match serde_json::from_slice(&bytes) {
-						Ok(value @ serde_json::Value::Object(_)) => {
-							crate::wire::WireArgs::Json(value)
-						}
-						Ok(_) | Err(_) => {
-							return failure(&Error::invalid(
-								"send the arguments as one JSON object, such as `{\"limit\": 10}`",
-							));
-						}
-					}
-				}
-			}
-			crate::wire::Transport::Wire(_) => crate::wire::WireArgs::Wire(bytes),
-		};
 
 		let request_id = (registration.kind == Kind::Mutation)
 			.then(|| {
@@ -463,6 +470,7 @@ impl Server {
 		);
 
 		match guards.within(&registration.limits, run).await {
+			Ok(body) if is_get => body.into_conditional_response(&parts.headers),
 			Ok(body) => body.into_response(),
 			Err(Error::Refused {
 				code,
@@ -654,26 +662,200 @@ impl Server {
 }
 
 impl crate::wire::WireBody {
-	pub(crate) fn into_response(self) -> Response {
+	fn into_parts(self) -> (&'static str, bytes::Bytes) {
 		match self {
 			Self::Json(value) => (
-				[(
-					header::CONTENT_TYPE,
-					HeaderValue::from_static(crate::JSON_CONTENT_TYPE),
-				)],
-				value.to_string(),
-			)
-				.into_response(),
-			Self::Wire(bytes) => (
-				[(
-					header::CONTENT_TYPE,
-					HeaderValue::from_static(crate::wire::WIRE_CONTENT_TYPE),
-				)],
-				bytes,
-			)
-				.into_response(),
+				crate::JSON_CONTENT_TYPE,
+				bytes::Bytes::from(value.to_string().into_bytes()),
+			),
+			Self::Wire(bytes) => (crate::wire::WIRE_CONTENT_TYPE, bytes.into()),
 		}
 	}
+
+	pub(crate) fn into_response(self) -> Response {
+		let (content_type, bytes) = self.into_parts();
+		(
+			[(header::CONTENT_TYPE, HeaderValue::from_static(content_type))],
+			bytes,
+		)
+			.into_response()
+	}
+
+	/// Builds a cache-revalidatable response for `GET` queries with a weak
+	/// content-derived `ETag`, `Cache-Control: private, no-cache`, and
+	/// `Vary: accept, authorization, cookie`, returning `304 Not Modified`
+	/// when the caller's `If-None-Match` matches.
+	pub(crate) fn into_conditional_response(self, request_headers: &HeaderMap) -> Response {
+		let (content_type, bytes) = self.into_parts();
+		let etag = weak_etag(content_type, &bytes);
+		let etag_header = HeaderValue::from_str(&etag).expect("hex weak etag is valid ASCII");
+		let cache_control = HeaderValue::from_static("private, no-cache");
+		let vary = HeaderValue::from_static("accept, authorization, cookie");
+
+		if if_none_match_matches(request_headers, &etag) {
+			return (
+				StatusCode::NOT_MODIFIED,
+				[
+					(header::ETAG, etag_header),
+					(header::CACHE_CONTROL, cache_control),
+					(header::VARY, vary),
+				],
+			)
+				.into_response();
+		}
+
+		(
+			StatusCode::OK,
+			[
+				(header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+				(header::ETAG, etag_header),
+				(header::CACHE_CONTROL, cache_control),
+				(header::VARY, vary),
+			],
+			bytes,
+		)
+			.into_response()
+	}
+}
+
+/// Decodes `POST` RPC arguments according to `Content-Type`.
+fn parse_post_args(
+	content_type: Option<&str>,
+	bytes: bytes::Bytes,
+	transports: crate::wire::TransportSet,
+) -> crate::Result<(crate::wire::Transport, crate::wire::WireArgs)> {
+	let request_transport =
+		crate::wire::request_transport(content_type, transports).map_err(Error::invalid)?;
+	let arguments = match request_transport {
+		crate::wire::Transport::Json => parse_json_object_bytes(&bytes)?,
+		crate::wire::Transport::Wire(_) => crate::wire::WireArgs::Wire(bytes),
+	};
+	Ok((request_transport, arguments))
+}
+
+/// Decodes `GET` RPC query arguments from `?input=<percent-encoded-json>` or
+/// `?w=<base64url-lkw-wire>`, or an empty query string as `{}` / empty wire.
+fn parse_get_args(
+	query: Option<&str>,
+	limit: usize,
+	transports: crate::wire::TransportSet,
+) -> crate::Result<(crate::wire::Transport, crate::wire::WireArgs)> {
+	let mut json_param = None;
+	let mut wire_param = None;
+
+	if let Some(query) = query {
+		for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+			if let Some(val) = pair.strip_prefix("input=") {
+				json_param = Some(val);
+			} else if let Some(val) = pair.strip_prefix("w=") {
+				wire_param = Some(val);
+			}
+		}
+	}
+
+	if let Some(encoded) = wire_param {
+		if !transports.wire {
+			return Err(Error::invalid(
+				"this server does not accept LKW wire query arguments",
+			));
+		}
+		if encoded.len() > limit.saturating_mul(2).saturating_add(4) {
+			return Err(super::guard::too_large(limit));
+		}
+		let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+			.decode(encoded)
+			.or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(encoded))
+			.map_err(|_| Error::invalid("`w` query parameter must be base64url LKW wire bytes"))?;
+		if bytes.len() > limit {
+			return Err(super::guard::too_large(limit));
+		}
+		return Ok((
+			crate::wire::Transport::WIRE,
+			crate::wire::WireArgs::Wire(bytes::Bytes::from(bytes)),
+		));
+	}
+
+	if let Some(encoded) = json_param {
+		if !transports.json {
+			return Err(Error::invalid(
+				"this server does not accept JSON query arguments",
+			));
+		}
+		let decoded = percent_encoding::percent_decode_str(encoded)
+			.decode_utf8()
+			.map_err(|_| Error::invalid("`input` query parameter must be valid UTF-8"))?;
+		if decoded.len() > limit {
+			return Err(super::guard::too_large(limit));
+		}
+		let args = parse_json_object_bytes(decoded.as_bytes())?;
+		return Ok((crate::wire::Transport::Json, args));
+	}
+
+	let default_transport = if transports.json {
+		crate::wire::Transport::Json
+	} else {
+		crate::wire::Transport::WIRE
+	};
+	Ok((
+		default_transport,
+		crate::wire::WireArgs::empty(default_transport),
+	))
+}
+
+fn parse_json_object_bytes(bytes: &[u8]) -> crate::Result<crate::wire::WireArgs> {
+	if bytes.is_empty() || bytes.iter().all(u8::is_ascii_whitespace) {
+		return Ok(crate::wire::WireArgs::empty(crate::wire::Transport::Json));
+	}
+
+	match serde_json::from_slice(bytes) {
+		Ok(value @ serde_json::Value::Object(_)) => Ok(crate::wire::WireArgs::Json(value)),
+		Ok(_) | Err(_) => Err(Error::invalid(
+			"send the arguments as one JSON object, such as `{\"limit\": 10}`",
+		)),
+	}
+}
+
+/// Content-derived weak `ETag` (`W/"<32-hex>"`) hashed over `(content_type, body)`
+/// so JSON and LKW Wire representations never collide and dynamic HTTP
+/// compression preserves `ETag` validity under RFC 9110 weak comparison.
+fn weak_etag(content_type: &str, body: &[u8]) -> String {
+	use std::fmt::Write as _;
+
+	let mut hasher = sha2::Sha256::new();
+	hasher.update(content_type.as_bytes());
+	hasher.update([0_u8]);
+	hasher.update(body);
+	let digest = hasher.finalize();
+
+	let mut tag = String::with_capacity(3 + 32 + 1);
+	tag.push_str("W/\"");
+	for byte in &digest[..16] {
+		let _ = write!(tag, "{byte:02x}");
+	}
+	tag.push('"');
+	tag
+}
+
+/// RFC 9110 weak `If-None-Match` comparison against `etag`.
+fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
+	let target = strip_weak_prefix(etag);
+
+	for value in headers.get_all(header::IF_NONE_MATCH) {
+		let Ok(text) = value.to_str() else {
+			continue;
+		};
+		for candidate in text.split(',').map(str::trim) {
+			if candidate == "*" || strip_weak_prefix(candidate) == target {
+				return true;
+			}
+		}
+	}
+
+	false
+}
+
+fn strip_weak_prefix(tag: &str) -> &str {
+	tag.strip_prefix("W/").unwrap_or(tag)
 }
 
 impl std::fmt::Debug for Server {
