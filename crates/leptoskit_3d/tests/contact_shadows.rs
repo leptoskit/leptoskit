@@ -216,6 +216,11 @@ impl Shares {
 		[pixel.x as i32, pixel.y as i32]
 	}
 
+	fn has(&self, place: [f32; 3]) -> bool {
+		let [x, y] = self.pixel(place);
+		(0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y)
+	}
+
 	fn at(&self, place: [f32; 3]) -> f32 {
 		self.beside(place, 0)
 	}
@@ -234,6 +239,44 @@ impl Shares {
 fn sky_beside_a_wall(distance: f32, reach: f32) -> f32 {
 	let share = (distance / reach).min(1.0);
 	1.0 - (share.acos() - share * (1.0 - share * share).sqrt()) / std::f32::consts::PI
+}
+
+/// A block of a `size` around its `middle`.
+#[derive(Clone, Copy)]
+struct Block {
+	size: [f32; 3],
+	middle: [f32; 3],
+}
+
+impl Block {
+	/// How far a ray goes until it meets this.
+	fn before(self, from: Vec3, way: Vec3) -> Option<f32> {
+		let (middle, half) = (Vec3::from(self.middle), Vec3::from(self.size) * 0.5);
+		let one = (middle - half - from) / way;
+		let other = (middle + half - from) / way;
+		let (enters, leaves) = (one.min(other).max_element(), one.max(other).min_element());
+		(enters <= leaves && leaves > 0.0).then_some(enters.max(0.0))
+	}
+}
+
+/// How much of an even sky level ground gets at a `place`, if only what is within
+/// `reach` counts: rays go everywhere, as many as the light from there counts for.
+fn sky_between(blocks: &[Block], place: Vec3, reach: f32) -> f32 {
+	const AROUND: usize = 90;
+	const RINGS: usize = 30;
+
+	let is_open = |ray: usize| {
+		let turn = ((ray % AROUND) as f32 + 0.5) / AROUND as f32 * std::f32::consts::TAU;
+		let square = ((ray / AROUND) as f32 + 0.5) / RINGS as f32;
+		let out = Vec2::from_angle(turn) * square.sqrt();
+		let way = Vec3::new(out.x, (1.0 - square).sqrt(), out.y);
+		blocks
+			.iter()
+			.filter_map(|block| block.before(place, way))
+			.all(|distance| distance > reach)
+	};
+	let open = (0..AROUND * RINGS).filter(|ray| is_open(*ray)).count();
+	open as f32 / (AROUND * RINGS) as f32
 }
 
 /// How far two pictures are apart on average, by their squares, out of 255.
@@ -265,6 +308,107 @@ fn a_corner_gets_as_much_of_the_sky_as_it_sees() {
 				"{what} at {distance}: {found} is not {wanted}"
 			);
 		}
+	}
+}
+
+/// Whether one of these `blocks` is between an `eye` and a `place`.
+fn is_hidden(blocks: &[Block], eye: Vec3, place: Vec3) -> bool {
+	/// The rest of the way is what the place itself lies on.
+	const NEARLY_THERE: f32 = 0.99;
+
+	blocks
+		.iter()
+		.filter_map(|block| block.before(eye, place - eye))
+		.any(|share| share < NEARLY_THERE)
+}
+
+/// Checks how much of the sky level surfaces beside, under, and on `blocks` get, at
+/// all `places` that one of the `eyes` sees.
+fn check_what_gets_between(blocks: &[Block], places: &[Vec3], eyes: &[[f32; 3]], middle: [f32; 3]) {
+	const NEAR_ENOUGH: f32 = 0.12;
+
+	let Some(gpu) = gpu() else { return };
+
+	for eye in eyes {
+		let mut scene = Scene::new(gpu, SKY, *eye, middle);
+
+		for block in blocks {
+			scene.block(block.size, block.middle);
+		}
+
+		let shares = scene.shares(NATURAL);
+		let seen: Vec<_> = places
+			.iter()
+			.filter(|place| !is_hidden(blocks, scene.eye, **place))
+			.filter(|place| shares.has(place.to_array()))
+			.collect();
+		assert!(seen.len() > places.len() / 2, "{eye:?} sees too little");
+
+		for place in seen {
+			let found = shares.at(place.to_array());
+			let wanted = sky_between(blocks, *place, NATURAL.sky);
+			let off = (found - wanted).abs();
+			assert!(
+				off < NEAR_ENOUGH,
+				"from {eye:?} at {place}: {found} is not {wanted}"
+			);
+		}
+	}
+}
+
+/// The light comes in from behind and from both sides, though all that the picture
+/// shows of a goat is her flank, with the ground behind it.
+#[test]
+fn light_gets_under_a_belly() {
+	let body = Block {
+		size: [0.9, 0.3, 0.25],
+		middle: [0.0, 0.48, 0.0],
+	};
+
+	let tenths = |steps: std::ops::RangeInclusive<i16>| steps.map(|step| f32::from(step) / 10.0);
+	let across = tenths(0..=10).map(|right| Vec3::X * right);
+	let along = tenths(-10..=10).map(|before| Vec3::Z * before);
+	let places: Vec<_> = across.chain(along).collect();
+
+	let eyes = [[0.0, 0.48, 2.0], [0.0, 1.0, 2.0], [0.0, 1.5, 1.5]];
+	check_what_gets_between(&[body], &places, &eyes, [0.0, 0.3, 0.0]);
+}
+
+#[test]
+fn hands_get_as_much_of_the_sky_as_a_parcel_leaves_them() {
+	/// How far each hand is from the middle.
+	const ASIDE: f32 = 0.055;
+	/// From just before the parcel, along a palm and its wrist.
+	const PALM: [f32; 6] = [0.06, 0.08, 0.1, 0.13, 0.16, 0.19];
+
+	let hand = |aside| Block {
+		size: [0.08, 0.03, 0.26],
+		middle: [aside, 0.985, 0.08],
+	};
+	let parcel = Block {
+		size: [0.2, 0.05, 0.1],
+		middle: [0.0, 1.025, 0.0],
+	};
+
+	let blocks = [parcel, hand(-ASIDE), hand(ASIDE)];
+	let places = PALM.map(|along| Vec3::new(ASIDE, 1.0, along));
+	let eyes = [[0.0, 1.2, 0.26], [0.0, 1.12, 0.3], [0.15, 1.2, 0.24]];
+	check_what_gets_between(&blocks, &places, &eyes, [0.0, 1.0, 0.04]);
+}
+
+/// Seen flat, ground goes away from the viewer more steeply than most walls.
+#[test]
+fn bare_ground_keeps_its_light_however_flat_it_is_seen() {
+	let Some(gpu) = gpu() else { return };
+	let mut scene = Scene::new(gpu, SKY, [0.0, 1.4, 5.8], [0.0, 0.0, 0.8]);
+	let shares = scene.shares(NATURAL);
+
+	for away in [2.0, 4.0, 6.0, 8.0, 10.0] {
+		let place = [0.0, 0.0, 5.8 - away];
+		let least = (-60..60)
+			.map(|right| shares.beside(place, right))
+			.fold(1.0, f32::min);
+		assert!(least > 0.98, "it keeps {least} at {away} m");
 	}
 }
 

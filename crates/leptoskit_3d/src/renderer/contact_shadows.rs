@@ -26,7 +26,7 @@ use crate::graph::GpuTimestampProfiler;
 use crate::lighting::CONTACT_FORMAT;
 use crate::lighting::ContactMap;
 
-/// The distance of one pixel in 4 x 4.
+/// How near one pixel in 4 x 4 is: one over its distance.
 const FAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
 /// The passes in order, by the names of their shaders and of their times.
@@ -64,7 +64,7 @@ struct Uniform {
 	sun: [f32; 4],
 	eye: [f32; 4],
 	size: [f32; 4],
-	distance: [f32; 4],
+	nearness: [f32; 4],
 	across: [f32; 4],
 	places: [f32; 4],
 	pattern: [f32; 4],
@@ -128,7 +128,7 @@ impl Uniform {
 			sun: [sun.x, -sun.y, -sun.z, settings.sun],
 			eye: view.view.inverse().w_axis.to_array(),
 			size: [width, height, settings.sky, 0.0],
-			distance: [-w.z, -w.w, z.w, z.z],
+			nearness: [-z.w / w.z, z.z / w.z, 0.0, 0.0],
 			across: [
 				2.0 / (width * x.x),
 				2.0 / (height * y.y),

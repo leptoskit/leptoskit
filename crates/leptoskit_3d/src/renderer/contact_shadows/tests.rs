@@ -46,8 +46,8 @@ fn a_pixel_and_its_depth_give_back_the_place_it_shows() {
 
 	for place in PLACES_SEEN {
 		let (pixel, depth) = shown(&view, place);
-		let [x, y, z, w] = uniform.distance;
-		let distance = (x - y * depth) / (z * depth - w);
+		let [x, y, ..] = uniform.nearness;
+		let distance = 1.0 / (x * depth + y);
 		let across = Vec2::from_slice(&uniform.across[..2]);
 		let corner = Vec2::from_slice(&uniform.across[2..]);
 		let found = (pixel * across + corner).extend(1.0) * distance;
