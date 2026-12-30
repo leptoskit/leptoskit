@@ -2,8 +2,10 @@
 //!
 //! `Script` controls the scripted responses and records every request so
 //! tests can assert on the exact API exchange. Live Deployment semantics are
-//! isolated in the `deployment` submodule.
+//! isolated in the `deployment` submodule. Every request is held to the role
+//! the worker has in the cluster, by the `authorization` submodule.
 
+mod authorization;
 mod deployment;
 mod owned;
 
@@ -130,7 +132,8 @@ async fn handler(
 			value.clone(),
 		));
 		let delay = pod_log_delay(&script, uri.path());
-		let response = handle_scripted(&mut script, &method, &uri, &headers, &value);
+		let response = authorization::refusal(&method, &uri, &headers)
+			.unwrap_or_else(|| handle_scripted(&mut script, &method, &uri, &headers, &value));
 		(response, delay)
 	};
 
