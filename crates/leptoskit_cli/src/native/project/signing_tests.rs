@@ -30,7 +30,12 @@ fn manual(identity: &str, profile: &str) -> IosSigning {
 }
 
 fn project_text(root: &Path, registry: &Registry, signing: Option<&IosSigning>) -> String {
-	let config = leptoskit_config::LeptoskitConfig::default();
+	// A loaded configuration always has a bundle ID; the default one doesn't.
+	let config = leptoskit_config::LeptoskitConfig::from_toml(
+		"[app]\nplatforms = [\"ios\"]\n[native]\npackage_id = \"com.example.tiny\"\n",
+		Path::new("tiny"),
+	)
+	.unwrap();
 	ios::generate(root, &config, registry, signing).unwrap();
 	std::fs::read_to_string(root.join(".leptoskit/ios/Host.xcodeproj/project.pbxproj")).unwrap()
 }
@@ -38,18 +43,16 @@ fn project_text(root: &Path, registry: &Registry, signing: Option<&IosSigning>) 
 /// Every build configuration in the project that sets a signing setting:
 /// its product, its name, and those settings.
 fn signed_configurations(project: &str) -> Vec<(String, String, Vec<Option<String>>)> {
-	// The parser takes the project's all-digit object ids for numbers, so
-	// it reads each configuration, which has a line of its own, by itself.
-	let mut configurations: Vec<_> = project
-		.lines()
-		.filter_map(|line| line.split_once(" = {isa = XCBuildConfiguration;"))
-		.map(|(_, line)| {
-			let settings = format!("{{{}", line.strip_suffix(';').unwrap());
-			plist::Value::from_reader_ascii(settings.as_bytes())
-				.unwrap()
-				.into_dictionary()
-				.unwrap()
-		})
+	// The parser takes the project's all-digit object ids for numbers.
+	let project = project.replace(&"0".repeat(16), &format!("x{}", "0".repeat(16)));
+	let project = plist::Value::from_reader_ascii(project.as_bytes()).unwrap();
+	let objects = project.as_dictionary().unwrap()["objects"]
+		.as_dictionary()
+		.unwrap();
+	let mut configurations: Vec<_> = objects
+		.values()
+		.filter_map(plist::Value::as_dictionary)
+		.filter(|object| object["isa"].as_string() == Some("XCBuildConfiguration"))
 		.filter_map(|object| {
 			let settings = object["buildSettings"].as_dictionary()?;
 			let text = |name: &str| {
@@ -147,6 +150,8 @@ mod archive {
 	use crate::native::signing::ios_archive;
 
 	const PACKAGE: &str = "Pictures_Pictures";
+	/// `xcodebuild`'s exit status when it can't read the project.
+	const UNREADABLE: i32 = 74;
 
 	/// The app, the bridge package every app has, and a plugin whose package
 	/// has a resource, so Xcode builds a bundle for it.
@@ -253,6 +258,12 @@ mod archive {
 		let text = [output.stdout, output.stderr].concat();
 		let text = String::from_utf8_lossy(&text);
 		println!("{more:?}: {}\n{text}", output.status);
+
+		if output.status.code() == Some(UNREADABLE) {
+			let project = root.join(".leptoskit/ios/Host.xcodeproj/project.pbxproj");
+			println!("{}", std::fs::read_to_string(project).unwrap());
+		}
+
 		let errors = text
 			.lines()
 			.filter(|line| line.contains("error:"))
