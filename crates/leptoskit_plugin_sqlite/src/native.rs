@@ -77,6 +77,7 @@ pub struct Database {
 	data_dir: PathBuf,
 	max_bytes: u64,
 	connection: Option<Connection>,
+	schema_has_fail_conflict: bool,
 	allow_transaction: Arc<AtomicBool>,
 	remaining_steps: Arc<AtomicUsize>,
 	/// `SQLite`'s heap use when the current call started.
@@ -85,9 +86,9 @@ pub struct Database {
 
 /// Progress checks per call; with [`STEPS_PER_CHECK`], bounds the virtual
 /// machine instructions one call may run.
-const CHECKS_PER_CALL: usize = 10_000;
+const CHECKS_PER_CALL: usize = 1_000;
 /// Virtual machine instructions between progress checks.
-const STEPS_PER_CHECK: i32 = 100;
+const STEPS_PER_CHECK: i32 = 1_000;
 /// Heap `SQLite` may grow by during one call. Row and value limits bound
 /// what a call returns, not what it holds while running: a `DISTINCT` or
 /// `ORDER BY` over generated megabyte values would otherwise build its whole
@@ -103,6 +104,24 @@ fn sqlite_memory_used() -> i64 {
 	// SAFETY: takes no arguments and only reads SQLite's thread-safe
 	// allocation counter.
 	unsafe { rusqlite::ffi::sqlite3_memory_used() }
+}
+
+fn contains_ascii_ignore_case(haystack: &str, needle: &[u8]) -> bool {
+	haystack
+		.as_bytes()
+		.windows(needle.len())
+		.any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+fn schema_has_fail_clause(connection: &Connection) -> bool {
+	match connection.query_row(
+		"SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE sql LIKE '%FAIL%')",
+		[],
+		|row| row.get::<_, i64>(0),
+	) {
+		Ok(exists) => exists != 0,
+		Err(_) => true,
+	}
 }
 
 /// Factory used by generated native hosts. The cache directory is unused.
@@ -134,6 +153,7 @@ impl Database {
 			data_dir: data_dir.to_owned(),
 			max_bytes,
 			connection: None,
+			schema_has_fail_conflict: false,
 			allow_transaction: Arc::default(),
 			remaining_steps: Arc::default(),
 			memory_baseline: Arc::default(),
@@ -144,8 +164,27 @@ impl Database {
 	/// statements, transaction-control SQL, ATTACH, PRAGMA and extensions
 	/// are prohibited.
 	pub fn execute(&mut self, statement: &Statement) -> Result<ExecuteResult, DatabaseError> {
-		let mut results = self.transaction(std::slice::from_ref(statement))?;
-		Ok(results.remove(0))
+		statement_size(statement)?;
+		self.open()?;
+
+		// `SQLite`'s `ON CONFLICT FAIL` leaves prior rows of a failing
+		// statement committed under autocommit; wrap statements that may hit a
+		// FAIL conflict clause in an explicit transaction so failures roll back
+		// completely, while all other single statements run directly under
+		// `SQLite`'s implicit atomic transaction without BEGIN/COMMIT overhead.
+		if self.schema_has_fail_conflict || contains_ascii_ignore_case(&statement.sql, b"FAIL") {
+			let mut results = self.transaction(std::slice::from_ref(statement))?;
+			return Ok(results.remove(0));
+		}
+
+		self.reset_budget();
+		let connection = self.connection.as_ref().ok_or(Error::Native)?;
+		let mut prepared = connection.prepare_cached(&statement.sql)?;
+		let changes = prepared.execute(params_from_iter(&statement.parameters))?;
+		Ok(ExecuteResult {
+			changes: changes as u64,
+			last_insert_rowid: connection.last_insert_rowid(),
+		})
 	}
 
 	/// Reads bounded rows. Statements capable of changing the database are
@@ -239,6 +278,14 @@ impl Database {
 			// Report the statement's own failure. A failed rollback already
 			// discards the connection, so no transaction outlives this call.
 			let _ = self.rollback();
+		} else if !self.schema_has_fail_conflict
+			&& statements
+				.iter()
+				.any(|statement| contains_ascii_ignore_case(&statement.sql, b"FAIL"))
+		{
+			self.reset_budget();
+			self.schema_has_fail_conflict =
+				self.connection.as_ref().is_some_and(schema_has_fail_clause);
 		}
 
 		result
@@ -255,6 +302,8 @@ impl Database {
 
 			return Err(error.into());
 		}
+
+		self.schema_has_fail_conflict = false;
 		Ok(())
 	}
 
@@ -290,6 +339,7 @@ impl Database {
 			// Never reuse a connection whose transaction outcome is
 			// uncertain.
 			self.connection.take();
+			self.schema_has_fail_conflict = false;
 
 			return Err(error);
 		}
@@ -305,9 +355,11 @@ impl Database {
 		let mut connection = connect(&data_dir)?;
 
 		self.fits_page_budget(&connection)?;
+		let schema_has_fail_conflict = schema_has_fail_clause(&connection);
 		apply_limits(&connection)?;
 		self.guard_sql(&mut connection)?;
 		self.guard_steps(&mut connection)?;
+		self.schema_has_fail_conflict = schema_has_fail_conflict;
 		self.connection = Some(connection);
 
 		Ok(())
@@ -465,7 +517,7 @@ fn connect(data_dir: &Path) -> Result<Connection, DatabaseError> {
 			| OpenFlags::SQLITE_OPEN_NOFOLLOW,
 	)?;
 	connection.busy_timeout(Duration::from_millis(250))?;
-	connection.set_prepared_statement_cache_capacity(32);
+	connection.set_prepared_statement_cache_capacity(128);
 	connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
 	connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
 	connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_FKEY, true)?;
@@ -603,10 +655,10 @@ impl Plugin for Database {
 				let results = self
 					.transaction(&statements)
 					.map_err(|error| error.bridge_error())?;
-				let mut encoder = Encoder::default();
+				let mut encoder = Encoder::with_capacity(4 + results.len() * 20);
 				encoder.u32(results.len() as u32);
 				for result in results {
-					encoder.bytes(&result.encode())?;
+					encoder.bytes(&result.to_le_bytes())?;
 				}
 
 				Ok(encoder.finish())

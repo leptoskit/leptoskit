@@ -2,11 +2,19 @@ use std::io::Read as _;
 use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
 
 use cap_std::fs::Dir;
 use leptoskit_bridge::Plugin;
 
 use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Usage {
+	bytes: u64,
+	entries: u64,
+}
 
 /// Directory capabilities retained for the lifetime of the plugin.
 ///
@@ -17,6 +25,8 @@ pub struct Filesystem {
 	cache: Option<Dir>,
 	quota: Quota,
 	cache_quota: Quota,
+	data_usage: Mutex<Option<Usage>>,
+	cache_usage: Mutex<Option<Usage>>,
 }
 
 /// Persistent payload and entry budgets for one host-owned directory.
@@ -41,8 +51,19 @@ impl Default for Quota {
 
 const QUOTA_LOCK: &str = ".leptoskit-tmp-quota-lock";
 
-/// Reconcile disk state rather than retaining counters that crashes can stale.
-fn usage(root: &Dir, max_bytes: u64, max_entries: u64) -> Result<(u64, u64), Error> {
+fn lock_usage(cache: &Mutex<Option<Usage>>) -> MutexGuard<'_, Option<Usage>> {
+	match cache.lock() {
+		Ok(guard) => guard,
+		Err(poisoned) => {
+			let mut guard = poisoned.into_inner();
+			*guard = None;
+			guard
+		}
+	}
+}
+
+/// Scans disk usage below `root`, stopping early once the budget is exceeded.
+fn usage(root: &Dir, max_bytes: u64, max_entries: u64) -> Result<Usage, Error> {
 	// Retain paths rather than handles: wide trees must not exhaust
 	// descriptors.
 	let mut directories = vec![PathBuf::new()];
@@ -86,7 +107,7 @@ fn usage(root: &Dir, max_bytes: u64, max_entries: u64) -> Result<(u64, u64), Err
 		}
 	}
 
-	Ok((bytes, entries))
+	Ok(Usage { bytes, entries })
 }
 
 fn open_private_subdir(parent_dir: &Path, name: &str) -> Result<Dir, Error> {
@@ -168,26 +189,111 @@ fn lock_dir(dir: &Dir) -> Result<std::fs::File, Error> {
 	Ok(file)
 }
 
-fn reserve_dir(
-	dir: &Dir,
+fn project_usage(
+	current: Usage,
 	quota: Quota,
 	added_bytes: u64,
 	added_entries: u64,
 	replaced_bytes: u64,
-) -> Result<(), Error> {
-	let (bytes, entries) = usage(
+) -> Option<Usage> {
+	let bytes = current
+		.bytes
+		.checked_sub(replaced_bytes)?
+		.checked_add(added_bytes)?;
+	let entries = current.entries.checked_add(added_entries)?;
+
+	if bytes > quota.max_bytes || entries > quota.max_entries {
+		return None;
+	}
+
+	Some(Usage { bytes, entries })
+}
+
+fn reserve_dir(
+	dir: &Dir,
+	quota: Quota,
+	usage_cache: &mut Option<Usage>,
+	added_bytes: u64,
+	added_entries: u64,
+	replaced_bytes: u64,
+) -> Result<Usage, Error> {
+	if let Some(cached) = *usage_cache
+		&& let Some(projected) =
+			project_usage(cached, quota, added_bytes, added_entries, replaced_bytes)
+	{
+		return Ok(projected);
+	}
+
+	let scanned = match usage(
 		dir,
 		quota.max_bytes.saturating_add(replaced_bytes),
 		quota.max_entries,
-	)?;
-	let bytes = bytes
-		.checked_sub(replaced_bytes)
-		.and_then(|bytes| bytes.checked_add(added_bytes))
-		.ok_or(Error::TooLarge)?;
-	let entries = entries.checked_add(added_entries).ok_or(Error::TooLarge)?;
+	) {
+		Ok(scanned) => {
+			*usage_cache = Some(scanned);
+			scanned
+		}
+		Err(error) => {
+			*usage_cache = None;
+			return Err(error);
+		}
+	};
 
-	if bytes > quota.max_bytes || entries > quota.max_entries {
-		return Err(Error::TooLarge);
+	project_usage(scanned, quota, added_bytes, added_entries, replaced_bytes).ok_or(Error::TooLarge)
+}
+
+fn open_for_read(
+	dir: &Dir,
+	path: &str,
+	options: &cap_std::fs::OpenOptions,
+) -> Result<cap_std::fs::File, Error> {
+	dir.open_with(path, options).map_err(|error| {
+		if error.kind() == std::io::ErrorKind::IsADirectory
+			|| (error.kind() == std::io::ErrorKind::PermissionDenied
+				&& dir
+					.symlink_metadata(path)
+					.is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink()))
+		{
+			return Error::InvalidArgument;
+		}
+
+		#[cfg(unix)]
+		if error.raw_os_error() == Some(libc::ELOOP) {
+			return Error::PermissionDenied;
+		}
+
+		failure(error)
+	})
+}
+
+fn write_atomic(parent: &Dir, name: &str, bytes: &[u8], sync: bool) -> Result<(), Error> {
+	let mut nonce = [0_u8; 16];
+	getrandom::fill(&mut nonce).map_err(|_| Error::Native)?;
+	let temporary = format!("{TEMP_PREFIX}{:032x}", u128::from_le_bytes(nonce));
+	let mut options = cap_std::fs::OpenOptions::new();
+	options.write(true).create_new(true);
+	#[cfg(unix)]
+	{
+		use cap_std::fs::OpenOptionsExt as _;
+
+		options.mode(0o600);
+	}
+	let mut file = parent.open_with(&temporary, &options).map_err(failure)?;
+	let result = if sync {
+		file.write_all(bytes).and_then(|()| file.sync_all())
+	} else {
+		file.write_all(bytes)
+	};
+	drop(file);
+	let result = result.and_then(|()| parent.rename(&temporary, parent, name));
+
+	if let Err(error) = result {
+		// Report the write failure itself. A temporary that cannot be
+		// removed stays hidden from list() and is never
+		// addressable by the guest.
+		let _ = parent.remove_file(&temporary);
+
+		return Err(failure(error));
 	}
 
 	Ok(())
@@ -227,6 +333,8 @@ impl Filesystem {
 			cache: None,
 			quota: Quota::default(),
 			cache_quota: Quota::default(),
+			data_usage: Mutex::new(None),
+			cache_usage: Mutex::new(None),
 		}
 	}
 
@@ -238,6 +346,8 @@ impl Filesystem {
 			cache: Some(cache),
 			quota: Quota::default(),
 			cache_quota: Quota::default(),
+			data_usage: Mutex::new(None),
+			cache_usage: Mutex::new(None),
 		}
 	}
 
@@ -257,19 +367,19 @@ impl Filesystem {
 		self
 	}
 
-	fn dir_and_quota(&self, root: StorageRoot) -> Result<(&Dir, Quota), Error> {
+	fn root_state(&self, root: StorageRoot) -> Result<(&Dir, Quota, &Mutex<Option<Usage>>), Error> {
 		match root {
-			StorageRoot::Data => Ok((&self.root, self.quota)),
+			StorageRoot::Data => Ok((&self.root, self.quota, &self.data_usage)),
 			StorageRoot::Cache => self
 				.cache
 				.as_ref()
-				.map(|dir| (dir, self.cache_quota))
+				.map(|dir| (dir, self.cache_quota, &self.cache_usage))
 				.ok_or(Error::Unavailable),
 		}
 	}
 
 	fn dir(&self, root: StorageRoot) -> Result<&Dir, Error> {
-		self.dir_and_quota(root).map(|(dir, _)| dir)
+		self.root_state(root).map(|(dir, _, _)| dir)
 	}
 
 	/// Grants access to an existing directory selected by trusted host code.
@@ -291,15 +401,6 @@ impl Filesystem {
 	pub fn read_in(&self, root: StorageRoot, path: &str) -> Result<Bytes, Error> {
 		validate_path(path, false)?;
 		let dir = self.dir(root)?;
-		let metadata = metadata_in(dir, path)?;
-
-		if metadata.kind != Kind::File {
-			return Err(Error::InvalidArgument);
-		}
-
-		if metadata.len > MAX_FILE_BYTES as u64 {
-			return Err(Error::TooLarge);
-		}
 
 		let mut options = cap_std::fs::OpenOptions::new();
 		options.read(true);
@@ -307,16 +408,29 @@ impl Filesystem {
 		#[cfg(unix)]
 		{
 			use cap_std::fs::OpenOptionsExt as _;
-			// Opening a concurrently substituted FIFO must not block the host.
+			// Opening a concurrently substituted FIFO must not block the host,
+			// and O_NOFOLLOW rejects final symlinks without a separate lstat.
 			options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
 		}
-		let file = dir.open_with(path, &options).map_err(failure)?;
+		let file = open_for_read(dir, path, &options)?;
+		let metadata = file.metadata().map_err(failure)?;
 
-		if !file.metadata().map_err(failure)?.is_file() {
+		if metadata.is_dir() {
+			return Err(Error::InvalidArgument);
+		}
+
+		if !metadata.is_file() {
 			return Err(Error::PermissionDenied);
 		}
 
-		let mut bytes = Vec::new();
+		if metadata.len() > MAX_FILE_BYTES as u64 {
+			return Err(Error::TooLarge);
+		}
+
+		let capacity = usize::try_from(metadata.len())
+			.unwrap_or(MAX_FILE_BYTES)
+			.min(MAX_FILE_BYTES);
+		let mut bytes = Vec::with_capacity(capacity);
 		file.take((MAX_FILE_BYTES + 1) as u64)
 			.read_to_end(&mut bytes)
 			.map_err(failure)?;
@@ -337,7 +451,9 @@ impl Filesystem {
 	}
 
 	/// Replaces contents in `root` by renaming a fully written temporary file
-	/// in the same directory.
+	/// in the same directory. [`StorageRoot::Data`] syncs file data before
+	/// renaming; evictable [`StorageRoot::Cache`] skips `fsync` while keeping
+	/// atomic replacement.
 	pub fn write_in(&self, root: StorageRoot, path: &str, bytes: &[u8]) -> Result<(), Error> {
 		validate_path(path, false)?;
 
@@ -345,8 +461,9 @@ impl Filesystem {
 			return Err(Error::TooLarge);
 		}
 
-		let (dir, quota) = self.dir_and_quota(root)?;
+		let (dir, quota, usage_cache) = self.root_state(root)?;
 		let _lock = lock_dir(dir)?;
+		let mut cached_usage = lock_usage(usage_cache);
 		let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
 		let parent = if parent.is_empty() {
 			dir.try_clone()
@@ -363,38 +480,21 @@ impl Filesystem {
 			Err(error) => return Err(failure(error)),
 		};
 
-		reserve_dir(
+		let projected = reserve_dir(
 			dir,
 			quota,
+			&mut cached_usage,
 			bytes.len() as u64,
 			added_entries,
 			replaced_bytes,
 		)?;
-		let mut nonce = [0_u8; 16];
-		getrandom::fill(&mut nonce).map_err(|_| Error::Native)?;
-		let temporary = format!("{TEMP_PREFIX}{:032x}", u128::from_le_bytes(nonce));
-		let mut options = cap_std::fs::OpenOptions::new();
-		options.write(true).create_new(true);
-		#[cfg(unix)]
-		{
-			use cap_std::fs::OpenOptionsExt as _;
 
-			options.mode(0o600);
-		}
-		let mut file = parent.open_with(&temporary, &options).map_err(failure)?;
-		let result = file.write_all(bytes).and_then(|()| file.sync_all());
-		drop(file);
-		let result = result.and_then(|()| parent.rename(&temporary, &parent, name));
-
-		if let Err(error) = result {
-			// Report the write failure itself. A temporary that cannot be
-			// removed stays hidden from list() and is never
-			// addressable by the guest.
-			let _ = parent.remove_file(&temporary);
-
-			return Err(failure(error));
+		if let Err(error) = write_atomic(&parent, name, bytes, root == StorageRoot::Data) {
+			*cached_usage = None;
+			return Err(error);
 		}
 
+		*cached_usage = Some(projected);
 		Ok(())
 	}
 
@@ -462,8 +562,9 @@ impl Filesystem {
 	/// succeed.
 	pub fn mkdir_in(&self, root: StorageRoot, path: &str) -> Result<(), Error> {
 		validate_path(path, false)?;
-		let (dir, quota) = self.dir_and_quota(root)?;
+		let (dir, quota, usage_cache) = self.root_state(root)?;
 		let _lock = lock_dir(dir)?;
+		let mut cached_usage = lock_usage(usage_cache);
 		let mut added = 0;
 		let mut prefix = String::new();
 
@@ -486,8 +587,15 @@ impl Filesystem {
 			}
 		}
 
-		reserve_dir(dir, quota, 0, added, 0)?;
-		dir.create_dir_all(path).map_err(failure)
+		let projected = reserve_dir(dir, quota, &mut cached_usage, 0, added, 0)?;
+
+		if let Err(error) = dir.create_dir_all(path) {
+			*cached_usage = None;
+			return Err(failure(error));
+		}
+
+		*cached_usage = Some(projected);
+		Ok(())
 	}
 
 	/// Removes one file or empty directory in [`StorageRoot::Data`], never a
@@ -500,14 +608,30 @@ impl Filesystem {
 	/// root.
 	pub fn remove_in(&self, root: StorageRoot, path: &str) -> Result<(), Error> {
 		validate_path(path, false)?;
-		let dir = self.dir(root)?;
+		let (dir, _, usage_cache) = self.root_state(root)?;
 		let _lock = lock_dir(dir)?;
+		let mut cached_usage = lock_usage(usage_cache);
+		let meta = metadata_in(dir, path)?;
 
-		match metadata_in(dir, path)?.kind {
+		let result = match meta.kind {
 			Kind::File => dir.remove_file(path),
 			Kind::Directory => dir.remove_dir(path),
+		};
+
+		if let Err(error) = result {
+			*cached_usage = None;
+			return Err(failure(error));
 		}
-		.map_err(failure)
+
+		if let Some(current) = *cached_usage {
+			*cached_usage = current
+				.bytes
+				.checked_sub(meta.len)
+				.zip(current.entries.checked_sub(1))
+				.map(|(bytes, entries)| Usage { bytes, entries });
+		}
+
+		Ok(())
 	}
 
 	/// Reads file type and byte length in [`StorageRoot::Data`].
@@ -539,10 +663,29 @@ impl Filesystem {
 	) -> Result<(), Error> {
 		validate_path(source, false)?;
 		validate_path(destination, false)?;
-		let dir = self.dir(root)?;
+		let (dir, _, usage_cache) = self.root_state(root)?;
 		let _lock = lock_dir(dir)?;
+		let mut cached_usage = lock_usage(usage_cache);
 		metadata_in(dir, source)?;
-		dir.rename(source, dir, destination).map_err(failure)
+		let destination_existed = cached_usage.is_some()
+			&& source != destination
+			&& !matches!(
+				dir.symlink_metadata(destination),
+				Err(error) if error.kind() == std::io::ErrorKind::NotFound
+			);
+
+		if let Err(error) = dir.rename(source, dir, destination) {
+			*cached_usage = None;
+			return Err(failure(error));
+		}
+
+		if destination_existed {
+			// Overwriting an existing destination can reduce usage or be a
+			// no-op (hardlinks, case-only renames on case-insensitive volumes).
+			*cached_usage = None;
+		}
+
+		Ok(())
 	}
 
 	fn invoke_legacy(&self, method: MethodId, payload: &[u8]) -> Result<Bytes, Error> {
@@ -1476,5 +1619,183 @@ mod tests {
 			fs.list_in(StorageRoot::Cache, "").unwrap(),
 			[] as [String; 0]
 		);
+	}
+
+	#[test]
+	fn cached_usage_detects_external_deletions_and_enforces_tight_quotas() {
+		let root = tempfile::tempdir().unwrap();
+		let fs = Filesystem::open(root.path()).unwrap().with_quota(Quota {
+			max_bytes: 10,
+			max_entries: 3,
+		});
+
+		assert_eq!(*fs.data_usage.lock().unwrap(), None);
+		fs.write("a", b"1234").unwrap();
+		assert_eq!(
+			*fs.data_usage.lock().unwrap(),
+			Some(Usage {
+				bytes: 4,
+				entries: 1,
+			})
+		);
+		fs.write("b", b"567890").unwrap();
+		assert_eq!(
+			*fs.data_usage.lock().unwrap(),
+			Some(Usage {
+				bytes: 10,
+				entries: 2,
+			})
+		);
+
+		assert_eq!(fs.write("c", b"1"), Err(Error::TooLarge));
+		fs.write("a", b"wxyz").unwrap();
+		assert_eq!(fs.write("a", b"12345"), Err(Error::TooLarge));
+		assert_eq!(fs.read("a").unwrap().as_ref(), b"wxyz");
+
+		// External deletion frees bytes; projected overflow triggers a re-scan.
+		std::fs::remove_file(root.path().join("b")).unwrap();
+		fs.write("c", b"abcdef").unwrap();
+		assert_eq!(fs.read("c").unwrap().as_ref(), b"abcdef");
+		assert_eq!(
+			*fs.data_usage.lock().unwrap(),
+			Some(Usage {
+				bytes: 10,
+				entries: 2,
+			})
+		);
+		assert_eq!(fs.write("d", b"1"), Err(Error::TooLarge));
+
+		// External deletion frees an entry slot for mkdir after hitting max_entries.
+		fs.write("d", b"").unwrap();
+		assert_eq!(fs.write("e", b""), Err(Error::TooLarge));
+		assert_eq!(fs.mkdir("sub"), Err(Error::TooLarge));
+		std::fs::remove_file(root.path().join("d")).unwrap();
+		fs.mkdir("sub").unwrap();
+		assert_eq!(
+			*fs.data_usage.lock().unwrap(),
+			Some(Usage {
+				bytes: 10,
+				entries: 3,
+			})
+		);
+
+		// Fresh rename keeps cache warm; remove updates it; overwrite rename invalidates it.
+		fs.rename("c", "sub/c").unwrap();
+		assert_eq!(
+			*fs.data_usage.lock().unwrap(),
+			Some(Usage {
+				bytes: 10,
+				entries: 3,
+			})
+		);
+		fs.remove("sub/c").unwrap();
+		assert_eq!(
+			*fs.data_usage.lock().unwrap(),
+			Some(Usage {
+				bytes: 4,
+				entries: 2,
+			})
+		);
+		fs.write("e", b"123456").unwrap();
+		fs.rename("a", "e").unwrap();
+		assert_eq!(*fs.data_usage.lock().unwrap(), None);
+		fs.write("f", b"123456").unwrap();
+		assert_eq!(
+			*fs.data_usage.lock().unwrap(),
+			Some(Usage {
+				bytes: 10,
+				entries: 3,
+			})
+		);
+		assert_eq!(fs.write("g", b""), Err(Error::TooLarge));
+
+		// External file growth past cached bytes rescans instead of underflowing on overwrite.
+		fs.remove("f").unwrap();
+		std::fs::write(root.path().join("e"), b"0123456789ab").unwrap();
+		fs.write("e", b"1234567890").unwrap();
+		assert_eq!(fs.read("e").unwrap().as_ref(), b"1234567890");
+		assert_eq!(
+			*fs.data_usage.lock().unwrap(),
+			Some(Usage {
+				bytes: 10,
+				entries: 2,
+			})
+		);
+	}
+
+	#[test]
+	fn cache_root_atomic_replacement_reads_and_quotas() {
+		use std::sync::Arc;
+		use std::sync::atomic::AtomicBool;
+		use std::sync::atomic::Ordering;
+
+		let data = tempfile::tempdir().unwrap();
+		let cache = tempfile::tempdir().unwrap();
+		let fs = from_app_dirs(data.path(), cache.path())
+			.unwrap()
+			.with_quota(Quota {
+				max_bytes: 32,
+				max_entries: 4,
+			})
+			.with_cache_quota(Quota {
+				max_bytes: 16,
+				max_entries: 3,
+			});
+
+		fs.write_in(StorageRoot::Cache, "empty", b"").unwrap();
+		assert_eq!(
+			fs.read_in(StorageRoot::Cache, "empty").unwrap().as_ref(),
+			b""
+		);
+		fs.write_in(StorageRoot::Cache, "a", b"12345678").unwrap();
+		fs.write_in(StorageRoot::Cache, "b", b"abcdefgh").unwrap();
+		assert_eq!(
+			fs.write_in(StorageRoot::Cache, "c", b"1"),
+			Err(Error::TooLarge)
+		);
+		assert_eq!(*fs.data_usage.lock().unwrap(), None);
+
+		// Simulate OS eviction of a cache entry and verify quota re-scans cleanly.
+		std::fs::remove_file(cache.path().join("cache/b")).unwrap();
+		fs.write_in(StorageRoot::Cache, "c", b"ABCDEFGH").unwrap();
+		assert_eq!(
+			fs.read_in(StorageRoot::Cache, "c").unwrap().as_ref(),
+			b"ABCDEFGH"
+		);
+		assert_eq!(
+			fs.write_in(StorageRoot::Cache, "d", b""),
+			Err(Error::TooLarge)
+		);
+
+		// Concurrent readers on StorageRoot::Cache never observe partial writes.
+		let data_atomic = tempfile::tempdir().unwrap();
+		let cache_atomic = tempfile::tempdir().unwrap();
+		let fs = Arc::new(from_app_dirs(data_atomic.path(), cache_atomic.path()).unwrap());
+		let stop = Arc::new(AtomicBool::new(false));
+		let old = vec![3_u8; 4096];
+		let new = vec![7_u8; 16384];
+		fs.write_in(StorageRoot::Cache, "blob", &old).unwrap();
+
+		let reader = {
+			let fs = Arc::clone(&fs);
+			let stop = Arc::clone(&stop);
+			let old = old.clone();
+			let new = new.clone();
+			std::thread::spawn(move || {
+				while !stop.load(Ordering::Acquire) {
+					let contents = fs.read_in(StorageRoot::Cache, "blob").unwrap();
+					assert!(contents.as_ref() == old || contents.as_ref() == new);
+				}
+			})
+		};
+
+		for _ in 0..20 {
+			fs.write_in(StorageRoot::Cache, "blob", &new).unwrap();
+			fs.write_in(StorageRoot::Cache, "blob", &old).unwrap();
+		}
+
+		stop.store(true, Ordering::Release);
+		reader.join().unwrap();
+		assert_eq!(fs.list_in(StorageRoot::Cache, "").unwrap(), ["blob"]);
 	}
 }

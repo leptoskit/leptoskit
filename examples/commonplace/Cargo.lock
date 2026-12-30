@@ -3208,12 +3208,14 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "leptoskit_bridge",
+ "rustls",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
  "wasm-bindgen",
  "web-sys",
+ "webpki-roots 1.0.11",
 ]
 
 [[package]]
@@ -4566,6 +4568,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
