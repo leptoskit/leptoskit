@@ -366,6 +366,26 @@ impl ApiSpec {
 		self.generate_app_cli_with(options, AppCliParts::default())
 	}
 
+	/// Generate an app CLI with optional signed archive downloads.
+	///
+	/// # Errors
+	///
+	/// Rejects invalid app operations and collisions with the enabled update command.
+	#[deprecated(since = "0.5.3", note = "use `generate_app_cli_with`")]
+	pub fn generate_app_cli_with_updates(
+		&self,
+		options: &GenerateOptions,
+		updates: Option<CliUpdates<'_>>,
+	) -> Result<Generated, CodegenError> {
+		self.generate_app_cli_with(
+			options,
+			AppCliParts {
+				updates,
+				commands: None,
+			},
+		)
+	}
+
 	/// Generate an app CLI with optional signed downloads and commands of the app's own.
 	///
 	/// # Errors
