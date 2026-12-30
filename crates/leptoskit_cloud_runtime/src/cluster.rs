@@ -29,6 +29,7 @@ use kube::core::GroupVersionKind;
 use tokio::time::Instant;
 
 use self::conflicts::write_error;
+use self::refusals::refusal;
 use self::scrape::DEFAULT_SCRAPE_CACHE_TTL;
 use self::scrape::ScrapeCache;
 use crate::Applied;
@@ -915,7 +916,7 @@ fn deleted<T>(result: Result<T, kube::Error>) -> Result<(), RuntimeError> {
 fn api_error(error: kube::Error) -> RuntimeError {
 	match error {
 		kube::Error::Api(response) => match response.code {
-			401 | 403 => RuntimeError::Forbidden,
+			401 | 403 => refusal(&response),
 			409 => RuntimeError::Conflict {
 				object: "an object of the environment".to_owned(),
 				reason: "it was changed at the same moment; try again".to_owned(),
@@ -1283,6 +1284,7 @@ fn bound_logs(mut lines: Vec<LogLine>, limit: usize, bytes: usize) -> Vec<LogLin
 }
 
 mod conflicts;
+mod refusals;
 mod replicas;
 mod scrape;
 

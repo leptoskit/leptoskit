@@ -26,7 +26,7 @@ const TEST_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Each release lists the environment's objects of every kind to delete
 /// what it no longer names, so one kind the worker may not list fails every
-/// release.
+/// release. One it may not create fails the first release that has it.
 #[test]
 fn the_worker_may_apply_and_prune_every_kind_it_manages() {
 	let (role, _) = crate::kubernetes::worker_rbac("kube-system", "leptoskit-cloud-worker");
@@ -35,8 +35,8 @@ fn the_worker_may_apply_and_prune_every_kind_it_manages() {
 	for resource in RESOURCES {
 		// A volume is never listed or deleted here.
 		let verbs: &[&str] = match resource.kind {
-			"PersistentVolumeClaim" => &["patch"],
-			_ => &["list", "patch", "delete"],
+			"PersistentVolumeClaim" => &["create", "patch"],
+			_ => &["list", "create", "patch", "delete"],
 		};
 
 		for verb in verbs {
@@ -220,11 +220,63 @@ fn errors_discard_api_bodies() {
 		)));
 		assert!(!error.to_string().contains("secret-value"));
 		assert!(match expected {
-			"forbidden" => matches!(error, RuntimeError::Forbidden),
+			"forbidden" => matches!(error, RuntimeError::Forbidden { .. }),
 			"conflict" => matches!(error, RuntimeError::Conflict { .. }),
 			"unavailable" => matches!(error, RuntimeError::Unavailable),
 			_ => matches!(error, RuntimeError::Other(_)),
 		});
+	}
+}
+
+#[test]
+fn a_refused_call_names_what_the_role_lacks_and_nothing_else() {
+	const USER: &str = "User \"system:serviceaccount:kube-system:leptoskit-cloud-worker\"";
+
+	for (code, message, expected) in [
+		(
+			403,
+			format!(
+				"deployments.apps \"secret-value\" is forbidden: {USER} cannot get resource \
+				 \"deployments\" in API group \"apps\" in the namespace \"secret-value\""
+			),
+			"the worker's role does not allow it to get `deployments` in `apps`",
+		),
+		(
+			403,
+			format!(
+				"pods \"secret-value\" is forbidden: {USER} cannot get resource \"pods/log\" in \
+				 API group \"\" in the namespace \"secret-value\""
+			),
+			"the worker's role does not allow it to get `pods/log`",
+		),
+		(
+			403,
+			"services \"secret-value\" is forbidden: exceeded quota: secret-value".to_owned(),
+			"it would go over the environment's quota",
+		),
+		(
+			403,
+			"a webhook cannot get resource \"secret value\" in API group \"\"".to_owned(),
+			"the cluster does not allow it",
+		),
+		(
+			401,
+			"secret-value".to_owned(),
+			"the cluster did not accept the worker's credentials",
+		),
+	] {
+		let status = json!({"code": code, "message": message, "status": "Failure"});
+		let error = api_error(kube::Error::Api(Box::new(
+			serde_json::from_value(status).unwrap(),
+		)));
+
+		assert_eq!(
+			error.to_string(),
+			format!(
+				"the runtime refused the call: {expected}. Contact LeptosKit Cloud support with \
+				 this message"
+			)
+		);
 	}
 }
 
@@ -669,7 +721,7 @@ async fn api_outage_and_forbidden_are_typed() {
 		let error = cluster.apply(&fixture()).await.unwrap_err();
 		assert!(matches!(
 			(code, error),
-			(503, RuntimeError::Unavailable) | (403, RuntimeError::Forbidden)
+			(503, RuntimeError::Unavailable) | (403, RuntimeError::Forbidden { .. })
 		));
 		task.abort();
 	}

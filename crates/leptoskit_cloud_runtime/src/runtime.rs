@@ -131,9 +131,10 @@ pub enum RuntimeError {
 	/// The place the environment runs cannot be reached now.
 	#[error("the runtime is unreachable right now; try again later")]
 	Unavailable,
-	/// The credentials the call carried do not allow it.
-	#[error("the runtime refused the call: the credentials do not allow it")]
-	Forbidden,
+	/// The runtime refused the call. The reason names what the credentials
+	/// don't allow, when the runtime says so.
+	#[error("the runtime refused the call: {reason}")]
+	Forbidden { reason: String },
 	/// Something else changed an object the release applies, and the release
 	/// doesn't write over it. The reason names the fields and who set them.
 	#[error("{object} is in conflict: {reason}")]
