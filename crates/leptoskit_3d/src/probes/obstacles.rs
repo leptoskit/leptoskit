@@ -441,7 +441,7 @@ impl<'a> Gathered<'a> {
 		let TextureRef {
 			image, tex_coord, ..
 		} = material.base_color_texture?;
-		let picture = self.pictures.get(&asset.images[image].image, OUTLINE);
+		let picture = self.pictures.get(&asset.images[image], OUTLINE);
 		self.masks.push(Mask {
 			picture,
 			least: cutoff / material.base_color[3].max(1.0e-6) * 255.0,

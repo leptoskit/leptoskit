@@ -1,6 +1,7 @@
 //! Bakes small places, and checks what surfaces in them get of the sky.
 
 use std::iter;
+use std::sync::Arc;
 
 use glam::Vec2;
 use glam::Vec4;
@@ -17,6 +18,8 @@ use crate::asset::NamedImage;
 use crate::asset::SamplerDesc;
 use crate::asset::TextureRef;
 use crate::asset::Thin;
+use crate::ktx2::Ktx2Format;
+use crate::ktx2::Ktx2Image;
 use crate::procedural::ProceduralMaterial;
 
 /// A block with these opposite corners.
@@ -304,18 +307,33 @@ fn light_falls_through_the_holes_of_leaves() {
 		let hole = (index % 64 / 8 + index / 64 / 8).is_multiple_of(2);
 		[255, 255, 255, if hole { 0 } else { 255 }]
 	});
-	card.images = vec![NamedImage {
-		name: "card".to_owned(),
-		image: Image::from_pixels(64, 64, texels.collect()).into(),
-	}];
+	card.images = vec![Image::from_pixels(64, 64, texels.collect()).into()];
 	card.materials[0].alpha = AlphaMode::Mask(0.5);
 	card.materials[0].base_color_texture = Some(TextureRef {
 		image: 0,
 		sampler: SamplerDesc::default(),
 		tex_coord: 0,
 	});
-	let under = bake(&[ground(), card]).share(Vec3::ZERO, Vec3::Y);
+	let place = [ground(), card];
+	let baked = LightProbes::bake(&standing(&place, &[]), &FEW);
+	let under = bake(&place).share(Vec3::ZERO, Vec3::Y);
 	assert!((0.4..0.6).contains(&under), "{under}");
+
+	// Once the GPU has the only copy, the picture's file is read again.
+	let [ground, mut card] = place;
+	let texels: Vec<u8> = card.images[0].resident().unwrap().pixels.clone();
+	let file = Ktx2Image::encode(64, 64, Ktx2Format::Rgba8Unorm, &[&texels]);
+	let read_again = file.clone();
+	let reader = Arc::new(move |_: &str| Ok(read_again.clone()));
+	let source = Some(("card.ktx2".to_owned(), reader as _));
+	card.images = vec![NamedImage::new("card".to_owned(), &file, source).unwrap()];
+	card.images[0].release();
+	let place = [ground, card];
+	assert_eq!(LightProbes::bake(&standing(&place, &[]), &FEW), baked);
+	assert!(
+		place[1].images[0].resident().is_none(),
+		"it is let go again"
+	);
 }
 
 #[test]
