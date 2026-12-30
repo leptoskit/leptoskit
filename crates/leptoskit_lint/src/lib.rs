@@ -73,6 +73,8 @@ mod prefilter;
 mod render;
 mod rules;
 mod tree;
+mod unsafe_scan;
+
 mod walk;
 
 /// A finding placed in its file, at the level the project gives its rule.

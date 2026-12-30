@@ -6644,6 +6644,7 @@ dependencies = [
  "leptoskit_config",
  "proc-macro2",
  "rayon",
+ "regex",
  "serde",
  "syn 3.0.10",
  "tempfile",

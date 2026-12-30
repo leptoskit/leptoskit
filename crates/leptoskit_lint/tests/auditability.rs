@@ -234,3 +234,130 @@ pub fn spec() { export_if_requested(); }
 	assert!(!combined.signals.uses_env_var);
 	assert!(!combined.signals.enforced_native_client);
 }
+
+#[test]
+fn lexical_unsafe_counter_matches_syn_on_edge_cases() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path();
+
+	// Every construct below exercises a distinct Rust grammar case:
+	// Counted (7 total):
+	//   1. `pub unsafe fn top()` (ItemFn)
+	//   2. `unsafe { 1 }` inside `top` (ExprUnsafe)
+	//   3. `unsafe trait Marker` (ItemTrait)
+	//   4. `unsafe impl Marker for S` (ItemImpl)
+	//   5. `unsafe fn nested_in_method()` inside impl method body (ItemFn)
+	//   6. `unsafe { true }` inside `if !(unsafe { true })` (ExprUnsafe after `!(`)
+	//   7. `unsafe extern "C" fn abi_fn()` (ItemFn)
+	// Not counted (must match syn::Visit):
+	//   - `impl S { unsafe fn assoc_method() {} }` (ImplItemFn)
+	//   - `trait T { unsafe fn req(); }` (TraitItemFn)
+	//   - `extern "C" { fn ext(); }` / `type Ptr = unsafe fn();` (TypeBareFn)
+	//   - `#[allow(dead_code)]`, comments, strings, raw strings, `r#unsafe`, `macro_rules!`, `my_mac! { unsafe {} }`
+	write(
+		root,
+		"src/edge_cases.rs",
+		r##"
+// unsafe fn in_line_comment() { unsafe {} }
+/* /* unsafe impl NestedComment for () {} */ unsafe trait AlsoComment {} */
+pub const TEXT: &str = "unsafe fn in_string() { unsafe {} }";
+pub const RAW: &str = r#"unsafe trait InRaw {}"#;
+pub type FnPtr = unsafe fn() -> i32;
+
+macro_rules! ignore_macro_def {
+    () => { unsafe fn hidden() { unsafe {} } };
+}
+ignore_macro_def! { unsafe { 0 } }
+
+pub struct S;
+pub unsafe trait Marker {}
+unsafe impl Marker for S {}
+
+pub trait TraitWithUnsafe {
+    unsafe fn required_method();
+}
+
+impl S {
+    pub unsafe fn assoc_method(&self) {
+        unsafe fn nested_in_method() {}
+        if !(unsafe { true }) {
+            let _ = r#unsafe();
+        }
+        let _ = nested_in_method;
+    }
+}
+
+pub unsafe fn top() -> i32 {
+    unsafe { 1 }
+}
+
+pub unsafe extern "C" fn abi_fn() {}
+
+unsafe extern "C" {
+    fn foreign_ext();
+    unsafe fn foreign_unsafe_ext();
+}
+
+fn r#unsafe() -> i32 { 0 }
+"##,
+	);
+
+	let report = audit_project(root).unwrap();
+	assert_eq!(report.unsafe_occurrences, 7);
+	assert!(
+		report
+			.issues
+			.iter()
+			.all(|issue| issue.code == "missing_verify_config"),
+		"unexpected issues: {:?}",
+		report.issues
+	);
+}
+
+#[test]
+fn prefilter_distinguishes_cloaking_branches_and_eval_definitions() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path();
+
+	// Benign file: mentions "user-agent" in a constant, `pkce_verifier` far
+	// away, and defines `fn eval(...)` without calling `eval(...)`.
+	write(
+		root,
+		"src/benign.rs",
+		r#"
+pub const HDR: &str = "user-agent";
+pub fn pkce_verifier(flag: bool) -> bool {
+    if flag { true } else { false }
+}
+pub fn eval(x: i32) -> i32 { x + 1 }
+"#,
+	);
+	// Real cloaking in a block expression inside an `if` condition must still be caught.
+	write(
+		root,
+		"src/cloak_block.rs",
+		r#"
+pub fn route(headers: &str) -> &'static str {
+    if { let k = "User-Agent"; headers.contains(k) } && headers.contains("\x67ooglebot") {
+        "clean"
+    } else {
+        "real"
+    }
+}
+"#,
+	);
+
+	let report = audit_project(root).unwrap();
+	let cloak_files: Vec<_> = report
+		.issues
+		.iter()
+		.filter(|i| i.code == "no_response_cloaking")
+		.filter_map(|i| i.file.as_deref())
+		.collect();
+	assert_eq!(cloak_files, vec!["src/cloak_block.rs"]);
+	assert!(
+		!report.issues.iter().any(|i| i.code == "no_dynamic_eval"),
+		"fn eval definition should not trigger no_dynamic_eval: {:?}",
+		report.issues
+	);
+}

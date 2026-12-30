@@ -198,25 +198,39 @@ pub(crate) fn compute_project_trust_score_at(
 		.map(parse_ed25519_key)
 		.transpose()?;
 
-	// Parse `leptoskit.toml`, audit `Cargo.lock`, scan Rust ASTs, and detect
-	// static wiring signals in a single parallel workspace traversal.
-	let audited = audit_project_with_signals(&root)?;
+	let (audited, live) = if let Some(raw_origin) = &args.origin {
+		let fetch_origin = normalize_fetch_origin(raw_origin, args.allow_http)?;
+		let preloaded_config = load_optional_config(&root);
+		std::thread::scope(|scope| {
+			let live_handle = scope.spawn(|| {
+				probe_live_origin(
+					&fetch_origin,
+					args,
+					preloaded_config.as_ref(),
+					cloud_witness_key.as_ref(),
+					now_unix,
+				)
+			});
+			let audited_res = audit_project_with_signals(&root);
+			let live_outcome = live_handle.join().unwrap_or_else(|_| {
+				let mut failed = LiveProbeOutcome::default();
+				append_probe_failure(&mut failed, "live probe worker panicked".to_owned());
+				failed
+			});
+			Ok::<_, anyhow::Error>((audited_res?, live_outcome))
+		})?
+	} else {
+		// Parse `leptoskit.toml`, audit `Cargo.lock`, scan Rust sources, and detect
+		// static wiring signals in a single parallel workspace traversal.
+		(
+			audit_project_with_signals(&root)?,
+			LiveProbeOutcome::default(),
+		)
+	};
+
 	let config = audited.config;
 	let audit = audited.report;
 	let scan = audited.signals;
-
-	let live = if let Some(raw_origin) = &args.origin {
-		let fetch_origin = normalize_fetch_origin(raw_origin, args.allow_http)?;
-		probe_live_origin(
-			&fetch_origin,
-			args,
-			config.as_ref(),
-			cloud_witness_key.as_ref(),
-			now_unix,
-		)
-	} else {
-		LiveProbeOutcome::default()
-	};
 
 	let source_input = build_source_input(audited.has_cargo_lock, config.as_ref(), &audit, scan);
 	let routes_input = build_routes_input(config.as_ref(), scan, &live);
@@ -241,6 +255,12 @@ pub(crate) fn compute_project_trust_score_at(
 	machine.evaluate_supply_chain(&supply_input)?;
 	machine.evaluate_deployment(&deployment_input)?;
 	Ok(machine.finalize(TrustAuthority::IndependentlyComputed)?)
+}
+
+fn load_optional_config(root: &Path) -> Option<LeptoskitConfig> {
+	let path = root.join(leptoskit_config::CONFIG_FILE);
+	let text = std::fs::read_to_string(&path).ok()?;
+	LeptoskitConfig::from_toml(&text, root).ok()
 }
 
 fn resolve_repository(args: &ScoreArgs, config: Option<&LeptoskitConfig>) -> Option<String> {
