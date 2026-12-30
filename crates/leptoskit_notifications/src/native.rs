@@ -358,6 +358,13 @@ pub fn decide(
 		RemoteState::FcmToken(token) => Ok(Some(PushCredential::Fcm {
 			registration_token: token.as_str().to_owned(),
 		})),
+		RemoteState::WebPush(subscription) => Ok(Some(PushCredential::WebPush {
+			endpoint: subscription.endpoint().to_owned(),
+			keys: crate::push::WebPushKeys {
+				p256dh: subscription.p256dh().to_owned(),
+				auth: subscription.auth().to_owned(),
+			},
+		})),
 	}
 }
 
