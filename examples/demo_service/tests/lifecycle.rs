@@ -223,7 +223,7 @@ fn visit_batch() -> leptoskit_analytics::wire::Batch {
 			body: leptoskit_analytics::wire::Body::Event {
 				name: "$pageview".to_owned(),
 				properties: vec![(
-					"$pathname".to_owned(),
+					"$lk_route".to_owned(),
 					leptoskit_analytics::wire::Value::Text("/restart-proof".to_owned()),
 				)],
 			},

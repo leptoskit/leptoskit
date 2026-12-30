@@ -300,7 +300,7 @@ fetch("/_leptoskit/services/analytics/rpc/capture", {
   body: JSON.stringify({ batch: [{
     event: "$pageview", distinct_id: who(), uuid: uuid7(), session_id: session,
     properties: {
-      $current_url: location.href, $pathname: location.pathname, $referrer: document.referrer,
+      $host: location.host, $lk_route: location.pathname, $referrer: document.referrer,
       $device_type: mobile ? "Mobile" : "Desktop",
     },
   }] }),

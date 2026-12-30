@@ -53,6 +53,20 @@ web::capture_event(SignedUp {
 });
 ```
 
+### Page views
+
+`web::init` also records a view of each page and how long someone stayed on it. A page's address can hold ids and what someone searched for, so no address is sent or stored: no path, query, title, or full referrer. Tell the client which route is showing instead, and views are recorded as `/notes/:note`, whichever note it is:
+
+```rust
+web::init(web::Options {
+	// `Route` is the enum `lk routes` generates.
+	route: leptoskit_router::page_pattern::<Route>,
+	..web::Options::default()
+});
+```
+
+Without `route`, views are counted but not told apart. An app with another router passes its own function, which returns a pattern such as `/notes/:note` or `/notes/{id}`. A view counts once, when the path changes: changing only the query, or rewriting the page's history entry, is not another view. The visit's first view also has its UTM parameters and the site it came from (`google.com`). `pageviews: false` turns all of this off.
+
 Typed events send property names by default to keep initial browser downloads small. Add the `typed` Cargo feature to send compact positional batches backed by the service's event catalogue (unknown schemas automatically retry with property names and the same event ID).
 
 In a native Wasm guest (iOS, Android, macOS, Windows, Linux, and the terminal), enable `features = ["native", "derive"]` (plus optional `"typed"`) and call `leptoskit_analytics::client::native::capture_event(...)` after initializing the native client. Native queues persist unsent events with property names so offline events recover cleanly across app updates.
@@ -154,6 +168,8 @@ curl -X POST https://app.example/_leptoskit/services/analytics/api/capture \
   -H 'content-type: application/json' \
   -d '{"batch":[{"event":"signed_up","distinct_id":"user-1","properties":{"plan":"pro"}}]}'
 ```
+
+To record a page, send its route's pattern as `$lk_route`; it is stored as `$pathname`. The service drops `$current_url`, `$title`, and a `$pathname` that a client sends, and keeps only the host of `$referrer`.
 
 ```json
 { "stored": 1, "duplicates": 0, "rate_limited": 0, "refused": [] }

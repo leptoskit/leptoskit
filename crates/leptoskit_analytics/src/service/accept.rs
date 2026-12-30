@@ -15,6 +15,8 @@ use sha2::Sha256;
 use uuid::Uuid;
 
 use super::catalogue::Catalogue;
+use super::sessions::domain_of;
+use super::sessions::host_of;
 use super::ua;
 use crate::wire;
 use crate::wire::Body;
@@ -51,6 +53,46 @@ pub const CONTEXT_PROPERTIES: &[&str] = &[
 	"$lk_release",
 	"$device_id",
 ];
+
+/// Replaces what an event says about an address with what may be kept of it.
+///
+/// An address holds ids, search text, and whatever else an app puts in its
+/// links, so none is stored, whoever sends it: clients up to 0.5 send them,
+/// and so can any script. Of a page the route's pattern is kept, as
+/// `$pathname`, and only when the client names the route in `$lk_route`: a
+/// path alone can't be told from a pattern. Of where someone came from, the
+/// host is kept.
+fn without_addresses(properties: &mut Map<String, Json>) {
+	let mut take = |name: &str| match properties.remove(name) {
+		Some(Json::String(text)) => text,
+		_ => String::new(),
+	};
+	let address = take("$current_url");
+	let referrer = take("$referrer");
+	let _title_and_path = (take("$title"), take("$pathname"));
+	let route = take("$lk_route");
+	let host = Some(take("$host")).filter(|host| !host.is_empty());
+	let from = Some(take("$referring_domain")).filter(|from| !from.is_empty());
+
+	let kept = [
+		(
+			"$pathname",
+			if wire::is_route_pattern(&route) {
+				route
+			} else {
+				String::new()
+			},
+		),
+		("$host", host_of(&host.unwrap_or(address))),
+		("$referring_domain", domain_of(&from.unwrap_or(referrer))),
+	];
+
+	for (name, value) in kept {
+		if !value.is_empty() {
+			properties.insert(name.into(), Json::String(value));
+		}
+	}
+}
 
 /// Which kind of client sent an event, from how it arrived, never from
 /// anything the client says.
@@ -191,7 +233,7 @@ pub fn batch(
 			timestamp,
 			entry.session_id.map(Uuid::from_bytes),
 			context_id,
-			&properties,
+			properties,
 			source,
 		) {
 			Ok(row) => accepted.rows.push(row),
@@ -303,7 +345,7 @@ pub fn json_batch(batch: JsonBatch, received_at: Timestamp, source: Source) -> A
 			timestamp,
 			event.session_id,
 			context.id,
-			&properties,
+			properties,
 			source,
 		) {
 			Ok(row) => {
@@ -328,7 +370,7 @@ fn row(
 	timestamp: Timestamp,
 	session_id: Option<Uuid>,
 	context_id: i64,
-	properties: &Json,
+	mut properties: Json,
 	source: Source,
 ) -> Result<Row, &'static str> {
 	if !valid_name(&name) {
@@ -339,7 +381,11 @@ fn row(
 		return Err("invalid_distinct_id");
 	}
 
-	let properties = serde_json::to_string(properties).map_err(|_| "invalid_properties")?;
+	if let Json::Object(properties) = &mut properties {
+		without_addresses(properties);
+	}
+
+	let properties = serde_json::to_string(&properties).map_err(|_| "invalid_properties")?;
 
 	if properties.len() > MAX_PROPERTIES_BYTES {
 		return Err("properties_too_large");

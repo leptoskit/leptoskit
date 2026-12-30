@@ -69,7 +69,7 @@ fn event(name: &str, millis: i64) -> Entry {
 		context: 0,
 		body: Body::Event {
 			name: name.into(),
-			properties: vec![("$pathname".into(), Value::Text("/".into()))],
+			properties: vec![("$lk_route".into(), Value::Text("/".into()))],
 		},
 	}
 }
@@ -419,13 +419,10 @@ async fn throughput() {
 							context: 0,
 							body: Body::Event {
 								name: "$pageview".into(),
-								properties: vec![
-									(
-										"$current_url".into(),
-										Value::Text(format!("https://app.example/{n}")),
-									),
-									("$pathname".into(), Value::Text(format!("/{n}"))),
-								],
+								properties: vec![(
+									"$lk_route".into(),
+									Value::Text(format!("/{n}")),
+								)],
 							},
 						}
 					})

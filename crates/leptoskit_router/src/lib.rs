@@ -95,6 +95,29 @@ pub fn set_title(title: &str) {
 	let _ = title;
 }
 
+/// The pattern of the route the browser's page shows, such as `/notes/:note`:
+/// which screen it is, without anything the address says about its contents.
+/// Analytics and crash reports name the screen with it.
+///
+/// Empty when no route matches, and outside a browser.
+///
+/// ```
+/// # use leptoskit_router::*;
+/// # struct Route;
+/// # impl Routable for Route {
+/// # 	fn from_url(_: &RouteUrl) -> Result<Self, NoMatch> { Ok(Self) }
+/// # 	fn href(&self) -> Href { Pattern::new(&[]).static_href() }
+/// # }
+/// let name_of_screen: fn() -> String = page_pattern::<Route>;
+/// ```
+#[must_use]
+pub fn page_pattern<R: Routable>() -> String {
+	#[cfg(all(feature = "web", target_arch = "wasm32"))]
+	return web::page_pattern::<R>();
+	#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+	String::new()
+}
+
 /// An app's routes: implemented by the `Route` enum that `leptoskit routes`
 /// generates.
 pub trait Routable: Sized {
