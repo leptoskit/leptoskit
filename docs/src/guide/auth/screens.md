@@ -125,7 +125,7 @@ When someone signs in from a device the account hasn't used, on a network it has
 - **The network** is the same /24 for IPv4, or /48 for IPv6, as any of the account's earlier sign-ins, or the same city when [an edge says](serving.md).
 - An account's first sign-in never sends one, nor does a request whose address the server doesn't know.
 
-It's a security notice like the others, so an `EmailRenderer` passed to `.email_renderer(…)` styles it. Turn it off with `new_sign_in_email = false` under `[auth]`, or `.new_sign_in_notices(false)` on the builder.
+It's a security notice like the others, so it has [your brand](../47-emails.md) or, with your own `EmailRenderer` passed to `.email_renderer(…)`, the look you give it. Turn it off with `new_sign_in_email = false` under `[auth]`, or `.new_sign_in_notices(false)` on the builder.
 
 ## Manage their email addresses
 
