@@ -102,6 +102,18 @@ impl AsyncHost {
 		Ok(id)
 	}
 
+	/// Re-registers every previously installed async plugin on a freshly
+	/// replaced guest's bridge, updating the plugin ID map.
+	pub(super) fn reregister(&mut self, bridge: &mut Bridge) -> Result<(), Error> {
+		let installed = std::mem::take(&mut self.plugins);
+
+		for (_, plugin) in installed {
+			self.install(bridge, plugin)?;
+		}
+
+		Ok(())
+	}
+
 	/// Retains the job for call `id` when `plugin` is an installed async
 	/// plugin, admitting it against the shared limits. A call the bridge no
 	/// longer permits, or one over the limits, still makes a job: starting it

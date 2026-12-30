@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 use semver::Version;
@@ -47,6 +48,8 @@ use crate::provenance::ProvenanceConfiguration;
 use crate::provenance::ProvenancePolicy;
 use crate::provenance::ReleaseApprovals;
 use crate::read_container;
+use crate::store::CleanupReport;
+use crate::store::dir_size;
 
 /// Maximum HTTP response and decompressed native bundle size (32 MiB).
 pub const MAX_BUNDLE_BYTES: u64 = crate::manifest::MAX_CONTAINER_BYTES;
@@ -56,6 +59,24 @@ pub const MAX_BUNDLE_BYTES: u64 = crate::manifest::MAX_CONTAINER_BYTES;
 const APPROVALS_FILE: &str = "approvals.json";
 
 pub use crate::capability::RuntimeContract;
+
+/// How a host activates a verified staged `CodePush` bundle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivationMode {
+	/// Swap the Wasm guest in place without restarting the native application
+	/// (preserving the native window and diffing unchanged widgets).
+	#[serde(alias = "in-app")]
+	InApp,
+	/// Stage silently in the background and activate on the next cold start.
+	#[default]
+	#[serde(alias = "next-launch")]
+	NextLaunch,
+	/// Stage in the background and request an immediate restart / forced reload
+	/// when a mandatory update arrives.
+	#[serde(alias = "force-restart")]
+	ForceRestart,
+}
 
 /// Store-shell configuration. Downloaded code cannot replace these trust pins.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +104,31 @@ pub struct UpdateConfiguration {
 	/// never needs approvals.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub provenance: Option<ProvenanceConfiguration>,
+	/// Optional host activation mode (`in_app`, `next_launch`, or
+	/// `force_restart`). When absent, non-strict desktop builds default to
+	/// `in_app` and strict tracks default to `next_launch`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub activation: Option<ActivationMode>,
+}
+
+impl UpdateConfiguration {
+	/// Parses an `UpdateConfiguration` from UTF-8 JSON bytes (`codepush.json`).
+	pub fn from_json(bytes: &[u8]) -> Result<Self, CodePushError> {
+		serde_json::from_slice(bytes)
+			.map_err(|error| activation(format!("update configuration: {error}")))
+	}
+
+	/// Effective activation mode for this configuration.
+	#[must_use]
+	pub fn effective_activation(&self) -> ActivationMode {
+		self.activation.unwrap_or_else(|| {
+			if self.track.is_some() {
+				ActivationMode::NextLaunch
+			} else {
+				ActivationMode::InApp
+			}
+		})
+	}
 }
 
 /// Executable bytes and a generation-bound activation receipt.
@@ -122,7 +168,7 @@ pub struct UpdateReport {
 	pub contract: ContractCompatibility,
 }
 
-/// Serialized as `current` or `staged` for both mobile hosts.
+/// Serialized as `current` or `staged` for both mobile and desktop hosts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateStatus {
@@ -259,6 +305,17 @@ struct CachedRelease {
 	info: VerifiedReleaseInfo,
 }
 
+/// Cryptographically keyed cache entry for an already-verified on-disk
+/// release. Any byte change to `release.lkb`, `release.sig`, or `approvals.json`
+/// changes its SHA-256 fingerprint and invalidates the cache immediately.
+struct CachedContainer {
+	container_sha256: String,
+	signature_sha256: String,
+	approvals_sha256: Option<String>,
+	container: Container,
+	contract: ContractCompatibility,
+}
+
 /// Owns durable selection and authenticated offline releases. Methods block;
 /// callers must keep this owner on their serialized background worker.
 /// A lifetime file lock prevents other owners from opening the same directory.
@@ -266,6 +323,7 @@ pub struct InstalledBundles {
 	directory: PathBuf,
 	embedded: Vec<u8>,
 	embedded_info: VerifiedReleaseInfo,
+	embedded_verified: (Container, ContractCompatibility),
 	config: UpdateConfiguration,
 	keys: Option<TrustedKeys>,
 	provenance: Option<ProvenancePolicy>,
@@ -278,6 +336,7 @@ pub struct InstalledBundles {
 	just_confirmed: Option<(String, Option<String>)>,
 	cold_start: bool,
 	verified_cache: HashMap<String, CachedRelease>,
+	loaded_cache: Mutex<HashMap<String, CachedContainer>>,
 	cached_index: Option<(String, RegistryIndex)>,
 	#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 	http_transport: Option<HttpTransport>,
@@ -309,9 +368,10 @@ impl InstalledBundles {
 
 		let baseline_validated = validate_container(embedded, &config)?;
 		let baseline = baseline_validated.container;
+		let baseline_contract = baseline_validated.contract;
 		let embedded_info = VerifiedReleaseInfo {
 			manifest: baseline.manifest.clone(),
-			contract: baseline_validated.contract,
+			contract: baseline_contract,
 			container_hash: hash_bytes(embedded),
 		};
 
@@ -351,19 +411,22 @@ impl InstalledBundles {
 			.cloned()
 			.collect();
 
+		let baseline_manifest = baseline.manifest.clone();
 		let mut installed = Self {
 			directory: directory.to_owned(),
 			embedded: embedded.to_vec(),
 			embedded_info,
+			embedded_verified: (baseline, baseline_contract),
 			config,
 			keys,
 			provenance,
 			state,
-			floor: Floor::of(&baseline.manifest, &baseline_hash),
+			floor: Floor::of(&baseline_manifest, &baseline_hash),
 			recovery,
 			just_confirmed: None,
 			cold_start: true,
 			verified_cache: HashMap::new(),
+			loaded_cache: Mutex::new(HashMap::new()),
 			cached_index: None,
 			#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 			http_transport: None,
@@ -393,7 +456,7 @@ impl InstalledBundles {
 			&& stored_floor
 				.as_ref()
 				.is_some_and(|floor| floor.embedded == installed.state.embedded);
-		installed.recover(&baseline.manifest, recorded);
+		installed.recover(&baseline_manifest, recorded);
 		installed.state.embedded = baseline_hash;
 
 		if installed.config.track.is_some() {
@@ -495,6 +558,64 @@ impl InstalledBundles {
 		})
 	}
 
+	/// Starts a verified staged candidate for an **in-app hot refresh** without
+	/// restarting the native process (for example on macOS, Linux, and Windows
+	/// desktop hosts calling `WasmHost::replace_guest`).
+	///
+	/// Returns `Ok(None)` when no eligible staged candidate is waiting. On
+	/// strict tracks, checks offline rollout authorization before issuing the
+	/// trial receipt. If the new guest fails to render its first healthy frame,
+	/// call [`Self::reject`] with the returned receipt and keep or restore the
+	/// previously running guest.
+	pub fn launch_staged_in_app(&mut self) -> Result<Option<LaunchBundle>, CodePushError> {
+		let Some(Candidate::Ready { release }) = self.state.candidate.clone() else {
+			return Ok(None);
+		};
+
+		if self.config.track.is_some() && !self.authorized_trial()? {
+			return Ok(None);
+		}
+
+		let parsed = match self.load(Some(&release)) {
+			Ok((_, parsed, _)) => parsed,
+			Err(error) => {
+				self.forget_damaged(&release, &error);
+				self.persist()?;
+				return Ok(None);
+			}
+		};
+
+		let wasm = entry_of(&parsed)?.to_vec();
+		self.state.generation = self
+			.state
+			.generation
+			.checked_add(1)
+			.ok_or_else(|| activation("launch generation exhausted"))?;
+		let receipt = format!(
+			"{}:{}:{}",
+			self.state.embedded,
+			self.state.generation,
+			parsed.manifest.bundle_hash()
+		);
+		self.state.launch = Some(Receipt {
+			id: receipt.clone(),
+			release: Some(release.clone()),
+			resolution: Resolution::Pending,
+		});
+		self.state.candidate = Some(Candidate::Trying { release });
+		self.persist()?;
+
+		Ok(Some(LaunchBundle {
+			wasm,
+			metadata: LaunchMetadata {
+				receipt,
+				version: parsed.manifest.version,
+				build: parsed.manifest.build,
+				candidate: true,
+			},
+		}))
+	}
+
 	/// Promotes only this generation after native first-frame success.
 	pub fn confirm(&mut self, receipt: &str) -> Result<(), CodePushError> {
 		let launch = self.receipt(receipt, Resolution::Confirmed)?;
@@ -529,6 +650,14 @@ impl InstalledBundles {
 			.expect("receipt checked")
 			.resolution = Resolution::Confirmed;
 		self.persist()
+	}
+
+	/// Removes superseded releases and orphaned temporary files from this
+	/// device's `CodePush` store, reclaiming disk space once no live rollback
+	/// still requires the previously confirmed bundle.
+	pub fn cleanup(&mut self) -> Result<CleanupReport, CodePushError> {
+		self.just_confirmed = None;
+		self.prune_with_report()
 	}
 
 	/// Rejects a failed trial while preserving the last working release. The
@@ -705,7 +834,7 @@ impl InstalledBundles {
 			));
 		}
 
-		if offer.delta_url.is_some() {
+		if offer.delta_url.is_some() || offer.binary_delta_url.is_some() {
 			let base_bytes = self.read_container_bytes(self.state.confirmed.as_deref())?;
 			client.set_current_container(base_bytes);
 		}
@@ -744,18 +873,36 @@ impl InstalledBundles {
 
 		let release_dir = self.release_directory(&id)?;
 		fs::create_dir_all(&release_dir)?;
-		write_atomically(&release_dir.join("release.lkb"), &download.container)?;
-		write_atomically(
-			&release_dir.join("release.sig"),
-			&serde_json::to_vec(&download.signature)?,
-		)?;
+		let sig_bytes = serde_json::to_vec(&download.signature)?;
+		let approvals_bytes = download
+			.approvals
+			.as_ref()
+			.map(ReleaseApprovals::to_vec)
+			.transpose()?;
 
-		if let Some(approvals) = &download.approvals {
-			write_atomically(&release_dir.join(APPROVALS_FILE), &approvals.to_vec()?)?;
+		write_atomically(&release_dir.join("release.lkb"), &download.container)?;
+		write_atomically(&release_dir.join("release.sig"), &sig_bytes)?;
+
+		if let Some(bytes) = &approvals_bytes {
+			write_atomically(&release_dir.join(APPROVALS_FILE), bytes)?;
 		}
 
 		sync_directory(&self.directory.join("releases"))?;
 		self.cache_verified_release(&id, &download.container, &parsed.manifest, contract);
+
+		if let Ok(mut cache) = self.loaded_cache.lock() {
+			cache.insert(
+				id.clone(),
+				CachedContainer {
+					container_sha256: hash_bytes(&download.container),
+					signature_sha256: hash_bytes(&sig_bytes),
+					approvals_sha256: approvals_bytes.as_deref().map(hash_bytes),
+					container: parsed.clone(),
+					contract,
+				},
+			);
+		}
+
 		self.state.candidate = Some(Candidate::Ready { release: id });
 		self.set_index_etag(observed_etag);
 		self.persist()?;
@@ -878,6 +1025,9 @@ impl InstalledBundles {
 	fn forget_damaged(&mut self, release: &str, error: &CodePushError) {
 		self.recovery = Some(format!("installed release rejected: {error}"));
 		self.verified_cache.remove(release);
+		if let Ok(mut cache) = self.loaded_cache.lock() {
+			cache.remove(release);
+		}
 		self.clear_index_etag();
 		let is_candidate = self
 			.state
@@ -1073,20 +1223,41 @@ impl InstalledBundles {
 			.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
 		let Some(id) = id else {
-			let validated = validate_container(&self.embedded, &self.config)?;
 			return Ok((
 				self.embedded.clone(),
-				validated.container,
-				validated.contract,
+				self.embedded_verified.0.clone(),
+				self.embedded_verified.1,
 			));
 		};
 		let directory = self.release_directory(id)?;
 		let bytes = fs::read(directory.join("release.lkb"))?;
+		let sig_bytes = fs::read(directory.join("release.sig"))?;
+		let approvals_bytes = if self.provenance.is_some() {
+			Some(read_bounded(
+				&directory.join(APPROVALS_FILE),
+				MAX_APPROVALS_BYTES,
+			)?)
+		} else {
+			None
+		};
+
+		let container_sha256 = hash_bytes(&bytes);
+		let signature_sha256 = hash_bytes(&sig_bytes);
+		let approvals_sha256 = approvals_bytes.as_deref().map(hash_bytes);
+
+		if let Ok(cache) = self.loaded_cache.lock()
+			&& let Some(cached) = cache.get(id)
+			&& cached.container_sha256 == container_sha256
+			&& cached.signature_sha256 == signature_sha256
+			&& cached.approvals_sha256 == approvals_sha256
+		{
+			return Ok((bytes, cached.container.clone(), cached.contract));
+		}
+
 		let validated = validate_container(&bytes, &self.config)?;
 		let parsed = validated.container;
 		let contract = validated.contract;
-		let signature: ReleaseSignature =
-			serde_json::from_slice(&fs::read(directory.join("release.sig"))?)?;
+		let signature: ReleaseSignature = serde_json::from_slice(&sig_bytes)?;
 		self.keys
 			.as_ref()
 			.ok_or_else(|| activation("installed release has no trusted key"))?
@@ -1098,12 +1269,23 @@ impl InstalledBundles {
 			));
 		}
 
-		if let Some(policy) = &self.provenance {
-			let approvals = ReleaseApprovals::from_slice(&read_bounded(
-				&directory.join(APPROVALS_FILE),
-				MAX_APPROVALS_BYTES,
-			)?)?;
+		if let (Some(policy), Some(raw_approvals)) = (&self.provenance, approvals_bytes.as_deref())
+		{
+			let approvals = ReleaseApprovals::from_slice(raw_approvals)?;
 			policy.verify(&parsed.manifest, &approvals.approvals)?;
+		}
+
+		if let Ok(mut cache) = self.loaded_cache.lock() {
+			cache.insert(
+				id.to_owned(),
+				CachedContainer {
+					container_sha256,
+					signature_sha256,
+					approvals_sha256,
+					container: parsed.clone(),
+					contract,
+				},
+			);
 		}
 
 		Ok((bytes, parsed, contract))
@@ -1117,12 +1299,22 @@ impl InstalledBundles {
 	/// interrupted. This owner is the directory's only writer, so none of
 	/// them is still being written.
 	fn prune(&mut self) -> Result<(), CodePushError> {
+		self.prune_with_report().map(|_| ())
+	}
+
+	fn prune_with_report(&mut self) -> Result<CleanupReport, CodePushError> {
+		let mut report = CleanupReport::default();
+
 		for entry in fs::read_dir(&self.directory)? {
 			let entry = entry?;
 			let interrupted = entry.file_name().to_str().is_some_and(is_temporary);
 
 			if interrupted && entry.file_type()?.is_file() {
-				fs::remove_file(entry.path())?;
+				let path = entry.path();
+				let bytes = dir_size(&path);
+				fs::remove_file(&path)?;
+				report.removed_temp_files += 1;
+				report.bytes_reclaimed = report.bytes_reclaimed.saturating_add(bytes);
 			}
 		}
 
@@ -1133,22 +1325,35 @@ impl InstalledBundles {
 
 		for entry in fs::read_dir(self.directory.join("releases"))? {
 			let entry = entry?;
+			let name = entry.file_name();
+			let name_str = name.to_str();
 
-			if keep.contains(&entry.file_name().to_str()) {
+			if keep.contains(&name_str) {
 				continue;
 			}
 
+			let path = entry.path();
+			let bytes = dir_size(&path);
+
 			if entry.file_type()?.is_dir() {
-				fs::remove_dir_all(entry.path())?;
+				fs::remove_dir_all(&path)?;
+				report.removed_releases += 1;
 			} else {
-				fs::remove_file(entry.path())?;
+				fs::remove_file(&path)?;
+				report.removed_temp_files += 1;
+			}
+
+			report.bytes_reclaimed = report.bytes_reclaimed.saturating_add(bytes);
+
+			if let (Some(id), Ok(mut cache)) = (name_str, self.loaded_cache.lock()) {
+				cache.remove(id);
 			}
 		}
 
 		self.verified_cache
 			.retain(|id, _| keep.contains(&Some(id.as_str())));
 
-		Ok(())
+		Ok(report)
 	}
 
 	/// Raises the floor to `manifest` if it is newer; the floor never falls on
@@ -1651,6 +1856,7 @@ mod tests {
 			runtime: test_contract(),
 			allow_http: false,
 			provenance: None,
+			activation: None,
 		};
 
 		let mut installed = InstalledBundles::open(dir.path(), &baseline, config).expect("open");

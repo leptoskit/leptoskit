@@ -225,6 +225,7 @@ fn configuration(server: &str, publisher: &ReleaseSigningKey) -> UpdateConfigura
 		runtime: contract(),
 		allow_http: false,
 		provenance: None,
+		activation: None,
 	}
 }
 
