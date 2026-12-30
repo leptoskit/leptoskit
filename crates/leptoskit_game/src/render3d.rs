@@ -9,6 +9,7 @@ use glam::Mat4;
 use glam::Vec3;
 use leptoskit_3d::Asset;
 use leptoskit_3d::Backdrop;
+use leptoskit_3d::LightProbes;
 use leptoskit_3d::PostProcessConfig;
 use leptoskit_3d::ShadowConfig;
 use leptoskit_3d::Sky;
@@ -181,6 +182,13 @@ impl Default for SpotLight3d {
 		}
 	}
 }
+
+/// What light reaches each part of a place, which keeps the light of a [`Sky`]
+/// from under its roofs and trees. Bake it with [`LightProbes::bake`], from the
+/// models that stand still there. If there are several, the one with the lowest
+/// [`Entity`] counts.
+#[derive(Debug, Clone)]
+pub struct LightProbes3d(pub Arc<LightProbes>);
 
 /// Global 3D scene rendering configuration resource stored in [`World`].
 #[derive(Debug, Clone, PartialEq)]

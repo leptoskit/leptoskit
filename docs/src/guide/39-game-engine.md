@@ -446,12 +446,57 @@ settings.post_process.contact_shadows = Some(ContactShadows::natural());
 
 Feet now stand on the sand, the inside of a sleeve is dark, and folds, ears, and eyes get their depth.
 
-- **`sky`** is how close something has to be to shade a surface, in metres. It's half a metre in `natural()`, the right size for people and what they hold. It's not made for a roof high above.
+- **`sky`** is how close something has to be to shade a surface, in metres. It's half a metre in `natural()`, the right size for people and what they hold. For a roof high above, [use light probes](#keep-the-sky-from-under-a-roof).
 - **`sun`** is how far each surface looks toward the sun for something in between: 20 cm in `natural()`. It finds shadows that are too small for a shadow map, such as those of wood shavings. With 0, nothing looks.
 
 It costs up to 0.8 ms a frame at 2560×1440 on an M4. In a forest it can even save time, because leaves behind other leaves are no longer lit. Only what's in the picture casts shade, so the underside of a stool stays a little too bright.
 
 It needs `AntiAliasing::OverTime`, and works where that does: in a window, and in a browser with WebGPU. Toon and print styles go without it.
+
+### Keep the sky from under a roof
+
+A sky lights everything from all sides, also what is inside a house. The floor is as bright as the yard, and the underside of the roof is blue. Light probes change that. They are points all over a place, and each knows how much of the sky can be seen from there.
+
+Finding that out takes about half a minute, so your game doesn't do it. Write a small program that does it once, whenever the model changes, and keeps what it finds in a file:
+
+```rust
+use leptoskit::game::glam::Mat4;
+use leptoskit::game::glam::Vec3;
+use leptoskit::game::leptoskit_3d::Asset;
+use leptoskit::game::leptoskit_3d::LightProbes;
+use leptoskit::game::leptoskit_3d::ProbeSettings;
+use leptoskit::game::leptoskit_3d::Standing;
+
+let village = Asset::from_slice(&std::fs::read("village.glb")?)?;
+let moving = ["door".to_owned(), "canoe".to_owned()];
+let things = [Standing { asset: &village, place: Mat4::IDENTITY, moving: &moving }];
+let settings = ProbeSettings {
+	near: [Vec3::new(-20.0, 0.0, -20.0), Vec3::new(20.0, 6.0, 20.0)],
+	..ProbeSettings::default()
+};
+std::fs::write("village.probes", LightProbes::bake(&things, &settings))?;
+```
+
+`near` is a box around where people walk, up to the roofs. The probes are closest together in there. Then give the file to the game:
+
+```rust
+use std::sync::Arc;
+
+use leptoskit::game::LightProbes3d;
+use leptoskit::game::leptoskit_3d::LightProbes;
+
+let probes = LightProbes::from_bytes(include_bytes!("../village.probes"))?;
+world.spawn((LightProbes3d(Arc::new(probes)),));
+```
+
+- **One file serves every hour and all weather.** The probes know which way the sky is open, and not how bright it is.
+- **People and things that move are lit by the probes around them.** Somebody who walks into a hut gets darker step by step.
+- **What can move throws no shade of this kind.** Name those parts of the model in `moving`, such as a door or a canoe. Otherwise their shade stays behind when they leave.
+- **The probes only know the models you give them.** Water that the game draws by itself is not in there.
+
+They cost 0.5 ms a frame at 2560×1440 on an M2 Max. The file of a village has 3 to 4 MB. They work in a window and in a browser, with WebGPU and with WebGL2, in every scene with a `Sky`. Toon and print styles go without them.
+
+Probes only take light away for now. Sunlight that the ground throws up at a roof is still missing, so it's darker in a house than it should be.
 
 ### Match a picture from Blender
 

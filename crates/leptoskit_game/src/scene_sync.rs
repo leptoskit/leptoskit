@@ -21,6 +21,7 @@ use leptoskit_3d::Asset;
 use leptoskit_3d::AssetId;
 use leptoskit_3d::Event;
 use leptoskit_3d::Light;
+use leptoskit_3d::LightProbes;
 use leptoskit_3d::MAX_PUNCTUAL_LIGHTS;
 use leptoskit_3d::MaterialOverride;
 use leptoskit_3d::NodeId;
@@ -52,6 +53,7 @@ use crate::raster::DrawList;
 use crate::render3d::Animation3d;
 use crate::render3d::Camera3d;
 use crate::render3d::DirectionalLight3d;
+use crate::render3d::LightProbes3d;
 use crate::render3d::Mesh3d;
 use crate::render3d::PointLight3d;
 use crate::render3d::Render3dSettings;
@@ -135,6 +137,7 @@ struct Sent {
 	camera: Option<(Mat4, Camera3d)>,
 	light: Option<Light>,
 	punctual: Vec<PunctualLight>,
+	probes: Option<Arc<LightProbes>>,
 }
 
 /// The retained link between a game world and a scene. One per scene.
@@ -222,6 +225,7 @@ impl SceneSync {
 		let world = &*world;
 		let mut placement = Placement::new(world);
 		self.sync_settings(world, &mut ops);
+		self.sync_probes(world, scene);
 		self.sync_camera(world, &mut placement, &mut ops);
 		self.sync_lights(world, &mut placement, &mut ops);
 
@@ -699,6 +703,22 @@ impl SceneSync {
 		ops.push(Op::SetShadows(settings.shadows));
 		ops.push(Op::SetPostProcess(settings.post_process));
 		self.sent.settings = Some(settings);
+	}
+
+	/// Hands over the [`LightProbes3d`] with the lowest [`Entity`].
+	fn sync_probes(&mut self, world: &World, scene: &mut leptoskit_3d::World) {
+		let mut lowest: Option<Entity> = None;
+		world.for_each_read::<(Entity, &LightProbes3d)>(|(entity, _)| {
+			lowest = Some(lowest.map_or(entity, |lowest| lowest.min(entity)));
+		});
+		let probes = lowest
+			.and_then(|entity| world.get_component::<LightProbes3d>(entity))
+			.map(|LightProbes3d(probes)| probes);
+
+		if self.sent.probes.as_ref().map(Arc::as_ptr) != probes.map(Arc::as_ptr) {
+			self.sent.probes = probes.cloned();
+			scene.set_light_probes(probes.cloned());
+		}
 	}
 
 	/// Sends the active [`Camera3d`] with the lowest [`Entity`], or a camera

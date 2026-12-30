@@ -493,7 +493,7 @@ fn srgb_to_linear(value: f32) -> f32 {
 }
 
 /// An sRGB texel as linear light, and its alpha.
-fn linear([red, green, blue, alpha]: [u8; 4]) -> Vec4 {
+pub(crate) fn linear([red, green, blue, alpha]: [u8; 4]) -> Vec4 {
 	let light = [red, green, blue].map(|value| LINEAR[usize::from(value)]);
 	Vec4::new(light[0], light[1], light[2], f32::from(alpha) / 255.0)
 }

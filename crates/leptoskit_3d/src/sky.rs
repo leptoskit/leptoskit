@@ -23,7 +23,7 @@ use crate::protocol::Sky;
 /// unit vectors, and how bright it is in the middle.
 const GLOW: [(f32, f32); 3] = [(0.45, 0.39), (0.21, 1.02), (0.081, 3.27)];
 /// How much an eye makes of linear red, green, and blue.
-const LUMINANCE: Vec3 = Vec3::new(0.2126, 0.7152, 0.0722);
+pub(crate) const LUMINANCE: Vec3 = Vec3::new(0.2126, 0.7152, 0.0722);
 /// The largest half float.
 const HALF_MAX: f32 = 65_504.0;
 /// The least light a sky gives level ground, in lux: far too little to see, and
@@ -99,7 +99,7 @@ impl SkyUniform {
 	}
 
 	/// The sky in `direction`, or the ground below the horizon.
-	fn all_around(&self, direction: Vec3) -> Vec3 {
+	pub fn all_around(&self, direction: Vec3) -> Vec3 {
 		if direction.y < 0.0 {
 			rgb(self.ground)
 		} else {
@@ -206,6 +206,11 @@ impl SkyLight {
 	/// the environment's, which [`Self::strength`] still scales.
 	pub fn per_nit(&self) -> f32 {
 		self.pre_exposure / self.strength
+	}
+
+	/// The sky as the environment map holds it: [`Self::strength`] too dark.
+	pub fn as_mapped(&self) -> &SkyUniform {
+		&self.map
 	}
 
 	/// The sky as the shader draws it.

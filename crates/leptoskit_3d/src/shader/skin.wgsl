@@ -124,8 +124,16 @@ fn send(light: vec3<f32>, fresnel: vec3<f32>, own: f32, bumpy: f32) {
 
 // All light that skin scatters of the sky's, and what comes out from under it of the
 // sun's and the lamps'. `diffuse` is the colour of what does not get in. `fresnel` is
-// what the surface reflects of the sun, and `mirrored` of the sky.
-fn light_from_skin(surface: Surface, diffuse: vec3<f32>, fresnel: vec3<f32>, mirrored: vec3<f32>, sun: f32) -> vec3<f32> {
+// what the surface reflects of the sun, and `mirrored` of the sky. `share` is what gets
+// here of the sky's light.
+fn light_from_skin(
+	surface: Surface,
+	diffuse: vec3<f32>,
+	fresnel: vec3<f32>,
+	mirrored: vec3<f32>,
+	sun: f32,
+	share: vec4<f32>,
+) -> vec3<f32> {
 	let l = globals.light_direction.xyz;
 	send(
 		globals.light_color.rgb * (globals.light_direction.w * sun),
@@ -136,7 +144,9 @@ fn light_from_skin(surface: Surface, diffuse: vec3<f32>, fresnel: vec3<f32>, mir
 	let under = under_skin(surface);
 	let bright = max(sent.front.r + sent.front.g + sent.front.b, 1.0e-6);
 	let lit = lit_under(under, sent.own / bright, sent.bumpy / bright) * sent.front;
-	let sky = irradiance(mix(surface.geo_n, surface.n, under.bumps.g)) * surface.ao * globals.light_color.w;
+	let facing = mix(surface.geo_n, surface.n, under.bumps.g);
+	let left = sky_left_near(share, facing, surface.ao);
+	let sky = irradiance(facing) * left * globals.light_color.w;
 	// Behind an ear is a head, so what the sky sends to its back comes off skin first.
 	return (under.near * lit + under.across * sent.back) / PI
 		+ (diffuse + under.near + under.across * surface.thin.rgb) * sky * (1.0 - mirrored);

@@ -349,6 +349,7 @@ impl Kept {
 				double_sided: material.double_sided,
 				mirrored: world.determinant() < 0.0,
 				covers_samples: false,
+				probes: false,
 			},
 			asset: Arc::as_ptr(limb.asset) as usize,
 			material: primitive.material,

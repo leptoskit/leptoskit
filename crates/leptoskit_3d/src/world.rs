@@ -17,6 +17,7 @@ use crate::asset::Asset;
 use crate::changes::NodeMap;
 use crate::changes::Redraws;
 use crate::changes::Viewer;
+use crate::probes::LightProbes;
 use crate::protocol::*;
 use crate::sanitize::*;
 
@@ -935,6 +936,8 @@ pub struct World {
 	events: VecDeque<Event>,
 	pub(crate) camera: Camera,
 	pub(crate) settings: Settings,
+	/// What light reaches each part of the place that the scene shows.
+	pub(crate) light_probes: Option<Arc<LightProbes>>,
 	limits: SceneLimits,
 	aspect: f32,
 	raycasts: usize,
@@ -962,6 +965,15 @@ impl World {
 			limits,
 			..Self::new()
 		}
+	}
+
+	/// Takes on what `probes` say about the light in each part of the scene, so
+	/// that a [`Sky`](crate::Sky) lights what stands under a roof less. Without
+	/// probes, or away from them, the sky is open. They do nothing without a sky,
+	/// and in the toon and print styles.
+	pub fn set_light_probes(&mut self, probes: Option<Arc<LightProbes>>) {
+		self.light_probes = probes;
+		self.changed = true;
 	}
 
 	/// The most this scene holds.
