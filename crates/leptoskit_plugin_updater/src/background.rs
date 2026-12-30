@@ -247,6 +247,18 @@ impl AutoUpdaterBuilder {
 		self
 	}
 
+	/// Command-line arguments forwarded to the newly relaunched process after
+	/// an atomic swap.
+	#[must_use]
+	pub fn relaunch_args<I, S>(mut self, args: I) -> Self
+	where
+		I: IntoIterator<Item = S>,
+		S: Into<String>,
+	{
+		self.relaunch_args = args.into_iter().map(Into::into).collect();
+		self
+	}
+
 	/// Registers a listener for [`UpdateEvent`] notifications.
 	#[must_use]
 	pub fn on_event(mut self, callback: impl Fn(UpdateEvent) + Send + Sync + 'static) -> Self {
@@ -904,6 +916,11 @@ pub struct UpdaterPluginOptions {
 	pub channel: UpdateChannel,
 	/// Update behavior (`"prompt"`, `"force_background"`, `"install_on_quit"`).
 	pub mode: UpdateMode,
+	/// Optional override for downloading available updates in the background
+	/// even when `mode == "prompt"`.
+	pub auto_download: Option<bool>,
+	/// Optional override for swapping a downloaded update on quit.
+	pub install_on_quit: Option<bool>,
 	/// Background check interval in seconds.
 	pub auto_check_interval_secs: Option<u64>,
 	/// Allow pre-release versions.
@@ -931,6 +948,8 @@ impl Default for UpdaterPluginOptions {
 			env: None,
 			channel: UpdateChannel::Stable,
 			mode: UpdateMode::Prompt,
+			auto_download: None,
+			install_on_quit: None,
 			auto_check_interval_secs: Some(3600),
 			allow_prerelease: false,
 			public_keys: Vec::new(),
@@ -1095,26 +1114,24 @@ pub fn from_config(options_json: &str) -> Result<AsyncUpdaterPlugin, leptoskit_b
 	let store_dir = options
 		.staging_dir
 		.unwrap_or_else(default_updater_store_dir);
-	let mut policy = UpdatePolicy {
+	let mode_auto_download = matches!(
+		options.mode,
+		UpdateMode::ForceBackground | UpdateMode::InstallOnQuit
+	);
+	let auto_download = mode_auto_download || options.auto_download.unwrap_or(false);
+	let install_on_quit =
+		options.mode == UpdateMode::InstallOnQuit || options.install_on_quit.unwrap_or(false);
+	let policy = UpdatePolicy {
 		channel: options.channel,
 		mode: options.mode,
 		auto_check_interval_secs: options.auto_check_interval_secs,
-		auto_download: matches!(
-			options.mode,
-			UpdateMode::ForceBackground | UpdateMode::InstallOnQuit
-		),
-		install_on_quit: options.mode == UpdateMode::InstallOnQuit,
+		auto_download,
+		install_on_quit,
 		allow_prerelease: options.allow_prerelease,
 		require_signature: true,
 		signing: options.signing,
 		allow_http: options.allow_http,
 	};
-	if matches!(
-		options.mode,
-		UpdateMode::ForceBackground | UpdateMode::InstallOnQuit
-	) {
-		policy.auto_download = true;
-	}
 
 	let updater = AutoUpdater::builder(options.current_version, store_dir)
 		.source(source)

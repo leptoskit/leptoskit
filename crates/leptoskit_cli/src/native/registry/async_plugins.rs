@@ -302,6 +302,14 @@ fn synthesize_updater_options(config: &leptoskit_config::LeptoskitConfig) -> tom
 			UpdaterMode::InstallOnQuit => "install_on_quit".into(),
 		}),
 	);
+	table.insert(
+		"auto_download".into(),
+		toml::Value::Boolean(updater.auto_download),
+	);
+	table.insert(
+		"install_on_quit".into(),
+		toml::Value::Boolean(updater.install_on_quit),
+	);
 
 	if updater.check_interval_secs > 0 {
 		table.insert(

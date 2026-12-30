@@ -179,7 +179,8 @@ pub enum NativeObjectKind {
 	Delta,
 }
 
-/// A pre-uploaded artifact or binary delta attached to a native desktop release.
+/// A pre-uploaded or externally hosted (e.g. GitHub Releases) artifact or
+/// binary delta attached to a native desktop release.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct NativeReleaseObjectInput {
 	pub kind: NativeObjectKind,
@@ -187,8 +188,16 @@ pub struct NativeReleaseObjectInput {
 	pub target: String,
 	/// Safe filename served under `/artifacts/{target}/{filename}` or `/deltas/{target}/{filename}`.
 	pub filename: String,
-	/// Upload ID returned by [`begin_update_upload`].
-	pub upload_id: Uuid,
+	/// Upload ID returned by [`begin_update_upload`] when stored in LeptosKit
+	/// Cloud object storage. Mutually exclusive with `external_url`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub upload_id: Option<Uuid>,
+	/// External download URL (for example a GitHub Releases asset URL) that
+	/// LeptosKit Cloud forwards desktop clients to via `307 Temporary Redirect`
+	/// with zero Cloud storage or egress usage. Mutually exclusive with
+	/// `upload_id`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub external_url: Option<String>,
 }
 
 /// Summary of a hosted native desktop release.

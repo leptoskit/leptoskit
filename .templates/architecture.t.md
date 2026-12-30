@@ -41,7 +41,8 @@ my_app/
 | `lk skill [list\|show\|install]` | Read or install the offline-embedded LeptosKit agent skill (all domains & references) |
 | `lk device ...`                              | Control any app on simulators, emulators, phones, desktops, and websites: read the screen, tap, type, scroll, take screenshots |
 | `lk debug ...` / `lk test`                   | Run component/device tests, inspect live DevTools, or replay `.lktrace` crashes                  |
-| `lk codepush ...` | Keygen, bundle, Ed25519-sign, independently approve (`approve`/`attach`), roll out, and publish native Wasm updates |
+| `lk codepush ...` | Keygen, bundle, Ed25519-sign, independently approve (`approve`/`attach`), roll out, prune, and publish native Wasm updates (`--cloud` or S3/CDN) |
+| `lk updater ...` | One-step desktop auto-updater setup (`init`), Ed25519 keygen/release/publish (free LeptosKit Cloud GitHub Releases forwarding with `--from-github`/`--github-release`, or Cloud/self-hosted storage), rollouts, and cleanup |
 | `lk publish ...` | Build, sign, and upload to App Store Connect, Google Play, Meta Horizon, Solana dApp Store, and browser extension stores |
 | `lk cloud ...` / `lk infra ...` / `lk deploy` | Deploy to managed LeptosKit Cloud (verifiable via `[cloud.verify]`) or self-host on your own VMs with OpenTofu + Kamal |
 | `lk verify ...` | Initialize `[verify]`, build/reproduce hermetic backend/website/Wasm guest bundles (`build`, `reproduce`, `guest-build`), audit source safety (`audit`), compute a 0–100 Trust Score (`score`), and verify live deployments (`live`, `deployment`) |

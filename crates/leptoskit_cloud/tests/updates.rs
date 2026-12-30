@@ -763,3 +763,209 @@ async fn cloud_native_updater_signing_enforcement_delta_forced_swap_and_cleanup(
 	assert_eq!(report["removed_releases"], 1);
 	assert!(report["bytes_reclaimed"].as_u64().unwrap() >= v1_bin.len() as u64);
 }
+
+async fn spawn_mock_github_releases_server(asset_path: String, payload: Vec<u8>) -> String {
+	use leptoskit_axum::axum::Router;
+	use leptoskit_axum::axum::http::StatusCode;
+	use leptoskit_axum::axum::http::header;
+	use leptoskit_axum::axum::response::IntoResponse;
+	use leptoskit_axum::axum::routing::get;
+
+	let bytes = Arc::new(payload);
+	let router = Router::new().route(
+		&asset_path,
+		get(move || {
+			let bytes = Arc::clone(&bytes);
+			async move {
+				(
+					StatusCode::OK,
+					[(header::CONTENT_TYPE, "application/octet-stream")],
+					(*bytes).clone(),
+				)
+					.into_response()
+			}
+		}),
+	);
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+		.await
+		.expect("bind mock github server");
+	let addr = listener.local_addr().expect("local addr");
+	tokio::spawn(async move {
+		let _ = leptoskit_axum::axum::serve(listener, router).await;
+	});
+	format!("http://{addr}{asset_path}")
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn native_updates_cloud_forwards_github_releases_with_zero_storage_uploads() {
+	let app = support::app().await;
+	let alice = app.sign_in("alice-gh@example.com").await;
+	let caller = As::Session(&alice);
+	let org = app.personal(caller).await;
+	app.call(
+		"create_project",
+		json!({ "organization": org, "slug": "ghdesk", "name": "GHDesk" }),
+		caller,
+	)
+	.await
+	.expect(200);
+
+	let key = UpdaterSigningKey::generate().expect("updater key");
+	let target = TargetPlatformId::LinuxX86_64;
+	let v1_bin = vec![0x22u8; 32 * 1024];
+	let v2_bin = vec![0x77u8; 32 * 1024];
+
+	let github_asset_url = spawn_mock_github_releases_server(
+		"/acme/ghdesk/releases/download/v2.0.0/ghdesk-2.0.0-linux-x86_64".to_owned(),
+		v2_bin.clone(),
+	)
+	.await;
+
+	let origin = app.origin.clone();
+	let cloud_artifact_url = native_artifact_url(
+		&origin,
+		&org,
+		"ghdesk",
+		"production",
+		"stable",
+		"2.0.0",
+		target.as_str(),
+		"ghdesk-2.0.0-linux-x86_64",
+	);
+
+	let v2_sha = sha256_hex(&v2_bin);
+	let mut artifacts = BTreeMap::new();
+	artifacts.insert(
+		target,
+		PlatformArtifact {
+			url: cloud_artifact_url,
+			sha256_hex: v2_sha.clone(),
+			size_bytes: v2_bin.len() as u64,
+			signature: Some(key.sign_sha256(&v2_sha)),
+			format: ArtifactFormat::Binary,
+			os_signed: false,
+			filename: Some("ghdesk-2.0.0-linux-x86_64".to_owned()),
+			deltas: Vec::new(),
+		},
+	);
+	let manifest = ReleaseManifest {
+		version: "2.0.0".to_owned(),
+		channel: UpdateChannel::Stable,
+		published_unix: Some(1_770_000_000),
+		notes: Some("Hosted on GitHub Releases via LeptosKit Cloud redirect".to_owned()),
+		mandatory: true,
+		minimum_version: None,
+		rollout_percent: Some(100),
+		artifacts,
+	};
+	let signed = key.sign_manifest(manifest).expect("sign");
+	let manifest_json = serde_json::to_string(&signed).expect("manifest json");
+
+	// Reject insecure non-HTTP(S) external URLs before accepting valid ones.
+	let bad = app
+		.call(
+			"publish_native_release",
+			json!({
+				"organization": org,
+				"project": "ghdesk",
+				"environment": "production",
+				"channel": "stable",
+				"manifest_json": manifest_json,
+				"objects": [{
+					"kind": "artifact",
+					"target": target.as_str(),
+					"filename": "ghdesk-2.0.0-linux-x86_64",
+					"external_url": "file:///etc/passwd",
+				}],
+			}),
+			caller,
+		)
+		.await;
+	bad.expect(400);
+
+	// Publish with zero S3 uploads — only external_url pointing to mock GitHub Releases.
+	let published = app
+		.call(
+			"publish_native_release",
+			json!({
+				"organization": org,
+				"project": "ghdesk",
+				"environment": "production",
+				"channel": "stable",
+				"manifest_json": manifest_json,
+				"objects": [{
+					"kind": "artifact",
+					"target": target.as_str(),
+					"filename": "ghdesk-2.0.0-linux-x86_64",
+					"external_url": github_asset_url,
+				}],
+			}),
+			caller,
+		)
+		.await;
+	published.expect(200);
+
+	// Confirm the Cloud artifact endpoint returns 307 directly to the GitHub URL.
+	let no_redirect = reqwest::Client::builder()
+		.redirect(reqwest::redirect::Policy::none())
+		.build()
+		.expect("no-redirect client");
+	let redir = no_redirect
+		.get(native_artifact_url(
+			&origin,
+			&org,
+			"ghdesk",
+			"production",
+			"stable",
+			"2.0.0",
+			target.as_str(),
+			"ghdesk-2.0.0-linux-x86_64",
+		))
+		.send()
+		.await
+		.expect("GET artifact redirect");
+	assert_eq!(redir.status(), reqwest::StatusCode::TEMPORARY_REDIRECT);
+	assert_eq!(
+		redir
+			.headers()
+			.get(reqwest::header::LOCATION)
+			.and_then(|v| v.to_str().ok()),
+		Some(github_asset_url.as_str())
+	);
+
+	// Run real AutoUpdater against LeptosKit Cloud: follows 307 -> mock GitHub, verifies Ed25519 + SHA-256, swaps live binary.
+	let device = tempfile::tempdir().expect("device tempdir");
+	let live_bin = device.path().join("ghdesk");
+	std::fs::write(&live_bin, &v1_bin).expect("write v1 bin");
+	let store_dir = device.path().join("updater-store");
+	let pub_hex = key.public_key_hex();
+	let org_clone = org.clone();
+	let expected = v2_bin.clone();
+
+	let swapped = tokio::task::spawn_blocking(move || {
+		let updater = AutoUpdater::builder("1.0.0", &store_dir)
+			.cloud(&origin, &org_clone, "ghdesk", "production")
+			.channel(UpdateChannel::Stable)
+			.target(target)
+			.mode(UpdateMode::ForceBackground)
+			.signing(SigningPolicy::default())
+			.public_keys([pub_hex])
+			.allow_http(true)
+			.install_target(&live_bin)
+			.installer(DefaultPlatformInstaller::with_os_verifier(
+				NoopOsSignatureVerifier,
+			))
+			.relaunch_on_install(false)
+			.build()
+			.expect("build updater");
+		updater
+			.check_and_apply_policy()
+			.expect("apply redirected update");
+		std::fs::read(&live_bin).expect("read swapped live binary")
+	})
+	.await
+	.expect("blocking redirect swap");
+
+	assert_eq!(swapped, expected);
+}

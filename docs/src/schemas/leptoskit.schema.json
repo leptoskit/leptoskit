@@ -7297,6 +7297,13 @@
 					"type": "string",
 					"default": "production"
 				},
+				"github_repo": {
+					"description": "Optional GitHub repository (`\"owner/repo\"`) whose GitHub Releases host\ndesktop artifacts for zero-egress LeptosKit Cloud redirect forwarding.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"install_on_quit": {
 					"description": "Whether a staged update is applied automatically when the user quits\nthe app.",
 					"type": "boolean",

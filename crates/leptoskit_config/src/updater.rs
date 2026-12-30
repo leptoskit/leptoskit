@@ -175,6 +175,10 @@ pub struct UpdaterConfig {
 	/// Subdirectory inside the app's data directory where downloaded updates
 	/// and backups are staged.
 	pub staging_dir: String,
+	/// Optional GitHub repository (`"owner/repo"`) whose GitHub Releases host
+	/// desktop artifacts for zero-egress LeptosKit Cloud redirect forwarding.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub github_repo: Option<String>,
 }
 
 impl Default for UpdaterConfig {
@@ -196,6 +200,7 @@ impl Default for UpdaterConfig {
 			retain_previous_versions: 1,
 			max_cache_mib: 512,
 			staging_dir: "updater".to_owned(),
+			github_repo: None,
 		}
 	}
 }
@@ -287,6 +292,14 @@ impl UpdaterConfig {
 			));
 		}
 
+		if let Some(repo) = &self.github_repo
+			&& !is_valid_github_repo(repo)
+		{
+			return Err(ConfigError::InvalidUpdater(format!(
+				"invalid updater.github_repo `{repo}`: expected `owner/repo`"
+			)));
+		}
+
 		Ok(())
 	}
 
@@ -360,6 +373,22 @@ fn is_valid_channel(channel: &str) -> bool {
 
 fn is_valid_relative_dir(dir: &str) -> bool {
 	!dir.trim().is_empty() && !dir.contains("..") && !dir.starts_with('/') && !dir.starts_with('\\')
+}
+
+fn is_valid_github_repo(repo: &str) -> bool {
+	let mut parts = repo.split('/');
+	let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+		return false;
+	};
+	let valid = |segment: &str| {
+		!segment.is_empty()
+			&& segment != "."
+			&& segment != ".."
+			&& segment
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+	};
+	valid(owner) && valid(name)
 }
 
 #[cfg(test)]

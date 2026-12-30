@@ -5,8 +5,8 @@ Edit these blocks, then run `mdt update` (`devenv shell docs:update`).
 <!-- {@targetDetectionSummary} -->
 Query the active platform at runtime with `leptoskit::target` (or compile-time `#[cfg(feature = "...")]` emitted by `leptoskit_build::platforms()`):
 
-- **`TargetPlatform` variants:** `Web`, `Ios`, `Android`, `Macos`, `Windows`, `Linux`, `Tui`, `Extension`, `HarmonyOs`, `Quest`, `WatchOs`, `WearOs`.
-- **`PlatformCapabilities` helpers:** `is_mobile()`, `is_desktop()`, `is_web()`, `is_native()`, `is_apple()`, `supports_hover()`, `supports_touch()`, `supports_codepush()`.
+- **`TargetPlatform` variants & helpers:** `Web`, `Ios`, `Android`, `Macos`, `Windows`, `Linux`, `Tui`, `Extension`, `Harmonyos`, `Quest`, `Watchos`, `Wearos`, with `is_mobile()`, `is_desktop()`, `is_web()`, `is_native()`, `is_apple()`, `is_macos()`, `is_windows()`, `is_linux()`.
+- **`PlatformCapabilities` helpers:** `PlatformCapabilities::current()` with `is_supported(cap)`, `is_available(cap)`, `support(cap)`, `supported_capabilities()`, `available_capabilities()`.
 - **Declarative branching:** use `PlatformSwitch` to pick per-platform trees cleanly without sprinkling `#[cfg]` across shared UI modules.
 - **Build-time target files:** place platform-specific code in `*.web.rs`, `*.ios.rs`, `*.android.rs`, `*.macos.rs`, `*.windows.rs`, `*.linux.rs`, `*.native.rs`, or `*.tui.rs` via `platform_module!`.
 <!-- {/targetDetectionSummary} -->

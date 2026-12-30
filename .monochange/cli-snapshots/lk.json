@@ -27308,6 +27308,218 @@
         {
           "path": [
             "updater",
+            "init"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "One-step setup for macOS, Windows, and Linux auto-updates (and optional desktop CodePush): generates Ed25519 keys outside the repo, configures `[updater]` (and `[cloud]` / `[codepush]`) in `leptoskit.toml`, wires desktop host Cargo dependencies, and scaffolds an `UpdateBanner` component",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--org"
+              ],
+              "canonical_name": "--org",
+              "hidden": false,
+              "global": false,
+              "summary": "LeptosKit Cloud organization slug (defaults to `[cloud].organization`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--project"
+              ],
+              "canonical_name": "--project",
+              "hidden": false,
+              "global": false,
+              "summary": "LeptosKit Cloud project slug (defaults to `[cloud].project` or `app.name`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--environment",
+                "-e"
+              ],
+              "canonical_name": "--environment",
+              "hidden": false,
+              "global": false,
+              "summary": "LeptosKit Cloud environment name (defaults to `production`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "production"
+              }
+            },
+            {
+              "names": [
+                "--server"
+              ],
+              "canonical_name": "--server",
+              "hidden": false,
+              "global": false,
+              "summary": "Custom self-hosted update server base URL instead of LeptosKit Cloud",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--github-repo"
+              ],
+              "canonical_name": "--github-repo",
+              "hidden": false,
+              "global": false,
+              "summary": "GitHub repository (`owner/repo`) whose GitHub Releases host desktop artifacts for free zero-egress LeptosKit Cloud download forwarding",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--channel"
+              ],
+              "canonical_name": "--channel",
+              "hidden": false,
+              "global": false,
+              "summary": "Release channel (defaults to `stable`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "stable"
+              }
+            },
+            {
+              "names": [
+                "--mode"
+              ],
+              "canonical_name": "--mode",
+              "hidden": false,
+              "global": false,
+              "summary": "Update mode (`prompt`, `force-background`, or `install-on-quit`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "prompt"
+              }
+            },
+            {
+              "names": [
+                "--retain"
+              ],
+              "canonical_name": "--retain",
+              "hidden": false,
+              "global": false,
+              "summary": "Previous app backups to retain on disk for automatic rollback",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "2"
+              }
+            },
+            {
+              "names": [
+                "--key-out"
+              ],
+              "canonical_name": "--key-out",
+              "hidden": false,
+              "global": false,
+              "summary": "Where to write (or read an existing) Ed25519 updater secret key; defaults to `~/.config/leptoskit/<app>-updater.key`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--with-codepush"
+              ],
+              "canonical_name": "--with-codepush",
+              "hidden": false,
+              "global": false,
+              "summary": "Also configure desktop CodePush (`in-app` hot refresh without restarting, `direct` distribution, automatic cleanup)",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--codepush-key-out"
+              ],
+              "canonical_name": "--codepush-key-out",
+              "hidden": false,
+              "global": false,
+              "summary": "Where to write (or read an existing) Ed25519 CodePush secret key (with `--with-codepush`); defaults to `~/.config/leptoskit/<app>-codepush.key`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--no-ui"
+              ],
+              "canonical_name": "--no-ui",
+              "hidden": false,
+              "global": false,
+              "summary": "Skip generating the starter `UpdateBanner` component in the app crate",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "updater",
             "keygen"
           ],
           "hidden": false,
@@ -27645,6 +27857,74 @@
                   "false"
                 ]
               }
+            },
+            {
+              "names": [
+                "--publish"
+              ],
+              "canonical_name": "--publish",
+              "hidden": false,
+              "global": false,
+              "summary": "Immediately publish to LeptosKit Cloud after staging (one-command release)",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--github-release"
+              ],
+              "canonical_name": "--github-release",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward Cloud downloads to a GitHub release (`owner/repo@tag` or `owner/repo` using `v<version>`) with zero Cloud storage or egress",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--from-github"
+              ],
+              "canonical_name": "--from-github",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward Cloud downloads to GitHub Releases using `[updater].github_repo` and tag `v<version>` with zero Cloud storage or egress",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--external-base-url"
+              ],
+              "canonical_name": "--external-base-url",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward Cloud downloads to a custom external HTTPS base URL (`<URL>/<filename>`) instead of uploading artifacts to Cloud storage",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
             }
           ]
         },
@@ -27655,7 +27935,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Publishes a staged native desktop release (signed manifest, artifacts, and `LKD2` binary deltas) to LeptosKit Cloud",
+          "summary": "Publishes a staged native desktop release (signed manifest, artifacts, and `LKD2` binary deltas) to LeptosKit Cloud, either uploading binaries to Cloud storage or forwarding downloads to GitHub Releases for free",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -27766,6 +28046,55 @@
               "hidden": false,
               "global": false,
               "summary": "LeptosKit Cloud origin override",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--github-release"
+              ],
+              "canonical_name": "--github-release",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward downloads to a GitHub release (`owner/repo@tag` or `owner/repo` using `v<version>`) with zero Cloud storage or egress",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--from-github"
+              ],
+              "canonical_name": "--from-github",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward downloads to GitHub Releases using `[updater].github_repo` and tag `v<version>` with zero Cloud storage or egress",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--external-base-url"
+              ],
+              "canonical_name": "--external-base-url",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward downloads to a custom external HTTPS base URL (`<URL>/<filename>`) instead of uploading binaries to Cloud storage",
               "value": {
                 "kind": "string",
                 "required": false,

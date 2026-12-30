@@ -41,7 +41,8 @@ The CLI (`leptoskit` or short alias `lk`) runs from the project root and embeds 
 | `lk skill [list\|show\|install]`              | Read or install the offline-embedded LeptosKit agent skill (all domains & references)                                                                                                                                                              |
 | `lk device ...`                               | Control any app on simulators, emulators, phones, desktops, and websites: read the screen, tap, type, scroll, take screenshots                                                                                                                     |
 | `lk debug ...` / `lk test`                    | Run component/device tests, inspect live DevTools, or replay `.lktrace` crashes                                                                                                                                                                    |
-| `lk codepush ...`                             | Keygen, bundle, Ed25519-sign, independently approve (`approve`/`attach`), roll out, and publish native Wasm updates                                                                                                                                |
+| `lk codepush ...`                             | Keygen, bundle, Ed25519-sign, independently approve (`approve`/`attach`), roll out, prune, and publish native Wasm updates (`--cloud` or S3/CDN)                                                                                                   |
+| `lk updater ...`                              | One-step desktop auto-updater setup (`init`), Ed25519 keygen/release/publish (free LeptosKit Cloud GitHub Releases forwarding with `--from-github`/`--github-release`, or Cloud/self-hosted storage), rollouts, and cleanup                        |
 | `lk publish ...`                              | Build, sign, and upload to App Store Connect, Google Play, Meta Horizon, Solana dApp Store, and browser extension stores                                                                                                                           |
 | `lk cloud ...` / `lk infra ...` / `lk deploy` | Deploy to managed LeptosKit Cloud (verifiable via `[cloud.verify]`) or self-host on your own VMs with OpenTofu + Kamal                                                                                                                             |
 | `lk verify ...`                               | Initialize `[verify]`, build/reproduce hermetic backend/website/Wasm guest bundles (`build`, `reproduce`, `guest-build`), audit source safety (`audit`), compute a 0–100 Trust Score (`score`), and verify live deployments (`live`, `deployment`) |
@@ -168,13 +169,29 @@ When a site needs content updated without a code deploy (Privacy Policy, Terms o
 
 <!-- {/deploymentTracks} -->
 
-## Over-the-air updates (Code Push)
+## Over-the-air updates (Code Push & Desktop Auto-Updater)
 
 <!-- {=codePushOverview} -->
 
 For internal iOS, Android, macOS, Windows, or Linux builds, or direct Android and desktop distributions, you can use signed code push releases to deliver UI and guest-logic updates without rebuilding the native shell. On desktop, code push supports seamless in-app hot refresh without restarting the process as well as `next-launch` and `force-restart` activation modes, plus automatic cleanup of old bundles. Run `lk native bundle` to compile the WebAssembly guest, `lk codepush release` to sign it (with optional compact `LKD2` binary deltas), and `lk codepush publish --cloud` (for LeptosKit Cloud) or `--endpoint`/`--bucket` (for S3/CDN) to upload it. The host verifies the signature and runtime requirements and rolls back a failed launch. Interpreting WebAssembly does not authorize downloaded code. Confirm that your distribution permits the update before publishing.
 
 <!-- {/codePushOverview} -->
+
+### One-step desktop auto-updates (macOS, Windows, Linux)
+
+Run **one command** to wire full native desktop auto-updates (`[updater]`, signed macOS/Windows + optional Linux) and optional desktop CodePush (`in-app` hot refresh without restarting):
+
+```bash
+# One-step setup: generates Ed25519 keys outside git, configures [cloud] + [updater] (+ [codepush]),
+# adds `leptoskit/updater` to the app crate and `leptoskit_plugin_updater` to macos/linux/windows hosts,
+# and scaffolds `components/update_banner.rs` (`UpdateBanner`):
+lk updater init --org <org> --project <project> --github-repo <owner/repo> --with-codepush
+
+# Free zero-egress LeptosKit Cloud release (Cloud serves signed manifest & 307-redirects downloads to GitHub Releases):
+lk updater release --artifact dist/MyApp-macos-aarch64.tar.gz --cloud --from-github --publish
+```
+
+Then mount `.child(UpdateBanner())` in your root screen (renders only when `TargetPlatform::current().is_desktop()` is true) and verify with `lk native prepare linux` / `lk lint`. See `references/platforms.md` for all `[updater]` options, custom self-hosted servers (`lk updater serve`), and `UpdaterClient` calls.
 
 ## Debugging & inspecting live apps (`lk mcp`)
 
