@@ -33,33 +33,43 @@
 
 ## Overview
 
-Hooks for updating the installed native application itself: check, download, install-and-restart, and status. The host supplies a `Backend` that knows the feed, signing policy, and installer. `UnavailableBackend` keeps unsupported targets compiling; `MemoryBackend` is for tests and scaffolding. This is not Wasm/guest over-the-air replacement — that stays in `leptoskit_codepush`. No update server or feed format ships in this crate.
+Full native desktop auto-updater for macOS, Windows, and Linux — supporting **LeptosKit Cloud** feeds (`/_leptoskit/updates/{org}/{project}/{env}`) and configurable **self-hosted** update servers (`updater_router` / `lk updater serve`) or static CDNs. Supports user-prompted updates (`Prompt`), forced/mandatory background updates (`ForceBackground` / `mandatory: true`) that download, atomically replace, and restart at runtime, `InstallOnQuit`, per-OS signing policies (Ed25519 + `codesign`/Authenticode required by default on macOS and Windows; optional/configurable on Linux), constant-memory 64 KiB `LKD2` binary delta patching, and automatic cleanup of old versions. Wasm guest over-the-air updates (including in-app hot refresh) stay in `leptoskit_codepush`.
 
 ## How it fits
 
 <!-- {=p_updaterSummary} -->
 
-Native hosts construct `Updater` with an explicit `Backend` that knows how to check, download, and install a new native executable. There is no automatic `native.plugins` registration and no built-in update server. The default `UnavailableBackend` keeps unsupported targets compiling. Guest bundle / Wasm over-the-air updates remain `leptoskit_codepush`; this crate is the installed-application updater surface, matching Electron's `autoUpdater` responsibility without shipping a specific feed format.
+Full native desktop auto-updater for macOS, Windows, and Linux, matching and extending Electron's `autoUpdater`, with automatic `native.plugins = ["updater"]` host registration from `[updater]` in `leptoskit.toml`:
+
+- Built-in **LeptosKit Cloud** update feeds (`/_leptoskit/updates/...`) and configurable **self-hosted** update servers (`updater_router` / `lk updater serve`) or CDNs.
+- User-prompted updates (`UpdateMode::Prompt`), **forced / mandatory background updates** (`UpdateMode::ForceBackground` or `mandatory: true`) that download, atomically replace, and restart at runtime, and `InstallOnQuit`.
+- Per-OS signing policies (**signed required on macOS and Windows** via Ed25519 + `codesign` / Authenticode; **optional/configurable on Linux**).
+- Constant-memory (64 KiB RAM) streaming downloads with HTTP `Range` resume and **`LKD2` binary delta patching**.
+- Crash-safe atomic replacement, rollback tracking, and **automatic cleanup of old versions** (`RetentionPolicy` & `VersionStore::cleanup`).
 
 <!-- {/p_updaterSummary} -->
 
 ## Use it
 
 ```rust,ignore
-use leptoskit_plugin_updater::MemoryBackend;
-use leptoskit_plugin_updater::Updater;
+use leptoskit_plugin_updater::AutoUpdater;
+use leptoskit_plugin_updater::UpdateChannel;
+use leptoskit_plugin_updater::UpdateMode;
 
-let mut updater = Updater::new(MemoryBackend::new(
-	"1.0.0",
-	Some(("1.1.0".into(), Some("bug fixes".into()))),
-)?);
-updater.check()?;
-updater.download()?;
-updater.install_and_restart()?;
+let updater = AutoUpdater::builder("1.0.0", "/path/to/updater-state")
+	.cloud("https://cloud.leptoskit.dev", "acme", "studio", "production")
+	.channel(UpdateChannel::Stable)
+	.mode(UpdateMode::Prompt) // or UpdateMode::ForceBackground / UpdateMode::InstallOnQuit
+	.public_keys(["<64-hex Ed25519 public key>"])
+	.build()?;
+
+updater.confirm_and_cleanup()?; // confirms a newly swapped version and prunes old backups
+let status = updater.check()?;
 ```
 
 ## Learn more
 
+- [Code push and desktop auto-updates](https://leptoskit.dev/docs/guide/05-code-push.html)
 - [Electron → leptoskit map](https://leptoskit.dev/docs/platforms/electron.html)
 - [Plugin inventory](https://leptoskit.dev/docs/platforms/plugin-inventory.html)
 - [Repository](https://github.com/leptoskit/leptoskit)
