@@ -2,7 +2,7 @@
 "leptoskit_windows": minor
 ---
 
-# Opt-in controlled Win32 `TextView`, close veto, and callback retirement
+# Controlled Win32 TextView and window close veto
 
 Add an opt-in controlled `TextView` attachable to a `TextArea` control via `WindowsBackend::attach_text_view`, preserving exact UTF-16 text and line endings, full-width directed selections, bounded deferred clipboard/IME `BulkText` payloads, and deterministic epoch-based revocation of stale edit intents.
 
