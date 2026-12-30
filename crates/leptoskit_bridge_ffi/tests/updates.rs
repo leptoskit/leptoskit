@@ -560,3 +560,67 @@ fn a_provenance_policy_reaches_the_update_store_and_must_be_valid() {
 		);
 	}
 }
+
+#[test]
+fn launch_staged_returns_zero_when_idle_and_cleanup_reports_json() {
+	let (_temporary, configuration, embedded, directory) = fixture();
+	let mut wasm = MaybeUninit::uninit();
+	let mut metadata = MaybeUninit::uninit();
+	let mut report = MaybeUninit::uninit();
+
+	// SAFETY: All pointers address live storage and outputs are released once.
+	unsafe {
+		let updates = open_fixture(&configuration, &embedded, &directory);
+		assert_eq!(
+			lk_updates_launch_staged(updates, wasm.as_mut_ptr(), metadata.as_mut_ptr()),
+			0
+		);
+		assert_eq!(lk_updates_cleanup(updates, report.as_mut_ptr()), 0);
+		let json: Value = serde_json::from_slice(&take(report.assume_init())).unwrap();
+		assert_eq!(json["removed_releases"], 0);
+		assert_eq!(json["removed_temp_files"], 0);
+		assert_eq!(json["bytes_reclaimed"], 0);
+		lk_updates_destroy(updates);
+	}
+}
+
+#[test]
+#[cfg(all(feature = "app", feature = "codepush-http"))]
+fn lk_app_replace_guest_rejects_corrupt_wasm_and_preserves_running_app() {
+	use leptoskit_bridge_ffi::app::lk_app_destroy;
+	use leptoskit_bridge_ffi::app::lk_app_error;
+	use leptoskit_bridge_ffi::app::lk_app_replace_guest;
+
+	// Build a minimal valid guest module matching the native ABI.
+	let valid_guest = br#"(module
+		(import "leptoskit" "node_create" (func $create (param i64 i32)))
+		(import "leptoskit" "commit" (func $commit))
+		(memory (export "memory") 1)
+		(func (export "leptoskit_main")
+			(call $create (i64.const 1) (i32.const 0)) (call $commit))
+		(func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32) i32.const 0)
+	)"#;
+
+	let app = Box::into_raw(Box::new(App::new(valid_guest).unwrap()));
+
+	// SAFETY: `app` is exclusively owned by this test and destroyed once below.
+	unsafe {
+		// Invalid Wasm must fail cleanly without panicking or corrupting `app`.
+		let invalid = b"not valid wasm";
+		assert_eq!(
+			lk_app_replace_guest(app, invalid.as_ptr(), invalid.len()),
+			-1
+		);
+		let err = String::from_utf8(take(lk_app_error(app))).unwrap();
+		assert!(!err.is_empty());
+
+		// Valid replacement succeeds and leaves the app ready to start.
+		assert_eq!(
+			lk_app_replace_guest(app, valid_guest.as_ptr(), valid_guest.len()),
+			0
+		);
+		assert_eq!(take(lk_app_error(app)), [] as [u8; 0]);
+
+		lk_app_destroy(app);
+	}
+}

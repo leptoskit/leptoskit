@@ -24,6 +24,8 @@ mod color;
 mod drawing;
 #[cfg(target_os = "windows")]
 mod events;
+#[cfg(target_os = "windows")]
+mod fonts;
 
 #[cfg(target_os = "windows")]
 mod host;

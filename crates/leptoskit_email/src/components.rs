@@ -13,6 +13,7 @@ use crate::node::Element;
 use crate::node::ElementKind;
 use crate::node::IntoNode;
 use crate::node::Node;
+use crate::wrap::previewed;
 
 /// Heading tag level for [`Heading`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -180,14 +181,15 @@ pub fn Style(css: impl Into<String>) -> Element {
 /// email body or plain-text fallback.
 ///
 /// Padded with spam-filter-safe invisible characters (matching React Email) so
-/// clients do not pull subsequent header text into the snippet.
+/// clients do not pull subsequent header text into the snippet. Text longer
+/// than the 200 characters a client shows ends on a whole sentence or word.
 #[allow(non_snake_case)]
 #[must_use]
 pub fn Preview(text: impl AsRef<str>) -> Element {
 	const PREVIEW_MAX_CHARS: usize = 200;
 	const PAD: &str = "\u{00A0}\u{200C}\u{200B}\u{200D}\u{FEFF}";
 
-	let clipped: String = text.as_ref().chars().take(PREVIEW_MAX_CHARS).collect();
+	let clipped = previewed(text.as_ref());
 	let char_count = clipped.chars().count();
 	let padding = if char_count < PREVIEW_MAX_CHARS {
 		PAD.repeat(PREVIEW_MAX_CHARS - char_count)
@@ -358,6 +360,27 @@ pub fn Img(src: impl AsRef<str>, alt: impl Into<String>) -> Element {
 		.style("outline", "none")
 		.style("border", "none")
 		.style("text-decoration", "none")
+}
+
+/// Two versions of one picture, such as a logo: `light`, and `dark` where the
+/// mail app is dark. Make each with [`Img`], in the same size and with the
+/// same description.
+///
+/// A mail app that reads no dark-mode rules shows the light one. So does
+/// Outlook on Windows, which would draw a hidden picture and so never sees the
+/// dark one.
+#[allow(non_snake_case)]
+#[must_use]
+pub fn ThemedImg(light: Element, dark: Element) -> Node {
+	Fragment([
+		light.class("dark:hidden").into_node(),
+		RawHtml("<!--[if !mso]><!-->"),
+		dark.class("dark:block")
+			.style("display", "none")
+			.skip_in_text()
+			.into_node(),
+		RawHtml("<!--<![endif]-->"),
+	])
 }
 
 /// Horizontal divider (`<hr>`).

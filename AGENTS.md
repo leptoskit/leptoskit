@@ -27,7 +27,8 @@ leptoskit is a Rust toolkit for writing an app's interface once, as a tree of co
 | `crates/leptoskit_cloud*`, `crates/leptoskit_config/src/cloud.rs`                                 | LeptosKit Cloud shared types, control plane, worker, runtime, console, and `[cloud]` table. Plan and status: [`docs/agents/cloud.md`](docs/agents/cloud.md).                                       |
 | `crates/leptoskit_docs`, `docs/site`, `docs/src`                                                  | The docs generator, the site binary, and the public book.                                                                                                                                          |
 | `examples/`                                                                                       | The gallery, the platform probe, and example apps.                                                                                                                                                 |
-| `.github/workflows/`                                                                              | CI; see [platform validation](docs/agents/platform-validation.md) for what runs where.                                                                                                             |
+| `benchmarks/`                                                                                     | Fast-lane (`verify`, `rpc`, `reactive-query`) and rendering/device PR benchmarks, regression policy (`benchmarks/policy.json`), and harness tests.                                                 |
+| `.github/workflows/`                                                                              | CI; see [platform validation](docs/agents/platform-validation.md) and [performance tracking](docs/agents/performance.md) for what runs where.                                                      |
 
 ## Before you change anything
 
@@ -36,6 +37,7 @@ leptoskit is a Rust toolkit for writing an app's interface once, as a tree of co
 - Formatting, lints, and tests: `devenv shell fix:all`, `devenv shell lint:all`, `devenv shell test:all`. The pre-push hook scans pushed commits for secrets, checks formatting of changed files, and blocks Monostyle readability drops against `origin/main`; CI runs the full lint and test suite on every pull request. Run `devenv shell lint:push` by hand when you want that full local suite before opening a PR.
 - GitHub Actions does not install Nix or devenv. Workflows install the toolchain named in `rust-toolchain.toml` and only the tools that job needs. Local `devenv shell` is unchanged.
 - `devenv shell -- test:mutants` names the changes to your branch's Rust code that no test notices. Run it before you say that new logic is tested; [mutation testing](docs/agents/mutation-testing.md) says what to do with the result.
+- **Guard performance and bandwidth budgets:** every PR touching verification, RPC/wire, reactive/query, or rendering runs `.github/workflows/performance.yml` and posts a sticky **`Leptoskit Performance Report`** comment (fast suites post within minutes, then rendering/device suites update the same comment). Performance regressions are **advisory** (merge is not blocked), while correctness _gates_ fail CI. **Always check the PR performance comment** (or its trailing `<!-- leptoskit-perf-summary {...} -->` JSON) before merging — never ignore a `🔴 REGRESSION` or `🟡 Warning` on latency, throughput, memory, or `📦` byte budgets; either fix the slowdown/bloat or document the intentional tradeoff, and reproduce hot paths locally per [`docs/agents/performance.md`](docs/agents/performance.md).
 - Generated output is snapshot-tested with insta. Review `.snap` diffs; never accept them blindly.
 - Every user-visible change carries a changeset in `.changeset/` (see existing files for the format).
 - Don't commit images. Host them on Backblaze (the public `leptoskit` bucket; `docs/agents/images.md` has the commands) or upload them as GitHub attachments (`gh pr comment --attach <file>` / `gh issue comment --attach <file>`, then link the returned `https://github.com/user-attachments/…` URL), and link the URL from the Markdown. `lint:images` fails on tracked images that aren't in `.github/allowed-images.txt`.
@@ -51,7 +53,7 @@ When you change what a backend supports, update the platform pages and the "Wher
 
 ## Commits and pull requests
 
-- Branch names use conventional prefixes: `feat/`, `fix/`, `docs/`, `test/`, `ci/`, `build/`, `chore/`, `refactor/`.
+- Branch names use conventional prefixes: `feat/`, `fix/`, `docs/`, `test/`, `ci/`, `build/`, `chore/`, `refactor/`, `perf/`.
 - Commits are GPG-signed. Never disable or reconfigure signing, and never set repository-local identity or signing config.
-- Work through pull requests; never push to `main`. Merge with a squash once every check is green. Dependent changes can go in a `gh stack`.
+- Work through pull requests; never push to `main`. Check the sticky `Leptoskit Performance Report` comment for any `🔴 REGRESSION` / `🟡 Warning` / `🚨 GATE FAILED` alerts before merging, and merge with a squash once checks are green. Dependent changes can go in a `gh stack`.
 - Other agents push here too, so `main` moves often. Rebase onto it rather than merging it in.

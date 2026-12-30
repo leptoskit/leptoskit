@@ -679,6 +679,20 @@ pub fn tap_point(
 	Ok(())
 }
 
+/// Taps absolute screen pixels twice in a row with Android's input tool.
+pub(super) fn double_tap_point(
+	target: &Target,
+	remote: Option<&Remote>,
+	at: Point,
+	timeout: Duration,
+) -> Result<(), Error> {
+	only(target, TargetKind::Android, "coordinate taps")?;
+	let serial = device_id(target)?;
+	require_on_display(remote, serial, &[(at.x, at.y)], timeout)?;
+	let plan = super::gestures::android_double_tap(serial, at)?;
+	run_plan(remote, &plan, timeout).map(|_| ())
+}
+
 /// Drags between absolute screen pixels with Android's input tool.
 pub fn swipe(
 	target: &Target,

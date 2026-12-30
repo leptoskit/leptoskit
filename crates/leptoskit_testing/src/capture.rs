@@ -91,51 +91,113 @@ impl Screenshot {
 	}
 }
 
-/// The same picture with only these parts of it, each from its left and top
-/// edge to its right and bottom one, in pixels.
+/// A decoded picture with eight bits for each color.
 #[cfg(all(feature = "native-ui", not(target_arch = "wasm32")))]
-pub(crate) fn keep_only(bytes: &[u8], parts: &[[usize; 4]]) -> Result<Vec<u8>, CaptureError> {
-	/// The grey that takes the place of everything else.
-	const LEFT_OUT: u8 = 0x80;
+pub(crate) struct Pixels {
+	all: Vec<u8>,
+	width: usize,
+	color: png::ColorType,
+}
 
-	let mut decoder = png::Decoder::new(Cursor::new(bytes));
-	decoder.set_limits(png::Limits {
-		bytes: MAX_PIXELS * 8,
-	});
-	decoder.set_transformations(png::Transformations::normalize_to_color8());
-	let mut reader = decoder.read_info()?;
-	pixel_count(reader.info().width, reader.info().height)?;
-	let mut pixels = vec![0; reader.output_buffer_size()];
-	let picture = reader.next_frame(&mut pixels)?;
-	let channels = picture.color_type.samples();
+#[cfg(all(feature = "native-ui", not(target_arch = "wasm32")))]
+impl Pixels {
+	pub(crate) fn read(png: &[u8]) -> Result<Self, CaptureError> {
+		let mut decoder = png::Decoder::new(Cursor::new(png));
+		decoder.set_limits(png::Limits {
+			bytes: MAX_PIXELS * 8,
+		});
+		decoder.set_transformations(png::Transformations::normalize_to_color8());
+		let mut reader = decoder.read_info()?;
+		pixel_count(reader.info().width, reader.info().height)?;
+		let mut all = vec![0; reader.output_buffer_size()];
+		let picture = reader.next_frame(&mut all)?;
 
-	// The last of two or four says how opaque the pixel is.
-	let colors = channels - usize::from(channels % 2 == 0);
+		Ok(Self {
+			all,
+			width: picture.width as usize,
+			color: picture.color_type,
+		})
+	}
 
-	for (y, line) in pixels.chunks_exact_mut(picture.line_size).enumerate() {
-		let kept: Vec<_> = parts
-			.iter()
-			.filter(|[_, top, _, bottom]| (*top..*bottom).contains(&y))
-			.map(|[left, _, right, _]| *left..*right)
-			.collect();
-		let left_out = line
-			.chunks_exact_mut(channels)
-			.enumerate()
-			.filter(|(x, _)| !kept.iter().any(|part| part.contains(x)));
+	pub(crate) fn png(&self) -> Result<Vec<u8>, CaptureError> {
+		let side = |length| u32::try_from(length).map_err(|_| CaptureError::Dimensions);
+		let height = self.lines().len();
+		let mut out = Vec::new();
+		let mut encoder = png::Encoder::new(&mut out, side(self.width)?, side(height)?);
+		encoder.set_color(self.color);
+		encoder.set_depth(png::BitDepth::Eight);
+		encoder.set_compression(png::Compression::Fast);
 
-		for (_, pixel) in left_out {
-			pixel[..colors].fill(LEFT_OUT);
-			pixel[colors..].fill(u8::MAX);
+		encoder.write_header()?.write_image_data(&self.all)?;
+		Ok(out)
+	}
+
+	fn lines(&self) -> std::slice::ChunksExact<'_, u8> {
+		self.all
+			.chunks_exact((self.width * self.color.samples()).max(1))
+	}
+
+	/// What is in `frame`, from its left and top edge to its right and bottom
+	/// one, with everything in grey that is in none of these parts.
+	pub(crate) fn keep_only(&self, parts: &[[usize; 4]], frame: [usize; 4]) -> Self {
+		let channels = self.color.samples();
+		// The last of two or four says how opaque the pixel is.
+		let mut grey = vec![0x80; channels];
+
+		if channels.is_multiple_of(2) {
+			grey[channels - 1] = u8::MAX;
+		}
+
+		let [left, top, right, bottom] = frame;
+		let right = right.min(self.width).max(left);
+		let mut all = Vec::with_capacity((right - left) * bottom.saturating_sub(top) * channels);
+
+		for (y, line) in self.lines().enumerate().take(bottom).skip(top) {
+			let kept: Vec<_> = parts
+				.iter()
+				.filter(|[_, top, _, bottom]| (*top..*bottom).contains(&y))
+				.map(|[left, _, right, _]| *left..*right)
+				.collect();
+			let pixels = line.chunks_exact(channels).enumerate();
+			let shown = pixels.take(right).skip(left).flat_map(|(x, pixel)| {
+				let is_kept = kept.iter().any(|part| part.contains(&x));
+				if is_kept { pixel } else { &grey }
+			});
+			all.extend(shown);
+		}
+
+		Self {
+			all,
+			width: right - left,
+			color: self.color,
 		}
 	}
 
-	let mut out = Vec::new();
-	let mut encoder = png::Encoder::new(&mut out, picture.width, picture.height);
-	encoder.set_color(picture.color_type);
-	encoder.set_depth(png::BitDepth::Eight);
-	encoder.set_compression(png::Compression::Fast);
-	encoder.write_header()?.write_image_data(&pixels)?;
-	Ok(out)
+	/// The same picture with one pixel for each square of `by` times `by`.
+	pub(crate) fn shrink(&self, by: usize) -> Self {
+		let channels = self.color.samples();
+		let width = self.width / by;
+		let lines: Vec<_> = self.lines().collect();
+		let mut all = Vec::with_capacity(width * lines.len() / by * channels);
+
+		for square in lines.chunks_exact(by) {
+			for part in 0..width * channels {
+				let first = part / channels * by * channels + part % channels;
+				let sum: usize = square
+					.iter()
+					.flat_map(|line| line[first..].iter().step_by(channels).take(by))
+					.map(|value| usize::from(*value))
+					.sum();
+				all.push((sum / (by * by)) as u8);
+			}
+		}
+
+		Self {
+			all,
+			width,
+			color: self.color,
+		}
+	}
 }
 
 /// Synthetic, colored widget bounds. This is not an OS screenshot.
@@ -255,4 +317,26 @@ fn pixel_count(width: u32, height: u32) -> Result<usize, CaptureError> {
 	}
 
 	Ok(count as usize)
+}
+
+#[cfg(all(test, feature = "native-ui", not(target_arch = "wasm32")))]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_smaller_picture_has_the_average_of_each_square() {
+		let picture = Pixels {
+			#[rustfmt::skip]
+			all: vec![
+				0, 10, 100, 10, 50, 0, 50, 4,
+				200, 10, 100, 10, 50, 0, 50, 4,
+			],
+			width: 4,
+			color: png::ColorType::GrayscaleAlpha,
+		};
+
+		let small = Pixels::read(&picture.shrink(2).png().unwrap()).unwrap();
+		assert_eq!((small.all, small.width), (vec![100, 10, 50, 2], 2));
+		assert_eq!(picture.shrink(1).all, picture.all);
+	}
 }

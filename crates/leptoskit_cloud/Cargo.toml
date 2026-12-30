@@ -53,11 +53,13 @@ leptoskit_db = { workspace = true, features = ["solana"] }
 leptoskit_email = { workspace = true, optional = true }
 leptoskit_idp = { workspace = true, optional = true }
 leptoskit_mcp = { workspace = true, optional = true }
+leptoskit_plugin_updater = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, features = ["client"] }
 # `server`: the S3-compatible object store.
-reqwest = { workspace = true, optional = true, features = ["rustls-tls"] }
+reqwest = { workspace = true, optional = true, features = ["brotli", "gzip", "rustls-tls"] }
 rusty-s3 = { workspace = true, optional = true, features = ["rustcrypto"] }
 schemars = { workspace = true }
+semver = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 # Hashing a hostname that's too long into one that fits. Pure computation
@@ -77,8 +79,10 @@ futures = { workspace = true }
 # tests.
 leptoskit_auth = { workspace = true, features = ["platform"] }
 leptoskit_axum = { workspace = true }
+leptoskit_codepush = { workspace = true, features = ["http"] }
 leptoskit_mcp = { workspace = true, features = ["sqlite"] }
-reqwest = { workspace = true, features = ["json", "rustls-tls"] }
+leptoskit_plugin_updater = { workspace = true, features = ["http"] }
+reqwest = { workspace = true, features = ["brotli", "gzip", "json", "rustls-tls"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
@@ -98,6 +102,7 @@ archive = ["dep:flate2", "dep:ignore", "dep:tar"]
 # `leptoskit_cloud_app` turns it on; the CLI and the dashboard never do.
 server = [
 	"dep:ed25519-dalek",
+	"dep:flate2",
 	"dep:futures",
 	"dep:getrandom",
 	"dep:hex",
@@ -108,8 +113,10 @@ server = [
 	"dep:leptoskit_email",
 	"dep:leptoskit_idp",
 	"dep:leptoskit_mcp",
+	"dep:leptoskit_plugin_updater",
 	"dep:reqwest",
 	"dep:rusty-s3",
+	"dep:semver",
 	"dep:subtle",
 	"dep:tokio",
 	"leptoskit_auth/axum",
@@ -167,6 +174,10 @@ required-features = ["server"]
 
 [[test]]
 name = "test_mcp"
+required-features = ["server"]
+
+[[test]]
+name = "updates"
 required-features = ["server"]
 
 [[test]]

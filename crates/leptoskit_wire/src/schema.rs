@@ -343,6 +343,19 @@ impl Schema {
 		}
 	}
 
+	/// Constructs a schema directly from a precomputed fingerprint.
+	pub(crate) const fn from_fingerprint(
+		table: SchemaTable,
+		root: TypeId,
+		fingerprint: u64,
+	) -> Self {
+		Self {
+			table,
+			root,
+			fingerprint,
+		}
+	}
+
 	/// Encodes `(table, root)` to bytes.
 	pub fn encode(&self, out: &mut Vec<u8>) {
 		self.table.encode(out);

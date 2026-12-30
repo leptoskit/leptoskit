@@ -26,6 +26,7 @@ mod lock;
 mod mac_app_store;
 mod machine_code;
 mod manifest;
+
 mod platforms;
 
 mod project;
@@ -509,6 +510,7 @@ fn run_native(
 	}
 
 	project::generate(&root, &config, &registry, target, release)?;
+
 	if matches!(target, Target::Linux | Target::Windows | Target::Tui) {
 		return build_desktop_runner(&root, &config, &registry, target, release, &build_dir);
 	}
@@ -917,10 +919,21 @@ fn host_features(
 }
 
 /// The features a Rust desktop runner (`linux`, `windows`, `tui`) turns on:
-/// plugin and optional Rive features from `registry.host_features`, plus
-/// `dev-reload` in debug builds when the runner manifest declares it.
-fn desktop_host_features(registry: &registry::Registry, release: bool) -> Vec<String> {
+/// plugin and optional Rive features from `registry.host_features`, `codepush`
+/// when `CodePush` is enabled, plus `dev-reload` in debug builds when the runner
+/// manifest declares it.
+fn desktop_host_features(
+	registry: &registry::Registry,
+	config: &LeptoskitConfig,
+	release: bool,
+) -> Vec<String> {
 	let mut features = registry.host_features.clone();
+
+	if config.codepush.enabled
+		&& let Some(feature) = &registry.optional_features.codepush_http
+	{
+		features.push(feature.clone());
+	}
 
 	if !release && let Some(feature) = &registry.optional_features.dev_reload {
 		features.push(feature.clone());
@@ -966,7 +979,7 @@ fn build_desktop_runner(
 		)?;
 	}
 
-	let features = desktop_host_features(registry, release);
+	let features = desktop_host_features(registry, config, release);
 	rust_desktop::build(root, config, target, release, &features)
 }
 
@@ -1246,6 +1259,7 @@ fn gradle_build(root: &Path, target: Target, release: bool, build_number: Option
 		.args(["--no-daemon", "--console=plain", "--quiet"]);
 
 	let init_script = project::android_flavor_init_script(root);
+
 	if init_script.is_file() {
 		command.arg("--init-script").arg(init_script);
 	}
@@ -1590,8 +1604,15 @@ fn check_track_build(
 	};
 
 	if !target.is_android()
-		&& !matches!(target, Target::Ios | Target::IosSimulator | Target::Watchos)
-	{
+		&& !matches!(
+			target,
+			Target::Ios
+				| Target::IosSimulator
+				| Target::Watchos
+				| Target::Macos
+				| Target::Linux
+				| Target::Windows
+		) {
 		return Ok(());
 	}
 	anyhow::ensure!(
@@ -1617,10 +1638,11 @@ fn check_track_build(
 }
 
 /// Writes what the target's shell bundles from the built guest. Desktop gets
-/// the raw Wasm. Mobile gets the guest inside its store container, which the
-/// update store verifies, and the update configuration, but never the Wasm a
-/// second time. The Apple and Android hosts also get `fonts.json`, the
-/// typefaces `[theme.fonts]` declares.
+/// the raw Wasm plus `app.lkb` and `codepush.json` when `CodePush` is enabled.
+/// Mobile gets the guest inside its store container, which the update store
+/// verifies, and the update configuration, without shipping raw Wasm twice.
+/// The Apple and Android hosts also get `fonts.json`, the typefaces
+/// `[theme.fonts]` declares.
 fn write_assets(
 	root: &Path,
 	config: &LeptoskitConfig,
@@ -1632,7 +1654,8 @@ fn write_assets(
 ) -> Result<()> {
 	let generated = generated_dir(root, target);
 	// A missing face fails every build. The Apple and Android hosts register
-	// the declared faces from the manifest; the others draw the system font.
+	// the declared faces from the manifest, and the Linux and Windows ones from
+	// their registrant; the others draw the system font.
 	if matches!(target, Target::Macos | Target::Ios | Target::IosSimulator) || target.is_android() {
 		crate::fonts::write_manifest(root, config, &generated.join("mobile"))?;
 		crate::theme::write_manifest(config, &generated.join("mobile"))?;
@@ -1640,13 +1663,44 @@ fn write_assets(
 		crate::fonts::check(root, config)?;
 	}
 
-	if matches!(
-		target,
-		Target::Macos | Target::Windows | Target::Linux | Target::Tui
-	) {
+	if matches!(target, Target::Tui) {
 		return project::copy(
 			&bundle_dir.join("app.wasm"),
 			&generated.join("assets/app.wasm"),
+		);
+	}
+
+	if matches!(target, Target::Macos | Target::Windows | Target::Linux) {
+		project::copy(
+			&bundle_dir.join("app.wasm"),
+			&generated.join("assets/app.wasm"),
+		)?;
+		let codepush_dir = if target == Target::Macos {
+			generated.join("mobile")
+		} else {
+			generated.join("assets")
+		};
+
+		if !config.codepush.enabled {
+			for stale in ["app.lkb", "codepush.json"] {
+				let path = codepush_dir.join(stale);
+
+				if path.exists() {
+					std::fs::remove_file(&path)?;
+				}
+			}
+
+			return Ok(());
+		}
+		return write_codepush_assets(
+			root,
+			config,
+			target,
+			bundle_dir,
+			release,
+			contract,
+			build_number,
+			&codepush_dir,
 		);
 	}
 
@@ -1658,8 +1712,30 @@ fn write_assets(
 		);
 	}
 
-	let assets = generated.join("mobile");
-	std::fs::create_dir_all(&assets)?;
+	write_codepush_assets(
+		root,
+		config,
+		target,
+		bundle_dir,
+		release,
+		contract,
+		build_number,
+		&generated.join("mobile"),
+	)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_codepush_assets(
+	root: &Path,
+	config: &LeptoskitConfig,
+	target: Target,
+	bundle_dir: &Path,
+	release: bool,
+	contract: &HostCapabilityDescriptor,
+	build_number: Option<u64>,
+	assets: &Path,
+) -> Result<()> {
+	std::fs::create_dir_all(assets)?;
 	let runtime = host_runtime_descriptor(root, config, target, contract);
 	let mut version = config.app.version.clone();
 	let mut update_config = serde_json::json!({
@@ -1671,7 +1747,7 @@ fn write_assets(
 	});
 	let channel = if let Some(settings) = &config.codepush.native_track {
 		// Apple stamps only the numeric marketing version.
-		if target.platform() == Platform::Ios {
+		if matches!(target.platform(), Platform::Ios | Platform::Macos) {
 			version = semver::Version::new(version.major, version.minor, version.patch);
 		}
 
@@ -1702,6 +1778,10 @@ fn write_assets(
 	// download.
 	if let Some(provenance) = &config.codepush.provenance {
 		update_config["provenance"] = serde_json::to_value(provenance)?;
+	}
+
+	if let Some(activation) = &config.codepush.activation {
+		update_config["activation"] = serde_json::to_value(activation)?;
 	}
 
 	std::fs::write(
@@ -2196,8 +2276,10 @@ mod tests {
 			baseline: None,
 		});
 		assert_eq!(track_build_number(false, None).unwrap(), 1);
+
 		for number in [None, Some(0)] {
 			options.build_number = number;
+
 			for target in [Target::Ios, Target::Android] {
 				assert!(
 					check_track_build(&config, target, true, &options)
@@ -2207,6 +2289,7 @@ mod tests {
 				);
 			}
 		}
+
 		options.build_number = Some(47);
 		assert!(
 			check_track_build(&config, Target::Ios, true, &options)
@@ -2280,6 +2363,7 @@ mod tests {
 		.unwrap();
 		let mobile = generated_dir(root, Target::Ios).join("mobile");
 		let embedded = std::fs::read(mobile.join("app.lkb")).unwrap();
+
 		let archived = std::fs::read(mobile.join("codepush.json")).unwrap();
 		let mut host: UpdateConfiguration = serde_json::from_slice(&archived).unwrap();
 		let track = host.track.as_ref().unwrap();
@@ -2296,6 +2380,7 @@ mod tests {
 		std::fs::write(root.join("shipped.json"), archived).unwrap();
 		std::fs::write(root.join("publisher.key"), publisher.to_hex()).unwrap();
 		std::fs::write(bundle.join("app.wasm"), b"\0asm\x01\0\0\0\0\x03\x01v2").unwrap();
+
 		for (major, scenario) in [(2, "release-wrong-major"), (1, "release-strict")] {
 			config.app.version = semver::Version::new(major, 2, 0);
 			std::fs::write(
@@ -2305,6 +2390,7 @@ mod tests {
 			.unwrap();
 			run_in_project(scenario, root);
 		}
+
 		host.server = root.join("store").display().to_string();
 		let mut installed =
 			InstalledBundles::open(&root.join("installed"), &embedded, host).unwrap();
@@ -3468,15 +3554,22 @@ mod tests {
 		assert!(ios_debug.contains(&"leptoskit_bridge_ffi/detailed-errors".into()));
 		assert!(ios_debug.contains(&"leptoskit_bridge_ffi/devtools".into()));
 
-		// Desktop runners only enable `dev-reload` in debug builds.
+		// Desktop runners enable `dev-reload` in debug builds and `codepush`
+		// when CodePush is configured.
 		registry.optional_features.dev_reload = Some("dev-reload".into());
+		registry.optional_features.codepush_http = Some("codepush".into());
 		assert_eq!(
-			desktop_host_features(&registry, true),
+			desktop_host_features(&registry, &config, true),
 			["leptoskit_bridge_ffi/async-host"]
 		);
 		assert_eq!(
-			desktop_host_features(&registry, false),
+			desktop_host_features(&registry, &config, false),
 			["leptoskit_bridge_ffi/async-host", "dev-reload"]
+		);
+		config.codepush.enabled = true;
+		assert_eq!(
+			desktop_host_features(&registry, &config, true),
+			["leptoskit_bridge_ffi/async-host", "codepush"]
 		);
 	}
 

@@ -40,7 +40,7 @@ leptoskit_codepush = { workspace = true }
 leptoskit_rpc = { workspace = true, features = ["client"] }
 # The cluster's shared Postgres server, reached as its administrator.
 postgres-protocol = { workspace = true }
-reqwest = { workspace = true, features = ["json", "rustls-tls", "stream"] }
+reqwest = { workspace = true, features = ["brotli", "gzip", "json", "rustls-tls", "stream"] }
 # The state directory's lock, and stopping a build's whole process group.
 rustix = { workspace = true, features = ["fs", "process"] }
 rustls = { workspace = true, features = ["ring", "std"] }

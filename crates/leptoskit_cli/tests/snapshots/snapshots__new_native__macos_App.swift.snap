@@ -59,13 +59,22 @@ final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func installController(in window: NSWindow) {
         do {
-            guard let url = Bundle.main.url(forResource: "app", withExtension: "wasm") else {
-                throw CocoaError(.fileNoSuchFile)
+            let controller: LeptosKitMacViewController
+            if let configURL = Bundle.main.url(forResource: "codepush", withExtension: "json"),
+               let bundleURL = Bundle.main.url(forResource: "app", withExtension: "lkb") {
+                controller = try LeptosKitMacViewController(
+                    configuration: Data(contentsOf: configURL),
+                    embedded: Data(contentsOf: bundleURL),
+                    register: GeneratedPlugins.register
+                )
+            } else {
+                guard let url = Bundle.main.url(forResource: "app", withExtension: "wasm") else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+                controller = try LeptosKitMacViewController(
+                    wasm: Data(contentsOf: url), register: GeneratedPlugins.register
+                )
             }
-
-            let controller = try LeptosKitMacViewController(
-                wasm: Data(contentsOf: url), register: GeneratedPlugins.register
-            )
             controller.view.frame = window.contentLayoutRect
             self.controller = controller
             window.contentViewController = controller

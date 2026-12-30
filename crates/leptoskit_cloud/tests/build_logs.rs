@@ -123,17 +123,16 @@ async fn indexed(app: &App, count: u64) {
 		.expect("the chunks are indexed");
 }
 
-/// A chunk of empty lines has no bytes of its own, but is kept as JSON
-/// lines: it is charged what the store keeps, so the caps hold however
+/// A chunk of empty lines has no bytes of its own, but is kept as compressed
+/// JSON lines: it is charged what the store keeps, so the caps hold however
 /// little text a worker sends.
 #[tokio::test]
 async fn blank_log_lines_are_charged_what_the_store_keeps() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
-	// Two chunks of 1,000 empty lines and a small one fit under the caps,
-	// and a third such chunk doesn't.
+	// Small cap so compressed chunks of 1,000 empty lines reach it quickly.
 	let app = support::app_with(db, |config| {
-		config.shipping.build_log_cap = 100_000;
-		config.shipping.organization_log_cap = 100_000;
+		config.shipping.build_log_cap = 1_200;
+		config.shipping.organization_log_cap = 1_200;
 	})
 	.await;
 	let shop = Shop::open(&app).await;
@@ -144,11 +143,16 @@ async fn blank_log_lines_are_charged_what_the_store_keeps() {
 	let build = shop.build.take().await;
 	let blank: Vec<&str> = vec![""; 1_000];
 
-	// 1,000 empty lines are kept as 1,000 JSON lines, some 44,000 bytes:
-	// that is what the build and its organisation are charged.
+	// 1,000 empty lines are kept as compressed JSON lines (~250-500 bytes
+	// instead of ~44,000 uncompressed): that stored size is what the build
+	// and its organisation are charged.
 	shop.build.log(&build, 0, &blank).await.expect(200);
 	let stored = kept(&app);
 	assert_eq!(stored.0, 1);
+	assert!(
+		stored.1 > 0 && stored.1 < 5_000,
+		"unexpected size: {stored:?}"
+	);
 	assert_eq!(charged(&app).await, [stored.1; 3]);
 
 	// A chunk of real lines is taken as it always was, and charged the same
@@ -157,19 +161,30 @@ async fn blank_log_lines_are_charged_what_the_store_keeps() {
 		.log(&build, 1, &["compiling", "done"])
 		.await
 		.expect(200);
-	shop.build.log(&build, 2, &blank).await.expect(200);
-	let stored = kept(&app);
-	assert_eq!(stored.0, 3);
-	assert_eq!(charged(&app).await, [stored.1; 3]);
+	let mut before = kept(&app);
+	assert_eq!(before.0, 2);
+	assert_eq!(charged(&app).await, [before.1; 3]);
 
-	// Charged, blank lines fill the caps: a third such chunk is past them,
-	// and nothing more is kept or charged.
-	shop.build
-		.log(&build, 3, &blank)
-		.await
-		.refused(409, "log_full");
-	assert_eq!(kept(&app), stored);
-	assert_eq!(charged(&app).await, [stored.1; 3]);
+	// Charged, blank lines fill the caps: once a chunk would cross the cap,
+	// it is refused and nothing more is kept or charged.
+	let mut refused = false;
+
+	for seq in 2..20 {
+		let answer = shop.build.log(&build, seq, &blank).await;
+
+		if answer.status == 200 {
+			before = kept(&app);
+			assert_eq!(charged(&app).await, [before.1; 3]);
+		} else {
+			answer.refused(409, "log_full");
+			assert_eq!(kept(&app), before);
+			assert_eq!(charged(&app).await, [before.1; 3]);
+			refused = true;
+			break;
+		}
+	}
+
+	assert!(refused, "blank chunks never hit the log cap");
 }
 
 /// Every chunk is an index row and an object, whatever its bytes: a build's

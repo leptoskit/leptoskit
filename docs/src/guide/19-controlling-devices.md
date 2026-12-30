@@ -143,9 +143,9 @@ The reply reports every step with its status, any text it read, and its artifact
 
 ### The steps
 
-Driver steps work through one W3C session per run: `tap`, `hold`, `enter_text`, `type_text`, `press_key`, `scroll`, `scroll_to`, `back`, `rotate`, `swipe`, `drag`, `expect_visible`, `expect_absent`, `expect_text`, `alert_text`, `accept_alert`, `dismiss_alert`, `screenshot`, `source`, `native_command`, and `perform_actions` for raw W3C action sequences. `locator` picks controls by `accessibility_id`, `text`, `id`, `xpath` everywhere, `css` on websites, or `ref` (`e1` / `@e1` from the last `snapshot`) for `tap`, `hold`, `enter_text`, `drag`, and the `within` of `scroll`. On Android these steps run through `adb`, without a session, unless the document needs one for something else.
+Driver steps work through one W3C session per run: `tap`, `double_tap`, `hold`, `enter_text`, `type_text`, `press_key`, `scroll`, `scroll_to`, `back`, `rotate`, `swipe`, `drag`, `expect_visible`, `expect_absent`, `expect_text`, `alert_text`, `accept_alert`, `dismiss_alert`, `screenshot`, `source`, `native_command`, and `perform_actions` for raw W3C action sequences. `locator` picks controls by `accessibility_id`, `text`, `id`, `xpath` everywhere, `css` on websites, or `ref` (`e1` / `@e1` from the last `snapshot`) for `tap`, `double_tap`, `hold`, `enter_text`, `drag`, and the `within` of `scroll`. On Android these steps run through `adb`, without a session, unless the document needs one for something else.
 
-`press_key` takes `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows (`up`, `down`, `left`, `right`), `pageup`, `pagedown`, `home`, `end`, one character, or a combination such as `cmd+a`. On phones it also presses their buttons: `home`, and on Android `back`, `recents`, `volume_up`, and `volume_down`. `scroll` moves 0.6 of a screen unless `pages` says otherwise, and reports when nothing moved. `scroll_to` stops when part of an element's text or its id is on the screen.
+`press_key` takes `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows (`up`, `down`, `left`, `right`), `pageup`, `pagedown`, `home`, `end`, one character, or a combination such as `cmd+a`, and with `times` presses it several times. On phones it also presses their buttons: `home`, and on Android `back`, `recents`, `volume_up`, and `volume_down`. `scroll` moves 0.6 of a screen unless `pages` says otherwise, and reports when nothing moved. `scroll_to` stops when part of an element's text or its id is on the screen.
 
 `swipe` moves at once from one point to another, which scrolls a page or turns it. `drag` picks something up first, such as an app's icon, a row of a list, or a card on a website: the finger rests (`hold_ms`), moves for 600 milliseconds (`duration_ms`), and rests again before it lets go. The first rest is 800 milliseconds. In an iPhone's apps it is 450, because a longer one opens a menu under the finger and the drag ends on one of its buttons; a web page there needs 700. Each end of a drag is a locator, or a point as `"200,640"`, `[200, 640]`, or `{"x": 200, "y": 640}`:
 
@@ -163,7 +163,7 @@ On an iPhone's home screen, neither LeptosKit nor Apple's own UI tests could mov
 
 Device steps need no driver at all: `boot` and `shutdown` manage simulators and emulators, `start_emulator` boots an AVD detached and waits for it, `start_app` and `stop_app` launch and terminate installed apps, `install_app` installs an `.apk`, `.ipa`, or `.app` (on the desktop it checks that the path exists), `open_app` launches that app, `snapshot` captures a compact accessibility tree with refs via `adb` on Android (or through the driver session on iOS, macOS, and when `driver: true`), `wait` sleeps up to 60,000 milliseconds, `open_url` opens a URL or deep link on Android and iOS simulators, `set_appearance` switches `light` or `dark` mode on Android and iOS simulators, `clear_app_data` runs `pm clear` on Android, `device_screenshot` captures the whole screen, `device_tap`, `device_swipe`, and `device_key` inject input on Android, and `logs` reads recent `logcat` or unified logs.
 
-`tap_point`, `long_press`, `pan`, and `pinch` are driver steps, and on Android they go through `adb` like the others. A tap does not move. A long press holds for 600 milliseconds when you leave the duration out, which is past a 500 millisecond long press. A pan drags from `start` to `end`. A pinch moves two pointers from `start_span` apart to `end_span` apart around one point. `inject_tap`, `inject_long_press`, `inject_pan`, and `inject_pinch` do the same without a UI session: `adb` on Android, including a two-finger pinch, and `xdotool` on Linux for the one-pointer gestures. `xdotool` cannot pinch.
+`tap_point`, `double_tap_point`, `long_press`, `pan`, and `pinch` are driver steps, and on Android they go through `adb` like the others. A tap does not move. A long press holds for 600 milliseconds when you leave the duration out, which is past a 500 millisecond long press. A pan drags from `start` to `end`. A pinch moves two pointers from `start_span` apart to `end_span` apart around one point. `inject_tap`, `inject_long_press`, `inject_pan`, and `inject_pinch` do the same without a UI session: `adb` on Android, including a two-finger pinch, and `xdotool` on Linux for the one-pointer gestures. `xdotool` cannot pinch.
 
 ## A sanity pass
 
@@ -206,14 +206,16 @@ HarmonyOS devices cannot be driven yet; the experimental ArkUI host has no autom
 
 ### Mac apps
 
-A Mac shows many apps at once, so say which one with `--app`, by its name or its bundle id:
+A Mac shows many apps at once, so open one first, by its name or its bundle id. The commands after it are for the same app:
 
 ```sh
 leptoskit device apps --kind macos                             # what is installed, by name and id
 leptoskit device open TextEdit --kind macos --show
-leptoskit device enter-text @e1 "Dear Ada" --kind macos --app TextEdit
-leptoskit device press-key cmd+s --kind macos --app TextEdit --show
+leptoskit device enter-text @e1 "Dear Ada" --kind macos
+leptoskit device press-key cmd+s --kind macos --show
 ```
+
+`--app Preview` sends a command to another app, and the ones after it too. LeptosKit remembers the app where it keeps the refs, in `target/leptoskit-control` of the directory you are in, so name it again when you change directories.
 
 The Mac needs two things first. Someone with an administrator's password runs `automationmodetool enable-automationmode-without-authentication` once, which lets tests control apps. And the screen has to be unlocked for as long as you use it.
 
@@ -221,19 +223,27 @@ A command works with the app as it is and leaves it open, so nothing that wasn't
 
 **Windows.** A snapshot lists the windows from front to back, each with what a person sees of it. One further back says `behind another window`: tap it to bring it to the front. A dialog that hangs from a window has to be answered first, so it is all that the snapshot shows of that window. A question from a web page is a `dialog` in the snapshot, and the page does nothing else until you answer it.
 
-**Menus.** Tap a menu, then its item: `tap File`, `tap "Export as PDF"`. While a menu is open, the snapshot shows only the menu, because it takes every click. `escape` closes it. An item can't be tapped while its menu is closed, and the error then says which menu it is in. A shortcut such as `cmd+s` saves you the menu.
+**Menus.** Tap a menu, then its item: `tap File`, `tap "Export as PDF"`. While a menu is open, the snapshot shows only the menu, because it takes every click. `escape` closes it. Some items show only while `option` is held, such as "Save As…" in place of "Duplicate". The snapshot lists both, and a tap on either holds the key if it has to. An item can't be tapped while its menu is closed, and the error then says which menu it is in. A shortcut such as `cmd+s` saves you the menu.
 
-**Clicks.** `hold` without a time is a right click, which opens the menu of what is under the mouse. There is no double click: select the item, and press `cmd+o` to open it in Finder, or `enter` to rename it.
+**Clicks.** `hold` without a time is a right click, which opens the menu of what is under the mouse. `double_tap` (`double-click` works too) is a double click: it opens a file in Finder and selects a word in a text.
 
 **Controls.** `enter-text` picks from a pop-up menu too, by the name of the choice (`enter-text "File Format" "Plain Text"`), and moves a slider to a part of its length (`"70%"`). `back` presses `cmd+[`, which goes back in Finder, Safari, and System Settings.
 
-**Text.** A line with characters outside of plain English text, such as é, →, or 🎉, is pasted, because many apps get those wrong when they are typed. LeptosKit puts the line on the Mac's clipboard, waits until the app has taken it, and then puts back what you had copied. If the app hangs, LeptosKit doesn't put it back, because the app could still paste it. On a Mac that you reach over the network it can put back only one text, picture, or link. A field that forbids pasting doesn't take such a line.
+**Saving a file.** `press-key cmd+s` asks a new document for its name. `enter-text "Save As" "/Users/ada/Notes/list"` goes to the folder and types the name. Then tap `Save`. In Apple's apps `cmd+shift+s` doesn't open this panel, but duplicates the document. In a panel that opens a file, `cmd+shift+g` opens a field for its path.
+
+**Text.** `enter-text` looks at the input afterwards, and types the text again if letters are missing. Programs that listen to the keyboard, such as launchers and dictation tools, sometimes swallow one. `type-text` doesn't look, because it only types where the focus is.
+
+macOS doesn't tell LeptosKit where a word in a text is, so you can't tap one by its name. Search for it to select it: `press-key cmd+f`, `type-text closed`, `press-key enter`, `press-key escape`.
+
+A line with characters outside of plain English text, such as é, →, or 🎉, is pasted, because many apps get those wrong when they are typed. LeptosKit puts the line on the Mac's clipboard, waits until the app has taken it, and then puts back what you had copied. If the app hangs, LeptosKit doesn't put it back, because the app could still paste it. On a Mac that you reach over the network it can put back only one text, picture, or link. A field that forbids pasting doesn't take such a line.
 
 **Scrolling.** `scroll` turns the wheel over the largest part of the front window that scrolls, or over the one that `--within` names. `scroll-to` looks through all of them.
 
 **Links.** `open-url` opens a link in the default browser, or with `--app Safari` in the app you name.
 
-**Screenshots.** A screenshot shows only the app that you named. Everything else on the screen is grey, so other windows stay private. LeptosKit also says which part of the snapshot's coordinates the picture shows. Use those to work out a point for `tap --at` when the snapshot doesn't list what you want to click.
+**Screenshots.** A screenshot shows only the windows and open menus of the app that you named. What lies between them is grey, so other windows stay private. The picture has one pixel for each point, and LeptosKit says where it starts: `add 24 to its x and 136 to its y` turns a place in the picture into one for `tap --at`. You need that when the snapshot doesn't list what you want to click. On a Retina screen, a picture with all of its pixels is saved beside it, with `-2x` in its name. On a screen to the left of the first one, or above it, coordinates are negative, as in `tap --at -201,-730` or `swipe --from -200,40 --to -200,400`.
+
+**Wrong places.** An app can tell others the wrong places of what it shows. Apple's Chess lists its squares upside down, so a tap on `e2` clicks `e7`. When nothing changes after a click, the snapshot ends with a line that says so: take a screenshot, and click the place that you see with `tap --at`.
 
 ## Devices on other machines
 

@@ -43,6 +43,7 @@ mod fonts;
 mod guest;
 mod lifecycle;
 mod render;
+
 #[cfg(not(target_arch = "wasm32"))]
 mod rive;
 
@@ -59,6 +60,7 @@ pub use guest::*;
 pub use plugin_host::PluginHost;
 #[cfg(not(target_arch = "wasm32"))]
 pub use plugin_host::desktop_context;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub use rive::lk_app_has_rive;
 #[cfg(not(target_arch = "wasm32"))]
@@ -500,6 +502,7 @@ impl App {
 
 		let reason = self.service_wake_reason;
 		self.service_wake_reason = ServiceWakeReason::App;
+
 		let work = match service.poll(host, reason) {
 			Ok(work) => work,
 			Err(error) => {
@@ -872,6 +875,110 @@ impl App {
 		log::info!(target: target::BRIDGE, "starting the guest at {width}×{height}");
 		let result = self.host_mut().start(width, height);
 		self.record(result)
+	}
+
+	/// Replaces the running Wasm guest in place while preserving the host
+	/// surface, flattener, and installed Rust plugins. A guest that fails to
+	/// compile or link leaves the running guest untouched.
+	///
+	/// After a successful swap, `started` resets to `false` so the host can
+	/// re-register any platform-native plugins on `lk_app_plugins(app)` and
+	/// call `lk_app_start(app, width, height)` to render the new guest's first
+	/// frame diffed against the existing native views.
+	pub fn replace_guest(&mut self, wasm: &[u8]) -> Result<(), String> {
+		if self.render_failed {
+			return Err("cannot replace guest after a render failure".into());
+		}
+
+		if self.service.is_some() {
+			return Err(
+				"in-place guest replacement is not supported while a Rust service is attached; \
+				 reload the runtime instead"
+					.into(),
+			);
+		}
+
+		// Compile and link first; any failure leaves the current guest intact.
+		self.host_mut()
+			.replace_guest(wasm)
+			.map_err(|error| error.to_string())?;
+
+		self.routed_requests.clear();
+		self.routed_cancelled.clear();
+		self.frame_waiters.clear();
+		self.started = false;
+
+		let rebind_result = (|| -> Result<(), Error> {
+			if self.frame_plugin.is_some() {
+				use leptoskit_bridge::frame::FRAME_PLUGIN;
+				use leptoskit_bridge::frame::NEXT_FRAME;
+
+				let bridge = self.host_mut().plugins();
+				let id = bridge.register(FRAME_PLUGIN, [NEXT_FRAME])?;
+				bridge.grant(id, NEXT_FRAME, true)?;
+				self.frame_plugin = Some(id);
+			}
+
+			if self.guest_lifecycle.is_some() {
+				use leptoskit_bridge::lifecycle::CHANGED;
+				use leptoskit_bridge::lifecycle::LIFECYCLE_PLUGIN;
+				use leptoskit_bridge::lifecycle::STATE;
+
+				let bridge = self.host_mut().plugins();
+				let id = bridge.register(LIFECYCLE_PLUGIN, [STATE, CHANGED])?;
+				bridge.grant(id, STATE, true)?;
+				bridge.grant(id, CHANGED, true)?;
+				if let Some(guest) = self.guest_lifecycle.as_mut() {
+					guest.rebind(id);
+				}
+			}
+
+			let plugins = std::mem::take(&mut self.plugins);
+			for (_, plugin) in plugins {
+				self.install(plugin)?;
+			}
+
+			let workers = std::mem::take(&mut self.workers);
+			for (_, worker) in workers {
+				let bridge = self.host_mut().plugins();
+				let (name, methods): (&str, Vec<MethodId>) = {
+					let guard = worker.plugin.lock().map_err(|_| Error::Native)?;
+					(guard.name(), guard.methods().to_vec())
+				};
+				let id = bridge.register(name, methods.iter().copied())?;
+				for method in methods {
+					bridge.grant(id, method, true)?;
+				}
+
+				self.workers.insert(id.0, worker);
+			}
+
+			#[cfg(feature = "async-runtime")]
+			{
+				let host = self
+					.host
+					.as_mut()
+					.expect("live applications own an interpreter");
+				self.async_host.reregister(host.plugins())?;
+			}
+
+			Ok(())
+		})();
+
+		if let Err(error) = rebind_result {
+			let message = format!("re-register plugins after guest replacement: {error:?}");
+			self.fail(message.clone());
+
+			return Err(message);
+		}
+
+		self.error.clear();
+		log::info!(
+			target: target::BRIDGE,
+			"replaced the guest in place ({} bytes of Wasm)",
+			wasm.len()
+		);
+		Ok(())
 	}
 
 	/// Lays the screen out again for a new viewport or appearance.
@@ -1399,6 +1506,7 @@ unsafe fn create_reporting(
 				Some(leptoskit_wasm::Engine::Compiled) => "as machine code",
 				_ => "interpreted",
 			};
+
 			log::info!(target: target::BRIDGE, "created the app from {len} bytes of Wasm, {engine}");
 			Box::into_raw(Box::new(app))
 		}
@@ -1446,6 +1554,40 @@ pub unsafe extern "C" fn lk_app_plugins(app: *mut App) -> *mut Bridge {
 pub unsafe extern "C" fn lk_app_start(app: *mut App, width: f32, height: f32) -> i32 {
 	// SAFETY: The embedding host owns the app.
 	unsafe { app.as_mut() }.map_or(-1, |app| app.start(width, height))
+}
+
+/// Replaces the running Wasm guest in place without tearing down the native
+/// window or widget tree. Returns 0 on success (after which the host should
+/// re-register platform plugins on `lk_app_plugins(app)` and call
+/// `lk_app_start(app, width, height)`) or -1 on failure (leaving the previous
+/// guest intact if compilation/linking failed).
+///
+/// # Safety
+/// `app` is exclusively borrowed on its owning thread. `wasm` addresses `len`
+/// readable bytes for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_app_replace_guest(app: *mut App, wasm: *const u8, len: usize) -> i32 {
+	// SAFETY: The embedding host owns the app.
+	let Some(app) = (unsafe { app.as_mut() }) else {
+		return -1;
+	};
+
+	if wasm.is_null() || len == 0 || len > 32 * 1024 * 1024 {
+		app.fail("replacement guest wasm must be non-empty and at most 32 MiB");
+
+		return -1;
+	}
+
+	// SAFETY: The caller provides `len` readable bytes for this call.
+	let bytes = unsafe { std::slice::from_raw_parts(wasm, len) };
+
+	match app.replace_guest(bytes) {
+		Ok(()) => 0,
+		Err(error) => {
+			app.fail(error);
+			-1
+		}
+	}
 }
 
 /// Updates layout after resizing or a native appearance change.
@@ -1640,6 +1782,7 @@ fn decode_extended_event(kind: u32, value: &str) -> Result<NativeEvent, &'static
 			if !(ev.delta_x.is_finite() && ev.delta_y.is_finite()) {
 				return Err("a wheel event requires finite deltas");
 			}
+
 			NativeEvent::Wheel(ev)
 		}
 		15 => {

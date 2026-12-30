@@ -1842,7 +1842,9 @@ impl<B: NativeBackend> WasmHost<B> {
 			}
 			NativeEvent::Hover { entered } => {
 				self.surface.hover(target, *entered);
-				self.resync_map();
+				// `hover:` utilities may only change color, opacity, or cursor,
+				// so `restyle_pointed` updates props in place without ever
+				// inserting, removing, replacing, or reordering tree nodes.
 				self.check_backend()?;
 
 				// An element that only restyles has nothing to tell the

@@ -34,16 +34,23 @@ impl GuestLifecycle {
 	pub(super) fn answer(&mut self, request: &Request) -> Option<Result<Bytes, Error>> {
 		match request.method {
 			STATE => Some(Ok(reply(self.state))),
-			CHANGED => match AppState::decode(&request.payload) {
-				None => Some(Err(Error::InvalidArgument)),
-				Some(from) if from != self.state => Some(Ok(reply(self.state))),
-				Some(from) => {
-					self.waiters.push((request.id, from));
-					None
-				}
-			},
+			CHANGED => self.answer_changed(request),
 			_ => Some(Err(Error::Unavailable)),
 		}
+	}
+
+	fn answer_changed(&mut self, request: &Request) -> Option<Result<Bytes, Error>> {
+		let Some(from) = AppState::decode(&request.payload) else {
+			return Some(Err(Error::InvalidArgument));
+		};
+
+		if from != self.state {
+			return Some(Ok(reply(self.state)));
+		}
+
+		self.waiters.push((request.id, from));
+
+		None
 	}
 
 	/// Records a delivered state, returning the calls it answers.
@@ -62,6 +69,13 @@ impl GuestLifecycle {
 		let before = self.waiters.len();
 		self.waiters.retain(|(waiter, _)| *waiter != id);
 		self.waiters.len() != before
+	}
+
+	/// Rebinds to a newly registered plugin ID after replacing the guest,
+	/// dropping any waits that belonged to the replaced guest.
+	pub(super) fn rebind(&mut self, plugin: PluginId) {
+		self.plugin = plugin;
+		self.waiters.clear();
 	}
 }
 

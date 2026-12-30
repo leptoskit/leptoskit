@@ -4,8 +4,11 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
+use futures::StreamExt as _;
+use futures::TryStreamExt as _;
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::apps::v1::ReplicaSet;
 use k8s_openapi::api::core::v1::Namespace;
@@ -25,6 +28,9 @@ use kube::core::DynamicObject;
 use kube::core::GroupVersionKind;
 use tokio::time::Instant;
 
+use self::conflicts::write_error;
+use self::scrape::DEFAULT_SCRAPE_CACHE_TTL;
+use self::scrape::ScrapeCache;
 use crate::Applied;
 use crate::ClusterProfile;
 use crate::EnvironmentRef;
@@ -40,6 +46,7 @@ use crate::RuntimeFuture;
 use crate::SecretValues;
 use crate::kubernetes::POSTGRES_CA_KEY;
 use crate::kubernetes::POSTGRES_CA_SECRET;
+use crate::kubernetes::trusts_postgres_ca;
 use crate::manifests;
 
 const MANAGED: &str = "app.kubernetes.io/managed-by";
@@ -52,6 +59,8 @@ pub const FIELD_MANAGER: &str = "leptoskit-cloud-runtime";
 const SLEEP_FIELD_MANAGER: &str = "leptoskit-cloud-runtime-sleep";
 /// Hard cap on the sum of returned log message and pod-name bytes.
 pub const LOG_BYTES: usize = 256 * 1024;
+/// Maximum concurrent per-pod log requests during one environment log read.
+const POD_LOG_CONCURRENCY: usize = 8;
 /// How often a release looks at its rollout until it is ready.
 const ROLLOUT_POLL: Duration = Duration::from_millis(250);
 /// How long a release that ran out of time may still take to let its
@@ -60,8 +69,6 @@ const SETTLE: Duration = Duration::from_secs(10);
 /// Per-request timeout for best-effort egress telemetry scrapes so telemetry
 /// never stalls `observe`.
 const EGRESS_SCRAPE_TIMEOUT: Duration = Duration::from_secs(3);
-/// Maximum Prometheus exposition response body read for egress scraping.
-const MAX_PROMETHEUS_BYTES: usize = 8 * 1024 * 1024;
 
 /// One authenticated cluster connection and its operator-owned profile.
 /// Secret leases are supplied separately from the immutable release spec.
@@ -73,6 +80,7 @@ pub struct Cluster {
 	deadline: Duration,
 	egress_metrics_url: Option<String>,
 	egress_http: Option<reqwest::Client>,
+	scrape_cache: Arc<ScrapeCache>,
 }
 
 impl Cluster {
@@ -102,6 +110,7 @@ impl Cluster {
 			deadline,
 			egress_metrics_url: None,
 			egress_http: None,
+			scrape_cache: Arc::new(ScrapeCache::new(DEFAULT_SCRAPE_CACHE_TTL)),
 		})
 	}
 
@@ -126,7 +135,24 @@ impl Cluster {
 				.ok();
 		}
 
+		self.scrape_cache = Arc::new(ScrapeCache::new(self.scrape_cache.ttl()));
 		self
+	}
+
+	/// Configures the TTL for the shared Prometheus/kubelet egress and
+	/// observed pod-list scrape cache. Passing [`Duration::ZERO`] disables
+	/// scrape caching.
+	#[must_use]
+	pub fn with_egress_scrape_cache_ttl(mut self, ttl: Duration) -> Self {
+		self.scrape_cache = Arc::new(ScrapeCache::new(ttl));
+		self
+	}
+
+	/// Begins a new scrape tick, invalidating cached cluster-wide Prometheus
+	/// metrics, per-node kubelet summaries, and observed pod lists so the next
+	/// observation fetches fresh snapshots.
+	pub fn begin_scrape_tick(&self) {
+		self.scrape_cache.begin_tick();
 	}
 
 	/// Use the worker's mounted `ServiceAccount`; never falls back to a
@@ -189,6 +215,7 @@ impl Cluster {
 		let autoscaled_floors = replicas::autoscaled_floors(spec);
 		let mut desired = BTreeSet::new();
 		let mut sleepers = Vec::new();
+		let mut kept = Vec::new();
 
 		for object in &objects {
 			let value = serde_json::to_value(object)
@@ -205,7 +232,7 @@ impl Cluster {
 						&Patch::Apply(&value),
 					)
 					.await
-					.map_err(api_error)?;
+					.map_err(|error| write_error(object.kind(), name, error))?;
 			} else {
 				let resource = RESOURCES
 					.iter()
@@ -214,13 +241,21 @@ impl Cluster {
 					.ok_or_else(|| RuntimeError::Other("unsupported manifest kind".to_owned()))?;
 
 				if resource.kind == "Deployment" {
-					self.apply_deployment(
-						&namespace,
-						name,
-						&value,
-						autoscaled_floors.get(name).copied(),
-					)
-					.await?;
+					// An authority of the app's own is the release's to set.
+					let gives_authority = spec
+						.processes
+						.iter()
+						.any(|process| process.name == name && trusts_postgres_ca(process));
+					let note = self
+						.apply_deployment(
+							&namespace,
+							name,
+							&value,
+							gives_authority,
+							autoscaled_floors.get(name).copied(),
+						)
+						.await?;
+					kept.extend(note);
 				} else if resource.kind != SCALED_OBJECT.kind {
 					let mut params = PatchParams::apply(FIELD_MANAGER);
 
@@ -233,7 +268,7 @@ impl Cluster {
 					self.api(resource, &namespace)
 						.patch(name, &params, &Patch::Apply(&value))
 						.await
-						.map_err(api_error)?;
+						.map_err(|error| write_error(resource.kind, name, error))?;
 				}
 
 				desired.insert((resource.kind.to_owned(), name.to_owned()));
@@ -243,6 +278,8 @@ impl Cluster {
 				}
 			}
 		}
+
+		self.scrape_cache.invalidate_namespace(&namespace);
 
 		// An autoscaler the release dropped from a process it keeps would
 		// fight it over the replica count, so those go first. Everything else
@@ -280,6 +317,7 @@ impl Cluster {
 				.iter()
 				.map(|process| process.name.clone())
 				.collect(),
+			kept,
 		})
 	}
 
@@ -379,7 +417,7 @@ impl Cluster {
 					&Patch::Apply(&value),
 				)
 				.await
-				.map_err(api_error)?;
+				.map_err(|error| write_error(SCALED_OBJECT.kind, name, error))?;
 		}
 
 		Ok(())
@@ -471,19 +509,16 @@ impl Cluster {
 		collect_egress: bool,
 	) -> Result<Observed, RuntimeError> {
 		let namespace = environment.namespace();
+		let tick_generation = self.scrape_cache.generation();
 		let params = ListParams::default().labels(SELECTOR);
-		let deployments = Api::<Deployment>::namespaced(self.client.clone(), &namespace)
-			.list(&params)
-			.await
-			.map_err(api_error)?;
-		let sets = Api::<ReplicaSet>::namespaced(self.client.clone(), &namespace)
-			.list(&params)
-			.await
-			.map_err(api_error)?;
-		let pods = Api::<Pod>::namespaced(self.client.clone(), &namespace)
-			.list(&params)
-			.await
-			.map_err(api_error)?;
+		let deployments_api = Api::<Deployment>::namespaced(self.client.clone(), &namespace);
+		let sets_api = Api::<ReplicaSet>::namespaced(self.client.clone(), &namespace);
+		let pods_api = Api::<Pod>::namespaced(self.client.clone(), &namespace);
+		let (deployments, sets, pods) = tokio::try_join!(
+			async { deployments_api.list(&params).await.map_err(api_error) },
+			async { sets_api.list(&params).await.map_err(api_error) },
+			async { pods_api.list(&params).await.map_err(api_error) },
+		)?;
 		let processes = deployments
 			.items
 			.iter()
@@ -502,6 +537,11 @@ impl Cluster {
 			None
 		};
 
+		if collect_egress {
+			self.scrape_cache
+				.store_observed_pods(&namespace, tick_generation, pods.items);
+		}
+
 		Ok(Observed {
 			environment: environment.clone(),
 			processes,
@@ -518,13 +558,17 @@ impl Cluster {
 		let timeout = EGRESS_SCRAPE_TIMEOUT.min(self.deadline);
 
 		if let (Some(url), Some(http)) = (&self.egress_metrics_url, &self.egress_http)
-			&& let Some(bytes) = scrape_prometheus_egress(http, url, namespace, timeout).await
+			&& let Some(bytes) = self
+				.scrape_cache
+				.prometheus_egress(http, url, namespace, timeout)
+				.await
 		{
 			return Some(bytes);
 		}
 		tokio::time::timeout(
 			timeout,
-			scrape_kubelet_egress(&self.client, namespace, pods),
+			self.scrape_cache
+				.kubelet_egress(&self.client, namespace, pods, timeout),
 		)
 		.await
 		.ok()
@@ -536,62 +580,109 @@ impl Cluster {
 		environment: &EnvironmentRef,
 		query: &LogQuery,
 	) -> Result<Vec<LogLine>, RuntimeError> {
-		let pods = Api::<Pod>::namespaced(self.client.clone(), &environment.namespace());
-		let mut lines = Vec::new();
 		let limit = query.limit.unwrap_or(100).min(10_000);
 
 		if limit == 0 {
-			return Ok(lines);
+			return Ok(Vec::new());
 		}
 
-		for pod in pods
-			.list(&ListParams::default().labels(SELECTOR))
-			.await
-			.map_err(api_error)?
-			.items
-		{
-			let process = pod
-				.labels()
-				.get("app.kubernetes.io/name")
-				.cloned()
-				.unwrap_or_default();
-
-			if query.process.as_ref().is_some_and(|name| name != &process) {
-				continue;
-			}
-
-			let name = pod.name_any();
-			let text = pods
-				.logs(
-					&name,
-					&LogParams {
-						timestamps: true,
-						tail_lines: Some(i64::from(limit)),
-						limit_bytes: Some(LOG_BYTES as i64),
-						since_seconds: query
-							.since_seconds
-							.map(|seconds| i64::try_from(seconds).unwrap_or(i64::MAX)),
-						..Default::default()
-					},
-				)
+		let namespace = environment.namespace();
+		let pods_api = Api::<Pod>::namespaced(self.client.clone(), &namespace);
+		let pod_items = if let Some(cached) = self.scrape_cache.take_observed_pods(&namespace) {
+			cached
+		} else {
+			pods_api
+				.list(&ListParams::default().labels(SELECTOR))
 				.await
-				.map_err(api_error)?;
+				.map_err(api_error)?
+				.items
+		};
 
-			for line in text.lines() {
-				let Some((time, message)) = line.split_once(' ') else {
-					continue;
-				};
-				let time = chrono::DateTime::parse_from_rfc3339(time)
-					.map_err(|_| RuntimeError::Other("pod log has invalid timestamp".to_owned()))?;
-				lines.push(LogLine {
-					pod: Some(name.clone()),
-					process: process.clone(),
-					at_millis: time.timestamp_millis(),
-					message: self.redact(message),
-				});
-			}
+		self.read_logs_for_pods(&pods_api, &pod_items, query, limit)
+			.await
+	}
+
+	async fn read_logs_for_pods(
+		&self,
+		pods_api: &Api<Pod>,
+		pod_items: &[Pod],
+		query: &LogQuery,
+		limit: u32,
+	) -> Result<Vec<LogLine>, RuntimeError> {
+		let targets: Vec<(String, String)> = pod_items
+			.iter()
+			.filter_map(|pod| {
+				let process = pod
+					.labels()
+					.get("app.kubernetes.io/name")
+					.cloned()
+					.unwrap_or_default();
+
+				if query.process.as_ref().is_some_and(|name| name != &process) {
+					return None;
+				}
+
+				Some((pod.name_any(), process))
+			})
+			.collect();
+
+		if targets.is_empty() {
+			return Ok(Vec::new());
 		}
+
+		let log_params = LogParams {
+			timestamps: true,
+			tail_lines: Some(i64::from(limit)),
+			limit_bytes: Some(LOG_BYTES as i64),
+			since_seconds: query
+				.since_seconds
+				.map(|seconds| i64::try_from(seconds).unwrap_or(i64::MAX)),
+			..Default::default()
+		};
+		let params_ref = &log_params;
+
+		let mut per_pod: Vec<(usize, Vec<LogLine>)> =
+			futures::stream::iter(targets.into_iter().enumerate())
+				.map(|(index, (name, process))| async move {
+					let text = pods_api.logs(&name, params_ref).await.map_err(api_error)?;
+					let parsed = self.parse_pod_logs(&name, &process, &text)?;
+					Ok::<_, RuntimeError>((index, parsed))
+				})
+				.buffer_unordered(POD_LOG_CONCURRENCY)
+				.try_collect()
+				.await?;
+		per_pod.sort_by_key(|(index, _)| *index);
+
+		let lines: Vec<LogLine> = per_pod
+			.into_iter()
+			.flat_map(|(_, pod_lines)| pod_lines)
+			.collect();
 		Ok(bound_logs(lines, limit as usize, LOG_BYTES))
+	}
+
+	fn parse_pod_logs(
+		&self,
+		pod_name: &str,
+		process: &str,
+		text: &str,
+	) -> Result<Vec<LogLine>, RuntimeError> {
+		let mut lines = Vec::new();
+
+		for line in text.lines() {
+			let Some((time, message)) = line.split_once(' ') else {
+				continue;
+			};
+			let time = chrono::DateTime::parse_from_rfc3339(time)
+				.map_err(|_| RuntimeError::Other("pod log has invalid timestamp".to_owned()))?;
+			lines.push(LogLine {
+				pod: Some(pod_name.to_owned()),
+				process: process.to_owned(),
+				at_millis: time.timestamp_millis(),
+				message: self.redact(message),
+			});
+		}
+
+		Ok(lines)
 	}
 
 	async fn destroy_environment(&self, environment: &EnvironmentRef) -> Result<(), RuntimeError> {
@@ -607,6 +698,7 @@ impl Cluster {
 			return Ok(());
 		}
 		deleted(namespaces.delete(&name, &DeleteParams::default()).await)?;
+		self.scrape_cache.invalidate_namespace(&name);
 		let until = Instant::now() + self.deadline;
 
 		loop {
@@ -693,6 +785,7 @@ impl Cluster {
 		}
 
 		self.suspend_deployments(&namespace).await?;
+		self.scrape_cache.invalidate_namespace(&namespace);
 		Ok(())
 	}
 }
@@ -768,6 +861,10 @@ impl Runtime for Cluster {
 			.map_err(|_| RuntimeError::Other("environment suspend deadline exceeded".to_owned()))?
 		})
 	}
+
+	fn begin_scrape_tick(&self) {
+		self.scrape_cache.begin_tick();
+	}
 }
 
 /// What to do about an image that runs as root, or that names its user: only
@@ -819,7 +916,10 @@ fn api_error(error: kube::Error) -> RuntimeError {
 	match error {
 		kube::Error::Api(response) => match response.code {
 			401 | 403 => RuntimeError::Forbidden,
-			409 => RuntimeError::Conflict,
+			409 => RuntimeError::Conflict {
+				object: "an object of the environment".to_owned(),
+				reason: "it was changed at the same moment; try again".to_owned(),
+			},
 			500..=599 => RuntimeError::Unavailable,
 			code => RuntimeError::Other(format!("Kubernetes API returned HTTP {code}")),
 		},
@@ -1182,373 +1282,12 @@ fn bound_logs(mut lines: Vec<LogLine>, limit: usize, bytes: usize) -> Vec<LogLin
 		.collect()
 }
 
-#[derive(serde::Deserialize)]
-struct KubeletStatsSummary {
-	#[serde(default)]
-	pods: Vec<KubeletPodStats>,
-}
-
-#[derive(serde::Deserialize)]
-struct KubeletPodStats {
-	#[serde(rename = "podRef")]
-	pod_ref: Option<KubeletPodRef>,
-	network: Option<KubeletNetworkStats>,
-}
-
-#[derive(serde::Deserialize)]
-struct KubeletPodRef {
-	namespace: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-struct KubeletNetworkStats {
-	#[serde(rename = "txBytes")]
-	tx_bytes: Option<u64>,
-	#[serde(default)]
-	interfaces: Vec<KubeletInterfaceStats>,
-}
-
-#[derive(serde::Deserialize)]
-struct KubeletInterfaceStats {
-	#[serde(rename = "txBytes")]
-	tx_bytes: Option<u64>,
-}
-
-fn valid_node_name(name: &str) -> bool {
-	!name.is_empty()
-		&& name.len() <= 253
-		&& !name.contains("..")
-		&& name
-			.bytes()
-			.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'))
-}
-
-fn pod_network_tx_bytes(network: &KubeletNetworkStats) -> Option<u64> {
-	if let Some(tx) = network.tx_bytes {
-		return Some(tx);
-	}
-
-	let mut total = 0_u64;
-	let mut saw_any = false;
-
-	for iface in &network.interfaces {
-		if let Some(tx) = iface.tx_bytes {
-			total = total.saturating_add(tx);
-			saw_any = true;
-		}
-	}
-
-	saw_any.then_some(total)
-}
-
-fn sum_kubelet_summary_egress(summary: &KubeletStatsSummary, namespace: &str) -> Option<u64> {
-	let mut total = 0_u64;
-	let mut saw_any = false;
-
-	for pod in &summary.pods {
-		let matches_ns = pod
-			.pod_ref
-			.as_ref()
-			.and_then(|pod_ref| pod_ref.namespace.as_deref())
-			== Some(namespace);
-
-		if !matches_ns {
-			continue;
-		}
-
-		if let Some(network) = &pod.network
-			&& let Some(tx) = pod_network_tx_bytes(network)
-		{
-			total = total.saturating_add(tx);
-			saw_any = true;
-		}
-	}
-
-	saw_any.then_some(total)
-}
-
-async fn scrape_kubelet_egress(client: &Client, namespace: &str, pods: &[Pod]) -> Option<u64> {
-	let nodes: BTreeSet<&str> = pods
-		.iter()
-		.map(|pod| {
-			pod.spec
-				.as_ref()?
-				.node_name
-				.as_deref()
-				.filter(|name| valid_node_name(name))
-		})
-		.collect::<Option<_>>()?;
-
-	if nodes.is_empty() {
-		return None;
-	}
-
-	let mut total = 0_u64;
-
-	for node in nodes {
-		let request = http::Request::builder()
-			.method(http::Method::GET)
-			.uri(format!("/api/v1/nodes/{node}/proxy/stats/summary"))
-			.body(Vec::new())
-			.ok()?;
-		let summary = client.request::<KubeletStatsSummary>(request).await.ok()?;
-		total = total.saturating_add(sum_kubelet_summary_egress(&summary, namespace)?);
-	}
-
-	Some(total)
-}
-
-async fn scrape_prometheus_egress(
-	http: &reqwest::Client,
-	url: &str,
-	namespace: &str,
-	timeout: Duration,
-) -> Option<u64> {
-	let Ok(Ok(mut response)) = tokio::time::timeout(timeout, http.get(url).send()).await else {
-		return None;
-	};
-
-	if !response.status().is_success() {
-		return None;
-	}
-
-	if response
-		.content_length()
-		.is_some_and(|len| len > MAX_PROMETHEUS_BYTES as u64)
-	{
-		return None;
-	}
-	let mut bytes = Vec::new();
-
-	while let Some(chunk) = response.chunk().await.ok()? {
-		if bytes.len().saturating_add(chunk.len()) > MAX_PROMETHEUS_BYTES {
-			return None;
-		}
-
-		bytes.extend_from_slice(&chunk);
-	}
-
-	let text = std::str::from_utf8(&bytes).ok()?;
-	parse_prometheus_egress(text, namespace)
-}
-
-/// Parses Prometheus text exposition format for per-namespace network egress
-/// counters, checking `leptoskit_egress_bytes_total`,
-/// `container_network_transmit_bytes_total`, and `traefik_service_bytes_total`
-/// in priority order without double-counting across metric families.
-fn parse_prometheus_egress(text: &str, namespace: &str) -> Option<u64> {
-	let mut leptoskit_total = 0_u64;
-	let mut saw_leptoskit = false;
-	let mut container_total = 0_u64;
-	let mut saw_container = false;
-	let mut traefik_total = 0_u64;
-	let mut saw_traefik = false;
-	let traefik_prefix = format!("{namespace}-");
-
-	for raw_line in text.lines() {
-		let line = raw_line.trim();
-
-		if line.is_empty() || line.starts_with('#') {
-			continue;
-		}
-
-		let Some(sample) = parse_prometheus_sample(line) else {
-			continue;
-		};
-
-		match sample.metric {
-			"leptoskit_egress_bytes_total" => {
-				if label_value(&sample.labels, "namespace") == Some(namespace) {
-					leptoskit_total = leptoskit_total.saturating_add(sample.value);
-					saw_leptoskit = true;
-				}
-			}
-			"container_network_transmit_bytes_total" => {
-				if label_value(&sample.labels, "namespace") == Some(namespace)
-					&& label_value(&sample.labels, "interface") != Some("lo")
-				{
-					container_total = container_total.saturating_add(sample.value);
-					saw_container = true;
-				}
-			}
-			"traefik_service_responses_bytes_total" | "traefik_service_bytes_total" => {
-				let matches_ns = label_value(&sample.labels, "namespace").map_or_else(
-					|| {
-						label_value(&sample.labels, "service")
-							.is_some_and(|service| service.starts_with(&traefik_prefix))
-					},
-					|actual| actual == namespace,
-				);
-				let direction_ok = label_value(&sample.labels, "direction")
-					.is_none_or(|dir| matches!(dir, "out" | "response" | "tx"));
-				if matches_ns && direction_ok {
-					traefik_total = traefik_total.saturating_add(sample.value);
-					saw_traefik = true;
-				}
-			}
-			_ => {}
-		}
-	}
-
-	if saw_leptoskit {
-		Some(leptoskit_total)
-	} else if saw_container {
-		Some(container_total)
-	} else if saw_traefik {
-		Some(traefik_total)
-	} else {
-		None
-	}
-}
-
-struct PrometheusSample<'a> {
-	metric: &'a str,
-	labels: Vec<(String, String)>,
-	value: u64,
-}
-
-fn label_value<'a>(labels: &'a [(String, String)], key: &str) -> Option<&'a str> {
-	labels
-		.iter()
-		.find(|(name, _)| name == key)
-		.map(|(_, value)| value.as_str())
-}
-
-fn parse_prometheus_sample(line: &str) -> Option<PrometheusSample<'_>> {
-	let (metric, rest) = if let Some(brace) = line.find('{') {
-		let metric = line[..brace].trim();
-		let after_open = &line[brace + 1..];
-		let (labels, after_close) = parse_prometheus_labels(after_open)?;
-		let value_token = after_close.split_whitespace().next()?;
-		let value = parse_prometheus_u64(value_token)?;
-		return Some(PrometheusSample {
-			metric,
-			labels,
-			value,
-		});
-	} else {
-		let mut parts = line.split_whitespace();
-		let metric = parts.next()?;
-		let value_token = parts.next()?;
-		(metric, value_token)
-	};
-
-	let value = parse_prometheus_u64(rest)?;
-	Some(PrometheusSample {
-		metric,
-		labels: Vec::new(),
-		value,
-	})
-}
-
-fn parse_prometheus_labels(input: &str) -> Option<(Vec<(String, String)>, &str)> {
-	let mut labels = Vec::new();
-	let bytes = input.as_bytes();
-	let mut i = 0;
-
-	loop {
-		while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-			i += 1;
-		}
-
-		if i >= bytes.len() {
-			return None;
-		}
-
-		if bytes[i] == b'}' {
-			return Some((labels, &input[i + 1..]));
-		}
-
-		let key_start = i;
-
-		while i < bytes.len() && bytes[i] != b'=' && bytes[i] != b'}' {
-			i += 1;
-		}
-
-		if i >= bytes.len() || bytes[i] != b'=' {
-			return None;
-		}
-
-		let key = input[key_start..i].trim().to_owned();
-		i += 1; // skip '='
-
-		while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-			i += 1;
-		}
-
-		if i >= bytes.len() || bytes[i] != b'"' {
-			return None;
-		}
-
-		i += 1; // skip opening '"'
-		let mut value = String::new();
-
-		while i < bytes.len() && bytes[i] != b'"' {
-			if bytes[i] == b'\\' {
-				i += 1;
-
-				if i >= bytes.len() {
-					return None;
-				}
-
-				match bytes[i] {
-					b'n' => value.push('\n'),
-					b'\\' => value.push('\\'),
-					b'"' => value.push('"'),
-					other => value.push(char::from(other)),
-				}
-			} else {
-				let ch = input[i..].chars().next()?;
-				value.push(ch);
-				i += ch.len_utf8();
-				continue;
-			}
-
-			i += 1;
-		}
-
-		if i >= bytes.len() || bytes[i] != b'"' {
-			return None;
-		}
-
-		i += 1; // skip closing '"'
-		labels.push((key, value));
-
-		while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-			i += 1;
-		}
-
-		if i < bytes.len() && bytes[i] == b',' {
-			i += 1;
-		}
-	}
-}
-
-fn parse_prometheus_u64(token: &str) -> Option<u64> {
-	if let Ok(int) = token.parse::<u64>() {
-		return Some(int);
-	}
-
-	let float = token.parse::<f64>().ok()?;
-
-	if !float.is_finite() || float < 0.0 {
-		return None;
-	}
-
-	if float >= u64::MAX as f64 {
-		return Some(u64::MAX);
-	}
-
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "guarded above by finite, non-negative, and < u64::MAX checks"
-	)]
-	Some(float.round() as u64)
-}
-
+mod conflicts;
 mod replicas;
+mod scrape;
 
+#[cfg(test)]
+mod conflict_tests;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]

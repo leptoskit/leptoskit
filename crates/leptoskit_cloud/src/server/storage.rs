@@ -113,6 +113,19 @@ pub fn log_key(organization: Uuid, environment: Uuid, chunk: Uuid) -> String {
 	format!("logs/{organization}/{environment}/{chunk}")
 }
 
+/// The key a hosted `CodePush` bundle or delta is kept under in `Bucket::Sources`.
+#[must_use]
+pub fn codepush_object_key(organization: Uuid, object: Uuid, digest: &Digest) -> String {
+	format!("codepush/{organization}/{object}/{}", digest.hex())
+}
+
+/// The key a hosted native desktop release artifact or binary delta is kept
+/// under in `Bucket::Sources`.
+#[must_use]
+pub fn native_update_object_key(organization: Uuid, object: Uuid, digest: &Digest) -> String {
+	format!("updates/{organization}/{object}/{}", digest.hex())
+}
+
 /// Whether `key` is one this module made: segments of lower-case letters,
 /// digits, and `-`, with no empty or dot segment.
 fn is_key(key: &str) -> bool {
@@ -426,6 +439,7 @@ impl ObjectStore {
 			Inner::S3(s3) if !s3.checksum_headers => {
 				return s3.verify(bucket, key, size, digest).await;
 			}
+
 			Inner::S3(s3) => s3.size(bucket, key).await?,
 			Inner::Local(local) => local.size(bucket, key).await?,
 		};
@@ -465,6 +479,26 @@ impl ObjectStore {
 		match &*self.inner {
 			Inner::S3(s3) => s3.get(bucket, key).await,
 			Inner::Local(local) => local.get(bucket, key).await,
+		}
+	}
+
+	/// Streams an object of any size as an HTTP [`Body`] in 64 KiB chunks,
+	/// returning its byte length when known. Used by `CodePush` endpoints that
+	/// must answer `200 OK` directly without redirects.
+	///
+	/// # Errors
+	///
+	/// [`StoreError`] when the store can't be read.
+	pub async fn stream(
+		&self,
+		bucket: Bucket,
+		key: &str,
+	) -> Result<Option<(Body, Option<u64>)>, StoreError> {
+		check_key(key)?;
+
+		match &*self.inner {
+			Inner::S3(s3) => s3.stream(bucket, key).await,
+			Inner::Local(local) => local.stream(bucket, key).await,
 		}
 	}
 
@@ -878,6 +912,48 @@ impl S3Store {
 		Ok(Some(out))
 	}
 
+	async fn stream(
+		&self,
+		bucket: Bucket,
+		key: &str,
+	) -> Result<Option<(Body, Option<u64>)>, StoreError> {
+		let url = self
+			.bucket(bucket)
+			.get_object(Some(&self.credentials), key)
+			.sign(SELF_PRESIGN);
+		let response = self
+			.client
+			.get(url.as_str())
+			.send()
+			.await
+			.map_err(|_| StoreError::Request(format!("GET {key} got no answer")))?;
+
+		match response.status().as_u16() {
+			404 => return Ok(None),
+
+			status if !(200..300).contains(&status) => {
+				return Err(StoreError::Status {
+					method: "GET",
+					key: key.to_owned(),
+					status,
+				});
+			}
+
+			_ => {}
+		}
+
+		let content_length = response.content_length();
+		let stream = futures::stream::unfold(Some(response), |state| async move {
+			let mut response = state?;
+			match response.chunk().await {
+				Ok(Some(chunk)) => Some((Ok::<_, std::io::Error>(chunk), Some(response))),
+				Ok(None) => None,
+				Err(error) => Some((Err(std::io::Error::other(error.to_string())), None)),
+			}
+		});
+		Ok(Some((Body::from_stream(stream), content_length)))
+	}
+
 	async fn delete(&self, bucket: Bucket, key: &str) -> Result<(), StoreError> {
 		let url = self
 			.bucket(bucket)
@@ -962,6 +1038,7 @@ impl LocalStore {
 	async fn size(&self, bucket: Bucket, key: &str) -> Result<Option<u64>, StoreError> {
 		match tokio::fs::metadata(self.path(bucket, key)).await {
 			Ok(metadata) => Ok(Some(metadata.len())),
+
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
 			Err(error) => Err(StoreError::Io(error.kind().to_string())),
 		}
@@ -1037,6 +1114,22 @@ impl LocalStore {
 			}
 
 			Ok(bytes) => Ok(Some(bytes)),
+
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+			Err(error) => Err(StoreError::Io(format!("can't read {key}: {error}"))),
+		}
+	}
+
+	async fn stream(
+		&self,
+		bucket: Bucket,
+		key: &str,
+	) -> Result<Option<(Body, Option<u64>)>, StoreError> {
+		match tokio::fs::File::open(self.path(bucket, key)).await {
+			Ok(file) => {
+				let length = file.metadata().await.ok().map(|meta| meta.len());
+				Ok(Some((Body::from_stream(tokio_util_stream(file)), length)))
+			}
 
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
 			Err(error) => Err(StoreError::Io(format!("can't read {key}: {error}"))),
@@ -1163,6 +1256,7 @@ fn tokio_util_stream(
 			Err(error) => Some((Err(error), None)),
 		}
 	})
+	.fuse()
 }
 
 /// `PUT`: the body streams to a temporary file through SHA-256, and is

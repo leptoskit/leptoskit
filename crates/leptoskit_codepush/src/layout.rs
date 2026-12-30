@@ -50,8 +50,11 @@ pub const SIGNATURE_FILE: &str = "release.sig";
 /// The directory of deltas inside a release directory.
 pub const DELTAS_DIR: &str = "deltas";
 
-/// The file extension of a delta.
+/// The file extension of a JSON delta.
 pub const DELTA_EXTENSION: &str = "jsondelta";
+
+/// The file extension of a compact `LKD2` binary delta.
+pub const BINARY_DELTA_EXTENSION: &str = "lkdelta";
 
 /// The directory of approvals inside a release directory.
 pub const APPROVALS_DIR: &str = "approvals";
@@ -98,6 +101,12 @@ pub(crate) struct RegistryIndex {
 	pub release: ChannelIndex,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub rollout: Option<SignedRollout>,
+	/// Container SHA-256 hashes for which this release has a published delta.
+	/// `None` means the index predates delta advertisements, so clients probe
+	/// as before; `Some(bases)` is authoritative, so clients skip the delta
+	/// request when their running container hash is absent.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub delta_bases: Option<Vec<String>>,
 }
 
 impl RegistryIndex {
@@ -115,7 +124,7 @@ impl RegistryIndex {
 	}
 
 	pub fn bytes(&self) -> Result<Vec<u8>, CodePushError> {
-		let bytes = serde_json::to_vec_pretty(self)?;
+		let bytes = serde_json::to_vec(self)?;
 
 		if bytes.len() as u64 > ObjectKind::Index.max_bytes() {
 			return Err(CodePushError::Malformed("index exceeds 2 MiB".into()));
@@ -154,7 +163,9 @@ impl RegistryIndex {
 	) -> Result<Option<Rollout>, CodePushError> {
 		let next = self.verify(track)?;
 
-		if let Some(previous) = previous.filter(|previous| *previous != self) {
+		if let Some(previous) = previous
+			.filter(|previous| previous.release != self.release || previous.rollout != self.rollout)
+		{
 			let old = previous.verify(track)?;
 			let before = &previous.release.manifest;
 			let after = &self.release.manifest;
@@ -186,8 +197,10 @@ pub enum ObjectKind {
 	Release,
 	/// A release signature.
 	Signature,
-	/// A delta between two containers.
+	/// A JSON delta between two containers.
 	Delta,
+	/// A compact `LKD2` binary delta between two containers.
+	BinaryDelta,
 	/// The source approvals of a release, which grow after it is published.
 	Approvals,
 }
@@ -200,14 +213,14 @@ impl ObjectKind {
 			Self::Index => 2 * crate::manifest::MAX_MANIFEST_BYTES,
 			Self::Signature => 4096,
 			Self::Approvals => crate::provenance::MAX_APPROVALS_BYTES,
-			Self::Release | Self::Delta => crate::manifest::MAX_CONTAINER_BYTES,
+			Self::Release | Self::Delta | Self::BinaryDelta => crate::manifest::MAX_CONTAINER_BYTES,
 		}
 	}
 
 	/// The `Content-Type` to serve the file with.
 	pub fn content_type(self) -> &'static str {
 		match self {
-			Self::Release => "application/octet-stream",
+			Self::Release | Self::BinaryDelta => "application/octet-stream",
 			Self::Index | Self::Signature | Self::Delta | Self::Approvals => "application/json",
 		}
 	}
@@ -217,7 +230,9 @@ impl ObjectKind {
 	pub fn cache_control(self) -> &'static str {
 		match self {
 			Self::Index | Self::Approvals => INDEX_CACHE_CONTROL,
-			Self::Release | Self::Signature | Self::Delta => IMMUTABLE_CACHE_CONTROL,
+			Self::Release | Self::Signature | Self::Delta | Self::BinaryDelta => {
+				IMMUTABLE_CACHE_CONTROL
+			}
 		}
 	}
 }
@@ -265,7 +280,7 @@ impl ObjectKey {
 		}
 	}
 
-	/// The key of the delta that turns the container hashing to `base_hash`
+	/// The key of the JSON delta that turns the container hashing to `base_hash`
 	/// into this release's container.
 	///
 	/// Returns `None` unless `base_hash` is a lowercase hex SHA-256, as
@@ -284,6 +299,27 @@ impl ObjectKey {
 				delta_file_name(base_hash)
 			),
 			kind: ObjectKind::Delta,
+		})
+	}
+
+	/// The key of the compact `LKD2` binary delta that turns the container
+	/// hashing to `base_hash` into this release's container.
+	///
+	/// Returns `None` unless `base_hash` is a lowercase hex SHA-256.
+	pub fn binary_delta(
+		app: &str,
+		channel: &str,
+		version: &Version,
+		build: u64,
+		base_hash: &str,
+	) -> Option<Self> {
+		is_sha256_hex(base_hash).then(|| Self {
+			path: format!(
+				"{}/{DELTAS_DIR}/{}",
+				release_path(app, channel, version, build),
+				binary_delta_file_name(base_hash)
+			),
+			kind: ObjectKind::BinaryDelta,
 		})
 	}
 
@@ -368,15 +404,29 @@ pub fn parse_release_name(name: &str) -> Option<(Version, u64)> {
 	(release_name(&version, build) == name).then_some((version, build))
 }
 
-/// The file name of the delta from the container hashing to `base_hash`:
+/// The file name of the JSON delta from the container hashing to `base_hash`:
 /// `<base hash>.jsondelta`.
 pub(crate) fn delta_file_name(base_hash: &str) -> String {
 	format!("{base_hash}.{DELTA_EXTENSION}")
 }
 
-/// Parses a delta file name, `<base hash>.jsondelta`, into the base hash.
+/// Parses a JSON delta file name, `<base hash>.jsondelta`, into the base hash.
 pub fn parse_delta_file_name(name: &str) -> Option<&str> {
 	let base_hash = name.strip_suffix(DELTA_EXTENSION)?.strip_suffix('.')?;
+	is_sha256_hex(base_hash).then_some(base_hash)
+}
+
+/// The file name of the compact `LKD2` binary delta from the container hashing
+/// to `base_hash`: `<base hash>.lkdelta`.
+pub(crate) fn binary_delta_file_name(base_hash: &str) -> String {
+	format!("{base_hash}.{BINARY_DELTA_EXTENSION}")
+}
+
+/// Parses a binary delta file name, `<base hash>.lkdelta`, into the base hash.
+pub fn parse_binary_delta_file_name(name: &str) -> Option<&str> {
+	let base_hash = name
+		.strip_suffix(BINARY_DELTA_EXTENSION)?
+		.strip_suffix('.')?;
 	is_sha256_hex(base_hash).then_some(base_hash)
 }
 
@@ -563,5 +613,60 @@ mod tests {
 		assert_eq!(parse_delta_file_name(&format!("{HASH}jsondelta")), None);
 		assert_eq!(parse_delta_file_name(&format!("{HASH}.json")), None);
 		assert_eq!(parse_delta_file_name("x.jsondelta"), None);
+	}
+
+	#[test]
+	fn registry_index_serializes_compactly_and_deserializes_legacy_pretty_json() {
+		let manifest = BundleManifest {
+			format_version: crate::manifest::MANIFEST_FORMAT_VERSION,
+			app: "app".to_owned(),
+			channel: "production".to_owned(),
+			version: Version::new(1, 0, 0),
+			build: 2,
+			entry: "app.wasm".to_owned(),
+			files: Vec::new(),
+			created_unix: 100,
+			mandatory: false,
+		};
+		let release = ChannelIndex {
+			format_version: INDEX_FORMAT_VERSION,
+			manifest,
+			signature: None,
+		};
+		let index = RegistryIndex {
+			release: release.clone(),
+			rollout: None,
+			delta_bases: Some(vec![HASH.to_owned()]),
+		};
+
+		let compact = index.bytes().expect("compact bytes");
+		assert!(
+			!compact.contains(&b'\n'),
+			"index.json must serialize compactly without pretty-printing"
+		);
+		assert_eq!(
+			RegistryIndex::parse(&compact).expect("parse compact"),
+			index
+		);
+
+		// Legacy pretty-printed index without `delta_bases` parses with `delta_bases: None`.
+		let legacy = serde_json::to_vec_pretty(&release).expect("legacy pretty json");
+		let parsed_legacy = RegistryIndex::parse(&legacy).expect("parse legacy");
+		assert_eq!(parsed_legacy.release, release);
+		assert_eq!(parsed_legacy.delta_bases, None);
+
+		// Empty `delta_bases: Some(vec![])` stays distinct from legacy `None`.
+		let no_deltas = RegistryIndex {
+			release,
+			rollout: None,
+			delta_bases: Some(Vec::new()),
+		};
+		let encoded = no_deltas.bytes().expect("no-delta bytes");
+		assert_eq!(
+			RegistryIndex::parse(&encoded)
+				.expect("parse empty delta_bases")
+				.delta_bases,
+			Some(Vec::new())
+		);
 	}
 }

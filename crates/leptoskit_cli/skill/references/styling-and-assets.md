@@ -51,7 +51,7 @@ Use them in classes on every platform:
 
 - Named theme colors: `bg-brand`, `text-brand/80`, `border-surface`
 - CSS variable syntax: `bg-[var(--brand)]`, `bg-[var(--brand, #e11d48)]/50`, `p-[var(--gutter)]`
-- Custom fonts: `font-[var(--display)]` (draws and measures in the bundled font on web, iOS, Android, and macOS; system font on Windows, Linux, HarmonyOS, watchOS, and terminal)
+- Custom fonts: `font-[var(--display)]` (draws and measures in the bundled font on web, iOS, Android, macOS, Linux, and Windows; Windows draws a variable font at one weight, so declare a file per weight; system font on HarmonyOS, watchOS, and terminal)
 - First paint on the web: the build puts the Latin letters of each family's body and bold faces in the page's styles (up to 96 KB), so the first frame is drawn in the app's font, and sizes a fallback to match each font, so text that waits for a file doesn't move when it arrives. SSR documents get the theme and font rules inline through `ShellOptions::from_env()`; don't link `leptoskit-theme.css` or `leptoskit-fonts.css` by hand. Set `preload = true` on a family whose pages use another script, to fetch its whole file early too, and `preload = false` on a family only some pages use. A Content Security Policy needs `font-src data:`.
 - Scoped overrides: wrap a subtree with `ThemeScope(theme, || ...)`
 

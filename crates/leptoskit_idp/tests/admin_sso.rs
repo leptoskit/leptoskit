@@ -482,7 +482,7 @@ impl Apps {
 			.await;
 		assert_eq!(sent.status(), StatusCode::NO_CONTENT);
 		let mail = self.notes_mailbox.latest_to(address).unwrap();
-		let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+		let code = mail.code().unwrap().to_owned();
 		let verified = browser
 			.post_json(
 				&self.notes,

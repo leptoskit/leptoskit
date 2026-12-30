@@ -197,6 +197,7 @@ impl Fake {
 			environment: spec.environment.clone(),
 			deployment: spec.deployment,
 			processes: spec.processes.iter().map(|p| p.name.clone()).collect(),
+			kept: Vec::new(),
 		})
 	}
 

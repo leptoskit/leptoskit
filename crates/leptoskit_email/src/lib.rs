@@ -3,7 +3,9 @@
 //! Responsive, cross-client transactional HTML email components (`Html`, `Head`, `Preview`,
 //! `Body`, `Container`, `Section`, `Row`, `Column`, `Heading`, `Text`, `Button`, `Link`,
 //! `Img`, `Markdown`, `Badge`, `Callout`) with pixel-based Tailwind utilities and automatic
-//! plain-text fallback rendering.
+//! plain-text fallback rendering, and the emails most apps send (a sign-in code or link, a
+//! welcome, an invitation, a security notice, a reminder, a receipt) laid out in a `Brand`
+//! you describe once.
 //!
 //! <!-- {/emailSummary} -->
 //!
@@ -53,15 +55,36 @@
 //! );
 //! ```
 
+pub mod brand;
+pub mod branded;
+pub mod check;
+mod clean;
+pub mod color;
 pub mod components;
 pub mod escape;
+pub mod gallery;
 pub mod markdown;
 pub mod node;
 pub mod render;
 pub mod style;
 pub mod tailwind;
+pub mod templates;
 pub mod text;
+pub mod web_url;
+pub mod wrap;
 
+pub use brand::Brand;
+pub use brand::BrandWords;
+pub use brand::Logo;
+pub use brand::Palette;
+pub use brand::Shape;
+pub use branded::BrandedEmail;
+pub use branded::Detail;
+pub use branded::Message;
+pub use check::Problem;
+pub use check::check;
+pub use color::Color;
+pub use color::NotAColor;
 pub use components::Badge;
 pub use components::Body;
 pub use components::Br;
@@ -91,8 +114,10 @@ pub use components::Span;
 pub use components::Strong;
 pub use components::Style;
 pub use components::Text;
+pub use components::ThemedImg;
 pub use components::WebFont;
 pub use components::code_block_numbered;
+pub use gallery::gallery;
 pub use node::Element;
 pub use node::ElementKind;
 pub use node::IntoNode;
@@ -100,6 +125,8 @@ pub use node::Node;
 pub use node::PlainTextMode;
 pub use render::DOCTYPE;
 pub use style::StyleMap;
+pub use web_url::NotAWebUrl;
+pub use web_url::WebUrl;
 
 /// Commonly used email components and render functions.
 pub mod prelude {
@@ -136,6 +163,7 @@ pub mod prelude {
 	pub use crate::Strong;
 	pub use crate::Style;
 	pub use crate::Text;
+	pub use crate::ThemedImg;
 	pub use crate::WebFont;
 	pub use crate::render;
 	pub use crate::render_html;

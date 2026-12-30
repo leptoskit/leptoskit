@@ -230,6 +230,15 @@ impl Auth {
 		&self.inner.app_name
 	}
 
+	/// What a notice's message calls the app: what the rest of that email
+	/// calls it.
+	pub(crate) fn name_in_emails(&self) -> &str {
+		self.inner
+			.email_renderer
+			.app_name()
+			.unwrap_or(&self.inner.app_name)
+	}
+
 	/// The site's origin, such as `https://myapp.com`, if one was set.
 	pub fn origin(&self) -> Option<&str> {
 		self.inner.origin.as_deref()
@@ -330,8 +339,20 @@ impl AuthBuilder {
 		self
 	}
 
-	/// Customizes the HTML and plain-text templates used for sign-in codes and
-	/// account security notices. Defaults to [`DefaultEmailRenderer`].
+	/// The app's look, for every email auth sends: its name, colours, logo
+	/// and footer. Emails then call the app by the brand's name.
+	///
+	/// ```ignore
+	/// let brand = Brand::new("Notes", Color::hex(0x3b5bdb));
+	/// let auth = Auth::from_config(&db, &config)?.email_brand(brand).build()?;
+	/// ```
+	pub fn email_brand(self, brand: leptoskit_email::Brand) -> Self {
+		self.email_renderer(crate::BrandedEmailRenderer::new(brand))
+	}
+
+	/// Writes the emails auth sends in the app's own words and layout.
+	/// Defaults to [`DefaultEmailRenderer`]. To change only how they look,
+	/// set [`AuthBuilder::email_brand`].
 	pub fn email_renderer(mut self, renderer: impl EmailRenderer) -> Self {
 		self.email_renderer = Some(Arc::new(renderer));
 		self

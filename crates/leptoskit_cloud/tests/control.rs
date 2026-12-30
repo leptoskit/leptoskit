@@ -144,6 +144,11 @@ async fn a_persons_picture_leaves_with_them() {
 }
 
 #[tokio::test]
+async fn a_deploy_offers_a_logo_only_where_there_is_none() {
+	pictures::a_deploy_offers_a_logo_only_where_there_is_none(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_transferred_project_keeps_running() {
 	transfers::a_transferred_project_keeps_running(&support::app().await).await;
 }
@@ -1164,4 +1169,80 @@ async fn changing_one_organisations_scale_limits_affects_environment_updates() {
 	.await
 	.expect(200);
 	update().await.expect(200);
+}
+
+#[tokio::test]
+async fn discovery_emits_etag_cache_control_and_304() {
+	let app = support::app().await;
+	let url = format!("{}{}", app.origin, leptoskit_cloud::server::DISCOVERY_PATH);
+	let client = reqwest::Client::new();
+
+	let first = client.get(&url).send().await.expect("discovery request");
+	assert_eq!(first.status(), 200);
+	let etag = first
+		.headers()
+		.get("etag")
+		.expect("ETag header")
+		.to_str()
+		.expect("ASCII ETag")
+		.to_owned();
+	assert_eq!(
+		first
+			.headers()
+			.get("cache-control")
+			.expect("Cache-Control header")
+			.to_str()
+			.expect("ASCII Cache-Control"),
+		"public, max-age=300"
+	);
+	let body = first.bytes().await.expect("discovery body");
+	let expected_digest = support::shipping::digest_of(&body);
+	let expected_hex = expected_digest
+		.strip_prefix("sha256:")
+		.expect("sha256 prefix");
+	assert_eq!(etag, format!("\"{expected_hex}\""));
+
+	let cached = client
+		.get(&url)
+		.header("if-none-match", &etag)
+		.send()
+		.await
+		.expect("conditional discovery request");
+	assert_eq!(cached.status(), 304);
+	assert_eq!(
+		cached
+			.headers()
+			.get("etag")
+			.expect("304 ETag")
+			.to_str()
+			.expect("ASCII"),
+		etag
+	);
+	assert_eq!(
+		cached
+			.headers()
+			.get("cache-control")
+			.expect("304 Cache-Control")
+			.to_str()
+			.expect("ASCII"),
+		"public, max-age=300"
+	);
+	assert!(cached.bytes().await.expect("304 body").is_empty());
+
+	let weak = client
+		.get(&url)
+		.header("if-none-match", format!("W/{etag}"))
+		.send()
+		.await
+		.expect("weak conditional discovery request");
+	assert_eq!(weak.status(), 304);
+
+	let stale = client
+		.get(&url)
+		.header("if-none-match", "\"00000000\"")
+		.send()
+		.await
+		.expect("mismatched conditional discovery request");
+	assert_eq!(stale.status(), 200);
+	assert_eq!(stale.bytes().await.expect("refreshed body"), body);
 }

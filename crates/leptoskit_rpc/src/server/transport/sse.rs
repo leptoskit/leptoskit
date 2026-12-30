@@ -95,6 +95,7 @@ pub(crate) async fn events<H: Host>(
 				frames: incoming,
 				out,
 				resume_floor,
+				row_patches: false,
 				caller,
 				address,
 			})
@@ -106,7 +107,8 @@ pub(crate) async fn events<H: Host>(
 		outgoing.poll_recv(cx).map(|outbound| {
 			outbound.map(|outbound| {
 				Ok::<Event, Infallible>(match outbound {
-					Outbound::Frame { text, version } => {
+					Outbound::Frame { frame, version } => {
+						let text = serde_json::to_string(frame.as_ref()).unwrap_or_default();
 						let event = Event::default().data(text);
 						match version {
 							Some(version) => event.id(version.to_string()),
