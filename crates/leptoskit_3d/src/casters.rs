@@ -65,17 +65,10 @@ impl CasterVolume {
 		Self::new([w + x, w - x, w + y, w - y, z, w - z])
 	}
 
-	/// The volume of a whole cascade: all that can shade any of its map. It has
-	/// no end toward the sun, because at 5° a palm 170 m away still shades the
-	/// ground.
-	pub fn sun(view_projection: &Mat4) -> Self {
-		let [x, y, z, w] = [0, 1, 2, 3].map(|row| view_projection.row(row));
-		Self::new([w + x, w - x, w + y, w - y, w - z])
-	}
-
 	/// The volume of what one view sees of a cascade: all that can shade the
 	/// slice of the view with these corners, and no more. It is the slice,
-	/// drawn out without end toward the sun.
+	/// drawn out without end toward the sun, because at 5° a palm 170 m away still
+	/// shades the ground.
 	///
 	/// The corners are bottom left, bottom right, top left, top right, at the
 	/// near end and then at the far one. The volume is `margin` metres wider all
@@ -203,11 +196,16 @@ impl CasterVolumes {
 		self.volumes.clear();
 	}
 
+	/// Adds the next map, for nothing yet.
+	pub fn add_map(&mut self) {
+		debug_assert!(self.maps < MAX_SHADOW_MAPS);
+		self.maps += 1;
+	}
+
 	/// Adds the next map, for what is in `volume`.
 	pub fn push(&mut self, volume: CasterVolume) {
-		debug_assert!(self.maps < MAX_SHADOW_MAPS);
-		self.volumes.push((self.maps, volume));
-		self.maps += 1;
+		self.add_map();
+		self.widen(volume);
 	}
 
 	/// Lets what is in `volume` cast into the last map too.
@@ -813,7 +811,14 @@ mod tests {
 			min: Vec3::new(x, y, z) - 0.5,
 			max: Vec3::new(x, y, z) + 0.5,
 		};
-		let (sun, spot) = (CasterVolume::sun(&map), CasterVolume::spot(&map));
+		let from_map = map.inverse();
+		let corners = std::array::from_fn(|index| {
+			let side = |bit: usize| if index & bit == 0 { -1.0 } else { 1.0 };
+			let end = if index < 4 { 0.0 } else { 1.0 };
+			from_map.transform_point3(Vec3::new(side(1), side(2), end))
+		});
+		let sun = CasterVolume::sun_on_slice(&corners, Vec3::Y, 0.0);
+		let spot = CasterVolume::spot(&map);
 		let far_up = at(0.0, 500.0, 0.0);
 		assert!(sun.holds(&far_up), "however far toward the sun");
 		assert!(!spot.holds(&far_up), "but not behind a lamp");

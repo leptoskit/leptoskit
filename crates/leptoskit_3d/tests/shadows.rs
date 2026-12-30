@@ -1452,6 +1452,20 @@ fn a_second_view_sees_the_same_shadows_and_light_past_the_maps() {
 	assert!(light(second, HEIGHT, past) > 0.95);
 }
 
+fn black_sky(gpu: &Gpu) -> wgpu::TextureView {
+	let sky = gpu.device().create_texture(&wgpu::TextureDescriptor {
+		label: Some("a black sky"),
+		size: wgpu::Extent3d::default(),
+		mip_level_count: 1,
+		sample_count: 1,
+		dimension: wgpu::TextureDimension::D2,
+		format: wgpu::TextureFormat::Rgba16Float,
+		usage: wgpu::TextureUsages::TEXTURE_BINDING,
+		view_formats: &[],
+	});
+	sky.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 /// Water draws the scene a second time, from under its surface. The maps must
 /// stay on the main camera, where the shadows of these posts are.
 #[test]
@@ -1473,17 +1487,7 @@ fn a_reflection_leaves_the_maps_on_the_main_camera() {
 	let camera = scene.camera;
 	scene.apply([Op::SetPostProcess(hdr), camera.op()]);
 
-	let sky = gpu.device().create_texture(&wgpu::TextureDescriptor {
-		label: Some("a black sky"),
-		size: wgpu::Extent3d::default(),
-		mip_level_count: 1,
-		sample_count: 1,
-		dimension: wgpu::TextureDimension::D2,
-		format: wgpu::TextureFormat::Rgba16Float,
-		usage: wgpu::TextureUsages::TEXTURE_BINDING,
-		view_formats: &[],
-	});
-	let mut water = Water::new(&sky.create_view(&wgpu::TextureViewDescriptor::default()));
+	let mut water = Water::new(&black_sky(gpu));
 	// Out of sight under the ground.
 	water.set_level(-50.0);
 
@@ -1533,6 +1537,48 @@ fn a_reflection_leaves_the_maps_on_the_main_camera() {
 }
 
 /// A lamp over (x, z) that lights the ground right under it.
+/// Counts what the maps draw, with the sun ahead: a post that shades the picture, and
+/// a wood behind the camera that shades nothing in sight.
+#[test]
+fn a_reflection_draws_no_shadow_of_what_is_far_behind() {
+	let Some(gpu) = gpu() else { return };
+	let drawn = |wood: bool| {
+		let mut scene = Scene::new(gpu, sun(30.0, 0.0), game_shadows());
+		scene.camera = Camera::new([0.0, 1.7, 0.0], [0.0, 1.0, -10.0]);
+		scene.add_block(Block::new([0.0, -8.0], 0.6, [0.0, 3.0]));
+
+		for step in 0..if wood { 30 } else { 0 } {
+			let at = [(step % 6 * 4 - 10) as f32, (step / 6 * 6 + 20) as f32];
+			scene.add_block(Block::new(at, 0.6, [0.0, 4.0]));
+		}
+
+		let hdr = PostProcessConfig {
+			hdr: true,
+			..PostProcessConfig::default()
+		};
+		scene.apply([
+			Op::SetPostProcess(hdr),
+			Op::SetShadows(scene.shadows),
+			scene.camera.op(),
+		]);
+		let sky = black_sky(gpu);
+		let mut water = Water::new(&sky);
+		water.set_level(-0.2);
+		let texture = scene.renderer.offscreen(WIDTH, HEIGHT).unwrap();
+		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let target = RenderTarget::new(&view, wgpu::TextureFormat::Rgba8Unorm, WIDTH, HEIGHT);
+		scene.renderer.advance(0.0);
+		scene
+			.renderer
+			.render_with_water(&target, &mut water)
+			.unwrap();
+		scene.renderer.stats().shadow_triangles
+	};
+	let alone = drawn(false);
+	assert!(alone > 0);
+	assert_eq!(drawn(true), alone);
+}
+
 fn lamp([x, z]: [f32; 2]) -> PunctualLight {
 	let (color, power, range) = ([1.0; 3], 20.0, 8.0);
 	PunctualLight::spot([x, 3.0, z], [0.0, -1.0, 0.0], color, power, range, 0.3, 0.4)

@@ -2733,13 +2733,10 @@ impl Renderer {
 	/// Plans this frame's shadow maps around its first view; none where the
 	/// scene or the device has no shadow maps.
 	fn plan_shadows(&mut self, views: &[ViewParams]) {
-		let view = &views[0];
 		let settings = &self.world.settings;
 		self.shadow_plan.update(
-			view.view,
-			view.projection,
-			views.len() == 1,
-			light_toward(&self.light(), &view.view.inverse()),
+			views,
+			light_toward(&self.light(), &views[0].view.inverse()),
 			&settings.punctual_lights,
 			&self.shadow_config,
 		);
