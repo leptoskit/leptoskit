@@ -436,6 +436,38 @@ LeptosKit Cloud manages both Wasm CodePush channels and full native desktop auto
 
 See [Code push and desktop auto-updates](05-code-push.md#native-desktop-auto-updater) for one-step setup, full configuration, and self-hosted alternatives.
 
+## Hosted CMS, official templates, and editorial tokens
+
+When an app declares `[cms]` in `leptoskit.toml`, LeptosKit Cloud connects it to the always-on multi-tenant CMS Hub so collaborative Canvist editing, scheduled Content Releases, and Streamable HTTP MCP (`POST /api/{org}/{project}/{env}/cms-mcp`) keep running even while hobby environments scale to zero:
+
+```sh
+# Launch an official blog, docs, changelog, landing, or portfolio site without compiling locally
+lk cloud launch --template blog --domain blog.example.com
+
+# Eject the official template into a customizable Rust workspace whenever you need custom code
+lk cloud eject blog
+
+# Mint least-privilege CMS tokens isolated from deploy, secrets, publish, and billing
+lk cloud token create content-bot --scope cms_draft
+lk cloud token create editorial-ci --scope cms_read --scope cms_publish
+```
+
+If an organization reaches its monthly spend cap, Cloud CMS pauses writes with `402 Payment Required` while public reads and `/export` stay online so live sites stay fast and content remains portable. See [Dynamic content and CMS](48-cms.md) for typed `#[derive(cms::Slots)]` enums, instant caching, and workflow gates.
+
+## Running your own LeptosKit Cloud (`lk cloud self-host`)
+
+To host your own LeptosKit Cloud instance (control plane, build workers, notifications hub, and CMS Hub) on Hetzner Cloud or bring-your-own Linux SSH machines, scaffold a validated `cloud-platform.toml` and inspect its ordered provisioning plan:
+
+```sh
+# Generate cloud-platform.toml for a single Hetzner box, multi-node growth cluster, or existing SSH host
+lk cloud self-host init --preset single-box --name my-cloud --domain cloud.example.com --apps-domain apps.example.com
+
+# Preview the ordered provisioning plan (OpenTofu -> bootstrap -> add-ons -> control plane & workers)
+lk cloud self-host up --config cloud-platform.toml --dry-run
+```
+
+Once your control plane is running, set `url = "https://cloud.example.com"` under `[cloud]` in any app's `leptoskit.toml` (or pass `--url` / `LEPTOSKIT_CLOUD_URL`) and use the exact same `lk cloud` and `lk deploy` workflow.
+
 ## Platform support
 
 LeptosKit Cloud hosts your Rust server, web bundle, database, backend APIs, and over-the-air update feeds; every leptoskit client platform connects to that live HTTPS endpoint:

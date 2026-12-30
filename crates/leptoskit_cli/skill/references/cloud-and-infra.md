@@ -182,26 +182,41 @@ lk cloud test disable -e production --cleanup --reason "Done"
 
 <!-- {/cloudLimits} -->
 
-## Track 2: Self-hosted infrastructure (`lk infra`)
+## Track 2: Self-hosted LeptosKit Cloud (`lk cloud self-host`)
+
+Run your own LeptosKit Cloud instance (control plane, build workers, notifications hub, and CMS Hub) on Hetzner Cloud or bring-your-own Linux SSH machines so you can deploy all of your projects to your own cloud:
+
+```bash
+lk cloud self-host init --preset single-box --name my-cloud --domain cloud.example.com --apps-domain apps.example.com
+lk cloud self-host up --config cloud-platform.toml --dry-run
+```
+
+- Presets: `single-box` (single Hetzner Cloud box), `growth` (multi-node Hetzner cluster), `existing-ssh` (existing Ubuntu 24.04 x86-64 host with `provider = "existing"`).
+- Point any app at your self-hosted control plane by setting `[cloud] url = "https://cloud.example.com"` (or `--url` / `LEPTOSKIT_CLOUD_URL`).
+
+## Track 3: One-off self-hosted infrastructure (`lk infra`)
 
 Use `lk infra` when deploying onto your own Hetzner, DigitalOcean, or Linux servers with OpenTofu + Kamal + encrypted Restic backups (`infra.mode = "graph"` is experimental):
 
 ```bash
-lk infra generate                   # generate OpenTofu (.tofu) & Kamal configs from leptoskit.toml
-lk infra plan                       # review infrastructure changes before applying
-lk infra apply                      # provision VMs, network, tunnels, and volumes
-lk deploy                           # build & roll out container via Kamal
-lk infra backup                     # trigger encrypted Restic backup
-lk infra plugins                    # inspect versioned built-in infra capability catalog
+lk infra init --provider hetzner --domain app.example.com --plugins cms,apm,cache   # generates validated [infra] + optional [cms] without storing secrets
+lk infra up --dry-run                                                              # prints ordered generate -> plan -> apply -> deploy workflow (preserves saved-plan checks)
+lk infra generate                                                                  # generate OpenTofu (.tofu) & Kamal configs from leptoskit.toml
+lk infra plan                                                                      # review infrastructure changes before applying
+lk infra apply                                                                     # provision VMs, network, tunnels, and volumes
+lk deploy                                                                          # build & roll out container via Kamal
+lk infra backup                                                                    # trigger encrypted Restic backup
+lk infra plugins                                                                   # inspect versioned built-in infra capability catalog
 ```
 
 ### Rules for working with `lk infra`
 
 - Keep custom Terraform/OpenTofu resources in sibling `.tofu` files next to generated ones; never overwrite edited generated files silently. Always run `lk infra plan` before `lk infra apply`, and preserve remote-state locks and protected data resources.
 - `lk infra generate` and `lk generate deploy` build container images from the workspace context—replace external `--sdk-path` dependencies with published crates before generating container builds.
-- **Embedded APM (`[infra.plugins.apm]`):** Enable `apm` + `server` features, install the browser module only after consent using allowlisted route templates, and inspect live JSON metrics with `lk infra apm`. Never put raw URLs, SQL, request bodies, exception text, or user IDs into metric labels; keep the APM read key strictly server-side.
+- **Always generate `[infra]` via `lk infra init`:** never hand-write partial `[infra]` tables or invent `[infra] provider = ...`, `[infra.plugins.cms]`, or `[infra.plugins.cache]` (every table uses `deny_unknown_fields`). `lk infra init --provider hetzner --domain app.example.com --plugins cms,apm,cache` writes the validated `[infra]` (`compute = "hetzner"`), `[infra.services]` (`cache = true`), `[infra.plugins.apm]` (`version = 1`, `environment = "production"`, NOT `enabled = true`), and top-level `[cms]` blocks automatically.
+- **Embedded APM (`[infra.plugins.apm]`):** Uses `version = 1` and `environment = "production"` (NOT `enabled = true`). Enable `apm` + `server` features, install the browser module only after consent using allowlisted route templates, and inspect live JSON metrics with `lk infra apm`. Never put raw URLs, SQL, request bodies, exception text, or user IDs into metric labels; keep the APM read key strictly server-side.
 
-## Track 3: Standalone deployment files (`lk generate deploy`)
+## Standalone deployment files (`lk generate deploy`)
 
 Generate editable Dockerfiles and manifests for Fly, Docker Compose, or Kubernetes (`--split-roles` separates web, live, worker, and capture Deployments on Postgres):
 
@@ -217,4 +232,9 @@ Scaffold `[verify]` with `lk verify init`, audit source safety with `lk verify a
 
 ## Dynamic content, blogs & CMS (`[cms]`)
 
-When a Cloud or self-hosted deployment needs editable pages/sections (Privacy Policy, Terms, About Us, banners, swappable images) or an attached blog (`/blog` or `blog.<domain>` via `[cms.sites.blog]`) updated without code deploys, configure `[cms]` in `leptoskit.toml` and use typed `#[derive(cms::Slots)]` enums (never raw magic strings). See [cms-and-content.md](cms-and-content.md) (`lk skill show cms-and-content`) for complete `[cms]` schemas, Rust patterns, and the four pre-deploy `lk lint` CMS checks.
+When a Cloud or self-hosted deployment needs editable pages/sections (Privacy Policy, Terms, About Us, banners, swappable images), composable drag-and-drop zones (`#[derive(cms::Block)]`), or an attached/standalone blog (`lk cloud launch --template blog --domain blog.example.com`, `lk cloud eject blog`, or `[cms.sites.blog]`):
+
+- Configure `[cms]` in `leptoskit.toml` (`mode = "auto"` works across Managed Cloud, Self-Hosted Cloud, `lk infra`, and `lk dev`) and use typed `#[derive(cms::Slots)]` enums (never raw magic strings).
+- Mint least-privilege CMS tokens with snake_case scopes: `lk cloud token create content-bot --scope cms_draft` (supported CMS scopes: `cms_read`, `cms_draft`, `cms_publish`; isolated from `deploy`, `secrets`, `publish`, and `billing`).
+- Hosted Cloud CMS exposes Streamable HTTP MCP `2026-07-28` at `POST /api/{org}/{project}/{env}/cms-mcp` and pauses writes (`402 Payment Required`) on spend-cap exhaustion while keeping public reads and `/export` live.
+- See [cms-and-content.md](cms-and-content.md) (`lk skill show cms-and-content`) for complete `[cms]` schemas, Rust patterns, all 21 `lk cms` subcommands, all 12 local MCP tools, and the four pre-deploy `lk lint` CMS checks.

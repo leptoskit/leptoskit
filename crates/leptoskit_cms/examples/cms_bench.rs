@@ -10,9 +10,15 @@
 //! - 50-slot + Canvist `RichTextView` + `DelayedLoading` page assembly & style
 //!   resolution latency;
 //! - 64-way singleflight stampede coalescing;
+//! - Canvist CRDT `CollabRoom` concurrent 2-editor + AI-agent merge convergence;
+//! - `CmsSearchIndex` TF-IDF search over 200 published entries;
+//! - `ReleaseManager` atomic 20-entry Content Release publish + rollback;
+//! - Canvist `CanvasArtboard` `1200×630` `OpenGraph` PNG + XML-safe SVG rendering;
 //! - Hard correctness gate (`0` failures required): zero SWR terrible-network
 //!   blocking, zero `LiveOnly` stale leaks (L0, L1, offline, poisoned wire),
-//!   singleflight `fetch_count == 1`, and zero XSS URLs surviving `RichTextView`.
+//!   singleflight `fetch_count == 1`, zero XSS URLs surviving `RichTextView`,
+//!   CRDT convergence + `DecodeLimits` rejection, atomic release rollback
+//!   fidelity, search hit accuracy, and valid PNG magic / escaped SVG.
 //!
 //! Run with:
 //! `cargo run --quiet --release -p leptoskit_cms --example cms_bench`
@@ -22,10 +28,15 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
 
+use leptoskit_canvist::CanvasArtboard;
+use leptoskit_canvist::CollabDelta;
+use leptoskit_canvist::CollabRoom;
+use leptoskit_canvist::DecodeLimits;
 use leptoskit_cms as cms;
 use leptoskit_cms::Actor;
 use leptoskit_cms::CachedEntry;
 use leptoskit_cms::CmsClient;
+use leptoskit_cms::CmsSearchIndex;
 use leptoskit_cms::CmsSlotKey as _;
 use leptoskit_cms::CmsSnapshotEnvelope;
 use leptoskit_cms::FreshnessPolicy;
@@ -33,6 +44,8 @@ use leptoskit_cms::InstantRead;
 use leptoskit_cms::LiveRead;
 use leptoskit_cms::MediaRef;
 use leptoskit_cms::MemoryCmsOrigin;
+use leptoskit_cms::ReleaseChange;
+use leptoskit_cms::ReleaseManager;
 use leptoskit_cms::RichBlock;
 use leptoskit_cms::RichText;
 use leptoskit_cms::SimulatedNetworkOrigin;
@@ -57,6 +70,10 @@ const SINGLEFLIGHT_READERS: usize = 64;
 const SINGLEFLIGHT_ORIGIN_DELAY_MS: u64 = 25;
 const TERRIBLE_NETWORK_RTT_MS: u64 = 2_000;
 const SWR_INSTANT_BUDGET_MS: f64 = 5.0;
+const CRDT_DELTA_COUNT: usize = 100;
+const SEARCH_QUERIES: usize = 100;
+const RELEASE_SLOTS: usize = 20;
+const OG_RENDER_ITERS: usize = 5;
 const MS_PER_SEC: f64 = 1_000.0;
 const BASE_UNIX_MS: u64 = 1_750_000_000_000;
 
@@ -459,14 +476,30 @@ async fn bench_terrible_net_swr_live_only_and_singleflight(metrics: &mut Metrics
 	}
 
 	// 64-way singleflight stampede coalescing check over a 25 ms origin.
-	net.set_offline(false);
-	net.set_latency_ms(SINGLEFLIGHT_ORIGIN_DELAY_MS);
-	net.reset_fetch_count();
+	// Uses a fresh origin/client so the background BlogHero SWR revalidation
+	// spawned earlier under 2,000 ms latency cannot race with fetch_count == 1.
+	let sf_memory = MemoryCmsOrigin::new();
+	sf_memory.set_clock_ms(BASE_UNIX_MS);
+	sf_memory
+		.publish(
+			BenchSlots::StampedeBanner.key(),
+			"en",
+			SlotValue::Text("Stampede Banner".to_owned()),
+			Actor::System,
+			None,
+		)
+		.expect("publish stampede banner");
+	let sf_net = Arc::new(SimulatedNetworkOrigin::new(
+		sf_memory,
+		SINGLEFLIGHT_ORIGIN_DELAY_MS,
+	));
+	let sf_client = CmsClient::new(Arc::clone(&sf_net), CmsCacheConfig::default());
+	sf_client.set_clock_ms(BASE_UNIX_MS);
 
 	let sf_start = Instant::now();
 	let mut handles = Vec::with_capacity(SINGLEFLIGHT_READERS);
 	for _ in 0..SINGLEFLIGHT_READERS {
-		let c = client.clone();
+		let c = sf_client.clone();
 		handles.push(tokio::spawn(async move {
 			c.read_slot_live(BenchSlots::StampedeBanner, "en").await
 		}));
@@ -477,7 +510,7 @@ async fn bench_terrible_net_swr_live_only_and_singleflight(metrics: &mut Metrics
 		}
 	}
 	let sf_ms = elapsed_ms(sf_start);
-	if net.fetch_count() != 1 {
+	if sf_net.fetch_count() != 1 {
 		gate_failures += 1;
 	}
 
@@ -493,6 +526,248 @@ async fn bench_terrible_net_swr_live_only_and_singleflight(metrics: &mut Metrics
 	gate_failures
 }
 
+fn bench_crdt_collab_merge(metrics: &mut MetricsMap) -> u64 {
+	let mut gate_failures = 0u64;
+	let limits = DecodeLimits::relay_default();
+
+	let mut alice = CollabRoom::new("entry:privacy-policy:en");
+	let mut bob = CollabRoom::new("entry:privacy-policy:en");
+	let mut agent = CollabRoom::new("entry:privacy-policy:en");
+
+	let start = Instant::now();
+	let mut wire_deltas = Vec::with_capacity(CRDT_DELTA_COUNT);
+	for idx in 0..CRDT_DELTA_COUNT {
+		let delta = match idx % 3 {
+			0 => alice
+				.upsert_block(
+					"person:alice",
+					format!("blk-a-{idx}"),
+					"paragraph",
+					format!("Alice section {idx}: transparent data handling."),
+					(idx as u64) * 10,
+				)
+				.expect("alice upsert"),
+			1 => bob
+				.upsert_block(
+					"person:bob",
+					format!("blk-b-{idx}"),
+					"paragraph",
+					format!("Bob clause {idx}: retention schedule and user export."),
+					(idx as u64) * 10 + 1,
+				)
+				.expect("bob upsert"),
+			_ => agent
+				.upsert_block(
+					"token:cms_draft_bot",
+					format!("blk-ai-{idx}"),
+					"paragraph",
+					format!("Agent summary {idx}: plain-language policy update."),
+					(idx as u64) * 10 + 2,
+				)
+				.expect("agent upsert"),
+		};
+		wire_deltas.push(delta.to_bytes(limits).expect("encode CVDL"));
+	}
+
+	// Deliver deltas in different orders to verify commutativity and idempotency.
+	for bytes in &wire_deltas {
+		let decoded = CollabDelta::from_bytes(bytes, limits).expect("decode CVDL");
+		alice.apply_delta(&decoded).expect("alice apply");
+		bob.apply_delta(&decoded).expect("bob apply");
+	}
+	for bytes in wire_deltas.iter().rev() {
+		let decoded = CollabDelta::from_bytes(bytes, limits).expect("decode CVDL rev");
+		agent.apply_delta(&decoded).expect("agent apply");
+	}
+	let crdt_ms = elapsed_ms(start);
+
+	push_metric(
+		metrics,
+		"cms.collab_crdt_merge_100.ms",
+		"ms",
+		"latency",
+		"Canvist CRDT 3-peer merge + CVDL codec (100 deltas)",
+		crdt_ms,
+	);
+
+	// Convergence gate: all three peers must produce byte-identical live blocks.
+	let alice_blocks = alice.live_blocks();
+	if alice_blocks.len() != CRDT_DELTA_COUNT
+		|| alice_blocks != bob.live_blocks()
+		|| alice_blocks != agent.live_blocks()
+	{
+		gate_failures += 1;
+	}
+
+	// DecodeLimits gate: oversized payloads must be rejected cleanly.
+	let oversized = vec![b'x'; limits.max_delta_bytes + 64];
+	if CollabDelta::from_bytes(&oversized, limits).is_ok() {
+		gate_failures += 1;
+	}
+
+	gate_failures
+}
+
+fn bench_search_releases_and_og_cards(metrics: &mut MetricsMap) -> u64 {
+	let mut gate_failures = 0u64;
+
+	// 1. TF-IDF full-text search across 200 published entries.
+	let origin = MemoryCmsOrigin::new();
+	origin.set_clock_ms(BASE_UNIX_MS);
+	for idx in 0..SNAPSHOT_SLOTS {
+		let body = if idx == 42 {
+			"# Instant Zero-Stale Pricing & Canvist Collaboration\nLeptosKit CMS renders sub-millisecond cached pages with live-only pricing slots."
+		} else {
+			"# Editorial Release Note\nPublish blog posts, changelogs, and legal pages without a code deploy."
+		};
+		origin
+			.publish(
+				format!("posts.article-{idx:03}"),
+				"en",
+				SlotValue::RichText(RichText::from_markdown(body)),
+				Actor::System,
+				None,
+			)
+			.expect("publish article");
+	}
+
+	let start = Instant::now();
+	let index = CmsSearchIndex::from_entries(&origin.list_published());
+	let mut top_key = String::new();
+	for _ in 0..SEARCH_QUERIES {
+		let hits = black_box(index.search("canvist pricing live", Some("en"), Some("posts."), 10));
+		if let Some(first) = hits.first() {
+			top_key.clone_from(&first.key);
+		}
+	}
+	let search_ms = elapsed_ms(start);
+
+	push_metric(
+		metrics,
+		"cms.search_tfidf_200.ms",
+		"ms",
+		"latency",
+		"TF-IDF search index build + 100 queries (200 entries)",
+		search_ms,
+	);
+	if top_key != "posts.article-042" {
+		gate_failures += 1;
+	}
+
+	// 2. Atomic 20-entry Content Release publish + idempotency + atomic rollback.
+	let rel_origin = MemoryCmsOrigin::new();
+	rel_origin.set_clock_ms(BASE_UNIX_MS);
+	for idx in 0..RELEASE_SLOTS {
+		rel_origin
+			.publish(
+				format!("launch.slot.{idx:02}"),
+				"en",
+				SlotValue::Text(format!("v1-{idx:02}")),
+				Actor::System,
+				None,
+			)
+			.expect("seed v1");
+	}
+
+	let start = Instant::now();
+	let releases = ReleaseManager::new();
+	releases
+		.create_release("q2-launch", "Q2 Coordinated Launch")
+		.expect("create release");
+	for idx in 0..RELEASE_SLOTS {
+		releases
+			.add_change(
+				"q2-launch",
+				ReleaseChange {
+					key: format!("launch.slot.{idx:02}"),
+					locale: "en".to_owned(),
+					value: SlotValue::Text(format!("v2-{idx:02}")),
+					note: None,
+				},
+			)
+			.expect("stage release change");
+	}
+	let published = releases
+		.publish_release(
+			&rel_origin,
+			"q2-launch",
+			&Actor::System,
+			BASE_UNIX_MS + 1_000,
+		)
+		.expect("publish release");
+	let idempotent = releases
+		.publish_release(
+			&rel_origin,
+			"q2-launch",
+			&Actor::System,
+			BASE_UNIX_MS + 2_000,
+		)
+		.expect("idempotent re-publish");
+	let reverted = releases
+		.rollback_release(&rel_origin, "q2-launch", &Actor::System)
+		.expect("rollback release");
+	let release_ms = elapsed_ms(start);
+
+	push_metric(
+		metrics,
+		"cms.release_atomic_publish_rollback.ms",
+		"ms",
+		"duration",
+		"Atomic 20-entry Content Release publish + rollback",
+		release_ms,
+	);
+	let restored_v1 = rel_origin
+		.list_published()
+		.iter()
+		.all(|entry| matches!(&entry.value, SlotValue::Text(text) if text.starts_with("v1-")));
+	if published.len() != RELEASE_SLOTS
+		|| !idempotent.is_empty()
+		|| reverted != RELEASE_SLOTS
+		|| !restored_v1
+	{
+		gate_failures += 1;
+	}
+
+	// 3. Canvist 1200x630 OpenGraph PNG + XML-escaped SVG card rendering.
+	let artboard = CanvasArtboard::og_card_template("Acme Blog", "#0f172a", "#2563eb");
+	let mut bindings = BTreeMap::new();
+	bindings.insert(
+		"post.title".to_owned(),
+		"Zero-Deploy CMS & <script>Escaping</script>".to_owned(),
+	);
+	bindings.insert(
+		"post.excerpt".to_owned(),
+		"Instant SWR caching, Canvist CRDT editing, and MCP automation.".to_owned(),
+	);
+	bindings.insert("post.author".to_owned(), "Editorial Team".to_owned());
+	bindings.insert("site.domain".to_owned(), "blog.acme.com".to_owned());
+
+	let start = Instant::now();
+	let mut last_png = Vec::new();
+	let mut last_svg = String::new();
+	for _ in 0..OG_RENDER_ITERS {
+		last_svg = black_box(artboard.render_svg(&bindings));
+		last_png = black_box(artboard.render_og_png(1200, 630));
+	}
+	let og_ms = elapsed_ms(start) / (OG_RENDER_ITERS as f64);
+
+	push_metric(
+		metrics,
+		"cms.og_card_render_png.ms",
+		"ms",
+		"duration",
+		"Canvist 1200x630 OpenGraph PNG + SVG render (per card)",
+		og_ms,
+	);
+	let valid_png = last_png.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+	let safe_svg = !last_svg.contains("<script>") && last_svg.contains("&lt;script&gt;");
+	if !valid_png || !safe_svg {
+		gate_failures += 1;
+	}
+
+	gate_failures
+}
+
 fn main() {
 	let runtime = tokio::runtime::Builder::new_multi_thread()
 		.worker_threads(2)
@@ -501,20 +776,27 @@ fn main() {
 		.expect("tokio runtime");
 
 	let mut metrics = MetricsMap::new();
-	let mut gate_failures = 0u64;
 
-	gate_failures += bench_l0_lookup_and_snapshot(&mut metrics);
-	gate_failures += bench_page_assembly_and_xss_gate(&mut metrics);
-	gate_failures += runtime.block_on(bench_terrible_net_swr_live_only_and_singleflight(
+	let g_l0 = bench_l0_lookup_and_snapshot(&mut metrics);
+	let g_page = bench_page_assembly_and_xss_gate(&mut metrics);
+	let g_net = runtime.block_on(bench_terrible_net_swr_live_only_and_singleflight(
 		&mut metrics,
 	));
+	let g_crdt = bench_crdt_collab_merge(&mut metrics);
+	let g_ext = bench_search_releases_and_og_cards(&mut metrics);
+	let gate_failures = g_l0 + g_page + g_net + g_crdt + g_ext;
+	if gate_failures > 0 {
+		eprintln!(
+			"cms_bench gate failures: l0={g_l0}, page={g_page}, net={g_net}, crdt={g_crdt}, ext={g_ext}"
+		);
+	}
 
 	push_metric(
 		&mut metrics,
 		"cms.instant_swr_and_live_only.gate",
 		"count",
 		"gate",
-		"CMS instant-SWR, zero-stale LiveOnly, singleflight, and XSS gate failures",
+		"CMS instant-SWR, LiveOnly, CRDT, search, release, OG, and XSS gate failures",
 		gate_failures as f64,
 	);
 

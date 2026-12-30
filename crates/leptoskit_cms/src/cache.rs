@@ -25,7 +25,7 @@ use leptoskit_wire::Compression;
 use leptoskit_wire::Options as WireOptions;
 use serde::Deserialize;
 use serde::Serialize;
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 use crate::freshness::CacheDecision;
 use crate::freshness::FreshnessPolicy;
@@ -253,7 +253,7 @@ pub struct CmsClient<O: CmsOrigin + 'static> {
 	config: CmsCacheConfig,
 	l0: Arc<RwLock<HashMap<CacheKey, Arc<CachedEntry>>>>,
 	l1: Option<Arc<dyn SnapshotStore>>,
-	inflight: Arc<Mutex<HashMap<CacheKey, Arc<Notify>>>>,
+	inflight: Arc<Mutex<HashMap<CacheKey, watch::Receiver<bool>>>>,
 	stats: Arc<AtomicStats>,
 	clock_override_ms: Arc<AtomicU64>,
 }
@@ -589,28 +589,47 @@ impl<O: CmsOrigin + 'static> CmsClient<O> {
 		locale: &str,
 		policy: FreshnessPolicy,
 	) -> LiveRead {
-		let cache_key = (key.to_owned(), locale.to_owned());
+		struct InflightGuard {
+			inflight: Arc<Mutex<HashMap<CacheKey, watch::Receiver<bool>>>>,
+			key: CacheKey,
+			tx: watch::Sender<bool>,
+		}
+
+		impl Drop for InflightGuard {
+			fn drop(&mut self) {
+				if let Ok(mut map) = self.inflight.lock() {
+					map.remove(&self.key);
+				}
+				let _ = self.tx.send(true);
+			}
+		}
 
 		enum FlightRole {
-			Leader(Arc<Notify>),
-			Waiter(Arc<Notify>),
+			Leader(InflightGuard),
+			Waiter(watch::Receiver<bool>),
 		}
+
+		let cache_key = (key.to_owned(), locale.to_owned());
 
 		let role = {
 			let mut map = self.inflight.lock().expect("inflight lock");
 			if let Some(existing) = map.get(&cache_key) {
-				FlightRole::Waiter(Arc::clone(existing))
+				FlightRole::Waiter(existing.clone())
 			} else {
-				let notify = Arc::new(Notify::new());
-				map.insert(cache_key.clone(), Arc::clone(&notify));
-				FlightRole::Leader(notify)
+				let (tx, rx) = watch::channel(false);
+				map.insert(cache_key.clone(), rx);
+				FlightRole::Leader(InflightGuard {
+					inflight: Arc::clone(&self.inflight),
+					key: cache_key.clone(),
+					tx,
+				})
 			}
 		};
 
-		let leader = match role {
-			FlightRole::Waiter(notify) => {
+		let _leader_guard = match role {
+			FlightRole::Waiter(mut rx) => {
 				self.stats.coalesced_waiters.fetch_add(1, Ordering::Relaxed);
-				notify.notified().await;
+				let _ = rx.wait_for(|&done| done).await;
 				let after = self
 					.l0
 					.read()
@@ -622,7 +641,7 @@ impl<O: CmsOrigin + 'static> CmsClient<O> {
 					None => LiveRead::NotFound,
 				};
 			}
-			FlightRole::Leader(notify) => notify,
+			FlightRole::Leader(guard) => guard,
 		};
 
 		let existing_entry = self
@@ -636,7 +655,7 @@ impl<O: CmsOrigin + 'static> CmsClient<O> {
 		self.stats.origin_fetches.fetch_add(1, Ordering::Relaxed);
 		let fetch_res = self.origin.fetch_published(key, locale, etag).await;
 
-		let outcome = match fetch_res {
+		match fetch_res {
 			Ok(OriginFetch::Value(entry)) => {
 				let cached = Arc::new(CachedEntry {
 					entry: *entry,
@@ -673,15 +692,7 @@ impl<O: CmsOrigin + 'static> CmsClient<O> {
 				LiveRead::NotFound
 			}
 			Err(err) => LiveRead::Unavailable(err.to_string()),
-		};
-
-		// Remove in-flight guard and wake all coalesced waiters.
-		self.inflight
-			.lock()
-			.expect("inflight lock")
-			.remove(&cache_key);
-		leader.notify_waiters();
-		outcome
+		}
 	}
 
 	/// Pre-warms a list of typed slots (e.g. during SSR or route prefetch).
