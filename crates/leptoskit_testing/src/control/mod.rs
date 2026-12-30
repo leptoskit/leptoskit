@@ -30,6 +30,7 @@ mod mac;
 mod mouse;
 mod refs;
 pub mod remote;
+mod save_panel;
 mod scroll;
 pub mod snapshot;
 mod tools;
@@ -75,6 +76,9 @@ pub const DEFAULT_APPIUM_ENDPOINT: &str = "http://127.0.0.1:4723";
 
 /// The environment variable overriding the Appium endpoint.
 pub const APPIUM_ENDPOINT_VARIABLE: &str = "LEPTOSKIT_APPIUM_ENDPOINT";
+
+/// How often one [`Step::PressKey`] presses its key at most.
+pub const MAX_PRESSES: u32 = 200;
 
 /// Maximum duration accepted by [`Step::Wait`].
 pub const MAX_WAIT_MILLISECONDS: u64 = 60_000;
@@ -176,6 +180,11 @@ impl TargetKind {
 	/// Whether the kind names a device `simctl` or `adb` can reach directly.
 	fn is_mobile(self) -> bool {
 		matches!(self, Self::IosSimulator | Self::IosDevice | Self::Android)
+	}
+
+	/// Whether the kind is a computer, which shows several apps at once.
+	fn is_desktop(self) -> bool {
+		matches!(self, Self::Macos | Self::Windows | Self::Linux)
 	}
 
 	/// Snake-case wire name for this target kind.
@@ -376,6 +385,10 @@ pub enum Step {
 		/// phones also their buttons: `home`, and on Android `back`,
 		/// `recents`, `volume_up`, and `volume_down`.
 		key: String,
+		/// How often to press it, once when unset: `shift+right` 6 times
+		/// selects a word of six letters.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		times: Option<u32>,
 	},
 	/// Press an element and keep holding it: a long press. On a Mac, a right
 	/// click, unless it says how long to hold.
@@ -385,6 +398,12 @@ pub enum Step {
 		/// How long to hold it; 600 milliseconds when unset.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		duration_ms: Option<u64>,
+	},
+	/// Tap an element twice in a row: a double click on a Mac or a web page,
+	/// which opens a file or selects a word.
+	DoubleTap {
+		/// What to tap.
+		locator: Locator,
 	},
 	/// Scroll the page to show more of it.
 	Scroll {
@@ -615,6 +634,13 @@ pub enum Step {
 		/// Vertical offset from the top edge.
 		y: i64,
 	},
+	/// Tap a viewport point twice in a row, as to zoom in on a map.
+	DoubleTapPoint {
+		/// Horizontal offset from the left edge.
+		x: i64,
+		/// Vertical offset from the top edge.
+		y: i64,
+	},
 	/// Hold a viewport point. 600 milliseconds when unset, past a 500
 	/// millisecond long press; on a Mac, a right click when unset.
 	LongPress {
@@ -726,6 +752,33 @@ impl Step {
 		)
 	}
 
+	/// Refuses what no device could do, before the first step runs.
+	fn check(&self) -> Result<(), Error> {
+		match self {
+			Self::PressKey {
+				times: Some(times), ..
+			} if !(1..=MAX_PRESSES).contains(times) => Err(Error::Configuration(format!(
+				"a key is pressed once up to {MAX_PRESSES} times in one step"
+			))),
+			Self::Wait { milliseconds } if *milliseconds > MAX_WAIT_MILLISECONDS => {
+				Err(Error::Configuration(format!(
+					"wait cannot exceed {MAX_WAIT_MILLISECONDS} milliseconds"
+				)))
+			}
+			Self::ExpectVisible {
+				locator: Locator::Ref(_),
+			}
+			| Self::ExpectAbsent {
+				locator: Locator::Ref(_),
+			}
+			| Self::ExpectText {
+				locator: Locator::Ref(_),
+				..
+			} => Err(refs::expectation_error()),
+			_ => Ok(()),
+		}
+	}
+
 	/// The step that does the same on an Android device through `adb`, for a
 	/// step that otherwise goes through a driver.
 	fn without_driver(&self) -> Option<Self> {
@@ -782,6 +835,7 @@ impl Step {
 			Self::TypeText { .. } => "type_text",
 			Self::PressKey { .. } => "press_key",
 			Self::Hold { .. } => "hold",
+			Self::DoubleTap { .. } => "double_tap",
 			Self::Scroll { .. } => "scroll",
 			Self::ScrollTo { .. } => "scroll_to",
 			Self::Back => "back",
@@ -815,6 +869,7 @@ impl Step {
 			Self::DeviceKey { .. } => "device_key",
 			Self::Logs { .. } => "logs",
 			Self::TapPoint { .. } => "tap_point",
+			Self::DoubleTapPoint { .. } => "double_tap_point",
 			Self::LongPress { .. } => "long_press",
 			Self::Pan { .. } => "pan",
 			Self::Pinch { .. } => "pinch",
@@ -931,29 +986,7 @@ impl Document {
 			}
 		}
 
-		for step in &self.steps {
-			match step {
-				Step::Wait { milliseconds } if *milliseconds > MAX_WAIT_MILLISECONDS => {
-					return Err(Error::Configuration(format!(
-						"wait cannot exceed {MAX_WAIT_MILLISECONDS} milliseconds"
-					)));
-				}
-
-				Step::ExpectVisible {
-					locator: Locator::Ref(_),
-				}
-				| Step::ExpectAbsent {
-					locator: Locator::Ref(_),
-				}
-				| Step::ExpectText {
-					locator: Locator::Ref(_),
-					..
-				} => return Err(refs::expectation_error()),
-				_ => {}
-			}
-		}
-
-		Ok(())
+		self.steps.iter().try_for_each(Step::check)
 	}
 }
 
@@ -1037,6 +1070,11 @@ pub trait ControlDriver {
 	/// Taps one viewport point.
 	fn tap_at(&self, x: i64, y: i64) -> Result<(), Error> {
 		self.perform_actions(&gestures::tap_actions(x, y)?)
+	}
+
+	/// Taps one viewport point twice in a row. Pages listen to a mouse for it.
+	fn double_tap_at(&self, x: i64, y: i64) -> Result<(), Error> {
+		self.perform_actions(&gestures::double_tap_actions("mouse", Point { x, y })?)
 	}
 
 	/// Holds one viewport point.
@@ -1226,6 +1264,10 @@ pub fn run_with_remotes(document: &Document, remotes: &[remote::Remote]) -> Outc
 	}
 
 	let artifacts = context.artifacts.clone();
+	outcome
+		.target
+		.application
+		.clone_from(&context.target.application);
 
 	if let Err(error) = context.close(failure.as_ref()) {
 		eprintln!("closing the session also failed: {error:#}");
@@ -1241,6 +1283,9 @@ pub fn run_with_remotes(document: &Document, remotes: &[remote::Remote]) -> Outc
 /// driver session, any SSH Appium port forward, and this run's artifacts.
 struct ExecutionContext {
 	target: Target,
+	/// Whether the document names no app, so that the steps are for the one that
+	/// was used last.
+	follows_app: bool,
 	remote: Option<remote::Remote>,
 	artifacts: PathBuf,
 	driver: Option<Box<dyn ControlDriver>>,
@@ -1251,6 +1296,8 @@ struct ExecutionContext {
 	motion: Option<refs::Motion>,
 	/// The screen as it was last read.
 	seen: Option<refs::Seen>,
+	/// Whether an element was clicked since the last snapshot.
+	clicked: bool,
 	/// Where on it web pages were.
 	pages: Vec<snapshot::Bounds>,
 }
@@ -1288,6 +1335,7 @@ impl ExecutionContext {
 
 		Ok(Self {
 			target: target.clone(),
+			follows_app: target.application.is_none(),
 			remote: resolved_remote,
 			artifacts,
 			driver: None,
@@ -1295,6 +1343,7 @@ impl ExecutionContext {
 			refs: None,
 			motion: None,
 			seen: None,
+			clicked: false,
 			pages: Vec::new(),
 		})
 	}
@@ -1318,13 +1367,16 @@ impl ExecutionContext {
 
 		match step {
 			Step::Tap { locator } => self.tap(locator),
+			Step::DoubleTap { locator } => self.double_tap(locator),
 			Step::EnterText { locator, text } => self.enter_text(locator, text),
 			Step::Hold {
 				locator,
 				duration_ms,
 			} => self.hold(locator, *duration_ms),
 			Step::TypeText { text } => self.type_text(text).map(|()| StepValue::default()),
-			Step::PressKey { key } => self.press_key(key).map(|()| StepValue::default()),
+			Step::PressKey { key, times } => (0..times.unwrap_or(1))
+				.try_for_each(|_| self.press_key(key))
+				.map(|()| StepValue::default()),
 			Step::Scroll {
 				direction,
 				within,
@@ -1396,14 +1448,7 @@ impl ExecutionContext {
 				.driver()?
 				.dismiss_alert()
 				.map(|()| StepValue::default()),
-			Step::Screenshot { label } => {
-				let (bytes, place) = self.picture()?;
-				let path = self.save_png(index, label, &bytes)?;
-				Ok(StepValue {
-					value: place.map(Value::String),
-					artifact: Some(path),
-				})
-			}
+			Step::Screenshot { label } => self.screenshot(index, label),
 			Step::Source => self.capture_source(index),
 			Step::Snapshot {
 				interactive,
@@ -1554,6 +1599,9 @@ impl ExecutionContext {
 				})
 			}
 			Step::TapPoint { x, y } => self.driver()?.tap_at(*x, *y).map(|()| StepValue::default()),
+			Step::DoubleTapPoint { x, y } => {
+				self.double_tap_at(*x, *y).map(|()| StepValue::default())
+			}
 			Step::LongPress {
 				x,
 				y,
@@ -1599,16 +1647,7 @@ impl ExecutionContext {
 				value: Some(Value::String(value)),
 				artifact: None,
 			}),
-			Step::OpenApp { identifier } => device::open_app(
-				&self.target,
-				self.remote.as_ref(),
-				&self.app_identifier(identifier)?,
-				self.tool_timeout(),
-			)
-			.map(|value| StepValue {
-				value: Some(Value::String(value)),
-				artifact: None,
-			}),
+			Step::OpenApp { identifier } => self.open_app(identifier),
 			Step::InjectTap { x, y } => device::inject_tap(
 				&self.target,
 				self.remote.as_ref(),
@@ -1788,23 +1827,28 @@ impl ExecutionContext {
 		turned
 	}
 
-	/// What the session shows: the browser's page, the phone's screen, or of a
-	/// Mac's screen only the app. A Mac also says which part of a snapshot's
-	/// coordinates that is, because its pictures can have two pixels for each.
-	fn picture(&mut self) -> Result<(Vec<u8>, Option<String>), Error> {
-		let is_mac = self.target.kind == TargetKind::Macos;
-		let driver = self.driver()?;
+	/// Saves what the session shows: the browser's page, the phone's screen, or
+	/// of a Mac's screen only the app. That one also says where it is.
+	fn screenshot(&mut self, index: usize, label: &str) -> Result<StepValue, Error> {
+		if self.target.kind != TargetKind::Macos {
+			let picture = self.driver()?.screenshot_png()?;
 
-		if is_mac {
-			let (picture, screen) = mac::picture(driver)?;
-			let place = format!(
-				"shows x from {} to {} and y from {} to {} in a snapshot's coordinates",
-				screen.x1, screen.x2, screen.y1, screen.y2
-			);
-			Ok((picture, Some(place)))
-		} else {
-			Ok((driver.screenshot_png()?, None))
+			return Ok(StepValue {
+				value: None,
+				artifact: Some(self.save_png(index, label, &picture)?),
+			});
 		}
+
+		let picture = mac::picture(self.driver()?)?;
+
+		if let Some((by, sharp)) = &picture.sharp {
+			self.save_png(index, &format!("{label}-{by}x"), sharp)?;
+		}
+
+		Ok(StepValue {
+			value: Some(Value::String(picture.place)),
+			artifact: Some(self.save_png(index, label, &picture.png)?),
+		})
 	}
 
 	/// Validates the PNG and writes it under a sanitized label.
@@ -1829,18 +1873,9 @@ impl ExecutionContext {
 		Ok(path)
 	}
 
-	/// Replaces the app's name in the target by its id.
-	fn name_application(&mut self) -> Result<(), Error> {
-		if let Some(Application::Identifier(name)) = &self.target.application {
-			let identifier = self.app_identifier(name)?;
-			self.target.application = Some(Application::Identifier(identifier));
-		}
-
-		Ok(())
-	}
-
 	fn driver(&mut self) -> Result<&mut dyn ControlDriver, Error> {
 		if self.driver.is_none() {
+			self.recall_application();
 			self.name_application()?;
 
 			let (driver, tunnel) =
@@ -1857,6 +1892,7 @@ impl ExecutionContext {
 				})?;
 			self.tunnel = tunnel;
 			self.driver = Some(driver);
+			self.remember_application()?;
 		}
 
 		Ok(self.driver.as_deref_mut().expect("just connected"))
@@ -1900,9 +1936,14 @@ fn connect_driver(
 		}
 		(None, kind) => {
 			return Err(Error::Configuration(format!(
-				"this step needs target.application on {}: a path, an installed identity, or \
-				 desktop",
-				kind.as_str()
+				"say which app on {}: `--app`, or `application` in a document, with its name, id, \
+				 or path{}. The commands after it are for the same app, also when they don't name it",
+				kind.as_str(),
+				if kind == TargetKind::Macos {
+					""
+				} else {
+					", or `desktop` for the whole screen"
+				}
 			)));
 		}
 		(Some(application), _) => application.clone(),
@@ -2127,6 +2168,17 @@ impl ControlDriver for NativeTester {
 		ControlDriver::perform_actions(
 			self,
 			&gestures::tap_actions_with(native_pointer_type(self), x, y)?,
+		)
+	}
+
+	fn double_tap_at(&self, x: i64, y: i64) -> Result<(), Error> {
+		if is_mac(self) {
+			return mouse::double_click(self, x, y);
+		}
+
+		ControlDriver::perform_actions(
+			self,
+			&gestures::double_tap_actions(native_pointer_type(self), Point { x, y })?,
 		)
 	}
 

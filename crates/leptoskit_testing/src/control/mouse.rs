@@ -5,6 +5,7 @@
 //! another move while the button is down.
 
 use std::time::Duration;
+use std::time::Instant;
 
 use serde_json::Value;
 use serde_json::json;
@@ -16,6 +17,7 @@ use super::Locator;
 use super::Point;
 use super::StepValue;
 use super::mac;
+use super::refs::POLL;
 use super::refs::closest;
 use super::scroll::Direction;
 use super::scroll::found_on;
@@ -45,6 +47,12 @@ const MAX_AIMS: usize = 4;
 /// How often a menu is scrolled at most to get to an item of it. The first turn
 /// of the wheel also makes the menu higher.
 const MAX_MENU_TURNS: usize = 4;
+
+/// How long it takes at most until a menu marks the item under the mouse.
+const MENU_PATIENCE: Duration = Duration::from_secs(1);
+
+/// The driver's number for the `option` key.
+const OPTION: u32 = 1 << 3;
 
 /// How many pages `scroll_to` looks through in each part of a window.
 const MAX_PAGES: usize = 40;
@@ -92,11 +100,20 @@ pub(super) fn click(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Er
 	send(driver, "click", &json!({ "x": x, "y": y }))
 }
 
+fn hover(driver: &dyn ControlDriver, place: Point) -> Result<(), Error> {
+	let [Point { x, y }] = on_focused_screen(driver, [place])?;
+	send(driver, "hover", &json!({ "x": x, "y": y }))
+}
+
 /// Clicks an item of an open menu without crossing the names of other menus. A
 /// long menu shows only some of its items, and is scrolled to the others.
-pub(super) fn click_in_menu(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {
+pub(super) fn click_in_menu(
+	driver: &dyn ControlDriver,
+	wanted: &RefEntry,
+	place: Point,
+) -> Result<(), Error> {
 	let mut tree = driver.source()?;
-	let mut item = Point { x, y };
+	let mut item = place;
 	let mut found = mac::menu_item_at(&tree, item);
 
 	for _ in 0..MAX_MENU_TURNS {
@@ -110,7 +127,7 @@ pub(super) fn click_in_menu(driver: &dyn ControlDriver, x: i64, y: i64) -> Resul
 		wheel(driver, menu, (0, hidden.way))?;
 		tree = driver.source()?;
 		found = mac::menu_item_again(&tree, hidden);
-		let (x, y) = found.map_or((x, y), |item| item.place.center());
+		let (x, y) = found.map_or((place.x, place.y), |item| item.place.center());
 		item = Point { x, y };
 	}
 
@@ -125,11 +142,49 @@ pub(super) fn click_in_menu(driver: &dyn ControlDriver, x: i64, y: i64) -> Resul
 	let (first, item) = mac::way_to_item(&tree, item);
 
 	if let Some(first) = first {
-		let [Point { x, y }] = on_focused_screen(driver, [first])?;
-		send(driver, "hover", &json!({ "x": x, "y": y }))?;
+		hover(driver, first)?;
 	}
 
-	click(driver, item.x, item.y)
+	if mac::names_in_menu_at(&tree, item).len() < 2 || !needs_option(driver, wanted, item)? {
+		return click(driver, item.x, item.y);
+	}
+
+	let [Point { x, y }] = on_focused_screen(driver, [item])?;
+	let held = json!({ "x": x, "y": y, "keyModifierFlags": OPTION });
+	send(driver, "click", &held)
+}
+
+/// Whether an item shows only while `option` is held. The tree has all items of
+/// one place, and marks the one that shows once the mouse is over it, unless
+/// that is disabled.
+fn needs_option(
+	driver: &dyn ControlDriver,
+	wanted: &RefEntry,
+	place: Point,
+) -> Result<bool, Error> {
+	hover(driver, place)?;
+	let start = Instant::now();
+
+	loop {
+		let marked = mac::names_in_menu_at(&driver.source()?, place)
+			.into_iter()
+			.find(|(_, is_marked)| *is_marked);
+
+		if let Some((shown, _)) = marked {
+			return Ok(wanted.label.as_deref() != Some(shown.as_str()));
+		}
+
+		if start.elapsed() >= MENU_PATIENCE {
+			return Ok(!wanted.disabled);
+		}
+
+		std::thread::sleep(POLL);
+	}
+}
+
+pub(super) fn double_click(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {
+	let [Point { x, y }] = on_focused_screen(driver, [Point { x, y }])?;
+	send(driver, "doubleClick", &json!({ "x": x, "y": y }))
 }
 
 pub(super) fn right_click(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {

@@ -49,6 +49,7 @@ pub(super) fn effective_channel<'a>(
 	if let Some(explicit) = channel {
 		return explicit;
 	}
+
 	if config.selected_flavor.is_some() {
 		return &config.codepush.channel;
 	}
@@ -59,6 +60,7 @@ fn resolve_channel(channel: Option<&str>) -> Result<String> {
 	if let Some(explicit) = channel {
 		return Ok(explicit.to_owned());
 	}
+
 	let (config, _) = LeptoskitConfig::load()?;
 	Ok(effective_channel(None, &config).to_owned())
 }
@@ -73,6 +75,7 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 			platform,
 			mandatory,
 			signing_key,
+			binary_deltas,
 		} => {
 			let channel = resolve_channel(channel.as_deref())?;
 			release(
@@ -82,6 +85,7 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 				platform,
 				mandatory,
 				signing_key.as_deref(),
+				binary_deltas,
 			)
 		}
 		CodepushCommand::Rollout(args) => args.run(),
@@ -125,10 +129,40 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 			store,
 			channel,
 			platform,
-			location,
+			cloud: use_cloud,
+			org,
+			project,
+			environment,
+			url,
+			endpoint,
+			bucket,
+			region,
+			prefix,
+			path_style,
 		} => {
 			let channel = resolve_channel(channel.as_deref())?;
-			publish(&store, &channel, platform, &location)
+			if use_cloud {
+				publish_cloud(
+					&store,
+					&channel,
+					platform,
+					url.as_deref(),
+					org.as_deref(),
+					project.as_deref(),
+					environment.as_deref(),
+				)
+			} else {
+				let location = S3Location {
+					endpoint: endpoint
+						.context("pass --endpoint <URL> and --bucket <NAME>, or pass --cloud")?,
+					bucket: bucket
+						.context("pass --endpoint <URL> and --bucket <NAME>, or pass --cloud")?,
+					region,
+					prefix,
+					path_style,
+				};
+				publish(&store, &channel, platform, &location)
+			}
 		}
 		CodepushCommand::Pull {
 			store,
@@ -150,6 +184,30 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 			let channel = resolve_channel(channel.as_deref())?;
 			check(&store, &channel, platform, &version, build)
 		}
+		CodepushCommand::Prune {
+			store,
+			channel,
+			platform,
+			keep_previous,
+			cloud: use_cloud,
+			org,
+			project,
+			environment,
+			url,
+		} => {
+			let channel = resolve_channel(channel.as_deref())?;
+			prune(
+				&store,
+				&channel,
+				platform,
+				keep_previous,
+				use_cloud,
+				url.as_deref(),
+				org.as_deref(),
+				project.as_deref(),
+				environment.as_deref(),
+			)
+		}
 	}
 }
 
@@ -160,6 +218,7 @@ fn release(
 	platform: Option<Platform>,
 	mandatory: bool,
 	signing_key: Option<&str>,
+	binary_deltas: bool,
 ) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
 	let (channel, baseline) = release_target(&root, &config, channel, platform)?;
@@ -207,7 +266,8 @@ fn release(
 		.map_err(|_| anyhow::anyhow!("project path is not UTF-8"))?;
 	let store_dir = root.join(store);
 	let release_store = leptoskit_codepush::ReleaseStore::open(store_dir.as_std_path())
-		.map_err(|error| anyhow::anyhow!("could not open the release store: {error}"))?;
+		.map_err(|error| anyhow::anyhow!("could not open the release store: {error}"))?
+		.with_binary_deltas(binary_deltas);
 
 	let (version, build) = next_version(
 		&release_store,
@@ -337,6 +397,226 @@ fn publish(
 		"published {app} {}+{} on {channel} to {}: {uploaded}; {} objects written, {} already \
 		 present",
 		report.version, report.build, location.bucket, report.written, report.already_present
+	);
+	Ok(())
+}
+
+/// Uploads the channel's latest `CodePush` release (bundle, `LKD2` binary deltas,
+/// JSON deltas, signature, index, and approvals) directly to LeptosKit Cloud.
+fn publish_cloud(
+	store: &str,
+	channel: &str,
+	platform: Option<Platform>,
+	url: Option<&str>,
+	org: Option<&str>,
+	project: Option<&str>,
+	environment: Option<&str>,
+) -> Result<()> {
+	use std::collections::BTreeMap;
+
+	use leptoskit_cloud::archive::Digest;
+	use leptoskit_cloud::updates;
+
+	let (config, root) = LeptoskitConfig::load()?;
+	let (channel, _) = release_target(&root, &config, channel, platform)?;
+	let store_dir = root.join(store);
+	let release_store = leptoskit_codepush::ReleaseStore::open(&store_dir)
+		.map_err(|error| anyhow::anyhow!("could not open the release store: {error}"))?;
+	let app = &config.app.name;
+	let latest = release_store
+		.latest(app, &channel)
+		.map_err(|error| anyhow::anyhow!("could not read latest release: {error}"))?
+		.with_context(|| {
+			format!(
+				"no releases found for {app}/{channel} in {}",
+				store_dir.display()
+			)
+		})?;
+
+	let channel_dir = store_dir.join(app).join(&channel);
+	let release_dir_name = format!("{}+{}", latest.manifest.version, latest.manifest.build);
+	let release_dir = channel_dir.join(&release_dir_name);
+	let index_json = std::fs::read_to_string(channel_dir.join("index.json"))
+		.context("read channel index.json")?;
+	let signature_json =
+		std::fs::read_to_string(release_dir.join("release.sig")).context("read release.sig")?;
+
+	let target = crate::cloud::resolve_update_target(url, org, project, environment)?;
+
+	let upload_blob = |kind: updates::UpdateUploadKind, bytes: &[u8]| -> Result<uuid::Uuid> {
+		let began = target
+			.client
+			.begin_update_upload(updates::BeginUpdateUpload {
+				organization: target.organization.clone(),
+				project: target.project.clone(),
+				environment: target.environment.clone(),
+				kind,
+				digest: Digest::of(bytes),
+				size: bytes.len() as u64,
+			})?;
+		crate::cloud::upload_update_ticket(&began.ticket, bytes, &target.client)?;
+		Ok(began.upload_id)
+	};
+
+	let bundle_upload_id =
+		upload_blob(updates::UpdateUploadKind::CodepushBundle, &latest.container)?;
+
+	let mut delta_inputs = Vec::new();
+	let mut uploaded_filenames = std::collections::BTreeSet::new();
+	let deltas_dir = release_dir.join("deltas");
+
+	if deltas_dir.is_dir() {
+		for entry in std::fs::read_dir(&deltas_dir)? {
+			let entry = entry?;
+			let path = entry.path();
+
+			if !path.is_file() {
+				continue;
+			}
+
+			let Some(filename) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned)
+			else {
+				continue;
+			};
+
+			if !(filename.ends_with(".lkdelta") || filename.ends_with(".jsondelta")) {
+				continue;
+			}
+
+			let bytes = std::fs::read(&path)?;
+			let upload_id = upload_blob(updates::UpdateUploadKind::CodepushDelta, &bytes)?;
+			uploaded_filenames.insert(filename.clone());
+			delta_inputs.push(updates::CodepushDeltaInput {
+				filename: filename.clone(),
+				upload_id,
+			});
+			// Also synthesize a compact `.lkdelta` binary delta when only
+			// `.jsondelta` exists on disk, giving desktop/mobile Cloud clients
+			// fast constant-memory binary patching automatically.
+			if let Some(stem) = filename.strip_suffix(".jsondelta") {
+				let binary_name = format!("{stem}.lkdelta");
+
+				if !deltas_dir.join(&binary_name).is_file()
+					&& !uploaded_filenames.contains(&binary_name)
+					&& let Ok(parsed) = serde_json::from_slice::<leptoskit_codepush::Delta>(&bytes)
+					&& let Ok(binary_bytes) = parsed.encode_binary()
+				{
+					let bin_upload_id =
+						upload_blob(updates::UpdateUploadKind::CodepushDelta, &binary_bytes)?;
+					uploaded_filenames.insert(binary_name.clone());
+					delta_inputs.push(updates::CodepushDeltaInput {
+						filename: binary_name,
+						upload_id: bin_upload_id,
+					});
+				}
+			}
+		}
+	}
+
+	let mut approvals = BTreeMap::new();
+	let approvals_dir = release_dir.join("approvals");
+
+	if approvals_dir.is_dir() {
+		for entry in std::fs::read_dir(&approvals_dir)? {
+			let entry = entry?;
+			let path = entry.path();
+
+			if path.is_file()
+				&& path
+					.extension()
+					.is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+				&& let Some(filename) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned)
+			{
+				approvals.insert(filename, std::fs::read_to_string(&path)?);
+			}
+		}
+	}
+
+	let summary = target
+		.client
+		.publish_codepush_release(updates::PublishCodepushRelease {
+			organization: target.organization,
+			project: target.project,
+			environment: target.environment,
+			app: app.clone(),
+			channel: channel.clone(),
+			version: latest.manifest.version.to_string(),
+			build: latest.manifest.build,
+			bundle_upload_id,
+			index_json,
+			signature_json,
+			mandatory: latest.manifest.mandatory,
+			deltas: delta_inputs,
+			approvals,
+		})?;
+	println!(
+		"published {app} {}+{} on {channel} to LeptosKit Cloud ({:.1} KiB, {} deltas)",
+		summary.version,
+		summary.build,
+		summary.bundle_size as f64 / 1024.0,
+		summary.delta_count
+	);
+	println!("codepush server URL: {}", summary.server_url);
+	println!("channel index URL:   {}", summary.index_url);
+	Ok(())
+}
+
+/// Cleans up old `CodePush` releases locally or on LeptosKit Cloud.
+#[allow(clippy::too_many_arguments)]
+fn prune(
+	store: &str,
+	channel: &str,
+	platform: Option<Platform>,
+	keep_previous: u32,
+	use_cloud: bool,
+	url: Option<&str>,
+	org: Option<&str>,
+	project: Option<&str>,
+	environment: Option<&str>,
+) -> Result<()> {
+	let (config, root) = LeptoskitConfig::load()?;
+	let (channel, _) = release_target(&root, &config, channel, platform)?;
+	let app = &config.app.name;
+
+	if use_cloud {
+		let target = crate::cloud::resolve_update_target(url, org, project, environment)?;
+		let report = target.client.prune_codepush_releases(
+			leptoskit_cloud::updates::PruneCodepushReleases {
+				organization: target.organization,
+				project: target.project,
+				environment: target.environment,
+				app: app.clone(),
+				channel: channel.clone(),
+				keep_previous: Some(keep_previous),
+			},
+		)?;
+		println!(
+			"pruned {} Cloud CodePush releases on {app}/{channel} ({} objects removed, {:.1} KiB \
+			 reclaimed)",
+			report.removed_releases,
+			report.removed_objects,
+			report.bytes_reclaimed as f64 / 1024.0
+		);
+
+		return Ok(());
+	}
+
+	let store_dir = root.join(store);
+	let release_store = leptoskit_codepush::ReleaseStore::open(&store_dir)
+		.map_err(|error| anyhow::anyhow!("could not open the release store: {error}"))?;
+	let policy = leptoskit_codepush::RetentionPolicy {
+		keep_previous: usize::try_from(keep_previous).unwrap_or(2),
+		..leptoskit_codepush::RetentionPolicy::default()
+	};
+	let report = release_store
+		.prune(app, &channel, &policy)
+		.map_err(|error| anyhow::anyhow!("could not prune {app}/{channel}: {error}"))?;
+	println!(
+		"pruned {} local CodePush releases on {app}/{channel} ({} temp files removed, {:.1} KiB \
+		 reclaimed)",
+		report.removed_releases,
+		report.removed_temp_files,
+		report.bytes_reclaimed as f64 / 1024.0
 	);
 	Ok(())
 }

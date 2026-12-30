@@ -463,5 +463,65 @@ fn every_async_plugin_in_the_repository_declares_its_required_options() {
 
 	checked.sort();
 	// The async plugins this repository has today; a new one joins the list.
-	assert_eq!(checked, ["http", "shell", "websocket", "xr"]);
+	assert_eq!(checked, ["http", "shell", "updater", "websocket", "xr"]);
+}
+
+#[test]
+fn updater_plugin_synthesizes_options_from_updater_table() {
+	let mut meta = metadata("Plugin");
+	meta.packages[2].metadata = json!({"leptoskit":{"runtime":{
+		"name": "updater",
+		"rust-factory": "from_config",
+		"rust-async": true,
+		"required-options": []
+	}}});
+
+	let mut config = LeptoskitConfig::default();
+	config.app.name = "app".into();
+	config.app.version = semver::Version::new(2, 3, 4);
+	config.native.plugins = vec!["updater".into()];
+	config.updater.enabled = true;
+	config.updater.mode = leptoskit_config::UpdaterMode::ForceBackground;
+	config.updater.channel = "beta".into();
+	config.updater.retain_previous_versions = 2;
+
+	config.updater.public_keys = vec!["ab".repeat(32)];
+	config.cloud = Some(leptoskit_config::CloudConfig {
+		url: Some("https://cloud.example.com".into()),
+		organization: Some("acme".parse().unwrap()),
+		project: Some("studio".parse().unwrap()),
+		..leptoskit_config::CloudConfig::default()
+	});
+
+	let registry = resolve_metadata(meta, &config).unwrap();
+	let json = registry.plugins[0]
+		.options_json
+		.as_ref()
+		.expect("updater options synthesized from [updater]");
+	let parsed: leptoskit_plugin_updater::UpdaterPluginOptions =
+		serde_json::from_str(json).expect("synthesized JSON parses as UpdaterPluginOptions");
+	assert_eq!(parsed.current_version, "2.3.4");
+	assert_eq!(parsed.provider, "cloud");
+	assert_eq!(parsed.server, "https://cloud.example.com");
+	assert_eq!(parsed.org.as_deref(), Some("acme"));
+
+	assert_eq!(parsed.project.as_deref(), Some("studio"));
+	assert_eq!(parsed.channel.as_str(), "beta");
+	assert_eq!(
+		parsed.mode,
+		leptoskit_plugin_updater::UpdateMode::ForceBackground
+	);
+	assert_eq!(parsed.retention.retain_previous_versions, 2);
+	assert_eq!(
+		parsed.signing.macos,
+		leptoskit_plugin_updater::PlatformSigningPolicy::Required
+	);
+	assert_eq!(
+		parsed.signing.windows,
+		leptoskit_plugin_updater::PlatformSigningPolicy::Required
+	);
+	assert_eq!(
+		parsed.signing.linux,
+		leptoskit_plugin_updater::PlatformSigningPolicy::Optional
+	);
 }

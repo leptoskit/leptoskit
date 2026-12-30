@@ -757,7 +757,7 @@ pub(crate) async fn sweep(services: &Services, batch: u64) -> rpc::Result<u32> {
 		.limit(batch)
 		.all(db)
 		.await?;
-	let mut deleted = 0;
+	let mut keys = Vec::new();
 
 	for candidate in expired {
 		let id = candidate.id;
@@ -782,16 +782,11 @@ pub(crate) async fn sweep(services: &Services, batch: u64) -> rpc::Result<u32> {
 		if let Some(key) = gone {
 			// The row is gone first: an object without one is unreachable,
 			// and its key is never used again.
-			services
-				.shipping()
-				.store
-				.delete(Bucket::Sources, &key)
-				.await?;
-			deleted += 1;
+			keys.push(key);
 		}
 	}
 
-	Ok(deleted)
+	jobs::delete_objects(&services.shipping().store, Bucket::Sources, keys).await
 }
 
 // --- Pulling ----------------------------------------------------------------
@@ -928,6 +923,19 @@ fn unavailable() -> Response {
 	)
 }
 
+/// `Cache-Control` for an OCI manifest addressed by an immutable digest.
+const IMMUTABLE_MANIFEST_CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
+
+/// `Cache-Control` header value for an OCI manifest reference: immutable when
+/// addressed by `sha256:` digest, uncached otherwise.
+fn manifest_cache_control(reference: &str) -> &'static str {
+	if reference.starts_with("sha256:") {
+		IMMUTABLE_MANIFEST_CACHE_CONTROL
+	} else {
+		PRIVATE.1
+	}
+}
+
 async fn manifest(
 	State(services): State<Services>,
 	Path((organization, project, reference)): Path<(String, String, String)>,
@@ -946,6 +954,22 @@ async fn manifest(
 		Ok(row) => row,
 		Err(refusal) => return *refusal,
 	};
+	let etag = format!("\"{}\"", row.digest);
+	let cache_control = manifest_cache_control(&reference);
+
+	if super::control::if_none_match_matches(&headers, &etag) {
+		return (
+			StatusCode::NOT_MODIFIED,
+			[
+				(API_VERSION.0, API_VERSION.1.to_owned()),
+				(header::CACHE_CONTROL, cache_control.to_owned()),
+				(CONTENT_DIGEST, row.digest),
+				(header::ETAG, etag),
+			],
+		)
+			.into_response();
+	}
+
 	let Ok(key) = key(&row) else {
 		return unavailable();
 	};
@@ -956,8 +980,9 @@ async fn manifest(
 			(
 				[
 					(API_VERSION.0, API_VERSION.1.to_owned()),
-					(PRIVATE.0, PRIVATE.1.to_owned()),
+					(header::CACHE_CONTROL, cache_control.to_owned()),
 					(CONTENT_DIGEST, row.digest),
+					(header::ETAG, etag),
 					(header::CONTENT_TYPE, media_type),
 				],
 				bytes,
@@ -1013,5 +1038,22 @@ async fn blob(
 		)
 			.into_response(),
 		None => unavailable(),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn manifest_cache_control_distinguishes_digest_from_tag_references() {
+		assert_eq!(
+			manifest_cache_control(
+				"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+			),
+			IMMUTABLE_MANIFEST_CACHE_CONTROL
+		);
+		assert_eq!(manifest_cache_control("latest"), PRIVATE.1);
+		assert_eq!(manifest_cache_control("v1.2.3"), PRIVATE.1);
 	}
 }

@@ -393,6 +393,8 @@ android-intent = ["dep:leptoskit_plugin_android_intent"]
 menu = ["dep:leptoskit_plugin_menu"]
 window-state = ["dep:leptoskit_plugin_window_state"]
 updater = ["dep:leptoskit_plugin_updater"]
+updater-http = ["updater", "leptoskit_plugin_updater/http"]
+updater-server = ["updater", "leptoskit_plugin_updater/server"]
 # Convenience bundle for iOS/Android OS surfaces (Live Activities, Widgets,
 # Control Center, Quick Settings, Spotlight, Handoff, incoming shares, Intents,
 # and iOS/iPadOS menu bars).

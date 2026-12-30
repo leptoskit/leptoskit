@@ -883,6 +883,46 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		Requirement::Project(Permission::ViewProjects),
 	),
 	(
+		"begin_update_upload",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"publish_codepush_release",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"codepush_releases",
+		Requirement::Project(Permission::ViewProjects),
+	),
+	(
+		"prune_codepush_releases",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"publish_native_release",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"set_native_release_rollout",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"native_releases",
+		Requirement::Project(Permission::ViewProjects),
+	),
+	(
+		"update_retention",
+		Requirement::Project(Permission::ViewProjects),
+	),
+	(
+		"set_update_retention",
+		Requirement::Project(Permission::Publish),
+	),
+	(
+		"prune_native_releases",
+		Requirement::Project(Permission::Publish),
+	),
+	(
 		"preview_release",
 		Requirement::Project(Permission::ViewProjects),
 	),
@@ -1228,6 +1268,7 @@ mod tests {
 		assert!(TokenScope::TestCanary.requires_environment());
 		assert!(!TokenScope::TestData.allows(Permission::ViewOrganization));
 		assert!(!TokenScope::TestData.allows(Permission::ViewProjects));
+
 		assert!(!TokenScope::TestCanary.allows(Permission::ViewOrganization));
 		assert!(!TokenScope::TestCanary.allows(Permission::UseTestMcp));
 		assert!(Role::Developer.grants(TokenScope::TestData));
@@ -1315,6 +1356,7 @@ mod tests {
 					Role::Admin => role != Role::Owner,
 					Role::Developer | Role::Billing | Role::Viewer | Role::Contributor => false,
 				};
+
 				assert_eq!(giver.may_give(role), expected, "{giver} {role}");
 			}
 		}
@@ -1336,6 +1378,7 @@ mod tests {
 			Some(Requirement::Organization(Permission::ManageMembers))
 		);
 		assert_eq!(requirement("rpc.inbox"), Some(Requirement::Builtin));
+
 		assert_eq!(
 			requirement("deploy"),
 			Some(Requirement::Project(Permission::Deploy))

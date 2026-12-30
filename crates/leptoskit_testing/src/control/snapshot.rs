@@ -21,6 +21,7 @@ use super::Error;
 use super::Target;
 use super::TargetKind;
 use super::apple;
+use super::inventory::THIS_COMPUTER;
 use super::mac;
 use super::remote::Remote;
 use super::scroll::Direction;
@@ -271,7 +272,8 @@ pub(super) fn describe(entry: &RefEntry) -> String {
 pub struct RefTarget {
 	/// Target kind.
 	pub kind: TargetKind,
-	/// Device UDID or adb serial.
+	/// Device UDID or adb serial. A computer has none, also when it was named
+	/// as `host`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub device: Option<String>,
 	/// Configured remote name, if any.
@@ -300,7 +302,7 @@ impl RefTarget {
 	pub fn from_target_and_remote(target: &Target, remote: Option<&Remote>) -> Self {
 		Self {
 			kind: target.kind,
-			device: target.device.clone(),
+			device: target.device.clone().filter(|id| id != THIS_COMPUTER),
 			remote: target.remote.clone(),
 			remote_url: remote.map(Remote::url),
 			endpoint: target.endpoint.clone(),
@@ -617,6 +619,21 @@ pub fn normalize_ref(raw: &str) -> Result<&str, Error> {
 pub fn ref_table_path(target: &Target) -> PathBuf {
 	let key = target_storage_key(&RefTarget::from_target(target));
 	target.artifacts.join("refs").join(format!("{key}.json"))
+}
+
+/// Where the app is kept that the last command on a computer used, beside the
+/// refs of its last snapshot.
+fn application_path(target: &Target) -> PathBuf {
+	ref_table_path(target).with_extension("app.json")
+}
+
+pub(super) fn save_application(target: &Target, application: &Application) -> Result<(), Error> {
+	write_atomic(&application_path(target), &serde_json::to_vec(application)?)
+}
+
+pub(super) fn last_application(target: &Target) -> Option<Application> {
+	let kept = std::fs::read(application_path(target)).ok()?;
+	serde_json::from_slice(&kept).ok()
 }
 
 /// Filename-safe, length-bounded, case-sensitive encoding of `(kind, remote,
@@ -3096,6 +3113,12 @@ mod tests {
 			upper_path.to_string_lossy().to_ascii_lowercase(),
 			lower_path.to_string_lossy().to_ascii_lowercase()
 		);
+
+		// The list calls a computer "host", and most commands don't name it.
+		let named = ref_table_path(&sample_target(&dir, "host", None));
+		let mut unnamed = sample_target(&dir, "host", None);
+		unnamed.device = None;
+		assert_eq!(named, ref_table_path(&unnamed));
 
 		// Two threads saving the same target concurrently never collide on temp files.
 		let shared_target = sample_target(&dir, "concurrent-phone", None);

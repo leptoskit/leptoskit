@@ -1319,3 +1319,139 @@ pub struct ControlEnvSnapshot {
 	#[db(updated_at)]
 	pub updated_at: Timestamp,
 }
+
+/// A presigned object-storage upload for a `CodePush` bundle/delta or native
+/// desktop release artifact/delta. Uncommitted uploads expire and are swept
+/// together with their backing storage objects.
+#[table(name = "update_uploads", index(expires_at), index(environment_id))]
+pub struct UpdateUpload {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	#[db(on_delete = cascade)]
+	pub project_id: Id<Project>,
+	#[db(on_delete = cascade)]
+	pub environment_id: Id<Environment>,
+	/// Upload kind (`codepush-bundle`, `codepush-delta`, `native-artifact`,
+	/// `native-delta`).
+	#[db(min_len = 1, max_len = 32)]
+	pub kind: String,
+	/// Server-assigned key in `Bucket::Sources`.
+	#[db(unique, min_len = 1, max_len = 300)]
+	pub object_key: String,
+	/// `sha256:<64 hex>` digest bound to the presigned PUT.
+	#[db(min_len = 71, max_len = 71)]
+	pub digest: String,
+	pub size: i64,
+	/// `true` once attached to a published release; uncommitted uploads are
+	/// deleted after `expires_at`.
+	pub committed: bool,
+	pub expires_at: Timestamp,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// A hosted `CodePush` Wasm release (for mobile and desktop apps) served under
+/// `/_leptoskit/codepush/<org>/<project>/<env>/<app>/<channel>/...`.
+#[table(
+	name = "codepush_releases",
+	unique(environment_id, app, channel, version, build),
+	index(environment_id, app, channel, created_at)
+)]
+pub struct CodepushRelease {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	#[db(on_delete = cascade)]
+	pub project_id: Id<Project>,
+	#[db(on_delete = cascade)]
+	pub environment_id: Id<Environment>,
+	#[db(min_len = 1, max_len = 128)]
+	pub app: String,
+	#[db(min_len = 1, max_len = 128)]
+	pub channel: String,
+	#[db(min_len = 1, max_len = 64)]
+	pub version: String,
+	pub build: i64,
+	/// `{version}+{build}` path segment.
+	#[db(min_len = 1, max_len = 96)]
+	pub release_dir: String,
+	/// Lowercase SHA-256 hex digest of `release.lkb`.
+	#[db(min_len = 64, max_len = 64)]
+	pub bundle_hash: String,
+	pub mandatory: bool,
+	/// Object key of `release.lkb` in `Bucket::Sources`.
+	#[db(min_len = 1, max_len = 300)]
+	pub bundle_object_key: String,
+	pub bundle_size: i64,
+	/// Validated `ChannelIndex` JSON served verbatim at `index.json`.
+	pub index_json: String,
+	/// Validated `ReleaseSignature` JSON served verbatim at `release.sig`.
+	pub signature_json: String,
+	/// JSON map of delta filename (`<base>.lkdelta` / `<base>.jsondelta`) to
+	/// stored object metadata (`{object_key, digest, size}`).
+	pub deltas_json: String,
+	/// Optional JSON map of approval filename (`<bundle>.json`) to approvals JSON.
+	pub approvals_json: Option<String>,
+	/// `true` for the release currently pointed to by `index.json`.
+	pub active: bool,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// A hosted native desktop auto-updater release served under
+/// `/_leptoskit/updates/<org>/<project>/<env>/<channel>/...`.
+#[table(
+	name = "native_app_releases",
+	unique(environment_id, channel, version),
+	index(environment_id, channel, created_at)
+)]
+pub struct NativeAppRelease {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	#[db(on_delete = cascade)]
+	pub project_id: Id<Project>,
+	#[db(on_delete = cascade)]
+	pub environment_id: Id<Environment>,
+	#[db(min_len = 1, max_len = 64)]
+	pub channel: String,
+	#[db(min_len = 1, max_len = 64)]
+	pub version: String,
+	pub notes: String,
+	pub mandatory: bool,
+	#[db(max_len = 64)]
+	pub minimum_version: Option<String>,
+	/// Staged rollout percentage (`0..=100`).
+	pub rollout_percent: i64,
+	/// Whether the manifest carries a verified publisher Ed25519 signature.
+	pub signed: bool,
+	/// Verbatim `SignedReleaseManifest` JSON served at `manifest.json` and
+	/// `/check/{target}/{current_version}`.
+	pub manifest_json: String,
+	/// JSON map of `"{artifacts|deltas}/{target}/{filename}"` to stored object
+	/// metadata (`{object_key, digest, size}`).
+	pub objects_json: String,
+	/// `true` for the current release on this `(environment_id, channel)`.
+	pub active: bool,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// Per-environment automatic retention policy controlling how many older
+/// `CodePush` and native desktop releases are retained before background cleanup
+/// removes them and deletes their backing objects.
+#[table(name = "update_retention_policies")]
+pub struct UpdateRetentionPolicy {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	#[db(on_delete = cascade)]
+	pub project_id: Id<Project>,
+	#[db(unique, on_delete = cascade)]
+	pub environment_id: Id<Environment>,
+	pub codepush_keep_previous: i64,
+	pub native_keep_previous: i64,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}

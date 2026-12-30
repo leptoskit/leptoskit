@@ -156,7 +156,7 @@ async fn assert_recovery_refused(
 	expected_gets: usize,
 ) -> (Vec<RecordedRequest>, Value) {
 	let (error, requests, live) = failed_application(live, configure).await;
-	assert!(matches!(error, RuntimeError::Conflict), "{case}");
+	assert!(matches!(error, RuntimeError::Conflict { .. }), "{case}");
 	assert_eq!(deployment_patches(&requests).len(), 1, "{case}");
 	assert_eq!(deployment_gets(&requests).len(), expected_gets, "{case}");
 	assert_no_force(&requests, case);
@@ -272,7 +272,7 @@ async fn sleep_requires_resource_version_precondition_and_fails_closed() {
 		.suspend(&fixture().environment, false)
 		.await
 		.unwrap_err();
-	assert!(matches!(error, RuntimeError::Conflict));
+	assert!(matches!(error, RuntimeError::Conflict { .. }));
 
 	{
 		let script = script.lock().unwrap();
@@ -296,7 +296,7 @@ async fn sleep_requires_resource_version_precondition_and_fails_closed() {
 		.suspend(&fixture().environment, false)
 		.await
 		.unwrap_err();
-	assert!(matches!(error, RuntimeError::Conflict));
+	assert!(matches!(error, RuntimeError::Conflict { .. }));
 
 	assert!(deployment_patches(&script.lock().unwrap().requests).is_empty());
 	task.abort();
@@ -527,7 +527,7 @@ async fn recovery_rejects_stale_gets_foreign_owners_and_nonzero_scale() {
 		script.stale_get_resource_version = Some("1".into());
 	})
 	.await;
-	assert!(matches!(error, RuntimeError::Conflict));
+	assert!(matches!(error, RuntimeError::Conflict { .. }));
 	assert_eq!(live["spec"]["replicas"], 0);
 
 	let patches = deployment_patches(&requests);
@@ -694,7 +694,7 @@ async fn recovery_rejects_foreign_or_incomplete_replica_ownership() {
 async fn assert_unsafe_autoscaled_restore(case: &str, live: Value) {
 	let (cluster, script, task) = live_server(live).await;
 	let error = cluster.apply(&autoscaled_fixture()).await.unwrap_err();
-	assert!(matches!(error, RuntimeError::Conflict), "{case}");
+	assert!(matches!(error, RuntimeError::Conflict { .. }), "{case}");
 
 	let script = script.lock().unwrap();
 	let patches = deployment_patches(&script.requests);

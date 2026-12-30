@@ -186,6 +186,13 @@ impl Client {
 		let transport = reqwest::Client::builder()
 			.redirect(reqwest::redirect::Policy::none())
 			.no_proxy()
+			// This client decodes responses itself, within its limits. Another
+			// crate in the app can turn on reqwest's own decoding, which would
+			// then happen first and skip them.
+			.no_gzip()
+			.no_brotli()
+			.no_deflate()
+			.no_zstd()
 			.timeout(config.timeout)
 			.dns_resolver(Arc::new(Resolver {
 				jobs: Arc::new(tokio::sync::Semaphore::new(4)),

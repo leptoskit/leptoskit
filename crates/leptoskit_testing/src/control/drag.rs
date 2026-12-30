@@ -270,6 +270,7 @@ impl ExecutionContext {
 				self.tool_timeout() + Duration::from_millis(hold + duration),
 			)?;
 		} else {
+			self.clicked = !matches!((start, end), (DragEnd::Point(_), DragEnd::Point(_)));
 			self.driver()?.drag(&from.spot, &to.spot, hold, duration)?;
 		}
 

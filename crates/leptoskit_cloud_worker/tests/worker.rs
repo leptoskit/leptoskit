@@ -899,6 +899,7 @@ async fn concurrent_cluster_worker_runs_releases_in_parallel_and_batches_status(
 					environment,
 					deployment,
 					processes,
+					kept: Vec::new(),
 				})
 			})
 		}

@@ -32,6 +32,7 @@ pub(crate) const MACOS: &[&str] = &[
 	"mobile/NativeAppFactory.swift",
 	"mobile/NativeAppRuntime.swift",
 	"mobile/NativeRequestExecutor.swift",
+	"mobile/NativeReleases.swift",
 	"mobile/NativeDevelopmentGuests.swift",
 ];
 

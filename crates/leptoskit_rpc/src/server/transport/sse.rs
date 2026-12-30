@@ -95,6 +95,7 @@ pub(crate) async fn events<H: Host>(
 				frames: incoming,
 				out,
 				resume_floor,
+				row_patches: false,
 				caller,
 				address,
 			})

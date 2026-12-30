@@ -15,6 +15,7 @@ use leptoskit_native::EventOutcome;
 use leptoskit_native::FocusRequest;
 use leptoskit_native::PathData;
 use leptoskit_native::Role;
+use leptoskit_native::TextSpan;
 use leptoskit_native::VectorPath;
 use leptoskit_native::ViewBox;
 use leptoskit_native::components::Button;
@@ -29,6 +30,7 @@ use leptoskit_native::reactive::Show;
 use leptoskit_native::remember::remember;
 use leptoskit_reactive::Get as _;
 use leptoskit_reactive::GetUntracked as _;
+use leptoskit_reactive::Memo;
 use leptoskit_reactive::Owner;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set as _;
@@ -239,6 +241,53 @@ fn a_part_of_the_screen_keeps_what_it_remembers() {
 	part.set(0);
 	part.set(3);
 	shows(&["part 3 built 1"]);
+	handle.dispose();
+}
+
+/// The screen and each of its parts render under an effect of their own, which
+/// disposes what it made before it runs again. What a remembered value was made
+/// from stays with the value.
+#[test]
+fn what_a_remembered_value_is_made_from_survives_rebuilds() {
+	let owner = Owner::new();
+	let (screen, part, price) =
+		owner.with(|| (RwSignal::new(1_u32), RwSignal::new(1_u32), RwSignal::new(5)));
+
+	let total = move || remember(move || Memo::new(move |_| price.get() * 2)).get();
+	let dom = MemoryDom::new();
+	let handle = dom.mount_element(move || {
+		let total_here = total();
+		View()
+			.child(Text(format!(
+				"screen {} {}",
+				screen.get(),
+				total_here.get()
+			)))
+			.child(Show(
+				move || part.get() > 0,
+				move || Text(format!("part {} {}", part.get(), total().get())),
+			))
+	});
+
+	let shows = |texts: [&str; 2]| {
+		let html = dom.to_html();
+
+		for text in texts {
+			assert!(html.contains(text), "{text} in {html}");
+		}
+	};
+	shows(["screen 1 10", "part 1 10"]);
+
+	part.set(2);
+	part.set(3);
+	shows(["screen 1 10", "part 3 10"]);
+
+	screen.set(2);
+	screen.set(3);
+	shows(["screen 3 10", "part 3 10"]);
+
+	price.set(6);
+	shows(["screen 3 12", "part 3 12"]);
 	handle.dispose();
 }
 
@@ -1118,6 +1167,33 @@ fn fine_grained_bindings_update_dom_in_place_without_screen_rebuild() {
 	let updates_before = dom.stats().text_updates;
 	count.set(999);
 	assert_eq!(dom.stats().text_updates, updates_before);
+}
+
+/// A run that turns bold gets a class and its rule, and one that turns plain
+/// again loses the class.
+#[test]
+fn a_run_changes_its_style_in_place() {
+	let bold = Owner::new().with(|| RwSignal::new(false));
+	let dom = MemoryDom::new();
+	let handle = dom.mount_element(move || {
+		let run = TextSpan::new("total");
+		let run = if bold.get() { run.bold() } else { run };
+		View().child(Text("").spans([TextSpan::new("The "), run]))
+	});
+	let plain = "<span>The </span><span>total</span>";
+	assert!(dom.to_html().contains(plain), "{}", dom.to_html());
+
+	bold.set(true);
+	let html = dom.to_html();
+	assert!(!html.contains(" style="), "{html}");
+	let (before, _) = html.split_once("\">total<").expect("a styled run");
+	let (_, class) = before.rsplit_once("class=\"").expect("a class");
+	let rule = format!(".{class}{{font-weight:700;}}");
+	assert!(dom.stylesheet().contains(&rule), "{rule} in {html}");
+
+	bold.set(false);
+	assert!(dom.to_html().contains(plain), "{}", dom.to_html());
+	handle.dispose();
 }
 
 #[test]

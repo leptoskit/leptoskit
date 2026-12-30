@@ -153,7 +153,7 @@ impl ExecutionContext {
 
 		if let [item] = closest(&items, &Locator::Text(wanted.to_owned())).as_slice() {
 			let (x, y) = item.bounds.center();
-			mouse::click_in_menu(self.driver()?, x, y)?;
+			mouse::click_in_menu(self.driver()?, item, Point { x, y })?;
 			self.acted();
 			let chosen = item.label.clone().unwrap_or_default();
 			self.expect_chosen(found, &chosen)?;

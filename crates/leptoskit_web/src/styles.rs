@@ -1254,7 +1254,22 @@ pub(crate) const DRAWN_FOCUS: &str = "[data-lk-focus-ring=drawn],[data-lk-focus-
 /// The key of [`DRAWN_FOCUS`] among a render's sheets.
 pub(crate) const DRAWN_FOCUS_SCOPE: &str = "lk-drawn-focus";
 
-/// Inline CSS string for one styled [`TextSpan`] run.
+/// The scope of a run that looks like `css`, the declarations of [`span_css`].
+/// Runs that look the same share it.
+pub(crate) fn span_scope(css: &str) -> String {
+	let mut hasher = ScopeHasher::new();
+	hasher.update(b"span\0");
+	hasher.update(css.as_bytes());
+	short_scope("lk-", hasher.finish())
+}
+
+/// The rule of a run's `scope`. It has the weight of a class, so that a page's
+/// rule for every link doesn't win over the colour of one run.
+pub(crate) fn span_sheet(scope: &str, css: &str) -> String {
+	format!(".{scope}{{{css}}}")
+}
+
+/// CSS declarations for one styled [`TextSpan`] run, empty for a plain one.
 #[must_use]
 pub fn span_css(span: &TextSpan) -> String {
 	let mut css = String::new();

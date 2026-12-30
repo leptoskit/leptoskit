@@ -199,6 +199,7 @@ fn controls_sign_the_exact_track_and_advance_revisions() -> Result<()> {
 			signature: index.signature,
 			download_url: String::new(),
 			delta_url: None,
+			binary_delta_url: None,
 			delta_base_hash: None,
 		};
 		let policy = state.accept(

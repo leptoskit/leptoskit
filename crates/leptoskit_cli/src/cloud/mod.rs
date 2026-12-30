@@ -11,6 +11,7 @@ pub(crate) mod deploy;
 mod external;
 pub mod logo;
 mod operator;
+
 mod preview;
 pub(crate) mod ship;
 mod stores;
@@ -641,6 +642,55 @@ impl Context {
 	}
 }
 
+/// Resolved LeptosKit Cloud connection for `CodePush` and native auto-updater CLI commands.
+pub(crate) struct CloudUpdateTarget {
+	pub(crate) client: Client,
+	pub(crate) origin: String,
+	pub(crate) organization: String,
+	pub(crate) project: String,
+	pub(crate) environment: String,
+}
+
+/// Resolves the Cloud origin, organization, project, and environment from CLI
+/// flags, environment variables, and `[cloud]` in `leptoskit.toml`.
+pub(crate) fn resolve_update_target(
+	url: Option<&str>,
+	org: Option<&str>,
+	project: Option<&str>,
+	environment: Option<&str>,
+) -> Result<CloudUpdateTarget> {
+	let context = Context::at(url)?;
+
+	let organization = match org {
+		Some(value) => value.to_owned(),
+		None => context.linked_organization()?,
+	};
+
+	let project = project
+		.map(str::to_owned)
+		.or_else(|| context.config.project.as_ref().map(ToString::to_string))
+		.context(
+			"Choose a project with --project, or configure [cloud].project in leptoskit.toml.",
+		)?;
+	let environment = environment.unwrap_or("production").to_owned();
+	Ok(CloudUpdateTarget {
+		client: context.client,
+		origin: context.url,
+		organization,
+		project,
+		environment,
+	})
+}
+
+/// Uploads raw object bytes to a presigned LeptosKit Cloud update upload ticket.
+pub(crate) fn upload_update_ticket(
+	ticket: &leptoskit_cloud::deployments::UploadTicket,
+	bytes: &[u8],
+	client: &Client,
+) -> Result<()> {
+	transport::put(ticket, bytes, client.is_loopback())
+}
+
 /// A token from the environment goes only to the hosted cloud, or to an
 /// origin named outside the project: by `--url` or `LEPTOSKIT_CLOUD_URL`.
 /// A `[cloud].url` in a cloned repository must not be able to collect a
@@ -733,10 +783,12 @@ impl Door {
 	/// The door of the cloud this project or the environment names.
 	pub(crate) fn find() -> Result<Self> {
 		let context = Context::at(None)?;
+
 		let project = match &context.config.project {
 			Some(project) => Some((context.linked_organization()?, project.to_string())),
 			None => None,
 		};
+
 		Ok(Self::new(context.url, project))
 	}
 
