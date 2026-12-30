@@ -8,8 +8,8 @@ leptoskit lets you keep one shared UI tree and add platform-native capabilities 
 
 Query the active platform at runtime with `leptoskit::target` (or compile-time `#[cfg(feature = "...")]` emitted by `leptoskit_build::platforms()`):
 
-- **`TargetPlatform` variants:** `Web`, `Ios`, `Android`, `Macos`, `Windows`, `Linux`, `Tui`, `Extension`, `HarmonyOs`, `Quest`, `WatchOs`, `WearOs`.
-- **`PlatformCapabilities` helpers:** `is_mobile()`, `is_desktop()`, `is_web()`, `is_native()`, `is_apple()`, `supports_hover()`, `supports_touch()`, `supports_codepush()`.
+- **`TargetPlatform` variants & helpers:** `Web`, `Ios`, `Android`, `Macos`, `Windows`, `Linux`, `Tui`, `Extension`, `Harmonyos`, `Quest`, `Watchos`, `Wearos`, with `is_mobile()`, `is_desktop()`, `is_web()`, `is_native()`, `is_apple()`, `is_macos()`, `is_windows()`, `is_linux()`.
+- **`PlatformCapabilities` helpers:** `PlatformCapabilities::current()` with `is_supported(cap)`, `is_available(cap)`, `support(cap)`, `supported_capabilities()`, `available_capabilities()`.
 - **Declarative branching:** use `PlatformSwitch` to pick per-platform trees cleanly without sprinkling `#[cfg]` across shared UI modules.
 - **Build-time target files:** place platform-specific code in `*.web.rs`, `*.ios.rs`, `*.android.rs`, `*.macos.rs`, `*.windows.rs`, `*.linux.rs`, `*.native.rs`, or `*.tui.rs` via `platform_module!`.
 
@@ -92,7 +92,24 @@ lk codepush publish --platform ios --channel production --endpoint https://... -
 ```
 
 - **Reproducible Wasm guest builds:** use `lk verify guest-build --repository <url> --commit <40-hex> --builder-image <img@sha256:...> --package <pkg> --out guest-release` to double-build `wasm32-unknown-unknown` inside an offline container.
-- **Desktop provenance & plugin allowlists:** generated Linux, Windows, and terminal runners allow `codepush.enabled = true` only when `[codepush.provenance]` + `codepush.public_keys` are configured, pinning provenance constants and enforcing `WasmHost::set_plugin_policy` strictly from `[native].plugins` (with a host-owned GTK 4 verification bar in `leptoskit_gtk::verification`). Automatic OTA update checks currently run only on generated iOS and Android hosts; browser extensions forbid code push.
+- **Desktop CodePush (`in-app` hot refresh):** macOS, Windows, and Linux hosts support CodePush with `activation = "in-app"` (swaps the Wasm guest in place without restarting), `next-launch`, and `force-restart`, plus automatic cleanup (`retain_previous_versions`). Use `[codepush.native_track] distribution = "direct"` for outside-store desktop distributions; keep `codepush.enabled = false` on Mac App Store targets. Browser extensions forbid code push. Generated Linux, Windows, and terminal runners enforce `WasmHost::set_plugin_policy` from `[native].plugins` (and pin `[codepush.provenance]` constants when configured).
+
+### Native desktop auto-updates (`[updater]`, macOS, Windows, Linux)
+
+Use `lk updater init` for **one-step setup** of full binary/bundle auto-updates (and optional desktop CodePush):
+
+```bash
+# Generates Ed25519 keys outside git (~/.config/leptoskit/<app>-*.key), writes [cloud], [updater],
+# [codepush], and native.plugins = ["updater"], enables `leptoskit/updater` in <app>_app/Cargo.toml,
+# wires `leptoskit_plugin_updater` in macos/linux/windows Cargo.toml, and scaffolds `UpdateBanner`:
+lk updater init --org <org> --project <project> --github-repo <owner/repo> --with-codepush
+```
+
+- **Mobile-safe `"updater"` plugin:** listing `"updater"` in `native.plugins` (or setting `[updater].enabled = true`) wires the desktop `updater` plugin on macOS, Windows, and Linux while safely skipping it on iOS, Android, HarmonyOS, and TUI.
+- **Free zero-egress LeptosKit Cloud hosting via GitHub Releases:** set `github_repo = "owner/repo"` in `[updater]` and run `lk updater release --artifact <FILE> --cloud --from-github --publish` (or `--github-release owner/repo@v1.2.0`). LeptosKit Cloud serves the signed `manifest.json`, handles staged rollouts/kill switches/retention, and responds to artifact downloads with a `307 Temporary Redirect` to GitHub Releases — **zero Cloud storage or egress**, while keeping full Ed25519 + SHA-256 + OS signature verification (`codesign` on macOS, Authenticode on Windows, optional on Linux) and letting you switch to Cloud CDN mirrors later without updating shipped apps.
+- **Self-hosted alternative:** pass `--server https://updates.example.com` to `lk updater init`, stage releases with `lk updater release --artifact <FILE> --signing-key <KEY>`, and run `lk updater serve` (or embed `leptoskit_plugin_updater::updater_router`).
+- **UI integration:** mount the scaffolded `UpdateBanner()` component (or call `leptoskit::platform::updater::guest::UpdaterClient::new()` behind `#[cfg(all(feature = "native", target_arch = "wasm32"))]`, guarded with `TargetPlatform::current().is_desktop()`). `Status` variants are `UpToDate`, `Available { version, notes, mandatory }`, `Downloading { received, total }`, `Ready { version, mandatory }`, `Applying { version }`, and `Failed { message }`.
+- **Modes & cleanup:** `mode = "prompt"` (default; auto-escalates on `--mandatory`), `"force-background"` (silent download + atomic swap + restart), or `"install-on-quit"`. `auto_download`, `install_on_quit`, `retain_previous_versions`, and `max_cache_mib` are forwarded automatically from `[updater]` into desktop hosts; old backups and `.old` binaries are pruned automatically on confirmed startup.
 
 ## iOS and iPadOS
 

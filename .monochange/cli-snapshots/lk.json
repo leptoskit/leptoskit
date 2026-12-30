@@ -9500,6 +9500,847 @@
     },
     {
       "path": [
+        "cms"
+      ],
+      "hidden": false,
+      "max_bump": "major",
+      "summary": "Manages CMS slots, drafts, publishing, rollbacks, and pre-deploy slot audits without code redeploys",
+      "parser": {
+        "flags_are_posix_noncompliant": false,
+        "options_must_precede_arguments": false,
+        "option_arg_separators": [
+          " ",
+          "="
+        ]
+      },
+      "commands": [
+        {
+          "path": [
+            "cms",
+            "init"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Initializes the local CMS store (`.leptoskit/cms-store.json`) using `[cms]` settings from `leptoskit.toml`",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Override the CMS store file path",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--space"
+              ],
+              "canonical_name": "--space",
+              "hidden": false,
+              "global": false,
+              "summary": "Override the space identifier stored in the file",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--force"
+              ],
+              "canonical_name": "--force",
+              "hidden": false,
+              "global": false,
+              "summary": "Overwrite an existing store file",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "audit"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Audits `[cms]` config, typed `#[derive(cms::Slots)]` declarations, static CMS lint rules, and orphaned store keys before deploy",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--path"
+              ],
+              "canonical_name": "--path",
+              "hidden": false,
+              "global": false,
+              "summary": "Project directory or source path to audit (defaults to current directory)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Override the CMS store file path checked for orphaned keys",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit a machine-readable JSON audit report",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--deny-warnings"
+              ],
+              "canonical_name": "--deny-warnings",
+              "hidden": false,
+              "global": false,
+              "summary": "Exit non-zero when any CMS warning is reported",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "list"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Lists published entries and pending drafts in the CMS store",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Override the CMS store file path",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "summary": "Filter entries by locale (for example `en`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit JSON instead of a table",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "get"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Reads one CMS entry (with default-locale fallback and revision history)",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "summary": "Locale to read (defaults to `[cms].default_locale` or `en`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Override the CMS store file path",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit JSON output",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "key",
+              "hidden": false,
+              "summary": "Stable slot or entry key (for example `about.office-photo`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "set"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Sets a CMS slot value as a live published revision or a draft, enforcing `[cms.workflow]` review and agent-publish gates",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "summary": "Payload kind",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "text",
+                  "rich-text",
+                  "image",
+                  "json"
+                ],
+                "default": "text"
+              }
+            },
+            {
+              "names": [
+                "--alt"
+              ],
+              "canonical_name": "--alt",
+              "hidden": false,
+              "global": false,
+              "summary": "Accessible alt text when `--kind image` is used",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "summary": "Locale to write (defaults to `[cms].default_locale` or `en`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--draft"
+              ],
+              "canonical_name": "--draft",
+              "hidden": false,
+              "global": false,
+              "summary": "Save as a draft without modifying the live published revision",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--agent"
+              ],
+              "canonical_name": "--agent",
+              "hidden": false,
+              "global": false,
+              "summary": "Act as an AI agent token (enforces `[cms.workflow].allow_agent_publish`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--review-approved"
+              ],
+              "canonical_name": "--review-approved",
+              "hidden": false,
+              "global": false,
+              "summary": "Record explicit human reviewer approval for `require_review_for` keys",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--note"
+              ],
+              "canonical_name": "--note",
+              "hidden": false,
+              "global": false,
+              "summary": "Optional editorial revision note",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Override the CMS store file path",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit JSON output",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "key",
+              "hidden": false,
+              "summary": "Stable slot or entry key",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "name": "value",
+              "hidden": false,
+              "summary": "Content payload (plain text, Markdown for `rich-text`, URL for `image`, or JSON object/value for `json`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "publish"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Promotes an existing draft for `<key>` to live published status, enforcing `[cms.workflow]` review and agent-publish gates",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "summary": "Locale to publish (defaults to `[cms].default_locale` or `en`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--agent"
+              ],
+              "canonical_name": "--agent",
+              "hidden": false,
+              "global": false,
+              "summary": "Act as an AI agent token (refused when `allow_agent_publish = false`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--review-approved"
+              ],
+              "canonical_name": "--review-approved",
+              "hidden": false,
+              "global": false,
+              "summary": "Record explicit human reviewer approval for `require_review_for` keys",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--note"
+              ],
+              "canonical_name": "--note",
+              "hidden": false,
+              "global": false,
+              "summary": "Optional publish note",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Override the CMS store file path",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit JSON output",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "key",
+              "hidden": false,
+              "summary": "Stable slot or entry key",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "rollback"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Atomically rolls `<key>` back to an earlier immutable revision number",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--revision"
+              ],
+              "canonical_name": "--revision",
+              "hidden": false,
+              "global": false,
+              "summary": "Target revision number (`1`, `2`, ...)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "summary": "Locale to roll back (defaults to `[cms].default_locale` or `en`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Override the CMS store file path",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit JSON output",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "key",
+              "hidden": false,
+              "summary": "Stable slot or entry key",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "export"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Exports the CMS store snapshot JSON to stdout or `--out <path>`",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--out"
+              ],
+              "canonical_name": "--out",
+              "hidden": false,
+              "global": false,
+              "summary": "Output file path (prints to stdout when omitted)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Override the CMS store file path",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "import"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Imports a portable CMS store snapshot JSON atomically",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "summary": "Override the target CMS store file path",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "file",
+              "hidden": false,
+              "summary": "Source JSON file to import",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": [
         "migrate"
       ],
       "hidden": false,
@@ -26467,6 +27308,218 @@
         {
           "path": [
             "updater",
+            "init"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "One-step setup for macOS, Windows, and Linux auto-updates (and optional desktop CodePush): generates Ed25519 keys outside the repo, configures `[updater]` (and `[cloud]` / `[codepush]`) in `leptoskit.toml`, wires desktop host Cargo dependencies, and scaffolds an `UpdateBanner` component",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--org"
+              ],
+              "canonical_name": "--org",
+              "hidden": false,
+              "global": false,
+              "summary": "LeptosKit Cloud organization slug (defaults to `[cloud].organization`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--project"
+              ],
+              "canonical_name": "--project",
+              "hidden": false,
+              "global": false,
+              "summary": "LeptosKit Cloud project slug (defaults to `[cloud].project` or `app.name`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--environment",
+                "-e"
+              ],
+              "canonical_name": "--environment",
+              "hidden": false,
+              "global": false,
+              "summary": "LeptosKit Cloud environment name (defaults to `production`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "production"
+              }
+            },
+            {
+              "names": [
+                "--server"
+              ],
+              "canonical_name": "--server",
+              "hidden": false,
+              "global": false,
+              "summary": "Custom self-hosted update server base URL instead of LeptosKit Cloud",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--github-repo"
+              ],
+              "canonical_name": "--github-repo",
+              "hidden": false,
+              "global": false,
+              "summary": "GitHub repository (`owner/repo`) whose GitHub Releases host desktop artifacts for free zero-egress LeptosKit Cloud download forwarding",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--channel"
+              ],
+              "canonical_name": "--channel",
+              "hidden": false,
+              "global": false,
+              "summary": "Release channel (defaults to `stable`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "stable"
+              }
+            },
+            {
+              "names": [
+                "--mode"
+              ],
+              "canonical_name": "--mode",
+              "hidden": false,
+              "global": false,
+              "summary": "Update mode (`prompt`, `force-background`, or `install-on-quit`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "prompt"
+              }
+            },
+            {
+              "names": [
+                "--retain"
+              ],
+              "canonical_name": "--retain",
+              "hidden": false,
+              "global": false,
+              "summary": "Previous app backups to retain on disk for automatic rollback",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "2"
+              }
+            },
+            {
+              "names": [
+                "--key-out"
+              ],
+              "canonical_name": "--key-out",
+              "hidden": false,
+              "global": false,
+              "summary": "Where to write (or read an existing) Ed25519 updater secret key; defaults to `~/.config/leptoskit/<app>-updater.key`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--with-codepush"
+              ],
+              "canonical_name": "--with-codepush",
+              "hidden": false,
+              "global": false,
+              "summary": "Also configure desktop CodePush (`in-app` hot refresh without restarting, `direct` distribution, automatic cleanup)",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--codepush-key-out"
+              ],
+              "canonical_name": "--codepush-key-out",
+              "hidden": false,
+              "global": false,
+              "summary": "Where to write (or read an existing) Ed25519 CodePush secret key (with `--with-codepush`); defaults to `~/.config/leptoskit/<app>-codepush.key`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--no-ui"
+              ],
+              "canonical_name": "--no-ui",
+              "hidden": false,
+              "global": false,
+              "summary": "Skip generating the starter `UpdateBanner` component in the app crate",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "updater",
             "keygen"
           ],
           "hidden": false,
@@ -26804,6 +27857,74 @@
                   "false"
                 ]
               }
+            },
+            {
+              "names": [
+                "--publish"
+              ],
+              "canonical_name": "--publish",
+              "hidden": false,
+              "global": false,
+              "summary": "Immediately publish to LeptosKit Cloud after staging (one-command release)",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--github-release"
+              ],
+              "canonical_name": "--github-release",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward Cloud downloads to a GitHub release (`owner/repo@tag` or `owner/repo` using `v<version>`) with zero Cloud storage or egress",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--from-github"
+              ],
+              "canonical_name": "--from-github",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward Cloud downloads to GitHub Releases using `[updater].github_repo` and tag `v<version>` with zero Cloud storage or egress",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--external-base-url"
+              ],
+              "canonical_name": "--external-base-url",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward Cloud downloads to a custom external HTTPS base URL (`<URL>/<filename>`) instead of uploading artifacts to Cloud storage",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
             }
           ]
         },
@@ -26814,7 +27935,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Publishes a staged native desktop release (signed manifest, artifacts, and `LKD2` binary deltas) to LeptosKit Cloud",
+          "summary": "Publishes a staged native desktop release (signed manifest, artifacts, and `LKD2` binary deltas) to LeptosKit Cloud, either uploading binaries to Cloud storage or forwarding downloads to GitHub Releases for free",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -26925,6 +28046,55 @@
               "hidden": false,
               "global": false,
               "summary": "LeptosKit Cloud origin override",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--github-release"
+              ],
+              "canonical_name": "--github-release",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward downloads to a GitHub release (`owner/repo@tag` or `owner/repo` using `v<version>`) with zero Cloud storage or egress",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--from-github"
+              ],
+              "canonical_name": "--from-github",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward downloads to GitHub Releases using `[updater].github_repo` and tag `v<version>` with zero Cloud storage or egress",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--external-base-url"
+              ],
+              "canonical_name": "--external-base-url",
+              "hidden": false,
+              "global": false,
+              "summary": "Forward downloads to a custom external HTTPS base URL (`<URL>/<filename>`) instead of uploading binaries to Cloud storage",
               "value": {
                 "kind": "string",
                 "required": false,

@@ -524,4 +524,64 @@ fn updater_plugin_synthesizes_options_from_updater_table() {
 		parsed.signing.linux,
 		leptoskit_plugin_updater::PlatformSigningPolicy::Optional
 	);
+	assert_eq!(parsed.auto_download, Some(true));
+
+	assert_eq!(parsed.install_on_quit, Some(true));
+}
+
+fn assert_workspace_plugin_manifest_deserializes(manifest_path: &Path) -> bool {
+	let Ok(manifest_text) = std::fs::read_to_string(manifest_path) else {
+		return false;
+	};
+	let manifest: toml::Value = toml::from_str(&manifest_text).unwrap();
+	let Some(runtime) = manifest
+		.get("package")
+		.and_then(|p| p.get("metadata"))
+		.and_then(|m| m.get("leptoskit"))
+		.and_then(|l| l.get("runtime"))
+	else {
+		return false;
+	};
+
+	let json_value = serde_json::to_value(runtime).unwrap();
+	let parsed: Plugin = serde_json::from_value(json_value).unwrap_or_else(|error| {
+		panic!(
+			"{} runtime metadata failed strict Plugin deserialization: {error}",
+			manifest_path.display()
+		)
+	});
+	assert!(!parsed.name.is_empty());
+	true
+}
+
+#[test]
+fn every_runtime_plugin_in_workspace_deserializes_strictly() {
+	let workspace_crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+	let checked = std::fs::read_dir(&workspace_crates)
+		.unwrap()
+		.filter(|entry| {
+			let manifest = entry.as_ref().unwrap().path().join("Cargo.toml");
+			assert_workspace_plugin_manifest_deserializes(&manifest)
+		})
+		.count();
+
+	assert!(
+		checked >= 5,
+		"expected workspace runtime plugins to be checked"
+	);
+}
+
+#[test]
+fn updater_plugin_is_skipped_on_mobile_hosts_without_updater_dep() {
+	let mut meta = metadata("Plugin");
+	// Strip the third package's runtime metadata so `updater` is absent from iOS deps.
+	meta.packages[2].metadata = json!({});
+
+	let mut config = LeptoskitConfig::default();
+	config.app.name = "app".into();
+	config.native.plugins = vec!["updater".into()];
+	config.updater.enabled = true;
+
+	let registry = resolve_for_target(meta, &config, Some(Target::Ios)).unwrap();
+	assert!(registry.plugins.is_empty());
 }

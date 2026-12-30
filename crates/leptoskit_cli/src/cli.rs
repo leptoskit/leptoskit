@@ -995,6 +995,53 @@ pub enum CodepushCommand {
 #[derive(Debug, Subcommand)]
 #[allow(clippy::doc_markdown)]
 pub enum UpdaterCommand {
+	/// One-step setup for macOS, Windows, and Linux auto-updates (and optional
+	/// desktop CodePush): generates Ed25519 keys outside the repo, configures
+	/// `[updater]` (and `[cloud]` / `[codepush]`) in `leptoskit.toml`, wires
+	/// desktop host Cargo dependencies, and scaffolds an `UpdateBanner` component.
+	Init {
+		/// LeptosKit Cloud organization slug (defaults to `[cloud].organization`).
+		#[arg(long)]
+		org: Option<String>,
+		/// LeptosKit Cloud project slug (defaults to `[cloud].project` or `app.name`).
+		#[arg(long)]
+		project: Option<String>,
+		/// LeptosKit Cloud environment name (defaults to `production`).
+		#[arg(long, short = 'e', alias = "env", default_value = "production")]
+		environment: String,
+		/// Custom self-hosted update server base URL instead of LeptosKit Cloud.
+		#[arg(long, value_name = "URL")]
+		server: Option<String>,
+		/// GitHub repository (`owner/repo`) whose GitHub Releases host desktop
+		/// artifacts for free zero-egress LeptosKit Cloud download forwarding.
+		#[arg(long, value_name = "OWNER/REPO")]
+		github_repo: Option<String>,
+		/// Release channel (defaults to `stable`).
+		#[arg(long, default_value = "stable")]
+		channel: String,
+		/// Update mode (`prompt`, `force-background`, or `install-on-quit`).
+		#[arg(long, default_value = "prompt")]
+		mode: String,
+		/// Previous app backups to retain on disk for automatic rollback.
+		#[arg(long, default_value_t = 2)]
+		retain: usize,
+		/// Where to write (or read an existing) Ed25519 updater secret key;
+		/// defaults to `~/.config/leptoskit/<app>-updater.key`.
+		#[arg(long, value_name = "PATH")]
+		key_out: Option<String>,
+		/// Also configure desktop CodePush (`in-app` hot refresh without
+		/// restarting, `direct` distribution, automatic cleanup).
+		#[arg(long)]
+		with_codepush: bool,
+		/// Where to write (or read an existing) Ed25519 CodePush secret key
+		/// (with `--with-codepush`); defaults to
+		/// `~/.config/leptoskit/<app>-codepush.key`.
+		#[arg(long, value_name = "PATH")]
+		codepush_key_out: Option<String>,
+		/// Skip generating the starter `UpdateBanner` component in the app crate.
+		#[arg(long)]
+		no_ui: bool,
+	},
 	/// Generates an Ed25519 signing keypair for `[updater].public_keys`.
 	Keygen {
 		/// Where to write the secret key; never overwritten.
@@ -1067,9 +1114,25 @@ pub enum UpdaterCommand {
 		/// macOS and Windows require signed releases by default).
 		#[arg(long)]
 		allow_unsigned: bool,
+		/// Immediately publish to LeptosKit Cloud after staging (one-command release).
+		#[arg(long)]
+		publish: bool,
+		/// Forward Cloud downloads to a GitHub release (`owner/repo@tag` or
+		/// `owner/repo` using `v<version>`) with zero Cloud storage or egress.
+		#[arg(long, value_name = "OWNER/REPO[@TAG]")]
+		github_release: Option<String>,
+		/// Forward Cloud downloads to GitHub Releases using `[updater].github_repo`
+		/// and tag `v<version>` with zero Cloud storage or egress.
+		#[arg(long)]
+		from_github: bool,
+		/// Forward Cloud downloads to a custom external HTTPS base URL
+		/// (`<URL>/<filename>`) instead of uploading artifacts to Cloud storage.
+		#[arg(long, value_name = "URL")]
+		external_base_url: Option<String>,
 	},
 	/// Publishes a staged native desktop release (signed manifest, artifacts,
-	/// and `LKD2` binary deltas) to LeptosKit Cloud.
+	/// and `LKD2` binary deltas) to LeptosKit Cloud, either uploading binaries
+	/// to Cloud storage or forwarding downloads to GitHub Releases for free.
 	#[command(disable_version_flag = true)]
 	Publish {
 		/// Local release store directory; defaults to `updater-releases/`.
@@ -1093,6 +1156,18 @@ pub enum UpdaterCommand {
 		/// LeptosKit Cloud origin override.
 		#[arg(long, value_name = "URL")]
 		url: Option<String>,
+		/// Forward downloads to a GitHub release (`owner/repo@tag` or
+		/// `owner/repo` using `v<version>`) with zero Cloud storage or egress.
+		#[arg(long, value_name = "OWNER/REPO[@TAG]")]
+		github_release: Option<String>,
+		/// Forward downloads to GitHub Releases using `[updater].github_repo`
+		/// and tag `v<version>` with zero Cloud storage or egress.
+		#[arg(long)]
+		from_github: bool,
+		/// Forward downloads to a custom external HTTPS base URL
+		/// (`<URL>/<filename>`) instead of uploading binaries to Cloud storage.
+		#[arg(long, value_name = "URL")]
+		external_base_url: Option<String>,
 	},
 	/// Runs a self-hosted native desktop auto-updater server with HTTP `Range`
 	/// resume and `LKD2` binary delta delivery.

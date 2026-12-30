@@ -48,7 +48,7 @@ use crate::provenance::ProvenanceConfiguration;
 use crate::provenance::ProvenancePolicy;
 use crate::provenance::ReleaseApprovals;
 use crate::read_container;
-use crate::store::CleanupReport;
+pub use crate::store::CleanupReport;
 use crate::store::dir_size;
 
 /// Maximum HTTP response and decompressed native bundle size (32 MiB).

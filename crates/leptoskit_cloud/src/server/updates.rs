@@ -90,9 +90,12 @@ const UPLOAD_GRACE: std::time::Duration = std::time::Duration::from_secs(600);
 /// Metadata stored inside `deltas_json` and `objects_json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredObjectRef {
+	#[serde(default)]
 	object_key: String,
 	digest: String,
 	size: u64,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	external_url: Option<String>,
 }
 
 /// Arguments for [`begin_update_upload`].
@@ -807,6 +810,7 @@ fn resolve_codepush_uploads(
 				object_key: row.object_key.clone(),
 				digest: row.digest.clone(),
 				size: row.size,
+				external_url: None,
 			},
 		);
 	}
@@ -992,26 +996,39 @@ async fn commit_native(
 
 /// Validates a native desktop release manifest, enforces per-OS signing rules
 /// (macOS and Windows signed by default; Linux optional), verifies uploaded
-/// artifact/delta digests, and commits the release.
+/// artifact/delta digests (or validated external HTTPS download URLs such as
+/// GitHub Releases), and commits the release.
 pub(crate) async fn publish_native_release(
 	cx: &rpc::ActionCx,
 	args: PublishNativeArgs,
 ) -> rpc::Result<NativeReleaseSummary> {
-	let upload_ids: Vec<Uuid> = args.objects.iter().map(|obj| obj.upload_id).collect();
-	let uploads = cx
-		.query(LoadUploadsOp {
+	let services = services(cx.context())?;
+	let allow_http_external = services.origin().starts_with("http://");
+	let (signed_manifest, rollout_percent, has_manifest_sig) =
+		validate_native_publish(&args, allow_http_external)?;
+
+	let upload_ids: Vec<Uuid> = args
+		.objects
+		.iter()
+		.filter_map(|obj| obj.upload_id)
+		.collect();
+	let uploads = if upload_ids.is_empty() {
+		Vec::new()
+	} else {
+		cx.query(LoadUploadsOp {
 			organization: args.organization.clone(),
 			project: args.project.clone(),
 			environment: args.environment.clone(),
 			upload_ids: upload_ids.clone(),
 		})
-		.await?;
+		.await?
+	};
 
-	let (signed_manifest, rollout_percent, has_manifest_sig) = validate_native_publish(&args)?;
 	let objects_map = resolve_native_uploads(&args, &uploads, &signed_manifest.manifest)?;
 
-	let services = services(cx.context())?;
-	verify_uploaded_objects(services, &uploads).await?;
+	if !uploads.is_empty() {
+		verify_uploaded_objects(services, &uploads).await?;
+	}
 
 	let objects_json = serde_json::to_string(&objects_map)
 		.map_err(|_| rpc::Error::server("serialize native objects map"))?;
@@ -1037,6 +1054,7 @@ pub(crate) async fn publish_native_release(
 
 fn validate_native_publish(
 	args: &PublishNativeArgs,
+	allow_http_external: bool,
 ) -> rpc::Result<(SignedReleaseManifest, u8, bool)> {
 	if !valid_segment(&args.channel, 64) {
 		return Err(rpc::Error::invalid(
@@ -1084,7 +1102,7 @@ fn validate_native_publish(
 	}
 
 	let has_manifest_sig = validate_native_signing(&signed_manifest)?;
-	validate_native_object_names(&args.objects)?;
+	validate_native_object_names(&args.objects, allow_http_external)?;
 
 	Ok((signed_manifest, rollout_percent, has_manifest_sig))
 }
@@ -1159,7 +1177,64 @@ fn validate_artifact_signature(
 	Ok(())
 }
 
-fn validate_native_object_names(objects: &[NativeReleaseObjectInput]) -> rpc::Result<()> {
+fn validate_external_download_url(raw: &str, allow_http: bool) -> rpc::Result<()> {
+	let trimmed = raw.trim();
+
+	if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.bytes().any(|b| b.is_ascii_control()) {
+		return Err(rpc::Error::invalid(
+			"invalid_external_url: external_url must be a non-empty URL under 2048 bytes",
+		));
+	}
+
+	let parsed = reqwest::Url::parse(trimmed)
+		.map_err(|error| rpc::Error::invalid(format!("invalid_external_url: {error}")))?;
+
+	if !parsed.username().is_empty() || parsed.password().is_some() {
+		return Err(rpc::Error::invalid(
+			"invalid_external_url: credentials in redirect URLs are not allowed",
+		));
+	}
+
+	let scheme_ok = match parsed.scheme() {
+		"https" => true,
+		"http" if allow_http => {
+			matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1"))
+		}
+		_ => false,
+	};
+
+	if !scheme_ok || parsed.host_str().is_none() {
+		return Err(rpc::Error::invalid(
+			"invalid_external_url: external_url must use https:// (for example a GitHub Releases \
+			 download URL)",
+		));
+	}
+
+	Ok(())
+}
+
+fn validate_native_object_source(
+	obj: &NativeReleaseObjectInput,
+	allow_http_external: bool,
+) -> rpc::Result<()> {
+	match (&obj.upload_id, &obj.external_url) {
+		(Some(_), None) => Ok(()),
+		(None, Some(url)) => validate_external_download_url(url, allow_http_external),
+		(Some(_), Some(_)) => Err(rpc::Error::invalid(format!(
+			"ambiguous_object: `{}` cannot set both upload_id and external_url",
+			obj.filename
+		))),
+		(None, None) => Err(rpc::Error::invalid(format!(
+			"missing_object_source: `{}` must provide either upload_id or external_url",
+			obj.filename
+		))),
+	}
+}
+
+fn validate_native_object_names(
+	objects: &[NativeReleaseObjectInput],
+	allow_http_external: bool,
+) -> rpc::Result<()> {
 	let mut seen_paths = BTreeSet::new();
 
 	for obj in objects {
@@ -1177,9 +1252,9 @@ fn validate_native_object_names(objects: &[NativeReleaseObjectInput]) -> rpc::Re
 			)));
 		}
 
-		let route_key = native_route_key(obj);
+		validate_native_object_source(obj, allow_http_external)?;
 
-		if !seen_paths.insert(route_key) {
+		if !seen_paths.insert(native_route_key(obj)) {
 			return Err(rpc::Error::invalid(format!(
 				"duplicate_object: `{}` listed twice",
 				obj.filename
@@ -1199,6 +1274,50 @@ fn native_route_key(obj: &NativeReleaseObjectInput) -> String {
 	format!("{prefix}/{}/{}", obj.target, obj.filename)
 }
 
+fn resolve_native_object_ref(
+	obj: &NativeReleaseObjectInput,
+	upload_by_id: &BTreeMap<Uuid, &VerifiedUploadRow>,
+	manifest: &leptoskit_plugin_updater::feed::ReleaseManifest,
+) -> rpc::Result<StoredObjectRef> {
+	if let Some(external_url) = obj.external_url.as_deref() {
+		let (digest, size) = manifest_object_metadata(obj, manifest)?;
+		return Ok(StoredObjectRef {
+			object_key: String::new(),
+			digest,
+			size,
+			external_url: Some(external_url.trim().to_owned()),
+		});
+	}
+
+	let upload_id = obj
+		.upload_id
+		.ok_or_else(|| rpc::Error::invalid("missing_object_source: upload_id missing"))?;
+	let row = upload_by_id
+		.get(&upload_id)
+		.copied()
+		.ok_or_else(|| rpc::Error::not_found("upload_not_found: object upload missing"))?;
+
+	let expected_kind = match obj.kind {
+		NativeObjectKind::Artifact => UpdateUploadKind::NativeArtifact.as_str(),
+		NativeObjectKind::Delta => UpdateUploadKind::NativeDelta.as_str(),
+	};
+
+	if row.kind != expected_kind {
+		return Err(rpc::Error::invalid(format!(
+			"wrong_upload_kind: `{}` must be uploaded as `{expected_kind}`",
+			obj.filename
+		)));
+	}
+
+	verify_native_object_digest(obj, row, manifest)?;
+	Ok(StoredObjectRef {
+		object_key: row.object_key.clone(),
+		digest: row.digest.clone(),
+		size: row.size,
+		external_url: None,
+	})
+}
+
 fn resolve_native_uploads(
 	args: &PublishNativeArgs,
 	uploads: &[VerifiedUploadRow],
@@ -1209,34 +1328,52 @@ fn resolve_native_uploads(
 	let mut objects_map = BTreeMap::new();
 
 	for obj in &args.objects {
-		let row = upload_by_id
-			.get(&obj.upload_id)
-			.copied()
-			.ok_or_else(|| rpc::Error::not_found("upload_not_found: object upload missing"))?;
-		let expected_kind = match obj.kind {
-			NativeObjectKind::Artifact => UpdateUploadKind::NativeArtifact.as_str(),
-			NativeObjectKind::Delta => UpdateUploadKind::NativeDelta.as_str(),
-		};
-
-		if row.kind != expected_kind {
-			return Err(rpc::Error::invalid(format!(
-				"wrong_upload_kind: `{}` must be uploaded as `{expected_kind}`",
-				obj.filename
-			)));
-		}
-
-		verify_native_object_digest(obj, row, manifest)?;
-		objects_map.insert(
-			native_route_key(obj),
-			StoredObjectRef {
-				object_key: row.object_key.clone(),
-				digest: row.digest.clone(),
-				size: row.size,
-			},
-		);
+		let stored = resolve_native_object_ref(obj, &upload_by_id, manifest)?;
+		objects_map.insert(native_route_key(obj), stored);
 	}
 
 	Ok(objects_map)
+}
+
+fn manifest_object_metadata(
+	obj: &NativeReleaseObjectInput,
+	manifest: &leptoskit_plugin_updater::feed::ReleaseManifest,
+) -> rpc::Result<(String, u64)> {
+	let target_id = TargetPlatformId::parse(&obj.target).map_err(|_| {
+		rpc::Error::invalid(format!(
+			"invalid_target: unknown desktop target `{}`",
+			obj.target
+		))
+	})?;
+	let artifact = manifest.artifacts.get(&target_id).ok_or_else(|| {
+		rpc::Error::invalid(format!(
+			"missing_manifest_target: manifest does not declare target `{}`",
+			obj.target
+		))
+	})?;
+
+	if obj.kind == NativeObjectKind::Artifact {
+		return Ok((
+			format!("sha256:{}", artifact.sha256_hex.to_ascii_lowercase()),
+			artifact.size_bytes,
+		));
+	}
+
+	let suffix = format!("/{}", obj.filename);
+	let delta = artifact
+		.deltas
+		.iter()
+		.find(|d| d.url.ends_with(&suffix))
+		.ok_or_else(|| {
+			rpc::Error::invalid(format!(
+				"missing_manifest_delta: manifest does not declare delta `{}` for `{}`",
+				obj.filename, obj.target
+			))
+		})?;
+	Ok((
+		format!("sha256:{}", delta.sha256_hex.to_ascii_lowercase()),
+		delta.size_bytes,
+	))
 }
 
 fn verify_native_object_digest(
@@ -1710,7 +1847,9 @@ async fn prune_native_db(cx: &rpc::MutationCx, args: PruneNativeOp) -> rpc::Resu
 			serde_json::from_str::<BTreeMap<String, StoredObjectRef>>(&row.objects_json)
 		{
 			for obj in map.into_values() {
-				objects.push((obj.object_key, obj.size));
+				if !obj.object_key.is_empty() {
+					objects.push((obj.object_key, obj.size));
+				}
 			}
 		}
 	}
@@ -1973,7 +2112,11 @@ fn select_pruned_native(
 
 fn extend_json_object_keys(json: &str, keys: &mut Vec<String>) {
 	if let Ok(objs) = serde_json::from_str::<BTreeMap<String, StoredObjectRef>>(json) {
-		keys.extend(objs.into_values().map(|o| o.object_key));
+		keys.extend(
+			objs.into_values()
+				.map(|o| o.object_key)
+				.filter(|key| !key.is_empty()),
+		);
 	}
 }
 
@@ -2413,6 +2556,22 @@ async fn redirect_native_object(
 	let Some(obj) = objects.get(route_key) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
+
+	if let Some(external_url) = obj.external_url.as_deref() {
+		return (
+			StatusCode::TEMPORARY_REDIRECT,
+			[
+				(header::LOCATION, external_url.to_owned()),
+				(header::CACHE_CONTROL, "public, max-age=300".to_owned()),
+			],
+		)
+			.into_response();
+	}
+
+	if obj.object_key.is_empty() {
+		return StatusCode::NOT_FOUND.into_response();
+	}
+
 	let shipping = services.shipping();
 
 	match shipping

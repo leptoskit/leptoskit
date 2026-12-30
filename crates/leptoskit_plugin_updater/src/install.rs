@@ -633,39 +633,55 @@ fn swap_linux_binary(
 	Ok(live_binary.to_path_buf())
 }
 
+fn is_macos_app_bundle(path: &Path) -> bool {
+	path.extension()
+		.and_then(|ext| ext.to_str())
+		.is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+}
+
+fn relaunch_macos_bundle(
+	installed_path: &Path,
+	previous_version: &str,
+	args: &[String],
+) -> Result<(), Error> {
+	let mut cmd = Command::new("open");
+	cmd.arg("-n")
+		.arg("--env")
+		.arg(format!("{UPDATED_FROM_ENV}={previous_version}"))
+		.arg(installed_path)
+		.env(UPDATED_FROM_ENV, previous_version);
+
+	if !args.is_empty() {
+		cmd.arg("--args").args(args);
+	}
+
+	cmd.spawn()
+		.map_err(|error| Error::Native(format!("relaunch macOS app: {error}")))?;
+	Ok(())
+}
+
 fn spawn_relaunch(
 	target: TargetPlatformId,
 	installed_path: &Path,
 	previous_version: &str,
 	args: &[String],
 ) -> Result<(), Error> {
-	match target {
+	let is_macos = matches!(
+		target,
 		TargetPlatformId::MacosAarch64
-		| TargetPlatformId::MacosX86_64
-		| TargetPlatformId::MacosUniversal => {
-			let mut cmd = Command::new("open");
-			cmd.arg("-n")
-				.arg(installed_path)
-				.env(UPDATED_FROM_ENV, previous_version);
-			if !args.is_empty() {
-				cmd.arg("--args").args(args);
-			}
+			| TargetPlatformId::MacosX86_64
+			| TargetPlatformId::MacosUniversal
+	);
 
-			cmd.spawn()
-				.map_err(|error| Error::Native(format!("relaunch macOS app: {error}")))?;
-		}
-		TargetPlatformId::WindowsX86_64
-		| TargetPlatformId::WindowsAarch64
-		| TargetPlatformId::LinuxX86_64
-		| TargetPlatformId::LinuxAarch64 => {
-			Command::new(installed_path)
-				.args(args)
-				.env(UPDATED_FROM_ENV, previous_version)
-				.spawn()
-				.map_err(|error| Error::Native(format!("relaunch updated binary: {error}")))?;
-		}
+	if is_macos && is_macos_app_bundle(installed_path) {
+		return relaunch_macos_bundle(installed_path, previous_version, args);
 	}
 
+	Command::new(installed_path)
+		.args(args)
+		.env(UPDATED_FROM_ENV, previous_version)
+		.spawn()
+		.map_err(|error| Error::Native(format!("relaunch updated binary: {error}")))?;
 	Ok(())
 }
 

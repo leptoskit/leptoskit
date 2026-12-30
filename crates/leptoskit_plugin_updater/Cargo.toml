@@ -27,10 +27,7 @@ unavailable = true
 [package.metadata.leptoskit.runtime.harmonyos]
 unavailable = true
 
-[package.metadata.leptoskit.runtime.wearos]
-unavailable = true
-
-[package.metadata.leptoskit.runtime.watchos]
+[package.metadata.leptoskit.runtime.tui]
 unavailable = true
 
 [features]

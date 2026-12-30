@@ -28,6 +28,8 @@ use leptoskit_plugin_updater::signing::Ed25519Verifier;
 use leptoskit_plugin_updater::signing::SignedReleaseManifest;
 use leptoskit_plugin_updater::updater_router;
 
+mod init;
+
 use crate::cli::UpdaterCommand;
 use crate::cloud;
 
@@ -39,8 +41,36 @@ pub const DEFAULT_UPDATER_PORT: u16 = 4200;
 pub const UPDATER_SIGNING_KEY_ENV: &str = "LEPTOSKIT_UPDATER_SIGNING_KEY";
 
 /// Executes an `lk updater` subcommand.
+#[allow(clippy::too_many_lines)]
 pub fn run(command: UpdaterCommand) -> Result<()> {
 	match command {
+		UpdaterCommand::Init {
+			org,
+			project,
+			environment,
+			server,
+			github_repo,
+			channel,
+			mode,
+			retain,
+			key_out,
+			with_codepush,
+			codepush_key_out,
+			no_ui,
+		} => init::run_init(&init::InitArgs {
+			org,
+			project,
+			environment,
+			server,
+			github_repo,
+			channel,
+			mode,
+			retain,
+			key_out,
+			with_codepush,
+			codepush_key_out,
+			no_ui,
+		}),
 		UpdaterCommand::Keygen { out } => keygen(&out),
 		UpdaterCommand::Release {
 			version,
@@ -61,6 +91,10 @@ pub fn run(command: UpdaterCommand) -> Result<()> {
 			signing_key,
 			os_signed,
 			allow_unsigned,
+			publish: publish_now,
+			github_release,
+			from_github,
+			external_base_url,
 		} => release(ReleaseArgs {
 			version,
 			channel,
@@ -80,6 +114,10 @@ pub fn run(command: UpdaterCommand) -> Result<()> {
 			signing_key,
 			os_signed,
 			allow_unsigned,
+			publish_now,
+			github_release,
+			from_github,
+			external_base_url,
 		}),
 		UpdaterCommand::Publish {
 			store,
@@ -89,15 +127,21 @@ pub fn run(command: UpdaterCommand) -> Result<()> {
 			project,
 			environment,
 			url,
-		} => publish(
-			&store,
-			&channel,
-			version.as_deref(),
-			url.as_deref(),
-			org.as_deref(),
-			project.as_deref(),
-			environment.as_deref(),
-		),
+			github_release,
+			from_github,
+			external_base_url,
+		} => publish(PublishArgs {
+			store: &store,
+			channel: &channel,
+			version: version.as_deref(),
+			url: url.as_deref(),
+			org: org.as_deref(),
+			project: project.as_deref(),
+			environment: environment.as_deref(),
+			github_release: github_release.as_deref(),
+			from_github,
+			external_base_url: external_base_url.as_deref(),
+		}),
 		UpdaterCommand::Serve {
 			store,
 			address,
@@ -247,6 +291,24 @@ struct ReleaseArgs {
 	signing_key: Option<String>,
 	os_signed: bool,
 	allow_unsigned: bool,
+	publish_now: bool,
+	github_release: Option<String>,
+	from_github: bool,
+	external_base_url: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+struct PublishArgs<'a> {
+	store: &'a str,
+	channel: &'a str,
+	version: Option<&'a str>,
+	url: Option<&'a str>,
+	org: Option<&'a str>,
+	project: Option<&'a str>,
+	environment: Option<&'a str>,
+	github_release: Option<&'a str>,
+	from_github: bool,
+	external_base_url: Option<&'a str>,
 }
 
 fn default_project_root() -> PathBuf {
@@ -256,6 +318,26 @@ fn default_project_root() -> PathBuf {
 	)
 }
 
+fn cloud_feed_url_from_config(config: &LeptoskitConfig) -> Option<String> {
+	let cloud_cfg = config.cloud.as_ref()?;
+	let org = cloud_cfg.organization.as_ref()?.to_string();
+	let project = cloud_cfg
+		.project
+		.as_ref()
+		.map_or_else(|| config.app.name.clone(), ToString::to_string);
+	let origin = cloud_cfg
+		.url
+		.as_deref()
+		.unwrap_or(leptoskit_config::cloud::DEFAULT_CLOUD_URL);
+	Some(updates::native_updates_base_url(
+		origin,
+		&org,
+		&project,
+		&config.updater.environment,
+	))
+}
+
+#[allow(clippy::too_many_lines)]
 fn release(args: ReleaseArgs) -> Result<()> {
 	let project_config = LeptoskitConfig::load().ok();
 	let root = project_config.as_ref().map_or_else(
@@ -287,9 +369,24 @@ fn release(args: ReleaseArgs) -> Result<()> {
 		artifact_path.display()
 	);
 
+	let has_external =
+		args.github_release.is_some() || args.from_github || args.external_base_url.is_some();
+	let use_cloud = args.use_cloud || args.publish_now || has_external;
+
+	// Validate external forwarding flags early before staging anything on disk.
+	if has_external {
+		resolve_external_base_url(
+			&version,
+			args.github_release.as_deref(),
+			args.from_github,
+			args.external_base_url.as_deref(),
+			project_config.as_ref().map(|(c, _)| c),
+		)?;
+	}
+
 	let public_base_url = if let Some(explicit) = args.public_url {
 		explicit
-	} else if args.use_cloud {
+	} else if use_cloud {
 		let target_cloud = cloud::resolve_update_target(
 			args.url.as_deref(),
 			args.org.as_deref(),
@@ -306,6 +403,10 @@ fn release(args: ReleaseArgs) -> Result<()> {
 		&& !config.updater.server.trim().is_empty()
 	{
 		config.updater.server.clone()
+	} else if let Some((config, _)) = &project_config
+		&& let Some(feed_url) = cloud_feed_url_from_config(config)
+	{
+		feed_url
 	} else {
 		format!("http://127.0.0.1:{DEFAULT_UPDATER_PORT}")
 	};
@@ -360,7 +461,10 @@ fn release(args: ReleaseArgs) -> Result<()> {
 		rollout_percent: Some(args.rollout),
 		public_base_url: public_base_url.clone(),
 		allow_http,
-		generate_deltas: true,
+		// External download hosts (such as GitHub Releases) carry the built
+		// release assets rather than local `.lkdelta` files, so omit delta
+		// entries when forwarding directly to an external host.
+		generate_deltas: !has_external,
 		signing_policy,
 	};
 
@@ -388,33 +492,125 @@ fn release(args: ReleaseArgs) -> Result<()> {
 		published.signature.is_some()
 	);
 	println!("store: {}", store_dir.display());
-
 	println!("feed base URL: {public_base_url}");
+
+	if args.publish_now {
+		publish(PublishArgs {
+			store: &args.store,
+			channel: &args.channel,
+			version: Some(&published.manifest.version),
+			url: args.url.as_deref(),
+			org: args.org.as_deref(),
+			project: args.project.as_deref(),
+			environment: args.environment.as_deref(),
+			github_release: args.github_release.as_deref(),
+			from_github: args.from_github,
+			external_base_url: args.external_base_url.as_deref(),
+		})?;
+	}
+
 	Ok(())
 }
 
-fn publish(
-	store: &str,
-	channel: &str,
-	version: Option<&str>,
-	url: Option<&str>,
-	org: Option<&str>,
-	project: Option<&str>,
-	environment: Option<&str>,
-) -> Result<()> {
-	let target_cloud = cloud::resolve_update_target(url, org, project, environment)?;
-	let root = default_project_root();
-	let store_dir = if Path::new(store).is_absolute() {
-		PathBuf::from(store)
+fn resolve_external_base_url(
+	version: &str,
+	github_release: Option<&str>,
+	from_github: bool,
+	external_base_url: Option<&str>,
+	config: Option<&LeptoskitConfig>,
+) -> Result<Option<String>> {
+	let specified = usize::from(github_release.is_some())
+		+ usize::from(from_github)
+		+ usize::from(external_base_url.is_some());
+	anyhow::ensure!(
+		specified <= 1,
+		"pass at most one of `--github-release`, `--from-github`, or `--external-base-url`"
+	);
+
+	if let Some(base) = external_base_url {
+		let trimmed = base.trim().trim_end_matches('/');
+		anyhow::ensure!(
+			trimmed.starts_with("https://") || trimmed.starts_with("http://"),
+			"invalid `--external-base-url` `{base}`: expected an http(s):// URL"
+		);
+		return Ok(Some(trimmed.to_owned()));
+	}
+
+	if let Some(spec) = github_release {
+		let (repo, tag) = match spec.split_once('@') {
+			Some((repo, tag)) => (repo.trim(), tag.trim().to_owned()),
+			None => (spec.trim(), format!("v{version}")),
+		};
+		validate_github_repo_and_tag(repo, &tag)?;
+		return Ok(Some(format!(
+			"https://github.com/{repo}/releases/download/{tag}"
+		)));
+	}
+
+	if from_github {
+		let repo = config
+			.and_then(|c| c.updater.github_repo.as_deref())
+			.context(
+				"`--from-github` requires `[updater].github_repo = \"owner/repo\"` in \
+				 leptoskit.toml (or pass `--github-release owner/repo@v<VERSION>`)",
+			)?;
+		let tag = format!("v{version}");
+		validate_github_repo_and_tag(repo, &tag)?;
+		return Ok(Some(format!(
+			"https://github.com/{repo}/releases/download/{tag}"
+		)));
+	}
+
+	Ok(None)
+}
+
+fn validate_github_repo_and_tag(repo: &str, tag: &str) -> Result<()> {
+	let mut parts = repo.split('/');
+	let valid_segment = |seg: &str| {
+		!seg.is_empty()
+			&& seg != "."
+			&& seg != ".."
+			&& seg
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+	};
+	let valid_repo = matches!(
+		(parts.next(), parts.next(), parts.next()),
+		(Some(owner), Some(name), None) if valid_segment(owner) && valid_segment(name)
+	);
+	anyhow::ensure!(
+		valid_repo,
+		"invalid GitHub repository `{repo}`: expected `owner/repo`"
+	);
+	anyhow::ensure!(
+		!tag.is_empty()
+			&& !tag.contains('/')
+			&& !tag.contains('\\')
+			&& !tag.chars().any(char::is_whitespace),
+		"invalid GitHub release tag `{tag}`"
+	);
+	Ok(())
+}
+
+fn publish(args: PublishArgs<'_>) -> Result<()> {
+	let project_config = LeptoskitConfig::load().ok();
+	let target_cloud =
+		cloud::resolve_update_target(args.url, args.org, args.project, args.environment)?;
+	let root = project_config.as_ref().map_or_else(
+		|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+		|(_, root)| root.clone(),
+	);
+	let store_dir = if Path::new(args.store).is_absolute() {
+		PathBuf::from(args.store)
 	} else {
-		root.join(store)
+		root.join(args.store)
 	};
 
-	let channel_parsed = UpdateChannel::parse(channel)
-		.map_err(|error| anyhow::anyhow!("invalid channel `{channel}`: {error}"))?;
+	let channel_parsed = UpdateChannel::parse(args.channel)
+		.map_err(|error| anyhow::anyhow!("invalid channel `{}`: {error}", args.channel))?;
 	let channel_dir = store_dir.join(channel_parsed.as_str());
 
-	let manifest_path = match version {
+	let manifest_path = match args.version {
 		Some(ver) => channel_dir.join("releases").join(ver).join("manifest.json"),
 		None => channel_dir.join("manifest.json"),
 	};
@@ -426,6 +622,14 @@ fn publish(
 	let release_ver = signed.manifest.version.clone();
 	let release_dir = channel_dir.join("releases").join(&release_ver);
 
+	let external_base = resolve_external_base_url(
+		&release_ver,
+		args.github_release,
+		args.from_github,
+		args.external_base_url,
+		project_config.as_ref().map(|(c, _)| c),
+	)?;
+
 	let mut object_inputs = Vec::new();
 
 	for (target, artifact) in &signed.manifest.artifacts {
@@ -435,48 +639,77 @@ fn publish(
 			.clone()
 			.or_else(|| artifact.url.rsplit('/').next().map(str::to_owned))
 			.context("artifact filename missing")?;
-		let disk_path = release_dir
-			.join("artifacts")
-			.join(target_str)
-			.join(&filename);
-		let bytes = std::fs::read(&disk_path)
-			.with_context(|| format!("read artifact {}", disk_path.display()))?;
-		let upload_id = upload_update_object(
-			&target_cloud,
-			updates::UpdateUploadKind::NativeArtifact,
-			&bytes,
-		)?;
-		object_inputs.push(updates::NativeReleaseObjectInput {
-			kind: updates::NativeObjectKind::Artifact,
-			target: target_str.to_owned(),
-			filename,
-			upload_id,
-		});
 
-		for delta in &artifact.deltas {
-			let delta_filename = delta
-				.url
-				.rsplit('/')
-				.next()
-				.map(str::to_owned)
-				.context("delta filename missing")?;
-			let delta_path = release_dir
-				.join("deltas")
+		if let Some(base_url) = &external_base {
+			object_inputs.push(updates::NativeReleaseObjectInput {
+				kind: updates::NativeObjectKind::Artifact,
+				target: target_str.to_owned(),
+				filename: filename.clone(),
+				upload_id: None,
+				external_url: Some(format!("{base_url}/{filename}")),
+			});
+
+			for delta in &artifact.deltas {
+				let delta_filename = delta
+					.url
+					.rsplit('/')
+					.next()
+					.map(str::to_owned)
+					.context("delta filename missing")?;
+				object_inputs.push(updates::NativeReleaseObjectInput {
+					kind: updates::NativeObjectKind::Delta,
+					target: target_str.to_owned(),
+					filename: delta_filename.clone(),
+					upload_id: None,
+					external_url: Some(format!("{base_url}/{delta_filename}")),
+				});
+			}
+		} else {
+			let disk_path = release_dir
+				.join("artifacts")
 				.join(target_str)
-				.join(&delta_filename);
-			let delta_bytes = std::fs::read(&delta_path)
-				.with_context(|| format!("read binary delta {}", delta_path.display()))?;
-			let delta_upload_id = upload_update_object(
+				.join(&filename);
+			let bytes = std::fs::read(&disk_path)
+				.with_context(|| format!("read artifact {}", disk_path.display()))?;
+			let upload_id = upload_update_object(
 				&target_cloud,
-				updates::UpdateUploadKind::NativeDelta,
-				&delta_bytes,
+				updates::UpdateUploadKind::NativeArtifact,
+				&bytes,
 			)?;
 			object_inputs.push(updates::NativeReleaseObjectInput {
-				kind: updates::NativeObjectKind::Delta,
+				kind: updates::NativeObjectKind::Artifact,
 				target: target_str.to_owned(),
-				filename: delta_filename,
-				upload_id: delta_upload_id,
+				filename,
+				upload_id: Some(upload_id),
+				external_url: None,
 			});
+
+			for delta in &artifact.deltas {
+				let delta_filename = delta
+					.url
+					.rsplit('/')
+					.next()
+					.map(str::to_owned)
+					.context("delta filename missing")?;
+				let delta_path = release_dir
+					.join("deltas")
+					.join(target_str)
+					.join(&delta_filename);
+				let delta_bytes = std::fs::read(&delta_path)
+					.with_context(|| format!("read binary delta {}", delta_path.display()))?;
+				let delta_upload_id = upload_update_object(
+					&target_cloud,
+					updates::UpdateUploadKind::NativeDelta,
+					&delta_bytes,
+				)?;
+				object_inputs.push(updates::NativeReleaseObjectInput {
+					kind: updates::NativeObjectKind::Delta,
+					target: target_str.to_owned(),
+					filename: delta_filename,
+					upload_id: Some(delta_upload_id),
+					external_url: None,
+				});
+			}
 		}
 	}
 
@@ -499,6 +732,9 @@ fn publish(
 		summary.rollout_percent,
 		summary.signed
 	);
+	if let Some(base_url) = &external_base {
+		println!("downloads:    forwarded via 307 redirect to {base_url} (zero Cloud egress)");
+	}
 	println!("feed URL:     {}", summary.feed_url);
 	println!("manifest URL: {}", summary.manifest_url);
 	Ok(())
@@ -566,13 +802,16 @@ fn check(
 		.or_else(|| {
 			project_config.as_ref().and_then(|(c, _)| {
 				if c.updater.server.trim().is_empty() {
-					None
+					cloud_feed_url_from_config(c)
 				} else {
 					Some(c.updater.server.clone())
 				}
 			})
 		})
-		.context("pass --server <URL> or configure [updater].server in leptoskit.toml")?;
+		.context(
+			"pass --server <URL>, configure [updater].server, or configure [cloud] in \
+			 leptoskit.toml",
+		)?;
 	let current_version = version
 		.map(str::to_owned)
 		.or_else(|| {
@@ -851,6 +1090,10 @@ mod tests {
 			signing_key: None,
 			os_signed: false,
 			allow_unsigned: false,
+			publish_now: false,
+			github_release: None,
+			from_github: false,
+			external_base_url: None,
 		});
 		assert!(unsigned_macos.is_err());
 
@@ -876,6 +1119,10 @@ mod tests {
 			signing_key: None,
 			os_signed: false,
 			allow_unsigned: false,
+			publish_now: false,
+			github_release: None,
+			from_github: false,
+			external_base_url: None,
 		})
 		.unwrap();
 
@@ -903,6 +1150,10 @@ mod tests {
 				signing_key: Some(key_path.to_str().unwrap().into()),
 				os_signed: true,
 				allow_unsigned: false,
+				publish_now: false,
+				github_release: None,
+				from_github: false,
+				external_base_url: None,
 			})
 			.unwrap();
 		}
@@ -943,7 +1194,213 @@ mod tests {
 	}
 
 	#[test]
+	fn resolve_external_base_url_supports_github_and_custom() {
+		assert_eq!(
+			resolve_external_base_url("2.1.0", Some("acme/studio"), false, None, None).unwrap(),
+			Some("https://github.com/acme/studio/releases/download/v2.1.0".to_owned())
+		);
+		assert_eq!(
+			resolve_external_base_url("2.1.0", Some("acme/studio@release-2"), false, None, None)
+				.unwrap(),
+			Some("https://github.com/acme/studio/releases/download/release-2".to_owned())
+		);
+		assert_eq!(
+			resolve_external_base_url(
+				"2.1.0",
+				None,
+				false,
+				Some("https://cdn.example.com/releases/"),
+				None,
+			)
+			.unwrap(),
+			Some("https://cdn.example.com/releases".to_owned())
+		);
+		assert!(resolve_external_base_url("2.1.0", Some("acme/studio"), true, None, None).is_err());
+		assert!(resolve_external_base_url("2.1.0", Some("not-a-repo"), false, None, None).is_err());
+		assert!(resolve_external_base_url("2.1.0", None, true, None, None).is_err());
+	}
+
+	#[test]
+	fn updater_init_configures_project_manifests_and_is_idempotent() {
+		let temp = tempfile::tempdir().unwrap();
+		let root = temp.path();
+
+		std::fs::create_dir_all(root.join("demo_app/src/components")).unwrap();
+		std::fs::create_dir_all(root.join("macos")).unwrap();
+		std::fs::create_dir_all(root.join("linux")).unwrap();
+
+		std::fs::write(
+			root.join("leptoskit.toml"),
+			r#"
+schema_version = 0
+
+[app]
+name = "demo"
+version = "0.1.0"
+default_platform = "web"
+platforms = ["web", "ios", "android", "macos", "windows", "linux"]
+
+[build]
+client_package = "demo_app"
+
+[native]
+package_id = "com.example.demo"
+
+[cloud]
+"#,
+		)
+		.unwrap();
+
+		std::fs::write(
+			root.join("demo_app/Cargo.toml"),
+			r#"
+[package]
+name = "demo_app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+leptoskit = { version = "=0.5.2", default-features = false, path = "/sdk/crates/leptoskit" }
+"#,
+		)
+		.unwrap();
+		std::fs::write(
+			root.join("demo_app/src/components/mod.rs"),
+			"//! Shared components.\n",
+		)
+		.unwrap();
+		std::fs::write(
+			root.join("macos/Cargo.toml"),
+			r#"
+[package]
+name = "demo_macos"
+version = "0.1.0"
+edition = "2024"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+leptoskit_bridge_ffi = { version = "=0.5.2", default-features = false, path = "/sdk/crates/leptoskit_bridge_ffi", features = ["app-core"] }
+"#,
+		)
+		.unwrap();
+		std::fs::write(
+			root.join("linux/Cargo.toml"),
+			r#"
+[package]
+name = "demo_linux"
+version = "0.1.0"
+edition = "2024"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+leptoskit_bridge_ffi = { version = "=0.5.2", default-features = false, path = "/sdk/crates/leptoskit_bridge_ffi", features = ["app-core"] }
+"#,
+		)
+		.unwrap();
+
+		let updater_key = root.join("keys/demo-updater.key");
+		let codepush_key = root.join("keys/demo-codepush.key");
+
+		let make_args = || init::InitArgs {
+			org: Some("acme".into()),
+			project: None,
+			environment: "production".into(),
+			server: None,
+			github_repo: Some("acme/demo".into()),
+			channel: "stable".into(),
+			mode: "prompt".into(),
+			retain: 2,
+			key_out: Some(updater_key.display().to_string()),
+			with_codepush: true,
+			codepush_key_out: Some(codepush_key.display().to_string()),
+			no_ui: false,
+		};
+
+		let initial_cfg = LeptoskitConfig::load_from(root).unwrap();
+		init::run_init_in(root, &initial_cfg, &make_args()).unwrap();
+
+		// Keys generated outside repo root (under explicit paths).
+		assert!(updater_key.is_file());
+		assert!(codepush_key.is_file());
+
+		// leptoskit.toml re-parses cleanly with [cloud], [updater], [codepush], and native.plugins.
+		let updated = LeptoskitConfig::load_from(root).unwrap();
+		assert!(updated.updater.enabled);
+		assert_eq!(updated.updater.github_repo.as_deref(), Some("acme/demo"));
+		assert_eq!(updated.updater.public_keys.len(), 1);
+		assert!(updated.native.plugins.iter().any(|p| p == "updater"));
+		assert!(updated.codepush.enabled);
+		assert_eq!(
+			updated.codepush.activation,
+			Some(leptoskit_config::CodePushActivation::InApp)
+		);
+		assert_eq!(
+			updated
+				.codepush
+				.native_track
+				.as_ref()
+				.expect("native_track")
+				.distribution,
+			"direct"
+		);
+		assert!(
+			updated
+				.codepush
+				.server
+				.contains("/_leptoskit/codepush/acme/demo/production")
+		);
+
+		// App and host Cargo.toml files patched with matching sibling paths & features.
+		let app_cargo = std::fs::read_to_string(root.join("demo_app/Cargo.toml")).unwrap();
+		assert!(app_cargo.contains("\"updater\""));
+		let macos_cargo = std::fs::read_to_string(root.join("macos/Cargo.toml")).unwrap();
+		assert!(macos_cargo.contains("leptoskit_plugin_updater"));
+		assert!(macos_cargo.contains("/sdk/crates/leptoskit_plugin_updater"));
+		assert!(macos_cargo.contains("async-host"));
+		assert!(macos_cargo.contains("codepush-http"));
+		let linux_cargo = std::fs::read_to_string(root.join("linux/Cargo.toml")).unwrap();
+		assert!(linux_cargo.contains("leptoskit_plugin_updater"));
+		assert!(linux_cargo.contains("async-host"));
+
+		// Starter UpdateBanner scaffolded and exported.
+		assert!(
+			root.join("demo_app/src/components/update_banner.rs")
+				.is_file()
+		);
+		let components_mod =
+			std::fs::read_to_string(root.join("demo_app/src/components/mod.rs")).unwrap();
+		assert!(components_mod.contains("pub use update_banner::UpdateBanner;"));
+
+		// Running `lk updater init` a second time reuses keys and keeps config clean & idempotent.
+		init::run_init_in(root, &updated, &make_args()).unwrap();
+		let rerun = LeptoskitConfig::load_from(root).unwrap();
+		assert_eq!(rerun.updater.public_keys, updated.updater.public_keys);
+		assert_eq!(rerun.codepush.public_keys, updated.codepush.public_keys);
+		assert_eq!(
+			rerun
+				.native
+				.plugins
+				.iter()
+				.filter(|p| p.as_str() == "updater")
+				.count(),
+			1
+		);
+	}
+
+	#[test]
 	fn parses_updater_and_codepush_cloud_flags() {
+		assert!(
+			crate::cli::Cli::try_parse_from([
+				"leptoskit",
+				"updater",
+				"init",
+				"--org",
+				"acme",
+				"--github-repo",
+				"acme/studio",
+				"--with-codepush",
+			])
+			.is_ok()
+		);
+
 		assert!(
 			crate::cli::Cli::try_parse_from([
 				"leptoskit",
@@ -961,6 +1418,19 @@ mod tests {
 				"acme",
 				"--project",
 				"studio",
+				"--from-github",
+				"--publish",
+			])
+			.is_ok()
+		);
+
+		assert!(
+			crate::cli::Cli::try_parse_from([
+				"leptoskit",
+				"updater",
+				"publish",
+				"--github-release",
+				"acme/studio@v2.0.0",
 			])
 			.is_ok()
 		);

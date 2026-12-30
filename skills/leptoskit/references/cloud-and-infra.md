@@ -65,6 +65,7 @@ Every `lk cloud` command accepts `--json`, `--url`, `--org`, `--project`, and `-
 
 ```toml
 [cloud]
+organization = "acme" # optional; omit to use your personal organization
 project = "notes"
 region = "eu-central"
 
@@ -101,6 +102,7 @@ test_mcp = true # non-production environments only; refused on any EnvironmentKi
 ```
 
 - When `[cloud].project` is configured, plain `lk deploy` deploys directly to LeptosKit Cloud.
+- **Free desktop auto-updates & CodePush on LeptosKit Cloud:** run `lk updater init --org <org> --project <project> --github-repo <owner/repo> --with-codepush` for one-step setup, then ship releases with `lk updater release --artifact <FILE> --cloud --from-github --publish`. Cloud serves the signed manifest and `307`-redirects downloads straight to your GitHub Releases assets (zero Cloud storage or egress), while keeping staged rollouts (`lk updater rollout`), retention/cleanup (`lk updater retention`), and full Ed25519 + OS signature verification.
 - Set secrets only via stdin or `--from-env`: `lk cloud secret set DATABASE_KEY --from-env DATABASE_KEY` (never pass secret values as positional arguments).
 - Autonomous billing: `lk cloud billing status` and `lk cloud billing solana prepare|verify|cancel|resume`. Over MCP, Solana tools return unsigned instructions for external signing; on CLI with a `billing`-scoped token you can pass `--keypair <path> --submit`.
 

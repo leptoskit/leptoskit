@@ -608,13 +608,36 @@ lk codepush prune --cloud --platform macos --keep-previous 2
 
 ## Native desktop auto-updater
 
-Code push updates your WebAssembly guest, but adding native plugins, updating the Rust host binary, or changing macOS/Windows entitlements requires updating the installed desktop application itself. `[updater]` (powered by `leptoskit_plugin_updater`) gives macOS, Windows, and Linux apps an Electron `autoUpdater`-class pipeline with built-in **LeptosKit Cloud** hosting and full **self-hosted** support.
+Code push updates your WebAssembly guest, but adding native plugins, updating the Rust host binary, or changing macOS/Windows entitlements requires updating the installed desktop application itself. `[updater]` (powered by `leptoskit_plugin_updater`) gives macOS, Windows, and Linux apps an Electron `autoUpdater`-class pipeline with **one-step setup**, free **LeptosKit Cloud** feed hosting (with optional zero-egress download forwarding to **GitHub Releases**), and full **self-hosted** support.
+
+### One-step setup (`lk updater init`)
+
+Run a single command from your project root to wire macOS, Windows, and Linux auto-updates (and optional desktop CodePush `in-app` hot refresh):
+
+```bash
+# LeptosKit Cloud + GitHub Releases forwarding (free, zero Cloud storage/egress):
+lk updater init --org acme --project studio --github-repo acme/studio --with-codepush
+
+# Or self-hosted without LeptosKit Cloud:
+lk updater init --server https://updates.example.com --with-codepush
+```
+
+`lk updater init` handles every step automatically and is safe to re-run:
+
+1. Generates Ed25519 signing keys outside the repository (`~/.config/leptoskit/<app>-updater.key`, plus `<app>-codepush.key` with `--with-codepush`) and pins their public keys in `leptoskit.toml`.
+2. Writes `[cloud]`, `[updater]` (including `github_repo`), `[codepush]` (`activation = "in-app"`, `distribution = "direct"`), and `native.plugins = ["updater"]`.
+3. Enables the `updater` feature on `leptoskit` in `<app>_app/Cargo.toml` and wires `leptoskit_plugin_updater` (`async-host`) into `macos/Cargo.toml`, `linux/Cargo.toml`, and `windows/Cargo.toml` (iOS and Android skip `"updater"` automatically).
+4. Scaffolds a desktop-only `UpdateBanner` component in `<app>_app/src/components/update_banner.rs` ready to drop into your root screen with `.child(UpdateBanner())`.
 
 ### Configure `[updater]`
 
-Enable the updater in `leptoskit.toml` and include `"updater"` in `native.plugins`. When `[cloud]` is configured, `provider` defaults to `"cloud"`; otherwise set `provider = "custom"` and `server` to your own update server or static CDN:
+Here is the `leptoskit.toml` configuration `lk updater init` writes (you can also edit it directly). When `[cloud]` is configured, `provider` defaults to `"cloud"`; otherwise set `provider = "custom"` and `server` to your own update server or static CDN:
 
 ```toml
+[cloud]
+organization = "acme"
+project = "studio"
+
 [native]
 plugins = ["updater"]
 
@@ -624,8 +647,11 @@ provider = "cloud" # or "custom" with server = "https://updates.example.com"
 channel = "stable"
 mode = "prompt" # "prompt", "force-background", or "install-on-quit"
 check_interval_secs = 3600
-public_keys = ["<64-hex Ed25519 public key from `lk updater keygen`>"]
-retain_previous_versions = 1
+auto_download = true
+install_on_quit = true
+public_keys = ["<64-hex Ed25519 public key from `lk updater init`>"]
+github_repo = "acme/studio" # optional: forward Cloud downloads to GitHub Releases for free
+retain_previous_versions = 2
 max_cache_mib = 512
 
 [updater.signing]
@@ -642,11 +668,11 @@ Generated macOS, Windows, and Linux hosts synthesize the `updater` plugin config
 - **`force-background`:** downloads every eligible update in the background (using compact `LKD2` binary deltas and 64 KiB streaming `Range` resume when available), atomically replaces the installed app bundle or executable at runtime, and relaunches into the new version.
 - **`install-on-quit`:** downloads and stages the update silently in the background and swaps it in when the user closes the app.
 
-From shared Rust UI code, query or trigger updates through `leptoskit_plugin_updater::guest::UpdaterClient`:
+From shared Rust UI code, mount the scaffolded `UpdateBanner()` or call `leptoskit::platform::updater::guest::UpdaterClient` directly (behind `#[cfg(all(feature = "native", target_arch = "wasm32"))]`, guarded with `TargetPlatform::current().is_desktop()`):
 
 ```rust,ignore
-use leptoskit_plugin_updater::Status;
-use leptoskit_plugin_updater::guest::UpdaterClient;
+use leptoskit::platform::updater::Status;
+use leptoskit::platform::updater::guest::UpdaterClient;
 
 let client = UpdaterClient::new()?;
 match client.check().await? {
@@ -669,24 +695,30 @@ let freed = client.cleanup().await?;
 - **macOS and Windows (`required` by default):** releases must be signed with an Ed25519 key (`--signing-key` or `LEPTOSKIT_UPDATER_SIGNING_KEY`) pinned in `[updater].public_keys`, and the installer verifies OS-native signatures (`codesign --verify --deep --strict` + optional Team ID on macOS; Authenticode verification on Windows) before replacing the running app. LeptosKit Cloud rejects unsigned macOS and Windows uploads at publish time.
 - **Linux (`optional` by default):** signed Linux releases are verified whenever a signature or trusted key is present, while unsigned Linux artifacts are allowed unless you set `[updater.signing] linux = "required"`.
 
-### Ship updates on LeptosKit Cloud or your own server
+### Ship updates on LeptosKit Cloud (free via GitHub Releases) or your own server
 
-Generate a signing key once, stage a signed release with automatic `LKD2` binary deltas against the previous release, and publish it to LeptosKit Cloud or serve it yourself:
+When CI already uploads your desktop binaries to GitHub Releases, LeptosKit Cloud can host the signed update feed and **forward downloads directly to GitHub Releases with a `307 Temporary Redirect`** — giving you managed feeds, staged rollouts, and kill switches for free with zero Cloud storage or egress. If you later want Cloud CDN hosting or regional mirrors, drop `--from-github` and Cloud stores and serves the binaries + `LKD2` deltas directly without changing a single line in shipped apps.
 
 ```bash
-# 1. Create an Ed25519 updater signing key (pin the printed public key in [updater].public_keys)
-lk updater keygen --out ~/.config/leptoskit/updater.key
-
-# 2. Sign a desktop build and compute LKD2 binary deltas against the previous version
+# Option A (recommended / free zero-egress): sign & publish to LeptosKit Cloud in one command,
+# forwarding downloads to GitHub Releases using `[updater].github_repo` and tag `v<VERSION>`:
 lk updater release --version 1.2.0 --target macos-aarch64 \
   --artifact dist/MyApp-1.2.0-arm64.tar.gz \
   --signing-key ~/.config/leptoskit/updater.key \
-  --cloud --org acme --project studio --os-signed
+  --cloud --from-github --os-signed --publish
+# (Or override the repo/tag explicitly with `--github-release acme/studio@v1.2.0`.)
 
-# 3a. Publish to LeptosKit Cloud (serves /_leptoskit/updates/{org}/{project}/{env}/{channel}/...)
-lk updater publish --channel stable --org acme --project studio
+# Option B (Cloud-hosted storage + automatic LKD2 binary deltas):
+lk updater release --version 1.2.0 --target macos-aarch64 \
+  --artifact dist/MyApp-1.2.0-arm64.tar.gz \
+  --signing-key ~/.config/leptoskit/updater.key \
+  --cloud --os-signed --publish
 
-# 3b. Or self-host without LeptosKit Cloud (or embed `leptoskit_plugin_updater::updater_router` in Axum)
+# Option C (self-hosted without LeptosKit Cloud, or embed `leptoskit_plugin_updater::updater_router`):
+lk updater release --version 1.2.0 --target macos-aarch64 \
+  --artifact dist/MyApp-1.2.0-arm64.tar.gz \
+  --signing-key ~/.config/leptoskit/updater.key \
+  --public-url https://updates.example.com --os-signed
 lk updater serve --store updater-releases --port 4200
 ```
 

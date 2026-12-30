@@ -427,13 +427,14 @@ Run `lk lint --deny-warnings`, `lk verify audit . --fail-on-dubious`, and `lk ve
 
 ## Over-the-air updates (CodePush and desktop auto-updater)
 
-LeptosKit Cloud hosts both Wasm CodePush channels and full native desktop auto-updater feeds out of the box — no external S3 bucket or custom update server is required:
+LeptosKit Cloud manages both Wasm CodePush channels and full native desktop auto-updater feeds out of the box — set up a desktop project in **one command** with `lk updater init --org <org> --project <project> --github-repo <owner/repo> --with-codepush`:
 
-- **CodePush (`/_leptoskit/codepush/{org}/{project}/{env}/...`):** streams signed `.lkb` bundles and compact `LKD2` binary deltas directly with `200 OK` (zero redirects) to iOS, Android, macOS, Windows, and Linux apps. Publish with `lk codepush publish --cloud`.
-- **Native desktop auto-updater (`/_leptoskit/updates/{org}/{project}/{env}/...`):** serves signed `manifest.json` feeds, lightweight `/check/{target}/{version}` endpoints, and presigned `Range`-resumable artifact and `LKD2` delta downloads for macOS, Windows, and Linux. Enforces signed releases on macOS and Windows by default and supports staged rollouts (`lk updater rollout`).
+- **Free desktop update feeds via GitHub Releases:** pass `--from-github --publish` (or `--github-release owner/repo@v<version>`) to `lk updater release`. LeptosKit Cloud serves the signed `manifest.json`, `/check/{target}/{version}`, staged rollouts (`lk updater rollout`), and kill switches while responding to artifact downloads with a `307 Temporary Redirect` straight to your GitHub Releases assets — **zero Cloud storage or egress**, with full client-side Ed25519 + SHA-256 + OS signature verification. Whenever you later want Cloud CDN hosting or `LKD2` binary deltas, omit `--from-github` without touching shipped apps.
+- **Native desktop auto-updater (`/_leptoskit/updates/{org}/{project}/{env}/...`):** serves signed feeds for macOS, Windows, and Linux, enforces signed releases on macOS and Windows by default, and supports both zero-egress external forwarding (`--from-github` / `--github-release` / `--external-base-url`) and Cloud-hosted `Range`-resumable artifacts + `LKD2` binary deltas.
+- **CodePush (`/_leptoskit/codepush/{org}/{project}/{env}/...`):** streams signed `.lkb` bundles and compact `LKD2` binary deltas directly with `200 OK` (zero redirects) to iOS, Android, macOS, Windows, and Linux apps (with in-app hot refresh on desktop). Publish with `lk codepush publish --cloud`.
 - **Automatic cleanup:** configure per-environment retention with `lk updater retention --codepush-keep 3 --native-keep 2` so Cloud's background sweeper automatically prunes superseded releases and reclaims object storage, or run `lk codepush prune --cloud` / `lk updater prune --cloud` on demand.
 
-See [Code push and desktop auto-updates](05-code-push.md#native-desktop-auto-updater) for full configuration and self-hosted alternatives.
+See [Code push and desktop auto-updates](05-code-push.md#native-desktop-auto-updater) for one-step setup, full configuration, and self-hosted alternatives.
 
 ## Platform support
 

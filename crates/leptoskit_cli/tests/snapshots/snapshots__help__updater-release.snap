@@ -47,5 +47,13 @@ Options:
           Mark the artifact as already signed by the OS toolchain (`codesign` / notarization on macOS, Authenticode on Windows)
       --allow-unsigned
           Allow staging an unsigned release (permitted on Linux by default; macOS and Windows require signed releases by default)
+      --publish
+          Immediately publish to LeptosKit Cloud after staging (one-command release)
+      --github-release <OWNER/REPO[@TAG]>
+          Forward Cloud downloads to a GitHub release (`owner/repo@tag` or `owner/repo` using `v<version>`) with zero Cloud storage or egress
+      --from-github
+          Forward Cloud downloads to GitHub Releases using `[updater].github_repo` and tag `v<version>` with zero Cloud storage or egress
+      --external-base-url <URL>
+          Forward Cloud downloads to a custom external HTTPS base URL (`<URL>/<filename>`) instead of uploading artifacts to Cloud storage
   -h, --help
           Print help

@@ -235,6 +235,7 @@ const HELP_COMMANDS: &[&[&str]] = &[
 	&["codepush", "attach", "--help"],
 	&["codepush", "prune", "--help"],
 	&["updater", "--help"],
+	&["updater", "init", "--help"],
 	&["updater", "keygen", "--help"],
 	&["updater", "release", "--help"],
 	&["updater", "publish", "--help"],

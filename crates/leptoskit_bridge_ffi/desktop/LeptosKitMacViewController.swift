@@ -72,7 +72,7 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
     private static func resolveInAppActivation(_ configuration: Data, mode: MobileUpdateMode) -> Bool {
         if let settings = try? JSONSerialization.jsonObject(with: configuration) as? [String: Any],
            let activation = settings["activation"] as? String {
-            return activation == "in_app"
+            return activation == "in-app" || activation == "in_app"
         }
 
         return mode == .legacy
