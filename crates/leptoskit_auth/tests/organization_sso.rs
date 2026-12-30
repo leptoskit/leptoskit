@@ -155,7 +155,7 @@ fn request() -> RequestInfo {
 async fn sign_in(app: &App, address: &str) -> SignedIn {
 	app.auth.send_email_code(address, &request()).await.unwrap();
 	let mail = app.mailbox.latest_to(address).unwrap();
-	let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+	let code = mail.code().unwrap().to_owned();
 	app.auth
 		.verify_email_code(address, &code, &request())
 		.await
@@ -309,9 +309,7 @@ impl Browser {
 			.mailbox
 			.latest_to(address)
 			.unwrap()
-			.subject
-			.rsplit(' ')
-			.next()
+			.code()
 			.unwrap()
 			.to_owned();
 		let verified = self
@@ -1284,9 +1282,7 @@ async fn the_routes_set_it_up_and_find_it() {
 			.mailbox
 			.latest_to("ada@acme.com")
 			.unwrap()
-			.subject
-			.rsplit(' ')
-			.next()
+			.code()
 			.unwrap()
 			.to_owned();
 		let verified = browser

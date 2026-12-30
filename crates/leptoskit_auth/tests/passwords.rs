@@ -88,7 +88,7 @@ fn auth(db: &Db, mailbox: &Mailbox, options: Option<PasswordOptions>) -> Auth {
 
 fn code(mailbox: &Mailbox, address: &str) -> String {
 	let mail = mailbox.latest_to(address).unwrap();
-	mail.subject.rsplit(' ').next().unwrap().to_owned()
+	mail.code().unwrap().to_owned()
 }
 
 async fn sign_in(auth: &Auth, mailbox: &Mailbox, address: &str) -> SignIn {
@@ -313,10 +313,7 @@ async fn a_password_on_a_new_device_also_asks_for_an_emailed_code() {
 			.unwrap_err();
 		assert!(matches!(refused, AuthError::NewDevice), "{refused}");
 		let mail = mailbox.latest_to("grace@example.com").unwrap();
-		assert!(
-			mail.subject
-				.starts_with("Confirm it's you signing in to Notes App: ")
-		);
+		assert_eq!(mail.subject, "Confirm it's you signing in to Notes App");
 		assert!(
 			mail.text.contains(
 				"with your password on Chrome 133 on Windows near Lagos, NG (198.51.100.4)"

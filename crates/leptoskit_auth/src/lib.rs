@@ -252,6 +252,8 @@ pub use locate::EdgeHeaders;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "sqlite")))]
 pub use locate::Locate;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::BrandedEmailRenderer;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::DefaultEmailRenderer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::DomainCodeEmail;
@@ -279,6 +281,8 @@ pub use mail::SecurityNoticeEmail;
 pub use mail::SetupLinkEmail;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use mail::SignInCodeEmail;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use mail::split_advice;
 #[cfg(all(feature = "smtp", any(feature = "postgres", feature = "sqlite")))]
 pub use mailers::SmtpMailer;
 #[cfg(all(feature = "webhook", any(feature = "postgres", feature = "sqlite")))]

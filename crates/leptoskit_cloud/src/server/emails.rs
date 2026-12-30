@@ -23,6 +23,7 @@ use leptoskit_auth::RenderedMail;
 use leptoskit_auth::SecurityNoticeEmail;
 use leptoskit_auth::SetupLinkEmail;
 use leptoskit_auth::SignInCodeEmail;
+use leptoskit_auth::split_advice;
 use leptoskit_email::prelude::*;
 use leptoskit_email::wrap::breaking;
 use leptoskit_email::wrap::held;
@@ -544,7 +545,7 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 		"Security update"
 	};
 
-	let (summary, advice) = split_security_guidance(&message);
+	let (summary, advice) = split_advice(&message);
 
 	// What to do if it wasn't them: a well, its label after a drawn ! in
 	// `warn` (the ! is a warning's mark) when the notice is an alert, the
@@ -1467,26 +1468,6 @@ fn is_security_alert(title: &str) -> bool {
 	!title.to_ascii_lowercase().contains("verification is on")
 }
 
-/// Splits a notice into what happened and what to do if it wasn't them, at
-/// the first sentence that starts the advice, in any case: "If you
-/// didn't…", "If it wasn't you…", "If that wasn't you…", or a lockout's
-/// "That needed a code…: if it wasn't you…".
-fn split_security_guidance(message: &str) -> (&str, Option<&str>) {
-	let lower = message.to_ascii_lowercase();
-	[
-		". if you didn't",
-		". if it wasn't you",
-		". if that wasn't you",
-		". that needed",
-	]
-	.iter()
-	.filter_map(|marker| lower.find(marker))
-	.min()
-	.map_or((message, None), |stop| {
-		(message[..=stop].trim(), Some(message[stop + 1..].trim()))
-	})
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -2061,7 +2042,7 @@ mod tests {
 		               14:05 UTC. That needed a code emailed to you, or access to a device you're \
 		               signed in on: if it wasn't you, secure your email and sign out everywhere.";
 		let words = in_console_words(lockout);
-		let (summary, advice) = split_security_guidance(&words);
+		let (summary, advice) = split_advice(&words);
 		assert!(summary.ends_with("locked until 2026-12-10 14:05 UTC."));
 		assert_eq!(
 			advice,
@@ -2071,14 +2052,10 @@ mod tests {
 				 whoever did this."
 			)
 		);
-		let (_, advice) =
-			split_security_guidance("A passkey was added. If that wasn't you, sign in.");
+		let (_, advice) = split_advice("A passkey was added. If that wasn't you, sign in.");
 		assert_eq!(advice, Some("If that wasn't you, sign in."));
 
-		assert_eq!(
-			split_security_guidance("Nothing to do."),
-			("Nothing to do.", None)
-		);
+		assert_eq!(split_advice("Nothing to do."), ("Nothing to do.", None));
 
 		let rendered = render_security_notice(&SecurityNoticeEmail {
 			app_name: "LeptosKit Cloud",

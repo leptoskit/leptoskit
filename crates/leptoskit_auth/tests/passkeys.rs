@@ -79,7 +79,7 @@ fn builder(db: &Db, mailbox: &Mailbox) -> leptoskit_auth::AuthBuilder {
 async fn email(auth: &Auth, mailbox: &Mailbox, address: &str) -> SignInStep {
 	auth.send_email_code(address, &request()).await.unwrap();
 	let mail = mailbox.latest_to(address).unwrap();
-	let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+	let code = mail.code().unwrap().to_owned();
 	auth.verify_email_code(address, &code, &request())
 		.await
 		.unwrap()
