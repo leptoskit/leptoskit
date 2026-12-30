@@ -33,9 +33,11 @@ use leptoskit_rpc::live::TextDelta;
 use leptoskit_rpc::live::Transition;
 use leptoskit_rpc::live::Update;
 use leptoskit_rpc::live::encode_wire_frame;
+use leptoskit_rpc::live::encode_wire_frame_cached;
 use leptoskit_rpc::server::Live;
 use leptoskit_rpc::testing::LiveClients;
 use leptoskit_rpc::testing::MultiRouteClients;
+use leptoskit_wire::SchemaCache;
 use serde::Serialize;
 use serde_json::json;
 use tokio::task::LocalSet;
@@ -136,6 +138,7 @@ fn measure_streaming_delta_bytes() -> (u64, u64) {
 	let mut full_row_total = 0_u64;
 	let mut text_delta_total = 0_u64;
 	let mut accumulated = String::new();
+	let mut schema_cache = SchemaCache::new();
 
 	for step in 0..50_u64 {
 		let chunk = format!(" token-{step:02} streaming-chunk");
@@ -183,7 +186,9 @@ fn measure_streaming_delta_bytes() -> (u64, u64) {
 				}),
 			}],
 		});
-		text_delta_total += encode_wire_frame(&delta_frame).expect("delta LKW").len() as u64;
+		text_delta_total += encode_wire_frame_cached(&mut schema_cache, &delta_frame)
+			.expect("delta LKW")
+			.len() as u64;
 	}
 
 	(full_row_total, text_delta_total)

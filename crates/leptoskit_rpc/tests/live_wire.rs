@@ -29,10 +29,11 @@ use leptoskit_rpc::live::SUBPROTOCOL;
 use leptoskit_rpc::live::ServerFrame;
 use leptoskit_rpc::live::Update;
 use leptoskit_rpc::live::WIRE_SUBPROTOCOL;
-use leptoskit_rpc::live::decode_wire_frame;
-use leptoskit_rpc::live::encode_wire_frame;
+use leptoskit_rpc::live::decode_wire_frame_cached;
+use leptoskit_rpc::live::encode_wire_frame_cached;
 use leptoskit_rpc::server::Live;
 use leptoskit_rpc::testing::LiveClients;
+use leptoskit_wire::SchemaCache;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::json;
@@ -138,38 +139,103 @@ async fn seed_messages(db: &Db, count: usize) -> Vec<Id<WireMsg>> {
 	ids
 }
 
-async fn recv_wire_frame(
-	ws: &mut tokio_tungstenite::WebSocketStream<
+struct WireSocket {
+	ws: tokio_tungstenite::WebSocketStream<
 		tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
 	>,
-	reassembler: &mut FrameReassembler,
-) -> (ServerFrame, usize, usize) {
-	let mut total_bytes = 0usize;
-	let mut chunks = 0usize;
+	reassembler: FrameReassembler,
+	tx_cache: SchemaCache,
+	rx_cache: SchemaCache,
+}
 
-	loop {
-		let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
-			.await
-			.expect("ws frame arrives in time")
-			.expect("ws stays open")
-			.expect("valid ws message");
-
-		match msg {
-			Message::Binary(bytes) => {
-				total_bytes += bytes.len();
-				chunks += 1;
-				match reassembler.push_binary(bytes.to_vec()) {
-					Reassembled::Pending => {}
-					Reassembled::Complete(full) => {
-						let frame: ServerFrame = decode_wire_frame(&full).unwrap();
-						return (frame, total_bytes, chunks);
-					}
-					Reassembled::Invalid(reason) => panic!("invalid binary chunk: {reason}"),
-				}
-			}
-			Message::Ping(_) | Message::Pong(_) => {}
-			other => panic!("expected binary LKW wire message, got {other:?}"),
+impl WireSocket {
+	fn new(
+		ws: tokio_tungstenite::WebSocketStream<
+			tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+		>,
+	) -> Self {
+		Self {
+			ws,
+			reassembler: FrameReassembler::new(),
+			tx_cache: SchemaCache::new(),
+			rx_cache: SchemaCache::new(),
 		}
+	}
+
+	async fn send(&mut self, frame: &ClientFrame) -> usize {
+		let bytes = encode_wire_frame_cached(&mut self.tx_cache, frame).unwrap();
+		let len = bytes.len();
+		self.ws.send(Message::Binary(bytes.into())).await.unwrap();
+		len
+	}
+
+	async fn recv(&mut self) -> (ServerFrame, usize, usize) {
+		let mut total_bytes = 0usize;
+		let mut chunks = 0usize;
+
+		loop {
+			let msg = tokio::time::timeout(Duration::from_secs(5), self.ws.next())
+				.await
+				.expect("ws frame arrives in time")
+				.expect("ws stays open")
+				.expect("valid ws message");
+
+			match msg {
+				Message::Binary(bytes) => {
+					total_bytes += bytes.len();
+					chunks += 1;
+					match self.reassembler.push_binary(bytes.to_vec()) {
+						Reassembled::Pending => {}
+						Reassembled::Complete(full) => {
+							let frame: ServerFrame =
+								decode_wire_frame_cached(&mut self.rx_cache, &full).unwrap();
+							return (frame, total_bytes, chunks);
+						}
+						Reassembled::Invalid(reason) => panic!("invalid binary chunk: {reason}"),
+					}
+				}
+				Message::Ping(_) | Message::Pong(_) => {}
+				other => panic!("expected binary LKW wire message, got {other:?}"),
+			}
+		}
+	}
+
+	async fn append_body(
+		&mut self,
+		request: u32,
+		id: Id<WireMsg>,
+		suffix: &str,
+		key: &str,
+	) -> (usize, usize) {
+		let tx_len = self
+			.send(&ClientFrame::Mutate {
+				request,
+				name: "wire_append_body".to_owned(),
+				args: json!({ "id": id, "suffix": suffix }),
+				key: Some(key.to_owned()),
+			})
+			.await;
+
+		let mut delta_bytes = None;
+		let mut saw_done = false;
+		while !(delta_bytes.is_some() && saw_done) {
+			let (frame, bytes, _) = self.recv().await;
+			match frame {
+				ServerFrame::Transition(transition) => {
+					if transition_has_text_delta(&transition, "body", suffix) {
+						delta_bytes = Some(bytes);
+					}
+				}
+				ServerFrame::Done {
+					request: done_request,
+					err: None,
+					..
+				} if done_request == request => saw_done = true,
+				_ => {}
+			}
+		}
+
+		(tx_len, delta_bytes.unwrap())
 	}
 }
 
@@ -211,7 +277,7 @@ async fn real_websocket_negotiates_lkw_wire_subprotocol_and_chunks_large_snapsho
 			.parse()
 			.unwrap(),
 	);
-	let (mut wire_ws, wire_resp) = tokio_tungstenite::connect_async(wire_req).await.unwrap();
+	let (raw_wire_ws, wire_resp) = tokio_tungstenite::connect_async(wire_req).await.unwrap();
 	assert_eq!(
 		wire_resp
 			.headers()
@@ -221,8 +287,8 @@ async fn real_websocket_negotiates_lkw_wire_subprotocol_and_chunks_large_snapsho
 		"server must negotiate leptoskit.live.v1.wire ahead of json"
 	);
 
-	let mut reassembler = FrameReassembler::new();
-	let (welcome, _, _) = recv_wire_frame(&mut wire_ws, &mut reassembler).await;
+	let mut wire_ws = WireSocket::new(raw_wire_ws);
+	let (welcome, _, _) = wire_ws.recv().await;
 	assert!(matches!(welcome, ServerFrame::Welcome { .. }));
 
 	// Send Hello + Sub as LKW v1 binary frames.
@@ -234,13 +300,10 @@ async fn real_websocket_negotiates_lkw_wire_subprotocol_and_chunks_large_snapsho
 			args: json!({}),
 		},
 	] {
-		wire_ws
-			.send(Message::Binary(encode_wire_frame(&frame).unwrap().into()))
-			.await
-			.unwrap();
+		wire_ws.send(&frame).await;
 	}
 
-	let (done, wire_snapshot_bytes, _) = recv_wire_frame(&mut wire_ws, &mut reassembler).await;
+	let (done, wire_snapshot_bytes, _) = wire_ws.recv().await;
 	let ServerFrame::Done {
 		request: 1,
 		ok: Some(initial_rows),
@@ -251,39 +314,22 @@ async fn real_websocket_negotiates_lkw_wire_subprotocol_and_chunks_large_snapsho
 	};
 	assert_eq!(initial_rows.as_array().unwrap().len(), 60);
 
-	// Append text to row 0: server must push a binary Transition containing a TextDelta RowPatch.
-	wire_ws
-		.send(Message::Binary(
-			encode_wire_frame(&ClientFrame::Mutate {
-				request: 2,
-				name: "wire_append_body".to_owned(),
-				args: json!({ "id": ids[0], "suffix": "delta-token-1" }),
-				key: Some("k-wire-1".to_owned()),
-			})
-			.unwrap()
-			.into(),
-		))
-		.await
-		.unwrap();
-
-	let mut saw_text_delta = false;
-	let mut saw_done = false;
-	while !(saw_text_delta && saw_done) {
-		let (frame, _, _) = recv_wire_frame(&mut wire_ws, &mut reassembler).await;
-		match frame {
-			ServerFrame::Transition(transition) => {
-				if transition_has_text_delta(&transition, "body", "delta-token-1") {
-					saw_text_delta = true;
-				}
-			}
-			ServerFrame::Done {
-				request: 2,
-				err: None,
-				..
-			} => saw_done = true,
-			_ => {}
-		}
-	}
+	// Append text to row 0 twice: server must push binary Transitions with TextDelta RowPatches,
+	// and the repeated same-schema frames must shrink in both directions via SchemaCache.
+	let (first_mutate_bytes, first_delta_bytes) = wire_ws
+		.append_body(2, ids[0], "delta-token-1", "k-wire-1")
+		.await;
+	let (second_mutate_bytes, second_delta_bytes) = wire_ws
+		.append_body(3, ids[0], "delta-token-2", "k-wire-2")
+		.await;
+	assert!(
+		second_mutate_bytes < first_mutate_bytes,
+		"expected schema-cached client Mutate ({second_mutate_bytes} B) < first ({first_mutate_bytes} B)"
+	);
+	assert!(
+		second_delta_bytes < first_delta_bytes,
+		"expected schema-cached server TextDelta Transition ({second_delta_bytes} B) < first ({first_delta_bytes} B)"
+	);
 
 	// 2. Compare against a JSON-only client on the exact same server.
 	let mut json_req = format!("ws://{addr}/live").into_client_request().unwrap();
@@ -341,8 +387,7 @@ async fn real_websocket_negotiates_lkw_wire_subprotocol_and_chunks_large_snapsho
 	.await
 	.unwrap();
 
-	let (chunked_frame, chunked_bytes, chunk_count) =
-		recv_wire_frame(&mut wire_ws, &mut reassembler).await;
+	let (chunked_frame, chunked_bytes, chunk_count) = wire_ws.recv().await;
 	assert!(
 		chunk_count >= 2,
 		"expected >64 KiB incompressible frame ({chunked_bytes} B) to split into >=2 binary chunks, got {chunk_count}"

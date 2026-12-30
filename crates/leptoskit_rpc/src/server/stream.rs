@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
@@ -51,6 +52,34 @@ pub type Open = fn(Value, StreamOpen, StreamSink) -> BoxFuture<'static, ()>;
 
 inventory::collect!(StreamRegistration);
 
+struct StreamIndex {
+	app: HashMap<&'static str, &'static StreamRegistration>,
+	services: HashMap<&'static str, HashMap<&'static str, &'static StreamRegistration>>,
+}
+
+static STREAM_INDEX: LazyLock<StreamIndex> = LazyLock::new(|| {
+	let mut app = HashMap::new();
+	let mut services: HashMap<&'static str, HashMap<&'static str, &'static StreamRegistration>> =
+		HashMap::new();
+
+	for registration in inventory::iter::<StreamRegistration>() {
+		match registration.service {
+			None => {
+				app.entry(registration.name).or_insert(registration);
+			}
+			Some(service) => {
+				services
+					.entry(service)
+					.or_default()
+					.entry(registration.name)
+					.or_insert(registration);
+			}
+		}
+	}
+
+	StreamIndex { app, services }
+});
+
 /// The app's stream called `name`: never a service's. See
 /// [`registration_in`].
 #[must_use]
@@ -62,8 +91,13 @@ pub fn registration(name: &str) -> Option<&'static StreamRegistration> {
 /// for the app's own).
 #[must_use]
 pub fn registration_in(service: Option<&str>, name: &str) -> Option<&'static StreamRegistration> {
-	inventory::iter::<StreamRegistration>()
-		.find(|registration| registration.service == service && registration.name == name)
+	match service {
+		None => STREAM_INDEX.app.get(name).copied(),
+		Some(service) => STREAM_INDEX
+			.services
+			.get(service)
+			.and_then(|ops| ops.get(name).copied()),
+	}
 }
 
 /// Decodes the arguments of `S` and pumps it: the `open` a
@@ -357,7 +391,7 @@ impl StreamSink {
 						cursor,
 					};
 
-					if !self.send(&frame).await {
+					if !self.send(frame).await {
 						return;
 					}
 				}
@@ -384,15 +418,15 @@ impl StreamSink {
 	}
 
 	async fn end(&self, reason: EndReason) {
-		self.send(&reason.frame(self.stream)).await;
+		self.send(reason.frame(self.stream)).await;
 	}
 
-	async fn send(&self, frame: &ServerFrame) -> bool {
-		let Ok(text) = serde_json::to_string(frame) else {
+	async fn send(&self, frame: ServerFrame) -> bool {
+		let Ok(size) = crate::live::json_encoded_len(&frame) else {
 			return false;
 		};
 
-		if text.len() > MAX_FRAME_BYTES {
+		if size > MAX_FRAME_BYTES {
 			let error = WireError {
 				status: 413,
 				message: format!("a stream frame may contain at most {MAX_FRAME_BYTES} bytes"),
@@ -408,7 +442,7 @@ impl StreamSink {
 		}
 
 		let terminal = matches!(frame, ServerFrame::End { .. });
-		self.enqueue(frame.clone(), terminal).await
+		self.enqueue(frame, terminal).await
 	}
 
 	async fn enqueue(&self, payload: ServerFrame, terminal: bool) -> bool {

@@ -37,7 +37,7 @@ impl PendingTransition {
 		let mut estimated_bytes = ENVELOPE_OVERHEAD;
 
 		while let Some(update) = self.updates.pop_front() {
-			let update_bytes = serde_json::to_string(&update).ok()?.len();
+			let update_bytes = crate::live::json_encoded_len(&update).ok()?;
 			let sep = usize::from(!chunk.is_empty());
 
 			if !chunk.is_empty() && estimated_bytes + sep + update_bytes > MAX_FRAME_BYTES {

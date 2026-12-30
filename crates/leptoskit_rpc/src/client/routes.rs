@@ -31,6 +31,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
+use std::sync::RwLock;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -242,6 +243,9 @@ struct RouteState {
 	policy: RoutePolicy,
 	last_working_id: Option<String>,
 	active_route_id: Option<String>,
+	/// Optional shared origin slot mirrored to HTTP `Remote` clients whenever
+	/// a route connects or commits a make-before-break upgrade.
+	active_origin: Option<Arc<RwLock<Option<String>>>>,
 	pending_upgrade: Option<RouteEndpoint>,
 	/// Minimum hold deadline after connecting to a route before automatic
 	/// background upgrade probing begins; cleared immediately on network change.
@@ -324,6 +328,10 @@ impl RouteState {
 		self.silent_until.remove(&chosen.id);
 		self.active_route_id = Some(chosen.id.clone());
 		self.last_working_id = Some(chosen.id.clone());
+		if let Some(slot) = &self.active_origin {
+			let normalized = chosen.origin.trim_end_matches('/').to_owned();
+			*slot.write().unwrap_or_else(PoisonError::into_inner) = Some(normalized);
+		}
 
 		if is_upgrade_cutover {
 			self.upgrades = self.upgrades.saturating_add(1);
@@ -452,6 +460,7 @@ impl MultiRouteTransport {
 				policy,
 				last_working_id: None,
 				active_route_id: None,
+				active_origin: None,
 				pending_upgrade: None,
 				route_hold_until: None,
 				silent_until: HashMap::new(),
@@ -463,6 +472,29 @@ impl MultiRouteTransport {
 			preflight,
 			dialer,
 		}
+	}
+
+	/// Shares a dynamic active-origin slot that updates whenever a route
+	/// connects or commits a make-before-break upgrade so HTTP RPC calls
+	/// follow the live failover origin without changing [`super::ClientConfig`].
+	#[cfg_attr(
+		not(any(
+			test,
+			all(
+				target_arch = "wasm32",
+				target_os = "unknown",
+				any(feature = "web", feature = "guest")
+			)
+		)),
+		allow(
+			dead_code,
+			reason = "only wasm multi-route clients and tests bind an HTTP active-origin slot"
+		)
+	)]
+	#[must_use]
+	pub(crate) fn with_active_origin(self, active_origin: Arc<RwLock<Option<String>>>) -> Self {
+		lock(&self.state).active_origin = Some(active_origin);
+		self
 	}
 
 	/// Seeds the initial preferred route ID from persisted device state so cold
@@ -840,6 +872,7 @@ mod tests {
 			policy: RoutePolicy::default(),
 			last_working_id: None,
 			active_route_id: None,
+			active_origin: None,
 			pending_upgrade: None,
 			route_hold_until: None,
 			silent_until: HashMap::new(),
