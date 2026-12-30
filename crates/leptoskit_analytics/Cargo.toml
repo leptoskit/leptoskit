@@ -26,6 +26,11 @@ required-features = ["service"]
 name = "crashes"
 required-features = ["service"]
 
+# A server reporting its own panics to the service.
+[[test]]
+name = "panics"
+required-features = ["service", "server-client"]
+
 # Person, group, and session processing at the writer.
 [[test]]
 name = "persons"

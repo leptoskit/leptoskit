@@ -165,10 +165,54 @@ The service also keeps crash reports, apart from events and people. It groups cr
 
 A crash's message often quotes what someone was doing, such as whom they paid. So a report has no message and no other free text. It holds the kind of error, the source line, the names of the functions that were running, the route's pattern, and the versions of the app and the operating system. Reports from one visit share a random id that is never saved and that nothing links to a person. The service refuses a report with anything else in it.
 
+### Report crashes from the browser
+
+Start it before the app renders. It sees panics, errors nothing caught, and promises that failed with nothing waiting for them:
+
+```rust
+use leptoskit_analytics::client::crashes;
+
+crashes::init(crashes::Options {
+	version: env!("CARGO_PKG_VERSION"),
+	route: leptoskit_router::page_pattern::<Route>,
+	..crashes::Options::default()
+});
+```
+
+**Nothing is sent until the person agrees.** Your app decides when and how to ask, and passes on the answer:
+
+```rust
+// `None` until they answer: that's when to ask.
+if crashes::consent().is_none() {
+	show_question.set(true);
+}
+
+// Their answer, and any change of mind later.
+crashes::set_consent(true);
+```
+
+The answer is kept in the browser. A crash before it is not sent and not kept. For an app whose people agreed some other way, such as an internal tool, set `consent: crashes::Consent::NotNeeded`.
+
+A report is sent without cookies and without the page's address. The same crash is sent once for each page load, and at most ten different ones are.
+
+### Report panics from your server
+
+```rust
+if let Some(analytics) = leptoskit_analytics::client::server::Analytics::from_env() {
+	analytics.report_panics(env!("CARGO_PKG_VERSION"));
+}
+```
+
+A panic in a route or a background job is reported with its source line and how often it happened. Its message is only in your server's log. An error your code returns is not a panic, and isn't reported. A server built with `panic = "abort"` stops before it can report.
+
+Native apps don't report crashes yet.
+
+### Read and manage crashes
+
 Your server reads them with the operations in `leptoskit_analytics::service::crashes`, which only the app can call:
 
 - `crash_issues` lists issues, and `crash_issue` answers one with its newest reports.
-- `set_crash_status` marks an issue `resolved`, `ignored`, or `open`. A resolved issue opens again when a newer version crashes the same way.
+- `set_crash_status` marks an issue `resolved`, `ignored`, or `open`. To resolve one, name the version with the fix. The issue opens again when that version or a newer one crashes the same way.
 - `delete_crash` deletes an issue and its reports.
 
 A crash is deleted 90 days after it happened. `LEPTOSKIT_ANALYTICS_CRASH_DAYS` changes that, and `0` takes no reports and deletes those already kept:
@@ -178,7 +222,7 @@ A crash is deleted 90 days after it happened. `LEPTOSKIT_ANALYTICS_CRASH_DAYS` c
 LEPTOSKIT_ANALYTICS_CRASH_DAYS = "30"
 ```
 
-Anyone can send a report, as with events, so there are limits. Visitors together can send 20 reports a second and 50 new issues an hour, with some room for bursts. The service keeps at most 1,000 issues with the newest 100 reports of each, and counts the rest. Reports from your own server aren't limited, and nobody else can send one in its name.
+Anyone can send a report, as with events, so there are limits. Visitors together can send 20 reports a second and 50 new issues an hour, with some room for bursts. The service keeps at most 1,000 issues with the newest 100 reports of each, and 5,000 of the visitors' reports in total, which is about 80 MB at most. It counts the rest. Reports from your own server aren't limited, and nobody else can send one in its name.
 
 ## Record events from any HTTP client
 

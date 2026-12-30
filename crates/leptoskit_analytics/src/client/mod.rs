@@ -27,6 +27,10 @@ pub mod server;
 pub mod native;
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub mod crashes;
+#[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
+mod stack;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub mod web;
 
 pub use self::queue::Limits;

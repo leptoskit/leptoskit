@@ -366,7 +366,7 @@ pub struct CrashIssue {
 	pub sessions: i64,
 	/// How many times it happened.
 	pub times: i64,
-	/// The version it was fixed in: a crash in a newer one opens it again.
+	/// The version with the fix: a crash in it or a newer one opens it again.
 	#[db(max_len = 40)]
 	pub resolved_version: Option<String>,
 	pub resolved_at: Option<Timestamp>,

@@ -8,8 +8,10 @@
 //!   ([`Config::everyone`]), and a smaller one for crashes not seen before
 //!   ([`Config::new_issues`]).
 //! - The tables have a ceiling: [`Config::max_issues`] issues, each with its
-//!   newest [`Config::max_reports`] reports. When they're full, the issue
-//!   that the fewest visits met makes way.
+//!   newest [`Config::max_reports`] reports, and
+//!   [`Config::max_everyone_reports`] together. When they're full, the issue
+//!   that the fewest visits met makes way, and the oldest report of the
+//!   issue with the most.
 //! - Only the app's server can report a crash of the server, so nobody else
 //!   can add to one, or push one out.
 //!
@@ -95,6 +97,11 @@ const NOT_THE_APP: &[&str] = &[
 ];
 
 /// Which crash reports are taken, and how long they're kept.
+///
+/// With the defaults, everyone but the app's server can fill at most about
+/// 80 MB of the database, whatever they send: 5,000 reports of at most 14 KB,
+/// with their issues and indexes. The server's own reports have no stack and
+/// are under 1 KB each, at most 100 for each line that panics.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
 	/// How many days a crash is kept after it happened. 0 takes no reports,
@@ -110,6 +117,10 @@ pub struct Config {
 	/// The most reports kept for one issue. Later ones replace the oldest,
 	/// and all of them are counted.
 	pub max_reports: u32,
+	/// The most reports kept from everyone but the app's server, of all
+	/// issues together. The issue with the most loses its oldest, so many
+	/// reports of one crash don't push out the few of another.
+	pub max_everyone_reports: u32,
 }
 
 impl Default for Config {
@@ -126,6 +137,7 @@ impl Default for Config {
 			},
 			max_issues: 1_000,
 			max_reports: 100,
+			max_everyone_reports: 5_000,
 		}
 	}
 }
@@ -258,7 +270,7 @@ impl Crashes {
 		let is_back = matches!(
 			seen,
 			Some([Value::Text(status), _, Value::Text(fixed)])
-				if status == "resolved" && is_newer(version, fixed)
+				if status == "resolved" && !is_newer(fixed, version)
 		);
 
 		let visited = "SELECT 1 FROM \"crash_reports\" WHERE \"issue_id\" = ?1 AND \"session\" = \
@@ -316,7 +328,37 @@ impl Crashes {
 		let args = vec![issue, Value::Int(self.0.config.max_reports.into())];
 		run(tx, replace, args).await?;
 
+		if !is_app {
+			self.replace_oldest(tx).await?;
+		}
+
 		Ok(Outcome::Stored)
+	}
+
+	/// Keeps the reports from everyone but the app's server within
+	/// [`Config::max_everyone_reports`].
+	async fn replace_oldest(&self, tx: &Tx) -> Result<(), DbError> {
+		let kept = "SELECT \"issue_id\", COUNT(*) FROM \"crash_reports\" JOIN \"crash_issues\" ON \
+		            \"crash_issues\".\"id\" = \"issue_id\" WHERE \"server\" = ?1 GROUP BY \
+		            \"issue_id\" ORDER BY COUNT(*) DESC, \"issue_id\"";
+		let kept = fetch(tx, kept, vec![Value::Bool(false)]).await?;
+		let total: i64 = kept
+			.iter()
+			.filter_map(|issue| match issue.as_slice() {
+				[_, Value::Int(reports)] => Some(reports),
+				_ => None,
+			})
+			.sum();
+		let over = total - i64::from(self.0.config.max_everyone_reports);
+		let most = kept.into_iter().flatten().next();
+
+		if let Some(issue) = most.filter(|_| over > 0) {
+			let oldest = "DELETE FROM \"crash_reports\" WHERE \"id\" IN (SELECT \"id\" FROM \
+			              \"crash_reports\" WHERE \"issue_id\" = ?1 ORDER BY \"at\", \"id\" LIMIT ?2)";
+			run(tx, oldest, vec![issue, Value::Int(over)]).await?;
+		}
+
+		Ok(())
 	}
 
 	/// Makes room for one more issue, and answers whether there is any. The
