@@ -11,8 +11,10 @@ use crate::asset::Asset;
 use crate::asset::Ground;
 use crate::asset::Image;
 use crate::asset::Material;
+use crate::asset::NamedImage;
 use crate::asset::TextureRef;
 use crate::asset::Vertex;
+use crate::image::ImageKey;
 use crate::ktx2::Ktx2Format;
 use crate::ktx2::Ktx2Image;
 use crate::mips;
@@ -24,9 +26,9 @@ pub(super) struct Picture {
 	texels: Vec<[u8; 4]>,
 }
 
-/// Textures by where the asset keeps them, each read once.
+/// Textures by what is in them, each read once.
 #[derive(Default)]
-pub(super) struct Pictures(HashMap<(*const Image, u32), Arc<Picture>>);
+pub(super) struct Pictures(HashMap<(ImageKey, u32), Arc<Picture>>);
 
 /// The most texels across that a bounce of light needs of a colour.
 const COLOR: u32 = 128;
@@ -34,6 +36,21 @@ const COLOR: u32 = 128;
 pub(super) const OUTLINE: u32 = 1024;
 
 impl Picture {
+	/// [`Self::new`] for an image whose pixels may have been let go since they went to
+	/// the GPU. Those are read from their file, and let go again.
+	fn open(image: &NamedImage, most: u32) -> Self {
+		if let Some(kept) = image.resident() {
+			return Self::new(&kept, most);
+		}
+
+		let picture = image.load().map_or_else(
+			|error| Self::unknown(&error),
+			|loaded| Self::new(&loaded, most),
+		);
+		image.release();
+		picture
+	}
+
 	/// `image`, at most `most` texels wide if it has mips that small.
 	fn new(image: &Image, most: u32) -> Self {
 		let Some(ktx2) = &image.ktx2 else {
@@ -55,14 +72,17 @@ impl Picture {
 
 		match texels(ktx2, size, &level.data) {
 			Ok(texels) => Self { size, texels },
-			Err(error) => {
-				log::warn!(
-					target: leptoskit_log::target::GPU,
-					"a texture that light bounces off counts as white: {error}"
-				);
-				Self::white()
-			}
+			Err(error) => Self::unknown(error),
 		}
+	}
+
+	/// What stands for a texture that can't be read.
+	fn unknown(error: &str) -> Self {
+		log::warn!(
+			target: leptoskit_log::target::GPU,
+			"a texture that light bounces off counts as white: {error}"
+		);
+		Self::white()
 	}
 
 	fn white() -> Self {
@@ -121,9 +141,9 @@ fn texels(image: &Ktx2Image, size: [u32; 2], data: &[u8]) -> Result<Vec<[u8; 4]>
 }
 
 impl Pictures {
-	pub fn get(&mut self, image: &Arc<Image>, most: u32) -> Arc<Picture> {
-		let picture = self.0.entry((Arc::as_ptr(image), most));
-		Arc::clone(picture.or_insert_with(|| Arc::new(Picture::new(image, most))))
+	pub fn get(&mut self, image: &NamedImage, most: u32) -> Arc<Picture> {
+		let picture = self.0.entry((image.key, most));
+		Arc::clone(picture.or_insert_with(|| Arc::new(Picture::open(image, most))))
 	}
 }
 
@@ -225,7 +245,7 @@ impl Paint {
 
 		let mut read = |texture: Option<TextureRef>| {
 			let texture = texture?;
-			let image = &asset.images.get(texture.image)?.image;
+			let image = asset.images.get(texture.image)?;
 			Some((pictures.get(image, COLOR), texture.tex_coord))
 		};
 		let thin = material.thin.as_ref();
@@ -288,12 +308,10 @@ impl Earth {
 	fn new(ground: &Ground, material: &Material, pictures: &mut Pictures) -> Self {
 		let mean = |index: usize| {
 			let layer = ground.colors.get(index).or(ground.colors.last());
-			layer.map_or(Vec3::ONE, |layer| {
-				Picture::new(&layer.image, COLOR).mean_color()
-			})
+			layer.map_or(Vec3::ONE, |layer| Picture::open(layer, COLOR).mean_color())
 		};
 		Self {
-			mask: pictures.get(&ground.mask.image, OUTLINE),
+			mask: pictures.get(&ground.mask, OUTLINE),
 			layers: [mean(0), mean(1), mean(2)],
 			tint: Vec3::from_slice(&material.base_color),
 			corner: ground.corner.into(),

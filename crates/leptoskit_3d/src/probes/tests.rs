@@ -1,6 +1,7 @@
 //! Bakes small places, and checks what surfaces in them get of the sky.
 
 use std::iter;
+use std::sync::Arc;
 
 use glam::Vec2;
 use glam::Vec4;
@@ -17,6 +18,9 @@ use crate::asset::NamedImage;
 use crate::asset::SamplerDesc;
 use crate::asset::TextureRef;
 use crate::asset::Thin;
+use crate::image::Reader;
+use crate::ktx2::Ktx2Format;
+use crate::ktx2::Ktx2Image;
 use crate::procedural::ProceduralMaterial;
 
 /// A block with these opposite corners.
@@ -296,26 +300,49 @@ fn thin_things_let_through_what_reaches_their_back() {
 	assert!(covered < 0.12 && open > 0.5, "{covered} and {open}");
 }
 
-/// A card overhead that is checkered with holes.
-#[test]
-fn light_falls_through_the_holes_of_leaves() {
-	let mut card = sheet(4.0, 1.0);
+/// 64 texels each way, half of them holes.
+fn checkered() -> Vec<u8> {
 	let texels = (0..64 * 64_u32).flat_map(|index| {
 		let hole = (index % 64 / 8 + index / 64 / 8).is_multiple_of(2);
 		[255, 255, 255, if hole { 0 } else { 255 }]
 	});
-	card.images = vec![NamedImage {
-		name: "card".to_owned(),
-		image: Image::from_pixels(64, 64, texels.collect()).into(),
-	}];
+	texels.collect()
+}
+
+/// What gets through a card overhead that `picture` cuts holes in.
+fn light_through(picture: NamedImage) -> f32 {
+	let mut card = sheet(4.0, 1.0);
+	card.images = vec![picture];
 	card.materials[0].alpha = AlphaMode::Mask(0.5);
 	card.materials[0].base_color_texture = Some(TextureRef {
 		image: 0,
 		sampler: SamplerDesc::default(),
 		tex_coord: 0,
 	});
-	let under = bake(&[ground(), card]).share(Vec3::ZERO, Vec3::Y);
+	bake(&[ground(), card]).share(Vec3::ZERO, Vec3::Y)
+}
+
+#[test]
+fn light_falls_through_the_holes_of_leaves() {
+	let picture = Image::from_pixels(64, 64, checkered());
+	let under = light_through(picture.into());
 	assert!((0.4..0.6).contains(&under), "{under}");
+}
+
+#[test]
+fn a_picture_that_the_gpu_has_taken_is_read_from_its_file() {
+	let file = Ktx2Image::encode(64, 64, Ktx2Format::Rgba8UnormSrgb, &[&checkered()]);
+	let read = {
+		let file = file.clone();
+		Arc::new(move |_: &str| Ok(file.clone()))
+	};
+	let from_file = Some(("card.ktx2".to_owned(), read as Reader));
+	let picture = NamedImage::new("card".to_owned(), &file, from_file).unwrap();
+	picture.release();
+
+	let under = light_through(picture.clone());
+	assert!((0.4..0.6).contains(&under), "{under}");
+	assert!(picture.resident().is_none(), "it is kept after the bake");
 }
 
 #[test]
