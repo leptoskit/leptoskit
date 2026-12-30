@@ -18,6 +18,8 @@ use super::*;
 
 const DATABASE_URL: &str = "postgres://env:hunter2@shared-rw.database.svc:5432/env?sslmode=require";
 const BY_HAND: &str = "/etc/by-hand/ca.crt";
+const KEPT: &str = "app keeps the PGSSLROOTCERT certificates that `kubectl-edit` set on the cluster; LeptosKit \
+	will not update them when the Postgres server's authority changes";
 
 /// A release of an app on the shared Postgres server.
 fn release() -> ReleaseSpec {
@@ -82,6 +84,16 @@ async fn database_server(script: Script) -> TestServer {
 	(cluster, script, task)
 }
 
+/// The resourceVersion each apply of the Deployment was locked to.
+fn locked_versions(script: &Script) -> Vec<Option<&str>> {
+	script
+		.requests
+		.iter()
+		.filter(|(method, path, ..)| *method == Method::PATCH && path.contains("/deployments/"))
+		.map(|(.., patch)| patch["metadata"]["resourceVersion"].as_str())
+		.collect()
+}
+
 fn forced_deployments(script: &Script) -> usize {
 	script
 		.requests
@@ -108,10 +120,7 @@ async fn a_release_keeps_the_postgres_authority_someone_gave_the_deployment() {
 		let live = &script.live_deployments.as_ref().unwrap()[0];
 		let container = &live["spec"]["template"]["spec"]["containers"][0];
 		let applied = applied.unwrap_or_else(|error| panic!("{directory}: {error}"));
-		assert_eq!(
-			applied.kept,
-			["app keeps the PGSSLROOTCERT that `kubectl-edit` set on the cluster"]
-		);
+		assert_eq!(applied.kept, [KEPT]);
 		assert!(
 			container["image"]
 				.as_str()
@@ -129,8 +138,70 @@ async fn a_release_keeps_the_postgres_authority_someone_gave_the_deployment() {
 			json!({"name": "by-hand", "mountPath": directory})
 		);
 		assert_eq!(forced_deployments(&script), 0);
+		assert_eq!(locked_versions(&script), [None, Some("1"), Some("1")]);
 		task.abort();
 	}
+}
+
+#[tokio::test]
+async fn a_release_keeps_the_certificates_volume_someone_set_under_the_same_name() {
+	let volume = json!({"name": "leptoskit-postgres-ca", "secret": {"secretName": "by-hand"}});
+	let mount = json!({
+		"name": "leptoskit-postgres-ca",
+		"mountPath": "/etc/leptoskit/postgres-ca",
+		"readOnly": true
+	});
+	let mut live = authority_added_by_hand("/etc/leptoskit/postgres-ca", &json!({}));
+	let pod = &mut live["spec"]["template"]["spec"];
+	pod["containers"][0]["env"][0]["value"] = json!("/etc/leptoskit/postgres-ca/ca.crt");
+	pod["containers"][0]["volumeMounts"] = json!([mount]);
+	pod["volumes"] = json!([volume]);
+	let owned = live["metadata"]["managedFields"]
+		.as_array_mut()
+		.unwrap()
+		.iter_mut()
+		.find(|entry| entry["manager"] == "kubectl-edit")
+		.unwrap();
+	owned["fieldsV1"]["f:spec"]["f:template"]["f:spec"]["f:volumes"] = json!({
+		"k:{\"name\":\"leptoskit-postgres-ca\"}": {
+			".": {}, "f:name": {}, "f:secret": {"f:secretName": {}}
+		}
+	});
+
+	let (cluster, script, task) = database_server(Script {
+		live_deployments: Some(vec![live]),
+		..Script::default()
+	})
+	.await;
+	let applied = cluster.apply(&release()).await.unwrap();
+
+	let script = script.lock().unwrap();
+	let live = &script.live_deployments.as_ref().unwrap()[0];
+	let pod = &live["spec"]["template"]["spec"];
+	assert_eq!(applied.kept, [KEPT]);
+	assert_eq!(pod["volumes"][0], volume);
+	assert_eq!(pod["containers"][0]["volumeMounts"][0], mount);
+	assert_eq!(forced_deployments(&script), 0);
+	assert_eq!(locked_versions(&script), [None, Some("1"), Some("1")]);
+	task.abort();
+}
+
+#[tokio::test]
+async fn a_change_while_the_authority_is_kept_refuses_the_release() {
+	let error = refused(
+		&release(),
+		Script {
+			live_deployments: Some(vec![authority_added_by_hand("/etc/by-hand", &json!({}))]),
+			// It has changed again by the time the runtime writes.
+			stale_get_resource_version: Some("0".to_owned()),
+			..Script::default()
+		},
+	)
+	.await;
+	assert_eq!(
+		error,
+		"Deployment/app is in conflict: it was changed while the release was applied; deploy again"
+	);
 }
 
 async fn refused(release: &ReleaseSpec, script: Script) -> String {

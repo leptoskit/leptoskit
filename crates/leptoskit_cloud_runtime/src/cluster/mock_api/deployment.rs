@@ -11,7 +11,7 @@ use serde_json::json;
 use super::super::fixtures::deployment;
 use super::Scaler;
 use super::Script;
-use super::owned::container_conflicts;
+use super::owned::pod_conflicts;
 
 const DEFAULT_REPLICAS: i64 = 1;
 
@@ -151,7 +151,7 @@ pub(super) fn patch_live_deployment(
 	let context = PatchContext::from_request(uri, headers, patch, live);
 
 	if context.apply && !context.force {
-		let causes = container_conflicts(live, patch, &context.manager);
+		let causes = pod_conflicts(live, patch, &context.manager);
 
 		if !causes.is_empty() {
 			return apply_conflict(name, causes);

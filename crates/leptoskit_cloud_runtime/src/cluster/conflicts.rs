@@ -8,6 +8,7 @@
 use kube::core::Status;
 use kube::core::response::StatusCause;
 use serde_json::Value;
+use serde_json::json;
 
 use super::api_error;
 use crate::RuntimeError;
@@ -98,12 +99,51 @@ fn manager(cause: &StatusCause) -> String {
 	}
 }
 
-/// A Deployment without the Postgres authority the runtime adds to it, for a
-/// process that was given one on the cluster itself.
+/// A Deployment that leaves alone the parts of the Postgres authority that
+/// someone else has set.
 pub(super) struct WithoutAuthority {
 	pub(super) manifest: Value,
-	/// Who gave it that one.
+	/// Who set them.
 	pub(super) manager: String,
+}
+
+/// An entry of a list in a pod's spec, which Kubernetes tells apart from the
+/// list's others by its `key`.
+struct Entry {
+	list: &'static str,
+	key: &'static str,
+	id: Value,
+	/// How a conflict names it.
+	path: String,
+}
+
+impl Entry {
+	fn new(list: &'static str, key: &'static str, id: Value, parent: &str) -> Self {
+		let name = list.rsplit('/').next().unwrap_or(list);
+		let path = format!("{parent}.{name}[{key}={id}]");
+
+		Self {
+			list,
+			key,
+			id,
+			path,
+		}
+	}
+
+	fn holds(&self, cause: &StatusCause) -> bool {
+		cause.field.starts_with(&self.path)
+	}
+
+	/// Asks for no more than that `pod` has the entry. Without the entry,
+	/// Kubernetes would remove what an earlier release had set in it.
+	fn leave_as_it_is(&self, pod: &mut Value) -> Option<()> {
+		let entries = pod.pointer_mut(self.list)?.as_array_mut()?;
+		let entry = entries
+			.iter_mut()
+			.find(|entry| entry[self.key] == self.id)?;
+		*entry = json!({ self.key: self.id });
+		Some(())
+	}
 }
 
 /// `manifest` without the parts of its Postgres authority that `status` says
@@ -118,51 +158,70 @@ pub(super) fn without_authority(manifest: &Value, status: &Status) -> Option<Wit
 	let owner = manager(causes.first()?);
 	let mut manifest = manifest.clone();
 	let pod = manifest.pointer_mut("/spec/template/spec")?;
-	let container = pod.pointer_mut("/containers/0")?;
-	let path = format!(".spec.template.spec.containers[name={}]", container["name"]);
-
-	let variables = container.get_mut("env")?.as_array_mut()?;
-	let variable = variables
-		.iter()
-		.position(|variable| variable["name"] == POSTGRES_CA_VARIABLE)
-		.map(|index| variables.remove(index))?;
-	let without_variables = variables.is_empty();
-	let directory = variable["value"]
-		.as_str()?
-		.strip_suffix(POSTGRES_CA_KEY)?
-		.trim_end_matches('/');
-
-	let variable_path = format!("{path}.env[name=\"{POSTGRES_CA_VARIABLE}\"]");
-	let mount_path = format!("{path}.volumeMounts[mountPath=\"{directory}\"]");
-	let mount_taken = causes
-		.iter()
-		.any(|cause| cause.field.starts_with(&mount_path));
+	let [variable, mount, volume] = authority(pod)?;
 
 	if !causes.iter().all(|cause| {
-		cause.field.starts_with(&variable_path) || cause.field.starts_with(&mount_path)
+		[&variable, &mount, &volume]
+			.iter()
+			.any(|entry| entry.holds(cause))
 	}) {
 		return None;
 	}
 
-	if without_variables {
-		container.as_object_mut()?.remove("env");
+	let taken = |entry: &Entry| causes.iter().any(|cause| entry.holds(cause));
+
+	if taken(&variable) {
+		variable.leave_as_it_is(pod)?;
 	}
 
-	// The variable someone set may name a file in the usual directory, so the
-	// certificates stay there unless that is taken as well.
-	if mount_taken {
-		let mounts = container.get_mut("volumeMounts")?.as_array_mut()?;
-		let volume = mounts
-			.iter()
-			.position(|mount| mount["mountPath"] == directory)
-			.map(|index| mounts.remove(index))?;
-		pod.get_mut("volumes")?
+	if taken(&mount) {
+		mount.leave_as_it_is(pod)?;
+	}
+
+	if taken(&volume) {
+		volume.leave_as_it_is(pod)?;
+	} else if taken(&mount) {
+		// Nothing mounts it now.
+		pod.pointer_mut(volume.list)?
 			.as_array_mut()?
-			.retain(|kept| kept["name"] != volume["name"]);
+			.retain(|kept| kept["name"] != volume.id);
 	}
 
 	Some(WithoutAuthority {
 		manifest,
 		manager: owner,
 	})
+}
+
+/// The variable, the mount and the volume that give `pod` its authority.
+fn authority(pod: &Value) -> Option<[Entry; 3]> {
+	const POD: &str = ".spec.template.spec";
+
+	let container = pod.pointer("/containers/0")?;
+	let find = |list: &str, key: &str, id: &str| {
+		let entries = container[list].as_array()?;
+		entries.iter().find(|entry| entry[key] == id)
+	};
+	let directory = find("env", "name", POSTGRES_CA_VARIABLE)?["value"]
+		.as_str()?
+		.strip_suffix(POSTGRES_CA_KEY)?
+		.trim_end_matches('/');
+	let volume = find("volumeMounts", "mountPath", directory)?["name"].clone();
+	let parent = format!("{POD}.containers[name={}]", container["name"]);
+
+	Some([
+		Entry::new(
+			"/containers/0/env",
+			"name",
+			json!(POSTGRES_CA_VARIABLE),
+			&parent,
+		),
+		Entry::new(
+			"/containers/0/volumeMounts",
+			"mountPath",
+			json!(directory),
+			&parent,
+		),
+		Entry::new("/volumes", "name", volume, POD),
+	])
 }

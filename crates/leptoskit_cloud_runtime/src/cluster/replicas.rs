@@ -74,22 +74,17 @@ impl Cluster {
 				return Ok(None);
 			}
 
-			Err(kube::Error::Api(status)) if status.code == HTTP_CONFLICT => {
-				let without = gives_authority
-					.then(|| without_authority(manifest, &status))
-					.flatten()
-					.ok_or_else(|| conflict_error(DEPLOYMENT, name, &status))?;
-				kept = Some(format!(
-					"{name} keeps the {POSTGRES_CA_VARIABLE} that {} set on the cluster",
-					without.manager
-				));
-
-				patch_apply(&deployments, name, &without.manifest, false)
-					.await
-					.map_err(|error| write_error(DEPLOYMENT, name, error))?
+			Err(kube::Error::Api(status))
+				if gives_authority && without_authority(manifest, &status).is_some() =>
+			{
+				let (deployment, note) = self
+					.apply_around_authority(&deployments, name, manifest)
+					.await?;
+				kept = note;
+				deployment
 			}
 
-			Err(error) => return Err(api_error(error)),
+			Err(error) => return Err(write_error(DEPLOYMENT, name, error)),
 		};
 
 		// HPA disables scaling while its target is at zero, so a suspended
@@ -102,6 +97,41 @@ impl Cluster {
 		}
 
 		Ok(kept)
+	}
+
+	/// Applies `manifest` around the parts of its Postgres authority that
+	/// someone set on the Deployment, and says so for the deployment's log.
+	async fn apply_around_authority(
+		&self,
+		deployments: &Api<Deployment>,
+		name: &str,
+		manifest: &Value,
+	) -> Result<(Deployment, Option<String>), RuntimeError> {
+		let live = deployments.get(name).await.map_err(api_error)?;
+		let locked =
+			at_version_of(&live, manifest).ok_or_else(|| changed_meanwhile(DEPLOYMENT, name))?;
+
+		// Asked again at the locked resourceVersion, so that what is left out
+		// is what someone else has set now. A change after this is refused.
+		let status = match patch_apply(deployments, name, &locked, false).await {
+			Ok(deployment) => return Ok((deployment, None)),
+
+			Err(kube::Error::Api(status)) if status.code == HTTP_CONFLICT => status,
+
+			Err(error) => return Err(api_error(error)),
+		};
+		let without = without_authority(&locked, &status)
+			.ok_or_else(|| conflict_error(DEPLOYMENT, name, &status))?;
+		let deployment = patch_apply(deployments, name, &without.manifest, false)
+			.await
+			.map_err(|error| write_error(DEPLOYMENT, name, error))?;
+		let note = format!(
+			"{name} keeps the {POSTGRES_CA_VARIABLE} certificates that {} set on the cluster; \
+			 LeptosKit will not update them when the Postgres server's authority changes",
+			without.manager
+		);
+
+		Ok((deployment, Some(note)))
 	}
 
 	async fn recover_suspended_deployment(
@@ -215,19 +245,19 @@ fn guarded_manifest(
 		return Err(conflict_error(DEPLOYMENT, name, conflict));
 	}
 
-	let resource_version = deployment_resource_version(live)
-		.ok_or_else(|| conflict_error(DEPLOYMENT, name, conflict))?;
-	let mut guarded = manifest.clone();
-	let metadata = guarded
-		.get_mut("metadata")
-		.and_then(Value::as_object_mut)
-		.ok_or_else(|| conflict_error(DEPLOYMENT, name, conflict))?;
-	metadata.insert(
+	at_version_of(live, manifest).ok_or_else(|| conflict_error(DEPLOYMENT, name, conflict))
+}
+
+/// `manifest`, to be applied only while the Deployment is as it is in `live`.
+fn at_version_of(live: &Deployment, manifest: &Value) -> Option<Value> {
+	let resource_version = deployment_resource_version(live)?;
+	let mut locked = manifest.clone();
+	locked.get_mut("metadata")?.as_object_mut()?.insert(
 		"resourceVersion".to_owned(),
 		Value::String(resource_version.to_owned()),
 	);
 
-	Ok(guarded)
+	Some(locked)
 }
 
 fn restore_patch(resource_version: &str, floor: u32) -> Value {
