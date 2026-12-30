@@ -210,11 +210,20 @@ pub struct LiveClients {
 
 #[cfg(feature = "live")]
 impl LiveClients {
-	/// Clients of `live`.
+	/// Clients of `live` over JSON text frames (`leptoskit.live.v1.json`).
 	#[must_use]
 	pub fn new(live: &crate::server::Live) -> Self {
 		Self {
 			pipe: crate::server::live::memory::Pipe::new(live),
+		}
+	}
+
+	/// Clients of `live` over LKW v1 binary wire frames
+	/// (`leptoskit.live.v1.wire`) with automatic large-frame chunking.
+	#[must_use]
+	pub fn new_wire(live: &crate::server::Live) -> Self {
+		Self {
+			pipe: crate::server::live::memory::Pipe::new_wire(live),
 		}
 	}
 
@@ -262,6 +271,75 @@ impl LiveClients {
 	#[must_use]
 	pub fn traffic(&self) -> LiveTraffic {
 		self.pipe.traffic()
+	}
+}
+
+/// Multi-route in-memory harness combining ranked [`RouteEndpoint`]s with
+/// per-route [`LiveClients`] fault pipes for deterministic failover,
+/// make-before-break upgrade, and virtual-clock ceiling tests.
+#[cfg(feature = "live")]
+#[derive(Clone)]
+pub struct MultiRouteClients {
+	transport: crate::client::routes::MultiRouteTransport,
+}
+
+#[cfg(feature = "live")]
+impl MultiRouteClients {
+	/// Builds a multi-route harness where each `(endpoint, clients)` pair dials
+	/// through its dedicated in-memory [`LiveClients`] pipe.
+	#[must_use]
+	pub fn new(
+		routes: Vec<(crate::client::RouteEndpoint, LiveClients)>,
+		policy: crate::client::RoutePolicy,
+		preflight: impl crate::client::RoutePreflight,
+	) -> Self {
+		let mut pipes = std::collections::HashMap::with_capacity(routes.len());
+		let mut endpoints = Vec::with_capacity(routes.len());
+		for (endpoint, clients) in routes {
+			pipes.insert(endpoint.id.clone(), clients.pipe);
+			endpoints.push(endpoint);
+		}
+		let pipes = Arc::new(pipes);
+		let dialer: crate::client::routes::RouteDialFn = Arc::new(move |endpoint| {
+			let route_id = endpoint.id.clone();
+			let pipe = pipes.get(&route_id).cloned();
+			Box::pin(async move {
+				let Some(pipe) = pipe else {
+					return Err(format!("unknown route {route_id}"));
+				};
+				crate::client::live::Transport::connect(&pipe).await
+			})
+		});
+		Self {
+			transport: crate::client::routes::MultiRouteTransport::new(
+				endpoints,
+				policy,
+				Arc::new(preflight),
+				dialer,
+			),
+		}
+	}
+
+	/// Seeds the preferred last-working route ID before the first connect.
+	#[must_use]
+	pub fn with_initial_preferred(self, route_id: Option<String>) -> Self {
+		Self {
+			transport: self.transport.with_initial_preferred(route_id),
+		}
+	}
+
+	/// Creates a [`LiveClient`](crate::client::LiveClient) wired to this
+	/// multi-route transport.
+	#[must_use]
+	pub fn client(&self, config: &crate::client::ClientConfig) -> crate::client::LiveClient {
+		crate::client::LiveClient::new(config, Arc::new(self.transport.clone()))
+	}
+
+	/// Current route selection metrics (`active_route_id`, `failovers`,
+	/// `upgrades`, `last_working_route_id`).
+	#[must_use]
+	pub fn metrics(&self) -> crate::client::RouteMetrics {
+		self.transport.metrics()
 	}
 }
 

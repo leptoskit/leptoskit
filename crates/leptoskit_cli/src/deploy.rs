@@ -862,8 +862,9 @@ fn has_manifest_in_ancestors(root: &Path) -> bool {
 	root.ancestors().any(|dir| dir.join("Cargo.toml").is_file())
 }
 
-/// A path with `/` separators, for Docker and Compose files.
-fn path_to_slashes(path: &Path) -> String {
+/// A path with `/` separators, for Docker and Compose files, and for what
+/// names a file as `leptoskit.toml` does.
+pub(crate) fn path_to_slashes(path: &Path) -> String {
 	path.to_string_lossy().replace('\\', "/")
 }
 

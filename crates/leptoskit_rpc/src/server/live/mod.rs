@@ -472,9 +472,7 @@ impl Live {
 			channel: wire_channel(channel).to_owned(),
 			members: self.presence_members(channel),
 		};
-		let Some(outbound) = Outbound::frame(&frame, None) else {
-			return;
-		};
+		let outbound = Outbound::from_frame(frame, None);
 
 		for sender in senders {
 			let _ = sender.try_send(outbound.clone());
@@ -679,7 +677,7 @@ async fn run_query(
 		}
 	};
 
-	let size = serde_json::to_vec(&value).map_or(0, |bytes| bytes.len());
+	let size = crate::live::json_encoded_len(&value).unwrap_or(0);
 
 	if size > MAX_RESULT_BYTES {
 		return Err(WireError {

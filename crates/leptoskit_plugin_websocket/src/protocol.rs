@@ -6,6 +6,9 @@ use leptoskit_bridge::codec::Encoder;
 
 use crate::Message;
 
+/// Maximum encoded byte length of a single WebSocket subprotocol token.
+pub(crate) const MAX_PROTOCOL_BYTES: usize = 256;
+
 /// Host-assigned connection identifier, never reused by an installed plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectionId(pub u32);
@@ -16,15 +19,19 @@ pub fn open(url: &str, protocols: &[String]) -> Result<Bytes, Error> {
 		return Err(Error::TooLarge);
 	}
 
-	let mut out = Encoder::default();
+	let mut capacity = 8 + url.len();
+	for value in protocols {
+		if value.len() > MAX_PROTOCOL_BYTES {
+			return Err(Error::TooLarge);
+		}
+		capacity += 4 + value.len();
+	}
+
+	let mut out = Encoder::with_capacity(capacity);
 	out.bytes(url.as_bytes())?;
 	out.u32(protocols.len() as u32);
 
 	for value in protocols {
-		if value.len() > 256 {
-			return Err(Error::TooLarge);
-		}
-
 		out.bytes(value.as_bytes())?;
 	}
 
@@ -50,7 +57,7 @@ pub fn decode_open(bytes: &[u8]) -> Result<(String, Vec<String>), Error> {
 	for _ in 0..count {
 		let value = input.string()?;
 
-		if value.len() > 256 {
+		if value.len() > MAX_PROTOCOL_BYTES {
 			return Err(Error::TooLarge);
 		}
 
@@ -78,7 +85,14 @@ pub fn decode_id(bytes: &[u8]) -> Result<ConnectionId, Error> {
 }
 /// Encodes text, binary, or the end of the receive stream.
 pub fn message(value: Option<&Message>) -> Result<Bytes, Error> {
-	let mut out = Encoder::default();
+	let capacity = match value {
+		None => 4,
+		Some(message) => {
+			let len = u32::try_from(message.len()).map_err(|_| Error::TooLarge)?;
+			8_usize.checked_add(len as usize).ok_or(Error::TooLarge)?
+		}
+	};
+	let mut out = Encoder::with_capacity(capacity);
 
 	match value {
 		None => out.u32(0),
@@ -108,11 +122,26 @@ pub fn decode_message(bytes: &[u8]) -> Result<Option<Message>, Error> {
 	input.finish()?;
 	Ok(value)
 }
-/// Encodes a send request.
+/// Encodes a send request in one allocation, matching the embedded `message`
+/// frame expected by [`decode_send`].
 pub fn send(connection: ConnectionId, value: &Message) -> Result<Bytes, Error> {
-	let mut out = Encoder::default();
+	let (tag, payload) = match value {
+		Message::Text(text) => (1_u32, text.as_bytes()),
+		Message::Binary(bytes) => (2_u32, bytes.as_slice()),
+	};
+	let inner_len = u32::try_from(payload.len())
+		.ok()
+		.and_then(|len| len.checked_add(8))
+		.ok_or(Error::TooLarge)?;
+	let capacity = 8_usize
+		.checked_add(inner_len as usize)
+		.ok_or(Error::TooLarge)?;
+
+	let mut out = Encoder::with_capacity(capacity);
 	out.u32(connection.0);
-	out.bytes(&message(Some(value))?)?;
+	out.u32(inner_len);
+	out.u32(tag);
+	out.bytes(payload)?;
 	Ok(out.finish())
 }
 /// Decodes a send request.
@@ -125,7 +154,9 @@ pub fn decode_send(bytes: &[u8]) -> Result<(ConnectionId, Message), Error> {
 }
 /// Encodes an explicit close request.
 pub fn close(connection: ConnectionId, code: u16, reason: &str) -> Result<Bytes, Error> {
-	let mut out = Encoder::default();
+	let len = u32::try_from(reason.len()).map_err(|_| Error::TooLarge)?;
+	let capacity = 12_usize.checked_add(len as usize).ok_or(Error::TooLarge)?;
+	let mut out = Encoder::with_capacity(capacity);
 	out.u32(connection.0);
 	out.u32(u32::from(code));
 	out.bytes(reason.as_bytes())?;
@@ -139,6 +170,50 @@ pub fn decode_close(bytes: &[u8]) -> Result<(ConnectionId, u16, String), Error> 
 	let reason = input.string()?.to_owned();
 	input.finish()?;
 	Ok((id, code, reason))
+}
+/// Encodes the server-selected subprotocol, if one was negotiated.
+pub fn protocol(value: Option<&str>) -> Result<Bytes, Error> {
+	let capacity = match value {
+		None => 4,
+		Some(protocol) => {
+			if protocol.len() > MAX_PROTOCOL_BYTES {
+				return Err(Error::TooLarge);
+			}
+			8 + protocol.len()
+		}
+	};
+	let mut out = Encoder::with_capacity(capacity);
+
+	match value {
+		None => out.u32(0),
+		Some(protocol) => {
+			out.u32(1);
+			out.bytes(protocol.as_bytes())?;
+		}
+	}
+
+	Ok(out.finish())
+}
+/// Decodes the server-selected subprotocol.
+pub fn decode_protocol(bytes: &[u8]) -> Result<Option<String>, Error> {
+	let mut input = Decoder::new(bytes);
+
+	let value = match input.u32()? {
+		0 => None,
+		1 => {
+			let protocol = input.string()?;
+
+			if protocol.len() > MAX_PROTOCOL_BYTES {
+				return Err(Error::TooLarge);
+			}
+
+			Some(protocol.to_owned())
+		}
+		_ => return Err(Error::InvalidArgument),
+	};
+
+	input.finish()?;
+	Ok(value)
 }
 
 #[cfg(test)]
@@ -228,5 +303,75 @@ mod tests {
 		let mut wide = close(ConnectionId(4), 1000, "").unwrap().to_vec();
 		wide[4..8].copy_from_slice(&65_536_u32.to_le_bytes());
 		assert_eq!(decode_close(&wide).unwrap_err(), Error::InvalidArgument);
+	}
+
+	#[test]
+	fn negotiated_protocol_round_trips_and_enforces_bounds() {
+		assert_eq!(decode_protocol(&protocol(None).unwrap()).unwrap(), None);
+		assert_eq!(
+			decode_protocol(&protocol(Some("leptoskit.live.v1.wire")).unwrap()).unwrap(),
+			Some("leptoskit.live.v1.wire".to_owned())
+		);
+
+		let max = "p".repeat(MAX_PROTOCOL_BYTES);
+		let encoded_max = protocol(Some(&max)).unwrap();
+		assert_eq!(encoded_max.len(), MAX_PROTOCOL_BYTES + 8);
+		assert_eq!(decode_protocol(&encoded_max).unwrap(), Some(max));
+
+		let too_long = "p".repeat(MAX_PROTOCOL_BYTES + 1);
+		assert_eq!(protocol(Some(&too_long)).unwrap_err(), Error::TooLarge);
+
+		let mut oversized = Encoder::default();
+		oversized.u32(1);
+		oversized.bytes(too_long.as_bytes()).unwrap();
+		assert_eq!(
+			decode_protocol(&oversized.finish()).unwrap_err(),
+			Error::TooLarge
+		);
+
+		let mut unknown_tag = protocol(None).unwrap().to_vec();
+		unknown_tag[0] = 2;
+		assert_eq!(
+			decode_protocol(&unknown_tag).unwrap_err(),
+			Error::InvalidArgument
+		);
+
+		let mut trailing = protocol(None).unwrap().to_vec();
+		trailing.push(0);
+		assert_eq!(
+			decode_protocol(&trailing).unwrap_err(),
+			Error::InvalidArgument
+		);
+
+		let mut bad_utf8 = Encoder::default();
+		bad_utf8.u32(1);
+		bad_utf8.bytes(&[0xff]).unwrap();
+		assert_eq!(
+			decode_protocol(&bad_utf8.finish()).unwrap_err(),
+			Error::InvalidArgument
+		);
+
+		assert_eq!(decode_protocol(&[]).unwrap_err(), Error::InvalidArgument);
+	}
+
+	#[test]
+	fn send_wire_format_matches_embedded_message_frame_for_text_and_binary() {
+		let id = ConnectionId(42);
+		for value in [
+			Message::Text(String::new()),
+			Message::Text("hello world".into()),
+			Message::Binary(Vec::new()),
+			Message::Binary(vec![0x5a; 32 * 1024]),
+		] {
+			let single_pass = send(id, &value).unwrap();
+			let mut legacy = Encoder::default();
+			legacy.u32(id.0);
+			legacy.bytes(&message(Some(&value)).unwrap()).unwrap();
+			let legacy_bytes = legacy.finish();
+
+			assert_eq!(single_pass, legacy_bytes);
+			assert_eq!(single_pass.len(), 16 + value.len());
+			assert_eq!(decode_send(&single_pass).unwrap(), (id, value));
+		}
 	}
 }

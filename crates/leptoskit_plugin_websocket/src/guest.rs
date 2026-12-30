@@ -59,4 +59,22 @@ impl GuestConnection {
 		self.client.call(MethodId(3), &payload)?.await?;
 		Ok(())
 	}
+
+	/// Returns the server-selected subprotocol, if one was negotiated.
+	///
+	/// Older hosts that do not implement `MethodId(4)` report
+	/// [`Error::Unavailable`], which degrades to `Ok(None)`.
+	pub async fn protocol(&self) -> Result<Option<String>, Error> {
+		let call = match self.client.call(MethodId(4), &protocol::id(self.id)) {
+			Ok(call) => call,
+			Err(Error::Unavailable) => return Ok(None),
+			Err(error) => return Err(error),
+		};
+
+		match call.await {
+			Ok(response) => protocol::decode_protocol(&response),
+			Err(Error::Unavailable) => Ok(None),
+			Err(error) => Err(error),
+		}
+	}
 }

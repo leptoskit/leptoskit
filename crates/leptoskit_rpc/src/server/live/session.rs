@@ -77,6 +77,24 @@ mod recovery_tests;
 /// before it registers anyway and has the hub run it again.
 const REGISTER_ATTEMPTS: usize = 3;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingOverflow {
+	/// No transition overflowed while `pending` was in flight.
+	None,
+	/// At least one non-full transition arrived while `pending` was in flight;
+	/// resend only `dirty_subscriptions` (plus `extra_errors`).
+	Dirty,
+	/// A full transition or identity change arrived while `pending` was in
+	/// flight; resend every subscription.
+	FullAll,
+}
+
+impl PendingOverflow {
+	const fn is_pending(self) -> bool {
+		!matches!(self, Self::None)
+	}
+}
+
 struct Session {
 	live: Live,
 	number: u32,
@@ -106,11 +124,13 @@ struct Session {
 	/// connection opened, which the client never received.
 	told: bool,
 	/// At most one unfinished transition; new batches coalesce into a later
-	/// full snapshot instead of growing an unbounded per-connection queue.
+	/// snapshot instead of growing an unbounded per-connection queue.
 	pending: Option<PendingTransition>,
 	pending_progress: tokio::time::Instant,
-	/// Results changed while an earlier transition was waiting to be sent.
-	full_next: bool,
+	/// Coalesced overflow state when updates advance while `pending` is waiting.
+	overflow: PendingOverflow,
+	/// Subscription IDs that changed while an earlier transition was pending.
+	dirty_subscriptions: HashSet<u32>,
 	/// The latest version represented by the session's stored results.
 	latest: u64,
 	/// Resume errors for queries that have no registered subscription.
@@ -194,17 +214,16 @@ impl Live {
 		} = opened;
 
 		if let Err(error) = self.start().await {
-			if let Some(frame) = Outbound::frame(
-				&ServerFrame::Done {
+			let frame = Outbound::from_frame(
+				ServerFrame::Done {
 					request: 0,
 					ok: None,
 					err: Some(error),
 					version: 0,
 				},
 				None,
-			) {
-				let _ = out.send(frame).await;
-			}
+			);
+			let _ = out.send(frame).await;
 
 			return;
 		}
@@ -244,7 +263,8 @@ impl Live {
 			told: false,
 			pending: None,
 			pending_progress: tokio::time::Instant::now(),
-			full_next: false,
+			overflow: PendingOverflow::None,
+			dirty_subscriptions: HashSet::new(),
 			latest: version,
 			extra_errors: HashMap::new(),
 			transport_failed: false,
@@ -330,7 +350,7 @@ impl Session {
 
 			() = self.out.closed() => return Some(false),
 			_ = drained.recv() => return Some(true),
-			permit = sender.reserve_owned(), if self.pending.is_some() || self.full_next => {
+			permit = sender.reserve_owned(), if self.pending.is_some() || self.overflow.is_pending() => {
 				let Ok(permit) = permit else { return Some(false) };
 				if !self.send_pending(permit) { return Some(false); }
 			}
@@ -366,7 +386,8 @@ impl Session {
 	}
 
 	fn pending_deadline(&self) -> Option<tokio::time::Instant> {
-		let blocked = (self.pending.is_some() || self.full_next) && self.out.capacity() == 0;
+		let blocked =
+			(self.pending.is_some() || self.overflow.is_pending()) && self.out.capacity() == 0;
 		blocked.then(|| self.pending_progress + self.live.stall())
 	}
 
@@ -404,8 +425,10 @@ impl Session {
 
 		// An answer at or below the version the connection opened at still
 		// needs a transition while the client has never been sent one.
-		let untold =
-			!self.told && self.awaiting.is_some() && self.pending.is_none() && !self.full_next;
+		let untold = !self.told
+			&& self.awaiting.is_some()
+			&& self.pending.is_none()
+			&& !self.overflow.is_pending();
 
 		if due && (self.last_sent < applied || untold) {
 			self.send_transition(
@@ -432,10 +455,7 @@ impl Session {
 	}
 
 	async fn send(&self, frame: ServerFrame) -> bool {
-		let Some(outbound) = Outbound::frame(&frame, None) else {
-			return true;
-		};
-		self.deliver(outbound).await
+		self.deliver(Outbound::from_frame(frame, None)).await
 	}
 
 	/// Queues `outbound` for the transport. A client that stops reading
@@ -581,6 +601,7 @@ impl Session {
 					pending.remove(id);
 				}
 
+				self.dirty_subscriptions.remove(&id);
 				self.extra_errors.remove(&id);
 				self.subscriptions.remove(&id);
 				self.live.hub().leave(self.number, id);
@@ -647,14 +668,8 @@ impl Session {
 	/// produced, and tells the client each was interrupted: the connection
 	/// is going, or is about to read as somebody else.
 	async fn interrupt_streams(&mut self) -> bool {
-		for text in self.streams.interrupt().await {
-			if !self
-				.deliver(Outbound::Frame {
-					text,
-					version: None,
-				})
-				.await
-			{
+		for frame in self.streams.interrupt().await {
+			if !self.deliver(Outbound::from_frame(frame, None)).await {
 				return false;
 			}
 		}
@@ -664,13 +679,7 @@ impl Session {
 
 	async fn forward_stream(&mut self, frame: stream::Frame) -> bool {
 		match self.streams.accept(frame) {
-			Some(text) => {
-				self.deliver(Outbound::Frame {
-					text,
-					version: None,
-				})
-				.await
-			}
+			Some(frame) => self.deliver(Outbound::from_frame(frame, None)).await,
 			None => true,
 		}
 	}
@@ -704,6 +713,7 @@ impl Session {
 			pending.remove(id);
 		}
 
+		self.dirty_subscriptions.remove(&id);
 		self.extra_errors.remove(&id);
 		self.live
 			.stats_ref()
@@ -874,8 +884,12 @@ impl Session {
 						_ => true,
 					};
 
+					// Even an unchanged resumed subscription now has a known
+					// client base (`started.value`), so the next commit emits a
+					// sparse patch instead of resending the full snapshot.
+					self.live.hub().known(self.number, query.id, &started.value);
+
 					if changed {
-						self.live.hub().known(self.number, query.id, &started.value);
 						updates.push(SubscriptionUpdate {
 							id: query.id,
 							update: Update::Ok((*started.value).clone()),
@@ -1108,7 +1122,12 @@ impl Session {
 
 		self.pending = None;
 		self.pending_progress = tokio::time::Instant::now();
-		self.full_next = !self.subscriptions.is_empty();
+		self.overflow = if self.subscriptions.is_empty() {
+			PendingOverflow::None
+		} else {
+			PendingOverflow::FullAll
+		};
+		self.dirty_subscriptions.clear();
 		self.extra_errors.clear();
 		// Detach every old group before awaiting any new identity's reads.
 		// Batches already queued belong to the old identity as well.
@@ -1342,13 +1361,19 @@ impl Session {
 			.transitions
 			.fetch_add(1, Ordering::Relaxed);
 
-		if self.pending.is_some() || self.full_next {
-			self.full_next = true;
+		if self.pending.is_some() || self.overflow.is_pending() {
+			if full {
+				self.overflow = PendingOverflow::FullAll;
+			} else if self.overflow == PendingOverflow::None {
+				self.overflow = PendingOverflow::Dirty;
+			}
 
 			for update in updates {
-				if !self.subscriptions.contains_key(&update.id)
-					&& let Update::Err(error) = update.update
-				{
+				if self.subscriptions.contains_key(&update.id) {
+					if self.overflow != PendingOverflow::FullAll {
+						self.dirty_subscriptions.insert(update.id);
+					}
+				} else if let Update::Err(error) = update.update {
 					if self.extra_errors.len() >= MAX_SUBSCRIPTIONS
 						&& !self.extra_errors.contains_key(&update.id)
 					{
@@ -1366,7 +1391,7 @@ impl Session {
 
 		// Fill only immediately available slots; never wait inside a batch.
 		for _ in 0..super::OUTGOING {
-			if self.pending.is_none() && !self.full_next {
+			if self.pending.is_none() && !self.overflow.is_pending() {
 				break;
 			}
 
@@ -1382,15 +1407,30 @@ impl Session {
 	}
 
 	fn send_pending(&mut self, permit: mpsc::OwnedPermit<Outbound>) -> bool {
-		if self.pending.is_none() && self.full_next {
-			let mut updates: Vec<_> = self
-				.subscriptions
-				.iter()
-				.map(|(id, subscription)| SubscriptionUpdate {
-					id: *id,
-					update: subscription.full_update(),
-				})
-				.collect();
+		if self.pending.is_none() && self.overflow.is_pending() {
+			let full_all = self.overflow == PendingOverflow::FullAll;
+			let mut updates: Vec<_> = if full_all {
+				self.dirty_subscriptions.clear();
+				self.subscriptions
+					.iter()
+					.map(|(id, subscription)| SubscriptionUpdate {
+						id: *id,
+						update: subscription.full_update(),
+					})
+					.collect()
+			} else {
+				self.dirty_subscriptions
+					.drain()
+					.filter_map(|id| {
+						self.subscriptions
+							.get(&id)
+							.map(|subscription| SubscriptionUpdate {
+								id,
+								update: subscription.full_update(),
+							})
+					})
+					.collect()
+			};
 			updates.extend(
 				self.extra_errors
 					.drain()
@@ -1399,13 +1439,14 @@ impl Session {
 						update: Update::Err(error),
 					}),
 			);
+			let full = full_all || !updates.is_empty();
 			self.pending = Some(PendingTransition::new(
 				self.last_sent,
 				updates,
 				self.latest,
-				true,
+				full,
 			));
-			self.full_next = false;
+			self.overflow = PendingOverflow::None;
 		}
 
 		let Some(pending) = &mut self.pending else {
@@ -1521,7 +1562,7 @@ impl Session {
 				.await;
 		}
 
-		if serde_json::to_vec(&state).map_or(true, |bytes| bytes.len() > MAX_PRESENCE_BYTES) {
+		if !crate::live::json_encoded_len(&state).is_ok_and(|len| len <= MAX_PRESENCE_BYTES) {
 			return self
 				.channel_error(
 					&channel,
@@ -1623,9 +1664,7 @@ impl Session {
 			from,
 			message,
 		};
-		let Some(outbound) = Outbound::frame(&frame, None) else {
-			return;
-		};
+		let outbound = Outbound::from_frame(frame, None);
 
 		for sender in senders {
 			let _ = sender.try_send(outbound.clone());

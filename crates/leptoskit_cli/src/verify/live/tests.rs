@@ -20,6 +20,8 @@ use leptoskit_codepush::verify::TrustLevel;
 use leptoskit_codepush::verify::VerificationStage;
 use leptoskit_config::CapabilitiesConfig;
 use leptoskit_config::TrackingPolicy;
+use sha2::Digest as _;
+use sha2::Sha256;
 
 use super::*;
 use crate::verify::deployment::FrontendBinding;
@@ -408,4 +410,60 @@ async fn rollback_to_older_policy_sequence_is_refused() {
 		err.to_string().contains("refusing a rollback"),
 		"unexpected error: {err}"
 	);
+}
+
+#[tokio::test]
+async fn concurrent_multi_asset_verification_handles_many_assets_and_fails_deterministically() {
+	let mut entries = std::collections::BTreeMap::new();
+	let mut app = Router::new();
+
+	for i in 0..12_usize {
+		let path = format!("/pkg/chunk-{i:02}.js");
+		let body = format!("export const chunk = {i};").into_bytes();
+		entries.insert(
+			path.clone(),
+			FrontendAssetEntry::from_bytes(&body, Some("application/javascript".to_owned())),
+		);
+		app = app.route(&path, get(move || std::future::ready(body.clone())));
+	}
+
+	let manifest = FrontendAssetManifest::new(entries);
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let server = tokio::spawn(async move {
+		axum::serve(listener, app).await.unwrap();
+	});
+
+	let origin = format!("http://{addr}");
+	let ok_manifest = manifest.clone();
+	let ok_origin = origin.clone();
+	tokio::task::spawn_blocking(move || {
+		let agent = build_http_agent();
+		let mut machine = VerificationMachine::new();
+		verify_each_live_asset(&agent, &ok_origin, &ok_manifest, test_now(), &mut machine)
+	})
+	.await
+	.unwrap()
+	.expect("all 12 assets verify concurrently");
+
+	// Corrupt two assets' expected digests; the lexicographically earlier one
+	// must deterministically win even under concurrent fetching.
+	let mut tampered = manifest;
+	tampered.entries.get_mut("/pkg/chunk-03.js").unwrap().sha256 = "0".repeat(64);
+	tampered.entries.get_mut("/pkg/chunk-09.js").unwrap().sha256 = "f".repeat(64);
+
+	let err = tokio::task::spawn_blocking(move || {
+		let agent = build_http_agent();
+		let mut machine = VerificationMachine::new();
+		verify_each_live_asset(&agent, &origin, &tampered, test_now(), &mut machine)
+	})
+	.await
+	.unwrap()
+	.unwrap_err();
+	assert!(
+		err.to_string().contains("/pkg/chunk-03.js"),
+		"expected deterministic lexicographically first failure (/pkg/chunk-03.js), got: {err}"
+	);
+
+	server.abort();
 }

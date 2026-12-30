@@ -1509,11 +1509,19 @@ fn parse_hydration_payload_matches_serde_json_for_escapes_and_unicode() {
 	let surrogate = parse_hydration_payload(r#" { "7" : "hi \uD83D\uDE80" } "#);
 	assert_eq!(surrogate.get(&7).map(String::as_str), Some("hi 🚀"));
 
+	// Raw JSON values (objects, arrays, numbers, booleans, null) decode verbatim.
+	let raw = parse_hydration_payload(r#"{"1":123,"2":{"ok":true},"3":[1,null]}"#);
+	assert_eq!(raw.get(&1).map(String::as_str), Some("123"));
+	assert_eq!(raw.get(&2).map(String::as_str), Some(r#"{"ok":true}"#));
+	assert_eq!(raw.get(&3).map(String::as_str), Some("[1,null]"));
+
 	// Empty and malformed inputs fall back to empty map without panicking.
 	assert!(parse_hydration_payload("{}").is_empty());
 	assert!(parse_hydration_payload("not json").is_empty());
 	assert!(parse_hydration_payload(r#"{"bad":"key"}"#).is_empty());
-	assert!(parse_hydration_payload(r#"{"1":123}"#).is_empty());
+	assert!(parse_hydration_payload(r#"{"1":tru}"#).is_empty());
+	assert!(parse_hydration_payload(r#"{"1":01}"#).is_empty());
+	assert!(parse_hydration_payload(r#"{"1":}"#).is_empty());
 }
 
 #[test]

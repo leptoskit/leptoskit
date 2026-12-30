@@ -93,8 +93,9 @@ impl SignedCheckpoint {
 		key: &SigningKey,
 	) -> Self {
 		let root_hex = hex::encode(root_hash);
-		let message = checkpoint_message(origin, tree_size, &root_hex, timestamp_unix);
-		let sig = key.sign(&message);
+		let sig = with_checkpoint_message(origin, tree_size, &root_hex, timestamp_unix, |msg| {
+			key.sign(msg)
+		});
 		Self {
 			origin: origin.to_owned(),
 			tree_size,
@@ -120,14 +121,15 @@ impl SignedCheckpoint {
 
 		let root = decode_hash(&self.root_hash)?;
 		let sig_bytes = decode_signature(&self.signature)?;
-		let message = checkpoint_message(
+		let sig = Signature::from_bytes(&sig_bytes);
+		with_checkpoint_message(
 			&self.origin,
 			self.tree_size,
 			&self.root_hash,
 			self.timestamp_unix,
-		);
-		key.verify_strict(&message, &Signature::from_bytes(&sig_bytes))
-			.map_err(|_| TransparencyError::BadSignature)?;
+			|msg| key.verify_strict(msg, &sig),
+		)
+		.map_err(|_| TransparencyError::BadSignature)?;
 		Ok(root)
 	}
 }
@@ -156,11 +158,50 @@ pub struct ConsistencyProof {
 	pub hashes: Vec<String>,
 }
 
-/// Append-only RFC 6962 Merkle log supporting fast O(N) root updates and
-/// O(log N) inclusion and consistency proofs.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// Precomputed `SHA-256("")` used as the RFC 6962 empty tree root hash.
+const EMPTY_TREE_HASH: [u8; 32] = [
+	0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+	0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
+];
+
+/// Append-only RFC 6962 Merkle log with amortized O(1) appends and O(log N)
+/// root hashes, inclusion proofs, and consistency proofs.
+///
+/// Internally caches every complete aligned power-of-two subtree hash in
+/// `levels[k]` (where `levels[0]` holds leaf hashes and `levels[k][i]` holds
+/// the root of leaves `[i * 2^k .. (i + 1) * 2^k)`). Wire serialization stores
+/// only `leaves` so persisted logs remain byte-for-byte compatible.
+#[derive(Debug, Clone, Default)]
 pub struct MerkleLog {
+	levels: Vec<Vec<[u8; 32]>>,
+}
+
+#[derive(Deserialize)]
+struct MerkleLogWire {
 	leaves: Vec<[u8; 32]>,
+}
+
+impl Serialize for MerkleLog {
+	fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+	where
+		S: serde::Serializer,
+	{
+		use serde::ser::SerializeStruct as _;
+
+		let mut state = serializer.serialize_struct("MerkleLog", 1)?;
+		state.serialize_field("leaves", self.leaves())?;
+		state.end()
+	}
+}
+
+impl<'de> Deserialize<'de> for MerkleLog {
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where
+		D: serde::Deserializer<'de>,
+	{
+		let wire = MerkleLogWire::deserialize(deserializer)?;
+		Ok(Self::from_leaves(wire.leaves))
+	}
 }
 
 impl MerkleLog {
@@ -170,29 +211,83 @@ impl MerkleLog {
 		Self::default()
 	}
 
+	/// Rebuilds the cached interior levels from an ordered list of leaf hashes.
+	#[must_use]
+	fn from_leaves(leaves: Vec<[u8; 32]>) -> Self {
+		if leaves.is_empty() {
+			return Self::default();
+		}
+
+		let height = (usize::BITS - leaves.len().leading_zeros()) as usize + 1;
+		let mut levels = Vec::with_capacity(height);
+		levels.push(leaves);
+
+		while levels.last().is_some_and(|level| level.len() >= 2) {
+			let prev = levels.last().expect("non-empty levels");
+			let mut next = Vec::with_capacity(prev.len() / 2);
+
+			for [left, right] in prev.as_chunks::<2>().0 {
+				next.push(hash_children(left, right));
+			}
+
+			levels.push(next);
+		}
+
+		Self { levels }
+	}
+
+	#[inline]
+	fn leaves(&self) -> &[[u8; 32]] {
+		self.levels.first().map_or(&[], Vec::as_slice)
+	}
+
 	/// Number of committed leaves.
 	#[must_use]
 	pub fn len(&self) -> u64 {
-		self.leaves.len() as u64
+		self.leaves().len() as u64
 	}
 
 	/// Whether the log has no entries yet.
 	#[must_use]
 	pub fn is_empty(&self) -> bool {
-		self.leaves.is_empty()
+		self.leaves().is_empty()
 	}
 
 	/// Appends `entry` and returns its zero-based leaf index.
 	pub fn append(&mut self, entry: &[u8]) -> u64 {
-		let index = self.leaves.len() as u64;
-		self.leaves.push(hash_leaf(entry));
+		if self.levels.is_empty() {
+			self.levels.push(Vec::new());
+		}
+
+		let index = self.levels[0].len() as u64;
+		self.levels[0].push(hash_leaf(entry));
+
+		// Whenever a level reaches an even count, its newest aligned pair forms
+		// a complete power-of-two subtree at the next level up.
+		let mut level = 0;
+
+		while self.levels[level].len() & 1 == 0 {
+			let count = self.levels[level].len();
+			let parent = hash_children(
+				&self.levels[level][count - 2],
+				&self.levels[level][count - 1],
+			);
+			level += 1;
+
+			if level == self.levels.len() {
+				self.levels.push(Vec::new());
+			}
+
+			self.levels[level].push(parent);
+		}
+
 		index
 	}
 
-	/// Returns the RFC 6962 Merkle tree hash of the entire log.
+	/// Returns the RFC 6962 Merkle tree hash of the entire log in O(log N) time.
 	#[must_use]
 	pub fn root_hash(&self) -> [u8; 32] {
-		subtree_hash(&self.leaves)
+		self.subtree_hash_range(0, self.leaves().len())
 	}
 
 	/// Returns a signed checkpoint committing to the current log head.
@@ -206,7 +301,8 @@ impl MerkleLog {
 		SignedCheckpoint::sign(origin, self.len(), self.root_hash(), timestamp_unix, key)
 	}
 
-	/// Generates an [`InclusionProof`] for `leaf_index` against `tree_size`.
+	/// Generates an [`InclusionProof`] for `leaf_index` against `tree_size` in
+	/// O(log N) time.
 	pub fn inclusion_proof(
 		&self,
 		leaf_index: u64,
@@ -219,12 +315,9 @@ impl MerkleLog {
 			)));
 		}
 
-		let mut path = Vec::new();
-		build_inclusion_path(
-			&self.leaves[..tree_size as usize],
-			leaf_index as usize,
-			&mut path,
-		);
+		let capacity = (u64::BITS - tree_size.leading_zeros()) as usize;
+		let mut path = Vec::with_capacity(capacity);
+		self.build_inclusion_path(0, tree_size as usize, leaf_index as usize, &mut path);
 		Ok(InclusionProof {
 			leaf_index,
 			tree_size,
@@ -232,7 +325,8 @@ impl MerkleLog {
 		})
 	}
 
-	/// Generates a [`ConsistencyProof`] proving `old_size` is a prefix of `new_size`.
+	/// Generates a [`ConsistencyProof`] proving `old_size` is a prefix of
+	/// `new_size` in O(log N) time.
 	pub fn consistency_proof(
 		&self,
 		old_size: u64,
@@ -245,18 +339,94 @@ impl MerkleLog {
 			)));
 		}
 
-		let mut hashes = Vec::new();
-		build_consistency_path(
-			&self.leaves[..new_size as usize],
-			old_size as usize,
-			true,
-			&mut hashes,
-		);
+		let capacity = (u64::BITS - new_size.leading_zeros()) as usize + 1;
+		let mut hashes = Vec::with_capacity(capacity);
+		self.build_consistency_path(0, new_size as usize, old_size as usize, true, &mut hashes);
 		Ok(ConsistencyProof {
 			old_size,
 			new_size,
 			hashes: hashes.into_iter().map(hex::encode).collect(),
 		})
+	}
+
+	/// Computes `MTH(leaves[start .. start + len])` in O(popcount(len)) time.
+	///
+	/// Precondition: `start` is aligned to the smallest power of two `>= len`,
+	/// which holds for the root and every recursive RFC 6962 split.
+	fn subtree_hash_range(&self, start: usize, len: usize) -> [u8; 32] {
+		if len == 0 {
+			return EMPTY_TREE_HASH;
+		}
+
+		// Fold set bits of `len` from LSB to MSB so chunks associate on the
+		// right, matching RFC 6962's `hash(left_pow2, right_remainder)`.
+		let mut remaining = len;
+		let mut pos = start + len;
+		let first_level = remaining.trailing_zeros() as usize;
+		let first_span = 1_usize << first_level;
+		pos -= first_span;
+		let mut acc = self.levels[first_level][pos >> first_level];
+		remaining &= remaining - 1;
+
+		while remaining != 0 {
+			let level = remaining.trailing_zeros() as usize;
+			let span = 1_usize << level;
+			pos -= span;
+			let left = &self.levels[level][pos >> level];
+			acc = hash_children(left, &acc);
+			remaining &= remaining - 1;
+		}
+
+		acc
+	}
+
+	fn build_inclusion_path(
+		&self,
+		start: usize,
+		len: usize,
+		index: usize,
+		out: &mut Vec<[u8; 32]>,
+	) {
+		if len <= 1 {
+			return;
+		}
+
+		let k = largest_power_of_two_less_than(len);
+
+		if index < k {
+			self.build_inclusion_path(start, k, index, out);
+			out.push(self.subtree_hash_range(start + k, len - k));
+		} else {
+			self.build_inclusion_path(start + k, len - k, index - k, out);
+			out.push(self.levels[k.trailing_zeros() as usize][start >> k.trailing_zeros()]);
+		}
+	}
+
+	fn build_consistency_path(
+		&self,
+		start: usize,
+		len: usize,
+		old_size: usize,
+		complete: bool,
+		out: &mut Vec<[u8; 32]>,
+	) {
+		if old_size == len {
+			if !complete {
+				out.push(self.subtree_hash_range(start, len));
+			}
+
+			return;
+		}
+
+		let k = largest_power_of_two_less_than(len);
+
+		if old_size <= k {
+			self.build_consistency_path(start, k, old_size, complete, out);
+			out.push(self.subtree_hash_range(start + k, len - k));
+		} else {
+			self.build_consistency_path(start + k, len - k, old_size - k, false, out);
+			out.push(self.levels[k.trailing_zeros() as usize][start >> k.trailing_zeros()]);
+		}
 	}
 }
 
@@ -272,11 +442,11 @@ pub fn hash_leaf(entry: &[u8]) -> [u8; 32] {
 /// Computes the RFC 6962 interior node hash `SHA256(0x01 || left || right)`.
 #[must_use]
 pub fn hash_children(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
-	let mut hasher = Sha256::new();
-	hasher.update([NODE_PREFIX]);
-	hasher.update(left);
-	hasher.update(right);
-	hasher.finalize().into()
+	let mut buf = [0u8; 65];
+	buf[0] = NODE_PREFIX;
+	buf[1..33].copy_from_slice(left);
+	buf[33..65].copy_from_slice(right);
+	Sha256::digest(buf).into()
 }
 
 /// Verifies that `entry` is included at `proof.leaf_index` under `expected_root`.
@@ -291,24 +461,26 @@ pub fn verify_inclusion(
 		));
 	}
 
-	let siblings = decode_hashes(&proof.hashes)?;
 	let mut hash = hash_leaf(entry);
 	let mut idx = proof.leaf_index;
 	let mut last = proof.tree_size - 1;
 
-	for sibling in &siblings {
+	for hex_sibling in &proof.hashes {
+		let sibling = decode_hash(hex_sibling)?;
+
 		if last == 0 {
 			return Err(TransparencyError::InclusionMismatch);
 		}
 
 		if idx & 1 == 1 || idx == last {
-			hash = hash_children(sibling, &hash);
+			hash = hash_children(&sibling, &hash);
+
 			while idx != 0 && idx & 1 == 0 {
 				idx >>= 1;
 				last >>= 1;
 			}
 		} else {
-			hash = hash_children(&hash, sibling);
+			hash = hash_children(&hash, &sibling);
 		}
 
 		idx >>= 1;
@@ -342,13 +514,17 @@ pub fn verify_consistency(
 		};
 	}
 
-	let hashes = decode_hashes(&proof.hashes)?;
-
-	if hashes.is_empty() {
+	if proof.hashes.is_empty() {
 		return Err(TransparencyError::ConsistencyMismatch);
 	}
 
-	verify_consistency_nodes(old_root, new_root, proof.old_size, proof.new_size, &hashes)
+	verify_consistency_nodes(
+		old_root,
+		new_root,
+		proof.old_size,
+		proof.new_size,
+		&proof.hashes,
+	)
 }
 
 /// Explicit state of a client-side transparency log monitor.
@@ -467,6 +643,7 @@ impl TransparencyMonitor {
 
 		if verify_consistency(&prev_root, new_root, proof).is_err() {
 			self.mark_equivocation(prev_size, prev_root_hex, "consistency proof failed");
+
 			return Err(TransparencyError::ConsistencyMismatch);
 		}
 
@@ -486,88 +663,70 @@ impl TransparencyMonitor {
 	}
 }
 
-fn checkpoint_message(
+const STACK_CHECKPOINT_MSG_BYTES: usize = 256;
+
+fn with_checkpoint_message<R>(
 	origin: &str,
 	tree_size: u64,
 	root_hex: &str,
 	timestamp_unix: u64,
-) -> Vec<u8> {
-	let body = format!("{origin}\n{tree_size}\n{root_hex}\n{timestamp_unix}\n");
-	let mut msg = Vec::with_capacity(CHECKPOINT_CONTEXT.len() + body.len());
-	msg.extend_from_slice(CHECKPOINT_CONTEXT);
-	msg.extend_from_slice(body.as_bytes());
-	msg
+	f: impl FnOnce(&[u8]) -> R,
+) -> R {
+	let est = CHECKPOINT_CONTEXT.len() + origin.len() + root_hex.len() + 48;
+
+	if est <= STACK_CHECKPOINT_MSG_BYTES {
+		let mut stack = [0u8; STACK_CHECKPOINT_MSG_BYTES];
+
+		if let Some(len) =
+			write_checkpoint_msg_slice(&mut stack, origin, tree_size, root_hex, timestamp_unix)
+		{
+			return f(&stack[..len]);
+		}
+	}
+
+	let mut heap = Vec::with_capacity(est);
+	let _ = write_checkpoint_msg_io(&mut heap, origin, tree_size, root_hex, timestamp_unix);
+	f(&heap)
 }
 
-fn largest_power_of_two_less_than(n: usize) -> usize {
+fn write_checkpoint_msg_slice(
+	buf: &mut [u8],
+	origin: &str,
+	tree_size: u64,
+	root_hex: &str,
+	timestamp_unix: u64,
+) -> Option<usize> {
+	let total = buf.len();
+	let mut cursor = buf;
+	write_checkpoint_msg_io(&mut cursor, origin, tree_size, root_hex, timestamp_unix).ok()?;
+	Some(total - cursor.len())
+}
+
+fn write_checkpoint_msg_io(
+	out: &mut impl std::io::Write,
+	origin: &str,
+	tree_size: u64,
+	root_hex: &str,
+	timestamp_unix: u64,
+) -> std::io::Result<()> {
+	out.write_all(CHECKPOINT_CONTEXT)?;
+	write!(out, "{origin}\n{tree_size}\n{root_hex}\n{timestamp_unix}\n")
+}
+
+const fn largest_power_of_two_less_than(n: usize) -> usize {
 	debug_assert!(n > 1);
-	let mut k = 1_usize;
-	while (k << 1) < n {
-		k <<= 1;
-	}
-	k
+	1_usize << (usize::BITS - 1 - (n - 1).leading_zeros())
 }
 
-fn subtree_hash(leaves: &[[u8; 32]]) -> [u8; 32] {
-	match leaves.len() {
-		0 => Sha256::digest([]).into(),
-		1 => leaves[0],
-		n => {
-			let k = largest_power_of_two_less_than(n);
-			let left = subtree_hash(&leaves[..k]);
-			let right = subtree_hash(&leaves[k..]);
-			hash_children(&left, &right)
-		}
-	}
-}
-
-fn build_inclusion_path(leaves: &[[u8; 32]], index: usize, out: &mut Vec<[u8; 32]>) {
-	if leaves.len() <= 1 {
-		return;
-	}
-
-	let k = largest_power_of_two_less_than(leaves.len());
-
-	if index < k {
-		build_inclusion_path(&leaves[..k], index, out);
-		out.push(subtree_hash(&leaves[k..]));
-	} else {
-		build_inclusion_path(&leaves[k..], index - k, out);
-		out.push(subtree_hash(&leaves[..k]));
-	}
-}
-
-fn build_consistency_path(
-	leaves: &[[u8; 32]],
-	old_size: usize,
-	complete: bool,
-	out: &mut Vec<[u8; 32]>,
-) {
-	if old_size == leaves.len() {
-		if !complete {
-			out.push(subtree_hash(leaves));
-		}
-
-		return;
-	}
-
-	let k = largest_power_of_two_less_than(leaves.len());
-
-	if old_size <= k {
-		build_consistency_path(&leaves[..k], old_size, complete, out);
-		out.push(subtree_hash(&leaves[k..]));
-	} else {
-		build_consistency_path(&leaves[k..], old_size - k, false, out);
-		out.push(subtree_hash(&leaves[..k]));
-	}
-}
-
+/// Evaluates RFC 6962 §2.1.4 consistency verification by tracking the old-tree
+/// (`fr`) and new-tree (`sr`) running hashes as proof nodes are decoded in one
+/// pass without allocating a decoded vector.
 fn verify_consistency_nodes(
 	old_root: &[u8; 32],
 	new_root: &[u8; 32],
 	old_size: u64,
 	new_size: u64,
-	hashes: &[[u8; 32]],
+	hashes: &[String],
 ) -> Result<(), TransparencyError> {
 	let shift = old_size.trailing_zeros();
 	let mut fn_idx = (old_size - 1) >> shift;
@@ -576,23 +735,27 @@ fn verify_consistency_nodes(
 	let (mut fr, mut sr, rest) = if old_size.is_power_of_two() {
 		(*old_root, *old_root, hashes)
 	} else {
-		(hashes[0], hashes[0], &hashes[1..])
+		let first = decode_hash(&hashes[0])?;
+		(first, first, &hashes[1..])
 	};
 
-	for node in rest {
+	for hex_node in rest {
+		let node = decode_hash(hex_node)?;
+
 		if sn_idx == 0 {
 			return Err(TransparencyError::ConsistencyMismatch);
 		}
 
 		if fn_idx & 1 == 1 || fn_idx == sn_idx {
-			fr = hash_children(node, &fr);
-			sr = hash_children(node, &sr);
+			fr = hash_children(&node, &fr);
+			sr = hash_children(&node, &sr);
+
 			while fn_idx != 0 && fn_idx & 1 == 0 {
 				fn_idx >>= 1;
 				sn_idx >>= 1;
 			}
 		} else {
-			sr = hash_children(&sr, node);
+			sr = hash_children(&sr, &node);
 		}
 
 		fn_idx >>= 1;
@@ -607,26 +770,92 @@ fn verify_consistency_nodes(
 }
 
 fn decode_hash(value: &str) -> Result<[u8; 32], TransparencyError> {
-	let bytes = hex::decode(value).map_err(|_| TransparencyError::InvalidHex("hash"))?;
-	bytes
-		.try_into()
-		.map_err(|_| TransparencyError::InvalidHex("hash"))
+	let mut out = [0u8; 32];
+	hex::decode_to_slice(value, &mut out).map_err(|_| TransparencyError::InvalidHex("hash"))?;
+	Ok(out)
 }
 
 fn decode_signature(value: &str) -> Result<[u8; 64], TransparencyError> {
-	let bytes = hex::decode(value).map_err(|_| TransparencyError::InvalidHex("signature"))?;
-	bytes
-		.try_into()
-		.map_err(|_| TransparencyError::InvalidHex("signature"))
-}
-
-fn decode_hashes(values: &[String]) -> Result<Vec<[u8; 32]>, TransparencyError> {
-	values.iter().map(|v| decode_hash(v)).collect()
+	let mut out = [0u8; 64];
+	hex::decode_to_slice(value, &mut out)
+		.map_err(|_| TransparencyError::InvalidHex("signature"))?;
+	Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// Naive recursive RFC 6962 reference implementation used to verify the
+	/// O(log N) level-cached [`MerkleLog`] produces byte-identical hashes.
+	fn naive_subtree_hash(leaves: &[[u8; 32]]) -> [u8; 32] {
+		match leaves.len() {
+			0 => Sha256::digest([]).into(),
+			1 => leaves[0],
+			n => {
+				let k = largest_power_of_two_less_than(n);
+				let left = naive_subtree_hash(&leaves[..k]);
+				let right = naive_subtree_hash(&leaves[k..]);
+				hash_children(&left, &right)
+			}
+		}
+	}
+
+	#[test]
+	fn cached_merkle_root_and_serde_match_naive_reference() {
+		assert_eq!(EMPTY_TREE_HASH.as_slice(), Sha256::digest([]).as_slice());
+
+		let mut log = MerkleLog::new();
+		let mut raw_leaves = Vec::new();
+		assert_eq!(log.root_hash(), naive_subtree_hash(&raw_leaves));
+
+		for i in 0..130_u32 {
+			let entry = format!("entry-{i}");
+			assert_eq!(log.append(entry.as_bytes()), u64::from(i));
+			raw_leaves.push(hash_leaf(entry.as_bytes()));
+			assert_eq!(log.root_hash(), naive_subtree_hash(&raw_leaves));
+		}
+
+		// Verify wire format remains `{"leaves":[...]}` and round-trips cleanly.
+		let json = serde_json::to_string(&log).expect("serialize MerkleLog");
+		assert!(json.starts_with(r#"{"leaves":["#));
+		let restored: MerkleLog = serde_json::from_str(&json).expect("deserialize MerkleLog");
+		assert_eq!(restored.len(), log.len());
+		assert_eq!(restored.root_hash(), log.root_hash());
+
+		let proof = restored.inclusion_proof(73, restored.len()).unwrap();
+		verify_inclusion(b"entry-73", &proof, &restored.root_hash()).unwrap();
+		let consistency = restored.consistency_proof(37, restored.len()).unwrap();
+		let old_root = naive_subtree_hash(&raw_leaves[..37]);
+		verify_consistency(&old_root, &restored.root_hash(), &consistency).unwrap();
+	}
+
+	#[test]
+	fn merkle_log_scales_to_thousands_of_entries() {
+		let mut log = MerkleLog::new();
+		let mut checkpoints = Vec::with_capacity(64);
+
+		for i in 0..4096_u32 {
+			let entry = format!("release-{i}");
+			log.append(entry.as_bytes());
+
+			if i == 0 || i == 127 || i == 1000 || i == 4095 {
+				checkpoints.push((log.len(), log.root_hash()));
+			}
+		}
+
+		let final_root = log.root_hash();
+
+		for idx in [0_u64, 1, 127, 1024, 3000, 4095] {
+			let proof = log.inclusion_proof(idx, log.len()).unwrap();
+			verify_inclusion(format!("release-{idx}").as_bytes(), &proof, &final_root).unwrap();
+		}
+
+		for (old_size, old_root) in &checkpoints {
+			let proof = log.consistency_proof(*old_size, log.len()).unwrap();
+			verify_consistency(old_root, &final_root, &proof).unwrap();
+		}
+	}
 
 	#[test]
 	fn merkle_inclusion_and_consistency_hold_across_all_tree_sizes() {
@@ -662,6 +891,7 @@ mod tests {
 		// Verify consistency between every pair (old_size <= new_size).
 		for old_size in 1..=entries.len() {
 			let old_root = decode_hash(&checkpoints[old_size - 1].root_hash).unwrap();
+
 			for new_size in old_size..=entries.len() {
 				let new_root = decode_hash(&checkpoints[new_size - 1].root_hash).unwrap();
 				let proof = log

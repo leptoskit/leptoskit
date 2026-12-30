@@ -41,6 +41,8 @@
 //! frames over HTTP: the same frames and the same session on the server,
 //! so every hook works the same over either.
 
+use std::any::Any;
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::pin::Pin;
@@ -49,6 +51,7 @@ use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::OnceLock;
 use std::sync::PoisonError;
+use std::sync::RwLock;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::AtomicU64;
@@ -91,15 +94,21 @@ use super::Args;
 use super::ClientConfig;
 use super::Credentials;
 use super::FnError;
+use super::offline::MAX_OFFLINE_QUEUE_BYTES;
+use super::offline::MAX_OFFLINE_QUEUE_CALLS;
+use super::offline::OfflinePrecondition;
 use super::offline::QueueStore;
 use super::offline::QueuedCall;
 use super::offline::QueuedKind;
+use super::offline::enforce_queue_bounds;
 use super::use_rpc_query;
 use crate::Channel;
 use crate::Operation;
 use crate::live::ClientFrame;
 use crate::live::EndReason;
+use crate::live::FrameReassembler;
 use crate::live::PresenceMember;
+use crate::live::Reassembled;
 use crate::live::Resume;
 use crate::live::ResumeQuery;
 #[allow(unused_imports, reason = "only a socket build speaks the subprotocol")]
@@ -107,8 +116,15 @@ use crate::live::SUBPROTOCOL;
 use crate::live::ServerFrame;
 use crate::live::Transition;
 use crate::live::Update;
+#[allow(unused_imports, reason = "only a socket build speaks the subprotocol")]
+use crate::live::WIRE_SUBPROTOCOL;
+use crate::live::WS_CHUNK_BYTES;
 use crate::live::WireError;
 use crate::live::apply;
+use crate::live::chunk_binary_frame;
+use crate::live::decode_wire_frame_cached;
+use crate::live::encode_wire_frame_cached;
+use crate::live::json_encoded_len;
 
 /// The smallest wait before reconnecting, in milliseconds.
 const BACKOFF_START: u64 = 250;
@@ -156,7 +172,7 @@ const SSE_BATCH_MAX_BYTES: usize = crate::live::MAX_FRAME_BYTES / 2;
 /// servers, `std::time::Instant` on other native builds, and `now_ms()` on
 /// wasm targets.
 #[derive(Clone, Copy, Debug)]
-enum MonotonicInstant {
+pub(super) enum MonotonicInstant {
 	#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "server")))]
 	Tokio(tokio::time::Instant),
 	#[cfg(not(target_arch = "wasm32"))]
@@ -166,7 +182,7 @@ enum MonotonicInstant {
 }
 
 impl MonotonicInstant {
-	fn now() -> Self {
+	pub(super) fn now() -> Self {
 		#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "server")))]
 		if tokio::runtime::Handle::try_current().is_ok() {
 			return Self::Tokio(tokio::time::Instant::now());
@@ -183,7 +199,7 @@ impl MonotonicInstant {
 		}
 	}
 
-	fn elapsed_ms(self) -> u64 {
+	pub(super) fn elapsed_ms(self) -> u64 {
 		match self {
 			#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "server")))]
 			Self::Tokio(instant) => u64::try_from(instant.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -191,6 +207,68 @@ impl MonotonicInstant {
 			Self::Std(instant) => u64::try_from(instant.elapsed().as_millis()).unwrap_or(u64::MAX),
 			#[cfg(target_arch = "wasm32")]
 			Self::Millis(start) => leptoskit_query::now_ms().saturating_sub(start),
+		}
+	}
+
+	#[cfg_attr(
+		not(any(
+			test,
+			feature = "postgres",
+			feature = "sqlite",
+			all(
+				target_arch = "wasm32",
+				target_os = "unknown",
+				any(feature = "web", feature = "guest")
+			)
+		)),
+		allow(
+			dead_code,
+			reason = "only used by MultiRouteTransport on wasm clients and db/unit tests"
+		)
+	)]
+	pub(super) fn checked_add_ms(self, millis: u64) -> Self {
+		#[cfg(not(target_arch = "wasm32"))]
+		let duration = Duration::from_millis(millis);
+		match self {
+			#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "server")))]
+			Self::Tokio(instant) => Self::Tokio(instant.checked_add(duration).unwrap_or(instant)),
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::Std(instant) => Self::Std(instant.checked_add(duration).unwrap_or(instant)),
+			#[cfg(target_arch = "wasm32")]
+			Self::Millis(start) => Self::Millis(start.saturating_add(millis)),
+		}
+	}
+
+	#[cfg_attr(
+		not(any(
+			test,
+			feature = "postgres",
+			feature = "sqlite",
+			all(
+				target_arch = "wasm32",
+				target_os = "unknown",
+				any(feature = "web", feature = "guest")
+			)
+		)),
+		allow(
+			dead_code,
+			reason = "only used by MultiRouteTransport on wasm clients and db/unit tests"
+		)
+	)]
+	pub(super) fn remaining_ms_until(self, target: Self) -> u64 {
+		match (self, target) {
+			#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "server")))]
+			(Self::Tokio(now), Self::Tokio(until)) => until
+				.checked_duration_since(now)
+				.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+			#[cfg(not(target_arch = "wasm32"))]
+			(Self::Std(now), Self::Std(until)) => until
+				.checked_duration_since(now)
+				.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+			#[cfg(target_arch = "wasm32")]
+			(Self::Millis(now), Self::Millis(until)) => until.saturating_sub(now),
+			#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "server")))]
+			_ => 0,
 		}
 	}
 }
@@ -286,15 +364,73 @@ fn encode_frame_batches(frames: &[String], max_frames: usize, max_bytes: usize) 
 	batches
 }
 
-/// What a connection's transport does: open a socket, send text, and read
-/// the next frame.
+/// One raw WebSocket message (JSON text or LKW v1 binary).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WireMessage {
+	Text(String),
+	#[cfg_attr(
+		not(any(
+			test,
+			feature = "live",
+			all(target_arch = "wasm32", any(feature = "web", feature = "guest"))
+		)),
+		allow(
+			dead_code,
+			reason = "only socket and in-memory live transports emit binary frames"
+		)
+	)]
+	Binary(Vec<u8>),
+}
+
+/// What a connection's transport does: open a socket, send text or binary, and
+/// read the next frame.
 pub(crate) trait Transport: Send + Sync + 'static {
 	fn connect(&self) -> BoxFuture<'static, Result<Box<dyn Connection>, String>>;
+
+	/// Optional wait before probing for a higher-ranked make-before-break route
+	/// while connected on a fallback route. Returns `None` when already on the
+	/// best route or when multi-route upgrading is not configured.
+	fn upgrade_probe_delay(&self) -> Option<Duration> {
+		None
+	}
+
+	/// Attempts to open a higher-ranked route in the background without closing
+	/// the currently active fallback connection.
+	fn probe_better_route(
+		&self,
+	) -> Option<BoxFuture<'static, Result<Box<dyn Connection>, String>>> {
+		None
+	}
+
+	/// Commits a pending make-before-break upgrade once the client cuts over
+	/// to the newly dialed higher-ranked connection.
+	fn commit_upgrade(&self) {}
+
+	/// Notifies the transport that the active connection dropped after
+	/// `uptime_ms` so flapping routes enter anti-flap cooldown.
+	fn on_active_connection_lost(&self, _uptime_ms: u64) {}
+
+	/// Notifies the transport that the host network changed (for example an
+	/// egress IP or interface switch), clearing transient route silence timers.
+	fn on_network_change(&self) {}
 }
 
 /// One open socket.
 pub(crate) trait Connection: Send + Sync {
+	/// Whether this connection negotiated `leptoskit.live.v1.wire` binary LKW
+	/// v1 framing instead of JSON text frames.
+	fn is_wire(&self) -> bool {
+		false
+	}
+
 	fn send(&self, text: String) -> BoxFuture<'static, Result<(), String>>;
+
+	/// Sends one binary WebSocket message (`leptoskit.live.v1.wire`).
+	fn send_binary(&self, _bytes: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+		Box::pin(std::future::ready(Err(
+			"binary wire frames are unsupported on this transport".to_owned(),
+		)))
+	}
 
 	/// Sends several serialized frames together when the transport supports
 	/// batching (such as SSE `POST /live/frames`). Returning `Err(frames)`
@@ -307,6 +443,23 @@ pub(crate) trait Connection: Send + Sync {
 	}
 
 	fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>>;
+
+	/// Reads the next text or binary WebSocket message. Defaults to wrapping
+	/// [`next`](Self::next) as [`WireMessage::Text`].
+	fn next_message(&self) -> BoxFuture<'static, Result<Option<WireMessage>, String>> {
+		let future = self.next();
+		Box::pin(async move { future.await.map(|opt| opt.map(WireMessage::Text)) })
+	}
+}
+
+/// Cumulative serialized bytes transmitted and received across a [`LiveClient`]'s
+/// live connections.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WireStats {
+	/// Total serialized bytes transmitted over live sockets (text or binary).
+	pub tx_bytes: u64,
+	/// Total serialized bytes received over live sockets (text or binary).
+	pub rx_bytes: u64,
 }
 
 /// A live connection shared by every hook in the app.
@@ -341,6 +494,13 @@ struct Inner {
 	/// again by the command that woke it.
 	connection: AtomicU64,
 	version: AtomicU64,
+	/// Exponentially-weighted moving average RTT in milliseconds (`0` when not
+	/// yet measured), shared with active streams for BDP-adaptive credit windows.
+	ewma_rtt_ms: Arc<AtomicU64>,
+	/// Total serialized bytes transmitted across live connections.
+	tx_bytes: AtomicU64,
+	/// Total serialized bytes received across live connections.
+	rx_bytes: AtomicU64,
 	/// Server change-log epoch from the last `welcome` frame, echoed back in
 	/// `hello.resume.epoch` so a restarted or restored server forces a full
 	/// snapshot instead of replaying an unrelated delta log.
@@ -358,6 +518,9 @@ struct Inner {
 	/// Whether calls wait for the connection rather than going over HTTP
 	/// while it is down.
 	queue_offline: bool,
+	/// Optional causal precondition evaluated before replaying queued offline
+	/// calls after a reconnect.
+	precondition: Mutex<Option<Arc<dyn OfflinePrecondition>>>,
 	status: Mutex<LiveStatus>,
 	watchers: Mutex<Vec<UnboundedSender<LiveStatus>>>,
 	/// Subscriptions to process-wide online and focus managers, kept alive for
@@ -366,23 +529,68 @@ struct Inner {
 }
 
 /// One underlying server subscription multiplexed across every mounted
-/// `use_live` hook watching the same `(query, args)` pair.
+/// `use_live` or `use_live_paginated` hook watching the same `(query, args)` pair.
 struct SharedSub {
 	sub_id: u32,
-	/// Latest JSON result, patched in place on `Update::Patch`, so late
-	/// joiners replay immediately and patches skip re-serializing typed rows.
-	shadow: Option<Value>,
+	/// Latest JSON result wrapped in `Arc` so fan-out and in-place patching via
+	/// `Arc::make_mut` avoid deep-cloning the JSON tree.
+	shadow: Option<Arc<Value>>,
+	/// Latest shared value wrapper caching one decoded typed output across all
+	/// viewers and late joiners.
+	latest: Option<Arc<SharedValue>>,
 	/// Most recent subscription error, if any.
 	last_error: Option<WireError>,
 	listeners: HashMap<u64, UnboundedSender<SharedUpdate>>,
-	initial_waiters: Vec<oneshot::Sender<Result<Value, WireError>>>,
+	initial_waiters: Vec<oneshot::Sender<Result<Arc<SharedValue>, WireError>>>,
 	abort: AbortHandle,
+}
+
+/// A shared JSON update paired with a lazily populated typed decode cache so
+/// multiple hooks watching the same live query deserialize once instead of N times.
+#[derive(Debug)]
+pub(crate) struct SharedValue {
+	value: Arc<Value>,
+	decoded: OnceLock<(TypeId, Arc<dyn Any + Send + Sync>)>,
+}
+
+impl PartialEq for SharedValue {
+	fn eq(&self, other: &Self) -> bool {
+		self.value == other.value
+	}
+}
+
+impl SharedValue {
+	pub(crate) fn new(value: Arc<Value>) -> Self {
+		Self {
+			value,
+			decoded: OnceLock::new(),
+		}
+	}
+
+	/// Decodes the shared JSON value into `T` directly from `&Value` without
+	/// cloning the JSON tree, reusing the first decoded `T` across listeners.
+	pub(crate) fn decode<T>(&self) -> Result<T, serde_json::Error>
+	where
+		T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
+	{
+		let type_id = TypeId::of::<T>();
+		if let Some((cached_id, cached)) = self.decoded.get()
+			&& *cached_id == type_id
+			&& let Some(typed) = cached.downcast_ref::<T>()
+		{
+			return Ok(typed.clone());
+		}
+
+		let value = T::deserialize(self.value.as_ref())?;
+		let _ = self.decoded.set((type_id, Arc::new(value.clone())));
+		Ok(value)
+	}
 }
 
 /// An update fanned out from a multiplexed [`SharedSub`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SharedUpdate {
-	Value(Value),
+	Value(Arc<SharedValue>),
 	Err(WireError),
 }
 
@@ -416,9 +624,13 @@ struct PendingAction {
 	args: Value,
 	/// A stamp of whoever dispatched it: only they send it.
 	as_identity: Option<String>,
+	/// Optional causal state observed when queued.
+	seen_state: Option<String>,
 	/// Whether it went out on the current connection, which, if it drops,
 	/// leaves the action's fate unknown.
 	sent: bool,
+	/// Cached JSON-encoded byte size for `O(1)` queue limit enforcement.
+	estimated_bytes: usize,
 }
 
 struct Waiting {
@@ -433,8 +645,14 @@ struct PendingMutation {
 	key: Option<String>,
 	/// A stamp of whoever dispatched it: only they send it again.
 	as_identity: Option<String>,
+	/// Optional causal state observed when queued.
+	seen_state: Option<String>,
+	/// Whether it has ever been sent on any connection attempt.
+	attempted: bool,
 	/// Whether it went out on the current connection.
 	sent: bool,
+	/// Cached JSON-encoded byte size for `O(1)` queue limit enforcement.
+	estimated_bytes: usize,
 }
 
 struct JoinedChannel {
@@ -459,12 +677,106 @@ struct OpenStream {
 	sender: UnboundedSender<StreamEvent>,
 }
 
-/// How many of a stream's items the app holds, and has taken since the
-/// last credit.
-#[derive(Default)]
+/// Minimum window size for BDP-adaptive stream flow control (streams opened
+/// with smaller explicit windows keep their exact fixed window).
+const MIN_ADAPTIVE_STREAM_WINDOW: u32 = 16;
+
+/// Maximum window size for BDP-adaptive stream flow control.
+const MAX_ADAPTIVE_STREAM_WINDOW: u32 = 1024;
+
+/// How many of a stream's items the app holds, how many it has taken since the
+/// last credit, and its BDP-adapted credit window.
 struct StreamCounts {
 	buffered: AtomicU32,
 	taken: AtomicU32,
+	window: AtomicU32,
+	base_window: u32,
+	adaptive: bool,
+	rtt_ms: Arc<AtomicU64>,
+}
+
+impl StreamCounts {
+	fn new(window: u32, rtt_ms: Arc<AtomicU64>) -> Self {
+		let base = window.max(1);
+		Self {
+			buffered: AtomicU32::new(0),
+			taken: AtomicU32::new(0),
+			window: AtomicU32::new(base),
+			base_window: base,
+			adaptive: base >= MIN_ADAPTIVE_STREAM_WINDOW,
+			rtt_ms,
+		}
+	}
+
+	/// Computes the next credit grant when the consumer has drained at least
+	/// half the current window, adapting the window to the link's smoothed RTT
+	/// and client buffer depth (BDP flow control).
+	fn on_item_taken(&self) -> u32 {
+		let buffered = self
+			.buffered
+			.fetch_sub(1, Ordering::Relaxed)
+			.saturating_sub(1);
+		let taken = self.taken.fetch_add(1, Ordering::Relaxed) + 1;
+		let current_window = self.window.load(Ordering::Relaxed).max(1);
+
+		if taken < (current_window / 2).max(1) {
+			return 0;
+		}
+
+		let taken = self.taken.swap(0, Ordering::Relaxed);
+		if taken == 0 {
+			return 0;
+		}
+
+		if !self.adaptive {
+			return taken;
+		}
+
+		let rtt = self.rtt_ms.load(Ordering::Relaxed);
+		let target = adaptive_stream_window(self.base_window, current_window, rtt, buffered);
+		match target.cmp(&current_window) {
+			std::cmp::Ordering::Greater => {
+				self.window.store(target, Ordering::Relaxed);
+				taken.saturating_add(target - current_window)
+			}
+			std::cmp::Ordering::Less => {
+				let shrink = (current_window - target).min(taken.saturating_sub(1));
+				self.window
+					.store(current_window - shrink, Ordering::Relaxed);
+				taken - shrink
+			}
+			std::cmp::Ordering::Equal => taken,
+		}
+	}
+}
+
+/// Computes the target BDP-adaptive stream credit window in `[16, 1024]`:
+/// grows proportionally with link RTT when the consumer is keeping up, and
+/// contracts toward `MIN_ADAPTIVE_STREAM_WINDOW` when buffered items accumulate.
+fn adaptive_stream_window(
+	base_window: u32,
+	current_window: u32,
+	rtt_ms: u64,
+	buffered: u32,
+) -> u32 {
+	if rtt_ms == 0 {
+		return base_window;
+	}
+
+	if buffered >= (current_window.saturating_mul(3) / 4).max(1) {
+		return (current_window / 2).max(MIN_ADAPTIVE_STREAM_WINDOW.min(base_window));
+	}
+
+	if buffered <= current_window / 4 {
+		let bdp_scale = u32::try_from(1_u64.saturating_add(rtt_ms / 50)).unwrap_or(16);
+		let desired = base_window
+			.saturating_mul(bdp_scale)
+			.clamp(MIN_ADAPTIVE_STREAM_WINDOW, MAX_ADAPTIVE_STREAM_WINDOW);
+		// Grow smoothly (at most 2x per window cycle) to avoid overshooting.
+		return desired.min(current_window.saturating_mul(2));
+	}
+
+	current_window
 }
 
 /// What happened in a channel.
@@ -555,6 +867,8 @@ enum Command {
 	RefreshCredentials { refused: bool },
 	Reconnect,
 	Probe { race_replacement: bool },
+	NetworkChanged,
+	FlushOfflineQueue,
 	OnlineChanged(bool),
 	FocusChanged(bool),
 }
@@ -603,6 +917,7 @@ impl LiveClient {
 	pub(crate) fn new(config: &ClientConfig, transport: Arc<dyn Transport>) -> Self {
 		ensure_browser_executor();
 		leptoskit_query::install_browser_listeners();
+		install_native_network_listener();
 		let (commands, receiver) = mpsc::unbounded();
 		let online_commands = commands.clone();
 		let online_sub = OnlineManager::subscribe(move |online| {
@@ -641,10 +956,14 @@ impl LiveClient {
 			next_id: AtomicU32::new(1),
 			connection: AtomicU64::new(0),
 			version: AtomicU64::new(0),
+			ewma_rtt_ms: Arc::new(AtomicU64::new(0)),
+			tx_bytes: AtomicU64::new(0),
+			rx_bytes: AtomicU64::new(0),
 			epoch: Mutex::new(None),
 			reauthenticate: AtomicBool::new(false),
 			auth_pending: AtomicU32::new(0),
 			queue_offline: config.offline_queue || offline.is_some(),
+			precondition: Mutex::new(None),
 			restored: AtomicBool::new(offline.is_none()),
 			offline,
 			status: Mutex::new(LiveStatus {
@@ -665,6 +984,25 @@ impl LiveClient {
 		self.inner.version.load(Ordering::Relaxed)
 	}
 
+	/// Exponentially-weighted smoothed round-trip time observed on the active
+	/// live connection, in milliseconds, or `None` before a ping/probe reply
+	/// has been measured.
+	#[must_use]
+	pub fn rtt_ms(&self) -> Option<u64> {
+		let rtt = self.inner.ewma_rtt_ms.load(Ordering::Relaxed);
+		(rtt > 0).then_some(rtt)
+	}
+
+	/// Cumulative serialized wire bytes transmitted and received across this
+	/// client's live connections.
+	#[must_use]
+	pub fn wire_stats(&self) -> WireStats {
+		WireStats {
+			tx_bytes: self.inner.tx_bytes.load(Ordering::Relaxed),
+			rx_bytes: self.inner.rx_bytes.load(Ordering::Relaxed),
+		}
+	}
+
 	/// The server change-log epoch announced in the last `welcome` frame, if
 	/// the server sent one.
 	#[must_use]
@@ -680,6 +1018,36 @@ impl LiveClient {
 		let _ = self.inner.commands.unbounded_send(Command::Probe {
 			race_replacement: true,
 		});
+	}
+
+	/// Notifies the client that the host's network path changed (such as a
+	/// local egress IP or interface transition): clears transient route
+	/// silence timers, probes the active socket with replacement racing, and
+	/// initiates a make-before-break probe for any higher-ranked route.
+	pub fn notify_network_change(&self) {
+		let _ = self.inner.commands.unbounded_send(Command::NetworkChanged);
+	}
+
+	/// Installs a causal precondition evaluated before replaying queued
+	/// offline calls on reconnect or flush. Returning `false` drops the stale
+	/// call and fails its caller with `409 Conflict`
+	/// (`code = "offline_precondition_failed"`).
+	pub fn set_offline_precondition(&self, check: impl OfflinePrecondition) {
+		*lock(&self.inner.precondition) = Some(Arc::new(check));
+	}
+
+	/// Removes any previously installed [`OfflinePrecondition`].
+	pub fn clear_offline_precondition(&self) {
+		*lock(&self.inner.precondition) = None;
+	}
+
+	/// Wakes reconnection (when backing off or offline) or immediately drains
+	/// any unsent queued calls on the open connection.
+	pub fn flush_offline_queue(&self) {
+		let _ = self
+			.inner
+			.commands
+			.unbounded_send(Command::FlushOfflineQueue);
 	}
 
 	/// Where the connection is, and how much waits for it.
@@ -751,6 +1119,20 @@ impl LiveClient {
 		args: Value,
 	) -> (SharedSubscription, UnboundedReceiver<SharedUpdate>) {
 		let canonical = serde_json::to_string(&args).unwrap_or_default();
+		let mut args = Some(args);
+		self.subscribe_shared_with_key(query, canonical, move || args.take())
+			.expect("args is always present")
+	}
+
+	/// Like [`subscribe_shared`](Self::subscribe_shared), reusing a caller's
+	/// pre-serialized canonical JSON key and skipping `make_args` entirely when
+	/// a shared subscription for `(query, canonical)` is already active.
+	pub(crate) fn subscribe_shared_with_key(
+		&self,
+		query: &'static str,
+		canonical: String,
+		make_args: impl FnOnce() -> Option<Value>,
+	) -> Option<(SharedSubscription, UnboundedReceiver<SharedUpdate>)> {
 		let key = (query, canonical);
 		let listener_id = self.inner.next_listener_id.fetch_add(1, Ordering::Relaxed);
 		let (sender, receiver) = mpsc::unbounded();
@@ -758,14 +1140,15 @@ impl LiveClient {
 		let spawn = {
 			let mut shared = self.inner.shared_subs();
 			if let Some(entry) = shared.get_mut(&key) {
-				if let Some(value) = &entry.shadow {
-					let _ = sender.unbounded_send(SharedUpdate::Value(value.clone()));
+				if let Some(latest) = &entry.latest {
+					let _ = sender.unbounded_send(SharedUpdate::Value(Arc::clone(latest)));
 				} else if let Some(error) = &entry.last_error {
 					let _ = sender.unbounded_send(SharedUpdate::Err(error.clone()));
 				}
 				entry.listeners.insert(listener_id, sender);
 				None
 			} else {
+				let args = make_args()?;
 				let (sub_id, updates) = self.subscribe(query, args);
 				let (abort, registration) = AbortHandle::new_pair();
 				let mut listeners = HashMap::new();
@@ -775,6 +1158,7 @@ impl LiveClient {
 					SharedSub {
 						sub_id,
 						shadow: None,
+						latest: None,
 						last_error: None,
 						listeners,
 						initial_waiters: Vec::new(),
@@ -794,32 +1178,32 @@ impl LiveClient {
 			});
 		}
 
-		(
+		Some((
 			SharedSubscription {
 				inner: Arc::clone(&self.inner),
 				key,
 				listener_id,
 			},
 			receiver,
-		)
+		))
 	}
 
-	/// Resolves with the current or first server value for `(query, args)`
+	/// Resolves with the current or first server value for `(query, canonical)`
 	/// over the live subscription, piggybacking on an existing [`SharedSub`]
-	/// when one is already mounted.
-	pub(crate) async fn await_shared_initial(
+	/// when one is already mounted without re-serializing `make_args`.
+	pub(crate) async fn await_shared_initial_keyed(
 		&self,
 		query: &'static str,
-		args: Value,
-	) -> Result<Value, FnError> {
-		let canonical = serde_json::to_string(&args).unwrap_or_default();
+		canonical: String,
+		make_args: impl FnOnce() -> Result<Value, serde_json::Error>,
+	) -> Result<Arc<SharedValue>, FnError> {
 		let key = (query, canonical);
 
 		let waiter = {
 			let mut shared = self.inner.shared_subs();
 			if let Some(entry) = shared.get_mut(&key) {
-				if let Some(value) = &entry.shadow {
-					return Ok(value.clone());
+				if let Some(latest) = &entry.latest {
+					return Ok(Arc::clone(latest));
 				}
 				if let Some(error) = &entry.last_error {
 					return Err(fn_error(error.clone()));
@@ -842,7 +1226,12 @@ impl LiveClient {
 			};
 		}
 
-		let (_guard, mut updates) = self.subscribe_shared(query, args);
+		let args = make_args()
+			.map_err(|error| FnError::Invalid(format!("the arguments aren't JSON: {error}")))?;
+		let mut args = Some(args);
+		let (_guard, mut updates) = self
+			.subscribe_shared_with_key(query, key.1, move || args.take())
+			.expect("args is always present");
 		match updates.next().await {
 			Some(SharedUpdate::Value(value)) => Ok(value),
 			Some(SharedUpdate::Err(error)) => Err(fn_error(error)),
@@ -860,8 +1249,11 @@ impl LiveClient {
 	pub fn stream(&self, name: &str, args: Value, window: u32, resumable: bool) -> LiveStream {
 		let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
 		let (sender, receiver) = mpsc::unbounded();
-		let counts = Arc::new(StreamCounts::default());
 		let window = window.max(1);
+		let counts = Arc::new(StreamCounts::new(
+			window,
+			Arc::clone(&self.inner.ewma_rtt_ms),
+		));
 		self.inner.streams().insert(
 			id,
 			OpenStream {
@@ -878,7 +1270,6 @@ impl LiveClient {
 		let _ = self.inner.commands.unbounded_send(Command::Stream(id));
 		LiveStream {
 			id,
-			window,
 			receiver,
 			counts,
 			commands: self.inner.commands.clone(),
@@ -954,19 +1345,40 @@ impl LiveClient {
 		args: Value,
 		key: Option<String>,
 	) -> impl Future<Output = Result<Value, FnError>> + 'static {
+		self.mutate_with_seen_state(name, args, key, None)
+	}
+
+	/// Runs a mutation over the socket while tagging it with an optional
+	/// causal `seen_state` token (such as an entity revision or `ETag`). If an
+	/// [`OfflinePrecondition`] is installed on this client and rejects the
+	/// token on reconnect, the stale mutation is skipped with `409 Conflict`
+	/// instead of overwriting newer server state.
+	///
+	/// # Errors
+	///
+	/// The operation's failure, classified like any other call's.
+	pub fn mutate_with_seen_state(
+		&self,
+		name: &'static str,
+		args: Value,
+		key: Option<String>,
+		seen_state: Option<String>,
+	) -> impl Future<Output = Result<Value, FnError>> + 'static {
 		let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
 		let (sender, receiver) = oneshot::channel();
 		self.inner.pending().insert(id, sender);
-		self.inner.mutations().insert(
-			id,
-			PendingMutation {
-				name: name.to_owned(),
-				args,
-				key,
-				as_identity: current_stamp(&self.inner),
-				sent: false,
-			},
-		);
+		let mut mutation = PendingMutation {
+			name: name.to_owned(),
+			args,
+			key,
+			as_identity: current_stamp(&self.inner),
+			seen_state,
+			attempted: false,
+			sent: false,
+			estimated_bytes: 0,
+		};
+		mutation.estimated_bytes = mutation_bytes(&mutation);
+		self.inner.mutations().insert(id, mutation);
 		self.inner.enqueue(id);
 		let _ = self.inner.commands.unbounded_send(Command::Mutate(id));
 		answer(receiver)
@@ -989,15 +1401,16 @@ impl LiveClient {
 		let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
 		let (sender, receiver) = oneshot::channel();
 		self.inner.pending().insert(id, sender);
-		self.inner.actions().insert(
-			id,
-			PendingAction {
-				name: name.to_owned(),
-				args,
-				as_identity: current_stamp(&self.inner),
-				sent: false,
-			},
-		);
+		let mut action = PendingAction {
+			name: name.to_owned(),
+			args,
+			as_identity: current_stamp(&self.inner),
+			seen_state: None,
+			sent: false,
+			estimated_bytes: 0,
+		};
+		action.estimated_bytes = action_bytes(&action);
+		self.inner.actions().insert(id, action);
 		self.inner.enqueue(id);
 		let _ = self.inner.commands.unbounded_send(Command::Act(id));
 		answer(receiver)
@@ -1008,7 +1421,6 @@ impl LiveClient {
 /// they are taken. Dropping it cancels the stream.
 pub struct LiveStream {
 	id: u32,
-	window: u32,
 	receiver: UnboundedReceiver<StreamEvent>,
 	counts: Arc<StreamCounts>,
 	commands: UnboundedSender<Command>,
@@ -1022,6 +1434,13 @@ impl LiveStream {
 	pub fn id(&self) -> u32 {
 		self.id
 	}
+
+	/// Current effective credit window for this stream (may grow or shrink
+	/// dynamically based on link RTT and consumer buffer depth).
+	#[must_use]
+	pub fn window(&self) -> u32 {
+		self.counts.window.load(Ordering::Relaxed)
+	}
 }
 
 impl Stream for LiveStream {
@@ -1032,18 +1451,11 @@ impl Stream for LiveStream {
 
 		match &polled {
 			Poll::Ready(Some(StreamEvent::Item(_))) => {
-				self.counts.buffered.fetch_sub(1, Ordering::Relaxed);
-				let taken = self.counts.taken.fetch_add(1, Ordering::Relaxed) + 1;
-
-				// Room for more once half the window is taken, in one frame.
-				if taken >= (self.window / 2).max(1) {
-					let taken = self.counts.taken.swap(0, Ordering::Relaxed);
-
-					if taken > 0 {
-						let _ = self
-							.commands
-							.unbounded_send(Command::Credit(self.id, taken));
-					}
+				let grant = self.counts.on_item_taken();
+				if grant > 0 {
+					let _ = self
+						.commands
+						.unbounded_send(Command::Credit(self.id, grant));
 				}
 			}
 			Poll::Ready(Some(StreamEvent::End(_)) | None) => self.ended = true,
@@ -1148,6 +1560,29 @@ impl Inner {
 		!self.pending().is_empty() || !self.waiting().is_empty()
 	}
 
+	/// Whether an at-most-once action is currently in flight or a non-resumable
+	/// stream is open on the active connection. Make-before-break route
+	/// upgrades defer cutover until this returns `false`.
+	fn has_blocking_upgrade_work(&self) -> bool {
+		self.actions().values().any(|action| action.sent)
+			|| self.streams().values().any(|stream| !stream.resumable)
+	}
+
+	/// Updates the exponentially-weighted smoothed RTT (`alpha = 1/4`, clamped
+	/// to `>= 1 ms` once observed).
+	fn record_rtt_ms(&self, sample_ms: u64) {
+		let sample = sample_ms.max(1);
+		let _ = self
+			.ewma_rtt_ms
+			.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |prev| {
+				Some(if prev == 0 {
+					sample
+				} else {
+					(prev.saturating_mul(3).saturating_add(sample) / 4).max(1)
+				})
+			});
+	}
+
 	/// Changes the status, and tells whoever watches it.
 	fn update_status(&self, change: impl FnOnce(&mut LiveStatus)) {
 		let status = {
@@ -1170,10 +1605,100 @@ impl Inner {
 		self.update_status(|status| status.state = state);
 	}
 
-	/// Puts a dispatched call at the back of the queue.
+	/// Puts a dispatched call at the back of the queue, evicting oldest calls
+	/// if the queue exceeds [`MAX_OFFLINE_QUEUE_CALLS`] or
+	/// [`MAX_OFFLINE_QUEUE_BYTES`].
 	fn enqueue(&self, id: u32) {
 		self.queue().push_back(id);
+		self.enforce_queue_limits();
 		self.queue_changed(None);
+	}
+
+	/// Evicts oldest queued calls when the in-memory queue exceeds the
+	/// configured count or approximate byte limit, failing evicted callers
+	/// immediately with `507` (`offline_queue_full`).
+	fn enforce_queue_limits(&self) {
+		let evicted: Vec<u32> = {
+			let mut queue = self.queue();
+			let mut mutations = self.mutations();
+			let mut actions = self.actions();
+			let mut total_bytes: usize = queue
+				.iter()
+				.map(|id| {
+					mutations
+						.get(id)
+						.map(|mutation| mutation.estimated_bytes)
+						.or_else(|| actions.get(id).map(|action| action.estimated_bytes))
+						.unwrap_or(0)
+				})
+				.sum();
+
+			let mut evicted = Vec::new();
+			while queue.len() > MAX_OFFLINE_QUEUE_CALLS || total_bytes > MAX_OFFLINE_QUEUE_BYTES {
+				let Some(id) = queue.pop_front() else {
+					break;
+				};
+				let size = mutations
+					.remove(&id)
+					.map(|mutation| mutation.estimated_bytes)
+					.or_else(|| actions.remove(&id).map(|action| action.estimated_bytes))
+					.unwrap_or(0);
+				total_bytes = total_bytes.saturating_sub(size);
+				evicted.push(id);
+			}
+			evicted
+		};
+
+		if evicted.is_empty() {
+			return;
+		}
+
+		let error = WireError {
+			status: 507,
+			message: "offline queue limit exceeded; oldest queued call was evicted".to_owned(),
+			code: Some("offline_queue_full".to_owned()),
+			retry_after: None,
+		};
+		let mut pending = self.pending();
+		for id in evicted {
+			if let Some(sender) = pending.remove(&id) {
+				let _ = sender.send(Err(error.clone()));
+			}
+		}
+	}
+
+	/// Evaluates the installed [`OfflinePrecondition`] for `id` before
+	/// replaying it. Returns `false` if the call was skipped and failed with
+	/// `409 Conflict` (`offline_precondition_failed`).
+	fn check_precondition(&self, id: u32) -> bool {
+		let Some(check) = lock(&self.precondition).clone() else {
+			return true;
+		};
+		let call = {
+			let mutations = self.mutations();
+			let actions = self.actions();
+			snapshot_call(id, &mutations, &actions, true)
+		};
+		let Some(call) = call else {
+			return false;
+		};
+
+		if check.allow_replay(&call) {
+			return true;
+		}
+
+		self.dequeue(id);
+		if let Some(sender) = self.pending().remove(&id) {
+			let _ = sender.send(Err(WireError {
+				status: 409,
+				message: "queued offline call skipped because state changed while offline"
+					.to_owned(),
+				code: Some("offline_precondition_failed".to_owned()),
+				retry_after: None,
+			}));
+		}
+
+		false
 	}
 
 	/// Takes a call off the queue, once it has answered or given up.
@@ -1216,38 +1741,19 @@ impl Inner {
 
 		queue
 			.iter()
-			.filter_map(|id| {
-				if let Some(mutation) = mutations.get(id) {
-					return Some(QueuedCall {
-						kind: QueuedKind::Mutation,
-						name: mutation.name.clone(),
-						args: mutation.args.clone(),
-						key: mutation.key.clone(),
-						as_identity: mutation.as_identity.clone(),
-					});
-				}
-
-				actions
-					.get(id)
-					.filter(|action| !action.sent)
-					.map(|action| QueuedCall {
-						kind: QueuedKind::Action,
-						name: action.name.clone(),
-						args: action.args.clone(),
-						key: None,
-						as_identity: action.as_identity.clone(),
-					})
-			})
+			.filter_map(|id| snapshot_call(*id, &mutations, &actions, false))
 			.collect()
 	}
 
 	/// Puts what the device kept back on the queue, ahead of anything
 	/// dispatched since the app started. Nobody waits for their answers.
-	fn restore(&self, calls: Vec<QueuedCall>) {
+	fn restore(&self, mut calls: Vec<QueuedCall>) {
+		let _ = enforce_queue_bounds(&mut calls);
 		let mut restored = Vec::new();
 
 		for call in calls {
 			let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+			let estimated_bytes = json_encoded_len(&call).unwrap_or(0);
 
 			match call.kind {
 				QueuedKind::Mutation => {
@@ -1258,7 +1764,10 @@ impl Inner {
 							args: call.args,
 							key: call.key,
 							as_identity: call.as_identity,
+							seen_state: call.seen_state,
+							attempted: call.attempted,
 							sent: false,
+							estimated_bytes,
 						},
 					);
 				}
@@ -1269,7 +1778,9 @@ impl Inner {
 							name: call.name,
 							args: call.args,
 							as_identity: call.as_identity,
+							seen_state: call.seen_state,
 							sent: false,
+							estimated_bytes,
 						},
 					);
 				}
@@ -1286,6 +1797,7 @@ impl Inner {
 			}
 		}
 
+		self.enforce_queue_limits();
 		// The queue may now be written: it holds both what was kept and
 		// what was dispatched since.
 		self.restored.store(true, Ordering::SeqCst);
@@ -1301,6 +1813,7 @@ impl Inner {
 
 		for shared in self.shared_subs().values_mut() {
 			shared.shadow = None;
+			shared.latest = None;
 			shared.last_error = None;
 		}
 	}
@@ -1364,9 +1877,95 @@ impl Inner {
 	}
 }
 
+#[expect(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "serde's skip_serializing_if passes field references"
+)]
+fn is_false_ref(value: &bool) -> bool {
+	!*value
+}
+
+/// Borrowing view matching [`QueuedCall`]'s JSON schema for zero-allocation
+/// serialized byte estimation via [`json_encoded_len`].
+#[derive(serde::Serialize)]
+struct QueuedCallRef<'a> {
+	kind: QueuedKind,
+	name: &'a str,
+	args: &'a Value,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	key: Option<&'a str>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	as_identity: Option<&'a str>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	seen_state: Option<&'a str>,
+	#[serde(skip_serializing_if = "is_false_ref")]
+	attempted: bool,
+}
+
+fn mutation_bytes(mutation: &PendingMutation) -> usize {
+	json_encoded_len(&QueuedCallRef {
+		kind: QueuedKind::Mutation,
+		name: &mutation.name,
+		args: &mutation.args,
+		key: mutation.key.as_deref(),
+		as_identity: mutation.as_identity.as_deref(),
+		seen_state: mutation.seen_state.as_deref(),
+		attempted: mutation.attempted,
+	})
+	.unwrap_or(0)
+}
+
+fn action_bytes(action: &PendingAction) -> usize {
+	json_encoded_len(&QueuedCallRef {
+		kind: QueuedKind::Action,
+		name: &action.name,
+		args: &action.args,
+		key: None,
+		as_identity: action.as_identity.as_deref(),
+		seen_state: action.seen_state.as_deref(),
+		attempted: action.sent,
+	})
+	.unwrap_or(0)
+}
+
+/// Builds a [`QueuedCall`] snapshot for `id` from `mutations` and `actions`.
+/// When `include_sent_actions` is `false`, already-sent actions are omitted
+/// because at-most-once actions are never persisted once transmitted.
+fn snapshot_call(
+	id: u32,
+	mutations: &HashMap<u32, PendingMutation>,
+	actions: &HashMap<u32, PendingAction>,
+	include_sent_actions: bool,
+) -> Option<QueuedCall> {
+	if let Some(mutation) = mutations.get(&id) {
+		return Some(QueuedCall {
+			kind: QueuedKind::Mutation,
+			name: mutation.name.clone(),
+			args: mutation.args.clone(),
+			key: mutation.key.clone(),
+			as_identity: mutation.as_identity.clone(),
+			seen_state: mutation.seen_state.clone(),
+			attempted: mutation.attempted,
+		});
+	}
+
+	actions
+		.get(&id)
+		.filter(|action| include_sent_actions || !action.sent)
+		.map(|action| QueuedCall {
+			kind: QueuedKind::Action,
+			name: action.name.clone(),
+			args: action.args.clone(),
+			key: None,
+			as_identity: action.as_identity.clone(),
+			seen_state: action.seen_state.clone(),
+			attempted: action.sent,
+		})
+}
+
 /// Applies incoming updates for one multiplexed subscription onto its shadow
-/// JSON value and fans out the resulting value or error to every attached
-/// listener and initial-fetch waiter.
+/// JSON value and fans out the resulting shared value or error to every
+/// attached listener and initial-fetch waiter without cloning the JSON tree.
 async fn pump_shared(
 	inner: Arc<Inner>,
 	key: (&'static str, String),
@@ -1385,22 +1984,29 @@ async fn pump_shared(
 
 		let fanned = match update {
 			Update::Ok(value) => {
-				entry.shadow = Some(value.clone());
+				let value = Arc::new(value);
+				let wrapped = Arc::new(SharedValue::new(Arc::clone(&value)));
+				entry.shadow = Some(value);
+				entry.latest = Some(Arc::clone(&wrapped));
 				entry.last_error = None;
 				for waiter in entry.initial_waiters.drain(..) {
-					let _ = waiter.send(Ok(value.clone()));
+					let _ = waiter.send(Ok(Arc::clone(&wrapped)));
 				}
-				Some(SharedUpdate::Value(value))
+				Some(SharedUpdate::Value(wrapped))
 			}
 			Update::Patch(patch) => {
+				// Release `latest`'s reference to `shadow` before `Arc::make_mut`
+				// so steady-state patches mutate the shadow JSON tree in place.
+				entry.latest = None;
 				if let Some(shadow) = &mut entry.shadow {
-					apply(shadow, &Update::Patch(patch));
-					let patched = shadow.clone();
+					apply(Arc::make_mut(shadow), &Update::Patch(patch));
+					let wrapped = Arc::new(SharedValue::new(Arc::clone(shadow)));
+					entry.latest = Some(Arc::clone(&wrapped));
 					entry.last_error = None;
 					for waiter in entry.initial_waiters.drain(..) {
-						let _ = waiter.send(Ok(patched.clone()));
+						let _ = waiter.send(Ok(Arc::clone(&wrapped)));
 					}
-					Some(SharedUpdate::Value(patched))
+					Some(SharedUpdate::Value(wrapped))
 				} else {
 					None
 				}
@@ -1442,37 +2048,92 @@ async fn save_queue(store: Arc<dyn QueueStore>, mut saves: UnboundedReceiver<Sav
 	}
 }
 
-async fn send(connection: &dyn Connection, frame: &ClientFrame) -> bool {
+fn next_client_transfer_id() -> u32 {
+	static NEXT: AtomicU32 = AtomicU32::new(1);
+	NEXT.fetch_add(1, Ordering::Relaxed).max(1)
+}
+
+async fn send(
+	inner: &Inner,
+	connection: &dyn Connection,
+	tx_schema_cache: &Mutex<leptoskit_wire::SchemaCache>,
+	frame: &ClientFrame,
+) -> bool {
+	if connection.is_wire() {
+		let encoded = {
+			let mut cache = lock(tx_schema_cache);
+			encode_wire_frame_cached(&mut cache, frame)
+		};
+		let Ok(bytes) = encoded else {
+			return false;
+		};
+		for chunk in chunk_binary_frame(next_client_transfer_id(), &bytes, WS_CHUNK_BYTES) {
+			let len = u64::try_from(chunk.len()).unwrap_or(u64::MAX);
+			if connection.send_binary(chunk).await.is_err() {
+				return false;
+			}
+			inner.tx_bytes.fetch_add(len, Ordering::Relaxed);
+		}
+		return true;
+	}
+
 	let Ok(text) = serde_json::to_string(frame) else {
 		return false;
 	};
-	connection.send(text).await.is_ok()
+	let len = u64::try_from(text.len()).unwrap_or(u64::MAX);
+	if connection.send(text).await.is_ok() {
+		inner.tx_bytes.fetch_add(len, Ordering::Relaxed);
+		true
+	} else {
+		false
+	}
 }
 
-async fn send_frames(connection: &dyn Connection, frames: &[ClientFrame]) -> bool {
+async fn send_frames(
+	inner: &Inner,
+	connection: &dyn Connection,
+	tx_schema_cache: &Mutex<leptoskit_wire::SchemaCache>,
+	frames: &[ClientFrame],
+) -> bool {
 	if frames.is_empty() {
 		return true;
 	}
 
-	if frames.len() == 1 {
-		return send(connection, &frames[0]).await;
+	if frames.len() == 1 || connection.is_wire() {
+		for frame in frames {
+			if !send(inner, connection, tx_schema_cache, frame).await {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	let mut texts = Vec::with_capacity(frames.len());
+	let mut total_bytes = 0_u64;
 	for frame in frames {
 		let Ok(text) = serde_json::to_string(frame) else {
 			return false;
 		};
+		total_bytes = total_bytes.saturating_add(u64::try_from(text.len()).unwrap_or(u64::MAX));
 		texts.push(text);
 	}
 
 	match connection.send_batch(texts) {
-		Ok(future) => future.await.is_ok(),
+		Ok(future) => {
+			if future.await.is_ok() {
+				inner.tx_bytes.fetch_add(total_bytes, Ordering::Relaxed);
+				true
+			} else {
+				false
+			}
+		}
 		Err(texts) => {
 			for text in texts {
+				let len = u64::try_from(text.len()).unwrap_or(u64::MAX);
 				if connection.send(text).await.is_err() {
 					return false;
 				}
+				inner.tx_bytes.fetch_add(len, Ordering::Relaxed);
 			}
 
 			true
@@ -1500,6 +2161,9 @@ enum DisconnectReason {
 	Immediate,
 	/// A wake/resume replacement socket connected first; adopt it directly.
 	Replaced(Box<dyn Connection>),
+	/// A higher-ranked route connected make-before-break with no blocking
+	/// actions or non-resumable streams; commit and adopt it directly.
+	Upgraded(Box<dyn Connection>),
 	/// The client command channel closed.
 	Shutdown,
 }
@@ -1509,6 +2173,7 @@ enum DisconnectReason {
 enum DispatchEvent {
 	Welcome { heartbeat_seconds: u64 },
 	Reconnect { after_ms: u64 },
+	RefreshCredentials { refused: bool },
 	Other,
 }
 
@@ -1532,6 +2197,7 @@ async fn wait_for_work(inner: &Inner, commands: &mut Peekable<UnboundedReceiver<
 				Command::Reauthenticate
 				| Command::RefreshCredentials { .. }
 				| Command::Reconnect
+				| Command::NetworkChanged
 				| Command::OnlineChanged(_)
 				| Command::FocusChanged(_),
 			) => {
@@ -1581,7 +2247,13 @@ async fn run(inner: Arc<Inner>, commands: UnboundedReceiver<Command>) {
 			continue;
 		};
 
-		if !handshake(inner.as_ref(), connection.as_ref()).await {
+		// Fresh per-connection LKW schema caches on every new socket, reconnect,
+		// wake replacement, and make-before-break upgrade so client and server
+		// caches always start synchronized on each WebSocket stream.
+		let tx_schema_cache = Mutex::new(leptoskit_wire::SchemaCache::new());
+
+		if !handshake(inner.as_ref(), connection.as_ref(), &tx_schema_cache).await {
+			inner.transport.on_active_connection_lost(0);
 			inner.disconnected();
 
 			if !retry_after(&inner, &mut commands, &mut attempt, None).await {
@@ -1595,7 +2267,7 @@ async fn run(inner: Arc<Inner>, commands: UnboundedReceiver<Command>) {
 			version: inner.version.load(Ordering::Relaxed),
 		});
 
-		match connected(&inner, connection.as_ref(), &mut commands).await {
+		match connected(&inner, connection.as_ref(), tx_schema_cache, &mut commands).await {
 			DisconnectReason::Shutdown => {
 				inner.disconnected();
 				return;
@@ -1611,6 +2283,13 @@ async fn run(inner: Arc<Inner>, commands: UnboundedReceiver<Command>) {
 				inner.set_state(LiveState::Connecting);
 				pending_connection = Some(replacement);
 			}
+			DisconnectReason::Upgraded(upgraded) => {
+				inner.transport.commit_upgrade();
+				inner.disconnected();
+				attempt = 0;
+				inner.set_state(LiveState::Connecting);
+				pending_connection = Some(upgraded);
+			}
 			DisconnectReason::ServerReconnect { after_ms } => {
 				inner.disconnected();
 				attempt = 0;
@@ -1621,6 +2300,7 @@ async fn run(inner: Arc<Inner>, commands: UnboundedReceiver<Command>) {
 				}
 			}
 			DisconnectReason::Lost { uptime_ms } => {
+				inner.transport.on_active_connection_lost(uptime_ms);
 				inner.disconnected();
 				if uptime_ms >= BACKOFF_RESET_AFTER_MS {
 					attempt = 0;
@@ -1650,12 +2330,24 @@ struct ConnectedState {
 	race_at: Option<MonotonicInstant>,
 	/// Replacement socket attempt racing alongside a silent open socket.
 	replacement: Option<BoxFuture<'static, Result<Box<dyn Connection>, String>>>,
+	/// Background make-before-break dial of a higher-ranked route. Never
+	/// cleared by normal inbound traffic on the fallback socket.
+	upgrade: Option<BoxFuture<'static, Result<Box<dyn Connection>, String>>>,
+	/// Upgraded higher-ranked connection waiting for in-flight actions or
+	/// non-resumable streams to complete before cutover.
+	upgrade_ready: Option<Box<dyn Connection>>,
 	/// Timestamp when an unanswered mutation or action began waiting for a server reply.
 	unanswered_since: Option<MonotonicInstant>,
+	/// Per-connection outbound LKW schema cache (synchronized with server's rx cache).
+	tx_schema_cache: Mutex<leptoskit_wire::SchemaCache>,
+	/// Per-connection inbound LKW schema cache (synchronized with server's tx cache).
+	rx_schema_cache: leptoskit_wire::SchemaCache,
+	/// Per-connection chunk reassembler for inbound text and binary frames.
+	reassembler: FrameReassembler,
 }
 
 impl ConnectedState {
-	fn new(has_in_flight: bool) -> Self {
+	fn new(has_in_flight: bool, tx_schema_cache: Mutex<leptoskit_wire::SchemaCache>) -> Self {
 		let now = MonotonicInstant::now();
 		Self {
 			connected_at: now,
@@ -1665,7 +2357,12 @@ impl ConnectedState {
 			active_probe: false,
 			race_at: None,
 			replacement: None,
+			upgrade: None,
+			upgrade_ready: None,
 			unanswered_since: has_in_flight.then_some(now),
+			tx_schema_cache,
+			rx_schema_cache: leptoskit_wire::SchemaCache::new(),
+			reassembler: FrameReassembler::new(),
 		}
 	}
 
@@ -1675,8 +2372,11 @@ impl ConnectedState {
 		}
 	}
 
-	fn on_inbound(&mut self, has_in_flight: bool) {
+	fn on_inbound(&mut self, inner: &Inner, has_in_flight: bool) {
 		let now = MonotonicInstant::now();
+		if let Some(sent_at) = self.ping_sent_at {
+			inner.record_rtt_ms(sent_at.elapsed_ms().max(1));
+		}
 		self.last_inbound = now;
 		self.ping_sent_at = None;
 		self.active_probe = false;
@@ -1685,8 +2385,9 @@ impl ConnectedState {
 		self.unanswered_since = has_in_flight.then_some(now);
 	}
 
-	/// Smallest remaining duration until the next liveness deadline, if any.
-	fn next_wait(&self) -> Option<Duration> {
+	/// Smallest remaining duration until the next liveness or route-upgrade
+	/// deadline, if any.
+	fn next_wait(&self, transport: &dyn Transport) -> Option<Duration> {
 		let mut min_ms: Option<u64> = None;
 		let mut consider = |remaining: u64| {
 			min_ms = Some(min_ms.map_or(remaining, |current| current.min(remaining)));
@@ -1717,27 +2418,43 @@ impl ConnectedState {
 			}
 		}
 
+		if self.upgrade.is_none()
+			&& self.upgrade_ready.is_none()
+			&& let Some(delay) = transport.upgrade_probe_delay()
+		{
+			consider(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX));
+		}
+
 		min_ms.map(Duration::from_millis)
 	}
 }
 
 enum ConnectedEvent {
-	Frame(Result<Option<String>, String>),
+	Frame(Result<Option<WireMessage>, String>),
 	Command(Option<Command>),
 	Replacement(Result<Box<dyn Connection>, String>),
+	Upgrade(Result<Box<dyn Connection>, String>),
 	Timer(Result<(), SleepError>),
 }
 
 /// Sends an active probe ping on `connection`, optionally scheduling a
 /// replacement socket race after [`RESUME_REPLACEMENT_AFTER_MS`].
 async fn start_probe(
+	inner: &Inner,
 	connection: &dyn Connection,
 	state: &mut ConnectedState,
 	race_replacement: bool,
 ) -> bool {
 	let now = MonotonicInstant::now();
 	if state.ping_sent_at.is_none() {
-		if !send(connection, &ClientFrame::Ping).await {
+		if !send(
+			inner,
+			connection,
+			&state.tx_schema_cache,
+			&ClientFrame::Ping,
+		)
+		.await
+		{
 			return false;
 		}
 		state.ping_sent_at = Some(now);
@@ -1749,7 +2466,7 @@ async fn start_probe(
 	true
 }
 
-/// Evaluates every due liveness deadline after a timer fires.
+/// Evaluates every due liveness and route-upgrade deadline after a timer fires.
 async fn handle_timer_tick(
 	inner: &Inner,
 	connection: &dyn Connection,
@@ -1774,13 +2491,23 @@ async fn handle_timer_tick(
 		state.replacement = Some(inner.transport.connect());
 	}
 
+	if state.upgrade.is_none()
+		&& state.upgrade_ready.is_none()
+		&& inner
+			.transport
+			.upgrade_probe_delay()
+			.is_some_and(|delay| delay.is_zero())
+	{
+		state.upgrade = inner.transport.probe_better_route();
+	}
+
 	if state.heartbeat_interval_ms.is_some()
 		&& state.ping_sent_at.is_none()
 		&& let Some(since) = state.unanswered_since
 	{
 		if inner.has_in_flight_calls() {
 			if since.elapsed_ms() >= UNANSWERED_REQUEST_PROBE_MS
-				&& !start_probe(connection, state, false).await
+				&& !start_probe(inner, connection, state, false).await
 			{
 				return Some(state.lost());
 			}
@@ -1793,7 +2520,14 @@ async fn handle_timer_tick(
 		&& state.ping_sent_at.is_none()
 		&& state.last_inbound.elapsed_ms() >= interval_ms
 	{
-		if !send(connection, &ClientFrame::Ping).await {
+		if !send(
+			inner,
+			connection,
+			&state.tx_schema_cache,
+			&ClientFrame::Ping,
+		)
+		.await
+		{
 			return Some(state.lost());
 		}
 		state.ping_sent_at = Some(MonotonicInstant::now());
@@ -1801,6 +2535,49 @@ async fn handle_timer_tick(
 	}
 
 	None
+}
+
+/// Handles `AuthStatus { refused, expiring }` by attempting credential renewal
+/// before dropping pending mutations/actions or the offline queue. Only when
+/// renewal fails (or no credentials provider is configured) does `refused`
+/// wipe the queue and fail callers with `401`.
+async fn refresh_credentials(
+	inner: &Inner,
+	connection: &dyn Connection,
+	state: &ConnectedState,
+	refused: bool,
+) -> Option<DisconnectReason> {
+	let sent = lock(&inner.authorization).clone();
+	let renewed = match &inner.credentials {
+		Some(credentials) => credentials.refused(sent).await.unwrap_or(false),
+		None => false,
+	};
+
+	if renewed {
+		inner.reauthenticate.store(true, Ordering::SeqCst);
+		match read_as_new_identity(inner, connection, &state.tx_schema_cache, true).await {
+			Reauthenticated::InPlace => {
+				if refused {
+					for mutation in inner.mutations().values_mut() {
+						mutation.sent = false;
+					}
+					let mut replay = Vec::new();
+					collect_resend_calls(inner, &mut replay).await;
+					if !send_frames(inner, connection, &state.tx_schema_cache, &replay).await {
+						return Some(state.lost());
+					}
+				}
+				None
+			}
+			Reauthenticated::Reconnect => Some(DisconnectReason::Immediate),
+			Reauthenticated::Closed => Some(state.lost()),
+		}
+	} else {
+		if refused {
+			refuse(inner, true);
+		}
+		refused.then(|| state.lost())
+	}
 }
 
 /// Handles one command arriving while connected, coalescing adjacent sendable
@@ -1818,51 +2595,77 @@ async fn handle_connected_command(
 		Command::Reconnect => Some(state.lost()),
 		Command::Probe { race_replacement } => {
 			*active_sleep = None;
-			(!start_probe(connection, state, race_replacement).await).then(|| state.lost())
+			(!start_probe(inner, connection, state, race_replacement).await).then(|| state.lost())
+		}
+		Command::NetworkChanged => {
+			inner.transport.on_network_change();
+			*active_sleep = None;
+			if state.upgrade.is_none() && state.upgrade_ready.is_none() {
+				state.upgrade = inner.transport.probe_better_route();
+			}
+			(!start_probe(inner, connection, state, true).await).then(|| state.lost())
+		}
+		Command::FlushOfflineQueue => {
+			let mut replay = Vec::new();
+			collect_resend_calls(inner, &mut replay).await;
+			if replay.is_empty() {
+				return None;
+			}
+			if !send_frames(inner, connection, &state.tx_schema_cache, &replay).await {
+				return Some(state.lost());
+			}
+			if state.unanswered_since.is_none() {
+				state.unanswered_since = Some(MonotonicInstant::now());
+				*active_sleep = None;
+			}
+			None
 		}
 		Command::OnlineChanged(online) => {
 			// Online transitions wake & race a replacement socket if the
 			// current socket is silent; offline transitions probe rather than
 			// blindly severing a healthy VPN/loopback socket.
+			if online {
+				inner.transport.on_network_change();
+			}
 			*active_sleep = None;
-			(!start_probe(connection, state, online).await).then(|| state.lost())
+			(!start_probe(inner, connection, state, online).await).then(|| state.lost())
 		}
 		Command::FocusChanged(true) => {
 			*active_sleep = None;
-			(!start_probe(connection, state, true).await).then(|| state.lost())
+			(!start_probe(inner, connection, state, true).await).then(|| state.lost())
 		}
 		Command::FocusChanged(false) => None,
 		Command::RefreshCredentials { refused } => {
-			let sent = lock(&inner.authorization).clone();
-			let renewed = match &inner.credentials {
-				Some(credentials) => credentials.refused(sent).await.unwrap_or(false),
-				None => false,
-			};
-			if renewed {
-				inner.reauthenticate.store(true, Ordering::SeqCst);
-				(!matches!(
-					read_as_new_identity(inner, connection, true).await,
-					Reauthenticated::InPlace
-				))
-				.then(|| state.lost())
-			} else {
-				refused.then(|| state.lost())
+			refresh_credentials(inner, connection, state, refused).await
+		}
+		Command::Reauthenticate => {
+			match read_as_new_identity(inner, connection, &state.tx_schema_cache, false).await {
+				Reauthenticated::InPlace => None,
+				Reauthenticated::Reconnect => Some(DisconnectReason::Immediate),
+				Reauthenticated::Closed => Some(state.lost()),
 			}
 		}
-		Command::Reauthenticate => match read_as_new_identity(inner, connection, false).await {
-			Reauthenticated::InPlace => None,
-			Reauthenticated::Reconnect => Some(DisconnectReason::Immediate),
-			Reauthenticated::Closed => Some(state.lost()),
-		},
 		command => {
-			let (ok, sent_call) =
-				send_command_batch(inner, connection, commands, queued_command, command).await;
+			let (ok, sent_call) = send_command_batch(
+				inner,
+				connection,
+				&state.tx_schema_cache,
+				commands,
+				queued_command,
+				command,
+			)
+			.await;
 			if !ok {
 				return Some(state.lost());
 			}
 			if sent_call && state.unanswered_since.is_none() {
 				state.unanswered_since = Some(MonotonicInstant::now());
 				*active_sleep = None;
+			}
+			if !inner.has_blocking_upgrade_work()
+				&& let Some(upgraded) = state.upgrade_ready.take()
+			{
+				return Some(DisconnectReason::Upgraded(upgraded));
 			}
 			None
 		}
@@ -1874,6 +2677,7 @@ async fn handle_connected_command(
 async fn send_command_batch(
 	inner: &Inner,
 	connection: &dyn Connection,
+	tx_schema_cache: &Mutex<leptoskit_wire::SchemaCache>,
 	commands: &mut Peekable<UnboundedReceiver<Command>>,
 	queued_command: &mut Option<Command>,
 	first: Command,
@@ -1902,18 +2706,23 @@ async fn send_command_batch(
 		}
 	}
 
-	(send_frames(connection, &batch).await, sent_call)
+	(
+		send_frames(inner, connection, tx_schema_cache, &batch).await,
+		sent_call,
+	)
 }
 
 /// Drives an established connection until it closes, times out, drains, is
-/// replaced by a faster wake/resume socket, or needs a new identity.
+/// replaced by a faster wake/resume socket, upgrades make-before-break, or
+/// needs a new identity.
 async fn connected(
 	inner: &Inner,
 	connection: &dyn Connection,
+	tx_schema_cache: Mutex<leptoskit_wire::SchemaCache>,
 	commands: &mut Peekable<UnboundedReceiver<Command>>,
 ) -> DisconnectReason {
-	let mut state = ConnectedState::new(inner.has_in_flight_calls());
-	let mut next_frame = connection.next();
+	let mut state = ConnectedState::new(inner.has_in_flight_calls(), tx_schema_cache);
+	let mut next_frame = connection.next_message();
 	let mut queued_command: Option<Command> = None;
 	let mut timer_available = leptoskit_query::has_timer();
 	let mut active_sleep: Option<BoxFuture<'static, Result<(), SleepError>>> = None;
@@ -1924,7 +2733,7 @@ async fn connected(
 		} else {
 			if timer_available
 				&& active_sleep.is_none()
-				&& let Some(delay) = state.next_wait()
+				&& let Some(delay) = state.next_wait(inner.transport.as_ref())
 			{
 				active_sleep = Some(leptoskit_query::try_sleep(delay));
 			}
@@ -1944,6 +2753,12 @@ async fn connected(
 					return Poll::Ready(ConnectedEvent::Replacement(result));
 				}
 
+				if let Some(upgrade) = state.upgrade.as_mut()
+					&& let Poll::Ready(result) = upgrade.as_mut().poll(cx)
+				{
+					return Poll::Ready(ConnectedEvent::Upgrade(result));
+				}
+
 				if let Some(sleep) = active_sleep.as_mut()
 					&& let Poll::Ready(result) = sleep.as_mut().poll(cx)
 				{
@@ -1956,13 +2771,19 @@ async fn connected(
 		};
 
 		match event {
-			ConnectedEvent::Frame(Ok(Some(text))) => {
-				next_frame = connection.next();
-				let dispatched = dispatch_inner(inner, &text);
-				state.on_inbound(inner.has_in_flight_calls());
+			ConnectedEvent::Frame(Ok(Some(message))) => {
+				next_frame = connection.next_message();
+				state.on_inbound(inner, inner.has_in_flight_calls());
 				active_sleep = None;
 
-				match dispatched {
+				let Some(frame) = decode_inbound_message(inner, message, &mut state) else {
+					continue;
+				};
+				let Ok(frame) = frame else {
+					return state.lost();
+				};
+
+				match dispatch_frame(inner, frame) {
 					DispatchEvent::Welcome { heartbeat_seconds } => {
 						state.heartbeat_interval_ms = (heartbeat_seconds > 0)
 							.then(|| heartbeat_seconds.saturating_mul(1_000));
@@ -1970,15 +2791,44 @@ async fn connected(
 					DispatchEvent::Reconnect { after_ms } => {
 						return DisconnectReason::ServerReconnect { after_ms };
 					}
+					DispatchEvent::RefreshCredentials { refused } => {
+						if let Some(reason) =
+							refresh_credentials(inner, connection, &state, refused).await
+						{
+							return reason;
+						}
+					}
 					DispatchEvent::Other => {}
 				}
+
+				if !inner.has_blocking_upgrade_work()
+					&& let Some(upgraded) = state.upgrade_ready.take()
+				{
+					return DisconnectReason::Upgraded(upgraded);
+				}
 			}
-			ConnectedEvent::Frame(_) => return state.lost(),
+			ConnectedEvent::Frame(_) => {
+				if let Some(upgraded) = state.upgrade_ready.take() {
+					return DisconnectReason::Upgraded(upgraded);
+				}
+				return state.lost();
+			}
 			ConnectedEvent::Replacement(Ok(replacement)) => {
 				return DisconnectReason::Replaced(replacement);
 			}
 			ConnectedEvent::Replacement(Err(_)) => {
 				state.replacement = None;
+				active_sleep = None;
+			}
+			ConnectedEvent::Upgrade(Ok(upgraded)) => {
+				state.upgrade = None;
+				if !inner.has_blocking_upgrade_work() {
+					return DisconnectReason::Upgraded(upgraded);
+				}
+				state.upgrade_ready = Some(upgraded);
+			}
+			ConnectedEvent::Upgrade(Err(_)) => {
+				state.upgrade = None;
 				active_sleep = None;
 			}
 			ConnectedEvent::Timer(Err(_)) => {
@@ -2011,6 +2861,40 @@ async fn connected(
 	}
 }
 
+/// Feeds an incoming text or binary message into `state.reassembler` and
+/// decodes a complete [`ServerFrame`], recording inbound wire bytes on `inner`
+/// and decoding binary frames with `state.rx_schema_cache`.
+fn decode_inbound_message(
+	inner: &Inner,
+	message: WireMessage,
+	state: &mut ConnectedState,
+) -> Option<Result<ServerFrame, ()>> {
+	let rx_len = match &message {
+		WireMessage::Text(text) => text.len(),
+		WireMessage::Binary(bytes) => bytes.len(),
+	};
+	inner
+		.rx_bytes
+		.fetch_add(u64::try_from(rx_len).unwrap_or(u64::MAX), Ordering::Relaxed);
+
+	match message {
+		WireMessage::Text(text) => match state.reassembler.push_text(text) {
+			Reassembled::Complete(full) => serde_json::from_str(&full).ok().map(Ok),
+			Reassembled::Pending => None,
+			Reassembled::Invalid(_) => Some(Err(())),
+		},
+		WireMessage::Binary(bytes) => match state.reassembler.push_binary(bytes) {
+			Reassembled::Complete(full) => {
+				decode_wire_frame_cached(&mut state.rx_schema_cache, &full)
+					.ok()
+					.map(Ok)
+			}
+			Reassembled::Pending => None,
+			Reassembled::Invalid(_) => Some(Err(())),
+		},
+	}
+}
+
 fn is_sendable_command(command: &Command) -> bool {
 	matches!(
 		command,
@@ -2029,13 +2913,20 @@ fn is_sendable_command(command: &Command) -> bool {
 
 /// Pauses reconnection while the OS/browser reports offline until the network
 /// returns or the caller explicitly probes/reconnects.
-async fn wait_until_online_or_probe(commands: &mut Peekable<UnboundedReceiver<Command>>) -> bool {
+async fn wait_until_online_or_probe(
+	inner: &Inner,
+	commands: &mut Peekable<UnboundedReceiver<Command>>,
+) -> bool {
 	while let Some(command) = commands.next().await {
-		if matches!(
-			command,
-			Command::OnlineChanged(true) | Command::Probe { .. } | Command::Reconnect
-		) {
-			return true;
+		match command {
+			Command::NetworkChanged | Command::OnlineChanged(true) => {
+				inner.transport.on_network_change();
+				return true;
+			}
+			Command::Probe { .. } | Command::FlushOfflineQueue | Command::Reconnect => {
+				return true;
+			}
+			_ => {}
 		}
 	}
 
@@ -2054,7 +2945,7 @@ async fn retry_after(
 ) -> bool {
 	if !OnlineManager::is_online_untracked() {
 		inner.set_state(LiveState::Offline);
-		let resumed = wait_until_online_or_probe(commands).await;
+		let resumed = wait_until_online_or_probe(inner, commands).await;
 		if resumed {
 			*attempt = 0;
 		}
@@ -2086,18 +2977,30 @@ async fn retry_after(
 			Either::Left((Err(error), _)) => {
 				leptoskit_log::warn!("leptoskit_rpc: reconnect paused: {error}");
 				inner.set_state(LiveState::Offline);
-				return wait_for_retry_command(commands).await;
+				let resumed = wait_for_retry_command(commands).await;
+				if resumed {
+					inner.transport.on_network_change();
+				}
+				return resumed;
 			}
 			Either::Right((None, _)) => return false,
 			Either::Right((Some(Command::OnlineChanged(false)), _)) => {
 				inner.set_state(LiveState::Offline);
-				let resumed = wait_until_online_or_probe(commands).await;
+				let resumed = wait_until_online_or_probe(inner, commands).await;
 				if resumed {
 					*attempt = 0;
 				}
 				return resumed;
 			}
-			Either::Right((Some(Command::Reconnect | Command::Probe { .. }), _)) => {
+			Either::Right((Some(Command::NetworkChanged), _)) => {
+				inner.transport.on_network_change();
+				*attempt = 0;
+				return true;
+			}
+			Either::Right((
+				Some(Command::Reconnect | Command::Probe { .. } | Command::FlushOfflineQueue),
+				_,
+			)) => {
 				*attempt = 0;
 				return true;
 			}
@@ -2105,6 +3008,7 @@ async fn retry_after(
 				Some(Command::OnlineChanged(true) | Command::FocusChanged(true)),
 				_,
 			)) if server_delay_ms.is_none() => {
+				inner.transport.on_network_change();
 				*attempt = 0;
 				return true;
 			}
@@ -2128,6 +3032,8 @@ async fn wait_for_retry_command(commands: &mut Peekable<UnboundedReceiver<Comman
 				| Command::RefreshCredentials { .. }
 				| Command::Reconnect
 				| Command::Probe { .. }
+				| Command::NetworkChanged
+				| Command::FlushOfflineQueue
 				| Command::OnlineChanged(true)
 		) {
 			return true;
@@ -2145,6 +3051,7 @@ async fn wait_for_retry_command(commands: &mut Peekable<UnboundedReceiver<Comman
 async fn read_as_new_identity(
 	inner: &Inner,
 	connection: &dyn Connection,
+	tx_schema_cache: &Mutex<leptoskit_wire::SchemaCache>,
 	refreshed: bool,
 ) -> Reauthenticated {
 	if !inner.reauthenticate.swap(false, Ordering::SeqCst) {
@@ -2158,18 +3065,31 @@ async fn read_as_new_identity(
 	if let Some(token) = token(inner).await {
 		if refreshed {
 			restamp_calls(inner, current_stamp(inner).as_ref());
+			inner.queue_changed(None);
 		} else {
 			drop_foreign_calls(inner);
 		}
 
-		if send(connection, &ClientFrame::Auth { token }).await {
+		if send(
+			inner,
+			connection,
+			tx_schema_cache,
+			&ClientFrame::Auth { token },
+		)
+		.await
+		{
 			Reauthenticated::InPlace
 		} else {
 			Reauthenticated::Closed
 		}
 	} else {
 		inner.forget_results();
-		drop_foreign_calls(inner);
+		if refreshed {
+			restamp_calls(inner, current_stamp(inner).as_ref());
+			inner.queue_changed(None);
+		} else {
+			drop_foreign_calls(inner);
+		}
 		Reauthenticated::Reconnect
 	}
 }
@@ -2180,7 +3100,11 @@ async fn read_as_new_identity(
 /// The token goes first, so the queries resume as the identity whose
 /// results the client holds. When the sign-in changed while the client was
 /// away, nothing resumes: every query takes a fresh first value.
-async fn handshake(inner: &Inner, connection: &dyn Connection) -> bool {
+async fn handshake(
+	inner: &Inner,
+	connection: &dyn Connection,
+	tx_schema_cache: &Mutex<leptoskit_wire::SchemaCache>,
+) -> bool {
 	let epoch = inner.connection.fetch_add(1, Ordering::SeqCst) + 1;
 	let changed = inner.reauthenticate.swap(false, Ordering::SeqCst);
 	let unfinished = inner.auth_pending.swap(0, Ordering::SeqCst) > 0;
@@ -2208,14 +3132,18 @@ async fn handshake(inner: &Inner, connection: &dyn Connection) -> bool {
 			}
 		})
 		.collect();
+	let version = inner.version.load(Ordering::Relaxed);
 	let log_epoch = lock(&inner.epoch).clone();
-	batch.push(ClientFrame::Hello {
-		resume: Some(Resume {
-			version: inner.version.load(Ordering::Relaxed),
+	let resume = if version == 0 && log_epoch.is_none() && queries.is_empty() {
+		None
+	} else {
+		Some(Resume {
+			version,
 			epoch: log_epoch,
 			queries,
-		}),
-	});
+		})
+	};
+	batch.push(ClientFrame::Hello { resume });
 	collect_resubscribe(inner, epoch, &mut batch);
 	// Whoever the handshake signed in as keeps only what they dispatched.
 	drop_foreign_calls(inner);
@@ -2224,7 +3152,7 @@ async fn handshake(inner: &Inner, connection: &dyn Connection) -> bool {
 	if has_actions {
 		// Flush Auth + Hello + pending subscriptions before marking any
 		// at-most-once action as sent on the offline store.
-		if !send_frames(connection, &batch).await {
+		if !send_frames(inner, connection, tx_schema_cache, &batch).await {
 			return false;
 		}
 		batch.clear();
@@ -2234,7 +3162,7 @@ async fn handshake(inner: &Inner, connection: &dyn Connection) -> bool {
 	collect_reopen_streams(inner, &mut batch);
 	collect_rejoin(inner, &mut batch);
 
-	send_frames(connection, &batch).await
+	send_frames(inner, connection, tx_schema_cache, &batch).await
 }
 
 /// Converts a sendable command into its wire frame, if still relevant.
@@ -2288,6 +3216,8 @@ async fn command_to_frame(inner: &Inner, command: Command) -> Option<ClientFrame
 		| Command::RefreshCredentials { .. }
 		| Command::Reconnect
 		| Command::Probe { .. }
+		| Command::NetworkChanged
+		| Command::FlushOfflineQueue
 		| Command::OnlineChanged(_)
 		| Command::FocusChanged(_) => None,
 	}
@@ -2298,6 +3228,7 @@ fn mutation_frame(inner: &Inner, id: u32) -> Option<ClientFrame> {
 	let mut mutations = inner.mutations();
 	let mutation = mutations.get_mut(&id).filter(|mutation| !mutation.sent)?;
 	mutation.sent = true;
+	mutation.attempted = true;
 	Some(ClientFrame::Mutate {
 		request: id,
 		name: mutation.name.clone(),
@@ -2344,11 +3275,16 @@ fn stream_frame(inner: &Inner, id: u32) -> Option<ClientFrame> {
 
 	stream.counts.taken.store(0, Ordering::Relaxed);
 	let held = stream.counts.buffered.load(Ordering::Relaxed);
+	let effective_window = stream
+		.counts
+		.window
+		.load(Ordering::Relaxed)
+		.max(stream.window);
 	Some(ClientFrame::Stream {
 		stream: id,
 		name: stream.name.clone(),
 		args,
-		credits: stream.window.saturating_sub(held).max(1),
+		credits: effective_window.saturating_sub(held).max(1),
 	})
 }
 
@@ -2357,16 +3293,31 @@ fn stream_frame(inner: &Inner, id: u32) -> Option<ClientFrame> {
 	allow(dead_code, reason = "unit tests drive dispatch directly")
 )]
 fn dispatch(inner: &Inner, text: &str) {
-	if let DispatchEvent::Reconnect { .. } = dispatch_inner(inner, text) {
-		let _ = inner.commands.unbounded_send(Command::Reconnect);
+	match dispatch_inner(inner, text) {
+		DispatchEvent::Reconnect { .. } => {
+			let _ = inner.commands.unbounded_send(Command::Reconnect);
+		}
+		DispatchEvent::RefreshCredentials { refused } => {
+			let _ = inner
+				.commands
+				.unbounded_send(Command::RefreshCredentials { refused });
+		}
+		DispatchEvent::Welcome { .. } | DispatchEvent::Other => {}
 	}
 }
 
+#[cfg_attr(
+	not(test),
+	allow(dead_code, reason = "unit tests drive dispatch directly")
+)]
 fn dispatch_inner(inner: &Inner, text: &str) -> DispatchEvent {
 	let Ok(frame) = serde_json::from_str::<ServerFrame>(text) else {
 		return DispatchEvent::Other;
 	};
+	dispatch_frame(inner, frame)
+}
 
+fn dispatch_frame(inner: &Inner, frame: ServerFrame) -> DispatchEvent {
 	match frame {
 		ServerFrame::Transition(transition) => apply_transition(inner, transition),
 		ServerFrame::Done {
@@ -2385,11 +3336,8 @@ fn dispatch_inner(inner: &Inner, text: &str) -> DispatchEvent {
 						});
 			}
 
-			refuse(inner, refused);
 			if refused || expiring {
-				let _ = inner
-					.commands
-					.unbounded_send(Command::RefreshCredentials { refused });
+				return DispatchEvent::RefreshCredentials { refused };
 			}
 		}
 		ServerFrame::Reconnect { after_ms } => {
@@ -2610,11 +3558,16 @@ fn collect_resubscribe(inner: &Inner, epoch: u64, out: &mut Vec<ClientFrame>) {
 }
 
 /// Collects every waiting mutation, and every action not yet sent, in the
-/// order they were dispatched.
+/// order they were dispatched, dropping any call whose [`OfflinePrecondition`]
+/// returns `false`.
 async fn collect_resend_calls(inner: &Inner, out: &mut Vec<ClientFrame>) {
 	let queue: Vec<u32> = inner.queue().iter().copied().collect();
 
 	for id in queue {
+		if !inner.check_precondition(id) {
+			continue;
+		}
+
 		let frame = match mutation_frame(inner, id) {
 			Some(frame) => Some(frame),
 			None => action_frame(inner, id).await,
@@ -2651,14 +3604,19 @@ fn collect_rejoin(inner: &Inner, out: &mut Vec<ClientFrame>) {
 	);
 }
 
-/// Stamps an authorization header: a record of who queued a call, which
-/// never holds the credential itself. A stamp only has to agree with itself
-/// on this device, so the standard hasher's guarantees are enough: a
-/// changed stamp at worst drops what is queued.
+/// Stamps an authorization header using deterministic 64-bit FNV-1a so
+/// persisted offline queues keep matching the same identity across process
+/// restarts, targets, and toolchain upgrades without storing the credential.
 fn header_stamp(header: &str) -> String {
-	let mut hasher = std::collections::hash_map::DefaultHasher::new();
-	std::hash::Hash::hash(&header, &mut hasher);
-	format!("{:016x}", std::hash::Hasher::finish(&hasher))
+	const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+	const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+	let mut hash = FNV_OFFSET_BASIS;
+	for byte in header.as_bytes() {
+		hash ^= u64::from(*byte);
+		hash = hash.wrapping_mul(FNV_PRIME);
+	}
+	format!("{hash:016x}")
 }
 
 /// Stamps whoever the credentials hold now, and leaves the header where the
@@ -2691,8 +3649,10 @@ fn restamp_calls(inner: &Inner, stamp: Option<&String>) {
 	for id in queue {
 		if let Some(mutation) = mutations.get_mut(&id) {
 			mutation.as_identity = stamp.cloned();
+			mutation.estimated_bytes = mutation_bytes(mutation);
 		} else if let Some(action) = actions.get_mut(&id) {
 			action.as_identity = stamp.cloned();
+			action.estimated_bytes = action_bytes(action);
 		}
 	}
 }
@@ -2761,6 +3721,49 @@ fn ensure_browser_executor() {
 #[cfg(not(all(feature = "web", not(feature = "guest"), target_arch = "wasm32")))]
 fn ensure_browser_executor() {}
 
+/// Bridges the native host's `network` plugin into `OnlineManager` (online
+/// hint and metered flag) and triggers [`notify_network_change`] whenever the
+/// active transport, connection type, or metered flag changes while remaining
+/// online (such as Wi-Fi <-> Cellular roaming where `set_online(true)` would
+/// otherwise be a no-op).
+#[cfg(all(feature = "guest", target_arch = "wasm32"))]
+fn install_native_network_listener() {
+	static INSTALLED: AtomicBool = AtomicBool::new(false);
+	if INSTALLED.swap(true, Ordering::SeqCst) {
+		return;
+	}
+
+	Executor::spawn_local(async {
+		let mut previous: Option<(
+			bool,
+			bool,
+			leptoskit_plugin_network::Connection,
+			leptoskit_plugin_network::Transports,
+		)> = None;
+		let _ = leptoskit_plugin_network::guest::subscribe_default(move |snapshot| {
+			let online = snapshot.is_online_hint();
+			let metered = snapshot.is_metered();
+			let current = (online, metered, snapshot.connection, snapshot.transports);
+			OnlineManager::set_online(online);
+			OnlineManager::set_metered(metered);
+			if let Some((was_online, was_metered, was_connection, was_transports)) = previous
+				&& was_online
+				&& online && (was_metered != metered
+				|| was_connection != snapshot.connection
+				|| was_transports != snapshot.transports)
+			{
+				notify_network_change();
+			}
+			previous = Some(current);
+			true
+		})
+		.await;
+	});
+}
+
+#[cfg(not(all(feature = "guest", target_arch = "wasm32")))]
+fn install_native_network_listener() {}
+
 /// Starts the app's live client from the configuration
 /// [`configure`](super::configure) was given. Does nothing when it is
 /// already running, or when this platform has no socket.
@@ -2772,6 +3775,27 @@ pub(crate) fn install(config: &ClientConfig) {
 	}
 
 	if let Some(transport) = transport(config, None) {
+		let _ = CLIENT.set(LiveClient::new(config, transport));
+	}
+}
+
+/// Starts the app's live client over ranked multi-route failover endpoints.
+/// Does nothing when a live client is already running or on non-socket targets.
+pub(crate) fn install_routes(
+	config: &ClientConfig,
+	routes: Vec<super::routes::RouteEndpoint>,
+	policy: super::routes::RoutePolicy,
+	preflight: Arc<dyn super::routes::RoutePreflight>,
+	active_origin: Arc<RwLock<Option<String>>>,
+) {
+	ensure_browser_executor();
+
+	if CLIENT.get().is_some() {
+		return;
+	}
+
+	if let Some(transport) = multi_route_transport(config, routes, policy, preflight, active_origin)
+	{
 		let _ = CLIENT.set(LiveClient::new(config, transport));
 	}
 }
@@ -2840,8 +3864,10 @@ pub(crate) fn install_client(client: LiveClient) -> bool {
 /// their next calls and connections ask the app for the new person's, or
 /// go anonymously after a sign-out.
 pub fn reauthenticate() {
-	// A service's token names whoever was signed in: ask for a new one.
+	// A service's token names whoever was signed in: ask for a new one, and
+	// drop cached conditional-GET responses from the previous identity.
 	super::services::forget_identities();
+	super::protocol::invalidate_http_cache();
 
 	if let Some(live) = CLIENT.get() {
 		live.reauthenticate();
@@ -2850,6 +3876,29 @@ pub fn reauthenticate() {
 	if let Some(clients) = lock(&SERVICE_CLIENTS).as_ref() {
 		for live in clients.values() {
 			live.reauthenticate();
+		}
+	}
+}
+
+/// Wakes reconnection (when backing off or offline) or immediately drains any
+/// unsent queued calls on the app's live client.
+pub fn flush_offline_queue() {
+	if let Some(live) = CLIENT.get() {
+		live.flush_offline_queue();
+	}
+}
+
+/// Notifies the app's live client (and any active service clients) that the
+/// host's network path changed — for example when [`super::EgressIpTracker`]
+/// detects a local egress IP switch.
+pub fn notify_network_change() {
+	if let Some(live) = CLIENT.get() {
+		live.notify_network_change();
+	}
+
+	if let Some(clients) = lock(&SERVICE_CLIENTS).as_ref() {
+		for live in clients.values() {
+			live.notify_network_change();
 		}
 	}
 }
@@ -2943,6 +3992,57 @@ fn transport(config: &ClientConfig, service: Option<&str>) -> Option<Arc<dyn Tra
 	all(feature = "guest", target_arch = "wasm32", target_os = "unknown"),
 )))]
 fn transport(_config: &ClientConfig, _service: Option<&str>) -> Option<Arc<dyn Transport>> {
+	None
+}
+
+#[cfg(any(
+	all(
+		feature = "web",
+		not(feature = "guest"),
+		target_arch = "wasm32",
+		target_os = "unknown"
+	),
+	all(feature = "guest", target_arch = "wasm32", target_os = "unknown"),
+))]
+fn multi_route_transport(
+	config: &ClientConfig,
+	routes: Vec<super::routes::RouteEndpoint>,
+	policy: super::routes::RoutePolicy,
+	preflight: Arc<dyn super::routes::RoutePreflight>,
+	active_origin: Arc<RwLock<Option<String>>>,
+) -> Option<Arc<dyn Transport>> {
+	if routes.is_empty() {
+		return transport(config, None);
+	}
+	let live_path = config.live_path.clone();
+	let dialer: super::routes::RouteDialFn = Arc::new(move |endpoint| {
+		let socket = Socket {
+			url: socket_url(&endpoint.origin, &live_path),
+		};
+		socket.connect()
+	});
+	Some(Arc::new(
+		super::routes::MultiRouteTransport::new(routes, policy, preflight, dialer)
+			.with_active_origin(active_origin),
+	))
+}
+
+#[cfg(not(any(
+	all(
+		feature = "web",
+		not(feature = "guest"),
+		target_arch = "wasm32",
+		target_os = "unknown"
+	),
+	all(feature = "guest", target_arch = "wasm32", target_os = "unknown"),
+)))]
+fn multi_route_transport(
+	_config: &ClientConfig,
+	_routes: Vec<super::routes::RouteEndpoint>,
+	_policy: super::routes::RoutePolicy,
+	_preflight: Arc<dyn super::routes::RoutePreflight>,
+	_active_origin: Arc<RwLock<Option<String>>>,
+) -> Option<Arc<dyn Transport>> {
 	None
 }
 
@@ -3105,32 +4205,38 @@ async fn connect(url: &str) -> Result<Box<dyn Connection>, String> {
 		leptoskit_plugin_websocket::Config::new([origin]).map_err(|error| error.to_string())?;
 	let client =
 		leptoskit_plugin_websocket::Client::new(config).map_err(|error| error.to_string())?;
-	let connection = send_wrapper::SendWrapper::new(async move {
-		client
-			.connect(url, &[SUBPROTOCOL.to_owned()])
+	let (connection, wire) = send_wrapper::SendWrapper::new(async move {
+		let connection = client
+			.connect(url, &[WIRE_SUBPROTOCOL.to_owned(), SUBPROTOCOL.to_owned()])
 			.await
-			.map_err(|error| error.to_string())
+			.map_err(|error| error.to_string())?;
+		let wire = connection.protocol() == Some(WIRE_SUBPROTOCOL);
+		Ok::<_, String>((connection, wire))
 	})
 	.await?;
-	Ok(Box::new(BrowserConnection(Arc::new(
-		send_wrapper::SendWrapper::new(connection),
-	))))
+	Ok(Box::new(BrowserConnection {
+		connection: Arc::new(send_wrapper::SendWrapper::new(connection)),
+		wire,
+	}))
 }
 
 #[cfg(all(feature = "guest", target_arch = "wasm32", target_os = "unknown"))]
 async fn connect(url: &str) -> Result<Box<dyn Connection>, String> {
 	let client = leptoskit_plugin_websocket::guest::WebSocketClient::connect()
 		.map_err(|error| error.to_string())?;
-	let connection = send_wrapper::SendWrapper::new(async move {
-		client
-			.open(url, &[SUBPROTOCOL.to_owned()])
+	let (connection, wire) = send_wrapper::SendWrapper::new(async move {
+		let connection = client
+			.open(url, &[WIRE_SUBPROTOCOL.to_owned(), SUBPROTOCOL.to_owned()])
 			.await
-			.map_err(|error| error.to_string())
+			.map_err(|error| error.to_string())?;
+		let wire = connection.protocol().await.ok().flatten().as_deref() == Some(WIRE_SUBPROTOCOL);
+		Ok::<_, String>((connection, wire))
 	})
 	.await?;
-	Ok(Box::new(GuestConnection(Arc::new(
-		send_wrapper::SendWrapper::new(connection),
-	))))
+	Ok(Box::new(GuestConnection {
+		connection: Arc::new(send_wrapper::SendWrapper::new(connection)),
+		wire,
+	}))
 }
 
 #[cfg(all(
@@ -3139,7 +4245,10 @@ async fn connect(url: &str) -> Result<Box<dyn Connection>, String> {
 	target_arch = "wasm32",
 	target_os = "unknown"
 ))]
-struct BrowserConnection(Arc<send_wrapper::SendWrapper<leptoskit_plugin_websocket::Connection>>);
+struct BrowserConnection {
+	connection: Arc<send_wrapper::SendWrapper<leptoskit_plugin_websocket::Connection>>,
+	wire: bool,
+}
 
 #[cfg(all(
 	feature = "web",
@@ -3148,8 +4257,12 @@ struct BrowserConnection(Arc<send_wrapper::SendWrapper<leptoskit_plugin_websocke
 	target_os = "unknown"
 ))]
 impl Connection for BrowserConnection {
+	fn is_wire(&self) -> bool {
+		self.wire
+	}
+
 	fn send(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
-		let connection = Arc::clone(&self.0);
+		let connection = Arc::clone(&self.connection);
 		Box::pin(send_wrapper::SendWrapper::new(async move {
 			connection
 				.send(leptoskit_plugin_websocket::Message::Text(text))
@@ -3158,8 +4271,18 @@ impl Connection for BrowserConnection {
 		}))
 	}
 
+	fn send_binary(&self, bytes: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+		let connection = Arc::clone(&self.connection);
+		Box::pin(send_wrapper::SendWrapper::new(async move {
+			connection
+				.send(leptoskit_plugin_websocket::Message::Binary(bytes))
+				.await
+				.map_err(|error| error.to_string())
+		}))
+	}
+
 	fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
-		let connection = Arc::clone(&self.0);
+		let connection = Arc::clone(&self.connection);
 		Box::pin(send_wrapper::SendWrapper::new(async move {
 			loop {
 				let message = connection
@@ -3174,17 +4297,41 @@ impl Connection for BrowserConnection {
 			}
 		}))
 	}
+
+	fn next_message(&self) -> BoxFuture<'static, Result<Option<WireMessage>, String>> {
+		let connection = Arc::clone(&self.connection);
+		Box::pin(send_wrapper::SendWrapper::new(async move {
+			let message = connection
+				.receive()
+				.await
+				.map_err(|error| error.to_string())?;
+			Ok(match message {
+				Some(leptoskit_plugin_websocket::Message::Text(text)) => {
+					Some(WireMessage::Text(text))
+				}
+				Some(leptoskit_plugin_websocket::Message::Binary(bytes)) => {
+					Some(WireMessage::Binary(bytes))
+				}
+				None => None,
+			})
+		}))
+	}
 }
 
 #[cfg(all(feature = "guest", target_arch = "wasm32", target_os = "unknown"))]
-struct GuestConnection(
-	Arc<send_wrapper::SendWrapper<leptoskit_plugin_websocket::guest::GuestConnection>>,
-);
+struct GuestConnection {
+	connection: Arc<send_wrapper::SendWrapper<leptoskit_plugin_websocket::guest::GuestConnection>>,
+	wire: bool,
+}
 
 #[cfg(all(feature = "guest", target_arch = "wasm32", target_os = "unknown"))]
 impl Connection for GuestConnection {
+	fn is_wire(&self) -> bool {
+		self.wire
+	}
+
 	fn send(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
-		let connection = Arc::clone(&self.0);
+		let connection = Arc::clone(&self.connection);
 		Box::pin(send_wrapper::SendWrapper::new(async move {
 			connection
 				.send(leptoskit_plugin_websocket::Message::Text(text))
@@ -3193,8 +4340,18 @@ impl Connection for GuestConnection {
 		}))
 	}
 
+	fn send_binary(&self, bytes: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+		let connection = Arc::clone(&self.connection);
+		Box::pin(send_wrapper::SendWrapper::new(async move {
+			connection
+				.send(leptoskit_plugin_websocket::Message::Binary(bytes))
+				.await
+				.map_err(|error| error.to_string())
+		}))
+	}
+
 	fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
-		let connection = Arc::clone(&self.0);
+		let connection = Arc::clone(&self.connection);
 		Box::pin(send_wrapper::SendWrapper::new(async move {
 			loop {
 				match connection
@@ -3207,6 +4364,25 @@ impl Connection for GuestConnection {
 					None => return Ok(None),
 				}
 			}
+		}))
+	}
+
+	fn next_message(&self) -> BoxFuture<'static, Result<Option<WireMessage>, String>> {
+		let connection = Arc::clone(&self.connection);
+		Box::pin(send_wrapper::SendWrapper::new(async move {
+			let message = connection
+				.receive()
+				.await
+				.map_err(|error| error.to_string())?;
+			Ok(match message {
+				Some(leptoskit_plugin_websocket::Message::Text(text)) => {
+					Some(WireMessage::Text(text))
+				}
+				Some(leptoskit_plugin_websocket::Message::Binary(bytes)) => {
+					Some(WireMessage::Binary(bytes))
+				}
+				None => None,
+			})
 		}))
 	}
 }
@@ -3656,7 +4832,7 @@ where
 	Q: Operation,
 	Q::Output: Clone,
 {
-	QueryScope::new(|args: Args<Q>| fetch_live_or_http(args.into_inner()))
+	QueryScope::new(fetch_live_or_http)
 		.with_name(&super::scope_name(Q::SERVICE, Q::NAME))
 		.with_final_errors(super::turned_down)
 		.with_stale_time(StaleTime::Static)
@@ -3667,24 +4843,23 @@ where
 /// Fetches a live query over the already-open live subscription when possible,
 /// avoiding a duplicate HTTP round-trip on cold opens, and falls back to the
 /// ordinary HTTP/in-process client while connecting or offline.
-fn fetch_live_or_http<Q>(op: Q) -> BoxFuture<'static, Result<Q::Output, FnError>>
+fn fetch_live_or_http<Q>(args: Args<Q>) -> BoxFuture<'static, Result<Q::Output, FnError>>
 where
 	Q: Operation,
+	Q::Output: Clone,
 {
 	if let Some(live) = client_for(Q::SERVICE)
 		&& live.status().is_live()
 	{
-		let arguments = match serde_json::to_value(&op) {
-			Ok(arguments) => arguments,
-			Err(error) => {
-				return Box::pin(std::future::ready(Err(FnError::Invalid(format!(
-					"the arguments aren't JSON: {error}"
-				)))));
-			}
-		};
 		let work = async move {
-			let value = live.await_shared_initial(Q::NAME, arguments).await?;
-			serde_json::from_value(value)
+			let canonical = args.as_json().to_owned();
+			let shared = live
+				.await_shared_initial_keyed(Q::NAME, canonical, move || {
+					serde_json::to_value(args.get())
+				})
+				.await?;
+			shared
+				.decode::<Q::Output>()
 				.map_err(|error| FnError::Decode(format!("the result of `{}`: {error}", Q::NAME)))
 		};
 
@@ -3695,7 +4870,7 @@ where
 		return Box::pin(work);
 	}
 
-	Box::pin(super::call(op))
+	Box::pin(super::call(args.into_inner()))
 }
 
 /// A live query: the same cached query [`use_rpc_query`] returns, kept
@@ -3732,21 +4907,26 @@ where
 		let Some(live) = client_for(Q::SERVICE) else {
 			return;
 		};
-		let Ok(value) = serde_json::to_value(key.get()) else {
-			return;
-		};
+		let canonical = key.as_json().to_owned();
+		let args_key = key.clone();
 		let cache = effect_cache.clone();
 		let scope = effect_scope.clone();
-		subscribe_shared_in_owner(live, Q::NAME, value, move |update| match update {
-			SharedUpdate::Value(value) => {
-				if let Ok(output) = serde_json::from_value(value) {
-					cache.set_query_data(&scope, key.clone(), output);
+		subscribe_shared_in_owner(
+			live,
+			Q::NAME,
+			canonical,
+			move || serde_json::to_value(args_key.get()).ok(),
+			move |update| match update {
+				SharedUpdate::Value(shared) => {
+					if let Ok(output) = shared.decode::<Q::Output>() {
+						cache.set_query_data(&scope, key.clone(), output);
+					}
 				}
-			}
-			SharedUpdate::Err(error) => {
-				cache.set_query_error(&scope, key.clone(), fn_error(error));
-			}
-		});
+				SharedUpdate::Err(error) => {
+					cache.set_query_error(&scope, key.clone(), fn_error(error));
+				}
+			},
+		);
 	});
 
 	use_query(scope, move || key.get())
@@ -3758,10 +4938,14 @@ where
 fn subscribe_shared_in_owner(
 	live: &LiveClient,
 	query: &'static str,
-	args: Value,
+	canonical: String,
+	make_args: impl FnOnce() -> Option<Value>,
 	apply: impl Fn(SharedUpdate) + 'static,
 ) {
-	let (guard, mut updates) = live.subscribe_shared(query, args);
+	let Some((guard, mut updates)) = live.subscribe_shared_with_key(query, canonical, make_args)
+	else {
+		return;
+	};
 	let (abort, registration) = AbortHandle::new_pair();
 	on_cleanup(move || {
 		abort.abort();
@@ -4169,9 +5353,7 @@ mod tests {
 
 				assert!(matches!(
 					socket.next_sent().await,
-					ClientFrame::Hello {
-						resume: Some(Resume { version: 0, .. })
-					}
+					ClientFrame::Hello { resume: None }
 				));
 
 				let (id, mut updates) = client.subscribe("messages", json!({ "limit": 2 }));
@@ -4784,14 +5966,11 @@ mod tests {
 						.is_err()
 				);
 				assert_eq!(client.status().queued, 0);
-				let ClientFrame::Hello {
-					resume: Some(resume),
-				} = socket.next_sent().await
-				else {
+				let ClientFrame::Hello { resume } = socket.next_sent().await else {
 					panic!("a fresh handshake");
 				};
 				assert!(
-					resume.queries.is_empty(),
+					resume.is_none_or(|resume| resume.queries.is_empty()),
 					"old private values must not resume under another identity"
 				);
 			})
@@ -4885,6 +6064,7 @@ mod tests {
 	struct FaultState {
 		connects: Vec<tokio::time::Instant>,
 		connect_delay: Duration,
+		fail_connects: bool,
 		handles: Vec<FaultConnHandle>,
 		connect_notify: Arc<Notify>,
 	}
@@ -4968,6 +6148,10 @@ mod tests {
 			self.state.lock().unwrap().connect_delay = delay;
 		}
 
+		fn fail_connects(&self, fail: bool) {
+			self.state.lock().unwrap().fail_connects = fail;
+		}
+
 		fn connect_times(&self) -> Vec<tokio::time::Instant> {
 			self.state.lock().unwrap().connects.clone()
 		}
@@ -4994,9 +6178,15 @@ mod tests {
 		fn connect(&self) -> BoxFuture<'static, Result<Box<dyn Connection>, String>> {
 			let state = Arc::clone(&self.state);
 			Box::pin(async move {
-				let delay = state.lock().unwrap().connect_delay;
+				let (delay, fail) = {
+					let guard = state.lock().unwrap();
+					(guard.connect_delay, guard.fail_connects)
+				};
 				if !delay.is_zero() {
 					tokio::time::sleep(delay).await;
+				}
+				if fail {
+					return Err("simulated offline".to_owned());
 				}
 				let (sent_tx, sent_rx) = tokio::sync::mpsc::unbounded_channel();
 				let (incoming_tx, incoming_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -5335,7 +6525,9 @@ mod tests {
 					err: None,
 					version: 1,
 				});
-				let expected_v1 = SharedUpdate::Value(json!([{ "id": "a", "body": "one" }]));
+				let expected_v1 = SharedUpdate::Value(Arc::new(SharedValue::new(Arc::new(
+					json!([{ "id": "a", "body": "one" }]),
+				))));
 				assert_eq!(rx_a.next().await, Some(expected_v1.clone()));
 				assert_eq!(rx_b.next().await, Some(expected_v1));
 
@@ -5356,7 +6548,9 @@ mod tests {
 						}),
 					}],
 				}));
-				let expected_v2 = SharedUpdate::Value(json!([{ "id": "a", "body": "two" }]));
+				let expected_v2 = SharedUpdate::Value(Arc::new(SharedValue::new(Arc::new(
+					json!([{ "id": "a", "body": "two" }]),
+				))));
 				assert_eq!(rx_a.next().await, Some(expected_v2.clone()));
 				assert_eq!(rx_b.next().await, Some(expected_v2.clone()));
 
@@ -5414,13 +6608,10 @@ mod tests {
 				let client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
 
 				let conn0 = transport.wait_connection(0).await;
-				let ClientFrame::Hello {
-					resume: Some(first_resume),
-				} = conn0.next_sent().await
-				else {
-					panic!("expected initial Hello");
-				};
-				assert_eq!(first_resume.epoch, None);
+				assert!(
+					matches!(conn0.next_sent().await, ClientFrame::Hello { resume: None }),
+					"fresh Hello must omit redundant empty resume"
+				);
 
 				conn0.server_says(&welcome(30, Some("epoch-42")));
 				let (id, mut updates) = client.subscribe("notes", json!({}));
@@ -5443,6 +6634,1177 @@ mod tests {
 					panic!("expected resume Hello");
 				};
 				assert_eq!(second_resume.epoch.as_deref(), Some("epoch-42"));
+			})
+			.await;
+	}
+
+	#[test]
+	fn bdp_adaptive_stream_window_grows_with_rtt_and_shrinks_under_backpressure() {
+		let rtt = Arc::new(AtomicU64::new(0));
+		// Small explicit window (< 16) stays exact and non-adaptive.
+		let fixed = StreamCounts::new(4, Arc::clone(&rtt));
+		fixed.buffered.store(4, Ordering::Relaxed);
+		assert_eq!(fixed.on_item_taken(), 0);
+		assert_eq!(fixed.on_item_taken(), 2);
+		assert_eq!(fixed.window.load(Ordering::Relaxed), 4);
+
+		// Adaptive window (>= 16) grows with RTT when consumer drains fast.
+		rtt.store(200, Ordering::Relaxed);
+		let counts = StreamCounts::new(64, Arc::clone(&rtt));
+		counts.buffered.store(32, Ordering::Relaxed);
+		let mut grant = 0;
+		for _ in 0..32 {
+			grant = counts.on_item_taken();
+		}
+		assert!(
+			grant > 32,
+			"expected credit grant to grow window, got {grant}"
+		);
+		let grown = counts.window.load(Ordering::Relaxed);
+		assert_eq!(grown, 128, "smooth 2x growth per window cycle");
+
+		// Heavy backpressure (buffered >= 75% of window) shrinks window back down.
+		counts.buffered.store(grown + 64, Ordering::Relaxed);
+		let mut shrunk_grant = 0;
+		for _ in 0..64 {
+			shrunk_grant = counts.on_item_taken();
+		}
+		assert!(
+			counts.window.load(Ordering::Relaxed) < grown,
+			"expected window to shrink under backpressure"
+		);
+		assert!(shrunk_grant < 64);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn chunked_frames_reset_liveness_timer_on_each_arriving_part() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+
+				let conn0 = transport.wait_connection(0).await;
+				let _ = conn0.next_sent().await; // Hello
+				// Short 10s heartbeat so we can verify intermediate chunks keep the socket alive.
+				conn0.server_says(&welcome(10, None));
+				let (id, mut updates) = client.subscribe("big_doc", json!({}));
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Sub { .. }));
+
+				// Split a Done frame into 4 text chunks delivered 6s apart (total 18s > 10s heartbeat + 10s ping timeout if silent!).
+				let payload = serde_json::to_string(&ServerFrame::Done {
+					request: id,
+					ok: Some(json!({ "text": "a".repeat(200) })),
+					err: None,
+					version: 1,
+				})
+				.unwrap();
+				let chunks = crate::live::chunk_text_frame(1, &payload, 64);
+				assert!(chunks.len() >= 3);
+
+				for (idx, chunk) in chunks.iter().enumerate() {
+					tokio::time::advance(Duration::from_secs(6)).await;
+					tokio::task::yield_now().await;
+					let _ = conn0.incoming_tx.send(Some(chunk.clone()));
+					tokio::task::yield_now().await;
+					if idx + 1 < chunks.len() {
+						assert_eq!(
+							transport.connect_count(),
+							1,
+							"intermediate chunk {idx} must refresh liveness without dropping connection"
+						);
+					}
+				}
+
+				let first = tokio::time::timeout(Duration::from_secs(1), updates.next())
+					.await
+					.expect("reassembled chunked Done arrives")
+					.expect("subscription yields value");
+				assert!(matches!(first, Update::Ok(_)));
+				assert_eq!(transport.connect_count(), 1);
+			})
+			.await;
+	}
+
+	#[derive(Clone, Default)]
+	struct FailingRefresh;
+
+	impl Credentials for FailingRefresh {
+		fn authorization(&self) -> BoxFuture<'_, Result<Option<String>, FnError>> {
+			Box::pin(std::future::ready(Ok(Some("Bearer expired".to_owned()))))
+		}
+
+		fn refused(&self, _sent: Option<String>) -> BoxFuture<'_, Result<bool, FnError>> {
+			Box::pin(std::future::ready(Ok(false)))
+		}
+	}
+
+	#[test]
+	fn header_stamp_is_deterministic_fnv1a() {
+		let stamp = header_stamp("Bearer test-token-123");
+		assert_eq!(stamp.len(), 16);
+		assert_eq!(stamp, header_stamp("Bearer test-token-123"));
+		assert_ne!(stamp, header_stamp("Bearer test-token-456"));
+		assert!(!stamp.contains("Bearer"));
+		// Exact 64-bit FNV-1a of empty string is the offset basis.
+		assert_eq!(header_stamp(""), "cbf29ce484222325");
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn refused_credentials_preserve_and_replay_offline_queue_when_renewed() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let queue = crate::client::MemoryQueue::new();
+				let credentials = Refreshing::default();
+				let client = LiveClient::new(
+					&ClientConfig::new()
+						.credentials(credentials)
+						.offline_store(queue.clone()),
+					Arc::new(transport.clone()),
+				);
+
+				let conn0 = transport.wait_connection(0).await;
+				assert!(matches!(
+					conn0.next_sent().await,
+					ClientFrame::Auth { token } if token == "old"
+				));
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Hello { .. }));
+
+				let answer = tokio::task::spawn_local(client.mutate(
+					"post_message",
+					json!({ "body": "offline-draft" }),
+					Some("k-renew".to_owned()),
+				));
+				assert!(matches!(
+					conn0.next_sent().await,
+					ClientFrame::Mutate { name, .. } if name == "post_message"
+				));
+
+				// Server refuses the expired token and immediately closes the
+				// socket, matching `session.rs::refuse_identity`.
+				conn0.server_says(&ServerFrame::AuthStatus {
+					refused: true,
+					expiring: false,
+				});
+				conn0.close();
+
+				// Advance past the initial reconnect backoff so the refreshed
+				// connection opens.
+				tokio::time::advance(Duration::from_millis(600)).await;
+				let conn1 = transport.wait_connection(1).await;
+				assert!(matches!(
+					conn1.next_sent().await,
+					ClientFrame::Auth { token } if token == "new"
+				));
+				assert!(matches!(conn1.next_sent().await, ClientFrame::Hello { .. }));
+				let ClientFrame::Mutate {
+					request, name, key, ..
+				} = conn1.next_sent().await
+				else {
+					panic!("expected queued mutation to replay under renewed token");
+				};
+				assert_eq!(name, "post_message");
+				assert_eq!(key.as_deref(), Some("k-renew"));
+
+				// Persisted queue kept the mutation restamped to the new token.
+				assert_eq!(queue.calls().len(), 1);
+				assert_eq!(
+					queue.calls()[0].as_identity.as_deref(),
+					Some(header_stamp("Bearer new").as_str())
+				);
+				assert!(queue.calls()[0].attempted);
+
+				conn1.server_says(&ServerFrame::Done {
+					request,
+					ok: Some(json!({ "saved": true })),
+					err: None,
+					version: 0,
+				});
+				let outcome = tokio::time::timeout(Duration::from_secs(2), answer)
+					.await
+					.expect("renewed mutation resolves")
+					.unwrap()
+					.expect("renewed mutation succeeds");
+				assert_eq!(outcome, json!({ "saved": true }));
+				assert_eq!(client.status().queued, 0);
+			})
+			.await;
+	}
+
+	#[tokio::test]
+	async fn refused_credentials_drop_offline_queue_when_renewal_fails() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let socket = Memory::default();
+				let queue = crate::client::MemoryQueue::new();
+				let client = LiveClient::new(
+					&ClientConfig::new()
+						.credentials(FailingRefresh)
+						.offline_store(queue.clone()),
+					Arc::new(socket.clone()),
+				);
+
+				let _ = socket.next_sent().await; // Auth
+				let _ = socket.next_sent().await; // Hello
+
+				let answer = tokio::task::spawn_local(client.mutate(
+					"post_message",
+					json!({ "body": "denied" }),
+					Some("k-denied".to_owned()),
+				));
+				assert!(matches!(
+					socket.next_sent().await,
+					ClientFrame::Mutate { .. }
+				));
+
+				socket.server_says(&ServerFrame::AuthStatus {
+					refused: true,
+					expiring: false,
+				});
+
+				let error = tokio::time::timeout(Duration::from_secs(2), answer)
+					.await
+					.expect("failed renewal resolves caller")
+					.unwrap()
+					.unwrap_err();
+				assert!(
+					matches!(&error, FnError::Server(message) if message.contains("sign in again")),
+					"{error:?}"
+				);
+				assert_eq!(client.status().queued, 0);
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn offline_precondition_skips_stale_mutation_and_replays_fresh_one() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				transport.fail_connects(true);
+				let queue = crate::client::MemoryQueue::new();
+				let client = LiveClient::new(
+					&ClientConfig::new().offline_store(queue.clone()),
+					Arc::new(transport.clone()),
+				);
+				client.set_offline_precondition(|call: &QueuedCall| {
+					call.seen_state.as_deref() != Some("rev-stale")
+				});
+
+				let stale = tokio::task::spawn_local(client.mutate_with_seen_state(
+					"edit_doc",
+					json!({ "title": "old" }),
+					Some("k-stale".to_owned()),
+					Some("rev-stale".to_owned()),
+				));
+				let fresh = tokio::task::spawn_local(client.mutate_with_seen_state(
+					"edit_doc",
+					json!({ "title": "new" }),
+					Some("k-fresh".to_owned()),
+					Some("rev-current".to_owned()),
+				));
+
+				// Bring the connection up and flush immediately.
+				transport.fail_connects(false);
+				client.flush_offline_queue();
+
+				let conn0 = transport.wait_connection(0).await;
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Hello { .. }));
+
+				// Only the fresh mutation should be transmitted.
+				let ClientFrame::Mutate {
+					request, args, key, ..
+				} = conn0.next_sent().await
+				else {
+					panic!("expected only the fresh mutation");
+				};
+				assert_eq!(args, json!({ "title": "new" }));
+				assert_eq!(key.as_deref(), Some("k-fresh"));
+
+				// The stale mutation fails with 409 offline_precondition_failed.
+				let stale_err = tokio::time::timeout(Duration::from_secs(2), stale)
+					.await
+					.expect("stale mutation settles")
+					.unwrap()
+					.unwrap_err();
+				assert!(
+					matches!(
+						&stale_err,
+						FnError::Refused { status: 409, code, .. }
+							if code == "offline_precondition_failed"
+					),
+					"{stale_err:?}"
+				);
+
+				conn0.server_says(&ServerFrame::Done {
+					request,
+					ok: Some(json!({ "ok": true })),
+					err: None,
+					version: 0,
+				});
+				let fresh_ok = tokio::time::timeout(Duration::from_secs(2), fresh)
+					.await
+					.expect("fresh mutation settles")
+					.unwrap()
+					.expect("fresh mutation succeeds");
+				assert_eq!(fresh_ok, json!({ "ok": true }));
+			})
+			.await;
+	}
+
+	#[tokio::test]
+	async fn offline_queue_evicts_oldest_call_when_over_call_limit() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				transport.fail_connects(true);
+				let queue = crate::client::MemoryQueue::new();
+				let client = LiveClient::new(
+					&ClientConfig::new().offline_store(queue),
+					Arc::new(transport),
+				);
+
+				let first = tokio::task::spawn_local(client.mutate(
+					"write_item",
+					json!({ "i": 0 }),
+					Some("k-0".to_owned()),
+				));
+				for index in 1..=MAX_OFFLINE_QUEUE_CALLS {
+					let _pending = client.mutate(
+						"write_item",
+						json!({ "i": index }),
+						Some(format!("k-{index}")),
+					);
+				}
+
+				assert_eq!(client.status().queued, MAX_OFFLINE_QUEUE_CALLS);
+				let evicted_err = tokio::time::timeout(Duration::from_secs(2), first)
+					.await
+					.expect("evicted oldest caller settles immediately")
+					.unwrap()
+					.unwrap_err();
+				assert!(
+					matches!(
+						&evicted_err,
+						FnError::Refused { status: 507, code, .. } if code == "offline_queue_full"
+					),
+					"{evicted_err:?}"
+				);
+			})
+			.await;
+	}
+
+	#[derive(Clone, Default)]
+	struct ScriptedPreflight {
+		rules: Arc<Mutex<HashMap<String, PreflightRule>>>,
+	}
+
+	#[derive(Clone)]
+	enum PreflightRule {
+		Ok {
+			delay: Duration,
+			env_id: Option<String>,
+		},
+		Err(String),
+		Blackhole,
+	}
+
+	impl ScriptedPreflight {
+		fn set(&self, route_id: &str, rule: PreflightRule) {
+			self.rules.lock().unwrap().insert(route_id.to_owned(), rule);
+		}
+	}
+
+	impl super::super::routes::RoutePreflight for ScriptedPreflight {
+		fn check(
+			&self,
+			endpoint: &super::super::routes::RouteEndpoint,
+		) -> BoxFuture<'static, Result<super::super::routes::PreflightResult, String>> {
+			let rule = self
+				.rules
+				.lock()
+				.unwrap()
+				.get(&endpoint.id)
+				.cloned()
+				.unwrap_or(PreflightRule::Ok {
+					delay: Duration::ZERO,
+					env_id: endpoint.expected_env_id.clone(),
+				});
+			Box::pin(async move {
+				match rule {
+					PreflightRule::Ok { delay, env_id } => {
+						if !delay.is_zero() {
+							tokio::time::sleep(delay).await;
+						}
+						Ok(super::super::routes::PreflightResult { env_id })
+					}
+					PreflightRule::Err(message) => Err(message),
+					PreflightRule::Blackhole => std::future::pending().await,
+				}
+			})
+		}
+	}
+
+	fn make_route_dialer(routes: Vec<(&str, FaultTransport)>) -> super::super::routes::RouteDialFn {
+		let map: HashMap<String, FaultTransport> = routes
+			.into_iter()
+			.map(|(id, transport)| (id.to_owned(), transport))
+			.collect();
+		let map = Arc::new(map);
+		Arc::new(move |endpoint| {
+			let route_id = endpoint.id.clone();
+			let transport = map.get(&route_id).cloned();
+			Box::pin(async move {
+				let Some(transport) = transport else {
+					return Err(format!("missing transport for {route_id}"));
+				};
+				transport.connect().await
+			})
+		})
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn multi_route_failover_completes_under_4s_when_lan_blackholes() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let lan_tx = FaultTransport::default();
+				let public_tx = FaultTransport::default();
+				let preflight = ScriptedPreflight::default();
+				preflight.set("lan", PreflightRule::Blackhole);
+				preflight.set(
+					"public",
+					PreflightRule::Ok {
+						delay: Duration::from_millis(100),
+						env_id: Some("env-prod".to_owned()),
+					},
+				);
+
+				let endpoints = vec![
+					super::super::routes::RouteEndpoint::new(
+						"lan",
+						"https://macbook.local:4242",
+						super::super::routes::RouteKind::Lan,
+					)
+					.expected_env_id("env-prod"),
+					super::super::routes::RouteEndpoint::new(
+						"public",
+						"https://api.example.com",
+						super::super::routes::RouteKind::Public,
+					)
+					.expected_env_id("env-prod"),
+				];
+				let multi = super::super::routes::MultiRouteTransport::new(
+					endpoints,
+					super::super::routes::RoutePolicy::default(),
+					Arc::new(preflight),
+					make_route_dialer(vec![("lan", lan_tx.clone()), ("public", public_tx.clone())]),
+				);
+
+				let started = tokio::time::Instant::now();
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(multi.clone()));
+
+				// Yield once so the spawned `run()` task starts its preflight at t = 0,
+				// then let the paused clock auto-advance past the 2.5s timeout.
+				tokio::task::yield_now().await;
+				let conn = public_tx.wait_connection(0).await;
+				assert!(matches!(conn.next_sent().await, ClientFrame::Hello { .. }));
+				let elapsed = started.elapsed();
+
+				assert!(
+					elapsed <= Duration::from_millis(4_000),
+					"multi-route failover took {elapsed:?}, expected <= 4000ms"
+				);
+				assert_eq!(lan_tx.connect_count(), 0);
+				assert_eq!(multi.metrics().active_route_id.as_deref(), Some("public"));
+				assert_eq!(
+					multi.metrics().last_working_route_id.as_deref(),
+					Some("public")
+				);
+				assert!(client.status().is_live());
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn make_before_break_upgrade_defers_while_action_in_flight_and_cuts_over_on_done() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let lan_tx = FaultTransport::default();
+				let public_tx = FaultTransport::default();
+				let preflight = ScriptedPreflight::default();
+				preflight.set("lan", PreflightRule::Err("lan unreachable".to_owned()));
+				preflight.set(
+					"public",
+					PreflightRule::Ok {
+						delay: Duration::ZERO,
+						env_id: None,
+					},
+				);
+
+				let endpoints = vec![
+					super::super::routes::RouteEndpoint::new(
+						"lan",
+						"https://macbook.local:4242",
+						super::super::routes::RouteKind::Lan,
+					),
+					super::super::routes::RouteEndpoint::new(
+						"public",
+						"https://api.example.com",
+						super::super::routes::RouteKind::Public,
+					),
+				];
+				let multi = super::super::routes::MultiRouteTransport::new(
+					endpoints,
+					super::super::routes::RoutePolicy::default(),
+					Arc::new(preflight.clone()),
+					make_route_dialer(vec![("lan", lan_tx.clone()), ("public", public_tx.clone())]),
+				);
+
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(multi.clone()));
+				let pub_conn = public_tx.wait_connection(0).await;
+				assert!(matches!(
+					pub_conn.next_sent().await,
+					ClientFrame::Hello { .. }
+				));
+				pub_conn.server_says(&welcome(30, None));
+				assert_eq!(multi.metrics().active_route_id.as_deref(), Some("public"));
+
+				// Start an at-most-once action on the Public fallback route.
+				let action =
+					tokio::task::spawn_local(client.act("charge", json!({ "cents": 500 })));
+				let ClientFrame::Act { request, .. } = pub_conn.next_sent().await else {
+					panic!("expected Act frame on Public route");
+				};
+
+				// LAN comes back online; trigger upgrade probe via network change.
+				preflight.set(
+					"lan",
+					PreflightRule::Ok {
+						delay: Duration::from_millis(20),
+						env_id: None,
+					},
+				);
+				client.notify_network_change();
+				// Send normal Pong traffic on Public to prove inbound frames never
+				// cancel the make-before-break upgrade probe.
+				pub_conn.server_says(&ServerFrame::Pong);
+
+				tokio::time::advance(Duration::from_millis(50)).await;
+				let lan_conn = lan_tx.wait_connection(0).await;
+				tokio::task::yield_now().await;
+
+				// Because the action is still in flight, cutover MUST be deferred:
+				// active route stays "public" and no Hello went out on LAN yet.
+				assert_eq!(
+					multi.metrics().active_route_id.as_deref(),
+					Some("public"),
+					"cutover must wait until in-flight action finishes"
+				);
+				assert_eq!(multi.metrics().upgrades, 0);
+
+				// Action finishes on Public -> resolves Ok AND cuts over cleanly to LAN.
+				pub_conn.server_says(&ServerFrame::Done {
+					request,
+					ok: Some(json!({ "charged": true })),
+					err: None,
+					version: 0,
+				});
+
+				let action_result = tokio::time::timeout(Duration::from_secs(2), action)
+					.await
+					.expect("in-flight action completes")
+					.unwrap()
+					.expect("in-flight action succeeds without drop");
+				assert_eq!(action_result, json!({ "charged": true }));
+
+				assert!(matches!(
+					lan_conn.next_sent().await,
+					ClientFrame::Hello { .. }
+				));
+				assert_eq!(multi.metrics().active_route_id.as_deref(), Some("lan"));
+				assert_eq!(multi.metrics().upgrades, 1);
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn flapping_lan_route_drops_at_most_twice_in_ten_virtual_minutes() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let lan_tx = FaultTransport::default();
+				let public_tx = FaultTransport::default();
+				let preflight = ScriptedPreflight::default();
+				let endpoints = vec![
+					super::super::routes::RouteEndpoint::new(
+						"lan",
+						"https://macbook.local:4242",
+						super::super::routes::RouteKind::Lan,
+					),
+					super::super::routes::RouteEndpoint::new(
+						"public",
+						"https://api.example.com",
+						super::super::routes::RouteKind::Public,
+					),
+				];
+				let multi = super::super::routes::MultiRouteTransport::new(
+					endpoints,
+					super::super::routes::RoutePolicy::default(),
+					Arc::new(preflight),
+					make_route_dialer(vec![("lan", lan_tx.clone()), ("public", public_tx.clone())]),
+				);
+
+				let _client = LiveClient::new(&ClientConfig::new(), Arc::new(multi.clone()));
+				let mut lan_drops = 0_usize;
+				let mut seen_lan_conns = 0_usize;
+
+				// Simulate 10 virtual minutes in 1-second steps; every time LAN
+				// opens, drop it 5s later while Public stays completely stable.
+				let mut drop_due: Option<(usize, usize)> = None;
+				for sec in 0..600_usize {
+					tokio::task::yield_now().await;
+					let cur_lan = lan_tx.connect_count();
+					if cur_lan > seen_lan_conns {
+						let idx = seen_lan_conns;
+						seen_lan_conns = cur_lan;
+						drop_due = Some((idx, sec + 5));
+					}
+					if let Some((idx, due)) = drop_due
+						&& sec >= due
+					{
+						let handle = lan_tx.wait_connection(idx).await;
+						handle.close();
+						lan_drops += 1;
+						drop_due = None;
+					}
+					tokio::time::advance(Duration::from_secs(1)).await;
+				}
+
+				assert!(
+					lan_drops <= 2,
+					"anti-flap cooldown should cap drops to <= 2 in 10m, got {lan_drops}"
+				);
+				assert!(
+					public_tx.connect_count() >= 1,
+					"should fail over onto Public fallback"
+				);
+			})
+			.await;
+	}
+
+	async fn reply_pending_pings(conn: &FaultConnHandle) {
+		let mut rx = conn.sent_rx.lock().await;
+		while let Ok(text) = rx.try_recv() {
+			if matches!(serde_json::from_str(&text), Ok(ClientFrame::Ping)) {
+				conn.server_says(&ServerFrame::Pong);
+			}
+		}
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn idle_connection_triggers_zero_reconnects_in_five_virtual_minutes() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let _client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+				let conn = transport.wait_connection(0).await;
+				assert!(matches!(conn.next_sent().await, ClientFrame::Hello { .. }));
+				conn.server_says(&welcome(30, None));
+
+				// Reply to every idle ping with Pong over 5 virtual minutes (300s).
+				for _ in 0..300 {
+					tokio::time::advance(Duration::from_secs(1)).await;
+					tokio::task::yield_now().await;
+					reply_pending_pings(&conn).await;
+				}
+
+				assert_eq!(
+					transport.connect_count(),
+					1,
+					"idle connection must perform 0 reconnects over 5 virtual minutes"
+				);
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn preflight_rejects_wrong_env_id_and_tls_downgrade_before_credentials() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let wrong_env_tx = FaultTransport::default();
+				let http_downgrade_tx = FaultTransport::default();
+				let relay_tx = FaultTransport::default();
+				let preflight = ScriptedPreflight::default();
+				preflight.set(
+					"lan",
+					PreflightRule::Ok {
+						delay: Duration::ZERO,
+						env_id: Some("wrong-staging-env".to_owned()),
+					},
+				);
+				preflight.set(
+					"insecure",
+					PreflightRule::Ok {
+						delay: Duration::ZERO,
+						env_id: Some("env-prod".to_owned()),
+					},
+				);
+				preflight.set(
+					"relay",
+					PreflightRule::Ok {
+						delay: Duration::ZERO,
+						env_id: Some("env-prod".to_owned()),
+					},
+				);
+
+				let endpoints = vec![
+					super::super::routes::RouteEndpoint::new(
+						"lan",
+						"https://lan.local:4242",
+						super::super::routes::RouteKind::Lan,
+					)
+					.expected_env_id("env-prod"),
+					super::super::routes::RouteEndpoint::new(
+						"insecure",
+						"http://plain.example.com",
+						super::super::routes::RouteKind::Public,
+					)
+					.expected_env_id("env-prod"),
+					super::super::routes::RouteEndpoint::new(
+						"relay",
+						"https://relay.example.com",
+						super::super::routes::RouteKind::Relay,
+					)
+					.expected_env_id("env-prod"),
+				];
+				let multi = super::super::routes::MultiRouteTransport::new(
+					endpoints,
+					super::super::routes::RoutePolicy::default(),
+					Arc::new(preflight),
+					make_route_dialer(vec![
+						("lan", wrong_env_tx.clone()),
+						("insecure", http_downgrade_tx.clone()),
+						("relay", relay_tx.clone()),
+					]),
+				);
+
+				let _client = LiveClient::new(
+					&ClientConfig::new().credentials(Refreshing::default()),
+					Arc::new(multi.clone()),
+				);
+
+				let conn = relay_tx.wait_connection(0).await;
+				assert!(matches!(conn.next_sent().await, ClientFrame::Auth { .. }));
+				assert_eq!(
+					wrong_env_tx.connect_count(),
+					0,
+					"mismatched env_id route must never be dialed or receive credentials"
+				);
+				assert_eq!(
+					http_downgrade_tx.connect_count(),
+					0,
+					"http:// downgrade route must never be dialed when https:// exists"
+				);
+				assert_eq!(multi.metrics().active_route_id.as_deref(), Some("relay"));
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn dead_socket_wake_via_notify_network_change_recovers_under_1500ms() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+				let conn0 = transport.wait_connection(0).await;
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Hello { .. }));
+				conn0.server_says(&welcome(30, None));
+
+				// Socket becomes silently blackholed; egress IP changes.
+				conn0.set_silent(true);
+				let started = tokio::time::Instant::now();
+				client.notify_network_change();
+				tokio::time::advance(Duration::from_millis(200)).await;
+				let conn1 = transport.wait_connection(1).await;
+				assert!(matches!(conn1.next_sent().await, ClientFrame::Hello { .. }));
+				let elapsed = started.elapsed();
+				assert!(
+					elapsed <= Duration::from_millis(1_500),
+					"dead-socket wake recovery took {elapsed:?}, expected <= 1500ms"
+				);
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn initial_preferred_route_is_tried_first_on_cold_start() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let lan_tx = FaultTransport::default();
+				let tailnet_tx = FaultTransport::default();
+				let preflight = ScriptedPreflight::default();
+				let endpoints = vec![
+					super::super::routes::RouteEndpoint::new(
+						"lan",
+						"https://lan.local",
+						super::super::routes::RouteKind::Lan,
+					),
+					super::super::routes::RouteEndpoint::new(
+						"tailnet",
+						"https://node.tail.ts.net",
+						super::super::routes::RouteKind::Tailnet,
+					),
+				];
+				let multi = super::super::routes::MultiRouteTransport::new(
+					endpoints,
+					super::super::routes::RoutePolicy::default(),
+					Arc::new(preflight),
+					make_route_dialer(vec![
+						("lan", lan_tx.clone()),
+						("tailnet", tailnet_tx.clone()),
+					]),
+				)
+				.with_initial_preferred(Some("tailnet".to_owned()));
+
+				let _client = LiveClient::new(&ClientConfig::new(), Arc::new(multi.clone()));
+				let conn = tailnet_tx.wait_connection(0).await;
+				assert!(matches!(conn.next_sent().await, ClientFrame::Hello { .. }));
+				assert_eq!(multi.metrics().active_route_id.as_deref(), Some("tailnet"));
+				assert_eq!(lan_tx.connect_count(), 0);
+			})
+			.await;
+	}
+
+	#[derive(Clone, Default)]
+	struct WireFaultTransport {
+		state: Arc<Mutex<WireFaultState>>,
+	}
+
+	#[derive(Default)]
+	struct WireFaultState {
+		handles: Vec<WireConnHandle>,
+		connect_notify: Arc<Notify>,
+	}
+
+	#[derive(Clone)]
+	struct WireConnHandle {
+		sent_rx: Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>>>,
+		incoming_tx: tokio::sync::mpsc::UnboundedSender<Option<Vec<u8>>>,
+	}
+
+	impl WireConnHandle {
+		async fn next_binary(&self) -> Vec<u8> {
+			self.sent_rx
+				.lock()
+				.await
+				.recv()
+				.await
+				.expect("client wire binary frame")
+		}
+
+		fn send_binary(&self, bytes: Vec<u8>) {
+			let _ = self.incoming_tx.send(Some(bytes));
+		}
+
+		fn close(&self) {
+			let _ = self.incoming_tx.send(None);
+		}
+	}
+
+	struct WireFaultConn {
+		sent_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+		incoming_rx: Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Option<Vec<u8>>>>>,
+	}
+
+	impl Connection for WireFaultConn {
+		fn is_wire(&self) -> bool {
+			true
+		}
+
+		fn send(&self, _text: String) -> BoxFuture<'static, Result<(), String>> {
+			Box::pin(std::future::ready(Err(
+				"wire test connection expects binary frames".to_owned(),
+			)))
+		}
+
+		fn send_binary(&self, bytes: Vec<u8>) -> BoxFuture<'static, Result<(), String>> {
+			let sent_tx = self.sent_tx.clone();
+			Box::pin(async move {
+				let _ = sent_tx.send(bytes);
+				Ok(())
+			})
+		}
+
+		fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
+			Box::pin(std::future::ready(Ok(None)))
+		}
+
+		fn next_message(&self) -> BoxFuture<'static, Result<Option<WireMessage>, String>> {
+			let incoming_rx = Arc::clone(&self.incoming_rx);
+			Box::pin(async move {
+				let mut rx = incoming_rx.lock().await;
+				Ok(rx.recv().await.flatten().map(WireMessage::Binary))
+			})
+		}
+	}
+
+	impl WireFaultTransport {
+		async fn wait_connection(&self, index: usize) -> WireConnHandle {
+			loop {
+				let notify = {
+					let state = self.state.lock().unwrap();
+					if let Some(handle) = state.handles.get(index) {
+						return handle.clone();
+					}
+					Arc::clone(&state.connect_notify)
+				};
+				notify.notified().await;
+			}
+		}
+	}
+
+	impl Transport for WireFaultTransport {
+		fn connect(&self) -> BoxFuture<'static, Result<Box<dyn Connection>, String>> {
+			let state = Arc::clone(&self.state);
+			Box::pin(async move {
+				let (sent_tx, sent_rx) = tokio::sync::mpsc::unbounded_channel();
+				let (incoming_tx, incoming_rx) = tokio::sync::mpsc::unbounded_channel();
+				let handle = WireConnHandle {
+					sent_rx: Arc::new(tokio::sync::Mutex::new(sent_rx)),
+					incoming_tx,
+				};
+				let notify = {
+					let mut guard = state.lock().unwrap();
+					guard.handles.push(handle);
+					Arc::clone(&guard.connect_notify)
+				};
+				notify.notify_waiters();
+				Ok(Box::new(WireFaultConn {
+					sent_tx,
+					incoming_rx: Arc::new(tokio::sync::Mutex::new(incoming_rx)),
+				}) as Box<dyn Connection>)
+			})
+		}
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn wire_connection_uses_per_connection_schema_cache_and_tracks_wire_stats() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = WireFaultTransport::default();
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+
+				// Connection 0: fresh server-side schema caches synchronized with client.
+				let conn0 = transport.wait_connection(0).await;
+				let mut inbound_cache = leptoskit_wire::SchemaCache::new();
+				let mut outbound_cache = leptoskit_wire::SchemaCache::new();
+
+				let hello_bytes = conn0.next_binary().await;
+				let hello: ClientFrame =
+					decode_wire_frame_cached(&mut inbound_cache, &hello_bytes).unwrap();
+				assert!(matches!(hello, ClientFrame::Hello { resume: None }));
+
+				let (sub_a, mut rx_a) = client.subscribe("notes", json!({ "room": "a" }));
+				let first_sub_wire = conn0.next_binary().await;
+				assert!(matches!(
+					decode_wire_frame_cached::<ClientFrame>(&mut inbound_cache, &first_sub_wire)
+						.unwrap(),
+					ClientFrame::Sub { id, .. } if id == sub_a
+				));
+
+				let (sub_b, _rx_b) = client.subscribe("notes", json!({ "room": "b" }));
+				let second_sub_wire = conn0.next_binary().await;
+				assert!(matches!(
+					decode_wire_frame_cached::<ClientFrame>(&mut inbound_cache, &second_sub_wire)
+						.unwrap(),
+					ClientFrame::Sub { id, .. } if id == sub_b
+				));
+				assert!(
+					second_sub_wire.len() <= first_sub_wire.len(),
+					"cached schema should keep second identical Sub compact ({} vs {})",
+					second_sub_wire.len(),
+					first_sub_wire.len()
+				);
+
+				let done_frame = ServerFrame::Done {
+					request: sub_a,
+					ok: Some(json!([{ "id": "1", "body": "alpha" }])),
+					err: None,
+					version: 1,
+				};
+				conn0.send_binary(
+					encode_wire_frame_cached(&mut outbound_cache, &done_frame).unwrap(),
+				);
+				assert_eq!(
+					rx_a.next().await,
+					Some(Update::Ok(json!([{ "id": "1", "body": "alpha" }])))
+				);
+
+				let t1 = ServerFrame::Transition(Transition {
+					from: 1,
+					to: 2,
+					full: false,
+					updates: vec![crate::live::SubscriptionUpdate {
+						id: sub_a,
+						update: Update::Ok(json!([{ "id": "1", "body": "beta" }])),
+					}],
+				});
+				let t2 = ServerFrame::Transition(Transition {
+					from: 2,
+					to: 3,
+					full: false,
+					updates: vec![crate::live::SubscriptionUpdate {
+						id: sub_a,
+						update: Update::Ok(json!([{ "id": "1", "body": "gamma" }])),
+					}],
+				});
+				let t1_bytes = encode_wire_frame_cached(&mut outbound_cache, &t1).unwrap();
+				let t2_bytes = encode_wire_frame_cached(&mut outbound_cache, &t2).unwrap();
+				conn0.send_binary(t1_bytes);
+				conn0.send_binary(t2_bytes);
+				assert_eq!(
+					rx_a.next().await,
+					Some(Update::Ok(json!([{ "id": "1", "body": "beta" }])))
+				);
+				assert_eq!(
+					rx_a.next().await,
+					Some(Update::Ok(json!([{ "id": "1", "body": "gamma" }])))
+				);
+
+				let stats0 = client.wire_stats();
+				assert!(stats0.tx_bytes > 0);
+				assert!(stats0.rx_bytes > 0);
+
+				// Reconnect: fresh server caches must decode client's frames without desync.
+				conn0.close();
+				let conn1 = transport.wait_connection(1).await;
+				let mut reconnect_in_cache = leptoskit_wire::SchemaCache::new();
+				let mut reconnect_out_cache = leptoskit_wire::SchemaCache::new();
+
+				let reconnect_hello = conn1.next_binary().await;
+				assert!(matches!(
+					decode_wire_frame_cached::<ClientFrame>(
+						&mut reconnect_in_cache,
+						&reconnect_hello
+					)
+					.unwrap(),
+					ClientFrame::Hello {
+						resume: Some(Resume { version: 3, .. })
+					}
+				));
+				let reconnect_sub = conn1.next_binary().await;
+				assert!(matches!(
+					decode_wire_frame_cached::<ClientFrame>(
+						&mut reconnect_in_cache,
+						&reconnect_sub
+					)
+					.unwrap(),
+					ClientFrame::Sub { id, .. } if id == sub_b
+				));
+
+				let t3 = ServerFrame::Transition(Transition {
+					from: 3,
+					to: 4,
+					full: false,
+					updates: vec![crate::live::SubscriptionUpdate {
+						id: sub_a,
+						update: Update::Ok(json!([{ "id": "1", "body": "delta" }])),
+					}],
+				});
+				conn1.send_binary(encode_wire_frame_cached(&mut reconnect_out_cache, &t3).unwrap());
+				assert_eq!(
+					rx_a.next().await,
+					Some(Update::Ok(json!([{ "id": "1", "body": "delta" }])))
+				);
+
+				let stats1 = client.wire_stats();
+				assert!(stats1.tx_bytes > stats0.tx_bytes);
+				assert!(stats1.rx_bytes > stats0.rx_bytes);
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn multi_route_active_origin_syncs_on_failover_and_upgrade() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let lan_tx = FaultTransport::default();
+				let public_tx = FaultTransport::default();
+				let preflight = ScriptedPreflight::default();
+				preflight.set("lan", PreflightRule::Err("lan offline".to_owned()));
+				preflight.set(
+					"public",
+					PreflightRule::Ok {
+						delay: Duration::ZERO,
+						env_id: None,
+					},
+				);
+
+				let active_origin = Arc::new(RwLock::new(None));
+				let endpoints = vec![
+					super::super::routes::RouteEndpoint::new(
+						"lan",
+						"https://macbook.local:4242/",
+						super::super::routes::RouteKind::Lan,
+					),
+					super::super::routes::RouteEndpoint::new(
+						"public",
+						"https://api.example.com/",
+						super::super::routes::RouteKind::Public,
+					),
+				];
+				let multi = super::super::routes::MultiRouteTransport::new(
+					endpoints,
+					super::super::routes::RoutePolicy::default(),
+					Arc::new(preflight.clone()),
+					make_route_dialer(vec![("lan", lan_tx.clone()), ("public", public_tx.clone())]),
+				)
+				.with_active_origin(Arc::clone(&active_origin));
+
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(multi));
+				let pub_conn = public_tx.wait_connection(0).await;
+				assert!(matches!(
+					pub_conn.next_sent().await,
+					ClientFrame::Hello { .. }
+				));
+				pub_conn.server_says(&welcome(30, None));
+				assert_eq!(
+					active_origin.read().unwrap().as_deref(),
+					Some("https://api.example.com")
+				);
+
+				// LAN recovers and cuts over make-before-break -> active_origin follows.
+				preflight.set(
+					"lan",
+					PreflightRule::Ok {
+						delay: Duration::ZERO,
+						env_id: None,
+					},
+				);
+				client.notify_network_change();
+				pub_conn.server_says(&ServerFrame::Pong);
+				let lan_conn = lan_tx.wait_connection(0).await;
+				assert!(matches!(
+					lan_conn.next_sent().await,
+					ClientFrame::Hello { .. }
+				));
+				assert_eq!(
+					active_origin.read().unwrap().as_deref(),
+					Some("https://macbook.local:4242")
+				);
 			})
 			.await;
 	}
