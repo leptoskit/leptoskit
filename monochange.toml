@@ -1595,6 +1595,35 @@ packages = [
 ]
 paths = ["setup/harmonyos/**"]
 
+# `.github/workflows/notifications-native.yml`: `leptoskit_notifications`'s
+# `tests/browser.rs` in Chrome. Paths rather than packages, here and below: a
+# package also selects a job for every crate it depends on, and these run only
+# when notification code changes. The nightly run catches the rest.
+[ci.jobs.notifications-browser]
+default = "skip"
+paths = [
+	"crates/leptoskit_notifications/Cargo.toml",
+	"crates/leptoskit_notifications/src/browser/**",
+	"crates/leptoskit_notifications/src/browser.rs",
+	"crates/leptoskit_notifications/src/push.rs",
+	"crates/leptoskit_notifications/src/receive.rs",
+	"crates/leptoskit_notifications/tests/browser.rs",
+	"crates/leptoskit_notifications/tests/fixtures/**",
+	"crates/leptoskit_service_worker/**",
+	"setup/scripts/chrome_for_tests.sh",
+]
+
+# `.github/workflows/notifications-native.yml`: the notifications plugin's
+# `swift test`, and its build for the iOS simulator.
+[ci.jobs.notifications-apple-swift]
+default = "skip"
+paths = [
+	"crates/leptoskit_plugin_notifications/Package.swift",
+	"crates/leptoskit_plugin_notifications/apple/**",
+	"crates/leptoskit_plugin_notifications/apple-tests/**",
+	"setup/scripts/notifications_apple_check.sh",
+]
+
 # `.github/workflows/notifications-native.yml`: `native_plugin_suite` push-off
 # Android emulator instrumentation suite (`NotificationsPluginTest`).
 [ci.jobs.notifications-android-mobile]
