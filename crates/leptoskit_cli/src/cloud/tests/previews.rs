@@ -94,6 +94,9 @@ fn a_preview_takes_the_place_of_an_earlier_version() {
 				"expires_at": "2026-12-25T12:00:00Z",
 			}})),
 			"/rpc/deploy" => json_response(deployment(environment, 4, "queued")),
+			// A cloud that doesn't say whether the project has a logo is
+			// offered none.
+			"/rpc/project" => refusal(axum::http::StatusCode::NOT_FOUND, "not_found"),
 			"/rpc/deployment" => json_response(json!({
 				"deployment": deployment(environment, 4, "live"),
 				"lines": [],

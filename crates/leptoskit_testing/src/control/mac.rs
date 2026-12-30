@@ -7,6 +7,7 @@
 //! Windows lie over each other, `enabled` is false on whatever takes no input,
 //! and the name of a table's row is somewhere inside of it.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use base64::Engine as _;
@@ -22,8 +23,8 @@ use super::snapshot::Bounds;
 use super::snapshot::apple_bounds;
 use super::snapshot::parse_tree;
 use crate::capture::CaptureError;
+use crate::capture::Pixels;
 use crate::capture::Screenshot;
-use crate::capture::keep_only;
 
 const PREFIX: &str = "XCUIElementType";
 
@@ -285,7 +286,7 @@ pub(super) fn tidy(root: Node<'_, '_>) -> Option<String> {
 	inside.splice(0..0, fields.collect::<Vec<_>>());
 
 	if windows.is_empty() && !has_menu {
-		note = Some("the app has no open window");
+		note = Some("the app has no open window; `open_app` (`open`) brings one, or File, `New`");
 		// Finder still shows the desktop.
 		inside.extend(
 			elements(root)
@@ -368,6 +369,29 @@ pub(super) fn menu_item_at(tree: &str, point: Point) -> Option<MenuItem> {
 /// Where an item is after its menu has scrolled.
 pub(super) fn menu_item_again(tree: &str, item: MenuItem) -> Option<MenuItem> {
 	menu_items(tree).into_iter().find(|now| now.nth == item.nth)
+}
+
+/// The names of the items at one place of an open menu, and whether the mouse
+/// is over each. There can be more than one: "Save As…" takes the place of
+/// "Duplicate" while `option` is held.
+pub(super) fn names_in_menu_at(tree: &str, point: Point) -> Vec<(String, bool)> {
+	let Ok(doc) = parse_tree(tree) else {
+		return Vec::new();
+	};
+	let is_there = |node: &Node<'_, '_>| {
+		node.is_element()
+			&& kind(*node) == "MenuItem"
+			&& frame(*node).contains(point.x, point.y)
+			&& node.parent_element().is_some_and(is_open_menu)
+	};
+	let Some(item) = doc.root_element().descendants().rfind(is_there) else {
+		return Vec::new();
+	};
+
+	elements(item.parent_element().unwrap_or(item))
+		.filter(|node| kind(*node) == "MenuItem" && frame(*node) == frame(item))
+		.filter_map(|node| Some((name(node)?, is(node, "selected"))))
+		.collect()
 }
 
 /// The items of all open menus. A menu with more of them than there is room for
@@ -489,10 +513,21 @@ pub(super) fn way_to_closed_menu(tree: &str, wanted: &str) -> Option<String> {
 	))
 }
 
-/// A picture of the screen that shows most of the app, with everything that
-/// isn't this app's in grey: a person has other windows open, and nobody asked
-/// for those. Also says where that screen is.
-pub(super) fn picture(driver: &dyn ControlDriver) -> Result<(Vec<u8>, Bounds), Error> {
+/// What a Mac's app looks like.
+pub(super) struct Picture {
+	/// With one pixel for each point, so that the place of something in it is
+	/// easy to work out.
+	pub(super) png: Vec<u8>,
+	/// With all pixels of a Retina screen, and how many there are for a point.
+	pub(super) sharp: Option<(usize, Vec<u8>)>,
+	/// Which part of a snapshot's coordinates it shows.
+	pub(super) place: String,
+}
+
+/// A picture of the app on the screen that shows most of it. What lies between
+/// its windows and isn't this app's is grey: a person has other windows open,
+/// and nobody asked for those.
+pub(super) fn picture(driver: &dyn ControlDriver) -> Result<Picture, Error> {
 	let tree = driver.source()?;
 	let doc = parse_tree(&tree)?;
 	let shown = shown_places(doc.root_element());
@@ -502,37 +537,112 @@ pub(super) fn picture(driver: &dyn ControlDriver) -> Result<(Vec<u8>, Bounds), E
 
 	let (pixels, _) = picture.dimensions();
 	let scale = f64::from(pixels) / (screen.x2 - screen.x1).max(1) as f64;
+	let in_pixels = |place: Bounds| {
+		[
+			place.x1 - screen.x1,
+			place.y1 - screen.y1,
+			place.x2 - screen.x1,
+			place.y2 - screen.y1,
+		]
+		.map(|side| (side as f64 * scale).round() as usize)
+	};
 	let parts: Vec<_> = shown
 		.into_iter()
 		.filter_map(|place| place.overlap(screen))
-		.map(|place| {
-			[
-				place.x1 - screen.x1,
-				place.y1 - screen.y1,
-				place.x2 - screen.x1,
-				place.y2 - screen.y1,
-			]
-			.map(|side| (side as f64 * scale).round() as usize)
-		})
 		.collect();
+	let all = parts
+		.iter()
+		.copied()
+		.reduce(Bounds::around)
+		.unwrap_or(screen);
+	let parts: Vec<_> = parts.into_iter().map(in_pixels).collect();
+	let encode = |pixels: &Pixels| pixels.png().map_err(|error| not_a_picture(&error));
+	let pixels = Pixels::read(picture.png())
+		.map_err(|error| not_a_picture(&error))?
+		.keep_only(&parts, in_pixels(all));
+	let place = format!(
+		"starts at {},{} and has one pixel for each point of a snapshot's coordinates. To click \
+		 on something in it, add {} to its x and {} to its y",
+		all.x1, all.y1, all.x1, all.y1
+	);
+	// Screens have one, two, or three pixels for a point.
+	let by = (scale.round() as usize).max(1);
 
-	let picture = keep_only(picture.png(), &parts).map_err(|error| not_a_picture(&error))?;
-	Ok((picture, screen))
+	Ok(Picture {
+		png: encode(&pixels.shrink(by))?,
+		sharp: match by {
+			1 => None,
+			_ => Some((by, encode(&pixels)?)),
+		},
+		place,
+	})
 }
 
-/// Where the app's windows, open menus, and names in the menu bar are.
+/// Where the app's windows and open menus are. The names in the menu bar count
+/// only while a menu is open or there is no window: they are far from a window,
+/// and a snapshot lists them.
 fn shown_places(root: Node<'_, '_>) -> Vec<Bounds> {
-	root.descendants()
-		.filter(|node| {
-			node.is_element()
-				&& matches!(
-					kind(*node),
-					"Window" | "Dialog" | "Sheet" | "Popover" | "Menu" | "MenuBarItem"
-				)
+	let places = |kinds: &[&str]| -> Vec<Bounds> {
+		root.descendants()
+			.filter(|node| node.is_element() && kinds.contains(&kind(*node)))
+			.map(frame)
+			.filter(|place| !place.is_empty())
+			.collect()
+	};
+	let mut shown = places(&["Window", "Dialog", "Sheet", "Popover"]);
+	let menus = places(&["Menu"]);
+
+	if shown.is_empty() || !menus.is_empty() {
+		shown.extend(places(&["MenuBarItem"]));
+	}
+
+	shown.extend(menus);
+	shown
+}
+
+/// The tree with the line breaks of its texts. The driver writes them as they
+/// are, and a line break between quotes counts as a space in XML.
+pub(super) fn keep_line_breaks(tree: &str) -> String {
+	tree.split('"')
+		.enumerate()
+		.map(|(index, part)| match index % 2 {
+			0 => part.to_owned(),
+			_ => part.replace('\n', "&#10;"),
 		})
-		.map(frame)
-		.filter(|place| !place.is_empty())
-		.collect()
+		.collect::<Vec<_>>()
+		.join("\"")
+}
+
+/// The tree without what Apple's Game Center lays over a game's window. Its
+/// button says something else every few seconds, whatever is clicked.
+pub(super) fn without_game_center(tree: &str) -> Cow<'_, str> {
+	const BUTTON: &str = "GameOverlayViewService";
+
+	if !tree.contains(BUTTON) {
+		return Cow::Borrowed(tree);
+	}
+
+	let Ok(doc) = parse_tree(tree) else {
+		return Cow::Borrowed(tree);
+	};
+	let is_button = |node: &Node<'_, '_>| {
+		node.attribute("identifier")
+			.is_some_and(|id| id.starts_with(BUTTON))
+	};
+	let window = doc
+		.root_element()
+		.descendants()
+		.find(is_button)
+		.and_then(|button| {
+			button
+				.ancestors()
+				.find(|outer| outer.is_element() && kind(*outer) == "Window")
+		});
+
+	window.map_or(Cow::Borrowed(tree), |window| {
+		let place = window.range();
+		Cow::Owned(format!("{}{}", &tree[..place.start], &tree[place.end..]))
+	})
 }
 
 /// The screen with most of these places, by the driver's id for it, and where

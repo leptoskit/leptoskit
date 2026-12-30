@@ -222,7 +222,7 @@ fn request() -> RequestInfo {
 async fn sign_in(auth: &Auth, mailbox: &Mailbox, address: &str) -> SignIn {
 	auth.send_email_code(address, &request()).await.unwrap();
 	let mail = mailbox.latest_to(address).unwrap();
-	let code = mail.subject.rsplit(' ').next().unwrap();
+	let code = mail.code().unwrap();
 	auth.verify_email_code(address, code, &request())
 		.await
 		.unwrap()

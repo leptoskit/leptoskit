@@ -362,6 +362,16 @@ pub(crate) fn normalize_code(input: &str) -> Option<String> {
 	valid.then_some(code)
 }
 
+/// Whether `word` is a code as [`generate_code`] writes it.
+pub(crate) fn is_written_code(word: &str) -> bool {
+	word.len() == CODE_LENGTH + 1
+		&& word.as_bytes()[CODE_LENGTH / 2] == b'-'
+		&& word
+			.bytes()
+			.all(|byte| byte == b'-' || CODE_ALPHABET.contains(&byte))
+		&& normalize_code(word).is_some()
+}
+
 /// Bytes from the operating system's random number generator.
 pub(crate) fn random<const N: usize>() -> Result<[u8; N], AuthError> {
 	let mut bytes = [0; N];

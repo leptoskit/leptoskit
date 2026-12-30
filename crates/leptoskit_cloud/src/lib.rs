@@ -71,6 +71,7 @@ pub mod config;
 pub mod databases;
 pub mod deployment;
 pub mod deployments;
+
 pub mod domains;
 pub mod notifications;
 pub mod operator;
@@ -94,7 +95,9 @@ pub mod solana;
 pub mod tables;
 pub mod test_mcp;
 pub mod tokens;
+pub mod updates;
 pub mod users;
+pub mod verify;
 pub mod workers;
 
 leptoskit_rpc::scopes! {

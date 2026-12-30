@@ -284,6 +284,23 @@ impl Snapshot {
 		}
 	}
 
+	/// Whether this reading hints that the device could be online.
+	///
+	/// Only an explicit `connected == Some(false)` reports offline; unknown
+	/// connectivity (`None`) and unvalidated internet (`internet_validated ==
+	/// Some(false)`) stay optimistic so requests are still attempted.
+	#[must_use]
+	pub const fn is_online_hint(&self) -> bool {
+		!matches!(self.connected, Some(false))
+	}
+
+	/// Whether the active connection is metered/expensive or in data-saver
+	/// mode.
+	#[must_use]
+	pub const fn is_metered(&self) -> bool {
+		matches!(self.expensive, Some(true)) || matches!(self.data_saver, Some(true))
+	}
+
 	/// The transport set must agree with the primary connection: no
 	/// transports without a connection, and the primary's own transport
 	/// present.
@@ -418,7 +435,7 @@ pub mod desktop {
 	/// Synchronous host adapter. Change waiting is unsupported on this adapter;
 	/// Apple UI hosts can install the NWPathMonitor-backed Swift
 	/// implementation.
-	#[derive(Debug, Default)]
+	#[derive(Debug, Default, Clone, Copy)]
 	pub struct Network;
 	impl leptoskit_bridge::Plugin for Network {
 		fn name(&self) -> &'static str {
@@ -497,9 +514,18 @@ pub mod desktop {
 	}
 }
 
-/// Reactive network state over this plugin's snapshot sources.
 #[cfg(feature = "hooks")]
 pub mod signals;
+pub mod watch;
+
+pub use watch::DEFAULT_POLL_INTERVAL;
+pub use watch::NetworkSource;
+pub use watch::SendNetworkSource;
+pub use watch::SendSourceFuture;
+pub use watch::SharedSource;
+pub use watch::SleepOutcome;
+pub use watch::SourceFuture;
+pub use watch::observe_changes;
 
 /// `NetworkInformation.type` mappings, kept off the browser so native tests
 /// cover them.
@@ -674,10 +700,68 @@ pub mod web {
 /// Cached guest client using the binary bridge.
 #[cfg(all(target_arch = "wasm32", feature = "guest"))]
 pub mod guest {
+	use std::sync::Mutex;
+	use std::sync::PoisonError;
+	use std::time::Duration;
+
 	use super::*;
+
+	/// Direct bridge client driven as the single underlying waiter inside the
+	/// guest's shared hub.
+	#[derive(Debug, Clone, Copy)]
+	struct RawNetwork(leptoskit_bridge::guest::Client);
+
+	impl RawNetwork {
+		async fn snapshot(self) -> Result<Snapshot, Error> {
+			Snapshot::decode(&self.0.call(SNAPSHOT, &[])?.await?)
+		}
+
+		async fn wait_for_change(self, previous: Snapshot) -> Result<Snapshot, Error> {
+			Snapshot::decode(&self.0.call(WAIT_FOR_CHANGE, &previous.encode()?)?.await?)
+		}
+	}
+
+	impl SendNetworkSource for RawNetwork {
+		fn snapshot(&self) -> SendSourceFuture<'_, Result<Snapshot, Error>> {
+			let client = *self;
+			Box::pin(async move { client.snapshot().await })
+		}
+
+		fn wait_for_change(
+			&self,
+			previous: Snapshot,
+		) -> SendSourceFuture<'_, Result<Snapshot, Error>> {
+			let client = *self;
+			Box::pin(async move { client.wait_for_change(previous).await })
+		}
+	}
+
+	/// Guest-wide shared hub keyed by the resolved plugin identity.
+	static SHARED: Mutex<Option<(leptoskit_bridge::PluginId, SharedSource<RawNetwork>)>> =
+		Mutex::new(None);
+
+	fn shared_for(client: leptoskit_bridge::guest::Client) -> SharedSource<RawNetwork> {
+		let mut guard = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+		if let Some((id, source)) = guard.as_ref()
+			&& *id == client.plugin_id()
+		{
+			return source.clone();
+		}
+
+		let source = SharedSource::new(RawNetwork(client));
+		*guard = Some((client.plugin_id(), source.clone()));
+		source
+	}
+
 	/// Resolved network plugin.
+	///
+	/// Concurrent [`wait_for_change`](Self::wait_for_change) calls across
+	/// handles in the same guest automatically share one underlying native
+	/// `WAIT_FOR_CHANGE` request so Apple and Android hosts never reject a
+	/// second observer with [`Error::Busy`].
 	#[derive(Debug, Clone, Copy)]
 	pub struct Network(leptoskit_bridge::guest::Client);
+
 	impl Network {
 		/// Resolves an installed host plugin once.
 		pub fn new() -> Result<Self, Error> {
@@ -686,14 +770,55 @@ pub mod guest {
 
 		/// Reads current network hints.
 		pub async fn snapshot(self) -> Result<Snapshot, Error> {
-			Snapshot::decode(&self.0.call(SNAPSHOT, &[])?.await?)
+			shared_for(self.0).snapshot().await
 		}
 
-		/// Waits for a changed snapshot. Intermediate states can coalesce; this
-		/// is a latest-state observation, not a durable transition log.
+		/// Waits for a changed snapshot, multiplexed across concurrent guest
+		/// observers. Intermediate states can coalesce; this is a latest-state
+		/// observation, not a durable transition log.
 		pub async fn wait_for_change(self, previous: Snapshot) -> Result<Snapshot, Error> {
-			Snapshot::decode(&self.0.call(WAIT_FOR_CHANGE, &previous.encode()?)?.await?)
+			shared_for(self.0).wait_for_change(previous).await
 		}
+
+		/// Observes network changes on this resolved client, falling back to
+		/// host-timer polling at `poll_interval` when `WAIT_FOR_CHANGE` is
+		/// unavailable (such as on desktop).
+		pub async fn observe(
+			self,
+			poll_interval: Duration,
+			on_snapshot: impl FnMut(Snapshot) -> bool,
+		) -> Result<(), Error> {
+			observe_changes(
+				self,
+				poll_interval,
+				leptoskit_bridge::guest::sleep,
+				on_snapshot,
+			)
+			.await
+		}
+	}
+
+	/// Observes network changes on the guest plugin using the shared
+	/// multi-observer hub, automatically falling back to host-timer polling at
+	/// `poll_interval` on hosts where `WAIT_FOR_CHANGE` is unavailable (such
+	/// as desktop) and exiting cleanly if the `network` plugin is not
+	/// installed.
+	pub async fn subscribe(
+		poll_interval: Duration,
+		on_snapshot: impl FnMut(Snapshot) -> bool,
+	) -> Result<(), Error> {
+		let network = match Network::new() {
+			Ok(network) => network,
+			Err(Error::Unavailable) => return Ok(()),
+			Err(error) => return Err(error),
+		};
+		network.observe(poll_interval, on_snapshot).await
+	}
+
+	/// Like [`subscribe`], using [`DEFAULT_POLL_INTERVAL`] for desktop
+	/// snapshot polling.
+	pub async fn subscribe_default(on_snapshot: impl FnMut(Snapshot) -> bool) -> Result<(), Error> {
+		subscribe(DEFAULT_POLL_INTERVAL, on_snapshot).await
 	}
 }
 
@@ -978,5 +1103,59 @@ mod tests {
 			network.invoke(UNKNOWN_METHOD, Bytes::new()),
 			Err(Error::Unavailable)
 		);
+	}
+
+	#[test]
+	fn snapshot_is_online_hint_only_treats_explicit_false_as_offline() {
+		assert!(Snapshot::connection(Connection::Wifi, Some(true)).is_online_hint());
+		assert!(Snapshot::connection(Connection::Unknown, None).is_online_hint());
+		assert!(!Snapshot::connection(Connection::None, Some(false)).is_online_hint());
+
+		let unvalidated_online = Snapshot {
+			internet_validated: Some(false),
+			..Snapshot::connection(Connection::Wifi, Some(true))
+		};
+		assert!(
+			unvalidated_online.is_online_hint(),
+			"unvalidated internet must not be treated as offline"
+		);
+
+		let unvalidated_unknown = Snapshot {
+			internet_validated: Some(false),
+			..Snapshot::connection(Connection::Unknown, None)
+		};
+		assert!(unvalidated_unknown.is_online_hint());
+
+		let validated_but_disconnected = Snapshot {
+			internet_validated: Some(true),
+			..Snapshot::connection(Connection::None, Some(false))
+		};
+		assert!(!validated_but_disconnected.is_online_hint());
+	}
+
+	#[test]
+	fn snapshot_is_metered_reflects_expensive_or_data_saver() {
+		for (expensive, data_saver, expected) in [
+			(None, None, false),
+			(Some(false), Some(false), false),
+			(Some(false), None, false),
+			(None, Some(false), false),
+			(Some(true), None, true),
+			(Some(true), Some(false), true),
+			(None, Some(true), true),
+			(Some(false), Some(true), true),
+			(Some(true), Some(true), true),
+		] {
+			let reading = Snapshot {
+				expensive,
+				data_saver,
+				..Snapshot::connection(Connection::Cellular, Some(true))
+			};
+			assert_eq!(
+				reading.is_metered(),
+				expected,
+				"expensive={expensive:?}, data_saver={data_saver:?}"
+			);
+		}
 	}
 }

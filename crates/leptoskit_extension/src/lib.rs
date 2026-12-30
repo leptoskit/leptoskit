@@ -55,6 +55,7 @@ pub mod side_panel;
 pub mod storage;
 mod surface;
 pub mod tabs;
+pub mod verify;
 pub mod windows;
 
 pub use background::Background;

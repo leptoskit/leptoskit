@@ -274,6 +274,10 @@
 				}
 			]
 		},
+		"updater": {
+			"description": "Native desktop automatic update settings (`[updater]`). Omitted from\nserialized configuration while it holds the defaults.",
+			"$ref": "#/$defs/UpdaterConfig"
+		},
 		"verify": {
 			"description": "Full-stack release verification, transparency log, and behavioral\ncapabilities (`[verify]`).",
 			"anyOf": [
@@ -1785,6 +1789,17 @@
 						"string",
 						"null"
 					]
+				},
+				"verify": {
+					"description": "Platform-witnessed and confidential verification settings for\ndeployments running on LeptosKit Cloud (`[cloud.verify]`).",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CloudVerifyConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
 				}
 			},
 			"additionalProperties": false
@@ -2016,10 +2031,102 @@
 			},
 			"additionalProperties": false
 		},
+		"CloudVerificationMode": {
+			"description": "Isolation and attestation tier requested for verified LeptosKit Cloud\ndeployments (`[cloud.verify].mode`).",
+			"oneOf": [
+				{
+					"description": "Standard cloud build without platform witness signing.",
+					"type": "string",
+					"const": "standard"
+				},
+				{
+					"description": "LeptosKit Cloud signs SLSA provenance and serves edge-owned\n`/.well-known/leptoskit/cloud-attestation.json` and transparency proofs.",
+					"type": "string",
+					"const": "witnessed"
+				},
+				{
+					"description": "Confidential computing (`kata-cc-snp`, `kata-cc-tdx`, or `contrast`)\nwith TCP TLS pass-through directly into the attested workload.",
+					"type": "string",
+					"const": "confidential"
+				}
+			]
+		},
+		"CloudVerifyConfig": {
+			"description": "`[cloud.verify]`: platform-witnessed verifiable builds, edge-owned\nattestations, transparency anchoring, and egress CIDR allowlists.",
+			"type": "object",
+			"properties": {
+				"egress_allowlist": {
+					"description": "Explicit public CIDR allowlist enforced via Kubernetes `NetworkPolicy`\n(for example `[\"203.0.113.0/24\"]`). When non-empty, open internet\negress is replaced by this allowlist.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"enabled": {
+					"description": "Opts this project into verified LeptosKit Cloud builds and edge\nattestations.",
+					"type": "boolean",
+					"default": false
+				},
+				"mode": {
+					"description": "Requested verification tier (`standard`, `witnessed`, `confidential`).",
+					"$ref": "#/$defs/CloudVerificationMode",
+					"default": "witnessed"
+				},
+				"repository": {
+					"description": "Canonical public GitHub repository (`https://github.com/<owner>/<repo>`)\nthat verified cloud builds fetch from directly.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"require_reproducible": {
+					"description": "Require deterministic double-build verification on the build worker\nbefore publishing a verified release.",
+					"type": "boolean",
+					"default": false
+				},
+				"transparency_log": {
+					"description": "Anchor every signed cloud witness attestation into the cloud's\nappend-only Merkle transparency log (default `true`).",
+					"type": "boolean",
+					"default": true
+				}
+			},
+			"additionalProperties": false
+		},
+		"CodePushActivation": {
+			"description": "How a downloaded `CodePush` Wasm release is activated by the host.",
+			"oneOf": [
+				{
+					"description": "Refresh the Wasm guest in place without restarting the native process.",
+					"type": "string",
+					"const": "in-app"
+				},
+				{
+					"description": "Stage the release and activate it on the next launch.",
+					"type": "string",
+					"const": "next-launch"
+				},
+				{
+					"description": "Immediately replace the guest / restart once downloaded.",
+					"type": "string",
+					"const": "force-restart"
+				}
+			]
+		},
 		"CodePushConfig": {
 			"description": "Over-the-air update settings.",
 			"type": "object",
 			"properties": {
+				"activation": {
+					"description": "How downloaded `CodePush` updates activate (`in-app` hot refresh without\nrestarting, `next-launch`, or `force-restart`).",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CodePushActivation"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"allow_http": {
 					"description": "Allows plaintext HTTP for an explicitly configured local development\nregistry. Native release builds always require HTTPS.",
 					"type": "boolean",
@@ -2070,6 +2177,15 @@
 						"type": "string",
 						"pattern": "^[0-9a-fA-F]{64}$"
 					}
+				},
+				"retain_previous_versions": {
+					"description": "Number of previous verified `CodePush` releases to retain on disk for\nautomatic rollback before older versions are cleaned up.",
+					"type": [
+						"integer",
+						"null"
+					],
+					"format": "uint",
+					"minimum": 0
 				},
 				"server": {
 					"description": "The release registry base URL.",
@@ -5102,7 +5218,7 @@
 					]
 				},
 				"distribution": {
-					"description": "`internal` for iOS or Android, or `direct` for Android only.",
+					"description": "`internal` for iOS, Android, macOS, Linux, or Windows; or `direct` for\nAndroid, macOS, Linux, or Windows.",
 					"type": "string"
 				}
 			},
@@ -6419,7 +6535,7 @@
 					"default": null
 				},
 				"codepush": {
-					"description": "Replaces the entire application code push policy. Enabling it requires\nan internal iOS or Android track, or a direct Android track.",
+					"description": "Replaces the entire application code push policy. Enabling it requires\nan internal iOS, Android, macOS, Linux, or Windows track, or a direct\nAndroid, macOS, Linux, or Windows track.",
 					"anyOf": [
 						{
 							"$ref": "#/$defs/CodePushConfig"
@@ -6505,6 +6621,17 @@
 						"null"
 					],
 					"default": null
+				},
+				"updater": {
+					"description": "Replaces the native desktop auto-updater configuration for this target.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/UpdaterConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
 				}
 			},
 			"additionalProperties": false,
@@ -6572,7 +6699,10 @@
 									"platform": {
 										"enum": [
 											"ios",
-											"android"
+											"android",
+											"macos",
+											"linux",
+											"windows"
 										]
 									}
 								}
@@ -6591,7 +6721,12 @@
 										}
 									},
 									"platform": {
-										"const": "android"
+										"enum": [
+											"android",
+											"macos",
+											"linux",
+											"windows"
+										]
 									}
 								}
 							}
@@ -6689,6 +6824,227 @@
 			"required": [
 				"origin",
 				"public_key"
+			]
+		},
+		"UpdaterConfig": {
+			"description": "Native desktop automatic update settings (`[updater]`).",
+			"type": "object",
+			"properties": {
+				"allow_http": {
+					"description": "Allows plaintext HTTP for local development servers. Release builds\nalways require HTTPS.",
+					"type": "boolean",
+					"default": false
+				},
+				"allow_prerelease": {
+					"description": "Whether `SemVer` prerelease builds (for example `2.0.0-beta.1`) are\neligible on this track.",
+					"type": "boolean",
+					"default": false
+				},
+				"auto_download": {
+					"description": "Whether discovered updates begin downloading automatically in the\nbackground.",
+					"type": "boolean",
+					"default": true
+				},
+				"channel": {
+					"description": "Release channel to track (for example `\"stable\"`, `\"beta\"`, or\n`\"nightly\"`).",
+					"type": "string",
+					"default": "stable"
+				},
+				"check_interval_secs": {
+					"description": "Seconds between automatic background update checks (`0` disables\nperiodic polling).",
+					"type": "integer",
+					"format": "uint64",
+					"default": 3600,
+					"minimum": 0
+				},
+				"enabled": {
+					"description": "Whether native desktop automatic updates are enabled.",
+					"type": "boolean",
+					"default": false
+				},
+				"environment": {
+					"description": "LeptosKit Cloud environment serving updates when using Cloud hosting\n(defaults to `\"production\"`).",
+					"type": "string",
+					"default": "production"
+				},
+				"install_on_quit": {
+					"description": "Whether a staged update is applied automatically when the user quits\nthe app.",
+					"type": "boolean",
+					"default": true
+				},
+				"max_cache_mib": {
+					"description": "Maximum disk budget in MiB for downloaded archives, deltas, and backups\nbefore cleanup reclaims older versions.",
+					"type": "integer",
+					"format": "uint64",
+					"default": 512,
+					"minimum": 0
+				},
+				"mode": {
+					"description": "How updates are applied: prompt the user, force background runtime\nreplacement + restart, or install on quit.",
+					"$ref": "#/$defs/UpdaterMode",
+					"default": "prompt"
+				},
+				"provider": {
+					"description": "Update feed provider (`\"cloud\"` or `\"custom\"`). When omitted, a\nnon-empty `server` uses `\"custom\"`, and an empty `server` with `[cloud]`\nconfigured uses LeptosKit Cloud.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/UpdaterProvider"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"public_keys": {
+					"description": "Hex-encoded Ed25519 public keys (64 hex chars each) trusted to sign\nupdate manifests and artifacts. List multiple keys during key rotation.",
+					"type": "array",
+					"default": [],
+					"items": {
+						"type": "string",
+						"pattern": "^[0-9a-fA-F]{64}$"
+					}
+				},
+				"retain_previous_versions": {
+					"description": "Number of previous app backups retained on disk for automatic rollback\nbefore older versions are cleaned up.",
+					"type": "integer",
+					"format": "uint",
+					"default": 1,
+					"minimum": 0
+				},
+				"server": {
+					"description": "Custom update feed base URL, or an override for the LeptosKit Cloud\norigin (for self-hosted clouds).",
+					"type": "string",
+					"default": ""
+				},
+				"signing": {
+					"description": "Per-OS signing policy (macOS and Windows default to required; Linux\ndefaults to optional).",
+					"$ref": "#/$defs/UpdaterSigningConfig",
+					"default": {
+						"linux": "optional",
+						"macos": "required",
+						"windows": "required"
+					}
+				},
+				"staging_dir": {
+					"description": "Subdirectory inside the app's data directory where downloaded updates\nand backups are staged.",
+					"type": "string",
+					"default": "updater"
+				}
+			},
+			"additionalProperties": false,
+			"allOf": [
+				{
+					"if": {
+						"properties": {
+							"enabled": {
+								"const": true
+							},
+							"provider": {
+								"const": "custom"
+							}
+						},
+						"required": [
+							"enabled",
+							"provider"
+						]
+					},
+					"then": {
+						"properties": {
+							"server": {
+								"pattern": "\\S"
+							}
+						},
+						"required": [
+							"server"
+						]
+					}
+				}
+			]
+		},
+		"UpdaterMode": {
+			"description": "How the desktop auto-updater handles a discovered release.",
+			"oneOf": [
+				{
+					"description": "Notify the app so the UI can show an update prompt (\"Ready to update\")\nand let the user choose when to restart. Mandatory releases still\ntrigger background installation and restart.",
+					"type": "string",
+					"const": "prompt"
+				},
+				{
+					"description": "Download in the background, verify signatures, atomically swap the app\nat runtime, and restart into the new version automatically.",
+					"type": "string",
+					"const": "force-background"
+				},
+				{
+					"description": "Download and stage in the background, then swap the app cleanly when\nthe user quits.",
+					"type": "string",
+					"const": "install-on-quit"
+				}
+			]
+		},
+		"UpdaterProvider": {
+			"description": "Where the native auto-updater fetches its release feed and binary deltas.",
+			"oneOf": [
+				{
+					"description": "Hosted by LeptosKit Cloud under `/_leptoskit/updates/<org>/<project>/<env>`.",
+					"type": "string",
+					"const": "cloud"
+				},
+				{
+					"description": "A custom or self-hosted update server (`updater.server`).",
+					"type": "string",
+					"const": "custom"
+				}
+			]
+		},
+		"UpdaterSigningConfig": {
+			"description": "Per-platform code-signing requirements for native desktop updates.\n\nBy default, macOS and Windows require signed updates while Linux treats\nsignatures as optional.",
+			"type": "object",
+			"properties": {
+				"apple_team_id": {
+					"description": "Optional 10-character Apple Team ID required on macOS `codesign`\nverification (falls back to `native.apple_team_id` when unset).",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"linux": {
+					"description": "Signing requirement for Linux updates. Defaults to `\"optional\"`.",
+					"$ref": "#/$defs/UpdaterSigningPolicy",
+					"default": "optional"
+				},
+				"macos": {
+					"description": "Signing requirement for macOS updates. Defaults to `\"required\"`.",
+					"$ref": "#/$defs/UpdaterSigningPolicy",
+					"default": "required"
+				},
+				"windows": {
+					"description": "Signing requirement for Windows updates. Defaults to `\"required\"`.",
+					"$ref": "#/$defs/UpdaterSigningPolicy",
+					"default": "required"
+				},
+				"windows_publisher": {
+					"description": "Optional Windows Authenticode publisher Subject CN substring required\nduring signature verification.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"additionalProperties": false
+		},
+		"UpdaterSigningPolicy": {
+			"description": "Per-OS signature enforcement policy for native app updates.",
+			"oneOf": [
+				{
+					"description": "Both the Ed25519 manifest/artifact signature and the OS-native code\nsignature (`codesign` on macOS, Authenticode on Windows) are required.",
+					"type": "string",
+					"const": "required"
+				},
+				{
+					"description": "Signatures are verified when present, but unsigned artifacts are\npermitted (the default for Linux).",
+					"type": "string",
+					"const": "optional"
+				}
 			]
 		},
 		"VerifyConfig": {

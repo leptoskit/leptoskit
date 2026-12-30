@@ -9,6 +9,8 @@
 use std::sync::Arc;
 
 use futures::StreamExt;
+use futures::future::AbortHandle;
+use futures::future::Abortable;
 use leptoskit_query::InfiniteData;
 use leptoskit_query::InfiniteQueryFnContext;
 use leptoskit_query::InfiniteQueryHandle;
@@ -25,12 +27,12 @@ use serde_json::Value;
 use super::Args;
 use super::FnError;
 use super::call;
+use super::live::SharedSubscription;
+use super::live::SharedUpdate;
 use super::live::client_for;
 use crate::Page;
 use crate::PageArgs;
 use crate::Paginated;
-use crate::live::Update;
-use crate::live::apply;
 
 type Scope<Q> = InfiniteQueryScope<Args<Q>, PageArgs, Page<<Q as Paginated>::Item>, FnError>;
 
@@ -178,7 +180,7 @@ fn pin_last<T>(data: &mut InfiniteData<Page<T>, PageArgs>) {
 	}
 }
 
-/// Keeps one subscription per loaded page, each to that page's own
+/// Keeps one shared subscription per loaded page, each to that page's own
 /// arguments, and writes its updates into that page alone.
 fn subscribe_pages<Q: Paginated>(
 	key: ArcMemo<Args<Q>>,
@@ -186,8 +188,8 @@ fn subscribe_pages<Q: Paginated>(
 	scope: Scope<Q>,
 	cache: QueryClient,
 ) {
-	// Each loaded page's arguments, as JSON, and its subscription.
-	let held = StoredValue::new(Vec::<(String, u32)>::new());
+	// Each loaded page's arguments (as JSON), shared subscription guard, and task abort handle.
+	let held = StoredValue::new(Vec::<(String, SharedSubscription, AbortHandle)>::new());
 
 	Effect::new_isomorphic(move |_| {
 		let key = key.get();
@@ -208,22 +210,23 @@ fn subscribe_pages<Q: Paginated>(
 			for index in 0..held.len().max(wanted.len()) {
 				let same = matches!(
 					(held.get(index), wanted.get(index)),
-					(Some((had, _)), Some((want, _, _))) if had == want
+					(Some((had, _, _)), Some((want, _, _))) if had == want
 				);
 
 				if same {
 					continue;
 				}
 
-				if let Some((_, id)) = held.get(index) {
-					live.unsubscribe(*id);
+				if let Some((_, _, abort)) = held.get(index) {
+					abort.abort();
 				}
 
 				let Some((text, param, value)) = wanted.get(index) else {
 					continue;
 				};
-				let (id, updates) = live.subscribe(Q::NAME, value.clone());
-				let entry = (text.clone(), id);
+				let (guard, updates) = live.subscribe_shared(Q::NAME, value.clone());
+				let (abort, registration) = AbortHandle::new_pair();
+				let entry = (text.clone(), guard, abort);
 
 				if index < held.len() {
 					held[index] = entry;
@@ -231,13 +234,17 @@ fn subscribe_pages<Q: Paginated>(
 					held.push(entry);
 				}
 
-				Executor::spawn_local(follow_page(
-					cache.clone(),
-					scope.clone(),
-					key.clone(),
-					(index, param.clone()),
-					updates,
-				));
+				let cache = cache.clone();
+				let scope = scope.clone();
+				let key = key.clone();
+				let param = param.clone();
+				Executor::spawn_local(async move {
+					let _ = Abortable::new(
+						follow_page(cache, scope, key, (index, param), updates),
+						registration,
+					)
+					.await;
+				});
 			}
 
 			held.truncate(wanted.len());
@@ -245,12 +252,10 @@ fn subscribe_pages<Q: Paginated>(
 	});
 
 	on_cleanup(move || {
-		let Some(live) = client_for(Q::SERVICE) else {
-			return;
-		};
 		let _ = held.try_update_value(|held| {
-			for (_, id) in held.drain(..) {
-				live.unsubscribe(id);
+			for (_, guard, abort) in held.drain(..) {
+				abort.abort();
+				drop(guard);
 			}
 		});
 	});
@@ -263,7 +268,7 @@ async fn follow_page<Q: Paginated>(
 	scope: Scope<Q>,
 	key: Args<Q>,
 	(index, param): (usize, PageArgs),
-	mut updates: futures::channel::mpsc::UnboundedReceiver<Update>,
+	mut updates: futures::channel::mpsc::UnboundedReceiver<SharedUpdate>,
 ) {
 	while let Some(update) = updates.next().await {
 		cache.update_infinite_query_data(&scope, key.clone(), |data| {
@@ -279,23 +284,21 @@ fn apply_to_page<T>(
 	data: &mut InfiniteData<Page<T>, PageArgs>,
 	index: usize,
 	param: &PageArgs,
-	update: &Update,
+	update: &SharedUpdate,
 ) where
-	T: serde::Serialize + serde::de::DeserializeOwned,
+	T: serde::de::DeserializeOwned + Clone + Send + Sync + 'static,
 {
-	if data.page_params.get(index) != Some(param) || matches!(update, Update::Err(_)) {
+	let SharedUpdate::Value(shared) = update else {
+		return;
+	};
+	if data.page_params.get(index) != Some(param) {
 		return;
 	}
 
 	let Some(page) = data.pages.get_mut(index) else {
 		return;
 	};
-	let Ok(mut value) = serde_json::to_value(&*page) else {
-		return;
-	};
-	apply(&mut value, update);
-
-	if let Ok(next) = serde_json::from_value(value) {
+	if let Ok(next) = shared.decode::<Page<T>>() {
 		*page = next;
 	}
 }
@@ -304,6 +307,7 @@ fn apply_to_page<T>(
 mod tests {
 	use serde_json::json;
 
+	use super::super::live::SharedValue;
 	use super::*;
 
 	fn data() -> InfiniteData<Page<String>, PageArgs> {
@@ -331,7 +335,9 @@ mod tests {
 	#[test]
 	fn an_update_reaches_only_its_own_page() {
 		let mut data = data();
-		let update = Update::Ok(json!({ "items": ["b"], "end": "\"b\"", "has_more": false }));
+		let update = SharedUpdate::Value(Arc::new(SharedValue::new(Arc::new(
+			json!({ "items": ["b"], "end": "\"b\"", "has_more": false }),
+		))));
 		apply_to_page(&mut data, 0, &PageArgs::first(2), &update);
 		assert_eq!(data.pages[0].items, ["a"], "another page's arguments");
 		apply_to_page(&mut data, 0, &PageArgs::first(1), &update);

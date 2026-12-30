@@ -145,6 +145,11 @@ int32_t lk_app_close_poll(lk_closing_app *owner);
 void lk_app_close_release(lk_closing_app *owner);
 lk_bridge *lk_app_plugins(lk_app *app);
 int32_t lk_app_start(lk_app *app, float width, float height);
+/* Replaces the running Wasm guest in place while preserving the host surface
+ * and Rust plugins. A guest that fails to compile leaves the running guest
+ * intact. On 0, re-register platform plugins on lk_app_plugins(app) and call
+ * lk_app_start(app, width, height). */
+int32_t lk_app_replace_guest(lk_app *app, const uint8_t *wasm, size_t len);
 int32_t lk_app_resize(lk_app *app, float width, float height, bool dark);
 /* Lays out what scrolls beside a bar of width layout units, while there is more
  * of it than fits. Call it before lk_app_start and when the bars change, on a
@@ -283,6 +288,15 @@ void lk_updates_destroy(lk_updates *updates);
  * validates/starts the guest on its UI thread; on failure reject its receipt
  * and launch again. On failure outputs remain uninitialized. */
 int32_t lk_updates_launch(lk_updates *updates, lk_buffer *wasm, lk_buffer *metadata);
+/* Activates a staged CodePush candidate in-app without restarting the host
+ * process. Returns 1 when a staged candidate was selected and written to
+ * wasm/metadata (release both once), 0 when no staged candidate is waiting,
+ * and -1 on failure. */
+int32_t lk_updates_launch_staged(lk_updates *updates, lk_buffer *wasm, lk_buffer *metadata);
+/* Removes superseded releases and orphaned staging files from the device store.
+ * Returns 0 and owned JSON {removed_releases,removed_temp_files,
+ * bytes_reclaimed} on success; -1 on failure. */
+int32_t lk_updates_cleanup(lk_updates *updates, lk_buffer *report);
 /* Blocking HTTP + verification + atomic stage; never activates a guest.
  * Success metadata: {status:"current"|"staged",version:string,build:uint64,
  * contract:"verified"|"incomplete"|"legacy"}. Contract states compare declared

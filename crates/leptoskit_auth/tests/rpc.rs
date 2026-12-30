@@ -106,7 +106,7 @@ impl App {
 			.await;
 		assert_eq!(status, StatusCode::NO_CONTENT);
 		let code = self.mailbox.latest_to(email).unwrap();
-		let code = code.subject.rsplit(' ').next().unwrap().to_owned();
+		let code = code.code().unwrap().to_owned();
 		let (status, cookie) = self
 			.post(
 				"/auth/email/verify",
@@ -125,7 +125,7 @@ impl App {
 			.await;
 		assert_eq!(status, StatusCode::NO_CONTENT);
 		let code = self.mailbox.latest_to(email).unwrap();
-		let code = code.subject.rsplit(' ').next().unwrap().to_owned();
+		let code = code.code().unwrap().to_owned();
 		let (status, body) = self
 			.post(
 				"/auth/email/verify",

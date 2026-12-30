@@ -96,7 +96,7 @@ fn auth(db: &Db, mailbox: &Mailbox) -> Auth {
 
 fn code(mailbox: &Mailbox, address: &str) -> String {
 	let mail = mailbox.latest_to(address).unwrap();
-	mail.subject.rsplit(' ').next().unwrap().to_owned()
+	mail.code().unwrap().to_owned()
 }
 
 async fn try_sign_in(

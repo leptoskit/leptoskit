@@ -23,8 +23,11 @@ pub(crate) mod audit;
 pub(crate) mod build;
 pub(crate) mod deployment;
 pub(crate) mod graph;
+pub(crate) mod guest;
 pub(crate) mod init;
 pub(crate) mod live;
+
+pub(crate) mod score;
 pub(crate) mod website;
 
 const FORMAT_VERSION: u32 = 1;
@@ -41,6 +44,10 @@ pub enum VerifyCommand {
 	Live(live::LiveArgs),
 	/// Audit a project for capability contradictions, obfuscation, cloaking, and unsafe patterns.
 	Audit(audit::AuditArgs),
+	/// Compute a deterministic 0-100 Trust Score for a project and optional live deployment with prioritized upgrade steps.
+	Score(score::ScoreArgs),
+	/// Build a native `wasm32-unknown-unknown` guest twice inside an offline digest-pinned container and require identical bytes.
+	GuestBuild(guest::GuestBuildArgs),
 	/// Check a graph build's exact artifacts and configuration against an
 	/// independently obtained digest. Optionally stage selected units.
 	Graph(graph::Args),
@@ -135,6 +142,8 @@ pub fn run(command: VerifyCommand) -> Result<()> {
 		VerifyCommand::Init(args) => init::run(&args)?,
 		VerifyCommand::Live(args) => live::run(&args)?,
 		VerifyCommand::Audit(args) => audit::run(&args)?,
+		VerifyCommand::Score(args) => score::run(&args)?,
+		VerifyCommand::GuestBuild(args) => guest::run(&args)?,
 		VerifyCommand::Graph(args) => graph::run(&args)?,
 		VerifyCommand::ApproveBackend(args) => crate::infra::approvals::sign_file(&args)?,
 		VerifyCommand::Build(args) => build::build(&args)?,
@@ -354,8 +363,12 @@ pub(crate) fn validate_secrets(names: &[String]) -> Result<()> {
 /// Every directory and regular file under `root`, by `/`-separated path.
 /// Links and special files are rejected.
 pub(crate) fn walk(root: &Path) -> Result<BTreeMap<String, Entry>> {
+	use rayon::prelude::*;
+
 	anyhow::ensure!(root.is_dir(), "{} must be a directory", root.display());
 	let mut entries = BTreeMap::new();
+	let mut files = Vec::new();
+	let mut count = 0usize;
 
 	for entry in walkdir::WalkDir::new(root).min_depth(1).follow_links(false) {
 		let entry = entry?;
@@ -369,45 +382,65 @@ pub(crate) fn walk(root: &Path) -> Result<BTreeMap<String, Entry>> {
 			"bundle paths cannot contain backslashes or control characters"
 		);
 		let kind = entry.file_type();
+		count += 1;
+		anyhow::ensure!(count <= MAX_ENTRIES, "the bundle contains too many entries");
 
-		let value = if kind.is_dir() {
-			Entry::Directory
+		if kind.is_dir() {
+			entries.insert(name, Entry::Directory);
 		} else {
 			anyhow::ensure!(
 				kind.is_file(),
 				"bundle entry {name:?} must be a regular file or directory; links are not \
 				 supported"
 			);
-			let mut file = File::open(entry.path())?;
-			let metadata = file.metadata()?;
-			let mut hasher = Sha256::new();
-			let size = std::io::copy(&mut file, &mut hasher)?;
-
-			#[cfg(unix)]
-			let unix_mode = {
-				use std::os::unix::fs::PermissionsExt as _;
-				Some(metadata.permissions().mode() & 0o7777)
-			};
-			#[cfg(not(unix))]
-			let unix_mode = {
-				let _ = metadata;
-				None
-			};
-			Entry::File {
-				sha256: hex::encode(hasher.finalize()),
-				size,
-				unix_mode,
-			}
-		};
-
-		entries.insert(name, value);
-		anyhow::ensure!(
-			entries.len() <= MAX_ENTRIES,
-			"the bundle contains too many entries"
-		);
+			files.push((name, entry.into_path()));
+		}
 	}
 
+	let hashed: Vec<(String, Entry)> = files
+		.into_par_iter()
+		.map_init(
+			|| vec![0u8; 64 * 1024],
+			|buffer, (name, path)| hash_bundle_file(&path, buffer).map(|entry| (name, entry)),
+		)
+		.collect::<Result<Vec<_>>>()?;
+
+	entries.extend(hashed);
 	Ok(entries)
+}
+
+fn hash_bundle_file(path: &Path, buffer: &mut [u8]) -> Result<Entry> {
+	let mut file = File::open(path)?;
+	let metadata = file.metadata()?;
+	let mut hasher = Sha256::new();
+	let mut size = 0u64;
+
+	loop {
+		let read = file.read(buffer)?;
+
+		if read == 0 {
+			break;
+		}
+
+		hasher.update(&buffer[..read]);
+		size += read as u64;
+	}
+
+	#[cfg(unix)]
+	let unix_mode = {
+		use std::os::unix::fs::PermissionsExt as _;
+		Some(metadata.permissions().mode() & 0o7777)
+	};
+	#[cfg(not(unix))]
+	let unix_mode = {
+		let _ = metadata;
+		None
+	};
+	Ok(Entry::File {
+		sha256: hex::encode(hasher.finalize()),
+		size,
+		unix_mode,
+	})
 }
 
 fn inventory(root: &Path) -> Result<Inventory> {

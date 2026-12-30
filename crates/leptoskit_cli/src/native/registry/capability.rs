@@ -291,7 +291,13 @@ pub(crate) fn documentation_table() -> String {
 fn runs_code_push(target: Target) -> bool {
 	matches!(
 		target,
-		Target::Ios | Target::IosSimulator | Target::Android | Target::AndroidX86_64
+		Target::Ios
+			| Target::IosSimulator
+			| Target::Android
+			| Target::AndroidX86_64
+			| Target::Macos
+			| Target::Linux
+			| Target::Windows
 	)
 }
 
@@ -363,7 +369,8 @@ fn host_capabilities(target: Target, host: HostCapabilities) -> Vec<CapabilityEn
 		entry(
 			CAP_HOST_UPDATE_CODEPUSH,
 			runs_code_push(target),
-			"automatic code push checks run only in the generated iOS and Android hosts",
+			"automatic code push checks run in the generated iOS, Android, macOS, Linux, and \
+			 Windows hosts",
 		),
 		entry(
 			CAP_HOST_TIMER,

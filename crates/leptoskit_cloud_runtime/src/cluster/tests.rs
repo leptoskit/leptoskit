@@ -1,13 +1,15 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+
 use axum::Router;
 use axum::extract::State;
 use axum::http::Method;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::any;
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::Mutex;
-
 use serde_json::Value;
 use serde_json::json;
 
@@ -21,6 +23,35 @@ use super::mock_api::server;
 use super::*;
 
 const TEST_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Each release lists the environment's objects of every kind to delete
+/// what it no longer names, so one kind the worker may not list fails every
+/// release.
+#[test]
+fn the_worker_may_apply_and_prune_every_kind_it_manages() {
+	let (role, _) = crate::kubernetes::worker_rbac("kube-system", "leptoskit-cloud-worker");
+	let rules = role.rules.unwrap();
+
+	for resource in RESOURCES {
+		// A volume is never listed or deleted here.
+		let verbs: &[&str] = match resource.kind {
+			"PersistentVolumeClaim" => &["patch"],
+			_ => &["list", "patch", "delete"],
+		};
+
+		for verb in verbs {
+			let allowed = rules.iter().any(|rule| {
+				let names = |list: &Option<Vec<String>>, name: &str| {
+					list.iter().flatten().any(|entry| entry == name)
+				};
+				names(&rule.api_groups, resource.group)
+					&& names(&rule.resources, resource.plural)
+					&& rule.verbs.iter().any(|entry| entry == verb)
+			});
+			assert!(allowed, "the worker may not {verb} {}", resource.plural);
+		}
+	}
+}
 
 #[test]
 fn observations_use_current_set_pods_and_retained_oom_evidence() {
@@ -190,7 +221,7 @@ fn errors_discard_api_bodies() {
 		assert!(!error.to_string().contains("secret-value"));
 		assert!(match expected {
 			"forbidden" => matches!(error, RuntimeError::Forbidden),
-			"conflict" => matches!(error, RuntimeError::Conflict),
+			"conflict" => matches!(error, RuntimeError::Conflict { .. }),
 			"unavailable" => matches!(error, RuntimeError::Unavailable),
 			_ => matches!(error, RuntimeError::Other(_)),
 		});
@@ -440,6 +471,8 @@ async fn rollout_failures_name_process_and_real_reason() {
 	] {
 		let (cluster, _, task) = server(Script {
 			reason: Some(reason.into()),
+			// It waits for all of it.
+			deadline: Some(Duration::from_millis(700)),
 			..Default::default()
 		})
 		.await;
@@ -857,16 +890,386 @@ async fn egress_bytes_scrapes_prometheus_metrics_and_falls_back_to_kubelet_on_er
 			 direction=\"out\"}} 500000\n"
 		),
 	);
+	cluster.begin_scrape_tick();
 	let observed = cluster.status(&environment).await.unwrap();
 	assert_eq!(observed.egress_bytes, Some(300_000));
 
 	// When Prometheus returns 500, Cluster gracefully falls back to kubelet
 	// summary proxy.
 	*prom_state.lock().unwrap() = (StatusCode::INTERNAL_SERVER_ERROR, "oops".to_owned());
+	cluster.begin_scrape_tick();
 	let observed = cluster.status(&environment).await.unwrap();
 	assert_eq!(observed.egress_bytes, Some(42_000));
 
 	prom_task.abort();
+	api_task.abort();
+}
+
+fn environment_with_id(id: u128, slug: &str) -> EnvironmentRef {
+	let mut env = fixture().environment;
+	env.environment.id = uuid::Uuid::from_u128(id);
+	env.environment.slug = slug.to_owned();
+	env
+}
+
+struct CountingPromState {
+	hits: AtomicUsize,
+	body: Mutex<String>,
+	delay: Duration,
+}
+
+async fn spawn_counting_prometheus(
+	initial_body: String,
+	delay: Duration,
+) -> (String, Arc<CountingPromState>, tokio::task::JoinHandle<()>) {
+	let state = Arc::new(CountingPromState {
+		hits: AtomicUsize::new(0),
+		body: Mutex::new(initial_body),
+		delay,
+	});
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let app = Router::new()
+		.fallback(any(
+			|State(state): State<Arc<CountingPromState>>| async move {
+				state.hits.fetch_add(1, Ordering::SeqCst);
+				let body = state.body.lock().unwrap().clone();
+				if !state.delay.is_zero() {
+					tokio::time::sleep(state.delay).await;
+				}
+				(StatusCode::OK, body).into_response()
+			},
+		))
+		.with_state(Arc::clone(&state));
+	let task = tokio::spawn(async move {
+		axum::serve(listener, app).await.unwrap();
+	});
+	(format!("http://{addr}/metrics"), state, task)
+}
+
+#[tokio::test]
+async fn prometheus_scrape_cache_coalesces_concurrent_environments_and_refreshes_next_tick() {
+	let alpha = environment_with_id(10, "alpha");
+	let beta = environment_with_id(11, "beta");
+	let gamma = environment_with_id(12, "gamma");
+	let ns_alpha = alpha.namespace();
+	let ns_beta = beta.namespace();
+	let ns_gamma = gamma.namespace();
+
+	let tick_one_body = format!(
+		"unrelated_cluster_metric{{foo=\"bar\"}} 123\n\
+		 container_network_transmit_bytes_total{{namespace=\"{ns_alpha}\",pod=\"app-0\",interface=\"eth0\"}} 1000\n\
+		 container_network_transmit_bytes_total{{namespace=\"{ns_alpha}\",pod=\"app-1\",interface=\"eth0\"}} 500\n\
+		 container_network_transmit_bytes_total{{namespace=\"{ns_beta}\",pod=\"app-0\",interface=\"eth0\"}} 2500\n\
+		 traefik_service_bytes_total{{service=\"{ns_gamma}-app-8080@kubernetes\",direction=\"out\"}} 700\n"
+	);
+	let (prom_url, prom_state, prom_task) =
+		spawn_counting_prometheus(tick_one_body, Duration::from_millis(25)).await;
+	let (cluster, _, api_task) = server(Script::default()).await;
+	let cluster = cluster.with_egress_metrics_url(prom_url);
+
+	// Observing 3 environments concurrently in one tick triggers only 1 HTTP
+	// scrape of the cluster-wide Prometheus endpoint.
+	let (obs_alpha, obs_beta, obs_gamma) = tokio::try_join!(
+		cluster.status(&alpha),
+		cluster.status(&beta),
+		cluster.status(&gamma),
+	)
+	.unwrap();
+	assert_eq!(obs_alpha.egress_bytes, Some(1_500));
+	assert_eq!(obs_beta.egress_bytes, Some(2_500));
+	assert_eq!(obs_gamma.egress_bytes, Some(700));
+	assert_eq!(prom_state.hits.load(Ordering::SeqCst), 1);
+
+	// Before invalidation, the cached snapshot continues serving without
+	// another HTTP request.
+	*prom_state.body.lock().unwrap() = format!(
+		"container_network_transmit_bytes_total{{namespace=\"{ns_alpha}\",pod=\"app-0\",interface=\"eth0\"}} 4000\n\
+		 container_network_transmit_bytes_total{{namespace=\"{ns_beta}\",pod=\"app-0\",interface=\"eth0\"}} 6000\n\
+		 traefik_service_bytes_total{{service=\"{ns_gamma}-app-8080@kubernetes\",direction=\"out\"}} 900\n"
+	);
+	assert_eq!(
+		cluster.status(&alpha).await.unwrap().egress_bytes,
+		Some(1_500)
+	);
+	assert_eq!(prom_state.hits.load(Ordering::SeqCst), 1);
+
+	// Advancing to the next scrape tick invalidates the cache and refreshes
+	// once for all 3 environments.
+	cluster.begin_scrape_tick();
+	let (obs_alpha, obs_beta, obs_gamma) = tokio::try_join!(
+		cluster.status(&alpha),
+		cluster.status(&beta),
+		cluster.status(&gamma),
+	)
+	.unwrap();
+	assert_eq!(obs_alpha.egress_bytes, Some(4_000));
+	assert_eq!(obs_beta.egress_bytes, Some(6_000));
+	assert_eq!(obs_gamma.egress_bytes, Some(900));
+	assert_eq!(prom_state.hits.load(Ordering::SeqCst), 2);
+
+	prom_task.abort();
+	api_task.abort();
+}
+
+#[tokio::test]
+async fn prometheus_scrape_cache_refreshes_after_ttl_expiry() {
+	let alpha = environment_with_id(20, "alpha");
+	let ns_alpha = alpha.namespace();
+	let (prom_url, prom_state, prom_task) = spawn_counting_prometheus(
+		format!("leptoskit_egress_bytes_total{{namespace=\"{ns_alpha}\"}} 1000\n"),
+		Duration::ZERO,
+	)
+	.await;
+	let (cluster, _, api_task) = server(Script::default()).await;
+	let cluster = cluster
+		.with_egress_metrics_url(prom_url)
+		.with_egress_scrape_cache_ttl(Duration::from_millis(40));
+
+	assert_eq!(
+		cluster.status(&alpha).await.unwrap().egress_bytes,
+		Some(1_000)
+	);
+	assert_eq!(prom_state.hits.load(Ordering::SeqCst), 1);
+
+	*prom_state.body.lock().unwrap() =
+		format!("leptoskit_egress_bytes_total{{namespace=\"{ns_alpha}\"}} 2500\n");
+	tokio::time::sleep(Duration::from_millis(60)).await;
+
+	assert_eq!(
+		cluster.status(&alpha).await.unwrap().egress_bytes,
+		Some(2_500)
+	);
+	assert_eq!(prom_state.hits.load(Ordering::SeqCst), 2);
+
+	prom_task.abort();
+	api_task.abort();
+}
+
+#[tokio::test]
+async fn kubelet_scrape_cache_fetches_each_node_once_per_tick_and_refreshes_on_invalidation() {
+	let alpha = environment_with_id(30, "alpha");
+	let beta = environment_with_id(31, "beta");
+	let gamma = environment_with_id(32, "gamma");
+	let ns_alpha = alpha.namespace();
+	let ns_beta = beta.namespace();
+	let ns_gamma = gamma.namespace();
+
+	let mut namespace_pods = BTreeMap::new();
+	namespace_pods.insert(
+		ns_alpha.clone(),
+		vec![
+			scheduled_pod("alpha-0", Some("node-a")),
+			scheduled_pod("alpha-1", Some("node-b")),
+		],
+	);
+	namespace_pods.insert(
+		ns_beta.clone(),
+		vec![scheduled_pod("beta-0", Some("node-a"))],
+	);
+	namespace_pods.insert(
+		ns_gamma.clone(),
+		vec![scheduled_pod("gamma-0", Some("node-b"))],
+	);
+
+	let mut node_stats = BTreeMap::new();
+	node_stats.insert(
+		"node-a".to_owned(),
+		(
+			StatusCode::OK,
+			json!({
+				"pods": [
+					{"podRef": {"name": "alpha-0", "namespace": ns_alpha}, "network": {"txBytes": 1_000}},
+					{"podRef": {"name": "beta-0", "namespace": ns_beta}, "network": {"txBytes": 2_000}}
+				]
+			}),
+		),
+	);
+	node_stats.insert(
+		"node-b".to_owned(),
+		(
+			StatusCode::OK,
+			json!({
+				"pods": [
+					{"podRef": {"name": "alpha-1", "namespace": ns_alpha}, "network": {"txBytes": 300}},
+					{"podRef": {"name": "gamma-0", "namespace": ns_gamma}, "network": {"txBytes": 4_000}}
+				]
+			}),
+		),
+	);
+
+	let (cluster, script, api_task) = server(Script {
+		namespace_pods,
+		node_stats,
+		..Default::default()
+	})
+	.await;
+
+	let count_node_proxy = |node: &str| {
+		let target = format!("/api/v1/nodes/{node}/proxy/stats/summary");
+		script
+			.lock()
+			.unwrap()
+			.requests
+			.iter()
+			.filter(|(_, path, ..)| path == &target)
+			.count()
+	};
+
+	let (obs_alpha, obs_beta, obs_gamma) = tokio::try_join!(
+		cluster.status(&alpha),
+		cluster.status(&beta),
+		cluster.status(&gamma),
+	)
+	.unwrap();
+	assert_eq!(obs_alpha.egress_bytes, Some(1_300));
+	assert_eq!(obs_beta.egress_bytes, Some(2_000));
+	assert_eq!(obs_gamma.egress_bytes, Some(4_000));
+	assert_eq!(count_node_proxy("node-a"), 1);
+	assert_eq!(count_node_proxy("node-b"), 1);
+
+	// Update kubelet stats and begin a fresh scrape tick.
+	{
+		let mut guard = script.lock().unwrap();
+		guard.node_stats.insert(
+			"node-a".to_owned(),
+			(
+				StatusCode::OK,
+				json!({
+					"pods": [
+						{"podRef": {"name": "alpha-0", "namespace": ns_alpha}, "network": {"txBytes": 5_000}},
+						{"podRef": {"name": "beta-0", "namespace": ns_beta}, "network": {"txBytes": 6_000}}
+					]
+				}),
+			),
+		);
+		guard.node_stats.insert(
+			"node-b".to_owned(),
+			(
+				StatusCode::OK,
+				json!({
+					"pods": [
+						{"podRef": {"name": "alpha-1", "namespace": ns_alpha}, "network": {"txBytes": 700}},
+						{"podRef": {"name": "gamma-0", "namespace": ns_gamma}, "network": {"txBytes": 8_000}}
+					]
+				}),
+			),
+		);
+	}
+	cluster.begin_scrape_tick();
+
+	let (obs_alpha, obs_beta, obs_gamma) = tokio::try_join!(
+		cluster.status(&alpha),
+		cluster.status(&beta),
+		cluster.status(&gamma),
+	)
+	.unwrap();
+	assert_eq!(obs_alpha.egress_bytes, Some(5_700));
+	assert_eq!(obs_beta.egress_bytes, Some(6_000));
+	assert_eq!(obs_gamma.egress_bytes, Some(8_000));
+	assert_eq!(count_node_proxy("node-a"), 2);
+	assert_eq!(count_node_proxy("node-b"), 2);
+
+	api_task.abort();
+}
+
+#[tokio::test]
+async fn status_then_logs_reuses_observed_pods_and_reads_pod_logs_deterministically() {
+	let environment = environment_with_id(40, "logs");
+	let ns = environment.namespace();
+	let pods = (0..6)
+		.map(|idx| scheduled_pod(&format!("pod-{idx}"), None))
+		.collect();
+
+	let mut pod_logs = BTreeMap::new();
+	pod_logs.insert(
+		"pod-0".to_owned(),
+		"2026-01-01T00:00:05Z tie-zero\n2026-01-01T00:00:03Z first-same-ms\n2026-01-01T00:00:03Z second-same-ms\n"
+			.to_owned(),
+	);
+	pod_logs.insert(
+		"pod-1".to_owned(),
+		"2026-01-01T00:00:05Z tie-one\n".to_owned(),
+	);
+	pod_logs.insert(
+		"pod-2".to_owned(),
+		"2026-01-01T00:00:06Z newest-two secret-value\n".to_owned(),
+	);
+	pod_logs.insert(
+		"pod-3".to_owned(),
+		"2026-01-01T00:00:04Z mid-three\n".to_owned(),
+	);
+	pod_logs.insert(
+		"pod-4".to_owned(),
+		"2026-01-01T00:00:02Z older-four\n".to_owned(),
+	);
+	pod_logs.insert(
+		"pod-5".to_owned(),
+		"2026-01-01T00:00:01Z oldest-five\n".to_owned(),
+	);
+
+	// Delay earlier pods longer than later pods so concurrent buffer_unordered
+	// fetches complete out of order while final output order stays exact.
+	let mut pod_log_delays = BTreeMap::new();
+	pod_log_delays.insert("pod-0".to_owned(), Duration::from_millis(60));
+	pod_log_delays.insert("pod-1".to_owned(), Duration::from_millis(45));
+	pod_log_delays.insert("pod-2".to_owned(), Duration::from_millis(30));
+	pod_log_delays.insert("pod-3".to_owned(), Duration::from_millis(15));
+	pod_log_delays.insert("pod-4".to_owned(), Duration::from_millis(5));
+
+	let (cluster, script, api_task) = server(Script {
+		custom_pods: Some(pods),
+		pod_logs,
+		pod_log_delays,
+		..Default::default()
+	})
+	.await;
+
+	let pod_list_path = format!("/api/v1/namespaces/{ns}/pods");
+	let count_pod_lists = || {
+		script
+			.lock()
+			.unwrap()
+			.requests
+			.iter()
+			.filter(|(method, path, ..)| {
+				*method == Method::GET && path.split('?').next() == Some(pod_list_path.as_str())
+			})
+			.count()
+	};
+
+	cluster.status(&environment).await.unwrap();
+	assert_eq!(count_pod_lists(), 1);
+
+	let query = LogQuery {
+		limit: Some(100),
+		..Default::default()
+	};
+	let lines = cluster.logs(&environment, &query).await.unwrap();
+	// Reused the pod list observed by `status()` without a duplicate LIST.
+	assert_eq!(count_pod_lists(), 1);
+
+	let expected = [
+		("pod-2", "newest-two [redacted]"),
+		("pod-0", "tie-zero"),
+		("pod-1", "tie-one"),
+		("pod-3", "mid-three"),
+		("pod-0", "first-same-ms"),
+		("pod-0", "second-same-ms"),
+		("pod-4", "older-four"),
+		("pod-5", "oldest-five"),
+	];
+	let actual: Vec<(&str, &str)> = lines
+		.iter()
+		.map(|line| (line.pod.as_deref().unwrap_or(""), line.message.as_str()))
+		.collect();
+	assert_eq!(actual, expected);
+
+	// A subsequent standalone `logs()` call fetches a fresh pod list.
+	let second = cluster.logs(&environment, &query).await.unwrap();
+	assert_eq!(count_pod_lists(), 2);
+	assert_eq!(second, lines);
+
 	api_task.abort();
 }
 

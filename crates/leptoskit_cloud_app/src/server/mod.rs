@@ -287,7 +287,8 @@ async fn serve(config: ServeConfig) -> Result<(), Error> {
 pub fn router(control: &Control, own: Router) -> Router {
 	let own = own
 		.layer(control.auth().layer())
-		.layer(control.idp().layer());
+		.layer(control.idp().layer())
+		.layer(leptoskit_axum::compression_layer());
 	control
 		.router()
 		.fallback_service(own)

@@ -117,7 +117,7 @@ fn request() -> RequestInfo {
 
 fn code(mailbox: &Mailbox, address: &str) -> String {
 	let mail = mailbox.latest_to(address).unwrap();
-	mail.subject.rsplit(' ').next().unwrap().to_owned()
+	mail.code().unwrap().to_owned()
 }
 
 async fn sign_in(app: &App, address: &str) -> SignIn {

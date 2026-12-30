@@ -50,7 +50,7 @@ Additional `leptoskit::target` helpers:
 
 <!-- {=generatedHostLimits} -->
 
-Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Names, descriptions, roles, states, and live regions reach each platform's screen reader; a labelled `Vector` is an accessible image and `Rive` can be decorative. Generated Linux, Windows, and terminal apps use the full Rust backends and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async` flavours); app-owned `Service` plugins still require explicit registration in a custom host. Automatic code push update checks currently run only in generated iOS and Android hosts.
+Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Names, descriptions, roles, states, and live regions reach each platform's screen reader; a labelled `Vector` is an accessible image and `Rive` can be decorative. Generated Linux, Windows, and terminal apps use the full Rust backends and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async` flavours, including the desktop `updater` plugin when `[updater].enabled = true` on macOS, Windows, and Linux); app-owned `Service` plugins still require explicit registration in a custom host. Automatic code push update checks, staging, rollback, and old-version cleanup run across generated iOS, Android, macOS, Linux, and Windows hosts (supporting in-app hot refresh without restarting on desktop, plus `next-launch` and `force-restart` modes). Generated Linux, Windows, and terminal runners also support `[codepush.provenance]` verification, pinning the host provenance constants and enforcing `WasmHost::set_plugin_policy` from `[native].plugins` (with a host-owned verification bar provided by `leptoskit_gtk::verification` on Linux GTK 4).
 
 <!-- {/generatedHostLimits} -->
 
@@ -74,16 +74,25 @@ Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `lep
 
 <!-- {=codePushOverview} -->
 
-For an internal iOS or Android build, or an Android build you distribute directly, you can use strict code push tracks to deliver a UI fix to a specific native build. Run `lk native bundle` to compile the WebAssembly guest, `lk codepush release` to sign it, and `lk codepush publish` to upload it. The host verifies the signature and runtime requirements and rolls back a failed launch. Interpreting WebAssembly does not authorize downloaded code. Confirm that your distribution permits the update before publishing.
+For internal iOS, Android, macOS, Windows, or Linux builds, or direct Android and desktop distributions, you can use signed code push releases to deliver UI and guest-logic updates without rebuilding the native shell. On desktop, code push supports seamless in-app hot refresh without restarting the process as well as `next-launch` and `force-restart` activation modes, plus automatic cleanup of old bundles. Run `lk native bundle` to compile the WebAssembly guest, `lk codepush release` to sign it (with optional compact `LKD2` binary deltas), and `lk codepush publish --cloud` (for LeptosKit Cloud) or `--endpoint`/`--bucket` (for S3/CDN) to upload it. The host verifies the signature and runtime requirements and rolls back a failed launch. Interpreting WebAssembly does not authorize downloaded code. Confirm that your distribution permits the update before publishing.
 
 <!-- {/codePushOverview} -->
 
 ```bash
 lk codepush keygen --out ~/.config/leptoskit/codepush.key
+lk codepush keygen --approver --out ~/.config/leptoskit/approver.key
 lk native bundle --target ios --out dist/ios
-lk codepush release --from dist/ios --platform ios --channel production
-lk codepush publish --platform ios --endpoint https://... --bucket my-updates
+lk codepush release --from dist/ios --platform ios --channel production --signing-key ~/.config/leptoskit/codepush.key
+# Independent source approval (for [codepush.provenance]):
+lk codepush approve --release release.lkb --rebuilt rebuilt/ios \
+  --repository https://github.com/owner/repo --commit <40-hex-commit> \
+  --approver-key ~/.config/leptoskit/approver.key --out approver1.json
+lk codepush attach approver1.json
+lk codepush publish --platform ios --channel production --endpoint https://... --bucket my-updates --region <region>
 ```
+
+- **Reproducible Wasm guest builds:** use `lk verify guest-build --repository <url> --commit <40-hex> --builder-image <img@sha256:...> --package <pkg> --out guest-release` to double-build `wasm32-unknown-unknown` inside an offline container.
+- **Desktop provenance & plugin allowlists:** generated Linux, Windows, and terminal runners allow `codepush.enabled = true` only when `[codepush.provenance]` + `codepush.public_keys` are configured, pinning provenance constants and enforcing `WasmHost::set_plugin_policy` strictly from `[native].plugins` (with a host-owned GTK 4 verification bar in `leptoskit_gtk::verification`). Automatic OTA update checks currently run only on generated iOS and Android hosts; browser extensions forbid code push.
 
 ## iOS and iPadOS
 

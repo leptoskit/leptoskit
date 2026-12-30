@@ -142,9 +142,7 @@ impl Server {
 			.mailbox
 			.latest_to(address)
 			.unwrap()
-			.subject
-			.rsplit(' ')
-			.next()
+			.code()
 			.unwrap()
 			.to_owned();
 		let verified = self

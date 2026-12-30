@@ -17,11 +17,15 @@ mod accessibility;
 #[cfg(target_os = "windows")]
 mod backend;
 #[cfg(target_os = "windows")]
+mod behind;
+#[cfg(target_os = "windows")]
 mod color;
 #[cfg(target_os = "windows")]
 mod drawing;
 #[cfg(target_os = "windows")]
 mod events;
+#[cfg(target_os = "windows")]
+mod fonts;
 
 #[cfg(target_os = "windows")]
 mod host;

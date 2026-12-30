@@ -107,6 +107,7 @@ impl Caller {
 			Self::OnWeb(_, given) => Some(given),
 			Self::Person(_) | Self::Cli(_) | Self::Token { .. } => None,
 		};
+
 		ProjectRole::stronger(self.role().in_projects(), given)
 	}
 
@@ -139,6 +140,7 @@ impl Caller {
 				} else {
 					&[false, true]
 				};
+
 				for &bound in bounds {
 					tokens.push(Self::Token {
 						maker,
@@ -235,6 +237,7 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 				Some((scope, _)) if !scope.allows(permission) => {
 					Outcome::Refused(403, "insufficient_scope")
 				}
+
 				_ => Outcome::Refused(409, "reviews_unavailable"),
 			};
 		}
@@ -253,6 +256,7 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		Requirement::Project(_) if permission.is_project_level() => {
 			caller.on_web().is_some_and(|role| role.allows(permission))
 		}
+
 		_ => caller.role().allows(permission),
 	};
 
@@ -300,6 +304,18 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		_ if operation == "create_backup" => Outcome::Refused(409, "no_database"),
 
 		_ if operation == "restore_backup" => Outcome::Refused(404, "backup_not_found"),
+		_ if matches!(
+			operation,
+			"publish_codepush_release" | "publish_native_release"
+		) =>
+		{
+			Outcome::Refused(404, "upload_not_found")
+		}
+
+		_ if operation == "set_native_release_rollout" => {
+			Outcome::Refused(404, "release_not_found")
+		}
+
 		_ => Outcome::Answered(200),
 	}
 }
@@ -569,6 +585,7 @@ impl Arranging<'_> {
 			} else {
 				"staging"
 			};
+
 			let created = self
 				.app
 				.call(
@@ -648,6 +665,7 @@ impl Fixture {
 				"contributor",
 			)
 			.await;
+
 		let contributor_account = app.account(As::Session(&contributor)).await;
 		let pending_invitation = arranging.pending_invitation().await;
 
@@ -789,7 +807,7 @@ impl Fixture {
 			// Only the name, so the slug the other rows name stays.
 			"rename_organization" => json!({ "organization": organization, "name": "Renamed" }),
 			"set_organization_picture" => json!({ "organization": organization, "png": PNG }),
-			"set_project_picture" => {
+			"set_project_picture" | "suggest_project_picture" => {
 				json!({ "organization": organization, "project": "web", "png": PNG })
 			}
 			"remove_project_picture" => json!({ "organization": organization, "project": "web" }),
@@ -912,6 +930,87 @@ impl Fixture {
 					"id": self.publication,
 				})
 			}
+			"begin_update_upload" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+					"kind": "codepush-bundle",
+					"digest": shipping::digest_of(b"bundle"),
+					"size": 6,
+				})
+			}
+			"publish_codepush_release" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+					"app": "web",
+					"channel": "production",
+					"version": "1.0.0",
+					"build": 1,
+					"bundle_upload_id": nothing,
+					"index_json": "{}",
+					"signature_json": "{}",
+				})
+			}
+			"codepush_releases" | "native_releases" | "update_retention" | "test_mcp_policy" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+				})
+			}
+			"prune_codepush_releases" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+					"app": "web",
+					"channel": "production",
+				})
+			}
+			"publish_native_release" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+					"channel": "stable",
+					"manifest_json": "{}",
+					"objects": [{
+						"kind": "artifact",
+						"target": "linux-x86_64",
+						"filename": "app",
+						"upload_id": nothing,
+					}],
+				})
+			}
+			"set_native_release_rollout" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+					"release_id": nothing,
+					"rollout_percent": 50,
+				})
+			}
+			"set_update_retention" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+					"codepush_keep_previous": 2,
+					"native_keep_previous": 2,
+				})
+			}
+			"prune_native_releases" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+					"channel": "stable",
+				})
+			}
 			// Whoever may cancel may deploy, and deployed staging #1 just now.
 			"cancel_deployment" => {
 				json!({
@@ -965,13 +1064,6 @@ impl Fixture {
 					"project": "web",
 					"environment": "staging",
 					"hostname": "matrix.example.org",
-				})
-			}
-			"test_mcp_policy" => {
-				json!({
-					"organization": organization,
-					"project": "web",
-					"environment": "staging",
 				})
 			}
 			"configure_test_mcp" => {

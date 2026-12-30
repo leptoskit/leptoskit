@@ -119,7 +119,7 @@ fn auth(db: &Db, mailbox: &Mailbox) -> Auth {
 /// The code in the newest email to `address`.
 fn code(mailbox: &Mailbox, address: &str) -> String {
 	let mail = mailbox.latest_to(address).expect("a code was sent");
-	mail.subject.rsplit(' ').next().unwrap().to_owned()
+	mail.code().unwrap().to_owned()
 }
 
 async fn events(db: &Db, account: Id<Account>) -> Vec<EventKind> {
@@ -146,7 +146,7 @@ async fn a_code_signs_up_then_signs_in_to_the_same_account() {
 			.await
 			.unwrap();
 		let mail = mailbox.latest_to("ada@example.com").unwrap();
-		assert!(mail.subject.starts_with("Your Notes sign-in code: "));
+		assert_eq!(mail.subject, "Your Notes sign-in code");
 		assert!(mail.text.contains("for the next 10 minutes"));
 
 		let first = auth
@@ -198,6 +198,85 @@ async fn a_code_signs_up_then_signs_in_to_the_same_account() {
 				EventKind::SignedIn
 			]
 		);
+	}
+}
+
+#[tokio::test]
+async fn a_brand_names_the_app_in_every_email_it_sends() {
+	use leptoskit_email::Brand;
+	use leptoskit_email::Color;
+
+	let db = databases(None).await.remove(0);
+
+	// The name in the config is one for machines, or was never set.
+	for app_name in [Some("harbor"), None] {
+		let mailbox = Mailbox::new();
+		let builder = Auth::builder(&db, keys())
+			.mailer(mailbox.clone())
+			.on_sign_up::<User>()
+			.email_brand(
+				Brand::new("Harbor", Color::hex(0x1f_5f8b)).footer(["Harbor Ltd, 1 Quay Street"]),
+			);
+		let auth = match app_name {
+			Some(name) => builder.app_name(name),
+			None => builder,
+		}
+		.build()
+		.unwrap();
+		let sign_in = async |ip: &str| {
+			let request = RequestInfo {
+				ip: Some(ip.parse().unwrap()),
+				..request()
+			};
+			auth.send_email_code("ada@example.com", &request)
+				.await
+				.unwrap();
+			auth.verify_email_code(
+				"ada@example.com",
+				&code(&mailbox, "ada@example.com"),
+				&request,
+			)
+			.await
+			.unwrap()
+			.signed_in()
+			.unwrap()
+			.signed_in()
+		};
+		sign_in("203.0.113.9").await;
+		let me = sign_in("198.51.100.4").await;
+		auth.delete_own_account(&me, &request()).await.unwrap();
+
+		let messages = mailbox.messages();
+		let subjects: Vec<&str> = messages.iter().map(|mail| mail.subject.as_str()).collect();
+		assert_eq!(
+			subjects,
+			[
+				"Your Harbor sign-in code",
+				"Your Harbor sign-in code",
+				"Harbor: New sign-in from Firefox 131 on macOS",
+				"Harbor: Your account was deleted",
+			]
+		);
+		assert!(
+			messages[2]
+				.text
+				.contains("Your Harbor account was just signed in to")
+		);
+		assert!(messages[3].text.contains("Your Harbor account was deleted"));
+
+		for mail in &messages {
+			assert!(
+				mail.text.contains("Harbor Ltd, 1 Quay Street"),
+				"{}",
+				mail.text
+			);
+			assert!(
+				mail.html
+					.as_deref()
+					.is_some_and(|html| html.contains("#1f5f8b"))
+			);
+			assert!(!mail.text.contains("harbor") && !mail.text.contains("this app"));
+		}
 	}
 }
 

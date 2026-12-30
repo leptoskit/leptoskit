@@ -1487,12 +1487,13 @@ lifecycle events from its event loop; idle-time queries work on Windows today an
 <!-- {/p_power_monitorSummary} -->
 
 <!-- {@p_updaterSummary} -->
-Native hosts construct `Updater` with an explicit `Backend` that knows how to check,
-download, and install a new native executable. There is no automatic `native.plugins`
-registration and no built-in update server. The default `UnavailableBackend` keeps
-unsupported targets compiling. Guest bundle / Wasm over-the-air updates remain
-`leptoskit_codepush`; this crate is the installed-application updater surface, matching
-Electron's `autoUpdater` responsibility without shipping a specific feed format.
+Full native desktop auto-updater for macOS, Windows, and Linux, matching and extending Electron's `autoUpdater`, with automatic `native.plugins = ["updater"]` host registration from `[updater]` in `leptoskit.toml`:
+
+- Built-in **LeptosKit Cloud** update feeds (`/_leptoskit/updates/...`) and configurable **self-hosted** update servers (`updater_router` / `lk updater serve`) or CDNs.
+- User-prompted updates (`UpdateMode::Prompt`), **forced / mandatory background updates** (`UpdateMode::ForceBackground` or `mandatory: true`) that download, atomically replace, and restart at runtime, and `InstallOnQuit`.
+- Per-OS signing policies (**signed required on macOS and Windows** via Ed25519 + `codesign` / Authenticode; **optional/configurable on Linux**).
+- Constant-memory (64 KiB RAM) streaming downloads with HTTP `Range` resume and **`LKD2` binary delta patching**.
+- Crash-safe atomic replacement, rollback tracking, and **automatic cleanup of old versions** (`RetentionPolicy` & `VersionStore::cleanup`).
 <!-- {/p_updaterSummary} -->
 
 <!-- {@serviceWorkerSummary} -->
@@ -1619,7 +1620,9 @@ with isolated per-environment Postgres databases and push transport credentials.
 Responsive, cross-client transactional HTML email components (`Html`, `Head`, `Preview`,
 `Body`, `Container`, `Section`, `Row`, `Column`, `Heading`, `Text`, `Button`, `Link`,
 `Img`, `Markdown`, `Badge`, `Callout`) with pixel-based Tailwind utilities and automatic
-plain-text fallback rendering.
+plain-text fallback rendering, and the emails most apps send (a sign-in code or link, a
+welcome, an invitation, a security notice, a reminder, a receipt) laid out in a `Brand`
+you describe once.
 <!-- {/emailSummary} -->
 
 <!-- {@gameSummary} -->

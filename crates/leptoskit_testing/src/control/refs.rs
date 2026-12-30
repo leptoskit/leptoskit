@@ -165,6 +165,22 @@ pub(super) struct Found {
 }
 
 impl Found {
+	/// The first element with this id on a screen that the driver read.
+	pub(super) fn with_id(screen: &SnapshotResult, id: &str) -> Option<Self> {
+		let entry = screen
+			.shown
+			.iter()
+			.find(|entry| entry.id.as_deref() == Some(id))?;
+		let (x, y) = entry.bounds.center();
+		Some(Self {
+			source: SnapshotSource::Driver,
+			id: String::new(),
+			entry: entry.clone(),
+			x,
+			y,
+		})
+	}
+
 	pub(super) fn bounds(&self) -> Bounds {
 		self.entry.bounds
 	}
@@ -281,9 +297,11 @@ impl ExecutionContext {
 
 				(tree, SnapshotSource::Driver)
 			}
-			TargetKind::Android | TargetKind::Macos => {
-				(self.driver()?.source()?, SnapshotSource::Driver)
-			}
+			TargetKind::Android => (self.driver()?.source()?, SnapshotSource::Driver),
+			TargetKind::Macos => (
+				mac::keep_line_breaks(&self.driver()?.source()?),
+				SnapshotSource::Driver,
+			),
 			kind => {
 				return Err(Error::Configuration(format!(
 					"snapshot is not supported on {} targets; use the `source` step instead",
@@ -292,7 +310,7 @@ impl ExecutionContext {
 			}
 		};
 
-		self.seen = Some(Seen::new(&xml));
+		self.seen = Some(Seen::new(&mac::without_game_center(&xml)));
 		let shown = snapshot::render_snapshot(&xml, options)?;
 		self.pages.clone_from(&shown.pages);
 
@@ -355,7 +373,12 @@ impl ExecutionContext {
 		options: &SnapshotOptions,
 		use_driver: bool,
 	) -> Result<StepValue, Error> {
+		let before = self.motion.and_then(|motion| motion.before);
 		let (rendered, source) = self.read_settled(options, use_driver)?;
+		let is_idle = std::mem::take(&mut self.clicked)
+			&& self.target.kind == TargetKind::Macos
+			&& before.is_some()
+			&& before == self.seen;
 		let table = snapshot::RefTable {
 			target: snapshot::RefTarget::from_target_and_remote(&self.target, self.remote.as_ref()),
 			source,
@@ -381,7 +404,11 @@ impl ExecutionContext {
 
 		Ok(StepValue {
 			artifact,
-			..StepValue::text(rendered.output)
+			..StepValue::text(if is_idle {
+				after_an_idle_click(&rendered.output)
+			} else {
+				rendered.output
+			})
 		})
 	}
 
@@ -745,12 +772,14 @@ impl ExecutionContext {
 		}
 	}
 
-	fn touch(&mut self, found: &Found) -> Result<(), Error> {
+	pub(super) fn touch(&mut self, found: &Found) -> Result<(), Error> {
 		self.touch_at(found, found.x)
 	}
 
 	/// Touches an element at `x` instead of its middle.
 	pub(super) fn touch_at(&mut self, found: &Found, x: i64) -> Result<(), Error> {
+		self.clicked = true;
+
 		match found.source {
 			SnapshotSource::Adb => device::tap_point(
 				&self.target,
@@ -763,7 +792,8 @@ impl ExecutionContext {
 				if self.target.kind == TargetKind::Macos
 					&& found.entry.role.as_deref() == Some("menuitem") =>
 			{
-				mouse::click_in_menu(self.driver()?, x, found.y)
+				let place = Point { x, y: found.y };
+				mouse::click_in_menu(self.driver()?, &found.entry, place)
 			}
 			SnapshotSource::Driver => self.driver()?.tap_at(x, found.y),
 		}
@@ -775,6 +805,56 @@ impl ExecutionContext {
 		};
 		self.touch(&found)?;
 		Ok(found.report("tapped"))
+	}
+
+	/// Taps an element twice in a row, or double-clicks it with a mouse.
+	pub(super) fn double_tap(&mut self, locator: &Locator) -> Result<StepValue, Error> {
+		let is_mac = self.target.kind == TargetKind::Macos;
+		let verb = if is_mac {
+			"double-clicked"
+		} else {
+			"double-tapped"
+		};
+
+		if let Some(found) = self.find(locator)? {
+			self.clicked = true;
+			self.double_tap_at(found.x, found.y)?;
+
+			return Ok(found.report(verb));
+		}
+
+		let pointer = match self.target.kind {
+			TargetKind::Web => "mouse",
+			kind => gestures::session_pointer_type(kind),
+		};
+
+		let driver = self.driver()?;
+		let element = driver.element(locator)?;
+
+		if is_mac {
+			driver.execute(
+				"macos: doubleClick",
+				&serde_json::json!({ "elementId": element }),
+			)?;
+		} else {
+			driver.perform_actions(&gestures::double_tap_element_actions(pointer, &element))?;
+		}
+
+		Ok(StepValue::text(format!("{verb} {}", name(locator))))
+	}
+
+	/// Taps a point twice in a row.
+	pub(super) fn double_tap_at(&mut self, x: i64, y: i64) -> Result<(), Error> {
+		if self.target.kind == TargetKind::Android && self.driver.is_none() {
+			return device::double_tap_point(
+				&self.target,
+				self.remote.as_ref(),
+				Point { x, y },
+				self.tool_timeout(),
+			);
+		}
+
+		self.driver()?.double_tap_at(x, y)
 	}
 
 	pub(super) fn hold(
@@ -812,6 +892,7 @@ impl ExecutionContext {
 
 	fn right_click(&mut self, locator: &Locator) -> Result<StepValue, Error> {
 		if let Some(found) = self.find(locator)? {
+			self.clicked = true;
 			mouse::right_click(self.driver()?, found.x, found.y)?;
 
 			return Ok(found.report("right-clicked"));
@@ -851,11 +932,22 @@ impl ExecutionContext {
 			)));
 		}
 
+		if self.target.kind == TargetKind::Macos
+			&& let Some(named) = self.name_file(&found, text)?
+		{
+			return Ok(StepValue::text(named));
+		}
+
 		self.touch(&found)?;
 
 		if self.target.kind == TargetKind::Macos {
-			self.type_over(&found, text)?;
-			return Ok(found.report("typed into"));
+			let shown = self.type_over(&found, text)?;
+			let typed = found.words("typed into");
+
+			return Ok(StepValue::text(match shown {
+				Some(shown) => format!("{typed}, which made {shown:?} of it"),
+				None => typed,
+			}));
 		}
 
 		match found.source {
@@ -872,28 +964,49 @@ impl ExecutionContext {
 	}
 
 	/// Replaces the text of a Mac's input that was just clicked. The driver can't
-	/// tell which input has the focus. A web page that is busy selects the old
-	/// text late, and then the first letters of the new one go with it.
-	fn type_over(&mut self, found: &Found, text: &str) -> Result<(), Error> {
-		for patience in [Duration::ZERO, BUSY] {
+	/// tell which input has the focus.
+	///
+	/// Letters can get lost: a web page that is busy selects the old text late,
+	/// and the first letters of the new one go with it. Programs that listen to
+	/// the keyboard, such as launchers, swallow some in the middle. An input that
+	/// leaves out the same letters twice does so itself, as one for numbers does,
+	/// and then this returns what it shows.
+	pub(super) fn type_over(&mut self, found: &Found, text: &str) -> Result<Option<String>, Error> {
+		let mut last = None;
+
+		for patience in [Duration::ZERO, BUSY, BUSY] {
 			self.press_key("cmd+a")?;
 			std::thread::sleep(patience);
 
 			if text.is_empty() {
-				return self.press_key("backspace");
+				return self.press_key("backspace").map(|()| None);
 			}
 
 			self.type_text(text)?;
 
 			// A line break may have sent the text, so it isn't typed twice.
-			if text.contains('\n') || !has_lost_its_start(self.held_by(found)?.as_deref(), text) {
-				return Ok(());
+			if text.contains('\n') {
+				return Ok(None);
 			}
+
+			let shown = self.held_by(found)?;
+
+			if !has_lost_letters(shown.as_deref(), text) {
+				return Ok(None);
+			}
+
+			if shown == last {
+				return Ok(shown);
+			}
+
+			last = shown;
 		}
 
 		Err(Error::Timeout(format!(
-			"{} didn't take the first letters of the text; clear it, and use `type_text`",
-			snapshot::describe(found.entry())
+			"{} loses letters of the text, and shows {:?} now; type it again in shorter parts with \
+			 `type_text`",
+			snapshot::describe(found.entry()),
+			last.unwrap_or_default()
 		)))
 	}
 
@@ -907,16 +1020,33 @@ impl ExecutionContext {
 	}
 }
 
-/// Whether an input shows only the end of the text that was typed.
-fn has_lost_its_start(shown: Option<&str>, typed: &str) -> bool {
-	shown.is_some_and(|shown| {
-		!shown.is_empty() && shown.len() < typed.len() && typed.ends_with(shown)
-	})
+/// A snapshot after a click on an element of a Mac's app that did nothing.
+/// Apple's Chess, for one, lists its squares upside down.
+fn after_an_idle_click(shown: &str) -> String {
+	format!(
+		"{shown}\n… nothing that the app lists changed after the click. Look at a `screenshot`: \
+		 the app may show more than it lists, or list an element in the wrong place. `tap_point` \
+		 (`tap --at X,Y`) clicks where the picture shows it"
+	)
+}
+
+/// Whether an input shows the text that was typed without some of its letters.
+/// One that is full, or shows only the start of a long text, has lost none.
+fn has_lost_letters(shown: Option<&str>, typed: &str) -> bool {
+	let shown = plain(shown.unwrap_or_default());
+	let typed = plain(typed);
+	let mut rest = typed.chars();
+
+	!shown.is_empty()
+		&& !typed.starts_with(&shown)
+		&& shown
+			.chars()
+			.all(|letter| rest.any(|typed| typed == letter))
 }
 
 /// [`matching`], or else what goes by nearly that name: in other capitals, with
 /// typographic quotes, or as the first part of a longer one. iOS reads a row
-/// as "Larger Text, Off".
+/// as "Larger Text, Off". At last, what has it as the id that a snapshot shows.
 pub(super) fn closest(entries: &[RefEntry], locator: &Locator) -> Vec<RefEntry> {
 	let exact = matching(entries, locator);
 	let Locator::Text(text) = locator else {
@@ -941,11 +1071,17 @@ pub(super) fn closest(entries: &[RefEntry], locator: &Locator) -> Vec<RefEntry> 
 		return same;
 	}
 
-	near(&|label| {
+	let longer = near(&|label| {
 		label
 			.strip_prefix(&wanted)
 			.is_some_and(|rest| rest.starts_with(','))
-	})
+	});
+
+	if longer.is_empty() {
+		matching(entries, &Locator::Id(text.trim().to_owned()))
+	} else {
+		longer
+	}
 }
 
 /// Which way to scroll for what `locator` names, when the page has that beside
@@ -985,7 +1121,7 @@ pub(super) fn plain(name: &str) -> String {
 		.map(|letter| match letter {
 			'\u{2018}' | '\u{2019}' => '\'',
 			'\u{201c}' | '\u{201d}' => '"',
-			'\u{a0}' | '\u{202f}' => ' ',
+			'\u{a0}' | '\u{202f}' | '\n' => ' ',
 			'\u{2010}' | '\u{2011}' => '-',
 			other => other,
 		})
@@ -1082,6 +1218,23 @@ fn is_scrollable(entry: &RefEntry) -> bool {
 	matches!(entry.role.as_deref(), Some("scroll" | "list" | "webview"))
 }
 
+/// The input that has these words somewhere in its text.
+fn input_with<'a>(screen: &'a SnapshotResult, locator: &Locator) -> Option<&'a RefEntry> {
+	let Locator::Text(words) = locator else {
+		return None;
+	};
+
+	screen.shown.iter().find(|entry| {
+		entry.role.as_deref() == Some("textfield")
+			&& entry
+				.value
+				.as_ref()
+				.is_some_and(|text| text.contains(words.trim()))
+	})
+}
+
+/// Says what the screen shows instead, and how to get to what was asked for if
+/// something there tells: it may be a part of a text, or farther down.
 fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 	let mut names: Vec<&str> = Vec::new();
 
@@ -1095,6 +1248,7 @@ fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 			names.push(label);
 		}
 	}
+
 	let mut message = format!("nothing on the screen is named {}", name(locator));
 
 	if !names.is_empty() {
@@ -1111,7 +1265,14 @@ fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 		}
 	}
 
-	if way_to(screen, locator).is_some() {
+	if let Some(input) = input_with(screen, locator) {
+		let _ = write!(
+			message,
+			". It is a part of the text in {}. On a Mac, `cmd+f`, the text, `enter`, and `escape` \
+			 select it there",
+			snapshot::describe(input)
+		);
+	} else if way_to(screen, locator).is_some() {
 		message.push_str(". The page has it beside the screen, but scrolling didn't bring it in");
 	} else if screen.shown.iter().any(is_scrollable) {
 		message.push_str(". `scroll_to` looks for it on the rest of the page");
@@ -1177,6 +1338,45 @@ mod tests {
 		// Another control's name only begins the same way.
 		assert!(found(&alert, "Allow").is_empty());
 		assert!(found(&alert, "Larger").is_empty());
+	}
+
+	/// A calculator's key is called "3" and has the id `Three`.
+	#[test]
+	fn an_id_that_a_snapshot_shows_is_a_name_too() {
+		let screen = snapshot::render_snapshot(
+			r#"<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Demo" label="Demo" enabled="true" x="0" y="0" width="400" height="800"><XCUIElementTypeButton type="XCUIElementTypeButton" name="Three" label="3" enabled="true" x="0" y="0" width="80" height="50"/><XCUIElementTypeButton type="XCUIElementTypeButton" name="other" label="Four" enabled="true" x="0" y="60" width="80" height="50"/><XCUIElementTypeButton type="XCUIElementTypeButton" name="Four" label="4" enabled="true" x="0" y="120" width="80" height="50"/></XCUIElementTypeApplication>"#,
+			&SnapshotOptions::default(),
+		)
+		.unwrap();
+		let found = |text: &str| {
+			closest(&screen.shown, &Locator::Text(text.to_owned()))
+				.into_iter()
+				.filter_map(|entry| entry.label)
+				.collect::<Vec<_>>()
+		};
+
+		assert_eq!(found("Three"), ["3"]);
+		// What is called that comes first.
+		assert_eq!(found("Four"), ["Four"]);
+		assert!(found("three").is_empty());
+	}
+
+	/// No driver tells where a word in a text is.
+	#[test]
+	fn a_word_in_a_text_names_the_input_and_the_way_to_select_it() {
+		let screen = snapshot::render_snapshot(
+			r#"<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Demo" label="Demo" enabled="true" x="0" y="0" width="400" height="800"><XCUIElementTypeTextView type="XCUIElementTypeTextView" label="Note" value="Call the venue" enabled="true" x="0" y="0" width="400" height="50"/></XCUIElementTypeApplication>"#,
+			&SnapshotOptions::default(),
+		)
+		.unwrap();
+		let said = |text: &str| missing(&Locator::Text(text.to_owned()), &screen).to_string();
+
+		let venue = said("venue");
+		assert!(
+			venue.contains(r#"a part of the text in textfield "Note". On a Mac, `cmd+f`"#),
+			"{venue}"
+		);
+		assert!(!said("food").contains("a part of"));
 	}
 
 	#[test]

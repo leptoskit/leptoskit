@@ -40,6 +40,7 @@ Commands:
   auth         Checks sign-in's configuration, rotates its keys, adds third-party providers, and registers the apps that may sign people in with yours
   release      Plans native store and over-the-air releases offline
   codepush     Manages code push releases
+  updater      Manages signed native desktop auto-updater releases, binary deltas, LeptosKit Cloud hosting, self-hosted feeds, and old-version cleanup
   doctor       Checks the local environment for missing tooling: the tools every build uses, then each native platform the project targets; exits non-zero when a required check fails
   budgets      Runs the caps and boot checks, and prints the build, test, lint, and workspace commands
   workspace    Validates a workspace and releases independently configured apps

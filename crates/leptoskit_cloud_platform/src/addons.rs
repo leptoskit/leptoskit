@@ -565,6 +565,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 						format!("{}m", config.scaling.cloudflared_cpu_millis.unwrap_or(500));
 					let mut pod = platform.clone();
 					pod["automountServiceAccountToken"] = json!(false);
+
 					pod["securityContext"] = json!({"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532,"seccompProfile":{"type":"RuntimeDefault"}});
 					pod["containers"] = json!([{"name":"cloudflared","image":"cloudflare/cloudflared:2026.11.0","args":["tunnel","--no-autoupdate","run"],"env":[{"name":"TUNNEL_TOKEN","valueFrom":{"secretKeyRef":{"name":"cloudflare-tunnel","key":"token"}}}],"resources":{"requests":{"cpu":"50m","memory":"64Mi"},"limits":{"cpu":cf_cpu,"memory":cf_memory}},"securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}}]);
 					documents.push(("40-tunnel",object("apps/v1","Deployment","cloudflared",Some("kube-system"),json!({"spec":{"replicas":cf_replicas,"selector":{"matchLabels":{"app":"cloudflared"}},"template":{"metadata":{"labels":{"app":"cloudflared"}},"spec":pod}}}))));
@@ -732,6 +733,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 						format!("{pooler}.database.svc.cluster.local"),
 					]);
 				}
+
 				documents.push(("30-database", shared));
 				documents.push((
 					"30-database",
@@ -868,4 +870,58 @@ fn platform_network_policies(cluster: &Cluster, namespaces: &[&str]) -> Document
 
 	docs.push(("10-policies",object("networking.k8s.io/v1","NetworkPolicy","tenant-dns",Some("kube-system"),json!({"spec":{"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}},"policyTypes":["Ingress"],"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"app.kubernetes.io/managed-by":"leptoskit-cloud"}}}],"ports":[{"protocol":"UDP","port":53},{"protocol":"TCP","port":53}]}]}}))));
 	docs
+}
+
+/// Generates the cluster-level Kubernetes manifests required to host
+/// confidential-computing tenants in `namespace`:
+///
+/// 1. The hardware TEE `node.k8s.io/v1` `RuntimeClass` matching `tee`, pinned
+///    to nodes labelled `leptoskit.dev/tee=<tee>` with a matching toleration.
+/// 2. The fail-closed `ValidatingAdmissionPolicy` and binding blocking
+///    `pods/exec`, `pods/attach`, `pods/portforward`, and ephemeral containers
+///    inside `namespace`.
+///
+/// # Errors
+///
+/// Returns [`PlatformError::Json`] if any typed admission manifest cannot be
+/// serialized to JSON.
+pub fn confidential_platform_addons(
+	tee: leptoskit_cloud_runtime::ConfidentialTee,
+	namespace: &str,
+) -> Result<Vec<Value>, PlatformError> {
+	let runtime_class = leptoskit_cloud_runtime::confidential_runtime_class(tee);
+	let (vap, vap_binding) =
+		leptoskit_cloud_runtime::confidential_exec_block_admission_policy(namespace);
+	Ok(vec![
+		runtime_class,
+		serde_json::to_value(vap)?,
+		serde_json::to_value(vap_binding)?,
+	])
+}
+
+#[cfg(test)]
+mod confidential_tests {
+	use leptoskit_cloud_runtime::ConfidentialTee;
+
+	use super::confidential_platform_addons;
+
+	#[test]
+	fn confidential_platform_addons_emits_runtime_class_and_exec_block_policy() {
+		let docs =
+			confidential_platform_addons(ConfidentialTee::AmdSevSnp, "lk-0123456789abcdef0123")
+				.expect("confidential addon documents serialize");
+		assert_eq!(docs.len(), 3);
+		assert_eq!(docs[0]["kind"], "RuntimeClass");
+		assert_eq!(docs[0]["metadata"]["name"], "kata-cc-snp");
+		assert_eq!(
+			docs[0]["scheduling"]["nodeSelector"]["leptoskit.dev/tee"],
+			"amd-sev-snp"
+		);
+		assert_eq!(docs[1]["kind"], "ValidatingAdmissionPolicy");
+		assert_eq!(
+			docs[1]["metadata"]["name"],
+			"leptoskit-confidential-no-exec-lk-0123456789abcdef0123"
+		);
+		assert_eq!(docs[2]["kind"], "ValidatingAdmissionPolicyBinding");
+	}
 }

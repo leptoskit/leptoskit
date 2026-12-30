@@ -48,6 +48,10 @@
 //! that outlives a screen belongs in a signal created before the app mounts,
 //! as before.
 //!
+//! Whatever the closure makes lives and ends with the value: a
+//! [`Memo`](crate::reactive::Memo), a signal or an effect created there stays
+//! usable for as long as the value is remembered, and is disposed with it.
+//!
 //! An app that hydrates can only make such state inside its first build. It
 //! makes it under a root [`Owner`] of its own ([`Owner::new_root`]), and a
 //! signal remembered there is never disposed by a later build: the app may
@@ -78,7 +82,6 @@ use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::Weak;
 
-use leptoskit_reactive::Dispose;
 use leptoskit_reactive::Owner;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::provide_context;
@@ -113,8 +116,8 @@ struct Scope {
 
 /// What every scope of a screen shares.
 struct Screen {
-	/// Owns every remembered signal, so a build's own owner being cleaned up
-	/// never disposes one.
+	/// Owns every remembered signal and what its `init` made, so a build's own
+	/// owner being cleaned up never disposes one.
 	owner: Owner,
 	/// The values named by a key, which belong to the whole screen: each scope
 	/// that asks for one holds the same.
@@ -171,15 +174,15 @@ enum Kept {
 /// A remembered signal, disposed once no scope holds it.
 struct Remembered {
 	signal: Box<dyn Any + Send + Sync>,
-	/// `None` for a signal the app may hold itself, which lives as long as the
-	/// screen does.
-	dispose: Option<fn(&(dyn Any + Send + Sync))>,
+	/// Owns the signal and everything `init` made with it. `None` for a signal
+	/// the app may hold itself, which lives as long as the screen does.
+	owner: Option<Owner>,
 }
 
 impl Drop for Remembered {
 	fn drop(&mut self) {
-		if let Some(dispose) = self.dispose {
-			dispose(self.signal.as_ref());
+		if let Some(owner) = self.owner.take() {
+			owner.dispose();
 		}
 	}
 }
@@ -386,12 +389,25 @@ impl ScreenState {
 			return signal;
 		}
 
+		let screen = &self.scope.screen.owner;
 		// Not under a lock: `init` may remember values of its own.
-		let initial = init();
-		let signal = self.scope.screen.owner.with(|| RwSignal::new(initial));
+		let (signal, owner) = if self.in_the_apps_own_root() {
+			let initial = init();
+			(screen.with(|| RwSignal::new(initial)), None)
+		} else {
+			let owner = screen.child();
+
+			// The owner of this build ends before the value does, but what it
+			// provides is what `init` expects to find.
+			if let Some(build) = Owner::current() {
+				owner.inherit_contexts(&build);
+			}
+
+			(owner.with(|| RwSignal::new(init())), Some(owner))
+		};
 		let remembered = Arc::new(Remembered {
 			signal: Box::new(signal),
-			dispose: (!self.in_the_apps_own_root()).then_some(dispose::<T>),
+			owner,
 		});
 
 		if named {
@@ -406,12 +422,6 @@ impl ScreenState {
 impl Default for ScreenState {
 	fn default() -> Self {
 		Self::new()
-	}
-}
-
-fn dispose<T: Send + Sync + 'static>(signal: &(dyn Any + Send + Sync)) {
-	if let Some(signal) = signal.downcast_ref::<RwSignal<T>>() {
-		signal.dispose();
 	}
 }
 
@@ -609,6 +619,9 @@ where
 /// of [`For`](crate::reactive::For) the row's key tells them apart too. Use
 /// [`remember_keyed`] for other rows that can reorder. Without a
 /// [`ScreenState`] in context, this is `RwSignal::new(init())`.
+///
+/// Signals, memos and effects that `init` creates belong to the value, and are
+/// disposed when the screen stops asking for it.
 #[track_caller]
 pub fn remember<T>(init: impl FnOnce() -> T) -> RwSignal<T>
 where
@@ -635,7 +648,8 @@ where
 /// The key, not the order of calls, names the value, so a row's state follows
 /// the row when rows move. Two calls with the same key at the same place share
 /// one value, wherever in the screen they run. Without a [`ScreenState`] in
-/// context, this is `RwSignal::new(init())`.
+/// context, this is `RwSignal::new(init())`. What `init` creates belongs to the
+/// value, as it does with [`remember`].
 #[track_caller]
 pub fn remember_keyed<K, T>(key: &K, init: impl FnOnce() -> T) -> RwSignal<T>
 where
@@ -662,6 +676,9 @@ where
 
 #[cfg(test)]
 mod tests {
+	use leptoskit_reactive::Effect;
+	use leptoskit_reactive::Memo;
+
 	use super::*;
 	use crate::reactive::Get;
 	use crate::reactive::GetUntracked;
@@ -1024,6 +1041,122 @@ mod tests {
 		});
 	}
 
+	/// What an `init` made besides its value.
+	#[derive(Clone, Copy)]
+	struct Made {
+		source: RwSignal<i32>,
+		double: Memo<i32>,
+	}
+
+	/// Remembers a signal, a memo of it, and an effect that adds what it reads
+	/// to `ran`.
+	fn remember_made(ran: &Arc<Mutex<Vec<i32>>>) -> RwSignal<Made> {
+		let ran = Arc::clone(ran);
+
+		remember(move || {
+			let source = RwSignal::new(1);
+			let double = Memo::new(move |_| source.get() * 2);
+			Effect::new(move |_| ran.lock().unwrap().push(source.get()));
+
+			Made { source, double }
+		})
+	}
+
+	#[test]
+	fn what_init_makes_outlives_the_build_that_made_it() {
+		let (owner, state) = screen();
+		let ran = Arc::new(Mutex::new(Vec::new()));
+		owner.with(|| {
+			// A web render disposes what the build before it made.
+			let render = Owner::new();
+			let build = || {
+				render.cleanup();
+				render.with(|| state.build(|| remember_made(&ran)))
+			};
+			build();
+			let made = build().get();
+			assert_eq!(made.double.try_get(), Some(2));
+
+			made.source.set(4);
+			assert_eq!(made.double.try_get(), Some(8));
+			assert_eq!(*ran.lock().unwrap(), [1, 4]);
+		});
+	}
+
+	#[test]
+	fn what_init_makes_is_disposed_with_the_value() {
+		let (owner, state) = screen();
+		let ran = Arc::new(Mutex::new(Vec::new()));
+		// Outlives the screen, as an app's own state does.
+		let app = owner.with(|| RwSignal::new(1));
+		owner.with(|| {
+			// One owner for every build, as in a native app.
+			let made = state.build(|| {
+				let made = remember_made(&ran);
+				let ran = Arc::clone(&ran);
+				remember(move || {
+					Effect::new(move |_| ran.lock().unwrap().push(app.get() * 100));
+				});
+				made.get()
+			});
+			state.build(|| ());
+			assert!(made.source.try_get().is_none(), "the signal is disposed");
+			assert!(made.double.try_get().is_none(), "the memo is disposed");
+
+			app.set(2);
+			assert_eq!(*ran.lock().unwrap(), [1, 100], "the effect has stopped");
+		});
+	}
+
+	#[test]
+	fn what_init_makes_is_disposed_with_the_screen() {
+		let (owner, state) = screen();
+		let ran = Arc::new(Mutex::new(Vec::new()));
+		let made = owner.with(|| state.build(|| remember_made(&ran)).get());
+		owner.cleanup();
+		assert!(made.source.try_get().is_none());
+		assert!(made.double.try_get().is_none());
+	}
+
+	#[test]
+	fn a_keyed_init_keeps_what_it_makes_until_the_last_part_lets_go() {
+		let (owner, state) = screen();
+		let double = |key: &str| {
+			remember_keyed(key, || {
+				let source = RwSignal::new(3);
+				Memo::new(move |_| source.get() * 2)
+			})
+		};
+		owner.with(|| {
+			let list = state.build(RegionPlace::here);
+			// The part that made it runs under an owner of its own.
+			let render = Owner::new();
+			let memo = render.with(|| list.build(|| double("a"))).get();
+			render.cleanup();
+			assert_eq!(memo.try_get(), Some(6));
+
+			list.build(|| ());
+			assert!(memo.try_get().is_none());
+		});
+	}
+
+	#[test]
+	fn init_sees_what_the_build_provides() {
+		let (owner, state) = screen();
+		owner.with(|| {
+			let part = || {
+				provide_context(7_u8);
+				remember(|| (use_context::<&'static str>(), use_context::<u8>()))
+			};
+			let build = || {
+				provide_context("from the build");
+				Owner::new().with(part)
+			};
+			let value = Owner::new().with(|| state.build(build));
+			assert_eq!(value.get(), (Some("from the build"), Some(7)));
+		});
+	}
+
 	/// What an app does that hydrates: its first build makes a root owner of
 	/// its own with the app's state under it, and every build runs under it.
 	#[test]
@@ -1106,10 +1239,5 @@ mod tests {
 			assert_eq!(format!("{state:?}"), "ScreenState { values: 1, .. }");
 			assert!(ScreenState::default().is_empty());
 		});
-	}
-
-	#[test]
-	fn disposing_another_type_does_nothing() {
-		dispose::<u32>(&());
 	}
 }

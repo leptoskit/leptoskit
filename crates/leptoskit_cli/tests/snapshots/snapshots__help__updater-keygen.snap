@@ -1,0 +1,14 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Generates an Ed25519 signing keypair for `[updater].public_keys`
+
+Usage: leptoskit updater keygen [OPTIONS] --out <PATH>
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --out <PATH>         Where to write the secret key; never overwritten
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
+  -h, --help               Print help
+  -V, --version            Print version

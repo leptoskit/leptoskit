@@ -169,6 +169,7 @@ pub use budget::MAX_RENDER_MUTATION_BYTES;
 pub use budget::MAX_RENDER_NODES;
 pub use budget::MAX_RENDER_PROPERTY_BYTES;
 pub use budget::MAX_RENDER_WORK;
+pub use plugins::PluginPolicy;
 pub use trace::RecordOptions;
 
 /// Fast non-cryptographic hasher for internal wire-id maps.
@@ -390,6 +391,8 @@ type Uncommitted = HashMap<i64, Option<Box<HostNode>>, FastHash>;
 #[derive(Debug, Default)]
 struct HostState {
 	plugins: leptoskit_bridge::Bridge,
+	plugin_policy: Option<PluginPolicy>,
+	resolved_plugin_names: HashMap<u32, String>,
 	nodes: HashMap<i64, HostNode, FastHash>,
 	budget: budget::RenderBudget,
 	/// Every node without a parent; a commit renders the only one.
@@ -1049,6 +1052,10 @@ impl<B: NativeBackend> WasmHost<B> {
 		}
 
 		let active_trace = self.runtime.state_mut().trace.take();
+		runtime
+			.state_mut()
+			.plugin_policy
+			.clone_from(&self.runtime.state().plugin_policy);
 
 		if let Some(mut session) = active_trace {
 			if let trace::Session::Recording(recorder) = &mut session {
@@ -1753,6 +1760,21 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.fuel_budget = fuel;
 	}
 
+	/// Installs or clears a host-owned [`PluginPolicy`] allowlist governing
+	/// which plugins and methods the guest may resolve or invoke.
+	///
+	/// The policy is automatically preserved across [`Self::replace_guest`] so
+	/// code-push guest updates cannot widen host capabilities.
+	pub fn set_plugin_policy(&mut self, policy: Option<PluginPolicy>) {
+		self.runtime.state_mut().plugin_policy = policy;
+	}
+
+	/// Returns the currently active host-owned [`PluginPolicy`], if any.
+	#[must_use]
+	pub fn plugin_policy(&self) -> Option<&PluginPolicy> {
+		self.runtime.state().plugin_policy.as_ref()
+	}
+
 	/// Runs `leptoskit_main` and commits the initial tree.
 	pub fn start(&mut self, width: f32, height: f32) -> Result<(), WasmError> {
 		self.set_viewport(width, height);
@@ -1820,7 +1842,9 @@ impl<B: NativeBackend> WasmHost<B> {
 			}
 			NativeEvent::Hover { entered } => {
 				self.surface.hover(target, *entered);
-				self.resync_map();
+				// `hover:` utilities may only change color, opacity, or cursor,
+				// so `restyle_pointed` updates props in place without ever
+				// inserting, removing, replacing, or reordering tree nodes.
 				self.check_backend()?;
 
 				// An element that only restyles has nothing to tell the

@@ -52,14 +52,16 @@ fn mode(file: &File) -> Result<u32> {
 fn file_at(parent: &File, name: &str, required_mode: Option<u32>) -> Result<File> {
 	let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
 	let file: File = rustix::fs::openat(parent, name, flags, Mode::empty())?.into();
+	let metadata = file.metadata()?;
 	ensure!(
-		file.metadata()?.is_file(),
+		metadata.is_file(),
 		"asset links and special files are unsupported"
 	);
 
 	if let Some(required) = required_mode {
+		let file_mode = metadata.permissions().mode() & 0o7777;
 		ensure!(
-			mode(&file)? == required,
+			file_mode == required,
 			"artifact file mode differs from its contract"
 		);
 	}
@@ -75,7 +77,16 @@ pub(super) fn open_executable(root: &Root, relative: &str) -> Result<File> {
 pub(super) fn tree(root: &Root, excluded: &[String]) -> Result<Tree> {
 	let mut tree = Tree::new();
 	let mut remaining = MAX_BYTES;
-	walk(&root.file, "", excluded, &mut tree, &mut remaining, 0)?;
+	let mut hash_buf = vec![0_u8; 64 * 1024];
+	walk(
+		&root.file,
+		"",
+		excluded,
+		&mut tree,
+		&mut remaining,
+		&mut hash_buf,
+		0,
+	)?;
 	super::validate(&tree)?;
 	Ok(tree)
 }
@@ -115,6 +126,7 @@ fn walk(
 	excluded: &[String],
 	tree: &mut Tree,
 	remaining: &mut u64,
+	hash_buf: &mut [u8],
 	depth: usize,
 ) -> Result<()> {
 	ensure!(depth <= MAX_DEPTH, "asset tree is too deep");
@@ -154,28 +166,56 @@ fn walk(
 						mode: mode(&child)?,
 					},
 				);
-				walk(&child, &path, excluded, tree, remaining, depth + 1)?;
+				walk(
+					&child,
+					&path,
+					excluded,
+					tree,
+					remaining,
+					hash_buf,
+					depth + 1,
+				)?;
 			}
 			FileType::RegularFile => {
-				let file = file_at(directory, &name, Some(0o644))?;
-				let mut hash = Sha256::new();
-				let size = std::io::copy(&mut file.take(*remaining + 1), &mut hash)?;
-				ensure!(size <= *remaining, "asset tree exceeds its byte limit");
-				*remaining -= size;
-				tree.insert(
-					path,
-					Member::File {
-						mode: 0o644,
-						size,
-						sha256: hex::encode(hash.finalize()),
-					},
-				);
+				let member = hash_regular_file(directory, &name, remaining, hash_buf)?;
+				tree.insert(path, member);
 			}
 			_ => anyhow::bail!("asset links and special files are unsupported"),
 		}
 	}
 
 	Ok(())
+}
+
+fn hash_regular_file(
+	directory: &File,
+	name: &str,
+	remaining: &mut u64,
+	hash_buf: &mut [u8],
+) -> Result<Member> {
+	let mut file = file_at(directory, name, Some(0o644))?.take(*remaining + 1);
+	let mut hash = Sha256::new();
+	let mut size = 0_u64;
+
+	loop {
+		let read = file.read(hash_buf)?;
+
+		if read == 0 {
+			break;
+		}
+
+		size += read as u64;
+		hash.update(&hash_buf[..read]);
+	}
+
+	ensure!(size <= *remaining, "asset tree exceeds its byte limit");
+	*remaining -= size;
+
+	Ok(Member::File {
+		mode: 0o644,
+		size,
+		sha256: hex::encode(hash.finalize()),
+	})
 }
 
 pub(super) fn copy(root: &Root, destination: &Path, expected: &Tree) -> Result<()> {
