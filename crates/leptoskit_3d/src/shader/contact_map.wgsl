@@ -10,8 +10,8 @@ struct Contact {
 	// xy: the picture's size; z: how far a surface looks for what hides the sky, in
 	// metres.
 	size: vec4<f32>,
-	// What makes a distance of a depth: (x - y * depth) / (z * depth - w).
-	distance: vec4<f32>,
+	// What makes one over the distance of a depth: x times it, plus y.
+	nearness: vec4<f32>,
 	// What makes a place in the picture at 1 m of a pixel: xy times it, plus zw.
 	across: vec4<f32>,
 	// Which pixel a texel stands for this time: xy in 2 x 2 for what is found, zw in
