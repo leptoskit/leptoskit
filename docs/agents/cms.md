@@ -21,15 +21,15 @@ Core invariants:
 
 One-way dependency rule (matching [cloud.md §2](cloud.md#2-crates)): core crates never depend on cloud crates.
 
-| Crate | Published | Responsibility |
-| --- | --- | --- |
-| `crates/leptoskit_config/src/cms.rs` | yes | `[cms]` table, `[cms.sites.<name>]`, workflow/media/cache/environment validation, JSON Schema |
-| `crates/leptoskit_lint/src/cms.rs` | yes | Four static CMS rules (`cms_no_raw_key`, `cms_unused_slot`, `cms_deprecated_slot`, `cms_missing_fallback`) with cross-file slot tracking |
-| `crates/leptoskit_cms` | planned | Shared types (`SlotKey`, `RichText`, `CanvasScene`, `MediaRef`), `inventory` schema registry, SSR/native renderers (`Slot`, `ImageSlot`, `Region`, `Zone`, `DocumentView`, `Query`, `RichTextView`), and server/service DB + Canvist sync + MCP implementation |
-| `crates/leptoskit_cms_macros` | planned | `#[derive(cms::Slots)]`, `#[derive(cms::Document)]`, `#[derive(cms::Collection)]`, `#[derive(cms::Block)]` |
-| `crates/leptoskit_cms_studio` | planned | Lazy-loaded Wasm Studio (`CanvistEditor`, `CanvistCanvas`, click-to-edit visual overlay, Content Releases, media library, Workings drawer) |
-| `crates/leptoskit_cms_templates` | planned | Built-in `blog`, `docs`, `changelog`, `landing`, and `portfolio` templates (RSS, Atom, Sitemap, `llms.txt`, Canvist `headless-scene` OG cards) |
-| `crates/leptoskit_cloud_cms` | planned (no) | Cluster hub binary (`leptoskit-cloud-cms`, worker role `cms`) following `leptoskit_cloud_notifications` |
+| Crate                                | Published    | Responsibility                                                                                                                                                                                                                                                 |
+| ------------------------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/leptoskit_config/src/cms.rs` | yes          | `[cms]` table, `[cms.sites.<name>]`, workflow/media/cache/environment validation, JSON Schema                                                                                                                                                                  |
+| `crates/leptoskit_lint/src/cms.rs`   | yes          | Four static CMS rules (`cms_no_raw_key`, `cms_unused_slot`, `cms_deprecated_slot`, `cms_missing_fallback`) with cross-file slot tracking                                                                                                                       |
+| `crates/leptoskit_cms`               | planned      | Shared types (`SlotKey`, `RichText`, `CanvasScene`, `MediaRef`), `inventory` schema registry, SSR/native renderers (`Slot`, `ImageSlot`, `Region`, `Zone`, `DocumentView`, `Query`, `RichTextView`), and server/service DB + Canvist sync + MCP implementation |
+| `crates/leptoskit_cms_macros`        | planned      | `#[derive(cms::Slots)]`, `#[derive(cms::Document)]`, `#[derive(cms::Collection)]`, `#[derive(cms::Block)]`                                                                                                                                                     |
+| `crates/leptoskit_cms_studio`        | planned      | Lazy-loaded Wasm Studio (`CanvistEditor`, `CanvistCanvas`, click-to-edit visual overlay, Content Releases, media library, Workings drawer)                                                                                                                     |
+| `crates/leptoskit_cms_templates`     | planned      | Built-in `blog`, `docs`, `changelog`, `landing`, and `portfolio` templates (RSS, Atom, Sitemap, `llms.txt`, Canvist `headless-scene` OG cards)                                                                                                                 |
+| `crates/leptoskit_cloud_cms`         | planned (no) | Cluster hub binary (`leptoskit-cloud-cms`, worker role `cms`) following `leptoskit_cloud_notifications`                                                                                                                                                        |
 
 ## 3. Configuration contract (`[cms]`)
 
@@ -80,6 +80,7 @@ llms_txt = true
 ```
 
 Validation invariants:
+
 - `mode = "cloud"` requires `[cloud]`.
 - `locales` is non-empty, contains valid lowercase BCP-47 tags without duplicates, and includes `default_locale`.
 - `studio_path` and site `mount` prefixes start with `/`, are not `/`, have no trailing `/`, and never overlap `/pkg`, `/api`, `/live`, `/_leptoskit/services`, or each other.
@@ -109,12 +110,12 @@ pub enum SiteSlots {
 
 Four rules in `crates/leptoskit_lint/src/cms.rs` check source before any build or deploy:
 
-| Rule | Default | Elevated by `[cms] strict_keys = true` | What it checks |
-| --- | --- | --- | --- |
-| `cms_no_raw_key` | `warn` | `deny` | Rejects raw string literals passed to `cms::Slot`, `cms::ImageSlot`, `cms::Region`, `cms::Zone`, or `Cms*` aliases |
-| `cms_unused_slot` | `warn` | `warn` | Cross-file project-scoped check flagging `#[derive(cms::Slots)]` variants never referenced anywhere in source |
-| `cms_deprecated_slot` | `warn` | `warn` | Flags every call site referencing a variant annotated with `#[cms(deprecated = "...")]` or `#[deprecated]` |
-| `cms_missing_fallback` | `warn` | `warn` | Requires `.fallback(...)`, `.empty_if_unpublished()`, `#[cms(fallback = "...")]`, or (for `live-only` slots) `.unavailable(...)` / `.pending(...)` |
+| Rule                   | Default | Elevated by `[cms] strict_keys = true` | What it checks                                                                                                                                     |
+| ---------------------- | ------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cms_no_raw_key`       | `warn`  | `deny`                                 | Rejects raw string literals passed to `cms::Slot`, `cms::ImageSlot`, `cms::Region`, `cms::Zone`, or `Cms*` aliases                                 |
+| `cms_unused_slot`      | `warn`  | `warn`                                 | Cross-file project-scoped check flagging `#[derive(cms::Slots)]` variants never referenced anywhere in source                                      |
+| `cms_deprecated_slot`  | `warn`  | `warn`                                 | Flags every call site referencing a variant annotated with `#[cms(deprecated = "...")]` or `#[deprecated]`                                         |
+| `cms_missing_fallback` | `warn`  | `warn`                                 | Requires `.fallback(...)`, `.empty_if_unpublished()`, `#[cms(fallback = "...")]`, or (for `live-only` slots) `.unavailable(...)` / `.pending(...)` |
 
 ## 5. Collaboration, editorial RBAC, and agent-first MCP
 

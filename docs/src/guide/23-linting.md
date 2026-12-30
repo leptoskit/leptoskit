@@ -161,11 +161,11 @@ auditability = "strict"
 
 Projects using [Dynamic content and CMS](48-cms.md) are checked by four content-safety rules before deployment (all default to `warn`, and `cms_no_raw_key` automatically elevates to `deny` whenever `[cms]` is enabled with `strict_keys = true`):
 
-| Rule                   | What it catches                                                                                                                                               |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cms_no_raw_key`       | Raw magic-string keys passed to `cms::Slot`, `cms::ImageSlot`, `cms::Region`, or `cms::Zone`; use a typed `#[derive(cms::Slots)]` enum variant instead        |
-| `cms_unused_slot`      | Cross-file check for any `#[derive(cms::Slots)]` enum variant declared in the project that is never referenced anywhere in source                             |
-| `cms_deprecated_slot`  | Any reference to a `#[derive(cms::Slots)]` variant marked `#[cms(deprecated = "...")]` or `#[deprecated]`, surfacing its migration note before deploy         |
+| Rule                   | What it catches                                                                                                                                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cms_no_raw_key`       | Raw magic-string keys passed to `cms::Slot`, `cms::ImageSlot`, `cms::Region`, or `cms::Zone`; use a typed `#[derive(cms::Slots)]` enum variant instead                                                                       |
+| `cms_unused_slot`      | Cross-file check for any `#[derive(cms::Slots)]` enum variant declared in the project that is never referenced anywhere in source                                                                                            |
+| `cms_deprecated_slot`  | Any reference to a `#[derive(cms::Slots)]` variant marked `#[cms(deprecated = "...")]` or `#[deprecated]`, surfacing its migration note before deploy                                                                        |
 | `cms_missing_fallback` | `cms::Slot`, `cms::ImageSlot`, `cms::Region`, `cms::Zone`, or `cms::DocumentView` without `.fallback(...)`, `.empty_if_unpublished()`, enum `fallback = …`, or (for `live-only` slots) `.unavailable(...)` / `.pending(...)` |
 
 ```rust,ignore

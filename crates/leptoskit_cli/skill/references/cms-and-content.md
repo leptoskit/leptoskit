@@ -6,12 +6,12 @@ Use LeptosKit CMS whenever a user asks for **dynamic content**, **editable websi
 
 ## Quick decision tree
 
-| What the user wants | What to put in `leptoskit.toml` | Rust pattern to write |
-| --- | --- | --- |
-| Editable legal pages / dynamic sections / swappable images on an existing app | `[cms]` + `[cms.workflow]` (`require_review_for = ["privacy-policy", "terms-of-use"]`, `allow_agent_publish = false`) | `#[derive(cms::Slots)]` enum + `#[derive(cms::Document)]` singletons + `cms::Slot` / `cms::ImageSlot` / `cms::Region` / `cms::DocumentView` with fallbacks |
-| Live prices / stock counts that must NEVER show stale cached data | `[cms.cache]` with `live_only_slots = ["pricing.*"]` and `loading_delay_ms = 200` | `#[cms(key = "pricing.pro-monthly", freshness = "live-only")]` + `.pending_after_ms(200, ...)` + `.unavailable(...)` (never serve stale cache) |
-| Existing app + blog on a subdomain (`blog.acme.com`) or path (`/blog`) | `[cms]` + `[cms.sites.blog]` with **exactly one** of `subdomain = "blog"` or `mount = "/blog"`, plus `template = "blog"` (or `frontend = "<name>"`) | Optional `#[derive(cms::Collection)]` (`BlogPost`, `Author`) + `cms::Query::<BlogPost>` |
-| Pure standalone blog on its own domain (`blog.example.com`) | `[cms]` with `mode = "auto"`, `locales`, `default_locale`, `[cms.media]`, `[cms.cache]`, and `[cms.sites.blog]` with **`domain = "blog.example.com"`** (NEVER `mount = "/"`) | Template-backed site (`template = "blog"`) + typed slot enum for any custom hero/banner regions |
+| What the user wants                                                           | What to put in `leptoskit.toml`                                                                                                                                              | Rust pattern to write                                                                                                                                      |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Editable legal pages / dynamic sections / swappable images on an existing app | `[cms]` + `[cms.workflow]` (`require_review_for = ["privacy-policy", "terms-of-use"]`, `allow_agent_publish = false`)                                                        | `#[derive(cms::Slots)]` enum + `#[derive(cms::Document)]` singletons + `cms::Slot` / `cms::ImageSlot` / `cms::Region` / `cms::DocumentView` with fallbacks |
+| Live prices / stock counts that must NEVER show stale cached data             | `[cms.cache]` with `live_only_slots = ["pricing.*"]` and `loading_delay_ms = 200`                                                                                            | `#[cms(key = "pricing.pro-monthly", freshness = "live-only")]` + `.pending_after_ms(200, ...)` + `.unavailable(...)` (never serve stale cache)             |
+| Existing app + blog on a subdomain (`blog.acme.com`) or path (`/blog`)        | `[cms]` + `[cms.sites.blog]` with **exactly one** of `subdomain = "blog"` or `mount = "/blog"`, plus `template = "blog"` (or `frontend = "<name>"`)                          | Optional `#[derive(cms::Collection)]` (`BlogPost`, `Author`) + `cms::Query::<BlogPost>`                                                                    |
+| Pure standalone blog on its own domain (`blog.example.com`)                   | `[cms]` with `mode = "auto"`, `locales`, `default_locale`, `[cms.media]`, `[cms.cache]`, and `[cms.sites.blog]` with **`domain = "blog.example.com"`** (NEVER `mount = "/"`) | Template-backed site (`template = "blog"`) + typed slot enum for any custom hero/banner regions                                                            |
 
 ## Golden rules (enforced by `lk lint`)
 
@@ -52,6 +52,7 @@ Use LeptosKit CMS whenever a user asks for **dynamic content**, **editable websi
 ## Complete `leptoskit.toml` recipes (`[cms]`)
 
 Every table in `leptoskit.toml` uses `deny_unknown_fields`: **never invent keys**.
+
 - Theme tokens live under **`[theme.colors]`** and **`[theme.lengths]`** (NEVER bare `[theme] primary = ...`).
 - Do **NOT** invent `[infra]` keys (read `references/cloud-and-infra.md` first, or omit `[infra]` when demonstrating portable `[cms] mode = "auto"`).
 - **NEVER write `mount = "/"`**: `mount` is strictly for subpaths like `"/blog"`. For a standalone site on its own host, use **`domain = "blog.example.com"`** (or `subdomain = "blog"` under `[cloud.environments.production]`).
@@ -97,7 +98,9 @@ stale_while_revalidate_seconds = 86400
 edge_purge = true # Cloudflare Cache-Tag purge on publish/rollback
 client_persist = true # local snapshot cache for instant loads on slow/offline connections
 loading_delay_ms = 200 # 0..=5000 anti-flash delay before showing skeletons on live-only slots
-live_only_slots = ["pricing.*"] # slot keys or `prefix.*` wildcards that NEVER serve stale cache
+live_only_slots = [
+	"pricing.*",
+] # slot keys or `prefix.*` wildcards that NEVER serve stale cache
 
 [cms.environments]
 preview = "mirror-production" # "mirror-production" | "fork-production" | "isolated"
@@ -267,6 +270,7 @@ lk lint --deny-warnings          # runs cms_no_raw_key, cms_unused_slot, cms_dep
 ```
 
 When the CMS runtime & Cloud Hub ship:
+
 - **Humans** collaborate in real time via Canvist CRDT (`canvist_crdt` / `canvist_collab`) inside Cloud Console or `[cms].studio_path` using dedicated `editor` / `author` roles (no `deploy` or secrets access).
 - **AI agents** update content without code releases using scoped tokens (`cms:read`, `cms:draft`, `cms:publish`) via `lk cms` CLI or Streamable HTTP MCP `2026-07-28` (`/api/{org}/{project}/{env}/cms-mcp` on Cloud, `/_leptoskit/cms/mcp` self-hosted). Draft updates apply as CRDT operations so concurrent human edits are never clobbered.
 - **Deployment portability:** the exact same `[cms]` config runs on Managed LeptosKit Cloud (`cloud.leptoskit.dev`), Self-Hosted LeptosKit Cloud (`leptoskit_cloud_platform`), one-off Linux servers (`lk infra`), and `lk dev`.
