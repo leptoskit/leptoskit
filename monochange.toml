@@ -60,6 +60,11 @@ packages = [
 	"leptoskit_yoga",
 	"leptoskit_gpu",
 	"leptoskit_canvas",
+	"leptoskit_canvist",
+	"leptoskit_cms",
+	"leptoskit_cms_macros",
+	"leptoskit_cms_studio",
+	"leptoskit_cms_templates",
 	"leptoskit_3d",
 	"leptoskit_game",
 	"leptoskit_xr",
@@ -310,10 +315,24 @@ type = "cargo"
 path = "crates/leptoskit_3d"
 type = "cargo"
 
-# Outside the release group and unpublished while experimental; declared so
-# changesets can name it.
 [package.leptoskit_canvist]
 path = "crates/leptoskit_canvist"
+type = "cargo"
+
+[package.leptoskit_cms]
+path = "crates/leptoskit_cms"
+type = "cargo"
+
+[package.leptoskit_cms_macros]
+path = "crates/leptoskit_cms_macros"
+type = "cargo"
+
+[package.leptoskit_cms_studio]
+path = "crates/leptoskit_cms_studio"
+type = "cargo"
+
+[package.leptoskit_cms_templates]
+path = "crates/leptoskit_cms_templates"
 type = "cargo"
 
 [package.leptoskit_game]
