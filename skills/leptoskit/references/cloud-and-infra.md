@@ -212,3 +212,7 @@ lk generate deploy --target kubernetes --split-roles
 ## Full-stack verification (`lk verify`)
 
 Scaffold `[verify]` with `lk verify init`, audit source safety with `lk verify audit . --fail-on-dubious`, reproduce backend/website or native Wasm guest builds hermetically (`lk verify build`, `lk verify reproduce`, `lk verify guest-build`), and verify live deployments end-to-end with `lk verify live <origin>`. On LeptosKit Cloud, enable `[cloud.verify]` for platform-witnessed SLSA v1 attestations and edge-owned transparency proofs; see [verification-and-auditing.md](verification-and-auditing.md) for exact flags, Axum routes, and MCP tools.
+
+## Dynamic content, blogs & CMS (`[cms]`)
+
+When a Cloud or self-hosted deployment needs editable pages/sections (Privacy Policy, Terms, About Us, banners, swappable images) or an attached blog (`/blog` or `blog.<domain>` via `[cms.sites.blog]`) updated without code deploys, configure `[cms]` in `leptoskit.toml` and use typed `#[derive(cms::Slots)]` enums (never raw magic strings). See [cms-and-content.md](cms-and-content.md) (`lk skill show cms-and-content`) for complete `[cms]` schemas, Rust patterns, and the four pre-deploy `lk lint` CMS checks.

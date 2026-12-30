@@ -69,6 +69,7 @@ pub use walk::suggest_components;
 mod audit;
 mod auditability;
 mod check;
+mod cms;
 mod prefilter;
 mod render;
 mod rules;
