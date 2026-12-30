@@ -688,14 +688,21 @@ unsafe extern "system" fn window_proc(
 		let listener = context.close.borrow().clone();
 
 		if let Some(listener) = listener {
-			let _guard = ActiveHostCallback::enter(&context);
+			let guard = ActiveHostCallback::enter(&context);
+			let decision = listener();
+			drop(guard);
 
-			if listener() == CloseDecision::Veto {
+			if decision == CloseDecision::Veto {
 				return LRESULT(0);
 			}
 		}
 
-		// SAFETY: Close was allowed; forward to DefWindowProcW to destroy.
+		if context.closed.get() || context.destroyed.get() {
+			return LRESULT(0);
+		}
+
+		// SAFETY: Close was allowed and window is still open; forward to
+		// DefWindowProcW to destroy.
 		return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
 	}
 

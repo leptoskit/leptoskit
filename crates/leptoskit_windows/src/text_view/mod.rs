@@ -138,6 +138,7 @@ pub struct BulkText {
 enum BulkOrigin {
 	Clipboard { hwnd: HWND, sequence: u32 },
 	ImeBuffered,
+	ImeOverflow { host_limit: usize },
 }
 
 impl BulkText {
@@ -172,6 +173,10 @@ impl BulkText {
 				let _ = self.cached.set(Arc::clone(&data));
 				Ok(data)
 			}
+			BulkOrigin::ImeOverflow { host_limit } => Err(BulkTextError::LimitExceeded {
+				count: self.count,
+				limit: host_limit.min(max_units),
+			}),
 			BulkOrigin::ImeBuffered => Err(BulkTextError::LimitExceeded {
 				count: self.count,
 				limit: max_units,
@@ -191,11 +196,11 @@ impl BulkText {
 		}
 	}
 
-	fn from_ime_overflow(exact_units: usize) -> Self {
+	fn from_ime_overflow(exact_units: usize, host_limit: usize) -> Self {
 		Self {
 			source: BulkTextSource::ImeCommit,
 			count: Utf16Count::Exact(exact_units),
-			origin: BulkOrigin::ImeBuffered,
+			origin: BulkOrigin::ImeOverflow { host_limit },
 			cached: Rc::new(OnceCell::new()),
 		}
 	}
@@ -372,15 +377,32 @@ impl TextViewState {
 		}
 	}
 
-	fn sync_selection(&self, hint: SelectionHint) -> TextSelection {
-		let range = read_em_getsel(self.control);
-		let prev = self.selection.get();
-		let hint = if matches!(hint, SelectionHint::Unknown) && range.0 != range.1 {
+	fn resolve_current_selection(
+		&self,
+		prev: TextSelection,
+		range: (u32, u32),
+		hint: SelectionHint,
+	) -> TextSelection {
+		if matches!(hint, SelectionHint::Unknown) && (prev.start(), prev.end()) == range {
+			return prev;
+		}
+
+		let hint = if matches!(hint, SelectionHint::Unknown)
+			&& range.0 != range.1
+			&& prev.anchor != range.0
+			&& prev.anchor != range.1
+		{
 			caret_side_hint(self.control, range)
 		} else {
 			hint
 		};
-		let next = resolve_directed_selection(prev, range, hint);
+		resolve_directed_selection(prev, range, hint)
+	}
+
+	fn sync_selection(&self, hint: SelectionHint) -> TextSelection {
+		let range = read_em_getsel(self.control);
+		let prev = self.selection.get();
+		let next = self.resolve_current_selection(prev, range, hint);
 		self.selection.set(next);
 		next
 	}
@@ -388,12 +410,7 @@ impl TextViewState {
 	fn sync_selection_after_input(&self, hint: SelectionHint) {
 		let prev = self.selection.get();
 		let range = read_em_getsel(self.control);
-		let hint = if matches!(hint, SelectionHint::Unknown) && range.0 != range.1 {
-			caret_side_hint(self.control, range)
-		} else {
-			hint
-		};
-		let next = resolve_directed_selection(prev, range, hint);
+		let next = self.resolve_current_selection(prev, range, hint);
 
 		if next != prev {
 			self.bump_selection_epoch(next);
@@ -1111,14 +1128,7 @@ fn inspect_clipboard(hwnd: HWND, max_units: usize) -> Option<BulkText> {
 		let scan_cap = max_units.saturating_add(1);
 		let scan_len = available.min(scan_cap);
 		let slice = std::slice::from_raw_parts(ptr.cast::<u16>(), scan_len);
-
-		let count = if let Some(pos) = slice.iter().position(|&u| u == 0) {
-			Utf16Count::Exact(pos)
-		} else if available <= scan_cap {
-			Utf16Count::Exact(available)
-		} else {
-			Utf16Count::AtLeast(scan_cap.saturating_add(1))
-		};
+		let count = model::count_utf16_bounded(slice, available, max_units);
 
 		let _ = GlobalUnlock(hglobal);
 		let _ = CloseClipboard();
@@ -1213,7 +1223,7 @@ fn read_ime_result(hwnd: HWND, max_units: usize) -> Option<BulkText> {
 
 		if units > max_units {
 			let _ = ImmReleaseContext(hwnd, himc);
-			return Some(BulkText::from_ime_overflow(units));
+			return Some(BulkText::from_ime_overflow(units, max_units));
 		}
 
 		let mut buffer = vec![0_u16; units];

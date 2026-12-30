@@ -23,6 +23,7 @@ use leptoskit_windows::TextViewImeMode;
 use leptoskit_windows::Utf16Count;
 use leptoskit_windows::WindowsBackend;
 use leptoskit_windows::WindowsWindow;
+use windows::Win32::Foundation::GlobalFree;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::LPARAM;
@@ -33,7 +34,6 @@ use windows::Win32::System::DataExchange::OpenClipboard;
 use windows::Win32::System::DataExchange::SetClipboardData;
 use windows::Win32::System::Memory::GMEM_MOVEABLE;
 use windows::Win32::System::Memory::GlobalAlloc;
-use windows::Win32::System::Memory::GlobalFree;
 use windows::Win32::System::Memory::GlobalLock;
 use windows::Win32::System::Memory::GlobalUnlock;
 use windows::Win32::UI::Controls::EM_CANUNDO;
@@ -129,7 +129,20 @@ fn set_clipboard_utf16(owner: HWND, text: &[u16]) {
 	// SAFETY: Allocates movable global memory, copies NUL-terminated UTF-16,
 	// and transfers ownership to the clipboard on success.
 	unsafe {
-		OpenClipboard(Some(owner)).unwrap();
+		let mut opened = false;
+
+		for attempt in 0..5 {
+			if OpenClipboard(Some(owner)).is_ok() {
+				opened = true;
+				break;
+			}
+
+			if attempt < 4 {
+				std::thread::sleep(std::time::Duration::from_millis(10));
+			}
+		}
+
+		assert!(opened, "OpenClipboard failed after retries");
 		EmptyClipboard().unwrap();
 		let mem = GlobalAlloc(GMEM_MOVEABLE, bytes).unwrap();
 		let ptr = GlobalLock(mem);
@@ -318,9 +331,15 @@ fn pending_edits_are_revoked_on_rebind_focus_and_selection_changes() {
 	view.publish(&text, TextSelection::new(1, 3)).unwrap();
 
 	// 1. Rebind with identical text & selection revokes queued WM_CHAR('Z').
-	// SAFETY: Live EDIT control.
+	// SAFETY: Live EDIT control; SendMessageW enters the subclass immediately
+	// so the intent is bound and queued before `rebind`.
 	unsafe {
-		PostMessageW(Some(single_edit), WM_CHAR, WPARAM(b'Z' as usize), LPARAM(1)).unwrap();
+		SendMessageW(
+			single_edit,
+			WM_CHAR,
+			Some(WPARAM(b'Z' as usize)),
+			Some(LPARAM(1)),
+		);
 	}
 	assert!(view.has_pending_edits());
 	let old_binding = view.binding();
@@ -332,7 +351,13 @@ fn pending_edits_are_revoked_on_rebind_focus_and_selection_changes() {
 	// 2. Selection change via EM_SETSEL revokes queued WM_CHAR('Z').
 	// SAFETY: Live EDIT control.
 	unsafe {
-		PostMessageW(Some(single_edit), WM_CHAR, WPARAM(b'Z' as usize), LPARAM(1)).unwrap();
+		SendMessageW(
+			single_edit,
+			WM_CHAR,
+			Some(WPARAM(b'Z' as usize)),
+			Some(LPARAM(1)),
+		);
+		assert!(view.has_pending_edits());
 		SendMessageW(single_edit, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(4)));
 	}
 	single.window.pump_messages();
@@ -342,7 +367,13 @@ fn pending_edits_are_revoked_on_rebind_focus_and_selection_changes() {
 	// SAFETY: Move focus from single_edit to other_hwnd.
 	unsafe {
 		let _ = SetFocus(Some(single_edit));
-		PostMessageW(Some(single_edit), WM_CHAR, WPARAM(b'Z' as usize), LPARAM(1)).unwrap();
+		SendMessageW(
+			single_edit,
+			WM_CHAR,
+			Some(WPARAM(b'Z' as usize)),
+			Some(LPARAM(1)),
+		);
+		assert!(view.has_pending_edits());
 		let _ = SetFocus(Some(other_hwnd));
 	}
 	single.window.pump_messages();
@@ -428,6 +459,45 @@ fn clipboard_bulk_paste_bounds_and_sequence_check() {
 	assert!(matches!(
 		bulk.acquire(4096),
 		Err(BulkTextError::LimitExceeded { limit: 4096, .. })
+	));
+
+	// Re-attach with host max_bulk_utf16_units == 4096 and verify AtLeast(4097).
+	view.detach();
+	let capped_cb = Rc::clone(&last_bulk);
+	let capped_view = fixture
+		.surface
+		.backend()
+		.attach_text_view(
+			fixture.node,
+			TextViewConfig {
+				max_bulk_utf16_units: 4096,
+				..Default::default()
+			},
+			Rc::new(move |intent| {
+				if let TextEditKind::Paste(bulk) = intent.kind() {
+					*capped_cb.borrow_mut() = Some(bulk.clone());
+				}
+			}),
+		)
+		.unwrap();
+	capped_view
+		.publish_str("base", TextSelection::caret(4))
+		.unwrap();
+	set_clipboard_utf16(fixture.window.handle(), &big_payload);
+	// SAFETY: Trigger WM_PASTE.
+	unsafe {
+		SendMessageW(edit, WM_PASTE, None, None);
+	}
+	fixture.window.pump_messages();
+	let capped_bulk = last_bulk.borrow_mut().take().unwrap();
+	assert_eq!(capped_bulk.utf16_count(), Utf16Count::AtLeast(4097));
+	assert!(capped_bulk.utf16_count().exceeds(4096));
+	assert!(matches!(
+		capped_bulk.acquire(4096),
+		Err(BulkTextError::LimitExceeded {
+			count: Utf16Count::AtLeast(4097),
+			limit: 4096,
+		})
 	));
 
 	// Change clipboard between WM_PASTE and acquire -> SourceChanged.
@@ -569,17 +639,34 @@ fn window_close_veto_and_callback_retirement() {
 	assert!(view_weak.upgrade().is_none());
 	assert!(fixture.window.is_open());
 
+	// Attach a second TextView and leave it attached so WM_NCDESTROY retires it.
+	let view2_token = Rc::new(());
+	let view2_weak = Rc::downgrade(&view2_token);
+	let view2 = fixture
+		.surface
+		.backend()
+		.attach_text_view(
+			fixture.node,
+			TextViewConfig::default(),
+			Rc::new(move |_| {
+				let _ = &view2_token;
+			}),
+		)
+		.unwrap();
+
 	// Veto keeps window open.
 	fixture.window.request_close().unwrap();
 	fixture.window.pump_messages();
 	assert!(fixture.window.is_open());
 	assert!(!fixture.window.callbacks_retired());
 
-	// Allow closes window and retires callbacks.
+	// Allow closes window and retires both window and still-attached TextView callbacks.
 	allow_close.set(true);
 	fixture.window.request_close().unwrap();
 	fixture.window.pump_messages();
 	assert!(!fixture.window.is_open());
 	assert!(fixture.window.callbacks_retired());
 	assert!(close_weak.upgrade().is_none());
+	assert!(view2.callbacks_retired());
+	assert!(view2_weak.upgrade().is_none());
 }

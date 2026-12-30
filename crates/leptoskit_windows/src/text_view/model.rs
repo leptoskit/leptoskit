@@ -274,6 +274,22 @@ impl fmt::Display for TextViewError {
 
 impl std::error::Error for TextViewError {}
 
+/// Counts UTF-16 code units up to a NUL terminator inside `slice`, capped at
+/// `max_units.saturating_add(1)` so oversized payloads never overstate the
+/// minimum known length.
+pub fn count_utf16_bounded(slice: &[u16], available: usize, max_units: usize) -> Utf16Count {
+	let scan_cap = max_units.saturating_add(1);
+	let scanned = &slice[..slice.len().min(scan_cap)];
+
+	if let Some(pos) = scanned.iter().position(|&u| u == 0) {
+		Utf16Count::Exact(pos)
+	} else if available <= scan_cap {
+		Utf16Count::Exact(available)
+	} else {
+		Utf16Count::AtLeast(scan_cap)
+	}
+}
+
 /// Validates UTF-16 text and a directed selection against Win32 `EDIT` limits.
 pub fn validate_snapshot(utf16: &[u16], selection: TextSelection) -> Result<(), TextViewError> {
 	if utf16.len() > MAX_TEXT_VIEW_UTF16_UNITS {
@@ -560,6 +576,28 @@ mod tests {
 		assert!(Utf16Count::AtLeast(4097).exceeds(4096));
 		assert!(!Utf16Count::AtLeast(4096).exceeds(4096));
 		assert_eq!(Utf16Count::AtLeast(4097).min_units(), 4097);
+	}
+
+	#[test]
+	fn count_utf16_bounded_reports_exact_and_lower_bound_without_overstating() {
+		let mut exact_4096 = vec![b'a' as u16; 4096];
+		exact_4096.push(0);
+		assert_eq!(
+			count_utf16_bounded(&exact_4096, exact_4096.len(), 4096),
+			Utf16Count::Exact(4096)
+		);
+
+		let mut over_4097 = vec![b'b' as u16; 4097];
+		over_4097.push(0);
+		let capped = count_utf16_bounded(&over_4097[..4097], over_4097.len(), 4096);
+		assert_eq!(capped, Utf16Count::AtLeast(4097));
+		assert!(capped.exceeds(4096));
+		assert_eq!(capped.min_units(), 4097);
+
+		assert_eq!(
+			count_utf16_bounded(&over_4097, over_4097.len(), 65_536),
+			Utf16Count::Exact(4097)
+		);
 	}
 
 	#[test]
