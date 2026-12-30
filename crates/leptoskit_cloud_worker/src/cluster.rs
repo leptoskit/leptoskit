@@ -926,6 +926,8 @@ impl ClusterRole {
 			}
 		};
 
+		runtime.begin_scrape_tick();
+
 		self.renew_postgres_ca(runtime.as_ref(), &environments)
 			.await;
 

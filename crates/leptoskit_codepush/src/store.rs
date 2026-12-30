@@ -2,11 +2,20 @@
 //! on-ingest deltas against the previous release, kept in the static
 //! [`crate::layout`] so the store directory can be hosted as is.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::PoisonError;
+use std::sync::RwLock;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
+use std::time::SystemTime;
 
 use semver::Version;
 
@@ -98,6 +107,45 @@ pub struct AttachedApprovals {
 	pub total: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+	len: u64,
+	modified: Option<SystemTime>,
+}
+
+impl FileStamp {
+	fn from_metadata(metadata: &fs::Metadata) -> Self {
+		Self {
+			len: metadata.len(),
+			modified: metadata.modified().ok(),
+		}
+	}
+}
+
+#[derive(Debug, Clone)]
+struct CachedReleaseEntry {
+	manifest: BundleManifest,
+	signature: Option<ReleaseSignature>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedReleaseMeta {
+	lkb_stamp: FileStamp,
+	sig_stamp: Option<FileStamp>,
+	header_len: usize,
+	header_hash: String,
+	/// `None` caches an unsupported container format version skipped by `list`.
+	parsed: Option<CachedReleaseEntry>,
+}
+
+type ReleaseDir = ((Version, u64), PathBuf);
+
+enum CacheLookup {
+	Miss,
+	UnsupportedFormat,
+	Hit(Box<CachedReleaseEntry>),
+}
+
 /// An on-disk registry of releases, kept in the static [`crate::layout`]:
 /// `<root>/<app>/<channel>/index.json`, and per release
 /// `<version>+<build>/release.lkb`, `release.sig`,
@@ -119,6 +167,9 @@ pub struct AttachedApprovals {
 #[derive(Debug, Clone)]
 pub struct ReleaseStore {
 	root: PathBuf,
+	cache: Arc<RwLock<HashMap<PathBuf, CachedReleaseMeta>>>,
+	#[cfg(test)]
+	parse_count: Arc<AtomicUsize>,
 }
 
 impl ReleaseStore {
@@ -126,7 +177,12 @@ impl ReleaseStore {
 	pub fn open(root: impl Into<PathBuf>) -> Result<Self, CodePushError> {
 		let root = root.into();
 		fs::create_dir_all(&root)?;
-		Ok(Self { root })
+		Ok(Self {
+			root,
+			cache: Arc::new(RwLock::new(HashMap::new())),
+			#[cfg(test)]
+			parse_count: Arc::new(AtomicUsize::new(0)),
+		})
 	}
 
 	/// The store root.
@@ -141,6 +197,13 @@ impl ReleaseStore {
 	/// The directory of a release: `<root>/<app>/<channel>/<version>+<build>`.
 	fn release_dir(&self, app: &str, channel: &str, version: &Version, build: u64) -> PathBuf {
 		self.root.join(release_path(app, channel, version, build))
+	}
+
+	fn invalidate_release(&self, release_dir: &Path) {
+		self.cache
+			.write()
+			.unwrap_or_else(PoisonError::into_inner)
+			.remove(release_dir);
 	}
 
 	/// Ingests a directory as a new release on the channel, signed by
@@ -224,6 +287,7 @@ impl ReleaseStore {
 			return Err(release_exists());
 		}
 
+		self.invalidate_release(&release_dir);
 		self.refresh_index(app, channel)?;
 
 		Ok(IngestedRelease {
@@ -315,6 +379,7 @@ impl ReleaseStore {
 			}
 		}
 
+		self.invalidate_release(&release_dir);
 		Ok(imported)
 	}
 
@@ -343,12 +408,19 @@ impl ReleaseStore {
 		}
 
 		if let Some(latest) = self.latest(app, channel)? {
+			let delta_bases = self.delta_bases(
+				app,
+				channel,
+				&latest.manifest.version,
+				latest.manifest.build,
+			)?;
 			self.write_index(
 				app,
 				channel,
 				&RegistryIndex {
 					release: latest.channel_index(),
 					rollout: None,
+					delta_bases: Some(delta_bases),
 				},
 			)?;
 		}
@@ -412,8 +484,18 @@ impl ReleaseStore {
 			return Err(CodePushError::UntrustedKey(signer.public_key().to_hex()));
 		}
 
+		let delta_bases = self.delta_bases(
+			app,
+			channel,
+			&release.manifest.version,
+			release.manifest.build,
+		)?;
 		let rollout = Some(policy.sign(&release.manifest, signer)?);
-		let index = RegistryIndex { release, rollout };
+		let index = RegistryIndex {
+			release,
+			rollout,
+			delta_bases: Some(delta_bases),
+		};
 		index.verify_change(track, previous.as_ref())?;
 
 		if previous.as_ref() != Some(&index) {
@@ -640,6 +722,205 @@ impl ReleaseStore {
 		Ok(objects)
 	}
 
+	/// Container SHA-256 hashes of every valid delta file stored for a release,
+	/// sorted lexicographically.
+	pub(crate) fn delta_bases(
+		&self,
+		app: &str,
+		channel: &str,
+		version: &Version,
+		build: u64,
+	) -> Result<Vec<String>, StoreError> {
+		let deltas_dir = self
+			.path_of(&ObjectKey::release(app, channel, version, build))
+			.with_file_name(DELTAS_DIR);
+
+		let entries = match fs::read_dir(&deltas_dir) {
+			Ok(entries) => entries,
+			Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+			Err(error) => return Err(error.into()),
+		};
+
+		let mut bases = Vec::new();
+
+		for entry in entries {
+			let entry = entry?;
+			if !entry.file_type()?.is_file() {
+				continue;
+			}
+			let name = entry.file_name();
+			if let Some(base_hash) = name.to_str().and_then(parse_delta_file_name) {
+				bases.push(base_hash.to_owned());
+			}
+		}
+
+		bases.sort();
+		Ok(bases)
+	}
+
+	/// Every release directory under `app/channel`, sorted newest first by its
+	/// canonical `<version>+<build>` name.
+	fn release_dirs(&self, app: &str, channel: &str) -> Result<Vec<ReleaseDir>, StoreError> {
+		let channel_dir = self.root.join(channel_path(app, channel));
+		let mut dirs = Vec::new();
+
+		let entries = match fs::read_dir(&channel_dir) {
+			Ok(entries) => entries,
+			Err(error) if error.kind() == ErrorKind::NotFound => return Ok(dirs),
+			Err(error) => return Err(error.into()),
+		};
+
+		for entry in entries {
+			let entry = entry?;
+			let Some(parsed_id) = entry.file_name().to_str().and_then(parse_release_name) else {
+				continue;
+			};
+
+			if !entry.file_type()?.is_dir() {
+				continue;
+			}
+
+			dirs.push((parsed_id, entry.path()));
+		}
+
+		dirs.sort_by(|left, right| right.0.cmp(&left.0));
+		Ok(dirs)
+	}
+
+	fn read_cache(
+		&self,
+		release_dir: &Path,
+		lkb_stamp: FileStamp,
+		sig_stamp: Option<FileStamp>,
+		container: &[u8],
+	) -> CacheLookup {
+		if lkb_stamp.modified.is_none() || sig_stamp.is_some_and(|stamp| stamp.modified.is_none()) {
+			return CacheLookup::Miss;
+		}
+
+		let guard = self.cache.read().unwrap_or_else(PoisonError::into_inner);
+		let Some(cached) = guard.get(release_dir) else {
+			return CacheLookup::Miss;
+		};
+
+		if cached.lkb_stamp != lkb_stamp
+			|| cached.sig_stamp != sig_stamp
+			|| container.len() as u64 != lkb_stamp.len
+		{
+			return CacheLookup::Miss;
+		}
+
+		let Some(header) = container.get(..cached.header_len) else {
+			return CacheLookup::Miss;
+		};
+		if hash_bytes(header) != cached.header_hash {
+			return CacheLookup::Miss;
+		}
+
+		match &cached.parsed {
+			Some(entry) => CacheLookup::Hit(Box::new(entry.clone())),
+			None => CacheLookup::UnsupportedFormat,
+		}
+	}
+
+	fn write_cache(
+		&self,
+		release_dir: &Path,
+		lkb_stamp: FileStamp,
+		sig_stamp: Option<FileStamp>,
+		container: &[u8],
+		parsed: Option<CachedReleaseEntry>,
+	) {
+		if lkb_stamp.modified.is_none() || sig_stamp.is_some_and(|stamp| stamp.modified.is_none()) {
+			return;
+		}
+
+		let Some(header_len) = manifest_prefix_end(container) else {
+			return;
+		};
+
+		let entry = CachedReleaseMeta {
+			lkb_stamp,
+			sig_stamp,
+			header_len,
+			header_hash: hash_bytes(&container[..header_len]),
+			parsed,
+		};
+
+		self.cache
+			.write()
+			.unwrap_or_else(PoisonError::into_inner)
+			.insert(release_dir.to_path_buf(), entry);
+	}
+
+	/// Loads a single release directory using the metadata cache so unchanged
+	/// `.lkb` archives are not re-decompressed and re-hashed on every call.
+	fn load_release_dir(&self, release_dir: &Path) -> Result<Option<ReleaseRecord>, StoreError> {
+		let lkb_path = release_dir.join(RELEASE_FILE);
+		let lkb_meta = match fs::metadata(&lkb_path) {
+			Ok(metadata) => metadata,
+			Err(error) if error.kind() == ErrorKind::NotFound => {
+				self.invalidate_release(release_dir);
+				return Ok(None);
+			}
+			Err(error) => return Err(error.into()),
+		};
+		let lkb_stamp = FileStamp::from_metadata(&lkb_meta);
+		let sig_path = release_dir.join(SIGNATURE_FILE);
+		let sig_stamp = optional_file_stamp(&sig_path)?;
+
+		let container = match fs::read(&lkb_path) {
+			Ok(container) => container,
+			Err(error) if error.kind() == ErrorKind::NotFound => {
+				self.invalidate_release(release_dir);
+				return Ok(None);
+			}
+			Err(error) => return Err(error.into()),
+		};
+
+		match self.read_cache(release_dir, lkb_stamp, sig_stamp, &container) {
+			CacheLookup::Hit(entry) => {
+				return Ok(Some(ReleaseRecord {
+					manifest: entry.manifest,
+					container,
+					signature: entry.signature,
+				}));
+			}
+			CacheLookup::UnsupportedFormat => return Ok(None),
+			CacheLookup::Miss => {}
+		}
+
+		#[cfg(test)]
+		self.parse_count.fetch_add(1, Ordering::Relaxed);
+
+		let parsed = match read_container(&container) {
+			Ok(parsed) => parsed,
+			Err(CodePushError::UnsupportedFormatVersion(_)) => {
+				self.write_cache(release_dir, lkb_stamp, sig_stamp, &container, None);
+				return Ok(None);
+			}
+			Err(error) => return Err(error.into()),
+		};
+
+		let signature = read_optional_json(&sig_path)?;
+		self.write_cache(
+			release_dir,
+			lkb_stamp,
+			sig_stamp,
+			&container,
+			Some(CachedReleaseEntry {
+				manifest: parsed.manifest.clone(),
+				signature: signature.clone(),
+			}),
+		);
+
+		Ok(Some(ReleaseRecord {
+			manifest: parsed.manifest,
+			container,
+			signature,
+		}))
+	}
+
 	/// Every complete release for an app and channel, newest first.
 	///
 	/// Only directories named `<version>+<build>` are releases, so the
@@ -652,46 +933,12 @@ impl ReleaseStore {
 	/// an error rather than hidden. Signatures are read, not verified:
 	/// verification is the client's job, against keys the server never holds.
 	pub fn list(&self, app: &str, channel: &str) -> Result<Vec<ReleaseRecord>, StoreError> {
-		let channel_dir = self.root.join(channel_path(app, channel));
 		let mut records = Vec::new();
 
-		let entries = match fs::read_dir(&channel_dir) {
-			Ok(entries) => entries,
-
-			Err(error) if error.kind() == ErrorKind::NotFound => return Ok(records),
-			Err(error) => return Err(error.into()),
-		};
-
-		for entry in entries {
-			let entry = entry?;
-			let is_release = entry
-				.file_name()
-				.to_str()
-				.is_some_and(|name| parse_release_name(name).is_some());
-
-			if !is_release || !entry.file_type()?.is_dir() {
-				continue;
+		for (_, dir) in self.release_dirs(app, channel)? {
+			if let Some(record) = self.load_release_dir(&dir)? {
+				records.push(record);
 			}
-
-			let container = match fs::read(entry.path().join(RELEASE_FILE)) {
-				Ok(container) => container,
-
-				Err(error) if error.kind() == ErrorKind::NotFound => continue,
-				Err(error) => return Err(error.into()),
-			};
-
-			let parsed = match read_container(&container) {
-				Ok(parsed) => parsed,
-				Err(CodePushError::UnsupportedFormatVersion(_)) => continue,
-				Err(error) => return Err(error.into()),
-			};
-
-			let signature = read_optional_json(&entry.path().join(SIGNATURE_FILE))?;
-			records.push(ReleaseRecord {
-				manifest: parsed.manifest,
-				container,
-				signature,
-			});
 		}
 
 		records.sort_by(|left, right| right.id().cmp(&left.id()));
@@ -700,7 +947,13 @@ impl ReleaseStore {
 
 	/// The newest release for an app and channel.
 	pub fn latest(&self, app: &str, channel: &str) -> Result<Option<ReleaseRecord>, StoreError> {
-		Ok(self.list(app, channel)?.into_iter().next())
+		for (_, dir) in self.release_dirs(app, channel)? {
+			if let Some(record) = self.load_release_dir(&dir)? {
+				return Ok(Some(record));
+			}
+		}
+
+		Ok(None)
 	}
 
 	/// A specific release by version and build.
@@ -711,11 +964,48 @@ impl ReleaseStore {
 		version: &Version,
 		build: u64,
 	) -> Result<Option<ReleaseRecord>, StoreError> {
-		Ok(self
-			.list(app, channel)?
-			.into_iter()
-			.find(|record| record.manifest.version == *version && record.manifest.build == build))
+		let release_dir = self.release_dir(app, channel, version, build);
+
+		match fs::metadata(&release_dir) {
+			Ok(metadata) if metadata.is_dir() => {}
+			Ok(_) => return Ok(None),
+			Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+			Err(error) => return Err(error.into()),
+		}
+
+		let Some(record) = self.load_release_dir(&release_dir)? else {
+			return Ok(None);
+		};
+
+		Ok(
+			(record.manifest.version == *version && record.manifest.build == build)
+				.then_some(record),
+		)
 	}
+}
+
+fn optional_file_stamp(path: &Path) -> Result<Option<FileStamp>, StoreError> {
+	match fs::metadata(path) {
+		Ok(metadata) => Ok(Some(FileStamp::from_metadata(&metadata))),
+		Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+		Err(error) => Err(error.into()),
+	}
+}
+
+fn manifest_prefix_end(bytes: &[u8]) -> Option<usize> {
+	const HEADER_LEN: usize = 12;
+
+	if bytes.len() < HEADER_LEN || &bytes[..4] != crate::manifest::CONTAINER_MAGIC {
+		return None;
+	}
+
+	let manifest_len = u64::from_le_bytes(bytes[4..HEADER_LEN].try_into().ok()?);
+	if manifest_len > crate::manifest::MAX_MANIFEST_BYTES {
+		return None;
+	}
+
+	let end = HEADER_LEN.checked_add(usize::try_from(manifest_len).ok()?)?;
+	(end <= bytes.len()).then_some(end)
 }
 
 /// Reads a file that may not exist yet.
@@ -794,4 +1084,183 @@ pub enum StoreError {
 	/// A container was malformed.
 	#[error("code push error: {0}")]
 	CodePush(#[from] CodePushError),
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn write_release_source(root: &Path, name: &str, marker: &str) -> PathBuf {
+		let dir = root.join(name);
+		fs::create_dir_all(&dir).expect("source dir");
+		let mut state = 0x9e37_79b9_u64;
+		let wasm: Vec<u8> = (0..64 * 1024)
+			.map(|_| {
+				state ^= state << 13;
+				state ^= state >> 7;
+				state ^= state << 17;
+				b"\0asm local.get call"[(state % 19) as usize]
+			})
+			.collect();
+		fs::write(dir.join("app.wasm"), &wasm).expect("write wasm");
+		fs::write(dir.join("marker.txt"), marker).expect("write marker");
+		dir
+	}
+
+	#[test]
+	fn metadata_cache_hits_on_repeated_reads_and_invalidates_on_changes() {
+		let temp = tempfile::tempdir().expect("tempdir");
+		let store = ReleaseStore::open(temp.path().join("releases")).expect("open");
+		let signer = ReleaseSigningKey::from_seed(&[0x33; 32]);
+
+		let v1_dir = write_release_source(temp.path(), "v1", "one");
+		store
+			.ingest_directory(
+				&signer,
+				"app",
+				"production",
+				&Version::new(1, 0, 0),
+				1,
+				&v1_dir,
+				false,
+			)
+			.expect("ingest v1");
+
+		let v2_dir = write_release_source(temp.path(), "v2", "two");
+		store
+			.ingest_directory(
+				&signer,
+				"app",
+				"production",
+				&Version::new(1, 1, 0),
+				2,
+				&v2_dir,
+				false,
+			)
+			.expect("ingest v2");
+
+		// Warm the cache for every release via `list`.
+		let listed = store.list("app", "production").expect("list");
+		assert_eq!(listed.len(), 2);
+		let parses_after_warm = store.parse_count.load(Ordering::Relaxed);
+		assert_eq!(parses_after_warm, 2);
+
+		// Repeated `list`, `latest`, and `find` must not re-parse cached `.lkb` archives.
+		assert_eq!(store.list("app", "production").expect("list 2").len(), 2);
+		assert_eq!(
+			store
+				.latest("app", "production")
+				.expect("latest")
+				.expect("v2")
+				.manifest
+				.build,
+			2
+		);
+		assert_eq!(
+			store
+				.find("app", "production", &Version::new(1, 0, 0), 1)
+				.expect("find v1")
+				.expect("v1")
+				.manifest
+				.build,
+			1
+		);
+		assert_eq!(
+			store.parse_count.load(Ordering::Relaxed),
+			parses_after_warm,
+			"cached releases must not be re-decompressed"
+		);
+
+		// Ingesting a new release parses only the new release, not v1 or v2.
+		let v3_dir = write_release_source(temp.path(), "v3", "three");
+		store
+			.ingest_directory(
+				&signer,
+				"app",
+				"production",
+				&Version::new(1, 2, 0),
+				3,
+				&v3_dir,
+				false,
+			)
+			.expect("ingest v3");
+		assert_eq!(
+			store
+				.latest("app", "production")
+				.expect("latest v3")
+				.expect("v3")
+				.manifest
+				.build,
+			3
+		);
+		assert_eq!(
+			store.parse_count.load(Ordering::Relaxed),
+			parses_after_warm + 1,
+			"only the newly ingested release should be parsed"
+		);
+
+		// Removing a release's signature invalidates its cache entry.
+		let v1_sig = store
+			.root()
+			.join("app/production/1.0.0+1")
+			.join(SIGNATURE_FILE);
+		fs::remove_file(&v1_sig).expect("remove sig");
+		let v1 = store
+			.find("app", "production", &Version::new(1, 0, 0), 1)
+			.expect("find v1")
+			.expect("v1");
+		assert!(v1.signature.is_none());
+		assert_eq!(
+			store.parse_count.load(Ordering::Relaxed),
+			parses_after_warm + 2,
+			"signature removal must invalidate the cached release"
+		);
+	}
+
+	#[test]
+	fn index_advertises_delta_bases_for_each_release() {
+		let temp = tempfile::tempdir().expect("tempdir");
+		let store = ReleaseStore::open(temp.path().join("releases")).expect("open");
+		let signer = ReleaseSigningKey::from_seed(&[0x44; 32]);
+
+		let v1_dir = write_release_source(temp.path(), "v1", "one");
+		let v1 = store
+			.ingest_directory(
+				&signer,
+				"app",
+				"production",
+				&Version::new(1, 0, 0),
+				1,
+				&v1_dir,
+				false,
+			)
+			.expect("ingest v1");
+		let first_index = store
+			.registry_index("app", "production")
+			.expect("index")
+			.expect("present");
+		assert_eq!(first_index.delta_bases, Some(Vec::new()));
+
+		let v2_dir = write_release_source(temp.path(), "v2", "two");
+		let v2 = store
+			.ingest_directory(
+				&signer,
+				"app",
+				"production",
+				&Version::new(1, 1, 0),
+				2,
+				&v2_dir,
+				false,
+			)
+			.expect("ingest v2");
+		assert!(v2.delta_from_previous.is_some());
+		let second_index = store
+			.registry_index("app", "production")
+			.expect("index")
+			.expect("present");
+		assert_eq!(
+			second_index.delta_bases,
+			Some(vec![hash_bytes(&v1.record.container)])
+		);
+	}
 }

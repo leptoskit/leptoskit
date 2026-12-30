@@ -1163,6 +1163,7 @@ fn tokio_util_stream(
 			Err(error) => Some((Err(error), None)),
 		}
 	})
+	.fuse()
 }
 
 /// `PUT`: the body streams to a temporary file through SHA-256, and is
