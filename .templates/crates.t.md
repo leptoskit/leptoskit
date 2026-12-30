@@ -1620,7 +1620,9 @@ with isolated per-environment Postgres databases and push transport credentials.
 Responsive, cross-client transactional HTML email components (`Html`, `Head`, `Preview`,
 `Body`, `Container`, `Section`, `Row`, `Column`, `Heading`, `Text`, `Button`, `Link`,
 `Img`, `Markdown`, `Badge`, `Callout`) with pixel-based Tailwind utilities and automatic
-plain-text fallback rendering.
+plain-text fallback rendering, and the emails most apps send (a sign-in code or link, a
+welcome, an invitation, a security notice, a reminder, a receipt) laid out in a `Brand`
+you describe once.
 <!-- {/emailSummary} -->
 
 <!-- {@gameSummary} -->
