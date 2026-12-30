@@ -25,6 +25,7 @@ use leptoskit_cloud::publishing;
 use leptoskit_cloud::reviews;
 use leptoskit_cloud::test_mcp;
 use leptoskit_cloud::tokens;
+use leptoskit_cloud::updates;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -618,4 +619,14 @@ operations! {
 	test_mcp_policy: test_mcp::TestMcpPolicy => test_mcp::TestMcpPolicyView,
 	configure_test_mcp: test_mcp::ConfigureTestMcp => test_mcp::TestMcpPolicyView,
 	create_test_mcp_token: test_mcp::CreateTestMcpToken => tokens::CreatedToken,
+	begin_update_upload: updates::BeginUpdateUpload => updates::BeganUpdateUpload,
+	publish_codepush_release: updates::PublishCodepushRelease => updates::CodepushReleaseSummary,
+	codepush_releases: updates::CodepushReleases => Vec<updates::CodepushReleaseSummary>,
+	prune_codepush_releases: updates::PruneCodepushReleases => updates::UpdatePruneSummary,
+	publish_native_release: updates::PublishNativeRelease => updates::NativeReleaseSummary,
+	set_native_release_rollout: updates::SetNativeReleaseRollout => updates::NativeReleaseSummary,
+	native_releases: updates::NativeReleases => Vec<updates::NativeReleaseSummary>,
+	update_retention: updates::UpdateRetention => updates::UpdateRetentionSummary,
+	set_update_retention: updates::SetUpdateRetention => updates::UpdateRetentionSummary,
+	prune_native_releases: updates::PruneNativeReleases => updates::UpdatePruneSummary,
 }

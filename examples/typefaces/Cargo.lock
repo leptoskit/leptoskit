@@ -2225,7 +2225,17 @@ dependencies = [
 name = "leptoskit_plugin_updater"
 version = "0.5.2"
 dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "flate2",
+ "getrandom 0.4.3",
+ "hex",
  "leptoskit_bridge",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
  "thiserror 2.0.21",
 ]
 

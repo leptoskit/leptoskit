@@ -36,4 +36,5 @@ Query the active platform at runtime with `leptoskit::target` (or compile-time `
 | **iOS** | `LEPTOSKIT_IOS_CERTIFICATE_P12`, `LEPTOSKIT_IOS_CERTIFICATE_PASSWORD`, `LEPTOSKIT_IOS_PROVISIONING_PROFILE`, `LEPTOSKIT_IOS_TEAM_ID` |
 | **macOS** | `LEPTOSKIT_MACOS_CERTIFICATE_P12`, `LEPTOSKIT_MACOS_CERTIFICATE_PASSWORD`, `LEPTOSKIT_MACOS_NOTARY_KEY`, `LEPTOSKIT_MACOS_NOTARY_KEY_ID`, `LEPTOSKIT_MACOS_NOTARY_ISSUER` |
 | **Code Push** | `LEPTOSKIT_CODEPUSH_SIGNING_KEY` (publisher Ed25519 key pinned in `codepush.public_keys`), `LEPTOSKIT_CODEPUSH_APPROVER_KEY` (independent reviewer key pinned in `codepush.provenance.approvers`) |
+| **Desktop Auto-Updater** | `LEPTOSKIT_UPDATER_SIGNING_KEY` (Ed25519 signing key pinned in `[updater].public_keys` for `lk updater release`; required by default on macOS and Windows, optional on Linux) |
 <!-- {/releaseSigningEnvVars} -->

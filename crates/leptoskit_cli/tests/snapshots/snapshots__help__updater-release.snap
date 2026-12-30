@@ -1,0 +1,51 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Signs a native desktop artifact, generates `LKD2` binary deltas against the previous release, and stages it in a local release store
+
+Usage: leptoskit updater release [OPTIONS] --artifact <FILE>
+
+Options:
+      --app-target <NAME>
+          Select a named target from the root leptoskit.toml
+      --version <VERSION>
+          Release SemVer version (defaults to `app.version` in `leptoskit.toml`)
+      --channel <CHANNEL>
+          Release channel (for example `stable`, `beta`, `canary`) [default: stable]
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+      --target <TARGET>
+          Desktop target key (`macos-aarch64`, `macos-x86_64`, `macos-universal`, `windows-x86_64`, `windows-aarch64`, `linux-x86_64`, `linux-aarch64`). Defaults to the current host
+      --artifact <FILE>
+          Path to the packaged artifact (`.tar.gz`, `.zip`, `.dmg`, `.exe`, `.msi`, `.AppImage`, or standalone executable)
+      --store <STORE>
+          Local release store directory; defaults to `updater-releases/` [default: updater-releases]
+      --public-url <URL>
+          Public feed base URL embedded in the signed manifest
+      --cloud
+          Derive `--public-url` automatically for LeptosKit Cloud hosting
+      --org <ORG>
+          LeptosKit Cloud organization slug (with `--cloud`)
+      --project <PROJECT>
+          LeptosKit Cloud project slug (with `--cloud`)
+  -e, --environment <ENVIRONMENT>
+          LeptosKit Cloud environment name (with `--cloud`; defaults to `production`)
+      --url <URL>
+          LeptosKit Cloud origin override (with `--cloud`)
+      --notes <NOTES>
+          Optional human-readable release notes shown in update prompts
+      --mandatory
+          Mark the release mandatory so clients download in the background and restart into the new version automatically
+      --minimum-version <MINIMUM_VERSION>
+          Optional minimum version; older installations treat this release as mandatory
+      --rollout <ROLLOUT>
+          Staged rollout percentage (`0..=100`) [default: 100]
+      --signing-key <PATH>
+          File holding the Ed25519 signing key; falls back to `LEPTOSKIT_UPDATER_SIGNING_KEY`
+      --os-signed
+          Mark the artifact as already signed by the OS toolchain (`codesign` / notarization on macOS, Authenticode on Windows)
+      --allow-unsigned
+          Allow staging an unsigned release (permitted on Linux by default; macOS and Windows require signed releases by default)
+  -h, --help
+          Print help

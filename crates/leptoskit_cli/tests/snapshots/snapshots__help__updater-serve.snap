@@ -1,0 +1,16 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Runs a self-hosted native desktop auto-updater server with HTTP `Range` resume and `LKD2` binary delta delivery
+
+Usage: leptoskit updater serve [OPTIONS]
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --store <STORE>      Local release store directory; defaults to `updater-releases/` [default: updater-releases]
+      --address <ADDRESS>  Bind address; defaults to `127.0.0.1` [default: 127.0.0.1]
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
+      --port <PORT>        TCP port to listen on; defaults to 4200 [default: 4200]
+  -h, --help               Print help
+  -V, --version            Print version

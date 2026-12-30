@@ -155,12 +155,13 @@ An app without `aps-environment` needs neither setting. [Enroll a macOS device](
 
 <!-- {=releaseSigningEnvVars} -->
 
-| Platform      | Environment variables                                                                                                                                                                             |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Android**   | `LEPTOSKIT_ANDROID_KEYSTORE` (base64 or path), `LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD`, `LEPTOSKIT_ANDROID_KEY_ALIAS`, `LEPTOSKIT_ANDROID_KEY_PASSWORD`                                             |
-| **iOS**       | `LEPTOSKIT_IOS_CERTIFICATE_P12`, `LEPTOSKIT_IOS_CERTIFICATE_PASSWORD`, `LEPTOSKIT_IOS_PROVISIONING_PROFILE`, `LEPTOSKIT_IOS_TEAM_ID`                                                              |
-| **macOS**     | `LEPTOSKIT_MACOS_CERTIFICATE_P12`, `LEPTOSKIT_MACOS_CERTIFICATE_PASSWORD`, `LEPTOSKIT_MACOS_NOTARY_KEY`, `LEPTOSKIT_MACOS_NOTARY_KEY_ID`, `LEPTOSKIT_MACOS_NOTARY_ISSUER`                         |
-| **Code Push** | `LEPTOSKIT_CODEPUSH_SIGNING_KEY` (publisher Ed25519 key pinned in `codepush.public_keys`), `LEPTOSKIT_CODEPUSH_APPROVER_KEY` (independent reviewer key pinned in `codepush.provenance.approvers`) |
+| Platform                 | Environment variables                                                                                                                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Android**              | `LEPTOSKIT_ANDROID_KEYSTORE` (base64 or path), `LEPTOSKIT_ANDROID_KEYSTORE_PASSWORD`, `LEPTOSKIT_ANDROID_KEY_ALIAS`, `LEPTOSKIT_ANDROID_KEY_PASSWORD`                                             |
+| **iOS**                  | `LEPTOSKIT_IOS_CERTIFICATE_P12`, `LEPTOSKIT_IOS_CERTIFICATE_PASSWORD`, `LEPTOSKIT_IOS_PROVISIONING_PROFILE`, `LEPTOSKIT_IOS_TEAM_ID`                                                              |
+| **macOS**                | `LEPTOSKIT_MACOS_CERTIFICATE_P12`, `LEPTOSKIT_MACOS_CERTIFICATE_PASSWORD`, `LEPTOSKIT_MACOS_NOTARY_KEY`, `LEPTOSKIT_MACOS_NOTARY_KEY_ID`, `LEPTOSKIT_MACOS_NOTARY_ISSUER`                         |
+| **Code Push**            | `LEPTOSKIT_CODEPUSH_SIGNING_KEY` (publisher Ed25519 key pinned in `codepush.public_keys`), `LEPTOSKIT_CODEPUSH_APPROVER_KEY` (independent reviewer key pinned in `codepush.provenance.approvers`) |
+| **Desktop Auto-Updater** | `LEPTOSKIT_UPDATER_SIGNING_KEY` (Ed25519 signing key pinned in `[updater].public_keys` for `lk updater release`; required by default on macOS and Windows, optional on Linux)                     |
 
 <!-- {/releaseSigningEnvVars} -->
 
