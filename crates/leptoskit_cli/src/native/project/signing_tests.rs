@@ -32,7 +32,7 @@ fn manual(identity: &str, profile: &str) -> IosSigning {
 fn project_text(root: &Path, registry: &Registry, signing: Option<&IosSigning>) -> String {
 	// A loaded configuration always has a bundle ID; the default one doesn't.
 	let config = leptoskit_config::LeptoskitConfig::from_toml(
-		"[app]\nplatforms = [\"ios\"]\n[native]\npackage_id = \"com.example.tiny\"\n",
+		"[app]\nplatforms = [\"web\", \"ios\"]\n[native]\npackage_id = \"com.example.tiny\"\n",
 		Path::new("tiny"),
 	)
 	.unwrap();
