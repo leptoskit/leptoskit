@@ -1122,3 +1122,62 @@ fn serde_json_value_and_internally_tagged_flatten_roundtrip() {
 	assert!(tx.len() <= 4);
 	assert!(rx.len() <= 4);
 }
+
+#[test]
+fn schema_cache_json_value_omits_repeated_schema_and_recovers_after_eviction() {
+	let limits = Limits::default();
+	let mut tx = SchemaCache::with_max_entries(2);
+	let mut rx = SchemaCache::with_max_entries(2);
+
+	let make_delta = |offset: usize, chunk: &str| {
+		serde_json::json!({
+			"type": "transition",
+			"version": offset,
+			"updates": [{
+				"id": 1,
+				"patch": {
+					"remove": [],
+					"upsert": [],
+					"modify": [{
+						"id": "msg-1",
+						"text": [{
+							"field": "body",
+							"offset": offset,
+							"chunk": chunk
+						}]
+					}]
+				}
+			}]
+		})
+	};
+
+	let first_val = make_delta(0, "hello world ");
+	let second_val = make_delta(12, "next token! ");
+
+	let f1 = tx.encode_json_value(&first_val, Options::lz4()).unwrap();
+	let f2 = tx.encode_json_value(&second_val, Options::lz4()).unwrap();
+
+	assert!(
+		f2.len() < f1.len() / 2,
+		"cached schema-ref JSON frame ({} B) should be less than half of first self-describing frame ({} B)",
+		f2.len(),
+		f1.len()
+	);
+
+	assert_eq!(rx.decode_json_value(&f1, &limits).unwrap(), first_val);
+	assert_eq!(rx.decode_json_value(&f2, &limits).unwrap(), second_val);
+
+	// Evict the delta schema with two distinct schemas, then re-send delta: tx must re-emit self-describing.
+	let other_a = serde_json::json!({"alpha": 1, "flag": true});
+	let other_b = serde_json::json!({"beta": "two", "items": [{"k": 1}, {"k": 2}]});
+	let fa = tx.encode_json_value(&other_a, Options::lz4()).unwrap();
+	let fb = tx.encode_json_value(&other_b, Options::lz4()).unwrap();
+	assert_eq!(rx.decode_json_value(&fa, &limits).unwrap(), other_a);
+	assert_eq!(rx.decode_json_value(&fb, &limits).unwrap(), other_b);
+
+	let third_val = make_delta(24, "after eviction");
+	let f3 = tx.encode_json_value(&third_val, Options::lz4()).unwrap();
+	assert_eq!(rx.decode_json_value(&f3, &limits).unwrap(), third_val);
+	assert_eq!(tx.len(), 2);
+	assert_eq!(rx.len(), 2);
+}

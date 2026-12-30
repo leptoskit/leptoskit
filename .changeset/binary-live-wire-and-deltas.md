@@ -5,7 +5,7 @@
 "leptoskit_rpc_codegen": minor
 ---
 
-# Binary live WebSocket wire (`leptoskit.live.v1.wire`), sparse row/text deltas, chunking, and coalesced streaming
+# Smaller and faster live updates over WebSockets
 
 Low-latency live queries and streams now minimize wire bytes and reactive churn across browser, native guest, and generated SDK clients:
 

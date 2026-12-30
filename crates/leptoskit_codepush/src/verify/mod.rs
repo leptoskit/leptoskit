@@ -51,6 +51,7 @@ pub use manifest::CapabilityManifest;
 pub use manifest::DeclaredEvent;
 pub use manifest::FrontendAssetEntry;
 pub use manifest::FrontendAssetManifest;
+pub use manifest::hash_sha256_and_sri_sha384;
 pub use manifest::sri_sha384;
 pub use receipts::ReceiptError;
 pub use receipts::ReceiptHeaders;
@@ -178,13 +179,15 @@ pub struct VerifiedDsse {
 /// and `payload`.
 #[must_use]
 pub fn dsse_pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
-	let prefix = format!(
+	use std::io::Write as _;
+
+	let mut encoded = Vec::with_capacity(32 + payload_type.len() + payload.len());
+	let _ = write!(
+		encoded,
 		"DSSEv1 {} {payload_type} {} ",
 		payload_type.len(),
 		payload.len()
 	);
-	let mut encoded = Vec::with_capacity(prefix.len() + payload.len());
-	encoded.extend_from_slice(prefix.as_bytes());
 	encoded.extend_from_slice(payload);
 	encoded
 }
@@ -240,12 +243,35 @@ fn find_matching_key(
 	message: &[u8],
 	trusted_keys: &[VerifyingKey],
 ) -> Option<String> {
-	let sig_bytes: [u8; 64] = STANDARD.decode(&entry.sig).ok()?.try_into().ok()?;
+	let mut sig_buf = [0u8; 96];
+	let decoded_len = STANDARD.decode_slice(&entry.sig, &mut sig_buf).ok()?;
+	let sig_bytes: [u8; 64] = sig_buf[..decoded_len].try_into().ok()?;
 	let signature = Signature::from_bytes(&sig_bytes);
+
+	// Fast path: when multiple trusted keys are pinned and `keyid` carries a
+	// 32-byte hex public key hint, check that key first before scanning all.
+	let mut hinted_index = None;
+
+	if trusted_keys.len() > 1 {
+		let mut hint = [0u8; 32];
+
+		if hex::decode_to_slice(&entry.keyid, &mut hint).is_ok()
+			&& let Some(idx) = trusted_keys.iter().position(|key| key.as_bytes() == &hint)
+		{
+			if trusted_keys[idx].verify_strict(message, &signature).is_ok() {
+				return Some(hex::encode(trusted_keys[idx].as_bytes()));
+			}
+
+			hinted_index = Some(idx);
+		}
+	}
+
 	trusted_keys
 		.iter()
-		.find(|key| key.verify_strict(message, &signature).is_ok())
-		.map(|key| hex::encode(key.as_bytes()))
+		.enumerate()
+		.filter(|(idx, _)| Some(*idx) != hinted_index)
+		.find(|(_, key)| key.verify_strict(message, &signature).is_ok())
+		.map(|(_, key)| hex::encode(key.as_bytes()))
 }
 
 #[cfg(test)]

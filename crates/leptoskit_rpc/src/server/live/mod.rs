@@ -677,7 +677,7 @@ async fn run_query(
 		}
 	};
 
-	let size = serde_json::to_vec(&value).map_or(0, |bytes| bytes.len());
+	let size = crate::live::json_encoded_len(&value).unwrap_or(0);
 
 	if size > MAX_RESULT_BYTES {
 		return Err(WireError {

@@ -60,7 +60,8 @@ async fn session() -> (
 		told: false,
 		pending: None,
 		pending_progress: tokio::time::Instant::now(),
-		full_next: false,
+		overflow: PendingOverflow::None,
+		dirty_subscriptions: HashSet::new(),
 		latest: 0,
 		extra_errors: HashMap::new(),
 		transport_failed: false,
@@ -217,12 +218,9 @@ async fn a_transition_larger_than_the_transport_queue_keeps_progressing() {
 		assert_eq!(chunk.to, 9);
 	}
 
-	assert_eq!(recovered.len(), 70);
-	assert!(
-		recovered
-			.iter()
-			.any(|update| update.id == 1 && update.update == Update::Err(error.clone()))
-	);
+	assert_eq!(recovered.len(), 1);
+	assert_eq!(recovered[0].id, 1);
+	assert_eq!(recovered[0].update, Update::Err(error));
 	running.abort();
 }
 
@@ -319,7 +317,7 @@ async fn authentication_before_resume_does_not_claim_a_recovered_snapshot() {
 	let (mut session, mut out, _input, _incoming) = session().await;
 	assert!(session.authenticate("first token".to_owned()).await);
 	assert!(session.pending.is_none());
-	assert!(!session.full_next);
+	assert!(!session.overflow.is_pending());
 	let Outbound::Frame { frame, .. } = out.try_recv().unwrap() else {
 		panic!("authentication is acknowledged");
 	};
@@ -391,7 +389,7 @@ async fn reauthentication_starts_a_fresh_pending_stall_budget() {
 	assert_eq!(authentication.as_mut().now_or_never(), Some(true));
 
 	drop(authentication);
-	assert!(session.full_next);
+	assert!(session.overflow.is_pending());
 	assert!(session.pending_deadline().unwrap() > tokio::time::Instant::now());
 }
 
@@ -592,4 +590,96 @@ async fn dropping_a_session_cancels_its_pending_stream_producer() {
 		.await
 		.expect("session cancellation must not detach its producers")
 		.unwrap();
+}
+
+#[tokio::test]
+async fn non_full_backpressure_coalescing_only_resends_dirty_subscriptions() {
+	let (mut session, mut out, _input, incoming) = session().await;
+	session.keep(1, "q1".to_owned(), json!({}), Arc::new(json!("untouched")));
+	session.keep(2, "q2".to_owned(), json!({}), Arc::new(json!("v1")));
+
+	// Fill the 1-slot transport channel with version 1, then queue version 2 in `pending`.
+	session.send_transition(
+		0,
+		vec![
+			SubscriptionUpdate {
+				id: 1,
+				update: Update::Ok(json!("untouched")),
+			},
+			SubscriptionUpdate {
+				id: 2,
+				update: Update::Ok(json!("v1")),
+			},
+		],
+		1,
+		false,
+	);
+	let update_v2 = session
+		.subscriptions
+		.get_mut(&2)
+		.unwrap()
+		.apply(Changed::Whole(Arc::new(json!("v2"))));
+	session.send_transition(
+		1,
+		vec![SubscriptionUpdate {
+			id: 2,
+			update: update_v2,
+		}],
+		2,
+		false,
+	);
+
+	// Version 3 touches only subscription 2 while version 2 is still pending.
+	let update_v3 = session
+		.subscriptions
+		.get_mut(&2)
+		.unwrap()
+		.apply(Changed::Whole(Arc::new(json!("v3"))));
+	session.send_transition(
+		1,
+		vec![SubscriptionUpdate {
+			id: 2,
+			update: update_v3,
+		}],
+		3,
+		false,
+	);
+
+	let running = run(session, incoming);
+	assert_eq!(next(&mut out).await.to, 1);
+	assert_eq!(next(&mut out).await.to, 2);
+
+	let coalesced = next(&mut out).await;
+	assert_eq!(coalesced.to, 3);
+	assert_eq!(coalesced.updates.len(), 1);
+	assert_eq!(coalesced.updates[0].id, 2);
+	assert_eq!(coalesced.updates[0].update, Update::Ok(json!("v3")));
+	running.abort();
+
+	// A full=true transition while pending still resends every subscription.
+	let (mut full_session, mut out, _input, incoming) = self::session().await;
+	full_session.keep(1, "q1".to_owned(), json!({}), Arc::new(json!("untouched")));
+	full_session.keep(2, "q2".to_owned(), json!({}), Arc::new(json!("v1")));
+	full_session.send_transition(0, vec![], 1, false);
+	full_session.send_transition(1, vec![], 2, false);
+	full_session.send_transition(
+		1,
+		vec![SubscriptionUpdate {
+			id: 2,
+			update: Update::Ok(json!("v1")),
+		}],
+		3,
+		true,
+	);
+
+	let running = run(full_session, incoming);
+	assert_eq!(next(&mut out).await.to, 1);
+	assert_eq!(next(&mut out).await.to, 2);
+	let full = next(&mut out).await;
+	assert!(full.full);
+	assert_eq!(full.to, 3);
+	let mut ids: Vec<u32> = full.updates.iter().map(|update| update.id).collect();
+	ids.sort_unstable();
+	assert_eq!(ids, [1, 2]);
+	running.abort();
 }

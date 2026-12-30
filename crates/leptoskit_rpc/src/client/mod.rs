@@ -64,6 +64,7 @@ mod paginated;
 mod protocol;
 #[cfg(all(feature = "services", not(target_arch = "wasm32")))]
 mod reqwest;
+pub mod routes;
 #[cfg(all(
 	feature = "server",
 	any(feature = "postgres", feature = "sqlite"),
@@ -82,8 +83,10 @@ pub use live::LiveState;
 pub use live::LiveStatus;
 pub use live::LiveStream;
 pub use live::StreamEvent;
+pub use live::WireStats;
 pub use live::flush_offline_queue;
 pub use live::live_mutation_scope;
+pub use live::notify_network_change;
 pub use live::reauthenticate;
 pub use live::use_channel;
 pub use live::use_live;
@@ -102,6 +105,20 @@ pub use offline::encode_queue_bytes;
 pub use paginated::PaginatedHandle;
 pub use paginated::use_live_paginated;
 pub use protocol::Credentials;
+pub use routes::DEFAULT_PREFLIGHT_TIMEOUT_MS;
+pub use routes::DEFAULT_SILENT_BACKOFF_BASE_MS;
+pub use routes::DEFAULT_SILENT_BACKOFF_MAX_MS;
+pub use routes::DEFAULT_UPGRADE_COOLDOWN_MS;
+pub use routes::EgressIpTracker;
+pub use routes::NoopPreflight;
+pub use routes::PreflightResult;
+pub use routes::RouteEndpoint;
+pub use routes::RouteKind;
+pub use routes::RouteMetrics;
+pub use routes::RoutePolicy;
+pub use routes::RoutePreflight;
+#[cfg(not(target_arch = "wasm32"))]
+pub use routes::detect_local_egress_ip;
 pub use stream::StreamHandle;
 pub use stream::StreamState;
 pub use stream::use_stream;
@@ -426,21 +443,29 @@ struct Clients {
 	protocol: NonZeroU32,
 	app: Arc<dyn Api>,
 	services: HashMap<&'static str, Arc<dyn Api>>,
+	#[cfg(all(feature = "services", not(target_arch = "wasm32")))]
+	app_services: HashMap<&'static str, Arc<dyn Api>>,
 }
 
 impl Clients {
-	fn new(config: ClientConfig, protocol: NonZeroU32) -> Self {
+	fn new(
+		config: ClientConfig,
+		protocol: NonZeroU32,
+		active_origin: Option<Arc<RwLock<Option<String>>>>,
+	) -> Self {
 		Self {
-			app: backend(config.clone(), protocol),
+			app: backend(config.clone(), protocol, active_origin),
 			config,
 			protocol,
 			services: HashMap::new(),
+			#[cfg(all(feature = "services", not(target_arch = "wasm32")))]
+			app_services: HashMap::new(),
 		}
 	}
 }
 
 static CLIENTS: LazyLock<RwLock<Clients>> =
-	LazyLock::new(|| RwLock::new(Clients::new(ClientConfig::default(), NonZeroU32::MIN)));
+	LazyLock::new(|| RwLock::new(Clients::new(ClientConfig::default(), NonZeroU32::MIN, None)));
 
 fn clients() -> std::sync::RwLockReadGuard<'static, Clients> {
 	CLIENTS.read().unwrap_or_else(PoisonError::into_inner)
@@ -476,9 +501,47 @@ pub fn configure_http_protocol(config: ClientConfig, generation: u32) -> crate::
 	Ok(())
 }
 
+/// Configures the app's RPC client with ranked multi-route failover endpoints
+/// (`Loopback -> Lan -> Tailnet -> Public -> Relay`) without changing
+/// [`ClientConfig`]'s struct layout.
+pub fn configure_routes(config: ClientConfig, routes: Vec<RouteEndpoint>, policy: RoutePolicy) {
+	configure_routes_with_preflight(config, routes, policy, NoopPreflight);
+}
+
+/// Like [`configure_routes`], installing a custom [`RoutePreflight`] probe
+/// that verifies server environment identity (`expected_env_id`) before
+/// credentials are sent over any candidate route.
+pub fn configure_routes_with_preflight(
+	mut config: ClientConfig,
+	routes: Vec<RouteEndpoint>,
+	policy: RoutePolicy,
+	preflight: impl RoutePreflight,
+) {
+	if config.origin.is_none()
+		&& let Some(first) = routes.iter().min_by_key(|route| route.kind)
+	{
+		config.origin = Some(first.origin.clone());
+	}
+	let active_origin = Arc::new(RwLock::new(
+		config
+			.origin
+			.as_deref()
+			.map(|origin| origin.trim_end_matches('/').to_owned()),
+	));
+	live::install_routes(
+		&config,
+		routes,
+		policy,
+		Arc::new(preflight),
+		Arc::clone(&active_origin),
+	);
+	let clients = Clients::new(config, NonZeroU32::MIN, Some(active_origin));
+	*CLIENTS.write().unwrap_or_else(PoisonError::into_inner) = clients;
+}
+
 fn install(config: ClientConfig, protocol: NonZeroU32) {
 	live::install(&config);
-	let clients = Clients::new(config, protocol);
+	let clients = Clients::new(config, protocol, None);
 	*CLIENTS.write().unwrap_or_else(PoisonError::into_inner) = clients;
 }
 
@@ -492,20 +555,42 @@ fn api() -> Arc<dyn Api> {
 	any(feature = "postgres", feature = "sqlite"),
 	not(target_arch = "wasm32")
 ))]
-fn backend(_config: ClientConfig, _protocol: NonZeroU32) -> Arc<dyn Api> {
+fn backend(
+	_config: ClientConfig,
+	_protocol: NonZeroU32,
+	_active_origin: Option<Arc<RwLock<Option<String>>>>,
+) -> Arc<dyn Api> {
 	Arc::new(server::InProcess)
 }
 
 /// In a native app: the HTTP plugin.
 #[cfg(all(feature = "guest", target_arch = "wasm32"))]
-fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
-	Arc::new(protocol::Remote::new(config, protocol, native::Plugin))
+fn backend(
+	config: ClientConfig,
+	protocol: NonZeroU32,
+	active_origin: Option<Arc<RwLock<Option<String>>>>,
+) -> Arc<dyn Api> {
+	Arc::new(protocol::Remote::with_active_origin(
+		config,
+		protocol,
+		native::Plugin,
+		active_origin,
+	))
 }
 
 /// In the browser: `fetch`.
 #[cfg(all(feature = "web", not(feature = "guest"), target_arch = "wasm32"))]
-fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
-	Arc::new(protocol::Remote::new(config, protocol, browser::Fetch))
+fn backend(
+	config: ClientConfig,
+	protocol: NonZeroU32,
+	active_origin: Option<Arc<RwLock<Option<String>>>>,
+) -> Arc<dyn Api> {
+	Arc::new(protocol::Remote::with_active_origin(
+		config,
+		protocol,
+		browser::Fetch,
+		active_origin,
+	))
 }
 
 /// Anywhere else there's no way to reach the server, and each call says so.
@@ -517,12 +602,24 @@ fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
 	),
 	all(any(feature = "guest", feature = "web"), target_arch = "wasm32"),
 )))]
-fn backend(config: ClientConfig, protocol: NonZeroU32) -> Arc<dyn Api> {
-	Arc::new(protocol::Remote::new(
-		config,
-		protocol,
-		protocol::Unreachable,
-	))
+fn backend(
+	config: ClientConfig,
+	protocol: NonZeroU32,
+	active_origin: Option<Arc<RwLock<Option<String>>>>,
+) -> Arc<dyn Api> {
+	match active_origin {
+		Some(active_origin) => Arc::new(protocol::Remote::with_active_origin(
+			config,
+			protocol,
+			protocol::Unreachable,
+			Some(active_origin),
+		)),
+		None => Arc::new(protocol::Remote::new(
+			config,
+			protocol,
+			protocol::Unreachable,
+		)),
+	}
 }
 
 /// The client for an operation of `service`, or of the app for `None`.
@@ -832,6 +929,11 @@ impl<O: Operation> Args<O> {
 	/// The arguments, by value.
 	pub fn into_inner(self) -> O {
 		self.op
+	}
+
+	/// The canonical JSON encoding computed when the key was created.
+	pub(crate) fn as_json(&self) -> &str {
+		&self.json
 	}
 }
 
