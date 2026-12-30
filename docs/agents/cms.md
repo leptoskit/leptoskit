@@ -21,15 +21,16 @@ Core invariants:
 
 One-way dependency rule (matching [cloud.md §2](cloud.md#2-crates)): core crates never depend on cloud crates.
 
-| Crate                                | Published    | Responsibility                                                                                                                                                                                                                                                 |
-| ------------------------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/leptoskit_config/src/cms.rs` | yes          | `[cms]` table, `[cms.sites.<name>]`, workflow/media/cache/environment validation, JSON Schema                                                                                                                                                                  |
-| `crates/leptoskit_lint/src/cms.rs`   | yes          | Four static CMS rules (`cms_no_raw_key`, `cms_unused_slot`, `cms_deprecated_slot`, `cms_missing_fallback`) with cross-file slot tracking                                                                                                                       |
-| `crates/leptoskit_cms`               | planned      | Shared types (`SlotKey`, `RichText`, `CanvasScene`, `MediaRef`), `inventory` schema registry, SSR/native renderers (`Slot`, `ImageSlot`, `Region`, `Zone`, `DocumentView`, `Query`, `RichTextView`), and server/service DB + Canvist sync + MCP implementation |
-| `crates/leptoskit_cms_macros`        | planned      | `#[derive(cms::Slots)]`, `#[derive(cms::Document)]`, `#[derive(cms::Collection)]`, `#[derive(cms::Block)]`                                                                                                                                                     |
-| `crates/leptoskit_cms_studio`        | planned      | Lazy-loaded Wasm Studio (`CanvistEditor`, `CanvistCanvas`, click-to-edit visual overlay, Content Releases, media library, Workings drawer)                                                                                                                     |
-| `crates/leptoskit_cms_templates`     | planned      | Built-in `blog`, `docs`, `changelog`, `landing`, and `portfolio` templates (RSS, Atom, Sitemap, `llms.txt`, Canvist `headless-scene` OG cards)                                                                                                                 |
-| `crates/leptoskit_cloud_cms`         | planned (no) | Cluster hub binary (`leptoskit-cloud-cms`, worker role `cms`) following `leptoskit_cloud_notifications`                                                                                                                                                        |
+| Crate                                | Published      | Responsibility                                                                                                                                                                                                                                                   |
+| ------------------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/leptoskit_config/src/cms.rs` | yes            | `[cms]` table, `[cms.sites.<name>]`, workflow/media/cache/environment validation, JSON Schema                                                                                                                                                                    |
+| `crates/leptoskit_lint/src/cms.rs`   | yes            | Four static CMS rules (`cms_no_raw_key`, `cms_unused_slot`, `cms_deprecated_slot`, `cms_missing_fallback`), cross-file slot tracking, and `discover_cms_slots` inventory                                                                                         |
+| `crates/leptoskit_cli/src/cms.rs`    | yes            | `lk cms` CLI (`init`, `audit`, `list`, `get`, `set`, `publish`, `rollback`, `export`, `import`) and `mcp/cms.rs` developer MCP tools (`cms_audit`, `cms_list`, `cms_get`, `cms_set_draft`, `cms_publish`, `cms_rollback`)                                        |
+| `crates/leptoskit_cms`               | built (unpub.) | Shared types (`CmsSlotKey`, `RichText`, `CanvasScene`, `MediaRef`, `RedirectTable`, RSS/Sitemap/`llms.txt`), instant SWR L0/L1 LKW+LZ4 cache, strict `LiveOnly` policy, singleflight, `MemoryCmsOrigin`/`FileCmsOrigin`, zero-editor-Wasm views, and `cms_bench` |
+| `crates/leptoskit_cms_macros`        | built (unpub.) | `#[derive(cms::Slots)]`, `#[derive(cms::Document)]`, `#[derive(cms::Collection)]` with compile-time duplicate-key checks                                                                                                                                         |
+| `crates/leptoskit_cms_studio`        | planned        | Lazy-loaded Wasm Studio (`CanvistEditor`, `CanvistCanvas`, click-to-edit visual overlay, Content Releases, media library, Workings drawer)                                                                                                                       |
+| `crates/leptoskit_cms_templates`     | planned        | Built-in `blog`, `docs`, `changelog`, `landing`, and `portfolio` templates (RSS, Atom, Sitemap, `llms.txt`, Canvist `headless-scene` OG cards)                                                                                                                   |
+| `crates/leptoskit_cloud_cms`         | planned (no)   | Cluster hub binary (`leptoskit-cloud-cms`, worker role `cms`) following `leptoskit_cloud_notifications`                                                                                                                                                          |
 
 ## 3. Configuration contract (`[cms]`)
 
@@ -141,12 +142,27 @@ Four rules in `crates/leptoskit_lint/src/cms.rs` check source before any build o
 - `crates/leptoskit_lint/src/cms.rs`: `cms_no_raw_key`, cross-file `cms_unused_slot`, `cms_deprecated_slot`, and `cms_missing_fallback` wired into `walk.rs`, `check.rs`, and `rules.rs`.
 - Public guide (`docs/src/guide/48-cms.md`), configuration reference (`docs/src/guide/03-configuration.md`), linting guide (`docs/src/guide/23-linting.md`), and embedded agent skill (`skills/leptoskit/references/cms-and-content.md` synced to `crates/leptoskit_cli/skill/`).
 
+### Slice B: Core runtime, derive macros, instant SWR cache, and `DelayedLoading` (built)
+
+- `crates/leptoskit_native/src/components/kit.rs`: added `DEFAULT_LOADING_DELAY_MS`, `LoadingState(label)`, and zero-JS anti-flash `DelayedLoading(delay_ms, child)` beside `Skeleton`/`SkeletonCircle`/`SkeletonText`.
+- `crates/leptoskit_cms_macros` (`publish = false`): `#[derive(cms::Slots)]`, `#[derive(cms::Document)]`, and `#[derive(cms::Collection)]` with compile-time duplicate key checks and per-variant freshness/fallback/deprecation metadata.
+- `crates/leptoskit_cms` (`publish = false`): L0 zero-copy `Arc` cache + L1 `leptoskit_wire` (LKW v1 + LZ4) persistent snapshots, singleflight stampede coalescing, ETag `304 Not Modified`, push invalidation, structural zero-stale enforcement for `FreshnessPolicy::LiveOnly`, `MemoryCmsOrigin` / `FileCmsOrigin` / `SimulatedNetworkOrigin`, redirect chain flattening + cycle rejection, RSS/Sitemap/`llms.txt` builders, and zero-editor-Wasm builder components (`RichTextView`, `Slot`, `ImageSlot`, `Region`, `DocumentView`) with strict XSS URL allowlisting.
+
+### Slice C: Fast-lane CMS benchmarks and CI performance gates (built)
+
+- `crates/leptoskit_cms/examples/cms_bench.rs`, `benchmarks/scripts/cms_bench.ts`, `benchmarks/scripts/perf_comment.ts`, `benchmarks/tests/perf_reporting.test.ts`, and `.github/workflows/performance.yml`: locks in sub-microsecond L0 lookup throughput, < 5 ms SWR Time-To-First-Visible under a simulated 2,000 ms terrible network, L1 LKW+LZ4 snapshot byte budgets (~14.5× smaller than JSON), 50-slot + Canvist `RichTextView` page assembly, 64-way singleflight coalescing, and hard `0`-failure correctness gates.
+
+### Slice D: `lk cms` CLI, developer MCP tools, and slot inventory (built)
+
+- `crates/leptoskit_lint`: exported `CmsSlotInventory` and `discover_cms_slots` for cross-file typed-slot discovery.
+- `crates/leptoskit_cli/src/cms.rs`: added `lk cms` (`init`, `audit`, `list`, `get`, `set`, `publish`, `rollback`, `export`, `import`) operating on the exact `FileCmsOrigin` JSON store schema (`.leptoskit/cms-store.json`) with workflow gates (`allow_agent_publish`, `require_review_for`) and orphaned store-key detection.
+- `crates/leptoskit_cli/src/mcp/cms.rs`: added six developer MCP tools (`cms_audit`, `cms_list`, `cms_get`, `cms_set_draft`, `cms_publish`, `cms_rollback`) wired into `lk mcp serve` and `lk mcp http`.
+
 ### Not yet built
 
-- `leptoskit_canvist` StarterKit formatting, `canvist_collab` sync binding, and `CanvistCanvas(id)` (Phase 0).
-- `leptoskit_cms` and `leptoskit_cms_macros` runtime crates (Phase 1).
-- `leptoskit_cms_studio` lazy Wasm Studio and visual editing bridge (Phase 2).
-- `lk cms` CLI subcommands and hosted `cms-mcp` endpoints (Phase 3).
-- `leptoskit_cloud_cms` cluster hub, editorial roles, and Cloud Console CMS tab (Phase 4).
-- `leptoskit_cms_templates`, `Source::Template` zero-compile launch, and `[cms.sites.<name>]` runtime routing (Phase 5).
-- `lk cloud self-host init|up` and `lk infra init|up` wrappers (Phase 6).
+- Crates.io placeholder publish and trusted publisher enrollment for `leptoskit_canvist`, `leptoskit_cms`, and `leptoskit_cms_macros` (maintainer local step).
+- `leptoskit_canvist` StarterKit formatting, `canvist_collab` sync binding, and `CanvistCanvas(id)`.
+- `leptoskit_cms_studio` lazy Wasm Studio and visual editing bridge.
+- `leptoskit_cloud_cms` cluster hub, hosted `cms-mcp` endpoints, editorial roles, and Cloud Console CMS tab.
+- `leptoskit_cms_templates`, `Source::Template` zero-compile launch, and `[cms.sites.<name>]` runtime routing.
+- `lk cloud self-host init|up` and `lk infra init|up` wrappers.

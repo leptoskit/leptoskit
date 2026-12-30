@@ -14,6 +14,7 @@ Commands:
   infra        Primary self-hosted track: generates and manages OpenTofu + Kamal infrastructure on your own servers (infra.mode = "graph" is experimental)
   deploy       Deploys the app: ships to LeptosKit Cloud when [cloud].project is set, or releases through self-hosted OpenTofu/Kamal ([infra])
   verify       Builds and reproduces backends from public commits and checks signed deployment policies; does not show what a live server runs
+  cms          Manages CMS slots, drafts, publishing, rollbacks, and pre-deploy slot audits without code redeploys
   migrate      Upgrades leptoskit.toml to the current configuration schema
   native       Builds native application hosts and generates plugin registration
   test         Runs component and device tests with retained failure artifacts

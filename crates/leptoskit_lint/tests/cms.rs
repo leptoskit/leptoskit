@@ -307,3 +307,61 @@ pub fn PricingPage() -> Element {
 	assert!(missing[0].finding.message.contains("live-only"));
 	assert!(missing[0].finding.help.contains("unavailable"));
 }
+
+#[test]
+fn discover_cms_slots_reports_live_only_fallback_deprecated_and_reference_state() {
+	let root = temp_project(
+		"[cms]\n",
+		&[
+			(
+				"src/slots.rs",
+				r#"
+#[derive(Clone, Copy, Debug, cms::Slots)]
+pub enum SiteSlots {
+	#[cms(key = "home.hero", fallback = "Hi")]
+	Hero,
+	#[cms(key = "pricing.live", freshness = "live-only")]
+	LivePrice,
+	#[cms(key = "old.banner", deprecated = "Use Hero")]
+	OldBanner,
+}
+"#,
+			),
+			(
+				"src/page.rs",
+				r#"
+#[component]
+pub fn Home() -> Element {
+	View()
+		.child(cms::Slot(SiteSlots::Hero))
+		.child(cms::Slot(SiteSlots::LivePrice).unavailable(|| Text("N/A")))
+}
+"#,
+			),
+		],
+	);
+
+	let slots = leptoskit_lint::discover_cms_slots(std::slice::from_ref(&root)).expect("discover");
+	let _ = fs::remove_dir_all(&root);
+
+	assert_eq!(slots.len(), 3);
+	let hero = slots.iter().find(|s| s.variant_name == "Hero").unwrap();
+	assert_eq!(hero.key.as_deref(), Some("home.hero"));
+	assert!(hero.has_fallback);
+	assert!(!hero.is_live_only);
+	assert!(hero.referenced);
+
+	let price = slots
+		.iter()
+		.find(|s| s.variant_name == "LivePrice")
+		.unwrap();
+	assert!(price.is_live_only);
+	assert!(price.referenced);
+
+	let old = slots
+		.iter()
+		.find(|s| s.variant_name == "OldBanner")
+		.unwrap();
+	assert_eq!(old.deprecated.as_deref(), Some("Use Hero"));
+	assert!(!old.referenced);
+}
