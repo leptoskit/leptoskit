@@ -22,7 +22,7 @@ axum = { workspace = true }
 # finishes its request headers; `axum::serve` sets no timer, which turns
 # hyper's header read timeout off.
 hyper = { workspace = true, features = ["http1", "http2", "server"] }
-hyper-util = { workspace = true, features = ["http1", "http2", "server-auto", "server-graceful", "service", "tokio"] }
+hyper-util = { workspace = true, features = ["http1", "http2", "server-auto", "server-graceful", "tokio"] }
 leptoskit_apm = { workspace = true, optional = true, features = ["server"] }
 leptoskit_codepush = { workspace = true, features = ["server"] }
 # `[native]` describes the apps whose associations the site publishes.
@@ -43,6 +43,7 @@ tower-http = { workspace = true, features = ["compression-br", "compression-gzip
 [dev-dependencies]
 brotli = { workspace = true }
 flate2 = { workspace = true }
+futures = { workspace = true }
 http-body-util = "0.1"
 leptoskit_lint = { workspace = true }
 semver = { workspace = true }

@@ -5815,6 +5815,7 @@ dependencies = [
  "axum",
  "brotli 8.0.4",
  "flate2",
+ "futures",
  "http-body-util",
  "hyper",
  "hyper-util",
