@@ -398,6 +398,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       ],
       "verbs": [
         "get",
+        "create",
         "patch",
         "delete"
       ]
@@ -415,6 +416,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       ],
       "verbs": [
         "list",
+        "create",
         "patch",
         "delete"
       ]
@@ -427,6 +429,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
         "persistentvolumeclaims"
       ],
       "verbs": [
+        "create",
         "patch"
       ]
     },
@@ -475,6 +478,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       ],
       "verbs": [
         "list",
+        "create",
         "patch",
         "delete"
       ]
@@ -487,7 +491,9 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
         "deployments"
       ],
       "verbs": [
+        "get",
         "list",
+        "create",
         "patch",
         "delete"
       ]
@@ -513,6 +519,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       ],
       "verbs": [
         "list",
+        "create",
         "patch",
         "delete"
       ]
@@ -526,6 +533,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       ],
       "verbs": [
         "list",
+        "create",
         "patch",
         "delete"
       ]
@@ -539,6 +547,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       ],
       "verbs": [
         "list",
+        "create",
         "patch",
         "delete"
       ]
@@ -552,6 +561,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       ],
       "verbs": [
         "list",
+        "create",
         "patch",
         "delete"
       ]
@@ -565,6 +575,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       ],
       "verbs": [
         "list",
+        "create",
         "patch",
         "delete"
       ]
@@ -579,6 +590,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       ],
       "verbs": [
         "list",
+        "create",
         "patch",
         "delete"
       ]
