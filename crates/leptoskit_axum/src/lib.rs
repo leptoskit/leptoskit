@@ -78,6 +78,7 @@ pub use tokio;
 pub use tower;
 use tower::Layer;
 pub use tower_http;
+use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeader;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -1026,6 +1027,11 @@ pub async fn serve_listener(
 /// [`DEFAULT_MIN_COMPRESSION_BYTES`], and streaming or pre-compressed media
 /// types pass through unchanged.
 ///
+/// A handler that panics before it answers gets a `500` that says nothing
+/// about the panic, and the connection stays open for the next request. One
+/// that panics while its body streams has already sent its status, so the
+/// response ends early instead.
+///
 /// When the signal arrives, the server:
 ///
 /// 1. fails `shutdown`'s [`Readiness`], so `/readyz` answers `503`;
@@ -1071,6 +1077,9 @@ pub async fn serve_listener_with(
 	shutdown: GracefulShutdown,
 ) -> Result<(), ServeError> {
 	leptoskit_reactive::Executor::init_tokio();
+
+	// Inside the performance monitor, so it counts the panic as an error.
+	let router = router.layer(CatchPanicLayer::custom(panicked));
 
 	#[cfg(feature = "apm")]
 	let router = match leptoskit_apm::server::from_env()
@@ -1119,6 +1128,12 @@ pub async fn serve_listener_with(
 			})
 		}
 	}
+}
+
+/// The answer to a request whose handler panicked. What it panicked with can
+/// quote the request, so it stays in the server's log.
+fn panicked(_: Box<dyn std::any::Any + Send>) -> Response {
+	(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
 }
 
 /// How long a client has to send a request's headers.

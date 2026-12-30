@@ -1,6 +1,7 @@
 //! The jobs worker's own paths: configuration and builders, a running job's
 //! heartbeat, progress and cancellation, the rows a worker refuses to run,
-//! errors too long for their column, `on_failure` sweeps, and the waker.
+//! errors too long for their column, `on_failure` sweeps, panics, and the
+//! waker.
 
 #![cfg(all(feature = "live", feature = "sqlite"))]
 #![allow(
@@ -201,6 +202,33 @@ pub async fn worker_failure_retry(
 ) -> rpc::Result<()> {
 	let _ = (cx, job);
 	Err(rpc::Error::retry("later"))
+}
+
+/// Panics on every attempt, quoting the data it was handling.
+#[rpc::job(retries = 1, backoff = exponential(10ms, 10ms))]
+pub async fn worker_panics(_cx: &rpc::JobCx) -> rpc::Result<()> {
+	panic!("cannot pay SECRET-PAYEE")
+}
+
+/// Succeeds at once.
+#[rpc::job]
+pub async fn worker_succeeds(_cx: &rpc::JobCx) -> rpc::Result<()> {
+	Ok(())
+}
+
+/// Fails, and its `on_failure` panics.
+#[rpc::job(retries = 0, on_failure = worker_failure_panics)]
+pub async fn worker_gives_up_badly(_cx: &rpc::JobCx) -> rpc::Result<()> {
+	Err(rpc::Error::retry("no"))
+}
+
+#[rpc::mutation]
+pub async fn worker_failure_panics(
+	cx: &rpc::MutationCx,
+	job: rpc::Failed<WorkerGivesUpBadly>,
+) -> rpc::Result<()> {
+	let _ = (cx, job);
+	panic!("cannot refund SECRET-PAYEE")
 }
 
 /// A live table, so the waker sees a change that isn't a job.
@@ -540,6 +568,69 @@ async fn a_retrying_on_failure_stays_pending() {
 	let failed = row(&db, id).await;
 	assert_eq!(failed.state, JobState::Failed, "{failed:?}");
 	assert!(failed.failure_pending, "the on_failure is still to run");
+}
+
+/// A panicking job is retried and then fails like any other, without what it
+/// panicked with, and the only worker goes on to the next job.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panicking_job_fails_and_keeps_its_worker() {
+	let db = leptoskit_db::testing::sqlite().await;
+	let panicking = rpc::enqueue(&db, WorkerPanics {}).await.unwrap();
+	let jobs = Jobs::new(db.clone())
+		.workers(1)
+		.poll(Duration::from_millis(10))
+		.cron(false)
+		.retention(None)
+		.live_retention(None)
+		.start();
+
+	let failed = wait_row("the panicking job to give up", &db, panicking, |row| {
+		row.state == JobState::Failed
+	})
+	.await;
+	assert_eq!(failed.attempts, 2, "it was retried first");
+	assert_eq!(failed.error.as_deref(), Some("the job panicked"));
+
+	let healthy = rpc::enqueue(&db, WorkerSucceeds {}).await.unwrap();
+	wait_row("the next job to run", &db, healthy, |row| {
+		row.state == JobState::Done
+	})
+	.await;
+	jobs.shutdown().await;
+}
+
+/// A panicking `on_failure` is one that asks to run again: it stays pending,
+/// and the only worker goes on to the next job.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panicking_on_failure_keeps_its_worker() {
+	let db = leptoskit_db::testing::sqlite().await;
+	let failing = rpc::enqueue(&db, WorkerGivesUpBadly {}).await.unwrap();
+	let jobs = Jobs::new(db.clone())
+		.workers(1)
+		.poll(Duration::from_millis(10))
+		.cron(false)
+		.retention(None)
+		.live_retention(None)
+		.start();
+
+	wait_row("the job to fail", &db, failing, |row| {
+		row.state == JobState::Failed
+	})
+	.await;
+	// Long enough for several sweeps to reach the panic.
+	tokio::time::sleep(Duration::from_millis(200)).await;
+
+	let healthy = rpc::enqueue(&db, WorkerSucceeds {}).await.unwrap();
+	wait_row("the next job to run", &db, healthy, |row| {
+		row.state == JobState::Done
+	})
+	.await;
+	jobs.shutdown().await;
+
+	assert!(
+		row(&db, failing).await.failure_pending,
+		"the on_failure is still to run"
+	);
 }
 
 /// The waker ignores changes to other tables and wakes on an invalidation

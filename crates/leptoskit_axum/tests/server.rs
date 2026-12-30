@@ -655,6 +655,62 @@ async fn serve_listener_with_advertises_tuned_http2_flow_control_and_connect_pro
 	server.await.expect("join").expect("clean stop");
 }
 
+/// Sends one `GET` on an open HTTP/1 connection and reads its whole answer,
+/// which ends with `body_end`.
+async fn get_on(stream: &mut TcpStream, path: &str, body_end: &str) -> String {
+	stream
+		.write_all(format!("GET {path} HTTP/1.1\r\nhost: test\r\n\r\n").as_bytes())
+		.await
+		.expect("write the request");
+	let mut answer = Vec::new();
+
+	while !answer.ends_with(body_end.as_bytes()) {
+		let mut chunk = [0_u8; 1024];
+		let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk))
+			.await
+			.expect("an answer in time")
+			.expect("read the answer");
+		assert_ne!(read, 0, "the server closed the connection on {path}");
+		answer.extend_from_slice(&chunk[..read]);
+	}
+
+	String::from_utf8(answer).expect("a text answer")
+}
+
+#[tokio::test]
+async fn a_panicking_route_answers_500_and_keeps_the_connection() {
+	let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+	let address = listener.local_addr().expect("address");
+	let (stop, stopped) = oneshot::channel::<()>();
+	let shutdown = GracefulShutdown::new()
+		.drain_delay(Duration::ZERO)
+		.grace_period(Duration::from_secs(5))
+		.signal(async move {
+			let _ = stopped.await;
+		});
+	let router = axum::Router::new()
+		.route(
+			"/panics",
+			axum::routing::get(|| async {
+				assert!(std::hint::black_box(false), "cannot pay SECRET-PAYEE");
+			}),
+		)
+		.route("/works", axum::routing::get(|| async { "still here" }));
+	let server = tokio::spawn(serve_listener_with(listener, router, shutdown));
+	let mut stream = TcpStream::connect(address).await.expect("connect");
+
+	let panicked = get_on(&mut stream, "/panics", "Internal Server Error").await;
+	assert!(panicked.starts_with("HTTP/1.1 500 "), "{panicked}");
+	assert!(!panicked.contains("SECRET-PAYEE"), "{panicked}");
+
+	let works = get_on(&mut stream, "/works", "still here").await;
+	assert!(works.starts_with("HTTP/1.1 200 "), "{works}");
+
+	drop(stream);
+	stop.send(()).expect("signal");
+	server.await.expect("join").expect("clean stop");
+}
+
 fn parse_h2_settings(
 	payload: &[u8],
 	initial_stream_window: &mut Option<u32>,

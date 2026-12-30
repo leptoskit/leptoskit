@@ -169,7 +169,7 @@ Keep what people see in your own tables, as the `payments` row is here. Its stat
 - **At least once.** A job runs until it succeeds, is cancelled, or runs out of retries or time. A server that crashes mid-job loses its lease, and another server picks the job up.
 - **Steps run once.** `cx.step(name, …)` saves its result with the job. A retried job skips the steps it finished and resumes at the first unfinished one. A crash _during_ a step runs that step again, so a step that reaches the outside world sends `cx.key()`: the same on every attempt, and different for each step. Email providers, payment providers, and blockchains (through the signature) accept one.
 - **Database changes happen once.** `cx.mutate(…)` runs a mutation with a receipt keyed by the job and the step, so an attempt after a crash finds the result instead of applying it again.
-- **Failures say whether to try again.** Return `rpc::Error::retry(…)` (any error does the same) to retry after the backoff, or `rpc::Error::permanent(…)` to stop at once. When a job gives up, its `on_failure` mutation runs once, with the job's arguments and its last error.
+- **Failures say whether to try again.** Return `rpc::Error::retry(…)` (any error does the same) to retry after the backoff, or `rpc::Error::permanent(…)` to stop at once. A job that panics counts as a failure to retry, and its error reads "the job panicked"; the panic's own message is only in the server's log. When a job gives up, its `on_failure` mutation runs once, with the job's arguments and its last error.
 
 Give each step a name that is unique within the job: the name is how the next attempt finds what the last one saved.
 
