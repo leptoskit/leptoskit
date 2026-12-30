@@ -77,7 +77,8 @@ impl Statement {
 
 	/// Encodes a single-statement bridge request.
 	pub fn encode(&self) -> Result<Bytes, Error> {
-		let mut encoder = Encoder::default();
+		let size = statement_size(self)?;
+		let mut encoder = Encoder::with_capacity(size);
 		encode_statement(&mut encoder, self)?;
 		bounded(encoder.finish())
 	}
@@ -103,12 +104,16 @@ pub struct ExecuteResult {
 }
 
 impl ExecuteResult {
+	pub(crate) fn to_le_bytes(self) -> [u8; 16] {
+		let mut bytes = [0_u8; 16];
+		bytes[..8].copy_from_slice(&self.changes.to_le_bytes());
+		bytes[8..].copy_from_slice(&self.last_insert_rowid.to_le_bytes());
+		bytes
+	}
+
 	/// Fixed 16-byte response: changes u64 LE, last insert ID i64 LE.
 	pub fn encode(self) -> Bytes {
-		let mut bytes = Vec::with_capacity(16);
-		bytes.extend_from_slice(&self.changes.to_le_bytes());
-		bytes.extend_from_slice(&self.last_insert_rowid.to_le_bytes());
-		bytes.into()
+		self.to_le_bytes().to_vec().into()
 	}
 
 	/// Decodes the fixed-width result without losing integer precision.
@@ -138,21 +143,8 @@ pub struct QueryResult {
 impl QueryResult {
 	/// Encodes names and typed values with explicit counts.
 	pub fn encode(&self) -> Result<Bytes, Error> {
-		if self.columns.len() > MAX_COLUMNS || self.rows.len() > MAX_ROWS {
-			return Err(Error::TooLarge);
-		}
-
-		let mut size = 8_usize;
-
-		for column in &self.columns {
-			size = size
-				.checked_add(column.len())
-				.and_then(|size| size.checked_add(4))
-				.ok_or(Error::TooLarge)?;
-			check_size(size)?;
-		}
-
-		let mut encoder = Encoder::default();
+		let size = query_result_size(self)?;
+		let mut encoder = Encoder::with_capacity(size);
 		encoder.u32(self.columns.len() as u32);
 
 		for column in &self.columns {
@@ -162,15 +154,7 @@ impl QueryResult {
 		encoder.u32(self.rows.len() as u32);
 
 		for row in &self.rows {
-			if row.len() != self.columns.len() {
-				return Err(Error::InvalidArgument);
-			}
-
 			for value in row {
-				size = size
-					.checked_add(value_size(value)?)
-					.ok_or(Error::TooLarge)?;
-				check_size(size)?;
 				encode_value(&mut encoder, value)?;
 			}
 		}
@@ -284,8 +268,38 @@ fn statement_size(statement: &Statement) -> Result<usize, Error> {
 	Ok(size)
 }
 
+fn query_result_size(result: &QueryResult) -> Result<usize, Error> {
+	if result.columns.len() > MAX_COLUMNS || result.rows.len() > MAX_ROWS {
+		return Err(Error::TooLarge);
+	}
+
+	let mut size = 8_usize;
+
+	for column in &result.columns {
+		size = size
+			.checked_add(column.len())
+			.and_then(|size| size.checked_add(4))
+			.ok_or(Error::TooLarge)?;
+		check_size(size)?;
+	}
+
+	for row in &result.rows {
+		if row.len() != result.columns.len() {
+			return Err(Error::InvalidArgument);
+		}
+
+		for value in row {
+			size = size
+				.checked_add(value_size(value)?)
+				.ok_or(Error::TooLarge)?;
+			check_size(size)?;
+		}
+	}
+
+	Ok(size)
+}
+
 fn encode_statement(encoder: &mut Encoder, statement: &Statement) -> Result<(), Error> {
-	statement_size(statement)?;
 	encoder.bytes(statement.sql.as_bytes())?;
 	encoder.u32(statement.parameters.len() as u32);
 
@@ -329,18 +343,17 @@ fn value_size(value: &Value) -> Result<usize, Error> {
 }
 
 fn encode_value(encoder: &mut Encoder, value: &Value) -> Result<(), Error> {
-	value_size(value)?;
-
 	match value {
 		Value::Null => encoder.u32(0),
 		Value::Integer(value) => {
 			encoder.u32(1);
 			encoder.bytes(&value.to_le_bytes())?;
 		}
-		Value::Real(value) => {
+		Value::Real(value) if value.is_finite() => {
 			encoder.u32(2);
 			encoder.bytes(&value.to_le_bytes())?;
 		}
+		Value::Real(_) => return Err(Error::InvalidArgument),
 		Value::Text(value) => {
 			encoder.u32(3);
 			encoder.bytes(value.as_bytes())?;

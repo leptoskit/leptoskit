@@ -4,18 +4,31 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::Weak;
 use std::sync::atomic::AtomicU64;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use leptoskit_reactive::ScopedFuture;
 use parking_lot::Mutex;
 
 type Listener<A> = Arc<dyn Fn(&A) + Send + Sync>;
-type ListenerList<A> = Arc<Mutex<Vec<(u64, Listener<A>)>>>;
-type WeakListenerList<A> = Weak<Mutex<Vec<(u64, Listener<A>)>>>;
+
+struct ListenerState<A> {
+	entries: Mutex<Vec<(u64, Listener<A>)>>,
+	count: AtomicUsize,
+}
+
+impl<A> Default for ListenerState<A> {
+	fn default() -> Self {
+		Self {
+			entries: Mutex::new(Vec::new()),
+			count: AtomicUsize::new(0),
+		}
+	}
+}
 
 /// A list of callbacks with drop-to-unsubscribe handles.
 pub(crate) struct Listeners<A> {
-	inner: ListenerList<A>,
+	inner: Arc<ListenerState<A>>,
 	next_id: AtomicU64,
 }
 
@@ -31,20 +44,31 @@ impl<A> Default for Listeners<A> {
 impl<A: 'static> Listeners<A> {
 	pub(crate) fn subscribe(&self, listener: impl Fn(&A) + Send + Sync + 'static) -> Subscription {
 		let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-		self.inner.lock().push((id, Arc::new(listener)));
-		let inner: WeakListenerList<A> = Arc::downgrade(&self.inner);
+		{
+			let mut entries = self.inner.entries.lock();
+			entries.push((id, Arc::new(listener)));
+			self.inner.count.store(entries.len(), Ordering::Release);
+		}
+		let inner: Weak<ListenerState<A>> = Arc::downgrade(&self.inner);
 		Subscription::new(move || {
 			if let Some(inner) = inner.upgrade() {
-				inner.lock().retain(|(entry, _)| *entry != id);
+				let mut entries = inner.entries.lock();
+				entries.retain(|(entry, _)| *entry != id);
+				inner.count.store(entries.len(), Ordering::Release);
 			}
 		})
 	}
 
 	pub(crate) fn emit(&self, event: &A) {
+		if self.is_empty() {
+			return;
+		}
+
 		// Listeners are cloned out so a callback may subscribe or unsubscribe
 		// without deadlocking on the list.
 		let listeners: Vec<Listener<A>> = self
 			.inner
+			.entries
 			.lock()
 			.iter()
 			.map(|(_, listener)| Arc::clone(listener))
@@ -56,7 +80,7 @@ impl<A: 'static> Listeners<A> {
 	}
 
 	pub(crate) fn is_empty(&self) -> bool {
-		self.inner.lock().is_empty()
+		self.inner.count.load(Ordering::Acquire) == 0
 	}
 }
 

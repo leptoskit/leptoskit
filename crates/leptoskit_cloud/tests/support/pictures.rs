@@ -499,3 +499,156 @@ pub async fn a_persons_picture_leaves_with_them(app: &App) {
 		["organization.picture.set", "organization.picture.remove"]
 	);
 }
+
+/// A deploy's offer of `project`'s logo.
+async fn suggest(app: &App, caller: As<'_>, project: &str, png: &[u8]) -> Answer {
+	app.call(
+		"suggest_project_picture",
+		json!({ "organization": "acme", "project": project, "png": encoded(png) }),
+		caller,
+	)
+	.await
+}
+
+/// Whether the project `slug` remembers that its logo was taken away.
+async fn remembers_a_removal(app: &App, slug: &str) -> bool {
+	leptoskit_cloud::tables::Project::query()
+		.filter(|row| row.slug.eq(slug))
+		.one(&app.system())
+		.await
+		.expect("the project")
+		.picture_removed
+}
+
+/// A deploy's logo is kept only by a project that has none and whose logo
+/// nobody took away: it never replaces one, two at once leave one, and
+/// after a removal it is kept again only once someone gave the project a
+/// logo themselves (and that went another way). A deploy token offers it,
+/// and anything `set_project_picture` refuses is refused.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn a_deploy_offers_a_logo_only_where_there_is_none(app: &App) {
+	let ana = app.sign_in("ana@example.com").await;
+	app.call(
+		"create_organization",
+		json!({ "slug": "acme", "name": "Acme" }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	app.project(As::Session(&ana), "acme", "web").await;
+	app.project(As::Session(&ana), "acme", "shop").await;
+	let (deployer, _) = app
+		.token(As::Session(&ana), "acme", &["deploy"], Some("web"))
+		.await;
+
+	// Refused as a logo is, and nothing changes.
+	suggest(app, As::Bearer(&deployer), "web", &png(16))
+		.await
+		.refused(400, "invalid_picture");
+
+	// A project without one keeps it.
+	let icon = png(64);
+	let used = suggest(app, As::Bearer(&deployer), "web", &icon)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(used["used"], true);
+	let logo = picture(&used["project"]);
+	served_as_a_picture(app, &logo, &icon).await;
+
+	// One with a logo keeps its own, however it came.
+	let again = suggest(app, As::Bearer(&deployer), "web", &png(128))
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(again["used"], false);
+	assert_eq!(picture(&again["project"]), logo);
+	served_as_a_picture(app, &logo, &icon).await;
+	let own = png(32);
+	let set = picture(
+		&set_project(app, As::Session(&ana), "acme", "web", &own)
+			.await
+			.expect(200)
+			.json(),
+	);
+	let kept = suggest(app, As::Bearer(&deployer), "web", &icon)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(
+		(kept["used"].clone(), picture(&kept["project"])),
+		(json!(false), set.clone())
+	);
+	served_as_a_picture(app, &set, &own).await;
+
+	// Taken away, it stays away.
+	app.call(
+		"remove_project_picture",
+		json!({ "organization": "acme", "project": "web" }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	assert!(remembers_a_removal(app, "web").await);
+	let declined = suggest(app, As::Bearer(&deployer), "web", &icon)
+		.await
+		.expect(200)
+		.json();
+	assert_eq!(declined["used"], false);
+	assert_eq!(declined["project"].get("picture"), None);
+
+	// Until someone gives it one again.
+	set_project(app, As::Session(&ana), "acme", "web", &own)
+		.await
+		.expect(200);
+	assert!(!remembers_a_removal(app, "web").await);
+
+	// Removing a logo that isn't there says the same.
+	app.call(
+		"remove_project_picture",
+		json!({ "organization": "acme", "project": "shop" }),
+		As::Session(&ana),
+	)
+	.await
+	.expect(200);
+	assert!(remembers_a_removal(app, "shop").await);
+	assert_eq!(
+		suggest(app, As::Session(&ana), "shop", &icon)
+			.await
+			.expect(200)
+			.json()["used"],
+		false
+	);
+
+	// Two deploys at once: one logo, the other's offer declined.
+	app.project(As::Session(&ana), "acme", "blog").await;
+	let (first, second) = (png(48), png(96));
+	let (one, other) = tokio::join!(
+		suggest(app, As::Session(&ana), "blog", &first),
+		suggest(app, As::Session(&ana), "blog", &second),
+	);
+	let (one, other) = (one.expect(200).json(), other.expect(200).json());
+	assert_ne!(one["used"], other["used"], "{one} {other}");
+	let (winner, bytes) = if one["used"] == true {
+		(&one, &first)
+	} else {
+		(&other, &second)
+	};
+	let address = picture(&winner["project"]);
+	served_as_a_picture(app, &address, bytes).await;
+	assert_eq!(picture(&one["project"]), picture(&other["project"]));
+
+	assert_eq!(
+		audited(app).await,
+		[
+			"project.picture.suggest",
+			"project.picture.set",
+			"project.picture.remove",
+			"project.picture.set",
+			"project.picture.suggest",
+		]
+	);
+}

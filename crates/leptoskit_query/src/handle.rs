@@ -328,11 +328,11 @@ where
 	/// Data as a `Result`, for rendering inside an `ErrorBoundary`: `None`
 	/// while pending.
 	pub fn result(&self) -> Option<Result<T, E>> {
-		match (self.error(), self.data()) {
-			(Some(error), _) => Some(Err(error)),
-			(None, Some(data)) => Some(Ok(data)),
-			(None, None) => None,
+		if let Some(error) = self.error() {
+			return Some(Err(error));
 		}
+
+		self.data().map(Ok)
 	}
 
 	/// A derived signal over the data, TanStack's `select`.
@@ -349,7 +349,7 @@ where
 		U: Send + Sync + 'static,
 	{
 		let handle = *self;
-		Signal::derive(move || handle.data().map(|data| select(&data)))
+		Signal::derive(move || handle.with_data(&select))
 	}
 
 	/// Like [`select`](Self::select), but subscribers only wake when the
@@ -362,7 +362,7 @@ where
 		U: PartialEq + Send + Sync + 'static,
 	{
 		let handle = *self;
-		Memo::new(move |_| handle.data().map(|data| select(&data)))
+		Memo::new(move |_| handle.with_data(&select))
 	}
 
 	// ---- status ------------------------------------------------------------

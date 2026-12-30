@@ -189,11 +189,19 @@ pub enum ReceiptError {
 	},
 }
 
+const SIGNATURE_LABEL_PREFIX: &str = "lk1=";
+const SIGNATURE_HEADER_PREFIX: &str = "lk1=:";
+const CONTENT_DIGEST_PREFIX: &str = "sha-256=:";
+
 /// Computes the RFC 9530 `Content-Digest` header value using SHA-256.
 #[must_use]
 pub fn content_digest_sha256(body: &[u8]) -> String {
 	let digest = Sha256::digest(body);
-	format!("sha-256=:{}:", STANDARD.encode(digest))
+	let mut out = String::with_capacity(CONTENT_DIGEST_PREFIX.len() + 44 + 1);
+	out.push_str(CONTENT_DIGEST_PREFIX);
+	STANDARD.encode_string(digest, &mut out);
+	out.push(':');
+	out
 }
 
 /// Verifies an RFC 9530 `Content-Digest` header against `body`.
@@ -206,29 +214,30 @@ pub fn content_digest_sha256(body: &[u8]) -> String {
 pub fn verify_content_digest(header_value: &str, body: &[u8]) -> Result<(), ReceiptError> {
 	let trimmed = header_value.trim();
 	let encoded = trimmed
-		.strip_prefix("sha-256=:")
+		.strip_prefix(CONTENT_DIGEST_PREFIX)
 		.and_then(|rest| rest.strip_suffix(':'))
 		.ok_or_else(|| ReceiptError::MalformedHeader {
 			header: HEADER_CONTENT_DIGEST,
 			reason: "expected `sha-256=:<base64>:`".to_owned(),
 		})?;
-	let decoded = STANDARD
-		.decode(encoded)
+	let mut decoded = [0u8; 48];
+	let decoded_len = STANDARD
+		.decode_slice(encoded, &mut decoded)
 		.map_err(|err| ReceiptError::MalformedHeader {
 			header: HEADER_CONTENT_DIGEST,
 			reason: format!("invalid base64 digest: {err}"),
 		})?;
 
-	if decoded.len() != 32 {
+	if decoded_len != 32 {
 		return Err(ReceiptError::MalformedHeader {
 			header: HEADER_CONTENT_DIGEST,
-			reason: format!("expected 32-byte SHA-256 digest, got {}", decoded.len()),
+			reason: format!("expected 32-byte SHA-256 digest, got {decoded_len}"),
 		});
 	}
 
 	let actual = Sha256::digest(body);
 
-	if constant_time_eq(&decoded, actual.as_slice()) {
+	if constant_time_eq(&decoded[..32], actual.as_slice()) {
 		Ok(())
 	} else {
 		Err(ReceiptError::ContentDigestMismatch)
@@ -239,17 +248,40 @@ pub fn verify_content_digest(header_value: &str, body: &[u8]) -> Result<(), Rece
 /// originating HTTP request method, target, body, and optional client nonce.
 #[must_use]
 pub fn request_binding_digest(context: &ReceiptRequestContext<'_>) -> String {
-	let body_hex = hex::encode(Sha256::digest(context.body));
+	hex::encode(request_binding_digest_bytes(context))
+}
+
+fn request_binding_digest_bytes(context: &ReceiptRequestContext<'_>) -> [u8; 32] {
+	let mut body_hex = [0u8; 64];
+	let _ = hex::encode_to_slice(Sha256::digest(context.body), &mut body_hex);
+
 	let mut hasher = Sha256::new();
 	hasher.update(b"leptoskit-request-binding-v1\n");
-	hasher.update(context.method.to_ascii_uppercase().as_bytes());
+
+	if context.method.bytes().any(|b| b.is_ascii_lowercase()) {
+		if context.method.len() <= 32 {
+			let mut upper_buf = [0u8; 32];
+
+			for (dst, src) in upper_buf.iter_mut().zip(context.method.bytes()) {
+				*dst = src.to_ascii_uppercase();
+			}
+
+			hasher.update(&upper_buf[..context.method.len()]);
+		} else {
+			let upper = context.method.to_ascii_uppercase();
+			hasher.update(upper.as_bytes());
+		}
+	} else {
+		hasher.update(context.method.as_bytes());
+	}
+
 	hasher.update(b"\n");
 	hasher.update(context.target.as_bytes());
 	hasher.update(b"\n");
 	hasher.update(context.nonce.unwrap_or("").as_bytes());
 	hasher.update(b"\n");
-	hasher.update(body_hex.as_bytes());
-	hex::encode(hasher.finalize())
+	hasher.update(body_hex);
+	hasher.finalize().into()
 }
 
 /// Parameters for signing an HTTP response via [`sign_http_receipt`].
@@ -294,22 +326,28 @@ pub fn sign_http_receipt(
 
 	let content_digest = content_digest_sha256(input.response_body);
 	let request_digest = request_binding_digest(&input.request);
-	let sig_params = format_signature_params(input.created, input.expires, input.key_id);
-	let signature_base = build_signature_base(
+	let signature_input = format_signature_input(input.created, input.expires, input.key_id);
+	let sig_params = &signature_input[SIGNATURE_LABEL_PREFIX.len()..];
+	let sig = with_signature_base(
 		input.status,
 		&content_digest,
 		input.release_id,
 		&request_digest,
-		&sig_params,
+		sig_params,
+		|base| signing_key.sign(base),
 	);
-	let sig = signing_key.sign(signature_base.as_bytes());
+
+	let mut signature = String::with_capacity(SIGNATURE_HEADER_PREFIX.len() + 88 + 1);
+	signature.push_str(SIGNATURE_HEADER_PREFIX);
+	STANDARD.encode_string(sig.to_bytes(), &mut signature);
+	signature.push(':');
 
 	Ok(SignedReceiptHeaders {
 		content_digest,
 		release_id: input.release_id.to_owned(),
 		request_digest,
-		signature_input: format!("{SIGNATURE_LABEL}={sig_params}"),
-		signature: format!("{SIGNATURE_LABEL}=:{}:", STANDARD.encode(sig.to_bytes())),
+		signature_input,
+		signature,
 	})
 }
 
@@ -445,18 +483,16 @@ impl ReceiptMachine {
 			return Err(self.fail(ReceiptError::UntrustedKey(parsed.key_id.clone())));
 		};
 
-		let base = build_signature_base(
+		let verified = with_signature_base(
 			parsed.status,
 			&parsed.content_digest,
 			&parsed.release_id,
 			&parsed.request_digest,
 			&parsed.sig_params,
+			|base| verifying_key.verify_strict(base, &parsed.signature).is_ok(),
 		);
 
-		if verifying_key
-			.verify_strict(base.as_bytes(), &parsed.signature)
-			.is_err()
-		{
+		if !verified {
 			return Err(self.fail(ReceiptError::InvalidSignature));
 		}
 
@@ -482,14 +518,15 @@ impl ReceiptMachine {
 		request: &ReceiptRequestContext<'_>,
 	) -> Result<(), ReceiptError> {
 		self.require_stage(ReceiptStage::SignatureVerified, "verify_request_binding")?;
-		let expected = request_binding_digest(request);
+		let mut expected_hex = [0u8; 64];
+		let _ = hex::encode_to_slice(request_binding_digest_bytes(request), &mut expected_hex);
 		let actual = self
 			.parsed
 			.as_ref()
 			.map(|p| p.request_digest.as_str())
 			.unwrap_or_default();
 
-		if !constant_time_eq(expected.as_bytes(), actual.as_bytes()) {
+		if !constant_time_eq(&expected_hex, actual.as_bytes()) {
 			return Err(self.fail(ReceiptError::RequestBindingMismatch));
 		}
 
@@ -510,7 +547,12 @@ impl ReceiptMachine {
 		trusted_keys: &[(String, VerifyingKey)],
 		now_unix: u64,
 	) -> ReceiptReport {
-		let mut machine = Self::new();
+		let mut machine = Self {
+			stage: ReceiptStage::Initial,
+			parsed: None,
+			failure: None,
+			transitions: Vec::with_capacity(4),
+		};
 
 		if machine.parse_headers(headers, now_unix).is_ok()
 			&& machine.verify_body_digest(response_body).is_ok()
@@ -518,7 +560,8 @@ impl ReceiptMachine {
 		{
 			let _ = machine.verify_request_binding(request);
 		}
-		machine.report()
+
+		machine.into_report()
 	}
 
 	/// Produces a serializable snapshot of the verification state and audit log.
@@ -533,6 +576,34 @@ impl ReceiptMachine {
 			expires: self.parsed.as_ref().map(|p| p.expires),
 			failure: self.failure.clone(),
 			transitions: self.transitions.clone(),
+		}
+	}
+
+	/// Consumes this verification machine and moves its audit log into a
+	/// [`ReceiptReport`] without cloning strings or transitions.
+	#[must_use]
+	pub fn into_report(self) -> ReceiptReport {
+		let verified = self.is_verified();
+
+		let (key_id, release_id, created, expires) = match self.parsed {
+			Some(parsed) => (
+				Some(parsed.key_id),
+				Some(parsed.release_id),
+				Some(parsed.created),
+				Some(parsed.expires),
+			),
+			None => (None, None, None, None),
+		};
+
+		ReceiptReport {
+			stage: self.stage,
+			verified,
+			key_id,
+			release_id,
+			created,
+			expires,
+			failure: self.failure,
+			transitions: self.transitions,
 		}
 	}
 
@@ -596,26 +667,98 @@ fn validate_header_token(field: &'static str, value: &str) -> Result<(), Receipt
 	Ok(())
 }
 
-fn format_signature_params(created: u64, expires: u64, key_id: &str) -> String {
-	format!(
-		"{COVERED_COMPONENTS};created={created};expires={expires};keyid=\"{key_id}\";alg=\"ed25519\";tag=\"{SIGNATURE_TAG}\""
-	)
+fn push_u64_decimal(out: &mut String, value: u64) {
+	let mut digits = [0u8; 20];
+	let slice = format_u64_bytes(&mut digits, value);
+	// SAFETY: `format_u64_bytes` writes only ASCII digits `'0'..='9'`.
+	let text = std::str::from_utf8(slice).unwrap_or("0");
+	out.push_str(text);
 }
 
-fn build_signature_base(
+fn format_u64_bytes(buf: &mut [u8; 20], mut value: u64) -> &[u8] {
+	let mut pos = buf.len();
+
+	loop {
+		pos -= 1;
+		buf[pos] = b'0' + (value % 10) as u8;
+		value /= 10;
+
+		if value == 0 {
+			break;
+		}
+	}
+
+	&buf[pos..]
+}
+
+fn format_signature_input(created: u64, expires: u64, key_id: &str) -> String {
+	let mut out = String::with_capacity(
+		SIGNATURE_LABEL_PREFIX.len()
+			+ COVERED_COMPONENTS.len()
+			+ key_id.len()
+			+ SIGNATURE_TAG.len()
+			+ 64,
+	);
+	out.push_str(SIGNATURE_LABEL_PREFIX);
+	out.push_str(COVERED_COMPONENTS);
+	out.push_str(";created=");
+	push_u64_decimal(&mut out, created);
+	out.push_str(";expires=");
+	push_u64_decimal(&mut out, expires);
+	out.push_str(";keyid=\"");
+
+	out.push_str(key_id);
+	out.push_str("\";alg=\"ed25519\";tag=\"");
+	out.push_str(SIGNATURE_TAG);
+	out.push('"');
+	out
+}
+
+const STACK_SIG_BASE_BYTES: usize = 512;
+
+fn with_signature_base<R>(
 	status: u16,
 	content_digest: &str,
 	release_id: &str,
 	request_digest: &str,
 	sig_params: &str,
-) -> String {
-	format!(
-		"\"@status\": {status}\n\
-		 \"{HEADER_CONTENT_DIGEST}\": {content_digest}\n\
-		 \"{HEADER_RELEASE}\": {release_id}\n\
-		 \"{HEADER_REQUEST_DIGEST}\": {request_digest}\n\
-		 \"@signature-params\": {sig_params}"
-	)
+	f: impl FnOnce(&[u8]) -> R,
+) -> R {
+	let mut status_digits = [0u8; 20];
+	let status_bytes = format_u64_bytes(&mut status_digits, u64::from(status));
+	let parts: [&[u8]; 10] = [
+		b"\"@status\": ",
+		status_bytes,
+		b"\n\"content-digest\": ",
+		content_digest.as_bytes(),
+		b"\n\"x-leptoskit-release\": ",
+		release_id.as_bytes(),
+		b"\n\"x-leptoskit-request-digest\": ",
+		request_digest.as_bytes(),
+		b"\n\"@signature-params\": ",
+		sig_params.as_bytes(),
+	];
+	let total_len: usize = parts.iter().map(|part| part.len()).sum();
+
+	if total_len <= STACK_SIG_BASE_BYTES {
+		let mut stack = [0u8; STACK_SIG_BASE_BYTES];
+		let mut offset = 0usize;
+
+		for part in parts {
+			stack[offset..offset + part.len()].copy_from_slice(part);
+			offset += part.len();
+		}
+
+		return f(&stack[..total_len]);
+	}
+
+	let mut heap = Vec::with_capacity(total_len);
+
+	for part in parts {
+		heap.extend_from_slice(part);
+	}
+
+	f(&heap)
 }
 
 fn parse_receipt_headers(
@@ -628,7 +771,7 @@ fn parse_receipt_headers(
 	let sig_params = headers
 		.signature_input
 		.trim()
-		.strip_prefix(&format!("{SIGNATURE_LABEL}="))
+		.strip_prefix(SIGNATURE_LABEL_PREFIX)
 		.ok_or_else(|| ReceiptError::MalformedHeader {
 			header: HEADER_SIGNATURE_INPUT,
 			reason: format!("expected `{SIGNATURE_LABEL}=...`"),
@@ -687,14 +830,14 @@ fn parse_signature_params(rest: &str) -> Result<(u64, u64, String), ReceiptError
 		}
 	}
 
-	if alg.as_deref() != Some("ed25519") {
+	if alg != Some("ed25519") {
 		return Err(ReceiptError::MalformedHeader {
 			header: HEADER_SIGNATURE_INPUT,
 			reason: "alg must be `ed25519`".to_owned(),
 		});
 	}
 
-	if tag.as_deref() != Some(SIGNATURE_TAG) {
+	if tag != Some(SIGNATURE_TAG) {
 		return Err(ReceiptError::MalformedHeader {
 			header: HEADER_SIGNATURE_INPUT,
 			reason: format!("tag must be `{SIGNATURE_TAG}`"),
@@ -713,9 +856,9 @@ fn parse_signature_params(rest: &str) -> Result<(u64, u64, String), ReceiptError
 		header: HEADER_SIGNATURE_INPUT,
 		reason: "missing `keyid` parameter".to_owned(),
 	})?;
-	validate_header_token("key_id", &key_id)?;
+	validate_header_token("key_id", key_id)?;
 
-	Ok((created, expires, key_id))
+	Ok((created, expires, key_id.to_owned()))
 }
 
 fn parse_u64_param(name: &str, value: &str) -> Result<u64, ReceiptError> {
@@ -727,11 +870,10 @@ fn parse_u64_param(name: &str, value: &str) -> Result<u64, ReceiptError> {
 		})
 }
 
-fn parse_quoted_param(name: &str, value: &str) -> Result<String, ReceiptError> {
+fn parse_quoted_param<'a>(name: &str, value: &'a str) -> Result<&'a str, ReceiptError> {
 	value
 		.strip_prefix('"')
 		.and_then(|rest| rest.strip_suffix('"'))
-		.map(str::to_owned)
 		.ok_or_else(|| ReceiptError::MalformedHeader {
 			header: HEADER_SIGNATURE_INPUT,
 			reason: format!("parameter `{name}` must be double-quoted"),
@@ -763,24 +905,26 @@ fn validate_time_window(created: u64, expires: u64, now_unix: u64) -> Result<(),
 fn parse_signature_header(header_value: &str) -> Result<Signature, ReceiptError> {
 	let encoded = header_value
 		.trim()
-		.strip_prefix(&format!("{SIGNATURE_LABEL}=:"))
+		.strip_prefix(SIGNATURE_HEADER_PREFIX)
 		.and_then(|rest| rest.strip_suffix(':'))
 		.ok_or_else(|| ReceiptError::MalformedHeader {
 			header: HEADER_SIGNATURE,
 			reason: format!("expected `{SIGNATURE_LABEL}=:<base64>:`"),
 		})?;
-	let decoded = STANDARD
-		.decode(encoded)
+	let mut decoded = [0u8; 96];
+	let decoded_len = STANDARD
+		.decode_slice(encoded, &mut decoded)
 		.map_err(|err| ReceiptError::MalformedHeader {
 			header: HEADER_SIGNATURE,
 			reason: format!("invalid base64 signature: {err}"),
 		})?;
-	let bytes: [u8; 64] = decoded
-		.try_into()
-		.map_err(|_| ReceiptError::MalformedHeader {
-			header: HEADER_SIGNATURE,
-			reason: "signature must decode to 64 bytes".to_owned(),
-		})?;
+	let bytes: [u8; 64] =
+		decoded[..decoded_len]
+			.try_into()
+			.map_err(|_| ReceiptError::MalformedHeader {
+				header: HEADER_SIGNATURE,
+				reason: "signature must decode to 64 bytes".to_owned(),
+			})?;
 	Ok(Signature::from_bytes(&bytes))
 }
 

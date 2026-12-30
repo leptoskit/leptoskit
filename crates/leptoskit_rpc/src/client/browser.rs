@@ -36,7 +36,7 @@ async fn fetch(request: HttpRequest) -> Result<HttpResponse, FnError> {
 
 	let offline = |_: JsValue| FnError::Network("couldn't reach the server; try again".to_owned());
 	let init = web_sys::RequestInit::new();
-	init.set_method("POST");
+	init.set_method(request.method.as_str());
 	// The cookie goes along, and never leaves the page's origin.
 	init.set_credentials(web_sys::RequestCredentials::SameOrigin);
 	let headers = web_sys::Headers::new().map_err(offline)?;
@@ -46,8 +46,10 @@ async fn fetch(request: HttpRequest) -> Result<HttpResponse, FnError> {
 	}
 
 	init.set_headers(&headers);
-	let body_bytes = js_sys::Uint8Array::from(request.body.as_ref());
-	init.set_body(&body_bytes);
+	if request.method == super::protocol::HttpMethod::Post {
+		let body_bytes = js_sys::Uint8Array::from(request.body.as_ref());
+		init.set_body(&body_bytes);
+	}
 
 	let window = web_sys::window().ok_or_else(|| {
 		FnError::Other("the browser client needs a window to fetch from".to_owned())
@@ -58,6 +60,7 @@ async fn fetch(request: HttpRequest) -> Result<HttpResponse, FnError> {
 			.map_err(offline)?
 			.dyn_into()
 			.map_err(offline)?;
+	let etag = response.headers().get("etag").ok().flatten();
 	let buffer = JsFuture::from(response.array_buffer().map_err(offline)?)
 		.await
 		.map_err(offline)?;
@@ -66,5 +69,6 @@ async fn fetch(request: HttpRequest) -> Result<HttpResponse, FnError> {
 	Ok(HttpResponse {
 		status: response.status(),
 		body,
+		etag,
 	})
 }

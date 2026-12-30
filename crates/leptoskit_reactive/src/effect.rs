@@ -14,6 +14,7 @@ use crate::graph::AnySource;
 use crate::graph::AnySubscriber;
 use crate::graph::ReactiveNode;
 use crate::graph::ScheduledEffect;
+use crate::graph::SmallList;
 use crate::graph::Subscriber;
 use crate::graph::Timer;
 use crate::id::NodeId;
@@ -41,9 +42,46 @@ type EffectFn<T> = dyn Fn(Option<T>) -> T + Send + Sync;
 struct EffectRuntime<T> {
 	state: EffectState,
 	queued: bool,
+	running: bool,
 	value: Option<T>,
 	sources: EdgeList<AnySource>,
+	/// Sources kept from the previous run while executing so steady-state
+	/// dependencies skip both `remove_subscriber` and `add_subscriber`.
+	prev_sources: EdgeList<AnySource>,
 	child_owner: Option<Owner>,
+}
+
+struct EffectRunGuard<'a, T: Send + Sync + 'static> {
+	effect: &'a EffectInner<T>,
+	finished: bool,
+}
+
+impl<T: Send + Sync + 'static> EffectRunGuard<'_, T> {
+	fn finish(mut self, next_value: T) {
+		self.finished = true;
+		self.effect.finish_run(Some(next_value));
+	}
+}
+
+impl<T: Send + Sync + 'static> Drop for EffectRunGuard<'_, T> {
+	fn drop(&mut self) {
+		if !self.finished {
+			self.effect.finish_run(None);
+		}
+	}
+}
+
+struct ResetOwnerGuard<'a, T> {
+	runtime: &'a Mutex<EffectRuntime<T>>,
+	completed: bool,
+}
+
+impl<T> Drop for ResetOwnerGuard<'_, T> {
+	fn drop(&mut self) {
+		if !self.completed {
+			self.runtime.lock().queued = false;
+		}
+	}
 }
 
 struct EffectInner<T> {
@@ -82,8 +120,10 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 				runtime: Mutex::new(EffectRuntime {
 					state: EffectState::Dirty,
 					queued: false,
+					running: false,
 					value: None,
 					sources: EdgeList::default(),
+					prev_sources: EdgeList::default(),
 					child_owner: None,
 				}),
 				self_sub,
@@ -93,46 +133,104 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 	}
 
 	fn detach_sources(&self) {
-		let old_sources = {
+		let (old_sources, prev_sources) = {
 			let mut rt = self.runtime.lock();
-			if rt.sources.is_empty() {
+			if rt.sources.is_empty() && rt.prev_sources.is_empty() {
 				return;
 			}
 
-			rt.sources.take()
+			(rt.sources.take(), rt.prev_sources.take())
 		};
 
 		for source in old_sources {
 			source.remove_subscriber(&self.self_sub);
 		}
+
+		for source in prev_sources {
+			source.remove_subscriber(&self.self_sub);
+		}
 	}
 
-	fn execute(&self, tx: TxId) {
+	fn should_run(&self) -> bool {
 		let check_sources = {
 			let mut rt = self.runtime.lock();
 			match rt.state {
 				EffectState::Clean => {
 					rt.queued = false;
-					return;
+					return false;
 				}
-				EffectState::Dirty => None,
-				EffectState::Check => Some(rt.sources.snapshot()),
+				EffectState::Dirty => return true,
+				EffectState::Check => rt.sources.snapshot(),
 			}
 		};
 
-		if let Some(sources) = check_sources {
-			let any_changed = sources.into_iter().any(|src| src.update_if_necessary());
+		let any_changed = check_sources
+			.into_iter()
+			.any(|src| src.update_if_necessary());
 
-			if !any_changed {
-				let mut rt = self.runtime.lock();
+		if any_changed {
+			return true;
+		}
 
-				if rt.state != EffectState::Dirty {
-					rt.state = EffectState::Clean;
-					rt.queued = false;
+		let mut rt = self.runtime.lock();
 
-					return;
-				}
+		if rt.state == EffectState::Dirty {
+			true
+		} else {
+			rt.state = EffectState::Clean;
+			rt.queued = false;
+			false
+		}
+	}
+
+	fn prepare_run_owner(&self) -> (Owner, Option<Owner>) {
+		let existing_owner = self.runtime.lock().child_owner.clone();
+
+		if let Some(owner) = existing_owner {
+			let mut guard = ResetOwnerGuard {
+				runtime: &self.runtime,
+				completed: false,
+			};
+			owner.reset_for_rerun();
+			guard.completed = true;
+			(owner, None)
+		} else {
+			let owner = self
+				.parent_owner
+				.as_ref()
+				.map_or_else(|| Owner::new_root(None), Owner::child);
+			(owner.clone(), Some(owner))
+		}
+	}
+
+	fn finish_run(&self, next_value: Option<T>) {
+		let stale_sources = {
+			let mut rt = self.runtime.lock();
+			let rt_ref = &mut *rt;
+			rt_ref.running = false;
+
+			if let Some(value) = next_value {
+				rt_ref.value = Some(value);
 			}
+
+			let mut stale = SmallList::new();
+			rt_ref.prev_sources.for_each(|old| {
+				if !rt_ref.sources.contains(old) {
+					stale.push(old.clone());
+				}
+			});
+			rt_ref.prev_sources.clear();
+			stale
+		};
+
+		for stale in stale_sources {
+			stale.remove_subscriber(&self.self_sub);
+		}
+	}
+
+	fn execute(&self, tx: TxId) {
+		if !self.should_run() {
+			return;
 		}
 
 		let timer = observer::has_observer().then(|| {
@@ -140,31 +238,30 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 			Timer::start()
 		});
 
-		self.detach_sources();
+		let (run_owner, new_owner) = self.prepare_run_owner();
 
-		let (previous_value, existing_owner) = {
+		let previous_value = {
 			let mut rt = self.runtime.lock();
-			rt.state = EffectState::Clean;
-			rt.queued = false;
-			(rt.value.take(), rt.child_owner.clone())
+			let rt_ref = &mut *rt;
+			if let Some(owner) = new_owner {
+				rt_ref.child_owner = Some(owner);
+			}
+			rt_ref.state = EffectState::Clean;
+			rt_ref.queued = false;
+			rt_ref.running = true;
+			std::mem::swap(&mut rt_ref.prev_sources, &mut rt_ref.sources);
+			rt_ref.sources.clear();
+			rt_ref.value.take()
 		};
-
-		let run_owner = if let Some(owner) = existing_owner {
-			owner.reset_for_rerun();
-			owner
-		} else {
-			let owner = self
-				.parent_owner
-				.as_ref()
-				.map_or_else(|| Owner::new_root(None), Owner::child);
-			self.runtime.lock().child_owner = Some(owner.clone());
-			owner
+		let run_guard = EffectRunGuard {
+			effect: self,
+			finished: false,
 		};
 
 		let next_value =
 			run_owner.with(|| self.self_sub.with_observer(|| (self.fun)(previous_value)));
 
-		self.runtime.lock().value = Some(next_value);
+		run_guard.finish(next_value);
 
 		if let Some(timer) = timer {
 			observer::emit_run_finished(self.id, tx, true, timer.elapsed_ns());
@@ -184,8 +281,13 @@ impl<T> Drop for EffectInner<T> {
 	fn drop(&mut self) {
 		let rt = self.runtime.get_mut();
 		let old_sources = rt.sources.take();
+		let prev_sources = rt.prev_sources.take();
 
 		for source in old_sources {
+			source.remove_subscriber(&self.self_sub);
+		}
+
+		for source in prev_sources {
 			source.remove_subscriber(&self.self_sub);
 		}
 
@@ -263,6 +365,35 @@ impl<T: Send + Sync + 'static> Subscriber for EffectInner<T> {
 		let mut rt = self.runtime.lock();
 
 		rt.sources.insert(source);
+	}
+
+	fn track_source_edge(&self, source: AnySource) -> bool {
+		let mut rt = self.runtime.lock();
+		let already_subscribed = rt.prev_sources.contains(&source);
+		rt.sources.insert(source) && !already_subscribed
+	}
+
+	fn mark_dirty_from_memo(&self) {
+		let should_queue = {
+			let mut rt = self.runtime.lock();
+			if rt.running && rt.state == EffectState::Clean {
+				return;
+			}
+			rt.state = EffectState::Dirty;
+			if rt.queued {
+				false
+			} else {
+				rt.queued = true;
+				true
+			}
+		};
+
+		if should_queue {
+			graph::schedule_effect(
+				Weak::clone(&self.self_weak) as Weak<dyn ScheduledEffect>,
+				self.immediate,
+			);
+		}
 	}
 
 	fn clear_sources(&self, _subscriber: &AnySubscriber) {

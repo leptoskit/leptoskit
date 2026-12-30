@@ -227,6 +227,11 @@ impl QueryFilter {
 				.is_none_or(|predicate| predicate(query))
 	}
 
+	pub(crate) fn matches_dehydrated(&self, query: &crate::hydration::DehydratedQuery) -> bool {
+		self.scope.is_none_or(|scope| query.scope == scope)
+			&& self.key_hash.is_none_or(|hash| query.key_hash == hash)
+	}
+
 	fn scope_matches(&self, query: &Arc<dyn AnyQuery>) -> bool {
 		self.scope.is_none_or(|scope| query.scope_id() == scope)
 	}

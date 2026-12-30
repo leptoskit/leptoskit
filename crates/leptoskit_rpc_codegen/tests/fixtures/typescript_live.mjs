@@ -158,4 +158,102 @@ const finish = (live) => {
 	advance(10000);
 	assert.equal(sockets.length, 0);
 }
-console.log("PASS: stalled upgrades, missing welcomes, reconnect recovery, and cleanup");
+
+// Sparse row modifications (unset, set, and UTF-8 byte-offset text deltas) apply after remove/upsert.
+{
+	const live = connection();
+	const rows = [];
+	const pages = [];
+	live.subscribe("notes", {}, (value) => rows.push(value));
+	live.subscribe("page", {}, (value) => pages.push(value));
+	await sockets[0].open();
+	welcome(sockets[0]);
+	sockets[0].receive({
+		type: "done",
+		request: 1,
+		version: 1,
+		ok: [
+			{ id: "id1", title: "drop" },
+			{ id: "id3", title: "keep", old_field: 1, body: "héllo 🚀", num: 7 },
+		],
+	});
+	sockets[0].receive({
+		type: "done",
+		request: 2,
+		version: 1,
+		ok: { items: [{ id: "a", body: "café" }], end: "c1", has_more: true },
+	});
+	const savedEncoder = globalThis.TextEncoder;
+	try {
+		sockets[0].receive({
+			type: "transition",
+			from: 1,
+			to: 2,
+			updates: [
+				{
+					id: 1,
+					patch: {
+						remove: ["id1"],
+						upsert: [{ at: 0, value: { id: "id2", title: "added" } }],
+						modify: [
+							{
+								id: "id3",
+								unset: ["old_field"],
+								set: { pinned: true },
+								text: [
+									{ field: "body", offset: 11, chunk: " next" },
+									{ field: "body", offset: 16, chunk: " tokens" },
+									{ field: "body", offset: 999, chunk: " ignored" },
+									{ field: "body", offset: -1, chunk: " ignored" },
+									{ field: "num", offset: 1, chunk: " ignored" },
+								],
+							},
+							{ id: "missing", set: { x: 1 } },
+						],
+					},
+				},
+			],
+		});
+		// Also verify pure-JS UTF-8 byte length fallback when TextEncoder is absent.
+		globalThis.TextEncoder = undefined;
+		sockets[0].receive({
+			type: "transition",
+			from: 2,
+			to: 3,
+			updates: [
+				{
+					id: 2,
+					patch: {
+						field: "items",
+						set: { end: "c2", has_more: false },
+						modify: [
+							{ id: "a", text: [{ field: "body", offset: 5, chunk: " latte" }] },
+						],
+					},
+				},
+			],
+		});
+	} finally {
+		globalThis.TextEncoder = savedEncoder;
+	}
+	assert.deepEqual(rows[0], [
+		{ id: "id1", title: "drop" },
+		{ id: "id3", title: "keep", old_field: 1, body: "héllo 🚀", num: 7 },
+	], "previous snapshot rows must remain immutable");
+	assert.deepEqual(rows[1], [
+		{ id: "id2", title: "added" },
+		{ id: "id3", title: "keep", body: "héllo 🚀 next tokens", num: 7, pinned: true },
+	]);
+	assert.deepEqual(pages[0], {
+		items: [{ id: "a", body: "café" }],
+		end: "c1",
+		has_more: true,
+	});
+	assert.deepEqual(pages[1], {
+		items: [{ id: "a", body: "café latte" }],
+		end: "c2",
+		has_more: false,
+	});
+	finish(live);
+}
+console.log("PASS: stalled upgrades, missing welcomes, reconnect recovery, modify patches, and cleanup");

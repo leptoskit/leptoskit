@@ -325,9 +325,7 @@ fn deliver_signal(shared: &Shared, channel: &str, from: Option<String>, message:
 		from,
 		message,
 	};
-	let Some(outbound) = Outbound::frame(&frame, None) else {
-		return;
-	};
+	let outbound = Outbound::from_frame(frame, None);
 
 	for sender in senders {
 		let _ = sender.try_send(outbound.clone());
@@ -357,9 +355,7 @@ fn send_presence(shared: &Shared, cluster: &Cluster, channel: &str) {
 		channel: super::wire_channel(channel).to_owned(),
 		members,
 	};
-	let Some(outbound) = Outbound::frame(&frame, None) else {
-		return;
-	};
+	let outbound = Outbound::from_frame(frame, None);
 
 	for sender in senders {
 		let _ = sender.try_send(outbound.clone());

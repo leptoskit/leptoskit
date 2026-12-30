@@ -402,7 +402,11 @@ pub fn channel_descriptors() -> Vec<&'static ApiChannelDescriptor> {
 /// of them.
 pub fn scopes_for(method: &http::Method, path: &str) -> Option<&'static [&'static str]> {
 	inventory::iter::<ApiFnDescriptor>()
-		.find(|descriptor| descriptor.method == *method && descriptor.path == path)
+		.find(|descriptor| {
+			descriptor.path == path
+				&& (descriptor.method == *method
+					|| (*method == http::Method::GET && descriptor.kind == ApiKind::Query))
+		})
 		.map(|descriptor| descriptor.scopes)
 }
 

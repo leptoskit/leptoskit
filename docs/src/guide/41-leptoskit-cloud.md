@@ -79,7 +79,7 @@ url = "http://127.0.0.1:8080"
 
 ## Day-to-day commands
 
-Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`, and `-e / --environment <name>` (defaulting to `production`).
+Every `lk cloud` subcommand accepts `--json`, `--url <origin>`, `--org <slug>`, `--project <slug>`, and `-e / --environment <name>` (alias `--env`, defaulting to `production`).
 
 <!-- {=cloudCommands} -->
 
@@ -295,9 +295,17 @@ With several projects and organisations, names alone are slow to tell apart. Giv
 
 Choose a PNG, JPEG, WebP or SVG file of up to 10 MB. The console makes it a square PNG 256 pixels across before it uploads it: a logo is shown whole, with clear space around it if it isn't square, and a photo is cut to its middle square. **Change** puts a new one in its place and **Remove** takes it away. A project's logo stays with it when it moves to another organisation, and your profile picture is removed if your personal organisation becomes someone else's.
 
+A project you deploy without a logo gets one from the app itself. After `lk cloud deploy` or `lk cloud launch` starts a deployment, the CLI looks for the app's icon: `app.icon` or `[app.icons]` (the web's image), then `[app.icons.web].favicon`, then the first of `icon.svg`, `logo.svg`, `favicon.svg`, `apple-touch-icon.png`, `icon.png`, `logo.png` and `favicon.png` in the app's folder, its `assets` folder, or its `public` folder. A PNG at least 32 pixels a side or an SVG, of any shape, is drawn whole on a clear square like an uploaded logo, and the CLI says which file it used:
+
+```text
+Used assets/icon.svg as the project's logo. Change it in the project's settings.
+```
+
+It never replaces a logo, and once someone removes the project's logo a deploy doesn't bring one back; uploading a logo yourself starts over. An icon outside the project's folder, larger than 10 MB, or one that can't be drawn is skipped, and if it's the one `leptoskit.toml` names, the CLI says why in one line. Finding or sending the logo never fails or holds up the deployment, and `--json` output is unchanged. An SVG's drawing never reads other files it names.
+
 ## Configuring `[cloud]` in `leptoskit.toml`
 
-Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, or object storage buckets:
+Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, object storage buckets, or platform-witnessed verification:
 
 ```toml
 [cloud]
@@ -307,7 +315,7 @@ region = "eu-central"
 
 [cloud.database]
 size = "shared" # shared Postgres; larger sizes ("s", "m", "l") are dedicated
-backups = "daily" # "off" or "daily"
+backups = "daily" # "daily" or "continuous"
 
 [cloud.storage.buckets.uploads]
 public = false
@@ -335,6 +343,49 @@ sleep = "when-idle"
 With `sleep = "when-idle"`, your app stops when nobody uses it and the next request starts it again. Each deployment starts it once too, so a version that can't start fails the deployment instead of your first visitor, and the version before it stays live.
 
 Every key in `[cloud]` is optional. Without `[cloud.environments.production]`, new apps start with a single `xs` process. See [Configuration](03-configuration.md#cloud) for the full schema reference.
+
+## Verifiable deployments (recommended)
+
+> **Not active yet:** LeptosKit Cloud accepts these settings but a deploy ignores them. It applies no egress allowlist, signs no witness attestation, and serves nothing under `/.well-known/leptoskit/` for your app, so don't rely on them for protection. `lk verify score` still gives points for the settings in `leptoskit.toml`, which makes the score of a Cloud app too high for now. The rest of this section describes what they will do.
+
+For production apps on LeptosKit Cloud — especially open-source apps or apps handling sensitive user data — enabling `[cloud.verify]` alongside `[verify]` and `[lint] auditability = "strict"` is the **expected and recommended setup**. It is **opt-in** (`enabled = false` by default) so existing projects are not changed silently.
+
+```toml
+[cloud.verify]
+enabled = true
+mode = "witnessed" # "standard" | "witnessed" | "confidential"
+repository = "https://github.com/example/notes"
+require_reproducible = true
+egress_allowlist = ["203.0.113.0/24"]
+transparency_log = true
+
+[verify]
+repository = "https://github.com/example/notes"
+deployment = "production"
+origins = ["https://notes.example.com"]
+deployment_keys = ["<64-hex-ed25519-public-key>"]
+
+[verify.capabilities]
+tracking = "none" # "none" | "first_party_consent" | "first_party" | "third_party"
+egress = []
+sri = true
+strict_csp = true
+receipts = true
+
+[lint]
+markup = "builder"
+auditability = "strict"
+```
+
+What LeptosKit Cloud adds on top of self-signed deployment policies:
+
+1. **Platform-witnessed builds & SLSA v1 provenance:** the cloud build worker builds from your public `repository`, checks deterministic double-build reproducibility when `require_reproducible = true`, and signs a DSSE witness attestation binding the commit to the deployed image digest and frontend manifest.
+2. **Edge-owned attestation, transparency log & Trust Score:** LeptosKit Cloud serves `/.well-known/leptoskit/cloud-attestation.json`, `/.well-known/leptoskit/trust-score.json` (tagged `platform_witnessed`), and RFC 6962 Merkle transparency proofs from the platform edge, outside your application's control.
+3. **Cluster egress & admission enforcement:** when `egress_allowlist` lists public CIDRs, Kubernetes `NetworkPolicy` replaces open internet egress with only those prefixes, and admission pins pods to exact attested image digests.
+4. **Path to hardware attestation (`mode = "confidential"`):** schedules workloads onto confidential TEE nodes (AMD SEV-SNP, Intel TDX, or Contrast) behind TCP TLS pass-through (`IngressRouteTCP`), blocks `pods/exec`, and binds the active TLS session to hardware quotes via RA-TLS (available only on provisioned TEE clusters).
+5. **Major Trust Score boost:** enabling `[cloud.verify]` unlocks up to **+22 points** (witnessed) or **+30 points** (confidential TEE + live RA-TLS) on the Deployment & Runtime Attestation pillar in `lk verify score`, compared to at most 4 points for self-hosted deployments without a platform witness.
+
+Run `lk lint --deny-warnings`, `lk verify audit . --fail-on-dubious`, and `lk verify score . --min-score 80` before `lk deploy`, then verify the live origin with `lk verify live` or `lk verify score . --origin https://<your-domain>`. See [Verifying a release](30-verifying-releases.md#trust-score-measuring-how-trustworthy-an-analysis-is) for the full 100-point rubric and Axum `verification_router` wiring.
 
 ## Deploying from AI agents with `lk mcp`
 

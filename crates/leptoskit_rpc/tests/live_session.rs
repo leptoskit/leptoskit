@@ -476,6 +476,7 @@ async fn resuming_with_nothing_does_nothing_and_over_the_limit_is_refused() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: Vec::new(),
 			}),
 		},
@@ -495,6 +496,7 @@ async fn resuming_with_nothing_does_nothing_and_over_the_limit_is_refused() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries,
 			}),
 		},
@@ -539,6 +541,7 @@ async fn resuming_an_unknown_query_answers_it_as_an_error() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: vec![ResumeQuery {
 					id: 3,
 					query: "no_such_query".into(),
@@ -592,6 +595,7 @@ async fn a_resume_pays_an_admission_for_every_query_it_names() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: vec![
 					ResumeQuery {
 						id: 1,
@@ -628,6 +632,7 @@ async fn a_resume_pays_an_admission_for_every_query_it_names() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: vec![ResumeQuery {
 					id: 3,
 					query: "session_bodies".into(),
@@ -674,6 +679,7 @@ async fn a_refused_resume_query_answers_alone_and_the_rest_resume() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 0,
+				epoch: None,
 				queries: (1..=4)
 					.map(|id| ResumeQuery {
 						id,
@@ -1147,6 +1153,7 @@ async fn disconnecting_between_transition_chunks_does_not_skip_results() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: first.to,
+				epoch: None,
 				queries: (1..=3)
 					.map(|id| ResumeQuery {
 						id,
@@ -1288,6 +1295,7 @@ async fn a_resume_catches_a_commit_that_lands_while_it_runs() {
 		ClientFrame::Hello {
 			resume: Some(Resume {
 				version: 1,
+				epoch: None,
 				queries: vec![ResumeQuery {
 					id: 1,
 					query: "session_slow_bodies".into(),
@@ -1624,4 +1632,122 @@ async fn blocked_session_coalesces_many_hub_rounds_without_another_write() {
 	})
 	.await
 	.expect("latest full value and error arrive with no further write");
+}
+
+/// Every note as a keyed row, in deterministic body order.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct NoteRow {
+	pub id: String,
+	pub body: String,
+}
+
+#[rpc::query]
+pub async fn session_note_rows(cx: &rpc::QueryCx) -> rpc::Result<Vec<NoteRow>> {
+	let notes = Note::query()
+		.order_by(|note| note.body.asc())
+		.all(cx.db())
+		.await?;
+	Ok(notes
+		.into_iter()
+		.map(|note| NoteRow {
+			id: note.id.to_string(),
+			body: note.body,
+		})
+		.collect())
+}
+
+/// An unchanged resumed subscription retains its patch base in the hub so the
+/// next write emits a sparse `Update::Patch` instead of a full `Update::Ok`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unchanged_resumed_subscription_emits_a_patch_on_the_next_write() {
+	let db = leptoskit_db::testing::sqlite().await;
+	for body in ["a-one", "b-two", "c-three"] {
+		NewNote {
+			body: body.to_owned(),
+		}
+		.insert(&db)
+		.await
+		.unwrap();
+	}
+
+	let server = serve(db.clone(), Caller).await;
+	let mut socket = connect(&server, None).await;
+	send(&mut socket, subscribe(1, "session_note_rows")).await;
+
+	let (mut cached, version) = match next(&mut socket).await {
+		ServerFrame::Done {
+			request: 1,
+			ok: Some(value),
+			err: None,
+			version,
+		} => (value, version),
+		other => panic!("expected initial Done for subscription 1, got {other:?}"),
+	};
+	assert_eq!(cached.as_array().unwrap().len(), 3);
+	drop(socket);
+
+	// Advance the database log on an unrelated table while disconnected so
+	// `session_note_rows` resumes unchanged.
+	NewDoc {
+		body: "unrelated".to_owned(),
+	}
+	.insert(&db)
+	.await
+	.unwrap();
+
+	let mut socket = connect(&server, None).await;
+	send(
+		&mut socket,
+		ClientFrame::Hello {
+			resume: Some(Resume {
+				version,
+				epoch: Some(server.live.epoch().to_owned()),
+				queries: vec![ResumeQuery {
+					id: 1,
+					query: "session_note_rows".into(),
+					args: json!({}),
+				}],
+			}),
+		},
+	)
+	.await;
+
+	let ServerFrame::Transition(resumed) = next(&mut socket).await else {
+		panic!("expected resume Transition");
+	};
+	assert!(!resumed.full);
+	assert!(
+		resumed.updates.is_empty(),
+		"unchanged resumed subscription should not resend its full value: {resumed:?}"
+	);
+
+	// The next write to `Note` must arrive as a `Patch`, not a full `Ok`.
+	NewNote {
+		body: "d-four".to_owned(),
+	}
+	.insert(&db)
+	.await
+	.unwrap();
+
+	let update = loop {
+		if let ServerFrame::Transition(transition) = next(&mut socket).await
+			&& let Some(update) = transition.updates.into_iter().find(|u| u.id == 1)
+		{
+			break update;
+		}
+	};
+
+	let Update::Patch(ref patch) = update.update else {
+		panic!(
+			"expected Update::Patch after unchanged resume, got {:?}",
+			update.update
+		);
+	};
+	assert!(patch.remove.is_empty());
+	assert_eq!(patch.upsert.len(), 1);
+
+	rpc::live::apply(&mut cached, &update.update);
+	let rows = cached.as_array().unwrap();
+	assert_eq!(rows.len(), 4);
+	assert_eq!(rows[3]["body"], json!("d-four"));
 }

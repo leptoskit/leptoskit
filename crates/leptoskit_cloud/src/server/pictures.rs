@@ -1,6 +1,6 @@
 //! Logos and profile pictures ([`crate::pictures`]): the bodies of the
-//! operations that set and remove them, finding many at once for a list,
-//! and serving one at its address.
+//! operations that set, suggest and remove them, finding many at once for
+//! a list, and serving one at its address.
 //!
 //! A person's picture is their personal organisation's logo, so it needs
 //! no subject of its own; when that organisation stops being theirs
@@ -32,6 +32,7 @@ use crate::access::Permission;
 use crate::account::OrganizationSummary;
 use crate::pictures;
 use crate::projects::ProjectSummary;
+use crate::projects::SuggestedPicture;
 use crate::tables::NewPicture;
 use crate::tables::Picture;
 use crate::tables::Project;
@@ -228,6 +229,7 @@ pub(crate) async fn set_project_picture(
 	.await?;
 	let png = decoded(png)?;
 	let project_id = project.id;
+	removed(cx.tx(), project_id, false).await?;
 	let old = take_away(cx.tx(), |row| row.project_id.eq(project_id)).await?;
 	let picture = NewPicture {
 		organization_id: None,
@@ -267,6 +269,7 @@ pub(crate) async fn remove_project_picture(
 	)
 	.await?;
 	let project_id = project.id;
+	removed(cx.tx(), project_id, true).await?;
 
 	if let Some(old) = take_away(cx.tx(), |row| row.project_id.eq(project_id)).await? {
 		audit::record(
@@ -282,6 +285,87 @@ pub(crate) async fn remove_project_picture(
 	}
 
 	Ok(super::projects::summary(&project, access.on_project()))
+}
+
+pub(crate) async fn suggest_project_picture(
+	cx: &rpc::MutationCx,
+	organization: &str,
+	project: &str,
+	png: &str,
+) -> rpc::Result<SuggestedPicture> {
+	let (access, project) = authorize::project(
+		cx.tx(),
+		cx.context(),
+		organization,
+		project,
+		Permission::Deploy,
+	)
+	.await?;
+	let png = decoded(png)?;
+	let project_id = project.id;
+	// Writing the project's row holds it until this transaction ends, as
+	// setting and removing a logo do first, so whichever of them comes
+	// second sees what the first did: a suggestion never lands on a logo,
+	// nor after a removal.
+	let open = Project::update()
+		.filter(|row| row.id.eq(project_id) & row.picture_removed.eq(false))
+		.set(|row| row.picture_removed, false)
+		.run(cx.tx())
+		.await?
+		== 1;
+	let current = of_project(cx.tx(), project_id).await?;
+	let summary = super::projects::summary(&project, access.on_project());
+
+	if !open || current.is_some() {
+		return Ok(SuggestedPicture {
+			used: false,
+			project: ProjectSummary {
+				picture: current,
+				..summary
+			},
+		});
+	}
+
+	let picture = NewPicture {
+		organization_id: None,
+		project_id: Some(project_id),
+		png,
+	}
+	.insert(cx.tx())
+	.await?;
+	audit::record(
+		cx.tx(),
+		&Actor::from(&access.caller),
+		"project.picture.suggest",
+		Some(access.organization.id),
+		Some(project_id),
+		Some(picture.id.to_string()),
+		&client(cx.context()),
+	)
+	.await?;
+
+	Ok(SuggestedPicture {
+		used: true,
+		project: ProjectSummary {
+			picture: Some(pictures::address(picture.id.uuid())),
+			..summary
+		},
+	})
+}
+
+/// Records whether someone took `project`'s logo away
+/// ([`Project::picture_removed`]).
+async fn removed(
+	tx: &impl leptoskit_db::Connection,
+	project: Id<Project>,
+	removed: bool,
+) -> leptoskit_db::Result<()> {
+	Project::update()
+		.filter(|row| row.id.eq(project))
+		.set(|row| row.picture_removed, removed)
+		.run(tx)
+		.await?;
+	Ok(())
 }
 
 /// What the audit log says a new picture is: its ID, and the one it
