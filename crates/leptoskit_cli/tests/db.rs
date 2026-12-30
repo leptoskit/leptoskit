@@ -1632,6 +1632,12 @@ fn url_path(url: &str) -> &str {
 	rest.find('/').map_or("/", |index| &rest[index..])
 }
 
+/// Whether `request` reads the notes list. The client reads a query with a
+/// `GET`, which its `ETag` cache can answer, and posts everything else.
+fn reads_notes(request: &HttpRequest) -> bool {
+	request.method == HttpMethod::Get && url_path(&request.url) == "/rpc/notes"
+}
+
 /// The bridge error for an HTTP plugin failure, matching the host's mapping.
 #[expect(
 	clippy::needless_pass_by_value,
@@ -1810,7 +1816,7 @@ fn native_database_journey(wasm: &Path, address: &str, origins: &[String]) {
 
 	// The first load fails, and the manual Refresh recovers to the empty list.
 	app.settle_with(|request| {
-		if request.method == HttpMethod::Post && url_path(&request.url) == "/rpc/notes" {
+		if reads_notes(request) {
 			Fate::Fail(BridgeError::Native)
 		} else {
 			Fate::Run
@@ -1933,13 +1939,13 @@ fn native_auth_journey(wasm: &Path, address: &str, origins: &[String]) {
 	// neither trap nor bring Bob's rows back on the sign-in screen.
 	app.press("Refresh");
 	app.settle_with(|request| {
-		if request.method == HttpMethod::Post && url_path(&request.url) == "/rpc/notes" {
+		if reads_notes(request) {
 			Fate::Hold
 		} else {
 			Fate::Run
 		}
 	});
-	assert_eq!(app.held.len(), 1);
+	assert_eq!(app.held.len(), 1, "requests: {:?}", app.seen);
 	sign_out(&mut app);
 	let late = app.release(0);
 	assert!(
