@@ -17,6 +17,7 @@ Posts the sticky **`Leptoskit Performance Report`** comment immediately (with `â
 | **Verification** (`verify`)             | `leptoskit_axum --example verify_bench` via `benchmarks/scripts/verify_bench.ts`                  | Workspace static audit latency & files/sec throughput, `syn` parity gate, O(log N) `MerkleLog` append/inclusion/consistency proofs, Ed25519 `SignedCheckpoint` verify, canonical manifest SHA-256, RFC 9421 HTTP receipt sign/verify, Axum well-known & signed-receipt middleware latency, and wire header + `/.well-known/leptoskit/` bundle byte budgets. |
 | **RPC & Wire** (`rpc`)                  | `leptoskit_rpc --example rpc_wire_bench` via `benchmarks/scripts/rpc_bench.ts`                    | LKW v1 wire payload, patch/delta, and compression byte budgets, plus outbox/retry/replay resilience gates.                                                                                                                                                                                                                                                  |
 | **Reactive & Query** (`reactive-query`) | `leptoskit_query --example reactive_query_bench` via `benchmarks/scripts/reactive_query_bench.ts` | Signal fan-out, glitch-free diamond memo propagation, stable effect edge reuse, O(1) query cache lookup & scope invalidation, and LKW v1 + LZ4 persisted cache roundtrip latency & compressed byte budget (~18Ã— smaller than JSON).                                                                                                                         |
+| **CMS** (`cms`)                         | `leptoskit_cms --example cms_bench` via `benchmarks/scripts/cms_bench.ts`                         | Sub-microsecond L0 slot lookup latency & throughput, instant (< 5 ms) SWR Time-To-First-Visible under a simulated 2,000 ms terrible network, L1 LKW v1 + LZ4 cold-start hydration & compressed byte budget, 50-slot + Canvist `RichTextView` page assembly, 64-way singleflight coalescing, and hard zero-stale `LiveOnly` + XSS correctness gates.         |
 
 ### Rendering & device lane (updates the same sticky comment when finished)
 
@@ -62,6 +63,7 @@ Single-run check (fastest smoke test, <1 s after build):
 cargo run --quiet --release -p leptoskit_axum --example verify_bench -- --audit-root .
 cargo run --quiet --release -p leptoskit_query --example reactive_query_bench
 cargo run --quiet --release -p leptoskit_rpc --example rpc_wire_bench --features live,sqlite
+cargo run --quiet --release -p leptoskit_cms --example cms_bench
 ```
 
 Side-by-side base-vs-head comparison (matching CI, reusing one Cargo target directory):
@@ -92,6 +94,14 @@ deno run -A benchmarks/scripts/rpc_bench.ts \
   --base-repo .perf-base --base-out target/perf/base.json \
   --shared-target-dir target/perf-rpc --runs 3
 bash benchmarks/scripts/perf_section.sh "RPC & Wire" "rpc"
+cat target/perf/section.md
+
+# CMS suite
+deno run -A benchmarks/scripts/cms_bench.ts \
+  --out target/perf/head.json --subject head \
+  --base-repo .perf-base --base-out target/perf/base.json \
+  --shared-target-dir target/perf-cms --runs 3
+bash benchmarks/scripts/perf_section.sh "CMS" "cms"
 cat target/perf/section.md
 
 git worktree remove --force .perf-base
