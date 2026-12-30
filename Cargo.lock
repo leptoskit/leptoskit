@@ -5937,7 +5937,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_canvist"
-version = "0.3.4"
+version = "0.5.2"
 dependencies = [
  "canvist_extension_clipboard",
  "canvist_extension_document",

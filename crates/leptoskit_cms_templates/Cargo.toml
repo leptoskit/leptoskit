@@ -7,8 +7,6 @@ edition.workspace = true
 homepage.workspace = true
 keywords = ["cms", "blog", "templates", "seo", "leptoskit"]
 license.workspace = true
-# Unpublished until crates.io placeholder reservation and trusted publishing are set up.
-publish = false
 readme = "readme.md"
 repository.workspace = true
 rust-version.workspace = true
