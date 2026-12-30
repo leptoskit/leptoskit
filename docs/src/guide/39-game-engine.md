@@ -339,6 +339,19 @@ Edges are as soft as they are in the real world. A post's shadow is sharp at its
 
 A material that cuts holes in its model, as a card of leaves does with glTF's `MASK` alpha mode, casts a shadow with the same holes. Blended materials, such as glass, cast none. Shadows need WebGPU in a browser.
 
+Hair is cut out too, but a strand's soft edge is only partly there. With a low cutoff it still casts a full shadow, and a pale beard gets black dots in the sun. Say in the hair's material that light passes by its alpha instead:
+
+```json
+{
+	"name": "Beard",
+	"alphaMode": "MASK",
+	"alphaCutoff": 0.12,
+	"extras": { "shadow_by_alpha": true }
+}
+```
+
+Where the alpha is 0.3, 0.7 of the sun now gets through. In Blender, give the material a custom property named `shadow_by_alpha`, of type boolean, and turn on _Include > Custom Properties_ when you export. For a mesh made in code, call `ProceduralMaterial::shadow_by_alpha()`. The hair itself is drawn as before, and it costs no measurable time. Its shadow is made of fine dots, which are only smoothed away [over time](#smooth-edges-hair-and-leaves), so leave the setting off for leaves and nets, whose holes are sharp.
+
 ### Water
 
 A creek or a lake is one level sheet that the world holds. Put it in once, and it is drawn with the scene, mirrors what stands beside it, and moves on the game's clock: when the game pauses, so do the waves.

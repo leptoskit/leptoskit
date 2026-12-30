@@ -2556,6 +2556,7 @@ impl Renderer {
 				&self.shadow_plan,
 				data_view,
 				casters,
+				phase,
 				profiler,
 			);
 			Some(bg)

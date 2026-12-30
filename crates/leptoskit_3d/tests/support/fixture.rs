@@ -902,6 +902,27 @@ pub fn cutout_card(size: f32, texels: u32, solid: impl Fn(u32, u32) -> bool) -> 
 	))
 }
 
+/// A double-sided card `size` metres square, lying level at the origin, whose material has
+/// one `alpha` all over and is cut out below 0.1. `more` goes on from its last property,
+/// such as `,"extras":{}`.
+pub fn veil(size: f32, alpha: f32, more: &str) -> Vec<u8> {
+	let mut builder = Builder::default();
+	let half = size * 0.5;
+	let positions = [
+		-half, 0.0, half, half, 0.0, half, half, 0.0, -half, -half, 0.0, -half,
+	];
+	let position = builder.floats(&positions, 3, true);
+	let normal = builder.floats(&[0.0, 1.0, 0.0].repeat(4), 3, false);
+	let index = builder.u16s(&[0, 1, 2, 0, 2, 3], 1);
+	builder.glb(&format!(
+		r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"name":"veil","mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}}},"indices":{index},"material":0}}]}}],
+"materials":[{{"name":"veil","pbrMetallicRoughness":{{"baseColorFactor":[1,1,1,{alpha}]}},"alphaMode":"MASK","alphaCutoff":0.1,"doubleSided":true{more}}}]"#
+	))
+}
+
 /// Like [`lit_sphere`] with `doubleSided: true`, so mirrored negative-scale
 /// transforms stay visible in mesh rendering for knockout hull tests.
 pub fn double_sided_sphere(segments: usize) -> Vec<u8> {

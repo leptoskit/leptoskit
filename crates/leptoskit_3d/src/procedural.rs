@@ -20,6 +20,7 @@ use crate::asset::AlphaMode;
 use crate::asset::Asset;
 use crate::asset::AssetNode;
 use crate::asset::InkVertex;
+use crate::asset::MaskShadow;
 use crate::asset::Material;
 use crate::asset::Mesh;
 use crate::asset::Primitive;
@@ -226,6 +227,17 @@ impl ProceduralMaterial {
 	#[must_use]
 	pub fn alpha_mask(mut self, cutoff: f32) -> Self {
 		self.inner.alpha = AlphaMode::Mask(cutoff.clamp(0.0, 1.0));
+		self
+	}
+
+	/// Lets as much of the sun through a cut-out surface as its alpha says, instead of
+	/// all or nothing. It is for hair and fur: strands that are cut out at a low alpha
+	/// otherwise cast shadows as hard as wire. The surface itself looks the same.
+	///
+	/// In a glTF file, it is `"extras": { "shadow_by_alpha": true }` on the material.
+	#[must_use]
+	pub fn shadow_by_alpha(mut self) -> Self {
+		self.inner.mask_shadow = MaskShadow::ByAlpha;
 		self
 	}
 }

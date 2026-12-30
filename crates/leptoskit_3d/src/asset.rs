@@ -224,6 +224,15 @@ pub(crate) enum AlphaMode {
 	Blend,
 }
 
+/// How much light the shadow of a material with [`AlphaMode::Mask`] lets through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MaskShadow {
+	/// All or none, as the cutoff says.
+	AtCutoff,
+	/// What its alpha leaves. A file asks for it with `extras.shadow_by_alpha`.
+	ByAlpha,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub(crate) struct SamplerDesc {
 	pub nearest: bool,
@@ -255,6 +264,7 @@ pub(crate) struct Material {
 	pub emissive_texture: Option<TextureRef>,
 	pub emissive_strength: f32,
 	pub alpha: AlphaMode,
+	pub mask_shadow: MaskShadow,
 	pub double_sided: bool,
 	pub unlit: bool,
 	pub tidal: bool,
@@ -394,6 +404,7 @@ impl Default for Material {
 			emissive_texture: None,
 			emissive_strength: 1.0,
 			alpha: AlphaMode::Opaque,
+			mask_shadow: MaskShadow::AtCutoff,
 			double_sided: false,
 			unlit: false,
 			tidal: false,

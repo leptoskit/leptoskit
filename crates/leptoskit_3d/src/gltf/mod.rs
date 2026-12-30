@@ -968,6 +968,17 @@ fn inside_of(
 	})
 }
 
+/// What the file says about the shadow of a cut-out `material`.
+fn mask_shadow(material: &json::Material) -> MaskShadow {
+	let extras = material.extras.as_ref();
+	let by_alpha = extras.and_then(|extras| extras.get("shadow_by_alpha"));
+
+	match by_alpha {
+		Some(serde_json::Value::Bool(true)) => MaskShadow::ByAlpha,
+		_ => MaskShadow::AtCutoff,
+	}
+}
+
 /// Reads the materials, then appends a default one for primitives that
 /// name none.
 #[allow(clippy::too_many_lines)]
@@ -1058,7 +1069,7 @@ fn load_materials(
 				"BLEND" => AlphaMode::Blend,
 				_ => AlphaMode::Opaque,
 			},
-
+			mask_shadow: mask_shadow(material),
 			double_sided: material.double_sided,
 			unlit: ext.unlit.is_some(),
 			tidal: false,

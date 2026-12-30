@@ -1405,6 +1405,105 @@ fn a_net_far_off_passes_as_much_light_as_its_holes() {
 	assert!((passed - holes).abs() < 0.04, "the net passes {passed}");
 }
 
+/// Ground under a sun, and a card two metres wide that hangs 1.5 m over it.
+struct Veiled {
+	scene: Scene,
+	/// The middle of the card's shadow.
+	middle: Vec3,
+}
+
+impl Veiled {
+	fn new(gpu: &Gpu, veil: &Arc<Asset>) -> Self {
+		let toward = sun(58.0, 30.0);
+		let mut scene = Scene::new(gpu, toward, game_shadows());
+		let veil = scene.add(veil);
+		scene.apply([Op::SetTransform {
+			node: veil,
+			transform: Transform::from_translation(0.0, 1.5, 0.0),
+		}]);
+		let along = toward * (1.5 / toward.y);
+		let middle = Vec3::new(-along.x, 0.0, -along.z);
+		Self { scene, middle }
+	}
+
+	/// How much of the sun reaches places in the shadow, seen from `aside` metres off.
+	fn light(&mut self, aside: f32) -> Vec<f32> {
+		let at = self.middle + Vec3::X * aside;
+		let eye = at + Vec3::new(0.0, 1.2, -2.4);
+		self.scene.camera = Camera { eye, at };
+
+		let places = grid([-0.5, -0.5], [0.5, 0.5], [40, 40]);
+		let places: Vec<Vec3> = places.iter().map(|place| place + self.middle).collect();
+		self.scene.sunlight_at(&places)
+	}
+}
+
+const BY_ALPHA: &str = r#","extras":{"shadow_by_alpha":true}"#;
+
+/// Hair asks for this. Strands that are cut out at a low alpha cast shadows as dark as wire
+/// without it.
+#[test]
+fn a_veil_that_asks_for_it_passes_what_its_alpha_leaves() {
+	let Some(gpu) = gpu() else { return };
+	let passed = |alpha: f32, more: &str| {
+		let veil = Asset::from_slice(&fixture::veil(2.0, alpha, more)).unwrap();
+		mean(&Veiled::new(gpu, &Arc::new(veil)).light(0.0))
+	};
+
+	for alpha in [0.05, 0.25, 0.5, 0.75, 1.0] {
+		let light = passed(alpha, BY_ALPHA);
+		let off = (light - (1.0 - alpha)).abs();
+		assert!(off < 0.02, "at an alpha of {alpha} it passes {light}");
+	}
+
+	for more in ["", r#","extras":{"shadow_by_alpha":false}"#] {
+		let light = passed(0.25, more);
+		assert!(light < 0.01, "a veil with {more:?} passes {light}");
+	}
+}
+
+/// The map follows the camera, and what thins a shadow out must not follow the map: the
+/// ground would crawl under every step.
+#[test]
+fn the_shadow_of_a_veil_holds_still_as_the_camera_walks() {
+	let Some(gpu) = gpu() else { return };
+	let hair = ProceduralMaterial::new()
+		.base_color([1.0, 1.0, 1.0, 0.5])
+		.alpha_mask(0.1)
+		.shadow_by_alpha();
+	let mut veiled = Veiled::new(gpu, &Arc::new(Asset::plane(2.0, 2.0, 1, hair)));
+	let before = veiled.light(0.0);
+	let passed = mean(&before);
+	assert!((passed - 0.5).abs() < 0.02, "half of the sun: {passed}");
+
+	// A pattern that goes along with the map is off by 0.22 and more.
+	for aside in [0.013, 0.031, 0.117, 0.4] {
+		let off = error(&veiled.light(aside), &before);
+		assert!(off < 0.12, "{aside} m on, the light is off by {off}");
+	}
+}
+
+/// Every frame drops other texels, so that frames together show the shadow's own depth.
+#[test]
+fn frames_together_smooth_the_shadow_of_a_veil() {
+	let Some(gpu) = gpu() else { return };
+	let veil = Asset::from_slice(&fixture::veil(2.0, 0.5, BY_ALPHA)).unwrap();
+	let mut veiled = Veiled::new(gpu, &Arc::new(veil));
+	let mut grain = |anti_aliasing: AntiAliasing| {
+		veiled.scene.apply([Op::SetPostProcess(PostProcessConfig {
+			hdr: true,
+			anti_aliasing,
+			..PostProcessConfig::default()
+		})]);
+		let light = veiled.light(0.0);
+		error(&light, &vec![mean(&light); light.len()])
+	};
+
+	let alone = grain(AntiAliasing::default());
+	let together = grain(AntiAliasing::OverTime);
+	assert!(together < alone * 0.2, "from {alone} to {together}");
+}
+
 #[test]
 fn vertex_alpha_cuts_a_caster_out() {
 	let Some(gpu) = gpu() else { return };

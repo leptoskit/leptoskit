@@ -2,6 +2,7 @@
 //! 3D Clustered Forward+ GPU light culling (`RenderTier::Modern`).
 
 use glam::Mat4;
+use glam::Vec2;
 use glam::Vec3;
 use glam::Vec4;
 
@@ -149,6 +150,8 @@ struct ShadowPassUniform {
 	light_view_projection: [[f32; 4]; 4],
 	/// The least depth a vertex may have. See `shadow_csm.wgsl`.
 	least_depth: [f32; 4],
+	/// What thins out the shadow of hair. See `shadow_csm.wgsl`.
+	pattern: [f32; 4],
 }
 
 /// Result of computing directional Cascaded Shadow Map splits & texel-snapped matrices.
@@ -780,7 +783,7 @@ impl ModernLightingState {
 		let shadow_pass_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 			label: Some("leptoskit_3d csm pass bgl"),
 			entries: &[
-				uniform_entry(0, wgpu::ShaderStages::VERTEX, true),
+				uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, true),
 				wgpu::BindGroupLayoutEntry {
 					binding: 1,
 					visibility: wgpu::ShaderStages::VERTEX,
@@ -991,6 +994,7 @@ impl ModernLightingState {
 		plan: &ShadowPlan,
 		data_view: &wgpu::TextureView,
 		casters: FrameCasters<'_>,
+		phase: f32,
 		mut profiler: Option<&mut GpuTimestampProfiler>,
 	) -> &'a wgpu::BindGroup {
 		let device = gpu.device();
@@ -1039,7 +1043,9 @@ impl ModernLightingState {
 		}
 
 		if shadow_config.enabled {
-			self.record_shadow_passes(device, queue, encoder, plan, data_view, casters, profiler);
+			self.record_shadow_passes(
+				device, queue, encoder, plan, data_view, casters, phase, profiler,
+			);
 		}
 
 		let _ = &self.csm_texture;
@@ -1141,6 +1147,7 @@ impl ModernLightingState {
 		plan: &ShadowPlan,
 		data_view: &wgpu::TextureView,
 		casters: FrameCasters<'_>,
+		phase: f32,
 		mut profiler: Option<&mut GpuTimestampProfiler>,
 	) {
 		let pipelines = self
@@ -1148,20 +1155,28 @@ impl ModernLightingState {
 			.as_ref()
 			.expect("made when shadows are on");
 		let cascades = &plan.cascades;
+		// The suns' maps follow the camera, by whole texels. The spots' stay with their lamps.
+		let texel_of_origin = |matrix: &Mat4| {
+			let place = matrix.w_axis.truncate().truncate() * Vec2::new(0.5, -0.5) + 0.5;
+			(place * self.csm_resolution as f32).round()
+		};
 		let stride = self.shadow_pass_stride as usize;
 		let mut staging = vec![0_u8; plan.maps() * stride];
 		let suns = cascades.matrices[..cascades.count]
 			.iter()
-			.map(|matrix| (matrix, sun_least_depth(device)));
+			.map(|matrix| (matrix, sun_least_depth(device), texel_of_origin(matrix)));
 		let spots = plan
 			.spots
 			.iter()
-			.map(|(_, matrix)| (matrix, NO_LEAST_DEPTH));
+			.map(|(_, matrix)| (matrix, NO_LEAST_DEPTH, Vec2::ZERO));
 
-		for ((matrix, least), slot) in suns.chain(spots).zip(staging.chunks_exact_mut(stride)) {
+		for ((matrix, least, origin), slot) in
+			suns.chain(spots).zip(staging.chunks_exact_mut(stride))
+		{
 			let uniform = ShadowPassUniform {
 				light_view_projection: matrix.to_cols_array_2d(),
 				least_depth: [least, 0.0, 0.0, 0.0],
+				pattern: [origin.x, origin.y, phase, 0.0],
 			};
 			let bytes = bytemuck::bytes_of(&uniform);
 			slot[..bytes.len()].copy_from_slice(bytes);

@@ -9,6 +9,7 @@ use wgpu::util::DeviceExt as _;
 use crate::asset::AlphaMode;
 use crate::asset::Asset;
 use crate::asset::Ground;
+use crate::asset::MaskShadow;
 use crate::asset::Material;
 use crate::asset::SamplerDesc;
 use crate::asset::TextureRef;
@@ -148,6 +149,10 @@ impl Sheet {
 		})
 	}
 }
+
+/// The bit of the texture mask for a shadow that is as thin as the alpha says:
+/// `BY_ALPHA` in `shadow_csm.wgsl`.
+const SHADOW_BY_ALPHA: u32 = 1 << 24;
 
 /// The bit of the texture mask that says which texture's alpha scales how
 /// strongly `material` reflects, or 0 if none does.
@@ -554,6 +559,10 @@ impl GpuAsset {
 
 			let strength = ground.map_or_else(|| strength_bit(material), |_| 0);
 			mask |= strength;
+
+			if material.mask_shadow == MaskShadow::ByAlpha {
+				mask |= SHADOW_BY_ALPHA;
+			}
 
 			let extended = match ground {
 				None => material.has_extended_pbr() || strength != 0,
