@@ -500,7 +500,9 @@ pub struct Patch {
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub upsert: Vec<Upsert>,
 	/// Sparse field-level and append-only text updates for existing rows that
-	/// stayed in place.
+	/// stayed in place. Only connections that speak [`WIRE_SUBPROTOCOL`] get
+	/// them: a client from before they existed skips this field without an
+	/// error, so over JSON the server sends those rows whole, in `upsert`.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub modify: Vec<RowPatch>,
 	/// The field of an object result that holds the keyed list, when the
@@ -510,6 +512,47 @@ pub struct Patch {
 	/// The object's other fields that changed, whole.
 	#[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
 	pub set: serde_json::Map<String, Value>,
+}
+
+#[cfg(feature = "live")]
+impl Patch {
+	/// Says the same change without [`modify`](Self::modify), for a client
+	/// that may not know that field: each of its rows goes into `upsert`
+	/// whole. `next` is the result this patch leads to.
+	pub(crate) fn send_whole_rows(&mut self, next: &Value) {
+		if self.modify.is_empty() {
+			return;
+		}
+
+		let modified = std::mem::take(&mut self.modify);
+		let ids: std::collections::HashSet<&str> =
+			modified.iter().map(|row| row.id.as_str()).collect();
+		let list = match &self.field {
+			Some(field) => next.get(field),
+			None => Some(next),
+		};
+
+		for (at, row) in list
+			.and_then(Value::as_array)
+			.into_iter()
+			.flatten()
+			.enumerate()
+		{
+			if row
+				.get("id")
+				.and_then(Value::as_str)
+				.is_some_and(|id| ids.contains(id))
+			{
+				self.upsert.push(Upsert {
+					at,
+					value: row.clone(),
+				});
+			}
+		}
+
+		// Clients apply upserts in the order of where they land.
+		self.upsert.sort_by_key(|upsert| upsert.at);
+	}
 }
 
 /// One row of a [`Patch`].
@@ -2088,6 +2131,50 @@ mod tests {
 			patch(&three_before, &three_reversed),
 			Update::Ok(three_reversed)
 		);
+	}
+
+	/// A client from 0.5.2 ignores `modify`, so what it gets must lead to the
+	/// same result without it.
+	#[cfg(feature = "live")]
+	#[test]
+	fn whole_rows_say_the_same_change_without_modify() {
+		let row = |id: usize, body: &str| json!({ "id": format!("r{id}"), "author": "ada@example.com", "body": body });
+		let before: Vec<Value> = (0..10).map(|id| row(id, "First words")).collect();
+
+		// Rows edited in place, one of them longer, one removed, one new, and
+		// the last one moved to the front.
+		let mut edited = before.clone();
+		edited[2] = row(2, "Other words");
+		edited[5]["pinned"] = json!(true);
+		edited.remove(3);
+		edited.insert(6, row(10, "New"));
+		let mut moved = edited.clone();
+		let last = moved.pop().unwrap();
+		moved.insert(0, last);
+
+		for after in [edited, moved] {
+			let page = |items: &[Value], more: bool| json!({ "items": items, "end": null, "has_more": more });
+			let inbox =
+				|notices: &[Value], unread: usize| json!({ "notices": notices, "unread": unread });
+
+			for (old, new) in [
+				(json!(before), json!(after)),
+				(page(&before, false), page(&after, true)),
+				(inbox(&before, 1), inbox(&after, 2)),
+			] {
+				let Update::Patch(mut changes) = patch(&old, &new) else {
+					panic!("expected a patch from {old} to {new}");
+				};
+				assert_eq!(changes.modify.len(), 2);
+
+				changes.send_whole_rows(&new);
+				assert!(changes.modify.is_empty());
+
+				let mut applied = old.clone();
+				apply(&mut applied, &Update::Patch(changes));
+				assert_eq!(applied, new);
+			}
+		}
 	}
 
 	#[test]

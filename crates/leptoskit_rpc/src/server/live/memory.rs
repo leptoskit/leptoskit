@@ -198,6 +198,7 @@ impl Transport for Pipe {
 			let (out, outgoing) = mpsc::channel::<Outbound>(OUTGOING);
 			let (frames, incoming) = mpsc::channel::<Incoming>(INCOMING);
 			let live = pipe.live.clone();
+			let wire = pipe.wire;
 			tokio::spawn(async move {
 				live.serve(Opened {
 					number,
@@ -206,6 +207,7 @@ impl Transport for Pipe {
 					frames: incoming,
 					out,
 					resume_floor: None,
+					row_patches: wire,
 					caller: Arc::new(Mutex::new(None)),
 					address: None,
 				})

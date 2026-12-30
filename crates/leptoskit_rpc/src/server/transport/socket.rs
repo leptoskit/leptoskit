@@ -175,6 +175,7 @@ async fn run<H: Host>(
 		frames: incoming,
 		out,
 		resume_floor: None,
+		row_patches: wire,
 		caller: Arc::new(Mutex::new(None)),
 		address,
 	})

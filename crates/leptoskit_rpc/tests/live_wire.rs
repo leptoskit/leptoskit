@@ -366,6 +366,34 @@ async fn real_websocket_negotiates_lkw_wire_subprotocol_and_chunks_large_snapsho
 		json_done.len()
 	);
 
+	// The same edit reaches the JSON client as a whole row. A client from before
+	// `Patch::modify` skips that field without an error, and would keep showing the old text.
+	wire_ws
+		.append_body(4, ids[1], "delta-token-3", "k-wire-3")
+		.await;
+	let changed = loop {
+		let message = tokio::time::timeout(Duration::from_secs(5), json_ws.next())
+			.await
+			.expect("the JSON client hears of the edit")
+			.unwrap()
+			.unwrap();
+		if let Message::Text(text) = message {
+			break text;
+		}
+	};
+	let frame: serde_json::Value = serde_json::from_str(&changed).unwrap();
+	let patch = &frame["updates"][0]["patch"];
+	assert!(patch.get("modify").is_none(), "{frame}");
+	assert_eq!(patch["upsert"].as_array().unwrap().len(), 1, "{frame}");
+	assert_eq!(patch["upsert"][0]["at"], json!(1), "{frame}");
+	assert!(
+		patch["upsert"][0]["value"]["body"]
+			.as_str()
+			.unwrap()
+			.ends_with("delta-token-3"),
+		"{frame}"
+	);
+
 	// 3. Insert an incompressible >75 KiB row so the wire response exceeds WS_CHUNK_BYTES (64 KiB)
 	//    and arrives across multiple LKC\x01 binary chunks!
 	let mut random_ish = String::with_capacity(90_000);
