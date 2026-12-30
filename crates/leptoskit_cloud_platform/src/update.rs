@@ -9,7 +9,9 @@
 //! 1. everything is tried first without changing anything, and the Secrets
 //!    only an operator can make are looked for;
 //! 2. nodes whose setup changed are set up, one at a time;
-//! 3. the settings are applied in the order `up` applies them;
+//! 3. the settings are applied in the order `up` applies them. Once the
+//!    cluster worker's role is, the cluster is asked whether the worker may do
+//!    all of it;
 //! 4. the database is migrated, and the control plane, the workers and the
 //!    notifications hub are rolled out. One that doesn't become ready goes
 //!    back to what it ran before.
@@ -38,6 +40,8 @@ use crate::nodes::Setup;
 use crate::nodes::with_own_ids;
 use crate::up::APPLY_PHASES;
 use crate::up::CommandRunner;
+
+mod permissions;
 
 /// Marks the Jobs that do an update, apart from the ones that begin one.
 const UPDATE_LABEL: &str = "leptoskit.dev/update";
@@ -300,6 +304,16 @@ pub fn run(
 		for change in &changes {
 			(session.say)(&format!("{change} would change"));
 		}
+
+		let lacks = session.worker_lacks(&documents)?;
+
+		if !lacks.is_empty() {
+			(session.say)(&format!(
+				"the worker would newly be allowed to {}",
+				permissions::listed(&lacks)
+			));
+		}
+
 		(session.say)(&format!(
 			"{} can be rolled out (settings that would change: {}, nodes that would be set up: {})",
 			release.name,
@@ -313,6 +327,10 @@ pub fn run(
 
 	for &phase in APPLY_PHASES {
 		session.apply_phase(config, cluster, release, phase, &documents)?;
+
+		if phase == permissions::ROLE_PHASE {
+			session.worker_is_allowed(&documents)?;
+		}
 	}
 
 	(session.say)(&format!("the cluster is on {}", release.name));
