@@ -12,12 +12,26 @@
 
 #![deny(unsafe_code)]
 
+pub mod blocks;
 pub mod cache;
 pub mod freshness;
+#[cfg(feature = "server")]
+pub mod http;
+pub mod media;
 pub mod model;
+pub mod preview;
+pub mod releases;
+pub mod search;
 pub mod store;
 pub mod view;
 
+pub use blocks::BlockDescriptor;
+pub use blocks::BlockRegistry;
+pub use blocks::CmsBlock;
+pub use blocks::Zone;
+pub use blocks::ZoneBlockInstance;
+pub use blocks::ZoneBuilder;
+pub use blocks::ZoneDocument;
 pub use cache::CachedEntry;
 pub use cache::CmsCacheStats;
 pub use cache::CmsClient;
@@ -33,9 +47,27 @@ pub use freshness::CacheDecision;
 pub use freshness::FreshnessPolicy;
 pub use freshness::entry_cache_tags;
 pub use freshness::slot_cache_tags;
+#[cfg(feature = "server")]
+pub use http::CmsServerState;
+#[cfg(feature = "server")]
+pub use http::MCP_PROTOCOL_VERSION;
+#[cfg(feature = "server")]
+pub use http::RoomDraftPatch;
+#[cfg(feature = "server")]
+pub use http::cms_router;
+#[cfg(feature = "server")]
+pub use http::dispatch_cms_mcp;
+#[cfg(feature = "server")]
+pub use http::resolve_redirect_response;
+pub use leptoskit_cms_macros::Block;
 pub use leptoskit_cms_macros::Collection;
 pub use leptoskit_cms_macros::Document;
 pub use leptoskit_cms_macros::Slots;
+pub use media::DEFAULT_GC_GRACE_MS;
+pub use media::DetectedMediaFormat;
+pub use media::MediaAssetRecord;
+pub use media::MediaError;
+pub use media::MediaPipeline;
 pub use model::Actor;
 pub use model::CanvasLayer;
 pub use model::CanvasScene;
@@ -60,6 +92,18 @@ pub use model::is_safe_url;
 pub use model::render_llms_txt;
 pub use model::render_rss_xml;
 pub use model::render_sitemap_xml;
+pub use preview::PREVIEW_COOKIE_NAME;
+pub use preview::PreviewError;
+pub use preview::PreviewScope;
+pub use preview::PreviewSession;
+pub use preview::PreviewSigner;
+pub use releases::ContentRelease;
+pub use releases::ReleaseChange;
+pub use releases::ReleaseManager;
+pub use releases::ReleaseRollbackPoint;
+pub use releases::ReleaseStatus;
+pub use search::CmsSearchIndex;
+pub use search::SearchHit;
 pub use store::CmsError;
 pub use store::CmsOrigin;
 pub use store::FileCmsOrigin;
@@ -80,6 +124,9 @@ pub use view::SlotBuilder;
 /// Convenient re-exports for apps using `leptoskit_cms`.
 pub mod prelude {
 	pub use crate::Actor;
+	pub use crate::Block;
+	pub use crate::BlockRegistry;
+	pub use crate::CmsBlock;
 	pub use crate::CmsClient;
 	pub use crate::CmsCollection;
 	pub use crate::CmsDocument;
@@ -100,4 +147,5 @@ pub mod prelude {
 	pub use crate::SlotValue;
 	pub use crate::Slots;
 	pub use crate::Slug;
+	pub use crate::Zone;
 }
