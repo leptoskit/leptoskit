@@ -243,33 +243,6 @@ fn a_part_of_the_screen_keeps_what_it_remembers() {
 	handle.dispose();
 }
 
-/// A run that turns bold gets a class and its rule, and one that turns plain
-/// again loses the class.
-#[test]
-fn a_run_changes_its_style_in_place() {
-	let bold = Owner::new().with(|| RwSignal::new(false));
-	let dom = MemoryDom::new();
-	let handle = dom.mount_element(move || {
-		let run = TextSpan::new("total");
-		let run = if bold.get() { run.bold() } else { run };
-		View().child(Text("").spans([TextSpan::new("The "), run]))
-	});
-	let plain = "<span>The </span><span>total</span>";
-	assert!(dom.to_html().contains(plain), "{}", dom.to_html());
-
-	bold.set(true);
-	let html = dom.to_html();
-	assert!(!html.contains(" style="), "{html}");
-	let (before, _) = html.split_once("\">total<").expect("a styled run");
-	let (_, class) = before.rsplit_once("class=\"").expect("a class");
-	let rule = format!(".{class}{{font-weight:700;}}");
-	assert!(dom.stylesheet().contains(&rule), "{rule} in {html}");
-
-	bold.set(false);
-	assert!(dom.to_html().contains(plain), "{}", dom.to_html());
-	handle.dispose();
-}
-
 /// An app that hydrates makes its state in the first build, under a root of its
 /// own, and its later builds only read it. A focus request kept there is still
 /// good after the screen is built again.
@@ -1146,6 +1119,33 @@ fn fine_grained_bindings_update_dom_in_place_without_screen_rebuild() {
 	let updates_before = dom.stats().text_updates;
 	count.set(999);
 	assert_eq!(dom.stats().text_updates, updates_before);
+}
+
+/// A run that turns bold gets a class and its rule, and one that turns plain
+/// again loses the class.
+#[test]
+fn a_run_changes_its_style_in_place() {
+	let bold = Owner::new().with(|| RwSignal::new(false));
+	let dom = MemoryDom::new();
+	let handle = dom.mount_element(move || {
+		let run = TextSpan::new("total");
+		let run = if bold.get() { run.bold() } else { run };
+		View().child(Text("").spans([TextSpan::new("The "), run]))
+	});
+	let plain = "<span>The </span><span>total</span>";
+	assert!(dom.to_html().contains(plain), "{}", dom.to_html());
+
+	bold.set(true);
+	let html = dom.to_html();
+	assert!(!html.contains(" style="), "{html}");
+	let (before, _) = html.split_once("\">total<").expect("a styled run");
+	let (_, class) = before.rsplit_once("class=\"").expect("a class");
+	let rule = format!(".{class}{{font-weight:700;}}");
+	assert!(dom.stylesheet().contains(&rule), "{rule} in {html}");
+
+	bold.set(false);
+	assert!(dom.to_html().contains(plain), "{}", dom.to_html());
+	handle.dispose();
 }
 
 #[test]
