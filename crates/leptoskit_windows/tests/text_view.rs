@@ -204,7 +204,10 @@ fn exact_line_endings_and_bounded_readback() {
 		})
 	);
 	assert_eq!(
-		view.publish(&[b'a' as u16, 0, b'b' as u16], TextSelection::caret(0)),
+		view.publish(
+			&[u16::from(b'a'), 0, u16::from(b'b')],
+			TextSelection::caret(0)
+		),
 		Err(TextViewError::InteriorNul)
 	);
 	assert_eq!(
@@ -271,7 +274,7 @@ fn issue_1509_decline_accept_and_app_undo() {
 		// Decline first 'X': zero write, zero selection change, zero history, EM_CANUNDO == 0.
 		// SAFETY: Live EDIT control on this thread.
 		unsafe {
-			PostMessageW(Some(edit), WM_CHAR, WPARAM(b'X' as usize), LPARAM(1)).unwrap();
+			PostMessageW(Some(edit), WM_CHAR, WPARAM(usize::from(b'X')), LPARAM(1)).unwrap();
 		}
 		fixture.window.pump_messages();
 		assert_eq!(seen.borrow().len(), 1);
@@ -286,7 +289,7 @@ fn issue_1509_decline_accept_and_app_undo() {
 		accept.set(true);
 		// SAFETY: Live EDIT control on this thread.
 		unsafe {
-			PostMessageW(Some(edit), WM_CHAR, WPARAM(b'X' as usize), LPARAM(1)).unwrap();
+			PostMessageW(Some(edit), WM_CHAR, WPARAM(usize::from(b'X')), LPARAM(1)).unwrap();
 		}
 		fixture.window.pump_messages();
 		assert_eq!(view.read_utf16(64).unwrap(), utf16("a\r\nbX"));
@@ -337,7 +340,7 @@ fn pending_edits_are_revoked_on_rebind_focus_and_selection_changes() {
 		SendMessageW(
 			single_edit,
 			WM_CHAR,
-			Some(WPARAM(b'Z' as usize)),
+			Some(WPARAM(usize::from(b'Z'))),
 			Some(LPARAM(1)),
 		);
 	}
@@ -354,7 +357,7 @@ fn pending_edits_are_revoked_on_rebind_focus_and_selection_changes() {
 		SendMessageW(
 			single_edit,
 			WM_CHAR,
-			Some(WPARAM(b'Z' as usize)),
+			Some(WPARAM(usize::from(b'Z'))),
 			Some(LPARAM(1)),
 		);
 		assert!(view.has_pending_edits());
@@ -370,7 +373,7 @@ fn pending_edits_are_revoked_on_rebind_focus_and_selection_changes() {
 		SendMessageW(
 			single_edit,
 			WM_CHAR,
-			Some(WPARAM(b'Z' as usize)),
+			Some(WPARAM(usize::from(b'Z'))),
 			Some(LPARAM(1)),
 		);
 		assert!(view.has_pending_edits());
@@ -400,7 +403,7 @@ fn full_width_directed_selection_above_65535() {
 		)
 		.unwrap();
 
-	let doc = vec![b'a' as u16; 70_000];
+	let doc = vec![u16::from(b'a'); 70_000];
 	let sel = TextSelection::new(66_004, 66_000);
 	view.publish(&doc, sel).unwrap();
 	assert_eq!(em_getsel(edit), (66_000, 66_004));
@@ -408,7 +411,7 @@ fn full_width_directed_selection_above_65535() {
 
 	// SAFETY: Live EDIT control.
 	unsafe {
-		PostMessageW(Some(edit), WM_CHAR, WPARAM(b'Q' as usize), LPARAM(1)).unwrap();
+		PostMessageW(Some(edit), WM_CHAR, WPARAM(usize::from(b'Q')), LPARAM(1)).unwrap();
 	}
 	fixture.window.pump_messages();
 	assert_eq!(*captured.borrow(), Some(sel));
@@ -436,7 +439,7 @@ fn clipboard_bulk_paste_bounds_and_sequence_check() {
 		.unwrap();
 	view.publish_str("base", TextSelection::caret(4)).unwrap();
 
-	let ok_payload = vec![b'k' as u16; 4096];
+	let ok_payload = vec![u16::from(b'k'); 4096];
 	set_clipboard_utf16(fixture.window.handle(), &ok_payload);
 	// SAFETY: Trigger WM_PASTE.
 	unsafe {
@@ -447,7 +450,7 @@ fn clipboard_bulk_paste_bounds_and_sequence_check() {
 	assert_eq!(bulk.utf16_count(), Utf16Count::Exact(4096));
 	assert_eq!(bulk.acquire(4096).unwrap().as_ref(), ok_payload.as_slice());
 
-	let big_payload = vec![b'b' as u16; 4097];
+	let big_payload = vec![u16::from(b'b'); 4097];
 	set_clipboard_utf16(fixture.window.handle(), &big_payload);
 	// SAFETY: Trigger WM_PASTE.
 	unsafe {

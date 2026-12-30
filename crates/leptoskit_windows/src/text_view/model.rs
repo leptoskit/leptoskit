@@ -580,14 +580,14 @@ mod tests {
 
 	#[test]
 	fn count_utf16_bounded_reports_exact_and_lower_bound_without_overstating() {
-		let mut exact_4096 = vec![b'a' as u16; 4096];
+		let mut exact_4096 = vec![u16::from(b'a'); 4096];
 		exact_4096.push(0);
 		assert_eq!(
 			count_utf16_bounded(&exact_4096, exact_4096.len(), 4096),
 			Utf16Count::Exact(4096)
 		);
 
-		let mut over_4097 = vec![b'b' as u16; 4097];
+		let mut over_4097 = vec![u16::from(b'b'); 4097];
 		over_4097.push(0);
 		let capped = count_utf16_bounded(&over_4097[..4097], over_4097.len(), 4096);
 		assert_eq!(capped, Utf16Count::AtLeast(4097));
@@ -607,7 +607,10 @@ mod tests {
 		assert_eq!(validate_snapshot(&ok, TextSelection::new(5, 4)), Ok(()));
 
 		assert_eq!(
-			validate_snapshot(&[b'a' as u16, 0, b'b' as u16], TextSelection::caret(0)),
+			validate_snapshot(
+				&[u16::from(b'a'), 0, u16::from(b'b')],
+				TextSelection::caret(0)
+			),
 			Err(TextViewError::InteriorNul)
 		);
 		assert_eq!(
@@ -685,11 +688,17 @@ mod tests {
 
 		// Unpaired low surrogate is dropped cleanly.
 		assert_eq!(buf.push(0xDE00), None);
-		assert_eq!(buf.push(b'A' as u16), Some(DecodedUtf16::One(b'A' as u16)));
+		assert_eq!(
+			buf.push(u16::from(b'A')),
+			Some(DecodedUtf16::One(u16::from(b'A')))
+		);
 
 		// Unpaired high surrogate followed by BMP drops the high surrogate.
 		assert_eq!(buf.push(0xD83D), None);
-		assert_eq!(buf.push(b'B' as u16), Some(DecodedUtf16::One(b'B' as u16)));
+		assert_eq!(
+			buf.push(u16::from(b'B')),
+			Some(DecodedUtf16::One(u16::from(b'B')))
+		);
 
 		// Clear discards pending high surrogate.
 		assert_eq!(buf.push(0xD83D), None);
