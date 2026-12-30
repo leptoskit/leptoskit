@@ -3,7 +3,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 
 use chrono::TimeDelta;
@@ -125,8 +125,10 @@ impl Service {
 }
 
 fn id() -> Id {
-	static NEXT: AtomicU8 = AtomicU8::new(1);
-	Id([NEXT.fetch_add(1, Ordering::Relaxed); 16])
+	static NEXT: AtomicU32 = AtomicU32::new(1);
+	let mut id = [0; 16];
+	id[..4].copy_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_be_bytes());
+	Id(id)
 }
 
 fn body(reports: Vec<Report>) -> String {
@@ -346,46 +348,53 @@ async fn one_mistake_is_one_issue() {
 	);
 }
 
-fn resolve(id: uuid::Uuid, version: Option<&str>) -> crashes::SetCrashStatus {
+fn resolve(id: uuid::Uuid, version: &str) -> crashes::SetCrashStatus {
 	crashes::SetCrashStatus {
 		id,
 		status: CrashStatus::Resolved,
-		version: version.map(str::to_owned),
+		version: Some(version.to_owned()),
 	}
 }
 
-async fn a_fixed_crash_opens_again_in_a_newer_version(service: &Service) {
-	service.report(vec![panic_in("1.9.0")]).await;
+/// The first report claims a version there never was, as anyone can.
+async fn a_fixed_crash_opens_again_in_the_version_with_the_fix(service: &Service) {
+	service.report(vec![panic_in("99999.0.0")]).await;
 	let id = service.issues().await[0].id;
-	service.as_app(resolve(id, None)).await.unwrap();
+	service.as_app(resolve(id, "1.10.0")).await.unwrap();
 
 	let old = vec![panic_in("1.9.0"), panic_in("1.8.0")];
 	service.report(old).await;
 	let issue = service.issues().await.remove(0);
 	assert_eq!(
 		(issue.status, issue.sessions, issue.last_version.as_str()),
-		(CrashStatus::Resolved, 3, "1.9.0"),
-		"the versions that have it still crash"
+		(CrashStatus::Resolved, 3, "99999.0.0"),
+		"the versions without the fix still crash"
 	);
 
 	service.report(vec![panic_in("1.10.0")]).await;
 	let issue = service.issues().await.remove(0);
-	assert_eq!(
-		(issue.status, issue.last_version.as_str()),
-		(CrashStatus::Open, "1.10.0")
-	);
+	assert_eq!(issue.status, CrashStatus::Open, "the fix didn't fix it");
 	assert!(issue.reopened_at.is_some());
 
-	service.as_app(resolve(id, Some("1.11.0"))).await.unwrap();
-	service.report(vec![panic_in("1.10.5")]).await;
+	service.as_app(resolve(id, "1.11.0")).await.unwrap();
+	service.report(vec![panic_in("1.12.0")]).await;
 	let status = service.issues().await[0].status;
-	assert_eq!(status, CrashStatus::Resolved, "the fix isn't in 1.10.5");
+	assert_eq!(status, CrashStatus::Open, "a newer version has it");
+
+	for version in [None, Some("the next one".to_owned())] {
+		let vague = crashes::SetCrashStatus {
+			id,
+			status: CrashStatus::Resolved,
+			version,
+		};
+		assert!(service.as_app(vague).await.is_err());
+	}
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn sqlite_opens_a_fixed_crash_again_in_a_newer_version() {
+async fn sqlite_opens_a_fixed_crash_again() {
 	let service = Service::start(Config::default()).await;
-	a_fixed_crash_opens_again_in_a_newer_version(&service).await;
+	a_fixed_crash_opens_again_in_the_version_with_the_fix(&service).await;
 }
 
 async fn an_ignored_crash_stays_ignored_until_deleted(service: &Service) {
@@ -403,7 +412,7 @@ async fn an_ignored_crash_stays_ignored_until_deleted(service: &Service) {
 	service.as_app(crashes::DeleteCrash { id }).await.unwrap();
 	assert_eq!(service.count("crash_issues").await, 0);
 	assert_eq!(service.count("crash_reports").await, 0);
-	let gone = service.as_app(resolve(id, None)).await;
+	let gone = service.as_app(resolve(id, "1.0.0")).await;
 	assert!(gone.is_err(), "there's nothing to resolve");
 }
 
@@ -421,8 +430,13 @@ async fn postgres_groups_limits_and_deletes_like_sqlite() {
 	let db = Db::connect(&url).await.unwrap();
 	db.migrate(service::POSTGRES_MIGRATIONS).await.unwrap();
 	let service = Service::on(db.clone(), Config::default()).await;
-	a_fixed_crash_opens_again_in_a_newer_version(&service).await;
+	a_fixed_crash_opens_again_in_the_version_with_the_fix(&service).await;
 	an_ignored_crash_stays_ignored_until_deleted(&service).await;
+	all_reports_together_have_a_ceiling(db.clone()).await;
+	Crashes::start(db.clone(), Config::default())
+		.prune(leptoskit_db::now() + TimeDelta::days(91))
+		.await
+		.unwrap();
 
 	let config = Config {
 		max_issues: 1,
@@ -517,6 +531,85 @@ async fn the_tables_have_a_ceiling() {
 		]
 	);
 	assert_eq!(service.count("crash_reports").await, 1 + 2 + 1);
+}
+
+/// However many issues there are, their reports together have a ceiling. A
+/// flood of one crash takes the room from itself, not from a rare one, and
+/// not from the server's.
+async fn all_reports_together_have_a_ceiling(db: Db) {
+	let service = Service::on(
+		db,
+		Config {
+			max_everyone_reports: 4,
+			..Config::default()
+		},
+	)
+	.await;
+	let on_server = |line| Report {
+		platform: Platform::Server,
+		..panic_at(line)
+	};
+	service
+		.send(body((1..=3).map(on_server).collect()), Some(TOKEN))
+		.await;
+	service.report(vec![panic_at(1), panic_at(2)]).await;
+	service.report((0..9).map(|_| panic_at(3)).collect()).await;
+
+	assert_eq!(service.count("crash_reports").await, 3 + 4);
+	let mut kept = Vec::new();
+
+	for issue in service.issues().await {
+		let id = issue.id;
+		let detail = service.as_app(crashes::CrashIssue { id, limit: 100 }).await;
+		let reports = detail.unwrap().unwrap().reports.len();
+		kept.push((issue.server, issue.culprit, issue.times, reports));
+	}
+
+	kept.sort();
+	let line = |line| format!("src/budget.rs:{line}");
+	assert_eq!(
+		kept,
+		[
+			(false, line(1), 1, 1),
+			(false, line(2), 1, 1),
+			(false, line(3), 9, 2),
+			(true, line(1), 1, 1),
+			(true, line(2), 1, 1),
+			(true, line(3), 1, 1),
+		]
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_has_a_ceiling_for_all_reports_together() {
+	let db = leptoskit_db::testing::sqlite_migrated(service::MIGRATIONS).await;
+	all_reports_together_have_a_ceiling(db).await;
+}
+
+/// What [`Config`] says a database can fill up to.
+#[test]
+fn the_largest_report_is_the_size_the_ceiling_counts_on() {
+	let place = || Place {
+		file: SourceFile::new(format!("{}.rs", "f".repeat(157))).unwrap(),
+		line: u32::MAX,
+		column: u32::MAX,
+	};
+	let frames = (0..32).map(|_| Frame {
+		symbol: Symbol::simplified(&"s".repeat(160)),
+		function: Some(u32::MAX),
+		place: Some(place()),
+	});
+	let largest = Report {
+		ago: u32::MAX,
+		error: ErrorName::new("e".repeat(64)).unwrap(),
+		place: Some(place()),
+		frames: Few::first(frames),
+		times: u32::MAX,
+		..panic_at(1)
+	};
+	assert!(largest.frames.iter().all(|frame| frame.symbol.is_some()));
+	let bytes = largest.to_json().len();
+	assert!((13_000..=14_336).contains(&bytes), "{bytes} bytes");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -37,7 +37,8 @@ use crate::crash::Version;
 #[serde(rename_all = "snake_case")]
 pub enum CrashStatus {
 	Open,
-	/// Fixed: it opens again when a newer version crashes the same way.
+	/// Fixed: it opens again when the version with the fix, or a newer one,
+	/// crashes the same way.
 	Resolved,
 	/// Counted, and left alone.
 	Ignored,
@@ -67,7 +68,8 @@ pub struct CrashIssueView {
 	pub first_seen: String,
 	pub last_seen: String,
 	pub first_version: String,
-	/// The newest version it happened in.
+	/// The newest version it happened in, as the reports say. Anyone can send
+	/// a report, so it can be a version there never was.
 	pub last_version: String,
 	/// How many visits it happened in.
 	pub sessions: i64,
@@ -173,8 +175,9 @@ pub async fn crash_issue(
 	Ok(Some(CrashDetail { issue, reports }))
 }
 
-/// Marks an issue. Resolving it can name the version with the fix; without
-/// one, it's fixed after the newest version that crashed.
+/// Marks an issue. Resolving it takes the version with the fix. That isn't
+/// guessed from the reports: a made-up version in one would keep the issue
+/// from ever opening again.
 #[rpc::mutation(service = "analytics")]
 pub async fn set_crash_status(
 	cx: &rpc::MutationCx,
@@ -184,21 +187,17 @@ pub async fn set_crash_status(
 ) -> rpc::Result<()> {
 	app_only(cx.identity())?;
 
-	if version
-		.as_deref()
-		.is_some_and(|version| Version::new(version).is_none())
-	{
-		return Err(rpc::Error::invalid("a version is written like 1.4.0"));
-	}
-
 	let resolve = "UPDATE \"crash_issues\" SET \"status\" = ?2, \"resolved_at\" = ?3, \
-	               \"resolved_version\" = COALESCE(?4, \"last_version\") WHERE \"id\" = ?1";
+	               \"resolved_version\" = ?4 WHERE \"id\" = ?1";
 	let other = "UPDATE \"crash_issues\" SET \"status\" = ?2, \"resolved_at\" = NULL, \
 	             \"resolved_version\" = NULL WHERE \"id\" = ?1";
 	let mut args = vec![Value::Uuid(id), Value::Text(status.as_str().to_owned())];
 	let sql = if status == CrashStatus::Resolved {
+		let version = version
+			.and_then(Version::new)
+			.ok_or_else(|| rpc::Error::invalid("name the version with the fix, such as 1.4.0"))?;
 		args.push(Value::Timestamp(leptoskit_db::now()));
-		args.push(version.map_or(Value::Null, Value::Text));
+		args.push(Value::Text(version.as_str().to_owned()));
 		resolve
 	} else {
 		other

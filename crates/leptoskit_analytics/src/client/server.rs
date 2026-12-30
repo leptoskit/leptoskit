@@ -9,10 +9,13 @@
 
 use std::hash::BuildHasher as _;
 use std::hash::Hasher as _;
+use std::panic::Location;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::sync::PoisonError;
 use std::time::Duration;
+use std::time::Instant;
 use std::time::SystemTime;
 
 use super::Limits;
@@ -20,6 +23,17 @@ use super::Outcome;
 use super::Platform;
 use super::Queue;
 use crate::SERVICE;
+use crate::crash;
+use crate::crash::ErrorName;
+use crate::crash::Few;
+use crate::crash::Id;
+use crate::crash::Kind;
+use crate::crash::MAX_REPORTS;
+use crate::crash::Place;
+use crate::crash::Report;
+use crate::crash::Reports;
+use crate::crash::SourceFile;
+use crate::crash::Version;
 use crate::wire;
 use crate::wire::Body;
 use crate::wire::Entry;
@@ -94,6 +108,7 @@ struct Shared {
 	sending: tokio::sync::Mutex<()>,
 	wake: tokio::sync::Notify,
 	url: String,
+	crashes_url: String,
 	/// Where the event catalogue's `register_events` operation is. Only
 	/// typed events (`derive`) are registered.
 	#[cfg(feature = "derive")]
@@ -147,6 +162,10 @@ impl Analytics {
 			wake: tokio::sync::Notify::new(),
 			url: format!(
 				"{}/_leptoskit/services/{SERVICE}/v1/batch",
+				url.trim_end_matches('/')
+			),
+			crashes_url: format!(
+				"{}/_leptoskit/services/{SERVICE}/v1/crashes",
 				url.trim_end_matches('/')
 			),
 			#[cfg(feature = "derive")]
@@ -237,6 +256,34 @@ impl Analytics {
 		);
 	}
 
+	/// Reports this program's panics to the service, as version `version` of
+	/// the app: `env!("CARGO_PKG_VERSION")`. A report says where the panic was
+	/// and how often it happened, and never what it said, which can quote the
+	/// data being handled. What was printed or logged before still is.
+	///
+	/// Call it once, when the server starts. This client then sends in the
+	/// background until the program ends. A program built with
+	/// `panic = "abort"` ends before it can send one.
+	pub fn report_panics(&self, version: &str) {
+		let mut session = [0; 16];
+		System.fill_random(&mut session);
+		let run = Run {
+			session: Id(session),
+			version: Version::or_zero(version),
+			_client: self.clone(),
+		};
+
+		if RUN.set(run).is_err() {
+			return;
+		}
+
+		let previous = std::panic::take_hook();
+		std::panic::set_hook(Box::new(move |panic| {
+			previous(panic);
+			panicked(panic.location());
+		}));
+	}
+
 	/// How many events are waiting to be sent.
 	pub fn waiting(&self) -> usize {
 		self.queue().len()
@@ -286,6 +333,100 @@ impl Analytics {
 			.queue
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
+	}
+}
+
+/// This program, once it reports its panics.
+struct Run {
+	/// Made at random, so panics of one run are told from another's.
+	session: Id,
+	version: Version,
+	/// Keeps the background task sending.
+	_client: Analytics,
+}
+
+/// The same panic, since the last report.
+struct Panicked {
+	place: Option<Place>,
+	times: u32,
+	last: Instant,
+}
+
+static RUN: OnceLock<Run> = OnceLock::new();
+static PANICS: Mutex<Vec<Panicked>> = Mutex::new(Vec::new());
+
+/// Counts a panic at `location`. It runs while a thread panics, so it does
+/// no I/O.
+fn panicked(location: Option<&Location<'_>>) {
+	let place = location.and_then(|location| {
+		Some(Place {
+			file: SourceFile::within_project(location.file())?,
+			line: location.line(),
+			column: location.column(),
+		})
+	});
+	let mut panics = PANICS.lock().unwrap_or_else(PoisonError::into_inner);
+
+	if let Some(known) = panics.iter_mut().find(|known| known.place == place) {
+		known.times = known.times.saturating_add(1);
+		known.last = Instant::now();
+	} else if panics.len() < MAX_REPORTS {
+		panics.push(Panicked {
+			place,
+			times: 1,
+			last: Instant::now(),
+		});
+	}
+}
+
+/// Sends the panics since the last time, or keeps them when the service can't
+/// be reached.
+async fn send_panics(shared: &Shared) {
+	let Some(run) = RUN.get() else { return };
+	let panics = std::mem::take(&mut *PANICS.lock().unwrap_or_else(PoisonError::into_inner));
+
+	if panics.is_empty() {
+		return;
+	}
+
+	let reports = Reports {
+		reports: Few::first(panics.iter().map(|panic| Report {
+			id: Id(wire::uuid_v7(System.now(), super::random(&System))),
+			session: run.session,
+			ago: u32::try_from(panic.last.elapsed().as_secs()).unwrap_or(u32::MAX),
+			kind: Kind::Panic,
+			error: ErrorName::panic(),
+			place: panic.place.clone(),
+			frames: Few::first([]),
+			version: run.version.clone(),
+			platform: crash::Platform::Server,
+			os: None,
+			route: None,
+			times: panic.times,
+		})),
+	};
+	let mut request = shared
+		.http
+		.post(&shared.crashes_url)
+		.header("content-type", "application/json")
+		.body(reports.to_json());
+
+	if let Some(token) = &shared.token {
+		request = request.bearer_auth(token);
+	}
+
+	let is_settled = match request.send().await {
+		Ok(response) => !matches!(
+			Outcome::from_status(response.status().as_u16(), None),
+			Outcome::Retry { .. }
+		),
+		Err(_) => false,
+	};
+
+	if !is_settled {
+		let mut waiting = PANICS.lock().unwrap_or_else(PoisonError::into_inner);
+		let room = MAX_REPORTS.saturating_sub(waiting.len());
+		waiting.extend(panics.into_iter().take(room));
 	}
 }
 
@@ -360,6 +501,7 @@ async fn register_events(shared: &Shared) {
 /// Sends batches until nothing waits or the service asks to wait.
 async fn send_waiting(shared: &Shared) {
 	let _sending = shared.sending.lock().await;
+	send_panics(shared).await;
 	register_events(shared).await;
 
 	loop {

@@ -282,6 +282,28 @@ impl Report {
 	}
 }
 
+impl ErrorName {
+	/// What a panic is called: it has no type of its own.
+	#[must_use]
+	pub fn panic() -> Self {
+		Self("panic".to_owned())
+	}
+
+	/// What an error without a name is called.
+	#[must_use]
+	pub fn unknown() -> Self {
+		Self("Error".to_owned())
+	}
+}
+
+impl Version {
+	/// `version`, or `0` when it isn't written like one.
+	#[must_use]
+	pub fn or_zero(version: &str) -> Self {
+		Self::new(version).unwrap_or_else(|| Self("0".to_owned()))
+	}
+}
+
 impl Symbol {
 	/// A function's name as a stack gives it, without its hash, its type
 	/// parameters, or the trait it's from: `<app::Page as View>::draw::h1f…`
