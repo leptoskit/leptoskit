@@ -6243,6 +6243,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_cms"
+version = "0.5.2"
+dependencies = [
+ "hex",
+ "leptoskit_cms_macros",
+ "leptoskit_config",
+ "leptoskit_lint",
+ "leptoskit_native",
+ "leptoskit_wire",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "leptoskit_cms_macros"
+version = "0.5.2"
+dependencies = [
+ "convert_case 0.11.0",
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "leptoskit_codepush"
 version = "0.5.2"
 dependencies = [
