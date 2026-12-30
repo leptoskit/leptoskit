@@ -140,6 +140,9 @@ struct Session {
 	/// transition has reached yet.
 	awaiting: Option<u64>,
 	resume_floor: Option<u64>,
+	/// Whether the client understands sparse row changes: see
+	/// [`Opened::row_patches`].
+	row_patches: bool,
 	/// Frames the connection may still send, as thousandths of a frame,
 	/// refilled by elapsed time.
 	frame_tokens: u64,
@@ -209,6 +212,7 @@ impl Live {
 			mut frames,
 			out,
 			resume_floor,
+			row_patches,
 			caller,
 			address,
 		} = opened;
@@ -270,6 +274,7 @@ impl Live {
 			transport_failed: false,
 			awaiting: None,
 			resume_floor,
+			row_patches,
 			frame_tokens: FRAME_BURST * 1_000,
 			frame_at: std::time::Instant::now(),
 		};
@@ -1336,7 +1341,14 @@ impl Session {
 				// Unsubscribed while the batch was on its way.
 				continue;
 			};
-			let update = subscription.apply(changed);
+			let mut update = subscription.apply(changed);
+
+			if !self.row_patches
+				&& let (Update::Patch(patch), Ok(value)) = (&mut update, &subscription.result)
+			{
+				patch.send_whole_rows(value);
+			}
+
 			updates.push(SubscriptionUpdate { id, update });
 		}
 

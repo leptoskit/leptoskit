@@ -67,6 +67,7 @@ async fn session() -> (
 		transport_failed: false,
 		awaiting: None,
 		resume_floor: None,
+		row_patches: true,
 		frame_tokens: FRAME_BURST * 1_000,
 		frame_at: std::time::Instant::now(),
 	};
