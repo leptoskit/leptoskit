@@ -97,6 +97,7 @@ pub use manifest::BundleManifest;
 pub use manifest::bundle_directory;
 pub use manifest::bundle_directory_as;
 pub use manifest::hash_bytes;
+pub use manifest::hash_reader;
 pub use manifest::read_container;
 pub use provenance::ProvenanceConfiguration;
 pub use provenance::ProvenancePolicy;

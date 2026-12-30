@@ -82,7 +82,10 @@ use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeader;
 use tower_http::set_header::SetResponseHeaderLayer;
 
+use crate::content_tag::ContentTags;
+
 pub mod compression;
+mod content_tag;
 mod health;
 pub mod receipts;
 pub mod service;
@@ -188,7 +191,12 @@ pub fn dev_router(options: &ServeOptions) -> Router {
 ///   `Cache-Control: public, max-age=31536000, immutable`;
 /// - unhashed static files receive
 ///   `Cache-Control: public, max-age=0, must-revalidate`;
-/// - SPA fallback responses carry `Cache-Control: no-cache` and an `ETag`.
+/// - SPA fallback responses carry `Cache-Control: no-cache`.
+///
+/// Every file and page has an `ETag` made from its contents, so a browser that
+/// has it already is told so with a `304`. Dates never decide that, and no
+/// `Last-Modified` is sent: after a rollback the files are older, and a browser
+/// would keep the newer ones.
 ///
 /// ```no_run
 /// # let site_root = std::path::Path::new("dist");
@@ -290,37 +298,62 @@ async fn not_found(uri: Uri) -> Response {
 	(StatusCode::NOT_FOUND, format!("no route for {uri}")).into_response()
 }
 
-/// Attaches smart `Cache-Control` headers to successful static responses that
-/// do not already set one.
+/// Serves files with an `ETag` of their contents, and smart `Cache-Control`
+/// headers where a successful response does not already set one.
 #[derive(Clone)]
-struct StaticCacheControl<S> {
-	inner: S,
+struct StaticFiles {
+	tags: ContentTags,
+	inner: FileServer,
 }
 
-impl<S, B> tower::Service<Request> for StaticCacheControl<S>
-where
-	S: tower::Service<
-			Request,
-			Response = axum::http::Response<B>,
-			Error = std::convert::Infallible,
-		>,
-	S::Future: Send + 'static,
-	B: 'static,
-{
+type FileServer = SetResponseHeader<ServeDir<spa_fallback::SpaFallback>, HeaderValue>;
+
+/// Takes out the conditions `ServeDir` would judge by a file's date.
+///
+/// Resuming a download takes a strong validator, which a weak tag and a date
+/// are not, so with `If-Range` it starts again.
+fn drop_date_conditions(headers: &mut axum::http::HeaderMap) {
+	headers.remove(header::IF_MODIFIED_SINCE);
+	headers.remove(header::IF_UNMODIFIED_SINCE);
+
+	if headers.remove(header::IF_RANGE).is_some() {
+		headers.remove(header::RANGE);
+	}
+}
+
+/// Answers `304` to a browser that has the contents `tag` stands for, and
+/// sends the file to any other.
+async fn send_unless_known(
+	mut files: FileServer,
+	request: Request,
+	tag: Option<&HeaderValue>,
+) -> Result<Response, std::convert::Infallible> {
+	let known = spa_fallback::collect_header_values(request.headers(), &header::IF_NONE_MATCH);
+
+	if tag.is_some_and(|tag| spa_fallback::if_none_match_matches(&known, tag)) {
+		let vary = [(header::VARY, "accept-encoding")];
+		return Ok((StatusCode::NOT_MODIFIED, vary).into_response());
+	}
+
+	Ok(tower::Service::call(&mut files, request)
+		.await?
+		.map(Body::new))
+}
+
+impl tower::Service<Request> for StaticFiles {
 	type Error = std::convert::Infallible;
-	type Future = std::pin::Pin<
-		Box<dyn Future<Output = Result<axum::http::Response<B>, std::convert::Infallible>> + Send>,
-	>;
-	type Response = axum::http::Response<B>;
+	type Future =
+		std::pin::Pin<Box<dyn Future<Output = Result<Response, std::convert::Infallible>> + Send>>;
+	type Response = Response;
 
 	fn poll_ready(
 		&mut self,
 		context: &mut std::task::Context<'_>,
 	) -> std::task::Poll<Result<(), Self::Error>> {
-		self.inner.poll_ready(context)
+		tower::Service::<Request>::poll_ready(&mut self.inner, context)
 	}
 
-	fn call(&mut self, request: Request) -> Self::Future {
+	fn call(&mut self, mut request: Request) -> Self::Future {
 		let cache_control = {
 			let path = request
 				.extensions()
@@ -332,9 +365,21 @@ where
 				REVALIDATE_CACHE_CONTROL
 			}
 		};
-		let future = self.inner.call(request);
+		drop_date_conditions(request.headers_mut());
+
+		let tags = self.tags.clone();
+		// The service that was polled ready is the one to call.
+		let next = self.inner.clone();
+		let files = std::mem::replace(&mut self.inner, next);
+
 		Box::pin(async move {
-			let mut response = future.await?;
+			let tag = if matches!(*request.method(), Method::GET | Method::HEAD) {
+				tags.of(request.uri().path()).await
+			} else {
+				None
+			};
+			let mut response = send_unless_known(files, request, tag.as_ref()).await?;
+			response.headers_mut().remove(header::LAST_MODIFIED);
 			let cacheable = matches!(
 				response.status(),
 				StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::NOT_MODIFIED
@@ -345,12 +390,17 @@ where
 					HeaderValue::from_static(cache_control),
 				);
 			}
+
+			if cacheable && let Some(tag) = tag {
+				response.headers_mut().entry(header::ETAG).or_insert(tag);
+			}
 			Ok(response)
 		})
 	}
 }
 
-/// Static files with brotli and gzip negotiation and smart `Cache-Control`.
+/// Static files with brotli and gzip negotiation, an `ETag` of their contents,
+/// and smart `Cache-Control`.
 ///
 /// `ServeDir` picks `foo.br` or `foo.gz` over `foo` from `Accept-Encoding`
 /// (release builds write both) but does not say so, so every response
@@ -358,9 +408,7 @@ where
 /// compressed bytes to clients that never asked for them. Successful
 /// responses without a `Cache-Control` header get long-lived immutable
 /// caching for content-hashed paths and revalidation for unhashed files.
-fn static_service(
-	dist_dir: &Path,
-) -> StaticCacheControl<SetResponseHeader<ServeDir<spa_fallback::SpaFallback>, HeaderValue>> {
+fn static_service(dist_dir: &Path) -> StaticFiles {
 	let index_dir = dist_dir.to_path_buf();
 	let files = ServeDir::new(dist_dir)
 		.precompressed_br()
@@ -371,26 +419,23 @@ fn static_service(
 		HeaderValue::from_static("accept-encoding"),
 	)
 	.layer(files);
-	StaticCacheControl { inner: with_vary }
+	StaticFiles {
+		tags: ContentTags::new(dist_dir),
+		inner: with_vary,
+	}
 }
 
 /// The single-page-application fallback: `index.html` for client routes.
 mod spa_fallback {
 	use std::sync::Arc;
-	use std::time::SystemTime;
 
 	use axum::body::Bytes;
 	use tokio::sync::RwLock;
 
 	use super::*;
+	use crate::content_tag::FileStamp;
 
 	const SPA_CACHE_CONTROL: &str = "no-cache";
-
-	#[derive(Clone, Copy, PartialEq, Eq)]
-	struct FileStamp {
-		len: u64,
-		modified: Option<SystemTime>,
-	}
 
 	struct CachedIndex {
 		index_stamp: FileStamp,
@@ -576,10 +621,7 @@ mod spa_fallback {
 
 	async fn file_stamp(path: &Path) -> Option<FileStamp> {
 		let metadata = tokio::fs::metadata(path).await.ok()?;
-		metadata.is_file().then(|| FileStamp {
-			len: metadata.len(),
-			modified: metadata.modified().ok(),
-		})
+		FileStamp::of(&metadata)
 	}
 
 	async fn read_optional_variant(
@@ -595,7 +637,7 @@ mod spa_fallback {
 		}
 	}
 
-	fn weak_etag(bytes: &[u8]) -> HeaderValue {
+	pub(crate) fn weak_etag(bytes: &[u8]) -> HeaderValue {
 		let digest = leptoskit_codepush::hash_bytes(bytes);
 		let prefix = digest.get(..32).unwrap_or(&digest);
 		let mut tag = String::with_capacity(3 + prefix.len() + 1);
@@ -610,7 +652,7 @@ mod spa_fallback {
 	}
 
 	/// RFC 9110 §13.1.2 weak `If-None-Match` comparison against `etag`.
-	fn if_none_match_matches(if_none_match: &[String], etag: &HeaderValue) -> bool {
+	pub(crate) fn if_none_match_matches(if_none_match: &[String], etag: &HeaderValue) -> bool {
 		let Ok(etag_str) = etag.to_str() else {
 			return false;
 		};
@@ -652,7 +694,7 @@ mod spa_fallback {
 		Some(combined)
 	}
 
-	fn collect_header_values(
+	pub(crate) fn collect_header_values(
 		headers: &axum::http::HeaderMap,
 		name: &header::HeaderName,
 	) -> Vec<String> {

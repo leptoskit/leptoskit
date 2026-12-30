@@ -214,4 +214,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`serve_listener_with`, `serve_listener`, and `serve_router` fail `/readyz` and drain in-flight requests cleanly on Ctrl-C or `SIGTERM`, and `static_files` serves the precompressed `.br` and `.gz` copies a release build writes.
+`serve_listener_with`, `serve_listener`, and `serve_router` fail `/readyz` and drain in-flight requests cleanly on Ctrl-C or `SIGTERM`, and `static_files` serves the precompressed `.br` and `.gz` copies a release build writes. It gives each file an `ETag` made from its contents, so after every deployment, a rollback too, a browser fetches the files that changed and keeps the rest.

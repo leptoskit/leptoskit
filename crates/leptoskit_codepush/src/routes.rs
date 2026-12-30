@@ -34,8 +34,6 @@ use axum::routing::get;
 use futures::StreamExt;
 use semver::Version;
 use serde::Deserialize;
-use sha2::Digest;
-use sha2::Sha256;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::Semaphore;
 use tower_http::services::ServeFile;
@@ -48,6 +46,7 @@ use crate::layout::parse_binary_delta_file_name;
 use crate::layout::parse_delta_file_name;
 use crate::layout::parse_release_name;
 use crate::manifest::hash_bytes;
+use crate::manifest::hash_reader;
 use crate::store::ReleaseStore;
 use crate::store::StoreError;
 
@@ -482,27 +481,14 @@ fn is_zero_qvalue(param: &str) -> bool {
 }
 
 fn hash_file(path: &Path) -> Result<String, ApiError> {
-	use std::io::Read as _;
-
-	let mut file = std::fs::File::open(path).map_err(|error| {
+	let file = std::fs::File::open(path).map_err(|error| {
 		if error.kind() == std::io::ErrorKind::NotFound {
 			ApiError::not_found("no such file")
 		} else {
 			ApiError::from(StoreError::Io(error))
 		}
 	})?;
-	let mut hasher = Sha256::new();
-	let mut buffer = vec![0_u8; STREAM_CHUNK_BYTES];
-
-	loop {
-		let read = file.read(&mut buffer).map_err(StoreError::from)?;
-		if read == 0 {
-			break;
-		}
-		hasher.update(&buffer[..read]);
-	}
-
-	Ok(hex::encode(hasher.finalize()))
+	Ok(hash_reader(file).map_err(StoreError::from)?)
 }
 
 async fn check(
