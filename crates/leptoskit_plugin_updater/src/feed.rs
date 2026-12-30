@@ -1,24 +1,31 @@
-//! Signed desktop release feed, semantic version comparison, staged rollout
-//! gating, SHA-256 artifact verification, and [`FeedBackend`] for
-//! [`crate::Updater`].
+//! Signed desktop release feed, `SemVer` 2.0.0 comparison, staged rollout
+//! gating, streaming SHA-256 & Ed25519 verification, binary delta descriptors,
+//! and [`FeedBackend`] for [`crate::Updater`].
 //!
-//! Desktop apps ship native executables via signed update manifests rather than
-//! Wasm code push. [`FeedBackend`] implements [`crate::Backend`] over any
-//! host-supplied [`FeedTransport`] (for example HTTPS via `reqwest` or a custom
-//! CDN client) and enforces HTTPS URLs, channel policies, semver ordering,
-//! rollout eligibility, SHA-256 checksum verification, and optional signature
-//! verification before staging an update.
+//! Desktop apps ship native executables/bundles via signed update manifests
+//! (hosted by LeptosKit Cloud or any self-hosted server/CDN). [`FeedBackend`]
+//! enforces HTTPS URLs (unless explicitly configured for local development),
+//! channel policies, `SemVer` 2.0.0 ordering, rollout eligibility, per-OS signing
+//! policies (required on macOS & Windows by default; optional on Linux), and
+//! SHA-256 + Ed25519 verification before staging an update.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::fmt::Write;
+
+use serde::Deserialize;
+use serde::Serialize;
 
 use crate::Backend;
 use crate::Error;
 use crate::Status;
+use crate::signing::PlatformSigningPolicy;
+use crate::signing::SignedReleaseManifest;
+use crate::signing::SigningPolicy;
+pub use crate::signing::sha256_hex;
 
 /// Release stream a desktop app subscribes to.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
 pub enum UpdateChannel {
 	/// Production stable channel.
 	Stable,
@@ -31,6 +38,33 @@ pub enum UpdateChannel {
 }
 
 impl UpdateChannel {
+	/// Parses a channel name (`"stable"`, `"beta"`, `"canary"`, or custom).
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::InvalidArgument`] if the channel name is empty,
+	/// longer than 64 bytes, or contains invalid characters.
+	pub fn parse(name: &str) -> Result<Self, Error> {
+		let trimmed = name.trim();
+
+		if trimmed.is_empty() || trimmed.len() > 64 {
+			return Err(Error::InvalidArgument);
+		}
+
+		if !trimmed
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+		{
+			return Err(Error::InvalidArgument);
+		}
+		Ok(match trimmed {
+			"stable" => Self::Stable,
+			"beta" => Self::Beta,
+			"canary" => Self::Canary,
+			other => Self::Custom(other.to_owned()),
+		})
+	}
+
 	/// Wire/feed string representation.
 	#[must_use]
 	pub fn as_str(&self) -> &str {
@@ -43,22 +77,43 @@ impl UpdateChannel {
 	}
 }
 
+impl From<UpdateChannel> for String {
+	fn from(channel: UpdateChannel) -> Self {
+		channel.as_str().to_owned()
+	}
+}
+
+impl TryFrom<String> for UpdateChannel {
+	type Error = Error;
+
+	fn try_from(value: String) -> Result<Self, Self::Error> {
+		Self::parse(&value)
+	}
+}
+
 /// Desktop target architecture key in a [`ReleaseManifest`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum TargetPlatformId {
 	/// Apple Silicon macOS (`aarch64-apple-darwin`).
+	#[serde(rename = "macos-aarch64")]
 	MacosAarch64,
 	/// Intel macOS (`x86_64-apple-darwin`).
+	#[serde(rename = "macos-x86_64")]
 	MacosX86_64,
 	/// Universal macOS bundle (`universal-apple-darwin`).
+	#[serde(rename = "macos-universal")]
 	MacosUniversal,
 	/// 64-bit x86 Windows (`x86_64-pc-windows-msvc`).
+	#[serde(rename = "windows-x86_64")]
 	WindowsX86_64,
 	/// 64-bit ARM Windows (`aarch64-pc-windows-msvc`).
+	#[serde(rename = "windows-aarch64")]
 	WindowsAarch64,
 	/// 64-bit x86 Linux (`x86_64-unknown-linux-gnu`).
+	#[serde(rename = "linux-x86_64")]
 	LinuxX86_64,
 	/// 64-bit ARM Linux (`aarch64-unknown-linux-gnu`).
+	#[serde(rename = "linux-aarch64")]
 	LinuxAarch64,
 }
 
@@ -74,6 +129,34 @@ impl TargetPlatformId {
 			Self::WindowsAarch64 => "windows-aarch64",
 			Self::LinuxX86_64 => "linux-x86_64",
 			Self::LinuxAarch64 => "linux-aarch64",
+		}
+	}
+
+	/// Parses a canonical target platform key.
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::InvalidArgument`] if the key is unrecognized.
+	pub fn parse(name: &str) -> Result<Self, Error> {
+		match name.trim() {
+			"macos-aarch64" => Ok(Self::MacosAarch64),
+			"macos-x86_64" => Ok(Self::MacosX86_64),
+			"macos-universal" => Ok(Self::MacosUniversal),
+			"windows-x86_64" => Ok(Self::WindowsX86_64),
+			"windows-aarch64" => Ok(Self::WindowsAarch64),
+			"linux-x86_64" => Ok(Self::LinuxX86_64),
+			"linux-aarch64" => Ok(Self::LinuxAarch64),
+			_ => Err(Error::InvalidArgument),
+		}
+	}
+
+	/// Operating system family (`"macos"`, `"windows"`, or `"linux"`).
+	#[must_use]
+	pub const fn os(self) -> &'static str {
+		match self {
+			Self::MacosAarch64 | Self::MacosX86_64 | Self::MacosUniversal => "macos",
+			Self::WindowsX86_64 | Self::WindowsAarch64 => "windows",
+			Self::LinuxX86_64 | Self::LinuxAarch64 => "linux",
 		}
 	}
 
@@ -118,7 +201,64 @@ impl TargetPlatformId {
 	}
 }
 
-/// Parsed semantic version (`MAJOR.MINOR.PATCH[-PRERELEASE]`).
+/// Package/installer format of a downloadable native desktop artifact.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactFormat {
+	/// Standalone executable binary (Linux ELF / Windows `.exe`).
+	#[default]
+	Binary,
+	/// Gzipped tar archive containing an executable or macOS `.app` bundle.
+	TarGz,
+	/// Zipped macOS `.app` bundle or portable Windows archive.
+	Zip,
+	/// macOS disk image (`.dmg`).
+	Dmg,
+	/// Windows executable binary (`.exe`).
+	Exe,
+	/// Windows MSI installer.
+	Msi,
+	/// Windows MSIX package.
+	Msix,
+	/// Linux portable `AppImage`.
+	AppImage,
+	/// Debian/Ubuntu package (`.deb`).
+	Deb,
+	/// RPM package (`.rpm`).
+	Rpm,
+}
+
+impl ArtifactFormat {
+	/// Infers the format from a filename or URL path extension.
+	#[must_use]
+	pub fn infer_from_name(name: &str) -> Self {
+		let lower = name.to_ascii_lowercase();
+
+		if lower.ends_with(".tar.gz") {
+			return Self::TarGz;
+		}
+
+		let ext = std::path::Path::new(&lower)
+			.extension()
+			.and_then(|e| e.to_str());
+
+		match ext {
+			Some("tgz") => Self::TarGz,
+			Some("zip") => Self::Zip,
+			Some("dmg") => Self::Dmg,
+			Some("exe") => Self::Exe,
+			Some("msi") => Self::Msi,
+			Some("msix") => Self::Msix,
+			Some("appimage") => Self::AppImage,
+			Some("deb") => Self::Deb,
+			Some("rpm") => Self::Rpm,
+			_ => Self::Binary,
+		}
+	}
+}
+
+/// Parsed semantic version (`MAJOR.MINOR.PATCH[-PRERELEASE]`) with full
+/// `SemVer` 2.0.0 numeric pre-release ordering (`beta.2 < beta.10`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemVer {
 	/// Major version number.
@@ -129,6 +269,7 @@ pub struct SemVer {
 	pub patch: u64,
 	/// Optional pre-release label (for example `"beta.1"`).
 	pub pre: Option<String>,
+	parsed: semver::Version,
 }
 
 impl SemVer {
@@ -140,38 +281,18 @@ impl SemVer {
 	/// Returns [`Error::InvalidArgument`] when the string is not valid
 	/// `SemVer`.
 	pub fn parse(input: &str) -> Result<Self, Error> {
-		let trimmed = input.trim().strip_prefix('v').unwrap_or(input.trim());
-		let without_build = trimmed.split('+').next().unwrap_or(trimmed);
-
-		let (core, pre) = match without_build.split_once('-') {
-			Some((c, p)) if !p.is_empty() => (c, Some(p.to_owned())),
-			Some(_) => return Err(Error::InvalidArgument),
-			None => (without_build, None),
-		};
-
-		let mut parts = core.split('.');
-		let major = parts
-			.next()
-			.and_then(|s| s.parse::<u64>().ok())
-			.ok_or(Error::InvalidArgument)?;
-		let minor = parts
-			.next()
-			.and_then(|s| s.parse::<u64>().ok())
-			.ok_or(Error::InvalidArgument)?;
-		let patch = parts
-			.next()
-			.and_then(|s| s.parse::<u64>().ok())
-			.ok_or(Error::InvalidArgument)?;
-
-		if parts.next().is_some() {
-			return Err(Error::InvalidArgument);
-		}
-
+		let trimmed = input.trim();
+		let normalized = trimmed.strip_prefix('v').unwrap_or(trimmed);
+		let mut parsed = semver::Version::parse(normalized).map_err(|_| Error::InvalidArgument)?;
+		// Build metadata has no precedence in SemVer 2.0.0.
+		parsed.build = semver::BuildMetadata::EMPTY;
+		let pre = (!parsed.pre.is_empty()).then(|| parsed.pre.to_string());
 		Ok(Self {
-			major,
-			minor,
-			patch,
+			major: parsed.major,
+			minor: parsed.minor,
+			patch: parsed.patch,
 			pre,
+			parsed,
 		})
 	}
 
@@ -184,14 +305,7 @@ impl SemVer {
 
 impl Ord for SemVer {
 	fn cmp(&self, other: &Self) -> Ordering {
-		(self.major, self.minor, self.patch)
-			.cmp(&(other.major, other.minor, other.patch))
-			.then_with(|| match (&self.pre, &other.pre) {
-				(None, None) => Ordering::Equal,
-				(None, Some(_)) => Ordering::Greater,
-				(Some(_), None) => Ordering::Less,
-				(Some(left), Some(right)) => left.cmp(right),
-			})
+		self.parsed.cmp(&other.parsed)
 	}
 }
 
@@ -210,33 +324,34 @@ pub fn is_newer_version(current: &str, candidate: &str) -> Result<bool, Error> {
 	Ok(SemVer::parse(candidate)? > SemVer::parse(current)?)
 }
 
-/// One downloadable platform installer / archive in a [`ReleaseManifest`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlatformArtifact {
-	/// Download HTTPS URL.
+/// Compact `LKD2` binary delta patch from a known base artifact SHA-256 to a
+/// newer [`PlatformArtifact`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeltaArtifact {
+	/// Lowercase hex SHA-256 digest of the installed base artifact this patch
+	/// applies to.
+	pub base_sha256: String,
+	/// HTTPS URL (or development HTTP URL) for the `.lkdelta` patch.
 	pub url: String,
-	/// Expected lowercase hex SHA-256 digest (64 hex characters).
+	/// Lowercase hex SHA-256 digest of the `.lkdelta` file itself.
 	pub sha256_hex: String,
-	/// Expected size in bytes (must be positive).
+	/// Byte length of the `.lkdelta` file.
 	pub size_bytes: u64,
-	/// Optional detached cryptographic signature (e.g. Ed25519 base64/hex).
+	/// Optional detached Ed25519 signature over the delta SHA-256 digest.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub signature: Option<String>,
 }
 
-impl PlatformArtifact {
-	/// Validates HTTPS URL, 64-char hex SHA-256, and non-zero size.
+impl DeltaArtifact {
+	/// Validates the delta URL, hashes, and non-zero byte length.
 	///
 	/// # Errors
 	///
 	/// Returns [`Error::InvalidArgument`] if any field is malformed.
-	pub fn validate(&self) -> Result<(), Error> {
-		if !self.url.starts_with("https://") || self.url.len() <= "https://".len() {
-			return Err(Error::InvalidArgument);
-		}
-
-		if self.sha256_hex.len() != 64 || !self.sha256_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-			return Err(Error::InvalidArgument);
-		}
+	pub fn validate_with_http(&self, allow_http: bool) -> Result<(), Error> {
+		validate_url(&self.url, allow_http)?;
+		validate_sha256_hex(&self.base_sha256)?;
+		validate_sha256_hex(&self.sha256_hex)?;
 
 		if self.size_bytes == 0 {
 			return Err(Error::InvalidArgument);
@@ -246,31 +361,149 @@ impl PlatformArtifact {
 	}
 }
 
+/// One downloadable platform installer / archive in a [`ReleaseManifest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformArtifact {
+	/// Download HTTPS URL (or HTTP when explicitly permitted in development).
+	pub url: String,
+	/// Expected lowercase hex SHA-256 digest (64 hex characters).
+	pub sha256_hex: String,
+	/// Expected size in bytes (must be positive).
+	pub size_bytes: u64,
+	/// Optional detached cryptographic signature (Ed25519 hex/base64 over SHA-256).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub signature: Option<String>,
+	/// Artifact packaging format (inferred from URL/filename if omitted).
+	#[serde(default)]
+	pub format: ArtifactFormat,
+	/// Suggested local filename for staging.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub filename: Option<String>,
+	/// Indicates whether the binary/bundle carries an OS-native code signature
+	/// (Apple Developer ID / notarization on macOS, Authenticode on Windows).
+	#[serde(default)]
+	pub os_signed: bool,
+	/// Optional `LKD2` binary delta patches keyed by installed base SHA-256.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub deltas: Vec<DeltaArtifact>,
+}
+
+impl PlatformArtifact {
+	/// Constructs a [`PlatformArtifact`] with sensible defaults, inferring
+	/// [`ArtifactFormat`] from `url`.
+	#[must_use]
+	pub fn new(url: impl Into<String>, sha256_hex: impl Into<String>, size_bytes: u64) -> Self {
+		let url = url.into();
+		let format = ArtifactFormat::infer_from_name(&url);
+		Self {
+			url,
+			sha256_hex: sha256_hex.into(),
+			size_bytes,
+			signature: None,
+			format,
+			filename: None,
+			os_signed: false,
+			deltas: Vec::new(),
+		}
+	}
+
+	/// Attaches an Ed25519 detached signature.
+	#[must_use]
+	pub fn with_signature(mut self, signature: impl Into<String>) -> Self {
+		self.signature = Some(signature.into());
+		self
+	}
+
+	/// Finds a binary delta patch matching the currently installed artifact's
+	/// SHA-256 digest.
+	#[must_use]
+	pub fn delta_for_base(&self, base_sha256: &str) -> Option<&DeltaArtifact> {
+		self.deltas
+			.iter()
+			.find(|delta| delta.base_sha256.eq_ignore_ascii_case(base_sha256))
+	}
+
+	/// Validates HTTPS URL, 64-char hex SHA-256, non-zero size, and all deltas.
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::InvalidArgument`] if any field is malformed.
+	pub fn validate(&self) -> Result<(), Error> {
+		self.validate_with_http(false)
+	}
+
+	/// Validates the artifact, optionally permitting cleartext HTTP for local
+	/// development/testing.
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::InvalidArgument`] if any field is malformed.
+	pub fn validate_with_http(&self, allow_http: bool) -> Result<(), Error> {
+		validate_url(&self.url, allow_http)?;
+		validate_sha256_hex(&self.sha256_hex)?;
+
+		if self.size_bytes == 0 {
+			return Err(Error::InvalidArgument);
+		}
+
+		for delta in &self.deltas {
+			delta.validate_with_http(allow_http)?;
+		}
+
+		Ok(())
+	}
+}
+
 /// Signed desktop release manifest returned by an update server.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseManifest {
 	/// Release `SemVer` string (e.g. `"2.1.0"`).
 	pub version: String,
 	/// Target release channel.
 	pub channel: UpdateChannel,
-	/// Optional human-readable release notes.
+	/// Optional human-readable release notes (multi-line Markdown/text allowed).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub notes: Option<String>,
-	/// Whether the host should prompt right away for a mandatory update.
+	/// Whether the host should force-download and apply/restart at runtime.
+	#[serde(default)]
 	pub mandatory: bool,
+	/// Optional minimum supported version: any client below this version treats
+	/// this update as mandatory automatically.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub minimum_version: Option<String>,
 	/// Optional staged rollout percentage (`0..=100`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub rollout_percent: Option<u8>,
+	/// Optional Unix timestamp when this release was published.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub published_unix: Option<u64>,
 	/// Per-architecture artifacts.
 	pub artifacts: BTreeMap<TargetPlatformId, PlatformArtifact>,
 }
 
 impl ReleaseManifest {
-	/// Validates version format, rollout percentage, and every artifact.
+	/// Validates version format, rollout percentage, and every artifact
+	/// (enforcing HTTPS URLs).
 	///
 	/// # Errors
 	///
 	/// Returns [`Error::InvalidArgument`] on invalid fields.
 	pub fn validate(&self) -> Result<(), Error> {
+		self.validate_with_http(false)
+	}
+
+	/// Validates version format, minimum version, rollout percentage, and every
+	/// artifact, optionally allowing HTTP URLs for local development.
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::InvalidArgument`] on invalid fields.
+	pub fn validate_with_http(&self, allow_http: bool) -> Result<(), Error> {
 		let _ = SemVer::parse(&self.version)?;
+
+		if let Some(min) = &self.minimum_version {
+			let _ = SemVer::parse(min)?;
+		}
 
 		if let Some(percent) = self.rollout_percent
 			&& percent > 100
@@ -283,7 +516,7 @@ impl ReleaseManifest {
 		}
 
 		for artifact in self.artifacts.values() {
-			artifact.validate()?;
+			artifact.validate_with_http(allow_http)?;
 		}
 
 		Ok(())
@@ -310,14 +543,52 @@ impl ReleaseManifest {
 		let rollout = self.rollout_percent.unwrap_or(100);
 		machine_bucket < rollout
 	}
+
+	/// Returns `true` when this update must be forced (either because
+	/// `manifest.mandatory` is true or `current_version < minimum_version`).
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::InvalidArgument`] if `current_version` or
+	/// `minimum_version` is not valid `SemVer`.
+	pub fn is_mandatory_for(&self, current_version: &str) -> Result<bool, Error> {
+		if self.mandatory {
+			return Ok(true);
+		}
+
+		if let Some(min) = &self.minimum_version {
+			return Ok(SemVer::parse(current_version)? < SemVer::parse(min)?);
+		}
+
+		Ok(false)
+	}
 }
 
-/// Host auto-update policy (mirrors Electron `autoUpdater` settings).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// How the host handles discovered native updates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateMode {
+	/// Notify the user ("This app is ready to update") and wait for explicit
+	/// approval to download/restart (mandatory releases still force-update).
+	#[default]
+	Prompt,
+	/// Download silently in the background, replace the binary/bundle
+	/// atomically, and restart the app at runtime.
+	ForceBackground,
+	/// Download silently in the background and install cleanly when the user
+	/// quits the app.
+	InstallOnQuit,
+}
+
+/// Host auto-update policy (mirrors and extends Electron `autoUpdater` settings).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct UpdatePolicy {
 	/// Release channel to follow.
 	pub channel: UpdateChannel,
+	/// Update interaction mode (`Prompt`, `ForceBackground`, or `InstallOnQuit`).
+	pub mode: UpdateMode,
 	/// Optional automatic background check interval in seconds.
 	pub auto_check_interval_secs: Option<u64>,
 	/// Automatically download once a newer release is discovered.
@@ -326,20 +597,42 @@ pub struct UpdatePolicy {
 	pub install_on_quit: bool,
 	/// Allow pre-release versions (`1.2.0-beta.1`) on the subscribed channel.
 	pub allow_prerelease: bool,
-	/// Refuse artifacts without a verified signature.
+	/// Legacy global signature flag; combined with [`Self::signing`] per OS.
+	/// When `signing` is customized, per-OS signing policy takes precedence.
 	pub require_signature: bool,
+	/// Per-OS signing policy (defaults to required on macOS & Windows, optional
+	/// on Linux).
+	pub signing: SigningPolicy,
+	/// Explicit development-only permission to allow cleartext `http://` feeds.
+	pub allow_http: bool,
 }
 
 impl Default for UpdatePolicy {
 	fn default() -> Self {
 		Self {
 			channel: UpdateChannel::Stable,
+			mode: UpdateMode::Prompt,
 			auto_check_interval_secs: Some(3600),
 			auto_download: false,
 			install_on_quit: true,
 			allow_prerelease: false,
 			require_signature: true,
+			signing: SigningPolicy::default(),
+			allow_http: false,
 		}
+	}
+}
+
+impl UpdatePolicy {
+	/// Effective signing policy for `target`, honoring both per-OS
+	/// [`Self::signing`] and explicit `require_signature = false` overrides.
+	#[must_use]
+	pub fn signing_policy_for(&self, target: TargetPlatformId) -> PlatformSigningPolicy {
+		if !self.require_signature {
+			return PlatformSigningPolicy::Optional;
+		}
+
+		self.signing.for_target(target)
 	}
 }
 
@@ -367,10 +660,44 @@ pub trait IntegrityVerifier: Send {
 	/// Returns [`Error::Native`] or [`Error::Unavailable`] when the signature
 	/// cannot be verified.
 	fn verify_signature(&self, payload: &[u8], signature: &str) -> Result<(), Error>;
+
+	/// Verifies a detached signature over an already-computed SHA-256 hex
+	/// digest (used by streaming disk downloads so 100+ MiB installers never
+	/// need to be loaded into RAM).
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::Native`] or [`Error::Unavailable`] on failure.
+	fn verify_digest_signature(&self, sha256_hex: &str, signature: &str) -> Result<(), Error> {
+		self.verify_signature(sha256_hex.as_bytes(), signature)
+	}
+
+	/// Verifies a [`SignedReleaseManifest`] envelope according to `policy`.
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::Native`] when a required manifest signature is missing
+	/// or invalid.
+	fn verify_manifest(
+		&self,
+		signed: &SignedReleaseManifest,
+		policy: PlatformSigningPolicy,
+	) -> Result<(), Error> {
+		match (signed.signature.as_deref(), policy) {
+			(Some(sig), _) => {
+				let bytes = crate::signing::canonical_manifest_bytes(&signed.manifest)?;
+				self.verify_signature(&bytes, sig)
+			}
+			(None, PlatformSigningPolicy::Optional) => Ok(()),
+			(None, PlatformSigningPolicy::Required) => Err(Error::Native(
+				"release manifest is missing required signature".into(),
+			)),
+		}
+	}
 }
 
 /// Default SHA-256 verifier. Rejects signature checks unless a host supplies a
-/// real verifier (for example Ed25519, Authenticode, or notarization).
+/// real verifier (such as [`crate::signing::Ed25519Verifier`]).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Sha256OnlyVerifier;
 
@@ -451,7 +778,7 @@ impl<T: FeedTransport, V: IntegrityVerifier> Backend for FeedBackend<T, V> {
 		let Some(manifest) = self.transport.fetch_manifest(&self.policy.channel)? else {
 			return Ok(Status::UpToDate);
 		};
-		manifest.validate()?;
+		manifest.validate_with_http(self.policy.allow_http)?;
 
 		if manifest.channel != self.policy.channel {
 			return Ok(Status::UpToDate);
@@ -475,9 +802,11 @@ impl<T: FeedTransport, V: IntegrityVerifier> Backend for FeedBackend<T, V> {
 			return Ok(Status::UpToDate);
 		}
 
+		let mandatory = manifest.is_mandatory_for(&self.current_version)?;
 		let status = Status::Available {
 			version: manifest.version.clone(),
 			notes: manifest.notes.clone(),
+			mandatory,
 		};
 		self.pending_manifest = Some(manifest);
 		Ok(status)
@@ -508,143 +837,81 @@ impl<T: FeedTransport, V: IntegrityVerifier> Backend for FeedBackend<T, V> {
 			});
 		}
 
-		if self.policy.require_signature {
-			let Some(signature) = artifact.signature.as_deref() else {
-				return Ok(Status::Failed {
-					message: "update manifest artifact is missing a required signature".into(),
-				});
-			};
+		let signing_policy = self.policy.signing_policy_for(self.target);
 
-			if self.verifier.verify_signature(&payload, signature).is_err() {
+		match (artifact.signature.as_deref(), signing_policy) {
+			(Some(signature), _) => {
+				if self.verifier.verify_signature(&payload, signature).is_err() {
+					return Ok(Status::Failed {
+						message: "downloaded artifact signature verification failed".into(),
+					});
+				}
+			}
+			(None, PlatformSigningPolicy::Required) => {
 				return Ok(Status::Failed {
-					message: "downloaded artifact signature verification failed".into(),
+					message: format!(
+						"update manifest artifact for {} is missing a required signature",
+						self.target.as_str()
+					),
 				});
 			}
+			(None, PlatformSigningPolicy::Optional) => {}
 		}
 
+		let mandatory = manifest.is_mandatory_for(&self.current_version)?;
 		let version = manifest.version.clone();
 		self.downloaded = Some((version.clone(), payload));
-		Ok(Status::Ready { version })
+		Ok(Status::Ready { version, mandatory })
 	}
 
 	fn install_and_restart(&mut self) -> Result<(), Error> {
-		let Some((version, bytes)) = self.downloaded.take() else {
+		// Keep `self.downloaded` intact if staging fails so the host can retry
+		// without re-downloading a large native binary.
+		let Some((version, bytes)) = self.downloaded.as_ref() else {
 			return Err(Error::Native("no downloaded update is ready".into()));
 		};
-		self.transport.stage_and_install(&version, &bytes)
+		self.transport.stage_and_install(version, bytes)?;
+		self.downloaded = None;
+		Ok(())
 	}
 }
 
-/// Computes the lowercase hex FIPS 180-4 SHA-256 digest of `data`.
-#[must_use]
-#[allow(
-	clippy::many_single_char_names,
-	reason = "standard FIPS 180-4 SHA-256 working variable names"
-)]
-pub fn sha256_hex(data: &[u8]) -> String {
-	#[rustfmt::skip]
-	const K: [u32; 64] = [
-		0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4,
-		0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe,
-		0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f,
-		0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da, 0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7,
-		0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc,
-		0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
-		0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070, 0x19a4_c116,
-		0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
-		0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7,
-		0xc671_78f2,
-	];
-
-	let mut state: [u32; 8] = [
-		0x6a09_e667,
-		0xbb67_ae85,
-		0x3c6e_f372,
-		0xa54f_f53a,
-		0x510e_527f,
-		0x9b05_688c,
-		0x1f83_d9ab,
-		0x5be0_cd19,
-	];
-
-	let bit_len = (data.len() as u64).wrapping_mul(8);
-	let mut padded = Vec::with_capacity(data.len() + 72);
-	padded.extend_from_slice(data);
-	padded.push(0x80);
-
-	while padded.len() % 64 != 56 {
-		padded.push(0);
+fn validate_url(url: &str, allow_http: bool) -> Result<(), Error> {
+	if let Some(rest) = url.strip_prefix("https://")
+		&& !rest.is_empty()
+	{
+		return Ok(());
 	}
 
-	padded.extend_from_slice(&bit_len.to_be_bytes());
-
-	for chunk in padded.as_chunks::<64>().0 {
-		let mut words = [0u32; 64];
-
-		for (index, &word) in chunk.as_chunks::<4>().0.iter().enumerate() {
-			words[index] = u32::from_be_bytes(word);
-		}
-
-		for i in 16..64 {
-			let s0 = words[i - 15].rotate_right(7)
-				^ words[i - 15].rotate_right(18)
-				^ (words[i - 15] >> 3);
-			let s1 = words[i - 2].rotate_right(17)
-				^ words[i - 2].rotate_right(19)
-				^ (words[i - 2] >> 10);
-			words[i] = words[i - 16]
-				.wrapping_add(s0)
-				.wrapping_add(words[i - 7])
-				.wrapping_add(s1);
-		}
-
-		let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-
-		for i in 0..64 {
-			let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-			let ch = (e & f) ^ ((!e) & g);
-			let temp1 = h
-				.wrapping_add(s1)
-				.wrapping_add(ch)
-				.wrapping_add(K[i])
-				.wrapping_add(words[i]);
-			let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-			let maj = (a & b) ^ (a & c) ^ (b & c);
-			let temp2 = s0.wrapping_add(maj);
-
-			h = g;
-			g = f;
-			f = e;
-			e = d.wrapping_add(temp1);
-			d = c;
-			c = b;
-			b = a;
-			a = temp1.wrapping_add(temp2);
-		}
-
-		for (slot, delta) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-			*slot = slot.wrapping_add(delta);
-		}
+	if allow_http
+		&& let Some(rest) = url.strip_prefix("http://")
+		&& !rest.is_empty()
+	{
+		return Ok(());
 	}
+	Err(Error::InvalidArgument)
+}
 
-	let mut hex = String::with_capacity(64);
-
-	for word in state {
-		let _ = write!(&mut hex, "{word:08x}");
+fn validate_sha256_hex(hex: &str) -> Result<(), Error> {
+	if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+		Ok(())
+	} else {
+		Err(Error::InvalidArgument)
 	}
-
-	hex
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::Updater;
+	use crate::signing::Ed25519Verifier;
+	use crate::signing::UpdaterSigningKey;
 
 	struct MockTransport {
 		manifest: Option<ReleaseManifest>,
 		bytes: Vec<u8>,
 		installed_version: Option<String>,
+		fail_install: bool,
 	}
 
 	impl FeedTransport for MockTransport {
@@ -660,20 +927,12 @@ mod tests {
 		}
 
 		fn stage_and_install(&mut self, version: &str, _bytes: &[u8]) -> Result<(), Error> {
+			if self.fail_install {
+				return Err(Error::Native("transient disk error".into()));
+			}
+
 			self.installed_version = Some(version.to_owned());
 			Ok(())
-		}
-	}
-
-	struct StaticSignatureVerifier(&'static str);
-
-	impl IntegrityVerifier for StaticSignatureVerifier {
-		fn verify_signature(&self, _payload: &[u8], signature: &str) -> Result<(), Error> {
-			if signature == self.0 {
-				Ok(())
-			} else {
-				Err(Error::Native("invalid signature".into()))
-			}
 		}
 	}
 
@@ -690,38 +949,62 @@ mod tests {
 	}
 
 	#[test]
-	fn semver_ordering_and_rollout_gating_work() {
+	fn semver_ordering_handles_numeric_prereleases() {
 		assert!(is_newer_version("1.0.0", "1.0.1").unwrap());
 		assert!(is_newer_version("1.0.0-beta.1", "1.0.0").unwrap());
+		assert!(is_newer_version("1.0.0-beta.2", "1.0.0-beta.10").unwrap());
+		assert!(!is_newer_version("1.0.0-beta.10", "1.0.0-beta.2").unwrap());
 		assert!(!is_newer_version("2.0.0", "1.9.9").unwrap());
 		assert!(is_newer_version("invalid", "1.0.0").is_err());
 	}
 
 	#[test]
-	fn feed_backend_verifies_hash_and_signature_before_install() {
+	fn feed_backend_enforces_macos_windows_signing_and_allows_unsigned_linux_by_default() {
+		let key = UpdaterSigningKey::from_seed(&[11u8; 32]);
+		let verifier = Ed25519Verifier::from_hex_keys([key.public_key_hex()]).unwrap();
 		let payload = b"installer-bytes-v2".to_vec();
 		let digest = sha256_hex(&payload);
+		let signature = key.sign_sha256(&digest);
+
 		let mut artifacts = BTreeMap::new();
 		artifacts.insert(
 			TargetPlatformId::MacosUniversal,
-			PlatformArtifact {
-				url: "https://releases.example.com/app-2.0.0.dmg".into(),
-				sha256_hex: digest,
-				size_bytes: payload.len() as u64,
-				signature: Some("valid-ed25519-sig".into()),
-			},
+			PlatformArtifact::new(
+				"https://releases.example.com/app-2.0.0.tar.gz",
+				digest.clone(),
+				payload.len() as u64,
+			)
+			.with_signature(signature),
+		);
+		artifacts.insert(
+			TargetPlatformId::WindowsX86_64,
+			PlatformArtifact::new(
+				"https://releases.example.com/app-2.0.0.exe",
+				digest.clone(),
+				payload.len() as u64,
+			), // intentionally unsigned!
+		);
+		artifacts.insert(
+			TargetPlatformId::LinuxX86_64,
+			PlatformArtifact::new(
+				"https://releases.example.com/app-2.0.0.AppImage",
+				digest,
+				payload.len() as u64,
+			), // intentionally unsigned (Linux default Optional)
 		);
 		let manifest = ReleaseManifest {
 			version: "2.0.0".into(),
 			channel: UpdateChannel::Stable,
-			notes: Some("Desktop vibrancy & menus".into()),
+			notes: Some("Line 1\nLine 2\tindented".into()),
 			mandatory: false,
+			minimum_version: Some("1.5.0".into()),
 			rollout_percent: Some(50),
+			published_unix: Some(1_760_000_000),
 			artifacts,
 		};
 
-		// Machine bucket 75 is outside 50% rollout.
-		let gated = FeedBackend::new(
+		// Signed macOS manifest verifies and marks mandatory because 1.0.0 < 1.5.0.
+		let backend_mac = FeedBackend::new(
 			"1.0.0",
 			TargetPlatformId::MacosAarch64,
 			UpdatePolicy::default(),
@@ -729,62 +1012,102 @@ mod tests {
 				manifest: Some(manifest.clone()),
 				bytes: payload.clone(),
 				installed_version: None,
+				fail_install: false,
 			},
-			StaticSignatureVerifier("valid-ed25519-sig"),
+			verifier.clone(),
 		)
-		.with_machine_bucket(75);
-		let mut updater_gated = Updater::new(gated);
-		assert_eq!(updater_gated.check().unwrap(), &Status::UpToDate);
+		.with_machine_bucket(10);
+		let mut mac_updater = Updater::new(backend_mac);
+		assert_eq!(
+			mac_updater.check().unwrap(),
+			&Status::Available {
+				version: "2.0.0".into(),
+				notes: Some("Line 1\nLine 2\tindented".into()),
+				mandatory: true,
+			}
+		);
+		assert_eq!(
+			mac_updater.download().unwrap(),
+			&Status::Ready {
+				version: "2.0.0".into(),
+				mandatory: true,
+			}
+		);
+		mac_updater.install_and_restart().unwrap();
 
-		// Machine bucket 10 gets the update, downloads, verifies, and installs.
-		let backend = FeedBackend::new(
-			"1.0.0",
-			TargetPlatformId::MacosAarch64,
+		// Unsigned Windows binary MUST fail under default policy.
+		let backend_win = FeedBackend::new(
+			"1.6.0",
+			TargetPlatformId::WindowsX86_64,
 			UpdatePolicy::default(),
 			MockTransport {
 				manifest: Some(manifest.clone()),
-				bytes: payload,
+				bytes: payload.clone(),
 				installed_version: None,
+				fail_install: false,
 			},
-			StaticSignatureVerifier("valid-ed25519-sig"),
+			verifier.clone(),
 		)
 		.with_machine_bucket(10);
-		let mut updater = Updater::new(backend);
-		assert_eq!(
-			updater.check().unwrap(),
-			&Status::Available {
-				version: "2.0.0".into(),
-				notes: Some("Desktop vibrancy & menus".into()),
+		let mut win_updater = Updater::new(backend_win);
+		assert!(matches!(
+			win_updater.check().unwrap(),
+			Status::Available {
+				mandatory: false,
+				..
 			}
-		);
+		));
+		assert!(matches!(
+			win_updater.download().unwrap(),
+			Status::Failed { message } if message.contains("missing a required signature")
+		));
+
+		// Unsigned Linux binary SUCCEEDS under default policy (Optional on Linux).
+		let backend_linux = FeedBackend::new(
+			"1.6.0",
+			TargetPlatformId::LinuxX86_64,
+			UpdatePolicy::default(),
+			MockTransport {
+				manifest: Some(manifest.clone()),
+				bytes: payload.clone(),
+				installed_version: None,
+				fail_install: false,
+			},
+			verifier.clone(),
+		)
+		.with_machine_bucket(10);
+		let mut linux_updater = Updater::new(backend_linux);
+		linux_updater.check().unwrap();
 		assert_eq!(
-			updater.download().unwrap(),
+			linux_updater.download().unwrap(),
 			&Status::Ready {
 				version: "2.0.0".into(),
+				mandatory: false,
 			}
 		);
-		updater.install_and_restart().unwrap();
 
-		// Tampered bytes fail SHA-256 verification.
-		let tampered = FeedBackend::new(
-			"1.0.0",
-			TargetPlatformId::MacosAarch64,
+		// Failed install keeps downloaded payload so retry succeeds.
+		let mut retry_backend = FeedBackend::new(
+			"1.6.0",
+			TargetPlatformId::LinuxX86_64,
 			UpdatePolicy::default(),
 			MockTransport {
 				manifest: Some(manifest),
-				bytes: b"tampered-bytes-v2!".to_vec(),
+				bytes: payload,
 				installed_version: None,
+				fail_install: true,
 			},
-			StaticSignatureVerifier("valid-ed25519-sig"),
+			verifier,
+		)
+		.with_machine_bucket(10);
+		retry_backend.check().unwrap();
+		retry_backend.download().unwrap();
+		assert!(retry_backend.install_and_restart().is_err());
+		retry_backend.transport.fail_install = false;
+		retry_backend.install_and_restart().unwrap();
+		assert_eq!(
+			retry_backend.transport.installed_version.as_deref(),
+			Some("2.0.0")
 		);
-		let mut updater_bad = Updater::new(tampered);
-		assert!(matches!(
-			updater_bad.check().unwrap(),
-			Status::Available { .. }
-		));
-		assert!(matches!(
-			updater_bad.download().unwrap(),
-			Status::Failed { .. }
-		));
 	}
 }

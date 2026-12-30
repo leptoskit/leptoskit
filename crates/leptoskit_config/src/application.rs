@@ -18,6 +18,7 @@ use crate::PluginSpec;
 use crate::RenderMode;
 use crate::RouterConfig;
 use crate::ServeConfig;
+use crate::UpdaterConfig;
 use crate::infra::InfraConfig;
 
 /// Files copied for one frontend. Inputs never change the Cargo project root.
@@ -89,9 +90,13 @@ pub struct TargetConfig {
 	/// Native configuration for this destination.
 	pub native: Option<NativeConfig>,
 	/// Replaces the entire application code push policy. Enabling it requires
-	/// an internal iOS or Android track, or a direct Android track.
+	/// an internal iOS, Android, macOS, Linux, or Windows track, or a direct
+	/// Android, macOS, Linux, or Windows track.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub codepush: Option<CodePushConfig>,
+	/// Replaces the native desktop auto-updater configuration for this target.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub updater: Option<UpdaterConfig>,
 	/// Listener settings for this destination.
 	pub serve: Option<ServeConfig>,
 	/// Database used by this target, independent of other targets.
@@ -277,11 +282,13 @@ impl LeptoskitConfig {
 		config.targets.clear();
 		config.app.default_target = None;
 		config.selected_target = Some(name.into());
+
 		if let Some(flavor) = &mut config.selected_flavor
 			&& let Some(target_base) = self.target_base_package_ids.get(name)
 		{
 			flavor.base_package_id.clone_from(target_base);
 		}
+
 		config.app.default_platform = target.platform;
 		config.app.platforms = vec![target.platform];
 		config.publish = self.publish.for_platform(target.platform);
@@ -331,16 +338,32 @@ impl LeptoskitConfig {
 
 			match (target.platform, distribution) {
 				(_, None) if !policy.enabled => {}
-				(Platform::Ios | Platform::Android, Some("internal"))
-				| (Platform::Android, Some("direct")) => {}
+				(
+					Platform::Ios
+					| Platform::Android
+					| Platform::Macos
+					| Platform::Linux
+					| Platform::Windows,
+					Some("internal"),
+				)
+				| (
+					Platform::Android | Platform::Macos | Platform::Linux | Platform::Windows,
+					Some("direct"),
+				) => {}
 				_ => {
 					return Err(invalid(format!(
-						"targets.{name}.codepush needs a native_track with distribution internal for iOS or Android, or direct for Android"
+						"targets.{name}.codepush needs a native_track with distribution internal \
+						 for iOS, Android, macOS, Linux, or Windows, or direct for Android, macOS, \
+						 Linux, or Windows"
 					)));
 				}
 			}
 
 			config.codepush.clone_from(policy);
+		}
+
+		if let Some(updater) = &target.updater {
+			config.updater.clone_from(updater);
 		}
 
 		if config.native.package_id.is_empty() {
@@ -496,6 +519,7 @@ mod tests {
 		let internal = config.resolve_target(Some("test")).unwrap();
 		assert!(internal.codepush.enabled);
 		assert_eq!(internal.codepush.server, "https://internal.invalid");
+
 		assert_eq!(internal.codepush.public_keys, ["a".repeat(64)]);
 		assert_eq!(internal.codepush.channel, "production");
 		assert!(!internal.codepush.allow_http && !internal.codepush.mandatory);
@@ -527,23 +551,59 @@ mod tests {
 			.next()
 			.unwrap();
 		assert!(parse(no_track).is_err());
+
 		for distribution in ["app-store", "google-play", "direct", "Internal", ""] {
 			assert!(parse(&MOBILE.replace("\"internal\"", &format!("{distribution:?}"))).is_err());
 		}
+
 		let mut config = parse(MOBILE).unwrap();
+
+		// Desktop platforms support both internal and direct CodePush tracks.
 		config.targets.get_mut("test").unwrap().platform = Platform::Macos;
-		assert!(config.validate().is_err());
-		config.targets.get_mut("test").unwrap().platform = Platform::Android;
 		assert!(config.validate().is_ok());
-		let policy = config
+		config
 			.targets
 			.get_mut("test")
 			.unwrap()
 			.codepush
 			.as_mut()
-			.unwrap();
-		policy.native_track.as_mut().unwrap().distribution = "direct".into();
+			.unwrap()
+			.native_track
+			.as_mut()
+			.unwrap()
+			.distribution = "direct".into();
 		assert!(config.validate().is_ok());
+		// Non-native targets (like web) still cannot opt into CodePush tracks.
+		config.app.platforms.push(Platform::Web);
+		config.targets.get_mut("test").unwrap().platform = Platform::Web;
+		assert!(config.validate().is_err());
+		config.targets.get_mut("test").unwrap().platform = Platform::Android;
+		assert!(config.validate().is_ok());
+		config
+			.targets
+			.get_mut("test")
+			.unwrap()
+			.codepush
+			.as_mut()
+			.unwrap()
+			.native_track
+			.as_mut()
+			.unwrap()
+			.distribution = "internal".into();
+		assert!(config.validate().is_ok());
+		config
+			.targets
+			.get_mut("test")
+			.unwrap()
+			.codepush
+			.as_mut()
+			.unwrap()
+			.native_track
+			.as_mut()
+			.unwrap()
+			.distribution = "direct".into();
+		assert!(config.validate().is_ok());
+
 		for missing in ["server =", "public_keys ="] {
 			let incomplete = MOBILE
 				.lines()
