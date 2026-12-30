@@ -6,6 +6,8 @@
 //! its own file. Asking for exactly those also keeps Fontconfig from
 //! thickening or slanting it.
 
+use std::cell::Cell;
+use std::ffi::CStr;
 use std::ffi::CString;
 use std::ffi::c_char;
 use std::ffi::c_int;
@@ -15,6 +17,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use gtk::glib::prelude::*;
 use gtk::glib::translate::FromGlib as _;
 use gtk::glib::translate::IntoGlib as _;
 use gtk::glib::translate::from_glib_full;
@@ -28,11 +31,22 @@ const FALLBACK: &str = "Sans";
 /// file cannot be loaded.
 ///
 /// The first call adds every declared file to Fontconfig, for the process.
+/// Pango copies Fontconfig's list for each thread that draws text, the first
+/// time it does, so the first call on a thread has it read the list again.
 #[allow(unsafe_code)]
 pub(crate) fn declared(face: Face) -> Option<pango::FontDescription> {
 	static FILES: OnceLock<Vec<Option<pango::FontDescription>>> = OnceLock::new();
 
+	thread_local! {
+		static KNOWN: Cell<bool> = const { Cell::new(false) };
+	}
+
 	let files = FILES.get_or_init(add_all);
+
+	if !KNOWN.replace(true) {
+		read_list_again();
+	}
+
 	let mut font = files.get(usize::from(face.index))?.clone()?;
 	let declared = leptoskit_native::fonts::installed()?.face(face.index)?;
 
@@ -46,8 +60,8 @@ pub(crate) fn declared(face: Face) -> Option<pango::FontDescription> {
 	Some(font)
 }
 
-/// The stylesheet's words for the family, weight, and style of `font`, so a
-/// control draws the font its text was measured in.
+/// The stylesheet's words for the family, weight, width, and style of `font`,
+/// so a control draws the font its text was measured in.
 pub(crate) fn css(font: &pango::FontDescription) -> String {
 	let families = font.family().unwrap_or_default();
 	let families: Vec<_> = families
@@ -59,12 +73,50 @@ pub(crate) fn css(font: &pango::FontDescription) -> String {
 		pango::Style::Oblique => "oblique",
 		_ => "normal",
 	};
+	let width = match font.stretch() {
+		pango::Stretch::UltraCondensed => "ultra-condensed",
+		pango::Stretch::ExtraCondensed => "extra-condensed",
+		pango::Stretch::Condensed => "condensed",
+		pango::Stretch::SemiCondensed => "semi-condensed",
+		pango::Stretch::SemiExpanded => "semi-expanded",
+		pango::Stretch::Expanded => "expanded",
+		pango::Stretch::ExtraExpanded => "extra-expanded",
+		pango::Stretch::UltraExpanded => "ultra-expanded",
+		_ => "normal",
+	};
 
 	format!(
-		"font-family: {}; font-weight: {}; font-style: {slant}",
+		"font-family: {}; font-weight: {}; font-stretch: {width}; font-style: {slant}",
 		families.join(", "),
 		font.weight().into_glib()
 	)
+}
+
+/// Has this thread's Pango look at Fontconfig's list again, for text it drew
+/// before the declared files were in it.
+#[allow(unsafe_code)]
+fn read_list_again() {
+	let map = pangocairo::FontMap::default();
+	let uses_fontconfig = gtk::glib::Type::from_name("PangoFcFontMap")
+		.is_some_and(|fontconfig| map.type_().is_a(fontconfig));
+
+	if uses_fontconfig && let Some(changed) = symbol(c"pango_fc_font_map_config_changed") {
+		// SAFETY: Pango 1.38 and later export this name with this signature,
+		// and the map is of the type it takes.
+		unsafe {
+			let changed = std::mem::transmute::<*mut c_void, ConfigChanged>(changed);
+			changed(map.as_ptr());
+		}
+	}
+}
+
+/// A function of the libraries GTK has loaded.
+#[allow(unsafe_code)]
+fn symbol(name: &CStr) -> Option<*mut c_void> {
+	// SAFETY: The name is a C string, and GTK's libraries stay loaded for as
+	// long as the process runs.
+	let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+	(!symbol.is_null()).then_some(symbol)
 }
 
 /// Adds every declared file, in the order of the faces' positions.
@@ -105,6 +157,8 @@ type Query = unsafe extern "C" fn(*const c_char, c_uint, *mut c_void, *mut c_int
 /// `pango_fc_font_description_from_pattern`: the pattern, and whether to
 /// take a size from it.
 type Describe = unsafe extern "C" fn(*mut Pattern, c_int) -> *mut pango::ffi::PangoFontDescription;
+/// `pango_fc_font_map_config_changed`: the font map.
+type ConfigChanged = unsafe extern "C" fn(*mut pango::ffi::PangoFontMap);
 /// `FcPatternDestroy`.
 type Destroy = unsafe extern "C" fn(*mut Pattern);
 
@@ -124,25 +178,18 @@ impl Fontconfig {
 	/// `None` when GTK draws text with something else.
 	#[allow(unsafe_code)]
 	fn load() -> Option<Self> {
-		let find = |name: &std::ffi::CStr| {
-			// SAFETY: The name is a C string, and GTK's libraries stay loaded
-			// for as long as the process runs.
-			let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
-			(!symbol.is_null()).then_some(symbol)
-		};
-
 		// SAFETY: Fontconfig 2 and Pango 1 export these names with these
 		// signatures, and nothing else does.
 		unsafe {
 			Some(Self {
-				add_file: std::mem::transmute::<*mut c_void, AddFile>(find(
+				add_file: std::mem::transmute::<*mut c_void, AddFile>(symbol(
 					c"FcConfigAppFontAddFile",
 				)?),
-				query: std::mem::transmute::<*mut c_void, Query>(find(c"FcFreeTypeQuery")?),
-				describe: std::mem::transmute::<*mut c_void, Describe>(find(
+				query: std::mem::transmute::<*mut c_void, Query>(symbol(c"FcFreeTypeQuery")?),
+				describe: std::mem::transmute::<*mut c_void, Describe>(symbol(
 					c"pango_fc_font_description_from_pattern",
 				)?),
-				destroy: std::mem::transmute::<*mut c_void, Destroy>(find(c"FcPatternDestroy")?),
+				destroy: std::mem::transmute::<*mut c_void, Destroy>(symbol(c"FcPatternDestroy")?),
 			})
 		}
 	}
@@ -187,16 +234,22 @@ mod tests {
 	/// GTK draws buttons and fields from a stylesheet, so it has to name the
 	/// font their text was measured in.
 	#[test]
-	fn a_stylesheet_names_the_family_weight_and_style() {
+	fn a_stylesheet_names_the_family_weight_width_and_style() {
 		let css = |font| super::css(&pango::FontDescription::from_string(font));
 
 		assert_eq!(
 			css("Skribble Gentle,Sans Bold Italic"),
-			"font-family: \"Skribble Gentle\", \"Sans\"; font-weight: 700; font-style: italic"
+			"font-family: \"Skribble Gentle\", \"Sans\"; font-weight: 700; font-stretch: normal; \
+			 font-style: italic"
+		);
+		assert_eq!(
+			css("Sans Semi-Condensed"),
+			"font-family: \"Sans\"; font-weight: 400; font-stretch: semi-condensed; \
+			 font-style: normal"
 		);
 		assert_eq!(
 			css("Sans"),
-			"font-family: \"Sans\"; font-weight: 400; font-style: normal"
+			"font-family: \"Sans\"; font-weight: 400; font-stretch: normal; font-style: normal"
 		);
 	}
 }
