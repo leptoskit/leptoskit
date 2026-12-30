@@ -47,6 +47,21 @@ pub fn hash_bytes(data: &[u8]) -> String {
 	hex::encode(digest)
 }
 
+/// The SHA-256 of everything `reader` gives, hex encoded, without holding it
+/// all in memory. It blocks while it reads.
+pub fn hash_reader(mut reader: impl Read) -> std::io::Result<String> {
+	let mut hasher = Sha256::new();
+	let mut buffer = vec![0_u8; 64 * 1024];
+
+	loop {
+		let read = reader.read(&mut buffer)?;
+		if read == 0 {
+			return Ok(hex::encode(hasher.finalize()));
+		}
+		hasher.update(&buffer[..read]);
+	}
+}
+
 /// One file in a bundle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BundleFile {

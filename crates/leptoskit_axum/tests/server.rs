@@ -672,3 +672,195 @@ fn parse_h2_settings(
 		}
 	}
 }
+
+/// Hours at which a build was made.
+const EARLIER: u64 = 9;
+const MORNING: u64 = 10;
+const LATER: u64 = 11;
+
+/// Writes a file as a build at `hour` o'clock would have left it.
+fn write_built_at(path: &std::path::Path, contents: &str, hour: u64) {
+	std::fs::write(path, contents).expect("write");
+	std::fs::File::options()
+		.write(true)
+		.open(path)
+		.expect("open")
+		.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + hour * 3600))
+		.expect("date");
+}
+
+async fn ask(
+	router: &axum::Router,
+	method: &str,
+	path: &str,
+	headers: &[(&str, &str)],
+) -> axum::response::Response {
+	let mut request = Request::builder().method(method).uri(path);
+
+	for (name, value) in headers {
+		request = request.header(*name, *value);
+	}
+
+	router
+		.clone()
+		.oneshot(request.body(Body::empty()).expect("request"))
+		.await
+		.expect("response")
+}
+
+/// A rollback puts older files in place of newer ones. A browser that has the
+/// newer ones must get the older, whether it remembers a tag or, from a server
+/// before there were tags, only a date.
+#[tokio::test]
+async fn a_file_that_is_older_than_the_browsers_copy_is_sent() {
+	let scratch = Scratch::new("rollback");
+	let script = scratch.path.join("app.js");
+	let router = axum::Router::new().fallback_service(static_files(&scratch.path));
+
+	write_built_at(&script, "build A", MORNING);
+	let first = ask(&router, "GET", "/app.js", &[]).await;
+	assert_eq!(first.status(), StatusCode::OK);
+	assert_eq!(header(&first, "last-modified"), None);
+	let tag_a = header(&first, "etag").expect("a tag").to_owned();
+	assert_eq!(body_text(first).await, "build A");
+
+	write_built_at(&script, "build B", EARLIER);
+	let long_after = "Fri, 01 Jan 2100 00:00:00 GMT";
+
+	for known in [
+		vec![("if-none-match", tag_a.as_str())],
+		vec![("if-modified-since", long_after)],
+		vec![
+			("if-none-match", tag_a.as_str()),
+			("if-modified-since", long_after),
+		],
+	] {
+		let rolled_back = ask(&router, "GET", "/app.js", &known).await;
+		assert_eq!(rolled_back.status(), StatusCode::OK, "{known:?}");
+		assert_ne!(header(&rolled_back, "etag"), Some(tag_a.as_str()));
+		assert_eq!(body_text(rolled_back).await, "build B", "{known:?}");
+	}
+
+	// The same contents are the same file, whenever they were built.
+	write_built_at(&script, "build A", LATER);
+	let again = ask(&router, "GET", "/app.js", &[("if-none-match", &tag_a)]).await;
+	assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+}
+
+#[tokio::test]
+async fn an_unchanged_file_is_not_sent_again() {
+	let scratch = Scratch::new("revalidate");
+	std::fs::create_dir_all(scratch.path.join("a dir")).expect("dir");
+
+	for file in ["app.js", "app.a1b2c3d4.js", "a dir/index.html"] {
+		write_built_at(&scratch.path.join(file), file, MORNING);
+	}
+
+	let router = axum::Router::new().fallback_service(static_files(&scratch.path));
+
+	for (path, cache_control) in [
+		("/app.js", "public, max-age=0, must-revalidate"),
+		("/app.a1b2c3d4.js", "public, max-age=31536000, immutable"),
+		("/a%20dir/", "public, max-age=0, must-revalidate"),
+	] {
+		let first = ask(&router, "GET", path, &[]).await;
+		let tag = header(&first, "etag").expect("a tag").to_owned();
+		let strong = tag.strip_prefix("W/").expect("a weak tag").to_owned();
+
+		for known in [
+			tag.clone(),
+			strong,
+			format!("\"other\", {tag}"),
+			"*".to_owned(),
+		] {
+			for method in ["GET", "HEAD"] {
+				let response = ask(&router, method, path, &[("if-none-match", &known)]).await;
+				assert_eq!(
+					response.status(),
+					StatusCode::NOT_MODIFIED,
+					"{path} {known}"
+				);
+				assert_eq!(header(&response, "etag"), Some(tag.as_str()));
+				assert_eq!(header(&response, "cache-control"), Some(cache_control));
+				assert_eq!(header(&response, "vary"), Some("accept-encoding"));
+				assert_eq!(body_text(response).await, "");
+			}
+		}
+
+		let head = ask(&router, "HEAD", path, &[("if-none-match", "\"other\"")]).await;
+		assert_eq!(head.status(), StatusCode::OK);
+		assert_eq!(header(&head, "etag"), Some(tag.as_str()));
+	}
+
+	let missing = ask(&router, "GET", "/missing.js", &[("if-none-match", "*")]).await;
+	assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+	let post = ask(&router, "POST", "/app.js", &[("if-none-match", "*")]).await;
+	assert_eq!(post.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+/// One weak tag stands for a file in every encoding, and changes when any of
+/// its copies does.
+#[tokio::test]
+async fn a_files_tag_covers_its_compressed_copies() {
+	let scratch = Scratch::new("encodings");
+	let plain = "plain ".repeat(100);
+	write_built_at(&scratch.path.join("app.js"), &plain, MORNING);
+	write_built_at(&scratch.path.join("app.js.br"), "br one", MORNING);
+	write_built_at(&scratch.path.join("app.js.gz"), "gz one", MORNING);
+	write_built_at(&scratch.path.join("alone.js"), &plain, MORNING);
+	let router = dev_router(&ServeOptions::new(&scratch.path, "127.0.0.1", 0));
+
+	let mut tags = std::collections::BTreeSet::new();
+
+	for (accepts, encoding) in [
+		("br", Some("br")),
+		("gzip", Some("gzip")),
+		("identity", None),
+	] {
+		let response = ask(&router, "GET", "/app.js", &[("accept-encoding", accepts)]).await;
+		assert_eq!(header(&response, "content-encoding"), encoding);
+		assert_eq!(header(&response, "vary"), Some("accept-encoding"));
+		tags.insert(header(&response, "etag").expect("a tag").to_owned());
+	}
+
+	assert_eq!(tags.len(), 1);
+	let tag = tags.pop_first().expect("a tag");
+	assert!(tag.starts_with("W/"), "{tag}");
+
+	write_built_at(&scratch.path.join("app.js.br"), "br two", EARLIER);
+	let headers = [("accept-encoding", "br"), ("if-none-match", tag.as_str())];
+	let changed = ask(&router, "GET", "/app.js", &headers).await;
+	assert_eq!(changed.status(), StatusCode::OK);
+	assert_eq!(body_text(changed).await, "br two");
+
+	// Compressed on its way out, a file keeps its tag, which is weak.
+	let alone = ask(&router, "GET", "/alone.js", &[("accept-encoding", "br")]).await;
+	assert_eq!(header(&alone, "content-encoding"), Some("br"));
+	let tag = header(&alone, "etag").expect("a tag").to_owned();
+	let headers = [("accept-encoding", "br"), ("if-none-match", tag.as_str())];
+	let again = ask(&router, "GET", "/alone.js", &headers).await;
+	assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+}
+
+#[tokio::test]
+async fn a_download_that_resumes_never_joins_two_builds() {
+	let scratch = Scratch::new("ranges");
+	write_built_at(&scratch.path.join("film.mp4"), "0123456789", MORNING);
+	let router = axum::Router::new().fallback_service(static_files(&scratch.path));
+
+	let part = ask(&router, "GET", "/film.mp4", &[("range", "bytes=2-4")]).await;
+	assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+	let tag = header(&part, "etag").expect("a tag").to_owned();
+	assert_eq!(body_text(part).await, "234");
+
+	for validator in [tag.as_str(), "\"other\"", "Fri, 01 Jan 2100 00:00:00 GMT"] {
+		let headers = [("range", "bytes=2-4"), ("if-range", validator)];
+		let whole = ask(&router, "GET", "/film.mp4", &headers).await;
+		assert_eq!(whole.status(), StatusCode::OK, "{validator}");
+		assert_eq!(body_text(whole).await, "0123456789");
+	}
+
+	let headers = [("range", "bytes=2-4"), ("if-none-match", tag.as_str())];
+	let known = ask(&router, "GET", "/film.mp4", &headers).await;
+	assert_eq!(known.status(), StatusCode::NOT_MODIFIED);
+}
