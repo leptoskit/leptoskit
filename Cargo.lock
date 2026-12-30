@@ -6147,6 +6147,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_cloud_cms"
+version = "0.5.2"
+dependencies = [
+ "axum",
+ "clap",
+ "http-body-util",
+ "leptoskit_cloud",
+ "leptoskit_cms",
+ "leptoskit_config",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "uuid",
+]
+
+[[package]]
 name = "leptoskit_cloud_notifications"
 version = "0.5.2"
 dependencies = [

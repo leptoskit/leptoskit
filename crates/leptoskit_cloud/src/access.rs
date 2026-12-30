@@ -29,6 +29,10 @@
 //! | `manage_users`            | project      |   ✓   |   ✓   |     ✓     |         |        |             | never: a person |
 //! | `manage_production_users` | project      |   ✓   |   ✓   |           |         |        |             | never: a person |
 //! | `delete_users`            | project      |   ✓   |   ✓   |           |         |        |             | never: a person |
+//! | `cms_read`                | project      |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    |             | `cms_read`+     |
+//! | `cms_draft`               | project      |   ✓   |   ✓   |     ✓     |         |        |             | `cms_draft`+    |
+//! | `cms_publish`             | project      |   ✓   |   ✓   |     ✓     |         |        |             | `cms_publish`   |
+//! | `cms_manage`              | project      |   ✓   |   ✓   |     ✓     |         |        |             | `manage`        |
 //!
 //! # One project at a time
 //!
@@ -205,7 +209,7 @@ impl ProjectRole {
 					| Permission::ManageProductionTestMcp
 					| Permission::UseProductionTestMcp
 			),
-			Self::Viewer => matches!(permission, Permission::ViewProjects),
+			Self::Viewer => matches!(permission, Permission::ViewProjects | Permission::CmsRead),
 		}
 	}
 
@@ -377,10 +381,18 @@ impl Role {
 						| TokenScope::Publish
 						| TokenScope::Users
 						| TokenScope::TestData
+						| TokenScope::CmsRead
+						| TokenScope::CmsDraft
+						| TokenScope::CmsPublish
 				)
 			}
-			Self::Billing => matches!(scope, TokenScope::Read | TokenScope::Billing),
-			Self::Viewer => matches!(scope, TokenScope::Read),
+			Self::Billing => {
+				matches!(
+					scope,
+					TokenScope::Read | TokenScope::Billing | TokenScope::CmsRead
+				)
+			}
+			Self::Viewer => matches!(scope, TokenScope::Read | TokenScope::CmsRead),
 			Self::Contributor => false,
 		}
 	}
@@ -418,11 +430,20 @@ pub enum TokenScope {
 	/// no control-plane read or write permissions outside that environment's
 	/// Test MCP.
 	TestCanary,
+	/// Read-only access to CMS content, slots, search, and schemas.
+	CmsRead,
+	/// Create and update CMS drafts, Canvist CRDT rooms, media uploads, and
+	/// signed preview links without mutating live published traffic.
+	CmsDraft,
+	/// Publish, schedule, and roll back CMS entries and Content Releases
+	/// (subject to `[cms.workflow]` review gates). Grants no deploy, secret,
+	/// billing, or membership permissions.
+	CmsPublish,
 }
 
 impl TokenScope {
 	/// Every scope.
-	pub const ALL: [Self; 9] = [
+	pub const ALL: [Self; 12] = [
 		Self::Read,
 		Self::Deploy,
 		Self::Manage,
@@ -432,6 +453,9 @@ impl TokenScope {
 		Self::Users,
 		Self::TestData,
 		Self::TestCanary,
+		Self::CmsRead,
+		Self::CmsDraft,
+		Self::CmsPublish,
 	];
 
 	/// The scope as the wire spells it.
@@ -447,6 +471,9 @@ impl TokenScope {
 			Self::Users => "users",
 			Self::TestData => "test_data",
 			Self::TestCanary => "test_canary",
+			Self::CmsRead => "cms_read",
+			Self::CmsDraft => "cms_draft",
+			Self::CmsPublish => "cms_publish",
 		}
 	}
 
@@ -461,8 +488,9 @@ impl TokenScope {
 	/// creates and changes projects and environments, `admin` deletes them,
 	/// `billing` reads billing and manages Solana crypto subscriptions,
 	/// `users` reads an app's users, `test_data` and `test_canary` grant ONLY
-	/// their respective Test MCP permission (least privilege), and none grants
-	/// what only a person may do ([`Permission::requires_person`]).
+	/// their respective Test MCP permission (least privilege), `cms_*` scopes
+	/// grant strictly editorial CMS permissions, and none grants what only a
+	/// person may do ([`Permission::requires_person`]).
 	#[must_use]
 	pub const fn allows(self, permission: Permission) -> bool {
 		match permission {
@@ -471,7 +499,8 @@ impl TokenScope {
 			}
 			Permission::CreateProject
 			| Permission::ManageEnvironments
-			| Permission::ManageConfig => {
+			| Permission::ManageConfig
+			| Permission::CmsManage => {
 				matches!(self, Self::Manage)
 			}
 			Permission::DeleteProject | Permission::DeleteEnvironment => {
@@ -485,6 +514,11 @@ impl TokenScope {
 			Permission::ViewUsers => matches!(self, Self::Users),
 			Permission::UseTestMcp => matches!(self, Self::TestData),
 			Permission::UseProductionTestMcp => matches!(self, Self::TestCanary),
+			Permission::CmsRead => {
+				matches!(self, Self::CmsRead | Self::CmsDraft | Self::CmsPublish)
+			}
+			Permission::CmsDraft => matches!(self, Self::CmsDraft | Self::CmsPublish),
+			Permission::CmsPublish => matches!(self, Self::CmsPublish),
 			Permission::ManageMembers
 			| Permission::ManageOwners
 			| Permission::ManageTokens
@@ -569,11 +603,19 @@ pub enum Permission {
 	UseTestMcp,
 	/// Invoke Test & Seeding MCP tools on a `production` environment.
 	UseProductionTestMcp,
+	/// Read published CMS slots, collections, schemas, and search indices.
+	CmsRead,
+	/// Edit CMS drafts, Canvist CRDT rooms, media uploads, and signed previews.
+	CmsDraft,
+	/// Publish, schedule, and roll back CMS revisions and Content Releases.
+	CmsPublish,
+	/// Configure CMS spaces, schemas, redirects, and custom domains.
+	CmsManage,
 }
 
 impl Permission {
 	/// Every permission.
-	pub const ALL: [Self; 26] = [
+	pub const ALL: [Self; 30] = [
 		Self::ViewOrganization,
 		Self::ViewMembers,
 		Self::ViewProjects,
@@ -600,6 +642,10 @@ impl Permission {
 		Self::ManageProductionTestMcp,
 		Self::UseTestMcp,
 		Self::UseProductionTestMcp,
+		Self::CmsRead,
+		Self::CmsDraft,
+		Self::CmsPublish,
+		Self::CmsManage,
 	];
 
 	/// The permission's name, as errors and the docs spell it.
@@ -632,6 +678,10 @@ impl Permission {
 			Self::ManageProductionTestMcp => "manage_production_test_mcp",
 			Self::UseTestMcp => "use_test_mcp",
 			Self::UseProductionTestMcp => "use_production_test_mcp",
+			Self::CmsRead => "cms_read",
+			Self::CmsDraft => "cms_draft",
+			Self::CmsPublish => "cms_publish",
+			Self::CmsManage => "cms_manage",
 		}
 	}
 
@@ -685,6 +735,10 @@ impl Permission {
 				| Self::ManageProductionTestMcp
 				| Self::UseTestMcp
 				| Self::UseProductionTestMcp
+				| Self::CmsRead
+				| Self::CmsDraft
+				| Self::CmsPublish
+				| Self::CmsManage
 		)
 	}
 
@@ -1121,7 +1175,7 @@ mod tests {
 	#[test]
 	fn the_table_is_the_module_docs() {
 		// Owner, admin, developer, billing, viewer, contributor.
-		let expected: [(Permission, &str); 26] = [
+		let expected: [(Permission, &str); 30] = [
 			(Permission::ViewOrganization, "✓✓✓✓✓✓"),
 			(Permission::ViewMembers, "✓✓✓✓✓·"),
 			(Permission::ViewProjects, "✓✓✓✓✓·"),
@@ -1148,6 +1202,10 @@ mod tests {
 			(Permission::ManageProductionTestMcp, "✓✓····"),
 			(Permission::UseTestMcp, "✓✓✓···"),
 			(Permission::UseProductionTestMcp, "✓✓····"),
+			(Permission::CmsRead, "✓✓✓✓✓·"),
+			(Permission::CmsDraft, "✓✓✓···"),
+			(Permission::CmsPublish, "✓✓✓···"),
+			(Permission::CmsManage, "✓✓✓···"),
 		];
 		assert_eq!(expected.map(|(permission, _)| permission), Permission::ALL);
 
@@ -1158,6 +1216,40 @@ mod tests {
 				.collect();
 			assert_eq!(roles, marks, "{permission:?}");
 		}
+	}
+
+	#[test]
+	fn cms_scopes_are_least_privilege_and_separate_from_deploy_and_secrets() {
+		assert!(TokenScope::CmsRead.allows(Permission::CmsRead));
+		assert!(!TokenScope::CmsRead.allows(Permission::CmsDraft));
+		assert!(!TokenScope::CmsRead.allows(Permission::CmsPublish));
+
+		assert!(TokenScope::CmsDraft.allows(Permission::CmsRead));
+		assert!(TokenScope::CmsDraft.allows(Permission::CmsDraft));
+		assert!(!TokenScope::CmsDraft.allows(Permission::CmsPublish));
+
+		assert!(TokenScope::CmsPublish.allows(Permission::CmsRead));
+		assert!(TokenScope::CmsPublish.allows(Permission::CmsDraft));
+		assert!(TokenScope::CmsPublish.allows(Permission::CmsPublish));
+
+		for cms_scope in [
+			TokenScope::CmsRead,
+			TokenScope::CmsDraft,
+			TokenScope::CmsPublish,
+		] {
+			assert!(!cms_scope.allows(Permission::Deploy));
+			assert!(!cms_scope.allows(Permission::ManageConfig));
+			assert!(!cms_scope.allows(Permission::ManageEnvironments));
+			assert!(!cms_scope.allows(Permission::DeleteProject));
+			assert!(!cms_scope.allows(Permission::ViewBilling));
+			assert!(!cms_scope.allows(Permission::ViewUsers));
+			assert!(!cms_scope.allows(Permission::CmsManage));
+		}
+
+		// Non-CMS scopes cannot mutate CMS content directly.
+		assert!(!TokenScope::Deploy.allows(Permission::CmsPublish));
+		assert!(!TokenScope::Read.allows(Permission::CmsDraft));
+		assert!(TokenScope::Manage.allows(Permission::CmsManage));
 	}
 
 	#[test]
