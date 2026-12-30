@@ -44,7 +44,9 @@ tower-http = { workspace = true, features = ["compression-br", "compression-gzip
 brotli = { workspace = true }
 flate2 = { workspace = true }
 http-body-util = "0.1"
+leptoskit_lint = { workspace = true }
 semver = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 # Paused time, for the header read timeout.
 tokio = { workspace = true, features = ["test-util"] }
 
