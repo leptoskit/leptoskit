@@ -1,0 +1,30 @@
+[package]
+name = "leptoskit_cms_templates"
+version = "0.5.2"
+authors.workspace = true
+categories = ["web-programming", "template-engine"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["cms", "blog", "templates", "seo", "leptoskit"]
+license.workspace = true
+# Unpublished until crates.io placeholder reservation and trusted publishing are set up.
+publish = false
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Official LeptosKit CMS templates (blog, docs, changelog, landing, portfolio), [cms.sites] subdomain/path router, canonical SEO, Atom/JSON/RSS/llms.txt feeds, Canvist OG card rendering, and ejectable project scaffolding."
+
+[dependencies]
+leptoskit_canvist = { workspace = true }
+leptoskit_cms = { workspace = true }
+leptoskit_config = { workspace = true }
+leptoskit_native = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+leptoskit_lint = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
