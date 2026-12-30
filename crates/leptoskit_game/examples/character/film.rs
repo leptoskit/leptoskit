@@ -37,7 +37,6 @@ use crate::Cast;
 use crate::Dice;
 use crate::STEP;
 use crate::give;
-use crate::talk;
 use crate::talk::Line;
 use crate::terrain::Terrain;
 use crate::touch::Scene;
@@ -698,10 +697,8 @@ impl Film {
 
 			notice(world, &people, &watches, time);
 
-			if let Some(line) = line
-				&& let Some(character) = world.get_component_mut::<Character>(people[0])
-			{
-				line.direct(character, time);
+			if let Some(line) = line {
+				line.direct(world, people[0], time);
 			}
 
 			if let Some(scene) = self.scene {
@@ -912,20 +909,12 @@ struct Projector {
 
 impl Projector {
 	fn open(to: &Path, line: Option<&Line>) -> Result<Self, Box<dyn Error>> {
-		let mut ffmpeg = Command::new("ffmpeg");
-		ffmpeg
+		let ffmpeg = Command::new("ffmpeg")
 			.args(["-v", "error", "-y"])
 			.args(["-f", "rawvideo", "-pix_fmt", "rgba"])
 			.args(["-s", &format!("{WIDTH}x{HEIGHT}")])
-			.args(["-r", "60", "-i", "-"]);
-
-		if let Some(line) = line {
-			ffmpeg
-				.args(["-itsoffset", &talk::BEGINS.to_string(), "-i"])
-				.arg(&line.voice);
-		}
-
-		let ffmpeg = ffmpeg
+			.args(["-r", "60", "-i", "-"])
+			.args(line.map(Line::as_input).into_iter().flatten())
 			.args(["-c:v", "libx264", "-preset", "fast", "-crf", "18"])
 			.args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"])
 			.arg(to)
