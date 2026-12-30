@@ -1,0 +1,48 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Validates `cloud-platform.toml` and plans or runs `leptoskit-cloud-platform up` in strict phase order (`OpenTofu` -> bootstrap -> add-ons -> control plane & workers)
+
+Usage: up [OPTIONS]
+
+Options:
+      --config <CONFIG>
+          Path to `cloud-platform.toml`
+          
+          [default: cloud-platform.toml]
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
+
+      --json
+          Prints the documented JSON result
+
+      --out <OUT>
+          Output directory for generated manifests and `OpenTofu` files
+          
+          [default: .leptoskit/cloud-platform]
+
+      --dry-run
+          Print the validated phase plan without executing external tools
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+      --skip-tofu
+          Skip `OpenTofu` provisioning (for existing bare-metal/SSH hosts)
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+      --skip-bootstrap
+          Skip SSH node bootstrap
+
+      --skip-apply
+          Skip kubectl manifest application
+
+  -h, --help
+          Print help

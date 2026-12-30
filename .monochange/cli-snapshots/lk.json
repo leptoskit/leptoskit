@@ -662,7 +662,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Creates & links a cloud project if needed, previews cost, and ships the first deployment",
+          "summary": "Creates & links a cloud project if needed, previews cost, and ships the first deployment. Pass `--template <blog|docs|changelog|landing|portfolio>` to launch an official CMS site directly with zero Rust compile time",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -695,6 +695,36 @@
               "hidden": false,
               "global": false,
               "summary": "Region slug (defaults to `[cloud].region` or the cloud default)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--template"
+              ],
+              "canonical_name": "--template",
+              "hidden": false,
+              "global": false,
+              "summary": "Launch a pre-built official CMS template (`blog`, `docs`, `changelog`, `landing`, or `portfolio`) directly onto LeptosKit Cloud",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--domain"
+              ],
+              "canonical_name": "--domain",
+              "hidden": false,
+              "global": false,
+              "summary": "Custom domain to attach when launching a CMS template (for example `blog.example.com`)",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -739,6 +769,452 @@
                   "true",
                   "false"
                 ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cloud",
+            "self-host"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Generates and orchestrates your own self-hosted LeptosKit Cloud instance (`init` writes `cloud-platform.toml`; `up` plans or runs the rollout)",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "commands": [
+            {
+              "path": [
+                "cloud",
+                "self-host",
+                "init"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Generates an inspectable `cloud-platform.toml` for running your own LeptosKit Cloud instance (with control plane, workers, notifications, and CMS Hub guidance) plus the matching `[cloud]` app snippet",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--preset"
+                  ],
+                  "canonical_name": "--preset",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Topology preset",
+                  "value": {
+                    "kind": "enum",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "enum_values": [
+                      "single-box",
+                      "growth",
+                      "existing-ssh"
+                    ],
+                    "default": "single-box"
+                  }
+                },
+                {
+                  "names": [
+                    "--name"
+                  ],
+                  "canonical_name": "--name",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Platform resource prefix",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "my-cloud"
+                  }
+                },
+                {
+                  "names": [
+                    "--domain"
+                  ],
+                  "canonical_name": "--domain",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Public console/API domain (without scheme, for example `cloud.example.com`)",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "cloud.example.com"
+                  }
+                },
+                {
+                  "names": [
+                    "--apps-domain"
+                  ],
+                  "canonical_name": "--apps-domain",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Wildcard base domain for deployed apps (for example `apps.example.com`)",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "apps.example.com"
+                  }
+                },
+                {
+                  "names": [
+                    "--region"
+                  ],
+                  "canonical_name": "--region",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Primary region slug",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "eu"
+                  }
+                },
+                {
+                  "names": [
+                    "--admin-cidr"
+                  ],
+                  "canonical_name": "--admin-cidr",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Administrator CIDR allowed to reach the cluster API & SSH",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "192.0.2.0/24"
+                  }
+                },
+                {
+                  "names": [
+                    "--operator-email"
+                  ],
+                  "canonical_name": "--operator-email",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Bootstrap operator email address",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "operator@example.com"
+                  }
+                },
+                {
+                  "names": [
+                    "--host-ip"
+                  ],
+                  "canonical_name": "--host-ip",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Public IPv4 address used by `--preset existing-ssh`",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "203.0.113.10"
+                  }
+                },
+                {
+                  "names": [
+                    "--out"
+                  ],
+                  "canonical_name": "--out",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Output path for the generated platform config",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "cloud-platform.toml"
+                  }
+                },
+                {
+                  "names": [
+                    "--force"
+                  ],
+                  "canonical_name": "--force",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Overwrite an existing `cloud-platform.toml`",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "self-host",
+                "up"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Validates `cloud-platform.toml` and plans or runs `leptoskit-cloud-platform up` in strict phase order (`OpenTofu` -> bootstrap -> add-ons -> control plane & workers)",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--config"
+                  ],
+                  "canonical_name": "--config",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Path to `cloud-platform.toml`",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "cloud-platform.toml"
+                  }
+                },
+                {
+                  "names": [
+                    "--out"
+                  ],
+                  "canonical_name": "--out",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Output directory for generated manifests and `OpenTofu` files",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": ".leptoskit/cloud-platform"
+                  }
+                },
+                {
+                  "names": [
+                    "--dry-run"
+                  ],
+                  "canonical_name": "--dry-run",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Print the validated phase plan without executing external tools",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                },
+                {
+                  "names": [
+                    "--skip-tofu"
+                  ],
+                  "canonical_name": "--skip-tofu",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Skip `OpenTofu` provisioning (for existing bare-metal/SSH hosts)",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                },
+                {
+                  "names": [
+                    "--skip-bootstrap"
+                  ],
+                  "canonical_name": "--skip-bootstrap",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Skip SSH node bootstrap",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                },
+                {
+                  "names": [
+                    "--skip-apply"
+                  ],
+                  "canonical_name": "--skip-apply",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Skip kubectl manifest application",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": [
+            "cloud",
+            "eject"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Ejects a template-backed CMS site (`blog`, `docs`, `changelog`, `landing`, `portfolio`) into an editable local Rust + `leptoskit.toml` workspace while preserving your CMS space binding",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--dir"
+              ],
+              "canonical_name": "--dir",
+              "hidden": false,
+              "global": false,
+              "summary": "Output directory (defaults to `./<name>`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--name"
+              ],
+              "canonical_name": "--name",
+              "hidden": false,
+              "global": false,
+              "summary": "Rust package name (defaults to `<template>_site`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--domain"
+              ],
+              "canonical_name": "--domain",
+              "hidden": false,
+              "global": false,
+              "summary": "Domain configured under `[cms.sites.<template>]`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--space"
+              ],
+              "canonical_name": "--space",
+              "hidden": false,
+              "global": false,
+              "summary": "Existing CMS space slug to keep connected",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--force"
+              ],
+              "canonical_name": "--force",
+              "hidden": false,
+              "global": false,
+              "summary": "Overwrite an existing `leptoskit.toml` in `--dir`",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "template",
+              "hidden": false,
+              "summary": "Official template to eject (`blog`, `docs`, `changelog`, `landing`, `portfolio`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
               }
             }
           ]
@@ -5633,6 +6109,266 @@
         {
           "path": [
             "infra",
+            "init"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Scaffolds a validated `[infra]` (and optional `[cms]`) block in `leptoskit.toml` for one-off self-hosted Hetzner or `DigitalOcean` servers",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--provider"
+              ],
+              "canonical_name": "--provider",
+              "hidden": false,
+              "global": false,
+              "summary": "Compute provider (`hetzner` or `digitalocean`)",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "hetzner",
+                  "digitalocean"
+                ],
+                "default": "hetzner"
+              }
+            },
+            {
+              "names": [
+                "--domain"
+              ],
+              "canonical_name": "--domain",
+              "hidden": false,
+              "global": false,
+              "summary": "Public application hostname (for example `app.example.com`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "app.example.com"
+              }
+            },
+            {
+              "names": [
+                "--location"
+              ],
+              "canonical_name": "--location",
+              "hidden": false,
+              "global": false,
+              "summary": "Provider region/location override (defaults to `hel1` or `ams3`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--server-type"
+              ],
+              "canonical_name": "--server-type",
+              "hidden": false,
+              "global": false,
+              "summary": "Provider server size override (defaults to `cx23` or `s-2vcpu-4gb`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--ssh-cidr"
+              ],
+              "canonical_name": "--ssh-cidr",
+              "hidden": false,
+              "global": false,
+              "summary": "Administrator source CIDR permitted to SSH (no world-open rule)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "192.0.2.0/24"
+              }
+            },
+            {
+              "names": [
+                "--plugins"
+              ],
+              "canonical_name": "--plugins",
+              "hidden": false,
+              "global": false,
+              "summary": "Built-in plugins to enable (`cms`, `apm`, `cache`, `relay`), comma-separated",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--out"
+              ],
+              "canonical_name": "--out",
+              "hidden": false,
+              "global": false,
+              "summary": "Target config path (defaults to `leptoskit.toml`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--force"
+              ],
+              "canonical_name": "--force",
+              "hidden": false,
+              "global": false,
+              "summary": "Replace an existing `[infra]` table",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit machine-readable JSON output",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "infra",
+            "up"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Validates `[infra]` and prints or runs the safe `generate -> plan -> apply -> prepare -> deploy` rollout sequence",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--dry-run"
+              ],
+              "canonical_name": "--dry-run",
+              "hidden": false,
+              "global": false,
+              "summary": "Preview the rollout steps without executing provider changes",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--yes"
+              ],
+              "canonical_name": "--yes",
+              "hidden": false,
+              "global": false,
+              "summary": "Acknowledge saved-plan review requirements",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--version"
+              ],
+              "canonical_name": "--version",
+              "hidden": false,
+              "global": false,
+              "summary": "Release image version tag for the deploy step",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit machine-readable JSON output",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "infra",
             "release"
           ],
           "hidden": false,
@@ -10333,6 +11069,2185 @@
                 "required": true,
                 "repeatable": true,
                 "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "add"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Adds a CMS site (`blog`, `docs`, `changelog`, `landing`, `portfolio`) or `legal` starter to `leptoskit.toml` and scaffolds typed slot enums",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--mount"
+              ],
+              "canonical_name": "--mount",
+              "hidden": false,
+              "global": false,
+              "summary": "Mount the site on a subpath of the app origin (for example `/blog`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--subdomain"
+              ],
+              "canonical_name": "--subdomain",
+              "hidden": false,
+              "global": false,
+              "summary": "Serve the site on a subdomain (for example `blog`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--domain"
+              ],
+              "canonical_name": "--domain",
+              "hidden": false,
+              "global": false,
+              "summary": "Serve the site on a dedicated domain (for example `blog.example.com`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--force"
+              ],
+              "canonical_name": "--force",
+              "hidden": false,
+              "global": false,
+              "summary": "Overwrite existing `src/cms_slots.rs`",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Emit JSON output",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "kind",
+              "hidden": false,
+              "summary": "Starter kind to add",
+              "value": {
+                "kind": "enum",
+                "required": true,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "blog",
+                  "docs",
+                  "changelog",
+                  "landing",
+                  "portfolio",
+                  "legal"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "create"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Creates a structured collection document (`<collection>.<slug>`)",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--title"
+              ],
+              "canonical_name": "--title",
+              "hidden": false,
+              "global": false,
+              "summary": "Document title",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--body"
+              ],
+              "canonical_name": "--body",
+              "hidden": false,
+              "global": false,
+              "summary": "Document body (Markdown or plain text)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": ""
+              }
+            },
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "summary": "Locale to write",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--draft"
+              ],
+              "canonical_name": "--draft",
+              "hidden": false,
+              "global": false,
+              "summary": "Save as a draft without publishing live",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--agent"
+              ],
+              "canonical_name": "--agent",
+              "hidden": false,
+              "global": false,
+              "summary": "Act as an AI agent token",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--review-approved"
+              ],
+              "canonical_name": "--review-approved",
+              "hidden": false,
+              "global": false,
+              "summary": "Confirm editorial review approval",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--note"
+              ],
+              "canonical_name": "--note",
+              "hidden": false,
+              "global": false,
+              "summary": "Optional editorial note",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "collection",
+              "hidden": false,
+              "summary": "Collection slug (for example `posts`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "name": "slug",
+              "hidden": false,
+              "summary": "Entry slug (for example `launch-day`)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "update"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Updates an existing CMS entry (fails if the key does not exist yet)",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "text",
+                  "rich-text",
+                  "image",
+                  "json"
+                ],
+                "default": "text"
+              }
+            },
+            {
+              "names": [
+                "--alt"
+              ],
+              "canonical_name": "--alt",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--draft"
+              ],
+              "canonical_name": "--draft",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--agent"
+              ],
+              "canonical_name": "--agent",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--review-approved"
+              ],
+              "canonical_name": "--review-approved",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--note"
+              ],
+              "canonical_name": "--note",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "key",
+              "hidden": false,
+              "summary": "Existing slot or collection entry key",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "name": "value",
+              "hidden": false,
+              "summary": "Updated content payload",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "unpublish"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Unpublishes an entry while retaining its immutable revision history",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "key",
+              "hidden": false,
+              "summary": "Entry key to unpublish",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "history"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Prints immutable revision history for one CMS entry",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "key",
+              "hidden": false,
+              "summary": "Entry key to inspect",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "diff"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Shows the diff between live content and a pending draft (or two revisions)",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--from-revision"
+              ],
+              "canonical_name": "--from-revision",
+              "hidden": false,
+              "global": false,
+              "summary": "Base revision number (defaults to current live revision)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--to-revision"
+              ],
+              "canonical_name": "--to-revision",
+              "hidden": false,
+              "global": false,
+              "summary": "Target revision number (defaults to pending draft)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "key",
+              "hidden": false,
+              "summary": "Entry key to diff",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "preview"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Mints a time-limited HMAC-SHA256 signed preview URL (`no-store`, `noindex`)",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--locale"
+              ],
+              "canonical_name": "--locale",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--release"
+              ],
+              "canonical_name": "--release",
+              "hidden": false,
+              "global": false,
+              "summary": "Optional Content Release name or ID",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--origin"
+              ],
+              "canonical_name": "--origin",
+              "hidden": false,
+              "global": false,
+              "summary": "Target site origin (defaults to `http://127.0.0.1:3000`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "http://127.0.0.1:3000"
+              }
+            },
+            {
+              "names": [
+                "--ttl-seconds"
+              ],
+              "canonical_name": "--ttl-seconds",
+              "hidden": false,
+              "global": false,
+              "summary": "Link TTL in seconds (`60..=86400`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "3600"
+              }
+            },
+            {
+              "names": [
+                "--store"
+              ],
+              "canonical_name": "--store",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "key",
+              "hidden": false,
+              "summary": "Entry key to preview",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "release"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Manages atomic multi-entry Content Releases and scheduled publishing",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "commands": [
+            {
+              "path": [
+                "cms",
+                "release",
+                "list"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Lists all Content Releases and their statuses",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cms",
+                "release",
+                "create"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Creates a new draft Content Release",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--scheduled-at"
+                  ],
+                  "canonical_name": "--scheduled-at",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Optional RFC 3339 scheduled publish timestamp",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "name",
+                  "hidden": false,
+                  "summary": "Human-readable release name (for example `spring-launch`)",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cms",
+                "release",
+                "add"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Stages a `(key, value)` mutation inside an existing draft/scheduled release",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--kind"
+                  ],
+                  "canonical_name": "--kind",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "enum",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "enum_values": [
+                      "text",
+                      "rich-text",
+                      "image",
+                      "json"
+                    ],
+                    "default": "text"
+                  }
+                },
+                {
+                  "names": [
+                    "--alt"
+                  ],
+                  "canonical_name": "--alt",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--locale"
+                  ],
+                  "canonical_name": "--locale",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "release",
+                  "hidden": false,
+                  "summary": "Release ID or name",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "name": "key",
+                  "hidden": false,
+                  "summary": "Slot key to update atomically with the release",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "name": "value",
+                  "hidden": false,
+                  "summary": "Payload value",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cms",
+                "release",
+                "schedule"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Schedules a draft release for future publication (`RFC 3339`)",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--at"
+                  ],
+                  "canonical_name": "--at",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Publication timestamp in RFC 3339 format (for example `2027-01-15T09:00:00Z`)",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "release",
+                  "hidden": false,
+                  "summary": "Release ID or name",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cms",
+                "release",
+                "publish"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Atomically publishes every staged entry in a Content Release",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--agent"
+                  ],
+                  "canonical_name": "--agent",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Act as an AI agent token (enforces `allow_agent_publish`)",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--review-approved"
+                  ],
+                  "canonical_name": "--review-approved",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Confirm human editorial approval for `require_review_for` slots",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                },
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "release",
+                  "hidden": false,
+                  "summary": "Release ID or name",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cms",
+                "release",
+                "rollback"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Atomically rolls back every entry modified by a published Content Release",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "release",
+                  "hidden": false,
+                  "summary": "Release ID or name",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "redirect"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Manages `301` slug-rename redirects with cycle detection",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "commands": [
+            {
+              "path": [
+                "cms",
+                "redirect",
+                "list"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Lists configured `301` slug-rename redirects",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cms",
+                "redirect",
+                "add"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Adds a `301` redirect from `from` to `to` (rejects cycles and invalid paths)",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "from",
+                  "hidden": false,
+                  "summary": "Source path starting with `/` (for example `/posts/old-slug`)",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "name": "to",
+                  "hidden": false,
+                  "summary": "Target path starting with `/` (for example `/posts/new-slug`)",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cms",
+                "redirect",
+                "remove"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Removes a configured redirect",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "from",
+                  "hidden": false,
+                  "summary": "Source path to remove",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "media"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Manages CMS media assets (SVG XSS rejection and revision-safe GC)",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "commands": [
+            {
+              "path": [
+                "cms",
+                "media",
+                "list"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Lists registered media assets",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cms",
+                "media",
+                "register"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Registers a verified media asset (rejects SVG XSS payloads)",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--alt"
+                  ],
+                  "canonical_name": "--alt",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Accessible alt text",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": ""
+                  }
+                },
+                {
+                  "names": [
+                    "--mime-type"
+                  ],
+                  "canonical_name": "--mime-type",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "MIME type (for example `image/webp` or `image/avif`; `image/svg+xml` is rejected)",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "image/webp"
+                  }
+                },
+                {
+                  "names": [
+                    "--bytes"
+                  ],
+                  "canonical_name": "--bytes",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Asset byte size",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "default": "0"
+                  }
+                },
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "id",
+                  "hidden": false,
+                  "summary": "Stable media asset ID (for example `hero-office`)",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "name": "url",
+                  "hidden": false,
+                  "summary": "Public or CDN URL",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cms",
+                "media",
+                "remove"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Removes an unreferenced media asset (refuses assets still referenced by any revision)",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "id",
+                  "hidden": false,
+                  "summary": "Asset ID to remove",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "promote"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Promotes published entries from one CMS store/environment snapshot to another",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--from"
+              ],
+              "canonical_name": "--from",
+              "hidden": false,
+              "global": false,
+              "summary": "Source store JSON file (for example staging snapshot)",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--to"
+              ],
+              "canonical_name": "--to",
+              "hidden": false,
+              "global": false,
+              "summary": "Target store JSON file (defaults to current project store)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--key"
+              ],
+              "canonical_name": "--key",
+              "hidden": false,
+              "global": false,
+              "summary": "Limit promotion to specific key(s); repeatable",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--dry-run"
+              ],
+              "canonical_name": "--dry-run",
+              "hidden": false,
+              "global": false,
+              "summary": "Preview changes without writing to the target store",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "schema"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Checks or exports discovered typed `#[derive(cms::Slots)]` schemas",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "commands": [
+            {
+              "path": [
+                "cms",
+                "schema",
+                "check"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Checks typed `#[derive(cms::Slots)]` declarations against the local CMS store",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--path"
+                  ],
+                  "canonical_name": "--path",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--store"
+                  ],
+                  "canonical_name": "--store",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--json"
+                  ],
+                  "canonical_name": "--json",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cms",
+                "schema",
+                "export"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Exports discovered typed slot schemas as JSON to stdout or `--out`",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--path"
+                  ],
+                  "canonical_name": "--path",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--out"
+                  ],
+                  "canonical_name": "--out",
+                  "hidden": false,
+                  "global": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": [
+            "cms",
+            "studio"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Prints the configured CMS Studio URL (`[cms].studio_path`)",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "Base app origin (defaults to `http://127.0.0.1:3000`)",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--print"
+              ],
+              "canonical_name": "--print",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the URL without attempting to launch a browser",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
               }
             }
           ]
@@ -22707,6 +25622,21 @@
               "true",
               "false"
             ]
+          }
+        },
+        {
+          "names": [
+            "--template"
+          ],
+          "canonical_name": "--template",
+          "hidden": false,
+          "global": false,
+          "summary": "Scaffold an official CMS template (`blog`, `docs`, `changelog`, `landing`, or `portfolio`) ready for local editing or Cloud deploy",
+          "value": {
+            "kind": "string",
+            "required": false,
+            "repeatable": true,
+            "variadic": false
           }
         }
       ],
