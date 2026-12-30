@@ -147,6 +147,7 @@ const ANDROID_TESTS: &[&str] = &[
 	"leptoskit_plugin_local_authentication/tests/android/LocalAuthenticationPluginTest.kt",
 	"leptoskit_plugin_device_keys/tests/android/DeviceKeysPluginTest.kt",
 	"leptoskit_plugin_notifications/tests/android/NotificationsPluginTest.kt",
+	"leptoskit_plugin_notifications/tests/android/WebPushTest.kt",
 	"leptoskit_plugin_screen_capture/tests/android/ScreenCapturePluginTest.kt",
 	"leptoskit_plugin_screen_orientation/tests/android/ScreenOrientationPluginTest.kt",
 	"leptoskit_plugin_posture/tests/android/PosturePluginTest.kt",
