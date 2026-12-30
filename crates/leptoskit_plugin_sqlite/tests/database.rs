@@ -564,3 +564,80 @@ fn wal_mode_enforces_page_quota_across_live_connections_and_restarts() {
 	let mut reopened = Database::with_quota(root.path(), quota).unwrap();
 	assert_eq!(count(&mut reopened), 1);
 }
+
+#[test]
+fn table_on_conflict_fail_rolls_back_single_execute_before_and_after_reopen() {
+	let (root, mut db) = database();
+	db.execute(&statement(
+		"CREATE TABLE entries (value INTEGER UNIQUE ON CONFLICT FAIL)",
+	))
+	.unwrap();
+	assert!(
+		db.execute(&statement("INSERT INTO entries VALUES (1), (1)"))
+			.is_err()
+	);
+	assert_eq!(count(&mut db), 0);
+
+	db.close().unwrap();
+	let mut reopened = Database::new(root.path()).unwrap();
+	assert!(
+		reopened
+			.execute(&statement("INSERT INTO entries VALUES (2), (2)"))
+			.is_err()
+	);
+	assert_eq!(count(&mut reopened), 0);
+}
+
+#[test]
+fn large_query_result_and_direct_execute_round_trip() {
+	let (_root, mut db) = database();
+	db.execute(&statement(
+		"CREATE TABLE entries (id INTEGER PRIMARY KEY, score REAL, label TEXT, payload BLOB, note \
+		 TEXT)",
+	))
+	.unwrap();
+
+	let mut expected_rows = Vec::with_capacity(200);
+	for index in 0_i32..200 {
+		let score = f64::from(index) * 0.5;
+		let label = format!("row-{index:03}-payload");
+		let payload = vec![u8::try_from(index % 251).unwrap(); 64];
+		let note = if index % 3 == 0 {
+			Value::Null
+		} else {
+			Value::Text(format!("note-{index}"))
+		};
+		let result = db
+			.execute(&Statement::new(
+				"INSERT INTO entries (score, label, payload, note) VALUES (?, ?, ?, ?)",
+				vec![
+					Value::Real(score),
+					Value::Text(label.clone()),
+					Value::Blob(payload.clone()),
+					note.clone(),
+				],
+			))
+			.unwrap();
+		assert_eq!(result.changes, 1);
+		assert_eq!(result.last_insert_rowid, i64::from(index) + 1);
+		expected_rows.push(vec![
+			Value::Integer(i64::from(index) + 1),
+			Value::Real(score),
+			Value::Text(label),
+			Value::Blob(payload),
+			note,
+		]);
+	}
+
+	let response = db
+		.invoke(
+			QUERY,
+			statement("SELECT id, score, label, payload, note FROM entries ORDER BY id")
+				.encode()
+				.unwrap(),
+		)
+		.unwrap();
+	let decoded = QueryResult::decode(&response).unwrap();
+	assert_eq!(decoded.columns, ["id", "score", "label", "payload", "note"]);
+	assert_eq!(decoded.rows, expected_rows);
+}

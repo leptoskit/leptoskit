@@ -425,21 +425,31 @@ Run `lk lint --deny-warnings`, `lk verify audit . --fail-on-dubious`, and `lk ve
 
 </Callout>
 
+## Over-the-air updates (CodePush and desktop auto-updater)
+
+LeptosKit Cloud hosts both Wasm CodePush channels and full native desktop auto-updater feeds out of the box — no external S3 bucket or custom update server is required:
+
+- **CodePush (`/_leptoskit/codepush/{org}/{project}/{env}/...`):** streams signed `.lkb` bundles and compact `LKD2` binary deltas directly with `200 OK` (zero redirects) to iOS, Android, macOS, Windows, and Linux apps. Publish with `lk codepush publish --cloud`.
+- **Native desktop auto-updater (`/_leptoskit/updates/{org}/{project}/{env}/...`):** serves signed `manifest.json` feeds, lightweight `/check/{target}/{version}` endpoints, and presigned `Range`-resumable artifact and `LKD2` delta downloads for macOS, Windows, and Linux. Enforces signed releases on macOS and Windows by default and supports staged rollouts (`lk updater rollout`).
+- **Automatic cleanup:** configure per-environment retention with `lk updater retention --codepush-keep 3 --native-keep 2` so Cloud's background sweeper automatically prunes superseded releases and reclaims object storage, or run `lk codepush prune --cloud` / `lk updater prune --cloud` on demand.
+
+See [Code push and desktop auto-updates](05-code-push.md#native-desktop-auto-updater) for full configuration and self-hosted alternatives.
+
 ## Platform support
 
-LeptosKit Cloud hosts your Rust server, web bundle, database, and backend APIs; every leptoskit client platform connects to that live HTTPS endpoint:
+LeptosKit Cloud hosts your Rust server, web bundle, database, backend APIs, and over-the-air update feeds; every leptoskit client platform connects to that live HTTPS endpoint:
 
-| Platform                             | How it works with LeptosKit Cloud                                                                                                            |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Web**                              | Served directly over HTTPS (SSR, CSR, or islands) from the deployed server and precompressed static assets.                                  |
-| **iOS**                              | Connects to the deployed HTTPS RPC/auth endpoints; store builds can be queued via `lk cloud publish` when a macOS worker pool is configured. |
-| **Android**                          | Connects to the deployed HTTPS RPC/auth endpoints; store builds can be queued via `lk cloud publish` on a configured publish worker.         |
-| **macOS**                            | Connects to the deployed HTTPS RPC/auth endpoints.                                                                                           |
-| **Windows**                          | Connects to the deployed HTTPS RPC/auth endpoints.                                                                                           |
-| **Linux**                            | Connects to the deployed HTTPS RPC/auth endpoints.                                                                                           |
-| **The terminal**                     | Connects to the deployed HTTPS RPC/auth endpoints.                                                                                           |
-| **HarmonyOS (experimental)**         | Connects to the deployed HTTPS RPC/auth endpoints; no HarmonyOS cloud build pool exists yet.                                                 |
-| **Wear OS / watchOS (experimental)** | Watch surfaces run locally and can call deployed HTTPS endpoints where the host allows networking; no watch cloud build pool exists yet.     |
+| Platform                             | How it works with LeptosKit Cloud                                                                                                                         |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Web**                              | Served directly over HTTPS (SSR, CSR, or islands) from the deployed server and precompressed static assets.                                               |
+| **iOS**                              | Connects to the deployed HTTPS RPC/auth and CodePush endpoints; store builds can be queued via `lk cloud publish` when a macOS worker pool is configured. |
+| **Android**                          | Connects to the deployed HTTPS RPC/auth and CodePush endpoints; store builds can be queued via `lk cloud publish` on a configured publish worker.         |
+| **macOS**                            | Connects to the deployed HTTPS RPC/auth, CodePush (in-app hot refresh), and signed native auto-updater feeds (`/_leptoskit/updates/...`).                 |
+| **Windows**                          | Connects to the deployed HTTPS RPC/auth, CodePush (in-app hot refresh), and signed native auto-updater feeds (`/_leptoskit/updates/...`).                 |
+| **Linux**                            | Connects to the deployed HTTPS RPC/auth, CodePush (in-app hot refresh), and native auto-updater feeds (`/_leptoskit/updates/...`).                        |
+| **The terminal**                     | Connects to the deployed HTTPS RPC/auth endpoints.                                                                                                        |
+| **HarmonyOS (experimental)**         | Connects to the deployed HTTPS RPC/auth endpoints; no HarmonyOS cloud build pool exists yet.                                                              |
+| **Wear OS / watchOS (experimental)** | Watch surfaces run locally and can call deployed HTTPS endpoints where the host allows networking; no watch cloud build pool exists yet.                  |
 
 ## Where things stand
 

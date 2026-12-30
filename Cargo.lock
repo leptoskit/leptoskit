@@ -5477,6 +5477,7 @@ dependencies = [
  "leptoskit_wearos",
  "leptoskit_web",
  "leptoskit_windows",
+ "leptoskit_wire",
  "leptoskit_yoga",
  "monosecret",
  "wasm_split_helpers",
@@ -5820,8 +5821,10 @@ dependencies = [
  "leptoskit_apm",
  "leptoskit_codepush",
  "leptoskit_config",
+ "leptoskit_lint",
  "leptoskit_reactive",
  "semver",
+ "serde",
  "serde_json",
  "subtle",
  "thiserror 2.0.21",
@@ -6005,6 +6008,7 @@ dependencies = [
  "leptoskit_plugin_dev_client",
  "leptoskit_plugin_http",
  "leptoskit_plugin_router",
+ "leptoskit_plugin_updater",
  "leptoskit_relay",
  "leptoskit_review",
  "leptoskit_router_codegen",
@@ -6083,10 +6087,12 @@ dependencies = [
  "leptoskit_email",
  "leptoskit_idp",
  "leptoskit_mcp",
+ "leptoskit_plugin_updater",
  "leptoskit_rpc",
  "reqwest 0.12.28",
  "rusty-s3",
  "schemars",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -7850,8 +7856,25 @@ dependencies = [
 name = "leptoskit_plugin_updater"
 version = "0.5.2"
 dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "flate2",
+ "getrandom 0.4.3",
+ "hex",
  "leptoskit_bridge",
+ "leptoskit_codepush",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "ureq",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -7911,6 +7934,7 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "leptoskit_bridge",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -7921,6 +7945,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

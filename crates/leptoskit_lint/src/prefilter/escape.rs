@@ -66,9 +66,10 @@ pub(super) fn find_closing_quote(bytes: &[u8], start: usize) -> usize {
 	bytes.len()
 }
 
-/// Extracts the inner text of a normal `"..."` Rust string literal starting at
-/// `quote_pos`, returning `None` if unclosed or containing a non-ASCII escape.
-pub(super) fn extract_quoted_literal(source: &str, quote_pos: usize) -> Option<&str> {
+/// Extracts the inner text and end byte offset (immediately after the closing
+/// `"`) of a normal `"..."` Rust string literal starting at `quote_pos`,
+/// returning `None` if unclosed or containing a non-ASCII escape.
+pub(super) fn extract_quoted_literal(source: &str, quote_pos: usize) -> Option<(&str, usize)> {
 	let bytes = source.as_bytes();
 	let start = quote_pos + 1;
 	let mut pos = start;
@@ -82,7 +83,7 @@ pub(super) fn extract_quoted_literal(source: &str, quote_pos: usize) -> Option<&
 		}
 
 		if byte == b'"' {
-			return Some(&source[start..pos]);
+			return Some((&source[start..pos], pos + 1));
 		}
 
 		pos += 1;
@@ -97,8 +98,8 @@ pub(super) enum RawLiteral<'a> {
 	NotRaw,
 	/// A raw string literal started here but had no closing delimiter.
 	Unclosed,
-	/// The literal body slice inside `r#*"..."#*`.
-	Body(&'a str),
+	/// The literal body slice inside `r#*"..."#*` and the byte offset after it.
+	Body(&'a str, usize),
 }
 
 /// Extracts a Rust raw string literal starting at `r_pos`.
@@ -117,7 +118,7 @@ pub(super) fn extract_raw_literal(source: &str, r_pos: usize) -> RawLiteral<'_> 
 	}
 
 	match find_raw_literal_end(source, bytes, idx + 1, hashes) {
-		Some(body) => RawLiteral::Body(body),
+		Some((body, end)) => RawLiteral::Body(body, end),
 		None => RawLiteral::Unclosed,
 	}
 }
@@ -127,7 +128,7 @@ fn find_raw_literal_end<'a>(
 	bytes: &[u8],
 	start: usize,
 	hashes: usize,
-) -> Option<&'a str> {
+) -> Option<(&'a str, usize)> {
 	let mut pos = start;
 
 	while let Some(rel) = source[pos..].find('"') {
@@ -135,7 +136,7 @@ fn find_raw_literal_end<'a>(
 		let after_quote = quote_pos + 1;
 
 		if has_matching_hashes(bytes, after_quote, hashes) {
-			return Some(&source[start..quote_pos]);
+			return Some((&source[start..quote_pos], after_quote + hashes));
 		}
 
 		pos = after_quote;

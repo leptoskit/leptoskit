@@ -26,11 +26,10 @@ use crate::NativeRequest;
 const MAX_JOBS: usize = 128;
 /// The most request bytes admitted jobs hold. A job past it is refused.
 const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
-/// The most reply bytes running jobs may produce, room for four of the
-/// largest replies. A job past it waits for one to finish: every job reserves
-/// the largest reply its plugin allows, so an HTTP plugin that accepts large
-/// bodies would otherwise refuse the third of three small requests.
-const MAX_REPLY_BYTES: usize = 4 * 2 * MAX_REPLY;
+/// The most reply bytes completed, unconsumed replies may hold across all
+/// async plugins. A job past it waits for replies to be consumed instead of
+/// reserving its worst-case `reply_limit` while idle.
+const MAX_REPLY_BYTES: usize = 8 * MAX_REPLY;
 const MAX_REPLY: usize = 8 * 1024 * 1024;
 
 fn runtime() -> Result<&'static Runtime, Error> {
@@ -101,6 +100,18 @@ impl AsyncHost {
 
 		self.plugins.insert(id.0, plugin);
 		Ok(id)
+	}
+
+	/// Re-registers every previously installed async plugin on a freshly
+	/// replaced guest's bridge, updating the plugin ID map.
+	pub(super) fn reregister(&mut self, bridge: &mut Bridge) -> Result<(), Error> {
+		let installed = std::mem::take(&mut self.plugins);
+
+		for (_, plugin) in installed {
+			self.install(bridge, plugin)?;
+		}
+
+		Ok(())
 	}
 
 	/// Retains the job for call `id` when `plugin` is an installed async
@@ -179,15 +190,51 @@ struct Admission {
 }
 
 impl Admission {
-	/// Waits for room for the largest reply and for the plugin's own copy of it.
+	/// Reserves one byte of reply headroom before invoking a plugin that can
+	/// return a non-empty reply.
 	///
-	/// Both are taken together, so two jobs never each hold half of what they
-	/// need, and jobs are served in the order they asked.
-	async fn room(&self) -> Result<OwnedSemaphorePermit, Error> {
+	/// Idle parked calls (such as `WebSocket` `receive()` waits) hold at most
+	/// one byte while pending, so they cannot starve concurrent calls to other
+	/// plugins. Once retained replies fill [`MAX_REPLY_BYTES`], new calls wait
+	/// here before invoking their plugin.
+	async fn wait_for_headroom(&self) -> Result<Option<OwnedSemaphorePermit>, Error> {
+		if self.limit == 0 {
+			return Ok(None);
+		}
+
 		Arc::clone(&self.replies)
-			.acquire_many_owned((self.limit * 2) as u32)
+			.acquire_owned()
 			.await
+			.map(Some)
 			.map_err(|_| Error::Unavailable)
+	}
+
+	/// Adjusts the upfront headroom permit to match the actual completed reply
+	/// size, waiting for the remaining bytes if needed.
+	async fn reserve_reply(
+		&self,
+		upfront: Option<OwnedSemaphorePermit>,
+		bytes: usize,
+	) -> Result<Option<OwnedSemaphorePermit>, Error> {
+		if bytes == 0 {
+			drop(upfront);
+			return Ok(None);
+		}
+
+		let Some(mut permit) = upfront else {
+			return Err(Error::Native);
+		};
+
+		if bytes > 1 {
+			let extra = u32::try_from(bytes - 1).map_err(|_| Error::TooLarge)?;
+			let more = Arc::clone(&self.replies)
+				.acquire_many_owned(extra)
+				.await
+				.map_err(|_| Error::Unavailable)?;
+			permit.merge(more);
+		}
+
+		Ok(Some(permit))
 	}
 }
 
@@ -374,6 +421,21 @@ pub(super) fn spawn(job: AsyncJob, finish: impl FnOnce(Result<Reply, Error>) + S
 	});
 }
 
+async fn cancellable<T>(
+	permission: &CancellationToken,
+	cancellation: &CancellationToken,
+	app_closed: &CancellationToken,
+	future: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+	tokio::select! {
+		biased;
+		() = permission.cancelled() => Err(Error::PermissionDenied),
+		() = cancellation.cancelled() => Err(Error::Cancelled),
+		() = app_closed.cancelled() => Err(Error::Cancelled),
+		result = future => result,
+	}
+}
+
 // Cancellation awaits the handler so its resources join before callback
 // delivery.
 async fn execute(job: AsyncJob) -> Result<Reply, Error> {
@@ -387,13 +449,13 @@ async fn execute(job: AsyncJob) -> Result<Reply, Error> {
 		return Err(Error::Cancelled);
 	}
 
-	let mut room = tokio::select! {
-		biased;
-		() = job.permission.cancelled() => return Err(Error::PermissionDenied),
-		() = job.cancellation.cancelled() => return Err(Error::Cancelled),
-		() = job.app_closed.cancelled() => return Err(Error::Cancelled),
-		room = admission.room() => room?,
-	};
+	let upfront = cancellable(
+		&job.permission,
+		&job.cancellation,
+		&job.app_closed,
+		admission.wait_for_headroom(),
+	)
+	.await?;
 	let result = {
 		let future = job
 			.plugin
@@ -416,13 +478,22 @@ async fn execute(job: AsyncJob) -> Result<Reply, Error> {
 	}
 
 	let reply = result?;
+	let reply_len = reply.bytes().len();
 
-	if reply.bytes().len() > admission.limit {
+	if reply_len > admission.limit {
 		return Err(Error::TooLarge);
 	}
 
-	// Only the reply itself is still held, so only its own size stays taken.
-	let reserved = room.split(reply.bytes().len()).ok_or(Error::Native)?;
-	drop(room);
-	Ok(reply.with_guard(ReplyReservation { _permit: reserved }))
+	// Reserve only the completed reply's actual bytes until the guest consumes it.
+	let reserved = cancellable(
+		&job.permission,
+		&job.cancellation,
+		&job.app_closed,
+		admission.reserve_reply(upfront, reply_len),
+	)
+	.await?;
+	Ok(match reserved {
+		Some(permit) => reply.with_guard(ReplyReservation { _permit: permit }),
+		None => reply,
+	})
 }

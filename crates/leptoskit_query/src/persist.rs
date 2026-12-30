@@ -209,15 +209,14 @@ impl PersistOptions {
 	}
 }
 
-/// Borrowed view used to serialize a snapshot without cloning queries on each
-/// budget probe.
+/// Borrowed view used to serialize a snapshot without cloning query payloads.
 #[derive(Serialize)]
 #[serde(rename = "PersistEnvelope")]
 struct PersistEnvelopeRef<'a> {
 	version: u32,
 	buster: &'a str,
 	saved_at: u64,
-	queries: &'a [DehydratedQuery],
+	queries: &'a [&'a DehydratedQuery],
 }
 
 /// Owned envelope decoded from storage.
@@ -229,7 +228,104 @@ struct PersistEnvelope {
 	queries: Vec<DehydratedQuery>,
 }
 
-fn encode_envelope(buster: &str, saved_at: u64, queries: &[DehydratedQuery]) -> Option<Vec<u8>> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PayloadDigest {
+	len: usize,
+	hash: u64,
+}
+
+impl PayloadDigest {
+	fn of(bytes: &[u8]) -> Self {
+		Self {
+			len: bytes.len(),
+			hash: fnv1a_bytes(FNV_OFFSET_BASIS, bytes),
+		}
+	}
+}
+
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+fn fnv1a_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+	for &byte in bytes {
+		hash ^= u64::from(byte);
+		hash = hash.wrapping_mul(FNV_PRIME);
+	}
+	hash
+}
+
+fn fnv1a_u64(hash: u64, value: u64) -> u64 {
+	fnv1a_bytes(hash, &value.to_le_bytes())
+}
+
+fn fnv1a_str(hash: u64, value: &str) -> u64 {
+	let hash = fnv1a_u64(hash, value.len() as u64);
+	fnv1a_bytes(hash, value.as_bytes())
+}
+
+fn fnv1a_json(hash: u64, value: &serde_json::Value) -> u64 {
+	match value {
+		serde_json::Value::Null => fnv1a_bytes(hash, &[0]),
+		serde_json::Value::Bool(flag) => fnv1a_bytes(hash, &[1, u8::from(*flag)]),
+		serde_json::Value::Number(number) => {
+			if let Some(unsigned) = number.as_u64() {
+				fnv1a_u64(fnv1a_bytes(hash, &[2]), unsigned)
+			} else if let Some(signed) = number.as_i64() {
+				fnv1a_bytes(fnv1a_bytes(hash, &[3]), &signed.to_le_bytes())
+			} else if let Some(float) = number.as_f64() {
+				fnv1a_u64(fnv1a_bytes(hash, &[4]), float.to_bits())
+			} else {
+				fnv1a_str(fnv1a_bytes(hash, &[5]), &number.to_string())
+			}
+		}
+		serde_json::Value::String(text) => fnv1a_str(fnv1a_bytes(hash, &[6]), text),
+		serde_json::Value::Array(items) => {
+			let mut hash = fnv1a_u64(fnv1a_bytes(hash, &[7]), items.len() as u64);
+			for item in items {
+				hash = fnv1a_json(hash, item);
+			}
+			hash
+		}
+		serde_json::Value::Object(entries) => {
+			let mut hash = fnv1a_u64(fnv1a_bytes(hash, &[8]), entries.len() as u64);
+			for (key, item) in entries {
+				hash = fnv1a_str(hash, key);
+				hash = fnv1a_json(hash, item);
+			}
+			hash
+		}
+	}
+}
+
+fn queries_digest(queries: &[&DehydratedQuery]) -> PayloadDigest {
+	let mut hash = fnv1a_u64(FNV_OFFSET_BASIS, queries.len() as u64);
+	for query in queries {
+		hash = fnv1a_u64(hash, query.scope.raw());
+		hash = fnv1a_str(hash, &query.scope_name);
+		hash = fnv1a_str(hash, &query.key);
+		hash = fnv1a_u64(hash, query.key_hash);
+		hash = fnv1a_u64(hash, query.data_updated_at);
+		hash = fnv1a_json(hash, &query.data);
+	}
+	PayloadDigest {
+		len: queries.len(),
+		hash,
+	}
+}
+
+fn sort_queries(queries: &[DehydratedQuery]) -> Vec<&DehydratedQuery> {
+	let mut sorted: Vec<&DehydratedQuery> = queries.iter().collect();
+	sorted.sort_by(|left, right| {
+		right
+			.data_updated_at
+			.cmp(&left.data_updated_at)
+			.then_with(|| left.scope.cmp(&right.scope))
+			.then_with(|| left.key_hash.cmp(&right.key_hash))
+	});
+	sorted
+}
+
+fn encode_envelope(buster: &str, saved_at: u64, queries: &[&DehydratedQuery]) -> Option<Vec<u8>> {
 	let envelope = PersistEnvelopeRef {
 		version: PERSIST_FORMAT_VERSION,
 		buster,
@@ -237,6 +333,42 @@ fn encode_envelope(buster: &str, saved_at: u64, queries: &[DehydratedQuery]) -> 
 		queries,
 	};
 	leptoskit_wire::to_bytes_with(&envelope, leptoskit_wire::Options::lz4()).ok()
+}
+
+fn encode_sorted_snapshot(
+	queries: &[&DehydratedQuery],
+	buster: &str,
+	saved_at: u64,
+	max_bytes: usize,
+) -> Option<Vec<u8>> {
+	let full = encode_envelope(buster, saved_at, queries)?;
+	if full.len() <= max_bytes {
+		return Some(full);
+	}
+
+	if queries.is_empty() {
+		return None;
+	}
+
+	let mut lo = 0;
+	let mut hi = queries.len() - 1;
+	let mut best: Option<Vec<u8>> = None;
+
+	while lo <= hi {
+		let mid = lo + (hi - lo) / 2;
+		let candidate = encode_envelope(buster, saved_at, &queries[..mid])?;
+		if candidate.len() <= max_bytes {
+			best = Some(candidate);
+			lo = mid + 1;
+		} else {
+			if mid == 0 {
+				break;
+			}
+			hi = mid - 1;
+		}
+	}
+
+	best
 }
 
 fn decode_limits() -> leptoskit_wire::Limits {
@@ -269,43 +401,38 @@ pub fn encode_snapshot(
 	saved_at: u64,
 	max_bytes: usize,
 ) -> Option<Vec<u8>> {
-	let mut queries = state.queries.clone();
-	queries.sort_by(|left, right| {
-		right
-			.data_updated_at
-			.cmp(&left.data_updated_at)
-			.then_with(|| left.scope.cmp(&right.scope))
-			.then_with(|| left.key_hash.cmp(&right.key_hash))
-	});
+	let queries = sort_queries(&state.queries);
+	encode_sorted_snapshot(&queries, buster, saved_at, max_bytes)
+}
 
-	let full = encode_envelope(buster, saved_at, &queries)?;
-	if full.len() <= max_bytes {
-		return Some(full);
-	}
+fn decode_snapshot_meta(
+	bytes: &[u8],
+	buster: &str,
+	max_age: Duration,
+	now_ms: u64,
+) -> Option<(DehydratedState, u64, bool)> {
+	let limits = decode_limits();
+	let mut envelope: PersistEnvelope =
+		leptoskit_wire::from_bytes_with(bytes, None, &limits, false).ok()?;
 
-	if queries.is_empty() {
+	if envelope.version != PERSIST_FORMAT_VERSION || envelope.buster != buster {
 		return None;
 	}
 
-	let mut lo = 0;
-	let mut hi = queries.len() - 1;
-	let mut best: Option<Vec<u8>> = None;
-
-	while lo <= hi {
-		let mid = lo + (hi - lo) / 2;
-		let candidate = encode_envelope(buster, saved_at, &queries[..mid])?;
-		if candidate.len() <= max_bytes {
-			best = Some(candidate);
-			lo = mid + 1;
-		} else {
-			if mid == 0 {
-				break;
-			}
-			hi = mid - 1;
-		}
+	if is_expired(envelope.saved_at, max_age, now_ms) {
+		return None;
 	}
 
-	best
+	let before = envelope.queries.len();
+	retain_fresh(&mut envelope.queries, max_age, now_ms);
+	let dropped_expired = envelope.queries.len() != before;
+	Some((
+		DehydratedState {
+			queries: envelope.queries,
+		},
+		envelope.saved_at,
+		dropped_expired,
+	))
 }
 
 /// Decodes a `LKW v1 + LZ4` binary snapshot produced by [`encode_snapshot`].
@@ -321,22 +448,7 @@ pub fn decode_snapshot(
 	max_age: Duration,
 	now_ms: u64,
 ) -> Option<DehydratedState> {
-	let limits = decode_limits();
-	let mut envelope: PersistEnvelope =
-		leptoskit_wire::from_bytes_with(bytes, None, &limits, false).ok()?;
-
-	if envelope.version != PERSIST_FORMAT_VERSION || envelope.buster != buster {
-		return None;
-	}
-
-	if is_expired(envelope.saved_at, max_age, now_ms) {
-		return None;
-	}
-
-	retain_fresh(&mut envelope.queries, max_age, now_ms);
-	Some(DehydratedState {
-		queries: envelope.queries,
-	})
+	decode_snapshot_meta(bytes, buster, max_age, now_ms).map(|(state, _, _)| state)
 }
 
 /// RAII guard that resets `hydrating` even if hydration unwinds.
@@ -348,6 +460,12 @@ impl Drop for HydratingGuard<'_> {
 	}
 }
 
+struct WrittenSnapshot {
+	bytes_digest: PayloadDigest,
+	content_digest: Option<PayloadDigest>,
+	saved_at: u64,
+}
+
 struct PersistInner {
 	client: QueryClient,
 	storage: Arc<dyn CacheStorage>,
@@ -357,6 +475,7 @@ struct PersistInner {
 	dirty: AtomicBool,
 	generation: AtomicU64,
 	pending_debounce: Mutex<Option<CancelToken>>,
+	last_written: Mutex<Option<WrittenSnapshot>>,
 	save_lock: AsyncMutex<()>,
 	ready: Shared<BoxFuture<'static, ()>>,
 }
@@ -453,11 +572,38 @@ impl PersistInner {
 		let mut state = self.client.dehydrate_persistable(&self.options.filter);
 		retain_fresh(&mut state.queries, self.options.max_age, now);
 
-		if let Some(bytes) =
-			encode_snapshot(&state, &self.options.buster, now, self.options.max_bytes)
-		{
-			self.storage.save(bytes).await;
+		let sorted = sort_queries(&state.queries);
+		let content_digest = queries_digest(&sorted);
+		let max_updated_at = sorted.first().map_or(0, |query| query.data_updated_at);
+
+		if self.last_written.lock().as_ref().is_some_and(|last| {
+			last.content_digest == Some(content_digest) && max_updated_at <= last.saved_at
+		}) {
+			return;
 		}
+
+		let Some(bytes) =
+			encode_sorted_snapshot(&sorted, &self.options.buster, now, self.options.max_bytes)
+		else {
+			return;
+		};
+
+		let bytes_digest = PayloadDigest::of(&bytes);
+		if self
+			.last_written
+			.lock()
+			.as_ref()
+			.is_some_and(|last| last.bytes_digest == bytes_digest)
+		{
+			return;
+		}
+
+		self.storage.save(bytes).await;
+		*self.last_written.lock() = Some(WrittenSnapshot {
+			bytes_digest,
+			content_digest: Some(content_digest),
+			saved_at: now,
+		});
 	}
 
 	fn matches_filter_ids(&self, scope: crate::key::ScopeId, key_hash: u64) -> bool {
@@ -547,6 +693,7 @@ impl QueryClient {
 			dirty: AtomicBool::new(false),
 			generation: AtomicU64::new(0),
 			pending_debounce: Mutex::new(None),
+			last_written: Mutex::new(None),
 			save_lock: AsyncMutex::new(()),
 			ready,
 		});
@@ -606,12 +753,21 @@ impl QueryClient {
 				let loaded = storage.load().await;
 				if !inner.stopped.load(Ordering::Acquire)
 					&& let Some(bytes) = loaded
-					&& let Some(state) = decode_snapshot(
+					&& let Some((state, saved_at, dropped_expired)) = decode_snapshot_meta(
 						&bytes,
 						&inner.options.buster,
 						inner.options.max_age,
 						now_ms(),
 					) {
+					let content_digest = (!dropped_expired).then(|| {
+						let sorted = sort_queries(&state.queries);
+						queries_digest(&sorted)
+					});
+					*inner.last_written.lock() = Some(WrittenSnapshot {
+						bytes_digest: PayloadDigest::of(&bytes),
+						content_digest,
+						saved_at,
+					});
 					inner.hydrating.store(true, Ordering::SeqCst);
 					let _guard = HydratingGuard(&inner.hydrating);
 					inner.client.hydrate_with_gc_time(state, GcTime::Never);
@@ -720,5 +876,43 @@ mod tests {
 				.expect("query present");
 			assert_eq!(&found.data, expected);
 		}
+	}
+
+	#[test]
+	fn encode_snapshot_zero_clone_matches_owned_envelope_byte_for_byte() {
+		let unsorted = vec![
+			sample_query(3, 50_000, serde_json::json!({"id": 3, "tags": ["x", "y"]})),
+			sample_query(1, 50_002, serde_json::json!(["a", "b", 123])),
+			sample_query(2, 50_000, serde_json::Value::Null),
+			sample_query(4, 50_001, serde_json::json!("payload")),
+		];
+		let state = DehydratedState {
+			queries: unsorted.clone(),
+		};
+
+		let mut expected_queries = unsorted;
+		expected_queries.sort_by(|left, right| {
+			right
+				.data_updated_at
+				.cmp(&left.data_updated_at)
+				.then_with(|| left.scope.cmp(&right.scope))
+				.then_with(|| left.key_hash.cmp(&right.key_hash))
+		});
+		let owned = PersistEnvelope {
+			version: PERSIST_FORMAT_VERSION,
+			buster: "v1".to_owned(),
+			saved_at: 60_000,
+			queries: expected_queries.clone(),
+		};
+		let expected_bytes = leptoskit_wire::to_bytes_with(&owned, leptoskit_wire::Options::lz4())
+			.expect("encodes owned envelope");
+
+		let actual_bytes = encode_snapshot(&state, "v1", 60_000, DEFAULT_MAX_PERSIST_BYTES)
+			.expect("encodes borrowed snapshot");
+		assert_eq!(actual_bytes, expected_bytes);
+
+		let decoded = decode_snapshot(&actual_bytes, "v1", Duration::from_hours(1), 65_000)
+			.expect("decodes snapshot");
+		assert_eq!(decoded.queries, expected_queries);
 	}
 }

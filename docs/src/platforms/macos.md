@@ -6,7 +6,7 @@ In the generated app, a label is a lightweight view that draws its text with App
 
 macOS is leptoskit's reference backend: every screenshot on this site is a leptoskit screen committed as real AppKit views.
 
-The [shell plugin](plugin-inventory.md) groups each permitted command with its descendants and terminates that group when the invocation ends. Commands that deliberately leave the group need additional containment from the host. Desktop lifecycle plugins (`power_monitor`, `deep_link`, `updater`, single-instance handoff) are host-constructed; see [Electron concepts](electron.md).
+The [shell plugin](plugin-inventory.md) groups each permitted command with its descendants and terminates that group when the invocation ends. Commands that deliberately leave the group need additional containment from the host. The native [`updater` plugin](plugin-inventory.md) auto-registers on macOS when `[updater].enabled = true` and `"updater"` is in `native.plugins`; other desktop lifecycle plugins (`power_monitor`, `deep_link`, single-instance handoff) are host-constructed; see [Electron concepts](electron.md).
 
 ## Build and run
 
@@ -72,7 +72,7 @@ Use the full certificate names for your team and an unexpired [Mac App Store pro
 - The app's own [fonts](../guide/42-fonts.md) ship as `Contents/Resources/fonts.json` and files under `Contents/Resources/assets`, and draw as on iOS. The `leptoskit_appkit` backend crate draws and measures them too once its host [installs them](../guide/42-fonts.md#hosts-you-write-yourself).
 - [Sign-in](../guide/auth/native.md) works as on iOS: the system's passkey sheet and Sign in with Apple's own sheet once the app has its associated domain, which the generated project doesn't add yet, and other providers in an `ASWebAuthenticationSession`.
 - Labels in the generated app can't be selected, as on iOS and Android. AppKit's own labels also darken glyph edges slightly with private font dilation that no public API offers, so text there is a shade lighter than in an `NSTextField`.
-- The generated macOS app doesn't check for [code push](../guide/05-code-push.md) updates; ship a new build to update it. The iOS and Android apps do.
+- The generated macOS app checks for [code push](../guide/05-code-push.md) updates (supporting seamless in-app hot refresh without restarting, rollback, and old-version cleanup) and auto-registers the native [`[updater]`](../guide/05-code-push.md#native-desktop-auto-updater) plugin when enabled. Signed updates (`codesign` + Ed25519) are required by default on macOS. Keep code push disabled for Mac App Store builds.
 - AppKit follows the system's light or dark appearance until the app calls `NativeSurface::set_dark_mode`. An app with a fixed light theme should call `set_dark_mode(false)` before it shows its first screen, and an app that lets people choose calls [`appearance::set`](../guide/07-shared-components.md#let-people-choose-light-or-dark).
 
 ## Application menus

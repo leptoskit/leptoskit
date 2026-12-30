@@ -740,9 +740,7 @@ impl QueryClient {
 	/// entries waiting on queries that have not been created yet (for example
 	/// [`GcTime::Never`] for persisted snapshots).
 	pub fn hydrate_with_gc_time(&self, state: DehydratedState, gc_time: GcTime) {
-		for query in state.queries {
-			self.inner.cache.hydrate(query, gc_time);
-		}
+		self.inner.cache.hydrate_many(state.queries, gc_time);
 	}
 }
 

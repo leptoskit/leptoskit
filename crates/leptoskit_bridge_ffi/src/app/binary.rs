@@ -101,12 +101,19 @@
 //! Durations and delays are milliseconds. Every animation value arrives
 //! already sanitized: finite, bounded, and at most sixteen keyframes.
 
+use std::collections::BTreeMap;
 use std::io;
 
+use leptoskit_native::Appearance;
+use leptoskit_native::Backdrop;
 use leptoskit_native::BorderWidths;
+use leptoskit_native::BoxShadow;
 use leptoskit_native::Capitalize;
+use leptoskit_native::CornerRadii;
+use leptoskit_native::Drawing;
 use leptoskit_native::FontFamily;
 use leptoskit_native::FontWeight;
+use leptoskit_native::HoverTracking;
 use leptoskit_native::Keyboard;
 use leptoskit_native::LineHeight;
 use leptoskit_native::Mutation;
@@ -114,7 +121,11 @@ use leptoskit_native::NativeProps;
 use leptoskit_native::Overlay;
 use leptoskit_native::Placement;
 use leptoskit_native::Progress;
+use leptoskit_native::PropValue;
+use leptoskit_native::RadioGroup;
+use leptoskit_native::RevealRequest;
 use leptoskit_native::ScrollOffset;
+use leptoskit_native::SelectOption;
 use leptoskit_native::SliderState;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::TextAlign;
@@ -981,13 +992,67 @@ const POINTER_HOST: bool = !cfg!(any(
 	target_env = "ohos"
 ));
 
-/// Encodes any property outside the typed `LKB1` bitset as JSON, returning
-/// `None` with zero cloning and zero JSON allocation when only typed fields
-/// are present.
-#[expect(
-	clippy::too_many_lines,
-	reason = "an exhaustive list of properties, so a new one cannot be left out unnoticed"
-)]
+/// Borrowing view of the non-typed fields of [`NativeProps`] that ride in the
+/// JSON `rest` payload, matching [`leptoskit_native::RareProps`]'s exact serde
+/// field names, declaration order, and `skip_serializing_if` behavior without
+/// cloning.
+#[derive(serde::Serialize)]
+struct RestPropsRef<'a, R> {
+	#[serde(skip_serializing_if = "Option::is_none")]
+	aria: Option<&'a Aria>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	rive: Option<&'a R>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	scene3d: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	canvas: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	video: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	camera: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	map: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	live_photo: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	canvist_editor: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	max_length: Option<usize>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	backdrop: Option<&'a Backdrop>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	radio_group: Option<&'a RadioGroup>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	drawing: Option<&'a Drawing>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	corner_radii: Option<&'a CornerRadii>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	box_shadow: Option<&'a BoxShadow>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	z_index: Option<i32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	theme_vars: Option<&'a BTreeMap<String, String>>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	spans: Option<&'a [TextSpan]>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	reveal: Option<&'a RevealRequest>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	appearance: Option<&'a Appearance>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	select_options: Option<&'a [SelectOption]>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	tooltip: Option<&'a str>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	tracks_hover: Option<&'a HoverTracking>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	tracks_context_menu: Option<bool>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	extra: Option<&'a BTreeMap<String, PropValue>>,
+}
+
+/// Encodes any property outside the typed `LKB1` bitset as JSON without
+/// cloning [`NativeProps`], returning `None` with zero JSON allocation when
+/// only typed fields are present.
 fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	let NativeProps {
 		// Typed fields sent directly in the binary record.
@@ -1102,66 +1167,33 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		return Ok(None);
 	}
 
-	let mut rest = props.clone();
-	rest.text = None;
-	rest.source = None;
-	rest.placeholder = None;
-	rest.value = None;
-	rest.accessibility_label = None;
-	rest.color = None;
-	rest.background = None;
-
-	rest.border_color = None;
-	rest.enabled = None;
-	rest.hidden = None;
-	rest.clip = None;
-	rest.corner_radius = None;
-	rest.border_width = None;
-	rest.opacity = None;
-	rest.font_size = None;
-	rest.font_weight = None;
-	rest.text_align = None;
-	rest.transform = None;
-	rest.animation = None;
-	rest.direction = None;
-	rest.italic = None;
-	rest.line_height = None;
-	rest.font_family = None;
-	rest.checked = None;
-	rest.running = None;
-	rest.border_widths = None;
-	rest.id = None;
-	rest.scroll_offset = None;
-	rest.focused = None;
-	rest.focus_request = None;
-	rest.overlay = None;
-	rest.slider = None;
-	rest.progress = None;
-	rest.read_only = None;
-	rest.autocorrect = None;
-	rest.autocomplete = None;
-	rest.keyboard = None;
-	rest.capitalize = None;
-	rest.submit_label = None;
-	rest.content_insets = None;
-
-	if !POINTER_HOST {
-		rest.tooltip = None;
-		rest.tracks_hover = None;
-		rest.tracks_context_menu = None;
-	}
-
-	if spans_in_binary {
-		rest.spans = None;
-	}
-
-	if max_length_in_binary {
-		rest.max_length = None;
-	}
-
-	if aria_in_binary {
-		rest.aria = None;
-	}
+	let rest = RestPropsRef {
+		aria: (!aria_in_binary).then_some(aria.as_deref()).flatten(),
+		rive: rive.as_deref(),
+		scene3d: *scene3d,
+		canvas: *canvas,
+		video: *video,
+		camera: *camera,
+		map: *map,
+		live_photo: *live_photo,
+		canvist_editor: *canvist_editor,
+		max_length: (!max_length_in_binary).then_some(*max_length).flatten(),
+		backdrop: backdrop.as_ref(),
+		radio_group: radio_group.as_ref(),
+		drawing: drawing.as_ref(),
+		corner_radii: corner_radii.as_ref(),
+		box_shadow: box_shadow.as_ref(),
+		z_index: *z_index,
+		theme_vars: theme_vars.as_ref(),
+		spans: (!spans_in_binary).then_some(spans.as_deref()).flatten(),
+		reveal: reveal.as_ref(),
+		appearance: appearance.as_ref(),
+		select_options: select_options.as_deref(),
+		tooltip: POINTER_HOST.then_some(tooltip.as_deref()).flatten(),
+		tracks_hover: POINTER_HOST.then_some(tracks_hover.as_ref()).flatten(),
+		tracks_context_menu: POINTER_HOST.then_some(*tracks_context_menu).flatten(),
+		extra: (!extra.is_empty()).then_some(extra),
+	};
 
 	serde_json::to_string(&rest)
 		.map(Some)

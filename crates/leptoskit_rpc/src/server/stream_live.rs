@@ -254,6 +254,7 @@ impl LiveStreams {
 			mut frames,
 			out,
 			resume_floor: _,
+			row_patches: _,
 			caller,
 			address,
 		} = opened;

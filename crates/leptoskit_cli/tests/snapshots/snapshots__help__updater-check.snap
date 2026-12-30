@@ -1,0 +1,18 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Checks a live LeptosKit Cloud or custom update server and verifies the manifest signature
+
+Usage: leptoskit updater check [OPTIONS]
+
+Options:
+      --app-target <NAME>        Select a named target from the root leptoskit.toml
+      --server <URL>             Feed base URL (defaults to `[updater].server` in `leptoskit.toml`)
+      --channel <CHANNEL>        Release channel to query [default: stable]
+      --flavor <NAME>            Select a named flavor from the root leptoskit.toml
+      --target <TARGET>          Desktop target key to inspect (defaults to the current host)
+      --version <VERSION>        Installed SemVer version to compare against
+      --public-key <PUBLIC_KEY>  Trusted Ed25519 hex public key (defaults to `[updater].public_keys`)
+      --allow-http               Allow plaintext HTTP for local development servers
+  -h, --help                     Print help

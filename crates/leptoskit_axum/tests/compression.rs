@@ -2,9 +2,11 @@
 
 use std::io::Read as _;
 use std::io::Write as _;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
@@ -22,11 +24,13 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use http_body_util::BodyExt as _;
 use leptoskit_axum::CompressionOptions;
+use leptoskit_axum::GracefulShutdown;
 use leptoskit_axum::ReceiptSigner;
 use leptoskit_axum::ServeOptions;
 use leptoskit_axum::compression_layer;
 use leptoskit_axum::compression_layer_with;
 use leptoskit_axum::dev_router;
+use leptoskit_axum::serve_listener_with;
 use leptoskit_axum::signed_receipts_middleware;
 use leptoskit_codepush::ed25519_dalek::SigningKey;
 use leptoskit_codepush::verify::ReceiptHeaders;
@@ -39,6 +43,11 @@ use leptoskit_codepush::verify::receipts::HEADER_RELEASE;
 use leptoskit_codepush::verify::receipts::HEADER_REQUEST_DIGEST;
 use leptoskit_codepush::verify::receipts::HEADER_SIGNATURE;
 use leptoskit_codepush::verify::receipts::HEADER_SIGNATURE_INPUT;
+use tokio::io::AsyncReadExt as _;
+use tokio::io::AsyncWriteExt as _;
+use tokio::net::TcpListener;
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
 use tower::util::ServiceExt as _;
 
 struct Scratch {
@@ -532,4 +541,263 @@ async fn compression_inside_signed_receipts_signs_compressed_wire_bytes() {
 	let report = ReceiptMachine::verify_all(&view, &wire, &req_ctx, &[(key_id, verifying)], now);
 	assert!(report.verified, "report: {report:?}");
 	assert_eq!(report.stage, ReceiptStage::RequestBound);
+}
+
+struct RawHttpResponse {
+	status: u16,
+	headers: Vec<(String, String)>,
+	body: Vec<u8>,
+}
+
+impl RawHttpResponse {
+	fn header(&self, name: &str) -> Option<&str> {
+		self.headers
+			.iter()
+			.find(|(key, _)| key.eq_ignore_ascii_case(name))
+			.map(|(_, value)| value.as_str())
+	}
+
+	fn headers(&self, name: &str) -> Vec<&str> {
+		self.headers
+			.iter()
+			.filter(|(key, _)| key.eq_ignore_ascii_case(name))
+			.map(|(_, value)| value.as_str())
+			.collect()
+	}
+}
+
+fn decode_chunked(mut input: &[u8]) -> Vec<u8> {
+	let mut out = Vec::new();
+	loop {
+		let crlf = input
+			.windows(2)
+			.position(|pair| pair == b"\r\n")
+			.expect("chunk size line");
+		let size_line = std::str::from_utf8(&input[..crlf]).expect("ascii chunk size");
+		let size_hex = size_line.split(';').next().unwrap_or(size_line).trim();
+		let size = usize::from_str_radix(size_hex, 16).expect("hex chunk size");
+		input = &input[crlf + 2..];
+		if size == 0 {
+			break;
+		}
+		out.extend_from_slice(&input[..size]);
+		assert_eq!(&input[size..size + 2], b"\r\n");
+		input = &input[size + 2..];
+	}
+	out
+}
+
+async fn http1_get(
+	address: SocketAddr,
+	path: &str,
+	accept_encoding: Option<&str>,
+) -> RawHttpResponse {
+	let mut stream = TcpStream::connect(address).await.expect("connect");
+	let accept = accept_encoding
+		.map(|value| format!("accept-encoding: {value}\r\n"))
+		.unwrap_or_default();
+	let request = format!("GET {path} HTTP/1.1\r\nhost: test\r\n{accept}connection: close\r\n\r\n");
+	stream.write_all(request.as_bytes()).await.expect("write");
+
+	let mut raw = Vec::new();
+	stream.read_to_end(&mut raw).await.expect("read");
+	let split = raw
+		.windows(4)
+		.position(|window| window == b"\r\n\r\n")
+		.expect("header terminator");
+	let head = std::str::from_utf8(&raw[..split]).expect("utf-8 headers");
+	let mut lines = head.split("\r\n");
+	let status_line = lines.next().expect("status line");
+	let status = status_line
+		.split_whitespace()
+		.nth(1)
+		.and_then(|code| code.parse().ok())
+		.expect("status code");
+	let headers: Vec<(String, String)> = lines
+		.filter_map(|line| {
+			let (name, value) = line.split_once(':')?;
+			Some((name.trim().to_ascii_lowercase(), value.trim().to_owned()))
+		})
+		.collect();
+
+	let is_chunked = headers.iter().any(|(name, value)| {
+		name == "transfer-encoding" && value.to_ascii_lowercase().contains("chunked")
+	});
+	let body_slice = &raw[split + 4..];
+	let body = if is_chunked {
+		decode_chunked(body_slice)
+	} else {
+		body_slice.to_vec()
+	};
+
+	RawHttpResponse {
+		status,
+		headers,
+		body,
+	}
+}
+
+#[tokio::test]
+async fn serve_listener_with_compresses_dynamic_json_and_html_by_default() {
+	let json_payload = large_json_payload();
+	let html_payload = format!(
+		"<!doctype html><html><body>{}</body></html>",
+		"<section><h1>LeptosKit SSR</h1><p>Compressed by default.</p></section>".repeat(25)
+	);
+	assert!(html_payload.len() > 1024);
+
+	let json_body = json_payload.clone().into_bytes();
+	let html_body = html_payload.clone().into_bytes();
+	// Plain router with no explicit `compression_layer()`.
+	let router = Router::new()
+		.route(
+			"/api/items",
+			get(move || {
+				std::future::ready(response_with_type("application/json", json_body.clone()))
+			}),
+		)
+		.route(
+			"/page",
+			get(move || {
+				std::future::ready(response_with_type(
+					"text/html; charset=utf-8",
+					html_body.clone(),
+				))
+			}),
+		)
+		.route("/tiny", get(|| async { "ok" }));
+
+	let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+	let address = listener.local_addr().expect("address");
+	let (stop, stopped) = oneshot::channel::<()>();
+	let shutdown = GracefulShutdown::new()
+		.drain_delay(Duration::ZERO)
+		.grace_period(Duration::from_secs(5))
+		.signal(async move {
+			let _ = stopped.await;
+		});
+	let server = tokio::spawn(serve_listener_with(listener, router, shutdown));
+
+	let json_br = http1_get(address, "/api/items", Some("br")).await;
+	assert_eq!(json_br.status, 200);
+	assert_eq!(json_br.header("content-encoding"), Some("br"));
+	assert_eq!(json_br.headers("vary"), ["accept-encoding"]);
+	assert!(json_br.body.len() < json_payload.len());
+	assert_eq!(decode_brotli(&json_br.body), json_payload.as_bytes());
+
+	let json_gz = http1_get(address, "/api/items", Some("gzip")).await;
+	assert_eq!(json_gz.status, 200);
+	assert_eq!(json_gz.header("content-encoding"), Some("gzip"));
+	assert!(json_gz.body.len() < json_payload.len());
+	assert_eq!(decode_gzip(&json_gz.body), json_payload.as_bytes());
+
+	let html_br = http1_get(address, "/page", Some("gzip, br")).await;
+	assert_eq!(html_br.status, 200);
+	assert_eq!(html_br.header("content-encoding"), Some("br"));
+	assert_eq!(html_br.headers("vary"), ["accept-encoding"]);
+	assert!(html_br.body.len() < html_payload.len());
+	assert_eq!(decode_brotli(&html_br.body), html_payload.as_bytes());
+
+	let html_gz = http1_get(address, "/page", Some("gzip")).await;
+	assert_eq!(html_gz.status, 200);
+	assert_eq!(html_gz.header("content-encoding"), Some("gzip"));
+	assert_eq!(decode_gzip(&html_gz.body), html_payload.as_bytes());
+
+	let plain = http1_get(address, "/api/items", None).await;
+	assert_eq!(plain.status, 200);
+	assert_eq!(plain.header("content-encoding"), None);
+	assert_eq!(plain.body, json_payload.as_bytes());
+
+	let tiny = http1_get(address, "/tiny", Some("br, gzip")).await;
+	assert_eq!(tiny.status, 200);
+	assert_eq!(tiny.header("content-encoding"), None);
+	assert_eq!(tiny.body, b"ok");
+
+	stop.send(()).expect("signal");
+	server.await.expect("join").expect("clean stop");
+}
+
+#[tokio::test]
+async fn serve_listener_with_is_idempotent_over_dev_router_and_preserves_signed_receipts() {
+	let scratch = Scratch::new("serve_idempotent");
+	let payload = large_json_payload();
+	std::fs::write(scratch.path.join("data.json"), &payload).expect("write");
+
+	let signing = SigningKey::from_bytes(&[9_u8; 32]);
+	let verifying = signing.verifying_key();
+	let signer = ReceiptSigner::new(signing, "release-serve-v1");
+	let key_id = signer.key_id().to_owned();
+	let signed_body = payload.clone().into_bytes();
+
+	let signed_route = Router::new()
+		.route(
+			"/api/signed",
+			get(move || {
+				std::future::ready(response_with_type("application/json", signed_body.clone()))
+			}),
+		)
+		.layer(middleware::from_fn_with_state(
+			signer,
+			signed_receipts_middleware,
+		));
+
+	let app = dev_router(&ServeOptions::new(&scratch.path, "127.0.0.1", 0)).merge(signed_route);
+
+	let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+	let address = listener.local_addr().expect("address");
+	let (stop, stopped) = oneshot::channel::<()>();
+	let shutdown = GracefulShutdown::new()
+		.drain_delay(Duration::ZERO)
+		.grace_period(Duration::from_secs(5))
+		.signal(async move {
+			let _ = stopped.await;
+		});
+	let server = tokio::spawn(serve_listener_with(listener, app, shutdown));
+
+	// `dev_router` already wraps `compression_layer()`; serving it through
+	// `serve_listener_with` compresses once and emits a single `Vary` header.
+	let asset = http1_get(address, "/data.json", Some("br")).await;
+	assert_eq!(asset.status, 200);
+	assert_eq!(asset.headers("content-encoding"), ["br"]);
+	assert_eq!(asset.headers("vary"), ["accept-encoding"]);
+	assert_eq!(decode_brotli(&asset.body), payload.as_bytes());
+
+	// Signed responses carrying `Content-Digest` are not mutated by the outer
+	// default compression layer, so their receipt stays verifiable.
+	let receipt_resp = http1_get(address, "/api/signed", Some("br, gzip")).await;
+	assert_eq!(receipt_resp.status, 200);
+	assert_eq!(receipt_resp.header("content-encoding"), None);
+	assert_eq!(receipt_resp.body, payload.as_bytes());
+	let view = ReceiptHeaders {
+		status: receipt_resp.status,
+		content_digest: receipt_resp.header(HEADER_CONTENT_DIGEST).expect("digest"),
+		release_id: receipt_resp.header(HEADER_RELEASE).expect("release"),
+		request_digest: receipt_resp
+			.header(HEADER_REQUEST_DIGEST)
+			.expect("req digest"),
+		signature_input: receipt_resp
+			.header(HEADER_SIGNATURE_INPUT)
+			.expect("sig input"),
+		signature: receipt_resp.header(HEADER_SIGNATURE).expect("sig"),
+	};
+	let req_ctx = ReceiptRequestContext {
+		method: "GET",
+		target: "/api/signed",
+		body: &[],
+		nonce: None,
+	};
+	let now = SystemTime::now()
+		.duration_since(UNIX_EPOCH)
+		.map_or(0, |duration| duration.as_secs());
+	let report = ReceiptMachine::verify_all(
+		&view,
+		&receipt_resp.body,
+		&req_ctx,
+		&[(key_id, verifying)],
+		now,
+	);
+	assert!(report.verified, "report: {report:?}");
+
+	stop.send(()).expect("signal");
+	server.await.expect("join").expect("clean stop");
 }

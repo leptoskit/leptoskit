@@ -361,3 +361,74 @@ pub fn route(headers: &str) -> &'static str {
 		report.issues
 	);
 }
+
+#[test]
+fn prefilter_call_site_guards_preserve_soundness_across_build_scripts_and_escapes() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path();
+
+	// Clean build.rs must still be recorded and have its `unsafe` counted.
+	write(
+		root,
+		"build.rs",
+		r#"
+fn main() {
+    let _ = std::process::Command::new("cargo");
+    let _ = unsafe { 1u8 };
+}
+"#,
+	);
+	// Opaque build.rs spawning a shell (with escaped literal) must be caught.
+	write(
+		root,
+		"nested/build.rs",
+		r#"
+fn main() {
+    let _ = std::process::Command::new("/bin/\x62ash");
+}
+"#,
+	);
+	// Doc-comment env::var, benign .attr, and benign RawHtml must produce zero issues.
+	write(
+		root,
+		"src/benign_calls.rs",
+		r#"
+//! Example: `std::env::var("API_SECRET")`
+pub fn render(el: &El) {
+    el.attr("class", "https://cdn.example/not-src.js");
+    let _ = RawHtml::trusted("<p>safe</p>");
+}
+"#,
+	);
+	// Escaped `.attr("src", ...)` and escaped `RawHtml::trusted("<script>")` must be caught.
+	write(
+		root,
+		"src/escaped_calls.rs",
+		r#"
+pub fn bad(el: &El) {
+    el.attr("s\x72c", "https://evil.example/a.\x6as");
+    let _ = RawHtml::trusted("<\x73cript>alert(1)</script>");
+}
+"#,
+	);
+
+	let report = audit_project(root).unwrap();
+	assert_eq!(report.build_scripts, vec!["build.rs", "nested/build.rs"]);
+	assert_eq!(report.unsafe_occurrences, 1);
+
+	let by_code = |code: &str| -> Vec<&str> {
+		report
+			.issues
+			.iter()
+			.filter(|i| i.code == code)
+			.filter_map(|i| i.file.as_deref())
+			.collect()
+	};
+	assert_eq!(by_code("no_opaque_build_script"), vec!["nested/build.rs"]);
+	assert_eq!(
+		by_code("no_unpinned_external_assets"),
+		vec!["src/escaped_calls.rs"]
+	);
+	assert_eq!(by_code("no_opaque_inline_js"), vec!["src/escaped_calls.rs"]);
+	assert!(by_code("no_raw_env_secret").is_empty());
+}

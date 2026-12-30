@@ -105,6 +105,14 @@ pub(crate) struct Opened {
 		allow(dead_code, reason = "only live queries have versions to resume from")
 	)]
 	pub resume_floor: Option<u64>,
+	/// Whether the client understands [`Patch::modify`](crate::live::Patch).
+	/// One that doesn't would skip those rows without an error, so the
+	/// session sends them whole.
+	#[cfg_attr(
+		not(feature = "live"),
+		allow(dead_code, reason = "only live queries send patches")
+	)]
+	pub row_patches: bool,
 	/// Kept current with the identity's caller.
 	pub caller: CallerSlot,
 	/// Where the connection came from, for the server's guards.
