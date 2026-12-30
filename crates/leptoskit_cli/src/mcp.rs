@@ -883,6 +883,12 @@ mod tests {
 				"cms_set_draft",
 				"cms_publish",
 				"cms_rollback",
+				"cms_search",
+				"cms_diff",
+				"cms_history",
+				"cms_create_preview_url",
+				"cms_release_publish",
+				"cms_redirect_add",
 			]
 		);
 		// The control tool carries the document schema, so clients validate

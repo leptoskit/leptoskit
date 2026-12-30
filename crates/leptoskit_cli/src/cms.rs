@@ -31,6 +31,9 @@ use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
 
+mod advanced;
+pub use advanced::*;
+
 /// Default relative path to the local CMS content store inside a project.
 pub const DEFAULT_STORE_REL_PATH: &str = ".leptoskit/cms-store.json";
 
@@ -185,6 +188,190 @@ pub enum CmsCommand {
 		/// Override the target CMS store file path.
 		#[arg(long)]
 		store: Option<PathBuf>,
+	},
+	/// Adds a CMS site (`blog`, `docs`, `changelog`, `landing`, `portfolio`) or
+	/// `legal` starter to `leptoskit.toml` and scaffolds typed slot enums.
+	Add {
+		/// Starter kind to add.
+		#[arg(value_enum)]
+		kind: CmsStarterKind,
+		/// Mount the site on a subpath of the app origin (for example `/blog`).
+		#[arg(long)]
+		mount: Option<String>,
+		/// Serve the site on a subdomain (for example `blog`).
+		#[arg(long)]
+		subdomain: Option<String>,
+		/// Serve the site on a dedicated domain (for example `blog.example.com`).
+		#[arg(long)]
+		domain: Option<String>,
+		/// Overwrite existing `src/cms_slots.rs`.
+		#[arg(long)]
+		force: bool,
+		/// Emit JSON output.
+		#[arg(long)]
+		json: bool,
+	},
+	/// Creates a structured collection document (`<collection>.<slug>`).
+	Create {
+		/// Collection slug (for example `posts`).
+		collection: String,
+		/// Entry slug (for example `launch-day`).
+		slug: String,
+		/// Document title.
+		#[arg(long)]
+		title: String,
+		/// Document body (Markdown or plain text).
+		#[arg(long, default_value = "")]
+		body: String,
+		/// Locale to write.
+		#[arg(long)]
+		locale: Option<String>,
+		/// Save as a draft without publishing live.
+		#[arg(long)]
+		draft: bool,
+		/// Act as an AI agent token.
+		#[arg(long, value_name = "TOKEN_ID")]
+		agent: Option<String>,
+		/// Confirm editorial review approval.
+		#[arg(long)]
+		review_approved: bool,
+		/// Optional editorial note.
+		#[arg(long)]
+		note: Option<String>,
+		#[arg(long)]
+		store: Option<PathBuf>,
+		#[arg(long)]
+		json: bool,
+	},
+	/// Updates an existing CMS entry (fails if the key does not exist yet).
+	Update {
+		/// Existing slot or collection entry key.
+		key: String,
+		/// Updated content payload.
+		value: String,
+		#[arg(long, value_enum, default_value_t = SlotValueKind::Text)]
+		kind: SlotValueKind,
+		#[arg(long)]
+		alt: Option<String>,
+		#[arg(long)]
+		locale: Option<String>,
+		#[arg(long)]
+		draft: bool,
+		#[arg(long, value_name = "TOKEN_ID")]
+		agent: Option<String>,
+		#[arg(long)]
+		review_approved: bool,
+		#[arg(long)]
+		note: Option<String>,
+		#[arg(long)]
+		store: Option<PathBuf>,
+		#[arg(long)]
+		json: bool,
+	},
+	/// Unpublishes an entry while retaining its immutable revision history.
+	Unpublish {
+		/// Entry key to unpublish.
+		key: String,
+		#[arg(long)]
+		locale: Option<String>,
+		#[arg(long)]
+		store: Option<PathBuf>,
+		#[arg(long)]
+		json: bool,
+	},
+	/// Prints immutable revision history for one CMS entry.
+	History {
+		/// Entry key to inspect.
+		key: String,
+		#[arg(long)]
+		locale: Option<String>,
+		#[arg(long)]
+		store: Option<PathBuf>,
+		#[arg(long)]
+		json: bool,
+	},
+	/// Shows the diff between live content and a pending draft (or two revisions).
+	Diff {
+		/// Entry key to diff.
+		key: String,
+		#[arg(long)]
+		locale: Option<String>,
+		/// Base revision number (defaults to current live revision).
+		#[arg(long)]
+		from_revision: Option<u64>,
+		/// Target revision number (defaults to pending draft).
+		#[arg(long)]
+		to_revision: Option<u64>,
+		#[arg(long)]
+		store: Option<PathBuf>,
+		#[arg(long)]
+		json: bool,
+	},
+	/// Mints a time-limited HMAC-SHA256 signed preview URL (`no-store`, `noindex`).
+	Preview {
+		/// Entry key to preview.
+		key: String,
+		#[arg(long)]
+		locale: Option<String>,
+		/// Optional Content Release name or ID.
+		#[arg(long)]
+		release: Option<String>,
+		/// Target site origin (defaults to `http://127.0.0.1:3000`).
+		#[arg(long, default_value = "http://127.0.0.1:3000")]
+		origin: String,
+		/// Link TTL in seconds (`60..=86400`).
+		#[arg(long, default_value_t = 3600)]
+		ttl_seconds: u64,
+		#[arg(long)]
+		store: Option<PathBuf>,
+		#[arg(long)]
+		json: bool,
+	},
+	/// Manages atomic multi-entry Content Releases and scheduled publishing.
+	Release {
+		#[command(subcommand)]
+		command: CmsReleaseCommand,
+	},
+	/// Manages `301` slug-rename redirects with cycle detection.
+	Redirect {
+		#[command(subcommand)]
+		command: CmsRedirectCommand,
+	},
+	/// Manages CMS media assets (SVG XSS rejection and revision-safe GC).
+	Media {
+		#[command(subcommand)]
+		command: CmsMediaCommand,
+	},
+	/// Promotes published entries from one CMS store/environment snapshot to another.
+	Promote {
+		/// Source store JSON file (for example staging snapshot).
+		#[arg(long)]
+		from: PathBuf,
+		/// Target store JSON file (defaults to current project store).
+		#[arg(long)]
+		to: Option<PathBuf>,
+		/// Limit promotion to specific key(s); repeatable.
+		#[arg(long = "key")]
+		keys: Vec<String>,
+		/// Preview changes without writing to the target store.
+		#[arg(long)]
+		dry_run: bool,
+		#[arg(long)]
+		json: bool,
+	},
+	/// Checks or exports discovered typed `#[derive(cms::Slots)]` schemas.
+	Schema {
+		#[command(subcommand)]
+		command: CmsSchemaCommand,
+	},
+	/// Prints the configured CMS Studio URL (`[cms].studio_path`).
+	Studio {
+		/// Base app origin (defaults to `http://127.0.0.1:3000`).
+		#[arg(long)]
+		url: Option<String>,
+		/// Print the URL without attempting to launch a browser.
+		#[arg(long)]
+		print: bool,
 	},
 }
 
@@ -410,6 +597,10 @@ pub struct CmsStoreSnapshot {
 	pub items: Vec<CmsPersistedItem>,
 	#[serde(default)]
 	pub redirects: CmsRedirectTable,
+	#[serde(default)]
+	pub releases: Vec<CmsReleaseRecord>,
+	#[serde(default)]
+	pub media: Vec<CmsMediaAsset>,
 }
 
 impl CmsStoreSnapshot {
@@ -427,6 +618,8 @@ impl CmsStoreSnapshot {
 			allow_agent_publish: config.workflow.allow_agent_publish,
 			items: Vec::new(),
 			redirects: CmsRedirectTable::default(),
+			releases: Vec::new(),
+			media: Vec::new(),
 		}
 	}
 
@@ -446,7 +639,11 @@ impl CmsStoreSnapshot {
 			.find(|row| row.key == key && row.locale == locale)
 	}
 
-	fn find_or_insert_item_mut(&mut self, key: &str, locale: &str) -> &mut CmsStoredItem {
+	pub(crate) fn find_or_insert_item_mut(
+		&mut self,
+		key: &str,
+		locale: &str,
+	) -> &mut CmsStoredItem {
 		if let Some(idx) = self
 			.items
 			.iter()
@@ -468,7 +665,7 @@ impl CmsStoreSnapshot {
 		&mut self.items[last].item
 	}
 
-	fn review_prefix_for<'a>(&'a self, key: &str) -> Option<&'a str> {
+	pub(crate) fn review_prefix_for<'a>(&'a self, key: &str) -> Option<&'a str> {
 		self.require_review_for.iter().find_map(|prefix| {
 			let matches = key == prefix
 				|| key.starts_with(&format!("{prefix}."))
@@ -649,10 +846,238 @@ pub fn run(command: CmsCommand) -> Result<()> {
 		),
 		CmsCommand::Export { out, store } => cmd_export(&cwd, store.as_deref(), out.as_deref()),
 		CmsCommand::Import { file, store } => cmd_import(&cwd, store.as_deref(), &file),
+		other => run_extended(&cwd, other),
 	}
 }
 
-fn actor_from_flag(agent: Option<String>) -> CmsActor {
+#[allow(clippy::too_many_lines)]
+fn run_extended(cwd: &Path, command: CmsCommand) -> Result<()> {
+	match command {
+		CmsCommand::Add {
+			kind,
+			mount,
+			subdomain,
+			domain,
+			force,
+			json,
+		} => {
+			let outcome = add_cms_starter(
+				cwd,
+				kind,
+				mount.as_deref(),
+				subdomain.as_deref(),
+				domain.as_deref(),
+				force,
+			)?;
+			if json {
+				println!("{}", serde_json::to_string_pretty(&outcome)?);
+			} else {
+				println!(
+					"Added CMS `{}` starter to {} (store: {})",
+					outcome.kind, outcome.config_path, outcome.store_path
+				);
+			}
+			Ok(())
+		}
+		CmsCommand::Create {
+			collection,
+			slug,
+			title,
+			body,
+			locale,
+			draft,
+			agent,
+			review_approved,
+			note,
+			store,
+			json,
+		} => {
+			let payload = serde_json::json!({
+				"collection": collection,
+				"slug": slug,
+				"title": title,
+				"body": body,
+			});
+			let req = SetSlotRequest {
+				key: format!("{collection}.{slug}"),
+				locale,
+				value: CmsSlotValue::Json(serde_json::to_string(&payload)?),
+				draft_only: draft,
+				actor: actor_from_flag(agent),
+				review_approved,
+				note,
+			};
+			cmd_set(cwd, store.as_deref(), &req, json)
+		}
+		CmsCommand::Update {
+			key,
+			value,
+			kind,
+			alt,
+			locale,
+			draft,
+			agent,
+			review_approved,
+			note,
+			store,
+			json,
+		} => {
+			// Verify key already exists before updating.
+			let _ = get_entry(cwd, store.as_deref(), &key, locale.as_deref())?;
+			let parsed = CmsSlotValue::from_input(kind, &value, alt.as_deref())?;
+			let req = SetSlotRequest {
+				key,
+				locale,
+				value: parsed,
+				draft_only: draft,
+				actor: actor_from_flag(agent),
+				review_approved,
+				note,
+			};
+			cmd_set(cwd, store.as_deref(), &req, json)
+		}
+		CmsCommand::Unpublish {
+			key,
+			locale,
+			store,
+			json,
+		} => {
+			let outcome = unpublish_slot(cwd, store.as_deref(), &key, locale.as_deref())?;
+			if json {
+				println!("{}", serde_json::to_string_pretty(&outcome)?);
+			} else {
+				println!("Unpublished {} ({})", outcome.key, outcome.locale);
+			}
+			Ok(())
+		}
+		CmsCommand::History {
+			key,
+			locale,
+			store,
+			json,
+		} => {
+			let history = slot_history(cwd, store.as_deref(), &key, locale.as_deref())?;
+			if json {
+				println!("{}", serde_json::to_string_pretty(&history)?);
+			} else {
+				for rec in history {
+					println!(
+						"r{}\t{:?}\t{}\t{}",
+						rec.revision,
+						rec.status,
+						rec.etag,
+						rec.note.as_deref().unwrap_or("-")
+					);
+				}
+			}
+			Ok(())
+		}
+		CmsCommand::Diff {
+			key,
+			locale,
+			from_revision,
+			to_revision,
+			store,
+			json,
+		} => {
+			let diff = diff_slot(
+				cwd,
+				store.as_deref(),
+				&key,
+				locale.as_deref(),
+				from_revision,
+				to_revision,
+			)?;
+			if json {
+				println!("{}", serde_json::to_string_pretty(&diff)?);
+			} else if !diff.changed {
+				println!(
+					"{} ({}): no difference between {} and {}",
+					diff.key, diff.locale, diff.from_label, diff.to_label
+				);
+			} else {
+				println!(
+					"{} ({}): {} -> {}",
+					diff.key, diff.locale, diff.from_label, diff.to_label
+				);
+				if let Some(from) = &diff.from_json {
+					println!("--- {}\n{from}", diff.from_label);
+				}
+				if let Some(to) = &diff.to_json {
+					println!("+++ {}\n{to}", diff.to_label);
+				}
+			}
+			Ok(())
+		}
+		CmsCommand::Preview {
+			key,
+			locale,
+			release,
+			origin,
+			ttl_seconds,
+			store,
+			json,
+		} => {
+			let link = mint_preview_url(
+				cwd,
+				store.as_deref(),
+				&key,
+				locale.as_deref(),
+				release.as_deref(),
+				&origin,
+				ttl_seconds,
+				None,
+			)?;
+			if json {
+				println!("{}", serde_json::to_string_pretty(&link)?);
+			} else {
+				println!("{}", link.url);
+			}
+			Ok(())
+		}
+		CmsCommand::Release { command } => run_release_cmd(cwd, command),
+		CmsCommand::Redirect { command } => run_redirect_cmd(cwd, command),
+		CmsCommand::Media { command } => run_media_cmd(cwd, command),
+		CmsCommand::Promote {
+			from,
+			to,
+			keys,
+			dry_run,
+			json,
+		} => {
+			let (_root, default_store, _, _) = resolve_context(cwd, None);
+			let target = to.as_deref().unwrap_or(&default_store);
+			let actor = actor_from_flag(None);
+			let diff = promote_stores(&from, target, &keys, &actor, dry_run)?;
+			if json {
+				println!("{}", serde_json::to_string_pretty(&diff)?);
+			} else if diff.is_empty() {
+				println!("No published CMS entries matched for promotion.");
+			} else {
+				for item in diff {
+					let action = if item.applied {
+						"promoted"
+					} else {
+						"would promote"
+					};
+					println!(
+						"{action} {} ({}) r{} [{}]",
+						item.key, item.locale, item.source_revision, item.source_etag
+					);
+				}
+			}
+			Ok(())
+		}
+		CmsCommand::Schema { command } => run_schema_cmd(cwd, command),
+		CmsCommand::Studio { url, print: _ } => {
+			println!("{}", studio_url(cwd, url.as_deref()));
+			Ok(())
+		}
+		_ => unreachable!("base CmsCommand variants handled in run()"),
+	}
+}
+
+pub(crate) fn actor_from_flag(agent: Option<String>) -> CmsActor {
 	match agent {
 		Some(token_id) => CmsActor::Agent { token_id },
 		None => CmsActor::Human {
@@ -661,7 +1086,7 @@ fn actor_from_flag(agent: Option<String>) -> CmsActor {
 	}
 }
 
-fn now_unix_ms() -> u64 {
+pub(crate) fn now_unix_ms() -> u64 {
 	SystemTime::now()
 		.duration_since(UNIX_EPOCH)
 		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -1186,7 +1611,7 @@ fn cmd_init(
 	Ok(())
 }
 
-fn cmd_audit(
+pub(crate) fn cmd_audit(
 	target_dir: &Path,
 	store_override: Option<&Path>,
 	as_json: bool,
