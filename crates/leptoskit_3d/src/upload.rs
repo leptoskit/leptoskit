@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use half::slice::HalfBitsSliceExt as _;
+use half::slice::HalfFloatSliceExt as _;
 use wgpu::util::DeviceExt as _;
 
 use crate::asset::AlphaMode;
@@ -332,19 +334,15 @@ pub(crate) struct GpuAsset {
 	pub unreadable_textures: u32,
 }
 
-/// Packs what a morph target does to one vertex into a texel: position xyz
-/// and normal xyz as six halves.
-pub(crate) fn pack_morph([position, normal]: &[[f32; 4]; 2]) -> [u32; 4] {
-	let pack = |a: f32, b: f32| {
-		u32::from(half::f16::from_f32(a).to_bits())
-			| (u32::from(half::f16::from_f32(b).to_bits()) << 16)
-	};
-	[
-		pack(position[0], position[1]),
-		pack(position[2], normal[0]),
-		pack(normal[1], normal[2]),
-		0,
-	]
+/// Adds a texel to `texels` for each vertex of a morph target: what the target
+/// does to its position and to its normal, as eight halves.
+pub(crate) fn pack_morphs(deltas: &[[[f32; 4]; 2]], texels: &mut Vec<[u32; 4]>) {
+	let start = texels.len();
+	texels.resize(start + deltas.len(), [0; 4]);
+	let halves: &mut [u16] = bytemuck::cast_slice_mut(&mut texels[start..]);
+	halves
+		.reinterpret_cast_mut::<half::f16>()
+		.convert_from_f32_slice(deltas.as_flattened().as_flattened());
 }
 
 fn upload_morphs(
@@ -353,12 +351,21 @@ fn upload_morphs(
 	shared: &Shared,
 	asset: &Asset,
 ) -> (Option<wgpu::BindGroup>, Option<wgpu::TextureView>) {
-	if asset.morph_deltas.is_empty() {
+	let mut slopes: Vec<_> = asset.slopes().collect();
+
+	if asset.morph_deltas.is_empty() && slopes.is_empty() {
 		return (None, None);
 	}
 
 	let (vertices, _) = asset.morph_deltas.as_chunks::<2>();
-	let mut texels: Vec<_> = vertices.iter().map(pack_morph).collect();
+	let mut texels = Vec::new();
+	pack_morphs(vertices, &mut texels);
+	slopes.sort_unstable_by_key(|slopes| slopes.first);
+
+	for slopes in slopes {
+		slopes.pack(&mut texels);
+	}
+
 	let rows = (texels.len() as u32).div_ceil(MORPH_WIDTH);
 
 	if rows > device.limits().max_texture_dimension_2d {
@@ -782,15 +789,22 @@ mod tests {
 
 	#[test]
 	fn morph_deltas_pack_into_halves() {
-		let packed = pack_morph(&[[1.0, -2.0, 0.5, 0.0], [0.0, 1.0, -1.0, 0.0]]);
+		let mut packed = vec![[7; 4]];
+		let deltas = [
+			[[1.0, -2.0, 0.5, 0.0], [0.0, 1.0, -1.0, 0.0]],
+			[[0.25, 0.0, 0.0, 3.0], [0.0, 0.0, 0.0, -8.0]],
+		];
+		pack_morphs(&deltas, &mut packed);
 		let unpack = |word: u32| {
-			[
-				half::f16::from_bits(word as u16).to_f32(),
-				half::f16::from_bits((word >> 16) as u16).to_f32(),
-			]
+			[word as u16, (word >> 16) as u16].map(|half| half::f16::from_bits(half).to_f32())
 		};
-		assert_eq!(unpack(packed[0]), [1.0, -2.0]);
-		assert_eq!(unpack(packed[1]), [0.5, 0.0]);
-		assert_eq!(unpack(packed[2]), [1.0, -1.0]);
+		assert_eq!(packed[0], [7; 4], "they go after what is there");
+		assert_eq!(
+			[packed[1].map(unpack), packed[2].map(unpack)],
+			[
+				[[1.0, -2.0], [0.5, 0.0], [0.0, 1.0], [-1.0, 0.0]],
+				[[0.25, 0.0], [0.0, 3.0], [0.0, 0.0], [0.0, -8.0]],
+			]
+		);
 	}
 }

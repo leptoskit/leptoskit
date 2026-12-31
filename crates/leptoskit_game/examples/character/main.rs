@@ -12,7 +12,8 @@
 //! file instead of the model.
 //!
 //! A model can come in up to four levels of detail, with commas between their
-//! files, the finest first: `person.glb,far.glb`.
+//! files, the finest first: `person.glb,far.glb`. The normals of its cloth follow
+//! the folds where a file names it: `person.glb+Skirt+Shawl,far.glb`.
 //!
 //! - `label <clip> <to.glb>` works out when each foot stands, and writes a copy
 //!   of the model that says so. Feet are only held in clips that do.
@@ -170,9 +171,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// Reads a model, and its coarser levels if there are commas between them.
 fn read_body(files: &str) -> Result<Arc<Body>, Box<dyn Error>> {
-	let mut models = files
-		.split(',')
-		.map(|file| Ok::<_, Box<dyn Error>>(Arc::new(Asset::from_slice(&std::fs::read(file)?)?)));
+	let mut models = files.split(',').map(read_model);
 	let finest = models.next().ok_or("which model?")??;
 	let mut body = Body::new(&finest)?;
 
@@ -181,6 +180,15 @@ fn read_body(files: &str) -> Result<Arc<Body>, Box<dyn Error>> {
 	}
 
 	Ok(Arc::new(body))
+}
+
+/// Reads a file, whose name the names of its cloth may follow.
+fn read_model(file: &str) -> Result<Arc<Asset>, Box<dyn Error>> {
+	let mut names = file.split('+');
+	let file = std::fs::read(names.next().unwrap_or_default())?;
+	let model = Asset::from_slice(&file)?.with_surface_normals(names)?;
+
+	Ok(Arc::new(model))
 }
 
 /// The film with this name, or `name:person` for a face in it.

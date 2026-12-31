@@ -3,6 +3,9 @@
 
 const NONE: u32 = 0xffffffffu;
 const MORPH_WIDTH: u32 = 2048u;
+// The bit of an instance's params.w that is set when its normals follow its
+// surface.
+const FOLLOWS_SURFACE: u32 = 512u;
 
 @group(2) @binding(0) var morphs: texture_2d<u32>;
 
@@ -20,9 +23,9 @@ struct Instance {
 	// x: joints' first texel, or the first of the two that say where ground
 	// stands; y: morph header's texel; z: rim power bits;
 	// w: bit 0 set when the part adds its light to what is behind it, bits
-	// 1 to 8 how wet the part is, out of 255, and in its high half log2 of the
-	// length of a unit of the mesh's space in metres as a half float (0 for 1
-	// m).
+	// 1 to 8 how wet the part is, out of 255, FOLLOWS_SURFACE, and in its high
+	// half log2 of the length of a unit of the mesh's space in metres as a half
+	// float (0 for 1 m).
 	@location(11) params: vec4<u32>,
 	// rgb: the part's ink; w: its line's weight, 0 for none.
 	@location(14) ink: vec4<f32>,
@@ -80,9 +83,25 @@ fn morph_delta(texel: u32) -> vec4<u32> {
 	return textureLoad(morphs, vec2<u32>(texel % MORPH_WIDTH, texel / MORPH_WIDTH), 0);
 }
 
+// Two directions, or a position and a normal, stored as eight halves.
+fn unpack_pair(packed: vec4<u32>) -> mat2x4<f32> {
+	return mat2x4<f32>(
+		vec4<f32>(unpack2x16float(packed.x), unpack2x16float(packed.y)),
+		vec4<f32>(unpack2x16float(packed.z), unpack2x16float(packed.w)),
+	);
+}
+
+// Which target the header's pair at `index` is for, and its weight.
+fn morph_weight(header_at: u32, index: u32) -> vec2<f32> {
+	let pair = data_texel(header_at + 1u + index / 2u);
+	return select(pair.xy, pair.zw, index % 2u == 1u);
+}
+
 // Adds the active morph targets' deltas. The header texel holds the
 // primitive's first morph texel, its vertex count, and how many
-// (target, weight) pairs follow, two to a texel.
+// (target, weight) pairs follow, two to a texel. Its w is 0 unless the normals
+// follow the surface: it is one more than the first texel of the slopes, or -1
+// if they are with a sum. The normals of the shapes are not read then.
 fn morph(header_at: u32, vertex: u32, position: ptr<function, vec3<f32>>, normal: ptr<function, vec3<f32>>) {
 	if (header_at == NONE) {
 		return;
@@ -92,15 +111,10 @@ fn morph(header_at: u32, vertex: u32, position: ptr<function, vec3<f32>>, normal
 	let count = u32(header.y);
 	let pairs = u32(header.z);
 	for (var index = 0u; index < pairs; index += 1u) {
-		let pair = data_texel(header_at + 1u + index / 2u);
-		let target_index = select(u32(pair.x), u32(pair.z), index % 2u == 1u);
-		let weight = select(pair.y, pair.w, index % 2u == 1u);
-		let packed = morph_delta(base + target_index * count + vertex);
-		let position_xy = unpack2x16float(packed.x);
-		let position_z_normal_x = unpack2x16float(packed.y);
-		let normal_yz = unpack2x16float(packed.z);
-		*position += vec3<f32>(position_xy, position_z_normal_x.x) * weight;
-		*normal += vec3<f32>(position_z_normal_x.y, normal_yz) * weight;
+		let pair = morph_weight(header_at, index);
+		let delta = unpack_pair(morph_delta(base + u32(pair.x) * count + vertex));
+		*position += delta[0].xyz * pair.y;
+		*normal += delta[1].xyz * select(0.0, pair.y, header.w == 0.0);
 	}
 }
 
@@ -171,21 +185,79 @@ fn static_vertex(vertex: Vertex, instance: Instance) -> Varyings {
 	return finish(world, world_n, vec4<f32>(world_t, handedness), vertex, instance);
 }
 
+// How the four weights of a vertex change, from the first three: they always add
+// up to one.
+fn balanced(change: vec3<f32>) -> vec4<f32> {
+	return vec4<f32>(change, -(change.x + change.y + change.z));
+}
+
+// Where two directions of the surface go: the vertex's tangent, and what is
+// square to that and to its normal. `m` turns them as it turns the vertex. The
+// slopes add what its neighbours do: how the morph targets change along each
+// direction, and how the weights of its joints do. A joint that weighs more
+// further on takes the surface there towards `joints`, which is how far each
+// alone would take the vertex from where all of them do. See `surface.rs`.
+fn moved_directions(vertex: Vertex, header_at: u32, m: mat3x3<f32>, joints: mat4x3<f32>) -> mat2x3<f32> {
+	let header = data_texel(header_at);
+	let count = u32(header.y);
+	var u = vertex.tangent.xyz - vertex.normal * dot(vertex.normal, vertex.tangent.xyz);
+	var v = cross(vertex.normal, u);
+	var weights: mat2x4<f32>;
+	if (header.w < 0.0) {
+		// Nine numbers in a row, the last of which is where the weights have room.
+		let first = u32(header.x) + vertex.index;
+		let sum = unpack_pair(morph_delta(first));
+		weights = unpack_pair(morph_delta(first + count));
+		u += vec3<f32>(sum[0].w, sum[1].xy);
+		v += vec3<f32>(sum[1].zw, weights[0].w);
+	} else {
+		let first = u32(header.w) - 1u + vertex.index;
+		let pairs = u32(header.z);
+		weights = unpack_pair(morph_delta(first));
+		for (var index = 0u; index < pairs; index += 1u) {
+			let pair = morph_weight(header_at, index);
+			let change = unpack_pair(morph_delta(first + (1u + u32(pair.x)) * count));
+			u += change[0].xyz * pair.y;
+			v += change[1].xyz * pair.y;
+		}
+	}
+	return mat2x3<f32>(m * u + joints * balanced(weights[0].xyz), m * v + joints * balanced(weights[1].xyz));
+}
+
 fn skinned_vertex(vertex: Vertex, skin: Skin, instance: Instance) -> Varyings {
 	var position = vertex.position;
 	var normal = vertex.normal;
 	morph(instance.params.y, vertex.index, &position, &normal);
 	let first = instance.params.x;
-	let skinning = joint(first, skin.joints.x) * skin.weights.x
-		+ joint(first, skin.joints.y) * skin.weights.y
-		+ joint(first, skin.joints.z) * skin.weights.z
-		+ joint(first, skin.joints.w) * skin.weights.w;
+	let joint_x = joint(first, skin.joints.x);
+	let joint_y = joint(first, skin.joints.y);
+	let joint_z = joint(first, skin.joints.z);
+	let joint_w = joint(first, skin.joints.w);
+	let skinning = joint_x * skin.weights.x
+		+ joint_y * skin.weights.y
+		+ joint_z * skin.weights.z
+		+ joint_w * skin.weights.w;
 	let world = skinning * vec4<f32>(position, 1.0);
 	let m = mat3x3<f32>(skinning[0].xyz, skinning[1].xyz, skinning[2].xyz);
-	let cofactor = cofactor_matrix(m);
-	let world_n = normalize_nonzero(cofactor * normal, vec3<f32>(0.0, 1.0, 0.0));
 	let det_sign = select(1.0, -1.0, dot(m[0], cross(m[1], m[2])) < 0.0);
-	let world_t = normalize_nonzero(m * vertex.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+	var moved_n = vec3<f32>(0.0);
+	var moved_t = vec3<f32>(0.0);
+	if ((instance.params.w & FOLLOWS_SURFACE) != 0u) {
+		let joints = mat4x3<f32>(
+			(joint_x * vec4<f32>(position, 1.0) - world).xyz,
+			(joint_y * vec4<f32>(position, 1.0) - world).xyz,
+			(joint_z * vec4<f32>(position, 1.0) - world).xyz,
+			(joint_w * vec4<f32>(position, 1.0) - world).xyz,
+		);
+		let directions = moved_directions(vertex, instance.params.y, m, joints);
+		moved_n = cross(directions[0], directions[1]) * det_sign;
+		moved_t = directions[0];
+	} else {
+		moved_n = cofactor_matrix(m) * normal;
+		moved_t = m * vertex.tangent.xyz;
+	}
+	let world_n = normalize_nonzero(moved_n, vec3<f32>(0.0, 1.0, 0.0));
+	let world_t = normalize_nonzero(moved_t, vec3<f32>(1.0, 0.0, 0.0));
 	let handedness = select(1.0, -1.0, vertex.tangent.w < 0.0) * det_sign;
 	return finish(world, world_n, vec4<f32>(world_t, handedness), vertex, instance);
 }

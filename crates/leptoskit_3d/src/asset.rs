@@ -8,6 +8,8 @@ use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
 
+use crate::surface::Slopes;
+
 /// One vertex as the GPU reads it: 48 bytes (16-byte aligned).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -132,6 +134,9 @@ pub(crate) struct Primitive {
 	/// Where its joints and weights start in [`Asset::skin_vertices`] and [`Asset::skin_vertices_8`].
 	pub skin_base: Option<u32>,
 	pub morph: Option<MorphRange>,
+	/// How it changes along its surface, if its normals follow that. See
+	/// [`Asset::with_surface_normals`].
+	pub slopes: Option<Slopes>,
 	/// Whether any triangle in this primitive touches an open boundary edge of
 	/// its mesh, so paper knockout draws it double-sided with outward edge
 	/// normals.
@@ -690,6 +695,12 @@ impl Asset {
 			.iter()
 			.find(|clip| clip.name == name)
 			.map(|clip| clip.duration)
+	}
+
+	/// Those of its primitives whose normals follow their surface.
+	pub(crate) fn slopes(&self) -> impl Iterator<Item = &Slopes> {
+		let primitives = self.meshes.iter().flat_map(|mesh| &mesh.primitives);
+		primitives.filter_map(|primitive| primitive.slopes.as_ref())
 	}
 
 	/// The node with `name`, the first one when several share it.
