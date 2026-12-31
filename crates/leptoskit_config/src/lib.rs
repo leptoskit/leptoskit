@@ -2220,22 +2220,110 @@ impl IosConfig {
 }
 
 /// What opts the Android app into push. Leave it unset for apps that only
-/// post local notifications; they generate exactly as before, with no
-/// Firebase dependency, no messaging service, and no Google services plugin.
+/// post local notifications; they generate exactly as before, with nothing
+/// for push in them.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default, rename_all = "kebab-case")]
 pub struct AndroidConfig {
-	/// Opts the Android app into push enrollment: generation adds the
-	/// `firebase-messaging` dependency, applies Google's services Gradle
-	/// plugin, and declares the messaging service that forwards FCM
-	/// registration tokens to the notifications plugin, whose `native`
-	/// module enrolls them. Requires the `notifications` plugin in
-	/// `[native] plugins` and the app author's `google-services.json` in
-	/// `hosts/android/app/` — an app-owned file leptoskit never generates.
+	/// Opts the Android app into push enrollment, which the notifications
+	/// plugin's `native` module does. Requires the `notifications` plugin in
+	/// `[native] plugins`.
+	///
+	/// An app with Firebase settings takes its pushes through Firebase:
+	/// either `[native.android.firebase]`, or the app author's
+	/// `google-services.json` in `hosts/android/app/`, an app-owned file
+	/// leptoskit never generates. Generation adds Google's
+	/// `firebase-messaging` library and the messaging service that forwards
+	/// its registration tokens to the plugin.
+	///
+	/// An app with neither needs no Firebase project: Google Play services
+	/// gives it a Web Push address, as it does Chrome, and generation
+	/// declares the receiver its pushes arrive at.
+	///
 	/// Leave it unset for apps that only post local notifications.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub push: bool,
+	/// The Firebase app a push-enabled Android build starts with, in place
+	/// of a `google-services.json`. Unused while `push` is off.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub firebase: Option<FirebaseConfig>,
+}
+
+/// The Firebase settings an Android app starts with: the three values
+/// Firebase needs, as `google-services.json` and the Firebase console's
+/// project settings show them. None is a secret. Each one ships inside every
+/// copy of the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct FirebaseConfig {
+	/// The Firebase project's id, such as `my-app-1a2b3`:
+	/// `project_info.project_id` in `google-services.json`.
+	pub project_id: String,
+	/// The Android app's id in that project, such as
+	/// `1:123456789012:android:0a1b2c3d4e5f`: `mobilesdk_app_id` in
+	/// `google-services.json`. It belongs to one package ID, so a flavor
+	/// with its own package ID sets its own.
+	pub app_id: String,
+	/// The project's Android API key: `current_key` in
+	/// `google-services.json`.
+	pub api_key: String,
+}
+
+impl FirebaseConfig {
+	/// The number of the Firebase project that sends to this app, which the
+	/// app id carries as its second part.
+	#[must_use]
+	pub fn sender_id(&self) -> Option<&str> {
+		let mut parts = self.app_id.split(':');
+		let version = parts.next()?;
+		let sender = parts.next()?;
+		let platform = parts.next()?;
+		let app = parts.next()?;
+		let digits =
+			|part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+
+		(parts.next().is_none()
+			&& digits(version)
+			&& digits(sender)
+			&& platform == "android"
+			&& !app.is_empty()
+			&& app.bytes().all(|byte| byte.is_ascii_hexdigit()))
+		.then_some(sender)
+	}
+
+	/// What is wrong with the first value that cannot be the one Firebase
+	/// issued. The values become Android string resources, where a stray
+	/// quote or `@` would change their meaning.
+	fn problem(&self) -> Option<&'static str> {
+		let made_of = |value: &str, extra: &[u8]| {
+			!value.is_empty()
+				&& value
+					.bytes()
+					.all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
+		};
+
+		if !made_of(&self.project_id, b"-.:") {
+			return Some("`project-id` must be the Firebase project's id, such as `my-app-1a2b3`");
+		}
+
+		if self.sender_id().is_none() {
+			return Some(
+				"`app-id` must be the Firebase id of the Android app, such as \
+				 `1:123456789012:android:0a1b2c3d4e5f`",
+			);
+		}
+
+		if !made_of(&self.api_key, b"-_") {
+			return Some(
+				"`api-key` must be the project's Android API key, `current_key` in \
+				 google-services.json; it is never a service account or a server key",
+			);
+		}
+
+		None
+	}
 }
 
 impl AndroidConfig {
@@ -5429,6 +5517,16 @@ impl LeptoskitConfig {
 			});
 		}
 
+		if let Some(problem) = self
+			.native
+			.android
+			.firebase
+			.as_ref()
+			.and_then(FirebaseConfig::problem)
+		{
+			return Err(ConfigError::InvalidFirebase(problem));
+		}
+
 		if let Some(team) = &self.native.apple_team_id
 			&& (team.len() != 10
 				|| !team
@@ -5821,6 +5919,9 @@ pub enum ConfigError {
 	/// `[native.panel]` cannot be used as it is written.
 	#[error("invalid native.panel: {0}")]
 	InvalidPanel(&'static str),
+	/// `[native.android.firebase]` holds a value Firebase never issues.
+	#[error("invalid native.android.firebase: {0}")]
+	InvalidFirebase(&'static str),
 	/// `native.apple_team_id` is not a ten-character Apple team ID.
 	#[error("invalid native.apple_team_id `{0}`: expected 10 uppercase letters or digits")]
 	InvalidAppleTeamId(String),

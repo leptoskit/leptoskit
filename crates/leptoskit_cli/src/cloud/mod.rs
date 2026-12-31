@@ -266,8 +266,12 @@ pub enum CloudCommand {
 	},
 	/// Shows an environment's hosted notifications: whether the cluster's
 	/// shared service serves them, which push providers are set up, and
-	/// the project's pushes this month.
-	Notifications,
+	/// the project's pushes this month. `test` sends one to your own
+	/// devices.
+	Notifications {
+		#[command(subcommand)]
+		command: Option<ship::NotificationsCommand>,
+	},
 	/// Builds the project on a build worker and uploads it to stores, as
 	/// `lk publish` does, with the environment's secrets as credentials.
 	Publish {
@@ -999,7 +1003,7 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 	if args.json {
 		anstream::println!("{}", serde_json::to_string_pretty(&result)?);
 
-		return Ok(());
+		return ship::notification_test_outcome(args, &result);
 	}
 
 	if matches!(args.command, CloudCommand::Logout) {
@@ -1022,7 +1026,7 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 	};
 
 	anstream::println!("{}", format_human_with(args, &result, offers));
-	Ok(())
+	ship::notification_test_outcome(args, &result)
 }
 
 #[cfg(test)]
@@ -1040,7 +1044,10 @@ fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -
 		CloudCommand::Env {
 			command: EnvCommand::Update { name, process, .. },
 		} => scale_text(name, process.as_deref(), &scope_flags(args), result),
-		CloudCommand::Notifications => ship::notifications_text(result),
+		CloudCommand::Notifications { command: None } => ship::notifications_text(result),
+		CloudCommand::Notifications {
+			command: Some(ship::NotificationsCommand::Test),
+		} => ship::notification_test_text(result),
 		CloudCommand::Status => {
 			deploy::status_text(result, &scope_flags(args), &environment_flag(args), offers)
 		}
@@ -1406,7 +1413,9 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Rollback { to } => ship::rollback(args, context, *to),
 		CloudCommand::Cancel { number } => ship::cancel(args, context, *number),
 		CloudCommand::Db { command } => ship::db(command, args, context),
-		CloudCommand::Notifications => ship::notifications(args, context),
+		CloudCommand::Notifications { command } => {
+			ship::notifications(command.as_ref(), args, context)
+		}
 		CloudCommand::Publish {
 			stores,
 			submit,

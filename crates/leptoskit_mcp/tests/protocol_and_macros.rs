@@ -215,6 +215,25 @@ async fn body_json(resp: axum::response::Response) -> Value {
 }
 
 #[tokio::test]
+async fn arguments_that_do_not_decode_are_a_tool_error_the_agent_can_correct() {
+	let client = TestClient::new(demo_server(RecordingAudit::default()))
+		.as_caller(Caller::with_scopes("client:read", ["demo:read"]));
+	let refused = client
+		.call_tool("demo_echo", json!({ "times": 2 }))
+		.await
+		.result
+		.unwrap();
+
+	assert_eq!(refused["isError"], true);
+	assert!(
+		refused["content"][0]["text"]
+			.as_str()
+			.unwrap()
+			.contains("missing field `text`")
+	);
+}
+
+#[tokio::test]
 async fn macros_guide_skills_and_step_up_work_end_to_end() {
 	let audit = RecordingAudit::default();
 	let server = demo_server(audit.clone());

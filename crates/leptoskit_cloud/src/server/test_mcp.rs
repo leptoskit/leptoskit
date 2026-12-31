@@ -82,6 +82,7 @@ use super::identity::CloudIdentify;
 use super::identity::client;
 use super::users::AppAnswer;
 use super::users::AppCall;
+use super::users::AppDoor;
 use super::users::SharedAppRoutes;
 use crate::access::Permission;
 use crate::access::TokenScope;
@@ -869,6 +870,7 @@ async fn sweep_active_synthetic_accounts(
 
 	let Ok(list_answer) = apps
 		.send(AppCall {
+			door: AppDoor::Operator,
 			method: Method::GET,
 			url: format!("https://{}/auth/test/users", placement.hostname),
 			token: list_token,
@@ -926,6 +928,7 @@ async fn sweep_active_synthetic_accounts(
 		)
 		.await && let Ok(ans) = apps
 			.send(AppCall {
+				door: AppDoor::Operator,
 				method: Method::POST,
 				url: format!(
 					"https://{}/auth/test/users/{account_id}/delete",
@@ -971,6 +974,7 @@ async fn sweep_single_run(
 	{
 		let primary = apps
 			.send(AppCall {
+				door: AppDoor::Operator,
 				method: Method::POST,
 				url: format!("https://{hostname}/_leptoskit/test/cleanup/{encoded}"),
 				token,
@@ -1000,6 +1004,7 @@ async fn sweep_single_run(
 	)
 	.await && let Ok(ans) = apps
 		.send(AppCall {
+			door: AppDoor::Operator,
 			method: Method::POST,
 			url: format!("https://{hostname}/auth/test/runs/{encoded}/cleanup"),
 			token,
@@ -1609,6 +1614,7 @@ impl TestMcp {
 			.inner
 			.apps
 			.send(AppCall {
+				door: AppDoor::Operator,
 				method: Method::GET,
 				url: format!(
 					"https://{}/_leptoskit/test/manifest",
@@ -1647,6 +1653,7 @@ impl TestMcp {
 			.inner
 			.apps
 			.send(AppCall {
+				door: AppDoor::Operator,
 				method: Method::GET,
 				url: format!("https://{}/auth/test/capabilities", ctx.placement.hostname),
 				token: fallback_token,
@@ -2185,6 +2192,7 @@ impl TestMcp {
 		self.inner
 			.apps
 			.send(AppCall {
+				door: AppDoor::Operator,
 				method,
 				url,
 				token,
@@ -2841,7 +2849,10 @@ fn cloud_platform_policy(policy: &EnvironmentTestPolicy) -> PlatformTestPolicy {
 	}
 }
 
-async fn actor_display_name(db: &leptoskit_db::Db, caller: &super::identity::Caller) -> String {
+pub(super) async fn actor_display_name(
+	db: &leptoskit_db::Db,
+	caller: &super::identity::Caller,
+) -> String {
 	let person = super::primary_email(db, caller.account())
 		.await
 		.ok()
@@ -2857,7 +2868,7 @@ async fn actor_display_name(db: &leptoskit_db::Db, caller: &super::identity::Cal
 	.collect()
 }
 
-async fn sign_platform_token(
+pub(super) async fn sign_platform_token(
 	idp: &Idp,
 	environment: &Environment,
 	account: Id<Account>,

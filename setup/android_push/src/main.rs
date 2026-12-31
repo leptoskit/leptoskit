@@ -17,9 +17,7 @@ use std::time::Duration;
 use phone::Phone;
 use serde_json::Value;
 use serde_json::json;
-use server::Said;
 use server::Server;
-use uuid::Uuid;
 
 const APP: &str = "dev.leptoskit.pushcheck";
 const ROUTE: &str = "/check/tapped";
@@ -27,7 +25,7 @@ const ROUTE: &str = "/check/tapped";
 /// A phone that has only just started doesn't always answer the first time.
 const REGISTER_TRIES: usize = 8;
 const BETWEEN_TRIES: Duration = Duration::from_secs(10);
-/// A little longer than the app waits for Play services.
+/// Longer than the plugin waits for Play services before it answers.
 const REGISTER_LIMIT: Duration = Duration::from_secs(25);
 const ARRIVAL_LIMIT: Duration = Duration::from_secs(60);
 const TAP_LIMIT: Duration = Duration::from_secs(8);
@@ -37,6 +35,11 @@ const TAPS: usize = 3;
 /// notifications service's rule: a 404 or 410 for an address that has never
 /// taken a push is tried again after these waits.
 const NEW_ADDRESS_WAITS: [u64; 5] = [2, 4, 8, 16, 30];
+
+/// What the plugin answers when it has an address, and when Play services
+/// said nothing in time.
+const WEB_PUSH: i64 = 5;
+const UNCONFIRMED: i64 = 3;
 
 type Outcome = Result<String, String>;
 
@@ -50,17 +53,15 @@ async fn rest(seconds: u64) {
 }
 
 impl Check {
-	/// Asks Play services for an address, and answers it as the subscription
-	/// a server is given. The name is new each time: one that has been
-	/// unregistered never works again.
-	async fn ask_for_an_address(&self) -> Result<Value, String> {
-		let name = format!("wp:{}", Uuid::new_v4());
+	/// Asks the plugin for an address, or with `replace` for a new one, and
+	/// answers it as the subscription a server is given.
+	async fn ask_for_an_address(&self, replace: bool) -> Result<Value, String> {
 		let mut why = "the app didn't start".to_owned();
 
 		for _ in 0..REGISTER_TRIES {
 			let mark = self.phone.mark();
 			self.phone.shell(&format!(
-				"am start -W -n {APP}/.MainActivity --es name {name} --es vapid {}",
+				"am start -W -n {APP}/.MainActivity --ez replace {replace} --es vapid {}",
 				self.server.vapid_public
 			));
 			let answer = self
@@ -69,15 +70,16 @@ impl Check {
 				.await
 				.unwrap_or_default();
 
-			if let Some(token) = answer["token"].as_str() {
-				return Ok(json!({
-					"endpoint": format!("https://fcm.googleapis.com/fcm/send/{token}"),
-					"keys": { "p256dh": answer["p256dh"], "auth": answer["auth"] },
-				}));
-			}
-
-			if let Some(said) = answer["why"].as_str() {
-				said.clone_into(&mut why);
+			match (answer["state"].as_i64(), answer["said"].as_str()) {
+				(Some(WEB_PUSH), Some(endpoint)) => {
+					return Ok(json!({
+						"endpoint": endpoint,
+						"keys": { "p256dh": answer["p256dh"], "auth": answer["auth"] },
+					}));
+				}
+				(Some(UNCONFIRMED), _) => "Play services didn't answer".clone_into(&mut why),
+				(_, Some(said)) => said.clone_into(&mut why),
+				_ => {}
 			}
 
 			tokio::time::sleep(BETWEEN_TRIES).await;
@@ -89,8 +91,8 @@ impl Check {
 	}
 
 	/// Registers, enrolls, and sends until Google takes one.
-	async fn register(&self) -> Outcome {
-		let subscription = self.ask_for_an_address().await?;
+	async fn register(&self, replace: bool) -> Outcome {
+		let subscription = self.ask_for_an_address(replace).await?;
 		let mut waited = 0;
 
 		for wait in [0].into_iter().chain(NEW_ADDRESS_WAITS) {
@@ -121,41 +123,38 @@ impl Check {
 	/// has gone dead is replaced once, as an app does when it next opens.
 	async fn arrives_after(&self, title: &str, close: impl AsyncFn() -> Outcome) -> Outcome {
 		let closed = close().await?;
-		let (mark, said) = self.send(title).await?;
+		let said = self.server.send(title, ROUTE).await?;
 
-		let (closed, mark) = if said.gone() {
-			self.register().await?;
+		let closed = if said.gone() {
+			self.register(true).await?;
 			let closed = close().await?;
-			let (mark, said) = self.send(title).await?;
+			let said = self.server.send(title, ROUTE).await?;
 
 			if !said.accepted() {
 				return Err(format!("Google refused a push twice: {said}"));
 			}
 
-			(closed + ", after a new address", mark)
+			closed + ", after a new address"
 		} else if said.accepted() {
-			(closed, mark)
+			closed
 		} else {
 			return Err(format!("Google refused the push: {said}"));
 		};
 
-		self.phone
-			.wait(mark, ARRIVAL_LIMIT, |line| {
-				line["event"] == "received" && line["title"] == title
-			})
-			.await
-			.map(|_| closed)
-			.ok_or("Google took the push, and it never reached the app in 60 s".to_owned())
+		if self.phone.shows(title, ARRIVAL_LIMIT).await {
+			Ok(closed)
+		} else {
+			Err("Google took the push, and no notification appeared in 60 s".into())
+		}
 	}
 
-	async fn send(&self, title: &str) -> Result<(usize, Said), String> {
-		let mark = self.phone.mark();
-		Ok((mark, self.server.send(title, ROUTE).await?))
+	fn open(&self) {
+		self.phone
+			.shell(&format!("am start -W -n {APP}/.MainActivity"));
 	}
 
 	async fn swiped_away(&self) -> Outcome {
-		self.phone
-			.shell(&format!("am start -W -n {APP}/.MainActivity"));
+		self.open();
 		self.phone.swipe_away(APP).await;
 
 		if self.phone.lists(APP) {
@@ -183,6 +182,9 @@ impl Check {
 
 	async fn opens_when_tapped(&self) -> Outcome {
 		let title = "Tap me";
+		// The app clears its notifications when it opens. Android folds a
+		// pile of them into one, and a tap would only unfold it.
+		self.open();
 		self.arrives_after(title, || self.killed()).await?;
 		self.killed().await?;
 		let mark = self.phone.mark();
@@ -267,7 +269,7 @@ impl Report {
 /// Runs the steps in order. Without an address nothing else can be asked;
 /// the others don't depend on each other.
 async fn run(check: &Check, report: &mut Report) -> bool {
-	let registered = check.register().await;
+	let registered = check.register(false).await;
 
 	if !report.add(
 		check,

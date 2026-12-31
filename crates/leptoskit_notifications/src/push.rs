@@ -1374,6 +1374,26 @@ pub async fn push_endpoint_standing(cx: &rpc::QueryCx, endpoint: uuid::Uuid) -> 
 	crate::service::push::standing(cx.db(), me, endpoint).await
 }
 
+/// One of the signed-in person's enrollments, as [`push_endpoints`] lists
+/// it: one primary-key read, no write. `None` for an endpoint they don't
+/// hold, whoever does.
+///
+/// A phone that gets its pushes without Firebase asks at launch whether its
+/// address died ([`EndpointSummary::invalidated_at`]), because Google Play
+/// services would go on answering the same dead one.
+///
+/// # Errors
+///
+/// [`rpc::Error::Forbidden`] unless the app forwarded a signed-in person.
+#[rpc::query(service = "notifications")]
+pub async fn push_endpoint_summary(
+	cx: &rpc::QueryCx,
+	endpoint: uuid::Uuid,
+) -> rpc::Result<Option<EndpointSummary>> {
+	let me = crate::service::me(cx.identity())?;
+	crate::service::push::find(cx.db(), me, endpoint).await
+}
+
 /// The signed-in person's enrolled endpoints, oldest first, one bounded
 /// page at a time: the opaque ids, platforms, enrollment times, whether
 /// each has been invalidated, and the details each device last reported

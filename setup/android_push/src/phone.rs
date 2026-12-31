@@ -131,6 +131,28 @@ impl Phone {
 		}
 	}
 
+	/// Waits for a notification with this title. The system's own list says,
+	/// so nothing in the app has to.
+	pub async fn shows(&self, title: &str, limit: Duration) -> bool {
+		let deadline = Instant::now() + limit;
+		let wanted = format!("android.title=String ({title})");
+
+		loop {
+			if self
+				.shell("dumpsys notification --noredact")
+				.contains(&wanted)
+			{
+				return true;
+			}
+
+			if Instant::now() >= deadline {
+				return false;
+			}
+
+			tokio::time::sleep(BETWEEN_LOOKS).await;
+		}
+	}
+
 	pub fn screenshot(&self, name: &str) {
 		let picture = Command::new("adb")
 			.args(["-s", &self.serial, "exec-out", "screencap", "-p"])
@@ -217,8 +239,8 @@ impl Phone {
 		let mut events = self.events.lock().expect("no one panics here").clone();
 
 		for event in &mut events {
-			for secret in ["token", "p256dh", "auth"] {
-				if event[secret].is_string() {
+			if event["p256dh"].is_string() {
+				for secret in ["said", "p256dh", "auth"] {
 					event[secret] = "<removed>".into();
 				}
 			}

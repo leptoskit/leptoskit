@@ -259,6 +259,92 @@ pub async fn notifications(
 	crate::server::notifications::summary(cx, &organization, &project, &environment).await
 }
 
+/// How far a test notification gets, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TestStep {
+	/// The environment has hosted notifications and the hub serves them.
+	Service,
+	/// The app has an account with one of the caller's own addresses.
+	Account,
+	/// The notifications service took the test.
+	Send,
+	/// That account has a device with notifications on.
+	Device,
+	/// The device's push provider took the push.
+	Provider,
+}
+
+/// The step a test notification stopped at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FailedTestStep {
+	pub step: TestStep,
+	/// Why, and what to do about it.
+	pub reason: String,
+}
+
+/// One of the caller's devices, and what its provider did with the push.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestedDevice {
+	/// `apns`, `fcm` or `web_push`.
+	pub platform: String,
+	/// The provider took the push. Whether the device then showed it, only
+	/// the device can say.
+	pub accepted: bool,
+	/// Why it wasn't, and what to do about it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reason: Option<String>,
+}
+
+/// What became of a test notification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestedNotification {
+	/// The first step that failed; `None` when a provider took the push for
+	/// at least one device.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub failed: Option<FailedTestStep>,
+	/// The caller's devices, once the test got as far as them.
+	pub devices: Vec<TestedDevice>,
+}
+
+/// The arguments of the notifications service's `send_test`, for the test
+/// [`test_notification`] sends to `person`. The text says nothing of the app's data: a
+/// push shows on a lock screen and passes through its provider.
+#[must_use]
+pub fn test_send(person: Uuid) -> serde_json::Value {
+	serde_json::json!({
+		"spec": {
+			"category": "test",
+			"title": "Test notification",
+			"body": "Push notifications reach this device.",
+		},
+		"person": person,
+	})
+}
+
+/// Sends a test notification to the caller's own devices in an
+/// environment's app, and says which step failed if one did.
+///
+/// It goes to the app's account that has confirmed one of the addresses the
+/// caller has confirmed on LeptosKit Cloud, and can go to nobody else. The
+/// text is fixed and says nothing of the app's data. An accepted push
+/// counts like any other.
+///
+/// # Errors
+///
+/// `NotFound` for an environment the caller can't see, and `Forbidden` for
+/// an API token or a role that can't manage the app's users.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "notifications")]
+#[rpc::action]
+pub async fn test_notification(
+	cx: &rpc::ActionCx,
+	organization: String,
+	project: String,
+	environment: String,
+) -> rpc::Result<TestedNotification> {
+	crate::server::notification_test::test(cx, &organization, &project, &environment).await
+}
+
 /// A tenant the hub serves, and the version of it it serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct KnownTenant {

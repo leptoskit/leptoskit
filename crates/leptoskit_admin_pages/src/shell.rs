@@ -65,6 +65,7 @@ const ICON_FUNNELS: &str = "M4 5h16l-6 8v6l-4-2v-4z";
 const ICON_RETENTION: &str = "M4 6h16|M4 12h11|M4 18h6";
 const ICON_LIBRARY: &str = "M4 4h16v16H4z|M4 10h16|M10 10v10";
 const ICON_PEOPLE: &str = "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21c0-4 4-6 8-6s8 2 8 6";
+const ICON_CRASHES: &str = "M12 4l9 16H3z|M12 10v4|M12 17h.01";
 const ICON_BELL: &str = "M6 16V11a6 6 0 0 1 12 0v5l2 2H4z|M10 20a2 2 0 0 0 4 0";
 
 const ICON_AUDIENCES: &str = "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M3 19c0-3 3-5 6-5s6 2 6 5|M16 \
@@ -253,6 +254,12 @@ pub fn rail(viewer: &Viewer, section: &Section) -> Element {
 			ICON_PEOPLE,
 			*section == Section::People,
 		))
+		.child(item(
+			"Crashes",
+			format!("{BASE}/analytics/crashes"),
+			ICON_CRASHES,
+			*section == Section::Crashes,
+		))
 		.child(group("Messaging"))
 		.child(item(
 			"Notifications",
@@ -372,6 +379,7 @@ pub fn tab_bar(section: &Section, viewer: &Viewer, search: Element) -> Element {
 			| Section::Retention
 			| Section::Library
 			| Section::People
+			| Section::Crashes
 	);
 	let messaging = matches!(section, Section::Notifications | Section::Audiences);
 	let users = matches!(section, Section::Users | Section::Organizations);
@@ -538,6 +546,7 @@ pub fn search_targets(viewer: &Viewer) -> Vec<Target> {
 		target("Retention", "/analytics/retention"),
 		target("Library", "/analytics/library"),
 		target("People", "/analytics/people"),
+		target("Crashes", "/analytics/crashes"),
 		target("Notifications", "/notifications"),
 		target("Audiences", "/notifications/audiences"),
 		target("Users", "/users"),
@@ -1003,6 +1012,7 @@ fn asks(page: &Page) -> bool {
 	match page {
 		Page::Project(_)
 		| Page::Person(_)
+		| Page::Crash(_)
 		| Page::Insight(_)
 		| Page::Notifications(_)
 		| Page::NotificationResults(_)
@@ -1014,6 +1024,7 @@ fn asks(page: &Page) -> bool {
 		| Page::Operation(_)
 		| Page::Library(_)
 		| Page::People(_)
+		| Page::Crashes(_)
 		| Page::Live(_)
 		| Page::Web(_)
 		| Page::Dashboard(_)

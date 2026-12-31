@@ -21,11 +21,15 @@
 //! [`Guide`], [`McpManifest`], and the `mcp` database schema markers. Enable
 //! `server` (plus `sqlite` or `postgres` for RPC bridging, `leptoskit_idp`
 //! OAuth 2.1, and scoped Personal Access Tokens) to serve `/mcp` and `stdio`.
+//! On its own, `server` leaves out `leptoskit_idp` and the HTTP and TLS clients
+//! those need.
 
 #[cfg(feature = "agent-ui")]
 pub mod agent_ui;
 #[cfg(feature = "server")]
 pub mod apps;
+#[cfg(feature = "server")]
+mod arguments;
 #[cfg(feature = "server")]
 pub mod audit;
 #[cfg(feature = "server")]

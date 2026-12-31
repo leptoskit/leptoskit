@@ -767,33 +767,8 @@ fn fcm_android(message: &Message, include: Include, ttl: Option<i64>) -> serde_j
 		notification.insert("tag".to_owned(), serde_json::json!(tag));
 	}
 
-	if let Some(android_options) = message.options.android.as_ref() {
-		if let Some(channel) = android_options.raw_channel_id.as_deref() {
-			// A channel the app made itself, before the plugin: named as
-			// the device holds it.
-			notification.insert("channel_id".to_owned(), serde_json::json!(channel));
-		} else if let Some(channel) = android_options.channel_id.as_deref() {
-			notification.insert(
-				"channel_id".to_owned(),
-				serde_json::json!(android_channel(channel)),
-			);
-		}
-
-		let fields = [
-			("color", android_options.color.as_deref()),
-			("icon", android_options.icon.as_deref()),
-			("tag", android_options.tag.as_deref()),
-		];
-
-		for (name, value) in fields {
-			if let Some(value) = value {
-				notification.insert(name.to_owned(), serde_json::json!(value));
-			}
-		}
-
-		if let Some(sticky) = android_options.sticky {
-			notification.insert("sticky".to_owned(), serde_json::json!(sticky));
-		}
+	if let Some(options) = message.options.android.as_ref() {
+		notification.append(&mut android_look(options));
 	}
 
 	match message.options.sound.as_ref() {
@@ -817,6 +792,38 @@ fn fcm_android(message: &Message, include: Include, ttl: Option<i64>) -> serde_j
 	}
 
 	android
+}
+
+/// How a send's `android` options ask for its banner to look, in the names
+/// FCM gives them.
+pub(super) fn android_look(
+	options: &crate::options::AndroidOptions,
+) -> serde_json::Map<String, serde_json::Value> {
+	// A raw channel is one the app made itself, before the plugin: named as
+	// the device holds it.
+	let channel = options
+		.raw_channel_id
+		.clone()
+		.or_else(|| options.channel_id.as_deref().map(android_channel));
+	let mut look = serde_json::Map::new();
+	let fields = [
+		("channel_id", channel.as_deref()),
+		("color", options.color.as_deref()),
+		("icon", options.icon.as_deref()),
+		("tag", options.tag.as_deref()),
+	];
+
+	for (name, value) in fields {
+		if let Some(value) = value {
+			look.insert(name.to_owned(), serde_json::json!(value));
+		}
+	}
+
+	if let Some(sticky) = options.sticky {
+		look.insert("sticky".to_owned(), serde_json::json!(sticky));
+	}
+
+	look
 }
 
 /// The Android tag a send's collapse key stands for, when the send names
@@ -845,11 +852,11 @@ const ANDROID_CHANNEL_PREFIX: &str = "leptoskit.notifications.";
 /// no channel, and Firebase posts a message whose channel doesn't exist
 /// through its fallback instead. An id that already carries the prefix is
 /// sent as it is, so the full name works too.
-fn android_channel(id: &str) -> std::borrow::Cow<'_, str> {
+fn android_channel(id: &str) -> String {
 	if id.starts_with(ANDROID_CHANNEL_PREFIX) {
-		std::borrow::Cow::Borrowed(id)
+		id.to_owned()
 	} else {
-		std::borrow::Cow::Owned(format!("{ANDROID_CHANNEL_PREFIX}{id}"))
+		format!("{ANDROID_CHANNEL_PREFIX}{id}")
 	}
 }
 

@@ -768,10 +768,9 @@ async fn a_paused_tenant_stops_pushing_until_it_is_named_no_more() {
 			let response = reqwest::Client::new()
 				.post(url)
 				.bearer_auth(token(tenant))
-				.json(&json!({
-					"spec": { "category": "news", "title": "It ships", "body": "Push is here." },
-					"person": Uuid::from_u128(7),
-				}))
+				.json(&leptoskit_cloud::notifications::test_send(Uuid::from_u128(
+					7,
+				)))
 				.send()
 				.await
 				.expect("answers");
@@ -800,7 +799,8 @@ async fn a_paused_tenant_stops_pushing_until_it_is_named_no_more() {
 	assert!(body.contains("paused"), "{body}");
 	let (_, body) = test_send(B).await;
 
-	assert!(!body.contains("paused"), "{body}");
+	// The service takes the cloud's test and has no provider to send it by.
+	assert!(body.contains("push is not configured"), "{body}");
 
 	// Named no more, it pushes again, without being opened again.
 	let opens = memory.1.load(Ordering::Relaxed);

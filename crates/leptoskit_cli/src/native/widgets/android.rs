@@ -121,6 +121,7 @@ pub fn receivers(config: &LeptoskitConfig) -> Vec<ReceiverComponent> {
 			ReceiverComponent {
 				name: format!("{PACKAGE}.{}", super::type_name(widget)),
 				exported: false,
+				permission: None,
 				label: Some(format!("@string/{resource}_name")),
 				actions: vec!["android.appwidget.action.APPWIDGET_UPDATE".to_owned()],
 				meta_data: vec![

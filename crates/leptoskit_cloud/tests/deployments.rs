@@ -24,6 +24,7 @@ use support::databases;
 use support::domains;
 use support::images;
 use support::limits;
+use support::notification_test;
 use support::notifications;
 use support::previews;
 use support::publishing;
@@ -723,6 +724,16 @@ async fn a_tenants_web_push_key_is_made_once() {
 #[tokio::test]
 async fn a_tenants_own_web_push_key_is_the_only_one() {
 	notifications::a_tenants_own_web_push_key_is_the_only_one(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_test_goes_to_the_callers_own_account() {
+	notification_test::a_test_goes_to_the_callers_own_account().await;
+}
+
+#[tokio::test]
+async fn a_test_says_which_step_failed() {
+	notification_test::a_test_says_which_step_failed().await;
 }
 
 #[tokio::test]

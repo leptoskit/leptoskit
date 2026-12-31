@@ -48,6 +48,17 @@ pub async fn resilience_items(cx: &rpc::QueryCx) -> rpc::Result<Vec<String>> {
 	Ok(rows.into_iter().map(|row| row.body).collect())
 }
 
+/// The same rows for the other test, whose runs `LIST_CALLS` must not count:
+/// both tests share this process.
+#[rpc::query]
+pub async fn resilience_epoch_items(cx: &rpc::QueryCx) -> rpc::Result<Vec<String>> {
+	let rows = Item::query()
+		.order_by(|item| item.id.asc())
+		.all(cx.db())
+		.await?;
+	Ok(rows.into_iter().map(|row| row.body).collect())
+}
+
 #[rpc::query]
 pub async fn resilience_forbidden(cx: &rpc::QueryCx) -> rpc::Result<Vec<String>> {
 	let _ = cx;
@@ -269,7 +280,7 @@ async fn mismatched_log_epoch_forces_full_resync() {
 			epoch: Some("epoch-a".into()),
 			queries: vec![ResumeQuery {
 				id: 1,
-				query: "resilience_items".into(),
+				query: "resilience_epoch_items".into(),
 				args: json!({}),
 			}],
 		}),

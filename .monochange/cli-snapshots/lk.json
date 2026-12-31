@@ -3466,7 +3466,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month",
+          "summary": "Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month. `test` sends one to your own devices",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -3474,7 +3474,27 @@
               " ",
               "="
             ]
-          }
+          },
+          "commands": [
+            {
+              "path": [
+                "cloud",
+                "notifications",
+                "test"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Sends a test notification to your own devices, and says which step failed if none got it. It goes to the account in the app that has your confirmed LeptosKit Cloud address, and to nobody else",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              }
+            }
+          ]
         },
         {
           "path": [
@@ -22312,6 +22332,268 @@
               "name": "trace",
               "hidden": false,
               "summary": "Trace id (in `.leptoskit/traces/`) or path to a `.lktrace` file",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": [
+        "crashes"
+      ],
+      "hidden": false,
+      "max_bump": "major",
+      "summary": "Lists the crashes your app's analytics service collected, shows one, and marks it fixed. Without a command, lists the open ones",
+      "parser": {
+        "flags_are_posix_noncompliant": false,
+        "options_must_precede_arguments": false,
+        "option_arg_separators": [
+          " ",
+          "="
+        ]
+      },
+      "commands": [
+        {
+          "path": [
+            "crashes",
+            "list"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Lists crashes, the one that happened last first",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--status"
+              ],
+              "canonical_name": "--status",
+              "hidden": false,
+              "global": false,
+              "summary": "Which ones",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "open",
+                  "resolved",
+                  "ignored",
+                  "all"
+                ],
+                "default": "open"
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Print JSON instead of human-readable text",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "crashes",
+            "show"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Shows one crash: where it was, its stack, and its newest reports",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Print JSON instead of human-readable text",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "id",
+              "hidden": false,
+              "summary": "The crash's id, as the list prints it",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "crashes",
+            "resolve"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Marks a crash fixed. It opens again if this version, or a newer one, crashes the same way",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--version"
+              ],
+              "canonical_name": "--version",
+              "hidden": false,
+              "global": false,
+              "summary": "The version with the fix, such as 1.4.0",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "id",
+              "hidden": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "crashes",
+            "ignore"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Keeps counting a crash, and leaves it out of the open ones",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "positionals": [
+            {
+              "name": "id",
+              "hidden": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "crashes",
+            "reopen"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Puts a resolved or ignored crash back with the open ones",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "positionals": [
+            {
+              "name": "id",
+              "hidden": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "crashes",
+            "delete"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Deletes a crash and its reports for good",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "positionals": [
+            {
+              "name": "id",
+              "hidden": false,
               "value": {
                 "kind": "string",
                 "required": true,

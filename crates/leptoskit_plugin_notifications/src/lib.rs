@@ -25,6 +25,12 @@ use leptoskit_bridge::MethodId;
 use leptoskit_bridge::codec::Decoder;
 use leptoskit_bridge::codec::Encoder;
 
+mod web_push;
+
+pub use web_push::MAX_WEB_ENDPOINT_BYTES;
+pub use web_push::WebRegistration;
+pub use web_push::WebSubscription;
+
 /// Stable native registration name.
 pub const NAME: &str = "notifications";
 /// Empty payload; four-byte permission state.
@@ -46,11 +52,13 @@ pub const CANCEL_ALL: MethodId = MethodId(6);
 /// remote-registration answer without side effects. Other platforms report
 /// `Unavailable`.
 pub const REMOTE_TOKEN: MethodId = MethodId(7);
-/// iOS, macOS, and Android: empty payload; asks the OS to register for
-/// remote notifications and waits a bounded time for its answer, returned as
-/// the new snapshot — or [`RemoteState::Unconfirmed`] when no answer arrived
-/// in the bound, so silence can never masquerade as a stale token. Other
-/// platforms report `Unavailable`.
+/// iOS, macOS, and Android: asks the OS to register for remote
+/// notifications and waits a bounded time for its answer, returned as the
+/// new snapshot — or [`RemoteState::Unconfirmed`] when no answer arrived in
+/// the bound, so silence can never masquerade as a stale token. The payload
+/// is empty, or on Android a [`WebRegistration`], which asks Google Play
+/// services for a Web Push address instead of asking Firebase for a token.
+/// Other platforms report `Unavailable`.
 pub const REMOTE_REGISTER: MethodId = MethodId(8);
 /// iOS, macOS, and Android: empty payload; reads what the device says about
 /// itself for push targeting — its preferred locale, its current time zone,
@@ -525,6 +533,9 @@ pub enum RemoteState {
 	/// The OS issued an FCM registration token, as printable ASCII. Android
 	/// answers this; iOS and macOS never do.
 	FcmToken(FcmToken),
+	/// Google Play services issued a Web Push address, on Android, in
+	/// answer to a [`WebRegistration`]. No Firebase project is behind it.
+	WebPush(WebSubscription),
 	/// The OS refused registration. The reason is one of the contract's
 	/// stable [`remote_failure`] codes, bounded and control-free by
 	/// construction, never the OS's own error text and never a token.
@@ -541,6 +552,7 @@ impl std::fmt::Debug for RemoteState {
 			Self::None => f.write_str("None"),
 			Self::Token(token) => f.debug_tuple("Token").field(token).finish(),
 			Self::FcmToken(token) => f.debug_tuple("FcmToken").field(token).finish(),
+			Self::WebPush(subscription) => f.debug_tuple("WebPush").field(subscription).finish(),
 			Self::Failed(reason) => f.debug_tuple("Failed").field(reason).finish(),
 			Self::Unconfirmed => f.write_str("Unconfirmed"),
 		}
@@ -565,9 +577,21 @@ pub mod remote_failure {
 	pub const TOKEN_SHAPE: &str = "token-shape";
 	/// Firebase is not usable in this app: the `firebase-messaging` classes
 	/// are absent — `[native.android] push` never turned on — or the app has
-	/// no Firebase initialization values, the `google-services.json` the app
-	/// author installs. Nothing was asked and nothing was refused by an OS.
+	/// no Firebase initialization values, from `[native.android.firebase]` or
+	/// the app author's `google-services.json`. Nothing was asked and nothing
+	/// was refused by an OS.
 	pub const FIREBASE_NOT_CONFIGURED: &str = "firebase-not-configured";
+	/// Android, in an app with no Firebase project that can take Web Push:
+	/// ask again with a [`WebRegistration`](super::WebRegistration), which
+	/// carries the server's public key.
+	pub const WEB_KEY_NEEDED: &str = "web-key-needed";
+	/// This phone has no Google Play services, so it can't get pushes at
+	/// all. Asking again won't help: tell the person, and rely on the
+	/// inbox.
+	pub const PLAY_SERVICES_MISSING: &str = "play-services-missing";
+	/// Google Play services was asked for a Web Push address and said no.
+	/// Often it is offline or has only just started, so ask again later.
+	pub const PLAY_SERVICES_REFUSED: &str = "play-services-refused";
 }
 
 /// A revisioned snapshot of the host's remote-registration state. Only the
@@ -637,7 +661,8 @@ impl RemoteRegistration {
 		&self.state
 	}
 
-	/// The device token, when the latest answer is one, of either kind.
+	/// The device token, when the latest answer is one, of either kind. A
+	/// Web Push address isn't one.
 	#[must_use]
 	pub fn token(&self) -> Option<&str> {
 		match &self.state {
@@ -665,6 +690,10 @@ impl RemoteRegistration {
 			RemoteState::FcmToken(token) => {
 				output.u32(4);
 				output.bytes(token.0.as_bytes())?;
+			}
+			RemoteState::WebPush(subscription) => {
+				output.u32(5);
+				subscription.encode(&mut output)?;
 			}
 			RemoteState::Failed(reason) => {
 				output.u32(2);
@@ -722,6 +751,7 @@ impl RemoteRegistration {
 				RemoteState::Unconfirmed
 			}
 			4 => RemoteState::FcmToken(FcmToken::new(input.string()?)?),
+			5 => RemoteState::WebPush(WebSubscription::decode(&mut input)?),
 			_ => return Err(Error::InvalidArgument),
 		};
 
@@ -1386,12 +1416,12 @@ mod tests {
 			Err(Error::InvalidArgument)
 		);
 
-		// State 5 is nothing: the wire's token states are 1 (APNs hex) and
-		// 4 (FCM printable ASCII) alone.
+		// State 6 is nothing: the wire's registered states are 1 (APNs hex),
+		// 4 (FCM printable ASCII), and 5 (a Web Push subscription) alone.
 		let mut unknown_state = Encoder::default();
 		unknown_state.u32(0);
 		unknown_state.u32(1);
-		unknown_state.u32(5);
+		unknown_state.u32(6);
 		unknown_state.bytes(b"").unwrap();
 		assert!(RemoteRegistration::decode(&unknown_state.finish()).is_err());
 

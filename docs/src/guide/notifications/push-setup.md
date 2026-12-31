@@ -13,8 +13,8 @@ A push never stands in for the inbox row. The row is stored first; the push is a
 Each platform's push service wants proof that a push comes from you, and each has its own form of it:
 
 - **APNs** takes a signing key: a `.p8` file you create under Keys in your Apple developer account, with its key id and your team id. One key serves all your apps.
-- **FCM** takes a service account: a JSON file you create for your Firebase project under Project settings, Service accounts. Android delivery goes through FCM, so an Android app needs a Firebase project even though you use nothing else of Firebase.
-- **Web Push** takes a VAPID key pair. The browser subscribes with the public half, and the service signs each push with the private half. On LeptosKit Cloud there is nothing to do: each environment [gets a pair of its own](#web-push-on-leptoskit-cloud). Anywhere else you generate one yourself (below).
+- **FCM** takes a service account: a JSON file you create for your Firebase project under Project settings, Service accounts. It reaches Android apps that belong to that project. An Android app [without a Firebase project](#android-without-a-firebase-project) needs Web Push instead.
+- **Web Push** takes a VAPID key pair. The browser, or an Android phone without Firebase, subscribes with the public half, and the service signs each push with the private half. On LeptosKit Cloud there is nothing to do: each environment [gets a pair of its own](#web-push-on-leptoskit-cloud). Anywhere else you generate one yourself (below).
 
 Each transport is optional and reads its credentials from the service's environment. Provider credentials are secrets: they belong in your secret manager or deploy environment, never in the repo or in client code. A service starts with a cleared environment and receives only the variables its `[services.notifications]` table names under `secrets`, passed through from the environment `leptoskit dev`, `leptoskit serve`, or your deploy runs in — a variable you set but don't list never reaches it, and push stays off. List the variables of the transports you use, and leave out the others:
 
@@ -221,7 +221,7 @@ Registration failures are surfaced, not guessed around: the OS's provisioning re
 
 ## Enroll an Android device
 
-On an Android device the enrollment is the same `native` module as iOS — the same `enroll`, `reconcile`, and `disable` calls, the same error shapes — but the OS's answer is an **FCM registration token** instead of an APNs device token, so the opt-in is a build switch instead of an entitlement. The macOS flow is the same module with an APNs token again ([enroll a macOS device](#enroll-a-macos-device)).
+On an Android device the enrollment is the same `native` module as iOS — the same `enroll`, `reconcile`, and `disable` calls, the same error shapes — but the opt-in is a build switch instead of an entitlement. With a Firebase project, the OS's answer is an **FCM registration token** instead of an APNs device token. [Without one](#android-without-a-firebase-project), leave out the `[native.android.firebase]` table: the phone's Google Play services gives the app a Web Push address. The macOS flow is the same module with an APNs token again ([enroll a macOS device](#enroll-a-macos-device)).
 
 Depend on the crate and select the plugin exactly as for iOS, then opt the Android build into push:
 
@@ -234,11 +234,26 @@ plugins = ["notifications"]
 
 [native.android]
 push = true
+
+[native.android.firebase]
+project-id = "my-app-1a2b3"
+app-id = "1:123456789012:android:0a1b2c3d4e5f"
+api-key = "<your project's Android API key>"
 ```
 
-The `push` line is the opt-in. Generation adds the Firebase pieces to the generated Android project and nothing else changes:
+The `[native.android.firebase]` table says which Firebase app this is, so the build needs no `google-services.json`. Register your app's package ID in the [Firebase console](https://console.firebase.google.com), then copy the three values from **Project settings**, or from the `google-services.json` the console offers there:
 
-- the pinned `com.google.firebase:firebase-messaging` dependency, and Google's services Gradle plugin, applied by id through `.leptoskit/android/gradle-plugins.txt`, which the `leptoskit new` scaffold reads;
+| In `leptoskit.toml` | In `google-services.json`               |
+| ------------------- | --------------------------------------- |
+| `project-id`        | `project_info.project_id`               |
+| `app-id`            | `client[].client_info.mobilesdk_app_id` |
+| `api-key`           | `client[].api_key[].current_key`        |
+
+None of them is a secret: every copy of your app carries them, so they belong in version control. The service account your server sends with is a secret, and never goes here. A [flavor](../46-flavors.md) with its own package ID is another app to Firebase, so give it its own `app-id` under `[flavors.<name>.native.android.firebase]`.
+
+The `push` line is the opt-in. With Firebase settings, generation adds the Firebase pieces to the generated Android project and nothing else changes:
+
+- the pinned `com.google.firebase:firebase-messaging` dependency, and your Firebase settings as Android resources in `.leptoskit/android/res`, which the `leptoskit new` scaffold adds to the build;
 - the messaging service that receives FCM's token refreshes, declared with the `com.google.firebase.MESSAGING_EVENT` intent filter Firebase finds it by;
 - the default channel a push is posted through when the send names none: `leptoskit.notifications.default`, named in the manifest and created by the notifications plugin when the app starts ([Android channels](shaping-messages.md#shape-a-message) says how to rename it);
 - the small icon a push shows in the status bar, when your app has one: set `notification` under `[app.icons]` ([app icons](../24-publishing.md)) and the manifest points Firebase at the generated `@drawable/ic_notification`. Without it Firebase falls back to your launcher icon, which Android draws as a plain white shape, and generation says so;
@@ -247,7 +262,9 @@ The `push` line is the opt-in. Generation adds the Firebase pieces to the genera
 
 An app without the line generates byte-for-byte as before, so selecting the plugin for local banners never turns an app into a push-enabled one.
 
-Place **`google-services.json`** (issued by the Firebase console for your app's package id) at `android/app/google-services.json`. Generation stops and names the path when push is on and it's missing; leptoskit never generates or commits it. Your `android/app/build.gradle.kts` remains yours; generation validates that it applies `.leptoskit/android/gradle-plugins.txt`.
+**An app that already has a `google-services.json`** keeps working with it at `android/app/google-services.json` and no `[native.android.firebase]` table. Generation then applies Google's services Gradle plugin, by id, through `.leptoskit/android/gradle-plugins.txt`. To move to the table, copy the three values and delete the file: with both, generation stops, because they could name two different Firebase projects. Keep the file if your app uses other Firebase products that read more from it.
+
+With neither, the app gets its pushes [without Firebase](#android-without-a-firebase-project). Your `android/app/build.gradle.kts` remains yours, and generation names the line to add when the script doesn't read what it writes.
 
 At runtime the flow is the iOS flow verbatim — request permission, enroll from the gesture, reconcile at launch with the saved enrollment, disable on sign out:
 
@@ -255,9 +272,48 @@ At runtime the flow is the iOS flow verbatim — request permission, enroll from
 let enrollment = native::enroll().await?;
 ```
 
-What differs under the hood: Firebase answers with a registration token — printable ASCII of no assumed length, not hex — the generated messaging service forwards token **refreshes** to the same in-memory broker the registration task feeds, and a device without usable Firebase refuses instead of pretending. The refusal is a stable code, not SDK text: `firebase-not-configured` means the app generated without the push opt-in or has no `google-services.json` values (the Firebase classes are found reflectively, so an app that never opted in simply answers this), `os-refused` covers the rest, and `token-shape` means Firebase handed over something outside the contract's bounds. The token is held in memory only — Firebase hands it out again on the next launch — and its bytes never appear in a log, an error, or a `Debug` print.
+What differs under the hood: Firebase answers with a registration token — printable ASCII of no assumed length, not hex — the generated messaging service forwards token **refreshes** to the same in-memory broker the registration task feeds, and a device without usable Firebase refuses instead of pretending. The refusal is a stable code, not SDK text: `firebase-not-configured` means the app generated without the push opt-in (the Firebase classes are found reflectively, so an app that never opted in simply answers this), `os-refused` covers the rest, and `token-shape` means Firebase handed over something outside the contract's bounds. The token is held in memory only — Firebase hands it out again on the next launch — and its bytes never appear in a log, an error, or a `Debug` print.
 
 A device at Google Play services' mercy is a real constraint worth knowing: delivery needs Play services on the device. While your app is in the **foreground**, Firebase hands an arriving push to the app instead of showing it. The generated messaging service passes it to the notifications plugin, which posts it in the tray itself — title, body, the channel the send named or your default one, with a repeat of the same notification replacing the first — and tells your code it arrived. The image, color, and sound a send asked for are not applied to a push shown this way. What a push does while the app is **closed** is Google's work: the message's notification block shows the title and body in the system tray, collapsed by the notification's id, and your durable inbox row is already in the service. A tap on either opens the app and reaches your code through the [receiver](receiving.md#know-what-was-tapped-and-what-arrived). And as everywhere: acceptance at the provider is only ever proven by a real device with real credentials, which this setup doesn't exercise.
+
+### Android without a Firebase project
+
+An app can get pushes on Android with no Firebase project, no `google-services.json`, and no Firebase library. Google Play services gives out Web Push addresses, as it does to Chrome, and the notifications plugin asks it for one. The plugin then wakes for a push while your app is closed, decrypts it, shows it, and opens your app with the link when it's tapped.
+
+Know the limits before you choose this:
+
+- **The phone needs Google Play services.** Phones without it, such as recent Huawei phones and Amazon tablets, get no pushes this way. They get none through Firebase either.
+- **Google documents this for browsers only.** It works for apps today, but Google hasn't promised that it will keep working. LeptosKit checks it against the real service every week.
+- **Delivery isn't guaranteed.** A push can come late or never: the phone is off, its battery saver holds it back, or the person force-stopped the app in Android's settings.
+
+So keep the [inbox](inbox.md) as the place where every notification can be found, and tell people when their phone can't get pushes. The codes below say when that is.
+
+Turn it on with `push = true` and no `[native.android.firebase]` table:
+
+```toml
+[native]
+plugins = ["notifications"]
+
+[native.android]
+push = true
+```
+
+Generation declares what the phone needs: a receiver that only Google Play services can send to, the permission to get its pushes, and the default channel. The build has no Firebase library in it, and generation says that it took this route, in case you expected a `google-services.json` to be there.
+
+Your code is the same as with Firebase. `native::enroll` asks your notifications service for its Web Push key, then asks the phone for an address that only that key can send to. So the service needs [Web Push set up](#configure-a-transport), which LeptosKit Cloud does for you. Without it, `enroll` answers `EnrollError::Enroll` with "the server has no Web Push set up".
+
+`native::reconcile` keeps the address working. When the service has learned that the address died, the next launch asks the phone for a new one and removes the old one, so nobody gets a push twice.
+
+An app that adds Firebase settings later changes route at its next release: the phone enrolls with Firebase at its next launch, and its old address is removed.
+
+If the phone can't get pushes, `enroll` answers `EnrollError::Failed` with one of these codes:
+
+| Code                    | Meaning                                                                                      |
+| ----------------------- | -------------------------------------------------------------------------------------------- |
+| `play-services-missing` | this phone has no Google Play services, so it can't get pushes. Asking again won't help      |
+| `play-services-refused` | Google Play services said no. The phone is often offline or has only just started: ask later |
+
+A push on this route has the channel, color, icon, and tag that the send's `android` options ask for. Two things differ from Firebase: an image isn't shown, and a silent [data message](shaping-messages.md#silent-data-messages) doesn't arrive. The service can't tell these phones from browsers, which take no silent messages, so it records `platform_unsupported`.
 
 ## Enroll a macOS device
 

@@ -82,13 +82,27 @@ const ANSWER_LIMIT: usize = 4 * 1024 * 1024;
 /// How long an app has to answer, including starting up when it sleeps.
 const APP_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// One call the control plane makes to an app's own routes.
+/// What takes a call on an app's hostname, which says how its token is
+/// sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppDoor {
+	/// The app's operator routes: a token the control plane signed, in
+	/// [`PLATFORM_HEADER`].
+	Operator,
+	/// A service of the app's: the token the app itself calls it with, as a
+	/// bearer token.
+	Service,
+}
+
+/// One call the control plane makes to an app's own routes, or to one of
+/// its services.
 pub struct AppCall {
+	pub door: AppDoor,
 	pub method: Method,
 	/// Such as
 	/// `https://notes-acme.apps.leptoskit.dev/auth/operator/accounts?q=ana`.
 	pub url: String,
-	/// The token for [`PLATFORM_HEADER`].
+	/// The token `door` takes.
 	pub token: String,
 	/// A JSON body.
 	pub body: Option<Vec<u8>>,
@@ -98,6 +112,7 @@ impl fmt::Debug for AppCall {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		formatter
 			.debug_struct("AppCall")
+			.field("door", &self.door)
 			.field("method", &self.method)
 			.field("url", &self.url)
 			.field("token", &"[redacted]")
@@ -118,7 +133,7 @@ pub type AppFuture<'a> = Pin<Box<dyn Future<Output = Result<AppAnswer, String>> 
 
 /// Something that reaches apps' own routes.
 pub trait AppRoutes: Send + Sync + fmt::Debug {
-	/// Sends `call`, with its token in [`PLATFORM_HEADER`].
+	/// Sends `call`, with its token as [`AppCall::door`] takes it.
 	fn send(&self, call: AppCall) -> AppFuture<'_>;
 }
 
@@ -154,8 +169,11 @@ impl AppRoutes for AppRoutesOverHttps {
 			let mut request = self
 				.client
 				.request(call.method, &call.url)
-				.header(PLATFORM_HEADER, call.token)
 				.header(header::ACCEPT, "application/json");
+			request = match call.door {
+				AppDoor::Operator => request.header(PLATFORM_HEADER, call.token),
+				AppDoor::Service => request.bearer_auth(call.token),
+			};
 
 			if let Some(body) = call.body {
 				request = request
@@ -389,6 +407,7 @@ impl Users {
 			.inner
 			.apps
 			.send(AppCall {
+				door: AppDoor::Operator,
 				method: parts.method.clone(),
 				url: format!(
 					"https://{}/auth/operator/{}{query}",
