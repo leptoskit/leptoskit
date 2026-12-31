@@ -2858,7 +2858,7 @@ impl Renderer {
 		let mut wanted = *wanted;
 
 		if self.world.light_probes.is_some() && !has_style(&self.world) {
-			// What comes from below is no longer the open ground's light.
+			// The probes know what comes from below.
 			wanted.ground = [0.0; 3];
 		}
 
@@ -2880,8 +2880,8 @@ impl Renderer {
 			self.data_gen = self.data_gen.wrapping_add(1);
 		}
 
-		if let (Some(probes), Some(sky)) = (&mut self.probes, &self.sky) {
-			probes.update(self.gpu.queue(), sky.light.as_mapped());
+		if let (Some(probes), Some(sky)) = (&mut self.probes, &self.world.settings.sky) {
+			probes.update(self.gpu.queue(), sky);
 		}
 	}
 

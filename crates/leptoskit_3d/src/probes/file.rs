@@ -12,6 +12,7 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use glam::IVec3;
+use glam::Vec3;
 use half::f16;
 
 use super::ProbesError;
@@ -19,21 +20,22 @@ use super::directions::SKY;
 use super::grid::Grid;
 use super::grid::SIZES;
 use super::modes::MODES;
+use super::patches::SUNS;
 use super::patches::Sent;
 
 /// The first bytes of a file.
 const MARK: [u8; 8] = *b"LKPROBES";
 /// Counts up when a file means something else.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// More than any place needs, unpacked.
 const MOST_BYTES: u64 = 256 << 20;
 
 /// How many numbers say what light a probe gets from other things.
-pub(super) const PARTS: usize = 24;
+pub(super) const PARTS: usize = 32;
 /// The steps that numbers are kept in: how much of a direction of the sky is
 /// seen, and each part of the other light.
 pub(super) const SKY_STEP: f32 = 1.0 / 16.0;
-pub(super) const PART_STEP: f32 = 1.0 / 256.0;
+pub(super) const PART_STEP: f32 = 1.0 / 1024.0;
 
 /// What a file holds.
 pub(super) struct Stored {
@@ -50,8 +52,8 @@ pub(super) struct Layer {
 	/// How much of the sky is seen in each direction.
 	pub sky: Vec<[f32; SKY]>,
 	pub sky_steps: Vec<[i8; SKY]>,
-	/// The light from other things. No one asks for it yet. It is here so that
-	/// no place has to be baked again once the renderer does.
+	/// How much there is of each part of the light from other things.
+	pub parts: Vec<[f32; PARTS]>,
 	pub part_steps: Vec<[i16; PARTS]>,
 }
 
@@ -63,6 +65,8 @@ pub(super) struct Basis {
 	/// How much of each mode a part has: from all around, and more on the side
 	/// of +X, +Y, and +Z.
 	pub parts: Vec<[f32; MODES * 4]>,
+	/// Where the sun stands that the last sources are the light of.
+	pub suns: Vec<Vec3>,
 }
 
 impl Layer {
@@ -72,6 +76,10 @@ impl Layer {
 			sky: sky_steps
 				.iter()
 				.map(|sky| sky.map(|steps| f32::from(steps) * SKY_STEP))
+				.collect(),
+			parts: part_steps
+				.iter()
+				.map(|parts| parts.map(|steps| f32::from(steps) * PART_STEP))
 				.collect(),
 			sky_steps,
 			part_steps,
@@ -165,6 +173,8 @@ impl Stored {
 		let modes = self.basis.modes.iter().flatten();
 		let values = modes.chain(self.basis.parts.iter().flatten());
 		body.extend(values.flat_map(|value| f16::from_f32(*value).to_le_bytes()));
+		let suns = self.basis.suns.iter().flat_map(Vec3::to_array);
+		body.extend(suns.flat_map(f32::to_le_bytes));
 
 		let mut bytes = MARK.to_vec();
 		bytes.extend(VERSION.to_le_bytes());
@@ -172,7 +182,7 @@ impl Stored {
 		packer
 			.write_all(&body)
 			.and_then(|()| packer.finish())
-			.unwrap_or_default()
+			.expect("a `Vec` takes all that is written to it")
 	}
 
 	pub fn from_bytes(bytes: &[u8]) -> Result<Self, ProbesError> {
@@ -208,6 +218,7 @@ fn read(body: &[u8]) -> Option<Stored> {
 	let mut basis = Basis {
 		modes: vec![[0.0; _]; MODES],
 		parts: vec![[0.0; _]; PARTS],
+		suns: Vec::new(),
 	};
 	let modes = basis.modes.iter_mut().flatten();
 	let parts = basis.parts.iter_mut().flatten();
@@ -217,7 +228,14 @@ fn read(body: &[u8]) -> Option<Stored> {
 		*value = Some(read).filter(|value| value.is_finite())?;
 	}
 
-	body.0.is_empty().then_some(Stored {
+	while !body.0.is_empty() {
+		let sun = [body.number()?, body.number()?, body.number()?].map(f32::from_le_bytes);
+		basis.suns.push(Vec3::from(sun));
+	}
+
+	let suns = basis.suns.iter();
+	let is_right = basis.suns.len() <= SUNS && suns.copied().all(Vec3::is_normalized);
+	is_right.then_some(Stored {
 		origin: origin.into(),
 		layers,
 		basis,

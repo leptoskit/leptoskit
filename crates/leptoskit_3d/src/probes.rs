@@ -5,7 +5,8 @@
 //! things there send on of the light they get from each direction. That says
 //! nothing about the light itself, so one bake serves every hour and all
 //! weather. While a scene has a [`Sky`](crate::Sky), its probes take from the
-//! sky's light what roofs, trees, and walls hold back.
+//! sky's light what roofs, trees, and walls hold back, and add what those and
+//! the ground send on.
 //!
 //! - `obstacles.rs` and `colors.rs`: the place, for rays.
 //! - `patches.rs` and `modes.rs`: the light that its surfaces send on.
@@ -22,7 +23,10 @@ use glam::Vec3;
 
 use self::bake::Bake;
 use self::directions::SKY;
+use self::file::Basis;
 use self::file::Layer;
+use self::file::PART_STEP;
+use self::file::PARTS;
 use self::file::Stored;
 use self::grid::CELLS;
 use self::grid::Grid;
@@ -59,13 +63,23 @@ pub struct Standing<'a> {
 }
 
 /// What [`LightProbes::bake`] aims for.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ProbeSettings {
 	/// Two opposite corners of where people get to, up to the roofs. Only there
 	/// are probes closer together than a metre.
 	pub near: [Vec3; 2],
-	/// About how many bricks of 125 probes there may be. Each takes one kilobyte
-	/// of the GPU's memory.
+	/// The directions the sun comes from in the course of a day, in order, with up
+	/// to 24 of them. What light it sends into the shade is then right for each of
+	/// these. Between two that follow each other, it goes over from one to the
+	/// next, so leave about ten degrees between them, and less near the horizon.
+	/// The light of a sun elsewhere is spread over some 20 degrees, which is too
+	/// much for a low one among trees or walls.
+	pub suns: Vec<Vec3>,
+	/// How high the water stands, if there is any. What lies below it gets light
+	/// and sends none back up.
+	pub water: Option<f32>,
+	/// About how many bricks of 125 probes there may be. Each takes three
+	/// kilobytes of the GPU's memory.
 	pub bricks: usize,
 	/// The most threads to work on, or one for each core.
 	pub threads: Option<NonZero<usize>>,
@@ -75,6 +89,8 @@ impl Default for ProbeSettings {
 	fn default() -> Self {
 		Self {
 			near: [Vec3::splat(-20.0), Vec3::splat(20.0)],
+			suns: Vec::new(),
+			water: None,
 			bricks: 2_500,
 			threads: None,
 		}
@@ -108,6 +124,11 @@ pub struct LightProbes {
 	/// For each probe, how much of the sky is seen in each direction, as
 	/// [`Share`] packs it.
 	sky: Vec<[u8; SKY]>,
+	/// And how much there is of each part of the light that other things send
+	/// on, in steps of [`PART_STEP`].
+	parts: Vec<[i16; PARTS]>,
+	/// What those parts are.
+	basis: Basis,
 }
 
 /// How much of a direction is seen, in a byte. A probe inside a wall can say less
@@ -143,6 +164,10 @@ impl LightProbes {
 	/// Looks around from all over `things`, and gives what a file should hold,
 	/// for [`Self::from_bytes`]. The same things always give the same bytes. It
 	/// takes about a minute on eight cores.
+	///
+	/// Probes go as far as 250 m to each side of the middle of
+	/// [`ProbeSettings::near`]. Further away the sky counts as open, and a warning
+	/// in the log says how much of `things` is there.
 	#[must_use]
 	pub fn bake(things: &[Standing<'_>], settings: &ProbeSettings) -> Vec<u8> {
 		Bake::new(things, settings).run().to_bytes()
@@ -183,16 +208,28 @@ impl LightProbes {
 			}
 		}
 
-		let sky = Threads::new(None).map(&places, |_, (brick, place)| {
-			let middle = (brick.place - corner).as_vec3() + brick.size as f32 * 0.5;
-			let place = place.as_vec3() / CELLS as f32;
-			sky_at(&stored.layers, middle, place).map(Share::pack)
-		});
+		let (sky, parts) = Threads::new(None)
+			.map(&places, |_, (brick, place)| {
+				let middle = (brick.place - corner).as_vec3() + brick.size as f32 * 0.5;
+				let place = place.as_vec3() / CELLS as f32;
+				let layers = stored.layers.iter();
+				let sky = layers.clone().map(|layer| (&layer.grid, &layer.sky));
+				let parts = layers.map(|layer| (&layer.grid, &layer.parts));
+				(
+					sum_at([1.0; SKY], sky, middle, place).map(Share::pack),
+					sum_at([0.0; PARTS], parts, middle, place)
+						.map(|part| (part / PART_STEP).round() as i16),
+				)
+			})
+			.into_iter()
+			.unzip();
 		Self {
 			corner,
 			bricks,
 			probes,
 			sky,
+			parts,
+			basis: stored.basis.clone(),
 		}
 	}
 }
@@ -232,23 +269,19 @@ fn is_split(brick: IVec3, finer: Option<&Grid>) -> bool {
 	}
 }
 
-/// How much of the sky `layers` say is seen from `place`, in the bricks around
+/// What the grids of `layers` add to `sum` at `place`, in the bricks around
 /// `middle`.
-fn sky_at<'a>(
-	layers: impl IntoIterator<Item = &'a Layer>,
+fn sum_at<'a, const N: usize>(
+	mut sum: [f32; N],
+	layers: impl IntoIterator<Item = (&'a Grid, &'a Vec<[f32; N]>)>,
 	middle: Vec3,
 	place: Vec3,
-) -> [f32; SKY] {
-	let mut sky = [1.0; SKY];
-
-	for Layer {
-		grid, sky: seen, ..
-	} in layers
-	{
+) -> [f32; N] {
+	for (grid, added) in layers {
 		if let Some(brick) = grid.brick_at(middle) {
-			modes::add(&mut sky, &grid.blend(seen, brick, place), 1.0);
+			modes::add(&mut sum, &grid.blend(added, brick, place), 1.0);
 		}
 	}
 
-	sky
+	sum
 }

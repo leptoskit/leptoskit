@@ -12,30 +12,77 @@ use super::work::Threads;
 /// How many numbers are left of a patch's.
 pub(super) const MODES: usize = 32;
 
-/// What each of the few numbers stands for. They are at right angles to each
-/// other, and have a length of 1.
+/// What the few numbers stand for.
 #[derive(Clone, Debug)]
-pub(super) struct Modes(pub Vec<Sent>);
+pub(super) struct Modes {
+	/// The light that one of each is.
+	pub sent: Vec<Sent>,
+	/// What finds out how much of each there is.
+	asks: Vec<Sent>,
+}
 
 impl Modes {
 	/// The modes that lose the least of `sent`, where each of them counts as
-	/// much as `counts` says. `kept` is kept whole.
-	pub fn new(sent: &[Sent], counts: &[f32], kept: &Sent, threads: Threads) -> Self {
-		let mut sent = sent.to_vec();
-		let first = unit(kept);
+	/// much as `counts` says, and each source as much as `matters` says. `kept` is
+	/// kept whole.
+	///
+	/// A high sun lights a place much more than a low one. So that both come out
+	/// equally right, each source is first scaled to light as much as the others.
+	pub fn new(
+		sent: &[Sent],
+		counts: &[f32],
+		matters: &[f32; SOURCES],
+		kept: &Sent,
+		threads: Threads,
+	) -> Self {
+		let times = scales(sent, counts, matters);
+		let scaled =
+			|sent: &Sent| std::array::from_fn(|index| sent[index] * times[index % SOURCES]);
+		let mut sent: Vec<Sent> = sent.iter().map(scaled).collect();
+		let first = unit(&scaled(kept));
 		// The rest is found in what `kept` says nothing of.
 		for sent in &mut sent {
 			remove(sent, &first);
 		}
 
 		let found = principal::<{ SOURCES * 3 }>(&sent, counts, MODES - 1, threads);
-		Self(std::iter::once(first).chain(found).collect())
+		let found: Vec<Sent> = std::iter::once(first).chain(found).collect();
+		let back = |mode: &Sent| {
+			std::array::from_fn(|index| match times[index % SOURCES] {
+				0.0 => 0.0,
+				times => mode[index] / times,
+			})
+		};
+		Self {
+			sent: found.iter().map(back).collect(),
+			asks: found.iter().map(scaled).collect(),
+		}
 	}
 
 	/// `sent` in these numbers.
 	pub fn of(&self, sent: &Sent) -> [f32; MODES] {
-		std::array::from_fn(|mode| dot(&self.0[mode], sent))
+		std::array::from_fn(|mode| dot(&self.asks[mode], sent))
 	}
+}
+
+/// What makes each source light as much as `matters` says, next to the mean of
+/// all. It is nothing for one that lights nothing.
+fn scales(sent: &[Sent], counts: &[f32], matters: &[f32; SOURCES]) -> [f32; SOURCES] {
+	let mut squares = [0.0; SOURCES];
+
+	for (sent, count) in sent.iter().zip(counts) {
+		for channel in sent.as_chunks::<SOURCES>().0 {
+			add(&mut squares, &channel.map(|light| light * light), *count);
+		}
+	}
+
+	let lights = squares.map(f32::sqrt);
+	let used = lights.iter().filter(|light| **light > 0.0).count();
+	let mean = lights.iter().sum::<f32>() / used.max(1) as f32;
+	std::array::from_fn(|source| match lights[source] {
+		0.0 => 0.0,
+		light => matters[source] * mean / light,
+	})
 }
 
 /// The `most` directions in which `items` differ the most from zero, by

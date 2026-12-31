@@ -467,11 +467,13 @@ It needs `AntiAliasing::OverTime`, and works where that does: in a window, and i
 
 ### Keep the sky from under a roof
 
-A sky lights everything from all sides, also what is inside a house. The floor is as bright as the yard, and the underside of the roof is blue. Light probes change that. They are points all over a place, and each knows how much of the sky can be seen from there.
+A sky lights everything from all sides, also what is inside a house. The floor is as bright as the yard, and the underside of the roof is blue. Light probes change that. They are points all over a place, and each knows how much of the sky can be seen from there, and what light the ground and the walls around it send on. So a roof over a yard in the sun is dark above your head, and warm from the ground below.
 
-Finding that out takes about half a minute, so your game doesn't do it. Write a small program that does it once, whenever the model changes, and keeps what it finds in a file:
+Finding that out takes a minute or two, so your game doesn't do it. Write a small program that does it once, whenever the model changes, and keeps what it finds in a file:
 
 ```rust
+use std::f32::consts::PI;
+
 use leptoskit::game::glam::Mat4;
 use leptoskit::game::glam::Vec3;
 use leptoskit::game::leptoskit_3d::Asset;
@@ -484,12 +486,22 @@ let moving = ["door".to_owned(), "canoe".to_owned()];
 let things = [Standing { asset: &village, place: Mat4::IDENTITY, moving: &moving }];
 let settings = ProbeSettings {
 	near: [Vec3::new(-20.0, 0.0, -20.0), Vec3::new(20.0, 6.0, 20.0)],
+	// The sun's way from morning to evening.
+	suns: (0..=16)
+		.map(|step| PI * step as f32 / 16.0)
+		.map(|turn| Vec3::new(turn.cos(), turn.sin(), 0.3))
+		.collect(),
+	water: Some(-0.4),
 	..ProbeSettings::default()
 };
 std::fs::write("village.probes", LightProbes::bake(&things, &settings))?;
 ```
 
-`near` is a box around where people walk, up to the roofs. The probes are closest together in there. Then give the file to the game:
+- **`near`** is a box around where people walk, up to the roofs. The probes are closest together in there.
+- **`suns`** are the directions the sun comes from in your game, in order, up to 24 of them. Leave about ten degrees between two, or less near the horizon. Without them, some light of a low sun gets behind walls.
+- **`water`** is how high the water of a river or the sea stands. What lies below it sends no light back up.
+
+Then give the file to the game:
 
 ```rust
 use std::sync::Arc;
@@ -501,14 +513,12 @@ let probes = LightProbes::from_bytes(include_bytes!("../village.probes"))?;
 world.spawn((LightProbes3d(Arc::new(probes)),));
 ```
 
-- **One file serves every hour and all weather.** The probes know which way the sky is open, and not how bright it is.
+- **One file serves every hour and all weather.** The probes know which way the sky is open, and not how bright it is. Move the sun, and the light under the roof follows within a second.
 - **People and things that move are lit by the probes around them.** Somebody who walks into a hut gets darker step by step.
-- **What can move throws no shade of this kind.** Name those parts of the model in `moving`, such as a door or a canoe. Otherwise their shade stays behind when they leave.
-- **The probes only know the models you give them.** Water that the game draws by itself is not in there.
+- **What can move throws no shade of this kind, and no light.** Name those parts of the model in `moving`, such as a door or a canoe. Otherwise their shade stays behind when they leave.
+- **The probes only know the models you give them.** Water that the game draws by itself is not in there, so say how high it stands.
 
-They cost 0.5 ms a frame at 2560×1440 on an M2 Max. The file of a village has 3 to 4 MB. They work in a window and in a browser, with WebGPU and with WebGL2, in every scene with a `Sky`. Toon and print styles go without them.
-
-Probes only take light away for now. Sunlight that the ground throws up at a roof is still missing, so it's darker in a house than it should be.
+They cost 0.85 ms a frame at 2560×1440 on an M2 Max. The file of a village has 4 to 7 MB. They work in a window and in a browser, with WebGPU and with WebGL2, in every scene with a `Sky`. Toon and print styles go without them.
 
 ### Match a picture from Blender
 

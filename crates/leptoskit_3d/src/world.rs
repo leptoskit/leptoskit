@@ -968,7 +968,8 @@ impl World {
 	}
 
 	/// Takes on what `probes` say about the light in each part of the scene, so
-	/// that a [`Sky`](crate::Sky) lights what stands under a roof less. Without
+	/// that a [`Sky`](crate::Sky) lights what stands under a roof less, and ground in
+	/// the sun lights what is above it. Without
 	/// probes, or away from them, the sky is open. They do nothing without a sky,
 	/// and in the toon and print styles.
 	pub fn set_light_probes(&mut self, probes: Option<Arc<LightProbes>>) {

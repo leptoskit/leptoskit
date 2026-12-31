@@ -62,15 +62,17 @@ struct Globals {
 
 // The scene's light probes, which `probes.wgsl` reads. All zeroes without any.
 struct Probes {
-	// xyz: where bricks of probes are measured from.
+	// xyz: what a place gets added to count from where the bricks do. In widths of
+	// the largest brick.
 	origin: vec4<f32>,
-	// xyz: the first cell of their index, counted from there.
+	// xyz: where the cell there is in their index, as shares of its size.
 	first: vec4<f32>,
-	// xyz: its last cell, counted from the first.
-	last: vec4<f32>,
-	// xyz: one over the size of the light's texture.
+	// xyz: the size of a cell, as those.
+	cell: vec4<f32>,
+	// xyz: one over the size of the light's texture. w: how many times brighter
+	// what bounces is than in there.
 	texel: vec4<f32>,
-	// The open sky's light, as `sky_share_at` gives it.
+	// The open sky's light, as `probed_at` gives it.
 	open: vec4<f32>,
 }
 

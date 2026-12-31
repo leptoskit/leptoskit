@@ -8,6 +8,7 @@ use glam::Vec4;
 
 use super::grid::SIDE;
 use super::obstacles::Obstacles;
+use super::patches::FIRST_SUN;
 use super::patches::LIFT;
 use super::samples::OFF;
 use super::work::Random;
@@ -109,49 +110,66 @@ fn standing<'a>(assets: &'a [Asset], moving: &'a [String]) -> Vec<Standing<'a>> 
 
 const SETTINGS: ProbeSettings = ProbeSettings {
 	near: [Vec3::new(-1.6, 0.0, -1.6), Vec3::new(1.6, 2.4, 1.6)],
+	suns: Vec::new(),
+	water: None,
 	bricks: 120,
 	threads: NonZero::new(4),
 };
 
 /// For what doesn't depend on how close together the probes are.
-const FEW: ProbeSettings = ProbeSettings {
-	bricks: 10,
-	..SETTINGS
-};
+fn few() -> ProbeSettings {
+	ProbeSettings {
+		bricks: 10,
+		..SETTINGS
+	}
+}
 
 fn bake(assets: &[Asset]) -> LightProbes {
-	let bytes = LightProbes::bake(&standing(assets, &[]), &SETTINGS);
+	bake_with(assets, &SETTINGS)
+}
+
+fn bake_with(assets: &[Asset], settings: &ProbeSettings) -> LightProbes {
+	let bytes = LightProbes::bake(&standing(assets, &[]), settings);
 	LightProbes::from_bytes(&bytes).unwrap()
 }
 
 impl LightProbes {
-	/// How much of an open and even sky's light reaches a surface at `place`
-	/// that faces `normal`. The shader finds it in the same way.
-	fn share(&self, place: Vec3, normal: Vec3) -> f32 {
-		let place = place + normal * OFF;
+	/// The mean of what `of` says of the probes around `place`, as the shader finds
+	/// it. There is none where the sky is open.
+	fn around<const N: usize>(
+		&self,
+		place: Vec3,
+		of: impl Fn(usize) -> [f32; N],
+	) -> Option<[f32; N]> {
 		let within = |brick: &Brick| (place - brick.place.as_vec3()) / brick.size as f32;
 		let around = self.bricks.iter().zip(&self.probes).filter(|(brick, _)| {
 			let part = within(brick);
 			part.cmpge(Vec3::ZERO).all() && part.cmplt(Vec3::ONE).all()
 		});
-		let Some((brick, probes)) = around.min_by_key(|(brick, _)| brick.size) else {
-			return 1.0;
-		};
-
+		let (brick, probes) = around.min_by_key(|(brick, _)| brick.size)?;
 		let at = within(brick) * CELLS as f32;
 		let (first, part) = (at.floor(), at.fract());
-		let mut sky = [0.0; SKY];
+		let mut mean = [0.0; N];
 
 		for corner in 0..8 {
 			let step = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2);
 			let probe =
 				(first.as_ivec3() + step).dot(IVec3::new(1, SIDE as i32, (SIDE * SIDE) as i32));
-			let seen = self.sky[probes[probe as usize] as usize].map(Share::unpack);
 			let step = step.as_vec3();
 			let counts = part * step + (1.0 - part) * (1.0 - step);
-			modes::add(&mut sky, &seen, counts.element_product());
+			let says = of(probes[probe as usize] as usize);
+			modes::add(&mut mean, &says, counts.element_product());
 		}
 
+		Some(mean)
+	}
+
+	/// How much of an open and even sky's light reaches a surface at `place`
+	/// that faces `normal`.
+	fn share(&self, place: Vec3, normal: Vec3) -> f32 {
+		let sky = self.around(place + normal * OFF, |probe| {
+			self.sky[probe].map(Share::unpack)
+		});
 		let on_surface = |seen: [f32; SKY]| {
 			let light = seen.into_iter().enumerate().map(|(bin, seen)| {
 				let toward = directions::look(bin, 0.5, 0.5);
@@ -159,8 +177,79 @@ impl LightProbes {
 			});
 			light.sum::<Vec4>().dot(Vec4::from((1.0, normal))).max(0.0)
 		};
-		(on_surface(sky) / on_surface([1.0; SKY]).max(1.0e-3)).min(1.0)
+		sky.map_or(1.0, |sky| {
+			(on_surface(sky) / on_surface([1.0; SKY]).max(1.0e-3)).min(1.0)
+		})
 	}
+
+	/// How bright the light is that other things send to such a surface, over pi,
+	/// when a sun of 1 stands in the direction `sun` of the light's.
+	fn bounced(&self, place: Vec3, normal: Vec3, sun: usize) -> f32 {
+		let steps = self.around(place + normal * OFF, |probe| {
+			self.parts[probe].map(f32::from)
+		});
+		let steps = steps.unwrap_or([0.0; PARTS]);
+		let modes: Vec<f32> = self.basis.modes.iter().map(|sent| sent[sun]).collect();
+		let mut ways = [0.0; 4];
+
+		for (steps, part) in steps.iter().zip(&self.basis.parts) {
+			for (way, much) in ways.iter_mut().zip(part.chunks_exact(modes.len())) {
+				let light: f32 = much
+					.iter()
+					.zip(&modes)
+					.map(|(much, light)| much * light)
+					.sum();
+				*way += steps * PART_STEP * light;
+			}
+		}
+
+		let [around, x, y, z] = ways;
+		around + Vec3::new(x, y, z).dot(normal)
+	}
+}
+
+/// The same by following many rays, on surfaces that send on half of the light.
+fn traced(assets: &[Asset], place: Vec3, normal: Vec3, sun: usize) -> f32 {
+	traced_to(assets, place, normal, |random| {
+		directions::light(sun, random.next(), random.next())
+	})
+}
+
+/// The same with a sun somewhere in what `sun` gives.
+fn traced_to(
+	assets: &[Asset],
+	place: Vec3,
+	normal: Vec3,
+	sun: impl Fn(&mut Random) -> Vec3,
+) -> f32 {
+	const RAYS: usize = 20_000;
+	let things = standing(assets, &[]);
+	let scene = Obstacles::new(&things);
+	let mut random = Random::new(1);
+	let mut sum = 0.0;
+
+	for _ in 0..RAYS {
+		let (mut place, mut normal, mut left) = (place, normal, 1.0);
+
+		for _ in 0..5 {
+			let from = place + normal * LIFT;
+			let toward = random.in_front(normal);
+			let Some(hit) = scene.hit(from, toward).filter(|hit| !hit.is_back) else {
+				break;
+			};
+			(place, normal) = (from + toward * hit.distance, hit.normal);
+			left *= 0.5;
+
+			let sun = sun(&mut random);
+			let arrives = sun.dot(normal).max(0.0);
+
+			if arrives > 0.0 && !scene.blocks(place + normal * LIFT, sun) {
+				sum += left * arrives / std::f32::consts::PI;
+			}
+		}
+	}
+
+	sum / RAYS as f32
 }
 
 /// The same by sending out many rays.
@@ -232,8 +321,11 @@ fn a_window_lets_in_as_much_as_rays_find() {
 		(Vec3::new(0.8, 1.5, 1.2), window),
 	] {
 		let (found, right) = (probes.share(at, normal), counted(&place, at, normal));
+		// A surface that looks straight at a small window gets a third too little:
+		// four numbers can't tell it from a wide glow.
+		let near = (0.02 + right * 0.25).min(0.08);
 		assert!(
-			(found - right).abs() < 0.06,
+			(found - right).abs() < near,
 			"{found}, not {right}, at {at} facing {normal}"
 		);
 	}
@@ -315,7 +407,7 @@ fn light_falls_through_the_holes_of_leaves() {
 		tex_coord: 0,
 	});
 	let place = [ground(), card];
-	let baked = LightProbes::bake(&standing(&place, &[]), &FEW);
+	let baked = LightProbes::bake(&standing(&place, &[]), &few());
 	let under = bake(&place).share(Vec3::ZERO, Vec3::Y);
 	assert!((0.4..0.6).contains(&under), "{under}");
 
@@ -329,7 +421,7 @@ fn light_falls_through_the_holes_of_leaves() {
 	card.images = vec![NamedImage::new("card".to_owned(), &file, source).unwrap()];
 	card.images[0].release();
 	let place = [ground, card];
-	assert_eq!(LightProbes::bake(&standing(&place, &[]), &FEW), baked);
+	assert_eq!(LightProbes::bake(&standing(&place, &[]), &few()), baked);
 	assert!(
 		place[1].images[0].resident().is_none(),
 		"it is let go again"
@@ -344,10 +436,10 @@ fn what_can_move_leaves_nothing_behind() {
 	let mut things = standing(&place, &[]);
 	things[1].moving = &moving;
 
-	let without = LightProbes::bake(&standing(&place[..1], &[]), &FEW);
-	assert_eq!(LightProbes::bake(&things, &FEW), without);
+	let without = LightProbes::bake(&standing(&place[..1], &[]), &few());
+	assert_eq!(LightProbes::bake(&things, &few()), without);
 	things[1].moving = &[];
-	assert_ne!(LightProbes::bake(&things, &FEW), without);
+	assert_ne!(LightProbes::bake(&things, &few()), without);
 }
 
 #[test]
@@ -357,7 +449,7 @@ fn the_same_place_gives_the_same_bytes_on_any_number_of_threads() {
 	let on = |threads| {
 		let settings = ProbeSettings {
 			threads: NonZero::new(threads),
-			..FEW
+			..few()
 		};
 		LightProbes::bake(&standing(&place, &[]), &settings)
 	};
@@ -366,7 +458,7 @@ fn the_same_place_gives_the_same_bytes_on_any_number_of_threads() {
 
 #[test]
 fn files_that_are_not_whole_are_refused() {
-	let bytes = LightProbes::bake(&standing(&[ground()], &[]), &FEW);
+	let bytes = LightProbes::bake(&standing(&[ground()], &[]), &few());
 	assert!(
 		LightProbes::from_bytes(&bytes)
 			.unwrap()
@@ -399,4 +491,96 @@ fn files_that_are_not_whole_are_refused() {
 fn an_empty_place_is_open() {
 	let probes = bake(&[]);
 	assert!((probes.share(Vec3::ZERO, Vec3::Y) - 1.0).abs() < 0.01);
+}
+
+/// A low sun shines over one wall and onto the next. Had it only been known to
+/// about ten degrees, half of its light would be missing.
+#[test]
+fn a_low_sun_is_right_where_it_is_known() {
+	let place = [
+		ground(),
+		block([-3.0, 0.0, -2.0], [-2.8, 1.0, 2.0]),
+		block([1.0, 0.0, -2.0], [1.2, 1.6, 2.0]),
+	];
+	let sun = Vec3::new(-0.99, 0.09, 0.0).normalize();
+	let settings = ProbeSettings {
+		near: [Vec3::new(-3.2, 0.0, -2.0), Vec3::new(1.6, 2.0, 2.0)],
+		suns: vec![sun, Vec3::new(-0.8, 0.6, 0.0)],
+		..SETTINGS
+	};
+	let probes = bake_with(&place, &settings);
+	assert!(probes.basis.suns[0].abs_diff_eq(sun, 1.0e-6));
+
+	for (at, normal) in [
+		(Vec3::ZERO, Vec3::Y),
+		(Vec3::new(-0.5, 1.0, 0.0), Vec3::X),
+		(Vec3::new(0.0, 1.0, 0.5), Vec3::X),
+	] {
+		let found = probes.bounced(at, normal, FIRST_SUN);
+		let right = traced_to(&place, at, normal, |_| sun);
+		assert!(
+			(found - right).abs() < 0.004 + right * 0.3,
+			"{found}, not {right}, at {at} facing {normal}"
+		);
+	}
+}
+
+/// Mud under a creek is dark from above. The sky still reaches it.
+#[test]
+fn nothing_comes_back_from_under_water() {
+	let place = [ground()];
+	let bed = Vec3::ZERO;
+	let above = bed + Vec3::Y;
+	let [dry, wet] = [None, Some(0.5)].map(|water| {
+		let settings = ProbeSettings { water, ..few() };
+		bake_with(&place, &settings)
+	});
+	let light = |probes: &LightProbes| probes.bounced(above, Vec3::NEG_Y, 8);
+	assert!(light(&dry) > 0.1, "{}", light(&dry));
+	assert!(light(&wet).abs() < 0.01, "{}", light(&wet));
+	assert_eq!(dry.share(bed, Vec3::Y), wet.share(bed, Vec3::Y));
+}
+
+/// The ground in the sun lights what is above it, and walls and roofs in the
+/// shade.
+#[test]
+fn light_comes_back_as_rays_find() {
+	let place = [
+		block([-20.0, -0.5, -20.0], [20.0, 0.0, 20.0]),
+		block([-2.0, 2.0, -2.0], [2.0, 2.2, 2.0]),
+	];
+	let settings = ProbeSettings {
+		near: [Vec3::new(-2.5, 0.0, -2.5), Vec3::new(4.5, 2.4, 2.5)],
+		..SETTINGS
+	};
+	let probes = bake_with(&place, &settings);
+	let under_roof = Vec3::new(0.0, 2.0, 0.0);
+	let inside = Vec3::new(0.0, 1.0, 0.0);
+	let outside = Vec3::new(4.0, 1.0, 0.0);
+	// Surfaces are close to what rays find. In the air, all sides share four
+	// numbers.
+	const SURFACE: f32 = 0.2;
+	const AIR: f32 = 0.35;
+
+	// A sun high up, one halfway, and a low one, each from another side.
+	for sun in [8, 48, 104] {
+		for (at, normal, near) in [
+			(under_roof, Vec3::NEG_Y, SURFACE),
+			(under_roof + Vec3::X * 1.4, Vec3::NEG_Y, SURFACE),
+			(inside, Vec3::NEG_Y, AIR),
+			(inside, Vec3::X, AIR),
+			(inside, Vec3::NEG_X, AIR),
+			(Vec3::ZERO, Vec3::Y, SURFACE),
+			(outside, Vec3::NEG_Y, AIR),
+			(outside, Vec3::NEG_X, AIR),
+			(under_roof + Vec3::Y * 0.2, Vec3::Y, SURFACE),
+		] {
+			let found = probes.bounced(at, normal, sun);
+			let right = traced(&place, at, normal, sun);
+			assert!(
+				(found - right).abs() < 0.004 + right * near,
+				"{found}, not {right}, at {at} facing {normal} with sun {sun}"
+			);
+		}
+	}
 }

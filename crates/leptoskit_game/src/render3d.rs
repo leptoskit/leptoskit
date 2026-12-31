@@ -184,7 +184,7 @@ impl Default for SpotLight3d {
 }
 
 /// What light reaches each part of a place, which keeps the light of a [`Sky`]
-/// from under its roofs and trees. Bake it with [`LightProbes::bake`], from the
+/// from under its roofs and trees, and lets the ground light them from below. Bake it with [`LightProbes::bake`], from the
 /// models that stand still there. If there are several, the one with the lowest
 /// [`Entity`] counts.
 #[derive(Debug, Clone)]
