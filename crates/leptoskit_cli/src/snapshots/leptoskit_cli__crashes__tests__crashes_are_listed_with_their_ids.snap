@@ -1,0 +1,6 @@
+---
+source: crates/leptoskit_cli/src/crashes.rs
+expression: "list_text(&[detail().issue], Status::Open)"
+---
+00000000-0000-0000-0000-000000000007  src/budget.rs:12
+  RuntimeError on the client · 1 visit · 3 times · last 2026-12-02T10:00:00Z in 1.4.0 · came back

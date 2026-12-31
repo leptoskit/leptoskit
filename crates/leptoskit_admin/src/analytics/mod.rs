@@ -7,6 +7,7 @@
 
 pub(crate) mod client;
 pub(crate) mod code;
+pub(crate) mod crashes;
 pub(crate) mod format;
 pub(crate) mod insights;
 pub(crate) mod library;

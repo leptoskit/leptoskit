@@ -1091,7 +1091,7 @@ impl Web {
 			crate::server::DEV_STOP_GRACE,
 		)?;
 		self.services.app_env = prepared.app_env;
-		Ok(())
+		crate::crashes::note_services(&self.root, &self.services.app_env)
 	}
 
 	fn url(&self) -> String {

@@ -1,0 +1,148 @@
+---
+source: crates/leptoskit_admin/tests/analytics.rs
+expression: shown
+---
+main [main]
+  div [notice] role=status
+  a label="← Crashes" href=/_leptoskit/admin/analytics/crashes?status=open
+    "← Crashes"
+  "src/budget.rs:12"
+  "panic · client · 2 visits · 4 times"
+  button [crash-resolve]
+    "Resolve"
+  button [crash-mark]
+    "Ignore"
+  button [crash-delete]
+    "Delete"
+  div [grid-main]
+    "Stack"
+    "the newest report, innermost first"
+    div [crash-frames]
+      "app::budget::save"
+      "function 77"
+    "Reports"
+    "newest first"
+    div [crash-reports]
+      "<when>
+      "1.4.0 · web 17.5 · /budgets/:budget"
+      "2 times"
+      "<when>
+      "1.3.0 · web 17.5 · /budgets/:budget"
+      "2 times"
+    div [card:crash]
+      "About"
+      button [workings-tab:crash] label="Show workings: crash_issues"
+        div [mint-piece]
+        "Workings"
+        span [mint-source]
+          "crash_issues"
+      div [crash-facts]
+        "Error"
+        "panic"
+        "Happened on"
+        "client"
+        "First seen"
+        "<when>
+        "Last seen"
+        "<when>
+        "First version"
+        "1.3.0"
+        "Newest version"
+        "1.4.0"
+aside [drawer-aside] label="Workings"
+  div [drawer:crash] label="Workings: A crash"
+    "Workings"
+    "A crash"
+    div [drawer-changed] role=status
+    button [workings-close] label="Close workings (W)"
+      "Close"
+    div [drawer-scroll]
+      div [station:store]
+        div [station-dot]
+        div [station-head]
+          "Store"
+          "`crash_issues`, `crash_reports`"
+        button [station-toggle] label="Store station"
+          "▾"
+        div [station-body]
+          "Reports with the same cause are one row in"
+          "crash_issues"
+          ", which counts them. The newest reports are kept whole in"
+          "crash_reports"
+          ". A report has no message in it, and nothing that says whose it was."
+          div [code]
+            div [code-head]
+              "SQL"
+              button [copy] label="Copy as SQL"
+                "Copy"
+            div [code-line]
+              "1"
+              span [code-text]
+                "SELECT"
+                "*"
+                "FROM"
+                "crash_reports"
+                "WHERE"
+                "issue_id"
+                "="
+                "'<id 0>'"
+      div [station:ask]
+        div [station-dot]
+        div [station-head]
+          "Ask"
+          "the operations"
+        button [station-toggle] label="Ask station"
+          "▾"
+        div [station-body]
+          "The page is one app-only operation on the analytics service, and its buttons are two more. Your server can call them too."
+          div [code]
+            div [code-head]
+              "Rust"
+              button [copy] label="Copy as Rust"
+                "Copy"
+            div [code-line]
+              "1"
+              span [code-text]
+                "let"
+                "crash"
+                "="
+                "call_as_app(CrashIssue"
+                "{"
+                "id"
+                ":"
+                "\"<id 0>\""
+                ".parse()?"
+                ","
+                "limit"
+                ":"
+                "20"
+                "}"
+                ").await?;"
+            div [code-line]
+              "2"
+              span [code-text]
+                "//"
+                "Resolve"
+                ":"
+                "SetCrashStatus"
+                "{"
+                "id"
+                ","
+                "status"
+                ","
+                "version"
+                "}"
+            div [code-line]
+              "3"
+              span [code-text]
+                "//"
+                "Delete"
+                ":"
+                "DeleteCrash"
+                "{"
+                "id"
+                "}"
+      button [copy-all]
+        "Copy all"
+      a label="Open the infrastructure guide" href=https://leptoskit.dev/docs/guide/24-deploying.html
+        "Open docs"

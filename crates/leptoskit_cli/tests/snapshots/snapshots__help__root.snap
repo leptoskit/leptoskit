@@ -21,6 +21,7 @@ Commands:
   device       Controls simulators, emulators, phones, desktop apps, and websites: reads what is on the screen, taps, types, and scrolls
   devtools     Manages the `DevTools` interface that `leptoskit dev`'s hub serves
   debug        Prints how a running app's tree, errors, and commits look, from the devtools hub. `open` prints the hub address for the inspector page
+  crashes      Lists the crashes your app's analytics service collected, shows one, and marks it fixed. Without a command, lists the open ones
   mcp          Serves LeptosKit's device/devtools MCP server (`serve`, `http`) and manages your app's MCP server, plugins, diagnostics, and client installs
   publish      Uploads the app to the stores `[publish]` in leptoskit.toml names, and lists what is left to do in each store's dashboard. Nothing reaches users without `--submit`
   skill        Reads or installs the offline-embedded leptoskit agent skill (`list`, `show <topic>`, `install`, or full dump with no subcommand)
