@@ -21,7 +21,9 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use leptoskit_db::Db;
+use leptoskit_db::Dialect;
 use leptoskit_db::ReadEntry;
+use leptoskit_db::live::Change;
 use pending::PendingTransition;
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -832,6 +834,9 @@ impl Session {
 		}
 
 		let mut updates = Vec::new();
+		// The results the client isn't sent, because nothing through `covered`
+		// changed them.
+		let mut unsent = Vec::new();
 		// One subscription per ID, as the client holds them: repeats would
 		// each run a query for the price of one frame, past the
 		// subscription limit, which counts IDs.
@@ -842,17 +847,14 @@ impl Session {
 		queries.reverse();
 
 		for query in queries {
-			if let Some(error) = self.over_limit(query.id) {
-				updates.push(SubscriptionUpdate {
-					id: query.id,
-					update: Update::Err(error),
-				});
-				continue;
-			}
-
 			// A resumed subscription starts an operation like a `sub` does:
 			// admit it, and answer a refusal as this query's error.
-			if let Some(error) = self.admit(&query.query, Kind::Query).await {
+			let refusal = match self.over_limit(query.id) {
+				Some(error) => Some(error),
+				None => self.admit(&query.query, Kind::Query).await,
+			};
+
+			if let Some(error) = refusal {
 				updates.push(SubscriptionUpdate {
 					id: query.id,
 					update: Update::Err(error),
@@ -876,25 +878,16 @@ impl Session {
 						}
 					}
 
-					let changed = match &seen_changes {
-						Some(changes) if started.at <= covered => {
-							started.reads.is_empty()
-								|| started.reads.iter().any(|read| {
-									changes
-										.iter()
-										.any(|change| read.could_change(change, dialect))
-								})
-						}
+					let unchanged = started.at <= covered
+						&& !started.reads.is_empty()
+						&& seen_changes
+							.as_deref()
+							.is_some_and(|changes| !could_change(&started.reads, changes, dialect));
 
-						_ => true,
-					};
-
-					// Even an unchanged resumed subscription now has a known
-					// client base (`started.value`), so the next commit emits a
-					// sparse patch instead of resending the full snapshot.
-					self.live.hub().known(self.number, query.id, &started.value);
-
-					if changed {
+					if unchanged {
+						unsent.push((query.id, Arc::clone(&started.value), started.reads));
+					} else {
+						self.live.hub().known(self.number, query.id, &started.value);
 						updates.push(SubscriptionUpdate {
 							id: query.id,
 							update: Update::Ok((*started.value).clone()),
@@ -912,12 +905,40 @@ impl Session {
 			}
 		}
 
+		self.vouch(unsent, covered).await;
+
 		// The transition claims the version the resume started from, even
 		// where a result includes later commits: claiming less is safe, and
 		// the hub's next batches bring the rest.
 		let to = to.max(self.last_sent);
 		self.send_transition(from, updates, to, full);
 		true
+	}
+
+	/// Tells the hub that the client already has the `unsent` results of a
+	/// resume, so the next commit sends each a sparse patch instead of the
+	/// whole value.
+	///
+	/// A query reads everything committed, which can be more than the hub has
+	/// applied and the resume has looked at. The client lacks a result that
+	/// includes such a commit, so the hub isn't told, and the commit's own
+	/// round sends it whole. Read after the queries ran, the log holds every
+	/// commit they could have seen.
+	async fn vouch(&self, unsent: Vec<(u32, Arc<Value>, Vec<ReadEntry>)>, covered: u64) {
+		if unsent.is_empty() {
+			return;
+		}
+
+		let hub = self.live.hub();
+		let Some(ahead) = hub.changes_since(covered).await else {
+			return;
+		};
+
+		for (id, value, reads) in unsent {
+			if !could_change(&reads, &ahead, hub.dialect()) {
+				hub.known(self.number, id, &value);
+			}
+		}
 	}
 
 	async fn mutate(&mut self, request: u32, name: &str, args: Value, key: Option<String>) -> bool {
@@ -1694,6 +1715,15 @@ impl Session {
 		})
 		.await
 	}
+}
+
+/// Whether any of `changes` could change a result that read `reads`.
+fn could_change(reads: &[ReadEntry], changes: &[Change], dialect: Dialect) -> bool {
+	reads.iter().any(|read| {
+		changes
+			.iter()
+			.any(|change| read.could_change(change, dialect))
+	})
 }
 
 async fn capacity_deadline(deadline: Option<tokio::time::Instant>) {

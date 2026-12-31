@@ -1751,3 +1751,83 @@ async fn an_unchanged_resumed_subscription_emits_a_patch_on_the_next_write() {
 	assert_eq!(rows.len(), 4);
 	assert_eq!(rows[3]["body"], json!("d-four"));
 }
+
+static ROUND_RUNS: AtomicU32 = AtomicU32::new(0);
+static ROUND_ENTERED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+static ROUND_RELEASE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// How many notes there are. Its second run, the hub's first re-run of it,
+/// waits for the test, which holds that commit's round open.
+#[rpc::query]
+pub async fn session_held_round(cx: &rpc::QueryCx) -> rpc::Result<usize> {
+	let count = Note::query().all(cx.db()).await?.len();
+
+	if ROUND_RUNS.fetch_add(1, Ordering::SeqCst) == 1 {
+		ROUND_ENTERED.notify_one();
+		ROUND_RELEASE.notified().await;
+	}
+
+	Ok(count)
+}
+
+/// A resumed query can read a commit whose round the hub hasn't finished.
+/// The client hears nothing of it from the resume, so the round must bring it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resume_that_reads_ahead_of_the_hub_still_delivers_the_commit() {
+	let db = leptoskit_db::testing::sqlite().await;
+	let note = |body: &str| {
+		NewNote {
+			body: body.to_owned(),
+		}
+		.insert(&db)
+	};
+	note("before").await.unwrap();
+
+	let server = serve(db.clone(), Caller).await;
+	let mut neighbor = connect(&server, None).await;
+	send(&mut neighbor, subscribe(1, "session_held_round")).await;
+	answer(&mut neighbor, 1).await.unwrap();
+	let version = u64::try_from(db.live_version().await.unwrap()).unwrap();
+
+	note("ahead").await.unwrap();
+	tokio::time::timeout(Duration::from_secs(20), ROUND_ENTERED.notified())
+		.await
+		.expect("the commit's round starts");
+
+	// The client has everything up to `version`, and the hub has applied no
+	// more than that, but the query below already sees the new note.
+	let mut socket = connect(&server, None).await;
+	send(
+		&mut socket,
+		ClientFrame::Hello {
+			resume: Some(Resume {
+				version,
+				epoch: Some(server.live.epoch().to_owned()),
+				queries: vec![ResumeQuery {
+					id: 1,
+					query: "session_bodies".into(),
+					args: json!({}),
+				}],
+			}),
+		},
+	)
+	.await;
+	let ServerFrame::Transition(resumed) = next(&mut socket).await else {
+		panic!("the resume's transition");
+	};
+	assert_eq!(resumed.updates, Vec::new());
+
+	ROUND_RELEASE.notify_one();
+	let mut cached = json!(["before"]);
+
+	while let Some(frame) = next_within(&mut socket, Duration::from_secs(5)).await {
+		if let ServerFrame::Transition(transition) = frame
+			&& let Some(update) = transition.updates.iter().find(|update| update.id == 1)
+		{
+			rpc::live::apply(&mut cached, &update.update);
+			break;
+		}
+	}
+
+	assert_eq!(cached, json!(["ahead", "before"]));
+}

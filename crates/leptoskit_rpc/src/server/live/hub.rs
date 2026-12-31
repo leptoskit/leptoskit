@@ -601,6 +601,15 @@ impl Hub {
 		Some(changes)
 	}
 
+	/// Every change committed after `from`, whether or not the hub has applied
+	/// it, or `None` when the log can't tell, as for
+	/// [`changes_between`](Self::changes_between).
+	pub(super) async fn changes_since(&self, from: u64) -> Option<Vec<Change>> {
+		let latest = self.core.db.live_version().await.ok()?;
+		self.changes_between(from, u64::try_from(latest).ok()?)
+			.await
+	}
+
 	/// The database's dialect, for matching changes against reads.
 	pub(super) fn dialect(&self) -> Dialect {
 		self.core.db.dialect()
