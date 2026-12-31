@@ -13,10 +13,6 @@ pub const MAX_WEB_ENDPOINT_BYTES: usize = 2_048;
 const WEB_POINT_CHARS: usize = 87;
 /// A subscription secret's 16 bytes, as unpadded base64.
 const WEB_SECRET_CHARS: usize = 22;
-/// A subscription's three fields as a snapshot carries them. The snapshot
-/// counts the first one's length itself.
-pub(crate) const MAX_SUBSCRIPTION_BYTES: usize =
-	MAX_WEB_ENDPOINT_BYTES + 4 + WEB_POINT_CHARS + 4 + WEB_SECRET_CHARS;
 
 /// Whether `value` is unpadded URL-safe base64 of exactly `chars`
 /// characters. The host checks what the bytes mean; this keeps anything
@@ -254,6 +250,12 @@ mod tests {
 	#[test]
 	fn a_web_push_snapshot_round_trips_and_hides_what_it_carries() {
 		let subscription = web_subscription();
+		assert_eq!(
+			subscription.endpoint(),
+			"https://push.example/send/device-1"
+		);
+		assert_eq!(subscription.p256dh(), web_point());
+		assert_eq!(subscription.auth(), "s".repeat(WEB_SECRET_CHARS));
 		let snapshot =
 			RemoteRegistration::new(3, RemoteState::WebPush(subscription.clone())).unwrap();
 		assert_eq!(snapshot.token(), None, "an address is not a token");

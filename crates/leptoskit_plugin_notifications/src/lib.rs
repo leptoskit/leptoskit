@@ -710,11 +710,7 @@ impl RemoteRegistration {
 	/// Validates a complete snapshot reply, including trailing bytes, under
 	/// the same rules as [`RemoteRegistration::new`].
 	pub fn decode(payload: &[u8]) -> Result<Self, Error> {
-		let longest = MAX_FCM_TOKEN_CHARS
-			.max(MAX_REMOTE_FAILURE_BYTES)
-			.max(web_push::MAX_SUBSCRIPTION_BYTES);
-
-		if payload.len() > 16 + longest {
+		if payload.len() > 16 + MAX_FCM_TOKEN_CHARS.max(MAX_REMOTE_FAILURE_BYTES) {
 			return Err(Error::InvalidArgument);
 		}
 
