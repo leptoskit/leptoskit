@@ -221,7 +221,8 @@ The service starts with an empty environment. It receives a variable only when t
 | `[services.notifications] secrets`          | the variables above that the service may read                                           |
 | `[native] plugins = ["notifications"]`      | adds the notifications plugin to a native app: local banners, enrollment, and receiving |
 | `[native.ios] aps-environment`              | turns push on for the iOS build                                                         |
-| `[native.android] push`                     | turns push on for the Android build; needs `android/app/google-services.json`           |
+| `[native.android] push`                     | turns push on for the Android build; needs the app's Firebase settings                  |
+| `[native.android.firebase]`                 | those settings: `project-id`, `app-id`, `api-key`; replaces `google-services.json`      |
 | `[native.macos] aps-environment`            | turns push on for the macOS build                                                       |
 | `[native.macos] provisioning-profile`       | the profile a push-enabled Mac app embeds; required with `aps-environment`              |
 | `[app.icons] notification`                  | the small icon an Android push shows                                                    |

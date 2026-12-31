@@ -333,8 +333,19 @@
 			"description": "What opts the Android app into push. Leave it unset for apps that only\npost local notifications; they generate exactly as before, with no\nFirebase dependency, no messaging service, and no Google services plugin.",
 			"type": "object",
 			"properties": {
+				"firebase": {
+					"description": "The Firebase app a push-enabled Android build starts with, in place\nof a `google-services.json`. Unused while `push` is off.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/FirebaseConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"push": {
-					"description": "Opts the Android app into push enrollment: generation adds the\n`firebase-messaging` dependency, applies Google's services Gradle\nplugin, and declares the messaging service that forwards FCM\nregistration tokens to the notifications plugin, whose `native`\nmodule enrolls them. Requires the `notifications` plugin in\n`[native] plugins` and the app author's `google-services.json` in\n`hosts/android/app/` — an app-owned file leptoskit never generates.\nLeave it unset for apps that only post local notifications.",
+					"description": "Opts the Android app into push enrollment: generation adds the\n`firebase-messaging` dependency, applies Google's services Gradle\nplugin, and declares the messaging service that forwards FCM\nregistration tokens to the notifications plugin, whose `native`\nmodule enrolls them. Requires the `notifications` plugin in\n`[native] plugins`, and the app's Firebase settings: either\n`[native.android.firebase]`, or the app author's\n`google-services.json` in `hosts/android/app/`, an app-owned file\nleptoskit never generates. Leave it unset for apps that only post\nlocal notifications.",
 					"type": "boolean"
 				}
 			},
@@ -3472,6 +3483,30 @@
 			"additionalProperties": false,
 			"required": [
 				"route"
+			]
+		},
+		"FirebaseConfig": {
+			"description": "The Firebase settings an Android app starts with: the three values\nFirebase needs, as `google-services.json` and the Firebase console's\nproject settings show them. None is a secret. Each one ships inside every\ncopy of the app.",
+			"type": "object",
+			"properties": {
+				"api-key": {
+					"description": "The project's Android API key: `current_key` in\n`google-services.json`.",
+					"type": "string"
+				},
+				"app-id": {
+					"description": "The Android app's id in that project, such as\n`1:123456789012:android:0a1b2c3d4e5f`: `mobilesdk_app_id` in\n`google-services.json`. It belongs to one package ID, so a flavor\nwith its own package ID sets its own.",
+					"type": "string"
+				},
+				"project-id": {
+					"description": "The Firebase project's id, such as `my-app-1a2b3`:\n`project_info.project_id` in `google-services.json`.",
+					"type": "string"
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"project-id",
+				"app-id",
+				"api-key"
 			]
 		},
 		"FirefoxChannel": {

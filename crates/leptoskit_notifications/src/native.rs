@@ -265,7 +265,7 @@ pub enum EnrollError {
 	/// contract's stable codes — most often `aps-environment` for a missing
 	/// or mismatched Apple entitlement, or `firebase-not-configured` when an
 	/// Android app generates without `[native.android] push` or its
-	/// `google-services.json`. Nothing was registered with the service.
+	/// Firebase settings. Nothing was registered with the service.
 	#[error("the OS refused registration: {0}")]
 	Failed(String),
 	/// The OS answered nothing within the host's registration bound. Any

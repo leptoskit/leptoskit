@@ -239,7 +239,7 @@ jobs:
       - name: build the CLI and native plugin suite runner
         run: cargo build --locked -p leptoskit_cli --bin leptoskit --example native_plugin_suite
 
-      # Turns [native.android] push on with a fake google-services.json, so the
+      # Turns [native.android] push on with fake Firebase settings, so the
       # Firebase messaging service is compiled and NotificationsPushTest runs
       # against it.
       - name: prepare the generated Android push application

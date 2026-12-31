@@ -265,7 +265,7 @@ async fn run_scenario(scenario: u32) {
 		}
 		// An Android host whose Firebase is not configured — the app
 		// generated without the push opt-in, or without its
-		// google-services.json — refuses with its stable code, and nothing
+		// Firebase settings — refuses with its stable code, and nothing
 		// reaches the service.
 		8 => report_step("enroll", &native::enroll().await).await,
 		// A gesture enrolls; the app updates, so the next launch sends the

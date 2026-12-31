@@ -1,5 +1,6 @@
 //! Configuration loading tests.
 
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -329,6 +330,66 @@ fn the_android_push_switch_is_opt_in() {
 	);
 }
 
+const FIREBASE: &str = "[native.android]\npush = true\n\n[native.android.firebase]\nproject-id = \
+                        \"my-app-1a2b3\"\napp-id = \
+                        \"1:123456789012:android:0a1b2c3d4e5f\"\napi-key = \"AIza-not_a_key\"\n";
+
+/// The three values Firebase issues are the whole table, the sender comes
+/// from the app id, and a flavor with its own package ID names its own app.
+#[test]
+fn the_android_firebase_settings_name_one_firebase_app() {
+	let load = |raw: &str| LeptoskitConfig::from_toml_with_flavor(raw, Path::new("."), None);
+	let config = load(FIREBASE).unwrap();
+	let firebase = config.native.android.firebase.as_ref().unwrap();
+	assert_eq!(firebase.project_id, "my-app-1a2b3");
+	assert_eq!(firebase.sender_id(), Some("123456789012"));
+
+	let written = toml::to_string(&config).unwrap();
+	assert_eq!(
+		load(&written).unwrap().native.android,
+		config.native.android,
+		"{written}"
+	);
+
+	let flavored = format!(
+		"[app]\nname = \"demo\"\n\n[native]\npackage_id = \
+		 \"com.example.demo\"\n\n{FIREBASE}\n[flavors.staging.native.android.firebase]\napp-id = \
+		 \"1:123456789012:android:ffff\"\n"
+	);
+	let staging =
+		LeptoskitConfig::from_toml_with_flavor(&flavored, Path::new("."), Some("staging")).unwrap();
+	let firebase = staging.native.android.firebase.unwrap();
+	assert_eq!(firebase.app_id, "1:123456789012:android:ffff");
+	assert_eq!(firebase.project_id, "my-app-1a2b3");
+}
+
+/// A value Firebase never issues stops the build and names its key: a
+/// wrong one would only show up later, as an app that never enrolls.
+#[test]
+fn the_android_firebase_settings_refuse_what_firebase_never_issues() {
+	for (from, to, named) in [
+		("my-app-1a2b3", "", "`project-id`"),
+		("my-app-1a2b3", "my app", "`project-id`"),
+		(":android:", ":ios:", "`app-id`"),
+		("1:123456789012", "1:", "`app-id`"),
+		("1:123456789012", "x:123456789012", "`app-id`"),
+		("0a1b2c3d4e5f", "", "`app-id`"),
+		("0a1b2c3d4e5f", "xyz", "`app-id`"),
+		("0a1b2c3d4e5f", "0a1b:2c", "`app-id`"),
+		("AIza-not_a_key", "", "`api-key`"),
+		("AIza-not_a_key", "AAAA:server", "`api-key`"),
+	] {
+		let raw = FIREBASE.replacen(from, to, 1);
+		let error = LeptoskitConfig::from_toml_with_flavor(&raw, Path::new("."), None)
+			.unwrap_err()
+			.to_string();
+		assert!(error.contains(named), "{from} -> {to}: {error}");
+	}
+
+	let missing = FIREBASE.replacen("api-key = \"AIza-not_a_key\"\n", "", 1);
+	assert!(toml::from_str::<LeptoskitConfig>(&missing).is_err());
+}
+
 #[test]
 fn the_log_level_follows_the_build_unless_set() {
 	let config: LeptoskitConfig = toml::from_str("").unwrap();
@@ -450,7 +511,7 @@ fn unknown_fields_are_rejected() {
 fn rpc_transports_name_json_and_wire() {
 	let valid = LeptoskitConfig::from_toml(
 		"[rpc]\ntransports = [\"json\"]\ndefault_transport = \"json\"\n",
-		std::path::Path::new("notes"),
+		Path::new("notes"),
 	)
 	.expect("valid json");
 	assert!(valid.rpc.serves_json());
@@ -458,7 +519,7 @@ fn rpc_transports_name_json_and_wire() {
 
 	let both = LeptoskitConfig::from_toml(
 		"[rpc]\ntransports = [\"json\", \"wire\"]\ndefault_transport = \"wire\"\n",
-		std::path::Path::new("notes"),
+		Path::new("notes"),
 	)
 	.expect("valid json + wire");
 	assert!(both.rpc.serves_json());
@@ -482,7 +543,7 @@ fn rpc_transports_name_json_and_wire() {
 			"must be one of rpc.transports",
 		),
 	] {
-		let error = LeptoskitConfig::from_toml(raw, std::path::Path::new("notes")).unwrap_err();
+		let error = LeptoskitConfig::from_toml(raw, Path::new("notes")).unwrap_err();
 		assert!(
 			matches!(&error, ConfigError::InvalidRpcTransport(reason) if reason.contains(message)),
 			"{raw}: {error}"
@@ -1333,8 +1394,7 @@ fn the_auth_table_names_secrets_by_variable() {
 		load("auth_origin", &format!("[auth]\norigin = \"{origin}\"\n")).expect(origin);
 	}
 
-	let embedded =
-		LeptoskitConfig::from_toml("[auth]\n", std::path::Path::new("notes")).expect("embedded");
+	let embedded = LeptoskitConfig::from_toml("[auth]\n", Path::new("notes")).expect("embedded");
 	assert_eq!(embedded.app.name, "notes");
 	assert!(embedded.auth.is_some());
 
@@ -1555,7 +1615,7 @@ fn a_menu_bar_panel_is_checked() {
 	let config = |native: &str| {
 		LeptoskitConfig::from_toml(
 			&format!("[app]\nname = \"counter\"\n\n[native]\n{native}"),
-			std::path::Path::new("counter"),
+			Path::new("counter"),
 		)
 	};
 	let loaded = config("mode = \"menu-bar\"\n[native.panel]\nsymbol = \"circle.fill\"").unwrap();
@@ -1600,7 +1660,7 @@ fn native_app_associations_are_checked() {
 	let config = |native: &str| {
 		LeptoskitConfig::from_toml(
 			&format!("[app]\nname = \"counter\"\n\n[native]\n{native}"),
-			std::path::Path::new("counter"),
+			Path::new("counter"),
 		)
 	};
 	let fingerprint = "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:\
@@ -2127,16 +2187,13 @@ fn backend_selection_is_independent_of_client_rendering() {
 fn explicit_backend_and_probe_contract_roundtrips() {
 	let config = LeptoskitConfig::from_toml(
 		"[app]\nname='api'\nrender='csr'\n[build]\nbackend=true\n[serve]\nprobes=true\n",
-		std::path::Path::new("api"),
+		Path::new("api"),
 	)
 	.unwrap();
 	assert_eq!(config.build.backend, Some(true));
 	assert!(config.serve.probes);
-	let reloaded = LeptoskitConfig::from_toml(
-		&config.to_toml_string().unwrap(),
-		std::path::Path::new("api"),
-	)
-	.unwrap();
+	let reloaded =
+		LeptoskitConfig::from_toml(&config.to_toml_string().unwrap(), Path::new("api")).unwrap();
 	assert_eq!(config, reloaded);
 }
 

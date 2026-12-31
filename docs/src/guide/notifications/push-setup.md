@@ -234,11 +234,26 @@ plugins = ["notifications"]
 
 [native.android]
 push = true
+
+[native.android.firebase]
+project-id = "my-app-1a2b3"
+app-id = "1:123456789012:android:0a1b2c3d4e5f"
+api-key = "<your project's Android API key>"
 ```
+
+The `[native.android.firebase]` table says which Firebase app this is, so the build needs no `google-services.json`. Register your app's package ID in the [Firebase console](https://console.firebase.google.com), then copy the three values from **Project settings**, or from the `google-services.json` the console offers there:
+
+| In `leptoskit.toml` | In `google-services.json`               |
+| ------------------- | --------------------------------------- |
+| `project-id`        | `project_info.project_id`               |
+| `app-id`            | `client[].client_info.mobilesdk_app_id` |
+| `api-key`           | `client[].api_key[].current_key`        |
+
+None of them is a secret: every copy of your app carries them, so they belong in version control. The service account your server sends with is a secret, and never goes here. A [flavor](../46-flavors.md) with its own package ID is another app to Firebase, so give it its own `app-id` under `[flavors.<name>.native.android.firebase]`.
 
 The `push` line is the opt-in. Generation adds the Firebase pieces to the generated Android project and nothing else changes:
 
-- the pinned `com.google.firebase:firebase-messaging` dependency, and Google's services Gradle plugin, applied by id through `.leptoskit/android/gradle-plugins.txt`, which the `leptoskit new` scaffold reads;
+- the pinned `com.google.firebase:firebase-messaging` dependency, and your Firebase settings as Android resources in `.leptoskit/android/res`, which the `leptoskit new` scaffold adds to the build;
 - the messaging service that receives FCM's token refreshes, declared with the `com.google.firebase.MESSAGING_EVENT` intent filter Firebase finds it by;
 - the default channel a push is posted through when the send names none: `leptoskit.notifications.default`, named in the manifest and created by the notifications plugin when the app starts ([Android channels](shaping-messages.md#shape-a-message) says how to rename it);
 - the small icon a push shows in the status bar, when your app has one: set `notification` under `[app.icons]` ([app icons](../24-publishing.md)) and the manifest points Firebase at the generated `@drawable/ic_notification`. Without it Firebase falls back to your launcher icon, which Android draws as a plain white shape, and generation says so;
@@ -247,7 +262,9 @@ The `push` line is the opt-in. Generation adds the Firebase pieces to the genera
 
 An app without the line generates byte-for-byte as before, so selecting the plugin for local banners never turns an app into a push-enabled one.
 
-Place **`google-services.json`** (issued by the Firebase console for your app's package id) at `android/app/google-services.json`. Generation stops and names the path when push is on and it's missing; leptoskit never generates or commits it. Your `android/app/build.gradle.kts` remains yours; generation validates that it applies `.leptoskit/android/gradle-plugins.txt`.
+**An app that already has a `google-services.json`** keeps working with it at `android/app/google-services.json` and no `[native.android.firebase]` table. Generation then applies Google's services Gradle plugin, by id, through `.leptoskit/android/gradle-plugins.txt`. To move to the table, copy the three values and delete the file: with both, generation stops, because they could name two different Firebase projects. Keep the file if your app uses other Firebase products that read more from it.
+
+Generation also stops when push is on and the app has neither. Your `android/app/build.gradle.kts` remains yours, and generation names the line to add when the script doesn't read what it writes.
 
 At runtime the flow is the iOS flow verbatim — request permission, enroll from the gesture, reconcile at launch with the saved enrollment, disable on sign out:
 
@@ -255,7 +272,7 @@ At runtime the flow is the iOS flow verbatim — request permission, enroll from
 let enrollment = native::enroll().await?;
 ```
 
-What differs under the hood: Firebase answers with a registration token — printable ASCII of no assumed length, not hex — the generated messaging service forwards token **refreshes** to the same in-memory broker the registration task feeds, and a device without usable Firebase refuses instead of pretending. The refusal is a stable code, not SDK text: `firebase-not-configured` means the app generated without the push opt-in or has no `google-services.json` values (the Firebase classes are found reflectively, so an app that never opted in simply answers this), `os-refused` covers the rest, and `token-shape` means Firebase handed over something outside the contract's bounds. The token is held in memory only — Firebase hands it out again on the next launch — and its bytes never appear in a log, an error, or a `Debug` print.
+What differs under the hood: Firebase answers with a registration token — printable ASCII of no assumed length, not hex — the generated messaging service forwards token **refreshes** to the same in-memory broker the registration task feeds, and a device without usable Firebase refuses instead of pretending. The refusal is a stable code, not SDK text: `firebase-not-configured` means the app generated without the push opt-in or has no Firebase settings (the Firebase classes are found reflectively, so an app that never opted in simply answers this), `os-refused` covers the rest, and `token-shape` means Firebase handed over something outside the contract's bounds. The token is held in memory only — Firebase hands it out again on the next launch — and its bytes never appear in a log, an error, or a `Debug` print.
 
 A device at Google Play services' mercy is a real constraint worth knowing: delivery needs Play services on the device. While your app is in the **foreground**, Firebase hands an arriving push to the app instead of showing it. The generated messaging service passes it to the notifications plugin, which posts it in the tray itself — title, body, the channel the send named or your default one, with a repeat of the same notification replacing the first — and tells your code it arrived. The image, color, and sound a send asked for are not applied to a push shown this way. What a push does while the app is **closed** is Google's work: the message's notification block shows the title and body in the system tray, collapsed by the notification's id, and your durable inbox row is already in the service. A tap on either opens the app and reaches your code through the [receiver](receiving.md#know-what-was-tapped-and-what-arrived). And as everywhere: acceptance at the provider is only ever proven by a real device with real credentials, which this setup doesn't exercise.
 
