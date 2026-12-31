@@ -77,6 +77,11 @@ pub struct Moved {
 /// (`/<org>/<project>/settings`).
 #[derive(Clone, Copy)]
 pub struct ProjectSettings {
+	/// Unsaved collection choices on this project.
+	pub collection: RwSignal<Option<CollectionDraft>>,
+	/// The owner’s explicit decision.
+	pub save_collection:
+		MutationHandle<projects::SetProjectCollection, projects::CollectionSettings, FnError>,
 	/// Who can see the project, and who's invited to it.
 	pub people: QueryHandle<ProjectPeople, FnError>,
 	/// The project what's typed here belongs to, by its organisation's slug
@@ -163,6 +168,8 @@ impl ProjectSettings {
 		let navigation = navigation.clone();
 
 		Self {
+			collection: RwSignal::new(None),
+			save_collection: use_mutation(mutation_scope::<projects::SetProjectCollection>()),
 			people: use_query_with(
 				query_scope::<ProjectAccess>(),
 				move || match navigation.current() {
@@ -225,6 +232,8 @@ impl ProjectSettings {
 
 		self.about
 			.set(Some((organization.to_owned(), project.to_owned())));
+		self.collection.set(None);
+		self.save_collection.reset();
 		self.email.set(String::new());
 		self.role.set(ProjectRole::Developer);
 		self.email_problem.set(None);
@@ -304,6 +313,11 @@ pub fn project_moved(
 			}),
 			ProjectDetail {
 				project: moved.project.clone(),
+				collection: projects::CollectionSettings {
+					retention_days: detail.collection.retention_days,
+					revision: detail.collection.revision + 1,
+					..Default::default()
+				},
 				..detail
 			},
 		);
@@ -345,4 +359,24 @@ pub fn project_moved(
 
 	drop(client.invalidate_scope(&query_scope::<Projects>()));
 	drop(client.invalidate_scope(&query_scope::<OrganizationAccess>()));
+}
+
+/// Keeps invalid input local and pins edits to the version the owner saw.
+#[derive(Clone, Debug)]
+pub struct CollectionDraft {
+	pub revision: i64,
+	pub analytics: bool,
+	pub crashes: bool,
+	pub days: String,
+}
+
+impl From<projects::CollectionSettings> for CollectionDraft {
+	fn from(saved: projects::CollectionSettings) -> Self {
+		Self {
+			revision: saved.revision,
+			analytics: saved.pending || saved.analytics,
+			crashes: saved.pending || saved.crashes,
+			days: saved.retention_days.to_string(),
+		}
+	}
 }

@@ -4021,6 +4021,10 @@ fn environment(
 /// server might: not in the console's order.
 fn notes() -> ProjectDetail {
 	ProjectDetail {
+		collection: projects::CollectionSettings {
+			pending: true,
+			..Default::default()
+		},
 		project: project("notes", "notes"),
 		environments: vec![
 			environment(
@@ -5562,4 +5566,38 @@ fn the_account_page_changes_your_profile_picture() {
 		.expect("the username");
 	assert!(picture < username, "{semantics}");
 	screen.shows("button \"Upload a picture\"");
+}
+
+#[test]
+fn only_the_owner_can_confirm_the_suggested_collection_choices() {
+	let admin = open_settings(&storefront("admin", "admin"), DESKTOP);
+	assert!(!admin.says("Confirm and start collection"));
+	let mut screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	let send = screen.console.project_settings.save_collection;
+	screen.shows("Collection is off until you confirm");
+	screen.shows("Confirm and start collection");
+	screen
+		.tester
+		.toggle(&Finder::label("Crash reports"), false)
+		.unwrap();
+	screen
+		.tester
+		.enter_text(&Finder::label("Keep usage events for (days)"), "0")
+		.unwrap();
+
+	screen.shows("Enter a whole number");
+	screen
+		.tester
+		.enter_text(&Finder::label("Keep usage events for (days)"), "14")
+		.unwrap();
+	assert!(send.variables().is_none());
+	screen
+		.tester
+		.tap(&Finder::label("Confirm and start collection"))
+		.unwrap();
+	let request = send.variables().expect("explicit submission");
+	assert_eq!(request.confirm.as_deref(), Some("storefront"));
+	assert_eq!(request.change.analytics, Some(true));
+	assert_eq!(request.change.crashes, Some(false));
+	assert_eq!(request.change.retention_days, Some(14));
 }

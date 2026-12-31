@@ -173,9 +173,23 @@ const BYTE_UNIT: usize = 1024;
 impl Ingest {
 	/// Starts the batch writer on `db`, on the current Tokio runtime.
 	pub fn start(db: Db, config: IngestConfig) -> Self {
+		Self::start_writer(db, config, false)
+	}
+
+	pub(super) fn start_writer(db: Db, mut config: IngestConfig, managed: bool) -> Self {
+		if managed {
+			config.person_profiles = persons::PersonProfiles::Never;
+		}
+
 		let (queue, receiver) = mpsc::unbounded_channel();
 		let tail = Arc::new(Tail::new());
-		tokio::spawn(write_batches(db, receiver, config, Arc::clone(&tail)));
+		tokio::spawn(write_batches(
+			db,
+			receiver,
+			config,
+			Arc::clone(&tail),
+			managed,
+		));
 		Self {
 			queue,
 			rows: Arc::new(Semaphore::new(config.queue_rows)),
@@ -300,6 +314,7 @@ async fn write_batches(
 	mut receiver: mpsc::UnboundedReceiver<Submission>,
 	config: IngestConfig,
 	tail: Arc<Tail>,
+	managed: bool,
 ) {
 	// The last `ingest_ticks` bump: the writer is one task per process, so
 	// its own memory is the clock the refresh window needs.
@@ -320,7 +335,7 @@ async fn write_batches(
 			}
 		}
 
-		match write(&db, &submissions, &config).await {
+		match write(&db, &submissions, &config, managed).await {
 			Ok((stored, inserted)) => {
 				tail.append(&inserted);
 				let stored_total: u32 = stored.iter().map(|committed| committed.stored).sum();
@@ -391,6 +406,7 @@ async fn write<'a>(
 	db: &Db,
 	submissions: &'a [Submission],
 	config: &IngestConfig,
+	managed: bool,
 ) -> Result<(Vec<Committed>, Vec<&'a Row>), String> {
 	let dialect = db.dialect();
 	let tx = db.begin().await.map_err(|error| error.to_string())?;
@@ -440,7 +456,11 @@ async fn write<'a>(
 		.cloned()
 		.collect();
 	warnings.extend(processed.warnings);
-	warnings.extend(groups::process(&tx, dialect, &inserted, now).await?);
+
+	if !managed {
+		warnings.extend(groups::process(&tx, dialect, &inserted, now).await?);
+	}
+
 	fill_person_ids(&tx, dialect, &inserted, &processed.person_ids).await?;
 	sessions::upsert(&tx, dialect, &inserted, &processed.person_ids, &context_map).await?;
 

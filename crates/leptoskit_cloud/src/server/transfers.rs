@@ -332,6 +332,11 @@ impl Moving<'_> {
 
 		project.home_id = Some(project.made_in());
 		project.organization_id = self.into.id;
+		// The previous organisation cannot consent for the new owner.
+		project.collect_analytics = false;
+		project.collect_crashes = false;
+		project.collection_pending = false;
+		project.collection_revision += 1;
 		slug.clone_into(&mut project.slug);
 		project
 			.save(self.tx)

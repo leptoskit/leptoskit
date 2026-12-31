@@ -83,7 +83,8 @@ use sha2::Sha256;
 /// hub says is wrong with an app's push settings (`notification_tenants`).
 /// Format 38 adds the names of the functions in an app's builds, for its
 /// crash reports (`crash_builds`, `crash_names`).
-pub const GENERATION_FORMAT: u32 = 38;
+/// Format 39 adds the Cloud project’s collection choices and usage retention.
+pub const GENERATION_FORMAT: u32 = 39;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

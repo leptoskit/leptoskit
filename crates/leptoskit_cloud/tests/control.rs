@@ -1246,3 +1246,184 @@ async fn discovery_emits_etag_cache_control_and_304() {
 	assert_eq!(stale.status(), 200);
 	assert_eq!(stale.bytes().await.expect("refreshed body"), body);
 }
+
+#[tokio::test]
+async fn collection_requires_confirmation_for_each_new_stream() {
+	use serde_json::json;
+	use support::As;
+
+	let app = support::app().await;
+	let owner = app.sign_in("owner@example.com").await;
+	let who = As::Session(&owner);
+	let org = app.personal(who).await;
+	app.project(who, &org, "notes").await;
+	let read = || {
+		app.call(
+			"project",
+			json!({"organization": org, "project": "notes"}),
+			who,
+		)
+	};
+	let save = |revision: i64, change: serde_json::Value, confirm: Option<&str>| {
+		app.call(
+			"set_project_collection",
+			json!({
+				"organization": org, "project": "notes", "revision": revision,
+				"change": change, "confirm": confirm,
+			}),
+			who,
+		)
+	};
+	assert_eq!(
+		read().await.expect(200).json()["collection"],
+		json!({
+			"analytics": false, "crashes": false, "pending": true, "retention_days": 90, "revision": 0,
+		})
+	);
+
+	save(0, json!({"analytics": true}), None)
+		.await
+		.refused(400, "confirmation_mismatch");
+	save(0, json!({"retention_days": 0}), None)
+		.await
+		.refused(400, "invalid_retention");
+	let only_days = save(0, json!({"retention_days": 7}), None).await;
+	assert_eq!(only_days.expect(200).json()["pending"], true);
+	let crash = save(1, json!({"crashes": true}), Some("notes")).await;
+	assert_eq!(
+		crash.expect(200).json(),
+		json!({
+			"analytics": false, "crashes": true, "pending": false, "retention_days": 7, "revision": 2,
+		})
+	);
+	save(2, json!({"analytics": true}), Some("other"))
+		.await
+		.refused(400, "confirmation_mismatch");
+	save(2, json!({"crashes": false}), None).await.expect(200);
+	save(2, json!({"crashes": true}), Some("notes"))
+		.await
+		.refused(409, "stale_revision");
+	save(3, json!({"retention_days": 30}), None)
+		.await
+		.expect(200);
+	assert_eq!(
+		read().await.expect(200).json()["collection"],
+		json!({
+			"analytics": false, "crashes": false, "pending": false, "retention_days": 30, "revision": 4,
+		})
+	);
+}
+
+#[cfg(feature = "managed-analytics")]
+#[tokio::test]
+async fn the_managed_collector_uses_the_live_projects_decision() {
+	use leptoskit_analytics::service;
+	use leptoskit_rpc::server::Anonymous;
+	use serde_json::json;
+	use support::As;
+
+	let app = support::app().await;
+	let owner = app.sign_in("owner@example.com").await;
+	let who = As::Session(&owner);
+	let org = app.personal(who).await;
+	let project = app.project(who, &org, "notes").await;
+	let id = leptoskit_db::Id::parse(project["project"]["id"].as_str().unwrap()).unwrap();
+	let events = leptoskit_db::testing::sqlite_migrated(service::MIGRATIONS).await;
+	let (routes, _live) = leptoskit_cloud::server::projects::analytics_routes(
+		app.system(),
+		id,
+		events.clone(),
+		None,
+		service::IngestConfig::default(),
+		Anonymous,
+	);
+
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	tokio::spawn(async move {
+		leptoskit_axum::axum::serve(listener, routes).await.unwrap();
+	});
+	let post = |path: &str| {
+		reqwest::Client::new().post(format!(
+			"http://{address}/_leptoskit/services/analytics/{path}"
+		))
+	};
+	let capture =
+		|| post("api/capture").json(&json!({"batch": [{"event":"opened","distinct_id":"guest"}]}));
+	let crash = || {
+		post("v1/crashes").json(&json!({"reports": [{
+			"id":"11111111-1111-1111-1111-111111111111", "session":"22222222-2222-2222-2222-222222222222",
+			"ago":0, "kind":"panic", "error":"panic", "frames":[], "version":"1.0", "platform":"web", "times":1
+		}]}))
+	};
+	assert_eq!(crash().send().await.unwrap().status(), 403);
+	assert_eq!(capture().send().await.unwrap().status(), 403);
+	let save = |revision: i64, analytics: bool, crashes: bool| {
+		app.call(
+			"set_project_collection",
+			json!({"organization":org, "project":"notes", "revision":revision, "confirm":"notes",
+			"change":{"analytics":analytics, "crashes":crashes}}),
+			who,
+		)
+	};
+	save(0, false, true).await.expect(200);
+	let stored = crash()
+		.send()
+		.await
+		.unwrap()
+		.json::<serde_json::Value>()
+		.await
+		.unwrap();
+	assert_eq!(stored["stored"], 1, "{stored}");
+	assert_eq!(capture().send().await.unwrap().status(), 403);
+	assert_eq!(service::managed::usage(&events).await.unwrap(), 0);
+	save(1, true, false).await.expect(200);
+	assert_eq!(crash().send().await.unwrap().status(), 403);
+	assert_eq!(capture().send().await.unwrap().status(), 200);
+	assert_eq!(service::managed::usage(&events).await.unwrap(), 1);
+	save(2, false, false).await.expect(200);
+	assert_eq!(capture().send().await.unwrap().status(), 403);
+	save(3, true, true).await.expect(200);
+	app.call(
+		"create_organization",
+		json!({"slug": "studio", "name": "Studio"}),
+		who,
+	)
+	.await
+	.expect(200);
+	app.call(
+		"transfer_project",
+		json!({"organization": org, "project": "notes", "to": "studio", "confirm": "notes"}),
+		who,
+	)
+	.await
+	.expect(200);
+	assert_eq!(capture().send().await.unwrap().status(), 403);
+	assert_eq!(crash().send().await.unwrap().status(), 403);
+}
+
+#[tokio::test]
+async fn collection_migration_leaves_existing_projects_off() {
+	use leptoskit_cloud::MIGRATIONS;
+	use leptoskit_cloud::tables::Project;
+
+	let before = MIGRATIONS
+		.iter()
+		.position(|migration| migration.name.ends_with("_collection"))
+		.unwrap();
+	let db = leptoskit_db::testing::sqlite_migrated(&MIGRATIONS[..before]).await;
+	let system = db.system("collection migration fixture");
+	system.run_script(
+		"INSERT INTO auth_organizations (id, slug, name, created_at, updated_at)
+		 VALUES (zeroblob(16), 'team', 'Team', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+		 INSERT INTO projects (id, organization_id, slug, name, region, detected_targets, detected_variables, created_at)
+		 VALUES (zeroblob(16), zeroblob(16), 'notes', 'Notes', 'eu-central', '[]', '[]', '2026-01-01T00:00:00.000Z');"
+	).await.unwrap();
+	db.migrate(MIGRATIONS).await.unwrap();
+	let project = Project::query().one(&system).await.unwrap();
+
+	assert!(!project.collection_pending);
+	assert!(!project.collect_analytics);
+	assert!(!project.collect_crashes);
+	assert_eq!(project.analytics_retention_days, 90);
+}

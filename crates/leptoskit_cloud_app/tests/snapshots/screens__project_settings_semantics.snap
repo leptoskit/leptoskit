@@ -1,6 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 903
+assertion_line: 911
 expression: desktop.semantics()
 ---
 link "Skip to the page"
@@ -42,6 +42,19 @@ main
   button "Upload a picture" description="Logo of Storefront"
   text "A PNG, JPEG, WebP or SVG file. It's shown whole, on a square 256 pixels across."
   status "" live=polite atomic
+  region "Crashes and analytics"
+    heading(2) "Crashes and analytics"
+    text "Collection is off until you confirm. Your app still needs each user’s consent."
+    text "Crash reports"
+    text "Free on every plan."
+    switch "Crash reports" [checked=true]
+    text "Usage analytics"
+    text "Events are counted without charge."
+    switch "Usage analytics" [checked=true]
+    text "Keep usage events for (days)"
+    textbox "Keep usage events for (days)" [required=true]
+    text "Shortening retention deletes older events at the next cleanup."
+    button "Confirm and start collection"
   region "People on Storefront"
     heading(2) "People"
     text "Give someone a role on Storefront alone. It adds to what they are in Acme: the stronger of the two counts."

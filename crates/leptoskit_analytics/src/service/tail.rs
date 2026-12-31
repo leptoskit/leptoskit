@@ -66,6 +66,15 @@ struct Ring {
 
 #[cfg(feature = "service")]
 impl Tail {
+	/// Drop the live cache when durable history expires. Keep sequence numbers.
+	pub(super) fn clear(&self) {
+		self.events
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.events
+			.clear();
+	}
+
 	/// An empty ring.
 	#[must_use]
 	pub fn new() -> Self {

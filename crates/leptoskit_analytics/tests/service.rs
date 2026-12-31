@@ -892,3 +892,117 @@ async fn typed_events_are_named_from_the_catalogue_and_checked_against_it() {
 		]
 	);
 }
+
+#[tokio::test]
+async fn managed_collection_gates_every_ingress_and_meters_only_inserted_events() {
+	use std::num::NonZeroU16;
+	use std::sync::Arc;
+
+	use service::managed;
+
+	let db = leptoskit_db::testing::sqlite_migrated(service::MIGRATIONS).await;
+	let flags = Arc::new(AtomicU8::new(0));
+	let current = flags.clone();
+	let days = NonZeroU16::new(7).unwrap();
+	let (router, _live) = managed::routes(
+		db.clone(),
+		None,
+		IngestConfig::default(),
+		ServiceCallers::new(Anonymous).caller(TOKEN, rpc::server::APP_CALLER),
+		move || {
+			let flags = current.load(Ordering::Relaxed);
+			async move {
+				if flags == 4 {
+					return Err(rpc::Error::server("policy offline"));
+				}
+
+				Ok(managed::Policy {
+					analytics: flags & 1 != 0,
+					crashes: flags & 2 != 0,
+					retention_days: days,
+				})
+			}
+		},
+	);
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	tokio::spawn(async move {
+		leptoskit_axum::axum::serve(listener, router).await.unwrap();
+	});
+
+	let service = Service {
+		address,
+		db: db.clone(),
+	};
+	let post = |path: &str| reqwest::Client::new().post(format!("http://{address}{PREFIX}/{path}"));
+	let capture =
+		|| post("api/capture").json(&json!({"batch": [{"event":"visit","distinct_id":"guest"}]}));
+	for path in [
+		"v1/crashes",
+		"v1/crashes/names",
+		"v1/batch",
+		"otlp/v1/metrics",
+	] {
+		assert_eq!(post(path).send().await.unwrap().status(), 403, "{path}");
+	}
+	assert_eq!(capture().send().await.unwrap().status(), 403);
+	flags.store(2, Ordering::Relaxed);
+	assert_eq!(
+		post("v1/crashes")
+			.json(&json!({"reports":[]}))
+			.send()
+			.await
+			.unwrap()
+			.status(),
+		200
+	);
+	assert_eq!(capture().send().await.unwrap().status(), 403);
+	assert_eq!(managed::usage(&db).await.unwrap(), 0);
+
+	flags.store(1, Ordering::Relaxed);
+	assert_eq!(post("v1/crashes").send().await.unwrap().status(), 403);
+	let now = now_millis();
+	let batch = wire::encode(&Batch {
+		sent_at: now,
+		contexts: vec![context()],
+		entries: vec![event("$pageview", now)],
+	});
+
+	for _ in 0..2 {
+		assert_eq!(send(&service, batch.clone(), None, None).await.0, 200);
+	}
+
+	assert_eq!(managed::usage(&db).await.unwrap(), 1);
+	assert_eq!(capture().send().await.unwrap().status(), 200);
+	flags.store(4, Ordering::Relaxed);
+	assert_eq!(send(&service, batch, None, None).await.0, 503);
+	assert!(!capture().send().await.unwrap().status().is_success());
+	flags.store(0, Ordering::Relaxed);
+	assert_eq!(capture().send().await.unwrap().status(), 403);
+	assert_eq!(managed::usage(&db).await.unwrap(), 2);
+
+	let now = leptoskit_db::now();
+	assert_eq!(
+		managed::prune(&db, now + chrono::TimeDelta::days(6), days)
+			.await
+			.unwrap(),
+		0
+	);
+	assert_eq!(
+		managed::prune(&db, now + chrono::TimeDelta::days(7), days)
+			.await
+			.unwrap(),
+		2
+	);
+
+	for table in ["events", "contexts", "sessions"] {
+		assert!(
+			rows(&db, &format!("SELECT * FROM {table}"))
+				.await
+				.is_empty(),
+			"{table}"
+		);
+	}
+
+	assert_eq!(managed::usage(&db).await.unwrap(), 2);
+}

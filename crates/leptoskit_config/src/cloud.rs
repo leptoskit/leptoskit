@@ -76,12 +76,42 @@ pub const DEFAULT_CLOUD_URL: &str = "https://cloud.leptoskit.dev";
 /// it or not.
 pub const PRODUCTION: &str = "production";
 
+/// Collection preferences for the managed service. Omitted keys leave the
+/// project's settings alone. Applying the file never confirms activation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct CloudAnalytics {
+	/// Accept usage events after the owner confirms.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub enabled: Option<bool>,
+	/// Days to keep usage events from receipt. Defaults to 90 on Cloud.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub retention_days: Option<std::num::NonZeroU16>,
+}
+
+/// Crash reporting on the managed service, independent of usage analytics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct CloudCrashes {
+	/// Accept crash reports after the owner confirms.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub enabled: Option<bool>,
+}
+
 /// `LeptosKit` Cloud: where the app runs and how big. `lk deploy` deploys to
 /// the cloud while `project` is set.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct CloudConfig {
+	/// Usage events on the managed service.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub analytics: Option<CloudAnalytics>,
+	/// Crash reports on the managed service.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub crashes: Option<CloudCrashes>,
 	/// The project's slug in the cloud, such as `notes`. `lk cloud launch`
 	/// writes it.
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -1462,4 +1492,21 @@ fn check_url(written: &str) -> Result<(), CloudError> {
 	}
 
 	Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn collection_settings_do_not_imply_activation() {
+	let cloud: CloudConfig =
+		toml::from_str("[analytics]\nretention_days = 30\n[crashes]\nenabled = false").unwrap();
+	assert_eq!(cloud.analytics.unwrap().retention_days.unwrap().get(), 30);
+	assert_eq!(cloud.analytics.unwrap().enabled, None);
+	assert_eq!(cloud.crashes.unwrap().enabled, Some(false));
+
+	for value in ["0", "-1", "65536"] {
+		assert!(
+			toml::from_str::<CloudConfig>(&format!("[analytics]\nretention_days = {value}"))
+				.is_err()
+		);
+	}
 }

@@ -4910,3 +4910,18 @@ fn the_command_line_s_own_failures_name_the_cloud_typed() {
 		]
 	);
 }
+
+#[test]
+fn collection_applies_only_explicit_preferences() {
+	let change = |toml: &str| collection_change(&toml::from_str(toml).unwrap());
+	assert!(change("").is_err());
+	let days = change("[analytics]\nretention_days = 7").unwrap();
+	assert_eq!(days.retention_days, Some(7));
+	assert_eq!(days.analytics, None);
+	assert_eq!(days.crashes, None);
+
+	let choices = change("[analytics]\nenabled = false\n[crashes]\nenabled = true").unwrap();
+	assert_eq!(choices.analytics, Some(false));
+	assert_eq!(choices.crashes, Some(true));
+	assert_eq!(choices.retention_days, None);
+}

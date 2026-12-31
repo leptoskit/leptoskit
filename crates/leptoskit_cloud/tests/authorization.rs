@@ -788,6 +788,10 @@ impl Fixture {
 			"remove_member" => {
 				json!({ "organization": organization, "account": self.extra_account })
 			}
+			"set_project_collection" => json!({
+				"organization": organization, "project": "web", "revision": 0,
+				"change": { "analytics": false, "crashes": false },
+			}),
 			// Whoever may take it back may give it, and gave it just before.
 			"set_project_access" => {
 				json!({

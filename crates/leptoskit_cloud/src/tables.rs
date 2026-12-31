@@ -151,6 +151,17 @@ pub struct Project {
 	/// a logo clears it.
 	#[db(default = false)]
 	pub picture_removed: bool,
+	/// Show both choices on until the owner decides. Never grants collection.
+	#[db(default = false)]
+	pub collection_pending: bool,
+	#[db(default = false)]
+	pub collect_analytics: bool,
+	#[db(default = false)]
+	pub collect_crashes: bool,
+	#[db(default = 90)]
+	pub analytics_retention_days: i32,
+	#[db(default = 0)]
+	pub collection_revision: i64,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }

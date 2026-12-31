@@ -40,6 +40,7 @@ pub use super::ingest::Ingest;
 pub use super::ingest::IngestConfig;
 pub use super::ingest::IngestError;
 pub use super::limits::Rate;
+use super::managed;
 use super::otlp;
 pub use super::persons::PersonProfiles;
 pub use super::tables::MIGRATIONS;
@@ -80,6 +81,10 @@ pub async fn capture(
 	#[serde(default)] sent_at: Option<String>,
 	batch: Vec<JsonEvent>,
 ) -> rpc::Result<CaptureResult> {
+	if let Some(policy) = cx.get::<managed::Source>() {
+		policy.analytics().await?;
+	}
+
 	let Some(ingest) = cx.get::<Ingest>() else {
 		return Err(rpc::Error::server("the analytics service isn't ingesting"));
 	};
@@ -120,6 +125,10 @@ pub async fn register_events(
 		));
 	}
 
+	if let Some(policy) = cx.get::<managed::Source>() {
+		policy.analytics().await?;
+	}
+
 	let Some(catalogue) = cx.get::<Catalogue>() else {
 		return Err(rpc::Error::server(
 			"the analytics service has no event catalogue",
@@ -134,6 +143,7 @@ pub async fn register_events(
 /// Identifies callers with `inner`, and gives every request the ingest
 /// queue, which the `capture` operation reads, and the event catalogue.
 struct WithIngest<I> {
+	policy: Option<managed::Source>,
 	inner: I,
 	ingest: Ingest,
 	catalogue: Catalogue,
@@ -164,6 +174,10 @@ impl<I: Identify> Identify for WithIngest<I> {
 
 impl<I> WithIngest<I> {
 	fn with_ingest(&self, mut identity: Identity) -> Identity {
+		if let Some(policy) = &self.policy {
+			identity.context = identity.context.with(policy.clone());
+		}
+
 		identity.context = identity
 			.context
 			.with(self.ingest.clone())
@@ -201,10 +215,26 @@ pub fn routes_with(
 	config: IngestConfig,
 	callers: impl Identify,
 ) -> (Router, rpc::server::Live) {
-	let ingest = Ingest::start(db.clone(), config);
+	build(db, origin, config, callers, None)
+}
+
+pub(super) fn build(
+	db: Db,
+	origin: Option<&str>,
+	config: IngestConfig,
+	callers: impl Identify,
+	policy: Option<managed::Source>,
+) -> (Router, rpc::server::Live) {
+	let ingest = Ingest::start_writer(db.clone(), config, policy.is_some());
+
+	if let Some(policy) = &policy {
+		policy.start_cleanup(db.clone(), Arc::downgrade(&ingest.tail()));
+	}
+
 	let crashes = Crashes::start(db.clone(), config.crashes);
 	let catalogue = Catalogue::new(db.clone());
 	let with_ingest = Arc::new(WithIngest {
+		policy: policy.clone(),
 		inner: callers,
 		ingest: ingest.clone(),
 		catalogue: catalogue.clone(),
@@ -230,6 +260,14 @@ pub fn routes_with(
 			db,
 			catalogue,
 		});
+
+	let (batch, crashes) = match policy {
+		Some(policy) => (
+			policy.guard(batch, |p| p.analytics),
+			policy.guard(crashes, |p| p.crashes),
+		),
+		None => (batch, crashes),
+	};
 
 	let router = Router::new().nest(
 		&rpc::service_prefix(SERVICE),

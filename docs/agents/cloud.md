@@ -342,6 +342,12 @@ max = 2
 - **Alongside `[infra]`.** `[cloud]` and a managed `[infra]` can coexist: `lk deploy` uses the cloud when `[cloud].project` is set, and `lk infra …` keeps addressing the app's own infrastructure. `[cloud]` together with `infra.control_url` is an error, because both would claim `lk deploy`.
 - Spend limits, secrets and billing never live in the repository.
 
+### Managed crash reporting and analytics
+
+The control plane persists the owner's decision on the project. The `managed-analytics` feature exposes `leptoskit_cloud::server::projects::analytics_routes` for a shared host. It takes the control database, a trusted project ID, that project's own migrated analytics database, and its own caller verifier. A missing project or failed lookup blocks collection. Self-hosted `service::routes` and `routes_with` keep their existing behaviour.
+
+A shared host still needs to provision and isolate databases, verify the tenant binding before dispatch, run each project's router and live socket, and retire storage when a project is removed. Keep the cleanup task running for idle and disabled projects. This repository's Cloud console does not mount a public collection endpoint. Never point multiple projects at one analytics database. Start with a fresh database because the managed writer keeps identities and groups only in expiring events, without persistent profiles. The hourly sweep removes expired events by receipt time, affected visits and unused contexts. The catalogue keeps event names and aggregate volumes. `service::managed::usage` reads those cumulative counters for one project, including events since expired. No usage is exported to billing.
+
 ## 6. Operations
 
 Operations are declared in `leptoskit_cloud` with `#[rpc::query]`, `#[rpc::mutation]` and `#[rpc::action]`. Each one authorises on the server from the caller's identity and membership, and never trusts an organisation or project named in its arguments without checking.
