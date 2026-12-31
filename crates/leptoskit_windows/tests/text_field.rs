@@ -139,8 +139,16 @@ fn sign_in(invalid: bool) -> Element {
 	let mut form = View()
 		.id("form")
 		.class("w-56 h-20")
-		.child(TextInput().class("absolute left-0 top-0 w-56 h-8"))
-		.child(PasswordInput().class("absolute left-0 top-10 w-56 h-8"))
+		.child(
+			TextInput()
+				.aria_label("Email")
+				.class("absolute left-0 top-0 w-56 h-8"),
+		)
+		.child(
+			PasswordInput()
+				.aria_label("Password")
+				.class("absolute left-0 top-10 w-56 h-8"),
+		)
 		.child(Button("Sign in").class(if invalid {
 			"absolute left-0 top-32 w-32 h-8"
 		} else {
