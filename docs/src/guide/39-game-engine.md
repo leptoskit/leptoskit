@@ -1017,12 +1017,11 @@ let person = Asset::from_slice(&bytes)?.with_surface_normals(["Skirt", "Shawl"])
 
 It works on every platform. The names are those of the parts in the file, and one that is not there is an error. The shapes of these parts need no normals in the file, and any they have are not read.
 
-Ask for it for clothes. A body that bends at its joints looks nearly the same without, and what is not named costs nothing. Each level of detail is a model of its own, so choose for each:
+Ask for it for clothes. A body that bends at its joints looks nearly the same without, and what is not named costs nothing.
 
-- With up to four shapes at work at once, name the clothes in every level. The light then changes less from one level to the next than if none of them were named.
-- With more, name them in the first two levels only. Every shape at work adds to the cost, and from 6 metres on, a fold is a few pixels wide. The light on it changes a little more when the third level comes, by about a quarter.
+Each level of detail is a model of its own. Name the clothes in the first three, which are drawn up to about 20 metres away. Where one level follows its folds and the next does not, the light jumps as they change. On plain grey cloth 6 metres away, the change from the second level to the third moved the light by 5.5 of 255 with both named, by 6.2 with neither, and by 7.8 with only the second. From 20 metres on, a fold is a pixel or two wide, and the coarsest level can do without.
 
-For twenty people between 1.5 and 25 metres away, either takes less than 0.15 ms of a frame at 1080p on a Mac mini with an M4.
+It takes the GPU a little time for every vertex and every shape at work. Plan on at most 0.15 ms of a frame for the people a scene really has. Seven of them 2 to 7 metres away, with ten shapes at work on each, take 0.05 ms at 1080p on a Mac mini with an M4. Twenty, 1.5 to 25 metres away, are the worst case, at up to 0.18 ms.
 
 Two things help with faces that were recorded from an actor, which have a little of nearly every shape:
 
