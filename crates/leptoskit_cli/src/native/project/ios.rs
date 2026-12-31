@@ -6,10 +6,12 @@ use super::app_extension::ROOT_GROUP;
 use super::app_extension::id;
 use super::app_extension::project;
 use super::*;
+use crate::native::signing::IosStyle;
 pub(super) fn generate(
 	root: &Path,
 	config: &leptoskit_config::LeptoskitConfig,
 	registry: &Registry,
+	signing: Option<&IosSigning>,
 ) -> Result<()> {
 	let dir = root.join(".leptoskit/ios");
 	// Cargo registry directories have version suffixes. Give Swift packages
@@ -153,6 +155,7 @@ pub(super) fn generate(
 		&background_modes(registry, config),
 		&bg_task_identifiers(registry),
 		entitlements.as_deref(),
+		signing,
 	)?;
 	targets(&mut objects, &products, &package_refs, &extras)?;
 	write(
@@ -455,6 +458,28 @@ pub(in crate::native) fn linked_frameworks(registry: &Registry) -> Result<String
 	))
 }
 
+/// The app target's signing settings. A release signed by hand names its
+/// identity and profile here, on the one target that takes them, and not on
+/// `xcodebuild`'s command line, which would hand them to every Swift package.
+fn code_signing(signing: Option<&IosSigning>) -> Result<String> {
+	let Some(IosSigning {
+		team,
+		style: IosStyle::Manual { identity, profile },
+		..
+	}) = signing
+	else {
+		return Ok("CODE_SIGN_STYLE = Automatic;".to_owned());
+	};
+
+	Ok(format!(
+		"CODE_SIGN_STYLE = Manual; DEVELOPMENT_TEAM = {}; CODE_SIGN_IDENTITY = {}; \
+		 PROVISIONING_PROFILE_SPECIFIER = {};",
+		quote_text(team)?,
+		quote_text(identity)?,
+		quote_text(profile)?
+	))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ios_configurations(
 	objects: &mut String,
@@ -467,6 +492,7 @@ fn ios_configurations(
 	background_modes: &[String],
 	bg_task_identifiers: &[String],
 	entitlements: Option<&Path>,
+	signing: Option<&IosSigning>,
 ) -> Result<()> {
 	let info = versioned_info_plist(
 		root,
@@ -507,13 +533,14 @@ fn ios_configurations(
 		} else {
 			""
 		};
+		let code_signing = code_signing(signing.filter(|_| name == "Release"))?;
 
 		writeln!(
 			objects,
 			"{} = {{isa = XCBuildConfiguration; name = {name}; buildSettings = {{ PRODUCT_NAME = \
 			 App; PRODUCT_BUNDLE_IDENTIFIER = {}; INFOPLIST_FILE = {}; SWIFT_VERSION = 6.0; \
 			 TARGETED_DEVICE_FAMILY = \"1,2\"; SUPPORTED_PLATFORMS = \"iphoneos \
-			 iphonesimulator\"; CODE_SIGN_STYLE = Automatic; LIBRARY_SEARCH_PATHS = \
+			 iphonesimulator\"; {code_signing} LIBRARY_SEARCH_PATHS = \
 			 (\"$(inherited)\",{}); SWIFT_INCLUDE_PATHS = {}; OTHER_SWIFT_FLAGS = \
 			 (\"$(inherited)\",\"-I\",{}); LD_RUNPATH_SEARCH_PATHS = \
 			 (\"$(inherited)\",\"@executable_path/Frameworks\"); MARKETING_VERSION = {version}; \
@@ -1298,7 +1325,7 @@ mod tests {
 		let root = temporary.path();
 		let mut registry = pods_registry(root);
 		let project = |registry: &Registry| {
-			super::generate(root, &pods_config(), registry).unwrap();
+			super::generate(root, &pods_config(), registry, None).unwrap();
 			std::fs::read_to_string(root.join(".leptoskit/ios/Host.xcodeproj/project.pbxproj"))
 				.unwrap()
 		};
@@ -1341,7 +1368,7 @@ mod tests {
 			..leptoskit_config::LaunchScreen::default()
 		});
 
-		super::generate(root, &config, &registry).unwrap();
+		super::generate(root, &config, &registry, None).unwrap();
 		let project =
 			std::fs::read_to_string(root.join(".leptoskit/ios/Host.xcodeproj/project.pbxproj"))
 				.unwrap();
@@ -1400,7 +1427,7 @@ mod tests {
 
 		// A launch screen that's gone takes its sets with it.
 		config.app.launch_screen = None;
-		super::generate(root, &config, &registry).unwrap();
+		super::generate(root, &config, &registry, None).unwrap();
 		assert!(
 			!root
 				.join(".leptoskit/ios/Assets.xcassets/LaunchBackground.colorset")
@@ -1417,7 +1444,7 @@ mod tests {
 			.unwrap();
 		let root = temporary.path();
 		let mut registry = pods_registry(root);
-		super::generate(root, &pods_config(), &registry).unwrap();
+		super::generate(root, &pods_config(), &registry, None).unwrap();
 
 		let podfile = std::fs::read_to_string(root.join(".leptoskit/ios/Podfile")).unwrap();
 		assert!(podfile.contains("pod 'FirebaseCore', '~> 12.0'"));
@@ -1435,7 +1462,7 @@ mod tests {
 		// the next build takes the plain project path again.
 		std::fs::create_dir_all(root.join(".leptoskit/ios/Host.xcworkspace")).unwrap();
 		registry.plugins[0].apple_pods.clear();
-		super::generate(root, &pods_config(), &registry).unwrap();
+		super::generate(root, &pods_config(), &registry, None).unwrap();
 		assert!(!root.join(".leptoskit/ios/Podfile").exists());
 		assert!(!root.join(".leptoskit/ios/Host.xcworkspace").exists());
 	}
@@ -1563,7 +1590,7 @@ mod tests {
 				.join("..")
 				.join(package);
 			plugin.package_name = package.into();
-			super::generate(root, &pods_config(), &registry(vec![plugin])).unwrap();
+			super::generate(root, &pods_config(), &registry(vec![plugin]), None).unwrap();
 
 			// Build the plugin package (and, through it, the bridge) for the
 			// simulator: the module the conditional import names. Its target,
@@ -1597,7 +1624,7 @@ mod tests {
 
 		// Without the plugins: the same `App.swift`, the modules absent from
 		// the search path, and a registrant that registers nothing.
-		super::generate(root, &pods_config(), &registry(Vec::new())).unwrap();
+		super::generate(root, &pods_config(), &registry(Vec::new()), None).unwrap();
 		let bridge_build = root.join("bridge-build");
 		swift(&[
 			"build".into(),

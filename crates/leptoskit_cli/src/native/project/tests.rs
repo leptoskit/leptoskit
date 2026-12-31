@@ -10,6 +10,9 @@ mod orientation_tests {
 mod platform_tests {
 	include!("platform_tests.rs");
 }
+mod signing_tests {
+	include!("signing_tests.rs");
+}
 use leptoskit_config::MissingPlugins;
 
 use super::*;
@@ -345,6 +348,7 @@ fn ios_passes_presentation_context_only_to_plugins_that_request_it() {
 		&root,
 		&leptoskit_config::LeptoskitConfig::default(),
 		&registry,
+		None,
 	)
 	.unwrap();
 	let source =
@@ -394,6 +398,7 @@ fn the_camera_plugin_registers_without_a_presentation_context() {
 		&root,
 		&leptoskit_config::LeptoskitConfig::default(),
 		&registry,
+		None,
 	)
 	.unwrap();
 	let source =
@@ -1065,7 +1070,7 @@ fn ios_signs_with_selected_plugin_entitlements_and_drops_them_when_deselected() 
 		scene3d: false,
 	};
 	let config = leptoskit_config::LeptoskitConfig::default();
-	ios::generate(&root, &config, &registry).unwrap();
+	ios::generate(&root, &config, &registry, None).unwrap();
 	let path = root.join(".leptoskit/ios/App.entitlements");
 	let entitlements = plist::Value::from_file(&path).unwrap();
 	assert_eq!(
@@ -1090,7 +1095,7 @@ fn ios_signs_with_selected_plugin_entitlements_and_drops_them_when_deselected() 
 	);
 
 	registry.plugins.clear();
-	ios::generate(&root, &config, &registry).unwrap();
+	ios::generate(&root, &config, &registry, None).unwrap();
 	assert!(!path.exists());
 	assert!(
 		!std::fs::read_to_string(&project)
@@ -1141,7 +1146,7 @@ fn the_aps_environment_entitlement_is_a_string_that_comes_and_goes_with_the_sett
 			missing: Vec::new(),
 			scene3d: false,
 		};
-		ios::generate(&root, config, &registry).unwrap();
+		ios::generate(&root, config, &registry, None).unwrap();
 	};
 
 	// A local-notifications app without the setting: no entitlements file at

@@ -32,6 +32,8 @@ Every push to `main` (and manual `workflow_dispatch`) also runs two cross-platfo
   - **Android (`android-clippy`, `android-probe`, `android-codepush` on `ubuntu-latest`)**: `clippy.sh aarch64-linux-android`, [`setup/scripts/android_probe_run.sh`](../../setup/scripts/android_probe_run.sh) (`x86_64-linux-android`), and [`mobile_codepush`](../../crates/leptoskit_cli/examples/mobile_codepush.rs) (`--android-target android-x86_64`).
 - `native-ui.yml`: real OS dialogs and pixel conformance on the iOS simulator, Android emulator, Windows, and an isolated Linux GTK 4 desktop. The iOS and Android jobs have independent change triggers.
 
+Pull requests that change how an iPhone release is signed also run `ios-signing.yml` on a Mac. It archives a tiny app that has a Swift package with resources, signed by hand with made-up values, and checks that only the app's target gives a signing error. Then it archives the app ad hoc, to check that the package still builds. It uses no secrets and never runs on `main`.
+
 Pull requests that touch verification, RPC/wire, reactive/query, or the rendering stack (`Cargo.lock`, `benchmarks/`, and affected `crates/leptoskit_*` crates) run `performance.yml`. It measures base and head side by side on one runner in alternating rounds across two speed lanes:
 
 | Job                                           | What it measures                                                                                                                             |
