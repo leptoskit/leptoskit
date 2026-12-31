@@ -117,7 +117,7 @@ jobs:
           disable-animations: true
           script: |
             bash setup/scripts/android_settle.sh emulator-5554
-            cd "$RUNNER_TEMP/mobile-app/android" && ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.leptoskit.plugins.notifications.NotificationsPluginTest
+            cd "$RUNNER_TEMP/mobile-app/android" && ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.leptoskit.plugins.notifications.NotificationsPluginTest,dev.leptoskit.plugins.notifications.WebPushTest
 
       - name: retain the Android test reports
         if: always()

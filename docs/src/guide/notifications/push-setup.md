@@ -259,6 +259,69 @@ What differs under the hood: Firebase answers with a registration token — prin
 
 A device at Google Play services' mercy is a real constraint worth knowing: delivery needs Play services on the device. While your app is in the **foreground**, Firebase hands an arriving push to the app instead of showing it. The generated messaging service passes it to the notifications plugin, which posts it in the tray itself — title, body, the channel the send named or your default one, with a repeat of the same notification replacing the first — and tells your code it arrived. The image, color, and sound a send asked for are not applied to a push shown this way. What a push does while the app is **closed** is Google's work: the message's notification block shows the title and body in the system tray, collapsed by the notification's id, and your durable inbox row is already in the service. A tap on either opens the app and reaches your code through the [receiver](receiving.md#know-what-was-tapped-and-what-arrived). And as everywhere: acceptance at the provider is only ever proven by a real device with real credentials, which this setup doesn't exercise.
 
+### Android without a Firebase project
+
+An app can get pushes on Android with no Firebase project, no `google-services.json`, and no Firebase library. Google Play services gives out Web Push addresses, as it does to Chrome, and the notifications plugin can ask it for one. The plugin then wakes for a push while your app is closed, decrypts it, shows it, and opens your app with the link when it's tapped.
+
+Know the limits before you choose this:
+
+- **The phone needs Google Play services.** Phones without it, such as recent Huawei phones and Amazon tablets, get no pushes this way. They get none through Firebase either.
+- **Google documents this for browsers only.** It works for apps today, but Google hasn't promised that it will keep working. LeptosKit checks it against the real service every week.
+- **Delivery isn't guaranteed.** A push can come late or never: the phone is off, its battery saver holds it back, or the person force-stopped the app in Android's settings.
+
+So keep the [inbox](inbox.md) as the place where every notification can be found, and tell people when their phone can't get pushes. The codes below say when that is.
+
+`push = true` and `native::enroll` still use Firebase and don't set this up for you yet. For now, declare it yourself in `android/app/src/main/AndroidManifest.xml`, and don't set `push = true`:
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
+    <queries>
+        <package android:name="com.google.android.gms" />
+    </queries>
+    <application>
+        <!-- Only Google Play services holds the permission to send to it. -->
+        <receiver
+            android:name="dev.leptoskit.plugins.notifications.WebPushReceiver"
+            android:exported="true"
+            android:permission="com.google.android.c2dm.permission.SEND">
+            <intent-filter>
+                <action android:name="com.google.android.c2dm.intent.RECEIVE" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
+```
+
+Then ask for an address with your server's VAPID public key, the same one a browser takes:
+
+```rust
+use leptoskit_plugin_notifications::RemoteState;
+use leptoskit_plugin_notifications::WebRegistration;
+use leptoskit_plugin_notifications::guest::Notifications;
+use leptoskit_plugin_notifications::remote_failure;
+
+let request = WebRegistration::new(VAPID_PUBLIC_KEY, false)?;
+
+match Notifications::new()?.register_web_push(&request).await?.state() {
+	RemoteState::WebPush(address) => save(address.endpoint(), address.p256dh(), address.auth()),
+	RemoteState::Failed(code) if code == remote_failure::PLAY_SERVICES_MISSING => {
+		explain("This phone can't get notifications. You'll find them in your inbox.")
+	}
+	_ => try_again_later(),
+}
+```
+
+Asking again answers the same address. When your server learns that an address is dead, ask with `true` for a new one: the plugin makes it under a new random name and gives the old one up. A new address can be refused for its first minute, so a server should try again before it calls one dead.
+
+| Code                    | Meaning                                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------------------- |
+| `web-key-needed`        | your app asked without a key, has no Firebase project, and can get pushes this way: send a key |
+| `play-services-missing` | this phone has no Google Play services, so it can't get pushes. Asking again won't help        |
+| `play-services-refused` | Google Play services said no. The phone is often offline or has only just started: ask later   |
+
+The image a send asks for isn't shown on this route. Its channel, colour, and icon are.
+
 ## Enroll a macOS device
 
 On a Mac the enrollment is the same `native` module as iOS and Android — the same `enroll`, `reconcile`, and `disable` calls, the same error shapes — and the OS's answer is an **APNs device token** again, lower-case hex of whatever length the OS chooses. The opt-in is the iOS-style entitlement switch, under the macOS table:
