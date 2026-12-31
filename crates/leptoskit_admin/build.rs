@@ -9,19 +9,24 @@
 //! reads a client from `--client-dir` as before. `LEPTOSKIT_ADMIN_CLIENT`
 //! names another build's output directory to embed instead.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 
+#[path = "src/client/files.rs"]
+mod files;
+
 const VARIABLE: &str = "LEPTOSKIT_ADMIN_CLIENT";
 const DIRECTORY: &str = "client";
 
-/// The files a build of the client always has.
-const REQUIRED: [&str; 2] = ["leptoskit_admin_pages.js", "leptoskit_admin_pages_bg.wasm"];
+/// A client for the unit tests, built in the way a real one is.
+const FIXTURE: &str = "tests/fixtures/client";
 
 fn main() {
 	println!("cargo::rerun-if-env-changed={VARIABLE}");
 	println!("cargo::rerun-if-changed={DIRECTORY}");
+	println!("cargo::rerun-if-changed={FIXTURE}");
 
 	let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo"));
 	let root = std::env::var_os(VARIABLE)
@@ -33,53 +38,45 @@ fn main() {
 	}
 
 	let root = root.unwrap_or_else(|| manifest.join(DIRECTORY));
-	let files = files(&root.join("pkg"));
-	let mut generated = String::from(
+	let generated = format!(
 		"/// The pages' client, built in when the crate was: each file's name and \
-		 bytes.\npub(crate) static EMBEDDED: &[(&str, &[u8])] = &[\n",
+		 bytes.\npub(crate) static EMBEDDED: &[(&str, &[u8])] = {};\n\n/// The tests' client, \
+		 built in the same way.\n#[cfg(test)]\nstatic FIXTURE: &[(&str, &[u8])] = {};\n",
+		embed(&root.join("pkg")),
+		embed(&manifest.join(FIXTURE).join("pkg")),
 	);
-
-	for path in &files {
-		let name = path
-			.file_name()
-			.and_then(|name| name.to_str())
-			.expect("a client file's name is text");
-		writeln!(
-			generated,
-			"\t({name:?}, include_bytes!({:?})),",
-			path.display().to_string()
-		)
-		.expect("writing to a string");
-	}
-
-	generated.push_str("];\n");
 	let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("set by cargo"));
 	std::fs::write(out.join("embedded_client.rs"), generated).expect("write the embedded client");
 }
 
-/// The client's files in `pkg`, sorted, or none when there is no `pkg`.
-/// A `pkg` without the client's two files is an error, so a broken copy is
+/// The client in `pkg` as a Rust array, which is empty when there is no
+/// `pkg`. A `pkg` that isn't a whole client is an error, so a broken copy is
 /// never built in as if it were the client.
-fn files(pkg: &Path) -> Vec<PathBuf> {
-	let Ok(entries) = std::fs::read_dir(pkg) else {
-		return Vec::new();
-	};
-	let mut files: Vec<PathBuf> = entries
-		.map(|entry| entry.expect("list the client's files").path())
-		.filter(|path| path.is_file())
-		.collect();
-	files.sort();
+fn embed(pkg: &Path) -> String {
+	let mut array = String::from("&[\n");
 
-	for required in REQUIRED {
-		assert!(
-			files
-				.iter()
-				.any(|path| path.file_name().is_some_and(|name| name == required)),
-			"{} has no {required}, so it isn't a build of the admin's pages; build them with \
-			 `leptoskit build --release --platform web` in crates/leptoskit_admin_pages",
-			pkg.display()
-		);
+	if pkg.is_dir() {
+		let paths = files::list(pkg).unwrap_or_else(|error| panic!("{error}"));
+		let contents: BTreeMap<_, _> = paths
+			.iter()
+			.map(|(name, path)| {
+				let bytes = std::fs::read(path)
+					.unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
+				(name.clone(), bytes)
+			})
+			.collect();
+		files::check(&contents).unwrap_or_else(|error| panic!("{} {error}", pkg.display()));
+
+		for (name, path) in &paths {
+			writeln!(
+				array,
+				"\t({name:?}, include_bytes!({:?})),",
+				path.display().to_string()
+			)
+			.expect("writing to a string");
+		}
 	}
 
-	files
+	array.push(']');
+	array
 }

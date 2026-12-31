@@ -7,8 +7,11 @@
 //!
 //! The directory is a build's `--out` directory: the client sits in its
 //! `pkg/`, and its files are named after the client library,
-//! `leptoskit_admin_pages`. Without one, the admin's pages render and stay
-//! as the server drew them.
+//! `leptoskit_admin_pages`. JavaScript that came with a Rust crate is under
+//! `pkg/snippets/`, which the client imports before anything else. Without a
+//! client, the admin's pages render and stay as the server drew them.
+
+mod files;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -39,9 +42,6 @@ pub(crate) const PKG_DIR: &str = "pkg";
 /// The most one client file may weigh. The whole client is a few hundred
 /// kilobytes; anything near this is not the client.
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
-
-/// The most files the client directory may hold.
-const MAX_FILES: usize = 64;
 
 include!(concat!(env!("OUT_DIR"), "/embedded_client.rs"));
 
@@ -86,12 +86,12 @@ impl Client {
 	///
 	/// When the directory is missing or holds something other than the
 	/// client: no `leptoskit_admin_pages.js` or
-	/// `leptoskit_admin_pages_bg.wasm`, a file that is not a regular file,
-	/// or more or larger files than a client has.
+	/// `leptoskit_admin_pages_bg.wasm`, no file that its JavaScript imports,
+	/// a link, or more or larger files than a client has.
 	pub(crate) fn load(site_root: &Path) -> Result<Self, AdminError> {
 		let dir = site_root.join(PKG_DIR);
-		let entries = std::fs::read_dir(&dir).map_err(|error| {
-			AdminError::Config(format!(
+		std::fs::read_dir(&dir).map_err(|error| {
+			failed(format!(
 				"the pages' client is not at {}: build it with `leptoskit build --release \
 				 --platform web` in crates/leptoskit_admin_pages and point `client_dir` at its \
 				 output ({error})",
@@ -100,33 +100,13 @@ impl Client {
 		})?;
 		let mut raw = BTreeMap::<String, axum::body::Bytes>::new();
 
-		for entry in entries {
-			let entry =
-				entry.map_err(|error| failed(format!("listing {}: {error}", dir.display())))?;
-			let path = entry.path();
-			let metadata = std::fs::symlink_metadata(&path)
-				.map_err(|error| failed(format!("inspecting {}: {error}", path.display())))?;
-			ensure(metadata.is_file(), || {
-				format!(
-					"{} is not a regular file; the client directory holds only the built client",
-					path.display()
-				)
-			})?;
+		for (name, path) in files::list(&dir).map_err(failed)? {
+			let reading = |error| failed(format!("reading {}: {error}", path.display()));
+			let metadata = std::fs::metadata(&path).map_err(reading)?;
 			ensure(metadata.len() <= MAX_FILE_BYTES, || {
 				format!("{} is larger than a client file can be", path.display())
 			})?;
-			let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-				return Err(failed(format!(
-					"{} has a name that is not text",
-					path.display()
-				)));
-			};
-			ensure(raw.len() < MAX_FILES, || {
-				format!("{} holds more files than a client has", dir.display())
-			})?;
-			let bytes = std::fs::read(&path)
-				.map_err(|error| failed(format!("reading {}: {error}", path.display())))?;
-			raw.insert(name.to_owned(), bytes.into());
+			raw.insert(name, std::fs::read(&path).map_err(reading)?.into());
 		}
 
 		Self::from_files(&raw, &dir.display().to_string())
@@ -144,11 +124,16 @@ impl Client {
 			return Ok(None);
 		}
 
-		let raw = EMBEDDED
+		Self::built_in(EMBEDDED).map(Some)
+	}
+
+	/// The client from what `build.rs` wrote.
+	fn built_in(embedded: &[(&str, &'static [u8])]) -> Result<Self, AdminError> {
+		let raw = embedded
 			.iter()
 			.map(|(name, bytes)| ((*name).to_owned(), axum::body::Bytes::from_static(bytes)))
 			.collect();
-		Self::from_files(&raw, "the client built into leptoskit-admin").map(Some)
+		Self::from_files(&raw, "the client built into leptoskit-admin")
 	}
 
 	/// Whether this binary was built with the client in it.
@@ -161,6 +146,7 @@ impl Client {
 		raw: &BTreeMap<String, axum::body::Bytes>,
 		origin: &str,
 	) -> Result<Self, AdminError> {
+		files::check(raw).map_err(|error| failed(format!("{origin} {error}")))?;
 		let mut files = BTreeMap::new();
 
 		for (name, plain) in raw {
@@ -178,25 +164,13 @@ impl Client {
 			);
 		}
 
-		for required in [
-			format!("{OUTPUT_NAME}.js"),
-			format!("{OUTPUT_NAME}_bg.wasm"),
-		] {
-			ensure(
-				files
-					.get(&required)
-					.is_some_and(|file| !file.plain.is_empty()),
-				|| format!("{origin} has no {required}; it is not the pages' built client"),
-			)?;
-		}
-
 		Ok(Self {
 			options: options(),
 			files: Arc::new(files),
 		})
 	}
 
-	/// `GET /pkg/{file}`: one file of the client, in the smallest encoding
+	/// `GET /pkg/{*file}`: one file of the client, in the smallest encoding
 	/// the browser accepts. The client's names carry no hash, so a browser
 	/// asks again each time and a release is never served stale.
 	pub(crate) fn serve(&self, name: &str, headers: &HeaderMap) -> Response {
@@ -328,6 +302,55 @@ mod tests {
 				assert!(client.files.contains_key(&name), "{name}");
 			}
 		}
+	}
+
+	/// `build.rs` builds the fixture in as it does the real client, so a file
+	/// it leaves out is missing here too.
+	#[test]
+	fn the_built_in_client_has_every_file_its_javascript_imports() {
+		let client = Client::built_in(FIXTURE).expect("the fixture is a client");
+		let script = format!("{OUTPUT_NAME}.js");
+		let text = String::from_utf8_lossy(&client.files[&script].plain).into_owned();
+		let imports = files::imports(&script, &text);
+		assert_eq!(imports.len(), 2, "{imports:?}");
+
+		for import in imports {
+			let response = client.serve(&import, &HeaderMap::new());
+			assert_eq!(response.status(), StatusCode::OK, "{import}");
+		}
+	}
+
+	#[test]
+	fn imports_are_found_however_they_are_written() {
+		let script = r#"import{a as b}from"./snippets/x/inline0.js";import*as c from './d.js'; \
+import "./e.js"; const f = import( "./g.js" ); const h = "./i.js"; import j from "k";"#;
+		assert_eq!(
+			files::imports("leptoskit_admin_pages.js", script),
+			["snippets/x/inline0.js", "e.js", "g.js", "d.js"]
+		);
+		assert_eq!(files::imports("a/b/c.js", "import './d.js'"), ["a/b/d.js"]);
+	}
+
+	#[test]
+	fn a_client_without_a_file_it_imports_is_refused() {
+		let root = tempfile::tempdir().expect("a directory");
+		build(
+			root.path(),
+			&[
+				(
+					"leptoskit_admin_pages.js",
+					b"import './snippets/x/inline0.js'",
+				),
+				("leptoskit_admin_pages_bg.wasm", b"\0asm"),
+			],
+		);
+		let error = Client::load(root.path()).expect_err("no snippet");
+		assert!(
+			error
+				.to_string()
+				.contains("has no snippets/x/inline0.js, which leptoskit_admin_pages.js imports"),
+			"{error}"
+		);
 	}
 
 	#[test]
