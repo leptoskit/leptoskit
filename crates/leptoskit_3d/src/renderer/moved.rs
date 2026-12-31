@@ -16,6 +16,7 @@ use super::MorphSource;
 use super::NONE;
 use super::Part;
 use super::Sight;
+use super::SlopesAt;
 use super::over_time::Matrix;
 use super::over_time::MovedRecord;
 use crate::asset::Asset;
@@ -243,7 +244,10 @@ impl FrameScratch {
 
 		if last.morphs == MorphSource::Sums {
 			return match self.morph_sums.repeat(base as u32, count as u32) {
-				Some(first) => (self.push_morphs(first, count as u32, &[1.0]), last.morphs),
+				Some(first) => (
+					self.push_morphs(first, count as u32, &[1.0], SlopesAt::None),
+					last.morphs,
+				),
 				None => now,
 			};
 		}

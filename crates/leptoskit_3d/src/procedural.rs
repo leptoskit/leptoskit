@@ -336,6 +336,7 @@ impl Asset {
 			bounds,
 			skin_base: None,
 			morph: None,
+			slopes: None,
 			has_open_edges: false,
 			bvh,
 		};

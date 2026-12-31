@@ -1009,6 +1009,21 @@ A face is added up from its shapes once a frame, and the GPU then draws it as if
 
 **Clothes can have shapes too.** A long wrapper needs one that opens it where a knee comes forward, or the knee goes through the cloth. Move it in the clip, together with the legs. You don't have to tell the game which shapes those are: one that moves less of the head than of everything else is drawn at the weight the clip gives it, however faint it is and however far away the person is, and it takes none of the twelve places. Four of them on a wrapper of 5,000 vertices take about 25 microseconds a frame on a Mac mini, and 3 on a version of 500 vertices for people further away. With no more than three at work at a time, it is less than half of that.
 
+**Folds need light of their own.** A vertex turns with the bones it follows, and does not know that its neighbours go elsewhere. So a skirt that a knee lifts into a fold is lit as if it still hung flat, and the picture looks like printed cloth. Name such parts when you load the model, and their light follows their surface:
+
+```rust
+let person = Asset::from_slice(&bytes)?.with_surface_normals(["Skirt", "Shawl"])?;
+```
+
+It works on every platform. The names are those of the parts in the file, and one that is not there is an error. The shapes of these parts need no normals in the file, and any they have are not read.
+
+Ask for it for clothes. A body that bends at its joints looks nearly the same without, and what is not named costs nothing. Each level of detail is a model of its own, so choose for each:
+
+- With up to four shapes at work at once, name the clothes in every level. The light then changes less from one level to the next than if none of them were named.
+- With more, name them in the first two levels only. Every shape at work adds to the cost, and from 6 metres on, a fold is a few pixels wide. The light on it changes a little more when the third level comes, by about a quarter.
+
+For twenty people between 1.5 and 25 metres away, either takes less than 0.15 ms of a frame at 1080p on a Mac mini with an M4.
+
 Two things help with faces that were recorded from an actor, which have a little of nearly every shape:
 
 - Give the head a mesh of its own in the model, and only that mesh the shapes. In one mesh with the body, the whole body is sent to the GPU again each time the face moves.

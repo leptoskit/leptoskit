@@ -144,10 +144,11 @@ fn cs_skin_and_morph(@builtin(global_invocation_id) gid: vec3<u32>) {
 			let weight = select(pair.y, pair.w, i % 2u == 1u);
 			let packed = morph_delta(base + target_idx * vcount + local_v);
 			let p_xy = unpack2x16float(packed.x);
-			let p_z_n_x = unpack2x16float(packed.y);
-			let n_yz = unpack2x16float(packed.z);
-			pos += vec3<f32>(p_xy, p_z_n_x.x) * weight;
-			norm += vec3<f32>(p_z_n_x.y, n_yz) * weight;
+			let p_z = unpack2x16float(packed.y).x;
+			let n_xy = unpack2x16float(packed.z);
+			let n_z = unpack2x16float(packed.w).x;
+			pos += vec3<f32>(p_xy, p_z) * weight;
+			norm += vec3<f32>(n_xy, n_z) * weight;
 		}
 	}
 

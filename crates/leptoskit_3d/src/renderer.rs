@@ -44,6 +44,7 @@ use crate::lighting::ModernLightingState;
 use crate::lighting::ShadowPlan;
 use crate::morph_sums::MorphSource;
 use crate::morph_sums::MorphSums;
+use crate::morph_sums::SlopesAt;
 use crate::post::HdrPostProcessor;
 use crate::probes::LightProbes;
 use crate::probes::air::LitAir;
@@ -1067,6 +1068,17 @@ fn part_word(additive: bool, wetness: f32, units: f32) -> u32 {
 		| (u32::from(half::f16::from_f32(log_units).to_bits()) << 16)
 }
 
+impl InstanceRecord {
+	/// The bit of `params.w` that is set when the normals follow the surface. The
+	/// morph header then says where its slopes are.
+	const FOLLOWS_SURFACE: u32 = 1 << 9;
+
+	fn following(mut self, surface: bool) -> Self {
+		self.params[3] |= u32::from(surface) * Self::FOLLOWS_SURFACE;
+		self
+	}
+}
+
 /// How much wider than its footprint a model's shadow is, so the soft edge
 /// shows past the model.
 const SHADOW_SPREAD: f32 = 1.3;
@@ -1174,16 +1186,26 @@ impl FrameScratch {
 
 	/// Writes a primitive's active morph weights after a header texel with
 	/// zero heap allocations, returning the header's texel or [`NONE`].
-	fn push_morphs(&mut self, base: u32, vertex_count: u32, weights: &[f32]) -> u32 {
+	fn push_morphs(
+		&mut self,
+		base: u32,
+		vertex_count: u32,
+		weights: &[f32],
+		slopes: SlopesAt,
+	) -> u32 {
 		let active_count = weights.iter().filter(|&&weight| weight != 0.0).count();
 
-		if active_count == 0 {
+		if active_count == 0 && slopes == SlopesAt::None {
 			return NONE;
 		}
 
 		let header = self.texels.len() as u32;
-		self.texels
-			.push([base as f32, vertex_count as f32, active_count as f32, 0.0]);
+		self.texels.push([
+			base as f32,
+			vertex_count as f32,
+			active_count as f32,
+			slopes.word(),
+		]);
 
 		let mut pending: Option<(usize, f32)> = None;
 
@@ -1508,8 +1530,9 @@ impl FrameScratch {
 		});
 	}
 
-	/// Writes what a primitive's morph targets do to it this frame, returning
-	/// the header's texel or [`NONE`], and where the targets are read.
+	/// Writes what a primitive's morph targets do to it this frame, and where its
+	/// slopes are, returning the header's texel or [`NONE`], and where both are
+	/// read.
 	fn push_shape(
 		&mut self,
 		part: &Part<'_>,
@@ -1517,22 +1540,35 @@ impl FrameScratch {
 	) -> (u32, MorphSource) {
 		let asset = &self.assets[part.slot];
 
-		let Some(range) = primitive.morph.filter(|_| asset.morphs.is_some()) else {
+		if asset.morphs.is_none() || (primitive.morph.is_none() && primitive.slopes.is_none()) {
 			return (NONE, MorphSource::None);
-		};
-
-		let count = primitive.vertex_count;
-		let weights = &part.pose.weights[part.index];
-		let weights = &weights[..weights.len().min(range.targets as usize)];
-		let sum = self
-			.morph_sums
-			.add(part.asset, &asset.moved, range, count, weights);
-
-		if let Some(first) = sum {
-			return (self.push_morphs(first, count, &[1.0]), MorphSource::Sums);
 		}
 
-		match self.push_morphs(range.base / 2, count, weights) {
+		let count = primitive.vertex_count;
+		let (base, targets) = primitive
+			.morph
+			.map_or((0, 0), |range| (range.base / 2, range.targets as usize));
+		let weights = &part.pose.weights[part.index];
+		let weights = &weights[..weights.len().min(targets)];
+		let sum = self
+			.morph_sums
+			.add(part.asset, &asset.moved, primitive, weights);
+
+		if let Some(first) = sum {
+			let slopes = match primitive.slopes {
+				Some(_) => SlopesAt::Sum,
+				None => SlopesAt::None,
+			};
+			let header = self.push_morphs(first, count, &[1.0], slopes);
+			return (header, MorphSource::Sums);
+		}
+
+		let slopes = match &primitive.slopes {
+			Some(slopes) => SlopesAt::Asset(slopes.first),
+			None => SlopesAt::None,
+		};
+
+		match self.push_morphs(base, count, weights, slopes) {
 			NONE => (NONE, MorphSource::None),
 			header => (header, MorphSource::Asset),
 		}
@@ -1724,7 +1760,7 @@ impl FrameScratch {
 			morphs,
 			batchable: !skinned && morph == NONE,
 			depth: sight.depth(&bounds),
-			record,
+			record: record.following(primitive.slopes.is_some() && skinned && morph != NONE),
 		};
 
 		if self.moved.on && !blend {
