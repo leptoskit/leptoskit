@@ -8,7 +8,7 @@ Only your app's server sends. Add the crate and call `send` with `call_as_app`, 
 
 ```toml
 [dependencies]
-leptoskit_notifications = "0.4"
+leptoskit_notifications = "0.5.2"
 ```
 
 ```rust

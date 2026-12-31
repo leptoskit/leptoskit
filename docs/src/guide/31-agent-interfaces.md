@@ -27,7 +27,7 @@ Because the documents are text, an app already in the stores shows them without 
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.4", features = ["agent-ui"] }
+leptoskit = { version = "0.5.2", features = ["agent-ui"] }
 ```
 
 Or depend on `leptoskit_agent_ui` directly.

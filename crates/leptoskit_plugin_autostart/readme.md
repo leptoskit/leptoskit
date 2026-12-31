@@ -63,7 +63,7 @@ Native hosts construct it explicitly and may expose it through the bridge to `gu
 ```toml
 # Host-only: construct it explicitly; there is no `native.plugins` entry.
 [dependencies]
-leptoskit_plugin_autostart = "0.1"
+leptoskit_plugin_autostart = "0.5.2"
 ```
 
 ## Learn more

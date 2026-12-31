@@ -75,7 +75,7 @@ Add `leptoskit_plugin_posture` as a direct dependency and select the `posture` p
 ```toml
 # In a native host, select `posture` in `native.plugins`.
 [dependencies]
-leptoskit_plugin_posture = { version = "0.1", features = ["guest"] }
+leptoskit_plugin_posture = { version = "0.5.2", features = ["guest"] }
 ```
 
 ## Learn more

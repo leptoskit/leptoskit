@@ -102,7 +102,7 @@ This is what makes the shipped app a shell: the interface arrives as Wasm, rende
 ```toml
 # Generated native hosts embed this crate; app code never calls it directly.
 [dependencies]
-leptoskit_wasm = "0.1"
+leptoskit_wasm = "0.5.2"
 ```
 
 ## Learn more
