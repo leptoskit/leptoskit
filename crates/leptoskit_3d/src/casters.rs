@@ -715,6 +715,13 @@ mod tests {
 
 	/// Counts what a thread allocates while it asks for that.
 	#[allow(unsafe_code)]
+	#[cfg_attr(
+		target_os = "android",
+		expect(
+			clippy::missing_const_for_thread_local,
+			reason = "Android fallback TLS: rust-clippy#13422"
+		)
+	)]
 	mod counted {
 		use std::alloc::GlobalAlloc;
 		use std::alloc::Layout;
@@ -722,7 +729,6 @@ mod tests {
 		use std::cell::Cell;
 
 		thread_local! {
-			#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 			static COUNT: Cell<Option<usize>> = const { Cell::new(None) };
 		}
 

@@ -32,13 +32,18 @@ use leptoskit_game::Transform3d;
 
 struct CountingAllocator;
 
+#[cfg_attr(
+	target_os = "android",
+	expect(
+		clippy::missing_const_for_thread_local,
+		reason = "Android fallback TLS: rust-clippy#13422"
+	)
+)]
 mod counters {
 	use std::cell::Cell;
 
 	thread_local! {
-		#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 		pub(super) static COUNTING: Cell<bool> = const { Cell::new(false) };
-		#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 		pub(super) static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
 	}
 }
