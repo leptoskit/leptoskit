@@ -50,8 +50,9 @@ class NotificationsPushTest {
 
     /** The app's Firebase is configured from `[native.android.firebase]`,
      * with no `google-services.json` in the app: generation wrote the fake
-     * settings as the resources Firebase starts from. Without them `FirebaseApp` is never initialized, and the plugin's
-     * registrar answers `firebase-not-configured`. */
+     * settings as the resources Firebase starts from. Without them
+     * `FirebaseApp` is never initialized, and the plugin's registrar answers
+     * `firebase-not-configured`. */
     @Test
     fun firebaseStartsFromTheAppsConfiguration() {
         val options = FirebaseApp.getInstance().options

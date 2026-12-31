@@ -1467,13 +1467,11 @@ fn the_android_firebase_settings_replace_the_google_services_file() {
 	};
 
 	// The values reach the app as resources, so a script that doesn't add
-	// them would build an app that never enrolls.
+	// them would build an app that never enrolls. The line ending stays, since
+	// a Windows checkout of the template ends its lines with CRLF.
 	fixture(
 		&app_script,
-		&template.replace(
-			"res.directories += \"../../../.leptoskit/android/res\"\n",
-			"",
-		),
+		&template.replace("res.directories += \"../../../.leptoskit/android/res\"", ""),
 	);
 	let error = generate(&config).unwrap_err().to_string();
 	assert!(

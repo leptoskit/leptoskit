@@ -578,7 +578,8 @@ pub mod remote_failure {
 	/// Firebase is not usable in this app: the `firebase-messaging` classes
 	/// are absent — `[native.android] push` never turned on — or the app has
 	/// no Firebase initialization values, from `[native.android.firebase]` or
-	/// the app author's `google-services.json`. Nothing was asked and nothing was refused by an OS.
+	/// the app author's `google-services.json`. Nothing was asked and nothing
+	/// was refused by an OS.
 	pub const FIREBASE_NOT_CONFIGURED: &str = "firebase-not-configured";
 	/// Android, in an app with no Firebase project that can take Web Push:
 	/// ask again with a [`WebRegistration`](super::WebRegistration), which
