@@ -26,6 +26,7 @@
 
 pub mod anim_ik;
 pub mod audio;
+mod camera_cut;
 pub mod character;
 mod collider_index;
 #[cfg(test)]
@@ -97,6 +98,7 @@ pub use audio::SpatialAudioSource;
 pub use audio::SpatialGain;
 pub use audio::compute_spatial_gain;
 pub use audio::sync_spatial_audio;
+pub use camera_cut::CameraCut;
 pub use character::ArmNames;
 pub use character::Body;
 pub use character::BodyNames;

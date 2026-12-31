@@ -476,6 +476,16 @@ settings.post_process.adaptation = Some(Adaptation {
 
 The sun, a lamp, and a small dark hole hardly count. Neither does somebody who walks by, or a leaf in the wind: what is gone within half a second is not noticed. When the camera jumps to another place, the first picture there is right already. A jump is a turn of 20°, a step of 2 m, or a zoom by a quarter within a 60th of a second. No player turns that fast with a stick or a mouse, so spinning round under a roof opens the picture slowly.
 
+Tell the engine about a cut that it can't see, such as a camera that goes through a wall, or a room that turns from night to morning around it:
+
+```rust
+use leptoskit::game::CameraCut;
+
+world.insert(CameraCut);
+```
+
+Insert it in the frame that makes the cut. The next picture takes it out again. It also keeps [the frames before the cut](#smooth-edges-hair-and-leaves) out of that picture.
+
 It costs 0.09 ms a frame at 2560×1440 on an M4, and works in a window and in a browser, with WebGPU and with WebGL2. Print styles and see-through backgrounds go without it.
 
 ### Put things on the ground

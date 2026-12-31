@@ -240,6 +240,8 @@ pub(crate) struct Instance {
 	/// The weights the host holds morph targets at, over any clip, part after
 	/// part. Empty when it holds none.
 	held_weights: Vec<Option<f32>>,
+	/// Where the whole model stands, and what [`Self::world`] starts from.
+	pub root: Mat4,
 	/// Per asset node, once loaded.
 	pub world: Vec<Mat4>,
 	/// The walk through the parts, kept so that a frame allocates nothing.
@@ -278,6 +280,7 @@ impl Instance {
 			pose: None,
 			held: None,
 			held_weights: Vec::new(),
+			root: Mat4::IDENTITY,
 			world: Vec::new(),
 			walk: Vec::new(),
 			hidden: Vec::new(),
@@ -681,6 +684,7 @@ impl Instance {
 
 	/// Computes every asset node's world matrix under `root`.
 	fn update_world(&mut self, root: Mat4) {
+		self.root = root;
 		let (Some(asset), Some(pose)) = (&self.asset, &self.pose) else {
 			return;
 		};
@@ -944,6 +948,8 @@ pub struct World {
 	changed: bool,
 	/// Whether the picture goes on changing though the scene doesn't.
 	lingers: bool,
+	/// Whether the next picture has nothing to do with the last one.
+	cuts: bool,
 	dropped_events: u64,
 	/// Seconds the scene has advanced, the clock of the ink's boil.
 	pub(crate) time: f64,
@@ -1105,7 +1111,20 @@ impl World {
 	/// Whether the scene needs drawing again: it changed since the last
 	/// [`World::advance`], or something in it is animating or easing.
 	pub fn needs_frame(&self) -> bool {
-		self.lingers || self.has_changed()
+		self.lingers || self.cuts || self.has_changed()
+	}
+
+	/// Has the renderer start its next picture without the ones before it, as
+	/// `Renderer::cut` does. It is for a host that has the scene at hand and not
+	/// what draws it.
+	pub fn cut(&mut self) {
+		self.cuts = true;
+	}
+
+	/// Whether the next picture is the first one after a cut, which counts once.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn take_cut(&mut self) -> bool {
+		std::mem::take(&mut self.cuts)
 	}
 
 	/// Whether it changed since the last [`World::advance`], or time moves something

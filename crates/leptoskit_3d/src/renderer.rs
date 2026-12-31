@@ -80,6 +80,8 @@ use moved::Moved;
 mod over_time;
 use over_time::Drawn;
 use over_time::OverTime;
+mod plots;
+use plots::Plots;
 mod sampled_scene;
 use sampled_scene::{SampledScene, scene_texture};
 mod surroundings;
@@ -888,6 +890,8 @@ struct Part<'a> {
 	pose: &'a crate::animation::Pose,
 	index: usize,
 	slot: usize,
+	/// What [`Plots::of`] says of the model.
+	plot: u32,
 	joints: u32,
 	/// The same for the last frame, while frames are mixed over time.
 	last_joints: u32,
@@ -940,7 +944,8 @@ fn figure_root(world: &World, id: NodeId) -> NodeId {
 }
 
 /// A primitive's instance attributes: its matrix, its part's overrides,
-/// and where its joints and morph weights start (`[joints, morph]`).
+/// and where its joints and morph weights start (`[joints, morph]`). One without
+/// joints has its model's plot in their place.
 fn instance_record(
 	part: &crate::world::Overrides,
 	material: &crate::asset::Material,
@@ -1108,6 +1113,8 @@ struct FrameScratch {
 	records: Vec<InstanceRecord>,
 	draws: Vec<Draw>,
 	texels: Vec<[f32; 4]>,
+	/// Which of those say where ground stands.
+	plots: Plots,
 	print_extras: HashMap<[u32; 8], u32>,
 	/// This frame's figures under a knockout style, in the order met, and
 	/// each figure's index by its root node.
@@ -1254,6 +1261,13 @@ impl FrameScratch {
 			self.assets.clear();
 			self.asset_index.clear();
 			self.moved.look_through(world);
+			self.plots.clear();
+
+			for (id, node) in &world.nodes {
+				if let Some(instance) = &node.instance {
+					self.plots.put(*id, instance);
+				}
+			}
 		} else if !self.follow(world, shared, gpu, views, casts) {
 			self.moved.rest();
 			return false;
@@ -1276,6 +1290,7 @@ impl FrameScratch {
 
 		// Texel 0 is never a valid offset, so a zeroed record reads nothing.
 		self.texels.push([0.0; 4]);
+		self.texels.extend(self.plots.texels());
 		let ink = world.settings.style.ink;
 
 		let print = match world.settings.style.shading {
@@ -1395,6 +1410,7 @@ impl FrameScratch {
 		selection: Option<surroundings::Selection<'_>>,
 	) -> Aabb {
 		let slot = self.asset_slot(shared, gpu, asset);
+		let plot = self.plots.of(id);
 		let mut bounds = Aabb::EMPTY;
 
 		for (index, node) in asset.nodes.iter().enumerate() {
@@ -1442,6 +1458,7 @@ impl FrameScratch {
 					pose,
 					index,
 					slot,
+					plot,
 					joints,
 					last_joints,
 					skinned_bounds,
@@ -1642,7 +1659,7 @@ impl FrameScratch {
 				} else {
 					part.instance.world[index]
 				},
-				[if skinned { part.joints } else { NONE }, morph],
+				[if skinned { part.joints } else { part.plot }, morph],
 				ink,
 				if sight.ink.is_some() {
 					part.asset.units.get(index).copied().unwrap_or(1.0)
@@ -2131,7 +2148,13 @@ impl Renderer {
 		target: &RenderTarget<'_>,
 		mut output: Output<'_>,
 	) -> Result<FrameStats, Error> {
-		if !matches!(output, Output::Strip(_)) && self.needs_rehearsal(target)? {
+		let is_next = !matches!(output, Output::Strip(_));
+
+		if is_next && self.world.take_cut() {
+			self.cut();
+		}
+
+		if is_next && self.needs_rehearsal(target)? {
 			// Nobody sees them, so they are not counted or timed.
 			let timing = std::mem::replace(&mut self.timing, Timing::Off);
 			let frames = self.frames;

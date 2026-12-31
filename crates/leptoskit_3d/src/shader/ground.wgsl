@@ -2,8 +2,8 @@
 // blends, wets, and floods. It takes the place of `surface.wgsl`.
 
 struct Ground {
-	// Where the mask lies in the world: the x and z of its first corner, one
-	// over its side in metres, and the number of the last layer.
+	// Where the mask lies in the model's space: the x and z of its first
+	// corner, one over its side in metres, and the number of the last layer.
 	place: vec4<f32>,
 	// What soaked ground multiplies its colour by, and how rough it is at
 	// most.
@@ -110,6 +110,19 @@ fn drift(point: vec2<f32>) -> f32 {
 	return mix(near, far, u.y);
 }
 
+// Has `local` say where the vertex is in the space of the whole model, which the
+// mask lies in. At `plot` is the way there from the world, if they differ.
+fn on_ground(vertex: Varyings, plot: u32) -> Varyings {
+	var out = vertex;
+	out.local = vertex.world_depth.xyz;
+	if (plot != NONE) {
+		let place = vec4<f32>(vertex.world_depth.xyz, 1.0);
+		out.local.x = dot(data_texel(plot), place);
+		out.local.z = dot(data_texel(plot + 1u), place);
+	}
+	return out;
+}
+
 // Ground is never cut out.
 fn base_alpha(uv: vec2<f32>) -> f32 {
 	return 1.0;
@@ -122,7 +135,7 @@ fn thickness_of(in: Varyings) -> f32 {
 
 fn read_surface(in: Varyings, front: bool) -> Surface {
 	var surface = bare_surface(in, front);
-	let at = in.world_depth.xz;
+	let at = in.local.xz;
 	let mask = textureSample(
 		ground_mask,
 		place_sampler,

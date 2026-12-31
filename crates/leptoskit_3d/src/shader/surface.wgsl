@@ -18,6 +18,11 @@ override TIDAL: bool = (PARTS & 4u) != 0u;
 // multiplies the colour by, and how rough it is at most.
 const WET: vec4<f32> = vec4<f32>(0.7, 0.7, 0.7, 0.25);
 
+// Only ground's own shader has to know where it stands.
+fn on_ground(vertex: Varyings, plot: u32) -> Varyings {
+	return vertex;
+}
+
 // The alpha of the base texture, 1 where there is none.
 fn base_alpha(uv: vec2<f32>) -> f32 {
 	if ((material.flags.z & 1u) == 0u) {

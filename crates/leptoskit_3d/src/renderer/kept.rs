@@ -220,6 +220,8 @@ struct Limb<'a> {
 	materials: &'a [GpuMaterial],
 	/// Which of the asset's nodes it is.
 	index: usize,
+	/// What [`Plots::of`](super::plots::Plots::of) says of the model.
+	plot: u32,
 }
 
 impl Sight<'_> {
@@ -363,7 +365,8 @@ impl Kept {
 			casts: limb.instance.cast_shadow && !blend,
 		};
 		self.put(place, tag, primitive.bounds.transformed(&world));
-		self.records[place] = instance_record(overrides, material, world, [NONE; 2], [0.0; 4], 0.0);
+		self.records[place] =
+			instance_record(overrides, material, world, [limb.plot, NONE], [0.0; 4], 0.0);
 	}
 
 	/// The group that the part at `place` is in, or [`NONE`].
@@ -566,6 +569,7 @@ impl FrameScratch {
 			};
 			self.assets.clear();
 			self.asset_index.clear();
+			self.plots.clear();
 			changed.extend(world.nodes.keys());
 			changed.sort_unstable();
 			// Not even an empty scene is one that was drawn before.
@@ -604,6 +608,7 @@ impl FrameScratch {
 			&& model.asset == address
 		{
 			let start = model.start;
+			self.plots.put(id, instance);
 
 			if !self.kept.posed.contains(&id) {
 				self.write_parts(id, instance, asset, start);
@@ -613,6 +618,7 @@ impl FrameScratch {
 		}
 
 		self.drop_model(id);
+		self.plots.put(id, instance);
 		let slot = self.asset_slot(shared, gpu, asset);
 
 		if slot == self.kept.uses.len() {
@@ -647,6 +653,7 @@ impl FrameScratch {
 		let Some(model) = self.kept.models.remove(&id) else {
 			return;
 		};
+		self.plots.remove(id);
 		let Some(&slot) = self.asset_index.get(&model.asset) else {
 			return;
 		};
@@ -707,6 +714,7 @@ impl FrameScratch {
 	/// Writes the parts of a model without a pose in the places from `start`.
 	fn write_parts(&mut self, id: NodeId, instance: &Instance, asset: &Arc<Asset>, start: usize) {
 		let slot = self.asset_index[&(Arc::as_ptr(asset) as usize)];
+		let plot = self.plots.of(id);
 		let mut places = start..;
 
 		for (index, node) in asset.nodes.iter().enumerate() {
@@ -721,6 +729,7 @@ impl FrameScratch {
 				slot,
 				materials: &self.assets[slot].materials,
 				index,
+				plot,
 			};
 
 			for (primitive, place) in asset.meshes[mesh].primitives.iter().zip(&mut places) {
@@ -1153,12 +1162,40 @@ pub(super) mod tests {
 		}
 	}
 
+	/// Where a texel of the frame's data is behind the plots, which come in no
+	/// certain order.
+	fn behind_plots(scratch: &FrameScratch, texel: u32) -> u32 {
+		let plots = scratch.plots.texels().len() as u32;
+		if texel == NONE { NONE } else { texel - plots }
+	}
+
+	/// `record`, and the plot that it says it stands on.
+	fn with_plot(
+		scratch: &FrameScratch,
+		mut record: InstanceRecord,
+		skinned: bool,
+	) -> (InstanceRecord, Option<[[f32; 4]; 2]>) {
+		let [first, morph, ..] = &mut record.params;
+		*morph = behind_plots(scratch, *morph);
+
+		if skinned || *first == NONE {
+			*first = behind_plots(scratch, *first);
+			return (record, None);
+		}
+
+		let at = std::mem::take(first) as usize;
+		(record, Some([scratch.texels[at], scratch.texels[at + 1]]))
+	}
+
 	/// All that decides what a frame looks like, in the order it is drawn.
 	fn drawn(renderer: &Renderer) -> Vec<String> {
 		let scratch = &renderer.scratch;
 		let draws = scratch.draws.iter().map(|draw| {
 			let range = draw.instances.start as usize..draw.instances.end as usize;
-			let records = records(scratch, range);
+			let records: Vec<_> = records(scratch, range)
+				.into_iter()
+				.map(|record| with_plot(scratch, record, draw.variant.skinned))
+				.collect();
 
 			format!(
 				"{:b} {:?} {:p} {} {}+{} {} {} {:?} {:?} {} {:?} {records:?}",
@@ -1178,7 +1215,11 @@ pub(super) mod tests {
 		});
 		// Rows are filled up with zeros when they are uploaded.
 		let texels = scratch.texels.iter().rposition(|texel| *texel != [0.0; 4]);
-		let texels = &scratch.texels[..texels.map_or(0, |last| last + 1)];
+		let texels = texels.map_or(&[][..], |last| {
+			scratch.texels[..=last]
+				.get(1 + scratch.plots.texels().len()..)
+				.unwrap_or_default()
+		});
 		let [new, kept] = scratch.caster_lists();
 		let kept_record = |at: usize| {
 			let place = scratch.kept.casting.instances[at];
@@ -1203,8 +1244,10 @@ pub(super) mod tests {
 	) -> Vec<String> {
 		list.drawn()
 			.map(|(map, caster, instances)| {
-				let mut records: Vec<String> =
-					instances.map(|at| format!("{:?}", record(at))).collect();
+				let mut records: Vec<String> = instances
+					.map(|at| record(at).recounted(|texel| behind_plots(scratch, texel)))
+					.map(|record| format!("{record:?}"))
+					.collect();
 				records.sort_unstable();
 				format!(
 					"map {map}: {:p} {:?} {}+{} {} {:?} {records:?}",

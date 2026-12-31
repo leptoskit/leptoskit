@@ -17,7 +17,8 @@ struct Instance {
 	@location(9) emissive: vec4<f32>,
 	// rgb: rim colour; w: rim strength.
 	@location(10) rim: vec4<f32>,
-	// x: joints' first texel; y: morph header's texel; z: rim power bits;
+	// x: joints' first texel, or the first of the two that say where ground
+	// stands; y: morph header's texel; z: rim power bits;
 	// w: bit 0 set when the part adds its light to what is behind it, bits
 	// 1 to 8 how wet the part is, out of 255, and in its high half log2 of the
 	// length of a unit of the mesh's space in metres as a half float (0 for 1

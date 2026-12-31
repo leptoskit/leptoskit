@@ -433,8 +433,8 @@ pub(crate) struct Ground {
 	pub normals: Vec<NamedImage>,
 	/// Their occlusion and roughness.
 	pub surfaces: Vec<NamedImage>,
-	/// The X and Z of the mask's first corner in the world, in metres. Its
-	/// columns run toward +X from there, and its rows toward −Z.
+	/// The X and Z of the mask's first corner in the model's space, in metres.
+	/// Its columns run toward +X from there, and its rows toward −Z.
 	pub corner: [f32; 2],
 	/// How long the mask's side is in metres.
 	pub side: f32,
@@ -447,6 +447,20 @@ pub(crate) struct Ground {
 	pub wet_roughness: f32,
 	/// What it then multiplies its colour by.
 	pub wet_color: [f32; 3],
+}
+
+impl Ground {
+	/// From the world to where the mask lies, for a model at `root`. A model that
+	/// is pressed flat has no way back, and its mask stays where the file put it.
+	pub fn to_mask(root: Mat4) -> Mat4 {
+		let back = root.inverse();
+
+		if back.is_finite() {
+			back
+		} else {
+			Mat4::IDENTITY
+		}
+	}
 }
 
 /// A decoded image: either standard RGBA8 pixels or a pre-compressed/mipmapped KTX2 container.

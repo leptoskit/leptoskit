@@ -209,6 +209,8 @@ impl FrameScratch {
 	pub(super) fn trace(&mut self, part: &Part<'_>, item: &Item) {
 		let record = &item.record;
 		let [joints, morph, ..] = record.params;
+		// What has no joints may say there where it stands.
+		let joints = if item.variant.skinned { joints } else { NONE };
 		let mut posed = Posed {
 			part: (part.id, part.index, item.first_index),
 			asset: std::ptr::from_ref(part.asset) as usize,
