@@ -34,6 +34,7 @@ use self::grid::PROBES;
 use self::work::Threads;
 use crate::asset::Asset;
 
+pub(crate) mod air;
 mod bake;
 mod colors;
 mod directions;

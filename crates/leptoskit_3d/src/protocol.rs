@@ -729,6 +729,9 @@ pub struct Sky {
 	/// the open it is 1. Trees, houses, and hills shade the air between them, so
 	/// there it is less: about 0.3 in a creek at sunset. It stops counting with
 	/// distance, and what is far away always fades into the sky.
+	///
+	/// Light probes shade the haze as well, by the models they know. This is for
+	/// the rest.
 	pub haze_light: f32,
 	/// The exposure, as a camera's exposure value at ISO 100: about 15 in full
 	/// sun, 12 at sunset, and 7 in a lit room. One more is half as bright.

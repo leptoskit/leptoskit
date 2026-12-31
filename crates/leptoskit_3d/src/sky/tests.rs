@@ -799,12 +799,13 @@ const ANOTHER_SHADER: &str = concat!(
 	include_str!("../shader/sky.wgsl"),
 	include_str!("../shader/globals.wgsl"),
 	include_str!("../shader/environment.wgsl"),
+	include_str!("../shader/air.wgsl"),
 	"
 @group(0) @binding(0) var<uniform> towards: vec4<f32>;
 @group(1) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(1) var environment: texture_cube<f32>;
 @group(1) @binding(2) var environment_sampler: sampler;
-@group(1) @binding(5) var air_colors: texture_2d<f32>;
+@group(1) @binding(5) var air_colors: texture_3d<f32>;
 
 struct Corner {
 	@builtin(position) clip: vec4<f32>,
@@ -822,7 +823,7 @@ fn fs(in: Corner) -> @location(0) vec4<f32> {
 	var seen = array<vec3<f32>, 3>(
 		sky_radiance(towards.xyz, 0.0) * globals.light_color.w,
 		in.gathered,
-		haze(vec3<f32>(0.5), globals.camera.xyz + towards.xyz * towards.w),
+		haze(vec3<f32>(0.5), globals.camera.xyz + towards.xyz * towards.w, in.clip.xy),
 	);
 	return vec4<f32>(seen[u32(in.clip.x)], 1.0);
 }

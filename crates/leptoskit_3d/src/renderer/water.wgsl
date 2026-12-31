@@ -420,7 +420,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     let lift=1.12*sigma*visible;
     let tilted=normalize(r+vec3f(0.,lift,0.));
     let sky_light = reflected_sky(ray,tilted,0.04+sigma*2.);
-    let air=air_before(point);
+    let air=any_air_before(point,frag.xy);
     // Meshes already include the air between the camera and the water.
     // Remove that leg from the live mirror and bed before combining them.
     // Beyond the visibility range, avoid amplifying half-float noise.

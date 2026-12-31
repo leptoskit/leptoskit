@@ -1,21 +1,11 @@
 // How much of the sky's light the things that stand in a place leave, and what
-// light they send on, from the scene's probes. `probes/gpu.rs` fills the two
-// textures.
-//
-// The index says which brick of probes a place is in. A brick has five probes
-// along each edge. Each says how much light gets there, as light that comes from
-// all around, and more from one side.
+// light they send on, from the scene's probes.
 
 // Whether the scene has probes.
 override PROBES: bool = (PARTS & 64u) != 0u;
 
-@group(0) @binding(6) var probe_index: texture_3d<f32>;
-@group(0) @binding(7) var probe_light: texture_3d<f32>;
-
 // How far off a surface its light is looked up: `OFF` in `probes/samples.rs`.
 const PROBE_OFF: f32 = 0.12;
-// The width of the largest brick, in metres: `SIZES` in `probes/grid.rs`.
-const LARGEST: f32 = 16.0;
 
 // The light at a place.
 struct Probed {
@@ -33,28 +23,13 @@ struct Probed {
 
 // The light in front of a surface at `world_position` that faces `normal`. It is
 // also right for what comes through a thin surface from behind.
-//
-// There are no branches in it: the edge of the index and all cells without
-// probes name a brick with the open sky's light.
 fn probed_at(world_position: vec3<f32>, normal: vec3<f32>) -> Probed {
 	if (!PROBES) {
 		return Probed();
 	}
-	// In widths of the largest brick. Those of the others go into it 2, 4, 8, and 16
-	// times, so all that follows is exact.
 	let place = world_position / LARGEST + normal * (PROBE_OFF / LARGEST) + globals.probes.origin.xyz;
-	let cell = floor(place * 8.0);
-	// Where the brick is in the light's texture, and how often it goes into the
-	// largest. In the middle of a texel the sampler mixes nothing, and it stays inside.
-	let middle = cell * globals.probes.cell.xyz + globals.probes.first.xyz;
-	let brick = textureSampleLevel(probe_index, environment_sampler, middle, 0.0) * 255.0;
-	let times = round(brick.w);
-	// Eight of the smallest share a cell, and lie there as one brick of 9 probes
-	// along each edge.
-	let steps = max(times * 0.5, 4.0);
-	let texel = brick.xyz * 5.0 + 0.5 + fract(place * min(times, 8.0)) * steps;
 	// A probe's three texels lie behind each other, a third of the texture apart.
-	let at = texel * globals.probes.texel.xyz;
+	let at = probe_texel(place);
 	let third = vec3<f32>(0.0, 0.0, 1.0 / 3.0);
 	let sky = textureSampleLevel(probe_light, environment_sampler, at, 0.0);
 	let bounced = textureSampleLevel(probe_light, environment_sampler, at + third, 0.0);

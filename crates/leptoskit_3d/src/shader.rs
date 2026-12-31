@@ -32,7 +32,7 @@ const EXACT_CLIP: [&str; 2] = [
 ];
 
 /// The modules every variant has.
-const COMMON: [Module; 17] = [
+const COMMON: [Module; 19] = [
 	module!("sky.wgsl"),
 	module!("globals.wgsl"),
 	module!("inputs.wgsl"),
@@ -40,6 +40,8 @@ const COMMON: [Module; 17] = [
 	module!("material.wgsl"),
 	module!("brdf.wgsl"),
 	module!("environment.wgsl"),
+	module!("air.wgsl"),
+	module!("probe_texel.wgsl"),
 	module!("probes.wgsl"),
 	module!("skin.wgsl"),
 	module!("sky_background.wgsl"),
@@ -180,6 +182,17 @@ pub(crate) fn cloud_map_source() -> String {
 /// Fills an environment map from a sky.
 pub(crate) fn sky_cube_source() -> String {
 	join([module!("sky.wgsl"), module!("sky_cube.wgsl")])
+}
+
+/// Finds the light of the haze that a scene's probes light.
+pub(crate) fn lit_air_source() -> String {
+	join([
+		module!("sky.wgsl"),
+		module!("globals.wgsl"),
+		module!("air.wgsl"),
+		module!("probe_texel.wgsl"),
+		module!("lit_air.wgsl"),
+	])
 }
 
 /// Joins modules into one shader, each under a line with its name.

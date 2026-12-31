@@ -45,6 +45,8 @@ use crate::lighting::ShadowPlan;
 use crate::morph_sums::MorphSource;
 use crate::morph_sums::MorphSums;
 use crate::post::HdrPostProcessor;
+use crate::probes::LightProbes;
+use crate::probes::air::LitAir;
 use crate::probes::gpu::ProbesUniform;
 use crate::probes::gpu::SceneProbes;
 use crate::protocol::Backdrop;
@@ -371,7 +373,11 @@ pub(crate) struct GlobalsUniform {
 	pattern: f32,
 	/// The haze that the clear air close by would have.
 	clear_air: f32,
-	_padding: [f32; 2],
+	/// Where a pixel finds the light of its haze, if the probes light it: the layer
+	/// for a haze of one, and the place across and down.
+	lit_air_layer: f32,
+	_padding: f32,
+	lit_air: [f32; 4],
 	probes: ProbesUniform,
 }
 
@@ -1851,6 +1857,8 @@ pub struct Renderer {
 	sky: Option<SceneSky>,
 	/// How much of the sky is seen, while there is a sky and the scene knows.
 	probes: Option<SceneProbes>,
+	/// What has them light the haze, on devices that can compute.
+	lit_air: Option<LitAir>,
 	rdg_pool: TransientTexturePool,
 	last_profile: FrameProfile,
 	timestamp_profiler: Option<GpuTimestampProfiler>,
@@ -1932,6 +1940,7 @@ impl Renderer {
 			environment: None,
 			sky: None,
 			probes: None,
+			lit_air: None,
 			rdg_pool: TransientTexturePool::new(),
 			last_profile: FrameProfile::default(),
 			timestamp_profiler: None,
@@ -2354,6 +2363,15 @@ impl Renderer {
 			effect.as_ref().map(|pass| pass.shore()),
 			phase,
 		);
+
+		if let Some(air) = self.lit_air.as_ref().filter(|_| globals.air[2] > 0.0) {
+			let timestamps = self
+				.timestamp_profiler
+				.as_mut()
+				.filter(|_| self.timing != Timing::Off)
+				.and_then(|profiler| profiler.compute_pass_timestamps("lit_air"));
+			air.record(&mut encoder, count, timestamps);
+		}
 
 		if let Some(pass) = effect.as_mut() {
 			pass.prepare(&self.gpu, drawn_views, scene_format, use_hdr_post);
@@ -2972,6 +2990,7 @@ impl Renderer {
 		let Some(wanted) = &self.world.settings.sky else {
 			if self.sky.take().is_some() {
 				self.probes = None;
+				self.lit_air = None;
 				self.data_gen = self.data_gen.wrapping_add(1);
 			}
 
@@ -2985,9 +3004,12 @@ impl Renderer {
 		}
 
 		let mut wanted = *wanted;
+		// A style's light is flat, and has no use for probes.
+		let probes = self.world.light_probes.clone();
+		let probes = probes.filter(|_| !has_style(&self.world));
 
-		if self.world.light_probes.is_some() && !has_style(&self.world) {
-			// The probes know what comes from below.
+		if probes.is_some() {
+			// They know what comes from below.
 			wanted.ground = [0.0; 3];
 		}
 
@@ -2995,17 +3017,25 @@ impl Renderer {
 			sky.update(self.gpu.queue(), encoder, &wanted, self.frames);
 		}
 
-		self.update_probes();
+		self.update_probes(probes.as_ref());
 	}
 
-	/// Keeps the probes in step with the scene's, and with its sky.
-	fn update_probes(&mut self) {
-		let wanted = self.world.light_probes.as_ref();
+	/// Keeps the probes in step with those that are `wanted`, and with the sky.
+	fn update_probes(&mut self, wanted: Option<&Arc<LightProbes>>) {
 		let shown = self.probes.as_ref().map(|probes| &probes.source);
 
 		if shown.map(Arc::as_ptr) != wanted.map(Arc::as_ptr) {
 			let (device, queue) = (self.gpu.device(), self.gpu.queue());
 			self.probes = wanted.map(|probes| SceneProbes::new(device, queue, probes));
+			let lights_haze = self.gpu.capabilities().supports_compute;
+			self.lit_air = match (&self.probes, &self.sky) {
+				(Some(probes), Some(sky)) if lights_haze => {
+					let sampler = &self.shared.linear_sampler;
+					let air = LitAir::new(device, sampler, &self.globals, sky.air(), probes);
+					Some(air)
+				}
+				_ => None,
+			};
 			self.data_gen = self.data_gen.wrapping_add(1);
 		}
 
@@ -3129,7 +3159,12 @@ impl Renderer {
 				sky_rays: sky_rays(view, &view_inverse),
 				pattern: phase,
 				clear_air: sky.map_or(0.0, SkyLight::clear_air),
-				_padding: [0.0; 2],
+				lit_air_layer: LitAir::layer(air[2]),
+				_padding: 0.0,
+				lit_air: match &self.lit_air {
+					Some(_) => LitAir::place(index, view.viewport),
+					None => [0.0; 4],
+				},
 				probes,
 			};
 
@@ -3225,7 +3260,11 @@ impl Renderer {
 			(None, None) => &self.shared.environment,
 		};
 		// Only a sky has haze, so without one any texture will do.
-		let air_view = self.sky.as_ref().map_or(&self.shared.white, SceneSky::air);
+		let air_view = self
+			.sky
+			.as_ref()
+			.map_or(&self.shared.no_probes.light, SceneSky::air);
+		let air_view = self.lit_air.as_ref().map_or(air_view, |air| &air.view);
 		let no_probes = &self.shared.no_probes;
 		let (probe_index, probe_light) = self
 			.probes
