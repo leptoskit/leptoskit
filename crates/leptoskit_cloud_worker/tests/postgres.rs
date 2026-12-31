@@ -17,6 +17,7 @@ use leptoskit_cloud::size::DatabaseSize;
 use leptoskit_cloud::workers::DatabaseStep;
 use leptoskit_cloud_worker::Postgres;
 use leptoskit_cloud_worker::cluster::Databases as _;
+use leptoskit_cloud_worker::cluster::analytics_database_name;
 
 const NAME: &str = "env_0123456789abcdef0123456789abcdef";
 
@@ -483,6 +484,9 @@ async fn only_an_environments_names_are_touched() {
 		"env_x",
 		"ENV_0123456789ABCDEF0123456789ABCDEF",
 		"env_0123\"; DROP",
+		"ana_x",
+		"ana_0123456789ABCDEF0123456789ABCDEF",
+		"ana_0123456789abcdef0123456789abcdef0",
 	] {
 		assert_eq!(
 			postgres.ensure(&step(name), "password").await,
@@ -577,12 +581,225 @@ async fn a_database_someone_else_owns_is_never_adopted() {
 		postgres.ensure(&step(NAME), "password").await,
 		Err("its database is there already, owned by another role".to_owned())
 	);
+	assert!(postgres.remove(NAME).await.is_err());
 
 	let mut other = step(NAME);
 	other.role = "env_ffffffffffffffffffffffffffffffff".to_owned();
 	assert_eq!(
 		postgres.ensure(&other, "password").await,
 		Err("its role isn't named as its database is".to_owned())
+	);
+}
+
+/// Keep the fixture's administrator on trust, but actually check collector passwords.
+async fn require_tenant_passwords(admin: &tokio_postgres::Client) {
+	let hba: String = admin
+		.query_one("SHOW hba_file", &[])
+		.await
+		.expect("fixture")
+		.get(0);
+	std::fs::write(
+		hba,
+		"host all postgres 127.0.0.1/32 trust\nhost all all 127.0.0.1/32 scram-sha-256\n",
+	)
+	.expect("configure the private server");
+	assert!(
+		admin
+			.query_one("SELECT pg_reload_conf()", &[])
+			.await
+			.expect("reload")
+			.get::<_, bool>(0)
+	);
+}
+
+#[tokio::test]
+async fn analytics_logins_are_isolated_and_rotation_closes_only_the_old_sessions() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+	require_tenant_passwords(&admin).await;
+	let postgres = Postgres::new(&address).expect("address");
+	let [first, second] = [env_ref(1), env_ref(2)];
+	let a = analytics_database_name(&first);
+	let b = analytics_database_name(&second);
+	postgres
+		.ensure_analytics(&first, "old")
+		.await
+		.expect("create");
+	let initial = connect_as_tenant(&address, &a, "old").await;
+	initial
+		.batch_execute("CREATE TABLE events (id int)")
+		.await
+		.expect("write");
+	let restricted: bool = admin
+		.query_one(
+			"SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR \
+			 rolreplication OR rolbypassrls OR rolinherit) AND rolconnlimit = $2 \
+			 FROM pg_roles JOIN pg_database ON datdba = pg_roles.oid \
+			 WHERE datname = $1 AND rolname = $1",
+			&[
+				&a,
+				&i32::try_from(leptoskit_cloud_worker::postgres::CONNECTION_LIMIT).expect("limit"),
+			],
+		)
+		.await
+		.expect("its own login owns the database")
+		.get(0);
+	assert!(restricted);
+	postgres
+		.ensure_analytics(&first, "old")
+		.await
+		.expect("repeat");
+	postgres
+		.ensure_analytics(&second, "other")
+		.await
+		.expect("create");
+	let old = connect_as_tenant(&address, &a, "old").await;
+	let other = connect_as_tenant(&address, &b, "other").await;
+
+	for (role, database, password) in [(&a, &b, "old"), (&b, &a, "other")] {
+		let denied = tenant_connection(&address, role, database, password)
+			.await
+			.expect_err("isolated");
+		assert_eq!(
+			denied.code(),
+			Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE)
+		);
+	}
+
+	postgres
+		.ensure_analytics(&first, "new")
+		.await
+		.expect("rotate");
+	old.simple_query("SELECT 1")
+		.await
+		.expect_err("old session ended");
+	other.simple_query("SELECT 1").await.expect("unaffected");
+	let rejected = tenant_connection(&address, &a, &a, "old")
+		.await
+		.expect_err("revoked");
+	assert_eq!(
+		rejected.code(),
+		Some(&tokio_postgres::error::SqlState::INVALID_PASSWORD)
+	);
+	connect_as_tenant(&address, &a, "new")
+		.await
+		.batch_execute("INSERT INTO events VALUES (1)")
+		.await
+		.expect("data survived");
+
+	postgres.remove_analytics(&first).await.expect("remove");
+	postgres.remove_analytics(&first).await.expect("repeat");
+	let left = admin
+		.query(
+			"SELECT 1 FROM pg_database WHERE datname = $1 UNION ALL SELECT 1 FROM pg_roles \
+			 WHERE rolname = $1",
+			&[&a],
+		)
+		.await
+		.expect("catalog");
+	assert!(left.is_empty());
+	other
+		.simple_query("SELECT 1")
+		.await
+		.expect("still connected");
+}
+
+#[tokio::test]
+async fn analytics_refuses_foreign_ownership_and_unrestricted_roles_before_any_change() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+	let postgres = Postgres::new(&address).expect("address");
+	let environment = env_ref(3);
+	let name = analytics_database_name(&environment);
+	admin
+		.batch_execute(&format!("CREATE ROLE {name} LOGIN NOINHERIT"))
+		.await
+		.expect("role");
+	admin
+		.batch_execute(&format!("CREATE DATABASE {name}"))
+		.await
+		.expect("foreign database");
+	let connected = connect_as_tenant(&address, &name, "trust").await;
+
+	for owner in ["postgres", &name] {
+		if owner == name {
+			admin
+				.batch_execute(&format!(
+					"ALTER DATABASE {name} OWNER TO {name}; ALTER ROLE {name} CREATEDB"
+				))
+				.await
+				.expect("unsafe login");
+		}
+
+		postgres
+			.ensure_analytics(&environment, "replacement")
+			.await
+			.expect_err("refuse rotation");
+		postgres
+			.remove_analytics(&environment)
+			.await
+			.expect_err("refuse removal");
+		connected
+			.simple_query("SELECT 1")
+			.await
+			.expect("session intact");
+		let state = admin
+			.query_one(
+				"SELECT pg_get_userbyid(datdba), datacl IS NULL, rolpassword IS NULL, rolcreatedb \
+				 FROM pg_database JOIN pg_authid ON rolname = datname WHERE datname = $1",
+				&[&name],
+			)
+			.await
+			.expect("database and role intact");
+		assert_eq!(state.get::<_, String>(0), owner);
+		assert!(state.get::<_, bool>(1));
+		assert!(state.get::<_, bool>(2));
+		assert_eq!(state.get::<_, bool>(3), owner == name);
+	}
+}
+
+#[tokio::test]
+async fn ordinary_jobs_cannot_manage_archive_or_meter_analytics() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, _admin) = administrator(&server).await;
+	let postgres = Postgres::new(&address).expect("address");
+	let environment = env_ref(4);
+	let name = analytics_database_name(&environment);
+	postgres
+		.ensure_analytics(&environment, "private")
+		.await
+		.expect("create");
+	let mut spoof = step(NAME);
+	spoof.role.clone_from(&name);
+	assert!(postgres.ensure(&spoof, "bad").await.is_err());
+	let directory = tempfile::tempdir().expect("directory");
+	let dump = directory.path().join("analytics.dump");
+
+	for result in [
+		postgres.ensure(&step(&name), "bad").await,
+		postgres.remove(&name).await,
+		postgres.dump_database(&name, None, &dump).await.map(drop),
+		postgres.restore_database(&name, &dump).await,
+		postgres.measure_database_bytes(&name).await.map(drop),
+		postgres.set_read_only(&name, true).await,
+		postgres.enforce_storage_quota(&name, 1).await.map(drop),
+	] {
+		assert_eq!(result, Err("its name isn't an environment's".to_owned()));
+	}
+
+	assert!(!dump.exists());
+	assert!(
+		!postgres
+			.measure_all_database_bytes()
+			.await
+			.expect("sizes")
+			.contains_key(&name)
 	);
 }
 
@@ -828,15 +1045,24 @@ async fn connect_as_tenant(
 	db_name: &str,
 	password: &str,
 ) -> tokio_postgres::Client {
+	tenant_connection(admin_address, db_name, db_name, password)
+		.await
+		.expect("tenant connects")
+}
+
+async fn tenant_connection(
+	admin_address: &str,
+	role: &str,
+	db_name: &str,
+	password: &str,
+) -> Result<tokio_postgres::Client, tokio_postgres::Error> {
 	let mut url = url::Url::parse(admin_address).expect("url");
-	url.set_username(db_name).expect("user");
+	url.set_username(role).expect("user");
 	url.set_password(Some(password)).expect("pass");
 	url.set_path(&format!("/{db_name}"));
-	let (client, connection) = tokio_postgres::connect(url.as_str(), tokio_postgres::NoTls)
-		.await
-		.expect("tenant connects");
+	let (client, connection) = tokio_postgres::connect(url.as_str(), tokio_postgres::NoTls).await?;
 	tokio::spawn(connection);
-	client
+	Ok(client)
 }
 
 #[expect(

@@ -345,6 +345,12 @@ pub fn notifications_database_name(environment: &EnvironmentRef) -> String {
 	format!("ntf_{}", environment.environment.id.simple())
 }
 
+/// The collector's private database and login for a verified environment.
+#[must_use]
+pub fn analytics_database_name(environment: &EnvironmentRef) -> String {
+	format!("ana_{}", environment.environment.id.simple())
+}
+
 /// Whether `address`, the notifications database's leased URL, logs in as
 /// `name`, and its password is in none of `secrets`, the values the
 /// release's processes may be given: a control plane that leased it to the
@@ -1956,6 +1962,9 @@ mod tests {
 			notifications_database_name(&environment),
 			"ntf_0193a5b07c1d7e2f8a9b0c1d2e3f4a5b"
 		);
+		let analytics = analytics_database_name(&environment);
+		assert_eq!(analytics, "ana_0193a5b07c1d7e2f8a9b0c1d2e3f4a5b");
+		assert!(!is_environment_database(&environment, &analytics));
 	}
 
 	/// What the fakes below were asked to do.
