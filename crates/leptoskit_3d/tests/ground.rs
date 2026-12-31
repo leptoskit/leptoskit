@@ -8,6 +8,7 @@ mod support;
 use std::cell::Cell;
 use std::ops::RangeInclusive;
 
+use leptoskit_3d::glam::Quat;
 use leptoskit_3d::glam::Vec2;
 use leptoskit_3d::glam::Vec3;
 use leptoskit_3d::water::Water;
@@ -106,6 +107,20 @@ fn ground(mask: &Picture, layers: &[Layer], more: &str) -> Card {
 	card
 }
 
+/// Dry and damp earth on the near quarters of the mask, and dry and wet silt on
+/// the far ones.
+fn quarters() -> Card {
+	// Its first row is nearest to the viewer, at +z.
+	let mask = Picture::new(SIDE, SIDE, |x, y| match (x < HALF, y < HALF) {
+		(true, true) => DRY,
+		(false, true) => [128, 0, 0, 0],
+		(true, false) => SILT,
+		(false, false) => [255, 255, 0, 0],
+	});
+	let layers = [RED, GREEN, BLUE].map(|color| Layer::new(plain(color)));
+	ground(&mask, &layers, "")
+}
+
 /// Straight down on the whole of it, with −z at the top.
 fn above() -> View {
 	View {
@@ -151,23 +166,9 @@ fn assert_within(value: f32, range: RangeInclusive<f32>, what: &str) {
 }
 
 #[test]
-fn the_mask_lies_on_the_world_and_picks_the_layers() {
+fn the_mask_lies_on_the_model_and_picks_the_layers() {
 	let Some(gpu) = gpu() else { return };
-	// Its first row is nearest to the viewer, at +z.
-	let mask = Picture::new(SIDE, SIDE, |x, y| match (x < HALF, y < HALF) {
-		(true, true) => DRY,
-		(false, true) => [128, 0, 0, 0],
-		(true, false) => SILT,
-		(false, false) => [255, 255, 0, 0],
-	});
-	let layers = [RED, GREEN, BLUE].map(|color| Layer::new(plain(color)));
-	let drawn = draw(
-		gpu,
-		&ground(&mask, &layers, "").load(),
-		&above(),
-		noon(),
-		SIDE,
-	);
+	let drawn = draw(gpu, &quarters().load(), &above(), noon(), SIDE);
 
 	let near = sides(&drawn, 3 * SIDE / 4);
 	assert_eq!(near.map(strongest), [0, 1], "dry and damp earth: {near:?}");
@@ -175,6 +176,154 @@ fn the_mask_lies_on_the_world_and_picks_the_layers() {
 	assert_eq!(far.map(strongest), [2, 2], "dry and wet silt: {far:?}");
 	let [dry, wet] = far.map(|[.., blue, _]| linear(blue));
 	assert!(wet < 0.85 * dry, "wet silt is {wet}, dry silt {dry}");
+}
+
+/// What a scene can do that makes the renderer work its parts out in other ways.
+fn ways() -> [Vec<Op>; 4] {
+	[
+		vec![],
+		// It keeps nothing from frame to frame.
+		vec![Op::SetLight(Light {
+			shadow: 0.01,
+			..noon()
+		})],
+		vec![Op::SetStyle(Style {
+			ink: Some(Ink::default()),
+			..Style::default()
+		})],
+		// It draws the depth first.
+		vec![
+			Op::SetBackdrop(Backdrop::Color([0.0, 0.0, 0.0, 1.0])),
+			Op::SetPostProcess(PostProcessConfig {
+				hdr: true,
+				anti_aliasing: AntiAliasing::OverTime,
+				contact_shadows: Some(ContactShadows::natural()),
+				..PostProcessConfig::default()
+			}),
+		],
+	]
+}
+
+/// If the camera and the sun go along, nobody can tell.
+#[test]
+fn the_mask_goes_with_its_model() {
+	const SCALE: f32 = 2.0;
+	let Some(gpu) = gpu() else { return };
+	let card = quarters().load();
+	let turn = Quat::from_rotation_y(2.1) * Quat::from_rotation_x(0.2);
+	let place = Vec3::new(140.0, 3.0, -65.0);
+	let View {
+		eye,
+		height,
+		distance,
+	} = above();
+	let along = [
+		Op::SetTransform {
+			node: NodeId(1),
+			transform: Transform {
+				translation: place.to_array(),
+				rotation: turn.to_array(),
+				scale: [SCALE; 3],
+			},
+		},
+		Op::SetCamera {
+			transform: Transform {
+				translation: (place + turn * eye * SCALE).to_array(),
+				rotation: (turn * Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::NEG_Y)).to_array(),
+				..Transform::default()
+			},
+			fov_y: 2.0 * (height / 2.0 / distance).atan(),
+			near: 0.1,
+			far: 200.0,
+		},
+	];
+
+	for way in ways() {
+		let [here, there] = [&[][..], &along].map(|along| {
+			let ops = [&way, along].concat();
+			let turn = if along.is_empty() {
+				Quat::IDENTITY
+			} else {
+				turn
+			};
+			let ops = ops.into_iter().map(|op| match op {
+				Op::SetLight(light) => Op::SetLight(turned(light, turn)),
+				op => op,
+			});
+			let ops: Vec<Op> = ops.collect();
+			draw_after(gpu, &card, &above(), turned(noon(), turn), &ops, SIDE)
+		});
+		let apart = here.furthest(&there);
+		assert!(apart <= 3, "{apart} apart after {way:?}");
+	}
+}
+
+fn turned(light: Light, turn: Quat) -> Light {
+	Light {
+		direction: (turn * Vec3::from(light.direction)).to_array(),
+		..light
+	}
+}
+
+/// Each has a mask of its own, wherever it goes next.
+#[test]
+fn the_same_ground_can_lie_in_two_places() {
+	let Some(gpu) = gpu() else { return };
+	let layers = [RED, GREEN, BLUE].map(|color| Layer::new(plain(color)));
+	let card = ground(&halves(DRY, SILT), &layers, "").load();
+	let view = View {
+		eye: Vec3::new(0.0, 6.0, 0.0),
+		height: 2.0,
+		distance: 6.0,
+	};
+	let put = |node: u32, x: f32, turn: f32| Op::SetTransform {
+		node: NodeId(node),
+		transform: Transform {
+			translation: [x, 0.0, 0.0],
+			rotation: Quat::from_rotation_y(turn).to_array(),
+			..Transform::default()
+		},
+	};
+	let another = Op::Spawn {
+		node: NodeId(2),
+		asset: Some(AssetId(1)),
+		parent: None,
+	};
+	let back = std::f32::consts::PI;
+
+	for way in ways() {
+		let ops = [way.clone(), vec![another.clone()]].concat();
+		let mut renderer = stage(gpu, &card, &view, noon(), &ops);
+		let mut look = |ops: Vec<Op>| {
+			renderer.world_mut().apply(ops);
+			renderer.advance(0.0);
+			let pixels = renderer.render_to_rgba(SIDE, SIDE).unwrap();
+			let drawn = Drawn::new(&renderer, &pixels, SIDE);
+			[1, 3, 5, 7].map(|eighth| {
+				let texel = drawn.row(HALF)[(eighth * SIDE / 8) as usize];
+				(texel[..3] != [0; 3]).then(|| strongest(texel))
+			})
+		};
+
+		let (red, blue) = (Some(0), Some(2));
+		let beside = look(vec![put(1, -0.5, 0.0), put(2, 0.5, back)]);
+		assert_eq!(beside, [red, blue, blue, red], "after {way:?}");
+		let turned = look(vec![put(1, -0.5, back)]);
+		assert_eq!(turned, [blue, red, blue, red], "after {way:?}");
+		let swapped = look(vec![put(1, 0.5, 0.0), put(2, -0.5, back)]);
+		assert_eq!(swapped, [blue, red, red, blue], "after {way:?}");
+		let alone = look(vec![Op::Remove { node: NodeId(1) }, put(2, 0.5, 0.0)]);
+		assert_eq!(alone[2..], [red, blue], "after {way:?}");
+		let again = look(vec![
+			Op::Spawn {
+				node: NodeId(3),
+				asset: Some(AssetId(1)),
+				parent: None,
+			},
+			put(3, -0.5, back),
+		]);
+		assert_eq!(again, [blue, red, red, blue], "after {way:?}");
+	}
 }
 
 /// With fewer layers, the last one takes the place of those that are missing.

@@ -262,7 +262,7 @@ Each layer has three textures, named after it. They and the mask can be images i
 | `dry_clay_normal`  | the grain's slope | its slope up   |                  |                                        |
 | `dry_clay_surface` | occlusion         | roughness, dry |                  |                                        |
 
-- **The mask lies in the world**, not on the model. Its first corner is at `origin_xz`, its columns run toward +X, and its rows toward −Z for `size_m` metres. So leave the model at the scene's origin.
+- **The mask lies over the whole model**, seen from above. Its first corner is at `origin_xz` in the file's own metres, its columns run toward +X, and its rows toward −Z for `size_m` metres. Move, turn, or scale the model, and the mask goes with it. You can show the same ground in several places.
 - **The layers repeat** with the first texture coordinates. Choose how large they are there. About two metres works well for soil. Far away they grow by themselves, and their colour changes slowly from place to place, so you don't see the repeat.
 - **The first layer turns into the second** as the mask's red goes from 40 to 128 of 255. The third shows where green is high.
 - **The material's own `normalTexture` still counts**, for shapes too small for the mesh, such as footprints. It may use the second texture coordinates, which must run the same way as the first.

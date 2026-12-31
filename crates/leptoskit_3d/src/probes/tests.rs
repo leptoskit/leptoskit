@@ -14,6 +14,7 @@ use super::samples::OFF;
 use super::work::Random;
 use super::*;
 use crate::asset::AlphaMode;
+use crate::asset::Ground;
 use crate::asset::Image;
 use crate::asset::NamedImage;
 use crate::asset::SamplerDesc;
@@ -426,6 +427,53 @@ fn light_falls_through_the_holes_of_leaves() {
 		place[1].images[0].resident().is_none(),
 		"it is let go again"
 	);
+}
+
+/// The mask of ground goes with its model.
+#[test]
+fn turned_ground_sends_on_the_colour_that_is_seen_there() {
+	let image = |texels: &[[u8; 4]]| {
+		let pixels = texels.concat();
+		NamedImage::from(Image::from_pixels(texels.len() as u32, 1, pixels))
+	};
+	let (red, blue) = (image(&[[255, 0, 0, 0]]), image(&[[0, 0, 255, 0]]));
+	let mut clay = sheet(2.0, 0.0);
+	clay.materials[0].ground = Some(0);
+	clay.grounds.push(Ground {
+		// Dry toward -X, and silt toward +X.
+		mask: image(&[[0; 4], [0, 255, 0, 0]]),
+		colors: vec![red.clone(), red, blue],
+		normals: Vec::new(),
+		surfaces: Vec::new(),
+		corner: [-2.0, 2.0],
+		side: 4.0,
+		normal_scale: 1.0,
+		strength: [1.0; 2],
+		wet_roughness: 1.0,
+		wet_color: [1.0; 3],
+	});
+	let turned = Mat4::from_translation(Vec3::new(30.0, 1.0, -7.0)) * Mat4::from_rotation_y(2.0);
+
+	for place in [Mat4::IDENTITY, turned] {
+		let things = [Standing {
+			asset: &clay,
+			place,
+			moving: &[],
+		}];
+		let scene = Obstacles::new(&things);
+		let mut random = Random::new(1);
+		let mut spots = Vec::new();
+		scene.spots(4.0, || random.next(), |spot| spots.push(spot));
+		assert!(spots.len() > 50);
+
+		for spot in spots {
+			let on = place.inverse().transform_point3(spot.place);
+			let Vec3 {
+				x: red, z: blue, ..
+			} = scene.color(&spot).back;
+			assert_eq!(red > blue, on.x < 0.0, "{red} red and {blue} blue at {on}");
+		}
+	}
 }
 
 #[test]

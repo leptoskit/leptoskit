@@ -282,6 +282,15 @@ impl CasterRecord {
 			params: [joints, morph, 0, 0],
 		}
 	}
+
+	/// The same, with what it says of the frame's data as `counted` gives it.
+	#[cfg(test)]
+	pub fn recounted(mut self, counted: impl Fn(u32) -> u32) -> Self {
+		let [joints, morph, ..] = &mut self.params;
+		*joints = counted(*joints);
+		*morph = counted(*morph);
+		self
+	}
 }
 
 /// One primitive that casts, and the maps it casts into.

@@ -375,7 +375,7 @@ impl<'a> Gathered<'a> {
 			let place = thing.place * place;
 
 			for primitive in &mesh.primitives {
-				self.primitive(asset, primitive, &place, &mut materials);
+				self.primitive(thing, primitive, &place, &mut materials);
 			}
 		}
 	}
@@ -383,11 +383,12 @@ impl<'a> Gathered<'a> {
 	/// Adds a part of a mesh, unless it is of glass or the like.
 	fn primitive(
 		&mut self,
-		asset: &'a Asset,
+		thing: &Standing<'a>,
 		primitive: &Primitive,
 		place: &Mat4,
 		materials: &mut HashMap<usize, (Option<Holes>, Arc<Paint>)>,
 	) {
+		let asset = thing.asset;
 		let material = &asset.materials[primitive.material];
 
 		if material.alpha == AlphaMode::Blend || material.transmission > 0.0 {
@@ -395,7 +396,7 @@ impl<'a> Gathered<'a> {
 		}
 
 		let (holes, paint) = materials.entry(primitive.material).or_insert_with(|| {
-			let paint = Paint::new(asset, material, &mut self.pictures);
+			let paint = Paint::new(asset, material, thing.place, &mut self.pictures);
 			(self.holes(asset, material), Arc::new(paint))
 		});
 		self.runs.push(Run {

@@ -32,6 +32,7 @@ use leptoskit_3d::PunctualLight;
 use leptoskit_3d::SceneLimits;
 
 use crate::Error;
+use crate::camera_cut::CameraCut;
 use crate::ecs::Changed;
 use crate::ecs::Component;
 use crate::ecs::Entity;
@@ -220,6 +221,10 @@ impl SceneSync {
 		self.syncs += 1;
 		let mut ops = Vec::new();
 		paint_panels(world, paint);
+
+		if world.remove_resource::<CameraCut>().is_some() {
+			scene.cut();
+		}
 
 		let read = Seen::all(world);
 		let world = &*world;

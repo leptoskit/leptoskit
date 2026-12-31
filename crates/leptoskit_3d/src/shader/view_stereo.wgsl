@@ -19,13 +19,13 @@ fn use_view(view: u32) {
 @vertex
 fn vs_static(vertex: Vertex, instance: Instance, @builtin(view_index) view: u32) -> Varyings {
 	use_view(view);
-	return static_vertex(vertex, instance);
+	return on_ground(static_vertex(vertex, instance), instance.params.x);
 }
 
 @vertex
 fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance, @builtin(view_index) view: u32) -> Varyings {
 	use_view(view);
-	return skinned_vertex(vertex, skin, instance);
+	return on_ground(skinned_vertex(vertex, skin, instance), NONE);
 }
 
 @fragment

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use glam::Mat4;
 use glam::Vec2;
 use glam::Vec3;
 
@@ -182,6 +183,8 @@ pub(super) struct Earth {
 	/// Dry earth, damp earth, and silt.
 	layers: [Vec3; 3],
 	tint: Vec3,
+	/// From the world to where the mask lies.
+	to_mask: Mat4,
 	corner: Vec2,
 	side: f32,
 	wet: Vec3,
@@ -239,9 +242,10 @@ impl Point<'_> {
 }
 
 impl Paint {
-	pub fn new(asset: &Asset, material: &Material, pictures: &mut Pictures) -> Self {
+	/// The paint of `material` on a model of `asset` at `root`.
+	pub fn new(asset: &Asset, material: &Material, root: Mat4, pictures: &mut Pictures) -> Self {
 		if let Some(ground) = material.ground.and_then(|index| asset.grounds.get(index)) {
-			return Self::Ground(Box::new(Earth::new(ground, material, pictures)));
+			return Self::Ground(Box::new(Earth::new(ground, material, root, pictures)));
 		}
 
 		let mut read = |texture: Option<TextureRef>| {
@@ -306,7 +310,7 @@ impl Coat {
 }
 
 impl Earth {
-	fn new(ground: &Ground, material: &Material, pictures: &mut Pictures) -> Self {
+	fn new(ground: &Ground, material: &Material, root: Mat4, pictures: &mut Pictures) -> Self {
 		let mask = pictures.get(&ground.mask, OUTLINE);
 		let mut mean = |index: usize| {
 			let layer = ground.colors.get(index).or(ground.colors.last());
@@ -316,6 +320,7 @@ impl Earth {
 			mask,
 			layers: [mean(0), mean(1), mean(2)],
 			tint: Vec3::from_slice(&material.base_color),
+			to_mask: Ground::to_mask(root),
 			corner: ground.corner.into(),
 			side: ground.side,
 			wet: ground.wet_color.into(),
@@ -327,7 +332,7 @@ impl Earth {
 	fn at(&self, point: &Point<'_>) -> Color {
 		let Vec3 {
 			x: east, z: south, ..
-		} = point.place;
+		} = self.to_mask.transform_point3(point.place);
 		let on = Vec2::new(east - self.corner.x, self.corner.y - south) / self.side;
 		let inside = on.clamp(Vec2::ZERO, Vec2::splat(0.9999));
 		let [wetness, silt, _, water] =
