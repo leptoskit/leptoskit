@@ -45,6 +45,7 @@ use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+pub use device::headless_emulator_args;
 pub use document::target_from_json;
 pub use drag::DragEnd;
 pub use drag::DragPlace;
@@ -259,8 +260,8 @@ pub struct Target {
 	/// Extra namespaced driver capabilities.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub capabilities: BTreeMap<String, Value>,
-	/// Whether a spawned browser runs headless. On by default; turn it off to
-	/// watch a web journey.
+	/// Start browsers, Android emulators and iOS simulators without opening a
+	/// window. Set to false to show the window on the host that starts them.
 	#[serde(default = "default_true")]
 	pub headless: bool,
 	/// Deadline for session creation, including driver and app start.

@@ -594,9 +594,34 @@ fn install_open_and_sanity_build_documents() {
 }
 
 #[test]
+fn mobile_windows_are_opt_in_for_dev_and_device_boot() {
+	use clap::Parser as _;
+	use leptoskit_cli::cli::Cli;
+	use leptoskit_cli::cli::Command;
+
+	for mut args in [vec!["lk", "dev"], vec!["lk", "device", "boot", "Pixel"]] {
+		for expected in [false, true] {
+			let command = Cli::try_parse_from(&args).unwrap().command;
+
+			let headful = match command {
+				Command::Dev { headful, .. }
+				| Command::Device {
+					command: DeviceCommand::Boot { headful, .. },
+				} => headful,
+				_ => unreachable!(),
+			};
+
+			assert_eq!(headful, expected);
+			args.push("--headful");
+		}
+	}
+}
+
+#[test]
 fn boot_reports_unknown_devices() {
 	let error = document(DeviceCommand::Boot {
 		id: "leptoskit-no-such-device".to_owned(),
+		headful: false,
 		remote: None,
 		local: true,
 	})
@@ -804,6 +829,7 @@ fn commands_resolve_against_a_given_inventory() {
 	let boot = document_with(
 		DeviceCommand::Boot {
 			id: "KNOWN".to_owned(),
+			headful: false,
 			remote: None,
 			local: false,
 		},
@@ -811,15 +837,18 @@ fn commands_resolve_against_a_given_inventory() {
 	)
 	.unwrap();
 	assert!(matches!(boot.steps[0], Step::Boot));
+	assert!(boot.target.headless);
 	let avd_boot = document_with(
 		DeviceCommand::Boot {
 			id: "KNOWN".to_owned(),
+			headful: true,
 			remote: None,
 			local: false,
 		},
 		&devices(inventory::DeviceKind::AndroidAvd),
 	)
 	.unwrap();
+	assert!(!avd_boot.target.headless);
 	assert!(matches!(
 		avd_boot.steps[0],
 		Step::StartEmulator { port: None, .. }
@@ -839,6 +868,7 @@ fn commands_resolve_against_a_given_inventory() {
 	let error = document_with(
 		DeviceCommand::Boot {
 			id: "KNOWN".to_owned(),
+			headful: true,
 			remote: None,
 			local: false,
 		},
@@ -982,6 +1012,77 @@ fn with_fake(directory: &std::path::Path, tool: &str, script: &str) -> String {
 		directory.display(),
 		std::env::var("PATH").unwrap_or_default()
 	)
+}
+
+/// Mark commands inside the fake SSH session so opening Simulator on the
+/// wrong machine fails even when both machines have an `open` tool.
+#[cfg(unix)]
+#[test]
+fn simulator_windows_open_only_on_the_host_that_booted_a_headful_device() {
+	use std::fmt::Write as _;
+
+	let temp = tempfile::tempdir().unwrap();
+	let dir = temp.path();
+	let path = with_fake(
+		dir,
+		"ssh",
+		r#"export HOST_SIDE=lab
+for command; do :; done
+exec /bin/sh -c "$command""#,
+	);
+	with_fake(
+		dir,
+		"xcrun",
+		r#"echo "$HOST_SIDE $*" >> calls
+if [ "$*" = "simctl boot LIVE" ]; then echo Booted >&2; exit 1; fi"#,
+	);
+	with_fake(dir, "open", r#"echo "$HOST_SIDE open $*" >> calls"#);
+
+	let run = |args: &[&str]| {
+		let output = std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+			.current_dir(dir)
+			.env("XDG_CONFIG_HOME", dir.join("xdg"))
+			.env("PATH", &path)
+			.env("LEPTOSKIT_SSH", dir.join("ssh"))
+			.env("HOST_SIDE", "local")
+			.arg("device")
+			.args(args)
+			.output()
+			.unwrap();
+		assert!(output.status.success(), "{output:?}");
+	};
+	run(&["remote", "add", "lab", "ssh://stubhost"]);
+
+	for host in ["local", "lab"] {
+		for (id, headless) in [("NEW", None), ("NEW", Some(false)), ("LIVE", Some(false))] {
+			let mut target = serde_json::json!({"kind":"ios_simulator", "device":id});
+
+			if host == "lab" {
+				target["remote"] = host.into();
+			}
+
+			if let Some(value) = headless {
+				target["headless"] = value.into();
+			}
+
+			let doc = serde_json::json!({"target":target, "steps":[{"action":"boot"}]});
+			std::fs::write(dir.join("boot.json"), doc.to_string()).unwrap();
+			std::fs::write(dir.join("calls"), "").unwrap();
+			run(&["run", "boot.json"]);
+
+			let mut expected =
+				format!("{host} simctl boot {id}\n{host} simctl bootstatus {id} -b\n");
+
+			if id == "NEW" && headless == Some(false) {
+				writeln!(expected, "{host} open -a Simulator").unwrap();
+			}
+
+			assert_eq!(
+				std::fs::read_to_string(dir.join("calls")).unwrap(),
+				expected
+			);
+		}
+	}
 }
 
 /// Types "Zoë" into a Mac app, with a stand-in for the process that keeps the

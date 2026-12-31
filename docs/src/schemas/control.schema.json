@@ -1627,7 +1627,7 @@
 					]
 				},
 				"headless": {
-					"description": "Whether a spawned browser runs headless. On by default; turn it off to\nwatch a web journey.",
+					"description": "Start browsers, Android emulators and iOS simulators without opening a\nwindow. Set to false to show the window on the host that starts them.",
 					"type": "boolean",
 					"default": true
 				},

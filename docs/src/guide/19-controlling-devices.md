@@ -15,6 +15,19 @@ leptoskit device list            # a table for humans
 leptoskit device list --json     # the same inventory for scripts
 ```
 
+`leptoskit device boot` starts an iOS simulator or Android virtual device (AVD) without opening a window. You can still take screenshots and send input. Add `--headful` to see the window on the machine that boots it, including an SSH host. In a control document, set `target.headless` to `false` for the same effect with `boot` or `start_emulator`.
+
+On Apple Silicon Macs, a local headless Android emulator [uses the host GPU at 30 Hz](../platforms/android.md#rendering-without-a-window). Set `LEPTOSKIT_EMULATOR_PROFILE=full` to keep the SDK defaults without opening a window.
+
+The device stays up after the command exits. To stop it, look up the running device in `device list`. Use its Android serial or iOS UDID for shutdown, even if you started it by AVD name.
+
+```sh
+leptoskit device boot Pixel_7
+leptoskit device list
+leptoskit device shutdown emulator-5554
+leptoskit device boot Pixel_7 --headful
+```
+
 ## One command at a time
 
 Every action command prints a JSON outcome and exits non-zero when its step failed, so they compose in scripts and shell loops:

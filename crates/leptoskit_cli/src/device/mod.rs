@@ -440,6 +440,9 @@ pub enum DeviceCommand {
 	Boot {
 		/// The simulator UDID or AVD name, as `device list` prints it.
 		id: String,
+		/// Show the window on the host that starts the simulator or emulator.
+		#[arg(long)]
+		headful: bool,
 		/// Configured remote machine name; inferred from the device id when omitted.
 		#[arg(long, conflicts_with = "local")]
 		remote: Option<String>,
@@ -664,7 +667,7 @@ pub struct TargetArgs {
 	/// browser driver that is then not spawned locally.
 	#[arg(long)]
 	pub endpoint: Option<String>,
-	/// Show the browser window; headless is the default.
+	/// Show the window when starting a browser, simulator or emulator.
 	#[arg(long)]
 	pub headful: bool,
 	/// How long to wait for an element to appear: 15 seconds in a check, 5 in
@@ -1325,9 +1328,12 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 		DeviceCommand::List { .. } | DeviceCommand::Remote { .. } => {
 			unreachable!("list and remote commands take no document")
 		}
-		DeviceCommand::Boot { id, remote, local } => {
-			boot_document(id, local, remote.as_deref(), inventory)
-		}
+		DeviceCommand::Boot {
+			id,
+			remote,
+			local,
+			headful,
+		} => boot_document(id, local, remote.as_deref(), inventory, headful),
 		DeviceCommand::Shutdown { id, remote, local } => {
 			shutdown_document(id, local, remote.as_deref(), inventory)
 		}
@@ -1701,6 +1707,7 @@ fn boot_document(
 	local_only: bool,
 	remote_filter: Option<&str>,
 	inventory: &inventory::Inventory,
+	headful: bool,
 ) -> Result<Document> {
 	let (entry, kind) = resolve_bootable(&id, local_only, remote_filter, inventory)?;
 
@@ -1724,7 +1731,10 @@ fn boot_document(
 
 	Ok(Document {
 		schema_version: SCHEMA_VERSION,
-		target: device_only_target(kind, device, resolved_remote),
+		target: Target {
+			headless: !headful,
+			..device_only_target(kind, device, resolved_remote)
+		},
 		steps: vec![step],
 	})
 }
@@ -2157,6 +2167,7 @@ mod tests {
 		assert!(bare.needs_inventory());
 		assert!(needs_inventory(&DeviceCommand::Boot {
 			id: "278DD3BE".to_owned(),
+			headful: false,
 			remote: None,
 			local: false,
 		}));

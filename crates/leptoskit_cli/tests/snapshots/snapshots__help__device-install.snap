@@ -56,7 +56,7 @@ Options:
           A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally
 
       --headful
-          Show the browser window; headless is the default
+          Show the window when starting a browser, simulator or emulator
 
       --wait <SECONDS>
           How long to wait for an element to appear: 15 seconds in a check, 5 in an action

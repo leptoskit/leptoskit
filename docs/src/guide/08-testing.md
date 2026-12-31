@@ -157,7 +157,7 @@ leptoskit test run --platform android --device emulator-5554 \
   --binary target/aarch64-linux-android/debug/examples/journey
 ```
 
-To start an installed AVD, supply its name and an unused even emulator port:
+To start an installed AVD, supply its name and an unused even emulator port. The test runner starts it without a window, audio or boot animation. On Apple Silicon Macs, set [`LEPTOSKIT_EMULATOR_PROFILE=full`](../platforms/android.md#rendering-without-a-window) to use the AVD's usual renderer and refresh rate during a test.
 
 ```sh
 leptoskit test run --platform android --device emulator-5556 --avd My_AVD \

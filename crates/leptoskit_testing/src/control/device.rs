@@ -51,15 +51,26 @@ pub fn boot(target: &Target, remote: Option<&Remote>, timeout: Duration) -> Resu
 	only(target, TargetKind::IosSimulator, "booting")?;
 	let id = device_id(target)?;
 	let mut command = tools::simctl_command(remote, &["boot", id], &[])?;
+
 	// An already-booted simulator answers "Unable to boot device in state
 	// Booted"; waiting for it below is still the right outcome.
-	if let Err(error) = tools::run_checked(remote, "simctl", &mut command, timeout)
-		&& !error.to_string().contains("Booted")
-	{
-		return Err(error);
-	}
+	let started = match tools::run_checked(remote, "simctl", &mut command, timeout) {
+		Ok(_) => true,
+		Err(error) if error.to_string().contains("Booted") => false,
+		Err(error) => return Err(error),
+	};
+
 	let mut status = tools::simctl_command(remote, &["bootstatus", id, "-b"], &[])?;
 	tools::run_checked(remote, "simctl", &mut status, timeout)?;
+
+	if started && !target.headless {
+		let open = super::gestures::ToolPlan::Command {
+			program: "open".to_owned(),
+			args: vec!["-a".to_owned(), "Simulator".to_owned()],
+			detach: false,
+		};
+		run_plan(remote, &open, timeout)?;
+	}
 
 	Ok(())
 }
@@ -168,30 +179,12 @@ pub fn start_emulator(
 		}
 	}
 
-	let port_string = port.to_string();
+	let mut command = emulator_command(remote, avd, port, target.headless)?;
 
 	if let Some(remote) = remote {
-		let script = remote::posix_detached_script(
-			&remote.path,
-			"emulator",
-			&[
-				"-avd".to_owned(),
-				avd.to_owned(),
-				"-port".to_owned(),
-				port_string,
-				"-no-audio".to_owned(),
-				"-no-snapshot-save".to_owned(),
-			],
-		)?;
-		let mut command = remote::ssh_command(remote, &script)?;
 		tools::run_checked(Some(remote), "emulator", &mut command, timeout)?;
 		wait_for_remote_emulator(remote, &serial, timeout)?;
 	} else {
-		let mut command = tools::android_tool("emulator");
-		command
-			.args(["-avd", avd, "-port", &port_string, "-no-audio"])
-			// Full snapshots would make two runs of one journey diverge.
-			.arg("-no-snapshot-save");
 		let mut child = tools::spawn_detached_child(&mut command)?;
 
 		// `adb wait-for-device` blocks for the whole deadline even when the
@@ -205,6 +198,69 @@ pub fn start_emulator(
 	let mut completed = tools::adb_command(remote, &serial, &["shell", &wait_cmd])?;
 	tools::run_checked(remote, "adb", &mut completed, timeout)?;
 	Ok(())
+}
+
+/// Flags for a headless Android emulator. On a local Apple Silicon Mac,
+/// `LEPTOSKIT_EMULATOR_PROFILE=full` keeps the AVD's renderer and refresh rate.
+/// Each caller chooses its own snapshot and process lifetime policy.
+pub fn headless_emulator_args(remote: Option<&Remote>) -> Vec<&'static str> {
+	headless_flags(
+		cfg!(all(target_os = "macos", target_arch = "aarch64")),
+		remote,
+		std::env::var("LEPTOSKIT_EMULATOR_PROFILE").ok().as_deref(),
+	)
+}
+
+fn headless_flags(
+	apple_silicon: bool,
+	remote: Option<&Remote>,
+	profile: Option<&str>,
+) -> Vec<&'static str> {
+	let mut flags = vec!["-no-window", "-no-audio", "-no-boot-anim"];
+
+	// Without a window, auto can fall back to software rendering on Apple
+	// Silicon. Only the local host is known to have the same GPU access.
+	if apple_silicon && remote.is_none() && profile != Some("full") {
+		flags.extend(["-gpu", "host", "-vsync-rate", "30"]);
+	}
+
+	flags
+}
+
+fn emulator_command(
+	remote: Option<&Remote>,
+	avd: &str,
+	port: u16,
+	headless: bool,
+) -> Result<Command, Error> {
+	let mut args = vec![
+		"-avd".to_owned(),
+		avd.to_owned(),
+		"-port".to_owned(),
+		port.to_string(),
+	];
+
+	if headless {
+		args.extend(
+			headless_emulator_args(remote)
+				.into_iter()
+				.map(str::to_owned),
+		);
+	} else {
+		args.push("-no-audio".to_owned());
+	}
+
+	// Full snapshots would make two runs of one journey diverge.
+	args.push("-no-snapshot-save".to_owned());
+
+	if let Some(remote) = remote {
+		let script = remote::posix_detached_script(&remote.path, "emulator", &args)?;
+		remote::ssh_command(remote, &script)
+	} else {
+		let mut command = tools::android_tool("emulator");
+		command.args(args);
+		Ok(command)
+	}
 }
 
 /// How long to wait for an Android activity to take focus after `am start`. The
@@ -2630,6 +2686,57 @@ mod plan_tests {
 			.decode(encoded)
 			.expect("valid base64");
 		String::from_utf8(bytes).expect("utf-8 script")
+	}
+
+	#[test]
+	fn only_local_apple_silicon_overrides_the_headless_renderer_and_refresh_rate() {
+		let ssh = super::remote::Remote::new("lab", "ssh://host", None, vec![]).unwrap();
+		let stock = ["-no-window", "-no-audio", "-no-boot-anim"];
+		assert_eq!(super::headless_flags(false, None, None), stock);
+		assert_eq!(super::headless_flags(true, Some(&ssh), None), stock);
+		assert_eq!(super::headless_flags(true, None, Some("full")), stock);
+		assert_eq!(
+			super::headless_flags(true, None, None),
+			[
+				"-no-window",
+				"-no-audio",
+				"-no-boot-anim",
+				"-gpu",
+				"host",
+				"-vsync-rate",
+				"30"
+			]
+		);
+	}
+
+	#[test]
+	fn local_and_ssh_emulators_share_launch_flags_and_snapshot_policy() {
+		const PORT: u16 = 5560;
+		let ssh = super::remote::Remote::new("lab", "ssh://host", None, vec![]).unwrap();
+		let expected = |flags: Vec<&'static str>| {
+			let mut args = vec!["-avd", "Pixel XL", "-port", "5560"];
+			args.extend(flags);
+			args.push("-no-snapshot-save");
+			args
+		};
+
+		for (headless, local_flags, remote_flags) in [
+			(
+				true,
+				super::headless_emulator_args(None),
+				vec!["-no-window", "-no-audio", "-no-boot-anim"],
+			),
+			(false, vec!["-no-audio"], vec!["-no-audio"]),
+		] {
+			let local = super::emulator_command(None, "Pixel XL", PORT, headless).unwrap();
+			assert_eq!(command_args(&local), expected(local_flags));
+
+			let remote = super::emulator_command(Some(&ssh), "Pixel XL", PORT, headless).unwrap();
+			assert!(decode_ssh_script(&remote).ends_with(&format!(
+				"nohup 'emulator' '{}' </dev/null >/dev/null 2>&1 &\n",
+				expected(remote_flags).join("' '")
+			)));
+		}
 	}
 
 	#[test]

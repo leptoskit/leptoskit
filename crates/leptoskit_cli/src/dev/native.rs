@@ -189,13 +189,23 @@ impl Device {
 		}
 	}
 
-	fn label(&self) -> &str {
+	fn label(&self) -> String {
 		match self {
-			Self::Local(_) => "this machine",
-			Self::Simulator { name, .. } => name,
-			Self::Android { serial, .. } => serial,
+			Self::Local(_) => "this machine".to_owned(),
+			Self::Simulator { name, udid } => format!("{name} ({udid})"),
+			Self::Android { serial, .. } => serial.clone(),
 		}
 	}
+}
+
+fn report_boot(platform: &str, id: &str) {
+	let cli = crate::cli::invoked_name();
+	ui::tagged(
+		platform,
+		format_args!(
+			"{id} stays running after dev exits. Stop it with `{cli} device shutdown {id} --local`"
+		),
+	);
 }
 
 #[derive(Debug, Deserialize)]
@@ -308,6 +318,7 @@ fn parse_adb_devices(output: &str) -> Vec<String> {
 #[derive(Debug, Clone)]
 pub struct Tools {
 	pub(crate) extension_browser: crate::extension::browser::ExtensionBrowser,
+	pub(crate) headful: bool,
 	xcrun: PathBuf,
 	adb: PathBuf,
 	emulator: PathBuf,
@@ -356,6 +367,7 @@ impl Tools {
 	pub fn from_environment() -> Self {
 		Self {
 			extension_browser: crate::extension::browser::ExtensionBrowser::default(),
+			headful: false,
 			xcrun: PathBuf::from("xcrun"),
 			adb: android_tool("adb"),
 			emulator: android_tool("emulator"),
@@ -469,10 +481,11 @@ impl Tools {
 				self.xcrun()
 					.args(["simctl", "bootstatus", &simulator.udid, "-b"]),
 			)?;
+			report_boot("ios", &simulator.udid);
 			booting = true;
 		}
 
-		if booting {
+		if booting && self.headful {
 			// The simulator runs headless without its window; showing it is a
 			// convenience, so a failure to open it is not an error.
 			let _ = Command::new(&self.open).args(["-a", "Simulator"]).status();
@@ -663,8 +676,13 @@ impl Tools {
 			)?;
 		ui::tagged("android", format_args!("starting the {avd} emulator"));
 		let mut command = Command::new(&self.emulator);
+		command.args(["-avd", avd]);
+
+		if !self.headful {
+			command.args(leptoskit_testing::control::headless_emulator_args(None));
+		}
+
 		command
-			.args(["-avd", avd])
 			.stdin(Stdio::null())
 			.stdout(Stdio::null())
 			.stderr(Stdio::null());
@@ -674,10 +692,15 @@ impl Tools {
 		let deadline = Instant::now() + EMULATOR_BOOT;
 
 		loop {
-			for serial in self.adb_serials()? {
-				if serial.starts_with("emulator-") && self.booted(&serial) {
-					return Ok(serial);
-				}
+			let ready = self
+				.adb_serials()?
+				.into_iter()
+				.find(|serial| serial.starts_with("emulator-") && self.booted(serial));
+
+			if let Some(serial) = ready {
+				report_boot("android", &serial);
+
+				return Ok(serial);
 			}
 
 			anyhow::ensure!(
@@ -1316,6 +1339,7 @@ mod tests {
 		let missing = dir.join("missing");
 		Tools {
 			extension_browser: crate::extension::browser::ExtensionBrowser::default(),
+			headful: false,
 			xcrun: missing.clone(),
 			adb: missing.clone(),
 			emulator: missing.clone(),
@@ -1535,6 +1559,7 @@ mod tests {
 	fn android_runs_on_every_ready_device_and_skips_the_rest() {
 		let dir = tempfile::tempdir().unwrap();
 		let mut tools = tools(dir.path());
+		tools.emulator = fake(dir.path(), "emulator", "exit 1");
 		tools.adb = fake(
 			dir.path(),
 			"adb",
@@ -1554,6 +1579,8 @@ esac"#,
 			}],
 			"the 32-bit device is skipped"
 		);
+		assert!(calls(dir.path(), "emulator").is_empty());
+
 		let error = tools
 			.devices(Platform::Android, &["R58M".to_owned()])
 			.unwrap_err();
@@ -1663,9 +1690,17 @@ esac"#,
 	#[cfg(unix)]
 	#[test]
 	fn with_nothing_attached_the_first_emulator_boots() {
+		let flags = leptoskit_testing::control::headless_emulator_args(None);
+		boot_first_emulator(false, &format!("-avd Pixel_9 {}", flags.join(" ")));
+		boot_first_emulator(true, "-avd Pixel_9");
+	}
+
+	#[cfg(unix)]
+	fn boot_first_emulator(headful: bool, expected: &str) {
 		let dir = tempfile::tempdir().unwrap();
 		let running = dir.path().join("running");
 		let mut tools = tools(dir.path());
+		tools.headful = headful;
 		tools.emulator = fake(
 			dir.path(),
 			"emulator",
@@ -1697,10 +1732,7 @@ esac"#,
 				target: Target::Android,
 			}]
 		);
-		assert_eq!(
-			calls(dir.path(), "emulator"),
-			["-list-avds", "-avd Pixel_9"]
-		);
+		assert_eq!(calls(dir.path(), "emulator"), ["-list-avds", expected]);
 
 		tools.emulator = fake(dir.path(), "bare-emulator", "echo 'INFO    | no AVDs'");
 		let error = tools.start_emulator().unwrap_err();
@@ -1752,7 +1784,7 @@ esac"#,
 
 	#[cfg(unix)]
 	#[test]
-	fn a_named_simulator_boots_and_its_window_opens() {
+	fn only_a_new_simulator_booted_headful_opens_a_window() {
 		let dir = tempfile::tempdir().unwrap();
 		let list = dir.path().join("simulators.json");
 		std::fs::write(
@@ -1797,12 +1829,18 @@ esac"#,
 				name: "iPhone 17 Pro".to_owned(),
 			}]
 		);
-		assert_eq!(devices[0].label(), "iPhone 17 Pro");
+		assert_eq!(devices[0].label(), "iPhone 17 Pro (NEW)");
 		assert_eq!(devices[0].target(), Target::IosSimulator);
 		assert_eq!(
 			calls(dir.path(), "xcrun").last().unwrap(),
 			"simctl bootstatus NEW -b"
 		);
+		assert!(calls(dir.path(), "open").is_empty());
+
+		tools.headful = true;
+		tools.devices(Platform::Ios, &[]).unwrap();
+		assert!(calls(dir.path(), "open").is_empty());
+		tools.devices(Platform::Ios, &["NEW".to_owned()]).unwrap();
 		assert_eq!(calls(dir.path(), "open"), ["-a Simulator"]);
 		assert_eq!(
 			tools
