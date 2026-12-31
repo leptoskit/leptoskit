@@ -122,6 +122,9 @@ jobs:
           bash setup/scripts/release_cloud_test.sh
           bash setup/scripts/deploy_cloud_release_test.sh
 
+      - name: test release validation detection and summary
+        run: bash setup/scripts/tests/test_release_validation_summary.sh
+
   repo-lint:
     name: repository lint
     needs: gate
@@ -219,6 +222,8 @@ jobs:
           fetch_module randexp 0.4.6 ea473d07093cc57efd482f3287e5add292522acb2c763007ee4b1be5f0e45307
           fetch_module discontinuous-range 1.0.0 83c983195340a2b6f20509a08a3a1ad57b167d24810940d3200faa0410860a03
           fetch_module ret 0.1.15 4a7462b50b3184e14d3518cc0438624ad20aa21bafeb30568aede82f07ef69fe
+          # The wrapper expands its paths when it runs, not while it is generated.
+          # shellcheck disable=SC2016
           printf '%s\n' '#!/usr/bin/env bash' \
             'exec node "$(dirname "$0")/node_modules/sql-formatter/bin/sql-formatter-cli.cjs" "$@"' \
             >"$tools/sql-formatter"
@@ -279,58 +284,99 @@ jobs:
             ghcr.io/realm/swiftlint:0.65.1@sha256:e57853415e56b3efe009c9d244ef5feb1ac1a070b51eb27ca469b0aad94d3683 \
             lint --strict --no-cache --config .swiftlint.yml
 
-  # Monochange combines the configured branch prefix and lockstep group name.
-  # Check the candidate commit itself, which remains fixed if the branch moves.
+  # Release detection runs outside the gatekeeper and ignores the pull request
+  # actor. It checks the merge tree for a release branch or a newly added
+  # release record; any detection error fails closed through the summary check.
+  release-validation-plan:
+    name: plan release validation
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - name: checkout the pull request merge tree
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The pull request merge commit's first parent is the base commit, so
+          # two commits of history contain both trees needed for detection.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: detect release branch or added release record
+        id: plan
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash setup/scripts/detect-release-pr.sh
+
+  # Check the merge tree, which is the tree merging would produce and stays
+  # fixed if the branch moves.
   release-sdk-acceptance:
     name: verify generated SDKs before merge
-    needs: gate
+    needs: release-validation-plan
     if: >-
       !cancelled() &&
-      (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['release-sdk-acceptance']) &&
-      (
-      github.event_name == 'pull_request' &&
-      github.base_ref == 'main' &&
-      github.head_ref == 'monochange/release/release' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == 'monochange[bot]'
-      )
+      needs.release-validation-plan.result == 'success' &&
+      needs.release-validation-plan.outputs.release == 'true'
     uses: ./.github/workflows/sdk-acceptance.yml
     with:
-      revision: ${{ github.event.pull_request.head.sha }}
+      revision: ${{ github.sha }}
 
   release-project-acceptance:
     name: verify generated projects before merge
-    needs: gate
+    needs: release-validation-plan
     if: >-
       !cancelled() &&
-      (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['release-project-acceptance']) &&
-      (
-      github.event_name == 'pull_request' &&
-      github.base_ref == 'main' &&
-      github.head_ref == 'monochange/release/release' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == 'monochange[bot]'
-      )
+      needs.release-validation-plan.result == 'success' &&
+      needs.release-validation-plan.outputs.release == 'true'
     uses: ./.github/workflows/project-acceptance.yml
     with:
-      revision: ${{ github.event.pull_request.head.sha }}
+      revision: ${{ github.sha }}
 
   release-package-acceptance:
     name: verify published crates before merge
-    needs: gate
+    needs: release-validation-plan
     if: >-
       !cancelled() &&
-      (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['release-package-acceptance']) &&
-      (
-      github.event_name == 'pull_request' &&
-      github.base_ref == 'main' &&
-      github.head_ref == 'monochange/release/release' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == 'monochange[bot]'
-      )
+      needs.release-validation-plan.result == 'success' &&
+      needs.release-validation-plan.outputs.release == 'true'
     uses: ./.github/workflows/package-acceptance.yml
     with:
-      revision: ${{ github.event.pull_request.head.sha }}
+      revision: ${{ github.sha }}
+
+  # The stable pull-request check. Ordinary pull requests pass cheaply; release
+  # pull requests require all three acceptance jobs, and any skipped, failed,
+  # cancelled, or undetected release validation fails the check.
+  release-validation-summary:
+    name: release validation summary
+    needs:
+      - release-validation-plan
+      - release-package-acceptance
+      - release-sdk-acceptance
+      - release-project-acceptance
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: checkout the pull request merge tree
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: require all release acceptance jobs for release pull requests
+        env:
+          PLAN_RESULT: ${{ needs.release-validation-plan.result }}
+          RELEASE: ${{ needs.release-validation-plan.outputs.release }}
+          PACKAGE_RESULT: ${{ needs.release-package-acceptance.result }}
+          SDK_RESULT: ${{ needs.release-sdk-acceptance.result }}
+          PROJECT_RESULT: ${{ needs.release-project-acceptance.result }}
+        run: bash setup/scripts/release-validation-summary.sh
 
   clippy:
     name: clippy
