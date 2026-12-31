@@ -358,6 +358,8 @@ Apply the retention cutoff migration and drain older managed writers before enab
 
 Increasing retention cannot undo an earlier sweep. Every replica uses the greater of the current policy cutoff and the stored cutoff on its next hourly sweep, even while collection is disabled. Delayed submissions at or before that cutoff store zero rows. Rolling back the migration discards the cutoff and cannot recover deleted data.
 
+Each managed replica limits visitors by an in-memory fingerprint keyed separately for each limiter. The limiter never stores raw visitor IDs. Attempts count even if the write later fails. Before checking policy or storage, the hourly task removes full buckets and any bucket idle for at least an hour. Even a zero-refill bucket therefore expires within two hours of the last attempt under normal scheduling. A returning visitor starts with a fresh burst. Server events bypass this limit.
+
 The catalogue keeps event names, typed schemas, first and last occurrence times and aggregate volumes. `service::managed::usage` reads those cumulative counters for one project, including events since expired. No usage is exported to billing.
 
 ## 6. Operations

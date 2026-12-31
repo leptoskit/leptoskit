@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::sync::Weak;
 use std::time::Duration;
 
 use leptoskit_db::Connection as _;
@@ -169,6 +170,23 @@ pub struct Ingest {
 	tail: Arc<Tail>,
 }
 
+/// The hourly task must not keep an ingest queue or its caches alive.
+pub(super) struct ManagedCaches {
+	tail: Weak<Tail>,
+	pub(super) limiter: Weak<Limiter>,
+}
+
+impl ManagedCaches {
+	/// Expire local buckets before any fallible policy or database work.
+	pub(super) fn tick(&self, now: std::time::Instant) -> Option<Arc<Tail>> {
+		let tail = self.tail.upgrade()?;
+		if let Some(limiter) = self.limiter.upgrade() {
+			limiter.expire_idle(now);
+		}
+		Some(tail)
+	}
+}
+
 /// The unit the byte limit counts in, so it fits a semaphore's permits.
 const BYTE_UNIT: usize = 1024;
 
@@ -197,9 +215,13 @@ impl Ingest {
 			rows: Arc::new(Semaphore::new(config.queue_rows)),
 			bytes: Arc::new(Semaphore::new(config.queue_bytes.div_ceil(BYTE_UNIT))),
 			config,
-			limiter: config
-				.per_distinct_id
-				.map(|rate| Arc::new(Limiter::new(rate))),
+			limiter: config.per_distinct_id.map(|rate| {
+				Arc::new(if managed {
+					Limiter::managed(rate)
+				} else {
+					Limiter::new(rate)
+				})
+			}),
 			tail,
 		}
 	}
@@ -208,6 +230,13 @@ impl Ingest {
 	#[must_use]
 	pub fn tail(&self) -> Arc<Tail> {
 		Arc::clone(&self.tail)
+	}
+
+	pub(super) fn managed_caches(&self) -> ManagedCaches {
+		ManagedCaches {
+			tail: Arc::downgrade(&self.tail),
+			limiter: self.limiter.as_ref().map_or_else(Weak::new, Arc::downgrade),
+		}
 	}
 
 	/// Queues `accepted` and waits until it's written. Refused entries and

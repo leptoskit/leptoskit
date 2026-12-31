@@ -236,7 +236,7 @@ pub(super) fn build(
 	let ingest = Ingest::start_writer(db.clone(), config, policy.is_some());
 
 	if let Some(policy) = &policy {
-		policy.start_cleanup(db.clone(), Arc::downgrade(&ingest.tail()));
+		policy.start_cleanup(db.clone(), ingest.managed_caches());
 	}
 
 	let crashes = Crashes::start(db.clone(), config.crashes);

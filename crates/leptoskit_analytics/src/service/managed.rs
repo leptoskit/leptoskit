@@ -3,8 +3,8 @@
 
 use std::num::NonZeroU16;
 use std::sync::Arc;
-use std::sync::Weak;
 use std::time::Duration;
+use std::time::Instant;
 
 use chrono::TimeDelta;
 use futures::future::BoxFuture;
@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use super::IngestConfig;
 use super::crash_store::run;
+use super::ingest::ManagedCaches;
 use super::serve;
 use super::tail::Tail;
 
@@ -178,18 +179,20 @@ impl Source {
 		}
 	}
 
-	pub(super) fn start_cleanup(&self, db: Db, tail: Weak<Tail>) {
+	pub(super) fn start_cleanup(&self, db: Db, caches: ManagedCaches) {
 		let source = self.clone();
-		tokio::spawn(source.cleanup(db, tail));
+		tokio::spawn(source.cleanup(db, caches));
 	}
 
-	async fn cleanup(self, db: Db, tail: Weak<Tail>) {
+	async fn cleanup(self, db: Db, caches: ManagedCaches) {
 		let mut hours = tokio::time::interval(Duration::from_hours(1));
 		hours.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
 		loop {
 			hours.tick().await;
-			let Some(tail) = tail.upgrade() else { break };
+			let Some(tail) = caches.tick(Instant::now()) else {
+				break;
+			};
 
 			if let Err(error) = self.sweep(&db, &tail, leptoskit_db::now()).await {
 				eprintln!("deleting expired analytics failed: {error}");
@@ -390,6 +393,38 @@ mod tests {
 			..Default::default()
 		};
 		accept::json_batch(batch, received, accept::Source::Http)
+	}
+
+	#[tokio::test]
+	async fn disabled_project_expires_a_rejected_visitors_bucket_without_new_traffic() {
+		let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+		let (source, settings) = project().await;
+		let admission = source.admit().await.unwrap();
+		let writer = Ingest::start_writer(db.clone(), IngestConfig::default(), true);
+		let caches = writer.managed_caches();
+		let now = leptoskit_db::now();
+
+		// The request was admitted before the owner disabled analytics. Its
+		// bucket is charged, but the final policy check rolls back the event.
+		settings.send_modify(|policy| {
+			policy.analytics = false;
+			policy.revision += 1;
+		});
+		let error = writer
+			.submit_with(page(now, 1), now, Some(&admission))
+			.await
+			.unwrap_err();
+		assert!(error.to_string().contains("collection policy changed"));
+		assert_eq!(usage(&db).await.unwrap(), 0);
+		assert_eq!(caches.limiter.upgrade().unwrap().bucket_count(), 1);
+
+		let tail = caches
+			.tick(Instant::now() + Duration::from_hours(1))
+			.unwrap();
+		assert_eq!(source.sweep(&db, &tail, now).await.unwrap(), 0);
+		assert_eq!(caches.limiter.upgrade().unwrap().bucket_count(), 0);
+		drop(writer);
+		assert!(caches.limiter.upgrade().is_none());
 	}
 
 	#[tokio::test]
