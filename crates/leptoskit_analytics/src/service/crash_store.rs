@@ -609,7 +609,7 @@ async fn receive(State(state): State<CrashState>, request: Request) -> Response 
 
 	let admission = match managed::after_body(&parts).await {
 		Ok(admission) => admission,
-		Err(response) => return response,
+		Err(response) => return *response,
 	};
 
 	let Ok(reports) = serde_json::from_slice::<crash::Reports>(&body) else {
@@ -678,7 +678,7 @@ async fn receive_names(State(state): State<CrashState>, request: Request) -> Res
 
 	let admission = match managed::after_body(&parts).await {
 		Ok(admission) => admission,
-		Err(response) => return response,
+		Err(response) => return *response,
 	};
 
 	match crash_names::store(&state.crashes.0.db, &file, leptoskit_db::now(), admission).await {

@@ -80,16 +80,16 @@ impl Admission {
 /// Non-RPC handlers call this once they have the complete body.
 pub(super) async fn after_body(
 	parts: &leptoskit_axum::axum::http::request::Parts,
-) -> Result<Option<&Admission>, Response> {
+) -> Result<Option<&Admission>, Box<Response>> {
 	let admission = parts.extensions.get::<Admission>();
 
 	if let Some(admission) = admission
 		&& admission.check().await.is_err()
 	{
-		return Err(serve::error_response(
+		return Err(Box::new(serve::error_response(
 			StatusCode::FORBIDDEN,
 			"collection policy changed",
-		));
+		)));
 	}
 
 	Ok(admission)

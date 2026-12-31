@@ -476,6 +476,22 @@ async fn bump_tick(db: &Db, at: Timestamp, events: i64, admission: Option<&manag
 /// Postgres's limits on bound values.
 pub(super) const ROWS_PER_STATEMENT: usize = 500;
 
+/// Preserve request order and one result per submission, even for a batch
+/// spanning a sweep. Use the first surviving receipt for shared metadata.
+fn discard_expired(submissions: &mut [Submission], cutoff: Timestamp) -> Timestamp {
+	let mut now = submissions[0].received_at;
+	for submission in submissions {
+		if submission.received_at <= cutoff {
+			submission.rows.clear();
+			submission.contexts.clear();
+			submission.warnings.clear();
+		} else if now <= cutoff {
+			now = submission.received_at;
+		}
+	}
+	now
+}
+
 /// Writes one batch and appends only the committed events to the tail.
 async fn write(
 	db: &Db,
@@ -490,24 +506,15 @@ async fn write(
 	}
 
 	let tx = db.begin().await.map_err(|error| error.to_string())?;
-	let mut now = submissions[0].received_at;
-	if managed
+	let now = if managed
 		&& let Some(cutoff) = managed::lock_retention(&tx, managed::RetentionLock::Writer)
 			.await
 			.map_err(|error| error.to_string())?
 	{
-		// A batch may straddle the last sweep. Keep one result per request
-		// and never stage an expired request's context, visit or warnings.
-		for submission in submissions.iter_mut() {
-			if submission.received_at <= cutoff {
-				submission.rows.clear();
-				submission.contexts.clear();
-				submission.warnings.clear();
-			} else if now <= cutoff {
-				now = submission.received_at;
-			}
-		}
-	}
+		discard_expired(submissions, cutoff)
+	} else {
+		submissions[0].received_at
+	};
 	let admission = submissions[0].admission.as_ref();
 
 	let mut contexts: Vec<&ContextRow> = Vec::new();

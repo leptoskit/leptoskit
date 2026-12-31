@@ -49,7 +49,7 @@ pub(super) fn card(console: &Console, settings: &Settings) -> Element {
 					.accessibility_label(label)
 					.enabled(!busy)
 					.on_toggle(move |value| {
-						edit(state, project_id, saved, |form| field(form, value))
+						edit(&state, project_id, saved, |form| field(form, value));
 					}),
 			)
 	};
@@ -61,9 +61,9 @@ pub(super) fn card(console: &Console, settings: &Settings) -> Element {
 		Keyboard::Number,
 		!busy,
 		move |value| {
-			edit(state, project_id, saved, |form| {
-				value.clone_into(&mut form.days)
-			})
+			edit(&state, project_id, saved, |form| {
+				value.clone_into(&mut form.days);
+			});
 		},
 		// Enter in a retention field must never approve collection.
 		Arc::new(|| {}),
@@ -162,7 +162,7 @@ pub(super) fn card(console: &Console, settings: &Settings) -> Element {
 }
 
 fn edit(
-	state: ProjectSettings,
+	state: &ProjectSettings,
 	project_id: Uuid,
 	saved: CollectionSettings,
 	change: impl FnOnce(&mut CollectionDraft),

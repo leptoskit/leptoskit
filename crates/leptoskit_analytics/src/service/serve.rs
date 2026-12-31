@@ -173,14 +173,14 @@ impl<I: Identify> Identify for WithIngest<I> {
 impl<I> WithIngest<I> {
 	async fn with_ingest(
 		&self,
-		identify: impl Future<Output = rpc::Result<Identity>>,
+		resolve_caller: impl Future<Output = rpc::Result<Identity>>,
 	) -> rpc::Result<Identity> {
 		let admission = match &self.policy {
 			Some(source) => Some(source.admit().await?),
 			None => None,
 		};
 
-		let mut identity = identify.await?;
+		let mut identity = resolve_caller.await?;
 
 		if let Some(admission) = admission {
 			identity.context = identity.context.with(admission);
@@ -308,7 +308,7 @@ async fn receive_batch(
 
 	let admission = match managed::after_body(&parts).await {
 		Ok(admission) => admission,
-		Err(response) => return response,
+		Err(response) => return *response,
 	};
 
 	let bytes = match decompress(&parts.headers, &body) {
@@ -400,7 +400,7 @@ async fn receive_metrics(
 
 	let admission = match managed::after_body(&parts).await {
 		Ok(admission) => admission,
-		Err(response) => return response,
+		Err(response) => return *response,
 	};
 
 	let bytes = match decompress(&parts.headers, &body) {

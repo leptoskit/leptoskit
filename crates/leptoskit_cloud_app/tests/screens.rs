@@ -5684,7 +5684,7 @@ fn a_late_collection_response_only_updates_the_version_it_was_sent_for() {
 			variables: variables.clone(),
 			context: (),
 			client: client.clone(),
-		})
+		});
 	};
 
 	let mut replacement = original.clone();
