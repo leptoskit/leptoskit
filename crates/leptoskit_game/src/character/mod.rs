@@ -143,6 +143,13 @@
 //! nothing, all but the strongest of a face that is further away, and all of one
 //! too far away to make out. A shape that moves clothes or the body more than the
 //! head, such as one that opens a skirt for a knee, is always drawn.
+//!
+//! # They take fewer triangles from further away
+//!
+//! [`Body::with_level`] gives a body another model of the same person, and how
+//! small they have to be in the picture for it to be drawn. The character never
+//! knows: it goes on on the body's own model, with everything that plays, looks,
+//! reaches, and holds.
 
 mod arm;
 mod blend;
@@ -167,6 +174,7 @@ mod idle;
 mod labels;
 mod layer;
 mod leg;
+mod level;
 mod motion;
 mod pose;
 mod reach;
@@ -1092,17 +1100,18 @@ impl Character {
 		}
 	}
 
-	/// Where each part of the model sits, `mix` of the way from the step before
-	/// last to the last.
+	/// Where each part of the model in `level` sits, `mix` of the way from the
+	/// step before last to the last.
 	#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
-	fn parts(&self, mix: f32) -> impl Iterator<Item = (usize, PartPose)> {
+	fn parts(&self, level: usize, mix: f32) -> impl Iterator<Item = (usize, PartPose)> {
 		let mixed = self.mixed(mix);
 
 		self.body
 			.bones
 			.iter()
 			.enumerate()
-			.map(move |(index, bone)| {
+			.filter_map(move |(index, bone)| {
+				let part = self.body.part_in(level, index)?;
 				let turn = mixed.turn(index);
 				let place = if index == 0 {
 					PartPose {
@@ -1117,7 +1126,7 @@ impl Character {
 					}
 				};
 
-				(bone.part, place)
+				Some((part, place))
 			})
 	}
 }

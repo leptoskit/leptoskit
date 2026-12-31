@@ -1014,6 +1014,32 @@ Two things help with faces that were recorded from an actor, which have a little
 - Give the head a mesh of its own in the model, and only that mesh the shapes. In one mesh with the body, the whole body is sent to the GPU again each time the face moves.
 - Raise `BodyNames::faintest_shape` when many such faces are close to the camera at once.
 
+### Fewer triangles from further away
+
+A person of 80,000 triangles looks good up close. At 20 metres the same person is a hundred pixels high, and a street of them takes longer to draw than the street. So people are often made in several levels of detail: the same skeleton, with fewer and fewer triangles. Give them all to the `Body`, once:
+
+```rust
+let body = Arc::new(
+	Body::new(&finest)?
+		.with_level(&fine, 1.0)?
+		.with_level(&coarse, 1.0 / 3.0)?
+		.with_level(&coarsest, 0.1)?,
+);
+```
+
+The number is how much of the picture's height someone takes who stands. A grown person fills the picture from about 2 metres, a third of it from 6, and a tenth from 20. Below that number the level is drawn. It goes by the picture and not by metres, so a child changes sooner than an adult, and a telescope brings the finer level back.
+
+There is nothing else to do. `Mesh3d` keeps the finest model, and one `Body` serves everyone who looks alike. Whatever goes on goes on through a change: the step, the blend, what an arm does, where they look, and what they hold. A character is always worked out on the finest model, so the game plays the same wherever the camera is. Someone who sways at the border does not flicker, because the finer level only comes back when they are a tenth larger than that.
+
+Twenty people of 80,000 triangles, 10 to 30 metres away, took 7.6 ms of each frame at 1920×1080 on a Mac mini. With four levels they took 1.3 ms. All levels go to the GPU in the first frame that draws someone, so later ones don't stop for it. Pictures that the files share are there once.
+
+How well a change hides is up to the models:
+
+- A level has the bones of the finest one, with the same names in the same places. It may do without some, such as those of the fingers. If a bone is somewhere else, `with_level` fails and names it.
+- Shapes go by their names. When the next level has no face, the face relaxes shortly before it comes, so leave faces out only where nobody can read them.
+- A shape that moves clothes belongs in every level. Otherwise the knee goes through the wrapper in the one without.
+- Keep the outline and the colours. Hair is the first thing to look different, so make its strands wider as you take some away.
+
 ## Implementing `Game`
 
 Enable the `game` feature and implement `Game`. This is the way with no window: it runs as a desktop binary on Linux, macOS, and Windows. The picture uses Vulkan on Linux, Metal on macOS, and Direct3D 12 on Windows. A machine with no GPU adapter paints the same frame on the CPU, and the report says `painter: cpu`.

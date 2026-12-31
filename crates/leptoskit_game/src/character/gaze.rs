@@ -278,6 +278,11 @@ impl Sight {
 		}
 	}
 
+	/// The bone that carries the face.
+	pub const fn head(&self) -> usize {
+		self.head.bone
+	}
+
 	/// The place between the eyes, in the space of the model.
 	pub fn between_eyes(&self, body: &Body, pose: &Pose) -> Vec3 {
 		pose.bone_to_model(body, self.head.bone)

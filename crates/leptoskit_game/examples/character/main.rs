@@ -11,6 +11,9 @@
 //! loop that lies over the others. After `--from clips.glb` they come from that
 //! file instead of the model.
 //!
+//! A model can come in up to four levels of detail, with commas between their
+//! files, the finest first: `person.glb,far.glb`.
+//!
 //! - `label <clip> <to.glb>` works out when each foot stands, and writes a copy
 //!   of the model that says so. Feet are only held in clips that do.
 //! - `feet <clip> <grounds…>` walks a whole clip over `flat`, `slope:15`,
@@ -22,6 +25,8 @@
 //!   for 1, 24, 100, and 200 characters that change between two motions and
 //!   look at something on each kind of ground, with their hands free, with both
 //!   on something, with something in both, and with every `--layer` over it.
+//! - `crowd <motion>` prints how long a whole frame takes with 20 people at 10 to
+//!   30 m, in the levels that suit them and all in the finest.
 //! - `film <name> <file.mp4>` films one of [`film::named`] with the engine's
 //!   renderer. It needs `ffmpeg`, and motions called `stand`, `start`, `walk`,
 //!   `stop`, and `turn`. `--credit` puts a line under the picture.
@@ -35,6 +40,7 @@
 //!   that of the second. `--and other.glb` gives the second a model of their
 //!   own, with the motions that come after it.
 
+mod crowd;
 mod film;
 mod give;
 mod soles;
@@ -69,6 +75,9 @@ pub const STEP: f32 = 1.0 / 60.0;
 /// Steps that are not timed, so that memory and caches have settled.
 const WARM_UP: usize = 200;
 const TIMED: usize = 1800;
+/// What share of the picture's height someone takes at most in each level after
+/// the finest: a grown person from 2, 6, and 20 m.
+const LEVELS: [f32; 3] = [1.0, 1.0 / 3.0, 0.1];
 /// How fast a character whose cost is measured walks round, in radians a
 /// second.
 const CIRCLE: f32 = 0.5;
@@ -91,9 +100,8 @@ enum Hands {
 fn main() -> Result<(), Box<dyn Error>> {
 	let mut arguments = std::env::args().skip(1);
 	let model = arguments.next().ok_or("which model? give a .glb")?;
-	let file = std::fs::read(model)?;
 	let mut casts = Vec::new();
-	let mut body = read_body(&file)?;
+	let mut body = read_body(&model)?;
 	let mut clips = Arc::clone(&body);
 	let (mut motions, mut layers) = (Motions::new(), Vec::new());
 	let mut commands = Vec::new();
@@ -114,12 +122,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 			}
 			"--from" => {
 				let file = arguments.next().ok_or("from which file?")?;
-				clips = read_body(&std::fs::read(file)?)?;
+				clips = read_body(&file)?;
 			}
 			"--and" => {
 				let other = arguments.next().ok_or("which other model?")?;
 				casts.push(Cast::new(body, &clips, motions, layers));
-				body = read_body(&std::fs::read(other)?)?;
+				body = read_body(&other)?;
 				clips = Arc::clone(&body);
 				(motions, layers) = (Motions::new(), Vec::new());
 			}
@@ -146,11 +154,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 				println!("{:7} {:6.3} to {:6.3}", label.name, label.start, label.end);
 			}
 
+			let file = std::fs::read(&model)?;
 			std::fs::write(to, Asset::label_clip(&file, clip, &labels)?)?;
 		}
 		["feet", clip, ref grounds @ ..] => stage.feet(clip, grounds)?,
 		["mash", one, other] => stage.mash([one, other]),
 		["cost", one, other, ref grounds @ ..] => stage.cost([one, other], grounds)?,
+		["crowd", motion] => crowd::time(stage, motion)?,
 		["film", name, to] => find_film(name)?.shoot(&casts, &credit, Path::new(to))?,
 		_ => return Err(format!("{commands:?} is not a command").into()),
 	}
@@ -158,9 +168,19 @@ fn main() -> Result<(), Box<dyn Error>> {
 	Ok(())
 }
 
-fn read_body(file: &[u8]) -> Result<Arc<Body>, Box<dyn Error>> {
-	let model = Arc::new(Asset::from_slice(file)?);
-	Ok(Arc::new(Body::new(&model)?))
+/// Reads a model, and its coarser levels if there are commas between them.
+fn read_body(files: &str) -> Result<Arc<Body>, Box<dyn Error>> {
+	let mut models = files
+		.split(',')
+		.map(|file| Ok::<_, Box<dyn Error>>(Arc::new(Asset::from_slice(&std::fs::read(file)?)?)));
+	let finest = models.next().ok_or("which model?")??;
+	let mut body = Body::new(&finest)?;
+
+	for (model, share) in models.zip(LEVELS) {
+		body = body.with_level(&model?, share)?;
+	}
+
+	Ok(Arc::new(body))
 }
 
 /// The film with this name, or `name:person` for a face in it.
@@ -210,6 +230,10 @@ impl Cast {
 			clips: Arc::clone(clips.model()),
 			line: None,
 		}
+	}
+
+	pub const fn motions(&self) -> &Arc<Motions> {
+		&self.motions
 	}
 
 	pub fn character(&self) -> Character {

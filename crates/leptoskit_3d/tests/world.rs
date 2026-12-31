@@ -428,6 +428,51 @@ fn letting_go_of_a_model_lets_go_of_its_shapes() {
 }
 
 #[test]
+fn another_model_stands_in_until_the_node_has_its_own_again() {
+	let model = || Arc::new(Asset::from_slice(&fixture::rig()).unwrap());
+	let (one, other) = (model(), model());
+	let mut world = scene();
+	let own = Arc::clone(world.model(FIGURE).unwrap());
+	let is_raised = |world: &mut World| {
+		world.advance(0.0);
+		!hits(world, -0.65, 0.8).is_empty()
+	};
+	assert!(!world.swap_model(NodeId(99), &one), "there is no such node");
+	world.apply([Op::SetPartVisible {
+		node: FIGURE,
+		part: "head".into(),
+		visible: false,
+	}]);
+	raised(&mut world, 90.0);
+	assert!(is_raised(&mut world));
+
+	assert!(world.swap_model(FIGURE, &one));
+	assert!(world.needs_frame());
+	assert!(Arc::ptr_eq(world.model(FIGURE).unwrap(), &one));
+	assert!(!is_raised(&mut world), "nobody holds the new one yet");
+	let top = hits(&mut world, 0.0, 1.8);
+	assert_eq!(top, [] as [Hit; 0], "its head is hidden like the other");
+
+	raised(&mut world, 90.0);
+	assert!(world.swap_model(FIGURE, &one), "it is that one already");
+	assert!(is_raised(&mut world));
+	assert!(!world.needs_frame());
+
+	world.apply([Op::Play {
+		node: FIGURE,
+		play: Play::new("bob"),
+	}]);
+	assert!(world.swap_model(FIGURE, &other));
+	world.advance(0.0);
+	assert!(!world.needs_frame(), "its clip has stopped");
+
+	raised(&mut world, 90.0);
+	world.release_model(FIGURE);
+	assert!(Arc::ptr_eq(world.model(FIGURE).unwrap(), &own));
+	assert!(!is_raised(&mut world));
+}
+
+#[test]
 fn something_takes_less_of_the_view_the_further_away_it_is() {
 	let mut world = scene();
 	let camera = |z: f32, fov_y: f32| Op::SetCamera {
@@ -471,6 +516,46 @@ fn something_takes_less_of_the_view_the_further_away_it_is() {
 	world.apply([flat(-50.0)]);
 	assert_eq!(world.share_of_view(FIGURE, 2.0), near);
 	assert!((near - 0.2).abs() < 1.0e-5, "{near}");
+}
+
+#[test]
+fn a_model_is_as_large_as_where_it_is_closest() {
+	let mut world = scene();
+	let mut share = |from: [f32; 3], to: Transform| {
+		world.apply([
+			Op::SetCamera {
+				transform: Transform::from_translation(from[0], from[1], from[2]),
+				fov_y: std::f32::consts::FRAC_PI_2,
+				near: 0.1,
+				far: 100.0,
+			},
+			Op::SetTransform {
+				node: FIGURE,
+				transform: to,
+			},
+		]);
+		world.share_of_model(FIGURE, 2.0)
+	};
+	let here = Transform::IDENTITY;
+
+	// 10 m before its feet, its middle, and its head, over it, and under it.
+	for from in [
+		[0.0, 0.0, 10.0],
+		[0.0, 1.0, 10.0],
+		[10.0, 2.0, 0.0],
+		[0.0, 12.0, 0.0],
+		[0.0, -10.0, 0.0],
+	] {
+		let share = share(from, here);
+		assert!((share - 0.1).abs() < 1.0e-5, "{share} from {from:?}");
+	}
+
+	// It counts where it is now, before the scene goes on.
+	let away = Transform::from_translation(0.0, 0.0, -10.0);
+	assert!((share([0.0, 1.0, 10.0], away) - 0.05).abs() < 1.0e-5);
+	let large = here.with_scale(2.0);
+	assert!((share([0.0, 14.0, 0.0], large) - 0.2).abs() < 1.0e-5);
+	assert_eq!(world.share_of_model(NodeId(99), 2.0), 0.0);
 }
 
 #[test]

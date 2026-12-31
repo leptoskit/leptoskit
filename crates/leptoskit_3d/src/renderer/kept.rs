@@ -617,7 +617,14 @@ impl FrameScratch {
 			return;
 		}
 
+		let is_sudden = self.moved.is_sudden;
 		self.drop_model(id);
+
+		// It does not go: another one stands in for it.
+		if instance.was.is_some() {
+			self.moved.is_sudden = is_sudden;
+		}
+
 		self.plots.put(id, instance);
 		let slot = self.asset_slot(shared, gpu, asset);
 
@@ -742,7 +749,12 @@ impl FrameScratch {
 				}
 
 				let now = self.kept.record_of(place);
-				self.moved.note(place, last.as_ref(), now);
+
+				if let Some(was) = instance.was.as_ref().filter(|_| last.is_none()) {
+					self.moved.note_turned(place, &was[index], now);
+				} else {
+					self.moved.note(place, last.as_ref(), now);
+				}
 			}
 		}
 	}
