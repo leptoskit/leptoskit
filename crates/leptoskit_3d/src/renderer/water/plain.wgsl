@@ -21,5 +21,5 @@
     let light=reflected_sky(ray,vec3f(ray.x,-ray.y,ray.z),0.);
     let fresnel=0.02037+0.97963*pow(clamp(1.+ray.y,0.,1.),5.);
     let color=mix(p.scatter.rgb*diffuse_light(point,sky_illuminance()),light,fresnel);
-    return vec4f(to_target(haze(color,point)),1.);
+    return vec4f(to_target(haze(color,point,pos.xy)),1.);
 }

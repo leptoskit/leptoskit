@@ -5,6 +5,10 @@
 //! frame, and lists the ones to draw into the motion of
 //! [`OverTime`](super::over_time::OverTime).
 
+use std::sync::Arc;
+
+use glam::Mat4;
+
 use super::Draw;
 use super::FrameScratch;
 use super::Item;
@@ -12,8 +16,10 @@ use super::MorphSource;
 use super::NONE;
 use super::Part;
 use super::Sight;
+use super::SlopesAt;
 use super::over_time::Matrix;
 use super::over_time::MovedRecord;
+use crate::asset::Asset;
 use crate::changes::Viewer;
 use crate::protocol::NodeId;
 use crate::upload::InstanceRecord;
@@ -128,6 +134,16 @@ impl Moved {
 		}
 	}
 
+	/// Notes that what is at `place` `now` is a part of a model that something else
+	/// stood in for, which `was` there.
+	pub fn note_turned(&mut self, place: usize, was: &Mat4, now: Option<&InstanceRecord>) {
+		let was = was.to_cols_array_2d();
+
+		if self.on && now.is_some_and(|now| now.model != was) {
+			self.kept.push((place, was));
+		}
+	}
+
 	/// Keeps how things were drawn, before they are worked out again. A scene that
 	/// isn't followed, or a frame that isn't its next one, leaves nothing to keep.
 	pub fn turn(&mut self, texels: &mut Vec<[f32; 4]>, follows: bool) {
@@ -144,6 +160,16 @@ impl Moved {
 		}
 	}
 
+	/// Forgets how the models were drawn that something else stands in for. The
+	/// scene says where that comes from.
+	pub fn forget_turned(&mut self, world: &World) {
+		for (id, asset) in world.turned() {
+			let asset = Arc::as_ptr(asset) as usize;
+			self.last
+				.retain(|posed| posed.part.0 != id || posed.asset == asset);
+		}
+	}
+
 	/// How the parts of the asset's node `index` were drawn, by their first index.
 	fn last_of(&self, id: NodeId, index: usize) -> &[Posed] {
 		let start = self
@@ -157,10 +183,17 @@ impl Moved {
 impl FrameScratch {
 	/// The first texel of what the joints of a model's node were in the last
 	/// frame, written once for all its primitives. [`NONE`] if it had none.
-	pub(super) fn push_last_joints(&mut self, id: NodeId, index: usize) -> u32 {
+	///
+	/// `was` is where the parts of `asset` were, if another model was drawn there.
+	pub(super) fn push_last_joints(
+		&mut self,
+		(id, index): (NodeId, usize),
+		asset: &Asset,
+		was: Option<&[Mat4]>,
+	) -> u32 {
 		let last = self.moved.last_of(id, index);
 		let Some(first) = last.iter().map(|last| last.joints).find(|at| *at != NONE) else {
-			return NONE;
+			return was.map_or(NONE, |was| self.push_joints_from(asset, index, was));
 		};
 
 		let first = first as usize;
@@ -171,6 +204,23 @@ impl FrameScratch {
 
 		self.texels.extend_from_slice(joints);
 		(self.texels.len() - joints.len()) as u32
+	}
+
+	/// Writes what the joints of the asset's node `index` were while its parts
+	/// were where they `was`.
+	fn push_joints_from(&mut self, asset: &Asset, index: usize, was: &[Mat4]) -> u32 {
+		let Some(skin) = asset.nodes[index].skin.map(|skin| &asset.skins[skin]) else {
+			return NONE;
+		};
+		let first = self.texels.len() as u32;
+
+		for (joint, inverse) in skin.joints.iter().zip(&skin.inverse_bind) {
+			let matrix = was[*joint] * *inverse;
+			self.texels
+				.extend([0, 1, 2].map(|row| matrix.row(row).to_array()));
+		}
+
+		first
 	}
 
 	/// Writes once more what the morph targets of a part did in the last frame.
@@ -194,7 +244,10 @@ impl FrameScratch {
 
 		if last.morphs == MorphSource::Sums {
 			return match self.morph_sums.repeat(base as u32, count as u32) {
-				Some(first) => (self.push_morphs(first, count as u32, &[1.0]), last.morphs),
+				Some(first) => (
+					self.push_morphs(first, count as u32, &[1.0], SlopesAt::None),
+					last.morphs,
+				),
 				None => now,
 			};
 		}
@@ -224,11 +277,25 @@ impl FrameScratch {
 		let last = self.moved.last_of(part.id, part.index);
 		let last = last.iter().find(|last| last.part == posed.part).copied();
 		let last = last.filter(|last| last.asset == posed.asset);
+		let was = part.instance.was.as_ref().filter(|_| last.is_none());
+		// Its shape was that of another model, and close enough to its own.
+		let last = last.or_else(|| {
+			was.map(|was| Posed {
+				model: if joints == NONE {
+					was[part.index].to_cols_array_2d()
+				} else {
+					record.model
+				},
+				joints: part.last_joints,
+				moves: true,
+				..posed
+			})
+		});
 		posed.moves = last.is_some_and(|last| {
 			last.model != posed.model || [joints, morph, last.joints, last.morph] != [NONE; 4]
 		});
 		self.moved.now.push(posed);
-		self.moved.met += usize::from(last.is_some());
+		self.moved.met += usize::from(last.is_some() && was.is_none());
 		self.moved.is_sudden |= last.is_none_or(|last| posed.moves && !last.moves);
 
 		let Some(last) = last.filter(|last| posed.moves || last.moves) else {
@@ -239,7 +306,11 @@ impl FrameScratch {
 			return;
 		}
 
-		let (last_morph, morphs) = self.push_last_shape(&last, item);
+		let (last_morph, morphs) = if was.is_some() {
+			(morph, item.morphs)
+		} else {
+			self.push_last_shape(&last, item)
+		};
 		let last_joints = if joints == NONE {
 			NONE
 		} else {

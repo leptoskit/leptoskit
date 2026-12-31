@@ -18,6 +18,7 @@ use super::face::ShapeCap;
 use super::gaze::Sight;
 use super::idle::Shoulder;
 use super::idle::Upper;
+use super::level::Level;
 use super::pose::Pose;
 use super::sole::Sole;
 use super::voice::Lips;
@@ -263,6 +264,11 @@ pub struct Body {
 	/// From the hip joint to the ankle, in metres: the size motions are scaled
 	/// by.
 	pub(super) leg_length: f32,
+	/// The other models it is drawn as, the finest first.
+	pub(super) levels: Vec<Level>,
+	/// How high it is while it stands, in metres. 0 without levels, which are
+	/// chosen by it.
+	pub(super) height: f32,
 }
 
 impl Body {
@@ -359,6 +365,8 @@ impl Body {
 			hips_at,
 			hips_turn: hips_turn.normalize(),
 			leg_length: 0.0,
+			levels: Vec::new(),
+			height: 0.0,
 		};
 		body.leg_length = body.measure_leg();
 		body.measure_feet();
@@ -368,7 +376,8 @@ impl Body {
 		Ok(body)
 	}
 
-	/// The model this skeleton belongs to.
+	/// The model this skeleton belongs to: the finest of its
+	/// [levels](Self::with_level).
 	#[must_use]
 	pub const fn model(&self) -> &Arc<Asset> {
 		&self.asset

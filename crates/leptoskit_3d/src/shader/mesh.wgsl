@@ -85,7 +85,12 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	}
 
 	// What an additive part is drawn over already has this air's light.
-	let air = air_before(in.world_depth.xyz);
+	var air: vec4<f32>;
+	if (PROBES) {
+		air = any_air_before(in.world_depth.xyz, in.clip.xy);
+	} else {
+		air = air_before(in.world_depth.xyz);
+	}
 	color = color * air.a + air.rgb * (1.0 - in.part.y);
 
 	// Skip inline tonemapping when rendering into an Rgba16Float HDR target

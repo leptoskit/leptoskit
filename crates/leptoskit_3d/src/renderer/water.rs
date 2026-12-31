@@ -1050,6 +1050,7 @@ pub(crate) const LIGHTING: &str = concat!(
 	include_str!("../shader/sky.wgsl"),
 	include_str!("../shader/globals.wgsl"),
 	include_str!("../shader/environment.wgsl"),
+	include_str!("../shader/air.wgsl"),
 	include_str!("../shader/output.wgsl"),
 	include_str!("water/lighting.wgsl"),
 );

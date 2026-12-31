@@ -56,6 +56,10 @@ const PASS_AT: [Vec3; 2] = [Vec3::ZERO, Vec3::new(2.7, 0.0, 1.2)];
 /// half turned to the other, or a blink would hide that the eyes are there
 /// before the head.
 const PASS_TURNED: [f32; 2] = [35.0, -90.0];
+/// How long it takes to walk out of sight, in seconds.
+const AWAY: f32 = 20.0;
+/// How fast someone who comes back turns to the place, in radians a second.
+const STEERS: f32 = 0.1;
 /// When each of them notices the other, in seconds.
 const PASS_NOTICES: [f32; 2] = [1.0, 1.4];
 const PASS_SEEN_FROM: Vec3 = Vec3::new(-0.6, 1.5, 3.6);
@@ -290,6 +294,8 @@ pub struct Film {
 	looks: f32,
 	/// Whether it comes nearer as they come nearer to each other.
 	comes_near: bool,
+	/// Whether it stays where it is, and they walk away from it and come back.
+	stays: bool,
 	/// Whose face it stays close to instead.
 	face: Option<usize>,
 	sun: DirectionalLight3d,
@@ -319,6 +325,7 @@ impl Film {
 			camera: Vec3::new(2.6, 1.0, 1.0),
 			looks: 0.75,
 			comes_near: false,
+			stays: false,
 			face: None,
 			sun: DirectionalLight3d {
 				intensity: 3.0,
@@ -364,8 +371,8 @@ impl Film {
 }
 
 /// The film called `name`: `stand`, `pace`, `changes`, `walk`, `stop`, `turn`,
-/// `gaze`, `watch`, `pass`, `post`, `shoulder`, `basket`, `carry`, `give`,
-/// `slope`, `step`, `bank`, `course`, or `child`.
+/// `away`, `gaze`, `watch`, `pass`, `post`, `shoulder`, `basket`, `carry`,
+/// `give`, `slope`, `step`, `bank`, `course`, or `child`.
 pub fn named(name: &str) -> Option<Film> {
 	on_level_ground(name)
 		.or_else(|| on_rough_ground(name))
@@ -559,6 +566,24 @@ fn on_level_ground(name: &str) -> Option<Film> {
 		)
 		.beside(("left alone (left): ", false), ("held (right): ", true))
 		.seen_from(Vec3::new(1.5, 0.9, 2.6), 0.6),
+		"away" => {
+			let around = [Order::Turn, Order::Turn];
+			let way = |seconds| [Order::Walk(seconds, 1.0), Order::Stop];
+			let orders = [
+				&[Order::Wait(1.0)],
+				&around[..],
+				&way(AWAY)[..],
+				&around,
+				&way(AWAY),
+				&[Order::Wait(1.0)],
+			];
+			let mut film = film("From 1 m to 30 m, and back", orders.concat())
+				.seen_from(Vec3::new(0.0, 1.5, 1.0), 1.3);
+			film.stays = true;
+			film.sun.direction = [-0.35, -0.6, -0.7];
+
+			film
+		}
 		"stop" => film("Three stops", [0.7, 1.3, 0.9].map(walk_and_stop).concat())
 			.seen_from(Vec3::new(1.7, 0.6, 1.5), 0.5),
 		"turn" => film(
@@ -635,7 +660,7 @@ impl Film {
 	/// are left. If the first has a line to say, the film is as long as that.
 	pub fn shoot(self, casts: &[Cast], credit: &str, to: &Path) -> Result<(), Box<dyn Error>> {
 		let mut app = GameApp::new();
-		let ground = self.ground;
+		let (ground, comes_back) = (self.ground, self.stays);
 		app.add_plugin(CharacterPlugin).add_fn(
 			Stage::FixedUpdate,
 			"direct",
@@ -645,6 +670,11 @@ impl Film {
 				});
 				world.for_each::<(&mut Transform3d, &Actor)>(|(place, actor)| {
 					*place = actor.stride.from_place(place);
+
+					if comes_back && matches!(actor.orders.front(), Some(Order::Walk(..))) {
+						steer(place);
+					}
+
 					place.translation.y = ground.height(place.translation);
 				});
 			},
@@ -652,7 +682,7 @@ impl Film {
 		app.add_fn(Stage::FixedUpdate, "ball", throw);
 		let world = app.world_mut();
 		light(world, self.sun);
-		dress(world, ground);
+		dress(world, ground, self.stays);
 
 		let watches = self.roles.iter().map(|role| (role.watches, role.notices));
 		let watches: Vec<_> = watches.collect();
@@ -706,7 +736,11 @@ impl Film {
 			}
 
 			time += STEP;
-			target = target.lerp(middle(world, &people), 0.08);
+
+			if !self.stays {
+				target = target.lerp(middle(world, &people), 0.08);
+			}
+
 			let close = self
 				.face
 				.and_then(|person| close_up(world, *people.get(person)?));
@@ -722,7 +756,13 @@ impl Film {
 				*place = Transform3d::from_translation(from).looking_at(look, Vec3::Y);
 			}
 
-			let (caption, credit) = (self.caption, credit.to_owned());
+			let (mut caption, credit) = (self.caption.to_owned(), credit.to_owned());
+
+			if self.stays {
+				let away = middle(world, &people).distance(from);
+				caption = format!("{caption}: {away:.1} m");
+			}
+
 			// A face needs the room, and its feet are not in the picture.
 			let has_feet = close.is_none() && self.scene.is_none();
 			let people = if has_feet { &people[..] } else { &[] };
@@ -791,7 +831,7 @@ fn cast_role(world: &mut World, cast: &Cast, role: Role) -> Entity {
 }
 
 /// What is written over the picture.
-fn titles(world: &World, people: &[Entity], caption: &'static str, credit: String) -> Element {
+fn titles(world: &World, people: &[Entity], caption: String, credit: String) -> Element {
 	let mut lines = View()
 		.class("flex-col px-6 py-4 gap-2 bg-[#0b1016]")
 		.child(Text(caption).class("text-2xl text-white"));
@@ -850,6 +890,17 @@ fn spread(world: &World, people: &[Entity]) -> f32 {
 	})
 }
 
+/// Turns someone who comes back a little further to where they started.
+fn steer(place: &mut Transform3d) {
+	let way = place.rotation.inverse() * -place.translation;
+	let off = way.x.atan2(way.z);
+
+	if way.length() > 1.0 && off.abs() < 1.0 {
+		let most = STEERS * STEP;
+		place.rotation *= Quat::from_rotation_y(off.clamp(-most, most));
+	}
+}
+
 /// Where the actors are between them.
 fn middle(world: &World, people: &[Entity]) -> Vec3 {
 	let places = people
@@ -873,8 +924,8 @@ fn light(world: &mut World, sun: DirectionalLight3d) {
 	world.spawn((sun,));
 }
 
-/// The ground, with a line every half metre.
-fn dress(world: &mut World, ground: Terrain) {
+/// The ground, with a line every half metre, as `far` as someone walks away.
+fn dress(world: &mut World, ground: Terrain, far: bool) {
 	let paint = |shade: f32| {
 		ProceduralMaterial::new()
 			.base_color([shade, shade, shade, 1.0])
@@ -890,7 +941,9 @@ fn dress(world: &mut World, ground: Terrain) {
 	let across = line([0.5, 0.004, 0.012]);
 	let along = line([0.012, 0.004, 0.5]);
 
-	for (x, z) in (-10..=10_i16).flat_map(|x| (-10..=20_i16).map(move |z| (x, z))) {
+	let ahead = if far { -80..=2 } else { -10..=20_i16 };
+
+	for (x, z) in (-10..=10_i16).flat_map(|x| ahead.clone().map(move |z| (x, z))) {
 		let at = Vec3::new(f32::from(x), 0.0, f32::from(z)) / 2.0;
 
 		for (mesh, aside) in [(&across, Vec3::X), (&along, Vec3::Z)] {

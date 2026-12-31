@@ -93,6 +93,14 @@ impl DrawnFace {
 		}
 	}
 
+	/// Goes on as the same face on another model, on which each shape has the
+	/// weight at rest that `rest` gives.
+	pub fn go_on(&mut self, rest: impl Fn(usize) -> f32) {
+		for (index, shape) in self.shapes.iter_mut().enumerate() {
+			shape.drawn = rest(index);
+		}
+	}
+
 	/// Goes on by `seconds` to a face with the weights that are `given`. It
 	/// shows the `most` strongest of those that are no less than `least`, beside
 	/// what always shows. One that comes or goes because of the others does it

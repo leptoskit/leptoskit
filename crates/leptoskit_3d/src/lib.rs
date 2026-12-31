@@ -98,6 +98,8 @@ mod skeleton;
 #[cfg(feature = "renderer")]
 mod sky;
 #[cfg(feature = "renderer")]
+mod surface;
+#[cfg(feature = "renderer")]
 mod tangent;
 #[cfg(feature = "renderer")]
 mod textures;

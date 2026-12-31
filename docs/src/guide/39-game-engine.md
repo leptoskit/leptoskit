@@ -299,7 +299,7 @@ The rest is how the sky looks:
 - **`glow`** is the light the air adds around the sun. It is strongest beside the sun and has faded away 26° from it. Black, the default, leaves it out. A low sun needs it, or it looks stuck on to the sky.
 - **`visibility`** is how far you can see, in metres. Things fade into the sky behind them until 2% of their contrast is left there. A clear day has 20,000 or more, and a misty morning 1,000. `f32::INFINITY` turns the haze off.
 - **`haze_start`** is how far away the haze begins, in metres. 0, the default, is what real air does. Thick haze also washes out what stands right in front of you. Give it a start of 40 and a house across the yard keeps its warm shadows, while the trees behind it still fade. `visibility` counts from there: with a start of 40 and a visibility of 800, 2% is left at 840 metres.
-- **`haze_light`** is how much of the sky's light reaches the haze close by. In the open it is 1, the default. Under a low sun, that makes the air between nearby trees look like milk, because the trees should shade it: try 0.3 there. It changes nothing far away, where the haze always ends in the colour of the sky.
+- **`haze_light`** is how much of the sky's light reaches the haze close by. In the open it is 1, the default. Under a low sun, that makes the air between nearby trees look like milk, because the trees should shade it: try 0.3 there. It changes nothing far away, where the haze always ends in the colour of the sky. [Light probes](#keep-the-sky-from-under-a-roof) shade the haze by themselves, but only by the models they know. If the trees around your village aren't among them, keep the 0.3.
 - **`ground`** is the colour of the land around the scene. The sun and the sky light it, and it lights the underside of things. It is not drawn.
 
 The clouds keep their place, and they don't cast shadows. The sky has no stars or moon: at night, give the moon's light and direction in place of the sun's.
@@ -575,6 +575,7 @@ world.spawn((LightProbes3d(Arc::new(probes)),));
 
 - **One file serves every hour and all weather.** The probes know which way the sky is open, and not how bright it is. Move the sun, and the light under the roof follows within a second.
 - **People and things that move are lit by the probes around them.** Somebody who walks into a hut gets darker step by step.
+- **Haze is lit by them too.** Under a roof or in a dark room it stops glowing with the sky outside. This needs a graphics card that can compute, which leaves WebGL2 out: there the haze looks as it does without probes.
 - **What can move throws no shade of this kind, and no light.** Name those parts of the model in `moving`, such as a door or a canoe. Otherwise their shade stays behind when they leave.
 - **The probes only know the models you give them.** Water that the game draws by itself is not in there, so say how high it stands.
 
@@ -1008,10 +1009,51 @@ A face is added up from its shapes once a frame, and the GPU then draws it as if
 
 **Clothes can have shapes too.** A long wrapper needs one that opens it where a knee comes forward, or the knee goes through the cloth. Move it in the clip, together with the legs. You don't have to tell the game which shapes those are: one that moves less of the head than of everything else is drawn at the weight the clip gives it, however faint it is and however far away the person is, and it takes none of the twelve places. Four of them on a wrapper of 5,000 vertices take about 25 microseconds a frame on a Mac mini, and 3 on a version of 500 vertices for people further away. With no more than three at work at a time, it is less than half of that.
 
+**Folds need light of their own.** A vertex turns with the bones it follows, and does not know that its neighbours go elsewhere. So a skirt that a knee lifts into a fold is lit as if it still hung flat, and the picture looks like printed cloth. Name such parts when you load the model, and their light follows their surface:
+
+```rust
+let person = Asset::from_slice(&bytes)?.with_surface_normals(["Skirt", "Shawl"])?;
+```
+
+It works on every platform. The names are those of the parts in the file, and one that is not there is an error. The shapes of these parts need no normals in the file, and any they have are not read.
+
+Ask for it for clothes. A body that bends at its joints looks nearly the same without, and what is not named costs nothing. Each level of detail is a model of its own, so choose for each:
+
+- With up to four shapes at work at once, name the clothes in every level. The light then changes less from one level to the next than if none of them were named.
+- With more, name them in the first two levels only. Every shape at work adds to the cost, and from 6 metres on, a fold is a few pixels wide. The light on it changes a little more when the third level comes, by about a quarter.
+
+For twenty people between 1.5 and 25 metres away, either takes less than 0.15 ms of a frame at 1080p on a Mac mini with an M4.
+
 Two things help with faces that were recorded from an actor, which have a little of nearly every shape:
 
 - Give the head a mesh of its own in the model, and only that mesh the shapes. In one mesh with the body, the whole body is sent to the GPU again each time the face moves.
 - Raise `BodyNames::faintest_shape` when many such faces are close to the camera at once.
+
+### Fewer triangles from further away
+
+A person of 80,000 triangles looks good up close. At 20 metres the same person is a hundred pixels high, and a street of them takes longer to draw than the street. So people are often made in several levels of detail: the same skeleton, with fewer and fewer triangles. Give them all to the `Body`, once:
+
+```rust
+let body = Arc::new(
+	Body::new(&finest)?
+		.with_level(&fine, 1.0)?
+		.with_level(&coarse, 1.0 / 3.0)?
+		.with_level(&coarsest, 0.1)?,
+);
+```
+
+The number is how much of the picture's height someone takes who stands. A grown person fills the picture from about 2 metres, a third of it from 6, and a tenth from 20. Below that number the level is drawn. It goes by the picture and not by metres, so a child changes sooner than an adult, and a telescope brings the finer level back.
+
+There is nothing else to do. `Mesh3d` keeps the finest model, and one `Body` serves everyone who looks alike. Whatever goes on goes on through a change: the step, the blend, what an arm does, where they look, and what they hold. A character is always worked out on the finest model, so the game plays the same wherever the camera is. Someone who sways at the border does not flicker, because the finer level only comes back when they are a tenth larger than that.
+
+Twenty people of 80,000 triangles, 10 to 30 metres away, took 7.6 ms of each frame at 1920×1080 on a Mac mini. With four levels they took 1.3 ms. All levels go to the GPU in the first frame that draws someone, so later ones don't stop for it. Pictures that the files share are there once.
+
+How well a change hides is up to the models:
+
+- A level has the bones of the finest one, with the same names in the same places. It may do without some, such as those of the fingers. If a bone is somewhere else, `with_level` fails and names it.
+- Shapes go by their names. When the next level has no face, the face relaxes shortly before it comes, so leave faces out only where nobody can read them.
+- A shape that moves clothes belongs in every level. Otherwise the knee goes through the wrapper in the one without.
+- Keep the outline and the colours. Hair is the first thing to look different, so make its strands wider as you take some away.
 
 ## Implementing `Game`
 

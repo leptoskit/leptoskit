@@ -5,7 +5,7 @@
 @group(1) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(1) var environment: texture_cube<f32>;
 @group(1) @binding(2) var environment_sampler: sampler;
-@group(1) @binding(5) var air_colors: texture_2d<f32>;
+@group(1) @binding(5) var air_colors: texture_3d<f32>;
 
 fn panorama(direction:vec3f, roughness:f32) -> vec3f {
     let uv=vec2f(atan2(direction.z,direction.x+1.e-8)*0.15915494,

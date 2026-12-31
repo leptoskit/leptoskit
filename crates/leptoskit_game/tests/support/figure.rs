@@ -623,6 +623,90 @@ pub fn with_short_sides() -> Arc<Asset> {
 	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
 }
 
+/// A bone of a [`level`]. The hips hang from `root`.
+#[derive(Clone, Debug)]
+pub struct LevelBone {
+	pub name: &'static str,
+	pub parent: Option<&'static str>,
+	pub place: Vec3,
+	pub turn: Quat,
+	pub scale: f32,
+}
+
+/// The adult figure as another file: it has no clips, its bones are in the
+/// opposite order, and it has these shapes of the face and the cloth. `change`
+/// says how else its bones differ.
+pub fn level(shapes: [&[&str]; 2], change: impl FnOnce(&mut Vec<LevelBone>)) -> Arc<Asset> {
+	let upright = Quat::from_rotation_x(-FRAC_PI_2);
+	let mut bones = vec![LevelBone {
+		name: "root",
+		parent: None,
+		place: Vec3::ZERO,
+		turn: upright,
+		scale: 1.0,
+	}];
+
+	for (index, (name, parent, place)) in BONES.iter().enumerate() {
+		let place = Vec3::from_array(*place);
+		let is_hips = index == 0;
+		bones.push(LevelBone {
+			name,
+			parent: Some(if is_hips { "root" } else { BONES[*parent].0 }),
+			place: if is_hips {
+				upright.conjugate() * place
+			} else {
+				place
+			},
+			turn: if is_hips {
+				upright.conjugate()
+			} else {
+				Stance::upright().turns[index]
+			},
+			scale: 1.0,
+		});
+	}
+
+	bones.reverse();
+	change(&mut bones);
+
+	let at = |name: &str| bones.iter().position(|bone| bone.name == name);
+	let nodes: Vec<String> = bones
+		.iter()
+		.map(|bone| {
+			let children: Vec<usize> = (0..bones.len())
+				.filter(|child| bones[*child].parent == Some(bone.name))
+				.collect();
+			let children = match &children[..] {
+				[] => String::new(),
+				children => format!(r#","children":{children:?}"#),
+			};
+			let mesh = match bone.name {
+				"root" => String::new(),
+				name => format!(r#","mesh":{}"#, mesh(name)),
+			};
+			format!(
+				r#"{{"name":"{}","translation":{:?},"rotation":{:?},"scale":{:?}{mesh}{children}}}"#,
+				bone.name,
+				bone.place.to_array(),
+				bone.turn.to_array(),
+				[bone.scale; 3]
+			)
+		})
+		.collect();
+	let mut file = File::default();
+	let (points, faces) = file.boxes(1.0);
+	let meshes = file.meshes((&points, faces), 1.0, shapes);
+	let file = file.finish(&format!(
+		r#""asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[{}]}}],"nodes":[{}],
+"meshes":[{}]"#,
+		at("root").expect("a level has a root"),
+		nodes.join(","),
+		meshes.join(",")
+	));
+
+	Arc::new(Asset::from_slice(&file).expect("the level is a valid model"))
+}
+
 /// The same with labels that say when its feet stand, in every clip but
 /// `turn`.
 pub fn labelled(size: f32) -> Arc<Asset> {
@@ -703,14 +787,7 @@ fn glb_saved(size: f32, clips: &[Clip], saved: Option<&Stance>) -> Vec<u8> {
 	let mut file = File::default();
 	let upright = Quat::from_rotation_x(-FRAC_PI_2);
 	let root = saved.map_or(Vec3::ZERO, |_| ROOT_MOVED * size);
-	let points: [usize; SHAPED_BONES.len()] = std::array::from_fn(|mesh| {
-		let points = corners_of(mesh).map(|corner| (corner * size).to_array());
-		file.floats(points.as_flattened(), 3)
-	});
-	let faces = file.indices(&[
-		0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6,
-		1, 3, 5, 3, 7, 5,
-	]);
+	let (points, faces) = file.boxes(size);
 
 	let mut nodes = vec![format!(
 		r#"{{"name":"root","children":[1],"translation":{:?},"rotation":{:?}}}"#,
@@ -816,25 +893,7 @@ fn glb_saved(size: f32, clips: &[Clip], saved: Option<&Stance>) -> Vec<u8> {
 		})
 		.collect();
 
-	let mut meshes = points
-		.map(|points| {
-			format!(
-				r#"{{"primitives":[{{"attributes":{{"POSITION":{points}}},"indices":{faces}}}]}}"#
-			)
-		})
-		.to_vec();
-	let shaped = file.floats(&[SHAPED * size, 0.0, 0.0].repeat(8), 3);
-
-	for names in [&SHAPES[..], &[WRAP]] {
-		let targets = vec![format!(r#"{{"POSITION":{shaped}}}"#); names.len()].join(",");
-		meshes.push(format!(
-			r#"{{"primitives":[{{"attributes":{{"POSITION":{}}},"indices":{faces},"targets":[{targets}]}}],
-"weights":{:?},"extras":{{"targetNames":{names:?}}}}}"#,
-			points[0],
-			vec![0; names.len()]
-		));
-	}
-
+	let mut meshes = file.meshes((&points, faces), size, [&SHAPES, &[WRAP]]);
 	let (mut roots, mut skins) = (vec![0], String::new());
 
 	if saved.is_some() {
@@ -867,6 +926,54 @@ struct File {
 }
 
 impl File {
+	/// The corners of the box each mesh is, and the faces of them all.
+	fn boxes(&mut self, size: f32) -> ([usize; SHAPED_BONES.len()], usize) {
+		let points = std::array::from_fn(|mesh| {
+			let points = corners_of(mesh).map(|corner| (corner * size).to_array());
+			self.floats(points.as_flattened(), 3)
+		});
+		let faces = self.indices(&[
+			0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4,
+			6, 1, 3, 5, 3, 7, 5,
+		]);
+
+		(points, faces)
+	}
+
+	/// The meshes of [`Self::boxes`], and after those the one with the first of
+	/// these shapes and the one with the others. See [`mesh`].
+	fn meshes(
+		&mut self,
+		(points, faces): (&[usize; SHAPED_BONES.len()], usize),
+		size: f32,
+		shapes: [&[&str]; 2],
+	) -> Vec<String> {
+		let plain =
+			|points: usize| format!(r#"{{"attributes":{{"POSITION":{points}}},"indices":{faces}"#);
+		let mut meshes: Vec<String> = points
+			.iter()
+			.map(|points| format!(r#"{{"primitives":[{}}}]}}"#, plain(*points)))
+			.collect();
+		let moved = self.floats(&[SHAPED * size, 0.0, 0.0].repeat(8), 3);
+
+		for names in shapes {
+			if names.is_empty() {
+				meshes.push(meshes[0].clone());
+				continue;
+			}
+
+			let targets = vec![format!(r#"{{"POSITION":{moved}}}"#); names.len()].join(",");
+			meshes.push(format!(
+				r#"{{"primitives":[{},"targets":[{targets}]}}],
+"weights":{:?},"extras":{{"targetNames":{names:?}}}}}"#,
+				plain(points[0]),
+				vec![0; names.len()]
+			));
+		}
+
+		meshes
+	}
+
 	/// A mesh of these `points` that hangs from the hips, and a skin that was put
 	/// on all the bones while the figure was upright.
 	fn skin(&mut self, points: usize, faces: usize, size: f32) -> (String, String) {

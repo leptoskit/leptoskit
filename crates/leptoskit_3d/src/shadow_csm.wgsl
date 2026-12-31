@@ -96,8 +96,8 @@ fn apply_morph(header_at: u32, vertex: u32, position: ptr<function, vec3<f32>>) 
 		let weight = select(pair.y, pair.w, index % 2u == 1u);
 		let packed = morph_delta(base + target_index * count + vertex);
 		let position_xy = unpack2x16float(packed.x);
-		let position_z_normal_x = unpack2x16float(packed.y);
-		*position += vec3<f32>(position_xy, position_z_normal_x.x) * weight;
+		let position_z = unpack2x16float(packed.y).x;
+		*position += vec3<f32>(position_xy, position_z) * weight;
 	}
 }
 

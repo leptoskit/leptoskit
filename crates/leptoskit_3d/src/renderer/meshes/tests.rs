@@ -5,16 +5,23 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use glam::Mat4;
+use glam::Vec3;
+
 use super::*;
 use crate::Asset;
 use crate::AssetId;
 use crate::Backdrop;
 use crate::Gpu;
 use crate::Ink;
+use crate::LightProbes;
 use crate::NodeId;
 use crate::Op;
+use crate::ProbeSettings;
 use crate::ProceduralMaterial;
 use crate::ShadowConfig;
+use crate::Sky;
+use crate::Standing;
 use crate::Style;
 use crate::Toon;
 use crate::Transform;
@@ -278,6 +285,63 @@ fn others_stand_in_until_a_thread_is_done() {
 		assert!(screen.is_done(), "{own:?} is there");
 		assert_eq!(screen.waiting(), 0);
 	}
+}
+
+/// The probes put the haze's light where its colours otherwise are, and what stands
+/// in knows only those.
+#[test]
+fn haze_stays_as_it_is_until_the_probes_light_it() {
+	let Some(mut screen) = Screen::new() else {
+		return;
+	};
+	let sky = Sky {
+		visibility: 5.0,
+		ground: [0.0; 3],
+		..Sky::default()
+	};
+	screen.renderer.world_mut().apply([Op::SetSky(Some(sky))]);
+	screen.add(ball(plain()));
+	screen.draw();
+	let before = screen.picture();
+
+	// Between a floor and a lid it is dark.
+	let slab = Asset::box_mesh([8.0, 0.2, 8.0], plain());
+	let things = [Vec3::NEG_Y, Vec3::Y].map(|place| Standing {
+		asset: &slab,
+		place: Mat4::from_translation(place),
+		moving: &[],
+	});
+	let settings = ProbeSettings {
+		near: [Vec3::splat(-2.0), Vec3::splat(2.0)],
+		bricks: 60,
+		..ProbeSettings::default()
+	};
+	let probes = LightProbes::from_bytes(&LightProbes::bake(&things, &settings)).unwrap();
+	let own = Variant {
+		probes: true,
+		..Variant::simplest(MeshClass::Plain)
+	};
+	screen.pipelines().pretend_started(own);
+	screen
+		.renderer
+		.world_mut()
+		.set_light_probes(Some(Arc::new(probes)));
+	screen.draw();
+	assert_eq!(screen.waiting(), 1);
+	assert!(furthest(&screen.picture(), &before) <= 1);
+
+	screen.compile(own);
+	screen.draw();
+	assert_eq!(screen.waiting(), 0);
+	assert!(furthest(&screen.picture(), &before) > 20);
+}
+
+fn furthest(one: &[u8], other: &[u8]) -> u8 {
+	let pairs = one.iter().zip(other);
+	pairs
+		.map(|(one, other)| one.abs_diff(*other))
+		.max()
+		.unwrap()
 }
 
 #[test]

@@ -57,6 +57,10 @@ pub enum LoadError {
 	/// A buffer or image the file names could not be read.
 	#[error("{0}")]
 	Resource(String),
+	/// The code asks something of a part that is not in the file, or that
+	/// cannot do it.
+	#[error("{0}")]
+	Part(String),
 	/// Compressed geometry did not decode.
 	#[error(transparent)]
 	Meshopt(#[from] meshopt::MeshoptError),
@@ -2226,6 +2230,7 @@ fn load_primitive(
 		bounds,
 		skin_base,
 		morph,
+		slopes: None,
 		has_open_edges: false,
 		bvh,
 	}))
@@ -3470,6 +3475,7 @@ mod tests {
 				bounds: Aabb::EMPTY,
 				skin_base: None,
 				morph: None,
+				slopes: None,
 				has_open_edges: false,
 				bvh: crate::bvh::MeshBvh::default(),
 			}],

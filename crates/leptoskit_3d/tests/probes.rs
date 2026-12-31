@@ -9,6 +9,7 @@ use std::num::NonZero;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
+use leptoskit_3d::glam;
 use leptoskit_3d::glam::Mat4;
 use leptoskit_3d::glam::Quat;
 use leptoskit_3d::glam::Vec3;
@@ -373,4 +374,95 @@ fn ground_lights_a_roof_without_any_sky() {
 		without[0] > with[0] * 0.8 && without[1] > with[1] * 0.8,
 		"{without:?} without a sky, and {with:?} with it"
 	);
+}
+
+/// Haze that takes two thirds of what is four metres off.
+fn hazy() -> Sky {
+	Sky {
+		visibility: 14.0,
+		..even_sky()
+	}
+}
+
+/// Where the camera looks along the ground through four metres of haze at a black
+/// wall: under the middle of the roof, by its edge, and in the open.
+const THROUGH_HAZE: [(Vec3, Vec3); 3] = [
+	(Vec3::new(-2.0, 1.0, 0.0), Vec3::new(2.0, 1.0, 0.0)),
+	(Vec3::new(-2.0, 1.0, 1.8), Vec3::new(2.0, 1.0, 1.8)),
+	(Vec3::new(-2.0, 1.0, 5.5), Vec3::new(2.0, 1.0, 5.5)),
+];
+
+impl Place {
+	/// The place in haze, with a black wall that ends the views of `THROUGH_HAZE`.
+	fn in_haze(gpu: &Gpu) -> Self {
+		let mut place = Self::new(gpu);
+		let wall = Asset::box_mesh([0.1, 2.0, 12.0], matte(BLACK));
+		place.add(NodeId(4), wall, Vec3::new(2.05, 1.0, 0.0));
+		place.apply([Op::SetSky(Some(hazy()))]);
+		place
+	}
+
+	/// The pictures of cameras that look along `looks`, in one.
+	fn side_by_side(&mut self, looks: &[(Vec3, Vec3)]) -> Vec<u8> {
+		let side = SIZE as f32;
+		let views: Vec<_> = looks
+			.iter()
+			.enumerate()
+			.map(|(index, &(eye, at))| ViewParams {
+				view: glam::camera::rh::view::look_at_mat4(eye, at, Vec3::Y),
+				projection: glam::camera::rh::proj::directx::perspective(0.05, 1.0, 0.05, 60.0),
+				viewport: [index as f32 * side, 0.0, side, side],
+			})
+			.collect();
+		let width = SIZE * looks.len() as u32;
+		let texture = self.0.offscreen(width, SIZE).unwrap();
+		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+		let target = RenderTarget {
+			views: &views,
+			..RenderTarget::new(&view, wgpu::TextureFormat::Rgba8Unorm, width, SIZE)
+		};
+		self.0.advance(0.0);
+		self.0.render(&target).unwrap();
+		self.0.read_back(&texture).unwrap()
+	}
+}
+
+#[test]
+fn haze_under_a_roof_gets_as_little_light_as_the_ground() {
+	let Some(gpu) = gpu() else { return };
+	let mut place = Place::in_haze(gpu);
+	let without = THROUGH_HAZE.map(|(eye, at)| place.light(eye, at));
+	place.use_probes(Some(probes()));
+	let with = THROUGH_HAZE.map(|(eye, at)| place.light(eye, at));
+	let [middle, near_edge, open] = std::array::from_fn(|view| with[view] / without[view]);
+
+	assert!((0.3..0.6).contains(&middle), "{middle}");
+	assert!((middle + 0.05..0.85).contains(&near_edge), "{near_edge}");
+	assert!((0.93..1.01).contains(&open), "{open}");
+}
+
+/// Two eyes, or two players on one screen, look through air of their own.
+#[test]
+fn haze_has_its_own_light_in_each_view() {
+	let Some(gpu) = gpu() else { return };
+	let mut place = Place::in_haze(gpu);
+	place.use_probes(Some(probes()));
+	let [shaded, _, open] = THROUGH_HAZE;
+	let alone = [shaded, open].map(|look| place.side_by_side(&[look]));
+	let both = place.side_by_side(&[shaded, open]);
+	assert_ne!(alone[0], alone[1]);
+
+	for (pixel, color) in both.chunks(4).enumerate() {
+		let (across, down) = (pixel % (SIZE as usize * 2), pixel / (SIZE as usize * 2));
+		let (view, across) = (across / SIZE as usize, across % SIZE as usize);
+		let start = (down * SIZE as usize + across) * 4;
+		let wanted = &alone[view][start..start + 4];
+		assert!(
+			color
+				.iter()
+				.zip(wanted)
+				.all(|(one, other)| one.abs_diff(*other) <= 1),
+			"{color:?} is not {wanted:?} at {across}, {down} of view {view}"
+		);
+	}
 }

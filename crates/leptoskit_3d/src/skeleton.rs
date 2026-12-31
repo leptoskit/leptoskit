@@ -4,6 +4,8 @@
 //! that works out its own poses reads the skeleton and the clips from here,
 //! and hands each pose to [`World::pose_model`].
 
+use std::sync::Arc;
+
 use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
@@ -351,9 +353,45 @@ impl World {
 		true
 	}
 
-	/// Lets go of a model [`Self::pose_model`] or [`Self::shape_model`] held. It
-	/// goes back to what its clips show, or its rest.
+	/// Draws `model` at `node` in place of its own, such as the same person with
+	/// fewer triangles, until [`Self::release_model`] or the next one.
+	///
+	/// What was asked of the node's parts by name is asked of those of the new
+	/// model. What was held is not, as its parts and its morph targets may come
+	/// in another order: hold it with [`Self::pose_model`] and
+	/// [`Self::shape_model`] right away, or it is at rest. A clip that plays
+	/// stops.
+	///
+	/// A picture that is mixed with the ones before it goes on: each part is taken
+	/// to come from where the part of its name was. So the models turn into each
+	/// other over a few frames, also while they move.
+	///
+	/// The first frame that draws a model takes long, because the model has to get
+	/// to the GPU. [`Self::prepare_model`] does that ahead.
+	///
+	/// Returns `false` when the node has no model that has loaded.
+	pub fn swap_model(&mut self, node: NodeId, model: &Arc<Asset>) -> bool {
+		self.turn_into(node, Some(model))
+	}
+
+	/// Has the next frame put `model` on the GPU, though nothing shows it yet, so
+	/// that [`Self::swap_model`] is quick later. It stays there for as long as
+	/// something holds the [`Arc`].
+	pub fn prepare_model(&mut self, model: &Arc<Asset>) {
+		self.prepare(model);
+	}
+
+	/// The model that is drawn at `node`, once it has loaded.
+	#[must_use]
+	pub fn model(&self, node: NodeId) -> Option<&Arc<Asset>> {
+		self.nodes.get(&node)?.instance.as_ref()?.asset.as_ref()
+	}
+
+	/// Lets go of a model that [`Self::pose_model`], [`Self::shape_model`], or
+	/// [`Self::swap_model`] held. The node has its own model again, as its clips
+	/// show it, or at rest.
 	pub fn release_model(&mut self, node: NodeId) {
+		self.turn_into(node, None);
 		self.drop_held_pose(node);
 		self.drop_held_weights(node);
 	}

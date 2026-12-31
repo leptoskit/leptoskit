@@ -44,7 +44,10 @@ use crate::lighting::ModernLightingState;
 use crate::lighting::ShadowPlan;
 use crate::morph_sums::MorphSource;
 use crate::morph_sums::MorphSums;
+use crate::morph_sums::SlopesAt;
 use crate::post::HdrPostProcessor;
+use crate::probes::LightProbes;
+use crate::probes::air::LitAir;
 use crate::probes::gpu::ProbesUniform;
 use crate::probes::gpu::SceneProbes;
 use crate::protocol::Backdrop;
@@ -371,7 +374,11 @@ pub(crate) struct GlobalsUniform {
 	pattern: f32,
 	/// The haze that the clear air close by would have.
 	clear_air: f32,
-	_padding: [f32; 2],
+	/// Where a pixel finds the light of its haze, if the probes light it: the layer
+	/// for a haze of one, and the place across and down.
+	lit_air_layer: f32,
+	_padding: f32,
+	lit_air: [f32; 4],
 	probes: ProbesUniform,
 }
 
@@ -1061,6 +1068,17 @@ fn part_word(additive: bool, wetness: f32, units: f32) -> u32 {
 		| (u32::from(half::f16::from_f32(log_units).to_bits()) << 16)
 }
 
+impl InstanceRecord {
+	/// The bit of `params.w` that is set when the normals follow the surface. The
+	/// morph header then says where its slopes are.
+	const FOLLOWS_SURFACE: u32 = 1 << 9;
+
+	fn following(mut self, surface: bool) -> Self {
+		self.params[3] |= u32::from(surface) * Self::FOLLOWS_SURFACE;
+		self
+	}
+}
+
 /// How much wider than its footprint a model's shadow is, so the soft edge
 /// shows past the model.
 const SHADOW_SPREAD: f32 = 1.3;
@@ -1168,16 +1186,26 @@ impl FrameScratch {
 
 	/// Writes a primitive's active morph weights after a header texel with
 	/// zero heap allocations, returning the header's texel or [`NONE`].
-	fn push_morphs(&mut self, base: u32, vertex_count: u32, weights: &[f32]) -> u32 {
+	fn push_morphs(
+		&mut self,
+		base: u32,
+		vertex_count: u32,
+		weights: &[f32],
+		slopes: SlopesAt,
+	) -> u32 {
 		let active_count = weights.iter().filter(|&&weight| weight != 0.0).count();
 
-		if active_count == 0 {
+		if active_count == 0 && slopes == SlopesAt::None {
 			return NONE;
 		}
 
 		let header = self.texels.len() as u32;
-		self.texels
-			.push([base as f32, vertex_count as f32, active_count as f32, 0.0]);
+		self.texels.push([
+			base as f32,
+			vertex_count as f32,
+			active_count as f32,
+			slopes.word(),
+		]);
 
 		let mut pending: Option<(usize, f32)> = None;
 
@@ -1248,6 +1276,10 @@ impl FrameScratch {
 		casts: &CasterVolumes,
 		selection: Option<surroundings::Selection<'_>>,
 	) -> bool {
+		for asset in world.take_prepared() {
+			shared.asset(gpu.device(), gpu.queue(), gpu.capabilities(), &asset);
+		}
+
 		// A selection is drawn once, and not as the scene's next frame.
 		self.keeps = selection.is_none() && Self::can_keep(world, casts);
 
@@ -1278,6 +1310,7 @@ impl FrameScratch {
 		let world = &*world;
 		let follows = self.moved.on && selection.is_none();
 		self.moved.turn(&mut self.texels, follows);
+		self.moved.forget_turned(world);
 		self.items.clear();
 		self.texels.clear();
 		self.print_extras.clear();
@@ -1445,7 +1478,7 @@ impl FrameScratch {
 					(NONE, None, None)
 				};
 			let last_joints = if joints != NONE && self.moved.on {
-				self.push_last_joints(id, index)
+				self.push_last_joints((id, index), asset, instance.was.as_deref())
 			} else {
 				NONE
 			};
@@ -1497,8 +1530,9 @@ impl FrameScratch {
 		});
 	}
 
-	/// Writes what a primitive's morph targets do to it this frame, returning
-	/// the header's texel or [`NONE`], and where the targets are read.
+	/// Writes what a primitive's morph targets do to it this frame, and where its
+	/// slopes are, returning the header's texel or [`NONE`], and where both are
+	/// read.
 	fn push_shape(
 		&mut self,
 		part: &Part<'_>,
@@ -1506,22 +1540,35 @@ impl FrameScratch {
 	) -> (u32, MorphSource) {
 		let asset = &self.assets[part.slot];
 
-		let Some(range) = primitive.morph.filter(|_| asset.morphs.is_some()) else {
+		if asset.morphs.is_none() || (primitive.morph.is_none() && primitive.slopes.is_none()) {
 			return (NONE, MorphSource::None);
-		};
-
-		let count = primitive.vertex_count;
-		let weights = &part.pose.weights[part.index];
-		let weights = &weights[..weights.len().min(range.targets as usize)];
-		let sum = self
-			.morph_sums
-			.add(part.asset, &asset.moved, range, count, weights);
-
-		if let Some(first) = sum {
-			return (self.push_morphs(first, count, &[1.0]), MorphSource::Sums);
 		}
 
-		match self.push_morphs(range.base / 2, count, weights) {
+		let count = primitive.vertex_count;
+		let (base, targets) = primitive
+			.morph
+			.map_or((0, 0), |range| (range.base / 2, range.targets as usize));
+		let weights = &part.pose.weights[part.index];
+		let weights = &weights[..weights.len().min(targets)];
+		let sum = self
+			.morph_sums
+			.add(part.asset, &asset.moved, primitive, weights);
+
+		if let Some(first) = sum {
+			let slopes = match primitive.slopes {
+				Some(_) => SlopesAt::Sum,
+				None => SlopesAt::None,
+			};
+			let header = self.push_morphs(first, count, &[1.0], slopes);
+			return (header, MorphSource::Sums);
+		}
+
+		let slopes = match &primitive.slopes {
+			Some(slopes) => SlopesAt::Asset(slopes.first),
+			None => SlopesAt::None,
+		};
+
+		match self.push_morphs(base, count, weights, slopes) {
 			NONE => (NONE, MorphSource::None),
 			header => (header, MorphSource::Asset),
 		}
@@ -1713,7 +1760,7 @@ impl FrameScratch {
 			morphs,
 			batchable: !skinned && morph == NONE,
 			depth: sight.depth(&bounds),
-			record,
+			record: record.following(primitive.slopes.is_some() && skinned && morph != NONE),
 		};
 
 		if self.moved.on && !blend {
@@ -1851,6 +1898,8 @@ pub struct Renderer {
 	sky: Option<SceneSky>,
 	/// How much of the sky is seen, while there is a sky and the scene knows.
 	probes: Option<SceneProbes>,
+	/// What has them light the haze, on devices that can compute.
+	lit_air: Option<LitAir>,
 	rdg_pool: TransientTexturePool,
 	last_profile: FrameProfile,
 	timestamp_profiler: Option<GpuTimestampProfiler>,
@@ -1932,6 +1981,7 @@ impl Renderer {
 			environment: None,
 			sky: None,
 			probes: None,
+			lit_air: None,
 			rdg_pool: TransientTexturePool::new(),
 			last_profile: FrameProfile::default(),
 			timestamp_profiler: None,
@@ -2354,6 +2404,15 @@ impl Renderer {
 			effect.as_ref().map(|pass| pass.shore()),
 			phase,
 		);
+
+		if let Some(air) = self.lit_air.as_ref().filter(|_| globals.air[2] > 0.0) {
+			let timestamps = self
+				.timestamp_profiler
+				.as_mut()
+				.filter(|_| self.timing != Timing::Off)
+				.and_then(|profiler| profiler.compute_pass_timestamps("lit_air"));
+			air.record(&mut encoder, count, timestamps);
+		}
 
 		if let Some(pass) = effect.as_mut() {
 			pass.prepare(&self.gpu, drawn_views, scene_format, use_hdr_post);
@@ -2972,6 +3031,7 @@ impl Renderer {
 		let Some(wanted) = &self.world.settings.sky else {
 			if self.sky.take().is_some() {
 				self.probes = None;
+				self.lit_air = None;
 				self.data_gen = self.data_gen.wrapping_add(1);
 			}
 
@@ -2985,9 +3045,12 @@ impl Renderer {
 		}
 
 		let mut wanted = *wanted;
+		// A style's light is flat, and has no use for probes.
+		let probes = self.world.light_probes.clone();
+		let probes = probes.filter(|_| !has_style(&self.world));
 
-		if self.world.light_probes.is_some() && !has_style(&self.world) {
-			// The probes know what comes from below.
+		if probes.is_some() {
+			// They know what comes from below.
 			wanted.ground = [0.0; 3];
 		}
 
@@ -2995,17 +3058,25 @@ impl Renderer {
 			sky.update(self.gpu.queue(), encoder, &wanted, self.frames);
 		}
 
-		self.update_probes();
+		self.update_probes(probes.as_ref());
 	}
 
-	/// Keeps the probes in step with the scene's, and with its sky.
-	fn update_probes(&mut self) {
-		let wanted = self.world.light_probes.as_ref();
+	/// Keeps the probes in step with those that are `wanted`, and with the sky.
+	fn update_probes(&mut self, wanted: Option<&Arc<LightProbes>>) {
 		let shown = self.probes.as_ref().map(|probes| &probes.source);
 
 		if shown.map(Arc::as_ptr) != wanted.map(Arc::as_ptr) {
 			let (device, queue) = (self.gpu.device(), self.gpu.queue());
 			self.probes = wanted.map(|probes| SceneProbes::new(device, queue, probes));
+			let lights_haze = self.gpu.capabilities().supports_compute;
+			self.lit_air = match (&self.probes, &self.sky) {
+				(Some(probes), Some(sky)) if lights_haze => {
+					let sampler = &self.shared.linear_sampler;
+					let air = LitAir::new(device, sampler, &self.globals, sky.air(), probes);
+					Some(air)
+				}
+				_ => None,
+			};
 			self.data_gen = self.data_gen.wrapping_add(1);
 		}
 
@@ -3129,7 +3200,12 @@ impl Renderer {
 				sky_rays: sky_rays(view, &view_inverse),
 				pattern: phase,
 				clear_air: sky.map_or(0.0, SkyLight::clear_air),
-				_padding: [0.0; 2],
+				lit_air_layer: LitAir::layer(air[2]),
+				_padding: 0.0,
+				lit_air: match &self.lit_air {
+					Some(_) => LitAir::place(index, view.viewport),
+					None => [0.0; 4],
+				},
 				probes,
 			};
 
@@ -3225,7 +3301,11 @@ impl Renderer {
 			(None, None) => &self.shared.environment,
 		};
 		// Only a sky has haze, so without one any texture will do.
-		let air_view = self.sky.as_ref().map_or(&self.shared.white, SceneSky::air);
+		let air_view = self
+			.sky
+			.as_ref()
+			.map_or(&self.shared.no_probes.light, SceneSky::air);
+		let air_view = self.lit_air.as_ref().map_or(air_view, |air| &air.view);
 		let no_probes = &self.shared.no_probes;
 		let (probe_index, probe_light) = self
 			.probes

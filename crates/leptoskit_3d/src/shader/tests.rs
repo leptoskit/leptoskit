@@ -454,6 +454,7 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 		)
 		.expect("custom composable shader compiles");
 	let sky_cube = super::sky_cube_source();
+	let lit_air = super::lit_air_source();
 	let water = [
 		include_str!("../renderer/water/common.wgsl"),
 		include_str!("shadows_cascaded.wgsl"),
@@ -466,7 +467,7 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 	let motion = super::motion_source();
 	let depth_first = super::depth_first_source();
 	let contact_search = super::contact_search_source();
-	let shaders: [(&str, &str); 20] = [
+	let shaders: [(&str, &str); 21] = [
 		("motion.wgsl", &motion),
 		("depth_first.wgsl", &depth_first),
 		("contact_search.wgsl", &contact_search),
@@ -480,6 +481,7 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 			),
 		),
 		("sky_cube.wgsl", &sky_cube),
+		("lit_air.wgsl", &lit_air),
 		("post.wgsl", crate::post_shader_source()),
 		("local_exposure.wgsl", crate::local_exposure_shader_source()),
 		("clustered.wgsl", crate::clustered_shader_source()),
