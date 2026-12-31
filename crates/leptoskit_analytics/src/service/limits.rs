@@ -39,6 +39,8 @@ struct Bucket {
 
 impl Bucket {
 	fn refill(&mut self, rate: Rate, now: Instant) {
+		// Concurrent submissions can acquire the lock out of timestamp order.
+		let now = now.max(self.at);
 		let elapsed = now.duration_since(self.at).as_secs_f64();
 		self.tokens = (self.tokens + elapsed * rate.per_second).min(rate.burst);
 		self.at = now;
@@ -164,10 +166,7 @@ impl Limiter {
 		let count = buckets.visitors.len();
 
 		if let Some(managed) = &mut buckets.managed {
-			// Concurrent submissions can acquire the lock out of timestamp order.
-			managed
-				.events
-				.refill(MANAGED_EVENTS, now.max(managed.events.at));
+			managed.events.refill(MANAGED_EVENTS, now);
 
 			// A full map of slow-refilling visitors must not force a scan on every request.
 			if count >= SWEEP_AT
@@ -289,6 +288,21 @@ mod tests {
 		assert_eq!(first.admit(&mut rows("late", 1), now), 1);
 		assert_eq!(first.admit(&mut rows("late", 1), later), 1);
 		assert_eq!(first.admit(&mut refill, later + Duration::from_secs(1)), 0);
+	}
+
+	#[test]
+	fn stale_submissions_cannot_refill_a_visitor_twice() {
+		let limiter = Limiter::managed(Some(Rate {
+			per_second: 1.0,
+			burst: 1.0,
+		}));
+		let start = Instant::now();
+		let admitted = [0, 1, 0, 1, 2].map(|seconds| {
+			let now = start + Duration::from_secs(seconds);
+			limiter.admit(&mut rows("visitor", 1), now) == 0
+		});
+
+		assert_eq!(admitted, [true, true, false, false, true]);
 	}
 
 	#[test]
