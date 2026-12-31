@@ -207,6 +207,28 @@ A panic in a route or a background job is reported with its source line and how 
 
 Native apps don't report crashes yet.
 
+### Say which function crashed
+
+A release build has no function names in it, so a stack from a browser says `wasm-function[812]`. Keep the names in a file of their own:
+
+```toml
+[bundle]
+function_names = true
+```
+
+`leptoskit build --release` then writes `dist/function-names`, and your server sends it to the service when it starts:
+
+```rust
+analytics.report_panics(env!("CARGO_PKG_VERSION"));
+analytics.send_function_names(&site_root);
+```
+
+Reports then say `app::budget::save`, and a crash in one function is one issue in every version. Browsers download about 30 bytes more, which say which build it is. The service keeps the names of your 20 newest builds.
+
+Visitors can't download the file. A new app's server serves only `pkg/` and `assets/`, and `leptoskit_axum::static_files` refuses it. If you serve `dist/` some other way, such as with nginx or from a CDN, leave out `function-names`. The setting needs a server, so a build with `backend = false` refuses it, and browser extensions are built without it.
+
+When your client has `#[lazy]` code, Safari doesn't say which part a function is in. Those functions stay unnamed.
+
 ### Read and manage crashes
 
 Your server reads them with the operations in `leptoskit_analytics::service::crashes`, which only the app can call:

@@ -109,6 +109,8 @@ struct Shared {
 	wake: tokio::sync::Notify,
 	url: String,
 	crashes_url: String,
+	/// The file of function names to send, until the service has it.
+	names: Mutex<Option<Vec<u8>>>,
 	/// Where the event catalogue's `register_events` operation is. Only
 	/// typed events (`derive`) are registered.
 	#[cfg(feature = "derive")]
@@ -168,6 +170,7 @@ impl Analytics {
 				"{}/_leptoskit/services/{SERVICE}/v1/crashes",
 				url.trim_end_matches('/')
 			),
+			names: Mutex::new(None),
 			#[cfg(feature = "derive")]
 			register_url: format!(
 				"{}/_leptoskit/services/{SERVICE}/api/register_events",
@@ -284,6 +287,26 @@ impl Analytics {
 		}));
 	}
 
+	/// Sends the names of the web client's functions, so its crash reports
+	/// say which function crashed. `site_root` is the folder the server
+	/// serves from, `dist`, where a release build with
+	/// `bundle.function_names` left them. Without the file, it does nothing.
+	///
+	/// Call it once, when the server starts. The names are sent in the
+	/// background, before anything else that waits.
+	pub fn send_function_names(&self, site_root: impl AsRef<std::path::Path>) {
+		let names = std::fs::read(site_root.as_ref().join("function-names")).ok();
+
+		if names.is_some() {
+			*self
+				.shared
+				.names
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner) = names;
+			self.shared.wake.notify_one();
+		}
+	}
+
 	/// How many events are waiting to be sent.
 	pub fn waiting(&self) -> usize {
 		self.queue().len()
@@ -379,6 +402,35 @@ fn panicked(location: Option<&Location<'_>>) {
 	}
 }
 
+/// Sends the function names, once the service can be reached.
+async fn send_names(shared: &Shared) {
+	let names = || shared.names.lock().unwrap_or_else(PoisonError::into_inner);
+	let Some(file) = names().clone() else { return };
+	let mut request = shared
+		.http
+		.post(format!("{}/names", shared.crashes_url))
+		.body(file);
+
+	if let Some(token) = &shared.token {
+		request = request.bearer_auth(token);
+	}
+
+	if is_settled(request).await {
+		*names() = None;
+	}
+}
+
+/// Sends `request`, and answers whether it's done with: stored, or refused
+/// for good.
+async fn is_settled(request: reqwest::RequestBuilder) -> bool {
+	request.send().await.is_ok_and(|response| {
+		!matches!(
+			Outcome::from_status(response.status().as_u16(), None),
+			Outcome::Retry { .. }
+		)
+	})
+}
+
 /// Sends the panics since the last time, or keeps them when the service can't
 /// be reached.
 async fn send_panics(shared: &Shared) {
@@ -399,6 +451,7 @@ async fn send_panics(shared: &Shared) {
 			place: panic.place.clone(),
 			frames: Few::first([]),
 			version: run.version.clone(),
+			build: None,
 			platform: crash::Platform::Server,
 			os: None,
 			route: None,
@@ -415,15 +468,7 @@ async fn send_panics(shared: &Shared) {
 		request = request.bearer_auth(token);
 	}
 
-	let is_settled = match request.send().await {
-		Ok(response) => !matches!(
-			Outcome::from_status(response.status().as_u16(), None),
-			Outcome::Retry { .. }
-		),
-		Err(_) => false,
-	};
-
-	if !is_settled {
+	if !is_settled(request).await {
 		let mut waiting = PANICS.lock().unwrap_or_else(PoisonError::into_inner);
 		let room = MAX_REPORTS.saturating_sub(waiting.len());
 		waiting.extend(panics.into_iter().take(room));
@@ -501,6 +546,7 @@ async fn register_events(shared: &Shared) {
 /// Sends batches until nothing waits or the service asks to wait.
 async fn send_waiting(shared: &Shared) {
 	let _sending = shared.sending.lock().await;
+	send_names(shared).await;
 	send_panics(shared).await;
 	register_events(shared).await;
 

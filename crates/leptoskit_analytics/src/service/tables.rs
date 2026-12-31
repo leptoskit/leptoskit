@@ -387,6 +387,35 @@ pub struct CrashReport {
 	pub report: String,
 }
 
+/// A web build whose functions' names are kept. Rows are few: the newest
+/// [`MAX_BUILDS`](super::crash_names::MAX_BUILDS).
+#[table(name = "crash_builds")]
+pub struct CrashBuild {
+	/// What the build's Wasm module and its reports say.
+	#[db(key)]
+	pub id: Uuid,
+	/// When the app's server last sent it.
+	pub at: Timestamp,
+}
+
+/// The names of some functions of a [`CrashBuild`], in the order of the
+/// module, so naming a stack reads a few small rows.
+#[table(name = "crash_names", index(build, module, block))]
+pub struct CrashNames {
+	/// A hash of the three below.
+	#[db(key)]
+	pub id: Uuid,
+	pub build: Uuid,
+	/// The module's file.
+	#[db(max_len = 160)]
+	pub module: String,
+	/// The index of its first function, divided by
+	/// [`BLOCK`](super::crash_names::BLOCK).
+	pub block: i64,
+	/// One on each line, and an empty line for a function without one.
+	pub names: String,
+}
+
 leptoskit_db::export_schema!();
 
 /// Every migration, embedded for the service to apply when it starts.

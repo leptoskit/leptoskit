@@ -333,6 +333,53 @@ async fn static_files_serve_the_site_behind_an_apps_own_routes() {
 }
 
 #[tokio::test]
+async fn the_names_of_the_clients_functions_are_never_served() {
+	let scratch = Scratch::new("function_names");
+	std::fs::create_dir_all(scratch.path.join("assets")).expect("assets");
+	std::fs::write(scratch.path.join("function-names"), b"app::secret_plan").expect("write");
+	std::fs::write(scratch.path.join("assets/function-names"), b"a font").expect("write");
+	std::fs::write(scratch.path.join("index.html"), b"the app").expect("write");
+	let routers = [
+		static_files(&scratch.path),
+		dev_router(&ServeOptions::new(&scratch.path, "127.0.0.1", 0)),
+		axum::Router::new().nest_service("/site", static_files(&scratch.path)),
+	];
+
+	for path in [
+		"/function-names",
+		"/function-names/",
+		"//function-names",
+		"/./function-names",
+		"/function%2Dnames",
+		"/%66unction-names?a=1",
+		"/Function-Names",
+		"/site/function-names",
+		"/site/function%2dnames",
+	] {
+		for router in &routers {
+			for method in ["GET", "HEAD"] {
+				let request = Request::builder().method(method).uri(path);
+				let response = router
+					.clone()
+					.oneshot(request.body(Body::empty()).unwrap())
+					.await
+					.expect("request");
+				assert_ne!(body_text(response).await, "app::secret_plan", "{path}");
+			}
+		}
+	}
+
+	let get = |path: &str| {
+		let request = Request::get(path).body(Body::empty()).unwrap();
+		routers[0].clone().oneshot(request)
+	};
+	let refused = get("/function-names").await.expect("request");
+	assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+	let asset = get("/assets/function-names").await.expect("request");
+	assert_eq!(body_text(asset).await, "a font");
+}
+
+#[tokio::test]
 async fn prefers_precompressed_brotli_when_the_client_accepts_it() {
 	let scratch = Scratch::new("brotli");
 	std::fs::write(scratch.path.join("app.wasm"), b"plain wasm").expect("write");

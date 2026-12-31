@@ -12,7 +12,8 @@
 //!
 //! Crash reports come in on their own, at `POST v1/crashes`, which takes
 //! [`crash::Report`](crate::crash::Report)s and nothing else
-//! ([`crash_store`]).
+//! ([`crash_store`]). The names of a web build's functions come from the
+//! app's server, at `POST v1/crashes/names` ([`crash_names`]).
 //!
 //! With only the `ops` feature, this module is the service's reads: the
 //! operations in [`query`], [`read`], and [`crashes`] and the views they
@@ -26,6 +27,8 @@ pub mod accept;
 pub mod catalogue;
 #[cfg(feature = "service")]
 pub mod channel;
+#[cfg(feature = "service")]
+pub mod crash_names;
 #[cfg(feature = "service")]
 pub mod crash_store;
 pub mod crashes;

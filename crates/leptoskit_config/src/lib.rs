@@ -1728,6 +1728,10 @@ pub struct BuildConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each is a switch of its own in leptoskit.toml"
+)]
 pub struct BundleConfig {
 	/// How hard release builds optimize the wasm client for size. A native
 	/// app's guest compiles for speed whatever this says, because the
@@ -1750,6 +1754,12 @@ pub struct BundleConfig {
 	/// next to every compressible file in the output, for servers to send
 	/// as-is.
 	pub precompress: bool,
+	/// Whether release builds write the names of the client's functions to
+	/// `dist/function-names`, which crash reports use to say where a crash
+	/// was. Browsers are never sent it: it's beside `pkg/` and `assets/`, and
+	/// `leptoskit_axum` refuses it. The client grows by about 30 bytes, for
+	/// its build's id. Needs `wasm_opt`, and a server to send the file.
+	pub function_names: bool,
 	/// The most the initial load may weigh, in KiB, brotli-compressed: every
 	/// script and wasm module the page fetches before any lazy chunk. Release
 	/// builds over it fail.
@@ -1764,6 +1774,7 @@ impl Default for BundleConfig {
 			split: true,
 			wasm_opt: true,
 			precompress: true,
+			function_names: false,
 			budget_kib: None,
 		}
 	}

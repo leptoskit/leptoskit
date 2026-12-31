@@ -45,6 +45,7 @@ pub mod devtools;
 pub mod doctor;
 pub mod extension;
 mod fonts;
+pub mod function_names;
 
 pub mod game;
 pub mod generate;

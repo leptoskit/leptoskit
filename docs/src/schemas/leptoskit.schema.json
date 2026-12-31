@@ -57,6 +57,7 @@
 			"default": {
 				"budget_kib": null,
 				"cargo_profile": null,
+				"function_names": false,
 				"optimize": "fast",
 				"precompress": true,
 				"split": true,
@@ -1426,6 +1427,11 @@
 						"null"
 					],
 					"default": null
+				},
+				"function_names": {
+					"description": "Whether release builds write the names of the client's functions to\n`dist/function-names`, which crash reports use to say where a crash\nwas. Browsers are never sent it: it's beside `pkg/` and `assets/`, and\n`leptoskit_axum` refuses it. The client grows by about 30 bytes, for\nits build's id. Needs `wasm_opt`, and a server to send the file.",
+					"type": "boolean",
+					"default": false
 				},
 				"optimize": {
 					"description": "How hard release builds optimize the wasm client for size. A native\napp's guest compiles for speed whatever this says, because the\ninterpreter that runs it executes size-optimized code far slower.",

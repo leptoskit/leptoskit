@@ -23,6 +23,7 @@ use leptoskit_analytics::crash::Version;
 use leptoskit_analytics::service;
 use leptoskit_analytics::service::IngestConfig;
 use leptoskit_analytics::service::Rate;
+use leptoskit_analytics::service::crash_names::MAX_BUILDS;
 use leptoskit_analytics::service::crash_store::Config;
 use leptoskit_analytics::service::crash_store::Crashes;
 use leptoskit_analytics::service::crash_store::Stored;
@@ -72,8 +73,17 @@ impl Service {
 
 	/// Sends `body` as anyone could, or as the app's server with its token.
 	async fn send(&self, body: impl Into<reqwest::Body>, token: Option<&str>) -> (u16, String) {
+		self.post("v1/crashes", body, token).await
+	}
+
+	async fn post(
+		&self,
+		path: &str,
+		body: impl Into<reqwest::Body>,
+		token: Option<&str>,
+	) -> (u16, String) {
 		let mut request = reqwest::Client::new()
-			.post(format!("http://{}{PREFIX}/v1/crashes", self.address))
+			.post(format!("http://{}{PREFIX}/{path}", self.address))
 			.body(body);
 
 		if let Some(token) = token {
@@ -153,6 +163,7 @@ fn panic_at(line: u32) -> Report {
 		}),
 		frames: Few::first([]),
 		version: Version::new("1.0.0").unwrap(),
+		build: None,
 		platform: Platform::Web,
 		os: Version::new("17.5"),
 		route: Route::new("/budgets/:budget"),
@@ -437,6 +448,11 @@ async fn postgres_groups_limits_and_deletes_like_sqlite() {
 		.prune(leptoskit_db::now() + TimeDelta::days(91))
 		.await
 		.unwrap();
+	a_build_s_names_name_its_functions(&service).await;
+	Crashes::start(db.clone(), Config::default())
+		.prune(leptoskit_db::now() + TimeDelta::days(91))
+		.await
+		.unwrap();
 
 	let config = Config {
 		max_issues: 1,
@@ -605,6 +621,7 @@ fn the_largest_report_is_the_size_the_ceiling_counts_on() {
 		place: Some(place()),
 		frames: Few::first(frames),
 		times: u32::MAX,
+		build: Some(id()),
 		..panic_at(1)
 	};
 	assert!(largest.frames.iter().all(|frame| frame.symbol.is_some()));
@@ -669,6 +686,133 @@ async fn crashes_are_deleted_ninety_days_after_they_happened() {
 		service.count("ingestion_warnings").await,
 		1,
 		"the report over the limit was recorded, once"
+	);
+}
+
+/// A `function-names` file, as `lk build` writes it.
+fn names(build: Id, modules: &Json) -> Vec<u8> {
+	let json = json!({ "build": build.to_string(), "modules": modules }).to_string();
+	let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+	std::io::Write::write_all(&mut gzip, json.as_bytes()).unwrap();
+	gzip.finish().unwrap()
+}
+
+/// An error in function `function` of `module`, as a release client of
+/// `build` reports it. Safari leaves out the module.
+fn error_in(build: Id, module: Option<&str>, function: u32) -> Report {
+	Report {
+		kind: Kind::Error,
+		error: ErrorName::new("RuntimeError").unwrap(),
+		place: None,
+		frames: Few::first([Frame {
+			symbol: None,
+			function: Some(function),
+			place: module.map(|module| Place {
+				file: SourceFile::new(module).unwrap(),
+				line: 0,
+				column: 63,
+			}),
+		}]),
+		build: Some(build),
+		..panic_at(1)
+	}
+}
+
+async fn a_build_s_names_name_its_functions(service: &Service) {
+	let (old, new, split) = (id(), id(), id());
+	let mut functions = vec![String::new(); 300];
+	functions[299] = "app::budget::save::<u8>".into();
+	let files = [
+		names(
+			old,
+			&json!({ "app_bg.wasm": ["app::main", "app::budget::save"] }),
+		),
+		names(new, &json!({ "app_bg.wasm": functions })),
+		names(
+			split,
+			&json!({ "app_bg.wasm": ["app::main"], "page.wasm": ["app::page"] }),
+		),
+	];
+
+	let (status, _) = service
+		.post("v1/crashes/names", files[0].clone(), None)
+		.await;
+	assert_eq!(status, 403, "a visitor can't name functions");
+	let (status, _) = service.post("v1/crashes/names", "names", Some(TOKEN)).await;
+	assert_eq!(status, 400);
+
+	for file in files.iter().chain(&files) {
+		let sent = service.post("v1/crashes/names", file.clone(), Some(TOKEN));
+		assert_eq!(sent.await.0, 204, "sending them again is fine");
+	}
+
+	service
+		.report(vec![
+			// One function, wherever each build put it.
+			error_in(old, Some("app_bg.wasm"), 1),
+			error_in(old, None, 1),
+			error_in(new, Some("app_bg.wasm"), 299),
+			error_in(split, Some("page.wasm"), 0),
+			// Which module, a build without names, and no such function.
+			error_in(split, None, 0),
+			error_in(id(), Some("app_bg.wasm"), 1),
+			error_in(old, Some("app_bg.wasm"), 7),
+		])
+		.await;
+
+	let mut culprits: Vec<(String, i64)> = service
+		.issues()
+		.await
+		.into_iter()
+		.map(|issue| (issue.culprit, issue.times))
+		.collect();
+	culprits.sort();
+	assert_eq!(
+		culprits,
+		[
+			(String::new(), 1),
+			(String::new(), 1),
+			(String::new(), 1),
+			("app::budget::save".to_owned(), 3),
+			("app::page".to_owned(), 1),
+		]
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_names_a_build_s_functions() {
+	let service = Service::start(Config::default()).await;
+	a_build_s_names_name_its_functions(&service).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_names_of_old_builds_are_replaced() {
+	let service = Service::start(Config::default()).await;
+	let builds: Vec<Id> = (0..=MAX_BUILDS).map(|_| id()).collect();
+
+	for build in &builds {
+		let file = names(*build, &json!({ "app_bg.wasm": ["app::main"] }));
+		service.post("v1/crashes/names", file, Some(TOKEN)).await;
+	}
+
+	assert_eq!(service.count("crash_builds").await, i64::from(MAX_BUILDS));
+	assert_eq!(service.count("crash_names").await, i64::from(MAX_BUILDS));
+	service
+		.report(vec![
+			error_in(builds[0], None, 0),
+			error_in(builds[1], None, 0),
+		])
+		.await;
+	let named = |issue: &CrashIssueView| issue.culprit == "app::main";
+	assert_eq!(
+		service
+			.issues()
+			.await
+			.iter()
+			.filter(|issue| named(issue))
+			.count(),
+		1,
+		"the oldest build's names are gone"
 	);
 }
 

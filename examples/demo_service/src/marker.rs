@@ -81,7 +81,9 @@ use sha2::Sha256;
 /// stores, grouped by cause (`crash_issues`, `crash_reports`). Format 37 adds
 /// the web push key the cloud keeps for each app, and what its notifications
 /// hub says is wrong with an app's push settings (`notification_tenants`).
-pub const GENERATION_FORMAT: u32 = 37;
+/// Format 38 adds the names of the functions in an app's builds, for its
+/// crash reports (`crash_builds`, `crash_names`).
+pub const GENERATION_FORMAT: u32 = 38;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

@@ -26,6 +26,10 @@ use crate::spa_fallback::weak_etag;
 /// the same stamp.
 const SETTLED: Duration = Duration::from_secs(2);
 
+/// The names of a release client's functions, at the top of the directory for
+/// the app's server alone. No browser is sent them.
+const FUNCTION_NAMES: &str = "function-names";
+
 /// What `ServeDir` may answer with for a file: itself, or a copy compressed
 /// ahead of time.
 const VARIANTS: [&str; 3] = ["", ".br", ".gz"];
@@ -82,6 +86,15 @@ impl ContentTags {
 			dir: dir.into(),
 			known: Arc::default(),
 		}
+	}
+
+	/// Whether `ServeDir` would answer `uri_path` with [`FUNCTION_NAMES`].
+	/// Case doesn't matter, as on some file systems.
+	pub(crate) fn is_private(&self, uri_path: &str) -> bool {
+		requested_path(&self.dir, uri_path)
+			.as_deref()
+			.and_then(|path| path.strip_prefix(&self.dir).ok())
+			.is_some_and(|path| path.as_os_str().eq_ignore_ascii_case(FUNCTION_NAMES))
 	}
 
 	/// The tag of the file `ServeDir` answers `uri_path` with, or `None` where
