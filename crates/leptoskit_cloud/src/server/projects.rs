@@ -619,6 +619,7 @@ pub(crate) async fn set_project_collection(
 	cx: &rpc::MutationCx,
 	organization: &str,
 	project: &str,
+	project_id: uuid::Uuid,
 	revision: i64,
 	change: CollectionChange,
 	confirm: Option<&str>,
@@ -634,7 +635,8 @@ pub(crate) async fn set_project_collection(
 	let old = collection(&row)?;
 	let stale = || rpc::Error::conflict("stale_revision: reload the project's collection settings");
 
-	if revision != old.revision {
+	// A transfer frees the slug. Its new occupant can have the same revision.
+	if row.id.uuid() != project_id || revision != old.revision {
 		return Err(stale());
 	}
 

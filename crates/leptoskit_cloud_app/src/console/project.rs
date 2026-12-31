@@ -7,6 +7,7 @@ use leptoskit::query::QueryClient;
 use leptoskit::query::QueryFilter;
 use leptoskit::query::QueryHandle;
 use leptoskit::query::QueryObserverOptions;
+use leptoskit::query::SuccessArgs;
 use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
 use leptoskit::rpc::FnError;
@@ -364,19 +365,53 @@ pub fn project_moved(
 /// Keeps invalid input local and pins edits to the version the owner saw.
 #[derive(Clone, Debug)]
 pub struct CollectionDraft {
+	pub project_id: Uuid,
 	pub revision: i64,
 	pub analytics: bool,
 	pub crashes: bool,
 	pub days: String,
 }
 
-impl From<projects::CollectionSettings> for CollectionDraft {
-	fn from(saved: projects::CollectionSettings) -> Self {
-		Self {
-			revision: saved.revision,
-			analytics: saved.pending || saved.analytics,
-			crashes: saved.pending || saved.crashes,
-			days: saved.retention_days.to_string(),
-		}
+impl ProjectSettings {
+	/// A slug can be reused by another project at exactly the same revision.
+	pub(crate) fn collection_draft(
+		&self,
+		project_id: Uuid,
+		saved: projects::CollectionSettings,
+	) -> CollectionDraft {
+		self.collection
+			.get()
+			.filter(|draft| draft.project_id == project_id && draft.revision == saved.revision)
+			.unwrap_or_else(|| CollectionDraft {
+				project_id,
+				revision: saved.revision,
+				analytics: saved.pending || saved.analytics,
+				crashes: saved.pending || saved.crashes,
+				days: saved.retention_days.to_string(),
+			})
 	}
+}
+
+/// A late response can replace only the exact project version that was edited.
+pub fn collection_saved(
+	args: SuccessArgs<projects::CollectionSettings, projects::SetProjectCollection, ()>,
+) {
+	let sent = args.variables;
+	args.client.update_query_data(
+		&query_scope::<projects::Project>(),
+		Args::new(projects::Project {
+			organization: sent.organization,
+			slug: sent.project,
+		}),
+		|detail| {
+			let mut detail = detail?;
+
+			if detail.project.id != sent.project_id || detail.collection.revision != sent.revision {
+				return None;
+			}
+
+			detail.collection = args.data;
+			Some(detail)
+		},
+	);
 }

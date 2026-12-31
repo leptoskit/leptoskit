@@ -68,13 +68,15 @@ pub struct CollectionChange {
 }
 
 /// Updates the managed service's collection policy as an organisation
-/// owner. To start either stream, confirm with the project's slug.
+/// owner. Send the project ID and revision from the same read. To start
+/// either stream, also confirm with the project's slug.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "projects")]
 #[rpc::mutation]
 pub async fn set_project_collection(
 	cx: &rpc::MutationCx,
 	organization: String,
 	project: String,
+	project_id: Uuid,
 	revision: i64,
 	change: CollectionChange,
 	confirm: Option<String>,
@@ -83,6 +85,7 @@ pub async fn set_project_collection(
 		cx,
 		&organization,
 		&project,
+		project_id,
 		revision,
 		change,
 		confirm.as_deref(),

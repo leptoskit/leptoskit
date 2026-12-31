@@ -2102,6 +2102,41 @@
               "path": [
                 "cloud",
                 "project",
+                "collection"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Applies [cloud.analytics] and [cloud.crashes] from leptoskit.toml",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--confirm"
+                  ],
+                  "canonical_name": "--confirm",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Confirm starting collection by naming the project slug",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "project",
                 "list"
               ],
               "hidden": false,

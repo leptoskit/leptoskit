@@ -1208,13 +1208,15 @@ async fn collection_choices_survive_a_reload() {
 	let app = Console::start(false).await;
 	let ana = app.sign_in("ana@example.com").await;
 	let cookie = Some(ana.as_str());
-	app.post_json(
-		"/rpc/create_project",
-		&json!({ "organization": "ana", "slug": "notes", "name": "Notes" }),
-		cookie,
-	)
-	.await
-	.expect(200);
+	let created = app
+		.post_json(
+			"/rpc/create_project",
+			&json!({ "organization": "ana", "slug": "notes", "name": "Notes" }),
+			cookie,
+		)
+		.await
+		.expect(200)
+		.json();
 	let path = "/ana/notes/settings";
 	let pending = app.get(path, cookie).await;
 	pending
@@ -1226,6 +1228,7 @@ async fn collection_choices_survive_a_reload() {
 		"/rpc/set_project_collection",
 		&json!({
 			"organization": "ana", "project": "notes", "revision": 0,
+			"project_id": created["project"]["id"],
 			"change": {"analytics": false, "crashes": true, "retention_days": 14}, "confirm": "notes"
 		}),
 		cookie,

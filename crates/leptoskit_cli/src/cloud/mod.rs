@@ -1611,6 +1611,7 @@ fn project(command: &ProjectCommand, args: &CloudArgs, context: &Context) -> Res
 				client.set_project_collection(projects::SetProjectCollection {
 					organization,
 					project,
+					project_id: detail.project.id,
 					revision: detail.collection.revision,
 					change,
 					confirm: confirm.clone(),

@@ -5601,3 +5601,107 @@ fn only_the_owner_can_confirm_the_suggested_collection_choices() {
 	assert_eq!(request.change.crashes, Some(false));
 	assert_eq!(request.change.retention_days, Some(14));
 }
+
+#[test]
+fn collection_draft_is_discarded_when_the_same_slug_names_another_project() {
+	let world = storefront("owner", "admin");
+	let mut screen = open_settings(&world, DESKTOP);
+	let client = screen.console.projects.client().unwrap();
+	let state = screen.console.project_settings;
+	screen
+		.tester
+		.toggle(&Finder::label("Usage analytics"), false)
+		.unwrap();
+	screen
+		.tester
+		.enter_text(&Finder::label("Keep usage events for (days)"), "14")
+		.unwrap();
+
+	let (organization, mut replacement) = world.project.unwrap();
+	replacement.project.id = uuid::Uuid::from_u128(1);
+	let id = replacement.project.id;
+	client.set_query_data(
+		&query_scope::<projects::Project>(),
+		Args::new(projects::Project {
+			organization,
+			slug: replacement.project.slug.clone(),
+		}),
+		replacement,
+	);
+	screen.tester.pump();
+	screen.shows(r#"switch "Usage analytics" [checked=true]"#);
+	assert!(state.save_collection.variables().is_none());
+
+	screen
+		.tester
+		.toggle(&Finder::label("Crash reports"), false)
+		.unwrap();
+	screen
+		.tester
+		.tap(&Finder::label("Confirm and start collection"))
+		.unwrap();
+	let request = state.save_collection.variables().unwrap();
+	assert_eq!(request.project_id, id);
+	assert_eq!(request.change.analytics, Some(true));
+	assert_eq!(request.change.crashes, Some(false));
+	assert_eq!(request.change.retention_days, Some(90));
+}
+
+#[test]
+fn a_late_collection_response_only_updates_the_version_it_was_sent_for() {
+	use leptoskit::query::SuccessArgs;
+	use leptoskit_cloud_app::console::project::collection_saved;
+
+	let world = storefront("owner", "admin");
+	let mut screen = open_settings(&world, DESKTOP);
+	let client = screen.console.projects.client().unwrap();
+	screen
+		.tester
+		.tap(&Finder::label("Confirm and start collection"))
+		.unwrap();
+	let variables = screen
+		.console
+		.project_settings
+		.save_collection
+		.variables()
+		.unwrap();
+	let (organization, original) = world.project.unwrap();
+	assert_eq!(variables.project_id, original.project.id);
+	let key = Args::new(projects::Project {
+		organization,
+		slug: original.project.slug.clone(),
+	});
+	let scope = query_scope::<projects::Project>();
+	let saved = projects::CollectionSettings {
+		analytics: true,
+		crashes: true,
+		revision: 1,
+		..Default::default()
+	};
+	let finish = || {
+		collection_saved(SuccessArgs {
+			data: saved,
+			variables: variables.clone(),
+			context: (),
+			client: client.clone(),
+		})
+	};
+
+	let mut replacement = original.clone();
+	replacement.project.id = uuid::Uuid::from_u128(1);
+	let mut newer = original.clone();
+	newer.collection.revision = 2;
+
+	for other in [replacement, newer] {
+		client.set_query_data(&scope, key.clone(), other.clone());
+		finish();
+		assert_eq!(client.get_query_data(&scope, &key), Some(other));
+	}
+
+	client.set_query_data(&scope, key.clone(), original);
+	finish();
+	assert_eq!(
+		client.get_query_data(&scope, &key).unwrap().collection,
+		saved
+	);
+}

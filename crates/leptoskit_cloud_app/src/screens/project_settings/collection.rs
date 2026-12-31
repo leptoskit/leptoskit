@@ -6,14 +6,10 @@ use leptoskit::native::Keyboard;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
-use leptoskit::query::SuccessArgs;
-use leptoskit::rpc::client::Args;
-use leptoskit::rpc::client::query_scope;
-use leptoskit_cloud::projects;
 use leptoskit_cloud::projects::CollectionChange;
 use leptoskit_cloud::projects::CollectionSettings;
-use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::SetProjectCollection;
+use uuid::Uuid;
 
 use super::Settings;
 use crate::components::Kind;
@@ -23,6 +19,7 @@ use crate::components::text_input;
 use crate::console::Console;
 use crate::console::project::CollectionDraft;
 use crate::console::project::ProjectSettings;
+use crate::console::project::collection_saved;
 use crate::console::rpc_refusal;
 use crate::style;
 
@@ -31,13 +28,13 @@ use crate::style;
 pub(super) fn card(console: &Console, settings: &Settings) -> Element {
 	let state = console.project_settings;
 	let saved = settings.collection;
-	let draft = state
-		.collection
-		.get()
-		.filter(|edit| edit.revision == saved.revision)
-		.unwrap_or_else(|| CollectionDraft::from(saved));
+	let project_id = settings.project.id;
+	let draft = state.collection_draft(project_id, saved);
 	let send = state.save_collection;
-	let busy = send.is_pending();
+	let current = send
+		.variables()
+		.is_some_and(|sent| sent.project_id == project_id);
+	let busy = current && send.is_pending();
 	let switch = |label: &'static str, hint: &str, on, field: fn(&mut CollectionDraft, bool)| {
 		View()
 			.class("flex-row items-center gap-4 w-full")
@@ -51,7 +48,9 @@ pub(super) fn card(console: &Console, settings: &Settings) -> Element {
 				Switch(on)
 					.accessibility_label(label)
 					.enabled(!busy)
-					.on_toggle(move |value| edit(state, saved, |form| field(form, value))),
+					.on_toggle(move |value| {
+						edit(state, project_id, saved, |form| field(form, value))
+					}),
 			)
 	};
 	let starts = (draft.analytics && !saved.analytics) || (draft.crashes && !saved.crashes);
@@ -61,7 +60,11 @@ pub(super) fn card(console: &Console, settings: &Settings) -> Element {
 		&draft.days,
 		Keyboard::Number,
 		!busy,
-		move |value| edit(state, saved, |form| value.clone_into(&mut form.days)),
+		move |value| {
+			edit(state, project_id, saved, |form| {
+				value.clone_into(&mut form.days)
+			})
+		},
 		// Enter in a retention field must never approve collection.
 		Arc::new(|| {}),
 		None,
@@ -111,13 +114,13 @@ pub(super) fn card(console: &Console, settings: &Settings) -> Element {
 				.class(style::SECONDARY),
 		);
 
-	if let Some(error) = send.error() {
+	if let Some(error) = send.error().filter(|_| current) {
 		card = card.child(
 			Text(rpc_refusal(&error))
 				.role(Role::Alert)
 				.class(style::BODY),
 		);
-	} else if send.is_success() {
+	} else if current && send.data() == Some(saved) {
 		card = card.child(
 			Text("Collection settings saved.")
 				.role(Role::Status)
@@ -141,6 +144,7 @@ pub(super) fn card(console: &Console, settings: &Settings) -> Element {
 					SetProjectCollection {
 						organization: organization.clone(),
 						project: project.clone(),
+						project_id,
 						revision: saved.revision,
 						change: CollectionChange {
 							analytics: Some(draft.analytics),
@@ -149,7 +153,7 @@ pub(super) fn card(console: &Console, settings: &Settings) -> Element {
 						},
 						confirm: starts.then(|| project.clone()),
 					},
-					MutateCallbacks::new().on_success(saved_collection),
+					MutateCallbacks::new().on_success(collection_saved),
 				);
 			},
 		)
@@ -159,39 +163,22 @@ pub(super) fn card(console: &Console, settings: &Settings) -> Element {
 
 fn edit(
 	state: ProjectSettings,
+	project_id: Uuid,
 	saved: CollectionSettings,
 	change: impl FnOnce(&mut CollectionDraft),
 ) {
-	if state.save_collection.is_pending() {
+	let send = state.save_collection;
+
+	if send.is_pending()
+		&& send
+			.variables()
+			.is_some_and(|sent| sent.project_id == project_id)
+	{
 		return;
 	}
 
-	state.save_collection.reset();
-	state.collection.update(|draft| {
-		let mut form = draft
-			.take()
-			.filter(|d| d.revision == saved.revision)
-			.unwrap_or_else(|| saved.into());
-		change(&mut form);
-		*draft = Some(form);
-	});
-}
-
-fn saved_collection(args: SuccessArgs<CollectionSettings, SetProjectCollection, ()>) {
-	args.client.update_query_data(
-		&query_scope::<projects::Project>(),
-		Args::new(projects::Project {
-			organization: args.variables.organization,
-			slug: args.variables.project,
-		}),
-		|detail| {
-			detail.map(|mut detail: ProjectDetail| {
-				if detail.collection.revision <= args.data.revision {
-					detail.collection = args.data;
-				}
-
-				detail
-			})
-		},
-	);
+	send.reset();
+	let mut draft = state.collection_draft(project_id, saved);
+	change(&mut draft);
+	state.collection.set(Some(draft));
 }

@@ -1256,7 +1256,7 @@ async fn collection_requires_confirmation_for_each_new_stream() {
 	let owner = app.sign_in("owner@example.com").await;
 	let who = As::Session(&owner);
 	let org = app.personal(who).await;
-	app.project(who, &org, "notes").await;
+	let created = app.project(who, &org, "notes").await;
 	let read = || {
 		app.call(
 			"project",
@@ -1269,6 +1269,7 @@ async fn collection_requires_confirmation_for_each_new_stream() {
 			"set_project_collection",
 			json!({
 				"organization": org, "project": "notes", "revision": revision,
+				"project_id": created["project"]["id"],
 				"change": change, "confirm": confirm,
 			}),
 			who,
@@ -1314,9 +1315,76 @@ async fn collection_requires_confirmation_for_each_new_stream() {
 	);
 }
 
+#[tokio::test]
+async fn collection_confirmation_cannot_follow_a_reused_project_slug() {
+	use serde_json::json;
+	use support::As;
+
+	let app = support::app().await;
+	let owner = app.sign_in("owner@example.com").await;
+	let who = As::Session(&owner);
+	let org = app.personal(who).await;
+	let original = app.project(who, &org, "notes").await;
+	let read = || {
+		app.call(
+			"project",
+			json!({"organization": org, "project": "notes"}),
+			who,
+		)
+	};
+	let before = read().await.expect(200).json();
+	app.call(
+		"create_organization",
+		json!({"slug": "studio", "name": "Studio"}),
+		who,
+	)
+	.await
+	.expect(200);
+	app.call(
+		"transfer_project",
+		json!({"organization": org, "project": "notes", "to": "studio", "confirm": "notes"}),
+		who,
+	)
+	.await
+	.expect(200);
+
+	let replacement = app.project(who, &org, "notes").await;
+	assert_ne!(original["project"]["id"], replacement["project"]["id"]);
+	assert_eq!(before["collection"]["revision"], 0);
+	assert_eq!(
+		read().await.expect(200).json()["collection"],
+		before["collection"]
+	);
+
+	let save = |body| app.call("set_project_collection", body, who);
+	let mut request = json!({
+		"organization": org, "project": "notes", "revision": 0, "confirm": "notes",
+		"change": {"analytics": true, "crashes": true},
+	});
+	// A client without the required ID must fetch the project again.
+	save(request.clone()).await.expect(400);
+	request["project_id"] = original["project"]["id"].clone();
+	save(request.clone()).await.refused(409, "stale_revision");
+	let mut retention = request.clone();
+	retention["change"] = json!({"retention_days": 1});
+	save(retention).await.refused(409, "stale_revision");
+	assert_eq!(
+		read().await.expect(200).json()["collection"],
+		before["collection"]
+	);
+
+	request["project_id"] = replacement["project"]["id"].clone();
+	request["confirm"] = json!(null);
+	save(request.clone())
+		.await
+		.refused(400, "confirmation_mismatch");
+	request["confirm"] = json!("notes");
+	assert_eq!(save(request).await.expect(200).json()["analytics"], true);
+}
+
 #[cfg(feature = "managed-analytics")]
 #[tokio::test]
-async fn the_managed_collector_uses_the_live_projects_decision() {
+async fn collection_changes_reach_the_live_managed_collector() {
 	use leptoskit_analytics::service;
 	use leptoskit_rpc::server::Anonymous;
 	use serde_json::json;
@@ -1362,6 +1430,7 @@ async fn the_managed_collector_uses_the_live_projects_decision() {
 		app.call(
 			"set_project_collection",
 			json!({"organization":org, "project":"notes", "revision":revision, "confirm":"notes",
+			"project_id":project["project"]["id"],
 			"change":{"analytics":analytics, "crashes":crashes}}),
 			who,
 		)
