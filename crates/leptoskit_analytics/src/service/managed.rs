@@ -214,6 +214,12 @@ impl Source {
 /// Like [`super::routes_with`], for a dedicated managed database. Runs
 /// retention on startup and hourly, including when collection is off.
 /// Managed projects keep identity and group data only in expiring events.
+///
+/// Each collector instance for an environment admits 200 events per second
+/// with a burst of 2,000 across JSON and binary batches, including server
+/// events. Replicas have independent budgets. Disabling per-visitor limits
+/// leaves this budget in place. The event queue uses at most 4 MiB of the
+/// configured byte budget, or the smaller configured limit.
 pub fn routes(
 	db: Db,
 	origin: Option<&str>,
@@ -346,6 +352,7 @@ mod tests {
 	use crate::service::JsonBatch;
 	use crate::service::JsonEvent;
 	use crate::service::MIGRATIONS;
+	use crate::service::Rate;
 	use crate::service::accept;
 
 	#[cfg(feature = "postgres")]
@@ -393,6 +400,96 @@ mod tests {
 			..Default::default()
 		};
 		accept::json_batch(batch, received, accept::Source::Http)
+	}
+
+	#[tokio::test]
+	async fn rejected_batches_skip_the_writer_even_with_warnings_and_contexts() {
+		let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+		let (source, _settings) = project().await;
+		let admission = source.admit().await.unwrap();
+		let config = IngestConfig {
+			per_distinct_id: Some(Rate {
+				per_second: 0.0,
+				burst: 0.0,
+			}),
+			queue_rows: 0,
+			..Default::default()
+		};
+		let writer = Ingest::start_writer(db.clone(), config, true);
+		let limiter = writer.managed_caches().limiter.upgrade().unwrap();
+		let now = leptoskit_db::now();
+
+		for i in 0..100 {
+			let mut batch = page(now, i);
+			batch.rows[0].distinct_id = i.to_string();
+			batch.clamped = 1;
+			batch.refused.push(accept::Refused {
+				index: 1,
+				reason: "invalid_name".into(),
+			});
+			let result = writer
+				.submit_with(batch, now, Some(&admission))
+				.await
+				.unwrap();
+			assert_eq!(
+				(result.stored, result.duplicates, result.rate_limited),
+				(0, 0, 1)
+			);
+		}
+
+		let mut invalid = page(now, 1);
+		invalid.rows.clear();
+		invalid.refused.push(accept::Refused {
+			index: 0,
+			reason: "invalid_name".into(),
+		});
+		let result = writer
+			.submit_with(invalid, now, Some(&admission))
+			.await
+			.unwrap();
+		assert_eq!(result.rate_limited, 0);
+		assert_eq!(limiter.bucket_count(), 0);
+		assert_eq!(usage(&db).await.unwrap(), 0);
+	}
+
+	#[tokio::test]
+	async fn managed_queue_caps_bytes_and_honors_smaller_budgets() {
+		use crate::service::IngestError;
+
+		let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+		let (source, _settings) = project().await;
+		let admission = source.admit().await.unwrap();
+		let now = leptoskit_db::now();
+		const MIB: usize = 1024 * 1024;
+
+		for (managed, configured, limit) in [
+			(true, IngestConfig::default().queue_bytes, 4 * MIB),
+			(true, 1_500, 1_500),
+			(false, 5 * MIB, 5 * MIB),
+		] {
+			let config = IngestConfig {
+				queue_bytes: configured,
+				..Default::default()
+			};
+			let writer = Ingest::start_writer(db.clone(), config, managed);
+			let permit = managed.then_some(&admission);
+
+			let mut batch = page(now, limit as u128);
+			let padding = limit - batch.bytes();
+			batch.rows[0].properties.push_str(&" ".repeat(padding + 1));
+			assert!(matches!(
+				writer.submit_with(batch, now, permit).await,
+				Err(IngestError::Full)
+			));
+			assert_eq!(writer.queued_rows(), 0);
+
+			let mut fits = page(now, limit as u128);
+			fits.rows[0].properties.push_str(&" ".repeat(padding));
+			assert_eq!(
+				writer.submit_with(fits, now, permit).await.unwrap().stored,
+				1
+			);
+		}
 	}
 
 	#[tokio::test]

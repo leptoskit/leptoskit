@@ -48,6 +48,14 @@ struct Collector {
 
 impl Collector {
 	async fn new(ack: service::Ack) -> Self {
+		Self::with_config(service::IngestConfig {
+			ack,
+			..Default::default()
+		})
+		.await
+	}
+
+	async fn with_config(config: service::IngestConfig) -> Self {
 		let db = leptoskit_db::testing::sqlite_migrated(service::MIGRATIONS).await;
 		let control = Db::connect("sqlite::memory:").await.unwrap();
 		let lock = control.clone();
@@ -70,10 +78,7 @@ impl Collector {
 		let (router, _) = managed::routes(
 			db.clone(),
 			None,
-			service::IngestConfig {
-				ack,
-				..Default::default()
-			},
+			config,
 			ServiceCallers::new(Anonymous).caller(TOKEN, rpc::server::APP_CALLER),
 			source,
 		);
@@ -156,6 +161,62 @@ async fn post(router: Router, path: &str, body: Body) -> StatusCode {
 		.body(body)
 		.unwrap();
 	router.oneshot(request).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn managed_server_batch_reports_partial_admission_and_meters_only_new_events() {
+	let collector = Collector::with_config(service::IngestConfig {
+		per_distinct_id: None,
+		..Default::default()
+	})
+	.await;
+
+	let now = super::now_millis();
+	// The same UUID costs admission on each attempt, but only one stored row.
+	let mut entries = vec![super::event("visit", now); 2_000];
+	let mut rejected = super::event("excess", now);
+	rejected.context = 1;
+	entries.push(rejected);
+	entries.push(super::event("", now));
+
+	let body = wire::encode(&wire::Batch {
+		sent_at: now,
+		contexts: vec![
+			super::context(),
+			vec![("$os".into(), wire::Value::Text("unused".into()))],
+		],
+		entries,
+	});
+
+	let request = Request::post(format!("{PREFIX}/v1/batch"))
+		.header("authorization", format!("Bearer {TOKEN}"))
+		.body(Body::from(body))
+		.unwrap();
+	let response = collector.router.oneshot(request).await.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
+
+	let bytes = leptoskit_axum::axum::body::to_bytes(response.into_body(), 4096)
+		.await
+		.unwrap();
+	let result: service::CaptureResult = serde_json::from_slice(&bytes).unwrap();
+	assert_eq!(
+		(result.stored, result.duplicates, result.rate_limited),
+		(1, 1_999, 1)
+	);
+	assert_eq!(result.refused.len(), 1);
+	assert_eq!(result.refused[0].index, 2_001);
+
+	assert_eq!(managed::usage(&collector.db).await.unwrap(), 1);
+	assert_eq!(
+		rows(&collector.db, "SELECT id FROM contexts").await.len(),
+		1
+	);
+	let warnings = rows(
+		&collector.db,
+		"SELECT count FROM ingestion_warnings WHERE reason = 'rate_limited'",
+	)
+	.await;
+	assert_eq!(warnings, vec![vec![leptoskit_db::Value::Int(1)]]);
 }
 
 #[tokio::test]

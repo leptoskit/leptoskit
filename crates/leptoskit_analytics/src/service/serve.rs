@@ -66,7 +66,7 @@ pub struct CaptureResult {
 	pub stored: u32,
 	/// Entries an earlier attempt already stored.
 	pub duplicates: u32,
-	/// Entries dropped because their `distinct_id` sent too many too fast.
+	/// Entries dropped by a visitor or managed collector rate limit.
 	/// Like refused ones, they're not worth retrying.
 	#[serde(default)]
 	pub rate_limited: u32,
