@@ -225,11 +225,11 @@ ok      You have an account in the app
 ok      The notifications service took the test
 ok      You have a device with notifications on
 ok      A push provider took the push
-  Browser: sent
+  Browser or Android phone: sent
   Apple device: not sent: its registration has ended: open the app on it and turn notifications on again
 ```
 
-It goes to your own devices and never to anyone else's. Sign in to the app with an address you have confirmed on LeptosKit Cloud, and turn notifications on there first. When something is wrong, the list stops at the step that failed and says what to do, and the command fails. The text is always the same and shows nothing from your app. You need to be allowed to manage the app's users, and an API token can't send one. Each push a provider takes counts like any other.
+It goes to your own devices and never to anyone else's. Sign in to the app with an address you have confirmed on LeptosKit Cloud, and turn notifications on there first. When something is wrong, the list stops at the step that failed and says what to do, and the command fails. An Android phone gets pushes the way a browser does when the app has no Firebase project, so those two share a name in the list. The text is always the same and shows nothing from your app. You need to be allowed to manage the app's users, and an API token can't send one. Each push a provider takes counts like any other.
 
 Each push a provider accepts counts toward the `notification_pushes` line of `lk cloud usage`, over all of an organisation's projects. Every plan includes a monthly allowance of them, and a paid plan pays per 1,000 beyond it. On Hobby, pushes stop for the rest of the month once the allowance is used: `lk cloud notifications` says `Pushes are paused`, each push that would have gone out is kept as skipped with the reason `paused`, and everything else, the inbox and its live updates included, keeps working. Pushes start again on the first of the next month (UTC), or within a couple of minutes of the organisation moving to a paid plan. The few a service sends in the couple of minutes before it stops are free, up to the allowance again.
 

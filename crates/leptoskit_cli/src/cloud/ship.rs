@@ -805,7 +805,9 @@ pub(super) fn notification_test_text(result: &Value) -> String {
 		let platform = match device["platform"].as_str().unwrap_or_default() {
 			"apns" => "Apple device".to_owned(),
 			"fcm" => "Android device".to_owned(),
-			"web_push" => "Browser".to_owned(),
+			// An app without Firebase enrolls its Android phones as browsers do,
+			// and the service keeps nothing that tells them apart.
+			"web_push" => "Browser or Android phone".to_owned(),
 			other => super::printable(other),
 		};
 		let outcome = if device["accepted"] == true {

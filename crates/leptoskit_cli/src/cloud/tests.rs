@@ -1561,7 +1561,7 @@ fn a_test_notification_says_which_step_failed() {
 	let text = format_human(&args, &sent);
 	assert_eq!(text.matches("ok      ").count(), 5, "{text}");
 	assert!(!text.contains("failed"), "{text}");
-	assert!(text.contains("Browser: sent"), "{text}");
+	assert!(text.contains("Browser or Android phone: sent"), "{text}");
 	assert!(
 		text.contains("Apple device: not sent: turn it on again"),
 		"{text}"

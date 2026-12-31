@@ -426,6 +426,12 @@ fn why(platform: &str, reason: Option<&str>, problems: &[ProviderProblem]) -> St
 				},
 				|problem| problem.reason.clone(),
 			),
+		// A browser, or an Android phone in an app without Firebase.
+		Some("operator_configuration") if platform == "web_push" => {
+			"the push service refused the app's web push key: this device may have enrolled with an \
+			 older one, so turn notifications off and on again on it"
+				.to_owned()
+		}
 		Some("operator_configuration") => format!(
 			"{platform} refused the app's own credentials: check that its settings are for this \
 			 app, and for the same Firebase project or Apple environment as this build"

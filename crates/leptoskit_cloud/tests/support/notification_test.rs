@@ -352,6 +352,7 @@ pub async fn a_test_says_which_step_failed() {
 				outcome("apns", "rejected", json!("transport_unavailable")),
 				outcome("fcm", "rejected", json!("transport_unavailable")),
 				outcome("web_push", "skipped", json!("unregistered")),
+				outcome("fcm", "rejected", json!("operator_configuration")),
 				outcome("web_push", "rejected", json!("operator_configuration")),
 				outcome("web_push", "rejected", Value::Null),
 				outcome("web_push", "rejected", json!("oversized")),
@@ -367,7 +368,8 @@ pub async fn a_test_says_which_step_failed() {
 		"APNs needs a team ID",
 		"fcm isn't set up",
 		"registration has ended",
-		"refused the app's own credentials",
+		"the same Firebase project",
+		"enrolled with an older one",
 		"try again",
 		"oversized",
 	]) {
@@ -375,5 +377,5 @@ pub async fn a_test_says_which_step_failed() {
 		let reason = device["reason"].as_str().expect("a reason");
 		assert!(reason.contains(says), "{reason}");
 	}
-	assert_eq!(devices.len(), 6);
+	assert_eq!(devices.len(), 7);
 }

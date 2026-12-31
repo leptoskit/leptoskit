@@ -7,5 +7,5 @@ ok      You have an account in the app
 ok      The notifications service took the test
 ok      You have a device with notifications on
 ok      A push provider took the push
-  Browser: sent
+  Browser or Android phone: sent
 If nothing shows on the device, look at its own settings: notifications for the app or the browser, and Do Not Disturb or Focus.
