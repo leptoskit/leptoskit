@@ -1,0 +1,21 @@
+[package]
+name = "leptoskit_model_tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+rust-version.workspace = true
+description = "Private CPU beach stone export and game-renderer experiment."
+
+[dependencies]
+anyhow.workspace = true
+bevy_mikktspace = { version = "=1.0.0", default-features = false, features = ["std"] }
+glam = { workspace = true, features = ["f64"] }
+leptoskit_3d = { workspace = true, features = ["renderer"] }
+libm = "=0.2.16"
+png.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
