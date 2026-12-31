@@ -13,8 +13,10 @@ use leptoskit_axum::axum::extract::Request;
 use leptoskit_axum::axum::http::StatusCode;
 use leptoskit_axum::axum::middleware;
 use leptoskit_axum::axum::response::Response;
+use leptoskit_db::Column as _;
 use leptoskit_db::Db;
 use leptoskit_db::DbError;
+use leptoskit_db::Dialect;
 use leptoskit_db::Read as _;
 use leptoskit_db::Statement;
 use leptoskit_db::Timestamp;
@@ -199,8 +201,10 @@ impl Source {
 	/// already pruned the database or durable cleanup fails.
 	async fn sweep(&self, db: &Db, tail: &Tail, now: Timestamp) -> rpc::Result<u64> {
 		let days = (self.read)().await?.retention_days;
-		tail.expire(now - TimeDelta::days(days.get().into()));
-		Ok(prune(db, now, days).await?)
+		let requested = now - TimeDelta::days(days.get().into());
+		let result = prune_through(db, requested).await;
+		tail.expire(result.as_ref().map_or(requested, |&(_, cutoff)| cutoff));
+		Ok(result?.0)
 	}
 }
 
@@ -217,6 +221,38 @@ pub fn routes(
 	serve::build(db, origin, config, callers, Some(policy))
 }
 
+/// SQLite transactions already begin IMMEDIATE. On PostgreSQL, writers
+/// share the row until commit. A sweep must wait for all of them before
+/// deleting anything, and later writers see its committed cutoff.
+#[derive(Clone, Copy)]
+pub(super) enum RetentionLock {
+	Writer,
+	Sweep,
+}
+
+pub(super) async fn lock_retention(
+	tx: &Tx,
+	mode: RetentionLock,
+) -> leptoskit_db::Result<Option<Timestamp>> {
+	let lock = match (tx.dialect(), mode) {
+		(Dialect::Sqlite, _) => "",
+		(Dialect::Postgres, RetentionLock::Writer) => " FOR SHARE",
+		(Dialect::Postgres, RetentionLock::Sweep) => " FOR UPDATE",
+	};
+	let rows = tx
+		.fetch(Statement::new(
+			format!("SELECT expired_through FROM analytics_retention WHERE id = 1{lock}"),
+			vec![],
+		))
+		.await?;
+	let value = rows
+		.into_iter()
+		.flatten()
+		.next()
+		.ok_or_else(|| DbError::Query("missing analytics retention row".into()))?;
+	Ok(Option::<Timestamp>::from_value(value)?)
+}
+
 /// Remove expired usage data from a managed database. Receipt time is
 /// trusted even if the device clock is wrong. Discard visits touching an
 /// expired event so an entry page or referrer cannot outlive its source.
@@ -225,11 +261,29 @@ pub fn routes(
 /// # Errors
 /// Returns the database error if the transaction cannot commit.
 pub async fn prune(db: &Db, now: Timestamp, days: NonZeroU16) -> leptoskit_db::Result<u64> {
-	let cutoff = Value::Timestamp(now - TimeDelta::days(days.get().into()));
+	Ok(prune_through(db, now - TimeDelta::days(days.get().into()))
+		.await?
+		.0)
+}
+
+async fn prune_through(db: &Db, requested: Timestamp) -> leptoskit_db::Result<(u64, Timestamp)> {
 	let tx = db.begin().await?;
+	let previous = lock_retention(&tx, RetentionLock::Sweep).await?;
+	let through = previous.map_or(requested, |old| old.max(requested));
+	let cutoff = Value::Timestamp(through);
+	if previous != Some(through) {
+		run(
+			&tx,
+			"UPDATE analytics_retention SET expired_through = ?1 WHERE id = 1",
+			vec![cutoff.clone()],
+		)
+		.await?;
+	}
+	// Also repair orphaned visits left by sweeps before the retention lock.
 	run(
 		&tx,
-		"DELETE FROM sessions WHERE id IN (SELECT session_id FROM events WHERE received_at <= ?1)",
+		"DELETE FROM sessions WHERE id IN (SELECT session_id FROM events WHERE received_at <= ?1)
+		 OR NOT EXISTS (SELECT 1 FROM events WHERE session_id = sessions.id)",
 		vec![cutoff.clone()],
 	)
 	.await?;
@@ -259,7 +313,7 @@ pub async fn prune(db: &Db, now: Timestamp, days: NonZeroU16) -> leptoskit_db::R
 	.await?;
 	tx.commit().await?;
 
-	Ok(removed)
+	Ok((removed, through))
 }
 
 /// Cumulative usage events for one project. The writer increments the
@@ -291,9 +345,10 @@ mod tests {
 	use crate::service::MIGRATIONS;
 	use crate::service::accept;
 
-	#[tokio::test]
-	async fn idle_replicas_expire_their_own_tail_when_a_disabled_project_shortens_retention() {
-		let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+	#[cfg(feature = "postgres")]
+	mod postgres;
+
+	async fn project() -> (Source, tokio::sync::watch::Sender<Policy>) {
 		let control = Db::connect("sqlite::memory:").await.unwrap();
 		let (settings, current) = tokio::sync::watch::channel(Policy {
 			project: Uuid::from_u128(1),
@@ -315,6 +370,32 @@ mod tests {
 				Ok((read().await?, tx))
 			}
 		});
+		(source, settings)
+	}
+
+	fn page(received: Timestamp, session: u128) -> accept::Accepted {
+		let batch = JsonBatch {
+			batch: vec![JsonEvent {
+				event: "$pageview".into(),
+				distinct_id: "visitor".into(),
+				session_id: Some(Uuid::from_u128(session)),
+				properties: [
+					("$lk_route".into(), "/first".into()),
+					("$browser".into(), "Test".into()),
+				]
+				.into_iter()
+				.collect(),
+				..Default::default()
+			}],
+			..Default::default()
+		};
+		accept::json_batch(batch, received, accept::Source::Http)
+	}
+
+	#[tokio::test]
+	async fn idle_replicas_honor_a_shorter_committed_cutoff_after_retention_is_restored() {
+		let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+		let (source, settings) = project().await;
 		let now = leptoskit_db::now();
 		let cutoff = now - TimeDelta::days(7);
 		let admission = source.admit().await.unwrap();
@@ -356,6 +437,10 @@ mod tests {
 		});
 		assert_eq!(source.sweep(&db, &first.tail(), now).await.unwrap(), 2);
 		assert_eq!(second.tail().since(0).0.len(), 3);
+		settings.send_modify(|policy| {
+			policy.revision += 1;
+			policy.retention_days = NonZeroU16::new(90).unwrap();
+		});
 		assert_eq!(source.sweep(&db, &second.tail(), now).await.unwrap(), 0);
 
 		for writer in [first, second] {
@@ -369,8 +454,97 @@ mod tests {
 			);
 			assert!(!tail.since(2).2);
 			assert_eq!(tail.rate(None, None, now, TimeDelta::days(31)), 2);
+
+			// A commit could precede a sweep while its tail append runs later.
+			let late = page(cutoff, 1);
+			tail.append_received(late.rows.iter().map(|row| (row, cutoff)));
+			assert_eq!(tail.since(3), (vec![], 4, true));
 		}
 
 		assert_eq!(usage(&db).await.unwrap(), 6);
+	}
+
+	#[tokio::test]
+	async fn failed_sweep_keeps_the_previous_cutoff_and_legacy_orphans_are_removed() {
+		let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+		let (source, _settings) = project().await;
+		let admission = source.admit().await.unwrap();
+		let now = leptoskit_db::now();
+		let cutoff = now - TimeDelta::days(7);
+		let writer = Ingest::start_writer(db.clone(), IngestConfig::default(), true);
+		writer
+			.submit_with(page(cutoff, 1), cutoff, Some(&admission))
+			.await
+			.unwrap();
+		db.run_script(
+			"DELETE FROM events;
+			CREATE TRIGGER abort_cleanup BEFORE DELETE ON contexts
+			BEGIN SELECT RAISE(ABORT, 'cleanup failed'); END;",
+		)
+		.await
+		.unwrap();
+		assert!(prune_through(&db, now).await.is_err());
+		db.run_script("DROP TRIGGER abort_cleanup").await.unwrap();
+		let visits = || db.fetch(Statement::new("SELECT id FROM sessions", vec![]));
+		assert_eq!(visits().await.unwrap().len(), 1);
+		assert_eq!(prune_through(&db, cutoff).await.unwrap(), (0, cutoff));
+		assert!(visits().await.unwrap().is_empty());
+	}
+
+	#[tokio::test]
+	async fn delayed_metrics_cannot_recreate_expired_windows() {
+		use crate::service::otlp;
+
+		let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+		let (source, _settings) = project().await;
+		let admission = source.admit().await.unwrap();
+		let cutoff = leptoskit_db::now() - TimeDelta::days(7);
+		let windows = otlp::parse(&serde_json::json!({
+			"resourceMetrics": [{"scopeMetrics": [{"metrics": [{
+				"name": "test", "histogram": {"aggregationTemporality": 1,
+				"dataPoints": [{"startTimeUnixNano": 1, "timeUnixNano": 2, "count": 1}]}
+			}]}]}]
+		}))
+		.windows;
+		let deliver = || otlp::write_with(&db, &windows, cutoff, Some(&admission));
+		assert_eq!(deliver().await.unwrap(), 1);
+		prune_through(&db, cutoff).await.unwrap();
+		assert_eq!(deliver().await.unwrap(), 0);
+		assert!(
+			db.fetch(Statement::new("SELECT id FROM apm_windows", vec![]))
+				.await
+				.unwrap()
+				.is_empty()
+		);
+	}
+
+	#[tokio::test]
+	async fn cutoff_migration_and_mixed_receipts() {
+		let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+		db.rollback(MIGRATIONS, 1).await.unwrap();
+		db.migrate(MIGRATIONS).await.unwrap();
+		let (source, _settings) = project().await;
+		let admission = source.admit().await.unwrap();
+		let now = leptoskit_db::now();
+		let cutoff = now - TimeDelta::days(7);
+		prune_through(&db, cutoff).await.unwrap();
+		let writer = Ingest::start_writer(db.clone(), IngestConfig::default(), true);
+		let (expired, fresh) = tokio::join!(biased;
+			writer.submit_with(page(cutoff, 1), cutoff, Some(&admission)),
+			writer.submit_with(page(now, 2), now, Some(&admission))
+		);
+		assert_eq!(expired.unwrap().stored, 0);
+		assert_eq!(fresh.unwrap().stored, 1);
+		assert_eq!(usage(&db).await.unwrap(), 1);
+		assert_eq!(writer.tail().since(0).0.len(), 1);
+		let rows = db
+			.fetch(Statement::new(
+				"SELECT sessions.id FROM sessions JOIN events ON events.session_id = sessions.id
+			 JOIN contexts ON contexts.id = events.context_id WHERE contexts.first_seen = ?1",
+				vec![Value::Timestamp(now)],
+			))
+			.await
+			.unwrap();
+		assert_eq!(rows.len(), 1);
 	}
 }

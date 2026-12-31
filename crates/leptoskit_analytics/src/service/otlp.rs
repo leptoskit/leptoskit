@@ -220,6 +220,14 @@ pub(super) async fn write_with(
 	admission: Option<&managed::Admission>,
 ) -> leptoskit_db::Result<u64> {
 	let tx = db.begin().await?;
+	if admission.is_some()
+		&& managed::lock_retention(&tx, managed::RetentionLock::Writer)
+			.await?
+			.is_some_and(|cutoff| received_at <= cutoff)
+	{
+		managed::commit(tx, admission).await?;
+		return Ok(0);
+	}
 	let mut stored = 0;
 
 	for chunk in windows.chunks(ROWS_PER_STATEMENT) {
@@ -369,6 +377,7 @@ mod tests {
 		db.migrate(through_receipt).await.unwrap();
 		db.rollback(through_receipt, 1).await.unwrap();
 		db.migrate(through_receipt).await.unwrap();
+		db.migrate(migrations).await.unwrap();
 		let query = |sql| db.fetch(Statement::new(sql, vec![]));
 		assert_eq!(
 			query("SELECT id FROM apm_windows WHERE received_at IS NULL")

@@ -367,18 +367,9 @@ async fn write_batches(
 
 	let mut carry = None;
 
-	while let Some(submissions) = next_batch(&mut receiver, &config, &mut carry).await {
-		match write(&db, &submissions, &config, managed).await {
-			Ok((stored, inserted)) => {
-				// insert_events returns only new rows, in submission order. A
-				// retry contributes zero rows and cannot refresh a receipt.
-				let receipts = submissions
-					.iter()
-					.zip(&stored)
-					.flat_map(|(request, result)| {
-						std::iter::repeat_n(request.received_at, result.stored as usize)
-					});
-				tail.append_received(inserted.into_iter().zip(receipts));
+	while let Some(mut submissions) = next_batch(&mut receiver, &config, &mut carry).await {
+		match write(&db, &mut submissions, &config, managed, &tail).await {
+			Ok(stored) => {
 				let stored_total: u32 = stored.iter().map(|committed| committed.stored).sum();
 
 				if stored_total > 0 {
@@ -456,24 +447,39 @@ async fn bump_tick(db: &Db, at: Timestamp, events: i64, admission: Option<&manag
 /// Postgres's limits on bound values.
 pub(super) const ROWS_PER_STATEMENT: usize = 500;
 
-/// Writes every submission in one transaction, and answers what each came
-/// to, and the rows newly stored in arrival order — the ones the tail
-/// ring takes, beside what person and session processing applied to.
-#[allow(clippy::type_complexity, reason = "what one write came to")]
-async fn write<'a>(
+/// Writes one batch and appends only the committed events to the tail.
+async fn write(
 	db: &Db,
-	submissions: &'a [Submission],
+	submissions: &mut [Submission],
 	config: &IngestConfig,
 	managed: bool,
-) -> Result<(Vec<Committed>, Vec<&'a Row>), String> {
+	tail: &Tail,
+) -> Result<Vec<Committed>, String> {
 	let dialect = db.dialect();
-	let admission = submissions[0].admission.as_ref();
-
-	if managed && admission.is_none() {
+	if managed && submissions[0].admission.is_none() {
 		return Err("missing collection admission".into());
 	}
 
 	let tx = db.begin().await.map_err(|error| error.to_string())?;
+	let mut now = submissions[0].received_at;
+	if managed
+		&& let Some(cutoff) = managed::lock_retention(&tx, managed::RetentionLock::Writer)
+			.await
+			.map_err(|error| error.to_string())?
+	{
+		// A batch may straddle the last sweep. Keep one result per request
+		// and never stage an expired request's context, visit or warnings.
+		for submission in submissions.iter_mut() {
+			if submission.received_at <= cutoff {
+				submission.rows.clear();
+				submission.contexts.clear();
+				submission.warnings.clear();
+			} else if now <= cutoff {
+				now = submission.received_at;
+			}
+		}
+	}
+	let admission = submissions[0].admission.as_ref();
 
 	let mut contexts: Vec<&ContextRow> = Vec::new();
 
@@ -485,8 +491,6 @@ async fn write<'a>(
 			contexts.push(context);
 		}
 	}
-	let now = submissions[0].received_at;
-
 	for chunk in contexts.chunks(ROWS_PER_STATEMENT) {
 		let mut statement = Insert::new(dialect, "contexts", &["id", "properties", "first_seen"]);
 
@@ -595,7 +599,16 @@ async fn write<'a>(
 	managed::commit(tx, admission)
 		.await
 		.map_err(|error| error.to_string())?;
-	Ok((committed, inserted))
+	// insert_events returns only new rows, in submission order. A
+	// retry contributes zero rows and cannot refresh a receipt.
+	let receipts = submissions
+		.iter()
+		.zip(&committed)
+		.flat_map(|(request, result)| {
+			std::iter::repeat_n(request.received_at, result.stored as usize)
+		});
+	tail.append_received(inserted.into_iter().zip(receipts));
+	Ok(committed)
 }
 
 /// Inserts every submission's events, and answers what each submission

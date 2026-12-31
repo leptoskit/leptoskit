@@ -291,6 +291,15 @@ pub struct Session {
 	pub os: String,
 }
 
+/// Managed writers and cleanup coordinate on row 1 of each dedicated database.
+#[table(name = "analytics_retention")]
+pub struct AnalyticsRetention {
+	#[db(key)]
+	pub id: i64,
+	/// Latest committed receipt cutoff, inclusive. Null before the first sweep.
+	pub expired_through: Option<Timestamp>,
+}
+
 /// Bumped by the batch writer at most once per `refresh_seconds`, so live
 /// insights re-run as events arrive without the `events` table being live,
 /// which would write every event twice (§10 "Live, without melting").

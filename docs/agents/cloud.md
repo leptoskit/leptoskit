@@ -354,6 +354,10 @@ A shared host still needs to provision and isolate databases, verify the tenant 
 
 Apply the metric receipt migration before starting the new writer. It adds a nullable indexed timestamp on both engines, so older writers remain compatible. The first managed sweep deletes windows with unknown receipt times, including any written by older replicas during an upgrade. Self-hosted services keep those rows. OTLP retries preserve the original receipt while the window exists. The reported start and end remain available for display.
 
+Apply the retention cutoff migration and drain older managed writers before enabling cleanup across replicas. Each dedicated analytics database records the latest committed cutoff in row 1 of `analytics_retention`. PostgreSQL event and metric writers share a lock on that row from staging through commit. Cleanup locks it exclusively before deleting visits, events, unused contexts and metrics. SQLite already serializes these writes with `BEGIN IMMEDIATE`. The service reads request bodies before taking either lock.
+
+Increasing retention cannot undo an earlier sweep. Every replica uses the greater of the current policy cutoff and the stored cutoff on its next hourly sweep, even while collection is disabled. Delayed submissions at or before that cutoff store zero rows. Rolling back the migration discards the cutoff and cannot recover deleted data.
+
 The catalogue keeps event names, typed schemas, first and last occurrence times and aggregate volumes. `service::managed::usage` reads those cumulative counters for one project, including events since expired. No usage is exported to billing.
 
 ## 6. Operations
