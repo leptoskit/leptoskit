@@ -1208,13 +1208,18 @@ async fn check_target(client: &tokio_postgres::Client, name: &str) -> Result<boo
 	}
 
 	// Never reset or drop a privileged or shared login on the collector's behalf.
+	// Check direct grants in both directions. Provisioning closes PUBLIC access,
+	// but only the administrator can decide to undo a grant to another role.
 	if name.starts_with("ana_")
 		&& client
 			.query_opt(
 				"SELECT 1 FROM pg_roles r WHERE rolname = $1 AND (NOT rolcanlogin OR rolsuper OR \
 				 rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit OR \
 				 EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid OR roleid = r.oid) OR \
-				 EXISTS (SELECT FROM pg_database WHERE datdba = r.oid AND datname <> $1))",
+				 EXISTS (SELECT FROM pg_database WHERE datdba = r.oid AND datname <> $1) OR \
+				 EXISTS (SELECT FROM pg_database d, aclexplode(d.datacl) acl WHERE \
+				 (d.datname = $1 AND acl.grantee NOT IN (0, r.oid)) OR \
+				 (d.datname <> $1 AND acl.grantee = r.oid)))",
 				&[&name],
 			)
 			.await

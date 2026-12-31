@@ -707,6 +707,86 @@ async fn analytics_logins_are_isolated_and_rotation_closes_only_the_old_sessions
 }
 
 #[tokio::test]
+async fn a_direct_database_grant_blocks_changes_to_both_analytics_tenants() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+	require_tenant_passwords(&admin).await;
+	let postgres = Postgres::new(&address).expect("address");
+	let [first, second] = [env_ref(1), env_ref(2)];
+	let a = analytics_database_name(&first);
+	let b = analytics_database_name(&second);
+	let tenants = [(&first, &a), (&second, &b)];
+
+	for (environment, _) in tenants {
+		postgres
+			.ensure_analytics(environment, "original")
+			.await
+			.expect("create");
+	}
+
+	// One grant compromises both the database and the login with access to it.
+	// Even a privilege that cannot open a connection can prevent DROP ROLE.
+	for (database, grantee, privilege) in [(&a, &b, "CONNECT"), (&b, &a, "TEMPORARY")] {
+		admin
+			.batch_execute(&format!(
+				"GRANT {privilege} ON DATABASE {database} TO {grantee}"
+			))
+			.await
+			.expect("direct grant");
+
+		for (environment, name) in tenants {
+			let session = connect_as_tenant(&address, name, "original").await;
+			postgres
+				.ensure_analytics(environment, "replacement")
+				.await
+				.expect_err("refuse rotation");
+			postgres
+				.remove_analytics(environment)
+				.await
+				.expect_err("refuse removal");
+			session
+				.simple_query("SELECT 1")
+				.await
+				.expect("session intact");
+			connect_as_tenant(&address, name, "original").await;
+		}
+
+		let still_allowed: bool = admin
+			.query_one(
+				"SELECT has_database_privilege($1, $2, $3)",
+				&[grantee, database, &privilege],
+			)
+			.await
+			.expect("check grant")
+			.get(0);
+		assert!(
+			still_allowed,
+			"the worker must leave the administrator's grant in place"
+		);
+		admin
+			.batch_execute(&format!(
+				"REVOKE {privilege} ON DATABASE {database} FROM {grantee}"
+			))
+			.await
+			.expect("administrator revokes the grant");
+	}
+
+	for (environment, name) in tenants {
+		postgres
+			.ensure_analytics(environment, "replacement")
+			.await
+			.expect("rotation allowed");
+		connect_as_tenant(&address, name, "replacement").await;
+		postgres
+			.remove_analytics(environment)
+			.await
+			.expect("removal allowed");
+	}
+}
+
+#[tokio::test]
 async fn analytics_refuses_foreign_ownership_and_unrestricted_roles_before_any_change() {
 	let Some(server) = server::Postgres::start() else {
 		return;
