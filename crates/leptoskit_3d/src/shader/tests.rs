@@ -37,7 +37,7 @@ use crate::renderer::GLOBALS_STRIDE;
 use crate::renderer::GlobalsUniform;
 
 /// The shaders that must also run on WebGL2.
-fn webgl2_shaders() -> [(&'static str, String); 5] {
+fn webgl2_shaders() -> [(&'static str, String); 6] {
 	[
 		("cloud_map.wgsl", super::cloud_map_source()),
 		(
@@ -61,6 +61,10 @@ fn webgl2_shaders() -> [(&'static str, String); 5] {
 		(
 			"background.wgsl",
 			include_str!("../background.wgsl").to_owned(),
+		),
+		(
+			"adapting.wgsl",
+			include_str!("../renderer/adapting.wgsl").to_owned(),
 		),
 	]
 }

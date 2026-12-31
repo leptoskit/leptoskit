@@ -446,12 +446,12 @@ fn a_camera_that_jumps_starts_over() {
 		..from
 	};
 
-	assert!(!is_cut(&from, &from));
-	assert!(!is_cut(&from, &turned(19.0)) && is_cut(&from, &turned(21.0)));
-	assert!(!is_cut(&from, &turned(-19.0)) && is_cut(&from, &turned(-21.0)));
-	assert!(!is_cut(&from, &view(1.9)) && is_cut(&from, &view(2.1)));
-	assert!(!is_cut(&from, &zoomed(1.2)) && is_cut(&from, &zoomed(1.3)));
-	assert!(!is_cut(&from, &zoomed(1.0 / 1.2)) && is_cut(&from, &zoomed(1.0 / 1.3)));
+	assert!(!is_cut(&from, &from, 1.0));
+	assert!(!is_cut(&from, &turned(19.0), 1.0) && is_cut(&from, &turned(21.0), 1.0));
+	assert!(!is_cut(&from, &turned(-19.0), 1.0) && is_cut(&from, &turned(-21.0), 1.0));
+	assert!(!is_cut(&from, &view(1.9), 1.0) && is_cut(&from, &view(2.1), 1.0));
+	assert!(!is_cut(&from, &zoomed(1.2), 1.0) && is_cut(&from, &zoomed(1.3), 1.0));
+	assert!(!is_cut(&from, &zoomed(1.0 / 1.2), 1.0) && is_cut(&from, &zoomed(1.0 / 1.3), 1.0));
 }
 
 #[test]

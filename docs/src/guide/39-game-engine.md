@@ -441,6 +441,43 @@ let night = LocalExposure {
 
 It costs about 0.25 ms a frame at 2560×1440 on an M4. It works in a window, and in a browser with WebGPU. With WebGL2 the picture stays as it is without it.
 
+### Let the eye adjust
+
+Walk out of the sun into a hut, and at first you see nothing. Then your eyes adjust. A picture with one exposure never does: set it for the beach, and the hut stays black. Local exposure lifts shade by a stop or two, and a room by day is five or more below the sand outside its door. Adaptation opens the whole picture up instead, and closes it again on the way out:
+
+```rust
+use leptoskit::game::Render3dSettings;
+use leptoskit::game::leptoskit_3d::Adaptation;
+
+let settings = world.get_or_insert_default::<Render3dSettings>();
+settings.post_process.adaptation = Some(Adaptation::natural());
+```
+
+Your own exposure, from `Sky::ev100` or `settings.exposure`, stays where everything starts. A meter looks at the middle of the picture. While that is about as bright as it should be, every pixel is exactly what it would be without adaptation, so an open view keeps its sky. Everything is counted in stops from middle grey, where every stop is twice the light:
+
+```rust
+use leptoskit::game::leptoskit_3d::Adaptation;
+
+let settings = world.get_or_insert_default::<Render3dSettings>();
+settings.post_process.adaptation = Some(Adaptation {
+	// This room has a lamp, so 3 stops are enough.
+	limits: [-0.5, 3.0],
+	// Dad's face, while the player talks to him.
+	point: Some([-1.6, 1.1, -5.5]),
+	..Adaptation::natural()
+});
+```
+
+- **`band`** is how dark and how bright the middle may be before anything changes: 1.5 stops either way in `natural()`.
+- **`follow`** is how much of the rest is made up for. At 0.8, shade still looks like shade.
+- **`limits`** are the most stops that it closes and opens by. `natural()` has −0.5 and +5, enough to find your way in a room without a lamp. With 5 stops, sunlight that falls through the door is white.
+- **`opening`** and **`closing`** are how many seconds it takes, 1.5 and 0.4 in `natural()`. They are the same at every frame rate.
+- **`point`** is a place that counts as much as the middle does, such as the face of whoever is speaking. It counts from close by only. Someone small in a wide view doesn't change the sky behind them.
+
+The sun, a lamp, and a small dark hole hardly count. Neither does somebody who walks by, or a leaf in the wind: what is gone within half a second is not noticed. When the camera jumps to another place, the first picture there is right already. A jump is a turn of 20°, a step of 2 m, or a zoom by a quarter within a 60th of a second. No player turns that fast with a stick or a mouse, so spinning round under a roof opens the picture slowly.
+
+It costs 0.09 ms a frame at 2560×1440 on an M4, and works in a window and in a browser, with WebGPU and with WebGL2. Print styles and see-through backgrounds go without it.
+
 ### Put things on the ground
 
 A basket in the shade of a roof seems to float. No sun reaches it, so it has no shadow, and the ground beneath it is as bright as the ground around it. In the real world, a thing keeps the sky's light from what is right next to it. Contact shadows do that:

@@ -21,6 +21,7 @@ use leptoskit_game::RunningGame;
 use leptoskit_game::Stage;
 use leptoskit_game::Transform3d;
 use leptoskit_game::glam::Vec2;
+use leptoskit_game::leptoskit_3d::Adaptation;
 use leptoskit_game::leptoskit_3d::Asset;
 use leptoskit_game::leptoskit_3d::Backdrop;
 use leptoskit_game::leptoskit_3d::Backend;
@@ -394,6 +395,75 @@ async fn a_game_draws_its_sky_and_mirrors_it() {
 		assert!(
 			apart.fold(0.0, f64::max) < 8.0,
 			"{backend:?}: {sky:?} is mirrored as {mirrored:?}"
+		);
+	}
+}
+
+/// A board that glows evenly, `stops` above middle grey.
+fn glowing(size: [f32; 2], stops: f32) -> Mesh3d {
+	let light = 0.18 * stops.exp2() / 64.0;
+	let paint = ProceduralMaterial::new()
+		.base_color([0.0, 0.0, 0.0, 1.0])
+		.unlit(true)
+		.emissive([light; 3], 64.0);
+	Mesh3d::new(Arc::new(Asset::box_mesh([size[0], size[1], 0.1], paint)))
+}
+
+#[wasm_bindgen_test]
+async fn the_first_picture_of_a_dark_place_is_open_already() {
+	// WebGL2 has no light to meter, only the finished picture.
+	for (backend, hdr) in [
+		(Backend::WebGpu, true),
+		(Backend::WebGpu, false),
+		(Backend::Gl, false),
+	] {
+		let mut app = GameApp::new();
+		let world = app.world_mut();
+		let camera = world.spawn((Transform3d::IDENTITY, Camera3d::default()));
+		world.spawn((
+			Transform3d::from_xyz(0.0, 0.0, -5.0),
+			glowing([40.0, 40.0], 0.0),
+		));
+		// A hundred metres away, it is dark, and darker below.
+		for (height, stops) in [(10.0, -4.0), (-10.0, -6.0)] {
+			world.spawn((
+				Transform3d::from_xyz(100.0, height, -5.0),
+				glowing([40.0, 20.0], stops),
+			));
+		}
+
+		let settings = world.get_or_insert_default::<Render3dSettings>();
+		settings.exposure = 1.0;
+		settings.post_process.hdr = hdr;
+		settings.post_process.adaptation = Some(Adaptation::natural());
+
+		let canvas = canvas();
+		let Some(game) = start(app, &canvas, backend).await else {
+			continue;
+		};
+		frames(5).await;
+		game.with_world(|world| {
+			world.insert_component(camera, Transform3d::from_xyz(100.0, 0.0, 0.0));
+		});
+		let first = colors(&canvas).await;
+		frames(60).await;
+		let later = colors(&canvas).await;
+		game.with_world(|world| {
+			let settings = world.get_or_insert_default::<Render3dSettings>();
+			settings.post_process.adaptation = None;
+		});
+		frames(1).await;
+		let without = colors(&canvas).await;
+		wasm_bindgen_test::console_log!("{backend:?} {hdr}: {first:?} {later:?} {without:?}");
+
+		let apart = first.iter().zip(&later).map(|(a, b)| (a - b).abs());
+		assert!(
+			apart.fold(0.0, f64::max) < 1.5,
+			"{backend:?}: {first:?} settles to {later:?}"
+		);
+		assert!(
+			first[0] > first[3] + 20.0 && first[0] > without[0] + 40.0,
+			"{backend:?}: {first:?}, and {without:?} without"
 		);
 	}
 }

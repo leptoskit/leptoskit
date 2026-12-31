@@ -257,6 +257,7 @@ fn drawn(
 		exposure,
 		0.0,
 		&config,
+		false,
 		None,
 	);
 	gpu.queue().submit([encoder.finish()]);
