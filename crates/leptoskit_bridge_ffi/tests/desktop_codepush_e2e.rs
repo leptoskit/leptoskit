@@ -32,7 +32,6 @@ use std::thread;
 
 use leptoskit_codepush::ReleaseSigningKey;
 use leptoskit_codepush::ReleaseStore;
-use leptoskit_codepush::bundle_directory_as;
 use leptoskit_codepush::installed::ActivationMode;
 use leptoskit_codepush::installed::InstalledBundles;
 use leptoskit_codepush::installed::RuntimeContract;
@@ -393,25 +392,14 @@ fn desktop_codepush_updates_running_app_on_the_fly_with_lkd2_delta_cleanup_and_t
 		"plugins": []
 	});
 
-	// 1. Package the embedded v1.0.0+1 release shipped inside the desktop app.
+	// 1. Publish v1.0.0+1 and embed that very container in the desktop app.
+	// Packing the directory twice would stamp each container with its own
+	// second, and v1.1.0+2 has a delta only from the bytes the store holds.
 	write_bundle_source(&source_dir, "Desktop v1.0.0", false, &runtime);
-	let embedded_lkb = temp.path().join("embedded.lkb");
-	bundle_directory_as(
-		&source_dir,
-		&embedded_lkb,
-		"desk",
-		"desktop-production",
-		Version::new(1, 0, 0),
-		1,
-	)
-	.expect("bundle embedded v1");
-	let embedded_bytes = fs::read(&embedded_lkb).expect("read embedded.lkb");
-
-	// Seed the server store with v1.0.0+1 so v1.1.0+2 generates a compact LKD2 delta from v1.
 	let server_store = ReleaseStore::open(&store_dir)
 		.expect("open release store")
 		.with_binary_deltas(true);
-	server_store
+	let embedded_bytes = server_store
 		.ingest_directory(
 			&signing_key,
 			"desk",
@@ -421,7 +409,9 @@ fn desktop_codepush_updates_running_app_on_the_fly_with_lkd2_delta_cleanup_and_t
 			&source_dir,
 			false,
 		)
-		.expect("seed v1.0.0+1");
+		.expect("seed v1.0.0+1")
+		.record
+		.container;
 
 	// Start the real HTTP/1.1 CodePush server.
 	let http = LocalCodePushHttpServer::start(store_dir.clone());

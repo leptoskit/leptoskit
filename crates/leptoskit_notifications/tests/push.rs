@@ -667,11 +667,22 @@ async fn settle(
 	}
 
 	let last = delivery_status(service, send_key).await;
-	panic!("the deliveries of {send_key} never settled: {last:?}");
+	let rounds = rows(
+		service,
+		"SELECT key, state, attempts, run_at, started_at FROM rpc_jobs WHERE name = 'push_send' \
+		 ORDER BY started_at",
+	)
+	.await;
+	panic!("the deliveries of {send_key} never settled: {last:?}; its rounds: {rounds:?}");
 }
 
 /// Makes every retrying delivery of `send_key` due now, and every push
 /// round waiting to run them.
+///
+/// A round's key is the moment it's due, which a round that ran can't share
+/// with a later one. One this runs early could: the next round due at that
+/// moment would be taken for the finished one and never start. So each gets
+/// a key of its own.
 async fn rewind(service: &Service, send_key: &str) {
 	use leptoskit_notifications::push::PushDelivery;
 
@@ -685,13 +696,32 @@ async fn rewind(service: &Service, send_key: &str) {
 	service
 		.db
 		.fetch(Statement {
-			sql: "UPDATE \"rpc_jobs\" SET \"run_at\" = ?1 WHERE \"name\" = 'push_send' AND \
-			      \"state\" = 'pending'"
+			sql: "UPDATE \"rpc_jobs\" SET \"run_at\" = ?1, \"key\" = 'rewound:' || \
+			      hex(randomblob(16)) WHERE \"name\" = 'push_send' AND \"state\" = 'pending'"
 				.into(),
 			args: vec![leptoskit_db::Value::Timestamp(now)],
 		})
 		.await
 		.expect("the rounds rewind");
+}
+
+/// Makes a scheduled send due now: its rows visible, its deliveries ready.
+async fn fall_due(service: &Service, send_key: &str) {
+	use leptoskit_notifications::push::PushDelivery;
+
+	let now = leptoskit_db::now();
+	leptoskit_notifications::Notification::update()
+		.filter(|row| row.send_key.eq(send_key.to_owned()))
+		.set(|row| row.visible_at, now)
+		.run(&service.db)
+		.await
+		.expect("the rows fall due");
+	PushDelivery::update()
+		.filter(|row| row.send_key.eq(send_key.to_owned()) & row.state.eq("enqueued"))
+		.set(|row| row.next_attempt_at, Some(now))
+		.run(&service.db)
+		.await
+		.expect("the deliveries fall due");
 }
 
 /// How many of `send_key`'s deliveries are in `state`.
@@ -3285,10 +3315,10 @@ async fn cancelling_a_completed_large_scheduled_send_stops_its_pushes_at_once() 
 	.await;
 	assert_eq!(status, 200, "{body}");
 
-	// Scheduled two seconds out, then walked to completion by hand: no
-	// worker runs in this test, so the cancel's `cancel_rows` job stays
-	// exactly where the cancel leaves it.
-	let due = (chrono::Utc::now() + chrono::Duration::seconds(2)).to_rfc3339();
+	// Scheduled an hour out, however long the fanout takes, then walked to
+	// completion by hand: no worker runs in this test, so the cancel's
+	// `cancel_rows` job stays exactly where the cancel leaves it.
+	let due = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
 	let (status, body) = post(
 		&service,
 		"send",
@@ -3357,7 +3387,7 @@ async fn cancelling_a_completed_large_scheduled_send_stops_its_pushes_at_once() 
 	);
 
 	// The send falls due, and a round runs over rows that still stand.
-	tokio::time::sleep(Duration::from_millis(2_300)).await;
+	fall_due(&service, "big-scheduled").await;
 	spawn_round(&service, "big-scheduled", 0)
 		.await
 		.expect("the round runs");
