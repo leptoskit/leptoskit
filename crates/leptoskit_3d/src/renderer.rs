@@ -67,6 +67,10 @@ use crate::world::World;
 use kept::Kept;
 use meshes::has_style;
 
+mod adapting;
+use adapting::Adapting;
+use adapting::Holds;
+use adapting::Metered;
 mod contact_shadows;
 use contact_shadows::ContactShade;
 mod depth_first;
@@ -86,6 +90,17 @@ enum Output<'a> {
 	View,
 	Surface(&'a mut dyn ScenePass),
 	Strip(surroundings::Selection<'a>),
+}
+
+impl Output<'_> {
+	/// The same once more.
+	fn again(&mut self) -> Output<'_> {
+		match self {
+			Self::View => Output::View,
+			Self::Surface(surface) => Output::Surface(*surface),
+			Self::Strip(selection) => Output::Strip(*selection),
+		}
+	}
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1850,6 +1865,8 @@ pub struct Renderer {
 	shadow_config: ShadowConfig,
 	shadow_plan: ShadowPlan,
 	last_dt: f32,
+	/// What has the exposure follow the light, while the scene asks for that.
+	adapting: Option<Adapting>,
 	/// What finds the contact shadows, while there are any.
 	contact_shade: Option<ContactShade>,
 	/// What draws the depth they need, there as long as they are.
@@ -1918,6 +1935,7 @@ impl Renderer {
 			shadow_config: ShadowConfig::default(),
 			shadow_plan: ShadowPlan::default(),
 			last_dt: 1.0 / 60.0,
+			adapting: None,
 			contact_shade: None,
 			depth_first: None,
 		}
@@ -2096,6 +2114,10 @@ impl Renderer {
 			0.0
 		};
 
+		if let Some(adapting) = &mut self.adapting {
+			adapting.advance(self.last_dt, self.world.has_changed());
+		}
+
 		self.world.advance(elapsed);
 	}
 
@@ -2104,12 +2126,34 @@ impl Renderer {
 		self.render_frame(target, Output::View)
 	}
 
-	// Frame resources borrow several fields of the renderer until submission.
-	#[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 	fn render_frame(
 		&mut self,
 		target: &RenderTarget<'_>,
+		mut output: Output<'_>,
+	) -> Result<FrameStats, Error> {
+		if !matches!(output, Output::Strip(_)) && self.needs_rehearsal(target)? {
+			// Nobody sees them, so they are not counted or timed.
+			let timing = std::mem::replace(&mut self.timing, Timing::Off);
+			let frames = self.frames;
+			let drawn = (0..adapting::REHEARSALS)
+				.try_for_each(|_| self.draw_frame(target, output.again(), true).map(drop));
+			self.timing = timing;
+			self.frames = frames;
+			drawn?;
+		}
+
+		self.draw_frame(target, output, false)
+	}
+
+	/// Draws a frame. One that `rehearses` is not shown: it only tells how dark the
+	/// place is that the next one shows.
+	// Frame resources borrow several fields of the renderer until submission.
+	#[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
+	fn draw_frame(
+		&mut self,
+		target: &RenderTarget<'_>,
 		output: Output<'_>,
+		rehearses: bool,
 	) -> Result<FrameStats, Error> {
 		let (mut effect, selection) = match output {
 			Output::View => (None, None),
@@ -2291,6 +2335,44 @@ impl Renderer {
 		if let Some(pass) = effect.as_mut() {
 			pass.prepare(&self.gpu, drawn_views, scene_format, use_hdr_post);
 		}
+
+		let metered = self
+			.metered(target, use_hdr_post)
+			.filter(|_| selection.is_none());
+
+		if metered.is_none() && selection.is_none() {
+			self.adapting = None;
+		}
+
+		let mut follows_cut = false;
+
+		if let Some(metered) = &metered {
+			let adapting = self
+				.adapting
+				.get_or_insert_with(|| Adapting::new(&self.gpu));
+			follows_cut = adapting.begin(&self.gpu, &mut encoder, metered, &views[0]);
+
+			if let Some(over_time) = &self.over_time {
+				over_time.expose(&mut encoder, adapting);
+			}
+
+			if let Some(post) = self.hdr_post.as_ref().filter(|_| use_hdr_post) {
+				post.expose(&mut encoder, adapting.exposure());
+			}
+
+			for view in (0..count).filter(|_| metered.holds != Holds::Light) {
+				let exposure = view as u64 * GLOBALS_STRIDE
+					+ std::mem::offset_of!(GlobalsUniform, params) as u64;
+				adapting.expose(&mut encoder, &self.globals, exposure);
+			}
+		}
+
+		// What a target shows, no pass can read.
+		let shown = self
+			.adapting
+			.as_mut()
+			.filter(|_| metered.is_some_and(|metered| metered.holds != Holds::Light))
+			.map(|adapting| adapting.picture(&self.gpu, target.size, target.format));
 
 		// Of a frame with contact shadows, the settings of those and its depth.
 		let contact = self
@@ -2549,7 +2631,7 @@ impl Renderer {
 			TargetColor::View(view) => {
 				let output = hdr_graph_plan
 					.as_ref()
-					.map_or(view, |(graph, slots, hdr, _)| {
+					.map_or(shown.as_ref().unwrap_or(view), |(graph, slots, hdr, _)| {
 						self.rdg_pool.view(slots[graph.resource_slots[hdr]])
 					});
 
@@ -2624,6 +2706,24 @@ impl Renderer {
 					surface.smoothed(picture);
 				}
 
+				if let Some(adapting) = self.adapting.as_mut().filter(|_| metered.is_some()) {
+					let settles = follows_cut && (rehearses || use_hdr_post);
+					let profiler = profiler.as_deref_mut();
+					adapting.look(&self.gpu, &mut encoder, picture, settles, profiler);
+
+					if let Some(post) = self.hdr_post.as_ref().filter(|_| settles && use_hdr_post) {
+						post.expose(&mut encoder, adapting.exposure());
+					}
+
+					if shown.is_some() {
+						adapting.show(&self.gpu, &mut encoder, view);
+					}
+
+					if !rehearses {
+						adapting.finish(&views[0]);
+					}
+				}
+
 				if let Some((compiled, slot_to_pool, _, bloom_res)) = hdr_graph_plan {
 					let post = self.hdr_post.as_mut().expect("hdr post initialized");
 					post.execute(
@@ -2640,6 +2740,7 @@ impl Renderer {
 						exposure,
 						self.last_dt,
 						&self.world.settings.post_process,
+						metered.is_some(),
 						profiler,
 					);
 				}
@@ -2688,6 +2789,10 @@ impl Renderer {
 
 		if self.over_time.as_ref().is_some_and(OverTime::is_settling) {
 			self.world.ask_for_frame();
+		}
+
+		if self.adapting.as_ref().is_some_and(Adapting::is_settling) {
+			self.world.linger();
 		}
 
 		let instances = self
@@ -3276,19 +3381,53 @@ impl Renderer {
 	/// something else shows through, or shares, has to be whole by itself.
 	fn can_smooth_over_time(&self, target: &RenderTarget<'_>) -> bool {
 		let settings = &self.world.settings;
-		let [width, height] = target.size;
-
-		let is_whole = match target.views {
-			[] => true,
-			[view] => view.viewport == [0.0, 0.0, width as f32, height as f32],
-			_ => false,
-		};
 
 		settings.post_process.anti_aliasing == crate::protocol::AntiAliasing::OverTime
 			&& self.hides_all(target)
 			&& target.occlusion.is_none()
 			&& !uses_stencil(&self.world)
-			&& is_whole
+			&& is_whole(target)
+	}
+
+	/// How the picture is metered, if the scene's exposure follows the light and a
+	/// frame can have that.
+	fn metered(&self, target: &RenderTarget<'_>, use_hdr_post: bool) -> Option<Metered> {
+		let settings = &self.world.settings;
+		let can_adapt = matches!(target.color, TargetColor::View(_))
+			&& is_whole(target)
+			&& self.hides_all(target)
+			&& !matches!(settings.style.shading, Shading::Print(_));
+		let holds = if use_hdr_post {
+			Holds::Light
+		} else if target.format.is_srgb() {
+			Holds::Shown
+		} else {
+			Holds::Encoded
+		};
+
+		settings
+			.post_process
+			.adaptation
+			.filter(|_| can_adapt)
+			.map(|settings| Metered {
+				settings,
+				exposure: self.exposure(),
+				holds,
+			})
+	}
+
+	/// Whether nothing tells yet how dark the next frame's place is, and the frame
+	/// itself could only tell too late, since its picture comes with its tone curve.
+	fn needs_rehearsal(&self, target: &RenderTarget<'_>) -> Result<bool, Error> {
+		let use_hdr_post = self.wants_hdr_post(target);
+
+		if use_hdr_post || self.metered(target, use_hdr_post).is_none() {
+			return Ok(false);
+		}
+
+		let (views, _) = self.views(target)?;
+		let adapting = self.adapting.as_ref();
+		Ok(adapting.is_none_or(|adapting| adapting.is_cut(&views[0])))
 	}
 
 	/// Whether everything is drawn without the shadow maps that a thread is still on.
@@ -3396,12 +3535,17 @@ impl Renderer {
 	}
 
 	/// Has the next frame start without the ones before it, where
-	/// [`AntiAliasing::OverTime`](crate::AntiAliasing::OverTime) mixes them. A
-	/// camera that jumps far or turns away does so by itself, so this is for a cut
-	/// between two views that lie close together.
+	/// [`AntiAliasing::OverTime`](crate::AntiAliasing::OverTime) mixes them or an
+	/// [`Adaptation`](crate::Adaptation) follows them. A camera that jumps far or
+	/// turns away does so by itself, so this is for a cut between two views that lie
+	/// close together.
 	pub fn cut(&mut self) {
 		if let Some(over_time) = &mut self.over_time {
 			over_time.forget();
+		}
+
+		if let Some(adapting) = &mut self.adapting {
+			adapting.cut();
 		}
 	}
 
@@ -3547,6 +3691,17 @@ impl Renderer {
 
 		Ok(pixels)
 	}
+
+	/// Whether the picture is drawn as light first, and gets its tone curve after.
+	fn wants_hdr_post(&self, target: &RenderTarget<'_>) -> bool {
+		let caps = self.gpu.capabilities();
+		caps.is_modern()
+			&& caps.supports_hdr_rgba16f_render
+			&& caps.supports_compute
+			&& self.world.settings.post_process.is_active()
+			&& matches!(target.color, TargetColor::View(_))
+	}
+
 	fn prepare_modern_features(
 		&mut self,
 		target: &RenderTarget<'_>,
@@ -3559,11 +3714,7 @@ impl Renderer {
 			&& caps.supports_compute
 			&& caps.supports_storage_in_fragment
 			&& !is_multiview;
-		let want_hdr_post = caps.is_modern()
-			&& caps.supports_hdr_rgba16f_render
-			&& caps.supports_compute
-			&& self.world.settings.post_process.is_active()
-			&& matches!(target.color, TargetColor::View(_));
+		let want_hdr_post = self.wants_hdr_post(target);
 		let format = if want_hdr_post {
 			wgpu::TextureFormat::Rgba16Float
 		} else {
@@ -3788,6 +3939,17 @@ impl Renderer {
 			supports_texture_binding_array: caps.supports_texture_binding_array,
 			supports_timestamps: caps.supports_timestamps,
 		}
+	}
+}
+
+/// Whether one view fills the target.
+fn is_whole(target: &RenderTarget<'_>) -> bool {
+	let [width, height] = target.size;
+
+	match target.views {
+		[] => true,
+		[view] => view.viewport == [0.0, 0.0, width as f32, height as f32],
+		_ => false,
 	}
 }
 

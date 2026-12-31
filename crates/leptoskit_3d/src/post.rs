@@ -313,8 +313,14 @@ impl HdrPostProcessor {
 		all_bloom
 	}
 
+	/// Multiplies the pictures that follow by the first float of `exposure`.
+	pub fn expose(&self, encoder: &mut wgpu::CommandEncoder, exposure: &wgpu::Buffer) {
+		encoder.copy_buffer_to_buffer(exposure, 0, &self.exposure_buf, 0, 4);
+	}
+
 	/// Executes auto-exposure, Dual-Kawase bloom pyramid, and filmic composite
-	/// from `hdr_view` into `target_view`.
+	/// from `hdr_view` into `target_view`. What [`Self::expose`] was given, if it is
+	/// `exposed`, takes the place of auto-exposure.
 	#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 	pub fn execute(
 		&mut self,
@@ -331,12 +337,13 @@ impl HdrPostProcessor {
 		manual_exposure: f32,
 		dt: f32,
 		config: &PostProcessConfig,
+		exposed: bool,
 		mut profiler: Option<&mut GpuTimestampProfiler>,
 	) {
 		let device = gpu.device();
 		let queue = gpu.queue();
 		// 1. Optional GPU histogram auto-exposure.
-		if config.auto_exposure.enabled {
+		if config.auto_exposure.enabled && !exposed {
 			let min_log = config.auto_exposure.min_ev;
 			let max_log = config.auto_exposure.max_ev.max(min_log + 0.1);
 			let params = HistogramParams {
@@ -507,7 +514,7 @@ impl HdrPostProcessor {
 				encode_srgb,
 			],
 			flags: [
-				if config.auto_exposure.enabled {
+				if config.auto_exposure.enabled || exposed {
 					1.0
 				} else {
 					0.0

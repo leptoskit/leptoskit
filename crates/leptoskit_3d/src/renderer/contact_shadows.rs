@@ -324,7 +324,7 @@ impl ContactShade {
 			let timestamps = profiler
 				.as_deref_mut()
 				.and_then(|profiler| profiler.render_pass_timestamps(name));
-			let mut pass = begin_pass(encoder, name, target, timestamps);
+			let mut pass = begin_pass(encoder, name, [target], timestamps);
 			pass.set_pipeline(&self.pipelines[index]);
 			pass.set_bind_group(0, &inputs, &[]);
 			pass.draw(0..3, 0..1);

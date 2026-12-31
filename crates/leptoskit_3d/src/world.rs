@@ -942,6 +942,8 @@ pub struct World {
 	aspect: f32,
 	raycasts: usize,
 	changed: bool,
+	/// Whether the picture goes on changing though the scene doesn't.
+	lingers: bool,
 	dropped_events: u64,
 	/// Seconds the scene has advanced, the clock of the ink's boil.
 	pub(crate) time: f64,
@@ -953,6 +955,7 @@ impl World {
 		Self {
 			aspect: 1.0,
 			changed: true,
+			lingers: false,
 			..Self::default()
 		}
 	}
@@ -1102,6 +1105,12 @@ impl World {
 	/// Whether the scene needs drawing again: it changed since the last
 	/// [`World::advance`], or something in it is animating or easing.
 	pub fn needs_frame(&self) -> bool {
+		self.lingers || self.has_changed()
+	}
+
+	/// Whether it changed since the last [`World::advance`], or time moves something
+	/// in it.
+	pub(crate) fn has_changed(&self) -> bool {
 		// Everything that time moves is stirring.
 		self.changed
 			|| self
@@ -1114,6 +1123,13 @@ impl World {
 	#[cfg(feature = "renderer")]
 	pub(crate) fn ask_for_frame(&mut self) {
 		self.changed = true;
+	}
+
+	/// Asks for another frame of a scene that looks the same, which does not count
+	/// as a change.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn linger(&mut self) {
+		self.lingers = true;
 	}
 
 	/// How many nodes the scene has.
@@ -1668,6 +1684,7 @@ impl World {
 		self.update_transforms();
 		self.time += f64::from(elapsed);
 		self.changed = false;
+		self.lingers = false;
 	}
 
 	/// Recomputes the world matrices of the nodes and parts that are out of

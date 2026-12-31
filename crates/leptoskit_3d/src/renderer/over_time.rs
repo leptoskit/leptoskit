@@ -22,6 +22,7 @@ use glam::Vec3;
 use super::GlobalsUniform;
 use super::NONE;
 use super::ViewParams;
+use super::adapting::Adapting;
 use super::moved::Moved;
 use super::scene_texture;
 use crate::gpu::Gpu;
@@ -51,9 +52,9 @@ const SETTLING_FRAMES: f32 = 4.0;
 /// bunch up.
 pub(super) const GOLDEN: f32 = 0.618_034;
 
-/// The cosine of the least turn that is a cut, which is 20 degrees: 1200 degrees
-/// in a second, at 60 frames in one.
-const CUT_COSINE: f32 = 0.94;
+/// The least turn that is a cut, 20 degrees: 1200 degrees in a second, at 60 frames in
+/// one.
+const CUT_TURN: f32 = 0.348_166;
 const CUT_METRES: f32 = 2.0;
 const CUT_ZOOM: f32 = 1.25;
 
@@ -272,7 +273,7 @@ impl OverTime {
 			self.last = None;
 		}
 
-		self.last = self.last.filter(|last| !is_cut(last, view));
+		self.last = self.last.filter(|last| !is_cut(last, view, 1.0));
 
 		if self.last.is_none() {
 			self.count = 0;
@@ -389,7 +390,12 @@ impl OverTime {
 
 		let textures = self.textures.as_ref().expect("a frame has begun");
 		let timestamps = profiler.and_then(|p| p.render_pass_timestamps("motion"));
-		let mut pass = begin_pass(encoder, "leptoskit_3d motion", &textures.motion, timestamps);
+		let mut pass = begin_pass(
+			encoder,
+			"leptoskit_3d motion",
+			[&textures.motion],
+			timestamps,
+		);
 		pass.set_bind_group(0, drawn.globals, &[0]);
 		pass.set_bind_group(1, &inputs, &[]);
 		pass.set_pipeline(&self.pipelines.camera);
@@ -420,6 +426,12 @@ impl OverTime {
 				draw.instances.clone(),
 			);
 		}
+	}
+
+	/// Mixes by the exposure that `adapting` has, once the frame's own is written.
+	pub fn expose(&self, encoder: &mut wgpu::CommandEncoder, adapting: &Adapting) {
+		let exposure = std::mem::offset_of!(ResolveUniform, params) as u64;
+		adapting.expose(encoder, &self.resolve_uniform, exposure);
 	}
 
 	/// Mixes what was `drawn` into the last picture, now that its motion is known.
@@ -489,7 +501,7 @@ impl OverTime {
 			let mut pass = begin_pass(
 				encoder,
 				"leptoskit_3d over time",
-				&textures.pictures[next],
+				[&textures.pictures[next]],
 				timestamps,
 			);
 			pass.set_pipeline(&self.pipelines.resolve);
@@ -522,15 +534,15 @@ fn surface(level: Option<f32>, view_projection: &Mat4) -> [f32; 4] {
 
 /// Whether the camera jumped from `last` to `now`. A cut in a film turns it, moves
 /// it, or zooms by so much that both pictures look meant. A camera that moves
-/// doesn't come that far in one frame.
-fn is_cut(last: &ViewParams, now: &ViewParams) -> bool {
+/// doesn't come that far in one frame, or in `frames` of them.
+pub(super) fn is_cut(last: &ViewParams, now: &ViewParams, frames: f32) -> bool {
 	let between = last.view * now.view.inverse();
 	let turn = Mat3::from_mat4(between);
 	let cosine = (turn.x_axis.x + turn.y_axis.y + turn.z_axis.z - 1.0) * 0.5;
 	let zoomed = last.projection.y_axis.y / now.projection.y_axis.y;
 
-	cosine < CUT_COSINE
-		|| between.w_axis.truncate().length() > CUT_METRES
+	cosine < (CUT_TURN * frames).cos()
+		|| between.w_axis.truncate().length() > CUT_METRES * frames
 		|| !(1.0 / CUT_ZOOM..=CUT_ZOOM).contains(&zoomed)
 }
 
@@ -538,23 +550,25 @@ fn inverse(matrix: &Mat4) -> DMat4 {
 	matrix.as_dmat4().inverse()
 }
 
-pub(super) fn begin_pass<'a>(
+pub(super) fn begin_pass<'a, const N: usize>(
 	encoder: &'a mut wgpu::CommandEncoder,
 	label: &str,
-	target: &wgpu::TextureView,
+	targets: [&wgpu::TextureView; N],
 	timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) -> wgpu::RenderPass<'a> {
 	encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 		label: Some(label),
-		color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-			view: target,
-			depth_slice: None,
-			resolve_target: None,
-			ops: wgpu::Operations {
-				load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-				store: wgpu::StoreOp::Store,
-			},
-		})],
+		color_attachments: &targets.map(|view| {
+			Some(wgpu::RenderPassColorAttachment {
+				view,
+				depth_slice: None,
+				resolve_target: None,
+				ops: wgpu::Operations {
+					load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+					store: wgpu::StoreOp::Store,
+				},
+			})
+		}),
 		timestamp_writes,
 		..wgpu::RenderPassDescriptor::default()
 	})

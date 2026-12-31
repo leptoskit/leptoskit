@@ -23,6 +23,7 @@
 
 use std::fmt;
 
+use crate::adaptation::Adaptation;
 use crate::contact_shadows::ContactShadows;
 use crate::local_exposure::LiftCurve;
 use crate::local_exposure::LocalExposure;
@@ -817,6 +818,10 @@ impl Default for BloomConfig {
 }
 
 /// Log-luminance histogram automatic exposure settings.
+///
+/// New scenes are better off with [`Adaptation`]: it leaves an exposure that a scene
+/// has chosen as it is, works on every GPU, and is right in the first picture after a
+/// cut. While [`PostProcessConfig::adaptation`] is set, this does nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AutoExposureConfig {
 	/// Whether GPU histogram auto-exposure is active.
@@ -881,6 +886,10 @@ pub struct PostProcessConfig {
 	pub local_exposure: Option<LocalExposure>,
 	/// Shades what is close together, if set.
 	pub contact_shadows: Option<ContactShadows>,
+	/// Has the exposure follow the light, if set. It works without any of the
+	/// others and on every GPU, and takes the place of
+	/// [`auto_exposure`](Self::auto_exposure).
+	pub adaptation: Option<Adaptation>,
 }
 
 impl PostProcessConfig {
@@ -1864,6 +1873,34 @@ fn read_print_override(reader: &mut Reader<'_>) -> Result<PrintOverride, DecodeE
 	})
 }
 
+fn write_adaptation(writer: &mut Writer, adaptation: Adaptation) {
+	writer.floats(&adaptation.band);
+	writer.floats(&adaptation.limits);
+	writer.floats(&[
+		adaptation.follow,
+		adaptation.opening,
+		adaptation.closing,
+		adaptation.point_share,
+	]);
+	writer.option(adaptation.point, |writer, point| writer.floats(&point));
+}
+
+fn read_adaptation(reader: &mut Reader<'_>) -> Result<Adaptation, DecodeError> {
+	let band = reader.floats()?;
+	let limits = reader.floats()?;
+	let [follow, opening, closing, point_share] = reader.floats()?;
+
+	Ok(Adaptation {
+		band,
+		follow,
+		limits,
+		opening,
+		closing,
+		point: reader.option(Reader::floats)?,
+		point_share,
+	})
+}
+
 fn write_local_exposure(writer: &mut Writer, exposure: LocalExposure) {
 	let points = exposure.lift.points();
 	writer.u8(points.len() as u8);
@@ -2199,6 +2236,7 @@ impl Op {
 				writer.option(cfg.contact_shadows, |writer, shadows| {
 					writer.floats(&[shadows.sky, shadows.sun]);
 				});
+				writer.option(cfg.adaptation, write_adaptation);
 			}
 			Self::SetPunctualLights(lights) => {
 				writer.u8(SET_PUNCTUAL_LIGHTS);
@@ -2468,6 +2506,7 @@ impl Op {
 						let [sky, sun] = reader.floats()?;
 						Ok(ContactShadows { sky, sun })
 					})?,
+					adaptation: reader.option(read_adaptation)?,
 					bloom: BloomConfig {
 						enabled: bloom_enabled,
 						threshold,

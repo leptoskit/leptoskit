@@ -4515,6 +4515,7 @@ fn protocol_round_trips_modern_lighting_shadows_post_and_probe_ops() {
 			anti_aliasing: AntiAliasing::OverTime,
 			local_exposure: Some(LocalExposure::natural()),
 			contact_shadows: Some(ContactShadows::natural()),
+			adaptation: Some(Adaptation::natural()),
 		}),
 		Op::SetPunctualLights(vec![
 			PunctualLight::point([1.0, 2.0, 3.0], [1.0, 0.8, 0.6], 10.0, 8.0),

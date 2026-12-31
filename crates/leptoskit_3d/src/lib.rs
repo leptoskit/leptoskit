@@ -22,6 +22,7 @@
 // limit.
 #![recursion_limit = "256"]
 
+mod adaptation;
 pub mod client;
 mod contact_shadows;
 mod local_exposure;
@@ -110,6 +111,7 @@ mod world;
 #[cfg(feature = "renderer")]
 pub mod world_systems;
 
+pub use adaptation::Adaptation;
 #[cfg(feature = "renderer")]
 pub use asset::Asset;
 #[cfg(feature = "renderer")]

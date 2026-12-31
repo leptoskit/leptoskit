@@ -421,6 +421,61 @@ fn local_exposure_is_kept_within_bounds() {
 	);
 }
 
+fn adaptation(adaptation: Adaptation) -> PostProcessConfig {
+	PostProcessConfig {
+		adaptation: Some(adaptation),
+		..PostProcessConfig::default()
+	}
+}
+
+#[test]
+fn adaptation_round_trips() {
+	for point in [None, Some([1.0, -2.0, 3.0])] {
+		let settings = Adaptation {
+			band: [-1.5, 0.5],
+			follow: 0.7,
+			limits: [-1.0, 4.0],
+			opening: 2.0,
+			closing: 0.25,
+			point,
+			point_share: 0.4,
+		};
+		let ops = [Op::SetPostProcess(adaptation(settings))];
+		let bytes = encode_ops(&ops);
+		assert_eq!(decode_ops(&bytes).unwrap(), ops);
+
+		for length in 0..bytes.len() {
+			assert!(decode_ops(&bytes[..length]).is_err());
+		}
+	}
+}
+
+#[test]
+fn adaptation_is_kept_within_bounds() {
+	let sanitized = |settings| adaptation(settings).sanitized().adaptation.unwrap();
+	assert_eq!(sanitized(Adaptation::natural()), Adaptation::default());
+
+	let wild = Adaptation {
+		band: [2.0, -9.0],
+		follow: 3.0,
+		limits: [1.0, f32::INFINITY],
+		opening: -1.0,
+		closing: f32::NAN,
+		point: Some([f32::NAN, 1.0e30, -3.0]),
+		point_share: -1.0,
+	};
+	let kept = sanitized(wild);
+	assert_eq!(
+		kept.band,
+		[2.0, 2.0],
+		"the band has no width, and stays where it was"
+	);
+	assert_eq!(kept.follow, 1.0);
+	assert_eq!([kept.limits[0], kept.opening, kept.point_share], [0.0; 3]);
+	assert!(kept.limits[1].is_finite() && kept.closing == 0.0);
+	assert!(kept.point.unwrap().iter().all(|at| at.is_finite()));
+}
+
 fn contact_shadows(sky: f32, sun: f32) -> PostProcessConfig {
 	PostProcessConfig {
 		contact_shadows: Some(ContactShadows { sky, sun }),
@@ -512,9 +567,9 @@ fn malformed_batches_are_rejected() {
 	bytes[9] = 200;
 	assert_eq!(decode_ops(&bytes), Err(DecodeError("an unknown op")));
 
-	// Anti-aliasing of an unknown kind, which is the last byte but two.
+	// Anti-aliasing of an unknown kind, which is the last byte but three.
 	let mut bytes = encode_ops(&[Op::SetPostProcess(PostProcessConfig::default())]);
-	let place = bytes.len() - 3;
+	let place = bytes.len() - 4;
 	bytes[place] = 2;
 	assert_eq!(
 		decode_ops(&bytes),
@@ -523,7 +578,7 @@ fn malformed_batches_are_rejected() {
 
 	// More points than a curve has room for.
 	let mut bytes = encode_ops(&[local_exposure(LiftCurve::new(&[]))]);
-	let place = bytes.len() - 5 * size_of::<f32>() - 2;
+	let place = bytes.len() - 5 * size_of::<f32>() - 3;
 	bytes[place] = MAX_LIFT_POINTS as u8 + 1;
 	assert_eq!(
 		decode_ops(&bytes),

@@ -2,6 +2,7 @@
 //! and for the scenes and files they build. The host sanitizes every op
 //! before applying it.
 
+use crate::adaptation::Adaptation;
 use crate::contact_shadows::ContactShadows;
 use crate::local_exposure::LocalExposure;
 use crate::protocol::*;
@@ -116,6 +117,9 @@ pub const MIN_CSM_RESOLUTION: u32 = 256;
 const MAX_STOPS: f32 = 20.0;
 /// The most stops that local exposure changes anything by.
 const MAX_LIFT: f32 = 8.0;
+/// The most stops that an exposure adapts by, and the longest it takes, in seconds.
+const MAX_ADAPTATION: f32 = 16.0;
+const MAX_ADAPTATION_TIME: f32 = 60.0;
 /// The furthest that contact shadows look, in metres.
 const MAX_CONTACT: f32 = 5.0;
 /// The least share of a picture's width that counts as surroundings.
@@ -599,6 +603,7 @@ impl PostProcessConfig {
 			anti_aliasing: self.anti_aliasing,
 			local_exposure: self.local_exposure.map(LocalExposure::sanitized),
 			contact_shadows: self.contact_shadows.map(ContactShadows::sanitized),
+			adaptation: self.adaptation.map(Adaptation::sanitized),
 			bloom: BloomConfig {
 				enabled: self.bloom.enabled,
 				threshold: bounded(self.bloom.threshold, 0.0, MAX_INTENSITY),
@@ -618,6 +623,28 @@ impl PostProcessConfig {
 				),
 				key_value: bounded(self.auto_exposure.key_value, 0.01, 2.0),
 			},
+		}
+	}
+}
+
+impl Adaptation {
+	/// Bounds every number. A band that ends below its start has no width.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		let dark = bounded(self.band[0], -MAX_STOPS, MAX_STOPS);
+		Self {
+			band: [dark, bounded(self.band[1], dark, MAX_STOPS)],
+			follow: unit(self.follow),
+			limits: [
+				bounded(self.limits[0], -MAX_ADAPTATION, 0.0),
+				bounded(self.limits[1], 0.0, MAX_ADAPTATION),
+			],
+			opening: bounded(self.opening, 0.0, MAX_ADAPTATION_TIME),
+			closing: bounded(self.closing, 0.0, MAX_ADAPTATION_TIME),
+			point: self
+				.point
+				.map(|point| point.map(|value| bounded(value, -MAX_COORDINATE, MAX_COORDINATE))),
+			point_share: unit(self.point_share),
 		}
 	}
 }
