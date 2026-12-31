@@ -1,0 +1,86 @@
+name: android push
+
+# Asks Google, once a week, whether an Android app with no Firebase project
+# still gets pushes while it is closed. Google documents that route for
+# browsers only, so a Play services update could end it without notice, and
+# no change of ours would show it. That is why it runs on a schedule and
+# never on a pull request or a push.
+#
+# It needs no secret: the keys are made for the run and forgotten.
+
+on:
+  schedule:
+    - cron: "37 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+  CARGO_BUILD_JOBS: "4"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+# One at a time: a second run waits for the first.
+concurrency:
+  group: android-push
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    name: Google still delivers without Firebase
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The newest Play services in an emulator image. Move it up when
+      # Google publishes a newer one.
+      IMAGE: system-images;android-37.0;google_apis_playstore;x86_64
+    steps:
+      - name: free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: $/.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: android-push
+
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: install the android sdk packages
+        run: bash setup/scripts/android_sdk_install.sh "platforms;android-36" "build-tools;36.0.0" platform-tools emulator "$IMAGE"
+
+      - name: send pushes and wait for them
+        run: OUT="$RUNNER_TEMP/out" setup/android_push/run.sh
+
+      - name: say what happened
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/out/summary.md" ]; then
+            cat "$RUNNER_TEMP/out/summary.md" >>"$GITHUB_STEP_SUMMARY"
+            broken="$(sed -n 's/^\*\*Broken: \(.*\)\*\* /\1 /p' "$RUNNER_TEMP/out/summary.md")"
+            if [ -n "$broken" ]; then echo "::error title=Android push without Firebase is broken::$broken"; fi
+          else
+            echo "::error title=The check never got as far as Google::The phone, the test app, or the build failed first. This says nothing about whether pushes work."
+          fi
+
+      - name: keep the evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-push
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore

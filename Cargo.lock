@@ -252,6 +252,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "android_push"
+version = "0.5.2"
+dependencies = [
+ "base64 0.22.1",
+ "leptoskit_axum",
+ "leptoskit_db",
+ "leptoskit_notifications",
+ "leptoskit_rpc",
+ "reqwest 0.12.28",
+ "ring",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
