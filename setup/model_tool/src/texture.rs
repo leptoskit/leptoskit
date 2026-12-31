@@ -1,0 +1,225 @@
+//! Match `art/texture_mips.py`. Average in linear light or signed normal
+//! space before quantising each mip. KTX-Software handles the BC codecs.
+use anyhow::{Context, Result, ensure};
+use glam::Vec3;
+use leptoskit_3d::{Ktx2Format, Ktx2Image};
+use std::{
+	fs,
+	path::{Path, PathBuf},
+	process::Command,
+};
+
+use crate::{kernel::RAMP_WIDTH, stone};
+
+// IEC sRGB transfer curve. Keep both directions together so each mip is
+// averaged in linear light and only the stored bytes carry the transfer.
+const SLOPE: f32 = 12.92;
+const OFFSET: f32 = 0.055;
+const GAMMA: f32 = 2.4;
+const ENCODED_KNEE: f32 = 0.04045;
+const LINEAR_KNEE: f32 = 0.003_130_8;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Map {
+	Colour,
+	Normal,
+	Visibility,
+}
+
+pub const MAPS: [Map; 3] = [Map::Colour, Map::Normal, Map::Visibility];
+
+fn from_srgb(value: f32) -> f32 {
+	if value <= ENCODED_KNEE {
+		value / SLOPE
+	} else {
+		libm::powf((value + OFFSET) / (1. + OFFSET), GAMMA)
+	}
+}
+
+fn to_srgb(value: f32) -> f32 {
+	if value <= LINEAR_KNEE {
+		value * SLOPE
+	} else {
+		(1. + OFFSET) * libm::powf(value, 1. / GAMMA) - OFFSET
+	}
+}
+
+impl Map {
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Colour => "beach_stone_colour.ktx2",
+			Self::Normal => "beach_stone_normal.ktx2",
+			Self::Visibility => "prop_visibility.ktx2",
+		}
+	}
+
+	fn width(self) -> usize {
+		if self == Self::Visibility {
+			RAMP_WIDTH
+		} else {
+			stone::WIDTH
+		}
+	}
+
+	fn decode(self, rgb: [u8; 3]) -> Vec3 {
+		Vec3::from_array(rgb.map(|c| {
+			let x = f32::from(c) / 255.;
+			match self {
+				Self::Colour => from_srgb(x),
+				Self::Normal => 2. * x - 1.,
+				Self::Visibility => x,
+			}
+		}))
+	}
+
+	fn encode(self, rgb: Vec3) -> [u8; 4] {
+		let [r, g, b] = rgb.to_array().map(|x| {
+			let channel = match self {
+				Self::Colour => to_srgb(x),
+				Self::Normal => x * 0.5 + 0.5,
+				Self::Visibility => x,
+			};
+
+			(channel * 255.).round_ties_even() as u8
+		});
+		[r, g, b, 255]
+	}
+
+	// Normalise before each reduction because the preceding average shortens
+	// the vector. Keep it in signed float space for the next reduction.
+	fn mips(self, folder: &Path, pixels: &[[u8; 3]]) -> Result<Vec<PathBuf>> {
+		let mut width = self.width();
+		let mut data: Vec<_> = pixels.iter().map(|&pixel| self.decode(pixel)).collect();
+		let mut files = Vec::new();
+
+		loop {
+			if self == Self::Normal {
+				for normal in &mut data {
+					*normal = normal.normalize();
+				}
+			}
+
+			let bytes: Vec<_> = data.iter().flat_map(|&p| self.encode(p)).collect();
+			let file = folder.join(format!("{}.raw", files.len()));
+			fs::write(&file, bytes)?;
+			files.push(file);
+
+			if width == 1 {
+				break;
+			}
+
+			data = halve(&data, width);
+			width /= 2;
+		}
+
+		Ok(files)
+	}
+
+	fn write(self, dir: &Path, pixels: &[[u8; 3]]) -> Result<()> {
+		let tmp = tempfile::tempdir_in(dir)?;
+		let folder = tmp.path();
+		let files = self.mips(folder, pixels)?;
+		let basis = folder.join("basis.ktx2");
+		let target = dir.join(self.name());
+		let mut create = Command::new("ktx");
+		create.args([
+			"create",
+			"--raw",
+			"--width",
+			&self.width().to_string(),
+			"--height",
+			&stone::HEIGHT.to_string(),
+			"--levels",
+			&files.len().to_string(),
+			"--format",
+			if self == Self::Colour {
+				"R8G8B8A8_SRGB"
+			} else {
+				"R8G8B8A8_UNORM"
+			},
+			"--encode",
+			"uastc",
+			"--threads",
+			"1",
+			"--uastc-quality",
+			"1",
+		]);
+
+		if self == Self::Normal {
+			create.arg("--normal-mode");
+		}
+
+		run(create.args(files).arg(&basis))?;
+		let codec = if self == Self::Normal { "bc5" } else { "bc7" };
+		run(Command::new("ktx")
+			.args(["transcode", "--target", codec])
+			.arg(basis)
+			.arg(&target))?;
+		run(Command::new("ktx").arg("validate").arg(&target))?;
+		self.check(&Ktx2Image::parse(&fs::read(target)?)?)
+	}
+
+	fn check(self, map: &Ktx2Image) -> Result<()> {
+		let format = match self {
+			Self::Colour => Ktx2Format::Bc7RgbaUnormSrgb,
+			Self::Normal => Ktx2Format::Bc5RgUnorm,
+			Self::Visibility => Ktx2Format::Bc7RgbaUnorm,
+		};
+
+		ensure!(
+			map.format == format
+				&& map.width as usize == self.width()
+				&& map.height as usize == stone::HEIGHT
+				&& map.levels.len() == self.width().ilog2() as usize + 1,
+			"invalid mip chain for {}",
+			self.name()
+		);
+		Ok(())
+	}
+}
+
+fn run(cmd: &mut Command) -> Result<()> {
+	let status = cmd.status().context("run ktx from KTX-Software 4.4.2")?;
+	ensure!(status.success(), "ktx failed with {status}");
+	Ok(())
+}
+
+// The final 2 by 1 level has no second row, so reuse the first.
+fn halve(data: &[Vec3], width: usize) -> Vec<Vec3> {
+	let mut out = Vec::with_capacity(data.len() / 2);
+
+	for rows in data.chunks(width * 2) {
+		let first = &rows[..width];
+		let second = rows
+			.get(width..)
+			.filter(|row| !row.is_empty())
+			.unwrap_or(first);
+
+		for x in (0..width).step_by(2) {
+			out.push(((first[x] + second[x]) + (first[x + 1] + second[x + 1])) * 0.25);
+		}
+	}
+
+	out
+}
+
+pub fn write(dir: &Path, seed: u32) -> Result<()> {
+	let [colour, normal] = stone::maps(seed);
+	let ramp: Vec<_> = (0..stone::HEIGHT * RAMP_WIDTH)
+		.map(|i| [i as u8; 3])
+		.collect();
+	Map::Colour.write(dir, &colour)?;
+	Map::Normal.write(dir, &normal)?;
+	Map::Visibility.write(dir, &ramp)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn checker_averages_in_linear_light() {
+		let grey = halve(&[Vec3::ZERO, Vec3::ONE, Vec3::ONE, Vec3::ZERO], 2);
+		assert_eq!(Map::Colour.encode(grey[0]), [188, 188, 188, 255]);
+	}
+}
