@@ -86,7 +86,7 @@ Where each suite runs:
 None of them reaches a real push service. On an Apple silicon Mac, `setup/scripts/notifications_apple_check.sh` goes further:
 
 - It runs the Swift tests, then makes an iOS simulator and a generated app with push on.
-- It pushes to the app while it is open, in the background, and closed, and taps each notification in Notification Center. The app must say which push it was and where the tap goes, and that a tap on the closed app started it. The pushes come from a real service in `crates/leptoskit_notifications/examples/send_apple_push.rs`; only the last step, `simctl push`, replaces Apple.
+- It pushes to the app while it is open, in the background, and closed, and taps each notification's banner. The app must say which push it was and where the tap goes, and that a tap on the closed app started it. The pushes come from a real service in `crates/leptoskit_notifications/examples/send_apple_push.rs`; only the last step, `simctl push`, replaces Apple.
 - `real-push <bundle id>` prints the simulator's own device token, closes the app, and waits for one push through Apple's sandbox. The Apple key can stay on another Mac: `sender <file>` builds the program that sends the push there, reading the key and its ids from files and printing Apple's status and `apns-id`. With the files on the same Mac the script sends it itself. The top of the script has the details.
 
 The runner is `crates/leptoskit_cli/examples/notifications_ios.rs`, and its app and UI test are in `crates/leptoskit_cli/fixtures/notifications_ios`. It isn't in CI yet. A real push to an Android phone is still checked by hand.

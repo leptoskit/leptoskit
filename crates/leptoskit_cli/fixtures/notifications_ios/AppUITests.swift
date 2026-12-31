@@ -1,9 +1,9 @@
 import Foundation
 import XCTest
 
-/// Taps notifications the way a person does, in the simulator's Notification
-/// Center, and reads what the app says it received. Each push is sent by the
-/// runner, `examples/notifications_ios.rs`, when this test asks for it.
+/// Taps notifications the way a person does, on their banners, and reads what
+/// the app says it received. Each push is sent by the runner,
+/// `examples/notifications_ios.rs`, when this test asks for it.
 @MainActor
 final class AppUITests: XCTestCase {
     private let app = XCUIApplication()
@@ -87,29 +87,14 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
     }
 
-    /// Finds the notification in Notification Center and taps it there. Its
-    /// banner leaves after a few seconds, so tapping that would be a race; the
-    /// banner only shortens the wait for it to arrive.
+    /// Taps the notification's banner, which stays for about six seconds. In
+    /// Notification Center a tap can open a stack, or only offer to open the
+    /// app.
     private func tapNotification(_ title: String, arrivesWithin seconds: TimeInterval = 15) throws {
         let banner = notification(title)
-
-        if banner.waitForExistence(timeout: seconds) {
-            try send("seen/arrived")
-            _ = banner.waitForNonExistence(timeout: 15)
-        }
-
-        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0))
-        let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.8))
-        top.press(forDuration: 0.1, thenDragTo: bottom)
-
-        let listed = notification(title)
-
-        // Ones that already showed as a banner can be further up the history.
-        if !listed.waitForExistence(timeout: 5) { springboard.swipeUp() }
-
-        XCTAssertTrue(listed.waitForExistence(timeout: 5), "\(title) is in Notification Center")
-        try send("seen/listed")
-        listed.tap()
+        XCTAssertTrue(banner.waitForExistence(timeout: seconds), "\(title) arrives")
+        try send("seen/arrived")
+        banner.tap()
     }
 
     /// A notification's own element, whose label is its app, age, and text.

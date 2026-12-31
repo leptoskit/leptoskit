@@ -79,6 +79,12 @@ build_sender() {
 	cargo build --locked --package leptoskit_notifications --features service --example send_apple_push
 }
 
+# A new directory for the app, the logs, and the test results. macOS's `mktemp`
+# ignores `TMPDIR` unless the path names it.
+new_output() {
+	echo "$(mktemp -d "${TMPDIR:-/tmp}/notifications-check.XXXXXX")/notifications"
+}
+
 # Runs the app on a simulator, with its output in $1 and any further options.
 on_a_simulator() {
 	local output="$1"
@@ -101,7 +107,7 @@ can_send() {
 
 real_push() {
 	local topic="$1" output runner
-	output="$(mktemp -d)/notifications"
+	output="$(new_output)"
 	build_simulator_check
 
 	if ! can_send; then
@@ -162,14 +168,14 @@ case "$part" in
 swift) swift_tests ;;
 simulator)
 	build_simulator_check
-	on_a_simulator "$(mktemp -d)/notifications"
+	on_a_simulator "$(new_output)"
 	;;
 real-push) real_push "$argument" ;;
 sender) sender ;;
 all)
 	swift_tests
 	build_simulator_check
-	on_a_simulator "$(mktemp -d)/notifications"
+	on_a_simulator "$(new_output)"
 
 	if can_send && [ -n "${APNS_TOPIC:-}" ]; then
 		real_push "$APNS_TOPIC"

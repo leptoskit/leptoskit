@@ -1281,13 +1281,13 @@ async fn the_badge_is_set_before_the_push_settles() {
 	install_fakes();
 	install_script();
 	eval(
-		r#"
+		r"
 		navigator.setAppBadge = (count) =>
 			new Promise((resolve) => setTimeout(() => {
 				window.__lknBadges.push(count);
 				resolve();
 			}, 20));
-	"#,
+	",
 	);
 
 	let id = notification_id();
@@ -1351,9 +1351,9 @@ async fn the_page_receiver_takes_a_tap_from_the_worker_and_answers_it() {
 	.await;
 	wait_for_handlers().await;
 
-	let received = receiver.next().await.expect("the tap is delivered");
-	let lkn::Received::Opened(opened) = received else {
-		panic!("a tap, not {received:?}");
+	let delivered = receiver.next().await.expect("the tap is delivered");
+	let lkn::Received::Opened(opened) = delivered else {
+		panic!("a tap, not {delivered:?}");
 	};
 	assert_eq!(opened.notification, Some(id.parse().expect("a uuid")));
 	assert_eq!(opened.link.as_deref(), Some("/invoice/42"));
@@ -1370,9 +1370,9 @@ async fn the_page_receiver_takes_a_tap_from_the_worker_and_answers_it() {
 	// A push that shows while the page is open arrives the same way.
 	let envelope = format!(r#"{{"title":"Paid","lkn":"{id}","lk":{{"invoice":43}}}}"#);
 	deliver(&envelope, Some(envelope.len() as u32)).await;
-	let received = receiver.next().await.expect("the arrival is delivered");
-	let lkn::Received::Shown(arrived) = received else {
-		panic!("an arrival, not {received:?}");
+	let delivered = receiver.next().await.expect("the arrival is delivered");
+	let lkn::Received::Shown(arrived) = delivered else {
+		panic!("an arrival, not {delivered:?}");
 	};
 	assert_eq!(arrived.notification, Some(id.parse().expect("a uuid")));
 	assert_eq!(
@@ -1410,9 +1410,9 @@ async fn a_page_opened_by_a_click_reads_the_tap_from_its_address() {
 	));
 
 	let mut receiver = lkn::Receiver::new();
-	let received = receiver.pending().await.expect("the launch tap");
-	let [lkn::Received::Opened(opened)] = received.as_slice() else {
-		panic!("one tap, not {received:?}");
+	let delivered = receiver.pending().await.expect("the launch tap");
+	let [lkn::Received::Opened(opened)] = delivered.as_slice() else {
+		panic!("one tap, not {delivered:?}");
 	};
 	assert!(opened.launched, "the tap is the one that opened the page");
 	assert_eq!(opened.notification, Some(id.parse().expect("a uuid")));
@@ -1715,14 +1715,19 @@ fn requests() -> serde_json::Value {
 		.expect("the recorder holds JSON")
 }
 
-/// The recorded requests to one route.
+/// The recorded requests to one route. A query's arguments follow it.
 fn requests_to(route: &str) -> Vec<serde_json::Value> {
-	let suffix = format!("{SERVICE_PREFIX}/{route}");
+	let path = format!("{SERVICE_PREFIX}/{route}");
 	requests()
 		.as_array()
 		.expect("an array")
 		.iter()
-		.filter(|request| request["url"].as_str() == Some(suffix.as_str()))
+		.filter(|request| {
+			request["url"]
+				.as_str()
+				.and_then(|url| url.split('?').next())
+				== Some(path.as_str())
+		})
 		.cloned()
 		.collect()
 }
@@ -1731,6 +1736,14 @@ fn requests_to(route: &str) -> Vec<serde_json::Value> {
 fn answer_revoke(status: u16, body: &str) {
 	eval(&format!(
 		r#"window.__lknRouteAnswers["{SERVICE_PREFIX}/revoke_push_endpoint"] = async () =>
+		new Response({body:?}, {{ status: {status} }});"#,
+	));
+}
+
+/// Scripts the service's answer to the request for its Web Push key.
+fn answer_web_push_key(status: u16, body: &str) {
+	eval(&format!(
+		r#"window.__lknRouteAnswers["{SERVICE_PREFIX}/web_push_key"] = async () =>
 		new Response({body:?}, {{ status: {status} }});"#,
 	));
 }
@@ -1814,6 +1827,70 @@ async fn enrollment_rides_a_real_worker_and_reaches_the_service_over_rpc() {
 		"1"
 	);
 	assert!(registration.active().expect("readable").is_some());
+
+	remove_boundaries().await;
+}
+
+/// The browser asks the service for its public key as the signed-in
+/// person, and the subscription is made for the key it was given.
+#[wasm_bindgen_test]
+async fn enrollment_uses_the_key_the_service_answers() {
+	install_boundaries().await;
+	let _registration = register_fixture(FIXTURE_SCRIPT).await;
+	answer_web_push_key(200, &serde_json::json!(vapid_key()).to_string());
+
+	let mut options = lkn::EnrollOptions::from_service()
+		.await
+		.expect("the service answers its key");
+	assert_eq!(options, lkn::EnrollOptions::new(vapid_key()));
+
+	let asked = requests_to("web_push_key");
+	assert_eq!(asked.len(), 1, "one call for one key: {asked:?}");
+	assert_eq!(asked[0]["authorization"], "Bearer lkn-test-token");
+	assert!(
+		requests_to("register_push_endpoint").is_empty(),
+		"asking for the key enrolls nothing"
+	);
+
+	options.worker_scope = Some(FIXTURE_SCOPE.to_owned());
+	let first = lkn::enroll(&options).await.expect("the browser enrolls");
+	// The browser holds a subscription for that key now, so this reuses it.
+	// One made for any other key answers `KeyMismatch`.
+	let second = lkn::enroll(&options).await.expect("the replay enrolls");
+	assert_eq!(first, second);
+	assert_eq!(
+		eval_string(&format!(
+			"String(window.__lknSubscribesAt({}))",
+			serde_json::to_string(&at(FIXTURE_SCOPE)).expect("a scope literal")
+		)),
+		"1"
+	);
+
+	remove_boundaries().await;
+}
+
+/// A service with no Web Push set up and one that can't be asked are
+/// different answers: the app hides the switch for the first, and tries
+/// again later for the second.
+#[wasm_bindgen_test]
+async fn a_service_without_web_push_is_not_a_failed_call() {
+	install_boundaries().await;
+
+	answer_web_push_key(200, "null");
+	let error = lkn::EnrollOptions::from_service()
+		.await
+		.expect_err("there is no key");
+	assert!(
+		matches!(error, lkn::EnrollError::Unavailable(_)),
+		"{error:?}"
+	);
+
+	answer_web_push_key(503, "ServerError|try again");
+	let error = lkn::EnrollOptions::from_service()
+		.await
+		.expect_err("the service can't answer");
+	assert!(matches!(error, lkn::EnrollError::Enroll(_)), "{error:?}");
+	assert!(requests_to("register_push_endpoint").is_empty());
 
 	remove_boundaries().await;
 }
@@ -2005,8 +2082,10 @@ async fn enrollment_waits_for_the_selected_workers_activation() {
 /// A worker whose install fails errors the enrollment in bounded time
 /// instead of hanging the gesture. The browser clears a registration
 /// whose only worker went redundant without activating — the service
-/// workers spec's answer to a failed install — so the enrollment sees
-/// no registration at that scope, and says so.
+/// workers spec's answer to a failed install — so an enrollment that looks
+/// after that sees no registration at that scope. One that looks while the
+/// install is still failing sees the worker go. Which comes first is the
+/// browser's, and each says so.
 #[wasm_bindgen_test]
 async fn a_worker_that_never_activates_errors_instead_of_hanging() {
 	install_boundaries().await;
@@ -2018,7 +2097,13 @@ async fn a_worker_that_never_activates_errors_instead_of_hanging() {
 	let error = lkn::enroll(&options).await.expect_err("the failed install");
 	let took = js_sys::Date::now() - started;
 
-	assert_eq!(error, lkn::EnrollError::NoWorker);
+	assert!(
+		matches!(
+			error,
+			lkn::EnrollError::NoWorker | lkn::EnrollError::Unavailable(_)
+		),
+		"{error:?}"
+	);
 	assert!(took < 10_000.0, "the failure is bounded: {took} ms");
 	assert_eq!(requests_to("register_push_endpoint").len(), 0);
 

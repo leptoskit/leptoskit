@@ -27,6 +27,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use clap::Parser;
+use leptoskit_config::default_package_id;
 
 const APP: &str = "notifications_check";
 const PLUGIN: &str = "leptoskit_plugin_notifications";
@@ -140,6 +141,20 @@ fn generate(cli: &Path, sdk: &Path, app: &Path, output: &Path, bundle_id: &str) 
 		Ok(())
 	})?;
 
+	// The generated plist spells out the id the app was generated with.
+	let info = app.join("ios/Info.plist");
+	let plist = fs::read_to_string(&info)?;
+	let generated = format!("<string>{}</string>", default_package_id(APP));
+	anyhow::ensure!(
+		plist.contains(&generated),
+		"{} does not name the generated bundle id",
+		info.display()
+	);
+	fs::write(
+		&info,
+		plist.replace(&generated, "<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>"),
+	)?;
+
 	let guest = app.join(format!("{APP}_app"));
 	edit_toml(&guest.join("Cargo.toml"), |manifest| {
 		let dependencies = table(manifest, "dependencies")?;
@@ -238,10 +253,14 @@ async fn push_with_simctl(
 	UrlPath(check): UrlPath<String>,
 ) -> (StatusCode, String) {
 	let sent = tokio::task::block_in_place(|| {
+		// `simctl push` succeeds for an app that isn't there.
+		simctl(&["get_app_container", &run.udid, &run.bundle_id])?;
+
 		Command::new(&run.sender)
 			.args(["simctl", "--simulator", &run.udid])
 			.args(["--bundle-id", &run.bundle_id, "--check", &check])
 			.output()
+			.context("run the sender")
 	});
 
 	match sent {
@@ -250,7 +269,7 @@ async fn push_with_simctl(
 			StatusCode::BAD_GATEWAY,
 			String::from_utf8_lossy(&sent.stderr).into_owned(),
 		),
-		Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+		Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")),
 	}
 }
 
