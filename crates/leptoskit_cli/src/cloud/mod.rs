@@ -424,6 +424,12 @@ pub enum OrgCommand {
 /// Project operations.
 #[derive(Debug, Subcommand)]
 pub enum ProjectCommand {
+	/// Applies [cloud.analytics] and [cloud.crashes] from leptoskit.toml.
+	Collection {
+		/// Confirm starting collection by naming the project slug.
+		#[arg(long)]
+		confirm: Option<String>,
+	},
 	/// Lists the selected organization's projects.
 	List,
 	/// Creates a project with a production environment.
@@ -1305,6 +1311,9 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 				ProjectCommand::Access | ProjectCommand::Grant { .. } | ProjectCommand::Revoke { .. },
 		} => Requirement::Project(Permission::ManageProjectAccess),
 		CloudCommand::Project {
+			command: ProjectCommand::Collection { .. },
+		} => Requirement::Project(Permission::ManageCollection),
+		CloudCommand::Project {
 			command: ProjectCommand::Transfer { .. },
 		} => Requirement::Project(Permission::TransferProject),
 
@@ -1591,6 +1600,24 @@ fn project(command: &ProjectCommand, args: &CloudArgs, context: &Context) -> Res
 	let client = &context.client;
 
 	match command {
+		ProjectCommand::Collection { confirm } => {
+			let change = collection_change(&context.config)?;
+			let project = context.project(args)?;
+			let detail = client.project(projects::Project {
+				organization: organization.clone(),
+				slug: project.clone(),
+			})?;
+			value(
+				client.set_project_collection(projects::SetProjectCollection {
+					organization,
+					project,
+					project_id: detail.project.id,
+					revision: detail.collection.revision,
+					change,
+					confirm: confirm.clone(),
+				})?,
+			)
+		}
 		ProjectCommand::List => value(client.projects(projects::Projects { organization })?),
 		ProjectCommand::Create { name, region } => {
 			value(client.create_project(projects::CreateProject {
@@ -1979,4 +2006,21 @@ fn human(value: &Value) -> String {
 		Value::String(value) => printable(value),
 		other => printable(&other.to_string()),
 	}
+}
+
+fn collection_change(
+	config: &leptoskit_config::cloud::CloudConfig,
+) -> Result<projects::CollectionChange> {
+	let analytics = config.analytics.unwrap_or_default();
+	let change = projects::CollectionChange {
+		analytics: analytics.enabled,
+		crashes: config.crashes.and_then(|crashes| crashes.enabled),
+		retention_days: analytics.retention_days.map(std::num::NonZeroU16::get),
+	};
+
+	if change == projects::CollectionChange::default() {
+		anyhow::bail!("set [cloud.analytics] or [cloud.crashes] in leptoskit.toml first");
+	}
+
+	Ok(change)
 }

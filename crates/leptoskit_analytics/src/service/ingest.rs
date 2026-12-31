@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::sync::Weak;
 use std::time::Duration;
 
 use leptoskit_db::Connection as _;
@@ -36,6 +37,7 @@ use super::crash_store;
 use super::groups;
 use super::limits::Limiter;
 use super::limits::Rate;
+use super::managed;
 use super::persons;
 use super::sessions;
 use super::tail::Tail;
@@ -138,6 +140,7 @@ impl std::fmt::Display for IngestError {
 impl std::error::Error for IngestError {}
 
 struct Submission {
+	admission: Option<managed::Admission>,
 	rows: Vec<Row>,
 	contexts: Vec<ContextRow>,
 	warnings: Vec<Warning>,
@@ -167,23 +170,58 @@ pub struct Ingest {
 	tail: Arc<Tail>,
 }
 
+/// The hourly task must not keep an ingest queue or its caches alive.
+pub(super) struct ManagedCaches {
+	tail: Weak<Tail>,
+	pub(super) limiter: Weak<Limiter>,
+}
+
+impl ManagedCaches {
+	/// Expire local buckets before any fallible policy or database work.
+	pub(super) fn tick(&self, now: std::time::Instant) -> Option<Arc<Tail>> {
+		let tail = self.tail.upgrade()?;
+		if let Some(limiter) = self.limiter.upgrade() {
+			limiter.expire_idle(now);
+		}
+		Some(tail)
+	}
+}
+
 /// The unit the byte limit counts in, so it fits a semaphore's permits.
 const BYTE_UNIT: usize = 1024;
 
 impl Ingest {
 	/// Starts the batch writer on `db`, on the current Tokio runtime.
 	pub fn start(db: Db, config: IngestConfig) -> Self {
+		Self::start_writer(db, config, false)
+	}
+
+	pub(super) fn start_writer(db: Db, mut config: IngestConfig, managed: bool) -> Self {
+		if managed {
+			config.person_profiles = persons::PersonProfiles::Never;
+		}
+
 		let (queue, receiver) = mpsc::unbounded_channel();
 		let tail = Arc::new(Tail::new());
-		tokio::spawn(write_batches(db, receiver, config, Arc::clone(&tail)));
+		tokio::spawn(write_batches(
+			db,
+			receiver,
+			config,
+			Arc::clone(&tail),
+			managed,
+		));
 		Self {
 			queue,
 			rows: Arc::new(Semaphore::new(config.queue_rows)),
 			bytes: Arc::new(Semaphore::new(config.queue_bytes.div_ceil(BYTE_UNIT))),
 			config,
-			limiter: config
-				.per_distinct_id
-				.map(|rate| Arc::new(Limiter::new(rate))),
+			limiter: config.per_distinct_id.map(|rate| {
+				Arc::new(if managed {
+					Limiter::managed(rate)
+				} else {
+					Limiter::new(rate)
+				})
+			}),
 			tail,
 		}
 	}
@@ -192,6 +230,13 @@ impl Ingest {
 	#[must_use]
 	pub fn tail(&self) -> Arc<Tail> {
 		Arc::clone(&self.tail)
+	}
+
+	pub(super) fn managed_caches(&self) -> ManagedCaches {
+		ManagedCaches {
+			tail: Arc::downgrade(&self.tail),
+			limiter: self.limiter.as_ref().map_or_else(Weak::new, Arc::downgrade),
+		}
 	}
 
 	/// Queues `accepted` and waits until it's written. Refused entries and
@@ -203,8 +248,18 @@ impl Ingest {
 	/// others when the write fails.
 	pub async fn submit(
 		&self,
+		accepted: Accepted,
+		received_at: Timestamp,
+	) -> Result<Committed, IngestError> {
+		self.submit_with(accepted, received_at, None).await
+	}
+
+	/// Managed submissions carry the original admission through queueing and batching.
+	pub(super) async fn submit_with(
+		&self,
 		mut accepted: Accepted,
 		received_at: Timestamp,
+		admission: Option<&managed::Admission>,
 	) -> Result<Committed, IngestError> {
 		let mut warnings = Vec::new();
 		let rate_limited = self.limiter.as_ref().map_or(0, |limiter| {
@@ -263,6 +318,7 @@ impl Ingest {
 		let queued = accepted.rows.len() as u32;
 		self.queue
 			.send(Submission {
+				admission: admission.cloned(),
 				rows: accepted.rows,
 				contexts: accepted.contexts,
 				warnings,
@@ -295,35 +351,56 @@ impl Ingest {
 	}
 }
 
+/// Keep adjacent generations in separate transactions. A refused batch
+/// must not discard a fresh request admitted after reactivation.
+async fn next_batch(
+	receiver: &mut mpsc::UnboundedReceiver<Submission>,
+	config: &IngestConfig,
+	carry: &mut Option<Submission>,
+) -> Option<Vec<Submission>> {
+	let first = match carry.take() {
+		Some(first) => first,
+		None => receiver.recv().await?,
+	};
+
+	let policy = first.admission.as_ref().map(|a| a.policy);
+	let mut rows = first.rows.len();
+	let mut submissions = vec![first];
+	let deadline = Instant::now() + config.batch_wait;
+
+	while rows < config.batch_rows
+		&& let Ok(Some(submission)) = tokio::time::timeout_at(deadline, receiver.recv()).await
+	{
+		if submission.admission.as_ref().map(|a| a.policy) != policy {
+			*carry = Some(submission);
+			break;
+		}
+
+		rows += submission.rows.len();
+		submissions.push(submission);
+	}
+
+	Some(submissions)
+}
+
 async fn write_batches(
 	db: Db,
 	mut receiver: mpsc::UnboundedReceiver<Submission>,
 	config: IngestConfig,
 	tail: Arc<Tail>,
+	managed: bool,
 ) {
 	// The last `ingest_ticks` bump: the writer is one task per process, so
 	// its own memory is the clock the refresh window needs.
 	let mut last_tick: Option<Timestamp> = None;
 
-	while let Some(first) = receiver.recv().await {
-		let mut rows = first.rows.len();
-		let mut submissions = vec![first];
-		let deadline = Instant::now() + config.batch_wait;
+	let mut carry = None;
 
-		while rows < config.batch_rows {
-			match tokio::time::timeout_at(deadline, receiver.recv()).await {
-				Ok(Some(submission)) => {
-					rows += submission.rows.len();
-					submissions.push(submission);
-				}
-				Ok(None) | Err(_) => break,
-			}
-		}
-
-		match write(&db, &submissions, &config).await {
-			Ok((stored, inserted)) => {
-				tail.append(&inserted);
+	while let Some(mut submissions) = next_batch(&mut receiver, &config, &mut carry).await {
+		match write(&db, &mut submissions, &config, managed, &tail).await {
+			Ok(stored) => {
 				let stored_total: u32 = stored.iter().map(|committed| committed.stored).sum();
+
 				if stored_total > 0 {
 					let now = leptoskit_db::now();
 					let due = last_tick.is_none_or(|last| {
@@ -332,10 +409,17 @@ async fn write_batches(
 					});
 
 					if due {
-						bump_tick(&db, now, i64::from(stored_total)).await;
+						bump_tick(
+							&db,
+							now,
+							i64::from(stored_total),
+							submissions[0].admission.as_ref(),
+						)
+						.await;
 						last_tick = Some(now);
 					}
 				}
+
 				for (submission, committed) in submissions.into_iter().zip(stored) {
 					let _ = submission.done.send(Ok(committed));
 				}
@@ -354,7 +438,7 @@ async fn write_batches(
 /// layer re-runs the insight queries that read it (§10). A failed bump
 /// costs the next batch's watchers one window, nothing more, so it's
 /// logged and dropped rather than fail the commit that already happened.
-async fn bump_tick(db: &Db, at: Timestamp, events: i64) {
+async fn bump_tick(db: &Db, at: Timestamp, events: i64, admission: Option<&managed::Admission>) {
 	let dialect = db.dialect();
 
 	let statement = match dialect {
@@ -372,7 +456,16 @@ async fn bump_tick(db: &Db, at: Timestamp, events: i64) {
 		),
 	};
 
-	let result = db.execute(statement).await;
+	let result = async {
+		if admission.is_some() {
+			let tx = db.begin().await?;
+			tx.execute(statement).await?;
+			managed::commit(tx, admission).await
+		} else {
+			db.execute(statement).await.map(|_| ())
+		}
+	}
+	.await;
 
 	if let Err(error) = result {
 		eprintln!("bumping ingest_ticks failed: {error}");
@@ -383,17 +476,46 @@ async fn bump_tick(db: &Db, at: Timestamp, events: i64) {
 /// Postgres's limits on bound values.
 pub(super) const ROWS_PER_STATEMENT: usize = 500;
 
-/// Writes every submission in one transaction, and answers what each came
-/// to, and the rows newly stored in arrival order — the ones the tail
-/// ring takes, beside what person and session processing applied to.
-#[allow(clippy::type_complexity, reason = "what one write came to")]
-async fn write<'a>(
+/// Preserve request order and one result per submission, even for a batch
+/// spanning a sweep. Use the first surviving receipt for shared metadata.
+fn discard_expired(submissions: &mut [Submission], cutoff: Timestamp) -> Timestamp {
+	let mut now = submissions[0].received_at;
+	for submission in submissions {
+		if submission.received_at <= cutoff {
+			submission.rows.clear();
+			submission.contexts.clear();
+			submission.warnings.clear();
+		} else if now <= cutoff {
+			now = submission.received_at;
+		}
+	}
+	now
+}
+
+/// Writes one batch and appends only the committed events to the tail.
+async fn write(
 	db: &Db,
-	submissions: &'a [Submission],
+	submissions: &mut [Submission],
 	config: &IngestConfig,
-) -> Result<(Vec<Committed>, Vec<&'a Row>), String> {
+	managed: bool,
+	tail: &Tail,
+) -> Result<Vec<Committed>, String> {
 	let dialect = db.dialect();
+	if managed && submissions[0].admission.is_none() {
+		return Err("missing collection admission".into());
+	}
+
 	let tx = db.begin().await.map_err(|error| error.to_string())?;
+	let now = if managed
+		&& let Some(cutoff) = managed::lock_retention(&tx, managed::RetentionLock::Writer)
+			.await
+			.map_err(|error| error.to_string())?
+	{
+		discard_expired(submissions, cutoff)
+	} else {
+		submissions[0].received_at
+	};
+	let admission = submissions[0].admission.as_ref();
 
 	let mut contexts: Vec<&ContextRow> = Vec::new();
 
@@ -405,8 +527,6 @@ async fn write<'a>(
 			contexts.push(context);
 		}
 	}
-	let now = submissions[0].received_at;
-
 	for chunk in contexts.chunks(ROWS_PER_STATEMENT) {
 		let mut statement = Insert::new(dialect, "contexts", &["id", "properties", "first_seen"]);
 
@@ -440,7 +560,11 @@ async fn write<'a>(
 		.cloned()
 		.collect();
 	warnings.extend(processed.warnings);
-	warnings.extend(groups::process(&tx, dialect, &inserted, now).await?);
+
+	if !managed {
+		warnings.extend(groups::process(&tx, dialect, &inserted, now).await?);
+	}
+
 	fill_person_ids(&tx, dialect, &inserted, &processed.person_ids).await?;
 	sessions::upsert(&tx, dialect, &inserted, &processed.person_ids, &context_map).await?;
 
@@ -508,8 +632,19 @@ async fn write<'a>(
 			.map_err(|error| error.to_string())?;
 	}
 
-	tx.commit().await.map_err(|error| error.to_string())?;
-	Ok((committed, inserted))
+	managed::commit(tx, admission)
+		.await
+		.map_err(|error| error.to_string())?;
+	// insert_events returns only new rows, in submission order. A
+	// retry contributes zero rows and cannot refresh a receipt.
+	let receipts = submissions
+		.iter()
+		.zip(&committed)
+		.flat_map(|(request, result)| {
+			std::iter::repeat_n(request.received_at, result.stored as usize)
+		});
+	tail.append_received(inserted.into_iter().zip(receipts));
+	Ok(committed)
 }
 
 /// Inserts every submission's events, and answers what each submission

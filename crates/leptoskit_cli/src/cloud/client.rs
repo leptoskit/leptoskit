@@ -548,6 +548,7 @@ operations! {
 	create_project: projects::CreateProject => projects::CreatedProject,
 	delete_project: projects::DeleteProject => (),
 	transfer_project: projects::TransferProject => projects::TransferredProject,
+	set_project_collection: projects::SetProjectCollection => projects::CollectionSettings,
 	project_access: project_access::ProjectAccess => project_access::ProjectPeople,
 	organization_access: project_access::OrganizationAccess => Vec<project_access::GivenAccess>,
 	set_project_access: project_access::SetProjectAccess => project_access::ProjectPerson,

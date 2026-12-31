@@ -1,6 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 901
+assertion_line: 909
 expression: desktop.tree()
 ---
 view text=None label=None value=None frame=(0.0,0.0,1280.0,2700.0) visible=true enabled=true
@@ -90,8 +90,8 @@ view text=None label=None value=None frame=(0.0,0.0,1280.0,2700.0) visible=true 
             text text=Some("Settings") label=None value=None frame=(51.0,485.5,168.0,17.1) visible=true enabled=true
     view text=None label=None value=None frame=(240.0,101.0,1.0,2599.0) visible=true enabled=true
     scroll_view text=None label=None value=None frame=(241.0,101.0,1039.0,2599.0) visible=true enabled=true
-      view text=None label=None value=None frame=(241.0,101.0,1039.0,2765.8) visible=true enabled=true
-        view text=None label=None value=None frame=(273.0,125.0,975.0,2717.8) visible=true enabled=true
+      view text=None label=None value=None frame=(241.0,101.0,1039.0,3201.3) visible=true enabled=true
+        view text=None label=None value=None frame=(273.0,125.0,975.0,3153.3) visible=true enabled=true
           view text=None label=None value=None frame=(273.0,125.0,975.0,124.0) visible=true enabled=true
             view text=None label=None value=None frame=(273.0,125.0,975.0,64.0) visible=true enabled=true
               text text=Some("Storefront") label=Some("Storefront: Settings") value=None frame=(273.0,125.0,975.0,37.5) visible=true enabled=true
@@ -135,259 +135,353 @@ view text=None label=None value=None frame=(0.0,0.0,1280.0,2700.0) visible=true 
                 view text=None label=None value=None frame=(294.0,294.0,1.0,24.0) visible=true enabled=true
                 view text=None label=None value=None frame=(294.0,318.0,1.0,0.0) visible=false enabled=true
                   text text=Some("") label=None value=None frame=(294.0,318.0,1.0,22.5) visible=true enabled=true
-          view text=None label=Some("People on Storefront") value=None frame=(273.0,495.4,975.0,608.7) visible=true enabled=true
+          view text=None label=Some("Crashes and analytics") value=None frame=(273.0,495.4,975.0,411.5) visible=true enabled=true
             view text=None label=None value=None frame=(294.0,516.4,933.0,72.4) visible=true enabled=true
-              text text=Some("People") label=None value=None frame=(294.0,516.4,933.0,23.4) visible=true enabled=true
-              text text=Some("Give someone a role on Storefront alone. It adds to what they are in Acme: the stronger of the two counts.") label=None value=None frame=(294.0,543.8,560.0,45.0) visible=true enabled=true
-            view text=None label=None value=None frame=(274.0,496.4,1.0,1.0) visible=true enabled=true
-              view text=None label=None value=None frame=(274.0,496.4,1.0,24.0) visible=true enabled=true
-              view text=None label=None value=None frame=(274.0,520.4,1.0,0.0) visible=false enabled=true
-                text text=Some("") label=None value=None frame=(274.0,520.4,1.0,22.5) visible=true enabled=true
-            view text=None label=Some("Roles on Storefront") value=None frame=(294.0,600.8,933.0,185.0) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,600.8,933.0,45.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,600.8,933.0,45.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,600.8,646.6,45.0) visible=true enabled=true
-                    text text=Some("cy@agency.example") label=None value=None frame=(294.0,600.8,646.6,22.5) visible=true enabled=true
-                    text text=Some("Contributor in Acme, so sees only the projects they're given") label=None value=None frame=(294.0,623.3,560.0,22.5) visible=true enabled=true
-                  text text=Some("Developer") label=None value=None frame=(952.6,612.0,77.1,22.5) visible=true enabled=true
-                  view text=None label=None value=None frame=(1041.7,601.3,185.3,44.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(1041.7,601.3,129.3,44.0) visible=true enabled=true
-                      pressable text=None label=Some("Change role: cy@agency.example") value=None frame=(1041.7,601.3,129.3,44.0) visible=true enabled=true
-                        text text=Some("Change role") label=None value=None frame=(1059.2,614.7,94.3,17.1) visible=true enabled=true
-                    view text=None label=None value=None frame=(1183.0,601.3,44.0,44.0) visible=true enabled=true
-                      pressable text=None label=Some("Take back the role of cy@agency.example") value=None frame=(1183.0,601.3,44.0,44.0) visible=true enabled=true
-                        vector text=None label=None value=None frame=(1196.0,614.3,18.0,18.0) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,657.8,933.0,1.0) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,670.8,933.0,45.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,670.8,933.0,45.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,670.8,680.9,45.0) visible=true enabled=true
-                    text text=Some("dee@example.com") label=None value=None frame=(294.0,670.8,680.9,22.5) visible=true enabled=true
-                    text text=Some("Viewer in Acme") label=None value=None frame=(294.0,693.3,560.0,22.5) visible=true enabled=true
-                  text text=Some("Admin") label=None value=None frame=(986.9,682.0,42.9,22.5) visible=true enabled=true
-                  view text=None label=None value=None frame=(1041.7,671.3,185.3,44.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(1041.7,671.3,129.3,44.0) visible=true enabled=true
-                      pressable text=None label=Some("Change role: dee@example.com") value=None frame=(1041.7,671.3,129.3,44.0) visible=true enabled=true
-                        text text=Some("Change role") label=None value=None frame=(1059.2,684.7,94.3,17.1) visible=true enabled=true
-                    view text=None label=None value=None frame=(1183.0,671.3,44.0,44.0) visible=true enabled=true
-                      pressable text=None label=Some("Take back the role of dee@example.com") value=None frame=(1183.0,671.3,44.0,44.0) visible=true enabled=true
-                        vector text=None label=None value=None frame=(1196.0,684.3,18.0,18.0) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,727.8,933.0,1.0) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,740.8,933.0,45.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,740.8,933.0,45.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,740.8,813.6,45.0) visible=true enabled=true
-                    text text=Some("eve@agency.example") label=None value=None frame=(294.0,740.8,813.6,22.5) visible=true enabled=true
-                    text text=Some("Invited to Acme as a contributor, until 30\u{a0}December\u{a0}2026") label=None value=None frame=(294.0,763.3,560.0,22.5) visible=true enabled=true
-                  text text=Some("Viewer") label=None value=None frame=(1119.6,752.0,51.4,22.5) visible=true enabled=true
-                  view text=None label=None value=None frame=(1183.0,741.3,44.0,44.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(1183.0,741.3,44.0,44.0) visible=true enabled=true
-                      pressable text=None label=Some("Revoke the invitation for eve@agency.example") value=None frame=(1183.0,741.3,44.0,44.0) visible=true enabled=true
-                        vector text=None label=None value=None frame=(1196.0,754.3,18.0,18.0) visible=true enabled=true
-            view text=None label=None value=None frame=(294.0,797.8,933.0,1.0) visible=true enabled=true
-            view text=None label=Some("Give someone a role") value=None frame=(294.0,810.8,933.0,272.2) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,810.8,933.0,72.6) visible=true enabled=true
-                text text=Some("Their email address") label=None value=None frame=(294.0,810.8,933.0,22.6) visible=true enabled=true
-                text_input text=None label=Some("Their email address") value=Some("") frame=(294.0,839.4,933.0,44.0) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,899.4,933.0,123.6) visible=true enabled=true
-                text text=Some("Role") label=None value=None frame=(294.0,899.4,933.0,22.6) visible=true enabled=true
-                view text=None label=Some("Role") value=None frame=(294.0,928.0,933.0,44.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,928.0,101.9,44.0) visible=true enabled=true
-                    pressable text=None label=Some("Admin") value=None frame=(294.0,928.0,101.9,44.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(311.5,942.0,16.0,16.0) visible=true enabled=true
-                        view text=None label=None value=None frame=(312.5,943.0,14.0,14.0) visible=true enabled=true
-                      text text=Some("Admin") label=None value=None frame=(335.5,941.5,42.9,17.1) visible=true enabled=true
-                  view text=None label=None value=None frame=(403.9,928.0,136.1,44.0) visible=true enabled=true
-                    pressable text=None label=Some("Developer") value=None frame=(403.9,928.0,136.1,44.0) visible=true enabled=true
-                      vector text=None label=None value=None frame=(421.4,942.0,16.0,16.0) visible=true enabled=true
-                      text text=Some("Developer") label=None value=None frame=(445.4,941.5,77.1,17.1) visible=true enabled=true
-                  view text=None label=None value=None frame=(548.0,928.0,110.4,44.0) visible=true enabled=true
-                    pressable text=None label=Some("Viewer") value=None frame=(548.0,928.0,110.4,44.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(565.5,942.0,16.0,16.0) visible=true enabled=true
-                        view text=None label=None value=None frame=(566.5,943.0,14.0,14.0) visible=true enabled=true
-                      text text=Some("Viewer") label=None value=None frame=(589.5,941.5,51.4,17.1) visible=true enabled=true
-                text text=Some("Ships it, and changes its environments, variables, secrets and domains.") label=None value=None frame=(294.0,978.0,560.0,45.0) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,810.8,1.0,1.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,810.8,1.0,24.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,834.8,1.0,0.0) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,834.8,0.0,22.5) visible=false enabled=true
-                    text text=Some("") label=None value=None frame=(294.0,834.8,0.0,22.5) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,834.8,0.0,0.0) visible=false enabled=true
-              view text=None label=None value=None frame=(294.0,1039.1,117.1,44.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,1039.1,113.1,44.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,1039.1,113.1,44.0) visible=true enabled=true
-                  pressable text=None label=Some("Give role") value=None frame=(294.0,1039.1,113.1,44.0) visible=true enabled=true
-                    text text=Some("Give role") label=None value=None frame=(312.0,1052.5,77.1,17.1) visible=true enabled=true
-          view text=None label=Some("Through Acme") value=None frame=(273.0,1128.1,975.0,306.3) visible=true enabled=true
-            view text=None label=None value=None frame=(294.0,1149.1,933.0,94.9) visible=true enabled=true
-              text text=Some("Through Acme") label=None value=None frame=(294.0,1149.1,933.0,23.4) visible=true enabled=true
-              text text=Some("What someone is in the organisation counts on every project: owners and admins are admins, developers are developers, and billing members and viewers are viewers.") label=None value=None frame=(294.0,1176.5,560.0,67.5) visible=true enabled=true
-            view text=None label=Some("Admins here") value=None frame=(294.0,1256.0,933.0,44.7) visible=true enabled=true
-              text text=Some("Admins here") label=None value=None frame=(294.0,1256.0,933.0,18.2) visible=true enabled=true
-              text text=Some("ana@example.com (you), owner") label=None value=None frame=(294.0,1278.2,560.0,22.5) visible=true enabled=true
-            view text=None label=Some("Viewers here") value=None frame=(294.0,1312.7,933.0,44.7) visible=true enabled=true
-              text text=Some("Viewers here") label=None value=None frame=(294.0,1312.7,933.0,18.2) visible=true enabled=true
-              text text=Some("bo@example.com, billing") label=None value=None frame=(294.0,1334.9,560.0,22.5) visible=true enabled=true
-            pressable text=None label=Some("Change their roles in Organisation settings") value=None frame=(294.0,1369.4,392.6,44.0) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,1381.3,392.6,20.1) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,1381.3,188.6,20.1) visible=true enabled=true
-                  text text=Some("Change their roles in ") label=None value=None frame=(294.0,1381.3,188.6,17.1) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,1399.4,188.6,2.0) visible=true enabled=true
-                view text=None label=None value=None frame=(486.6,1381.3,200.0,20.1) visible=true enabled=true
-                  view text=None label=None value=None frame=(486.6,1381.3,180.0,20.1) visible=true enabled=true
-                    text text=Some("Organisation\u{a0}settings") label=None value=None frame=(486.6,1381.3,180.0,17.1) visible=true enabled=true
-                    view text=None label=None value=None frame=(486.6,1399.4,180.0,2.0) visible=true enabled=true
-                  vector text=None label=None value=None frame=(670.6,1383.4,16.0,16.0) visible=true enabled=true
-          view text=None label=Some("Move to another organisation") value=None frame=(273.0,1458.4,975.0,581.3) visible=true enabled=true
-            view text=None label=None value=None frame=(294.0,1479.4,933.0,166.4) visible=true enabled=true
-              text text=Some("Move to another organisation") label=None value=None frame=(294.0,1479.4,933.0,23.4) visible=true enabled=true
-              text text=Some("Storefront moves with everything in it and keeps running at the same addresses: its environments, deployments, databases, variables, secrets and domains.") label=None value=None frame=(294.0,1506.8,560.0,67.5) visible=true enabled=true
-              text text=Some("The roles given on it alone are taken back, and API tokens bound to it are revoked: the other organisation's roles decide from then on. What it has used so far stays on Acme's bill.") label=None value=None frame=(294.0,1578.3,560.0,67.5) visible=true enabled=true
-            view text=None label=Some("Move Storefront") value=None frame=(294.0,1657.8,933.0,360.9) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,1657.8,933.0,72.6) visible=true enabled=true
-                text text=Some("Organisation") label=None value=None frame=(294.0,1657.8,933.0,22.6) visible=true enabled=true
-                view text=None label=Some("Organisation") value=None frame=(294.0,1686.4,933.0,44.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,1686.4,84.7,44.0) visible=true enabled=true
-                    pressable text=None label=Some("ana") value=None frame=(294.0,1686.4,84.7,44.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(311.5,1700.4,16.0,16.0) visible=true enabled=true
-                        view text=None label=None value=None frame=(312.5,1701.4,14.0,14.0) visible=true enabled=true
-                      text text=Some("ana") label=None value=None frame=(335.5,1699.8,25.7,17.1) visible=true enabled=true
-                  view text=None label=None value=None frame=(386.7,1686.4,93.3,44.0) visible=true enabled=true
-                    pressable text=None label=Some("Labs") value=None frame=(386.7,1686.4,93.3,44.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(404.2,1700.4,16.0,16.0) visible=true enabled=true
-                        view text=None label=None value=None frame=(405.2,1701.4,14.0,14.0) visible=true enabled=true
-                      text text=Some("Labs") label=None value=None frame=(428.2,1699.8,34.3,17.1) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,1746.4,933.0,123.6) visible=true enabled=true
-                text text=Some("Slug") label=None value=None frame=(294.0,1746.4,933.0,22.6) visible=true enabled=true
-                text_input text=None label=Some("Slug") value=Some("storefront") frame=(294.0,1775.0,933.0,44.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,1746.4,1.0,1.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,1746.4,1.0,24.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,1770.4,1.0,0.0) visible=false enabled=true
-                    text text=Some("") label=None value=None frame=(294.0,1770.4,1.0,22.5) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,1825.0,560.0,45.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,1825.0,8.6,22.5) visible=true enabled=true
-                    text text=Some("3") label=None value=None frame=(294.0,1825.0,8.6,22.5) visible=true enabled=true
-                  text text=Some(" to ") label=None value=None frame=(306.6,1825.0,21.1,22.5) visible=true enabled=true
-                  view text=None label=None value=None frame=(335.7,1825.0,17.1,22.5) visible=true enabled=true
-                    text text=Some("40") label=None value=None frame=(335.7,1825.0,17.1,22.5) visible=true enabled=true
-                  text text=Some(" lower-case letters, digits and hyphens; its address is then ") label=None value=None frame=(294.0,1825.0,525.7,45.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(336.3,1847.5,222.6,22.5) visible=true enabled=true
-                    text text=Some("/<organisation>/storefront.") label=None value=None frame=(336.3,1847.5,222.6,22.5) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,1886.0,933.0,72.6) visible=true enabled=true
-                text text=Some("Type storefront to confirm") label=None value=None frame=(294.0,1886.0,933.0,22.6) visible=true enabled=true
-                text_input text=None label=Some("Type storefront to confirm") value=Some("") frame=(294.0,1914.6,933.0,44.0) visible=true enabled=true
-              view text=None label=None value=None frame=(294.0,1657.8,1.0,1.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,1657.8,1.0,24.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,1681.8,1.0,0.0) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,1681.8,0.0,22.5) visible=false enabled=true
-                    text text=Some("") label=None value=None frame=(294.0,1681.8,0.0,22.5) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,1681.8,0.0,0.0) visible=false enabled=true
-              view text=None label=None value=None frame=(294.0,1974.6,933.0,44.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,1974.6,137.9,44.0) visible=true enabled=true
-                  pressable text=None label=Some("Move project") value=None frame=(294.0,1974.6,137.9,44.0) visible=true enabled=true
-                    text text=Some("Move project") label=None value=None frame=(311.5,1988.1,102.9,17.1) visible=true enabled=true
-          view text=None label=Some("From your terminal") value=None frame=(273.0,2063.6,975.0,779.2) visible=true enabled=true
-            view text=None label=None value=None frame=(294.0,2084.6,933.0,72.4) visible=true enabled=true
-              text text=Some("From your terminal") label=None value=None frame=(294.0,2084.6,933.0,23.4) visible=true enabled=true
-              text text=Some("These work from any folder. An API token can't run them: they need\u{a0}you.") label=None value=None frame=(294.0,2112.0,560.0,45.0) visible=true enabled=true
-            view text=None label=None value=None frame=(273.0,2063.6,0.0,0.0) visible=false enabled=true
-              pressable text=None label=Some("All 5 commands") value=None frame=(273.0,2063.6,0.0,0.0) visible=false enabled=true
-                view text=None label=None value=None frame=(273.0,2063.6,0.0,0.0) visible=false enabled=true
-                  text text=Some("All 5 commands") label=None value=None frame=(273.0,2063.6,0.0,0.0) visible=false enabled=true
-                  view text=None label=None value=None frame=(273.0,2063.6,0.0,0.0) visible=false enabled=true
-                vector text=None label=None value=None frame=(273.0,2063.6,0.0,0.0) visible=false enabled=true
-            view text=None label=None value=None frame=(294.0,2169.0,933.0,652.8) visible=true enabled=true
-              view text=None label=Some("Commands") value=None frame=(294.0,2177.0,933.0,576.8) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,2177.0,933.0,79.6) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,2177.0,933.0,18.2) visible=true enabled=true
-                    text text=Some("See who can see the project, and\u{a0}why") label=None value=None frame=(294.0,2177.0,560.0,18.2) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,2203.2,933.0,53.4) visible=true enabled=true
-                    view text=None label=None value=None frame=(294.0,2203.2,933.0,53.4) visible=true enabled=true
-                      view text=None label=None value=None frame=(294.0,2203.2,933.0,33.4) visible=true enabled=true
-                        view text=None label=None value=None frame=(306.0,2209.2,821.0,21.4) visible=true enabled=true
-                          text text=Some("$") label=None value=None frame=(306.0,2209.2,7.4,21.4) visible=true enabled=true
-                          view text=None label=None value=None frame=(321.4,2209.2,793.6,21.4) visible=true enabled=true
-                            text text=Some("lk cloud project access --org acme --project storefront --url https://cloud.example.test") label=None value=None frame=(321.4,2209.2,688.0,21.4) visible=true enabled=true
-                        pressable text=None label=Some("Copy lk cloud project access") value=None frame=(1135.0,2197.2,92.0,44.0) visible=true enabled=true
-                          view text=None label=None value=None frame=(1147.0,2208.3,68.0,21.9) visible=true enabled=true
-                            text text=Some("Copy") label=None value=None frame=(1166.1,2211.8,29.7,14.9) visible=true enabled=true
-                      view text=None label=None value=None frame=(294.0,2240.7,933.0,16.0) visible=true enabled=true
-                        text text=Some("") label=None value=None frame=(294.0,2240.7,933.0,16.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,2280.7,933.0,101.1) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,2280.7,933.0,18.2) visible=true enabled=true
-                    text text=Some("Give someone a role, or change the one they\u{a0}have") label=None value=None frame=(294.0,2280.7,560.0,18.2) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,2306.9,933.0,74.9) visible=true enabled=true
-                    view text=None label=None value=None frame=(294.0,2306.9,933.0,74.9) visible=true enabled=true
-                      view text=None label=None value=None frame=(294.0,2306.9,933.0,54.9) visible=true enabled=true
-                        view text=None label=None value=None frame=(306.0,2312.9,821.0,42.9) visible=true enabled=true
-                          text text=Some("$") label=None value=None frame=(306.0,2312.9,7.4,21.4) visible=true enabled=true
-                          view text=None label=None value=None frame=(321.4,2312.9,793.6,42.9) visible=true enabled=true
-                            text text=Some("lk cloud project grant <email> --role developer --org acme --project storefront --url https://cloud.example.test") label=None value=None frame=(321.4,2312.9,621.2,42.8) visible=true enabled=true
-                        pressable text=None label=Some("Copy lk cloud project grant") value=None frame=(1135.0,2300.9,92.0,44.0) visible=true enabled=true
-                          view text=None label=None value=None frame=(1147.0,2311.9,68.0,21.9) visible=true enabled=true
-                            text text=Some("Copy") label=None value=None frame=(1166.1,2315.4,29.7,14.9) visible=true enabled=true
-                      view text=None label=None value=None frame=(294.0,2365.8,933.0,16.0) visible=true enabled=true
-                        text text=Some("") label=None value=None frame=(294.0,2365.8,933.0,16.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,2405.8,933.0,79.6) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,2405.8,933.0,18.2) visible=true enabled=true
-                    text text=Some("Take their role\u{a0}back") label=None value=None frame=(294.0,2405.8,560.0,18.2) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,2432.0,933.0,53.4) visible=true enabled=true
-                    view text=None label=None value=None frame=(294.0,2432.0,933.0,53.4) visible=true enabled=true
-                      view text=None label=None value=None frame=(294.0,2432.0,933.0,33.4) visible=true enabled=true
-                        view text=None label=None value=None frame=(306.0,2438.0,821.0,21.4) visible=true enabled=true
-                          text text=Some("$") label=None value=None frame=(306.0,2438.0,7.4,21.4) visible=true enabled=true
-                          view text=None label=None value=None frame=(321.4,2438.0,793.6,21.4) visible=true enabled=true
-                            text text=Some("lk cloud project revoke <email> --org acme --project storefront --url https://cloud.example.test") label=None value=None frame=(321.4,2438.0,756.0,21.4) visible=true enabled=true
-                        pressable text=None label=Some("Copy lk cloud project revoke") value=None frame=(1135.0,2426.0,92.0,44.0) visible=true enabled=true
-                          view text=None label=None value=None frame=(1147.0,2437.0,68.0,21.9) visible=true enabled=true
-                            text text=Some("Copy") label=None value=None frame=(1166.1,2440.5,29.7,14.9) visible=true enabled=true
-                      view text=None label=None value=None frame=(294.0,2469.4,933.0,16.0) visible=true enabled=true
-                        text text=Some("") label=None value=None frame=(294.0,2469.4,933.0,16.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,2509.4,933.0,101.1) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,2509.4,933.0,18.2) visible=true enabled=true
-                    text text=Some("Invite someone who isn't in Acme yet, to this project\u{a0}alone") label=None value=None frame=(294.0,2509.4,560.0,18.2) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,2535.6,933.0,74.9) visible=true enabled=true
-                    view text=None label=None value=None frame=(294.0,2535.6,933.0,74.9) visible=true enabled=true
-                      view text=None label=None value=None frame=(294.0,2535.6,933.0,54.9) visible=true enabled=true
-                        view text=None label=None value=None frame=(306.0,2541.6,821.0,42.9) visible=true enabled=true
-                          text text=Some("$") label=None value=None frame=(306.0,2541.6,7.4,21.4) visible=true enabled=true
-                          view text=None label=None value=None frame=(321.4,2541.6,793.6,42.9) visible=true enabled=true
-                            text text=Some("lk cloud org invite acme <email> --role contributor --on storefront:developer --url https://cloud.example.test") label=None value=None frame=(321.4,2541.6,623.4,42.9) visible=true enabled=true
-                        pressable text=None label=Some("Copy lk cloud org invite acme") value=None frame=(1135.0,2529.6,92.0,44.0) visible=true enabled=true
-                          view text=None label=None value=None frame=(1147.0,2540.7,68.0,21.9) visible=true enabled=true
-                            text text=Some("Copy") label=None value=None frame=(1166.1,2544.2,29.7,14.9) visible=true enabled=true
-                      view text=None label=None value=None frame=(294.0,2594.5,933.0,16.0) visible=true enabled=true
-                        text text=Some("") label=None value=None frame=(294.0,2594.5,933.0,16.0) visible=true enabled=true
-                view text=None label=None value=None frame=(294.0,2634.5,933.0,119.3) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,2634.5,933.0,36.4) visible=true enabled=true
-                    view text=None label=None value=None frame=(294.0,2634.5,560.0,36.4) visible=true enabled=true
-                      text text=Some("Move it to another organisation: its slug in place of ") label=None value=None frame=(294.0,2634.5,398.9,18.2) visible=true enabled=true
-                      view text=None label=None value=None frame=(700.9,2634.5,117.4,18.2) visible=true enabled=true
-                        text text=Some("<organisation>,") label=None value=None frame=(700.9,2634.5,117.4,18.2) visible=true enabled=true
-                      text text=Some(" and storefront in place ") label=None value=None frame=(294.0,2634.5,554.6,36.4) visible=true enabled=true
-                      view text=None label=None value=None frame=(450.3,2652.7,99.1,18.2) visible=true enabled=true
-                        text text=Some("of\u{a0}<project>") label=None value=None frame=(450.3,2652.7,99.2,18.2) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,2678.9,933.0,74.9) visible=true enabled=true
-                    view text=None label=None value=None frame=(294.0,2678.9,933.0,74.9) visible=true enabled=true
-                      view text=None label=None value=None frame=(294.0,2678.9,933.0,54.9) visible=true enabled=true
-                        view text=None label=None value=None frame=(306.0,2684.9,821.0,42.9) visible=true enabled=true
-                          text text=Some("$") label=None value=None frame=(306.0,2684.9,7.4,21.4) visible=true enabled=true
-                          view text=None label=None value=None frame=(321.4,2684.9,793.6,42.9) visible=true enabled=true
-                            text text=Some("lk cloud project transfer storefront --to <organisation> --confirm <project> --org acme ") label=None value=None frame=(321.4,2684.9,689.2,21.4) visible=true enabled=true
-                            text text=Some("--url https://cloud.example.test") label=None value=None frame=(321.4,2706.4,237.7,21.4) visible=false enabled=true
-                        pressable text=None label=Some("Copy lk cloud project transfer storefront") value=None frame=(1135.0,2672.9,92.0,44.0) visible=true enabled=true
-                          view text=None label=None value=None frame=(1147.0,2684.0,68.0,21.9) visible=true enabled=true
-                            text text=Some("Copy") label=None value=None frame=(1166.1,2687.5,29.7,14.9) visible=true enabled=true
-                      view text=None label=None value=None frame=(294.0,2737.8,933.0,16.0) visible=false enabled=true
-                        text text=Some("") label=None value=None frame=(294.0,2737.8,933.0,16.0) visible=true enabled=true
-              pressable text=None label=Some("Day-to-day commands") value=None frame=(294.0,2777.8,186.9,44.0) visible=false enabled=true
-                view text=None label=None value=None frame=(294.0,2789.8,186.9,20.1) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,2789.8,94.3,20.1) visible=false enabled=true
-                    text text=Some("Day-to-day ") label=None value=None frame=(294.0,2789.8,94.3,17.1) visible=false enabled=true
-                    view text=None label=None value=None frame=(294.0,2807.9,94.3,2.0) visible=false enabled=true
-                  view text=None label=None value=None frame=(392.3,2789.8,88.6,20.1) visible=false enabled=true
-                    view text=None label=None value=None frame=(392.3,2789.8,68.6,20.1) visible=false enabled=true
-                      text text=Some("commands") label=None value=None frame=(392.3,2789.8,68.6,17.1) visible=false enabled=true
-                      view text=None label=None value=None frame=(392.3,2807.9,68.6,2.0) visible=false enabled=true
-                    vector text=None label=None value=None frame=(464.9,2791.8,16.0,16.0) visible=false enabled=true
+              text text=Some("Crashes and analytics") label=None value=None frame=(294.0,516.4,933.0,23.4) visible=true enabled=true
+              text text=Some("Collection is off until you confirm. Your app still needs each user’s consent.") label=None value=None frame=(294.0,543.8,560.0,45.0) visible=true enabled=true
+            view text=None label=None value=None frame=(294.0,600.8,933.0,49.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,600.8,877.0,49.0) visible=true enabled=true
+                text text=Some("Crash reports") label=None value=None frame=(294.0,600.8,877.0,22.5) visible=true enabled=true
+                text text=Some("Free on every plan.") label=None value=None frame=(294.0,627.3,560.0,22.5) visible=true enabled=true
+              switch text=None label=Some("Crash reports") value=None frame=(1187.0,613.3,40.0,24.0) visible=true enabled=true
+            view text=None label=None value=None frame=(294.0,661.8,933.0,49.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,661.8,877.0,49.0) visible=true enabled=true
+                text text=Some("Usage analytics") label=None value=None frame=(294.0,661.8,877.0,22.5) visible=true enabled=true
+                text text=Some("Events are counted without charge.") label=None value=None frame=(294.0,688.3,560.0,22.5) visible=true enabled=true
+              switch text=None label=Some("Usage analytics") value=None frame=(1187.0,674.3,40.0,24.0) visible=true enabled=true
+            view text=None label=None value=None frame=(294.0,722.8,933.0,72.6) visible=true enabled=true
+              text text=Some("Keep usage events for (days)") label=None value=None frame=(294.0,722.8,933.0,22.6) visible=true enabled=true
+              text_input text=None label=Some("Keep usage events for (days)") value=Some("90") frame=(294.0,751.4,128.0,44.0) visible=true enabled=true
+            text text=Some("Shortening retention deletes older events at the next cleanup.") label=None value=None frame=(294.0,807.4,560.0,22.5) visible=true enabled=true
+            pressable text=None label=Some("Confirm and start collection") value=None frame=(294.0,841.9,933.0,44.0) visible=true enabled=true
+              text text=Some("Confirm and start collection") label=None value=None frame=(640.5,855.4,240.0,17.1) visible=true enabled=true
+          view text=None label=Some("People on Storefront") value=None frame=(273.0,930.9,975.0,608.7) visible=true enabled=true
+            view text=None label=None value=None frame=(294.0,951.9,933.0,72.4) visible=true enabled=true
+              text text=Some("People") label=None value=None frame=(294.0,951.9,933.0,23.4) visible=true enabled=true
+              text text=Some("Give someone a role on Storefront alone. It adds to what they are in Acme: the stronger of the two counts.") label=None value=None frame=(294.0,979.3,560.0,45.0) visible=true enabled=true
+            view text=None label=None value=None frame=(274.0,931.9,1.0,1.0) visible=true enabled=true
+              view text=None label=None value=None frame=(274.0,931.9,1.0,24.0) visible=true enabled=true
+              view text=None label=None value=None frame=(274.0,955.9,1.0,0.0) visible=false enabled=true
+                text text=Some("") label=None value=None frame=(274.0,955.9,1.0,22.5) visible=true enabled=true
+            view text=None label=Some("Roles on Storefront") value=None frame=(294.0,1036.3,933.0,185.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,1036.3,933.0,45.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,1036.3,933.0,45.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1036.3,646.6,45.0) visible=true enabled=true
+                    text text=Some("cy@agency.example") label=None value=None frame=(294.0,1036.3,646.6,22.5) visible=true enabled=true
+                    text text=Some("Contributor in Acme, so sees only the projects they're given") label=None value=None frame=(294.0,1058.8,560.0,22.5) visible=true enabled=true
+                  text text=Some("Developer") label=None value=None frame=(952.6,1047.6,77.1,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(1041.7,1036.8,185.3,44.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(1041.7,1036.8,129.3,44.0) visible=true enabled=true
+                      pressable text=None label=Some("Change role: cy@agency.example") value=None frame=(1041.7,1036.8,129.3,44.0) visible=true enabled=true
+                        text text=Some("Change role") label=None value=None frame=(1059.2,1050.3,94.3,17.1) visible=true enabled=true
+                    view text=None label=None value=None frame=(1183.0,1036.8,44.0,44.0) visible=true enabled=true
+                      pressable text=None label=Some("Take back the role of cy@agency.example") value=None frame=(1183.0,1036.8,44.0,44.0) visible=true enabled=true
+                        vector text=None label=None value=None frame=(1196.0,1049.8,18.0,18.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,1093.3,933.0,1.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,1106.3,933.0,45.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,1106.3,933.0,45.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1106.3,680.9,45.0) visible=true enabled=true
+                    text text=Some("dee@example.com") label=None value=None frame=(294.0,1106.3,680.9,22.5) visible=true enabled=true
+                    text text=Some("Viewer in Acme") label=None value=None frame=(294.0,1128.8,560.0,22.5) visible=true enabled=true
+                  text text=Some("Admin") label=None value=None frame=(986.9,1117.6,42.9,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(1041.7,1106.8,185.3,44.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(1041.7,1106.8,129.3,44.0) visible=true enabled=true
+                      pressable text=None label=Some("Change role: dee@example.com") value=None frame=(1041.7,1106.8,129.3,44.0) visible=true enabled=true
+                        text text=Some("Change role") label=None value=None frame=(1059.2,1120.3,94.3,17.1) visible=true enabled=true
+                    view text=None label=None value=None frame=(1183.0,1106.8,44.0,44.0) visible=true enabled=true
+                      pressable text=None label=Some("Take back the role of dee@example.com") value=None frame=(1183.0,1106.8,44.0,44.0) visible=true enabled=true
+                        vector text=None label=None value=None frame=(1196.0,1119.8,18.0,18.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,1163.3,933.0,1.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,1176.3,933.0,45.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,1176.3,933.0,45.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1176.3,813.6,45.0) visible=true enabled=true
+                    text text=Some("eve@agency.example") label=None value=None frame=(294.0,1176.3,813.6,22.5) visible=true enabled=true
+                    text text=Some("Invited to Acme as a contributor, until 30\u{a0}December\u{a0}2026") label=None value=None frame=(294.0,1198.8,560.0,22.5) visible=true enabled=true
+                  text text=Some("Viewer") label=None value=None frame=(1119.6,1187.6,51.4,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(1183.0,1176.8,44.0,44.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(1183.0,1176.8,44.0,44.0) visible=true enabled=true
+                      pressable text=None label=Some("Revoke the invitation for eve@agency.example") value=None frame=(1183.0,1176.8,44.0,44.0) visible=true enabled=true
+                        vector text=None label=None value=None frame=(1196.0,1189.8,18.0,18.0) visible=true enabled=true
+            view text=None label=None value=None frame=(294.0,1233.3,933.0,1.0) visible=true enabled=true
+            view text=None label=Some("Give someone a role") value=None frame=(294.0,1246.3,933.0,272.2) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,1246.3,933.0,72.6) visible=true enabled=true
+                text text=Some("Their email address") label=None value=None frame=(294.0,1246.3,933.0,22.6) visible=true enabled=true
+                text_input text=None label=Some("Their email address") value=Some("") frame=(294.0,1274.9,933.0,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,1334.9,933.0,123.6) visible=true enabled=true
+                text text=Some("Role") label=None value=None frame=(294.0,1334.9,933.0,22.6) visible=true enabled=true
+                view text=None label=Some("Role") value=None frame=(294.0,1363.6,933.0,44.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1363.6,101.9,44.0) visible=true enabled=true
+                    pressable text=None label=Some("Admin") value=None frame=(294.0,1363.6,101.9,44.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(311.5,1377.6,16.0,16.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(312.5,1378.6,14.0,14.0) visible=true enabled=true
+                      text text=Some("Admin") label=None value=None frame=(335.5,1377.0,42.9,17.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(403.9,1363.6,136.1,44.0) visible=true enabled=true
+                    pressable text=None label=Some("Developer") value=None frame=(403.9,1363.6,136.1,44.0) visible=true enabled=true
+                      vector text=None label=None value=None frame=(421.4,1377.6,16.0,16.0) visible=true enabled=true
+                      text text=Some("Developer") label=None value=None frame=(445.4,1377.0,77.1,17.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(548.0,1363.6,110.4,44.0) visible=true enabled=true
+                    pressable text=None label=Some("Viewer") value=None frame=(548.0,1363.6,110.4,44.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(565.5,1377.6,16.0,16.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(566.5,1378.6,14.0,14.0) visible=true enabled=true
+                      text text=Some("Viewer") label=None value=None frame=(589.5,1377.0,51.4,17.1) visible=true enabled=true
+                text text=Some("Ships it, and changes its environments, variables, secrets and domains.") label=None value=None frame=(294.0,1413.6,560.0,45.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,1246.3,1.0,1.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,1246.3,1.0,24.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,1270.3,1.0,0.0) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,1270.3,0.0,22.5) visible=false enabled=true
+                    text text=Some("") label=None value=None frame=(294.0,1270.3,0.0,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1270.3,0.0,0.0) visible=false enabled=true
+              view text=None label=None value=None frame=(294.0,1474.6,117.1,44.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,1474.6,113.1,44.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1474.6,113.1,44.0) visible=true enabled=true
+                  pressable text=None label=Some("Give role") value=None frame=(294.0,1474.6,113.1,44.0) visible=true enabled=true
+                    text text=Some("Give role") label=None value=None frame=(312.0,1488.0,77.1,17.1) visible=true enabled=true
+          view text=None label=Some("Through Acme") value=None frame=(273.0,1563.6,975.0,306.3) visible=true enabled=true
+            view text=None label=None value=None frame=(294.0,1584.6,933.0,94.9) visible=true enabled=true
+              text text=Some("Through Acme") label=None value=None frame=(294.0,1584.6,933.0,23.4) visible=true enabled=true
+              text text=Some("What someone is in the organisation counts on every project: owners and admins are admins, developers are developers, and billing members and viewers are viewers.") label=None value=None frame=(294.0,1612.0,560.0,67.5) visible=true enabled=true
+            view text=None label=Some("Admins here") value=None frame=(294.0,1691.5,933.0,44.7) visible=true enabled=true
+              text text=Some("Admins here") label=None value=None frame=(294.0,1691.5,933.0,18.2) visible=true enabled=true
+              text text=Some("ana@example.com (you), owner") label=None value=None frame=(294.0,1713.7,560.0,22.5) visible=true enabled=true
+            view text=None label=Some("Viewers here") value=None frame=(294.0,1748.2,933.0,44.7) visible=true enabled=true
+              text text=Some("Viewers here") label=None value=None frame=(294.0,1748.2,933.0,18.2) visible=true enabled=true
+              text text=Some("bo@example.com, billing") label=None value=None frame=(294.0,1770.4,560.0,22.5) visible=true enabled=true
+            pressable text=None label=Some("Change their roles in Organisation settings") value=None frame=(294.0,1804.9,392.6,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,1816.8,392.6,20.1) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,1816.8,188.6,20.1) visible=true enabled=true
+                  text text=Some("Change their roles in ") label=None value=None frame=(294.0,1816.8,188.6,17.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1834.9,188.6,2.0) visible=true enabled=true
+                view text=None label=None value=None frame=(486.6,1816.8,200.0,20.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(486.6,1816.8,180.0,20.1) visible=true enabled=true
+                    text text=Some("Organisation\u{a0}settings") label=None value=None frame=(486.6,1816.8,180.0,17.1) visible=true enabled=true
+                    view text=None label=None value=None frame=(486.6,1834.9,180.0,2.0) visible=true enabled=true
+                  vector text=None label=None value=None frame=(670.6,1818.9,16.0,16.0) visible=true enabled=true
+          view text=None label=Some("Move to another organisation") value=None frame=(273.0,1893.9,975.0,581.3) visible=true enabled=true
+            view text=None label=None value=None frame=(294.0,1914.9,933.0,166.4) visible=true enabled=true
+              text text=Some("Move to another organisation") label=None value=None frame=(294.0,1914.9,933.0,23.4) visible=true enabled=true
+              text text=Some("Storefront moves with everything in it and keeps running at the same addresses: its environments, deployments, databases, variables, secrets and domains.") label=None value=None frame=(294.0,1942.3,560.0,67.5) visible=true enabled=true
+              text text=Some("The roles given on it alone are taken back, and API tokens bound to it are revoked: the other organisation's roles decide from then on. What it has used so far stays on Acme's bill.") label=None value=None frame=(294.0,2013.8,560.0,67.5) visible=true enabled=true
+            view text=None label=Some("Move Storefront") value=None frame=(294.0,2093.3,933.0,360.9) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,2093.3,933.0,72.6) visible=true enabled=true
+                text text=Some("Organisation") label=None value=None frame=(294.0,2093.3,933.0,22.6) visible=true enabled=true
+                view text=None label=Some("Organisation") value=None frame=(294.0,2121.9,933.0,44.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,2121.9,84.7,44.0) visible=true enabled=true
+                    pressable text=None label=Some("ana") value=None frame=(294.0,2121.9,84.7,44.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(311.5,2135.9,16.0,16.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(312.5,2136.9,14.0,14.0) visible=true enabled=true
+                      text text=Some("ana") label=None value=None frame=(335.5,2135.3,25.7,17.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(386.7,2121.9,93.3,44.0) visible=true enabled=true
+                    pressable text=None label=Some("Labs") value=None frame=(386.7,2121.9,93.3,44.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(404.2,2135.9,16.0,16.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(405.2,2136.9,14.0,14.0) visible=true enabled=true
+                      text text=Some("Labs") label=None value=None frame=(428.2,2135.3,34.3,17.1) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,2181.9,933.0,123.6) visible=true enabled=true
+                text text=Some("Slug") label=None value=None frame=(294.0,2181.9,933.0,22.6) visible=true enabled=true
+                text_input text=None label=Some("Slug") value=Some("storefront") frame=(294.0,2210.5,933.0,44.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,2181.9,1.0,1.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,2181.9,1.0,24.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,2205.9,1.0,0.0) visible=false enabled=true
+                    text text=Some("") label=None value=None frame=(294.0,2205.9,1.0,22.5) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,2260.5,560.0,45.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,2260.5,8.6,22.5) visible=true enabled=true
+                    text text=Some("3") label=None value=None frame=(294.0,2260.5,8.6,22.5) visible=true enabled=true
+                  text text=Some(" to ") label=None value=None frame=(306.6,2260.5,21.1,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(335.7,2260.5,17.1,22.5) visible=true enabled=true
+                    text text=Some("40") label=None value=None frame=(335.7,2260.5,17.1,22.5) visible=true enabled=true
+                  text text=Some(" lower-case letters, digits and hyphens; its address is then ") label=None value=None frame=(294.0,2260.5,525.7,45.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(336.3,2283.0,222.6,22.5) visible=true enabled=true
+                    text text=Some("/<organisation>/storefront.") label=None value=None frame=(336.3,2283.0,222.6,22.5) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,2321.5,933.0,72.6) visible=true enabled=true
+                text text=Some("Type storefront to confirm") label=None value=None frame=(294.0,2321.5,933.0,22.6) visible=true enabled=true
+                text_input text=None label=Some("Type storefront to confirm") value=Some("") frame=(294.0,2350.1,933.0,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(294.0,2093.3,1.0,1.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,2093.3,1.0,24.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,2117.3,1.0,0.0) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,2117.3,0.0,22.5) visible=false enabled=true
+                    text text=Some("") label=None value=None frame=(294.0,2117.3,0.0,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,2117.3,0.0,0.0) visible=false enabled=true
+              view text=None label=None value=None frame=(294.0,2410.1,933.0,44.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,2410.1,137.9,44.0) visible=true enabled=true
+                  pressable text=None label=Some("Move project") value=None frame=(294.0,2410.1,137.9,44.0) visible=true enabled=true
+                    text text=Some("Move project") label=None value=None frame=(311.5,2423.6,102.9,17.1) visible=true enabled=true
+          view text=None label=Some("From your terminal") value=None frame=(273.0,2499.1,975.0,779.2) visible=true enabled=true
+            view text=None label=None value=None frame=(294.0,2520.1,933.0,72.4) visible=true enabled=true
+              text text=Some("From your terminal") label=None value=None frame=(294.0,2520.1,933.0,23.4) visible=true enabled=true
+              text text=Some("These work from any folder. An API token can't run them: they need\u{a0}you.") label=None value=None frame=(294.0,2547.5,560.0,45.0) visible=true enabled=true
+            view text=None label=None value=None frame=(273.0,2499.1,0.0,0.0) visible=false enabled=true
+              pressable text=None label=Some("All 5 commands") value=None frame=(273.0,2499.1,0.0,0.0) visible=false enabled=true
+                view text=None label=None value=None frame=(273.0,2499.1,0.0,0.0) visible=false enabled=true
+                  text text=Some("All 5 commands") label=None value=None frame=(273.0,2499.1,0.0,0.0) visible=false enabled=true
+                  view text=None label=None value=None frame=(273.0,2499.1,0.0,0.0) visible=false enabled=true
+                vector text=None label=None value=None frame=(273.0,2499.1,0.0,0.0) visible=false enabled=true
+            view text=None label=None value=None frame=(294.0,2604.5,933.0,652.8) visible=true enabled=true
+              view text=None label=Some("Commands") value=None frame=(294.0,2612.5,933.0,576.8) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,2612.5,933.0,79.6) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,2612.5,933.0,18.2) visible=true enabled=true
+                    text text=Some("See who can see the project, and\u{a0}why") label=None value=None frame=(294.0,2612.5,560.0,18.2) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,2638.8,933.0,53.4) visible=true enabled=true
+                    view text=None label=None value=None frame=(294.0,2638.8,933.0,53.4) visible=true enabled=true
+                      view text=None label=None value=None frame=(294.0,2638.8,933.0,33.4) visible=true enabled=true
+                        view text=None label=None value=None frame=(306.0,2644.8,821.0,21.4) visible=true enabled=true
+                          text text=Some("$") label=None value=None frame=(306.0,2644.8,7.4,21.4) visible=true enabled=true
+                          view text=None label=None value=None frame=(321.4,2644.8,793.6,21.4) visible=true enabled=true
+                            text text=Some("lk cloud project access --org acme --project storefront --url https://cloud.example.test") label=None value=None frame=(321.4,2644.8,688.0,21.4) visible=true enabled=true
+                        pressable text=None label=Some("Copy lk cloud project access") value=None frame=(1135.0,2632.8,92.0,44.0) visible=true enabled=true
+                          view text=None label=None value=None frame=(1147.0,2643.8,68.0,21.9) visible=true enabled=true
+                            text text=Some("Copy") label=None value=None frame=(1166.1,2647.3,29.7,14.9) visible=true enabled=true
+                      view text=None label=None value=None frame=(294.0,2676.2,933.0,16.0) visible=true enabled=true
+                        text text=Some("") label=None value=None frame=(294.0,2676.2,933.0,16.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,2716.2,933.0,101.1) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,2716.2,933.0,18.2) visible=false enabled=true
+                    text text=Some("Give someone a role, or change the one they\u{a0}have") label=None value=None frame=(294.0,2716.2,560.0,18.2) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,2742.4,933.0,74.9) visible=false enabled=true
+                    view text=None label=None value=None frame=(294.0,2742.4,933.0,74.9) visible=false enabled=true
+                      view text=None label=None value=None frame=(294.0,2742.4,933.0,54.9) visible=false enabled=true
+                        view text=None label=None value=None frame=(306.0,2748.4,821.0,42.9) visible=false enabled=true
+                          text text=Some("$") label=None value=None frame=(306.0,2748.4,7.4,21.4) visible=false enabled=true
+                          view text=None label=None value=None frame=(321.4,2748.4,793.6,42.9) visible=false enabled=true
+                            text text=Some("lk cloud project grant") label=None value=None frame=(321.4,2748.4,163.4,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(492.9,2748.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("<email>") label=None value=None frame=(500.9,2748.4,52.0,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(560.9,2748.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("--role developer") label=None value=None frame=(568.9,2748.4,118.9,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(695.7,2748.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("--org acme") label=None value=None frame=(703.7,2748.4,74.3,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(786.0,2748.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("--project storefront") label=None value=None frame=(794.0,2748.4,148.6,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(950.6,2748.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("--url https://cloud.example.test") label=None value=None frame=(321.4,2769.8,237.7,21.4) visible=false enabled=true
+                        pressable text=None label=Some("Copy lk cloud project grant") value=None frame=(1135.0,2736.4,92.0,44.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(1147.0,2747.5,68.0,21.9) visible=false enabled=true
+                            text text=Some("Copy") label=None value=None frame=(1166.1,2751.0,29.7,14.9) visible=false enabled=true
+                      view text=None label=None value=None frame=(294.0,2801.3,933.0,16.0) visible=false enabled=true
+                        text text=Some("") label=None value=None frame=(294.0,2801.3,933.0,16.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,2841.3,933.0,79.6) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,2841.3,933.0,18.2) visible=false enabled=true
+                    text text=Some("Take their role\u{a0}back") label=None value=None frame=(294.0,2841.3,560.0,18.2) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,2867.5,933.0,53.4) visible=false enabled=true
+                    view text=None label=None value=None frame=(294.0,2867.5,933.0,53.4) visible=false enabled=true
+                      view text=None label=None value=None frame=(294.0,2867.5,933.0,33.4) visible=false enabled=true
+                        view text=None label=None value=None frame=(306.0,2873.5,821.0,21.4) visible=false enabled=true
+                          text text=Some("$") label=None value=None frame=(306.0,2873.5,7.4,21.4) visible=false enabled=true
+                          view text=None label=None value=None frame=(321.4,2873.5,793.6,21.4) visible=false enabled=true
+                            text text=Some("lk cloud project") label=None value=None frame=(321.4,2873.5,118.9,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(448.3,2873.5,0.0,21.4) visible=true enabled=true
+                            text text=Some("revoke") label=None value=None frame=(456.3,2873.5,44.6,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(508.9,2873.5,0.0,21.4) visible=true enabled=true
+                            text text=Some("<email>") label=None value=None frame=(516.9,2873.5,52.0,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(576.9,2873.5,0.0,21.4) visible=true enabled=true
+                            text text=Some("--org acme") label=None value=None frame=(584.9,2873.5,74.3,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(667.1,2873.5,0.0,21.4) visible=true enabled=true
+                            text text=Some("--project storefront") label=None value=None frame=(675.1,2873.5,148.6,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(831.7,2873.5,0.0,21.4) visible=true enabled=true
+                            text text=Some("--url https://cloud.example.test") label=None value=None frame=(839.7,2873.5,237.7,21.4) visible=false enabled=true
+                        pressable text=None label=Some("Copy lk cloud project revoke") value=None frame=(1135.0,2861.5,92.0,44.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(1147.0,2872.6,68.0,21.9) visible=false enabled=true
+                            text text=Some("Copy") label=None value=None frame=(1166.1,2876.1,29.7,14.9) visible=false enabled=true
+                      view text=None label=None value=None frame=(294.0,2904.9,933.0,16.0) visible=false enabled=true
+                        text text=Some("") label=None value=None frame=(294.0,2904.9,933.0,16.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,2944.9,933.0,101.1) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,2944.9,933.0,18.2) visible=false enabled=true
+                    text text=Some("Invite someone who isn't in Acme yet, to this project\u{a0}alone") label=None value=None frame=(294.0,2944.9,560.0,18.2) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,2971.1,933.0,74.9) visible=false enabled=true
+                    view text=None label=None value=None frame=(294.0,2971.1,933.0,74.9) visible=false enabled=true
+                      view text=None label=None value=None frame=(294.0,2971.1,933.0,54.9) visible=false enabled=true
+                        view text=None label=None value=None frame=(306.0,2977.1,821.0,42.9) visible=false enabled=true
+                          text text=Some("$") label=None value=None frame=(306.0,2977.1,7.4,21.4) visible=false enabled=true
+                          view text=None label=None value=None frame=(321.4,2977.1,793.6,42.9) visible=false enabled=true
+                            text text=Some("lk cloud") label=None value=None frame=(321.4,2977.1,59.4,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(388.9,2977.1,0.0,21.4) visible=true enabled=true
+                            text text=Some("org") label=None value=None frame=(396.9,2977.1,22.3,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(427.1,2977.1,0.0,21.4) visible=true enabled=true
+                            text text=Some("invite") label=None value=None frame=(435.1,2977.1,44.6,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(487.7,2977.1,0.0,21.4) visible=true enabled=true
+                            text text=Some("acme") label=None value=None frame=(495.7,2977.1,29.7,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(533.4,2977.1,0.0,21.4) visible=true enabled=true
+                            text text=Some("<email>") label=None value=None frame=(541.4,2977.1,52.0,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(601.4,2977.1,0.0,21.4) visible=true enabled=true
+                            text text=Some("--role contributor") label=None value=None frame=(609.4,2977.1,133.7,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(751.1,2977.1,0.0,21.4) visible=true enabled=true
+                            text text=Some("--on storefront:developer") label=None value=None frame=(759.1,2977.1,185.7,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(952.9,2977.1,0.0,21.4) visible=true enabled=true
+                            text text=Some("--url https://cloud.example.test") label=None value=None frame=(321.4,2998.6,237.7,21.4) visible=false enabled=true
+                        pressable text=None label=Some("Copy lk cloud org invite acme") value=None frame=(1135.0,2965.1,92.0,44.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(1147.0,2976.2,68.0,21.9) visible=false enabled=true
+                            text text=Some("Copy") label=None value=None frame=(1166.1,2979.7,29.7,14.9) visible=false enabled=true
+                      view text=None label=None value=None frame=(294.0,3030.0,933.0,16.0) visible=false enabled=true
+                        text text=Some("") label=None value=None frame=(294.0,3030.0,933.0,16.0) visible=true enabled=true
+                view text=None label=None value=None frame=(294.0,3070.0,933.0,119.3) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,3070.0,933.0,36.4) visible=false enabled=true
+                    view text=None label=None value=None frame=(294.0,3070.0,560.0,36.4) visible=false enabled=true
+                      text text=Some("Move") label=None value=None frame=(294.0,3070.0,29.7,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(327.7,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("it") label=None value=None frame=(331.7,3070.0,14.9,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(350.6,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("to") label=None value=None frame=(354.6,3070.0,14.9,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(373.4,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("another") label=None value=None frame=(377.4,3070.0,52.0,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(433.4,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("organisation:") label=None value=None frame=(437.4,3070.0,96.6,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(538.0,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("its") label=None value=None frame=(542.0,3070.0,22.3,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(568.3,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("slug") label=None value=None frame=(572.3,3070.0,29.7,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(606.0,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("in") label=None value=None frame=(610.0,3070.0,14.9,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(628.9,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("place") label=None value=None frame=(632.9,3070.0,37.1,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(674.0,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("of") label=None value=None frame=(678.0,3070.0,14.9,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(696.9,3070.0,0.0,18.2) visible=true enabled=true
+                      view text=None label=None value=None frame=(700.9,3070.0,117.4,18.2) visible=false enabled=true
+                        text text=Some("<organisation>") label=None value=None frame=(700.9,3070.0,110.0,18.2) visible=false enabled=true
+                        text text=Some(",") label=None value=None frame=(810.9,3070.0,7.4,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(822.3,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("and") label=None value=None frame=(826.3,3070.0,22.3,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(852.6,3070.0,0.0,18.2) visible=true enabled=true
+                      text text=Some("storefront") label=None value=None frame=(294.0,3088.2,80.3,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(378.3,3088.2,0.0,18.2) visible=true enabled=true
+                      text text=Some("in") label=None value=None frame=(382.3,3088.2,14.9,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(401.1,3088.2,0.0,18.2) visible=true enabled=true
+                      text text=Some("place") label=None value=None frame=(405.1,3088.2,37.1,18.2) visible=false enabled=true
+                      text text=Some(" ") label=None value=None frame=(446.3,3088.2,0.0,18.2) visible=true enabled=true
+                      view text=None label=None value=None frame=(450.3,3088.2,99.1,18.2) visible=false enabled=true
+                        text text=Some("of\u{a0}") label=None value=None frame=(450.3,3088.2,22.3,18.2) visible=false enabled=true
+                        text text=Some("<project>") label=None value=None frame=(476.6,3088.2,72.9,18.2) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,3114.4,933.0,74.9) visible=false enabled=true
+                    view text=None label=None value=None frame=(294.0,3114.4,933.0,74.9) visible=false enabled=true
+                      view text=None label=None value=None frame=(294.0,3114.4,933.0,54.9) visible=false enabled=true
+                        view text=None label=None value=None frame=(306.0,3120.4,821.0,42.9) visible=false enabled=true
+                          text text=Some("$") label=None value=None frame=(306.0,3120.4,7.4,21.4) visible=false enabled=true
+                          view text=None label=None value=None frame=(321.4,3120.4,793.6,42.9) visible=false enabled=true
+                            text text=Some("lk cloud project") label=None value=None frame=(321.4,3120.4,118.9,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(448.3,3120.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("transfer") label=None value=None frame=(456.3,3120.4,59.4,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(523.7,3120.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("storefront") label=None value=None frame=(531.7,3120.4,74.3,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(614.0,3120.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("--to <organisation>") label=None value=None frame=(622.0,3120.4,141.1,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(771.1,3120.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("--confirm <project>") label=None value=None frame=(779.1,3120.4,141.1,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(928.3,3120.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("--org acme") label=None value=None frame=(936.3,3120.4,74.3,21.4) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(1018.6,3120.4,0.0,21.4) visible=true enabled=true
+                            text text=Some("--url https://cloud.example.test") label=None value=None frame=(321.4,3141.9,237.7,21.4) visible=false enabled=true
+                        pressable text=None label=Some("Copy lk cloud project transfer storefront") value=None frame=(1135.0,3108.4,92.0,44.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(1147.0,3119.5,68.0,21.9) visible=false enabled=true
+                            text text=Some("Copy") label=None value=None frame=(1166.1,3123.0,29.7,14.9) visible=false enabled=true
+                      view text=None label=None value=None frame=(294.0,3173.3,933.0,16.0) visible=false enabled=true
+                        text text=Some("") label=None value=None frame=(294.0,3173.3,933.0,16.0) visible=true enabled=true
+              pressable text=None label=Some("Day-to-day commands") value=None frame=(294.0,3213.3,186.9,44.0) visible=false enabled=true
+                view text=None label=None value=None frame=(294.0,3225.3,186.9,20.1) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,3225.3,94.3,20.1) visible=false enabled=true
+                    text text=Some("Day-to-day ") label=None value=None frame=(294.0,3225.3,94.3,17.1) visible=false enabled=true
+                    view text=None label=None value=None frame=(294.0,3243.4,94.3,2.0) visible=false enabled=true
+                  view text=None label=None value=None frame=(392.3,3225.3,88.6,20.1) visible=false enabled=true
+                    view text=None label=None value=None frame=(392.3,3225.3,68.6,20.1) visible=false enabled=true
+                      text text=Some("commands") label=None value=None frame=(392.3,3225.3,68.6,17.1) visible=false enabled=true
+                      view text=None label=None value=None frame=(392.3,3243.4,68.6,2.0) visible=false enabled=true
+                    vector text=None label=None value=None frame=(464.9,3227.3,16.0,16.0) visible=false enabled=true
   view text=None label=None value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
   view text=None label=Some("Sections") value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
     pressable text=None label=Some("Projects") value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true

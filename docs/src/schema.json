@@ -1708,6 +1708,30 @@
 				}
 			]
 		},
+		"CloudAnalytics": {
+			"description": "Collection preferences for the managed service. Omitted keys leave the\nproject's settings alone. Applying the file never confirms activation.",
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"description": "Accept usage events after the owner confirms.",
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"retention_days": {
+					"description": "Days to keep usage events from receipt. Defaults to 90 on Cloud.",
+					"type": [
+						"integer",
+						"null"
+					],
+					"format": "uint16",
+					"maximum": 65535,
+					"minimum": 1
+				}
+			},
+			"additionalProperties": false
+		},
 		"CloudBucket": {
 			"description": "`[cloud.storage.buckets.<name>]`: one application object storage bucket.",
 			"type": "object",
@@ -1732,11 +1756,33 @@
 			"description": "`LeptosKit` Cloud: where the app runs and how big. `lk deploy` deploys to\nthe cloud while `project` is set.",
 			"type": "object",
 			"properties": {
+				"analytics": {
+					"description": "Usage events on the managed service.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CloudAnalytics"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"context": {
 					"description": "Directory packed as the container build context, relative to the\ndirectory holding `leptoskit.toml` (such as `\"../..\"` in a monorepo).\nWhen omitted for a nested Cargo workspace crate, `lk cloud deploy`\npacks from the workspace root automatically.",
 					"type": [
 						"string",
 						"null"
+					]
+				},
+				"crashes": {
+					"description": "Crash reports on the managed service.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CloudCrashes"
+						},
+						{
+							"type": "null"
+						}
 					]
 				},
 				"database": {
@@ -1835,6 +1881,20 @@
 						{
 							"type": "null"
 						}
+					]
+				}
+			},
+			"additionalProperties": false
+		},
+		"CloudCrashes": {
+			"description": "Crash reporting on the managed service, independent of usage analytics.",
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"description": "Accept crash reports after the owner confirms.",
+					"type": [
+						"boolean",
+						"null"
 					]
 				}
 			},

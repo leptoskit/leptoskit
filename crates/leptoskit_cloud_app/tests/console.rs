@@ -1201,3 +1201,44 @@ async fn invite_only_cloud_gates_unadmitted_accounts_to_invitations_until_redeem
 		.expect(200)
 		.shows("Your organisations");
 }
+
+#[tokio::test]
+async fn collection_choices_survive_a_reload() {
+	let _one = one_server().await;
+	let app = Console::start(false).await;
+	let ana = app.sign_in("ana@example.com").await;
+	let cookie = Some(ana.as_str());
+	let created = app
+		.post_json(
+			"/rpc/create_project",
+			&json!({ "organization": "ana", "slug": "notes", "name": "Notes" }),
+			cookie,
+		)
+		.await
+		.expect(200)
+		.json();
+	let path = "/ana/notes/settings";
+	let pending = app.get(path, cookie).await;
+	pending
+		.expect(200)
+		.shows("Confirm and start collection")
+		.shows(r#"value="90""#);
+
+	app.post_json(
+		"/rpc/set_project_collection",
+		&json!({
+			"organization": "ana", "project": "notes", "revision": 0,
+			"project_id": created["project"]["id"],
+			"change": {"analytics": false, "crashes": true, "retention_days": 14}, "confirm": "notes"
+		}),
+		cookie,
+	)
+	.await
+	.expect(200);
+	let saved = app.get(path, cookie).await;
+	saved
+		.expect(200)
+		.shows("Save collection settings")
+		.shows(r#"value="14""#)
+		.hides("Confirm and start collection");
+}

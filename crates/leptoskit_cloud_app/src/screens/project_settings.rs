@@ -5,6 +5,7 @@
 //! admins and whoever was made an admin of this project alone; moving it is
 //! for the organisation's. Anyone else is told so, with the way back.
 
+mod collection;
 pub mod people;
 pub mod transfer;
 
@@ -54,6 +55,8 @@ pub enum SettingsPage {
 /// The settings of a project, for someone who may change them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+	/// Collection currently authorized by the owner.
+	pub collection: leptoskit_cloud::projects::CollectionSettings,
 	/// The organisation the project is in.
 	pub organization: OrganizationSummary,
 	/// The project.
@@ -78,7 +81,7 @@ impl SettingsPage {
 			project: route.project.clone(),
 		};
 
-		let (organization, project) = match ProjectPage::read(console, &overview) {
+		let (organization, project, collection) = match ProjectPage::read(console, &overview) {
 			ProjectPage::Loading => return Self::Loading,
 			ProjectPage::Failed(error) => return Self::Failed(error),
 			ProjectPage::ProjectFailed(error) => return Self::ProjectFailed(error),
@@ -86,7 +89,7 @@ impl SettingsPage {
 			ProjectPage::Project {
 				organization,
 				detail,
-			} => (organization, detail.project),
+			} => (organization, detail.project, detail.collection),
 		};
 
 		if !project.role.allows(Permission::ManageProjectAccess) {
@@ -114,6 +117,7 @@ impl SettingsPage {
 
 		Self::Settings(Box::new(Settings {
 			me: me.account,
+			collection,
 			people: Load::of(&console.project_settings.people, rpc_problem),
 			invites: organization.role.allows(Permission::ManageMembers),
 			goes_to,
@@ -177,6 +181,11 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 				true,
 			)),
 			logo(&console, &settings.organization, &settings.project),
+			settings
+				.organization
+				.role
+				.allows(Permission::ManageCollection)
+				.then(|| collection::card(&console, settings)),
 			Some(people::card(&console, settings)),
 			people::through_the_organization(settings),
 			settings

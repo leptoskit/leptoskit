@@ -174,6 +174,29 @@ lk cloud preview remove --pr 42 --comment
 
 To have an agent lead you through the change, with both versions side by side, start a [guided review](45-guided-reviews.md).
 
+## Crash reports and usage analytics
+
+To keep crash reports and skip usage tracking, open **Settings → Crashes and analytics**, turn off **Usage analytics**, then choose **Confirm and start collection**. Only an owner of the project's organisation can do this. Both switches start on for a new project, but nothing is collected until you confirm. Existing projects start off. Moving the project to another organisation stops both streams.
+
+You can also apply the choices for a linked project from `leptoskit.toml`. For example, to collect only usage events and keep them for 30 days, use
+
+```toml
+[cloud.analytics]
+enabled = true
+retention_days = 30
+
+[cloud.crashes]
+enabled = false
+```
+
+For a project named `notes`, run `lk cloud project collection --confirm notes`. To change only the retention period, keep just `retention_days` under `[cloud.analytics]` and run `lk cloud project collection`. Omitted settings stay as they are. Editing the file or deploying the app never confirms collection. You can also edit the number of days in Settings.
+
+By default, Cloud keeps usage events and performance metrics for 90 days from when the service first receives them. Device clocks and duplicate deliveries don't extend that period. Cloud cleans up stored data and live event caches hourly, even with collection off. Shortening the period can permanently delete older events and metrics.
+
+The catalogue keeps event names, schemas, first and last occurrence times and cumulative usage counts after individual events expire. Crash reports follow their own retention policy and are free on every plan. Cloud counts newly stored usage events without charging for them.
+
+These controls apply to apps connected to the managed collector. They don't install a client or change a self-hosted analytics service. On web, native and server clients, keep collection off until you have the user's consent and honour their opt-outs. A project's approval never replaces that consent.
+
 ## Notifications
 
 An app that declares [the notifications service](notifications/readme.md) gets it hosted, with no process of its own to pay for or keep awake:

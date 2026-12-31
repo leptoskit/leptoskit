@@ -40,6 +40,7 @@ pub use super::ingest::Ingest;
 pub use super::ingest::IngestConfig;
 pub use super::ingest::IngestError;
 pub use super::limits::Rate;
+use super::managed;
 use super::otlp;
 pub use super::persons::PersonProfiles;
 pub use super::tables::MIGRATIONS;
@@ -80,6 +81,12 @@ pub async fn capture(
 	#[serde(default)] sent_at: Option<String>,
 	batch: Vec<JsonEvent>,
 ) -> rpc::Result<CaptureResult> {
+	let admission = cx.get::<managed::Admission>();
+
+	if let Some(admission) = admission {
+		admission.analytics().await?;
+	}
+
 	let Some(ingest) = cx.get::<Ingest>() else {
 		return Err(rpc::Error::server("the analytics service isn't ingesting"));
 	};
@@ -93,7 +100,7 @@ pub async fn capture(
 	let accepted = accept::json_batch(JsonBatch { sent_at, batch }, received_at, source);
 	let refused = accepted.refused.clone();
 	let committed = ingest
-		.submit(accepted, received_at)
+		.submit_with(accepted, received_at, admission)
 		.await
 		.map_err(|error| rpc::Error::retry(error.to_string()))?;
 	Ok(CaptureResult {
@@ -120,13 +127,19 @@ pub async fn register_events(
 		));
 	}
 
+	let admission = cx.get::<managed::Admission>();
+
+	if let Some(admission) = admission {
+		admission.analytics().await?;
+	}
+
 	let Some(catalogue) = cx.get::<Catalogue>() else {
 		return Err(rpc::Error::server(
 			"the analytics service has no event catalogue",
 		));
 	};
 	catalogue
-		.register(schemas)
+		.register_with(schemas, admission)
 		.await
 		.map_err(rpc::Error::invalid)
 }
@@ -134,6 +147,7 @@ pub async fn register_events(
 /// Identifies callers with `inner`, and gives every request the ingest
 /// queue, which the `capture` operation reads, and the event catalogue.
 struct WithIngest<I> {
+	policy: Option<managed::Source>,
 	inner: I,
 	ingest: Ingest,
 	catalogue: Catalogue,
@@ -144,10 +158,7 @@ impl<I: Identify> Identify for WithIngest<I> {
 		&'a self,
 		request: &'a axum::http::request::Parts,
 	) -> BoxFuture<'a, rpc::Result<Identity>> {
-		Box::pin(async move {
-			let identity = self.inner.identify(request).await?;
-			Ok(self.with_ingest(identity))
-		})
+		Box::pin(self.with_ingest(self.inner.identify(request)))
 	}
 
 	fn lease<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, rpc::Result<IdentityLease>> {
@@ -155,20 +166,31 @@ impl<I: Identify> Identify for WithIngest<I> {
 	}
 
 	fn identify_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, rpc::Result<Identity>> {
-		Box::pin(async move {
-			let identity = self.inner.identify_token(token).await?;
-			Ok(self.with_ingest(identity))
-		})
+		Box::pin(self.with_ingest(self.inner.identify_token(token)))
 	}
 }
 
 impl<I> WithIngest<I> {
-	fn with_ingest(&self, mut identity: Identity) -> Identity {
+	async fn with_ingest(
+		&self,
+		resolve_caller: impl Future<Output = rpc::Result<Identity>>,
+	) -> rpc::Result<Identity> {
+		let admission = match &self.policy {
+			Some(source) => Some(source.admit().await?),
+			None => None,
+		};
+
+		let mut identity = resolve_caller.await?;
+
+		if let Some(admission) = admission {
+			identity.context = identity.context.with(admission);
+		}
+
 		identity.context = identity
 			.context
 			.with(self.ingest.clone())
 			.with(self.catalogue.clone());
-		identity
+		Ok(identity)
 	}
 }
 
@@ -201,18 +223,35 @@ pub fn routes_with(
 	config: IngestConfig,
 	callers: impl Identify,
 ) -> (Router, rpc::server::Live) {
-	let ingest = Ingest::start(db.clone(), config);
+	build(db, origin, config, callers, None)
+}
+
+pub(super) fn build(
+	db: Db,
+	origin: Option<&str>,
+	config: IngestConfig,
+	callers: impl Identify,
+	policy: Option<managed::Source>,
+) -> (Router, rpc::server::Live) {
+	let ingest = Ingest::start_writer(db.clone(), config, policy.is_some());
+
+	if let Some(policy) = &policy {
+		policy.start_cleanup(db.clone(), ingest.managed_caches());
+	}
+
 	let crashes = Crashes::start(db.clone(), config.crashes);
 	let catalogue = Catalogue::new(db.clone());
+	let identify = Arc::new(callers);
 	let with_ingest = Arc::new(WithIngest {
-		inner: callers,
+		policy: policy.clone(),
+		inner: Arc::clone(&identify),
 		ingest: ingest.clone(),
 		catalogue: catalogue.clone(),
 	});
+	let identify: Arc<dyn Identify> = identify;
 	let server = rpc::server::Server::new(db.clone())
 		.service(SERVICE)
-		.identify(Arc::clone(&with_ingest));
-	let identify: Arc<dyn Identify> = with_ingest;
+		.identify(with_ingest);
 
 	let live = match origin {
 		Some(origin) => server.live().origin(origin),
@@ -230,6 +269,14 @@ pub fn routes_with(
 			db,
 			catalogue,
 		});
+
+	let (batch, crashes) = match policy {
+		Some(policy) => (
+			policy.guard(batch, |p| p.analytics),
+			policy.guard(crashes, |p| p.crashes),
+		),
+		None => (batch, crashes),
+	};
 
 	let router = Router::new().nest(
 		&rpc::service_prefix(SERVICE),
@@ -257,6 +304,11 @@ async fn receive_batch(
 
 	let Ok(body) = axum::body::to_bytes(body, MAX_BODY_BYTES).await else {
 		return error_response(StatusCode::PAYLOAD_TOO_LARGE, "the batch is too large");
+	};
+
+	let admission = match managed::after_body(&parts).await {
+		Ok(admission) => admission,
+		Err(response) => return *response,
 	};
 
 	let bytes = match decompress(&parts.headers, &body) {
@@ -298,7 +350,11 @@ async fn receive_batch(
 	let accepted = accept::batch(batch, received_at, source, &state.catalogue);
 	let refused = accepted.refused.clone();
 
-	match state.ingest.submit(accepted, received_at).await {
+	match state
+		.ingest
+		.submit_with(accepted, received_at, admission)
+		.await
+	{
 		Ok(committed) => axum::Json(CaptureResult {
 			stored: committed.stored,
 			duplicates: committed.duplicates,
@@ -323,6 +379,7 @@ async fn receive_metrics(
 	State(state): State<BatchState>,
 	request: axum::extract::Request,
 ) -> Response {
+	let received_at = leptoskit_db::now();
 	let (parts, body) = request.into_parts();
 
 	let identity = match state.identify.identify(&parts).await {
@@ -341,6 +398,11 @@ async fn receive_metrics(
 		return error_response(StatusCode::PAYLOAD_TOO_LARGE, "the export is too large");
 	};
 
+	let admission = match managed::after_body(&parts).await {
+		Ok(admission) => admission,
+		Err(response) => return *response,
+	};
+
 	let bytes = match decompress(&parts.headers, &body) {
 		Ok(bytes) => bytes,
 		Err((status, message)) => return error_response(status, message),
@@ -351,7 +413,7 @@ async fn receive_metrics(
 	};
 	let parsed = otlp::parse(&json);
 
-	if let Err(error) = otlp::write(&state.db, &parsed.windows).await {
+	if let Err(error) = otlp::write_with(&state.db, &parsed.windows, received_at, admission).await {
 		let mut response = error_response(StatusCode::SERVICE_UNAVAILABLE, &error.to_string());
 		response
 			.headers_mut()

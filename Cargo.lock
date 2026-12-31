@@ -6098,6 +6098,7 @@ dependencies = [
  "hmac 0.12.1",
  "http",
  "ignore",
+ "leptoskit_analytics",
  "leptoskit_auth",
  "leptoskit_axum",
  "leptoskit_cloud_runtime",

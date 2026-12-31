@@ -14,6 +14,8 @@ use crate::access::Permission;
 use crate::access::ProjectRole;
 use crate::access::RESERVED_ENVIRONMENT_NAMES;
 use crate::access::RESERVED_PROJECT_SLUGS;
+use crate::projects::CollectionChange;
+use crate::projects::CollectionSettings;
 use crate::projects::CreatedProject;
 use crate::projects::Detected;
 use crate::projects::EnvironmentKind;
@@ -128,6 +130,7 @@ pub(crate) async fn project(
 	)
 	.await?;
 	Ok(ProjectDetail {
+		collection: collection(&project)?,
 		environments: environments_of(cx.db(), &project).await?,
 		detected: detected(&project),
 		project: ProjectSummary {
@@ -205,6 +208,11 @@ pub(crate) async fn create_project(
 		detected_variables: Json(detected.variables.clone()),
 		home_id: None,
 		picture_removed: false,
+		collection_pending: true,
+		collect_analytics: false,
+		collect_crashes: false,
+		analytics_retention_days: 90,
+		collection_revision: 0,
 	}
 	.insert(cx.tx())
 	.await
@@ -589,4 +597,183 @@ fn wake_after(cx: &rpc::MutationCx, removals: usize) -> rpc::Result<()> {
 	}
 
 	Ok(())
+}
+
+fn collection(row: &Project) -> rpc::Result<CollectionSettings> {
+	let retention_days = u16::try_from(row.analytics_retention_days)
+		.ok()
+		.filter(|days| *days > 0)
+		.ok_or_else(|| rpc::Error::server("invalid analytics retention"))?;
+	Ok(CollectionSettings {
+		analytics: row.collect_analytics && !row.collection_pending,
+		crashes: row.collect_crashes && !row.collection_pending,
+		pending: row.collection_pending,
+		retention_days,
+		revision: row.collection_revision,
+	})
+}
+
+/// Apply only explicit changes against the revision the owner saw. A
+/// retention-only edit must neither confirm nor dismiss the suggestions.
+pub(crate) async fn set_project_collection(
+	cx: &rpc::MutationCx,
+	organization: &str,
+	project: &str,
+	project_id: uuid::Uuid,
+	revision: i64,
+	change: CollectionChange,
+	confirm: Option<&str>,
+) -> rpc::Result<CollectionSettings> {
+	let (access, row) = authorize::project(
+		cx.tx(),
+		cx.context(),
+		organization,
+		project,
+		Permission::ManageCollection,
+	)
+	.await?;
+	let old = collection(&row)?;
+	let stale = || rpc::Error::conflict("stale_revision: reload the project's collection settings");
+
+	// A transfer frees the slug. Its new occupant can have the same revision.
+	if row.id.uuid() != project_id || revision != old.revision {
+		return Err(stale());
+	}
+
+	let next = CollectionSettings {
+		analytics: change.analytics.unwrap_or(old.analytics),
+		crashes: change.crashes.unwrap_or(old.crashes),
+		pending: old.pending && change.analytics.is_none() && change.crashes.is_none(),
+		retention_days: change.retention_days.unwrap_or(old.retention_days),
+		revision: old.revision,
+	};
+
+	if next.retention_days == 0 {
+		return Err(rpc::Error::invalid(
+			"invalid_retention: keep events for at least one day",
+		));
+	}
+
+	if next == old {
+		return Ok(old);
+	}
+
+	if (next.analytics && !old.analytics) || (next.crashes && !old.crashes) {
+		confirmed(
+			confirm.unwrap_or_default(),
+			project,
+			"start collection",
+			"slug",
+		)?;
+	}
+
+	let next = CollectionSettings {
+		revision: revision + 1,
+		..next
+	};
+	let id = row.id;
+	let owner = access.organization.id;
+	let changed = Project::update()
+		.filter(|row| {
+			row.id.eq(id) & row.organization_id.eq(owner) & row.collection_revision.eq(revision)
+		})
+		.set(|row| row.collect_analytics, next.analytics)
+		.set(|row| row.collect_crashes, next.crashes)
+		.set(|row| row.collection_pending, next.pending)
+		.set(
+			|row| row.analytics_retention_days,
+			i32::from(next.retention_days),
+		)
+		.set(|row| row.collection_revision, next.revision)
+		.run(cx.tx())
+		.await?;
+
+	if changed != 1 {
+		return Err(stale());
+	}
+
+	audit::record(
+		cx.tx(),
+		&Actor::from(&access.caller),
+		"project.collection",
+		Some(owner),
+		Some(id),
+		Some(format!(
+			"analytics={} crashes={} retention_days={}",
+			next.analytics, next.crashes, next.retention_days
+		)),
+		&client(cx.context()),
+	)
+	.await?;
+	Ok(next)
+}
+
+/// The managed service for one trusted project binding. The host must
+/// supply a separate, migrated analytics database and caller verifier per
+/// project. Never choose these from a client-supplied slug or token alone.
+/// A removed project or unavailable control plane permits no writes.
+#[cfg(feature = "managed-analytics")]
+pub fn analytics_routes(
+	control: leptoskit_db::Db,
+	project: leptoskit_db::Id<Project>,
+	events: leptoskit_db::Db,
+	origin: Option<&str>,
+	config: leptoskit_analytics::service::IngestConfig,
+	callers: impl rpc::server::Identify,
+) -> (leptoskit_axum::axum::Router, rpc::server::Live) {
+	use leptoskit_analytics::service::managed;
+
+	use leptoskit_db::Dialect;
+	use leptoskit_db::Read as _;
+	use leptoskit_db::Statement;
+	use leptoskit_db::Value;
+
+	let reader = control.clone();
+	let source = managed::Source::new(
+		move || {
+			let db = reader.clone();
+			async move { collection_policy(&db, project).await }
+		},
+		move || {
+			let db = control.clone();
+			async move {
+				let tx = db.begin().await?;
+
+				// SQLite already owns the writer via BEGIN IMMEDIATE. PostgreSQL
+				// collectors can share this project's lock with one another.
+				if tx.dialect() == Dialect::Postgres {
+					tx.fetch(Statement::new(
+						"SELECT id FROM projects WHERE id = $1 FOR SHARE",
+						vec![Value::Uuid(project.uuid())],
+					))
+					.await?;
+				}
+
+				let policy = collection_policy(&tx, project).await?;
+				Ok((policy, tx))
+			}
+		},
+	);
+	managed::routes(events, origin, config, callers, source)
+}
+
+#[cfg(feature = "managed-analytics")]
+async fn collection_policy(
+	db: &impl leptoskit_db::Read,
+	project: leptoskit_db::Id<Project>,
+) -> rpc::Result<leptoskit_analytics::service::managed::Policy> {
+	let row = Project::query()
+		.filter(|row| row.id.eq(project))
+		.one(db)
+		.await?;
+	let saved = collection(&row)?;
+	Ok(leptoskit_analytics::service::managed::Policy {
+		project: row.id.uuid(),
+		owner: row.organization_id.uuid(),
+		revision: saved.revision,
+		analytics: saved.analytics,
+		crashes: saved.crashes,
+		retention_days: std::num::NonZeroU16::new(saved.retention_days)
+			.ok_or_else(|| rpc::Error::server("invalid analytics retention"))?,
+	})
 }

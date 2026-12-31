@@ -596,6 +596,11 @@ mod tests {
 			detected_variables: leptoskit_db::Json(Vec::new()),
 			home_id: None,
 			picture_removed: false,
+			collection_pending: true,
+			collect_analytics: false,
+			collect_crashes: false,
+			analytics_retention_days: 90,
+			collection_revision: 0,
 		}
 		.insert(&system)
 		.await

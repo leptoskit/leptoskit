@@ -7,6 +7,7 @@ use leptoskit::query::QueryClient;
 use leptoskit::query::QueryFilter;
 use leptoskit::query::QueryHandle;
 use leptoskit::query::QueryObserverOptions;
+use leptoskit::query::SuccessArgs;
 use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
 use leptoskit::rpc::FnError;
@@ -77,6 +78,11 @@ pub struct Moved {
 /// (`/<org>/<project>/settings`).
 #[derive(Clone, Copy)]
 pub struct ProjectSettings {
+	/// Unsaved collection choices on this project.
+	pub collection: RwSignal<Option<CollectionDraft>>,
+	/// The owner’s explicit decision.
+	pub save_collection:
+		MutationHandle<projects::SetProjectCollection, projects::CollectionSettings, FnError>,
 	/// Who can see the project, and who's invited to it.
 	pub people: QueryHandle<ProjectPeople, FnError>,
 	/// The project what's typed here belongs to, by its organisation's slug
@@ -163,6 +169,8 @@ impl ProjectSettings {
 		let navigation = navigation.clone();
 
 		Self {
+			collection: RwSignal::new(None),
+			save_collection: use_mutation(mutation_scope::<projects::SetProjectCollection>()),
 			people: use_query_with(
 				query_scope::<ProjectAccess>(),
 				move || match navigation.current() {
@@ -225,6 +233,8 @@ impl ProjectSettings {
 
 		self.about
 			.set(Some((organization.to_owned(), project.to_owned())));
+		self.collection.set(None);
+		self.save_collection.reset();
 		self.email.set(String::new());
 		self.role.set(ProjectRole::Developer);
 		self.email_problem.set(None);
@@ -304,6 +314,11 @@ pub fn project_moved(
 			}),
 			ProjectDetail {
 				project: moved.project.clone(),
+				collection: projects::CollectionSettings {
+					retention_days: detail.collection.retention_days,
+					revision: detail.collection.revision + 1,
+					..Default::default()
+				},
 				..detail
 			},
 		);
@@ -345,4 +360,58 @@ pub fn project_moved(
 
 	drop(client.invalidate_scope(&query_scope::<Projects>()));
 	drop(client.invalidate_scope(&query_scope::<OrganizationAccess>()));
+}
+
+/// Keeps invalid input local and pins edits to the version the owner saw.
+#[derive(Clone, Debug)]
+pub struct CollectionDraft {
+	pub project_id: Uuid,
+	pub revision: i64,
+	pub analytics: bool,
+	pub crashes: bool,
+	pub days: String,
+}
+
+impl ProjectSettings {
+	/// A slug can be reused by another project at exactly the same revision.
+	pub(crate) fn collection_draft(
+		&self,
+		project_id: Uuid,
+		saved: projects::CollectionSettings,
+	) -> CollectionDraft {
+		self.collection
+			.get()
+			.filter(|draft| draft.project_id == project_id && draft.revision == saved.revision)
+			.unwrap_or_else(|| CollectionDraft {
+				project_id,
+				revision: saved.revision,
+				analytics: saved.pending || saved.analytics,
+				crashes: saved.pending || saved.crashes,
+				days: saved.retention_days.to_string(),
+			})
+	}
+}
+
+/// A late response can replace only the exact project version that was edited.
+pub fn collection_saved(
+	args: SuccessArgs<projects::CollectionSettings, projects::SetProjectCollection, ()>,
+) {
+	let sent = args.variables;
+	args.client.update_query_data(
+		&query_scope::<projects::Project>(),
+		Args::new(projects::Project {
+			organization: sent.organization,
+			slug: sent.project,
+		}),
+		|detail| {
+			let mut detail = detail?;
+
+			if detail.project.id != sent.project_id || detail.collection.revision != sent.revision {
+				return None;
+			}
+
+			detail.collection = args.data;
+			Some(detail)
+		},
+	);
 }
