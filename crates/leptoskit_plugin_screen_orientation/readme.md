@@ -74,7 +74,7 @@ Add `leptoskit_plugin_screen_orientation` as a direct dependency and select the 
 ```toml
 # In a native host, select `screen-orientation` in `native.plugins`.
 [dependencies]
-leptoskit_plugin_screen_orientation = { version = "0.1", features = ["guest"] }
+leptoskit_plugin_screen_orientation = { version = "0.5.2", features = ["guest"] }
 ```
 
 ## Learn more

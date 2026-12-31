@@ -157,7 +157,7 @@ On an iOS device the whole enrollment is this crate's `native` module, behind th
 
 ```toml
 [dependencies]
-leptoskit_notifications = { version = "0.4", features = ["native"] }
+leptoskit_notifications = { version = "0.5.2", features = ["native"] }
 
 [native]
 plugins = ["notifications"]
@@ -227,7 +227,7 @@ Depend on the crate and select the plugin exactly as for iOS, then opt the Andro
 
 ```toml
 [dependencies]
-leptoskit_notifications = { version = "0.4", features = ["native"] }
+leptoskit_notifications = { version = "0.5.2", features = ["native"] }
 
 [native]
 plugins = ["notifications"]
@@ -321,7 +321,7 @@ On a Mac the enrollment is the same `native` module as iOS and Android — the s
 
 ```toml
 [dependencies]
-leptoskit_notifications = { version = "0.4", features = ["native"] }
+leptoskit_notifications = { version = "0.5.2", features = ["native"] }
 
 [native]
 plugins = ["notifications"]
@@ -393,7 +393,7 @@ On the web the whole enrollment is this crate's `browser` module, behind the fea
 
 ```toml
 [dependencies]
-leptoskit_notifications = { version = "0.4", features = ["browser"] }
+leptoskit_notifications = { version = "0.5.2", features = ["browser"] }
 ```
 
 The module is three things: the **receiver** service-worker script, an **availability** check, and the **enroll** and **disable** flows. All of it rides your app's own RPC client, so the enrollment is the signed-in person's, forwarded by your app exactly as their inbox reads are — no service token, and no copy of the session anywhere in the module or in the worker.

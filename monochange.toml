@@ -275,6 +275,10 @@ versioned_files = [
 	# that downloads it.
 	{ path = "devtools/**/Cargo.toml", regex = 'leptoskit\w* = \{ version = "=(?<version>\d+\.\d+\.\d+)"' },
 	{ path = "benchmarks/arena/apps/leptoskit/**/Cargo.toml", regex = 'leptoskit\w* = \{ version = "=(?<version>\d+\.\d+\.\d+)"' },
+	# The guides and the crates' readmes say which version to depend on. The
+	# readmes are what crates.io shows.
+	{ path = "docs/src/**/*.md", regex = 'leptoskit\w* = (?:\{ version = )?"(?<version>\d+\.\d+\.\d+)"' },
+	{ path = "crates/*/readme.md", regex = 'leptoskit\w* = (?:\{ version = )?"(?<version>\d+\.\d+\.\d+)"' },
 ]
 
 # One changelog at the root, listing every package. Each package's own

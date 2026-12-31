@@ -72,7 +72,7 @@ Add `leptoskit_plugin_tracking_transparency` as a direct dependency and select t
 ```toml
 # In a native host, select `tracking-transparency` in `native.plugins`.
 [dependencies]
-leptoskit_plugin_tracking_transparency = { version = "0.1", features = ["guest"] }
+leptoskit_plugin_tracking_transparency = { version = "0.5.2", features = ["guest"] }
 ```
 
 ## Learn more

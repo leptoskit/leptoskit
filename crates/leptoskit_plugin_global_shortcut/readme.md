@@ -60,7 +60,7 @@ Native hosts construct `GlobalShortcuts` after event-loop startup and may expose
 ```toml
 # Construct the host explicitly; there is no automatic `native.plugins` entry.
 [dependencies]
-leptoskit_plugin_global_shortcut = "0.1"
+leptoskit_plugin_global_shortcut = "0.5.2"
 ```
 
 ## Learn more

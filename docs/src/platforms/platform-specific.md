@@ -124,7 +124,7 @@ Your app crate can opt into mobile and desktop OS integrations directly through 
 ```toml
 [dependencies]
 # Pick individual features or the mobile-surfaces / desktop-extras bundles:
-leptoskit = { version = "0.4", features = ["mobile-surfaces"] }
+leptoskit = { version = "0.5.2", features = ["mobile-surfaces"] }
 ```
 
 | `leptoskit` Cargo feature | Re-exported module                     | Covers                                                                                                               |

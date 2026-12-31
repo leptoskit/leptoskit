@@ -34,7 +34,7 @@ The generated module calls `leptoskit_router` by name, so the app depends on it 
 
 ```toml
 [dependencies]
-leptoskit_router = "0.5"
+leptoskit_router = "0.5.2"
 
 [features]
 web = ["leptoskit/web", "leptoskit_router/web"]

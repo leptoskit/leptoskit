@@ -49,7 +49,7 @@ Apps enable the `extension` feature, name entry points with `entry!`, and build 
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.1", features = ["extension"] }
+leptoskit = { version = "0.5.2", features = ["extension"] }
 ```
 
 ## Learn more

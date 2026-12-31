@@ -60,7 +60,7 @@ Add `leptoskit_plugin_keep_awake` as a direct dependency and select the `keep-aw
 ```toml
 # In a native host, select `keep-awake` in `native.plugins`.
 [dependencies]
-leptoskit_plugin_keep_awake = { version = "0.1", features = ["guest"] }
+leptoskit_plugin_keep_awake = { version = "0.5.2", features = ["guest"] }
 ```
 
 ## Learn more

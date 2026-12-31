@@ -63,7 +63,7 @@ Add `leptoskit_plugin_haptics` as a direct dependency and select the `haptics` p
 ```toml
 # In a native host, select `haptics` in `native.plugins`.
 [dependencies]
-leptoskit_plugin_haptics = { version = "0.1", features = ["guest"] }
+leptoskit_plugin_haptics = { version = "0.5.2", features = ["guest"] }
 ```
 
 ## Learn more

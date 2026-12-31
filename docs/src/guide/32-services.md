@@ -97,9 +97,9 @@ A service's operations live in its library, which the app depends on too. That's
 ```toml
 # analytics_service/Cargo.toml
 [dependencies]
-leptoskit_db = "0.4"
-leptoskit_rpc = { version = "0.4", features = ["client"] }
-leptoskit_axum = { version = "0.4", optional = true }
+leptoskit_db = "0.5.2"
+leptoskit_rpc = { version = "0.5.2", features = ["client"] }
+leptoskit_axum = { version = "0.5.2", optional = true }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 
@@ -266,7 +266,7 @@ The app depends on the service's library, without its `service` feature:
 # my_app/Cargo.toml
 [dependencies]
 analytics_service = { path = "../analytics_service" }
-leptoskit_rpc = { version = "0.4", features = ["client"] }
+leptoskit_rpc = { version = "0.5.2", features = ["client"] }
 
 [features]
 # The server calls the service over HTTP while it renders.

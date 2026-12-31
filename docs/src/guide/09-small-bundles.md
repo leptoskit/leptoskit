@@ -33,8 +33,8 @@ path = "src/main.rs"
 required-features = ["ssr"]
 
 [dependencies]
-leptoskit = "0.5"
-leptoskit_web = "0.4"
+leptoskit = "0.5.2"
+leptoskit_web = "0.5.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wasm-bindgen = { version = "=0.2.129", optional = true }

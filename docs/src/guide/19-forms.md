@@ -4,7 +4,7 @@ A form is field rules plus what the user did with them. `leptoskit_form` is that
 
 ```toml
 [dependencies]
-leptoskit_form = "0.4"
+leptoskit_form = "0.5.2"
 ```
 
 Or enable `leptoskit`'s `form` feature (which implies `aria`) and import `leptoskit::form::*`.
