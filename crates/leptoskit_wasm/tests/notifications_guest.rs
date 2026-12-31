@@ -33,6 +33,7 @@ use leptoskit_bridge::MethodId;
 use leptoskit_bridge::PluginId;
 use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
+use leptoskit_plugin_http::Method;
 use leptoskit_plugin_http::protocol;
 use leptoskit_plugin_notifications::ApsEnvironment;
 use leptoskit_plugin_notifications::DeviceInfo;
@@ -549,11 +550,34 @@ fn register(host: &mut WasmHost<HeadlessBackend>, name: &str, methods: &[MethodI
 	plugin
 }
 
+/// The RPC operation a request addresses, and its JSON arguments: `GET`
+/// carries them percent-encoded in `?input=`, `POST` in its body.
+fn operation_and_body(request: &leptoskit_plugin_http::Request) -> (String, String) {
+	let url = url::Url::parse(&request.url).expect("the guest addressed an absolute URL");
+	let operation = url
+		.path_segments()
+		.and_then(|mut segments| segments.next_back())
+		.expect("the RPC route names an operation")
+		.to_owned();
+
+	let body = match request.method {
+		Method::Get => url
+			.query_pairs()
+			.into_iter()
+			.find_map(|(name, value)| (name == "input").then(|| value.into_owned()))
+			.unwrap_or_else(|| "{}".to_owned()),
+		Method::Post => String::from_utf8_lossy(&request.body).into_owned(),
+		method => panic!("the guest addressed an unexpected HTTP method {method:?}"),
+	};
+
+	(operation, body)
+}
+
 /// One HTTP-plugin call: decode the frame, assert the signed transport,
 /// answer from the fake service's script.
 fn http_reply(service: &mut Service, payload: &[u8]) -> Result<Bytes, Error> {
 	let request = protocol::decode_request(payload).expect("an HTTP request");
-	let operation = request.url.rsplit('/').next().unwrap_or_default();
+	let (operation, body) = operation_and_body(&request);
 	let authorization = request
 		.headers
 		.iter()
@@ -570,9 +594,8 @@ fn http_reply(service: &mut Service, payload: &[u8]) -> Result<Bytes, Error> {
 		Some("Bearer probe-token"),
 		"every call the guest makes is signed by the configured credentials"
 	);
-	let body = String::from_utf8_lossy(&request.body).into_owned();
 
-	let (status, answer) = match operation {
+	let (status, answer) = match operation.as_str() {
 		"register_push_endpoint" => {
 			let (status, body) = service.register(&body);
 			let _ = key;

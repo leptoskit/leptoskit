@@ -30,6 +30,7 @@ rules:
     ignore:
       - benchmarks.yml
       - ci.yml
+      - desktop-ota-e2e.yml
       - harmonyos.yml
       - docs.yml
       - hosted-pilot.yml

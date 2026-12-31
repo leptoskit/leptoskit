@@ -31,6 +31,7 @@ use axum::body::Body;
 use axum::http::Request;
 use axum::http::StatusCode;
 use axum::http::header;
+use demo_pages::model::code_in;
 use demo_service::activity::Analytics;
 use demo_service::generation;
 use demo_service::notes::DemoNote;
@@ -222,16 +223,16 @@ async fn sign_in(browser: &mut Browser, router: &Router, persona: &str) -> Strin
 	assert_eq!(sent.status(), StatusCode::NO_CONTENT, "the code is sent");
 
 	let view = json_body(browser.get(router, "/demo/inbox").await).await;
-	let subject = view["messages"]
+	let text = view["messages"]
 		.as_array()
 		.expect("messages")
 		.iter()
 		.find(|message| message["to"] == address.as_str())
-		.expect("the code arrives")["subject"]
+		.expect("the code arrives")["text"]
 		.as_str()
-		.expect("a subject")
+		.expect("a text")
 		.to_owned();
-	let code = subject.rsplit(' ').next().expect("a code").to_owned();
+	let code = code_in(&text).expect("a code").to_owned();
 
 	let verified = browser
 		.post_json(

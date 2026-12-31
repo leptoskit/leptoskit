@@ -15,5 +15,6 @@ Options:
       --platform <PLATFORM>  Application platform; native releases use a platform-specific channel
       --mandatory            Whether the release is mandatory for clients
       --signing-key <PATH>   The file holding the publisher signing key. Without it, the key is read from the `LEPTOSKIT_CODEPUSH_SIGNING_KEY` environment variable
+      --binary-deltas        Also emit compact `LKD2` binary deltas (`.lkdelta`) alongside JSON deltas for faster desktop and mobile patching
   -h, --help                 Print help
   -V, --version              Print version

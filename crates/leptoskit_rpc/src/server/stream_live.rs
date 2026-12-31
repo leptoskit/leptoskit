@@ -254,6 +254,7 @@ impl LiveStreams {
 			mut frames,
 			out,
 			resume_floor: _,
+			row_patches: _,
 			caller,
 			address,
 		} = opened;
@@ -277,6 +278,7 @@ impl LiveStreams {
 				version: 0,
 				heartbeat_seconds: HEARTBEAT_SECONDS,
 				outdated_client: false,
+				epoch: None,
 			})
 			.await;
 
@@ -387,8 +389,8 @@ impl Session {
 					if !self.handle(incoming).await { return false; }
 				}
 				Some(frame) = self.streams.recv() => {
-					if let Some(text) = self.streams.accept(frame)
-						&& !self.deliver(Outbound::Frame { text, version: None }).await
+					if let Some(frame) = self.streams.accept(frame)
+						&& !self.deliver(Outbound::from_frame(frame, None)).await
 					{
 						return false;
 					}
@@ -401,10 +403,7 @@ impl Session {
 	}
 
 	async fn send(&self, frame: ServerFrame) -> bool {
-		let Some(outbound) = Outbound::frame(&frame, None) else {
-			return true;
-		};
-		self.deliver(outbound).await
+		self.deliver(Outbound::from_frame(frame, None)).await
 	}
 
 	/// Queues `outbound` for the transport. A client that stops reading
@@ -536,14 +535,8 @@ impl Session {
 
 	/// Stops every stream, telling the client each was interrupted.
 	async fn interrupt(&mut self) -> bool {
-		for text in self.streams.interrupt().await {
-			if !self
-				.deliver(Outbound::Frame {
-					text,
-					version: None,
-				})
-				.await
-			{
+		for frame in self.streams.interrupt().await {
+			if !self.deliver(Outbound::from_frame(frame, None)).await {
 				return false;
 			}
 		}

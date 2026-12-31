@@ -72,6 +72,9 @@
 //! canvist's own types stay out of this crate's API: canvist is still moving
 //! fast, and its releases should not break apps that only hold a handle.
 
+pub mod canvas;
+pub mod collab;
+pub mod rich;
 mod session;
 mod state;
 #[cfg(any(test, all(feature = "web", target_arch = "wasm32")))]
@@ -80,6 +83,26 @@ mod text;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub mod web;
 
+pub use canvas::ArtboardLayer;
+pub use canvas::AutoLayout;
+pub use canvas::CanvasArtboard;
+pub use canvas::CanvistCanvasState;
+pub use canvas::LayoutDirection;
+pub use collab::AnchoredComment;
+pub use collab::CollabActorKind;
+pub use collab::CollabBlock;
+pub use collab::CollabDelta;
+pub use collab::CollabError;
+pub use collab::CollabOp;
+pub use collab::CollabPresence;
+pub use collab::CollabRoom;
+pub use collab::CollabSnapshot;
+pub use collab::DecodeLimits;
+pub use collab::OpStamp;
+pub use rich::InlineMarks;
+pub use rich::RichDocument;
+pub use rich::RichNode;
+pub use rich::RichSpan;
 pub use state::CanvistError;
 pub use state::CanvistState;
 pub use state::Change;

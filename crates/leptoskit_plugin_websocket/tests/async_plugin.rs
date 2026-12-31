@@ -116,18 +116,25 @@ fn consume(reply: Reply) -> Bytes {
 	bridge.complete_reply(call, Ok(reply)).unwrap();
 	bridge.take_result(call).unwrap().unwrap().unwrap()
 }
-async fn open(plugin: &WebSocketPlugin, url: &str) -> ConnectionId {
+async fn open_with_protocols(
+	plugin: &WebSocketPlugin,
+	url: &str,
+	subprotocols: &[String],
+) -> ConnectionId {
 	protocol::decode_id(&consume(
 		plugin
 			.invoke(
 				MethodId(0),
-				protocol::open(url, &[]).unwrap(),
+				protocol::open(url, subprotocols).unwrap(),
 				CancellationToken::new(),
 			)
 			.await
 			.unwrap(),
 	))
 	.unwrap()
+}
+async fn open(plugin: &WebSocketPlugin, url: &str) -> ConnectionId {
+	open_with_protocols(plugin, url, &[]).await
 }
 async fn rpc(plugin: &WebSocketPlugin, method: u32, bytes: Bytes) -> Result<Reply, Error> {
 	plugin
@@ -305,5 +312,104 @@ async fn completed_close_releases_connection_capacity_before_reopening() {
 	}
 
 	plugin.shutdown().await;
+	server.await.unwrap();
+}
+
+#[tokio::test]
+async fn negotiated_subprotocol_is_exposed_via_method_4() {
+	use tungstenite::handshake::server::Request;
+	use tungstenite::handshake::server::Response;
+
+	let (listener, url) = listener().await;
+	let server = tokio::spawn(async move {
+		for chosen in ["leptoskit.live.v1.wire", "leptoskit.live.v1.json"] {
+			let (stream, _) = listener.accept().await.unwrap();
+			#[expect(
+				clippy::result_large_err,
+				reason = "tungstenite's handshake callback fixes its error type"
+			)]
+			let select = |request: &Request, mut response: Response| {
+				let offered = request.headers()["Sec-WebSocket-Protocol"]
+					.to_str()
+					.unwrap();
+				assert_eq!(offered, "leptoskit.live.v1.wire, leptoskit.live.v1.json");
+				response
+					.headers_mut()
+					.insert("Sec-WebSocket-Protocol", chosen.parse().unwrap());
+				Ok(response)
+			};
+			let mut socket = tokio_tungstenite::accept_hdr_async(stream, select)
+				.await
+				.unwrap();
+			assert!(matches!(
+				socket.next().await,
+				Some(Ok(tungstenite::Message::Close(_)))
+			));
+			socket.flush().await.unwrap();
+		}
+
+		let (stream, _) = listener.accept().await.unwrap();
+		let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+		assert!(matches!(
+			socket.next().await,
+			Some(Ok(tungstenite::Message::Close(_)))
+		));
+		socket.flush().await.unwrap();
+	});
+	let plugin = plugin(&url);
+	let offered = [
+		"leptoskit.live.v1.wire".to_owned(),
+		"leptoskit.live.v1.json".to_owned(),
+	];
+
+	let wire = open_with_protocols(&plugin, &url, &offered).await;
+	let reply = rpc(&plugin, 4, protocol::id(wire)).await.unwrap();
+	assert!(reply.bytes().len() <= plugin.reply_limit(MethodId(4)).unwrap());
+	assert_eq!(
+		protocol::decode_protocol(reply.bytes()).unwrap(),
+		Some("leptoskit.live.v1.wire".to_owned())
+	);
+	let cancelled = CancellationToken::new();
+	cancelled.cancel();
+	assert!(matches!(
+		plugin
+			.invoke(MethodId(4), protocol::id(wire), cancelled)
+			.await,
+		Err(Error::Cancelled)
+	));
+	assert!(matches!(
+		rpc(&plugin, 4, Bytes::from_static(&[0; 4])).await,
+		Err(Error::InvalidArgument)
+	));
+	rpc(&plugin, 3, protocol::close(wire, 1000, "done").unwrap())
+		.await
+		.unwrap();
+	assert!(matches!(
+		rpc(&plugin, 4, protocol::id(wire)).await,
+		Err(Error::InvalidCall)
+	));
+
+	let json = open_with_protocols(&plugin, &url, &offered).await;
+	let reply = rpc(&plugin, 4, protocol::id(json)).await.unwrap();
+	assert_eq!(
+		protocol::decode_protocol(reply.bytes()).unwrap(),
+		Some("leptoskit.live.v1.json".to_owned())
+	);
+	rpc(&plugin, 3, protocol::close(json, 1000, "done").unwrap())
+		.await
+		.unwrap();
+
+	let plain = open(&plugin, &url).await;
+	let reply = rpc(&plugin, 4, protocol::id(plain)).await.unwrap();
+	assert_eq!(protocol::decode_protocol(reply.bytes()).unwrap(), None);
+	rpc(&plugin, 3, protocol::close(plain, 1000, "done").unwrap())
+		.await
+		.unwrap();
+
+	plugin.shutdown().await;
+	assert!(matches!(
+		rpc(&plugin, 4, protocol::id(plain)).await,
+		Err(Error::Cancelled)
+	));
 	server.await.unwrap();
 }

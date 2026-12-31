@@ -859,7 +859,7 @@ async fn real_user_isolation_and_adversarial_defenses() {
 		.external_mailbox
 		.latest_to("real@customer.example")
 		.unwrap();
-	let code = mail.subject.rsplit(' ').next().unwrap();
+	let code = mail.code().unwrap();
 	let real_id = rig
 		.staging
 		.auth

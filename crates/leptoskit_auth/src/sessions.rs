@@ -618,7 +618,7 @@ impl Auth {
 		let Some(to) = crate::mfa::primary_email(connection, account).await? else {
 			return Ok(());
 		};
-		let (title, text) = new_sign_in_words(&self.inner.app_name, request, leptoskit_db::now());
+		let (title, text) = new_sign_in_words(self.name_in_emails(), request, leptoskit_db::now());
 		self.notify_address(to, &title, &text).await;
 		Ok(())
 	}
@@ -874,7 +874,11 @@ pub(crate) fn device_words(request: &RequestInfo) -> (String, Option<String>) {
 
 /// The title and text of the email about a sign-in from a new device, at
 /// `at`.
-fn new_sign_in_words(app: &str, request: &RequestInfo, at: Timestamp) -> (String, String) {
+pub(crate) fn new_sign_in_words(
+	app: &str,
+	request: &RequestInfo,
+	at: Timestamp,
+) -> (String, String) {
 	let (device, place) = device_words(request);
 	let from = match (place, request.ip_text()) {
 		(Some(place), Some(ip)) => format!(" near {place} ({ip})"),

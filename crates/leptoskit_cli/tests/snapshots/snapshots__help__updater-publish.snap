@@ -1,0 +1,35 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Publishes a staged native desktop release (signed manifest, artifacts, and `LKD2` binary deltas) to LeptosKit Cloud, either uploading binaries to Cloud storage or forwarding downloads to GitHub Releases for free
+
+Usage: leptoskit updater publish [OPTIONS]
+
+Options:
+      --app-target <NAME>
+          Select a named target from the root leptoskit.toml
+      --store <STORE>
+          Local release store directory; defaults to `updater-releases/` [default: updater-releases]
+      --channel <CHANNEL>
+          Release channel to publish [default: stable]
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+      --version <VERSION>
+          Specific version to publish (defaults to the channel's latest)
+      --org <ORG>
+          LeptosKit Cloud organization slug
+      --project <PROJECT>
+          LeptosKit Cloud project slug
+  -e, --environment <ENVIRONMENT>
+          LeptosKit Cloud environment name (defaults to `production`)
+      --url <URL>
+          LeptosKit Cloud origin override
+      --github-release <OWNER/REPO[@TAG]>
+          Forward downloads to a GitHub release (`owner/repo@tag` or `owner/repo` using `v<version>`) with zero Cloud storage or egress
+      --from-github
+          Forward downloads to GitHub Releases using `[updater].github_repo` and tag `v<version>` with zero Cloud storage or egress
+      --external-base-url <URL>
+          Forward downloads to a custom external HTTPS base URL (`<URL>/<filename>`) instead of uploading binaries to Cloud storage
+  -h, --help
+          Print help

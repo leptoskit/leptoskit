@@ -70,6 +70,9 @@ struct Cluster {
 	migration_fails: bool,
 	/// What was said to be applied already.
 	taken_over: Vec<Value>,
+	/// A verb and a resource the worker's role doesn't give it, and how many
+	/// times that is asked before it does.
+	withheld: Option<(&'static str, &'static str, u32)>,
 }
 
 impl Cluster {
@@ -197,6 +200,76 @@ impl Cluster {
 		}
 	}
 
+	/// Answers a `SubjectAccessReview` by the roles that were applied and what
+	/// binds them.
+	fn review(&self, review: &Value) -> Value {
+		let asked = &review["spec"]["resourceAttributes"];
+		let said = |name: &str| asked[name].as_str().unwrap();
+		let resource = match said("subresource") {
+			"" => said("resource").to_owned(),
+			subresource => format!("{}/{subresource}", said("resource")),
+		};
+		let is_asked_about = |subject: &Value| {
+			let (namespace, name) = (&subject["namespace"], &subject["name"]);
+			let user = format!(
+				"system:serviceaccount:{}:{}",
+				namespace.as_str().unwrap(),
+				name.as_str().unwrap()
+			);
+			review["spec"]["user"] == user
+		};
+		let holds = |list: &Value, word: &str| list.as_array().unwrap().contains(&json!(word));
+		let allowed = self
+			.objects
+			.iter()
+			.filter(|((kind, ..), _)| kind == "clusterrolebinding")
+			.map(|(_, binding)| binding)
+			.filter(|binding| {
+				let subjects = binding["subjects"].as_array().unwrap();
+				subjects.iter().any(is_asked_about)
+			})
+			.filter_map(|binding| {
+				let role = binding["roleRef"]["name"].as_str().unwrap();
+				self.objects.get(&key("ClusterRole", "", role))
+			})
+			.flat_map(|role| role["rules"].as_array().unwrap())
+			.any(|rule| {
+				holds(&rule["apiGroups"], said("group"))
+					&& holds(&rule["resources"], &resource)
+					&& holds(&rule["verbs"], said("verb"))
+			});
+		let withheld = self
+			.withheld
+			.is_some_and(|(verb, held, _)| verb == said("verb") && held == resource);
+		let mut answer = review.clone();
+		answer["status"] = json!({"allowed": allowed && !withheld});
+
+		// As the cluster does.
+		answer["spec"]["resourceAttributes"]
+			.as_object_mut()
+			.unwrap()
+			.retain(|_, value| value != "");
+		answer
+	}
+
+	/// Answers a file of them, one after the other.
+	fn reviews(&mut self, file: &str) -> String {
+		let list: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+		let answers: Vec<String> = list["items"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|review| format!("{:#}", self.review(review)))
+			.collect();
+
+		if let Some((_, _, left)) = &mut self.withheld {
+			*left = left.saturating_sub(1);
+		}
+
+		self.withheld.take_if(|(_, _, left)| *left == 0);
+		answers.join("\n")
+	}
+
 	fn taint(&mut self, node: &str, taint: &str) {
 		self.changes.push(format!("taint {node} {taint}"));
 		let taints = match taint.strip_suffix('-') {
@@ -251,6 +324,7 @@ impl CommandRunner for Cluster {
 				self.taken_over.push(object);
 				Ok(String::new())
 			}
+			["create", "-f", file, "-o", "json"] => Ok(self.reviews(file)),
 			[verb @ ("apply" | "create"), "-f", file, only_try @ ..] => {
 				let object: Value =
 					serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
@@ -683,6 +757,64 @@ fn a_missing_secret_stops_an_update_before_anything_changes() {
 		error,
 		"this release needs Secrets the cluster doesn't have: \
 		 leptoskit-cloud-control/control-secrets (smtp-url)"
+	);
+	assert_eq!(cluster.changes, Vec::<String>::new());
+}
+
+#[test]
+fn a_worker_the_cluster_does_not_allow_its_work_stops_an_update() {
+	let mut cluster = cluster();
+	cluster.withheld = Some(("patch", "deployments", u32::MAX));
+	let error = update(&mut cluster, &release()).1.unwrap_err().to_string();
+
+	assert_eq!(
+		error,
+		"the cluster doesn't let the worker patch `deployments` in `apps`, which its role allows; \
+		 the worker was left as it was"
+	);
+	assert!(cluster.changed("clusterrole/leptoskit-cloud-runtime"));
+
+	for later in [
+		"helmchart/keda",
+		"deployment/control",
+		"deployment/cluster-worker",
+	] {
+		assert!(!cluster.changed(later), "{later} in {:#?}", cluster.changes);
+	}
+}
+
+#[test]
+fn a_role_the_cluster_does_not_go_by_yet_is_waited_for() {
+	let mut cluster = cluster();
+	cluster.withheld = Some(("get", "pods/log", 3));
+	update(&mut cluster, &release()).1.unwrap();
+	assert!(cluster.changed("deployment/cluster-worker"));
+}
+
+#[test]
+fn a_check_names_what_the_worker_would_newly_be_allowed() {
+	let mut cluster = cluster();
+	update(&mut cluster, &release()).1.unwrap();
+	cluster.changes.clear();
+	let check = Release {
+		check: true,
+		..release()
+	};
+	let newly = "the worker would newly be allowed to";
+	let (said, _) = update(&mut cluster, &check);
+	assert!(said.iter().all(|line| !line.starts_with(newly)), "{said:?}");
+
+	// The role of an earlier release.
+	let role = key("ClusterRole", "", "leptoskit-cloud-runtime");
+	cluster.objects.get_mut(&role).unwrap()["rules"]
+		.as_array_mut()
+		.unwrap()
+		.retain(|rule| rule["resources"] != json!(["pods/log"]));
+	let (said, result) = update(&mut cluster, &check);
+	result.unwrap();
+	assert!(
+		said.contains(&format!("{newly} get `pods/log`")),
+		"{said:?}"
 	);
 	assert_eq!(cluster.changes, Vec::<String>::new());
 }

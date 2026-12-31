@@ -36,6 +36,7 @@ optimize = "fast"
 split = true
 wasm_opt = true
 precompress = true
+function_names = false
 
 [native]
 update_contract = "mobile-v1"
@@ -94,3 +95,7 @@ no_unpinned_external_assets = "allow"
 no_raw_env_secret = "allow"
 no_response_cloaking = "allow"
 no_opaque_build_script = "allow"
+cms_no_raw_key = "warn"
+cms_unused_slot = "warn"
+cms_deprecated_slot = "warn"
+cms_missing_fallback = "warn"

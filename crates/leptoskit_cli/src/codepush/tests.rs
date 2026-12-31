@@ -483,6 +483,7 @@ fn rollout_targets_the_resolved_platform_and_uses_the_publisher_key() {
 		keys.clone(),
 	);
 	let (offer, signed) = client.latest_with_rollout(1).unwrap().unwrap();
+
 	let policy = RolloutState::default()
 		.accept(track, &offer, &signed.unwrap(), 1)
 		.unwrap();
@@ -538,6 +539,7 @@ fn release_command() -> crate::cli::CodepushCommand {
 		platform: None,
 		mandatory: false,
 		signing_key: Some("publisher.key".to_owned()),
+		binary_deltas: false,
 	}
 }
 

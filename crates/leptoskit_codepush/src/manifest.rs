@@ -47,6 +47,21 @@ pub fn hash_bytes(data: &[u8]) -> String {
 	hex::encode(digest)
 }
 
+/// The SHA-256 of everything `reader` gives, hex encoded, without holding it
+/// all in memory. It blocks while it reads.
+pub fn hash_reader(mut reader: impl Read) -> std::io::Result<String> {
+	let mut hasher = Sha256::new();
+	let mut buffer = vec![0_u8; 64 * 1024];
+
+	loop {
+		let read = reader.read(&mut buffer)?;
+		if read == 0 {
+			return Ok(hex::encode(hasher.finalize()));
+		}
+		hasher.update(&buffer[..read]);
+	}
+}
+
 /// One file in a bundle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BundleFile {
@@ -280,13 +295,30 @@ fn gzip(content: &[u8]) -> Result<Vec<u8>, CodePushError> {
 
 /// Where the chunk of `content` that starts at `start` ends.
 fn chunk_end(content: &[u8], start: usize) -> usize {
+	let remaining = content.len().saturating_sub(start);
+
+	if remaining < MIN_CHUNK {
+		return content.len();
+	}
+
+	// Each byte shifts `hash` left by 1 bit, so every byte more than 64
+	// positions before the first cut candidate (`start + MIN_CHUNK - 1`) is
+	// shifted completely out of the 64-bit state. Warming only the final 63
+	// bytes before the first cut point produces bit-for-bit identical cuts
+	// while skipping ~32 KiB of dead hashing per chunk.
+	let first_check = start + MIN_CHUNK - 1;
+	let warm_start = first_check - 63;
 	let mut hash = 0u64;
 
-	for (index, &byte) in content.iter().enumerate().skip(start) {
+	for &byte in &content[warm_start..first_check] {
+		hash = (hash << 1).wrapping_add(GEAR[usize::from(byte)]);
+	}
+
+	for (offset, &byte) in content[first_check..].iter().enumerate() {
 		hash = (hash << 1).wrapping_add(GEAR[usize::from(byte)]);
 
-		if index + 1 - start >= MIN_CHUNK && hash & CHUNK_MASK == 0 {
-			return index + 1;
+		if hash & CHUNK_MASK == 0 {
+			return first_check + offset + 1;
 		}
 	}
 
@@ -332,7 +364,8 @@ pub fn container_bytes(
 	blobs: &[Vec<u8>],
 ) -> Result<Vec<u8>, CodePushError> {
 	let manifest_bytes = serde_json::to_vec(manifest)?;
-	let mut out = Vec::with_capacity(HEADER_LEN + manifest_bytes.len());
+	let blobs_len: usize = blobs.iter().map(Vec::len).sum();
+	let mut out = Vec::with_capacity(HEADER_LEN + manifest_bytes.len() + blobs_len);
 	out.extend_from_slice(CONTAINER_MAGIC);
 	out.extend_from_slice(&(manifest_bytes.len() as u64).to_le_bytes());
 	out.extend_from_slice(&manifest_bytes);
@@ -502,11 +535,77 @@ fn validate_bundle_path(path: &str) -> Result<(), CodePushError> {
 	Ok(())
 }
 
+/// Reads only the header and JSON manifest of an `.lkb` file on disk without
+/// loading or decompressing its gzip payload blobs.
+pub(crate) fn read_container_manifest_from_file(
+	path: &Path,
+) -> Result<BundleManifest, CodePushError> {
+	let mut file = fs::File::open(path)?;
+	let file_len = file.metadata()?.len();
+
+	if file_len > MAX_CONTAINER_BYTES {
+		return Err(CodePushError::Malformed(
+			"container exceeds 32 MiB".to_owned(),
+		));
+	}
+
+	let mut header = [0u8; HEADER_LEN];
+	file.read_exact(&mut header)
+		.map_err(|_| CodePushError::Malformed("not an LKB1 container".to_owned()))?;
+
+	if &header[0..4] != CONTAINER_MAGIC {
+		return Err(CodePushError::Malformed("not an LKB1 container".to_owned()));
+	}
+
+	let manifest_len = u64::from_le_bytes(
+		header[4..HEADER_LEN]
+			.try_into()
+			.expect("the length prefix is eight bytes"),
+	);
+
+	if manifest_len > MAX_MANIFEST_BYTES {
+		return Err(CodePushError::Malformed(
+			"manifest exceeds 1 MiB".to_owned(),
+		));
+	}
+
+	let manifest_end = HEADER_LEN as u64 + manifest_len;
+
+	if manifest_end > file_len {
+		return Err(CodePushError::Malformed(
+			"truncated container manifest".to_owned(),
+		));
+	}
+
+	let mut raw = vec![0u8; manifest_len as usize];
+	file.read_exact(&mut raw)?;
+	let manifest: BundleManifest = serde_json::from_slice(&raw)?;
+
+	if manifest.files.len() > MAX_BUNDLE_FILES {
+		return Err(CodePushError::Malformed(
+			"bundle exceeds 4096 files".to_owned(),
+		));
+	}
+
+	if manifest.format_version != MANIFEST_FORMAT_VERSION {
+		return Err(CodePushError::UnsupportedFormatVersion(
+			manifest.format_version,
+		));
+	}
+
+	for entry in &manifest.files {
+		validate_bundle_path(&entry.path)?;
+	}
+
+	Ok(manifest)
+}
+
 /// Inflates one entry, reading at most one byte past its declared size so a
 /// gzip bomb cannot grow without bound, then requires the exact size and
 /// that the gzip stream used every byte of the entry.
 fn decompress(compressed: &[u8], entry: &BundleFile) -> Result<Vec<u8>, CodePushError> {
-	let mut out = Vec::new();
+	let reserve = usize::try_from(entry.size.min(MAX_CONTAINER_BYTES)).unwrap_or(0);
+	let mut out = Vec::with_capacity(reserve);
 	let mut limited =
 		flate2::bufread::GzDecoder::new(compressed).take(entry.size.saturating_add(1));
 	limited

@@ -149,6 +149,11 @@ impl WebPush {
 		})
 	}
 
+	/// The pair's public half: what a browser subscribes with.
+	pub(crate) fn public_key(&self) -> &str {
+		&self.public
+	}
+
 	/// The host policy enrollments and attempts are checked against.
 	pub(crate) fn policy(&self) -> &host::HostPolicy {
 		&self.policy

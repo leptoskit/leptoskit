@@ -11,6 +11,7 @@ pub mod manifest;
 pub mod receipts;
 pub mod state;
 pub mod transparency;
+pub mod trust_score;
 
 pub use attestation::AttestationError;
 pub use attestation::AttestationEvidence;
@@ -50,6 +51,7 @@ pub use manifest::CapabilityManifest;
 pub use manifest::DeclaredEvent;
 pub use manifest::FrontendAssetEntry;
 pub use manifest::FrontendAssetManifest;
+pub use manifest::hash_sha256_and_sri_sha384;
 pub use manifest::sri_sha384;
 pub use receipts::ReceiptError;
 pub use receipts::ReceiptHeaders;
@@ -83,6 +85,29 @@ pub use transparency::TransparencyMonitor;
 pub use transparency::TransparencyState;
 pub use transparency::verify_consistency;
 pub use transparency::verify_inclusion;
+pub use trust_score::DeploymentAttestationInput;
+pub use trust_score::DeploymentTarget;
+pub use trust_score::MAX_TRUST_SCORE;
+pub use trust_score::PillarId;
+pub use trust_score::PillarScore;
+pub use trust_score::RemoteScoreComparison;
+pub use trust_score::RoutesHardeningInput;
+pub use trust_score::ScoreFactor;
+pub use trust_score::ScorePenalty;
+pub use trust_score::SourceAuditInput;
+pub use trust_score::SupplyChainInput;
+pub use trust_score::TRUST_SCORE_FORMAT_VERSION;
+pub use trust_score::TRUST_SCORE_KIND;
+pub use trust_score::TRUST_SCORE_PAYLOAD_TYPE;
+pub use trust_score::TrustAuthority;
+pub use trust_score::TrustGrade;
+pub use trust_score::TrustScoreError;
+pub use trust_score::TrustScoreMachine;
+pub use trust_score::TrustScoreReport;
+pub use trust_score::TrustScoreStage;
+pub use trust_score::TrustScoreTransition;
+pub use trust_score::TrustTier;
+pub use trust_score::UpgradeRecommendation;
 
 /// Well-known path serving the signed deployment policy DSSE envelope.
 pub const WELL_KNOWN_DEPLOYMENT: &str = "/.well-known/leptoskit/deployment.json";
@@ -94,6 +119,8 @@ pub const WELL_KNOWN_CAPABILITIES: &str = "/.well-known/leptoskit/capabilities.j
 pub const WELL_KNOWN_CLOUD_ATTESTATION: &str = "/.well-known/leptoskit/cloud-attestation.json";
 /// Well-known path serving the signed transparency checkpoint and proofs.
 pub const WELL_KNOWN_TRANSPARENCY: &str = "/.well-known/leptoskit/transparency.json";
+/// Well-known path serving a deployable `TrustScoreReport` (always independently recomputed by external verifiers).
+pub const WELL_KNOWN_TRUST_SCORE: &str = "/.well-known/leptoskit/trust-score.json";
 
 /// Dead Simple Signing Envelope (in-toto / DSSE v1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,13 +179,15 @@ pub struct VerifiedDsse {
 /// and `payload`.
 #[must_use]
 pub fn dsse_pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
-	let prefix = format!(
+	use std::io::Write as _;
+
+	let mut encoded = Vec::with_capacity(32 + payload_type.len() + payload.len());
+	let _ = write!(
+		encoded,
 		"DSSEv1 {} {payload_type} {} ",
 		payload_type.len(),
 		payload.len()
 	);
-	let mut encoded = Vec::with_capacity(prefix.len() + payload.len());
-	encoded.extend_from_slice(prefix.as_bytes());
 	encoded.extend_from_slice(payload);
 	encoded
 }
@@ -214,12 +243,35 @@ fn find_matching_key(
 	message: &[u8],
 	trusted_keys: &[VerifyingKey],
 ) -> Option<String> {
-	let sig_bytes: [u8; 64] = STANDARD.decode(&entry.sig).ok()?.try_into().ok()?;
+	let mut sig_buf = [0u8; 96];
+	let decoded_len = STANDARD.decode_slice(&entry.sig, &mut sig_buf).ok()?;
+	let sig_bytes: [u8; 64] = sig_buf[..decoded_len].try_into().ok()?;
 	let signature = Signature::from_bytes(&sig_bytes);
+
+	// Fast path: when multiple trusted keys are pinned and `keyid` carries a
+	// 32-byte hex public key hint, check that key first before scanning all.
+	let mut hinted_index = None;
+
+	if trusted_keys.len() > 1 {
+		let mut hint = [0u8; 32];
+
+		if hex::decode_to_slice(&entry.keyid, &mut hint).is_ok()
+			&& let Some(idx) = trusted_keys.iter().position(|key| key.as_bytes() == &hint)
+		{
+			if trusted_keys[idx].verify_strict(message, &signature).is_ok() {
+				return Some(hex::encode(trusted_keys[idx].as_bytes()));
+			}
+
+			hinted_index = Some(idx);
+		}
+	}
+
 	trusted_keys
 		.iter()
-		.find(|key| key.verify_strict(message, &signature).is_ok())
-		.map(|key| hex::encode(key.as_bytes()))
+		.enumerate()
+		.filter(|(idx, _)| Some(*idx) != hinted_index)
+		.find(|(_, key)| key.verify_strict(message, &signature).is_ok())
+		.map(|(_, key)| hex::encode(key.as_bytes()))
 }
 
 #[cfg(test)]

@@ -79,6 +79,13 @@ async fn a_persons_picture_leaves_with_them() {
 }
 
 #[tokio::test]
+async fn a_deploy_offers_a_logo_only_where_there_is_none() {
+	if let Some((_postgres, app)) = app().await {
+		pictures::a_deploy_offers_a_logo_only_where_there_is_none(&app).await;
+	}
+}
+
+#[tokio::test]
 async fn deleting_an_account_takes_its_own_organization_and_leaves_others() {
 	if let Some((_postgres, app)) = app().await {
 		leaving::deleting_an_account_takes_its_own_organization_and_leaves_others(&app).await;
@@ -712,6 +719,20 @@ mod notifications {
 	async fn revoking_a_worker_gives_its_tenants_new_values() {
 		if let Some((_postgres, app)) = app().await {
 			notifications::revoking_a_worker_gives_its_tenants_new_values(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_tenants_web_push_key_is_made_once() {
+		if let Some((_postgres, app)) = app().await {
+			notifications::a_tenants_web_push_key_is_made_once(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_tenants_own_web_push_key_is_the_only_one() {
+		if let Some((_postgres, app)) = app().await {
+			notifications::a_tenants_own_web_push_key_is_the_only_one(&app).await;
 		}
 	}
 

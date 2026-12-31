@@ -18,6 +18,7 @@ use crate::PluginSpec;
 use crate::RenderMode;
 use crate::RouterConfig;
 use crate::ServeConfig;
+use crate::UpdaterConfig;
 use crate::infra::InfraConfig;
 
 /// Files copied for one frontend. Inputs never change the Cargo project root.
@@ -89,9 +90,13 @@ pub struct TargetConfig {
 	/// Native configuration for this destination.
 	pub native: Option<NativeConfig>,
 	/// Replaces the entire application code push policy. Enabling it requires
-	/// an internal iOS or Android track, or a direct Android track.
+	/// an internal iOS, Android, macOS, Linux, or Windows track, or a direct
+	/// Android, macOS, Linux, or Windows track.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub codepush: Option<CodePushConfig>,
+	/// Replaces the native desktop auto-updater configuration for this target.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub updater: Option<UpdaterConfig>,
 	/// Listener settings for this destination.
 	pub serve: Option<ServeConfig>,
 	/// Database used by this target, independent of other targets.
@@ -154,9 +159,16 @@ pub(crate) fn lint_config(
 	}
 	#[derive(Default, Deserialize)]
 	#[serde(default)]
+	struct CmsHint {
+		enabled: Option<bool>,
+		strict_keys: Option<bool>,
+	}
+	#[derive(Default, Deserialize)]
+	#[serde(default)]
 	struct Document {
 		lint: crate::LintConfig,
 		app: App,
+		cms: Option<CmsHint>,
 		frontends: BTreeMap<String, Frontend>,
 		targets: BTreeMap<String, Target>,
 	}
@@ -164,21 +176,40 @@ pub(crate) fn lint_config(
 		path: path.to_owned(),
 		source,
 	})?;
+	let raw_table: toml::Table = toml::from_str(raw).unwrap_or_default();
+	let explicit_cms_no_raw_key = raw_table
+		.get("lint")
+		.and_then(toml::Value::as_table)
+		.and_then(|lint| lint.get("rules"))
+		.and_then(toml::Value::as_table)
+		.is_some_and(|rules| rules.contains_key("cms_no_raw_key"));
+	let strict_cms_keys = document
+		.cms
+		.as_ref()
+		.is_some_and(|cms| cms.enabled.unwrap_or(true) && cms.strict_keys.unwrap_or(true));
+	let apply_cms_strict = |mut lint: crate::LintConfig| {
+		if strict_cms_keys && !explicit_cms_no_raw_key {
+			lint.rules.cms_no_raw_key = crate::LintLevel::Deny;
+		}
+		lint
+	};
 	let Some(name) = requested.or(document.app.default_target.as_deref()) else {
-		return Ok(document.lint);
+		return Ok(apply_cms_strict(document.lint));
 	};
 	let target = document
 		.targets
 		.get(name)
 		.ok_or_else(|| invalid(format!("unknown target `{name}`")))?;
 	let Some(name) = &target.frontend else {
-		return Ok(document.lint);
+		return Ok(apply_cms_strict(document.lint));
 	};
 	let frontend = document
 		.frontends
 		.get(name)
 		.ok_or_else(|| invalid(format!("unknown frontend `{name}`")))?;
-	Ok(frontend.lint.clone().unwrap_or(document.lint))
+	Ok(apply_cms_strict(
+		frontend.lint.clone().unwrap_or(document.lint),
+	))
 }
 
 fn name_valid(name: &str) -> bool {
@@ -277,11 +308,13 @@ impl LeptoskitConfig {
 		config.targets.clear();
 		config.app.default_target = None;
 		config.selected_target = Some(name.into());
+
 		if let Some(flavor) = &mut config.selected_flavor
 			&& let Some(target_base) = self.target_base_package_ids.get(name)
 		{
 			flavor.base_package_id.clone_from(target_base);
 		}
+
 		config.app.default_platform = target.platform;
 		config.app.platforms = vec![target.platform];
 		config.publish = self.publish.for_platform(target.platform);
@@ -331,16 +364,32 @@ impl LeptoskitConfig {
 
 			match (target.platform, distribution) {
 				(_, None) if !policy.enabled => {}
-				(Platform::Ios | Platform::Android, Some("internal"))
-				| (Platform::Android, Some("direct")) => {}
+				(
+					Platform::Ios
+					| Platform::Android
+					| Platform::Macos
+					| Platform::Linux
+					| Platform::Windows,
+					Some("internal"),
+				)
+				| (
+					Platform::Android | Platform::Macos | Platform::Linux | Platform::Windows,
+					Some("direct"),
+				) => {}
 				_ => {
 					return Err(invalid(format!(
-						"targets.{name}.codepush needs a native_track with distribution internal for iOS or Android, or direct for Android"
+						"targets.{name}.codepush needs a native_track with distribution internal \
+						 for iOS, Android, macOS, Linux, or Windows, or direct for Android, macOS, \
+						 Linux, or Windows"
 					)));
 				}
 			}
 
 			config.codepush.clone_from(policy);
+		}
+
+		if let Some(updater) = &target.updater {
+			config.updater.clone_from(updater);
 		}
 
 		if config.native.package_id.is_empty() {
@@ -496,6 +545,7 @@ mod tests {
 		let internal = config.resolve_target(Some("test")).unwrap();
 		assert!(internal.codepush.enabled);
 		assert_eq!(internal.codepush.server, "https://internal.invalid");
+
 		assert_eq!(internal.codepush.public_keys, ["a".repeat(64)]);
 		assert_eq!(internal.codepush.channel, "production");
 		assert!(!internal.codepush.allow_http && !internal.codepush.mandatory);
@@ -527,23 +577,59 @@ mod tests {
 			.next()
 			.unwrap();
 		assert!(parse(no_track).is_err());
+
 		for distribution in ["app-store", "google-play", "direct", "Internal", ""] {
 			assert!(parse(&MOBILE.replace("\"internal\"", &format!("{distribution:?}"))).is_err());
 		}
+
 		let mut config = parse(MOBILE).unwrap();
+
+		// Desktop platforms support both internal and direct CodePush tracks.
 		config.targets.get_mut("test").unwrap().platform = Platform::Macos;
-		assert!(config.validate().is_err());
-		config.targets.get_mut("test").unwrap().platform = Platform::Android;
 		assert!(config.validate().is_ok());
-		let policy = config
+		config
 			.targets
 			.get_mut("test")
 			.unwrap()
 			.codepush
 			.as_mut()
-			.unwrap();
-		policy.native_track.as_mut().unwrap().distribution = "direct".into();
+			.unwrap()
+			.native_track
+			.as_mut()
+			.unwrap()
+			.distribution = "direct".into();
 		assert!(config.validate().is_ok());
+		// Non-native targets (like web) still cannot opt into CodePush tracks.
+		config.app.platforms.push(Platform::Web);
+		config.targets.get_mut("test").unwrap().platform = Platform::Web;
+		assert!(config.validate().is_err());
+		config.targets.get_mut("test").unwrap().platform = Platform::Android;
+		assert!(config.validate().is_ok());
+		config
+			.targets
+			.get_mut("test")
+			.unwrap()
+			.codepush
+			.as_mut()
+			.unwrap()
+			.native_track
+			.as_mut()
+			.unwrap()
+			.distribution = "internal".into();
+		assert!(config.validate().is_ok());
+		config
+			.targets
+			.get_mut("test")
+			.unwrap()
+			.codepush
+			.as_mut()
+			.unwrap()
+			.native_track
+			.as_mut()
+			.unwrap()
+			.distribution = "direct".into();
+		assert!(config.validate().is_ok());
+
 		for missing in ["server =", "public_keys ="] {
 			let incomplete = MOBILE
 				.lines()

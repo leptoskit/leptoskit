@@ -23,7 +23,14 @@ use leptoskit_auth::RenderedMail;
 use leptoskit_auth::SecurityNoticeEmail;
 use leptoskit_auth::SetupLinkEmail;
 use leptoskit_auth::SignInCodeEmail;
+use leptoskit_auth::split_advice;
 use leptoskit_email::prelude::*;
+use leptoskit_email::wrap::breaking;
+use leptoskit_email::wrap::held;
+use leptoskit_email::wrap::seams;
+use leptoskit_email::wrap::web_address;
+use leptoskit_email::wrap::web_link;
+use leptoskit_email::wrap::whole;
 
 use crate::access::Role;
 use crate::project_access::ProjectGrant;
@@ -538,7 +545,7 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 		"Security update"
 	};
 
-	let (summary, advice) = split_security_guidance(&message);
+	let (summary, advice) = split_advice(&message);
 
 	// What to do if it wasn't them: a well, its label after a drawn ! in
 	// `warn` (the ! is a warning's mark) when the notice is an alert, the
@@ -852,7 +859,7 @@ pub fn environment_variables_changed_mail(info: &EnvironmentVariablesChangedEmai
 		.child(label_heading(CHANGES_LABEL, INK_2).class("mb-1"))
 		.child(detail_row(
 			"Cloud",
-			host(origin_display).class(format!("font-mono {INK}")),
+			web_address(origin_display).class(format!("font-mono {INK}")),
 		))
 		.child(detail_divider())
 		.child(detail_row("Detected", date_and_time_text(&detected)))
@@ -1091,13 +1098,13 @@ fn cloud_shell(
 		.child(breaking(
 			Text("")
 				.class(format!("m-0 font-mono text-[13px] {INK_3}"))
-				.child(host(origin_display)),
+				.child(web_address(origin_display)),
 		));
 
 	Html()
 		.lang("en-GB")
 		.child(Head().title(title))
-		.child(Preview(previewed(preheader)))
+		.child(Preview(preheader))
 		.child(
 			// The body's language reaches the cell that mirrors it, which is
 			// all some clients keep.
@@ -1206,40 +1213,12 @@ fn brand_mark() -> Element {
 		)
 }
 
-/// `text` with its last two words held together by a no-break space when
-/// they're short enough to share a phone's line (16 characters), so no
-/// line ends with one word.
-fn held(text: &str) -> String {
-	let trimmed = text.trim_end();
-
-	match trimmed.rsplit_once(' ') {
-		Some((rest, last)) => {
-			let before = rest.rsplit(' ').next().unwrap_or_default();
-			if before.chars().count() + 1 + last.chars().count() <= 16 {
-				format!("{rest}\u{a0}{last}{}", &text[trimmed.len()..])
-			} else {
-				text.to_owned()
-			}
-		}
-		None => text.to_owned(),
-	}
-}
-
 /// The email's title: the reading weight, a step up in size, in ink.
 fn heading(text: impl Into<String>) -> Element {
 	breaking(
 		Heading(held(&text.into()))
 			.class(format!("m-0 mb-3 text-2xl font-normal leading-tight {INK}")),
 	)
-}
-
-/// `element`, whose long words (an address, a name with no spaces) break
-/// anywhere rather than widen the sheet past a phone: a table sizes its
-/// cells by their longest word unless a word may break.
-fn breaking(element: Element) -> Element {
-	element
-		.style("overflow-wrap", "anywhere")
-		.style("word-break", "break-word")
 }
 
 /// A sentence of the body: 15px, the console's reading size, in the
@@ -1280,100 +1259,6 @@ fn marked_label(glyph: &str, text: &str, ink: &str, edge: &str) -> Element {
 		.child(Column().valign("top").child(label_heading(text, ink)))
 }
 
-/// `text` with places to break offered by `<wbr>`: after each of `after`
-/// and before each of `before` ("…@example.com" breaks before the `@`,
-/// a `.` and a `-`), but never so that five characters or fewer stand
-/// alone on either side (".com", "_FROM", "lkinv"). Each run between is
-/// an inline block no wider than its line, so it moves to the next line
-/// whole (no break after a hyphen of the browser's own) and still breaks
-/// inside where a line can't hold it, as under enlarged text.
-fn seams(text: &str, after: &[char], before: &[char]) -> Element {
-	seams_as(text, after, before, "")
-}
-
-/// [`seams`] with `look` on each run, for a link: a line under a link
-/// isn't drawn under the inline blocks inside it.
-fn seams_as(text: &str, after: &[char], before: &[char], look: &str) -> Element {
-	const SHORTEST: usize = 5;
-	let characters: Vec<char> = text.chars().collect();
-	let mut runs: Vec<String> = Vec::new();
-	let mut run = String::new();
-
-	for (index, &character) in characters.iter().enumerate() {
-		let rest = characters.len() - index;
-
-		if before.contains(&character) && run.chars().count() > SHORTEST && rest > SHORTEST {
-			runs.push(std::mem::take(&mut run));
-		}
-
-		run.push(character);
-
-		if after.contains(&character) && run.chars().count() > SHORTEST && rest - 1 > SHORTEST {
-			runs.push(std::mem::take(&mut run));
-		}
-	}
-
-	if !run.is_empty() {
-		runs.push(run);
-	}
-
-	let mut words = Span("");
-
-	for (index, run) in runs.into_iter().enumerate() {
-		if index > 0 {
-			words = words.child(Element::void("wbr"));
-		}
-
-		let run = Span(run)
-			.style("display", "inline-block")
-			.style("max-width", "100%");
-		words = words.child(if look.is_empty() {
-			run
-		} else {
-			run.class(look)
-		});
-	}
-
-	words
-}
-
-/// A host and its path ("cloud.example.com/acme"), breaking before a `.`
-/// or a `/`, never inside a word.
-fn host(text: &str) -> Element {
-	url(text)
-}
-
-/// The seams print breaks a web address at, after its `//`: before a
-/// `/`, `.`, `-`, `_`, `?`, `#` or `%`, after an `=` or `&`.
-const URL_AFTER: &[char] = &['=', '&'];
-const URL_BEFORE: &[char] = &['/', '.', '-', '_', '?', '#', '%'];
-
-/// A web address after its `//`, with the seams print breaks one at.
-fn url(text: &str) -> Element {
-	seams(text, URL_AFTER, URL_BEFORE)
-}
-
-/// A preview line under the subject: whole sentences up to the 200
-/// characters a client shows, or whole words and an ellipsis.
-fn previewed(text: &str) -> String {
-	const MOST: usize = 200;
-
-	if text.chars().count() <= MOST {
-		return text.to_owned();
-	}
-
-	let cut: String = text.chars().take(MOST - 1).collect();
-
-	if let Some(stop) = cut.rfind(". ") {
-		return cut[..=stop].to_owned();
-	}
-
-	match cut.rsplit_once(' ') {
-		Some((words, _)) => format!("{}…", words.trim_end_matches([',', ':', ';'])),
-		None => cut,
-	}
-}
-
 /// The drawn mark before a state's word: its glyph in a ring of its ink,
 /// hidden from reading, as the console's marks are (the word says it). A
 /// block, so it sits where its cell puts it, centred on the label's
@@ -1401,66 +1286,6 @@ fn well() -> Element {
 /// keeps it.
 fn named(text: impl Into<String>) -> Element {
 	whole(&text.into()).class(INK)
-}
-
-/// The most characters a name or an address keeps on one line: what a
-/// 320px phone's line holds at 15px, a sentence's size.
-const WHOLE_UP_TO: usize = 24;
-
-/// `text` as a name: one that fits a phone's line ("ana@example.com",
-/// "Acme Corp") moves to the next line whole; a longer one breaks at its
-/// spaces, each word kept whole as a short name is, and a word too long
-/// for a line breaks only at its seams, before an `@`, a `.` or a `-`, so
-/// a line never ends on what reads as a stop or a hyphen and the next
-/// line reads as going on.
-fn whole(text: &str) -> Element {
-	// A long address is its name and its `@domain`, each kept whole the
-	// same way, so it breaks at its `@` first and inside a part only
-	// where the part can't fit a line of its own.
-	if text.chars().count() > WHOLE_UP_TO
-		&& !text.contains(' ')
-		&& let Some(at) = text.find('@').filter(|at| *at > 0)
-	{
-		let part = |part: &str| {
-			if part.chars().count() <= WHOLE_UP_TO {
-				whole(part)
-			} else {
-				seams(part, &[], &['.', '-'])
-					.style("display", "inline-block")
-					.style("max-width", "100%")
-			}
-		};
-
-		return Span("")
-			.child(part(&text[..at]))
-			.child(Element::void("wbr"))
-			.child(part(&text[at..]));
-	}
-
-	if text.chars().count() > WHOLE_UP_TO && text.contains(' ') {
-		let mut words = Span("");
-
-		for (index, word) in text.split(' ').filter(|word| !word.is_empty()).enumerate() {
-			if index > 0 {
-				words = words.child(" ");
-			}
-
-			words = words.child(whole(word));
-		}
-
-		return words;
-	}
-
-	if text.chars().count() <= WHOLE_UP_TO {
-		// One box in the line: it moves to the next line whole, and breaks
-		// inside only where even a line of its own can't hold it (a narrow
-		// well, larger text), so it never runs past the sheet.
-		Span(text.replace(' ', "\u{a0}"))
-			.style("display", "inline-block")
-			.style("max-width", "100%")
-	} else {
-		seams(text, &[], &['@', '.', '-'])
-	}
 }
 
 /// A figure among words, in the mono at their size and ink.
@@ -1540,41 +1365,14 @@ fn primary(label: &str, href: &str) -> Element {
 /// `_`, `?`, `#` or `%`, and after an `=` or `&`, so no line ends on what
 /// reads as a stop or a hyphen.
 fn link_well(link: &str) -> Element {
-	let (scheme, rest) = link
-		.split_once("//")
-		.map_or(("", link), |(scheme, rest)| (scheme, rest));
-	let mut words = breaking(Link("", link).class(format!(
-		"font-mono text-[13px] leading-relaxed {INK} {LINK_LINE}"
-	)));
-
-	if !scheme.is_empty() {
-		words = words
-			.child(Span(format!("{scheme}//")).style("white-space", "nowrap"))
-			.child(Element::void("wbr"));
-	}
-
-	// The host whole, as an address's parts are: it fits a phone's line
-	// in the mono, so the address breaks at its path first.
-	let look = format!("{INK} {LINK_LINE}");
-	let (host, path) = rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
-	let words = words.child(
-		Span(host.to_owned())
-			.class(look.clone())
-			.style("display", "inline-block")
-			.style("max-width", "100%"),
-	);
-	let words = if path.is_empty() {
-		words
-	} else {
-		words
-			.child(Element::void("wbr"))
-			.child(seams_as(path, URL_AFTER, URL_BEFORE, &look))
-	};
-
 	well()
 		.class("mb-5 py-3")
 		.child(fine("Or open this link in your browser:").class("mb-1"))
-		.child(words)
+		.child(web_link(
+			link,
+			"font-mono text-[13px] leading-relaxed",
+			&format!("{INK} {LINK_LINE}"),
+		))
 }
 
 /// A date in words and its time in the mono, as the console writes one.
@@ -1670,26 +1468,6 @@ fn is_security_alert(title: &str) -> bool {
 	!title.to_ascii_lowercase().contains("verification is on")
 }
 
-/// Splits a notice into what happened and what to do if it wasn't them, at
-/// the first sentence that starts the advice, in any case: "If you
-/// didn't…", "If it wasn't you…", "If that wasn't you…", or a lockout's
-/// "That needed a code…: if it wasn't you…".
-fn split_security_guidance(message: &str) -> (&str, Option<&str>) {
-	let lower = message.to_ascii_lowercase();
-	[
-		". if you didn't",
-		". if it wasn't you",
-		". if that wasn't you",
-		". that needed",
-	]
-	.iter()
-	.filter_map(|marker| lower.find(marker))
-	.min()
-	.map_or((message, None), |stop| {
-		(message[..=stop].trim(), Some(message[stop + 1..].trim()))
-	})
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -1727,11 +1505,6 @@ mod tests {
 			 out. If you didn't do this, sign in and sign out everywhere.",
 		);
 		assert!(removed.contains("every device but the one that did it was signed out."));
-		assert_eq!(
-			previewed(&"word ".repeat(60)).chars().last(),
-			Some('…'),
-			"a preview ends on a whole word"
-		);
 	}
 
 	/// `html` as it reads: its words without tags (offered breaks and held
@@ -2269,7 +2042,7 @@ mod tests {
 		               14:05 UTC. That needed a code emailed to you, or access to a device you're \
 		               signed in on: if it wasn't you, secure your email and sign out everywhere.";
 		let words = in_console_words(lockout);
-		let (summary, advice) = split_security_guidance(&words);
+		let (summary, advice) = split_advice(&words);
 		assert!(summary.ends_with("locked until 2026-12-10 14:05 UTC."));
 		assert_eq!(
 			advice,
@@ -2279,14 +2052,10 @@ mod tests {
 				 whoever did this."
 			)
 		);
-		let (_, advice) =
-			split_security_guidance("A passkey was added. If that wasn't you, sign in.");
+		let (_, advice) = split_advice("A passkey was added. If that wasn't you, sign in.");
 		assert_eq!(advice, Some("If that wasn't you, sign in."));
 
-		assert_eq!(
-			split_security_guidance("Nothing to do."),
-			("Nothing to do.", None)
-		);
+		assert_eq!(split_advice("Nothing to do."), ("Nothing to do.", None));
 
 		let rendered = render_security_notice(&SecurityNoticeEmail {
 			app_name: "LeptosKit Cloud",

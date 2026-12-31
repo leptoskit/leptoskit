@@ -41,10 +41,12 @@ while :; do
 	destinations="$(xcodebuild -showdestinations -project "$project" -scheme WebDriverAgentRunner 2>&1 || true)"
 
 	# Ineligible destinations can name the same UDID. Only an available iOS
-	# simulator without a destination error is usable by this scheme.
+	# simulator without a destination error is usable by this scheme. Xcode 27.2
+	# says "compatible" and "incompatible" where older ones say "Available" and
+	# "Ineligible".
 	if awk -v device="$device" '
-		/Available destinations for/ { available = 1; next }
-		/Ineligible destinations for/ { available = 0 }
+		/Available destinations for|Destinations compatible with/ { available = 1; next }
+		/Ineligible destinations for|Destinations incompatible with/ { available = 0 }
 		available && /platform:iOS Simulator,/ && index($0, "id:" device ",") && !/error:/ { found = 1 }
 		END { exit !found }
 	' <<<"$destinations"; then

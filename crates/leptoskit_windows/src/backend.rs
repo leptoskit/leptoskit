@@ -111,6 +111,9 @@ pub(crate) struct Widget {
 	pub dark: Cell<bool>,
 	pub font: RefCell<Font>,
 	pub brush: RefCell<Brush>,
+	/// What the control of a label last filled its background with, when that
+	/// is more than one color.
+	pub behind: RefCell<Option<Brush>>,
 	pub image: RefCell<Option<image::RgbaImage>>,
 	pub rive: RefCell<Option<crate::rive::Bitmap>>,
 	pub image_error: RefCell<Option<String>>,
@@ -136,6 +139,8 @@ pub(crate) struct Widget {
 	pub tooltip: RefCell<Option<Tooltip>>,
 	/// Whether an empty text area last drew its placeholder.
 	pub hinted: Cell<bool>,
+	/// Optional opt-in controlled text view attached to a `TextArea`.
+	pub text_view: RefCell<Option<Rc<crate::text_view::TextViewState>>>,
 	/// This widget, for the callbacks of the windows it owns.
 	this: Weak<Self>,
 }
@@ -324,6 +329,18 @@ impl WindowsBackend {
 	/// [`NativeEvent::Key`]: leptoskit_native::NativeEvent::Key
 	pub fn set_key_listener(&mut self, listener: KeyListener) {
 		*self.sink.keys.borrow_mut() = Some(listener);
+	}
+
+	/// Drops the installed event and key listeners so captured references are
+	/// released deterministically.
+	pub fn clear_listeners(&mut self) {
+		let _ = self.sink.listener.take();
+		let _ = self.sink.keys.take();
+	}
+
+	/// Whether an event or key listener callback is currently executing.
+	pub fn has_active_callbacks(&self) -> bool {
+		self.sink.has_active_callbacks()
 	}
 
 	/// The outer window whose frame is controlled by Yoga.
@@ -679,7 +696,36 @@ impl Widget {
 		}
 	}
 
-	fn clips(&self) -> bool {
+	/// This widget, for what outlives a borrow of it.
+	pub fn this(&self) -> Option<Rc<Self>> {
+		self.this.upgrade()
+	}
+
+	pub fn is_label(&self) -> bool {
+		matches!(
+			self.kind,
+			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText
+		)
+	}
+
+	/// Whether this is a label that has no background of its own.
+	pub fn shows_behind(&self) -> bool {
+		self.is_label()
+			&& self
+				.props
+				.borrow()
+				.background
+				.is_none_or(|color| color.alpha() == 0)
+	}
+
+	/// Whether the frame draws more than a color and a border.
+	pub fn has_picture(&self) -> bool {
+		self.vector.borrow().is_some()
+			|| self.image.borrow().is_some()
+			|| self.rive.borrow().is_some()
+	}
+
+	pub fn clips(&self) -> bool {
 		let props = self.props.borrow();
 		self.kind == NativeKind::ScrollView
 			|| props.clip == Some(true)
@@ -692,7 +738,7 @@ impl Widget {
 	/// as they do on every other backend. A transparent, unclipped drawing
 	/// likewise only covers its ink. A root always paints the backend's
 	/// default background over the host.
-	fn paints_frame(&self) -> bool {
+	pub fn paints_frame(&self) -> bool {
 		let props = self.props.borrow();
 		!matches!(self.kind, NativeKind::View | NativeKind::Vector)
 			|| self.parent.borrow().upgrade().is_none()
@@ -715,6 +761,13 @@ impl Widget {
 			&& props.border_width.unwrap_or(0.0) <= 0.0
 			&& self.children.borrow().is_empty())
 		.then_some(alpha)
+	}
+
+	/// How opaque the group window is, from 0 to 1.
+	pub fn group_opacity(&self) -> f32 {
+		self.props.borrow().opacity.unwrap_or(1.0).clamp(0.0, 1.0)
+			* f32::from(self.backdrop_alpha().unwrap_or(u8::MAX))
+			/ 255.0
 	}
 
 	/// The color this widget's frame fills with.
@@ -845,9 +898,7 @@ impl Widget {
 		};
 
 		let scale = self.scale();
-		let opacity = self.props.borrow().opacity.unwrap_or(1.0).clamp(0.0, 1.0)
-			* f32::from(self.backdrop_alpha().unwrap_or(u8::MAX))
-			/ 255.0;
+		let opacity = self.group_opacity();
 		// SAFETY: The group encloses the union of visible overflow while the
 		// actual frame retains Yoga's dimensions. Native group alpha therefore
 		// composites overlapping descendants together, rather than fading each
@@ -1269,6 +1320,10 @@ impl Widget {
 		unsafe {
 			match self.kind {
 				kind if kind.is_text_field() => {
+					if self.text_view.borrow().is_some() {
+						return;
+					}
+
 					// A field without a text belongs to the person typing in it.
 					let value = props
 						.field_text()
@@ -1409,6 +1464,7 @@ impl Widget {
 		if let Some(control) = self.control
 			&& emptied
 			&& self.kind.is_text_field()
+			&& self.text_view.borrow().is_none()
 		{
 			let _suppressed = self.sink.suppress();
 			// SAFETY: The live edit window belongs to this widget.
@@ -1541,7 +1597,7 @@ impl Widget {
 		}
 
 		if self.kind.is_text_field() {
-			update_input(control, props, rtl);
+			update_input(control, props, rtl, self.text_view.borrow().is_some());
 			// A text area's placeholder is drawn here, not by Windows.
 			// SAFETY: The edit control is live.
 			unsafe {
@@ -1626,7 +1682,7 @@ impl Widget {
 	/// Where the standard control goes in its frame, in pixels: inside the
 	/// border, and for text inside the padding too, since layout gives a frame
 	/// its element's whole box.
-	fn control_box(&self) -> RECT {
+	pub fn control_box(&self) -> RECT {
 		let [_, _, width, height] = self.layout.get();
 		let scale = self.scale();
 		let props = self.props.borrow();
@@ -1747,11 +1803,8 @@ impl Widget {
 		}
 	}
 
-	pub fn update_region(&self) {
-		if !self.alive.get() {
-			return;
-		}
-
+	/// The shape of a frame with round corners. The caller owns the region.
+	pub fn rounded_region(&self) -> Option<HRGN> {
 		let [_, _, width, height] = self.layout.get();
 		let scale = self.scale();
 		let radius = (self
@@ -1767,13 +1820,21 @@ impl Widget {
 			(width * scale).round() as i32,
 			(height * scale).round() as i32,
 		];
+		// SAFETY: The region is a new handle, which goes to the caller.
+		(radius > 0).then(|| unsafe {
+			CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2)
+		})
+	}
+
+	pub fn update_region(&self) {
+		if !self.alive.get() {
+			return;
+		}
+
 		// SAFETY: The region is transferred to Windows on success, otherwise
 		// deleted here. A parent region clips its entire HWND subtree.
 		unsafe {
-			if radius > 0 {
-				let region =
-					CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
-
+			if let Some(region) = self.rounded_region() {
 				if SetWindowRgn(self.frame, Some(region), true) == 0 {
 					let _ = DeleteObject(region.into());
 					panic!("Windows could not apply a widget clipping region");
@@ -1916,6 +1977,10 @@ impl Widget {
 		let _suppressed = self.sink.suppress();
 		self.animating.set(false);
 		self.tooltip.take();
+
+		if let Some(text_view) = self.text_view.take() {
+			text_view.retire_on_destroy();
+		}
 
 		for child in self.children.borrow().iter() {
 			child.destroy();
@@ -2084,6 +2149,9 @@ impl NativeBackend for WindowsBackend {
 			return false;
 		}
 
+		drop(storage);
+		crate::behind::repaint_labels_over(widget);
+
 		// SAFETY: Invalidate the owned native image window; painting reuses the
 		// DIB.
 		unsafe { InvalidateRect(Some(widget.frame), None, false).as_bool() }
@@ -2133,6 +2201,7 @@ impl NativeBackend for WindowsBackend {
 			dark: Cell::new(self.dark),
 			font: RefCell::new(Font::new(props.text_style(), self.dpi.get() as f32 / 96.0)),
 			brush: RefCell::new(Brush::new(Color::rgba(255, 255, 255, 255))),
+			behind: RefCell::default(),
 			image: RefCell::default(),
 			rive: RefCell::default(),
 			image_error: RefCell::default(),
@@ -2148,6 +2217,7 @@ impl NativeBackend for WindowsBackend {
 			lines: (kind == NativeKind::Select).then(crate::select::Lines::default),
 			tooltip: RefCell::default(),
 			hinted: Cell::new(false),
+			text_view: RefCell::default(),
 			this: this.clone(),
 		});
 		install_subclass(&widget, frame, false);
@@ -2449,7 +2519,7 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 
 /// Aligns an edit control's text by physical side and sets its placeholder
 /// cue banner.
-fn update_input(control: HWND, props: &NativeProps, rtl: bool) {
+fn update_input(control: HWND, props: &NativeProps, rtl: bool, controlled_text_view: bool) {
 	let alignment =
 		match (props.text_align.unwrap_or_default(), rtl) {
 			(leptoskit_native::TextAlign::Start, false)
@@ -2475,16 +2545,20 @@ fn update_input(control: HWND, props: &NativeProps, rtl: bool) {
 				wide(props.placeholder.as_deref().unwrap_or("")).as_ptr() as isize,
 			)),
 		);
-		// A read-only field refuses edits but stays selectable and copyable.
+		// A controlled TextView keeps the native EDIT permanently read-only
+		// and unlimited so proposals never mutate or truncate in place.
+		let read_only = controlled_text_view || props.read_only == Some(true);
 		SendMessageW(
 			control,
 			EM_SETREADONLY,
-			Some(WPARAM(usize::from(props.read_only == Some(true)))),
+			Some(WPARAM(usize::from(read_only))),
 			None,
 		);
-		// The longest value the field accepts, the way HTML's `maxlength`
-		// behaves.
-		let limit = props.max_length.unwrap_or(0);
+		let limit = if controlled_text_view {
+			0
+		} else {
+			props.max_length.unwrap_or(0)
+		};
 		SendMessageW(control, EM_LIMITTEXT, Some(WPARAM(limit)), None);
 	}
 }

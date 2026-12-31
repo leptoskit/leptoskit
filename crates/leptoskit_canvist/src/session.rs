@@ -81,7 +81,7 @@ impl Session {
 	/// A session with an empty document: one empty paragraph.
 	pub(crate) fn new(extensions: Extensions, platform: Platform) -> Result<Self, CanvistError> {
 		let engine = match extensions.kind() {
-			Kind::Paragraphs => Engine::new(move |builder| {
+			Kind::Paragraphs | Kind::RichText => Engine::new(move |builder| {
 				builder.add(Document);
 				builder.add(BaseKeymap);
 				builder.add(UndoInputRule);

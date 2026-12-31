@@ -11,6 +11,7 @@ use serde_json::json;
 use super::super::fixtures::deployment;
 use super::Scaler;
 use super::Script;
+use super::owned::pod_conflicts;
 
 const DEFAULT_REPLICAS: i64 = 1;
 
@@ -149,6 +150,14 @@ pub(super) fn patch_live_deployment(
 
 	let context = PatchContext::from_request(uri, headers, patch, live);
 
+	if context.apply && !context.force {
+		let causes = pod_conflicts(live, patch, &context.manager);
+
+		if !causes.is_empty() {
+			return apply_conflict(name, causes);
+		}
+	}
+
 	if let Some(response) = resolve_apply_replica_conflict(live, name, &context, conflict_causes) {
 		return response;
 	}
@@ -278,7 +287,7 @@ fn precondition_conflict(name: &str) -> Response {
 	)
 }
 
-fn apply_conflict(name: &str, causes: Vec<Value>) -> Response {
+pub(super) fn apply_conflict(name: &str, causes: Vec<Value>) -> Response {
 	conflict(
 		name,
 		"Apply failed with conflict: .spec.replicas",
@@ -335,7 +344,7 @@ fn query_param(uri: &Uri, key: &str) -> Option<String> {
 	})
 }
 
-fn managed_fields(live: &Value) -> &[Value] {
+pub(super) fn managed_fields(live: &Value) -> &[Value] {
 	live["metadata"]["managedFields"]
 		.as_array()
 		.map(Vec::as_slice)
@@ -352,7 +361,7 @@ fn owns_replicas(entry: &Value) -> bool {
 	entry.pointer("/fieldsV1/f:spec/f:replicas").is_some()
 }
 
-fn is_applying_manager(entry: &Value, manager: &str) -> bool {
+pub(super) fn is_applying_manager(entry: &Value, manager: &str) -> bool {
 	entry_matches(entry, manager, "Apply")
 }
 
@@ -453,7 +462,32 @@ fn merge_value(target: &mut Value, patch: &Value) {
 				merge_object_entry(target, key, value);
 			}
 		}
+		(Value::Array(target), Value::Array(patch)) if patch.iter().all(is_keyed) => {
+			merge_keyed(target, patch);
+		}
 		(target, patch) => *target = patch.clone(),
+	}
+}
+
+fn list_key(item: &Value) -> Option<&Value> {
+	item.get("mountPath").or_else(|| item.get("name"))
+}
+
+fn is_keyed(item: &Value) -> bool {
+	list_key(item).is_some()
+}
+
+/// Merges lists whose entries have a key of their own by it.
+fn merge_keyed(target: &mut Vec<Value>, patch: &[Value]) {
+	for item in patch {
+		let existing = target
+			.iter_mut()
+			.find(|existing| list_key(existing) == list_key(item));
+
+		match existing {
+			Some(existing) => merge_value(existing, item),
+			None => target.push(item.clone()),
+		}
 	}
 }
 
@@ -471,6 +505,10 @@ fn merge_object_entry(target: &mut serde_json::Map<String, Value>, key: &str, pa
 }
 
 fn conflict_cause(entry: &Value) -> Value {
+	field_conflict(entry, ".spec.replicas")
+}
+
+pub(super) fn field_conflict(entry: &Value, field: &str) -> Value {
 	let manager = entry["manager"].as_str().unwrap_or("unknown");
 	let subresource = entry
 		.get("subresource")
@@ -487,6 +525,6 @@ fn conflict_cause(entry: &Value) -> Value {
 	json!({
 		"reason": "FieldManagerConflict",
 		"message": message,
-		"field": ".spec.replicas"
+		"field": field
 	})
 }

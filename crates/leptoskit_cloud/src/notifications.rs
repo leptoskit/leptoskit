@@ -125,6 +125,21 @@ pub fn providers<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
 	.collect()
 }
 
+/// The settings that are a Web Push key pair of the environment's own.
+pub const WEB_PUSH_KEYS: [&str; 2] = [
+	"LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_PRIVATE_KEY",
+	"LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_PUBLIC_KEY",
+];
+
+/// Whether an environment with the settings `names` signs its web pushes
+/// with a key pair of its own, rather than the one LeptosKit Cloud made
+/// for it. Setting either half says so: a half-set pair is a mistake to
+/// report, and signing with another key would hide it.
+#[must_use]
+pub fn has_own_web_push_key<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
+	names.into_iter().any(|name| WEB_PUSH_KEYS.contains(&name))
+}
+
 /// The most changed tenants one answer of [`notification_tenants`] holds.
 /// The hub asks again while [`TenantChanges::more`] says so.
 pub const MAX_TENANTS_PER_ANSWER: usize = 50;
@@ -139,6 +154,12 @@ pub const MAX_REPORTS: usize = 500;
 /// The longest reason a hub gives for a tenant it can't serve, in
 /// characters.
 pub const MAX_REASON_LEN: usize = 500;
+
+/// The most push providers' problems a hub gives for one tenant.
+pub const MAX_PROBLEMS: usize = 8;
+
+/// The longest name of a push provider, in characters.
+pub const MAX_PROVIDER_LEN: usize = 32;
 
 /// The longest usage cursor, in characters.
 pub const MAX_CURSOR_LEN: usize = 128;
@@ -160,13 +181,24 @@ pub enum TenantState {
 	/// Its database exists, and the hub hasn't said it serves this version
 	/// of it yet: it does within a minute or so.
 	Waiting,
-	/// The hub serves it.
+	/// The hub serves it. A push provider it can't send through is named in
+	/// [`NotificationsSummary::problems`].
 	Serving,
 	/// The hub can't serve it, and says why in the service's own words,
-	/// such as a push provider that is half configured.
+	/// such as a database it can't reach.
 	Failed { reason: String },
 	/// Its environment is being deleted.
 	Removing,
+}
+
+/// A push provider a tenant's settings name, and why the hub sends nothing
+/// through it. The inbox and the other providers work as usual.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProviderProblem {
+	/// `apns`, `fcm` or `web_push`.
+	pub provider: String,
+	/// What is missing or wrong, in the service's own words.
+	pub reason: String,
 }
 
 /// An environment's hosted notifications.
@@ -180,8 +212,17 @@ pub struct NotificationsSummary {
 	/// When the hub last said how it is doing.
 	pub reported_at: Option<Timestamp>,
 	/// The push providers some setting is set for: `apns`, `fcm`,
-	/// `web_push`.
+	/// `web_push`. `web_push` is there without a setting when LeptosKit
+	/// Cloud made its key.
 	pub providers: Vec<String>,
+	/// The providers among them the hub can't send through, and why, as it
+	/// last said.
+	#[serde(default)]
+	pub problems: Vec<ProviderProblem>,
+	/// Its web pushes are signed with the key LeptosKit Cloud made for it,
+	/// because none is set.
+	#[serde(default)]
+	pub managed_web_push: bool,
 	/// The [`SETTINGS`] the environment has, as secrets or variables, by
 	/// name. Never a value.
 	pub settings: Vec<String>,
@@ -237,6 +278,10 @@ pub struct TenantSecrets {
 	/// The environment's [`SETTINGS`], from its variables and secrets, by
 	/// name.
 	pub settings: BTreeMap<String, String>,
+	/// The key LeptosKit Cloud made for its web pushes, when its settings
+	/// hold none of its own.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub web_push: Option<WebPushSecrets>,
 	/// The values replacing these, while they are replaced: the app holds
 	/// either until a release with the new ones is applied, so the hub
 	/// takes either token and reaches the database with either password.
@@ -251,7 +296,27 @@ impl std::fmt::Debug for TenantSecrets {
 			.field("database_url", &"[redacted]")
 			.field("token", &"[redacted]")
 			.field("settings", &self.settings.keys().collect::<Vec<_>>())
+			.field("web_push", &self.web_push)
 			.field("next", &self.next)
+			.finish()
+	}
+}
+
+/// The key pair a tenant's web pushes are signed with, each half unpadded
+/// base64url. `Debug` prints only the public one.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WebPushSecrets {
+	pub private_key: String,
+	/// What a browser subscribes with: anyone may know it.
+	pub public_key: String,
+}
+
+impl std::fmt::Debug for WebPushSecrets {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("WebPushSecrets")
+			.field("private_key", &"[redacted]")
+			.field("public_key", &self.public_key)
 			.finish()
 	}
 }
@@ -376,6 +441,9 @@ pub struct TenantReport {
 	pub version: i64,
 	#[serde(flatten)]
 	pub state: HubState,
+	/// The push providers it is served without, and why.
+	#[serde(default)]
+	pub problems: Vec<ProviderProblem>,
 }
 
 /// Pushes the providers accepted for one tenant since the last report.
@@ -411,8 +479,9 @@ pub struct NotificationsReported {
 /// # Errors
 ///
 /// `Forbidden` (`notifications_worker_required`) for any other worker;
-/// `Invalid` for more than [`MAX_REPORTS`] of either, a reason or cursor
-/// longer than allowed, or more than [`MAX_PUSHES_PER_REPORT`].
+/// `Invalid` for more than [`MAX_REPORTS`] of either or [`MAX_PROBLEMS`] of
+/// one tenant, a reason, provider or cursor longer than allowed, or more
+/// than [`MAX_PUSHES_PER_REPORT`].
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "workers")]
 #[rpc::action]
 pub async fn report_notifications(
@@ -449,6 +518,32 @@ mod tests {
 	}
 
 	#[test]
+	fn either_half_of_a_key_pair_is_the_environments_own() {
+		for name in WEB_PUSH_KEYS {
+			assert!(has_own_web_push_key([name]), "{name}");
+		}
+
+		assert!(!has_own_web_push_key([
+			"LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT",
+			"LEPTOSKIT_NOTIFICATIONS_APNS_KEY_ID",
+		]));
+	}
+
+	#[test]
+	fn a_report_from_a_hub_that_names_no_problems_is_read() {
+		let report: TenantReport = serde_json::from_value(serde_json::json!({
+			"tenant": Uuid::from_u128(1),
+			"version": 3,
+			"state": "failed",
+			"reason": "its database couldn't be reached",
+		}))
+		.expect("an older hub's report");
+
+		assert!(report.problems.is_empty());
+		assert!(matches!(report.state, HubState::Failed { .. }));
+	}
+
+	#[test]
 	fn a_tenants_secrets_print_no_value() {
 		let secrets = TenantSecrets {
 			database_url: "postgres://ntf_a:c0ffee@db/ntf_a".to_owned(),
@@ -457,6 +552,10 @@ mod tests {
 				"LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8".to_owned(),
 				"-----BEGIN PRIVATE KEY-----".to_owned(),
 			)]),
+			web_push: Some(WebPushSecrets {
+				private_key: "p4ssw0rd".to_owned(),
+				public_key: "BPublic".to_owned(),
+			}),
 			next: Some(NextSecrets {
 				database_url: "postgres://ntf_a:d00d1e@db/ntf_a".to_owned(),
 				token: "swordfish".to_owned(),
@@ -467,6 +566,8 @@ mod tests {
 		assert!(!printed.contains("hunter2"), "{printed}");
 		assert!(!printed.contains("d00d1e"), "{printed}");
 		assert!(!printed.contains("swordfish"), "{printed}");
+		assert!(!printed.contains("p4ssw0rd"), "{printed}");
+		assert!(printed.contains("BPublic"), "{printed}");
 		assert!(!printed.contains("BEGIN"), "{printed}");
 		assert!(printed.contains("APNS_KEY_P8"), "{printed}");
 	}

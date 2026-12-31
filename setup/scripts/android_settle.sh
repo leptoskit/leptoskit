@@ -21,8 +21,9 @@ while [ "$SECONDS" -lt "$deadline" ]; do
 		probe="$(adb -s "$device" shell 'getprop sys.boot_completed; getprop init.svc.bootanim; cmd package path android' 2>/dev/null | tr -d '\r' || true)"
 	fi
 
+	# An emulator started without a boot animation can have no state for it.
 	if [ "$(sed -n 1p <<<"$probe")" = 1 ] &&
-		[ "$(sed -n 2p <<<"$probe")" = stopped ] &&
+		[ "$(sed -n 2p <<<"$probe")" != running ] &&
 		[[ "$(sed -n 3p <<<"$probe")" == package:* ]]; then
 
 		healthy_since="${healthy_since:-$SECONDS}"
@@ -43,5 +44,5 @@ while [ "$SECONDS" -lt "$deadline" ]; do
 	fi
 	sleep 2
 done
-echo "Android device $device did not settle within ${ANDROID_SETTLE_TIMEOUT_SECONDS:-300}s" >&2
+echo "Android device $device did not settle within ${ANDROID_SETTLE_TIMEOUT_SECONDS:-300}s (state: ${state:-none}; booted, animation, package service: ${probe//$'\n'/, })" >&2
 exit 1

@@ -22,7 +22,7 @@
 //! #     created_unix: 1, mandatory: false,
 //! # };
 //! # let offer = UpdateOffer { signature: Some(key.sign(&manifest)), manifest,
-//! #     download_url: String::new(), delta_url: None, delta_base_hash: None };
+//! #     download_url: String::new(), delta_url: None, binary_delta_url: None, delta_base_hash: None };
 //! # let pinned_keys = TrustedKeys::new([key.public_key()])?;
 //! # let local_id = [3; 16];
 //! let control = Rollout {

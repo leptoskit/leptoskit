@@ -70,6 +70,8 @@ This works the same on the web and on every native platform. Each `remember` cal
 
 A value lives as long as the screen keeps asking for it. When a whole rebuild finishes without reaching a `remember` call — you navigated to another route, or a branch stopped rendering — its value is released, and coming back starts from the closure again. State that must outlive a screen, such as a signed-in user, still goes in a signal you create before mounting the app.
 
+What the closure creates belongs to the value. If you make a `Memo`, another signal or an effect in there, it keeps working for as long as the value is remembered, and it is disposed when the value is released. Don't hand one to something that outlives the screen.
+
 The same goes for what you remember inside `Show`, `For`, `Suspense` or `ErrorBoundary`. Each of them keeps its values while it updates on its own and while the screen around it is rebuilt, and releases the ones it stops asking for: a panel that `Show` hides starts over when it opens again.
 
 `leptoskit::guest::mount` keeps remembered values for a native app. In the browser, `leptoskit::web::mount_element_to_body(move || …)` (or `hydrate_element_body`) rebuilds reactively and keeps remembered values; `leptoskit::web::screen` performs a single-pass render with its own `remember` scope for SSR. Outside both, as in a test that builds a screen once, `remember` falls back to `RwSignal::new`.

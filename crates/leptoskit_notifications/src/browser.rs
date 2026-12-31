@@ -85,15 +85,14 @@
 //!
 //! // At launch, after register and ready, without prompting. `saved` is
 //! // the enrollment kept beside this person's session, if they opted in:
-//! let options = browser::EnrollOptions::new(vapid_public_key);
+//! let options = browser::EnrollOptions::from_service().await?;
 //! match browser::reconcile(&options, saved.as_ref()).await? {
 //!     // Still enrolled: keep the handle.
 //!     Some(enrollment) => save(enrollment),
 //!     None => {
 //!         // Not enrolled, or no longer: clear what was saved and offer
-//!         // the switch. From its click handler — with the operator's
-//!         // VAPID public key, whose private half never leaves the
-//!         // service — enroll, and keep the handle beside the session:
+//!         // the switch. From its click handler, enroll, and keep the
+//!         // handle beside the session:
 //!         forget_saved();
 //!         let enrollment = browser::enroll(&options).await?;
 //!         save(enrollment);
@@ -287,7 +286,8 @@ pub struct Enrollment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnrollOptions {
 	/// The VAPID **public** key, base64url, exactly as the service's
-	/// `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_PUBLIC_KEY` names it. The
+	/// `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_PUBLIC_KEY` names it, or as
+	/// [`from_service`](Self::from_service) asked the service for it. The
 	/// private half is the operator's server secret and is never accepted
 	/// here, never stored, and never sent anywhere.
 	pub vapid_public_key: String,
@@ -314,6 +314,45 @@ impl EnrollOptions {
 			worker_scope: None,
 			app_version: None,
 		}
+	}
+
+	/// A user-visible enrollment for the key the notifications service signs
+	/// with, asked of the service itself
+	/// ([`web_push_key`](crate::push::web_push_key)), so the app holds no
+	/// copy of it. On LeptosKit Cloud the service makes and keeps that key,
+	/// and nobody sets one up.
+	///
+	/// Ask at launch, once the person is signed in, and keep the answer:
+	/// asking from the click that calls [`enroll`] can use up the moment in
+	/// which the browser still ties its prompt to that click.
+	///
+	/// # Errors
+	///
+	/// [`EnrollError::Unavailable`] outside a browser, or when the service
+	/// has no Web Push set up, and [`EnrollError::Enroll`] when it couldn't
+	/// be asked.
+	#[cfg_attr(
+		not(target_arch = "wasm32"),
+		allow(
+			clippy::unused_async,
+			clippy::unused_async_trait_impl,
+			reason = "matches the browser signature"
+		)
+	)]
+	pub async fn from_service() -> Result<Self, EnrollError> {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			Err(EnrollError::Unavailable(
+				Availability::Unsupported.reason().to_owned(),
+			))
+		}
+
+		#[cfg(target_arch = "wasm32")]
+		leptoskit_rpc::client::call(crate::push::WebPushKey {})
+			.await
+			.map_err(EnrollError::Enroll)?
+			.map(Self::new)
+			.ok_or_else(|| EnrollError::Unavailable("the server has no Web Push set up".to_owned()))
 	}
 
 	/// The same options, sending `version` as the app's version — say

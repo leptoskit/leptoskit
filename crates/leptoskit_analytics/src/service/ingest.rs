@@ -32,6 +32,7 @@ use uuid::Uuid;
 use super::accept::Accepted;
 use super::accept::ContextRow;
 use super::accept::Row;
+use super::crash_store;
 use super::groups;
 use super::limits::Limiter;
 use super::limits::Rate;
@@ -60,6 +61,8 @@ pub struct IngestConfig {
 	/// The least time between two bumps of `ingest_ticks`, in seconds,
 	/// which is how often live insights re-run (§10). Default 10.
 	pub refresh_seconds: u64,
+	/// Which crash reports are taken, and how long they're kept.
+	pub crashes: crash_store::Config,
 }
 
 /// When a request that sent events is answered.
@@ -95,6 +98,7 @@ impl Default for IngestConfig {
 			ack: Ack::Committed,
 			person_profiles: persons::PersonProfiles::IdentifiedOnly,
 			refresh_seconds: 10,
+			crashes: crash_store::Config::default(),
 		}
 	}
 }

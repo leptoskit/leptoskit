@@ -60,12 +60,14 @@ async fn session() -> (
 		told: false,
 		pending: None,
 		pending_progress: tokio::time::Instant::now(),
-		full_next: false,
+		overflow: PendingOverflow::None,
+		dirty_subscriptions: HashSet::new(),
 		latest: 0,
 		extra_errors: HashMap::new(),
 		transport_failed: false,
 		awaiting: None,
 		resume_floor: None,
+		row_patches: true,
 		frame_tokens: FRAME_BURST * 1_000,
 		frame_at: std::time::Instant::now(),
 	};
@@ -85,11 +87,11 @@ fn run(
 async fn next(out: &mut mpsc::Receiver<Outbound>) -> Transition {
 	tokio::time::timeout(Duration::from_secs(10), async {
 		loop {
-			let frame = out.recv().await.expect("session stays open");
-			if let Outbound::Frame { text, .. } = frame
-				&& let ServerFrame::Transition(transition) = serde_json::from_str(&text).unwrap()
+			let outbound = out.recv().await.expect("session stays open");
+			if let Outbound::Frame { frame, .. } = outbound
+				&& let ServerFrame::Transition(transition) = frame.as_ref()
 			{
-				return transition;
+				return transition.clone();
 			}
 		}
 	})
@@ -217,12 +219,9 @@ async fn a_transition_larger_than_the_transport_queue_keeps_progressing() {
 		assert_eq!(chunk.to, 9);
 	}
 
-	assert_eq!(recovered.len(), 70);
-	assert!(
-		recovered
-			.iter()
-			.any(|update| update.id == 1 && update.update == Update::Err(error.clone()))
-	);
+	assert_eq!(recovered.len(), 1);
+	assert_eq!(recovered[0].id, 1);
+	assert_eq!(recovered[0].update, Update::Err(error));
 	running.abort();
 }
 
@@ -319,12 +318,12 @@ async fn authentication_before_resume_does_not_claim_a_recovered_snapshot() {
 	let (mut session, mut out, _input, _incoming) = session().await;
 	assert!(session.authenticate("first token".to_owned()).await);
 	assert!(session.pending.is_none());
-	assert!(!session.full_next);
-	let Outbound::Frame { text, .. } = out.try_recv().unwrap() else {
+	assert!(!session.overflow.is_pending());
+	let Outbound::Frame { frame, .. } = out.try_recv().unwrap() else {
 		panic!("authentication is acknowledged");
 	};
 	assert!(matches!(
-		serde_json::from_str::<ServerFrame>(&text).unwrap(),
+		frame.as_ref(),
 		ServerFrame::AuthStatus {
 			refused: false,
 			expiring: false
@@ -391,7 +390,7 @@ async fn reauthentication_starts_a_fresh_pending_stall_budget() {
 	assert_eq!(authentication.as_mut().now_or_never(), Some(true));
 
 	drop(authentication);
-	assert!(session.full_next);
+	assert!(session.overflow.is_pending());
 	assert!(session.pending_deadline().unwrap() > tokio::time::Instant::now());
 }
 
@@ -469,15 +468,16 @@ async fn reused_stream_id_discards_old_items_and_terminal_without_retiring_repla
 		let frame = session.streams.recv().await.unwrap();
 		assert_eq!(frame.terminal, terminal);
 		assert!(session.forward_stream(frame).await);
-		let Outbound::Frame { text, .. } = out.recv().await.unwrap() else {
+		let Outbound::Frame { frame, .. } = out.recv().await.unwrap() else {
 			panic!("frame");
 		};
-		let frame: ServerFrame = serde_json::from_str(&text).unwrap();
 
 		if terminal {
-			assert!(matches!(frame, ServerFrame::End { err: None, .. }));
+			assert!(matches!(frame.as_ref(), ServerFrame::End { err: None, .. }));
 		} else {
-			assert!(matches!(frame, ServerFrame::Item { value, .. } if value == json!("new")));
+			assert!(
+				matches!(frame.as_ref(), ServerFrame::Item { value, .. } if *value == json!("new"))
+			);
 		}
 	}
 
@@ -501,10 +501,11 @@ async fn returned_failed_and_panicking_producers_keep_admission_until_terminal()
 		assert!(session.forward_stream(frame).await);
 
 		assert!(session.streams.is_empty());
-		let Outbound::Frame { text, .. } = out.recv().await.unwrap() else {
+		let Outbound::Frame { frame, .. } = out.recv().await.unwrap() else {
 			panic!("frame");
 		};
-		let ServerFrame::End { err, .. } = serde_json::from_str(&text).unwrap() else {
+		let text = serde_json::to_string(frame.as_ref()).unwrap();
+		let ServerFrame::End { err, .. } = frame.as_ref() else {
 			panic!("terminal");
 		};
 		assert_eq!(err.is_some(), mode != "return");
@@ -561,13 +562,12 @@ async fn terminal_delivery_cancels_a_producer_that_keeps_running() {
 	let (mut session, mut out, _input, _incoming) = session().await;
 	let (running, stopped) = pending_producer().await;
 	let generation = session.streams.hold(7, running);
-	let text = serde_json::to_string(&EndReason::Done.frame(7)).unwrap();
 	assert!(
 		session
 			.forward_stream(stream::Frame {
 				stream: 7,
 				generation,
-				text,
+				payload: EndReason::Done.frame(7),
 				terminal: true,
 			})
 			.await
@@ -591,4 +591,96 @@ async fn dropping_a_session_cancels_its_pending_stream_producer() {
 		.await
 		.expect("session cancellation must not detach its producers")
 		.unwrap();
+}
+
+#[tokio::test]
+async fn non_full_backpressure_coalescing_only_resends_dirty_subscriptions() {
+	let (mut session, mut out, _input, incoming) = session().await;
+	session.keep(1, "q1".to_owned(), json!({}), Arc::new(json!("untouched")));
+	session.keep(2, "q2".to_owned(), json!({}), Arc::new(json!("v1")));
+
+	// Fill the 1-slot transport channel with version 1, then queue version 2 in `pending`.
+	session.send_transition(
+		0,
+		vec![
+			SubscriptionUpdate {
+				id: 1,
+				update: Update::Ok(json!("untouched")),
+			},
+			SubscriptionUpdate {
+				id: 2,
+				update: Update::Ok(json!("v1")),
+			},
+		],
+		1,
+		false,
+	);
+	let update_v2 = session
+		.subscriptions
+		.get_mut(&2)
+		.unwrap()
+		.apply(Changed::Whole(Arc::new(json!("v2"))));
+	session.send_transition(
+		1,
+		vec![SubscriptionUpdate {
+			id: 2,
+			update: update_v2,
+		}],
+		2,
+		false,
+	);
+
+	// Version 3 touches only subscription 2 while version 2 is still pending.
+	let update_v3 = session
+		.subscriptions
+		.get_mut(&2)
+		.unwrap()
+		.apply(Changed::Whole(Arc::new(json!("v3"))));
+	session.send_transition(
+		1,
+		vec![SubscriptionUpdate {
+			id: 2,
+			update: update_v3,
+		}],
+		3,
+		false,
+	);
+
+	let running = run(session, incoming);
+	assert_eq!(next(&mut out).await.to, 1);
+	assert_eq!(next(&mut out).await.to, 2);
+
+	let coalesced = next(&mut out).await;
+	assert_eq!(coalesced.to, 3);
+	assert_eq!(coalesced.updates.len(), 1);
+	assert_eq!(coalesced.updates[0].id, 2);
+	assert_eq!(coalesced.updates[0].update, Update::Ok(json!("v3")));
+	running.abort();
+
+	// A full=true transition while pending still resends every subscription.
+	let (mut full_session, mut out, _input, incoming) = self::session().await;
+	full_session.keep(1, "q1".to_owned(), json!({}), Arc::new(json!("untouched")));
+	full_session.keep(2, "q2".to_owned(), json!({}), Arc::new(json!("v1")));
+	full_session.send_transition(0, vec![], 1, false);
+	full_session.send_transition(1, vec![], 2, false);
+	full_session.send_transition(
+		1,
+		vec![SubscriptionUpdate {
+			id: 2,
+			update: Update::Ok(json!("v1")),
+		}],
+		3,
+		true,
+	);
+
+	let running = run(full_session, incoming);
+	assert_eq!(next(&mut out).await.to, 1);
+	assert_eq!(next(&mut out).await.to, 2);
+	let full = next(&mut out).await;
+	assert!(full.full);
+	assert_eq!(full.to, 3);
+	let mut ids: Vec<u32> = full.updates.iter().map(|update| update.id).collect();
+	ids.sort_unstable();
+	assert_eq!(ids, [1, 2]);
+	running.abort();
 }

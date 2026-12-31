@@ -33,6 +33,7 @@ use leptoskit_db::Read as _;
 use leptoskit_db::Statement;
 use leptoskit_notifications::MIGRATIONS;
 use leptoskit_notifications::SERVICE;
+use leptoskit_notifications::push::PushPlatform;
 use leptoskit_notifications::service::config;
 use leptoskit_notifications::service::push;
 use leptoskit_notifications::service::transport::Boundary;
@@ -1098,6 +1099,57 @@ async fn a_platform_without_a_transport_is_refused_loudly() {
 		bare.requests().is_empty(),
 		"nothing reached any provider through any instance"
 	);
+}
+
+/// The key a browser subscribes with is the public half of the one the
+/// service signs with: told to a signed-in person and to the app, to
+/// nobody else, and never with the private half.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_public_web_push_key_is_the_services_to_give() {
+	let mock = Mock::new();
+	let config = all_transports();
+	let web = config.web.clone().expect("a web transport");
+	let service = service(&mock, &config).await;
+	let person = signed_in(ALICE);
+
+	for caller in [person.as_str(), TOKEN] {
+		let (status, body) = post(&service, "web_push_key", json!({}), Some(caller)).await;
+		assert_eq!(status, 200, "{body}");
+		assert_eq!(body, json!(web.vapid_public_key).to_string());
+	}
+
+	for stranger in [None, Some("not-the-token")] {
+		let (status, _) = post(&service, "web_push_key", json!({}), stranger).await;
+		assert_eq!(status, 403, "{stranger:?} is nobody");
+	}
+
+	// Without the transport there is none, and asking is no error.
+	let bare = start_push(db().await, None).await;
+	let (status, body) = post(&bare, "web_push_key", json!({}), Some(&person)).await;
+	assert_eq!((status, body.as_str()), (200, "null"));
+}
+
+/// One transport whose key can't be used is off and named; the others are
+/// built.
+#[test]
+fn an_unusable_key_costs_only_its_own_transport() {
+	let mut push = all_transports();
+	let apns = push.apns.as_mut().expect("an APNs transport");
+	apns.key_p8 = "pasted from somewhere else".to_owned();
+
+	let (runtime, problems) = PushRuntime::build_each(&push).expect("an HTTP client");
+
+	assert_eq!(problems.len(), 1, "{problems:?}");
+	assert_eq!(problems[0].platform, PushPlatform::Apns);
+	assert!(
+		!problems[0].reason.contains("pasted"),
+		"the key isn't repeated: {problems:?}"
+	);
+	assert_eq!(
+		runtime.web_push_key(),
+		push.web.as_ref().map(|web| web.vapid_public_key.as_str())
+	);
+	assert!(PushRuntime::build(&push).is_err(), "all or nothing");
 }
 
 /// A destination changes hands only to someone who presents the

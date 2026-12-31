@@ -6,6 +6,7 @@ references/state-and-routing.md
 references/rpc-and-data.md
 references/database-and-auth.md
 references/realtime-and-services.md
+references/cms-and-content.md
 references/mcp-and-agents.md
 references/media-and-motion.md
 references/device-control.md

@@ -48,8 +48,8 @@ fn visit(distinct_id: &str, day: u32, hour: u32, pages: &[&str], referrer: &str)
 				distinct_id,
 				&at(day, hour, minute),
 				&json!({
-					"$current_url": format!("https://notes.example{path}"),
-					"$pathname": path,
+					"$host": "notes.example",
+					"$lk_route": path,
 					"$referrer": referrer,
 					"$browser": "Firefox",
 					"$os": "Mac OS X",
@@ -419,7 +419,7 @@ async fn live_workings_measures_a_stored_event() {
 		(
 			"$pageview",
 			20,
-			json!({ "$pathname": "/notes" }),
+			json!({ "$lk_route": "/notes" }),
 			"Without a type the names travel with every event",
 		),
 		(
@@ -662,7 +662,7 @@ async fn every_page_reads_the_service_as_the_app() {
 				"$pageview",
 				"anon-live",
 				&now,
-				&json!({ "$pathname": "/notes" }),
+				&json!({ "$lk_route": "/notes" }),
 			),
 		])
 		.await;
@@ -896,7 +896,7 @@ async fn pages_for_the_script() {
 				"$pageview",
 				"anon-live",
 				&at(10),
-				&json!({ "$pathname": "/notes" }),
+				&json!({ "$lk_route": "/notes" }),
 			),
 		])
 		.await;

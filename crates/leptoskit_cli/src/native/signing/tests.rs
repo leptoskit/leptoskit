@@ -803,7 +803,7 @@ fn a_signed_ios_release_archives_and_exports_with_its_signing() {
 	insta::assert_snapshot!(arguments(&export), @"-quiet -exportArchive -archivePath /app/.leptoskit/release/ios/App.xcarchive -exportPath /app/.leptoskit/release/ios -exportOptionsPlist /app/.leptoskit/release/ios/ExportOptions.plist -allowProvisioningUpdates -authenticationKeyPath /keys/AuthKey_KEY123.p8 -authenticationKeyID KEY123 -authenticationKeyIssuerID issuer-1");
 
 	let archive = ios_archive(root, &manual(ExportMethod::AdHoc), None);
-	insta::assert_snapshot!(arguments(&archive), @"-quiet archive -project .leptoskit/ios/Host.xcodeproj -scheme App -configuration Release -destination generic/platform=iOS -archivePath /app/.leptoskit/release/ios/App.xcarchive -derivedDataPath .leptoskit/ios/build DEVELOPMENT_TEAM=ABCDE12345 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=Apple Distribution PROVISIONING_PROFILE_SPECIFIER=Notes Ad Hoc");
+	insta::assert_snapshot!(arguments(&archive), @"-quiet archive -project .leptoskit/ios/Host.xcodeproj -scheme App -configuration Release -destination generic/platform=iOS -archivePath /app/.leptoskit/release/ios/App.xcarchive -derivedDataPath .leptoskit/ios/build");
 	assert!(
 		!ios_export(root, &manual(ExportMethod::AdHoc))
 			.args

@@ -35,8 +35,10 @@ thiserror = { workspace = true }
 url = "2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 tokio = { workspace = true, features = ["net", "time", "sync", "macros", "rt"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+webpki-roots = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 toml = { workspace = true }

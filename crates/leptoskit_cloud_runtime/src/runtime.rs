@@ -32,6 +32,10 @@ pub struct Applied {
 	pub deployment: u64,
 	/// The process names the release brought, in spec order.
 	pub processes: Vec<String>,
+	/// What someone had set on the runtime itself that the release left as it
+	/// was, each in a sentence for the deployment's log.
+	#[serde(default)]
+	pub kept: Vec<String>,
 }
 
 /// What a process looks like from the outside, as a rollout runs or rests.
@@ -127,12 +131,14 @@ pub enum RuntimeError {
 	/// The place the environment runs cannot be reached now.
 	#[error("the runtime is unreachable right now; try again later")]
 	Unavailable,
-	/// The credentials the call carried do not allow it.
-	#[error("the runtime refused the call: the credentials do not allow it")]
-	Forbidden,
-	/// The environment already holds a different, newer release.
-	#[error("the environment already holds a different release; reconcile it before applying")]
-	Conflict,
+	/// The runtime refused the call. The reason names what the credentials
+	/// don't allow, when the runtime says so.
+	#[error("the runtime refused the call: {reason}")]
+	Forbidden { reason: String },
+	/// Something else changed an object the release applies, and the release
+	/// doesn't write over it. The reason names the fields and who set them.
+	#[error("{object} is in conflict: {reason}")]
+	Conflict { object: String, reason: String },
 	#[error("{0}")]
 	Other(String),
 }
@@ -182,4 +188,9 @@ pub trait Runtime: Send + Sync {
 		environment: &EnvironmentRef,
 		hibernate: bool,
 	) -> RuntimeFuture<'_, Result<(), RuntimeError>>;
+	/// Marks the start of a new multi-environment observation tick so adapters
+	/// that cache cluster-wide telemetry (such as Prometheus or kubelet
+	/// summaries) refresh their snapshot for the tick instead of serving stale
+	/// entries from an earlier tick.
+	fn begin_scrape_tick(&self) {}
 }

@@ -30,11 +30,37 @@ use crate::layout::StaticObject;
 use crate::layout::release_name;
 use crate::manifest::BundleManifest;
 use crate::manifest::container_manifest;
+use crate::manifest::hash_bytes;
 use crate::provenance::ReleaseApprovals;
 use crate::rollout::Track;
 use crate::signing::TrustedKeys;
 use crate::store::ReleaseRecord;
 use crate::store::ReleaseStore;
+
+/// Metadata returned by a lightweight existence check ([`Bucket::head`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectMetadata {
+	/// The object's byte length, when reported by the bucket.
+	pub content_length: Option<u64>,
+	/// The object's hex SHA-256 digest, when reported by the bucket (for
+	/// example via a checksum header such as `x-amz-checksum-sha256`).
+	pub sha256: Option<String>,
+	/// The object's raw `ETag` header value, if present.
+	pub etag: Option<String>,
+}
+
+/// Outcome of a lightweight [`Bucket::head`] check.
+#[allow(variant_size_differences)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ObjectHead {
+	/// The backend does not implement metadata-only checks; callers fall back
+	/// to [`Bucket::get`].
+	Unsupported,
+	/// The object does not exist in the bucket.
+	Missing,
+	/// The object exists in the bucket with the reported metadata.
+	Present(ObjectMetadata),
+}
 
 /// An object store a channel is published to, such as an S3-compatible
 /// bucket.
@@ -42,6 +68,18 @@ pub trait Bucket {
 	/// Reads an object, returning `None` when it does not exist. Enforce
 	/// [`crate::ObjectKind::max_bytes`] while reading the response body.
 	fn get(&mut self, key: &ObjectKey) -> Result<Option<Vec<u8>>, CodePushError>;
+
+	/// Checks whether an object exists and returns its metadata without
+	/// downloading its body.
+	///
+	/// Backends that support HTTP `HEAD` or metadata lookup (such as S3
+	/// `HeadObject` with SHA-256 checksums or strong SHA-256 `ETag`s) should
+	/// override this so [`publish_channel`] avoids downloading existing
+	/// multi-megabyte bundles. The default returns [`ObjectHead::Unsupported`],
+	/// falling back cleanly to [`Self::get`].
+	fn head(&mut self, _key: &ObjectKey) -> Result<ObjectHead, CodePushError> {
+		Ok(ObjectHead::Unsupported)
+	}
 
 	/// Writes an object, replacing any existing one, with the
 	/// [`crate::ObjectKind::content_type`] and
@@ -298,18 +336,7 @@ fn publish(
 				continue;
 			}
 
-			match bucket.get(&object.key)? {
-				Some(existing) if existing == object.bytes => report.already_present += 1,
-				Some(_) => {
-					return Err(CodePushError::RegistryConflict(
-						object.key.as_str().to_owned(),
-					));
-				}
-				None => {
-					bucket.put(&object)?;
-					report.written += 1;
-				}
-			}
+			publish_object(bucket, &object, &mut report)?;
 		}
 
 		report.releases.push(release_name(
@@ -336,6 +363,85 @@ fn publish(
 	}
 
 	Ok(report)
+}
+
+/// Uploads one immutable release object unless the bucket already holds the
+/// exact bytes, preferring [`Bucket::head`] over downloading multi-megabyte
+/// bundles via [`Bucket::get`].
+fn publish_object(
+	bucket: &mut impl Bucket,
+	object: &StaticObject,
+	report: &mut PublishReport,
+) -> Result<(), CodePushError> {
+	match bucket.head(&object.key)? {
+		ObjectHead::Missing => {
+			bucket.put(object)?;
+			report.written += 1;
+			Ok(())
+		}
+		ObjectHead::Present(metadata) => {
+			let expected_len = object.bytes.len() as u64;
+			if metadata
+				.content_length
+				.is_some_and(|length| length != expected_len)
+			{
+				return Err(CodePushError::RegistryConflict(
+					object.key.as_str().to_owned(),
+				));
+			}
+
+			let remote_sha256 = metadata
+				.sha256
+				.as_deref()
+				.map(str::trim)
+				.filter(|digest| !digest.is_empty())
+				.or_else(|| metadata.etag.as_deref().and_then(quoted_sha256_etag));
+
+			if let Some(remote_sha256) = remote_sha256 {
+				if remote_sha256.eq_ignore_ascii_case(&hash_bytes(&object.bytes)) {
+					report.already_present += 1;
+					Ok(())
+				} else {
+					Err(CodePushError::RegistryConflict(
+						object.key.as_str().to_owned(),
+					))
+				}
+			} else {
+				publish_object_via_get(bucket, object, report)
+			}
+		}
+		ObjectHead::Unsupported => publish_object_via_get(bucket, object, report),
+	}
+}
+
+fn publish_object_via_get(
+	bucket: &mut impl Bucket,
+	object: &StaticObject,
+	report: &mut PublishReport,
+) -> Result<(), CodePushError> {
+	match bucket.get(&object.key)? {
+		Some(existing) if existing == object.bytes => report.already_present += 1,
+		Some(_) => {
+			return Err(CodePushError::RegistryConflict(
+				object.key.as_str().to_owned(),
+			));
+		}
+		None => {
+			bucket.put(object)?;
+			report.written += 1;
+		}
+	}
+
+	Ok(())
+}
+
+/// Extracts a strong quoted 64-character hex SHA-256 digest from an `ETag`.
+///
+/// Weak tags (`W/"..."`), 32-hex MD5 tags, and multipart S3 tags return `None`
+/// so callers fall back to a byte-for-byte read.
+fn quoted_sha256_etag(etag: &str) -> Option<&str> {
+	let inner = etag.trim().strip_prefix('"')?.strip_suffix('"')?;
+	(inner.len() == 64 && inner.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(inner)
 }
 
 /// Uploads the store's approvals of every release in `records`, merged into

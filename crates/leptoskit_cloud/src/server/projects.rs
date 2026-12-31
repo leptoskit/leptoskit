@@ -204,6 +204,7 @@ pub(crate) async fn create_project(
 		detected_targets: Json(detected.targets.clone()),
 		detected_variables: Json(detected.variables.clone()),
 		home_id: None,
+		picture_removed: false,
 	}
 	.insert(cx.tx())
 	.await

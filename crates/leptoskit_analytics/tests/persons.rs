@@ -569,13 +569,7 @@ async fn a_retried_batch_processes_persons_and_sessions_once() {
 			pageview(
 				"anon-1",
 				now,
-				vec![
-					(
-						"$current_url".into(),
-						Value::Text("https://app.example/pricing".into()),
-					),
-					("$pathname".into(), Value::Text("/pricing".into())),
-				],
+				vec![("$lk_route".into(), Value::Text("/pricing".into()))],
 			),
 			set(
 				"anon-1",
@@ -618,17 +612,11 @@ async fn a_session_row_keeps_the_visit() {
 				"anon-1",
 				now,
 				vec![
+					("$host".into(), Value::Text("app.example".into())),
+					("$lk_route".into(), Value::Text("/pricing".into())),
 					(
-						"$current_url".into(),
-						Value::Text(
-							"https://app.example/pricing?utm_source=google&utm_medium=organic"
-								.into(),
-						),
-					),
-					("$pathname".into(), Value::Text("/pricing".into())),
-					(
-						"$referrer".into(),
-						Value::Text("https://www.google.com/".into()),
+						"$referring_domain".into(),
+						Value::Text("www.google.com".into()),
 					),
 					("utm_source".into(), Value::Text("google".into())),
 					("utm_medium".into(), Value::Text("organic".into())),
@@ -652,9 +640,9 @@ async fn a_session_row_keeps_the_visit() {
 			"1",
 			"1",
 			"1",
-			"https://app.example/pricing?utm_source=google&utm_medium=organic",
+			"",
 			"/pricing",
-			"https://app.example/pricing?utm_source=google&utm_medium=organic",
+			"",
 			"Organic Search",
 			"google.com",
 			"google",
@@ -675,13 +663,7 @@ async fn a_session_row_keeps_the_visit() {
 			vec![pageview(
 				"anon-1",
 				now + 65_000,
-				vec![
-					(
-						"$current_url".into(),
-						Value::Text("https://app.example/signup".into()),
-					),
-					("$pathname".into(), Value::Text("/signup".into())),
-				],
+				vec![("$lk_route".into(), Value::Text("/signup".into()))],
 			)],
 		)),
 	)
@@ -707,6 +689,84 @@ async fn a_session_row_keeps_the_visit() {
 	);
 }
 
+/// Clients up to 0.5, and any script, send addresses. They count as views,
+/// and nothing in the database says of what.
+#[tokio::test(flavor = "multi_thread")]
+async fn addresses_are_never_stored() {
+	let service = start(IngestConfig::default()).await;
+	let now = now_millis();
+	let text = |name: &str, value: &str| (name.to_owned(), Value::Text(value.into()));
+	send(
+		&service,
+		wire::encode(&batch(
+			now,
+			vec![
+				pageview(
+					"anon-1",
+					now,
+					vec![
+						text(
+							"$current_url",
+							"https://app.example/budget/PRIVATE?q=PRIVATE",
+						),
+						text("$pathname", "/budget/PRIVATE"),
+						text("$title", "PRIVATE budget"),
+						text("$referrer", "https://www.google.com/search?q=PRIVATE"),
+						text("utm_source", "google"),
+					],
+				),
+				pageview(
+					"anon-1",
+					now + 1_000,
+					vec![
+						text("$lk_route", "/budget?q=PRIVATE"),
+						text("$pathname", "/budget/PRIVATE"),
+					],
+				),
+				pageview(
+					"anon-1",
+					now + 2_000,
+					vec![text("$lk_route", "/budget/:id")],
+				),
+			],
+		)),
+	)
+	.await;
+
+	let events = text_rows(
+		&service.db,
+		"SELECT properties FROM events ORDER BY timestamp",
+	)
+	.await
+	.concat();
+	assert_eq!(
+		events,
+		vec![
+			r#"{"$host":"app.example","$referring_domain":"google.com","utm_source":"google"}"#,
+			"{}",
+			r#"{"$pathname":"/budget/:id"}"#,
+		]
+	);
+	let sessions = text_rows(
+		&service.db,
+		"SELECT entry_url, entry_pathname, exit_url, exit_pathname, referrer_domain, channel, \
+		 pageview_count FROM sessions",
+	)
+	.await;
+	assert_eq!(
+		sessions,
+		vec![vec![
+			"",
+			"",
+			"",
+			"/budget/:id",
+			"google.com",
+			"Organic Search",
+			"3",
+		]]
+	);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_carries_its_person_from_the_events() {
 	let service = start(IngestConfig::default()).await;
@@ -723,10 +783,7 @@ async fn a_session_carries_its_person_from_the_events() {
 			vec![pageview(
 				"user-1",
 				now + 1_000,
-				vec![(
-					"$current_url".into(),
-					Value::Text("https://app.example/".into()),
-				)],
+				vec![("$lk_route".into(), Value::Text("/".into()))],
 			)],
 		)),
 	)
@@ -889,10 +946,7 @@ async fn postgres_processes_persons_and_sessions_like_sqlite() {
 					user,
 					now + 2_000,
 					vec![
-						(
-							"$current_url".into(),
-							Value::Text("https://app.example/".into()),
-						),
+						("$lk_route".into(), Value::Text("/".into())),
 						(
 							"$referrer".into(),
 							Value::Text("https://www.google.com/".into()),
@@ -1165,13 +1219,7 @@ async fn a_person_with_a_session() -> (Service, String) {
 				pageview(
 					"anon-1",
 					now,
-					vec![
-						(
-							"$current_url".into(),
-							Value::Text("https://app.example/pricing".into()),
-						),
-						("$pathname".into(), Value::Text("/pricing".into())),
-					],
+					vec![("$lk_route".into(), Value::Text("/pricing".into()))],
 				),
 				set(
 					"anon-1",

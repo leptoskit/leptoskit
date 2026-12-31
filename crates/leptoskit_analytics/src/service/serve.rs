@@ -32,6 +32,8 @@ pub use super::accept::Refused;
 pub use super::accept::Source;
 use super::catalogue;
 pub use super::catalogue::Catalogue;
+use super::crash_store;
+use super::crash_store::Crashes;
 pub use super::ingest::Ack;
 pub use super::ingest::Committed;
 pub use super::ingest::Ingest;
@@ -200,6 +202,7 @@ pub fn routes_with(
 	callers: impl Identify,
 ) -> (Router, rpc::server::Live) {
 	let ingest = Ingest::start(db.clone(), config);
+	let crashes = Crashes::start(db.clone(), config.crashes);
 	let catalogue = Catalogue::new(db.clone());
 	let with_ingest = Arc::new(WithIngest {
 		inner: callers,
@@ -216,6 +219,7 @@ pub fn routes_with(
 		None => server.live(),
 	};
 
+	let crashes = crash_store::router(crashes, Arc::clone(&identify));
 	let batch = Router::new()
 		.route("/v1/batch", post(receive_batch))
 		.route("/otlp/v1/metrics", post(receive_metrics))
@@ -229,7 +233,11 @@ pub fn routes_with(
 
 	let router = Router::new().nest(
 		&rpc::service_prefix(SERVICE),
-		server.router().merge(batch).merge(live.router()),
+		server
+			.router()
+			.merge(batch)
+			.merge(crashes)
+			.merge(live.router()),
 	);
 	(router, live)
 }
@@ -396,6 +404,6 @@ fn decompress(headers: &HeaderMap, body: &Bytes) -> Result<Vec<u8>, (StatusCode,
 	}
 }
 
-fn error_response(status: StatusCode, message: &str) -> Response {
+pub(super) fn error_response(status: StatusCode, message: &str) -> Response {
 	(status, axum::Json(serde_json::json!({ "error": message }))).into_response()
 }

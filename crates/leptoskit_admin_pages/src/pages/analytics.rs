@@ -28,7 +28,10 @@ struct SignedUp {
     seats: u32,
 }
 
-web::init(web::Options::default());
+web::init(web::Options {
+    route: leptoskit_router::page_pattern::<Route>,
+    ..web::Options::default()
+});
 web::capture_event(SignedUp {
     plan: \"pro\".into(),
     seats: 3,

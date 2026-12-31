@@ -139,10 +139,10 @@ async fn sign_in(auth: &Auth, mailbox: &Mailbox, address: &str) -> SignedIn {
 		.signed_in()
 }
 
-/// The code at the end of the newest email's subject to `address`.
+/// The code in the newest email to `address`.
 fn last_code(mailbox: &Mailbox, address: &str) -> String {
 	let mail = mailbox.latest_to(address).unwrap();
-	mail.subject.rsplit(' ').next().unwrap().to_owned()
+	mail.code().unwrap().to_owned()
 }
 
 fn named(name: &str) -> CreateOrganization {
@@ -271,13 +271,14 @@ async fn domains_are_proven_by_an_address_there_or_an_emailed_code() {
 		.await
 		.unwrap();
 		let mail = mailbox.latest_to("ops@acme-labs.io").unwrap();
+		assert_eq!(mail.subject, "Verify your organization's domain on Notes");
+		// The domain is only words: a mail app finds no link in it.
 		assert!(
-			mail.subject.contains("verify acme-labs.io"),
+			mail.text
+				.contains("verify acme-labs.\u{200c}io for Acme on Notes"),
 			"{}",
-			mail.subject
+			mail.text
 		);
-
-		assert!(mail.text.contains("for Acme on Notes"), "{}", mail.text);
 		let code = last_code(&mailbox, "ops@acme-labs.io");
 		let confirm = |email: &str, code: &str| ConfirmDomain {
 			email: email.to_owned(),

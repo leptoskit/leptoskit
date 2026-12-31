@@ -1,0 +1,39 @@
+[package]
+name = "leptoskit_cloud_cms"
+version = "0.5.2"
+authors.workspace = true
+categories = ["command-line-utilities", "web-programming::http-server"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["leptoskit", "cloud", "cms", "mcp", "hub"]
+license.workspace = true
+# Unpublished until crates.io placeholder reservation and trusted publishing are set up.
+publish = false
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "LeptosKit Cloud's multi-tenant CMS hub: `leptoskit-cloud-cms` serves isolated tenant CMS spaces, hosted Streamable HTTP MCP 2026-07-28, mirror/fork/promote environments, Cache-Tag purges, and spend-cap write pausing."
+
+[[bin]]
+name = "leptoskit-cloud-cms"
+doc = false
+path = "src/main.rs"
+
+[dependencies]
+axum = { workspace = true }
+clap = { workspace = true, features = ["derive", "env"] }
+leptoskit_cloud = { workspace = true }
+leptoskit_cms = { workspace = true, features = ["server"] }
+leptoskit_config = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+tower = { workspace = true, features = ["util"] }
+uuid = { workspace = true, features = ["serde", "v4"] }
+
+[dev-dependencies]
+http-body-util = { workspace = true }
+
+[lints]
+workspace = true

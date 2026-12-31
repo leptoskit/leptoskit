@@ -46,7 +46,10 @@ pub use audit::AuditStage;
 pub use audit::AuditTransition;
 pub use audit::AuditVerdict;
 pub use audit::ProjectAuditReport;
+pub use audit::ProjectAuditWithSignals;
+pub use audit::SourceSignals;
 pub use audit::audit_project;
+pub use audit::audit_project_with_signals;
 pub use check::BUILT_IN_COMPONENTS;
 pub use check::ComponentCandidate;
 pub use check::Finding;
@@ -57,8 +60,10 @@ pub use leptoskit_config::MarkupStyle;
 pub use render::render_diagnostic;
 pub use render::render_suggestion;
 pub use rules::Rule;
+pub use walk::CmsSlotInventory;
 pub use walk::ComponentSuggestion;
 pub use walk::Report;
+pub use walk::discover_cms_slots;
 pub use walk::discover_projects;
 pub use walk::lint_paths;
 pub use walk::suggest_components;
@@ -66,9 +71,13 @@ pub use walk::suggest_components;
 mod audit;
 mod auditability;
 mod check;
+mod cms;
+mod prefilter;
 mod render;
 mod rules;
 mod tree;
+mod unsafe_scan;
+
 mod walk;
 
 /// A finding placed in its file, at the level the project gives its rule.

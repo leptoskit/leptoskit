@@ -60,6 +60,11 @@ packages = [
 	"leptoskit_yoga",
 	"leptoskit_gpu",
 	"leptoskit_canvas",
+	"leptoskit_canvist",
+	"leptoskit_cms",
+	"leptoskit_cms_macros",
+	"leptoskit_cms_studio",
+	"leptoskit_cms_templates",
 	"leptoskit_3d",
 	"leptoskit_game",
 	"leptoskit_xr",
@@ -310,10 +315,24 @@ type = "cargo"
 path = "crates/leptoskit_3d"
 type = "cargo"
 
-# Outside the release group and unpublished while experimental; declared so
-# changesets can name it.
 [package.leptoskit_canvist]
 path = "crates/leptoskit_canvist"
+type = "cargo"
+
+[package.leptoskit_cms]
+path = "crates/leptoskit_cms"
+type = "cargo"
+
+[package.leptoskit_cms_macros]
+path = "crates/leptoskit_cms_macros"
+type = "cargo"
+
+[package.leptoskit_cms_studio]
+path = "crates/leptoskit_cms_studio"
+type = "cargo"
+
+[package.leptoskit_cms_templates]
+path = "crates/leptoskit_cms_templates"
 type = "cargo"
 
 [package.leptoskit_game]
@@ -1461,6 +1480,28 @@ paths = [
 	"setup/scripts/android_sdk_install.sh",
 	"setup/scripts/android_settle.sh",
 	"setup/scripts/android_emulator_journey.sh",
+]
+
+# `.github/workflows/main-verification.yml`: `project-acceptance.sh` builds the
+# apps `leptoskit new` writes and uses them end to end. Paths rather than
+# packages: a generated app depends on most of the workspace, so its packages
+# would start this 20-minute job on nearly every pull request. A push to `main`
+# covers the rest.
+[ci.jobs.generated-projects]
+default = "skip"
+paths = [
+	"crates/leptoskit_cli/src/new_project/**",
+	"crates/leptoskit_cli/tests/db.rs",
+	"crates/leptoskit_cli/tests/db/**",
+	"crates/leptoskit_cli/tests/universal.rs",
+	"crates/leptoskit_cli/tests/flavors.rs",
+	"crates/leptoskit_cli/tests/analytics.rs",
+	"crates/leptoskit_auth/src/**",
+	"crates/leptoskit_auth_ui/src/**",
+	"crates/leptoskit_plugin_http/src/**",
+	"crates/leptoskit_query/src/**",
+	"crates/leptoskit_rpc/src/**",
+	"setup/scripts/project-acceptance.sh",
 ]
 
 # Each mobile journey builds native_conformance from leptoskit_testing and its

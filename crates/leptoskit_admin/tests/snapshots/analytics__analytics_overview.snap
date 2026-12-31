@@ -267,7 +267,7 @@ aside [drawer-aside] label="Workings"
             div [code-line]
               "1"
               span [code-text]
-                "$current_url"
+                "$host"
                 ":"
                 "string"
             div [code-line]
@@ -279,7 +279,7 @@ aside [drawer-aside] label="Workings"
             div [code-line]
               "3"
               span [code-text]
-                "$referrer"
+                "$referring_domain"
                 ":"
                 "string"
       div [station:send]
@@ -290,7 +290,7 @@ aside [drawer-aside] label="Workings"
         button [station-toggle] label="Send station"
           "▾"
         div [station-body]
-          "Without a type the names travel with every event: 105 bytes in the binary format, 282 as JSON. Measured as one event alone in a batch."
+          "Without a type the names travel with every event: 86 bytes in the binary format, 244 as JSON. Measured as one event alone in a batch."
           div [code]
             div [code-head]
               button [copy] label="Copy as text"
@@ -301,7 +301,7 @@ aside [drawer-aside] label="Workings"
                 "binary"
                 ","
                 "named"
-                "105"
+                "86"
                 "bytes"
             div [code-line]
               "2"
@@ -309,7 +309,7 @@ aside [drawer-aside] label="Workings"
                 "JSON"
                 ","
                 "named"
-                "282"
+                "244"
                 "bytes"
       div [station:store]
         div [station-dot]
@@ -1813,7 +1813,7 @@ aside [drawer-aside] label="Workings"
             div [code-line]
               "1"
               span [code-text]
-                "$current_url"
+                "$host"
                 ":"
                 "string"
             div [code-line]
@@ -1825,7 +1825,7 @@ aside [drawer-aside] label="Workings"
             div [code-line]
               "3"
               span [code-text]
-                "$referrer"
+                "$referring_domain"
                 ":"
                 "string"
       div [station:send]
@@ -1836,7 +1836,7 @@ aside [drawer-aside] label="Workings"
         button [station-toggle] label="Send station"
           "▾"
         div [station-body]
-          "Without a type the names travel with every event: 105 bytes in the binary format, 282 as JSON. Measured as one event alone in a batch."
+          "Without a type the names travel with every event: 86 bytes in the binary format, 244 as JSON. Measured as one event alone in a batch."
           div [code]
             div [code-head]
               button [copy] label="Copy as text"
@@ -1847,7 +1847,7 @@ aside [drawer-aside] label="Workings"
                 "binary"
                 ","
                 "named"
-                "105"
+                "86"
                 "bytes"
             div [code-line]
               "2"
@@ -1855,7 +1855,7 @@ aside [drawer-aside] label="Workings"
                 "JSON"
                 ","
                 "named"
-                "282"
+                "244"
                 "bytes"
       div [station:store]
         div [station-dot]

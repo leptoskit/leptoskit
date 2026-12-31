@@ -12,6 +12,7 @@ Notes for people and coding agents working on leptoskit itself. The public site 
 | [public-demo.md](public-demo.md)                     | Architecture and synthetic dataset notes for the public admin demo.                                                           |
 | [images.md](images.md)                               | The no-committed-images rule: Backblaze and GitHub attachment commands, URL checks, and the allowlist.                        |
 | [platform-validation.md](platform-validation.md)     | What CI runs per platform, the platform probe, the widget journey, and the native fixtures.                                   |
+| [performance.md](performance.md)                     | Fast-lane (`verify`, `rpc`, `reactive-query`) and rendering PR benchmarks, advisory regression alerts, and local commands.    |
 | [ci-gate.md](ci-gate.md)                             | How the `monochange ci` gate skips heavy jobs on pull requests, how `ci-verify` learns on `main`, and how to add a gated job. |
 | [cli-compatibility.md](cli-compatibility.md)         | How to capture the `lk` baseline and review MonoChange findings on pull requests.                                             |
 | [testing.md](testing.md)                             | What `leptoskit_testing` borrowed from other frameworks, and why.                                                             |
@@ -73,6 +74,7 @@ Notes for people and coding agents working on leptoskit itself. The public site 
 | [preview-sandbox.md](preview-sandbox.md)                           | Multi-platform preview sandbox design notes.                                                                            |
 | [verification-plan.md](verification-plan.md)                       | Backend bundle integrity, reproducible builds, attested execution, and signed receipts.                                 |
 | [cloud.md](cloud.md)                                               | LeptosKit Cloud: crates, `[cloud]` config, deployment lifecycle, worker protocol, pricing, and status.                  |
+| [cloud-agent-evals.md](cloud-agent-evals.md)                       | Blind-agent eval scenarios for linked Cloud shipping, rollback safety, Postgres TLS/CA, and escalation.                 |
 | [cloud-design.md](cloud-design.md)                                 | Design direction for the LeptosKit Cloud console across web and mobile.                                                 |
 | [cloud-platform.md](cloud-platform.md)                             | Generated k3s infrastructure, add-ons, secret references, node growth, and recovery checks.                             |
 | [cloud-release-secrets.md](cloud-release-secrets.md)               | Dedicated 1Password vault and release credential resolution.                                                            |

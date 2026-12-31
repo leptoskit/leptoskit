@@ -19,7 +19,7 @@ use super::TrustLevel;
 use super::VerificationEvent;
 use super::VerificationMachine;
 use super::VerificationReport;
-use super::sri_sha384;
+use super::hash_sha256_and_sri_sha384;
 use super::transparency::verify_inclusion;
 use super::verify_dsse;
 
@@ -929,13 +929,15 @@ fn verify_browser_assets(
 			report.missing_assets.push(path.clone());
 			continue;
 		};
-		let actual_sha = hex::encode(Sha256::digest(bytes));
-		let actual_sri = sri_sha384(bytes);
 
-		if actual_sha == entry.sha256
-			&& actual_sri == entry.sri_sha384
-			&& bytes.len() as u64 == entry.size
-		{
+		if bytes.len() as u64 != entry.size {
+			report.mismatched_assets.push(path.clone());
+			continue;
+		}
+
+		let (actual_sha, actual_sri) = hash_sha256_and_sri_sha384(bytes);
+
+		if actual_sha == entry.sha256 && actual_sri == entry.sri_sha384 {
 			report.verified_assets.push(path.clone());
 		} else {
 			report.mismatched_assets.push(path.clone());

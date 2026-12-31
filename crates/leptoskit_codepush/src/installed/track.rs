@@ -14,10 +14,18 @@ use crate::hash_bytes;
 
 /// Whether strict code push supports this exact platform and distribution.
 /// This local restriction does not grant permission to distribute code.
+///
+/// Mobile store distributions (`ios`/`app-store`, `android`/`play`) and
+/// desktop store distributions (`macos`/`mac-app-store`, `windows`/`microsoft-store`)
+/// remain disallowed; internal and direct distributions are supported across
+/// iOS (internal), Android, macOS, Linux, and Windows.
 pub fn native_distribution_allowed(platform: &str, distribution: &str) -> bool {
 	matches!(
 		(platform, distribution),
-		("android", "internal" | "direct") | ("ios", "internal")
+		(
+			"android" | "macos" | "linux" | "windows",
+			"internal" | "direct"
+		) | ("ios", "internal")
 	)
 }
 
@@ -28,7 +36,8 @@ pub fn native_distribution_allowed(platform: &str, distribution: &str) -> bool {
 pub struct NativeTrack {
 	/// Stable application identifier, independent of the registry app name.
 	pub package_id: String,
-	/// `internal` on iOS or Android, or `direct` on Android.
+	/// `internal` on iOS, or `internal` / `direct` on Android, macOS, Linux,
+	/// and Windows.
 	pub distribution: String,
 	/// Human-readable channel, before deriving the signed channel.
 	pub logical_channel: String,
@@ -56,7 +65,8 @@ impl NativeTrack {
 
 		if !native_distribution_allowed(&host.platform, &self.distribution) {
 			return Err(activation(
-				"strict code push supports only internal iOS and internal or direct Android distributions",
+				"strict code push supports only internal iOS and internal or direct Android, \
+				 macOS, Linux, and Windows distributions",
 			));
 		}
 

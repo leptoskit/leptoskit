@@ -36,9 +36,15 @@ pub struct Options {
 	/// Whether views are recorded automatically (§14): a `$pageview` when
 	/// the page loads and on history navigation, and a `$pageleave` with
 	/// the page's duration when it's left, the session's first `$pageview`
-	/// carrying the UTM parameters and the referrer. The opt-out for the
-	/// automatic part: [`capture_pageview`] still records by hand.
+	/// carrying the UTM parameters and the referring site. The opt-out for
+	/// the automatic part: [`capture_pageview`] still records by hand.
 	pub pageviews: bool,
+	/// The pattern of the route now shown, such as `/notes/:note`: what views
+	/// are recorded as. A page's address is never sent, because it can hold
+	/// ids and what someone searched for. An app on `leptoskit_router` passes
+	/// `leptoskit_router::page_pattern::<Route>`. By default it's empty, and
+	/// views are counted without saying of what.
+	pub route: fn() -> String,
 }
 
 impl Default for Options {
@@ -49,6 +55,7 @@ impl Default for Options {
 			interval: 3_000,
 			persist: true,
 			pageviews: true,
+			route: String::new,
 		}
 	}
 }
@@ -73,15 +80,17 @@ struct State {
 	/// The page being viewed, for the `$pageleave` its navigation makes.
 	page: Option<Page>,
 	/// The session the last automatic `$pageview` belonged to, so the
-	/// session's first one carries the UTM parameters and the referrer.
+	/// session's first one carries the UTM parameters and the referring site.
 	pageview_session: Option<[u8; 16]>,
+	/// The path of the last view, so rewriting the page's history entry isn't
+	/// a second view of it. It stays in the page.
+	path: String,
 }
 
 /// The page being viewed since its `$pageview`.
 struct Page {
 	started: i64,
-	url: String,
-	pathname: String,
+	route: String,
 }
 
 thread_local! {
@@ -129,6 +138,7 @@ pub fn init(options: Options) {
 			options,
 			page: None,
 			pageview_session: None,
+			path: String::new(),
 		});
 	});
 	save_identity();
@@ -154,16 +164,20 @@ pub fn init(options: Options) {
 	leave.forget();
 }
 
-/// The person navigated: the page they were on ends, the new one begins.
+/// The page's history changed. If its path did, the person navigated: the page
+/// they were on ends, the new one begins. A router also rewrites the entry of
+/// the page it starts on, and an app keeps filters in the query, and neither
+/// is another page.
 fn navigated() {
+	let route = current_route();
 	STATE.with_borrow_mut(|state| {
 		let Some(state) = state else { return };
-		if !state.options.pageviews {
+		if !state.options.pageviews || page_path() == state.path {
 			return;
 		}
 
 		leave(state);
-		view(state);
+		view(state, route);
 	});
 }
 
@@ -179,10 +193,11 @@ fn leave_current() {
 
 /// Records the automatic `$pageview` of the page now shown.
 fn view_page() {
+	let route = current_route();
 	STATE.with_borrow_mut(|state| {
 		let Some(state) = state else { return };
 		if state.options.pageviews {
-			view(state);
+			view(state, route);
 		}
 	});
 }
@@ -194,63 +209,60 @@ fn leave(state: &mut State) {
 	};
 	let now = Browser.now();
 	let duration = f64::from((now - page.started).max(0) as u32) / 1_000.0;
-	state.client.capture(
-		"$pageleave",
-		vec![
-			("$current_url".into(), Value::Text(page.url)),
-			("$pathname".into(), Value::Text(page.pathname)),
-			("$duration".into(), Value::Float(duration)),
-		],
-	);
+	let mut properties: Properties = vec![("$duration".into(), Value::Float(duration))];
+	push_text(&mut properties, "$lk_route", &page.route);
+	state.client.capture("$pageleave", properties);
 }
 
 /// Records the `$pageview` of the page now shown.
-fn view(state: &mut State) {
-	let page = page_view();
-	let mut parts = page.split('\n');
-	let url = parts.next().unwrap_or_default();
-	let pathname = parts.next().unwrap_or_default();
+fn view(state: &mut State, route: String) {
 	let session = state.client.session_id();
 	let first = state.pageview_session != Some(session);
 	state.pageview_session = Some(session);
-	let mut properties: Properties = vec![
-		("$current_url".into(), Value::Text(url.into())),
-		("$pathname".into(), Value::Text(pathname.into())),
-	];
-
-	for (name, value) in ["$host", "$title"].into_iter().zip(&mut parts) {
-		if !value.is_empty() {
-			properties.push((name.into(), Value::Text(value.into())));
-		}
-	}
+	let mut properties = Properties::new();
+	push_text(&mut properties, "$lk_route", &route);
+	push_text(&mut properties, "$host", &page_host());
 
 	if first {
 		// Where the session arrived from: the UTM parameters and the
-		// referrer belong to the visit's first view.
+		// referring site belong to the visit's first view.
 		for (name, value) in CAMPAIGN_NAMES.into_iter().zip(campaign().split('\n')) {
-			if !value.is_empty() {
-				properties.push((name.into(), Value::Text(value.into())));
-			}
+			push_text(&mut properties, name, value);
 		}
 	}
 
 	state.client.capture("$pageview", properties);
 	state.page = Some(Page {
 		started: Browser.now(),
-		url: url.to_owned(),
-		pathname: pathname.to_owned(),
+		route,
 	});
+	state.path = page_path();
+}
+
+/// The route now shown, as the app names it. It's the app's code, so it runs
+/// while nothing holds the state.
+fn current_route() -> String {
+	STATE
+		.with_borrow(|state| state.as_ref().map(|state| state.options.route))
+		.map(|route| route())
+		.unwrap_or_default()
+}
+
+/// Adds `value` as `name`, unless it's empty.
+fn push_text(properties: &mut Properties, name: &str, value: &str) {
+	if !value.is_empty() {
+		properties.push((name.into(), Value::Text(value.into())));
+	}
 }
 
 /// The properties the session's first `$pageview` carries, in the order
 /// `campaign` answers with.
-const CAMPAIGN_NAMES: [&str; 7] = [
+const CAMPAIGN_NAMES: [&str; 6] = [
 	"utm_source",
 	"utm_medium",
 	"utm_campaign",
 	"utm_content",
 	"utm_term",
-	"$referrer",
 	"$referring_domain",
 ];
 
@@ -267,14 +279,12 @@ pub fn capture_event<E: crate::Event>(event: E) {
 	with(|client| client.capture_event(event));
 }
 
-/// Records a page view of the current page.
+/// Records a page view of the current page, as [`Options::route`] names it
+/// unless `properties` have an `$lk_route` of their own.
 pub fn capture_pageview(mut properties: Properties) {
-	let page = page_view();
-	let names = ["$current_url", "$pathname", "$host", "$title", "$referrer"];
-
-	for (name, value) in names.into_iter().zip(page.split('\n')) {
-		if !value.is_empty() && !properties.iter().any(|(have, _)| have == name) {
-			properties.push((name.into(), Value::Text(value.into())));
+	for (name, value) in [("$lk_route", current_route()), ("$host", page_host())] {
+		if !properties.iter().any(|(have, _)| have == name) {
+			push_text(&mut properties, name, &value);
 		}
 	}
 
@@ -429,10 +439,11 @@ fn context() -> Properties {
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 const g=globalThis,t=v=>v==null?"":String(v).replace(/\n/g," "),j=a=>a.map(t).join("\n"),c=(f,e)=>{try{return f()}catch(_){return e}},s=()=>g.localStorage;
 export const page_context=()=>{const w=g.screen||{},n=g.navigator||{};return j([w.width,w.height,g.innerWidth,g.innerHeight,n.language,c(()=>Intl.DateTimeFormat().resolvedOptions().timeZone,""),n.userAgent])};
-export const page_view=()=>{const l=g.location||{},d=g.document||{};return j([l.href,l.pathname,l.host,d.title,d.referrer])};
+export const page_path=()=>t(g.location?.pathname);
+export const page_host=()=>t(g.location?.host);
 export const in_page=()=>typeof window!=="undefined";
 export const watch_page=(ms,tick,leave,nav)=>{setInterval(tick,ms);addEventListener("visibilitychange",()=>{if(g.document?.visibilityState==="hidden")leave()});addEventListener("pagehide",()=>leave());addEventListener("popstate",()=>nav());for(const m of["pushState","replaceState"]){const o=g.history?.[m];if(o)g.history[m]=function(...a){const r=o.apply(this,a);nav();return r}}};
-export const campaign=()=>{const p=new URLSearchParams(g.location?.search||""),r=g.document?.referrer||"";let h="";c(()=>h=new URL(r).host,"");return [p.get("utm_source"),p.get("utm_medium"),p.get("utm_campaign"),p.get("utm_content"),p.get("utm_term"),r,h].map(t).join("\n")};
+export const campaign=()=>{const p=new URLSearchParams(g.location?.search||""),r=g.document?.referrer||"";let h="";c(()=>h=new URL(r).host,"");return [p.get("utm_source"),p.get("utm_medium"),p.get("utm_campaign"),p.get("utm_content"),p.get("utm_term"),h].map(t).join("\n")};
 export const fill_random=b=>{if(!c(()=>(g.crypto.getRandomValues(b),1),0))for(let i=0;i<b.length;i++)b[i]=Math.random()*256};
 export const storage_get=k=>c(()=>s().getItem(k),null);
 export const storage_set=(k,v)=>c(()=>v==null?s().removeItem(k):s().setItem(k,v));
@@ -442,7 +453,8 @@ export const send_beacon=(u,b)=>c(()=>g.navigator.sendBeacon(u,b),false);
 "#)]
 extern "C" {
 	fn page_context() -> String;
-	fn page_view() -> String;
+	fn page_path() -> String;
+	fn page_host() -> String;
 	fn campaign() -> String;
 	fn in_page() -> bool;
 	fn watch_page(

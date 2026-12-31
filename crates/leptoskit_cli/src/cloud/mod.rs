@@ -9,8 +9,11 @@ pub mod client;
 mod credentials;
 pub(crate) mod deploy;
 mod external;
+pub mod logo;
 mod operator;
+
 mod preview;
+pub mod self_host;
 pub(crate) mod ship;
 mod stores;
 
@@ -86,7 +89,8 @@ pub struct CloudArgs {
 #[derive(Debug, Subcommand)]
 pub enum CloudCommand {
 	/// Creates & links a cloud project if needed, previews cost, and ships the
-	/// first deployment.
+	/// first deployment. Pass `--template <blog|docs|changelog|landing|portfolio>`
+	/// to launch an official CMS site directly with zero Rust compile time.
 	Launch {
 		/// Project display name (defaults to `[app].name` in leptoskit.toml).
 		#[arg(long)]
@@ -94,12 +98,49 @@ pub enum CloudCommand {
 		/// Region slug (defaults to `[cloud].region` or the cloud default).
 		#[arg(long)]
 		region: Option<String>,
+		/// Launch a pre-built official CMS template (`blog`, `docs`, `changelog`,
+		/// `landing`, or `portfolio`) directly onto LeptosKit Cloud.
+		#[arg(long, value_parser = self_host::parse_official_template)]
+		template: Option<String>,
+		/// Custom domain to attach when launching a CMS template (for example
+		/// `blog.example.com`).
+		#[arg(long)]
+		domain: Option<String>,
 		/// Skip interactive confirmation after printing the release preview.
 		#[arg(long, short = 'y')]
 		yes: bool,
 		/// Return as soon as the deployment is queued without following logs.
 		#[arg(long)]
 		detach: bool,
+	},
+	/// Generates and orchestrates your own self-hosted LeptosKit Cloud instance
+	/// (`init` writes `cloud-platform.toml`; `up` plans or runs the rollout).
+	SelfHost {
+		#[command(subcommand)]
+		command: self_host::SelfHostCommand,
+	},
+	/// Ejects a template-backed CMS site (`blog`, `docs`, `changelog`,
+	/// `landing`, `portfolio`) into an editable local Rust + `leptoskit.toml`
+	/// workspace while preserving your CMS space binding.
+	Eject {
+		/// Official template to eject (`blog`, `docs`, `changelog`, `landing`, `portfolio`).
+		#[arg(value_parser = self_host::parse_official_template)]
+		template: String,
+		/// Output directory (defaults to `./<name>`).
+		#[arg(long)]
+		dir: Option<PathBuf>,
+		/// Rust package name (defaults to `<template>_site`).
+		#[arg(long)]
+		name: Option<String>,
+		/// Domain configured under `[cms.sites.<template>]`.
+		#[arg(long)]
+		domain: Option<String>,
+		/// Existing CMS space slug to keep connected.
+		#[arg(long)]
+		space: Option<String>,
+		/// Overwrite an existing `leptoskit.toml` in `--dir`.
+		#[arg(long)]
+		force: bool,
 	},
 	/// Packs, uploads, and deploys the current project.
 	#[command(about = "Packs, uploads, and deploys the current project to LeptosKit Cloud")]
@@ -525,7 +566,11 @@ fn scope(value: &str) -> Result<TokenScope, String> {
 	TokenScope::ALL
 		.into_iter()
 		.find(|scope| scope.name() == value)
-		.ok_or_else(|| "Use read, deploy, manage, publish, billing, admin or users.".into())
+		.ok_or_else(|| {
+			"Use read, deploy, manage, publish, billing, admin, users, cms_read, cms_draft or \
+			 cms_publish."
+				.into()
+		})
 }
 fn kind(value: &str) -> Result<projects::EnvironmentKind, String> {
 	match value {
@@ -640,6 +685,55 @@ impl Context {
 	}
 }
 
+/// Resolved LeptosKit Cloud connection for `CodePush` and native auto-updater CLI commands.
+pub(crate) struct CloudUpdateTarget {
+	pub(crate) client: Client,
+	pub(crate) origin: String,
+	pub(crate) organization: String,
+	pub(crate) project: String,
+	pub(crate) environment: String,
+}
+
+/// Resolves the Cloud origin, organization, project, and environment from CLI
+/// flags, environment variables, and `[cloud]` in `leptoskit.toml`.
+pub(crate) fn resolve_update_target(
+	url: Option<&str>,
+	org: Option<&str>,
+	project: Option<&str>,
+	environment: Option<&str>,
+) -> Result<CloudUpdateTarget> {
+	let context = Context::at(url)?;
+
+	let organization = match org {
+		Some(value) => value.to_owned(),
+		None => context.linked_organization()?,
+	};
+
+	let project = project
+		.map(str::to_owned)
+		.or_else(|| context.config.project.as_ref().map(ToString::to_string))
+		.context(
+			"Choose a project with --project, or configure [cloud].project in leptoskit.toml.",
+		)?;
+	let environment = environment.unwrap_or("production").to_owned();
+	Ok(CloudUpdateTarget {
+		client: context.client,
+		origin: context.url,
+		organization,
+		project,
+		environment,
+	})
+}
+
+/// Uploads raw object bytes to a presigned LeptosKit Cloud update upload ticket.
+pub(crate) fn upload_update_ticket(
+	ticket: &leptoskit_cloud::deployments::UploadTicket,
+	bytes: &[u8],
+	client: &Client,
+) -> Result<()> {
+	transport::put(ticket, bytes, client.is_loopback())
+}
+
 /// A token from the environment goes only to the hosted cloud, or to an
 /// origin named outside the project: by `--url` or `LEPTOSKIT_CLOUD_URL`.
 /// A `[cloud].url` in a cloned repository must not be able to collect a
@@ -732,10 +826,12 @@ impl Door {
 	/// The door of the cloud this project or the environment names.
 	pub(crate) fn find() -> Result<Self> {
 		let context = Context::at(None)?;
+
 		let project = match &context.config.project {
 			Some(project) => Some((context.linked_organization()?, project.to_string())),
 			None => None,
 		};
+
 		Ok(Self::new(context.url, project))
 	}
 
@@ -855,6 +951,46 @@ fn named_again(error: anyhow::Error, args: &CloudArgs) -> anyhow::Error {
 pub fn run(args: &CloudArgs) -> Result<()> {
 	if let CloudCommand::External(argv) = &args.command {
 		return external::run_external(args, argv);
+	}
+	if let CloudCommand::SelfHost { command } = &args.command {
+		return self_host::run_self_host(command, args.json);
+	}
+	if let CloudCommand::Eject {
+		template,
+		dir,
+		name,
+		domain,
+		space,
+		force,
+	} = &args.command
+	{
+		let target_dir = dir.clone().unwrap_or_else(|| {
+			PathBuf::from(name.clone().unwrap_or_else(|| format!("{template}_site")))
+		});
+		let report = self_host::scaffold_cms_template_project(
+			template,
+			&target_dir,
+			name.as_deref(),
+			domain.as_deref(),
+			space.as_deref(),
+			*force,
+		)?;
+		if args.json {
+			anstream::println!("{}", serde_json::to_string_pretty(&report)?);
+		} else {
+			anstream::println!(
+				"Ejected official `{}` template into {} (space: {}, domain: {})",
+				report.template,
+				report.target_dir,
+				report.space,
+				report.domain
+			);
+			anstream::println!(
+				"Next: cd {} && lk cms audit --deny-warnings && lk cloud deploy",
+				report.target_dir
+			);
+		}
+		return Ok(());
 	}
 
 	let context = Context::load(args).map_err(|error| named_again(error, args))?;
@@ -1185,16 +1321,27 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Launch {
 			name,
 			region,
+			template,
+			domain,
 			yes,
 			detach,
-		} => deploy::launch(
-			args,
-			context,
-			name.as_deref(),
-			region.as_deref(),
-			*yes,
-			*detach,
-		),
+		} => {
+			if let Some(tpl) = template {
+				return self_host::resolve_template_launch_plan(
+					tpl,
+					name.as_deref(),
+					domain.as_deref(),
+				);
+			}
+			deploy::launch(
+				args,
+				context,
+				name.as_deref(),
+				region.as_deref(),
+				*yes,
+				*detach,
+			)
+		}
 		CloudCommand::Deploy { detach } => deploy::deploy(args, context, *detach),
 		CloudCommand::Status => deploy::status(args, context),
 		CloudCommand::Logs {
@@ -1271,8 +1418,8 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Operator { command } => operator::run(command, args, context),
 		CloudCommand::Users { command } => users::run(command, args, context),
 		CloudCommand::Test { command } => test_mcp::run(command, args, context),
-		CloudCommand::External(_) => {
-			anyhow::bail!("External cloud subcommands cannot run through JSON RPC execution.")
+		CloudCommand::External(_) | CloudCommand::SelfHost { .. } | CloudCommand::Eject { .. } => {
+			anyhow::bail!("Local/external cloud subcommands cannot run through JSON RPC execution.")
 		}
 	}
 }

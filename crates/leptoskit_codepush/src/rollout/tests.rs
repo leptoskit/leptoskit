@@ -39,6 +39,7 @@ fn offer(patch: u64) -> UpdateOffer {
 		manifest,
 		download_url: String::new(),
 		delta_url: None,
+		binary_delta_url: None,
 		delta_base_hash: None,
 	}
 }
@@ -266,6 +267,7 @@ fn replay_equivocation_and_expiry_never_replace_the_high_water_mark() {
 	let mut host = host(&current);
 	host.now = 100;
 	assert!(restored.decide(track, &release, &host).is_err());
+
 	assert_eq!(state, restored);
 	let renewal = Rollout {
 		expires_unix: 200,
@@ -459,6 +461,7 @@ fn optional_stages_during_work_but_never_interrupts_or_repeats_a_prompt() {
 	assert!(save.prompt);
 	state.snooze_until(30);
 	let mut state = restart(&state);
+
 	accept(&mut state, track, &release, policy(2));
 	host.work = Work::SafePoint;
 	assert_eq!(
@@ -524,6 +527,7 @@ fn deadline_ends_grace_and_snooze_but_never_interrupts_a_transaction() {
 	host.work = Work::InFlight;
 	let due = state.decide(track, &release, &host).unwrap();
 	assert_eq!(due.urgency, Urgency::RestrictNewSensitiveOperations);
+
 	assert_eq!(due.action, Action::Defer);
 	assert!(!due.prompt);
 	let mut state = restart(&state);
@@ -608,6 +612,7 @@ fn offline_and_unavailable_store_keep_recovery_open_until_an_upgrade_is_safe() {
 			.unwrap()
 			.prompt
 	);
+
 	host.native = &required;
 	assert_eq!(
 		state.decide(track, &release, &host).unwrap().action,

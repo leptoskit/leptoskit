@@ -38,11 +38,14 @@ lk cloud login
 # 3. Create and link the project, then ship the first release
 lk cloud launch
 
-# 4. Ship subsequent changes, check readiness, and stream logs
+# 4. Ship subsequent changes, verify the newest deployment, check readiness, and stream logs
 lk deploy
+lk cloud deployments
 lk cloud status
 lk cloud logs --follow
 ```
+
+> `lk cloud link <slug>` only writes `[cloud]` in `leptoskit.toml`; it does not install CI or enable automatic deploy.
 
 <!-- {/cloudQuickstart} -->
 
@@ -79,7 +82,7 @@ url = "http://127.0.0.1:8080"
 
 ## Day-to-day commands
 
-Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`, and `-e / --environment <name>` (defaulting to `production`).
+Every `lk cloud` subcommand accepts `--json`, `--url <origin>`, `--org <slug>`, `--project <slug>`, and `-e / --environment <name>` (alias `--env`, defaulting to `production`).
 
 <!-- {=cloudCommands} -->
 
@@ -106,7 +109,23 @@ Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`
 
 An API token needs the `publish` scope to call `lk cloud publish`; the `deploy` scope alone doesn't publish to a store. The command uploads the source archive first, so the token needs `deploy` as well, as in `lk cloud token create ci --scope deploy --scope publish`.
 
-Like `cargo`, `lk cloud` also dispatches external subcommands: any executable named `leptoskit-cloud-<name>` installed beside `lk` or on `PATH` can be run as `lk cloud <name> [ARGS]...` (for example `lk cloud platform up ...`, `lk cloud worker run ...`, or `lk cloud control serve ...` for self-hosted cloud operators).
+Like `cargo`, `lk cloud` also dispatches external subcommands: any executable named `leptoskit-cloud-<name>` installed beside `lk` or on `PATH` can be run as `lk cloud <name> [ARGS]...` (for example `lk cloud platform up ...`, `lk cloud worker run ...`, or `lk cloud control serve ...` for self-hosted cloud operators). Check `lk cloud --help` and `lk cloud <subcommand> --help` for the commands your CLI version supports.
+
+### Shipping a linked repository
+
+When `[cloud].project` is set in `leptoskit.toml`, `lk deploy` targets LeptosKit Cloud. Linking a folder once with `lk cloud link <slug>` only writes the link into `leptoskit.toml` (`project`, and `organization` or a non-default `url` when needed); it does **not** install a workflow or turn on automatic deployment.
+
+LeptosKit Cloud does not deploy from a Git push or merge by itself today: it deploys an uploaded source archive, so the newest commit in your repository only ships when something runs `lk cloud deploy`. To deploy on merge, add a release workflow to your repository that runs `lk cloud deploy` with a deploy-scoped token (`lk cloud token create ci-deploy --scope deploy`, stored as `LEPTOSKIT_CLOUD_TOKEN` in CI). Without that workflow, run `lk cloud deploy` (or `lk deploy`) yourself from the clean merged checkout; merging alone leaves production unchanged.
+
+`lk cloud deploy` packs the current checkout, including uncommitted edits. With `--detach` it returns once the deployment is queued. It follows the build and rollout by default, but check the result yourself:
+
+1. **Verify the newest deployment is live and ready.** `lk cloud deployments` lists deployments newest first. Confirm the highest-numbered deployment is `live` and is the release you sent (match the number printed by `lk cloud deploy` or CI). Source details are shown where Cloud has them — a rollback target or a Git commit when the source is Git — but an upload deployment may not name a commit; a previously live deployment that has been replaced is `superseded` in JSON and printed as `ran` in the human list, which may be eligible for rollback. A `live` state alone is not a health check: `lk cloud status` shows the hostname and whether each process is ready, and `lk cloud logs` (optionally `--since-minutes`, `--process`, or `--contains`) shows runtime errors. A queued deployment, a successful command exit, or a green CI job does not mean the new version is serving.
+2. **Keep the previous live release serving on failure.** A failed rollout leaves the previously live deployment serving; check `lk cloud status` to confirm its processes are ready instead of assuming it is healthy. Do not roll back a healthy live deployment because a newer deployment failed or an unrelated app bug exists; fix the app and ship again.
+3. **Roll back only when needed.** If the live release is unhealthy or wrong and an earlier deployment previously ran and is eligible for rollback, `lk cloud rollback <number>` starts a new deployment from that earlier one using its existing image (no rebuild). It is refused (`rollback_unavailable`) when that deployment was never live, its image is gone, or the database's migrations do not match. `lk cloud cancel <number>` only stops a deployment still queued or building; it does not change what is live.
+
+You do not get Kubernetes credentials or direct administration of the managed database for a Cloud app. Schema changes ship as committed app migrations, and database operations use the supported CLI surface: `lk cloud db show`, `lk cloud db backups`, `lk cloud db backup`, `lk cloud db restore <backup-id> --confirm <project>/<environment>`, and `lk cloud env wake`. Put secret values in Cloud secrets (`lk cloud secret set <NAME> --from-env <VAR>` or stdin), never in the repository or `leptoskit.toml`. For managed Postgres TLS, Cloud sets `DATABASE_URL` and, when the cluster has its own authority, `PGSSLROOTCERT` (see [Managed Postgres](cloud/postgres.md#managed-postgres-tiers-backups-and-hibernation)); never disable certificate verification or copy/rotate the CA by hand.
+
+There are no `lk cloud releases`, `lk cloud reconcile`, or `lk cloud db tls ...` commands. If a deployment cannot be fixed in the app — for example repeated builder or cluster unavailability, or a managed database certificate failure caused by the platform — contact your Cloud operator with the project, environment, deployment number and source metadata (a commit when recorded), deployment state, status summary, and the relevant log lines with secrets redacted.
 
 <Callout kind="note" title="Secrets stay out of shell history">
 
@@ -184,12 +203,14 @@ These settings go only to the notifications service, never to your app's process
 
 ```text
 Notifications: serving
-Push providers: apns, fcm
+Push providers: apns, fcm, web_push (with the key LeptosKit Cloud made)
 Pushes this month (whole project): 1834
 Database: ntf_0a1b2c3d4e5f60718293a4b5c6d7e8f9
 ```
 
-A provider that is only half set up, such as an APNs key without its team ID, shows as `failed` with the service's own message, and the service serves nothing for the environment until it is fixed, inbox included. Its database isn't backed up on a schedule yet.
+Web push needs no setup: each environment gets a signing key of its own, and your web app [asks the service for the public half](notifications/push-setup.md#web-push-on-leptoskit-cloud).
+
+A provider that is only half set up, such as an APNs key without its team ID, is off until you fix it, and gets a line of its own saying what is missing. The inbox and the other providers keep working. Its database isn't backed up on a schedule yet.
 
 Each push a provider accepts counts toward the `notification_pushes` line of `lk cloud usage`, over all of an organisation's projects. Every plan includes a monthly allowance of them, and a paid plan pays per 1,000 beyond it. On Hobby, pushes stop for the rest of the month once the allowance is used: `lk cloud notifications` says `Pushes are paused`, each push that would have gone out is kept as skipped with the reason `paused`, and everything else, the inbox and its live updates included, keeps working. Pushes start again on the first of the next month (UTC), or within a couple of minutes of the organisation moving to a paid plan. The few a service sends in the couple of minutes before it stops are free, up to the allowance again.
 
@@ -295,9 +316,17 @@ With several projects and organisations, names alone are slow to tell apart. Giv
 
 Choose a PNG, JPEG, WebP or SVG file of up to 10 MB. The console makes it a square PNG 256 pixels across before it uploads it: a logo is shown whole, with clear space around it if it isn't square, and a photo is cut to its middle square. **Change** puts a new one in its place and **Remove** takes it away. A project's logo stays with it when it moves to another organisation, and your profile picture is removed if your personal organisation becomes someone else's.
 
+A project you deploy without a logo gets one from the app itself. After `lk cloud deploy` or `lk cloud launch` starts a deployment, the CLI looks for the app's icon: `app.icon` or `[app.icons]` (the web's image), then `[app.icons.web].favicon`, then the first of `icon.svg`, `logo.svg`, `favicon.svg`, `apple-touch-icon.png`, `icon.png`, `logo.png` and `favicon.png` in the app's folder, its `assets` folder, or its `public` folder. A PNG at least 32 pixels a side or an SVG, of any shape, is drawn whole on a clear square like an uploaded logo, and the CLI says which file it used:
+
+```text
+Used assets/icon.svg as the project's logo. Change it in the project's settings.
+```
+
+It never replaces a logo, and once someone removes the project's logo a deploy doesn't bring one back; uploading a logo yourself starts over. An icon outside the project's folder, larger than 10 MB, or one that can't be drawn is skipped, and if it's the one `leptoskit.toml` names, the CLI says why in one line. Finding or sending the logo never fails or holds up the deployment, and `--json` output is unchanged. An SVG's drawing never reads other files it names.
+
 ## Configuring `[cloud]` in `leptoskit.toml`
 
-Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, or object storage buckets:
+Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, object storage buckets, or platform-witnessed verification:
 
 ```toml
 [cloud]
@@ -307,7 +336,7 @@ region = "eu-central"
 
 [cloud.database]
 size = "shared" # shared Postgres; larger sizes ("s", "m", "l") are dedicated
-backups = "daily" # "off" or "daily"
+backups = "daily" # "daily" or "continuous"
 
 [cloud.storage.buckets.uploads]
 public = false
@@ -335,6 +364,49 @@ sleep = "when-idle"
 With `sleep = "when-idle"`, your app stops when nobody uses it and the next request starts it again. Each deployment starts it once too, so a version that can't start fails the deployment instead of your first visitor, and the version before it stays live.
 
 Every key in `[cloud]` is optional. Without `[cloud.environments.production]`, new apps start with a single `xs` process. See [Configuration](03-configuration.md#cloud) for the full schema reference.
+
+## Verifiable deployments (recommended)
+
+> **Not active yet:** LeptosKit Cloud accepts these settings but a deploy ignores them. It applies no egress allowlist, signs no witness attestation, and serves nothing under `/.well-known/leptoskit/` for your app, so don't rely on them for protection. `lk verify score` still gives points for the settings in `leptoskit.toml`, which makes the score of a Cloud app too high for now. The rest of this section describes what they will do.
+
+For production apps on LeptosKit Cloud — especially open-source apps or apps handling sensitive user data — enabling `[cloud.verify]` alongside `[verify]` and `[lint] auditability = "strict"` is the **expected and recommended setup**. It is **opt-in** (`enabled = false` by default) so existing projects are not changed silently.
+
+```toml
+[cloud.verify]
+enabled = true
+mode = "witnessed" # "standard" | "witnessed" | "confidential"
+repository = "https://github.com/example/notes"
+require_reproducible = true
+egress_allowlist = ["203.0.113.0/24"]
+transparency_log = true
+
+[verify]
+repository = "https://github.com/example/notes"
+deployment = "production"
+origins = ["https://notes.example.com"]
+deployment_keys = ["<64-hex-ed25519-public-key>"]
+
+[verify.capabilities]
+tracking = "none" # "none" | "first_party_consent" | "first_party" | "third_party"
+egress = []
+sri = true
+strict_csp = true
+receipts = true
+
+[lint]
+markup = "builder"
+auditability = "strict"
+```
+
+What LeptosKit Cloud adds on top of self-signed deployment policies:
+
+1. **Platform-witnessed builds & SLSA v1 provenance:** the cloud build worker builds from your public `repository`, checks deterministic double-build reproducibility when `require_reproducible = true`, and signs a DSSE witness attestation binding the commit to the deployed image digest and frontend manifest.
+2. **Edge-owned attestation, transparency log & Trust Score:** LeptosKit Cloud serves `/.well-known/leptoskit/cloud-attestation.json`, `/.well-known/leptoskit/trust-score.json` (tagged `platform_witnessed`), and RFC 6962 Merkle transparency proofs from the platform edge, outside your application's control.
+3. **Cluster egress & admission enforcement:** when `egress_allowlist` lists public CIDRs, Kubernetes `NetworkPolicy` replaces open internet egress with only those prefixes, and admission pins pods to exact attested image digests.
+4. **Path to hardware attestation (`mode = "confidential"`):** schedules workloads onto confidential TEE nodes (AMD SEV-SNP, Intel TDX, or Contrast) behind TCP TLS pass-through (`IngressRouteTCP`), blocks `pods/exec`, and binds the active TLS session to hardware quotes via RA-TLS (available only on provisioned TEE clusters).
+5. **Major Trust Score boost:** enabling `[cloud.verify]` unlocks up to **+22 points** (witnessed) or **+30 points** (confidential TEE + live RA-TLS) on the Deployment & Runtime Attestation pillar in `lk verify score`, compared to at most 4 points for self-hosted deployments without a platform witness.
+
+Run `lk lint --deny-warnings`, `lk verify audit . --fail-on-dubious`, and `lk verify score . --min-score 80` before `lk deploy`, then verify the live origin with `lk verify live` or `lk verify score . --origin https://<your-domain>`. See [Verifying a release](30-verifying-releases.md#trust-score-measuring-how-trustworthy-an-analysis-is) for the full 100-point rubric and Axum `verification_router` wiring.
 
 ## Deploying from AI agents with `lk mcp`
 
@@ -374,21 +446,64 @@ Every key in `[cloud]` is optional. Without `[cloud.environments.production]`, n
 
 </Callout>
 
+## Over-the-air updates (CodePush and desktop auto-updater)
+
+LeptosKit Cloud manages both Wasm CodePush channels and full native desktop auto-updater feeds out of the box — set up a desktop project in **one command** with `lk updater init --org <org> --project <project> --github-repo <owner/repo> --with-codepush`:
+
+- **Free desktop update feeds via GitHub Releases:** pass `--from-github --publish` (or `--github-release owner/repo@v<version>`) to `lk updater release`. LeptosKit Cloud serves the signed `manifest.json`, `/check/{target}/{version}`, staged rollouts (`lk updater rollout`), and kill switches while responding to artifact downloads with a `307 Temporary Redirect` straight to your GitHub Releases assets — **zero Cloud storage or egress**, with full client-side Ed25519 + SHA-256 + OS signature verification. Whenever you later want Cloud CDN hosting or `LKD2` binary deltas, omit `--from-github` without touching shipped apps.
+- **Native desktop auto-updater (`/_leptoskit/updates/{org}/{project}/{env}/...`):** serves signed feeds for macOS, Windows, and Linux, enforces signed releases on macOS and Windows by default, and supports both zero-egress external forwarding (`--from-github` / `--github-release` / `--external-base-url`) and Cloud-hosted `Range`-resumable artifacts + `LKD2` binary deltas.
+- **CodePush (`/_leptoskit/codepush/{org}/{project}/{env}/...`):** streams signed `.lkb` bundles and compact `LKD2` binary deltas directly with `200 OK` (zero redirects) to iOS, Android, macOS, Windows, and Linux apps (with in-app hot refresh on desktop). Publish with `lk codepush publish --cloud`.
+- **Automatic cleanup:** configure per-environment retention with `lk updater retention --codepush-keep 3 --native-keep 2` so Cloud's background sweeper automatically prunes superseded releases and reclaims object storage, or run `lk codepush prune --cloud` / `lk updater prune --cloud` on demand.
+
+See [Code push and desktop auto-updates](05-code-push.md#native-desktop-auto-updater) for one-step setup, full configuration, and self-hosted alternatives.
+
+## Hosted CMS, official templates, and editorial tokens
+
+When an app declares `[cms]` in `leptoskit.toml`, LeptosKit Cloud connects it to the always-on multi-tenant CMS Hub so collaborative Canvist editing, scheduled Content Releases, and Streamable HTTP MCP (`POST /api/{org}/{project}/{env}/cms-mcp`) keep running even while hobby environments scale to zero:
+
+```sh
+# Launch an official blog, docs, changelog, landing, or portfolio site without compiling locally
+lk cloud launch --template blog --domain blog.example.com
+
+# Eject the official template into a customizable Rust workspace whenever you need custom code
+lk cloud eject blog
+
+# Mint least-privilege CMS tokens isolated from deploy, secrets, publish, and billing
+lk cloud token create content-bot --scope cms_draft
+lk cloud token create editorial-ci --scope cms_read --scope cms_publish
+```
+
+If an organization reaches its monthly spend cap, Cloud CMS pauses writes with `402 Payment Required` while public reads and `/export` stay online so live sites stay fast and content remains portable. See [Dynamic content and CMS](48-cms.md) for typed `#[derive(cms::Slots)]` enums, instant caching, and workflow gates.
+
+## Running your own LeptosKit Cloud (`lk cloud self-host`)
+
+To host your own LeptosKit Cloud instance (control plane, build workers, notifications hub, and CMS Hub) on Hetzner Cloud or bring-your-own Linux SSH machines, scaffold a validated `cloud-platform.toml` and inspect its ordered provisioning plan:
+
+```sh
+# Generate cloud-platform.toml for a single Hetzner box, multi-node growth cluster, or existing SSH host
+lk cloud self-host init --preset single-box --name my-cloud --domain cloud.example.com --apps-domain apps.example.com
+
+# Preview the ordered provisioning plan (OpenTofu -> bootstrap -> add-ons -> control plane & workers)
+lk cloud self-host up --config cloud-platform.toml --dry-run
+```
+
+Once your control plane is running, set `url = "https://cloud.example.com"` under `[cloud]` in any app's `leptoskit.toml` (or pass `--url` / `LEPTOSKIT_CLOUD_URL`) and use the exact same `lk cloud` and `lk deploy` workflow.
+
 ## Platform support
 
-LeptosKit Cloud hosts your Rust server, web bundle, database, and backend APIs; every leptoskit client platform connects to that live HTTPS endpoint:
+LeptosKit Cloud hosts your Rust server, web bundle, database, backend APIs, and over-the-air update feeds; every leptoskit client platform connects to that live HTTPS endpoint:
 
-| Platform                             | How it works with LeptosKit Cloud                                                                                                            |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Web**                              | Served directly over HTTPS (SSR, CSR, or islands) from the deployed server and precompressed static assets.                                  |
-| **iOS**                              | Connects to the deployed HTTPS RPC/auth endpoints; store builds can be queued via `lk cloud publish` when a macOS worker pool is configured. |
-| **Android**                          | Connects to the deployed HTTPS RPC/auth endpoints; store builds can be queued via `lk cloud publish` on a configured publish worker.         |
-| **macOS**                            | Connects to the deployed HTTPS RPC/auth endpoints.                                                                                           |
-| **Windows**                          | Connects to the deployed HTTPS RPC/auth endpoints.                                                                                           |
-| **Linux**                            | Connects to the deployed HTTPS RPC/auth endpoints.                                                                                           |
-| **The terminal**                     | Connects to the deployed HTTPS RPC/auth endpoints.                                                                                           |
-| **HarmonyOS (experimental)**         | Connects to the deployed HTTPS RPC/auth endpoints; no HarmonyOS cloud build pool exists yet.                                                 |
-| **Wear OS / watchOS (experimental)** | Watch surfaces run locally and can call deployed HTTPS endpoints where the host allows networking; no watch cloud build pool exists yet.     |
+| Platform                             | How it works with LeptosKit Cloud                                                                                                                         |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Web**                              | Served directly over HTTPS (SSR, CSR, or islands) from the deployed server and precompressed static assets.                                               |
+| **iOS**                              | Connects to the deployed HTTPS RPC/auth and CodePush endpoints; store builds can be queued via `lk cloud publish` when a macOS worker pool is configured. |
+| **Android**                          | Connects to the deployed HTTPS RPC/auth and CodePush endpoints; store builds can be queued via `lk cloud publish` on a configured publish worker.         |
+| **macOS**                            | Connects to the deployed HTTPS RPC/auth, CodePush (in-app hot refresh), and signed native auto-updater feeds (`/_leptoskit/updates/...`).                 |
+| **Windows**                          | Connects to the deployed HTTPS RPC/auth, CodePush (in-app hot refresh), and signed native auto-updater feeds (`/_leptoskit/updates/...`).                 |
+| **Linux**                            | Connects to the deployed HTTPS RPC/auth, CodePush (in-app hot refresh), and native auto-updater feeds (`/_leptoskit/updates/...`).                        |
+| **The terminal**                     | Connects to the deployed HTTPS RPC/auth endpoints.                                                                                                        |
+| **HarmonyOS (experimental)**         | Connects to the deployed HTTPS RPC/auth endpoints; no HarmonyOS cloud build pool exists yet.                                                              |
+| **Wear OS / watchOS (experimental)** | Watch surfaces run locally and can call deployed HTTPS endpoints where the host allows networking; no watch cloud build pool exists yet.                  |
 
 ## Where things stand
 
@@ -398,5 +513,6 @@ LeptosKit Cloud hosts your Rust server, web bundle, database, and backend APIs; 
 - The Solana collector needs an operator-configured conversion between catalogue currency and token mint. It collects the catalogue base and any enabled metered usage within the signed period allowance.
 - Shared Postgres supports on-demand backups and restores when the worker has a backup store. Dedicated sizes `s`, `m`, and `l` run in the environment namespace on clusters with CloudNativePG. Keep idle hibernation disabled for workloads with dedicated Postgres or SQLite volumes because hibernation removes that namespace.
 - **Object storage & store publishing:** `[cloud.storage.buckets.<name>]` schema validation and static web-asset offloading are in place, while automatic per-bucket provisioning and live macOS App Store worker pools are still in progress.
+- **Automatic Git deploys:** not built. The deploy API accepts uploaded source archives (Git and starter sources answer `source_unavailable`), so a push or merge does not deploy by itself; release CI must be a repository workflow that runs `lk cloud deploy`. `lk cloud link` only writes `[cloud]` in `leptoskit.toml`.
 
 <!-- {/cloudLimits} -->

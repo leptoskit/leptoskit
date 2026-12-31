@@ -985,14 +985,15 @@ async fn the_generated_app_streams_its_rendered_error() {
     let marker = format!("id=\"{HYDRATION_SCRIPT_ID}\" type=\"application/json\">");
     let start = html.find(&marker).expect("hydration script tag present") + marker.len();
     let end = html[start..].find("</script>").expect("closing script tag") + start;
-    let payloads: BTreeMap<u64, String> =
+    let payloads: BTreeMap<u64, serde_json::Value> =
         serde_json::from_str(&html[start..end]).expect("hydration payload map");
     assert!(
         payloads.values().any(|payload| {
-            serde_json::from_str::<serde_json::Value>(payload)
-                .ok()
-                .and_then(|value| value.get("error").cloned())
-                .is_some()
+            let value = match payload {
+                serde_json::Value::String(raw) => serde_json::from_str::<serde_json::Value>(raw).ok(),
+                other => Some(other.clone()),
+            };
+            value.and_then(|v| v.get("error").cloned()).is_some()
         }),
         "the browser must receive the same error: {payloads:?}"
     );

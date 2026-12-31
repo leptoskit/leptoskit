@@ -1,0 +1,20 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Adjusts staged rollout percentage or active status for a Cloud release
+
+Usage: leptoskit updater rollout [OPTIONS] --release-id <RELEASE_ID> --percent <PERCENT>
+
+Options:
+      --app-target <NAME>          Select a named target from the root leptoskit.toml
+      --release-id <RELEASE_ID>    Native release UUID returned by `lk updater publish`
+      --flavor <NAME>              Select a named flavor from the root leptoskit.toml
+      --percent <PERCENT>          Rollout percentage (`0..=100`)
+      --active <ACTIVE>            Optionally activate or deactivate the release [possible values: true, false]
+      --org <ORG>                  LeptosKit Cloud organization slug
+      --project <PROJECT>          LeptosKit Cloud project slug
+  -e, --environment <ENVIRONMENT>  LeptosKit Cloud environment name (defaults to `production`)
+      --url <URL>                  LeptosKit Cloud origin override
+  -h, --help                       Print help
+  -V, --version                    Print version

@@ -1,0 +1,25 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+One-step setup for macOS, Windows, and Linux auto-updates (and optional desktop CodePush): generates Ed25519 keys outside the repo, configures `[updater]` (and `[cloud]` / `[codepush]`) in `leptoskit.toml`, wires desktop host Cargo dependencies, and scaffolds an `UpdateBanner` component
+
+Usage: leptoskit updater init [OPTIONS]
+
+Options:
+      --app-target <NAME>          Select a named target from the root leptoskit.toml
+      --org <ORG>                  LeptosKit Cloud organization slug (defaults to `[cloud].organization`)
+      --flavor <NAME>              Select a named flavor from the root leptoskit.toml
+      --project <PROJECT>          LeptosKit Cloud project slug (defaults to `[cloud].project` or `app.name`)
+  -e, --environment <ENVIRONMENT>  LeptosKit Cloud environment name (defaults to `production`) [default: production]
+      --server <URL>               Custom self-hosted update server base URL instead of LeptosKit Cloud
+      --github-repo <OWNER/REPO>   GitHub repository (`owner/repo`) whose GitHub Releases host desktop artifacts for free zero-egress LeptosKit Cloud download forwarding
+      --channel <CHANNEL>          Release channel (defaults to `stable`) [default: stable]
+      --mode <MODE>                Update mode (`prompt`, `force-background`, or `install-on-quit`) [default: prompt]
+      --retain <RETAIN>            Previous app backups to retain on disk for automatic rollback [default: 2]
+      --key-out <PATH>             Where to write (or read an existing) Ed25519 updater secret key; defaults to `~/.config/leptoskit/<app>-updater.key`
+      --with-codepush              Also configure desktop CodePush (`in-app` hot refresh without restarting, `direct` distribution, automatic cleanup)
+      --codepush-key-out <PATH>    Where to write (or read an existing) Ed25519 CodePush secret key (with `--with-codepush`); defaults to `~/.config/leptoskit/<app>-codepush.key`
+      --no-ui                      Skip generating the starter `UpdateBanner` component in the app crate
+  -h, --help                       Print help
+  -V, --version                    Print version

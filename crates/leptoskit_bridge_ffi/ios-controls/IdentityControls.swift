@@ -3,15 +3,24 @@ import Foundation
 /// The same inputs drive the macOS unit test and the UIKit store counters.
 enum IdentityControls {
     static let package = "dev.leptoskit.join-controls"
+    /// The gate is shared with Mac apps, and each accepts only its own releases.
+    #if os(macOS)
+    static let platform = "macos"
+    private static let otherPlatform = "ios"
+    #else
+    static let platform = "ios"
+    private static let otherPlatform = "macos"
+    #endif
     static let valid = """
-        {"enabled":true,"runtime":{"host":{"platform":"ios"}},
+        {"enabled":true,"runtime":{"host":{"platform":"\(platform)"}},
          "track":{"package_id":"dev.leptoskit.join-controls","native_version":"1.0.0","native_build":1,
                   "logical_channel":"milestone","distribution":"internal"}}
         """
     static let rejected = [
         valid.replacingOccurrences(of: package, with: "dev.leptoskit.other"),
         valid.replacingOccurrences(of: "1.0.0", with: "1.0.1"),
-        valid.replacingOccurrences(of: "ios", with: "android"),
+        valid.replacingOccurrences(of: platform, with: "android"),
+        valid.replacingOccurrences(of: platform, with: otherPlatform),
         valid.replacingOccurrences(of: "package_id", with: "missing"),
         valid.replacingOccurrences(of: "runtime", with: "missing"),
         #"{"enabled":true,"track":{}}"#,
