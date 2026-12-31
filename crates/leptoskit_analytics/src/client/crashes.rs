@@ -16,6 +16,7 @@
 use std::cell::Cell;
 use std::cell::RefCell;
 
+use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 
 use super::Platform as _;
@@ -84,6 +85,8 @@ struct State {
 	answer: Option<bool>,
 	/// This page load.
 	session: Id,
+	/// Which build this is, when it kept its functions' names.
+	build: Option<Id>,
 	/// What was already reported, so a crash in a loop is sent once.
 	sent: Vec<Crash>,
 }
@@ -124,6 +127,7 @@ pub fn init(options: Options) {
 		options,
 		answer,
 		session: Id(session),
+		build: build_id(&wasm_bindgen::module()).try_into().ok().map(Id),
 		sent: Vec::new(),
 	}));
 
@@ -189,7 +193,10 @@ fn failed(is_rejection: bool, name: String, stack: &str) {
 			Kind::Error
 		},
 		error: ErrorName::new(name).unwrap_or_else(ErrorName::unknown),
-		place: frames.first().and_then(|frame| frame.place.clone()),
+		place: frames
+			.first()
+			.filter(|frame| frame.function.is_none())
+			.and_then(|frame| frame.place.clone()),
 		frames,
 	});
 }
@@ -226,6 +233,7 @@ fn report(crash: Crash) {
 			place: crash.place.clone(),
 			frames: Few::first(crash.frames.clone()),
 			version: Version::or_zero(state.options.version),
+			build: state.build,
 			platform: Platform::Web,
 			os: None,
 			route,
@@ -249,6 +257,7 @@ const g=globalThis,c=(f,e)=>{try{return f()}catch(_){return e}};
 export const in_page=()=>typeof window!=="undefined";
 export const storage_get=k=>c(()=>g.localStorage.getItem(k),null);
 export const storage_set=(k,v)=>c(()=>g.localStorage.setItem(k,v));
+export const build_id=m=>c(()=>new Uint8Array(WebAssembly.Module.customSections(m,"build_id")[0]),new Uint8Array());
 export const stack_here=()=>{const E=Error,l=E.stackTraceLimit;E.stackTraceLimit=50;const s=new E().stack;E.stackTraceLimit=l;return s||""};
 export const watch_errors=f=>{const h=(r,e,w)=>c(()=>{const n=String(e?.name||""),m=String(e?.message||"");let s=String(e?.stack||"");const i=m?s.indexOf(m):-1;if(i>=0&&i<=n.length+2)s=s.slice(i+m.length);s=s||w;if(s.includes(location.origin)||s.includes("wasm-function"))f(r,n,s)});addEventListener("error",e=>h(false,e.error,e.filename?`@${e.filename}:${e.lineno}:${e.colno}`:""));addEventListener("unhandledrejection",e=>h(true,e.reason,""))};
 export const send_report=(u,b)=>{c(()=>{fetch(u,{method:"POST",body:b,keepalive:true,credentials:"omit",referrerPolicy:"no-referrer"}).catch(()=>{})})};
@@ -257,6 +266,7 @@ extern "C" {
 	fn in_page() -> bool;
 	fn storage_get(key: &str) -> Option<String>;
 	fn storage_set(key: &str, value: Option<&str>);
+	fn build_id(module: &JsValue) -> Vec<u8>;
 	fn stack_here() -> String;
 	fn watch_errors(failed: &Closure<dyn FnMut(bool, String, String)>);
 	fn send_report(url: &str, body: &str);

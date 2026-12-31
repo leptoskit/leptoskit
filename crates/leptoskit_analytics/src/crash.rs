@@ -77,7 +77,7 @@ macro_rules! fields {
 macro_rules! texts {
 	($($(#[$about:meta])* pub struct $name:ident($max:expr, $shape:expr);)+) => {$(
 		$(#[$about])*
-		#[derive(Clone, Debug, PartialEq, Eq)]
+		#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 		#[cfg_attr(feature = "ops", derive(serde::Deserialize), serde(try_from = "String"))]
 		pub struct $name(String);
 
@@ -175,6 +175,9 @@ fields! {
 		pub frames: Few<Frame, MAX_FRAMES>,
 		/// The app's version.
 		pub version: Version,
+		/// The build, as its Wasm module says, which finds the names of its
+		/// functions.
+		pub build: Option<Id>,
 		pub platform: Platform,
 		/// The operating system's version.
 		pub os: Option<Version>,
@@ -191,6 +194,8 @@ fields! {
 		/// Its index in the Wasm module, which a build's names turn into a
 		/// name.
 		pub function: Option<u32>,
+		/// Where it was. For a Wasm function that's the module's file, on
+		/// line 0, and the column is the byte in it.
 		pub place: Option<Place>,
 	}
 

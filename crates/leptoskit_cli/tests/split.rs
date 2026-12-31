@@ -289,6 +289,27 @@ fn clients_without_lazy_code_skip_splitting_even_when_enabled() {
 	assert!(!pkg.join(split::LINK_MODULE).exists());
 }
 
+/// The names come from `wasm-opt`, so a build without it can't keep them.
+#[test]
+fn function_names_need_wasm_opt() {
+	let scratch = Scratch::new("bind-names");
+	let (compiled, client) = compiled_client(&scratch.path, &module_importing(&[]));
+	let error = build::bind_client(
+		&compiled,
+		&scratch.path.join("pkg"),
+		&client,
+		true,
+		&BundleConfig {
+			wasm_opt: false,
+			function_names: true,
+			..BundleConfig::default()
+		},
+		&scratch.path.join("target"),
+	)
+	.expect_err("nothing lists the names");
+	assert!(error.to_string().contains("wasm_opt = true"), "{error}");
+}
+
 #[test]
 fn a_pkg_path_that_is_not_a_directory_is_reported() {
 	let scratch = Scratch::new("bind-pkg");
@@ -544,4 +565,64 @@ fn split_builds_chunks_and_unsplit_lazy_code_is_refused() {
 			"old chunks disappear when lazy code is removed"
 		);
 	}
+}
+
+/// Run like the one above.
+#[test]
+#[ignore = "needs the wasm32 target, binaryen, and a registry fetch"]
+fn function_names_cover_every_chunk_and_leave_what_browsers_get_alone() {
+	let scratch = Scratch::new("names");
+	let project = &scratch.path;
+	lazy_app(project, None);
+	let dist = project.join("dist");
+
+	// What browsers get: the glue, and the size of the page's module and of
+	// the chunk.
+	let built = || {
+		let build = leptoskit(project, &["build", "--release"]);
+		assert!(
+			build.status.success(),
+			"{}",
+			String::from_utf8_lossy(&build.stderr)
+		);
+		let pkg = dist.join("pkg");
+		let chunk = split::lazy_files(&pkg).expect("manifest").pop_first();
+		let chunk = chunk.expect("a chunk");
+		let size = |module: &Path| std::fs::metadata(module).expect("module").len();
+		let glue = std::fs::read_to_string(pkg.join("lazy.js")).expect("glue");
+		let sizes = [size(&pkg.join("lazy_bg.wasm")), size(&chunk)];
+		(glue, sizes, chunk)
+	};
+	let (glue, sizes, _) = built();
+	let names = dist.join("function-names");
+	assert!(!names.exists());
+
+	std::fs::write(
+		project.join(leptoskit_config::CONFIG_FILE),
+		"[app]\nname = \"lazy\"\n\n[bundle]\nfunction_names = true\n",
+	)
+	.expect("config");
+	let (named_glue, named_sizes, chunk) = built();
+	assert_eq!(named_glue, glue);
+
+	for (named, plain) in named_sizes.into_iter().zip(sizes) {
+		assert!(
+			named.abs_diff(plain) < 64,
+			"from {plain} to {named} bytes, but only the build's id is new"
+		);
+	}
+
+	let names = std::fs::File::open(names).expect("the names");
+	let names: serde_json::Value =
+		serde_json::from_reader(flate2::read::GzDecoder::new(names)).expect("JSON");
+	let is_listed = |module: &str, function: &str| {
+		names["modules"][module]
+			.as_array()
+			.expect("each module's names")
+			.iter()
+			.any(|name| name.as_str().is_some_and(|name| name.contains(function)))
+	};
+	let chunk = chunk.file_name().expect("name").to_string_lossy();
+	assert!(is_listed(&chunk, "heavy"), "{names}");
+	assert!(is_listed("lazy_bg.wasm", "lazy::"), "{names}");
 }

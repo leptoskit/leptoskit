@@ -53,6 +53,8 @@ use sha2::Digest as _;
 use sha2::Sha256;
 use uuid::Uuid;
 
+use super::crash_names;
+use super::crash_names::NamesError;
 use super::limits::Limiter;
 use super::limits::Rate;
 use super::persons::placeholder;
@@ -193,9 +195,10 @@ impl Crashes {
 	) -> Result<Stored, DbError> {
 		let mut stored = Stored::default();
 
-		for report in reports {
+		for mut report in reports {
 			let is_allowed = is_app || self.0.everyone.take("", Instant::now());
 			let outcome = if is_allowed {
+				crash_names::name(&self.0.db, &mut report).await?;
 				self.store_one(&report, is_app, now).await?
 			} else {
 				Outcome::Limited
@@ -395,6 +398,10 @@ impl Crashes {
 		let issues = "DELETE FROM \"crash_issues\" WHERE \"last_seen\" <= ?1";
 		run(&tx, issues, vec![before]).await?;
 
+		if self.0.config.days == 0 {
+			crash_names::delete_old(&tx, 0).await?;
+		}
+
 		let refused = self.0.refused.swap(0, Relaxed);
 
 		if refused > 0 {
@@ -549,10 +556,11 @@ struct CrashState {
 	identify: Arc<dyn Identify>,
 }
 
-/// `POST v1/crashes`.
+/// `POST v1/crashes`, and `POST v1/crashes/names` for the app's server.
 pub(super) fn router(crashes: Crashes, identify: Arc<dyn Identify>) -> Router {
 	Router::new()
 		.route("/v1/crashes", post(receive))
+		.route("/v1/crashes/names", post(receive_names))
 		.with_state(CrashState { crashes, identify })
 }
 
@@ -615,6 +623,44 @@ async fn receive(State(state): State<CrashState>, request: Request) -> Response 
 			retry_later(
 				StatusCode::SERVICE_UNAVAILABLE,
 				"the reports couldn't be stored",
+				"1",
+			)
+		}
+	}
+}
+
+/// Takes the file of function names that `lk build` wrote.
+async fn receive_names(State(state): State<CrashState>, request: Request) -> Response {
+	let (parts, body) = request.into_parts();
+
+	if state.crashes.0.config.days == 0 {
+		return error_response(StatusCode::FORBIDDEN, "crash reports are turned off");
+	}
+
+	let identity = state.identify.identify(&parts).await;
+
+	if !identity.is_ok_and(|identity| identity.caller.as_deref() == Some(APP_CALLER)) {
+		return error_response(
+			StatusCode::FORBIDDEN,
+			"only the app's server sends function names",
+		);
+	}
+
+	let Ok(file) = axum::body::to_bytes(body, crash_names::MAX_BODY_BYTES).await else {
+		return error_response(StatusCode::PAYLOAD_TOO_LARGE, "the file is too large");
+	};
+
+	match crash_names::store(&state.crashes.0.db, &file, leptoskit_db::now()).await {
+		Ok(()) => StatusCode::NO_CONTENT.into_response(),
+		Err(NamesError::Unreadable) => error_response(
+			StatusCode::BAD_REQUEST,
+			"this isn't the `function-names` file of a release build",
+		),
+		Err(NamesError::Db(error)) => {
+			eprintln!("storing function names failed: {error}");
+			retry_later(
+				StatusCode::SERVICE_UNAVAILABLE,
+				"the names couldn't be stored",
 				"1",
 			)
 		}

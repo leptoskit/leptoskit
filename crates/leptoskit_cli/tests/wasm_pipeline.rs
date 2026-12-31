@@ -282,7 +282,8 @@ fn full_pipeline_compiles_binds_and_caches() {
 	let bindgen_fp = wasm::bindgen_fingerprint(&hash, false, &pkg, None, false, None);
 	assert!(!cache.is_current(&bindgen_fp));
 	std::fs::create_dir_all(&pkg).expect("pkg dir");
-	wasm::bindgen(&wasm_path, &pkg, &client.lib_name, false, false).expect("bindgen");
+	let binds = wasm::BindOptions::default();
+	wasm::bindgen(&wasm_path, &pkg, &client.lib_name, binds).expect("bindgen");
 
 	cache.record(&bindgen_fp);
 	cache.save().expect("save cache");

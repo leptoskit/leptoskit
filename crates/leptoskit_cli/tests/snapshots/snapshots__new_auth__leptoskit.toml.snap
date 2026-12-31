@@ -36,6 +36,7 @@ optimize = "fast"
 split = true
 wasm_opt = true
 precompress = true
+function_names = false
 
 [native]
 update_contract = "mobile-v1"

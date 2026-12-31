@@ -6052,6 +6052,7 @@ dependencies = [
  "resvg",
  "ring",
  "roxmltree",
+ "rustc-demangle",
  "rustix",
  "rusty-s3",
  "semver",

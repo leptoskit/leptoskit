@@ -207,7 +207,9 @@ pub fn dev_router(options: &ServeOptions) -> Router {
 /// ```
 ///
 /// A path no file matches is a `404`, except that a client route (see
-/// [`dev_router`]) gets `index.html` when the site has one.
+/// [`dev_router`]) gets `index.html` when the site has one. So is
+/// `function-names`, which a release build leaves there for the app's server
+/// alone when `bundle.function_names` is on.
 pub fn static_files(dist_dir: &Path) -> Router {
 	Router::new().fallback_service(static_service(dist_dir))
 }
@@ -355,6 +357,11 @@ impl tower::Service<Request> for StaticFiles {
 	}
 
 	fn call(&mut self, mut request: Request) -> Self::Future {
+		if self.tags.is_private(request.uri().path()) {
+			let missing = StatusCode::NOT_FOUND.into_response();
+			return Box::pin(std::future::ready(Ok(missing)));
+		}
+
 		let cache_control = {
 			let path = request
 				.extensions()

@@ -115,6 +115,8 @@ rayon = { workspace = true }
 resvg = { version = "0.49", default-features = false }
 ring = { workspace = true }
 roxmltree = "0.21"
+# Reads the names of a release client's functions, for crash reports.
+rustc-demangle = "0.1"
 rusty-s3 = { workspace = true, features = ["rustcrypto"] }
 semver = { workspace = true }
 serde = { workspace = true }

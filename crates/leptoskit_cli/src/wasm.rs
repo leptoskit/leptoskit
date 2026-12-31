@@ -213,6 +213,24 @@ impl CargoOptions {
 		options
 	}
 
+	/// These options with a release that keeps its functions' names, which
+	/// the profile, or [`wasm_build_command`], would have cargo strip. The
+	/// build takes them out itself once it has written them down.
+	#[must_use]
+	pub fn with_function_names(&self) -> Self {
+		let mut options = self.clone();
+
+		if options.release {
+			let profile = options.profile.as_deref().unwrap_or("release");
+			options.config.extend([
+				format!("profile.{profile}.strip = \"debuginfo\""),
+				format!("profile.{profile}.build-override.strip = \"none\""),
+			]);
+		}
+
+		options
+	}
+
 	/// These options compiling `leptoskit dev` with [`DEV_PROFILE`]. Release
 	/// builds keep the profile they already had.
 	#[must_use]
@@ -676,24 +694,50 @@ pub fn compile_wasm(root: &Path, client: &ClientInfo, options: &CargoOptions) ->
 	Ok(path)
 }
 
+/// What [`bindgen`] writes: a debug build in one module by default.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BindOptions {
+	/// Drops the name and producers sections, which only debuggers and
+	/// telemetry read.
+	pub release: bool,
+	/// The main module keeps the linker exports its chunks import, and keeps
+	/// symbol names mangled so they still match the chunks'.
+	pub split: bool,
+	/// A release's module keeps its functions' names, which the build has to
+	/// take out. Nothing else that is written has them.
+	pub keep_names: bool,
+}
+
 /// Runs wasm-bindgen in-process over the compiled wasm. Pure: writes the glue
-/// into `out_dir`, named after `out_name`. Release output drops the name and
-/// producers sections, which only debuggers and telemetry read.
+/// into `out_dir`, named after `out_name`.
 ///
-/// A `split` main module keeps the linker exports its chunks import, and
-/// keeps symbol names mangled so they still match the chunks'.
 /// Standalone modules discard relocation metadata before optimization:
 /// Binaryen cannot optimize modules that retain a `linking` section.
 pub fn bindgen(
 	wasm_path: &Path,
 	out_dir: &Path,
 	out_name: &str,
-	release: bool,
-	split: bool,
+	options: BindOptions,
 ) -> Result<()> {
+	let BindOptions {
+		release,
+		split,
+		keep_names,
+	} = options;
 	let mut bindgen = wasm_bindgen_cli_support::Bindgen::new();
+	let mut names = Vec::new();
+
+	if keep_names {
+		let wasm = std::fs::read(wasm_path)
+			.with_context(|| format!("could not read {}", wasm_path.display()))?;
+		let (bare, taken) = crate::function_names::take_from(&wasm)?;
+		bindgen.input_bytes(out_name, bare);
+		names = taken;
+	} else {
+		bindgen.input_path(wasm_path);
+	}
+
 	let mut output = bindgen
-		.input_path(wasm_path)
 		.out_name(out_name)
 		.web(true)
 		.context("the web output target is unavailable")?
@@ -706,7 +750,7 @@ pub fn bindgen(
 		.keep_lld_exports(split)
 		.demangle(!split)
 		.debug(!release)
-		.remove_name_section(release)
+		.remove_name_section(release && !keep_names)
 		.remove_producers_section(release)
 		.generate_output()
 		.with_context(|| format!("wasm-bindgen failed on {}", wasm_path.display()))?;
@@ -724,6 +768,13 @@ pub fn bindgen(
 
 		for id in metadata {
 			output.wasm_mut().customs.delete(id);
+		}
+	}
+
+	// A function keeps the index it came with, and new ones follow.
+	for function in output.wasm_mut().funcs.iter_mut() {
+		if let Some(name) = names.get(function.id().index()) {
+			function.name = Some(name.clone());
 		}
 	}
 
@@ -932,23 +983,28 @@ pub fn esbuild_version() -> Result<String> {
 /// Fails before running `wasm-opt` when the installed binaryen is missing or
 /// older than [`BINARYEN_MIN_VERSION`]; see [`ensure_supported_binaryen`].
 pub fn optimize(wasm_path: &Path) -> Result<()> {
-	optimize_with(wasm_path, false)
+	optimize_with(wasm_path, false, None)
 }
 
 /// Optimizes the processed wasm in place with `wasm-opt -Oz`, optionally
 /// passing `--converge` to iterate optimization passes until output size stops
-/// shrinking (used when `bundle.optimize = "smallest"`).
+/// shrinking (used when `bundle.optimize = "smallest"`), and listing the names
+/// of the functions it ends up with in `names` before it strips them.
 ///
 /// # Errors
 ///
 /// Fails before running `wasm-opt` when the installed binaryen is missing or
 /// older than [`BINARYEN_MIN_VERSION`]; see [`ensure_supported_binaryen`].
-pub fn optimize_with(wasm_path: &Path, converge: bool) -> Result<()> {
+pub fn optimize_with(wasm_path: &Path, converge: bool, names: Option<&Path>) -> Result<()> {
 	ensure_supported_binaryen()?;
 	let mut command = Command::new("wasm-opt");
+	command.arg("-Oz").args(WASM_OPT_FEATURES);
+
+	if let Some(names) = names {
+		command.arg(format!("--symbolmap={}", names.display()));
+	}
+
 	command
-		.arg("-Oz")
-		.args(WASM_OPT_FEATURES)
 		.arg("--strip-debug")
 		.arg("--strip-producers")
 		.arg("--low-memory-unused");
@@ -967,7 +1023,8 @@ pub fn optimize_with(wasm_path: &Path, converge: bool) -> Result<()> {
 	Ok(())
 }
 
-fn write_uleb128(out: &mut Vec<u8>, mut value: u32) {
+/// Writes a number as WebAssembly does.
+pub(crate) fn write_uleb128(out: &mut Vec<u8>, mut value: u32) {
 	loop {
 		let mut byte = (value & 0x7f) as u8;
 		value >>= 7;
@@ -1682,6 +1739,31 @@ mod tests {
 				.any(|pair| pair == ["--profile", DEV_PROFILE])
 		);
 		assert!(!args.iter().any(|arg| arg == "--release"));
+	}
+
+	#[test]
+	fn keeping_function_names_overrides_the_profile_s_strip() {
+		let release = CargoOptions {
+			release: true,
+			..CargoOptions::default()
+		};
+		let smallest = release.with_profile(SMALLEST_PROFILE, smallest_profile_config());
+
+		for (options, profile) in [(&release, "release"), (&smallest, SMALLEST_PROFILE)] {
+			let named = options.with_function_names();
+			// Cargo takes the last of two `--config` values for one key.
+			let strip = named
+				.config
+				.iter()
+				.rfind(|entry| entry.starts_with(&format!("profile.{profile}.strip")));
+			assert_eq!(
+				strip.map(String::as_str),
+				Some(&*format!("profile.{profile}.strip = \"debuginfo\""))
+			);
+		}
+
+		let dev = CargoOptions::default().with_function_names();
+		assert_eq!(dev.config, [] as [String; 0]);
 	}
 
 	#[test]

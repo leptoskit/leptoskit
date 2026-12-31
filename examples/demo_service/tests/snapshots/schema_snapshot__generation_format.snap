@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "776dc5e0f17aa2a1404e58fdb7604068d4dad66cfb93ad7b9e2e8608531ee1c8",
+  "admin_schema_json": "73688139c53f0831f6f032705587bd8046771faa999bfd2d35b0c8f5f50490e4",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -73,6 +73,7 @@ expression: snapshot
       "codepush_releases_environment_id_app_channel_version_build_key",
       "control_env_snapshots_slot_key",
       "crash_issues_last_seen_idx",
+      "crash_names_build_module_block_idx",
       "crash_reports_at_idx",
       "crash_reports_issue_id_at_idx",
       "dashboards_created_at_idx",
@@ -261,7 +262,9 @@ expression: snapshot
       "codepush_releases",
       "contexts",
       "control_env_snapshots",
+      "crash_builds",
       "crash_issues",
+      "crash_names",
       "crash_reports",
       "dashboards",
       "database_backups",
@@ -391,14 +394,15 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 384,
-    "sql_sha256": "8e0dd25605af6f613eb03ae249931d929113ae0dbaa8bf52e3cd754ac441a0b4"
+    "objects": 387,
+    "sql_sha256": "6f9826c70dc63f077169ace94968dc064feba20dad6d9ce88d0b1383a20e2a99"
   },
   "analytics_sqlite_master": {
     "names": [
       "apm_windows_metric_start_idx",
       "apm_windows_operation_start_idx",
       "crash_issues_last_seen_idx",
+      "crash_names_build_module_block_idx",
       "crash_reports_at_idx",
       "crash_reports_issue_id_at_idx",
       "dashboards_created_at_idx",
@@ -428,7 +432,9 @@ expression: snapshot
       "_leptoskit_migrations",
       "apm_windows",
       "contexts",
+      "crash_builds",
       "crash_issues",
+      "crash_names",
       "crash_reports",
       "dashboards",
       "event_definitions",
@@ -458,8 +464,8 @@ expression: snapshot
       "live_rpc_jobs_insert",
       "live_rpc_jobs_update"
     ],
-    "objects": 61,
-    "sql_sha256": "9d49e79e1685d454b98c62699ed0fbf7a149eaa03c81dac73f805814f431c2ac"
+    "objects": 64,
+    "sql_sha256": "e51e68625eb4d3f3deab24a38d99f2957527d9da6b25817b32ad48514bbc090f"
   },
   "console_sqlite_master": {
     "names": [
@@ -478,8 +484,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "f42b4e16e76ead3d997be52f2e6fe7f7eba3704b1687a386d26e51e78fcaeb25",
-  "format": 37,
+  "fingerprint": "79f3b9fb3f0c4b44f3c84d80afc22b66d00b7d516a0fbde5620553a02e38281c",
+  "format": 38,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -549,6 +555,7 @@ expression: snapshot
       "codepush_releases_environment_id_app_channel_version_build_key",
       "control_env_snapshots_slot_key",
       "crash_issues_last_seen_idx",
+      "crash_names_build_module_block_idx",
       "crash_reports_at_idx",
       "crash_reports_issue_id_at_idx",
       "dashboards_created_at_idx",
@@ -737,7 +744,9 @@ expression: snapshot
       "codepush_releases",
       "contexts",
       "control_env_snapshots",
+      "crash_builds",
       "crash_issues",
+      "crash_names",
       "crash_reports",
       "dashboards",
       "database_backups",
@@ -867,7 +876,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 384,
-    "sql_sha256": "8e0dd25605af6f613eb03ae249931d929113ae0dbaa8bf52e3cd754ac441a0b4"
+    "objects": 387,
+    "sql_sha256": "6f9826c70dc63f077169ace94968dc064feba20dad6d9ce88d0b1383a20e2a99"
   }
 }
