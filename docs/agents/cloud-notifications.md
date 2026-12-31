@@ -315,3 +315,12 @@ Not yet:
 - An operation and an `lk` command that rotate the managed key.
 - A browser subscribed with a key the service no longer has gets `KeyMismatch` from `enroll` until the page unsubscribes it, and its old endpoint is refused by its push service until then.
 - The console doesn't show problems: it has no notifications page.
+
+## Test sends as built
+
+`test_notification` (an action, `ManageUsers`, so a person and never an API token) sends one fixed message to the caller's own devices and answers the first step that failed: `service`, `account`, `send`, `device` or `provider`. `lk cloud notifications test` prints it and fails when no device was reached. The code is `server/notification_test.rs`.
+
+- **Who it goes to.** The control plane decides, and the operation takes no recipient. It takes the caller's own confirmed addresses, asks the app for accounts with each through `/auth/operator/accounts` with a `Read` platform token, as the console's Users pages do, and keeps the one whose main address is exactly that and is confirmed in the app too. A search also answers other people's accounts, whose summaries are dropped unread.
+- **How it is sent.** `send_test` on the environment's own hostname, signed with the tenant's current app token, which the control plane opens from the vault for this one call. It follows no redirect. The hub is reached as a browser reaches it, so a private service (`public = false`) can't be tested and says so. No connection from the control plane to a cluster's inside is needed.
+- **What is kept.** An audit entry, `notifications.test`, with the environment's name. A push that a provider took is in the tenant's acceptance ledger, so it is metered.
+- **What it can't say.** Whether the device showed the push. The provider's word is the last thing the service sees. Nor whether a `web_push` device is a browser or an Android phone in an app without Firebase: an endpoint keeps no trace of which, so the CLI names both.

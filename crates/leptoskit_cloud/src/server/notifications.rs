@@ -144,7 +144,7 @@ pub(crate) async fn on_cluster(
 }
 
 /// How `row` is doing, as people are told.
-fn state(row: &NotificationTenant) -> TenantState {
+pub(super) fn state(row: &NotificationTenant) -> TenantState {
 	if row.removing {
 		return TenantState::Removing;
 	}
@@ -168,6 +168,34 @@ fn state(row: &NotificationTenant) -> TenantState {
 		},
 		_ => TenantState::Waiting,
 	}
+}
+
+/// The providers the hub serves `row` without. Its word on another version
+/// is stale, as its state is.
+pub(super) fn problems(row: &NotificationTenant) -> Vec<ProviderProblem> {
+	match (state(row), &row.hub_problems) {
+		(TenantState::Serving, Some(problems)) => problems.0.clone(),
+		_ => Vec::new(),
+	}
+}
+
+/// The token `row`'s app signs its calls to the service with, for a call
+/// the control plane makes as the app. Never logged or answered.
+///
+/// # Errors
+///
+/// `Server` (`vault_unavailable`) when the vault can't open it.
+pub(super) async fn app_token(
+	db: &impl leptoskit_db::Read,
+	vault: &Vault,
+	row: &NotificationTenant,
+) -> rpc::Result<String> {
+	let key = vault
+		.data_key(db, row.organization_id)
+		.await?
+		.ok_or_else(vault::unavailable)?;
+
+	key.open_tenant(&place(row), TenantValue::Token, &row.sealed_token)
 }
 
 /// The [`SETTINGS`](crate::notifications::SETTINGS) `environment` has, as
@@ -248,11 +276,7 @@ pub(crate) async fn summary(
 		providers.push(WEB_PUSH.to_owned());
 	}
 
-	// The hub's word on another version is stale, as its state is.
-	let problems = match (state(&row), &row.hub_problems) {
-		(TenantState::Serving, Some(problems)) => problems.0.clone(),
-		_ => Vec::new(),
-	};
+	let problems = problems(&row);
 
 	Ok(Some(NotificationsSummary {
 		tenant: row.id.uuid(),

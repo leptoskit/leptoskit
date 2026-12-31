@@ -1037,7 +1037,7 @@ impl Fixture {
 				})
 			}
 			"variables" | "secrets" | "domains" | "database" | "database_backups"
-			| "notifications" | "create_backup" => {
+			| "notifications" | "test_notification" | "create_backup" => {
 				json!({ "organization": organization, "project": "web", "environment": "staging" })
 			}
 			// Whoever may unset may set, and set these just before.

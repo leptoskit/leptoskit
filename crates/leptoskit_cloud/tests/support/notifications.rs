@@ -79,7 +79,7 @@ pub async fn hub<'a>(shop: &Shop<'a>, cluster: &str) -> Worker<'a> {
 
 /// Deploys `bytes` with `app` to `environment`, builds it, and applies its
 /// release. Returns the release the cluster's worker was given.
-async fn ship(shop: &Shop<'_>, environment: &str, bytes: &[u8], app: Value) -> Value {
+pub async fn ship(shop: &Shop<'_>, environment: &str, bytes: &[u8], app: Value) -> Value {
 	let digest = shop.upload(bytes).await;
 	shop.deploy(environment, &digest, app).await.expect(200);
 	let job = shop.build.take().await;

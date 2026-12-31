@@ -25,6 +25,8 @@ Delivery is **at least once**. If an answer is lost, the attempt is made again, 
 
 ## Test on a device
 
+On LeptosKit Cloud, `lk cloud notifications test` sends a fixed test message to your own devices and [says which step failed](../41-leptoskit-cloud.md) if none of them got it. To try a message of your own, or on a server of your own, use `send_test`.
+
 Before a send goes to thousands of people, try it on one real device. `send_test` pushes a spec to one person's enrolled devices and answers what each provider said. It writes nothing: no inbox row, no delivery record, no count.
 
 ```rust

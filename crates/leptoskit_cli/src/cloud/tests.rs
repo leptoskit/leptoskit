@@ -832,6 +832,12 @@ fn environment_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			json!({"backup": id, "state": "pending", "failure": null, "requested_at": time, "updated_at": time}),
 		),
 		(
+			vec!["notifications", "test"],
+			"test_notification",
+			json!({"organization": "team", "project": "notes", "environment": "production"}),
+			json!({"devices": [{"platform": "web_push", "accepted": true}]}),
+		),
+		(
 			vec!["notifications"],
 			"notifications",
 			json!({"organization": "team", "project": "notes", "environment": "production"}),
@@ -1541,6 +1547,44 @@ fn cloud_publish_refuses_to_pack_a_home_directory() {
 		.unwrap_err()
 		.to_string();
 	assert!(error.contains("home or system directory"), "{error}");
+}
+
+/// A test notification says how far it got, stops at the step that failed,
+/// and fails the command, so a script sees it.
+#[test]
+fn a_test_notification_says_which_step_failed() {
+	let args = parsed(&["notifications", "test"]);
+	let sent = json!({"devices": [
+		{"platform": "web_push", "accepted": true},
+		{"platform": "apns", "accepted": false, "reason": "turn it on again\u{1b}[2J"},
+	]});
+	let text = format_human(&args, &sent);
+	assert_eq!(text.matches("ok      ").count(), 5, "{text}");
+	assert!(!text.contains("failed"), "{text}");
+	assert!(text.contains("Browser or Android phone: sent"), "{text}");
+	assert!(
+		text.contains("Apple device: not sent: turn it on again"),
+		"{text}"
+	);
+	assert!(!text.contains('\u{1b}'), "{text}");
+	ship::notification_test_outcome(&args, &sent).unwrap();
+
+	let stopped = json!({
+		"failed": {"step": "send", "reason": "it didn't answer"},
+		"devices": [],
+	});
+	let text = format_human(&args, &stopped);
+	assert!(
+		text.ends_with(
+			"ok      You have an account in the app\nfailed  The notifications service took the \
+			 test\n        it didn't answer"
+		),
+		"{text}"
+	);
+	assert!(ship::notification_test_outcome(&args, &stopped).is_err());
+
+	// Only the test fails for what it found.
+	ship::notification_test_outcome(&parsed(&["notifications"]), &stopped).unwrap();
 }
 
 #[test]
