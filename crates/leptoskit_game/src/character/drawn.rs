@@ -52,35 +52,61 @@ pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut lepto
 	let seconds = world.get::<Time>().map_or(0.0, |time| time.unscaled_delta);
 
 	world.for_each_read::<(Entity, &Character, &Mesh3d)>(|(entity, character, mesh)| {
-		if let Some(node) = sync.model_node(entity)
-			&& Arc::ptr_eq(&mesh.asset, character.body().model())
-			&& scene.pose_model(node, character.parts(alpha))
+		let body = character.body();
+		let Some(node) = sync
+			.model_node(entity)
+			.filter(|_| Arc::ptr_eq(&mesh.asset, body.model()))
+		else {
+			return;
+		};
+		let Some(size) = resize(body, node, scene) else {
+			return;
+		};
+
+		if held.before.binary_search(&node).is_err() {
+			// All in the frame that is slow in any case, and none when they come
+			// closer.
+			body.all_models()
+				.for_each(|model| scene.prepare_model(model));
+		}
+
+		scene.pose_model(node, character.parts(size.level, alpha));
+		held.now.push(node);
+
+		if size.is_new
+			&& let Some(face) = held.faces.get_mut(&node)
 		{
-			held.now.push(node);
-			let body = character.body();
-			let height = body.leg_length() * FACE_HEIGHT;
+			face.go_on(|shape| body.shape_in(size.level, shape).1);
+		}
 
-			let most = if mesh.visible {
-				most_shapes(scene.share_of_view(node, height))
-			} else {
-				0
-			};
+		let seen = if mesh.visible {
+			most_shapes(scene.share_of_view(node, body.leg_length() * FACE_HEIGHT))
+		} else {
+			0
+		};
+		let has_more = || body.shapes.iter().any(|shape| !shape.is_on_head);
 
-			let has_more = || body.shapes.iter().any(|shape| !shape.is_on_head);
+		if seen > 0 || (mesh.visible && has_more()) {
+			held.faces
+				.entry(node)
+				.or_insert_with(|| face_of(body, size.level));
+		}
 
-			if most > 0 || (mesh.visible && has_more()) {
-				held.faces.entry(node).or_insert_with(|| face_of(body));
-			}
+		let Some(face) = held.faces.get_mut(&node) else {
+			return;
+		};
+		let most = if size.shows_face { seen } else { 0 };
+		draw_face(
+			character,
+			(alpha, seconds),
+			(node, size.level, face),
+			most,
+			scene,
+		);
 
-			let Some(face) = held.faces.get_mut(&node) else {
-				return;
-			};
-			draw_face(character, (alpha, seconds), (node, face), most, scene);
-
-			if most == 0 && (face.is_gone() || !mesh.visible) {
-				held.faces.remove(&node);
-				scene.release_shapes(node);
-			}
+		if seen == 0 && (face.is_gone() || !mesh.visible) {
+			held.faces.remove(&node);
+			scene.release_shapes(node);
 		}
 	});
 	held.now.sort_unstable();
@@ -94,8 +120,43 @@ pub(crate) fn pose_characters(world: &World, sync: &SceneSync, scene: &mut lepto
 	}
 }
 
-/// The shapes of someone with this `body` before any of them is drawn.
-fn face_of(body: &Body) -> DrawnFace {
+/// How someone is drawn at the size they have.
+#[derive(Clone, Copy, Debug)]
+struct Size {
+	level: usize,
+	/// Whether that is another one than in the last frame.
+	is_new: bool,
+	shows_face: bool,
+}
+
+/// Has the model at `node` be the level of `body` that suits its size. `None`
+/// while there is no model.
+fn resize(body: &Body, node: NodeId, scene: &mut leptoskit_3d::World) -> Option<Size> {
+	let shown = scene.model(node)?;
+	// Nobody has to measure a body without levels.
+	let share = if body.levels.is_empty() {
+		f32::INFINITY
+	} else {
+		scene.share_of_model(node, body.height)
+	};
+	let level = body.level_for(share, shown);
+	let model = body.model_of(level);
+	let is_new = !Arc::ptr_eq(shown, model);
+
+	if is_new {
+		scene.swap_model(node, model);
+	}
+
+	Some(Size {
+		level,
+		is_new,
+		shows_face: body.shows_face(level, share),
+	})
+}
+
+/// The shapes of someone with this `body` before any of them is drawn on the
+/// model of its `level`.
+fn face_of(body: &Body, level: usize) -> DrawnFace {
 	let blinks = body.lids.map(|lids| lids.blink);
 	let shapes = body.shapes.iter().enumerate();
 
@@ -108,17 +169,18 @@ fn face_of(body: &Body) -> DrawnFace {
 			Shows::Strongest
 		};
 
-		(shape.rest, when)
+		(body.shape_in(level, index).1, when)
 	}))
 }
 
-/// Goes on by `seconds` with the `face` of the model at a node. It is `mix` of
-/// the way from the character's step before last to the last, and shows `most`
-/// of its shapes. Returns how many it had to send to the `scene`.
+/// Goes on by `seconds` with the `face` of the model at a node, which is that of
+/// a level of the body. It is `mix` of the way from the character's step before
+/// last to the last, and shows `most` of its shapes. Returns how many it had to
+/// send to the `scene`.
 fn draw_face(
 	character: &Character,
 	(mix, seconds): (f32, f32),
-	(node, face): (NodeId, &mut DrawnFace),
+	(node, level, face): (NodeId, usize, &mut DrawnFace),
 	most: usize,
 	scene: &mut leptoskit_3d::World,
 ) -> usize {
@@ -130,7 +192,7 @@ fn draw_face(
 		(body.faintest_shape, most),
 		seconds,
 		|index, weight| {
-			let targets = &body.shapes[index].targets;
+			let (targets, _) = body.shape_in(level, index);
 			scene.shape_model(node, targets.iter().map(|target| (*target, weight)));
 			sent += 1;
 		},
@@ -145,13 +207,18 @@ pub(super) mod figure;
 
 #[cfg(test)]
 mod tests {
+	use glam::Vec3;
+
 	use super::*;
 	use crate::character::Body;
 	use crate::character::BodyNames;
 	use crate::character::CharacterPlugin;
 	use crate::character::Cue;
+	use crate::character::Hand;
 	use crate::character::Motion;
 	use crate::character::Motions;
+	use crate::character::Reach;
+	use crate::character::Touch;
 	use crate::ecs::GameApp;
 	use crate::hierarchy::Transform3d;
 	use crate::hierarchy::propagate_transforms;
@@ -228,7 +295,7 @@ mod tests {
 			draw_face(
 				character,
 				(1.0, 0.0),
-				(node, &mut face),
+				(node, 0, &mut face),
 				all,
 				&mut self.scene,
 			)
@@ -456,5 +523,263 @@ mod tests {
 		show(&mut rig, false);
 		show(&mut rig, true);
 		assert!(rig.waves(0.0));
+	}
+
+	/// From where someone fills the picture, a third of it, and a tenth, as high as
+	/// the figure is.
+	const LEVELS: [f32; 2] = [0.5, 0.1];
+	/// How far away someone is who is drawn in each level.
+	const AWAY: [f32; 3] = [2.0, 6.0, 30.0];
+
+	/// The figure, and two levels of it: one with one shape of the face, and one
+	/// with none and without fingers. The cloth has its shape in both.
+	fn in_levels(model: &Arc<leptoskit_3d::Asset>) -> Arc<Body> {
+		let wrap: &[&str] = &[figure::WRAP];
+		let near = figure::level([&["jawOpen"], wrap], |_| {});
+		let far = figure::level([&[], wrap], |bones| {
+			bones.retain(|bone| !figure::is_in_finger(bone.name));
+		});
+		let body = Body::new(model).unwrap();
+		let body = body.with_level(&near, LEVELS[0]).unwrap();
+
+		Arc::new(body.with_level(&far, LEVELS[1]).unwrap())
+	}
+
+	/// Someone with this body before a camera, with something for their hand.
+	struct Alone {
+		rig: Rig,
+		person: Entity,
+		thing: Entity,
+		camera: Entity,
+	}
+
+	impl Alone {
+		fn new(body: &Arc<Body>) -> Self {
+			let motions = [
+				Motion::new("stand"),
+				Motion::new("sit"),
+				Motion::new("walk").between(1.0, 2.0),
+				Motion::new(figure::CARRY),
+			];
+			let known = motions.iter().fold(Motions::new(), |known, motion| {
+				known.with(body, motion).unwrap()
+			});
+			let mut character = Character::new(body, &Arc::new(known)).seed(4);
+			character.set_blinking(false);
+			let mut app = GameApp::new();
+			app.add_plugin(CharacterPlugin);
+			let world = app.world_mut();
+			let mesh = Mesh3d::new(Arc::clone(body.model()));
+			let person = world.spawn((Transform3d::IDENTITY, mesh, character.playing("stand")));
+			let thing = world.spawn((Transform3d::from_xyz(-0.25, 1.1, 0.3),));
+			let camera = world.spawn((Transform3d::IDENTITY, Camera3d::default()));
+			let rig = Rig {
+				app,
+				scene: SceneSync::scene(),
+				sync: SceneSync::default(),
+			};
+
+			Self {
+				rig,
+				person,
+				thing,
+				camera,
+			}
+		}
+
+		/// Draws a frame from so far away, at the height of the chest.
+		fn frame(&mut self, away: f32) {
+			let world = self.rig.app.world_mut();
+			let place = world.get_component_mut::<Transform3d>(self.camera);
+			*place.unwrap() = Transform3d::from_xyz(0.0, 1.2, away);
+			self.rig.frame();
+		}
+
+		fn character(&mut self) -> &mut Character {
+			self.rig.character(self.person)
+		}
+
+		/// The level that is drawn.
+		fn level(&mut self) -> usize {
+			let node = self.rig.sync.model_node(self.person).unwrap();
+			let shown = Arc::clone(self.rig.scene.model(node).unwrap());
+			let body = Arc::clone(self.character().body());
+			(0..=2)
+				.find(|level| Arc::ptr_eq(body.model_of(*level), &shown))
+				.unwrap()
+		}
+
+		/// All that is known of the bones and of the thing.
+		fn state(&mut self) -> String {
+			let character = self.character();
+			let names: Vec<String> = character.body().bone_names().map(str::to_owned).collect();
+			let bones: Vec<_> = names.iter().map(|name| character.bone(name)).collect();
+			let hands = [Hand::Left, Hand::Right].map(|hand| character.hand(hand));
+			let world = self.rig.app.world();
+			let thing = world.get_component::<Transform3d>(self.thing);
+			format!("{bones:?} {hands:?} {thing:?}")
+		}
+
+		/// Every point at which rays from above meet a part, but for the fingers and
+		/// for the face, whose eyes no other level has.
+		fn seen(&self) -> Vec<(String, [u32; 3])> {
+			let rows = (-5..=5_i8).flat_map(|x| (-5..=5_i8).map(move |z| (x, z)));
+			let hits = rows.flat_map(|(x, z)| {
+				let [x, z] = [x, z].map(|at| f32::from(at) * 0.08);
+				let down = [0.0, -1.0, 0.0];
+				self.rig.scene.raycast([x, 5.0, z], down, 10.0)
+			});
+			let mut hits: Vec<_> = hits
+				.filter(|hit| !figure::is_in_finger(&hit.part))
+				.filter(|hit| !["head", "eyelashes"].contains(&&*hit.part))
+				.map(|hit| (hit.part, hit.point.map(f32::to_bits)))
+				.collect();
+			hits.sort_unstable();
+
+			hits
+		}
+	}
+
+	/// Goes through a step, a blend, a layer, a reach, and a hold, and changes the
+	/// level in the middle of each of them. Whoever has no levels does the same.
+	#[test]
+	fn a_change_of_level_disturbs_nothing_that_goes_on() {
+		let model = figure::layered();
+		let plain = Arc::new(Body::new(&model).unwrap());
+		let mut runs = [plain, in_levels(&model)].map(|body| Alone::new(&body));
+		let mut seen = [0; 3];
+		let mut met = Vec::new();
+
+		for frame in 0..420 {
+			for run in &mut runs {
+				let thing = run.thing;
+				let character = run.character();
+
+				match frame {
+					30 => character.play(Cue::new("walk").over(0.5)),
+					90 => character.set_layer(figure::CARRY, 1.0, 0.5),
+					150 => character.reach_for(Hand::Right, Touch::at(thing).grip(0.02)),
+					240 => character.hold(Hand::Right, Touch::at(thing).grip(0.02)),
+					300 => character.play(Cue::new("stand").over(0.5)),
+					360 => character.set_layer(figure::CARRY, 0.0, 0.5),
+					_ => {}
+				}
+
+				if frame > 60 && frame < 300 {
+					character.look_at(Vec3::new(1.0, 1.5, 2.0));
+				}
+
+				run.frame(AWAY[frame / 7 % 3]);
+			}
+
+			let [plain, levels] = &mut runs;
+			assert_eq!(plain.level(), 0);
+			assert_eq!(levels.level(), frame / 7 % 3, "in frame {frame}");
+			assert_eq!(plain.state(), levels.state(), "in frame {frame}");
+			assert!(plain.seen() == levels.seen(), "in frame {frame}");
+			seen[levels.level()] += 1;
+			met.push(levels.character().hand(Hand::Right));
+		}
+
+		assert_eq!(seen, [140; 3]);
+		assert!(met.contains(&Reach::There));
+		let held = runs[1].character().held(Hand::Right);
+		assert_eq!(held, Some(runs[1].thing));
+	}
+
+	#[test]
+	fn the_first_frame_has_the_level_that_suits_the_size() {
+		for (level, away) in AWAY.into_iter().enumerate() {
+			let body = in_levels(&figure::layered());
+			let asked_for = || body.all_models().map(Arc::weak_count).collect::<Vec<_>>();
+			let mut one = Alone::new(&body);
+			assert_eq!(asked_for(), [0; 3]);
+			one.frame(away);
+			assert_eq!(one.level(), level);
+			assert_eq!(asked_for(), [1; 3], "the GPU gets all of them at once");
+		}
+
+		// A telescope makes someone large, and a hair more is not enough.
+		let mut one = Alone::new(&in_levels(&figure::layered()));
+		let lens = |one: &mut Alone, fov_y: f32| {
+			let world = one.rig.app.world_mut();
+			world
+				.get_component_mut::<Camera3d>(one.camera)
+				.unwrap()
+				.fov_y = fov_y;
+			one.frame(30.0);
+			one.level()
+		};
+		assert_eq!(lens(&mut one, 0.85), 2);
+		assert_eq!(lens(&mut one, 0.5), 2);
+		assert_eq!(lens(&mut one, 0.45), 1);
+		assert_eq!(lens(&mut one, 0.05), 0);
+	}
+
+	#[test]
+	fn a_face_and_clothes_go_on_in_the_next_level_by_name() {
+		let mut one = Alone::new(&in_levels(&figure::layered()));
+		one.character().set_idle_motion(0.0);
+		one.character().set_face("jawOpen", 0.4, 0.0);
+		// Only the figure itself has this one.
+		one.character().set_face("mouthSmileLeft", 0.5, 0.0);
+		one.character().set_face(figure::WRAP, 0.7, 0.0);
+
+		for level in [0, 1, 0, 1] {
+			one.frame(AWAY[level]);
+			assert_eq!(one.level(), level);
+			assert!(one.rig.is_open(0.7), "in the frame that changes it");
+			let shaped = if level == 0 { 0.9 } else { 0.4 };
+			let x = figure::SHAPED * shaped;
+			let hits = one
+				.rig
+				.scene
+				.raycast([x, 50.0, 0.0], [0.0, -1.0, 0.0], 48.5);
+			assert!(hits.iter().any(|hit| hit.part == "head"), "in {level}");
+		}
+
+		// At rest a shape does not go to the next level as something it left behind.
+		one.character().set_face("jawOpen", 0.0, 0.0);
+		one.frame(AWAY[0]);
+		one.frame(AWAY[1]);
+		assert!(one.rig.is_shaped(0.0) && !one.rig.is_shaped(0.4));
+	}
+
+	#[test]
+	fn a_face_fades_before_a_level_that_has_none() {
+		let mut one = Alone::new(&in_levels(&figure::layered()));
+		one.character().set_idle_motion(0.0);
+		one.character().set_face("jawOpen", 0.4, 0.0);
+		one.character().set_face(figure::WRAP, 0.7, 0.0);
+		let (mut before, mut faded) = (0.4, false);
+		one.frame(12.0);
+
+		// 15 cm a frame, back and forth.
+		for frame in 0..80 {
+			let away = 12.0 + 0.15 * f32::from(40_i16 - (frame - 40_i16).abs());
+			one.frame(away);
+			let drawn = one.rig.drawn_shape(one.person, "jawOpen");
+			// The fade takes a little more than a quarter of what is left.
+			assert!((drawn - before).abs() < 0.12, "{before} to {drawn}");
+			assert!(one.level() == 1 || drawn == 0.0, "{drawn} at {away} m");
+			assert!(one.rig.is_open(0.7), "clothes do not fade");
+			faded |= one.level() == 2;
+			before = drawn;
+		}
+
+		assert!(faded && before > 0.39, "it has come back");
+	}
+
+	#[test]
+	fn a_model_has_its_own_level_again_without_its_character() {
+		let mut one = Alone::new(&in_levels(&figure::layered()));
+		one.frame(AWAY[2]);
+		assert_eq!(one.level(), 2);
+		let node = one.rig.sync.model_node(one.person).unwrap();
+		let own = Arc::clone(one.character().body().model());
+		let world = one.rig.app.world_mut();
+		world.remove_component::<Character>(one.person);
+		one.frame(AWAY[2]);
+		assert!(Arc::ptr_eq(one.rig.scene.model(node).unwrap(), &own));
 	}
 }

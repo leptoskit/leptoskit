@@ -382,6 +382,48 @@ fn a_pixel_says_where_what_it_shows_was() {
 	}
 }
 
+/// Another model comes in while the first is on its way. The picture goes on as if
+/// it had been there all along.
+#[test]
+fn a_model_that_takes_over_goes_on_from_where_the_other_was() {
+	let Some(gpu) = gpu() else { return };
+
+	for (mover, other) in movers().into_iter().zip(movers()) {
+		let Mover {
+			name, place, point, ..
+		} = mover;
+		let other = Arc::new(other.asset);
+		let is_face = name.starts_with("a face");
+		// Where nothing is kept, all that moves counts as sudden.
+		let may_be_sudden = mover.shadow > 0.0;
+		let mut renderer = stage(&gpu, mover.asset, place, mover.shadow);
+		let pixels = -FOCAL * STEP / (AWAY - point.z);
+		let mut step = |to: f32, swaps: bool| {
+			let world = renderer.world_mut();
+
+			if swaps {
+				assert!(world.swap_model(MOVER, &other));
+			}
+
+			(mover.slide)(world, &place, to * STEP);
+			let motions = motions(&mut renderer, None, 0.0);
+			let there = motions[pixel(point + Vec3::X * to * STEP, 0.0)];
+			(there, renderer.scratch.moved.is_sudden)
+		};
+		step(0.0, false);
+		step(1.0, false);
+		let (there, is_sudden) = step(2.0, true);
+		// Nothing tells which shapes of the two are the same.
+		let expected = if is_face { 0.0 } else { pixels };
+		assert_moved(there, expected, MOVES, &format!("{name}, taken over"));
+		assert!(!is_sudden || may_be_sudden, "{name}");
+
+		let (there, is_sudden) = step(3.0, false);
+		assert_moved(there, pixels, MOVES, &format!("{name}, after that"));
+		assert!(!is_sudden || may_be_sudden, "{name}");
+	}
+}
+
 #[test]
 fn water_moves_as_its_surface_does() {
 	const LEVEL: f32 = -0.8;

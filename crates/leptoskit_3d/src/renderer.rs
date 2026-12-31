@@ -1248,6 +1248,10 @@ impl FrameScratch {
 		casts: &CasterVolumes,
 		selection: Option<surroundings::Selection<'_>>,
 	) -> bool {
+		for asset in world.take_prepared() {
+			shared.asset(gpu.device(), gpu.queue(), gpu.capabilities(), &asset);
+		}
+
 		// A selection is drawn once, and not as the scene's next frame.
 		self.keeps = selection.is_none() && Self::can_keep(world, casts);
 
@@ -1278,6 +1282,7 @@ impl FrameScratch {
 		let world = &*world;
 		let follows = self.moved.on && selection.is_none();
 		self.moved.turn(&mut self.texels, follows);
+		self.moved.forget_turned(world);
 		self.items.clear();
 		self.texels.clear();
 		self.print_extras.clear();
@@ -1445,7 +1450,7 @@ impl FrameScratch {
 					(NONE, None, None)
 				};
 			let last_joints = if joints != NONE && self.moved.on {
-				self.push_last_joints(id, index)
+				self.push_last_joints((id, index), asset, instance.was.as_deref())
 			} else {
 				NONE
 			};

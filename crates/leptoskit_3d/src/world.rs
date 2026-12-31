@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::Weak;
 
 use glam::Mat4;
 use glam::Quat;
@@ -220,6 +221,8 @@ const MAX_SETTINGS: usize = 1024;
 pub(crate) struct Instance {
 	pub asset_id: AssetId,
 	pub asset: Option<Arc<Asset>>,
+	/// The model it was spawned with, while another one stands in for it.
+	own: Option<Arc<Asset>>,
 	pub cast_shadow: bool,
 	parts_visible: BTreeMap<String, bool>,
 	materials: Vec<(Option<String>, MaterialOverride)>,
@@ -244,6 +247,11 @@ pub(crate) struct Instance {
 	pub root: Mat4,
 	/// Per asset node, once loaded.
 	pub world: Vec<Mat4>,
+	/// The same for the last frame, in the first one that draws another model
+	/// here. The model of the last frame had other parts.
+	pub was: Option<Vec<Mat4>>,
+	/// Whether `world` is where the parts are.
+	is_placed: bool,
 	/// The walk through the parts, kept so that a frame allocates nothing.
 	walk: Vec<(usize, Mat4)>,
 	pub hidden: Vec<bool>,
@@ -263,6 +271,7 @@ impl Instance {
 		Self {
 			asset_id,
 			asset: None,
+			own: None,
 			cast_shadow: true,
 			parts_visible: BTreeMap::new(),
 			materials: Vec::new(),
@@ -282,6 +291,8 @@ impl Instance {
 			held_weights: Vec::new(),
 			root: Mat4::IDENTITY,
 			world: Vec::new(),
+			was: None,
+			is_placed: false,
 			walk: Vec::new(),
 			hidden: Vec::new(),
 			overrides: Vec::new(),
@@ -307,6 +318,34 @@ impl Instance {
 		if let Some(play) = self.pending_play.take() {
 			self.play(&play);
 		}
+	}
+
+	/// Goes on as `asset`, whose parts are where those of the same names are. The
+	/// others are where they rest on the parts they hang from, under `root`.
+	fn turn_into(&mut self, asset: &Arc<Asset>, root: Mat4) {
+		let mut world = vec![root; asset.nodes.len()];
+		let mut ahead: Vec<(usize, Mat4)> = asset.roots.iter().map(|part| (*part, root)).collect();
+
+		while let Some((part, above)) = ahead.pop() {
+			let node = &asset.nodes[part];
+			let old = self.asset.as_ref();
+			let same = old.and_then(|old| old.node_named(&node.name));
+			world[part] = same.map_or_else(
+				|| {
+					let (scale, turn, at) = (node.scale, node.rotation, node.translation);
+					above * Mat4::from_scale_rotation_translation(scale, turn, at)
+				},
+				|same| self.world[same],
+			);
+			ahead.extend(node.children.iter().map(|child| (*child, world[part])));
+		}
+
+		self.animator = Animator::default();
+		self.held = None;
+		self.held_weights.clear();
+		self.bind(Arc::clone(asset));
+		self.was = self.is_placed.then(|| world.clone());
+		self.world = world;
 	}
 
 	/// The asset nodes under `part`, itself included, or every node when
@@ -688,6 +727,7 @@ impl Instance {
 		let (Some(asset), Some(pose)) = (&self.asset, &self.pose) else {
 			return;
 		};
+		self.is_placed = true;
 		self.walk.clear();
 		self.walk
 			.extend(asset.roots.iter().map(|node| (*node, root)));
@@ -711,6 +751,15 @@ impl Instance {
 	fn is_moving(&self) -> bool {
 		self.animator.is_moving() || self.offsets.values().any(PartOffset::is_moving)
 	}
+}
+
+/// From the space of a node to that of what it hangs from.
+fn local_matrix(transform: &Transform) -> Mat4 {
+	Mat4::from_scale_rotation_translation(
+		Vec3::from(transform.scale),
+		Quat::from_array(transform.rotation),
+		Vec3::from(transform.translation),
+	)
 }
 
 /// The indices of the morph targets named `target` on `node`'s mesh.
@@ -889,6 +938,13 @@ enum Slot {
 	Failed,
 }
 
+/// A node that shows another model than it did.
+struct Turned {
+	node: NodeId,
+	/// Whether the frame in which it began to is over.
+	is_drawn: bool,
+}
+
 /// The most a [`World`] holds.
 ///
 /// The default bounds a scene built by code the host does not trust, such as a
@@ -925,6 +981,11 @@ pub struct World {
 	stirring: Vec<NodeId>,
 	/// The nodes whose matrices are out of date, with everything under them.
 	stale: Vec<NodeId>,
+	/// The nodes that something else stands in for since one of the last two
+	/// frames.
+	turned: Vec<Turned>,
+	/// The models that belong on the GPU though nothing shows them.
+	prepared: Vec<Weak<Asset>>,
 	/// How often transforms were brought up to date.
 	updates: u64,
 	/// How many parents [`World::highest_stale`] has looked at.
@@ -1213,6 +1274,80 @@ impl World {
 		self.stir(node);
 
 		self.nodes.get_mut(&node)?.instance.as_mut()
+	}
+
+	/// Has `node` show `asset`, or the model it was spawned with again for
+	/// `None`. Returns `false` when it has no model that has loaded.
+	pub(crate) fn turn_into(&mut self, id: NodeId, asset: Option<&Arc<Asset>>) -> bool {
+		let Some(node) = self.nodes.get_mut(&id) else {
+			return false;
+		};
+		let root = node.world;
+		let Some((instance, shown)) = node.instance.as_mut().and_then(|instance| {
+			let shown = instance.asset.clone()?;
+			Some((instance, shown))
+		}) else {
+			return false;
+		};
+		let own = instance.own.take().unwrap_or_else(|| Arc::clone(&shown));
+		let asset = asset.unwrap_or(&own);
+		instance.own = (!Arc::ptr_eq(asset, &own)).then(|| Arc::clone(&own));
+
+		if !Arc::ptr_eq(asset, &shown) {
+			instance.turn_into(asset, root);
+			self.turned.retain(|turned| turned.node != id);
+			self.turned.push(Turned {
+				node: id,
+				is_drawn: false,
+			});
+			self.changed = true;
+			self.stir(id);
+			self.redraw(id);
+		}
+
+		true
+	}
+
+	/// Asks for a copy of `asset` on the GPU, unless that was asked for already.
+	pub(crate) fn prepare(&mut self, asset: &Arc<Asset>) {
+		let known = |other: &Weak<Asset>| std::ptr::eq(other.as_ptr(), Arc::as_ptr(asset));
+
+		if !self.prepared.iter().any(known) {
+			self.prepared.push(Arc::downgrade(asset));
+			self.changed = true;
+		}
+	}
+
+	/// The models that were asked for since the last frame.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn take_prepared(&mut self) -> impl Iterator<Item = Arc<Asset>> {
+		self.prepared.drain(..).filter_map(|asset| asset.upgrade())
+	}
+
+	/// The nodes that show another model than in the last frame.
+	pub(crate) fn turned(&self) -> impl Iterator<Item = (NodeId, &Arc<Asset>)> {
+		self.turned.iter().filter_map(|turned| {
+			let instance = self.nodes.get(&turned.node)?.instance.as_ref()?;
+			Some((turned.node, instance.asset.as_ref()?))
+		})
+	}
+
+	/// Forgets where the models were that something else has stood in for since
+	/// the last frame but one.
+	fn forget_turned(&mut self) {
+		let nodes = &mut self.nodes;
+		self.turned.retain_mut(|turned| {
+			let is_over = std::mem::replace(&mut turned.is_drawn, true);
+
+			if is_over
+				&& let Some(node) = nodes.get_mut(&turned.node)
+				&& let Some(instance) = &mut node.instance
+			{
+				instance.was = None;
+			}
+
+			!is_over
+		});
 	}
 
 	/// Takes what the host held from the model at `node`. `take` says whether
@@ -1621,18 +1756,43 @@ impl World {
 	}
 
 	/// How much of the picture's height something takes that is `size` high, in
-	/// `node`'s own units, and stands where `node` did at the last
-	/// [`Self::advance`]. Zero when there is no such node.
+	/// `node`'s own units, and stands where `node` does. Zero when there is no
+	/// such node.
 	#[must_use]
 	pub fn share_of_view(&self, node: NodeId, size: f32) -> f32 {
+		self.share(node, size, |_| Vec3::ZERO)
+	}
+
+	/// How much of the picture's height a model at `node` takes that is `height`
+	/// high, in its own units, as large as it is where it is closest to the
+	/// camera: a face, for a camera in front of that. Zero when there is no such
+	/// node.
+	#[must_use]
+	pub fn share_of_model(&self, node: NodeId, height: f32) -> f32 {
+		self.share(node, height, |eye| {
+			Vec3::Y * eye.y.clamp(0.0, height.max(0.0))
+		})
+	}
+
+	/// [`Self::share_of_view`] for something at the point of the node that `at`
+	/// gives for a camera at a point of the node.
+	fn share(&self, node: NodeId, size: f32, at: impl FnOnce(Vec3) -> Vec3) -> f32 {
 		let Some(node) = self.nodes.get(&node) else {
 			return 0.0;
 		};
+		// One that moved is drawn there, and not where it was last.
+		let place = match node.parent {
+			None if node.listed.stale => local_matrix(&node.transform),
+			_ => node.world,
+		};
 		let (view, projection) = self.camera.matrices(self.aspect);
-		let height = node.world.y_axis.length() * size;
+		let to_view = view * place;
+		let height = place.y_axis.truncate().length() * size;
 		// A parallel projection shows everything as large as it is.
 		let away = if projection.w_axis.w == 0.0 {
-			view.transform_point3(node.world.w_axis.truncate()).length()
+			let eye = to_view.inverse().w_axis.truncate();
+			let eye = if eye.is_finite() { eye } else { Vec3::ZERO };
+			to_view.transform_point3(at(eye)).length()
 		} else {
 			1.0
 		};
@@ -1649,6 +1809,7 @@ impl World {
 			0.0
 		};
 
+		self.forget_turned();
 		let mut finished = Vec::new();
 		let mut stirring = std::mem::take(&mut self.stirring);
 		stirring.retain(|id| {
@@ -1796,12 +1957,7 @@ impl World {
 			let Some(node) = self.nodes.get_mut(&id) else {
 				continue;
 			};
-			let local = Mat4::from_scale_rotation_translation(
-				Vec3::from(node.transform.scale),
-				Quat::from_array(node.transform.rotation),
-				Vec3::from(node.transform.translation),
-			);
-			node.world = parent_world * local;
+			node.world = parent_world * local_matrix(&node.transform);
 			node.hidden = parent_hidden || !node.visible;
 			node.listed.stale = false;
 

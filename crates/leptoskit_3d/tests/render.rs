@@ -794,7 +794,16 @@ fn renderers_on_one_device_share_uploaded_assets() {
 	draw(&mut first);
 	draw(&mut second);
 	assert_eq!(gpu.uploaded_assets(), 1, "drawing again uploads nothing");
-	drop((first, second, asset));
+
+	let next = Arc::new(Asset::from_slice(&fixture::rig()).unwrap());
+	first.world_mut().prepare_model(&next);
+	draw(&mut first);
+	assert_eq!(gpu.uploaded_assets(), 2, "one is ready that nothing shows");
+	first.world_mut().swap_model(NodeId(1), &next);
+	draw(&mut first);
+	assert_eq!(gpu.uploaded_assets(), 2);
+
+	drop((first, second, asset, next));
 	assert_eq!(gpu.uploaded_assets(), 0, "a copy no scene holds is let go");
 }
 
