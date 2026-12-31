@@ -277,14 +277,7 @@ fn is_kind(value: &Value, kind: &str) -> bool {
 		"object" => value.is_object(),
 		"number" => value.is_number(),
 		// `2.0` is an integer in JSON Schema.
-		"integer" => match value {
-			Value::Number(number) => {
-				number.is_i64()
-					|| number.is_u64()
-					|| number.as_f64().is_some_and(|number| number.fract() == 0.0)
-			}
-			_ => false,
-		},
+		"integer" => value.as_f64().is_some_and(|number| number.fract() == 0.0),
 		_ => true,
 	}
 }
@@ -319,6 +312,8 @@ mod tests {
 				"months": { "type": "integer", "minimum": 1 },
 				"note": { "type": ["string", "null"], "maxLength": 5 },
 				"kind": { "enum": ["once", "monthly", 3] },
+				"version": { "const": 2 },
+				"notify": { "type": "boolean" },
 				"splits": {
 					"type": "array",
 					"minItems": 1,
@@ -343,6 +338,7 @@ mod tests {
 		for arguments in [
 			json!({ "amount": 500 }),
 			json!({ "amount": 0.5, "months": 2.0, "note": null, "kind": 3.0 }),
+			json!({ "amount": 1, "months": u64::MAX, "version": 2.0, "notify": true }),
 			// Five characters, though more bytes.
 			json!({ "amount": 1, "note": "éèêëē", "kind": "once" }),
 			json!({ "amount": 1, "splits": [{ "to": "rent", "more": 1 }], "labels": { "a": "b" } }),
@@ -387,6 +383,15 @@ mod tests {
 			(
 				json!({ "amount": 1, "kind": "yearly" }),
 				"`kind` must be one of \"once\", \"monthly\", 3",
+			),
+			(json!({ "amount": 1, "version": 1 }), "`version` must be 2"),
+			(
+				json!({ "amount": 1, "notify": "yes" }),
+				"`notify` must be of type boolean, not string",
+			),
+			(
+				json!({ "amount": 1, "splits": { "to": "rent" } }),
+				"`splits` must be of type array, not object",
 			),
 			(
 				json!({ "amount": 1, "splits": [] }),
