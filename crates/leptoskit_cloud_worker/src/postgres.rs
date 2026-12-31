@@ -1,5 +1,6 @@
-//! Environments' managed databases on the cluster's shared Postgres
-//! server, as [`DatabaseStep`] sets out.
+//! Managed databases on the cluster's shared Postgres server. Ordinary
+//! jobs use [`DatabaseStep`]. Collector databases are named only by the
+//! worker from a verified [`EnvironmentRef`].
 //!
 //! The worker connects as an administrator the operator names. Every name
 //! is quoted as an identifier and every literal with `postgres-protocol`'s
@@ -21,6 +22,7 @@ use std::time::Duration;
 
 use leptoskit_cloud::size::DatabaseExtension;
 use leptoskit_cloud::workers::DatabaseStep;
+use leptoskit_cloud_runtime::EnvironmentRef;
 use postgres_protocol::escape::escape_identifier;
 use postgres_protocol::escape::escape_literal;
 use rustls::pki_types::CertificateDer;
@@ -32,6 +34,7 @@ use tokio::sync::Mutex;
 
 use crate::cluster::Databases;
 use crate::cluster::Pending;
+use crate::cluster::analytics_database_name;
 
 mod extensions;
 
@@ -84,13 +87,10 @@ impl ArchiveLogin {
 	}
 }
 
-/// The databases, other than the environments' own and hosted
-/// notifications ones, that are still open to
-/// every role: ones that take connections and that `PUBLIC` may connect
-/// to or make temporary tables in. A database with no ACL at all has the
-/// defaults, which let `PUBLIC` do both.
+/// Databases outside the managed namespaces that still let `PUBLIC`
+/// connect or make temporary tables. An absent ACL allows both by default.
 const STILL_OPEN: &str = "SELECT datname FROM pg_database AS d WHERE datallowconn AND datname !~ \
-                          '^(env|ntf)_[0-9a-f]{32}$' AND (datacl IS NULL OR EXISTS (SELECT 1 FROM \
+                          '^(env|ntf|ana)_[0-9a-f]{32}$' AND (datacl IS NULL OR EXISTS (SELECT 1 FROM \
                           aclexplode(d.datacl) AS acl WHERE acl.grantee = 0 AND \
                           acl.privilege_type IN ('CONNECT', 'TEMPORARY'))) ORDER BY datname";
 
@@ -113,7 +113,7 @@ pub struct Postgres {
 	/// Whether to tolerate system databases (`postgres`, `template1`, etc.)
 	/// that the administrator role does not own (for example on external
 	/// managed Postgres providers without superuser access). Tenant
-	/// databases (`env_*` and `ntf_*`) are still strictly locked down.
+	/// databases (`env_*`, `ntf_*` and `ana_*`) are still strictly locked down.
 	allow_unowned_system_databases: bool,
 	/// Whether the server's other databases are closed to everyone yet:
 	/// once per worker is enough, and doing it again is harmless.
@@ -369,6 +369,36 @@ impl Postgres {
 		Ok(())
 	}
 
+	/// Provisions the collector's private database for a verified environment.
+	/// Reapplying the password closes previous sessions, including on rotation.
+	///
+	/// # Errors
+	///
+	/// Fails on an unexpected owner or role, or if Postgres cannot secure the database.
+	pub async fn ensure_analytics(
+		&self,
+		environment: &EnvironmentRef,
+		password: &str,
+	) -> Result<(), String> {
+		self.ensure_database(
+			&analytics_database_name(environment),
+			password,
+			None,
+			&BTreeSet::new(),
+		)
+		.await
+	}
+
+	/// Removes only the collector database and login derived from a verified environment.
+	///
+	/// # Errors
+	///
+	/// Fails on an unexpected owner or role, or if Postgres refuses removal.
+	pub async fn remove_analytics(&self, environment: &EnvironmentRef) -> Result<(), String> {
+		self.remove_database(&analytics_database_name(environment))
+			.await
+	}
+
 	async fn ensure_step(&self, step: &DatabaseStep, password: &str) -> Result<(), String> {
 		ours(&step.name)?;
 
@@ -376,10 +406,27 @@ impl Postgres {
 			return Err("its role isn't named as its database is".to_owned());
 		}
 
+		self.ensure_database(
+			&step.name,
+			password,
+			step.storage_limit_bytes,
+			&step.extensions,
+		)
+		.await
+	}
+
+	async fn ensure_database(
+		&self,
+		name: &str,
+		password: &str,
+		storage_limit_bytes: Option<u64>,
+		extensions: &BTreeSet<DatabaseExtension>,
+	) -> Result<(), String> {
 		let client = self.connect().await?;
+		let exists = check_target(&client, name).await?;
 		self.prepare(&client).await?;
-		let role = escape_identifier(&step.role);
-		let database = escape_identifier(&step.name);
+		let database = escape_identifier(name);
+		let role = &database;
 		let verifier = escape_literal(&postgres_protocol::password::scram_sha_256(
 			password.as_bytes(),
 		));
@@ -390,7 +437,7 @@ impl Postgres {
 		);
 
 		let has_role = client
-			.query_opt("SELECT 1 FROM pg_roles WHERE rolname = $1", &[&step.role])
+			.query_opt("SELECT 1 FROM pg_roles WHERE rolname = $1", &[&name])
 			.await
 			.map_err(|error| said(&error))?
 			.is_some();
@@ -402,13 +449,12 @@ impl Postgres {
 				.batch_execute(&format!("ALTER ROLE {role} WITH {attributes}"))
 				.await
 				.map_err(|error| format!("its role couldn't be updated: {}", said(&error)))?;
-			reset_role(&client, &step.role).await?;
+			reset_role(&client, name).await?;
 
-			// A hosted notifications tenant's password changes when a worker
-			// that saw it is revoked; a session opened with the old one would
-			// outlive it. The hub reconnects with the password it is given.
-			if step.role.starts_with("ntf_") {
-				end_sessions(&client, &step.role).await?;
+			// Hosted services reconnect with the new password. A session
+			// opened with the old one must not outlive its revocation.
+			if name.starts_with("ntf_") || name.starts_with("ana_") {
+				end_sessions(&client, name).await?;
 			}
 		} else {
 			client
@@ -417,46 +463,28 @@ impl Postgres {
 				.map_err(|error| format!("its role couldn't be made: {}", said(&error)))?;
 		}
 
-		let owner: Option<String> = client
-			.query_opt(
-				"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1",
-				&[&step.name],
-			)
-			.await
-			.map_err(|error| said(&error))?
-			.map(|row| row.get(0));
-
-		match owner {
-			None => {
-				client
-					.batch_execute(&format!(
-						"CREATE DATABASE {database} OWNER {role} TEMPLATE template0 \
-						 ALLOW_CONNECTIONS false"
-					))
-					.await
-					.map_err(|error| said(&error))?;
-			}
-			// Made by an earlier run of this step.
-			Some(owner) if owner == step.role => {}
-			// Never adopted: what is in it isn't known.
-			Some(_) => {
-				return Err("its database is there already, owned by another role".to_owned());
-			}
+		if !exists {
+			client
+				.batch_execute(&format!(
+					"CREATE DATABASE {database} OWNER {role} TEMPLATE template0 ALLOW_CONNECTIONS false"
+				))
+				.await
+				.map_err(|error| said(&error))?;
 		}
 
 		let mut settings = vec![
 			format!("ALTER DATABASE {database} RESET ALL"),
-			extensions::search_path(&step.name),
+			extensions::search_path(name),
 			format!("REVOKE ALL ON DATABASE {database} FROM PUBLIC"),
 		];
 
 		// `RESET ALL` clears what makes a database over its storage quota
 		// read-only, so that is set again in the same transaction: whatever
 		// fails after it, the quota holds.
-		if let Some(limit) = step.storage_limit_bytes.filter(|limit| *limit > 0)
-			&& measure_bytes_on(&client, &step.name).await? > limit
+		if let Some(limit) = storage_limit_bytes.filter(|limit| *limit > 0)
+			&& measure_bytes_on(&client, name).await? > limit
 		{
-			settings.push(read_only_setting(&step.name, true));
+			settings.push(read_only_setting(name, true));
 		}
 
 		client
@@ -464,18 +492,7 @@ impl Postgres {
 			.await
 			.map_err(|error| said(&error))?;
 
-		let open = client
-			.query_one(
-				"SELECT EXISTS (SELECT 1 FROM pg_database AS d, aclexplode(d.datacl) AS acl WHERE \
-				 d.datname = $1 AND acl.grantee = 0) OR (SELECT datacl IS NULL FROM pg_database \
-				 WHERE datname = $1)",
-				&[&step.name],
-			)
-			.await
-			.map_err(|error| said(&error))?
-			.get::<_, bool>(0);
-
-		if open {
+		if database_open_to_public(&client, name).await? {
 			return Err("its database is still open to every role".to_owned());
 		}
 
@@ -490,8 +507,8 @@ impl Postgres {
 
 		// A session opened before finds the extension's names only once it
 		// connects again.
-		if self.create_extensions(&step.name, &step.extensions).await? {
-			end_sessions(&client, &step.role).await?;
+		if self.create_extensions(name, extensions).await? {
+			end_sessions(&client, name).await?;
 		}
 
 		Ok(())
@@ -499,12 +516,20 @@ impl Postgres {
 
 	async fn remove_named(&self, name: &str) -> Result<(), String> {
 		ours(name)?;
+		self.remove_database(name).await
+	}
+
+	async fn remove_database(&self, name: &str) -> Result<(), String> {
 		let client = self.connect().await?;
 		let quoted = escape_identifier(name);
-		client
-			.batch_execute(&format!("DROP DATABASE IF EXISTS {quoted} WITH (FORCE)"))
-			.await
-			.map_err(|error| said(&error))?;
+
+		if check_target(&client, name).await? {
+			client
+				.batch_execute(&format!("DROP DATABASE IF EXISTS {quoted} WITH (FORCE)"))
+				.await
+				.map_err(|error| said(&error))?;
+		}
+
 		client
 			.batch_execute(&format!("DROP ROLE IF EXISTS {quoted}"))
 			.await
@@ -1165,6 +1190,48 @@ async fn swap_restored_database(
 	Ok(())
 }
 
+/// Checks ownership before even preparing the server or changing a password.
+/// A missing database is normal after a partial provision or removal.
+async fn check_target(client: &tokio_postgres::Client, name: &str) -> Result<bool, String> {
+	let database = client
+		.query_opt(
+			"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1",
+			&[&name],
+		)
+		.await
+		.map_err(|error| said(&error))?;
+
+	if let Some(row) = &database
+		&& row.get::<_, String>(0) != name
+	{
+		return Err("its database is there already, owned by another role".to_owned());
+	}
+
+	// Never reset or drop a privileged or shared login on the collector's behalf.
+	// Check direct grants in both directions. Provisioning closes PUBLIC access,
+	// but only the administrator can decide to undo a grant to another role.
+	if name.starts_with("ana_")
+		&& client
+			.query_opt(
+				"SELECT 1 FROM pg_roles r WHERE rolname = $1 AND (NOT rolcanlogin OR rolsuper OR \
+				 rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit OR \
+				 EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid OR roleid = r.oid) OR \
+				 EXISTS (SELECT FROM pg_database WHERE datdba = r.oid AND datname <> $1) OR \
+				 EXISTS (SELECT FROM pg_database d, aclexplode(d.datacl) acl WHERE \
+				 (d.datname = $1 AND acl.grantee NOT IN (0, r.oid)) OR \
+				 (d.datname <> $1 AND acl.grantee = r.oid)))",
+				&[&name],
+			)
+			.await
+			.map_err(|error| said(&error))?
+			.is_some()
+	{
+		return Err("its analytics role isn't a restricted login".to_owned());
+	}
+
+	Ok(database.is_some())
+}
+
 async fn database_open_to_public(
 	client: &tokio_postgres::Client,
 	database: &str,
@@ -1508,21 +1575,26 @@ fn tls(
 /// could still be open when the step reports the old password's sessions
 /// ended.
 async fn end_sessions(client: &tokio_postgres::Client, role: &str) -> Result<(), String> {
-	client
-		.execute(
+	let sessions = client
+		.query(
 			"SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = $1 AND \
 			 pid <> pg_backend_pid()",
 			&[&role],
 		)
 		.await
-		.map(drop)
 		.map_err(|error| {
 			format!(
 				"its role's open sessions couldn't be ended (the administrator needs superuser \
 				 access or the pg_signal_backend role): {}",
 				said(&error)
 			)
-		})
+		})?;
+
+	if sessions.iter().any(|row| !row.get::<_, bool>(0)) {
+		return Err("a session with the old password couldn't be ended".to_owned());
+	}
+
+	Ok(())
 }
 
 #[cfg(test)]
@@ -1619,6 +1691,7 @@ mod tests {
 			"template1".to_owned(),
 			format!("ntf_{}", hex.to_uppercase()),
 			format!("ntf_{hex}0"),
+			format!("ana_{hex}"),
 			format!("abc_{hex}"),
 			format!("ntf{hex}"),
 			"ntf_".to_owned(),
