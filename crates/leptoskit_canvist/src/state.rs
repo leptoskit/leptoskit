@@ -438,6 +438,37 @@ impl CanvistState {
 		self.act(Action::Redo).unwrap_or(false)
 	}
 
+	/// Move the caret to the start of the text, where it is after
+	/// [`CanvistState::load`]. Whatever was selected no longer is. Returns
+	/// whether that changed anything.
+	pub fn move_to_start(self) -> bool {
+		self.act(Action::MoveToStart).unwrap_or(false)
+	}
+
+	/// Move the caret to the end of the text, so that people who open
+	/// something to add to it can type at once. Whatever was selected no
+	/// longer is. Returns whether that changed anything.
+	///
+	/// It works before the editor is on screen too, and doesn't focus it:
+	/// see [`CanvistState::focus`].
+	///
+	/// ```
+	/// use leptoskit_canvist::CanvistState;
+	/// use leptoskit_canvist::Extensions;
+	/// use leptoskit_canvist::Format;
+	///
+	/// let note = CanvistState::new(Extensions::paragraphs());
+	/// note.load(Format::Text, "Buy milk")?;
+	///
+	/// assert!(note.move_to_end());
+	/// assert!(!note.move_to_end(), "it is there already");
+	/// # note.dispose();
+	/// # Ok::<(), leptoskit_canvist::CanvistError>(())
+	/// ```
+	pub fn move_to_end(self) -> bool {
+		self.act(Action::MoveToEnd).unwrap_or(false)
+	}
+
 	/// Put an empty drawing at the caret, between the paragraphs there: a
 	/// paragraph the caret is in the middle of is split around it.
 	///
@@ -738,6 +769,43 @@ mod tests {
 			.expect("plain text");
 		assert!(!state.is_empty());
 		state.dispose();
+	}
+
+	#[test]
+	fn the_caret_moves_to_either_end_of_the_text() {
+		let state = CanvistState::new(Extensions::paragraphs());
+		// The last letter is two bytes long.
+		state.load(Format::Text, "one\ncafé").expect("plain text");
+		let heard = Arc::new(Mutex::new(Vec::new()));
+		state.on_change({
+			let heard = Arc::clone(&heard);
+			move |change| heard.lock().expect("no panics").push(change)
+		});
+		let type_x = || {
+			let session = state.session().expect("a live editor");
+			let mut session = session::lock(&session);
+			session.doc.insert_text("x").expect("room for a letter");
+		};
+
+		assert!(!state.move_to_start(), "a loaded document starts there");
+		assert!(state.move_to_end());
+		assert!(!state.move_to_end(), "it is there already");
+		type_x();
+		assert_eq!(now(state.export(Format::Text)), Ok("one\ncaféx".into()));
+
+		assert!(state.move_to_start());
+		type_x();
+		assert_eq!(now(state.export(Format::Text)), Ok("xone\ncaféx".into()));
+
+		let moved = |revision| Change {
+			revision,
+			doc_changed: false,
+			selection_changed: true,
+		};
+		assert_eq!(*heard.lock().expect("no panics"), [moved(2), moved(3)]);
+
+		state.dispose();
+		assert!(!state.move_to_end(), "a disposed editor has no caret");
 	}
 
 	#[test]
