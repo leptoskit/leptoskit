@@ -883,6 +883,45 @@ async fn ordinary_jobs_cannot_manage_archive_or_meter_analytics() {
 	);
 }
 
+/// A service that closes its other connections once one is ended: they are
+/// gone before their turn comes, and that isn't a failure to end them.
+#[tokio::test]
+async fn sessions_that_close_by_themselves_do_not_fail_a_rotation() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+	let postgres = Postgres::new(&address).expect("an address");
+	let name = "ntf_0123456789abcdef0123456789abcdef";
+	postgres.ensure(&step(name), "old").await.expect("made");
+
+	let mut pool = Vec::new();
+
+	for _ in 0..4 {
+		pool.push(connect_as_tenant(&address, name, "old").await);
+	}
+
+	let closing = tokio::spawn(async move {
+		while !pool.iter().any(tokio_postgres::Client::is_closed) {
+			tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+		}
+	});
+
+	postgres.ensure(&step(name), "new").await.expect("rotated");
+	closing.await.expect("the service noticed");
+
+	let open: i64 = admin
+		.query_one(
+			"SELECT count(*) FROM pg_stat_activity WHERE usename = $1",
+			&[&name],
+		)
+		.await
+		.expect("the sessions")
+		.get(0);
+	assert_eq!(open, 0, "no session of the old password is left");
+	connect_as_tenant(&address, name, "new").await;
+}
+
 #[tokio::test]
 async fn a_hosted_notifications_database_is_made_closed_and_dropped() {
 	let Some(server) = server::Postgres::start() else {

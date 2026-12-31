@@ -1575,10 +1575,10 @@ fn tls(
 /// could still be open when the step reports the old password's sessions
 /// ended.
 async fn end_sessions(client: &tokio_postgres::Client, role: &str) -> Result<(), String> {
-	let sessions = client
+	let refused = client
 		.query(
-			"SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = $1 AND \
-			 pid <> pg_backend_pid()",
+			"SELECT pid, pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = $1 \
+			 AND pid <> pg_backend_pid()",
 			&[&role],
 		)
 		.await
@@ -1588,9 +1588,29 @@ async fn end_sessions(client: &tokio_postgres::Client, role: &str) -> Result<(),
 				 access or the pg_signal_backend role): {}",
 				said(&error)
 			)
-		})?;
+		})?
+		.iter()
+		.filter(|row| !row.get::<_, bool>(1))
+		.map(|row| row.get(0))
+		.collect::<Vec<i32>>();
 
-	if sessions.iter().any(|row| !row.get::<_, bool>(0)) {
+	if refused.is_empty() {
+		return Ok(());
+	}
+
+	// Postgres also answers `false` for a session that closed by itself
+	// before its turn, as a service's others do once one of them is ended.
+	// Only one that is still there kept the old password's access.
+	let open = client
+		.query_one(
+			"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = $1 AND pid = ANY($2))",
+			&[&role, &refused],
+		)
+		.await
+		.map_err(|error| said(&error))?
+		.get::<_, bool>(0);
+
+	if open {
 		return Err("a session with the old password couldn't be ended".to_owned());
 	}
 
