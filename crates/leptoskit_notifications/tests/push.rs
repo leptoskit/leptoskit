@@ -676,6 +676,22 @@ async fn settle(
 	panic!("the deliveries of {send_key} never settled: {last:?}; its rounds: {rounds:?}");
 }
 
+/// Makes every endpoint two minutes old: past the first minute, in which
+/// a push service may not know a Web Push address yet.
+async fn age_endpoints(service: &Service) {
+	use leptoskit_notifications::push::PushEndpoint;
+
+	PushEndpoint::update()
+		.filter(|row| row.invalidated_at.is_null())
+		.set(
+			|row| row.created_at,
+			leptoskit_db::now() - chrono::Duration::minutes(2),
+		)
+		.run(&service.db)
+		.await
+		.expect("the endpoints age");
+}
+
 /// Makes every retrying delivery of `send_key` due now, and every push
 /// round waiting to run them.
 ///
@@ -1415,6 +1431,7 @@ async fn an_invalidated_destination_requires_its_owner_to_revoke() {
 
 		Scripted::Default
 	});
+	age_endpoints(&service).await;
 	service.resume();
 	let (status, _) = send(&service, "gone", spec(), &[ALICE]).await;
 	assert_eq!(status, 200);
@@ -1463,6 +1480,7 @@ async fn an_invalidated_destination_requires_its_owner_to_revoke() {
 
 		Scripted::Default
 	});
+	age_endpoints(&service).await;
 	let (status, _) = send(&service, "gone-again", spec(), &[ALICE]).await;
 	assert_eq!(status, 200);
 	settled(&service, "gone-again").await;
@@ -3080,6 +3098,7 @@ async fn the_web_push_gone_answers_invalidate_too() {
 
 		Scripted::Default
 	});
+	age_endpoints(&service).await;
 	service.resume();
 	let (status, _) = send(&service, "gone", spec(), &[ALICE]).await;
 	assert_eq!(status, 200);
@@ -3092,6 +3111,97 @@ async fn the_web_push_gone_answers_invalidate_too() {
 	);
 	let endpoints = endpoints_of(&service, ALICE).await;
 	assert!(endpoints[0]["invalidated_at"].is_string());
+}
+
+/// Enrolls ALICE at a new address of Google's, which an Android phone
+/// without Firebase gets as well as Chrome, and has Google answer `404` for
+/// its first `unknown` pushes.
+async fn new_address(mock: &Arc<Mock>, unknown: usize) -> Service {
+	let mut service = service(mock, &all_transports()).await;
+	let endpoint = format!("https://{FCM_HOST}/fcm/send/abcdef123456");
+	let (status, body) = enroll(&service, ALICE, web_credential(&endpoint)).await;
+	assert_eq!(status, 200, "{body}");
+
+	let asked = AtomicUsize::new(0);
+	mock.scripted(move |_, _| {
+		if asked.fetch_add(1, Ordering::SeqCst) < unknown {
+			return Scripted::Reply(404, Vec::new(), String::new());
+		}
+
+		Scripted::Default
+	});
+	service.resume();
+
+	service
+}
+
+/// A push service may not know an address it gave out moments ago. The
+/// push is tried again, and the address stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_web_address_is_tried_again_before_it_counts_as_gone() {
+	let mock = Mock::new();
+	let service = new_address(&mock, 2).await;
+	let (status, _) = send(&service, "welcome", spec(), &[ALICE]).await;
+	assert_eq!(status, 200);
+
+	assert_eq!(
+		settled_rewinding(&service, "welcome").await,
+		vec![("accepted".to_owned(), None)]
+	);
+	assert_eq!(delivery_status(&service, "welcome").await[0]["attempts"], 3);
+	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_null());
+}
+
+/// The first retry comes within seconds, not after the minute an outage
+/// waits, and an address still unknown after its first minute is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_web_address_that_never_works_is_gone_after_a_minute() {
+	let mock = Mock::new();
+	let service = new_address(&mock, usize::MAX).await;
+	let (status, _) = send(&service, "never", spec(), &[ALICE]).await;
+	assert_eq!(status, 200);
+
+	let waiting = wait_not_enqueued(&service, "never").await;
+	assert_eq!(waiting[0]["state"], "retrying", "{waiting:?}");
+	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_null());
+	let row = leptoskit_notifications::push::PushDelivery::query()
+		.filter(|row| row.send_key.eq("never"))
+		.one(&service.db)
+		.await
+		.expect("the delivery");
+	let wait = row.next_attempt_at.expect("a next attempt") - row.attempted_at.expect("an attempt");
+	assert!(wait.num_seconds() < 60, "within the first minute: {row:?}");
+
+	age_endpoints(&service).await;
+	assert_eq!(
+		settled_rewinding(&service, "never").await,
+		vec![("rejected".to_owned(), Some("unregistered".to_owned()))]
+	);
+	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_string());
+}
+
+/// An address that has taken a push is known, however new: when the push
+/// service says it's gone, it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_web_address_that_has_worked_is_gone_at_once() {
+	let mock = Mock::new();
+	let service = new_address(&mock, 0).await;
+	let (status, _) = send(&service, "first", spec(), &[ALICE]).await;
+	assert_eq!(status, 200);
+	assert_eq!(
+		settled(&service, "first").await,
+		vec![("accepted".to_owned(), None)]
+	);
+
+	mock.scripted(|_, _| Scripted::Reply(410, Vec::new(), String::new()));
+	let (status, _) = send(&service, "second", spec(), &[ALICE]).await;
+	assert_eq!(status, 200);
+	assert_eq!(
+		settled(&service, "second").await,
+		vec![("rejected".to_owned(), Some("unregistered".to_owned()))]
+	);
+	assert_eq!(delivery_status(&service, "second").await[0]["attempts"], 1);
+	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_string());
 }
 
 // Payload limits, on the encoded bytes.
@@ -5409,6 +5519,7 @@ async fn generation_case(
 	if reactivate {
 		mock.scripted(|_, _| Scripted::Reply(410, Vec::new(), String::new()));
 		let invalidate = format!("invalidate-{suffix}");
+		age_endpoints(service).await;
 		assert_eq!(send(service, &invalidate, spec(), &[ALICE]).await.0, 200);
 		spawn_round(service, &invalidate, 0).await.unwrap();
 	}
