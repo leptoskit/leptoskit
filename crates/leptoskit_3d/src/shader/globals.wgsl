@@ -57,6 +57,11 @@ struct Globals {
 	// The haze that the clear air close by would have: its density times how far
 	// from the viewer it starts.
 	clear_air: f32,
+	// Where `air_colors` has the light of the haze that the scene's probes light. A
+	// haze of one is at `lit_air_layer`. A pixel's position times xy plus zw is where
+	// it is across and down. All zeroes if there are no probes.
+	lit_air_layer: f32,
+	lit_air: vec4<f32>,
 	probes: Probes,
 }
 

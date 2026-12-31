@@ -299,7 +299,7 @@ The rest is how the sky looks:
 - **`glow`** is the light the air adds around the sun. It is strongest beside the sun and has faded away 26° from it. Black, the default, leaves it out. A low sun needs it, or it looks stuck on to the sky.
 - **`visibility`** is how far you can see, in metres. Things fade into the sky behind them until 2% of their contrast is left there. A clear day has 20,000 or more, and a misty morning 1,000. `f32::INFINITY` turns the haze off.
 - **`haze_start`** is how far away the haze begins, in metres. 0, the default, is what real air does. Thick haze also washes out what stands right in front of you. Give it a start of 40 and a house across the yard keeps its warm shadows, while the trees behind it still fade. `visibility` counts from there: with a start of 40 and a visibility of 800, 2% is left at 840 metres.
-- **`haze_light`** is how much of the sky's light reaches the haze close by. In the open it is 1, the default. Under a low sun, that makes the air between nearby trees look like milk, because the trees should shade it: try 0.3 there. It changes nothing far away, where the haze always ends in the colour of the sky.
+- **`haze_light`** is how much of the sky's light reaches the haze close by. In the open it is 1, the default. Under a low sun, that makes the air between nearby trees look like milk, because the trees should shade it: try 0.3 there. It changes nothing far away, where the haze always ends in the colour of the sky. [Light probes](#keep-the-sky-from-under-a-roof) shade the haze by themselves, but only by the models they know. If the trees around your village aren't among them, keep the 0.3.
 - **`ground`** is the colour of the land around the scene. The sun and the sky light it, and it lights the underside of things. It is not drawn.
 
 The clouds keep their place, and they don't cast shadows. The sky has no stars or moon: at night, give the moon's light and direction in place of the sun's.
@@ -575,6 +575,7 @@ world.spawn((LightProbes3d(Arc::new(probes)),));
 
 - **One file serves every hour and all weather.** The probes know which way the sky is open, and not how bright it is. Move the sun, and the light under the roof follows within a second.
 - **People and things that move are lit by the probes around them.** Somebody who walks into a hut gets darker step by step.
+- **Haze is lit by them too.** Under a roof or in a dark room it stops glowing with the sky outside. This needs a graphics card that can compute, which leaves WebGL2 out: there the haze looks as it does without probes.
 - **What can move throws no shade of this kind, and no light.** Name those parts of the model in `moving`, such as a door or a canoe. Otherwise their shade stays behind when they leave.
 - **The probes only know the models you give them.** Water that the game draws by itself is not in there, so say how high it stands.
 
