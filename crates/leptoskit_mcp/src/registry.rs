@@ -203,7 +203,8 @@ pub struct DynamicTool {
 	pub title: Option<String>,
 	/// Tool description.
 	pub description: String,
-	/// JSON Schema for tool arguments.
+	/// JSON Schema for tool arguments. Arguments that do not fit it are
+	/// refused before the handler or a confirmation; see [`Self::new`].
 	pub input_schema: Value,
 	/// Optional JSON Schema for structured output.
 	pub output_schema: Option<Value>,
@@ -227,6 +228,14 @@ pub struct DynamicTool {
 
 impl DynamicTool {
 	/// Creates a new programmatic tool with a JSON Schema and async handler.
+	///
+	/// The handler only runs with arguments that fit the schema's types,
+	/// required and additional properties, `enum` and `const` values,
+	/// numeric ranges, and lengths of text and lists, also inside nested
+	/// objects, lists, and `#/$defs`. Otherwise the agent gets a tool error
+	/// that names the first problem, and can correct its call. Other
+	/// keywords, such as `pattern`, `format`, and `anyOf`, are for the
+	/// handler to check.
 	pub fn new<F, Fut>(
 		name: impl Into<String>,
 		description: impl Into<String>,
@@ -484,6 +493,9 @@ pub(crate) struct ResolvedTool {
 	pub task: bool,
 	pub deprecated: bool,
 	pub source: ToolSource,
+	/// Whether `input_schema` is checked before the tool runs. The other
+	/// tools decode their arguments into the types their schema comes from.
+	pub check_arguments: bool,
 	pub executor: ToolExecutor,
 }
 
@@ -776,6 +788,7 @@ fn build_rpc_tool(
 		task: overlay.is_some_and(|o| o.task),
 		deprecated: descriptor.deprecated || overlay.is_some_and(|o| o.deprecated),
 		source: ToolSource::Rpc,
+		check_arguments: false,
 		executor: ToolExecutor::Rpc {
 			rpc_name: descriptor.name.to_owned(),
 			shared: descriptor.agent.is_some(),
@@ -945,6 +958,7 @@ pub(crate) fn resolve_standalone_tool(
 		task: descriptor.task,
 		deprecated: descriptor.deprecated,
 		source: ToolSource::Standalone,
+		check_arguments: false,
 		executor: ToolExecutor::Handler(Arc::new(move |cx, args| handler(cx, args))),
 	}
 }
@@ -972,6 +986,7 @@ pub(crate) fn resolve_dynamic_tool(
 		task: tool.task,
 		deprecated: false,
 		source: ToolSource::Standalone,
+		check_arguments: true,
 		executor: ToolExecutor::Handler(tool.handler),
 	}
 }
