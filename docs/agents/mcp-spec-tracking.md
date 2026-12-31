@@ -54,6 +54,7 @@ Compare our wire types in `leptoskit_mcp` against these canonical files in `mode
 2. **Error codes:**
    - Standard JSON-RPC: `-32700` parse error, `-32600` invalid request, `-32601` method not found, `-32602` invalid params, `-32603` internal error.
    - MCP-specific: `-32002` resource not found (`data: { "uri": "..." }`), `-32020` header/body mismatch, `-32022` unsupported protocol version.
+   - Arguments a tool cannot use are a tool error (`isError: true`), not `-32602`, so the agent can read and correct them (SEP-1303). `-32602` stays for a malformed `tools/call` and an unknown tool.
 3. **OAuth 2.1 + in-band step-up challenges:**
    - Unauthenticated `/mcp` returns HTTP `401` with RFC 9728 `WWW-Authenticate: Bearer resource_metadata="https://<host>/.well-known/oauth-protected-resource<path>"`.
    - Insufficient scope on `tools/call` returns an in-band tool error (`isError: true`) with an actionable message and `_meta["mcp/www_authenticate"]` array containing RFC 9728 `Bearer error="insufficient_scope", scope="...", resource_metadata="..."`.

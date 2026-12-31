@@ -515,6 +515,8 @@ jobs:
           # workspace check above, other crates' features can fill in one that a
           # dependency of `lk` forgot to ask for.
           cargo check --locked --package leptoskit_cli --bins
+          # An MCP server without a database, which nothing in the workspace is.
+          cargo check --locked --package leptoskit_mcp --features server
           for pkg in gallery observatory_example postcard_example; do
             cargo check --locked --target wasm32-unknown-unknown \
               --package "$pkg" --lib --features web

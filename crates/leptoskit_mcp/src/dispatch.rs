@@ -8,6 +8,7 @@ use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 
+use crate::arguments;
 use crate::audit::AuditEvent;
 use crate::audit::AuditOutcome;
 use crate::auth::Caller;
@@ -385,6 +386,7 @@ impl Server {
 			.ok_or_else(|| McpError::invalid_params("tools/call requires string `name`"))?;
 		let arguments = params_obj
 			.get("arguments")
+			.filter(|arguments| !arguments.is_null())
 			.cloned()
 			.unwrap_or_else(|| Value::Object(Map::new()));
 
@@ -408,6 +410,14 @@ impl Server {
 			let val = serde_json::to_value(step_up).unwrap_or_else(|_| json!({}));
 
 			return Ok((val, AuditOutcome::Denied));
+		}
+
+		// Before a confirmation, so nobody is asked to approve a call that
+		// cannot run.
+		if tool.check_arguments
+			&& let Some(problem) = arguments::problem(&tool.input_schema, &arguments)
+		{
+			return Ok(invalid_arguments(&problem));
 		}
 
 		let verified = match ElicitationResponse::from_params(params)? {
@@ -492,6 +502,7 @@ impl Server {
 				cancelled_wire_value(message, is_stateless_v2026(version)),
 				AuditOutcome::Ok,
 			)),
+			Err(McpError::InvalidParams(problem)) => Ok(invalid_arguments(&problem)),
 			Err(error) => Err(error),
 		}
 	}
@@ -1141,6 +1152,18 @@ fn attach_related_task_meta(result: &mut CallToolResult, task_id: &str) {
 		"io.modelcontextprotocol/related-task".to_owned(),
 		json!({ "taskId": task_id }),
 	);
+}
+
+/// Arguments a tool cannot run with. They are a tool error, which agents read
+/// and correct their call from, rather than a JSON-RPC error, which clients
+/// keep from them (SEP-1303).
+fn invalid_arguments(problem: &str) -> (Value, AuditOutcome) {
+	let result = CallToolResult::error(format!("Invalid arguments: {problem}."));
+
+	(
+		serde_json::to_value(result).unwrap_or_else(|_| json!({})),
+		AuditOutcome::Rejected,
+	)
 }
 
 fn cancelled_wire_value(message: impl Into<String>, is_v2026: bool) -> Value {
