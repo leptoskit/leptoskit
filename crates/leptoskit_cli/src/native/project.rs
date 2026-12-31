@@ -221,19 +221,84 @@ const GENERATED_RES: &str = ".leptoskit/android/res";
 /// The generated resource file the Firebase SDK reads its settings from.
 const FIREBASE_VALUES_FILE: &str = "values/leptoskit_firebase.xml";
 
+/// The notifications plugin's receiver for a push that comes without
+/// Firebase. The plugin takes its place in the manifest as the app's choice
+/// of that route.
+const WEB_PUSH_RECEIVER: &str = "dev.leptoskit.plugins.notifications.WebPushReceiver";
+
+/// The broadcast Google Play services delivers a push with.
+const WEB_PUSH_EVENT: &str = "com.google.android.c2dm.intent.RECEIVE";
+
+/// What an app holds to be sent that broadcast.
+const WEB_PUSH_PERMISSION: &str = "com.google.android.c2dm.permission.RECEIVE";
+
+/// What the sender of that broadcast must hold. Only Google Play services
+/// does, so no other app on the phone can hand this one a push.
+const WEB_PUSH_SENDER_PERMISSION: &str = "com.google.android.c2dm.permission.SEND";
+
+/// Google Play services' package. Android hides it from an app that doesn't
+/// name it, and the plugin would then find no Play services to ask.
+const PLAY_SERVICES: &str = "com.google.android.gms";
+
+/// How a push reaches an Android app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AndroidPush<'a> {
+	/// `[native.android] push` is off.
+	Off,
+	/// Firebase, set up from `[native.android.firebase]`.
+	FirebaseSettings(&'a leptoskit_config::FirebaseConfig),
+	/// Firebase, set up from the app author's own `google-services.json`.
+	GoogleServicesFile,
+	/// Google Play services alone, with a Web Push address like the ones it
+	/// gives Chrome. The app belongs to no Firebase project.
+	WebPush,
+}
+
+impl<'a> AndroidPush<'a> {
+	/// The app's own Firebase settings decide. With none, the phone's Google
+	/// Play services give the app an address without Firebase.
+	fn of(root: &Path, config: &'a leptoskit_config::LeptoskitConfig) -> Self {
+		if !config.native.android.push {
+			return Self::Off;
+		}
+
+		if let Some(settings) = &config.native.android.firebase {
+			return Self::FirebaseSettings(settings);
+		}
+
+		if google_services_file(root).is_file() {
+			Self::GoogleServicesFile
+		} else {
+			Self::WebPush
+		}
+	}
+
+	/// Whether the build carries Google's Firebase library.
+	fn firebase(self) -> bool {
+		matches!(self, Self::FirebaseSettings(_) | Self::GoogleServicesFile)
+	}
+}
+
+/// Where an app keeps the settings file the Firebase console issues.
+fn google_services_file(root: &Path) -> std::path::PathBuf {
+	super::host_dir(root, Target::Android).join("app/google-services.json")
+}
+
 /// `[native.android] push` needs what generation cannot make up: the
-/// notifications plugin that enrolls the token, the app's Firebase settings,
-/// and an app-owned Gradle script that reads what generation writes for
-/// them. The settings come from `[native.android.firebase]`, or from the app
-/// author's own `google-services.json`, which is never generated or
-/// committed. All of it is checked before any write, so a refused
-/// configuration leaves the generated project exactly as it was.
+/// notifications plugin that enrolls the device and, for an app with a
+/// Firebase project, an app-owned Gradle script that reads what generation
+/// writes for its settings. Those come from `[native.android.firebase]`, or
+/// from the app author's own `google-services.json`, which is never
+/// generated or committed. All of it is checked before any write, so a
+/// refused configuration leaves the generated project exactly as it was.
 fn validate_android_push(
 	root: &Path,
 	config: &leptoskit_config::LeptoskitConfig,
 	registry: &Registry,
 ) -> Result<()> {
-	if !config.native.android.push {
+	let push = AndroidPush::of(root, config);
+
+	if push == AndroidPush::Off {
 		return Ok(());
 	}
 
@@ -242,26 +307,22 @@ fn validate_android_push(
 			.plugins
 			.iter()
 			.any(|plugin| plugin.name == "notifications"),
-		"native.android.push enrolls the device's FCM token through the notifications plugin; add \
+		"native.android.push enrolls the device through the notifications plugin; add \
 		 \"notifications\" to [native] plugins"
 	);
 
-	let configuration = super::host_dir(root, Target::Android).join("app/google-services.json");
-
-	if config.native.android.firebase.is_some() {
-		return validate_firebase_settings(root, &configuration);
+	match push {
+		AndroidPush::Off | AndroidPush::WebPush => Ok(()),
+		AndroidPush::FirebaseSettings(_) => {
+			validate_firebase_settings(root, &google_services_file(root))
+		}
+		AndroidPush::GoogleServicesFile => validate_google_services_file(root),
 	}
+}
 
-	anyhow::ensure!(
-		configuration.is_file(),
-		"native.android.push needs the app's Firebase settings. Add them to leptoskit.toml, as \
-		 the Firebase console shows them for this app's package id:\n\n    \
-		 [native.android.firebase]\n    project-id = \"…\"\n    app-id = \"…\"\n    api-key = \
-		 \"…\"\n\nOr put the google-services.json it issues at {}, which leptoskit never \
-		 generates or commits.",
-		configuration.display()
-	);
-
+/// A `google-services.json` reaches the app through Google's Gradle plugin,
+/// so the app's script must apply the plugins generation lists.
+fn validate_google_services_file(root: &Path) -> Result<()> {
 	let script_path = super::host_dir(root, Target::Android).join("app/build.gradle.kts");
 	let script = std::fs::read_to_string(&script_path)
 		.with_context(|| format!("read the app's Gradle script {}", script_path.display()))?;
@@ -447,22 +508,16 @@ fn android_host_for(
 	quest: Option<&leptoskit_config::QuestConfig>,
 	wearos: Option<&leptoskit_config::WearosConfig>,
 ) -> Result<()> {
-	let push = config.native.android.push;
+	let push = AndroidPush::of(root, config);
 	let dir = android_output_dir(root, target);
 	write(&dir.join("version.properties"), &android_version(config))?;
 	write(
 		&dir.join("plugin-dependencies.txt"),
-		&android_dependencies(registry, push),
+		&android_dependencies(registry, push.firebase()),
 	)?;
 	write(&dir.join("abi.txt"), abi)?;
-	let firebase = config
-		.native
-		.android
-		.firebase
-		.as_ref()
-		.filter(|_firebase| push);
-	push_plugins_file(&dir, push && firebase.is_none())?;
-	write_keep_rules(registry, &dir, push)?;
+	push_plugins_file(&dir, push == AndroidPush::GoogleServicesFile)?;
+	write_keep_rules(registry, &dir, push.firebase())?;
 	let sources = dir.join("sources");
 	prepare_android_sources(registry, &sources)?;
 	let mut kotlin = String::from(
@@ -474,7 +529,7 @@ fn android_host_for(
 
 	android_registrant(registry, target, &sources, &mut kotlin)?;
 
-	if push {
+	if push.firebase() {
 		write(
 			&sources.join(MESSAGING_SERVICE_FILE),
 			&messaging_service_kotlin(),
@@ -511,12 +566,17 @@ fn android_host_for(
 		);
 	}
 
+	if push == AndroidPush::WebPush {
+		permissions.insert(WEB_PUSH_PERMISSION);
+		query_packages.insert(PLAY_SERVICES);
+	}
+
 	let mut manifest =
 		super::manifest::merge(&manifest, &permissions, &query_actions, &query_intents)?;
 	manifest = super::manifest::components::merge(&manifest, &query_packages, &activities)?;
 	let mut services = android_services(registry);
 
-	if push {
+	if push.firebase() {
 		// The messaging service is unexported: only Google Play services'
 		// own delivery talks to it. It is not a foreground service, so it
 		// names no foregroundServiceType.
@@ -529,6 +589,18 @@ fn android_host_for(
 	}
 
 	let mut receivers = android_receivers(registry);
+
+	if push == AndroidPush::WebPush {
+		receivers.push(super::manifest::services::ReceiverComponent {
+			name: WEB_PUSH_RECEIVER.to_owned(),
+			exported: true,
+			permission: Some(WEB_PUSH_SENDER_PERMISSION),
+			label: None,
+			actions: vec![WEB_PUSH_EVENT.to_owned()],
+			meta_data: Vec::new(),
+		});
+	}
+
 	// A watch and a headset have no home screen to put a widget on.
 	let widgets = target == Target::Android && super::widgets::android::configured(config);
 
@@ -555,7 +627,7 @@ fn android_host_for(
 		}
 	}
 
-	if let Some(firebase) = firebase {
+	if let AndroidPush::FirebaseSettings(firebase) = push {
 		write(&res.join(FIREBASE_VALUES_FILE), &firebase_values(firebase)?)?;
 	}
 
@@ -607,30 +679,51 @@ fn android_host_for(
 
 	manifest = android_file_providers(registry, &res, &manifest)?;
 
-	if push {
-		// The generated resources are final here, so the manifest names the
-		// notification icon only when the build will find it: generation
-		// wrote the drawable, and the app's script adds the generated
-		// resources to the build.
-		let icon =
-			res.join(format!("drawable-mdpi/{NOTIFICATION_ICON}.png"))
-				.is_file() && android_res_warning(root).is_none();
-
-		if !icon {
-			crate::ui::warning(
-				"warning: native.android.push is on and the app has no notification icon, so a \
-				 push shows the launcher icon's outline, which Android draws as a plain white \
-				 shape. Set `notification` under [app.icons] to a white-on-transparent image.",
-			);
-		}
-
-		manifest = super::manifest::with_meta_data(&manifest, &push_meta_data(icon))?;
+	if push != AndroidPush::Off {
+		manifest = android_push_look(root, &res, push, &manifest)?;
 	}
 
 	let manifest = apply_android_host_overrides(root, target, config, manifest, quest, wearos)?;
 
 	write(&dir.join("AndroidManifest.xml"), &manifest)?;
 	write_android_cmake(root, target, registry, &[])
+}
+
+/// Names the default channel and the small icon a push is shown with, and
+/// says what a person building the app should know about its pushes.
+fn android_push_look(
+	root: &Path,
+	res: &Path,
+	push: AndroidPush<'_>,
+	manifest: &str,
+) -> Result<String> {
+	if push == AndroidPush::WebPush {
+		// Said each time, because a `google-services.json` that didn't reach
+		// this machine leaves the same configuration behind.
+		crate::ui::tagged_error(
+			"push",
+			"the app has no Firebase settings, so its pushes come through Google Play services",
+		);
+	}
+
+	// The generated resources are final here, so the manifest names the
+	// notification icon only when the build will find it: generation wrote
+	// the drawable, and the app's script adds the generated resources to the
+	// build.
+	let icon = res
+		.join(format!("drawable-mdpi/{NOTIFICATION_ICON}.png"))
+		.is_file()
+		&& android_res_warning(root).is_none();
+
+	if !icon {
+		crate::ui::warning(
+			"warning: native.android.push is on and the app has no notification icon, so a push \
+			 shows the launcher icon's outline, which Android draws as a plain white shape. Set \
+			 `notification` under [app.icons] to a white-on-transparent image.",
+		);
+	}
+
+	super::manifest::with_meta_data(manifest, &push_meta_data(icon))
 }
 
 fn apply_android_host_overrides(
@@ -823,7 +916,7 @@ fn android_file_providers(registry: &Registry, res: &Path, manifest: &str) -> Re
 	super::manifest::with_file_providers(manifest, &providers)
 }
 
-fn android_dependencies(registry: &Registry, push: bool) -> String {
+fn android_dependencies(registry: &Registry, firebase: bool) -> String {
 	let mut dependencies: std::collections::BTreeSet<&str> = registry
 		.plugins
 		.iter()
@@ -833,8 +926,8 @@ fn android_dependencies(registry: &Registry, push: bool) -> String {
 
 	// The messaging SDK rides the same data file as every plugin's own
 	// dependencies: the app's Gradle script reads it as one `implementation`
-	// line each, and push off simply leaves it out.
-	if push {
+	// line each, and an app without Firebase simply leaves it out.
+	if firebase {
 		dependencies.insert(FCM_MESSAGING_DEPENDENCY);
 	}
 
@@ -848,8 +941,10 @@ fn android_dependencies(registry: &Registry, push: bool) -> String {
 	output
 }
 
-/// The `<meta-data>` a push-enabled app's manifest carries for Firebase: the
-/// default channel always, and the small icon when the app generated one.
+/// The `<meta-data>` a push-enabled app's manifest carries: the default
+/// channel always, and the small icon when the app generated one. Firebase
+/// chose the names, and the notifications plugin reads the same two for a
+/// push that comes without it.
 /// Naming a drawable that doesn't exist would stop the build, and without
 /// either entry Firebase posts through its own "Miscellaneous" channel with
 /// the launcher icon.
@@ -872,13 +967,13 @@ fn push_meta_data(icon: bool) -> Vec<super::manifest::MetaData<'static>> {
 }
 
 /// Writes the R8 keep rules the app's release build reads: the bridge's own,
-/// and, while push is on, the Firebase names the notifications plugin looks
-/// up by reflection. With push off the file is the bridge's, byte for byte.
-fn write_keep_rules(registry: &Registry, dir: &Path, push: bool) -> Result<()> {
+/// and, for an app with Firebase, the names the notifications plugin looks up
+/// by reflection. Otherwise the file is the bridge's, byte for byte.
+fn write_keep_rules(registry: &Registry, dir: &Path, firebase: bool) -> Result<()> {
 	let source = registry.bridge.join("android/proguard-rules.pro");
 	let destination = dir.join("proguard-rules.pro");
 
-	if !push {
+	if !firebase {
 		return copy(&source, &destination);
 	}
 
@@ -982,6 +1077,7 @@ fn android_receivers(registry: &Registry) -> Vec<super::manifest::services::Rece
 		.map(|receiver| super::manifest::services::ReceiverComponent {
 			name: receiver.name.clone(),
 			exported: receiver.exported,
+			permission: None,
 			label: None,
 			actions: receiver.actions.clone(),
 			meta_data: Vec::new(),

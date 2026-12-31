@@ -330,7 +330,7 @@
 			"additionalProperties": false
 		},
 		"AndroidConfig": {
-			"description": "What opts the Android app into push. Leave it unset for apps that only\npost local notifications; they generate exactly as before, with no\nFirebase dependency, no messaging service, and no Google services plugin.",
+			"description": "What opts the Android app into push. Leave it unset for apps that only\npost local notifications; they generate exactly as before, with nothing\nfor push in them.",
 			"type": "object",
 			"properties": {
 				"firebase": {
@@ -345,7 +345,7 @@
 					]
 				},
 				"push": {
-					"description": "Opts the Android app into push enrollment: generation adds the\n`firebase-messaging` dependency, applies Google's services Gradle\nplugin, and declares the messaging service that forwards FCM\nregistration tokens to the notifications plugin, whose `native`\nmodule enrolls them. Requires the `notifications` plugin in\n`[native] plugins`, and the app's Firebase settings: either\n`[native.android.firebase]`, or the app author's\n`google-services.json` in `hosts/android/app/`, an app-owned file\nleptoskit never generates. Leave it unset for apps that only post\nlocal notifications.",
+					"description": "Opts the Android app into push enrollment, which the notifications\nplugin's `native` module does. Requires the `notifications` plugin in\n`[native] plugins`.\n\nAn app with Firebase settings takes its pushes through Firebase:\neither `[native.android.firebase]`, or the app author's\n`google-services.json` in `hosts/android/app/`, an app-owned file\nleptoskit never generates. Generation adds Google's\n`firebase-messaging` library and the messaging service that forwards\nits registration tokens to the plugin.\n\nAn app with neither needs no Firebase project: Google Play services\ngives it a Web Push address, as it does Chrome, and generation\ndeclares the receiver its pushes arrive at.\n\nLeave it unset for apps that only post local notifications.",
 					"type": "boolean"
 				}
 			},

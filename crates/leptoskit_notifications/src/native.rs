@@ -1,8 +1,8 @@
 //! The native half of push enrollment: the device token the OS issues — an
-//! APNs device token on iOS and macOS, an FCM registration token on Android —
-//! acquired through the notifications plugin and enrolled under the
-//! signed-in person. It is the native counterpart of [`crate::browser`], with
-//! the same shape and the same boundaries.
+//! APNs device token on iOS and macOS, an FCM registration token or a Web Push
+//! address on Android — acquired through the notifications plugin and enrolled
+//! under the signed-in person. It is the native counterpart of
+//! [`crate::browser`], with the same shape and the same boundaries.
 //!
 //! What the module does and does not touch: the token comes from the
 //! generated app delegate via the plugin's broker — never from storage this
@@ -34,10 +34,11 @@
 //! 3. Still in the gesture, call [`enroll`]: it asks the OS to register, waits
 //!    a bounded time for the answer, and registers the token as the person's
 //!    typed [`crate::push::PushCredential`] — `Apns` from an iOS or macOS host,
-//!    `Fcm` from an Android one. The platform is a transport choice and nothing
-//!    more: the token kind the host answers names the provider kind, and the
-//!    workflow around it is identical. The answer is an opaque [`Enrollment`]
-//!    id: keep it, with the opt-in, beside the person's session.
+//!    `Fcm` from an Android one with a Firebase project, `WebPush` from one
+//!    without. The platform is a transport choice and nothing more: the token
+//!    kind the host answers names the provider kind, and the workflow around it
+//!    is identical. The answer is an opaque [`Enrollment`] id: keep it, with
+//!    the opt-in, beside the person's session.
 //! 4. On **launch**, once the person is signed in, call [`reconcile`] with that
 //!    saved enrollment — and only with one: it is the record that this person
 //!    opted in on this device, and without it nothing registers, so a disabled
@@ -263,9 +264,10 @@ pub enum EnrollError {
 	Register(String),
 	/// The OS refused registration; the reason is one of the plugin
 	/// contract's stable codes — most often `aps-environment` for a missing
-	/// or mismatched Apple entitlement, or `firebase-not-configured` when an
-	/// Android app generates without `[native.android] push` or its
-	/// Firebase settings. Nothing was registered with the service.
+	/// or mismatched Apple entitlement, `firebase-not-configured` when an
+	/// Android app generates without `[native.android] push`, or
+	/// `play-services-missing` on an Android phone that can't get pushes at
+	/// all. Nothing was registered with the service.
 	#[error("the OS refused registration: {0}")]
 	Failed(String),
 	/// The OS answered nothing within the host's registration bound. Any
@@ -335,7 +337,8 @@ pub fn disable_key(endpoint: uuid::Uuid) -> String {
 /// as the person's credential, `None` when the OS holds no answer yet, or
 /// the OS's own refusal. The platform is a transport choice the host's own
 /// answer names — an APNs hex token means an iOS or macOS host, an FCM
-/// printable token means Android — and this module never second-guesses it.
+/// printable token or a Web Push address means Android — and this module
+/// never second-guesses it.
 /// The token's shape was validated at the plugin boundary; its bytes are
 /// forwarded verbatim, never re-derived or stored.
 #[allow(
@@ -420,8 +423,9 @@ pub enum Retirement {
 /// Enrolls this device for the signed-in person, from an explicit user
 /// gesture: permission is the app's own prior call, so this asks the OS to
 /// register, waits the host's bounded time for the answer, and registers
-/// the token — APNs on an iOS or macOS host, FCM on an Android one — with
-/// the device's [details](device_details). Two racing calls converge on one
+/// the token — APNs on an iOS or macOS host, FCM on an Android one, or a Web
+/// Push address on an Android one with no Firebase project — with the
+/// device's [details](device_details). Two racing calls converge on one
 /// endpoint: the service answers the same id for the same destination.
 ///
 /// # Errors
@@ -443,11 +447,7 @@ pub async fn enroll() -> Result<Enrollment, EnrollError> {
 
 	#[cfg(target_arch = "wasm32")]
 	{
-		let snapshot =
-			plugin_snapshot(leptoskit_plugin_notifications::guest::Notifications::register_remote)
-				.await?;
-
-		match decide(&snapshot)? {
+		match decide(&registration(None).await?)? {
 			Some(credential) => register(&credential, &device_details().await, None)
 				.await
 				.map_err(|cause| EnrollError::Enroll(None, cause)),
@@ -481,6 +481,10 @@ pub async fn enroll() -> Result<Enrollment, EnrollError> {
 ///   new time zone — keeps the same endpoint id and sends the new details in
 ///   one idempotent call: [`Outcome::Kept`], with the new details remembered.
 ///   The service rotates nothing for it.
+/// - An Android phone that gets its pushes without Firebase keeps answering the
+///   same address after Google has dropped it. When the service says this
+///   enrollment's address died, the phone is asked for a new one, which is a
+///   rotation like the next.
 /// - A rotated token is a new destination. The module verifies the previous
 ///   handle is still this person's — cleanup runs only for the authenticated
 ///   owner, and the check is one read by id, right however many endpoints the
@@ -524,9 +528,13 @@ pub async fn reconcile(previous: Option<&Enrollment>) -> Result<Outcome, EnrollE
 			return Ok(Outcome::Off);
 		};
 
-		let snapshot =
-			plugin_snapshot(leptoskit_plugin_notifications::guest::Notifications::register_remote)
-				.await?;
+		let snapshot = match registration(Some(previous)).await {
+			// The service couldn't be asked for its key. That changes
+			// nothing: the next launch asks again.
+			Err(EnrollError::Enroll(Some(kept), _)) => return Ok(Outcome::Kept(kept)),
+			answer => answer?,
+		};
+
 		let credential = decide(&snapshot)?.ok_or(EnrollError::Unconfirmed)?;
 		let details = device_details().await;
 
@@ -759,6 +767,72 @@ where
 	read(notifications)
 		.await
 		.map_err(|error| EnrollError::Register(error.to_string()))
+}
+
+/// Asks the OS to register this device. An Android app with no Firebase
+/// project answers that it needs the server's key, because Google Play
+/// services gives out an address that only that server can send to: the
+/// service is asked for its key, and the phone again with it.
+///
+/// `previous` is the enrollment that stands while this asks. When the service
+/// has learned that its address died, the phone makes a new one.
+///
+/// # Errors
+///
+/// [`EnrollError::Enroll`], carrying `previous`, when the service couldn't
+/// be asked or has no Web Push set up; otherwise as [`plugin_snapshot`].
+#[cfg(target_arch = "wasm32")]
+async fn registration(
+	previous: Option<&Enrollment>,
+) -> Result<leptoskit_plugin_notifications::RemoteRegistration, EnrollError> {
+	use leptoskit_plugin_notifications::RemoteState;
+	use leptoskit_plugin_notifications::WebRegistration;
+	use leptoskit_plugin_notifications::guest::Notifications;
+	use leptoskit_plugin_notifications::remote_failure::WEB_KEY_NEEDED;
+
+	let snapshot = plugin_snapshot(Notifications::register_remote).await?;
+
+	if !matches!(snapshot.state(), RemoteState::Failed(code) if code == WEB_KEY_NEEDED) {
+		return Ok(snapshot);
+	}
+
+	let unasked = |cause| EnrollError::Enroll(previous.copied(), cause);
+	let key = leptoskit_rpc::client::call(crate::push::WebPushKey {})
+		.await
+		.map_err(unasked)?
+		.ok_or_else(|| {
+			unasked(leptoskit_rpc::FnError::Other(
+				"the server has no Web Push set up".to_owned(),
+			))
+		})?;
+
+	let died = match previous {
+		Some(previous) => address_died(previous).await,
+		None => false,
+	};
+
+	let request = WebRegistration::new(key, died)
+		.map_err(|error| EnrollError::Register(error.to_string()))?;
+
+	plugin_snapshot(async move |notifications: Notifications| {
+		notifications.register_web_push(&request).await
+	})
+	.await
+}
+
+/// Whether the service has learned that `enrollment`'s address no longer
+/// exists. An unanswered read, or a service too old for it, says no: the
+/// address stays, and the next launch asks again.
+#[cfg(target_arch = "wasm32")]
+async fn address_died(enrollment: &Enrollment) -> bool {
+	let request = crate::push::PushEndpointSummary {
+		endpoint: enrollment.endpoint,
+	};
+
+	matches!(
+		leptoskit_rpc::client::call(request).await,
+		Ok(Some(endpoint)) if endpoint.invalidated_at.is_some()
+	)
 }
 
 /// Disables this person's service enrollment while still authenticated.

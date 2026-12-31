@@ -13,7 +13,8 @@
 //! With `--push` it builds the push-enabled companion instead: the scaffold
 //! with only the notifications plugin, `[native.android] push` on, fake
 //! `[native.android.firebase]` settings, and `NotificationsPushTest` as its one
-//! test.
+//! test. With `--push-without-firebase` that companion has no Firebase
+//! settings, and `NotificationsWithoutFirebaseTest`.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -187,6 +188,12 @@ const ANDROID_TESTS: &[&str] = &[
 /// cannot run in the suite app: that app is push-off, as
 /// `NotificationsPluginTest` requires.
 const PUSH_TEST: &str = "leptoskit_plugin_notifications/tests/android/NotificationsPushTest.kt";
+
+/// The only instrumentation test of the app that has push on and no Firebase
+/// settings: what its manifest declares, and what the plugin's own
+/// registration answers in it.
+const NO_FIREBASE_TEST: &str =
+	"leptoskit_plugin_notifications/tests/android/NotificationsWithoutFirebaseTest.kt";
 
 /// The Firebase app the push build's `[native.android.firebase]` names.
 /// Nothing about it is real: generation only writes the values into
@@ -542,6 +549,10 @@ struct Args {
 	/// the push test.
 	#[arg(long)]
 	push: bool,
+	/// Builds that companion without a Firebase configuration, as an app is
+	/// that turns `[native.android] push` on and does nothing else.
+	#[arg(long, conflicts_with = "push")]
+	push_without_firebase: bool,
 }
 
 fn main() -> Result<()> {
@@ -552,10 +563,12 @@ fn main() -> Result<()> {
 		.canonicalize()
 		.context("locate SDK checkout")?;
 	let destination = std::path::absolute(&args.destination)?;
-	// Its own name, and so its own package id, so the two apps never replace
-	// each other on the emulator they share.
+	// Its own name, and so its own package id, so the apps never replace each
+	// other on the emulator they share.
 	let name = if args.push {
 		"native_push_suite"
+	} else if args.push_without_firebase {
+		"native_web_push_suite"
 	} else {
 		"native_plugin_suite"
 	};
@@ -567,7 +580,9 @@ fn main() -> Result<()> {
 		.arg(&sdk))?;
 
 	if args.push {
-		configure_push(&destination, &sdk)?;
+		configure_push(&destination, &sdk, Some(fake_firebase()), PUSH_TEST)?;
+	} else if args.push_without_firebase {
+		configure_push(&destination, &sdk, None, NO_FIREBASE_TEST)?;
 	} else {
 		configure(&destination, &sdk)?;
 	}
@@ -729,12 +744,26 @@ fn configure(destination: &Path, sdk: &Path) -> Result<()> {
 	Ok(())
 }
 
+/// The `[native.android.firebase]` settings of the push build.
+fn fake_firebase() -> toml::Table {
+	toml::Table::from_iter([
+		("project-id".into(), FAKE_FIREBASE_PROJECT.into()),
+		("app-id".into(), FAKE_FIREBASE_APP_ID.into()),
+		("api-key".into(), FAKE_FIREBASE_API_KEY.into()),
+	])
+}
+
 /// The push-enabled companion: the scaffold as generated, plus the
-/// notifications plugin, `[native.android] push`, the fake Firebase
-/// settings push requires, and the push test as the app's only
-/// instrumentation test. Nothing else from the suite: its tests expect push
-/// off, and one plugin keeps this second app's build small.
-fn configure_push(destination: &Path, sdk: &Path) -> Result<()> {
+/// notifications plugin, `[native.android] push`, the `firebase` settings if
+/// it has any, and `test` as the app's only instrumentation test. Nothing
+/// else from the suite: its tests expect push off, and one plugin keeps this
+/// second app's build small.
+fn configure_push(
+	destination: &Path,
+	sdk: &Path,
+	firebase: Option<toml::Table>,
+	test: &str,
+) -> Result<()> {
 	edit_toml(&destination.join("android/Cargo.toml"), |manifest| {
 		add_dependency(manifest, sdk, "leptoskit_plugin_notifications", Side::Host)
 	})?;
@@ -754,13 +783,12 @@ fn configure_push(destination: &Path, sdk: &Path) -> Result<()> {
 			.or_insert_with(|| toml::Value::Table(toml::Table::new()))
 			.as_table_mut()
 			.context("native.android must be a table")?;
-		let firebase = toml::Table::from_iter([
-			("project-id".into(), FAKE_FIREBASE_PROJECT.into()),
-			("app-id".into(), FAKE_FIREBASE_APP_ID.into()),
-			("api-key".into(), FAKE_FIREBASE_API_KEY.into()),
-		]);
 		android.insert("push".into(), true.into());
-		android.insert("firebase".into(), firebase.into());
+
+		if let Some(firebase) = firebase {
+			android.insert("firebase".into(), firebase.into());
+		}
+
 		Ok(())
 	})?;
 
@@ -768,7 +796,7 @@ fn configure_push(destination: &Path, sdk: &Path) -> Result<()> {
 	// The scaffold's own app test runs in CI's universal app already.
 	std::fs::remove_file(tests.join("NativeAppTest.kt"))
 		.context("remove the scaffold's NativeAppTest.kt")?;
-	let source = sdk.join("crates").join(PUSH_TEST);
+	let source = sdk.join("crates").join(test);
 	let name = source.file_name().context("test source lacks a filename")?;
 	std::fs::copy(&source, tests.join(name))
 		.with_context(|| format!("copy Android test {}", source.display()))?;

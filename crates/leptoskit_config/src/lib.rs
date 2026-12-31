@@ -2220,22 +2220,28 @@ impl IosConfig {
 }
 
 /// What opts the Android app into push. Leave it unset for apps that only
-/// post local notifications; they generate exactly as before, with no
-/// Firebase dependency, no messaging service, and no Google services plugin.
+/// post local notifications; they generate exactly as before, with nothing
+/// for push in them.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default, rename_all = "kebab-case")]
 pub struct AndroidConfig {
-	/// Opts the Android app into push enrollment: generation adds the
-	/// `firebase-messaging` dependency, applies Google's services Gradle
-	/// plugin, and declares the messaging service that forwards FCM
-	/// registration tokens to the notifications plugin, whose `native`
-	/// module enrolls them. Requires the `notifications` plugin in
-	/// `[native] plugins`, and the app's Firebase settings: either
-	/// `[native.android.firebase]`, or the app author's
+	/// Opts the Android app into push enrollment, which the notifications
+	/// plugin's `native` module does. Requires the `notifications` plugin in
+	/// `[native] plugins`.
+	///
+	/// An app with Firebase settings takes its pushes through Firebase:
+	/// either `[native.android.firebase]`, or the app author's
 	/// `google-services.json` in `hosts/android/app/`, an app-owned file
-	/// leptoskit never generates. Leave it unset for apps that only post
-	/// local notifications.
+	/// leptoskit never generates. Generation adds Google's
+	/// `firebase-messaging` library and the messaging service that forwards
+	/// its registration tokens to the plugin.
+	///
+	/// An app with neither needs no Firebase project: Google Play services
+	/// gives it a Web Push address, as it does Chrome, and generation
+	/// declares the receiver its pushes arrive at.
+	///
+	/// Leave it unset for apps that only post local notifications.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub push: bool,
 	/// The Firebase app a push-enabled Android build starts with, in place
