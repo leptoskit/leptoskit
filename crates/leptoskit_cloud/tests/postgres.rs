@@ -723,6 +723,20 @@ mod notifications {
 	}
 
 	#[tokio::test]
+	async fn a_tenants_web_push_key_is_made_once() {
+		if let Some((_postgres, app)) = app().await {
+			notifications::a_tenants_web_push_key_is_made_once(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_tenants_own_web_push_key_is_the_only_one() {
+		if let Some((_postgres, app)) = app().await {
+			notifications::a_tenants_own_web_push_key_is_the_only_one(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn a_hub_serves_only_its_own_cluster() {
 		if let Some((_postgres, app)) = app().await {
 			notifications::a_hub_serves_only_its_own_cluster(&app).await;

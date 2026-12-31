@@ -682,7 +682,15 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 			providers
 				.iter()
 				.filter_map(Value::as_str)
-				.map(super::printable)
+				.map(|provider| {
+					let name = super::printable(provider);
+
+					if provider == "web_push" && summary["managed_web_push"] == true {
+						format!("{name} (with the key LeptosKit Cloud made)")
+					} else {
+						name
+					}
+				})
 				.collect::<Vec<_>>()
 		})
 		.unwrap_or_default();
@@ -695,6 +703,18 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 	let mut lines = vec![
 		format!("Notifications: {state}"),
 		format!("Push providers: {providers}"),
+	];
+
+	for problem in summary["problems"].as_array().into_iter().flatten() {
+		let part = |field: &str| super::printable(problem[field].as_str().unwrap_or_default());
+		lines.push(format!(
+			"  {} is off: {}. The inbox and the other providers work.",
+			part("provider"),
+			part("reason").trim_end_matches('.')
+		));
+	}
+
+	lines.extend([
 		format!(
 			"Pushes this month (whole project): {}",
 			summary["project_pushes_this_month"]
@@ -702,7 +722,7 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 				.unwrap_or_default()
 		),
 		format!("Database: {}", text("database")),
-	];
+	]);
 
 	if let Some(reported) = summary["reported_at"].as_str() {
 		lines.push(format!("Last report: {}", super::deploy::when(reported)));

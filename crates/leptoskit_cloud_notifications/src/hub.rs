@@ -22,12 +22,16 @@ use leptoskit_axum::axum::response::Response;
 use leptoskit_cloud::notifications::HubState;
 use leptoskit_cloud::notifications::KnownTenant;
 use leptoskit_cloud::notifications::MAX_KNOWN_TENANTS;
+use leptoskit_cloud::notifications::MAX_REASON_LEN;
 use leptoskit_cloud::notifications::MAX_REPORTS;
 use leptoskit_cloud::notifications::NotificationsReported;
+use leptoskit_cloud::notifications::ProviderProblem;
 use leptoskit_cloud::notifications::TenantChanges;
 use leptoskit_cloud::notifications::TenantConfig;
 use leptoskit_cloud::notifications::TenantReport;
 use leptoskit_cloud::notifications::UsageReport;
+use leptoskit_cloud::notifications::WEB_PUSH_KEYS;
+use leptoskit_cloud::notifications::has_own_web_push_key;
 use leptoskit_db::Db;
 use leptoskit_db::PoolOptions;
 use leptoskit_notifications::SERVICE;
@@ -61,6 +65,9 @@ const OPEN_WITHIN: Duration = Duration::from_mins(2);
 
 /// What stands in a reason for a tenant's secret.
 const REDACTED: &str = "[redacted]";
+
+/// The setting a tenant names its contact for push vendors in.
+const VAPID_SUBJECT: &str = "LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT";
 
 /// Shard assignment (`index` in `0..count`) for running multiple independent
 /// `leptoskit-cloud-notifications` replicas over one cluster's tenants.
@@ -232,6 +239,8 @@ struct Served {
 	/// Stops the tenant's pushes while its plan's allowance is used: the
 	/// switch its routes and job workers share.
 	paused: service::push::Paused,
+	/// The push providers it is served without, and why.
+	problems: Vec<ProviderProblem>,
 }
 
 /// A tenant that stops being served, or is served anew, stops its jobs and
@@ -310,6 +319,8 @@ pub struct Round {
 	pub opened: Vec<Uuid>,
 	/// Tenants that couldn't be, and why.
 	pub failed: Vec<(Uuid, String)>,
+	/// Tenants opened without some push providers, and why.
+	pub problems: Vec<(Uuid, Vec<ProviderProblem>)>,
 	/// Tenants dropped.
 	pub removed: Vec<Uuid>,
 	/// Pushes counted, by tenant.
@@ -453,7 +464,13 @@ impl Hub {
 				let tenant = config.tenant;
 
 				match self.serve(config, paused.contains(&tenant)).await {
-					Ok(()) => round.opened.push(tenant),
+					Ok(problems) => {
+						round.opened.push(tenant);
+
+						if !problems.is_empty() {
+							round.problems.push((tenant, problems));
+						}
+					}
 					Err(reason) => round.failed.push((tenant, reason)),
 				}
 			}
@@ -479,8 +496,12 @@ impl Hub {
 
 	/// Opens `config`'s tenant, and serves it in place of what it served
 	/// for that tenant before; or, when it can't, stops serving it and
-	/// remembers why.
-	async fn serve(&self, config: TenantConfig, paused: bool) -> Result<(), String> {
+	/// remembers why. Returns the push providers it is served without.
+	async fn serve(
+		&self,
+		config: TenantConfig,
+		paused: bool,
+	) -> Result<Vec<ProviderProblem>, String> {
 		let tenant = config.tenant;
 		let version = config.version;
 		let secrets = secrets_of(&config);
@@ -517,6 +538,13 @@ impl Hub {
 				tenants.failed.remove(&tenant);
 
 				let mut served = served;
+
+				for problem in &mut served.problems {
+					problem.reason = redacted(&problem.reason, &secrets);
+				}
+
+				let problems = served.problems.clone();
+
 				// The control plane's cursor is what it held when it answered;
 				// one it moved to since is at least as far.
 				if served.cursor.is_none() {
@@ -539,7 +567,7 @@ impl Hub {
 				// Dropped outside the lock: it stops its jobs and closes its
 				// sockets, which the new version's routes now take.
 				drop(previous);
-				Ok(())
+				Ok(problems)
 			}
 			Err(reason) => {
 				let reason = redacted(&reason, &secrets);
@@ -563,13 +591,17 @@ impl Hub {
 	async fn report(&self, plane: &dyn Plane, now: leptoskit_db::Timestamp, round: &mut Round) {
 		let (states, counting) = {
 			let tenants = self.tenants();
-			let states: Vec<TenantReport> = self
-				.serving_locked(&tenants)
-				.into_iter()
-				.map(|(tenant, version)| TenantReport {
-					tenant,
-					version,
-					state: HubState::Serving,
+			let states: Vec<TenantReport> = tenants
+				.served
+				.iter()
+				.map(|(tenant, served)| {
+					let served = served.lock().unwrap_or_else(PoisonError::into_inner);
+					TenantReport {
+						tenant: *tenant,
+						version: served.version,
+						state: HubState::Serving,
+						problems: served.problems.clone(),
+					}
 				})
 				.chain(tenants.failed.iter().map(|(tenant, failed)| TenantReport {
 					tenant: *tenant,
@@ -577,6 +609,7 @@ impl Hub {
 					state: HubState::Failed {
 						reason: failed.reason.clone(),
 					},
+					problems: Vec::new(),
 				}))
 				.collect();
 			let counting: Vec<(Uuid, Arc<Mutex<Served>>)> = tenants
@@ -769,7 +802,8 @@ fn host_of(request: &Request) -> Option<String> {
 }
 
 /// What a tenant was given that its reasons must never show: its token, its
-/// database's address and password, and the values of its settings.
+/// database's address and password, its web push key, and the values of its
+/// settings.
 fn secrets_of(config: &TenantConfig) -> Vec<String> {
 	let address = &config.secrets.database_url;
 	let password = password_of(address);
@@ -781,6 +815,13 @@ fn secrets_of(config: &TenantConfig) -> Vec<String> {
 		.chain(next.map(|next| next.token.clone()))
 		.chain(next.map(|next| next.database_url.clone()))
 		.chain(next_password)
+		.chain(
+			config
+				.secrets
+				.web_push
+				.as_ref()
+				.map(|web_push| web_push.private_key.clone()),
+		)
 		.chain(config.secrets.settings.values().cloned())
 		// Shorter values are words a reason may use on its own account.
 		.filter(|secret| secret.len() >= 4)
@@ -812,11 +853,58 @@ fn addresses(config: &TenantConfig) -> impl Iterator<Item = &str> {
 	)
 }
 
-/// `reason` with each of `secrets` it holds replaced by [`REDACTED`].
+/// `reason` with each of `secrets` it holds replaced by [`REDACTED`], no
+/// longer than the control plane takes: it refuses a whole report, every
+/// tenant's, for one reason that is.
 fn redacted(reason: &str, secrets: &[String]) -> String {
-	secrets.iter().fold(reason.to_owned(), |reason, secret| {
+	let hidden = secrets.iter().fold(reason.to_owned(), |reason, secret| {
 		reason.replace(secret.as_str(), REDACTED)
-	})
+	});
+
+	hidden.chars().take(MAX_REASON_LEN).collect()
+}
+
+/// The service's settings for `config`: the tenant's own, and, when they
+/// hold no web push key, the one LeptosKit Cloud made for it. That one's
+/// contact, which push vendors are told, is the tenant's when it named one,
+/// and otherwise its address.
+fn settings_of(config: &TenantConfig) -> Vec<(String, String)> {
+	// Only the service's own settings: anything else the hub is given is
+	// the operator's to say, not a tenant's.
+	let mut settings: Vec<(String, String)> = config
+		.secrets
+		.settings
+		.iter()
+		.filter(|(name, _)| leptoskit_cloud::notifications::is_setting(name))
+		.map(|(name, value)| (name.clone(), value.clone()))
+		.collect();
+	let names = || settings.iter().map(|(name, _)| name.as_str());
+
+	if let Some(web_push) = &config.secrets.web_push
+		&& !has_own_web_push_key(names())
+	{
+		let has_subject = settings
+			.iter()
+			.any(|(name, value)| name == VAPID_SUBJECT && !value.trim().is_empty());
+
+		if !has_subject && let Some(hostname) = config.hostnames.first() {
+			settings.push((VAPID_SUBJECT.to_owned(), format!("https://{hostname}")));
+		}
+
+		let [private_key, public_key] = WEB_PUSH_KEYS;
+		settings.push((private_key.to_owned(), web_push.private_key.clone()));
+		settings.push((public_key.to_owned(), web_push.public_key.clone()));
+	}
+
+	settings
+}
+
+/// `problem` as the control plane is told it.
+fn reported(problem: service::config::ProviderProblem) -> ProviderProblem {
+	ProviderProblem {
+		provider: problem.platform.as_str().to_owned(),
+		reason: problem.reason,
+	}
 }
 
 /// Whether `db` takes a connection now: a pool connects only when first
@@ -838,6 +926,10 @@ async fn reached(db: &Db) -> Result<(), String> {
 /// holds one at an address it is given), migrated, and its routes and job
 /// workers. Returns what it serves, and its router and hostnames.
 ///
+/// A push provider whose settings don't hold together is left out and
+/// named among what it serves' problems: a mistake in one never takes the
+/// inbox, or another provider, down.
+///
 /// While the tenant's values are replaced, the database takes whichever
 /// password its last applied release set, so the new one is tried when
 /// the old one fails; and the app holds either token, so both are taken.
@@ -847,22 +939,17 @@ async fn open(
 	reuse: Option<(String, Db)>,
 	paused: bool,
 ) -> Result<(Served, (Router, Vec<String>)), String> {
-	// Only the service's own settings: anything else the hub is given is
-	// the operator's to say, not a tenant's.
-	let settings: Vec<(String, String)> = config
-		.secrets
-		.settings
-		.iter()
-		.filter(|(name, _)| leptoskit_cloud::notifications::is_setting(name))
-		.map(|(name, value)| (name.clone(), value.clone()))
-		.collect();
-	let push = service::config::PushConfig::from_vars(settings.iter().cloned())?;
+	let settings = settings_of(&config);
+	let (push, mut problems) =
+		service::config::PushConfig::each_from_vars(settings.iter().cloned());
 	let open_topics = service::config::OpenTopics::from_vars(settings.iter().cloned())?;
 	let retention = service::config::Retention::from_vars(settings.iter().cloned())?;
 	let runtime = if push.apns.is_none() && push.fcm.is_none() && push.web.is_none() {
 		None
 	} else {
-		Some(Arc::new(service::transport::PushRuntime::build(&push)?))
+		let (runtime, unusable) = service::transport::PushRuntime::build_each(&push)?;
+		problems.extend(unusable);
+		Some(Arc::new(runtime))
 	};
 
 	// Set before its job workers start, so a stopped tenant sends nothing.
@@ -938,6 +1025,7 @@ async fn open(
 			address,
 			cursor: config.usage_cursor,
 			paused: push_paused,
+			problems: problems.into_iter().map(reported).collect(),
 		},
 		(router, hostnames),
 	))
@@ -992,6 +1080,15 @@ mod tests {
 			),
 			"[redacted] refused [redacted] for [redacted]"
 		);
+	}
+
+	#[test]
+	fn a_reason_is_no_longer_than_the_control_plane_takes() {
+		let secrets = ["é".repeat(4)];
+		let reason = format!("{} {}", secrets[0], "é".repeat(MAX_REASON_LEN * 2));
+		let kept = redacted(&reason, &secrets);
+		assert!(kept.starts_with(REDACTED), "{kept}");
+		assert_eq!(kept.chars().count(), MAX_REASON_LEN);
 	}
 
 	#[test]

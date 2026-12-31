@@ -78,8 +78,10 @@ use sha2::Sha256;
 /// was taken away (`projects.picture_removed`). Format 35 adds the app
 /// updates the cloud hosts: code push and desktop releases, their uploads,
 /// and how many of each to keep. Format 36 adds the crashes analytics
-/// stores, grouped by cause (`crash_issues`, `crash_reports`).
-pub const GENERATION_FORMAT: u32 = 36;
+/// stores, grouped by cause (`crash_issues`, `crash_reports`). Format 37 adds
+/// the web push key the cloud keeps for each app, and what its notifications
+/// hub says is wrong with an app's push settings (`notification_tenants`).
+pub const GENERATION_FORMAT: u32 = 37;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

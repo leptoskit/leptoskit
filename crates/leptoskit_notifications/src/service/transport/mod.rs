@@ -624,23 +624,61 @@ impl PushRuntime {
 		config: &config::PushConfig,
 		boundary: Arc<dyn Boundary>,
 	) -> Result<Self, String> {
-		Ok(Self {
-			apns: config
-				.apns
-				.as_ref()
-				.map(|config| apns::Apns::new(config, boundary.clone()))
-				.transpose()?,
-			fcm: config
-				.fcm
-				.as_ref()
-				.map(|config| fcm::Fcm::new(config, boundary.clone()))
-				.transpose()?,
-			web: config
-				.web
-				.as_ref()
-				.map(|config| webpush::WebPush::new(config, boundary))
-				.transpose()?,
-		})
+		let (runtime, problems) = Self::each_over(config, boundary);
+
+		match problems.into_iter().next() {
+			Some(problem) => Err(problem.reason),
+			None => Ok(runtime),
+		}
+	}
+
+	/// Builds the runtime over the real boundary, each provider on its own:
+	/// one whose configuration doesn't hold is left out and named among the
+	/// problems, and the others push.
+	///
+	/// # Errors
+	///
+	/// A message when the HTTP client itself can't be built.
+	pub fn build_each(
+		config: &config::PushConfig,
+	) -> Result<(Self, Vec<config::ProviderProblem>), String> {
+		Ok(Self::each_over(config, Arc::new(HttpBoundary::new()?)))
+	}
+
+	fn each_over(
+		config: &config::PushConfig,
+		boundary: Arc<dyn Boundary>,
+	) -> (Self, Vec<config::ProviderProblem>) {
+		let mut problems = Vec::new();
+		let apns = config
+			.apns
+			.as_ref()
+			.map(|config| apns::Apns::new(config, Arc::clone(&boundary)))
+			.transpose();
+		let fcm = config
+			.fcm
+			.as_ref()
+			.map(|config| fcm::Fcm::new(config, Arc::clone(&boundary)))
+			.transpose();
+		let web = config
+			.web
+			.as_ref()
+			.map(|config| webpush::WebPush::new(config, boundary))
+			.transpose();
+		let runtime = Self {
+			apns: config::kept(PushPlatform::Apns, apns, &mut problems),
+			fcm: config::kept(PushPlatform::Fcm, fcm, &mut problems),
+			web: config::kept(PushPlatform::WebPush, web, &mut problems),
+		};
+
+		(runtime, problems)
+	}
+
+	/// The public half of the key web pushes are signed with, unpadded
+	/// base64url, or `None` without a Web Push transport.
+	#[must_use]
+	pub fn web_push_key(&self) -> Option<&str> {
+		self.web.as_ref().map(webpush::WebPush::public_key)
 	}
 
 	/// Whether the platform has a transport.

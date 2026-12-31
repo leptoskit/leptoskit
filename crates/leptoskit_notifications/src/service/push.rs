@@ -105,6 +105,11 @@ impl Push {
 	}
 }
 
+/// The public half of `push`'s web key, when it has one.
+pub(crate) fn web_push_key(push: Option<&Push>) -> Option<String> {
+	push?.runtime.as_ref()?.web_push_key().map(str::to_owned)
+}
+
 fn push_unconfigured() -> rpc::Error {
 	rpc::Error::invalid(
 		"push is not configured on this server: set a transport's configuration to enroll an \

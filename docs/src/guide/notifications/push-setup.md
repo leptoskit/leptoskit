@@ -14,7 +14,7 @@ Each platform's push service wants proof that a push comes from you, and each ha
 
 - **APNs** takes a signing key: a `.p8` file you create under Keys in your Apple developer account, with its key id and your team id. One key serves all your apps.
 - **FCM** takes a service account: a JSON file you create for your Firebase project under Project settings, Service accounts. Android delivery goes through FCM, so an Android app needs a Firebase project even though you use nothing else of Firebase.
-- **Web Push** takes a VAPID key pair, which you generate yourself (below). The browser subscribes with the public half, and the service signs each push with the private half.
+- **Web Push** takes a VAPID key pair. The browser subscribes with the public half, and the service signs each push with the private half. On LeptosKit Cloud there is nothing to do: each environment [gets a pair of its own](#web-push-on-leptoskit-cloud). Anywhere else you generate one yourself (below).
 
 Each transport is optional and reads its credentials from the service's environment. Provider credentials are secrets: they belong in your secret manager or deploy environment, never in the repo or in client code. A service starts with a cleared environment and receives only the variables its `[services.notifications]` table names under `secrets`, passed through from the environment `leptoskit dev`, `leptoskit serve`, or your deploy runs in — a variable you set but don't list never reaches it, and push stays off. List the variables of the transports you use, and leave out the others:
 
@@ -50,7 +50,7 @@ secrets = [
 | `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT`           | the default: `sandbox` or `production`, for a device whose build did not say which it is signed for                                                |
 | `LEPTOSKIT_NOTIFICATIONS_FCM_SERVICE_ACCOUNT`        | the contents of the service-account JSON file the Firebase console issues                                                                          |
 | `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_PRIVATE_KEY` | the VAPID private key: 32 bytes, base64url                                                                                                         |
-| `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_PUBLIC_KEY`  | the VAPID public key: 65 bytes, base64url — the same key your web app passes to `browser::EnrollOptions::new`                                      |
+| `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_PUBLIC_KEY`  | the VAPID public key: 65 bytes, base64url — what your web app subscribes with                                                                      |
 | `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT`     | a `mailto:` or `https:` contact the push services can reach you at                                                                                 |
 | `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_EXTRA_HOSTS`       | optional: comma-separated push services beyond the [shipped ones](#which-push-services-a-browser-may-use); add it to `secrets` too when you use it |
 
@@ -71,11 +71,22 @@ npx web-push generate-vapid-keys
 
 Keep the pair once your app has subscribers: a subscription is made for one public key, and a new pair can't push to it.
 
-Your web app needs the public key to subscribe. It is not a secret: compile it into your client, or serve it from your own server. The service has no operation that hands it out.
+Your web app needs the public key to subscribe, and asks the service for it with `browser::EnrollOptions::from_service()`. It is not a secret. To put it in a page your server renders, call the `web_push_key` query as the app; to compile it into your client instead, pass it to `browser::EnrollOptions::new`.
 
-A transport with all of its variables set is on; a transport with none is off (its platform is refused at enrollment, and the inbox is untouched); a transport with some set refuses to start, naming every missing variable in full, because half-configured looks like push works until the first send fails. `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_EXTRA_HOSTS` without the VAPID variables counts as some.
+A transport with all of its variables set is on; a transport with none is off (its platform is refused at enrollment, and the inbox is untouched); with some set, a service you run yourself refuses to start, naming every missing variable in full, because half-configured looks like push works until the first send fails. `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_EXTRA_HOSTS` without the VAPID variables counts as some.
 
 The APNs topic and environment, the FCM project, and the VAPID identity are all yours on the server; an enrollment carries only the device credential, so nothing a client sends can steer where a push goes. The FCM service account must be the JSON Google issues — an **RSA** private key, which OAuth signs RS256; the exchange endpoint is fixed to Google's own, and the `token_uri` inside the JSON is ignored. The VAPID pair is cross-checked at startup, so a mistyped half refuses to start rather than failing at every push service at once. An extra-hosts entry that isn't a plain host name also refuses to start, named.
+
+### Web Push on LeptosKit Cloud
+
+An environment with [hosted notifications](../41-leptoskit-cloud.md#notifications) gets a VAPID pair of its own the first time it deploys with them. You set no variables, and `from_service()` gives your web app the public half. The private half is kept encrypted, nobody can read it back, and it stays the same from one deploy to the next, because browsers are subscribed with it.
+
+Two settings change this, if you want them to:
+
+- `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT` on its own names the contact push services can reach you at. Without it, they are given your environment's address.
+- Your own private and public key, with a subject, replace the pair LeptosKit Cloud made. Do this when you move an app that already has web subscribers, so they keep working. Setting only one of the keys turns web push off until you set the other, and `lk cloud notifications` says so.
+
+A browser that subscribed with one pair can't be reached with another. After you change it, each browser has to unsubscribe and enroll again.
 
 ## Enroll a device
 
@@ -380,19 +391,20 @@ let _ = browser::ready().await?;
 ```rust
 // At launch, after register and ready, without prompting. `saved` is the
 // enrollment you kept beside this person's session, if they opted in:
-let options = browser::EnrollOptions::new(vapid_public_key);
+let options = browser::EnrollOptions::from_service().await?;
 match browser::reconcile(&options, saved.as_ref()).await? {
 	// Still enrolled: keep the handle it answers.
 	Some(enrollment) => saved = Some(enrollment),
 	// Not enrolled, or not anymore: clear what you saved and show the
-	// switch. From its click handler, with the operator's VAPID public
-	// key — the private half never leaves the service:
+	// switch. From its click handler, with the options from launch:
 	//     saved = Some(browser::enroll(&options).await?);
 	None => saved = None,
 }
 ```
 
-Every enrollment also carries the browser's [details](audiences.md#what-a-device-says-about-itself). A browser can't report your app's version, so name it on the options if you want to target web versions too — `browser::EnrollOptions::new(vapid_public_key).app_version(env!("CARGO_PKG_VERSION"))` — or leave it out and `device.app_version` stays empty for browsers.
+`from_service` asks the service which key it signs with, so ask at launch and keep the answer: a network call between the click and `enroll` can use up the moment in which the browser still allows its prompt. It answers `Unavailable` when the service has no Web Push set up.
+
+Every enrollment also carries the browser's [details](audiences.md#what-a-device-says-about-itself). A browser can't report your app's version, so name it on the options if you want to target web versions too — `options.app_version(env!("CARGO_PKG_VERSION"))` — or leave it out and `device.app_version` stays empty for browsers.
 
 `enroll` checks availability first, waits for the **active** worker instead of racing its install, reuses the subscription the browser already holds (a second tap re-enrolls the same endpoint instead of prompting twice, and two racing calls converge on one subscription), and registers it under the person who is signed in — but only when that subscription was created for **your own VAPID key**: a subscription made for another sender's key can't receive your pushes, so claiming it would end in silent delivery failure, and it is refused (`KeyMismatch`) rather than replaced. When the receiver is registered under an explicit scope, name it in `EnrollOptions::worker_scope`: the match is exact — a worker registered for a broader scope never stands in for the one you asked for. It answers an opaque `Enrollment` — the endpoint's id — which you keep beside the person's session on the device.
 
