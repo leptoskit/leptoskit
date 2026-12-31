@@ -427,3 +427,42 @@ fn a_typed_event_sends_values_without_names_and_round_trips() {
 		"positional is smaller than keyed"
 	);
 }
+
+#[test]
+fn a_route_pattern_is_told_from_an_address() {
+	for pattern in [
+		"/",
+		"/notes",
+		"/notes/:note",
+		"/:lang?/about",
+		"/help/*topic",
+		"/docs/*path?",
+		"/notes/{id}",
+		"/{*rest}",
+		"/.well-known/a_b~c",
+		"/größe",
+	] {
+		assert!(wire::is_route_pattern(pattern), "{pattern}");
+	}
+
+	let long = format!("/{}", "a".repeat(wire::MAX_ROUTE_BYTES));
+
+	for address in [
+		"",
+		"notes",
+		"https://app.example/notes",
+		"/notes?q=rent",
+		"/notes#rent",
+		"/notes/my%20rent",
+		"/notes/",
+		"//app.example",
+		"/notes/:",
+		"/notes/{}",
+		"/notes/{id",
+		"/<b>",
+		"/a b",
+		long.as_str(),
+	] {
+		assert!(!wire::is_route_pattern(address), "{address}");
+	}
+}

@@ -21,7 +21,9 @@ use gtk::AccessibleTristate;
 use gtk::Orientation;
 use gtk::accessible;
 use gtk::glib;
+use gtk::glib::gobject_ffi::GObject;
 use gtk::glib::translate::ToGlibPtr;
+use gtk::glib::translate::from_glib_full;
 use gtk::prelude::AccessibleExt;
 use gtk::prelude::AccessibleExtManual;
 use gtk::prelude::Cast;
@@ -305,24 +307,52 @@ pub(crate) fn say(control: &gtk::Widget, text: &str, live: Live) {
 /// `gtk_accessible_announce`, and its `GtkAccessibleAnnouncementPriority` as
 /// the integer it is.
 type Announce = unsafe extern "C" fn(*mut gtk::ffi::GtkAccessible, *const c_char, c_int);
+/// `gtk_accessible_get_at_context`, which hands over a reference.
+type ContextOf = unsafe extern "C" fn(*mut gtk::ffi::GtkAccessible) -> *mut GObject;
 
 const ANNOUNCE: &CStr = c"gtk_accessible_announce";
+const CONTEXT_OF: &CStr = c"gtk_accessible_get_at_context";
 const PRIORITY_MEDIUM: c_int = 1;
 const PRIORITY_HIGH: c_int = 2;
 
+/// The context GTK falls back to when it finds no accessibility bus. It is for
+/// GTK's own tests and has no function to announce with, but
+/// `gtk_accessible_announce` calls it all the same, which ends the process.
+const NOBODY_LISTENS: &str = "GtkTestATContext";
+
 #[allow(unsafe_code)]
 fn announce_now(window: &gtk::Widget, text: &str, live: Live) {
-	static FOUND: OnceLock<Option<Announce>> = OnceLock::new();
+	static FOUND: OnceLock<Option<(Announce, ContextOf)>> = OnceLock::new();
 
 	let found = FOUND.get_or_init(|| {
-		// SAFETY: The name is a C string, and GTK stays loaded for as long as
-		// the process runs.
-		let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, ANNOUNCE.as_ptr()) };
-		// SAFETY: GTK has had a function of this name with this signature
-		// since 4.14, and nothing else exports it.
-		(!symbol.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, Announce>(symbol) })
+		let find = |name: &CStr| {
+			// SAFETY: The name is a C string, and GTK stays loaded for as long
+			// as the process runs.
+			let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+			(!symbol.is_null()).then_some(symbol)
+		};
+
+		// SAFETY: GTK has had functions of these names with these signatures
+		// since 4.14 and 4.10, and nothing else exports them.
+		unsafe {
+			Some((
+				std::mem::transmute::<*mut c_void, Announce>(find(ANNOUNCE)?),
+				std::mem::transmute::<*mut c_void, ContextOf>(find(CONTEXT_OF)?),
+			))
+		}
 	});
-	let Some(announce) = found else { return };
+	let Some((announce, context_of)) = found else {
+		return;
+	};
+	let accessible = window.upcast_ref::<gtk::Accessible>().to_glib_none();
+	// SAFETY: The window outlives the call, whose result is null or a
+	// reference that is now ours.
+	let context: Option<glib::Object> = unsafe { from_glib_full(context_of(accessible.0)) };
+
+	if context.is_none_or(|context| context.type_().name() == NOBODY_LISTENS) {
+		return;
+	}
+
 	// Text may hold a NUL, which C reads as its end.
 	let Ok(text) = CString::new(text.replace('\0', " ")) else {
 		return;
@@ -335,11 +365,7 @@ fn announce_now(window: &gtk::Widget, text: &str, live: Live) {
 
 	// SAFETY: The window and the text outlive the call, which copies the text.
 	unsafe {
-		announce(
-			window.upcast_ref::<gtk::Accessible>().to_glib_none().0,
-			text.as_ptr(),
-			priority,
-		);
+		announce(accessible.0, text.as_ptr(), priority);
 	}
 }
 

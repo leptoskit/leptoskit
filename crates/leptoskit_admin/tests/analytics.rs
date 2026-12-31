@@ -48,8 +48,8 @@ fn visit(distinct_id: &str, day: u32, hour: u32, pages: &[&str], referrer: &str)
 				distinct_id,
 				&at(day, hour, minute),
 				&json!({
-					"$current_url": format!("https://notes.example{path}"),
-					"$pathname": path,
+					"$host": "notes.example",
+					"$lk_route": path,
 					"$referrer": referrer,
 					"$browser": "Firefox",
 					"$os": "Mac OS X",
@@ -419,7 +419,7 @@ async fn live_workings_measures_a_stored_event() {
 		(
 			"$pageview",
 			20,
-			json!({ "$pathname": "/notes" }),
+			json!({ "$lk_route": "/notes" }),
 			"Without a type the names travel with every event",
 		),
 		(
@@ -662,7 +662,7 @@ async fn every_page_reads_the_service_as_the_app() {
 				"$pageview",
 				"anon-live",
 				&now,
-				&json!({ "$pathname": "/notes" }),
+				&json!({ "$lk_route": "/notes" }),
 			),
 		])
 		.await;
@@ -861,6 +861,200 @@ async fn export_and_delete_need_a_confirmation_and_the_role() {
 	assert!(!html.contains("data-testid=\"person-row\""));
 }
 
+/// Sends the service crash reports, as the app's clients do.
+async fn report_crashes(analytics: &AnalyticsFixture, reports: Value) {
+	let response = reqwest::Client::new()
+		.post(format!(
+			"{}/_leptoskit/services/analytics/v1/crashes",
+			analytics.url
+		))
+		.body(json!({ "reports": reports }).to_string())
+		.send()
+		.await
+		.unwrap();
+	let status = response.status();
+	assert_eq!(status, 200, "{}", response.text().await.unwrap());
+}
+
+/// A crash in the visit numbered `visit`, `ago` seconds ago, in a file's
+/// function.
+fn crash(visit: u32, ago: u32, version: &str, [file, function]: [&str; 2]) -> Value {
+	json!({
+		"id": Uuid::from_u128(u128::from(visit)),
+		"session": Uuid::from_u128(0xabc_000 + u128::from(visit)),
+		"ago": ago,
+		"kind": "panic",
+		"error": "panic",
+		"place": { "file": file, "line": 12, "column": 9 },
+		"frames": [
+			{ "symbol": function, "function": 812, "place": null },
+			{ "symbol": null, "function": 77, "place": null },
+		],
+		"version": version,
+		"build": null,
+		"platform": "web",
+		"os": "17.5",
+		"route": "/budgets/:budget",
+		"times": 2,
+	})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn crashes_are_listed_resolved_and_deleted_by_admins_only() {
+	let (world, analytics) = seeded().await;
+	report_crashes(
+		&analytics,
+		json!([
+			crash(1, 60, "1.3.0", ["src/budget.rs", "app::budget::save"]),
+			crash(2, 30, "1.4.0", ["src/budget.rs", "app::budget::save"]),
+			crash(3, 90, "1.4.0", ["src/payment.rs", "app::payment::submit"]),
+		]),
+	)
+	.await;
+	let mut ada = world.ada().await;
+	let list = format!("{BASE}/analytics/crashes");
+	let titles = |html: &str| -> Vec<String> {
+		html.split("data-testid=\"crash-row\"")
+			.skip(1)
+			.map(|row| {
+				["src/budget.rs:12", "src/payment.rs:12"]
+					.into_iter()
+					.min_by_key(|title| row.find(title).unwrap_or(usize::MAX))
+					.unwrap()
+					.to_owned()
+			})
+			.collect()
+	};
+
+	// The latest first, each cause once.
+	let (status, html) = page(&world, &mut ada, &list).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(titles(&html), ["src/budget.rs:12", "src/payment.rs:12"]);
+	assert!(html.contains("2 visits") && html.contains("1 visit"));
+
+	let href = attribute_of(&html, "crash-row", "href");
+	let id = href.rsplit('/').next().unwrap().to_owned();
+	let (status, html) = page(&world, &mut ada, &href).await;
+	assert_eq!(status, StatusCode::OK);
+	// Days and times are today's, so they can't be in a snapshot.
+	let shown = screen(&html)
+		.lines()
+		.map(|line| {
+			let time = line.find(':').filter(|colon| {
+				let around = line.as_bytes();
+				*colon >= 2
+					&& around[*colon - 1].is_ascii_digit()
+					&& around.get(*colon + 1).is_some_and(u8::is_ascii_digit)
+					&& !line.contains("budget.rs")
+			});
+
+			time.map_or_else(
+				|| line.to_owned(),
+				|_| {
+					let quote = line.find('"').unwrap_or(0);
+					format!("{}<when>", &line[..=quote])
+				},
+			)
+		})
+		.collect::<Vec<_>>()
+		.join("\n");
+	insta::assert_snapshot!("analytics_crash", shown);
+
+	let status_path = format!("{BASE}/api/analytics/crashes/{id}/status");
+	let delete_path = format!("{BASE}/api/analytics/crashes/{id}/delete");
+	let resolve = json!({ "status": "resolved", "version": "1.4.1" });
+
+	// Nobody without the role changes anything, or reads a crash.
+	let mut stranger = Browser::default();
+
+	for (path, body) in [(&status_path, resolve.clone()), (&delete_path, json!({}))] {
+		let response = stranger.post_json(&world.admin, ADMIN, path, body).await;
+		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+	}
+
+	for path in [&list, &href] {
+		let (status, html) = page(&world, &mut stranger, path).await;
+		assert_ne!(status, StatusCode::OK);
+		assert!(!html.contains("app::budget::save") && !html.contains("budget.rs"));
+	}
+
+	world
+		.admin_db
+		.run_script("UPDATE admin_roles SET roles = ''")
+		.await
+		.unwrap();
+
+	for (path, body) in [(&status_path, resolve.clone()), (&delete_path, json!({}))] {
+		let response = ada.post_json(&world.admin, ADMIN, path, body).await;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+	}
+
+	world
+		.admin_db
+		.run_script("UPDATE admin_roles SET roles = 'admin'")
+		.await
+		.unwrap();
+
+	// Another site can't delete it, and neither can a form.
+	for (origin, content_type, refused) in [
+		(
+			"https://other.example",
+			"application/json",
+			StatusCode::FORBIDDEN,
+		),
+		(ADMIN, "text/plain", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+	] {
+		let request = axum::http::Request::post(delete_path.as_str())
+			.header(header::ORIGIN, origin)
+			.header(header::CONTENT_TYPE, content_type);
+		let body = axum::body::Body::from("{}");
+		let response = ada.send(&world.admin, ADMIN, request, body).await;
+		assert_eq!(response.status(), refused, "{origin} {content_type}");
+	}
+
+	assert_eq!(page(&world, &mut ada, &href).await.0, StatusCode::OK);
+
+	// Resolving needs the version with the fix, and the page says so.
+	let response = ada
+		.post_json(
+			&world.admin,
+			ADMIN,
+			&status_path,
+			json!({ "status": "resolved" }),
+		)
+		.await;
+	assert!(!response.status().is_success());
+	assert!(json_body(response).await["message"].is_string());
+
+	let response = ada
+		.post_json(&world.admin, ADMIN, &status_path, resolve)
+		.await;
+	assert_eq!(response.status(), StatusCode::OK);
+	let (_, html) = page(&world, &mut ada, &list).await;
+	assert_eq!(titles(&html), ["src/payment.rs:12"]);
+	let resolved = format!("{list}?status=resolved");
+	let (_, html) = page(&world, &mut ada, &resolved).await;
+	assert_eq!(titles(&html), ["src/budget.rs:12"]);
+
+	// It comes back in the version with the fix, and the list says so.
+	report_crashes(
+		&analytics,
+		json!([crash(4, 0, "1.4.1", ["src/budget.rs", "app::budget::save"])]),
+	)
+	.await;
+	let (_, html) = page(&world, &mut ada, &list).await;
+	assert_eq!(titles(&html), ["src/budget.rs:12", "src/payment.rs:12"]);
+	assert!(html.contains("came back"));
+
+	let response = ada
+		.post_json(&world.admin, ADMIN, &delete_path, json!({}))
+		.await;
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(page(&world, &mut ada, &href).await.0, StatusCode::NOT_FOUND);
+	let (_, html) = page(&world, &mut ada, &list).await;
+	assert_eq!(titles(&html), ["src/payment.rs:12"]);
+}
+
 /// Writes real pages, as the admin renders them, into the directory
 /// `LEPTOSKIT_ADMIN_PAGES` names, for `tests/script.mjs` to drive the
 /// admin's pages against in a browser. It runs from there.
@@ -896,7 +1090,7 @@ async fn pages_for_the_script() {
 				"$pageview",
 				"anon-live",
 				&at(10),
-				&json!({ "$pathname": "/notes" }),
+				&json!({ "$lk_route": "/notes" }),
 			),
 		])
 		.await;

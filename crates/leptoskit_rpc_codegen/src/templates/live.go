@@ -1178,8 +1178,22 @@ type livePatch struct {
 		At    *int            `json:"at"`
 		Value json.RawMessage `json:"value"`
 	} `json:"upsert"`
-	Field *string                    `json:"field"`
+	Modify []liveRowPatch             `json:"modify"`
+	Field  *string                    `json:"field"`
+	Set    map[string]json.RawMessage `json:"set"`
+}
+
+type liveRowPatch struct {
+	ID    *string                    `json:"id"`
+	Unset []string                   `json:"unset"`
 	Set   map[string]json.RawMessage `json:"set"`
+	Text  []liveTextDelta            `json:"text"`
+}
+
+type liveTextDelta struct {
+	Field  *string `json:"field"`
+	Offset *int    `json:"offset"`
+	Chunk  *string `json:"chunk"`
 }
 
 // liveApplyPatch applies a list patch or a page's row and metadata changes together.
@@ -1217,7 +1231,7 @@ func liveApplyPatch(value json.RawMessage, patch json.RawMessage) json.RawMessag
 	return liveApplyRows(value, changes)
 }
 
-// liveApplyRows removes rows first, then replaces matching ids or inserts new rows.
+// liveApplyRows removes rows first, upserts rows by position, then applies sparse row modifications.
 func liveApplyRows(value json.RawMessage, changes livePatch) json.RawMessage {
 	if !bytes.HasPrefix(bytes.TrimSpace(value), []byte("[")) {
 		return value
@@ -1274,6 +1288,18 @@ func liveApplyRows(value json.RawMessage, changes livePatch) json.RawMessage {
 			kept[at] = row
 		}
 	}
+	for _, mod := range changes.Modify {
+		if mod.ID == nil {
+			continue
+		}
+
+		for index, item := range kept {
+			if id, ok := liveRowID(item); ok && id == *mod.ID {
+				kept[index] = liveApplyRowModify(item, mod)
+				break
+			}
+		}
+	}
 	var out bytes.Buffer
 	out.WriteByte('[')
 	for index, item := range kept {
@@ -1286,6 +1312,50 @@ func liveApplyRows(value json.RawMessage, changes livePatch) json.RawMessage {
 	out.WriteByte(']')
 
 	return out.Bytes()
+}
+
+func liveApplyRowModify(item json.RawMessage, mod liveRowPatch) json.RawMessage {
+	var fields map[string]json.RawMessage
+
+	if err := json.Unmarshal(item, &fields); err != nil || fields == nil {
+		return item
+	}
+
+	for _, key := range mod.Unset {
+		delete(fields, key)
+	}
+	for key, changed := range mod.Set {
+		fields[key] = changed
+	}
+	for _, delta := range mod.Text {
+		if delta.Field == nil || delta.Chunk == nil || delta.Offset == nil || *delta.Offset < 0 {
+			continue
+		}
+
+		raw, ok := fields[*delta.Field]
+
+		if !ok || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte(`"`)) {
+			continue
+		}
+
+		var existing string
+
+		if err := json.Unmarshal(raw, &existing); err != nil || len(existing) != *delta.Offset {
+			continue
+		}
+
+		if encoded, err := json.Marshal(existing + *delta.Chunk); err == nil {
+			fields[*delta.Field] = encoded
+		}
+	}
+
+	out, err := json.Marshal(fields)
+
+	if err != nil {
+		return item
+	}
+
+	return out
 }
 
 func liveRowID(value json.RawMessage) (string, bool) {

@@ -729,6 +729,22 @@ fn ship(
 		config,
 		host: local_hostname(),
 	})?;
+	let said = super::logo::offer(
+		&context.client,
+		&layout
+			.context_root
+			.join(layout.app_dir.as_deref().unwrap_or_default()),
+		&layout.context_root,
+		full_config,
+		organization,
+		project,
+	);
+
+	if !args.json {
+		for line in said {
+			anstream::eprintln!("{}", printable(&line));
+		}
+	}
 
 	if detach {
 		return value(summary);
@@ -989,6 +1005,86 @@ fn secrets_missing(lines: &[deployments::Line]) -> Vec<String> {
 		.unwrap_or_default()
 }
 
+/// The line that reports the Cloud-managed rollout conflict, if this failure
+/// is one: the runtime's confirmed conflict error as the worker writes it on
+/// the failed process line (`never became ready: the cluster: …`). Only a
+/// failed server or service line counts, never runtime app logs.
+fn conflict_line(lines: &[deployments::Line]) -> Option<&deployments::Line> {
+	lines.iter().find(|line| is_conflict_line(line))
+}
+
+fn is_conflict_line(line: &deployments::Line) -> bool {
+	if line.stamp != deployments::Stamp::Failed || !is_managed_conflict(&line.detail) {
+		return false;
+	}
+
+	matches!(
+		line.kind,
+		deployments::LineKind::Server | deployments::LineKind::Service { .. }
+	)
+}
+
+/// Whether `detail` is the runtime's confirmed conflict error with the
+/// worker's known `never became ready: the cluster: ` or `the cluster: `
+/// prefix.
+fn is_managed_conflict(detail: &str) -> bool {
+	const CONFLICT: &str =
+		"the environment already holds a different release; reconcile it before applying";
+	const PREFIXES: [&str; 2] = ["never became ready: the cluster: ", "the cluster: "];
+
+	let detail = detail.trim().trim_end_matches('.');
+	let Some(error) = PREFIXES
+		.iter()
+		.find_map(|prefix| detail.strip_prefix(prefix))
+	else {
+		return false;
+	};
+
+	error == CONFLICT || is_named_conflict(error)
+}
+
+/// Whether `error` is one of the runtime's named conflicts: an ASCII-letter
+/// object kind and name with one of its fixed reasons. Unrecognized error
+/// prose is left to the app startup path.
+fn is_named_conflict(error: &str) -> bool {
+	if error
+		== "an object of the environment is in conflict: it was changed at the same moment; \
+		    try again"
+	{
+		return true;
+	}
+
+	let Some((object, reason)) = error.split_once(" is in conflict: ") else {
+		return false;
+	};
+	let Some((kind, name)) = object.split_once('/') else {
+		return false;
+	};
+
+	!kind.is_empty()
+		&& kind.chars().all(|c| c.is_ascii_alphabetic())
+		&& !name.is_empty()
+		&& name
+			.chars()
+			.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+		&& is_conflict_reason(reason)
+}
+
+/// The stable reasons the runtime's named conflicts carry.
+fn is_conflict_reason(reason: &str) -> bool {
+	const OWNERSHIP: &str = "something else has set fields that this release sets too. Contact \
+	                          LeptosKit Cloud support with this message: ";
+
+	matches!(
+		reason,
+		"it was changed while the release was applied; deploy again"
+			| "it is at zero replicas, and something other than the runtime decides how many it has. \
+			   Contact LeptosKit Cloud support with this message"
+	) || reason
+		.strip_prefix(OWNERSHIP)
+		.is_some_and(|fields| !fields.trim().is_empty())
+}
+
 pub(super) fn failed_text(
 	number: u64,
 	stage: leptoskit_cloud::deployment::Stage,
@@ -1007,11 +1103,25 @@ pub(super) fn failed_text(
 		(Blocker::SpendCapReached, Some(cap)) => cap.clone(),
 		_ => blocker.words().to_owned(),
 	};
+	let conflict = if blocker == Blocker::NotReady {
+		conflict_line(lines)
+	} else {
+		None
+	};
 
-	let mut text = format!("Deployment #{number} failed {}: {why}.", stage.words());
+	let mut text = if conflict.is_some() {
+		format!(
+			"Deployment #{number} failed {}: a Cloud rollout conflict.",
+			stage.words()
+		)
+	} else {
+		format!("Deployment #{number} failed {}: {why}.", stage.words())
+	};
 	for line in lines.iter().filter(|line| {
-		// A line that only says the headline's reason again adds nothing.
+		// The conflict line is replaced by the headline; a line that only
+		// says the headline's reason again adds nothing.
 		line.stamp == deployments::Stamp::Failed
+			&& !(conflict.is_some() && is_conflict_line(line))
 			&& !line
 				.detail
 				.trim()
@@ -1075,6 +1185,11 @@ pub(super) fn failed_text(
 		Blocker::MigrationFailed => {
 			format!("Fix the migration it names, then deploy again: {deploy}")
 		}
+		Blocker::NotReady if conflict.is_some() => format!(
+			"See the environment and its deployments: `lk cloud status{flags}` and \
+			 `lk cloud deployments{flags}`\nIf it persists, contact LeptosKit Cloud support with \
+			 deployment #{number}."
+		),
 		Blocker::NotReady => format!(
 			"See what the app printed as it started: `lk cloud logs --since-minutes 60{flags}`\nFix \
 			 it, then deploy again: {deploy}"
@@ -1121,7 +1236,7 @@ pub(super) fn failed_text(
 	out.push('\n');
 	out.push_str(&next);
 
-	if standing.roll_back {
+	if standing.roll_back && conflict.is_none() {
 		let _ = write!(
 			out,
 			"\nOr go back to an earlier deployment that ran: `lk cloud deployments{flags}` finds \
@@ -1667,6 +1782,363 @@ pub(super) fn open(args: &CloudArgs, context: &Context, print_only: bool) -> Res
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	fn failed_server_line(detail: &str) -> deployments::Line {
+		deployments::Line {
+			kind: deployments::LineKind::Server,
+			title: "Server".to_owned(),
+			detail: detail.to_owned(),
+			stamp: deployments::Stamp::Failed,
+			stamped_at: None,
+			steps: Vec::new(),
+		}
+	}
+
+	fn conflict_text(serving: Option<bool>, roll_back: bool, flags: &str) -> String {
+		use leptoskit_cloud::deployment::Blocker;
+		use leptoskit_cloud::deployment::Stage;
+
+		failed_text(
+			15,
+			Stage::RollingOut,
+			Blocker::NotReady,
+			&[failed_server_line(
+				"never became ready: the cluster: the environment already holds a different \
+				 release; reconcile it before applying",
+			)],
+			"production",
+			flags,
+			&Standing {
+				serving,
+				roll_back,
+				at_cap: None,
+			},
+		)
+	}
+
+	#[test]
+	fn managed_rollout_conflict_defers_to_cloud_support_without_app_or_rollback_advice() {
+		let out = conflict_text(
+			Some(true),
+			true,
+			" --org acme --project shop --environment production",
+		);
+
+		assert!(
+			out.starts_with("Deployment #15 failed while rolling out: a Cloud rollout conflict.")
+		);
+		assert!(out.contains("The deployment that was live before it keeps serving."));
+		assert!(
+			out.contains("`lk cloud status --org acme --project shop --environment production`")
+		);
+		assert!(
+			out.contains(
+				"`lk cloud deployments --org acme --project shop --environment production`"
+			)
+		);
+		assert!(out.contains("LeptosKit Cloud support with deployment #15"));
+
+		for forbidden in [
+			"different release",
+			"See what the app printed",
+			"Fix it",
+			"deploy again",
+			"rollback",
+			"roll back",
+			"reconcile",
+			"belongs to",
+			"with this message",
+			"kubectl",
+			"patch",
+			"secret",
+		] {
+			assert!(
+				!out.contains(forbidden),
+				"must not say `{forbidden}`:\n{out}"
+			);
+		}
+	}
+
+	#[test]
+	fn managed_rollout_conflict_reports_previous_live_status_accurately() {
+		let down = conflict_text(Some(false), false, " --environment staging");
+		assert!(down.contains(
+			"The deployment that was live before it stays in place, though it isn't serving: \
+			 `lk cloud status --environment staging` says why."
+		));
+		assert!(!down.contains("keeps serving"));
+		assert!(!down.contains("different release"));
+
+		let first = conflict_text(None, false, "");
+		assert!(!first.contains("The deployment that was live before it"));
+	}
+
+	#[test]
+	fn managed_rollout_conflict_recognizes_confirmed_server_messages_only() {
+		use leptoskit_cloud::deployment::Blocker;
+		use leptoskit_cloud::deployment::Stage;
+
+		let text = |blocker, lines: &[deployments::Line]| {
+			failed_text(
+				15,
+				Stage::RollingOut,
+				blocker,
+				lines,
+				"production",
+				"",
+				&Standing {
+					serving: Some(true),
+					roll_back: true,
+					at_cap: None,
+				},
+			)
+		};
+
+		for detail in [
+			"never became ready: the cluster: the environment already holds a different release; \
+			 reconcile it before applying",
+			"the cluster: the environment already holds a different release; reconcile it before \
+			 applying.",
+		] {
+			let out = text(Blocker::NotReady, &[failed_server_line(detail)]);
+			assert!(
+				out.starts_with(
+					"Deployment #15 failed while rolling out: a Cloud rollout conflict."
+				),
+				"{detail}\n{out}"
+			);
+			assert!(!out.contains("lk cloud rollback"), "{detail}\n{out}");
+		}
+
+		// Unprefixed or unrelated messages, other sheet lines and non-rollout
+		// blockers aren't Cloud-managed conflicts.
+		let unrelated = [
+			failed_server_line(
+				"the environment already holds a different release; reconcile it before applying",
+			),
+			failed_server_line(
+				"never became ready: the environment already holds a different release; reconcile \
+				 it before applying",
+			),
+			failed_server_line(
+				"CrashLoopBackOff: the environment already holds a different release; reconcile it \
+				 before applying",
+			),
+			deployments::Line {
+				kind: deployments::LineKind::Migrations,
+				title: "Migrations".to_owned(),
+				detail: "never became ready: the cluster: the environment already holds a \
+				         different release; reconcile it before applying"
+					.to_owned(),
+				stamp: deployments::Stamp::Failed,
+				stamped_at: None,
+				steps: Vec::new(),
+			},
+			deployments::Line {
+				kind: deployments::LineKind::Server,
+				title: "Server".to_owned(),
+				detail: "never became ready: the cluster: the environment already holds a \
+				         different release; reconcile it before applying"
+					.to_owned(),
+				stamp: deployments::Stamp::Pending,
+				stamped_at: None,
+				steps: Vec::new(),
+			},
+		];
+		for line in &unrelated {
+			let out = text(Blocker::NotReady, std::slice::from_ref(line));
+			assert!(!out.contains("Cloud rollout conflict"), "{line:?}\n{out}");
+			assert!(
+				out.contains("See what the app printed as it started"),
+				"{line:?}\n{out}"
+			);
+			assert!(out.contains("Fix it, then deploy again"), "{line:?}\n{out}");
+			assert!(out.contains("lk cloud rollback"), "{line:?}\n{out}");
+		}
+
+		let build = text(
+			Blocker::BuildFailed,
+			&[failed_server_line(
+				"never became ready: the cluster: the environment already holds a different \
+				 release; reconcile it before applying",
+			)],
+		);
+		assert!(!build.contains("Cloud rollout conflict"), "{build}");
+	}
+
+	#[test]
+	fn managed_rollout_conflict_recognizes_named_conflicts_without_leaking_details() {
+		use leptoskit_cloud::deployment::Blocker;
+		use leptoskit_cloud::deployment::Stage;
+
+		let render = |lines: &[deployments::Line]| {
+			failed_text(
+				15,
+				Stage::RollingOut,
+				Blocker::NotReady,
+				lines,
+				"production",
+				"",
+				&Standing {
+					serving: Some(true),
+					roll_back: true,
+					at_cap: None,
+				},
+			)
+		};
+
+		let ownership = "never became ready: the cluster: Deployment/app is in conflict: something \
+		 else has set fields that this release sets too. Contact LeptosKit Cloud support with this \
+		 message: `.spec.template.spec.containers[name=\"app\"].image` belongs to \
+		 `kubectl-edit`, `.spec.template.spec.containers[name=\"app\"].env[name=\"PGSSLROOTCERT\"].value` \
+		 belongs to `kubectl-edit`";
+		let out = render(&[
+			failed_server_line(ownership),
+			deployments::Line {
+				kind: deployments::LineKind::Migrations,
+				title: "Migrations".to_owned(),
+				detail: "the new server may have applied them before it stopped".to_owned(),
+				stamp: deployments::Stamp::Failed,
+				stamped_at: None,
+				steps: Vec::new(),
+			},
+		]);
+		assert!(
+			out.starts_with("Deployment #15 failed while rolling out: a Cloud rollout conflict.")
+		);
+		assert!(!out.contains(".spec"), "{out}");
+		assert!(!out.contains("kubectl-edit"), "{out}");
+		assert!(!out.contains("belongs to"), "{out}");
+		assert!(!out.contains("with this message"), "{out}");
+		assert!(!out.contains("deploy again"), "{out}");
+		assert!(!out.contains("lk cloud rollback"), "{out}");
+		assert!(
+			out.contains("  Migrations: the new server may have applied them before it stopped."),
+			"{out}"
+		);
+
+		let long = format!(
+			"never became ready: the cluster: Deployment/app is in conflict: something else has \
+			 set fields that this release sets too. Contact LeptosKit Cloud support with this \
+			 message: {}",
+			"`.spec.template.spec.containers[name=\"app\"].env[name=\"TOKEN\"]` belongs to \
+			 `kubectl-edit`, "
+				.repeat(8)
+		);
+		let truncated = format!("{}…", long.get(..500).unwrap());
+		assert!(truncated.contains("with this message: "), "{truncated}");
+		let out = render(&[failed_server_line(&truncated)]);
+		assert!(
+			out.starts_with("Deployment #15 failed while rolling out: a Cloud rollout conflict."),
+			"{truncated}\n{out}"
+		);
+		assert!(!out.contains("kubectl-edit"), "{truncated}\n{out}");
+		assert!(!out.contains("belongs to"), "{truncated}\n{out}");
+		assert!(!out.contains("lk cloud rollback"), "{truncated}\n{out}");
+
+		for detail in [
+			"never became ready: the cluster: Deployment/app is in conflict: it was changed while \
+			 the release was applied; deploy again",
+			"the cluster: Secret/app-secrets is in conflict: something else has set fields that this \
+			 release sets too. Contact LeptosKit Cloud support with this message: \
+			 `.data.DATABASE_URL` belongs to `kubectl-patch`.",
+			"never became ready: the cluster: Deployment/app is in conflict: it is at zero \
+			 replicas, and something other than the runtime decides how many it has. Contact \
+			 LeptosKit Cloud support with this message",
+			"never became ready: the cluster: an object of the environment is in conflict: it was \
+			 changed at the same moment; try again",
+		] {
+			let out = render(&[failed_server_line(detail)]);
+			assert!(
+				out.starts_with(
+					"Deployment #15 failed while rolling out: a Cloud rollout conflict."
+				),
+				"{detail}\n{out}"
+			);
+			assert!(!out.contains("belongs to"), "{detail}\n{out}");
+			assert!(!out.contains("with this message"), "{detail}\n{out}");
+			assert!(!out.contains("kubectl"), "{detail}\n{out}");
+			assert!(!out.contains("lk cloud rollback"), "{detail}\n{out}");
+		}
+	}
+
+	#[test]
+	fn named_conflict_lookalikes_keep_app_startup_advice() {
+		use leptoskit_cloud::deployment::Blocker;
+		use leptoskit_cloud::deployment::Stage;
+
+		for detail in [
+			"never became ready: CrashLoopBackOff: Deployment/app is in conflict: something else \
+			 has set fields that this release sets too. Contact LeptosKit Cloud support with \
+			 this message: `.spec.replicas` belongs to `kubectl-edit`",
+			"never became ready: the cluster: Deployment/app is in conflict: app exited with code 1",
+			"never became ready: the cluster: Deployment/app is in conflict: it was changed while \
+			 the release was applied; deploy again and tell the app",
+			"never became ready: the cluster: Deployment2/app is in conflict: it was changed while \
+			 the release was applied; deploy again",
+			"never became ready: the cluster: Deployment is in conflict: it was changed while the \
+			 release was applied; deploy again",
+			"never became ready: the cluster: Deployment/app is in conflict: something else has set \
+			 fields that this release sets too. Contact LeptosKit Cloud support with this \
+			 message:",
+		] {
+			let out = failed_text(
+				15,
+				Stage::RollingOut,
+				Blocker::NotReady,
+				&[failed_server_line(detail)],
+				"production",
+				"",
+				&Standing {
+					serving: Some(true),
+					roll_back: true,
+					at_cap: None,
+				},
+			);
+			assert!(!out.contains("Cloud rollout conflict"), "{detail}\n{out}");
+			assert!(
+				out.contains("See what the app printed as it started"),
+				"{detail}\n{out}"
+			);
+			assert!(out.contains("Fix it, then deploy again"), "{detail}\n{out}");
+			assert!(out.contains("lk cloud rollback"), "{detail}\n{out}");
+		}
+	}
+
+	#[test]
+	fn managed_rollout_conflict_preserves_other_failed_lines() {
+		use leptoskit_cloud::deployment::Blocker;
+		use leptoskit_cloud::deployment::Stage;
+
+		let out = failed_text(
+			15,
+			Stage::RollingOut,
+			Blocker::NotReady,
+			&[
+				failed_server_line(
+					"never became ready: the cluster: the environment already holds a different \
+					 release; reconcile it before applying",
+				),
+				deployments::Line {
+					kind: deployments::LineKind::Migrations,
+					title: "Migrations".to_owned(),
+					detail: "the new server may have applied them before it stopped".to_owned(),
+					stamp: deployments::Stamp::Failed,
+					stamped_at: None,
+					steps: Vec::new(),
+				},
+			],
+			"production",
+			"",
+			&Standing::default(),
+		);
+
+		assert!(!out.contains("reconcile"), "{out}");
+		assert!(
+			out.contains("  Migrations: the new server may have applied them before it stopped."),
+			"{out}"
+		);
+	}
 
 	/// A log's last page comes without a `next`, and is read past all the same:
 	/// the lines of a build were printed again and again while it rolled out.

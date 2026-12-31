@@ -60,6 +60,11 @@ packages = [
 	"leptoskit_yoga",
 	"leptoskit_gpu",
 	"leptoskit_canvas",
+	"leptoskit_canvist",
+	"leptoskit_cms",
+	"leptoskit_cms_macros",
+	"leptoskit_cms_studio",
+	"leptoskit_cms_templates",
 	"leptoskit_3d",
 	"leptoskit_game",
 	"leptoskit_xr",
@@ -310,10 +315,24 @@ type = "cargo"
 path = "crates/leptoskit_3d"
 type = "cargo"
 
-# Outside the release group and unpublished while experimental; declared so
-# changesets can name it.
 [package.leptoskit_canvist]
 path = "crates/leptoskit_canvist"
+type = "cargo"
+
+[package.leptoskit_cms]
+path = "crates/leptoskit_cms"
+type = "cargo"
+
+[package.leptoskit_cms_macros]
+path = "crates/leptoskit_cms_macros"
+type = "cargo"
+
+[package.leptoskit_cms_studio]
+path = "crates/leptoskit_cms_studio"
+type = "cargo"
+
+[package.leptoskit_cms_templates]
+path = "crates/leptoskit_cms_templates"
 type = "cargo"
 
 [package.leptoskit_game]
@@ -1463,6 +1482,28 @@ paths = [
 	"setup/scripts/android_emulator_journey.sh",
 ]
 
+# `.github/workflows/main-verification.yml`: `project-acceptance.sh` builds the
+# apps `leptoskit new` writes and uses them end to end. Paths rather than
+# packages: a generated app depends on most of the workspace, so its packages
+# would start this 20-minute job on nearly every pull request. A push to `main`
+# covers the rest.
+[ci.jobs.generated-projects]
+default = "skip"
+paths = [
+	"crates/leptoskit_cli/src/new_project/**",
+	"crates/leptoskit_cli/tests/db.rs",
+	"crates/leptoskit_cli/tests/db/**",
+	"crates/leptoskit_cli/tests/universal.rs",
+	"crates/leptoskit_cli/tests/flavors.rs",
+	"crates/leptoskit_cli/tests/analytics.rs",
+	"crates/leptoskit_auth/src/**",
+	"crates/leptoskit_auth_ui/src/**",
+	"crates/leptoskit_plugin_http/src/**",
+	"crates/leptoskit_query/src/**",
+	"crates/leptoskit_rpc/src/**",
+	"setup/scripts/project-acceptance.sh",
+]
+
 # Each mobile journey builds native_conformance from leptoskit_testing and its
 # workspace dependencies. Match the shared runner sources and each platform's
 # fixture separately: both fixture trees live inside the same Cargo package.
@@ -1554,6 +1595,35 @@ packages = [
 ]
 paths = ["setup/harmonyos/**"]
 
+# `.github/workflows/notifications-native.yml`: `leptoskit_notifications`'s
+# `tests/browser.rs` in Chrome. Paths rather than packages, here and below: a
+# package also selects a job for every crate it depends on, and these run only
+# when notification code changes. The nightly run catches the rest.
+[ci.jobs.notifications-browser]
+default = "skip"
+paths = [
+	"crates/leptoskit_notifications/Cargo.toml",
+	"crates/leptoskit_notifications/src/browser/**",
+	"crates/leptoskit_notifications/src/browser.rs",
+	"crates/leptoskit_notifications/src/push.rs",
+	"crates/leptoskit_notifications/src/receive.rs",
+	"crates/leptoskit_notifications/tests/browser.rs",
+	"crates/leptoskit_notifications/tests/fixtures/**",
+	"crates/leptoskit_service_worker/**",
+	"setup/scripts/chrome_for_tests.sh",
+]
+
+# `.github/workflows/notifications-native.yml`: the notifications plugin's
+# `swift test`, and its build for the iOS simulator.
+[ci.jobs.notifications-apple-swift]
+default = "skip"
+paths = [
+	"crates/leptoskit_plugin_notifications/Package.swift",
+	"crates/leptoskit_plugin_notifications/apple/**",
+	"crates/leptoskit_plugin_notifications/apple-tests/**",
+	"setup/scripts/notifications_apple_check.sh",
+]
+
 # `.github/workflows/notifications-native.yml`: `native_plugin_suite` push-off
 # Android emulator instrumentation suite (`NotificationsPluginTest`).
 [ci.jobs.notifications-android-mobile]
@@ -1570,7 +1640,9 @@ paths = [
 ]
 
 # `.github/workflows/notifications-native.yml`: `native_plugin_suite --push`
-# Android emulator instrumentation suite (`NotificationsPushTest`).
+# and `--push-without-firebase` Android emulator instrumentation suites
+# (`NotificationsPushTest`, `NotificationsWithoutFirebaseTest`), and the
+# second one's minified release.
 [ci.jobs.notifications-android-push]
 default = "skip"
 packages = [
@@ -1580,6 +1652,7 @@ packages = [
 	"leptoskit_plugin_*",
 ]
 paths = [
+	"setup/scripts/android_push_release_check.sh",
 	"setup/scripts/android_sdk_install.sh",
 	"setup/scripts/android_settle.sh",
 ]

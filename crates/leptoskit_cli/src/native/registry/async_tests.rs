@@ -463,5 +463,125 @@ fn every_async_plugin_in_the_repository_declares_its_required_options() {
 
 	checked.sort();
 	// The async plugins this repository has today; a new one joins the list.
-	assert_eq!(checked, ["http", "shell", "websocket", "xr"]);
+	assert_eq!(checked, ["http", "shell", "updater", "websocket", "xr"]);
+}
+
+#[test]
+fn updater_plugin_synthesizes_options_from_updater_table() {
+	let mut meta = metadata("Plugin");
+	meta.packages[2].metadata = json!({"leptoskit":{"runtime":{
+		"name": "updater",
+		"rust-factory": "from_config",
+		"rust-async": true,
+		"required-options": []
+	}}});
+
+	let mut config = LeptoskitConfig::default();
+	config.app.name = "app".into();
+	config.app.version = semver::Version::new(2, 3, 4);
+	config.native.plugins = vec!["updater".into()];
+	config.updater.enabled = true;
+	config.updater.mode = leptoskit_config::UpdaterMode::ForceBackground;
+	config.updater.channel = "beta".into();
+	config.updater.retain_previous_versions = 2;
+
+	config.updater.public_keys = vec!["ab".repeat(32)];
+	config.cloud = Some(leptoskit_config::CloudConfig {
+		url: Some("https://cloud.example.com".into()),
+		organization: Some("acme".parse().unwrap()),
+		project: Some("studio".parse().unwrap()),
+		..leptoskit_config::CloudConfig::default()
+	});
+
+	let registry = resolve_metadata(meta, &config).unwrap();
+	let json = registry.plugins[0]
+		.options_json
+		.as_ref()
+		.expect("updater options synthesized from [updater]");
+	let parsed: leptoskit_plugin_updater::UpdaterPluginOptions =
+		serde_json::from_str(json).expect("synthesized JSON parses as UpdaterPluginOptions");
+	assert_eq!(parsed.current_version, "2.3.4");
+	assert_eq!(parsed.provider, "cloud");
+	assert_eq!(parsed.server, "https://cloud.example.com");
+	assert_eq!(parsed.org.as_deref(), Some("acme"));
+
+	assert_eq!(parsed.project.as_deref(), Some("studio"));
+	assert_eq!(parsed.channel.as_str(), "beta");
+	assert_eq!(
+		parsed.mode,
+		leptoskit_plugin_updater::UpdateMode::ForceBackground
+	);
+	assert_eq!(parsed.retention.retain_previous_versions, 2);
+	assert_eq!(
+		parsed.signing.macos,
+		leptoskit_plugin_updater::PlatformSigningPolicy::Required
+	);
+	assert_eq!(
+		parsed.signing.windows,
+		leptoskit_plugin_updater::PlatformSigningPolicy::Required
+	);
+	assert_eq!(
+		parsed.signing.linux,
+		leptoskit_plugin_updater::PlatformSigningPolicy::Optional
+	);
+	assert_eq!(parsed.auto_download, Some(true));
+
+	assert_eq!(parsed.install_on_quit, Some(true));
+}
+
+fn assert_workspace_plugin_manifest_deserializes(manifest_path: &Path) -> bool {
+	let Ok(manifest_text) = std::fs::read_to_string(manifest_path) else {
+		return false;
+	};
+	let manifest: toml::Value = toml::from_str(&manifest_text).unwrap();
+	let Some(runtime) = manifest
+		.get("package")
+		.and_then(|p| p.get("metadata"))
+		.and_then(|m| m.get("leptoskit"))
+		.and_then(|l| l.get("runtime"))
+	else {
+		return false;
+	};
+
+	let json_value = serde_json::to_value(runtime).unwrap();
+	let parsed: Plugin = serde_json::from_value(json_value).unwrap_or_else(|error| {
+		panic!(
+			"{} runtime metadata failed strict Plugin deserialization: {error}",
+			manifest_path.display()
+		)
+	});
+	assert!(!parsed.name.is_empty());
+	true
+}
+
+#[test]
+fn every_runtime_plugin_in_workspace_deserializes_strictly() {
+	let workspace_crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+	let checked = std::fs::read_dir(&workspace_crates)
+		.unwrap()
+		.filter(|entry| {
+			let manifest = entry.as_ref().unwrap().path().join("Cargo.toml");
+			assert_workspace_plugin_manifest_deserializes(&manifest)
+		})
+		.count();
+
+	assert!(
+		checked >= 5,
+		"expected workspace runtime plugins to be checked"
+	);
+}
+
+#[test]
+fn updater_plugin_is_skipped_on_mobile_hosts_without_updater_dep() {
+	let mut meta = metadata("Plugin");
+	// Strip the third package's runtime metadata so `updater` is absent from iOS deps.
+	meta.packages[2].metadata = json!({});
+
+	let mut config = LeptoskitConfig::default();
+	config.app.name = "app".into();
+	config.native.plugins = vec!["updater".into()];
+	config.updater.enabled = true;
+
+	let registry = resolve_for_target(meta, &config, Some(Target::Ios)).unwrap();
+	assert!(registry.plugins.is_empty());
 }

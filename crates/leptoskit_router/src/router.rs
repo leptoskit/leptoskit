@@ -605,7 +605,9 @@ mod lazy_tests {
 	use super::*;
 	use crate::Href;
 	use crate::NoMatch;
+	use crate::Pattern;
 	use crate::RouteUrl;
+	use crate::Segment;
 
 	#[derive(Clone, Debug, PartialEq)]
 	enum TestRoute {
@@ -626,9 +628,9 @@ mod lazy_tests {
 
 		fn href(&self) -> Href {
 			match self {
-				Self::Home => Href::from_parts(&[], &[]),
-				Self::Report => Href::from_parts(&["report".to_owned()], &[]),
-				Self::Settings => Href::from_parts(&["settings".to_owned()], &[]),
+				Self::Home => Pattern::new(&[]).static_href(),
+				Self::Report => Pattern::new(&[Segment::Static("report")]).static_href(),
+				Self::Settings => Pattern::new(&[Segment::Static("settings")]).static_href(),
 			}
 		}
 	}

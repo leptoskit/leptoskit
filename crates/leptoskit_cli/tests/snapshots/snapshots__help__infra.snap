@@ -7,6 +7,8 @@ Primary self-hosted track: generates and manages OpenTofu + Kamal infrastructure
 Usage: leptoskit infra [OPTIONS] <COMMAND>
 
 Commands:
+  init            Scaffolds a validated `[infra]` (and optional `[cms]`) block in `leptoskit.toml` for one-off self-hosted Hetzner or `DigitalOcean` servers
+  up              Validates `[infra]` and prints or runs the safe `generate -> plan -> apply -> prepare -> deploy` rollout sequence
   release         Install checked graph artifacts on trusted Linux hosts
   graph           Prints declared unit ownership, placement and release selection as JSON. Does not build, provision, deploy or verify runtime capabilities
   build-verified  Reproduce and package a backend without rebuilding it in the image

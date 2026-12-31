@@ -41,6 +41,8 @@ leptoskit_log = { workspace = true, features = ["testing"] }
 leptoskit_plugin_filesystem = { workspace = true }
 leptoskit_plugin_http = { workspace = true }
 leptoskit_plugin_notifications = { workspace = true, default-features = true }
+# Parses the RPC client's absolute GET query URLs in the guest fixture.
+url = { workspace = true }
 uuid = { workspace = true }
 wasmi = { workspace = true, features = ["wat"] }
 

@@ -40,6 +40,7 @@ import {
 	removeProfile,
 } from "../../leptoskit_app/tests/browser.mjs";
 import {
+	assertDelivered,
 	CATALOGUE,
 	certificate,
 	clickText,
@@ -512,7 +513,7 @@ function diagnostics(assets, failures, errors) {
 	const lines = [
 		`packaged assets: ${
 			REQUIRED_ASSETS.map((path) =>
-				`${path} ${assets.get(path) ?? "was not requested"}`
+				`${path} ${assets.get(path).join(", ") || "was not requested"}`
 			).join(", ")
 		}`,
 	];
@@ -546,7 +547,7 @@ function recordResponse(response, origin, assets, failures) {
 	const path = new URL(response.url).pathname;
 
 	if (REQUIRED_ASSETS.includes(path)) {
-		assets.set(path, response.status);
+		assets.get(path).push(response.status);
 	}
 
 	if (response.status >= HTTP_BAD_REQUEST) {
@@ -699,10 +700,7 @@ async function driveJourneys(
 
 function assertConsoleClean(assets, failures, errors) {
 	for (const path of REQUIRED_ASSETS) {
-		assert(
-			assets.get(path) === HTTP_OK,
-			`${path} answered ${assets.get(path) ?? "no request"}`,
-		);
+		assertDelivered(path, assets.get(path));
 	}
 
 	const unexpectedFailures = failures.filter((failure) =>
@@ -827,7 +825,7 @@ Deno.test({
 		validateConfiguration();
 		const stage = await stageControlPlane();
 		const errors = [];
-		const assets = new Map();
+		const assets = new Map(REQUIRED_ASSETS.map((path) => [path, []]));
 		const failures = [];
 		let server;
 		let container = "";

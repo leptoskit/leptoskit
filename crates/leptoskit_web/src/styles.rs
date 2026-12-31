@@ -224,37 +224,46 @@ pub fn scoped_sheet(
 	styles_active: bool,
 	motion: &str,
 ) -> String {
+	scoped_sheet_with_tailwind(scope, base, classes, kind, styles_active, motion, false)
+}
+
+/// Builds the scoped stylesheet for a single style scope, optionally omitting
+/// inline Tailwind utility rules when a static build-time stylesheet
+/// (`/pkg/leptoskit-tailwind.css`) already provides them.
+#[must_use]
+pub(crate) fn scoped_sheet_with_tailwind(
+	scope: &str,
+	base: &str,
+	classes: &Tailwind,
+	kind: NativeKind,
+	styles_active: bool,
+	motion: &str,
+	omit_tailwind: bool,
+) -> String {
 	#[cfg(all(
-		target_arch = "wasm32",
-		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		any(
+			leptoskit_static_tailwind,
+			all(target_arch = "wasm32", feature = "static-tailwind")
+		),
 		not(test)
 	))]
 	{
-		let _ = classes;
-
-		if base.is_empty() && motion.is_empty() && control_discriminant(kind, styles_active) == 0 {
-			return String::new();
-		}
-
-		let selector = format!(".{scope}");
-		let base_rule = if base.is_empty() {
-			String::new()
-		} else {
-			format!(":where({selector}){{{base}}}")
-		};
-
-		format!(
-			"{base_rule}{}{motion}",
-			control(&selector, kind, styles_active),
-		)
+		let _ = (classes, omit_tailwind);
+		scoped_sheet_without_tailwind(scope, base, kind, styles_active, motion)
 	}
 
 	#[cfg(not(all(
-		target_arch = "wasm32",
-		any(feature = "static-tailwind", leptoskit_static_tailwind),
+		any(
+			leptoskit_static_tailwind,
+			all(target_arch = "wasm32", feature = "static-tailwind")
+		),
 		not(test)
 	)))]
 	{
+		if omit_tailwind {
+			return scoped_sheet_without_tailwind(scope, base, kind, styles_active, motion);
+		}
+
 		// Elements carry their scope as a class.
 		let selector = format!(".{scope}");
 		let base_rule = if base.is_empty() {
@@ -269,6 +278,30 @@ pub fn scoped_sheet(
 			control(&selector, kind, styles_active),
 		)
 	}
+}
+
+fn scoped_sheet_without_tailwind(
+	scope: &str,
+	base: &str,
+	kind: NativeKind,
+	styles_active: bool,
+	motion: &str,
+) -> String {
+	if base.is_empty() && motion.is_empty() && control_discriminant(kind, styles_active) == 0 {
+		return String::new();
+	}
+
+	let selector = format!(".{scope}");
+	let base_rule = if base.is_empty() {
+		String::new()
+	} else {
+		format!(":where({selector}){{{base}}}")
+	};
+
+	format!(
+		"{base_rule}{}{motion}",
+		control(&selector, kind, styles_active),
+	)
 }
 
 /// Assembles the full document stylesheet for a rendered `Element` tree:
@@ -628,11 +661,15 @@ pub(crate) fn delta_into_with_tag(
 		}
 
 		if style.flex_grow != 0.0 {
-			let _ = write!(css, "flex-grow:{};", style.flex_grow);
+			css.push_str("flex-grow:");
+			write_css_f32(css, style.flex_grow);
+			css.push(';');
 		}
 
 		if style.flex_shrink != 0.0 {
-			let _ = write!(css, "flex-shrink:{};", style.flex_shrink);
+			css.push_str("flex-shrink:");
+			write_css_f32(css, style.flex_shrink);
+			css.push(';');
 		}
 
 		if style.flex_basis != Dimension::Auto {
@@ -707,12 +744,16 @@ pub(crate) fn delta_into_with_tag(
 			}
 
 			if border != 0.0 {
-				let _ = write!(css, "border-{edge}-width:{border}px;");
+				let _ = write!(css, "border-{edge}-width:");
+				write_css_f32(css, border);
+				css.push_str("px;");
 			}
 		}
 
 		if let Some(ratio) = style.aspect_ratio {
-			let _ = write!(css, "aspect-ratio:{ratio};");
+			css.push_str("aspect-ratio:");
+			write_css_f32(css, ratio);
+			css.push(';');
 		}
 
 		if let Some(grid) = &style.grid {
@@ -853,11 +894,11 @@ fn box_layout(css: &mut String, element: &Element) {
 		let _ = write!(css, "z-index:{z};");
 	}
 
-	let _ = write!(
-		css,
-		"flex-grow:{};flex-shrink:{};",
-		style.flex_grow, style.flex_shrink
-	);
+	css.push_str("flex-grow:");
+	write_css_f32(css, style.flex_grow);
+	css.push_str(";flex-shrink:");
+	write_css_f32(css, style.flex_shrink);
+	css.push(';');
 	for (name, value, auto) in [
 		("flex-basis", style.flex_basis, "auto"),
 		("width", style.width, "auto"),
@@ -880,11 +921,15 @@ fn box_layout(css: &mut String, element: &Element) {
 		("left", style.inset.left, style.border.left),
 	] {
 		write_dimension(css, edge, value, "auto");
-		let _ = write!(css, "border-{edge}-width:{border}px;");
+		let _ = write!(css, "border-{edge}-width:");
+		write_css_f32(css, border);
+		css.push_str("px;");
 	}
 
 	if let Some(ratio) = style.aspect_ratio {
-		let _ = write!(css, "aspect-ratio:{ratio};");
+		css.push_str("aspect-ratio:");
+		write_css_f32(css, ratio);
+		css.push(';');
 	}
 }
 
@@ -1014,13 +1059,16 @@ fn paints(css: &mut String, props: &NativeProps) {
 			if width > 0.0 {
 				shadows.push(format!(
 					"inset {}px {}px 0 0 var(--lk-border-color)",
-					x * width,
-					y * width
+					fmt_css_f32(x * width),
+					fmt_css_f32(y * width)
 				));
 			}
 		}
 	} else if let Some(width) = props.border_width {
-		shadows.push(format!("inset 0 0 0 {width}px var(--lk-border-color)"));
+		shadows.push(format!(
+			"inset 0 0 0 {}px var(--lk-border-color)",
+			fmt_css_f32(width)
+		));
 	}
 
 	if let Some(shadow) = props.box_shadow {
@@ -1065,30 +1113,28 @@ fn corners(css: &mut String, props: &NativeProps) {
 	let has_rare = !props.rare.is_unset();
 
 	if has_rare && let Some(radii) = props.corner_radii {
-		let _ = write!(
-			css,
-			"border-radius:{}px {}px {}px {}px;",
-			radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left
-		);
+		let tl = fmt_css_f32(radii.top_left);
+		let tr = fmt_css_f32(radii.top_right);
+		let br = fmt_css_f32(radii.bottom_right);
+		let bl = fmt_css_f32(radii.bottom_left);
+		let _ = write!(css, "border-radius:{tl}px {tr}px {br}px {bl}px;");
 		property(
 			css,
 			"clip-path",
 			&if radii.any() {
-				format!(
-					"inset(0 round {}px {}px {}px {}px)",
-					radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left
-				)
+				format!("inset(0 round {tl}px {tr}px {br}px {bl}px)")
 			} else {
 				"none".to_owned()
 			},
 		);
 	} else if let Some(radius) = props.corner_radius {
-		let _ = write!(css, "border-radius:{radius}px;");
+		let formatted = fmt_css_f32(radius);
+		let _ = write!(css, "border-radius:{formatted}px;");
 		property(
 			css,
 			"clip-path",
 			&if radius > 0.0 {
-				format!("inset(0 round {radius}px)")
+				format!("inset(0 round {formatted}px)")
 			} else {
 				"none".to_owned()
 			},
@@ -1096,14 +1142,18 @@ fn corners(css: &mut String, props: &NativeProps) {
 	}
 
 	if has_rare && let Some(opacity) = props.opacity {
-		let _ = write!(css, "opacity:{};", opacity.clamp(0.0, 1.0));
+		css.push_str("opacity:");
+		write_css_f32(css, opacity.clamp(0.0, 1.0));
+		css.push(';');
 	}
 }
 
 /// Writes a text size in `rem`, as Tailwind does, so text grows with the font
 /// size people set in their browser.
 fn font_size(css: &mut String, size: f32) {
-	let _ = write!(css, "font-size:{}rem;", size / keyword::REM);
+	css.push_str("font-size:");
+	write_css_f32(css, size / keyword::REM);
+	css.push_str("rem;");
 }
 
 fn text(css: &mut String, element: &Element) {
@@ -1204,7 +1254,22 @@ pub(crate) const DRAWN_FOCUS: &str = "[data-lk-focus-ring=drawn],[data-lk-focus-
 /// The key of [`DRAWN_FOCUS`] among a render's sheets.
 pub(crate) const DRAWN_FOCUS_SCOPE: &str = "lk-drawn-focus";
 
-/// Inline CSS string for one styled [`TextSpan`] run.
+/// The scope of a run that looks like `css`, the declarations of [`span_css`].
+/// Runs that look the same share it.
+pub(crate) fn span_scope(css: &str) -> String {
+	let mut hasher = ScopeHasher::new();
+	hasher.update(b"span\0");
+	hasher.update(css.as_bytes());
+	short_scope("lk-", hasher.finish())
+}
+
+/// The rule of a run's `scope`. It has the weight of a class, so that a page's
+/// rule for every link doesn't win over the colour of one run.
+pub(crate) fn span_sheet(scope: &str, css: &str) -> String {
+	format!(".{scope}{{{css}}}")
+}
+
+/// CSS declarations for one styled [`TextSpan`] run, empty for a plain one.
 #[must_use]
 pub fn span_css(span: &TextSpan) -> String {
 	let mut css = String::new();
@@ -1555,6 +1620,49 @@ fn css_number(value: f32) -> String {
 	out
 }
 
+/// Formats a CSS float cleanly to at most 4 decimal places, stripping
+/// `f32` representation noise (such as `20.080000162124634` -> `20.08`),
+/// trailing fractional zeroes (`100.0` -> `100`), and `-0`.
+fn write_css_f64(out: &mut String, value: f64) {
+	if !value.is_finite() {
+		out.push('0');
+		return;
+	}
+
+	let start = out.len();
+	let rounded = (value * 10_000.0).round() / 10_000.0;
+	let _ = write!(out, "{rounded:.4}");
+
+	while out.len() > start && out.as_bytes()[out.len() - 1] == b'0' {
+		out.pop();
+	}
+
+	if out.len() > start && out.as_bytes()[out.len() - 1] == b'.' {
+		out.pop();
+	}
+
+	if &out[start..] == "-0" {
+		out.truncate(start);
+		out.push('0');
+	}
+}
+
+fn write_css_f32(out: &mut String, value: f32) {
+	write_css_f64(out, f64::from(value));
+}
+
+fn fmt_css_f32(value: f32) -> String {
+	let mut out = String::with_capacity(16);
+	write_css_f32(&mut out, value);
+	out
+}
+
+fn fmt_css_f64(value: f64) -> String {
+	let mut out = String::with_capacity(16);
+	write_css_f64(&mut out, value);
+	out
+}
+
 /// Renders a vector [`Drawing`] as an inline `<svg>` [`HtmlElement`] with the
 /// same geometry and stroke rules native backends draw.
 #[must_use]
@@ -1582,7 +1690,7 @@ fn vector_path(path: &VectorPath) -> HtmlElement {
 	let dashes = stroke.filter(|s| !s.dash_lengths().is_empty()).map(|s| {
 		s.dash_lengths()
 			.iter()
-			.map(f32::to_string)
+			.map(|&v| fmt_css_f32(v))
 			.collect::<Vec<_>>()
 			.join(" ")
 	});
@@ -1599,16 +1707,16 @@ fn vector_path(path: &VectorPath) -> HtmlElement {
 			(path.rule() == FillRule::Evenodd).then_some("evenodd"),
 		)
 		.attr_opt("stroke", stroke.map(|s| paint_css(s.paint())))
-		.attr_opt("stroke-width", stroke.map(|s| s.width().to_string()))
+		.attr_opt("stroke-width", stroke.map(|s| fmt_css_f32(s.width())))
 		.attr_opt("stroke-linecap", stroke.map(line_cap))
 		.attr_opt("stroke-linejoin", stroke.map(line_join))
-		.attr_opt("stroke-miterlimit", stroke.map(|s| s.miter().to_string()))
+		.attr_opt("stroke-miterlimit", stroke.map(|s| fmt_css_f32(s.miter())))
 		.attr_opt("stroke-dasharray", dashes)
 		.attr_opt(
 			"stroke-dashoffset",
 			stroke
 				.filter(|s| s.dash_offset() != 0.0)
-				.map(|s| s.dash_offset().to_string()),
+				.map(|s| fmt_css_f32(s.dash_offset())),
 		)
 		.attr_opt(
 			"vector-effect",
@@ -1646,11 +1754,21 @@ fn property(css: &mut String, name: &str, value: &str) {
 }
 
 fn write_dimension(css: &mut String, name: &str, value: Dimension, auto: &str) {
-	let _ = match value {
-		Dimension::Auto => write!(css, "{name}:{auto};"),
-		Dimension::Points(v) => write!(css, "{name}:{v}px;"),
-		Dimension::Percent(v) => write!(css, "{name}:{}%;", v * 100.0),
-	};
+	match value {
+		Dimension::Auto => {
+			let _ = write!(css, "{name}:{auto};");
+		}
+		Dimension::Points(v) => {
+			let _ = write!(css, "{name}:");
+			write_css_f32(css, v);
+			css.push_str("px;");
+		}
+		Dimension::Percent(v) => {
+			let _ = write!(css, "{name}:");
+			write_css_f64(css, f64::from(v) * 100.0);
+			css.push_str("%;");
+		}
+	}
 }
 
 fn write_color(css: &mut String, name: &str, color: Color) {
@@ -1664,11 +1782,21 @@ fn edges(css: &mut String, name: &str, rect: Rect<Dimension>, auto: &str) {
 		("bottom", rect.bottom),
 		("left", rect.left),
 	] {
-		let _ = match value {
-			Dimension::Auto => write!(css, "{name}-{edge}:{auto};"),
-			Dimension::Points(v) => write!(css, "{name}-{edge}:{v}px;"),
-			Dimension::Percent(v) => write!(css, "{name}-{edge}:{}%;", v * 100.0),
-		};
+		match value {
+			Dimension::Auto => {
+				let _ = write!(css, "{name}-{edge}:{auto};");
+			}
+			Dimension::Points(v) => {
+				let _ = write!(css, "{name}-{edge}:");
+				write_css_f32(css, v);
+				css.push_str("px;");
+			}
+			Dimension::Percent(v) => {
+				let _ = write!(css, "{name}-{edge}:");
+				write_css_f64(css, f64::from(v) * 100.0);
+				css.push_str("%;");
+			}
+		}
 	}
 }
 
@@ -1683,9 +1811,9 @@ fn tracks(values: &[TrackSizing]) -> String {
 fn track(value: &TrackSizing) -> String {
 	match value {
 		TrackSizing::Auto => "auto".to_owned(),
-		TrackSizing::Points(v) => format!("{v}px"),
-		TrackSizing::Percent(v) => format!("{}%", v * 100.0),
-		TrackSizing::Fraction(v) => format!("{v}fr"),
+		TrackSizing::Points(v) => format!("{}px", fmt_css_f32(*v)),
+		TrackSizing::Percent(v) => format!("{}%", fmt_css_f64(f64::from(*v) * 100.0)),
+		TrackSizing::Fraction(v) => format!("{}fr", fmt_css_f32(*v)),
 		TrackSizing::MinMax(bounds) => {
 			format!("minmax({},{})", track(&bounds.min), track(&bounds.max))
 		}
@@ -1744,5 +1872,67 @@ mod tests {
 		assert!(extracted.contains(&kf_replay));
 		assert!(extracted.contains(DRAWN_FOCUS_SCOPE));
 		assert_eq!(extracted.len(), 5);
+	}
+
+	#[test]
+	fn css_f32_formatting_strips_precision_noise_and_negative_zero() {
+		assert_eq!(fmt_css_f32(100.0), "100");
+		assert_eq!(fmt_css_f32(-0.0), "0");
+		assert_eq!(fmt_css_f32(-0.000_01), "0");
+		assert_eq!(fmt_css_f32(15.0 / 16.0), "0.9375");
+		assert_eq!(fmt_css_f32(14.0 / 16.0), "0.875");
+		assert_eq!(fmt_css_f32(f32::NAN), "0");
+		assert_eq!(fmt_css_f64(20.080_000_162_124_634), "20.08");
+
+		assert_eq!(track(&TrackSizing::Percent(0.2008)), "20.08%");
+		assert_eq!(track(&TrackSizing::Percent(0.14)), "14%");
+		assert_eq!(track(&TrackSizing::Percent(1.0)), "100%");
+		assert_eq!(track(&TrackSizing::Points(-0.0)), "0px");
+		assert_eq!(track(&TrackSizing::Fraction(1.0)), "1fr");
+
+		let mut css = String::new();
+		write_dimension(&mut css, "width", Dimension::Percent(0.2008), "auto");
+		write_dimension(&mut css, "height", Dimension::Points(100.0), "auto");
+		assert_eq!(css, "width:20.08%;height:100px;");
+	}
+
+	#[test]
+	fn scoped_sheet_with_tailwind_omits_utilities_only_when_requested() {
+		let element = Element::view().class("p-4 rounded-xl");
+		let scope = "lk-0123456789abcdef";
+
+		let inline = scoped_sheet_with_tailwind(
+			scope,
+			"width:20px;",
+			element.classes(),
+			NativeKind::View,
+			false,
+			"",
+			false,
+		);
+		assert!(inline.contains(":where(.lk-0123456789abcdef){width:20px;}"));
+		assert!(inline.contains("padding-top:1rem;"));
+
+		let static_tw = scoped_sheet_with_tailwind(
+			scope,
+			"width:20px;",
+			element.classes(),
+			NativeKind::View,
+			false,
+			"",
+			true,
+		);
+		assert_eq!(static_tw, ":where(.lk-0123456789abcdef){width:20px;}");
+
+		let empty_static = scoped_sheet_with_tailwind(
+			scope,
+			"",
+			element.classes(),
+			NativeKind::View,
+			false,
+			"",
+			true,
+		);
+		assert!(empty_static.is_empty());
 	}
 }

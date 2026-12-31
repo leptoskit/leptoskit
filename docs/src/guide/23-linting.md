@@ -121,7 +121,7 @@ clippy = true
 exclude = ["tests/fixtures/**"]
 
 [lint.rules]
-# Each rule is "allow", "warn" (the default), or "deny".
+# Each rule is "allow", "warn", or "deny" (UI rules default to "warn", except color_literal and the 6 auditability rules which default to "allow").
 component_attribute = "deny"
 markup_style = "warn"
 redundant_view = "warn"
@@ -140,21 +140,50 @@ let row = View().child(icon);
 
 ## Verification & anti-obfuscation rules
 
-Projects that publish verifiable releases (`[verify]`) can turn on the six anti-obfuscation rules at once with `[lint] auditability = "standard"` (warns) or `"strict"` (denies), or enable any rule individually under `[lint.rules]`. Every rule defaults to `allow` unless opted in, and `leptoskit verify audit` always evaluates them at `strict` level when auditing a repository.
+Projects that publish verifiable releases (`[verify]`) can turn on the six anti-obfuscation rules at once with `[lint] auditability = "standard"` (warns) or `"strict"` (denies), or enable any rule individually under `[lint.rules]`. Every anti-obfuscation rule defaults to `allow` unless opted in, and `leptoskit verify audit` always evaluates all six at `strict` level when auditing a repository.
 
-| Rule                          | What it catches                                                                                                          |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `no_dynamic_eval`             | `js_sys::eval`, `Function::new_*`, and `.eval(...)` calls that execute unverified code at runtime                        |
-| `no_opaque_inline_js`         | `#[wasm_bindgen(inline_js = ...)]` and `RawHtml::trusted` containing `<script>` or `javascript:` URLs                    |
-| `no_unpinned_external_assets` | External `http://`/`https://` `<script>` tags or `.js`/`.wasm` URLs loaded without Subresource Integrity (`integrity=`)  |
-| `no_raw_env_secret`           | Direct `std::env::var` reads of secret-looking environment variables outside `[verify.capabilities.secrets]`             |
-| `no_response_cloaking`        | Branching on `User-Agent`, forwarded IPs, or client hints alongside crawler/verifier identifiers                         |
-| `no_opaque_build_script`      | `build.rs` scripts invoking network APIs or opaque shell/download tools (`curl`, `wget`, `sh`, `bash`, `python`, `node`) |
+| Rule                          | What it catches                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `no_dynamic_eval`             | `js_sys::eval`, `Function::new_*`, and `.eval(...)` calls that execute unverified code at runtime                                                            |
+| `no_opaque_inline_js`         | `#[wasm_bindgen(inline_js = ...)]` and `RawHtml::trusted` containing `<script>` or `javascript:` URLs                                                        |
+| `no_unpinned_external_assets` | External `http://`/`https://` `<script>` tags or `.js`/`.wasm` URLs loaded without Subresource Integrity (`integrity=`)                                      |
+| `no_raw_env_secret`           | Direct `std::env::var` reads of secret-looking environment variables outside `[verify.capabilities.secrets]` (prefer `leptoskit::secrets::Client::from_env`) |
+| `no_response_cloaking`        | Branching on `User-Agent`, forwarded IPs, or client hints alongside crawler/verifier identifiers                                                             |
+| `no_opaque_build_script`      | `build.rs` scripts invoking network APIs or opaque shell/download tools (`curl`, `wget`, `sh`, `bash`, `python`, `node`)                                     |
 
 ```toml
 [lint]
 markup = "builder"
 auditability = "strict"
+```
+
+## CMS rules
+
+Projects using [Dynamic content and CMS](48-cms.md) are checked by four content-safety rules before deployment (all default to `warn`, and `cms_no_raw_key` automatically elevates to `deny` whenever `[cms]` is enabled with `strict_keys = true`):
+
+| Rule                   | What it catches                                                                                                                                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cms_no_raw_key`       | Raw magic-string keys passed to `cms::Slot`, `cms::ImageSlot`, `cms::Region`, or `cms::Zone`; use a typed `#[derive(cms::Slots)]` enum variant instead                                                                       |
+| `cms_unused_slot`      | Cross-file check for any `#[derive(cms::Slots)]` enum variant declared in the project that is never referenced anywhere in source                                                                                            |
+| `cms_deprecated_slot`  | Any reference to a `#[derive(cms::Slots)]` variant marked `#[cms(deprecated = "...")]` or `#[deprecated]`, surfacing its migration note before deploy                                                                        |
+| `cms_missing_fallback` | `cms::Slot`, `cms::ImageSlot`, `cms::Region`, `cms::Zone`, or `cms::DocumentView` without `.fallback(...)`, `.empty_if_unpublished()`, enum `fallback = …`, or (for `live-only` slots) `.unavailable(...)` / `.pending(...)` |
+
+```rust,ignore
+#[derive(Clone, Copy, Debug, cms::Slots)]
+pub enum SiteSlots {
+	#[cms(key = "about.office-photo", fallback = "/assets/office.webp")]
+	AboutOfficePhoto,
+	#[cms(key = "site.announcement")]
+	SiteAnnouncement,
+}
+
+// Passes all four CMS rules: typed variant + fallback/empty state + accessible label
+View()
+	.child(cms::Region(SiteSlots::SiteAnnouncement).empty_if_unpublished())
+	.child(
+		cms::ImageSlot(SiteSlots::AboutOfficePhoto)
+			.accessibility_label("Our studio workspace"),
+	)
 ```
 
 ## Working with coding agents

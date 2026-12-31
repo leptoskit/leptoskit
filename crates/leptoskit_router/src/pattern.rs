@@ -116,7 +116,7 @@ impl Pattern {
 			}
 		}
 
-		Href::from_parts(&path, &sink.into_query())
+		Href::from_parts(*self, &path, &sink.into_query())
 	}
 
 	/// The path [`leptos_axum`] registers for server rendering.
@@ -156,7 +156,7 @@ impl Pattern {
 				_ => None,
 			})
 			.collect();
-		Href::from_parts(&path, &[])
+		Href::from_parts(*self, &path, &[])
 	}
 }
 

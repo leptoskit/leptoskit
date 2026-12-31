@@ -25,10 +25,12 @@ pub mod application;
 pub mod assets;
 pub mod cli;
 pub mod cloud;
+pub mod cms;
 pub mod deployment;
 pub mod extension;
 pub mod flavor;
 pub mod graph;
+
 pub mod infra;
 
 pub mod mcp;
@@ -38,6 +40,7 @@ pub mod publish;
 pub mod schema;
 
 pub mod services;
+pub mod updater;
 pub mod verify;
 pub mod widgets;
 pub mod workspace;
@@ -53,6 +56,17 @@ pub use cli::CliConfig;
 pub use cloud::CloudConfig;
 pub use cloud::CloudVerificationMode;
 pub use cloud::CloudVerifyConfig;
+pub use cms::CmsCacheConfig;
+pub use cms::CmsConfig;
+pub use cms::CmsEnvironmentBinding;
+pub use cms::CmsEnvironmentsConfig;
+pub use cms::CmsFreshnessPolicy;
+pub use cms::CmsImageFormat;
+pub use cms::CmsMediaConfig;
+pub use cms::CmsMode;
+pub use cms::CmsSiteConfig;
+pub use cms::CmsSiteTheme;
+pub use cms::CmsWorkflowConfig;
 pub use extension::Browser;
 pub use extension::ContentScript;
 pub use extension::ExtensionConfig;
@@ -75,6 +89,11 @@ pub use services::ServiceConfig;
 pub use services::ServiceManifest;
 pub use services::ServiceSource;
 pub use services::ServiceTrust;
+pub use updater::UpdaterConfig;
+pub use updater::UpdaterMode;
+pub use updater::UpdaterProvider;
+pub use updater::UpdaterSigningConfig;
+pub use updater::UpdaterSigningPolicy;
 pub use verify::AuditabilityProfile;
 pub use verify::CapabilitiesConfig;
 pub use verify::TrackingPolicy;
@@ -146,6 +165,10 @@ pub struct LeptoskitConfig {
 	pub native: NativeConfig,
 	/// Over-the-air update settings.
 	pub codepush: CodePushConfig,
+	/// Native desktop automatic update settings (`[updater]`). Omitted from
+	/// serialized configuration while it holds the defaults.
+	#[serde(skip_serializing_if = "UpdaterConfig::is_default")]
+	pub updater: UpdaterConfig,
 	/// The published RPC: what `leptoskit rpc` describes and generates
 	/// clients for.
 	pub rpc: RpcConfig,
@@ -185,6 +208,10 @@ pub struct LeptoskitConfig {
 	/// once `lk cloud launch` has run, or when written by hand.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub cloud: Option<CloudConfig>,
+	/// Database-backed dynamic content, Canvist collaborative editing, attached
+	/// blogs/sub-sites, media optimization, and agent CMS workflows (`[cms]`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub cms: Option<CmsConfig>,
 	/// The leptos and leptoskit plugins activated for this project.
 	pub plugins: Vec<PluginSpec>,
 	/// Services: other processes the app runs beside its server, each with
@@ -230,6 +257,7 @@ impl Default for LeptoskitConfig {
 			bundle: BundleConfig::default(),
 			native: NativeConfig::default(),
 			codepush: CodePushConfig::default(),
+			updater: UpdaterConfig::default(),
 			rpc: RpcConfig::default(),
 			cli: CliConfig::default(),
 			mcp: None,
@@ -241,6 +269,7 @@ impl Default for LeptoskitConfig {
 			extension: None,
 			publish: PublishConfig::default(),
 			cloud: None,
+			cms: None,
 			plugins: Vec::new(),
 			services: BTreeMap::new(),
 			artifacts: BTreeMap::new(),
@@ -1493,6 +1522,7 @@ impl LintConfig {
 				AuditabilityProfile::Standard => LintLevel::Warn,
 				AuditabilityProfile::Strict => LintLevel::Deny,
 			};
+
 			rules.apply_auditability_floor(floor);
 		}
 
@@ -1566,6 +1596,19 @@ pub struct LintRules {
 	pub no_response_cloaking: LintLevel,
 	/// Disallow `build.rs` invoking shells, network tools, or opaque codegen.
 	pub no_opaque_build_script: LintLevel,
+	/// Disallow raw magic-string slot keys passed to CMS components (`cms::Slot`,
+	/// `cms::ImageSlot`, `cms::Region`, `cms::Zone`); prefer `#[derive(cms::Slots)]`
+	/// enums implementing `CmsSlotKey`.
+	pub cms_no_raw_key: LintLevel,
+	/// Flag `#[derive(cms::Slots)]` enum variants that are never referenced in
+	/// the project.
+	pub cms_unused_slot: LintLevel,
+	/// Flag references to `#[derive(cms::Slots)]` variants marked deprecated.
+	pub cms_deprecated_slot: LintLevel,
+	/// Require `.fallback(...)` or `.empty_if_unpublished()` on CMS slot,
+	/// image, region, and document components unless the slot variant defines a
+	/// default fallback.
+	pub cms_missing_fallback: LintLevel,
 }
 
 impl Default for LintRules {
@@ -1584,6 +1627,10 @@ impl Default for LintRules {
 			no_raw_env_secret: LintLevel::Allow,
 			no_response_cloaking: LintLevel::Allow,
 			no_opaque_build_script: LintLevel::Allow,
+			cms_no_raw_key: LintLevel::Warn,
+			cms_unused_slot: LintLevel::Warn,
+			cms_deprecated_slot: LintLevel::Warn,
+			cms_missing_fallback: LintLevel::Warn,
 		}
 	}
 }
@@ -1681,6 +1728,10 @@ pub struct BuildConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each is a switch of its own in leptoskit.toml"
+)]
 pub struct BundleConfig {
 	/// How hard release builds optimize the wasm client for size. A native
 	/// app's guest compiles for speed whatever this says, because the
@@ -1703,6 +1754,12 @@ pub struct BundleConfig {
 	/// next to every compressible file in the output, for servers to send
 	/// as-is.
 	pub precompress: bool,
+	/// Whether release builds write the names of the client's functions to
+	/// `dist/function-names`, which crash reports use to say where a crash
+	/// was. Browsers are never sent it: it's beside `pkg/` and `assets/`, and
+	/// `leptoskit_axum` refuses it. The client grows by about 30 bytes, for
+	/// its build's id. Needs `wasm_opt`, and a server to send the file.
+	pub function_names: bool,
 	/// The most the initial load may weigh, in KiB, brotli-compressed: every
 	/// script and wasm module the page fetches before any lazy chunk. Release
 	/// builds over it fail.
@@ -1717,6 +1774,7 @@ impl Default for BundleConfig {
 			split: true,
 			wasm_opt: true,
 			precompress: true,
+			function_names: false,
 			budget_kib: None,
 		}
 	}
@@ -2162,22 +2220,110 @@ impl IosConfig {
 }
 
 /// What opts the Android app into push. Leave it unset for apps that only
-/// post local notifications; they generate exactly as before, with no
-/// Firebase dependency, no messaging service, and no Google services plugin.
+/// post local notifications; they generate exactly as before, with nothing
+/// for push in them.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default, rename_all = "kebab-case")]
 pub struct AndroidConfig {
-	/// Opts the Android app into push enrollment: generation adds the
-	/// `firebase-messaging` dependency, applies Google's services Gradle
-	/// plugin, and declares the messaging service that forwards FCM
-	/// registration tokens to the notifications plugin, whose `native`
-	/// module enrolls them. Requires the `notifications` plugin in
-	/// `[native] plugins` and the app author's `google-services.json` in
-	/// `hosts/android/app/` — an app-owned file leptoskit never generates.
+	/// Opts the Android app into push enrollment, which the notifications
+	/// plugin's `native` module does. Requires the `notifications` plugin in
+	/// `[native] plugins`.
+	///
+	/// An app with Firebase settings takes its pushes through Firebase:
+	/// either `[native.android.firebase]`, or the app author's
+	/// `google-services.json` in `hosts/android/app/`, an app-owned file
+	/// leptoskit never generates. Generation adds Google's
+	/// `firebase-messaging` library and the messaging service that forwards
+	/// its registration tokens to the plugin.
+	///
+	/// An app with neither needs no Firebase project: Google Play services
+	/// gives it a Web Push address, as it does Chrome, and generation
+	/// declares the receiver its pushes arrive at.
+	///
 	/// Leave it unset for apps that only post local notifications.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub push: bool,
+	/// The Firebase app a push-enabled Android build starts with, in place
+	/// of a `google-services.json`. Unused while `push` is off.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub firebase: Option<FirebaseConfig>,
+}
+
+/// The Firebase settings an Android app starts with: the three values
+/// Firebase needs, as `google-services.json` and the Firebase console's
+/// project settings show them. None is a secret. Each one ships inside every
+/// copy of the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct FirebaseConfig {
+	/// The Firebase project's id, such as `my-app-1a2b3`:
+	/// `project_info.project_id` in `google-services.json`.
+	pub project_id: String,
+	/// The Android app's id in that project, such as
+	/// `1:123456789012:android:0a1b2c3d4e5f`: `mobilesdk_app_id` in
+	/// `google-services.json`. It belongs to one package ID, so a flavor
+	/// with its own package ID sets its own.
+	pub app_id: String,
+	/// The project's Android API key: `current_key` in
+	/// `google-services.json`.
+	pub api_key: String,
+}
+
+impl FirebaseConfig {
+	/// The number of the Firebase project that sends to this app, which the
+	/// app id carries as its second part.
+	#[must_use]
+	pub fn sender_id(&self) -> Option<&str> {
+		let mut parts = self.app_id.split(':');
+		let version = parts.next()?;
+		let sender = parts.next()?;
+		let platform = parts.next()?;
+		let app = parts.next()?;
+		let digits =
+			|part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+
+		(parts.next().is_none()
+			&& digits(version)
+			&& digits(sender)
+			&& platform == "android"
+			&& !app.is_empty()
+			&& app.bytes().all(|byte| byte.is_ascii_hexdigit()))
+		.then_some(sender)
+	}
+
+	/// What is wrong with the first value that cannot be the one Firebase
+	/// issued. The values become Android string resources, where a stray
+	/// quote or `@` would change their meaning.
+	fn problem(&self) -> Option<&'static str> {
+		let made_of = |value: &str, extra: &[u8]| {
+			!value.is_empty()
+				&& value
+					.bytes()
+					.all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
+		};
+
+		if !made_of(&self.project_id, b"-.:") {
+			return Some("`project-id` must be the Firebase project's id, such as `my-app-1a2b3`");
+		}
+
+		if self.sender_id().is_none() {
+			return Some(
+				"`app-id` must be the Firebase id of the Android app, such as \
+				 `1:123456789012:android:0a1b2c3d4e5f`",
+			);
+		}
+
+		if !made_of(&self.api_key, b"-_") {
+			return Some(
+				"`api-key` must be the project's Android API key, `current_key` in \
+				 google-services.json; it is never a service account or a server key",
+			);
+		}
+
+		None
+	}
 }
 
 impl AndroidConfig {
@@ -2763,6 +2909,20 @@ impl std::str::FromStr for NativeTarget {
 	}
 }
 
+/// How a downloaded `CodePush` Wasm release is activated by the host.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CodePushActivation {
+	/// Refresh the Wasm guest in place without restarting the native process.
+	#[default]
+	InApp,
+	/// Stage the release and activate it on the next launch.
+	NextLaunch,
+	/// Immediately replace the guest / restart once downloaded.
+	ForceRestart,
+}
+
 /// Over-the-air update settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2779,6 +2939,14 @@ pub struct CodePushConfig {
 	pub channel: String,
 	/// Whether updates install without asking.
 	pub mandatory: bool,
+	/// How downloaded `CodePush` updates activate (`in-app` hot refresh without
+	/// restarting, `next-launch`, or `force-restart`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub activation: Option<CodePushActivation>,
+	/// Number of previous verified `CodePush` releases to retain on disk for
+	/// automatic rollback before older versions are cleaned up.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub retain_previous_versions: Option<usize>,
 	/// The local staging directory, relative to the app data directory.
 	pub staging_dir: String,
 	/// The ed25519 public keys, hex encoded, whose signed releases the app
@@ -2800,7 +2968,8 @@ pub struct CodePushConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NativeTrackConfig {
-	/// `internal` for iOS or Android, or `direct` for Android only.
+	/// `internal` for iOS, Android, macOS, Linux, or Windows; or `direct` for
+	/// Android, macOS, Linux, or Windows.
 	pub distribution: String,
 	/// Path from the project root to the shipped host's archived
 	/// `codepush.json`. Required for native code push commands only.
@@ -3159,6 +3328,8 @@ impl Default for CodePushConfig {
 			server: String::new(),
 			channel: "production".to_owned(),
 			mandatory: false,
+			activation: None,
+			retain_previous_versions: None,
 			staging_dir: "codepush".to_owned(),
 			public_keys: Vec::new(),
 			provenance: None,
@@ -5138,9 +5309,12 @@ impl LeptoskitConfig {
 			));
 		}
 		self.validate_codepush()?;
+		self.updater
+			.validate(self.cloud.as_ref(), &self.app.platforms)?;
 		self.validate_native()?;
 		self.validate_rpc()?;
 		self.cli.validate(&self.app.name)?;
+
 		self.validate_paths()?;
 
 		self.validate_db()?;
@@ -5192,6 +5366,10 @@ impl LeptoskitConfig {
 
 		if let Some(cloud) = &self.cloud {
 			cloud.resolved(self).map_err(ConfigError::InvalidCloud)?;
+		}
+
+		if let Some(problem) = self.cms.as_ref().and_then(|cms| cms.problem(self)) {
+			return Err(ConfigError::InvalidCms(problem));
 		}
 
 		if let Some(problem) = self.verify.as_ref().and_then(VerifyConfig::problem) {
@@ -5337,6 +5515,16 @@ impl LeptoskitConfig {
 				package_id: package_id.clone(),
 				reason,
 			});
+		}
+
+		if let Some(problem) = self
+			.native
+			.android
+			.firebase
+			.as_ref()
+			.and_then(FirebaseConfig::problem)
+		{
+			return Err(ConfigError::InvalidFirebase(problem));
 		}
 
 		if let Some(team) = &self.native.apple_team_id
@@ -5717,6 +5905,9 @@ pub enum ConfigError {
 	/// `codepush.provenance` cannot work as a policy.
 	#[error("invalid codepush.provenance: {0}")]
 	InvalidCodePushProvenance(String),
+	/// `[updater]` can't work as written.
+	#[error("invalid [updater]: {0}")]
+	InvalidUpdater(String),
 	/// `native.package_id` is not a valid reverse-domain id.
 	#[error("invalid native.package_id `{package_id}`: {reason}")]
 	InvalidPackageId {
@@ -5728,6 +5919,9 @@ pub enum ConfigError {
 	/// `[native.panel]` cannot be used as it is written.
 	#[error("invalid native.panel: {0}")]
 	InvalidPanel(&'static str),
+	/// `[native.android.firebase]` holds a value Firebase never issues.
+	#[error("invalid native.android.firebase: {0}")]
+	InvalidFirebase(&'static str),
 	/// `native.apple_team_id` is not a ten-character Apple team ID.
 	#[error("invalid native.apple_team_id `{0}`: expected 10 uppercase letters or digits")]
 	InvalidAppleTeamId(String),
@@ -5821,6 +6015,9 @@ pub enum ConfigError {
 	/// `[cloud]` can't work as written.
 	#[error("invalid [cloud]: {0}")]
 	InvalidCloud(cloud::CloudError),
+	/// `[cms]` can't work as written.
+	#[error("invalid [cms]: {0}")]
+	InvalidCms(String),
 	/// `[verify]` can't work as written.
 	#[error("invalid [verify]: {0}")]
 	InvalidVerify(String),

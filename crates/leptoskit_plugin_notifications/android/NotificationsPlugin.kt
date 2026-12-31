@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
@@ -56,6 +57,12 @@ public object RemoteRegistration {
         ) : State {
             override fun toString(): String = "token(<${value.length} chars>)"
         }
+
+        /** Google Play services issued a Web Push address, for an app with
+         * no Firebase project. */
+        public data class WebPush(
+            public val subscription: WebSubscription,
+        ) : State
 
         /** The OS refused registration; one of the contract's stable codes. */
         public data class Failed(
@@ -105,6 +112,12 @@ public object RemoteRegistration {
         snapshot = Snapshot(nextRevision(), State.Token(token))
     }
 
+    /** The Web Push address Play services issued for this app. */
+    @Synchronized
+    internal fun noteSubscription(subscription: WebSubscription) {
+        snapshot = Snapshot(nextRevision(), State.WebPush(subscription))
+    }
+
     /** The registration boundary's refusal, as a stable code. */
     @Synchronized
     public fun noteFailure(code: String) {
@@ -116,11 +129,14 @@ public object RemoteRegistration {
         const val OS_REFUSED = "os-refused"
         const val FIREBASE_NOT_CONFIGURED = "firebase-not-configured"
         const val TOKEN_SHAPE = "token-shape"
+        const val WEB_KEY_NEEDED = "web-key-needed"
+        const val PLAY_SERVICES_MISSING = "play-services-missing"
+        const val PLAY_SERVICES_REFUSED = "play-services-refused"
     }
 
     /** Maps the SDK's own failure to its stable code. The one distinction
-     * worth keeping is Firebase without initialization values — the app
-     * author's `google-services.json` is missing — matched on the exception
+     * worth keeping is Firebase without initialization values — the app was
+     * built without its Firebase settings — matched on the exception
      * family, never on error text. */
     internal fun failureCode(error: Throwable?): String =
         when (error) {
@@ -313,43 +329,80 @@ public object ReceivedNotifications {
         }
 
         note(PRESENTED, "", data)
-        post(context, data, title.orEmpty(), body.orEmpty(), channel)
+        post(context, data, title.orEmpty(), body.orEmpty(), PushLook(channel))
     }
 
     /**
-     * Posts a push that arrived while the app was open, through the
-     * channel the message names, or the one the manifest names as the
-     * default — the same choice Firebase makes. A tap opens the app with
-     * the message's data, exactly as a tap on a notification Firebase
-     * posted does. Without a usable channel or permission nothing is
-     * posted; the item is in the inbox either way.
+     * What [WebPushReceiver] was woken with. No one else posts these, so
+     * the plugin does, whether or not the app is open; only one that
+     * arrives while it is open is recorded as shown, as with Firebase.
+     */
+    internal fun noteWebPush(
+        context: Context,
+        message: WebPushMessage,
+        appIsOpen: Boolean,
+    ) {
+        if (message.title == null && message.body == null) {
+            note(MESSAGE, "", message.data)
+
+            return
+        }
+
+        if (appIsOpen) note(PRESENTED, "", message.data)
+        // The plugin made this channel when it registered. The person may
+        // have cleared the app's channels since.
+        context.getSystemService(NotificationManager::class.java)?.let {
+            NotificationsPlugin.ensurePushChannel(it, NotificationsPlugin.DEFAULT_PUSH_CHANNEL)
+        }
+        post(
+            context,
+            message.data,
+            message.title.orEmpty(),
+            message.body.orEmpty(),
+            message.look,
+            NotificationsPlugin.DEFAULT_PUSH_CHANNEL,
+        )
+    }
+
+    /**
+     * Posts a push, through the channel the message names, or the one the
+     * manifest names as the default — the same choice Firebase makes — or
+     * the caller's `lastResort`. A tap opens the app with the message's
+     * data, exactly as a tap on a notification Firebase posted does.
+     * Without a usable channel or permission nothing is posted; the item is
+     * in the inbox either way.
      */
     private fun post(
         context: Context,
         data: Map<String, String>,
         title: String,
         body: String,
-        channel: String?,
+        look: PushLook,
+        lastResort: String? = null,
     ) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val posted =
-            listOfNotNull(channel, NotificationsPlugin.manifestPushChannel(context))
+            listOfNotNull(look.channel, NotificationsPlugin.manifestPushChannel(context), lastResort)
                 .firstOrNull { manager.getNotificationChannel(it) != null } ?: return
-        val id = data[EXTRA_ID].orEmpty()
+        val tag = PUSH_TAG_PREFIX + (look.tag ?: data[EXTRA_ID].orEmpty())
         val builder =
             Notification
                 .Builder(context, posted)
-                .setSmallIcon(NotificationsPlugin.resolveSmallIcon(context))
+                .setSmallIcon(look.smallIcon(context))
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(Notification.BigTextStyle().bigText(body))
-                .setAutoCancel(true)
+                .setAutoCancel(!look.sticky)
 
-        contentIntent(context, PUSH_TAG_PREFIX + id, data + (EXTRA_OPEN to "1"))
+        look.accent()?.let { builder.setColor(it) }
+
+        if (look.badge > 0) builder.setNumber(look.badge)
+
+        contentIntent(context, tag, data + (EXTRA_OPEN to "1"))
             ?.let { builder.setContentIntent(it) }
 
         try {
-            manager.notify(PUSH_TAG_PREFIX + id, 0, builder.build())
+            manager.notify(tag, 0, builder.build())
         } catch (_: SecurityException) {
             // Posting was refused; the inbox still has the item.
         }
@@ -404,6 +457,38 @@ public object ReceivedNotifications {
         }
 
         return data.array()
+    }
+}
+
+/** How a send asked its notification to look on Android. */
+internal data class PushLook(
+    /** The channel's id as the phone holds it, prefix and all. */
+    val channel: String? = null,
+    /** The accent colour, as `#RRGGBB`. */
+    val color: String? = null,
+    /** A drawable's name. */
+    val icon: String? = null,
+    /** Two notifications with one tag are one: the later replaces the
+     * earlier. */
+    val tag: String? = null,
+    /** Stays after it is tapped. */
+    val sticky: Boolean = false,
+    /** The count the launcher may show; zero for none. */
+    val badge: Int = 0,
+) {
+    /** The colour, or `null` for none and for anything that isn't one. */
+    fun accent(): Int? = color?.takeIf(COLOR::matches)?.let(Color::parseColor)
+
+    /** The drawable the send names, or the app's own when it has none by
+     * that name. */
+    fun smallIcon(context: Context): Int {
+        val named = icon?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
+
+        return if (named != 0) named else NotificationsPlugin.resolveSmallIcon(context)
+    }
+
+    private companion object {
+        val COLOR = Regex("#[0-9A-Fa-f]{6}")
     }
 }
 
@@ -553,6 +638,8 @@ class NotificationsPlugin internal constructor(
     smallIcon: Int?,
     private val registrar: FirebaseRegistrar,
     private val remoteWaitLimitMillis: Long,
+    private val webPush: WebPushRegistrar = WebPushRegistrar(WebPushStore(context), SystemPlayServices(context)),
+    private val takesWebPush: Boolean = WebPushReceiver.isDeclared(context),
     private val device: DeviceFacts = SystemDeviceFacts(context),
 ) : NativePlugin {
     /** The constructor the generated app and ordinary registrations use: the
@@ -584,6 +671,10 @@ class NotificationsPlugin internal constructor(
          * wording. */
         internal const val DEFAULT_PUSH_CHANNEL_NAME = "Notifications"
 
+        /** The plugin's `default` channel, which generation names in the
+         * manifest and a push without one falls back to. */
+        internal const val DEFAULT_PUSH_CHANNEL = PREFIX + "default"
+
         /**
          * Uses `@drawable/ic_notification` when `[app.icons]` generated one,
          * otherwise the system information icon.
@@ -592,6 +683,27 @@ class NotificationsPlugin internal constructor(
             val id = context.resources.getIdentifier("ic_notification", "drawable", context.packageName)
 
             return if (id != 0) id else android.R.drawable.ic_dialog_info
+        }
+
+        /**
+         * Makes the default push channel exist. Firebase posts a push that
+         * names no channel — or one that doesn't exist — through the channel
+         * the manifest names, and falls back to a "Miscellaneous" channel of
+         * its own when that one is missing too. Only a channel in the plugin's
+         * own namespace is created, and one that already exists is left exactly
+         * as the app or the person set it: `configure_channel` with the id
+         * `default` renames and reshapes it.
+         */
+        internal fun ensurePushChannel(
+            manager: NotificationManager,
+            id: String?,
+        ) {
+            if (id == null || !id.startsWith(PREFIX) || id.length == PREFIX.length) return
+            if (manager.getNotificationChannel(id) != null) return
+
+            manager.createNotificationChannel(
+                NotificationChannel(id, DEFAULT_PUSH_CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT),
+            )
         }
 
         /** The permission value that means notifications may be posted. */
@@ -669,6 +781,15 @@ class NotificationsPlugin internal constructor(
         /** How often the bounded wait re-reads the broker, in milliseconds. */
         internal const val REMOTE_WAIT_SLICE_MILLIS = 50L
 
+        /** A `REMOTE_REGISTER` request that names a server's key: 65 bytes
+         * as unpadded base64 with their length, then a flag. */
+        internal const val WEB_REGISTER_BYTES = 95
+        internal const val SERVER_KEY_CHARACTERS = 87
+
+        /** The longest Web Push address, matching the Rust contract's
+         * `MAX_WEB_ENDPOINT_BYTES`. */
+        internal const val MAX_WEB_ENDPOINT_BYTES = 2_048
+
         /** The largest show request: an id, title, body, and channel. */
         const val SHOW_BYTES = 4496
 
@@ -703,27 +824,6 @@ class NotificationsPlugin internal constructor(
      */
     private fun noteLaunchIntent() {
         ReceivedNotifications.noteIntentIfPresent((context as? Activity)?.intent)
-    }
-
-    /**
-     * Makes the default push channel exist. Firebase posts a push that
-     * names no channel — or one that doesn't exist — through the channel
-     * the manifest names, and falls back to a "Miscellaneous" channel of
-     * its own when that one is missing too. Only a channel in the plugin's
-     * own namespace is created, and one that already exists is left exactly
-     * as the app or the person set it: `configure_channel` with the id
-     * `default` renames and reshapes it.
-     */
-    internal fun ensurePushChannel(
-        manager: NotificationManager,
-        id: String?,
-    ) {
-        if (id == null || !id.startsWith(PREFIX) || id.length == PREFIX.length) return
-        if (manager.getNotificationChannel(id) != null) return
-
-        manager.createNotificationChannel(
-            NotificationChannel(id, DEFAULT_PUSH_CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT),
-        )
     }
 
     override suspend fun invoke(
@@ -826,7 +926,7 @@ class NotificationsPlugin internal constructor(
     private fun remoteToken(payload: ByteBuffer): ByteArray {
         empty(payload)
 
-        return encodeSnapshot(RemoteRegistration.current())
+        return encodeSnapshot(answer(RemoteRegistration.current()))
     }
 
     /**
@@ -838,9 +938,13 @@ class NotificationsPlugin internal constructor(
      * token as though it were fresh — a late callback still lands in the
      * broker for the next read, and a plugin closed while waiting never
      * succeeds.
+     *
+     * An empty request asks Firebase. One that names a server's key asks
+     * Play services for a Web Push address that only that server can send
+     * to, in an app whose manifest declares [WebPushReceiver].
      */
     private suspend fun registerRemote(payload: ByteBuffer): ByteArray {
-        empty(payload)
+        val register = registration(payload)
 
         if (closed) throw PluginException(PluginException.CANCELLED)
         currentCoroutineContext().ensureActive()
@@ -852,7 +956,7 @@ class NotificationsPlugin internal constructor(
         val asking = registering.compareAndSet(false, true)
 
         try {
-            if (asking) registrar.register()
+            if (asking) register()
 
             val snapshot = waitRemoteChange(since)
 
@@ -864,10 +968,39 @@ class NotificationsPlugin internal constructor(
             return if (snapshot.revision == since) {
                 encodeSnapshot(RemoteRegistration.Snapshot(0, RemoteRegistration.State.Unconfirmed))
             } else {
-                encodeSnapshot(snapshot)
+                encodeSnapshot(answer(snapshot))
             }
         } finally {
             if (asking) registering.set(false)
+        }
+    }
+
+    /** What a `REMOTE_REGISTER` request asks for: Firebase's token, or a
+     * Web Push address for the server's key it carries. */
+    private fun registration(payload: ByteBuffer): () -> Unit {
+        if (!payload.hasRemaining()) return registrar::register
+
+        val input = Reader(payload, WEB_REGISTER_BYTES)
+        val key = input.text(SERVER_KEY_CHARACTERS, false, true)
+        val replace = input.flag()
+        input.finish()
+
+        if (!WebPushKeys.isServerKey(key)) throw PluginException(PluginException.INVALID_ARGUMENT)
+
+        // Without the receiver an address would take pushes that nothing
+        // could ever show, so such an app has only Firebase to ask.
+        return if (takesWebPush) ({ webPush.register(key, replace) }) else registrar::register
+    }
+
+    /** An app without Firebase that can take Web Push is told what is
+     * missing: the server's key, not a Firebase project. */
+    private fun answer(snapshot: RemoteRegistration.Snapshot): RemoteRegistration.Snapshot {
+        val noFirebase = RemoteRegistration.State.Failed(RemoteRegistration.FailureCode.FIREBASE_NOT_CONFIGURED)
+
+        return if (takesWebPush && snapshot.state == noFirebase) {
+            snapshot.copy(state = RemoteRegistration.State.Failed(RemoteRegistration.FailureCode.WEB_KEY_NEEDED))
+        } else {
+            snapshot
         }
     }
 
@@ -892,7 +1025,8 @@ class NotificationsPlugin internal constructor(
     }
 
     /** Encodes a snapshot reply: revision `u64`, state `u32`, then a
-     * length-prefixed string (empty for no answer). */
+     * length-prefixed string (empty for no answer), or three of them for a
+     * Web Push subscription: its address, public key, and secret. */
     internal fun encodeSnapshot(snapshot: RemoteRegistration.Snapshot): ByteArray {
         // Little-endian, as the bridge codec reads every integer: a
         // `ByteBuffer` is big-endian until told otherwise.
@@ -912,6 +1046,14 @@ class NotificationsPlugin internal constructor(
                 // 4, the printable-ASCII kind. State 1 is the iOS hex kind.
                 data.putInt(4)
                 putString(data, state.value, RemoteRegistration.MAX_TOKEN_CHARACTERS)
+            }
+
+            is RemoteRegistration.State.WebPush -> {
+                data.putInt(5)
+
+                for (field in with(state.subscription) { listOf(endpoint, p256dh, auth) }) {
+                    putString(data, field, MAX_WEB_ENDPOINT_BYTES)
+                }
             }
 
             is RemoteRegistration.State.Failed -> {
@@ -1083,12 +1225,7 @@ class NotificationsPlugin internal constructor(
                 3 -> NotificationManager.IMPORTANCE_HIGH
                 else -> throw PluginException(PluginException.INVALID_ARGUMENT)
             }
-        val sound =
-            when (input.number()) {
-                0 -> false
-                1 -> true
-                else -> throw PluginException(PluginException.INVALID_ARGUMENT)
-            }
+        val sound = input.flag()
         input.finish()
         val channel = NotificationChannel(PREFIX + id, title, importance)
         channel.description = description
@@ -1119,6 +1256,13 @@ private class Reader(
 
         return data.int
     }
+
+    fun flag(): Boolean =
+        when (number()) {
+            0 -> false
+            1 -> true
+            else -> throw PluginException(PluginException.INVALID_ARGUMENT)
+        }
 
     fun identifier(): String {
         val value = text(64, false, true)

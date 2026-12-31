@@ -159,8 +159,10 @@
 
 # Services and notifications
 
+- [Dynamic content and CMS](guide/48-cms.md)
 - [Services](guide/32-services.md)
   - [Product analytics](guide/40-product-analytics.md)
+- [Emails](guide/47-emails.md)
 - [Notifications](guide/notifications/readme.md)
   - [Sending](guide/notifications/sending.md)
   - [The inbox](guide/notifications/inbox.md)

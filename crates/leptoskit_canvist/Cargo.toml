@@ -1,14 +1,12 @@
 [package]
 name = "leptoskit_canvist"
-version = "0.3.4"
+version = "0.5.2"
 authors.workspace = true
 categories = ["text-editors", "wasm", "web-programming"]
 edition.workspace = true
 homepage.workspace = true
 keywords = ["editor", "canvas", "rich-text", "leptos", "wasm"]
 license.workspace = true
-# Experimental and unpublished while its host integration settles.
-publish = false
 readme = "readme.md"
 repository.workspace = true
 rust-version.workspace = true
@@ -22,6 +20,8 @@ canvist_extension_history = { workspace = true }
 canvist_extension_ink = { workspace = true, optional = true }
 canvist_extension_paragraph = { workspace = true }
 canvist_headless = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 leptoskit_native = { workspace = true }

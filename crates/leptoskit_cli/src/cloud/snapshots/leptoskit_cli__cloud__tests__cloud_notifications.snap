@@ -2,9 +2,13 @@
 source: crates/leptoskit_cli/src/cloud/tests.rs
 expression: help
 ---
-Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month
+Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month. `test` sends one to your own devices
 
-Usage: notifications [OPTIONS]
+Usage: notifications [OPTIONS] [COMMAND]
+
+Commands:
+  test  Sends a test notification to your own devices, and says which step failed if none got it. It goes to the account in the app that has your confirmed LeptosKit Cloud address, and to nobody else
+  help  Print this message or the help of the given subcommand(s)
 
 Options:
       --url <URL>

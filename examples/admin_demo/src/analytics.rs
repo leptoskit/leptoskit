@@ -351,11 +351,8 @@ impl Month {
 			};
 
 			let mut properties = vec![
-				(
-					"$current_url".to_owned(),
-					text(&format!("https://notes.example{path}")),
-				),
-				("$pathname".to_owned(), text(path)),
+				("$host".to_owned(), text("notes.example")),
+				("$lk_route".to_owned(), text(path)),
 			];
 
 			if index == 0 {

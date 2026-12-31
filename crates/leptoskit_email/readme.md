@@ -14,7 +14,7 @@
 
 <!-- {=emailSummary} -->
 
-Responsive, cross-client transactional HTML email components (`Html`, `Head`, `Preview`, `Body`, `Container`, `Section`, `Row`, `Column`, `Heading`, `Text`, `Button`, `Link`, `Img`, `Markdown`, `Badge`, `Callout`) with pixel-based Tailwind utilities and automatic plain-text fallback rendering.
+Responsive, cross-client transactional HTML email components (`Html`, `Head`, `Preview`, `Body`, `Container`, `Section`, `Row`, `Column`, `Heading`, `Text`, `Button`, `Link`, `Img`, `Markdown`, `Badge`, `Callout`) with pixel-based Tailwind utilities and automatic plain-text fallback rendering, and the emails most apps send (a sign-in code or link, a welcome, an invitation, a security notice, a reminder, a receipt) laid out in a `Brand` you describe once.
 
 <!-- {/emailSummary} -->
 
@@ -30,4 +30,7 @@ Responsive, cross-client transactional HTML email components (`Html`, `Head`, `P
   - Outlook MSO ghost-table width constraints for `Container`
   - Bulletproof `Button` padding with MSO `mso-font-width` and `mso-text-raise` hair-space spacers
   - Hidden `Preview` preheader padded with spam-filter-safe zero-width characters
+- **Your brand, once**: `Brand::new("Harbor", Color::hex(0x1f5f8b))` gives light and dark colors, readable buttons, a header and a footer. `brand.email(subject)` lays out content of your own in it.
+- **Templates**: `OneTimeCode`, `ActionLink`, `Welcome`, `Invitation`, `SecurityNotice`, `Reminder` and `Receipt`, each a small struct that renders to a subject, HTML and plain text. Every word can be replaced.
+- **A gallery**: `gallery(&brand)` is one page with every template in light and dark. `cargo run -p leptoskit_email --example gallery -- target/emails` writes it for two example brands.
 - **Automatic plain-text fallback**: `render(&email)` produces both `html` and `text` from one component tree.

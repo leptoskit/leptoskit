@@ -179,18 +179,43 @@ fn generator(context: &Context<'_>) -> &'static str {
 	}
 }
 
+/// How a flag that every command takes is declared. Clap matches arguments by id, so beside an
+/// app's own commands these get ids that no field can have. Otherwise a command's `profile` would
+/// be read as the program's `--profile`, and fail each time it runs.
+fn shared_flag(context: &Context<'_>, flag: &str, takes_value: bool) -> String {
+	if context.commands.is_none() {
+		return "long".to_owned();
+	}
+
+	let value_name = if takes_value {
+		let name = flag.to_ascii_uppercase().replace('-', "_");
+		format!(", value_name = {}", rust_string(&name))
+	} else {
+		String::new()
+	};
+	format!(
+		"id = {}, long = {}{value_name}",
+		rust_string(&format!("cli.{flag}")),
+		rust_string(flag)
+	)
+}
+
 fn cli_header(context: &Context<'_>, sign_in: bool) -> String {
 	let profile = if sign_in {
-		"\t/// Select an independent sign-in for this server.\n\t#[arg(long, global = true, default_value = \"default\")]\n\tprofile: String,\n"
+		format!(
+			"\t/// Select an independent sign-in for this server.\n\t#[arg({}, global = true, default_value = \"default\")]\n\tprofile: String,\n",
+			shared_flag(context, "profile", true)
+		)
 	} else {
-		""
+		String::new()
 	};
 	let transport_field = if context.options.wire {
 		format!(
 			"\n\t/// HTTP wire transport (`json`, `wire`, `wire+raw`, `wire+lz4`, or \
-			 `wire+deflate`).\n\t/// Also read from `{env}` or `LEPTOSKIT_RPC_TRANSPORT`.\n\t#[arg(long, \
+			 `wire+deflate`).\n\t/// Also read from `{env}` or `LEPTOSKIT_RPC_TRANSPORT`.\n\t#[arg({flag}, \
 			 global = true, value_enum)]\n\ttransport: Option<CliTransport>,\n",
 			env = transport_env_name(context),
+			flag = shared_flag(context, "transport", true),
 		)
 	} else {
 		String::new()
@@ -202,8 +227,8 @@ fn cli_header(context: &Context<'_>, sign_in: bool) -> String {
 		 api::*;\nuse clap::Parser;\nuse clap::Subcommand;\n\n/// A typed \
 		 client for the {title} RPC.\n#[derive(Debug, Parser)]\n#[command(\n\tname = \
 		 {command_name},\n\tversion,\n\tabout = {about},\n)]\nstruct Cli {{\n\t/// The origin the \
-		 RPC is served from, such as https://api.example.com.\n\t#[arg(long, global = true)]\n\t\
-		 server_url: Option<String>,\n\t/// Print a compact JSON result or error. Device login is disabled.\n\t#[arg(long, global = true)]\n\tjson: bool,\n\t/// Fail instead of requesting interactive sign-in.\n\t#[arg(long, global = true)]\n\tnon_interactive: bool,\n{transport_field}{profile}\n\t#[command(subcommand)]\n\tcommand: \
+		 RPC is served from, such as https://api.example.com.\n\t#[arg({server_url}, global = true)]\n\t\
+		 server_url: Option<String>,\n\t/// Print a compact JSON result or error. Device login is disabled.\n\t#[arg({json}, global = true)]\n\tjson: bool,\n\t/// Fail instead of requesting interactive sign-in.\n\t#[arg({non_interactive}, global = true)]\n\tnon_interactive: bool,\n{transport_field}{profile}\n\t#[command(subcommand)]\n\tcommand: \
 		 Command,\n}}\n\n/// One command per published function.\n#[derive(Debug, Subcommand)]\nenum \
 		 Command {{\n",
 		banner = context.banner("//"),
@@ -212,6 +237,9 @@ fn cli_header(context: &Context<'_>, sign_in: bool) -> String {
 		login_module = if sign_in { "mod login;\n" } else { "" },
 		command_name = rust_string(&command_name(context)),
 		generator = generator(context),
+		server_url = shared_flag(context, "server-url", true),
+		json = shared_flag(context, "json", false),
+		non_interactive = shared_flag(context, "non-interactive", false),
 		about = rust_string(&format!(
 			"A command line for the {} RPC. Use --help on a command for arguments, permissions and examples.",
 			context.spec.title
@@ -307,6 +335,10 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 
 	channel_declarations(&mut out, &channels);
 
+	if context.commands.is_some() {
+		out.push_str("\t#[command(flatten)]\n\tApp(app_commands::Commands),\n");
+	}
+
 	if context.updates.is_some() {
 		out.push_str(
 			"\t/// Check for a signed release or download a verified archive.\n\tUpdate(update::Options),\n",
@@ -344,7 +376,7 @@ pub(super) fn authenticated(mut api: Client, header: reqwest::header::HeaderValu
 		out.push_str("mod update;\n");
 	}
 
-	out.push_str(ENTRY);
+	out.push_str(&entry(context));
 	out.push_str(&main_source(
 		context,
 		signed,
@@ -399,6 +431,18 @@ fn ux_source(context: &Context<'_>) -> String {
 impl Failure {
 	pub fn update(message: &'static str) -> Self {
 		Self { exit: 5, code: "update_failed", message: message.into() }
+	}
+}
+"#,
+		);
+	}
+
+	if context.commands.is_some() {
+		ux.push_str(
+			r#"
+impl Failure {
+	pub fn app(error: impl std::fmt::Display) -> Self {
+		Self { exit: 1, code: "command_failed", message: format!("{error:#}") }
 	}
 }
 "#,
@@ -613,6 +657,18 @@ impl LocalCommands {
 	}
 }
 
+/// The app's own commands run before anything a server call needs is set up, so they can start a
+/// runtime of their own.
+fn entry(context: &Context<'_>) -> String {
+	let app = if context.commands.is_some() {
+		"\n\tif let Command::App(command) = cli.command {\n\t\treturn \
+		 ux::finish(command.run().map_err(ux::Failure::app), machine);\n\t}\n\n"
+	} else {
+		""
+	};
+	ENTRY.replace("__APP_COMMANDS__", app)
+}
+
 const ENTRY: &str = r#"
 fn main() {
 	let cli = match cli_snapshot::try_parse::<Cli>(SNAPSHOT, std::convert::identity) {
@@ -623,7 +679,7 @@ fn main() {
 		Err(error) => error.exit(),
 	};
 	let machine = cli.json;
-	let result = match &cli.command {
+__APP_COMMANDS__	let result = match &cli.command {
 		Command::Discover => ux::discovery(OPERATIONS, None),
 		Command::Describe { path } => ux::discovery(OPERATIONS, Some(path)),
 		Command::Completions { shell } => {
@@ -803,6 +859,10 @@ fn main_source(
 	} else {
 		""
 	};
+
+	if context.commands.is_some() {
+		arms.push_str("\t\tCommand::App(_) => unreachable!(),\n");
+	}
 
 	for command in channels {
 		let values: Vec<String> = command
@@ -1101,6 +1161,21 @@ tempfile = "3"
 	} else {
 		""
 	};
+	// Cargo builds clap without its own checks in a release. They catch a command or a flag that
+	// two parts of the program define, so an app with commands of its own keeps them.
+	let (app_dep, checks) = context
+		.commands
+		.as_ref()
+		.map_or_else(Default::default, |commands| {
+			(
+				format!(
+					"app_commands = {{ package = {}, path = {} }}\n",
+					toml_string(commands.package),
+					toml_string(commands.path)
+				),
+				"\n[profile.release.package.clap_builder]\ndebug-assertions = true\n",
+			)
+		});
 	let wire_dep = if context.options.wire {
 		"leptoskit_wire = \"0.5\"\n"
 	} else {
@@ -1121,7 +1196,7 @@ publish = false
 description = {description}
 
 [dependencies]
-clap = {{ version = \"4\", features = [\"derive\"] }}
+{app_dep}clap = {{ version = \"4\", features = [\"derive\"] }}
 clap_complete = \"4\"
 futures-util = {{ version = \"0.3\", default-features = false, features = [\"sink\"] }}
 {update_deps}{wire_dep}monochange_snapshot = \"0.1.4\"
@@ -1133,7 +1208,7 @@ thiserror = \"2\"
 tokio = {{ version = \"1\", features = [\"macros\", \"rt\", \"sync\", \"time\"] }}
 tokio-tungstenite = {{ version = \"0.30\", default-features = false, features = [\"connect\", \
 		 \"rustls-tls-webpki-roots\"] }}
-",
+{checks}",
 		banner = context.banner("#"),
 		name = toml_string(&context.options.package_name),
 		version = toml_string(&context.version),
@@ -1183,6 +1258,15 @@ fn readme(
 				.into(),
 		);
 	}
+
+	if context.commands.is_some() {
+		commands.push(
+			"- Commands the app adds itself, which `--help` lists beside these. `discover` and \
+			 `describe` cover only the operations on the server."
+				.into(),
+		);
+	}
+
 	let transport_note = if context.options.wire {
 		let default_name = if context.options.default_wire {
 			"wire"
@@ -1354,7 +1438,15 @@ Watch and join commands stream newline-delimited JSON until interrupted.
 
 Success returns a result on stdout. Errors go to stderr. Exit codes are 2 for input,
 3 for sign-in, 4 for access denied, 5 for RPC failure and 6 for network failure.
-{update_help}{approval_help}",
+{app_help}{update_help}{approval_help}",
+		app_help = if context.commands.is_some() {
+			format!(
+				"\nThe app adds commands of its own, which `{discover}` doesn't list. Find them with\n\
+				 `{binary} --help`. They take flags instead of `--input-json`, and exit 1 when they fail.\n"
+			)
+		} else {
+			String::new()
+		},
 		update_help = if context.updates.is_some() {
 			"\nUse `update --help` offline. Only check or download releases on request.\n\
 			 `update --check` verifies the manifest. `update --download PATH` saves a newer archive\n\

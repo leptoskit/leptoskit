@@ -275,19 +275,16 @@ fn to_pascal_case(name: &str) -> String {
 		.collect()
 }
 
-/// Checks a parsed file against every rule the configuration turns on, passing
-/// the file path so path-sensitive rules such as `no_opaque_build_script`
-/// (`build.rs`) run with full context.
-///
-/// `source` is the text `file` was parsed from: a `// leptoskit-lint:
-/// allow(rule)` comment on the line above a finding silences it.
+/// Checks a parsed file against every enabled rule using a pre-collected
+/// cross-file CMS slot catalog.
 #[must_use]
-pub fn check_file_at(
+pub(crate) fn check_file_with_cms(
 	file: &syn::File,
 	source: &str,
 	file_path: Option<&std::path::Path>,
 	config: &LintConfig,
 	components: &ComponentNames,
+	cms_catalog: &crate::cms::CmsSlotCatalog,
 ) -> Vec<Finding> {
 	let effective = config.effective_rules();
 	let mut checker = Checker {
@@ -302,6 +299,9 @@ pub fn check_file_at(
 		.extend(crate::auditability::check_auditability(
 			file, file_path, &effective,
 		));
+	checker
+		.findings
+		.extend(crate::cms::check_cms_file(file, &effective, cms_catalog));
 	let allowed = allow_comments(source);
 	let mut findings = checker.findings;
 	findings.retain(|finding| {
@@ -734,6 +734,10 @@ fn returns_view(output: &ReturnType) -> bool {
 
 /// The rules each line silences with a `// leptoskit-lint: allow(rule, …)`
 /// comment on the line above it.
+pub(crate) fn allow_comments_map(source: &str) -> HashMap<usize, BTreeSet<&str>> {
+	allow_comments(source)
+}
+
 fn allow_comments(source: &str) -> HashMap<usize, BTreeSet<&str>> {
 	const DIRECTIVE: &str = "leptoskit-lint: allow(";
 

@@ -31,8 +31,13 @@ fn loopback(url: &url::Url) -> bool {
 }
 
 pub(super) fn agent(origin: &str) -> ureq::Agent {
+	agent_waiting(origin, std::time::Duration::from_secs(30))
+}
+
+/// An agent whose every request gives up after `timeout`.
+pub(super) fn agent_waiting(origin: &str, timeout: std::time::Duration) -> ureq::Agent {
 	let mut config = ureq::Agent::config_builder()
-		.timeout_global(Some(std::time::Duration::from_secs(30)))
+		.timeout_global(Some(timeout))
 		.max_redirects(0)
 		.http_status_as_error(false);
 

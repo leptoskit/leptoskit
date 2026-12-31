@@ -1,0 +1,26 @@
+[package]
+name = "leptoskit_cms_macros"
+version = "0.5.2"
+authors.workspace = true
+categories = ["development-tools::procedural-macro-helpers", "web-programming"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["cms", "macros", "leptoskit", "content"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Procedural macros (`#[derive(Slots)]`, `#[derive(Document)]`, `#[derive(Collection)]`) for typed LeptosKit CMS schemas."
+
+[lib]
+proc-macro = true
+
+[dependencies]
+convert_case = { workspace = true }
+proc-macro-crate = { workspace = true }
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+syn = { workspace = true, features = ["full"] }
+
+[lints]
+workspace = true

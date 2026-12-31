@@ -221,6 +221,17 @@ enum Command {
 	},
 }
 
+impl Command {
+	/// Whether running this command does not depend on settled guest state
+	/// from prior plugin completions in the same batch.
+	const fn defers_completion_wake(&self) -> bool {
+		matches!(
+			self,
+			Self::Complete { .. } | Self::CompleteWorker { .. } | Self::Wake | Self::BackgroundWake
+		)
+	}
+}
+
 /// A call for the platform, with the Rust job it resolved to, if any.
 struct PlatformRequest {
 	request: NativeRequest,
@@ -1188,15 +1199,20 @@ fn hear_key(app: &mut App, shared: &Shared, node: usize, event: &NativeEvent) ->
 	status
 }
 
-/// Runs one batch of commands and the frame, then does what a UI-thread pump
-/// does: poll the service, move cancellations and native requests to the
-/// outbox, and render. Returns whether it handed the platform a call.
-fn step(
+struct BatchOutcome {
+	rive_images: Vec<RiveImage>,
+	rive_pending: Option<bool>,
+	system_back: Vec<bool>,
+}
+
+/// Applies one drained command batch in order, batching consecutive plugin
+/// completion wakeups until a command that depends on settled guest state or
+/// the end of the batch.
+fn apply_commands(
 	app: &mut App,
 	shared: &Shared,
 	commands: VecDeque<Command>,
-	frame: Option<Frame>,
-) -> Result<bool, String> {
+) -> Result<BatchOutcome, String> {
 	#[cfg(all(feature = "rive", not(target_arch = "wasm32")))]
 	let mut rive_images = Vec::new();
 	#[cfg(not(all(feature = "rive", not(target_arch = "wasm32"))))]
@@ -1206,13 +1222,14 @@ fn step(
 	#[cfg(not(all(feature = "rive", not(target_arch = "wasm32"))))]
 	let rive_pending: Option<bool> = None;
 	let mut system_back = Vec::new();
-	let events = events_in(&commands);
-
-	if app.poll_timers() < 0 {
-		return Err(app.error.clone());
-	}
+	let mut completions_pending = false;
 
 	for command in commands {
+		if !command.defers_completion_wake() && flush_completions(app, &mut completions_pending) < 0
+		{
+			return Err(app.error.clone());
+		}
+
 		let status = match command {
 			Command::Start { width, height } => app.start(width, height),
 			Command::Resize {
@@ -1224,8 +1241,10 @@ fn step(
 			Command::FontsChanged => app.fonts_changed(),
 			Command::Event { node, event } => app.dispatch_event(node, &event),
 			Command::Key { node, event } => hear_key(app, shared, node, &event),
-			Command::Complete { id, reply } => complete(app, id, reply),
-			Command::CompleteWorker { id, reply } => complete_worker(app, id, *reply),
+			Command::Complete { id, reply } => complete(app, id, reply, &mut completions_pending),
+			Command::CompleteWorker { id, reply } => {
+				complete_worker(app, id, *reply, &mut completions_pending)
+			}
 			Command::Wake => 0,
 			Command::BackgroundWake => {
 				app.set_service_wake_reason(super::ServiceWakeReason::Background);
@@ -1272,6 +1291,38 @@ fn step(
 			return Err(app.error.clone());
 		}
 	}
+
+	if flush_completions(app, &mut completions_pending) < 0 {
+		return Err(app.error.clone());
+	}
+
+	Ok(BatchOutcome {
+		rive_images,
+		rive_pending,
+		system_back,
+	})
+}
+
+/// Runs one batch of commands and the frame, then does what a UI-thread pump
+/// does: poll the service, move cancellations and native requests to the
+/// outbox, and render. Returns whether it handed the platform a call.
+fn step(
+	app: &mut App,
+	shared: &Shared,
+	commands: VecDeque<Command>,
+	frame: Option<Frame>,
+) -> Result<bool, String> {
+	let events = events_in(&commands);
+
+	if app.poll_timers() < 0 {
+		return Err(app.error.clone());
+	}
+
+	let BatchOutcome {
+		rive_images,
+		rive_pending,
+		system_back,
+	} = apply_commands(app, shared, commands)?;
 
 	if let Some(frame) = frame
 		&& app.deliver_frame(frame) < 0
@@ -1375,26 +1426,49 @@ fn events_in(commands: &VecDeque<Command>) -> usize {
 		.count()
 }
 
-/// Completes a platform plugin call. A call the guest stopped waiting for is
-/// ignored, as the UI-thread runtimes ignore it.
-fn complete(app: &mut App, id: CallId, reply: Result<Bytes, Error>) -> i32 {
+/// Completes a platform plugin call without waking the guest yet, so
+/// consecutive completions in the same step share one `wake_plugins()` pass.
+/// If the bridge's buffered-reply budget is full while earlier completions are
+/// pending, wakes the guest first so it can drain them. A call the guest
+/// stopped waiting for is ignored, as the UI-thread runtimes ignore it.
+fn complete(app: &mut App, id: CallId, reply: Result<Bytes, Error>, pending: &mut bool) -> i32 {
+	if *pending
+		&& let Ok(bytes) = &reply
+		&& app.host_mut().plugins().check_reply(id, bytes.len()) == Err(Error::Busy)
+		&& flush_completions(app, pending) < 0
+	{
+		return -1;
+	}
+
 	let bridge = app.host_mut().plugins();
 	let reply = reply.and_then(|bytes| bridge.check_reply(id, bytes.len()).map(|()| bytes));
 	let completed = bridge.complete(id, reply);
-	woken(app, completed)
+	record_completion(app, completed, pending)
 }
 
-fn complete_worker(app: &mut App, id: CallId, reply: WorkerReply) -> i32 {
+fn complete_worker(app: &mut App, id: CallId, reply: WorkerReply, pending: &mut bool) -> i32 {
+	if *pending
+		&& let Ok(ok_reply) = &reply.0
+		&& app
+			.host_mut()
+			.plugins()
+			.check_reply(id, ok_reply.bytes().len())
+			== Err(Error::Busy)
+		&& flush_completions(app, pending) < 0
+	{
+		return -1;
+	}
+
 	let completed = app.host_mut().plugins().complete_reply(id, reply.0);
-	woken(app, completed)
+	record_completion(app, completed, pending)
 }
 
-/// Lets the guest run after a completion.
-fn woken(app: &mut App, completed: Result<(), Error>) -> i32 {
+/// Records one completion so the guest wakes once for the batch.
+fn record_completion(app: &mut App, completed: Result<(), Error>, pending: &mut bool) -> i32 {
 	match completed {
 		Ok(()) => {
-			let result = app.host_mut().wake_plugins();
-			app.record(result)
+			*pending = true;
+			0
 		}
 		Err(Error::InvalidCall) => 0,
 		Err(error) => {
@@ -1402,6 +1476,16 @@ fn woken(app: &mut App, completed: Result<(), Error>) -> i32 {
 			-1
 		}
 	}
+}
+
+/// Lets the guest run once for any completions registered since the last wakeup.
+fn flush_completions(app: &mut App, pending: &mut bool) -> i32 {
+	if !std::mem::replace(pending, false) {
+		return 0;
+	}
+
+	let result = app.host_mut().wake_plugins();
+	app.record(result)
 }
 
 /// Resolves a call for a worker or async Rust plugin into its job here, on
@@ -1578,5 +1662,160 @@ mod tests {
 
 		assert!(shared.next_batch().is_none());
 		assert!(shared.lock().commands.is_empty());
+	}
+
+	const COUNT_WAKES_GUEST: &[u8] = br#"(module
+	 (import "leptoskit" "node_create" (func $create (param i64 i32)))
+	 (import "leptoskit" "commit" (func $commit))
+	 (import "leptoskit_plugins_v1" "resolve" (func $resolve (param i32 i32) (result i64)))
+	 (import "leptoskit_plugins_v1" "submit" (func $submit (param i32 i32 i32 i32) (result i64)))
+	 (memory (export "memory") 1)
+	 (data (i32.const 0) "counter")
+	 (func (export "leptoskit_main")
+	   (call $create (i64.const 1) (i32.const 0))
+	   (call $commit))
+	 (func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32)
+	   (drop (call $submit (i32.wrap_i64 (call $resolve (i32.const 0) (i32.const 7))) (i32.const 1) (i32.const 0) (i32.const 0)))
+	   i32.const 1)
+	 (func (export "leptoskit_plugins_ready")
+	   (drop (call $submit (i32.wrap_i64 (call $resolve (i32.const 0) (i32.const 7))) (i32.const 0) (i32.const 0) (i32.const 0))))
+	)"#;
+
+	fn start_running_call(app: &mut App, plugin: leptoskit_bridge::PluginId) -> CallId {
+		app.with_host(|host| {
+			let bridge = host.plugins();
+			let id = bridge
+				.submit(plugin, leptoskit_bridge::MethodId(0), Bytes::new())
+				.unwrap();
+			let request = bridge.next_request().unwrap();
+			assert_eq!(request.id, id);
+			id
+		})
+	}
+
+	fn drain_counter_methods(shared: &Shared, counter: leptoskit_bridge::PluginId) -> Vec<u32> {
+		shared
+			.lock()
+			.requests
+			.drain(..)
+			.filter(|req| req.request.plugin == counter.0)
+			.map(|req| req.request.method)
+			.collect()
+	}
+
+	#[test]
+	fn consecutive_completions_batch_wake_plugins_and_preserve_ordering() {
+		let mut app = App::new(COUNT_WAKES_GUEST).unwrap();
+		let (platform, counter) = app.with_host(|host| {
+			let bridge = host.plugins();
+			let platform = bridge
+				.register("platform", [leptoskit_bridge::MethodId(0)])
+				.unwrap();
+			bridge
+				.grant(platform, leptoskit_bridge::MethodId(0), true)
+				.unwrap();
+			let counter = bridge
+				.register(
+					"counter",
+					[leptoskit_bridge::MethodId(0), leptoskit_bridge::MethodId(1)],
+				)
+				.unwrap();
+			bridge
+				.grant(counter, leptoskit_bridge::MethodId(0), true)
+				.unwrap();
+			bridge
+				.grant(counter, leptoskit_bridge::MethodId(1), true)
+				.unwrap();
+			(platform, counter)
+		});
+		let shared = shared();
+		shared.post(Command::Start {
+			width: 100.0,
+			height: 100.0,
+		});
+		let (commands, frame) = shared.next_batch().unwrap();
+		step(&mut app, &shared, commands, frame).unwrap();
+		assert_eq!(drain_counter_methods(&shared, counter), Vec::<u32>::new());
+
+		// Three consecutive completions (mixing Complete, Wake, and
+		// CompleteWorker) share a single `wake_plugins()` call.
+		let c1 = start_running_call(&mut app, platform);
+		let c2 = start_running_call(&mut app, platform);
+		let c3 = start_running_call(&mut app, platform);
+		shared.post(Command::Complete {
+			id: c1,
+			reply: Ok(Bytes::from_static(b"one")),
+		});
+		shared.post(Command::Wake);
+		shared.post(Command::Complete {
+			id: c2,
+			reply: Ok(Bytes::from_static(b"two")),
+		});
+		shared.post(Command::CompleteWorker {
+			id: c3,
+			reply: Box::new(WorkerReply(Ok(Bytes::from_static(b"three").into()))),
+		});
+		let (commands, frame) = shared.next_batch().unwrap();
+		step(&mut app, &shared, commands, frame).unwrap();
+		assert_eq!(drain_counter_methods(&shared, counter), [0]);
+		for (id, expected) in [
+			(c1, b"one".as_slice()),
+			(c2, b"two".as_slice()),
+			(c3, b"three".as_slice()),
+		] {
+			let result = app
+				.with_host(|host| host.plugins().take_result(id).unwrap().unwrap())
+				.unwrap();
+			assert_eq!(result.as_ref(), expected);
+		}
+
+		// A UI event between two completions flushes the first batch before
+		// dispatching the event, then wakes once more for the trailing batch.
+		let c4 = start_running_call(&mut app, platform);
+		let c5 = start_running_call(&mut app, platform);
+		shared.post(Command::Complete {
+			id: c4,
+			reply: Ok(Bytes::from_static(b"before")),
+		});
+		shared.post(Command::Event {
+			node: 0,
+			event: NativeEvent::Press,
+		});
+		shared.post(Command::Complete {
+			id: c5,
+			reply: Ok(Bytes::from_static(b"after")),
+		});
+		let (commands, frame) = shared.next_batch().unwrap();
+		step(&mut app, &shared, commands, frame).unwrap();
+		assert_eq!(drain_counter_methods(&shared, counter), [0, 1, 0]);
+		app.with_host(|host| {
+			assert_eq!(
+				host.plugins()
+					.take_result(c4)
+					.unwrap()
+					.unwrap()
+					.unwrap()
+					.as_ref(),
+				b"before"
+			);
+			assert_eq!(
+				host.plugins()
+					.take_result(c5)
+					.unwrap()
+					.unwrap()
+					.unwrap()
+					.as_ref(),
+				b"after"
+			);
+		});
+
+		// Completing an unknown call never triggers a spurious wakeup.
+		shared.post(Command::Complete {
+			id: CallId(999_999),
+			reply: Ok(Bytes::from_static(b"stale")),
+		});
+		let (commands, frame) = shared.next_batch().unwrap();
+		step(&mut app, &shared, commands, frame).unwrap();
+		assert_eq!(drain_counter_methods(&shared, counter), Vec::<u32>::new());
 	}
 }

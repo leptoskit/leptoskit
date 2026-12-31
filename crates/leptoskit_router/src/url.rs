@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::Pattern;
+
 /// A URL's decoded path segments and query pairs: everything a route matches
 /// against.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -64,8 +66,14 @@ impl RouteUrl {
 
 /// A route's path and query string, ready to use as a link. It always starts
 /// with `/`, never with `//`, so it never leaves the app's origin.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Href(String);
+///
+/// Two hrefs are equal when they lead to the same address, whichever route
+/// wrote them.
+#[derive(Clone, Debug)]
+pub struct Href {
+	address: String,
+	pattern: Pattern,
+}
 
 /// Whether a URL path can hold `value` as one segment. Browsers drop empty
 /// segments and resolve `.` and `..`, escaped or not, so no URL can carry
@@ -77,19 +85,29 @@ pub(crate) fn is_segment(value: &str) -> bool {
 impl Href {
 	/// The href as a string slice.
 	pub fn as_str(&self) -> &str {
-		&self.0
+		&self.address
+	}
+
+	/// The pattern of the route that wrote the href, such as `/notes/:note`:
+	/// which screen it leads to, without which note.
+	pub fn pattern(&self) -> Pattern {
+		self.pattern
 	}
 
 	/// The path alone, without the query string.
 	pub(crate) fn path(&self) -> &str {
-		self.0
+		self.address
 			.split_once('?')
 			.map_or(self.as_str(), |(path, _)| path)
 	}
 
-	/// An href from path segments that each pass [`is_segment`], and query
-	/// pairs.
-	pub(crate) fn from_parts(segments: &[String], query: &[(&str, String)]) -> Self {
+	/// `pattern`'s href from path segments that each pass [`is_segment`], and
+	/// query pairs.
+	pub(crate) fn from_parts(
+		pattern: Pattern,
+		segments: &[String],
+		query: &[(&str, String)],
+	) -> Self {
 		let mut href = String::new();
 
 		for segment in segments {
@@ -109,25 +127,42 @@ impl Href {
 			encode_into(&mut href, value, QUERY_SAFE);
 		}
 
-		Self(href)
+		Self {
+			address: href,
+			pattern,
+		}
+	}
+}
+
+impl PartialEq for Href {
+	fn eq(&self, other: &Self) -> bool {
+		self.address == other.address
+	}
+}
+
+impl Eq for Href {}
+
+impl std::hash::Hash for Href {
+	fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+		self.address.hash(state);
 	}
 }
 
 impl fmt::Display for Href {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-		formatter.write_str(&self.0)
+		formatter.write_str(&self.address)
 	}
 }
 
 impl AsRef<str> for Href {
 	fn as_ref(&self) -> &str {
-		&self.0
+		&self.address
 	}
 }
 
 impl From<Href> for String {
 	fn from(href: Href) -> Self {
-		href.0
+		href.address
 	}
 }
 
@@ -255,6 +290,9 @@ fn hex_value(digit: u8) -> Option<u8> {
 mod tests {
 	use super::*;
 
+	/// The pattern of these hrefs, which doesn't change how they're written.
+	const ROOT: Pattern = Pattern::new(&[]);
+
 	fn query(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 		pairs
 			.iter()
@@ -319,6 +357,7 @@ mod tests {
 	#[test]
 	fn hrefs_escape_what_would_change_their_meaning() {
 		let href = Href::from_parts(
+			ROOT,
 			&["a b".to_owned(), "x/y".to_owned(), "ünï".to_owned()],
 			&[("q", "1&2=3+4".to_owned())],
 		);
@@ -330,7 +369,7 @@ mod tests {
 
 	#[test]
 	fn an_href_reads_as_a_string() {
-		let href = Href::from_parts(&["notes".to_owned()], &[]);
+		let href = Href::from_parts(ROOT, &["notes".to_owned()], &[]);
 		assert_eq!(href.to_string(), "/notes");
 		assert_eq!(href.as_ref(), "/notes");
 		assert_eq!(String::from(href), "/notes");
@@ -338,9 +377,9 @@ mod tests {
 
 	#[test]
 	fn an_empty_href_is_the_root() {
-		assert_eq!(Href::from_parts(&[], &[]).as_str(), "/");
+		assert_eq!(Href::from_parts(ROOT, &[], &[]).as_str(), "/");
 		assert_eq!(
-			Href::from_parts(&[], &[("a", "b".to_owned())]).as_str(),
+			Href::from_parts(ROOT, &[], &[("a", "b".to_owned())]).as_str(),
 			"/?a=b"
 		);
 	}
@@ -381,8 +420,8 @@ mod tests {
 
 	#[test]
 	fn hrefs_on_the_page_start_with_the_base() {
-		let note = Href::from_parts(&["notes".to_owned(), "3".to_owned()], &[]);
-		let home = Href::from_parts(&[], &[]);
+		let note = Href::from_parts(ROOT, &["notes".to_owned(), "3".to_owned()], &[]);
+		let home = Href::from_parts(ROOT, &[], &[]);
 		let base = BasePath::of("/docs/play/field/");
 		assert_eq!(base.page_url(&note), "/docs/play/field/notes/3");
 		assert_eq!(base.page_url(&home), "/docs/play/field/");

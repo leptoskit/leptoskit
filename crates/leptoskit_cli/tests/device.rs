@@ -404,6 +404,13 @@ fn every_new_step_has_its_command() {
 		("rotate landscape", "rotate"),
 		("tap Save", "tap"),
 		("tap --at 10,20", "tap_point"),
+		// Places on a Mac's screen that is to the left of the first, or above.
+		("tap --at -201,-730", "tap_point"),
+		("hold --at -10,20", "long_press"),
+		("swipe --from -10,20 --to -30,40", "swipe"),
+		("drag --from -5,5 --to -540,1000", "drag"),
+		("double-tap Notes", "double_tap"),
+		("double-click --at 10,20", "double_tap_point"),
 	] {
 		let words = ["lk", "device"].into_iter().chain(line.split(' ')).chain([
 			"--kind",
@@ -1081,6 +1088,16 @@ fn an_app_of_a_mac_far_away_goes_by_its_name() {
 		std::fs::read_to_string(opened).unwrap(),
 		"-b com.google.Chrome\n"
 	);
+
+	// The commands after it are for that app.
+	let kept = std::fs::read_dir(temp.path().join("target/leptoskit-control/refs"))
+		.unwrap()
+		.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+		.collect::<Vec<_>>();
+	assert_eq!(
+		kept,
+		[r#"{"kind":"identifier","value":"com.google.Chrome"}"#]
+	);
 }
 
 /// Chrome hides a page from Android, but answers over its debugging socket.
@@ -1157,6 +1174,37 @@ fn cli_snapshot_asks_a_page_that_its_browser_hides() {
 	);
 }
 
+/// On a Mac the other tools can take 20 seconds to list what they know.
+#[cfg(unix)]
+#[test]
+fn cli_asks_only_adb_about_a_device_that_adb_knows() {
+	use std::process::Command;
+
+	let temp = tempfile::tempdir().unwrap();
+	let asked = temp.path().join("asked");
+	let slow = format!("echo \"$0 $*\" >> '{}'\n", asked.display());
+	let answer = "case \"$*\" in *'wm size'*) echo 'Physical size: 1080x2400';; esac\n";
+	let path = with_fake_adb(temp.path(), answer);
+
+	for tool in ["emulator", "xcrun"] {
+		with_fake(temp.path(), tool, &slow);
+	}
+
+	let ran = Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+		.current_dir(temp.path())
+		.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+		.env("PATH", &path)
+		.env_remove("ANDROID_HOME")
+		.env_remove("ANDROID_SDK_ROOT")
+		.args(["device", "tap", "--at", "540,300"])
+		.args(["--device", "emulator-5554"])
+		.output()
+		.unwrap();
+
+	assert!(ran.status.success(), "{ran:?}");
+	assert_eq!(std::fs::read_to_string(&asked).unwrap_or_default(), "");
+}
+
 /// Gestures on an Android device need no app, and no driver.
 #[cfg(unix)]
 #[test]
@@ -1184,6 +1232,10 @@ fn cli_gestures_on_android_go_through_adb_alone() {
 			"input motionevent DOWN 416 477",
 		),
 		(&["tap", "--at", "540,300"], "input tap 540 300"),
+		(
+			&["double-tap", "--at", "540,300"],
+			"input tap 540 300 && sleep 0.080 && input tap 540 300",
+		),
 		(&["hold", "--at", "540,300"], "input swipe 540 300 540 300"),
 	] {
 		std::fs::write(&calls, "").unwrap();

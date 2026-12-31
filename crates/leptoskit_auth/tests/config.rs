@@ -213,7 +213,7 @@ async fn auth_is_configured_from_leptoskit_toml() {
 		json["text"]
 			.as_str()
 			.unwrap()
-			.contains("Your code to sign in")
+			.contains("Enter this code to sign in to Notes")
 	);
 	assert!(json["html"].as_str().unwrap().starts_with("<!DOCTYPE html"));
 

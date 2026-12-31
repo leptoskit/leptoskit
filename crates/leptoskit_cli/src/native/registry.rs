@@ -568,7 +568,7 @@ fn resolve_for_target_with_rive(
 		.map(|package| (&package.id, package))
 		.collect();
 	let (available, bridge) = available_plugins(node, &packages)?;
-	let plugins = selected_plugins(available, config)?;
+	let plugins = selected_plugins(available, config, target)?;
 
 	let (plugins, missing) = match target {
 		Some(target) => {
@@ -605,6 +605,10 @@ fn resolve_for_target_with_rive(
 	let is_desktop_runner = matches!(target, Some(Target::Linux | Target::Windows | Target::Tui));
 	let optional_features = if is_desktop_runner {
 		OptionalHostFeatures {
+			codepush_http: app
+				.features
+				.contains_key("codepush")
+				.then(|| "codepush".to_owned()),
 			dev_reload: app
 				.features
 				.contains_key("dev-reload")
@@ -719,13 +723,39 @@ fn uses_rive(resolve: &Resolve, packages: &BTreeMap<&String, &Package>) -> bool 
 	})
 }
 
+fn is_desktop_updater_target(target: Option<Target>) -> bool {
+	matches!(
+		target,
+		Some(Target::Macos | Target::Linux | Target::Windows)
+	)
+}
+
+fn should_skip_desktop_updater(
+	name: &str,
+	target: Option<Target>,
+	available: &BTreeMap<String, Plugin>,
+) -> bool {
+	name == "updater"
+		&& target.is_some()
+		&& !is_desktop_updater_target(target)
+		&& !available.contains_key("updater")
+}
+
 fn selected_plugins(
 	mut available: BTreeMap<String, Plugin>,
 	config: &leptoskit_config::LeptoskitConfig,
+	target: Option<Target>,
 ) -> Result<Vec<Plugin>> {
 	let mut plugins = Vec::new();
+	let mut selected_updater = false;
 
 	for name in &config.native.plugins {
+		selected_updater |= name == "updater";
+
+		if should_skip_desktop_updater(name, target, &available) {
+			continue;
+		}
+
 		let mut plugin = available.remove(name).with_context(|| {
 			format!(
 				"plugin `{name}` must be declared once and be a direct Cargo dependency with \
@@ -733,6 +763,14 @@ fn selected_plugins(
 			)
 		})?;
 		configure_plugin(&mut plugin, config, name)?;
+		plugins.push(plugin);
+	}
+
+	let auto_add_updater =
+		!selected_updater && config.updater.enabled && is_desktop_updater_target(target);
+
+	if auto_add_updater && let Some(mut plugin) = available.remove("updater") {
+		configure_plugin(&mut plugin, config, "updater")?;
 		plugins.push(plugin);
 	}
 

@@ -12,8 +12,14 @@ use leptoskit_auth::Mailbox;
 use leptoskit_auth::Mailer;
 use leptoskit_auth::Provider;
 use leptoskit_auth::SolanaOptions;
-use leptoskit_axum::axum::Json;
 use leptoskit_axum::axum::Router;
+use leptoskit_axum::axum::body::Bytes;
+use leptoskit_axum::axum::http::HeaderMap;
+use leptoskit_axum::axum::http::HeaderValue;
+use leptoskit_axum::axum::http::StatusCode;
+use leptoskit_axum::axum::http::header;
+use leptoskit_axum::axum::response::IntoResponse as _;
+use leptoskit_axum::axum::response::Response;
 use leptoskit_axum::axum::routing::get;
 use leptoskit_axum::axum::routing::post;
 use leptoskit_db::Db;
@@ -25,6 +31,7 @@ use leptoskit_rpc::server::Live;
 use leptoskit_rpc::server::Server;
 use leptoskit_rpc::spec::SpecOptions;
 use serde::Serialize;
+use sha2::Digest as _;
 
 use super::Services;
 use super::Shipping;
@@ -307,12 +314,14 @@ impl Control {
 			.map_err(|error| ControlError::Live(format!("jobs listener: {error}")))?
 			.map(Arc::new)
 		};
+
 		let apps: super::users::SharedAppRoutes = match &config.apps {
 			Some(apps) => Arc::clone(apps),
 			None => {
 				Arc::new(super::users::AppRoutesOverHttps::new().map_err(ControlError::Config)?)
 			}
 		};
+
 		let services = Services::with_app_bridge(
 			db,
 			config.mailer.clone(),
@@ -362,6 +371,7 @@ impl Control {
 			Some((idp.clone(), Arc::clone(&apps))),
 		);
 		super::pricing::validate_saved(&services).await?;
+
 		let users = super::users::Users::new(
 			CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone()),
 			services.clone(),
@@ -392,6 +402,7 @@ impl Control {
 			scope: CLI_SCOPES.join(" "),
 			rpc: RPC_PATH,
 		};
+		let (discovery_body, discovery_etag) = encode_discovery(&discovery)?;
 		let mut router = Router::new()
 			.merge(server.router())
 			.merge(live.router())
@@ -402,9 +413,10 @@ impl Control {
 			.merge(leptoskit_rpc::spec::openapi_router(&spec)?)
 			.route(
 				DISCOVERY_PATH,
-				get(move || {
-					let discovery = discovery.clone();
-					async move { Json(discovery) }
+				get(move |headers: HeaderMap| {
+					let body = discovery_body.clone();
+					let etag = discovery_etag.clone();
+					async move { discovery_response(&headers, body, etag) }
 				}),
 			);
 
@@ -436,8 +448,18 @@ impl Control {
 		// The session layer, then the OAuth provider's outside it: the
 		// provider turns the CLI's access token into a delegation the
 		// session layer then carries.
-		// Pulling an image has its own login, which neither layer knows.
-		let router = super::images::serve(router.layer(auth.layer()).layer(idp.layer()), &services);
+		// Pulling an image has its own login, which neither layer knows; keep
+		// it and the public Ed25519-signed CodePush/auto-updater feeds outside
+		// dynamic compression so OCI manifests and binary installer/delta
+		// downloads preserve exact `Content-Length` and `Range` semantics.
+		let router = super::images::serve(
+			router
+				.layer(auth.layer())
+				.layer(idp.layer())
+				.layer(leptoskit_axum::compression_layer()),
+			&services,
+		);
+		let router = super::updates::serve(router, &services);
 
 		// Asks the payment provider about every running subscription once,
 		// in the background: the first metered export waits for it, and the
@@ -569,6 +591,7 @@ pub(super) fn check_catalogue(
 	};
 
 	let starting = catalogue.starting_plan();
+
 	if catalogue.plan(starting).is_none() {
 		return Err(ControlError::Config(format!(
 			"the price catalogue has no `{starting}` plan, the one every organisation starts \
@@ -1101,4 +1124,138 @@ async fn oldest_cli_client(idp: &Idp) -> Result<Option<String>, ControlError> {
 				&& client.grant_types.contains(&GrantType::DeviceCode)
 		})
 		.map(|client| client.client_id))
+}
+
+/// `Cache-Control` header emitted on [`DISCOVERY_PATH`].
+const DISCOVERY_CACHE_CONTROL: &str = "public, max-age=300";
+
+/// Serialises `discovery` once and computes its deterministic strong SHA-256
+/// `ETag`.
+fn encode_discovery(discovery: &Discovery) -> Result<(Bytes, HeaderValue), ControlError> {
+	let body = serde_json::to_vec(discovery)
+		.map_err(|error| ControlError::Config(format!("discovery JSON: {error}")))?;
+	let digest = hex::encode(sha2::Sha256::digest(&body));
+	let etag =
+		HeaderValue::from_str(&format!("\"{digest}\"")).expect("hex SHA-256 ETag is valid ASCII");
+	Ok((Bytes::from(body), etag))
+}
+
+/// Builds a response for [`DISCOVERY_PATH`] with `ETag`, `Cache-Control`, and
+/// `304 Not Modified` when `If-None-Match` matches.
+fn discovery_response(headers: &HeaderMap, body: Bytes, etag: HeaderValue) -> Response {
+	let cache_control = HeaderValue::from_static(DISCOVERY_CACHE_CONTROL);
+
+	if etag
+		.to_str()
+		.is_ok_and(|tag| if_none_match_matches(headers, tag))
+	{
+		return (
+			StatusCode::NOT_MODIFIED,
+			[(header::ETAG, etag), (header::CACHE_CONTROL, cache_control)],
+		)
+			.into_response();
+	}
+
+	(
+		[
+			(
+				header::CONTENT_TYPE,
+				HeaderValue::from_static("application/json"),
+			),
+			(header::ETAG, etag),
+			(header::CACHE_CONTROL, cache_control),
+		],
+		body,
+	)
+		.into_response()
+}
+
+/// RFC 9110 §13.1.2 weak `If-None-Match` comparison against `etag`.
+pub(super) fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
+	let target = etag.strip_prefix("W/").unwrap_or(etag);
+	headers
+		.get_all(header::IF_NONE_MATCH)
+		.iter()
+		.filter_map(|value| value.to_str().ok())
+		.flat_map(|value| value.split(','))
+		.map(str::trim)
+		.any(|candidate| {
+			candidate == "*"
+				|| (!candidate.is_empty()
+					&& candidate.strip_prefix("W/").unwrap_or(candidate) == target)
+		})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn if_none_match_handles_strong_weak_lists_and_wildcard() {
+		let etag = "\"sha256:abcdef\"";
+
+		let with = |values: &[&str]| {
+			let mut headers = HeaderMap::new();
+			for value in values {
+				headers.append(
+					header::IF_NONE_MATCH,
+					HeaderValue::from_str(value).expect("header value"),
+				);
+			}
+			headers
+		};
+
+		assert!(if_none_match_matches(&with(&[etag]), etag));
+		assert!(if_none_match_matches(&with(&["W/\"sha256:abcdef\""]), etag));
+		assert!(if_none_match_matches(
+			&with(&["\"other\", \"sha256:abcdef\""]),
+			etag
+		));
+		assert!(if_none_match_matches(
+			&with(&["\"other\"", "\"sha256:abcdef\""]),
+			etag
+		));
+		assert!(if_none_match_matches(&with(&["*"]), etag));
+		assert!(!if_none_match_matches(&with(&["\"different\""]), etag));
+		assert!(!if_none_match_matches(&with(&[""]), etag));
+		assert!(!if_none_match_matches(&HeaderMap::new(), etag));
+	}
+
+	#[test]
+	fn discovery_response_sets_etag_cache_control_and_handles_304() {
+		let discovery = Discovery {
+			cli_client_id: "cli-test".to_owned(),
+			scope: CLI_SCOPES.join(" "),
+			rpc: RPC_PATH,
+		};
+		let (first_body, first_etag) = encode_discovery(&discovery).expect("encode discovery");
+		let (second_body, second_etag) =
+			encode_discovery(&discovery).expect("encode discovery again");
+		assert_eq!(first_body, second_body);
+		assert_eq!(first_etag, second_etag);
+
+		let ok = discovery_response(&HeaderMap::new(), first_body.clone(), first_etag.clone());
+		assert_eq!(ok.status(), StatusCode::OK);
+		assert_eq!(ok.headers()[header::CONTENT_TYPE], "application/json");
+		assert_eq!(ok.headers()[header::ETAG], first_etag);
+		assert_eq!(ok.headers()[header::CACHE_CONTROL], DISCOVERY_CACHE_CONTROL);
+
+		let mut conditional = HeaderMap::new();
+		conditional.insert(header::IF_NONE_MATCH, first_etag.clone());
+		let not_modified = discovery_response(&conditional, first_body.clone(), first_etag.clone());
+		assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+		assert_eq!(not_modified.headers()[header::ETAG], first_etag);
+		assert_eq!(
+			not_modified.headers()[header::CACHE_CONTROL],
+			DISCOVERY_CACHE_CONTROL
+		);
+
+		let mut stale = HeaderMap::new();
+		stale.insert(
+			header::IF_NONE_MATCH,
+			HeaderValue::from_static("\"00000000\""),
+		);
+		let refreshed = discovery_response(&stale, first_body, first_etag);
+		assert_eq!(refreshed.status(), StatusCode::OK);
+	}
 }

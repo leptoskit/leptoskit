@@ -59,7 +59,16 @@ main [main]
         span [code-text]
       div [code-line]
         span [code-text]
-          "web::init(web::Options::default());"
+          "web::init(web::Options {"
+      div [code-line]
+        span [code-text]
+          "route: leptoskit_router::page_pattern::<Route>,"
+      div [code-line]
+        span [code-text]
+          "..web::Options::default()"
+      div [code-line]
+        span [code-text]
+          "});"
       div [code-line]
         span [code-text]
           "web::capture_event(SignedUp {"

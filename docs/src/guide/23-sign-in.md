@@ -192,6 +192,8 @@ The newest key hashes new codes and encrypts new authenticator secrets, and any 
 
 With neither, a debug build keeps the newest 500 emails in the development mailbox, and a release build refuses to start rather than silently send nothing. Any other provider takes a few lines: implement `auth::Mailer`, and pass it to `.mailer(…)`.
 
+The emails are plain black and white until you [give them your brand](47-emails.md), with `.email_brand(…)`.
+
 ## Sign in with an emailed code
 
 One flow both signs in and signs up. Ask for a code, and the person receives one by email:

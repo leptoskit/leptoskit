@@ -29,6 +29,12 @@ Edit these blocks, then run `mdt update` (`devenv shell docs:update`).
 | `trace_inspect` | `lk debug replay <trace> --until <step>` | Replays up to before a tape step and prints the committed element tree at that moment |
 <!-- {/mcpTraceTools} -->
 
+<!-- {@mcpCrashTools} -->
+| Tool | CLI equivalent | What it does |
+| --- | --- | --- |
+| `crashes` | `lk crashes`, `lk crashes show <id>` | Reads the crashes the app's analytics service collected: where each was, its stack, its versions, and how many visits met it. Read-only |
+<!-- {/mcpCrashTools} -->
+
 <!-- {@mcpReviewTools} -->
 | Tool | CLI equivalent | What it does |
 | --- | --- | --- |
@@ -56,6 +62,16 @@ Edit these blocks, then run `mdt update` (`devenv shell docs:update`).
 | `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction |
 | `db_check` | Validates Rust database schemas and migration drift before deploying |
 <!-- {/mcpCloudTools} -->
+
+<!-- {@mcpVerifyTools} -->
+| Tool | CLI equivalent | What it does |
+| --- | --- | --- |
+| `verify_live_site` | `lk verify live <origin>` | Verifies a live origin end-to-end (DSSE policy, RFC 6962 transparency proofs, live asset SHA-256/SRI, HTML CSP/SRI, capabilities, signed HTTP receipts) |
+| `verify_deployment_policy` | `lk verify deployment` | Authenticates a signed DSSE `deployment.json` against pinned Ed25519 public keys and returns the `VerificationMachine` report |
+| `audit_project_safety` | `lk verify audit [path]` | Runs `AuditMachine` over a local repository to detect `Cargo.lock` tracking contradictions, 6 anti-obfuscation violations, `build.rs` scripts, and `unsafe` usage |
+| `verify_receipt` | `lk verify live --receipt-path` | Verifies an RFC 9530 `Content-Digest` + RFC 9421 Ed25519 signed HTTP response receipt through `ReceiptMachine` |
+| `verify_trust_score` | `lk verify score [path]` | Computes a deterministic 0–100 Trust Score across 4 pillars with anti-gaming caps, remote `trust-score.json` inflation detection, and prioritized upgrade steps |
+<!-- {/mcpVerifyTools} -->
 
 <!-- {@mcpCloudSecurityRules} -->
 - **No secret exfiltration:** `cloud_secrets_list` returns key names only; secret values are never exposed over MCP.

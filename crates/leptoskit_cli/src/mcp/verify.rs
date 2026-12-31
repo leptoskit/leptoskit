@@ -23,6 +23,8 @@ use serde_json::json;
 use crate::verify::deployment;
 use crate::verify::live::LiveArgs;
 use crate::verify::live::verify_live;
+use crate::verify::score::ScoreArgs;
+use crate::verify::score::compute_project_trust_score;
 
 /// Tool names routed to this module by the MCP dispatcher.
 pub(super) const NAMES: &[&str] = &[
@@ -30,6 +32,7 @@ pub(super) const NAMES: &[&str] = &[
 	"verify_deployment_policy",
 	"audit_project_safety",
 	"verify_receipt",
+	"verify_trust_score",
 ];
 
 /// Tool schemas advertised in `tools/list`.
@@ -39,6 +42,7 @@ pub(super) fn tools() -> Vec<Value> {
 		verify_deployment_policy_schema(),
 		audit_project_safety_schema(),
 		verify_receipt_schema(),
+		verify_trust_score_schema(),
 	]
 }
 
@@ -49,6 +53,7 @@ pub(super) fn call(name: &str, arguments: &Value) -> Value {
 		"verify_deployment_policy" => call_verify_deployment_policy(arguments),
 		"audit_project_safety" => call_audit_project_safety(arguments),
 		"verify_receipt" => call_verify_receipt(arguments),
+		"verify_trust_score" => call_verify_trust_score(arguments),
 		other => super::failure(&format!("unknown verification tool `{other}`")),
 	}
 }
@@ -159,6 +164,35 @@ fn verify_receipt_schema() -> Value {
 				"target",
 				"keys"
 			],
+			"additionalProperties": false
+		}
+	})
+}
+
+fn verify_trust_score_schema() -> Value {
+	json!({
+		"name": "verify_trust_score",
+		"description": "Computes a deterministic 0-100 Trust Score across four pillars \
+			(Codebase Auditability, Verifiable Routes & Hardening, Reproducible Supply Chain & \
+			Transparency, Deployment & Runtime Attestation) with anti-gaming penalties, remote \
+			trust-score.json inflation detection, and prioritized upgrade recommendations.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"path": { "type": "string", "description": "Project root path to score (defaults to current working directory)" },
+				"origin": { "type": "string", "description": "Optional live origin URL (e.g. https://example.com) to probe and verify live" },
+				"keys": {
+					"type": "array",
+					"items": { "type": "string" },
+					"description": "Pinned Ed25519 deployment public keys in lowercase hex. Omit to read [verify].deployment_keys from leptoskit.toml."
+				},
+				"repository": { "type": "string", "description": "Expected canonical https://github.com/<owner>/<repo>" },
+				"policy_origin": { "type": "string", "description": "Expected https:// policy origin when probing a local mirror with allow_http=true" },
+				"transparency_key": { "type": "string", "description": "Pinned Ed25519 transparency log public key in hex" },
+				"receipt_path": { "type": "string", "description": "Optional API path (e.g. /api/health) to probe for a nonce-bound signed receipt" },
+				"cloud_witness_key": { "type": "string", "description": "Pinned Ed25519 LeptosKit Cloud witness key in hex for /.well-known/leptoskit/cloud-attestation.json" },
+				"allow_http": { "type": "boolean", "description": "Permit plain http:// for local loopback testing" }
+			},
 			"additionalProperties": false
 		}
 	})
@@ -348,6 +382,37 @@ fn call_verify_receipt(arguments: &Value) -> Value {
 	json_text_result(&report)
 }
 
+fn call_verify_trust_score(arguments: &Value) -> Value {
+	let path = opt_string(arguments, "path").map_or_else(
+		|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+		PathBuf::from,
+	);
+	let args = ScoreArgs {
+		path,
+		origin: opt_string(arguments, "origin"),
+		keys: string_array(arguments, "keys"),
+		repository: opt_string(arguments, "repository"),
+		policy_origin: opt_string(arguments, "policy_origin"),
+		transparency_key: opt_string(arguments, "transparency_key"),
+		receipt_path: opt_string(arguments, "receipt_path"),
+		receipt_keys: Vec::new(),
+		cloud_witness_key: opt_string(arguments, "cloud_witness_key"),
+		state: None,
+		allow_http: arguments
+			.get("allow_http")
+			.and_then(Value::as_bool)
+			.unwrap_or(false),
+		json: true,
+		write_artifact: None,
+		min_score: None,
+	};
+
+	match compute_project_trust_score(&args) {
+		Ok(report) => json_text_result(&report),
+		Err(err) => super::failure(&err.to_string()),
+	}
+}
+
 fn opt_string(arguments: &Value, key: &str) -> Option<String> {
 	arguments
 		.get(key)
@@ -403,7 +468,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn tools_list_registers_all_four_verification_tools() {
+	fn tools_list_registers_all_verification_tools() {
 		let advertised: Vec<String> = tools()
 			.into_iter()
 			.filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_owned))
@@ -482,5 +547,49 @@ mod tests {
 		let parsed: Value = serde_json::from_str(text).unwrap();
 		assert_eq!(parsed["verified"], true);
 		assert_eq!(parsed["stage"], "request_bound");
+	}
+
+	#[test]
+	fn verify_trust_score_tool_returns_structured_score_and_recommendations() {
+		let temp = tempfile::tempdir().unwrap();
+		let key = "bb".repeat(32);
+		std::fs::write(
+			temp.path().join("Cargo.lock"),
+			"version = 4\n\n[[package]]\nname = \"scored\"\nversion = \"0.1.0\"\n",
+		)
+		.unwrap();
+		std::fs::write(
+			temp.path().join("leptoskit.toml"),
+			format!(
+				"[app]\nname = \"scored\"\n\n\
+				 [lint]\nmarkup = \"builder\"\nauditability = \"strict\"\n\n\
+				 [verify]\nrepository = \"https://github.com/acme/scored\"\n\
+				 deployment_keys = [\"{key}\"]\n\n\
+				 [cloud]\nproject = \"scored\"\n\n\
+				 [cloud.verify]\nenabled = true\nmode = \"witnessed\"\n"
+			),
+		)
+		.unwrap();
+		std::fs::create_dir_all(temp.path().join("src")).unwrap();
+		std::fs::write(temp.path().join("src/lib.rs"), "pub fn ok() -> u8 { 1 }\n").unwrap();
+
+		let resp = call(
+			"verify_trust_score",
+			&json!({ "path": temp.path().display().to_string() }),
+		);
+		assert!(resp.get("isError").is_none(), "unexpected error: {resp}");
+		let text = resp["content"][0]["text"].as_str().unwrap();
+		let parsed: Value = serde_json::from_str(text).unwrap();
+		assert_eq!(parsed["authority"], "independently_computed");
+		assert_eq!(parsed["tier"], "platform_witnessed");
+		assert_eq!(parsed["dubious"], false);
+		let score = parsed["score"].as_u64().unwrap();
+
+		assert!(score >= 45, "expected score >= 45, got {score}");
+		let recs = parsed["recommendations"].as_array().unwrap();
+		assert!(
+			recs.iter().any(|r| r["id"] == "mount_verifiable_routes"),
+			"expected mount_verifiable_routes recommendation: {recs:?}"
+		);
 	}
 }

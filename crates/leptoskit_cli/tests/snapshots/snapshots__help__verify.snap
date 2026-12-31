@@ -10,6 +10,7 @@ Commands:
   init             Generate a deployment signing key and write `[verify]` into `leptoskit.toml`
   live             Verify a live web origin end-to-end (policy, transparency, assets, capabilities, CSP/SRI, and receipts)
   audit            Audit a project for capability contradictions, obfuscation, cloaking, and unsafe patterns
+  score            Compute a deterministic 0-100 Trust Score for a project and optional live deployment with prioritized upgrade steps
   guest-build      Build a native `wasm32-unknown-unknown` guest twice inside an offline digest-pinned container and require identical bytes
   graph            Check a graph build's exact artifacts and configuration against an independently obtained digest. Optionally stage selected units
   approve-backend  Independently approve the exact bytes of a backend image descriptor

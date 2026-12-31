@@ -2,9 +2,12 @@
 //!
 //! `Script` controls the scripted responses and records every request so
 //! tests can assert on the exact API exchange. Live Deployment semantics are
-//! isolated in the `deployment` submodule.
+//! isolated in the `deployment` submodule. Every request is held to the role
+//! the worker has in the cluster, by the `authorization` submodule.
 
+mod authorization;
 mod deployment;
+mod owned;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -36,7 +39,9 @@ use super::fixtures::set;
 use crate::ClusterProfile;
 use crate::SecretValues;
 
-const SERVER_DEADLINE: Duration = Duration::from_millis(700);
+/// Far longer than [`READY_POLLS`] take, so that a busy machine does not fail a
+/// rollout that would have become ready.
+const SERVER_DEADLINE: Duration = Duration::from_secs(5);
 const READY_POLLS: usize = 3;
 
 pub(super) type RecordedRequest = (Method, String, HeaderMap, Value);
@@ -60,6 +65,7 @@ pub(super) struct Script {
 	pub(super) autoscalers: bool,
 	pub(super) absent: bool,
 	pub(super) polls: usize,
+	pub(super) replica_set_polls: usize,
 	/// How many requests answer 503 once the rollout has been looked at.
 	pub(super) outage: usize,
 	/// How many deletions answer 503.
@@ -71,11 +77,16 @@ pub(super) struct Script {
 	/// How long a rollout may take, when not [`SERVER_DEADLINE`].
 	pub(super) deadline: Option<Duration>,
 	pub(super) custom_pods: Option<Vec<Value>>,
+	pub(super) namespace_pods: BTreeMap<String, Vec<Value>>,
+	pub(super) pod_logs: BTreeMap<String, String>,
+	pub(super) pod_log_delays: BTreeMap<String, Duration>,
 	pub(super) node_stats: BTreeMap<String, (StatusCode, Value)>,
 	pub(super) live_deployments: Option<Vec<Value>>,
 	pub(super) stale_get_resource_version: Option<String>,
 	pub(super) stale_list_resource_version: Option<String>,
 	pub(super) conflict_causes: Option<Vec<Value>>,
+	/// The end of the path whose apply is refused, and what is in conflict.
+	pub(super) refused: Option<(&'static str, Vec<Value>)>,
 }
 
 pub(super) async fn server(script: Script) -> TestServer {
@@ -111,15 +122,35 @@ async fn handler(
 	headers: HeaderMap,
 	body: Bytes,
 ) -> Response {
-	let mut script = script.lock().unwrap();
-	let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-	script.requests.push((
-		method.clone(),
-		uri.to_string(),
-		headers.clone(),
-		value.clone(),
-	));
+	let (response, delay) = {
+		let mut script = script.lock().unwrap();
+		let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+		script.requests.push((
+			method.clone(),
+			uri.to_string(),
+			headers.clone(),
+			value.clone(),
+		));
+		let delay = pod_log_delay(&script, uri.path());
+		let response = authorization::refusal(&method, &uri, &headers)
+			.unwrap_or_else(|| handle_scripted(&mut script, &method, &uri, &headers, &value));
+		(response, delay)
+	};
 
+	if let Some(delay) = delay {
+		tokio::time::sleep(delay).await;
+	}
+
+	response
+}
+
+fn handle_scripted(
+	script: &mut Script,
+	method: &Method,
+	uri: &Uri,
+	headers: &HeaderMap,
+	value: &Value,
+) -> Response {
 	if let Some(code) = script.code {
 		return scripted_failure(code);
 	}
@@ -130,7 +161,7 @@ async fn handler(
 		return scripted_failure(StatusCode::SERVICE_UNAVAILABLE.as_u16());
 	}
 
-	if method == Method::DELETE && script.failed_deletes > 0 {
+	if *method == Method::DELETE && script.failed_deletes > 0 {
 		script.failed_deletes -= 1;
 
 		return scripted_failure(StatusCode::SERVICE_UNAVAILABLE.as_u16());
@@ -142,7 +173,7 @@ async fn handler(
 		return scripted_failure(StatusCode::SERVICE_UNAVAILABLE.as_u16());
 	}
 
-	dispatch(&mut script, &method, &uri, &headers, &value)
+	dispatch(script, method, uri, headers, value)
 }
 
 impl Script {
@@ -181,6 +212,12 @@ fn dispatch(
 	}
 
 	if *method == Method::PATCH {
+		if let Some((path, causes)) = &script.refused
+			&& uri.path().ends_with(path)
+		{
+			return deployment::apply_conflict(path, causes.clone());
+		}
+
 		if refuses_secret(script, uri, headers, patch) {
 			return scripted_failure(StatusCode::CONFLICT.as_u16());
 		}
@@ -263,13 +300,29 @@ fn route_response(script: &mut Script, method: &Method, path: &str) -> Response 
 	}
 
 	if path.ends_with("/log") {
-		return log_response();
+		return log_response(script, path);
 	}
 
 	namespace_response(script, path).unwrap_or_else(|| list_response(script, path))
 }
 
-fn log_response() -> Response {
+fn log_pod_name(path: &str) -> Option<&str> {
+	path.strip_suffix("/log")
+		.and_then(|rest| rest.rsplit('/').next())
+}
+
+fn pod_log_delay(script: &Script, path: &str) -> Option<Duration> {
+	let pod_name = log_pod_name(path)?;
+	script.pod_log_delays.get(pod_name).copied()
+}
+
+fn log_response(script: &Script, path: &str) -> Response {
+	if let Some(pod_name) = log_pod_name(path)
+		&& let Some(body) = script.pod_logs.get(pod_name)
+	{
+		return body.clone().into_response();
+	}
+
 	"2026-01-01T00:00:01Z newest secret-value\n2026-01-01T00:00:00Z older\n".into_response()
 }
 
@@ -369,7 +422,7 @@ fn list_items(script: &mut Script, path: &str) -> Vec<Value> {
 	}
 
 	if path.ends_with("/pods") {
-		return pod_list_items(script);
+		return pod_list_items(script, path);
 	}
 
 	if script.prune
@@ -387,13 +440,22 @@ fn list_items(script: &mut Script, path: &str) -> Vec<Value> {
 	Vec::new()
 }
 
-fn replica_set_list_items(script: &Script) -> Vec<Value> {
-	let ready = script.reason.is_none() && script.polls >= READY_POLLS;
+fn replica_set_list_items(script: &mut Script) -> Vec<Value> {
+	script.replica_set_polls += 1;
+	let ready = script.reason.is_none() && script.replica_set_polls >= READY_POLLS;
 	let base = serde_json::to_value(set(ready)).expect("replica set fixture");
 	deployment::replica_set_list_items(script, &base, ready).unwrap_or_else(|| vec![base])
 }
 
-fn pod_list_items(script: &Script) -> Vec<Value> {
+fn pod_list_items(script: &Script, path: &str) -> Vec<Value> {
+	if let Some(namespace) = path
+		.strip_prefix("/api/v1/namespaces/")
+		.and_then(|rest| rest.strip_suffix("/pods"))
+		&& let Some(pods) = script.namespace_pods.get(namespace)
+	{
+		return pods.clone();
+	}
+
 	if let Some(custom) = &script.custom_pods {
 		return custom.clone();
 	}

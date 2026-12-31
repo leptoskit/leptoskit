@@ -256,7 +256,7 @@ impl Auth {
 		self.delete_account(me.account, request).await?;
 
 		if let Some(to) = to {
-			let app = &self.inner.app_name;
+			let app = self.name_in_emails();
 			self.notify_address(
 				to,
 				"Your account was deleted",

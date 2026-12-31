@@ -18,9 +18,12 @@ mod track;
 pub use track::NativeTrack;
 pub use track::native_distribution_allowed;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use semver::Version;
 use serde::Deserialize;
@@ -37,12 +40,16 @@ use crate::capability::ContractCompatibility;
 use crate::durable::is_temporary;
 use crate::durable::sync_directory;
 use crate::durable::write_atomically;
+use crate::hash_bytes;
+use crate::layout::RegistryIndex;
 use crate::manifest::Container;
 use crate::provenance::MAX_APPROVALS_BYTES;
 use crate::provenance::ProvenanceConfiguration;
 use crate::provenance::ProvenancePolicy;
 use crate::provenance::ReleaseApprovals;
 use crate::read_container;
+pub use crate::store::CleanupReport;
+use crate::store::dir_size;
 
 /// Maximum HTTP response and decompressed native bundle size (32 MiB).
 pub const MAX_BUNDLE_BYTES: u64 = crate::manifest::MAX_CONTAINER_BYTES;
@@ -52,6 +59,24 @@ pub const MAX_BUNDLE_BYTES: u64 = crate::manifest::MAX_CONTAINER_BYTES;
 const APPROVALS_FILE: &str = "approvals.json";
 
 pub use crate::capability::RuntimeContract;
+
+/// How a host activates a verified staged `CodePush` bundle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivationMode {
+	/// Swap the Wasm guest in place without restarting the native application
+	/// (preserving the native window and diffing unchanged widgets).
+	#[serde(alias = "in-app")]
+	InApp,
+	/// Stage silently in the background and activate on the next cold start.
+	#[default]
+	#[serde(alias = "next-launch")]
+	NextLaunch,
+	/// Stage in the background and request an immediate restart / forced reload
+	/// when a mandatory update arrives.
+	#[serde(alias = "force-restart")]
+	ForceRestart,
+}
 
 /// Store-shell configuration. Downloaded code cannot replace these trust pins.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +104,31 @@ pub struct UpdateConfiguration {
 	/// never needs approvals.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub provenance: Option<ProvenanceConfiguration>,
+	/// Optional host activation mode (`in_app`, `next_launch`, or
+	/// `force_restart`). When absent, non-strict desktop builds default to
+	/// `in_app` and strict tracks default to `next_launch`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub activation: Option<ActivationMode>,
+}
+
+impl UpdateConfiguration {
+	/// Parses an `UpdateConfiguration` from UTF-8 JSON bytes (`codepush.json`).
+	pub fn from_json(bytes: &[u8]) -> Result<Self, CodePushError> {
+		serde_json::from_slice(bytes)
+			.map_err(|error| activation(format!("update configuration: {error}")))
+	}
+
+	/// Effective activation mode for this configuration.
+	#[must_use]
+	pub fn effective_activation(&self) -> ActivationMode {
+		self.activation.unwrap_or_else(|| {
+			if self.track.is_some() {
+				ActivationMode::NextLaunch
+			} else {
+				ActivationMode::InApp
+			}
+		})
+	}
 }
 
 /// Executable bytes and a generation-bound activation receipt.
@@ -118,7 +168,7 @@ pub struct UpdateReport {
 	pub contract: ContractCompatibility,
 }
 
-/// Serialized as `current` or `staged` for both mobile hosts.
+/// Serialized as `current` or `staged` for both mobile and desktop hosts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateStatus {
@@ -153,6 +203,14 @@ struct State {
 	/// Commits the local identity, signed policy and protected-work state together.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	rollout_hash: Option<String>,
+	/// Last `ETag` observed for `index.json` on a settled non-governed poll,
+	/// letting a cold restart send `If-None-Match` and accept `304`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	index_etag: Option<String>,
+	/// SHA-256 fingerprint of the registry target and trust policy that
+	/// authenticated `index_etag`; cleared when any part of that scope changes.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	index_etag_scope: Option<String>,
 }
 
 /// The newest release ever confirmed on this store build, or the store
@@ -216,12 +274,56 @@ enum Resolution {
 	Rejected,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+	len: u64,
+	modified: Option<SystemTime>,
+}
+
+impl FileStamp {
+	fn from_path(path: &Path) -> Result<Self, std::io::Error> {
+		let metadata = fs::metadata(path)?;
+		Ok(Self {
+			len: metadata.len(),
+			modified: metadata.modified().ok(),
+		})
+	}
+}
+
+#[derive(Debug, Clone)]
+struct VerifiedReleaseInfo {
+	manifest: BundleManifest,
+	contract: ContractCompatibility,
+	container_hash: String,
+}
+
+#[derive(Debug, Clone)]
+struct CachedRelease {
+	lkb_stamp: FileStamp,
+	sig_stamp: FileStamp,
+	approvals_stamp: Option<FileStamp>,
+	info: VerifiedReleaseInfo,
+}
+
+/// Cryptographically keyed cache entry for an already-verified on-disk
+/// release. Any byte change to `release.lkb`, `release.sig`, or `approvals.json`
+/// changes its SHA-256 fingerprint and invalidates the cache immediately.
+struct CachedContainer {
+	container_sha256: String,
+	signature_sha256: String,
+	approvals_sha256: Option<String>,
+	container: Container,
+	contract: ContractCompatibility,
+}
+
 /// Owns durable selection and authenticated offline releases. Methods block;
 /// callers must keep this owner on their serialized background worker.
 /// A lifetime file lock prevents other owners from opening the same directory.
 pub struct InstalledBundles {
 	directory: PathBuf,
 	embedded: Vec<u8>,
+	embedded_info: VerifiedReleaseInfo,
+	embedded_verified: (Container, ContractCompatibility),
 	config: UpdateConfiguration,
 	keys: Option<TrustedKeys>,
 	provenance: Option<ProvenancePolicy>,
@@ -233,6 +335,13 @@ pub struct InstalledBundles {
 	// won the race.
 	just_confirmed: Option<(String, Option<String>)>,
 	cold_start: bool,
+	verified_cache: HashMap<String, CachedRelease>,
+	loaded_cache: Mutex<HashMap<String, CachedContainer>>,
+	cached_index: Option<(String, RegistryIndex)>,
+	#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+	http_transport: Option<HttpTransport>,
+	#[cfg(test)]
+	load_count: std::sync::atomic::AtomicUsize,
 	_directory_lock: fs::File,
 }
 
@@ -257,7 +366,14 @@ impl InstalledBundles {
 
 		let provenance = provenance_policy(&config, keys.as_ref())?;
 
-		let baseline = validate_container(embedded, &config)?.container;
+		let baseline_validated = validate_container(embedded, &config)?;
+		let baseline = baseline_validated.container;
+		let baseline_contract = baseline_validated.contract;
+		let embedded_info = VerifiedReleaseInfo {
+			manifest: baseline.manifest.clone(),
+			contract: baseline_contract,
+			container_hash: hash_bytes(embedded),
+		};
 
 		if let Some(track) = &config.track {
 			track.verify_pin(&config)?;
@@ -295,17 +411,27 @@ impl InstalledBundles {
 			.cloned()
 			.collect();
 
+		let baseline_manifest = baseline.manifest.clone();
 		let mut installed = Self {
 			directory: directory.to_owned(),
 			embedded: embedded.to_vec(),
+			embedded_info,
+			embedded_verified: (baseline, baseline_contract),
 			config,
 			keys,
 			provenance,
 			state,
-			floor: Floor::of(&baseline.manifest, &baseline_hash),
+			floor: Floor::of(&baseline_manifest, &baseline_hash),
 			recovery,
 			just_confirmed: None,
 			cold_start: true,
+			verified_cache: HashMap::new(),
+			loaded_cache: Mutex::new(HashMap::new()),
+			cached_index: None,
+			#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+			http_transport: None,
+			#[cfg(test)]
+			load_count: std::sync::atomic::AtomicUsize::new(0),
 			_directory_lock: directory_lock,
 		};
 		// A new store build is the newest trusted code even when it keeps the
@@ -317,6 +443,12 @@ impl InstalledBundles {
 			// The new build may support releases the previous one could not
 			// run; one that still fails is rejected again.
 			installed.state.rejected.clear();
+			installed.clear_index_etag();
+		} else if installed.state.index_etag.is_some()
+			&& installed.state.index_etag_scope.as_deref()
+				!= Some(config_etag_scope(&installed.config).as_str())
+		{
+			installed.clear_index_etag();
 		}
 
 		let new_install = empty_selector && stored_floor.is_none() && installed.recovery.is_none();
@@ -324,7 +456,7 @@ impl InstalledBundles {
 			&& stored_floor
 				.as_ref()
 				.is_some_and(|floor| floor.embedded == installed.state.embedded);
-		installed.recover(&baseline.manifest, recorded);
+		installed.recover(&baseline_manifest, recorded);
 		installed.state.embedded = baseline_hash;
 
 		if installed.config.track.is_some() {
@@ -426,6 +558,64 @@ impl InstalledBundles {
 		})
 	}
 
+	/// Starts a verified staged candidate for an **in-app hot refresh** without
+	/// restarting the native process (for example on macOS, Linux, and Windows
+	/// desktop hosts calling `WasmHost::replace_guest`).
+	///
+	/// Returns `Ok(None)` when no eligible staged candidate is waiting. On
+	/// strict tracks, checks offline rollout authorization before issuing the
+	/// trial receipt. If the new guest fails to render its first healthy frame,
+	/// call [`Self::reject`] with the returned receipt and keep or restore the
+	/// previously running guest.
+	pub fn launch_staged_in_app(&mut self) -> Result<Option<LaunchBundle>, CodePushError> {
+		let Some(Candidate::Ready { release }) = self.state.candidate.clone() else {
+			return Ok(None);
+		};
+
+		if self.config.track.is_some() && !self.authorized_trial()? {
+			return Ok(None);
+		}
+
+		let parsed = match self.load(Some(&release)) {
+			Ok((_, parsed, _)) => parsed,
+			Err(error) => {
+				self.forget_damaged(&release, &error);
+				self.persist()?;
+				return Ok(None);
+			}
+		};
+
+		let wasm = entry_of(&parsed)?.to_vec();
+		self.state.generation = self
+			.state
+			.generation
+			.checked_add(1)
+			.ok_or_else(|| activation("launch generation exhausted"))?;
+		let receipt = format!(
+			"{}:{}:{}",
+			self.state.embedded,
+			self.state.generation,
+			parsed.manifest.bundle_hash()
+		);
+		self.state.launch = Some(Receipt {
+			id: receipt.clone(),
+			release: Some(release.clone()),
+			resolution: Resolution::Pending,
+		});
+		self.state.candidate = Some(Candidate::Trying { release });
+		self.persist()?;
+
+		Ok(Some(LaunchBundle {
+			wasm,
+			metadata: LaunchMetadata {
+				receipt,
+				version: parsed.manifest.version,
+				build: parsed.manifest.build,
+				candidate: true,
+			},
+		}))
+	}
+
 	/// Promotes only this generation after native first-frame success.
 	pub fn confirm(&mut self, receipt: &str) -> Result<(), CodePushError> {
 		let launch = self.receipt(receipt, Resolution::Confirmed)?;
@@ -460,6 +650,14 @@ impl InstalledBundles {
 			.expect("receipt checked")
 			.resolution = Resolution::Confirmed;
 		self.persist()
+	}
+
+	/// Removes superseded releases and orphaned temporary files from this
+	/// device's `CodePush` store, reclaiming disk space once no live rollback
+	/// still requires the previously confirmed bundle.
+	pub fn cleanup(&mut self) -> Result<CleanupReport, CodePushError> {
+		self.just_confirmed = None;
+		self.prune_with_report()
 	}
 
 	/// Rejects a failed trial while preserving the last working release. The
@@ -525,8 +723,13 @@ impl InstalledBundles {
 	/// thread. Disabled configurations never contact the registry.
 	#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 	pub fn sync(&mut self) -> Result<UpdateReport, CodePushError> {
-		let mut transport = HttpTransport::new(self.config.allow_http);
-		self.sync_with(&mut transport)
+		let mut transport = self
+			.http_transport
+			.take()
+			.unwrap_or_else(|| HttpTransport::new(self.config.allow_http));
+		let result = self.sync_with(&mut transport);
+		self.http_transport = Some(transport);
+		result
 	}
 
 	/// Checks via an injected transport, sharing all trust and activation
@@ -543,21 +746,24 @@ impl InstalledBundles {
 		self.just_confirmed = None;
 
 		if self.config.track.is_none()
-			&& let Some(Candidate::Ready { release }) = &self.state.candidate
+			&& let Some(Candidate::Ready { release }) = self.state.candidate.clone()
 		{
-			let (_, parsed, contract) = self.load(Some(release))?;
-
-			return Ok(report(UpdateStatus::Staged, parsed.manifest, contract));
+			let staged = self.load_poll_info(Some(&release))?;
+			return Ok(report(
+				UpdateStatus::Staged,
+				staged.manifest,
+				staged.contract,
+			));
 		}
 
-		let (current_bytes, current, current_contract) =
-			self.load(self.state.confirmed.as_deref())?;
+		let confirmed = self.state.confirmed.clone();
+		let current = self.load_poll_info(confirmed.as_deref())?;
 
 		if !self.config.enabled {
 			return Ok(report(
 				UpdateStatus::Current,
 				current.manifest,
-				current_contract,
+				current.contract,
 			));
 		}
 
@@ -569,6 +775,146 @@ impl InstalledBundles {
 
 		self.prune()?;
 
+		let mut client = self.build_client(transport, &current)?;
+		let offer = if self.config.track.is_some() {
+			self.governed_offer(&mut client, &current.manifest)?
+		} else {
+			match client.check()? {
+				UpdatePlan::Available(offer) => Some(*offer),
+				UpdatePlan::UpToDate => None,
+			}
+		};
+
+		let observed_etag = client.index_etag().map(str::to_owned);
+		if let Some(cached) = client.take_cached_index() {
+			self.cached_index = Some(cached);
+		} else if observed_etag.is_none() {
+			self.cached_index = None;
+		}
+
+		let Some(offer) = offer else {
+			self.save_settled_etag(observed_etag)?;
+			return Ok(report(
+				UpdateStatus::Current,
+				current.manifest,
+				current.contract,
+			));
+		};
+		// The client compared the offer with the release that runs, which is
+		// the store baseline when the confirmed release couldn't be read.
+		if release_order(&offer.manifest) <= self.floor.order() {
+			self.save_settled_etag(observed_etag)?;
+			return Ok(report(
+				UpdateStatus::Current,
+				current.manifest,
+				current.contract,
+			));
+		}
+
+		// The container must carry exactly the offered manifest, so its hash
+		// is the release's identifier before a byte of it is downloaded.
+		if self.state.rejected.contains(&offer.manifest.bundle_hash()) {
+			self.save_settled_etag(observed_etag)?;
+			return Ok(report(
+				UpdateStatus::Current,
+				current.manifest,
+				current.contract,
+			));
+		}
+
+		let offered = offer.manifest.bundle_hash();
+
+		if let Some(Candidate::Ready { release }) = self.state.candidate.clone() {
+			let staged = self.load_poll_info(Some(&release))?;
+			self.save_settled_etag(observed_etag)?;
+			return Ok(report(
+				UpdateStatus::Staged,
+				staged.manifest,
+				staged.contract,
+			));
+		}
+
+		if offer.delta_url.is_some() || offer.binary_delta_url.is_some() {
+			let base_bytes = self.read_container_bytes(self.state.confirmed.as_deref())?;
+			client.set_current_container(base_bytes);
+		}
+
+		let (download, parsed) = client.download_offer_parsed(offer)?;
+
+		if self.config.track.is_some() {
+			self.verify_stage(&current.manifest, &offered)?;
+		}
+
+		let validated = match validate_parsed_container(parsed, &self.config) {
+			Ok(validated) => validated,
+			Err(error) => {
+				// The signed container fails the same way on every check, and
+				// would be downloaded again each time while it stays the
+				// channel's newest release.
+				self.reject_release(offered);
+				self.set_index_etag(observed_etag);
+				self.persist()?;
+				return Err(error);
+			}
+		};
+
+		self.stage_downloaded_release(&download, validated, observed_etag)
+	}
+
+	fn stage_downloaded_release(
+		&mut self,
+		download: &crate::client::VerifiedDownload,
+		validated: ValidatedBundle,
+		observed_etag: Option<String>,
+	) -> Result<UpdateReport, CodePushError> {
+		let parsed = validated.container;
+		let contract = validated.contract;
+		let id = parsed.manifest.bundle_hash();
+
+		let release_dir = self.release_directory(&id)?;
+		fs::create_dir_all(&release_dir)?;
+		let sig_bytes = serde_json::to_vec(&download.signature)?;
+		let approvals_bytes = download
+			.approvals
+			.as_ref()
+			.map(ReleaseApprovals::to_vec)
+			.transpose()?;
+
+		write_atomically(&release_dir.join("release.lkb"), &download.container)?;
+		write_atomically(&release_dir.join("release.sig"), &sig_bytes)?;
+
+		if let Some(bytes) = &approvals_bytes {
+			write_atomically(&release_dir.join(APPROVALS_FILE), bytes)?;
+		}
+
+		sync_directory(&self.directory.join("releases"))?;
+		self.cache_verified_release(&id, &download.container, &parsed.manifest, contract);
+
+		if let Ok(mut cache) = self.loaded_cache.lock() {
+			cache.insert(
+				id.clone(),
+				CachedContainer {
+					container_sha256: hash_bytes(&download.container),
+					signature_sha256: hash_bytes(&sig_bytes),
+					approvals_sha256: approvals_bytes.as_deref().map(hash_bytes),
+					container: parsed.clone(),
+					contract,
+				},
+			);
+		}
+
+		self.state.candidate = Some(Candidate::Ready { release: id });
+		self.set_index_etag(observed_etag);
+		self.persist()?;
+
+		Ok(report(UpdateStatus::Staged, parsed.manifest, contract))
+	}
+
+	fn build_client<'a, T: Transport>(
+		&self,
+		transport: &'a mut T,
+		current: &VerifiedReleaseInfo,
+	) -> Result<CodePushClient<&'a mut T>, CodePushError> {
 		let keys = self
 			.keys
 			.clone()
@@ -580,10 +926,11 @@ impl InstalledBundles {
 			&self.config.channel,
 			current.manifest.version.clone(),
 			current.manifest.build,
-			current_bytes,
+			Vec::new(),
 			keys,
 		)
-		.with_max_container_bytes(MAX_BUNDLE_BYTES);
+		.with_max_container_bytes(MAX_BUNDLE_BYTES)
+		.with_current_container_hash(current.container_hash.clone());
 
 		if let Some(track) = &self.config.track {
 			client = client.with_native_track(track.clone());
@@ -593,89 +940,52 @@ impl InstalledBundles {
 			client = client.with_provenance(policy.clone());
 		}
 
-		let offer = if self.config.track.is_some() {
-			self.governed_offer(&mut client, &current.manifest)?
-		} else {
-			match client.check()? {
-				UpdatePlan::Available(offer) => Some(*offer),
-				UpdatePlan::UpToDate => None,
-			}
-		};
-
-		let Some(offer) = offer else {
-			return Ok(report(
-				UpdateStatus::Current,
-				current.manifest,
-				current_contract,
-			));
-		};
-		// The client compared the offer with the release that runs, which is
-		// the store baseline when the confirmed release couldn't be read.
-		if release_order(&offer.manifest) <= self.floor.order() {
-			return Ok(report(
-				UpdateStatus::Current,
-				current.manifest,
-				current_contract,
-			));
+		if let Some((etag, cached)) = self.cached_index.clone() {
+			client = client.with_cached_index(etag, cached);
+		} else if self.config.track.is_none()
+			&& let Some(etag) = self.state.index_etag.clone()
+		{
+			client = client.with_index_etag(etag);
 		}
 
-		// The container must carry exactly the offered manifest, so its hash
-		// is the release's identifier before a byte of it is downloaded.
-		if self.state.rejected.contains(&offer.manifest.bundle_hash()) {
-			return Ok(report(
-				UpdateStatus::Current,
-				current.manifest,
-				current_contract,
-			));
-		}
+		Ok(client)
+	}
 
-		let offered = offer.manifest.bundle_hash();
+	fn clear_index_etag(&mut self) {
+		self.state.index_etag = None;
+		self.state.index_etag_scope = None;
+	}
 
-		if let Some(Candidate::Ready { release }) = &self.state.candidate {
-			let (_, parsed, contract) = self.load(Some(release))?;
-
-			return Ok(report(UpdateStatus::Staged, parsed.manifest, contract));
-		}
-
-		let download = client.download_offer(offer)?;
-
+	fn set_index_etag(&mut self, etag: Option<String>) {
 		if self.config.track.is_some() {
-			self.verify_stage(&current.manifest, &offered)?;
+			return;
 		}
 
-		let validated = match validate_container(&download.container, &self.config) {
-			Ok(validated) => validated,
-			Err(error) => {
-				// The signed container fails the same way on every check, and
-				// would be downloaded again each time while it stays the
-				// channel's newest release.
-				self.reject_release(offered);
-				self.persist()?;
-				return Err(error);
-			}
+		self.state.index_etag_scope = etag.as_ref().map(|_| config_etag_scope(&self.config));
+		self.state.index_etag = etag;
+	}
+
+	fn save_settled_etag(&mut self, etag: Option<String>) -> Result<(), CodePushError> {
+		if self.config.track.is_some() {
+			return Ok(());
+		}
+
+		let scope = etag.as_ref().map(|_| config_etag_scope(&self.config));
+		if self.state.index_etag != etag || self.state.index_etag_scope != scope {
+			self.state.index_etag = etag;
+			self.state.index_etag_scope = scope;
+			self.persist()?;
+		}
+
+		Ok(())
+	}
+
+	fn read_container_bytes(&self, id: Option<&str>) -> Result<Vec<u8>, CodePushError> {
+		let Some(id) = id else {
+			return Ok(self.embedded.clone());
 		};
-
-		let parsed = validated.container;
-		let contract = validated.contract;
-		let id = parsed.manifest.bundle_hash();
-
-		let release_dir = self.release_directory(&id)?;
-		fs::create_dir_all(&release_dir)?;
-		write_atomically(&release_dir.join("release.lkb"), &download.container)?;
-		write_atomically(
-			&release_dir.join("release.sig"),
-			&serde_json::to_vec(&download.signature)?,
-		)?;
-
-		if let Some(approvals) = &download.approvals {
-			write_atomically(&release_dir.join(APPROVALS_FILE), &approvals.to_vec()?)?;
-		}
-
-		sync_directory(&self.directory.join("releases"))?;
-		self.state.candidate = Some(Candidate::Ready { release: id });
-		self.persist()?;
-
-		Ok(report(UpdateStatus::Staged, parsed.manifest, contract))
+		let directory = self.release_directory(id)?;
+		Ok(fs::read(directory.join("release.lkb"))?)
 	}
 
 	fn receipt(&self, id: &str, resolution: Resolution) -> Result<&Receipt, CodePushError> {
@@ -706,6 +1016,7 @@ impl InstalledBundles {
 		}
 
 		self.state.candidate = None;
+		self.clear_index_etag();
 	}
 
 	/// Drops a stored release that failed verification at launch: a damaged
@@ -713,6 +1024,11 @@ impl InstalledBundles {
 	/// store baseline.
 	fn forget_damaged(&mut self, release: &str, error: &CodePushError) {
 		self.recovery = Some(format!("installed release rejected: {error}"));
+		self.verified_cache.remove(release);
+		if let Ok(mut cache) = self.loaded_cache.lock() {
+			cache.remove(release);
+		}
+		self.clear_index_etag();
 		let is_candidate = self
 			.state
 			.candidate
@@ -740,24 +1056,27 @@ impl InstalledBundles {
 
 		if let Some(id) = self.state.confirmed.clone() {
 			match self.load(Some(&id)) {
-				Ok((_, parsed, _))
+				Ok((bytes, parsed, contract))
 					if release_order(&parsed.manifest) > release_order(baseline)
 						&& (self.config.track.is_none()
 							|| recorded
 								.iter()
 								.any(|floor| floor.order() >= release_order(&parsed.manifest))) =>
 				{
+					self.cache_verified_release(&id, &bytes, &parsed.manifest, contract);
 					working = parsed.manifest;
 				}
 
 				Ok(_) => {
 					self.state.confirmed = None;
 					self.state.launch = None;
+					self.clear_index_etag();
 				}
 				Err(error) => {
 					self.recovery = Some(format!("installed release rejected: {error}"));
 					self.state.confirmed = None;
 					self.state.launch = None;
+					self.clear_index_etag();
 				}
 			}
 		}
@@ -775,12 +1094,20 @@ impl InstalledBundles {
 		self.state.floor = Some(self.floor.clone());
 
 		if let Some(candidate) = self.state.candidate.clone() {
-			match self.load(Some(candidate.release())) {
-				Ok((_, parsed, _)) if release_order(&parsed.manifest) > self.floor.order() => {}
-				Ok(_) => self.state.candidate = None,
+			let candidate_id = candidate.release();
+			match self.load(Some(candidate_id)) {
+				Ok((bytes, parsed, contract))
+					if release_order(&parsed.manifest) > self.floor.order() =>
+				{
+					self.cache_verified_release(candidate_id, &bytes, &parsed.manifest, contract);
+				}
+				Ok(_) => {
+					self.state.candidate = None;
+					self.clear_index_etag();
+				}
 				Err(error) => {
 					self.recovery = Some(format!("staged release rejected: {error}"));
-					self.reject_release(candidate.release().to_owned());
+					self.reject_release(candidate_id.to_owned());
 				}
 			}
 		}
@@ -794,25 +1121,143 @@ impl InstalledBundles {
 		Ok(self.directory.join("releases").join(id))
 	}
 
+	fn release_stamps(
+		&self,
+		id: &str,
+	) -> Result<Option<(FileStamp, FileStamp, Option<FileStamp>)>, CodePushError> {
+		let directory = self.release_directory(id)?;
+		let Ok(lkb_stamp) = FileStamp::from_path(&directory.join("release.lkb")) else {
+			return Ok(None);
+		};
+		let Ok(sig_stamp) = FileStamp::from_path(&directory.join("release.sig")) else {
+			return Ok(None);
+		};
+		let approvals_stamp = if self.provenance.is_some() {
+			let Ok(stamp) = FileStamp::from_path(&directory.join(APPROVALS_FILE)) else {
+				return Ok(None);
+			};
+			Some(stamp)
+		} else {
+			None
+		};
+
+		if lkb_stamp.modified.is_none()
+			|| sig_stamp.modified.is_none()
+			|| approvals_stamp.is_some_and(|stamp| stamp.modified.is_none())
+		{
+			return Ok(None);
+		}
+
+		Ok(Some((lkb_stamp, sig_stamp, approvals_stamp)))
+	}
+
+	fn cache_verified_release(
+		&mut self,
+		id: &str,
+		bytes: &[u8],
+		manifest: &BundleManifest,
+		contract: ContractCompatibility,
+	) {
+		if let Ok(Some((lkb_stamp, sig_stamp, approvals_stamp))) = self.release_stamps(id) {
+			self.verified_cache.insert(
+				id.to_owned(),
+				CachedRelease {
+					lkb_stamp,
+					sig_stamp,
+					approvals_stamp,
+					info: VerifiedReleaseInfo {
+						manifest: manifest.clone(),
+						contract,
+						container_hash: hash_bytes(bytes),
+					},
+				},
+			);
+		}
+	}
+
+	fn cached_poll_info(&self, id: &str) -> Result<Option<VerifiedReleaseInfo>, CodePushError> {
+		let Some(cached) = self.verified_cache.get(id) else {
+			return Ok(None);
+		};
+		let Some((lkb_stamp, sig_stamp, approvals_stamp)) = self.release_stamps(id)? else {
+			return Ok(None);
+		};
+
+		if cached.lkb_stamp == lkb_stamp
+			&& cached.sig_stamp == sig_stamp
+			&& cached.approvals_stamp == approvals_stamp
+		{
+			return Ok(Some(cached.info.clone()));
+		}
+
+		Ok(None)
+	}
+
+	/// Returns verified release metadata for update polling, reusing the
+	/// cached result when the on-disk `(len, mtime)` stamps match the last
+	/// verification so unchanged bundles are not re-gunzipped on every poll.
+	fn load_poll_info(&mut self, id: Option<&str>) -> Result<VerifiedReleaseInfo, CodePushError> {
+		let Some(id) = id else {
+			return Ok(self.embedded_info.clone());
+		};
+
+		if let Some(info) = self.cached_poll_info(id)? {
+			return Ok(info);
+		}
+
+		let (bytes, parsed, contract) = self.load(Some(id))?;
+		self.cache_verified_release(id, &bytes, &parsed.manifest, contract);
+		Ok(VerifiedReleaseInfo {
+			manifest: parsed.manifest,
+			contract,
+			container_hash: hash_bytes(&bytes),
+		})
+	}
+
 	fn load(
 		&self,
 		id: Option<&str>,
 	) -> Result<(Vec<u8>, Container, ContractCompatibility), CodePushError> {
+		#[cfg(test)]
+		self.load_count
+			.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
 		let Some(id) = id else {
-			let validated = validate_container(&self.embedded, &self.config)?;
 			return Ok((
 				self.embedded.clone(),
-				validated.container,
-				validated.contract,
+				self.embedded_verified.0.clone(),
+				self.embedded_verified.1,
 			));
 		};
 		let directory = self.release_directory(id)?;
 		let bytes = fs::read(directory.join("release.lkb"))?;
+		let sig_bytes = fs::read(directory.join("release.sig"))?;
+		let approvals_bytes = if self.provenance.is_some() {
+			Some(read_bounded(
+				&directory.join(APPROVALS_FILE),
+				MAX_APPROVALS_BYTES,
+			)?)
+		} else {
+			None
+		};
+
+		let container_sha256 = hash_bytes(&bytes);
+		let signature_sha256 = hash_bytes(&sig_bytes);
+		let approvals_sha256 = approvals_bytes.as_deref().map(hash_bytes);
+
+		if let Ok(cache) = self.loaded_cache.lock()
+			&& let Some(cached) = cache.get(id)
+			&& cached.container_sha256 == container_sha256
+			&& cached.signature_sha256 == signature_sha256
+			&& cached.approvals_sha256 == approvals_sha256
+		{
+			return Ok((bytes, cached.container.clone(), cached.contract));
+		}
+
 		let validated = validate_container(&bytes, &self.config)?;
 		let parsed = validated.container;
 		let contract = validated.contract;
-		let signature: ReleaseSignature =
-			serde_json::from_slice(&fs::read(directory.join("release.sig"))?)?;
+		let signature: ReleaseSignature = serde_json::from_slice(&sig_bytes)?;
 		self.keys
 			.as_ref()
 			.ok_or_else(|| activation("installed release has no trusted key"))?
@@ -824,12 +1269,23 @@ impl InstalledBundles {
 			));
 		}
 
-		if let Some(policy) = &self.provenance {
-			let approvals = ReleaseApprovals::from_slice(&read_bounded(
-				&directory.join(APPROVALS_FILE),
-				MAX_APPROVALS_BYTES,
-			)?)?;
+		if let (Some(policy), Some(raw_approvals)) = (&self.provenance, approvals_bytes.as_deref())
+		{
+			let approvals = ReleaseApprovals::from_slice(raw_approvals)?;
 			policy.verify(&parsed.manifest, &approvals.approvals)?;
+		}
+
+		if let Ok(mut cache) = self.loaded_cache.lock() {
+			cache.insert(
+				id.to_owned(),
+				CachedContainer {
+					container_sha256,
+					signature_sha256,
+					approvals_sha256,
+					container: parsed.clone(),
+					contract,
+				},
+			);
 		}
 
 		Ok((bytes, parsed, contract))
@@ -842,13 +1298,23 @@ impl InstalledBundles {
 	/// Also removes the temporary files of selector writes a crash
 	/// interrupted. This owner is the directory's only writer, so none of
 	/// them is still being written.
-	fn prune(&self) -> Result<(), CodePushError> {
+	fn prune(&mut self) -> Result<(), CodePushError> {
+		self.prune_with_report().map(|_| ())
+	}
+
+	fn prune_with_report(&mut self) -> Result<CleanupReport, CodePushError> {
+		let mut report = CleanupReport::default();
+
 		for entry in fs::read_dir(&self.directory)? {
 			let entry = entry?;
 			let interrupted = entry.file_name().to_str().is_some_and(is_temporary);
 
 			if interrupted && entry.file_type()?.is_file() {
-				fs::remove_file(entry.path())?;
+				let path = entry.path();
+				let bytes = dir_size(&path);
+				fs::remove_file(&path)?;
+				report.removed_temp_files += 1;
+				report.bytes_reclaimed = report.bytes_reclaimed.saturating_add(bytes);
 			}
 		}
 
@@ -859,19 +1325,35 @@ impl InstalledBundles {
 
 		for entry in fs::read_dir(self.directory.join("releases"))? {
 			let entry = entry?;
+			let name = entry.file_name();
+			let name_str = name.to_str();
 
-			if keep.contains(&entry.file_name().to_str()) {
+			if keep.contains(&name_str) {
 				continue;
 			}
 
+			let path = entry.path();
+			let bytes = dir_size(&path);
+
 			if entry.file_type()?.is_dir() {
-				fs::remove_dir_all(entry.path())?;
+				fs::remove_dir_all(&path)?;
+				report.removed_releases += 1;
 			} else {
-				fs::remove_file(entry.path())?;
+				fs::remove_file(&path)?;
+				report.removed_temp_files += 1;
+			}
+
+			report.bytes_reclaimed = report.bytes_reclaimed.saturating_add(bytes);
+
+			if let (Some(id), Ok(mut cache)) = (name_str, self.loaded_cache.lock()) {
+				cache.remove(id);
 			}
 		}
 
-		Ok(())
+		self.verified_cache
+			.retain(|id, _| keep.contains(&Some(id.as_str())));
+
+		Ok(report)
 	}
 
 	/// Raises the floor to `manifest` if it is newer; the floor never falls on
@@ -962,7 +1444,21 @@ fn initial_state(embedded: &str) -> State {
 		launch: None,
 		floor: None,
 		rollout_hash: None,
+		index_etag: None,
+		index_etag_scope: None,
 	}
+}
+
+fn config_etag_scope(config: &UpdateConfiguration) -> String {
+	let encoded = serde_json::to_vec(&(
+		&config.server,
+		&config.app,
+		&config.channel,
+		&config.public_keys,
+		&config.provenance,
+	))
+	.expect("update configuration scope is serializable");
+	hash_bytes(&encoded)
 }
 
 fn read_state(directory: &Path) -> Result<(Option<State>, Option<String>), CodePushError> {
@@ -1075,7 +1571,14 @@ fn validate_container(
 ) -> Result<ValidatedBundle, CodePushError> {
 	config.runtime.validate_host()?;
 	let parsed = parse_bounded(bytes)?;
+	validate_parsed_container(parsed, config)
+}
 
+fn validate_parsed_container(
+	parsed: Container,
+	config: &UpdateConfiguration,
+) -> Result<ValidatedBundle, CodePushError> {
+	config.runtime.validate_host()?;
 	config.verify_target(&parsed.manifest)?;
 
 	let descriptor = parsed
@@ -1101,6 +1604,10 @@ fn validate_container(
 /// whole request, body included, has 10 minutes. A 404 is
 /// [`CodePushError::NotFound`], which a static registry uses for "no release
 /// yet". HTTPS is required unless development opts in.
+///
+/// Reuses a pooled `ureq::Agent` across requests, negotiates `gzip` transfer
+/// compression with bounded decompression, and supports conditional
+/// `If-None-Match` / `304 Not Modified` polling.
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub struct HttpTransport {
 	agent: ureq::Agent,
@@ -1116,6 +1623,8 @@ impl HttpTransport {
 			// Status codes are classified below: a 404 is how a static registry
 			// says a channel has no release (or a delta does not exist).
 			.http_status_as_error(false)
+			// Reuse TCP and TLS sessions across repeated polls and downloads.
+			.max_idle_connections_per_host(4)
 			// Fail fast on an unreachable registry, but give a large bundle on a
 			// slow link time to arrive. The overall bound keeps the worker free
 			// for the next request.
@@ -1137,6 +1646,20 @@ impl Transport for HttpTransport {
 	}
 
 	fn fetch_within(&mut self, url: &str, max_bytes: u64) -> Result<Vec<u8>, CodePushError> {
+		match self.fetch_if_modified(url, max_bytes, None)? {
+			crate::FetchOutcome::Modified { body, .. } => Ok(body),
+			crate::FetchOutcome::NotModified => Err(CodePushError::Transport(
+				"HTTP 304 Not Modified without If-None-Match".to_owned(),
+			)),
+		}
+	}
+
+	fn fetch_if_modified(
+		&mut self,
+		url: &str,
+		max_bytes: u64,
+		if_none_match: Option<&str>,
+	) -> Result<crate::FetchOutcome, CodePushError> {
 		let secure = url.starts_with("https://");
 		let development = self.allow_http && url.starts_with("http://");
 
@@ -1146,13 +1669,24 @@ impl Transport for HttpTransport {
 			));
 		}
 
-		let mut response = self
+		let mut request = self
 			.agent
 			.get(url)
+			.header(ureq::http::header::ACCEPT_ENCODING, "gzip");
+
+		if let Some(etag) = if_none_match {
+			request = request.header(ureq::http::header::IF_NONE_MATCH, etag);
+		}
+
+		let mut response = request
 			.call()
 			.map_err(|error| CodePushError::Transport(error.to_string()))?;
 
 		let status = response.status();
+
+		if status == ureq::http::StatusCode::NOT_MODIFIED {
+			return Ok(crate::FetchOutcome::NotModified);
+		}
 
 		if status == ureq::http::StatusCode::NOT_FOUND {
 			return Err(CodePushError::NotFound(url.to_owned()));
@@ -1162,11 +1696,208 @@ impl Transport for HttpTransport {
 			return Err(CodePushError::Transport(format!("HTTP {status}")));
 		}
 
-		response
+		let etag = response
+			.headers()
+			.get(ureq::http::header::ETAG)
+			.and_then(|value| value.to_str().ok())
+			.map(str::trim)
+			.filter(|value| !value.is_empty())
+			.map(str::to_owned);
+
+		let content_encoding = response
+			.headers()
+			.get(ureq::http::header::CONTENT_ENCODING)
+			.and_then(|value| value.to_str().ok())
+			.map(|value| value.trim().to_ascii_lowercase());
+
+		let limit = max_bytes.min(MAX_BUNDLE_BYTES);
+		let body = read_http_body(&mut response, content_encoding.as_deref(), limit)?;
+
+		Ok(crate::FetchOutcome::Modified { body, etag })
+	}
+}
+
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+fn read_http_body(
+	response: &mut ureq::http::Response<ureq::Body>,
+	content_encoding: Option<&str>,
+	limit: u64,
+) -> Result<Vec<u8>, CodePushError> {
+	use std::io::Read as _;
+
+	match content_encoding {
+		None | Some("" | "identity") => response
 			.body_mut()
 			.with_config()
-			.limit(max_bytes.min(MAX_BUNDLE_BYTES))
+			.limit(limit)
 			.read_to_vec()
-			.map_err(|error| CodePushError::Transport(error.to_string()))
+			.map_err(|error| CodePushError::Transport(error.to_string())),
+		Some("gzip" | "x-gzip") => {
+			// Bound both compressed wire bytes (with headroom for worst-case
+			// gzip framing on incompressible data) and decompressed output so
+			// a gzip bomb cannot exhaust bandwidth or memory.
+			let wire_limit = limit.saturating_add(limit / 1024).saturating_add(1024);
+			let probe = limit.saturating_add(1);
+			let wire = response.body_mut().with_config().limit(wire_limit).reader();
+			let mut decoder = flate2::read::GzDecoder::new(wire).take(probe);
+			let mut out = Vec::new();
+			decoder.read_to_end(&mut out).map_err(|error| {
+				CodePushError::Transport(format!("gzip decode failed: {error}"))
+			})?;
+
+			if out.len() as u64 > limit {
+				return Err(CodePushError::Transport(format!(
+					"decompressed response exceeds {limit} byte limit"
+				)));
+			}
+
+			// Consume any trailing chunked-transfer terminator so `ureq` can
+			// return the connection to its keep-alive pool.
+			let mut trailing = decoder.into_inner().into_inner().take(64);
+			let _ = std::io::copy(&mut trailing, &mut std::io::sink());
+			Ok(out)
+		}
+		Some(other) => Err(CodePushError::Transport(format!(
+			"unsupported Content-Encoding {other:?}"
+		))),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::sync::atomic::Ordering;
+
+	use super::*;
+	use crate::ChannelIndex;
+	use crate::ReleaseSigningKey;
+	use crate::bundle_directory_as;
+	use crate::layout::INDEX_FORMAT_VERSION;
+
+	const BASELINE_WASM: &[u8] = b"\0asm\x01\0\0\0";
+	const NEXT_WASM: &[u8] = b"\0asm\x01\0\0\0\0\x03\x01v2";
+
+	fn test_contract() -> RuntimeContract {
+		RuntimeContract {
+			abi: 1,
+			shell: "cache-shell-v1".to_owned(),
+			plugins: Vec::new(),
+			format_version: None,
+			requirements: None,
+			host: None,
+		}
+	}
+
+	fn make_bundle(build: u64, wasm: &[u8]) -> Vec<u8> {
+		let temp = tempfile::tempdir().expect("tempdir");
+		let source = temp.path().join("src");
+		let output = temp.path().join("app.lkb");
+		fs::create_dir(&source).expect("src");
+		fs::write(source.join("app.wasm"), wasm).expect("wasm");
+		fs::write(
+			source.join("runtime.json"),
+			serde_json::to_vec(&test_contract()).expect("runtime"),
+		)
+		.expect("runtime");
+		bundle_directory_as(
+			&source,
+			&output,
+			"app",
+			"production",
+			Version::new(1, 0, 0),
+			build,
+		)
+		.expect("bundle");
+		fs::read(output).expect("read bundle")
+	}
+
+	#[test]
+	fn polling_reuses_verified_bundle_cache_until_files_change_or_launch() {
+		struct StaticIndex {
+			index_bytes: Vec<u8>,
+			container: Vec<u8>,
+		}
+
+		impl Transport for StaticIndex {
+			fn fetch(&mut self, url: &str) -> Result<Vec<u8>, CodePushError> {
+				if url.ends_with("/index.json") {
+					return Ok(self.index_bytes.clone());
+				}
+
+				if url.contains("/deltas/") {
+					return Err(CodePushError::NotFound(url.to_owned()));
+				}
+
+				Ok(self.container.clone())
+			}
+		}
+
+		let signer = ReleaseSigningKey::from_seed(&[0x55; 32]);
+		let baseline = make_bundle(0, BASELINE_WASM);
+		let v1 = make_bundle(1, NEXT_WASM);
+		let parsed_v1 = read_container(&v1).expect("parse v1");
+		let index = ChannelIndex {
+			format_version: INDEX_FORMAT_VERSION,
+			signature: Some(signer.sign(&parsed_v1.manifest)),
+			manifest: parsed_v1.manifest.clone(),
+		};
+		let mut transport = StaticIndex {
+			index_bytes: serde_json::to_vec(&index).expect("index json"),
+			container: v1,
+		};
+
+		let dir = tempfile::tempdir().expect("installed dir");
+		let config = UpdateConfiguration {
+			enabled: true,
+			app: "app".to_owned(),
+			channel: "production".to_owned(),
+			track: None,
+			server: "https://updates.example".to_owned(),
+			public_keys: vec![signer.public_key().to_hex()],
+			runtime: test_contract(),
+			allow_http: false,
+			provenance: None,
+			activation: None,
+		};
+
+		let mut installed = InstalledBundles::open(dir.path(), &baseline, config).expect("open");
+		assert_eq!(
+			installed.sync_with(&mut transport).expect("stage").status,
+			UpdateStatus::Staged
+		);
+		let launch = installed.launch().expect("launch");
+		installed
+			.confirm(&launch.metadata.receipt)
+			.expect("confirm");
+
+		// Confirming v1 leaves its verified stamp cached; repeated polls do not
+		// call `load()` (no re-gunzip or SHA-256 of the installed `.lkb`).
+		let loads_before_polls = installed.load_count.load(Ordering::Relaxed);
+		for _ in 0..3 {
+			let report = installed.sync_with(&mut transport).expect("poll");
+			assert_eq!(report.status, UpdateStatus::Current);
+		}
+		assert_eq!(
+			installed.load_count.load(Ordering::Relaxed),
+			loads_before_polls,
+			"repeated polls must reuse cached verified metadata when file stamps are unchanged"
+		);
+
+		// Activation (`launch`) always re-verifies from disk.
+		let relaunch = installed.launch().expect("relaunch");
+		assert_eq!(relaunch.wasm, NEXT_WASM);
+		assert!(
+			installed.load_count.load(Ordering::Relaxed) > loads_before_polls,
+			"launch must always perform full disk verification"
+		);
+
+		// Tampering with the installed `.lkb` (changing its size/mtime) misses
+		// the poll cache and fails closed instead of trusting stale metadata.
+		let v1_id = parsed_v1.manifest.bundle_hash();
+		fs::write(
+			dir.path().join("releases").join(v1_id).join("release.lkb"),
+			b"corrupted",
+		)
+		.expect("tamper");
+		assert!(installed.sync_with(&mut transport).is_err());
 	}
 }

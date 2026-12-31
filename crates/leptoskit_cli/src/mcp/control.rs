@@ -155,21 +155,22 @@ struct Shown {
 	summary: String,
 }
 
-/// Reads a screenshot. `place` is what it shows in a snapshot's coordinates,
-/// where the step says so.
+/// Reads a screenshot. `place` is where it is in a snapshot's coordinates, where
+/// the step says so.
 fn show(path: &Path, max_edge: u32, place: Option<&str>) -> Result<Shown, String> {
 	let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
 	let scaled = scale_screenshot_png(&bytes, max_edge)?;
 	let encoded = base64::engine::general_purpose::STANDARD.encode(&scaled.png_bytes);
-	let coordinates = place.map_or_else(
-		|| {
-			format!(
-				"multiply x by {:.4} and y by {:.4} to get device pixels",
-				scaled.scale_x, scaled.scale_y
-			)
-		},
-		|place| format!("the picture {place}"),
+	let is_scaled = scaled.scale_x > 1.0;
+	let factors = format!(
+		"multiply x by {:.4} and y by {:.4}",
+		scaled.scale_x, scaled.scale_y
 	);
+	let coordinates = match place {
+		None => format!("{factors} to get device pixels"),
+		Some(place) if is_scaled => format!("first {factors}; then the picture {place}"),
+		Some(place) => format!("the picture {place}"),
+	};
 
 	Ok(Shown {
 		image: json!({"type": "image", "data": encoded, "mimeType": "image/png"}),
@@ -489,11 +490,12 @@ pub(super) fn tools() -> Value {
 			"name": "control",
 			"description": "Controls any app on an iPhone, iPad, Android device, simulator, \
 				emulator, Mac, Windows or Linux desktop, or a website: runs `steps` in order \
-				against one `target`. Steps tap, hold, enter text, set pickers and sliders, press \
+				against one `target`. Steps tap, double-tap, hold, enter text, set pickers and sliders, press \
 				keys, scroll (also until a text shows up), go back, rotate, swipe, drag things \
 				elsewhere (in a list to `{\"after\": \"@e7\"}`), list and open apps, open URLs, switch \
 				light and dark, take screenshots, boot simulators and emulators, and read logs. On a \
-				Mac, `target.application` names the app, `hold` is a right click, `enter_text` picks \
+				Mac, `open_app` or `target.application` says which app, and steps that name none \
+				are for the one used last; `hold` is a right click, `enter_text` picks \
 				from pop-up menus, and a menu's item is tapped after the menu. An \
 				element is named by its text, or by a ref from the last snapshot, which stays valid \
 				in later calls. For example: `{\"target\": \
@@ -522,7 +524,8 @@ pub(super) fn tools() -> Value {
 			"name": "screenshot",
 			"description": "Captures one screenshot and returns it as image content, with the \
 				saved full-resolution path, original size, returned size, and coordinate scale \
-				factor. The inline image is scaled so its longest edge is at most `max_edge` \
+				factor. On a Mac it shows only the app, and says what to add to x and y for \
+				`tap_point`. The inline image is scaled so its longest edge is at most `max_edge` \
 				pixels (default 1568; 0 keeps original resolution; small images are never \
 				upscaled). The target fields are the control document's (including optional \
 				`remote` for a configured remote machine); without an application this captures \

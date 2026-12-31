@@ -34,11 +34,14 @@ lk cloud login
 # 3. Create and link the project, then ship the first release
 lk cloud launch
 
-# 4. Ship subsequent changes, check readiness, and stream logs
+# 4. Ship subsequent changes, verify the newest deployment, check readiness, and stream logs
 lk deploy
+lk cloud deployments
 lk cloud status
 lk cloud logs --follow
 ```
+
+> `lk cloud link <slug>` only writes `[cloud]` in `leptoskit.toml`; it does not install CI or enable automatic deploy.
 <!-- {/cloudQuickstart} -->
 
 <!-- {@cloudCommands} -->
@@ -54,7 +57,7 @@ lk cloud logs --follow
 | `lk cloud var ...` / `lk cloud secret ...` | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`) |
 | `lk cloud domain ...` | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS |
 | `lk cloud db ...` | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`) |
-| `lk cloud notifications` / `lk cloud users ...` | Inspect hosted notifications and manage hosted app users |
+| `lk cloud notifications` / `notifications test` / `lk cloud users ...` | Inspect hosted notifications, send a test to your own devices, and manage hosted app users |
 | `lk cloud test ...` | Configure per-environment Test & Seeding MCP, mint environment-bound test tokens, and print MCP client config |
 | `lk cloud publish` / `lk cloud publications` | Build and upload store artifacts on a remote build worker using environment secrets |
 | `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing |
@@ -67,4 +70,5 @@ lk cloud logs --follow
 - The Solana collector needs an operator-configured conversion between catalogue currency and token mint. It collects the catalogue base and any enabled metered usage within the signed period allowance.
 - Shared Postgres supports on-demand backups and restores when the worker has a backup store. Dedicated sizes `s`, `m`, and `l` run in the environment namespace on clusters with CloudNativePG. Keep idle hibernation disabled for workloads with dedicated Postgres or SQLite volumes because hibernation removes that namespace.
 - **Object storage & store publishing:** `[cloud.storage.buckets.<name>]` schema validation and static web-asset offloading are in place, while automatic per-bucket provisioning and live macOS App Store worker pools are still in progress.
+- **Automatic Git deploys:** not built. The deploy API accepts uploaded source archives (Git and starter sources answer `source_unavailable`), so a push or merge does not deploy by itself; release CI must be a repository workflow that runs `lk cloud deploy`. `lk cloud link` only writes `[cloud]` in `leptoskit.toml`.
 <!-- {/cloudLimits} -->

@@ -49,6 +49,7 @@ use crate::cache::BuildCache;
 use crate::cache::hash_bytes;
 use crate::compress;
 use crate::compress::PrecompressCache;
+use crate::function_names;
 use crate::render;
 use crate::report::BundleReport;
 use crate::server;
@@ -803,6 +804,12 @@ fn bind_built_wasm(
 	let Some(wasm_path) = wasm_path else {
 		return Ok((false, None));
 	};
+	anyhow::ensure!(
+		!(release && config.bundle.function_names && config.build.backend == Some(false)),
+		"`function_names` under [bundle] in leptoskit.toml needs a server, which sends the names to \
+		 the analytics service. This app has `backend = false`, and whoever hosts its files would \
+		 show the names to everyone"
+	);
 	let client = client.context("the wasm build finished without a client crate")?;
 	wasm::ensure_wasm_bindgen_compatible(&metadata.workspace_root.join("Cargo.lock"))?;
 	let pkg_dir = out_dir.join("pkg").into_std_path_buf();
@@ -995,10 +1002,12 @@ fn joined<T>(result: std::thread::Result<Result<T>>) -> Result<T> {
 
 /// Settings a platform overrides: an extension never splits its client,
 /// because split chunks load with dynamic `import()`, which extension service
-/// workers forbid, and stores review one package anyway.
+/// workers forbid, and stores review one package anyway. It has no server to
+/// send its functions' names either, and would publish them.
 fn adjust_for_platform(config: &mut LeptoskitConfig, platform: Platform) {
 	if platform == Platform::Extension {
 		config.bundle.split = false;
+		config.bundle.function_names = false;
 	}
 }
 
@@ -1105,6 +1114,10 @@ fn client_cargo_options(
 		(None, Optimize::Fast) => client_options,
 	};
 
+	if config.bundle.function_names {
+		client_options = client_options.with_function_names();
+	}
+
 	if config.bundle.split && split::workspace_uses_lazy(root.as_std_path()) {
 		client_options.rustflags.push(split::EMIT_RELOCS.to_owned());
 	}
@@ -1199,6 +1212,13 @@ pub fn bind_client(
 	// is irrelevant while iterating.
 	let optimizes = release && bundle.wasm_opt;
 	let converge = optimizes && bundle.optimize == Optimize::Smallest;
+	let keeps_names = release && bundle.function_names;
+	anyhow::ensure!(
+		optimizes || !keeps_names,
+		"`function_names` under [bundle] in leptoskit.toml needs `wasm_opt = true`, which lists the \
+		 names"
+	);
+	let names = pkg_dir.with_file_name(function_names::FILE);
 	let wasm_opt_version = optimizes.then(wasm::wasm_opt_version).transpose()?;
 	let esbuild_version = optimizes.then(wasm::esbuild_version).transpose()?;
 	let fingerprint = wasm::bindgen_fingerprint(
@@ -1214,6 +1234,11 @@ pub fn bind_client(
 	} else {
 		fingerprint
 	};
+	let fingerprint = if keeps_names {
+		fingerprint.with_input("function_names", "1".to_owned())
+	} else {
+		fingerprint
+	};
 
 	let [glue, module] = wasm::bindgen_outputs(pkg_dir, &client.lib_name);
 	let chunks_present = || {
@@ -1221,7 +1246,9 @@ pub fn bind_client(
 			&& split::lazy_files(pkg_dir)
 				.is_ok_and(|chunks| chunks.iter().all(|chunk| chunk.is_file()))
 	};
-	let outputs_present = glue.is_file() && module.is_file() && (!splits || chunks_present());
+	let names_present = names.is_file() == keeps_names;
+	let outputs_present =
+		glue.is_file() && module.is_file() && names_present && (!splits || chunks_present());
 	let mut cache = BuildCache::load(target_dir);
 
 	if outputs_present && cache.is_current(&fingerprint) {
@@ -1235,6 +1262,11 @@ pub fn bind_client(
 			.with_context(|| format!("could not clear {}", pkg_dir.display()))?;
 	}
 
+	if names.exists() {
+		std::fs::remove_file(&names)
+			.with_context(|| format!("could not remove {}", names.display()))?;
+	}
+
 	std::fs::create_dir_all(pkg_dir)
 		.with_context(|| format!("could not create {}", pkg_dir.display()))?;
 	let (bindgen_input, chunks) = if splits {
@@ -1245,22 +1277,47 @@ pub fn bind_client(
 	};
 
 	drop(wasm);
-	wasm::bindgen(&bindgen_input, pkg_dir, &client.lib_name, release, splits)?;
+	let options = wasm::BindOptions {
+		release,
+		split: splits,
+		keep_names: keeps_names,
+	};
+	wasm::bindgen(&bindgen_input, pkg_dir, &client.lib_name, options)?;
 
 	if optimizes {
-		use rayon::prelude::*;
-
-		std::iter::once(&module)
-			.chain(&chunks)
-			.collect::<Vec<_>>()
-			.into_par_iter()
-			.try_for_each(|path| wasm::optimize_with(path, converge))?;
+		let modules: Vec<PathBuf> = std::iter::once(module.clone()).chain(chunks).collect();
+		optimize_modules(&modules, converge, keeps_names.then_some(names.as_path()))?;
 		wasm::minify_javascript(pkg_dir)?;
 	}
 
 	cache.record(&fingerprint);
 	cache.save().context("could not save the build cache")?;
 	Ok((true, module))
+}
+
+/// Optimizes the client's modules, the page's own first. With `names`, takes
+/// their functions' names out of them first and writes them to that file.
+fn optimize_modules(modules: &[PathBuf], converge: bool, names: Option<&Path>) -> Result<()> {
+	use rayon::prelude::*;
+
+	let taken = modules
+		.par_iter()
+		.map(|module| -> Result<_> {
+			if names.is_none() {
+				wasm::optimize_with(module, converge, None)?;
+				return Ok(Vec::new());
+			}
+
+			let taken = function_names::number(module)?;
+			let map = function_names::map_of(module);
+			wasm::optimize_with(module, converge, Some(&map))?;
+			Ok(taken)
+		})
+		.collect::<Result<Vec<_>>>()?;
+
+	names.map_or(Ok(()), |file| {
+		function_names::collect(modules, &taken, file)
+	})
 }
 
 /// The cargo options a server-only build uses: `build.features`, the leptos

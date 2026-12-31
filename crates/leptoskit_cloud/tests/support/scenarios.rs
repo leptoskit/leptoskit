@@ -1838,6 +1838,7 @@ pub async fn caps_hold_under_concurrent_creates(app: &App) {
 			detected_targets: leptoskit_db::Json(Vec::new()),
 			detected_variables: leptoskit_db::Json(Vec::new()),
 			home_id: None,
+			picture_removed: false,
 		}
 		.insert(&system)
 		.await

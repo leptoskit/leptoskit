@@ -149,6 +149,11 @@ impl WebPush {
 		})
 	}
 
+	/// The pair's public half: what a browser subscribes with.
+	pub(crate) fn public_key(&self) -> &str {
+		&self.public
+	}
+
 	/// The host policy enrollments and attempts are checked against.
 	pub(crate) fn policy(&self) -> &host::HostPolicy {
 		&self.policy
@@ -488,7 +493,7 @@ fn hkdf(salt: &[u8], secret: &[u8], infos: &[&[u8]], length: usize) -> Vec<u8> {
 enum Include {
 	/// The send's options and its `data`.
 	All,
-	/// The web presentation options and the image dropped.
+	/// The web and Android presentation options and the image dropped.
 	NoPlatform,
 	/// The silent flag, the badge, and the link dropped too.
 	NoSimpleOptions,
@@ -507,9 +512,9 @@ const fn encrypted_len(plaintext: usize) -> usize {
 /// What a browser's push service is sent for `message`, as of `now` —
 /// which the remaining life the `ttl` header names is measured from: the
 /// envelope the worker reads, before it is encrypted for one browser,
-/// trimmed in the shared order — the web options and the image, then the
-/// silent flag, badge, and link, then the id-only envelope — until its
-/// encrypted length fits the record.
+/// trimmed in the shared order — the web and Android options and the
+/// image, then the silent flag, badge, and link, then the id-only
+/// envelope — until its encrypted length fits the record.
 pub(crate) fn shape(message: &Message, now: leptoskit_db::Timestamp) -> Shaped {
 	let ttl = message.expires_at.map_or(DEFAULT_TTL_SECS, |expires_at| {
 		(expires_at - now).num_seconds().clamp(0, DEFAULT_TTL_SECS)
@@ -573,7 +578,7 @@ pub(crate) fn shape(message: &Message, now: leptoskit_db::Timestamp) -> Shaped {
 /// The push envelope a client's service worker reads: the visible text,
 /// the notification's id, and — when it fits — the send's `data` and the
 /// options that shape the banner: an image, a badge count, a click link,
-/// a silent flag, and the web presentation options. No executable
+/// a silent flag, and the web and Android presentation options. No executable
 /// anything rides in it.
 fn envelope(message: &Message, include: Include) -> Vec<u8> {
 	let mut payload = serde_json::json!({
@@ -625,54 +630,87 @@ fn envelope(message: &Message, include: Include) -> Vec<u8> {
 	if include == Include::All
 		&& let Some(web) = message.options.web.as_ref()
 	{
-		let mut presentation = serde_json::Map::new();
+		let look = web_look(web);
 
-		if let Some(icon) = web.icon.as_deref() {
-			presentation.insert("icon".to_owned(), serde_json::json!(icon));
+		if !look.is_empty() {
+			payload["lkw"] = serde_json::Value::Object(look);
 		}
+	}
 
-		if let Some(badge) = web.badge_icon.as_deref() {
-			presentation.insert("badge".to_owned(), serde_json::json!(badge));
-		}
+	if include == Include::All
+		&& let Some(android) = message.options.android.as_ref()
+	{
+		let look = android_look(android);
 
-		if !web.actions.is_empty() {
-			presentation.insert(
-				"actions".to_owned(),
-				serde_json::Value::Array(
-					web.actions
-						.iter()
-						.map(|action| {
-							serde_json::json!({
-								"action": action.action,
-								"title": action.title,
-							})
-						})
-						.collect(),
-				),
-			);
-		}
-
-		if let Some(require_interaction) = web.require_interaction {
-			presentation.insert(
-				"require_interaction".to_owned(),
-				serde_json::json!(require_interaction),
-			);
-		}
-
-		if let Some(dir) = web.dir {
-			presentation.insert("dir".to_owned(), serde_json::json!(dir.as_str()));
-		}
-
-		if let Some(lang) = web.lang.as_deref() {
-			presentation.insert("lang".to_owned(), serde_json::json!(lang));
-		}
-
-		if !presentation.is_empty() {
-			payload["lkw"] = serde_json::Value::Object(presentation);
+		if !look.is_empty() {
+			payload["lka"] = serde_json::Value::Object(look);
 		}
 	}
 
 	serde_json::to_vec(&payload).unwrap_or_default()
+}
+
+/// How a send's `web` options ask a browser for its banner to look.
+fn web_look(web: &crate::options::WebOptions) -> serde_json::Map<String, serde_json::Value> {
+	let mut look = serde_json::Map::new();
+
+	if let Some(icon) = web.icon.as_deref() {
+		look.insert("icon".to_owned(), serde_json::json!(icon));
+	}
+
+	if let Some(badge) = web.badge_icon.as_deref() {
+		look.insert("badge".to_owned(), serde_json::json!(badge));
+	}
+
+	if !web.actions.is_empty() {
+		look.insert(
+			"actions".to_owned(),
+			serde_json::Value::Array(
+				web.actions
+					.iter()
+					.map(|action| {
+						serde_json::json!({
+							"action": action.action,
+							"title": action.title,
+						})
+					})
+					.collect(),
+			),
+		);
+	}
+
+	if let Some(require_interaction) = web.require_interaction {
+		look.insert(
+			"require_interaction".to_owned(),
+			serde_json::json!(require_interaction),
+		);
+	}
+
+	if let Some(dir) = web.dir {
+		look.insert("dir".to_owned(), serde_json::json!(dir.as_str()));
+	}
+
+	if let Some(lang) = web.lang.as_deref() {
+		look.insert("lang".to_owned(), serde_json::json!(lang));
+	}
+
+	look
+}
+
+/// How a send's `android` options ask for its banner to look, for an Android
+/// phone that gets its pushes without Firebase. The service can't tell such a
+/// phone from a browser, which takes no notice of it.
+fn android_look(
+	options: &crate::options::AndroidOptions,
+) -> serde_json::Map<String, serde_json::Value> {
+	let mut look = super::fcm::android_look(options);
+
+	// The plugin's name for what FCM calls `channel_id`.
+	if let Some(channel) = look.remove("channel_id") {
+		look.insert("channel".to_owned(), channel);
+	}
+
+	look
 }
 
 /// Classifies one push-service answer. RFC 8030 §7.3 signals an expired

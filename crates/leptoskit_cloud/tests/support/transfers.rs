@@ -3,6 +3,7 @@
 //! what stops, who may, and what refuses it.
 
 use leptoskit_cloud::tables::AuditEvent;
+use leptoskit_cloud::tables::NotificationTenant;
 use leptoskit_cloud::tables::UsageTotal;
 use leptoskit_cloud_runtime::EnvironmentRef;
 use serde_json::Value;
@@ -135,6 +136,11 @@ pub async fn a_transferred_project_keeps_running(app: &App) {
 	let first = ship(&shop, b"first").await;
 	assert_eq!(first["secrets"]["API_KEY"], SECRET);
 	let backup = backups::back_up(&shop, "production", "before").await;
+	let web_key = NotificationTenant::query()
+		.one(&app.system())
+		.await
+		.expect("the tenant")
+		.web_public_key;
 
 	let secrets = app
 		.call("secrets", place(&shop, "production"), ana)
@@ -254,6 +260,9 @@ pub async fn a_transferred_project_keeps_running(app: &App) {
 		given["changed"][0]["secrets"]["database_url"],
 		address.as_str()
 	);
+	let web_push = &given["changed"][0]["secrets"]["web_push"];
+	assert_eq!(web_push["public_key"], json!(web_key));
+	assert_eq!(web_push["private_key"].as_str().map(str::len), Some(43));
 
 	// The next release starts with the same values, in the same place, on
 	// its domain, and is built from empty caches as Acme's.

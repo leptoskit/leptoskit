@@ -45,7 +45,7 @@ struct Visit {
 #[derive(Clone)]
 struct Page {
 	timestamp: Timestamp,
-	url: String,
+	host: String,
 	pathname: String,
 	referrer_domain: String,
 	utm_source: String,
@@ -181,26 +181,17 @@ async fn write(
 	);
 
 	for (id, visit) in visits {
-		let (entry_url, entry_pathname) = visit
-			.entry
-			.as_ref()
-			.map_or((String::new(), String::new()), |page| {
-				(page.url.clone(), page.pathname.clone())
-			});
-		let (exit_url, exit_pathname) = visit
-			.exit
-			.as_ref()
-			.map_or((String::new(), String::new()), |page| {
-				(page.url.clone(), page.pathname.clone())
-			});
+		let pathname =
+			|page: Option<&Page>| page.map_or(String::new(), |page| page.pathname.clone());
+		let entry_pathname = pathname(visit.entry.as_ref());
+		let exit_pathname = pathname(visit.exit.as_ref());
 		let page = visit.entry.as_ref();
 		let referrer_domain = page.map_or(String::new(), |page| page.referrer_domain.clone());
 		let utm_source = page.map_or(String::new(), |page| page.utm_source.clone());
 		let utm_medium = page.map_or(String::new(), |page| page.utm_medium.clone());
 		let utm_campaign = page.map_or(String::new(), |page| page.utm_campaign.clone());
-		let own = host_of(&entry_url);
-
-		let channel = classify(&utm_source, &utm_medium, &referrer_domain, &own);
+		let own = page.map_or("", |page| page.host.as_str());
+		let channel = classify(&utm_source, &utm_medium, &referrer_domain, own);
 		let (device_type, browser, os) = page
 			.map_or((String::new(), String::new(), String::new()), |page| {
 				device_of(page.context_id, contexts)
@@ -212,9 +203,10 @@ async fn write(
 			Value::Timestamp(visit.first),
 			Value::Timestamp(visit.last),
 			Value::Int((visit.last - visit.first).num_milliseconds()),
-			Value::Text(entry_url),
+			// Addresses aren't stored; the column has those of older sessions.
+			Value::Text(String::new()),
 			Value::Text(entry_pathname),
-			Value::Text(exit_url),
+			Value::Text(String::new()),
 			Value::Text(exit_pathname),
 			Value::Int(i64::from(visit.events)),
 			Value::Int(i64::from(visit.pageviews)),
@@ -311,8 +303,8 @@ fn page_of(row: &Row) -> Option<Page> {
 	};
 	Some(Page {
 		timestamp: row.timestamp,
-		referrer_domain: domain_of(&text("$referrer")),
-		url: text("$current_url"),
+		referrer_domain: text("$referring_domain"),
+		host: text("$host"),
 		pathname: text("$pathname"),
 		utm_source: text("utm_source"),
 		utm_medium: text("utm_medium"),

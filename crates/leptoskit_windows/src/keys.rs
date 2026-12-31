@@ -49,6 +49,7 @@ pub(crate) fn offer(message: &MSG, host: HWND, root: impl FnOnce() -> Option<Rc<
 		return false;
 	};
 
+	let _guard = widget.sink.enter_callback();
 	key_press(message).is_some_and(|press| listener(widget.id, &press) == EventOutcome::Handled)
 }
 

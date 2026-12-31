@@ -396,13 +396,13 @@ class NotificationsPluginTest {
                 // default channel, so constructing the plugin made none.
                 assertNull(manager.getNotificationChannel(NotificationsPlugin.PREFIX + "default"))
 
-                plugin.ensurePushChannel(manager, null)
-                plugin.ensurePushChannel(manager, "someone-elses-channel")
-                plugin.ensurePushChannel(manager, NotificationsPlugin.PREFIX)
+                NotificationsPlugin.ensurePushChannel(manager, null)
+                NotificationsPlugin.ensurePushChannel(manager, "someone-elses-channel")
+                NotificationsPlugin.ensurePushChannel(manager, NotificationsPlugin.PREFIX)
                 assertNull(manager.getNotificationChannel("someone-elses-channel"))
                 assertNull(manager.getNotificationChannel(NotificationsPlugin.PREFIX))
 
-                plugin.ensurePushChannel(manager, id)
+                NotificationsPlugin.ensurePushChannel(manager, id)
                 val created = manager.getNotificationChannel(id)
                 assertNotNull(created)
                 assertEquals(NotificationManager.IMPORTANCE_DEFAULT, created.importance)
@@ -415,7 +415,7 @@ class NotificationsPluginTest {
                         fields(listOf(id.removePrefix(NotificationsPlugin.PREFIX), "Updates", "From the team"), listOf(1, 0)),
                     )
                 }
-                plugin.ensurePushChannel(manager, id)
+                NotificationsPlugin.ensurePushChannel(manager, id)
                 assertEquals("Updates", manager.getNotificationChannel(id).name.toString())
             } finally {
                 manager.deleteNotificationChannel(id)
@@ -555,7 +555,7 @@ class NotificationsPluginTest {
 
             ReceivedNotifications.reset()
             try {
-                plugin.ensurePushChannel(manager, channel)
+                NotificationsPlugin.ensurePushChannel(manager, channel)
 
                 ReceivedNotifications.noteMessage(context, mapOf("lkn" to id, "sync" to "orders"), null, null, null)
                 assertEquals(false, manager.activeNotifications.any { it.tag == tag })

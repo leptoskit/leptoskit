@@ -99,6 +99,7 @@ pub struct Extensions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
 	Paragraphs,
+	RichText,
 }
 
 impl Extensions {
@@ -108,6 +109,18 @@ impl Extensions {
 	pub const fn paragraphs() -> Self {
 		Self {
 			kind: Kind::Paragraphs,
+			#[cfg(feature = "ink")]
+			ink: false,
+		}
+	}
+
+	/// Rich-text editing preset (StarterKit-compatible headings, inline marks,
+	/// lists, callouts, code blocks, and undo/redo; pair with `.ink()` when
+	/// `feature = "ink"` is enabled).
+	#[must_use]
+	pub const fn rich_text() -> Self {
+		Self {
+			kind: Kind::RichText,
 			#[cfg(feature = "ink")]
 			ink: false,
 		}

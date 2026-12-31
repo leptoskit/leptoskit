@@ -61,7 +61,7 @@ pub(crate) fn router(admin: Admin) -> Router {
 		.route(&at("/learn"), get(learn_hub))
 		.route(&at("/learn/glossary"), get(glossary))
 		.route(&at("/learn/{track}/{lesson}"), get(lesson))
-		.route(&at("/pkg/{file}"), get(client_file))
+		.route(&at("/pkg/{*file}"), get(client_file))
 		.route(
 			&at(&format!("/assets/{}", style::TEXT_FONT)),
 			get(|| async { font(TEXT) }),
@@ -739,7 +739,7 @@ async fn lesson(
 	.await
 }
 
-/// `GET {BASE}/pkg/{file}`: one file of the pages' browser half.
+/// `GET {BASE}/pkg/{*file}`: one file of the pages' browser half.
 async fn client_file(
 	Extension(admin): Extension<Admin>,
 	Path(file): Path<String>,

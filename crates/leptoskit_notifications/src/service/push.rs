@@ -105,6 +105,11 @@ impl Push {
 	}
 }
 
+/// The public half of `push`'s web key, when it has one.
+pub(crate) fn web_push_key(push: Option<&Push>) -> Option<String> {
+	push?.runtime.as_ref()?.web_push_key().map(str::to_owned)
+}
+
 fn push_unconfigured() -> rpc::Error {
 	rpc::Error::invalid(
 		"push is not configured on this server: set a transport's configuration to enroll an \
@@ -608,6 +613,24 @@ pub(crate) async fn standing(
 		.filter(|row| row.id.eq(endpoint) & row.person.eq(me))
 		.exists(db)
 		.await?)
+}
+
+/// `endpoint` as `me` sees it, live or invalidated, when it is theirs.
+///
+/// # Errors
+///
+/// Whatever the read fails with.
+pub(crate) async fn find(
+	db: &impl leptoskit_db::Read,
+	me: Uuid,
+	endpoint: Uuid,
+) -> rpc::Result<Option<EndpointSummary>> {
+	let held = PushEndpoint::query()
+		.filter(|row| row.id.eq(endpoint) & row.person.eq(me))
+		.first(db)
+		.await?;
+
+	Ok(held.as_ref().map(summary))
 }
 
 /// Revokes every endpoint `person` holds, live or invalidated, and skips
@@ -1737,6 +1760,11 @@ async fn apply_outcome(
 		return Ok(());
 	}
 
+	// A push service that doesn't know an address it gave out moments ago
+	// is asked again soon, on a schedule of its own.
+	let new_address = new_address_wait(tx, delivery, outcome, now).await?;
+	let outcome = new_address.map_or(outcome, |wait| Outcome::Transient { after: Some(wait) });
+
 	match outcome {
 		Outcome::Accepted => {
 			PushDelivery::update()
@@ -1769,7 +1797,8 @@ async fn apply_outcome(
 				}
 				Err(error) => return Err(error.into()),
 			};
-			let delay = retry_delay(delivery, outcome, attempts, after);
+			let delay =
+				new_address.unwrap_or_else(|| retry_delay(delivery, outcome, attempts, after));
 			let plan = if attempts >= i64::from(crate::push::MAX_DELIVERY_ATTEMPTS) {
 				Err(DeliveryReason::AttemptsExhausted)
 			} else {
@@ -1910,6 +1939,72 @@ async fn end_gone(
 		.await?;
 
 	Ok(())
+}
+
+/// How long a push service may take to know a Web Push address it just
+/// gave out. Google's answers 404 or 410 for some new ones for up to about
+/// ten seconds; the rest is margin.
+const NEW_ADDRESS_SECS: i64 = 60;
+
+/// The waits between attempts at a new address, in seconds: soon at first,
+/// because most work within a few seconds.
+const NEW_ADDRESS_WAITS: [u64; 5] = [2, 4, 8, 16, 30];
+
+/// How long to wait before trying a new Web Push address again, when the
+/// push service answered that there is no such subscription. `None` lets
+/// the answer stand: for any other outcome, on another platform, once the
+/// address is a minute old, and as soon as it has taken one push.
+///
+/// # Errors
+///
+/// Whatever a read fails with.
+async fn new_address_wait(
+	tx: &leptoskit_db::Tx,
+	delivery: &PushDelivery,
+	outcome: Outcome,
+	now: leptoskit_db::Timestamp,
+) -> rpc::Result<Option<std::time::Duration>> {
+	let unknown = matches!(
+		outcome,
+		Outcome::Ended {
+			reason: DeliveryReason::Unregistered,
+			..
+		}
+	);
+
+	if !unknown || delivery.platform != PushPlatform::WebPush.as_str() {
+		return Ok(None);
+	}
+
+	let newest = now - chrono::Duration::seconds(NEW_ADDRESS_SECS);
+	let is_new = PushEndpoint::query()
+		.filter(|endpoint| endpoint.id.eq(delivery.endpoint) & endpoint.created_at.gt(newest))
+		.first(tx)
+		.await?
+		.is_some();
+
+	if !is_new {
+		return Ok(None);
+	}
+
+	let has_worked = PushDelivery::query()
+		.filter(|row| {
+			row.endpoint.eq(delivery.endpoint) & row.state.eq(DeliveryState::Accepted.as_str())
+		})
+		.first(tx)
+		.await?
+		.is_some();
+
+	Ok((!has_worked).then(|| new_address_backoff(delivery.attempts)))
+}
+
+/// The wait after an attempt at a new address, when `earlier` attempts
+/// came before it.
+fn new_address_backoff(earlier: i64) -> std::time::Duration {
+	let last = NEW_ADDRESS_WAITS.len() - 1;
+	let step = usize::try_from(earlier).unwrap_or(0).min(last);
+
+	std::time::Duration::from_secs(NEW_ADDRESS_WAITS[step])
 }
 
 /// The wait before a delivery tries again: an operator-side stall waits a
@@ -2083,6 +2178,27 @@ mod retry_tests {
 			"64 deliveries waited only {} different lengths",
 			waits.len()
 		);
+	}
+
+	/// A new address is tried again at 2, 6, 14, 30, and 60 seconds, all
+	/// before the attempts run out.
+	#[test]
+	fn a_new_address_is_tried_again_within_its_first_minute() {
+		let mut elapsed = Duration::ZERO;
+		let tries: Vec<u64> = (0..5)
+			.map(|earlier| {
+				elapsed += new_address_backoff(earlier);
+				elapsed.as_secs()
+			})
+			.collect();
+
+		assert_eq!(tries, [2, 6, 14, 30, 60]);
+		assert_eq!(
+			tries.last().copied(),
+			Some(NEW_ADDRESS_SECS.unsigned_abs()),
+			"the last try comes as the address stops being new"
+		);
+		assert_eq!(new_address_backoff(40), Duration::from_secs(30));
 	}
 
 	/// A provider's `Retry-After` lengthens a wait and never shortens one,

@@ -14,7 +14,7 @@ Then the provider answers, and one of four things happens:
 
 - **It takes the message.** The delivery is `accepted`.
 - **It says try later** (a 429, a 5xx, or a network error). The delivery is `retrying`. The service waits one minute, then two, then four, and so on up to 64 minutes, a little longer each time at random, and longer still when the provider asks for it. It makes at most eight requests, the last about two hours after the first, and then ends the delivery as `rejected` with `attempts_exhausted`.
-- **It says the device is gone** (APNs's `410`, FCM's `UNREGISTERED`, a push service's `404` or `410`). The delivery is `rejected` with `unregistered`, and the endpoint is marked invalidated: nothing more is pushed to it, and it stays in the person's device list so the list can explain itself.
+- **It says the device is gone** (APNs's `410`, FCM's `UNREGISTERED`, a push service's `404` or `410`). The delivery is `rejected` with `unregistered`, and the endpoint is marked invalidated: nothing more is pushed to it, and it stays in the person's device list so the list can explain itself. A web push address gets a minute first: a push service may not know one it just gave out, so until the address has taken a push, the service tries it again after about 2, 4, 8, 16, and 30 seconds.
 - **It refuses for another reason.** The delivery is `rejected`, with `operator_configuration` when the answer means your setup is wrong and `provider_rejected` otherwise. The device stays enrolled.
 
 A delivery also has a deadline: the notification's expiry, the end of the send's [`push_ttl`](shaping-messages.md#replace-an-earlier-push-and-let-a-push-go-stale), or 24 hours after it became visible, whichever is earliest. A retry that would fall after the deadline is not made.
@@ -24,6 +24,8 @@ One device failing never undoes anything else. The inbox row was committed with 
 Delivery is **at least once**. If an answer is lost, the attempt is made again, so a device can receive the same push twice. Every push carries a collapse id (`apns-collapse-id`, the FCM collapse key, the Web Push `Topic`): the notification's id, or the send's `collapse_key` when it set one. A repeat therefore usually replaces the first banner instead of adding a second. A send's `expires_at`, or its `push_ttl` when that ends sooner, is also sent as the provider's time to live, so a provider does not hold a message longer than it is worth delivering.
 
 ## Test on a device
+
+On LeptosKit Cloud, `lk cloud notifications test` sends a fixed test message to your own devices and [says which step failed](../41-leptoskit-cloud.md) if none of them got it. To try a message of your own, or on a server of your own, use `send_test`.
 
 Before a send goes to thousands of people, try it on one real device. `send_test` pushes a spec to one person's enrolled devices and answers what each provider said. It writes nothing: no inbox row, no delivery record, no count.
 
@@ -110,7 +112,7 @@ Every delivery that ends as `rejected` or `skipped` has one of these reasons. Th
 | `endpoint_unavailable`  | the device was already marked gone by a provider's earlier answer, or a browser's push service is no longer one the service posts to                                                                                      | nothing; the app enrolls again when the person next opens it and turns notifications on                                                                          |
 | `transport_unavailable` | the device's platform has no transport configured on the service now, though it had one when the device enrolled                                                                                                          | set that platform's variables again and list them under `secrets` ([configure a transport](push-setup.md#configure-a-transport))                                 |
 | `subscription_unusable` | a browser's subscription has a key the service cannot encrypt to, so no push can ever reach it                                                                                                                            | have the page unsubscribe and enroll again                                                                                                                       |
-| `platform_unsupported`  | the send is a silent data message and the device is a browser                                                                                                                                                             | nothing: data messages are [never pushed to browsers](shaping-messages.md#silent-data-messages). Use a visible send, or let the open page's live inbox update it |
+| `platform_unsupported`  | the send is a silent data message and the device is a browser, or an Android phone without Firebase                                                                                                                       | nothing: data messages are [never pushed to browsers](shaping-messages.md#silent-data-messages). Use a visible send, or let the open page's live inbox update it |
 | `paused`                | the server's pushes were stopped when this push's turn came. In LeptosKit Cloud, the organisation is on a free plan and has used the month's push allowance                                                               | nothing: the notification is in the inbox. Pushes start again next month, or on a paid plan ([LeptosKit Cloud](../41-leptoskit-cloud.md#notifications))          |
 
 ### Rejected
@@ -140,12 +142,12 @@ This reason means the fix is yours, and it usually affects every device on that 
 
 **FCM (Android)**
 
-- The device's token belongs to another Firebase project than the service account. The app's `google-services.json` and the service's `LEPTOSKIT_NOTIFICATIONS_FCM_SERVICE_ACCOUNT` must come from the same project.
+- The device's token belongs to another Firebase project than the service account. The app's `[native.android.firebase]` settings (or its `google-services.json`) and the service's `LEPTOSKIT_NOTIFICATIONS_FCM_SERVICE_ACCOUNT` must come from the same project.
 - The service account lacks permission to send, or the Firebase Cloud Messaging API is not enabled for the project.
 
 **Web Push**
 
-- The VAPID key pair changed since the browser subscribed. A subscription works only with the key pair it was made for. Put the old pair back, or have each page unsubscribe and enroll again.
+- The VAPID key pair changed since the browser subscribed. A subscription works only with the key pair it was made for. Put the old pair back, or have each page unsubscribe and enroll again. On LeptosKit Cloud, setting or removing your own pair is such a change.
 - `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT` is not a `mailto:` or `https:` address the push service accepts.
 
 After fixing the setup, send again with a new idempotency key. Deliveries that already ended are not retried.
@@ -226,15 +228,15 @@ A condition that does not parse is also a `400`, and its message gives the byte 
 
 ## When the service will not start
 
-The service checks its configuration when it starts and stops with a message rather than run half configured. `leptoskit dev` prints the message.
+The service checks its configuration when it starts and stops with a message rather than run half configured. `leptoskit dev` prints the message. On LeptosKit Cloud a mistake in one push provider turns off only that provider: the inbox and the others keep working, and `lk cloud notifications` shows the same message.
 
-| Message                                                                    | Fix                                                                                                             |
-| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `the … push transport is half configured … Missing: …`                     | set every variable of that transport, or none. The message lists the missing ones                               |
-| `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT is …: use sandbox or production` | the value is not one of the two                                                                                 |
-| `LEPTOSKIT_NOTIFICATIONS_OPEN_TOPICS holds …, which isn't a topic pattern` | a pattern uses a character a topic cannot contain                                                               |
-| `LEPTOSKIT_NOTIFICATIONS_RETENTION_… isn't a retention setting`            | the variable's name is misspelled: the four are `INBOX_DAYS`, `ENDED_DAYS`, `DELIVERIES_DAYS`, and `SENDS_DAYS` |
-| `LEPTOSKIT_NOTIFICATIONS_RETENTION_… is …: use a whole number of days`     | the value is not a number in range, or `off`                                                                    |
+| Message                                                                      | Fix                                                                                                             |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `the … push transport is half configured … Missing: …`                       | set every variable of that transport, or none. The message lists the missing ones                               |
+| `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT is neither sandbox nor production` | the value is not one of the two                                                                                 |
+| `LEPTOSKIT_NOTIFICATIONS_OPEN_TOPICS holds …, which isn't a topic pattern`   | a pattern uses a character a topic cannot contain                                                               |
+| `LEPTOSKIT_NOTIFICATIONS_RETENTION_… isn't a retention setting`              | the variable's name is misspelled: the four are `INBOX_DAYS`, `ENDED_DAYS`, `DELIVERIES_DAYS`, and `SENDS_DAYS` |
+| `LEPTOSKIT_NOTIFICATIONS_RETENTION_… is …: use a whole number of days`       | the value is not a number in range, or `off`                                                                    |
 
 A VAPID pair whose halves do not belong together, a service account that is not the JSON Google issues, and an extra push host that is not a plain host name are refused at startup too, each with a message naming the variable.
 
@@ -265,16 +267,16 @@ Enrollment and receiving run in your app, and they answer Rust errors rather tha
 
 **`native::EnrollError`** (iOS, macOS, Android)
 
-| Variant            | Meaning                                                                                                                                                                                                                                                             |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Unavailable`      | this platform has no native enrollment: Windows, Linux, the terminal, or a build that is not a native app's guest                                                                                                                                                   |
-| `NoPlugin`         | `notifications` is missing from `[native] plugins`                                                                                                                                                                                                                  |
-| `Register`         | asking the system to register failed before it answered                                                                                                                                                                                                             |
-| `Failed`           | the system refused. The text is a stable code: `aps-environment` (the entitlement is missing or does not match the profile), `firebase-not-configured` (no `[native.android] push`, or no `google-services.json`), `token-shape`, or `os-refused` for anything else |
-| `Unconfirmed`      | the system has not answered yet. The previous enrollment still stands; try again later                                                                                                                                                                              |
-| `Enroll`           | the token was obtained but the service refused it; it carries the enrollment to keep, if there is one                                                                                                                                                               |
-| `RetireFailed`     | the new enrollment is live, but revoking the old one failed; the next `reconcile` retries it                                                                                                                                                                        |
-| `OwnershipUnknown` | the new enrollment is live, but the service could not be asked whose the old one was; the next `reconcile` retries it                                                                                                                                               |
+| Variant            | Meaning                                                                                                                                                                                                                                                                                                                                               |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Unavailable`      | this platform has no native enrollment: Windows, Linux, the terminal, or a build that is not a native app's guest                                                                                                                                                                                                                                     |
+| `NoPlugin`         | `notifications` is missing from `[native] plugins`                                                                                                                                                                                                                                                                                                    |
+| `Register`         | asking the system to register failed before it answered                                                                                                                                                                                                                                                                                               |
+| `Failed`           | the system refused. The text is a stable code: `aps-environment` (the entitlement is missing or does not match the profile), `firebase-not-configured` (no `[native.android] push`), `play-services-missing` (this Android phone can't get pushes), `play-services-refused` (it said no; ask later), `token-shape`, or `os-refused` for anything else |
+| `Unconfirmed`      | the system has not answered yet. The previous enrollment still stands; try again later                                                                                                                                                                                                                                                                |
+| `Enroll`           | the token was obtained but the service refused it; it carries the enrollment to keep, if there is one                                                                                                                                                                                                                                                 |
+| `RetireFailed`     | the new enrollment is live, but revoking the old one failed; the next `reconcile` retries it                                                                                                                                                                                                                                                          |
+| `OwnershipUnknown` | the new enrollment is live, but the service could not be asked whose the old one was; the next `reconcile` retries it                                                                                                                                                                                                                                 |
 
 **`ReceiveError`**, from a `Receiver`
 

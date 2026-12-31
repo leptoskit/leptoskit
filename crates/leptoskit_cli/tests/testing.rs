@@ -239,7 +239,11 @@ esac
 			r#"
 printf '%s\n' "$*" > "$LK_EMULATOR_ARGS.pending"
 mv "$LK_EMULATOR_ARGS.pending" "$LK_EMULATOR_ARGS"
-if [ "$LK_FAIL" = exited ]; then exit 23; fi
+if [ "$LK_FAIL" = exited ]; then
+  # The runner stops adb once this exits, so let adb write its log first.
+  while [ ! -f "$LK_TEST_LOG" ]; do sleep 0.01; done
+  exit 23
+fi
 exec sleep 60
 "#,
 		);

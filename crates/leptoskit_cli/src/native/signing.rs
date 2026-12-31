@@ -712,13 +712,12 @@ impl IosSigning {
 					 its widgets, which need their own; use automatic signing, or \
 					 --without-widgets"
 				);
-				// The profile applies to every target Xcode builds, and the
-				// pods' own targets refuse one.
+				// Only the app's target gets the profile, so pods may build
+				// too, but no signed archive with pods has proved it yet.
 				anyhow::ensure!(
 					!super::ios_plugins_use_pods(root, config),
-					"manual iOS signing names one provisioning profile for every target, and this \
-					 app's plugins build CocoaPods targets, which refuse one; use automatic \
-					 signing"
+					"manual iOS signing isn't supported for an app whose plugins use CocoaPods; \
+					 use automatic signing"
 				);
 				IosStyle::Manual {
 					identity: identity.unwrap_or_default().trim().to_owned(),
@@ -747,20 +746,19 @@ impl IosSigning {
 		}
 	}
 
-	/// The build settings that sign the archive.
+	/// The build settings that sign the archive, for every target in it.
+	///
+	/// Manual signing has none: a Swift package's resource bundle refuses a
+	/// provisioning profile, so the generated project gives them to the app's
+	/// target alone.
 	fn build_settings(&self) -> Vec<String> {
-		let mut settings = vec![format!("DEVELOPMENT_TEAM={}", self.team)];
-
 		match &self.style {
-			IosStyle::Automatic { .. } => settings.push("CODE_SIGN_STYLE=Automatic".to_owned()),
-			IosStyle::Manual { identity, profile } => {
-				settings.push("CODE_SIGN_STYLE=Manual".to_owned());
-				settings.push(format!("CODE_SIGN_IDENTITY={identity}"));
-				settings.push(format!("PROVISIONING_PROFILE_SPECIFIER={profile}"));
-			}
+			IosStyle::Automatic { .. } => vec![
+				format!("DEVELOPMENT_TEAM={}", self.team),
+				"CODE_SIGN_STYLE=Automatic".to_owned(),
+			],
+			IosStyle::Manual { .. } => Vec::new(),
 		}
-
-		settings
 	}
 }
 

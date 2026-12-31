@@ -5,7 +5,7 @@
 //! than the tenant container, an application process cannot forge or intercept
 //! its own `CloudAttestation` or transparency proofs.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::RwLock;
 
@@ -13,21 +13,28 @@ use ed25519_dalek::SigningKey;
 use ed25519_dalek::VerifyingKey;
 use leptoskit_axum::axum::Json;
 use leptoskit_axum::axum::Router;
+use leptoskit_axum::axum::body::Body;
+use leptoskit_axum::axum::body::Bytes;
 use leptoskit_axum::axum::extract::Query;
 use leptoskit_axum::axum::extract::State;
 use leptoskit_axum::axum::http::HeaderMap;
+use leptoskit_axum::axum::http::HeaderName;
 use leptoskit_axum::axum::http::HeaderValue;
 use leptoskit_axum::axum::http::StatusCode;
 use leptoskit_axum::axum::http::header;
 use leptoskit_axum::axum::response::IntoResponse;
+use leptoskit_axum::axum::response::Response;
 use leptoskit_axum::axum::routing::get;
 use leptoskit_codepush::verify::ConsistencyProof;
 use leptoskit_codepush::verify::DsseEnvelope;
 use leptoskit_codepush::verify::InclusionProof;
 use leptoskit_codepush::verify::MerkleLog;
 use leptoskit_codepush::verify::SignedCheckpoint;
+use leptoskit_codepush::verify::TrustAuthority;
+use leptoskit_codepush::verify::TrustScoreReport;
 use leptoskit_codepush::verify::WELL_KNOWN_CLOUD_ATTESTATION;
 use leptoskit_codepush::verify::WELL_KNOWN_TRANSPARENCY;
+use leptoskit_codepush::verify::WELL_KNOWN_TRUST_SCORE;
 use leptoskit_codepush::verify::sign_dsse;
 use leptoskit_codepush::verify::verify_dsse;
 use serde::Deserialize;
@@ -139,6 +146,10 @@ pub struct WitnessedOriginRecord {
 	pub transparency: TransparencyArtifact,
 	/// Full observable state-machine audit trail for this attestation.
 	pub verification_report: CloudVerificationReport,
+	/// Optional edge-published [`TrustScoreReport`] served at
+	/// `/.well-known/leptoskit/trust-score.json` as [`TrustAuthority::PlatformWitnessed`].
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub trust_score: Option<TrustScoreReport>,
 }
 
 /// Errors returned by [`CloudWitnessService`].
@@ -158,10 +169,20 @@ pub enum CloudWitnessError {
 	Internal(String),
 }
 
+const HEADER_WITNESS_KEY: HeaderName = HeaderName::from_static("x-leptoskit-witness-key");
+
+struct CachedOriginRecord {
+	record: Arc<WitnessedOriginRecord>,
+	attestation_json: Bytes,
+	transparency_json: Bytes,
+	trust_score_json: Option<Bytes>,
+}
+
 struct WitnessState {
 	log: MerkleLog,
 	latest_checkpoint: Option<SignedCheckpoint>,
-	records: BTreeMap<String, WitnessedOriginRecord>,
+	latest_checkpoint_json: Option<Bytes>,
+	records: HashMap<String, CachedOriginRecord>,
 }
 
 /// Edge-owned witness signer and append-only Merkle transparency log for
@@ -169,6 +190,8 @@ struct WitnessState {
 pub struct CloudWitnessService {
 	cloud_origin: String,
 	signing_key: SigningKey,
+	key_id: String,
+	key_id_header: HeaderValue,
 	trusted_builder_keys: Vec<VerifyingKey>,
 	attestation_ttl_secs: u64,
 	state: RwLock<WitnessState>,
@@ -178,7 +201,7 @@ impl std::fmt::Debug for CloudWitnessService {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("CloudWitnessService")
 			.field("cloud_origin", &self.cloud_origin)
-			.field("key_id", &self.key_id())
+			.field("key_id", &self.key_id)
 			.finish_non_exhaustive()
 	}
 }
@@ -193,15 +216,22 @@ impl CloudWitnessService {
 			config.attestation_ttl_secs
 		};
 
+		let key_id = hex::encode(config.signing_key.verifying_key().as_bytes());
+		let key_id_header =
+			HeaderValue::from_str(&key_id).expect("lowercase hex key_id is always valid ASCII");
+
 		Self {
 			cloud_origin: config.cloud_origin,
 			signing_key: config.signing_key,
+			key_id,
+			key_id_header,
 			trusted_builder_keys: config.trusted_builder_keys,
 			attestation_ttl_secs: ttl,
 			state: RwLock::new(WitnessState {
 				log: MerkleLog::new(),
 				latest_checkpoint: None,
-				records: BTreeMap::new(),
+				latest_checkpoint_json: None,
+				records: HashMap::new(),
 			}),
 		}
 	}
@@ -216,7 +246,7 @@ impl CloudWitnessService {
 	/// Lowercase hex key identifier of the witness verifying key.
 	#[must_use]
 	pub fn key_id(&self) -> String {
-		hex::encode(self.signing_key.verifying_key().as_bytes())
+		self.key_id.clone()
 	}
 
 	/// Verifies the build provenance bundle, drives [`CloudVerificationMachine`]
@@ -304,11 +334,12 @@ impl CloudWitnessService {
 		let envelope_bytes = serde_json::to_vec(&attestation_envelope)
 			.map_err(|err| CloudWitnessError::Internal(err.to_string()))?;
 		let attestation_sha256 = sha256_prefixed(&envelope_bytes);
+		let attestation_json = Bytes::from(envelope_bytes);
 
 		machine.apply(
 			CloudVerificationEvent::SignEdgeWitness {
 				attestation_sha256: attestation_sha256.clone(),
-				witness_key_id: self.key_id(),
+				witness_key_id: self.key_id.clone(),
 			},
 			req.now_unix,
 		)?;
@@ -317,7 +348,7 @@ impl CloudWitnessService {
 			.state
 			.write()
 			.map_err(|_| CloudWitnessError::Internal("witness state lock poisoned".to_owned()))?;
-		let leaf_index = state.log.append(&envelope_bytes);
+		let leaf_index = state.log.append(&attestation_json);
 		let tree_size = state.log.len();
 		let checkpoint = state
 			.log
@@ -343,19 +374,84 @@ impl CloudWitnessService {
 			checkpoint: checkpoint.clone(),
 			inclusion,
 		};
+		let transparency_json = serde_json::to_vec(&transparency)
+			.map(Bytes::from)
+			.map_err(|err| CloudWitnessError::Internal(err.to_string()))?;
+		let checkpoint_json = serde_json::to_vec(&checkpoint)
+			.map(Bytes::from)
+			.map_err(|err| CloudWitnessError::Internal(err.to_string()))?;
+
 		let record = WitnessedOriginRecord {
 			attestation,
 			attestation_envelope,
 			attestation_sha256,
 			transparency,
 			verification_report: machine.report(),
+			trust_score: None,
 		};
 
 		state.latest_checkpoint = Some(checkpoint);
-		state.records.insert(normalized_origin, record.clone());
+		state.latest_checkpoint_json = Some(checkpoint_json);
+		state.records.insert(
+			normalized_origin,
+			CachedOriginRecord {
+				record: Arc::new(record.clone()),
+				attestation_json,
+				transparency_json,
+				trust_score_json: None,
+			},
+		);
 		drop(state);
 
 		Ok(record)
+	}
+
+	/// Attaches a platform-witnessed [`TrustScoreReport`] to an already
+	/// attested origin so the edge serves it at
+	/// `/.well-known/leptoskit/trust-score.json` tagged
+	/// [`TrustAuthority::PlatformWitnessed`].
+	///
+	/// # Errors
+	///
+	/// Returns [`CloudWitnessError::Internal`] if the origin has no witnessed
+	/// record yet or the state lock is poisoned.
+	pub fn set_origin_trust_score(
+		&self,
+		origin: &str,
+		report: TrustScoreReport,
+	) -> Result<TrustScoreReport, CloudWitnessError> {
+		let witnessed = report.with_authority(TrustAuthority::PlatformWitnessed);
+		let trust_score_json = serde_json::to_vec(&witnessed)
+			.map(Bytes::from)
+			.map_err(|err| CloudWitnessError::Internal(err.to_string()))?;
+
+		let mut state = self
+			.state
+			.write()
+			.map_err(|_| CloudWitnessError::Internal("witness state lock poisoned".to_owned()))?;
+		let normalized = normalize_origin(origin);
+		let https_form = (!normalized.starts_with("https://")
+			&& !normalized.starts_with("http://"))
+		.then(|| format!("https://{normalized}"));
+		let key = if state.records.contains_key(&normalized) {
+			normalized
+		} else if let Some(https_key) = https_form
+			&& state.records.contains_key(&https_key)
+		{
+			https_key
+		} else {
+			return Err(CloudWitnessError::Internal(format!(
+				"no witnessed record exists for origin `{origin}`"
+			)));
+		};
+
+		if let Some(cached) = state.records.get_mut(&key) {
+			Arc::make_mut(&mut cached.record).trust_score = Some(witnessed.clone());
+			cached.trust_score_json = Some(trust_score_json);
+		}
+
+		drop(state);
+		Ok(witnessed)
 	}
 
 	/// Looks up the latest witnessed record for an origin (accepting either full
@@ -363,14 +459,7 @@ impl CloudWitnessService {
 	#[must_use]
 	pub fn record_for_origin(&self, origin: &str) -> Option<WitnessedOriginRecord> {
 		let state = self.state.read().ok()?;
-		let normalized = normalize_origin(origin);
-
-		if let Some(record) = state.records.get(&normalized) {
-			return Some(record.clone());
-		}
-
-		let https_form = format!("https://{normalized}");
-		state.records.get(&https_form).cloned()
+		lookup_cached_origin(&state.records, origin).map(|cached| (*cached.record).clone())
 	}
 
 	/// Returns the latest signed Merkle transparency checkpoint, if at least
@@ -399,6 +488,78 @@ impl CloudWitnessService {
 			.consistency_proof(from_size, to_size)
 			.map_err(|err| CloudWitnessError::Transparency(err.to_string()))
 	}
+
+	fn attestation_bytes_for_origin(&self, origin: &str) -> Option<Bytes> {
+		let state = self.state.read().ok()?;
+		lookup_cached_origin(&state.records, origin).map(|cached| cached.attestation_json.clone())
+	}
+
+	fn transparency_bytes_for_origin(&self, origin: &str) -> Option<Bytes> {
+		let state = self.state.read().ok()?;
+		lookup_cached_origin(&state.records, origin).map(|cached| cached.transparency_json.clone())
+	}
+
+	fn trust_score_bytes_for_origin(&self, origin: &str) -> Option<Bytes> {
+		let state = self.state.read().ok()?;
+		lookup_cached_origin(&state.records, origin)
+			.and_then(|cached| cached.trust_score_json.clone())
+	}
+
+	fn latest_checkpoint_bytes(&self) -> Option<Bytes> {
+		self.state.read().ok()?.latest_checkpoint_json.clone()
+	}
+}
+
+const MAX_STACK_ORIGIN_BYTES: usize = 256;
+const HTTPS_PREFIX: &[u8] = b"https://";
+
+/// Normalizes `origin` in a stack buffer for typical hostnames so hot-path
+/// `GET /.well-known/*` lookups allocate zero heap memory, falling back to heap
+/// allocation only for unusually long origins and checking both exact and
+/// implicit `https://` forms.
+fn lookup_cached_origin<'a>(
+	records: &'a HashMap<String, CachedOriginRecord>,
+	origin: &str,
+) -> Option<&'a CachedOriginRecord> {
+	let trimmed = origin.trim().trim_end_matches('/');
+
+	if trimmed.len() + HTTPS_PREFIX.len() <= MAX_STACK_ORIGIN_BYTES {
+		let mut buf = [0u8; MAX_STACK_ORIGIN_BYTES];
+		buf[..HTTPS_PREFIX.len()].copy_from_slice(HTTPS_PREFIX);
+
+		for (dst, src) in buf[HTTPS_PREFIX.len()..].iter_mut().zip(trimmed.bytes()) {
+			*dst = src.to_ascii_lowercase();
+		}
+
+		let direct =
+			std::str::from_utf8(&buf[HTTPS_PREFIX.len()..HTTPS_PREFIX.len() + trimmed.len()])
+				.ok()?;
+
+		if let Some(cached) = records.get(direct) {
+			return Some(cached);
+		}
+
+		if direct.starts_with("https://") || direct.starts_with("http://") {
+			return None;
+		}
+
+		let https_form = std::str::from_utf8(&buf[..HTTPS_PREFIX.len() + trimmed.len()]).ok()?;
+
+		return records.get(https_form);
+	}
+
+	let normalized = normalize_origin(trimmed);
+
+	if let Some(cached) = records.get(&normalized) {
+		return Some(cached);
+	}
+
+	if normalized.starts_with("https://") || normalized.starts_with("http://") {
+		return None;
+	}
+
+	let https_form = format!("https://{normalized}");
+	records.get(&https_form)
 }
 
 #[derive(Deserialize)]
@@ -412,8 +573,9 @@ struct ConsistencyQuery {
 	to: u64,
 }
 
-/// Builds the edge-owned Axum router serving cloud witness attestations and
-/// Merkle transparency proofs under `/.well-known/leptoskit/*`.
+/// Builds the edge-owned Axum router serving cloud witness attestations,
+/// Merkle transparency proofs, and platform-witnessed trust scores under
+/// `/.well-known/leptoskit/*`.
 ///
 /// Mount this router at the cloud ingress/edge ahead of tenant reverse-proxy
 /// routes so tenant code cannot override or forge witness responses.
@@ -421,6 +583,7 @@ pub fn cloud_attestation_router(witness: Arc<CloudWitnessService>) -> Router {
 	Router::new()
 		.route(WELL_KNOWN_CLOUD_ATTESTATION, get(get_cloud_attestation))
 		.route(WELL_KNOWN_TRANSPARENCY, get(get_transparency))
+		.route(WELL_KNOWN_TRUST_SCORE, get(get_trust_score))
 		.route(
 			WELL_KNOWN_TRANSPARENCY_CHECKPOINT,
 			get(get_latest_checkpoint),
@@ -432,69 +595,83 @@ pub fn cloud_attestation_router(witness: Arc<CloudWitnessService>) -> Router {
 		.with_state(witness)
 }
 
-async fn get_cloud_attestation(
-	State(witness): State<Arc<CloudWitnessService>>,
-	Query(query): Query<OriginQuery>,
-	headers: HeaderMap,
-) -> impl IntoResponse {
-	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
-		return StatusCode::BAD_REQUEST.into_response();
-	};
-	let Some(record) = witness.record_for_origin(&origin) else {
-		return StatusCode::NOT_FOUND.into_response();
-	};
-
-	let mut response_headers = HeaderMap::new();
-	response_headers.insert(
+fn json_bytes_response(body: Bytes, witness_key: Option<HeaderValue>, nosniff: bool) -> Response {
+	let mut response = Response::new(Body::from(body));
+	let headers = response.headers_mut();
+	headers.insert(
+		header::CONTENT_TYPE,
+		HeaderValue::from_static("application/json"),
+	);
+	headers.insert(
 		header::CACHE_CONTROL,
 		HeaderValue::from_static("no-store, max-age=0"),
 	);
 
-	if let Ok(key_val) = HeaderValue::from_str(&witness.key_id()) {
-		response_headers.insert("x-leptoskit-witness-key", key_val);
+	if nosniff {
+		headers.insert(
+			header::X_CONTENT_TYPE_OPTIONS,
+			HeaderValue::from_static("nosniff"),
+		);
 	}
 
-	(
-		StatusCode::OK,
-		response_headers,
-		Json(record.attestation_envelope),
-	)
-		.into_response()
+	if let Some(key_val) = witness_key {
+		headers.insert(HEADER_WITNESS_KEY, key_val);
+	}
+
+	response
+}
+
+async fn get_cloud_attestation(
+	State(witness): State<Arc<CloudWitnessService>>,
+	Query(query): Query<OriginQuery>,
+	headers: HeaderMap,
+) -> Response {
+	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
+		return StatusCode::BAD_REQUEST.into_response();
+	};
+	let Some(body) = witness.attestation_bytes_for_origin(origin) else {
+		return StatusCode::NOT_FOUND.into_response();
+	};
+
+	json_bytes_response(body, Some(witness.key_id_header.clone()), false)
 }
 
 async fn get_transparency(
 	State(witness): State<Arc<CloudWitnessService>>,
 	Query(query): Query<OriginQuery>,
 	headers: HeaderMap,
-) -> impl IntoResponse {
+) -> Response {
 	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
 		return StatusCode::BAD_REQUEST.into_response();
 	};
-	let Some(record) = witness.record_for_origin(&origin) else {
+	let Some(body) = witness.transparency_bytes_for_origin(origin) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
 
-	(
-		StatusCode::OK,
-		[(header::CACHE_CONTROL, "no-store, max-age=0")],
-		Json(record.transparency),
-	)
-		.into_response()
+	json_bytes_response(body, None, false)
 }
 
-async fn get_latest_checkpoint(
+async fn get_trust_score(
 	State(witness): State<Arc<CloudWitnessService>>,
-) -> impl IntoResponse {
-	let Some(checkpoint) = witness.latest_checkpoint() else {
+	Query(query): Query<OriginQuery>,
+	headers: HeaderMap,
+) -> Response {
+	let Some(origin) = resolve_requested_origin(query.origin.as_deref(), &headers) else {
+		return StatusCode::BAD_REQUEST.into_response();
+	};
+	let Some(body) = witness.trust_score_bytes_for_origin(origin) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
 
-	(
-		StatusCode::OK,
-		[(header::CACHE_CONTROL, "no-store, max-age=0")],
-		Json(checkpoint),
-	)
-		.into_response()
+	json_bytes_response(body, Some(witness.key_id_header.clone()), true)
+}
+
+async fn get_latest_checkpoint(State(witness): State<Arc<CloudWitnessService>>) -> Response {
+	let Some(body) = witness.latest_checkpoint_bytes() else {
+		return StatusCode::NOT_FOUND.into_response();
+	};
+
+	json_bytes_response(body, None, false)
 }
 
 async fn get_consistency_proof(
@@ -512,11 +689,12 @@ async fn get_consistency_proof(
 	}
 }
 
-fn resolve_requested_origin(query_origin: Option<&str>, headers: &HeaderMap) -> Option<String> {
-	if let Some(origin) = query_origin
-		&& !origin.trim().is_empty()
-	{
-		return Some(origin.trim().to_owned());
+fn resolve_requested_origin<'a>(
+	query_origin: Option<&'a str>,
+	headers: &'a HeaderMap,
+) -> Option<&'a str> {
+	if let Some(origin) = query_origin.map(str::trim).filter(|s| !s.is_empty()) {
+		return Some(origin);
 	}
 
 	headers
@@ -524,7 +702,6 @@ fn resolve_requested_origin(query_origin: Option<&str>, headers: &HeaderMap) -> 
 		.and_then(|value| value.to_str().ok())
 		.map(str::trim)
 		.filter(|host| !host.is_empty())
-		.map(|host| format!("https://{host}"))
 }
 
 fn normalize_origin(raw: &str) -> String {
@@ -769,5 +946,102 @@ mod tests {
 				.record_for_origin("https://notes.leptoskit.app")
 				.is_none()
 		);
+	}
+
+	#[tokio::test]
+	async fn edge_witness_serves_platform_witnessed_trust_score() {
+		use leptoskit_codepush::verify::DeploymentAttestationInput;
+		use leptoskit_codepush::verify::DeploymentTarget;
+		use leptoskit_codepush::verify::RoutesHardeningInput;
+		use leptoskit_codepush::verify::SourceAuditInput;
+		use leptoskit_codepush::verify::SupplyChainInput;
+		use leptoskit_codepush::verify::TrustScoreMachine;
+
+		let witness_key = SigningKey::from_bytes(&[15; 32]);
+		let builder_key = SigningKey::from_bytes(&[25; 32]);
+		let service = Arc::new(CloudWitnessService::new(CloudWitnessConfig {
+			cloud_origin: "https://cloud.leptoskit.dev".to_owned(),
+			signing_key: witness_key,
+			trusted_builder_keys: vec![builder_key.verifying_key()],
+			attestation_ttl_secs: 3600,
+		}));
+
+		service
+			.attest_release(make_request(
+				"https://notes.leptoskit.app",
+				1,
+				signed_bundle(&builder_key, 'b'),
+				digest('b'),
+				1_700_000_000,
+			))
+			.expect("attest deployment");
+
+		let mut machine = TrustScoreMachine::new(
+			Some("notes".to_owned()),
+			Some("https://notes.leptoskit.app".to_owned()),
+			Some("https://github.com/acme/notes".to_owned()),
+		);
+		machine
+			.evaluate_source(&SourceAuditInput {
+				verdict_clean: true,
+				auditability_strict: true,
+				markup_builder: true,
+				capabilities_declared: true,
+				secrets_documented: true,
+				has_cargo_lock: true,
+				..SourceAuditInput::default()
+			})
+			.unwrap();
+		machine
+			.evaluate_routes(&RoutesHardeningInput {
+				well_known_wired: true,
+				well_known_live_verified: true,
+				..RoutesHardeningInput::default()
+			})
+			.unwrap();
+		machine
+			.evaluate_supply_chain(&SupplyChainInput::default())
+			.unwrap();
+		machine
+			.evaluate_deployment(&DeploymentAttestationInput {
+				target: DeploymentTarget::LeptosKitCloudWitnessed,
+				cloud_witness_live_verified: true,
+				cloud_require_reproducible: true,
+				cloud_egress_allowlist: true,
+				cloud_transparency_log: true,
+				..DeploymentAttestationInput::default()
+			})
+			.unwrap();
+		let computed = machine.finalize(TrustAuthority::SelfReported).unwrap();
+		service
+			.set_origin_trust_score("https://notes.leptoskit.app", computed.clone())
+			.expect("attach trust score");
+
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let addr = listener.local_addr().unwrap();
+		let app = cloud_attestation_router(Arc::clone(&service));
+		let server = tokio::spawn(async move {
+			leptoskit_axum::axum::serve(listener, app).await.unwrap();
+		});
+
+		let client = reqwest::Client::new();
+		let resp = client
+			.get(format!("http://{addr}{WELL_KNOWN_TRUST_SCORE}"))
+			.header(header::HOST, "notes.leptoskit.app")
+			.send()
+			.await
+			.unwrap();
+		assert_eq!(resp.status(), StatusCode::OK);
+		assert_eq!(
+			resp.headers()
+				.get("x-leptoskit-witness-key")
+				.and_then(|v| v.to_str().ok()),
+			Some(service.key_id().as_str())
+		);
+		let report: TrustScoreReport = resp.json().await.unwrap();
+		assert_eq!(report.authority, TrustAuthority::PlatformWitnessed);
+		assert_eq!(report.score, computed.score);
+
+		server.abort();
 	}
 }

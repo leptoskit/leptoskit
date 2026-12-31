@@ -1,28 +1,18 @@
-// Compares base and head benchmark runs and renders the PR comment.
+// Compares base and head benchmark runs and renders a markdown section plus
+// optional structured JSON summary for the unified PR comment.
 //
-// Inputs are the JSON files `runtime_bench.ts` and `build_bench.ts` produce;
-// the output is one markdown document plus an exit status:
-//
-// - 0 — no fail-level regression (warnings are listed but do not fail);
-// - 1 — a measurement problem: missing runs, missing metrics, page errors;
-// - 2 — at least one fail-level regression under `benchmarks/policy.json`.
-//
-// Set `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS=true` to record regressions in the
-// comment without failing the job, for deliberate performance trade-offs.
+// Exit codes:
+// - 0 — clean (or advisory-only performance regressions when `--advisory` or
+//       `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS=true` is set);
+// - 1 — a measurement problem: missing runs, missing metrics, or page errors;
+// - 2 — at least one performance metric crossed its fail threshold in
+//       `benchmarks/policy.json` (only in strict mode);
+// - 3 — at least one correctness `gate` metric reported a non-zero failure.
 //
 // Usage:
-//   deno run -A benchmarks/scripts/compare.ts \
-//     --base-runtime base-runtime.json --head-runtime head-runtime.json \
-//     [--base-build base-build.json --head-build head-build.json] \
-//     [--pair "Native layers (host)|base-native.json|head-native.json"]... \
-//     --base-sha <sha> --head-sha <sha> --output comment.md
-//
-// One platform's section of the performance check, with neither runtime:
-//   deno run -A benchmarks/scripts/compare.ts --heading "Linux" \
+//   deno run -A benchmarks/scripts/compare.ts --heading "Verification" \
+//     --suite verify --advisory --summary-json target/perf/summary.json \
 //     --pair "Base against head|base.json|head.json" --output section.md
-//
-// `--single "Title|head.json"` reports a run with nothing to compare it to
-// (a base that predates the benchmark); its gate metrics still fail.
 
 import {
 	type BenchmarkRun,
@@ -31,18 +21,67 @@ import {
 	formatMetric,
 	log,
 	type Metric,
+	type MetricClass,
 	optionalString,
 	parseArguments,
-	requireString,
 } from "./common.ts";
 import {
 	classify,
 	type Comparison,
 	directionEmoji,
 	loadPolicy,
+	type Policy,
 	type Spread,
 	statusEmoji,
 } from "./policy.ts";
+
+const SHA_DISPLAY_LENGTH = 7;
+const EXIT_INCOMPLETE = 1;
+const EXIT_PERF_REGRESSION = 2;
+const EXIT_GATE_FAILURE = 3;
+
+export interface SummaryHighlight {
+	id: string;
+	label: string;
+	unit: Metric["unit"];
+	metricClass: MetricClass;
+	base: string;
+	head: string;
+	delta: string;
+	percent: string;
+}
+
+export interface SectionSummary {
+	suite: string;
+	title: string;
+	status:
+		| "gate_failure"
+		| "regression"
+		| "warn"
+		| "improved"
+		| "clean"
+		| "incomplete";
+	totalMetrics: number;
+	missing: string[];
+	gateFailures: SummaryHighlight[];
+	regressions: SummaryHighlight[];
+	warnings: SummaryHighlight[];
+	improvements: SummaryHighlight[];
+	bandwidthHighlights: SummaryHighlight[];
+}
+
+interface ClassifiedEntry {
+	comparison: Comparison;
+	metricClass: MetricClass;
+}
+
+interface CompareContext {
+	policy: Policy;
+	sections: string[];
+	allEntries: ClassifiedEntry[];
+	missing: string[];
+	singleMetricCount: number;
+}
 
 function readRunSync(path: string): BenchmarkRun {
 	try {
@@ -71,32 +110,34 @@ function spread(
 function compareRuns(
 	base: BenchmarkRun,
 	head: BenchmarkRun,
-	policy: Awaited<ReturnType<typeof loadPolicy>>,
-): Comparison[] {
+	policy: Policy,
+): ClassifiedEntry[] {
 	const ids = new Set([
 		...Object.keys(base.metrics),
 		...Object.keys(head.metrics),
 	]);
-	const comparisons: Comparison[] = [];
+	const results: ClassifiedEntry[] = [];
 
 	for (const id of ids) {
 		const baseMetric = base.metrics[id];
 		const headMetric = head.metrics[id];
-		comparisons.push(
-			classify(
+		const metricClass = (baseMetric ?? headMetric).class;
+		results.push({
+			metricClass,
+			comparison: classify(
 				id,
 				headMetric?.label ?? baseMetric?.label ?? id,
 				(baseMetric ?? headMetric).unit,
-				(baseMetric ?? headMetric).class,
+				metricClass,
 				baseMetric?.median,
 				headMetric?.median,
 				policy,
 				spread(baseMetric, headMetric),
 			),
-		);
+		});
 	}
 
-	return comparisons;
+	return results;
 }
 
 /** Where and how a run was measured, for the note under its table. */
@@ -111,7 +152,43 @@ function environmentLine(run: BenchmarkRun): string {
 	}
 
 	parts.push(`${run.runs} samples per side`);
+
 	return `measured on ${parts.join(", ")}`;
+}
+
+function formatComparisonFields(comparison: Comparison): {
+	base: string;
+	head: string;
+	delta: string;
+	percent: string;
+} {
+	const base = comparison.base === null
+		? "—"
+		: formatMetric(comparison.base, comparison.unit);
+	const head = comparison.head === null
+		? "—"
+		: formatMetric(comparison.head, comparison.unit);
+	const delta = comparison.delta === null
+		? "—"
+		: formatMetric(Math.abs(comparison.delta), comparison.unit);
+	const percent = comparison.percent === null
+		? "—"
+		: `${comparison.percent >= 0 ? "+" : ""}${comparison.percent.toFixed(1)}%`;
+
+	return { base, head, delta, percent };
+}
+
+function toHighlight(entry: ClassifiedEntry): SummaryHighlight {
+	const { comparison, metricClass } = entry;
+	const formatted = formatComparisonFields(comparison);
+
+	return {
+		id: comparison.id,
+		label: comparison.label,
+		unit: comparison.unit,
+		metricClass,
+		...formatted,
+	};
 }
 
 /** Renders one comparison table: values, the direction-marked change, status. */
@@ -129,20 +206,7 @@ export function section(
 	];
 
 	for (const comparison of comparisons) {
-		const base = comparison.base === null
-			? "—"
-			: formatMetric(comparison.base, comparison.unit);
-		const head = comparison.head === null
-			? "—"
-			: formatMetric(comparison.head, comparison.unit);
-		const delta = comparison.delta === null
-			? "—"
-			: formatMetric(Math.abs(comparison.delta), comparison.unit);
-		const percent = comparison.percent === null
-			? "—"
-			: `${comparison.percent >= 0 ? "+" : ""}${
-				comparison.percent.toFixed(1)
-			}%`;
+		const { base, head, delta, percent } = formatComparisonFields(comparison);
 		const change = comparison.direction === null
 			? percent
 			: `${directionEmoji(comparison.direction)} ${percent}`;
@@ -159,84 +223,84 @@ export function section(
 	return lines.join("\n");
 }
 
-async function main(): Promise<void> {
-	const args: CliArguments = parseArguments(Deno.args);
+function emitGithubAnnotations(suite: string, summary: SectionSummary): void {
+	if (Deno.env.get("GITHUB_ACTIONS") !== "true") return;
+
+	for (const item of summary.gateFailures) {
+		console.log(
+			`::error title=Correctness Gate Failure (${suite})::${item.label} (${item.id}): head=${item.head} (expected 0)`,
+		);
+	}
+
+	for (const item of summary.regressions) {
+		console.log(
+			`::warning title=Performance Regression (${suite})::${item.label}: ${item.base} -> ${item.head} (${item.percent}, delta ${item.delta})`,
+		);
+	}
+}
+
+function repeatedFlagStrings(args: CliArguments, flag: string): string[] {
+	const raw = args.flags.get(flag);
+
+	if (raw === undefined) return [];
+
+	return Array.isArray(raw) ? raw : [String(raw)];
+}
+
+function appendRuntimeAndBuildSections(
+	args: CliArguments,
+	ctx: CompareContext,
+): void {
 	const baseRuntimePath = optionalString(args, "base-runtime");
 	const headRuntimePath = optionalString(args, "head-runtime");
-	const baseBuildPath = optionalString(args, "base-build");
-	const headBuildPath = optionalString(args, "head-build");
-	const baseSha = optionalString(args, "base-sha") ?? "base";
-	const headSha = optionalString(args, "head-sha") ?? "head";
-	const output = optionalString(args, "output");
-	// A heading of its own makes the report one section of a larger
-	// comment, such as one platform's part of the performance check.
-	const heading = optionalString(args, "heading");
-
-	const policy = await loadPolicy(
-		new URL("../policy.json", import.meta.url).pathname,
-	);
-
-	const baseShaShort = baseSha.slice(0, 7);
-	const headShaShort = headSha.slice(0, 7);
-
-	const missing = [];
-	const sections: string[] = heading ? [`## ${heading}`, ""] : [
-		"## 📊 leptoskit benchmarks",
-		"",
-		`base \`${baseShaShort}\` → head \`${headShaShort}\` · thresholds: \`benchmarks/policy.json\``,
-		"",
-		"🟢 next to a change marks the good direction for that metric, 🟠 the bad one — throughput improves as it rises; timings, bytes, and memory as they fall.",
-		"",
-	];
-	let runtimeComparisons: Comparison[] = [];
 
 	if (baseRuntimePath && headRuntimePath) {
 		const baseRuntime = readRunSync(baseRuntimePath);
 		const headRuntime = readRunSync(headRuntimePath);
 
 		if (Object.keys(headRuntime.metrics).length === 0) {
-			missing.push("head runtime");
+			ctx.missing.push("head runtime");
 		}
 
 		if (Object.keys(baseRuntime.metrics).length === 0) {
-			missing.push("base runtime");
+			ctx.missing.push("base runtime");
 		}
 
-		runtimeComparisons = compareRuns(baseRuntime, headRuntime, policy);
-		sections.push(
+		const entries = compareRuns(baseRuntime, headRuntime, ctx.policy);
+		ctx.allEntries.push(...entries);
+		ctx.sections.push(
 			section(
 				`Runtime (browser, median of ${headRuntime.runs} runs)`,
 				"base",
 				"head",
-				runtimeComparisons,
+				entries.map((entry) => entry.comparison),
 			),
 			"",
 		);
 	}
 
-	let buildComparisons: Comparison[] = [];
+	const baseBuildPath = optionalString(args, "base-build");
+	const headBuildPath = optionalString(args, "head-build");
 
 	if (baseBuildPath && headBuildPath) {
 		const baseBuild = readRunSync(baseBuildPath);
 		const headBuild = readRunSync(headBuildPath);
-		buildComparisons = compareRuns(baseBuild, headBuild, policy);
-		sections.push(
-			section("Build speed (fixture app)", "base", "head", buildComparisons),
+		const entries = compareRuns(baseBuild, headBuild, ctx.policy);
+		ctx.allEntries.push(...entries);
+		ctx.sections.push(
+			section(
+				"Build speed (fixture app)",
+				"base",
+				"head",
+				entries.map((entry) => entry.comparison),
+			),
 			"",
 		);
 	}
+}
 
-	// Further sections, `--pair "Title|base.json|head.json"`, repeatable: the
-	// native-layer runs use this so one comment covers every layer.
-	const pairComparisons: Comparison[] = [];
-	const rawPairs = args.flags.get("pair");
-	const pairSpecifiers = rawPairs === undefined
-		? []
-		: Array.isArray(rawPairs)
-		? rawPairs
-		: [String(rawPairs)];
-
-	for (const specifier of pairSpecifiers) {
+function appendPairSections(args: CliArguments, ctx: CompareContext): void {
+	for (const specifier of repeatedFlagStrings(args, "pair")) {
 		const [title, basePath, headPath] = specifier.split("|");
 
 		if (!title || !basePath || !headPath) {
@@ -244,33 +308,29 @@ async function main(): Promise<void> {
 		}
 
 		const base = readRunSync(basePath);
-
 		const head = readRunSync(headPath);
-		const comparisons = compareRuns(base, head, policy);
-		pairComparisons.push(...comparisons);
-		sections.push(
-			section(title, "base", "head", comparisons),
+		const entries = compareRuns(base, head, ctx.policy);
+		ctx.allEntries.push(...entries);
+		ctx.sections.push(
+			section(
+				title,
+				"base",
+				"head",
+				entries.map((entry) => entry.comparison),
+			),
 			"",
 			`> ${environmentLine(head)}`,
 			"",
 		);
 
 		for (const note of head.notes ?? []) {
-			sections.push(`> ℹ️ ${note}`, "");
+			ctx.sections.push(`> ℹ️ ${note}`, "");
 		}
 	}
+}
 
-	// Head-only sections, `--single "Title|head.json"`: for a layer whose base
-	// run does not exist yet (the base commit predates its benchmark), the
-	// numbers still land in the comment, without a verdict.
-	const rawSingles = args.flags.get("single");
-	const singleSpecifiers = rawSingles === undefined
-		? []
-		: Array.isArray(rawSingles)
-		? rawSingles
-		: [String(rawSingles)];
-
-	for (const specifier of singleSpecifiers) {
+function appendSingleSections(args: CliArguments, ctx: CompareContext): void {
+	for (const specifier of repeatedFlagStrings(args, "single")) {
 		const [title, headPath] = specifier.split("|");
 
 		if (!title || !headPath) {
@@ -278,25 +338,26 @@ async function main(): Promise<void> {
 		}
 
 		const head = readRunSync(headPath);
+		ctx.singleMetricCount += Object.keys(head.metrics).length;
 
-		// With nothing to compare against, a gate still has to hold.
 		for (const [id, metric] of Object.entries(head.metrics)) {
-			if (metric.class === "gate") {
-				pairComparisons.push(
-					classify(
-						id,
-						metric.label,
-						metric.unit,
-						"gate",
-						0,
-						metric.median,
-						policy,
-					),
-				);
-			}
+			if (metric.class !== "gate") continue;
+
+			ctx.allEntries.push({
+				metricClass: "gate",
+				comparison: classify(
+					id,
+					metric.label,
+					metric.unit,
+					"gate",
+					0,
+					metric.median,
+					ctx.policy,
+				),
+			});
 		}
 
-		const lines = [
+		ctx.sections.push(
 			`### ${title}`,
 			"",
 			"| metric | head |",
@@ -305,64 +366,231 @@ async function main(): Promise<void> {
 				`| ${metric.label} | ${formatMetric(metric.median, metric.unit)} |`
 			),
 			"",
-			"> ℹ️ no base run for this section: the base commit predates its benchmark, so there is nothing to compare against yet.",
+			"> ℹ️ no base run for this section: the base commit predates this benchmark, so these numbers establish the baseline.",
 			"",
-		];
-
-		sections.push(...lines);
+		);
 	}
+}
 
-	const all = [...runtimeComparisons, ...buildComparisons, ...pairComparisons];
-	const fails = all.filter((comparison) => comparison.status === "fail");
-	const warns = all.filter((comparison) => comparison.status === "warn");
-	// A metric only the head measured is new coverage; one only the base
-	// measured is coverage the head lost, and that is worth warning about.
-	const newMetrics = all.filter((comparison) =>
-		comparison.status === "missing" && comparison.base === null
-	);
-	const lostMetrics = all.filter((comparison) =>
-		comparison.status === "missing" && comparison.head === null
-	);
+function deriveSummaryStatus(
+	missingCount: number,
+	gateCount: number,
+	regressionCount: number,
+	warnCount: number,
+	improvementCount: number,
+): SectionSummary["status"] {
+	if (missingCount > 0) return "incomplete";
 
-	if (missing.length > 0 || lostMetrics.length > 0) {
-		sections.push(
-			`> ⚠️ incomplete comparison: ${
-				[...missing, ...lostMetrics.map((metric) => metric.id)].join(", ")
-			}`,
+	if (gateCount > 0) return "gate_failure";
+
+	if (regressionCount > 0) return "regression";
+
+	if (warnCount > 0) return "warn";
+
+	if (improvementCount > 0) return "improved";
+
+	return "clean";
+}
+
+function appendStatusFooters(
+	ctx: CompareContext,
+	summary: SectionSummary,
+	newMetricIds: string[],
+): void {
+	if (summary.missing.length > 0) {
+		ctx.sections.push(
+			`> ⚠️ incomplete comparison: ${summary.missing.join(", ")}`,
 			"",
 		);
 	}
 
-	if (newMetrics.length > 0) {
-		sections.push(
+	if (newMetricIds.length > 0) {
+		ctx.sections.push(
 			`> 🆕 measured for the first time: ${
-				newMetrics.map((metric) => `\`${metric.id}\``).join(", ")
+				newMetricIds.map((id) => `\`${id}\``).join(", ")
 			}`,
 			"",
 		);
 	}
 
-	if (fails.length > 0) {
-		sections.push(
-			`> 🔴 **${fails.length} regression${
-				fails.length === 1 ? "" : "s"
+	if (summary.gateFailures.length > 0) {
+		const count = summary.gateFailures.length;
+		ctx.sections.push(
+			`> 🔴 **${count} correctness gate failure${count === 1 ? "" : "s"}:** ${
+				summary.gateFailures.map((item) => `\`${item.id}\``).join(", ")
+			}`,
+			"",
+		);
+		return;
+	}
+
+	if (summary.regressions.length > 0) {
+		const count = summary.regressions.length;
+		ctx.sections.push(
+			`> 🔴 **${count} regression${
+				count === 1 ? "" : "s"
 			} over the fail threshold:** ${
-				fails.map((metric) => `\`${metric.id}\``).join(", ")
+				summary.regressions.map((item) => `\`${item.id}\``).join(", ")
 			}`,
 			"",
 		);
-	} else if (warns.length > 0) {
-		sections.push(
-			`> 🟡 ${warns.length} warning${warns.length === 1 ? "" : "s"}: ${
-				warns.map((metric) => `\`${metric.id}\``).join(", ")
-			}`,
-			"",
-		);
-	} else {
-		sections.push("> 🟢 no performance regressions", "");
+		return;
 	}
 
-	const markdown = sections.join("\n");
+	if (summary.warnings.length > 0) {
+		const count = summary.warnings.length;
+		ctx.sections.push(
+			`> 🟡 ${count} warning${count === 1 ? "" : "s"}: ${
+				summary.warnings.map((item) => `\`${item.id}\``).join(", ")
+			}`,
+			"",
+		);
+		return;
+	}
+
+	if (summary.improvements.length > 0) {
+		const count = summary.improvements.length;
+		ctx.sections.push(
+			`> 🟢 **${count} improvement${count === 1 ? "" : "s"}, 0 regressions**`,
+			"",
+		);
+		return;
+	}
+
+	ctx.sections.push("> 🟢 no performance regressions", "");
+}
+
+function buildSectionSummary(
+	suite: string,
+	title: string,
+	ctx: CompareContext,
+): { summary: SectionSummary; newMetricIds: string[] } {
+	const gateFailures = ctx.allEntries.filter(
+		(entry) =>
+			entry.metricClass === "gate" && entry.comparison.status === "fail",
+	);
+	const perfRegressions = ctx.allEntries.filter(
+		(entry) =>
+			entry.metricClass !== "gate" && entry.comparison.status === "fail",
+	);
+	const warns = ctx.allEntries.filter(
+		(entry) => entry.comparison.status === "warn",
+	);
+	const improvements = ctx.allEntries.filter(
+		(entry) => entry.comparison.status === "improved",
+	);
+	const newMetricIds = ctx.allEntries
+		.filter(
+			(entry) =>
+				entry.comparison.status === "missing" && entry.comparison.base === null,
+		)
+		.map((entry) => entry.comparison.id);
+	const lostMetricIds = ctx.allEntries
+		.filter(
+			(entry) =>
+				entry.comparison.status === "missing" && entry.comparison.head === null,
+		)
+		.map((entry) => entry.comparison.id);
+	const bandwidthHighlights = ctx.allEntries
+		.filter(
+			(entry) =>
+				entry.metricClass === "bytes" &&
+				(entry.comparison.status === "fail" ||
+					entry.comparison.status === "warn" ||
+					entry.comparison.status === "improved"),
+		)
+		.map(toHighlight);
+
+	const summary: SectionSummary = {
+		suite,
+		title,
+		status: deriveSummaryStatus(
+			ctx.missing.length,
+			gateFailures.length,
+			perfRegressions.length,
+			warns.length,
+			improvements.length,
+		),
+		totalMetrics: Math.max(ctx.allEntries.length, ctx.singleMetricCount),
+		missing: [...ctx.missing, ...lostMetricIds],
+		gateFailures: gateFailures.map(toHighlight),
+		regressions: perfRegressions.map(toHighlight),
+		warnings: warns.map(toHighlight),
+		improvements: improvements.map(toHighlight),
+		bandwidthHighlights,
+	};
+
+	return { summary, newMetricIds };
+}
+
+function exitForSummary(
+	summary: SectionSummary,
+	missingRunCount: number,
+	advisory: boolean,
+): void {
+	const allowRegressions =
+		Deno.env.get("LEPTOSKIT_ALLOW_BENCH_REGRESSIONS") === "true";
+
+	if (missingRunCount > 0) {
+		Deno.exit(EXIT_INCOMPLETE);
+	}
+
+	if (summary.gateFailures.length > 0 && !allowRegressions) {
+		Deno.exit(EXIT_GATE_FAILURE);
+	}
+
+	if (summary.regressions.length > 0 && !advisory && !allowRegressions) {
+		Deno.exit(EXIT_PERF_REGRESSION);
+	}
+}
+
+async function main(): Promise<void> {
+	const args: CliArguments = parseArguments(Deno.args);
+	const baseShaShort = (optionalString(args, "base-sha") ?? "base").slice(
+		0,
+		SHA_DISPLAY_LENGTH,
+	);
+	const headShaShort = (optionalString(args, "head-sha") ?? "head").slice(
+		0,
+		SHA_DISPLAY_LENGTH,
+	);
+	const heading = optionalString(args, "heading");
+	const suite = optionalString(args, "suite") ?? heading ?? "benchmarks";
+	const advisory = args.flags.get("advisory") === true;
+
+	const policy = await loadPolicy(
+		new URL("../policy.json", import.meta.url).pathname,
+	);
+	const initialSections = heading ? [`## ${heading}`, ""] : [
+		"## 📊 leptoskit benchmarks",
+		"",
+		`base \`${baseShaShort}\` → head \`${headShaShort}\` · thresholds: \`benchmarks/policy.json\``,
+		"",
+		"🟢 next to a change marks the good direction for that metric, 🟠 the bad one — throughput improves as it rises; timings, bytes, and memory as they fall.",
+		"",
+	];
+
+	const ctx: CompareContext = {
+		policy,
+		sections: initialSections,
+		allEntries: [],
+		missing: [],
+		singleMetricCount: 0,
+	};
+
+	appendRuntimeAndBuildSections(args, ctx);
+	appendPairSections(args, ctx);
+	appendSingleSections(args, ctx);
+
+	const { summary, newMetricIds } = buildSectionSummary(
+		suite,
+		heading ?? suite,
+		ctx,
+	);
+	appendStatusFooters(ctx, summary, newMetricIds);
+
+	const markdown = ctx.sections.join("\n");
+	const output = optionalString(args, "output");
 
 	if (output) {
 		await Deno.writeTextFile(output, markdown);
@@ -371,16 +599,18 @@ async function main(): Promise<void> {
 		console.log(markdown);
 	}
 
-	const allowRegressions =
-		Deno.env.get("LEPTOSKIT_ALLOW_BENCH_REGRESSIONS") === "true";
+	const summaryJsonPath = optionalString(args, "summary-json");
 
-	if (missing.length > 0) {
-		Deno.exit(1);
+	if (summaryJsonPath) {
+		await Deno.writeTextFile(
+			summaryJsonPath,
+			JSON.stringify(summary, null, "\t") + "\n",
+		);
+		log(`wrote ${summaryJsonPath}`);
 	}
 
-	if (fails.length > 0 && !allowRegressions) {
-		Deno.exit(2);
-	}
+	emitGithubAnnotations(suite, summary);
+	exitForSummary(summary, ctx.missing.length, advisory);
 }
 
 if (import.meta.main) await main();

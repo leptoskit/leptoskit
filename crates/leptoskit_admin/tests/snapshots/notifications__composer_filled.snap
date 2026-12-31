@@ -381,7 +381,7 @@ main [main]
         "notes.example"
         div [meter:web-push]
           "Web Push"
-          "360 of 4,096 bytes"
+          "411 of 4,096 bytes"
       div [proof:inbox]
         "Inbox row"
         div label="Unread"
@@ -727,7 +727,7 @@ aside [drawer-aside] label="Workings"
           "✓"
           "FCM: 409 of 4,096 bytes"
           "✓"
-          "Web Push: 360 of 4,096 bytes"
+          "Web Push: 411 of 4,096 bytes"
           "•"
           "validate_only"
           ": nobody yet"

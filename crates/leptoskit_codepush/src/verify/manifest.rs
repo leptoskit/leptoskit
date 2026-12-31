@@ -23,11 +23,40 @@ pub const CAPABILITY_MANIFEST_VERSION: u32 = 1;
 /// Kind identifier of [`CapabilityManifest`].
 pub const CAPABILITY_MANIFEST_KIND: &str = "leptoskit-capabilities";
 
+const HASH_CHUNK_BYTES: usize = 64 * 1024;
+const SRI_SHA384_PREFIX: &str = "sha384-";
+const SRI_SHA384_LEN: usize = SRI_SHA384_PREFIX.len() + 64;
+
 /// Computes a W3C Subresource Integrity attribute (`sha384-<base64>`).
 #[must_use]
 pub fn sri_sha384(bytes: &[u8]) -> String {
-	let digest = Sha384::digest(bytes);
-	format!("sha384-{}", STANDARD.encode(digest))
+	encode_sri_sha384(&Sha384::digest(bytes))
+}
+
+/// Computes both the lowercase hex SHA-256 digest and the W3C SHA-384
+/// Subresource Integrity attribute (`sha384-<base64>`) in a single
+/// cache-friendly pass over `bytes`.
+#[must_use]
+pub fn hash_sha256_and_sri_sha384(bytes: &[u8]) -> (String, String) {
+	let mut sha256 = Sha256::new();
+	let mut sha384 = Sha384::new();
+
+	for chunk in bytes.chunks(HASH_CHUNK_BYTES) {
+		sha256.update(chunk);
+		sha384.update(chunk);
+	}
+
+	(
+		hex::encode(sha256.finalize()),
+		encode_sri_sha384(&sha384.finalize()),
+	)
+}
+
+fn encode_sri_sha384(digest: &[u8]) -> String {
+	let mut out = String::with_capacity(SRI_SHA384_LEN);
+	out.push_str(SRI_SHA384_PREFIX);
+	STANDARD.encode_string(digest, &mut out);
+	out
 }
 
 /// One static or generated frontend asset entry in [`FrontendAssetManifest`].
@@ -46,12 +75,13 @@ pub struct FrontendAssetEntry {
 }
 
 impl FrontendAssetEntry {
-	/// Hashes `bytes` once into a [`FrontendAssetEntry`].
+	/// Hashes `bytes` in a single cache-friendly pass into a [`FrontendAssetEntry`].
 	#[must_use]
 	pub fn from_bytes(bytes: &[u8], content_type: Option<String>) -> Self {
+		let (sha256, sri_sha384) = hash_sha256_and_sri_sha384(bytes);
 		Self {
-			sha256: hex::encode(Sha256::digest(bytes)),
-			sri_sha384: sri_sha384(bytes),
+			sha256,
+			sri_sha384,
 			size: bytes.len() as u64,
 			content_type,
 		}
@@ -102,8 +132,7 @@ impl FrontendAssetManifest {
 
 	/// Deterministic SHA-256 digest of the canonical compact JSON bytes.
 	pub fn canonical_sha256(&self) -> Result<String, serde_json::Error> {
-		let bytes = serde_json::to_vec(self)?;
-		Ok(hex::encode(Sha256::digest(&bytes)))
+		canonical_json_sha256(self, self.entries.len().saturating_mul(220) + 96)
 	}
 
 	/// Validates manifest format, version, paths, and digest syntax.
@@ -182,8 +211,11 @@ pub struct CapabilityManifest {
 impl CapabilityManifest {
 	/// Deterministic SHA-256 digest of the canonical compact JSON bytes.
 	pub fn canonical_sha256(&self) -> Result<String, serde_json::Error> {
-		let bytes = serde_json::to_vec(self)?;
-		Ok(hex::encode(Sha256::digest(&bytes)))
+		let est = 512
+			+ self.egress_origins.len().saturating_mul(48)
+			+ self.secrets.len().saturating_mul(64)
+			+ self.analytics_events.len().saturating_mul(96);
+		canonical_json_sha256(self, est)
 	}
 
 	/// Validates manifest format, tracking posture, and optional RPC digest.
@@ -215,6 +247,15 @@ impl CapabilityManifest {
 
 		Ok(())
 	}
+}
+
+fn canonical_json_sha256<T: Serialize>(
+	value: &T,
+	estimated_bytes: usize,
+) -> Result<String, serde_json::Error> {
+	let mut bytes = Vec::with_capacity(estimated_bytes);
+	serde_json::to_writer(&mut bytes, value)?;
+	Ok(hex::encode(Sha256::digest(&bytes)))
 }
 
 fn is_lower_sha256(value: &str) -> bool {
@@ -274,5 +315,18 @@ mod tests {
 			receipts_enabled: false,
 		};
 		assert!(manifest.validate().is_err());
+	}
+
+	#[test]
+	fn single_pass_dual_hash_matches_independent_hashers() {
+		let large: Vec<u8> = (0..(HASH_CHUNK_BYTES * 2 + 137))
+			.map(|i| (i % 251) as u8)
+			.collect();
+
+		for sample in [&[][..], b"hello leptoskit", large.as_slice()] {
+			let (actual_sha256, actual_sri) = hash_sha256_and_sri_sha384(sample);
+			assert_eq!(actual_sha256, hex::encode(Sha256::digest(sample)));
+			assert_eq!(actual_sri, sri_sha384(sample));
+		}
 	}
 }

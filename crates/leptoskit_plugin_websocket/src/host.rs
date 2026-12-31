@@ -37,6 +37,7 @@ struct Entry {
 	commands: mpsc::Sender<Command>,
 	closed: CancellationToken,
 	done: CancellationToken,
+	protocol: Option<String>,
 }
 struct State {
 	entries: Mutex<BTreeMap<u32, Entry>>,
@@ -173,6 +174,7 @@ impl WebSocketPlugin {
 			() = self.state.closed.cancelled() => return Err(BridgeError::Cancelled),
 			connection = self.client.connect(&url, &protocols) => connection.map_err(BridgeError::from)?,
 		};
+		let protocol = connection.protocol().map(str::to_owned);
 		let id = self
 			.state
 			.next
@@ -187,6 +189,7 @@ impl WebSocketPlugin {
 			commands: sender,
 			closed: closed.clone(),
 			done: done.clone(),
+			protocol,
 		};
 		{
 			let mut entries = self.state.entries.lock().map_err(|_| BridgeError::Native)?;
@@ -217,6 +220,21 @@ impl WebSocketPlugin {
 				committed: false,
 			},
 		))
+	}
+
+	fn protocol(
+		&self,
+		payload: &[u8],
+		cancellation: &CancellationToken,
+	) -> Result<Reply, BridgeError> {
+		let id = protocol::decode_id(payload)?;
+
+		if cancellation.is_cancelled() || self.state.closed.is_cancelled() {
+			return Err(BridgeError::Cancelled);
+		}
+
+		let entry = self.entry(id)?;
+		protocol::protocol(entry.protocol.as_deref()).map(Reply::from)
 	}
 
 	async fn command(
@@ -285,7 +303,13 @@ impl AsyncPlugin for WebSocketPlugin {
 	}
 
 	fn methods(&self) -> &'static [MethodId] {
-		&[MethodId(0), MethodId(1), MethodId(2), MethodId(3)]
+		&[
+			MethodId(0),
+			MethodId(1),
+			MethodId(2),
+			MethodId(3),
+			MethodId(4),
+		]
 	}
 
 	fn reply_limit(&self, method: MethodId) -> Result<usize, BridgeError> {
@@ -293,6 +317,7 @@ impl AsyncPlugin for WebSocketPlugin {
 			0 => Ok(4),
 			1 | 3 => Ok(0),
 			2 => Ok(self.config.max_message_bytes + 8),
+			4 => Ok(protocol::MAX_PROTOCOL_BYTES + 8),
 			_ => Err(BridgeError::Unavailable),
 		}
 	}
@@ -304,10 +329,10 @@ impl AsyncPlugin for WebSocketPlugin {
 		cancellation: CancellationToken,
 	) -> PluginFuture<'_> {
 		Box::pin(async move {
-			if method == MethodId(0) {
-				self.open(payload, cancellation).await
-			} else {
-				self.command(method, payload, cancellation).await
+			match method.0 {
+				0 => self.open(payload, cancellation).await,
+				4 => self.protocol(&payload, &cancellation),
+				_ => self.command(method, payload, cancellation).await,
 			}
 		})
 	}
@@ -383,20 +408,23 @@ async fn run_connection(
 	}
 }
 
+async fn wait_cancelled(token: Option<&CancellationToken>) {
+	match token {
+		Some(token) => token.cancelled().await,
+		None => std::future::pending().await,
+	}
+}
+
 impl ConnectionActor {
 	/// Waits for what the connection acts on next: shutdown, a command, or,
 	/// while a receive waits, its cancellation or the next message.
 	async fn next_action(&mut self, commands: &mut mpsc::Receiver<Command>) -> Action {
-		let receive_cancel = self
-			.waiter
-			.as_ref()
-			.map(|(_, cancellation)| cancellation.clone())
-			.unwrap_or_default();
-		let waiting = self.waiter.is_some();
+		let waiter_cancel = self.waiter.as_ref().map(|(_, cancellation)| cancellation);
+		let waiting = waiter_cancel.is_some();
 		tokio::select! { biased;
 			() = self.closed.cancelled() => Action::Stop,
 			() = self.app_closed.cancelled() => Action::Stop,
-			() = receive_cancel.cancelled(), if waiting => Action::CancelReceive,
+			() = wait_cancelled(waiter_cancel), if waiting => Action::CancelReceive,
 			message = self.connection.receive(), if waiting => Action::Message(message),
 			command = commands.recv() => Action::Command(command),
 		}
@@ -555,7 +583,13 @@ mod tests {
 		assert_eq!(plugin.name(), "websocket");
 		assert_eq!(
 			plugin.methods(),
-			[MethodId(0), MethodId(1), MethodId(2), MethodId(3)]
+			[
+				MethodId(0),
+				MethodId(1),
+				MethodId(2),
+				MethodId(3),
+				MethodId(4),
+			]
 		);
 		assert_eq!(plugin.reply_limit(MethodId(0)), Ok(4));
 		assert_eq!(plugin.reply_limit(MethodId(1)), Ok(0));
@@ -563,6 +597,10 @@ mod tests {
 		assert_eq!(plugin.reply_limit(MethodId(2)), Ok(message_limit() + 8));
 		assert_eq!(
 			plugin.reply_limit(MethodId(4)),
+			Ok(protocol::MAX_PROTOCOL_BYTES + 8)
+		);
+		assert_eq!(
+			plugin.reply_limit(MethodId(5)),
 			Err(BridgeError::Unavailable)
 		);
 
@@ -599,5 +637,17 @@ mod tests {
 		] {
 			assert_eq!(BridgeError::from(error), expected);
 		}
+	}
+
+	#[tokio::test]
+	async fn wait_cancelled_stays_pending_without_token_and_wakes_on_cancel() {
+		let mut idle = std::pin::pin!(wait_cancelled(None));
+		assert!(futures::poll!(idle.as_mut()).is_pending());
+
+		let token = CancellationToken::new();
+		let mut active = std::pin::pin!(wait_cancelled(Some(&token)));
+		assert!(futures::poll!(active.as_mut()).is_pending());
+		token.cancel();
+		assert!(futures::poll!(active.as_mut()).is_ready());
 	}
 }

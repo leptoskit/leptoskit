@@ -24,6 +24,7 @@ Commands:
   snapshot        Prints what is on the screen, with a ref (`@e1`, `@e2`, …) for every element that takes input. The other commands take those refs, as in `tap @e3`
   open            Opens an installed app, or launches a desktop binary [alias: launch]
   tap             Taps an element, or a point with `--at`
+  double-tap      Taps an element twice in a row: a double click on a Mac or a web page, which opens a file or selects a word [alias: double-click]
   enter-text      Replaces the text of an input, or sets a slider (`70%`) or an iPhone's picker wheel (`15`)
   type-text       Types after the text of whatever has focus
   press-key       Presses a key: `enter`, `tab`, `escape`, `backspace`, an arrow such as `down`, a character, or a combination such as `cmd+a`

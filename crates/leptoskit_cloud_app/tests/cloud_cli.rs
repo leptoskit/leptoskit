@@ -2,6 +2,7 @@
 #![cfg(feature = "server")]
 
 use leptoskit_cli::cloud::client::Client;
+use leptoskit_cli::cloud::logo;
 use leptoskit_cli::publish::secrets::Secret;
 use leptoskit_cloud::account;
 use leptoskit_cloud::projects;
@@ -117,6 +118,7 @@ async fn cloud_cli_login_project_and_api_token() {
 		.unwrap();
 	assert_eq!(approved.status().as_u16(), 204);
 	login.await.unwrap();
+	let runtime = tokio::runtime::Handle::current();
 	tokio::task::spawn_blocking(move || {
 		let client = Client::new(&origin, &credentials, None).unwrap();
 		let me = client.whoami(account::Whoami {}).unwrap();
@@ -139,7 +141,7 @@ async fn cloud_cli_login_project_and_api_token() {
 		assert_eq!(created.project.slug, "cli-notes");
 		let token = client
 			.create_token(tokens::CreateToken {
-				organization,
+				organization: organization.clone(),
 				name: "cli-ci".into(),
 				scopes: vec![leptoskit_cloud::access::TokenScope::Read],
 				project: Some("cli-notes".into()),
@@ -153,7 +155,119 @@ async fn cloud_cli_login_project_and_api_token() {
 			ci.whoami(account::Whoami {}).unwrap().via,
 			account::Via::Token
 		);
+
+		the_icon_becomes_the_logo(&client, &origin, &credentials, &runtime, &http);
 	})
 	.await
 	.unwrap();
+}
+
+/// A `deploy` token for the project `cli-notes`.
+fn deployer(client: &Client, organization: &str) -> String {
+	client
+		.create_token(tokens::CreateToken {
+			organization: organization.to_owned(),
+			name: "cli-deploy".into(),
+			scopes: vec![leptoskit_cloud::access::TokenScope::Deploy],
+			project: Some("cli-notes".into()),
+			environment: None,
+			expires_in_days: Some(30),
+			expires_in_hours: None,
+		})
+		.unwrap()
+		.value
+}
+
+/// A deploy with a `deploy` token gives `cli-notes` the app's icon as its
+/// logo once, and never after its owner, `client`, takes it away.
+fn the_icon_becomes_the_logo(
+	client: &Client,
+	origin: &str,
+	credentials: &std::path::Path,
+	runtime: &tokio::runtime::Handle,
+	http: &reqwest::Client,
+) {
+	let organization = &client
+		.whoami(account::Whoami {})
+		.unwrap()
+		.organizations
+		.into_iter()
+		.find(|organization| organization.personal)
+		.unwrap()
+		.slug;
+	let deployer = Client::new(
+		origin,
+		credentials,
+		Some(Secret::new(deployer(client, organization))),
+	)
+	.unwrap();
+	let fetch = |address: &str| {
+		runtime.block_on(async {
+			let picture = http.get(format!("{origin}{address}")).send().await.unwrap();
+			(
+				picture.status().as_u16(),
+				picture.bytes().await.unwrap().to_vec(),
+			)
+		})
+	};
+	let app = tempfile::tempdir().unwrap();
+	std::fs::write(
+		app.path().join("leptoskit.toml"),
+		"[app]\nname = \"notes\"\n",
+	)
+	.unwrap();
+	std::fs::create_dir(app.path().join("assets")).unwrap();
+	std::fs::write(
+		app.path().join("assets/icon.svg"),
+		r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1"><rect width="2" height="1" fill="#2a6"/></svg>"##,
+	)
+	.unwrap();
+	let config = leptoskit_config::LeptoskitConfig::load_from(app.path()).unwrap();
+	let offer = || {
+		logo::offer(
+			&deployer,
+			app.path(),
+			app.path(),
+			&config,
+			organization,
+			"cli-notes",
+		)
+	};
+	let logo_of = || {
+		client
+			.project(projects::Project {
+				organization: organization.to_owned(),
+				slug: "cli-notes".into(),
+			})
+			.unwrap()
+			.project
+			.picture
+	};
+
+	assert_eq!(
+		offer(),
+		["Used assets/icon.svg as the project's logo. Change it in the project's settings."]
+	);
+	let address = logo_of().expect("a logo");
+	assert_eq!(
+		fetch(&address),
+		(
+			200,
+			logo::find(app.path(), app.path(), &config)
+				.logo
+				.unwrap()
+				.png
+		)
+	);
+
+	assert!(offer().is_empty());
+	assert_eq!(logo_of(), Some(address));
+	client
+		.remove_project_picture(projects::RemoveProjectPicture {
+			organization: organization.to_owned(),
+			project: "cli-notes".into(),
+		})
+		.unwrap();
+	assert!(offer().is_empty());
+	assert_eq!(logo_of(), None);
 }

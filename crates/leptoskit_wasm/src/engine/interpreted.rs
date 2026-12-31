@@ -23,7 +23,29 @@ use crate::resource_limits::ResourceLimits;
 #[path = "guest.rs"]
 mod guest;
 
+use std::sync::OnceLock;
+
 pub(crate) use guest::Guest;
+
+fn shared_engine(validation: Validation) -> &'static rt::Engine {
+	static LAZY: OnceLock<rt::Engine> = OnceLock::new();
+	static UP_FRONT: OnceLock<rt::Engine> = OnceLock::new();
+
+	match validation {
+		Validation::OnFirstCall => LAZY.get_or_init(|| {
+			let mut config = rt::Config::default();
+			config.consume_fuel(true);
+			config.compilation_mode(rt::CompilationMode::Lazy);
+			rt::Engine::new(&config)
+		}),
+		Validation::UpFront => UP_FRONT.get_or_init(|| {
+			let mut config = rt::Config::default();
+			config.consume_fuel(true);
+			config.compilation_mode(rt::CompilationMode::LazyTranslation);
+			rt::Engine::new(&config)
+		}),
+	}
+}
 
 impl Guest {
 	/// Compiles a wasm module for the interpreter, offering `wire_features`.
@@ -32,17 +54,10 @@ impl Guest {
 		validation: Validation,
 		wire_features: u64,
 	) -> Result<Self, WasmError> {
-		let mut config = rt::Config::default();
-		config.consume_fuel(true);
-		config.compilation_mode(match validation {
-			Validation::OnFirstCall => rt::CompilationMode::Lazy,
-			Validation::UpFront => rt::CompilationMode::LazyTranslation,
-		});
-
-		let engine = rt::Engine::new(&config);
-		let module = rt::Module::new(&engine, wasm)
-			.map_err(|error| WasmError::Compile(error.to_string()))?;
-		Self::instantiate_with_features(&engine, &module, wire_features)
+		let engine = shared_engine(validation);
+		let module =
+			rt::Module::new(engine, wasm).map_err(|error| WasmError::Compile(error.to_string()))?;
+		Self::instantiate_with_features(engine, &module, wire_features)
 	}
 }
 

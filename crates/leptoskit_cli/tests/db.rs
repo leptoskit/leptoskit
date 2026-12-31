@@ -1061,10 +1061,7 @@ fn the_auth_scaffold_signs_people_in() {
 		)
 	});
 	let mail = ready.then(|| request(&address, "GET", "/_leptoskit/mail", ""));
-	let code = mail.as_ref().and_then(|(_, body)| {
-		let start = body.find("sign-in code: ")? + "sign-in code: ".len();
-		Some(body[start..start + 9].to_owned())
-	});
+	let code = mail.as_ref().and_then(|(_, body)| code_in(body));
 
 	let verified = code.as_ref().map(|code| {
 		exchange(
@@ -1635,6 +1632,12 @@ fn url_path(url: &str) -> &str {
 	rest.find('/').map_or("/", |index| &rest[index..])
 }
 
+/// Whether `request` reads the notes list. The client reads a query with a
+/// `GET`, which its `ETag` cache can answer, and posts everything else.
+fn reads_notes(request: &HttpRequest) -> bool {
+	request.method == HttpMethod::Get && url_path(&request.url) == "/rpc/notes"
+}
+
 /// The bridge error for an HTTP plugin failure, matching the host's mapping.
 #[expect(
 	clippy::needless_pass_by_value,
@@ -1718,15 +1721,25 @@ fn native_origins(root: &Path) -> Vec<String> {
 fn latest_code(address: &str) -> String {
 	let (status, body) = request(address, "GET", "/_leptoskit/mail", "");
 	assert_eq!(status, 200, "{body}");
-	let marker = "sign-in code: ";
-	let start = body
-		.find(marker)
-		.unwrap_or_else(|| panic!("no sign-in code in the mailbox: {body}"))
-		+ marker.len();
-	body[start..]
-		.chars()
-		.take_while(|character| character.is_ascii_alphanumeric() || *character == '-')
-		.collect()
+	code_in(&body).unwrap_or_else(|| panic!("no sign-in code in the mailbox: {body}"))
+}
+
+/// The first code in the mailbox's page, whose newest email is first: a
+/// line of its own in the email's text, such as `K7QM-R2XD`.
+fn code_in(page: &str) -> Option<String> {
+	page.lines()
+		.find(|line| {
+			line.len() == 9
+				&& line.split_once('-').is_some_and(|(first, second)| {
+					[first, second].into_iter().all(|half| {
+						half.len() == 4
+							&& half
+								.bytes()
+								.all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+					})
+				})
+		})
+		.map(str::to_owned)
 }
 
 /// Signs in through the generated screen, the real server, and the
@@ -1803,7 +1816,7 @@ fn native_database_journey(wasm: &Path, address: &str, origins: &[String]) {
 
 	// The first load fails, and the manual Refresh recovers to the empty list.
 	app.settle_with(|request| {
-		if request.method == HttpMethod::Post && url_path(&request.url) == "/rpc/notes" {
+		if reads_notes(request) {
 			Fate::Fail(BridgeError::Native)
 		} else {
 			Fate::Run
@@ -1926,13 +1939,13 @@ fn native_auth_journey(wasm: &Path, address: &str, origins: &[String]) {
 	// neither trap nor bring Bob's rows back on the sign-in screen.
 	app.press("Refresh");
 	app.settle_with(|request| {
-		if request.method == HttpMethod::Post && url_path(&request.url) == "/rpc/notes" {
+		if reads_notes(request) {
 			Fate::Hold
 		} else {
 			Fate::Run
 		}
 	});
-	assert_eq!(app.held.len(), 1);
+	assert_eq!(app.held.len(), 1, "requests: {:?}", app.seen);
 	sign_out(&mut app);
 	let late = app.release(0);
 	assert!(

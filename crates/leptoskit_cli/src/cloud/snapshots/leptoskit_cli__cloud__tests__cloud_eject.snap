@@ -1,0 +1,45 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Ejects a template-backed CMS site (`blog`, `docs`, `changelog`, `landing`, `portfolio`) into an editable local Rust + `leptoskit.toml` workspace while preserving your CMS space binding
+
+Usage: eject [OPTIONS] <TEMPLATE>
+
+Arguments:
+  <TEMPLATE>
+          Official template to eject (`blog`, `docs`, `changelog`, `landing`, `portfolio`)
+
+Options:
+      --dir <DIR>
+          Output directory (defaults to `./<name>`)
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
+
+      --json
+          Prints the documented JSON result
+
+      --name <NAME>
+          Rust package name (defaults to `<template>_site`)
+
+      --domain <DOMAIN>
+          Domain configured under `[cms.sites.<template>]`
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+      --space <SPACE>
+          Existing CMS space slug to keep connected
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+      --force
+          Overwrite an existing `leptoskit.toml` in `--dir`
+
+  -h, --help
+          Print help

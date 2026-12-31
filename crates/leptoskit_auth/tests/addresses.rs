@@ -29,7 +29,7 @@ async fn auth(rules: AddressRules, mailbox: &Mailbox) -> Auth {
 
 fn code(mailbox: &Mailbox, address: &str) -> String {
 	let mail = mailbox.latest_to(address).unwrap();
-	mail.subject.rsplit(' ').next().unwrap().to_owned()
+	mail.code().unwrap().to_owned()
 }
 
 async fn sign_in(auth: &Auth, mailbox: &Mailbox, address: &str) -> SignedIn {

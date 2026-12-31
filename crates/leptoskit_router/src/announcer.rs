@@ -222,7 +222,7 @@ mod tests {
 	}
 
 	fn href(path: &str, query: &[(&str, String)]) -> Href {
-		Href::from_parts(&[path.to_owned()], query)
+		Href::from_parts(crate::Pattern::new(&[]), &[path.to_owned()], query)
 	}
 
 	fn said() -> String {

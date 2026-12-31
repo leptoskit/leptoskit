@@ -48,17 +48,18 @@ class NotificationsPushTest {
         ReceivedNotifications.reset()
     }
 
-    /** The app's Firebase is configured from its `google-services.json`:
-     * generation applied Google services' Gradle plugin, which turned the
-     * fake file the fixture wrote into the values Firebase starts from.
-     * Without it `FirebaseApp` is never initialized, and the plugin's
-     * registrar answers `firebase-not-configured`. */
+    /** The app's Firebase is configured from `[native.android.firebase]`,
+     * with no `google-services.json` in the app: generation wrote the fake
+     * settings as the resources Firebase starts from. Without them
+     * `FirebaseApp` is never initialized, and the plugin's registrar answers
+     * `firebase-not-configured`. */
     @Test
-    fun firebaseStartsFromTheAppsGoogleServicesFile() {
+    fun firebaseStartsFromTheAppsConfiguration() {
         val options = FirebaseApp.getInstance().options
 
         assertEquals("leptoskit-ci-fake", options.projectId)
         assertEquals("1:000000000000:android:0000000000000000000000", options.applicationId)
+        assertEquals("000000000000", options.gcmSenderId)
     }
 
     /** A refreshed registration token reaches the plugin's broker exactly

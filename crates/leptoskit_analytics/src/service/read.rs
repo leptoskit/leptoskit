@@ -40,7 +40,7 @@ use super::tables;
 
 #[cfg(feature = "service")]
 /// The most rows one page answers with.
-const MAX_PAGE: u32 = 200;
+pub(super) const MAX_PAGE: u32 = 200;
 
 /// A person, as the list answers with.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -434,7 +434,7 @@ pub async fn export_person(cx: &rpc::MutationCx, id: Uuid) -> rpc::Result<serde_
 
 #[cfg(feature = "service")]
 /// Refuses anyone but the app, as `register_events` does.
-fn app_only(identity: &Identity) -> Result<(), rpc::Error> {
+pub(super) fn app_only(identity: &Identity) -> Result<(), rpc::Error> {
 	if identity.caller.as_deref() != Some(rpc::server::APP_CALLER) {
 		return Err(rpc::Error::forbidden(
 			"only the app reads and manages persons: call this from its server, with the \

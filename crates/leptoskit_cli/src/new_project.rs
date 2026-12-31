@@ -1558,8 +1558,8 @@ fn host_manifest(
 
 	if matches!(platform, "windows" | "linux") {
 		manifest.push_str(
-			"\n[features]\ndev-reload = [\"leptoskit/codepush-http\"]\nrive = \
-			 [\"leptoskit/rive\"]\n",
+			"\n[features]\ncodepush = [\"leptoskit/codepush-http\"]\ndev-reload = \
+			 [\"leptoskit/codepush-http\"]\nrive = [\"leptoskit/rive\"]\n",
 		);
 	}
 
@@ -1590,6 +1590,7 @@ fn host_manifest(
 			"tui" => "tui",
 			_ => "windows",
 		};
+
 		let dependency = sdk_dependency("leptoskit", sdk, &["wasm", feature])?;
 		writeln!(manifest, "leptoskit = {dependency}")?;
 		writeln!(

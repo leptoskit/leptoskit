@@ -2,6 +2,7 @@
 
 mod analytics;
 mod compose;
+mod crashes;
 mod glossary;
 mod health;
 mod infra;
@@ -81,6 +82,15 @@ pub(crate) fn screen_of(shell: &Shell) -> Box<dyn Fn() -> Element + Send + Sync>
 					return shell.frame(content(&shell.model.page));
 				};
 				shell.frame(people::person(person, Some(actions)))
+			})
+		}
+		Page::Crash(crash) => {
+			let actions = crashes::Actions::new(crash, shell.confirm, shell.notice);
+			Box::new(move || {
+				let Page::Crash(crash) = &shell.model.page else {
+					return shell.frame(content(&shell.model.page));
+				};
+				shell.frame(crashes::crash(crash, Some(actions)))
 			})
 		}
 		Page::Live(live) => {
@@ -192,6 +202,8 @@ pub fn content(page: &Page) -> Element {
 		Page::Library(library) => library::page(library),
 		Page::People(people) => people::list(people, None),
 		Page::Person(person) => people::person(person, None),
+		Page::Crashes(crashes) => crashes::list(crashes),
+		Page::Crash(crash) => crashes::crash(crash, None),
 		Page::Insight(insight) => insight::page(insight, None),
 		Page::Live(live) => live::page(live, None),
 		Page::Web(web) => web::page(web, None),

@@ -95,6 +95,46 @@ pub const RESERVED: &[&str] = &[
 	"msclkid",
 ];
 
+/// The longest route pattern, in bytes.
+pub const MAX_ROUTE_BYTES: usize = 200;
+
+/// Whether `route` is written like a route's pattern: `/`, `/notes/:note`,
+/// `/:lang?/about`, `/help/*topic`, or Axum's `/notes/{id}`. An address with
+/// a query, a fragment, or escapes is not. Nothing can tell that `/notes/42`
+/// isn't a pattern, so clients send what their router matched and never what
+/// the address bar says.
+#[must_use]
+pub fn is_route_pattern(route: &str) -> bool {
+	let is_name = |name: &str| {
+		!name.is_empty()
+			&& name
+				.chars()
+				.all(|letter| letter.is_alphanumeric() || letter == '_')
+	};
+	let is_segment = |segment: &str| {
+		if let Some(name) = segment.strip_prefix([':', '*']) {
+			return is_name(name.strip_suffix('?').unwrap_or(name));
+		}
+
+		if let Some(name) = segment
+			.strip_prefix('{')
+			.and_then(|name| name.strip_suffix('}'))
+		{
+			return is_name(name.strip_prefix('*').unwrap_or(name));
+		}
+
+		!segment.is_empty()
+			&& segment
+				.chars()
+				.all(|letter| letter.is_alphanumeric() || "-_.~".contains(letter))
+	};
+
+	route.len() <= MAX_ROUTE_BYTES
+		&& route
+			.strip_prefix('/')
+			.is_some_and(|rest| rest.is_empty() || rest.split('/').all(is_segment))
+}
+
 /// A property's value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
