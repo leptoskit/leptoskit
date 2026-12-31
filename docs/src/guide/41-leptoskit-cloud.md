@@ -191,7 +191,9 @@ enabled = false
 
 For a project named `notes`, run `lk cloud project collection --confirm notes`. To change only the retention period, keep just `retention_days` under `[cloud.analytics]` and run `lk cloud project collection`. Omitted settings stay as they are. Editing the file or deploying the app never confirms collection. You can also edit the number of days in Settings.
 
-Usage events expire 90 days after receipt by default. The managed service cleans up hourly, even with collection off. Shortening the period can permanently delete older events. Crash reports follow their own retention policy and are free on every plan. Cloud counts newly stored usage events without charging for them.
+By default, Cloud keeps usage events and performance metrics for 90 days from when the service first receives them. Device clocks and duplicate deliveries don't extend that period. Cloud cleans up stored data and live event caches hourly, even with collection off. Shortening the period can permanently delete older events and metrics.
+
+The catalogue keeps event names, schemas, first and last occurrence times and cumulative usage counts after individual events expire. Crash reports follow their own retention policy and are free on every plan. Cloud counts newly stored usage events without charging for them.
 
 These controls apply to apps connected to the managed collector. They don't install a client or change a self-hosted analytics service. On web, native and server clients, keep collection off until you have the user's consent and honour their opt-outs. A project's approval never replaces that consent.
 

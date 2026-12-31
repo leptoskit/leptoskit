@@ -188,17 +188,19 @@ impl Source {
 		loop {
 			hours.tick().await;
 			let Some(tail) = tail.upgrade() else { break };
-			let Ok(policy) = (self.read)().await else {
-				eprintln!("analytics retention policy unavailable, retrying next hour");
-				continue;
-			};
 
-			match prune(&db, leptoskit_db::now(), policy.retention_days).await {
-				Ok(removed) if removed > 0 => tail.clear(),
-				Ok(_) => {}
-				Err(error) => eprintln!("deleting expired analytics failed: {error}"),
+			if let Err(error) = self.sweep(&db, &tail, leptoskit_db::now()).await {
+				eprintln!("deleting expired analytics failed: {error}");
 			}
 		}
+	}
+
+	/// Every replica owns a separate cache. Expire it even when a peer
+	/// already pruned the database or durable cleanup fails.
+	async fn sweep(&self, db: &Db, tail: &Tail, now: Timestamp) -> rpc::Result<u64> {
+		let days = (self.read)().await?.retention_days;
+		tail.expire(now - TimeDelta::days(days.get().into()));
+		Ok(prune(db, now, days).await?)
 	}
 }
 
@@ -218,6 +220,7 @@ pub fn routes(
 /// Remove expired usage data from a managed database. Receipt time is
 /// trusted even if the device clock is wrong. Discard visits touching an
 /// expired event so an entry page or referrer cannot outlive its source.
+/// A legacy metric has no trustworthy receipt time. Its first managed sweep removes it.
 ///
 /// # Errors
 /// Returns the database error if the transaction cannot commit.
@@ -244,7 +247,7 @@ pub async fn prune(db: &Db, now: Timestamp, days: NonZeroU16) -> leptoskit_db::R
 	.await?;
 	run(
 		&tx,
-		"DELETE FROM apm_windows WHERE \"end\" <= ?1",
+		"DELETE FROM apm_windows WHERE received_at IS NULL OR received_at <= ?1",
 		vec![cutoff.clone()],
 	)
 	.await?;
@@ -276,5 +279,98 @@ pub async fn usage(db: &Db) -> leptoskit_db::Result<i64> {
 	match rows.first().and_then(|row| row.first()) {
 		Some(Value::Int(total)) => Ok(*total),
 		_ => Err(DbError::Query("invalid event counter".into())),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::service::Ingest;
+	use crate::service::JsonBatch;
+	use crate::service::JsonEvent;
+	use crate::service::MIGRATIONS;
+	use crate::service::accept;
+
+	#[tokio::test]
+	async fn idle_replicas_expire_their_own_tail_when_a_disabled_project_shortens_retention() {
+		let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+		let control = Db::connect("sqlite::memory:").await.unwrap();
+		let (settings, current) = tokio::sync::watch::channel(Policy {
+			project: Uuid::from_u128(1),
+			owner: Uuid::from_u128(2),
+			revision: 1,
+			analytics: true,
+			crashes: false,
+			retention_days: NonZeroU16::new(90).unwrap(),
+		});
+		let read = move || {
+			let policy = *current.borrow();
+			async move { Ok(policy) }
+		};
+		let source = Source::new(read.clone(), move || {
+			let db = control.clone();
+			let read = read.clone();
+			async move {
+				let tx = db.begin().await?;
+				Ok((read().await?, tx))
+			}
+		});
+		let now = leptoskit_db::now();
+		let cutoff = now - TimeDelta::days(7);
+		let admission = source.admit().await.unwrap();
+		let replica = || Ingest::start_writer(db.clone(), IngestConfig::default(), true);
+		let first = replica();
+		let second = replica();
+
+		for writer in [&first, &second] {
+			// Receipt order can differ from arrival in the writer. The device
+			// reports the same old timestamp for every event.
+			let send = |name: &str, received| {
+				let batch = JsonBatch {
+					batch: vec![JsonEvent {
+						event: name.into(),
+						distinct_id: "guest".into(),
+						timestamp: Some((now - TimeDelta::days(30)).to_rfc3339()),
+						..Default::default()
+					}],
+					..Default::default()
+				};
+				let accepted = accept::json_batch(batch, received, accept::Source::Http);
+				writer.submit_with(accepted, received, Some(&admission))
+			};
+
+			let (one, two, three) = tokio::join!(biased;
+				send("fresh", now), send("expired", cutoff), send("new", now)
+			);
+			for result in [one, two, three] {
+				assert_eq!(result.unwrap().stored, 1);
+			}
+			assert_eq!(source.sweep(&db, &writer.tail(), now).await.unwrap(), 0);
+			assert_eq!(writer.tail().since(0).0.len(), 3);
+		}
+
+		settings.send_modify(|policy| {
+			policy.analytics = false;
+			policy.revision += 1;
+			policy.retention_days = NonZeroU16::new(7).unwrap();
+		});
+		assert_eq!(source.sweep(&db, &first.tail(), now).await.unwrap(), 2);
+		assert_eq!(second.tail().since(0).0.len(), 3);
+		assert_eq!(source.sweep(&db, &second.tail(), now).await.unwrap(), 0);
+
+		for writer in [first, second] {
+			let tail = writer.tail();
+			let (events, latest, missed) = tail.since(0);
+			assert_eq!(latest, 3);
+			assert!(missed);
+			assert_eq!(
+				events.iter().map(|event| event.seq).collect::<Vec<_>>(),
+				[1, 3]
+			);
+			assert!(!tail.since(2).2);
+			assert_eq!(tail.rate(None, None, now, TimeDelta::days(31)), 2);
+		}
+
+		assert_eq!(usage(&db).await.unwrap(), 6);
 	}
 }

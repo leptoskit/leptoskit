@@ -370,7 +370,15 @@ async fn write_batches(
 	while let Some(submissions) = next_batch(&mut receiver, &config, &mut carry).await {
 		match write(&db, &submissions, &config, managed).await {
 			Ok((stored, inserted)) => {
-				tail.append(&inserted);
+				// insert_events returns only new rows, in submission order. A
+				// retry contributes zero rows and cannot refresh a receipt.
+				let receipts = submissions
+					.iter()
+					.zip(&stored)
+					.flat_map(|(request, result)| {
+						std::iter::repeat_n(request.received_at, result.stored as usize)
+					});
+				tail.append_received(inserted.into_iter().zip(receipts));
 				let stored_total: u32 = stored.iter().map(|committed| committed.stored).sum();
 
 				if stored_total > 0 {

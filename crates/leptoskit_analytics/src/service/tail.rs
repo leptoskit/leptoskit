@@ -11,6 +11,8 @@
 #[cfg(feature = "service")]
 use std::collections::VecDeque;
 
+#[cfg(feature = "service")]
+use leptoskit_db::Timestamp;
 use leptoskit_rpc as rpc;
 use serde::Deserialize;
 use serde::Serialize;
@@ -58,7 +60,9 @@ pub struct Tail {
 #[cfg(feature = "service")]
 #[derive(Default)]
 struct Ring {
-	events: VecDeque<TailEvent>,
+	events: VecDeque<(Timestamp, TailEvent)>,
+	/// Prevent a delayed append from reintroducing a swept event.
+	expired_through: Option<Timestamp>,
 	/// The sequence number the next stored event takes. 1-based, so `0`
 	/// means nothing stored yet.
 	next_seq: u64,
@@ -66,13 +70,14 @@ struct Ring {
 
 #[cfg(feature = "service")]
 impl Tail {
-	/// Drop the live cache when durable history expires. Keep sequence numbers.
-	pub(super) fn clear(&self) {
-		self.events
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner)
+	/// Receipt order can differ from sequence order when requests overlap.
+	pub(super) fn expire(&self, cutoff: Timestamp) {
+		let mut ring = self
 			.events
-			.clear();
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		ring.expired_through = Some(ring.expired_through.map_or(cutoff, |old| old.max(cutoff)));
+		ring.events.retain(|(received, _)| *received > cutoff);
 	}
 
 	/// An empty ring.
@@ -83,23 +88,38 @@ impl Tail {
 
 	/// Appends the batch's stored events, oldest first, after its commit.
 	pub fn append(&self, rows: &[&Row]) {
+		let now = leptoskit_db::now();
+		self.append_received(rows.iter().map(|row| (*row, now)));
+	}
+
+	pub(super) fn append_received<'a>(&self, rows: impl Iterator<Item = (&'a Row, Timestamp)>) {
 		let properties_of = |row: &Row| serde_json::from_str(&row.properties).unwrap_or_default();
 		let mut ring = self
 			.events
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
 
-		for row in rows {
+		for (row, received) in rows {
 			let seq = ring.next_seq.max(1);
 			ring.next_seq = seq + 1;
-			ring.events.push_back(TailEvent {
-				seq,
-				name: row.name.clone(),
-				distinct_id: row.distinct_id.clone(),
-				timestamp: super::persons::stamp(row.timestamp),
-				session_id: row.session_id.map(|id| id.to_string()),
-				properties: properties_of(row),
-			});
+			if ring
+				.expired_through
+				.is_some_and(|cutoff| received <= cutoff)
+			{
+				continue;
+			}
+
+			ring.events.push_back((
+				received,
+				TailEvent {
+					seq,
+					name: row.name.clone(),
+					distinct_id: row.distinct_id.clone(),
+					timestamp: super::persons::stamp(row.timestamp),
+					session_id: row.session_id.map(|id| id.to_string()),
+					properties: properties_of(row),
+				},
+			));
 		}
 
 		while ring.events.len() > CAPACITY {
@@ -108,9 +128,8 @@ impl Tail {
 	}
 
 	/// The events after `after`, oldest first, and the sequence the ring
-	/// has reached. `missed` says whether events before the oldest one
-	/// returned were dropped: the caller resumed from too far back, and
-	/// everything between is gone.
+	/// has reached. `missed` reports any gap since the cursor, including
+	/// expired entries in the middle of the ring.
 	#[must_use]
 	pub fn since(&self, after: u64) -> (Vec<TailEvent>, u64, bool) {
 		let ring = self
@@ -121,10 +140,10 @@ impl Tail {
 		let events: Vec<TailEvent> = ring
 			.events
 			.iter()
-			.filter(|event| event.seq > after)
-			.cloned()
+			.filter(|(_, event)| event.seq > after)
+			.map(|(_, event)| event.clone())
 			.collect();
-		let missed = after < latest && events.first().is_none_or(|first| first.seq > after + 1);
+		let missed = latest.saturating_sub(after) > events.len() as u64;
 		(events, latest, missed)
 	}
 
@@ -136,7 +155,7 @@ impl Tail {
 		&self,
 		name: Option<&str>,
 		distinct_id: Option<&str>,
-		now: leptoskit_db::Timestamp,
+		now: Timestamp,
 		window: chrono::TimeDelta,
 	) -> u64 {
 		let from = now - window;
@@ -146,11 +165,11 @@ impl Tail {
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
 		ring.events
 			.iter()
-			.filter(|event| {
+			.filter(|(_, event)| {
 				name.is_none_or(|name| event.name == name)
 					&& distinct_id.is_none_or(|id| event.distinct_id == id)
 			})
-			.filter_map(|event| super::persons::parse_stamp(&event.timestamp))
+			.filter_map(|(_, event)| super::persons::parse_stamp(&event.timestamp))
 			.filter(|at| *at >= from)
 			.count() as u64
 	}
@@ -211,6 +230,23 @@ mod tests {
 		let (events, _latest, missed) = tail.since(0);
 		assert_eq!(events.len(), 9);
 		assert!(!missed, "the oldest event is still there");
+	}
+
+	#[test]
+	fn a_late_append_cannot_restore_a_swept_event_or_reuse_its_sequence() {
+		let tail = Tail::new();
+		let now = leptoskit_db::now();
+		let cutoff = now - chrono::TimeDelta::days(7);
+		let event = row("opened", "visitor", now.timestamp_millis());
+		tail.expire(cutoff);
+		tail.append_received([(&event, cutoff)].into_iter());
+		assert_eq!(tail.since(0), (vec![], 1, true));
+		tail.append_received([(&event, now)].into_iter());
+		let (events, latest, missed) = tail.since(1);
+		assert_eq!(events.len(), 1);
+		assert_eq!(events[0].seq, 2);
+		assert_eq!(latest, 2);
+		assert!(!missed);
 	}
 
 	#[test]

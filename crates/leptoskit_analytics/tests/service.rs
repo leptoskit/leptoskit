@@ -990,6 +990,21 @@ async fn managed_collection_gates_every_ingress_and_meters_only_inserted_events(
 
 	assert_eq!(managed::usage(&db).await.unwrap(), 1);
 	assert_eq!(capture().send().await.unwrap().status(), 200);
+	let mut metrics = apm_export(1);
+	let point = &mut metrics["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0]["histogram"]["dataPoints"]
+		[0];
+	point["startTimeUnixNano"] = json!("4102444800000000000");
+	point["timeUnixNano"] = json!("4102444860000000000");
+	let before = leptoskit_db::now();
+	assert_eq!(send_metrics(&service, &metrics, Some(TOKEN)).await.0, 200);
+	let receipt = rows(&db, "SELECT received_at FROM apm_windows").await;
+	let received = chrono::DateTime::parse_from_rfc3339(&text(&receipt[0][0])).unwrap();
+	assert!(received >= before && received <= leptoskit_db::now());
+	assert_eq!(send_metrics(&service, &metrics, Some(TOKEN)).await.0, 200);
+	assert_eq!(
+		rows(&db, "SELECT received_at FROM apm_windows").await,
+		receipt
+	);
 	flags.store(4, Ordering::Relaxed);
 	assert_eq!(send(&service, batch, None, None).await.0, 503);
 	assert!(!capture().send().await.unwrap().status().is_success());
@@ -1011,7 +1026,7 @@ async fn managed_collection_gates_every_ingress_and_meters_only_inserted_events(
 		2
 	);
 
-	for table in ["events", "contexts", "sessions"] {
+	for table in ["events", "contexts", "sessions", "apm_windows"] {
 		assert!(
 			rows(&db, &format!("SELECT * FROM {table}"))
 				.await

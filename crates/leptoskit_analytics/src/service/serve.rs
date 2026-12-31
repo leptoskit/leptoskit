@@ -379,6 +379,7 @@ async fn receive_metrics(
 	State(state): State<BatchState>,
 	request: axum::extract::Request,
 ) -> Response {
+	let received_at = leptoskit_db::now();
 	let (parts, body) = request.into_parts();
 
 	let identity = match state.identify.identify(&parts).await {
@@ -412,7 +413,7 @@ async fn receive_metrics(
 	};
 	let parsed = otlp::parse(&json);
 
-	if let Err(error) = otlp::write_with(&state.db, &parsed.windows, admission).await {
+	if let Err(error) = otlp::write_with(&state.db, &parsed.windows, received_at, admission).await {
 		let mut response = error_response(StatusCode::SERVICE_UNAVAILABLE, &error.to_string());
 		response
 			.headers_mut()
