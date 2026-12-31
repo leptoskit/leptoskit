@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
 
       - name: install rust
-        uses: ./.github/actions/rust
+        uses: $/.github/actions/rust
 
       - name: build the test
         run: cargo test --locked --package leptoskit_cli --lib --no-run
