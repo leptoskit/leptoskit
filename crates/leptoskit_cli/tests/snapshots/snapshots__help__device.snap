@@ -37,6 +37,7 @@ Commands:
   rotate          Turns a phone or tablet upright or on its side
   run             Runs several steps in one go, from a JSON file or standard input
   screenshot      Saves a screenshot: the device's whole screen, or the app's window when `--app` or `--url` names a session
+  record          Records the screen of a local Android device or iOS simulator
   apps            Lists the apps on an Android device, iOS simulator, or Mac, with their ids
   open-url        Opens a URL or deep link on an Android device, an iOS simulator, or a Mac
   start-app       Launches an installed app by bundle id or package

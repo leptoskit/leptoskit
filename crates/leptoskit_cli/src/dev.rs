@@ -134,6 +134,8 @@ pub struct Options<'a> {
 	pub platforms: &'a [Platform],
 	/// Devices to run native apps on.
 	pub devices: &'a [String],
+	/// Show the windows of mobile devices started by this run.
+	pub headful: bool,
 	/// Disable the developer tools hub.
 	pub no_devtools: bool,
 	/// Override the developer tools port.
@@ -159,6 +161,7 @@ pub fn run(options: Options<'_>) -> Result<()> {
 		port,
 		platforms,
 		devices,
+		headful,
 		no_devtools,
 		devtools_port,
 		led,
@@ -180,6 +183,7 @@ pub fn run(options: Options<'_>) -> Result<()> {
 
 	let mut tools = native::Tools::from_environment();
 	tools.extension_browser = browser;
+	tools.headful = headful;
 	let selection = native::select(&config, platforms, &tools)?;
 	report_skipped(&selection);
 	anyhow::ensure!(

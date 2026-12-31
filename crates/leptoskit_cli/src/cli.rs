@@ -436,6 +436,9 @@ pub enum Command {
 		/// that is shut down boots.
 		#[arg(long = "device", value_name = "DEVICE")]
 		devices: Vec<String>,
+		/// Show windows for iOS simulators and Android emulators started by dev.
+		#[arg(long)]
+		headful: bool,
 		/// Don't start the `DevTools` hub.
 		#[arg(long)]
 		no_devtools: bool,
@@ -1633,6 +1636,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			port,
 			platforms,
 			devices,
+			headful,
 			no_devtools,
 			devtools_port,
 			led,
@@ -1646,6 +1650,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 				port,
 				platforms: &platforms,
 				devices: &devices,
+				headful,
 				no_devtools,
 				devtools_port,
 				led: &led,

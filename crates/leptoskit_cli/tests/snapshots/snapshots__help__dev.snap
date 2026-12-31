@@ -41,6 +41,9 @@ Options:
       --device <DEVICE>
           Run iOS and Android only on this device: a simulator's name or UDID, or an adb serial. Repeat it for several. A named simulator that is shut down boots
 
+      --headful
+          Show windows for iOS simulators and Android emulators started by dev
+
       --no-devtools
           Don't start the `DevTools` hub
 

@@ -533,15 +533,9 @@ fn android(run: &mut Run, args: &RunArgs, binary: &Path) -> anyhow::Result<()> {
 		isolate(&mut launch);
 		emulator = Some(
 			launch
-				.args([
-					"-avd",
-					avd,
-					"-port",
-					&port.to_string(),
-					"-no-window",
-					"-no-audio",
-					"-no-snapshot-save",
-				])
+				.args(["-avd", avd, "-port", &port.to_string()])
+				.args(leptoskit_testing::control::headless_emulator_args(None))
+				.arg("-no-snapshot-save")
 				.stdin(Stdio::null())
 				.stdout(fs::File::create(run.directory.join("emulator.stdout.log"))?)
 				.stderr(fs::File::create(run.directory.join("emulator.stderr.log"))?)
