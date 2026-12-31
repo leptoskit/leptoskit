@@ -4,7 +4,7 @@ assertion_line: 67
 expression: snapshot
 ---
 {
-  "admin_schema_json": "10cc4649eb4f0fbd55f2afbad6f7a3e56da392a06ead311d4ccd2a3d0698d75b",
+  "admin_schema_json": "d07562d538a8af7c2681a7a19fb9d2fa12336685cda742756cc4f39b2efe31bc",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -13,6 +13,7 @@ expression: snapshot
       "api_tokens_prefix_key",
       "apm_windows_metric_start_idx",
       "apm_windows_operation_start_idx",
+      "apm_windows_received_at_idx",
       "audience_members_person_key",
       "audit_log_organization_id_created_at_idx",
       "auth_challenges_purpose_subject_idx",
@@ -225,6 +226,7 @@ expression: snapshot
       "workers_prefix_key",
       "admin_people",
       "admin_roles",
+      "analytics_retention",
       "api_tokens",
       "apm_windows",
       "audience_members",
@@ -395,13 +397,14 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 387,
-    "sql_sha256": "ccbdc3ae9cd4691d51fa9c46d3cbfc3b251d7ef7ebd9563d3840df5868c91b49"
+    "objects": 389,
+    "sql_sha256": "730f2b23c2291c6007893baba09b397b5a992debdbe52cc72430f0009116fa54"
   },
   "analytics_sqlite_master": {
     "names": [
       "apm_windows_metric_start_idx",
       "apm_windows_operation_start_idx",
+      "apm_windows_received_at_idx",
       "crash_issues_last_seen_idx",
       "crash_names_build_module_block_idx",
       "crash_reports_at_idx",
@@ -431,6 +434,7 @@ expression: snapshot
       "sessions_first_timestamp_idx",
       "sessions_person_id_idx",
       "_leptoskit_migrations",
+      "analytics_retention",
       "apm_windows",
       "contexts",
       "crash_builds",
@@ -465,8 +469,8 @@ expression: snapshot
       "live_rpc_jobs_insert",
       "live_rpc_jobs_update"
     ],
-    "objects": 64,
-    "sql_sha256": "e51e68625eb4d3f3deab24a38d99f2957527d9da6b25817b32ad48514bbc090f"
+    "objects": 66,
+    "sql_sha256": "b29ae3bfc61a75f6cb7ba1d6572d4ad8200e342733fb19a69f890e05d7d34018"
   },
   "console_sqlite_master": {
     "names": [
@@ -485,7 +489,7 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "c855aad3c45779d45335bf621e0b4e437579d5d1565af78dec4d08c814e90c22",
+  "fingerprint": "8051fd2d54f54d6f3a0f4bd5e706feeda2af33b40583be010bfb2295a1100458",
   "format": 39,
   "site_sqlite_master": {
     "names": [
@@ -495,6 +499,7 @@ expression: snapshot
       "api_tokens_prefix_key",
       "apm_windows_metric_start_idx",
       "apm_windows_operation_start_idx",
+      "apm_windows_received_at_idx",
       "audience_members_person_key",
       "audit_log_organization_id_created_at_idx",
       "auth_challenges_purpose_subject_idx",
@@ -707,6 +712,7 @@ expression: snapshot
       "workers_prefix_key",
       "admin_people",
       "admin_roles",
+      "analytics_retention",
       "api_tokens",
       "apm_windows",
       "audience_members",
@@ -877,7 +883,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 387,
-    "sql_sha256": "ccbdc3ae9cd4691d51fa9c46d3cbfc3b251d7ef7ebd9563d3840df5868c91b49"
+    "objects": 389,
+    "sql_sha256": "730f2b23c2291c6007893baba09b397b5a992debdbe52cc72430f0009116fa54"
   }
 }
