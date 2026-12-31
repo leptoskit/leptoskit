@@ -54,6 +54,12 @@
 //! [`Interpolation`](crate::Interpolation) they are drawn between two steps,
 //! like everything else that moves.
 //!
+//! What people do by themselves goes by the game's clock, [`Time`]: they blink,
+//! breathe, and shift their weight at the same step of a game, whenever they came
+//! into it. [`Cue::by_clock`] does the same for a loop. A game that jumps to a
+//! moment starts its clock there, with
+//! [`GameApp::starting_at`](crate::GameApp::starting_at).
+//!
 //! # Feet stay where they are put
 //!
 //! While a foot stands it is held to the world, and the leg bends to reach it.
@@ -295,6 +301,37 @@ struct Playing {
 	motion: usize,
 	time: f32,
 	speed: f32,
+	/// How far in it was when the game's clock began, from 0 to 1, for one that
+	/// goes by that.
+	clock: Option<f32>,
+}
+
+impl Playing {
+	/// Whether `next` asks for nothing but another speed. A loop that goes by the
+	/// clock would be elsewhere at another speed, so that is a change.
+	fn is_changed_little_by(&self, next: &Self) -> bool {
+		self.motion == next.motion
+			&& (next.clock.is_none() || (self.clock == next.clock && self.speed == next.speed))
+	}
+
+	/// How far a loop of `duration` seconds is at `now`, if it goes by that.
+	fn time_at(&self, now: f64, duration: f32) -> f32 {
+		self.clock.map_or(self.time, |phase| {
+			let whole = f64::from(duration);
+			let played = now * f64::from(self.speed) + f64::from(phase) * whole;
+			// Rounded, it can be all of it, which is none.
+			(played.rem_euclid(whole) as f32) % duration
+		})
+	}
+}
+
+/// A fixed step that somebody makes.
+#[derive(Clone, Copy, Debug)]
+struct Step {
+	/// How long it is.
+	seconds: f32,
+	/// The game's clock at its end, in seconds.
+	now: f64,
 }
 
 /// A change of motion the next step makes.
@@ -423,8 +460,10 @@ impl Character {
 
 	/// Draws what is irregular about the character from `seed`: when it blinks,
 	/// shifts its weight, breathes in, and looks where. The same seed gives the
-	/// same moments. Without one it is the character's [`Entity`], so no two do
-	/// it together.
+	/// same moments of the game's clock, whenever the character is made. Without
+	/// one it is the character's [`Entity`], so no two do it together. That goes by
+	/// what was spawned before it, so give a seed to whoever has to be the same in
+	/// a game that is put together in another order.
 	#[must_use]
 	pub const fn seed(mut self, seed: u64) -> Self {
 		self.seed = Some(seed);
@@ -436,8 +475,9 @@ impl Character {
 	/// of another.
 	///
 	/// Asking for the motion that already plays changes only its speed, so this
-	/// can be called on every step. A name there is no motion of is reported
-	/// once and changes nothing.
+	/// can be called on every step. One that goes [by the clock](Cue::by_clock) is
+	/// changed to anew for another speed or another start. A name there is no
+	/// motion of is reported once and changes nothing.
 	pub fn play(&mut self, cue: impl Into<Cue>) {
 		let cue = cue.into();
 		let Some(motion) = self.motions.index(&cue.motion) else {
@@ -446,19 +486,31 @@ impl Character {
 			return;
 		};
 
+		let baked = &self.motions.baked[motion];
+		let phase = cue.phase.clamp(0.0, 1.0);
+		let stays = baked.looped && !baked.travels;
+		let playing = Playing {
+			motion,
+			time: baked.duration() * phase,
+			speed: cue.speed,
+			clock: (cue.by_clock && stays).then_some(phase),
+		};
+
 		if !cue.again {
 			if let Some(next) = &mut self.next
-				&& next.playing.motion == motion
+				&& next.playing.is_changed_little_by(&playing)
 			{
 				next.playing.speed = cue.speed;
+				next.playing.clock = playing.clock;
 
 				return;
 			}
 
-			if let Some(playing) = &mut self.playing
-				&& playing.motion == motion
+			if let Some(current) = &mut self.playing
+				&& current.is_changed_little_by(&playing)
 			{
-				playing.speed = cue.speed;
+				current.speed = cue.speed;
+				current.clock = playing.clock;
 				self.next = None;
 
 				return;
@@ -466,11 +518,7 @@ impl Character {
 		}
 
 		self.next = Some(Next {
-			playing: Playing {
-				motion,
-				time: self.motions.baked[motion].duration() * cue.phase.clamp(0.0, 1.0),
-				speed: cue.speed,
-			},
+			playing,
 			fade: cue.fade,
 		});
 	}
@@ -907,9 +955,10 @@ impl Character {
 		self.lacks_shape = true;
 	}
 
-	/// Moves on by one fixed step of `seconds`, at the end of which the
-	/// character is where `person` says.
-	fn step(&mut self, person: &Person, seconds: f32, scratch: &mut Scratch) {
+	/// Moves on by one fixed step, at the end of which the character is where
+	/// `person` says.
+	fn step(&mut self, person: &Person, step: Step, scratch: &mut Scratch) {
+		let seconds = step.seconds;
 		let before = self.place.replace(person.place);
 		let moved = before.and_then(|before| movement(&before, &person.place));
 
@@ -918,12 +967,12 @@ impl Character {
 		}
 
 		let seed = self.seed.unwrap_or_else(|| person.entity.to_bits());
-		let passed = self.play_on(moved, seconds, scratch);
+		let passed = self.play_on(moved, step, scratch);
 		std::mem::swap(&mut self.shown_before, &mut self.shown);
 		self.shown.copy_from(&self.now);
 		let room = self.idle_room(person);
 		self.idle
-			.step(seconds, seed, room, &self.body, &mut self.shown);
+			.step(step, seed, room, &self.body, &mut self.shown);
 		self.stand(person, passed, seconds, &mut scratch.ground);
 
 		let reach = reach::Moment {
@@ -941,7 +990,7 @@ impl Character {
 
 		if let Some(sight) = &self.body.sight {
 			let moment = gaze::Moment {
-				seconds,
+				step,
 				seed,
 				target: person.target_in_model(),
 				walks: self
@@ -967,27 +1016,28 @@ impl Character {
 		}
 
 		self.face.step(
-			seconds,
+			step,
 			seed,
 			(&self.body.lids, &self.body.lips, &self.body.caps),
 			&mut self.shown.face,
 		);
 	}
 
-	/// Moves the motion on by `seconds` and gives how many of its own seconds
-	/// that was, for a character that `moved` meanwhile.
-	fn play_on(&mut self, moved: Option<Stride>, seconds: f32, scratch: &mut Scratch) -> f32 {
-		let Some(from) = self.current() else {
+	/// Moves the motion on by a `step` and gives how many of its own seconds that
+	/// was, for a character that `moved` meanwhile.
+	fn play_on(&mut self, moved: Option<Stride>, step: Step, scratch: &mut Scratch) -> f32 {
+		let Some(mut from) = self.current() else {
 			return 0.0;
 		};
+		let Step { seconds, now } = step;
 		let next = self.next.take();
 		let motion = &self.motions.baked[from.motion];
+		from.time = from.time_at(now - f64::from(seconds), motion.duration());
 		let rate = rate(motion, from.time, seconds, self.body.leg_length, moved);
 		let passed = seconds * from.speed * rate;
-		let to = Playing {
-			time: motion.wrap(from.time + passed),
-			..from
-		};
+		let mut to = from;
+		to.time = motion.wrap(from.time + passed);
+		to.time = to.time_at(now, motion.duration());
 		let fades = next.is_some_and(|next| next.fade > 0.0);
 
 		if fades {
@@ -1187,14 +1237,18 @@ impl GamePlugin for CharacterPlugin {
 			.add_system(
 				Stage::FixedPostUpdate,
 				SystemConfig::new("characters", move |world: &mut World| {
-					let seconds = world.get::<Time>().map_or(1.0 / 60.0, |time| time.fixed_dt);
-					step_characters(world, seconds, &mut scratch);
+					let time = world.get::<Time>().copied().unwrap_or_default();
+					let step = Step {
+						seconds: time.fixed_dt,
+						now: time.at_step(time.fixed_ticks + 1),
+					};
+					step_characters(world, step, &mut scratch);
 				}),
 			);
 	}
 }
 
-fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
+fn step_characters(world: &mut World, step: Step, scratch: &mut Scratch) {
 	let mut people = std::mem::take(&mut scratch.people);
 	let mut holds_feet = false;
 	world.for_each_read::<(Entity, &Character)>(|(entity, character)| {
@@ -1219,7 +1273,7 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 	}
 
 	for person in people.iter().filter(|person| !person.reaches) {
-		step_person(world, person, seconds, scratch);
+		step_person(world, person, step, scratch);
 	}
 
 	// Who puts a hand on somebody steps after them, or on what they carry.
@@ -1228,10 +1282,10 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 			person.spots = character.hands.find(world, &person.place);
 		}
 
-		step_person(world, person, seconds, scratch);
+		step_person(world, person, step, scratch);
 	}
 
-	carry::drop_all(world, seconds, &mut scratch.dropped);
+	carry::drop_all(world, step.seconds, &mut scratch.dropped);
 	people.clear();
 
 	if holds_feet {
@@ -1242,13 +1296,13 @@ fn step_characters(world: &mut World, seconds: f32, scratch: &mut Scratch) {
 }
 
 /// Steps one of them, and what is in their hands.
-fn step_person(world: &mut World, person: &Person, seconds: f32, scratch: &mut Scratch) {
+fn step_person(world: &mut World, person: &Person, step: Step, scratch: &mut Scratch) {
 	if let Some(character) = world.get_component_mut::<Character>(person.entity) {
-		character.step(person, seconds, scratch);
+		character.step(person, step, scratch);
 	}
 
 	if person.carries {
-		carry::bring(world, person, seconds);
+		carry::bring(world, person, step.seconds);
 	}
 }
 

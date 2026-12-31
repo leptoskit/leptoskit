@@ -15,6 +15,7 @@ use crate::ecs::hash::FastSet;
 use crate::inbox::GameSender;
 use crate::inbox::deliver;
 use crate::interpolate::Interpolation;
+use crate::picture_clock::ClipStarts;
 use crate::pointer::Pointer;
 use crate::sim::Input;
 use crate::world::TICK_HZ;
@@ -68,7 +69,8 @@ pub struct Time {
 	pub max_fixed_steps: u32,
 	/// Total rendered frames completed.
 	pub frames: u64,
-	/// Total fixed steps completed.
+	/// Total fixed steps completed. This is the game's clock: people and clips
+	/// go by it, and [`GameApp::starting_at`] says where it begins.
 	pub fixed_ticks: u64,
 }
 
@@ -96,6 +98,18 @@ impl Time {
 			frames: 0,
 			fixed_ticks: 0,
 		}
+	}
+
+	/// What the clock shows when `ticks` steps are done, in seconds. It is the
+	/// same however the game got there, so it is what movements go by.
+	pub(crate) fn at_step(&self, ticks: u64) -> f64 {
+		ticks as f64 * f64::from(self.fixed_dt)
+	}
+
+	/// What the clock shows for a picture that is drawn now, in seconds: the steps
+	/// that are done, and what there is of the next.
+	pub(crate) fn now(&self) -> f64 {
+		self.at_step(self.fixed_ticks) + f64::from(self.accumulator)
 	}
 
 	/// Advances the frame clock by `raw_dt` seconds and returns how many fixed
@@ -758,7 +772,34 @@ impl GameApp {
 	/// Sets the fixed-step simulation frequency in Hz (default 60).
 	#[must_use]
 	pub fn with_fixed_hz(mut self, hz: u32) -> Self {
+		let ticks = self.world.get::<Time>().map_or(0, |time| time.fixed_ticks);
 		self.world.insert(Time::with_fixed_hz(hz));
+		self.starting_at(ticks)
+	}
+
+	/// Starts the game's clock after `ticks` fixed steps, for a game that jumps to
+	/// a moment.
+	///
+	/// Who is on their own, such as someone who stands and blinks, goes by the
+	/// clock. So a game that is made as it was after those steps, and starts there,
+	/// goes on like the one that made all of them:
+	///
+	/// ```
+	/// use leptoskit_game::GameApp;
+	/// use leptoskit_game::Time;
+	///
+	/// let mut game = GameApp::new().starting_at(36_000);
+	/// game.step_fixed();
+	/// let time = game.world().get::<Time>().unwrap();
+	/// assert_eq!(time.fixed_ticks, 36_001);
+	/// assert_eq!(time.elapsed.round(), 600.0);
+	/// ```
+	#[must_use]
+	pub fn starting_at(mut self, ticks: u64) -> Self {
+		let time = self.world.get_or_insert_default::<Time>();
+		time.fixed_ticks = ticks;
+		time.elapsed = time.at_step(ticks);
+		self.world.start_at(ticks);
 		self
 	}
 
@@ -935,8 +976,13 @@ impl GameApp {
 				pointer.before_step();
 			}
 
+			let start = self
+				.world
+				.get::<Time>()
+				.map_or(0.0, |time| time.at_step(time.fixed_ticks));
 			self.run_stage(Stage::FixedUpdate);
 			self.run_stage(Stage::FixedPostUpdate);
+			ClipStarts::note(&mut self.world, start);
 			self.world.advance();
 
 			if let Some(input) = self.world.get_mut::<Input>() {

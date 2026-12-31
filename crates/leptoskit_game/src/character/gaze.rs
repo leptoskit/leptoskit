@@ -16,6 +16,7 @@ use glam::Vec2;
 use glam::Vec3;
 
 use super::Character;
+use super::Step;
 use super::blend::Spring;
 use super::blend::settle;
 use super::blend::turn_between;
@@ -412,7 +413,7 @@ impl Jump {
 /// A step of a look.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Moment {
-	pub seconds: f32,
+	pub step: Step,
 	pub seed: u64,
 	/// Where the target is, in the space of the model.
 	pub target: Option<Vec3>,
@@ -427,8 +428,6 @@ pub(super) struct Moment {
 pub(super) struct Look {
 	/// What the game asks for.
 	pub gaze: Option<Gaze>,
-	/// Seconds of its life so far.
-	age: f64,
 	/// Whether it can look there.
 	reaches: bool,
 	/// Whether it turns anything.
@@ -454,7 +453,7 @@ impl Look {
 		(body, sight): (&Body, &Sight),
 		pose: &mut Pose,
 	) -> bool {
-		self.age += f64::from(moment.seconds);
+		let Step { seconds, now } = moment.step;
 
 		if moment.target.is_none() && !self.is_on {
 			return false;
@@ -487,7 +486,7 @@ impl Look {
 			turn.y *= DOWN_LEFT;
 		}
 
-		self.turn_chest_and_head(moment.seconds, turn, helps, own_head - own_chest);
+		self.turn_chest_and_head(seconds, turn, helps, own_head - own_chest);
 
 		let turned = own_chest + self.chest.at();
 		let spine = axes.turn(own_chest, turned);
@@ -498,9 +497,9 @@ impl Look {
 
 		let spot = moment.target.map(|target| {
 			let way = way.unwrap_or(axes.ahead);
-			target + self.fixes(moment.seed, &axes, way)
+			target + fixes(moment.seed, now, &axes, way)
 		});
-		let jumped = self.aim_eyes(moment.seconds, spot, &axes, (body, sight), pose);
+		let jumped = self.aim_eyes(seconds, spot, &axes, (body, sight), pose);
 		self.turn_eyes(&axes, (own_head, head), (body, sight), pose);
 
 		// The eyes are back long before the head.
@@ -544,18 +543,6 @@ impl Look {
 			.follow(CHEST.hold(chest, Vec2::ZERO), CHEST_PULL, step);
 		let head = HEAD.hold(turn - self.chest.at(), own);
 		self.head.follow(head, HEAD_PULL, step);
-	}
-
-	/// Where on the target the eyes are, from its middle. They never rest.
-	fn fixes(&self, seed: u64, axes: &Axes, way: Vec3) -> Vec3 {
-		let (count, passed) = FIXES.at(seed, self.age);
-		let count = count + u64::from(passed >= 0.0);
-		let [aside, up, far] = [1, 2, 3].map(|of| FIXES.chance(seed, count, of));
-		let (least, most) = AROUND_SEEN;
-		let far = far * AROUND.clamp(way.length() * least, way.length() * most);
-		let left = axes.up.cross(way).normalize_or(axes.left);
-
-		(left * (aside * 2.0 - 1.0) + axes.up * (up * 2.0 - 1.0)) * far
 	}
 
 	/// Takes the eyes further to `target`, each from where it is. Returns how
@@ -626,6 +613,18 @@ impl Look {
 		let looks = &body.upper.looks;
 		turn_eye_shapes(looks, pose, turns[0] - (self.eyes[0].own - own_head));
 	}
+}
+
+/// Where on the target the eyes are, from its middle. They never rest.
+fn fixes(seed: u64, now: f64, axes: &Axes, way: Vec3) -> Vec3 {
+	let (count, passed) = FIXES.at(seed, now);
+	let count = count + u64::from(passed >= 0.0);
+	let [aside, up, far] = [1, 2, 3].map(|of| FIXES.chance(seed, count, of));
+	let (least, most) = AROUND_SEEN;
+	let far = far * AROUND.clamp(way.length() * least, way.length() * most);
+	let left = axes.up.cross(way).normalize_or(axes.left);
+
+	(left * (aside * 2.0 - 1.0) + axes.up * (up * 2.0 - 1.0)) * far
 }
 
 /// What is left of `turn` for the next one when this one keeps up to `kept` of

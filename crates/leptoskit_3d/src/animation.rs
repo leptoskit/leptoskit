@@ -74,7 +74,11 @@ pub(crate) fn sample_clip(clip: &Clip, time: f32, pose: &mut Pose) {
 #[derive(Clone, Debug, PartialEq)]
 struct Track {
 	clip: usize,
-	time: f32,
+	/// Where in the clip it began, in seconds.
+	start: f32,
+	/// Seconds since then. A loop goes on for as long as a game does, so adding
+	/// to them must not lose any.
+	played: f64,
 	speed: f32,
 	mode: LoopMode,
 	/// How far its fade in has come, from 0 to 1.
@@ -85,6 +89,21 @@ struct Track {
 	/// ones before it.
 	fade_easing: Easing,
 	finished: bool,
+}
+
+impl Track {
+	/// How far it is in a clip of `duration` seconds, before that ends or starts
+	/// over.
+	fn time(&self, duration: f32) -> f32 {
+		let time = f64::from(self.start) + self.played * f64::from(self.speed);
+
+		if self.mode == LoopMode::Once || duration <= 0.0 {
+			time as f32
+		} else {
+			// There and back again.
+			time.rem_euclid(f64::from(duration) * 2.0) as f32
+		}
+	}
 }
 
 /// The clips playing on one instance, and the crossfades between them.
@@ -169,7 +188,8 @@ impl Animator {
 		self.master_rate = 0.0;
 		self.tracks.push(Track {
 			clip,
-			time: start,
+			start,
+			played: 0.0,
 			speed,
 			mode,
 			weight: if fading { 0.0 } else { 1.0 },
@@ -192,33 +212,31 @@ impl Animator {
 		}
 	}
 
-	/// Moves time forward by `elapsed` seconds.
-	pub fn advance(&mut self, asset: &Asset, elapsed: f32) -> Advance {
+	/// Moves time forward by `elapsed` seconds, and by `newest` for the clip that
+	/// was played last.
+	pub fn advance(&mut self, asset: &Asset, elapsed: f64, newest: f64) -> Advance {
 		let mut advance = Advance::default();
+		let last = self.tracks.len().saturating_sub(1);
 
-		for track in &mut self.tracks {
+		for (index, track) in self.tracks.iter_mut().enumerate() {
+			let elapsed = if index == last { newest } else { elapsed };
 			let duration = asset.clips[track.clip].duration;
 
 			if !track.finished {
-				track.time += elapsed * track.speed;
+				track.played += elapsed;
+				let time = track.time(duration);
 
 				if track.mode == LoopMode::Once
-					&& ((track.speed > 0.0 && track.time >= duration)
-						|| (track.speed < 0.0 && track.time <= 0.0))
+					&& ((track.speed > 0.0 && time >= duration)
+						|| (track.speed < 0.0 && time <= 0.0))
 				{
-					track.time = track.time.clamp(0.0, duration);
-
 					track.finished = true;
 					advance.finished.push(track.clip);
-				}
-				// Keep looping time small so it never loses precision.
-				if track.mode != LoopMode::Once && duration > 0.0 {
-					track.time = track.time.rem_euclid(duration * 2.0);
 				}
 			}
 
 			if track.fade_rate != 0.0 {
-				track.weight = (track.weight + track.fade_rate * elapsed).min(1.0);
+				track.weight = (track.weight + track.fade_rate * elapsed as f32).min(1.0);
 
 				if track.weight >= 1.0 {
 					track.fade_rate = 0.0;
@@ -231,7 +249,7 @@ impl Animator {
 		}
 
 		if self.master_rate != 0.0 {
-			self.master += self.master_rate * elapsed;
+			self.master += self.master_rate * elapsed as f32;
 
 			if self.master <= 0.0 {
 				self.tracks.clear();
@@ -250,7 +268,7 @@ impl Animator {
 
 		for (index, track) in self.tracks.iter().enumerate() {
 			let clip = &asset.clips[track.clip];
-			let time = local_time(track.time, clip.duration, track.mode);
+			let time = local_time(track.time(clip.duration), clip.duration, track.mode);
 			let weight = if index == 0 {
 				1.0
 			} else {
@@ -496,7 +514,7 @@ mod tests {
 
 		// And it plays on from there.
 		animator.play(0, &Play::new("rise").phase(0.25), 2.0);
-		animator.advance(&asset, 0.5);
+		animator.advance(&asset, 0.5, 0.5);
 		assert_eq!(slid(&animator, &asset), 1.0);
 	}
 
@@ -509,9 +527,9 @@ mod tests {
 			let mut animator = Animator::default();
 			animator.play(1, &Play::new("hold"), 2.0);
 			animator.play(0, &play.speed(0.0).fade(1.0), 2.0);
-			animator.advance(&asset, 0.25);
+			animator.advance(&asset, 0.25, 0.25);
 			let quarter = slid(&animator, &asset);
-			animator.advance(&asset, 0.75);
+			animator.advance(&asset, 0.75, 0.75);
 			(quarter, slid(&animator, &asset))
 		};
 

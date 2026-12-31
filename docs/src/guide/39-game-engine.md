@@ -205,6 +205,24 @@ A name that the model does not have is an error, not a part that quietly stays w
 
 The game pauses while its window is minimised or covered, and while its page is in the background. It carries on from the same moment, however long that was. Windows and Wayland don't say when a window is covered, so there the game plays on behind other windows, and Wayland doesn't say when one is minimised either. If the display's GPU is lost, as it is when a driver restarts or a browser takes a context back, the game makes another device and draws the same world with it.
 
+### Start in the middle
+
+A saved game, a new chapter, or a test that wants one picture starts in the middle of things. Make the world as it was at that moment, and start the game's clock there:
+
+```rust
+let mut app = GameApp::new().starting_at(saved.step);
+```
+
+The clock is `Time::fixed_ticks`, the number of fixed steps that are done. Save it with the rest. People blink, breathe, and shift their weight by that clock, and the waves of a creek come and go by it. So the game goes on like the one that was saved, and gives the same pictures. It makes no difference how many pictures you draw on the way there, or how often you draw the same moment while the game is paused.
+
+A few things only your game knows:
+
+- **Who is who.** What people do by themselves is different for each entity. If the people are not all spawned in the same order as before, give each a `.seed(number)`.
+- **How far a loop is.** A motion counts from the step in which you ask for it. For someone who stands about, ask for `Cue::new("stand").from(0.3).by_clock()`. The loop is then as far as if it had played since the clock began. An `Animation3d` counts from the step in which you set it: say how far it is by now with `Play::phase`.
+- **Your own timers.** Work them out from `fixed_ticks`. A counter that starts when you make something starts over when you load it.
+
+A head that turns after a bird, or a foot in the middle of a step, comes from the steps before. Start three seconds early and make those steps without drawing them. Nobody can see a difference then. `AntiAliasing::OverTime` and the wake behind someone who wades need pictures before them, so draw the first moment a few times when you use the one, and draw the steps before it when you use the other.
+
 ### What a frame costs
 
 `RenderStats` is in the world after each frame. `cpu` is the work the game did, with waiting for the display left out. `gpu` is how long the 3D picture took to draw, and is `None` where the GPU does not say, as with WebGL2. The GPU answers a few frames late and not for every frame, so `gpu` names the frame it is about: skip one whose number you have already counted. `interval` is the time between frames, which the display sets while the game keeps up. It also counts draw calls, triangles, and what the camera could not see.
@@ -679,7 +697,7 @@ A change starts from however the body stands and moves at that moment, and takes
 character.play(Cue::new("run").over(0.4).speed(1.1).from(character.phase()));
 ```
 
-`from` starts part of the way in, from 0 to 1. Starting a run at the walk's phase keeps the feet in step, and starting each person in a crowd at their own phase keeps them from marching. `again` starts a motion over that is already playing.
+`from` starts part of the way in, from 0 to 1. Starting a run at the walk's phase keeps the feet in step, and starting each person in a crowd at their own phase keeps them from marching. `again` starts a motion over that is already playing. `by_clock` is for a game that [starts in the middle](#start-in-the-middle).
 
 `character.bone("hand_r")` says where a bone is, in the character's own space, for something they hold.
 
@@ -789,7 +807,7 @@ A `RigidBody` falls through a model. Where a barrel or a coin has to land, put a
 
 Someone who stands perfectly still looks like a statue, and a captured clip of a second or two looks like a machine. So a `Character` that stands moves a little by itself. It shifts its weight from one leg to the other, breathes, and looks about with its eyes and then its head. Its hips and knees move, and its feet stay where they are.
 
-You write nothing for this. No two people do it together, and the same start gives the same movements, because they come from the entity, or from `.seed(number)`. One call makes it calmer or turns it off:
+You write nothing for this. No two people do it together, and the same step of the game gives the same movements, because they come from the entity, or from `.seed(number)`, and from the game's clock. One call makes it calmer or turns it off:
 
 ```rust
 character.set_idle_motion(0.4); // tired of waiting, but polite
@@ -992,7 +1010,7 @@ character.set_face("mouthSmileRight", 0.25, 0.5);
 
 The weight goes from 0 to 1. It stays until you set another, and 0 leaves the shape to the clip again. You can call it on every step: asking for the same thing changes nothing, and a new weight is followed softly, even half way to the last one. `character.face("jawOpen")` says where a shape is now.
 
-People blink without any code when their model has `eyeBlinkLeft` and `eyeBlinkRight`. They do it about fifteen times a minute, at irregular moments, and no two together. The moments come from the entity, so the same start gives the same blinks. `.seed(number)` fixes them for one character, and `character.set_blinking(false)` stops them, for someone who stares.
+People blink without any code when their model has `eyeBlinkLeft` and `eyeBlinkRight`. They do it about fifteen times a minute, at irregular moments, and no two together. The moments come from the entity and the game's clock, so the same start gives the same blinks. `.seed(number)` fixes them for one character, and `character.set_blinking(false)` stops them, for someone who stares.
 
 Some things a face never does, whoever asks for them. By default these keep a person's eyes believable. `eyeWideLeft` and `eyeWideRight` go to half at most, so white shows above the iris and not below it as well. They give way as the eyes look up, and there is nothing left of them once the mouth is open and round. Change the list in `BodyNames::caps`, or empty it for a cartoon:
 

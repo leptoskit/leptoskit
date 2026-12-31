@@ -22,6 +22,18 @@ use crate::probes::LightProbes;
 use crate::protocol::*;
 use crate::sanitize::*;
 
+/// The most time that passes in one [`World::advance`], in seconds.
+pub(crate) const LONGEST_ADVANCE: f64 = 0.25;
+
+/// `elapsed` as time that can go by, which is none for what is no time at all.
+pub(crate) fn passing(elapsed: f64) -> f64 {
+	if elapsed.is_finite() {
+		elapsed.max(0.0)
+	} else {
+		0.0
+	}
+}
+
 /// A part's material changes, resolved from every `SetMaterial` that covers
 /// it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -236,6 +248,11 @@ pub(crate) struct Instance {
 	offsets: BTreeMap<String, PartOffset>,
 	pending_play: Option<Play>,
 	animator: Animator,
+	/// Whether it was told to play something that no time has passed for.
+	has_begun: bool,
+	/// How long that has gone on by the end of the next advance, if it is not as
+	/// long as everything else.
+	plays_for: Option<f64>,
 	rest: Option<Pose>,
 	pub pose: Option<Pose>,
 	/// The places the host holds the parts in, over any clip.
@@ -285,6 +302,8 @@ impl Instance {
 			offsets: BTreeMap::new(),
 			pending_play: None,
 			animator: Animator::default(),
+			has_begun: false,
+			plays_for: None,
 			rest: None,
 			pose: None,
 			held: None,
@@ -617,6 +636,8 @@ impl Instance {
 		if let Some(index) = asset.clips.iter().position(|clip| clip.name == play.clip) {
 			let duration = asset.clips[index].duration;
 			self.animator.play(index, play, duration);
+			self.has_begun = true;
+			self.plays_for = None;
 		}
 	}
 
@@ -673,12 +694,14 @@ impl Instance {
 
 	/// Advances the animation and samples the pose. Returns the clips played
 	/// once that finished.
-	fn advance(&mut self, elapsed: f32) -> Vec<String> {
+	fn advance(&mut self, elapsed: f64) -> Vec<String> {
 		let (Some(asset), Some(rest), Some(pose)) = (&self.asset, &self.rest, &mut self.pose)
 		else {
 			return Vec::new();
 		};
-		let advance = self.animator.advance(asset, elapsed);
+		self.has_begun = false;
+		let newest = self.plays_for.take().unwrap_or(elapsed);
+		let advance = self.animator.advance(asset, elapsed, newest);
 
 		if self.animator.is_active() {
 			self.animator.sample(asset, rest, pose, &mut self.touched);
@@ -716,7 +739,7 @@ impl Instance {
 			.into_iter()
 			.map(|clip| asset.clips[clip].name.clone())
 			.collect();
-		self.apply_offsets(elapsed);
+		self.apply_offsets(elapsed as f32);
 
 		finished
 	}
@@ -1802,13 +1825,18 @@ impl World {
 
 	/// Moves time forward by `elapsed` seconds: advances every clip and
 	/// brings every transform up to date. What stands still costs nothing.
+	///
+	/// It is a quarter of a second at most, for a display that was asleep.
+	/// [`Self::catch_up`] knows no such limit.
 	pub fn advance(&mut self, elapsed: f32) {
-		let elapsed = if elapsed.is_finite() {
-			elapsed.clamp(0.0, 0.25)
-		} else {
-			0.0
-		};
+		self.catch_up(passing(elapsed.into()).min(LONGEST_ADVANCE));
+	}
 
+	/// Moves time forward by all of `elapsed` seconds, as [`Self::advance`] does
+	/// by a few: for a game whose own clock says how much has gone by since the
+	/// last picture.
+	pub fn catch_up(&mut self, elapsed: f64) {
+		let elapsed = passing(elapsed);
 		self.forget_turned();
 		let mut finished = Vec::new();
 		let mut stirring = std::mem::take(&mut self.stirring);
@@ -1825,7 +1853,7 @@ impl World {
 			let was_moving = node.is_moving();
 
 			if let Some(ease) = &mut node.ease {
-				let (transform, arrived) = ease.advance(elapsed);
+				let (transform, arrived) = ease.advance(elapsed as f32);
 				node.transform = transform;
 
 				if arrived {
@@ -1862,9 +1890,22 @@ impl World {
 		}
 
 		self.update_transforms();
-		self.time += f64::from(elapsed);
+		self.time += elapsed;
 		self.changed = false;
 		self.lingers = false;
+	}
+
+	/// Says that the clip `node` was just told to play has been going on for
+	/// `seconds` by the end of the next advance, however long that one is. It
+	/// began part of the way there, or long before the scene heard of it. Does
+	/// nothing to a clip that an advance has moved on already.
+	pub fn backdate(&mut self, node: NodeId, seconds: f64) {
+		let instance = self.nodes.get_mut(&node);
+		let instance = instance.and_then(|node| node.instance.as_mut());
+
+		if let Some(instance) = instance.filter(|instance| instance.has_begun) {
+			instance.plays_for = seconds.is_finite().then_some(seconds.max(0.0));
+		}
 	}
 
 	/// Recomputes the world matrices of the nodes and parts that are out of
@@ -2640,6 +2681,101 @@ mod tests {
 		world.advance(0.0);
 		assert_eq!(world.nodes[&node].transform, there);
 		assert!(!world.needs_frame());
+	}
+
+	#[test]
+	fn a_scene_catches_up_with_all_the_time_that_went_by() {
+		let node = NodeId(1);
+		let mut world = World::new();
+		world.apply([
+			Op::Spawn {
+				node,
+				asset: None,
+				parent: None,
+			},
+			Op::EaseTransform {
+				node,
+				transform: Transform::from_translation(4.0, 0.0, 0.0),
+				seconds: 4.0,
+				easing: Easing::Linear,
+			},
+		]);
+		let x = |world: &World| world.nodes[&node].transform.translation[0];
+		world.advance(2.0);
+		assert_eq!(x(&world), 0.25, "a display that was asleep skips the rest");
+		world.catch_up(2.0);
+		assert_eq!(x(&world), 2.25);
+
+		for nothing in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+			world.advance(nothing);
+			world.catch_up(nothing.into());
+			assert_eq!(x(&world), 2.25, "{nothing}");
+		}
+	}
+
+	#[test]
+	fn a_clip_can_have_begun_before_the_scene_heard_of_it() {
+		let node = NodeId(1);
+		let mut world = World::new();
+		world.apply([
+			Op::LoadAsset {
+				asset: AssetId(0),
+				path: "figure.glb".to_owned(),
+			},
+			Op::Spawn {
+				node,
+				asset: Some(AssetId(0)),
+				parent: None,
+			},
+		]);
+		world.asset_loaded(AssetId(0), Ok(nodding_figure()));
+		let nod = Play::new("nod");
+		let play = |play: &Play| Op::Play {
+			node,
+			play: play.clone(),
+		};
+		// The clip lifts the head by 6 metres a second, for half a second.
+		let assert_at = |world: &World, seconds: f32| {
+			let instance = world.nodes[&node].instance.as_ref().unwrap();
+			let at = instance.pose.as_ref().unwrap().translation[2].y / 6.0;
+			assert!((at - seconds).abs() < 1.0e-5, "{at} for {seconds}");
+		};
+
+		// Ten days of it, and it is as exact as at first.
+		world.apply([play(&nod)]);
+		world.backdate(node, 864_000.2);
+		world.advance(0.05);
+		assert_at(&world, 0.2);
+		world.advance(0.05);
+		assert_at(&world, 0.25);
+
+		// It plays already, so there is no other beginning to it.
+		world.backdate(node, 0.0);
+		world.backdate(NodeId(7), 0.0);
+		world.advance(0.05);
+		assert_at(&world, 0.3);
+
+		// A clip that fades in began half way to this picture. What it fades in
+		// over went on all the way: 0.4 s, and three quarters of that.
+		world.apply([play(&nod.clone().speed(0.0).fade(0.2))]);
+		world.backdate(node, 0.05);
+		world.advance(0.1);
+		assert_at(&world, 0.3);
+
+		// That is over with the picture it was for.
+		world.apply([play(&nod)]);
+		world.advance(0.1);
+		assert_at(&world, 0.1);
+
+		// What is no time is as if nobody had said anything.
+		world.apply([play(&nod)]);
+		world.backdate(node, f64::NAN);
+		world.advance(0.1);
+		assert_at(&world, 0.1);
+		world.apply([play(&nod)]);
+		world.backdate(node, -1.0);
+		world.advance(0.1);
+		assert_at(&world, 0.0);
 	}
 
 	#[test]

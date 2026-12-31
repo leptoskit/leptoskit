@@ -164,6 +164,11 @@ impl World {
 		self.tick += 1;
 	}
 
+	/// Counts on from `tick` completed ticks.
+	pub(crate) const fn start_at(&mut self, tick: u64) {
+		self.tick = tick;
+	}
+
 	/// Current ECS change-detection tick.
 	#[inline]
 	pub fn change_tick(&self) -> u32 {

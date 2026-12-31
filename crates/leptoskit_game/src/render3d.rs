@@ -62,8 +62,10 @@ impl Mesh3d {
 ///
 /// Replacing it crossfades to the new clip, over the new clip's
 /// [`fade`](leptoskit_3d::Play::fade); removing it fades back to the model's
-/// rest pose. Clips advance with [`Time::delta`](crate::Time::delta), so they
-/// slow and stop with [`Time::time_scale`](crate::Time::time_scale).
+/// rest pose. A clip goes by the game's clock from the fixed step in which it is
+/// set, also while nothing is drawn, so it slows and stops with
+/// [`Time::time_scale`](crate::Time::time_scale). To be somewhere else in it at
+/// that step, give it a [`phase`](leptoskit_3d::Play::phase).
 ///
 /// ```
 /// use leptoskit_game::Animation3d;
@@ -534,8 +536,8 @@ mod native_impl {
 	use crate::Error;
 	use crate::character::pose_characters;
 	use crate::ecs::GameApp;
-	use crate::ecs::Time;
 	use crate::hierarchy::propagate_transforms;
+	use crate::picture_clock::PictureClock;
 	use crate::raster;
 	use crate::scene;
 	use crate::scene_sync::SceneSync;
@@ -554,6 +556,7 @@ mod native_impl {
 		renderer: leptoskit_3d::Renderer,
 		canvas: leptoskit_canvas::Renderer,
 		sync: SceneSync,
+		clock: PictureClock,
 	}
 
 	impl GameRenderer3d {
@@ -572,6 +575,7 @@ mod native_impl {
 					leptoskit_canvas::wgpu::TextureFormat::Rgba8Unorm,
 				),
 				sync: SceneSync::default(),
+				clock: PictureClock::default(),
 			})
 		}
 
@@ -585,8 +589,10 @@ mod native_impl {
 		/// `hud` (if any) on top, as straight RGBA rows.
 		///
 		/// Entities keep their scene nodes from one call to the next. Animations
-		/// and the world's [`Water`](leptoskit_3d::water::Water), if it has one,
-		/// advance by [`Time::delta`](crate::Time::delta).
+		/// and the world's [`Water`](leptoskit_3d::water::Water), if it has one, are
+		/// where the game's clock has them: [`Time`](crate::Time), as
+		/// [`GameApp::update`](crate::GameApp::update) moves it on. They are the same
+		/// in another picture of the same moment, whatever was drawn before it.
 		pub fn render_frame(
 			&mut self,
 			world: &mut World,
@@ -605,8 +611,10 @@ mod native_impl {
 				&mut |list, width, height| paint_interface(canvas, list, width, height),
 			)?;
 			pose_characters(world, &self.sync, self.renderer.world_mut());
-			self.renderer
-				.advance(world.get::<Time>().map_or(0.0, |time| time.delta));
+			let passed = self
+				.clock
+				.go_on(world, &self.sync, self.renderer.world_mut());
+			self.renderer.catch_up(passed);
 			water::advance(world);
 
 			let drawn = match water::in_view(world, &self.renderer) {

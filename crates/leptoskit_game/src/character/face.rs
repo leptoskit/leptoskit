@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use glam::Vec2;
 use leptoskit_3d::Asset;
 
+use super::Step;
 use super::blend::Spring;
 use super::blend::settle;
 use super::chance::Rhythm;
@@ -299,11 +300,13 @@ impl Lids {
 pub(super) struct Face {
 	/// The shapes the game holds.
 	set: Vec<Set>,
-	/// Seconds of its life so far.
-	age: f64,
-	/// The age it stopped blinking at.
+	/// Whether it does not blink.
+	stares: bool,
+	/// When it stopped blinking, by the game's clock.
 	stares_from: Option<f64>,
-	/// The age it last blinked at for a reason.
+	/// Whether there is a reason for it to blink in the next step.
+	has_to_blink: bool,
+	/// When it began to blink for a reason, until that blink is over.
 	blinked_at: Option<f64>,
 	/// What it says.
 	pub voice: Voice,
@@ -337,33 +340,27 @@ impl Face {
 	}
 
 	/// Lets the eyes blink, or stay as they are once a blink is over.
-	pub fn blink(&mut self, blinks: bool) {
-		self.stares_from = (!blinks).then(|| self.stares_from.unwrap_or(self.age));
+	pub const fn blink(&mut self, blinks: bool) {
+		self.stares = !blinks;
 	}
 
 	/// Blinks now, beside the blinks that come by themselves.
-	pub fn blink_now(&mut self) {
-		let is_over = |at| self.age - at > BLINKS.takes;
-
-		if self.stares_from.is_none() && self.blinked_at.is_none_or(is_over) {
-			self.blinked_at = Some(self.age);
-		}
+	pub const fn blink_now(&mut self) {
+		self.has_to_blink |= !self.stares;
 	}
 
-	/// Moves on by `step` seconds and puts everything on top of `weights`, the
-	/// face the motion gives. The moments of the blinks are drawn from `seed`,
-	/// `lids` are what shuts the eyes, and `mouth` what a voice moves.
+	/// Moves on by a `step` and puts everything on top of `weights`, the face the
+	/// motion gives. The moments of the blinks are drawn from `seed`, `lids` are
+	/// what shuts the eyes, and `mouth` what a voice moves.
 	pub fn step(
 		&mut self,
-		step: f32,
+		step: Step,
 		seed: u64,
 		(lids, mouth, caps): (&[Lids], &Lips, &[Cap]),
 		weights: &mut [f32],
 	) {
-		self.age += f64::from(step);
-
 		for set in &mut self.set {
-			set.weight.follow(set.goal, set.pull, step);
+			set.weight.follow(set.goal, set.pull, step.seconds);
 
 			if (set.weight.at - set.goal).abs() < ARRIVED.0 && set.weight.speed.abs() < ARRIVED.1 {
 				set.weight = Spring::still(set.goal);
@@ -375,8 +372,8 @@ impl Face {
 
 		self.set
 			.retain(|set| set.goal != 0.0 || set.weight.at != 0.0);
-		self.voice.step(step, mouth, weights);
-		let shut = self.blinks(seed);
+		self.voice.step(step.seconds, mouth, weights);
+		let shut = self.blinks(step, seed);
 
 		for lids in lids {
 			lids.shut(shut, weights);
@@ -387,15 +384,29 @@ impl Face {
 		}
 	}
 
-	/// How far a blink has the eyes shut, from 0 to 1.
-	fn blinks(&self, seed: u64) -> f32 {
-		let (_, passed) = BLINKS.at(seed, self.age);
-		let start = self.age - passed;
+	/// How far a blink has the eyes shut after `step`, from 0 to 1.
+	fn blinks(&mut self, step: Step, seed: u64) -> f32 {
+		let Step { now, .. } = step;
+		let before = now - f64::from(step.seconds);
+		// A game may set its clock back.
+		self.stares_from = self
+			.stares
+			.then(|| self.stares_from.map_or(before, |from| from.min(before)));
+		self.blinked_at = self
+			.blinked_at
+			.filter(|at| (0.0..=BLINKS.takes).contains(&(before - at)));
+
+		if std::mem::take(&mut self.has_to_blink) {
+			self.blinked_at.get_or_insert(before);
+		}
+
+		let (_, passed) = BLINKS.at(seed, now);
+		let start = now - passed;
 		let is_kept = self.stares_from.is_some_and(|from| start >= from);
 		let by_itself = if is_kept { 0.0 } else { blink(passed) };
 
 		self.blinked_at
-			.map_or(by_itself, |at| by_itself.max(blink(self.age - at)))
+			.map_or(by_itself, |at| by_itself.max(blink(now - at)))
 	}
 }
 
@@ -424,6 +435,14 @@ mod tests {
 		looks: [None; 2],
 	};
 
+	/// The step after which the game's clock shows `count` of them.
+	fn step(count: u32) -> Step {
+		Step {
+			seconds: STEP,
+			now: f64::from(count) * f64::from(STEP),
+		}
+	}
+
 	/// How far the only shape is at every step of `seconds`, over a clip that
 	/// has it at `clip`.
 	fn run(face: &mut Face, clip: f32, seconds: f32) -> Vec<f32> {
@@ -432,10 +451,22 @@ mod tests {
 		(0..steps)
 			.map(|_| {
 				let mut weights = [clip];
-				face.step(STEP, 0, (&[], &Lips::default(), &[]), &mut weights);
+				face.step(step(0), 0, (&[], &Lips::default(), &[]), &mut weights);
 				weights[0]
 			})
 			.collect()
+	}
+
+	/// How far the eyes are shut after the step that is so many.
+	fn shut(face: &mut Face, count: u32, seed: u64) -> f32 {
+		let mut weights = [0.0];
+		face.step(
+			step(count),
+			seed,
+			(&[EYE], &Lips::default(), &[]),
+			&mut weights,
+		);
+		weights[0]
 	}
 
 	/// The seconds at which someone starts to blink in ten minutes.
@@ -444,13 +475,11 @@ mod tests {
 		let mut was_open = true;
 		let mut starts = Vec::new();
 
-		for step in 0..36_000 {
-			let mut weights = [0.0];
-			face.step(STEP, seed, (&[EYE], &Lips::default(), &[]), &mut weights);
-			let open = weights[0] == 0.0;
+		for count in 1..=36_000 {
+			let open = shut(&mut face, count, seed) == 0.0;
 
 			if was_open && !open {
-				starts.push(step as f32 * STEP);
+				starts.push((count - 1) as f32 * STEP);
 			}
 
 			was_open = open;
@@ -635,18 +664,16 @@ mod tests {
 	fn a_blink_shuts_the_eyes_and_leaves_them_as_they_were() {
 		let mut face = Face::default();
 		face.set(0, 0.3, 0.0);
-		let mut shut = 0;
+		let mut closed = 0;
 		let mut most: f32 = 0.0;
 		let mut faster: f32 = 0.0;
 		let mut last = 0.3;
 
-		for _ in 0..240 {
-			let mut weights = [0.0];
-			face.step(STEP, 3, (&[EYE], &Lips::default(), &[]), &mut weights);
-			let weight = weights[0];
+		for count in 1..=240 {
+			let weight = shut(&mut face, count, 3);
 
-			if face.age > 0.2 {
-				shut += usize::from(weight == 1.0);
+			if count > 12 {
+				closed += usize::from(weight == 1.0);
 				most = most.max(weight);
 				faster = faster.max((weight - last).abs());
 				assert!(weight >= 0.299, "{weight}");
@@ -655,7 +682,7 @@ mod tests {
 			last = weight;
 		}
 
-		assert!(shut >= 2, "the eyes are shut for {shut} steps");
+		assert!(closed >= 2, "the eyes are shut for {closed} steps");
 		assert!(most <= 1.0 && faster < 0.4, "{most} {faster}");
 	}
 
@@ -665,12 +692,11 @@ mod tests {
 		let mut last = 0.0;
 
 		// Ten minutes, with blinks at the very end of their stretch.
-		for _ in 0..36_000 {
-			let mut weights = [0.0];
-			face.step(STEP, 7, (&[EYE], &Lips::default(), &[]), &mut weights);
-			let opened = last - weights[0];
-			assert!(opened < 0.2, "{opened} in a step, at {} s", face.age);
-			last = weights[0];
+		for count in 1..=36_000 {
+			let now = shut(&mut face, count, 7);
+			let opened = last - now;
+			assert!(opened < 0.2, "{opened} in a step, the {count}th");
+			last = now;
 		}
 	}
 
@@ -679,23 +705,76 @@ mod tests {
 		let seed = 11;
 		let start = blinks(seed)[0];
 		let mut face = Face::default();
-		let step = |face: &mut Face| {
-			let mut weights = [0.0];
-			face.step(STEP, seed, (&[EYE], &Lips::default(), &[]), &mut weights);
-			weights[0]
+		let mut count = 0;
+		let mut go_on = |face: &mut Face| {
+			count += 1;
+			shut(face, count, seed)
 		};
 
-		while face.age < f64::from(start + 0.08) {
-			step(&mut face);
+		for _ in 0..((start + 0.08) / STEP).ceil() as u32 {
+			go_on(&mut face);
 		}
 
 		face.blink(false);
-		assert!(step(&mut face) > 0.5, "the lids do not jump open");
+		assert!(go_on(&mut face) > 0.5, "the lids do not jump open");
 		face.blink(false);
-		let later: Vec<f32> = (0..1200).map(|_| step(&mut face)).collect();
+		let later: Vec<f32> = (0..1200).map(|_| go_on(&mut face)).collect();
 		assert!(later[20..].iter().all(|weight| *weight == 0.0));
 
 		face.blink(true);
-		assert!((0..600).any(|_| step(&mut face) > 0.5));
+		assert!((0..600).any(|_| go_on(&mut face) > 0.5));
+	}
+
+	#[test]
+	fn a_blink_for_a_reason_is_a_whole_one_and_needs_eyes_that_blink() {
+		let seed = 11;
+		// Long before the first that comes by itself.
+		assert!(blinks(seed)[0] > 0.7, "{:?}", &blinks(seed)[..1]);
+		let blink = |starts: &[u32]| {
+			let mut face = Face::default();
+			let shut = (1..=40).map(|count| {
+				if starts.contains(&count) {
+					face.blink_now();
+				}
+
+				shut(&mut face, count, seed)
+			});
+			shut.collect::<Vec<_>>()
+		};
+		let one = blink(&[5]);
+		assert_eq!(one[3], 0.0);
+		assert!(one[4] > 0.0 && one[9] == 1.0 && one[30] == 0.0, "{one:?}");
+		assert_eq!(blink(&[5, 8, 14]), one, "it blinks already");
+		assert!(blink(&[5, 26])[31] > 0.5, "and again once it has");
+
+		let mut face = Face::default();
+		face.blink(false);
+		face.blink_now();
+		assert!((1..=40).all(|count| shut(&mut face, count, seed) == 0.0));
+		face.blink(true);
+		assert_eq!(shut(&mut face, 41, seed), 0.0, "nor does it do so later");
+	}
+
+	#[test]
+	fn eyes_go_on_with_a_clock_that_was_set_back() {
+		let seed = 11;
+		let from = (blinks(seed)[0] / STEP) as u32 - 10;
+		let mut face = Face::default();
+		face.blink_now();
+		shut(&mut face, 36_000, seed);
+		let later = (from..from + 40).map(|count| shut(&mut face, count, seed));
+		let later: Vec<f32> = later.collect();
+		let mut other = Face::default();
+		let other = (from..from + 40).map(|count| shut(&mut other, count, seed));
+		assert_eq!(later, other.collect::<Vec<_>>());
+		assert!(later.contains(&1.0));
+		shut(&mut face, 0, seed);
+		face.blink_now();
+		assert!((1..12).any(|count| shut(&mut face, count, seed) == 1.0));
+
+		// Whoever stares does so before that too.
+		face.blink(false);
+		shut(&mut face, 36_000, seed);
+		assert!((from..from + 40).all(|count| shut(&mut face, count, seed) == 0.0));
 	}
 }

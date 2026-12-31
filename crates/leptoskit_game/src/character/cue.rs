@@ -21,6 +21,7 @@ pub struct Cue {
 	pub(super) speed: f32,
 	pub(super) fade: f32,
 	pub(super) phase: f32,
+	pub(super) by_clock: bool,
 	pub(super) again: bool,
 }
 
@@ -34,6 +35,7 @@ impl Cue {
 			speed: 1.0,
 			fade: FADE,
 			phase: 0.0,
+			by_clock: false,
 			again: false,
 		}
 	}
@@ -63,6 +65,27 @@ impl Cue {
 	#[must_use]
 	pub const fn from(mut self, phase: f32) -> Self {
 		self.phase = phase;
+		self
+	}
+
+	/// Goes by the game's clock instead of by when it was asked for. A loop that
+	/// stays in one place is then as far as it would be had it played ever since
+	/// the clock began, and [`Self::from`] says how far that was in.
+	///
+	/// So someone who stands about does the same at the same moment of a game,
+	/// also in one that [starts there](crate::GameApp::starting_at). A motion that
+	/// [plays once](super::Motion::once), or that goes somewhere, takes no notice
+	/// of it.
+	///
+	/// ```
+	/// use leptoskit_game::Cue;
+	///
+	/// let waits = Cue::new("stand").from(0.3).by_clock();
+	/// # let _ = waits;
+	/// ```
+	#[must_use]
+	pub const fn by_clock(mut self) -> Self {
+		self.by_clock = true;
 		self
 	}
 

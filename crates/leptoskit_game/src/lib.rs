@@ -47,6 +47,8 @@ mod overlay;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod parts;
 pub mod physics;
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
+mod picture_clock;
 mod pointer;
 mod project;
 mod propagate;

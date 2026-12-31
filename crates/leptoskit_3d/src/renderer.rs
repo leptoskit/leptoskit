@@ -66,7 +66,9 @@ use crate::sky::SceneSky;
 use crate::sky::SkyLight;
 use crate::sky::SkyUniform;
 use crate::upload::*;
+use crate::world::LONGEST_ADVANCE;
 use crate::world::World;
+use crate::world::passing;
 use kept::Kept;
 use meshes::has_style;
 
@@ -2173,19 +2175,24 @@ impl Renderer {
 		&self.last_profile
 	}
 
-	/// Moves the scene's time forward by `elapsed` seconds.
+	/// Moves the scene's time forward by `elapsed` seconds, and by a quarter of a
+	/// second at most, for a display that was asleep.
 	pub fn advance(&mut self, elapsed: f32) {
-		self.last_dt = if elapsed.is_finite() && elapsed >= 0.0 {
-			elapsed.min(0.25)
-		} else {
-			0.0
-		};
+		self.catch_up(passing(elapsed.into()).min(LONGEST_ADVANCE));
+	}
+
+	/// Moves the scene's time forward by all of `elapsed` seconds: for a game
+	/// whose own clock says how much has gone by since the last picture. See
+	/// [`World::catch_up`].
+	pub fn catch_up(&mut self, elapsed: f64) {
+		let elapsed = passing(elapsed);
+		self.last_dt = elapsed as f32;
 
 		if let Some(adapting) = &mut self.adapting {
 			adapting.advance(self.last_dt, self.world.has_changed());
 		}
 
-		self.world.advance(elapsed);
+		self.world.catch_up(elapsed);
 	}
 
 	/// Draws the scene into `target`, replacing what it held.

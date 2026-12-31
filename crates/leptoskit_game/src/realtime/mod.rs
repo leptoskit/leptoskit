@@ -31,10 +31,10 @@ pub(crate) use presenter::Presenter;
 use crate::Error;
 use crate::character::pose_characters;
 use crate::ecs::GameApp;
-use crate::ecs::Time;
 use crate::hierarchy::propagate_transforms;
 use crate::inbox::GameSender;
 use crate::interpolate::Interpolation;
+use crate::picture_clock::PictureClock;
 use crate::pointer::Pointer;
 use crate::raster;
 use crate::raster::DrawList;
@@ -53,6 +53,7 @@ type Clock = fn() -> Duration;
 pub(crate) struct Running {
 	app: GameApp,
 	sync: SceneSync,
+	pictures: PictureClock,
 	clock: Clock,
 	/// When the last frame was due. `None` before the first and after a pause,
 	/// so the time away is not simulated.
@@ -72,6 +73,7 @@ impl Running {
 		Self {
 			app,
 			sync: SceneSync::default(),
+			pictures: PictureClock::default(),
 			clock,
 			last: None,
 		}
@@ -119,7 +121,10 @@ impl Running {
 		self.sync
 			.sync(world, presenter.scene_mut(), &mut paint_panel)?;
 		pose_characters(world, &self.sync, presenter.scene_mut());
-		presenter.advance(world.get::<Time>().map_or(0.0, |time| time.delta));
+		let passed = self
+			.pictures
+			.go_on(world, &self.sync, presenter.scene_mut());
+		presenter.catch_up(passed);
 		water::advance(world);
 		presenter.set_resolution(
 			world

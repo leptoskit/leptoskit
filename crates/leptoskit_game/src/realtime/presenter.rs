@@ -130,8 +130,8 @@ impl Presenter {
 	}
 
 	/// Moves the scene's animations on.
-	pub(crate) fn advance(&mut self, seconds: f32) {
-		self.renderer.advance(seconds);
+	pub(crate) fn catch_up(&mut self, seconds: f64) {
+		self.renderer.catch_up(seconds);
 	}
 
 	/// How long the GPU spent on a recent frame, where it says, and how many

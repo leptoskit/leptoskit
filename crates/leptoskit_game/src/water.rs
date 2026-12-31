@@ -7,14 +7,33 @@ use leptoskit_3d::Renderer;
 use leptoskit_3d::water::Water;
 
 use crate::ecs::Time;
+use crate::picture_clock::Follower;
 use crate::world::World;
 
-/// Moves the world's water on by the frame's share of the game's clock.
+/// How much of the game's clock the world's water has gone by. A resource beside
+/// it.
+#[derive(Clone, Copy, Debug, Default)]
+struct WaterClock(Follower);
+
+/// Moves the world's water on to where the game's clock has it. The clock began
+/// before the water was there, and the waves are where they would be had they
+/// come and gone ever since.
 pub(crate) fn advance(world: &mut World) {
-	let seconds = world.get::<Time>().map_or(0.0, |time| time.delta);
+	if world.get::<Water>().is_none() {
+		// The next one starts over.
+		world.remove_resource::<WaterClock>();
+
+		return;
+	}
+
+	let time = world.get::<Time>().copied().unwrap_or_default();
+	let WaterClock(follower) = world.get_or_insert_default();
+	let passed = follower.look(&time);
 
 	if let Some(water) = world.get_mut::<Water>() {
-		water.advance(seconds);
+		// It takes a second at a time at most.
+		(0..passed as u64).for_each(|_| water.advance(1.0));
+		water.advance(passed.fract() as f32);
 	}
 }
 

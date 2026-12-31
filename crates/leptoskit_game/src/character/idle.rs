@@ -1,10 +1,10 @@
 //! What a body does by itself while it stands: it shifts its weight from one
 //! leg to the other, breathes, and looks about.
 //!
-//! All of it is worked out from the character's seed and age, like its blinks,
-//! and goes on top of the pose the motion gives. It is no part of that pose, so
-//! a change of motion never picks it up. The hips move and the knees give way,
-//! but each foot stays exactly where the motion has it.
+//! All of it is worked out from the character's seed and the game's clock, like
+//! its blinks, and goes on top of the pose the motion gives. It is no part of
+//! that pose, so a change of motion never picks it up. The hips move and the
+//! knees give way, but each foot stays exactly where the motion has it.
 //!
 //! It leaves alone what the motion moves itself, and it is gone by the time
 //! someone walks.
@@ -15,6 +15,7 @@ use glam::Quat;
 use glam::Vec2;
 use glam::Vec3;
 
+use super::Step;
 use super::blend::Spring;
 use super::blend::rotation;
 use super::blend::settle;
@@ -161,8 +162,6 @@ impl Room {
 pub(super) struct Idle {
 	/// How much of it the game wants.
 	strength: f32,
-	/// Seconds of its life so far.
-	age: f64,
 	/// How much there is of each movement now, in the order of [`Room`].
 	shares: [Spring; 4],
 }
@@ -171,7 +170,6 @@ impl Default for Idle {
 	fn default() -> Self {
 		Self {
 			strength: 1.0,
-			age: 0.0,
 			shares: [Spring::default(); 4],
 		}
 	}
@@ -182,13 +180,13 @@ impl Idle {
 		self.strength = strength.clamp(0.0, STRONGEST);
 	}
 
-	/// Moves on by `step` seconds in which there is `room` for so much of it,
-	/// and puts it on top of `pose`.
-	pub fn step(&mut self, step: f32, seed: u64, room: Room, body: &Body, pose: &mut Pose) {
-		self.age += f64::from(step);
+	/// Moves on by a `step` in which there is `room` for so much of it, and puts
+	/// it on top of `pose`.
+	pub fn step(&mut self, step: Step, seed: u64, room: Room, body: &Body, pose: &mut Pose) {
+		let Step { seconds, now } = step;
 
 		for (share, room) in self.shares.iter_mut().zip(room.each()) {
-			share.follow(room * self.strength, PULL, step);
+			share.follow(room * self.strength, PULL, seconds);
 		}
 
 		let [weight, breath, head, eyes] = self.shares.map(|share| share.at);
@@ -202,13 +200,13 @@ impl Idle {
 			Some(legs) if weight >= GONE => {
 				let limbs = [0, 1].map(|side| Limb::read(body, &legs[side], pose));
 				let weight = weight * upright(&limbs);
-				let sway = sway(seed, self.age) * weight;
-				let weight = shift(seed, self.age) * weight;
+				let sway = sway(seed, now) * weight;
+				let weight = shift(seed, now) * weight;
 				frame.shift(body.leg_length, (legs, &limbs), pose, weight, sway)
 			}
 			_ => Vec3::ZERO,
 		};
-		let air = breathe(seed, self.age) * breath;
+		let air = breathe(seed, now) * breath;
 		let chest = -frame.ahead * (hips.dot(frame.ahead) * (1.0 + CHEST_BACK))
 			- Vec3::Y * hips.y
 			- frame.left * (air * CHEST_OPENS);
@@ -217,7 +215,7 @@ impl Idle {
 		frame.raise_shoulders(body, pose, air * SHOULDERS_RISE);
 
 		// The head stays level whatever the body under it does.
-		let (gaze, turned) = look(seed, self.age);
+		let (gaze, turned) = look(seed, now);
 		let turned = turned * head;
 		let neck = frame.towards(turned) - hips - chest;
 		turn_along(body, pose, &body.upper.neck, neck);
@@ -321,8 +319,8 @@ fn upright(limbs: &[Limb; 2]) -> f32 {
 
 /// Which leg the weight is on: 1 for all of it on the left one, and -1 on the
 /// right one.
-fn shift(seed: u64, age: f64) -> f32 {
-	let (count, passed) = SHIFTS.at(seed, age);
+fn shift(seed: u64, now: f64) -> f32 {
+	let (count, passed) = SHIFTS.at(seed, now);
 	let first = SHIFTS.chance(seed, 0, 1) < 0.5;
 	let side = |count: u64| {
 		let much = LEAST_SHIFT + (1.0 - LEAST_SHIFT) * SHIFTS.chance(seed, count, 2);
@@ -339,11 +337,11 @@ fn shift(seed: u64, age: f64) -> f32 {
 }
 
 /// Where the body sways to, to its left and ahead, in legs.
-fn sway(seed: u64, age: f64) -> Vec2 {
+fn sway(seed: u64, now: f64) -> Vec2 {
 	let wave = |way: usize| {
 		let [long, short] = [0, 1].map(|index| {
 			let start = SHIFTS.chance(seed, (way * 2 + index) as u64, 3);
-			let turns = (age / SWAY_WAVES[way][index]).fract() as f32;
+			let turns = (now / SWAY_WAVES[way][index]).fract() as f32;
 			((turns + start) * TAU).sin()
 		});
 		0.65 * long + 0.35 * short
@@ -353,12 +351,12 @@ fn sway(seed: u64, age: f64) -> Vec2 {
 }
 
 /// How much air is in the chest, from 0 to a little over 1.
-fn breathe(seed: u64, age: f64) -> f32 {
+fn breathe(seed: u64, now: f64) -> f32 {
 	let varies = |chance: f32, by: f32| 1.0 + (chance * 2.0 - 1.0) * by;
 	let pace = varies(BREATHS.chance(seed, 0, 1), BREATH_VARIES);
 	// Not everyone breathes in at the start.
-	let age = age * f64::from(pace) + f64::from(BREATHS.chance(seed, 0, 2)) * BREATHS.every;
-	let (count, passed) = BREATHS.at(seed, age);
+	let now = now * f64::from(pace) + f64::from(BREATHS.chance(seed, 0, 2)) * BREATHS.every;
+	let (count, passed) = BREATHS.at(seed, now);
 	let depth = varies(BREATHS.chance(seed, count, 3), DEPTH_VARIES);
 	let share = (passed / BREATHS.every) as f32;
 	let (full, empty) = BREATH_IN;
@@ -373,8 +371,8 @@ fn breathe(seed: u64, age: f64) -> f32 {
 
 /// Where someone looks, to their left and down, in radians, and how much of
 /// that their head has turned.
-fn look(seed: u64, age: f64) -> (Vec2, Vec2) {
-	let (count, passed) = LOOKS.at(seed, age);
+fn look(seed: u64, now: f64) -> (Vec2, Vec2) {
+	let (count, passed) = LOOKS.at(seed, now);
 	let spot = |count: u64| {
 		let [aside, down] = [1, 2].map(|of| LOOKS.chance(seed, count, of) * 2.0 - 1.0);
 		LOOK * Vec2::new(aside, down)
