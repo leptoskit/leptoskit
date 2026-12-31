@@ -1570,7 +1570,8 @@ esac"#;
 			.unwrap()
 			.strip_prefix("-s emulator-5592 shell screenrecord --time-limit 10 ")
 			.unwrap();
-		assert!(file.starts_with("/data/local/tmp/leptoskit-") && file.ends_with(".mp4"));
+		assert!(file.starts_with("/data/local/tmp/leptoskit-"));
+		assert_eq!(std::path::Path::new(file).extension().unwrap(), "mp4");
 
 		if failure != "capture" {
 			assert!(
