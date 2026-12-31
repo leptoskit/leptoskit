@@ -1,4 +1,5 @@
-//! Draws a place whose light was baked, and checks what its roof keeps off.
+//! Draws a place whose light was baked, and checks what its roof keeps off and
+//! what its ground sends up.
 //! Machines with no GPU adapter skip these tests.
 #![cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
 
@@ -21,42 +22,72 @@ const FIGURE: NodeId = NodeId(3);
 /// The light that the camera makes a white surface of in the open.
 const BRIGHT: f32 = 0.6;
 
-fn grey() -> ProceduralMaterial {
+type Color = [f32; 3];
+
+const GREY: Color = [0.8; 3];
+/// Dark enough to send nothing on.
+const BLACK: Color = [0.0; 3];
+const CLAY: Color = [0.6, 0.3, 0.15];
+
+fn matte([red, green, blue]: Color) -> ProceduralMaterial {
 	ProceduralMaterial::new()
-		.base_color([0.8, 0.8, 0.8, 1.0])
+		.base_color([red, green, blue, 1.0])
 		.roughness(1.0)
 }
 
-fn ground() -> Asset {
-	Asset::plane(12.0, 12.0, 1, grey())
+fn ground(color: Color) -> Asset {
+	Asset::plane(12.0, 12.0, 1, matte(color))
 }
 
 /// A roof of four metres by four, two metres above the ground.
-fn roof() -> Asset {
-	Asset::box_mesh([4.0, 0.2, 4.0], grey())
+fn roof(color: Color) -> Asset {
+	Asset::box_mesh([4.0, 0.2, 4.0], matte(color))
 }
 
 const ROOF: Vec3 = Vec3::new(0.0, 2.1, 0.0);
 
-/// What the ground and the roof do to the light.
+/// What the ground and the roof do to the light of the sky, without what they send
+/// on.
 fn probes() -> Arc<LightProbes> {
-	static PROBES: LazyLock<Arc<LightProbes>> = LazyLock::new(|| {
-		let (ground, roof) = (ground(), roof());
-		let standing = |asset, place| Standing {
-			asset,
-			place: Mat4::from_translation(place),
-			moving: &[],
-		};
-		let settings = ProbeSettings {
-			near: [Vec3::new(-1.6, 0.0, -1.6), Vec3::new(1.6, 2.4, 1.6)],
-			bricks: 120,
-			threads: NonZero::new(4),
-		};
-		let things = [standing(&ground, Vec3::ZERO), standing(&roof, ROOF)];
-		let file = LightProbes::bake(&things, &settings);
-		Arc::new(LightProbes::from_bytes(&file).unwrap())
-	});
+	static PROBES: LazyLock<Arc<LightProbes>> = LazyLock::new(|| bake(BLACK, BLACK));
 	Arc::clone(&PROBES)
+}
+
+/// The same with ground of clay, which sends light on.
+fn probes_over_clay() -> Arc<LightProbes> {
+	static PROBES: LazyLock<Arc<LightProbes>> = LazyLock::new(|| bake(CLAY, GREY));
+	Arc::clone(&PROBES)
+}
+
+fn bake(ground_color: Color, roof_color: Color) -> Arc<LightProbes> {
+	let (ground, roof) = (ground(ground_color), roof(roof_color));
+	let standing = |asset, place| Standing {
+		asset,
+		place: Mat4::from_translation(place),
+		moving: &[],
+	};
+	let settings = ProbeSettings {
+		near: [Vec3::new(-6.0, 0.0, -6.0), Vec3::new(6.0, 2.4, 6.0)],
+		bricks: 120,
+		threads: NonZero::new(4),
+		..ProbeSettings::default()
+	};
+	let things = [standing(&ground, Vec3::ZERO), standing(&roof, ROOF)];
+	let file = LightProbes::bake(&things, &settings);
+	Arc::new(LightProbes::from_bytes(&file).unwrap())
+}
+
+/// A little light from everywhere, and much from a sun that is `height` degrees up
+/// on the side of +X.
+fn sunny(height: f32) -> Sky {
+	let (sin, cos) = height.to_radians().sin_cos();
+	let sky = even_sky();
+	Sky {
+		toward_sun: [cos, sin, 0.0],
+		sun_illuminance: [sky.sky_illuminance; 3],
+		sky_illuminance: sky.sky_illuminance * 0.1,
+		..sky
+	}
 }
 
 /// The same light from everywhere, and none from the sun.
@@ -82,6 +113,10 @@ struct Place(Renderer);
 impl Place {
 	/// The ground and the roof under an even sky.
 	fn new(gpu: &Gpu) -> Self {
+		Self::with_ground(gpu, GREY)
+	}
+
+	fn with_ground(gpu: &Gpu, color: Color) -> Self {
 		let mut place = Self(Renderer::new(gpu));
 		place.apply([
 			Op::SetSky(Some(even_sky())),
@@ -94,8 +129,8 @@ impl Place {
 				camera_space: false,
 			}),
 		]);
-		place.add(NodeId(1), ground(), Vec3::ZERO);
-		place.add(NodeId(2), roof(), ROOF);
+		place.add(NodeId(1), ground(color), Vec3::ZERO);
+		place.add(NodeId(2), roof(GREY), ROOF);
 		place
 	}
 
@@ -152,9 +187,21 @@ impl Place {
 
 	/// The light in the middle of that picture.
 	fn light(&mut self, eye: Vec3, at: Vec3) -> f32 {
+		self.color(eye, at)[0]
+	}
+
+	/// Its red, green, and blue, with what `PbrNeutral` took off all three.
+	fn color(&mut self, eye: Vec3, at: Vec3) -> [f32; 3] {
 		let picture = self.picture(eye, at);
 		let middle = (SIZE / 2 * SIZE + SIZE / 2) as usize * 4;
-		linear(picture[middle])
+		let color: [f32; 3] = std::array::from_fn(|channel| linear(picture[middle + channel]));
+		let least = color.into_iter().fold(1.0, f32::min);
+		let before = if least < 0.04 {
+			(least / 6.25).sqrt()
+		} else {
+			least + 0.04
+		};
+		color.map(|channel| channel + before - least)
 	}
 }
 
@@ -168,7 +215,7 @@ fn a_roof_keeps_the_sky_from_what_is_under_it() {
 		(Vec3::new(0.0, 1.5, 0.3), Vec3::ZERO),
 		(Vec3::new(1.5, 1.5, 0.3), Vec3::new(1.5, 0.0, 0.0)),
 		(Vec3::new(5.0, 1.5, 0.3), Vec3::new(5.0, 0.0, 0.0)),
-		(Vec3::new(0.0, 4.0, 0.3), Vec3::new(0.0, 2.2, 0.0)),
+		ON_TOP,
 	];
 	let without = views.map(|(eye, at)| place.light(eye, at));
 	place.use_probes(Some(probes()));
@@ -234,4 +281,96 @@ fn somebody_who_walks_under_a_roof_gets_darker_without_steps() {
 	}
 
 	assert!(last < first * 0.75, "from {first} to {last}");
+}
+
+/// Where the camera looks up at the middle of the roof from below, down at ground
+/// in the open, and down at the roof.
+const UP: (Vec3, Vec3) = (Vec3::new(0.0, 0.5, 0.2), Vec3::new(0.0, 2.0, 0.0));
+const DOWN: (Vec3, Vec3) = (Vec3::new(5.0, 1.5, 0.3), Vec3::new(5.0, 0.0, 0.0));
+const ON_TOP: (Vec3, Vec3) = (Vec3::new(0.0, 4.0, 0.3), Vec3::new(0.0, 2.2, 0.0));
+
+/// The sun's height, and how bright the middle of the roof is from below, next to
+/// the ground in the open: red, green, and blue. Followed with 400 000 rays each,
+/// through up to 12 surfaces.
+const UNDER_ROOF: [(f32, [f32; 3]); 3] = [
+	(70.0, [0.393, 0.360, 0.344]),
+	(50.0, [0.495, 0.458, 0.440]),
+	(35.0, [0.656, 0.611, 0.591]),
+];
+
+#[test]
+fn sunlit_ground_lights_a_roof_from_below_in_its_own_colour() {
+	let Some(gpu) = gpu() else { return };
+	let mut place = Place::with_ground(gpu, CLAY);
+	place.use_probes(Some(probes_over_clay()));
+
+	for (height, right) in UNDER_ROOF {
+		place.apply([Op::SetSky(Some(sunny(height)))]);
+		let under = place.color(UP.0, UP.1);
+		let ground = place.color(DOWN.0, DOWN.1);
+		let [top, ..] = place.color(ON_TOP.0, ON_TOP.1);
+
+		for (channel, right) in right.into_iter().enumerate() {
+			// The roof's top is white, in the sun, and only 20 cm away. A little of its
+			// light gets through.
+			let more = under[channel] - right * ground[channel];
+			assert!(
+				(-0.02..0.08).contains(&(more / top)),
+				"{under:?} above {ground:?} and below {top} at {height} degrees"
+			);
+		}
+	}
+}
+
+/// While the sun moves on, the probes follow bit by bit, and get there.
+#[test]
+fn light_from_below_follows_the_sun() {
+	let Some(gpu) = gpu() else { return };
+	let mut place = Place::with_ground(gpu, CLAY);
+	place.use_probes(Some(probes_over_clay()));
+	place.apply([Op::SetSky(Some(sunny(40.0)))]);
+	let first = place.light(UP.0, UP.1);
+	let mut last = first;
+
+	for step in 1..=60 {
+		place.apply([Op::SetSky(Some(sunny(40.0 - step as f32 * 0.5)))]);
+		let light = place.light(UP.0, UP.1);
+		assert!((light - last).abs() < first * 0.08, "{last} to {light}");
+		last = light;
+	}
+
+	assert!(last < first * 0.6, "{first} to {last}");
+
+	for _ in 0..4 {
+		place.picture(UP.0, UP.1);
+	}
+
+	let followed = place.picture(UP.0, UP.1);
+	// A sudden change is there at once.
+	place.apply([Op::SetSky(Some(sunny(80.0)))]);
+	assert_ne!(place.picture(UP.0, UP.1), followed);
+	place.apply([Op::SetSky(Some(sunny(10.0)))]);
+	assert_eq!(place.picture(UP.0, UP.1), followed);
+}
+
+/// A scene can have a sun and no sky at all, as on a moon. The light from below
+/// is then millions of times brighter than the sky's, which half floats can't
+/// hold.
+#[test]
+fn ground_lights_a_roof_without_any_sky() {
+	let Some(gpu) = gpu() else { return };
+	let mut place = Place::with_ground(gpu, CLAY);
+	place.use_probes(Some(probes_over_clay()));
+	let [with, without] = [1.0, 0.0].map(|times| {
+		let sky = sunny(50.0);
+		place.apply([Op::SetSky(Some(Sky {
+			sky_illuminance: sky.sky_illuminance * times,
+			..sky
+		}))]);
+		[place.light(UP.0, UP.1), place.light(DOWN.0, DOWN.1)]
+	});
+	assert!(
+		without[0] > with[0] * 0.8 && without[1] > with[1] * 0.8,
+		"{without:?} without a sky, and {with:?} with it"
+	);
 }

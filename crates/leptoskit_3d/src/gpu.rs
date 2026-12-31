@@ -1112,7 +1112,7 @@ impl Shared {
 				texture_entry(3, S::VERTEX | S::FRAGMENT, unfiltered, D::D2),
 				texture_entry(4, S::FRAGMENT, unfiltered, D::D2),
 				texture_entry(5, S::FRAGMENT, filtered, D::D2),
-				texture_entry(6, S::FRAGMENT, T::Uint, D::D3),
+				texture_entry(6, S::FRAGMENT, filtered, D::D3),
 				texture_entry(7, S::FRAGMENT, filtered, D::D3),
 			],
 		});
@@ -1379,7 +1379,7 @@ impl Shared {
 						texture_entry(3, S::VERTEX | S::FRAGMENT, unfiltered, D::D2),
 						texture_entry(4, S::FRAGMENT, unfiltered, D::D2),
 						texture_entry(5, S::FRAGMENT, filtered, D::D2),
-						texture_entry(6, S::FRAGMENT, T::Uint, D::D3),
+						texture_entry(6, S::FRAGMENT, filtered, D::D3),
 						texture_entry(7, S::FRAGMENT, filtered, D::D3),
 					],
 				});

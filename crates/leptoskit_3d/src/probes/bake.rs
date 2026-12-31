@@ -29,8 +29,10 @@ use super::modes::principal;
 use super::obstacles::Obstacles;
 use super::obstacles::Spot;
 use super::patches::Patches;
+use super::patches::SUNS;
+use super::patches::Wanted;
 use super::samples::Sample;
-use super::sky_at;
+use super::sum_at;
 use super::work::Random;
 use super::work::Threads;
 
@@ -104,6 +106,8 @@ struct Level {
 pub(super) struct Bake<'a> {
 	scene: Obstacles<'a>,
 	patches: Patches,
+	/// Where the sun can stand.
+	suns: Vec<Vec3>,
 	/// Where people get to.
 	near: [Vec3; 2],
 	/// Where the grids start. Everything but the scene and its patches is
@@ -132,11 +136,18 @@ impl<'a> Bake<'a> {
 		let close = close.count().max(1) as f32;
 		let more = (SPOTS / close).min(10.0);
 		spots.extend(self::spots(&scene, more * each, 2, inside));
-		let patches = Patches::new(&scene, &spots, near, threads, 3);
+		let suns = suns(settings);
+		let wanted = Wanted {
+			near,
+			suns: &suns,
+			water: settings.water,
+		};
+		let patches = Patches::new(&scene, &spots, &wanted, threads, 3);
 
 		let mut bake = Self {
 			scene,
 			patches,
+			suns,
 			near,
 			origin: Vec3::ZERO,
 			samples: Vec::new(),
@@ -146,6 +157,19 @@ impl<'a> Bake<'a> {
 			threads,
 		};
 		bake.look_from_surfaces((FIRST / area).min(1.5), |_| true);
+
+		let left_out = spots.iter().filter(|spot| !bake.reaches(spot.place));
+		let left_out = left_out.count() as f32 / spots.len().max(1) as f32;
+
+		if left_out > 0.0 {
+			log::warn!(
+				target: leptoskit_log::target::GPU,
+				"light probes: {:.1}% of the surfaces get none, as they are more than {} m from the \
+				 middle of `ProbeSettings::near`",
+				left_out * 100.0,
+				WIDEST * 0.5,
+			);
+		}
 
 		// Where people get to, small things count too.
 		let each = FIRST / (area.max(SPOTS) * (close / SPOTS));
@@ -387,8 +411,9 @@ impl<'a> Bake<'a> {
 	/// How much more of the sky `sample` sees in each direction than the probes
 	/// say so far.
 	fn missed(&self, sample: &Sample) -> [f32; SKY] {
-		let layers = self.levels.iter().map(|level| &level.layer);
-		let by = sky_at(layers, sample.place, sample.place);
+		let layers = self.levels.iter();
+		let layers = layers.map(|Level { layer, .. }| (&layer.grid, &layer.sky));
+		let by = sum_at([1.0; SKY], layers, sample.place, sample.place);
 		let seen = sample.sky();
 		std::array::from_fn(|bin| seen[bin] - by[bin])
 	}
@@ -518,6 +543,30 @@ impl<'a> Bake<'a> {
 		beside
 	}
 
+	/// How much each probe of `grid` shows: on how many surfaces, and most where
+	/// people get to.
+	fn shows(&self, grid: &Grid) -> Vec<f32> {
+		const ELSEWHERE: f32 = 0.1;
+
+		let mut shows = vec![0.0; grid.count];
+
+		for sample in &self.samples {
+			let Some(brick) = grid.brick_at(sample.place) else {
+				continue;
+			};
+			let is_near = self.is_near(sample.place, sample.place);
+			let counts = sample.open * if is_near { 1.0 } else { ELSEWHERE };
+			let between = grid.between(brick, sample.place);
+
+			for (corner, part) in between.corners.into_iter().zip(between.parts) {
+				let probe = grid.probes[brick][usize::from(corner)];
+				shows[probe as usize] += part * counts;
+			}
+		}
+
+		shows
+	}
+
 	/// Puts everything in as few numbers as a file needs.
 	fn finish(self) -> Stored {
 		let flat: Vec<[f32; MODES * 4]> = self
@@ -530,7 +579,12 @@ impl<'a> Bake<'a> {
 				flat
 			})
 			.collect();
-		let parts = principal(&flat, &vec![1.0; flat.len()], PARTS, self.threads);
+		let counts: Vec<f32> = self
+			.levels
+			.iter()
+			.flat_map(|level| self.shows(&level.layer.grid))
+			.collect();
+		let parts = principal(&flat, &counts, PARTS, self.threads);
 		let stored: Vec<[i16; PARTS]> = self.threads.map(&flat, |_, bounced| {
 			std::array::from_fn(|part| (dot(&parts[part], bounced) / PART_STEP).round() as i16)
 		});
@@ -544,11 +598,28 @@ impl<'a> Bake<'a> {
 			origin: self.origin.as_ivec3(),
 			layers: layers.collect(),
 			basis: Basis {
-				modes: self.patches.modes.0,
+				modes: self.patches.modes.sent,
 				parts,
+				suns: self.suns,
 			},
 		}
 	}
+}
+
+/// The directions of the sun that `settings` asks for.
+fn suns(settings: &ProbeSettings) -> Vec<Vec3> {
+	let suns = settings.suns.iter().filter_map(|sun| sun.try_normalize());
+	let suns: Vec<Vec3> = suns.collect();
+
+	if suns.len() > SUNS {
+		log::warn!(
+			target: leptoskit_log::target::GPU,
+			"light probes: only the first {SUNS} of {} in `ProbeSettings::suns` count",
+			suns.len(),
+		);
+	}
+
+	suns.into_iter().take(SUNS).collect()
 }
 
 /// Points spread over the surfaces of `scene`, `each` of them for a square

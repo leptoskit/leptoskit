@@ -77,28 +77,28 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32
 	);
 
 	let strength = globals.light_color.w;
-	let share = sky_share_at(in.world_depth.xyz, surface.geo_n);
+	let probed = probed_at(in.world_depth.xyz, surface.geo_n);
 	let r = reflect(-v, n);
 	let mirrored = environment_brdf(reflectance.specular, reflectance.edge, roughness, n_dot_v);
-	let reflected = sky_radiance_at(share, r, roughness)
-		* mirrored
-		* reflection_past(surface, r, v, n_dot_v, roughness);
-	var scattered = vec3<f32>(0.0);
+	let past = reflection_past(surface, r, v, n_dot_v, roughness);
+	var around = Around();
 	if (!SKIN) {
-		scattered = reflectance.diffuse * irradiance(n) * sky_left_near(share, n, surface.ao);
+		around = scattered_around(probed, n, reflectance.diffuse, surface.ao);
 	}
-	let ambient = (scattered + reflected) * strength;
+	let reflected = mirrored_around(probed, r, roughness, mirrored, past);
+	around = Around(around.sky + reflected.sky, around.bounced + reflected.bounced);
+	let ambient = in_place(probed, around) * strength;
 	// Chosen last, not returned early: measured on an M4, an early return made
 	// a busy frame with shadow maps about 2% slower.
 	var color = direct + punctual + ambient + surface.emissive;
 	if (SKIN) {
-		color += light_from_skin(surface, reflectance.diffuse, fresnel, mirrored, sun, share);
+		color += light_from_skin(surface, reflectance.diffuse, fresnel, mirrored, sun, probed);
 	}
 	if (LAYERS && (material.flags.z & 65536u) != 0u) {
-		color = shade_extended_pbr(surface, reflectance, v, sun, share) + punctual;
+		color = shade_extended_pbr(surface, reflectance, v, sun, probed) + punctual;
 	}
 	if (THIN) {
-		color += light_through(surface, reflectance.through, sun, share);
+		color += light_through(surface, reflectance.through, sun, probed);
 	}
 	return color;
 }
@@ -106,13 +106,13 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32
 // The light of the sun and the sky that falls on the back of a thin surface and
 // leaves by the front. It is scattered on the way, so it looks the same from
 // everywhere. `punctual_light` adds that of the lamps.
-fn light_through(surface: Surface, color: vec3<f32>, sun: f32, share: vec4<f32>) -> vec3<f32> {
+fn light_through(surface: Surface, color: vec3<f32>, sun: f32, probed: Probed) -> vec3<f32> {
 	let n = -surface.n;
 	let l = globals.light_direction.xyz;
 	let direct = globals.light_color.rgb * globals.light_direction.w
 		* clamp(dot(n, l), 0.0, 1.0) * bump_light(n, -surface.geo_n, l) * sun / PI;
-	let left = sky_left_near(share, n, surface.ao);
-	return color * (direct + irradiance(n) * left * globals.light_color.w);
+	let indirect = in_place(probed, scattered_around(probed, n, vec3<f32>(1.0), surface.ao));
+	return color * (direct + indirect * globals.light_color.w);
 }
 
 // Evaluates extended glTF 2.0 PBR materials: IOR/specular, iridescence,
@@ -122,7 +122,7 @@ fn shade_extended_pbr(
 	reflectance: Reflectance,
 	v: vec3<f32>,
 	sun: f32,
-	share: vec4<f32>,
+	probed: Probed,
 ) -> vec3<f32> {
 	let base_rgb = surface.base.rgb;
 	let roughness = surface.roughness;
@@ -202,23 +202,24 @@ fn shade_extended_pbr(
 		env_spec_f0 = mix(specular_color, env_irid, irid_factor);
 	}
 	let mirrored = environment_brdf(env_spec_f0, reflectance.edge, roughness, n_dot_v);
-	let reflected = sky_radiance_at(share, r_vec, roughness)
-		* mirrored
-		* reflection_past(surface, r_vec, v, n_dot_v, roughness);
-	let light = irradiance(n);
-	let left = sky_left_near(share, n, ao);
-	var scattered = vec3<f32>(0.0);
+	let past = reflection_past(surface, r_vec, v, n_dot_v, roughness);
+	var around = Around();
 	if (!SKIN) {
-		scattered = diffuse_color * light * left;
+		around = scattered_around(probed, n, diffuse_color, ao);
 	}
-	var ambient = (scattered + reflected) * strength;
+	let reflected = mirrored_around(probed, r_vec, roughness, mirrored, past);
+	around = Around(around.sky + reflected.sky, around.bounced + reflected.bounced);
+	var ambient = in_place(probed, around) * strength;
 
 	// Transmission + Beer-Lambert volume attenuation.
 	if (transmission > 0.0) {
 		let refr = refract(-v, n, 1.0 / max(ior, 1.001));
 		let refr_dir = select(refr, -v, dot(refr, refr) < 1.0e-5);
 		let trans_roughness = clamp(roughness * clamp(ior * 0.65 - 0.35, 0.0, 1.0), 0.0, 1.0);
-		let env_trans = sky_radiance_at(share, refr_dir, trans_roughness) * strength;
+		let env_trans = in_place(
+			probed,
+			mirrored_around(probed, refr_dir, trans_roughness, vec3<f32>(1.0), 1.0),
+		) * strength;
 		let thickness = material.transmission_vol.y;
 		let inv_dist = material.transmission_vol.z;
 		var atten = vec3<f32>(1.0);
@@ -232,7 +233,7 @@ fn shade_extended_pbr(
 
 	var result = direct + ambient;
 	if (SKIN) {
-		result += light_from_skin(surface, reflectance.diffuse, fresnel, mirrored, sun, share);
+		result += light_from_skin(surface, reflectance.diffuse, fresnel, mirrored, sun, probed);
 	}
 
 	// Sheen micro-fiber grazing lobe (KHR_materials_sheen).
@@ -242,7 +243,12 @@ fn shade_extended_pbr(
 		let sr = clamp(material.sheen.w, 0.07, 1.0);
 		let sheen_direct = sheen_rgb * distribution_charlie(n_dot_h, sr) * visibility_charlie(n_dot_v, n_dot_l)
 			* bump_rad;
-		let sheen_env = sheen_rgb * light * strength * left * (0.25 + 0.75 * pow(1.0 - n_dot_v, 3.0));
+		let sheen_view = 0.25 + 0.75 * pow(1.0 - n_dot_v, 3.0);
+		let sheen_around = Around(
+			sheen_rgb * irradiance(n) * strength * sky_past(probed, n, ao),
+			sheen_rgb * strength * bounced_past(probed, n, ao),
+		);
+		let sheen_env = in_place(probed, sheen_around) * sheen_view;
 		let sheen_scale = clamp(1.0 - 0.5 * sheen_peak * (1.0 - n_dot_v), 0.15, 1.0);
 		result = result * sheen_scale + sheen_direct + sheen_env;
 	}
@@ -260,9 +266,10 @@ fn shade_extended_pbr(
 		let cc_direct = distribution(cc_ndh, cc_a) * visibility(cc_ndv, cc_ndl, cc_a)
 			* cc_f * cc * light_rad * cc_ndl;
 		let cc_r_vec = reflect(-v, geo_n);
-		let cc_env = sky_radiance_at(share, cc_r_vec, cc_r)
-			* environment_brdf(vec3<f32>(0.04), 1.0, cc_r, cc_ndv)
-			* reflection_past(surface, cc_r_vec, v, cc_ndv, cc_r) * cc * strength;
+		let cc_past = reflection_past(surface, cc_r_vec, v, cc_ndv, cc_r);
+		let cc_mirrored = environment_brdf(vec3<f32>(0.04), 1.0, cc_r, cc_ndv);
+		let cc_around = mirrored_around(probed, cc_r_vec, cc_r, cc_mirrored, cc_past);
+		let cc_env = in_place(probed, cc_around) * cc * strength;
 		result = result * (1.0 - cc * cc_f_env) + cc_direct + cc_env;
 	}
 

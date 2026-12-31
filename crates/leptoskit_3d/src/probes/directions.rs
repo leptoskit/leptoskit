@@ -41,6 +41,53 @@ pub(super) fn light(bin: usize, u: f32, v: f32) -> Vec3 {
 	toward(1.0 - down, turn)
 }
 
+/// The bins of light around `direction`, and how much of its light each stands
+/// for. They add up to 1, so that a sun which moves lights things evenly.
+pub(super) fn lights_around(direction: Vec3) -> [(usize, f32); 4] {
+	let down = (1.0 - direction.y) * LIGHT_BANDS as f32 - 0.5;
+	let down = down.clamp(0.0, (LIGHT_BANDS - 1) as f32);
+	let turn = direction.z.atan2(direction.x) / TAU * LIGHT_SECTORS as f32 - 0.5;
+	let (band, sector) = (down.floor(), turn.floor());
+	let (lower, further) = (down - band, turn - sector);
+	let parts = [
+		(0, 0, (1.0 - lower) * (1.0 - further)),
+		(0, 1, (1.0 - lower) * further),
+		(1, 0, lower * (1.0 - further)),
+		(1, 1, lower * further),
+	];
+	parts.map(|(below, beside, part)| {
+		let band = (band as usize + below).min(LIGHT_BANDS - 1);
+		let sector = (sector as i32 + beside).rem_euclid(LIGHT_SECTORS as i32);
+		(band * LIGHT_SECTORS + sector as usize, part)
+	})
+}
+
+/// How a sun in the direction `toward` is shared between the ones in `suns`, which
+/// follow each other on its way, and how much of it is none of theirs because it
+/// is too far off.
+pub(super) fn suns_around(toward: Vec3, suns: &[Vec3]) -> ([(usize, f32); 2], f32) {
+	/// How far off it still is one of theirs, and how far off it no longer is at
+	/// all, in radians.
+	const CLOSE: f32 = 0.1;
+	const FAR: f32 = 0.2;
+
+	let ways = suns.iter().enumerate().map(|(index, sun)| {
+		let next = (index + 1).min(suns.len() - 1);
+		let way = suns[next] - sun;
+		let along = (toward - sun).dot(way) / way.length_squared().max(1.0e-9);
+		let along = along.clamp(0.0, 1.0);
+		let off = (sun + way * along).angle_between(toward);
+		(off, [(index, 1.0 - along), (next, along)])
+	});
+	let nearest = ways.min_by(|(one, _), (other, _)| one.total_cmp(other));
+	let (off, shares) = nearest.unwrap_or((FAR, [(0, 0.0); 2]));
+	let theirs = 1.0 - ((off - CLOSE) / (FAR - CLOSE)).clamp(0.0, 1.0);
+	(
+		shares.map(|(sun, share)| (sun, share * theirs)),
+		1.0 - theirs,
+	)
+}
+
 /// The mean of `of` over a bin whose directions `within` gives.
 pub(super) fn mean<T>(within: impl Fn(f32, f32) -> Vec3, of: impl Fn(Vec3) -> T) -> T
 where
@@ -78,23 +125,26 @@ pub(super) fn weights(normal: Vec3) -> [f32; LOOKS] {
 	each.map(|value| value / sum)
 }
 
-/// What light from `direction` adds to a probe's four numbers, whose dot product
-/// with `(1, normal)` is what a surface gets of it.
+/// What light from `direction` adds to a probe's four numbers. Their dot product
+/// with `(1, normal)`, next to the open sky's, is how much a surface has left of
+/// the open sky's light.
 ///
-/// A surface gets most from in front of it and nothing from behind, which such
-/// a sum can only come near to. This is the one that is nearest for all ways a
-/// surface can face, where a way counts `(1 + normal.y)²`: the sky lights the
-/// ground and walls, and little that faces down. With each way alike, the ground
-/// under a roof would get a third too much from the low sky around it.
+/// A surface gets most from in front of it and nothing from behind, which a sum
+/// of four can only come near to. All of this light comes from above, so none of
+/// it reaches a surface that faces straight down, and what the others get of it is
+/// close to `1 + normal.y` times such a sum. These are the nearest four for all
+/// ways a surface can face. The open sky's have the same factor, so it is not in
+/// what a probe says. A sum that comes near to the light itself, without the
+/// factor, is off by twice as much, and by half on what faces down.
 pub(super) fn light_from(direction: Vec3) -> Vec4 {
 	let y = direction.y;
-	let around = 0.5 + y * 5.0 / 16.0;
+	let level = 40.0 + 15.0 * y;
 	Vec4::new(
-		(5.0 - 3.0 * y * y) / 16.0,
-		direction.x * around,
-		(15.0 * y * y + 16.0 * y - 5.0) / 32.0,
-		direction.z * around,
-	)
+		33.0 - (8.0 + 15.0 * y) * y,
+		direction.x * level,
+		(40.0 + 30.0 * y) * y - 30.0,
+		direction.z * level,
+	) / 96.0
 }
 
 #[cfg(test)]
@@ -123,8 +173,9 @@ mod tests {
 		}
 	}
 
-	/// What the four numbers say of the light in bins that `from` picks, next to
-	/// what a surface gets of it that turns to each of them.
+	/// What the four numbers say that a surface gets of the light in bins that
+	/// `from` picks, next to what it gets if it turns to each of them. Open ground
+	/// gets 1 from all.
 	fn found_and_right(from: impl Fn(Vec3) -> bool, normal: Vec3) -> (f32, f32) {
 		let lights = || (0..LIGHTS).map(|bin| light(bin, 0.5, 0.5));
 		let found = |of: &dyn Fn(Vec3) -> bool| {
@@ -137,7 +188,8 @@ mod tests {
 		};
 		let all = |_: Vec3| true;
 		let share = (found(&from) / found(&all)).clamp(0.0, 1.0);
-		(share, right(&from) / right(&all))
+		let open: f32 = lights().map(|light| light.y).sum();
+		(share * right(&all) / open, right(&from) / open)
 	}
 
 	#[test]
@@ -152,8 +204,61 @@ mod tests {
 			found_and_right(beside, Vec3::X),
 			found_and_right(beside, Vec3::NEG_X),
 			found_and_right(beside, Vec3::Z),
+			found_and_right(low, Vec3::new(0.7, -0.7, 0.0)),
+			found_and_right(beside, Vec3::new(0.7, -0.7, 0.0)),
+			found_and_right(beside, Vec3::new(-0.7, 0.7, 0.0)),
 		] {
-			assert!((found - right).abs() < 0.06, "{found}, not {right}");
+			assert!((found - right).abs() < 0.03, "{found}, not {right}");
+		}
+	}
+
+	/// A sun on its way is between two of the places it passes. One far off is
+	/// none of them, and in between it is some of both, without a step.
+	#[test]
+	fn a_sun_is_shared_between_the_places_it_passes() {
+		let suns = [0.1, 0.3, 0.7].map(|height| toward(height, 0.1));
+
+		for (index, sun) in suns.iter().enumerate() {
+			let (shares, rest) = suns_around(*sun, &suns);
+			assert!(rest < 1.0e-6);
+			let here = shares.iter().filter(|(near, _)| *near == index);
+			assert!(here.map(|(_, share)| share).sum::<f32>() > 0.999);
+		}
+
+		let (shares, _) = suns_around((suns[0] + suns[1]).normalize(), &suns);
+		assert!(
+			shares.iter().all(|(_, share)| (share - 0.5).abs() < 0.01),
+			"{shares:?}"
+		);
+		assert_eq!(suns_around(Vec3::NEG_X, &suns).1, 1.0);
+		assert_eq!(suns_around(Vec3::X, &[]).1, 1.0);
+
+		let mut last = 0.0;
+
+		for step in 0..100 {
+			let (shares, rest) = suns_around(toward(0.1, 0.1 + step as f32 * 0.0005), &suns);
+			let all = shares.iter().map(|(_, share)| share).sum::<f32>() + rest;
+			assert!((all - 1.0).abs() < 1.0e-5);
+			assert!(rest >= last && rest - last < 0.05);
+			last = rest;
+		}
+
+		assert_eq!(last, 1.0);
+	}
+
+	/// A sun between two bins lights things from between them.
+	#[test]
+	fn a_sun_that_moves_is_shared_between_the_lights_around_it() {
+		for step in 0..100 {
+			let sun = toward(0.15 + step as f32 * 0.007, step as f32 * 0.037);
+			let around = lights_around(sun);
+			assert!((around.iter().map(|(_, part)| part).sum::<f32>() - 1.0).abs() < 1.0e-5);
+
+			let middle: Vec3 = around
+				.iter()
+				.map(|(bin, part)| light(*bin, 0.5, 0.5) * *part)
+				.sum();
+			assert!(middle.normalize().dot(sun) > 0.99, "{middle} for {sun}");
 		}
 	}
 }
