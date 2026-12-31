@@ -24,12 +24,14 @@ use clap::Subcommand;
 use clap::ValueEnum;
 use leptoskit_testing::control::Appearance;
 use leptoskit_testing::control::Browser;
+use leptoskit_testing::control::DEFAULT_RECORD_SECONDS;
 use leptoskit_testing::control::Direction;
 use leptoskit_testing::control::Document;
 use leptoskit_testing::control::DragEnd;
 use leptoskit_testing::control::Injector;
 use leptoskit_testing::control::Locator;
 use leptoskit_testing::control::MAX_PRESSES;
+use leptoskit_testing::control::MAX_RECORD_SECONDS;
 use leptoskit_testing::control::Orientation;
 use leptoskit_testing::control::Point;
 use leptoskit_testing::control::SCHEMA_VERSION;
@@ -324,6 +326,21 @@ pub enum DeviceCommand {
 		/// The same as PATH.
 		#[arg(long, short, alias = "output", value_name = "PATH")]
 		out: Option<PathBuf>,
+	},
+	/// Records the screen of a local Android device or iOS simulator.
+	Record {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// Save the recording here (.mp4 for Android, .mov for iOS).
+		#[arg(value_name = "PATH")]
+		path: PathBuf,
+		/// Length of the recording in seconds, from 1 to 180.
+		#[arg(
+			long,
+			default_value_t = DEFAULT_RECORD_SECONDS,
+			value_parser = clap::value_parser!(u64).range(1..=MAX_RECORD_SECONDS)
+		)]
+		seconds: u64,
 	},
 	/// Lists the apps on an Android device, iOS simulator, or Mac, with their ids.
 	Apps {
@@ -1090,26 +1107,25 @@ pub fn run(command: DeviceCommand) -> Result<()> {
 		command @ (DeviceCommand::Snapshot { json: false, .. } | DeviceCommand::Apps { .. }) => {
 			print_screen(&document(command)?)
 		}
-		DeviceCommand::Screenshot {
-			target,
-			label,
-			path: Some(out),
-			..
-		}
-		| DeviceCommand::Screenshot {
-			target,
-			label,
-			out: Some(out),
-			..
-		} => save_screenshot(target, label, &out),
 		command => {
+			let destination = match &command {
+				DeviceCommand::Record { path, .. }
+				| DeviceCommand::Screenshot {
+					path: Some(path), ..
+				}
+				| DeviceCommand::Screenshot {
+					out: Some(path), ..
+				} => Some(path.clone()),
+				_ => None,
+			};
+
 			let shows_screen = shows_screen(&command);
 			let built = document(command)?;
 
-			if shows_screen {
-				print_screen(&built)
-			} else {
-				execute(&built)
+			match destination {
+				Some(path) => save_capture(&built, &path),
+				None if shows_screen => print_screen(&built),
+				None => execute(&built),
 			}
 		}
 	}
@@ -1137,15 +1153,33 @@ fn shows_screen(command: &DeviceCommand) -> bool {
 	}
 }
 
-/// Runs `device screenshot --out`, copying the picture to `out`.
-fn save_screenshot(target: TargetArgs, label: String, out: &std::path::Path) -> Result<()> {
-	let built = document(DeviceCommand::Screenshot {
-		target,
-		label,
-		path: None,
-		out: None,
-	})?;
-	let outcome = leptoskit_testing::control::run_with_remotes(&built, &config::load_remotes()?);
+/// Keeps the control artifact and prints just the requested destination.
+fn save_capture(built: &Document, out: &std::path::Path) -> Result<()> {
+	let recording = if matches!(built.steps.first(), Some(Step::DeviceRecord { .. })) {
+		built.validate()?;
+		let extension = if built.target.kind == TargetKind::Android {
+			"mp4"
+		} else {
+			"mov"
+		};
+
+		if !out
+			.extension()
+			.is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+		{
+			bail!("recording this device needs a .{extension} output path");
+		}
+
+		// Check the directory before recording. Publish only a complete copy,
+		// even if the output disk fills up.
+		Some(tempfile::NamedTempFile::new_in(
+			out.parent().context("missing output directory")?,
+		)?)
+	} else {
+		None
+	};
+
+	let outcome = leptoskit_testing::control::run_with_remotes(built, &config::load_remotes()?);
 
 	let Some(artifact) = outcome
 		.steps
@@ -1153,11 +1187,17 @@ fn save_screenshot(target: TargetArgs, label: String, out: &std::path::Path) -> 
 		.and_then(|step| step.artifact.as_ref())
 		.filter(|_| outcome.passed)
 	else {
-		eprintln!("{}", outcome.error.as_deref().unwrap_or("no screenshot"));
-		std::process::exit(1);
+		bail!("{}", outcome.error.as_deref().unwrap_or("no capture"));
 	};
 
-	std::fs::copy(artifact, out).with_context(|| format!("writing {}", out.display()))?;
+	if let Some(mut file) = recording {
+		std::io::copy(&mut std::fs::File::open(artifact)?, &mut file)?;
+		file.persist(out)
+			.with_context(|| format!("writing {}", out.display()))?;
+	} else {
+		std::fs::copy(artifact, out).with_context(|| format!("writing {}", out.display()))?;
+	}
+
 	println!("{}", out.display());
 
 	if let Some(place) = outcome.steps.first().and_then(StepOutcome::text) {
@@ -1245,6 +1285,7 @@ pub fn document(command: DeviceCommand) -> Result<Document> {
 fn target_args(command: &DeviceCommand) -> Option<&TargetArgs> {
 	match command {
 		DeviceCommand::Screenshot { target, .. }
+		| DeviceCommand::Record { target, .. }
 		| DeviceCommand::Tap { target, .. }
 		| DeviceCommand::DoubleTap { target, .. }
 		| DeviceCommand::Hold { target, .. }
@@ -1342,6 +1383,9 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			complete_document(read_json(&from)?, &target, inventory)
 				.with_context(|| format!("reading {from} as a control document"))
 		}
+		DeviceCommand::Record {
+			target, seconds, ..
+		} => one_step(&target, Step::DeviceRecord { seconds }, inventory),
 		DeviceCommand::Screenshot { target, label, .. } => {
 			let resolved = target.resolve_with(inventory)?;
 			let step = if resolved.application.is_none()
@@ -2036,28 +2080,38 @@ pub fn complete_document(
 		serde_json::Value::Object(fields) => fields,
 		steps => serde_json::Map::from_iter([("steps".to_owned(), steps)]),
 	};
+
 	let mut target = match document.remove("target") {
 		Some(serde_json::Value::Object(fields)) => fields,
 		Some(_) => bail!("`target` is an object, such as {{\"kind\": \"android\"}}"),
 		None => serde_json::Map::new(),
 	};
+
 	let is_named = |name: &str| target.contains_key(name);
 
-	if args.kind.is_some() || args.device.is_some() || args.url.is_some() {
+	let remote = if args.kind.is_some() || args.device.is_some() || args.url.is_some() {
 		let resolved = args.resolve_with(inventory)?;
 		target.insert("kind".to_owned(), serde_json::to_value(resolved.kind)?);
-		target.remove("remote");
-		if let Some(remote) = resolved.remote {
-			target.insert("remote".to_owned(), remote.into());
+		resolved.remote
+	} else {
+		if !is_named("kind") && is_named("url") {
+			target.insert("kind".to_owned(), "web".into());
+		} else if !is_named("kind") {
+			bail!(
+				"say what to run on: pass --device, or give the file a `target` with a `kind`; `{} \
+				 device list` shows every device",
+				crate::cli::invoked_name()
+			);
 		}
-	} else if !is_named("kind") && is_named("url") {
-		target.insert("kind".to_owned(), "web".into());
-	} else if !is_named("kind") {
-		bail!(
-			"say what to run on: pass --device, or give the file a `target` with a `kind`; `{} \
-			 device list` shows every device",
-			crate::cli::invoked_name()
-		);
+
+		args.remote.clone()
+	};
+
+	// Overriding only the kind still refers to the device on its original host.
+	if let Some(remote) = remote {
+		target.insert("remote".to_owned(), remote.into());
+	} else if args.local || args.device.is_some() || args.url.is_some() {
+		target.remove("remote");
 	}
 
 	let application = args.app.as_deref().map(Application::from_short);

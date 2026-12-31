@@ -46,6 +46,13 @@ fn only(target: &Target, kind: TargetKind, what: &str) -> Result<(), Error> {
 	}
 }
 
+/// The Xcode 27 Device Hub link for a particular simulator window.
+pub fn device_hub_url(udid: &str) -> String {
+	let mut url = reqwest::Url::parse("devices://device/open").expect("valid Device Hub URL");
+	url.query_pairs_mut().append_pair("id", udid);
+	url.into()
+}
+
 /// Boots the target simulator and waits for it to finish booting.
 pub fn boot(target: &Target, remote: Option<&Remote>, timeout: Duration) -> Result<(), Error> {
 	only(target, TargetKind::IosSimulator, "booting")?;
@@ -64,12 +71,16 @@ pub fn boot(target: &Target, remote: Option<&Remote>, timeout: Duration) -> Resu
 	tools::run_checked(remote, "simctl", &mut status, timeout)?;
 
 	if started && !target.headless {
-		let open = super::gestures::ToolPlan::Command {
+		let open = |args| super::gestures::ToolPlan::Command {
 			program: "open".to_owned(),
-			args: vec!["-a".to_owned(), "Simulator".to_owned()],
+			args,
 			detach: false,
 		};
-		run_plan(remote, &open, timeout)?;
+
+		// Xcode 27 moved simulator windows to Device Hub.
+		let simulator = open(vec!["-a".to_owned(), "Simulator".to_owned()]);
+		run_plan(remote, &simulator, timeout)
+			.or_else(|_| run_plan(remote, &open(vec![device_hub_url(id)]), timeout))?;
 	}
 
 	Ok(())
@@ -2039,6 +2050,14 @@ mod plan_tests {
 	use super::install_app;
 	use super::open_app;
 	use super::run_plan;
+
+	#[test]
+	fn device_hub_treats_the_entire_identifier_as_one_parameter() {
+		assert_eq!(
+			super::device_hub_url("TEST&id=other#fragment"),
+			"devices://device/open?id=TEST%26id%3Dother%23fragment"
+		);
+	}
 
 	fn target(kind: TargetKind, device: Option<&str>) -> Target {
 		Target {

@@ -30,7 +30,7 @@ leptoskit device boot Pixel_7 --headful
 
 ## One command at a time
 
-Every action command prints a JSON outcome and exits non-zero when its step failed, so they compose in scripts and shell loops:
+Action commands exit non-zero when a step fails. Most print a JSON outcome. When you give a screenshot or recording a destination, the command prints just that path on success.
 
 ```sh
 leptoskit device boot "278DD3BE-CDCE-4D60-B5CE-A998A979A078"   # a simulator UDID or AVD name
@@ -57,6 +57,19 @@ leptoskit device sanity --kind android --device emulator-5554 --app dev.example.
 `--device` looks the id up in the inventory to pick the target kind; `--url https://example.com` targets a website; `--app` names the app a UI session attaches to (an installed identity, a path with a separator, or `desktop` for the whole screen on Windows and Linux).
 
 Wherever a command takes an app, the name under its icon does too: `open Settings`, `--app Calendar`. So does a part of the app's id: `open "trail notes"` finds `dev.example.trail_notes`. A name that fits no app, or several, is an error that lists the choices.
+
+## Record a short clip
+
+To catch a flicker or check an animation, record the whole screen while you trigger the problem from another terminal. A headless device can stay in the background.
+
+```sh
+lk device record scroll.mp4 --device emulator-5554 --seconds 5
+lk device record transition.mov --device 278DD3BE-CDCE-4D60-B5CE-A998A979A078
+```
+
+Use an Android serial for an MP4 from a local phone or emulator. On a Mac, use an iOS simulator UDID for an H.264 MOV. Find the ID with `lk device list`. Recording works on local devices only and excludes physical iPhones and iPads. Choose 1 to 180 seconds. The default is 10.
+
+In a JSON document or the MCP `control` tool, add `{ "action": "device_record", "seconds": 5 }`. The next step waits until the clip finishes. The result gives the video path in the run's artifacts directory. The CLI also keeps this copy when you choose a destination.
 
 ## Reading the screen cheaply and acting by ref
 

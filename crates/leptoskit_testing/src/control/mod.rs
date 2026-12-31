@@ -28,6 +28,7 @@ mod keys;
 mod locator;
 mod mac;
 mod mouse;
+mod record;
 mod refs;
 pub mod remote;
 mod save_panel;
@@ -45,6 +46,7 @@ use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+pub use device::device_hub_url;
 pub use device::headless_emulator_args;
 pub use document::target_from_json;
 pub use drag::DragEnd;
@@ -83,6 +85,12 @@ pub const MAX_PRESSES: u32 = 200;
 
 /// Maximum duration accepted by [`Step::Wait`].
 pub const MAX_WAIT_MILLISECONDS: u64 = 60_000;
+
+/// Length of a device recording when no duration is given.
+pub const DEFAULT_RECORD_SECONDS: u64 = 10;
+
+/// Android's screen recorder limits a single clip to three minutes.
+pub const MAX_RECORD_SECONDS: u64 = 180;
 
 /// Device control failure.
 #[derive(Debug, thiserror::Error)]
@@ -591,6 +599,13 @@ pub enum Step {
 		#[serde(default = "default_label")]
 		label: String,
 	},
+	/// Record the whole screen of a local Android device (MP4) or iOS simulator (MOV).
+	DeviceRecord {
+		/// Recording duration in seconds, from 1 to 180.
+		#[serde(default = "default_record_seconds")]
+		#[cfg_attr(feature = "schema", schemars(range(min = 1, max = MAX_RECORD_SECONDS)))]
+		seconds: u64,
+	},
 	/// Tap absolute screenshot pixels with the platform input tool; Android
 	/// only.
 	DeviceTap {
@@ -744,6 +759,7 @@ impl Step {
 				| Self::Source
 				| Self::Screenshot { .. }
 				| Self::DeviceScreenshot { .. }
+				| Self::DeviceRecord { .. }
 				| Self::Logs { .. }
 				| Self::ListApps
 				| Self::ExpectVisible { .. }
@@ -754,8 +770,9 @@ impl Step {
 	}
 
 	/// Refuses what no device could do, before the first step runs.
-	fn check(&self) -> Result<(), Error> {
+	fn check(&self, target: &Target) -> Result<(), Error> {
 		match self {
+			Self::DeviceRecord { seconds } => record::validate(target, *seconds),
 			Self::PressKey {
 				times: Some(times), ..
 			} if !(1..=MAX_PRESSES).contains(times) => Err(Error::Configuration(format!(
@@ -865,6 +882,7 @@ impl Step {
 			Self::StartApp { .. } => "start_app",
 			Self::StopApp { .. } => "stop_app",
 			Self::DeviceScreenshot { .. } => "device_screenshot",
+			Self::DeviceRecord { .. } => "device_record",
 			Self::DeviceTap { .. } => "device_tap",
 			Self::DeviceSwipe { .. } => "device_swipe",
 			Self::DeviceKey { .. } => "device_key",
@@ -901,6 +919,10 @@ pub struct Document {
 
 fn default_label() -> String {
 	"screenshot".to_owned()
+}
+
+fn default_record_seconds() -> u64 {
+	DEFAULT_RECORD_SECONDS
 }
 
 fn default_schema_version() -> u8 {
@@ -987,7 +1009,7 @@ impl Document {
 			}
 		}
 
-		self.steps.iter().try_for_each(Step::check)
+		self.steps.iter().try_for_each(|step| step.check(target))
 	}
 }
 
@@ -1559,6 +1581,15 @@ impl ExecutionContext {
 					artifact: Some(path),
 				})
 			}
+			Step::DeviceRecord { seconds } => Ok(StepValue {
+				value: None,
+				artifact: Some(record::capture(
+					&self.target,
+					&self.artifacts,
+					index,
+					*seconds,
+				)?),
+			}),
 			Step::DeviceTap { x, y } => device::tap_point(
 				&self.target,
 				self.remote.as_ref(),

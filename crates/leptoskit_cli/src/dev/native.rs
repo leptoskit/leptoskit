@@ -485,10 +485,20 @@ impl Tools {
 			booting = true;
 		}
 
-		if booting && self.headful {
-			// The simulator runs headless without its window; showing it is a
-			// convenience, so a failure to open it is not an error.
-			let _ = Command::new(&self.open).args(["-a", "Simulator"]).status();
+		if booting
+			&& self.headful
+			&& !Command::new(&self.open)
+				.args(["-a", "Simulator"])
+				.output()
+				.context("could not open Simulator")?
+				.status
+				.success()
+		{
+			// Device Hub takes a separate link for each newly booted simulator.
+			for simulator in chosen.iter().filter(|simulator| !simulator.booted()) {
+				let url = leptoskit_testing::control::device_hub_url(&simulator.udid);
+				run_tool(Command::new(&self.open).arg(url))?;
+			}
 		}
 
 		Ok(chosen
@@ -1842,6 +1852,22 @@ esac"#,
 		assert!(calls(dir.path(), "open").is_empty());
 		tools.devices(Platform::Ios, &["NEW".to_owned()]).unwrap();
 		assert_eq!(calls(dir.path(), "open"), ["-a Simulator"]);
+		tools.open = fake(
+			dir.path(),
+			"open",
+			r#"[ "$1" = "devices://device/open?id=NEW" ]"#,
+		);
+		tools.devices(Platform::Ios, &["NEW".to_owned()]).unwrap();
+		assert_eq!(
+			calls(dir.path(), "open"),
+			[
+				"-a Simulator",
+				"-a Simulator",
+				"devices://device/open?id=NEW"
+			]
+		);
+		tools.open = fake(dir.path(), "open", "exit 1");
+		assert!(tools.devices(Platform::Ios, &["NEW".to_owned()]).is_err());
 		assert_eq!(
 			tools
 				.devices(Platform::Ios, &["iPhone 99".to_owned()])
