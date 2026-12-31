@@ -118,6 +118,12 @@ required-features = ["service"]
 name = "postgres"
 required-features = ["postgres"]
 
+# Sends one push to an Apple device through a real service, for
+# `setup/scripts/notifications_apple_check.sh`.
+[[example]]
+name = "send_apple_push"
+required-features = ["service"]
+
 [dependencies]
 # The client side: the operations' types, which the app compiles to call the
 # service, and the shared validation it runs before it calls. No server

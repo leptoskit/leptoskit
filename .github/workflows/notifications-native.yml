@@ -1,5 +1,6 @@
 name: notifications native
-# The nightly run exercises both Android notification configurations.
+# The notifications suites that need a browser, a Mac, or an Android emulator.
+# A pull request runs the ones its files touch, and the nightly run all of them.
 on:
   pull_request:
   schedule:
@@ -48,6 +49,74 @@ jobs:
         uses: monochange/actions/ci@2f87f22e513c4f1012ebeccf9f3e7f7121ed1336 # v0.13.0
         with:
           on-error: run-all
+
+  # The browser client and the receiver service worker, in a real Chrome.
+  browser:
+    name: notifications in Chrome
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-browser'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: notifications-browser
+
+      - name: install wasm-bindgen-cli
+        uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+        with:
+          tool: wasm-bindgen-cli@0.2.129
+
+      - name: test the browser client and the receiver in Chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMEDRIVER="${CHROMEWEBDRIVER}/chromedriver"
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON="$(bash setup/scripts/chrome_for_tests.sh)"
+          export WASM_BINDGEN_TEST_WEBDRIVER_JSON
+          cargo test --locked --target wasm32-unknown-unknown \
+            --package leptoskit_notifications --no-default-features --features browser --test browser
+
+  # The plugin's Swift host on a Mac. SwiftLint runs on Linux in `ci.yml`.
+  apple-swift:
+    name: notifications Swift host tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-apple-swift'] }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: notifications-apple-swift
+
+      - name: test the notifications plugin's Swift host
+        run: bash setup/scripts/notifications_apple_check.sh swift
 
   android-mobile:
     name: notifications on Android emulator (push off)
