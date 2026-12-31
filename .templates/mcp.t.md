@@ -29,6 +29,12 @@ Edit these blocks, then run `mdt update` (`devenv shell docs:update`).
 | `trace_inspect` | `lk debug replay <trace> --until <step>` | Replays up to before a tape step and prints the committed element tree at that moment |
 <!-- {/mcpTraceTools} -->
 
+<!-- {@mcpCrashTools} -->
+| Tool | CLI equivalent | What it does |
+| --- | --- | --- |
+| `crashes` | `lk crashes`, `lk crashes show <id>` | Reads the crashes the app's analytics service collected: where each was, its stack, its versions, and how many visits met it. Read-only |
+<!-- {/mcpCrashTools} -->
+
 <!-- {@mcpReviewTools} -->
 | Tool | CLI equivalent | What it does |
 | --- | --- | --- |

@@ -13,6 +13,7 @@ use crate::components::Tone;
 use crate::workings::Drawer;
 
 pub mod analytics;
+pub mod crashes;
 pub mod insight;
 pub mod library;
 pub mod live;
@@ -138,6 +139,7 @@ pub enum Section {
 	Retention,
 	Library,
 	People,
+	Crashes,
 	Notifications,
 	Audiences,
 	Users,
@@ -323,6 +325,10 @@ pub enum Page {
 	People(people::People),
 	/// One person.
 	Person(Box<people::Person>),
+	/// What went wrong, grouped by cause.
+	Crashes(crashes::Crashes),
+	/// One crash.
+	Crash(Box<crashes::Crash>),
 	/// A builder: trends, funnels or retention, new or saved.
 	Insight(Box<insight::Insight>),
 	/// Events as they arrive.
@@ -364,6 +370,8 @@ impl Page {
 			Self::Library(_) => "Library",
 			Self::People(_) => "People",
 			Self::Person(person) => &person.name,
+			Self::Crashes(_) => "Crashes",
+			Self::Crash(crash) => &crash.title,
 			Self::Insight(insight) => &insight.name,
 			Self::Live(_) => "Live",
 			Self::Web(_) => "Web analytics",
@@ -393,6 +401,7 @@ impl Page {
 			| Self::Projects(_)
 			| Self::Library(_)
 			| Self::People(_)
+			| Self::Crashes(_)
 			| Self::Dashboard(_)
 			| Self::Notice(_)
 			| Self::Notifications(_)
@@ -404,6 +413,7 @@ impl Page {
 			Self::Actors(actors) => std::slice::from_ref(&actors.drawer),
 			Self::Web(web) => &web.drawers,
 			Self::Person(person) => std::slice::from_ref(&person.drawer),
+			Self::Crash(crash) => std::slice::from_ref(&crash.drawer),
 			Self::Insight(insight) => std::slice::from_ref(&insight.drawer),
 			Self::Live(live) => std::slice::from_ref(&live.drawer),
 			Self::Operation(operation) => std::slice::from_ref(&operation.drawer),
@@ -421,6 +431,7 @@ impl Page {
 			Self::Projects(_) | Self::SignIn(_) => Section::Projects,
 			Self::Library(_) | Self::Dashboard(_) => Section::Library,
 			Self::People(_) | Self::Person(_) => Section::People,
+			Self::Crashes(_) | Self::Crash(_) => Section::Crashes,
 			Self::Insight(insight) => insight.kind.section(),
 			Self::Live(_) => Section::Live,
 			Self::Actors(actors) => actors.section.clone(),

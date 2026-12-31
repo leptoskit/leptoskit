@@ -35,6 +35,7 @@ pub mod codepush;
 pub mod compress;
 
 pub mod console;
+pub mod crashes;
 pub mod db;
 
 pub mod debug;

@@ -244,6 +244,16 @@ For offline `.lktrace` crash files recorded from native Wasm guests:
 
 <!-- {/mcpTraceTools} -->
 
+For crashes the app reported from people's browsers and its own server:
+
+<!-- {=mcpCrashTools} -->
+
+| Tool      | CLI equivalent                       | What it does                                                                                                                            |
+| --------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `crashes` | `lk crashes`, `lk crashes show <id>` | Reads the crashes the app's analytics service collected: where each was, its stack, its versions, and how many visits met it. Read-only |
+
+<!-- {/mcpCrashTools} -->
+
 ## Controlling any app on a device (`lk device`)
 
 <!-- {=deviceSnapshotLoop} -->

@@ -163,6 +163,18 @@ Start the CLI's built-in MCP server for coding agents:
 
 <!-- {/mcpTraceTools} -->
 
+### Crashes the app reported
+
+Needs `leptoskit dev` running in the project, or the analytics service's URL and token in the environment.
+
+<!-- {=mcpCrashTools} -->
+
+| Tool      | CLI equivalent                       | What it does                                                                                                                            |
+| --------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `crashes` | `lk crashes`, `lk crashes show <id>` | Reads the crashes the app's analytics service collected: where each was, its stack, its versions, and how many visits met it. Read-only |
+
+<!-- {/mcpCrashTools} -->
+
 ### Guided reviews (`lk review`)
 
 A guided review puts a person in the app you changed, before and after, while you lead. Run `lk review` in the project in the background (it keeps running), or `lk review --pr <number>` for a pull request, and give the person the link it prints. When they can't reach this computer, `--share` prints a link that opens anywhere. It needs `lk cloud login`, or a relay of your own in `LEPTOSKIT_RELAY` and `LEPTOSKIT_RELAY_TOKEN`. Whoever has that link can use the app, so give it only to the person who asked. On a pull request, or anywhere others can read, use the address without the key, which the command prints under it: people sign in to LeptosKit Cloud there, and it opens for you and whoever may deploy the project. `lk review --pr <number> --comment` puts that address on the pull request, with a code to scan. Do that for a pull request that changes what people see, when the person wants to follow along. Then:

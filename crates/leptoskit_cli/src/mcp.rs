@@ -36,6 +36,7 @@ pub(crate) mod app;
 pub(crate) mod cloud;
 pub(crate) mod cms;
 mod control;
+mod crashes;
 pub(crate) mod devtools;
 mod doctor;
 mod enable;
@@ -696,6 +697,7 @@ fn tools() -> Value {
 		tools.extend(devtools::tools());
 		tools.extend(review::tools());
 		tools.extend(trace::tools());
+		tools.extend(crashes::tools());
 		tools.extend(cloud::tools());
 		tools.extend(verify::tools());
 		tools.extend(cms::tools());
@@ -725,6 +727,10 @@ fn call_tool(params: Option<&Value>) -> Result<Answer, String> {
 
 	if trace::NAMES.contains(&name) {
 		return Ok(Answer::Ready(trace::call(name, &arguments)));
+	}
+
+	if crashes::NAMES.contains(&name) {
+		return Ok(Answer::Ready(crashes::call(&arguments)));
 	}
 
 	if cloud::NAMES.contains(&name) {
@@ -858,6 +864,7 @@ mod tests {
 				"trace_show",
 				"trace_replay",
 				"trace_inspect",
+				"crashes",
 				"cloud_estimate",
 				"cloud_deploy",
 				"cloud_status",

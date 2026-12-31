@@ -299,6 +299,12 @@ pub enum Command {
 		#[command(subcommand)]
 		command: Option<crate::debug::DebugCommand>,
 	},
+	/// Lists the crashes your app's analytics service collected, shows one,
+	/// and marks it fixed. Without a command, lists the open ones.
+	Crashes {
+		#[command(subcommand)]
+		command: Option<crate::crashes::CrashesCommand>,
+	},
 	/// Serves LeptosKit's device/devtools MCP server (`serve`, `http`) and
 	/// manages your app's MCP server, plugins, diagnostics, and client installs.
 	Mcp {
@@ -1568,6 +1574,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			command: DevtoolsCommand::Fetch { force },
 		} => crate::devtools::fetch::run(force),
 		Command::Debug { command } => crate::debug::run(command),
+		Command::Crashes { command } => crate::crashes::run(command),
 		Command::Mcp { command } => crate::mcp::run(command),
 		Command::Cli { command } => crate::app_cli::run(command),
 		Command::Rpc { command } => rpc::run(command),

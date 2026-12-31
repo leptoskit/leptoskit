@@ -231,7 +231,19 @@ When your client has `#[lazy]` code, Safari doesn't say which part a function is
 
 ### Read and manage crashes
 
-Your server reads them with the operations in `leptoskit_analytics::service::crashes`, which only the app can call:
+The admin has a **Crashes** page under Analytics. It lists the open crashes, the latest first. A crash's page shows its stack and its newest reports, and there you can resolve, ignore, or delete it.
+
+In the terminal, `lk crashes` lists the same while `leptoskit dev` runs in your project:
+
+```sh
+lk crashes                                # the open ones
+lk crashes show <id>                      # one, with its stack
+lk crashes resolve <id> --version 1.4.1   # the version with the fix
+```
+
+For an app that runs elsewhere, set `LEPTOSKIT_SERVICE_ANALYTICS_URL` and `LEPTOSKIT_SERVICE_ANALYTICS_TOKEN` to what its server has. Your coding agent can read crashes too, with the `crashes` tool of `lk mcp`. It can't change them.
+
+Your own code can use the operations in `leptoskit_analytics::service::crashes`, which only the app's server can call:
 
 - `crash_issues` lists issues, and `crash_issue` answers one with its newest reports.
 - `set_crash_status` marks an issue `resolved`, `ignored`, or `open`. To resolve one, name the version with the fix. The issue opens again when that version or a newer one crashes the same way.
