@@ -36,6 +36,7 @@ use super::crash_store;
 use super::groups;
 use super::limits::Limiter;
 use super::limits::Rate;
+use super::managed;
 use super::persons;
 use super::sessions;
 use super::tail::Tail;
@@ -138,6 +139,7 @@ impl std::fmt::Display for IngestError {
 impl std::error::Error for IngestError {}
 
 struct Submission {
+	admission: Option<managed::Admission>,
 	rows: Vec<Row>,
 	contexts: Vec<ContextRow>,
 	warnings: Vec<Warning>,
@@ -217,8 +219,18 @@ impl Ingest {
 	/// others when the write fails.
 	pub async fn submit(
 		&self,
+		accepted: Accepted,
+		received_at: Timestamp,
+	) -> Result<Committed, IngestError> {
+		self.submit_with(accepted, received_at, None).await
+	}
+
+	/// Managed submissions carry the original admission through queueing and batching.
+	pub(super) async fn submit_with(
+		&self,
 		mut accepted: Accepted,
 		received_at: Timestamp,
+		admission: Option<&managed::Admission>,
 	) -> Result<Committed, IngestError> {
 		let mut warnings = Vec::new();
 		let rate_limited = self.limiter.as_ref().map_or(0, |limiter| {
@@ -277,6 +289,7 @@ impl Ingest {
 		let queued = accepted.rows.len() as u32;
 		self.queue
 			.send(Submission {
+				admission: admission.cloned(),
 				rows: accepted.rows,
 				contexts: accepted.contexts,
 				warnings,
@@ -309,6 +322,38 @@ impl Ingest {
 	}
 }
 
+/// Keep adjacent generations in separate transactions. A refused batch
+/// must not discard a fresh request admitted after reactivation.
+async fn next_batch(
+	receiver: &mut mpsc::UnboundedReceiver<Submission>,
+	config: &IngestConfig,
+	carry: &mut Option<Submission>,
+) -> Option<Vec<Submission>> {
+	let first = match carry.take() {
+		Some(first) => first,
+		None => receiver.recv().await?,
+	};
+
+	let policy = first.admission.as_ref().map(|a| a.policy);
+	let mut rows = first.rows.len();
+	let mut submissions = vec![first];
+	let deadline = Instant::now() + config.batch_wait;
+
+	while rows < config.batch_rows
+		&& let Ok(Some(submission)) = tokio::time::timeout_at(deadline, receiver.recv()).await
+	{
+		if submission.admission.as_ref().map(|a| a.policy) != policy {
+			*carry = Some(submission);
+			break;
+		}
+
+		rows += submission.rows.len();
+		submissions.push(submission);
+	}
+
+	Some(submissions)
+}
+
 async fn write_batches(
 	db: Db,
 	mut receiver: mpsc::UnboundedReceiver<Submission>,
@@ -320,25 +365,14 @@ async fn write_batches(
 	// its own memory is the clock the refresh window needs.
 	let mut last_tick: Option<Timestamp> = None;
 
-	while let Some(first) = receiver.recv().await {
-		let mut rows = first.rows.len();
-		let mut submissions = vec![first];
-		let deadline = Instant::now() + config.batch_wait;
+	let mut carry = None;
 
-		while rows < config.batch_rows {
-			match tokio::time::timeout_at(deadline, receiver.recv()).await {
-				Ok(Some(submission)) => {
-					rows += submission.rows.len();
-					submissions.push(submission);
-				}
-				Ok(None) | Err(_) => break,
-			}
-		}
-
+	while let Some(submissions) = next_batch(&mut receiver, &config, &mut carry).await {
 		match write(&db, &submissions, &config, managed).await {
 			Ok((stored, inserted)) => {
 				tail.append(&inserted);
 				let stored_total: u32 = stored.iter().map(|committed| committed.stored).sum();
+
 				if stored_total > 0 {
 					let now = leptoskit_db::now();
 					let due = last_tick.is_none_or(|last| {
@@ -347,10 +381,17 @@ async fn write_batches(
 					});
 
 					if due {
-						bump_tick(&db, now, i64::from(stored_total)).await;
+						bump_tick(
+							&db,
+							now,
+							i64::from(stored_total),
+							submissions[0].admission.as_ref(),
+						)
+						.await;
 						last_tick = Some(now);
 					}
 				}
+
 				for (submission, committed) in submissions.into_iter().zip(stored) {
 					let _ = submission.done.send(Ok(committed));
 				}
@@ -369,7 +410,7 @@ async fn write_batches(
 /// layer re-runs the insight queries that read it (§10). A failed bump
 /// costs the next batch's watchers one window, nothing more, so it's
 /// logged and dropped rather than fail the commit that already happened.
-async fn bump_tick(db: &Db, at: Timestamp, events: i64) {
+async fn bump_tick(db: &Db, at: Timestamp, events: i64, admission: Option<&managed::Admission>) {
 	let dialect = db.dialect();
 
 	let statement = match dialect {
@@ -387,7 +428,16 @@ async fn bump_tick(db: &Db, at: Timestamp, events: i64) {
 		),
 	};
 
-	let result = db.execute(statement).await;
+	let result = async {
+		if admission.is_some() {
+			let tx = db.begin().await?;
+			tx.execute(statement).await?;
+			managed::commit(tx, admission).await
+		} else {
+			db.execute(statement).await.map(|_| ())
+		}
+	}
+	.await;
 
 	if let Err(error) = result {
 		eprintln!("bumping ingest_ticks failed: {error}");
@@ -409,6 +459,12 @@ async fn write<'a>(
 	managed: bool,
 ) -> Result<(Vec<Committed>, Vec<&'a Row>), String> {
 	let dialect = db.dialect();
+	let admission = submissions[0].admission.as_ref();
+
+	if managed && admission.is_none() {
+		return Err("missing collection admission".into());
+	}
+
 	let tx = db.begin().await.map_err(|error| error.to_string())?;
 
 	let mut contexts: Vec<&ContextRow> = Vec::new();
@@ -528,7 +584,9 @@ async fn write<'a>(
 			.map_err(|error| error.to_string())?;
 	}
 
-	tx.commit().await.map_err(|error| error.to_string())?;
+	managed::commit(tx, admission)
+		.await
+		.map_err(|error| error.to_string())?;
 	Ok((committed, inserted))
 }
 

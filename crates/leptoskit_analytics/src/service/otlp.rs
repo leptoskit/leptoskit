@@ -20,6 +20,7 @@ use sha2::Digest as _;
 use sha2::Sha256;
 
 use super::ingest::Insert;
+use super::managed;
 
 /// The metric types stored: OTLP's `AGGREGATION_TEMPORALITY_DELTA`.
 const DELTA: i64 = 1;
@@ -209,6 +210,14 @@ fn window(
 /// Stores `windows`, each once, in one transaction, and returns how many
 /// were new.
 pub async fn write(db: &Db, windows: &[Window]) -> leptoskit_db::Result<u64> {
+	write_with(db, windows, None).await
+}
+
+pub(super) async fn write_with(
+	db: &Db,
+	windows: &[Window],
+	admission: Option<&managed::Admission>,
+) -> leptoskit_db::Result<u64> {
 	let tx = db.begin().await?;
 	let mut stored = 0;
 
@@ -263,7 +272,7 @@ pub async fn write(db: &Db, windows: &[Window]) -> leptoskit_db::Result<u64> {
 		stored += tx.fetch(statement).await?.len() as u64;
 	}
 
-	tx.commit().await?;
+	managed::commit(tx, admission).await?;
 	Ok(stored)
 }
 

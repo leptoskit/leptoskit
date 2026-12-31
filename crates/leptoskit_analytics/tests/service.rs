@@ -4,6 +4,9 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "service/managed_writes.rs"]
+mod managed_writes;
+
 use std::io::Write as _;
 use std::sync::atomic::AtomicU8;
 use std::sync::atomic::Ordering;
@@ -904,25 +907,38 @@ async fn managed_collection_gates_every_ingress_and_meters_only_inserted_events(
 	let flags = Arc::new(AtomicU8::new(0));
 	let current = flags.clone();
 	let days = NonZeroU16::new(7).unwrap();
+	let read = move || {
+		let flags = current.load(Ordering::Relaxed);
+		async move {
+			if flags == 4 {
+				return Err(rpc::Error::server("policy offline"));
+			}
+
+			Ok(managed::Policy {
+				project: uuid::Uuid::from_u128(1),
+				owner: uuid::Uuid::from_u128(2),
+				revision: i64::from(flags),
+				analytics: flags & 1 != 0,
+				crashes: flags & 2 != 0,
+				retention_days: days,
+			})
+		}
+	};
+	let control = leptoskit_db::testing::sqlite().await;
+	let source = managed::Source::new(read.clone(), move || {
+		let db = control.clone();
+		let read = read.clone();
+		async move {
+			let tx = db.begin().await?;
+			Ok((read().await?, tx))
+		}
+	});
 	let (router, _live) = managed::routes(
 		db.clone(),
 		None,
 		IngestConfig::default(),
 		ServiceCallers::new(Anonymous).caller(TOKEN, rpc::server::APP_CALLER),
-		move || {
-			let flags = current.load(Ordering::Relaxed);
-			async move {
-				if flags == 4 {
-					return Err(rpc::Error::server("policy offline"));
-				}
-
-				Ok(managed::Policy {
-					analytics: flags & 1 != 0,
-					crashes: flags & 2 != 0,
-					retention_days: days,
-				})
-			}
-		},
+		source,
 	);
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let address = listener.local_addr().unwrap();

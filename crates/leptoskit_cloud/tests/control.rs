@@ -1382,6 +1382,35 @@ async fn collection_confirmation_cannot_follow_a_reused_project_slug() {
 	assert_eq!(save(request).await.expect(200).json()["analytics"], true);
 }
 
+/// Let the policy change while the collector waits on a real request body.
+/// The change itself must be able to finish before we deliver the event.
+#[cfg(feature = "managed-analytics")]
+async fn during_capture(routes: &leptoskit_axum::axum::Router, change: impl Future<Output = ()>) {
+	use leptoskit_axum::axum::body::Body;
+	use leptoskit_axum::axum::http::Request;
+	use leptoskit_axum::tower::ServiceExt as _;
+	use tokio::sync::oneshot;
+
+	let (reading, started) = oneshot::channel();
+	let (resume, paused) = oneshot::channel();
+	let body = Body::from_stream(futures::stream::once(async move {
+		reading.send(()).unwrap();
+		paused.await.unwrap();
+		Ok::<_, std::convert::Infallible>(r#"{"batch":[{"event":"late","distinct_id":"visitor"}]}"#)
+	}));
+	let request = Request::post("/_leptoskit/services/analytics/api/capture")
+		.header("content-type", "application/json")
+		.body(body)
+		.unwrap();
+	let capture = tokio::spawn(routes.clone().oneshot(request));
+	started.await.unwrap();
+	tokio::time::timeout(std::time::Duration::from_secs(20), change)
+		.await
+		.expect("an untrusted body cannot hold the policy lock");
+	resume.send(()).unwrap();
+	assert_eq!(capture.await.unwrap().unwrap().status(), 403);
+}
+
 #[cfg(feature = "managed-analytics")]
 #[tokio::test]
 async fn collection_changes_reach_the_live_managed_collector() {
@@ -1408,8 +1437,11 @@ async fn collection_changes_reach_the_live_managed_collector() {
 
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let address = listener.local_addr().unwrap();
+	let serving = routes.clone();
 	tokio::spawn(async move {
-		leptoskit_axum::axum::serve(listener, routes).await.unwrap();
+		leptoskit_axum::axum::serve(listener, serving)
+			.await
+			.unwrap();
 	});
 	let post = |path: &str| {
 		reqwest::Client::new().post(format!(
@@ -1450,9 +1482,18 @@ async fn collection_changes_reach_the_live_managed_collector() {
 	assert_eq!(crash().send().await.unwrap().status(), 403);
 	assert_eq!(capture().send().await.unwrap().status(), 200);
 	assert_eq!(service::managed::usage(&events).await.unwrap(), 1);
-	save(2, false, false).await.expect(200);
+	during_capture(&routes, async {
+		save(2, false, false).await.expect(200);
+	})
+	.await;
 	assert_eq!(capture().send().await.unwrap().status(), 403);
 	save(3, true, true).await.expect(200);
+	during_capture(&routes, async {
+		save(4, false, false).await.expect(200);
+		save(5, true, true).await.expect(200);
+	})
+	.await;
+	assert_eq!(service::managed::usage(&events).await.unwrap(), 1);
 	app.call(
 		"create_organization",
 		json!({"slug": "studio", "name": "Studio"}),
@@ -1460,15 +1501,29 @@ async fn collection_changes_reach_the_live_managed_collector() {
 	)
 	.await
 	.expect(200);
-	app.call(
-		"transfer_project",
-		json!({"organization": org, "project": "notes", "to": "studio", "confirm": "notes"}),
-		who,
-	)
-	.await
-	.expect(200);
-	assert_eq!(capture().send().await.unwrap().status(), 403);
-	assert_eq!(crash().send().await.unwrap().status(), 403);
+	during_capture(&routes, async {
+		app.call(
+			"transfer_project",
+			json!({"organization": org, "project": "notes", "to": "studio", "confirm": "notes"}),
+			who,
+		)
+		.await
+		.expect(200);
+		assert_eq!(capture().send().await.unwrap().status(), 403);
+		assert_eq!(crash().send().await.unwrap().status(), 403);
+		app.call(
+			"set_project_collection",
+			json!({"organization":"studio", "project":"notes", "revision":7, "confirm":"notes",
+				"project_id":project["project"]["id"], "change":{"analytics":true}}),
+			who,
+		)
+		.await
+		.expect(200);
+	})
+	.await;
+	assert_eq!(service::managed::usage(&events).await.unwrap(), 1);
+	assert_eq!(capture().send().await.unwrap().status(), 200);
+	assert_eq!(service::managed::usage(&events).await.unwrap(), 2);
 }
 
 #[tokio::test]

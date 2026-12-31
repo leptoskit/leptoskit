@@ -723,20 +723,57 @@ pub fn analytics_routes(
 ) -> (leptoskit_axum::axum::Router, rpc::server::Live) {
 	use leptoskit_analytics::service::managed;
 
-	managed::routes(events, origin, config, callers, move || {
-		let db = control.clone();
-		async move {
-			let row = Project::query()
-				.filter(|row| row.id.eq(project))
-				.one(&db)
-				.await?;
-			let saved = collection(&row)?;
-			Ok(managed::Policy {
-				analytics: saved.analytics,
-				crashes: saved.crashes,
-				retention_days: std::num::NonZeroU16::new(saved.retention_days)
-					.ok_or_else(|| rpc::Error::server("invalid analytics retention"))?,
-			})
-		}
+	use leptoskit_db::Dialect;
+	use leptoskit_db::Read as _;
+	use leptoskit_db::Statement;
+	use leptoskit_db::Value;
+
+	let reader = control.clone();
+	let source = managed::Source::new(
+		move || {
+			let db = reader.clone();
+			async move { collection_policy(&db, project).await }
+		},
+		move || {
+			let db = control.clone();
+			async move {
+				let tx = db.begin().await?;
+
+				// SQLite already owns the writer via BEGIN IMMEDIATE. PostgreSQL
+				// collectors can share this project's lock with one another.
+				if tx.dialect() == Dialect::Postgres {
+					tx.fetch(Statement::new(
+						"SELECT id FROM projects WHERE id = $1 FOR SHARE",
+						vec![Value::Uuid(project.uuid())],
+					))
+					.await?;
+				}
+
+				let policy = collection_policy(&tx, project).await?;
+				Ok((policy, tx))
+			}
+		},
+	);
+	managed::routes(events, origin, config, callers, source)
+}
+
+#[cfg(feature = "managed-analytics")]
+async fn collection_policy(
+	db: &impl leptoskit_db::Read,
+	project: leptoskit_db::Id<Project>,
+) -> rpc::Result<leptoskit_analytics::service::managed::Policy> {
+	let row = Project::query()
+		.filter(|row| row.id.eq(project))
+		.one(db)
+		.await?;
+	let saved = collection(&row)?;
+	Ok(leptoskit_analytics::service::managed::Policy {
+		project: row.id.uuid(),
+		owner: row.organization_id.uuid(),
+		revision: saved.revision,
+		analytics: saved.analytics,
+		crashes: saved.crashes,
+		retention_days: std::num::NonZeroU16::new(saved.retention_days)
+			.ok_or_else(|| rpc::Error::server("invalid analytics retention"))?,
 	})
 }

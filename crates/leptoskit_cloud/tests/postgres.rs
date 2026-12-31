@@ -2116,3 +2116,101 @@ mod images {
 		}
 	}
 }
+
+/// One connection owns an uncommitted opt-out. An ordinary SELECT still
+/// sees the old policy, but the final reader must wait for the UPDATE.
+#[cfg(feature = "managed-analytics")]
+#[tokio::test]
+async fn collection_commit_waits_for_its_project_only() {
+	use std::time::Duration;
+
+	use leptoskit_analytics::service;
+	use leptoskit_axum::axum::Router;
+	use leptoskit_axum::axum::body::Body;
+	use leptoskit_axum::axum::http::Request;
+	use leptoskit_axum::tower::ServiceExt as _;
+	use leptoskit_cloud::tables::Project;
+	use leptoskit_db::Connection as _;
+	use leptoskit_db::Db;
+	use leptoskit_db::Id;
+	use leptoskit_db::Read as _;
+	use leptoskit_db::Statement;
+	use leptoskit_db::Value;
+	use leptoskit_rpc::server::Anonymous;
+	use serde_json::json;
+	use support::As;
+
+	async fn collector(app: &App, who: As<'_>, org: &str, slug: &str) -> (Id<Project>, Db, Router) {
+		let project = app.project(who, org, slug).await;
+		let id = Id::parse(project["project"]["id"].as_str().unwrap()).unwrap();
+		app.call(
+			"set_project_collection",
+			json!({
+				"organization":org, "project":slug, "project_id":project["project"]["id"],
+				"revision":0, "confirm":slug, "change":{"analytics":true}
+			}),
+			who,
+		)
+		.await
+		.expect(200);
+		let db = leptoskit_db::testing::sqlite_migrated(service::MIGRATIONS).await;
+		let (routes, _) = leptoskit_cloud::server::projects::analytics_routes(
+			app.system(),
+			id,
+			db.clone(),
+			None,
+			service::IngestConfig::default(),
+			Anonymous,
+		);
+		(id, db, routes)
+	}
+
+	let Some((_postgres, app)) = app().await else {
+		return;
+	};
+	let owner = app.sign_in("owner@example.com").await;
+	let who = As::Session(&owner);
+	let org = app.personal(who).await;
+	let (id, events, first) = collector(&app, who, &org, "notes").await;
+	let (_, other_events, second) = collector(&app, who, &org, "photos").await;
+	let capture = |router: Router| {
+		let request = Request::post("/_leptoskit/services/analytics/api/capture")
+			.header("content-type", "application/json")
+			.body(Body::from(
+				r#"{"batch":[{"event":"visit","distinct_id":"visitor"}]}"#,
+			))
+			.unwrap();
+		router.oneshot(request)
+	};
+
+	let tx = app.system().begin().await.unwrap();
+	let update = Statement::new(
+		"UPDATE projects SET collect_analytics = false, collection_revision = collection_revision + 1 WHERE id = $1",
+		vec![Value::Uuid(id.uuid())],
+	);
+	assert_eq!(tx.execute(update).await.unwrap(), 1);
+	let pending = tokio::spawn(capture(first));
+	let timeout = Duration::from_secs(15);
+	tokio::time::timeout(timeout, async {
+		let waiting = "SELECT 1::bigint FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))";
+		while tx.fetch(Statement::new(waiting, vec![])).await.unwrap().is_empty() {
+			assert!(!pending.is_finished(), "collector ignored the in-flight opt-out");
+			tokio::task::yield_now().await;
+		}
+	}).await.expect("the collector must wait on this project's row");
+
+	let other = tokio::time::timeout(timeout, capture(second))
+		.await
+		.expect("an unrelated project can still write")
+		.unwrap();
+	assert_eq!(other.status(), 200);
+	assert_eq!(service::managed::usage(&other_events).await.unwrap(), 1);
+	tx.commit().await.unwrap();
+	assert!(!pending.await.unwrap().unwrap().status().is_success());
+	assert_eq!(service::managed::usage(&events).await.unwrap(), 0);
+	let rows = events
+		.fetch(Statement::new("SELECT name FROM events", vec![]))
+		.await
+		.unwrap();
+	assert!(rows.is_empty());
+}

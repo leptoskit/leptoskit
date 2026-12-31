@@ -81,8 +81,10 @@ pub async fn capture(
 	#[serde(default)] sent_at: Option<String>,
 	batch: Vec<JsonEvent>,
 ) -> rpc::Result<CaptureResult> {
-	if let Some(policy) = cx.get::<managed::Source>() {
-		policy.analytics().await?;
+	let admission = cx.get::<managed::Admission>();
+
+	if let Some(admission) = admission {
+		admission.analytics().await?;
 	}
 
 	let Some(ingest) = cx.get::<Ingest>() else {
@@ -98,7 +100,7 @@ pub async fn capture(
 	let accepted = accept::json_batch(JsonBatch { sent_at, batch }, received_at, source);
 	let refused = accepted.refused.clone();
 	let committed = ingest
-		.submit(accepted, received_at)
+		.submit_with(accepted, received_at, admission)
 		.await
 		.map_err(|error| rpc::Error::retry(error.to_string()))?;
 	Ok(CaptureResult {
@@ -125,8 +127,10 @@ pub async fn register_events(
 		));
 	}
 
-	if let Some(policy) = cx.get::<managed::Source>() {
-		policy.analytics().await?;
+	let admission = cx.get::<managed::Admission>();
+
+	if let Some(admission) = admission {
+		admission.analytics().await?;
 	}
 
 	let Some(catalogue) = cx.get::<Catalogue>() else {
@@ -135,7 +139,7 @@ pub async fn register_events(
 		));
 	};
 	catalogue
-		.register(schemas)
+		.register_with(schemas, admission)
 		.await
 		.map_err(rpc::Error::invalid)
 }
@@ -154,10 +158,7 @@ impl<I: Identify> Identify for WithIngest<I> {
 		&'a self,
 		request: &'a axum::http::request::Parts,
 	) -> BoxFuture<'a, rpc::Result<Identity>> {
-		Box::pin(async move {
-			let identity = self.inner.identify(request).await?;
-			Ok(self.with_ingest(identity))
-		})
+		Box::pin(self.with_ingest(self.inner.identify(request)))
 	}
 
 	fn lease<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, rpc::Result<IdentityLease>> {
@@ -165,24 +166,31 @@ impl<I: Identify> Identify for WithIngest<I> {
 	}
 
 	fn identify_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, rpc::Result<Identity>> {
-		Box::pin(async move {
-			let identity = self.inner.identify_token(token).await?;
-			Ok(self.with_ingest(identity))
-		})
+		Box::pin(self.with_ingest(self.inner.identify_token(token)))
 	}
 }
 
 impl<I> WithIngest<I> {
-	fn with_ingest(&self, mut identity: Identity) -> Identity {
-		if let Some(policy) = &self.policy {
-			identity.context = identity.context.with(policy.clone());
+	async fn with_ingest(
+		&self,
+		identify: impl Future<Output = rpc::Result<Identity>>,
+	) -> rpc::Result<Identity> {
+		let admission = match &self.policy {
+			Some(source) => Some(source.admit().await?),
+			None => None,
+		};
+
+		let mut identity = identify.await?;
+
+		if let Some(admission) = admission {
+			identity.context = identity.context.with(admission);
 		}
 
 		identity.context = identity
 			.context
 			.with(self.ingest.clone())
 			.with(self.catalogue.clone());
-		identity
+		Ok(identity)
 	}
 }
 
@@ -233,16 +241,17 @@ pub(super) fn build(
 
 	let crashes = Crashes::start(db.clone(), config.crashes);
 	let catalogue = Catalogue::new(db.clone());
+	let identify = Arc::new(callers);
 	let with_ingest = Arc::new(WithIngest {
 		policy: policy.clone(),
-		inner: callers,
+		inner: Arc::clone(&identify),
 		ingest: ingest.clone(),
 		catalogue: catalogue.clone(),
 	});
+	let identify: Arc<dyn Identify> = identify;
 	let server = rpc::server::Server::new(db.clone())
 		.service(SERVICE)
-		.identify(Arc::clone(&with_ingest));
-	let identify: Arc<dyn Identify> = with_ingest;
+		.identify(with_ingest);
 
 	let live = match origin {
 		Some(origin) => server.live().origin(origin),
@@ -297,6 +306,11 @@ async fn receive_batch(
 		return error_response(StatusCode::PAYLOAD_TOO_LARGE, "the batch is too large");
 	};
 
+	let admission = match managed::after_body(&parts).await {
+		Ok(admission) => admission,
+		Err(response) => return response,
+	};
+
 	let bytes = match decompress(&parts.headers, &body) {
 		Ok(bytes) => bytes,
 		Err((status, message)) => return error_response(status, message),
@@ -336,7 +350,11 @@ async fn receive_batch(
 	let accepted = accept::batch(batch, received_at, source, &state.catalogue);
 	let refused = accepted.refused.clone();
 
-	match state.ingest.submit(accepted, received_at).await {
+	match state
+		.ingest
+		.submit_with(accepted, received_at, admission)
+		.await
+	{
 		Ok(committed) => axum::Json(CaptureResult {
 			stored: committed.stored,
 			duplicates: committed.duplicates,
@@ -379,6 +397,11 @@ async fn receive_metrics(
 		return error_response(StatusCode::PAYLOAD_TOO_LARGE, "the export is too large");
 	};
 
+	let admission = match managed::after_body(&parts).await {
+		Ok(admission) => admission,
+		Err(response) => return response,
+	};
+
 	let bytes = match decompress(&parts.headers, &body) {
 		Ok(bytes) => bytes,
 		Err((status, message)) => return error_response(status, message),
@@ -389,7 +412,7 @@ async fn receive_metrics(
 	};
 	let parsed = otlp::parse(&json);
 
-	if let Err(error) = otlp::write(&state.db, &parsed.windows).await {
+	if let Err(error) = otlp::write_with(&state.db, &parsed.windows, admission).await {
 		let mut response = error_response(StatusCode::SERVICE_UNAVAILABLE, &error.to_string());
 		response
 			.headers_mut()
