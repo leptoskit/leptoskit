@@ -250,6 +250,16 @@ jobs:
           target/debug/examples/native_plugin_suite \
             --cli target/debug/leptoskit --destination "$RUNNER_TEMP/push-app" --target android-x86_64 --push
 
+      # The same app as anyone gets who turns push on and has no Firebase
+      # project: nothing here writes its manifest by hand.
+      - name: prepare the generated Android push application without Firebase
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          target/debug/examples/native_plugin_suite \
+            --cli target/debug/leptoskit --destination "$RUNNER_TEMP/web-push-app" --target android-x86_64 --push-without-firebase
+
       - name: enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -265,6 +275,17 @@ jobs:
           script: |
             bash setup/scripts/android_settle.sh emulator-5554
             cd "$RUNNER_TEMP/push-app/android" && ./gradlew --no-daemon connectedDebugAndroidTest
+            cd "$RUNNER_TEMP/web-push-app/android" && ./gradlew --no-daemon connectedDebugAndroidTest
+            bash setup/scripts/android_push_release_check.sh emulator-5554 "$RUNNER_TEMP/web-push-app"
+
+      # Gradle says only how many tests ran. A suite that ran none fails here.
+      - name: name the tests that ran
+        run: |
+          set -euo pipefail
+          for app in push-app web-push-app; do
+            echo "$app:"
+            grep -rhoE '<testcase name="[^"]+" classname="[^"]+"' "$RUNNER_TEMP/$app/android/app/build/outputs/androidTest-results"
+          done
 
       - name: retain the Android test reports
         if: always()
@@ -274,4 +295,7 @@ jobs:
           path: |
             ${{ runner.temp }}/push-app/android/app/build/reports/androidTests
             ${{ runner.temp }}/push-app/android/app/build/outputs/androidTest-results
+            ${{ runner.temp }}/web-push-app/android/app/build/reports/androidTests
+            ${{ runner.temp }}/web-push-app/android/app/build/outputs/androidTest-results
+            ${{ runner.temp }}/web-push-app/android/app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: ignore

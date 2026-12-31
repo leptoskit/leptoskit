@@ -1640,7 +1640,9 @@ paths = [
 ]
 
 # `.github/workflows/notifications-native.yml`: `native_plugin_suite --push`
-# Android emulator instrumentation suite (`NotificationsPushTest`).
+# and `--push-without-firebase` Android emulator instrumentation suites
+# (`NotificationsPushTest`, `NotificationsWithoutFirebaseTest`), and the
+# second one's minified release.
 [ci.jobs.notifications-android-push]
 default = "skip"
 packages = [
@@ -1650,6 +1652,7 @@ packages = [
 	"leptoskit_plugin_*",
 ]
 paths = [
+	"setup/scripts/android_push_release_check.sh",
 	"setup/scripts/android_sdk_install.sh",
 	"setup/scripts/android_settle.sh",
 ]
