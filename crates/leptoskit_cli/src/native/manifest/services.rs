@@ -28,6 +28,8 @@ pub struct ServiceComponent {
 pub struct ReceiverComponent {
 	pub name: String,
 	pub exported: bool,
+	/// The permission a sender must hold for its broadcast to arrive.
+	pub permission: Option<&'static str>,
 	/// What the system calls it, where it shows a receiver to people.
 	pub label: Option<String>,
 	pub actions: Vec<String>,
@@ -131,6 +133,10 @@ fn insertion(
 			receiver.name, receiver.exported
 		)?;
 
+		if let Some(permission) = receiver.permission {
+			write!(additions, " {prefix}:permission=\"{permission}\"")?;
+		}
+
 		if let Some(label) = &receiver.label {
 			write!(additions, " {prefix}:label=\"{label}\"")?;
 		}
@@ -197,6 +203,7 @@ mod tests {
 		let receivers = [ReceiverComponent {
 			name: "dev.leptoskit.plugins.background.BootReceiver".into(),
 			exported: false,
+			permission: None,
 			label: None,
 			actions: vec!["android.intent.action.BOOT_COMPLETED".into()],
 			meta_data: Vec::new(),

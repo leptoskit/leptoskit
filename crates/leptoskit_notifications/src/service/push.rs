@@ -615,6 +615,24 @@ pub(crate) async fn standing(
 		.await?)
 }
 
+/// `endpoint` as `me` sees it, live or invalidated, when it is theirs.
+///
+/// # Errors
+///
+/// Whatever the read fails with.
+pub(crate) async fn find(
+	db: &impl leptoskit_db::Read,
+	me: Uuid,
+	endpoint: Uuid,
+) -> rpc::Result<Option<EndpointSummary>> {
+	let held = PushEndpoint::query()
+		.filter(|row| row.id.eq(endpoint) & row.person.eq(me))
+		.first(db)
+		.await?;
+
+	Ok(held.as_ref().map(summary))
+}
+
 /// Revokes every endpoint `person` holds, live or invalidated, and skips
 /// their queued deliveries as revoked: what
 /// [`revoke_person_endpoints`](crate::push::revoke_person_endpoints) and

@@ -43,6 +43,9 @@ use leptoskit_plugin_notifications::ReceivedItem;
 use leptoskit_plugin_notifications::ReceivedKind;
 use leptoskit_plugin_notifications::RemoteRegistration;
 use leptoskit_plugin_notifications::RemoteState;
+use leptoskit_plugin_notifications::WebRegistration;
+use leptoskit_plugin_notifications::WebSubscription;
+use leptoskit_plugin_notifications::remote_failure;
 use leptoskit_wasm::EventKind;
 use leptoskit_wasm::WasmHost;
 use uuid::Uuid;
@@ -63,12 +66,36 @@ fn token(seed: u8) -> String {
 
 /// What the fake OS answers for one `REMOTE_REGISTER`, in order. `Token` is
 /// an APNs hex device token — iOS's answer — and `Fcm` is a registration
-/// token in Firebase's own alphabet — Android's answer.
+/// token in Firebase's own alphabet — Android's answer. `Web` is the address
+/// Google Play services gives an Android app with no Firebase project.
 enum Answer {
 	Token(String),
 	Fcm(String),
+	Web(String),
 	Failed(&'static str),
 	Unconfirmed,
+}
+
+impl Answer {
+	/// The registration this answer leaves the phone in.
+	fn snapshot(self) -> RemoteRegistration {
+		let state = match self {
+			Self::Token(hex) => {
+				RemoteState::Token(DeviceToken::new(hex).expect("a fake token in bounds"))
+			}
+			Self::Fcm(fcm) => {
+				RemoteState::FcmToken(FcmToken::new(fcm).expect("a fake token in bounds"))
+			}
+			Self::Web(address) => RemoteState::WebPush(
+				WebSubscription::new(address, web_key(), "A".repeat(22))
+					.expect("a fake subscription in bounds"),
+			),
+			Self::Failed(code) => RemoteState::Failed(code.into()),
+			Self::Unconfirmed => return RemoteRegistration::unconfirmed(),
+		};
+
+		RemoteRegistration::new(1, state).expect("a snapshot")
+	}
 }
 
 /// What the fake OS answers for one `DEVICE` read, in order; the last one
@@ -108,6 +135,12 @@ struct Service {
 	revokes_behind: bool,
 	/// Whether the standing check answers a transport failure.
 	standing_fails: bool,
+	/// What asking for the key the service signs its web pushes with answers:
+	/// the key, `None` when it has none, or a transport failure.
+	web_push_key: Result<Option<String>, ()>,
+	/// When Google dropped every address, as the service learns as soon as
+	/// one is enrolled. `None` while they all work.
+	addresses_died: Option<&'static str>,
 	/// Per-register-call script: a failure, or quota, or success.
 	register: Vec<Refusal>,
 	/// Whether revoke calls answer a server error.
@@ -138,6 +171,8 @@ impl Service {
 			owned: Vec::new(),
 			revokes_behind: false,
 			standing_fails: false,
+			web_push_key: Ok(None),
+			addresses_died: None,
 			register: Vec::new(),
 			revoke_fails: false,
 			receipts: BTreeMap::new(),
@@ -187,6 +222,8 @@ impl Service {
 				("apns", token)
 			} else if let Some(token) = credential["fcm"]["registration_token"].as_str() {
 				("fcm", token)
+			} else if let Some(address) = credential["web_push"]["endpoint"].as_str() {
+				("web_push", address)
 			} else {
 				panic!("the guest sent no credential the service can parse: {body}");
 			};
@@ -301,6 +338,40 @@ impl Service {
 		(200, self.owned.contains(&endpoint).to_string())
 	}
 
+	/// One `web_push_key` call.
+	fn web_push_key(&mut self) -> (u16, String) {
+		self.log.push("web_push_key() auth=…".into());
+
+		match &self.web_push_key {
+			Ok(key) => (200, serde_json::json!(key).to_string()),
+			Err(()) => (0, String::new()),
+		}
+	}
+
+	/// One `push_endpoint_summary` call: the person's own endpoint, or
+	/// `null`.
+	fn summary(&mut self, body: &str) -> (u16, String) {
+		let endpoint: Uuid = body_json(body)["endpoint"]
+			.as_str()
+			.expect("the endpoint the guest asks about")
+			.parse()
+			.expect("a uuid");
+		self.log.push(format!("summary({endpoint}) auth=…"));
+
+		if !self.owned.contains(&endpoint) {
+			return (200, "null".into());
+		}
+
+		let summary = serde_json::json!({
+			"id": endpoint.to_string(),
+			"platform": "web_push",
+			"created_at": "2026-11-16T00:00:00Z",
+			"invalidated_at": self.addresses_died,
+		});
+
+		(200, summary.to_string())
+	}
+
 	/// One `revoke_push_endpoint` call, with the receipt replay the real
 	/// service gives a repeated idempotency key.
 	fn revoke(&mut self, body: &str, key: Option<&str>) -> (u16, String) {
@@ -350,6 +421,9 @@ struct Run {
 	service: Service,
 	/// The wait bound of each `RECEIVED` call the guest made, in order.
 	waits: Vec<u32>,
+	/// Each request the guest made for a Web Push address: the server's key,
+	/// and whether the address in use must be replaced.
+	addressed: Vec<(String, bool)>,
 }
 
 /// What the fake host has received, as it answers each `RECEIVED` call in
@@ -409,35 +483,16 @@ fn run_receiving(
 	let notifications = register(&mut host, "notifications", &methods);
 	let mut batches = inbox.unwrap_or_default().into_iter();
 	let mut waits = Vec::new();
+	let mut addressed = Vec::new();
 	let mut devices = devices.into_iter();
 	let mut reported = Device::Reports(DeviceInfo::default());
 	let http = register(&mut host, "http", &[MethodId(0)]);
 	host.start(100.0, 100.0).expect("start the guest");
 
 	// The OS's scripted answers, and the last snapshot it handed out.
-	let mut answers = os.into_iter().map(|answer| match answer {
-		Answer::Token(hex) => RemoteRegistration::new(
-			1,
-			RemoteState::Token(DeviceToken::new(hex).expect("a fake token in bounds")),
-		)
-		.expect("a snapshot")
-		.encode()
-		.expect("the plugin codec"),
-		Answer::Fcm(fcm) => RemoteRegistration::new(
-			1,
-			RemoteState::FcmToken(FcmToken::new(fcm).expect("a fake token in bounds")),
-		)
-		.expect("a snapshot")
-		.encode()
-		.expect("the plugin codec"),
-		Answer::Failed(code) => RemoteRegistration::new(1, RemoteState::Failed(code.into()))
-			.expect("a snapshot")
-			.encode()
-			.expect("the plugin codec"),
-		Answer::Unconfirmed => RemoteRegistration::unconfirmed()
-			.encode()
-			.expect("the codec"),
-	});
+	let mut answers = os
+		.into_iter()
+		.map(|answer| answer.snapshot().encode().expect("the plugin codec"));
 
 	let mut latest = RemoteRegistration::none().encode().expect("the codec");
 
@@ -465,6 +520,8 @@ fn run_receiving(
 				match request.method {
 					REMOTE_TOKEN => Ok(latest.clone()),
 					REMOTE_REGISTER => {
+						addressed.extend(asked_address(&request.payload));
+
 						let answer = answers
 							.next()
 							.expect("the scenario scripts every registration");
@@ -527,12 +584,25 @@ fn run_receiving(
 				steps,
 				service,
 				waits,
+				addressed,
 			};
 		}
 
 		assert!(Instant::now() < deadline, "the guest didn't finish");
 		std::thread::sleep(Duration::from_millis(2));
 	}
+}
+
+/// The server's key a registration request carries, and whether it asks for the
+/// address in use to be replaced. `None` when it asks for no Web Push address.
+fn asked_address(payload: &[u8]) -> Option<(String, bool)> {
+	if payload.is_empty() {
+		return None;
+	}
+
+	let asked = WebRegistration::decode(payload).expect("a request for a Web Push address");
+
+	Some((asked.server_key().to_owned(), asked.replace()))
 }
 
 /// The report plugin's own replies: the scenario in, the steps and panics
@@ -603,6 +673,8 @@ fn http_reply(service: &mut Service, payload: &[u8]) -> Result<Bytes, Error> {
 		}
 		"push_endpoints" => service.list(),
 		"push_endpoint_standing" => service.standing(&body),
+		"push_endpoint_summary" => service.summary(&body),
+		"web_push_key" => service.web_push_key(),
 		"revoke_push_endpoint" => service.revoke(&body, key.as_deref()),
 		"mark_opened" => service.opened(&body, key.as_deref()),
 		other => panic!("the guest addressed an unexpected operation {other}"),
@@ -1134,6 +1206,123 @@ fn an_unconfigured_firebase_refuses_with_its_code_and_registers_nothing() {
 		"nothing reached the service: {:?}",
 		run.service.log
 	);
+}
+
+/// A server's public key, in the shape the plugin takes: fake material that
+/// names no real curve point.
+fn web_key() -> String {
+	format!("B{}", "A".repeat(86))
+}
+
+/// An address as Google Play services gives them out, from no real phone.
+fn web_address(name: &str) -> String {
+	format!("https://fcm.googleapis.com/fcm/send/{name}")
+}
+
+/// What an Android app with no Firebase project hears from the OS at each
+/// registration: that it needs the server's key, then `address`.
+fn without_firebase(address: &str) -> [Answer; 2] {
+	[
+		Answer::Failed(remote_failure::WEB_KEY_NEEDED),
+		Answer::Web(web_address(address)),
+	]
+}
+
+/// An Android app with no Firebase project enrolls with the key the service
+/// itself gives, and the app names no key. A relaunch keeps the address.
+#[test]
+fn an_android_app_without_firebase_enrolls_with_the_services_key() {
+	let mut service = Service::new();
+	service.web_push_key = Ok(Some(web_key()));
+	let run = run(
+		&guest_bytes!(),
+		0,
+		without_firebase("one")
+			.into_iter()
+			.chain(without_firebase("one"))
+			.collect(),
+		service,
+	);
+	let id = run.service.destinations[&web_address("one")];
+
+	assert_eq!(
+		run.steps,
+		vec![format!("enroll=ok:{id}"), format!("reconcile=ok:kept:{id}")]
+	);
+	assert_eq!(run.addressed, vec![(web_key(), false), (web_key(), false)]);
+	assert_eq!(
+		run.service.owned,
+		vec![id],
+		"one phone, one address: {:?}",
+		run.service.log
+	);
+}
+
+/// Google Play services goes on answering an address Google has dropped. Once
+/// the service knows, the next launch asks for a new one, and the old one is
+/// retired, so the phone never holds two.
+#[test]
+fn a_dead_android_address_is_replaced_at_the_next_launch() {
+	let mut service = Service::new();
+	service.web_push_key = Ok(Some(web_key()));
+	service.addresses_died = Some("2026-11-17T00:00:00Z");
+	let run = run(
+		&guest_bytes!(),
+		0,
+		without_firebase("one")
+			.into_iter()
+			.chain(without_firebase("two"))
+			.collect(),
+		service,
+	);
+	let dead = run.service.destinations[&web_address("one")];
+	let new = run.service.destinations[&web_address("two")];
+
+	assert_eq!(
+		run.steps,
+		vec![
+			format!("enroll=ok:{dead}"),
+			format!("reconcile=ok:rotated:{new}:revoked:{dead}")
+		]
+	);
+	assert_eq!(run.addressed, vec![(web_key(), false), (web_key(), true)]);
+	assert_eq!(run.service.owned, vec![new]);
+}
+
+/// A launch that can't ask the service for its key changes nothing: the
+/// enrollment stands, and the phone isn't asked for an address.
+#[test]
+fn a_launch_that_cant_get_the_services_key_keeps_the_enrollment() {
+	let previous = Uuid::from_u128(0x1111_1111_1111_7111_8111_1111_1111_1111);
+	let mut service = Service::new();
+	service.owned = vec![previous];
+	service.web_push_key = Err(());
+	let run = run(
+		&guest_bytes!(),
+		1,
+		vec![Answer::Failed(remote_failure::WEB_KEY_NEEDED)],
+		service,
+	);
+
+	assert_eq!(run.steps, vec![format!("reconcile=ok:kept:{previous}")]);
+	assert_eq!(run.addressed, Vec::new());
+	assert_eq!(run.service.owned, vec![previous]);
+}
+
+/// A service with no Web Push set up can't reach a phone without Firebase,
+/// and the gesture says so.
+#[test]
+fn a_service_without_web_push_enrolls_no_android_app_without_firebase() {
+	let run = run(
+		&guest_bytes!(),
+		8,
+		vec![Answer::Failed(remote_failure::WEB_KEY_NEEDED)],
+		Service::new(),
+	);
+
+	assert_eq!(run.steps, vec!["enroll=err:enroll:none:other".to_owned()]);
+	assert_eq!(run.addressed, Vec::new());
+	assert!(run.service.destinations.is_empty());
 }
 
 /// An app update reaches the service at the next launch: the same token

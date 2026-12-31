@@ -79,14 +79,15 @@ let options = MessageOptions {
 
 **What a push carries.** Besides the title and body, every push carries a small envelope your app can read. [Receiving on the device](receiving.md) hands it to you already parsed, so you need these names only when you write host code of your own:
 
-| Key       | Holds                                          | APNs              | FCM                           | Web Push        |
-| --------- | ---------------------------------------------- | ----------------- | ----------------------------- | --------------- |
-| `lkn`     | the id of this person's inbox row              | top level         | data map                      | top level       |
-| `lk`      | the send's `data`, as the JSON object you sent | top level         | not used: keys are flattened  | top level       |
-| `lklink`  | `options.link`                                 | top level         | data map                      | top level       |
-| `lkimg`   | `options.image`                                | top level         | not used: FCM shows the image | sent as `image` |
-| `lkbadge` | the badge number                               | on a data message | on a data message, as text    | whenever set    |
-| `lkw`     | the `web` block: icon, actions, and the rest   | not used          | not used                      | top level       |
+| Key       | Holds                                             | APNs              | FCM                           | Web Push        |
+| --------- | ------------------------------------------------- | ----------------- | ----------------------------- | --------------- |
+| `lkn`     | the id of this person's inbox row                 | top level         | data map                      | top level       |
+| `lk`      | the send's `data`, as the JSON object you sent    | top level         | not used: keys are flattened  | top level       |
+| `lklink`  | `options.link`                                    | top level         | data map                      | top level       |
+| `lkimg`   | `options.image`                                   | top level         | not used: FCM shows the image | sent as `image` |
+| `lkbadge` | the badge number                                  | on a data message | on a data message, as text    | whenever set    |
+| `lkw`     | the `web` block: icon, actions, and the rest      | not used          | not used                      | top level       |
+| `lka`     | the `android` block, for a phone without Firebase | not used          | not used                      | top level       |
 
 On FCM your `data` object's keys sit directly in the data map beside the envelope's, and every value is text.
 

@@ -73,5 +73,5 @@ Servers that embed `leptoskit.toml` with `LeptoskitConfig::from_toml(include_str
 - Opening the generated Android project directly in Android Studio builds without the flavor; leptoskit applies the flavor's `applicationId` via a Gradle init script passed during `lk build` and `lk publish`.
 - Build one flavor of a platform at a time; generated host outputs under `.leptoskit/` are overwritten by the most recent build.
 - Windows and Linux hosts created before this feature keep their compiled-in window titles until updated to read `generated::DISPLAY_NAME`.
-- A push-enabled Android app needs the flavor's package ID registered in Firebase. Give the flavor its own `app-id` in `[flavors.<name>.native.android.firebase]`, or add its package ID to `google-services.json`.
+- An Android app that gets its pushes through Firebase needs the flavor's package ID registered in Firebase. Give the flavor its own `app-id` in `[flavors.<name>.native.android.firebase]`, or add its package ID to `google-services.json`.
 - Firefox extensions need their own `extension.firefox.id` inside the flavor.

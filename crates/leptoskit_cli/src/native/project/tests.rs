@@ -1329,21 +1329,9 @@ fn the_android_push_configuration_comes_and_goes_with_the_setting() {
 	assert!(!plugins.exists());
 	let plain = bytes(&manifest);
 
-	// Opting in with neither the settings nor the app author's
-	// `google-services.json` stops before anything is written, and names
-	// both. `google-services.json` is never generated.
-	std::fs::remove_file(&configuration).unwrap();
+	// With the app author's `google-services.json`, opting in adds all four
+	// pieces.
 	config.native.android.push = true;
-	let error = generate(&root, &config, &registry, Target::Android, false)
-		.unwrap_err()
-		.to_string();
-	assert!(error.contains("google-services.json"), "{error}");
-	assert!(error.contains("[native.android.firebase]"), "{error}");
-	assert_eq!(bytes(&dependencies), b"", "nothing was written");
-	assert!(!service.exists());
-
-	// With the file present, opting in adds all four pieces.
-	fixture(&configuration, "{}");
 	generate(&root, &config, &registry, Target::Android, false).unwrap();
 	assert_eq!(
 		bytes(&dependencies),
@@ -1515,6 +1503,105 @@ fn the_android_firebase_settings_replace_the_google_services_file() {
 	assert!(!values.exists());
 	assert!(!plugins.exists());
 	assert!(!configuration_was_declared(&manifest));
+}
+
+/// Push with no Firebase settings at all builds an app that asks Google Play
+/// services for its address: none of Firebase's pieces, and a receiver that
+/// only Google Play services can reach. An app that has settings gets the
+/// opposite, and one that turns push off gets neither.
+#[test]
+fn android_push_without_firebase_settings_needs_no_firebase() {
+	let directory = tempfile::tempdir().unwrap();
+	let root = directory.path().canonicalize().unwrap();
+	let notifications = root.join("sdk/notifications");
+	fixture(
+		&notifications.join("android/NotificationsPlugin.kt"),
+		"// notifications",
+	);
+	let mut registry = metadata_registry(
+		&root,
+		&[serde_json::json!({
+			"name": "notifications",
+			"android-type": "dev.leptoskit.plugins.notifications.NotificationsPlugin",
+			"android-context": true,
+		})],
+	);
+	registry.plugins[0].directory = notifications;
+	registry.plugins[0].package_name = "leptoskit_plugin_notifications".into();
+
+	for source in [
+		"android/NativePlugin.kt",
+		"android/proguard-rules.pro",
+		"mobile/LeptosKitView.kt",
+	] {
+		fixture(&registry.bridge.join(source), "// bridge fixture");
+	}
+
+	let generated = root.join(".leptoskit/android");
+	let read = |file: &str| std::fs::read_to_string(generated.join(file)).unwrap();
+	let configuration = root.join("hosts/android/app/google-services.json");
+	fixture(
+		&root.join("hosts/android/app/src/main/AndroidManifest.xml"),
+		"<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><application/></manifest>",
+	);
+	// The app's script reads nothing Firebase needs, and none of it is asked
+	// for.
+	fixture(&root.join("hosts/android/app/build.gradle.kts"), "");
+	let mut config = leptoskit_config::LeptoskitConfig::default();
+	let generate = |config: &leptoskit_config::LeptoskitConfig| {
+		generate(&root, config, &registry, Target::Android, false).unwrap();
+	};
+	generate(&config);
+	let plain = read("AndroidManifest.xml");
+	assert!(!plain.contains(WEB_PUSH_RECEIVER), "{plain}");
+
+	config.native.android.push = true;
+	generate(&config);
+	let manifest = read("AndroidManifest.xml");
+	assert!(
+		manifest.contains(
+			"<receiver android:name=\"dev.leptoskit.plugins.notifications.WebPushReceiver\" \
+			 android:exported=\"true\" \
+			 android:permission=\"com.google.android.c2dm.permission.SEND\">\n<intent-filter><action \
+			 android:name=\"com.google.android.c2dm.intent.RECEIVE\"/></intent-filter>\n</receiver>"
+		),
+		"{manifest}"
+	);
+
+	for declared in [
+		"<uses-permission android:name=\"com.google.android.c2dm.permission.RECEIVE\"/>",
+		"<package android:name=\"com.google.android.gms\"/>",
+		"android:value=\"leptoskit.notifications.default\"",
+	] {
+		assert!(manifest.contains(declared), "{declared} in {manifest}");
+	}
+
+	assert!(!manifest.contains(MESSAGING_SERVICE), "{manifest}");
+	assert_eq!(read("plugin-dependencies.txt"), "");
+	assert_eq!(read("proguard-rules.pro"), "// bridge fixture");
+	assert!(!generated.join(GRADLE_PLUGINS_FILE).exists());
+	assert!(
+		!generated
+			.join("sources")
+			.join(MESSAGING_SERVICE_FILE)
+			.exists()
+	);
+
+	// A Firebase project takes over: two routes would each show a push.
+	fixture(
+		&root.join("hosts/android/app/build.gradle.kts"),
+		include_str!("../templates/build.gradle.kts"),
+	);
+	fixture(&configuration, "{}");
+	generate(&config);
+	let manifest = read("AndroidManifest.xml");
+	assert!(manifest.contains(MESSAGING_SERVICE), "{manifest}");
+	assert!(!manifest.contains(WEB_PUSH_RECEIVER), "{manifest}");
+
+	std::fs::remove_file(&configuration).unwrap();
+	config.native.android.push = false;
+	generate(&config);
+	assert_eq!(read("AndroidManifest.xml"), plain);
 }
 
 /// The scaffold's Gradle script applies each listed plugin by id. Gradle's

@@ -57,22 +57,23 @@ There are two kinds of caller, and no operation serves both:
 
 ### Called by the signed-in person
 
-| Operation                 | Module | What it does                                                        | Explained in                                                 |
-| ------------------------- | ------ | ------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `inbox`                   | root   | a page of their inbox, live                                         | [The inbox](inbox.md#read-the-inbox-on-any-platform)         |
-| `unread_count`            | root   | how many visible items they have not read, live                     | [The inbox](inbox.md#read-the-inbox-on-any-platform)         |
-| `mark_read`               | root   | marks one item read                                                 | [The inbox](inbox.md#read-the-inbox-on-any-platform)         |
-| `mark_dismissed`          | root   | dismisses one item                                                  | [The inbox](inbox.md#read-the-inbox-on-any-platform)         |
-| `mark_opened`             | root   | records that they opened one item from its push, and marks it read  | [Receiving](receiving.md#record-the-open)                    |
-| `category_preferences`    | root   | the categories they have set                                        | [The inbox](inbox.md#categories-and-opt-outs)                |
-| `set_category_preference` | root   | opts them out of, or back into, one category                        | [The inbox](inbox.md#categories-and-opt-outs)                |
-| `subscribe`               | root   | subscribes them to an open topic                                    | [Audiences](audiences.md#let-people-subscribe-themselves)    |
-| `unsubscribe`             | root   | unsubscribes them from a topic                                      | [Audiences](audiences.md#let-people-subscribe-themselves)    |
-| `my_topics`               | root   | the topics they hold, live                                          | [Audiences](audiences.md#let-people-subscribe-themselves)    |
-| `register_push_endpoint`  | `push` | enrolls a device; `native::enroll` and `browser::enroll` call it    | [Push setup](push-setup.md#enroll-a-device)                  |
-| `push_endpoints`          | `push` | their devices, without credentials                                  | [Push setup](push-setup.md#when-the-server-revokes-a-device) |
-| `push_endpoint_standing`  | `push` | whether one of their enrollments still stands; `reconcile` calls it | [Push setup](push-setup.md#when-the-server-revokes-a-device) |
-| `revoke_push_endpoint`    | `push` | removes one of their devices                                        | [Push setup](push-setup.md#when-the-server-revokes-a-device) |
+| Operation                 | Module | What it does                                                        | Explained in                                                   |
+| ------------------------- | ------ | ------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `inbox`                   | root   | a page of their inbox, live                                         | [The inbox](inbox.md#read-the-inbox-on-any-platform)           |
+| `unread_count`            | root   | how many visible items they have not read, live                     | [The inbox](inbox.md#read-the-inbox-on-any-platform)           |
+| `mark_read`               | root   | marks one item read                                                 | [The inbox](inbox.md#read-the-inbox-on-any-platform)           |
+| `mark_dismissed`          | root   | dismisses one item                                                  | [The inbox](inbox.md#read-the-inbox-on-any-platform)           |
+| `mark_opened`             | root   | records that they opened one item from its push, and marks it read  | [Receiving](receiving.md#record-the-open)                      |
+| `category_preferences`    | root   | the categories they have set                                        | [The inbox](inbox.md#categories-and-opt-outs)                  |
+| `set_category_preference` | root   | opts them out of, or back into, one category                        | [The inbox](inbox.md#categories-and-opt-outs)                  |
+| `subscribe`               | root   | subscribes them to an open topic                                    | [Audiences](audiences.md#let-people-subscribe-themselves)      |
+| `unsubscribe`             | root   | unsubscribes them from a topic                                      | [Audiences](audiences.md#let-people-subscribe-themselves)      |
+| `my_topics`               | root   | the topics they hold, live                                          | [Audiences](audiences.md#let-people-subscribe-themselves)      |
+| `register_push_endpoint`  | `push` | enrolls a device; `native::enroll` and `browser::enroll` call it    | [Push setup](push-setup.md#enroll-a-device)                    |
+| `push_endpoints`          | `push` | their devices, without credentials                                  | [Push setup](push-setup.md#when-the-server-revokes-a-device)   |
+| `push_endpoint_standing`  | `push` | whether one of their enrollments still stands; `reconcile` calls it | [Push setup](push-setup.md#when-the-server-revokes-a-device)   |
+| `push_endpoint_summary`   | `push` | one of their devices, and whether its address died                  | [Push setup](push-setup.md#android-without-a-firebase-project) |
+| `revoke_push_endpoint`    | `push` | removes one of their devices                                        | [Push setup](push-setup.md#when-the-server-revokes-a-device)   |
 
 ### Checking input before you call
 
@@ -221,8 +222,8 @@ The service starts with an empty environment. It receives a variable only when t
 | `[services.notifications] secrets`          | the variables above that the service may read                                           |
 | `[native] plugins = ["notifications"]`      | adds the notifications plugin to a native app: local banners, enrollment, and receiving |
 | `[native.ios] aps-environment`              | turns push on for the iOS build                                                         |
-| `[native.android] push`                     | turns push on for the Android build; needs the app's Firebase settings                  |
-| `[native.android.firebase]`                 | those settings: `project-id`, `app-id`, `api-key`; replaces `google-services.json`      |
+| `[native.android] push`                     | turns push on for the Android build, through Firebase or without it                     |
+| `[native.android.firebase]`                 | the app's Firebase settings, if it has a project: `project-id`, `app-id`, `api-key`     |
 | `[native.macos] aps-environment`            | turns push on for the macOS build                                                       |
 | `[native.macos] provisioning-profile`       | the profile a push-enabled Mac app embeds; required with `aps-environment`              |
 | `[app.icons] notification`                  | the small icon an Android push shows                                                    |

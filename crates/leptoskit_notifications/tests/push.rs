@@ -3111,6 +3111,31 @@ async fn the_web_push_gone_answers_invalidate_too() {
 	);
 	let endpoints = endpoints_of(&service, ALICE).await;
 	assert!(endpoints[0]["invalidated_at"].is_string());
+
+	// The device learns the same about its own endpoint in one read, and
+	// nobody else learns that it exists.
+	let asked = json!({ "endpoint": endpoints[0]["id"] });
+	let own = post(
+		&service,
+		"push_endpoint_summary",
+		asked.clone(),
+		Some(&signed_in(ALICE)),
+	)
+	.await;
+	assert_eq!(own.0, 200, "{}", own.1);
+	assert_eq!(
+		serde_json::from_str::<Value>(&own.1).unwrap(),
+		endpoints[0],
+		"as the list shows it"
+	);
+	let others = post(
+		&service,
+		"push_endpoint_summary",
+		asked,
+		Some(&signed_in(BOB)),
+	)
+	.await;
+	assert_eq!(others, (200, "null".to_owned()));
 }
 
 /// Enrolls ALICE at a new address of Google's, which an Android phone
@@ -3178,6 +3203,48 @@ async fn a_new_web_address_that_never_works_is_gone_after_a_minute() {
 		vec![("rejected".to_owned(), Some("unregistered".to_owned()))]
 	);
 	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_string());
+}
+
+/// A device enrolled long ago that gets another address, as when a browser
+/// changes it or Google Play services hands out a new one, renews its
+/// enrollment with it. That address is new, however old the enrollment.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_enrolled_devices_next_web_address_is_new_too() {
+	let mock = Mock::new();
+	let service = new_address(&mock, 2).await;
+	age_endpoints(&service).await;
+	let first = endpoints_of(&service, ALICE).await[0]["id"].clone();
+
+	let next = format!("https://{FCM_HOST}/fcm/send/fedcba654321");
+	let (status, body) = post(
+		&service,
+		"register_push_endpoint",
+		json!({ "credential": web_credential(&next), "renews": first }),
+		Some(&signed_in(ALICE)),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let second = serde_json::from_str::<Value>(&body).unwrap()["id"].clone();
+	assert_ne!(first, second, "another address is another endpoint");
+
+	// The device retires its old address, as `native::reconcile` does.
+	let (status, body) = post(
+		&service,
+		"revoke_push_endpoint",
+		json!({ "endpoint": first }),
+		Some(&signed_in(ALICE)),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+
+	let (status, _) = send(&service, "moved", spec(), &[ALICE]).await;
+	assert_eq!(status, 200);
+	assert_eq!(
+		settled_rewinding(&service, "moved").await,
+		vec![("accepted".to_owned(), None)]
+	);
+	assert_eq!(delivery_status(&service, "moved").await[0]["attempts"], 3);
+	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_null());
 }
 
 /// An address that has taken a push is known, however new: when the push
@@ -4638,6 +4705,13 @@ async fn the_web_push_wire_carries_the_send_options() {
 					"dir": "rtl",
 					"lang": "de",
 				},
+				"android": {
+					"channel_id": "billing",
+					"color": "#ff8800",
+					"icon": "ic_invoice",
+					"tag": "invoice-42",
+					"sticky": true,
+				},
 			},
 		}),
 		&[ALICE],
@@ -4672,6 +4746,17 @@ async fn the_web_push_wire_carries_the_send_options() {
 	assert_eq!(payload["lkw"]["dir"], "rtl");
 	assert_eq!(payload["lkw"]["lang"], "de");
 	assert!(payload["lkdata"].is_null(), "a visible send is not flagged");
+	assert_eq!(
+		payload["lka"],
+		json!({
+			"channel": "leptoskit.notifications.billing",
+			"color": "#ff8800",
+			"icon": "ic_invoice",
+			"tag": "invoice-42",
+			"sticky": true,
+		}),
+		"what the plugin reads on an Android phone without Firebase"
+	);
 
 	// A default send keeps today's urgency and today's envelope keys.
 	let (status, body) = send(&service, "web-plain", spec(), &[ALICE]).await;
