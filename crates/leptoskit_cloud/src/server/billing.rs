@@ -1808,17 +1808,163 @@ async fn is_cap_reached(
 /// overage minor units already collected for an organisation in a UTC month.
 pub(crate) const SOLANA_OVERAGE_METER: &str = "solana_overage_minor";
 
-/// Computes `(pending_overage_minor, spend_cap_minor)` for `organization`,
-/// whose running Solana subscription is `account`, in `period`
-/// (`YYYY-MM`), on the plan the subscription pays for
-/// ([`BillingAccount::subscribed_plan`]), whatever plan a grant puts the
-/// organisation on.
-///
-/// Returns `(0, spend_cap)` when Solana overages are disabled, when the
-/// subscribed plan is unpriced, costs nothing or is priced by agreement,
-/// when the organisation held a plan grant at any moment in `period`
-/// ([`super::plans::held_grant`]), or when all metered overage within the
-/// spend cap has already been collected.
+/// Maximum organisations per batched `IN (...)` lookup in billing queries.
+const BILLING_ORG_BATCH: usize = 500;
+
+/// Computes `(pending_overage_minor, spend_cap_minor)` for each
+/// `(organization, account)` pair in `accounts`, batching plan-grant,
+/// usage-total, and collected-overage lookups across all organisations.
+pub(crate) async fn pending_solana_overages(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	accounts: &[(&Org, &BillingAccount)],
+	period: &str,
+) -> leptoskit_db::Result<HashMap<Id<Organization>, (u64, Option<u64>)>> {
+	if accounts.is_empty() {
+		return Ok(HashMap::new());
+	}
+
+	let allow_overages = shipping
+		.solana_payments
+		.as_ref()
+		.is_some_and(|config| config.allow_overages);
+	let mut results: HashMap<Id<Organization>, (u64, Option<u64>)> =
+		HashMap::with_capacity(accounts.len());
+	struct PendingSolanaOverageCheck<'a> {
+		org_id: Id<Organization>,
+		catalogue: &'a Catalogue,
+		plan: &'a Plan,
+		basis: CapBasis,
+		spend_cap: Option<u64>,
+	}
+
+	let mut pending_checks: Vec<PendingSolanaOverageCheck<'_>> = Vec::new();
+
+	for &(organization, account) in accounts {
+		let Some((catalogue, plan)) = shipping.catalogue.as_ref().and_then(|catalogue| {
+			account
+				.subscribed_plan
+				.as_deref()
+				.and_then(|plan| catalogue.plan(plan))
+				.map(|plan| (catalogue, plan))
+		}) else {
+			results.insert(organization.id, (0, None));
+			continue;
+		};
+
+		// The subscription pays: its own cap, on its own plan.
+		let basis = CapBasis {
+			own: account.spend_cap,
+			unbilled: false,
+			metered: metered_billing(shipping, Some(account)),
+		};
+		let (spend_cap, _) = effective_cap(plan, basis);
+
+		if plan.monthly.is_none() || plan.is_free() || !allow_overages {
+			results.insert(organization.id, (0, spend_cap));
+			continue;
+		}
+
+		pending_checks.push(PendingSolanaOverageCheck {
+			org_id: organization.id,
+			catalogue,
+			plan,
+			basis,
+			spend_cap,
+		});
+	}
+
+	if pending_checks.is_empty() {
+		return Ok(results);
+	}
+
+	let mut candidate_ids: Vec<Id<Organization>> =
+		pending_checks.iter().map(|check| check.org_id).collect();
+	candidate_ids.sort_unstable();
+	candidate_ids.dedup();
+	let granted = super::plans::held_grant(db, &candidate_ids, period).await?;
+	let mut billable_ids: Vec<Id<Organization>> = Vec::with_capacity(candidate_ids.len());
+
+	for check in &pending_checks {
+		if granted.contains(&check.org_id) {
+			results.insert(check.org_id, (0, check.spend_cap));
+		} else {
+			billable_ids.push(check.org_id);
+		}
+	}
+
+	billable_ids.sort_unstable();
+	billable_ids.dedup();
+
+	if billable_ids.is_empty() {
+		return Ok(results);
+	}
+
+	let mut usage_by_org: HashMap<Id<Organization>, Vec<crate::tables::UsageTotal>> =
+		HashMap::with_capacity(billable_ids.len());
+	let mut collected_by_org: HashMap<Id<Organization>, u64> =
+		HashMap::with_capacity(billable_ids.len());
+
+	for batch in billable_ids.chunks(BILLING_ORG_BATCH) {
+		for row in crate::tables::UsageTotal::query()
+			.filter(|row| row.organization_id.in_list(batch.to_vec()) & row.period.eq(period))
+			.all(db)
+			.await?
+		{
+			usage_by_org
+				.entry(row.organization_id)
+				.or_default()
+				.push(row);
+		}
+
+		for row in MeterExport::query()
+			.filter(|row| {
+				row.organization_id.in_list(batch.to_vec())
+					& row.period.eq(period)
+					& row.meter.eq(SOLANA_OVERAGE_METER)
+			})
+			.all(db)
+			.await?
+		{
+			collected_by_org.insert(
+				row.organization_id,
+				u64::try_from(row.exported_quantity.max(0)).unwrap_or(0),
+			);
+		}
+	}
+
+	for check in pending_checks {
+		if granted.contains(&check.org_id) {
+			continue;
+		}
+
+		let rows = usage_by_org
+			.get(&check.org_id)
+			.map_or(&[][..], Vec::as_slice);
+		let summary = bill(
+			check.catalogue,
+			check.plan,
+			metering::total(rows),
+			check.basis,
+		);
+		let capped_over = match summary.spend_cap {
+			Some(cap) => summary.over.min(cap),
+			None => summary.over,
+		};
+		let already_collected = collected_by_org.get(&check.org_id).copied().unwrap_or(0);
+		results.insert(
+			check.org_id,
+			(
+				capped_over.saturating_sub(already_collected),
+				summary.spend_cap,
+			),
+		);
+	}
+
+	Ok(results)
+}
+
+#[cfg(test)]
 pub(crate) async fn pending_solana_overage(
 	db: &impl leptoskit_db::Read,
 	shipping: &Shipping,
@@ -1826,60 +1972,8 @@ pub(crate) async fn pending_solana_overage(
 	account: &BillingAccount,
 	period: &str,
 ) -> leptoskit_db::Result<(u64, Option<u64>)> {
-	let Some((catalogue, plan)) = shipping.catalogue.as_ref().and_then(|catalogue| {
-		account
-			.subscribed_plan
-			.as_deref()
-			.and_then(|plan| catalogue.plan(plan))
-			.map(|plan| (catalogue, plan))
-	}) else {
-		return Ok((0, None));
-	};
-	// The subscription pays: its own cap, on its own plan.
-	let basis = CapBasis {
-		own: account.spend_cap,
-		unbilled: false,
-		metered: metered_billing(shipping, Some(account)),
-	};
-	let (spend_cap, _) = effective_cap(plan, basis);
-
-	if plan.monthly.is_none()
-		|| plan.is_free()
-		|| !shipping
-			.solana_payments
-			.as_ref()
-			.is_some_and(|config| config.allow_overages)
-		|| super::plans::held_grant(db, &[organization.id], period)
-			.await?
-			.contains(&organization.id)
-	{
-		return Ok((0, spend_cap));
-	}
-
-	let rows = metering::rows(db, organization.id, period).await?;
-	let summary = bill(catalogue, plan, metering::total(&rows), basis);
-
-	let capped_over = match summary.spend_cap {
-		Some(cap) => summary.over.min(cap),
-		None => summary.over,
-	};
-
-	let org_id = organization.id;
-	let already_collected = MeterExport::query()
-		.filter(|row| {
-			row.organization_id.eq(org_id)
-				& row.period.eq(period)
-				& row.meter.eq(SOLANA_OVERAGE_METER)
-		})
-		.first(db)
-		.await?
-		.map_or(0_u64, |row| {
-			u64::try_from(row.exported_quantity.max(0)).unwrap_or(0)
-		});
-	Ok((
-		capped_over.saturating_sub(already_collected),
-		summary.spend_cap,
-	))
+	let mut map = pending_solana_overages(db, shipping, &[(organization, account)], period).await?;
+	Ok(map.remove(&organization.id).unwrap_or((0, None)))
 }
 
 /// Whether `live`'s planned processes exceed `organization`'s current plan

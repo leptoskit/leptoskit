@@ -6,7 +6,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use leptoskit_email::prelude::*;
+use leptoskit_email::Brand;
+use leptoskit_email::Color;
+use leptoskit_email::Message;
+use leptoskit_email::WebUrl;
+use leptoskit_email::templates::Invitation;
+use leptoskit_email::templates::OneTimeCode;
+use leptoskit_email::templates::SecurityNotice;
+use leptoskit_email::templates::Words;
 
 /// An email to send.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +59,37 @@ impl Mail {
 			text: text.into(),
 			html: Some(html.into()),
 		}
+	}
+
+	/// The code this email carries, such as `K7QM-R2XD`, wherever the
+	/// [`EmailRenderer`] put it: what a test types back in. It's the last
+	/// one on a line of its own in the text, as the templates write it, or
+	/// else the first word in the text or the subject that is written like
+	/// a code.
+	///
+	/// `None` when nothing is. A name can be, such as a team's called
+	/// `ACME-LABS`, so this doesn't tell whether an email has a code.
+	///
+	/// ```
+	/// use leptoskit_auth::Mail;
+	///
+	/// let mail = Mail::plain("ada@example.com", "Your code", "Enter K7QM-R2XD.");
+	/// assert_eq!(mail.code(), Some("K7QM-R2XD"));
+	/// ```
+	#[must_use]
+	pub fn code(&self) -> Option<&str> {
+		let is_code = |word: &&str| crate::secrets::is_written_code(word);
+		// The last, as an email starts with the app's name on its own line.
+		self.text.lines().map(str::trim).rfind(is_code).or_else(|| {
+			[&self.text, &self.subject]
+				.into_iter()
+				.flat_map(|words| {
+					words.split(|character: char| {
+						!character.is_ascii_alphanumeric() && character != '-'
+					})
+				})
+				.find(is_code)
+		})
 	}
 }
 
@@ -161,18 +199,26 @@ pub struct RenderedMail {
 
 /// Renders transactional emails sent by [`Auth`](crate::Auth).
 ///
-/// [`DefaultEmailRenderer`] renders responsive HTML emails with plain-text
-/// fallbacks via `leptoskit_email`. Supply a custom implementation via
-/// [`AuthBuilder::email_renderer`](crate::AuthBuilder::email_renderer) to apply
-/// your own brand styling.
+/// [`DefaultEmailRenderer`] writes them with `leptoskit_email`'s templates. To
+/// have them in the app's own look, give
+/// [`AuthBuilder::email_brand`](crate::AuthBuilder::email_brand) its
+/// [`Brand`]. To write them yourself, implement this and pass it to
+/// [`AuthBuilder::email_renderer`](crate::AuthBuilder::email_renderer).
 pub trait EmailRenderer: Send + Sync + 'static {
+	/// What these emails call the app, where that isn't
+	/// [`AuthBuilder::app_name`](crate::AuthBuilder::app_name). The message
+	/// of a [`SecurityNoticeEmail`] that names the app says this.
+	fn app_name(&self) -> Option<&str> {
+		None
+	}
+
 	/// Renders the one-time sign-in code email.
 	fn sign_in_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail;
 
 	/// Renders the code that confirms an address a signed-in person is
 	/// adding to their account. By default, [`DefaultEmailRenderer`]'s.
 	fn confirm_email_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail {
-		code_mail(info, CodeWords::confirm_email(info))
+		unbranded(info.app_name, info.origin).confirm_email_code(info)
 	}
 
 	/// Renders the code that confirms a password sign-in on a device the
@@ -180,7 +226,7 @@ pub trait EmailRenderer: Send + Sync + 'static {
 	/// device, so someone who didn't sign in learns their password is
 	/// known. By default, [`DefaultEmailRenderer`]'s.
 	fn new_device_code(&self, info: &NewDeviceCodeEmail<'_>) -> RenderedMail {
-		code_mail(&info.code, CodeWords::new_device(info))
+		unbranded(info.code.app_name, info.code.origin).new_device_code(info)
 	}
 
 	/// Renders an account security notification email.
@@ -189,414 +235,326 @@ pub trait EmailRenderer: Send + Sync + 'static {
 	/// Renders an invitation to join an organization. By default,
 	/// [`DefaultEmailRenderer`]'s.
 	fn organization_invitation(&self, info: &InvitationEmail<'_>) -> RenderedMail {
-		invitation_mail(info)
+		unbranded(info.app_name, None).organization_invitation(info)
 	}
 
 	/// Renders the code that proves someone receives mail at an
 	/// organization's email domain. By default, [`DefaultEmailRenderer`]'s.
 	fn domain_code(&self, info: &DomainCodeEmail<'_>) -> RenderedMail {
-		code_mail(&info.code, CodeWords::domain(info))
+		unbranded(info.code.app_name, info.code.origin).domain_code(info)
 	}
 
 	/// Renders the setup link an organization's owner sends its IT admin.
 	/// By default, [`DefaultEmailRenderer`]'s.
 	fn setup_link(&self, info: &SetupLinkEmail<'_>) -> RenderedMail {
-		setup_link_mail(info)
+		unbranded(info.app_name, None).setup_link(info)
 	}
 }
 
-/// What a code email says around its code.
-struct CodeWords {
-	subject: String,
-	text: String,
-	preview: String,
-	heading: &'static str,
-	lead: String,
+/// The renderer an app gets when it sets nothing: [`BrandedEmailRenderer`] in
+/// plain black and white, named after the app.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DefaultEmailRenderer;
+
+impl EmailRenderer for DefaultEmailRenderer {
+	fn sign_in_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail {
+		unbranded(info.app_name, info.origin).sign_in_code(info)
+	}
+
+	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail {
+		unbranded(info.app_name, info.origin).security_notice(info)
+	}
 }
 
-impl CodeWords {
-	fn sign_in(info: &SignInCodeEmail<'_>) -> Self {
-		let (app, code, minutes) = (info.app_name, info.code, info.expires_minutes);
-		Self {
-			subject: format!("Your {app} sign-in code: {code}"),
-			text: format!(
-				"Your code to sign in to {app} is {code}.\n\nIt works once, for the next \
-				 {minutes} minutes. If you didn't ask for it, you can ignore this email."
-			),
-			preview: format!("Your {app} sign-in code is {code} — valid for {minutes} minutes."),
-			heading: "Your sign-in code",
-			lead: format!(
-				"Enter this one-time code to sign in to {app}. It works once and expires in \
-				 {minutes} minutes."
-			),
+/// The templates in black and white, for an app that has a name and no
+/// [`Brand`].
+fn unbranded(app_name: &str, origin: Option<&str>) -> BrandedEmailRenderer {
+	const INK: Color = Color::hex(0x18_181b);
+	let mut brand = Brand::new(app_name, INK);
+	brand.url = origin.and_then(|origin| WebUrl::parse(origin).ok());
+	BrandedEmailRenderer::new(brand)
+}
+
+/// Writes every email auth sends with `leptoskit_email`'s templates, in the
+/// app's [`Brand`]: its name, colours, logo and footer.
+///
+/// [`AuthBuilder::email_brand`](crate::AuthBuilder::email_brand) sets one.
+/// Emails call the app by the brand's name. A code is only ever in the body:
+/// a subject shows on a locked phone.
+#[derive(Clone, Debug)]
+pub struct BrandedEmailRenderer {
+	brand: Brand,
+}
+
+impl BrandedEmailRenderer {
+	/// A renderer for `brand`.
+	#[must_use]
+	pub const fn new(brand: Brand) -> Self {
+		Self { brand }
+	}
+
+	fn code(&self, info: &SignInCodeEmail<'_>, words: CodeWords) -> RenderedMail {
+		let code = OneTimeCode {
+			recipient: info.recipient,
+			code: info.code,
+			expires_minutes: info.expires_minutes,
+		};
+		// How long it lasts is said the same way under every subject.
+		let lasts = code.words(&self.brand).preview;
+		code.render_with(
+			&self.brand,
+			&Words {
+				subject: words.subject,
+				lead: format!("{} {lasts}", words.lead),
+				preview: lasts,
+				heading: words.heading.to_owned(),
+				button: String::new(),
+				note: words.note,
+			},
+		)
+		.into()
+	}
+
+	/// An email that leads to a link, in the template's words unless it has
+	/// its own. A link that isn't a web address, as from an app whose origin
+	/// isn't one, can't go behind a button: that email is only a line of
+	/// plain text.
+	fn link(&self, email: &LinkEmail<'_>) -> RenderedMail {
+		let Ok(link) = WebUrl::parse(email.link) else {
+			let subject = self.brand.email(&email.subject).render().subject;
+			return RenderedMail {
+				text: format!("{subject}: {}", email.link),
+				subject,
+				html: None,
+			};
+		};
+		let invitation = Invitation {
+			recipient: email.recipient,
+			inviter: email.inviter,
+			to: email.organization,
+			role: email.role,
+			link: &link,
+			expires_days: email.expires_days,
+		};
+		match &email.words {
+			Some(words) => invitation.render_with(&self.brand, words),
+			None => invitation.render(&self.brand),
 		}
+		.into()
+	}
+}
+
+impl EmailRenderer for BrandedEmailRenderer {
+	fn app_name(&self) -> Option<&str> {
+		Some(&self.brand.name)
 	}
 
-	fn new_device(info: &NewDeviceCodeEmail<'_>) -> Self {
-		let SignInCodeEmail {
-			app_name: app,
-			code,
-			expires_minutes: minutes,
-			..
-		} = info.code;
-		let device = info.device;
+	fn sign_in_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail {
+		let (app, recipient) = (&self.brand.name, info.recipient);
+		self.code(
+			info,
+			CodeWords {
+				subject: format!("Your {app} sign-in code"),
+				heading: "Your sign-in code",
+				lead: format!("Enter this code to sign in to {app} as {recipient}."),
+				note: format!(
+					"If you didn't ask for it, you can ignore this email: nobody can finish this \
+					 sign-in without the code. Don't share it: nobody at {app} will ask you for it."
+				),
+			},
+		)
+	}
 
+	fn confirm_email_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail {
+		let app = &self.brand.name;
+		self.code(
+			info,
+			CodeWords {
+				subject: format!("Your {app} confirmation code"),
+				heading: "Confirm your email address",
+				lead: format!("Enter this code to add this address to your {app} account."),
+				note:
+					"If you didn't ask for it, you can ignore this email: the address isn't added \
+				       without it."
+						.to_owned(),
+			},
+		)
+	}
+
+	fn new_device_code(&self, info: &NewDeviceCodeEmail<'_>) -> RenderedMail {
+		let (app, device) = (&self.brand.name, info.device);
 		let from = match (info.place, info.ip) {
 			(Some(place), Some(ip)) => format!(" near {place} ({ip})"),
 			(Some(place), None) => format!(" near {place}"),
 			(None, Some(ip)) => format!(" at IP address {ip}"),
 			(None, None) => String::new(),
 		};
-
-		Self {
-			subject: format!("Confirm it's you signing in to {app}: {code}"),
-			text: format!(
-				"Someone just signed in to {app} with your password on {device}{from}, which \
-				 hasn't signed in to your account before. If it was you, enter {code} to \
-				 finish. It works once, for the next {minutes} minutes.\n\nIf it wasn't you, \
-				 someone knows your password: don't share this code with anyone, and change \
-				 your password."
-			),
-			preview: format!(
-				"Enter {code} to finish signing in on {device}. If it wasn't you, change your \
-				 password."
-			),
-			heading: "Confirm it's you",
-			lead: format!(
-				"Someone just signed in to {app} with your password on {device}{from}, which \
-				 hasn't signed in to your account before. If it was you, enter this code to \
-				 finish; it works once and expires in {minutes} minutes. If it wasn't, change \
-				 your password, and don't share this code."
-			),
-		}
-	}
-
-	fn domain(info: &DomainCodeEmail<'_>) -> Self {
-		let SignInCodeEmail {
-			app_name: app,
-			code,
-			expires_minutes: minutes,
-			..
-		} = info.code;
-		let (organization, domain) = (info.organization, info.domain);
-		Self {
-			subject: format!("Your {app} code to verify {domain}: {code}"),
-			text: format!(
-				"Your code to verify {domain} for {organization} on {app} is {code}.\n\nIt \
-				 works once, for the next {minutes} minutes. Once {domain} is verified, people \
-				 with an address there may be able to join {organization}. If you didn't ask for \
-				 it, you can ignore this email: nothing changes without it."
-			),
-			preview: format!(
-				"Your code to verify {domain} is {code} — valid for {minutes} minutes."
-			),
-			heading: "Verify your organization's domain",
-			lead: format!(
-				"Enter this one-time code in {app} to verify {domain} for {organization}. It works \
-				 once and expires in {minutes} minutes."
-			),
-		}
-	}
-
-	fn confirm_email(info: &SignInCodeEmail<'_>) -> Self {
-		let (app, code, minutes) = (info.app_name, info.code, info.expires_minutes);
-		Self {
-			subject: format!("Your {app} confirmation code: {code}"),
-			text: format!(
-				"Your code to add this address to your {app} account is {code}.\n\nIt works \
-				 once, for the next {minutes} minutes. If you didn't ask for it, you can ignore \
-				 this email: the address isn't added without it."
-			),
-			preview: format!(
-				"Your {app} confirmation code is {code} — valid for {minutes} minutes."
-			),
-			heading: "Confirm your email address",
-			lead: format!(
-				"Enter this one-time code in {app} to add this address to your account. It works \
-				 once and expires in {minutes} minutes."
-			),
-		}
-	}
-}
-
-/// Built-in responsive HTML + plain-text email renderer powered by
-/// `leptoskit_email`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DefaultEmailRenderer;
-
-impl EmailRenderer for DefaultEmailRenderer {
-	fn sign_in_code(&self, info: &SignInCodeEmail<'_>) -> RenderedMail {
-		code_mail(info, CodeWords::sign_in(info))
+		self.code(
+			&info.code,
+			CodeWords {
+				subject: format!("Confirm it's you signing in to {app}"),
+				heading: "Confirm it's you",
+				lead: format!(
+					"Someone just signed in to {app} with your password on {device}{from}, which \
+					 hasn't signed in to your account before. If it was you, enter this code to \
+					 finish."
+				),
+				note: "If it wasn't you, someone knows your password: don't share this code with \
+				       anyone, and change your password."
+					.to_owned(),
+			},
+		)
 	}
 
 	fn security_notice(&self, info: &SecurityNoticeEmail<'_>) -> RenderedMail {
-		let app = info.app_name;
-		let subject = format!("{app}: {}", info.title);
-		let text = info.message.to_owned();
+		let app = &self.brand.name;
+		let (what, advice) = split_advice(info.message);
+		let link = info.origin.and_then(|origin| WebUrl::parse(origin).ok());
+		SecurityNotice {
+			recipient: info.recipient,
+			event: info.title,
+			details: &[],
+			link: link.as_ref(),
+		}
+		.render_with(
+			&self.brand,
+			&Words {
+				subject: format!("{app}: {}", info.title),
+				preview: what.to_owned(),
+				heading: info.title.to_owned(),
+				lead: what.to_owned(),
+				button: format!("Open {app}"),
+				note: advice.unwrap_or_default().to_owned(),
+			},
+		)
+		.into()
+	}
 
-		let action_button = info.origin.map(|origin| {
-			Section()
-				.class("pt-2 pb-2")
-				.child(Button(format!("Open {app}"), origin).class(
-					"bg-[#18181b] dark:bg-[#fafafa] text-white dark:text-[#18181b] px-5 py-3 \
-					 rounded-lg text-sm font-semibold",
-				))
-		});
+	fn organization_invitation(&self, info: &InvitationEmail<'_>) -> RenderedMail {
+		self.link(&LinkEmail {
+			recipient: info.recipient,
+			inviter: info.inviter,
+			organization: info.organization,
+			role: Some(info.role),
+			link: info.link,
+			expires_days: info.expires_days,
+			subject: format!("Join {} on {}", info.organization, self.brand.name),
+			words: None,
+		})
+	}
 
-		let document = Html()
-			.child(Head().title(&subject))
-			.child(Preview(info.message))
-			.child(
-				Body()
-					.class(
-						"bg-[#f4f4f5] dark:bg-[#09090b] font-sans text-[#18181b] \
-						 dark:text-[#fafafa] py-10 px-4 antialiased",
-					)
-					.child(
-						Container()
-							.class(
-								"max-w-[560px] bg-white dark:bg-[#18181b] rounded-xl border \
-								 border-[#e4e4e7] dark:border-[#27272a] p-8",
-							)
-							.child(Badge("SECURITY NOTICE").class(
-								"bg-[#f4f4f5] dark:bg-[#27272a] text-[#52525b] \
-								 dark:text-[#d4d4d8] uppercase",
-							))
-							.child(Heading(info.title).class(
-								"m-0 mt-4 mb-3 text-2xl font-semibold leading-tight \
-								 text-[#18181b] dark:text-[#fafafa]",
-							))
-							.child(Text(info.message).class(
-								"m-0 mb-5 text-sm leading-relaxed text-[#52525b] \
-								 dark:text-[#d4d4d8]",
-							))
-							.child_opt(action_button)
-							.child(Hr().class("my-6 border-[#e4e4e7] dark:border-[#27272a]"))
-							.child(
-								Text(format!(
-									"This security notice was sent to {} for your {app} account.",
-									info.recipient
-								))
-								.class(
-									"m-0 text-xs leading-relaxed text-[#71717a] \
-									 dark:text-[#a1a1aa]",
-								),
-							),
-					),
-			);
+	fn domain_code(&self, info: &DomainCodeEmail<'_>) -> RenderedMail {
+		let app = &self.brand.name;
+		let (organization, domain) = (info.organization, info.domain);
+		self.code(
+			&info.code,
+			CodeWords {
+				subject: format!("Verify your organization's domain on {app}"),
+				heading: "Verify your organization's domain",
+				lead: format!("Enter this code to verify {domain} for {organization} on {app}."),
+				note: format!(
+					"Once {domain} is verified, people with an address there may be able to join \
+					 {organization}. If you didn't ask for the code, you can ignore this email: \
+					 nothing changes without it."
+				),
+			},
+		)
+	}
 
-		RenderedMail {
-			subject,
-			text,
-			html: Some(render_html(&document)),
+	fn setup_link(&self, info: &SetupLinkEmail<'_>) -> RenderedMail {
+		let (app, organization) = (&self.brand.name, info.organization);
+		let asked = info.inviter.map_or_else(
+			|| "You've been asked".to_owned(),
+			|inviter| format!("{inviter} has asked you"),
+		);
+		let lead = format!(
+			"{asked} to set up {} for {organization} on {app}.",
+			info.parts
+		);
+		let sign_in = if info.recipient.is_some() {
+			", once you sign in with this address"
+		} else {
+			""
+		};
+		let days = match info.expires_days {
+			1 => "1 day".to_owned(),
+			days => format!("{days} days"),
+		};
+		let subject = format!("Set up {organization} on {app}");
+		self.link(&LinkEmail {
+			recipient: info.recipient.unwrap_or_default(),
+			inviter: info.inviter,
+			organization,
+			role: None,
+			link: info.link,
+			expires_days: info.expires_days,
+			subject: subject.clone(),
+			words: Some(Words {
+				subject,
+				preview: lead.clone(),
+				heading: format!("Set up {organization}"),
+				lead,
+				button: "Start setting up".to_owned(),
+				note: format!(
+					"The link works for {days}{sign_in}, and you don't join {organization} by \
+					 using it. If you weren't expecting this, you can ignore this email: nothing \
+					 changes without you."
+				),
+			}),
+		})
+	}
+}
+
+/// What a code email says around its code, and around how long it lasts.
+struct CodeWords {
+	subject: String,
+	heading: &'static str,
+	lead: String,
+	note: String,
+}
+
+/// An email that leads to a link an organization sends.
+struct LinkEmail<'a> {
+	recipient: &'a str,
+	inviter: Option<&'a str>,
+	organization: &'a str,
+	role: Option<&'a str>,
+	link: &'a str,
+	expires_days: u64,
+	subject: String,
+	/// What it says, unless it's an invitation to join.
+	words: Option<Words>,
+}
+
+impl From<Message> for RenderedMail {
+	fn from(message: Message) -> Self {
+		Self {
+			subject: message.subject,
+			text: message.text,
+			html: Some(message.html),
 		}
 	}
 }
 
-/// [`DefaultEmailRenderer`]'s layout for an email that carries a code.
-fn code_mail(info: &SignInCodeEmail<'_>, words: CodeWords) -> RenderedMail {
-	let app = info.app_name;
-	let code = info.code;
-	let document = Html()
-		.child(Head().title(&words.subject))
-		.child(Preview(&words.preview))
-		.child(
-			Body()
-				.class(
-					"bg-[#f4f4f5] dark:bg-[#09090b] font-sans text-[#18181b] \
-					 dark:text-[#fafafa] py-10 px-4 antialiased",
-				)
-				.child(
-					Container()
-						.class(
-							"max-w-[560px] bg-white dark:bg-[#18181b] rounded-xl border \
-							 border-[#e4e4e7] dark:border-[#27272a] p-8",
-						)
-						.child(Text(app).class(
-							"m-0 mb-5 text-sm font-semibold tracking-wide text-[#52525b] \
-							 dark:text-[#a1a1aa]",
-						))
-						.child(Heading(words.heading).class(
-							"m-0 mb-3 text-2xl font-semibold leading-tight text-[#18181b] \
-							 dark:text-[#fafafa]",
-						))
-						.child(Text(&words.lead).class(
-							"m-0 mb-6 text-sm leading-relaxed text-[#52525b] \
-								 dark:text-[#d4d4d8]",
-						))
-						.child(
-							Callout()
-								.class(
-									"bg-[#f4f4f5] dark:bg-[#27272a] border-[#e4e4e7] \
-									 dark:border-[#3f3f46] rounded-lg py-6 px-4 text-center",
-								)
-								.child(Text(code).class(
-									"m-0 font-mono text-3xl font-bold tracking-[0.22em] \
-									 tabular-nums text-[#18181b] dark:text-[#fafafa]",
-								)),
-						)
-						.child(Hr().class("my-6 border-[#e4e4e7] dark:border-[#27272a]"))
-						.child(
-							Text(
-								"If you didn't ask for this code, you can safely ignore this \
-								 email.",
-							)
-							.class(
-								"m-0 text-xs leading-relaxed text-[#71717a] \
-								 dark:text-[#a1a1aa]",
-							),
-						),
-				),
-		);
-
-	RenderedMail {
-		subject: words.subject,
-		text: words.text,
-		html: Some(render_html(&document)),
-	}
-}
-
-/// [`DefaultEmailRenderer`]'s invitation to join an organization.
-fn invitation_mail(info: &InvitationEmail<'_>) -> RenderedMail {
-	let (app, organization, days) = (info.app_name, info.organization, info.expires_days);
-	let who = info.inviter.map_or_else(
-		|| "You've been".to_owned(),
-		|inviter| format!("{inviter} has"),
-	);
-	let role = info.role;
-	let lead = format!(
-		"{who} invited you to join {organization} on {app}, as {} {role}. The link works \
-		 for {days} days, for {} only.",
-		article(role),
-		info.recipient
-	);
-	let text = format!(
-		"{lead}\n\nOpen it to join: {}\n\nIf you weren't expecting it, you can ignore \
-		 this email: nothing happens without you.",
-		info.link
-	);
-
-	link_mail(&LinkWords {
-		app,
-		subject: format!("Join {organization} on {app}"),
-		heading: format!("Join {organization}"),
-		lead,
-		text,
-		button: format!("Join {organization}"),
-		link: info.link,
-		footer: "If you weren't expecting this invitation, you can ignore this email: nothing \
-		         happens without you.",
+/// Splits a security notice's message into what happened and what to do if
+/// it wasn't them, at the first sentence that starts the advice: "If you
+/// didn't…", "If it wasn't…", "If that wasn't you…", or a lockout's
+/// "That needed a code…: if it wasn't you…".
+#[must_use]
+pub fn split_advice(message: &str) -> (&str, Option<&str>) {
+	let lower = message.to_ascii_lowercase();
+	[
+		". if you didn't",
+		". if it wasn't",
+		". if that wasn't you",
+		". that needed",
+	]
+	.iter()
+	.filter_map(|marker| lower.find(marker))
+	.min()
+	.map_or((message, None), |stop| {
+		(message[..=stop].trim(), Some(message[stop + 1..].trim()))
 	})
-}
-
-/// [`DefaultEmailRenderer`]'s setup link for an organization's IT admin.
-fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
-	let (app, organization, days) = (info.app_name, info.organization, info.expires_days);
-	let who = info.inviter.map_or_else(
-		|| "You've been".to_owned(),
-		|inviter| format!("{inviter} has"),
-	);
-	let lead = format!(
-		"{who} asked you to set up {} for {organization} on {app}. The link works for \
-		 {days} days{}, and you don't join {organization} by using it.",
-		info.parts,
-		if info.recipient.is_some() {
-			", once you sign in with this address"
-		} else {
-			""
-		},
-	);
-	let text = format!(
-		"{lead}\n\nOpen it to start: {}\n\nIf you weren't expecting it, you can ignore \
-		 this email: nothing changes without you.",
-		info.link
-	);
-
-	link_mail(&LinkWords {
-		app,
-		subject: format!("Set up {organization} on {app}"),
-		heading: format!("Set up {organization}"),
-		lead,
-		text,
-		button: "Start setting up".to_owned(),
-		link: info.link,
-		footer: "If you weren't expecting this, you can ignore this email: nothing changes \
-		         without you.",
-	})
-}
-
-/// What an email that leads to one link says.
-struct LinkWords<'a> {
-	app: &'a str,
-	subject: String,
-	heading: String,
-	lead: String,
-	/// The whole plain-text body.
-	text: String,
-	button: String,
-	link: &'a str,
-	/// The small print under the button.
-	footer: &'a str,
-}
-
-/// An email that leads to one link, with a button for it.
-fn link_mail(words: &LinkWords<'_>) -> RenderedMail {
-	let document = Html()
-		.child(Head().title(&words.subject))
-		.child(Preview(&words.lead))
-		.child(
-			Body()
-				.class(
-					"bg-[#f4f4f5] dark:bg-[#09090b] font-sans text-[#18181b] \
-					 dark:text-[#fafafa] py-10 px-4 antialiased",
-				)
-				.child(
-					Container()
-						.class(
-							"max-w-[560px] bg-white dark:bg-[#18181b] rounded-xl border \
-							 border-[#e4e4e7] dark:border-[#27272a] p-8",
-						)
-						.child(Text(words.app).class(
-							"m-0 mb-5 text-sm font-semibold tracking-wide text-[#52525b] \
-							 dark:text-[#a1a1aa]",
-						))
-						.child(Heading(words.heading.clone()).class(
-							"m-0 mb-3 text-2xl font-semibold leading-tight text-[#18181b] \
-							 dark:text-[#fafafa]",
-						))
-						.child(Text(&words.lead).class(
-							"m-0 mb-6 text-sm leading-relaxed text-[#52525b] \
-							 dark:text-[#d4d4d8]",
-						))
-						.child(Section().class("pt-2 pb-2").child(
-							Button(words.button.clone(), words.link).class(
-								"bg-[#18181b] dark:bg-[#fafafa] text-white \
-									 dark:text-[#18181b] px-5 py-3 rounded-lg text-sm \
-									 font-semibold",
-							),
-						))
-						.child(Hr().class("my-6 border-[#e4e4e7] dark:border-[#27272a]"))
-						.child(Text(words.footer).class(
-							"m-0 text-xs leading-relaxed text-[#71717a] \
-							 dark:text-[#a1a1aa]",
-						)),
-				),
-		);
-
-	RenderedMail {
-		subject: words.subject.clone(),
-		text: words.text.clone(),
-		html: Some(render_html(&document)),
-	}
-}
-
-/// "a" or "an", for `word`.
-fn article(word: &str) -> &'static str {
-	if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
-		"an"
-	} else {
-		"a"
-	}
 }
 
 /// Why an email wasn't sent.
@@ -735,40 +693,258 @@ mod tests {
 		);
 	}
 
-	#[test]
-	fn default_renderer_produces_html_and_plain_text() {
-		let rendered = DefaultEmailRenderer.sign_in_code(&SignInCodeEmail {
+	const CODE: SignInCodeEmail<'_> = SignInCodeEmail {
+		app_name: "Notes",
+		origin: Some("https://notes.example"),
+		recipient: "ada@example.com",
+		code: "K7QM-R2XD",
+		expires_minutes: 10,
+	};
+
+	fn invitation(link: &str) -> InvitationEmail<'_> {
+		InvitationEmail {
 			app_name: "Notes",
-			origin: Some("https://notes.example"),
 			recipient: "ada@example.com",
-			code: "482910",
-			expires_minutes: 10,
-		});
-		assert_eq!(rendered.subject, "Your Notes sign-in code: 482910");
-		assert!(rendered.text.contains("482910"));
-		let html = rendered.html.expect("HTML body");
-		assert!(html.starts_with("<!DOCTYPE html"));
-		assert!(html.contains("482910"));
-		assert!(html.contains("Notes"));
+			organization: "Acme",
+			inviter: Some("grace@example.com"),
+			role: "admin",
+			link,
+			expires_days: 7,
+		}
+	}
+
+	fn mail_of(rendered: RenderedMail) -> Mail {
+		Mail {
+			to: "ada@example.com".to_owned(),
+			subject: rendered.subject,
+			text: rendered.text,
+			html: rendered.html,
+		}
 	}
 
 	#[test]
-	fn the_confirmation_email_says_what_the_code_is_for() {
-		let rendered = DefaultEmailRenderer.confirm_email_code(&SignInCodeEmail {
+	fn every_code_is_in_the_body_and_never_in_the_subject_or_the_preview() {
+		let renderer = DefaultEmailRenderer;
+		let new_device = NewDeviceCodeEmail {
+			code: CODE,
+			device: "Firefox 148 on Windows",
+			place: Some("Lagos, NG"),
+			ip: Some("198.51.100.4"),
+		};
+		let domain = DomainCodeEmail {
+			code: CODE,
+			organization: "Acme",
+			domain: "acme.example",
+		};
+
+		for (rendered, subject) in [
+			(renderer.sign_in_code(&CODE), "Your Notes sign-in code"),
+			(
+				renderer.confirm_email_code(&CODE),
+				"Your Notes confirmation code",
+			),
+			(
+				renderer.new_device_code(&new_device),
+				"Confirm it's you signing in to Notes",
+			),
+			(
+				renderer.domain_code(&domain),
+				"Verify your organization's domain on Notes",
+			),
+		] {
+			let html = rendered.html.clone().expect("an HTML body");
+			let (before_the_title, card) = html.split_once("<h1").expect("a title");
+			assert!(!before_the_title.contains("K7QM"), "{subject}");
+			assert!(card.contains("K7QM-R2XD"), "{subject}");
+			assert!(rendered.text.contains("for the next 10 minutes"));
+			let mail = mail_of(rendered);
+			assert_eq!(mail.subject, subject);
+			assert_eq!(mail.code(), Some("K7QM-R2XD"));
+		}
+	}
+
+	#[test]
+	fn a_new_device_email_says_where_as_far_as_it_is_known() {
+		let text = |place: Option<&str>, ip: Option<&str>| {
+			DefaultEmailRenderer
+				.new_device_code(&NewDeviceCodeEmail {
+					code: CODE,
+					device: "Firefox",
+					place,
+					ip,
+				})
+				.text
+		};
+		let (place, ip) = (Some("Lagos, NG"), Some("198.51.100.4"));
+		assert!(text(place, ip).contains("on Firefox near Lagos, NG (198.51.100.4), which"));
+		assert!(text(place, None).contains("on Firefox near Lagos, NG, which"));
+		assert!(text(None, ip).contains("on Firefox at IP address 198.51.100.4, which"));
+		assert!(text(None, None).contains("on Firefox, which"));
+		assert!(text(None, None).contains("change your password"));
+	}
+
+	#[test]
+	fn an_app_with_a_brand_has_it_on_every_email() {
+		let brand =
+			Brand::new("Sundial", Color::hex(0xff_c93c)).footer(["Sundial Ltd, 1 High Street"]);
+		let renderer = BrandedEmailRenderer::new(brand);
+		let setup = SetupLinkEmail {
+			app_name: "Notes",
+			recipient: Some("it@acme.example"),
+			organization: "Acme",
+			inviter: None,
+			parts: "single sign-on",
+			link: "https://notes.example/setup?setup=1",
+			expires_days: 7,
+		};
+		let notice = SecurityNoticeEmail {
+			app_name: "Notes",
+			origin: None,
+			recipient: "ada@example.com",
+			title: "A passkey was added",
+			message: "A new passkey can sign in. If you didn't add it, remove it.",
+		};
+
+		for rendered in [
+			renderer.sign_in_code(&CODE),
+			renderer.confirm_email_code(&CODE),
+			renderer.security_notice(&notice),
+			renderer.organization_invitation(&invitation("https://notes.example/join")),
+			renderer.setup_link(&setup),
+		] {
+			assert!(rendered.subject.contains("Sundial"), "{}", rendered.subject);
+			assert!(rendered.text.contains("Sundial Ltd, 1 High Street"));
+			let html = rendered.html.expect("an HTML body");
+			assert!(html.contains("#ffc93c"), "{}", rendered.subject);
+			assert!(!rendered.text.contains("Notes"), "{}", rendered.text);
+		}
+
+		let setup = renderer.setup_link(&setup).text;
+		assert!(setup.contains("You've been asked to set up single sign-on for Acme on Sundial."));
+		assert!(setup.contains("once you sign in with this address"));
+	}
+
+	#[test]
+	fn a_notice_leads_with_what_happened_and_warns_with_the_advice() {
+		let rendered = DefaultEmailRenderer.security_notice(&SecurityNoticeEmail {
 			app_name: "Notes",
 			origin: Some("https://notes.example"),
 			recipient: "ada@example.com",
-			code: "482910",
-			expires_minutes: 10,
+			title: "A passkey was added",
+			message: "A new passkey can now sign in to your account. If you didn't add it, sign \
+			          in and remove it.",
 		});
-		assert_eq!(rendered.subject, "Your Notes confirmation code: 482910");
-		assert!(
-			rendered
-				.text
-				.contains("add this address to your Notes account")
+		assert_eq!(rendered.subject, "Notes: A passkey was added");
+		assert!(rendered.text.contains(
+			"A new passkey can now sign in to your account.\n\nIf you didn't add it, sign in \
+			 and remove it."
+		));
+		assert!(rendered.text.contains("Open Notes: https://notes.example"));
+		assert_eq!(split_advice("Nothing to do."), ("Nothing to do.", None));
+		assert_eq!(
+			split_advice("Locked. That needed a code. If it wasn't you, reset it."),
+			(
+				"Locked.",
+				Some("That needed a code. If it wasn't you, reset it.")
+			)
 		);
-		let html = rendered.html.expect("HTML body");
-		assert!(html.contains("Confirm your email address"));
-		assert!(html.contains("482910"));
+	}
+
+	#[test]
+	fn the_new_sign_in_notice_warns_with_its_advice() {
+		let (title, message) = crate::sessions::new_sign_in_words(
+			"Notes",
+			&crate::RequestInfo::default(),
+			leptoskit_db::now(),
+		);
+		let (what, advice) = split_advice(&message);
+		assert!(
+			what.ends_with("If this was you, there's nothing to do."),
+			"{what}"
+		);
+		assert!(
+			advice.is_some_and(|advice| advice.starts_with("If it wasn't, sign that device out")),
+			"{message}"
+		);
+		let html = DefaultEmailRenderer
+			.security_notice(&SecurityNoticeEmail {
+				app_name: "Notes",
+				origin: None,
+				recipient: "ada@example.com",
+				title: &title,
+				message: &message,
+			})
+			.html
+			.expect("an HTML body");
+		assert!(html.contains(">!</span>"), "the drawn mark of a warning");
+	}
+
+	#[test]
+	fn a_setup_link_that_works_for_one_day_says_so() {
+		let note = |expires_days: u64| {
+			DefaultEmailRenderer
+				.setup_link(&SetupLinkEmail {
+					app_name: "Notes",
+					recipient: None,
+					organization: "Acme",
+					inviter: None,
+					parts: "single sign-on",
+					link: "https://notes.example/setup",
+					expires_days,
+				})
+				.text
+		};
+		assert!(note(1).contains("The link works for 1 day, and"));
+		assert!(note(7).contains("The link works for 7 days, and"));
+	}
+
+	#[test]
+	fn a_name_that_looks_like_a_code_is_not_the_code() {
+		let mail = mail_of(DefaultEmailRenderer.domain_code(&DomainCodeEmail {
+			code: SignInCodeEmail {
+				app_name: "TEAM-HUBS",
+				..CODE
+			},
+			organization: "ACME-LABS",
+			domain: "acme.example",
+		}));
+		assert!(mail.text.find("ACME-LABS") < mail.text.find("K7QM-R2XD"));
+		assert_eq!(mail.code(), Some("K7QM-R2XD"));
+	}
+
+	#[test]
+	fn an_invitation_without_a_web_address_is_plain_text() {
+		let good =
+			DefaultEmailRenderer.organization_invitation(&invitation("https://notes.example/join"));
+		assert_eq!(good.subject, "Join Acme on Notes");
+		assert!(
+			good.text
+				.contains("grace@example.com has invited you to join Acme on Notes, as an admin.")
+		);
+		assert!(good.html.is_some());
+
+		let bad = DefaultEmailRenderer.organization_invitation(&invitation("notes:join?to=1"));
+		assert_eq!(bad.subject, "Join Acme on Notes");
+		assert_eq!(bad.text, "Join Acme on Notes: notes:join?to=1");
+		assert_eq!(bad.html, None);
+	}
+
+	#[test]
+	fn an_email_without_a_code_has_none() {
+		for text in [
+			"",
+			"Welcome",
+			"K7QM-R2X",
+			"k7qm-r2xd",
+			"K7QM-R2XDA",
+			"K7QMR-2XD",
+			"K1QM-R2XD",
+		] {
+			assert_eq!(
+				Mail::plain("a@example.com", "Hi", text).code(),
+				None,
+				"{text}"
+			);
+		}
 	}
 }

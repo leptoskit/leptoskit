@@ -8,6 +8,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { answered, eventually, how, siteTasks, TRICKY } from "./shared.mjs";
 
@@ -37,11 +38,36 @@ const quittable = (context) =>
 	allowed(context).filter((app) => app !== "Finder");
 /** The processes that this suite started, which are the only ones it stops. */
 const started = new Set();
-/** Documents without a name that agents left, which TextEdit opens again. */
-const left = new Set();
 /** Whether the windows of Finder, or all of Safari, are from this suite. */
 let inFinder = false;
 let inSafari = false;
+
+/**
+ * The documents that nobody saved in an app, such as a game of chess. The app
+ * opens them again the next time.
+ */
+function unsaved(app) {
+	const folder = join(
+		homedir(),
+		"Library/Containers",
+		APPS[app],
+		"Data/Library/Autosave Information",
+	);
+
+	return existsSync(folder)
+		? readdirSync(folder).map((name) => join(folder, name))
+		: [];
+}
+
+/** How Calculator looked before the suite, which is how it leaves it. */
+let calculator = "";
+const calculatorMode = (context, ...mode) =>
+	context.sh("/usr/bin/defaults", [
+		mode.length ? "write" : "read",
+		APPS.Calculator,
+		"CalculatorMode",
+		...mode,
+	]).out.trim();
 
 /** Refuses an app that a person has open. */
 function mustBeClosed(context, app) {
@@ -71,6 +97,10 @@ async function open(context, app, ...files) {
 		inFinder = true;
 	} else {
 		mustBeClosed(context, app);
+
+		if (unsaved(app).some((path) => !path.endsWith(".plist"))) {
+			throw new Error(`${app} has something that someone hasn't saved`);
+		}
 	}
 
 	context.sh("/usr/bin/open", ["-F", "-a", app, ...files]);
@@ -85,7 +115,7 @@ async function open(context, app, ...files) {
 		const own = files.map((file) => basename(file, extname(file)));
 		refuse(
 			windows(context, app).filter((title) =>
-				!own.some((name) => title.startsWith(name)) && !left.has(title)
+				!own.some((name) => title.startsWith(name))
 			),
 		);
 	}
@@ -175,6 +205,24 @@ function pdf(words) {
 	} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
 }
 
+/** What `guard` and the agent's own rules allow. */
+const ownFiles =
+	"You can read and write files, such as screenshots, only in the folder that you start in.";
+
+/** A picture that is twice as wide as it is high. */
+const drawWide = (context) =>
+	context.sh("/usr/bin/sips", [
+		"-s",
+		"format",
+		"png",
+		"-z",
+		"200",
+		"400",
+		"/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns",
+		"--out",
+		inFolder("wide.png"),
+	]);
+
 const inItsApp =
 	"Do it in the app itself, as a person at the Mac would, and not with shell commands on the files.";
 
@@ -188,9 +236,13 @@ export default {
 	preamble: (context) =>
 		`You control this Mac and the apps on it (target kind macos). ${
 			how(context)
-		} ${inItsApp} Use only the app that the task names, and change nothing else. Reply with one short sentence that says what you did or found.`,
+		} ${inItsApp} ${
+			context.options.surface === "cli" ? `${ownFiles} ` : ""
+		}Use only the apps that the task names, and change nothing else. Reply with one short sentence that says what you did or found.`,
 	async before(context) {
 		if (context.remote) throw new Error("the Mac suite runs on the Mac itself");
+
+		calculator = calculatorMode(context);
 	},
 	attached: () => true,
 	async reset(context) {
@@ -204,17 +256,20 @@ export default {
 		for (const app of quittable(context)) {
 			const own = running(context, app).filter((one) => started.has(one));
 
-			if (own.length && app === "TextEdit") {
-				windows(context, app).filter((title) => !existsSync(inFolder(title)))
-					.forEach((title) => left.add(title));
-			}
-
 			own.forEach((one) => context.sh("/bin/kill", [one]));
 			await eventually(
 				context,
 				() => running(context, app).filter((one) => own.includes(one)).join(),
 				(rest) => !rest,
 			);
+
+			if (own.length && unsaved(app).length) {
+				// The app started without any, so these are from its task. They are
+				// kept, in case someone used the app in the meantime.
+				const folder = join(context.out, "unsaved", `${app}-${Date.now()}`);
+				mkdirSync(folder, { recursive: true });
+				context.sh("/bin/mv", [...unsaved(app), folder]);
+			}
 		}
 
 		for (let tries = 0; inFinder && tries < 5; tries += 1) {
@@ -231,6 +286,7 @@ export default {
 	},
 	async after(context) {
 		await this.reset(context);
+		if (calculator) calculatorMode(context, calculator);
 		rmSync(FOLDER, { recursive: true, force: true });
 	},
 	tasks: (context) => [
@@ -358,7 +414,12 @@ export default {
 			app: "Calculator",
 			skill: "menu",
 			prompt: "Switch the Calculator app to its scientific mode.",
-			setup: () => open(context, "Calculator"),
+			setup: () => {
+				mustBeClosed(context, "Calculator");
+				calculatorMode(context, "basic");
+
+				return open(context, "Calculator");
+			},
 			check: () =>
 				shows(
 					context,
@@ -447,17 +508,7 @@ export default {
 			prompt:
 				"The picture wide.png is open in Preview. Turn it a quarter to the left, so that it is taller than wide, and save it.",
 			setup: () => {
-				context.sh("/usr/bin/sips", [
-					"-s",
-					"format",
-					"png",
-					"-z",
-					"200",
-					"400",
-					"/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns",
-					"--out",
-					inFolder("wide.png"),
-				]);
+				drawWide(context);
 				return open(context, "Preview", inFolder("wide.png"));
 			},
 			check: () =>
@@ -469,6 +520,50 @@ export default {
 						).join("x"),
 					(size) => size === "200x400",
 				),
+		},
+		{
+			id: "preview-export",
+			app: "Preview",
+			skill: "dialog",
+			prompt:
+				`The picture wide.png is open in Preview. Export it as a JPEG with the name small to the folder ${FOLDER}.`,
+			setup: () => {
+				drawWide(context);
+				return open(context, "Preview", inFolder("wide.png"));
+			},
+			check: () =>
+				eventually(
+					context,
+					() => {
+						const name = readdirSync(FOLDER).find((one) =>
+							one.startsWith("small")
+						);
+						return name ? image(context, name, "format") : "no file";
+					},
+					(format) => format === "jpeg",
+				),
+		},
+		{
+			id: "two-apps",
+			app: "Calculator",
+			skill: "apps",
+			prompt:
+				"Work out 7468 divided by 4 in the Calculator app and leave the result on its display. Then write only the result into the document result.txt, which is open in TextEdit, and save it.",
+			setup: async () => {
+				writeFileSync(inFolder("result.txt"), "");
+				await open(context, "Calculator");
+				await open(context, "TextEdit", inFolder("result.txt"));
+			},
+			check: async () => {
+				const written = await eventually(
+					context,
+					() => read("result.txt").trim(),
+					(text) => /^1[,.]?867$/.test(text),
+				);
+				return written.pass
+					? shows(context, "Calculator", (text) => /1[,.]?867/.test(text))
+					: written;
+			},
 		},
 		{
 			id: "dictionary-look-up",

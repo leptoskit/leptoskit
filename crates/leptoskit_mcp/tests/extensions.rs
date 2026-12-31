@@ -276,6 +276,33 @@ async fn mrtr_declarative_confirm_roundtrips_statelessly_across_replicas() {
 }
 
 #[tokio::test]
+async fn arguments_that_do_not_fit_the_schema_reach_neither_the_handler_nor_the_user() {
+	let hits = Arc::new(AtomicUsize::new(0));
+	let client = TestClient::new(build_confirm_server(b"secret", Arc::clone(&hits)));
+
+	for (arguments, problem) in [
+		(json!({}), "Invalid arguments: `id` is required."),
+		(Value::Null, "Invalid arguments: `id` is required."),
+		(
+			json!({ "id": 42 }),
+			"Invalid arguments: `id` must be of type string, not number.",
+		),
+	] {
+		let refused = client
+			.call_tool("delete_invoice", arguments)
+			.await
+			.result
+			.expect("a tool error, which the agent reads");
+		// Not a request to confirm a deletion that could not run.
+		assert_eq!(refused["resultType"], "complete");
+		assert_eq!(refused["isError"], true);
+		assert_eq!(refused["content"][0]["text"], problem);
+	}
+
+	assert_eq!(hits.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn programmatic_cx_elicit_form_roundtrip() {
 	let tool = DynamicTool::new(
 		"transfer_funds",

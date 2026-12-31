@@ -14,12 +14,14 @@ Commands:
   infra        Primary self-hosted track: generates and manages OpenTofu + Kamal infrastructure on your own servers (infra.mode = "graph" is experimental)
   deploy       Deploys the app: ships to LeptosKit Cloud when [cloud].project is set, or releases through self-hosted OpenTofu/Kamal ([infra])
   verify       Builds and reproduces backends from public commits and checks signed deployment policies; does not show what a live server runs
+  cms          Manages CMS slots, drafts, publishing, rollbacks, and pre-deploy slot audits without code redeploys
   migrate      Upgrades leptoskit.toml to the current configuration schema
   native       Builds native application hosts and generates plugin registration
   test         Runs component and device tests with retained failure artifacts
   device       Controls simulators, emulators, phones, desktop apps, and websites: reads what is on the screen, taps, types, and scrolls
   devtools     Manages the `DevTools` interface that `leptoskit dev`'s hub serves
   debug        Prints how a running app's tree, errors, and commits look, from the devtools hub. `open` prints the hub address for the inspector page
+  crashes      Lists the crashes your app's analytics service collected, shows one, and marks it fixed. Without a command, lists the open ones
   mcp          Serves LeptosKit's device/devtools MCP server (`serve`, `http`) and manages your app's MCP server, plugins, diagnostics, and client installs
   publish      Uploads the app to the stores `[publish]` in leptoskit.toml names, and lists what is left to do in each store's dashboard. Nothing reaches users without `--submit`
   skill        Reads or installs the offline-embedded leptoskit agent skill (`list`, `show <topic>`, `install`, or full dump with no subcommand)
@@ -40,6 +42,7 @@ Commands:
   auth         Checks sign-in's configuration, rotates its keys, adds third-party providers, and registers the apps that may sign people in with yours
   release      Plans native store and over-the-air releases offline
   codepush     Manages code push releases
+  updater      Manages signed native desktop auto-updater releases, binary deltas, LeptosKit Cloud hosting, self-hosted feeds, and old-version cleanup
   doctor       Checks the local environment for missing tooling: the tools every build uses, then each native platform the project targets; exits non-zero when a required check fails
   budgets      Runs the caps and boot checks, and prints the build, test, lint, and workspace commands
   workspace    Validates a workspace and releases independently configured apps

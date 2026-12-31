@@ -1,0 +1,27 @@
+[package]
+name = "leptoskit_cms_studio"
+version = "0.5.2"
+authors.workspace = true
+categories = ["gui", "web-programming"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["cms", "studio", "canvist", "leptoskit", "visual-builder"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Lazy-loaded LeptosKit CMS Studio UI: Canvist collaborative editor, visual drag-and-drop Zone builder, Canvas OG card designer, media library, releases/diff viewer, and Workings drawer."
+
+[dependencies]
+leptoskit_canvist = { workspace = true }
+leptoskit_cms = { workspace = true }
+leptoskit_config = { workspace = true }
+leptoskit_native = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+leptoskit_lint = { workspace = true }
+
+[lints]
+workspace = true

@@ -11,6 +11,7 @@ use super::credentials::Session;
 use super::credentials::Store;
 use super::*;
 
+mod logo;
 mod previews;
 
 /// Match the private credential directory the real client creates.
@@ -831,10 +832,16 @@ fn environment_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			json!({"backup": id, "state": "pending", "failure": null, "requested_at": time, "updated_at": time}),
 		),
 		(
+			vec!["notifications", "test"],
+			"test_notification",
+			json!({"organization": "team", "project": "notes", "environment": "production"}),
+			json!({"devices": [{"platform": "web_push", "accepted": true}]}),
+		),
+		(
 			vec!["notifications"],
 			"notifications",
 			json!({"organization": "team", "project": "notes", "environment": "production"}),
-			json!({"tenant": id, "database": "ntf_00000000000000000000000000000001", "state": {"state": "serving"}, "reported_at": time, "providers": ["apns"], "settings": ["LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8"], "project_pushes_this_month": 12, "pushes_paused": false, "rotating": false, "created_at": time}),
+			json!({"tenant": id, "database": "ntf_00000000000000000000000000000001", "state": {"state": "serving"}, "reported_at": time, "providers": ["apns"], "problems": [], "managed_web_push": false, "settings": ["LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8"], "project_pushes_this_month": 12, "pushes_paused": false, "rotating": false, "created_at": time}),
 		),
 		(
 			vec!["publications", "list"],
@@ -1542,6 +1549,44 @@ fn cloud_publish_refuses_to_pack_a_home_directory() {
 	assert!(error.contains("home or system directory"), "{error}");
 }
 
+/// A test notification says how far it got, stops at the step that failed,
+/// and fails the command, so a script sees it.
+#[test]
+fn a_test_notification_says_which_step_failed() {
+	let args = parsed(&["notifications", "test"]);
+	let sent = json!({"devices": [
+		{"platform": "web_push", "accepted": true},
+		{"platform": "apns", "accepted": false, "reason": "turn it on again\u{1b}[2J"},
+	]});
+	let text = format_human(&args, &sent);
+	assert_eq!(text.matches("ok      ").count(), 5, "{text}");
+	assert!(!text.contains("failed"), "{text}");
+	assert!(text.contains("Browser or Android phone: sent"), "{text}");
+	assert!(
+		text.contains("Apple device: not sent: turn it on again"),
+		"{text}"
+	);
+	assert!(!text.contains('\u{1b}'), "{text}");
+	ship::notification_test_outcome(&args, &sent).unwrap();
+
+	let stopped = json!({
+		"failed": {"step": "send", "reason": "it didn't answer"},
+		"devices": [],
+	});
+	let text = format_human(&args, &stopped);
+	assert!(
+		text.ends_with(
+			"ok      You have an account in the app\nfailed  The notifications service took the \
+			 test\n        it didn't answer"
+		),
+		"{text}"
+	);
+	assert!(ship::notification_test_outcome(&args, &stopped).is_err());
+
+	// Only the test fails for what it found.
+	ship::notification_test_outcome(&parsed(&["notifications"]), &stopped).unwrap();
+}
+
 #[test]
 fn notifications_say_what_their_state_means() {
 	let none = ship::notifications_text(&Value::Null);
@@ -1595,6 +1640,30 @@ fn notifications_say_what_their_state_means() {
 		"Notifications: serving\nPush providers: apns, web_push\nPushes this month (whole \
 		 project): 1234\nDatabase: ntf_00000000000000000000000000000001"
 	);
+
+	let partly = ship::notifications_text(&json!({
+		"tenant": "00000000-0000-0000-0000-000000000001",
+		"database": "ntf_00000000000000000000000000000001",
+		"state": {"state": "serving"},
+		"providers": ["apns", "web_push"],
+		"problems": [{"provider": "apns", "reason": "Missing: APNS_TEAM_ID.\u{1b}[2J"}],
+		"managed_web_push": true,
+		"settings": [],
+		"project_pushes_this_month": 0,
+		"created_at": "2026-11-25T12:00:00Z"
+	}));
+	assert!(
+		partly.starts_with(
+			"Notifications: serving\nPush providers: apns, web_push (with the key LeptosKit Cloud \
+			 made)\n  apns is off: Missing: APNS_TEAM_ID"
+		),
+		"{partly}"
+	);
+	assert!(
+		partly.contains("The inbox and the other providers work."),
+		"{partly}"
+	);
+	assert!(!partly.contains('\u{1b}'), "{partly}");
 }
 
 #[test]

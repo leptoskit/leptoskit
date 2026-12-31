@@ -1,26 +1,62 @@
 name: performance
 
-# The rendering performance check. Every pull request measures its base and
-# its head side by side, on one runner, in alternating rounds, so the
-# comparison never spans machines or days:
+# Fast-first performance & bandwidth tracking on every pull request.
+# Every suite measures base and head side by side, on one runner, in
+# alternating rounds, so comparisons never span machines or days:
 #
-# - web: the screen benchmark (ticker, 1,000 cards, and a 10,000-item virtual
-#   list) built for the browser and measured in headless Chromium;
-# - linux: the native, wasm, and screen layers on the runner's CPU;
-# - android: the same binary on an x86_64 emulator;
-# - ios: the same in the iOS simulator, reported as an optional check.
+# Fast lane (~1-3 min after push, posts the sticky PR comment immediately):
+# - verify: static audit, Merkle proofs, checkpoints, manifests, HTTP receipts,
+#   Axum well-known/receipt routes, and wire header/bundle byte budgets;
+# - rpc: RPC & Wire payload/delta/compression byte budgets and resilience gates;
+# - reactive-query: signal fan-out, glitch-free diamond memos, effect edge
+#   reuse, O(1) query cache ops, and LKW v1 + LZ4 persisted cache bytes;
+# - cms: L0 instant lookup, terrible-network SWR TTFV, L1 LKW+LZ4 cold hydrate
+#   & snapshot bytes, 50-slot + Canvist page assemble, singleflight, and
+#   live-only / XSS correctness gates.
 #
-# A job fails when a metric crosses its fail line in `benchmarks/policy.json`,
-# or when any scroll step or fling frame showed blank space where an item
-# belonged. Its table goes to the job summary and to one sticky comment on the
-# pull request. A pull request that touches no rendering code skips every
-# measurement and passes.
+# Rendering & device lane (updates the same sticky PR comment when done):
+# - linux: native, wasm, yoga, reactive, and screen layers on the runner's CPU;
+# - web: screen benchmark in headless Chromium;
+# - android: x86_64 emulator native/wasm/screen layers;
+# - ios: iOS simulator native/wasm/screen layers (optional).
 #
-# Set the `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS` repository variable to `true` to
-# report regressions without failing on them.
+# Policy: performance regressions are ADVISORY by default so PRs can still be
+# merged while surfacing a visually unmistakable red alert banner, scorecard,
+# and GitHub Actions annotations. Set `LEPTOSKIT_FAIL_ON_BENCH_REGRESSIONS` to
+# `true` to hard-fail on performance regressions, or
+# `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS` to `true` to also waive correctness gates.
 
 on:
   pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "crates/leptoskit_lint/**"
+      - "crates/leptoskit_codepush/**"
+      - "crates/leptoskit_axum/**"
+      - "crates/leptoskit_cloud/**"
+      - "crates/leptoskit_cloud_runtime/**"
+      - "crates/leptoskit_cloud_worker/**"
+      - "crates/leptoskit_cloud_platform/**"
+      - "crates/leptoskit_cli/**"
+      - "crates/leptoskit_cms/**"
+      - "crates/leptoskit_cms_macros/**"
+      - "crates/leptoskit_config/**"
+      - "crates/leptoskit_rpc/**"
+      - "crates/leptoskit_wire/**"
+      - "crates/leptoskit_query/**"
+      - "crates/leptoskit_reactive/**"
+      - "crates/leptoskit_apm/**"
+      - "crates/leptoskit_plugin_http/**"
+      - "crates/leptoskit_plugin_websocket/**"
+      - "crates/leptoskit_plugin_filesystem/**"
+      - "crates/leptoskit_plugin_sqlite/**"
+      - "crates/leptoskit_plugin_network/**"
+      - "benchmarks/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/performance.yml"
   workflow_dispatch:
     inputs:
       base:
@@ -37,71 +73,661 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
   LEPTOSKIT_ALLOW_BENCH_REGRESSIONS: ${{ vars.LEPTOSKIT_ALLOW_BENCH_REGRESSIONS }}
+  LEPTOSKIT_FAIL_ON_BENCH_REGRESSIONS: ${{ vars.LEPTOSKIT_FAIL_ON_BENCH_REGRESSIONS }}
 
 concurrency:
   group: performance-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Decides whether the change can move rendering at all, and which commit
-  # is its base.
+  # Decides which benchmark suites can be affected by this change, and which
+  # commit is its base. On pull requests this queries the GitHub API directly
+  # with zero git checkout so jobs start within seconds of pushing.
   changes:
     name: what to measure
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       measure: ${{ steps.decide.outputs.measure }}
+      measure_verify: ${{ steps.decide.outputs.measure_verify }}
+      measure_rpc: ${{ steps.decide.outputs.measure_rpc }}
+      measure_reactive_query: ${{ steps.decide.outputs.measure_reactive_query }}
+      measure_cms: ${{ steps.decide.outputs.measure_cms }}
       base: ${{ steps.decide.outputs.base }}
       head: ${{ steps.decide.outputs.head }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: github.event_name != 'pull_request'
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - id: decide
-        name: compare the changed paths with the rendering stack
+        name: classify changed paths across performance suites
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PR_BASE_REF: ${{ github.base_ref }}
           PR_HEAD_REF: ${{ github.head_ref }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PUSH_BEFORE: ${{ github.event.before }}
           DISPATCH_BASE: ${{ inputs.base }}
         run: |
           set -euo pipefail
+          render_pattern='^(crates/leptoskit(_native|_reactive|_web|_yoga|_virtual|_wasm|_animation|_rive|_log|_aria|_bridge_ffi|_macros)?/|benchmarks/(native|scripts/(native_bench|screen_web|common|compare|policy|perf_section|perf_comment)\.(ts|sh)|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
+          verify_pattern='^(crates/leptoskit_(lint|codepush|axum|cloud|cloud_runtime|cloud_worker|cloud_platform|cli|config)/|benchmarks/(scripts/(verify_bench|cargo_example_bench|common|compare|policy|perf_section|perf_comment)\.(ts|sh)|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
+          rpc_pattern='^(crates/leptoskit_(rpc|wire|query|axum|apm|plugin_http|plugin_websocket|plugin_filesystem|plugin_sqlite|plugin_network)/|benchmarks/(scripts/(rpc_bench|cargo_example_bench|common|compare|policy|perf_section|perf_comment)\.(ts|sh)|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
+          rq_pattern='^(crates/leptoskit_(reactive|query|wire)/|benchmarks/(scripts/(reactive_query_bench|cargo_example_bench|common|compare|policy|perf_section|perf_comment)\.(ts|sh)|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
+          cms_pattern='^(crates/leptoskit_(cms|cms_macros|config|wire|native)/|benchmarks/(scripts/(cms_bench|cargo_example_bench|common|compare|policy|perf_section|perf_comment)\.(ts|sh)|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
+
+          measure=false
+          measure_verify=false
+          measure_rpc=false
+          measure_reactive_query=false
+          measure_cms=false
+
           if [ "$EVENT" = pull_request ]; then
             base="$PR_BASE"
             head="$PR_HEAD"
+            if [ "$PR_BASE_REF" = main ] &&
+              [ "$PR_HEAD_REF" = "monochange/release/release" ] &&
+              [ "$PR_HEAD_REPO" = "$REPO" ] &&
+              [ "$PR_AUTHOR" = "monochange[bot]" ]; then
+              echo "Automated Monochange release PR; skipping performance measurements."
+            else
+              changed_files="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename')"
+              grep -Eq "$render_pattern" <<< "$changed_files" && measure=true || true
+              grep -Eq "$verify_pattern" <<< "$changed_files" && measure_verify=true || true
+              grep -Eq "$rpc_pattern" <<< "$changed_files" && measure_rpc=true || true
+              grep -Eq "$rq_pattern" <<< "$changed_files" && measure_reactive_query=true || true
+              grep -Eq "$cms_pattern" <<< "$changed_files" && measure_cms=true || true
+            fi
+          elif [ "$EVENT" = push ]; then
+            # On push to main, warm only the fast benchmark caches whose stacks changed.
+            head="$(git rev-parse HEAD)"
+            base="$head"
+            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              changed_files="$(git diff --name-only HEAD~1 HEAD || true)"
+            else
+              changed_files="$(git diff-tree --no-commit-id --name-only -r HEAD || true)"
+            fi
+            grep -Eq "$verify_pattern" <<< "$changed_files" && measure_verify=true || true
+            grep -Eq "$rpc_pattern" <<< "$changed_files" && measure_rpc=true || true
+            grep -Eq "$rq_pattern" <<< "$changed_files" && measure_reactive_query=true || true
+            grep -Eq "$cms_pattern" <<< "$changed_files" && measure_cms=true || true
           else
-            git fetch --no-tags origin "$DISPATCH_BASE"
+            git fetch --depth=1 --no-tags origin "$DISPATCH_BASE"
             base="$(git rev-parse FETCH_HEAD)"
             head="$(git rev-parse HEAD)"
-          fi
-          # The crates a screen's frame passes through, the benchmarks, and
-          # what builds them.
-          pattern='^(crates/leptoskit(_native|_reactive|_web|_yoga|_virtual|_wasm|_animation|_rive|_log|_aria|_bridge_ffi|_macros)?/|benchmarks/(native|scripts|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
-          if [ "$EVENT" = pull_request ] &&
-            [ "$PR_BASE_REF" = main ] &&
-            [ "$PR_HEAD_REF" = "monochange/release/release" ] &&
-            [ "$PR_HEAD_REPO" = "$REPO" ] &&
-            [ "$PR_AUTHOR" = "monochange[bot]" ]; then
-            measure=false
-            echo "Automated Monochange release PR; skipping rendering performance measurements."
-          elif [ "$EVENT" = workflow_dispatch ] || git diff --name-only "$base...$head" | grep -Eq "$pattern"; then
             measure=true
-          else
-            measure=false
+            measure_verify=true
+            measure_rpc=true
+            measure_reactive_query=true
+            measure_cms=true
           fi
+
           {
             echo "measure=$measure"
+            echo "measure_verify=$measure_verify"
+            echo "measure_rpc=$measure_rpc"
+            echo "measure_reactive_query=$measure_reactive_query"
+            echo "measure_cms=$measure_cms"
             echo "base=$base"
             echo "head=$head"
           } >> "$GITHUB_OUTPUT"
-          echo "base $base, head $head, measure: $measure"
+          echo "base=$base head=$head render=$measure verify=$measure_verify rpc=$measure_rpc rq=$measure_reactive_query cms=$measure_cms"
+
+  verify:
+    name: verify (audit, crypto, receipts, bytes)
+    needs: changes
+    if: needs.changes.outputs.measure_verify == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: check out the base beside the head
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin "$BASE"
+          git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+      - id: pin
+        name: read pinned rust channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: install minimal rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15
+        with:
+          toolchain: ${{ steps.pin.outputs.channel }}
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: github.event_name != 'push'
+        with:
+          deno-version: 2.9.8
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: perf-verify
+          shared-key: perf-verify
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: ". -> target/perf-verify"
+          cache-on-failure: false
+      - name: warm verification benchmark cache on main
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.pin.outputs.channel }}
+          CARGO_TARGET_DIR: target/perf-verify
+        run: cargo build --release -p leptoskit_axum --example verify_bench
+      - name: measure base and head
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.pin.outputs.channel }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/perf
+          deno run -A benchmarks/scripts/verify_bench.ts \
+            --out target/perf/head.json --subject head \
+            --base-repo .perf-base --base-out target/perf/base.json \
+            --shared-target-dir target/perf-verify \
+            --runs 3
+      - id: compare
+        name: compare base with head
+        if: github.event_name != 'push'
+        shell: bash
+        run: |
+          bash benchmarks/scripts/perf_section.sh "Verification: audit, Merkle, receipts, and wire budgets" "verify"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && github.event_name != 'push'
+        with:
+          name: perf-verify
+          path: target/perf/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: enforce the regression policy
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          EXIT_CODE: ${{ steps.compare.outputs.exit_code }}
+        run: exit "${EXIT_CODE:-1}"
+
+  rpc:
+    name: rpc & wire (budgets and gates)
+    needs: changes
+    if: needs.changes.outputs.measure_rpc == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: check out the base beside the head
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin "$BASE"
+          git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+      - id: pin
+        name: read pinned rust channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: install minimal rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15
+        with:
+          toolchain: ${{ steps.pin.outputs.channel }}
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: github.event_name != 'push'
+        with:
+          deno-version: 2.9.8
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: perf-rpc
+          shared-key: perf-rpc
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: ". -> target/perf-rpc"
+          cache-on-failure: false
+      - name: warm rpc benchmark cache on main
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.pin.outputs.channel }}
+          CARGO_TARGET_DIR: target/perf-rpc
+        run: cargo build --release -p leptoskit_rpc --example rpc_wire_bench --features live,sqlite
+      - name: measure base and head
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.pin.outputs.channel }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/perf
+          deno run -A benchmarks/scripts/rpc_bench.ts \
+            --out target/perf/head.json --subject head \
+            --base-repo .perf-base --base-out target/perf/base.json \
+            --shared-target-dir target/perf-rpc \
+            --runs 3
+      - id: compare
+        name: compare base with head
+        if: github.event_name != 'push'
+        shell: bash
+        run: |
+          bash benchmarks/scripts/perf_section.sh "RPC & Wire: byte budgets and resilience gates" "rpc"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && github.event_name != 'push'
+        with:
+          name: perf-rpc
+          path: target/perf/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: enforce the regression policy
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          EXIT_CODE: ${{ steps.compare.outputs.exit_code }}
+        run: exit "${EXIT_CODE:-1}"
+
+  reactive_query:
+    name: reactive & query (signals, cache, persist bytes)
+    needs: changes
+    if: needs.changes.outputs.measure_reactive_query == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: check out the base beside the head
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin "$BASE"
+          git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+      - id: pin
+        name: read pinned rust channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: install minimal rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15
+        with:
+          toolchain: ${{ steps.pin.outputs.channel }}
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: github.event_name != 'push'
+        with:
+          deno-version: 2.9.8
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: perf-rq
+          shared-key: perf-rq
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: ". -> target/perf-rq"
+          cache-on-failure: false
+      - name: warm reactive & query benchmark cache on main
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.pin.outputs.channel }}
+          CARGO_TARGET_DIR: target/perf-rq
+        run: cargo build --release -p leptoskit_query --example reactive_query_bench
+      - name: measure base and head
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.pin.outputs.channel }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/perf
+          deno run -A benchmarks/scripts/reactive_query_bench.ts \
+            --out target/perf/head.json --subject head \
+            --base-repo .perf-base --base-out target/perf/base.json \
+            --shared-target-dir target/perf-rq \
+            --runs 3
+      - id: compare
+        name: compare base with head
+        if: github.event_name != 'push'
+        shell: bash
+        run: |
+          bash benchmarks/scripts/perf_section.sh "Reactive & Query: signals, cache, and compressed persist bytes" "reactive-query"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && github.event_name != 'push'
+        with:
+          name: perf-reactive-query
+          path: target/perf/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: enforce the regression policy
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          EXIT_CODE: ${{ steps.compare.outputs.exit_code }}
+        run: exit "${EXIT_CODE:-1}"
+
+  cms:
+    name: cms (instant SWR, L0/L1 cache, live-only gate)
+    needs: changes
+    if: needs.changes.outputs.measure_cms == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: check out the base beside the head
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin "$BASE"
+          git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+      - id: pin
+        name: read pinned rust channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: install minimal rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15
+        with:
+          toolchain: ${{ steps.pin.outputs.channel }}
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: github.event_name != 'push'
+        with:
+          deno-version: 2.9.8
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: perf-cms
+          shared-key: perf-cms
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: ". -> target/perf-cms"
+          cache-on-failure: false
+      - name: warm cms benchmark cache on main
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.pin.outputs.channel }}
+          CARGO_TARGET_DIR: target/perf-cms
+        run: cargo build --release -p leptoskit_cms --example cms_bench
+      - name: measure base and head
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.pin.outputs.channel }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/perf
+          deno run -A benchmarks/scripts/cms_bench.ts \
+            --out target/perf/head.json --subject head \
+            --base-repo .perf-base --base-out target/perf/base.json \
+            --shared-target-dir target/perf-cms \
+            --runs 3
+      - id: compare
+        name: compare base with head
+        if: github.event_name != 'push'
+        shell: bash
+        run: |
+          bash benchmarks/scripts/perf_section.sh "CMS: instant SWR, L0/L1 cache, live-only gate, and snapshot bytes" "cms"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && github.event_name != 'push'
+        with:
+          name: perf-cms
+          path: target/perf/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: enforce the regression policy
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          EXIT_CODE: ${{ steps.compare.outputs.exit_code }}
+        run: exit "${EXIT_CODE:-1}"
+
+  # Fast-lane sticky PR comment: posts immediately after verify/rpc/reactive_query/cms
+  # finish (~1-3 min after push) without waiting for browser/emulator jobs.
+  report-fast:
+    name: report (fast lane)
+    needs: [changes, verify, rpc, reactive_query, cms]
+    if: >-
+      always() &&
+      github.event_name == 'pull_request' &&
+      (needs.changes.outputs.measure_verify == 'true' ||
+       needs.changes.outputs.measure_rpc == 'true' ||
+       needs.changes.outputs.measure_reactive_query == 'true' ||
+       needs.changes.outputs.measure_cms == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: perf-*
+          path: perf
+      - name: assemble the fast-lane comment
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+          HEAD: ${{ needs.changes.outputs.head }}
+          MEASURE_RENDER: ${{ needs.changes.outputs.measure }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          pending=""
+          if [ "$MEASURE_RENDER" = "true" ]; then
+            pending="linux,web,android,ios"
+          fi
+          python3 - "$BASE" "$HEAD" "$RUN_URL" "$pending" <<'PY'
+          import json, pathlib, sys
+
+          base_sha, head_sha, run_url, pending_raw = sys.argv[1:5]
+          pending = [p for p in pending_raw.split(",") if p]
+          order = [
+              ("verify", "Verification", "Audit, Merkle, receipts, well-known bytes", True),
+              ("rpc", "RPC & Wire", "Wire/delta bytes, compression, resilience", True),
+              ("reactive-query", "Reactive & Query", "Signals, memos, O(1) cache, persist bytes", True),
+              ("cms", "CMS", "Instant SWR, L0/L1 cache, live-only gate, snapshot bytes", True),
+              ("linux", "Linux Native", "Native, Wasm, Yoga, and screen layers", False),
+              ("web", "Web Chromium", "Browser screens and scroll/fling frames", False),
+              ("android", "Android", "x86_64 emulator native/wasm/screen", False),
+              ("ios", "iOS (optional)", "iOS simulator native/wasm/screen", False),
+          ]
+          badges = {
+              "gate_failure": "🚨 **GATE FAILED**",
+              "regression": "🔴 **REGRESSION**",
+              "warn": "🟡 **Warning**",
+              "improved": "🚀 **Improved**",
+              "clean": "✅ Clean",
+              "incomplete": "⚠️ Incomplete",
+          }
+          perf_root = pathlib.Path("perf")
+          suites = []
+          for sid, name, focus, fast in order:
+              sec_path = perf_root / f"perf-{sid}" / "section.md"
+              if not sec_path.is_file():
+                  continue
+              sec_md = sec_path.read_text(encoding="utf-8")
+              sum_path = perf_root / f"perf-{sid}" / "summary.json"
+              if sum_path.is_file():
+                  summary = json.loads(sum_path.read_text(encoding="utf-8"))
+              else:
+                  status = "regression" if "🔴 fail" in sec_md else "warn" if "🟡 warn" in sec_md else "improved" if "🟢 improved" in sec_md else "clean"
+                  summary = {"suite": sid, "title": name, "status": status, "gateFailures": [], "regressions": [], "warnings": [], "improvements": []}
+              suites.append((sid, name, focus, fast, sec_md, summary))
+
+          completed_ids = {s[0] for s in suites}
+          rem_pending = [p for p in pending if p not in completed_ids]
+          gate_failures = [(n, it) for _, n, _, _, _, sm in suites for it in sm.get("gateFailures", [])]
+          regressions = [(n, it) for _, n, _, _, _, sm in suites for it in sm.get("regressions", [])]
+          warnings = [(n, it) for _, n, _, _, _, sm in suites for it in sm.get("warnings", [])]
+          improvements = [(n, it) for _, n, _, _, _, sm in suites for it in sm.get("improvements", [])]
+          bw_changes = [(n, it) for _, n, _, _, _, sm in suites for it in sm.get("bandwidthHighlights", [])]
+          incomplete = [n for _, n, _, _, _, sm in suites if sm.get("status") == "incomplete"]
+
+          prefix = "🚨" if (gate_failures or regressions) else "🟡" if warnings else "🚀" if improvements else "📊"
+          out = [
+              f"## {prefix} Leptoskit Performance Report",
+              "",
+              f"base `{base_sha[:7]}` → head `{head_sha[:7]}` · measured side by side in alternating rounds · thresholds in `benchmarks/policy.json` · [workflow run]({run_url})",
+              "",
+          ]
+          def fmt_item(sn, it):
+              icon = "📦" if it.get("metricClass") in ("bytes", "memory") else "⚡"
+              return f"- {icon} **{sn} · {it['label']}** (`{it['id']}`): `{it['base']}` → `{it['head']}` (**{it['percent']}** / Δ `{it['delta']}`)"
+
+          if gate_failures:
+              s_pl = "" if len(gate_failures) == 1 else "S"
+              out += [
+                  "> [!CAUTION]",
+                  f"> ### 🚨 {len(gate_failures)} CORRECTNESS GATE FAILURE{s_pl}",
+                  "> Fix correctness gate failures (blank frames, parity, glitches, or RPC resilience) before merging.",
+                  ">",
+                  *[f"> - **{sn} · {it['label']}** (`{it['id']}`): head `{it['head']}` (expected `0`)" for sn, it in gate_failures[:12]],
+                  "",
+              ]
+          if regressions:
+              s_pl = "" if len(regressions) == 1 else "S"
+              out += [
+                  "> [!CAUTION]",
+                  f"> ### 🚨 {len(regressions)} PERFORMANCE REGRESSION{s_pl} DETECTED (Advisory — merge is not blocked)",
+                  "> **Review before merging.** Coding agents: inspect every regressed metric below per `AGENTS.md` and fix unintended slowdowns or byte growth.",
+                  ">",
+                  *[f"> {fmt_item(sn, it)}" for sn, it in regressions[:15]],
+                  *([f"> - …and {len(regressions) - 15} more (see expanded tables below)."] if len(regressions) > 15 else []),
+                  "",
+              ]
+          elif warnings:
+              s_pl = "" if len(warnings) == 1 else "s"
+              out += [
+                  "> [!WARNING]",
+                  f"> ### 🟡 {len(warnings)} Performance Warning{s_pl} (Advisory — merge is not blocked)",
+                  "> Metrics crossed the warning threshold in `benchmarks/policy.json` (below fail threshold).",
+                  ">",
+                  *[f"> {fmt_item(sn, it)}" for sn, it in warnings[:10]],
+                  "",
+              ]
+          elif incomplete:
+              out += [
+                  "> [!WARNING]",
+                  f"> ### ⚠️ Incomplete benchmark data in {', '.join(incomplete)}",
+                  "> Check the workflow job logs for details.",
+                  "",
+              ]
+          elif improvements:
+              s_pl = "" if len(improvements) == 1 else "s"
+              out += [
+                  "> [!TIP]",
+                  f"> ### 🚀 Performance Improved — {len(improvements)} metric{s_pl} faster or smaller, 0 regressions",
+                  *[f"> {fmt_item(sn, it)}" for sn, it in improvements[:6]],
+                  "",
+              ]
+          elif not gate_failures:
+              out += [
+                  "> [!NOTE]",
+                  "> ### ✅ No Performance Regressions",
+                  "> Every measured latency, throughput, and bandwidth budget is within threshold.",
+                  "",
+              ]
+
+          if bw_changes:
+              out += [
+                  f"**📦 Bandwidth & Payload Changes ({len(bw_changes)}):**",
+                  *[fmt_item(sn, it) for sn, it in bw_changes[:8]],
+                  "",
+              ]
+
+          if rem_pending:
+              name_map = {sid: name for sid, name, _, _ in order}
+              p_names = ", ".join(name_map.get(p, p) for p in rem_pending)
+              out += [f"> ⏳ **Fast-lane results posted immediately.** Still running: {p_names} — this comment will update automatically when they finish.", ""]
+
+          out += [
+              "| Suite | Focus | Status | 🔴 Regressions | 🟡 Warnings | 🟢 Improved |",
+              "| --- | --- | --- | ---: | ---: | ---: |",
+          ]
+          by_id = {s[0]: s for s in suites}
+          for sid, name, focus, _ in order:
+              if sid in by_id:
+                  sm = by_id[sid][5]
+                  gf = len(sm.get("gateFailures", []))
+                  rg = len(sm.get("regressions", []))
+                  reg_cell = f"**{rg} (+{gf} gate)**" if gf else (f"**{rg}**" if rg else "0")
+                  out.append(f"| **{name}** | {focus} | {badges.get(sm.get('status', 'clean'), '✅ Clean')} | {reg_cell} | {len(sm.get('warnings', []))} | {len(sm.get('improvements', []))} |")
+              elif sid in rem_pending:
+                  out.append(f"| {name} | {focus} | ⏳ Running… | — | — | — |")
+          out += [
+              "",
+              "🟢 marks a move in the good direction (lower latency/bytes, higher throughput) and 🟠 marks a move in the bad direction. Performance regressions are **advisory** (merge is not blocked), while correctness *gates* catch blank frames, parity bugs, glitches, or resilience failures.",
+              "",
+          ]
+          for sid, name, _, fast, sec_md, sm in suites:
+              st = sm.get("status", "clean")
+              needs_attn = st in ("gate_failure", "regression", "warn", "incomplete")
+              is_open = needs_attn or (fast and not regressions)
+              lines = sec_md.splitlines()
+              title = lines[0].removeprefix("## ").strip() if lines else name
+              body = "\n".join(lines[1:]).strip()
+              out += [
+                  f"<details{' open' if is_open else ''}>",
+                  f"<summary>{badges.get(st, '✅ Clean')} · {title}</summary>",
+                  "",
+                  body,
+                  "",
+                  "</details>",
+                  "",
+              ]
+          machine = {
+              "base": base_sha[:7],
+              "head": head_sha[:7],
+              "regressions": len(regressions),
+              "warnings": len(warnings),
+              "improvements": len(improvements),
+              "gateFailures": len(gate_failures),
+              "bandwidthChanges": len(bw_changes),
+              "pending": rem_pending,
+              "suites": {s[0]: s[5].get("status", "clean") for s in suites},
+          }
+          out.append(f"<!-- leptoskit-perf-summary {json.dumps(machine, separators=(',', ':'))} -->")
+          pathlib.Path("comment.md").write_text("\n".join(out) + "\n", encoding="utf-8")
+          PY
+          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+      - name: post the comment
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        with:
+          header: rendering-performance
+          path: comment.md
 
   web:
     name: web (headless Chromium)
@@ -112,15 +738,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: check out the base beside the head
         shell: bash
         env:
           BASE: ${{ needs.changes.outputs.base }}
-        run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
-      # rustup installs the toolchain, components, and targets that
-      # rust-toolchain.toml pins.
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin "$BASE"
+          git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
       - name: install the pinned toolchain
         shell: bash
         run: |
@@ -168,7 +795,7 @@ jobs:
         name: compare base with head
         shell: bash
         run: |
-          bash benchmarks/scripts/perf_section.sh "Web: the screens in headless Chromium"
+          bash benchmarks/scripts/perf_section.sh "Web: the screens in headless Chromium" "web"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -179,8 +806,8 @@ jobs:
       - name: enforce the regression policy
         shell: bash
         env:
-          STATUS: ${{ steps.compare.outputs.status }}
-        run: exit "${STATUS:-1}"
+          EXIT_CODE: ${{ steps.compare.outputs.exit_code }}
+        run: exit "${EXIT_CODE:-1}"
 
   linux:
     name: linux (native layers)
@@ -191,15 +818,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: check out the base beside the head
         shell: bash
         env:
           BASE: ${{ needs.changes.outputs.base }}
-        run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
-      # rustup installs the toolchain, components, and targets that
-      # rust-toolchain.toml pins.
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin "$BASE"
+          git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
       - name: install the pinned toolchain
         shell: bash
         run: |
@@ -229,7 +857,7 @@ jobs:
         name: compare base with head
         shell: bash
         run: |
-          bash benchmarks/scripts/perf_section.sh "Linux: native, wasm, and screen layers"
+          bash benchmarks/scripts/perf_section.sh "Linux: native, wasm, and screen layers" "linux"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -240,8 +868,8 @@ jobs:
       - name: enforce the regression policy
         shell: bash
         env:
-          STATUS: ${{ steps.compare.outputs.status }}
-        run: exit "${STATUS:-1}"
+          EXIT_CODE: ${{ steps.compare.outputs.exit_code }}
+        run: exit "${EXIT_CODE:-1}"
 
   android:
     name: android (x86_64 emulator)
@@ -258,13 +886,16 @@ jobs:
           df -h /
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: check out the base beside the head
         shell: bash
         env:
           BASE: ${{ needs.changes.outputs.base }}
-        run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin "$BASE"
+          git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
       - name: install the pinned toolchain
         shell: bash
         run: |
@@ -280,8 +911,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev
-      # With retries, so android-emulator-runner's own unretried install finds
-      # every package current and downloads nothing.
       - name: install the android sdk packages
         shell: bash
         run: |
@@ -322,7 +951,7 @@ jobs:
         name: compare base with head
         shell: bash
         run: |
-          bash benchmarks/scripts/perf_section.sh "Android: native, wasm, and screen layers on an x86_64 emulator"
+          bash benchmarks/scripts/perf_section.sh "Android: native, wasm, and screen layers on an x86_64 emulator" "android"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -333,8 +962,8 @@ jobs:
       - name: enforce the regression policy
         shell: bash
         env:
-          STATUS: ${{ steps.compare.outputs.status }}
-        run: exit "${STATUS:-1}"
+          EXIT_CODE: ${{ steps.compare.outputs.exit_code }}
+        run: exit "${EXIT_CODE:-1}"
 
   ios:
     name: ios (optional)
@@ -346,13 +975,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: check out the base beside the head
         shell: bash
         env:
           BASE: ${{ needs.changes.outputs.base }}
-        run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin "$BASE"
+          git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
       - name: install the pinned toolchain
         shell: bash
         run: |
@@ -397,7 +1029,7 @@ jobs:
         name: compare base with head
         shell: bash
         run: |
-          bash benchmarks/scripts/perf_section.sh "iOS: native, wasm, and screen layers in the simulator (optional)"
+          bash benchmarks/scripts/perf_section.sh "iOS: native, wasm, and screen layers in the simulator (optional)" "ios"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -408,16 +1040,28 @@ jobs:
       - name: enforce the regression policy
         shell: bash
         env:
-          STATUS: ${{ steps.compare.outputs.status }}
-        run: exit "${STATUS:-1}"
+          EXIT_CODE: ${{ steps.compare.outputs.exit_code }}
+        run: exit "${EXIT_CODE:-1}"
 
-  # One sticky comment with every platform's table.
+  # Full sticky PR comment: updates the exact same sticky comment once the
+  # slower rendering and emulator/simulator suites complete.
   report:
-    name: report
-    needs: [changes, web, linux, android, ios]
+    name: report (full)
+    needs: [
+      changes,
+      verify,
+      rpc,
+      reactive_query,
+      cms,
+      report-fast,
+      web,
+      linux,
+      android,
+      ios,
+    ]
     if: always() && needs.changes.outputs.measure == 'true' && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
@@ -426,7 +1070,7 @@ jobs:
         with:
           pattern: perf-*
           path: perf
-      - name: assemble the comment
+      - name: assemble the full comment
         shell: bash
         env:
           BASE: ${{ needs.changes.outputs.base }}
@@ -434,26 +1078,166 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          {
-            echo "## 📊 Rendering performance"
-            echo
-            echo "base \`${BASE:0:7}\` → head \`${HEAD:0:7}\`, measured side by side in alternating rounds on each runner · thresholds in \`benchmarks/policy.json\` · [run]($RUN_URL)"
-            echo
-            echo "🟢 marks a change in the good direction and 🟠 in the bad one. A *gate* counts scroll steps or frames that showed blank space where an item belonged, and any non-zero value fails. iOS reports without failing the check."
-            echo
-            for platform in web linux android ios; do
-              section="perf/perf-$platform/section.md"
-              if [ -f "$section" ]; then
-                echo "<details$( [ "$platform" = web ] || [ "$platform" = linux ] || [ "$platform" = android ] && echo ' open')>"
-                echo "<summary>$(head -n 1 "$section" | sed 's/^## //')</summary>"
-                echo
-                tail -n +2 "$section"
-                echo
-                echo "</details>"
-                echo
-              fi
-            done
-          } > comment.md
+          python3 - "$BASE" "$HEAD" "$RUN_URL" <<'PY'
+          import json, pathlib, sys
+
+          base_sha, head_sha, run_url = sys.argv[1:4]
+          order = [
+              ("verify", "Verification", "Audit, Merkle, receipts, well-known bytes", True),
+              ("rpc", "RPC & Wire", "Wire/delta bytes, compression, resilience", True),
+              ("reactive-query", "Reactive & Query", "Signals, memos, O(1) cache, persist bytes", True),
+              ("cms", "CMS", "Instant SWR, L0/L1 cache, live-only gate, snapshot bytes", True),
+              ("linux", "Linux Native", "Native, Wasm, Yoga, and screen layers", False),
+              ("web", "Web Chromium", "Browser screens and scroll/fling frames", False),
+              ("android", "Android", "x86_64 emulator native/wasm/screen", False),
+              ("ios", "iOS (optional)", "iOS simulator native/wasm/screen", False),
+          ]
+          badges = {
+              "gate_failure": "🚨 **GATE FAILED**",
+              "regression": "🔴 **REGRESSION**",
+              "warn": "🟡 **Warning**",
+              "improved": "🚀 **Improved**",
+              "clean": "✅ Clean",
+              "incomplete": "⚠️ Incomplete",
+          }
+          perf_root = pathlib.Path("perf")
+          suites = []
+          for sid, name, focus, fast in order:
+              sec_path = perf_root / f"perf-{sid}" / "section.md"
+              if not sec_path.is_file():
+                  continue
+              sec_md = sec_path.read_text(encoding="utf-8")
+              sum_path = perf_root / f"perf-{sid}" / "summary.json"
+              if sum_path.is_file():
+                  summary = json.loads(sum_path.read_text(encoding="utf-8"))
+              else:
+                  status = "regression" if "🔴 fail" in sec_md else "warn" if "🟡 warn" in sec_md else "improved" if "🟢 improved" in sec_md else "clean"
+                  summary = {"suite": sid, "title": name, "status": status, "gateFailures": [], "regressions": [], "warnings": [], "improvements": []}
+              suites.append((sid, name, focus, fast, sec_md, summary))
+
+          gate_failures = [(n, it) for _, n, _, _, _, sm in suites for it in sm.get("gateFailures", [])]
+          regressions = [(n, it) for _, n, _, _, _, sm in suites for it in sm.get("regressions", [])]
+          warnings = [(n, it) for _, n, _, _, _, sm in suites for it in sm.get("warnings", [])]
+          improvements = [(n, it) for _, n, _, _, _, sm in suites for it in sm.get("improvements", [])]
+          bw_changes = [(n, it) for _, n, _, _, _, sm in suites for it in sm.get("bandwidthHighlights", [])]
+          incomplete = [n for _, n, _, _, _, sm in suites if sm.get("status") == "incomplete"]
+
+          prefix = "🚨" if (gate_failures or regressions) else "🟡" if warnings else "🚀" if improvements else "📊"
+          out = [
+              f"## {prefix} Leptoskit Performance Report",
+              "",
+              f"base `{base_sha[:7]}` → head `{head_sha[:7]}` · measured side by side in alternating rounds · thresholds in `benchmarks/policy.json` · [workflow run]({run_url})",
+              "",
+          ]
+          def fmt_item(sn, it):
+              icon = "📦" if it.get("metricClass") in ("bytes", "memory") else "⚡"
+              return f"- {icon} **{sn} · {it['label']}** (`{it['id']}`): `{it['base']}` → `{it['head']}` (**{it['percent']}** / Δ `{it['delta']}`)"
+
+          if gate_failures:
+              s_pl = "" if len(gate_failures) == 1 else "S"
+              out += [
+                  "> [!CAUTION]",
+                  f"> ### 🚨 {len(gate_failures)} CORRECTNESS GATE FAILURE{s_pl}",
+                  "> Fix correctness gate failures (blank frames, parity, glitches, or RPC resilience) before merging.",
+                  ">",
+                  *[f"> - **{sn} · {it['label']}** (`{it['id']}`): head `{it['head']}` (expected `0`)" for sn, it in gate_failures[:12]],
+                  "",
+              ]
+          if regressions:
+              s_pl = "" if len(regressions) == 1 else "S"
+              out += [
+                  "> [!CAUTION]",
+                  f"> ### 🚨 {len(regressions)} PERFORMANCE REGRESSION{s_pl} DETECTED (Advisory — merge is not blocked)",
+                  "> **Review before merging.** Coding agents: inspect every regressed metric below per `AGENTS.md` and fix unintended slowdowns or byte growth.",
+                  ">",
+                  *[f"> {fmt_item(sn, it)}" for sn, it in regressions[:15]],
+                  *([f"> - …and {len(regressions) - 15} more (see expanded tables below)."] if len(regressions) > 15 else []),
+                  "",
+              ]
+          elif warnings:
+              s_pl = "" if len(warnings) == 1 else "s"
+              out += [
+                  "> [!WARNING]",
+                  f"> ### 🟡 {len(warnings)} Performance Warning{s_pl} (Advisory — merge is not blocked)",
+                  "> Metrics crossed the warning threshold in `benchmarks/policy.json` (below fail threshold).",
+                  ">",
+                  *[f"> {fmt_item(sn, it)}" for sn, it in warnings[:10]],
+                  "",
+              ]
+          elif incomplete:
+              out += [
+                  "> [!WARNING]",
+                  f"> ### ⚠️ Incomplete benchmark data in {', '.join(incomplete)}",
+                  "> Check the workflow job logs for details.",
+                  "",
+              ]
+          elif improvements:
+              s_pl = "" if len(improvements) == 1 else "s"
+              out += [
+                  "> [!TIP]",
+                  f"> ### 🚀 Performance Improved — {len(improvements)} metric{s_pl} faster or smaller, 0 regressions",
+                  *[f"> {fmt_item(sn, it)}" for sn, it in improvements[:6]],
+                  "",
+              ]
+          elif not gate_failures:
+              out += [
+                  "> [!NOTE]",
+                  "> ### ✅ No Performance Regressions",
+                  "> Every measured latency, throughput, and bandwidth budget is within threshold.",
+                  "",
+              ]
+
+          if bw_changes:
+              out += [
+                  f"**📦 Bandwidth & Payload Changes ({len(bw_changes)}):**",
+                  *[fmt_item(sn, it) for sn, it in bw_changes[:8]],
+                  "",
+              ]
+
+          out += [
+              "| Suite | Focus | Status | 🔴 Regressions | 🟡 Warnings | 🟢 Improved |",
+              "| --- | --- | --- | ---: | ---: | ---: |",
+          ]
+          for sid, name, focus, _, _, sm in suites:
+              gf = len(sm.get("gateFailures", []))
+              rg = len(sm.get("regressions", []))
+              reg_cell = f"**{rg} (+{gf} gate)**" if gf else (f"**{rg}**" if rg else "0")
+              out.append(f"| **{name}** | {focus} | {badges.get(sm.get('status', 'clean'), '✅ Clean')} | {reg_cell} | {len(sm.get('warnings', []))} | {len(sm.get('improvements', []))} |")
+          out += [
+              "",
+              "🟢 marks a move in the good direction (lower latency/bytes, higher throughput) and 🟠 marks a move in the bad direction. Performance regressions are **advisory** (merge is not blocked), while correctness *gates* catch blank frames, parity bugs, glitches, or resilience failures.",
+              "",
+          ]
+          for sid, name, _, fast, sec_md, sm in suites:
+              st = sm.get("status", "clean")
+              needs_attn = st in ("gate_failure", "regression", "warn", "incomplete")
+              is_open = needs_attn or (fast and not regressions)
+              lines = sec_md.splitlines()
+              title = lines[0].removeprefix("## ").strip() if lines else name
+              body = "\n".join(lines[1:]).strip()
+              out += [
+                  f"<details{' open' if is_open else ''}>",
+                  f"<summary>{badges.get(st, '✅ Clean')} · {title}</summary>",
+                  "",
+                  body,
+                  "",
+                  "</details>",
+                  "",
+              ]
+          machine = {
+              "base": base_sha[:7],
+              "head": head_sha[:7],
+              "regressions": len(regressions),
+              "warnings": len(warnings),
+              "improvements": len(improvements),
+              "gateFailures": len(gate_failures),
+              "bandwidthChanges": len(bw_changes),
+              "pending": [],
+              "suites": {s[0]: s[5].get("status", "clean") for s in suites},
+          }
+          out.append(f"<!-- leptoskit-perf-summary {json.dumps(machine, separators=(',', ':'))} -->")
+          pathlib.Path("comment.md").write_text("\n".join(out) + "\n", encoding="utf-8")
+          PY
           cat comment.md >> "$GITHUB_STEP_SUMMARY"
       - name: post the comment
         if: github.event.pull_request.head.repo.full_name == github.repository

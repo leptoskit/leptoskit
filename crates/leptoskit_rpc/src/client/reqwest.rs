@@ -43,20 +43,28 @@ impl Http for Reqwest {
 			let unreachable = |error: reqwest::Error| {
 				FnError::Network(format!("couldn't reach the service: {error}"))
 			};
-			let mut builder = client.post(&request.url);
+			let mut builder = match request.method {
+				super::protocol::HttpMethod::Get => client.get(&request.url),
+				super::protocol::HttpMethod::Post => client.post(&request.url),
+			};
 
 			for (name, value) in request.headers() {
 				builder = builder.header(name, value);
 			}
 
-			let response = builder
-				.body(request.body)
-				.send()
-				.await
-				.map_err(unreachable)?;
+			if request.method == super::protocol::HttpMethod::Post {
+				builder = builder.body(request.body);
+			}
+
+			let response = builder.send().await.map_err(unreachable)?;
 			let status = response.status().as_u16();
+			let etag = response
+				.headers()
+				.get(reqwest::header::ETAG)
+				.and_then(|value| value.to_str().ok())
+				.map(str::to_owned);
 			let body = response.bytes().await.map_err(unreachable)?;
-			Ok(HttpResponse { status, body })
+			Ok(HttpResponse { status, body, etag })
 		})
 	}
 }

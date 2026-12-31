@@ -153,7 +153,7 @@ fn parse_hydration_payload_inner(json: &str) -> Option<HashMap<u64, String>> {
 		}
 
 		pos = skip_json_ws(bytes, pos + 1);
-		let (value, next) = parse_json_string(json, pos)?;
+		let (value, next) = parse_json_value(json, pos)?;
 		map.insert(key, value);
 		pos = skip_json_ws(bytes, next);
 
@@ -165,6 +165,179 @@ fn parse_hydration_payload_inner(json: &str) -> Option<HashMap<u64, String>> {
 			_ => return None,
 		}
 	}
+}
+
+const MAX_JSON_DEPTH: usize = 128;
+
+fn parse_json_value(input: &str, start: usize) -> Option<(String, usize)> {
+	if input.as_bytes().get(start) == Some(&b'"') {
+		return parse_json_string(input, start);
+	}
+
+	let end = skip_json_value(input, start, 0)?;
+	Some((input[start..end].to_owned(), end))
+}
+
+fn skip_json_value(input: &str, start: usize, depth: usize) -> Option<usize> {
+	if depth >= MAX_JSON_DEPTH {
+		return None;
+	}
+
+	let bytes = input.as_bytes();
+	match bytes.get(start)? {
+		b'"' => skip_json_string(input, start),
+		b'{' => skip_json_object(input, start, depth + 1),
+		b'[' => skip_json_array(input, start, depth + 1),
+		b't' => (bytes.get(start..start + 4) == Some(b"true")).then_some(start + 4),
+		b'f' => (bytes.get(start..start + 5) == Some(b"false")).then_some(start + 5),
+		b'n' => (bytes.get(start..start + 4) == Some(b"null")).then_some(start + 4),
+		b'-' | b'0'..=b'9' => skip_json_number(bytes, start),
+		_ => None,
+	}
+}
+
+fn skip_json_object(input: &str, start: usize, depth: usize) -> Option<usize> {
+	let bytes = input.as_bytes();
+	let mut pos = skip_json_ws(bytes, start + 1);
+
+	if bytes.get(pos) == Some(&b'}') {
+		return Some(pos + 1);
+	}
+
+	loop {
+		pos = skip_json_string(input, pos)?;
+		pos = skip_json_ws(bytes, pos);
+
+		if bytes.get(pos) != Some(&b':') {
+			return None;
+		}
+
+		pos = skip_json_ws(bytes, pos + 1);
+		pos = skip_json_value(input, pos, depth)?;
+		pos = skip_json_ws(bytes, pos);
+
+		match bytes.get(pos) {
+			Some(&b',') => pos = skip_json_ws(bytes, pos + 1),
+			Some(&b'}') => return Some(pos + 1),
+			_ => return None,
+		}
+	}
+}
+
+fn skip_json_array(input: &str, start: usize, depth: usize) -> Option<usize> {
+	let bytes = input.as_bytes();
+	let mut pos = skip_json_ws(bytes, start + 1);
+
+	if bytes.get(pos) == Some(&b']') {
+		return Some(pos + 1);
+	}
+
+	loop {
+		pos = skip_json_value(input, pos, depth)?;
+		pos = skip_json_ws(bytes, pos);
+
+		match bytes.get(pos) {
+			Some(&b',') => pos = skip_json_ws(bytes, pos + 1),
+			Some(&b']') => return Some(pos + 1),
+			_ => return None,
+		}
+	}
+}
+
+fn skip_json_string(input: &str, start: usize) -> Option<usize> {
+	let bytes = input.as_bytes();
+
+	if bytes.get(start) != Some(&b'"') {
+		return None;
+	}
+
+	let mut pos = start + 1;
+
+	while pos < bytes.len() {
+		match bytes[pos] {
+			b'"' => return Some(pos + 1),
+			b'\\' => pos = skip_json_escape(bytes, pos + 1)?,
+			0x00..=0x1F => return None,
+			_ => pos += 1,
+		}
+	}
+
+	None
+}
+
+fn skip_json_escape(bytes: &[u8], pos: usize) -> Option<usize> {
+	let esc = *bytes.get(pos)?;
+	let next = pos + 1;
+
+	match esc {
+		b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => Some(next),
+		b'u' => {
+			let code = parse_hex4(bytes, next)?;
+			let after_high = next + 4;
+
+			if (0xD800..=0xDBFF).contains(&code) {
+				if bytes.get(after_high..after_high + 2) != Some(b"\\u") {
+					return None;
+				}
+
+				let low = parse_hex4(bytes, after_high + 2)?;
+
+				if !(0xDC00..=0xDFFF).contains(&low) {
+					return None;
+				}
+
+				Some(after_high + 6)
+			} else if (0xDC00..=0xDFFF).contains(&code) {
+				None
+			} else {
+				Some(after_high)
+			}
+		}
+		_ => None,
+	}
+}
+
+fn skip_json_number(bytes: &[u8], start: usize) -> Option<usize> {
+	let mut pos = start;
+
+	if bytes.get(pos) == Some(&b'-') {
+		pos += 1;
+	}
+
+	match bytes.get(pos) {
+		Some(&b'0') => pos += 1,
+		Some(b'1'..=b'9') => pos = skip_digits(bytes, pos + 1),
+		_ => return None,
+	}
+
+	if bytes.get(pos) == Some(&b'.') {
+		pos += 1;
+		if !matches!(bytes.get(pos), Some(b'0'..=b'9')) {
+			return None;
+		}
+		pos = skip_digits(bytes, pos + 1);
+	}
+
+	if matches!(bytes.get(pos), Some(b'e' | b'E')) {
+		pos += 1;
+		if matches!(bytes.get(pos), Some(b'+' | b'-')) {
+			pos += 1;
+		}
+		if !matches!(bytes.get(pos), Some(b'0'..=b'9')) {
+			return None;
+		}
+		pos = skip_digits(bytes, pos + 1);
+	}
+
+	Some(pos)
+}
+
+fn skip_digits(bytes: &[u8], mut pos: usize) -> usize {
+	while matches!(bytes.get(pos), Some(b'0'..=b'9')) {
+		pos += 1;
+	}
+
+	pos
 }
 
 fn skip_json_ws(bytes: &[u8], mut pos: usize) -> usize {
@@ -259,6 +432,85 @@ fn parse_json_string(input: &str, start: usize) -> Option<(String, usize)> {
 	}
 
 	None
+}
+
+/// Marks the positions in `seq` belonging to a longest strictly increasing
+/// subsequence using `O(N log N)` patience sorting.
+///
+/// Keyed browser DOM reconciliation keeps marked nodes stationary so moving an
+/// item to the front of an `N`-item list performs `1` `insertBefore` call
+/// instead of `N - 1`.
+#[cfg_attr(
+	not(any(test, all(target_arch = "wasm32", feature = "csr"))),
+	expect(
+		dead_code,
+		reason = "used by browser keyed reconciliation and host unit tests"
+	)
+)]
+pub(crate) fn lis_indices(seq: &[usize]) -> Vec<bool> {
+	let n = seq.len();
+	let mut keep = vec![false; n];
+
+	if n == 0 {
+		return keep;
+	}
+
+	let mut tails: Vec<usize> = Vec::with_capacity(n);
+	let mut prev: Vec<Option<usize>> = vec![None; n];
+
+	for (i, &value) in seq.iter().enumerate() {
+		let pos = tails.partition_point(|&tail_i| seq[tail_i] < value);
+
+		if pos > 0 {
+			prev[i] = Some(tails[pos - 1]);
+		}
+
+		if pos == tails.len() {
+			tails.push(i);
+		} else {
+			tails[pos] = i;
+		}
+	}
+
+	let mut cursor = tails.last().copied();
+
+	while let Some(idx) = cursor {
+		keep[idx] = true;
+		cursor = prev[idx];
+	}
+
+	keep
+}
+
+/// Returns a `Vec<bool>` aligned with `new_to_old` where `true` marks matched
+/// nodes belonging to the longest strictly increasing subsequence of old
+/// indices (stationary anchors that do not need `insertBefore`).
+#[cfg_attr(
+	not(any(test, all(target_arch = "wasm32", feature = "csr"))),
+	expect(
+		dead_code,
+		reason = "used by browser keyed reconciliation and host unit tests"
+	)
+)]
+pub(crate) fn keyed_stationary_mask(new_to_old: &[Option<usize>]) -> Vec<bool> {
+	let mut matched_positions = Vec::with_capacity(new_to_old.len());
+	let mut matched_old_indices = Vec::with_capacity(new_to_old.len());
+
+	for (new_idx, &old_idx) in new_to_old.iter().enumerate() {
+		if let Some(old_idx) = old_idx {
+			matched_positions.push(new_idx);
+			matched_old_indices.push(old_idx);
+		}
+	}
+
+	let lis = lis_indices(&matched_old_indices);
+	let mut stationary = vec![false; new_to_old.len()];
+
+	for (pos, keep) in matched_positions.into_iter().zip(lis) {
+		stationary[pos] = keep;
+	}
+
+	stationary
 }
 
 // ===========================================================================
@@ -2032,6 +2284,7 @@ mod browser {
 
 	use super::MountedHandle;
 	use super::is_disabled_capable_tag;
+	use super::keyed_stationary_mask;
 	use super::parse_hydration_payload;
 	use crate::adopt::RootStyles;
 	use crate::post_commit;
@@ -4279,6 +4532,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		let needs_reorder = has_move || has_mid_insert;
 
 		let mut ordered = Vec::with_capacity(new_vnodes.len());
+		let mut ordered_old = Vec::with_capacity(new_vnodes.len());
 		let mut trailing_fragment: Option<web_sys::DocumentFragment> = None;
 
 		for (new_idx, new_node) in new_vnodes.iter().enumerate() {
@@ -4293,6 +4547,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 						styles,
 					);
 					ordered.push(existing);
+					ordered_old.push(Some(old_idx));
 				}
 			} else if !needs_reorder {
 				let fresh = if new_vnodes.len() - new_idx >= 2 || trailing_fragment.is_some() {
@@ -4304,27 +4559,25 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				};
 
 				ordered.push(fresh);
+				ordered_old.push(None);
 			} else {
 				ordered.push(create_dom_node(doc, new_node, styles));
+				ordered_old.push(None);
 			}
 		}
 
 		if let Some(frag) = trailing_fragment {
 			fast_dom::ap(parent_dom, frag.as_ref());
 		} else if needs_reorder {
-			let mut after: Option<web_sys::Node> = None;
+			let stationary = keyed_stationary_mask(&ordered_old);
+			let mut after: Option<&web_sys::Node> = None;
 
-			for child in ordered.iter().rev() {
-				// A new last child has nothing after it either, so ask whether it
-				// is on the page at all.
-				let placed = child.dom.next_sibling() == after
-					&& (after.is_some() || child.dom.parent_node().is_some());
-
-				if !placed {
-					fast_dom::ib(parent_dom, &child.dom, after.as_ref());
+			for (child, &keep) in ordered.iter().zip(stationary.iter()).rev() {
+				if !keep {
+					fast_dom::ib(parent_dom, &child.dom, after);
 				}
 
-				after = Some(child.dom.clone());
+				after = Some(&child.dom);
 			}
 		}
 
@@ -4996,3 +5249,173 @@ pub use browser::mount_to;
 pub use browser::mount_to_body;
 #[cfg(all(target_arch = "wasm32", feature = "csr"))]
 pub(crate) use browser::sync_island_stylesheet;
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn simulate_keyed_reconcile(
+		old: &[&'static str],
+		new: &[&'static str],
+	) -> (Vec<&'static str>, usize, usize) {
+		let old_by_key: HashMap<&str, usize> = old
+			.iter()
+			.enumerate()
+			.map(|(idx, &key)| (key, idx))
+			.collect();
+		let mut matched_old = vec![false; old.len()];
+		let mut new_to_old = vec![None; new.len()];
+
+		for (new_idx, &key) in new.iter().enumerate() {
+			if let Some(&old_idx) = old_by_key.get(key)
+				&& !matched_old[old_idx]
+			{
+				matched_old[old_idx] = true;
+				new_to_old[new_idx] = Some(old_idx);
+			}
+		}
+
+		// Remove unmatched old nodes, leaving matched old nodes in their existing DOM order.
+		let mut dom: Vec<&'static str> = old
+			.iter()
+			.enumerate()
+			.filter_map(|(idx, &key)| matched_old[idx].then_some(key))
+			.collect();
+
+		let stationary = keyed_stationary_mask(&new_to_old);
+		let mut insert_before_calls = 0_usize;
+		let mut existing_moved = 0_usize;
+		let mut after: Option<&'static str> = None;
+
+		for (i, &item) in new.iter().enumerate().rev() {
+			if !stationary[i] {
+				insert_before_calls += 1;
+
+				if new_to_old[i].is_some() {
+					existing_moved += 1;
+				}
+
+				if let Some(pos) = dom.iter().position(|&existing| existing == item) {
+					dom.remove(pos);
+				}
+
+				if let Some(anchor) = after {
+					let insert_at = dom
+						.iter()
+						.position(|&existing| existing == anchor)
+						.expect("anchor must already be in DOM");
+					dom.insert(insert_at, item);
+				} else {
+					dom.push(item);
+				}
+			}
+
+			after = Some(item);
+		}
+
+		(dom, insert_before_calls, existing_moved)
+	}
+
+	#[test]
+	fn lis_indices_handles_empty_singleton_and_general_sequences() {
+		assert_eq!(lis_indices(&[]), Vec::<bool>::new());
+		assert_eq!(lis_indices(&[0]), vec![true]);
+		assert_eq!(lis_indices(&[0, 1, 2, 3]), vec![true, true, true, true]);
+		// Move-to-front: [4, 0, 1, 2, 3] -> keep [0, 1, 2, 3]
+		assert_eq!(
+			lis_indices(&[4, 0, 1, 2, 3]),
+			vec![false, true, true, true, true]
+		);
+		// Move-to-back: [1, 2, 3, 4, 0] -> keep [1, 2, 3, 4]
+		assert_eq!(
+			lis_indices(&[1, 2, 3, 4, 0]),
+			vec![true, true, true, true, false]
+		);
+		// Reversed: LIS has length 1.
+		assert_eq!(
+			lis_indices(&[4, 3, 2, 1, 0])
+				.into_iter()
+				.filter(|&keep| keep)
+				.count(),
+			1
+		);
+	}
+
+	#[test]
+	fn keyed_lis_reconciliation_performs_minimal_moves() {
+		let base = ["a", "b", "c", "d", "e"];
+
+		// No change: 0 DOM ops.
+		let (dom, ops, moved) = simulate_keyed_reconcile(&base, &base);
+		assert_eq!(dom, base);
+		assert_eq!((ops, moved), (0, 0));
+
+		// Prepend: 1 insertBefore for new item, 0 existing moved.
+		let prepended = ["x", "a", "b", "c", "d", "e"];
+		let (dom, ops, moved) = simulate_keyed_reconcile(&base, &prepended);
+		assert_eq!(dom, prepended);
+		assert_eq!((ops, moved), (1, 0));
+
+		// Append: 1 insertBefore for new item, 0 existing moved.
+		let appended = ["a", "b", "c", "d", "e", "x"];
+		let (dom, ops, moved) = simulate_keyed_reconcile(&base, &appended);
+		assert_eq!(dom, appended);
+		assert_eq!((ops, moved), (1, 0));
+
+		// Move-to-front: 1 move instead of N - 1.
+		let to_front = ["e", "a", "b", "c", "d"];
+		let (dom, ops, moved) = simulate_keyed_reconcile(&base, &to_front);
+		assert_eq!(dom, to_front);
+		assert_eq!((ops, moved), (1, 1));
+
+		// Move-to-back: 1 move.
+		let to_back = ["b", "c", "d", "e", "a"];
+		let (dom, ops, moved) = simulate_keyed_reconcile(&base, &to_back);
+		assert_eq!(dom, to_back);
+		assert_eq!((ops, moved), (1, 1));
+
+		// Adjacent swap: 1 move.
+		let swap_adj = ["a", "c", "b", "d", "e"];
+		let (dom, ops, moved) = simulate_keyed_reconcile(&base, &swap_adj);
+		assert_eq!(dom, swap_adj);
+		assert_eq!((ops, moved), (1, 1));
+
+		// Distant swap (first <-> last): 2 moves.
+		let swap_ends = ["e", "b", "c", "d", "a"];
+		let (dom, ops, moved) = simulate_keyed_reconcile(&base, &swap_ends);
+		assert_eq!(dom, swap_ends);
+		assert_eq!((ops, moved), (2, 2));
+
+		// Full reverse: N - 1 moves.
+		let reversed = ["e", "d", "c", "b", "a"];
+		let (dom, ops, moved) = simulate_keyed_reconcile(&base, &reversed);
+		assert_eq!(dom, reversed);
+		assert_eq!((ops, moved), (4, 4));
+
+		// Partial overlap with removals, insertions, and moves:
+		// `a` removed; `b`, `c`, `e` form the LIS (3 stationary); `d` moved + `x`, `y`, `z` inserted.
+		let partial = ["x", "d", "b", "y", "c", "e", "z"];
+		let (dom, ops, moved) = simulate_keyed_reconcile(&base, &partial);
+		assert_eq!(dom, partial);
+		assert_eq!((ops, moved), (4, 1));
+	}
+
+	#[test]
+	fn parse_hydration_payload_decodes_raw_json_and_legacy_strings() {
+		let mixed = r#"{"0":{"user":"Ada","scores":[1,2.5,-3e2]},"1":[true,false,null],"2":42,"3":"{\"legacy\":\"ok\"}","4":"\"quoted-str\""}"#;
+		let parsed = parse_hydration_payload(mixed);
+
+		assert_eq!(parsed.len(), 5);
+		assert_eq!(parsed[&0], r#"{"user":"Ada","scores":[1,2.5,-3e2]}"#);
+		assert_eq!(parsed[&1], "[true,false,null]");
+		assert_eq!(parsed[&2], "42");
+		assert_eq!(parsed[&3], r#"{"legacy":"ok"}"#);
+		assert_eq!(parsed[&4], r#""quoted-str""#);
+
+		// Malformed values still fall back to an empty map without panicking.
+		assert!(parse_hydration_payload(r#"{"1":tru}"#).is_empty());
+		assert!(parse_hydration_payload(r#"{"1":01}"#).is_empty());
+		assert!(parse_hydration_payload(r#"{"1":[1,2}"#).is_empty());
+		assert!(parse_hydration_payload(r#"{"1":}"#).is_empty());
+	}
+}

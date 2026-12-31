@@ -228,6 +228,7 @@ impl Caller {
 
 	/// Converts this caller into a [`leptoskit_rpc::Identity`] for bridging
 	/// into `rpc::server::Server::dispatch_json_with_identity`.
+	#[cfg(any(feature = "postgres", feature = "sqlite"))]
 	#[must_use]
 	pub fn rpc_identity(&self) -> leptoskit_rpc::Identity {
 		let mut context = leptoskit_db::Context::new();

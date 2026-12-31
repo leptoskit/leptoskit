@@ -612,3 +612,219 @@ fn extract_dyn_struct(s: &StructCol, row_idx: usize, fcurs: &mut [ColCursor]) ->
 
 	DynValue::Map(entries)
 }
+
+/// Extracts the next row from `col` directly into a `serde_json::Value`,
+/// advancing `cur` without allocating an intermediate [`DynValue`] tree.
+#[cfg(feature = "json")]
+pub fn extract_json_row(col: &Column, cur: &mut ColCursor) -> serde_json::Value {
+	use alloc::string::ToString;
+	use serde_json::Map;
+	use serde_json::Number;
+	use serde_json::Value;
+
+	let bump = |pos: &mut usize| {
+		let i = *pos;
+		*pos += 1;
+		i
+	};
+
+	match (col, cur) {
+		(Column::Empty | Column::Unit(_), ColCursor::Leaf(pos)) => {
+			bump(pos);
+			Value::Null
+		}
+		(Column::Bool(v), ColCursor::Leaf(pos)) => Value::Bool(v[bump(pos)]),
+		(Column::U8(v), ColCursor::Leaf(pos)) => Value::Number(u64::from(v[bump(pos)]).into()),
+		(Column::I8(v), ColCursor::Leaf(pos)) => {
+			Value::Number(i64::from(v[bump(pos)] as i8).into())
+		}
+		(Column::Uint { kind, vals }, ColCursor::Leaf(pos)) => {
+			let raw = vals[bump(pos)];
+			if *kind == UintKind::Char {
+				Value::String(char::from_u32(raw as u32).unwrap_or('\0').to_string())
+			} else {
+				Value::Number(raw.into())
+			}
+		}
+		(Column::Int { vals, .. }, ColCursor::Leaf(pos)) => Value::Number(vals[bump(pos)].into()),
+		(Column::U128(v), ColCursor::Leaf(pos)) => {
+			let n = v[bump(pos)];
+			u64::try_from(n).map_or_else(
+				|_| Value::String(n.to_string()),
+				|u| Value::Number(u.into()),
+			)
+		}
+		(Column::I128(v), ColCursor::Leaf(pos)) => {
+			let n = v[bump(pos)];
+			i64::try_from(n).map_or_else(
+				|_| Value::String(n.to_string()),
+				|i| Value::Number(i.into()),
+			)
+		}
+		(Column::F32(v), ColCursor::Leaf(pos)) => {
+			let n = v[bump(pos)];
+			Number::from_f64(f64::from(n)).map_or(Value::Null, Value::Number)
+		}
+		(Column::F64(v), ColCursor::Leaf(pos)) => {
+			let n = v[bump(pos)];
+			Number::from_f64(n).map_or(Value::Null, Value::Number)
+		}
+		(Column::Str(a), ColCursor::Leaf(pos)) => Value::String(a.get(bump(pos)).to_owned()),
+		(Column::StrConst { val, .. }, ColCursor::Leaf(pos)) => {
+			*pos += 1;
+			Value::String(val.clone())
+		}
+		(Column::StrDict { dict, indices }, ColCursor::Leaf(pos)) => {
+			let idx = indices[bump(pos)] as usize;
+			Value::String(dict.get(idx).to_owned())
+		}
+		(Column::Bytes(a), ColCursor::Leaf(pos)) => Value::Array(
+			a.get(bump(pos))
+				.iter()
+				.map(|&x| Value::Number(x.into()))
+				.collect(),
+		),
+		(Column::FixedBytes { width, data }, ColCursor::Leaf(pos)) => {
+			let start = bump(pos) * *width;
+			Value::Array(
+				data[start..start + *width]
+					.iter()
+					.map(|&x| Value::Number(x.into()))
+					.collect(),
+			)
+		}
+		(Column::Option { present, inner }, ColCursor::Option { pos, inner: icur }) => {
+			let is_some = present[bump(pos)];
+			if is_some {
+				extract_json_row(inner, icur)
+			} else {
+				Value::Null
+			}
+		}
+		(Column::Seq { lens, elem }, ColCursor::Seq { pos, elem: ecur }) => {
+			let len = lens[bump(pos)] as usize;
+			let mut items = Vec::with_capacity(len);
+			for _ in 0..len {
+				items.push(extract_json_row(elem, ecur));
+			}
+			Value::Array(items)
+		}
+		(Column::FixedArray { len, elem }, ColCursor::FixedArray { elem: ecur }) => {
+			let mut items = Vec::with_capacity(*len);
+			for _ in 0..*len {
+				items.push(extract_json_row(elem, ecur));
+			}
+			Value::Array(items)
+		}
+		(Column::Tuple { elems, .. }, ColCursor::Tuple(ecurs)) => Value::Array(
+			elems
+				.iter()
+				.zip(ecurs.iter_mut())
+				.map(|(c, cur)| extract_json_row(c, cur))
+				.collect(),
+		),
+		(
+			Column::Map { lens, keys, values },
+			ColCursor::Map {
+				pos,
+				keys: kcur,
+				values: vcur,
+			},
+		) => {
+			let len = lens[bump(pos)] as usize;
+			let mut map = Map::with_capacity(len);
+			for _ in 0..len {
+				let key = match extract_json_row(keys, kcur) {
+					Value::String(s) => s,
+					other => other.to_string(),
+				};
+				let val = extract_json_row(values, vcur);
+				map.insert(key, val);
+			}
+			Value::Object(map)
+		}
+		(
+			Column::Struct(s),
+			ColCursor::Struct {
+				pos, fields: fcurs, ..
+			},
+		) => {
+			let row_idx = bump(pos);
+			extract_json_struct(s, row_idx, fcurs)
+		}
+		(Column::Enum(e), ColCursor::Enum { pos, variants }) => {
+			let slot = e.slots[bump(pos)] as usize;
+			extract_json_enum(e, slot, variants)
+		}
+		(Column::Dyn(v), ColCursor::Leaf(pos)) => v[bump(pos)].to_json(),
+		_ => Value::Null,
+	}
+}
+
+#[cfg(feature = "json")]
+fn extract_json_enum(
+	e: &EnumCol,
+	slot: usize,
+	variants: &mut [VariantCursor],
+) -> serde_json::Value {
+	use serde_json::Map;
+	use serde_json::Value;
+
+	let var = &e.variants[slot];
+	let payload = match (&var.payload, &mut variants[slot]) {
+		(VariantPayloadCol::Newtype(c), VariantCursor::Newtype(icur)) => {
+			Some(extract_json_row(c, icur))
+		}
+		(VariantPayloadCol::Tuple(cs), VariantCursor::Tuple(icurs)) => Some(Value::Array(
+			cs.iter()
+				.zip(icurs.iter_mut())
+				.map(|(c, cur)| extract_json_row(c, cur))
+				.collect(),
+		)),
+		(
+			VariantPayloadCol::Struct(s),
+			VariantCursor::Struct {
+				pos: spos,
+				fields: fcurs,
+				..
+			},
+		) => {
+			let row_idx = *spos;
+			*spos += 1;
+			Some(extract_json_struct(s, row_idx, fcurs))
+		}
+		_ => None,
+	};
+
+	match payload {
+		None | Some(Value::Null) => Value::String(var.name.clone().into_owned()),
+		Some(val) => {
+			let mut map = Map::new();
+			map.insert(var.name.clone().into_owned(), val);
+			Value::Object(map)
+		}
+	}
+}
+
+#[cfg(feature = "json")]
+fn extract_json_struct(
+	s: &StructCol,
+	row_idx: usize,
+	fcurs: &mut [ColCursor],
+) -> serde_json::Value {
+	let mut map = serde_json::Map::with_capacity(s.fields.len());
+
+	for (field, fcur) in s.fields.iter().zip(fcurs.iter_mut()) {
+		if let Some(present) = &field.present
+			&& !present[row_idx]
+		{
+			continue;
+		}
+		map.insert(
+			field.name.clone().into_owned(),
+			extract_json_row(&field.col, fcur),
+		);
+	}
+
+	serde_json::Value::Object(map)
+}

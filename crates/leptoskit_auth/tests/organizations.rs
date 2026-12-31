@@ -135,7 +135,7 @@ async fn try_sign_in(
 ) -> leptoskit_auth::Result<SignIn> {
 	auth.send_email_code(address, request).await?;
 	let mail = mailbox.latest_to(address).unwrap();
-	let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+	let code = mail.code().unwrap().to_owned();
 	let step = auth.verify_email_code(address, &code, request).await?;
 	Ok(step.signed_in().expect("no second step"))
 }

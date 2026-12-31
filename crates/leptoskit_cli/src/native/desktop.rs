@@ -462,6 +462,20 @@ fn assemble(
 		&super::generated_dir(root, Target::Macos).join("assets/app.wasm"),
 		&bundle.join("Resources/app.wasm"),
 	)?;
+
+	for file in ["app.lkb", "codepush.json"] {
+		let source = super::generated_dir(root, Target::Macos)
+			.join("mobile")
+			.join(file);
+		let dest = bundle.join("Resources").join(file);
+
+		if source.is_file() {
+			copy(&source, &dest)?;
+		} else if dest.exists() {
+			std::fs::remove_file(&dest)?;
+		}
+	}
+
 	// The typefaces `[theme.fonts]` declares, which the host registers from
 	// the staged `assets/` before its first layout.
 	copy(

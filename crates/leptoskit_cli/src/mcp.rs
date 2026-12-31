@@ -34,7 +34,9 @@ use serde_json::json;
 
 pub(crate) mod app;
 pub(crate) mod cloud;
+pub(crate) mod cms;
 mod control;
+mod crashes;
 pub(crate) mod devtools;
 mod doctor;
 mod enable;
@@ -595,6 +597,13 @@ fn dispatch(message: &Value) -> Option<Value> {
 	begin(message).map(Reply::wait)
 }
 
+/// Dispatches a single MCP JSON-RPC request in-process (used by integration
+/// tests and embedded tool callers).
+#[must_use]
+pub fn dispatch_message(message: &Value) -> Option<Value> {
+	dispatch(message)
+}
+
 /// What a client's agent reads about this server before it needs any tool.
 const INSTRUCTIONS: &str = concat!(
 	"LeptosKit's developer tools.\n\n",
@@ -606,8 +615,8 @@ const INSTRUCTIONS: &str = concat!(
 	"the steps that belong together into one `control` call and end it with a `snapshot` ",
 	"step.\n\n",
 	"To find out why a LeptosKit app looks or behaves as it does, start with ",
-	"`devtools_sessions`. The `trace_` tools replay a crash, and the `cloud_` tools manage ",
-	"LeptosKit Cloud.",
+	"`devtools_sessions`. The `trace_` tools replay a crash, the `cloud_` tools manage ",
+	"LeptosKit Cloud, and the `cms_` tools audit, draft, publish, and roll back CMS content.",
 );
 
 /// The reply to one JSON-RPC message, which a device may still be working on.
@@ -688,8 +697,10 @@ fn tools() -> Value {
 		tools.extend(devtools::tools());
 		tools.extend(review::tools());
 		tools.extend(trace::tools());
+		tools.extend(crashes::tools());
 		tools.extend(cloud::tools());
 		tools.extend(verify::tools());
+		tools.extend(cms::tools());
 	}
 
 	tools
@@ -718,12 +729,20 @@ fn call_tool(params: Option<&Value>) -> Result<Answer, String> {
 		return Ok(Answer::Ready(trace::call(name, &arguments)));
 	}
 
+	if crashes::NAMES.contains(&name) {
+		return Ok(Answer::Ready(crashes::call(&arguments)));
+	}
+
 	if cloud::NAMES.contains(&name) {
 		return Ok(Answer::Ready(cloud::call(name, &arguments)));
 	}
 
 	if verify::NAMES.contains(&name) {
 		return Ok(Answer::Ready(verify::call(name, &arguments)));
+	}
+
+	if cms::NAMES.contains(&name) {
+		return Ok(Answer::Ready(cms::call(name, &arguments)));
 	}
 
 	control::call(name, arguments).unwrap_or_else(|| Err(format!("unknown tool {name:?}")))
@@ -845,6 +864,7 @@ mod tests {
 				"trace_show",
 				"trace_replay",
 				"trace_inspect",
+				"crashes",
 				"cloud_estimate",
 				"cloud_deploy",
 				"cloud_status",
@@ -863,6 +883,19 @@ mod tests {
 				"verify_deployment_policy",
 				"audit_project_safety",
 				"verify_receipt",
+				"verify_trust_score",
+				"cms_audit",
+				"cms_list",
+				"cms_get",
+				"cms_set_draft",
+				"cms_publish",
+				"cms_rollback",
+				"cms_search",
+				"cms_diff",
+				"cms_history",
+				"cms_create_preview_url",
+				"cms_release_publish",
+				"cms_redirect_add",
 			]
 		);
 		// The control tool carries the document schema, so clients validate

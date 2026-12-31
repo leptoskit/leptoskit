@@ -1,6 +1,7 @@
 //! Build and distribute the app's standalone command-line client.
 
 mod build;
+mod commands;
 pub(crate) mod downloads;
 mod publish;
 pub mod release;
@@ -24,6 +25,7 @@ use leptoskit_config::LeptoskitConfig;
 use leptoskit_config::cli::Provider;
 use leptoskit_config::cli::TARGETS;
 use leptoskit_rpc_codegen::ApiSpec;
+use leptoskit_rpc_codegen::AppCliParts;
 use leptoskit_rpc_codegen::CliUpdates;
 use leptoskit_rpc_codegen::GenerateOptions;
 use leptoskit_rpc_codegen::Generated;
@@ -214,7 +216,12 @@ fn approved_spec(config: &LeptoskitConfig, spec: &ApiSpec) -> Result<ApiSpec> {
 	Ok(selected)
 }
 
-fn generate(config: &LeptoskitConfig, spec: &ApiSpec, url: Option<String>) -> Result<Generated> {
+fn generate(
+	config: &LeptoskitConfig,
+	spec: &ApiSpec,
+	url: Option<String>,
+	commands: Option<&commands::Crate>,
+) -> Result<Generated> {
 	let spec = approved_spec(config, spec)?;
 	let (wire, default_wire) = rpc::resolve_transports(config, &[], None)?;
 	let server_url = url
@@ -269,7 +276,13 @@ fn generate(config: &LeptoskitConfig, spec: &ApiSpec, url: Option<String>) -> Re
 		None
 	};
 
-	Ok(spec.generate_app_cli_with_updates(&options, updates)?)
+	Ok(spec.generate_app_cli_with(
+		&options,
+		AppCliParts {
+			updates,
+			commands: commands.map(commands::Crate::dependency),
+		},
+	)?)
 }
 
 fn name(config: &LeptoskitConfig) -> &str {
@@ -343,7 +356,8 @@ pub fn run(command: AppCliCommand) -> Result<()> {
 
 	let targets = targets(&config.cli, requested, publish.is_some())?;
 	let spec = rpc::acquire_spec(&config, &root, input.from.as_deref())?;
-	let generated = generate(&config, &spec, input.server_url)?;
+	let commands = commands::Crate::load(root.as_std_path(), &config.cli)?;
+	let generated = generate(&config, &spec, input.server_url, commands.as_ref())?;
 
 	let dir = workspace(root.as_std_path())?;
 	let lock = fs::OpenOptions::new()
@@ -352,7 +366,8 @@ pub fn run(command: AppCliCommand) -> Result<()> {
 		.open(dir.join(".gitignore"))?;
 	lock.try_lock()
 		.context("another CLI build is using this project")?;
-	let project = build::Project::new(name(&config), &generated, &dir)?;
+	let mut project = build::Project::new(name(&config), &generated, &dir)?;
+	project.commands = commands;
 
 	if let Some((artifacts, signer)) = publish {
 		let artifacts = artifacts.map(|path| root.as_std_path().join(path));

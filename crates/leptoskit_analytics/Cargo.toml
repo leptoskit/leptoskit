@@ -21,6 +21,16 @@ required-features = ["service"]
 name = "service"
 required-features = ["service"]
 
+# Crash reports: what's refused, grouped, limited, and deleted.
+[[test]]
+name = "crashes"
+required-features = ["service"]
+
+# A server reporting its own panics to the service.
+[[test]]
+name = "panics"
+required-features = ["service", "server-client"]
+
 # Person, group, and session processing at the writer.
 [[test]]
 name = "persons"

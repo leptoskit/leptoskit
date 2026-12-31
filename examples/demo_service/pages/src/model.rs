@@ -299,12 +299,9 @@ pub fn wait_clock(seconds: u64) -> String {
 	format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// The sign-in code at the end of a message's subject, `XXXX-XXXX`.
+/// The sign-in code in a message's text, `XXXX-XXXX`.
 #[must_use]
-pub fn code_in(subject: &str) -> Option<&str> {
-	let subject = subject.trim_end();
-	let code = subject.get(subject.len().checked_sub(9)?..)?;
-	let (first, second) = code.split_once('-')?;
+pub fn code_in(text: &str) -> Option<&str> {
 	let plain = |part: &str| {
 		part.len() == 4
 			&& part
@@ -312,7 +309,11 @@ pub fn code_in(subject: &str) -> Option<&str> {
 				.all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
 	};
 
-	(plain(first) && plain(second)).then_some(code)
+	text.split(|character: char| !character.is_ascii_alphanumeric() && character != '-')
+		.find(|word| {
+			word.split_once('-')
+				.is_some_and(|(first, second)| plain(first) && plain(second))
+		})
 }
 
 /// A value percent-encoded the way a form encodes a query value, for a
@@ -401,14 +402,15 @@ mod tests {
 	}
 
 	#[test]
-	fn a_code_is_read_from_the_end_of_a_subject() {
+	fn a_code_is_read_from_a_message() {
 		assert_eq!(
-			code_in("Your Notes sign-in code is AB12-CD34"),
+			code_in("Enter this code to sign in to Notes.\n\nAB12-CD34\n\nIt works once."),
 			Some("AB12-CD34")
 		);
-		assert_eq!(code_in("AB12-CD34 "), Some("AB12-CD34"));
+		assert_eq!(code_in("Your code is AB12-CD34."), Some("AB12-CD34"));
 		assert_eq!(code_in("Your code is ab12-cd34"), None);
 		assert_eq!(code_in("AB12CD34"), None);
+		assert_eq!(code_in("AB12-CD345"), None);
 		assert_eq!(code_in("é"), None);
 		assert_eq!(code_in(""), None);
 	}

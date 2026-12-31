@@ -4,6 +4,7 @@
 //! person: they give only the scopes their role grants. A token makes no
 //! tokens, so none outlives the revocation of another.
 
+use std::collections::HashMap;
 use std::future::Future;
 
 use leptoskit_db::Id;
@@ -39,6 +40,9 @@ const MAX_NAME_LEN: usize = 64;
 /// The most live tokens one organisation may have.
 const MAX_LIVE_TOKENS: u64 = 200;
 
+/// Maximum IDs per batched `IN (...)` lookup, below SQLite's parameter limit.
+const IN_LIST_BATCH: usize = 500;
+
 pub(crate) async fn tokens(
 	cx: &rpc::QueryCx,
 	organization: &str,
@@ -61,13 +65,27 @@ pub(crate) async fn tokens(
 		.order_by(|token| token.created_at.asc())
 		.all(cx.db())
 		.await?;
-	let mut out = Vec::with_capacity(rows.len());
 
-	for row in &rows {
-		out.push(summary(cx.db(), row).await?);
+	summaries(cx.db(), &rows).await
+}
+
+fn build_summary(
+	row: &ApiToken,
+	project: Option<String>,
+	environment: Option<String>,
+) -> TokenSummary {
+	TokenSummary {
+		id: row.id.uuid(),
+		name: row.name.clone(),
+		prefix: row.prefix.clone(),
+		scopes: row.scopes.0.clone(),
+		project,
+		environment,
+		expires_at: row.expires_at,
+		last_used_at: row.last_used_at,
+		created_by: row.created_by.uuid(),
+		created_at: row.created_at,
 	}
-
-	Ok(out)
 }
 
 /// A token as managers see it, with its project's slug and environment's name.
@@ -96,18 +114,75 @@ pub(crate) async fn summary(
 		None => None,
 	};
 
-	Ok(TokenSummary {
-		id: row.id.uuid(),
-		name: row.name.clone(),
-		prefix: row.prefix.clone(),
-		scopes: row.scopes.0.clone(),
-		project,
-		environment,
-		expires_at: row.expires_at,
-		last_used_at: row.last_used_at,
-		created_by: row.created_by.uuid(),
-		created_at: row.created_at,
-	})
+	Ok(build_summary(row, project, environment))
+}
+
+/// Tokens as managers see them, resolving project slugs and environment names
+/// in batched queries instead of per-token lookups.
+pub(crate) async fn summaries(
+	db: &impl leptoskit_db::Read,
+	rows: &[ApiToken],
+) -> rpc::Result<Vec<TokenSummary>> {
+	if rows.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let mut project_ids: Vec<Id<Project>> = rows.iter().filter_map(|row| row.project_id).collect();
+	project_ids.sort_unstable();
+	project_ids.dedup();
+	let mut projects: HashMap<Id<Project>, String> = HashMap::with_capacity(project_ids.len());
+
+	for batch in project_ids.chunks(IN_LIST_BATCH) {
+		for project in Project::query()
+			.filter(|row| row.id.in_list(batch.to_vec()))
+			.all(db)
+			.await?
+		{
+			projects.insert(project.id, project.slug);
+		}
+	}
+
+	let mut environment_ids: Vec<Id<Environment>> =
+		rows.iter().filter_map(|row| row.environment_id).collect();
+	environment_ids.sort_unstable();
+	environment_ids.dedup();
+	let mut environments: HashMap<Id<Environment>, String> =
+		HashMap::with_capacity(environment_ids.len());
+
+	for batch in environment_ids.chunks(IN_LIST_BATCH) {
+		for environment in Environment::query()
+			.filter(|row| row.id.in_list(batch.to_vec()))
+			.all(db)
+			.await?
+		{
+			environments.insert(environment.id, environment.name);
+		}
+	}
+
+	let mut out = Vec::with_capacity(rows.len());
+
+	for row in rows {
+		let project =
+			match row.project_id {
+				Some(id) => Some(projects.get(&id).cloned().ok_or_else(|| {
+					leptoskit_db::DbError::NotFound {
+						table: "projects".to_owned(),
+					}
+				})?),
+				None => None,
+			};
+		let environment = match row.environment_id {
+			Some(id) => Some(environments.get(&id).cloned().ok_or_else(|| {
+				leptoskit_db::DbError::NotFound {
+					table: "environments".to_owned(),
+				}
+			})?),
+			None => None,
+		};
+		out.push(build_summary(row, project, environment));
+	}
+
+	Ok(out)
 }
 
 /// The `Forbidden` for asking a token to be stronger than its maker.
@@ -498,4 +573,92 @@ pub(crate) async fn revoke_token(
 	)
 	.await?;
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[tokio::test]
+	async fn token_summaries_batches_projects_and_environments_including_empty() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let system = db.system("test: token summaries");
+
+		assert!(summaries(&system, &[]).await.expect("empty").is_empty());
+
+		let org = super::super::organizations::made(&db, "tokens-batch-org", "hobby").await;
+		let project = crate::tables::NewProject {
+			organization_id: org.id,
+			slug: "web-app".to_owned(),
+			name: "Web App".to_owned(),
+			region: "eu-central".to_owned(),
+			detected_targets: leptoskit_db::Json(Vec::new()),
+			detected_variables: leptoskit_db::Json(Vec::new()),
+			home_id: None,
+			picture_removed: false,
+		}
+		.insert(&system)
+		.await
+		.expect("project");
+		let env = crate::tables::NewEnvironment {
+			project_id: project.id,
+			name: "staging".to_owned(),
+			kind: EnvironmentKind::Staging,
+			scale: leptoskit_db::Json(crate::projects::EnvironmentScale::sleeping()),
+			scale_differs: false,
+		}
+		.insert(&system)
+		.await
+		.expect("environment");
+
+		let now = leptoskit_db::now();
+		let expires_at = now + chrono::TimeDelta::days(30);
+		let creator = Id::new();
+
+		let org_token = NewApiToken {
+			organization_id: org.id,
+			project_id: None,
+			environment_id: None,
+			name: "org-wide".to_owned(),
+			scopes: leptoskit_db::Json(vec![TokenScope::Deploy]),
+			prefix: "111111111111".to_owned(),
+			secret_hash: vec![1; 32],
+			expires_at,
+			last_used_at: None,
+			revoked_at: None,
+			created_by: creator,
+		}
+		.insert(&system)
+		.await
+		.expect("org token");
+		let env_token = NewApiToken {
+			organization_id: org.id,
+			project_id: Some(project.id),
+			environment_id: Some(env.id),
+			name: "env-scoped".to_owned(),
+			scopes: leptoskit_db::Json(vec![TokenScope::TestData]),
+			prefix: "222222222222".to_owned(),
+			secret_hash: vec![2; 32],
+			expires_at,
+			last_used_at: None,
+			revoked_at: None,
+			created_by: creator,
+		}
+		.insert(&system)
+		.await
+		.expect("env token");
+
+		let rows = [org_token, env_token];
+		let batched = summaries(&system, &rows).await.expect("batched");
+		assert_eq!(batched.len(), 2);
+		assert_eq!(batched[0].project, None);
+		assert_eq!(batched[0].environment, None);
+		assert_eq!(batched[1].project.as_deref(), Some("web-app"));
+		assert_eq!(batched[1].environment.as_deref(), Some("staging"));
+
+		for (row, item) in rows.iter().zip(&batched) {
+			let single = summary(&system, row).await.expect("single");
+			assert_eq!(&single, item);
+		}
+	}
 }

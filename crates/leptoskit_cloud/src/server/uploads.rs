@@ -55,6 +55,45 @@ async fn archive(
 		.await?)
 }
 
+/// Projection reading only the byte size of an organisation's source archive
+/// rows so Postgres doesn't load full rows when `SUM(bigint)` can't be
+/// decoded directly as `i64`.
+#[derive(leptoskit_db::Shape)]
+#[db(from = SourceArchive)]
+struct ArchiveSize {
+	size: i64,
+}
+
+async fn sum_archive_sizes_shape(
+	db: &impl leptoskit_db::Read,
+	organization: Id<Organization>,
+) -> leptoskit_db::Result<i64> {
+	let sizes = SourceArchive::query()
+		.filter(|archive| archive.organization_id.eq(organization))
+		.shape::<ArchiveSize>()
+		.all(db)
+		.await?;
+	Ok(sizes.iter().map(|row| row.size).sum())
+}
+
+/// Total bytes held across `organization`'s source archives. Uses SQL `SUM`
+/// on SQLite; on Postgres (`SUM(bigint)` returns `numeric`, which
+/// `leptoskit_db` doesn't decode yet), projects only the `size` column.
+async fn organization_archive_bytes(
+	db: &impl leptoskit_db::Read,
+	organization: Id<Organization>,
+) -> leptoskit_db::Result<i64> {
+	if leptoskit_db::Read::dialect(db) == leptoskit_db::Dialect::Sqlite {
+		let total = SourceArchive::query()
+			.filter(|archive| archive.organization_id.eq(organization))
+			.aggregate(|archive| leptoskit_db::Sum(archive.size), db)
+			.await?;
+		Ok(total.unwrap_or_default())
+	} else {
+		sum_archive_sizes_shape(db, organization).await
+	}
+}
+
 pub(crate) async fn begin_upload(
 	cx: &rpc::ActionCx,
 	organization: String,
@@ -195,15 +234,7 @@ async fn begin(cx: &rpc::MutationCx, args: BeginUpload) -> rpc::Result<Began> {
 		existing => existing,
 	};
 
-	// Added up here rather than with `Sum`: Postgres sums a `bigint` column
-	// as `numeric`, which `leptoskit_db` doesn't read yet.
-	let used: i64 = SourceArchive::query()
-		.filter(|archive| archive.organization_id.eq(organization))
-		.all(cx.tx())
-		.await?
-		.iter()
-		.map(|archive| archive.size)
-		.sum();
+	let used = organization_archive_bytes(cx.tx(), organization).await?;
 	let replaced = existing.as_ref().map_or(0, |archive| archive.size);
 	let cap = i64::try_from(settings.storage_cap).unwrap_or(i64::MAX);
 
@@ -422,5 +453,75 @@ async fn complete(cx: &rpc::MutationCx, args: Completing) -> rpc::Result<Complet
 				size,
 			})
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[tokio::test]
+	async fn organization_archive_bytes_sums_via_aggregate_and_shape() {
+		let db = leptoskit_db::testing::sqlite_migrated(crate::MIGRATIONS).await;
+		let system = db.system("test: archive byte totals");
+
+		let primary_org = super::super::organizations::made(&db, "upload-sum-org", "hobby").await;
+		let other_org = super::super::organizations::made(&db, "upload-other-org", "hobby").await;
+
+		assert_eq!(
+			organization_archive_bytes(&system, primary_org.id)
+				.await
+				.expect("empty aggregate"),
+			0
+		);
+		assert_eq!(
+			sum_archive_sizes_shape(&system, primary_org.id)
+				.await
+				.expect("empty shape"),
+			0
+		);
+
+		let expires_at = leptoskit_db::now() + chrono::TimeDelta::hours(1);
+		let author = Id::new();
+
+		for (index, (org_id, size)) in [
+			(primary_org.id, 1_500_i64),
+			(primary_org.id, 2_750_i64),
+			(other_org.id, 9_999_i64),
+		]
+		.into_iter()
+		.enumerate()
+		{
+			NewSourceArchive {
+				organization_id: org_id,
+				digest: format!("sha256:{index:064x}"),
+				size,
+				verified_at: None,
+				expires_at,
+				created_by: author,
+			}
+			.insert(&system)
+			.await
+			.expect("insert archive");
+		}
+
+		assert_eq!(
+			organization_archive_bytes(&system, primary_org.id)
+				.await
+				.expect("sum aggregate"),
+			4_250
+		);
+		assert_eq!(
+			sum_archive_sizes_shape(&system, primary_org.id)
+				.await
+				.expect("sum shape"),
+			4_250
+		);
+		assert_eq!(
+			organization_archive_bytes(&system, other_org.id)
+				.await
+				.expect("other aggregate"),
+			9_999
+		);
 	}
 }

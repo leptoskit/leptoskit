@@ -147,3 +147,9 @@ fn the_router_renders_the_current_route() {
 	router.navigate(note(3));
 	assert_eq!(router.render().text_content(), "Note 3");
 }
+
+#[test]
+fn an_href_names_its_route_and_not_what_it_leads_to() {
+	assert_eq!(Screen::Settings.href().pattern(), SETTINGS);
+	assert_eq!(Screen::Home.href().pattern().to_string(), "/");
+}

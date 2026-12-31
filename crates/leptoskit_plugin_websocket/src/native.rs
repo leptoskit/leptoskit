@@ -1,9 +1,11 @@
 use std::net::SocketAddr;
 use std::net::ToSocketAddrs as _;
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 use futures::SinkExt;
 use futures::StreamExt;
+use tokio_tungstenite::Connector;
 use tokio_tungstenite::MaybeTlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -14,6 +16,38 @@ use super::*;
 
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 const MAX_RESOLVERS: usize = 4;
+const DEFAULT_WRITE_BUFFER_BYTES: usize = 64 * 1024;
+
+fn tls_client_config() -> &'static Arc<rustls::ClientConfig> {
+	static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+	CONFIG.get_or_init(|| {
+		let mut roots = rustls::RootCertStore::empty();
+		roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+		let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+			rustls::crypto::ring::default_provider(),
+		))
+		.with_safe_default_protocol_versions()
+		.expect("ring provider supports rustls default protocol versions")
+		.with_root_certificates(roots)
+		.with_no_client_auth();
+		Arc::new(config)
+	})
+}
+
+fn tls_connector() -> Connector {
+	Connector::Rustls(Arc::clone(tls_client_config()))
+}
+
+fn websocket_config(config: &Config) -> WebSocketConfig {
+	// Tungstenite asserts `max_write_buffer_size > write_buffer_size`.
+	let write_buffer_size =
+		DEFAULT_WRITE_BUFFER_BYTES.min(config.max_pending_bytes.saturating_sub(1));
+	WebSocketConfig::default()
+		.write_buffer_size(write_buffer_size)
+		.max_write_buffer_size(config.max_pending_bytes)
+		.max_message_size(Some(config.max_message_bytes))
+		.max_frame_size(Some(config.max_message_bytes))
+}
 
 /// Reusable native connection policy. Operations require a Tokio runtime.
 #[derive(Debug, Clone)]
@@ -78,11 +112,12 @@ impl Client {
 			);
 		}
 
-		let settings = WebSocketConfig::default()
-			.write_buffer_size(0)
-			.max_write_buffer_size(self.config.max_pending_bytes)
-			.max_message_size(Some(self.config.max_message_bytes))
-			.max_frame_size(Some(self.config.max_message_bytes));
+		let settings = websocket_config(&self.config);
+		let connector = if url.scheme() == "wss" {
+			tls_connector()
+		} else {
+			Connector::Plain
+		};
 		let (socket, response) = tokio::time::timeout(self.config.connect_timeout, async {
 			let addresses = self.resolve(&url).await?;
 			let stream = tokio::net::TcpStream::connect(addresses.as_slice())
@@ -93,9 +128,14 @@ impl Client {
 				.map_err(|error| transport(error.into()))?;
 			// Keep the original URL for Host, TLS certificate validation and
 			// SNI; only TCP connection establishment uses resolved addresses.
-			tokio_tungstenite::client_async_tls_with_config(request, stream, Some(settings), None)
-				.await
-				.map_err(transport)
+			tokio_tungstenite::client_async_tls_with_config(
+				request,
+				stream,
+				Some(settings),
+				Some(connector),
+			)
+			.await
+			.map_err(transport)
 		})
 		.await
 		.map_err(|_| Error::Timeout)??;
@@ -247,5 +287,42 @@ fn transport(error: tungstenite::Error) -> Error {
 		tungstenite::Error::WriteBufferFull(_) => Error::Backpressure,
 		tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => Error::Closed,
 		error => Error::Transport(error.to_string()),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn tls_connector_shares_a_single_rustls_client_config() {
+		let first = tls_client_config();
+		let second = tls_client_config();
+		assert!(Arc::ptr_eq(first, second));
+		let Connector::Rustls(connector_config) = tls_connector() else {
+			panic!("expected rustls connector");
+		};
+		assert!(Arc::ptr_eq(first, &connector_config));
+	}
+
+	#[test]
+	fn websocket_config_uses_bounded_write_buffer_below_max_pending() {
+		let default_cfg = Config::new(["wss://example.com"]).unwrap();
+		let settings = websocket_config(&default_cfg);
+		assert_eq!(settings.write_buffer_size, DEFAULT_WRITE_BUFFER_BYTES);
+		assert_eq!(
+			settings.max_write_buffer_size,
+			default_cfg.max_pending_bytes
+		);
+		assert!(settings.max_write_buffer_size > settings.write_buffer_size);
+
+		let mut small_cfg = Config::new(["wss://example.com"]).unwrap();
+		small_cfg.max_message_bytes = 64;
+		small_cfg.max_pending_bytes = 128;
+		small_cfg.validate().unwrap();
+		let small_settings = websocket_config(&small_cfg);
+		assert_eq!(small_settings.write_buffer_size, 127);
+		assert_eq!(small_settings.max_write_buffer_size, 128);
+		assert!(small_settings.max_write_buffer_size > small_settings.write_buffer_size);
 	}
 }

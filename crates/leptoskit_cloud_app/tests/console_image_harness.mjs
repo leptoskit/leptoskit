@@ -8,6 +8,7 @@ import { assert } from "../../leptoskit_app/tests/browser.mjs";
 export const EMAIL = "ana@example.test";
 
 export const HTTP_OK = 200;
+export const HTTP_NOT_MODIFIED = 304;
 export const HTTP_BAD_REQUEST = 400;
 export const HTTP_UNAUTHORIZED = 401;
 export const HTTP_NOT_FOUND = 404;
@@ -26,6 +27,20 @@ const MAIL_POLL_INTERVAL_MS = 50;
 const DEVICE_POLL_DELAY_MS = 6_000;
 const DEVICE_TOKEN_TIMEOUT_MS = 30_000;
 const DEVICE_TOKEN_INTERVAL_MS = 6_000;
+
+/// Checks that a packaged asset was delivered, from every status it answered
+/// in order. The first load has nothing cached, so it must answer 200. A
+/// later one may answer 304, which says the delivered copy is still good.
+export function assertDelivered(path, statuses) {
+	const [first, ...later] = statuses;
+	assert(
+		first === HTTP_OK &&
+			later.every((status) =>
+				status === HTTP_OK || status === HTTP_NOT_MODIFIED
+			),
+		`${path} answered ${statuses.join(", ") || "no request"}`,
+	);
+}
 
 /// The page's visible words. The console keeps some words together with
 /// no-break spaces, which read as spaces here.

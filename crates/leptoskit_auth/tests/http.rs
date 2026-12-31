@@ -198,7 +198,7 @@ impl App {
 
 	fn code(&self, address: &str) -> String {
 		let mail = self.mailbox.latest_to(address).unwrap();
-		mail.subject.rsplit(' ').next().unwrap().to_owned()
+		mail.code().unwrap().to_owned()
 	}
 }
 
@@ -822,7 +822,7 @@ async fn development_has_a_mailbox_and_signs_in_without_codes() {
 	.await;
 	let page = text(app.call("GET", "/_leptoskit/mail", None, None).await).await;
 	assert!(page.contains("bob@example.com"));
-	assert!(page.contains("Your code to sign in"));
+	assert!(page.contains("Enter this code to sign in"));
 	assert!(page.find("bob@example.com") < page.find("&lt;b&gt;@example.com"));
 	assert!(!page.contains("<b>"));
 	// The test's own mailbox isn't the one the server sends to.
@@ -1907,7 +1907,7 @@ async fn plain_http_names_its_cookies_without_the_host_prefix() {
 	.await;
 	assert_eq!(sent.status(), StatusCode::NO_CONTENT);
 	let mail = mailbox.latest_to("ada@example.com").unwrap();
-	let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+	let code = mail.code().unwrap().to_owned();
 	let verified = call(
 		"/auth/email/verify",
 		Some(json!({ "email": "ada@example.com", "code": code })),
@@ -1936,7 +1936,7 @@ async fn plain_http_names_its_cookies_without_the_host_prefix() {
 	.await;
 	assert_eq!(sent.status(), StatusCode::NO_CONTENT);
 	let mail = mailbox.latest_to("ada@example.com").unwrap();
-	let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+	let code = mail.code().unwrap().to_owned();
 	let verified = call(
 		"/auth/email/verify",
 		Some(json!({ "email": "ada@example.com", "code": code })),

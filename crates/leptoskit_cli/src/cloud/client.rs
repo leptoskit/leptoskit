@@ -25,6 +25,7 @@ use leptoskit_cloud::publishing;
 use leptoskit_cloud::reviews;
 use leptoskit_cloud::test_mcp;
 use leptoskit_cloud::tokens;
+use leptoskit_cloud::updates;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -113,6 +114,18 @@ impl Client {
 			origin,
 			api_token,
 		})
+	}
+
+	/// The same connection, with each request giving up after `timeout`:
+	/// for work a command can do without, so a slow cloud doesn't hold it up.
+	#[must_use]
+	pub fn waiting_at_most(&self, timeout: Duration) -> Self {
+		Self {
+			origin: self.origin.clone(),
+			agent: transport::agent_waiting(&self.origin, timeout),
+			store: self.store.clone(),
+			api_token: self.api_token.clone(),
+		}
 	}
 
 	/// Whether the cloud is on this machine, as in tests and a local stack.
@@ -539,6 +552,9 @@ operations! {
 	organization_access: project_access::OrganizationAccess => Vec<project_access::GivenAccess>,
 	set_project_access: project_access::SetProjectAccess => project_access::ProjectPerson,
 	remove_project_access: project_access::RemoveProjectAccess => (),
+	set_project_picture: projects::SetProjectPicture => projects::ProjectSummary,
+	remove_project_picture: projects::RemoveProjectPicture => projects::ProjectSummary,
+	suggest_project_picture: projects::SuggestProjectPicture => projects::SuggestedPicture,
 	environments: projects::Environments => Vec<projects::EnvironmentSummary>,
 	create_environment: projects::CreateEnvironment => projects::EnvironmentSummary,
 	update_environment: projects::UpdateEnvironment => projects::EnvironmentSummary,
@@ -574,6 +590,7 @@ operations! {
 	create_backup: databases::CreateBackup => databases::BackupSummary,
 	restore_backup: databases::RestoreBackup => databases::RestoreSummary,
 	notifications: notifications::Notifications => Option<notifications::NotificationsSummary>,
+	test_notification: notifications::TestNotification => notifications::TestedNotification,
 	publish: publishing::Publish => publishing::PublicationSummary,
 	publication: publishing::Publication => publishing::PublicationSummary,
 	publications: publishing::Publications => Vec<publishing::PublicationSummary>,
@@ -603,4 +620,14 @@ operations! {
 	test_mcp_policy: test_mcp::TestMcpPolicy => test_mcp::TestMcpPolicyView,
 	configure_test_mcp: test_mcp::ConfigureTestMcp => test_mcp::TestMcpPolicyView,
 	create_test_mcp_token: test_mcp::CreateTestMcpToken => tokens::CreatedToken,
+	begin_update_upload: updates::BeginUpdateUpload => updates::BeganUpdateUpload,
+	publish_codepush_release: updates::PublishCodepushRelease => updates::CodepushReleaseSummary,
+	codepush_releases: updates::CodepushReleases => Vec<updates::CodepushReleaseSummary>,
+	prune_codepush_releases: updates::PruneCodepushReleases => updates::UpdatePruneSummary,
+	publish_native_release: updates::PublishNativeRelease => updates::NativeReleaseSummary,
+	set_native_release_rollout: updates::SetNativeReleaseRollout => updates::NativeReleaseSummary,
+	native_releases: updates::NativeReleases => Vec<updates::NativeReleaseSummary>,
+	update_retention: updates::UpdateRetention => updates::UpdateRetentionSummary,
+	set_update_retention: updates::SetUpdateRetention => updates::UpdateRetentionSummary,
+	prune_native_releases: updates::PruneNativeReleases => updates::UpdatePruneSummary,
 }

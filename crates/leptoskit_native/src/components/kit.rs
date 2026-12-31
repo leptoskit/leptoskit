@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use leptoskit_yoga::Dimension;
 
+use super::ActivityIndicator;
 use super::Button;
 use super::Heading;
 use super::Image;
@@ -27,6 +28,7 @@ use crate::Color;
 use crate::Current;
 use crate::Element;
 use crate::FontWeight;
+use crate::Live;
 use crate::Placement;
 use crate::Role;
 
@@ -223,6 +225,56 @@ pub fn SkeletonText(lines: usize) -> Element {
 	}
 
 	stack
+}
+
+/// Default anti-flash delay in milliseconds used by [`DelayedLoading`].
+///
+/// Fast responses (cached or low-latency network) settle before this window
+/// expires so users never see a distracting skeleton or spinner flash.
+pub const DEFAULT_LOADING_DELAY_MS: u32 = 200;
+
+/// An accessible inline loading indicator with a polite live status label.
+///
+/// Prefer instant-first cached content (such as stale-while-revalidate CMS
+/// slots) whenever possible; reserve `LoadingState` and [`Skeleton`] for
+/// live-only or cold uncached reads, ideally wrapped in [`DelayedLoading`].
+#[inline]
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn LoadingState(label: impl Into<String>) -> Element {
+	loading_state_inner(label.into())
+}
+
+#[cfg_attr(feature = "devtools", track_caller)]
+fn loading_state_inner(label: String) -> Element {
+	Row()
+		.role(Role::Status)
+		.aria_busy(true)
+		.aria_live(Live::Polite)
+		.class("items-center gap-2")
+		.child(ActivityIndicator(true))
+		.child(
+			Text(label)
+				.color(Color::rgba(100, 116, 139, 255))
+				.font(14.0, FontWeight::Regular),
+		)
+}
+
+/// Wraps a loading placeholder (such as [`Skeleton`], [`SkeletonText`], or
+/// [`LoadingState`]) so it stays invisible for `delay_ms` before fading in.
+///
+/// Uses pure CSS `@starting-style` and native entering transitions with zero
+/// JavaScript timers, ensuring fast responses never flash loading chrome.
+#[cfg_attr(feature = "devtools", track_caller)]
+pub fn DelayedLoading(delay_ms: u32, child: Element) -> Element {
+	if delay_ms == 0 {
+		return child;
+	}
+	let clamped = delay_ms.min(60_000);
+	View()
+		.class(format!(
+			"starting:opacity-0 opacity-100 transition-opacity duration-150 delay-{clamped}"
+		))
+		.child(child)
 }
 
 /// A single entry in a [`Breadcrumb`] trail.

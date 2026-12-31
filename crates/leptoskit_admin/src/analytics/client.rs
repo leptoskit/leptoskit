@@ -15,6 +15,10 @@ use std::time::Instant;
 
 use leptoskit_analytics::query::Answer;
 use leptoskit_analytics::query::Query;
+use leptoskit_analytics::service::crashes;
+use leptoskit_analytics::service::crashes::CrashDetail;
+use leptoskit_analytics::service::crashes::CrashIssueView;
+use leptoskit_analytics::service::crashes::CrashStatus;
 use leptoskit_analytics::service::query as ops;
 use leptoskit_analytics::service::query::DashboardView;
 use leptoskit_analytics::service::query::EventDefinitionView;
@@ -293,6 +297,52 @@ impl Connection {
 	pub(crate) async fn person(&self, id: Uuid) -> Result<Option<PersonView>, Failure> {
 		self.caller
 			.call(read::Person { id })
+			.await
+			.map_err(|error| self.explain(&error))
+	}
+
+	pub(crate) async fn crashes(
+		&self,
+		status: CrashStatus,
+		limit: u32,
+		offset: u32,
+	) -> Result<Vec<CrashIssueView>, Failure> {
+		self.caller
+			.call(crashes::CrashIssues {
+				status: Some(status),
+				limit,
+				offset,
+			})
+			.await
+			.map_err(|error| self.explain(&error))
+	}
+
+	pub(crate) async fn crash(&self, id: Uuid, limit: u32) -> Result<Option<CrashDetail>, Failure> {
+		self.caller
+			.call(crashes::CrashIssue { id, limit })
+			.await
+			.map_err(|error| self.explain(&error))
+	}
+
+	pub(crate) async fn set_crash_status(
+		&self,
+		id: Uuid,
+		status: CrashStatus,
+		version: Option<String>,
+	) -> Result<(), Failure> {
+		self.caller
+			.call(crashes::SetCrashStatus {
+				id,
+				status,
+				version,
+			})
+			.await
+			.map_err(|error| self.explain(&error))
+	}
+
+	pub(crate) async fn delete_crash(&self, id: Uuid) -> Result<(), Failure> {
+		self.caller
+			.call(crashes::DeleteCrash { id })
 			.await
 			.map_err(|error| self.explain(&error))
 	}

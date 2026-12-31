@@ -17,6 +17,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
 use leptoskit_admin_pages::model::Section;
+use leptoskit_admin_pages::model::crashes::Status;
 use leptoskit_analytics::query::Query;
 use leptoskit_analytics::service::query::Tile;
 use leptoskit_auth::SignedIn;
@@ -28,6 +29,7 @@ use super::Connection;
 use super::Context;
 use super::Facts;
 use super::Shown;
+use super::crashes;
 use super::insights;
 use super::insights::Kind;
 use super::library;
@@ -58,6 +60,8 @@ pub(crate) fn router() -> Router {
 		.route(&at("/analytics/dashboards/{id}"), get(dashboard))
 		.route(&at("/analytics/people"), get(people_page))
 		.route(&at("/analytics/people/{id}"), get(person_page))
+		.route(&at("/analytics/crashes"), get(crashes_page))
+		.route(&at("/analytics/crashes/{id}"), get(crash_page))
 		.route(&at("/api/analytics/insights"), post(save_insight))
 		.route(
 			&at("/api/analytics/dashboards"),
@@ -67,6 +71,14 @@ pub(crate) fn router() -> Router {
 		.route(
 			&at("/api/analytics/people/{id}/delete"),
 			post(delete_person),
+		)
+		.route(
+			&at("/api/analytics/crashes/{id}/status"),
+			post(set_crash_status),
+		)
+		.route(
+			&at("/api/analytics/crashes/{id}/delete"),
+			post(delete_crash),
 		)
 }
 
@@ -374,6 +386,41 @@ async fn person_page(
 		"Person",
 		Section::People,
 		|cx| people::person(&cx, id).await
+	)
+}
+
+async fn crashes_page(
+	Extension(admin): Extension<Admin>,
+	me: Option<SignedIn>,
+	headers: HeaderMap,
+	UrlQuery(params): UrlQuery<Params>,
+) -> Response {
+	analytics_page!(
+		admin,
+		me,
+		headers,
+		params,
+		"Crashes",
+		Section::Crashes,
+		|cx| Some(crashes::list(&cx).await)
+	)
+}
+
+async fn crash_page(
+	Extension(admin): Extension<Admin>,
+	me: Option<SignedIn>,
+	headers: HeaderMap,
+	Path(id): Path<Uuid>,
+) -> Response {
+	let params = Params::new();
+	analytics_page!(
+		admin,
+		me,
+		headers,
+		params,
+		"Crash",
+		Section::Crashes,
+		|cx| crashes::crash(&cx, id).await
 	)
 }
 
@@ -732,6 +779,68 @@ async fn delete_person(
 				.into_response(),
 			)
 		}
+		Err(failure) => unavailable(&failure),
+	}
+}
+
+/// Marking a crash. Resolving it names the version with the fix.
+#[derive(Debug, Deserialize)]
+pub(crate) struct CrashStatusRequest {
+	pub status: Status,
+	#[serde(default)]
+	pub version: Option<String>,
+}
+
+async fn set_crash_status(
+	Extension(admin): Extension<Admin>,
+	me: Option<SignedIn>,
+	Path(id): Path<Uuid>,
+	Json(request): Json<CrashStatusRequest>,
+) -> Response {
+	if let Err(response) = server::api_gate(&admin, me).await {
+		return response;
+	}
+
+	let connection = match connection(&admin) {
+		Ok(connection) => connection,
+		Err(response) => return response,
+	};
+	let status = crashes::asked(request.status);
+
+	match connection
+		.set_crash_status(id, status, request.version)
+		.await
+	{
+		Ok(()) => server::no_store(Json(json!({ "href": crashes::href(id) })).into_response()),
+		Err(failure) => unavailable(&failure),
+	}
+}
+
+/// Deleting a crash, which needs nothing said. That it must be JSON keeps
+/// another site from sending a form in an admin's name.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteCrashRequest {}
+
+async fn delete_crash(
+	Extension(admin): Extension<Admin>,
+	me: Option<SignedIn>,
+	Path(id): Path<Uuid>,
+	Json(DeleteCrashRequest {}): Json<DeleteCrashRequest>,
+) -> Response {
+	if let Err(response) = server::api_gate(&admin, me).await {
+		return response;
+	}
+
+	let connection = match connection(&admin) {
+		Ok(connection) => connection,
+		Err(response) => return response,
+	};
+
+	match connection.delete_crash(id).await {
+		Ok(()) => server::no_store(
+			Json(json!({ "href": format!("{BASE}/analytics/crashes") })).into_response(),
+		),
 		Err(failure) => unavailable(&failure),
 	}
 }

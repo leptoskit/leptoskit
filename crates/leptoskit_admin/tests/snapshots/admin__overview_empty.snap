@@ -58,6 +58,10 @@ nav [rail] label="Admin"
     <vector>
     span [rail-label]
       "People"
+  a label="Crashes" href=/_leptoskit/admin/analytics/crashes
+    <vector>
+    span [rail-label]
+      "Crashes"
   span [rail-label]
     "MESSAGING"
   a label="Notifications" href=/_leptoskit/admin/notifications

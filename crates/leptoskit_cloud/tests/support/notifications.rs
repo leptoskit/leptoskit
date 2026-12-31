@@ -79,7 +79,7 @@ pub async fn hub<'a>(shop: &Shop<'a>, cluster: &str) -> Worker<'a> {
 
 /// Deploys `bytes` with `app` to `environment`, builds it, and applies its
 /// release. Returns the release the cluster's worker was given.
-async fn ship(shop: &Shop<'_>, environment: &str, bytes: &[u8], app: Value) -> Value {
+pub async fn ship(shop: &Shop<'_>, environment: &str, bytes: &[u8], app: Value) -> Value {
 	let digest = shop.upload(bytes).await;
 	shop.deploy(environment, &digest, app).await.expect(200);
 	let job = shop.build.take().await;
@@ -180,7 +180,10 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 		database.starts_with("ntf_") && database.len() == 36,
 		"{database}"
 	);
-	assert_eq!(made["providers"], json!(["apns"]));
+	// Web push needs no setting: the cloud made its key.
+	assert_eq!(made["providers"], json!(["apns", "web_push"]));
+	assert_eq!(made["managed_web_push"], true);
+	assert_eq!(made["problems"], json!([]));
 	assert_eq!(
 		made["settings"],
 		json!([
@@ -307,6 +310,9 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 			"LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8": "-----BEGIN PRIVATE KEY-----apns",
 		})
 	);
+	let web_push = given["secrets"]["web_push"].clone();
+	let (web_private, web_public) = web_push_of(given);
+	assert_eq!((web_private.len(), web_public.len()), (43, 87));
 	let version = given["version"].as_i64().expect("a version");
 
 	let given_leases = NotificationLease::query()
@@ -315,7 +321,14 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 		.expect("leases");
 	assert_eq!(given_leases.len(), 1, "{given_leases:?}");
 	assert_eq!(given_leases[0].version, version);
-	assert_eq!(given_leases[0].names.0.len(), 4);
+	assert_eq!(given_leases[0].names.0.len(), 5);
+	assert!(
+		given_leases[0]
+			.names
+			.0
+			.contains(&"WEB_PUSH_KEY (managed)".to_owned()),
+		"{given_leases:?}"
+	);
 
 	// Holding it, the hub is told nothing new.
 	let known = json!([{ "tenant": tenant, "version": version }]);
@@ -328,7 +341,15 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 		.call(
 			"report_notifications",
 			json!({
-				"tenants": [{ "tenant": tenant, "version": version, "state": "serving" }],
+				"tenants": [{
+					"tenant": tenant,
+					"version": version,
+					"state": "serving",
+					"problems": [{
+						"provider": "apns",
+						"reason": format!("apns is half configured; {token} {web_private}"),
+					}],
+				}],
 				"usage": [{ "tenant": tenant, "after": null, "until": "c1", "pushes": 5 }],
 			}),
 		)
@@ -350,6 +371,14 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 	assert_eq!(served["state"], json!({ "state": "serving" }));
 	assert_eq!(served["project_pushes_this_month"], 5);
 
+	// A provider it is served without is named, and no value with it.
+	let problem = &served["problems"][0];
+	assert_eq!(problem["provider"], "apns");
+	let reason = problem["reason"].as_str().expect("a reason");
+	assert!(reason.starts_with("apns is half configured"), "{reason}");
+	assert!(!reason.contains(&token), "{reason}");
+	assert!(!reason.contains(&web_private), "{reason}");
+
 	let pushes = UsageTotal::query()
 		.filter(|row| row.meter.eq("notification_pushes"))
 		.all(&system)
@@ -366,9 +395,12 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 		"KEY456",
 	)
 	.await;
+	let waiting = summary(&shop, "production").await;
+	assert_eq!(waiting["state"], json!({ "state": "waiting" }));
 	assert_eq!(
-		summary(&shop, "production").await["state"],
-		json!({ "state": "waiting" })
+		waiting["problems"],
+		json!([]),
+		"what the hub said of the version before is stale"
 	);
 	let reloaded = ask(&hub, known).await;
 	let given = &reloaded["changed"][0];
@@ -378,6 +410,7 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 		"KEY456"
 	);
 	assert_eq!(given["usage_cursor"], "c1");
+	assert_eq!(given["secrets"]["web_push"], web_push, "the key stays");
 
 	// A report about an older version is stale.
 	let stale = hub
@@ -439,8 +472,13 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 		let text = &answer.expect(200).text;
 		assert!(!text.contains(&token), "{text}");
 		assert!(!text.contains("BEGIN PRIVATE KEY"), "{text}");
+		assert!(!text.contains(&web_private), "{text}");
 	}
 
+	assert_eq!(
+		app.find_in_every_table(&web_private).await,
+		Vec::<String>::new()
+	);
 	assert_eq!(app.find_in_every_table(&token).await, Vec::<String>::new());
 	assert_eq!(
 		app.find_in_every_table("BEGIN PRIVATE KEY").await,
@@ -456,6 +494,95 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 	)
 	.await
 	.expect(404);
+}
+
+/// The web push key pair a hub was given for a tenant: private, public.
+fn web_push_of(given: &Value) -> (String, String) {
+	let half = |name: &str| {
+		given["secrets"]["web_push"][name]
+			.as_str()
+			.expect("half a key pair")
+			.to_owned()
+	};
+	(half("private_key"), half("public_key"))
+}
+
+/// A tenant's web push key is made once and kept: deploying again, or
+/// replacing its other values, never changes it, as browsers are subscribed
+/// with it. One from before keys were made here gets one when it next
+/// deploys.
+pub async fn a_tenants_web_push_key_is_made_once(app: &App) {
+	let shop = Shop::open(app).await;
+	with_hub(&shop, "eu-one").await;
+	ship(&shop, "production", b"first", with_notifications()).await;
+	let revoked = hub(&shop, "eu-one").await;
+	let first = web_push_of(&ask(&revoked, json!([])).await["changed"][0]);
+
+	app.call(
+		"revoke_worker",
+		json!({ "worker": revoked.id }),
+		shop.as_ops(),
+	)
+	.await
+	.expect(200);
+	ship(&shop, "production", b"second", with_notifications()).await;
+	let hub = hub(&shop, "eu-one").await;
+	let given = ask(&hub, json!([])).await["changed"][0].clone();
+	assert_eq!(web_push_of(&given), first);
+
+	// As a tenant from before: no key, so none is given or named.
+	let system = app.system();
+	let mut row = NotificationTenant::query()
+		.one(&system)
+		.await
+		.expect("the tenant");
+	row.web_key_version = None;
+	row.web_public_key = None;
+	row.sealed_web_key = None;
+	row.save(&system).await.expect("saved");
+	let before = ask(&hub, json!([])).await["changed"][0].clone();
+	assert_eq!(before["secrets"].get("web_push"), None);
+	let told = summary(&shop, "production").await;
+	assert_eq!(told["managed_web_push"], false);
+	assert_eq!(told["providers"], json!([]));
+
+	ship(&shop, "production", b"third", with_notifications()).await;
+	let known = json!([{ "tenant": before["tenant"], "version": before["version"] }]);
+	let after = ask(&hub, known).await["changed"][0].clone();
+	assert_ne!(web_push_of(&after), first, "a new key: the old one is gone");
+}
+
+/// A tenant that sets either half of a web push key pair is given no other.
+/// A contact of its own leaves it the key it was given.
+pub async fn a_tenants_own_web_push_key_is_the_only_one(app: &App) {
+	let shop = Shop::open(app).await;
+	with_hub(&shop, "eu-one").await;
+	ship(&shop, "production", b"first", with_notifications()).await;
+	let hub = hub(&shop, "eu-one").await;
+	let first = web_push_of(&ask(&hub, json!([])).await["changed"][0]);
+
+	set(
+		&shop,
+		"set_variable",
+		"LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT",
+		"mailto:push@example.com",
+	)
+	.await;
+	let given = ask(&hub, json!([])).await["changed"][0].clone();
+	assert_eq!(web_push_of(&given), first);
+
+	set(
+		&shop,
+		"set_variable",
+		"LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_PUBLIC_KEY",
+		"BTheirOwn",
+	)
+	.await;
+	let given = ask(&hub, json!([])).await["changed"][0].clone();
+	assert_eq!(given["secrets"].get("web_push"), None);
+	let told = summary(&shop, "production").await;
+	assert_eq!(told["managed_web_push"], false);
+	assert_eq!(told["providers"], json!(["web_push"]));
 }
 
 /// A release without the service stops the hub serving the tenant, and

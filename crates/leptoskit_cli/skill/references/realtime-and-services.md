@@ -30,6 +30,8 @@ Full-featured inbox + multi-provider push service:
 ## Transactional HTML email (`leptoskit_email`)
 
 - Compose responsive HTML emails in Rust with typed components and send through configured SMTP or HTTP email providers (`Resend`, `Postmark`, `SES`, etc.).
+- Describe the app's look once with `leptoskit::email::Brand::new(name, Color::hex(…))` (the `email` feature) and render the ready-made `leptoskit::email::templates` in it (`OneTimeCode`, `ActionLink`, `Welcome`, `Invitation`, `SecurityNotice`, `Reminder`, `Receipt`); `.email_brand(brand)` on the `AuthBuilder` puts it on every sign-in email.
+- In tests, read a sign-in code with `mail.code()`: it is in the body, not the subject.
 - Preview emails locally during `lk dev` without sending live mail.
 
 ## Product analytics (`leptoskit_analytics`)

@@ -68,6 +68,27 @@ impl Notifications {
 		RemoteRegistration::decode(&self.0.call(REMOTE_REGISTER, &[])?.await?)
 	}
 
+	/// Asks Google Play services for a Web Push address, on Android, in an
+	/// app with no Firebase project, and waits as
+	/// [`Notifications::register_remote`] does. The answer is
+	/// [`RemoteState::WebPush`](crate::RemoteState::WebPush), or a failure
+	/// that says why this phone can't have one: see
+	/// [`remote_failure`](crate::remote_failure). An app whose manifest
+	/// doesn't declare the plugin's web push receiver, as one with Firebase
+	/// settings doesn't, is answered as if it had called
+	/// `register_remote`. Every other platform refuses the request.
+	pub async fn register_web_push(
+		self,
+		registration: &WebRegistration,
+	) -> Result<RemoteRegistration, Error> {
+		RemoteRegistration::decode(
+			&self
+				.0
+				.call(REMOTE_REGISTER, &registration.encode()?)?
+				.await?,
+		)
+	}
+
 	/// Reads what the device says about itself — preferred locale, time
 	/// zone, app version — without side effects. iOS, macOS, and Android;
 	/// every other platform, and a host that predates the method, answers

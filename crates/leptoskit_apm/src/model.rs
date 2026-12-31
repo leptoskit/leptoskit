@@ -165,6 +165,8 @@ pub struct Snapshot {
 	pub export: Option<ExportHealth>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub reactive: Option<ReactiveEvidence>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub network: Option<NetworkEvidence>,
 }
 
 /// One zero-PII causal breadcrumb from the in-process reactive flight recorder.
@@ -193,6 +195,22 @@ pub struct ReactiveEvidence {
 	pub use_after_disposes: usize,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub recent: Vec<ReactiveBreadcrumb>,
+}
+
+/// Zero-PII aggregate network, wire-compression, route-failover, and
+/// offline-outbox evidence for the current process. Contains only numeric
+/// counters and ratios — never URLs, hosts, IPs, credentials, or payloads.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NetworkEvidence {
+	pub rx_bytes: u64,
+	pub tx_bytes: u64,
+	pub decoded_bytes: u64,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub compression_ratio: Option<f64>,
+	pub failovers: u64,
+	pub route_upgrades: u64,
+	pub offline_queue_depth: u64,
+	pub offline_queue_max_depth: u64,
 }
 
 /// Platform measurements with an explicit scope. Linux cgroup values describe

@@ -17,7 +17,6 @@ use rayon::prelude::*;
 use crate::Diagnostic;
 use crate::LintError;
 use crate::check::ComponentNames;
-use crate::check::check_file_at;
 
 /// What a run over a set of paths found.
 #[derive(Debug, Default)]
@@ -171,18 +170,24 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 				return Ok(None);
 			}
 
-			// Components declared in one file are called from others, so every
-			// file's components are known before any file is checked. syn's
-			// trees cannot cross threads, so the check parses again.
-			let components = syn::parse_file(&source).ok().map(|parsed| {
-				let mut components = ComponentNames::default();
-				components.collect(&parsed);
-				components
-			});
+			// Components and CMS slot enums declared in one file are referenced
+			// from others, so every file's declarations and usages are known
+			// before any file is checked. syn's trees cannot cross threads, so
+			// the check parses again.
+			let (components, cms_facts) = match syn::parse_file(&source) {
+				Ok(parsed) => {
+					let mut components = ComponentNames::default();
+					components.collect(&parsed);
+					let facts = crate::cms::collect_file_facts(&parsed, &source, path.clone());
+					(Some(components), Some(facts))
+				}
+				Err(_) => (None, None),
+			};
 			Ok(Some(SourceFile {
 				path,
 				source,
 				components,
+				cms_facts,
 				scope,
 			}))
 		})
@@ -190,13 +195,27 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 		.collect::<Result<Vec<_>, LintError>>()?;
 
 	let mut components = ComponentNames::built_in();
+	let mut cms_catalogs: HashMap<Option<PathBuf>, (Arc<Scope>, crate::cms::CmsSlotCatalog)> =
+		HashMap::new();
 
 	for file in &sources {
 		if let Some(declared) = &file.components {
 			components.extend(declared);
 		}
+		if let Some(facts) = &file.cms_facts {
+			let entry = cms_catalogs
+				.entry(file.scope.root.clone())
+				.or_insert_with(|| {
+					(
+						Arc::clone(&file.scope),
+						crate::cms::CmsSlotCatalog::default(),
+					)
+				});
+			entry.1.extend(facts);
+		}
 	}
 
+	let empty_catalog = crate::cms::CmsSlotCatalog::default();
 	let mut report = Report {
 		files: sources.len(),
 		..Report::default()
@@ -213,12 +232,16 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 			};
 			let rules = file.scope.config.effective_rules();
 			let lines: Vec<&str> = file.source.lines().collect();
-			Ok(check_file_at(
+			let catalog = cms_catalogs
+				.get(&file.scope.root)
+				.map_or(&empty_catalog, |(_, catalog)| catalog);
+			Ok(crate::check::check_file_with_cms(
 				&parsed,
 				&file.source,
 				Some(&file.path),
 				&file.scope.config,
 				&components,
+				catalog,
 			)
 			.into_iter()
 			.map(|finding| Diagnostic {
@@ -240,6 +263,21 @@ pub fn lint_paths(paths: &[PathBuf]) -> Result<Report, LintError> {
 		}
 	}
 
+	for (scope, catalog) in cms_catalogs.values() {
+		let rules = scope.config.effective_rules();
+		if rules.cms_unused_slot == LintLevel::Allow {
+			continue;
+		}
+		for (path, source_line, finding) in catalog.unused_findings() {
+			report.diagnostics.push(Diagnostic {
+				level: rules.cms_unused_slot,
+				path,
+				source_line,
+				finding,
+			});
+		}
+	}
+
 	report.diagnostics.sort_by(|left, right| {
 		(&left.path, left.finding.start).cmp(&(&right.path, right.finding.start))
 	});
@@ -252,6 +290,8 @@ struct SourceFile {
 	source: String,
 	/// The components the file declares; `None` when it does not parse.
 	components: Option<ComponentNames>,
+	/// CMS slot declarations and references collected from this file.
+	cms_facts: Option<crate::cms::CmsFileFacts>,
 	scope: Arc<Scope>,
 }
 
@@ -309,6 +349,104 @@ pub struct ComponentSuggestion {
 	pub path: PathBuf,
 	/// Details of the candidate function.
 	pub candidate: crate::check::ComponentCandidate,
+}
+
+/// One declared `#[derive(cms::Slots)]` enum variant discovered across project
+/// sources, together with its freshness, fallback, deprecation, and reference
+/// state.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CmsSlotInventory {
+	/// Rust enum name (for example `SiteSlots`).
+	pub enum_name: String,
+	/// Enum variant name (for example `AboutOfficePhoto`).
+	pub variant_name: String,
+	/// Explicit `#[cms(key = "...")]` string, if declared.
+	pub key: Option<String>,
+	/// Whether the variant declares a variant-level `#[cms(fallback = "...")]`.
+	pub has_fallback: bool,
+	/// Whether the variant requires live-only freshness (`no-stale` / `live-only`).
+	pub is_live_only: bool,
+	/// Deprecation note when `#[cms(deprecated = "...")]` or `#[deprecated]` is set.
+	pub deprecated: Option<String>,
+	/// Whether the variant is referenced at least once anywhere in project scope.
+	pub referenced: bool,
+	/// Source file where the enum variant is declared.
+	pub path: PathBuf,
+	/// 1-indexed line number of the variant declaration.
+	pub line: usize,
+}
+
+/// Discovers every `#[derive(cms::Slots)]` enum variant under `paths` and
+/// whether it is referenced in source, ordered deterministically by file, line,
+/// enum, and variant.
+///
+/// # Errors
+///
+/// Returns an error when a path cannot be read or walked, or a `leptoskit.toml`
+/// has an invalid `[lint]` table.
+pub fn discover_cms_slots(paths: &[PathBuf]) -> Result<Vec<CmsSlotInventory>, LintError> {
+	let files = rust_files(paths)?;
+	let scopes = Scopes::default();
+	let facts_by_file = files
+		.into_par_iter()
+		.map(|path| {
+			let path = std::path::absolute(&path).unwrap_or(path);
+			let scope = scopes.for_file(&path)?;
+			if scope.excludes(&path) {
+				return Ok(None);
+			}
+
+			let source = std::fs::read_to_string(&path).map_err(|source| LintError::Read {
+				path: path.clone(),
+				source,
+			})?;
+			if is_generated(&source) {
+				return Ok(None);
+			}
+
+			let Ok(parsed) = syn::parse_file(&source) else {
+				return Ok(None);
+			};
+			let facts = crate::cms::collect_file_facts(&parsed, &source, path);
+			Ok(Some((scope.root.clone(), facts)))
+		})
+		.filter_map(Result::transpose)
+		.collect::<Result<Vec<_>, LintError>>()?;
+
+	let mut catalogs: HashMap<Option<PathBuf>, crate::cms::CmsSlotCatalog> = HashMap::new();
+	for (root, facts) in &facts_by_file {
+		catalogs.entry(root.clone()).or_default().extend(facts);
+	}
+
+	let mut inventory = Vec::new();
+	for catalog in catalogs.values() {
+		for ((enum_name, variant_name), decl) in &catalog.variants {
+			let referenced = catalog
+				.referenced
+				.contains(&(enum_name.clone(), variant_name.clone()));
+			inventory.push(CmsSlotInventory {
+				enum_name: decl.enum_name.clone(),
+				variant_name: decl.variant_name.clone(),
+				key: decl.key.clone(),
+				has_fallback: decl.has_fallback,
+				is_live_only: decl.is_live_only,
+				deprecated: decl.deprecated.clone(),
+				referenced,
+				path: decl.path.clone(),
+				line: decl.start.line,
+			});
+		}
+	}
+
+	inventory.sort_by(|left, right| {
+		(&left.path, left.line, &left.enum_name, &left.variant_name).cmp(&(
+			&right.path,
+			right.line,
+			&right.enum_name,
+			&right.variant_name,
+		))
+	});
+	Ok(inventory)
 }
 
 /// Discovers every directory under `paths` containing a `leptoskit.toml`,

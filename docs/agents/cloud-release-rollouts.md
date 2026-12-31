@@ -28,7 +28,7 @@ What a release wants is in its Job's annotations: its name, commit and channel, 
 
 1. applies everything as a server-side dry run, and looks for the Secrets that only an operator can make. If something is refused or missing it stops here, and names it.
 2. sets up the nodes whose [bootstrap script](cloud-platform.md#generated-files-and-topology) changed since `leptoskit.dev/setup` was last written on them, one at a time. The script runs as a unit of the node's own systemd, because it restarts k3s. If it fails, or k3s isn't healthy within five minutes of it, the files it writes are put back and the update stops. Copies and a log are in `/var/lib/leptoskit/setup/<id>` on the node.
-3. applies the settings in the order `up` does, waiting for charts and operators on the way.
+3. applies the settings in the order `up` does, waiting for charts and operators on the way. Once the cluster worker's role is applied, it asks the cluster whether the worker's account has every permission in it. If one is missing after half a minute, the update stops there and names it: charts, the database and what runs stay as they were. A `check` says which permissions the release would add.
 4. migrates the database, then rolls out the control plane, the workers and the hub. One that doesn't become ready within its deadline goes back to what it ran before, and the update stops.
 
 Running it again for the same release changes nothing. It never deletes a resource that a release stops generating: that needs a migration step of its own. A node that isn't in the cluster yet, or one more than a Kubernetes minor version behind, is refused, and is for `up`.

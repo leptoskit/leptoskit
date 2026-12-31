@@ -68,12 +68,23 @@ async fn run(env: ServiceEnv) -> Result<Router, Error> {
 		Err(_) => service::persons::PersonProfiles::default(),
 	};
 
+	// `LEPTOSKIT_ANALYTICS_CRASH_DAYS` is how long crash reports are kept. 0
+	// takes none, and deletes those already kept.
+	let mut crashes = service::crash_store::Config::default();
+
+	if let Ok(value) = std::env::var("LEPTOSKIT_ANALYTICS_CRASH_DAYS") {
+		crashes.days = value.trim().parse().map_err(|_| {
+			format!("LEPTOSKIT_ANALYTICS_CRASH_DAYS is {value:?}: use a number of days, or 0")
+		})?;
+	}
+
 	let (router, live) = service::routes(
 		db,
 		env.public_origin(),
 		service::IngestConfig {
 			ack,
 			person_profiles,
+			crashes,
 			..service::IngestConfig::default()
 		},
 	);

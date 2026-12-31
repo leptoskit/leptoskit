@@ -33,6 +33,7 @@ use leptoskit_db::Read as _;
 use leptoskit_db::Statement;
 use leptoskit_notifications::MIGRATIONS;
 use leptoskit_notifications::SERVICE;
+use leptoskit_notifications::push::PushPlatform;
 use leptoskit_notifications::service::config;
 use leptoskit_notifications::service::push;
 use leptoskit_notifications::service::transport::Boundary;
@@ -666,11 +667,38 @@ async fn settle(
 	}
 
 	let last = delivery_status(service, send_key).await;
-	panic!("the deliveries of {send_key} never settled: {last:?}");
+	let rounds = rows(
+		service,
+		"SELECT key, state, attempts, run_at, started_at FROM rpc_jobs WHERE name = 'push_send' \
+		 ORDER BY started_at",
+	)
+	.await;
+	panic!("the deliveries of {send_key} never settled: {last:?}; its rounds: {rounds:?}");
+}
+
+/// Makes every endpoint two minutes old: past the first minute, in which
+/// a push service may not know a Web Push address yet.
+async fn age_endpoints(service: &Service) {
+	use leptoskit_notifications::push::PushEndpoint;
+
+	PushEndpoint::update()
+		.filter(|row| row.invalidated_at.is_null())
+		.set(
+			|row| row.created_at,
+			leptoskit_db::now() - chrono::Duration::minutes(2),
+		)
+		.run(&service.db)
+		.await
+		.expect("the endpoints age");
 }
 
 /// Makes every retrying delivery of `send_key` due now, and every push
 /// round waiting to run them.
+///
+/// A round's key is the moment it's due, which a round that ran can't share
+/// with a later one. One this runs early could: the next round due at that
+/// moment would be taken for the finished one and never start. So each gets
+/// a key of its own.
 async fn rewind(service: &Service, send_key: &str) {
 	use leptoskit_notifications::push::PushDelivery;
 
@@ -684,13 +712,32 @@ async fn rewind(service: &Service, send_key: &str) {
 	service
 		.db
 		.fetch(Statement {
-			sql: "UPDATE \"rpc_jobs\" SET \"run_at\" = ?1 WHERE \"name\" = 'push_send' AND \
-			      \"state\" = 'pending'"
+			sql: "UPDATE \"rpc_jobs\" SET \"run_at\" = ?1, \"key\" = 'rewound:' || \
+			      hex(randomblob(16)) WHERE \"name\" = 'push_send' AND \"state\" = 'pending'"
 				.into(),
 			args: vec![leptoskit_db::Value::Timestamp(now)],
 		})
 		.await
 		.expect("the rounds rewind");
+}
+
+/// Makes a scheduled send due now: its rows visible, its deliveries ready.
+async fn fall_due(service: &Service, send_key: &str) {
+	use leptoskit_notifications::push::PushDelivery;
+
+	let now = leptoskit_db::now();
+	leptoskit_notifications::Notification::update()
+		.filter(|row| row.send_key.eq(send_key.to_owned()))
+		.set(|row| row.visible_at, now)
+		.run(&service.db)
+		.await
+		.expect("the rows fall due");
+	PushDelivery::update()
+		.filter(|row| row.send_key.eq(send_key.to_owned()) & row.state.eq("enqueued"))
+		.set(|row| row.next_attempt_at, Some(now))
+		.run(&service.db)
+		.await
+		.expect("the deliveries fall due");
 }
 
 /// How many of `send_key`'s deliveries are in `state`.
@@ -1100,6 +1147,57 @@ async fn a_platform_without_a_transport_is_refused_loudly() {
 	);
 }
 
+/// The key a browser subscribes with is the public half of the one the
+/// service signs with: told to a signed-in person and to the app, to
+/// nobody else, and never with the private half.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_public_web_push_key_is_the_services_to_give() {
+	let mock = Mock::new();
+	let config = all_transports();
+	let web = config.web.clone().expect("a web transport");
+	let service = service(&mock, &config).await;
+	let person = signed_in(ALICE);
+
+	for caller in [person.as_str(), TOKEN] {
+		let (status, body) = post(&service, "web_push_key", json!({}), Some(caller)).await;
+		assert_eq!(status, 200, "{body}");
+		assert_eq!(body, json!(web.vapid_public_key).to_string());
+	}
+
+	for stranger in [None, Some("not-the-token")] {
+		let (status, _) = post(&service, "web_push_key", json!({}), stranger).await;
+		assert_eq!(status, 403, "{stranger:?} is nobody");
+	}
+
+	// Without the transport there is none, and asking is no error.
+	let bare = start_push(db().await, None).await;
+	let (status, body) = post(&bare, "web_push_key", json!({}), Some(&person)).await;
+	assert_eq!((status, body.as_str()), (200, "null"));
+}
+
+/// One transport whose key can't be used is off and named; the others are
+/// built.
+#[test]
+fn an_unusable_key_costs_only_its_own_transport() {
+	let mut push = all_transports();
+	let apns = push.apns.as_mut().expect("an APNs transport");
+	apns.key_p8 = "pasted from somewhere else".to_owned();
+
+	let (runtime, problems) = PushRuntime::build_each(&push).expect("an HTTP client");
+
+	assert_eq!(problems.len(), 1, "{problems:?}");
+	assert_eq!(problems[0].platform, PushPlatform::Apns);
+	assert!(
+		!problems[0].reason.contains("pasted"),
+		"the key isn't repeated: {problems:?}"
+	);
+	assert_eq!(
+		runtime.web_push_key(),
+		push.web.as_ref().map(|web| web.vapid_public_key.as_str())
+	);
+	assert!(PushRuntime::build(&push).is_err(), "all or nothing");
+}
+
 /// A destination changes hands only to someone who presents the
 /// byte-identical credential — the device itself. The same Web Push URL
 /// under keys of the caller's own proves nothing and is refused.
@@ -1333,6 +1431,7 @@ async fn an_invalidated_destination_requires_its_owner_to_revoke() {
 
 		Scripted::Default
 	});
+	age_endpoints(&service).await;
 	service.resume();
 	let (status, _) = send(&service, "gone", spec(), &[ALICE]).await;
 	assert_eq!(status, 200);
@@ -1381,6 +1480,7 @@ async fn an_invalidated_destination_requires_its_owner_to_revoke() {
 
 		Scripted::Default
 	});
+	age_endpoints(&service).await;
 	let (status, _) = send(&service, "gone-again", spec(), &[ALICE]).await;
 	assert_eq!(status, 200);
 	settled(&service, "gone-again").await;
@@ -2998,6 +3098,7 @@ async fn the_web_push_gone_answers_invalidate_too() {
 
 		Scripted::Default
 	});
+	age_endpoints(&service).await;
 	service.resume();
 	let (status, _) = send(&service, "gone", spec(), &[ALICE]).await;
 	assert_eq!(status, 200);
@@ -3010,6 +3111,164 @@ async fn the_web_push_gone_answers_invalidate_too() {
 	);
 	let endpoints = endpoints_of(&service, ALICE).await;
 	assert!(endpoints[0]["invalidated_at"].is_string());
+
+	// The device learns the same about its own endpoint in one read, and
+	// nobody else learns that it exists.
+	let asked = json!({ "endpoint": endpoints[0]["id"] });
+	let own = post(
+		&service,
+		"push_endpoint_summary",
+		asked.clone(),
+		Some(&signed_in(ALICE)),
+	)
+	.await;
+	assert_eq!(own.0, 200, "{}", own.1);
+	assert_eq!(
+		serde_json::from_str::<Value>(&own.1).unwrap(),
+		endpoints[0],
+		"as the list shows it"
+	);
+	let others = post(
+		&service,
+		"push_endpoint_summary",
+		asked,
+		Some(&signed_in(BOB)),
+	)
+	.await;
+	assert_eq!(others, (200, "null".to_owned()));
+}
+
+/// Enrolls ALICE at a new address of Google's, which an Android phone
+/// without Firebase gets as well as Chrome, and has Google answer `404` for
+/// its first `unknown` pushes.
+async fn new_address(mock: &Arc<Mock>, unknown: usize) -> Service {
+	let mut service = service(mock, &all_transports()).await;
+	let endpoint = format!("https://{FCM_HOST}/fcm/send/abcdef123456");
+	let (status, body) = enroll(&service, ALICE, web_credential(&endpoint)).await;
+	assert_eq!(status, 200, "{body}");
+
+	let asked = AtomicUsize::new(0);
+	mock.scripted(move |_, _| {
+		if asked.fetch_add(1, Ordering::SeqCst) < unknown {
+			return Scripted::Reply(404, Vec::new(), String::new());
+		}
+
+		Scripted::Default
+	});
+	service.resume();
+
+	service
+}
+
+/// A push service may not know an address it gave out moments ago. The
+/// push is tried again, and the address stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_web_address_is_tried_again_before_it_counts_as_gone() {
+	let mock = Mock::new();
+	let service = new_address(&mock, 2).await;
+	let (status, _) = send(&service, "welcome", spec(), &[ALICE]).await;
+	assert_eq!(status, 200);
+
+	assert_eq!(
+		settled_rewinding(&service, "welcome").await,
+		vec![("accepted".to_owned(), None)]
+	);
+	assert_eq!(delivery_status(&service, "welcome").await[0]["attempts"], 3);
+	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_null());
+}
+
+/// The first retry comes within seconds, not after the minute an outage
+/// waits, and an address still unknown after its first minute is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_web_address_that_never_works_is_gone_after_a_minute() {
+	let mock = Mock::new();
+	let service = new_address(&mock, usize::MAX).await;
+	let (status, _) = send(&service, "never", spec(), &[ALICE]).await;
+	assert_eq!(status, 200);
+
+	let waiting = wait_not_enqueued(&service, "never").await;
+	assert_eq!(waiting[0]["state"], "retrying", "{waiting:?}");
+	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_null());
+	let row = leptoskit_notifications::push::PushDelivery::query()
+		.filter(|row| row.send_key.eq("never"))
+		.one(&service.db)
+		.await
+		.expect("the delivery");
+	let wait = row.next_attempt_at.expect("a next attempt") - row.attempted_at.expect("an attempt");
+	assert!(wait.num_seconds() < 60, "within the first minute: {row:?}");
+
+	age_endpoints(&service).await;
+	assert_eq!(
+		settled_rewinding(&service, "never").await,
+		vec![("rejected".to_owned(), Some("unregistered".to_owned()))]
+	);
+	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_string());
+}
+
+/// A device enrolled long ago that gets another address, as when a browser
+/// changes it or Google Play services hands out a new one, renews its
+/// enrollment with it. That address is new, however old the enrollment.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_enrolled_devices_next_web_address_is_new_too() {
+	let mock = Mock::new();
+	let service = new_address(&mock, 2).await;
+	age_endpoints(&service).await;
+	let first = endpoints_of(&service, ALICE).await[0]["id"].clone();
+
+	let next = format!("https://{FCM_HOST}/fcm/send/fedcba654321");
+	let (status, body) = post(
+		&service,
+		"register_push_endpoint",
+		json!({ "credential": web_credential(&next), "renews": first }),
+		Some(&signed_in(ALICE)),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+	let second = serde_json::from_str::<Value>(&body).unwrap()["id"].clone();
+	assert_ne!(first, second, "another address is another endpoint");
+
+	// The device retires its old address, as `native::reconcile` does.
+	let (status, body) = post(
+		&service,
+		"revoke_push_endpoint",
+		json!({ "endpoint": first }),
+		Some(&signed_in(ALICE)),
+	)
+	.await;
+	assert_eq!(status, 200, "{body}");
+
+	let (status, _) = send(&service, "moved", spec(), &[ALICE]).await;
+	assert_eq!(status, 200);
+	assert_eq!(
+		settled_rewinding(&service, "moved").await,
+		vec![("accepted".to_owned(), None)]
+	);
+	assert_eq!(delivery_status(&service, "moved").await[0]["attempts"], 3);
+	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_null());
+}
+
+/// An address that has taken a push is known, however new: when the push
+/// service says it's gone, it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_web_address_that_has_worked_is_gone_at_once() {
+	let mock = Mock::new();
+	let service = new_address(&mock, 0).await;
+	let (status, _) = send(&service, "first", spec(), &[ALICE]).await;
+	assert_eq!(status, 200);
+	assert_eq!(
+		settled(&service, "first").await,
+		vec![("accepted".to_owned(), None)]
+	);
+
+	mock.scripted(|_, _| Scripted::Reply(410, Vec::new(), String::new()));
+	let (status, _) = send(&service, "second", spec(), &[ALICE]).await;
+	assert_eq!(status, 200);
+	assert_eq!(
+		settled(&service, "second").await,
+		vec![("rejected".to_owned(), Some("unregistered".to_owned()))]
+	);
+	assert_eq!(delivery_status(&service, "second").await[0]["attempts"], 1);
+	assert!(endpoints_of(&service, ALICE).await[0]["invalidated_at"].is_string());
 }
 
 // Payload limits, on the encoded bytes.
@@ -3233,10 +3492,10 @@ async fn cancelling_a_completed_large_scheduled_send_stops_its_pushes_at_once() 
 	.await;
 	assert_eq!(status, 200, "{body}");
 
-	// Scheduled two seconds out, then walked to completion by hand: no
-	// worker runs in this test, so the cancel's `cancel_rows` job stays
-	// exactly where the cancel leaves it.
-	let due = (chrono::Utc::now() + chrono::Duration::seconds(2)).to_rfc3339();
+	// Scheduled an hour out, however long the fanout takes, then walked to
+	// completion by hand: no worker runs in this test, so the cancel's
+	// `cancel_rows` job stays exactly where the cancel leaves it.
+	let due = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
 	let (status, body) = post(
 		&service,
 		"send",
@@ -3305,7 +3564,7 @@ async fn cancelling_a_completed_large_scheduled_send_stops_its_pushes_at_once() 
 	);
 
 	// The send falls due, and a round runs over rows that still stand.
-	tokio::time::sleep(Duration::from_millis(2_300)).await;
+	fall_due(&service, "big-scheduled").await;
 	spawn_round(&service, "big-scheduled", 0)
 		.await
 		.expect("the round runs");
@@ -4446,6 +4705,13 @@ async fn the_web_push_wire_carries_the_send_options() {
 					"dir": "rtl",
 					"lang": "de",
 				},
+				"android": {
+					"channel_id": "billing",
+					"color": "#ff8800",
+					"icon": "ic_invoice",
+					"tag": "invoice-42",
+					"sticky": true,
+				},
 			},
 		}),
 		&[ALICE],
@@ -4480,6 +4746,17 @@ async fn the_web_push_wire_carries_the_send_options() {
 	assert_eq!(payload["lkw"]["dir"], "rtl");
 	assert_eq!(payload["lkw"]["lang"], "de");
 	assert!(payload["lkdata"].is_null(), "a visible send is not flagged");
+	assert_eq!(
+		payload["lka"],
+		json!({
+			"channel": "leptoskit.notifications.billing",
+			"color": "#ff8800",
+			"icon": "ic_invoice",
+			"tag": "invoice-42",
+			"sticky": true,
+		}),
+		"what the plugin reads on an Android phone without Firebase"
+	);
 
 	// A default send keeps today's urgency and today's envelope keys.
 	let (status, body) = send(&service, "web-plain", spec(), &[ALICE]).await;
@@ -5327,6 +5604,7 @@ async fn generation_case(
 	if reactivate {
 		mock.scripted(|_, _| Scripted::Reply(410, Vec::new(), String::new()));
 		let invalidate = format!("invalidate-{suffix}");
+		age_endpoints(service).await;
 		assert_eq!(send(service, &invalidate, spec(), &[ALICE]).await.0, 200);
 		spawn_round(service, &invalidate, 0).await.unwrap();
 	}

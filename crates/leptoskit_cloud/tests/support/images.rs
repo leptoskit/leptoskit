@@ -145,6 +145,65 @@ fn header<'r>(response: &'r reqwest::Response, name: &str) -> &'r str {
 		.expect("text")
 }
 
+async fn assert_manifest_caching(
+	app: &App,
+	manifest_path: &str,
+	login: (&str, &str),
+	image: &str,
+	manifest: &str,
+) {
+	let expected_etag = format!("\"{image}\"");
+
+	for method in [reqwest::Method::HEAD, reqwest::Method::GET] {
+		let answer = ask(app, method.clone(), manifest_path, Some(login)).await;
+		assert_eq!(answer.status(), 200);
+		assert_eq!(header(&answer, "docker-content-digest"), image);
+		assert_eq!(header(&answer, "etag"), expected_etag);
+		assert_eq!(
+			header(&answer, "cache-control"),
+			"private, max-age=31536000, immutable"
+		);
+		assert_eq!(header(&answer, "content-type"), MANIFEST);
+		assert_eq!(
+			header(&answer, "content-length"),
+			manifest.len().to_string()
+		);
+
+		if method == reqwest::Method::GET {
+			assert_eq!(answer.text().await.expect("a body"), manifest);
+		}
+	}
+
+	let (username, password) = login;
+	let cached = app
+		.client
+		.get(format!("{}{manifest_path}", app.origin))
+		.basic_auth(username, Some(password))
+		.header("if-none-match", &expected_etag)
+		.send()
+		.await
+		.expect("conditional manifest pull");
+	assert_eq!(cached.status(), 304);
+	assert_eq!(header(&cached, "etag"), expected_etag);
+	assert_eq!(header(&cached, "docker-content-digest"), image);
+	assert_eq!(
+		header(&cached, "cache-control"),
+		"private, max-age=31536000, immutable"
+	);
+	assert!(cached.bytes().await.expect("empty 304 body").is_empty());
+
+	let refreshed = app
+		.client
+		.get(format!("{}{manifest_path}", app.origin))
+		.basic_auth(username, Some(password))
+		.header("if-none-match", "\"sha256:0000\"")
+		.send()
+		.await
+		.expect("mismatched conditional manifest pull");
+	assert_eq!(refreshed.status(), 200);
+	assert_eq!(refreshed.text().await.expect("manifest body"), manifest);
+}
+
 /// A build hands its image over layer by layer, the release's cluster is
 /// told how to pull it, and that login opens it and nothing else. No
 /// registry is configured, and nobody gave the project access to one.
@@ -257,20 +316,7 @@ pub async fn an_image_is_stored_and_only_its_project_can_pull_it(app: &App) {
 		200
 	);
 
-	for method in [reqwest::Method::HEAD, reqwest::Method::GET] {
-		let answer = ask(app, method.clone(), &manifest_path, login).await;
-		assert_eq!(answer.status(), 200);
-		assert_eq!(header(&answer, "docker-content-digest"), image);
-		assert_eq!(header(&answer, "content-type"), MANIFEST);
-		assert_eq!(
-			header(&answer, "content-length"),
-			manifest.len().to_string()
-		);
-
-		if method == reqwest::Method::GET {
-			assert_eq!(answer.text().await.expect("a body"), manifest);
-		}
-	}
+	assert_manifest_caching(app, &manifest_path, (username, password), &image, &manifest).await;
 
 	let head = ask(app, reqwest::Method::HEAD, &layer_path, login).await;
 	assert_eq!(head.status(), 200);

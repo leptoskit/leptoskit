@@ -29,6 +29,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -314,6 +329,27 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "piper",
+]
+
+[[package]]
+name = "brotli"
+version = "8.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5cc91aac060a7a1e25823bdccbfb6af1875b88f17c6daac97894eed8207166b3"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+ "brotli-decompressor",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "5.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -900,6 +936,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fnv"
+version = "1.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
+
+[[package]]
 name = "foldhash"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1454,6 +1496,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "h2"
+version = "0.4.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8"
+dependencies = [
+ "atomic-waker",
+ "bytes",
+ "fnv",
+ "futures-core",
+ "futures-sink",
+ "http",
+ "indexmap",
+ "slab",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1586,7 +1647,9 @@ checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
 dependencies = [
  "atomic-waker",
  "bytes",
+ "futures-channel",
  "futures-core",
+ "h2",
  "http",
  "http-body",
  "httparse",
@@ -1763,6 +1826,16 @@ checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
+]
+
+[[package]]
+name = "if-addrs"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2206,6 +2279,7 @@ version = "0.5.2"
 dependencies = [
  "futures",
  "js-sys",
+ "leptoskit_codepush",
  "leptoskit_log",
  "leptoskit_native",
  "leptoskit_web",
@@ -2233,6 +2307,7 @@ name = "leptoskit_gtk"
 version = "0.5.2"
 dependencies = [
  "gtk4",
+ "leptoskit_codepush",
  "leptoskit_native",
  "leptoskit_yoga",
  "libc",
@@ -2374,6 +2449,8 @@ dependencies = [
 name = "leptoskit_plugin_http"
 version = "0.5.2"
 dependencies = [
+ "brotli",
+ "flate2",
  "leptoskit_bridge",
  "reqwest",
  "thiserror",
@@ -2409,6 +2486,19 @@ dependencies = [
  "leptoskit_bridge",
  "sys-locale",
  "unic-langid",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "leptoskit_plugin_network"
+version = "0.5.2"
+dependencies = [
+ "futures",
+ "gloo-events",
+ "if-addrs",
+ "js-sys",
+ "leptoskit_bridge",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -2462,7 +2552,17 @@ dependencies = [
 name = "leptoskit_plugin_updater"
 version = "0.5.2"
 dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "flate2",
+ "getrandom 0.4.3",
+ "hex",
  "leptoskit_bridge",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
  "thiserror",
 ]
 
@@ -2483,12 +2583,14 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "leptoskit_bridge",
+ "rustls",
  "thiserror",
  "tokio",
  "tokio-tungstenite",
  "url",
  "wasm-bindgen",
  "web-sys",
+ "webpki-roots 1.0.11",
 ]
 
 [[package]]
@@ -2499,6 +2601,7 @@ dependencies = [
  "leptoskit_bridge",
  "leptoskit_log",
  "leptoskit_reactive",
+ "leptoskit_wire",
  "parking_lot",
  "send_wrapper",
  "serde",
@@ -2575,6 +2678,7 @@ dependencies = [
 name = "leptoskit_rpc"
 version = "0.5.2"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "futures",
  "http",
@@ -2582,13 +2686,16 @@ dependencies = [
  "leptoskit_bridge",
  "leptoskit_log",
  "leptoskit_plugin_crypto",
+ "leptoskit_plugin_filesystem",
  "leptoskit_plugin_http",
+ "leptoskit_plugin_network",
  "leptoskit_plugin_store",
  "leptoskit_plugin_websocket",
  "leptoskit_query",
  "leptoskit_reactive",
  "leptoskit_rpc_macros",
  "leptoskit_wire",
+ "percent-encoding",
  "schemars",
  "send_wrapper",
  "serde",
@@ -3677,6 +3784,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -4433,6 +4541,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "libc",
  "pin-project-lite",
  "tokio",
 ]

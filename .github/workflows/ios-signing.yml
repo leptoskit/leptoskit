@@ -1,0 +1,55 @@
+name: ios signing
+
+# Archives a tiny iPhone app that has a Swift package with resources, signed by
+# hand with made-up values. It needs no secrets. It takes a Mac for a while, so
+# it runs only for changes to how a release is signed, never on main.
+on:
+  pull_request:
+    paths:
+      - crates/leptoskit_cli/src/native/signing.rs
+      - crates/leptoskit_cli/src/native/project/ios.rs
+      - crates/leptoskit_cli/src/native/project/signing_tests.rs
+      - .github/workflows/ios-signing.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-signing-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  archive:
+    name: archive with manual signing
+    # GitHub has more of these free than of `macos-latest`.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_NET_RETRY: 10
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: $/.github/actions/rust
+
+      - name: build the test
+        run: cargo test --locked --package leptoskit_cli --lib --no-run
+
+      - name: archive the app
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          xcodebuild -version
+          cargo test --locked --package leptoskit_cli --lib -- \
+            --ignored --exact --nocapture \
+            native::project::tests::signing_tests::archive::a_swift_package_with_resources_archives_beside_a_manually_signed_app \
+            | tee "$RUNNER_TEMP/archive.log"
+          # A renamed test would leave nothing to run, and pass.
+          grep -q "1 passed" "$RUNNER_TEMP/archive.log"

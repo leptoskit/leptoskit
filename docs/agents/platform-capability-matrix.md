@@ -4,7 +4,7 @@ Generated from the same host support model as `capabilities.json`; do not edit b
 
 | Flavour            | Platform    | Experimental | Sync Rust | Worker Rust | Async Rust | Service | Timer | Native  | Code push |
 | ------------------ | ----------- | ------------ | --------- | ----------- | ---------- | ------- | ----- | ------- | --------- |
-| `macos`            | `macos`     | no           | yes       | yes         | yes        | yes     | yes   | apple   | no        |
+| `macos`            | `macos`     | no           | yes       | yes         | yes        | yes     | yes   | apple   | yes       |
 | `ios-simulator`    | `ios`       | no           | yes       | yes         | yes        | yes     | yes   | apple   | yes       |
 | `ios`              | `ios`       | no           | yes       | yes         | yes        | yes     | yes   | apple   | yes       |
 | `android`          | `android`   | no           | yes       | yes         | yes        | yes     | yes   | android | yes       |
@@ -13,6 +13,6 @@ Generated from the same host support model as `capabilities.json`; do not edit b
 | `harmonyos-x86_64` | `harmonyos` | yes          | yes       | no          | no         | yes     | yes   | arkts   | no        |
 | `wearos`           | `wearos`    | yes          | yes       | yes         | yes        | yes     | yes   | android | no        |
 | `watchos`          | `watchos`   | yes          | yes       | yes         | yes        | yes     | yes   | apple   | no        |
-| `windows`          | `windows`   | no           | yes       | yes         | yes        | no      | yes   | —       | no        |
-| `linux`            | `linux`     | no           | yes       | yes         | yes        | no      | yes   | —       | no        |
+| `windows`          | `windows`   | no           | yes       | yes         | yes        | no      | yes   | —       | yes       |
+| `linux`            | `linux`     | no           | yes       | yes         | yes        | no      | yes   | —       | yes       |
 | `tui`              | `tui`       | no           | yes       | yes         | yes        | no      | yes   | —       | no        |

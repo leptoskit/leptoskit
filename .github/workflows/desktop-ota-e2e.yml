@@ -1,0 +1,106 @@
+name: desktop OTA e2e
+
+# Non-required cross-OS end-to-end tests for desktop over-the-air updates:
+# - CodePush in-app Wasm hot-swap without restarting (with trap rollback & cleanup)
+# - Native auto-updater atomic swap + real process relaunch (LKD2 delta & 307 GitHub forwarding)
+# - LeptosKit Cloud CodePush + native auto-updater feeds & zero-egress GitHub Releases redirects
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - crates/leptoskit_codepush/**
+      - crates/leptoskit_plugin_updater/**
+      - crates/leptoskit_bridge_ffi/**
+      - crates/leptoskit_cloud/**
+      - crates/leptoskit_cli/src/updater*
+      - crates/leptoskit_cli/src/codepush*
+      - crates/leptoskit_cli/src/native/**
+      - .github/workflows/desktop-ota-e2e.yml
+  pull_request:
+    paths:
+      - crates/leptoskit_codepush/**
+      - crates/leptoskit_plugin_updater/**
+      - crates/leptoskit_bridge_ffi/**
+      - crates/leptoskit_cloud/**
+      - crates/leptoskit_cli/src/updater*
+      - crates/leptoskit_cli/src/codepush*
+      - crates/leptoskit_cli/src/native/**
+      - .github/workflows/desktop-ota-e2e.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+  CARGO_BUILD_JOBS: "4"
+  CARGO_INCREMENTAL: "0"
+
+concurrency:
+  group: desktop-ota-e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    name: desktop OTA e2e (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: desktop-ota-e2e-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+
+      - name: run desktop CodePush in-app hot-swap E2E
+        run: cargo test --locked -p leptoskit_bridge_ffi --features "updates,codepush-http,wat" --test desktop_codepush_e2e
+
+      - name: run native desktop auto-updater live swap + relaunch E2E
+        run: cargo test --locked -p leptoskit_plugin_updater --features "async-host,http,server" --test live_swap_e2e
+
+      - name: run LeptosKit Cloud OTA + GitHub Releases forwarding E2E
+        run: cargo test --locked -p leptoskit_cloud --features server --test updates
+
+  macos-and-windows:
+    name: desktop OTA e2e (${{ matrix.os }}, advisory)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+          - windows-latest
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: desktop-ota-e2e-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+
+      - name: run desktop CodePush in-app hot-swap E2E
+        run: cargo test --locked -p leptoskit_bridge_ffi --features "updates,codepush-http,wat" --test desktop_codepush_e2e
+
+      - name: run native desktop auto-updater live swap + relaunch E2E
+        run: cargo test --locked -p leptoskit_plugin_updater --features "async-host,http,server" --test live_swap_e2e

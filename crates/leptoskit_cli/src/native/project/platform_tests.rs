@@ -43,7 +43,7 @@ fn assert_ios_sources(
 	registry: &Registry,
 	config: &leptoskit_config::LeptoskitConfig,
 ) {
-	ios::generate(root, config, registry).unwrap();
+	ios::generate(root, config, registry, None).unwrap();
 	let project =
 		std::fs::read_to_string(root.join(".leptoskit/ios/Host.xcodeproj/project.pbxproj"))
 			.unwrap();
@@ -324,7 +324,7 @@ fn an_app_with_a_safari_extension_embeds_it_as_an_app_extension_target() {
 	write(&package.join("manifest.json"), "{}").unwrap();
 	write(&package.join("pkg/app_bg.wasm"), "").unwrap();
 
-	ios::generate(&root, &config, &registry).unwrap();
+	ios::generate(&root, &config, &registry, None).unwrap();
 	let project =
 		std::fs::read_to_string(root.join(".leptoskit/ios/Host.xcodeproj/project.pbxproj"))
 			.unwrap();

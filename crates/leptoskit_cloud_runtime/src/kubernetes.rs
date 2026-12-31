@@ -74,6 +74,70 @@ const SERVICE_ACCOUNT: &str = "app";
 /// The emptyDir that gives a read-only-root container a writable `/tmp`.
 const TMP_VOLUME: &str = "tmp";
 
+/// What a release does with the objects of a kind: it applies the ones it
+/// names, which takes `create` as well as `patch` for one that isn't there
+/// yet, and lists the others to delete them.
+const MANAGE: &[&str] = &["list", "create", "patch", "delete"];
+
+/// An API group, its resources, and what the worker may do with them.
+type WorkerRule = (
+	&'static str,
+	&'static [&'static str],
+	&'static [&'static str],
+);
+
+/// Every permission the cluster worker has.
+const WORKER_RULES: &[WorkerRule] = &[
+	("", &["namespaces"], &["get", "create", "patch", "delete"]),
+	(
+		"",
+		&[
+			"resourcequotas",
+			"limitranges",
+			"serviceaccounts",
+			"secrets",
+			"services",
+		],
+		MANAGE,
+	),
+	("", &["persistentvolumeclaims"], &["create", "patch"]),
+	("", &["pods"], &["list"]),
+	("", &["pods/log"], &["get"]),
+	("", &["nodes/proxy", "nodes/stats"], &["get"]),
+	(
+		"traefik.io",
+		&["middlewares", "ingressroutes", "ingressroutetcps"],
+		MANAGE,
+	),
+	(
+		"apps",
+		&["deployments"],
+		&["get", "list", "create", "patch", "delete"],
+	),
+	("apps", &["replicasets"], &["list"]),
+	(
+		"networking.k8s.io",
+		&["networkpolicies", "ingresses"],
+		MANAGE,
+	),
+	("autoscaling", &["horizontalpodautoscalers"], MANAGE),
+	("http.keda.sh", &["interceptorroutes"], MANAGE),
+	("keda.sh", &["scaledobjects"], MANAGE),
+	("policy", &["poddisruptionbudgets"], MANAGE),
+	("postgresql.cnpg.io", &["clusters", "poolers"], MANAGE),
+];
+
+fn policy_rule((group, resources, verbs): &WorkerRule) -> rbac::PolicyRule {
+	let owned = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+
+	rbac::PolicyRule {
+		api_groups: Some(owned(&[group])),
+		resources: Some(owned(resources)),
+		verbs: owned(verbs),
+		..Default::default()
+	}
+}
+
 /// Permissions used by the cluster adapter, without exec, watch, wildcard
 /// resources, role delegation, or individual Secret get operations.
 /// Secret list permission exposes Secret data. Kubernetes RBAC cannot scope
@@ -86,74 +150,13 @@ pub fn worker_rbac(
 	namespace: &str,
 	service_account: &str,
 ) -> (rbac::ClusterRole, rbac::ClusterRoleBinding) {
-	let rule = |group: &str, resources: &[&str], verbs: &[&str]| rbac::PolicyRule {
-		api_groups: Some(vec![group.to_owned()]),
-		resources: Some(
-			resources
-				.iter()
-				.map(|resource| (*resource).to_owned())
-				.collect(),
-		),
-		verbs: verbs.iter().map(|verb| (*verb).to_owned()).collect(),
-		..Default::default()
-	};
 	let name = "leptoskit-cloud-runtime";
 	let permissions = rbac::ClusterRole {
 		metadata: meta::ObjectMeta {
 			name: Some(name.to_owned()),
 			..Default::default()
 		},
-		rules: Some(vec![
-			rule("", &["namespaces"], &["get", "patch", "delete"]),
-			rule(
-				"",
-				&[
-					"resourcequotas",
-					"limitranges",
-					"serviceaccounts",
-					"secrets",
-					"services",
-				],
-				&["list", "patch", "delete"],
-			),
-			rule("", &["persistentvolumeclaims"], &["patch"]),
-			rule("", &["pods"], &["list"]),
-			rule("", &["pods/log"], &["get"]),
-			rule("", &["nodes/proxy", "nodes/stats"], &["get"]),
-			rule(
-				"traefik.io",
-				&["middlewares", "ingressroutes"],
-				&["list", "patch", "delete"],
-			),
-			rule("apps", &["deployments"], &["list", "patch", "delete"]),
-			rule("apps", &["replicasets"], &["list"]),
-			rule(
-				"networking.k8s.io",
-				&["networkpolicies", "ingresses"],
-				&["list", "patch", "delete"],
-			),
-			rule(
-				"autoscaling",
-				&["horizontalpodautoscalers"],
-				&["list", "patch", "delete"],
-			),
-			rule(
-				"http.keda.sh",
-				&["interceptorroutes"],
-				&["list", "patch", "delete"],
-			),
-			rule("keda.sh", &["scaledobjects"], &["list", "patch", "delete"]),
-			rule(
-				"policy",
-				&["poddisruptionbudgets"],
-				&["list", "patch", "delete"],
-			),
-			rule(
-				"postgresql.cnpg.io",
-				&["clusters", "poolers"],
-				&["list", "patch", "delete"],
-			),
-		]),
+		rules: Some(WORKER_RULES.iter().map(policy_rule).collect()),
 		..Default::default()
 	};
 	let binding = rbac::ClusterRoleBinding {
@@ -2220,7 +2223,7 @@ fn postgres_ca_secret(spec: &ReleaseSpec, secrets: &SecretValues) -> Option<&'st
 
 /// Whether `process` is given the authority: it has the database's address,
 /// and names no authority of its own.
-fn trusts_postgres_ca(process: &Process) -> bool {
+pub(crate) fn trusts_postgres_ca(process: &Process) -> bool {
 	process.secret_env.contains_key("DATABASE_URL")
 		&& !process.env.contains_key(POSTGRES_CA_VARIABLE)
 		&& !process.secret_env.contains_key(POSTGRES_CA_VARIABLE)
@@ -3490,7 +3493,7 @@ const POSTGRES_CA_VOLUME: &str = "leptoskit-postgres-ca";
 /// Where a process finds that file, and the variable that says so.
 const POSTGRES_CA_DIRECTORY: &str = "/etc/leptoskit/postgres-ca";
 const POSTGRES_CA_OTHER_DIRECTORY: &str = "/leptoskit-postgres-ca";
-const POSTGRES_CA_VARIABLE: &str = "PGSSLROOTCERT";
+pub(crate) const POSTGRES_CA_VARIABLE: &str = "PGSSLROOTCERT";
 
 fn secret_name(process: &Process) -> String {
 	format!("{}-secrets", process.name)

@@ -10,12 +10,14 @@ use leptoskit_yoga::Size;
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::*;
-use windows::core::w;
+use windows::core::h;
+
+use crate::fonts::DeclaredFont;
 
 /// Measures text with independent GDI resources on the calling thread.
 ///
 /// No HWND, device context, or font crosses threads. Rendering uses the same
-/// Segoe UI family, logical pixel sizes, weights, and word-wrapping flags.
+/// fonts, logical pixel sizes, weights, and word-wrapping flags.
 #[derive(Debug, Clone, Copy)]
 pub struct WindowsTextMeasurer {
 	dpi: u32,
@@ -40,19 +42,27 @@ pub(crate) struct Font(pub HFONT, TextStyle, f32);
 
 impl Font {
 	pub fn new(style: TextStyle, scale: f32) -> Self {
-		// GDI picks the nearest weight Segoe UI has.
-		let weight = i32::from(style.font_weight.value());
+		let system = DeclaredFont {
+			family: h!("Segoe UI").clone(),
+			// GDI picks the nearest weight Segoe UI has.
+			weight: i32::from(style.font_weight.value()),
+			italic: false,
+		};
+		let face = style
+			.face
+			.and_then(crate::fonts::declared)
+			.unwrap_or(&system);
 
-		// SAFETY: All font parameters are values; the static family is
-		// terminated.
+		// SAFETY: All font parameters are values, and the family is
+		// terminated and outlives the call.
 		let font = unsafe {
 			CreateFontW(
 				-((style.font_size * scale).round().max(1.0) as i32),
 				0,
 				0,
 				0,
-				weight,
-				0,
+				face.weight,
+				u32::from(face.italic),
 				0,
 				0,
 				DEFAULT_CHARSET,
@@ -60,7 +70,7 @@ impl Font {
 				CLIP_DEFAULT_PRECIS,
 				CLEARTYPE_QUALITY,
 				u32::from(DEFAULT_PITCH.0),
-				w!("Segoe UI"),
+				&face.family,
 			)
 		};
 		assert!(!font.is_invalid(), "Windows could not allocate a font");

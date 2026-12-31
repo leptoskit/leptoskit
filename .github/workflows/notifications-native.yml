@@ -1,5 +1,6 @@
 name: notifications native
-# The nightly run exercises both Android notification configurations.
+# The notifications suites that need a browser, a Mac, or an Android emulator.
+# A pull request runs the ones its files touch, and the nightly run all of them.
 on:
   pull_request:
   schedule:
@@ -48,6 +49,74 @@ jobs:
         uses: monochange/actions/ci@2f87f22e513c4f1012ebeccf9f3e7f7121ed1336 # v0.13.0
         with:
           on-error: run-all
+
+  # The browser client and the receiver service worker, in a real Chrome.
+  browser:
+    name: notifications in Chrome
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-browser'] }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: notifications-browser
+
+      - name: install wasm-bindgen-cli
+        uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+        with:
+          tool: wasm-bindgen-cli@0.2.129
+
+      - name: test the browser client and the receiver in Chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMEDRIVER="${CHROMEWEBDRIVER}/chromedriver"
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON="$(bash setup/scripts/chrome_for_tests.sh)"
+          export WASM_BINDGEN_TEST_WEBDRIVER_JSON
+          cargo test --locked --target wasm32-unknown-unknown \
+            --package leptoskit_notifications --no-default-features --features browser --test browser
+
+  # The plugin's Swift host on a Mac. SwiftLint runs on Linux in `ci.yml`.
+  apple-swift:
+    name: notifications Swift host tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['notifications-apple-swift'] }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: notifications-apple-swift
+
+      - name: test the notifications plugin's Swift host
+        run: bash setup/scripts/notifications_apple_check.sh swift
 
   android-mobile:
     name: notifications on Android emulator (push off)
@@ -117,7 +186,7 @@ jobs:
           disable-animations: true
           script: |
             bash setup/scripts/android_settle.sh emulator-5554
-            cd "$RUNNER_TEMP/mobile-app/android" && ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.leptoskit.plugins.notifications.NotificationsPluginTest
+            cd "$RUNNER_TEMP/mobile-app/android" && ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.leptoskit.plugins.notifications.NotificationsPluginTest,dev.leptoskit.plugins.notifications.WebPushTest
 
       - name: retain the Android test reports
         if: always()
@@ -170,7 +239,7 @@ jobs:
       - name: build the CLI and native plugin suite runner
         run: cargo build --locked -p leptoskit_cli --bin leptoskit --example native_plugin_suite
 
-      # Turns [native.android] push on with a fake google-services.json, so the
+      # Turns [native.android] push on with fake Firebase settings, so the
       # Firebase messaging service is compiled and NotificationsPushTest runs
       # against it.
       - name: prepare the generated Android push application
@@ -180,6 +249,16 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
           target/debug/examples/native_plugin_suite \
             --cli target/debug/leptoskit --destination "$RUNNER_TEMP/push-app" --target android-x86_64 --push
+
+      # The same app as anyone gets who turns push on and has no Firebase
+      # project: nothing here writes its manifest by hand.
+      - name: prepare the generated Android push application without Firebase
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          target/debug/examples/native_plugin_suite \
+            --cli target/debug/leptoskit --destination "$RUNNER_TEMP/web-push-app" --target android-x86_64 --push-without-firebase
 
       - name: enable KVM
         run: |
@@ -196,6 +275,17 @@ jobs:
           script: |
             bash setup/scripts/android_settle.sh emulator-5554
             cd "$RUNNER_TEMP/push-app/android" && ./gradlew --no-daemon connectedDebugAndroidTest
+            cd "$RUNNER_TEMP/web-push-app/android" && ./gradlew --no-daemon connectedDebugAndroidTest
+            bash setup/scripts/android_push_release_check.sh emulator-5554 "$RUNNER_TEMP/web-push-app"
+
+      # Gradle says only how many tests ran. A suite that ran none fails here.
+      - name: name the tests that ran
+        run: |
+          set -euo pipefail
+          for app in push-app web-push-app; do
+            echo "$app:"
+            grep -rhoE '<testcase name="[^"]+" classname="[^"]+"' "$RUNNER_TEMP/$app/android/app/build/outputs/androidTest-results"
+          done
 
       - name: retain the Android test reports
         if: always()
@@ -205,4 +295,7 @@ jobs:
           path: |
             ${{ runner.temp }}/push-app/android/app/build/reports/androidTests
             ${{ runner.temp }}/push-app/android/app/build/outputs/androidTest-results
+            ${{ runner.temp }}/web-push-app/android/app/build/reports/androidTests
+            ${{ runner.temp }}/web-push-app/android/app/build/outputs/androidTest-results
+            ${{ runner.temp }}/web-push-app/android/app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: ignore

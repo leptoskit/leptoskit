@@ -85,6 +85,69 @@ echo '{"title":"Meeting"}' | notebook --non-interactive --json notes find --inpu
 
 The first query returns `Release notes`. The second writes a JSON result containing `Meeting notes`. For automation, supply a scoped access token through `NOTEBOOK_TOKEN`. The token is bound to the generated origin by default. Run `notebook logout` to revoke and remove a saved sign-in.
 
+### Add commands of your own
+
+Some commands have nothing to ask your server. Counting the words in a draft should work on a plane, without an account. Write commands like that yourself, and `lk cli generate` builds them into the same program as the generated ones.
+
+Create a library crate beside your app, such as `commands`, with `clap` as a dependency.
+
+```toml
+[package]
+name = "notes-commands"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+```
+
+Export an enum called `Commands` from its `src/lib.rs`, with a `run` method.
+
+```rust
+use std::path::PathBuf;
+
+/// Commands that work on files on this computer.
+#[derive(Debug, clap::Subcommand)]
+pub enum Commands {
+    /// Count the words in a file.
+    Words {
+        /// The file to read.
+        file: PathBuf,
+    },
+}
+
+impl Commands {
+    pub fn run(self) -> Result<String, std::io::Error> {
+        match self {
+            Self::Words { file } => {
+                let text = std::fs::read_to_string(file)?;
+                Ok(text.split_whitespace().count().to_string())
+            }
+        }
+    }
+}
+```
+
+Then name the crate's directory in `leptoskit.toml`, relative to that file, and build again.
+
+```toml
+[cli]
+enabled = true
+commands = "commands"
+```
+
+```bash
+lk cli generate
+notebook words draft.md
+notebook --help
+```
+
+`run` returns the text to print, and `--json` wraps it like any other result. A command that prints as it goes can return an empty string. An error can be any type that implements `Display`. It goes to standard error, and the program exits with code 1.
+
+Your commands run before sign-in and never contact the server, so they don't receive the signed-in client. They appear in `--help`, shell completions and `snapshot`. `discover` and `describe` still list only the operations on your server.
+
+A command can't share a name with a generated group or command, or with a built-in one such as `login`. The same goes for flags every command accepts, such as `--json` and `--server-url`. `lk cli generate` stops and names the clash when it builds for the computer it runs on. When you build a release on several machines, use the same commit on each, because the check for stale builds covers the generated code and not your crate.
+
 ### Track command changes with MonoChange
 
 With the freshly built binary on your path, add the `cli` entry to your app package in `monochange.toml`. This example assumes the `notes` Cargo package is at the repository root.

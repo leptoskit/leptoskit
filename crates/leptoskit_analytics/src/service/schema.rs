@@ -9,6 +9,8 @@ pub static MIGRATION_SQL: &[&str] = &[
 	include_str!("../../migrations/20261111T232350_event_schemas/migration.sql"),
 	include_str!("../../migrations/20261114T163741_persons_groups_sessions/migration.sql"),
 	include_str!("../../migrations/20261114T210115_insights/migration.sql"),
+	include_str!("../../migrations/20261230T143919_crashes/migration.sql"),
+	include_str!("../../migrations/20261230T170320_crash_names/migration.sql"),
 ];
 
 #[cfg(all(test, feature = "service"))]

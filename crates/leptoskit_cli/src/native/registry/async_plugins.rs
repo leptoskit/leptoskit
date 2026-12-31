@@ -29,11 +29,17 @@ pub(super) fn configure_plugin(
 			plugin.background.is_none(),
 			"async plugin `{name}` cannot declare runtime.background"
 		);
-		let options = config.native.plugin_options.get(name).with_context(|| {
-			format!(
+		let synthesized;
+		let options = if let Some(explicit) = config.native.plugin_options.get(name) {
+			explicit
+		} else if name == "updater" && config.updater.enabled {
+			synthesized = synthesize_updater_options(config);
+			&synthesized
+		} else {
+			anyhow::bail!(
 				"async plugin `{name}` requires [native.plugin-options.{name}] host configuration"
-			)
-		})?;
+			);
+		};
 
 		// The factory reads these when the app starts; without them it fails
 		// there, before the app shows anything.
@@ -236,4 +242,135 @@ fn cargo_dependency_key<'a>(
 		})
 		.with_context(|| format!("Cargo dependency key missing for `{rust_alias}`"))?;
 	Ok(dependency.rename.as_deref().unwrap_or(&dependency.name))
+}
+
+fn synthesize_updater_options(config: &leptoskit_config::LeptoskitConfig) -> toml::Table {
+	use leptoskit_config::UpdaterMode;
+	use leptoskit_config::UpdaterProvider;
+	use leptoskit_config::UpdaterSigningPolicy;
+
+	let updater = &config.updater;
+	let provider = updater.effective_provider(config.cloud.as_ref());
+	let mut table = toml::Table::new();
+	table.insert(
+		"current_version".into(),
+		toml::Value::String(config.app.version.to_string()),
+	);
+	table.insert(
+		"provider".into(),
+		toml::Value::String(match provider {
+			UpdaterProvider::Cloud => "cloud".into(),
+			UpdaterProvider::Custom => "custom".into(),
+		}),
+	);
+	let server = if !updater.server.trim().is_empty() {
+		updater.server.clone()
+	} else if let Some(cloud) = &config.cloud {
+		cloud
+			.url
+			.clone()
+			.unwrap_or_else(|| leptoskit_config::cloud::DEFAULT_CLOUD_URL.to_owned())
+	} else {
+		String::new()
+	};
+
+	table.insert("server".into(), toml::Value::String(server));
+
+	if let Some(cloud) = &config.cloud {
+		if let Some(org) = &cloud.organization {
+			table.insert("org".into(), toml::Value::String(org.to_string()));
+		}
+
+		if let Some(project) = &cloud.project {
+			table.insert("project".into(), toml::Value::String(project.to_string()));
+		}
+	}
+
+	table.insert(
+		"env".into(),
+		toml::Value::String(updater.environment.clone()),
+	);
+	table.insert(
+		"channel".into(),
+		toml::Value::String(updater.channel.clone()),
+	);
+	table.insert(
+		"mode".into(),
+		toml::Value::String(match updater.mode {
+			UpdaterMode::Prompt => "prompt".into(),
+			UpdaterMode::ForceBackground => "force_background".into(),
+			UpdaterMode::InstallOnQuit => "install_on_quit".into(),
+		}),
+	);
+	table.insert(
+		"auto_download".into(),
+		toml::Value::Boolean(updater.auto_download),
+	);
+	table.insert(
+		"install_on_quit".into(),
+		toml::Value::Boolean(updater.install_on_quit),
+	);
+
+	if updater.check_interval_secs > 0 {
+		table.insert(
+			"auto_check_interval_secs".into(),
+			toml::Value::Integer(i64::try_from(updater.check_interval_secs).unwrap_or(3600)),
+		);
+	}
+
+	table.insert(
+		"allow_prerelease".into(),
+		toml::Value::Boolean(updater.allow_prerelease),
+	);
+	table.insert(
+		"public_keys".into(),
+		toml::Value::Array(
+			updater
+				.public_keys
+				.iter()
+				.cloned()
+				.map(toml::Value::String)
+				.collect(),
+		),
+	);
+
+	let policy_str = |p: UpdaterSigningPolicy| match p {
+		UpdaterSigningPolicy::Required => "required",
+		UpdaterSigningPolicy::Optional => "optional",
+	};
+
+	let mut signing = toml::Table::new();
+	signing.insert(
+		"macos".into(),
+		toml::Value::String(policy_str(updater.signing.macos).into()),
+	);
+	signing.insert(
+		"windows".into(),
+		toml::Value::String(policy_str(updater.signing.windows).into()),
+	);
+	signing.insert(
+		"linux".into(),
+		toml::Value::String(policy_str(updater.signing.linux).into()),
+	);
+	table.insert("signing".into(), toml::Value::Table(signing));
+
+	let mut retention = toml::Table::new();
+	retention.insert(
+		"retain_previous_versions".into(),
+		toml::Value::Integer(i64::try_from(updater.retain_previous_versions).unwrap_or(1)),
+	);
+	retention.insert(
+		"max_cache_bytes".into(),
+		toml::Value::Integer(
+			i64::try_from(updater.max_cache_mib.saturating_mul(1024 * 1024))
+				.unwrap_or(512 * 1024 * 1024),
+		),
+	);
+	retention.insert("auto_cleanup".into(), toml::Value::Boolean(true));
+	table.insert("retention".into(), toml::Value::Table(retention));
+	table.insert(
+		"allow_http".into(),
+		toml::Value::Boolean(updater.allow_http),
+	);
+	table
 }

@@ -163,6 +163,18 @@ Start the CLI's built-in MCP server for coding agents:
 
 <!-- {/mcpTraceTools} -->
 
+### Crashes the app reported
+
+Needs `leptoskit dev` running in the project, or the analytics service's URL and token in the environment.
+
+<!-- {=mcpCrashTools} -->
+
+| Tool      | CLI equivalent                       | What it does                                                                                                                            |
+| --------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `crashes` | `lk crashes`, `lk crashes show <id>` | Reads the crashes the app's analytics service collected: where each was, its stack, its versions, and how many visits met it. Read-only |
+
+<!-- {/mcpCrashTools} -->
+
 ### Guided reviews (`lk review`)
 
 A guided review puts a person in the app you changed, before and after, while you lead. Run `lk review` in the project in the background (it keeps running), or `lk review --pr <number>` for a pull request, and give the person the link it prints. When they can't reach this computer, `--share` prints a link that opens anywhere. It needs `lk cloud login`, or a relay of your own in `LEPTOSKIT_RELAY` and `LEPTOSKIT_RELAY_TOKEN`. Whoever has that link can use the app, so give it only to the person who asked. On a pull request, or anywhere others can read, use the address without the key, which the command prints under it: people sign in to LeptosKit Cloud there, and it opens for you and whoever may deploy the project. `lk review --pr <number> --comment` puts that address on the pull request, with a code to scan. Do that for a pull request that changes what people see, when the person wants to follow along. Then:
@@ -184,6 +196,20 @@ A guided review puts a person in the app you changed, before and after, while yo
 4. Before you say a change is finished, read "Different on this screen" in `review_status` on each screen you touched, and on one you didn't. Explain or fix anything the tour doesn't mention.
 
 When you open a pull request, put the tour in its description in a code block marked `` ```toml leptoskit-review ``, and `lk review --pr <number>` follows it.
+
+### Verification & safety audit tools
+
+<!-- {=mcpVerifyTools} -->
+
+| Tool                       | CLI equivalent                  | What it does                                                                                                                                                      |
+| -------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verify_live_site`         | `lk verify live <origin>`       | Verifies a live origin end-to-end (DSSE policy, RFC 6962 transparency proofs, live asset SHA-256/SRI, HTML CSP/SRI, capabilities, signed HTTP receipts)           |
+| `verify_deployment_policy` | `lk verify deployment`          | Authenticates a signed DSSE `deployment.json` against pinned Ed25519 public keys and returns the `VerificationMachine` report                                     |
+| `audit_project_safety`     | `lk verify audit [path]`        | Runs `AuditMachine` over a local repository to detect `Cargo.lock` tracking contradictions, 6 anti-obfuscation violations, `build.rs` scripts, and `unsafe` usage |
+| `verify_receipt`           | `lk verify live --receipt-path` | Verifies an RFC 9530 `Content-Digest` + RFC 9421 Ed25519 signed HTTP response receipt through `ReceiptMachine`                                                    |
+| `verify_trust_score`       | `lk verify score [path]`        | Computes a deterministic 0–100 Trust Score across 4 pillars with anti-gaming caps, remote `trust-score.json` inflation detection, and prioritized upgrade steps   |
+
+<!-- {/mcpVerifyTools} -->
 
 ### LeptosKit Cloud & database tools
 

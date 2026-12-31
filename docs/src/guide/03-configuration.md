@@ -30,6 +30,7 @@ optimize = "smallest"
 split = true
 wasm_opt = true
 precompress = true
+function_names = false
 budget_kib = 80
 
 [native]
@@ -109,14 +110,15 @@ For a graph frontend or service, `serve.address-env` names the variable its Linu
 
 What a release build ships: how hard the wasm client is optimized, how the output is compressed, and how much it may weigh. The [small bundles guide](09-small-bundles.md#release-builds) explains each setting.
 
-| Key             | Default  | Meaning                                                                                                                                                                                                                                    |
-| --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `optimize`      | `"fast"` | How hard release builds optimize the client: `"fast"` (your `release` profile, then `wasm-opt`) or `"smallest"` (adds fat LTO and one codegen unit). Override per build with `--optimize`. A native app's guest always compiles for speed. |
-| `cargo_profile` | none     | A cargo profile from your `Cargo.toml` to compile the release client with, in place of the one `optimize` picks.                                                                                                                           |
-| `split`         | `true`   | Split web `#[lazy]` code, lazy routes, and `#[island(lazy)]` into wasm chunks that load on demand. Clients without lazy code skip splitting.                                                                                               |
-| `wasm_opt`      | `true`   | Whether release builds run `wasm-opt -Oz` over the wasm bundle.                                                                                                                                                                            |
-| `precompress`   | `true`   | Whether release web builds write brotli (`.br`) and gzip (`.gz`) copies next to every compressible file.                                                                                                                                   |
-| `budget_kib`    | none     | The most the initial load may weigh, in KiB, brotli-compressed. Release builds over it fail.                                                                                                                                               |
+| Key              | Default  | Meaning                                                                                                                                                                                                                                    |
+| ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `optimize`       | `"fast"` | How hard release builds optimize the client: `"fast"` (your `release` profile, then `wasm-opt`) or `"smallest"` (adds fat LTO and one codegen unit). Override per build with `--optimize`. A native app's guest always compiles for speed. |
+| `cargo_profile`  | none     | A cargo profile from your `Cargo.toml` to compile the release client with, in place of the one `optimize` picks.                                                                                                                           |
+| `split`          | `true`   | Split web `#[lazy]` code, lazy routes, and `#[island(lazy)]` into wasm chunks that load on demand. Clients without lazy code skip splitting.                                                                                               |
+| `wasm_opt`       | `true`   | Whether release builds run `wasm-opt -Oz` over the wasm bundle.                                                                                                                                                                            |
+| `precompress`    | `true`   | Whether release web builds write brotli (`.br`) and gzip (`.gz`) copies next to every compressible file.                                                                                                                                   |
+| `function_names` | `false`  | Whether release web builds write the names of the client's functions to `dist/function-names`, for [crash reports](40-product-analytics.md#say-which-function-crashed). Needs `wasm_opt`, and a server to send the file.                   |
+| `budget_kib`     | none     | The most the initial load may weigh, in KiB, brotli-compressed. Release builds over it fail.                                                                                                                                               |
 
 ## `[theme]`
 
@@ -236,7 +238,7 @@ Each package id segment starts with an ASCII letter and contains only ASCII lett
 
 ### `[codepush.provenance]`
 
-Set it to make the iOS and Android apps install only code push releases that enough independent approvers rebuilt from your public GitHub source. [Requiring source approvals](05-code-push.md#requiring-source-approvals) walks through it.
+Set it to require independent source approvals from your public GitHub repository. Generated iOS and Android apps check approvals before download and on every launch; generated Linux, Windows, and terminal runners require `[codepush.provenance]` whenever `codepush.enabled = true` and enforce `WasmHost::set_plugin_policy` from `[native].plugins`. [Requiring source approvals](05-code-push.md#requiring-source-approvals) walks through it.
 
 | Key          | Meaning                                                                                                                              |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -329,11 +331,20 @@ region = "eu-central"
 
 [cloud.database]
 size = "shared"
-backups = "daily"
+backups = "daily" # "daily" or "continuous"
 
 [cloud.storage.buckets.uploads]
 public = false
 max_size_gb = 20
+
+# Recommended production setup on LeptosKit Cloud (opt-in; enabled = false by default)
+[cloud.verify]
+enabled = true
+mode = "witnessed" # "standard" | "witnessed" | "confidential"
+repository = "https://github.com/example/notes"
+require_reproducible = true
+egress_allowlist = ["203.0.113.0/24"]
+transparency_log = true
 
 [cloud.environments.production]
 size = "s"
@@ -342,15 +353,155 @@ max = 3
 sleep = "never"
 ```
 
-| Key                              | Default                                                | Meaning                                                                                                                                                                               |
-| -------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project`                        | none                                                   | Linked cloud project slug; written automatically by `lk cloud launch` or `lk cloud link`.                                                                                             |
-| `organization`                   | personal org                                           | Organization slug; omit to target your personal organization.                                                                                                                         |
-| `url`                            | hosted cloud                                           | Custom control-plane origin (`https://…`), for self-hosted control planes.                                                                                                            |
-| `region`                         | cloud default                                          | Deployment region slug (for example `"eu-central"`).                                                                                                                                  |
-| `[cloud.database]`               | `size = "shared"`, `backups = "daily"`                 | Managed Postgres size (`"shared"`, `"s"`, `"m"`, `"l"`) and backup schedule (`"off"`, `"daily"`).                                                                                     |
-| `[cloud.storage.buckets.<name>]` | none                                                   | Declares an application object-storage bucket (`public = true \| false`, optional positive `max_size_gb`).                                                                            |
-| `[cloud.environments.<name>]`    | `size = "xs"`, `min = 1`, `max = 1`, `sleep = "never"` | Per-environment process sizing, replica bounds (`max` up to 20), scale-to-zero (`"when-idle"` requires `min = 0`), custom domains, and per-service overrides under `services.<name>`. |
+| Key                              | Default                                          | Meaning                                                                                                                                                                                                                                                                            |
+| -------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project`                        | none                                             | Linked cloud project slug; written automatically by `lk cloud launch` or `lk cloud link`. Linking edits only this table and does not enable automatic deploy.                                                                                                                      |
+| `organization`                   | personal org                                     | Organization slug; omit to target your personal organization.                                                                                                                                                                                                                      |
+| `url`                            | hosted cloud                                     | Custom control-plane origin (`https://…`), for self-hosted control planes.                                                                                                                                                                                                         |
+| `region`                         | cloud default                                    | Deployment region slug (for example `"eu-central"`).                                                                                                                                                                                                                               |
+| `context`                        | app / workspace root                             | Relative directory packed as the container build context (for example `"../.."` in a monorepo).                                                                                                                                                                                    |
+| `dockerfile`                     | `Dockerfile`                                     | Relative path to a custom `Dockerfile` inside the build context.                                                                                                                                                                                                                   |
+| `[cloud.database]`               | `size = "shared"`, `backups = "daily"`           | Managed Postgres size (`"shared"`, `"s"`, `"m"`, `"l"`) and backup schedule (`"daily"` or `"continuous"`).                                                                                                                                                                         |
+| `[cloud.storage.buckets.<name>]` | none                                             | Declares an application object-storage bucket (`public = true \| false`, optional positive `max_size_gb`).                                                                                                                                                                         |
+| `[cloud.verify]`                 | `enabled = false`, `mode = "witnessed"`          | **Accepted but [not active on LeptosKit Cloud yet](41-leptoskit-cloud.md#verifiable-deployments-recommended).** Will enable platform-witnessed SLSA v1 builds, edge attestations, `require_reproducible`, public CIDR `egress_allowlist`, and `transparency_log` (default `true`). |
+| `[cloud.test_mcp]`               | disabled                                         | Per-environment Test & Seeding MCP limits (`allowed_domains`, `max_active_users`, `max_ttl_minutes`, `rpc_bridge`, and `[cloud.test_mcp.production]`).                                                                                                                             |
+| `[cloud.environments.<name>]`    | `size = "xs"`, `min = 0` (`1` with live queries) | Per-environment process sizing, replica bounds (`max` up to 20), scale-to-zero (`sleep = "when-idle"` requires `min = 0`; defaults to match `min`), custom domains, and per-service overrides under `services.<name>`.                                                             |
+
+## `[cms]`
+
+Configures database-backed dynamic content, Canvist collaborative editing, attached blog/docs/changelog sub-sites, media optimization, and AI-agent editorial workflows (see [Dynamic content and CMS](48-cms.md)).
+
+> **Status:** `[cms]` parsing, JSON schema validation, and the four static CMS rules in `leptoskit lint` are active today; the runtime `leptoskit_cms` crate, Canvist Studio, and LeptosKit Cloud CMS Hub are rolling out next.
+
+```toml
+[cms]
+mode = "auto" # "auto" | "embedded" | "service" | "cloud"
+studio_enabled = true
+studio_path = "/_leptoskit/cms"
+locales = ["en", "fr"]
+default_locale = "en"
+strict_keys = true
+
+[cms.workflow]
+require_review_for = ["privacy-policy", "terms-of-use"]
+allow_agent_publish = false
+
+[cms.media]
+bucket = "cms-media"
+max_upload_mb = 25
+formats = ["avif", "webp"]
+strip_exif = true
+
+[cms.cache]
+default_freshness = "stale-while-revalidate" # "stale-while-revalidate" | "max-stale" | "live-only" | "immutable"
+s_maxage_seconds = 3600
+stale_while_revalidate_seconds = 86400
+edge_purge = true
+client_persist = true
+loading_delay_ms = 200
+live_only_slots = ["pricing.*"]
+
+[cms.environments]
+preview = "mirror-production" # "mirror-production" | "fork-production" | "isolated"
+staging = "fork-production"
+
+[cms.sites.blog]
+subdomain = "blog" # exactly one of `subdomain`, `domain`, or `mount`
+template = "blog" # built-in template or `frontend = "<name>"`
+collections = ["posts", "authors"]
+theme = "inherit" # "inherit" | "custom"
+og_cards = true
+rss = true
+sitemap = true
+llms_txt = true
+```
+
+| Key                  | Default                                                           | Meaning                                                                                                                                                                                                                                                                      |
+| -------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`            | `true`                                                            | Turns CMS support on when `[cms]` is present (`false` disables validation and enforcement for a flavor/environment).                                                                                                                                                         |
+| `mode`               | `"auto"`                                                          | `"auto"` (Cloud CMS Hub on LeptosKit Cloud, embedded in `lk dev` / standalone), `"embedded"`, `"service"` (`[services.cms]`), or `"cloud"` (requires `[cloud]`).                                                                                                             |
+| `studio_enabled`     | `true`                                                            | Whether to mount the lazy Canvist Studio on the app's own origin.                                                                                                                                                                                                            |
+| `studio_path`        | `"/_leptoskit/cms"`                                               | Path prefix for the app-mounted Studio and preview routes (cannot overlap `/pkg`, `/api`, `/live`, or `/_leptoskit/services`).                                                                                                                                               |
+| `space`              | project-owned                                                     | Optional shared organization-level CMS space slug.                                                                                                                                                                                                                           |
+| `locales`            | `["en"]`                                                          | Enabled lowercase BCP-47 content locales (non-empty, unique).                                                                                                                                                                                                                |
+| `default_locale`     | `"en"`                                                            | Fallback locale; must appear in `locales`.                                                                                                                                                                                                                                   |
+| `strict_keys`        | `true`                                                            | Automatically elevates `cms_no_raw_key` to `"deny"` in `leptoskit lint` unless `[lint.rules]` overrides it explicitly.                                                                                                                                                       |
+| `[cms.workflow]`     | `require_review_for = []`, `allow_agent_publish = false`          | Slugs requiring human review before publish, and whether AI agents may publish directly to production.                                                                                                                                                                       |
+| `[cms.media]`        | `bucket = "cms-media"`, `max_upload_mb = 25`, `["avif", "webp"]`  | Media bucket slug, max upload MiB (`1..=512`), emitted responsive image formats, and `strip_exif` (`true`).                                                                                                                                                                  |
+| `[cms.cache]`        | `stale-while-revalidate`, `client_persist = true`, `200 ms` delay | Default freshness policy (`stale-while-revalidate`, `max-stale`, `live-only`/`no-stale`, `immutable`), CDN `s_maxage_seconds`/`stale_while_revalidate_seconds`, `edge_purge`, local persistence, anti-flash `loading_delay_ms` (`0..=5000`), and `live_only_slots` patterns. |
+| `[cms.environments]` | `preview = "mirror-production"`, `staging = "fork-production"`    | How non-production environments bind to production CMS data (`"mirror-production"`, `"fork-production"`, or `"isolated"`).                                                                                                                                                   |
+| `[cms.sites.<name>]` | none                                                              | Attached content sites: set **exactly one** of `subdomain`, `domain`, or `mount`, and at most one of `template` (`blog`, `docs`, `changelog`, `landing`, `portfolio`, or `https://`) or `frontend`.                                                                          |
+
+## `[verify]`
+
+Declares reproducible release identity, trusted signing keys, transparency log anchoring, and behavioral capabilities for [Verifying a release](30-verifying-releases.md). Generate the initial table with `leptoskit verify init`.
+
+```toml
+[verify]
+repository = "https://github.com/example/app"
+deployment = "production"
+origins = ["https://example.com"]
+deployment_keys = ["<64-hex-ed25519-public-key>"]
+# approvers = ["<64-hex-ed25519-public-key>"]
+# threshold = 1
+# builder_image = "docker.io/library/rust@sha256:<64-hex>"
+# runtime_image = "<image>@sha256:<64-hex>"
+
+[verify.transparency_log]
+origin = "https://log.example.com"
+public_key = "<64-hex-ed25519-public-key>"
+required = true
+
+[verify.capabilities]
+tracking = "none" # "none" | "first_party_consent" | "first_party" | "third_party"
+egress = ["https://api.example.com"]
+cookies = []
+local_storage = []
+sri = true
+strict_csp = true
+receipts = false
+
+[verify.capabilities.secrets]
+DATABASE_URL = "Primary Postgres database connection string"
+```
+
+| Key                         | Default                                                                    | Meaning                                                                                                                                                                |
+| --------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repository`                | none                                                                       | Canonical public GitHub repository (`https://github.com/<owner>/<repo>`).                                                                                              |
+| `deployment`                | `"production"`                                                             | Deployment identifier such as `"production"` or `"staging"`.                                                                                                           |
+| `origins`                   | `[]`                                                                       | Canonical `https://host[:port]` origins serving this deployment.                                                                                                       |
+| `deployment_keys`           | `[]`                                                                       | 64-hex Ed25519 public keys authorized to sign `deployment.json`.                                                                                                       |
+| `approvers`                 | `[]`                                                                       | 64-hex Ed25519 public keys of independent rebuild reviewers (distinct from `deployment_keys`).                                                                         |
+| `threshold`                 | `0`                                                                        | Minimum distinct `approvers` required when `approvers` is non-empty.                                                                                                   |
+| `builder_image`             | none                                                                       | Digest-pinned OCI builder image (`<image>@sha256:<64 hex>`).                                                                                                           |
+| `runtime_image`             | none                                                                       | Digest-pinned OCI runtime base image (`<image>@sha256:<64 hex>`).                                                                                                      |
+| `[verify.transparency_log]` | none                                                                       | Public RFC 6962 log anchor (`origin`, `public_key`, `required = true`).                                                                                                |
+| `[verify.capabilities]`     | `tracking = "none"`, `sri = true`, `strict_csp = true`, `receipts = false` | Machine-verifiable privacy/security contract (`tracking`, `egress`, `cookies`, `local_storage`, `secrets` map of `NAME = "purpose"`, `sri`, `strict_csp`, `receipts`). |
+
+## `[lint]`
+
+Controls `leptoskit lint` syntax, accessibility, CMS content-safety, and anti-obfuscation checks (see [Linting](23-linting.md)).
+
+```toml
+[lint]
+markup = "builder" # "builder" (default) | "view" | "any"
+auditability = "strict" # optional: "standard" (warn) | "strict" (deny)
+clippy = true
+exclude = ["tests/fixtures/**"]
+
+[lint.rules]
+component_attribute = "deny"
+markup_style = "deny"
+cms_no_raw_key = "deny"
+```
+
+| Key            | Default     | Meaning                                                                                                                                                  |
+| -------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `markup`       | `"builder"` | Enforces typed builder calls (`"builder"`), `view!` macro (`"view"`), or either (`"any"`).                                                               |
+| `auditability` | none        | Preset enabling all six anti-obfuscation rules at `"standard"` (`warn`) or `"strict"` (`deny`). `leptoskit verify audit` always evaluates them strictly. |
+| `clippy`       | `true`      | Runs `cargo clippy` alongside LeptosKit lint rules (`--no-clippy` skips it for one run).                                                                 |
+| `exclude`      | `[]`        | Relative glob patterns skipped by LeptosKit lint rules.                                                                                                  |
+| `[lint.rules]` | per-rule    | Per-rule level (`"allow"`, `"warn"`, `"deny"`) across all 17 rules (7 UI/builder + 6 anti-obfuscation + 4 CMS).                                          |
 
 ## Using the configuration from Rust
 

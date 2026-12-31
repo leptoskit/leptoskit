@@ -1,0 +1,26 @@
+[package]
+name = "android_push"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+rust-version.workspace = true
+description = "Checks each week that Google Play services still delivers a push to a closed Android app with no Firebase project."
+
+[dependencies]
+base64 = { workspace = true }
+leptoskit_axum = { workspace = true }
+leptoskit_db = { workspace = true, features = ["sqlite"] }
+leptoskit_notifications = { workspace = true, features = ["service"] }
+leptoskit_rpc = { workspace = true, features = ["server", "sqlite"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls"] }
+ring = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
+uuid = { workspace = true, features = ["v4"] }
+
+[lints]
+workspace = true

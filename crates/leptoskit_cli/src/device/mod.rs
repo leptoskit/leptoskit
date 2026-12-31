@@ -29,6 +29,7 @@ use leptoskit_testing::control::Document;
 use leptoskit_testing::control::DragEnd;
 use leptoskit_testing::control::Injector;
 use leptoskit_testing::control::Locator;
+use leptoskit_testing::control::MAX_PRESSES;
 use leptoskit_testing::control::Orientation;
 use leptoskit_testing::control::Point;
 use leptoskit_testing::control::SCHEMA_VERSION;
@@ -107,7 +108,21 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		locator: LocatorArgs,
 		/// Tap this point, in the coordinates `snapshot` prints.
-		#[arg(long, value_name = "X,Y", value_parser = point)]
+		#[arg(long, value_name = "X,Y", value_parser = point, allow_hyphen_values = true)]
+		at: Option<Point>,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
+	/// Taps an element twice in a row: a double click on a Mac or a web page,
+	/// which opens a file or selects a word.
+	#[command(visible_alias = "double-click", alias = "double_tap")]
+	DoubleTap {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		locator: LocatorArgs,
+		/// Tap this point, in the coordinates `snapshot` prints.
+		#[arg(long, value_name = "X,Y", value_parser = point, allow_hyphen_values = true)]
 		at: Option<Point>,
 		#[command(flatten)]
 		then: ThenArgs,
@@ -144,6 +159,9 @@ pub enum DeviceCommand {
 	PressKey {
 		/// The key.
 		key: String,
+		/// Press it this often: `press-key shift+right --times 6`.
+		#[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_PRESSES)))]
+		times: Option<u32>,
 		#[command(flatten)]
 		target: TargetArgs,
 		#[command(flatten)]
@@ -158,7 +176,7 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		locator: LocatorArgs,
 		/// Hold this point, in the coordinates `snapshot` prints.
-		#[arg(long, value_name = "X,Y", value_parser = point)]
+		#[arg(long, value_name = "X,Y", value_parser = point, allow_hyphen_values = true)]
 		at: Option<Point>,
 		/// How long to hold, in milliseconds; 600 when unset. On a Mac, the left
 		/// button is held for that long, instead of a right click.
@@ -216,10 +234,10 @@ pub enum DeviceCommand {
 		)]
 		ends: Vec<DragEnd>,
 		/// What to pick up, instead of as an argument.
-		#[arg(long, value_name = "FROM", value_parser = drag_end)]
+		#[arg(long, value_name = "FROM", value_parser = drag_end, allow_hyphen_values = true)]
 		from: Option<DragEnd>,
 		/// Where to put it down, instead of as an argument.
-		#[arg(long, value_name = "TO", value_parser = drag_end)]
+		#[arg(long, value_name = "TO", value_parser = drag_end, allow_hyphen_values = true)]
 		to: Option<DragEnd>,
 		/// Put it down between this row and the one above.
 		#[arg(long, value_name = "ROW", value_parser = drag_row)]
@@ -251,10 +269,10 @@ pub enum DeviceCommand {
 		)]
 		points: Vec<Point>,
 		/// Where the finger goes down, instead of as an argument.
-		#[arg(long, value_name = "X,Y", value_parser = point, requires = "to")]
+		#[arg(long, value_name = "X,Y", value_parser = point, requires = "to", allow_hyphen_values = true)]
 		from: Option<Point>,
 		/// Where the finger is lifted, instead of as an argument.
-		#[arg(long, value_name = "X,Y", value_parser = point, requires = "from")]
+		#[arg(long, value_name = "X,Y", value_parser = point, requires = "from", allow_hyphen_values = true)]
 		to: Option<Point>,
 		/// How long the drag takes, in milliseconds.
 		#[arg(long, value_name = "MILLISECONDS")]
@@ -497,10 +515,11 @@ where steps.json holds the steps, which stop at the first failure:
 
 A locator is \"@e4\" for a ref from the last snapshot, any other string for
 visible text, or {\"by\": \"id\", \"value\": \"email\"} (also accessibility_id, css,
-xpath). The other actions: hold, type_text, scroll, scroll_to, back, swipe,
-drag, rotate, tap_point, long_press, pan, pinch, wait, expect_absent, expect_text,
-screenshot, source, start_app, stop_app, open_app, install_app, open_url,
-set_appearance, list_apps, clear_app_data, logs. A file can name its own target, as in
+xpath). The other actions: double_tap, hold, type_text, scroll, scroll_to, back,
+swipe, drag, rotate, tap_point, double_tap_point, long_press, pan, pinch, wait,
+expect_absent, expect_text, screenshot, source, start_app, stop_app, open_app,
+install_app, open_url, set_appearance, list_apps, clear_app_data, logs. A file
+can name its own target, as in
 {\"target\": {\"kind\": \"android\", \"device\": \"<ID>\"}, \"steps\": [...]}.
 Every field: https://leptoskit.dev/schemas/control.schema.json";
 
@@ -817,7 +836,8 @@ impl TargetArgs {
 	/// unambiguous) from the inventory when only a device id is given.
 	pub fn resolve(&self) -> Result<Target> {
 		if self.needs_inventory() {
-			let listed = discover_for_lookup(self.local, self.remote.as_deref())?;
+			let id = self.device.as_deref();
+			let listed = discover_for_lookup(id, self.local, self.remote.as_deref())?;
 			self.resolve_with(&listed)
 		} else {
 			self.resolve_with(&inventory::Inventory::empty())
@@ -909,15 +929,23 @@ pub fn list_inventory(local_only: bool, remote_names: &[String]) -> Result<inven
 	Ok(inventory::list_with_remotes(true, &selected))
 }
 
+/// Lists what it takes to tell what the device `id` is.
 fn discover_for_lookup(
+	id: Option<&str>,
 	local_only: bool,
 	remote_filter: Option<&str>,
 ) -> Result<inventory::Inventory> {
+	let here = || id.map_or_else(inventory::list, inventory::find);
+
 	if local_only {
-		return Ok(inventory::list());
+		return Ok(here());
 	}
 
 	let configured = config::load_remotes()?;
+
+	if configured.is_empty() && remote_filter.is_none() {
+		return Ok(here());
+	}
 
 	if let Some(name) = remote_filter {
 		let selected = config::select_remotes(&configured, &[name.to_owned()])?;
@@ -985,6 +1013,17 @@ pub fn format_inventory_table(inventory: &inventory::Inventory) -> String {
 				row[0], row[1], row[2], row[4]
 			);
 		}
+	}
+
+	if inventory
+		.devices
+		.iter()
+		.any(|device| device.kind == inventory::DeviceKind::Host)
+	{
+		let _ = writeln!(
+			out,
+			"\nOn a `host`, which is a computer, name the app too: `--device host --app TextEdit`"
+		);
 	}
 
 	let degraded: Vec<&inventory::RemoteStatus> = inventory
@@ -1077,6 +1116,7 @@ pub fn run(command: DeviceCommand) -> Result<()> {
 fn shows_screen(command: &DeviceCommand) -> bool {
 	match command {
 		DeviceCommand::Tap { then, .. }
+		| DeviceCommand::DoubleTap { then, .. }
 		| DeviceCommand::Hold { then, .. }
 		| DeviceCommand::EnterText { then, .. }
 		| DeviceCommand::TypeText { then, .. }
@@ -1155,7 +1195,11 @@ fn execute_sanity(command: DeviceCommand) -> Result<()> {
 		unreachable!("only the sanity command");
 	};
 	let listed = if target.needs_inventory() {
-		discover_for_lookup(target.local, target.remote.as_deref())?
+		discover_for_lookup(
+			target.device.as_deref(),
+			target.local,
+			target.remote.as_deref(),
+		)?
 	} else {
 		inventory::Inventory::empty()
 	};
@@ -1183,6 +1227,7 @@ fn execute_sanity(command: DeviceCommand) -> Result<()> {
 pub fn document(command: DeviceCommand) -> Result<Document> {
 	let inventory = if needs_inventory(&command) {
 		discover_for_lookup(
+			command_device(&command),
 			command_local_only(&command),
 			command_remote_filter(&command),
 		)?
@@ -1198,6 +1243,7 @@ fn target_args(command: &DeviceCommand) -> Option<&TargetArgs> {
 	match command {
 		DeviceCommand::Screenshot { target, .. }
 		| DeviceCommand::Tap { target, .. }
+		| DeviceCommand::DoubleTap { target, .. }
 		| DeviceCommand::Hold { target, .. }
 		| DeviceCommand::EnterText { target, .. }
 		| DeviceCommand::TypeText { target, .. }
@@ -1227,6 +1273,14 @@ fn target_args(command: &DeviceCommand) -> Option<&TargetArgs> {
 		| DeviceCommand::Boot { .. }
 		| DeviceCommand::Shutdown { .. }
 		| DeviceCommand::OpenUrl { .. } => None,
+	}
+}
+
+fn command_device(command: &DeviceCommand) -> Option<&str> {
+	match command {
+		DeviceCommand::Boot { id, .. } | DeviceCommand::Shutdown { id, .. } => Some(id),
+		DeviceCommand::OpenUrl { device, .. } => device.as_deref(),
+		other => target_args(other).and_then(|target| target.device.as_deref()),
 	}
 }
 
@@ -1301,6 +1355,7 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			})
 		}
 		command @ (DeviceCommand::Tap { .. }
+		| DeviceCommand::DoubleTap { .. }
 		| DeviceCommand::Hold { .. }
 		| DeviceCommand::EnterText { .. }
 		| DeviceCommand::TypeText { .. }
@@ -1367,8 +1422,8 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 	}
 }
 
-/// What a finger or a keyboard does.
-fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> Result<Document> {
+/// What a finger does without moving, on an element or at a point.
+fn touch_document(command: DeviceCommand, inventory: &inventory::Inventory) -> Result<Document> {
 	match command {
 		DeviceCommand::Tap {
 			target,
@@ -1379,6 +1434,18 @@ fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> R
 			let step = match locator.or_point(at)? {
 				Place::Element(locator) => Step::Tap { locator },
 				Place::Point(Point { x, y }) => Step::TapPoint { x, y },
+			};
+			action_document(&target, step, &then, inventory)
+		}
+		DeviceCommand::DoubleTap {
+			target,
+			locator,
+			at,
+			then,
+		} => {
+			let step = match locator.or_point(at)? {
+				Place::Element(locator) => Step::DoubleTap { locator },
+				Place::Point(Point { x, y }) => Step::DoubleTapPoint { x, y },
 			};
 			action_document(&target, step, &then, inventory)
 		}
@@ -1402,6 +1469,16 @@ fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> R
 			};
 			action_document(&target, step, &then, inventory)
 		}
+		_ => unreachable!("only a tap or a hold gets here"),
+	}
+}
+
+/// What a finger or a keyboard does.
+fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> Result<Document> {
+	match command {
+		command @ (DeviceCommand::Tap { .. }
+		| DeviceCommand::DoubleTap { .. }
+		| DeviceCommand::Hold { .. }) => touch_document(command, inventory),
 		DeviceCommand::EnterText {
 			target,
 			locator,
@@ -1418,9 +1495,12 @@ fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> R
 			let text = text.given()?;
 			action_document(&target, Step::TypeText { text }, &then, inventory)
 		}
-		DeviceCommand::PressKey { key, target, then } => {
-			action_document(&target, Step::PressKey { key }, &then, inventory)
-		}
+		DeviceCommand::PressKey {
+			key,
+			times,
+			target,
+			then,
+		} => action_document(&target, Step::PressKey { key, times }, &then, inventory),
 		DeviceCommand::Scroll {
 			direction,
 			target,
@@ -2543,7 +2623,8 @@ mod tests {
 
 		let table = format_inventory_table(&inv);
 		let lines: Vec<&str> = table.lines().collect();
-		assert_eq!(lines.len(), 5, "{table}");
+		assert_eq!(lines.len(), 7, "{table}");
+		assert!(lines[6].contains("--device host --app"), "{table}");
 		let kind_col = lines[0].find("KIND").unwrap();
 		let state_col = lines[0].find("STATE").unwrap();
 		let remote_col = lines[0].find("REMOTE").unwrap();

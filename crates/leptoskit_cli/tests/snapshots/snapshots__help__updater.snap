@@ -1,0 +1,25 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Manages signed native desktop auto-updater releases, binary deltas, LeptosKit Cloud hosting, self-hosted feeds, and old-version cleanup
+
+Usage: leptoskit updater [OPTIONS] <COMMAND>
+
+Commands:
+  init       One-step setup for macOS, Windows, and Linux auto-updates (and optional desktop CodePush): generates Ed25519 keys outside the repo, configures `[updater]` (and `[cloud]` / `[codepush]`) in `leptoskit.toml`, wires desktop host Cargo dependencies, and scaffolds an `UpdateBanner` component
+  keygen     Generates an Ed25519 signing keypair for `[updater].public_keys`
+  release    Signs a native desktop artifact, generates `LKD2` binary deltas against the previous release, and stages it in a local release store
+  publish    Publishes a staged native desktop release (signed manifest, artifacts, and `LKD2` binary deltas) to LeptosKit Cloud, either uploading binaries to Cloud storage or forwarding downloads to GitHub Releases for free
+  serve      Runs a self-hosted native desktop auto-updater server with HTTP `Range` resume and `LKD2` binary delta delivery
+  check      Checks a live LeptosKit Cloud or custom update server and verifies the manifest signature
+  prune      Cleans up old native desktop releases locally or on LeptosKit Cloud
+  rollout    Adjusts staged rollout percentage or active status for a Cloud release
+  retention  Inspects or updates automatic old-version cleanup retention on LeptosKit Cloud
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
+  -h, --help               Print help
+  -V, --version            Print version

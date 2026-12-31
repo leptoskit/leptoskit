@@ -2,7 +2,7 @@
 
 An app's typeface carries much of its look, and a browser loads one from a stylesheet.
 
-A phone app has no stylesheet: the font has to ship inside the app, and iOS, Android, and macOS each register and draw a bundled font in their own way. Put the font files in your project's `assets/` folder, name them once in `leptoskit.toml`, and choose a family with the same `font-[var(--name)]` class on every platform.
+A phone app has no stylesheet: the font has to ship inside the app, and each platform registers and draws a bundled font in its own way. Put the font files in your project's `assets/` folder, name them once in `leptoskit.toml`, and choose a family with the same `font-[var(--name)]` class on every platform.
 
 ## Bundle a font
 
@@ -64,18 +64,36 @@ Layout measures each piece of text in the face that draws it, so a label in a wi
 
 ## What each platform does
 
-The build checks every declared file, then each platform loads the faces before its first layout:
+The build checks every declared file. Each native platform then loads the faces before it measures the first text drawn in one of them:
 
-| Platform                                         | How the fonts load                                                                                                                                                                                                                                                                                                                                                       |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Web                                              | The build writes `leptoskit-fonts.css`: an `@font-face` rule per face, with `font-display: swap`, the letters the first frame is drawn in, a fallback of the same size for each face, and a `:root` rule naming each family. `index.html` links it, and a server-rendered page has the same rules inline. See [The first paint on the web](#the-first-paint-on-the-web). |
-| Browser extensions                               | Each packaged extension writes `leptoskit-fonts.css` at the package root beside `assets/` and links it automatically in every generated extension page (`popup.html`, `options.html`, `side_panel.html`, `overlay.html`, …) before `assets/app.css`.                                                                                                                     |
-| iOS                                              | The app bundles `fonts.json` and the `assets` folder. At start-up the host registers each file with Core Text for the app's process, and draws and measures with the same Core Text font.                                                                                                                                                                                |
-| Android                                          | The APK carries `fonts.json` and the files under its assets. The host loads each face with `Typeface.Builder`, setting the `wght` axis of a variable face, and measures with the same typeface it draws.                                                                                                                                                                 |
-| macOS                                            | As on iOS, from `Contents/Resources/fonts.json` and `Contents/Resources/assets`.                                                                                                                                                                                                                                                                                         |
-| Windows, Linux, HarmonyOS, watchOS, the terminal | The system font. The class is accepted and the build still checks the files, but nothing loads them yet.                                                                                                                                                                                                                                                                 |
+| Platform                         | How the fonts load                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Web                              | The build writes `leptoskit-fonts.css`: an `@font-face` rule per face, with `font-display: swap`, the letters the first frame is drawn in, a fallback of the same size for each face, and a `:root` rule naming each family. `index.html` links it, and a server-rendered page has the same rules inline. See [The first paint on the web](#the-first-paint-on-the-web). |
+| Browser extensions               | Each packaged extension writes `leptoskit-fonts.css` at the package root beside `assets/` and links it automatically in every generated extension page (`popup.html`, `options.html`, `side_panel.html`, `overlay.html`, …) before `assets/app.css`.                                                                                                                     |
+| iOS                              | The app bundles `fonts.json` and the `assets` folder. At start-up the host registers each file with Core Text for the app's process, and draws and measures with the same Core Text font.                                                                                                                                                                                |
+| Android                          | The APK carries `fonts.json` and the files under its assets. The host loads each face with `Typeface.Builder`, setting the `wght` axis of a variable face, and measures with the same typeface it draws.                                                                                                                                                                 |
+| macOS                            | As on iOS, from `Contents/Resources/fonts.json` and `Contents/Resources/assets`.                                                                                                                                                                                                                                                                                         |
+| Linux                            | The files go in the `assets` folder beside the executable. The app adds them to Fontconfig for its own process, and measures and draws labels, buttons, and fields in them. A character the font lacks is drawn in the system font. If the computer has a font of the same family installed, a system with Pango older than 1.56 may draw that one instead of yours.     |
+| Windows                          | From the same folder, for the app's own process, with one limit: a variable font is drawn at a single weight. See [Variable fonts on Windows](#variable-fonts-on-windows).                                                                                                                                                                                               |
+| HarmonyOS, watchOS, the terminal | The system font. The class is accepted and the build still checks the files, but nothing loads them yet.                                                                                                                                                                                                                                                                 |
 
 Wear OS and Meta Quest builds use the Android host, so they load the fonts the same way; they have not been checked on a device.
+
+Linux and Windows apps made before they drew your fonts need no change: build them again. Texts in a declared family then take the room your font needs, so check screens that were laid out around the system font.
+
+### Variable fonts on Windows
+
+Windows draws a variable font at the one weight its file starts at, usually regular. `font-bold` and every other weight look the same. Until that changes, declare a file for each weight you use:
+
+```toml
+[theme.fonts.display]
+faces = [
+	{ file = "fonts/Recursive-Regular.ttf" },
+	{ file = "fonts/Recursive-Bold.ttf", weight = 700 },
+]
+```
+
+Windows also refuses a font whose family name, as written inside the file, is longer than 31 characters. The app says so on standard error and draws the system font.
 
 ## The first paint on the web
 
@@ -119,7 +137,7 @@ Fonts ship with the store build, as every asset does. A code push update carries
 
 ## Hosts you write yourself
 
-The apps `leptoskit new` generates install the fonts for you. An app that drives a native backend from its own Rust host, such as `leptoskit_appkit` or `leptoskit_uikit`, installs them before its first layout:
+The apps `leptoskit new` generates install the fonts for you. An app that drives a native backend from its own Rust host, such as `leptoskit_appkit` or `leptoskit_gtk`, installs them before its first layout:
 
 ```rust,no_run
 use leptoskit_native::fonts;
@@ -129,10 +147,11 @@ fonts::install(fonts::Fonts::from_json(&manifest)?, "assets")?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-The AppKit and UIKit backends then draw and measure the declared faces. The Android backend written in Rust, `leptoskit_android`, still draws the system font.
+The AppKit, UIKit, GTK, and Windows backends then draw and measure the declared faces. The Android backend written in Rust, `leptoskit_android`, still draws the system font.
 
 ## Limits
 
-- Of a variable font's axes, only `wght` follows the text. Declare italics as their own files: the `ital` and `slnt` axes stay at the file's defaults.
+- Of a variable font's axes, only `wght` follows the text, and on Windows not even that one. Declare italics as their own files: the `ital` and `slnt` axes stay at the file's defaults.
 - Native platforms don't synthesize bold or italic, as described above.
+- Linux and Windows find a font by the family name, weight, and style written inside its file. Two files that say the same about themselves can't be told apart there, whatever `leptoskit.toml` calls them.
 - `tabular-nums`, `tracking-*`, and OpenType feature controls still apply only on the web. See [CSS coverage](../reference/css-coverage.md).

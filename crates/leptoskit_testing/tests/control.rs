@@ -324,6 +324,45 @@ fn a_web_journey_navigates_taps_and_keeps_its_screenshot() {
 }
 
 #[test]
+fn a_website_gets_a_double_click() {
+	let mut replies = connect_replies();
+	replies.push(reply(
+		"POST /session/s/elements ",
+		json!([{ELEMENT_KEY: "word"}]),
+	));
+	replies.push(reply("GET /session/s/element/word/displayed ", json!(true)));
+	replies.push(reply("POST /session/s/actions ", Value::Null));
+	replies.push(reply("POST /session/s/actions ", Value::Null));
+	replies.push(reply("DELETE /session/s ", Value::Null));
+	let clicks = replies.len() - 3;
+	let (endpoint, server) = server(replies);
+	let outcome = leptoskit_testing::control::run(&Document {
+		schema_version: 1,
+		target: web_target(&endpoint),
+		steps: vec![
+			Step::DoubleTap {
+				locator: Locator::Css("#word".to_owned()),
+			},
+			Step::DoubleTapPoint { x: 20, y: 40 },
+		],
+	});
+	assert!(outcome.passed, "{:?}", outcome.error);
+
+	let requests = server.join().unwrap();
+	let [element, place] = [&requests[clicks], &requests[clicks + 1]].map(|request| {
+		let mouse = &request["actions"][0];
+		assert_eq!(mouse["parameters"]["pointerType"], "mouse");
+		let actions = mouse["actions"].as_array().unwrap();
+		let presses = actions.iter().filter(|one| one["type"] == "pointerDown");
+		assert_eq!(presses.count(), 2);
+		&actions[0]
+	});
+	assert_eq!(element["origin"][ELEMENT_KEY], "word");
+	assert_eq!((&place["x"], &place["y"]), (&json!(20), &json!(40)));
+	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
+}
+
+#[test]
 fn a_drag_on_a_website_starts_when_both_ends_are_in_view() {
 	let run = |points: Value, pressed: bool| {
 		let mut replies = connect_replies();
@@ -507,6 +546,7 @@ fn every_driver_step_runs_through_the_session() {
 			},
 			Step::PressKey {
 				key: "a".to_owned(),
+				times: None,
 			},
 			Step::Swipe {
 				start: Point { x: 10, y: 20 },
@@ -752,6 +792,7 @@ fn a_native_journey_runs_through_the_shared_session() {
 			},
 			Step::PressKey {
 				key: "a".to_owned(),
+				times: None,
 			},
 			Step::Swipe {
 				start: Point { x: 1, y: 2 },
@@ -949,12 +990,15 @@ const MAC_MENU: &str = r#"<XCUIElementTypeMenu elementType="53" identifier="" la
   <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Monthly" enabled="true" selected="false" x="170" y="147" width="140" height="22"/>
 </XCUIElementTypeMenu>"#;
 
-fn mac_screen(rows: i64, menu: &str) -> Reply {
-	let tree = MAC_XML
+fn mac_tree(rows: i64, menu: &str) -> String {
+	MAC_XML
 		.replace("{rows}", &rows.to_string())
 		.replace("{far}", &(rows + 800).to_string())
-		.replace("{menu}", menu);
-	screen("GET /session/s/source ", &tree)
+		.replace("{menu}", menu)
+}
+
+fn mac_screen(rows: i64, menu: &str) -> Reply {
+	screen("GET /session/s/source ", &mac_tree(rows, menu))
 }
 
 /// Runs one step on the window above, and returns what the driver was told
@@ -1174,17 +1218,368 @@ fn a_text_that_lost_its_first_letter_is_typed_again() {
 	assert_eq!(said.as_deref(), typed);
 	assert_eq!(requests[6], requests[9]);
 	assert_eq!(requests[6]["actions"][0]["actions"][0]["value"], "B");
+
+	// A launcher that listens to the keyboard swallowed the spaces.
+	let (_, said) = write_note(&["Bringthekettle", "Bring thekettle", "Bring the kettle"]);
+	assert_eq!(said.as_deref(), typed);
 }
 
 #[test]
-fn a_text_that_keeps_losing_its_first_letter_is_an_error() {
-	let error = write_note(&["ring the kettle", "g the kettle"])
+fn a_text_that_keeps_losing_letters_is_an_error() {
+	let error = write_note(&["ring the kettle", "g the kettle", "Bringthe kettle"])
 		.1
 		.unwrap_err();
 	assert!(
-		error.contains(r#""Repeat" didn't take the first letters of the text"#),
+		error.contains(r#""Repeat" loses letters of the text, and shows "Bringthe kettle" now"#),
 		"{error}"
 	);
+}
+
+#[test]
+fn an_input_that_leaves_out_spaces_says_what_it_shows() {
+	let said = write_note(&["Bringthekettle", "Bringthekettle"]).1.unwrap();
+	assert!(
+		said.ends_with(r#"at 240,152, which made "Bringthekettle" of it"#),
+		"{said}"
+	);
+}
+
+/// The panel that saves a file, with `name` in its "Save As" field, and with the
+/// field for a folder open over it if `folder` has a text.
+fn save_panel(name: &str, folder: Option<&str>) -> Reply {
+	let field = |id: &str, y: i64, text: &str| {
+		format!(
+			r#"<XCUIElementTypeTextField elementType="49" identifier="{id}" label="" title="" value="{text}" enabled="true" selected="false" x="200" y="{y}" width="200" height="20"/>"#
+		)
+	};
+	let folder = folder.map(|folder| field("PathTextField", 250, folder));
+	let tree = format!(
+		r#"<XCUIElementTypeApplication elementType="2" identifier="" label="" title="Demo" enabled="false" selected="false" x="0" y="0" width="0" height="0">
+  <XCUIElementTypeWindow elementType="4" identifier="" label="" title="Untitled" enabled="false" selected="false" x="100" y="100" width="400" height="300">
+    <XCUIElementTypeSheet elementType="5" identifier="save-panel" label="save" title="" enabled="false" selected="false" x="120" y="120" width="360" height="260">{}{}</XCUIElementTypeSheet>
+  </XCUIElementTypeWindow>
+</XCUIElementTypeApplication>"#,
+		field("saveAsNameTextField", 140, name),
+		folder.unwrap_or_default(),
+	);
+	screen("GET /session/s/source ", &tree)
+}
+
+fn save_as(text: &str, replies: Vec<Reply>) -> (Vec<Value>, Result<String, String>) {
+	on_the_mac(
+		Step::EnterText {
+			locator: Locator::Id("saveAsNameTextField".to_owned()),
+			text: text.to_owned(),
+		},
+		replies,
+	)
+}
+
+/// What the driver is asked to do, without the looks at the screen.
+fn typed(requests: &[Value]) -> Vec<String> {
+	let keys = |sent: &Value| {
+		let steps = sent["actions"][0]["actions"].as_array()?;
+		Some(
+			steps
+				.iter()
+				.filter(|step| step["type"] == "keyDown")
+				.filter_map(|step| step["value"].as_str())
+				.collect::<String>()
+				.replace('\u{e03d}', "cmd+")
+				.replace('\u{e008}', "shift+")
+				.replace('\u{e007}', "enter")
+				.replace('\u{e00c}', "escape"),
+		)
+	};
+	requests.iter().filter_map(keys).collect()
+}
+
+/// A `/` in "Save As" opens the panel's field for a folder too late: "Users" had
+/// gone into the name by then.
+#[test]
+fn a_file_is_saved_under_its_path_on_a_mac() {
+	let keys = || reply("POST /session/s/actions ", Value::Null);
+	let there = |folder: Option<&str>| save_panel("Untitled", folder);
+	let (requests, said) = save_as(
+		"/Users/Shared/list",
+		vec![
+			there(None),
+			keys(),
+			there(Some("/Users/ada/")),
+			keys(),
+			keys(),
+			there(Some("/Users/Shared/")),
+			keys(),
+			there(None),
+			reply(EXECUTE, Value::Null),
+			keys(),
+			keys(),
+			save_panel("list", None),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert_eq!(
+		said.as_deref(),
+		Ok(
+			r#"typed into textfield at 300,150: the name "list", after going to the folder "/Users/Shared/""#
+		)
+	);
+	assert_eq!(
+		typed(&requests),
+		[
+			"cmd+shift+g",
+			"cmd+a",
+			"/Users/Shared/",
+			"enter",
+			"cmd+a",
+			"list"
+		]
+	);
+}
+
+/// The panel ignores `cmd+shift+g` for a moment after its field for a folder
+/// was closed.
+#[test]
+fn a_save_panel_is_asked_for_its_folder_again() {
+	let keys = || reply("POST /session/s/actions ", Value::Null);
+	let there = |folder: Option<&str>| save_panel("Untitled", folder);
+	let (requests, said) = save_as(
+		"/Users/Shared/",
+		vec![
+			there(None),
+			keys(),
+			there(None),
+			keys(),
+			there(Some("/Users/ada/")),
+			keys(),
+			keys(),
+			there(Some("/Users/Shared/")),
+			keys(),
+			there(None),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert!(said.is_ok(), "{said:?}");
+	assert_eq!(
+		typed(&requests),
+		[
+			"cmd+shift+g",
+			"cmd+shift+g",
+			"cmd+a",
+			"/Users/Shared/",
+			"enter"
+		]
+	);
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_an_error() {
+	let keys = || reply("POST /session/s/actions ", Value::Null);
+	let there = |folder: Option<&str>| save_panel("Untitled", folder);
+	let (requests, said) = save_as(
+		"~/Nowhere/list",
+		vec![
+			there(Some("/Users/ada/")),
+			keys(),
+			keys(),
+			there(Some("~/Nowhere/")),
+			keys(),
+			there(Some("~/Nowhere/")),
+			keys(),
+			there(None),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	let error = said.unwrap_err();
+	assert!(
+		error.contains(r#"there is no folder "~/Nowhere/" on this Mac"#),
+		"{error}"
+	);
+	assert_eq!(typed(&requests), ["cmd+a", "~/Nowhere/", "enter", "escape"]);
+
+	// A name would go into the field for a folder.
+	let (requests, said) = save_as(
+		"list",
+		vec![
+			there(Some("/Users/ada/")),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert!(said.unwrap_err().contains("`escape` closes it"));
+	assert!(typed(&requests).is_empty());
+}
+
+/// Runs `steps` on a Mac's window that never changes. Without an app, the target
+/// has none of its own.
+fn on_a_still_window(
+	steps: Vec<Step>,
+	application: Option<&str>,
+	artifacts: &std::path::Path,
+	replies: Vec<Reply>,
+) -> (Vec<Value>, leptoskit_testing::control::Outcome) {
+	let mut all = vec![
+		reply("GET /status ", json!({"ready": true})),
+		reply("POST /session ", json!({"sessionId": "s"})),
+		reply("POST /session/s/timeouts ", Value::Null),
+	];
+	all.extend(replies);
+	all.push(reply("DELETE /session/s ", Value::Null));
+	let (endpoint, server) = server(all);
+	let mut target = macos_driver_target(endpoint, artifacts);
+	target.application = application.map(leptoskit_testing::native::Application::from_short);
+	let outcome = leptoskit_testing::control::run(&Document {
+		schema_version: 1,
+		target,
+		steps,
+	});
+	assert!(outcome.passed, "{:?}", outcome.error);
+	(server.join().unwrap(), outcome)
+}
+
+/// An empty folder of the test's own.
+fn scratch(name: &str) -> std::path::PathBuf {
+	let folder = std::env::temp_dir().join(format!("leptoskit-{name}-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&folder);
+	folder
+}
+
+fn look() -> Step {
+	Step::Snapshot {
+		interactive: false,
+		depth: None,
+		unchanged_since: None,
+		driver: false,
+	}
+}
+
+#[test]
+fn steps_that_name_no_app_go_to_the_one_used_last() {
+	let artifacts = scratch("last-app");
+	let app =
+		|requests: &[Value]| requests[1]["capabilities"]["alwaysMatch"]["appium:bundleId"].clone();
+
+	let nobody = leptoskit_testing::control::run(&Document {
+		schema_version: 1,
+		target: Target {
+			application: None,
+			..macos_driver_target("http://127.0.0.1:9".to_owned(), &artifacts)
+		},
+		steps: vec![look()],
+	});
+	assert!(nobody.error.unwrap().contains("say which app on macos"));
+
+	let notes = Some("dev.example.notes");
+	let see = || vec![mac_screen(200, "")];
+	let (requests, _) = on_a_still_window(vec![look()], notes, &artifacts, see());
+	assert_eq!(app(&requests), "dev.example.notes");
+
+	let (requests, outcome) = on_a_still_window(vec![look()], None, &artifacts, see());
+	assert_eq!(app(&requests), "dev.example.notes");
+	assert_eq!(
+		serde_json::to_value(outcome).unwrap()["target"]["application"]["value"],
+		"dev.example.notes"
+	);
+	std::fs::remove_dir_all(artifacts).unwrap();
+}
+
+/// Apple's Chess lists its squares upside down, so a click on "e2" hits "e7".
+#[test]
+fn a_click_that_does_nothing_says_so() {
+	let artifacts = scratch("idle-click");
+	let tap = Step::Tap {
+		locator: Locator::Text("Oslo".to_owned()),
+	};
+	let said = |steps: Vec<Step>, replies| {
+		let (_, outcome) = on_a_still_window(steps, Some("dev.example.app"), &artifacts, replies);
+		outcome.steps.last().unwrap().text().unwrap()
+	};
+	let note = "nothing that the app lists changed after the click";
+	let click = || reply(EXECUTE, Value::Null);
+
+	let idle = said(
+		vec![tap.clone(), look()],
+		vec![mac_screen(200, ""), click(), mac_screen(200, "")],
+	);
+	assert!(idle.contains(note), "{idle}");
+
+	let moved = said(
+		vec![tap.clone(), look()],
+		vec![mac_screen(200, ""), click(), mac_screen(180, "")],
+	);
+	assert!(!moved.contains(note), "{moved}");
+
+	// Game Center's button in the same app says something else now and then.
+	let overlaid = |label: &str| {
+		let overlay = format!(
+			r#"<XCUIElementTypeWindow elementType="4" identifier="" label="" title="Demo" enabled="false" selected="false" x="200" y="100" width="200" height="40"><XCUIElementTypeButton elementType="9" identifier="GameOverlayViewService.page_access_point" label="{label}" title="" enabled="true" selected="false" x="250" y="105" width="80" height="30"/></XCUIElementTypeWindow>"#
+		);
+		let window = "<XCUIElementTypeWindow";
+		let tree = mac_tree(200, "").replacen(window, &format!("{overlay}{window}"), 1);
+		screen("GET /session/s/source ", &tree)
+	};
+	let game = said(
+		vec![tap.clone(), look()],
+		vec![
+			overlaid("Signed in as, ada"),
+			click(),
+			overlaid("Achievements, 19 Achievements"),
+		],
+	);
+	assert!(
+		game.contains("Achievements, 19") && game.contains(note),
+		"{game}"
+	);
+
+	let unasked = said(vec![look()], vec![mac_screen(200, "")]);
+	assert!(!unasked.contains(note), "{unasked}");
+	std::fs::remove_dir_all(artifacts).unwrap();
+}
+
+/// The driver writes a line break as it is, which XML takes for a space.
+#[test]
+fn a_text_on_a_mac_keeps_its_lines() {
+	let artifacts = scratch("mac-lines");
+	let note = r#"<XCUIElementTypeTextView elementType="52" identifier="" value="Call the venue
+Order food" label="" title="" enabled="true" selected="false" x="100" y="80" width="300" height="60"/></XCUIElementTypeWindow>"#;
+	let tree = mac_tree(200, "").replacen("</XCUIElementTypeWindow>", note, 1);
+	let (_, outcome) = on_a_still_window(
+		vec![look()],
+		Some("dev.example.app"),
+		&artifacts,
+		vec![screen("GET /session/s/source ", &tree)],
+	);
+
+	let shown = outcome.steps[0].text().unwrap();
+	assert!(
+		shown.contains(r#"textfield value="Call the venue\nOrder food""#),
+		"{shown}"
+	);
+	std::fs::remove_dir_all(artifacts).unwrap();
+}
+
+#[test]
+fn a_key_is_pressed_many_times_in_one_step() {
+	let press = |times: u32| Step::PressKey {
+		key: "shift+right".to_owned(),
+		times: Some(times),
+	};
+	let (requests, said) = on_the_mac(
+		press(3),
+		(0..3)
+			.map(|_| reply("POST /session/s/actions ", Value::Null))
+			.chain([reply("DELETE /session/s ", Value::Null)])
+			.collect(),
+	);
+	assert!(said.is_ok(), "{said:?}");
+	assert_eq!(typed(&requests), ["shift+\u{e014}"; 3]);
+
+	let target = macos_driver_target("http://127.0.0.1:9".to_owned(), &std::env::temp_dir());
+	let outcome = leptoskit_testing::control::run(&Document {
+		schema_version: 1,
+		target,
+		steps: vec![press(0)],
+	});
+	assert!(outcome.error.unwrap().contains("up to 200 times"));
 }
 
 /// Safari makes "21ª2" of an arrow that is typed. The line break stays a key,
@@ -1273,6 +1668,28 @@ fn holding_something_on_a_mac_is_a_right_click() {
 }
 
 #[test]
+fn a_mac_gets_a_double_click() {
+	let (requests, said) = on_the_mac(
+		Step::DoubleTap {
+			locator: Locator::Text("Oslo".to_owned()),
+		},
+		vec![
+			mac_screen(200, ""),
+			reply(EXECUTE, Value::Null),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert_eq!(
+		said.as_deref(),
+		Ok(r#"double-clicked row "Oslo" at 300,220"#)
+	);
+	assert_eq!(
+		mac_command(&requests[4]),
+		("macos: doubleClick", &json!({"x": 300, "y": 220}))
+	);
+}
+
+#[test]
 fn a_row_of_a_list_on_a_mac_is_scrolled_to_at_once() {
 	let (requests, said) = on_the_mac(
 		Step::ScrollTo {
@@ -1296,24 +1713,25 @@ fn a_row_of_a_list_on_a_mac_is_scrolled_to_at_once() {
 	);
 }
 
-#[test]
-fn a_picture_of_a_mac_shows_only_the_app() {
-	// Half the size of the screen, all white.
-	let (width, height) = (600, 400);
+/// Takes a picture of the window above with `menu` open, on a white screen with
+/// four pixels for each point. Returns what the step said, the brightness of
+/// each pixel, and how wide the picture is and the sharper one beside it.
+fn picture_of_the_mac(menu: &str) -> (String, Vec<u8>, [usize; 2]) {
+	let (width, height) = (2400, 1600);
 	let mut white = Vec::new();
 	let mut encoder = png::Encoder::new(&mut white, width, height);
-	encoder.set_color(png::ColorType::Rgb);
+	encoder.set_color(png::ColorType::Grayscale);
 	encoder
 		.write_header()
 		.unwrap()
-		.write_image_data(&vec![255; (width * height * 3) as usize])
+		.write_image_data(&vec![255; (width * height) as usize])
 		.unwrap();
 
 	let (endpoint, server) = server(vec![
 		reply("GET /status ", json!({"ready": true})),
 		reply("POST /session ", json!({"sessionId": "s"})),
 		reply("POST /session/s/timeouts ", Value::Null),
-		mac_screen(200, ""),
+		mac_screen(200, menu),
 		// The app is on the second screen, which is to the right and lower.
 		reply(
 			EXECUTE,
@@ -1338,22 +1756,85 @@ fn a_picture_of_a_mac_shows_only_the_app() {
 	assert!(outcome.passed, "{:?}", outcome.error);
 	let requests = server.join().unwrap();
 	assert_eq!(mac_command(&requests[5]).1["displayId"], 5);
-	assert_eq!(
-		outcome.steps[0].text().as_deref(),
-		Some("shows x from 50 to 1250 and y from -20 to 780 in a snapshot's coordinates")
-	);
 
-	let file = std::fs::File::open(outcome.steps[0].artifact.as_ref().unwrap()).unwrap();
-	let mut reader = png::Decoder::new(file).read_info().unwrap();
-	let mut pixels = vec![0; reader.output_buffer_size()];
-	reader.next_frame(&mut pixels).unwrap();
-	let is_shown = |x: u32, y: u32| pixels[((y * width + x) * 3) as usize] == 255;
-	// The window is from 100,100 to 500,400 and the menu from 60,0 to 100,24.
-	assert!(is_shown(25, 60) && is_shown(224, 209) && is_shown(5, 10));
-	assert!(!is_shown(24, 60) && !is_shown(225, 209) && !is_shown(4, 10));
-	assert!(!is_shown(599, 399));
-
+	let read = |path: &std::path::Path| {
+		let file = std::fs::File::open(path).unwrap();
+		let mut reader = png::Decoder::new(file).read_info().unwrap();
+		let mut pixels = vec![0; reader.output_buffer_size()];
+		let size = reader.next_frame(&mut pixels).unwrap();
+		(pixels, size.width as usize)
+	};
+	let artifact = outcome.steps[0].artifact.as_ref().unwrap();
+	let (pixels, width) = read(artifact);
+	let (_, sharp) = read(&artifact.with_file_name("00-app-2x.png"));
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
+	(outcome.steps[0].text().unwrap(), pixels, [width, sharp])
+}
+
+#[test]
+fn a_picture_of_a_mac_shows_only_the_app() {
+	// The window is from 100,100 to 500,400.
+	let (said, pixels, widths) = picture_of_the_mac("");
+	assert_eq!(
+		said,
+		"starts at 100,100 and has one pixel for each point of a snapshot's coordinates. To click \
+		 on something in it, add 100 to its x and 100 to its y"
+	);
+	assert_eq!((widths, pixels.len()), ([400, 800], 400 * 300));
+	assert!(pixels.iter().all(|pixel| *pixel == 255));
+
+	// With a menu open, the menu bar is in the picture too: "File" is from 60,0
+	// to 100,24. What lies between is someone else's.
+	let (said, pixels, widths) = picture_of_the_mac(MAC_MENU);
+	assert!(said.contains("add 60 to its x and 0 to its y"), "{said}");
+	assert_eq!((widths, pixels.len()), ([440, 880], 440 * 400));
+	let is_shown = |x: usize, y: usize| pixels[y * 440 + x] == 255;
+	assert!(is_shown(0, 0) && is_shown(39, 23) && is_shown(40, 100) && is_shown(439, 399));
+	assert!(!is_shown(40, 23) && !is_shown(39, 100) && !is_shown(439, 99));
+}
+
+/// "Save As…" is where "Duplicate" is, and shows only with `option`. Which of
+/// the two is there tells the one that the mouse marks.
+#[test]
+fn an_item_that_shows_only_with_option_is_clicked_with_it() {
+	let both = MAC_MENU
+		.replace("Weekly", "Save As…")
+		.replace("Monthly", "Duplicate")
+		.replace(r#"y="147""#, r#"y="125""#);
+	let marked = both.replace(
+		r#""Duplicate" enabled="true" selected="false""#,
+		r#""Duplicate" enabled="true" selected="true""#,
+	);
+	let click = |name: &str| {
+		let (requests, said) = on_the_mac(
+			Step::Tap {
+				locator: Locator::Text(name.to_owned()),
+			},
+			vec![
+				mac_screen(200, &both),
+				mac_screen(200, &both),
+				reply(EXECUTE, Value::Null),
+				mac_screen(200, &both),
+				mac_screen(200, &marked),
+				reply(EXECUTE, Value::Null),
+				reply("DELETE /session/s ", Value::Null),
+			],
+		);
+		assert_eq!(said, Ok(format!("tapped menuitem {name:?} at 240,136")));
+		assert_eq!(
+			mac_command(&requests[5]),
+			("macos: hover", &json!({"x": 240, "y": 136}))
+		);
+		let (command, how) = mac_command(&requests[8]);
+		assert_eq!(command, "macos: click");
+		how.clone()
+	};
+
+	assert_eq!(click("Duplicate"), json!({"x": 240, "y": 136}));
+	assert_eq!(
+		click("Save As…"),
+		json!({"x": 240, "y": 136, "keyModifierFlags": 8})
+	);
 }
 
 #[test]

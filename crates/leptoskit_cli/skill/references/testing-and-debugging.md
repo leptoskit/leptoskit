@@ -26,12 +26,14 @@ lk test extension                   # Chrome for Testing (--browser firefox for 
 ## Linting & formatting (`lk lint`, `lk format`)
 
 ```bash
-lk lint --deny-warnings             # runs leptoskit's 7 rules + clippy side by side
+lk lint --deny-warnings             # runs leptoskit's 17 rules (7 UI + 6 opt-in auditability + 4 CMS) + clippy side by side
 lk lint --workspaces --deny-warnings # from a multi-app monorepo root
 lk format                           # rustfmt + layout formatting (--check in CI)
 ```
 
 ### Built-in lint rules (`[lint.rules]` in `leptoskit.toml`)
+
+UI & builder rules (default `"warn"` except `color_literal`, which defaults to `"allow"`):
 
 1. `component_attribute` — requires `#[component]` on PascalCase component functions returning views
 2. `markup_style` — enforces `[lint].markup = "builder"` (default), `"view"`, or `"any"`
@@ -40,6 +42,22 @@ lk format                           # rustfmt + layout formatting (--check in CI
 5. `children_last` — enforces setting builder props before `.child(...)` / `.children(...)`
 6. `image_label` — requires `.aria_label(...)` / `.accessibility_label(...)` or `.aria_hidden(true)` on `Image`
 7. `color_literal` — flags hand-written hex/RGB colors outside theme tokens (off by default)
+
+Anti-obfuscation & verification rules (default `"allow"`; enable all six at once with `[lint] auditability = "standard"` or `"strict"`, and always evaluated strictly by `lk verify audit`):
+
+8. `no_dynamic_eval` — catches `js_sys::eval`, `Function::new_*`, and `.eval(...)`
+9. `no_opaque_inline_js` — catches `#[wasm_bindgen(inline_js = ...)]` and `RawHtml::trusted` containing `<script>` or `javascript:`
+10. `no_unpinned_external_assets` — catches external `<script>` or `.js`/`.wasm` URLs without `integrity=`
+11. `no_raw_env_secret` — catches direct `std::env::var` reads of secret-looking env vars outside `[verify.capabilities.secrets]`
+12. `no_response_cloaking` — catches branching on `User-Agent`/forwarded IP/client-hint headers with bot/verifier identifiers
+13. `no_opaque_build_script` — catches `build.rs` invoking network clients or opaque shells (`curl`, `wget`, `sh`, `bash`, `python`, `node`)
+
+CMS content-safety rules (default `"warn"`; `[cms]` with `strict_keys = true` automatically elevates `cms_no_raw_key` to `"deny"`):
+
+14. `cms_no_raw_key` — forbids raw string literals in `cms::Slot`, `cms::ImageSlot`, `cms::Region`, and `cms::Zone`; require a `#[derive(cms::Slots)]` enum variant
+15. `cms_unused_slot` — cross-file check flagging declared `#[derive(cms::Slots)]` variants never referenced anywhere in source
+16. `cms_deprecated_slot` — flags references to `#[derive(cms::Slots)]` variants marked `#[cms(deprecated = "...")]` or `#[deprecated]`
+17. `cms_missing_fallback` — requires `.fallback(...)`, `.empty_if_unpublished()`, or variant `#[cms(fallback = "...")]` on CMS slot/image/region/zone/document views
 
 `lk lint` skips Clippy on host crates not listed in `[app].platforms`, so `--web-only` or non-Linux hosts pass cleanly without unrelated SDKs.
 

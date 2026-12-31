@@ -266,6 +266,15 @@ pub async fn run(arguments: Run, mut shutdown: watch::Receiver<bool>) -> Result<
 			eprintln!("leptoskit-cloud-notifications: tenant {tenant} can't be served: {reason}");
 		}
 
+		for (tenant, problems) in &round.problems {
+			for problem in problems {
+				eprintln!(
+					"leptoskit-cloud-notifications: tenant {tenant} is served without {}: {}",
+					problem.provider, problem.reason
+				);
+			}
+		}
+
 		if !round.opened.is_empty() || !round.removed.is_empty() {
 			eprintln!(
 				"leptoskit-cloud-notifications: opened {}, removed {}, serving {}",
