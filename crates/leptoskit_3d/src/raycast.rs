@@ -29,8 +29,14 @@ pub(crate) fn ray_box(origin: Vec3, inverse: Vec3, bounds: &Aabb, max: f32) -> O
 	(near <= far).then_some(near)
 }
 
-/// Tests both faces. Each edge uses only its two ends, so that reversing
-/// a shared edge gives exactly the opposite sign even after rounding.
+/// Plücker test for one edge. Both the edge and twice its midpoint relative
+/// to the ray use only its two ends. Adjacent triangles therefore get opposite
+/// signs for a shared edge even after rounding. A ray on the edge hits both.
+fn outside_edge(facing: Vec3, twice_midpoint: Vec3, edge: Vec3) -> bool {
+	twice_midpoint.cross(edge).dot(facing) < 0.0
+}
+
+/// Returns the ray parameter where the ray hits either face of the triangle.
 pub(crate) fn ray_triangle(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
 	let ab = b - a;
 	let ac = c - a;
@@ -41,23 +47,23 @@ pub(crate) fn ray_triangle(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) 
 		return None;
 	}
 
-	// Plücker edge tests, using twice the midpoint relative to the ray.
-	let facing = direction * determinant.signum();
-	let outside = |middle: Vec3, edge: Vec3| middle.cross(edge).dot(facing) < 0.0;
+	let facing_sign = determinant.signum();
+	let facing = direction * facing_sign;
 	let to_a = a - origin;
 	let to_b = b - origin;
 
-	if outside(to_a + to_b, ab) {
+	if outside_edge(facing, to_a + to_b, ab) {
 		return None;
 	}
 
 	let to_c = c - origin;
-	if outside(to_b + to_c, c - b) || outside(to_c + to_a, -ac) {
+
+	if outside_edge(facing, to_b + to_c, c - b) || outside_edge(facing, to_c + to_a, -ac) {
 		return None;
 	}
 
-	let t = to_a.dot(normal) / determinant;
-	(t >= 0.0).then_some(t)
+	let plane_distance = to_a.dot(normal) / determinant;
+	(plane_distance >= 0.0).then_some(plane_distance)
 }
 
 /// Poses one vertex of a primitive: morph targets, then skin or the part's
@@ -383,17 +389,21 @@ mod tests {
 	#[test]
 	fn a_ray_cannot_slip_between_the_triangles_of_a_face() {
 		// A ray at the middle of a rotated box, in the box's own frame.
-		let origin = Vec3::new(0.0, -31.0, 0.0);
-		let direction = Vec3::new(0.00003, 99.99998, -0.00001);
-		let a = Vec3::new(-50.0, -30.0, -10.0);
-		let b = Vec3::new(50.0, -30.0, -10.0);
-		let c = Vec3::new(50.0, -30.0, 10.0);
-		let d = Vec3::new(-50.0, -30.0, 10.0);
+		const HALF: Vec3 = Vec3::new(50.0, 30.0, 10.0);
+		const DIRECTION: Vec3 = Vec3::new(0.00003, 99.99998, -0.00001);
+		let center = Vec3::NEG_Y * HALF.y;
+		let origin = center - Vec3::Y;
+		let right = Vec3::X * HALF.x;
+		let front = Vec3::Z * HALF.z;
+		let a = center - right - front;
+		let b = center + right - front;
+		let c = center + right + front;
+		let d = center - right + front;
 
 		for face in [[[a, b, c], [a, c, d]], [[c, b, a], [d, c, a]]] {
 			assert!(
 				face.into_iter()
-					.any(|triangle| ray_triangle(origin, direction, triangle).is_some())
+					.any(|triangle| ray_triangle(origin, DIRECTION, triangle).is_some())
 			);
 		}
 	}
