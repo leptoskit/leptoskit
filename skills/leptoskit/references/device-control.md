@@ -4,7 +4,9 @@ Use this for any task on a device's screen: changing a setting, filling in a for
 
 <!-- {=deviceSnapshotLoop} -->
 
-LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows, whatever app is on them. Read the screen, act on what it lists, and read it again:
+LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows. For local Android, `lk device boot` prefers apksim on Apple Silicon Macs and x86-64 Linux with Google’s Android CLI. It runs one APK on API 37. Use `lk device boot --android-runtime emulator` for Play services, camera access, recording or other API levels.
+
+Read the screen, act on what it lists, and read it again.
 
 1. Take a `snapshot`: the screen as text, with a ref such as `@e3` for everything that takes input. It is cheaper than a `screenshot` and leaves nothing to guess.
 2. Act on a ref or on visible text (`tap`, `enter_text`, `scroll_to`, `press_key`, `back`). Refs stay valid for later commands, and an element that moved or is under the keyboard is found again.
@@ -17,6 +19,7 @@ LeptosKit controls simulators, emulators, connected phones, browsers, and deskto
 
 ```bash
 lk device list                                    # ids of everything attached, booted or not
+lk device boot                                    # local Android, apksim when supported
 lk device boot <id>                               # start a simulator or AVD
 lk device snapshot --device <id>                  # the screen as text, with refs
 lk device apps --device <id>                      # what is installed

@@ -43,6 +43,7 @@ fn options(directory: &Scratch, fixture: &str) -> RunArgs {
 		platform: TestPlatform::Host,
 		device: None,
 		avd: None,
+		android_runtime: None,
 		timeout: 10,
 		artifacts: directory.0.clone(),
 		args: ["--ignored", "--exact", fixture, "--nocapture"]
@@ -374,4 +375,54 @@ printf 'fixture browser output\n'
 
 		assert_eq!(report["steps"][0]["name"], "browser");
 	}
+}
+
+#[cfg(any(
+	all(target_os = "linux", target_arch = "x86_64"),
+	all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn android_test_apk_owns_its_instance_and_reports_crashes() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path();
+	fake_tool(
+		&root.join("android"),
+		r#"
+[ "$ANDROID_CLI_APKSIM $1 $2 $3" = "1 --no-metrics apksim --" ]
+[ "$5 $6 $8" = "--headless --instance --timeout" ]
+echo "$7" >> runs
+exit "$RESULT"
+"#,
+	);
+	std::fs::write(root.join("smoke.apk"), "fixture").unwrap();
+	let run = |code: &str| {
+		std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+			.current_dir(root)
+			.env(
+				"PATH",
+				std::env::join_paths(
+					std::iter::once(root.to_owned())
+						.chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+				)
+				.unwrap(),
+			)
+			.env("RESULT", code)
+			.env_remove("LEPTOSKIT_ANDROID_RUNTIME")
+			.args([
+				"test",
+				"run",
+				"--platform",
+				"android",
+				"--binary",
+				"smoke.apk",
+			])
+			.output()
+			.unwrap()
+	};
+	let ok = run("0");
+	assert!(ok.status.success(), "{ok:?}");
+	assert!(!run("1").status.success());
+	let runs = std::fs::read_to_string(root.join("runs")).unwrap();
+	assert_eq!(runs.lines().count(), 2);
+	assert_ne!(runs.lines().next(), runs.lines().nth(1));
 }

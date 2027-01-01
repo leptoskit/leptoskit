@@ -26,6 +26,23 @@ pub use reporter::Outline;
 pub use reporter::Reporter;
 pub use reporter::Source;
 
+// droidsim exports this Bionic function to linked code but not through dlsym.
+#[cfg(all(target_os = "android", debug_assertions))]
+#[allow(
+	unsafe_code,
+	reason = "Bionic exposes Android system properties through its C ABI"
+)]
+fn on_apksim() -> bool {
+	use std::ffi::c_char;
+	unsafe extern "C" {
+		fn __system_property_get(name: *const c_char, value: *mut c_char) -> i32;
+	}
+	let mut value = [0; 92];
+	// SAFETY: The name is NUL-terminated and PROP_VALUE_MAX is 92 bytes.
+	let len = unsafe { __system_property_get(c"ro.droidsim".as_ptr(), value.as_mut_ptr()) };
+	len == 1 && value[0] == b'1' as c_char
+}
+
 /// How long a request other than the command long-poll may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -68,11 +85,22 @@ impl HostAgent {
 	///
 	/// When the hub is unreachable or refuses the session.
 	pub fn connect(hub: &str, hello: &Hello) -> anyhow::Result<Self> {
-		let agent: ureq::Agent = ureq::Agent::config_builder()
-			.http_status_as_error(false)
-			.timeout_global(Some(REQUEST_TIMEOUT))
-			.build()
-			.into();
+		// A global deadline also makes ureq call connect_timeout. On macOS
+		// droidsim that fails with ENXIO even for the loopback hub.
+		let mut builder = ureq::Agent::config_builder().http_status_as_error(false);
+		#[cfg(all(target_os = "android", debug_assertions))]
+		let blocking = on_apksim();
+		#[cfg(not(all(target_os = "android", debug_assertions)))]
+		let blocking = false;
+		if blocking {
+			builder = builder
+				.timeout_recv_response(Some(REQUEST_TIMEOUT))
+				.timeout_recv_body(Some(REQUEST_TIMEOUT))
+				.timeout_send_body(Some(REQUEST_TIMEOUT));
+		} else {
+			builder = builder.timeout_global(Some(REQUEST_TIMEOUT));
+		}
+		let agent: ureq::Agent = builder.build().into();
 		let session = post_json(&agent, &format!("{hub}/agent/sessions"), hello)?;
 		Ok(Self {
 			hub: hub.to_owned(),
@@ -131,7 +159,8 @@ impl HostAgent {
 			.agent
 			.get(&url)
 			.config()
-			.timeout_global(Some(POLL_TIMEOUT))
+			.timeout_global(self.agent.config().timeouts().global.map(|_| POLL_TIMEOUT))
+			.timeout_recv_response(Some(POLL_TIMEOUT))
 			.build()
 			.call()?;
 		let status = response.status();

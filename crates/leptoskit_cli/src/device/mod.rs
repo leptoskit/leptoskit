@@ -453,10 +453,13 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		target: TargetArgs,
 	},
-	/// Boots a simulator or AVD and waits for it to finish.
+	/// Boots Android, a named AVD, or an iOS simulator.
 	Boot {
-		/// The simulator UDID or AVD name, as `device list` prints it.
-		id: String,
+		/// Omit for local Android, or name a simulator UDID or AVD from `device list`.
+		id: Option<String>,
+		/// Select apksim or the Android Emulator for a local Android launch.
+		#[arg(long, value_name = "apksim|emulator")]
+		android_runtime: Option<leptoskit_testing::control::apksim::Runtime>,
 		/// Show the window on the host that starts the simulator or emulator.
 		#[arg(long)]
 		headful: bool,
@@ -1322,7 +1325,8 @@ fn target_args(command: &DeviceCommand) -> Option<&TargetArgs> {
 
 fn command_device(command: &DeviceCommand) -> Option<&str> {
 	match command {
-		DeviceCommand::Boot { id, .. } | DeviceCommand::Shutdown { id, .. } => Some(id),
+		DeviceCommand::Boot { id, .. } => id.as_deref(),
+		DeviceCommand::Shutdown { id, .. } => Some(id),
 		DeviceCommand::OpenUrl { device, .. } => device.as_deref(),
 		other => target_args(other).and_then(|target| target.device.as_deref()),
 	}
@@ -1349,7 +1353,8 @@ fn command_remote_filter(command: &DeviceCommand) -> Option<&str> {
 /// Whether building `command`'s document needs the device listing.
 fn needs_inventory(command: &DeviceCommand) -> bool {
 	match command {
-		DeviceCommand::Boot { .. } | DeviceCommand::Shutdown { .. } => true,
+		DeviceCommand::Boot { id, .. } => id.is_some(),
+		DeviceCommand::Shutdown { .. } => true,
 		DeviceCommand::OpenUrl {
 			kind,
 			device,
@@ -1374,7 +1379,15 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			remote,
 			local,
 			headful,
-		} => boot_document(id, local, remote.as_deref(), inventory, headful),
+			android_runtime,
+		} => boot_document(
+			id,
+			local,
+			remote.as_deref(),
+			inventory,
+			headful,
+			android_runtime,
+		),
 		DeviceCommand::Shutdown { id, remote, local } => {
 			shutdown_document(id, local, remote.as_deref(), inventory)
 		}
@@ -1747,15 +1760,40 @@ fn action_document(
 }
 
 fn boot_document(
-	id: String,
+	id: Option<String>,
 	local_only: bool,
 	remote_filter: Option<&str>,
 	inventory: &inventory::Inventory,
 	headful: bool,
+	android_runtime: Option<leptoskit_testing::control::apksim::Runtime>,
 ) -> Result<Document> {
+	let Some(id) = id else {
+		use leptoskit_testing::control::apksim;
+		let need = if remote_filter.is_some() {
+			Some(apksim::Requirement::Remote)
+		} else {
+			crate::testing::android_requirement()?
+		};
+		let runtime = apksim::select(android_runtime, need)?;
+		return Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: Target {
+				headless: !headful,
+				..device_only_target(TargetKind::Android, None, remote_filter.map(str::to_owned))
+			},
+			steps: vec![Step::StartEmulator {
+				avd: String::new(),
+				port: None,
+				android_runtime: Some(runtime),
+			}],
+		});
+	};
 	let (entry, kind) = resolve_bootable(&id, local_only, remote_filter, inventory)?;
 
-	if entry.kind == inventory::DeviceKind::AndroidEmulator {
+	if matches!(
+		entry.kind,
+		inventory::DeviceKind::AndroidEmulator | inventory::DeviceKind::AndroidApksim
+	) {
 		bail!("{id:?} is an emulator that is already running; nothing to boot");
 	}
 
@@ -1767,6 +1805,7 @@ fn boot_document(
 		(
 			Step::StartEmulator {
 				avd: id,
+				android_runtime,
 				port: None,
 			},
 			None,
@@ -2041,9 +2080,9 @@ fn resolve_bootable<'a>(
 
 	let kind = match entry.kind {
 		inventory::DeviceKind::IosSimulator => TargetKind::IosSimulator,
-		inventory::DeviceKind::AndroidAvd | inventory::DeviceKind::AndroidEmulator => {
-			TargetKind::Android
-		}
+		inventory::DeviceKind::AndroidAvd
+		| inventory::DeviceKind::AndroidEmulator
+		| inventory::DeviceKind::AndroidApksim => TargetKind::Android,
 		_ => bail!("{id:?} is not bootable here"),
 	};
 
@@ -2135,7 +2174,25 @@ pub fn complete_document(
 	}
 
 	document.insert("target".to_owned(), target.into());
-	Ok(Document::from_json(document.into())?)
+	project_runtime(Document::from_json(document.into())?)
+}
+
+/// Apply the project's Android requirements to boots in CLI and MCP journeys.
+pub(crate) fn project_runtime(mut document: Document) -> Result<Document> {
+	use leptoskit_testing::control::apksim;
+	for step in &mut document.steps {
+		if let Step::StartEmulator {
+			avd,
+			android_runtime,
+			..
+		} = step && avd.is_empty()
+			&& document.target.remote.is_none()
+			&& let Some(need) = crate::testing::android_requirement()?
+		{
+			*android_runtime = Some(apksim::select(*android_runtime, Some(need))?);
+		}
+	}
+	Ok(document)
 }
 
 /// Parses one whole document, naming its source in errors.
@@ -2220,7 +2277,8 @@ mod tests {
 		bare.device = Some("278DD3BE".to_owned());
 		assert!(bare.needs_inventory());
 		assert!(needs_inventory(&DeviceCommand::Boot {
-			id: "278DD3BE".to_owned(),
+			id: Some("278DD3BE".to_owned()),
+			android_runtime: None,
 			headful: false,
 			remote: None,
 			local: false,

@@ -104,6 +104,23 @@ mod client {
 	use crate::hash_bytes;
 	use crate::installed::MAX_BUNDLE_BYTES;
 
+	// droidsim exports this Bionic function to linked code but not through dlsym.
+	#[cfg(all(target_os = "android", debug_assertions))]
+	#[allow(
+		unsafe_code,
+		reason = "Bionic exposes Android system properties through its C ABI"
+	)]
+	fn on_apksim() -> bool {
+		use std::ffi::c_char;
+		unsafe extern "C" {
+			fn __system_property_get(name: *const c_char, value: *mut c_char) -> i32;
+		}
+		let mut value = [0; 92];
+		// SAFETY: The name is NUL-terminated and PROP_VALUE_MAX is 92 bytes.
+		let len = unsafe { __system_property_get(c"ro.droidsim".as_ptr(), value.as_mut_ptr()) };
+		len == 1 && value[0] == b'1' as c_char
+	}
+
 	/// Time beyond [`WAIT`] for the server's answer to arrive.
 	const RESPONSE_MARGIN: Duration = Duration::from_secs(10);
 
@@ -183,10 +200,15 @@ mod client {
 				)));
 			}
 
+			// droidsim on macOS cannot poll a nonblocking connect (ENXIO).
+			// Only its debug guest uses a blocking loopback connection.
+			let connect_timeout = Some(Duration::from_secs(5));
+			#[cfg(all(target_os = "android", debug_assertions))]
+			let connect_timeout = if on_apksim() { None } else { connect_timeout };
 			let config = ureq::Agent::config_builder()
 				.max_redirects(0)
 				.http_status_as_error(false)
-				.timeout_connect(Some(Duration::from_secs(5)))
+				.timeout_connect(connect_timeout)
 				.timeout_recv_response(Some(WAIT + RESPONSE_MARGIN))
 				.build();
 

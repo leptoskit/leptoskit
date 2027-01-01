@@ -44,6 +44,9 @@ Options:
       --headful
           Show windows for iOS simulators and Android emulators started by dev
 
+      --android-runtime <apksim|emulator>
+          Select apksim or the Android Emulator for a local Android launch
+
       --no-devtools
           Don't start the `DevTools` hub
 

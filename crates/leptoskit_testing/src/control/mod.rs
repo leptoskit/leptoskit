@@ -14,6 +14,7 @@
 
 mod adjust;
 mod android;
+pub mod apksim;
 mod appium;
 mod apple;
 mod apps;
@@ -564,13 +565,15 @@ pub enum Step {
 	Boot,
 	/// Shut the target simulator or emulator down.
 	Shutdown,
-	/// Start the emulator named here, detached, and wait for it to boot; the
-	/// document's device then targets its `emulator-PORT` serial.
+	/// Start Android in the background. Following steps use the new serial.
 	StartEmulator {
-		/// The AVD name, as `emulator -list-avds` prints it.
+		/// Omit to choose the local Android runtime automatically.
+		#[serde(default, skip_serializing_if = "String::is_empty")]
 		avd: String,
-		/// The console port; `5554` when unset. Only even ports 5554–5682
-		/// work.
+		/// Overrides `LEPTOSKIT_ANDROID_RUNTIME`.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		android_runtime: Option<apksim::Runtime>,
+		/// Even console port from 5554 to 5682. Omit for the first free port.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		port: Option<u16>,
 	},
@@ -985,14 +988,15 @@ impl Document {
 				));
 			}
 
-			// Every step but StartEmulator and Wait reaches the device itself:
-			// driver steps through `appium:udid`, device steps through the tools.
-			// StartEmulator picks its own serial, so a boot-only document
-			// needs none.
+			// An Android boot supplies the serial to subsequent steps.
 			let needs_device = self
 				.steps
 				.iter()
-				.any(|step| !matches!(step, Step::StartEmulator { .. } | Step::Wait { .. }));
+				.find(|step| !matches!(step, Step::Wait { .. }))
+				.is_some_and(|step| {
+					target.kind != TargetKind::Android
+						|| !matches!(step, Step::StartEmulator { .. })
+				});
 
 			if target.kind.is_mobile() && needs_device {
 				let empty = target
@@ -1287,6 +1291,7 @@ pub fn run_with_remotes(document: &Document, remotes: &[remote::Remote]) -> Outc
 	}
 
 	let artifacts = context.artifacts.clone();
+	outcome.target.device.clone_from(&context.target.device);
 	outcome
 		.target
 		.application
@@ -1541,14 +1546,22 @@ impl ExecutionContext {
 				device::shutdown(&self.target, self.remote.as_ref(), self.tool_timeout())
 					.map(|()| StepValue::default())
 			}
-			Step::StartEmulator { avd, port } => device::start_emulator(
+			Step::StartEmulator {
+				avd,
+				port,
+				android_runtime,
+			} => device::start_emulator(
 				&self.target,
 				self.remote.as_ref(),
 				avd,
 				*port,
+				*android_runtime,
 				Duration::from_secs(self.target.startup_seconds),
 			)
-			.map(|()| StepValue::default()),
+			.map(|serial| {
+				self.target.device = Some(serial.clone());
+				StepValue::text(serial)
+			}),
 			Step::StartApp {
 				identifier,
 				arguments,
@@ -2506,6 +2519,18 @@ mod tests {
 				.to_string()
 				.contains("require a device id")
 		);
+		document.steps.push(Step::StartEmulator {
+			avd: String::new(),
+			android_runtime: None,
+			port: None,
+		});
+		assert!(document.validate().is_err());
+		document.steps.reverse();
+		document.steps.insert(0, Step::Wait { milliseconds: 1 });
+		document.validate().unwrap();
+		document.target.kind = TargetKind::IosDevice;
+		assert!(document.validate().is_err());
+		document.target.kind = TargetKind::Android;
 		document.target.device = Some("emulator-5554".to_owned());
 		document.validate().unwrap();
 	}

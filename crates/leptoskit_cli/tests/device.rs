@@ -632,7 +632,8 @@ fn mobile_windows_are_opt_in_for_dev_and_device_boot() {
 #[test]
 fn boot_reports_unknown_devices() {
 	let error = document(DeviceCommand::Boot {
-		id: "leptoskit-no-such-device".to_owned(),
+		id: Some("leptoskit-no-such-device".to_owned()),
+		android_runtime: None,
 		headful: false,
 		remote: None,
 		local: true,
@@ -840,7 +841,8 @@ fn commands_resolve_against_a_given_inventory() {
 	// Boot and shutdown build their documents from the same inventory.
 	let boot = document_with(
 		DeviceCommand::Boot {
-			id: "KNOWN".to_owned(),
+			id: Some("KNOWN".to_owned()),
+			android_runtime: None,
 			headful: false,
 			remote: None,
 			local: false,
@@ -852,7 +854,8 @@ fn commands_resolve_against_a_given_inventory() {
 	assert!(boot.target.headless);
 	let avd_boot = document_with(
 		DeviceCommand::Boot {
-			id: "KNOWN".to_owned(),
+			id: Some("KNOWN".to_owned()),
+			android_runtime: None,
 			headful: true,
 			remote: None,
 			local: false,
@@ -879,7 +882,8 @@ fn commands_resolve_against_a_given_inventory() {
 	// An already-running emulator refuses to boot; its shutdown still builds.
 	let error = document_with(
 		DeviceCommand::Boot {
-			id: "KNOWN".to_owned(),
+			id: Some("KNOWN".to_owned()),
+			android_runtime: None,
 			headful: true,
 			remote: None,
 			local: false,
@@ -1714,4 +1718,148 @@ fn recording_rejects_invalid_requests_before_starting_adb() {
 		assert!(!output.status.success(), "{args:?} {output:?}");
 		assert!(!dir.path().join("calls").exists(), "{args:?}");
 	}
+}
+
+#[cfg(all(
+	unix,
+	any(
+		all(target_os = "macos", target_arch = "aarch64"),
+		all(target_os = "linux", target_arch = "x86_64")
+	)
+))]
+#[test]
+fn apksim_boot_control_and_shutdown_share_one_instance() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path();
+	with_fake(
+		root,
+		"adb",
+		r#"
+case "$*" in
+  'devices -l')
+    echo 'List of devices attached'
+    echo 'emulator-5554 device model:Pixel device:emu transport_id:1'
+    if [ -f endpoint ]; then
+      read -r serial name < endpoint
+      echo "$serial device model:droidsim device:droidsim transport_id:2"
+    fi ;;
+  *'shell getprop ro.droidsim.instance') cut -d' ' -f2 endpoint ;;
+  *) echo "unexpected adb call: $*" >&2; exit 1 ;;
+esac"#,
+	);
+	let path = with_fake(
+		root,
+		"android",
+		r#"
+[ "$ANDROID_CLI_APKSIM $1 $2 $3" = "1 --no-metrics apksim --" ] || exit 2
+shift 3
+echo "$*" >> calls
+case "$1" in
+ adbd)
+   [ "$2 $4 $6" = "--port --instance --headless" ] || exit 3
+   # Keep the shell alive until the owner terminates its process group.
+   trap 'rm -f endpoint; exit 0' TERM
+   echo "emulator-$(( $3 - 1 )) $5" > endpoint
+   exec 3<>gate
+   read -r hold <&3 ;;
+ ctl)
+   case "$3" in
+     display) echo '{"width":1080,"height":2400}' ;;
+     dump-views) cat views.json ;;
+     night) exit 0 ;;
+     *) exit 4 ;;
+   esac ;;
+ input|rotate) exit 0 ;;
+ *) exit 5 ;;
+esac"#,
+	);
+	std::fs::write(
+		root.join("views.json"),
+		include_str!("../../leptoskit_testing/src/control/apksim-views.json"),
+	)
+	.unwrap();
+	assert!(
+		std::process::Command::new("mkfifo")
+			.arg(root.join("gate"))
+			.status()
+			.unwrap()
+			.success()
+	);
+	let device = |args: &[&str]| {
+		std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+			.current_dir(root)
+			.env("HOME", root)
+			.env("XDG_CONFIG_HOME", root.join("xdg"))
+			.env("PATH", &path)
+			.env_remove("ANDROID_HOME")
+			.env_remove("ANDROID_SDK_ROOT")
+			.env("LEPTOSKIT_ANDROID_RUNTIME", "emulator")
+			.arg("device")
+			.args(args)
+			.arg("--local")
+			.output()
+			.unwrap()
+	};
+	let boot = device(&["boot", "--android-runtime", "apksim"]);
+	assert!(boot.status.success(), "{boot:?}");
+	let endpoint = std::fs::read_to_string(root.join("endpoint")).unwrap();
+	let (serial, instance) = endpoint.trim().split_once(' ').unwrap();
+	assert_ne!(serial, "emulator-5554");
+	let tap = device(&["tap", "Tap & count", "--device", serial]);
+	let video = device(&["record", "video.mp4", "--device", serial]);
+	std::fs::write(
+		root.join("gestures.json"),
+		r#"[
+        {"action":"inject_long_press","x":23,"y":64,"duration_ms":650},
+        {"action":"inject_pan","start":{"x":50,"y":90},"end":{"x":10,"y":21},"duration_ms":400},
+        {"action":"device_swipe","start":{"x":10,"y":52},"end":{"x":20,"y":81},"duration_ms":300},
+        {"action":"inject_pinch","x":350,"y":220,"start_span":140,"end_span":280,"duration_ms":300},
+        {"action":"device_key","key":"KEYCODE_ENTER"},
+        {"action":"type_text","text":"Hello 世界"},
+        {"action":"set_appearance","mode":"dark"},
+        {"action":"rotate","orientation":"landscape"}
+    ]"#,
+	)
+	.unwrap();
+	let gestures = device(&["run", "gestures.json", "--device", serial]);
+	// A serial can be reused while a PID file survives.
+	std::fs::write(root.join("endpoint"), format!("{serial} lk-reused\n")).unwrap();
+	let stale = device(&["shutdown", serial]);
+	std::fs::write(root.join("endpoint"), &endpoint).unwrap();
+	let stopped = device(&["shutdown", serial]);
+	assert!(stopped.status.success(), "{stopped:?}");
+	assert!(!stale.status.success(), "{stale:?}");
+	assert!(!root.join("endpoint").exists());
+	assert!(tap.status.success(), "{tap:?}");
+	assert!(gestures.status.success(), "{gestures:?}");
+	let calls = std::fs::read_to_string(root.join("calls")).unwrap();
+	for action in [
+		"tap 540 63",
+		"swipe 23 64 23 64 650",
+		"swipe 50 90 10 21 400",
+		"swipe 10 52 20 81 300",
+		"pinch 350 220 70 140 300",
+		"key ENTER",
+		"text Hello 世界",
+	] {
+		assert!(
+			calls.contains(&format!("input {instance} {action}")),
+			"missing {action} in {calls}"
+		);
+	}
+	assert!(
+		calls.contains(&format!("ctl {instance} night yes")),
+		"{calls}"
+	);
+	assert!(calls.contains(&format!("rotate {instance} 90")), "{calls}");
+	assert!(!video.status.success());
+	assert!(
+		format!(
+			"{}{}",
+			String::from_utf8_lossy(&video.stdout),
+			String::from_utf8_lossy(&video.stderr)
+		)
+		.contains("--android-runtime emulator"),
+		"{video:?}"
+	);
 }

@@ -298,8 +298,28 @@ fn ios_simulator_runtime() -> Result<String, String> {
 	}
 }
 
+fn android_runtime_info() -> String {
+	use leptoskit_testing::control::apksim;
+	let Some(path) = apksim::cli() else {
+		return "android CLI missing, install from https://developer.android.com/tools/agents/android-cli for apksim".into();
+	};
+	let status = if !apksim::SUPPORTED {
+		"apksim requires Apple Silicon macOS or x86_64 Linux"
+	} else if apksim::advertised() {
+		"apksim available (first launch downloads the pack)"
+	} else {
+		"apksim unavailable, check the CLI at https://developer.android.com/tools/agents/android-cli"
+	};
+	format!("{} — {status}", path.display())
+}
+
 fn android_checks() -> Vec<Check> {
 	vec![
+		Check {
+			name: "Android: CLI and apksim",
+			required: false,
+			outcome: Ok(android_runtime_info()),
+		},
 		Check {
 			name: "Android: Java",
 			required: true,

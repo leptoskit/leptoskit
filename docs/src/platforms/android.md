@@ -22,14 +22,28 @@ rustup target add aarch64-linux-android x86_64-linux-android \
 leptoskit dev --platform android
 ```
 
-`dev` builds the app, installs it on every attached phone and emulator, and opens it. With nothing attached, it boots your first emulator without a window, audio or boot animation and leaves it running for next time. Use `leptoskit dev --platform android --headful` to start it with a window. When you save, it rebuilds your interface and the running app swaps it in. It finds `adb` and the emulator through `ANDROID_HOME`. [Building and serving](../guide/04-building.md#leptoskit-dev) covers the rest.
+`dev` builds and installs your app on attached devices. Save a Rust file to replace the running interface. With no device attached, `dev` starts Android in the background and leaves it running for next time. Add `--headful` to open a window.
+
+### Choose an Android runtime
+
+For quick layout checks on Apple Silicon Macs or x86-64 Linux, put [Google’s Android CLI](https://developer.android.com/tools/agents/android-cli) on `PATH` alongside your Android SDK. Run `lk doctor` to check setup. LeptosKit uses the CLI’s experimental apksim by default. The first launch downloads the simulator pack. It runs one APK as a host process on Android 17 (API 37), using arm64 on Mac and x86-64 on Linux. It can reach your local development server directly.
+
+Use the Android Emulator for Google Play services, camera work, video recording, or another API level. Connect a phone to check real hardware. To switch, shut down the previous runtime first.
+
+```sh
+lk device list --local
+lk device shutdown emulator-5554 --local
+lk dev --platform android --android-runtime emulator
+```
+
+`--android-runtime apksim` and `--android-runtime emulator` override `LEPTOSKIT_ANDROID_RUNTIME` for `dev`, `device boot` and `test run`. Leave both unset for automatic selection. The emulator is the fallback on other hosts, without the CLI, for named AVDs, and for projects with `push = true` under `[native.android]`. Remote boots need SSH and an AVD. Wear OS and Quest use their own targets. An explicit apksim request fails when the launch needs an unsupported feature.
 
 ### Rendering without a window
 
 On an Apple Silicon Mac the Android emulator can switch to software rendering when it runs without a window. For a new local emulator, `dev`, `device boot` and `test run --avd` use the Mac's GPU and a 30 Hz refresh rate (`-gpu host -vsync-rate 30`). To check animation timing at the AVD's usual refresh rate while keeping the window closed, start it with the full profile.
 
 ```sh
-LEPTOSKIT_EMULATOR_PROFILE=full leptoskit dev --platform android
+LEPTOSKIT_EMULATOR_PROFILE=full leptoskit dev --platform android --android-runtime emulator
 ```
 
 The full profile, `--headful`, SSH launches and other operating systems all leave the renderer and refresh rate to the Android SDK. These options apply to one launch and leave your saved AVD settings alone. If the emulator is already running, use `leptoskit device list` and `leptoskit device shutdown <serial>` before starting it again.

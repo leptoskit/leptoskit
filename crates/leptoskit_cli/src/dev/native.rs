@@ -27,6 +27,7 @@ use leptoskit_devtools_protocol::APP_ENV;
 use leptoskit_devtools_protocol::APP_EXTRA;
 use leptoskit_devtools_protocol::HUB_ENV;
 use leptoskit_devtools_protocol::HUB_EXTRA;
+use leptoskit_testing::control::apksim;
 use serde::Deserialize;
 
 use super::guests::Guests;
@@ -68,6 +69,16 @@ pub fn select(
 	requested: &[Platform],
 	tools: &Tools,
 ) -> Result<Selection> {
+	if requested
+		.iter()
+		.any(|p| matches!(p, Platform::Quest | Platform::Wearos))
+		&& apksim::preference(tools.android_runtime)? == Some(apksim::Runtime::Apksim)
+	{
+		apksim::select(
+			tools.android_runtime,
+			Some(apksim::Requirement::Specialized),
+		)?;
+	}
 	select_with(config, requested, |platform| tools.support(platform))
 }
 
@@ -319,6 +330,8 @@ fn parse_adb_devices(output: &str) -> Vec<String> {
 pub struct Tools {
 	pub(crate) extension_browser: crate::extension::browser::ExtensionBrowser,
 	pub(crate) headful: bool,
+	pub(crate) android_runtime: Option<apksim::Runtime>,
+	pub(crate) play_services: bool,
 	xcrun: PathBuf,
 	adb: PathBuf,
 	emulator: PathBuf,
@@ -368,6 +381,8 @@ impl Tools {
 		Self {
 			extension_browser: crate::extension::browser::ExtensionBrowser::default(),
 			headful: false,
+			android_runtime: None,
+			play_services: false,
 			xcrun: PathBuf::from("xcrun"),
 			adb: android_tool("adb"),
 			emulator: android_tool("emulator"),
@@ -576,6 +591,28 @@ impl Tools {
 	/// that cannot be used is skipped with the reason.
 	fn android_devices(&self, wanted: &[String]) -> Result<Vec<Device>> {
 		let mut serials = self.adb_serials()?;
+		let preference = apksim::preference(self.android_runtime)?;
+		let need = self
+			.play_services
+			.then_some(apksim::Requirement::PlayServices);
+		if preference == Some(apksim::Runtime::Apksim) {
+			apksim::select(preference, need)?;
+		}
+		if preference.is_some() || self.play_services {
+			let mut matching = Vec::new();
+			for serial in serials {
+				if !wanted.is_empty() && !wanted.contains(&serial) {
+					continue;
+				}
+				let simulated = apksim::instance(None, &serial, ADB_TIMEOUT)?.is_some();
+				if simulated == (preference == Some(apksim::Runtime::Apksim)) {
+					matching.push(serial);
+				} else if !wanted.is_empty() {
+					anyhow::bail!("{serial} cannot satisfy the selected Android runtime");
+				}
+			}
+			serials = matching;
+		}
 
 		if !wanted.is_empty() {
 			serials.retain(|serial| wanted.contains(serial));
@@ -584,7 +621,16 @@ impl Tools {
 				return Ok(Vec::new());
 			}
 		} else if serials.is_empty() {
-			serials.push(self.start_emulator()?);
+			let runtime = apksim::select(preference, need)?;
+			serials.push(match runtime {
+				apksim::Runtime::Apksim => {
+					ui::tagged("android", format_args!("starting apksim"));
+					let serial = apksim::boot(None, !self.headful, EMULATOR_BOOT)?;
+					report_boot("android", &serial);
+					serial
+				}
+				apksim::Runtime::Emulator => self.start_emulator()?,
+			});
 		}
 
 		let devices: Vec<Device> = serials
@@ -702,10 +748,13 @@ impl Tools {
 		let deadline = Instant::now() + EMULATOR_BOOT;
 
 		loop {
-			let ready = self
-				.adb_serials()?
-				.into_iter()
-				.find(|serial| serial.starts_with("emulator-") && self.booted(serial));
+			let ready = self.adb_serials()?.into_iter().find(|serial| {
+				serial.starts_with("emulator-")
+					&& self.booted(serial)
+					&& self
+						.adb_shell(serial, "getprop ro.droidsim")
+						.is_ok_and(|value| value != "1")
+			});
 
 			if let Some(serial) = ready {
 				report_boot("android", &serial);
@@ -785,10 +834,14 @@ impl Tools {
 				// The app reaches the server, and the DevTools hub, at its own
 				// loopback address.
 				let devtools = self.devtools.as_ref();
-
-				for forward in std::iter::once(port).chain(devtools.map(|devtools| devtools.port)) {
-					let forward = format!("tcp:{forward}");
-					self.adb_run(serial, &["reverse", &forward, &forward], ADB_TIMEOUT)?;
+				let instance = apksim::instance(None, serial, ADB_TIMEOUT)?;
+				if instance.is_none() {
+					for forward in
+						std::iter::once(port).chain(devtools.map(|devtools| devtools.port))
+					{
+						let forward = format!("tcp:{forward}");
+						self.adb_run(serial, &["reverse", &forward, &forward], ADB_TIMEOUT)?;
+					}
 				}
 
 				let extras = devtools.map_or_else(String::new, |devtools| {
@@ -803,13 +856,17 @@ impl Tools {
 				)?;
 				let apk = apk.to_str().context("the APK path is not UTF-8")?;
 				self.adb_run(serial, &["install", "-r", apk], ADB_INSTALL_TIMEOUT)?;
-				let resolved = self.adb_shell(
-					serial,
-					&format!(
-						"cmd package resolve-activity --brief {}",
-						shell_quote(package)
-					),
-				)?;
+				let resolved = if instance.is_some() {
+					format!("{package}/.MainActivity")
+				} else {
+					self.adb_shell(
+						serial,
+						&format!(
+							"cmd package resolve-activity --brief {}",
+							shell_quote(package)
+						),
+					)?
+				};
 				let activity = resolved
 					.lines()
 					.rev()
@@ -823,6 +880,20 @@ impl Tools {
 						shell_quote(&url)
 					),
 				)?;
+				if let Some(instance) = instance {
+					apksim::wait_for_focus(
+						if instance == "default" {
+							package
+						} else {
+							&instance
+						},
+						package,
+						ADB_TIMEOUT,
+					)?;
+					let mut logcat = self.adb(serial);
+					logcat.args(["logcat", "-v", "tag", "-T", "1"]);
+					return Ok(vec![spawn_logged(logcat, platform)?]);
+				}
 				let pid = self.adb_shell(serial, &format!("pidof {}", shell_quote(package)))?;
 				let mut logcat = self.adb(serial);
 				logcat.args(["logcat", "-v", "tag", "-T", "1", &format!("--pid={pid}")]);
@@ -934,6 +1005,11 @@ impl NativeDev {
 
 		for &platform in platforms {
 			if let Err(error) = native.launch_platform(config, platform, wanted, port) {
+				if platform == Platform::Android
+					&& apksim::preference(native.tools.android_runtime)?.is_some()
+				{
+					return Err(error);
+				}
 				ui::tagged_error(platform, format_args!("could not start: {error:#}"));
 			}
 		}
@@ -1038,6 +1114,12 @@ impl NativeDev {
 					ui::tagged(platform, format_args!("running on {}", device.label()));
 				}
 				Err(error) => {
+					if platform == Platform::Android
+						&& apksim::preference(self.tools.android_runtime)?
+							== Some(apksim::Runtime::Apksim)
+					{
+						return Err(error);
+					}
 					ui::tagged_error(
 						platform,
 						format_args!("could not start on {}: {error:#}", device.label()),
@@ -1350,6 +1432,8 @@ mod tests {
 		Tools {
 			extension_browser: crate::extension::browser::ExtensionBrowser::default(),
 			headful: false,
+			android_runtime: None,
+			play_services: false,
 			xcrun: missing.clone(),
 			adb: missing.clone(),
 			emulator: missing.clone(),
@@ -1711,6 +1795,7 @@ esac"#,
 		let running = dir.path().join("running");
 		let mut tools = tools(dir.path());
 		tools.headful = headful;
+		tools.android_runtime = Some(apksim::Runtime::Emulator);
 		tools.emulator = fake(
 			dir.path(),
 			"emulator",
@@ -2069,6 +2154,86 @@ esac"#,
 				"-s R58M shell pidof 'com.example.counter'".to_owned(),
 				"-s R58M logcat -v tag -T 1 --pid=4242".to_owned(),
 			]
+		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn apksim_launch_uses_host_loopback_and_instance_focus() {
+		// Isolate PATH and SDK changes from other unit tests.
+		let root = std::env::var_os("LK_APKSIM_LAUNCH_FIXTURE");
+		let Some(root) = root else {
+			let temp = tempfile::tempdir().unwrap();
+			let path = std::env::join_paths(
+				std::iter::once(temp.path().to_owned())
+					.chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+			)
+			.unwrap();
+			let output = Command::new(std::env::current_exe().unwrap())
+				.env("PATH", path)
+				.env("LK_APKSIM_LAUNCH_FIXTURE", temp.path())
+				.env_remove("ANDROID_HOME")
+				.env_remove("ANDROID_SDK_ROOT")
+				.args([
+					"--exact",
+					"dev::native::tests::apksim_launch_uses_host_loopback_and_instance_focus",
+					"--nocapture",
+				])
+				.output()
+				.unwrap();
+			assert!(output.status.success(), "{output:?}");
+			let adb = calls(temp.path(), "adb").join("\n");
+			assert!(
+				adb.contains("install -r") && adb.contains("logcat -v tag -T 1"),
+				"{adb}"
+			);
+			assert!(
+				adb.contains("am start -W -S -n 'com.example.counter/.MainActivity'")
+					&& adb.contains("http://127.0.0.1:4321/")
+					&& adb.contains("http://127.0.0.1:7340"),
+				"{adb}"
+			);
+			for forbidden in ["reverse", "pidof", "resolve-activity", "--pid"] {
+				assert!(!adb.contains(forbidden), "{adb}");
+			}
+			assert_eq!(
+				calls(temp.path(), "android"),
+				["--no-metrics apksim -- dumpsys --instance lk-test window"]
+			);
+			return;
+		};
+		let root = Path::new(&root);
+		let mut tools = tools(root);
+		let config = app_config();
+		tools.devtools = DevtoolsLaunch::new("http://127.0.0.1:7340", &config);
+		tools.adb = fake(
+			root,
+			"adb",
+			r#"case "$*" in
+    'devices -l') echo 'emulator-5554 device device:droidsim transport_id:1' ;;
+    *'getprop ro.droidsim.instance') echo lk-test ;;
+    *'getprop ro.product.cpu.abi') echo x86_64 ;;
+    *'getprop sys.boot_completed') echo 1 ;;
+    *'install -r '*|*'am start '*|*'logcat '*) exit 0 ;;
+    *) exit 1 ;;
+esac"#,
+		);
+		fake(
+			root,
+			"android",
+			r#"[ "$ANDROID_CLI_APKSIM" = 1 ] || exit 1
+echo 'mCurrentFocus=Window{1 com.example.counter/com.example.counter.MainActivity}'"#,
+		);
+		let device = tools.android_device("emulator-5554").unwrap();
+		assert_eq!(device.target(), Target::AndroidX86_64);
+		let apks =
+			crate::native::host_dir(root, device.target()).join("app/build/outputs/apk/debug");
+		std::fs::create_dir_all(&apks).unwrap();
+		std::fs::write(apks.join("app-debug.apk"), "test").unwrap();
+		finish(
+			tools
+				.launch(root, &config, &device, Platform::Android, 4321, "token")
+				.unwrap(),
 		);
 	}
 
