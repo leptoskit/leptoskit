@@ -58,14 +58,10 @@ pub(crate) async fn upgrade<H: Host>(
 		return StatusCode::FORBIDDEN.into_response();
 	}
 
-	let identity = match live.identifier().identify(&parts).await {
-		Ok(identity) => identity,
+	let (identity, permits) = match super::admit(&live, &parts).await {
+		Ok(admitted) => admitted,
 		Err(error) => return crate::server::failure(&error),
 	};
-
-	if let Some(error) = super::refuse_service(&identity) {
-		return crate::server::failure(&error);
-	}
 
 	let address = live.guards().address(&parts);
 
@@ -82,7 +78,10 @@ pub(crate) async fn upgrade<H: Host>(
 		.protocols([WIRE_SUBPROTOCOL, SUBPROTOCOL])
 		.max_message_size(2 * MAX_FRAME_BYTES)
 		.max_frame_size(2 * MAX_FRAME_BYTES)
-		.on_upgrade(move |socket| async move { run(live, socket, identity, address).await })
+		.on_upgrade(move |socket| async move {
+			let _permits = permits;
+			run(live, socket, identity, address).await;
+		})
 }
 
 /// Runs one socket's session on `live` until either side closes it.

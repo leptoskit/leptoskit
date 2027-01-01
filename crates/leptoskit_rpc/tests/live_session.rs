@@ -43,6 +43,9 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
+#[path = "live_session/capacity.rs"]
+mod capacity;
+
 /// A note everyone may read.
 #[table(name = "session_notes", live)]
 pub struct Note {
@@ -181,7 +184,10 @@ impl Drop for Server {
 
 async fn serve(db: Db, identify: impl rpc::server::Identify) -> Server {
 	let live = Live::new(db).identify(identify);
-	let app = live.clone().router::<()>();
+	serve_router(live.router(), live).await
+}
+
+async fn serve_router(app: axum::Router, live: Live) -> Server {
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let address = listener.local_addr().unwrap();
 	let task = tokio::spawn(async move {

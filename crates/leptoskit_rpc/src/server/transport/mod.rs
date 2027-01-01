@@ -18,6 +18,9 @@ use std::time::Duration;
 
 use axum::http::HeaderMap;
 use axum::http::header::ORIGIN;
+use axum::http::request::Parts;
+use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::Semaphore;
 use tokio::sync::mpsc;
 
 use super::Identify;
@@ -121,6 +124,11 @@ pub(crate) struct Opened {
 
 /// A server that owns live sessions, as its transports see it.
 pub(crate) trait Host: Clone + Send + Sync + 'static {
+	/// Each new session needs a permit from every configured limit.
+	fn connection_limits(&self) -> &[Arc<Semaphore>] {
+		&[]
+	}
+
 	/// How a request becomes a caller.
 	fn identifier(&self) -> &dyn Identify;
 
@@ -157,6 +165,31 @@ pub(crate) trait Host: Clone + Send + Sync + 'static {
 				.is_ok_and(|origin| origin.trim_end_matches('/') == allowed),
 		}
 	}
+}
+
+/// Reserve capacity before looking up the caller. The transport owns the
+/// permits because an auth frame can replace the identity mid-session.
+async fn admit(
+	live: &impl Host,
+	parts: &Parts,
+) -> Result<(Identity, Vec<OwnedSemaphorePermit>), crate::Error> {
+	let limits = live.connection_limits();
+	let mut permits = Vec::with_capacity(limits.len());
+
+	for slots in limits {
+		let Ok(permit) = Arc::clone(slots).try_acquire_owned() else {
+			return Err(crate::Error::rate_limited(Duration::from_secs(1)));
+		};
+		permits.push(permit);
+	}
+
+	let identity = live.identifier().identify(parts).await?;
+
+	if let Some(error) = refuse_service(&identity) {
+		return Err(error);
+	}
+
+	Ok((identity, permits))
 }
 
 /// The answer to a caller the server can't serve live: a service, which

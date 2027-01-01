@@ -272,9 +272,12 @@ pub(super) fn build(
 
 	let operations = server.router();
 
-	let http = match managed {
-		Some((policy, process)) => process.routes(&policy, operations, batch, reports, names),
-		None => operations.merge(batch).merge(reports).merge(names),
+	let (http, live) = match managed {
+		Some((policy, process)) => (
+			process.routes(&policy, operations, batch, reports, names),
+			process.limit_live(live),
+		),
+		None => (operations.merge(batch).merge(reports).merge(names), live),
 	};
 
 	let router = Router::new().nest(&rpc::service_prefix(SERVICE), http.merge(live.router()));
