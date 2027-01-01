@@ -149,7 +149,10 @@ impl Geometry for Mesh {
 		self.normals[self.faces[f][v].point].to_array()
 	}
 	fn tex_coord(&self, f: usize, v: usize) -> [f32; 2] {
-		self.faces[f][v].uv
+		let [u, image_v] = self.faces[f][v].uv;
+		// MikkTSpace follows increasing V. The normal map's +Y points up
+		// the image, opposite glTF's stored V. Only UV differences matter.
+		[u, -image_v]
 	}
 	fn set_tangent(&mut self, t: Option<TangentSpace>, f: usize, v: usize) {
 		if let Some(t) = t {
