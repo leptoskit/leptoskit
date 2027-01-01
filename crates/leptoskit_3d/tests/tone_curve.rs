@@ -32,103 +32,208 @@ const DEEP: f32 = 6.0;
 /// record the gap, so that it cannot grow unseen.
 const PURE: f32 = 38.0;
 
-type Row = (&'static str, f32, [f32; 3], [f32; 3]);
+struct Sample {
+	name: &'static str,
+	tolerance: f32,
+	/// Scene light in linear Rec. 709.
+	light: [f32; 3],
+	/// Blender's display sRGB values on a 0 to 255 scale.
+	blender: [f32; 3],
+}
 
-/// A name, the tolerance, the light in linear Rec. 709, and what Blender
-/// shows for it, in 255ths of the display's sRGB.
-const BLENDER: [Row; 32] = [
-	(
-		"grey -10 stops",
-		GREY,
-		[0.000_175_781, 0.000_175_781, 0.000_175_781],
-		[0.0, 0.0, 0.0],
-	),
-	(
-		"grey -6 stops",
-		GREY,
-		[0.002_812_5, 0.002_812_5, 0.002_812_5],
-		[1.2, 1.2, 1.2],
-	),
-	(
-		"grey -4 stops",
-		GREY,
-		[0.01125, 0.01125, 0.01125],
-		[12.1, 12.1, 12.1],
-	),
-	(
-		"grey -2 stops",
-		GREY,
-		[0.045, 0.045, 0.045],
-		[45.5, 45.5, 45.5],
-	),
-	(
-		"grey -1 stops",
-		GREY,
-		[0.09, 0.09, 0.09],
-		[75.6, 75.6, 75.6],
-	),
-	(
-		"grey +0 stops",
-		GREY,
-		[0.18, 0.18, 0.18],
-		[117.6, 117.6, 117.6],
-	),
-	(
-		"grey +1 stops",
-		GREY,
-		[0.36, 0.36, 0.36],
-		[161.1, 161.1, 161.1],
-	),
-	(
-		"grey +2 stops",
-		GREY,
-		[0.72, 0.72, 0.72],
-		[194.8, 194.8, 194.8],
-	),
-	(
-		"grey +3 stops",
-		GREY,
-		[1.44, 1.44, 1.44],
-		[219.4, 219.4, 219.4],
-	),
-	(
-		"grey +4 stops",
-		GREY,
-		[2.88, 2.88, 2.88],
-		[237.4, 237.4, 237.4],
-	),
-	(
-		"grey +6.5 stops",
-		GREY,
-		[16.2917, 16.2917, 16.2917],
-		[255.0, 255.0, 255.0],
-	),
-	("sunset", NATURAL, [1.2, 0.5, 0.12], [223.0, 171.4, 125.5]),
-	("sunset", NATURAL, [2.4, 0.9, 0.2], [242.7, 198.0, 165.2]),
-	("sunset", NATURAL, [4.0, 1.2, 0.25], [253.5, 209.4, 184.2]),
-	("sunset", NATURAL, [6.0, 3.0, 1.0], [253.7, 235.6, 219.3]),
-	("sunset", NATURAL, [1.0, 0.2, 0.05], [223.9, 124.8, 75.5]),
-	(
-		"deep orange",
-		NATURAL,
-		[0.8, 0.35, 0.02],
-		[209.5, 149.1, 53.6],
-	),
-	("sunset", NATURAL, [8.0, 2.0, 0.3], [255.0, 225.5, 206.2]),
-	("clay", NATURAL, [0.35, 0.16, 0.08], [162.2, 107.4, 69.3]),
-	("clay", NATURAL, [0.18, 0.07, 0.03], [113.5, 61.8, 26.0]),
-	("clay", NATURAL, [0.7, 0.33, 0.17], [198.8, 153.1, 123.1]),
-	("clay", NATURAL, [0.05, 0.022, 0.012], [46.9, 24.5, 11.1]),
-	("skin", NATURAL, [0.45, 0.25, 0.16], [175.7, 137.1, 113.4]),
-	("skin", NATURAL, [0.12, 0.055, 0.03], [88.2, 52.0, 30.1]),
-	("skin", NATURAL, [0.9, 0.55, 0.38], [205.8, 181.4, 167.2]),
-	("deep leaf", DEEP, [0.06, 0.12, 0.02], [58.4, 85.7, 6.9]),
-	("leaf", NATURAL, [0.15, 0.25, 0.04], [108.1, 133.7, 29.3]),
-	("leaf", NATURAL, [0.5, 0.7, 0.15], [178.1, 190.8, 126.0]),
-	("leaf", NATURAL, [0.02, 0.035, 0.01], [23.9, 34.9, 8.4]),
-	("deep red", DEEP, [0.6, 0.03, 0.02], [200.7, 33.3, 0.2]),
-	("pure red", PURE, [1.0, 0.0, 0.0], [230.8, 48.2, 23.5]),
-	("pure blue", PURE, [0.0, 0.0, 1.0], [36.6, 89.4, 218.8]),
+const BLENDER: [Sample; 32] = [
+	Sample {
+		name: "grey -10 stops",
+		tolerance: GREY,
+		light: [0.000_175_781, 0.000_175_781, 0.000_175_781],
+		blender: [0.0, 0.0, 0.0],
+	},
+	Sample {
+		name: "grey -6 stops",
+		tolerance: GREY,
+		light: [0.002_812_5, 0.002_812_5, 0.002_812_5],
+		blender: [1.2, 1.2, 1.2],
+	},
+	Sample {
+		name: "grey -4 stops",
+		tolerance: GREY,
+		light: [0.01125, 0.01125, 0.01125],
+		blender: [12.1, 12.1, 12.1],
+	},
+	Sample {
+		name: "grey -2 stops",
+		tolerance: GREY,
+		light: [0.045, 0.045, 0.045],
+		blender: [45.5, 45.5, 45.5],
+	},
+	Sample {
+		name: "grey -1 stops",
+		tolerance: GREY,
+		light: [0.09, 0.09, 0.09],
+		blender: [75.6, 75.6, 75.6],
+	},
+	Sample {
+		name: "grey +0 stops",
+		tolerance: GREY,
+		light: [0.18, 0.18, 0.18],
+		blender: [117.6, 117.6, 117.6],
+	},
+	Sample {
+		name: "grey +1 stops",
+		tolerance: GREY,
+		light: [0.36, 0.36, 0.36],
+		blender: [161.1, 161.1, 161.1],
+	},
+	Sample {
+		name: "grey +2 stops",
+		tolerance: GREY,
+		light: [0.72, 0.72, 0.72],
+		blender: [194.8, 194.8, 194.8],
+	},
+	Sample {
+		name: "grey +3 stops",
+		tolerance: GREY,
+		light: [1.44, 1.44, 1.44],
+		blender: [219.4, 219.4, 219.4],
+	},
+	Sample {
+		name: "grey +4 stops",
+		tolerance: GREY,
+		light: [2.88, 2.88, 2.88],
+		blender: [237.4, 237.4, 237.4],
+	},
+	Sample {
+		name: "grey +6.5 stops",
+		tolerance: GREY,
+		light: [16.2917, 16.2917, 16.2917],
+		blender: [255.0, 255.0, 255.0],
+	},
+	Sample {
+		name: "sunset",
+		tolerance: NATURAL,
+		light: [1.2, 0.5, 0.12],
+		blender: [223.0, 171.4, 125.5],
+	},
+	Sample {
+		name: "sunset",
+		tolerance: NATURAL,
+		light: [2.4, 0.9, 0.2],
+		blender: [242.7, 198.0, 165.2],
+	},
+	Sample {
+		name: "sunset",
+		tolerance: NATURAL,
+		light: [4.0, 1.2, 0.25],
+		blender: [253.5, 209.4, 184.2],
+	},
+	Sample {
+		name: "sunset",
+		tolerance: NATURAL,
+		light: [6.0, 3.0, 1.0],
+		blender: [253.7, 235.6, 219.3],
+	},
+	Sample {
+		name: "sunset",
+		tolerance: NATURAL,
+		light: [1.0, 0.2, 0.05],
+		blender: [223.9, 124.8, 75.5],
+	},
+	Sample {
+		name: "deep orange",
+		tolerance: NATURAL,
+		light: [0.8, 0.35, 0.02],
+		blender: [209.5, 149.1, 53.6],
+	},
+	Sample {
+		name: "sunset",
+		tolerance: NATURAL,
+		light: [8.0, 2.0, 0.3],
+		blender: [255.0, 225.5, 206.2],
+	},
+	Sample {
+		name: "clay",
+		tolerance: NATURAL,
+		light: [0.35, 0.16, 0.08],
+		blender: [162.2, 107.4, 69.3],
+	},
+	Sample {
+		name: "clay",
+		tolerance: NATURAL,
+		light: [0.18, 0.07, 0.03],
+		blender: [113.5, 61.8, 26.0],
+	},
+	Sample {
+		name: "clay",
+		tolerance: NATURAL,
+		light: [0.7, 0.33, 0.17],
+		blender: [198.8, 153.1, 123.1],
+	},
+	Sample {
+		name: "clay",
+		tolerance: NATURAL,
+		light: [0.05, 0.022, 0.012],
+		blender: [46.9, 24.5, 11.1],
+	},
+	Sample {
+		name: "skin",
+		tolerance: NATURAL,
+		light: [0.45, 0.25, 0.16],
+		blender: [175.7, 137.1, 113.4],
+	},
+	Sample {
+		name: "skin",
+		tolerance: NATURAL,
+		light: [0.12, 0.055, 0.03],
+		blender: [88.2, 52.0, 30.1],
+	},
+	Sample {
+		name: "skin",
+		tolerance: NATURAL,
+		light: [0.9, 0.55, 0.38],
+		blender: [205.8, 181.4, 167.2],
+	},
+	Sample {
+		name: "deep leaf",
+		tolerance: DEEP,
+		light: [0.06, 0.12, 0.02],
+		blender: [58.4, 85.7, 6.9],
+	},
+	Sample {
+		name: "leaf",
+		tolerance: NATURAL,
+		light: [0.15, 0.25, 0.04],
+		blender: [108.1, 133.7, 29.3],
+	},
+	Sample {
+		name: "leaf",
+		tolerance: NATURAL,
+		light: [0.5, 0.7, 0.15],
+		blender: [178.1, 190.8, 126.0],
+	},
+	Sample {
+		name: "leaf",
+		tolerance: NATURAL,
+		light: [0.02, 0.035, 0.01],
+		blender: [23.9, 34.9, 8.4],
+	},
+	Sample {
+		name: "deep red",
+		tolerance: DEEP,
+		light: [0.6, 0.03, 0.02],
+		blender: [200.7, 33.3, 0.2],
+	},
+	Sample {
+		name: "pure red",
+		tolerance: PURE,
+		light: [1.0, 0.0, 0.0],
+		blender: [230.8, 48.2, 23.5],
+	},
+	Sample {
+		name: "pure blue",
+		tolerance: PURE,
+		light: [0.0, 0.0, 1.0],
+		blender: [36.6, 89.4, 218.8],
+	},
 ];
 
 fn gpu() -> Option<Gpu> {
@@ -213,7 +318,13 @@ fn medium_high_contrast_matches_blender() {
 	let Some(gpu) = gpu() else { return };
 	let wrong: Vec<String> = BLENDER
 		.into_iter()
-		.filter_map(|(name, tolerance, light, blender)| {
+		.filter_map(|sample| {
+			let Sample {
+				name,
+				tolerance,
+				light,
+				blender,
+			} = sample;
 			let shown = shown(&gpu, light, ToneMapper::AgXMediumHighContrast);
 			let off = furthest(shown, blender);
 			(off > tolerance).then(|| {
@@ -331,6 +442,7 @@ fn the_constants_come_from_their_definitions() {
 	// for `limit`, with `s(x) = x / (1 + x^1.5)^(2/3)`.
 	let limit =
 		|stops: f32, height: f32| (height.powf(-1.5) - (slope * stops).powf(-1.5)).powf(-1.0 / 1.5);
+
 	assert_constant("AGX_BLENDER_STOPS", &[-10.0, 6.5]);
 	assert_constant("AGX_BLENDER_MID_GREY_LOG2", &[0.18_f32.log2()]);
 	assert_constant("AGX_BLENDER_MID_GREY", &[grey]);
