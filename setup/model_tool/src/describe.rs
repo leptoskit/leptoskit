@@ -187,7 +187,7 @@ fn overview(examples: &[Example]) -> Value {
 				that holds anything else is refused",
 			"integrity": "a cached result carries its digest and is checked when read; a \
 				revision that is published again is checked against the digests in its record. \
-				Damage fails with invalid-store and the path to remove, and is never published",
+				Damage fails with invalid-store and the path to move away, and is never published",
 			"cacheBytes": CACHE_BYTES,
 			"revisionsKept": REVISIONS_KEPT,
 		},

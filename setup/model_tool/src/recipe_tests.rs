@@ -1857,6 +1857,33 @@ fn old_revisions_go_and_the_two_that_head_names_stay() -> Result<()> {
 	Ok(())
 }
 
+// Moves away what one failure after another says to, until the run goes through. Returns
+// what was moved, in order, each from where it was to where it is now.
+fn follow_to_the_end(
+	bench: &Bench,
+	recipe: &Value,
+	mut failure: Failure,
+) -> Result<Vec<(PathBuf, PathBuf)>> {
+	let mut moved = Vec::new();
+
+	loop {
+		let next = &failure.detail().next;
+		let named = next
+			.strip_prefix("move ")
+			.and_then(|rest| rest.split_once(" out of the store"));
+		let from = PathBuf::from(named.with_context(|| format!("no move in `{next}`"))?.0);
+		let to = bench.root.path().join(format!("moved-{}", moved.len()));
+		fs::rename(&from, &to)?;
+		moved.push((from, to));
+		ensure!(moved.len() < 10, "the advice leads nowhere: {moved:?}");
+
+		match bench.run(recipe) {
+			Ok(_) => return Ok(moved),
+			Err(next) => failure = next,
+		}
+	}
+}
+
 // A result changed after it was cached is damage, whether it still reads as a mesh or
 // not, and is reported instead of being built into a revision.
 #[test]
@@ -1889,8 +1916,8 @@ fn damaged_cache_entry_is_reported_and_never_published() -> Result<()> {
 		recipe["steps"][1]["roughness"] = json!(0.5);
 		let failure = bench.run(&recipe).expect_err("a damaged cache entry");
 		assert_eq!(failure.detail().code, Code::InvalidStore);
-		assert!(failure.detail().next.contains("remove"), "{failure}");
 		assert_eq!(published(&bench.store())?, before);
+		follow_to_the_end(&bench, &recipe, failure)?;
 	}
 
 	Ok(())
@@ -1928,16 +1955,60 @@ fn a_published_file_that_changed_is_not_served() -> Result<()> {
 		Code::InvalidStore
 	);
 
-	// The advice is to remove the revision. After that it is built again, the same.
-	assert!(
-		detail.next.contains(&folder.display().to_string()),
-		"{failure}"
-	);
+	// The advice is to move the revision away, with what somebody keeps in it. After that
+	// it is built again, the same.
+	fs::write(folder.join("notes.md"), "mine")?;
+	let moved = follow_to_the_end(&bench, &recipe, failure)?;
+	assert_eq!(moved.len(), 1);
+	assert_eq!(moved[0].0, folder);
+	assert_eq!(fs::read(moved[0].1.join("notes.md"))?, b"mine");
+	assert_eq!(fs::read(moved[0].1.join("house_wall_right.glb"))?, b"junk");
 	fs::remove_dir_all(&folder)?;
 	let again = bench.run(&recipe)?;
 	assert_eq!(again["revision"], first["revision"]);
 	assert_eq!(again["reused"], json!(["earth[0]", "earth[1]"]));
 	assert_eq!(fs::read(&model)?, good);
+	Ok(())
+}
+
+// Advice about a damaged store never costs anybody a file: what it says to move is no more
+// than what is damaged, and after that the same recipe goes through.
+#[test]
+fn advice_for_a_damaged_store_loses_nothing() -> Result<()> {
+	for damaged in ["head.json", "last-run.json", "revision.json"] {
+		let bench = Bench::new()?;
+		let recipe = untextured(WALL);
+		let folder = bench.revision(&bench.run(&recipe)?)?;
+		let theirs = theirs(&bench.store(), &["notes.md", "cache/notes.md"])?;
+		fs::write(folder.join("notes.md"), "on this one")?;
+		let (path, culprit) = if damaged == "revision.json" {
+			(folder.join(damaged), folder.clone())
+		} else {
+			let path = bench.store().join(damaged);
+			(path.clone(), path)
+		};
+		fs::write(&path, "junk")?;
+		let failure = bench
+			.ask(&Query::Status)
+			.and_then(|_| bench.run(&recipe))
+			.expect_err("a damaged file");
+		assert_eq!(failure.detail().code, Code::InvalidStore, "{failure}");
+		let moved = follow_to_the_end(&bench, &recipe, failure)?;
+		let [(from, to)] = moved.as_slice() else {
+			anyhow::bail!("{damaged} took {moved:?}");
+		};
+		assert_eq!(from, &culprit);
+		let notes = if to.is_dir() { to } else { &folder };
+		assert_eq!(fs::read(notes.join("notes.md"))?, b"on this one");
+		let found = files(&bench.store())?;
+		assert!(
+			theirs
+				.iter()
+				.all(|(path, digest)| found.get(path) == Some(digest))
+		);
+		bench.ask(&Query::Status)?;
+	}
+
 	Ok(())
 }
 
@@ -1960,11 +2031,13 @@ fn what_an_interrupted_run_left_is_cleared() -> Result<()> {
 		.and_then(|name| name.strip_prefix("stage-"))
 		.context("a staged folder")?;
 	fs::write(store.join(format!("write-{died}")), b"half")?;
-	// A removal moves the whole revision out of sight before it deletes the first file.
-	let gone = store.join(format!("gone-{died}"));
-	fs::create_dir(&gone)?;
-	fs::rename(bench.revision(&first)?, gone.join("gone"))?;
-	fs::remove_file(gone.join("gone").join("revision.json"))?;
+	// A removal moves the whole revision out of sight before it deletes the first file, and
+	// deletes the record last.
+	let gone = Store::open(&store)?
+		.lock()?
+		.hide(&bench.revision(&first)?)?;
+	let id = first["revision"].as_str().context("a revision")?;
+	fs::remove_file(gone.join(id).join("house_wall_right.glb"))?;
 
 	let summary = bench.ask(&Query::Summary)?;
 	assert_eq!(summary["revision"], second["revision"]);
@@ -2009,6 +2082,8 @@ fn a_folder_that_is_no_store_is_refused() -> Result<()> {
 		.run(&untextured(WALL))
 		.expect_err("a folder with other files");
 	assert_eq!(failure.detail().code, Code::InvalidStore);
+	assert!(failure.detail().next.contains("a new folder"), "{failure}");
+	assert!(!failure.detail().next.contains("remove"), "{failure}");
 	assert_eq!(names(&bench.store())?, ["notes.txt".to_owned()].into());
 
 	// A folder of that name is no store either while it holds something.
@@ -2034,6 +2109,8 @@ fn a_folder_that_is_no_store_is_refused() -> Result<()> {
 		failure.detail().message.contains("another version"),
 		"{failure}"
 	);
+	assert!(failure.detail().next.contains("a new folder"), "{failure}");
+	assert!(!failure.detail().next.contains("remove"), "{failure}");
 	Ok(())
 }
 
@@ -2446,6 +2523,221 @@ fn eviction_takes_only_what_a_run_published() -> Result<()> {
 	let named = stays.map(|path| path.file_name().and_then(|name| name.to_str()));
 	let named: Option<BTreeSet<_>> = named.map(|name| name.map(str::to_owned)).collect();
 	assert_eq!(Some(known), named);
+	Ok(())
+}
+
+// The files in a folder, named from there.
+fn inside(folder: &Path) -> Result<BTreeMap<PathBuf, String>> {
+	files(folder)?
+		.into_iter()
+		.map(|(path, digest)| Ok((path.strip_prefix(folder)?.to_owned(), digest)))
+		.collect()
+}
+
+// A run chooses a revision, moves it out of sight and removes its files. Somebody may write
+// there all the while: by its path until it moves, and from inside it after that. What they
+// put there is theirs, and is where they put it once the run is done, and after the next.
+#[test]
+fn what_comes_to_a_revision_that_is_going_goes_back() -> Result<()> {
+	const LATE: [&str; 6] = [
+		"a model",
+		"a texture",
+		"a folder named as a model",
+		"a folder in place of the model",
+		"a changed model",
+		"a note in the record",
+	];
+	let bench = Bench::new()?;
+	let mut edit = REVISIONS_KEPT;
+	publish_edits(&bench, 1..edit)?;
+	let store = Store::open(&bench.store())?;
+	let mut theirs = Vec::new();
+
+	for (what, moved) in LATE.iter().flat_map(|what| [(what, false), (what, true)]) {
+		let when = format!("{what}, {}", if moved { "moved" } else { "chosen" });
+		publish_edits(&bench, edit..edit + 1)?;
+		edit += 1;
+		assert_eq!(store.known()?.len(), REVISIONS_KEPT, "{when}");
+		let mut came = None;
+		let writer = store.lock()?;
+		writer.make_room(|oldest| {
+			if came.is_some() {
+				return writer.clear(&writer.hide(oldest)?);
+			}
+
+			let published = inside(oldest).expect("a revision");
+
+			if !moved {
+				leave(oldest, what).expect("something of theirs");
+			}
+
+			let gone = writer.hide(oldest)?;
+			let hidden = gone.join(oldest.file_name().expect("the name of a revision"));
+			assert!(!oldest.exists(), "{when}");
+
+			if moved {
+				leave(&hidden, what).expect("something of theirs");
+			}
+
+			let mut left = inside(&hidden).expect("a hidden revision");
+			let record = Path::new("revision.json");
+
+			// A record that somebody changed proves nothing, so it all stays. Otherwise
+			// what a run published goes.
+			if left.get(record) == published.get(record) {
+				left.retain(|path, digest| published.get(path) != Some(digest));
+				assert_eq!(left.len(), 1, "{when}");
+			}
+
+			writer.clear(&gone)?;
+			assert!(!gone.exists(), "{when}");
+			came = Some((oldest.to_owned(), left));
+			Ok(())
+		})?;
+
+		// One with a record of theirs still counts. Another one went for it.
+		assert_eq!(store.known()?.len(), REVISIONS_KEPT - 1, "{when}");
+		let (revision, left) = came.with_context(|| format!("nothing had to go: {when}"))?;
+		assert_eq!(inside(&revision)?, left, "{when}");
+		theirs.push((when, revision, left));
+	}
+
+	publish_edits(&bench, edit..edit + 3)?;
+	assert_eq!(store.known()?.len(), REVISIONS_KEPT);
+
+	for (when, revision, left) in theirs {
+		assert_eq!(inside(&revision)?, left, "{when}, and some runs later");
+	}
+
+	Ok(())
+}
+
+// A run can die while it removes a revision that somebody just wrote to. The next one goes
+// on from there, whichever file was the last to go, and puts back what is theirs.
+#[test]
+fn what_came_to_a_revision_goes_back_after_a_crash() -> Result<()> {
+	const ORDER: [&str; 3] = [
+		"house_wall_right.glb",
+		"house_wall_right_lod1.glb",
+		"revision.json",
+	];
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..ORDER.len() + 4)?;
+	let store = Store::open(&bench.store())?;
+	let leftovers = || -> Result<Vec<String>> {
+		let mut left = names(&bench.store())?;
+		left.retain(|name| name.starts_with("gone-"));
+		Ok(left.into_iter().collect())
+	};
+	let note: BTreeMap<_, _> = [(PathBuf::from("notes.md"), sha256(b"mine"))].into();
+
+	for removed in 0..=ORDER.len() {
+		let gone = store.lock()?.hide(&made[removed])?;
+		let hidden = gone.join(made[removed].file_name().context("a revision")?);
+		fs::write(hidden.join("notes.md"), "mine")?;
+
+		for file in &ORDER[..removed] {
+			fs::remove_file(hidden.join(file))?;
+		}
+
+		let edit = 20 + removed;
+		publish_edits(&bench, edit..edit + 1)?;
+		assert_eq!(inside(&made[removed])?, note, "{removed} were removed");
+		assert_eq!(leftovers()?, Vec::<String>::new());
+	}
+
+	// Somebody made a folder in its place since. Both stay, and the note comes back once
+	// that folder is out of its way.
+	let taken = &made[ORDER.len() + 1];
+	let gone = store.lock()?.hide(taken)?;
+	let hidden = gone.join(taken.file_name().context("a revision")?);
+	fs::write(hidden.join("notes.md"), "mine")?;
+	fs::create_dir(taken)?;
+	fs::write(taken.join("plan.md"), "my plan")?;
+	publish_edits(&bench, 30..32)?;
+	assert_eq!(inside(&hidden)?, note);
+	assert_eq!(names(taken)?, ["plan.md".to_owned()].into());
+	fs::rename(taken, bench.root.path().join("plan"))?;
+	publish_edits(&bench, 32..33)?;
+	assert_eq!(inside(taken)?, note);
+	assert_eq!(leftovers()?, Vec::<String>::new());
+
+	// Without the record nothing tells what a run published, so all of it stays.
+	let gone = store.lock()?.hide(taken)?;
+	let unknown = gone.join("gone");
+	fs::rename(
+		gone.join(taken.file_name().context("a revision")?),
+		&unknown,
+	)?;
+	fs::write(unknown.join("house_wall_right.glb"), "a model")?;
+	let before = inside(&gone)?;
+	publish_edits(&bench, 33..34)?;
+	assert_eq!(inside(&gone)?, before);
+	Ok(())
+}
+
+// A revision whose record somebody changed while it was going is one again when it is put
+// back. In a full store it would be one too many, so it waits until there is room. What is
+// no revision does not.
+#[test]
+fn what_is_put_back_is_never_one_too_many() -> Result<()> {
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..REVISIONS_KEPT)?;
+	let store = Store::open(&bench.store())?;
+	let gone = store.lock()?.hide(&made[0])?;
+	let hidden = gone.join(made[0].file_name().context("a revision")?);
+	leave(&hidden, "a note in the record")?;
+	let theirs = inside(&hidden)?;
+
+	// The store fills up while something else is in the place of both.
+	let noted = store.lock()?.hide(&made[1])?;
+	let hidden_note = noted.join(made[1].file_name().context("a revision")?);
+	fs::write(hidden_note.join("notes.md"), "mine")?;
+	fs::create_dir(&made[0])?;
+	fs::create_dir(&made[1])?;
+	publish_edits(&bench, 20..22)?;
+	fs::remove_dir(&made[0])?;
+	fs::remove_dir(&made[1])?;
+	assert_eq!(store.known()?.len(), REVISIONS_KEPT);
+	publish_edits(&bench, 21..22)?;
+	assert_eq!(store.known()?.len(), REVISIONS_KEPT);
+	assert_eq!(inside(&hidden)?, theirs);
+	assert_eq!(names(&made[1])?, ["notes.md".to_owned()].into());
+
+	fs::remove_dir_all(&made[2])?;
+	publish_edits(&bench, 21..22)?;
+	assert_eq!(store.known()?.len(), REVISIONS_KEPT);
+	assert_eq!(inside(&made[0])?, theirs);
+	assert!(!gone.exists());
+	Ok(())
+}
+
+// Somebody moves a revision to another disk and leaves a link, just after a run chose it.
+// The link goes back, and the run removes nothing of what it leads to.
+#[cfg(unix)]
+#[test]
+fn a_link_that_takes_the_place_of_a_revision_goes_back() -> Result<()> {
+	let bench = Bench::new()?;
+	let revision = publish_edits(&bench, 0..REVISIONS_KEPT)?.remove(0);
+	let store = Store::open(&bench.store())?;
+	let writer = store.lock()?;
+	let elsewhere = bench.root.path().join("elsewhere").join("0123456789abcdef");
+	fs::create_dir_all(elsewhere.parent().context("a folder")?)?;
+	fs::rename(&revision, &elsewhere)?;
+	std::os::unix::fs::symlink(&elsewhere, &revision)?;
+	let before = files(&elsewhere)?;
+	let gone = writer.hide(&revision)?;
+	writer.clear(&gone)?;
+	assert!(revision.is_symlink());
+	assert_eq!(files(&elsewhere)?, before);
+	drop(writer);
+
+	// Nor is a link a leftover, even under the name of one.
+	std::os::unix::fs::symlink(elsewhere.parent().context("a folder")?, &gone)?;
+	publish_edits(&bench, 20..22)?;
+	assert!(revision.is_symlink() && gone.is_symlink());
+	assert_eq!(files(&elsewhere)?, before);
+	assert_eq!(store.known()?.len(), REVISIONS_KEPT);
 	Ok(())
 }
 

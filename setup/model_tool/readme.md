@@ -57,7 +57,7 @@ Every point of a mesh casts 32 visibility rays, so work grows with the square of
 
 ### The store
 
-`FOLDER` is a store. Every file that a run writes there can be rebuilt from the recipe and its inputs. An evaluation makes an empty or missing folder a store, and refuses a folder that holds anything else. **A run removes only what a run wrote.** Files that you add to a store later stay, whatever they are called.
+`FOLDER` is a store. Every file that a run writes there can be rebuilt from the recipe and its inputs. An evaluation makes an empty or missing folder a store, and refuses a folder that holds anything else. **A run removes only what a run wrote.** Files that you add to a store later stay, whatever they are called. The one exception is a `stage-MARK-…` folder, which a run builds in: it goes with all that is in it.
 
 | Path                  | Holds                                                               |
 | --------------------- | ------------------------------------------------------------------- |
@@ -77,9 +77,11 @@ A pin is an operation's version together with the digests of what it writes for 
 
 **Reuse.** Each result has its own key. A mesh level depends on the shape and on that level alone. A texture depends on its pixels, its encoding and the encoder. So **a changed material reuses the cached geometry**, and a changed shape reuses the textures. The reply lists both under `rebuilt` and `reused`.
 
-**Damage.** Every cache entry starts with the SHA-256 of its payload, and a read checks it. A record lists the SHA-256 of every published file. Before a run answers `unchanged`, and before `section` reads a model, the files are compared with the record. Damage fails with `invalid-store` and names the folder or entry to remove. It is never built into a revision.
+**Damage.** Every cache entry starts with the SHA-256 of its payload, and a read checks it. A record lists the SHA-256 of every published file. Before a run answers `unchanged`, and before `section` reads a model, the files are compared with the record. Damage fails with `invalid-store` and names what to move out of the store: the damaged file, or the revision that it is in. Move it, do not delete it, if you keep anything of your own there. It is never built into a revision.
 
-**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files, half-removed results and revisions without a record. Removal renames before it deletes, so a run killed halfway leaves nothing that reads as a revision.
+**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files and half-removed revisions.
+
+**Removal.** A revision goes in one rename, to `gone-MARK-…/REVISION`, so a run killed halfway leaves nothing that reads as a revision. Then each file that is still as it was published goes by itself, the record last, and a folder goes only when it is empty. So a file that you put there, or change, while the run is at it goes back to `revisions/REVISION/`. If something else stands there by then, it stays in `gone-MARK-…` and each run tries again. Only a program that has a published file open, or works inside that folder, and writes to the file in the instant before it goes loses that write.
 
 **Leftovers.** The first run puts the store's mark into `lock`: 32 random digits. The name of everything temporary carries the mark, as in `stage-MARK-…`, `write-MARK-…` and `gone-MARK-…`. Only a name with this store's own mark is a leftover, so `write-up.md` and `stage-plans/` are safe beside them. A `lock` that holds anything else is refused and left as it is.
 
@@ -184,14 +186,14 @@ $ tool run work/recipe.json --out store --parent 0b73dcf21930e100 | jq -c '{ok, 
 {"ok":true,"revision":"1da71da2ba484b20","previous":"0b73dcf21930e100","unchanged":false}
 ```
 
-A published file that changed on disk is not served. The `next` of that failure says to remove the revision, and the same recipe then builds it again from the cache:
+A published file that changed on disk is not served. The `next` of that failure says to move the revision away, and the same recipe then builds it again from the cache:
 
 ```console
 $ printf junk > store/revisions/1da71da2ba484b20/beach_stone.glb
 $ tool run work/recipe.json --out store | jq -c '.error | {code, measured, allowed}'
 {"code":"invalid-store","measured":"ef875a1705a5fdac206be996f4dc1f726ea6b68861eb741c37def7277f179e37","allowed":"fc8fe664a0b35b2bf900d27c050e9005c4045d5aa2cedef7717dd1bba8c10a9d"}
 
-$ rm -r store/revisions/1da71da2ba484b20 && tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
+$ mv store/revisions/1da71da2ba484b20 damaged && tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
 {"ok":true,"revision":"1da71da2ba484b20","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
 ```
 

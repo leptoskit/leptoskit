@@ -852,13 +852,7 @@ impl Plan<'_> {
 			}
 
 			let made = if let Some(bytes) = cached {
-				Buffers::from_bytes(&bytes).ok_or_else(|| {
-					Failure::new(
-						Code::InvalidStore,
-						format!("the cached result for `{}` is not a mesh", part.result()),
-						"remove the store's `cache` folder and run again; it will be rebuilt",
-					)
-				})?
+				Buffers::from_bytes(&bytes).ok_or_else(|| writer.damaged(MESH, &key))?
 			} else {
 				let made = buffers(part)?;
 				writer.cache(MESH, &key, &made.to_bytes())?;
