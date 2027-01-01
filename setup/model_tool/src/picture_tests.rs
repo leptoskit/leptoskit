@@ -10,7 +10,7 @@ use crate::{
 	studio::{self, Frame, Pass, SHADOW_REACH, Studio},
 };
 use anyhow::{Context, Result, ensure};
-use glam::{Quat, Vec3};
+use glam::{DVec3, Quat, Vec3};
 use leptoskit_3d::{AntiAliasing, Backdrop, PostProcessConfig, ShadowConfig};
 use leptoskit_game::{
 	Camera3d, CameraCut, DirectionalLight3d, GameRenderer3d, Mesh3d, Render3dSettings, Transform3d,
@@ -250,6 +250,10 @@ fn camera_looks_at_its_target_with_the_sky_up() {
 	);
 	assert_eq!([view.near, view.far], [2. * CLIP[0], 2. * CLIP[1]]);
 
+	// An eye at the very middle has no side to look from, and still gets a camera.
+	let inside = level.aimed(DVec3::new(0., 0., 2.), 0.1);
+	assert!(inside.eye_m[2] > 2.1 && inside.eye_m[..2] == [0., 0.]);
+
 	let down = camera(STONE_CAMERA, |c| {
 		c["eyeM"] = json!([0, 3, 0]);
 		c["targetM"] = json!([0, 0, 0]);
@@ -349,6 +353,99 @@ fn a_file_that_changed_is_not_drawn() -> Result<()> {
 		!bench.store().join("pictures").exists(),
 		"and nothing is written"
 	);
+	Ok(())
+}
+
+// Half a question is not answered with a guess. None of these gets as far as a renderer.
+#[test]
+fn picture_questions_say_what_they_lack() -> Result<()> {
+	let bench = stone()?;
+	let camera = bench.camera_file(&small(STONE_CAMERA, |_| {}))?;
+	let (store, camera) = (bench.store(), camera.display().to_string());
+	let part = "beach_stone.glb";
+	let cases: [(&str, Vec<&str>, Code, &str); 9] = [
+		(
+			"no camera",
+			vec!["picture", part],
+			Code::Usage,
+			"`--camera` is required",
+		),
+		(
+			"no part",
+			vec!["picture", "--camera", &camera],
+			Code::Usage,
+			"missing the file",
+		),
+		(
+			"no count of views",
+			vec!["turntable", part, "--camera", &camera],
+			Code::Usage,
+			"`--views` is required",
+		),
+		(
+			"one view",
+			vec!["turntable", part, "--camera", &camera, "--views", "1"],
+			Code::Usage,
+			"turntable of 1 views",
+		),
+		(
+			"more views than can be counted",
+			vec![
+				"turntable",
+				part,
+				"--camera",
+				&camera,
+				"--views",
+				"18446744073709551615",
+			],
+			Code::Usage,
+			"cannot be drawn",
+		),
+		(
+			"clay, which changes no outline",
+			vec!["silhouette", part, "--camera", &camera, "--clay"],
+			Code::Usage,
+			"`--clay` does not apply",
+		),
+		(
+			"more than a channel can differ",
+			vec![
+				"difference",
+				part,
+				"--camera",
+				&camera,
+				"--threshold",
+				"256",
+			],
+			Code::Usage,
+			"`--threshold 256` is not a valid value",
+		),
+		(
+			"nothing to compare with",
+			vec!["difference", part, "--camera", &camera],
+			Code::UnknownRevision,
+			"",
+		),
+		(
+			"a camera that is not there",
+			vec!["picture", part, "--camera", "nowhere.json"],
+			Code::Io,
+			"nowhere.json",
+		),
+	];
+
+	for (what, words, code, says) in cases {
+		let mut args = vec!["query".to_owned(), store.display().to_string()];
+		args.extend(words.into_iter().map(str::to_owned));
+		let failure = crate::cli::reply(&args, &[], &[])
+			.context("a recipe command")?
+			.expect_err(what);
+		let detail = failure.detail();
+		ensure!(detail.code == code, "{what}: {failure}");
+		ensure!(detail.message.contains(says), "{what}: {failure}");
+		ensure!(!detail.next.is_empty(), "{what} says what to do next");
+	}
+
 	Ok(())
 }
 
@@ -515,6 +612,8 @@ fn game_and_preview_draw_the_same_picture() -> Result<()> {
 			small(STONE_CAMERA, |c| {
 				c["edges"] = json!("overTime");
 				c["ground"] = json!(true);
+				// 24 stills of 65 frames each are slow without a GPU.
+				c["size"] = json!([96, 64]);
 			}),
 			Vec3::Y,
 		),
@@ -620,20 +719,38 @@ fn a_camera_that_misses_is_told_where_to_look() -> Result<()> {
 		.expect_err("nothing of the stone is in view");
 	let detail = failure.detail();
 	ensure!(detail.code == Code::OutOfView && detail.field.as_deref() == Some("eyeM"));
-	ensure!(detail.next.contains("targetM") && detail.next.contains("eyeM"));
-
-	// The advice is a camera that works: aim at the middle from the advised eye.
-	let record = bench.record()?;
-	let [lower, upper] = record.outputs[0].measured.bounds_m.map(Vec3::from);
-	let centre = (lower + upper) / 2.;
-	let eye = away.framing(centre, (upper - lower).length() / 2.);
+	// The advice is followed as it is written, and shows the whole stone from the side
+	// the eye was on.
+	let advised = |field: &str| -> Result<Value> {
+		let (_, rest) = detail
+			.next
+			.split_once(&format!("`{field}` to "))
+			.context("the field is named")?;
+		let end = rest.find(']').context("three numbers")?;
+		Ok(serde_json::from_str(&rest[..=end])?)
+	};
 	let aimed = small(STONE_CAMERA, |c| {
-		c["targetM"] = json!(centre.to_array());
-		c["eyeM"] = json!(eye);
+		c["targetM"] = advised("targetM").expect("a target");
+		c["eyeM"] = advised("eyeM").expect("an eye");
 	});
 	let found = bench.ask(&Query::Silhouette(bench.shot("beach_stone.glb", &aimed)?))?;
 	ensure!(found["silhouette"]["cutBy"] == json!([]));
 	ensure!(found["silhouette"]["coverage"].as_f64() > Some(0.05));
+	ensure!(
+		aimed.eye_m[1] > 0.05 && aimed.eye_m[2] > 0.,
+		"above the stone and in front of it, as before: {:?}",
+		aimed.eye_m
+	);
+
+	// Two pictures of nothing are equal. That is no answer about the stone.
+	let blind = bench
+		.ask(&Query::Difference {
+			shot: bench.shot("beach_stone.glb", &away)?,
+			from: Some(bench.record()?.id),
+			threshold: 0,
+		})
+		.expect_err("neither revision is in view");
+	ensure!(blind.detail().code == Code::OutOfView);
 
 	let both = bench
 		.ask(&Query::Picture(bench.shot("beach_stone", &aimed)?))

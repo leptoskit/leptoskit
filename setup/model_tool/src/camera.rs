@@ -28,8 +28,16 @@ pub const MAX_NAME: usize = 32;
 pub const CLIP: [f32; 2] = [0.01, 100.];
 // Closer to straight up or down than this, +Y cannot say which way is up.
 const VERTICAL: f32 = 0.999;
-// A turned eye is kept to the micrometre, so that it is short to write down.
-const TURNED_PLACES: f64 = 1e6;
+// An eye that the tool works out is kept to the micrometre, so that it is short to
+// write down.
+const PLACES: f64 = 1e6;
+
+fn kept(vector: DVec3) -> [f64; 3] {
+	// Adding zero turns a negative zero into a plain one.
+	vector
+		.to_array()
+		.map(|value| (value * PLACES).round() / PLACES + 0.)
+}
 
 /// Three numbers of a camera file as the renderer takes them.
 pub fn single(values: [f64; 3]) -> [f32; 3] {
@@ -329,26 +337,28 @@ impl Camera {
 		}
 
 		let turn = DQuat::from_rotation_y(degrees.to_radians());
-		let kept = |vector: DVec3| {
-			vector
-				.to_array()
-				.map(|value| (value * TURNED_PLACES).round() / TURNED_PLACES + 0.)
-		};
 		let target = DVec3::from(self.target_m);
 		turned.eye_m = kept(target + turn * (DVec3::from(self.eye_m) - target));
 		turned.light.direction = kept(turn * DVec3::from(self.light.direction));
 		turned
 	}
 
-	/// An eye on the same line of sight from which a ball of `radius` metres about
-	/// `centre` fills most of the picture.
-	pub fn framing(&self, centre: Vec3, radius: f32) -> [f32; 3] {
-		let view = self.view();
-		let aspect = self.size[0] as f32 / self.size[1] as f32;
-		let half_y = view.fov_y / 2.;
+	/// The camera turned to look at `centre`, and moved along that line until a ball
+	/// of `radius` metres there fills most of the picture. It looks from the side its
+	/// eye is on already, so an eye above a floor stays above it.
+	pub fn aimed(&self, centre: DVec3, radius: f64) -> Self {
+		let aspect = f64::from(self.size[0]) / f64::from(self.size[1]);
+		let half_y = self.fov_y_deg.to_radians() / 2.;
 		let half_x = (half_y.tan() * aspect).atan();
-		let distance = radius.max(DISTANCE_M[0] as f32) / half_x.min(half_y).sin() * 1.1;
-		let back = view.rotation * Vec3::Z;
-		(centre + back * distance).to_array()
+		let distance = radius.max(DISTANCE_M[0]) / half_x.min(half_y).sin() * 1.1;
+		let (eye, target) = (DVec3::from(self.eye_m), DVec3::from(self.target_m));
+		// An eye in the very middle has no side of its own, so it backs away.
+		let back = (eye - centre)
+			.try_normalize()
+			.unwrap_or_else(|| (eye - target).normalize());
+		let mut aimed = self.clone();
+		aimed.target_m = kept(centre);
+		aimed.eye_m = kept(centre + back * distance);
+		aimed
 	}
 }

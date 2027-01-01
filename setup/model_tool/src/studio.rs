@@ -152,7 +152,10 @@ impl Frame {
 			covered_pixels: covered,
 			coverage: covered as f64 / pixels as f64,
 			box_px,
-			centre_px: (covered > 0).then(|| sum.map(|total| total as f64 / covered as f64 + 0.5)),
+			// A hundredth of a pixel is as fine as half-covered edges can say.
+			centre_px: (covered > 0).then(|| {
+				sum.map(|total| ((total as f64 / covered as f64 + 0.5) * 100.).round() / 100.)
+			}),
 			cut_by,
 		}
 	}

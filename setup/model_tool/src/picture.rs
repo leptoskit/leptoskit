@@ -8,7 +8,7 @@ use crate::{
 	store::Store,
 	studio::{self, Frame, Pass, Silhouette, Stage, Studio},
 };
-use glam::Vec3;
+use glam::DVec3;
 use serde_json::{Value, json};
 use std::{
 	path::Path,
@@ -153,19 +153,17 @@ struct Written<'a> {
 	size: [u32; 2],
 }
 
-fn rounded(values: [f32; 3]) -> [f64; 3] {
-	values.map(|value| (f64::from(value) * 1e4).round() / 1e4)
-}
-
 /// Refuses a view that shows nothing of the part, with a camera that would.
 fn in_view(camera: &Camera, part: &Part, seen: bool) -> Result<()> {
 	if seen {
 		return Ok(());
 	}
 
-	let [lower, upper] = part.measured.bounds_m.map(Vec3::from);
-	let centre = (lower + upper) / 2.;
-	let eye = camera.framing(centre, (upper - lower).length() / 2.);
+	let [lower, upper] = part
+		.measured
+		.bounds_m
+		.map(|corner| DVec3::from(corner.map(f64::from)));
+	let aimed = camera.aimed((lower + upper) / 2., (upper - lower).length() / 2.);
 	Err(Failure::new(
 		Code::OutOfView,
 		format!(
@@ -175,8 +173,7 @@ fn in_view(camera: &Camera, part: &Part, seen: bool) -> Result<()> {
 		format!(
 			"aim at it: set `targetM` to {:?} and `eyeM` to {:?}. If it is in front of the \
 			 eye already, its surface faces away: put the eye on the other side",
-			rounded(centre.to_array()),
-			rounded(eye)
+			aimed.target_m, aimed.eye_m
 		),
 	)
 	.field("eyeM")
@@ -244,6 +241,9 @@ pub fn difference(subject: &Subject, from: &Revision, threshold: u8) -> Result<V
 	};
 	let (before, before_saved, before_covers) = shoot(from, earlier)?;
 	let (after, after_saved, after_covers) = shoot(subject.record, part)?;
+	// Two pictures of nothing are equal, and say nothing about the part.
+	let seen = before_covers.box_px.is_some() || after_covers.box_px.is_some();
+	in_view(&camera, part, seen)?;
 	let (apart, drawn, gain) = before.compare(&after, threshold);
 	let file = format!("{name}.difference-{}.png", from.id);
 	let mut answer = subject.heading(&studio, part, &camera);
@@ -265,9 +265,6 @@ pub fn difference(subject: &Subject, from: &Revision, threshold: u8) -> Result<V
 pub fn turntable(subject: &Subject, views: usize) -> Result<Value> {
 	let camera = Camera::load(subject.camera)?;
 	let part = subject.part()?;
-	let columns = (views as f64).sqrt().ceil() as u32;
-	let rows = (views as u32).div_ceil(columns.max(1));
-	let sheet = [camera.size[0] * columns, camera.size[1] * rows];
 
 	if !(VIEWS[0]..=VIEWS[1]).contains(&views) {
 		return Err(Failure::new(
@@ -278,6 +275,10 @@ pub fn turntable(subject: &Subject, views: usize) -> Result<Value> {
 		.measured(json!(views))
 		.allowed(json!(VIEWS)));
 	}
+
+	let columns = (views as f64).sqrt().ceil() as u32;
+	let rows = (views as u32).div_ceil(columns);
+	let sheet = [camera.size[0] * columns, camera.size[1] * rows];
 
 	if sheet.iter().any(|&side| side > SHEET_SIDE) {
 		return Err(Failure::new(
