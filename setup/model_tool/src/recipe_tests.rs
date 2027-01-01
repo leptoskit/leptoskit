@@ -2367,7 +2367,7 @@ fn leave(folder: &Path, what: &str) -> Result<()> {
 }
 
 // Publishes one edit after another until `count` of them are there, oldest first.
-fn publish_edits(bench: &Bench, edits: std::ops::Range<usize>) -> Result<Vec<PathBuf>> {
+pub(crate) fn publish_edits(bench: &Bench, edits: std::ops::Range<usize>) -> Result<Vec<PathBuf>> {
 	let mut recipe = untextured(WALL);
 	let mut made = Vec::new();
 

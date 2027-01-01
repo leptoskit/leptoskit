@@ -1,12 +1,15 @@
 //! Pictures of the two fixtures. The ones that draw need a GPU or a software
 //! Vulkan adapter, and are ignored without `--include-ignored`.
 use crate::{
+	FIXED,
 	camera::{CLIP, Camera, Edges, single},
+	cli,
+	digest::sha256,
 	evaluate::Revision,
 	failure::{Code, Failure},
 	query::{Query, Shot},
-	recipe_tests::{Bench, STONE, WALL, parsed, published, untextured},
-	store::Store,
+	recipe_tests::{Bench, STONE, WALL, files, parsed, publish_edits, published, untextured},
+	store::{REVISIONS_KEPT, Store, Writer},
 	studio::{self, Frame, Pass, SHADOW_REACH, Studio},
 };
 use anyhow::{Context, Result, ensure};
@@ -17,7 +20,12 @@ use leptoskit_game::{
 	World, propagate_transforms,
 };
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{
+	collections::BTreeMap,
+	fs,
+	path::{Path, PathBuf},
+	sync::Arc,
+};
 
 const STONE_CAMERA: &str = include_str!("../recipes/beach_stone/review.camera.json");
 const WALL_CAMERA: &str = include_str!("../recipes/house_wall/outside.camera.json");
@@ -437,7 +445,7 @@ fn picture_questions_say_what_they_lack() -> Result<()> {
 	for (what, words, code, says) in cases {
 		let mut args = vec!["query".to_owned(), store.display().to_string()];
 		args.extend(words.into_iter().map(str::to_owned));
-		let failure = crate::cli::reply(&args, &[], &[])
+		let failure = cli::reply(&args, &[], &[])
 			.context("a recipe command")?
 			.expect_err(what);
 		let detail = failure.detail();
@@ -555,28 +563,263 @@ fn clay_needs_no_texture() -> Result<()> {
 	Ok(())
 }
 
+// A small picture as a query saves one, where a query would.
+fn save(writer: &Writer, revision: &str, name: &str) -> Result<PathBuf> {
+	let picture = frame(5, 3, |x, y| [x as u8 * 40, y as u8 * 80, 7, 255]);
+	writer.save_picture(revision, name, &picture.png()?)?;
+	Ok(writer.root().join("pictures").join(revision).join(name))
+}
+
+fn id(revision: &Path) -> Result<&str> {
+	let name = revision.file_name().and_then(|name| name.to_str());
+	name.context("a revision")
+}
+
+// What somebody may keep beside the pictures of a revision. Some of it looks like what a
+// query drew, and some of it was that once. Returns what `files` has to find again.
+fn keep_beside(writer: &Writer, revision: &str) -> Result<BTreeMap<PathBuf, String>> {
+	let drawn = save(writer, revision, "wall.edited.png")?;
+	let folder = drawn.parent().context("a folder")?.to_owned();
+	let bytes = fs::read(&drawn)?;
+
+	// A picture that somebody drew over, and one that they put aside under a new name.
+	let mut edited = bytes.clone();
+	*edited.last_mut().context("a picture")? ^= 1;
+	fs::write(&drawn, edited)?;
+	fs::write(folder.join("favourite.png"), &bytes)?;
+	// Pictures of their own.
+	let own = frame(4, 4, |_, _| [9, 9, 9, 255]).png()?;
+	fs::write(folder.join("personal.png"), &own)?;
+	fs::write(folder.join("wall.outside.png"), &own)?;
+	fs::write(folder.join("empty.png"), "")?;
+
+	for name in [
+		"notes.md",
+		"write-up.md",
+		"write-abcdef",
+		"scene.png/plan.md",
+	] {
+		let path = folder.join(name);
+		fs::create_dir_all(path.parent().context("a folder")?)?;
+		fs::write(path, format!("{name} is mine"))?;
+	}
+
+	files(&folder)
+}
+
+// Fails with the files that are gone or changed.
+fn all_there(theirs: &BTreeMap<PathBuf, String>, store: &Path) -> Result<()> {
+	let found = files(store)?;
+	let lost: Vec<_> = theirs
+		.iter()
+		.filter(|(path, digest)| found.get(*path) != Some(digest))
+		.map(|(path, _)| path.strip_prefix(store).unwrap_or(path))
+		.collect();
+	ensure!(lost.is_empty(), "lost or changed: {lost:?}");
+	Ok(())
+}
+
+// Real runs push revisions out of a full store. The pictures that were drawn of them go in
+// the same run, and nothing that somebody keeps beside them does, whether its revision is
+// there, is gone, or never was.
 #[test]
-fn pictures_go_with_their_revision() -> Result<()> {
-	let bench = stone()?;
+fn eviction_takes_only_pictures_that_were_drawn() -> Result<()> {
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..REVISIONS_KEPT)?;
 	let store = Store::open(&bench.store())?;
-	let revision = store.resolve(None)?;
-	let before = published(&bench.store())?;
+	let pictures = bench.store().join("pictures");
+	let [mixed, plain, .., current] = made.as_slice() else {
+		anyhow::bail!("a full store");
+	};
 	let writer = store.lock()?;
-	let kept = writer.save_picture(&revision, "kept.png", b"png")?;
-	let orphan = writer.save_picture("0000000000000000", "orphan.png", b"png")?;
-	let half = kept.with_file_name("write-dead");
-	fs::write(&half, b"half")?;
+	let mut theirs = keep_beside(&writer, id(mixed)?)?;
+	theirs.extend(keep_beside(&writer, id(current)?)?);
+
+	// Folders that go with no revision: of another name, with the name of one that never
+	// was, and a picture that was drawn of another revision.
+	let stray = pictures.join("0123456789abcdef");
+	fs::create_dir_all(&stray)?;
+	fs::write(stray.join("personal.png"), "mine")?;
+	let drawn = save(&writer, id(plain)?, "wall.outside.png")?;
+	fs::copy(&drawn, stray.join("wall.outside.png"))?;
+	fs::create_dir(pictures.join("00000000000000ab"))?;
+
+	for path in [
+		"reference/board.png",
+		"write-plans/plan.md",
+		"stage-set/a.png",
+	] {
+		let path = pictures.join(path);
+		fs::create_dir_all(path.parent().context("a folder")?)?;
+		fs::write(path, "mine")?;
+	}
+
+	fs::write(pictures.join("write-up.md"), "mine")?;
+	fs::write(
+		pictures.join("fedcba9876543210"),
+		"a file with the name of a revision",
+	)?;
+	theirs.extend(files(&stray)?);
+	theirs.extend(files(&pictures)?.into_iter().filter(|(path, _)| {
+		let folder = path
+			.strip_prefix(&pictures)
+			.ok()
+			.and_then(|path| path.iter().next());
+		!made.iter().any(|made| made.file_name() == folder)
+	}));
+
+	let mixed_drawn = [
+		save(&writer, id(mixed)?, "wall.front.png")?,
+		save(&writer, id(mixed)?, "wall.front.turn-01-of-04.png")?,
+	];
+	let live = save(&writer, id(current)?, "wall.front.png")?;
+	drop(writer);
+
+	// While every revision is there, so is every picture.
+	let all = files(&pictures)?;
+	store.lock()?.sweep()?;
+	assert_eq!(files(&pictures)?, all);
+
+	// One run takes the place of the oldest revision, and the next of the one after it.
+	publish_edits(&bench, REVISIONS_KEPT..REVISIONS_KEPT + 1)?;
+	ensure!(!mixed.exists(), "the oldest revision goes");
+	let left: Vec<_> = mixed_drawn.iter().filter(|path| path.exists()).collect();
+	assert_eq!(
+		left,
+		Vec::<&PathBuf>::new(),
+		"pictures of a revision that is gone"
+	);
+	all_there(&theirs, &bench.store())?;
+	ensure!(drawn.is_file(), "the picture of a revision that is there");
+
+	publish_edits(&bench, REVISIONS_KEPT + 1..REVISIONS_KEPT + 3)?;
+	ensure!(!plain.exists(), "the next revision goes");
+	ensure!(
+		!pictures.join(id(plain)?).exists(),
+		"a folder of nothing but drawn pictures goes with them"
+	);
+	all_there(&theirs, &bench.store())?;
+	ensure!(pictures.join("00000000000000ab").is_dir());
+	ensure!(live.is_file(), "the picture of a revision that is there");
+	Ok(())
+}
+
+// A query or a run can die at any instruction. Half a picture never has the name of one,
+// and pictures that a run did not get to go with the next.
+#[test]
+fn what_an_interrupted_picture_left_is_cleared() -> Result<()> {
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..1)?;
+	let before = published(&bench.store())?;
+	let store = Store::open(&bench.store())?;
+	let writer = store.lock()?;
+	let kept = save(&writer, id(&made[0])?, "kept.png")?;
+	// Killed once the revision was gone, and before its pictures were.
+	let orphan = save(&writer, "0000000000000000", "orphan.png")?;
+	drop(writer);
 	ensure!(
 		published(&bench.store())? == before,
 		"a picture never lands inside a revision"
 	);
-	writer.sweep()?;
+
+	// Killed while it wrote. The store's mark is in the name, as in all that it writes.
+	let mark = fs::read_to_string(bench.store().join("lock"))?;
+	let half = bench.store().join(format!("write-{mark}-dead"));
+	fs::write(&half, b"half")?;
+	// The same word in a name says nothing by itself.
+	let theirs = [
+		kept.with_file_name("write-dead"),
+		kept.with_file_name("write-0123456789abcdef0123456789abcdef-dead"),
+	];
+
+	for path in &theirs {
+		fs::write(path, "mine")?;
+	}
+
+	publish_edits(&bench, 1..2)?;
+	ensure!(!half.exists(), "half a picture is left");
+	ensure!(!orphan.exists(), "a picture of no revision is left");
+	ensure!(!orphan.with_file_name("").exists(), "and its folder");
 	ensure!(kept.is_file(), "the picture of a living revision stays");
-	ensure!(!half.exists(), "half a picture is cleared");
-	ensure!(
-		!orphan.exists(),
-		"the picture of a revision that is gone goes with it"
+
+	for path in &theirs {
+		assert_eq!(fs::read(path)?, b"mine", "{}", path.display());
+	}
+
+	Ok(())
+}
+
+// A query draws over the picture that it drew before, and over nothing else.
+#[test]
+fn a_picture_is_not_drawn_over_the_file_of_somebody() -> Result<()> {
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..1)?;
+	let store = Store::open(&bench.store())?;
+	let writer = store.lock()?;
+	let drawn = save(&writer, id(&made[0])?, "wall.front.png")?;
+	let first = fs::read(&drawn)?;
+	save(&writer, id(&made[0])?, "wall.front.png")?;
+	assert_eq!(
+		fs::read(&drawn)?,
+		first,
+		"the same picture is the same file"
 	);
+
+	let mut edited = first;
+	*edited.last_mut().context("a picture")? ^= 1;
+
+	for theirs in [edited, frame(4, 4, |_, _| [9; 4]).png()?, b"notes".to_vec()] {
+		fs::write(&drawn, &theirs)?;
+		let error =
+			save(&writer, id(&made[0])?, "wall.front.png").expect_err("not a drawn picture");
+		assert_eq!(fs::read(&drawn)?, theirs);
+		let failure = error.downcast_ref::<Failure>().context("a failure")?;
+		assert_eq!(failure.detail().code, Code::InvalidStore, "{failure}");
+		let named = drawn.display().to_string();
+		ensure!(failure.detail().next.contains(&named), "{failure}");
+	}
+
+	fs::rename(&drawn, drawn.with_file_name("mine.png"))?;
+	save(&writer, id(&made[0])?, "wall.front.png")?;
+	Ok(())
+}
+
+// Somebody may keep their pictures on another disk. What a link leads to is theirs.
+#[cfg(unix)]
+#[test]
+fn a_link_among_pictures_is_left_there() -> Result<()> {
+	use std::os::unix::fs::symlink;
+	let bench = Bench::new()?;
+	publish_edits(&bench, 0..1)?;
+	let store = Store::open(&bench.store())?;
+	let writer = store.lock()?;
+	let elsewhere = bench.root.path().join("elsewhere");
+	let pictures = bench.store().join("pictures");
+	fs::create_dir(&elsewhere)?;
+	// A linked file among the pictures of a revision that is gone, and a linked folder.
+	let drawn = save(&writer, "0000000000000000", "linked.png")?;
+	fs::rename(&drawn, elsewhere.join("linked.png"))?;
+	symlink(elsewhere.join("linked.png"), &drawn)?;
+	let gone = save(&writer, "0000000000000001", "moved.png")?;
+	let folder = gone.parent().context("a folder")?;
+	fs::rename(folder, elsewhere.join("folder"))?;
+	symlink(elsewhere.join("folder"), folder)?;
+	let before = files(&elsewhere)?;
+	assert_eq!(before.len(), 2);
+	drop(writer);
+	publish_edits(&bench, 1..2)?;
+	assert_eq!(files(&elsewhere)?, before);
+	ensure!(drawn.is_symlink() && folder.is_symlink());
+
+	// And with every picture elsewhere, a run looks at none of them.
+	fs::rename(&pictures, elsewhere.join("pictures"))?;
+	symlink(elsewhere.join("pictures"), &pictures)?;
+	let writer = store.lock()?;
+	save(&writer, "0000000000000002", "orphan.png")?;
+	drop(writer);
+	let before = files(&elsewhere)?;
+	publish_edits(&bench, 2..3)?;
+	assert_eq!(files(&elsewhere)?, before);
 	Ok(())
 }
 
@@ -711,6 +954,62 @@ fn picture_repeats_and_reports_what_the_model_covers() -> Result<()> {
 		cut["silhouette"]["cutBy"].as_array().map(Vec::len) == Some(4),
 		"too close, and the picture cuts the stone off on every side"
 	);
+	Ok(())
+}
+
+// The whole way, in the words that an agent types: a picture is asked for, somebody puts
+// their own beside it, and edits push its revision out.
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn a_picture_asked_for_goes_and_the_one_beside_it_stays() -> Result<()> {
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..1)?;
+	let camera = bench.camera_file(&small(WALL_CAMERA, |_| {}))?;
+	let words = [
+		"query",
+		&bench.store().display().to_string(),
+		"turntable",
+		"house_wall_right.glb",
+		"--camera",
+		&camera.display().to_string(),
+		"--views",
+		"2",
+	]
+	.map(str::to_owned);
+	let ask = || cli::reply(&words, &[], &FIXED).context("`query` is a recipe command");
+	let answer = ask()??;
+	let drawn = [
+		&answer["views"][0]["picture"],
+		&answer["views"][1]["picture"],
+		&answer["sheet"]["picture"],
+	];
+	let mut shown = Vec::new();
+
+	for picture in drawn {
+		let path = PathBuf::from(picture["file"].as_str().context("a file")?);
+		let bytes = fs::read(&path)?;
+		assert_eq!(picture["bytes"], bytes.len());
+		// Any reader of PNG files reads it, and finds the pixels that were drawn.
+		let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes)).read_info()?;
+		let mut rgba = vec![0; reader.output_buffer_size()];
+		reader.next_frame(&mut rgba)?;
+		assert_eq!(picture["rgbaSha256"], sha256(&rgba).as_str());
+		shown.push((path, bytes));
+	}
+
+	ensure!(ask()?? == answer, "asked again, it is the same answer");
+	let personal = shown[0].0.with_file_name("personal.png");
+	fs::write(&personal, &shown[0].1)?;
+	let notes = shown[0].0.with_file_name("write-up.md");
+	fs::write(&notes, "mine")?;
+	publish_edits(&bench, 1..REVISIONS_KEPT)?;
+	ensure!(shown.iter().all(|(path, _)| path.is_file()));
+	publish_edits(&bench, REVISIONS_KEPT..REVISIONS_KEPT + 2)?;
+	ensure!(!made[0].exists(), "its revision is gone");
+	let left: Vec<_> = shown.iter().filter(|(path, _)| path.exists()).collect();
+	ensure!(left.is_empty(), "{} drawn pictures are left", left.len());
+	assert_eq!(fs::read(personal)?, shown[0].1);
+	assert_eq!(fs::read(notes)?, b"mine");
 	Ok(())
 }
 

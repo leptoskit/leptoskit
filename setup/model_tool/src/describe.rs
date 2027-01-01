@@ -210,7 +210,9 @@ fn camera() -> Result<Value> {
 		"clay": "--clay draws the geometry with one plain material and no texture, to judge \
 			form alone. It changes no outline",
 		"pictures": "FOLDER/pictures/REVISION/FILE.CAMERA[.clay].png, beside the revisions and \
-			never inside one. They go when their revision goes",
+			never inside one. Each carries a stamp in a text chunk, and goes when its revision \
+			goes. A file without one that fits, such as a picture that was edited or renamed, is \
+			yours: it stays, and no picture is drawn over it",
 		"renderer": "the renderer the game draws with, on a GPU or a software adapter, without \
 			a window. Every answer names the adapter. One revision and one camera give the same \
 			bytes on one adapter and driver; compare pictures only from the same one",

@@ -132,16 +132,16 @@ impl Subject<'_> {
 	}
 
 	fn write(&self, revision: &str, name: &str, written: &Written) -> Result<Value> {
-		let file = self
+		let saved = self
 			.store
 			.lock()?
 			.save_picture(revision, name, written.png)?;
 		Ok(json!({
-			"file": file,
+			"file": saved.file,
 			"width": written.size[0],
 			"height": written.size[1],
 			"rgbaSha256": written.rgba_sha256,
-			"bytes": written.png.len(),
+			"bytes": saved.bytes,
 		}))
 	}
 }

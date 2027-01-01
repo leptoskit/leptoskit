@@ -66,7 +66,7 @@ Every point of a mesh casts 32 visibility rays, so work grows with the square of
 | `head.json`           | The current revision and the one before it                          |
 | `revisions/REVISION/` | The published files of one revision and `revision.json`, its record |
 | `cache/`              | Step results, each behind the digest of its own bytes               |
-| `pictures/REVISION/`  | The pictures asked of a revision. They go when it goes              |
+| `pictures/REVISION/`  | The pictures drawn of a revision. They go when it goes              |
 | `last-run.json`       | The reply of the last run, also when it failed                      |
 | `encoder.json`        | The encoder's digest, with the size and times of the file it is of  |
 
@@ -80,7 +80,7 @@ A pin is an operation's version together with the digests of what it writes for 
 
 **Damage.** Every cache entry starts with the SHA-256 of its payload, and a read checks it. A record lists the SHA-256 of every published file. Before a run answers `unchanged`, and before `section` or a picture reads a model, the files are compared with the record. Damage fails with `invalid-store` and names the folder or entry to remove. It is never built into a revision.
 
-**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files, half-removed results and revisions without a record. Removal renames before it deletes, so a run killed halfway leaves nothing that reads as a revision.
+**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files and half-removed results, and the pictures of a revision that it had removed. Removal renames before it deletes, so a run killed halfway leaves nothing that reads as a revision.
 
 **Leftovers.** The first run puts the store's mark into `lock`: 32 random digits. The name of everything temporary carries the mark, as in `stage-MARK-…`, `write-MARK-…` and `gone-MARK-…`. Only a name with this store's own mark is a leftover, so `write-up.md` and `stage-plans/` are safe beside them. A `lock` that holds anything else is refused and left as it is.
 
@@ -137,7 +137,7 @@ A camera is a file. It holds the eye, the target, the field of view and the size
 
 A view that shows nothing of the part fails with `out-of-view`, and its `next` holds a target and an eye that show all of it from the side the eye was on. A fault in a camera file names its field, as a fault in a recipe does.
 
-Pictures are written beside the revisions, never inside one, so asking for one changes nothing that was published. They are no part of the byte contract: another GPU or driver gives other pixels.
+Pictures are written beside the revisions, never inside one, so asking for one changes nothing that was published. Each carries a stamp: a text chunk, which viewers skip, with the SHA-256 of its place and of the rest of the file. By that a run knows it when its revision goes. **A picture that you edit, rename or copy is yours**, and so is anything else you keep there. No run removes it, and no query draws over it. Pictures are no part of the byte contract: another GPU or driver gives other pixels.
 
 ### Failures
 
@@ -243,13 +243,13 @@ This starts again from an empty store and ends with the difference between two r
 
 ```console
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt}'
-{"ok":true,"revision":"a967bcb09acbbd69","rebuilt":["colour","normal","visibility","pebble[0]","pebble[1]"]}
+{"ok":true,"revision":"43802465a610719c","rebuilt":["colour","normal","visibility","pebble[0]","pebble[1]"]}
 
 $ tool query store silhouette beach_stone.glb --camera work/review.camera.json | jq -c '{revision, size, silhouette}'
-{"revision":"a967bcb09acbbd69","size":[512,512],"silhouette":{"boxPx":[48,151,434,213],"centrePx":[268.33,259.01],"coverage":0.274627685546875,"coveredPixels":71992,"cutBy":[]}}
+{"revision":"43802465a610719c","size":[512,512],"silhouette":{"boxPx":[48,151,434,213],"centrePx":[268.33,259.01],"coverage":0.274627685546875,"coveredPixels":71992,"cutBy":[]}}
 
 $ tool query store picture beach_stone.glb --camera work/review.camera.json | jq -c '{revision, camera: .camera.name, picture, renderer: .renderer.adapter}'
-{"revision":"a967bcb09acbbd69","camera":"review","picture":{"bytes":171438,"file":"store/pictures/a967bcb09acbbd69/beach_stone.review.png","height":512,"rgbaSha256":"ab3d3655802835efed407c104d5209b734583faa6097217b46ed1c61e61a9a31","width":512},"renderer":"llvmpipe (LLVM 21.1.8, 256 bits)"}
+{"revision":"43802465a610719c","camera":"review","picture":{"bytes":171685,"file":"store/pictures/43802465a610719c/beach_stone.review.png","height":512,"rgbaSha256":"7cfc2c8f7b3f8d958af7b05972f4a96a2005b11c7be424b0b8f2e833de3e9913","width":512},"renderer":"llvmpipe (LLVM 21.1.8, 256 bits)"}
 ```
 
 The stone covers 27% of the picture and nothing cuts it off, so the camera is a good one to keep. A camera that misses is told where to look:
@@ -265,13 +265,13 @@ Make the stone 2 mm taller each way, look at it from four sides, and ask how the
 ```console
 $ sed -i 's/"halfSizeM": \[0.04, 0.015,/"halfSizeM": [0.04, 0.017,/' work/recipe.json
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, previous, rebuilt}'
-{"ok":true,"revision":"0925e31b8b58d166","previous":"a967bcb09acbbd69","rebuilt":["pebble[0]","pebble[1]"]}
+{"ok":true,"revision":"a03b8f8714dd3c05","previous":"43802465a610719c","rebuilt":["pebble[0]","pebble[1]"]}
 
 $ tool query store turntable beach_stone.glb --camera work/review.camera.json --views 4 | jq -c '{sheet: .sheet.picture.file, views: [.views[] | {turnDeg, eyeM, boxPx: .silhouette.boxPx}]}'
-{"sheet":"store/pictures/0925e31b8b58d166/beach_stone.review.turn-04.sheet.png","views":[{"turnDeg":0.0,"eyeM":[0.076,0.11,0.23],"boxPx":[48,142,434,228]},{"turnDeg":90.0,"eyeM":[0.23,0.11,-0.076],"boxPx":[90,139,332,261]},{"turnDeg":180.0,"eyeM":[-0.076,0.11,-0.23],"boxPx":[47,157,420,232]},{"turnDeg":270.0,"eyeM":[-0.23,0.11,0.076],"boxPx":[79,136,338,251]}]}
+{"sheet":"store/pictures/a03b8f8714dd3c05/beach_stone.review.turn-04.sheet.png","views":[{"turnDeg":0.0,"eyeM":[0.076,0.11,0.23],"boxPx":[48,142,434,228]},{"turnDeg":90.0,"eyeM":[0.23,0.11,-0.076],"boxPx":[90,139,332,261]},{"turnDeg":180.0,"eyeM":[-0.076,0.11,-0.23],"boxPx":[47,157,420,232]},{"turnDeg":270.0,"eyeM":[-0.23,0.11,0.076],"boxPx":[79,136,338,251]}]}
 
 $ tool query store difference beach_stone.glb --camera work/review.camera.json | jq -c '{from, to, identical, difference, boxes: [.silhouettes.from.boxPx, .silhouettes.to.boxPx], picture: .pictures.difference.file, gain: .pictures.differenceGain}'
-{"from":"a967bcb09acbbd69","to":"0925e31b8b58d166","identical":false,"difference":{"boxPx":[48,142,434,228],"differentPixels":76923,"max":145,"mean":3.52701473236084,"overThreshold":51199,"threshold":8},"boxes":[[48,151,434,213],[48,142,434,228]],"picture":"store/pictures/0925e31b8b58d166/beach_stone.review.difference-a967bcb09acbbd69.png","gain":1}
+{"from":"43802465a610719c","to":"a03b8f8714dd3c05","identical":false,"difference":{"boxPx":[48,142,434,228],"differentPixels":76868,"max":155,"mean":3.526759147644043,"overThreshold":51040,"threshold":8},"boxes":[[48,151,434,213],[48,142,434,228]],"picture":"store/pictures/a03b8f8714dd3c05/beach_stone.review.difference-43802465a610719c.png","gain":1}
 ```
 
 The box grew by 9 rows at the top and 6 at the bottom and kept its width, which is what the edit meant to do. The difference picture shows the same: a bright edge above and below, and the vein moved with the surface.

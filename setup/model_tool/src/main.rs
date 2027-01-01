@@ -20,6 +20,7 @@ mod recipe;
 #[cfg(test)]
 mod recipe_tests;
 mod revolve;
+mod stamp;
 mod stone;
 mod store;
 mod strict;

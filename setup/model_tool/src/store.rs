@@ -8,12 +8,13 @@
 //! No writer removes what somebody else put here, whatever it is called. The lock file
 //! holds the store's mark, which is random, and the name of everything temporary carries
 //! it, so a leftover is known for the store's own. A step result is known by the digest
-//! it starts with, and a revision by its record and the digests in it. What does not
-//! match stays, and so does everything beside it in the same revision.
+//! it starts with, a revision by its record and the digests in it, and a picture by its
+//! stamp. What does not match stays, and so does everything beside it in a revision.
 use crate::{
 	digest,
 	evaluate::{IMAGE, MESH, Revision},
 	failure::{Code, Failure, Result},
+	stamp,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -59,6 +60,12 @@ pub const REVISIONS_KEPT: usize = 16;
 pub struct Store {
 	root: PathBuf,
 	pub cache_bytes: u64,
+}
+
+/// A picture as it was written: where, and how many bytes.
+pub struct Saved {
+	pub file: PathBuf,
+	pub bytes: usize,
 }
 
 /// The one writer of a store, for as long as this value lives.
@@ -211,6 +218,19 @@ fn foreign(revision: &Path) -> Result<Option<PathBuf>> {
 	}
 
 	Ok(None)
+}
+
+// Where a picture belongs, as its stamp has it.
+fn place(revision: &str, picture: &str) -> String {
+	format!("{revision}/{picture}")
+}
+
+// Whether a file among the pictures of a revision is one that a query drew of it, as it
+// drew it.
+fn is_drawn(revision: &str, path: &Path) -> Result<bool> {
+	Ok(path.extension().is_some_and(|extension| extension == "png")
+		&& is_file(path)?
+		&& stamp::is_stamped(&read(path)?, &place(revision, name(path))))
 }
 
 impl Store {
@@ -623,14 +643,36 @@ impl Writer<'_> {
 
 	/// Writes a picture of a revision beside the store's revisions, never inside one: a
 	/// revision's folder holds only what its recipe published. Drawing needs no lock, and
-	/// only this last step takes its turn, so that a sweep never meets half a picture
-	/// whose writer is alive.
-	pub fn save_picture(&self, revision: &str, name: &str, png: &[u8]) -> Result<PathBuf> {
+	/// only this last step takes its turn.
+	///
+	/// The file is stamped for its place, by which it is known when its revision goes. It
+	/// takes the place of a picture that was drawn before, and of nothing else.
+	pub fn save_picture(&self, revision: &str, name: &str, png: &[u8]) -> Result<Saved> {
 		let folder = self.root.join(PICTURES).join(revision);
+		let file = folder.join(name);
+
+		if standing(&file)?.is_some() && !is_drawn(revision, &file)? {
+			return Err(Failure::new(
+				Code::InvalidStore,
+				format!(
+					"{} is where this picture goes, and it is not one that a query drew, or it \
+					 changed since",
+					file.display()
+				),
+				format!(
+					"move {} away and ask again, or give the camera another `name`",
+					file.display()
+				),
+			));
+		}
+
 		fs::create_dir_all(&folder).map_err(|error| Failure::io("create", &folder, &error))?;
-		let path = folder.join(name);
-		self.write(&path, png)?;
-		Ok(path)
+		let stamped = stamp::stamped(png, &place(revision, name));
+		self.write(&file, &stamped)?;
+		Ok(Saved {
+			file,
+			bytes: stamped.len(),
+		})
 	}
 
 	pub fn set_last_run(&self, report: &Value) -> Result<()> {
@@ -696,6 +738,36 @@ impl Writer<'_> {
 
 		for path in leaving {
 			self.discard(path)?;
+			self.drop_pictures(name(path))?;
+		}
+
+		Ok(())
+	}
+
+	// Removes the pictures that queries drew of a revision that is gone. A folder of nothing
+	// else goes in one step with them. Whatever no query drew stays where it is.
+	fn drop_pictures(&self, revision: &str) -> Result<()> {
+		let folder = self.root.join(PICTURES).join(revision);
+
+		if !standing(&folder)?.is_some_and(|data| data.is_dir()) {
+			return Ok(());
+		}
+
+		let all = listed(&folder)?;
+		let mut drawn = Vec::new();
+
+		for path in &all {
+			if is_drawn(revision, path)? {
+				drawn.push(path);
+			}
+		}
+
+		if !drawn.is_empty() && drawn.len() == all.len() {
+			return self.discard(&folder);
+		}
+
+		for path in drawn {
+			self.discard(path)?;
 		}
 
 		Ok(())
@@ -729,7 +801,8 @@ impl Writer<'_> {
 	}
 
 	/// Removes what interrupted writers left, then the least recently used step results
-	/// above the byte limit, then the pictures of revisions that are gone.
+	/// above the byte limit, then the pictures that queries drew of revisions that are
+	/// gone. What neither a run nor a query wrote stays.
 	pub fn sweep(&self) -> Result<()> {
 		// No other writer is alive while this one holds the lock, so everything
 		// temporary with the mark of this store belongs to one that died.
@@ -775,28 +848,20 @@ impl Writer<'_> {
 			total -= bytes;
 		}
 
-		// Pictures go with the revision they show, and so does what a picture that was
-		// never finished left behind.
+		// A run that died between the two left the pictures of a revision that it removed.
 		let pictures = self.root.join(PICTURES);
 
-		if !pictures.is_dir() {
+		if !standing(&pictures)?.is_some_and(|data| data.is_dir()) {
 			return Ok(());
 		}
 
 		for folder in listed(&pictures)? {
-			let shown = folder
-				.file_name()
-				.is_some_and(|revision| self.root.join(REVISIONS).join(revision).is_dir());
+			let revision = name(&folder);
 
-			if !shown {
-				self.discard(&folder)?;
-				continue;
-			}
-
-			for path in listed(&folder)? {
-				if name(&path).starts_with(WRITE) {
-					self.discard(&path)?;
-				}
+			if digest::is_hex(revision, REVISION_CHARS)
+				&& standing(&self.folder(revision))?.is_none()
+			{
+				self.drop_pictures(revision)?;
 			}
 		}
 
