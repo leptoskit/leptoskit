@@ -137,6 +137,15 @@ impl Tail {
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
 		ring.expired_through = Some(ring.expired_through.map_or(cutoff, |old| old.max(cutoff)));
 		ring.events.retain(|event| event.received > cutoff);
+		self.trim_storage(&mut ring.events);
+	}
+
+	/// Dropping entries returns their permits but leaves the deque allocated.
+	/// Trim once per sweep or batch and leave room for growth to avoid churn.
+	fn trim_storage(&self, events: &mut VecDeque<Entry>) {
+		if self.budget.is_some() && events.len() <= events.capacity() / 4 {
+			events.shrink_to(events.len() * 2);
+		}
 	}
 
 	/// An empty ring.
@@ -219,6 +228,8 @@ impl Tail {
 				properties,
 			});
 		}
+
+		self.trim_storage(&mut ring.events);
 	}
 
 	/// The events after `after`, oldest first, and the sequence the ring
@@ -323,6 +334,69 @@ mod tests {
 			properties: r#"{"plan":"pro"}"#.into(),
 			source: crate::service::Source::Client,
 		}
+	}
+
+	#[test]
+	fn managed_sweeps_reclaim_sparse_and_empty_ring_storage() {
+		let event = row("view", "visitor", 1_000);
+		let cutoff = event.timestamp;
+		let fresh = cutoff + chrono::TimeDelta::seconds(1);
+		let process = Arc::new(Semaphore::new(super::MANAGED_BYTES));
+		let tail = Tail::managed(Arc::clone(&process));
+		let slots = || tail.events.lock().unwrap().events.capacity();
+
+		tail.append_received([(&event, fresh)].into_iter());
+		let one_event_available = process.available_permits();
+		tail.append_received(std::iter::repeat_n((&event, cutoff), 63));
+		let peak = slots();
+		assert!(process.available_permits() < one_event_available);
+
+		tail.expire(cutoff);
+		let sparse = slots();
+		let (events, latest, missed) = tail.since(0);
+		assert_eq!((events.len(), latest, missed), (1, 64, true));
+		assert_eq!(events[0].seq, 1);
+		assert_eq!(events[0].properties["plan"], "pro");
+		assert_eq!(process.available_permits(), one_event_available);
+
+		tail.expire(fresh);
+		assert_eq!(tail.since(0), (vec![], 64, true));
+		assert_eq!(process.available_permits(), super::MANAGED_BYTES);
+		assert_eq!(slots(), 0);
+		assert!(
+			sparse <= peak / 2,
+			"sparse ring kept {sparse} of {peak} slots"
+		);
+	}
+
+	#[test]
+	fn managed_byte_eviction_reclaims_slots_at_the_end_of_the_batch() {
+		const LIMIT: usize = 32 << 10;
+		let process = Arc::new(Semaphore::new(LIMIT));
+		let tail = Tail::with_limit(Arc::clone(&process), LIMIT);
+		let slots = || tail.events.lock().unwrap().events.capacity();
+
+		let small = row("view", "visitor", 1_000);
+		tail.append(&[&small]);
+		let remaining = process.available_permits();
+		tail.append(&[&small; 63]);
+		let peak = slots();
+
+		// The larger event needs the entire budget, including the first event's charge.
+		let mut large = small.clone();
+		large.properties.push_str(&" ".repeat(remaining));
+		tail.append(&[&large]);
+
+		let (events, latest, missed) = tail.since(0);
+		assert_eq!((events.len(), latest, missed), (1, 65, true));
+		assert_eq!(events[0].seq, 65);
+		assert_eq!(events[0].properties["plan"], "pro");
+		assert_eq!(process.available_permits(), 0);
+
+		let sparse = slots();
+		assert!(sparse <= peak / 2, "eviction kept {sparse} of {peak} slots");
+		drop(tail);
+		assert_eq!(process.available_permits(), LIMIT);
 	}
 
 	#[test]
