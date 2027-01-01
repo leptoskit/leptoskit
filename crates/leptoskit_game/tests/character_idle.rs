@@ -292,10 +292,7 @@ fn someone_who_sits_breathes_but_has_no_weight_to_shift() {
 	let mut most = 0.0_f32;
 	beside(&mut rigs, 20.0, |alone, idle| {
 		assert_eq!(alone.bone("pelvis"), idle.bone("pelvis"));
-		// The leg is worked out again for the same ankle, which leaves the knee
-		// where it was up to the last digits of a number.
-		let [was, is] = [alone, idle].map(|rig| rig.bone("calf_l"));
-		assert!(was.distance(is) < 1.0e-6, "{was} to {is}");
+		assert_eq!(alone.bone("calf_l"), idle.bone("calf_l"));
 		most = most.max(apart(alone, idle));
 	});
 	assert!(most > 0.005, "{most}");

@@ -198,6 +198,7 @@ impl Idle {
 		}
 
 		let frame = Frame::of(body, pose);
+
 		let hips = match &body.legs {
 			Some(legs) if weight >= GONE => {
 				let limbs = [0, 1].map(|side| Limb::read(body, &legs[side], pose));
@@ -208,6 +209,7 @@ impl Idle {
 			}
 			_ => Vec3::ZERO,
 		};
+
 		let air = breathe(seed, self.age) * breath;
 		let chest = -frame.ahead * (hips.dot(frame.ahead) * (1.0 + CHEST_BACK))
 			- Vec3::Y * hips.y
@@ -283,6 +285,11 @@ impl Frame {
 		weight: f32,
 		sway: Vec2,
 	) -> Vec3 {
+		// Solving the legs again can move a seated knee even at zero shift.
+		if weight == 0.0 && sway == Vec2::ZERO {
+			return Vec3::ZERO;
+		}
+
 		let to_foot = level(limbs[0].ankle - limbs[1].ankle) * 0.5;
 		// Feet that are together leave nowhere to go.
 		let room = ASIDE.1 * to_foot.dot(self.left).max(0.0) / (ASIDE.0 * leg);
