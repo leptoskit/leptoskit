@@ -23942,6 +23942,140 @@
         {
           "path": [
             "publish",
+            "apple-push"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "List, or with `--apply` make, the changes at Apple that let an iPhone app receive pushes",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--bundle-id"
+              ],
+              "canonical_name": "--bundle-id",
+              "hidden": false,
+              "global": false,
+              "summary": "The app's bundle ID. Defaults to `native.package_id`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--profile-type"
+              ],
+              "canonical_name": "--profile-type",
+              "hidden": false,
+              "global": false,
+              "summary": "The kind of provisioning profile to replace",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "app-store",
+                  "ad-hoc",
+                  "development"
+                ],
+                "default": "app-store"
+              }
+            },
+            {
+              "names": [
+                "--profile"
+              ],
+              "canonical_name": "--profile",
+              "hidden": false,
+              "global": false,
+              "summary": "The name or UUID of the profile to replace, when the bundle ID has more than one of this kind",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--new-profile-name"
+              ],
+              "canonical_name": "--new-profile-name",
+              "hidden": false,
+              "global": false,
+              "summary": "What to call the new profile. Defaults to the old one's name followed by ` (push)`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--out"
+              ],
+              "canonical_name": "--out",
+              "hidden": false,
+              "global": false,
+              "summary": "Where to write the new profile's `.mobileprovision` file, outside the repository. A file that is there already is never overwritten",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--apply"
+              ],
+              "canonical_name": "--apply",
+              "hidden": false,
+              "global": false,
+              "summary": "Make the changes at Apple. Without it they are only listed",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--credentials"
+              ],
+              "canonical_name": "--credentials",
+              "hidden": false,
+              "global": false,
+              "summary": "Existing publish credentials file, as an alternative to the environment",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "publish",
             "play-artifact"
           ],
           "hidden": false,
