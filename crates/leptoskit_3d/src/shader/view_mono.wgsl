@@ -1,0 +1,86 @@
+// One view per pass: its globals, and the entry points.
+
+@group(0) @binding(0) var<uniform> globals: Globals;
+
+@vertex
+fn vs_static(vertex: Vertex, instance: Instance) -> Varyings {
+	return static_vertex(vertex, instance);
+}
+
+@vertex
+fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance) -> Varyings {
+	return skinned_vertex(vertex, skin, instance);
+}
+
+@fragment
+fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+	return mesh_fragment(in, front);
+}
+
+@vertex
+fn vs_outline_static(
+	vertex: OutlineVertex,
+	instance: OutlineInstance,
+	@location(15) ink_vertex: vec4<f32>,
+) -> OutlineVaryings {
+	return outline_static_vertex(vertex, instance, ink_vertex);
+}
+
+@vertex
+fn vs_outline_skinned(
+	vertex: OutlineVertex,
+	skin: Skin,
+	instance: OutlineInstance,
+	@location(15) ink_vertex: vec4<f32>,
+) -> OutlineVaryings {
+	return outline_skinned_vertex(vertex, skin, instance, ink_vertex);
+}
+
+@fragment
+fn fs_outline(in: OutlineVaryings) -> @location(0) vec4<f32> {
+	return outline_fragment(in);
+}
+
+@fragment
+fn fs_outline_solid(in: OutlineVaryings) -> @location(0) vec4<f32> {
+	return outline_solid_fragment(in);
+}
+
+@vertex
+fn vs_knockout_static(
+	vertex: KnockoutVertex,
+	instance: KnockoutInstance,
+	@location(15) ink_vertex: vec4<f32>,
+) -> KnockoutVaryings {
+	return knockout_static_vertex(vertex, instance, ink_vertex);
+}
+
+@vertex
+fn vs_knockout_skinned(
+	vertex: KnockoutVertex,
+	skin: Skin,
+	instance: KnockoutInstance,
+	@location(15) ink_vertex: vec4<f32>,
+) -> KnockoutVaryings {
+	return knockout_skinned_vertex(vertex, skin, instance, ink_vertex);
+}
+
+@fragment
+fn fs_knockout(in: KnockoutVaryings) -> @location(0) vec4<f32> {
+	return knockout_fragment(in);
+}
+
+@fragment
+fn fs_knockout_solid(in: KnockoutVaryings) -> @location(0) vec4<f32> {
+	return knockout_solid_fragment(in);
+}
+
+@vertex
+fn vs_shadow(@builtin(vertex_index) index: u32, instance: ShadowInstance) -> ShadowVaryings {
+	return ground_shadow_vertex(index, instance);
+}
+
+@fragment
+fn fs_shadow(in: ShadowVaryings) -> @location(0) vec4<f32> {
+	return ground_shadow_fragment(in);
+}

@@ -1,0 +1,121 @@
+// Both eyes in one pass: their globals, and entry points that pick the eye's
+// before running the same code as `view_mono.wgsl`. Needs MULTIVIEW.
+
+struct StereoView {
+	// Views start on multiples of 256 bytes, as dynamic offsets must, so the
+	// padding follows from the struct's size: `GLOBALS_STRIDE` in renderer.rs.
+	@align(256) globals: Globals,
+}
+
+@group(0) @binding(0) var<uniform> views: array<StereoView, 2>;
+
+// The view being drawn. Every entry point sets it first.
+var<private> globals: Globals;
+
+fn use_view(view: u32) {
+	globals = views[view].globals;
+}
+
+@vertex
+fn vs_static(vertex: Vertex, instance: Instance, @builtin(view_index) view: u32) -> Varyings {
+	use_view(view);
+	return static_vertex(vertex, instance);
+}
+
+@vertex
+fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance, @builtin(view_index) view: u32) -> Varyings {
+	use_view(view);
+	return skinned_vertex(vertex, skin, instance);
+}
+
+@fragment
+fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool, @builtin(view_index) view: u32) -> @location(0) vec4<f32> {
+	use_view(view);
+	return mesh_fragment(in, front);
+}
+
+@vertex
+fn vs_outline_static(
+	vertex: OutlineVertex,
+	instance: OutlineInstance,
+	@location(15) ink_vertex: vec4<f32>,
+	@builtin(view_index) view: u32,
+) -> OutlineVaryings {
+	use_view(view);
+	return outline_static_vertex(vertex, instance, ink_vertex);
+}
+
+@vertex
+fn vs_outline_skinned(
+	vertex: OutlineVertex,
+	skin: Skin,
+	instance: OutlineInstance,
+	@location(15) ink_vertex: vec4<f32>,
+	@builtin(view_index) view: u32,
+) -> OutlineVaryings {
+	use_view(view);
+	return outline_skinned_vertex(vertex, skin, instance, ink_vertex);
+}
+
+@fragment
+fn fs_outline(in: OutlineVaryings, @builtin(view_index) view: u32) -> @location(0) vec4<f32> {
+	use_view(view);
+	return outline_fragment(in);
+}
+
+@fragment
+fn fs_outline_solid(in: OutlineVaryings, @builtin(view_index) view: u32) -> @location(0) vec4<f32> {
+	use_view(view);
+	return outline_solid_fragment(in);
+}
+
+@vertex
+fn vs_knockout_static(
+	vertex: KnockoutVertex,
+	instance: KnockoutInstance,
+	@location(15) ink_vertex: vec4<f32>,
+	@builtin(view_index) view: u32,
+) -> KnockoutVaryings {
+	use_view(view);
+	return knockout_static_vertex(vertex, instance, ink_vertex);
+}
+
+@vertex
+fn vs_knockout_skinned(
+	vertex: KnockoutVertex,
+	skin: Skin,
+	instance: KnockoutInstance,
+	@location(15) ink_vertex: vec4<f32>,
+	@builtin(view_index) view: u32,
+) -> KnockoutVaryings {
+	use_view(view);
+	return knockout_skinned_vertex(vertex, skin, instance, ink_vertex);
+}
+
+@fragment
+fn fs_knockout(in: KnockoutVaryings, @builtin(view_index) view: u32) -> @location(0) vec4<f32> {
+	use_view(view);
+	return knockout_fragment(in);
+}
+
+@fragment
+fn fs_knockout_solid(in: KnockoutVaryings, @builtin(view_index) view: u32) -> @location(0) vec4<f32> {
+	use_view(view);
+	return knockout_solid_fragment(in);
+}
+
+@vertex
+fn vs_shadow(
+	@builtin(vertex_index) index: u32,
+	instance: ShadowInstance,
+	@builtin(view_index) view: u32,
+) -> ShadowVaryings {
+	use_view(view);
+	return ground_shadow_vertex(index, instance);
+}
+
+@fragment
+fn fs_shadow(in: ShadowVaryings, @builtin(view_index) view: u32) -> @location(0) vec4<f32> {
+	use_view(view);
+	return ground_shadow_fragment(in);
+}

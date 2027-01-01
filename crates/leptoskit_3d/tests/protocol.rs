@@ -315,6 +315,24 @@ fn every_op_round_trips() {
 }
 
 #[test]
+fn every_tone_curve_round_trips() {
+	let ops = [
+		ToneMapper::PbrNeutral,
+		ToneMapper::AgX,
+		ToneMapper::AcesFitted,
+		ToneMapper::Reinhard,
+		ToneMapper::AgXMediumHighContrast,
+	]
+	.map(|tonemap| {
+		Op::SetPostProcess(PostProcessConfig {
+			tonemap,
+			..PostProcessConfig::default()
+		})
+	});
+	assert_eq!(decode_ops(&encode_ops(&ops)).unwrap(), ops);
+}
+
+#[test]
 fn every_event_round_trips() {
 	let events = every_event();
 	let bytes = encode_events(&events);

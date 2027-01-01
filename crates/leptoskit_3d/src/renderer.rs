@@ -45,11 +45,10 @@ use crate::world::World;
 
 /// The most views one target may have.
 pub const MAX_VIEWS: usize = 4;
-const GLOBALS_STRIDE: u64 = 512;
-// Each view's globals are exactly 496 bytes, so adding one 16-byte `pad_stereo`
-// vec4 in the multiview shader matches `GLOBALS_STRIDE` (512 bytes) byte-for-byte.
-const _: () = assert!(size_of::<GlobalsUniform>() == 496);
-const _: () = assert!(size_of::<GlobalsUniform>() as u64 + 16 == GLOBALS_STRIDE);
+/// The bytes from one view's globals to the next: the largest alignment a
+/// device may ask of a dynamic uniform offset. `StereoView` in
+/// `shader/view_stereo.wgsl` is padded the same way.
+pub(crate) const GLOBALS_STRIDE: u64 = (size_of::<GlobalsUniform>() as u64).next_multiple_of(256);
 const NONE: u32 = u32::MAX;
 
 /// One view of the scene: where it looks from, how it projects, and the
@@ -207,7 +206,7 @@ pub struct FrameStats {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
-struct GlobalsUniform {
+pub(crate) struct GlobalsUniform {
 	view_projection: [[f32; 4]; 4],
 	view: [[f32; 4]; 4],
 	camera: [f32; 4],
@@ -3285,8 +3284,7 @@ mod tests {
 	}
 
 	#[test]
-	fn print_style_packs_into_globals_with_headroom() {
-		assert!(size_of::<GlobalsUniform>() as u64 + 16 <= GLOBALS_STRIDE);
+	fn print_style_packs_into_globals() {
 		let style = Style {
 			shading: Shading::Print(Print::default()),
 			ink: None,

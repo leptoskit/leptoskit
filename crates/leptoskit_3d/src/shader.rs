@@ -1,0 +1,101 @@
+//! The mesh shader, composed from the WGSL modules in `shader/`.
+//!
+//! A variant is a list of modules, joined in order. What differs between
+//! variants is a whole module, never an edit to another module's text, so a
+//! change to one cannot silently break the others. `docs/agents/3d.md` says
+//! which module holds what, and how to add a variant.
+
+/// One WGSL file in `shader/`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Module {
+	pub name: &'static str,
+	pub source: &'static str,
+}
+
+macro_rules! module {
+	($name:literal) => {
+		Module {
+			name: $name,
+			source: include_str!(concat!("shader/", $name)),
+		}
+	};
+}
+
+/// The modules every variant has.
+const COMMON: [Module; 12] = [
+	module!("globals.wgsl"),
+	module!("vertex.wgsl"),
+	module!("surface.wgsl"),
+	module!("brdf.wgsl"),
+	module!("environment.wgsl"),
+	module!("pbr.wgsl"),
+	module!("toon.wgsl"),
+	module!("ink.wgsl"),
+	module!("print.wgsl"),
+	module!("output.wgsl"),
+	module!("mesh.wgsl"),
+	module!("ground_shadow.wgsl"),
+];
+
+/// A variant of the mesh shader. All of them have the same entry points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MeshShader {
+	/// The sun and the environment, with no storage buffers or shadow maps, so
+	/// it runs on WebGL2 and OpenGL ES 3.0.
+	Forward,
+	/// [`Self::Forward`] with cascaded shadow maps and clustered punctual
+	/// lights, read from `@group(3)`.
+	Clustered,
+	/// [`Self::Forward`] drawing both eyes in one `MULTIVIEW` pass.
+	Stereo,
+}
+
+impl MeshShader {
+	/// Every variant, for the tests.
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub const ALL: [Self; 3] = [Self::Forward, Self::Clustered, Self::Stereo];
+
+	/// The modules this variant is made of, in order.
+	pub fn modules(self) -> impl Iterator<Item = Module> {
+		let own = match self {
+			Self::Forward => [
+				module!("view_mono.wgsl"),
+				module!("shadows_none.wgsl"),
+				module!("lights_none.wgsl"),
+			],
+			Self::Clustered => [
+				module!("view_mono.wgsl"),
+				module!("shadows_cascaded.wgsl"),
+				module!("lights_clustered.wgsl"),
+			],
+			Self::Stereo => [
+				module!("view_stereo.wgsl"),
+				module!("shadows_none.wgsl"),
+				module!("lights_none.wgsl"),
+			],
+		};
+
+		COMMON.into_iter().chain(own)
+	}
+
+	/// This variant's WGSL.
+	pub fn source(self) -> String {
+		join(self.modules())
+	}
+}
+
+/// Joins modules into one shader, each under a line with its name.
+fn join(modules: impl IntoIterator<Item = Module>) -> String {
+	let mut source = String::new();
+
+	for module in modules {
+		source.push_str("// shader/");
+		source.push_str(module.name);
+		source.push('\n');
+		source.push_str(module.source);
+	}
+	source
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

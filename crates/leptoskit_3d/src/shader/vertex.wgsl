@@ -1,0 +1,188 @@
+// The vertex stage of the lit meshes, static or skinned, with morph targets,
+// and the helpers the ink outline and the paper knockout share with it.
+
+const NONE: u32 = 0xffffffffu;
+const MORPH_WIDTH: u32 = 2048u;
+
+@group(2) @binding(0) var morphs: texture_2d<u32>;
+
+struct Instance {
+	@location(4) model_0: vec4<f32>,
+	@location(5) model_1: vec4<f32>,
+	@location(6) model_2: vec4<f32>,
+	@location(7) model_3: vec4<f32>,
+	// Multiplies base colour; a carries opacity.
+	@location(8) tint: vec4<f32>,
+	// rgb: emissive override; w: its strength, or below 0 for none.
+	@location(9) emissive: vec4<f32>,
+	// rgb: rim colour; w: rim strength.
+	@location(10) rim: vec4<f32>,
+	// x: joints' first texel; y: morph header's texel; z: rim power bits;
+	// w: bit 0 set when the part adds its light to what is behind it, and
+	// in its high half log2 of the length of a unit of the mesh's space in
+	// metres as a half float (0 for 1 m).
+	@location(11) params: vec4<u32>,
+	// rgb: the part's ink; w: its line's weight, 0 for none.
+	@location(14) ink: vec4<f32>,
+}
+
+struct Vertex {
+	@builtin(vertex_index) index: u32,
+	@location(0) position: vec3<f32>,
+	@location(1) normal: vec3<f32>,
+	// xy: TEXCOORD_0, zw: TEXCOORD_1.
+	@location(2) uv: vec4<f32>,
+	@location(3) color: vec4<f32>,
+	// xyz: MikkTSpace tangent; w: bitangent handedness (+1 or -1).
+	@location(15) tangent: vec4<f32>,
+}
+
+struct Skin {
+	@location(12) joints: vec4<u32>,
+	@location(13) weights: vec4<f32>,
+}
+
+struct Varyings {
+	@builtin(position) clip: vec4<f32>,
+	// xyz: world position; w: view-space depth for occlusion and CSM.
+	@location(0) world_depth: vec4<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec4<f32>,
+	@location(3) color: vec4<f32>,
+	@location(4) tint: vec4<f32>,
+	@location(5) emissive: vec4<f32>,
+	@location(6) rim: vec4<f32>,
+	// x: rim power; y: additive flag (0.0 or 1.0).
+	@location(7) @interpolate(flat) power_additive: vec2<f32>,
+	@location(8) @interpolate(flat) ink: vec4<f32>,
+	// The position in the model's own space before morphs and skinning, so
+	// ink drawn on the surface stays fixed to it.
+	@location(9) local: vec3<f32>,
+	// Print mode: high 8 bits are flags (bit 0 flat, bit 1 cross-hatch,
+	// bit 2 rim, bit 3 knockout); low 24 bits index the per-part data texel.
+	@location(10) @interpolate(flat) print_meta: u32,
+	// World-space MikkTSpace tangent xyz and handedness w.
+	@location(11) tangent: vec4<f32>,
+}
+
+// A joint matrix, stored as the three rows of its affine part.
+fn joint(first: u32, index: u32) -> mat4x4<f32> {
+	let at = first + index * 3u;
+	let r0 = data_texel(at);
+	let r1 = data_texel(at + 1u);
+	let r2 = data_texel(at + 2u);
+	return transpose(mat4x4<f32>(r0, r1, r2, vec4<f32>(0.0, 0.0, 0.0, 1.0)));
+}
+
+fn morph_delta(texel: u32) -> vec4<u32> {
+	return textureLoad(morphs, vec2<u32>(texel % MORPH_WIDTH, texel / MORPH_WIDTH), 0);
+}
+
+// Adds the active morph targets' deltas. The header texel holds the
+// primitive's first morph texel, its vertex count, and how many
+// (target, weight) pairs follow, two to a texel.
+fn morph(header_at: u32, vertex: u32, position: ptr<function, vec3<f32>>, normal: ptr<function, vec3<f32>>) {
+	if (header_at == NONE) {
+		return;
+	}
+	let header = data_texel(header_at);
+	let base = u32(header.x);
+	let count = u32(header.y);
+	let pairs = u32(header.z);
+	for (var index = 0u; index < pairs; index += 1u) {
+		let pair = data_texel(header_at + 1u + index / 2u);
+		let target_index = select(u32(pair.x), u32(pair.z), index % 2u == 1u);
+		let weight = select(pair.y, pair.w, index % 2u == 1u);
+		let packed = morph_delta(base + target_index * count + vertex);
+		let position_xy = unpack2x16float(packed.x);
+		let position_z_normal_x = unpack2x16float(packed.y);
+		let normal_yz = unpack2x16float(packed.z);
+		*position += vec3<f32>(position_xy, position_z_normal_x.x) * weight;
+		*normal += vec3<f32>(position_z_normal_x.y, normal_yz) * weight;
+	}
+}
+
+// A position in the mesh's own space, measured in metres of the model's
+// rest pose, which ink on the surface reads. `params`' high half carries
+// `log2(units)` as a half float so quantized and large scales stay normal.
+fn local_position(position: vec3<f32>, params: u32) -> vec3<f32> {
+	return position * exp2(unpack2x16float(params).y);
+}
+
+fn finish(
+	world: vec4<f32>,
+	normal: vec3<f32>,
+	tangent: vec4<f32>,
+	vertex: Vertex,
+	instance: Instance,
+) -> Varyings {
+	var out: Varyings;
+	out.clip = globals.view_projection * world;
+	out.world_depth = vec4<f32>(world.xyz, -(globals.view * world).z);
+	out.normal = normal;
+	out.uv = vertex.uv;
+	out.color = vertex.color;
+	out.tint = instance.tint;
+	out.emissive = instance.emissive;
+	out.rim = instance.rim;
+	let is_print = globals.style.x > 1.5;
+	out.power_additive = vec2<f32>(
+		select(bitcast<f32>(instance.params.z), 0.0, is_print),
+		f32(instance.params.w & 1u),
+	);
+	out.ink = instance.ink;
+	out.local = local_position(vertex.position, instance.params.w);
+	out.print_meta = select(0u, instance.params.z, is_print);
+	out.tangent = tangent;
+	return out;
+}
+
+// The inverse transpose of `m`, up to positive scale, by cofactors;
+// negated for mirrored transforms (negative determinant) so outward
+// normals stay outward.
+fn cofactor_matrix(m: mat3x3<f32>) -> mat3x3<f32> {
+	let c0 = cross(m[1], m[2]);
+	let sign = select(1.0, -1.0, dot(m[0], c0) < 0.0);
+	return mat3x3<f32>(c0 * sign, cross(m[2], m[0]) * sign, cross(m[0], m[1]) * sign);
+}
+
+// Normalizes vectors even at gltfpack-quantized scales (e.g. 5e-5 -> cofactor^2 ~ 1e-18)
+// where a fixed 1e-12 threshold would zero out valid normals/tangents.
+fn normalize_nonzero(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+	let len_sq = dot(v, v);
+	return select(fallback, v * inverseSqrt(len_sq), len_sq > 0.0);
+}
+
+fn static_vertex(vertex: Vertex, instance: Instance) -> Varyings {
+	let model = mat4x4<f32>(instance.model_0, instance.model_1, instance.model_2, instance.model_3);
+	var position = vertex.position;
+	var normal = vertex.normal;
+	morph(instance.params.y, vertex.index, &position, &normal);
+	let world = model * vec4<f32>(position, 1.0);
+	let m = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
+	let cofactor = cofactor_matrix(m);
+	let world_n = normalize_nonzero(cofactor * normal, vec3<f32>(0.0, 1.0, 0.0));
+	let det_sign = select(1.0, -1.0, dot(m[0], cross(m[1], m[2])) < 0.0);
+	let world_t = normalize_nonzero(m * vertex.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+	let handedness = select(1.0, -1.0, vertex.tangent.w < 0.0) * det_sign;
+	return finish(world, world_n, vec4<f32>(world_t, handedness), vertex, instance);
+}
+
+fn skinned_vertex(vertex: Vertex, skin: Skin, instance: Instance) -> Varyings {
+	var position = vertex.position;
+	var normal = vertex.normal;
+	morph(instance.params.y, vertex.index, &position, &normal);
+	let first = instance.params.x;
+	let skinning = joint(first, skin.joints.x) * skin.weights.x
+		+ joint(first, skin.joints.y) * skin.weights.y
+		+ joint(first, skin.joints.z) * skin.weights.z
+		+ joint(first, skin.joints.w) * skin.weights.w;
+	let world = skinning * vec4<f32>(position, 1.0);
+	let m = mat3x3<f32>(skinning[0].xyz, skinning[1].xyz, skinning[2].xyz);
+	let cofactor = cofactor_matrix(m);
+	let world_n = normalize_nonzero(cofactor * normal, vec3<f32>(0.0, 1.0, 0.0));
+	let det_sign = select(1.0, -1.0, dot(m[0], cross(m[1], m[2])) < 0.0);
+	let world_t = normalize_nonzero(m * vertex.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+	let handedness = select(1.0, -1.0, vertex.tangent.w < 0.0) * det_sign;
+	return finish(world, world_n, vec4<f32>(world_t, handedness), vertex, instance);
+}

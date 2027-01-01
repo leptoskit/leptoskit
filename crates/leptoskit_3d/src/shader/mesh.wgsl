@@ -1,0 +1,78 @@
+// The fragment stage of the lit meshes: reads the surface, shades it in the
+// scene's style, adds the rim and the ink, and writes it out.
+
+fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
+	let hidden = occluded(in.clip, in.world_depth.w);
+	if (globals.style.x > 1.5) {
+		// Shaded first and dropped after: on GLSL ES a discarded fragment
+		// leaves its quad's derivatives undefined, and print_shade takes
+		// fwidth and samples a texture.
+		let printed = print_shade(in, front);
+		if (hidden) {
+			discard;
+		}
+		return printed;
+	}
+	if (hidden) {
+		discard;
+	}
+	let surface = read_surface(in, front);
+	let v = normalize(globals.camera.xyz - in.world_depth.xyz);
+	let toon = globals.style.x > 0.5;
+	var color: vec3<f32>;
+	var hatch = 0.0;
+	if (material.flags.y != 0u) {
+		color = surface.base.rgb + surface.emissive;
+	} else if (toon) {
+		let lit = toon_light(surface.base.rgb, surface.metallic, surface.roughness, surface.n, v, surface.ao);
+		color = lit.rgb + surface.emissive;
+		if (globals.shade.w > 0.0) {
+			hatch = globals.shade.w * lit.w * hatching(in.local) * min(in.ink.w, 1.0);
+		}
+	} else {
+		color = shade_pbr(in, surface, v);
+	}
+
+	// The rim: a glow along the silhouette, over everything else. Toon
+	// shading draws it hard-edged, where the soft rim would reach half its
+	// strength.
+	let facing = 1.0 - clamp(dot(surface.n, v), 0.0, 1.0);
+	let facing_edge = max(fwidth(facing), 1.0e-5);
+	if (in.rim.w > 0.0) {
+		var rim = pow(facing, max(in.power_additive.x, 0.01));
+		if (toon) {
+			let start = pow(0.5, 1.0 / max(in.power_additive.x, 0.01));
+			rim = smoothstep(start - facing_edge, start + facing_edge, facing);
+		}
+		color += in.rim.rgb * in.rim.w * rim;
+	}
+
+	color = haze(color, in.world_depth.xyz);
+
+	// Skip inline tonemapping when rendering into an Rgba16Float HDR target
+	// (`globals.params.y < -0.5`) so downstream bloom, auto-exposure, and
+	// filmic tonemapping operate on linear scene radiance.
+	if (globals.params.y >= -0.5) {
+		color = tonemap(color * globals.params.x);
+	}
+	// Ink drawn on the surface, in the part's ink colour exactly: hatching in
+	// the darkest band and the inner line. Both conditions are uniform, so
+	// the inner line's derivatives are too.
+	if (globals.ink.y > 0.0 || globals.shade.w > 0.0) {
+		var inner = 0.0;
+		if (globals.ink.y > 0.0) {
+			// The surface's own facing, before a normal map: from the file's
+			// normal, whichever way the triangle is wound, since quantizing a
+			// mesh turns some of its tiniest triangles over.
+			inner = inner_line(abs(dot(surface.geo_n, v)), in.local, in.ink.w);
+		}
+		color = mix(color, in.ink.rgb, max(hatch, inner));
+	}
+	if (globals.params.y > 0.5) {
+		color = linear_to_srgb(color);
+	}
+	let opacity = clamp(surface.base.a, 0.0, 1.0);
+	// Premultiplied blending adds the colour and keeps what is behind it by
+	// one minus alpha, so an additive part writes no alpha at all.
+	return vec4<f32>(color * opacity, opacity * (1.0 - in.power_additive.y));
+}

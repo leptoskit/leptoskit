@@ -132,6 +132,24 @@ world.get_or_insert_default::<Render3dSettings>().resolution = 0.5;
 
 [`game/carousel`](https://github.com/leptoskit/leptoskit/tree/main/game/carousel) is a complete game in this shape, in a window and in a browser: five hundred shapes and a dancer, with what each frame costs in the corner.
 
+### Match a picture from Blender
+
+If you model and light a scene in Blender, you want to know how near the game's picture is. That only shows when both turn light into screen colours in the same way. In Blender, choose the view `AgX` and the look `Medium High Contrast` under Color Management, then give the game the same tone curve:
+
+```rust
+use leptoskit::game::Render3dSettings;
+use leptoskit::game::leptoskit_3d::ToneMapper;
+
+let settings = world.get_or_insert_default::<Render3dSettings>();
+settings.post_process.tonemap = ToneMapper::AgXMediumHighContrast;
+// Blender's exposure is in stops, and this multiplies: 1 stop is 2.
+settings.exposure = 2.0_f32.powf(0.5);
+```
+
+Greys come out within 1 of Blender's, out of 255, and most colours within 4. The purest blues and reds are further off: up to 40. `ToneMapper::AgX` is a different curve, and does not match Blender's.
+
+This works in a window, and in a browser with WebGPU. With WebGL2 the picture keeps the usual curve, Khronos PBR Neutral, so don't compare it there.
+
 ## Implementing `Game`
 
 Enable the `game` feature and implement `Game`. This is the way with no window: it runs as a desktop binary on Linux, macOS, and Windows. The picture uses Vulkan on Linux, Metal on macOS, and Direct3D 12 on Windows. A machine with no GPU adapter paints the same frame on the CPU, and the report says `painter: cpu`.
