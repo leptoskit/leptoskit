@@ -4,6 +4,12 @@ Keep the display rendering so agents can inspect a live app without keeping a wi
 
 ## Android
 
+Google positions apksim between JVM tests and the emulator. Android CLI 1.1.17205650 gates droidsim 0.1.0 behind `ANDROID_CLI_APKSIM=1 android --no-metrics apksim -- …`. The first launch fetches a pack (about 277 MB on Apple Silicon, 319.5 MB on Linux x86-64). It runs a single APK as a host process, Android 17 API 37 only. Keep the emulator for other API levels, camera, Google Play services, video, remote hosts and standalone test executables. Never install the CLI automatically.
+
+In the Apple Silicon probe the JNI bridge loaded, the Wasm guest started and the first frame took about 1.6 seconds. The engine used about 314 MiB RSS and the CLI wrapper 100 MiB, compared with 3,638 MiB for the headless emulator. A blocking connection to host loopback worked where a timed connect returned ENXIO. Only debug clients on `ro.droidsim=1` omit the connection deadline, including the implicit one in a global hub deadline.
+
+Linux reported `x86_64` and Apple Silicon `arm64-v8a`. Port 5561 registered `emulator-5560` with `device:droidsim`. Pin a separate `--instance` and verify `ro.droidsim.instance` and the process group before shutdown. Install and launch with adb. Use apksim for focus, view trees, screenshots and gestures. adb input can succeed without delivering a tap and `wm size` can remain in portrait after rotation. Read `ctl INSTANCE display` for live bounds. The adbd shell accepts pushes but rejects `timeout` and executing a pushed program with exit 127. Run self-terminating test APKs directly under the test runner’s process group.
+
 The [emulator command line](https://developer.android.com/studio/run/emulator-commandline) allows adb access with `-no-window`. Skip audio and the boot animation. [Automated Test Devices](https://developer.android.com/studio/test/managed-devices) disable hardware rendering, which rules them out for visual checks that depend on it.
 
 In a local Apple Silicon scroll test, automatic GPU selection switched the headless emulator to SwiftShader. Host rendering brought CPU use back near the windowed baseline. The local headless profile selects the host GPU and requests 30 Hz for that launch. Use `LEPTOSKIT_EMULATOR_PROFILE=full` for the SDK defaults when judging frame pacing. Never edit the AVD or persist a refresh rate. [avdslim](https://github.com/kdbhalala/avdslim) illustrates the wider effects of tuning AVD configuration and guest services.

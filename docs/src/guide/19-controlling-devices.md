@@ -15,7 +15,9 @@ leptoskit device list            # a table for humans
 leptoskit device list --json     # the same inventory for scripts
 ```
 
-`leptoskit device boot` starts an iOS simulator or Android virtual device (AVD) without opening a window. You can still take screenshots and send input. Add `--headful` to see the window on the machine that boots it, including an SSH host. In a control document, set `target.headless` to `false` for the same effect with `boot` or `start_emulator`.
+Run `lk device boot` without an ID for [local Android](../platforms/android.md#choose-an-android-runtime). Look for `android_apksim` in `lk device list`. Its serial also starts with `emulator-`. Install and open your APK before taking a screenshot or tapping. A control document can omit `avd` from `start_emulator` and optionally set `android_runtime` to `apksim` or `emulator`.
+
+`leptoskit device boot <id>` starts an iOS simulator or Android virtual device (AVD) without opening a window. You can still take screenshots and send input. Add `--headful` to see the window on the machine that boots it, including an SSH host. In a control document, set `target.headless` to `false` for the same effect with `boot` or `start_emulator`.
 
 On Apple Silicon Macs, a local headless Android emulator [uses the host GPU at 30 Hz](../platforms/android.md#rendering-without-a-window). Set `LEPTOSKIT_EMULATOR_PROFILE=full` to keep the SDK defaults without opening a window.
 
@@ -67,7 +69,7 @@ lk device record scroll.mp4 --device emulator-5554 --seconds 5
 lk device record transition.mov --device 278DD3BE-CDCE-4D60-B5CE-A998A979A078
 ```
 
-Use an Android serial for an MP4 from a local phone or emulator. On a Mac, use an iOS simulator UDID for an H.264 MOV. Find the ID with `lk device list`. Recording works on local devices only and excludes physical iPhones and iPads. Choose 1 to 180 seconds. The default is 10.
+For video, start `lk device boot --android-runtime emulator` and select that serial. apksim supports screenshots only. Use an Android serial for an MP4 from a local phone or emulator. On a Mac, use an iOS simulator UDID for an H.264 MOV. Find the ID with `lk device list`. Recording works on local devices only and excludes physical iPhones and iPads. Choose 1 to 180 seconds. The default is 10.
 
 In a JSON document or the MCP `control` tool, add `{ "action": "device_record", "seconds": 5 }`. The next step waits until the clip finishes. The result gives the video path in the run's artifacts directory. The CLI also keeps this copy when you choose a destination.
 
@@ -77,7 +79,9 @@ A full-resolution screenshot or a raw accessibility XML `source` dump can cost t
 
 <!-- {=deviceSnapshotLoop} -->
 
-LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows, whatever app is on them. Read the screen, act on what it lists, and read it again:
+LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows. For local Android, `lk device boot` prefers apksim on Apple Silicon Macs and x86-64 Linux with Google’s Android CLI. It runs one APK on API 37. Use `lk device boot --android-runtime emulator` for Play services, camera access, recording or other API levels.
+
+Read the screen, act on what it lists, and read it again.
 
 1. Take a `snapshot`: the screen as text, with a ref such as `@e3` for everything that takes input. It is cheaper than a `screenshot` and leaves nothing to guess.
 2. Act on a ref or on visible text (`tap`, `enter_text`, `scroll_to`, `press_key`, `back`). Refs stay valid for later commands, and an element that moved or is under the keyboard is found again.
@@ -114,7 +118,8 @@ Useful options on `snapshot`:
 
 How each target handles `snapshot`:
 
-- **Android (`android`)**: reads through `adb` in about half a second, with no Appium server, unless the document already has a driver session open or sets `driver: true`. LeptosKit puts a helper of 20 KB in the device's `/data/local/tmp` the first time, starts it with Android's own `app_process`, and installs nothing. It also reads a screen that never stands still, such as a running timer, where `uiautomator` gives up. Actions by ref, text, or id go through `adb` too, and so does text in any language.
+- **Android on apksim** reads the app’s view tree and sends input to its named instance. Use the emulator for timed double taps and drags that start with a hold.
+- **Android phones and AVDs (`android`)** read through `adb` in about half a second, with no Appium server, unless the document already has a driver session open or sets `driver: true`. LeptosKit puts a helper of 20 KB in the device's `/data/local/tmp` the first time, starts it with Android's own `app_process`, and installs nothing. It also reads a screen that never stands still, such as a running timer, where `uiautomator` gives up. Actions by ref, text, or id go through `adb` too, and so does text in any language.
 
   Unless a screen reader is on, Chrome leaves out whether a box on a web page is ticked and how far a slider goes, and [since version 158](https://github.com/software-mansion/argent/issues/2113) everything else on the page as well. The Chrome on the emulators of Android 11 and 12 also forgets an input once it is tapped. LeptosKit then asks the page itself, over the socket that `chrome://inspect` uses. What a page shows in a frame from another site stays closed to it: the frame says only where it is from. The web view of an app has that socket only when its developer allows debugging. Without it a box says `value="state unknown"`, so look at a screenshot, and a page that shows nothing is sent to the background and back, which takes about a second and keeps what was typed. A page that can't be read at all says `value="contents unknown"`.
 - **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and actions by ref go through that session. On iOS, leave `--app` out to work with whatever app is on the screen.
@@ -187,7 +192,7 @@ A row that is dropped on another one takes its place in some lists and ends up i
 
 On an iPhone's home screen, neither LeptosKit nor Apple's own UI tests could move an icon in the iOS 27 simulator: the finger opens the search or turns the page.
 
-Device steps need no driver at all: `boot` and `shutdown` manage simulators and emulators, `start_emulator` boots an AVD detached and waits for it, `start_app` and `stop_app` launch and terminate installed apps, `install_app` installs an `.apk`, `.ipa`, or `.app` (on the desktop it checks that the path exists), `open_app` launches that app, `snapshot` captures a compact accessibility tree with refs via `adb` on Android (or through the driver session on iOS, macOS, and when `driver: true`), `wait` sleeps up to 60,000 milliseconds, `open_url` opens a URL or deep link on Android and iOS simulators, `set_appearance` switches `light` or `dark` mode on Android and iOS simulators, `clear_app_data` runs `pm clear` on Android, `device_screenshot` captures the whole screen, `device_tap`, `device_swipe`, and `device_key` inject input on Android, and `logs` reads recent `logcat` or unified logs.
+Device steps need no driver at all: `boot` and `shutdown` manage simulators and emulators, `start_emulator` starts Android in the background and waits for the serial, `start_app` and `stop_app` launch and terminate installed apps, `install_app` installs an `.apk`, `.ipa`, or `.app` (on the desktop it checks that the path exists), `open_app` launches that app, `snapshot` captures a compact accessibility tree with refs via `adb` on Android (or through the driver session on iOS, macOS, and when `driver: true`), `wait` sleeps up to 60,000 milliseconds, `open_url` opens a URL or deep link on Android and iOS simulators, `set_appearance` switches `light` or `dark` mode on Android and iOS simulators, `clear_app_data` runs `pm clear` on Android, `device_screenshot` captures the whole screen, `device_tap`, `device_swipe`, and `device_key` inject input on Android, and `logs` reads recent `logcat` or unified logs.
 
 `tap_point`, `double_tap_point`, `long_press`, `pan`, and `pinch` are driver steps, and on Android they go through `adb` like the others. A tap does not move. A long press holds for 600 milliseconds when you leave the duration out, which is past a 500 millisecond long press. A pan drags from `start` to `end`. A pinch moves two pointers from `start_span` apart to `end_span` apart around one point. `inject_tap`, `inject_long_press`, `inject_pan`, and `inject_pinch` do the same without a UI session: `adb` on Android, including a two-finger pinch, and `xdotool` on Linux for the one-pointer gestures. `xdotool` cannot pinch.
 

@@ -15,7 +15,7 @@ Options:
           Select a named target from the root leptoskit.toml
 
       --binary <BINARY>
-          Compiled executable for the selected target
+          Compiled executable, or a self-terminating Android test APK
 
       --flavor <NAME>
           Select a named flavor from the root leptoskit.toml
@@ -31,10 +31,13 @@ Options:
           [default: host]
 
       --device <DEVICE>
-          iOS simulator UDID or Android adb serial (required for mobile)
+          iOS simulator UDID or Android adb serial. Omit for an apksim test APK
 
       --avd <AVD>
           Boot this installed Android AVD on the port in --device emulator-PORT
+
+      --android-runtime <apksim|emulator>
+          Select apksim or the Android Emulator for a local Android launch
 
       --timeout <TIMEOUT>
           Deadline per setup, execution, or cleanup command, in seconds

@@ -2,18 +2,27 @@
 source: crates/leptoskit_cli/tests/snapshots.rs
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
-Boots a simulator or AVD and waits for it to finish
+Boots Android, a named AVD, or an iOS simulator
 
-Usage: leptoskit device boot [OPTIONS] <ID>
+Usage: leptoskit device boot [OPTIONS] [ID]
 
 Arguments:
-  <ID>  The simulator UDID or AVD name, as `device list` prints it
+  [ID]  Omit for local Android, or name a simulator UDID or AVD from `device list`
 
 Options:
-      --app-target <NAME>  Select a named target from the root leptoskit.toml
-      --headful            Show the window on the host that starts the simulator or emulator
-      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
-      --remote <REMOTE>    Configured remote machine name; inferred from the device id when omitted
-      --local              Target this machine only and skip remote discovery
-  -h, --help               Print help
-  -V, --version            Print version
+      --android-runtime <apksim|emulator>
+          Select apksim or the Android Emulator for a local Android launch
+      --app-target <NAME>
+          Select a named target from the root leptoskit.toml
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+      --headful
+          Show the window on the host that starts the simulator or emulator
+      --remote <REMOTE>
+          Configured remote machine name; inferred from the device id when omitted
+      --local
+          Target this machine only and skip remote discovery
+  -h, --help
+          Print help
+  -V, --version
+          Print version

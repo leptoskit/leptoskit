@@ -61,6 +61,8 @@ pub enum DeviceKind {
 	AndroidDevice,
 	/// A running Android emulator.
 	AndroidEmulator,
+	/// A running Android CLI apksim endpoint.
+	AndroidApksim,
 	/// An installed, not-running Android virtual device.
 	AndroidAvd,
 	/// This desktop.
@@ -76,6 +78,7 @@ impl std::fmt::Display for DeviceKind {
 			Self::IosDevice => "ios_device",
 			Self::AndroidDevice => "android_device",
 			Self::AndroidEmulator => "android_emulator",
+			Self::AndroidApksim => "android_apksim",
 			Self::AndroidAvd => "android_avd",
 			Self::Host => "host",
 			Self::WebBrowser => "web_browser",
@@ -91,7 +94,9 @@ impl DeviceKind {
 		match self {
 			Self::IosSimulator => Some(TargetKind::IosSimulator),
 			Self::IosDevice => Some(TargetKind::IosDevice),
-			Self::AndroidDevice | Self::AndroidEmulator => Some(TargetKind::Android),
+			Self::AndroidDevice | Self::AndroidEmulator | Self::AndroidApksim => {
+				Some(TargetKind::Android)
+			}
 			// Boot the AVD first; then target its emulator-PORT serial.
 			Self::AndroidAvd => None,
 			Self::Host => Some(match std::env::consts::OS {
@@ -878,16 +883,21 @@ pub fn parse_android(output: &str) -> Vec<Device> {
 			let model = fields
 				.find_map(|field| field.strip_prefix("model:"))
 				.map(str::to_owned);
-			let emulator = serial.starts_with("emulator-");
+			let kind = if line
+				.split_whitespace()
+				.any(|field| field == "device:droidsim")
+			{
+				DeviceKind::AndroidApksim
+			} else if serial.starts_with("emulator-") {
+				DeviceKind::AndroidEmulator
+			} else {
+				DeviceKind::AndroidDevice
+			};
+
 			Some(Device {
 				id: serial.to_owned(),
 				name: model.unwrap_or_else(|| serial.to_owned()),
-				kind: if emulator {
-					DeviceKind::AndroidEmulator
-				} else {
-					DeviceKind::AndroidDevice
-				},
-
+				kind,
 				state,
 				remote: None,
 			})

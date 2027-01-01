@@ -359,6 +359,21 @@
 				"y"
 			]
 		},
+		"Runtime": {
+			"description": "Which local Android process to start. Omission requests automatic selection.",
+			"oneOf": [
+				{
+					"description": "Google's single-app Android 17 simulator.",
+					"type": "string",
+					"const": "apksim"
+				},
+				{
+					"description": "The full Android SDK emulator.",
+					"type": "string",
+					"const": "emulator"
+				}
+			]
+		},
 		"Step": {
 			"description": "One ordered operation. Driver steps need a session; device steps run\nthrough the platform tools directly.",
 			"oneOf": [
@@ -1012,19 +1027,30 @@
 					]
 				},
 				{
-					"description": "Start the emulator named here, detached, and wait for it to boot; the\ndocument's device then targets its `emulator-PORT` serial.",
+					"description": "Start Android in the background. Following steps use the new serial.",
 					"type": "object",
 					"properties": {
 						"action": {
 							"type": "string",
 							"const": "start_emulator"
 						},
+						"android_runtime": {
+							"description": "Overrides `LEPTOSKIT_ANDROID_RUNTIME`.",
+							"anyOf": [
+								{
+									"$ref": "#/$defs/Runtime"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
 						"avd": {
-							"description": "The AVD name, as `emulator -list-avds` prints it.",
+							"description": "Omit to choose the local Android runtime automatically.",
 							"type": "string"
 						},
 						"port": {
-							"description": "The console port; `5554` when unset. Only even ports 5554–5682\nwork.",
+							"description": "Even console port from 5554 to 5682. Omit for the first free port.",
 							"type": [
 								"integer",
 								"null"
@@ -1036,8 +1062,7 @@
 					},
 					"additionalProperties": false,
 					"required": [
-						"action",
-						"avd"
+						"action"
 					]
 				},
 				{

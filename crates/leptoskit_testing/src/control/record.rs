@@ -108,6 +108,10 @@ fn android(
 	seconds: u64,
 	timeout: Duration,
 ) -> Result<(), Error> {
+	if super::apksim::instance(None, id, timeout)?.is_some() {
+		return Err(super::apksim::unsupported("video recording is unavailable"));
+	}
+
 	// The run directory name contains only a timestamp, PID and per-process
 	// counter. Never interpolate user-provided paths into an adb shell command.
 	let run = path
