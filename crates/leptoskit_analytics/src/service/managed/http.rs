@@ -1,5 +1,6 @@
-//! Admission for managed requests and Live sessions. Only process semaphores are
-//! shared between collectors. Router clones share both sets of permits.
+//! Admission for managed requests, Live sessions and their frame POSTs. Only
+//! process semaphores are shared between collectors. Router clones share both
+//! sets of permits.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -32,6 +33,9 @@ const NAMES_PER_PROCESS: usize = 2;
 // Starting limits for dashboard viewers across both Live transports.
 const LIVE_PER_COLLECTOR: usize = 4;
 const LIVE_PER_PROCESS: usize = 32;
+// Each POST to an event stream can buffer 1 MiB of frames.
+const FRAMES_PER_COLLECTOR: usize = 2;
+const FRAMES_PER_PROCESS: usize = 8;
 const RETRY_AFTER: u64 = 1;
 const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -40,6 +44,7 @@ pub(in crate::service) struct HttpCapacity {
 	reports: Arc<Semaphore>,
 	names: Arc<Semaphore>,
 	pub(super) live: Arc<Semaphore>,
+	pub(super) frames: Arc<Semaphore>,
 	pub(super) body_timeout: Duration,
 }
 
@@ -50,6 +55,7 @@ impl HttpCapacity {
 			reports: Arc::new(Semaphore::new(PER_PROCESS)),
 			names: Arc::new(Semaphore::new(NAMES_PER_PROCESS)),
 			live: Arc::new(Semaphore::new(LIVE_PER_PROCESS)),
+			frames: Arc::new(Semaphore::new(FRAMES_PER_PROCESS)),
 			body_timeout: BODY_TIMEOUT,
 		}
 	}
@@ -57,6 +63,8 @@ impl HttpCapacity {
 	pub(in crate::service) fn limit_live(&self, live: rpc::server::Live) -> rpc::server::Live {
 		live.connection_limit(Arc::new(Semaphore::new(LIVE_PER_COLLECTOR)))
 			.connection_limit(Arc::clone(&self.live))
+			.frame_limit(Arc::new(Semaphore::new(FRAMES_PER_COLLECTOR)))
+			.frame_limit(Arc::clone(&self.frames))
 	}
 
 	pub(in crate::service) fn routes(
