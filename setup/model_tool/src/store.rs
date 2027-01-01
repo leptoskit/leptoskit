@@ -34,9 +34,10 @@ const PICTURES: &str = "pictures";
 const TRASH: &str = "trash";
 const STAGE: &str = "stage-";
 const WRITE: &str = "write-";
-/// Step results beyond this are dropped, least recently used first.
+/// A run starts by dropping step results beyond this, least recently used first.
 pub const CACHE_BYTES: u64 = 256 << 20;
-/// Older revisions are dropped. The current and previous ones always stay.
+/// A run starts by dropping the revisions older than these, and then adds its own. The
+/// current and previous ones always stay.
 pub const REVISIONS_KEPT: usize = 16;
 
 pub struct Store {
