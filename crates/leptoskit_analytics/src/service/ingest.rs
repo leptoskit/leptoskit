@@ -6,8 +6,8 @@
 //! database sees a few large transactions rather than many small ones,
 //! while every `200` still means the rows are stored ("group commit").
 //!
-//! The queue is bounded in rows and in bytes, and it's the only buffer, so
-//! memory is bounded by configuration rather than by load. When it's full,
+//! The queue counts rows and estimated payload bytes through the end of
+//! each write, including after a queued acknowledgement. When it's full,
 //! [`Ingest::submit`] fails at once and the request answers `503`.
 
 use std::collections::HashMap;
@@ -149,6 +149,7 @@ struct Submission {
 	done: oneshot::Sender<Result<Committed, String>>,
 	_rows_permit: OwnedSemaphorePermit,
 	_bytes_permit: OwnedSemaphorePermit,
+	_process_permit: Option<OwnedSemaphorePermit>,
 }
 
 /// A warning row for `ingestion_warnings`.
@@ -166,7 +167,7 @@ pub struct Ingest {
 	rows: Arc<Semaphore>,
 	bytes: Arc<Semaphore>,
 	config: IngestConfig,
-	managed: bool,
+	managed_queue: Option<Arc<Semaphore>>,
 	limiter: Option<Arc<Limiter>>,
 	/// The last events stored, for the `live_events` stream.
 	tail: Arc<Tail>,
@@ -203,7 +204,16 @@ impl Ingest {
 		Self::start_writer(db, config, false)
 	}
 
-	pub(super) fn start_writer(db: Db, mut config: IngestConfig, managed: bool) -> Self {
+	pub(super) fn start_writer(db: Db, config: IngestConfig, managed: bool) -> Self {
+		Self::with_budgets(db, config, managed.then(|| &*managed::PROCESS))
+	}
+
+	pub(super) fn with_budgets(
+		db: Db,
+		mut config: IngestConfig,
+		budgets: Option<&managed::Budgets>,
+	) -> Self {
+		let managed = budgets.is_some();
 		let limiter = if managed {
 			config.person_profiles = persons::PersonProfiles::Never;
 			config.queue_bytes = config.queue_bytes.min(MANAGED_QUEUE_BYTES);
@@ -213,7 +223,11 @@ impl Ingest {
 		};
 
 		let (queue, receiver) = mpsc::unbounded_channel();
-		let tail = Arc::new(Tail::new());
+		let tail = Arc::new(match budgets {
+			Some(budgets) => Tail::managed(Arc::clone(&budgets.tail)),
+			None => Tail::new(),
+		});
+
 		tokio::spawn(write_batches(
 			db,
 			receiver,
@@ -226,7 +240,7 @@ impl Ingest {
 			rows: Arc::new(Semaphore::new(config.queue_rows)),
 			bytes: Arc::new(Semaphore::new(byte_permits(config.queue_bytes, managed))),
 			config,
-			managed,
+			managed_queue: budgets.map(|budgets| Arc::clone(&budgets.queue)),
 			limiter: limiter.map(Arc::new),
 			tail,
 		}
@@ -264,7 +278,7 @@ impl Ingest {
 		let mut warnings = Vec::new();
 
 		if rate_limited > 0 {
-			let detail = if self.managed {
+			let detail = if self.managed_queue.is_some() {
 				"events exceeded a visitor or collector rate limit"
 			} else {
 				"a distinct id sent more than its rate limit"
@@ -311,12 +325,14 @@ impl Ingest {
 			..committed
 		};
 
+		let managed = self.managed_queue.is_some();
+
 		// Fully rejected managed batches must not create a stream of warning writes.
-		if self.managed && accepted.rows.is_empty() {
+		if managed && accepted.rows.is_empty() {
 			return Ok(finish(Committed::default()));
 		}
 
-		if self.managed && (rate_limited > 0 || !accepted.refused.is_empty()) {
+		if managed && (rate_limited > 0 || !accepted.refused.is_empty()) {
 			let used: HashSet<_> = accepted.rows.iter().map(|row| row.context_id).collect();
 			accepted
 				.contexts
@@ -334,10 +350,10 @@ impl Ingest {
 
 		let rows = u32::try_from(accepted.rows.len().max(1)).unwrap_or(u32::MAX);
 		let bytes =
-			u32::try_from(byte_permits(accepted.bytes(), self.managed).max(1)).unwrap_or(u32::MAX);
+			u32::try_from(byte_permits(accepted.bytes(), managed).max(1)).unwrap_or(u32::MAX);
 
 		if rows as usize > self.config.queue_rows
-			|| bytes as usize > byte_permits(self.config.queue_bytes, self.managed)
+			|| bytes as usize > byte_permits(self.config.queue_bytes, managed)
 		{
 			return Err(IngestError::Full);
 		}
@@ -347,6 +363,12 @@ impl Ingest {
 			.map_err(|_| IngestError::Full)?;
 		let bytes_permit = Arc::clone(&self.bytes)
 			.try_acquire_many_owned(bytes)
+			.map_err(|_| IngestError::Full)?;
+		let process_permit = self
+			.managed_queue
+			.as_ref()
+			.map(|queue| Arc::clone(queue).try_acquire_many_owned(bytes))
+			.transpose()
 			.map_err(|_| IngestError::Full)?;
 
 		let (done, wait) = oneshot::channel();
@@ -361,6 +383,7 @@ impl Ingest {
 				done,
 				_rows_permit: rows_permit,
 				_bytes_permit: bytes_permit,
+				_process_permit: process_permit,
 			})
 			.map_err(|_| IngestError::Closed)?;
 

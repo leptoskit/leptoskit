@@ -3,6 +3,7 @@
 
 use std::num::NonZeroU16;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -23,6 +24,7 @@ use leptoskit_db::Timestamp;
 use leptoskit_db::Tx;
 use leptoskit_db::Value;
 use leptoskit_rpc as rpc;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::IngestConfig;
@@ -30,6 +32,23 @@ use super::crash_store::run;
 use super::ingest::ManagedCaches;
 use super::serve;
 use super::tail::Tail;
+
+/// Only capacity is shared across projects. Each writer owns its queue and ring.
+pub(super) struct Budgets {
+	pub(super) queue: Arc<Semaphore>,
+	pub(super) tail: Arc<Semaphore>,
+}
+
+impl Budgets {
+	fn new(queue: usize, tail: usize) -> Self {
+		Self {
+			queue: Arc::new(Semaphore::new(queue)),
+			tail: Arc::new(Semaphore::new(tail)),
+		}
+	}
+}
+
+pub(super) static PROCESS: LazyLock<Budgets> = LazyLock::new(|| Budgets::new(64 << 20, 32 << 20));
 
 /// Effective permissions, after owner confirmation and project opt-outs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,8 +237,10 @@ impl Source {
 /// Each collector instance for an environment admits 200 events per second
 /// with a burst of 2,000 across JSON and binary batches, including server
 /// events. Replicas have independent budgets. Disabling per-visitor limits
-/// leaves this budget in place. The event queue uses at most 4 MiB of the
-/// configured byte budget, or the smaller configured limit.
+/// leaves this budget in place. Queued and in-flight event batches share
+/// 64 MiB per process, capped at 4 MiB per collector or its smaller configured
+/// limit. Live tails share a separate 32 MiB, up to 4 MiB and 10,000 events
+/// each. These budgets account for event payloads, not total process memory.
 pub fn routes(
 	db: Db,
 	origin: Option<&str>,
@@ -355,6 +376,7 @@ mod tests {
 	use crate::service::Rate;
 	use crate::service::accept;
 
+	mod budgets;
 	#[cfg(feature = "postgres")]
 	mod postgres;
 
