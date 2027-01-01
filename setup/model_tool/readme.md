@@ -84,7 +84,7 @@ A pin is an operation's version together with the digests of what it writes for 
 
 Two agents that edit the same revision should pass `--parent`. The first to run publishes. The second fails with `parent-moved`, is told the current revision, and publishes nothing over it.
 
-The cache drops its least recently used entries above 256 MiB. The store keeps the 16 newest revisions, and always the current and previous ones.
+Each run makes room before it builds. It drops the least recently used cache entries above 256 MiB and every revision but the 16 newest, the current one and the previous one. What it then builds comes on top.
 
 ### Questions
 

@@ -1,7 +1,7 @@
 //! The two fixtures, run through the same commands an agent uses.
 use crate::{
 	DEFAULT_SEED, FIXED, LEVELS, PIGMENT_FILES, cli,
-	codec::{Codec, Program, Remembered},
+	codec::{Codec, Program},
 	digest::{self, sha256},
 	evaluate::{self, MAX_RAY_TESTS, Project},
 	failure::{Code, Failure},
@@ -442,7 +442,7 @@ fn a_remembered_encoder_is_digested_again_when_it_changes() -> Result<()> {
 	// remembered comes back, and there is no other road for it.
 	let mut marked = json!(remembered);
 	marked["identity"] = json!("sha256:planted");
-	let marked: Remembered = serde_json::from_value(marked)?;
+	let marked: crate::codec::Remembered = serde_json::from_value(marked)?;
 	let (found, kept) = Program::recall_in(search, Some(&marked), later)?;
 	assert_eq!(found.codec.identity, "sha256:planted");
 	assert_eq!(kept.as_ref(), Some(&marked));
@@ -1864,7 +1864,8 @@ fn first_writers_of_one_store_make_it_once() -> Result<()> {
 }
 
 // Three writers walk the same edits into one store. Each finds most revisions already
-// published by another, and every one of their runs succeeds.
+// published by another, and every one of their runs succeeds. A run makes room before it
+// publishes, so the store rests at one more than it keeps when the last run added one.
 #[test]
 fn writers_of_one_store_take_turns() -> Result<()> {
 	const EDITS: usize = 24;
@@ -1906,7 +1907,14 @@ fn writers_of_one_store_take_turns() -> Result<()> {
 		left.iter().all(|name| !name.starts_with("stage-")),
 		"{left:?}"
 	);
-	assert_eq!(Store::open(&store)?.known()?.len(), REVISIONS_KEPT);
+	let store = Store::open(&store)?;
+	let rests = store.known()?.len();
+	assert!(
+		(REVISIONS_KEPT..=REVISIONS_KEPT + 1).contains(&rests),
+		"{rests} revisions"
+	);
+	store.lock()?.sweep()?;
+	assert_eq!(store.known()?.len(), REVISIONS_KEPT);
 	Ok(())
 }
 
