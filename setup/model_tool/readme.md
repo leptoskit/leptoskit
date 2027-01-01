@@ -117,10 +117,10 @@ This is real output, cut down with `jq`. `tool` is the built executable.
 ```console
 $ cp -r setup/model_tool/recipes/beach_stone work && tool stone-inputs work > /dev/null
 $ tool check work/recipe.json | jq -c '{ok, revision, meshes, work}'
-{"ok":true,"revision":"a967bcb09acbbd69","meshes":[{"level":0,"step":"pebble","triangles":1496,"visibilityTests":4488000},{"level":1,"step":"pebble","triangles":196,"visibilityTests":80000}],"work":{"allowed":2000000000,"estimatedSeconds":0.03262857142857143,"visibilityTests":4568000}}
+{"ok":true,"revision":"43802465a610719c","meshes":[{"level":0,"step":"pebble","triangles":1496,"visibilityTests":4488000},{"level":1,"step":"pebble","triangles":196,"visibilityTests":80000}],"work":{"allowed":2000000000,"estimatedSeconds":0.03262857142857143,"visibilityTests":4568000}}
 
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
-{"ok":true,"revision":"a967bcb09acbbd69","rebuilt":["colour","normal","visibility","pebble[0]","pebble[1]"],"reused":[]}
+{"ok":true,"revision":"43802465a610719c","rebuilt":["colour","normal","visibility","pebble[0]","pebble[1]"],"reused":[]}
 
 $ tool query store measure beach_stone.glb | jq -c '.parts[0] | {sizeMm, triangles, vertices, boundaryEdges, outwardShare, volumeM3}'
 {"sizeMm":[82.2,30.9,61.1],"triangles":1496,"vertices":838,"boundaryEdges":0,"outwardShare":1.0,"volumeM3":0.00008733807347610391}
@@ -132,7 +132,7 @@ $ tool query store budget | jq -c '{withinBudget, totalBytes, parts: [.parts[] |
 {"withinBudget":true,"totalBytes":506512,"parts":[{"file":"beach_stone.glb","triangles":1496,"bytes":57744},{"file":"beach_stone_lod1.glb","triangles":196,"bytes":10464}]}
 
 $ tool query store summary | jq -c '{tool, codec, inputs: (.inputs | map_values(.sha256[:12]))}'
-{"tool":{"name":"leptoskit_model_tool","operations":{"glb":1,"revolve":2,"texture":1},"version":"0.5.2"},"codec":{"encoder":"ktx","identity":"sha256:11b187598b0aae6e991ab8868408f671501fb87430f24be925cc6b77f7897ff8"},"inputs":{"pigmentColour":"1f4f66dadcc3","pigmentNormal":"0862b062928d"}}
+{"tool":{"name":"leptoskit_model_tool","operations":{"glb":2,"revolve":3,"texture":1},"version":"0.5.2"},"codec":{"encoder":"ktx","identity":"sha256:11b187598b0aae6e991ab8868408f671501fb87430f24be925cc6b77f7897ff8"},"inputs":{"pigmentColour":"1f4f66dadcc3","pigmentNormal":"0862b062928d"}}
 ```
 
 An edit that fails. The stone becomes 25% wider, which breaks its size check after both models were built:
@@ -145,7 +145,7 @@ $ tool run work/recipe.json --out store | jq -c '.error | {code, step, field, me
 {"code":"check-failed","step":"pebble","field":"outputs[0].checks.sizeMm","measured":[102.7,30.9,61.1],"next":"set `profile.halfSizeM[0]` of step `pebble` to 0.039"}
 
 $ tool query store status | jq -c '{head, lastRunOk: .lastRun.ok}'
-{"head":{"previous":null,"revision":"a967bcb09acbbd69"},"lastRunOk":false}
+{"head":{"previous":null,"revision":"43802465a610719c"},"lastRunOk":false}
 
 $ sha256sum --check --quiet before.sha256 && echo untouched
 untouched
@@ -156,7 +156,7 @@ Undo it and soften the wear instead. Both meshes are rebuilt with their visibili
 ```console
 $ sed -i 's/"halfSizeM": \[0.05,/"halfSizeM": [0.04,/; s/"wear": 0.81/"wear": 0.8/' work/recipe.json
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, previous, rebuilt, reused}'
-{"ok":true,"revision":"e0871bf674f69bf3","previous":"a967bcb09acbbd69","rebuilt":["pebble[0]","pebble[1]"],"reused":["colour","normal","visibility"]}
+{"ok":true,"revision":"692746cb5476fefa","previous":"43802465a610719c","rebuilt":["pebble[0]","pebble[1]"],"reused":["colour","normal","visibility"]}
 
 $ tool query store changes | jq -c '{edits, results, files: (.files | del(.kept))}'
 {"edits":[{"from":0.81,"path":"/steps/pebble/profile/wear","to":0.8}],"results":{"added":[],"changed":["pebble[0]","pebble[1]"],"kept":["colour","normal","skin","visibility"],"removed":[]},"files":{"added":[],"changed":["beach_stone.glb","beach_stone_lod1.glb"],"removed":[]}}
@@ -167,7 +167,7 @@ A material change. Nothing is rebuilt, and the new models carry the cached geome
 ```console
 $ sed -i 's/"roughness": 0.68/"roughness": 0.6/' work/recipe.json
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
-{"ok":true,"revision":"13d5d9b4526bda81","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
+{"ok":true,"revision":"0b73dcf21930e100","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
 
 $ tool query store changes | jq -c '{edits, results}'
 {"edits":[{"from":0.68,"path":"/steps/skin/roughness","to":0.6}],"results":{"added":[],"changed":["skin"],"kept":["colour","normal","pebble[0]","pebble[1]","visibility"],"removed":[]}}
@@ -177,22 +177,22 @@ An edit made from a revision that has since been replaced. It is told so, and pu
 
 ```console
 $ sed -i 's/"roughness": 0.6/"roughness": 0.7/' work/recipe.json
-$ tool run work/recipe.json --out store --parent e0871bf674f69bf3 | jq -c '.error | {code, measured, allowed, next}'
-{"code":"parent-moved","measured":"13d5d9b4526bda81","allowed":"e0871bf674f69bf3","next":"read `query store changes --from e0871bf674f69bf3` for what the other edit did, make your edit to the recipe as it is now, and run it with `--parent 13d5d9b4526bda81`"}
+$ tool run work/recipe.json --out store --parent 692746cb5476fefa | jq -c '.error | {code, measured, allowed, next}'
+{"code":"parent-moved","measured":"0b73dcf21930e100","allowed":"692746cb5476fefa","next":"read `query store changes --from 692746cb5476fefa` for what the other edit did, make your edit to the recipe as it is now, and run it with `--parent 0b73dcf21930e100`"}
 
-$ tool run work/recipe.json --out store --parent 13d5d9b4526bda81 | jq -c '{ok, revision, previous, unchanged}'
-{"ok":true,"revision":"506b18d0bd44cfdc","previous":"13d5d9b4526bda81","unchanged":false}
+$ tool run work/recipe.json --out store --parent 0b73dcf21930e100 | jq -c '{ok, revision, previous, unchanged}'
+{"ok":true,"revision":"1da71da2ba484b20","previous":"0b73dcf21930e100","unchanged":false}
 ```
 
 A published file that changed on disk is not served. The `next` of that failure says to remove the revision, and the same recipe then builds it again from the cache:
 
 ```console
-$ printf junk > store/revisions/506b18d0bd44cfdc/beach_stone.glb
+$ printf junk > store/revisions/1da71da2ba484b20/beach_stone.glb
 $ tool run work/recipe.json --out store | jq -c '.error | {code, measured, allowed}'
-{"code":"invalid-store","measured":"ef875a1705a5fdac206be996f4dc1f726ea6b68861eb741c37def7277f179e37","allowed":"32602ba78974c7b8b8432b61e2e83d67e1d8dc1780b68ac35f9ff14d2d530047"}
+{"code":"invalid-store","measured":"ef875a1705a5fdac206be996f4dc1f726ea6b68861eb741c37def7277f179e37","allowed":"fc8fe664a0b35b2bf900d27c050e9005c4045d5aa2cedef7717dd1bba8c10a9d"}
 
-$ rm -r store/revisions/506b18d0bd44cfdc && tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
-{"ok":true,"revision":"506b18d0bd44cfdc","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
+$ rm -r store/revisions/1da71da2ba484b20 && tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
+{"ok":true,"revision":"1da71da2ba484b20","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
 ```
 
 A mistyped command is answered like any other:
