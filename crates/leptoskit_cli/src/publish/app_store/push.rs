@@ -463,12 +463,17 @@ impl PushSetup {
 		bundle_id: &str,
 		out: &mut impl Write,
 	) -> Result<()> {
-		let file = self.out.as_deref().map(whole_path).transpose()?;
+		let file = self
+			.out
+			.as_deref()
+			.map(std::path::absolute)
+			.transpose()
+			.context("--out doesn't name a file")?;
 
 		if let Some(path) = &file {
 			outside_repository(
 				root,
-				path,
+				&real_place(path)?,
 				"--out",
 				"leave out --out and download the profile at developer.apple.com",
 			)?;
@@ -718,12 +723,11 @@ impl PushSetup {
 	}
 }
 
-/// `path` from the root of the file system, through its folder's real
-/// place: a file that isn't there yet has no real place of its own, and a
-/// path that only looks outside the repository must not pass for one.
-fn whole_path(path: &Path) -> Result<PathBuf> {
-	let path = std::path::absolute(path)
-		.with_context(|| format!("--out names {}, which isn't a path", path.display()))?;
+/// Where `path` really is, through its folder: a file that isn't there yet
+/// has no real place of its own, and a path that only looks outside the
+/// repository must not pass for one. Messages name `path` itself, because
+/// on Windows a real place starts with `\\?\`.
+fn real_place(path: &Path) -> Result<PathBuf> {
 	let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
 		bail!("--out names {}, which isn't a file", path.display());
 	};

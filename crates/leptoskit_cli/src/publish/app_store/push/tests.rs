@@ -176,10 +176,9 @@ fn run(setup: &PushSetup, base: &str, key: &Key) -> Result<String> {
 	let printed = String::from_utf8(printed).unwrap();
 
 	Ok(match setup.out.as_deref().and_then(Path::parent) {
-		// As the command names it: the folder's real place.
 		Some(folder) => printed.replace(
-			&std::fs::canonicalize(folder).unwrap().display().to_string(),
-			"<out>",
+			&format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR),
+			"<out>/",
 		),
 		None => printed,
 	})
@@ -689,7 +688,21 @@ fn the_file_is_never_written_into_the_repository_or_over_another() {
 		"{error:#}"
 	);
 	assert_eq!(std::fs::read(&existing).unwrap(), b"the profile in use");
-	// Both stopped before Apple was asked anything.
+
+	let nowhere = PushSetup {
+		out: Some(elsewhere.path().join("missing/demo.mobileprovision")),
+		apply: true,
+		..setup()
+	};
+	let error = nowhere
+		.execute(&client, root.path(), BUNDLE, &mut Vec::new())
+		.unwrap_err();
+
+	assert!(
+		format!("{error:#}").contains("which isn't a folder that is there"),
+		"{error:#}"
+	);
+	// All stopped before Apple was asked anything.
 	assert!(methods(&seen).is_empty());
 }
 
