@@ -45,31 +45,22 @@ const TOKEN_REFRESH_MARGIN_SECS: i64 = 600;
 /// The provider's payload limit, in bytes.
 const PAYLOAD_LIMIT: usize = 4_096;
 
-/// A PEM body between its armor lines, without the line breaks.
+/// The bytes of a PEM private key. Its line breaks may be missing, be
+/// spaces, or be the two characters `\n`: a secret store or a form that
+/// takes one line does each of these to a key, and none of them loses any of
+/// it.
 pub(crate) fn pem_body(pem: &str) -> Option<Vec<u8>> {
-	let mut lines = pem
-		.lines()
-		.skip_while(|line| !line.starts_with("-----BEGIN"));
-	let header = lines.next()?;
+	let (_, rest) = pem.split_once("-----BEGIN ")?;
+	let (label, rest) = rest.split_once("-----")?;
+	let (body, _) = rest.split_once("-----END ")?;
 
-	if !header.ends_with("PRIVATE KEY-----") {
+	if !label.ends_with("PRIVATE KEY") {
 		return None;
 	}
 
-	let mut der = Vec::new();
+	let text: String = body.replace("\\n", "").split_whitespace().collect();
 
-	for line in lines {
-		if line.starts_with("-----END") {
-			return Some(der);
-		}
-
-		let decoded = base64::engine::general_purpose::STANDARD
-			.decode(line.trim())
-			.ok()?;
-		der.extend_from_slice(&decoded);
-	}
-
-	None
+	base64::engine::general_purpose::STANDARD.decode(text).ok()
 }
 
 /// The `.p8` signing key parsed once, so a broken key fails the service
@@ -635,6 +626,40 @@ mod tests {
 
 	fn ended(reason: DeliveryReason, invalidate: bool) -> Outcome {
 		Outcome::Ended { reason, invalidate }
+	}
+
+	/// A key is the same key after a secret store has taken its line breaks.
+	#[test]
+	fn a_key_reads_the_same_without_its_line_breaks() {
+		let pkcs8 =
+			EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+				.expect("a key made for this test");
+		let encoded = base64::engine::general_purpose::STANDARD.encode(pkcs8.as_ref());
+		let (first, rest) = encoded.split_at(64);
+		// Named apart from the dashes, so the secret scan sees no key here.
+		let kind = "PRIVATE KEY";
+		let lines = format!("-----BEGIN {kind}-----\n{first}\n{rest}\n-----END {kind}-----\n");
+
+		for (what, key) in [
+			("as Apple gives it", lines.clone()),
+			("with Windows line breaks", lines.replace('\n', "\r\n")),
+			("with spaces for them", lines.replace('\n', " ")),
+			("with none", lines.replace('\n', "")),
+			("with them written out", lines.replace('\n', "\\n")),
+		] {
+			assert_eq!(pem_body(&key).as_deref(), Some(pkcs8.as_ref()), "{what}");
+			assert!(signing_key(&key).is_ok(), "{what}");
+		}
+
+		for (what, broken) in [
+			("no armor", encoded.clone()),
+			("no end", lines.replace("-----END PRIVATE KEY-----", "")),
+			("a public key", lines.replace("PRIVATE", "PUBLIC")),
+			("a missing half", lines.replace(rest, "")),
+			("a stray character", lines.replace(first, "!")),
+		] {
+			assert!(signing_key(&broken).is_err(), "{what}");
+		}
 	}
 
 	/// Every status and reason string Apple documents for a push request,

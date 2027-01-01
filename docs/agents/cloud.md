@@ -386,7 +386,7 @@ Operations are declared in `leptoskit_cloud` with `#[rpc::query]`, `#[rpc::mutat
 - Destructive operations take an explicit confirmation argument, and scoped tokens can't call them unless the scope names them. `remove_preview` is the exception: a pipeline removes a preview when its pull request closes, so it takes no confirmation and the `deploy` scope is enough. It refuses any other kind of environment.
 - Errors are `rpc::Error` variants whose message starts with the blocker's stable code.
 - Secrets are write-only. No operation returns a secret's value.
-- Token scopes are `read`, `deploy`, `manage` (config and domains), `publish`, `billing`, `admin` and `users` (reading an environment's app's users and organisations, never changing them). A token belongs to an organisation and optionally one project, is hashed at rest, is shown once, and expires by default.
+- Token scopes are `read`, `deploy`, `manage` (config and domains), `publish`, `billing`, `admin`, `shared_keys` (the credentials an organisation's projects share, such as its Apple push key, and nothing else) and `users` (reading an environment's app's users and organisations, never changing them). A token belongs to an organisation and optionally one project, is hashed at rest, is shown once, and expires by default.
 
 ### Accounts, tokens and projects as built (Control 1)
 
@@ -410,6 +410,7 @@ Anything else, including an unknown, malformed, expired or revoked credential, i
 | `manage_members`          | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
 | `manage_owners`           | organisation |   ✓   |       |           |         |        |             | never: a person |
 | `manage_tokens`           | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
+| `manage_shared_keys`      | organisation |   ✓   |   ✓   |           |         |        |             | `shared_keys`   |
 | `create_project`          | organisation |   ✓   |   ✓   |     ✓     |         |        |             | `manage`        |
 | `transfer_project`        | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
 | `manage_project_access`   | project      |   ✓   |   ✓   |           |         |        |             | never: a person |

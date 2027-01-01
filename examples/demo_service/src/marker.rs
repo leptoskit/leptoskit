@@ -84,7 +84,9 @@ use sha2::Sha256;
 /// Format 38 adds the names of the functions in an app's builds, for its
 /// crash reports (`crash_builds`, `crash_names`).
 /// Format 39 adds the Cloud project’s collection choices and usage retention.
-pub const GENERATION_FORMAT: u32 = 39;
+/// Format 40 adds the Apple push key an organisation's apps share there
+/// (`apple_push_keys`).
+pub const GENERATION_FORMAT: u32 = 40;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

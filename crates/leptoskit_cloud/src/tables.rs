@@ -912,6 +912,32 @@ pub struct NotificationTenant {
 	pub updated_at: Timestamp,
 }
 
+/// The key an organisation's apps are pushed to on Apple devices with, when
+/// an environment sets none of its own: one Apple team's, whose key works
+/// for every app of that team. It is sealed with the organisation's data
+/// key and bound to this row, so it opens for no other organisation, and
+/// only a hub is given it, with the settings of a tenant that uses it.
+#[table(name = "apple_push_keys")]
+pub struct ApplePushKey {
+	pub id: Id<Self>,
+	#[db(unique, on_delete = cascade)]
+	pub organization_id: Id<Organization>,
+	/// The Apple team the key belongs to: ten letters and digits.
+	#[db(max_len = 10)]
+	pub team_id: String,
+	/// What Apple calls the key: ten letters and digits.
+	#[db(max_len = 10)]
+	pub key_id: String,
+	/// Counts the keys the organisation has had, from 1.
+	pub version: i64,
+	#[db(secret)]
+	pub sealed_key: Vec<u8>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
 /// That a hub was given a tenant's values: which version, which names,
 /// written in the transaction that answers it, before the values leave.
 /// Kept after the tenant is gone, as the record of where a value went.

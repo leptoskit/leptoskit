@@ -845,6 +845,18 @@ fn environment_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			json!({"devices": [{"platform": "web_push", "accepted": true}]}),
 		),
 		(
+			vec!["notifications", "apple-key"],
+			"apple_push_key",
+			json!({"organization": "team"}),
+			json!({"team_id": "ABCDE12345", "key_id": "KEY1234567", "set_at": time}),
+		),
+		(
+			vec!["notifications", "apple-key", "remove"],
+			"remove_apple_push_key",
+			json!({"organization": "team"}),
+			json!(true),
+		),
+		(
 			vec!["notifications"],
 			"notifications",
 			json!({"organization": "team", "project": "notes", "environment": "production"}),
@@ -1169,6 +1181,97 @@ fn cloud_secret_values_come_from_a_pipe_or_a_variable_and_are_never_echoed() {
 	);
 	assert!(!format!("{error:?}").contains("known-secret-value"));
 	assert!(!error.to_string().contains("known-secret-value"));
+}
+
+#[test]
+fn a_shared_apple_key_comes_from_a_pipe_and_is_never_echoed() {
+	let calls = Arc::new(Mutex::new(Vec::new()));
+	let seen = Arc::clone(&calls);
+	let server = server(move |path, _, body| {
+		seen.lock()
+			.unwrap()
+			.push((path.to_owned(), body.to_owned()));
+		(
+			axum::http::StatusCode::BAD_REQUEST,
+			"ServerError|invalid_key: refused known-secret-value".to_owned(),
+		)
+			.into_response()
+	});
+	let directory = private_directory();
+	let context = signed_in(&server, &directory, None);
+	let args = parsed(&[
+		"notifications",
+		"apple-key",
+		"set",
+		"--team-id",
+		"ABCDE12345",
+		"--key-id",
+		"KEY1234567",
+	]);
+	let CloudCommand::Notifications { command } = &args.command else {
+		panic!("notifications")
+	};
+	let command = command.as_ref();
+
+	let error = ship::notifications(command, &args, &context, &mut || {
+		Ok(ship::SecretInput::Terminal)
+	})
+	.unwrap_err()
+	.to_string();
+	assert!(error.contains("--from-env"), "{error}");
+	assert!(calls.lock().unwrap().is_empty());
+
+	let error = ship::notifications(command, &args, &context, &mut || {
+		Ok(ship::SecretInput::Text("known-secret-value".into()))
+	})
+	.unwrap_err();
+	let calls = calls.lock().unwrap();
+	assert_eq!(calls.len(), 1);
+	assert_eq!(calls[0].0, "/rpc/set_apple_push_key");
+	assert_eq!(
+		serde_json::from_str::<Value>(&calls[0].1).unwrap(),
+		json!({
+			"organization": "team",
+			"team_id": "ABCDE12345",
+			"key_id": "KEY1234567",
+			"key": "known-secret-value",
+		})
+	);
+	assert!(!format!("{error:?}").contains("known-secret-value"));
+	assert!(!error.to_string().contains("known-secret-value"));
+}
+
+#[test]
+fn a_shared_apple_key_is_described_without_its_project() {
+	let key = json!({
+		"team_id": "ABCDE12345\u{1b}[2J",
+		"key_id": "KEY1234567",
+		"set_at": "2026-12-31T00:00:00Z",
+	});
+	let remove = ship::AppleKeyCommand::Remove;
+
+	let shown = ship::apple_key_text(None, &key);
+	assert!(
+		shown.starts_with("Key KEY1234567 of Apple team ABCDE12345"),
+		"{shown}"
+	);
+	assert!(shown.ends_with(", set 2026-12-31T00:00:00Z"), "{shown}");
+	assert!(!shown.contains('\u{1b}'), "{shown}");
+	assert!(ship::apple_key_text(None, &Value::Null).starts_with("No Apple push key."));
+	assert!(ship::apple_key_text(Some(&remove), &json!(true)).starts_with("Removed."));
+	assert!(ship::apple_key_text(Some(&remove), &json!(false)).starts_with("There was no"));
+
+	let summary = json!({
+		"tenant": "00000000-0000-0000-0000-000000000001",
+		"state": {"state": "serving"},
+		"providers": ["apns", "fcm"],
+		"shared_apple_team": "ABCDE12345",
+	});
+	let text = ship::notifications_text(&summary);
+	assert!(
+		text.contains("apns (with the organization's Apple push key), fcm"),
+		"{text}"
+	);
 }
 
 #[test]

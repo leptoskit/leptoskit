@@ -58,7 +58,7 @@ leptoskit_plugin_updater = { workspace = true, optional = true }
 leptoskit_rpc = { workspace = true, features = ["client"] }
 # `server`: makes the key pair a hosted environment's web pushes are signed
 # with. `leptoskit_idp` compiles it already.
-p256 = { version = "0.14", optional = true, default-features = false, features = ["arithmetic"] }
+p256 = { version = "0.14", optional = true, default-features = false, features = ["arithmetic", "pkcs8", "pem"] }
 # `server`: the S3-compatible object store.
 reqwest = { workspace = true, optional = true, features = ["brotli", "gzip", "rustls-tls"] }
 rusty-s3 = { workspace = true, optional = true, features = ["rustcrypto"] }

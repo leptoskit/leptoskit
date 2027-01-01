@@ -774,7 +774,9 @@ impl Fixture {
 			| "organization_access"
 			| "solana_subscription_cancel_prepare"
 			| "solana_subscription_resume_prepare"
-			| "remove_organization_picture" => {
+			| "remove_organization_picture"
+			| "apple_push_key"
+			| "remove_apple_push_key" => {
 				json!({ "organization": organization })
 			}
 			"invite_member" => {
@@ -816,6 +818,14 @@ impl Fixture {
 			// Only the name, so the slug the other rows name stays.
 			"rename_organization" => json!({ "organization": organization, "name": "Renamed" }),
 			"set_organization_picture" => json!({ "organization": organization, "png": PNG }),
+			"set_apple_push_key" => {
+				json!({
+					"organization": organization,
+					"team_id": "ABCDE12345",
+					"key_id": "KEY1234567",
+					"key": support::notifications::apple_key(9),
+				})
+			}
 			"set_project_picture" | "suggest_project_picture" => {
 				json!({ "organization": organization, "project": "web", "png": PNG })
 			}
@@ -1265,14 +1275,14 @@ async fn every_token_is_allowed_what_its_maker_and_scope_both_are() {
 	let tokens = Caller::tokens();
 	assert_eq!(
 		tokens.len(),
-		132,
+		144,
 		"every role, with every scope (bound or not, environment-bound for test scopes)"
 	);
 	let core_tokens: Vec<Caller> = tokens
 		.into_iter()
 		.filter(|caller| !matches!(caller, Caller::Token { scope, .. } if is_cms_scope(*scope)))
 		.collect();
-	assert_eq!(core_tokens.len(), 96);
+	assert_eq!(core_tokens.len(), 108);
 	run_all(core_tokens).await;
 }
 
