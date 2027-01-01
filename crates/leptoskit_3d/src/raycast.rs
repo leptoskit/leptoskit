@@ -32,7 +32,9 @@ pub(crate) fn ray_box(origin: Vec3, inverse: Vec3, bounds: &Aabb, max: f32) -> O
 /// Tests both faces. Each edge uses only its two ends, so that reversing
 /// a shared edge gives exactly the opposite sign even after rounding.
 pub(crate) fn ray_triangle(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
-	let normal = (b - a).cross(c - a);
+	let ab = b - a;
+	let ac = c - a;
+	let normal = ab.cross(ac);
 	let determinant = normal.dot(direction);
 
 	if determinant.abs() < 1.0e-12 {
@@ -40,17 +42,21 @@ pub(crate) fn ray_triangle(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) 
 	}
 
 	// Plücker edge tests, using twice the midpoint relative to the ray.
-	let facing = determinant.signum();
-	let outside = |start: Vec3, end: Vec3| {
-		let middle = (start - origin) + (end - origin);
-		middle.cross(end - start).dot(direction) * facing < 0.0
-	};
+	let facing = direction * determinant.signum();
+	let outside = |middle: Vec3, edge: Vec3| middle.cross(edge).dot(facing) < 0.0;
+	let to_a = a - origin;
+	let to_b = b - origin;
 
-	if outside(a, b) || outside(b, c) || outside(c, a) {
+	if outside(to_a + to_b, ab) {
 		return None;
 	}
 
-	let t = (a - origin).dot(normal) / determinant;
+	let to_c = c - origin;
+	if outside(to_b + to_c, c - b) || outside(to_c + to_a, -ac) {
+		return None;
+	}
+
+	let t = to_a.dot(normal) / determinant;
 	(t >= 0.0).then_some(t)
 }
 
