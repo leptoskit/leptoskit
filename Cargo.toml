@@ -490,6 +490,32 @@ lto = true
 codegen-units = 1
 strip = "symbols"
 
+# Size- and latency-tuned profile for `setup/model_tool` only.
+# Keeps `[profile.release]` and `[profile.dist]` unchanged for all app crates.
+[profile.model-tool]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.model-tool.build-override]
+strip = "none"
+
+[profile.model-tool.package.leptoskit_model_tool]
+opt-level = 3
+strip = "symbols"
+
+[profile.model-tool.package.libm]
+opt-level = 3
+
+[profile.model-tool.package.bevy_mikktspace]
+opt-level = 3
+
+[profile.model-tool.package.glam]
+opt-level = 3
+
 [workspace.metadata.bin]
 cargo-insta = { version = "1.42.2" }
 cargo-llvm-cov = { version = "0.9.1" }

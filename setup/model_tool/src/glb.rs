@@ -1,12 +1,12 @@
 use crate::{
 	kernel::{self, Mesh},
 	texture::MAPS,
+	util::{ContextExt, Result, ensure},
 };
-use anyhow::{Context, Result, ensure};
 use glam::Vec3;
 use leptoskit_3d::Asset;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{fmt::Write as _, fs, path::Path};
 
 // glTF uses the numeric WebGL enums even on non-GL backends.
 const UNSIGNED_SHORT: u32 = 5123;
@@ -26,36 +26,144 @@ const TANGENT_OFFSET: usize = 24;
 const UV0_OFFSET: usize = 40;
 const UV1_OFFSET: usize = 48;
 const STRIDE: usize = 56;
+const SEAM_CAPACITY_PAD: usize = 128;
+const JSON_CAPACITY: usize = 1400;
 
-// Index the full corner because UV seams and mirrored tangent frames
-// must survive flattening. First use fixes the order of the vertex bytes.
+#[derive(Clone, Copy)]
+struct CornerSlot {
+	uv_bits: [u32; 2],
+	tangent_bits: [u32; 4],
+	index: u16,
+}
+
+struct CornerIndex {
+	first: Vec<Option<CornerSlot>>,
+	extras: Vec<Vec<CornerSlot>>,
+	extra_slot: Vec<u32>,
+}
+
+impl CornerIndex {
+	fn new(point_count: usize) -> Self {
+		Self {
+			first: vec![None; point_count],
+			extras: Vec::new(),
+			extra_slot: vec![u32::MAX; point_count],
+		}
+	}
+
+	fn intern(
+		&mut self,
+		point_idx: usize,
+		uv_bits: [u32; 2],
+		tangent_bits: [u32; 4],
+		mut make_index: impl FnMut() -> u16,
+	) -> u16 {
+		let Some(slot) = self.first[point_idx] else {
+			let index = make_index();
+			self.first[point_idx] = Some(CornerSlot {
+				uv_bits,
+				tangent_bits,
+				index,
+			});
+
+			return index;
+		};
+
+		if slot.uv_bits == uv_bits && slot.tangent_bits == tangent_bits {
+			return slot.index;
+		}
+
+		let bucket_idx = self.extra_slot[point_idx];
+
+		if bucket_idx == u32::MAX {
+			let index = make_index();
+			self.extra_slot[point_idx] = self.extras.len() as u32;
+			self.extras.push(vec![CornerSlot {
+				uv_bits,
+				tangent_bits,
+				index,
+			}]);
+
+			return index;
+		}
+
+		let bucket = &mut self.extras[bucket_idx as usize];
+
+		if let Some(hit) = bucket
+			.iter()
+			.find(|slot| slot.uv_bits == uv_bits && slot.tangent_bits == tangent_bits)
+		{
+			return hit.index;
+		}
+
+		let index = make_index();
+		bucket.push(CornerSlot {
+			uv_bits,
+			tangent_bits,
+			index,
+		});
+
+		index
+	}
+}
+
+fn push_vertex(
+	data: &mut Vec<u8>,
+	mesh: &Mesh,
+	visibility: &[f32],
+	point_idx: usize,
+	uv: [f32; 2],
+	tangent: [f32; 4],
+) -> u16 {
+	let index = u16::try_from(data.len() / STRIDE).expect("fixed stone fits u16");
+	let pos = mesh.points[point_idx].to_array();
+	let nrm = mesh.normals[point_idx].to_array();
+	let attrs: [f32; 14] = [
+		pos[0],
+		pos[1],
+		pos[2],
+		nrm[0],
+		nrm[1],
+		nrm[2],
+		tangent[0],
+		tangent[1],
+		tangent[2],
+		tangent[3],
+		uv[0],
+		uv[1],
+		visibility[point_idx],
+		0.5,
+	];
+
+	for component in attrs {
+		let value = component + 0.;
+		data.extend_from_slice(&value.to_le_bytes());
+	}
+
+	index
+}
+
+// Flattens corner seams in first-use order using per-point lookup buckets.
 fn vertex_data(mesh: &Mesh, visibility: &[f32]) -> (Vec<u8>, Vec<u16>) {
-	let mut ids = BTreeMap::new();
-	let mut data = Vec::new();
+	let mut table = CornerIndex::new(mesh.points.len());
+	let mut data = Vec::with_capacity((mesh.points.len() + SEAM_CAPACITY_PAD) * STRIDE);
 	let mut indices = Vec::with_capacity(mesh.faces.len() * 3);
 
 	for corner in mesh.faces.iter().flatten() {
-		let key = (
-			corner.point,
-			corner.uv.map(f32::to_bits),
-			corner.tangent.map(f32::to_bits),
-		);
-		let index = ids.entry(key).or_insert_with(|| {
-			let index = u16::try_from(data.len() / STRIDE).expect("fixed stone fits u16");
-			for component in mesh.points[corner.point]
-				.to_array()
-				.into_iter()
-				.chain(mesh.normals[corner.point].to_array())
-				.chain(corner.tangent)
-				.chain(corner.uv)
-				.chain([visibility[corner.point], 0.5])
-			{
-				let value = component + 0.; // Canonicalise negative zero.
-				data.extend(value.to_le_bytes());
-			}
-			index
+		let point_idx = corner.point;
+		let uv_bits = corner.uv.map(f32::to_bits);
+		let tangent_bits = corner.tangent.map(f32::to_bits);
+		let index = table.intern(point_idx, uv_bits, tangent_bits, || {
+			push_vertex(
+				&mut data,
+				mesh,
+				visibility,
+				point_idx,
+				corner.uv,
+				corner.tangent,
+			)
 		});
-		indices.push(*index);
+		indices.push(index);
 	}
 
 	(data, indices)
@@ -66,73 +174,44 @@ pub fn encode(mesh: &Mesh) -> Vec<u8> {
 	let offset = data.len();
 	let count = offset / STRIDE;
 	let [min, max] = kernel::bounds(mesh.points.iter().copied()).map(|v| v.to_array());
-	data.extend(indices.iter().flat_map(|i| i.to_le_bytes()));
-	let images = MAPS.map(|map| json!({"mimeType":"image/ktx2","uri":map.name()}));
-	let textures = [0, 1, 2].map(|source| {
-		json!({
-			"sampler": usize::from(source == 2),
-			"extensions": {"KHR_texture_basisu": {"source": source}}
-		})
-	});
-	let doc = json!({
-		"asset": {"version":"2.0"},
-		"scene": 0,
-		"scenes": [{"nodes":[0]}],
-		"nodes": [{"name":"beach_stone","mesh":0}],
-		"meshes": [{"primitives":[{
-			"attributes": {"POSITION":0,"NORMAL":1,"TANGENT":2,"TEXCOORD_0":3,"TEXCOORD_1":4},
-			"indices": 5,
-			"material": 0
-		}]}],
-		"buffers": [{"byteLength":data.len()}],
-		"bufferViews": [
-			{"buffer":0,"byteLength":offset,"byteStride":STRIDE,"target":ARRAY_BUFFER},
-			{"buffer":0,"byteOffset":offset,"byteLength":data.len()-offset,"target":ELEMENT_ARRAY_BUFFER}
-		],
-		"accessors":[
-			{"bufferView":0,"componentType":FLOAT,"count":count,"type":"VEC3","min":min,"max":max},
-			{"bufferView":0,"componentType":FLOAT,"count":count,"type":"VEC3","byteOffset":NORMAL_OFFSET},
-			{"bufferView":0,"componentType":FLOAT,"count":count,"type":"VEC4","byteOffset":TANGENT_OFFSET},
-			{"bufferView":0,"componentType":FLOAT,"count":count,"type":"VEC2","byteOffset":UV0_OFFSET},
-			{"bufferView":0,"componentType":FLOAT,"count":count,"type":"VEC2","byteOffset":UV1_OFFSET},
-			{"bufferView":1,"componentType":UNSIGNED_SHORT,"count":indices.len(),"type":"SCALAR"}],
-		"materials": [{
-			"name": "beach_stone",
-			"pbrMetallicRoughness": {
-				"metallicFactor": 0,
-				"roughnessFactor": ROUGHNESS,
-				"baseColorTexture": {"index":0}
-			},
-			"normalTexture": {"index":1},
-			"occlusionTexture": {"index":2,"texCoord":1}
-		}],
-		"samplers": [
-			{"minFilter":LINEAR_MIPMAP_LINEAR,"magFilter":LINEAR},
-			{"minFilter":LINEAR,"magFilter":LINEAR,"wrapS":CLAMP_TO_EDGE,"wrapT":CLAMP_TO_EDGE}
-		],
-		"extensionsUsed": ["KHR_texture_basisu"],
-		"extensionsRequired": ["KHR_texture_basisu"],
-		"images": images,
-		"textures": textures
-	});
+	let idx_bytes = indices.len() * 2;
+	data.reserve_exact(idx_bytes);
 
-	let mut text = doc.to_string().into_bytes();
+	for i in &indices {
+		data.extend_from_slice(&i.to_le_bytes());
+	}
+
+	let max_json = serde_json::to_string(&max.map(f64::from)).expect("finite f32 bounds");
+	let min_json = serde_json::to_string(&min.map(f64::from)).expect("finite f32 bounds");
+	let mut json_str = String::with_capacity(JSON_CAPACITY);
+	let _ = write!(
+		&mut json_str,
+		r#"{{"accessors":[{{"bufferView":0,"componentType":{FLOAT},"count":{count},"max":{max_json},"min":{min_json},"type":"VEC3"}},{{"bufferView":0,"byteOffset":{NORMAL_OFFSET},"componentType":{FLOAT},"count":{count},"type":"VEC3"}},{{"bufferView":0,"byteOffset":{TANGENT_OFFSET},"componentType":{FLOAT},"count":{count},"type":"VEC4"}},{{"bufferView":0,"byteOffset":{UV0_OFFSET},"componentType":{FLOAT},"count":{count},"type":"VEC2"}},{{"bufferView":0,"byteOffset":{UV1_OFFSET},"componentType":{FLOAT},"count":{count},"type":"VEC2"}},{{"bufferView":1,"componentType":{UNSIGNED_SHORT},"count":{},"type":"SCALAR"}}],"asset":{{"version":"2.0"}},"bufferViews":[{{"buffer":0,"byteLength":{offset},"byteStride":{STRIDE},"target":{ARRAY_BUFFER}}},{{"buffer":0,"byteLength":{idx_bytes},"byteOffset":{offset},"target":{ELEMENT_ARRAY_BUFFER}}}],"buffers":[{{"byteLength":{}}}],"extensionsRequired":["KHR_texture_basisu"],"extensionsUsed":["KHR_texture_basisu"],"images":[{{"mimeType":"image/ktx2","uri":"{}"}},{{"mimeType":"image/ktx2","uri":"{}"}},{{"mimeType":"image/ktx2","uri":"{}"}}],"materials":[{{"name":"beach_stone","normalTexture":{{"index":1}},"occlusionTexture":{{"index":2,"texCoord":1}},"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}},"metallicFactor":0,"roughnessFactor":{ROUGHNESS}}}}}],"meshes":[{{"primitives":[{{"attributes":{{"NORMAL":1,"POSITION":0,"TANGENT":2,"TEXCOORD_0":3,"TEXCOORD_1":4}},"indices":5,"material":0}}]}}],"nodes":[{{"mesh":0,"name":"beach_stone"}}],"samplers":[{{"magFilter":{LINEAR},"minFilter":{LINEAR_MIPMAP_LINEAR}}},{{"magFilter":{LINEAR},"minFilter":{LINEAR},"wrapS":{CLAMP_TO_EDGE},"wrapT":{CLAMP_TO_EDGE}}}],"scene":0,"scenes":[{{"nodes":[0]}}],"textures":[{{"extensions":{{"KHR_texture_basisu":{{"source":0}}}},"sampler":0}},{{"extensions":{{"KHR_texture_basisu":{{"source":1}}}},"sampler":0}},{{"extensions":{{"KHR_texture_basisu":{{"source":2}}}},"sampler":1}}]}}"#,
+		indices.len(),
+		data.len(),
+		MAPS[0].name(),
+		MAPS[1].name(),
+		MAPS[2].name(),
+	);
+
+	let mut text = json_str.into_bytes();
 	text.resize(text.len().next_multiple_of(4), b' ');
-	let mut bytes = b"glTF".to_vec();
-	bytes.extend(2u32.to_le_bytes());
-	bytes.extend(((HEADER_BYTES + text.len() + data.len()) as u32).to_le_bytes());
+	let total_len = HEADER_BYTES + text.len() + data.len();
+	let mut bytes = Vec::with_capacity(total_len);
+	bytes.extend_from_slice(b"glTF");
+	bytes.extend_from_slice(&2u32.to_le_bytes());
+	bytes.extend_from_slice(&(total_len as u32).to_le_bytes());
 
-	for (tag, chunk) in [(b"JSON", text), (b"BIN\0", data)] {
-		bytes.extend((chunk.len() as u32).to_le_bytes());
-		bytes.extend(tag);
-		bytes.extend(chunk);
+	for (tag, chunk) in [(b"JSON", text.as_slice()), (b"BIN\0", data.as_slice())] {
+		bytes.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
+		bytes.extend_from_slice(tag);
+		bytes.extend_from_slice(chunk);
 	}
 
 	bytes
 }
 
-// The public loader intentionally hides node fields and material slots.
-// Inspect those in the original JSON and measure the actual decoded triangles.
+// Inspects node identity and KHR_texture_basisu bindings in the raw GLB JSON.
 fn inspect(doc: &Value) -> Result<()> {
 	ensure!(
 		doc["nodes"] == json!([{"name":"beach_stone","mesh":0}]),
@@ -192,6 +271,7 @@ fn measure(size: Vec3, triangles: usize, limit: usize) -> Result<[f32; 3]> {
 		"out of bounds: {millimetres:?} millimetres"
 	);
 	ensure!(triangles <= limit, "{triangles} triangles exceed {limit}");
+
 	Ok(millimetres)
 }
 
@@ -221,6 +301,7 @@ pub fn reload(dir: &Path, file: &str, limit: usize) -> Result<Asset> {
 	let millimetres = measure(upper - lower, count, limit)?;
 	println!("{file} {millimetres:?} mm XYZ, {count} triangles, UV1");
 	drop(pieces);
+
 	Ok(asset)
 }
 
@@ -228,6 +309,8 @@ pub fn reload(dir: &Path, file: &str, limit: usize) -> Result<Asset> {
 mod tests {
 	use super::*;
 	use crate::stone;
+
+	const EDGE_BOUNDS_METRES: [f32; 3] = [0.086, 0.024, 0.06];
 
 	#[test]
 	fn grip_material_and_primitive_checks() -> Result<()> {
@@ -240,6 +323,7 @@ mod tests {
 		let mut moved = doc.clone();
 		moved["nodes"][0]["translation"] = json!([0.01, 0, 0]);
 		assert!(inspect(&moved).is_err());
+
 		for path in [
 			"/nodes/0",
 			"/meshes/0/primitives",
@@ -257,7 +341,7 @@ mod tests {
 
 	#[test]
 	fn budget_and_millimetre_tolerance() {
-		let size = Vec3::new(0.086, 0.024, 0.06);
+		let size = Vec3::from_array(EDGE_BOUNDS_METRES);
 
 		for limit in [1550, 220] {
 			assert!(measure(size, limit, limit).is_ok());

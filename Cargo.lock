@@ -7028,14 +7028,12 @@ dependencies = [
 name = "leptoskit_model_tool"
 version = "0.5.2"
 dependencies = [
- "anyhow",
  "bevy_mikktspace",
  "glam",
  "leptoskit_3d",
  "libm",
  "png 0.17.16",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
