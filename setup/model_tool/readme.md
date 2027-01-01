@@ -45,7 +45,7 @@ An output is one file. Its `nodes` list names what the file holds: the node's na
 
 ### Inputs
 
-A recipe reads outside files only through a lock file, named by `inputs` and kept beside the recipe. The lock lists each file with its SHA-256 and size. A run refuses a file that is missing, that leaves the recipe's folder by its path or through a link, or whose bytes no longer match. The error prints the digest it measured, so an intended change is one edit to the lock.
+A recipe reads outside files only through a lock file, named by `inputs` and kept beside the recipe. The lock lists each file with its SHA-256 and size. A run refuses a file that is missing, that leaves the recipe's folder by its path or through a link, or whose bytes no longer match. The error prints the digest it measured, so an intended change is one edit to the lock. The pixels are proved a second time as they are read for the encoder, so a file that changes during a run stops that run, and nothing made from it is kept.
 
 The tool settles what a path names before it reads it. An input must be a regular file of exactly the length its size declares, and a recipe or lock file may hold 4 MiB at most. A pipe or a file of another length is refused without being read.
 
@@ -71,7 +71,7 @@ Every point of a mesh casts 32 visibility rays, so work grows with the square of
 
 **Names.** A step result is named by a hash of what it is built from and of what builds it. What it is built from is the step with its defaults written out and the digests of its inputs. What builds it is the pin of its operation and, for a texture, the digest of the encoder program. A revision is named by a hash of the recipe, its inputs, every step result and the pin of the file writer. The same recipe on the same tool and encoder is always the same revision.
 
-A pin is an operation's version together with the digests of what it writes for the shapes in `src/pins.rs`. When a change to the kernel, the mip filter or the file writer moves one of those bytes, a test fails. The only way to pass it is to renew the digests, and renewed digests name every result afresh. So a result built before a change can never answer to the name of one built after it. The encoder is pinned by the SHA-256 of the program found first on PATH, because its version string does not tell two builds apart. Taking that digest costs about 25 ms here, more than a small edit does. So the store remembers it in `encoder.json` with the file's device, inode, size and times, and takes it again when any of those changes. A rewrite that puts the modification time back still moves the change time, which no program can set.
+A pin is an operation's version together with the digests of what it writes for the shapes in `src/pins.rs`. When a change to the kernel, the mip filter or the file writer moves one of those bytes, a test fails. The only way to pass it is to renew the digests, and renewed digests name every result afresh. **From the renewal on**, a result built before the change cannot answer to the name of one built after it. Before the renewal it does: see [Changing an operation](#changing-an-operation). The encoder is pinned by the SHA-256 of the program found first on PATH, because its version string does not tell two builds apart. Taking that digest costs about 25 ms here, more than a small edit does. So the store remembers it in `encoder.json` with the file's device, inode, size and times, and takes it again when any of those changes. A rewrite that puts the modification time back still moves the change time, which no program can set.
 
 **Transactions.** A run builds into a private folder inside the store. It reloads every model with the game loader, measures it and applies the checks. Only then does one rename publish the folder, and one more move `head.json`. **A failed edit therefore leaves `head.json` and every revision byte for byte as they were.** The failure is kept in `last-run.json`.
 
@@ -85,7 +85,7 @@ A pin is an operation's version together with the digests of what it writes for 
 
 Two agents that edit the same revision should pass `--parent`. The first to run publishes. The second fails with `parent-moved`, is told the current revision, and publishes nothing over it.
 
-Each run makes room before it builds. It drops the least recently used cache entries above 256 MiB and every revision but the 16 newest, the current one and the previous one. An old revision stays too while its folder holds a file that no run wrote. What it then builds comes on top.
+Each run first drops the least recently used cache entries above 256 MiB, and what it then builds comes on top. **A store never holds more than 16 revisions.** A run that has a new one ready drops the oldest just before it publishes. The current and the previous revision always stay, and so does one whose folder holds a file that no run wrote, even if that makes more than 16. A run that fails or changes nothing drops no revision.
 
 ### Questions
 
@@ -241,6 +241,25 @@ Choose a new directory for each export. Both GLBs share the colour, normal and v
 The stone uses the script's triangle diagonals and corner UVs. It stays welded for smooth normals and the 32 visibility rays at each point. The ray pattern uses a local orthonormal frame, so its azimuth can differ from the reference. A ray starts a little off its surface, by 0.55% of the longest side of the object, so a shape is lit the same at any size. The KTX encoder runs with one worker. Compare bytes with the same build, CPU and encoder. Cross-platform reproducibility remains a separate experiment.
 
 The picture reads the level-zero file back from disk. It uses the review camera's eye and vertical field of view with a square crop, a directional light and a plain background. It has no ground plane or contact shadow. The picture sits outside the deterministic asset set, and it still knows only the stone.
+
+## Changing an operation
+
+This is for work on the tool itself: on the kernel, the mip filter or the file writer. The pins are held to the sources by a test, and a run does not repeat it. So between a change and the renewal of its pin, an old store misleads. The changed tool takes what the old code left there, answers `unchanged` for a recipe that it would now build differently, and leaves its own results under the old names.
+
+1. **Until the pin is renewed, run into a fresh store.** It holds only what this build of the tool makes. Throw it away afterwards.
+
+   ```sh
+   "$tool" run work/recipe.json --out "$(mktemp -d)"
+   ```
+
+2. **Ask for the new digests.** The test stops at the first pin whose bytes moved, and prints the old list and the new one.
+
+   ```sh
+   mbx test --locked -p leptoskit_model_tool operations_write_what_their_pins_say
+   ```
+
+3. **Renew the pin** in `src/pins.rs` with the new list, and run the test again until it passes. Raise `version` too when the change moves bytes that no pinned shape shows. No test can notice that case.
+4. **Old stores are right again as they are.** Every result of the changed operation has a new name and is built afresh. Remove only a store that was used between the change and the renewal: if the change is ever taken back, its old names come back with it.
 
 ## What a recipe cannot do yet
 

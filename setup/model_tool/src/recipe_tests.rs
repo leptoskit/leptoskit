@@ -152,6 +152,31 @@ pub(crate) fn files(folder: &Path) -> Result<BTreeMap<PathBuf, String>> {
 	Ok(found)
 }
 
+// Changes one number in every cached mesh, under the digest that vouches for it: what
+// other code would have left there under the same names.
+fn plant(cache: &Path) -> Result<()> {
+	let marked = PLANTED.to_le_bytes();
+
+	for path in files(cache)?.into_keys() {
+		let mut bytes = fs::read(&path)?;
+		let uv1 = MESH_IN_ENTRY + UV1_OFFSET;
+		ensure!(bytes[uv1..uv1 + 4] != marked, "the mark must be new");
+		bytes[uv1..uv1 + 4].copy_from_slice(&marked);
+		let vouched = digest::raw(&bytes[digest::BYTES..]);
+		bytes[..digest::BYTES].copy_from_slice(&vouched);
+		fs::write(path, bytes)?;
+	}
+
+	Ok(())
+}
+
+// Whether a published model holds the number that `plant` left.
+fn is_planted(model: &[u8]) -> Result<bool> {
+	let json_bytes = u32::from_le_bytes(model[12..16].try_into()?) as usize;
+	let uv1 = 20 + json_bytes + 8 + UV1_OFFSET;
+	Ok(model[uv1..uv1 + 4] == PLANTED.to_le_bytes())
+}
+
 // What a reader of the store can reach: the pointer and every published revision.
 pub(crate) fn published(store: &Path) -> Result<BTreeMap<PathBuf, String>> {
 	let mut found = files(&store.join("revisions"))?;
@@ -364,6 +389,73 @@ fn a_renewed_pin_renames_what_it_pins() -> Result<()> {
 		assert_ne!(mips.revision, now.revision);
 	}
 
+	Ok(())
+}
+
+// The pins guard the sources, not a run. Until a changed operation has its pin renewed,
+// a store filled by the code before it serves that code's results, whatever the code is
+// now. A fresh store is right before the renewal, and the old one is right after it.
+#[test]
+fn an_old_store_is_stale_until_the_pin_is_renewed() -> Result<()> {
+	static RENEWED: Pin = Pin {
+		version: pins::REVOLVE.version,
+		digests: &["what the fixtures hash to after the change"],
+	};
+	let renewed = Pins {
+		revolve: &RENEWED,
+		..pins::CURRENT
+	};
+	let models = |folder: &Path| -> Result<Vec<Vec<u8>>> {
+		let mut models = Vec::new();
+
+		for path in files(folder)?.into_keys() {
+			if path.extension().is_some_and(|extension| extension == "glb") {
+				models.push(fs::read(path)?);
+			}
+		}
+
+		assert_eq!(models.len(), 2);
+		Ok(models)
+	};
+	let bench = Bench::new()?;
+	let mut recipe = untextured(WALL);
+	bench.run(&recipe)?;
+	plant(&bench.store().join("cache"))?;
+	recipe["steps"][1]["roughness"] = json!(0.5);
+
+	// Not renewed yet: the edit takes what the other code left.
+	let stale = bench.run(&recipe)?;
+	assert_eq!(stale["reused"], json!(["earth[0]", "earth[1]"]));
+
+	for model in models(&bench.revision(&stale)?)? {
+		assert!(
+			is_planted(&model)?,
+			"a limit that the readme tells of is gone"
+		);
+	}
+
+	// Under the same pins, a fresh store holds only what this code builds.
+	let fresh = Bench::new()?;
+	let reply = fresh.run(&recipe)?;
+	assert_eq!(reply["revision"], stale["revision"]);
+	assert_eq!(reply["rebuilt"], json!(["earth[0]", "earth[1]"]));
+	let right = models(&fresh.revision(&reply)?)?;
+
+	for model in &right {
+		assert!(!is_planted(model)?);
+	}
+
+	// Renewed: the old store builds it all again, and its old results stay unused.
+	let project = Project::load(&bench.recipe(&recipe)?)?;
+	let store = Store::open(&bench.store())?;
+	let reply = project.evaluate(None, renewed, &store.lock()?, None)?;
+	assert_ne!(reply["revision"], stale["revision"]);
+	assert_eq!(reply["rebuilt"], json!(["earth[0]", "earth[1]"]));
+	assert_eq!(reply["reused"], json!([]));
+	assert!(
+		models(&bench.revision(&reply)?)? == right,
+		"a renewed store and a fresh one differ"
+	);
 	Ok(())
 }
 
@@ -810,19 +902,7 @@ fn changed_material_reuses_cached_geometry() -> Result<()> {
 	let mut recipe = untextured(WALL);
 	let first = bench.run(&recipe)?;
 	assert_eq!(first["rebuilt"], json!(["earth[0]", "earth[1]"]));
-	let cache = bench.store().join("cache");
-	let marked = PLANTED.to_le_bytes();
-
-	// A different result stored whole: the mark, under the digest that vouches for it.
-	for path in files(&cache)?.into_keys() {
-		let mut bytes = fs::read(&path)?;
-		let uv1 = MESH_IN_ENTRY + UV1_OFFSET;
-		ensure!(bytes[uv1..uv1 + 4] != marked, "the mark must be new");
-		bytes[uv1..uv1 + 4].copy_from_slice(&marked);
-		let vouched = digest::raw(&bytes[digest::BYTES..]);
-		bytes[..digest::BYTES].copy_from_slice(&vouched);
-		fs::write(path, bytes)?;
-	}
+	plant(&bench.store().join("cache"))?;
 
 	recipe["steps"][1]["roughness"] = json!(0.5);
 	let second = bench.run(&recipe)?;
@@ -833,9 +913,8 @@ fn changed_material_reuses_cached_geometry() -> Result<()> {
 
 	for part in second["outputs"].as_array().context("outputs")? {
 		let model = fs::read(folder.join(part["file"].as_str().context("file")?))?;
+		assert!(is_planted(&model)?, "{} was rebuilt", part["file"]);
 		let json_bytes = u32::from_le_bytes(model[12..16].try_into()?) as usize;
-		let uv1 = 20 + json_bytes + 8 + UV1_OFFSET;
-		assert_eq!(model[uv1..uv1 + 4], marked, "{} was rebuilt", part["file"]);
 		let text = std::str::from_utf8(&model[20..20 + json_bytes])?;
 		assert!(text.contains("\"roughnessFactor\":0.5"));
 	}
@@ -1409,6 +1488,142 @@ fn a_link_out_of_the_folder_is_not_read() -> Result<()> {
 	Ok(())
 }
 
+// What an encoder is called when it must not be reached: starting it fails.
+fn no_program() -> Program {
+	Program {
+		codec: Codec {
+			encoder: "an encoder".into(),
+			identity: "one build of it".into(),
+		},
+		path: PathBuf::new(),
+	}
+}
+
+fn textures(store: &Path) -> Result<Vec<String>> {
+	let mut cached = names(&store.join("cache"))?;
+	cached.retain(|name| name.starts_with("texture-"));
+	Ok(cached.into_iter().collect())
+}
+
+// An input can change after the run has proved it and before a step encodes it. What
+// then reaches the encoder would be cached and published under the name of the bytes
+// that the lock lists. The bytes that are encoded are the ones that are proved.
+#[test]
+fn an_input_that_changes_once_proved_is_not_encoded() -> Result<()> {
+	type Change = fn(&mut Vec<u8>);
+	let changes: [(&str, Change, Option<&str>); 6] = [
+		(
+			"other pixels",
+			|pixels| pixels[7] ^= 1,
+			Some("inputs.pigmentColour.sha256"),
+		),
+		(
+			"one byte short",
+			|pixels| pixels.truncate(pixels.len() - 1),
+			Some("inputs.pigmentColour"),
+		),
+		(
+			"one pixel short",
+			|pixels| pixels.truncate(pixels.len() - 3),
+			Some("inputs.pigmentColour"),
+		),
+		(
+			"half of it",
+			|pixels| pixels.truncate(pixels.len() / 2),
+			Some("inputs.pigmentColour"),
+		),
+		("nothing", Vec::clear, Some("inputs.pigmentColour")),
+		(
+			"one byte more",
+			|pixels| pixels.push(0),
+			Some("inputs.pigmentColour"),
+		),
+	];
+	let bench = Bench::new()?.with_pigment()?;
+	let recipe = bench.recipe(&parsed(STONE))?;
+	let pigment = bench.root.path().join(PIGMENT_FILES[0]);
+	let proved = fs::read(&pigment)?;
+
+	for (change, edit, field) in changes {
+		let store = Store::create(&bench.root.path().join(change))?;
+		let project = Project::load(&recipe)?;
+		let mut pixels = proved.clone();
+		edit(&mut pixels);
+		fs::write(&pigment, &pixels)?;
+		let failure = project
+			.evaluate(Some(&no_program()), pins::CURRENT, &store.lock()?, None)
+			.expect_err("an input that changed");
+		assert_eq!(
+			failure.detail().code,
+			Code::InvalidInput,
+			"{change}: {failure}"
+		);
+		assert_eq!(failure.detail().field.as_deref(), field, "{change}");
+		assert_eq!(textures(store.root())?, Vec::<String>::new(), "{change}");
+		assert!(
+			store.head()?.is_none() && store.known()?.is_empty(),
+			"{change}"
+		);
+
+		// With the file as the lock has it, the same store gets as far as the encoder.
+		fs::write(&pigment, &proved)?;
+		let failure = Project::load(&recipe)?
+			.evaluate(Some(&no_program()), pins::CURRENT, &store.lock()?, None)
+			.expect_err("no encoder");
+		assert_eq!(
+			failure.detail().code,
+			Code::CodecFailed,
+			"{change}: {failure}"
+		);
+	}
+
+	// A file that is gone is an error of its own.
+	let project = Project::load(&recipe)?;
+	fs::remove_file(&pigment)?;
+	let store = Store::create(&bench.root.path().join("gone"))?;
+	let failure = project
+		.evaluate(Some(&no_program()), pins::CURRENT, &store.lock()?, None)
+		.expect_err("an input that is gone");
+	assert_eq!(failure.detail().code, Code::Io);
+	Ok(())
+}
+
+// The same with a real encoder, which would take the wrong pixels without a word.
+#[test]
+#[ignore = "requires KTX-Software 4.4.2 on PATH"]
+fn a_run_after_a_changed_input_publishes_what_the_lock_names() -> Result<()> {
+	let quiet = Bench::new()?.with_pigment()?;
+	let reply = quiet.run(&parsed(STONE))?;
+	let digests = |folder: &Path| -> Result<Vec<String>> {
+		let mut found = files(folder)?;
+		found.retain(|path, _| !path.ends_with("revision.json"));
+		Ok(found.into_values().collect())
+	};
+	let right = digests(&quiet.revision(&reply)?)?;
+
+	let bench = Bench::new()?.with_pigment()?;
+	let recipe = bench.recipe(&parsed(STONE))?;
+	let pigment = bench.root.path().join(PIGMENT_FILES[0]);
+	let proved = fs::read(&pigment)?;
+	let store = Store::create(&bench.store())?;
+	let project = Project::load(&recipe)?;
+	let encoder = project.encoder()?;
+	fs::write(&pigment, vec![200; proved.len()])?;
+	let changed = project.evaluate(encoder.as_ref(), pins::CURRENT, &store.lock()?, None);
+	let cached = textures(&bench.store())?;
+	fs::write(&pigment, &proved)?;
+	let again = bench.run(&parsed(STONE))?;
+	assert_eq!(again["revision"], reply["revision"]);
+	assert!(
+		digests(&bench.revision(&again)?)? == right,
+		"the name of the locked pixels serves others"
+	);
+	let failure = changed.expect_err("an input that changed");
+	assert_eq!(failure.detail().code, Code::InvalidInput, "{failure}");
+	assert_eq!(cached, Vec::<String>::new());
+	Ok(())
+}
+
 // What a path names is settled before it is read: a pipe would never end, and a file
 // of another length is not the image it is declared to be, however large it is.
 #[cfg(unix)]
@@ -1586,34 +1801,45 @@ fn old_revisions_go_and_the_two_that_head_names_stay() -> Result<()> {
 			.set_modified(used)?;
 		Ok(())
 	};
-	let count = REVISIONS_KEPT + 5;
+	let publish = |n: usize| writer.publish(writer.stage()?, &name(n), &json!({"n": n}));
 
-	for n in 0..count {
-		writer.publish(writer.stage()?, &name(n), &json!({"n": n}))?;
+	for n in 0..REVISIONS_KEPT {
+		publish(n)?;
 	}
 
 	writer.advance(&name(0))?;
 	writer.advance(&name(1))?;
 
 	// The two that `head` names are the oldest of all, as in a store that was copied.
-	for n in 0..count {
+	for n in 0..REVISIONS_KEPT {
 		age(n, 100 - n as u32)?;
 	}
 
 	// Somebody keeps notes beside the models of an old one.
-	let notes = store.folder(&name(4)).join("write-up.md");
+	let notes = store.folder(&name(3)).join("write-up.md");
 	fs::write(&notes, "mine")?;
-
 	writer.sweep()?;
+	assert_eq!(
+		store.known()?.len(),
+		REVISIONS_KEPT,
+		"nothing to make room for"
+	);
+
+	// Each newcomer takes the place of the oldest that may go: neither of the two that
+	// `head` names, nor the one with the notes.
+	for (newcomer, gone) in [(100, 2), (101, 4), (102, 5)] {
+		assert!(store.known()?.contains(&name(gone)));
+		publish(newcomer)?;
+		let known = store.known()?;
+		assert!(!known.contains(&name(gone)), "{known:?}");
+		assert!(known.contains(&name(newcomer)), "{known:?}");
+		assert_eq!(known.len(), REVISIONS_KEPT);
+	}
+
 	let known = store.known()?;
-	assert_eq!(fs::read(notes)?, b"mine");
 	assert!(known.contains(&name(1)), "the current revision");
 	assert!(known.contains(&name(0)), "the one it replaced");
-	assert!(
-		!known.contains(&name(2)) && !known.contains(&name(3)),
-		"{known:?}"
-	);
-	assert_eq!(known.len(), REVISIONS_KEPT + 3);
+	assert_eq!(fs::read(notes)?, b"mine");
 	Ok(())
 }
 
@@ -2005,8 +2231,8 @@ fn first_writers_of_one_store_make_it_once() -> Result<()> {
 }
 
 // Three writers walk the same edits into one store. Each finds most revisions already
-// published by another, and every one of their runs succeeds. A run makes room before it
-// publishes, so the store rests at one more than it keeps when the last run added one.
+// published by another, every one of their runs succeeds, and no run leaves more
+// revisions than a store keeps.
 #[test]
 fn writers_of_one_store_take_turns() -> Result<()> {
 	const EDITS: usize = 24;
@@ -2026,21 +2252,27 @@ fn writers_of_one_store_take_turns() -> Result<()> {
 		let writers: Vec<_> = (0..3)
 			.map(|_| {
 				scope.spawn(|| {
-					let runs = recipes
-						.iter()
-						.map(|recipe| evaluate::run(recipe, &store, None));
-					runs.filter_map(std::result::Result::err)
-						.collect::<Vec<_>>()
+					let mut wrong = Vec::new();
+
+					for recipe in &recipes {
+						let known = evaluate::run(recipe, &store, None)
+							.and_then(|_| Store::open(&store)?.lock()?.known());
+
+						match known {
+							Ok(known) if known.len() <= REVISIONS_KEPT => {}
+							Ok(known) => wrong.push(format!("{} revisions", known.len())),
+							Err(failure) => wrong.push(failure.to_string()),
+						}
+					}
+
+					wrong
 				})
 			})
 			.collect();
 		let joined = writers
 			.into_iter()
 			.map(|writer| writer.join().expect("a writer"));
-		joined
-			.flatten()
-			.map(|failure| failure.to_string())
-			.collect()
+		joined.flatten().collect()
 	});
 	assert_eq!(failures, Vec::<String>::new());
 	let left = names(&store)?;
@@ -2048,14 +2280,35 @@ fn writers_of_one_store_take_turns() -> Result<()> {
 		left.iter().all(|name| !name.starts_with("stage-")),
 		"{left:?}"
 	);
-	let store = Store::open(&store)?;
-	let rests = store.known()?.len();
+	assert_eq!(Store::open(&store)?.known()?.len(), REVISIONS_KEPT);
+	Ok(())
+}
+
+// One writer is enough to show what a store holds at rest. Room is made by the run that
+// needs it, so a run that publishes nothing takes nothing away.
+#[test]
+fn a_store_never_holds_more_than_it_keeps() -> Result<()> {
+	let bench = Bench::new()?;
+	let mut recipe = untextured(WALL);
+	let mut made: Vec<String> = Vec::new();
+
+	for edit in 1..=REVISIONS_KEPT + 4 {
+		recipe["steps"][1]["roughness"] = json!(edit as f64 / 32.);
+		let reply = bench.run(&recipe)?;
+		made.push(reply["revision"].as_str().context("a revision")?.to_owned());
+		let known: BTreeSet<_> = Store::open(&bench.store())?.known()?.into_iter().collect();
+		let newest = made.iter().rev().take(REVISIONS_KEPT).cloned().collect();
+		assert_eq!(known, newest, "after {edit} edits");
+	}
+
+	let before = published(&bench.store())?;
+	recipe["steps"][1]["roughness"] = json!(0.99);
+	recipe["steps"][0]["arcDeg"]["sweep"] = json!(90);
+	bench.run(&recipe).expect_err("a wall of another size");
 	assert!(
-		(REVISIONS_KEPT..=REVISIONS_KEPT + 1).contains(&rests),
-		"{rests} revisions"
+		published(&bench.store())? == before,
+		"a failed edit changed a revision"
 	);
-	store.lock()?.sweep()?;
-	assert_eq!(store.known()?.len(), REVISIONS_KEPT);
 	Ok(())
 }
 

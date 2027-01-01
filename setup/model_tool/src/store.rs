@@ -46,8 +46,8 @@ const MARK_CHARS: usize = 32;
 pub const REVISION_CHARS: usize = 16;
 /// A run starts by dropping step results beyond this, least recently used first.
 pub const CACHE_BYTES: u64 = 256 << 20;
-/// A run starts by dropping the revisions older than these, and then adds its own. The
-/// current and previous ones always stay.
+/// A store holds no more revisions than these. A run that adds one first drops the oldest,
+/// but never one of the two that `head` names.
 pub const REVISIONS_KEPT: usize = 16;
 
 pub struct Store {
@@ -504,6 +504,7 @@ impl Writer<'_> {
 			&stage.path().join(RECORD),
 			json!(record).to_string().as_bytes(),
 		)?;
+		self.make_room()?;
 		let target = self.folder(revision);
 		let staged = stage.keep();
 		fs::rename(&staged, &target).map_err(|error| Failure::io("publish", &target, &error))
@@ -560,9 +561,36 @@ impl Writer<'_> {
 		remove().map_err(|error| Failure::io("remove", path, &error))
 	}
 
+	// Drops the oldest revisions until one more fits. The two that `head` names stay, and
+	// so does one that holds a file of somebody else's. Only a run that has a revision
+	// ready to publish comes here, so a failed edit takes none away.
+	fn make_room(&self) -> Result<()> {
+		let head = self.head()?;
+		let pinned: BTreeSet<_> = head
+			.iter()
+			.flat_map(|head| [Some(&head.revision), head.previous.as_ref()])
+			.flatten()
+			.map(|revision| self.folder(revision))
+			.collect();
+		let (revisions, _) = self.revisions()?;
+		let mut surplus = (revisions.len() + 1).saturating_sub(REVISIONS_KEPT);
+
+		for path in revisions {
+			if surplus == 0 {
+				break;
+			}
+
+			if !pinned.contains(&path) && is_untouched(&path)? {
+				self.discard(&path)?;
+				surplus -= 1;
+			}
+		}
+
+		Ok(())
+	}
+
 	/// Removes what interrupted writers left, then the least recently used step results
-	/// above the byte limit and the oldest revisions above the count, never one that
-	/// `head` names. What no run wrote stays, and so does a revision that holds it.
+	/// above the byte limit. What no run wrote stays.
 	pub fn sweep(&self) -> Result<()> {
 		// No other writer is alive while this one holds the lock, so everything
 		// temporary with the mark of this store belongs to one that died.
@@ -605,18 +633,9 @@ impl Writer<'_> {
 			total -= bytes;
 		}
 
-		let head = self.head()?;
-		let pinned: BTreeSet<_> = head
-			.iter()
-			.flat_map(|head| [Some(&head.revision), head.previous.as_ref()])
-			.flatten()
-			.map(|revision| self.folder(revision))
-			.collect();
-		let (revisions, debris) = self.revisions()?;
-		let surplus = revisions.len().saturating_sub(REVISIONS_KEPT);
-		let old = revisions.into_iter().take(surplus);
+		let (_, debris) = self.revisions()?;
 
-		for path in old.filter(|path| !pinned.contains(path)).chain(debris) {
+		for path in debris {
 			if is_untouched(&path)? {
 				self.discard(&path)?;
 			}

@@ -11,7 +11,15 @@
 //! to renew the digests here, and renewing them names every result afresh. Nothing
 //! built before the change can then be taken for a result of the code after it.
 //!
+//! That holds from the renewal on, and not before it. The test reads the sources; a run
+//! does not know that they changed. A tool built between the change and the renewal
+//! takes the results of the old code from an old store, and leaves results of the new
+//! code there under the old names. So until the pin is renewed, run into a fresh store
+//! and throw it away. "Changing an operation" in the readme has the steps, and
+//! `an_old_store_is_stale_until_the_pin_is_renewed` shows both sides.
+//!
 //! Raise `version` as well when a change moves bytes that none of these shapes shows.
+//! No test can tell you that one, and an old store stays stale until you do.
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

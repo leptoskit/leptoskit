@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
 	collections::BTreeMap,
-	fs,
+	fs::{self, File},
+	io::Read,
 	path::{Path, PathBuf},
 };
 
@@ -68,8 +69,10 @@ enum Kind {
 	Rgb8,
 }
 
-/// An input whose bytes matched the lock when the evaluation began.
+/// An input that matched the lock when the evaluation began. Its bytes are not kept,
+/// because most runs take their textures from the cache. They come from `read` alone.
 struct Pixels {
+	name: String,
 	path: PathBuf,
 	input: Input,
 }
@@ -248,12 +251,66 @@ fn inside(folder: &Path, relative: &str, field: &str) -> Result<PathBuf> {
 	Ok(real)
 }
 
+impl Pixels {
+	/// The bytes of the file, if they are the ones that the lock lists. The file can
+	/// change between any two looks at it, so what is proved here is the very buffer
+	/// that is returned, and never what an earlier look found.
+	fn read(&self) -> Result<Vec<u8>> {
+		let Self { name, path, input } = self;
+		let field = format!("inputs.{name}");
+		let declared = (input.width * input.height * 3) as u64;
+		let sized = |found: u64| {
+			if found == declared {
+				return Ok(());
+			}
+
+			Err(Failure::new(
+				Code::InvalidInput,
+				format!(
+					"input `{name}` is {found} bytes, declared {} by {}",
+					input.width, input.height
+				),
+				"declare the size the file has, with three bytes a pixel and no header",
+			)
+			.field(field.as_str())
+			.measured(found)
+			.allowed(declared))
+		};
+		sized(length(path).map_err(|failure| failure.field(field.as_str()))?)?;
+
+		// A file that has grown since is read no further than it takes to tell.
+		let mut bytes = Vec::new();
+		File::open(path)
+			.and_then(|file| file.take(declared + 1).read_to_end(&mut bytes))
+			.map_err(|error| Failure::io("read", path, &error).field(field.as_str()))?;
+		sized(bytes.len() as u64)?;
+		let found = sha256(&bytes);
+
+		if found == input.sha256 {
+			return Ok(bytes);
+		}
+
+		Err(Failure::new(
+			Code::InvalidInput,
+			format!("input `{name}` no longer matches its lock"),
+			format!(
+				"restore {}, or set `{field}.sha256` to the measured digest if the new file is \
+				 intended",
+				path.display()
+			),
+		)
+		.field(format!("{field}.sha256"))
+		.measured(found)
+		.allowed(input.sha256.as_str()))
+	}
+}
+
 impl Locked {
 	fn resolve(&self, folder: &Path, name: &str) -> Result<Pixels> {
 		let Self {
 			kind: Kind::Rgb8,
 			file,
-			sha256: locked,
+			sha256,
 			width,
 			height,
 		} = self;
@@ -272,47 +329,18 @@ impl Locked {
 			.allowed(json!([1, MAX_TEXTURE])));
 		}
 
-		let path = inside(folder, file, &field)?;
-		let declared = (width * height * 3) as u64;
-		let found = length(&path).map_err(|failure| failure.field(field.as_str()))?;
-
-		if found != declared {
-			return Err(Failure::new(
-				Code::InvalidInput,
-				format!("input `{name}` is {found} bytes, declared {width} by {height}"),
-				"declare the size the file has, with three bytes a pixel and no header",
-			)
-			.field(field)
-			.measured(found)
-			.allowed(declared));
-		}
-
-		let found = sha256(&read(&path)?);
-
-		if &found != locked {
-			return Err(Failure::new(
-				Code::InvalidInput,
-				format!("input `{name}` no longer matches its lock"),
-				format!(
-					"restore {}, or set `{field}.sha256` to the measured digest if the new file \
-					 is intended",
-					path.display()
-				),
-			)
-			.field(format!("{field}.sha256"))
-			.measured(found)
-			.allowed(locked.as_str()));
-		}
-
-		Ok(Pixels {
-			path,
+		let pixels = Pixels {
+			name: name.to_owned(),
+			path: inside(folder, file, &field)?,
 			input: Input {
 				file: file.clone(),
-				sha256: found,
+				sha256: sha256.clone(),
 				width: *width,
 				height: *height,
 			},
-		})
+		};
+		pixels.read()?;
+		Ok(pixels)
 	}
 }
 
@@ -610,9 +638,10 @@ impl Project {
 	}
 
 	/// The pixels a texture step hands to the encoder, row by row from the top left.
+	/// Those of an input are proved against the lock once more as they are read.
 	pub fn pixels(&self, texture: &Texture) -> Result<Vec<[u8; 3]>> {
 		if let Some(pixels) = self.input(texture)? {
-			return Ok(read(&pixels.path)?.as_chunks().0.to_vec());
+			return Ok(pixels.read()?.as_chunks().0.to_vec());
 		}
 
 		let [width, height] = RAMP;
@@ -1070,46 +1099,60 @@ fn transact(recipe: &Path, writer: &Writer, parent: Option<&str>) -> Result<Valu
 	writer.sweep()?;
 	let project = Project::load(recipe)?;
 	let encoder = project.recalled(writer)?;
-	let plan = project.plan(encoder.as_ref())?;
-	let before = writer.head()?;
-	let current = before.as_ref().map(|head| head.revision.as_str());
+	project.evaluate(encoder.as_ref(), pins::CURRENT, writer, parent)
+}
 
-	if let Some(parent) = parent
-		&& !current.is_some_and(|head| !parent.is_empty() && head.starts_with(parent))
-	{
-		return Err(moved(writer.root(), parent, current));
-	}
+impl Project {
+	/// Builds what the store does not hold and publishes it as one revision. An input
+	/// that changed since `load` stops it before any of its pixels are encoded.
+	pub fn evaluate(
+		&self,
+		encoder: Option<&Program>,
+		pins: Pins,
+		writer: &Writer,
+		parent: Option<&str>,
+	) -> Result<Value> {
+		let plan = self.plan_with(encoder, pins)?;
+		let before = writer.head()?;
+		let current = before.as_ref().map(|head| head.revision.as_str());
 
-	let mut work = Work::default();
-
-	if writer.has(&plan.revision) {
-		let record: Revision = writer.record(&plan.revision)?;
-
-		// The name says what the files should be. Only their bytes say what they are.
-		for (file, digest) in record.files() {
-			writer.verify(&plan.revision, file, digest)?;
+		if let Some(parent) = parent
+			&& !current.is_some_and(|head| !parent.is_empty() && head.starts_with(parent))
+		{
+			return Err(moved(writer.root(), parent, current));
 		}
 
-		work.reused = plan.built();
-	} else {
-		let stage = writer.stage()?;
-		let textures = plan.build(writer, stage.path(), &mut work)?;
-		let record = plan.record(plan.inspect(stage.path())?, textures);
-		writer.publish(stage, &plan.revision, &record)?;
-	}
+		let mut work = Work::default();
 
-	let head = writer.advance(&plan.revision)?;
-	let record: Revision = writer.record(&plan.revision)?;
-	Ok(json!({
-		"revision": head.revision,
-		"previous": head.previous,
-		"unchanged": before.as_ref() == Some(&head),
-		"rebuilt": work.rebuilt,
-		"reused": work.reused,
-		"outputs": record.outputs.iter().map(Part::brief).collect::<Vec<_>>(),
-		"folder": writer.folder(&plan.revision),
-		"process": {"peakRssKiB": peak_rss_kib(), "encoderProcesses": work.children},
-	}))
+		if writer.has(&plan.revision) {
+			let record: Revision = writer.record(&plan.revision)?;
+
+			// The name says what the files should be. Only their bytes say what they are.
+			for (file, digest) in record.files() {
+				writer.verify(&plan.revision, file, digest)?;
+			}
+
+			work.reused = plan.built();
+		} else {
+			let stage = writer.stage()?;
+			let textures = plan.build(writer, stage.path(), &mut work)?;
+			let record = plan.record(plan.inspect(stage.path())?, textures);
+			writer.publish(stage, &plan.revision, &record)?;
+		}
+
+		let head = writer.advance(&plan.revision)?;
+		let record: Revision = writer.record(&plan.revision)?;
+		Ok(json!({
+			"revision": head.revision,
+			"previous": head.previous,
+			"unchanged": before.as_ref() == Some(&head),
+			"rebuilt": work.rebuilt,
+			"reused": work.reused,
+			"outputs": record.outputs.iter().map(Part::brief).collect::<Vec<_>>(),
+			"folder": writer.folder(&plan.revision),
+			"process": {"peakRssKiB": peak_rss_kib(), "encoderProcesses": work.children},
+		}))
+	}
 }
 
 impl Part {
