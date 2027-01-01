@@ -1,0 +1,19 @@
+{
+	"version": 1,
+	"inputs": {
+		"pigmentColour": {
+			"kind": "rgb8",
+			"file": "pigment_colour.rgb8",
+			"sha256": "1f4f66dadcc3529f09a92d1d5ef9cd45ebf0fd951ab4325429be81be0f200819",
+			"width": 512,
+			"height": 256
+		},
+		"pigmentNormal": {
+			"kind": "rgb8",
+			"file": "pigment_normal.rgb8",
+			"sha256": "0862b062928d58e4aae935864388fd16fac44a16469b26ed077c6baed9982c75",
+			"width": 512,
+			"height": 256
+		}
+	}
+}
