@@ -45,6 +45,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 #[path = "live_session/capacity.rs"]
 mod capacity;
+#[path = "live_session/frames.rs"]
+mod frames;
 
 /// A note everyone may read.
 #[table(name = "session_notes", live)]

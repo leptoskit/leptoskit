@@ -29,36 +29,41 @@ pub(crate) fn ray_box(origin: Vec3, inverse: Vec3, bounds: &Aabb, max: f32) -> O
 	(near <= far).then_some(near)
 }
 
-/// Möller–Trumbore, both faces.
-#[allow(clippy::many_single_char_names)]
+/// Plücker test for one edge. Both the edge and twice its midpoint relative
+/// to the ray use only its two ends. Adjacent triangles therefore get opposite
+/// signs for a shared edge even after rounding. A ray on the edge hits both.
+fn outside_edge(facing: Vec3, twice_midpoint: Vec3, edge: Vec3) -> bool {
+	twice_midpoint.cross(edge).dot(facing) < 0.0
+}
+
+/// Returns the ray parameter where the ray hits either face of the triangle.
 pub(crate) fn ray_triangle(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
-	let edge1 = b - a;
-	let edge2 = c - a;
-	let p = direction.cross(edge2);
-	let determinant = edge1.dot(p);
+	let ab = b - a;
+	let ac = c - a;
+	let normal = ab.cross(ac);
+	let determinant = normal.dot(direction);
 
 	if determinant.abs() < 1.0e-12 {
 		return None;
 	}
 
-	let inverse = 1.0 / determinant;
-	let t_vector = origin - a;
+	let facing_sign = determinant.signum();
+	let facing = direction * facing_sign;
+	let to_a = a - origin;
+	let to_b = b - origin;
 
-	let u = t_vector.dot(p) * inverse;
-
-	if !(0.0..=1.0).contains(&u) {
+	if outside_edge(facing, to_a + to_b, ab) {
 		return None;
 	}
 
-	let q = t_vector.cross(edge1);
-	let v = direction.dot(q) * inverse;
+	let to_c = c - origin;
 
-	if v < 0.0 || u + v > 1.0 {
+	if outside_edge(facing, to_b + to_c, c - b) || outside_edge(facing, to_c + to_a, -ac) {
 		return None;
 	}
 
-	let t = edge2.dot(q) * inverse;
-	(t >= 0.0).then_some(t)
+	let plane_distance = to_a.dot(normal) / determinant;
+	(plane_distance >= 0.0).then_some(plane_distance)
 }
 
 /// Poses one vertex of a primitive: morph targets, then skin or the part's
@@ -379,6 +384,28 @@ mod tests {
 			ray_triangle(Vec3::new(0.0, 0.0, 5.0), Vec3::X, triangle),
 			None
 		);
+	}
+
+	#[test]
+	fn a_ray_cannot_slip_between_the_triangles_of_a_face() {
+		// A ray at the middle of a rotated box, in the box's own frame.
+		const HALF: Vec3 = Vec3::new(50.0, 30.0, 10.0);
+		const DIRECTION: Vec3 = Vec3::new(0.00003, 99.99998, -0.00001);
+		let center = Vec3::NEG_Y * HALF.y;
+		let origin = center - Vec3::Y;
+		let right = Vec3::X * HALF.x;
+		let front = Vec3::Z * HALF.z;
+		let a = center - right - front;
+		let b = center + right - front;
+		let c = center + right + front;
+		let d = center - right + front;
+
+		for face in [[[a, b, c], [a, c, d]], [[c, b, a], [d, c, a]]] {
+			assert!(
+				face.into_iter()
+					.any(|triangle| ray_triangle(origin, DIRECTION, triangle).is_some())
+			);
+		}
 	}
 
 	#[test]
