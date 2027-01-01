@@ -195,6 +195,20 @@ fn node(recipe: &mut Value, output: usize) -> &mut Value {
 	&mut recipe["outputs"][output]["nodes"][0]
 }
 
+// The record of a revision that published no file, as a run writes one.
+fn bare_record(revision: &str) -> Value {
+	json!({
+		"revision": revision,
+		"tool": {"name": "test", "version": "0", "operations": {}},
+		"codec": null,
+		"recipe": {},
+		"inputs": {},
+		"results": {},
+		"outputs": [],
+		"textures": [],
+	})
+}
+
 fn names(folder: &Path) -> Result<BTreeSet<String>> {
 	let mut found = BTreeSet::new();
 
@@ -1801,7 +1815,7 @@ fn old_revisions_go_and_the_two_that_head_names_stay() -> Result<()> {
 			.set_modified(used)?;
 		Ok(())
 	};
-	let publish = |n: usize| writer.publish(writer.stage()?, &name(n), &json!({"n": n}));
+	let publish = |n: usize| writer.publish(writer.stage()?, &name(n), &bare_record(&name(n)));
 
 	for n in 0..REVISIONS_KEPT {
 		publish(n)?;
@@ -1938,9 +1952,6 @@ fn what_an_interrupted_run_left_is_cleared() -> Result<()> {
 	let second = bench.run(&recipe)?;
 	let store = bench.store();
 
-	// Killed while removing a revision: its record is gone, some of its files are not.
-	let half = bench.revision(&first)?;
-	fs::remove_file(half.join("revision.json"))?;
 	// Killed between staging and publishing, while writing a file, and while deleting.
 	let staged = Store::open(&store)?.lock()?.stage()?.keep();
 	fs::write(staged.join("half.glb"), b"half")?;
@@ -1949,9 +1960,11 @@ fn what_an_interrupted_run_left_is_cleared() -> Result<()> {
 		.and_then(|name| name.strip_prefix("stage-"))
 		.context("a staged folder")?;
 	fs::write(store.join(format!("write-{died}")), b"half")?;
-	let gone = store.join(format!("gone-{died}")).join("gone");
-	fs::create_dir_all(&gone)?;
-	fs::write(gone.join("half.glb"), b"half")?;
+	// A removal moves the whole revision out of sight before it deletes the first file.
+	let gone = store.join(format!("gone-{died}"));
+	fs::create_dir(&gone)?;
+	fs::rename(bench.revision(&first)?, gone.join("gone"))?;
+	fs::remove_file(gone.join("gone").join("revision.json"))?;
 
 	let summary = bench.ask(&Query::Summary)?;
 	assert_eq!(summary["revision"], second["revision"]);
@@ -1964,7 +1977,6 @@ fn what_an_interrupted_run_left_is_cleared() -> Result<()> {
 	recipe["steps"][1]["roughness"] = json!(0.6);
 	let third = bench.run(&recipe)?;
 	assert_eq!(third["previous"], second["revision"]);
-	assert!(!half.exists(), "half a revision is left");
 	assert_eq!(
 		names(&store)?,
 		[
@@ -2309,6 +2321,400 @@ fn a_store_never_holds_more_than_it_keeps() -> Result<()> {
 		published(&bench.store())? == before,
 		"a failed edit changed a revision"
 	);
+	Ok(())
+}
+
+// What somebody may leave in a revision, by the name of the thing they left.
+fn leave(folder: &Path, what: &str) -> Result<()> {
+	const MODEL: &str = "house_wall_right.glb";
+	let model = folder.join(MODEL);
+	let record = folder.join("revision.json");
+	let used = fs::metadata(&record)?.modified()?;
+
+	match what {
+		"a model" => fs::write(folder.join("personal.glb"), "my model")?,
+		"a texture" => fs::write(folder.join("personal.ktx2"), "my texture")?,
+		"a folder named as a model" => {
+			fs::create_dir(folder.join("personal.glb"))?;
+			fs::write(folder.join("personal.glb").join("plan.md"), "my plan")?;
+		}
+		"a folder in place of the model" => {
+			fs::remove_file(&model)?;
+			fs::create_dir(&model)?;
+			fs::write(model.join("plan.md"), "my plan")?;
+		}
+		"a changed model" => {
+			let mut bytes = fs::read(&model)?;
+			*bytes.last_mut().context("a model")? ^= 1;
+			fs::write(&model, bytes)?;
+		}
+		"a note in the record" => {
+			let mut noted = parsed(&fs::read_to_string(&record)?);
+			noted["note"] = json!("the one that Ada liked");
+			fs::write(&record, noted.to_string())?;
+		}
+		"another layout of the record" => {
+			let same = parsed(&fs::read_to_string(&record)?);
+			fs::write(&record, format!("{same:#}"))?;
+		}
+		"a record of their own" => fs::write(&record, "my revisions")?,
+		_ => anyhow::bail!("nobody leaves {what}"),
+	}
+
+	// A record dates its revision. This one stays as old as it was, and first to go.
+	let record = fs::File::options().write(true).open(record)?;
+	Ok(record.set_modified(used)?)
+}
+
+// Publishes one edit after another until `count` of them are there, oldest first.
+fn publish_edits(bench: &Bench, edits: std::ops::Range<usize>) -> Result<Vec<PathBuf>> {
+	let mut recipe = untextured(WALL);
+	let mut made = Vec::new();
+
+	for edit in edits {
+		recipe["steps"][1]["roughness"] = json!(edit as f64 / 64.);
+		let reply = run_out(&bench.recipe(&recipe)?, &bench.store())?;
+		made.push(bench.revision(&reply)?);
+	}
+
+	Ok(made)
+}
+
+// Real runs push old revisions out of a full store. One goes only while it is what a run
+// published and nothing more, whatever is in it and whatever that is called.
+#[test]
+fn eviction_takes_only_what_a_run_published() -> Result<()> {
+	const LEFT: [&str; 8] = [
+		"a model",
+		"a texture",
+		"a folder named as a model",
+		"a folder in place of the model",
+		"a changed model",
+		"a note in the record",
+		"another layout of the record",
+		"a record of their own",
+	];
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..REVISIONS_KEPT)?;
+	let (theirs, ours) = made.split_at(LEFT.len());
+
+	for (folder, what) in theirs.iter().zip(LEFT) {
+		leave(folder, what)?;
+	}
+
+	// Folders that no run made, under names that one could have given.
+	let revisions = bench.store().join("revisions");
+	let unrecorded = revisions.join("0123456789abcdef");
+	fs::create_dir(&unrecorded)?;
+	fs::write(unrecorded.join("personal.glb"), "my model")?;
+	fs::write(unrecorded.join("personal.ktx2"), "my texture")?;
+	fs::create_dir(revisions.join("00000000000000ab"))?;
+	// And a copy of a revision, under a name that is not the one its record gives.
+	let copy = revisions.join("00000000000000cd");
+	fs::create_dir(&copy)?;
+
+	for path in files(&ours[0])?.into_keys() {
+		fs::copy(&path, copy.join(path.file_name().context("a file")?))?;
+	}
+
+	let before = files(&revisions)?;
+
+	// Every run has room to make, and only `ours` can make it: two of them are named by
+	// `head` at first, and newer ones later.
+	let newer = publish_edits(&bench, REVISIONS_KEPT..REVISIONS_KEPT + 12)?;
+	let after = files(&revisions)?;
+
+	let lost: Vec<_> = before
+		.iter()
+		.filter(|(path, digest)| after.get(*path) != Some(digest))
+		.filter_map(|(path, _)| path.parent())
+		.filter(|folder| !ours.iter().any(|made| made == folder))
+		.map(|folder| {
+			let left = theirs.iter().zip(LEFT).find(|(made, _)| made == &folder);
+			left.map_or_else(|| folder.display().to_string(), |(_, what)| what.to_owned())
+		})
+		.collect();
+	assert_eq!(lost, Vec::<String>::new());
+	assert!(revisions.join("00000000000000ab").is_dir());
+
+	// The rest went in the order it came, and the count held. The copy counts: whoever
+	// reads the store finds a record in it.
+	let known: BTreeSet<_> = Store::open(&bench.store())?.known()?.into_iter().collect();
+	assert_eq!(known.len(), REVISIONS_KEPT);
+	let newest = &newer[newer.len() + 1 - ours.len()..];
+	let stays = theirs.iter().chain(newest).chain([&copy]);
+	let named = stays.map(|path| path.file_name().and_then(|name| name.to_str()));
+	let named: Option<BTreeSet<_>> = named.map(|name| name.map(str::to_owned)).collect();
+	assert_eq!(Some(known), named);
+	Ok(())
+}
+
+// A store in which every older revision holds somebody's notes has no room to make. The
+// edit is refused and told what to move, and the next one goes through once that is done.
+#[test]
+fn a_store_that_can_drop_nothing_refuses_another_revision() -> Result<()> {
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..REVISIONS_KEPT)?;
+	let [older @ .., previous, current] = made.as_slice() else {
+		anyhow::bail!("a full store");
+	};
+
+	for folder in older {
+		fs::write(folder.join("notes.md"), format!("on {}", folder.display()))?;
+	}
+
+	let before = published(&bench.store())?;
+	let mut recipe = untextured(WALL);
+	recipe["steps"][1]["roughness"] = json!(0.9);
+	let edit = bench.recipe(&recipe)?;
+
+	// Without notes of their own, the two that `head` names are still not the ones to go.
+	for noted in [false, true] {
+		if noted {
+			fs::write(previous.join("notes.md"), "on the previous one")?;
+			fs::write(current.join("notes.md"), "on the current one")?;
+		}
+
+		let before = published(&bench.store())?;
+		let failure = run_out(&edit, &bench.store()).expect_err("a store without room");
+		let detail = failure.detail();
+		let first = older[0].join("notes.md");
+		assert_eq!(detail.code, Code::LimitExceeded, "{failure}");
+		assert_eq!(detail.measured, Some(json!(REVISIONS_KEPT + 1)));
+		assert_eq!(detail.allowed, Some(json!([0, REVISIONS_KEPT])));
+		assert!(
+			detail.next.contains(&first.display().to_string()),
+			"{failure}"
+		);
+		assert!(
+			published(&bench.store())? == before,
+			"a refused edit changed what is published"
+		);
+		let status = bench.ask(&Query::Status)?;
+		assert_eq!(status["lastRun"]["error"]["code"], "limit-exceeded");
+	}
+
+	// What is there already can still be asked for.
+	recipe["steps"][1]["roughness"] = json!((REVISIONS_KEPT - 1) as f64 / 64.);
+	let same = run_out(&bench.recipe(&recipe)?, &bench.store())?;
+	assert_eq!(same["unchanged"], true);
+
+	// Any one will do, so this is not the oldest.
+	let kept = bench.root.path().join("notes.md");
+	fs::rename(older[5].join("notes.md"), &kept)?;
+	recipe["steps"][1]["roughness"] = json!(0.9);
+	let reply = run_out(&bench.recipe(&recipe)?, &bench.store())?;
+	assert_eq!(bench.revision(&reply)?.parent(), current.parent());
+	assert_eq!(
+		Some(reply["previous"].as_str().context("a previous revision")?),
+		current.file_name().and_then(|name| name.to_str())
+	);
+	assert!(!older[5].exists(), "the one that was cleared");
+	assert_eq!(Store::open(&bench.store())?.known()?.len(), REVISIONS_KEPT);
+	assert_eq!(
+		fs::read_to_string(kept)?,
+		format!("on {}", older[5].display())
+	);
+	let after = published(&bench.store())?;
+	let lost: Vec<_> = before
+		.iter()
+		.filter(|(path, digest)| path.is_absolute() && after.get(*path) != Some(digest))
+		.filter(|(path, _)| !path.starts_with(&older[5]))
+		.collect();
+	assert_eq!(lost, Vec::<(&PathBuf, &String)>::new());
+
+	// A store that came to hold one too many has to drop two. With one that can go it is
+	// refused like any other, and that one is not dropped for nothing.
+	fs::remove_file(older[6].join("notes.md"))?;
+	let extra = bench.store().join("revisions").join("00000000000000cd");
+	fs::create_dir(&extra)?;
+	fs::copy(current.join("revision.json"), extra.join("revision.json"))?;
+	let before = published(&bench.store())?;
+	recipe["steps"][1]["roughness"] = json!(0.95);
+	let edit = bench.recipe(&recipe)?;
+	let failure = run_out(&edit, &bench.store()).expect_err("one of two can go");
+	assert_eq!(failure.detail().code, Code::LimitExceeded, "{failure}");
+	assert_eq!(failure.detail().measured, Some(json!(REVISIONS_KEPT + 2)));
+	assert_eq!(published(&bench.store())?, before);
+	fs::remove_dir_all(&extra)?;
+	run_out(&edit, &bench.store())?;
+	assert!(!older[6].exists(), "the only one that could go");
+	Ok(())
+}
+
+// A folder may have the very name of the revision that a run is about to publish. Without
+// a record it is not that revision, and it is not the run's to replace.
+#[test]
+fn a_folder_in_the_place_of_a_revision_is_left_there() -> Result<()> {
+	let bench = Bench::new()?;
+	let mut recipe = untextured(WALL);
+	bench.run(&recipe)?;
+	recipe["steps"][1]["roughness"] = json!(0.5);
+	let path = bench.recipe(&recipe)?;
+	let planned = evaluate::check(&path)?;
+	let taken = bench.revision(&planned)?;
+	fs::create_dir(&taken)?;
+	fs::write(taken.join("personal.glb"), "my model")?;
+	let before = published(&bench.store())?;
+	let failure = run_out(&path, &bench.store()).expect_err("a folder without a record");
+	assert_eq!(failure.detail().code, Code::InvalidStore, "{failure}");
+	assert!(
+		failure.detail().next.contains(&taken.display().to_string()),
+		"{failure}"
+	);
+	assert_eq!(published(&bench.store())?, before);
+
+	fs::rename(&taken, bench.root.path().join("mine"))?;
+	assert_eq!(
+		run_out(&path, &bench.store())?["revision"],
+		planned["revision"]
+	);
+	assert_eq!(
+		fs::read(bench.root.path().join("mine").join("personal.glb"))?,
+		b"my model"
+	);
+	Ok(())
+}
+
+// What cannot be looked at is not debris, and may be a revision. So the run says what it
+// could not read, and leaves it where it is.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_is_left_there() -> Result<()> {
+	use std::os::unix::fs::{PermissionsExt, symlink};
+	let bench = Bench::new()?;
+	publish_edits(&bench, 0..1)?;
+	let revisions = bench.store().join("revisions");
+	let unread = |outcome: Result<Vec<PathBuf>>, folder: &Path| -> Result<()> {
+		let error = outcome.expect_err("a run that could not count the revisions");
+		let failure = error.downcast_ref::<Failure>().context("a failure")?;
+		assert_eq!(failure.detail().code, Code::Io, "{failure}");
+		let named = folder.display().to_string();
+		assert!(failure.detail().message.contains(&named), "{failure}");
+		Ok(())
+	};
+
+	// Nobody can follow a link to itself.
+	let looped = revisions.join("0123456789abcdef");
+	let link = looped.join("revision.json");
+	fs::create_dir(&looped)?;
+	symlink("revision.json", &link)?;
+	fs::write(looped.join("personal.glb"), "my model")?;
+	unread(publish_edits(&bench, 1..2), &looped)?;
+	assert!(link.is_symlink());
+	fs::remove_file(link)?;
+	publish_edits(&bench, 1..2)?;
+	assert_eq!(fs::read(looped.join("personal.glb"))?, b"my model");
+
+	// A folder may keep this process out, unless an administrator runs it.
+	let closed = revisions.join("fedcba9876543210");
+	fs::create_dir(&closed)?;
+	fs::write(closed.join("personal.glb"), "my model")?;
+	fs::set_permissions(&closed, fs::Permissions::from_mode(0o666))?;
+	let kept_out = fs::metadata(closed.join("personal.glb")).is_err();
+	let outcome = publish_edits(&bench, 2..3);
+	fs::set_permissions(&closed, fs::Permissions::from_mode(0o755))?;
+	assert_eq!(fs::read(closed.join("personal.glb"))?, b"my model");
+
+	if kept_out {
+		unread(outcome, &closed)?;
+	} else {
+		outcome?;
+	}
+
+	Ok(())
+}
+
+// Somebody who moves results elsewhere and leaves links to them can still ask for them,
+// and a run that makes room removes neither the links nor what they lead to.
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_store_is_left_there() -> Result<()> {
+	use std::os::unix::fs::symlink;
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..3)?;
+	let elsewhere = bench.root.path().join("elsewhere");
+	fs::create_dir(&elsewhere)?;
+	let moved = [
+		made[0].clone(),
+		made[1].join("revision.json"),
+		made[2].join("house_wall_right.glb"),
+	];
+
+	for (n, path) in moved.iter().enumerate() {
+		let target = elsewhere.join(n.to_string());
+		fs::rename(path, &target)?;
+		symlink(&target, path)?;
+	}
+
+	let before = (files(&elsewhere)?, files(&made[1])?, files(&made[2])?);
+	publish_edits(&bench, 3..REVISIONS_KEPT + 6)?;
+	let after = (files(&elsewhere)?, files(&made[1])?, files(&made[2])?);
+	assert_eq!(after, before);
+	let known = Store::open(&bench.store())?.known()?;
+	assert_eq!(known.len(), REVISIONS_KEPT);
+
+	for (path, folder) in moved.iter().zip(&made) {
+		assert!(path.is_symlink(), "{}", path.display());
+		let id = folder.file_name().and_then(|name| name.to_str());
+		let answer = bench.ask_about(id, &Query::Summary)?;
+		assert_eq!(answer["revision"].as_str(), id);
+	}
+
+	Ok(())
+}
+
+// The cache gives up step results that it can prove. A name is not proof: these have the
+// form of one, or the exact name of one, and hold something else.
+#[test]
+fn a_full_cache_takes_only_step_results() -> Result<()> {
+	let bench = Bench::new()?;
+	publish_edits(&bench, 0..1)?;
+	let cache = bench.store().join("cache");
+	let ours = names(&cache)?;
+	let key = sha256(b"somebody else's");
+	let damaged = cache.join(ours.first().context("a step result")?);
+	let mut bytes = fs::read(&damaged)?;
+	*bytes.last_mut().context("a step result")? ^= 1;
+	fs::write(&damaged, &bytes)?;
+
+	for name in [
+		format!("render-{key}"),
+		format!("my-mesh-{key}"),
+		format!("-{key}"),
+		format!("mesh-{key}"),
+		format!("mesh-{key}.glb"),
+		format!("texture-{}", key.to_uppercase()),
+	] {
+		fs::write(cache.join(name), "mine, and longer than a digest is")?;
+	}
+
+	// A sound step result that somebody put aside, under a name of their own.
+	let sound = ours.last().context("a step result")?;
+	fs::copy(cache.join(sound), cache.join(format!("backup-{key}")))?;
+
+	// Shorter than a digest, and nothing at all.
+	fs::write(cache.join(format!("mesh-{}", sha256(b"short"))), "mine")?;
+	fs::write(cache.join(format!("mesh-{}", sha256(b"empty"))), "")?;
+	let folder = cache.join(format!("texture-{key}"));
+	fs::create_dir(&folder)?;
+	fs::write(folder.join("plan.md"), "my plan")?;
+	let mut before = files(&cache)?;
+
+	let mut full = Store::open(&bench.store())?;
+	full.cache_bytes = 0;
+	full.lock()?.sweep()?;
+	before.retain(|path, _| {
+		let name = path.file_name().and_then(|name| name.to_str());
+		*path == damaged || !name.is_some_and(|name| ours.contains(name))
+	});
+	assert_eq!(files(&cache)?, before);
+	assert_eq!(ours.len(), 2, "one of two step results was sound, and went");
+
+	// Once they are out of the way, the cache works as it did.
+	fs::remove_file(&damaged)?;
+	publish_edits(&bench, 1..2)?;
+	assert!(ours.is_subset(&names(&cache)?));
 	Ok(())
 }
 

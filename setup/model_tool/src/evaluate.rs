@@ -41,8 +41,9 @@ pub const MAX_RAY_TESTS: u64 = 2_000_000_000;
 const RAY_TESTS_PER_SECOND: u64 = 140_000_000;
 /// Further failed checks that a failure carries along.
 const RELATED: usize = 2;
-const MESH: &str = "mesh";
-const IMAGE: &str = "texture";
+/// The two kinds of step result that a store caches.
+pub const MESH: &str = "mesh";
+pub const IMAGE: &str = "texture";
 
 /// The lock file: every outside file a recipe may read, with its digest.
 #[derive(Deserialize)]

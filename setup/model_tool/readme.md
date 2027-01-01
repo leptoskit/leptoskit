@@ -85,7 +85,7 @@ A pin is an operation's version together with the digests of what it writes for 
 
 Two agents that edit the same revision should pass `--parent`. The first to run publishes. The second fails with `parent-moved`, is told the current revision, and publishes nothing over it.
 
-Each run first drops the least recently used cache entries above 256 MiB, and what it then builds comes on top. **A store never holds more than 16 revisions.** A run that has a new one ready drops the oldest just before it publishes. The current and the previous revision always stay, and so does one whose folder holds a file that no run wrote, even if that makes more than 16. A run that fails or changes nothing drops no revision.
+Each run first drops the least recently used cache entries above 256 MiB, and what it then builds comes on top. **A store never holds more than 16 revisions.** A run that has a new one ready drops the oldest just before it publishes. The current and the previous revision always stay. So does one that is not all as a run published it: with a file that its record does not list, a listed file whose bytes changed, or a changed record. When that leaves nothing to drop, the run is refused with `limit-exceeded`. Its `next` names what to move away, and no revision changes. A run that fails or changes nothing drops no revision. In the cache, only an entry whose bytes match the digest it starts with is dropped.
 
 ### Questions
 

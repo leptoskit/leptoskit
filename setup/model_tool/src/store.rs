@@ -7,17 +7,19 @@
 //!
 //! No writer removes what somebody else put here, whatever it is called. The lock file
 //! holds the store's mark, which is random, and the name of everything temporary carries
-//! it, so a leftover is known for the store's own. Step results and revisions are known
-//! by the digest in their name, and a revision that holds anything else stays.
+//! it, so a leftover is known for the store's own. A step result is known by the digest
+//! it starts with, and a revision by its record and the digests in it. What does not
+//! match stays, and so does everything beside it in the same revision.
 use crate::{
 	digest,
+	evaluate::{IMAGE, MESH, Revision},
 	failure::{Code, Failure, Result},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
-	collections::BTreeSet,
-	fs::{self, File},
+	collections::{BTreeMap, BTreeSet},
+	fs::{self, File, Metadata},
 	hash::{BuildHasher, RandomState},
 	io::{self, Read, Write},
 	ops::Deref,
@@ -27,7 +29,9 @@ use std::{
 use tempfile::TempDir;
 
 pub const RECORD: &str = "revision.json";
-/// Raised when a folder written by this version could mislead an older or newer one.
+/// Raised when a folder written by this version could mislead an older or newer one, or
+/// when a record takes another shape: a revision goes only while its record is one that
+/// this version would write.
 pub const FORMAT: u32 = 2;
 const MARKER: &str = "store.json";
 const HEAD: &str = "head.json";
@@ -47,7 +51,8 @@ pub const REVISION_CHARS: usize = 16;
 /// A run starts by dropping step results beyond this, least recently used first.
 pub const CACHE_BYTES: u64 = 256 << 20;
 /// A store holds no more revisions than these. A run that adds one first drops the oldest,
-/// but never one of the two that `head` names.
+/// but never one of the two that `head` names or one that holds anything of somebody
+/// else's. When too few are left to drop, it is refused.
 pub const REVISIONS_KEPT: usize = 16;
 
 pub struct Store {
@@ -128,19 +133,83 @@ fn is_temporary(path: &Path, mark: &str) -> bool {
 		.any(|kind| name(path).starts_with(&temporary(kind, mark)))
 }
 
-fn is_step_result(path: &Path) -> bool {
-	name(path)
-		.rsplit_once('-')
-		.is_some_and(|(_, key)| digest::is_hex(key, digest::CHARS))
+// Whether a file in the cache has the name of a step result. Its bytes say if it is one.
+fn names_step_result(path: &Path) -> bool {
+	name(path).split_once('-').is_some_and(|(kind, key)| {
+		[MESH, IMAGE].contains(&kind) && digest::is_hex(key, digest::CHARS)
+	})
 }
 
-// Whether a revision's folder holds only what a run publishes. Notes that somebody left
-// beside a model make the folder theirs too.
-fn is_untouched(revision: &Path) -> Result<bool> {
-	Ok(listed(revision)?.iter().all(|file| {
-		let extension = file.extension().and_then(|extension| extension.to_str());
-		name(file) == RECORD || matches!(extension, Some("glb" | "ktx2"))
-	}))
+// What a cache entry holds, if the digest before it is the digest of it.
+fn payload(entry: &[u8]) -> Option<&[u8]> {
+	let (stored, payload) = entry.split_at_checked(digest::BYTES)?;
+	(stored == digest::raw(payload)).then_some(payload)
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
+	fs::read(path).map_err(|error| Failure::io("read", path, &error))
+}
+
+// What stands at a path itself, and not what a link there leads to. Nothing when nothing
+// does. Any other answer is a failure: what cannot be looked at is not known to be gone.
+fn standing(path: &Path) -> Result<Option<Metadata>> {
+	match fs::symlink_metadata(path) {
+		Ok(data) => Ok(Some(data)),
+		Err(error) if absent(&error) => Ok(None),
+		Err(error) => Err(Failure::io("read", path, &error)),
+	}
+}
+
+fn is_file(path: &Path) -> Result<bool> {
+	Ok(standing(path)?.is_some_and(|data| data.is_file()))
+}
+
+fn used(path: &Path, data: &Metadata) -> Result<SystemTime> {
+	data.modified()
+		.map_err(|error| Failure::io("read", path, &error))
+}
+
+// The first thing in a revision that is not as a run published it, or nothing when all of
+// it is. The record has to be one that a run wrote for this folder, to the byte. Anything
+// beside it has to be a file that the record lists, with the bytes that it lists. A link
+// is somebody's own, wherever it leads.
+fn foreign(revision: &Path) -> Result<Option<PathBuf>> {
+	if !standing(revision)?.is_some_and(|data| data.is_dir()) {
+		return Ok(Some(revision.to_owned()));
+	}
+
+	let at = revision.join(RECORD);
+
+	if !is_file(&at)? {
+		return Ok(Some(at));
+	}
+
+	let bytes = read(&at)?;
+	let record = serde_json::from_slice::<Revision>(&bytes)
+		.ok()
+		.filter(|record| record.id == name(revision))
+		.filter(|record| json!(record).to_string().as_bytes() == bytes);
+	let Some(record) = record else {
+		return Ok(Some(at));
+	};
+	let published: BTreeMap<_, _> = record.files().collect();
+
+	for path in listed(revision)? {
+		if path == at {
+			continue;
+		}
+
+		let ours = match published.get(name(&path)) {
+			Some(digest) => is_file(&path)? && digest::sha256(&read(&path)?) == *digest,
+			None => false,
+		};
+
+		if !ours {
+			return Ok(Some(path));
+		}
+	}
+
+	Ok(None)
 }
 
 impl Store {
@@ -345,33 +414,38 @@ impl Store {
 			.ok_or_else(|| self.unknown(revision))
 	}
 
-	// A folder under `revisions` with a revision's name is one once it holds its record,
-	// and half of one until then. Anything else there is nobody's business here. Returns
-	// both, revisions oldest first.
-	fn revisions(&self) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+	// Every folder under `revisions` with the name of a revision and a record in it, oldest
+	// first. A revision comes and goes in one rename, so a folder without a record is no
+	// half of one. Like anything else there, it is somebody else's. What cannot be
+	// looked at may be a record, and then the count would be wrong, so that is a failure.
+	fn revisions(&self) -> Result<Vec<PathBuf>> {
 		let mut dated = Vec::new();
-		let mut debris = Vec::new();
 
 		for path in listed(&self.root.join(REVISIONS))? {
-			if !(digest::is_hex(name(&path), REVISION_CHARS) && path.is_dir()) {
+			if !digest::is_hex(name(&path), REVISION_CHARS) {
 				continue;
 			}
 
-			match fs::metadata(path.join(RECORD)).and_then(|record| record.modified()) {
-				Ok(used) => dated.push((used, path)),
-				Err(_) => debris.push(path),
+			let record = path.join(RECORD);
+
+			match fs::metadata(&record) {
+				Ok(data) if data.is_file() => dated.push((used(&record, &data)?, path)),
+				Ok(_) => {}
+				Err(error) if absent(&error) => {}
+				// A file with the name of a revision.
+				Err(error) if error.kind() == io::ErrorKind::NotADirectory => {}
+				Err(error) => return Err(Failure::io("read", &record, &error)),
 			}
 		}
 
 		dated.sort();
-		let revisions = dated.into_iter().map(|(_, path)| path).collect();
-		Ok((revisions, debris))
+		Ok(dated.into_iter().map(|(_, path)| path).collect())
 	}
 
 	/// The names of every revision here, oldest first.
 	pub fn known(&self) -> Result<Vec<String>> {
-		let (revisions, _) = self.revisions()?;
-		Ok(revisions
+		Ok(self
+			.revisions()?
 			.iter()
 			.filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()))
 			.collect())
@@ -500,12 +574,24 @@ impl Writer<'_> {
 			return Ok(());
 		}
 
+		let target = self.folder(revision);
+
+		if standing(&target)?.is_some() {
+			return Err(Failure::new(
+				Code::InvalidStore,
+				format!(
+					"{} is where revision {revision} goes, and it is not one that a run published",
+					target.display()
+				),
+				format!("move {} away and run again", target.display()),
+			));
+		}
+
 		self.write(
 			&stage.path().join(RECORD),
 			json!(record).to_string().as_bytes(),
 		)?;
 		self.make_room()?;
-		let target = self.folder(revision);
 		let staged = stage.keep();
 		fs::rename(&staged, &target).map_err(|error| Failure::io("publish", &target, &error))
 	}
@@ -518,11 +604,8 @@ impl Writer<'_> {
 			Err(error) if absent(&error) => return Ok(None),
 			Err(error) => return Err(Failure::io("read", &path, &error)),
 		};
-		let sound = bytes
-			.split_at_checked(digest::BYTES)
-			.is_some_and(|(stored, payload)| stored == digest::raw(payload));
 
-		if !sound {
+		if payload(&bytes).is_none() {
 			return Err(self.damaged(kind, key));
 		}
 
@@ -562,8 +645,9 @@ impl Writer<'_> {
 	}
 
 	// Drops the oldest revisions until one more fits. The two that `head` names stay, and
-	// so does one that holds a file of somebody else's. Only a run that has a revision
-	// ready to publish comes here, so a failed edit takes none away.
+	// so does one that is not all as a run published it. When too few are left to drop,
+	// none goes and the run is refused. Only a run that has a revision ready to publish
+	// comes here, so a failed edit takes none away.
 	fn make_room(&self) -> Result<()> {
 		let head = self.head()?;
 		let pinned: BTreeSet<_> = head
@@ -572,21 +656,63 @@ impl Writer<'_> {
 			.flatten()
 			.map(|revision| self.folder(revision))
 			.collect();
-		let (revisions, _) = self.revisions()?;
-		let mut surplus = (revisions.len() + 1).saturating_sub(REVISIONS_KEPT);
+		let revisions = self.revisions()?;
+		let wanted = revisions.len() + 1;
+		let surplus = wanted.saturating_sub(REVISIONS_KEPT);
+		let mut leaving = Vec::new();
+		let mut staying = Vec::new();
 
-		for path in revisions {
-			if surplus == 0 {
+		for path in &revisions {
+			if leaving.len() == surplus {
 				break;
 			}
 
-			if !pinned.contains(&path) && is_untouched(&path)? {
-				self.discard(&path)?;
-				surplus -= 1;
+			if pinned.contains(path) {
+				continue;
+			}
+
+			match foreign(path)? {
+				Some(found) => staying.push((path, found)),
+				None => leaving.push(path),
 			}
 		}
 
+		if leaving.len() < surplus {
+			return Err(self.full(wanted, &staying));
+		}
+
+		for path in leaving {
+			self.discard(path)?;
+		}
+
 		Ok(())
+	}
+
+	// Names the oldest revision that would go and the first thing in it that keeps it.
+	fn full(&self, wanted: usize, staying: &[(&PathBuf, PathBuf)]) -> Failure {
+		let next = staying.first().map_or_else(
+			|| "name a new folder with `--out`".to_owned(),
+			|(revision, found)| {
+				format!(
+					"move {} out of the store, with anything else of yours in {}, and run \
+					 again; or name a new folder with `--out`",
+					found.display(),
+					revision.display()
+				)
+			},
+		);
+		Failure::new(
+			Code::LimitExceeded,
+			format!(
+				"{} has no room for another revision, and too few of those in it can go: the \
+				 rest are named by `head`, or hold a file that no run published or that \
+				 changed since",
+				self.root.display()
+			),
+			next,
+		)
+		.measured(wanted)
+		.allowed(json!([0, REVISIONS_KEPT]))
 	}
 
 	/// Removes what interrupted writers left, then the least recently used step results
@@ -610,15 +736,13 @@ impl Writer<'_> {
 		let mut cached = Vec::new();
 
 		for path in listed(&self.root.join(CACHE))? {
-			if !is_step_result(&path) {
+			if !names_step_result(&path) {
 				continue;
 			}
 
-			let data = fs::metadata(&path).map_err(|error| Failure::io("read", &path, &error))?;
-			let used = data
-				.modified()
-				.map_err(|error| Failure::io("read", &path, &error))?;
-			cached.push((used, data.len(), path));
+			if let Some(data) = standing(&path)?.filter(Metadata::is_file) {
+				cached.push((used(&path, &data)?, data.len(), path));
+			}
 		}
 
 		cached.sort();
@@ -629,16 +753,13 @@ impl Writer<'_> {
 				break;
 			}
 
-			self.discard(&path)?;
-			total -= bytes;
-		}
-
-		let (_, debris) = self.revisions()?;
-
-		for path in debris {
-			if is_untouched(&path)? {
+			// What is no step result after all is no part of the cache, so it stays and
+			// its bytes do not count. Only what would go is read for that.
+			if payload(&read(&path)?).is_some() {
 				self.discard(&path)?;
 			}
+
+			total -= bytes;
 		}
 
 		Ok(())
