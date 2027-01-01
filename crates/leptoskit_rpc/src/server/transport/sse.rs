@@ -52,14 +52,10 @@ pub(crate) async fn events<H: Host>(
 		return StatusCode::FORBIDDEN.into_response();
 	}
 
-	let identity = match live.identifier().identify(&parts).await {
-		Ok(identity) => identity,
+	let (identity, permits) = match super::admit(&live, &parts).await {
+		Ok(admitted) => admitted,
 		Err(error) => return crate::server::failure(&error),
 	};
-
-	if let Some(error) = super::refuse_service(&identity) {
-		return crate::server::failure(&error);
-	}
 
 	let address = live.guards().address(&parts);
 	let Some(secret) = secret() else {
@@ -87,6 +83,7 @@ pub(crate) async fn events<H: Host>(
 	let session = live.clone();
 	let name = connection.clone();
 	tokio::spawn(async move {
+		let _permits = permits;
 		session
 			.serve(Opened {
 				number,

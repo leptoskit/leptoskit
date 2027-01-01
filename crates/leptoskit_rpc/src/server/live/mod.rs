@@ -76,6 +76,7 @@ use axum::routing::post;
 use leptoskit_db::Db;
 use leptoskit_db::ReadEntry;
 use serde_json::Value;
+use tokio::sync::Semaphore;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 
@@ -111,6 +112,7 @@ struct Inner {
 	db: Db,
 	identify: Arc<dyn Identify>,
 	origin: Option<String>,
+	connection_limits: Vec<Arc<Semaphore>>,
 	/// The service whose queries and mutations it serves; `None` for the
 	/// app's own.
 	service: Option<&'static str>,
@@ -215,6 +217,7 @@ impl Live {
 				db,
 				identify: Arc::new(super::Anonymous),
 				origin: None,
+				connection_limits: Vec::new(),
 				service: None,
 				live_path: crate::live::LIVE_PATH.to_owned(),
 				stall: STALL,
@@ -279,6 +282,19 @@ impl Live {
 		self.with(|inner| {
 			inner.origin = Some(origin.trim_end_matches('/').to_owned());
 		})
+	}
+
+	/// Adds a limit shared by WebSocket and server-sent event sessions.
+	/// Each connection takes one permit from every configured semaphore
+	/// before identification and holds them until it closes. If any permit
+	/// is unavailable, the request gets HTTP 429 with `Retry-After: 1`.
+	///
+	/// By default there is no limit. Clones and routers share the permits.
+	/// To enforce both a local and a process limit, call this twice, once
+	/// with a private semaphore and once with one shared across servers.
+	#[must_use]
+	pub fn connection_limit(self, slots: Arc<Semaphore>) -> Self {
+		self.with(|inner| inner.connection_limits.push(slots))
 	}
 
 	/// Serves the live queries and mutations of the service `name`, as
@@ -501,6 +517,7 @@ impl Live {
 			db: self.inner.db.clone(),
 			identify: Arc::clone(&self.inner.identify),
 			origin: self.inner.origin.clone(),
+			connection_limits: self.inner.connection_limits.clone(),
 			service: self.inner.service,
 			live_path: self.inner.live_path.clone(),
 			stall: self.inner.stall,
@@ -599,6 +616,10 @@ impl Live {
 }
 
 impl Host for Live {
+	fn connection_limits(&self) -> &[Arc<Semaphore>] {
+		&self.inner.connection_limits
+	}
+
 	fn identifier(&self) -> &dyn Identify {
 		&*self.inner.identify
 	}

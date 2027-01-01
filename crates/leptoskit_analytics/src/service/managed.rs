@@ -248,6 +248,9 @@ impl Source {
 /// Finite HTTP requests share 8 slots per process, up to 2 per collector.
 /// Crash reports have another 8 and 2, and function names have 2 and 1.
 /// Excess requests receive a retry response before the body is read.
+/// WebSocket and server-sent event sessions share a separate limit of 32
+/// per process and 4 per collector, including routers built from the returned
+/// live server. Posting frames to an open session needs no additional slot.
 pub fn routes(
 	db: Db,
 	origin: Option<&str>,
