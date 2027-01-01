@@ -2519,17 +2519,21 @@ mod tests {
 				.to_string()
 				.contains("require a device id")
 		);
+
 		document.steps.push(Step::StartEmulator {
 			avd: String::new(),
 			android_runtime: None,
 			port: None,
 		});
 		assert!(document.validate().is_err());
+
 		document.steps.reverse();
 		document.steps.insert(0, Step::Wait { milliseconds: 1 });
 		document.validate().unwrap();
+
 		document.target.kind = TargetKind::IosDevice;
 		assert!(document.validate().is_err());
+
 		document.target.kind = TargetKind::Android;
 		document.target.device = Some("emulator-5554".to_owned());
 		document.validate().unwrap();

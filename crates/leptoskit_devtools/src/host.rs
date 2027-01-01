@@ -34,10 +34,13 @@ pub use reporter::Source;
 )]
 fn on_apksim() -> bool {
 	use std::ffi::c_char;
+
 	unsafe extern "C" {
 		fn __system_property_get(name: *const c_char, value: *mut c_char) -> i32;
 	}
+
 	let mut value = [0; 92];
+
 	// SAFETY: The name is NUL-terminated and PROP_VALUE_MAX is 92 bytes.
 	let len = unsafe { __system_property_get(c"ro.droidsim".as_ptr(), value.as_mut_ptr()) };
 	len == 1 && value[0] == b'1' as c_char
@@ -88,10 +91,12 @@ impl HostAgent {
 		// A global deadline also makes ureq call connect_timeout. On macOS
 		// droidsim that fails with ENXIO even for the loopback hub.
 		let mut builder = ureq::Agent::config_builder().http_status_as_error(false);
+
 		#[cfg(all(target_os = "android", debug_assertions))]
 		let blocking = on_apksim();
 		#[cfg(not(all(target_os = "android", debug_assertions)))]
 		let blocking = false;
+
 		if blocking {
 			builder = builder
 				.timeout_recv_response(Some(REQUEST_TIMEOUT))
@@ -100,6 +105,7 @@ impl HostAgent {
 		} else {
 			builder = builder.timeout_global(Some(REQUEST_TIMEOUT));
 		}
+
 		let agent: ureq::Agent = builder.build().into();
 		let session = post_json(&agent, &format!("{hub}/agent/sessions"), hello)?;
 		Ok(Self {

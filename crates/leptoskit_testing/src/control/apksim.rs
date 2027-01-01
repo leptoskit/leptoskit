@@ -16,6 +16,13 @@ use super::Error;
 use super::remote::Remote;
 use super::tools;
 
+#[cfg(test)]
+mod tests;
+mod views;
+
+const CONSOLE_PORTS: std::ops::RangeInclusive<u16> = 5554..=5682;
+const REGISTRATION_INTERVAL: Duration = Duration::from_millis(250);
+
 /// Which local Android process to start. Omission requests automatic selection.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -114,6 +121,7 @@ pub fn preference(flag: Option<Runtime>) -> Result<Option<Runtime>, Error> {
 	if flag.is_some() {
 		return Ok(flag);
 	}
+
 	std::env::var_os("LEPTOSKIT_ANDROID_RUNTIME")
 		.map(|value| value.to_string_lossy().parse())
 		.transpose()
@@ -143,6 +151,7 @@ fn choose(
 	if preference == Some(Runtime::Emulator) {
 		return Ok(Runtime::Emulator);
 	}
+
 	let reason = if let Some(need) = requirement {
 		need.reason()
 	} else if !supported {
@@ -154,9 +163,11 @@ fn choose(
 	} else {
 		return Ok(Runtime::Apksim);
 	};
+
 	if preference.is_some() {
 		return Err(unsupported(reason));
 	}
+
 	eprintln!("Using the Android Emulator because {reason}.");
 	Ok(Runtime::Emulator)
 }
@@ -181,7 +192,7 @@ fn run(args: &[&str], timeout: Duration) -> Result<tools::ToolOutput, Error> {
 }
 
 fn available(port: u16, devices: &str) -> bool {
-	(5554..=5682).contains(&port)
+	CONSOLE_PORTS.contains(&port)
 		&& port.is_multiple_of(2)
 		&& !devices
 			.lines()
@@ -226,10 +237,35 @@ fn launch(port: u16, instance: &str, headless: bool) -> Command {
 		"--instance",
 		instance,
 	]);
+
 	if headless {
 		command.arg("--headless");
 	}
+
 	command
+}
+
+fn choose_port(requested: Option<u16>, timeout: Duration) -> Result<u16, Error> {
+	let listing = tools::android_list(timeout)
+		.ok_or_else(|| Error::Configuration("cannot list adb devices".into()))?;
+
+	CONSOLE_PORTS
+		.step_by(2)
+		.find(|&port| requested.is_none_or(|wanted| wanted == port) && available(port, &listing))
+		.ok_or_else(|| {
+			Error::Configuration(
+				"apksim needs a free even emulator port between 5554 and 5682".into(),
+			)
+		})
+}
+
+fn instance_name(port: u16) -> String {
+	let nonce = SystemTime::now()
+		.duration_since(UNIX_EPOCH)
+		.unwrap_or_default()
+		.as_nanos();
+
+	format!("lk-{port}-{nonce:x}")
 }
 
 /// Boots a detached, separately named adbd and returns its verified serial.
@@ -237,58 +273,63 @@ fn launch(port: u16, instance: &str, headless: bool) -> Command {
 /// # Errors
 /// No free port, failed registration or failure to save shutdown identity.
 pub fn boot(port: Option<u16>, headless: bool, timeout: Duration) -> Result<String, Error> {
-	let listing = tools::android_list(timeout)
-		.ok_or_else(|| Error::Configuration("cannot list adb devices".into()))?;
-	let port = (5554..=5682)
-		.step_by(2)
-		.find(|&p| port.is_none_or(|wanted| wanted == p) && available(p, &listing))
-		.ok_or_else(|| {
-			Error::Configuration(
-				"apksim needs a free even emulator port between 5554 and 5682".into(),
-			)
-		})?;
+	let port = choose_port(port, timeout)?;
 	let serial = format!("emulator-{port}");
 	let path = state_file(&serial)?;
+
 	if let Some(parent) = path.parent() {
 		fs::create_dir_all(parent)?;
 	}
-	let nonce = SystemTime::now()
-		.duration_since(UNIX_EPOCH)
-		.unwrap_or_default()
-		.as_nanos();
-	let instance = format!("lk-{port}-{nonce:x}");
+
+	let instance = instance_name(port);
 	let mut child = tools::spawn_detached_child(&mut launch(port, &instance, headless))?;
-	let deadline = Instant::now() + timeout;
-	let result = (|| {
-		loop {
-			if let Some(status) = child.try_wait()? {
-				return Err(Error::Tool {
-					name: "apksim adbd".into(),
-					detail: format!("exited ({status}) before {serial} was ready"),
-				});
-			}
-			if let Some(listing) = tools::android_list(Duration::from_secs(3))
-				&& registered(&listing, &serial)
-				&& pinned_instance(&serial, Duration::from_secs(3))? == instance
-			{
-				let owner = Owner {
-					pid: child.id(),
-					instance,
-				};
-				fs::write(path, serde_json::to_vec(&owner)?)?;
-				return Ok(serial);
-			}
-			if Instant::now() >= deadline {
-				return Err(Error::Timeout(format!("waiting for apksim {serial}")));
-			}
-			std::thread::sleep(Duration::from_millis(250));
-		}
-	})();
+	let result = wait_for_registration(&mut child, &serial, &instance, timeout).and_then(|()| {
+		let owner = Owner {
+			pid: child.id(),
+			instance,
+		};
+		fs::write(path, serde_json::to_vec(&owner)?)?;
+		Ok(serial)
+	});
+
 	if result.is_err() && child.try_wait()?.is_none() {
 		tools::terminate_child(&mut child)?;
 		child.wait()?;
 	}
+
 	result
+}
+
+/// Check the instance name because a competing boot can register the same serial.
+fn wait_for_registration(
+	child: &mut std::process::Child,
+	serial: &str,
+	instance: &str,
+	timeout: Duration,
+) -> Result<(), Error> {
+	let deadline = Instant::now() + timeout;
+
+	loop {
+		if let Some(status) = child.try_wait()? {
+			return Err(Error::Tool {
+				name: "apksim adbd".into(),
+				detail: format!("exited ({status}) before {serial} was ready"),
+			});
+		}
+
+		if let Some(listing) = tools::android_list(Duration::from_secs(3))
+			&& registered(&listing, serial)
+			&& pinned_instance(serial, Duration::from_secs(3))? == instance
+		{
+			return Ok(());
+		}
+
+		if Instant::now() >= deadline {
+			return Err(Error::Timeout(format!("waiting for apksim {serial}")));
+		}
+
+		std::thread::sleep(REGISTRATION_INTERVAL);
+	}
 }
 
 fn pinned_instance(serial: &str, timeout: Duration) -> Result<String, Error> {
@@ -311,8 +352,10 @@ pub fn instance(
 	if !serial.starts_with("emulator-") {
 		return Ok(None);
 	}
+
 	let listing = tools::android_list_on(remote, timeout)
 		.ok_or_else(|| Error::Configuration(format!("cannot identify Android device {serial}")))?;
+
 	if !super::inventory::parse_android(&listing)
 		.iter()
 		.any(|device| {
@@ -320,13 +363,17 @@ pub fn instance(
 		}) {
 		return Ok(None);
 	}
+
 	if remote.is_some() {
 		return Err(unsupported("the apksim endpoint is remote"));
 	}
+
 	let pinned = pinned_instance(serial, timeout)?;
+
 	if !pinned.is_empty() {
 		return Ok(Some(pinned));
 	}
+
 	// An adbd started outside LeptosKit without --instance uses the package
 	// name for its running app and the default store for installed packages.
 	let mut command = tools::adb_shell_command(None, serial, &["dumpsys", "activity"])?;
@@ -347,9 +394,12 @@ fn running_package(activity: &str) -> Option<&str> {
 	})
 }
 
+/// Both the adb serial and the PID can be reused. Verify the instance name
+/// and the wrapper's process group before sending a signal to the group.
 #[cfg(unix)]
 pub(super) fn shutdown(serial: &str, instance: &str, timeout: Duration) -> Result<(), Error> {
 	use rustix::process::{Pid, Signal, kill_process_group};
+
 	let path = state_file(serial)?;
 	let bytes = fs::read(&path).map_err(|error| {
 		Error::Configuration(format!(
@@ -357,24 +407,29 @@ pub(super) fn shutdown(serial: &str, instance: &str, timeout: Duration) -> Resul
 		))
 	})?;
 	let owner: Owner = serde_json::from_slice(&bytes)?;
+
 	if !instance.starts_with("lk-") || owner.instance != instance || owner.pid <= 1 {
 		return Err(Error::Configuration(format!(
 			"refusing to stop an unowned apksim instance on {serial}"
 		)));
 	}
+
 	let pid = i32::try_from(owner.pid)
 		.ok()
 		.and_then(Pid::from_raw)
 		.ok_or_else(|| Error::Configuration("invalid apksim PID".into()))?;
+
 	let identity = tools::run_checked(
 		None,
 		"ps",
 		Command::new("ps").args(["-ww", "-p", &owner.pid.to_string(), "-o", "pgid=,command="]),
 		timeout,
 	)?;
+
 	let mut words = identity.stdout.split_whitespace();
 	let group = words.next().and_then(|word| word.parse::<u32>().ok());
 	let argv = words.collect::<Vec<_>>();
+
 	if group != Some(owner.pid)
 		|| !argv
 			.windows(4)
@@ -385,22 +440,27 @@ pub(super) fn shutdown(serial: &str, instance: &str, timeout: Duration) -> Resul
 			"refusing to stop a different process at the recorded apksim PID".into(),
 		));
 	}
+
 	// adbd handles TERM by closing its apps. The wrapper shares its private group.
 	kill_process_group(pid, Signal::TERM).map_err(std::io::Error::from)?;
 	let deadline = Instant::now() + timeout;
+
 	loop {
 		if let Some(listing) = tools::android_list(Duration::from_secs(3))
 			&& !registered(&listing, serial)
 		{
 			break;
 		}
+
 		if Instant::now() >= deadline {
 			return Err(Error::Timeout(format!(
 				"waiting for apksim {serial} to stop"
 			)));
 		}
+
 		std::thread::sleep(Duration::from_millis(100));
 	}
+
 	fs::remove_file(path)?;
 	Ok(())
 }
@@ -416,32 +476,37 @@ pub(super) fn shutdown(_: &str, _: &str, _: Duration) -> Result<(), Error> {
 /// The window failed to appear or droidsim could not be reached.
 pub fn wait_for_focus(instance: &str, package: &str, timeout: Duration) -> Result<(), Error> {
 	let deadline = Instant::now() + timeout;
+
 	loop {
 		let output = tools::run(
 			command().args(["dumpsys", "--instance", instance, "window"]),
 			deadline.saturating_duration_since(Instant::now()),
 		)?;
+
 		if output.success()
 			&& output.stdout.lines().any(|line| {
 				line.trim().starts_with("mCurrentFocus=Window{")
 					&& line
 						.split_whitespace()
 						.last()
-						.is_some_and(|s| s.split_once('/').is_some_and(|(p, _)| p == package))
+						.is_some_and(|s| s.split_once('/').is_some_and(|(name, _)| name == package))
 			}) {
 			return Ok(());
 		}
+
 		if !output.success() && output.code != Some(3) {
 			return Err(Error::Tool {
 				name: "apksim dumpsys".into(),
 				detail: output.failure(),
 			});
 		}
+
 		if Instant::now() >= deadline {
 			return Err(Error::Timeout(format!(
 				"waiting for {package} to take focus in apksim"
 			)));
 		}
+
 		std::thread::sleep(Duration::from_millis(100));
 	}
 }
@@ -455,6 +520,7 @@ pub(super) fn activity(instance: &str, package: &str, timeout: Duration) -> Resu
 	} else {
 		instance
 	};
+
 	let output = run(&["list", "--instance", store, "--json"], timeout)?;
 	launcher(&output.stdout, package)
 }
@@ -476,15 +542,16 @@ fn launcher(text: &str, package: &str) -> Result<String, Error> {
 	// Engine diagnostics can precede the JSON, including bracketed log tags.
 	let packages = text
 		.match_indices('[')
-		.find_map(|(i, _)| serde_json::from_str::<Vec<Package>>(&text[i..]).ok())
+		.find_map(|(start, _)| serde_json::from_str::<Vec<Package>>(&text[start..]).ok())
 		.ok_or_else(|| Error::Response("missing apksim package list".into()))?;
 	let activity = packages
 		.into_iter()
-		.find(|p| p.name == package)
-		.and_then(|p| {
-			p.activities
+		.find(|entry| entry.name == package)
+		.and_then(|entry| {
+			entry
+				.activities
 				.into_iter()
-				.find(|a| a.main && a.launcher && a.exported)
+				.find(|activity| activity.main && activity.launcher && activity.exported)
 		})
 		.ok_or_else(|| {
 			Error::Configuration(format!("no launcher activity for {package} on apksim"))
@@ -498,15 +565,18 @@ pub(super) fn stop_running(instance: &str, timeout: Duration) -> Result<(), Erro
 		command().args(["dumpsys", "--instance", instance, "activity"]),
 		timeout,
 	)?;
+
 	if output.code == Some(3) {
 		return Ok(());
 	}
+
 	if !output.success() {
 		return Err(Error::Tool {
 			name: "apksim dumpsys".into(),
 			detail: output.failure(),
 		});
 	}
+
 	let package = running_package(&output.stdout)
 		.ok_or_else(|| Error::Response("missing realActivity in apksim dumpsys activity".into()))?;
 	stop(instance, package, timeout)
@@ -521,9 +591,11 @@ pub fn stop(instance: &str, package: &str, timeout: Duration) -> Result<(), Erro
 		command().args(["am", "--instance", instance, "force-stop", package]),
 		timeout,
 	)?;
+
 	if output.success() || output.code == Some(3) {
 		return Ok(());
 	}
+
 	Err(Error::Tool {
 		name: "apksim am force-stop".into(),
 		detail: output.failure(),
@@ -560,6 +632,7 @@ pub(super) fn rotate(
 		super::Orientation::Portrait => "0",
 		super::Orientation::Landscape => "90",
 	};
+
 	run(&["rotate", instance, degrees], timeout).map(|_| ())
 }
 
@@ -572,205 +645,11 @@ pub(super) fn appearance(
 		super::Appearance::Dark => "yes",
 		super::Appearance::Light => "no",
 	};
+
 	run(&["ctl", instance, "night", night], timeout).map(|_| ())
 }
 
 pub(super) fn screen(instance: &str, timeout: Duration) -> Result<String, Error> {
 	let output = run(&["ctl", instance, "dump-views"], timeout)?;
-	views(&output.stdout)
-}
-
-// Reuse the Android snapshot, selector and ref machinery. Preserve bounds in
-// physical pixels and discard hidden subtrees before assigning refs.
-fn views(json: &str) -> Result<String, Error> {
-	#[derive(Deserialize)]
-	struct Dump {
-		windows: Vec<Window>,
-	}
-	#[derive(Deserialize)]
-	struct Window {
-		root: View,
-	}
-	#[derive(Deserialize)]
-	#[serde(rename_all = "camelCase")]
-	#[expect(
-		clippy::struct_excessive_bools,
-		reason = "dump-views supplies independent Android view flags"
-	)]
-	struct View {
-		class: String,
-		resource_id: Option<String>,
-		id: Option<String>,
-		text: Option<String>,
-		content_description: Option<String>,
-		bounds: [i64; 4],
-		shown: bool,
-		visibility: String,
-		enabled: bool,
-		clickable: bool,
-		focused: bool,
-		focusable: bool,
-		#[serde(default)]
-		children: Vec<View>,
-	}
-	fn escaped(value: &str) -> String {
-		value
-			.replace('&', "&amp;")
-			.replace('<', "&lt;")
-			.replace('"', "&quot;")
-			.replace('\n', "&#10;")
-			.replace('\r', "&#13;")
-			.replace('\t', "&#9;")
-	}
-	fn append(view: View, xml: &mut String) {
-		use std::fmt::Write as _;
-		if !view.shown || view.visibility != "VISIBLE" {
-			return;
-		}
-		let [l, t, r, b] = view.bounds;
-		write!(
-            xml,
-            r#"<node class="{}" resource-id="{}" text="{}" content-desc="{}" bounds="[{l},{t}][{r},{b}]" enabled="{}" clickable="{}" focused="{}" focusable="{}">"#,
-            escaped(&view.class),
-            escaped(&view.resource_id.or(view.id).unwrap_or_default()),
-            escaped(&view.text.unwrap_or_default()),
-            escaped(&view.content_description.unwrap_or_default()),
-            view.enabled, view.clickable, view.focused, view.focusable,
-        ).expect("writing a String");
-		for child in view.children {
-			append(child, xml);
-		}
-		xml.push_str("</node>");
-	}
-	let dump: Dump = serde_json::from_str(json)?;
-	let mut xml = String::from("<hierarchy>");
-	for window in dump.windows {
-		append(window.root, &mut xml);
-	}
-	xml.push_str("</hierarchy>");
-	Ok(xml)
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn automatic_and_explicit_runtime_requirements() {
-		let unexpected_probe = || panic!("runtime already decided");
-		assert_eq!(
-			choose(None, None, true, true, || true).unwrap(),
-			Runtime::Apksim
-		);
-		assert_eq!(
-			choose(Some(Runtime::Apksim), None, true, true, || true).unwrap(),
-			Runtime::Apksim
-		);
-		assert_eq!(
-			choose(Some(Runtime::Emulator), None, true, true, unexpected_probe).unwrap(),
-			Runtime::Emulator
-		);
-		assert_eq!(
-			choose(None, None, true, true, || false).unwrap(),
-			Runtime::Emulator
-		);
-		assert!(
-			choose(Some(Runtime::Apksim), None, true, true, || false)
-				.unwrap_err()
-				.to_string()
-				.contains("android update")
-		);
-		for (need, supported, installed, reason) in [
-			(Some(Requirement::Remote), true, true, "remote"),
-			(Some(Requirement::Avd), true, true, "AVD"),
-			(Some(Requirement::PlayServices), true, true, "Play services"),
-			(Some(Requirement::Specialized), true, true, "Wear OS"),
-			(Some(Requirement::Shell), true, true, "shell"),
-			(None, false, true, "Apple Silicon"),
-			(None, true, false, "PATH"),
-		] {
-			assert_eq!(
-				choose(None, need, supported, installed, unexpected_probe).unwrap(),
-				Runtime::Emulator
-			);
-			assert!(
-				choose(
-					Some(Runtime::Apksim),
-					need,
-					supported,
-					installed,
-					unexpected_probe
-				)
-				.unwrap_err()
-				.to_string()
-				.contains(reason)
-			);
-		}
-		assert!("unknown".parse::<Runtime>().is_err());
-	}
-
-	#[test]
-	fn adbd_registers_the_preceding_even_port() {
-		let headless = launch(5560, "lk-test", true);
-		assert_eq!(
-			headless.get_args().collect::<Vec<_>>(),
-			[
-				"--no-metrics",
-				"apksim",
-				"--",
-				"adbd",
-				"--port",
-				"5561",
-				"--instance",
-				"lk-test",
-				"--headless"
-			]
-		);
-		assert!(
-			headless
-				.get_envs()
-				.any(|(k, v)| k == "ANDROID_CLI_APKSIM" && v == Some("1".as_ref()))
-		);
-		assert!(
-			!launch(5554, "lk-test", false)
-				.get_args()
-				.any(|arg| arg == "--headless")
-		);
-		let listing = "emulator-5554 device device:emu transport_id:2\nemulator-5560 device model:droidsim device:droidsim transport_id:3";
-		assert!(!registered(listing, "emulator-5554"));
-		assert!(registered(listing, "emulator-5560"));
-		assert!(!registered(
-			"emulator-5560 offline device:droidsim",
-			"emulator-5560"
-		));
-		assert!(!available(5554, listing));
-		assert!(!available(5555, ""));
-		assert_eq!(
-			super::super::inventory::parse_android(listing)[1].kind,
-			super::super::inventory::DeviceKind::AndroidApksim
-		);
-	}
-
-	#[test]
-	fn real_android_17_views_keep_text_and_tappable_bounds() {
-		use super::super::snapshot::{SnapshotOptions, render_snapshot};
-
-		let xml = views(include_str!("apksim-views.json")).unwrap();
-		let snapshot = render_snapshot(&xml, &SnapshotOptions::default()).unwrap();
-		assert!(xml.contains("Tap &amp; count"));
-		assert!(xml.contains("bounds=\"[0,0][1080,126]\""));
-		assert_eq!(snapshot.refs.len(), 2);
-		assert!(views("{}").is_err());
-	}
-
-	#[test]
-	fn package_list_ignores_engine_output() {
-		let listing = r#"W [engine] warning
-[{"packageName":"dev.example.probe","activities":[{"name":"dev.example.probe.Demo","main":true,"launcher":true,"exported":true}]}]"#;
-		assert_eq!(
-			launcher(listing, "dev.example.probe").unwrap(),
-			"dev.example.probe/dev.example.probe.Demo"
-		);
-		assert!(launcher(listing, "dev.other").is_err());
-	}
+	views::hierarchy(&output.stdout)
 }

@@ -514,11 +514,13 @@ pub(crate) fn android_requirement()
 -> anyhow::Result<Option<leptoskit_testing::control::apksim::Requirement>> {
 	use leptoskit_config::{ConfigError, LeptoskitConfig, Platform};
 	use leptoskit_testing::control::apksim::Requirement;
+
 	let config = match LeptoskitConfig::load() {
 		Ok((config, _)) => config,
 		Err(ConfigError::NotFound) => return Ok(None),
 		Err(error) => return Err(error.into()),
 	};
+
 	Ok(if config.native.android.push {
 		Some(Requirement::PlayServices)
 	} else if matches!(
@@ -531,8 +533,11 @@ pub(crate) fn android_requirement()
 	})
 }
 
+/// A test APK gets its own simulator instance. A standalone binary needs
+/// an Android shell, and a named device or AVD already selects that target.
 fn android(run: &mut Run, args: &RunArgs, binary: &Path) -> anyhow::Result<()> {
 	use leptoskit_testing::control::apksim::{self, Requirement, Runtime};
+
 	let apk = binary.extension().is_some_and(|ext| ext == "apk");
 	let need = if args.avd.is_some() {
 		Some(Requirement::Avd)
@@ -541,6 +546,7 @@ fn android(run: &mut Run, args: &RunArgs, binary: &Path) -> anyhow::Result<()> {
 	} else {
 		android_requirement()?
 	};
+
 	let preference = apksim::preference(args.android_runtime)?;
 	let runtime = if preference.is_none() && (args.avd.is_some() || (!apk && args.device.is_some()))
 	{
@@ -548,47 +554,60 @@ fn android(run: &mut Run, args: &RunArgs, binary: &Path) -> anyhow::Result<()> {
 	} else {
 		apksim::select(preference, need)?
 	};
-	if apk {
-		if runtime != Runtime::Apksim {
-			bail!(
-				"a test APK requires apksim. For the emulator pass a standalone test binary and --device"
-			);
-		}
-		if args.device.is_some() || !args.args.is_empty() {
-			bail!(
-				"apksim runs a test APK in its own instance without --device or executable arguments"
-			);
-		}
-		let instance = format!(
-			"lk-test-{}-{}",
-			std::process::id(),
-			SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-		);
-		run.report.device = Some(instance.clone());
-		run.command(
-			"test",
-			apksim::command().arg(binary).args([
-				"--headless",
-				"--instance",
-				&instance,
-				"--timeout",
-				&args.timeout.to_string(),
-			]),
-		)?;
-		return Ok(());
+
+	if !apk {
+		return android_executable(run, args, binary);
 	}
-	android_executable(run, args, binary)
+
+	if runtime != Runtime::Apksim {
+		bail!(
+			"a test APK requires apksim. For the emulator pass a standalone test binary and --device"
+		);
+	}
+
+	android_apk(run, args, binary)
+}
+
+fn android_apk(run: &mut Run, args: &RunArgs, binary: &Path) -> anyhow::Result<()> {
+	use leptoskit_testing::control::apksim;
+
+	if args.device.is_some() || !args.args.is_empty() {
+		bail!(
+			"apksim runs a test APK in its own instance without --device or executable arguments"
+		);
+	}
+
+	let instance = format!(
+		"lk-test-{}-{}",
+		std::process::id(),
+		SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+	);
+
+	run.report.device = Some(instance.clone());
+	run.command(
+		"test",
+		apksim::command().arg(binary).args([
+			"--headless",
+			"--instance",
+			&instance,
+			"--timeout",
+			&args.timeout.to_string(),
+		]),
+	)?;
+	Ok(())
 }
 
 fn android_executable(run: &mut Run, args: &RunArgs, binary: &Path) -> anyhow::Result<()> {
 	use leptoskit_testing::control::apksim;
 
 	let id = device(args)?;
+
 	if args.avd.is_none() && apksim::instance(None, id, run.timeout)?.is_some() {
 		bail!(
 			"apksim cannot execute standalone test binaries. Use lk device boot --android-runtime emulator and select its serial"
 		);
 	}
+
 	let mut emulator = None;
 
 	if let Some(avd) = &args.avd {

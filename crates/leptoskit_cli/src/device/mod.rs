@@ -1774,6 +1774,7 @@ fn boot_document(
 		} else {
 			crate::testing::android_requirement()?
 		};
+
 		let runtime = if need.is_some() {
 			Some(apksim::select(android_runtime, need)?)
 		} else {
@@ -2184,6 +2185,7 @@ pub fn complete_document(
 /// Apply the project's Android requirements to boots in CLI and MCP journeys.
 pub(crate) fn project_runtime(mut document: Document) -> Result<Document> {
 	use leptoskit_testing::control::apksim;
+
 	for step in &mut document.steps {
 		if let Step::StartEmulator {
 			avd,
@@ -2196,6 +2198,7 @@ pub(crate) fn project_runtime(mut document: Document) -> Result<Document> {
 			*android_runtime = Some(apksim::select(*android_runtime, Some(need))?);
 		}
 	}
+
 	Ok(document)
 }
 

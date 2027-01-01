@@ -452,6 +452,7 @@ fn named_android_targets_are_quiet_and_reject_explicit_apksim() {
 			.args(["test", "run", "--platform", "android", "--binary"])
 			.arg(std::env::current_exe().unwrap())
 			.args(target);
+
 		if target.len() == 2 {
 			let result = command.output().unwrap();
 			assert!(result.status.success(), "{result:?}");
@@ -459,6 +460,7 @@ fn named_android_targets_are_quiet_and_reject_explicit_apksim() {
 				!String::from_utf8_lossy(&result.stderr).contains("Using the Android Emulator")
 			);
 		}
+
 		let result = command
 			.args(["--android-runtime", "apksim"])
 			.output()

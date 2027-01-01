@@ -883,21 +883,21 @@ pub fn parse_android(output: &str) -> Vec<Device> {
 			let model = fields
 				.find_map(|field| field.strip_prefix("model:"))
 				.map(str::to_owned);
-			let emulator = serial.starts_with("emulator-");
+			let kind = if line
+				.split_whitespace()
+				.any(|field| field == "device:droidsim")
+			{
+				DeviceKind::AndroidApksim
+			} else if serial.starts_with("emulator-") {
+				DeviceKind::AndroidEmulator
+			} else {
+				DeviceKind::AndroidDevice
+			};
+
 			Some(Device {
 				id: serial.to_owned(),
 				name: model.unwrap_or_else(|| serial.to_owned()),
-				kind: if line
-					.split_whitespace()
-					.any(|field| field == "device:droidsim")
-				{
-					DeviceKind::AndroidApksim
-				} else if emulator {
-					DeviceKind::AndroidEmulator
-				} else {
-					DeviceKind::AndroidDevice
-				},
-
+				kind,
 				state,
 				remote: None,
 			})
