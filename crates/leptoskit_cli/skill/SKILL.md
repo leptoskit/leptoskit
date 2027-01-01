@@ -258,7 +258,9 @@ For crashes the app reported from people's browsers and its own server:
 
 <!-- {=deviceSnapshotLoop} -->
 
-LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows, whatever app is on them. Read the screen, act on what it lists, and read it again:
+LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows. For local Android, `lk device boot` prefers apksim on Apple Silicon Macs and x86-64 Linux with Google’s Android CLI. It runs one APK on API 37. Use `lk device boot --android-runtime emulator` for Play services, camera access, recording or other API levels.
+
+Read the screen, act on what it lists, and read it again.
 
 1. Take a `snapshot`: the screen as text, with a ref such as `@e3` for everything that takes input. It is cheaper than a `screenshot` and leaves nothing to guess.
 2. Act on a ref or on visible text (`tap`, `enter_text`, `scroll_to`, `press_key`, `back`). Refs stay valid for later commands, and an element that moved or is under the keyboard is found again.

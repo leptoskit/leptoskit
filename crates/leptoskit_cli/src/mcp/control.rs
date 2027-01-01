@@ -62,6 +62,8 @@ fn start(name: &str, arguments: Value) -> Result<Arc<Run>, String> {
 		}
 		_ => {
 			let document = Document::from_json(arguments).map_err(|error| error.to_string())?;
+			let document =
+				crate::device::project_runtime(document).map_err(|error| error.to_string())?;
 			runs::start(call, device_key(&document.target), move || {
 				run(&document)
 					.map_or_else(|error| super::failure(&error), |outcome| report(&outcome))

@@ -18,6 +18,7 @@ use leptoskit_config::Platform;
 use sha2::Digest;
 use sha2::Sha256;
 
+mod android_waker;
 pub(crate) mod config;
 pub(crate) mod desktop;
 mod guest_profile;
@@ -807,6 +808,16 @@ fn host_library_command(
 		host.args(&host_arguments);
 	} else {
 		host.args(DEBUG_HOST_ARGUMENTS);
+	}
+
+	if let Err(source) =
+		android_waker::configure(&mut host, target, release, host_triple(), |name| {
+			std::env::var_os(name)
+		}) {
+		crate::ui::warning(format_args!(
+			"apksim hot reload may stall on macOS. Kept your {source} unchanged. Add `--cfg {}` to your Android rustflags.",
+			android_waker::PIPE
+		));
 	}
 
 	if let Some(ndk) = ohos_ndk {

@@ -198,6 +198,22 @@ fn installed(
 			simulator_apps(&listing)
 		}
 		TargetKind::Android => {
+			if super::apksim::instance(remote, device, timeout)?.is_some() {
+				let mut command =
+					tools::adb_shell_command(remote, device, &["pm", "list", "packages"])?;
+				let listing = tools::run_checked(remote, "adb", &mut command, timeout)?;
+				return Ok(sorted(
+					listing
+						.stdout
+						.lines()
+						.filter_map(|line| line.trim().strip_prefix("package:"))
+						.map(|id| App {
+							identifier: id.into(),
+							name: None,
+						})
+						.collect(),
+				));
+			}
 			if let Ok(listing) = android::apps(remote, device, timeout) {
 				return Ok(sorted(android_apps(&listing)));
 			}

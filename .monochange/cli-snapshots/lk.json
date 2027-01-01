@@ -14069,7 +14069,7 @@
               "canonical_name": "--binary",
               "hidden": false,
               "global": false,
-              "summary": "Compiled executable for the selected target",
+              "summary": "Compiled executable, or a self-terminating Android test APK",
               "value": {
                 "kind": "string",
                 "required": true,
@@ -14105,7 +14105,7 @@
               "canonical_name": "--device",
               "hidden": false,
               "global": false,
-              "summary": "iOS simulator UDID or Android adb serial (required for mobile)",
+              "summary": "iOS simulator UDID or Android adb serial. Omit for an apksim test APK",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -14121,6 +14121,21 @@
               "hidden": false,
               "global": false,
               "summary": "Boot this installed Android AVD on the port in --device emulator-PORT",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--android-runtime"
+              ],
+              "canonical_name": "--android-runtime",
+              "hidden": false,
+              "global": false,
+              "summary": "Select apksim or the Android Emulator for a local Android launch",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -21525,7 +21540,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Boots a simulator or AVD and waits for it to finish",
+          "summary": "Boots Android, a named AVD, or an iOS simulator",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -21535,6 +21550,21 @@
             ]
           },
           "options": [
+            {
+              "names": [
+                "--android-runtime"
+              ],
+              "canonical_name": "--android-runtime",
+              "hidden": false,
+              "global": false,
+              "summary": "Select apksim or the Android Emulator for a local Android launch",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
             {
               "names": [
                 "--headful"
@@ -21593,10 +21623,10 @@
             {
               "name": "id",
               "hidden": false,
-              "summary": "The simulator UDID or AVD name, as `device list` prints it",
+              "summary": "Omit for local Android, or name a simulator UDID or AVD from `device list`",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -26347,6 +26377,21 @@
               "true",
               "false"
             ]
+          }
+        },
+        {
+          "names": [
+            "--android-runtime"
+          ],
+          "canonical_name": "--android-runtime",
+          "hidden": false,
+          "global": false,
+          "summary": "Select apksim or the Android Emulator for a local Android launch",
+          "value": {
+            "kind": "string",
+            "required": false,
+            "repeatable": true,
+            "variadic": false
           }
         },
         {

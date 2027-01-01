@@ -439,6 +439,9 @@ pub enum Command {
 		/// Show windows for iOS simulators and Android emulators started by dev.
 		#[arg(long)]
 		headful: bool,
+		/// Select apksim or the Android Emulator for a local Android launch.
+		#[arg(long, value_name = "apksim|emulator")]
+		android_runtime: Option<leptoskit_testing::control::apksim::Runtime>,
 		/// Don't start the `DevTools` hub.
 		#[arg(long)]
 		no_devtools: bool,
@@ -1637,6 +1640,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			platforms,
 			devices,
 			headful,
+			android_runtime,
 			no_devtools,
 			devtools_port,
 			led,
@@ -1651,6 +1655,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 				platforms: &platforms,
 				devices: &devices,
 				headful,
+				android_runtime,
 				no_devtools,
 				devtools_port,
 				led: &led,

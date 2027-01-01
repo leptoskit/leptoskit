@@ -136,6 +136,8 @@ pub struct Options<'a> {
 	pub devices: &'a [String],
 	/// Show the windows of mobile devices started by this run.
 	pub headful: bool,
+	/// Android runtime override for local launches.
+	pub android_runtime: Option<leptoskit_testing::control::apksim::Runtime>,
 	/// Disable the developer tools hub.
 	pub no_devtools: bool,
 	/// Override the developer tools port.
@@ -162,6 +164,7 @@ pub fn run(options: Options<'_>) -> Result<()> {
 		platforms,
 		devices,
 		headful,
+		android_runtime,
 		no_devtools,
 		devtools_port,
 		led,
@@ -184,6 +187,8 @@ pub fn run(options: Options<'_>) -> Result<()> {
 	let mut tools = native::Tools::from_environment();
 	tools.extension_browser = browser;
 	tools.headful = headful;
+	tools.android_runtime = android_runtime;
+	tools.play_services = config.native.android.push;
 	let selection = native::select(&config, platforms, &tools)?;
 	report_skipped(&selection);
 	anyhow::ensure!(
