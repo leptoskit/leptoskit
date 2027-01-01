@@ -23,6 +23,10 @@ pub enum Code {
 	ParentMoved,
 	UnknownRevision,
 	UnknownPart,
+	InvalidCamera,
+	NoAdapter,
+	OutOfView,
+	RenderFailed,
 	Io,
 }
 

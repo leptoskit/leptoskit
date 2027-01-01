@@ -202,7 +202,8 @@ fn length(path: &Path) -> Result<u64> {
 	))
 }
 
-fn written(path: &Path) -> Result<Vec<u8>> {
+/// The bytes of a file that an agent wrote: a regular file within the text limit.
+pub fn written(path: &Path) -> Result<Vec<u8>> {
 	let length = length(path)?;
 
 	if length > MAX_TEXT_BYTES {

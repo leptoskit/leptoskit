@@ -1,15 +1,24 @@
-//! What an agent needs before writing a recipe: fields, units, limits and failures.
-//! Limits come from the constants that validation enforces.
+//! What an agent needs before writing a recipe or a camera: fields, units, limits and
+//! failures. Limits come from the constants that validation enforces.
 use crate::{
+	camera::{self, AMBIENT, CLIP, DISTANCE_M, EXPOSURE, FOV_DEG, INTENSITY, MAX_NAME, SIDE},
 	evaluate::MAX_RAY_TESTS,
 	failure::{Code, Failure, Result},
+	picture::{SHEET_SIDE, THRESHOLD, VIEWS},
 	recipe::{
 		EXPONENT, MAX_LEVELS, MAX_LOBES, MAX_METRES, MAX_NODES, MAX_ROWS, MAX_SEGMENTS, MAX_STEPS,
 		MAX_TRIANGLES, MAX_WAVES, OPERATIONS, VERSION,
 	},
 	store::{CACHE_BYTES, REVISIONS_KEPT},
+	studio::GROUND_SPAN,
 };
 use serde_json::{Value, json};
+
+/// The topic that is no operation of a recipe.
+const CAMERA: &str = "camera";
+/// A camera that shows a part about a metre tall, which `describe camera` prints.
+pub const CAMERA_EXAMPLE: &str = r#"{"version": 1, "name": "front", "eyeM": [0, 0.6, 3],
+	"targetM": [0, 0.5, 0], "fovYDeg": 30, "size": [512, 512]}"#;
 
 /// A worked recipe with the name it is shown under.
 pub struct Example {
@@ -123,6 +132,109 @@ fn material() -> Value {
 	})
 }
 
+fn camera() -> Result<Value> {
+	let light = camera::Light::default();
+	let example = camera::Camera::parse(CAMERA_EXAMPLE)?;
+	Ok(json!({
+		"makes": "a locked camera: a file that, with a revision, decides every pixel of a \
+			picture on one renderer. Write it once and use it for every revision",
+		"units": "metres, degrees, +Y up, right-handed; colours are linear RGB from 0 to 1",
+		"fields": {
+			"version": format!("required, {}", camera::VERSION),
+			"name": format!("required, 1 to {MAX_NAME} of a-z, 0-9, - and _; it names the pictures"),
+			"eyeM": format!(
+				"required [x, y, z] of the eye, {} to {} m from the target",
+				DISTANCE_M[0], DISTANCE_M[1]
+			),
+			"targetM": "required [x, y, z] that the eye looks at. A turntable turns about the \
+				vertical line through it",
+			"fovYDeg": format!("required vertical field of view, {} to {}", FOV_DEG[0], FOV_DEG[1]),
+			"size": format!("required [width, height] in pixels, each {} to {}", SIDE[0], SIDE[1]),
+			"exposure": format!("optional, {} to {}, default 1", EXPOSURE[0], EXPOSURE[1]),
+			"light": format!(
+				"optional {{direction: the way the light travels, default {:?}; colour, default \
+				 {:?}; intensity {} to {}, default {}; ambient {} to {}, default {}: how strongly \
+				 the studio's own surroundings light the part}}",
+				light.direction,
+				light.colour,
+				INTENSITY[0],
+				INTENSITY[1],
+				light.intensity,
+				AMBIENT[0],
+				AMBIENT[1],
+				light.ambient
+			),
+			"backdrop": "optional colour behind the part",
+			"ground": format!(
+				"optional, default false. true puts a floor at the lowest point of the part, \
+				 {GROUND_SPAN} times as wide as its largest side, and draws the part's shadow on it"
+			),
+			"edges": "optional. \"samples\" (default) takes four samples in each pixel of one \
+				frame. \"overTime\" takes one, moved and mixed over frames in high dynamic range. \
+				Both are the game's own settings",
+		},
+		"up": "+Y is up in the picture. A view straight down has -Z at its top, and one \
+			straight up has +Z",
+		"clip": format!(
+			"nothing nearer than {} or farther than {} times the distance from eye to target \
+			 is drawn",
+			CLIP[0], CLIP[1]
+		),
+		"commands": {
+			"query FOLDER picture PART --camera FILE [--clay]": "draw one file of the revision \
+				and write a PNG. Answers its path, size, the SHA-256 of its RGBA bytes, and the \
+				silhouette below",
+			"query FOLDER silhouette PART --camera FILE": "what the part covers, without a \
+				picture: coveredPixels (half covered or more), coverage from 0 to 1, boxPx \
+				[left, top, width, height] of every pixel it touches, centrePx, and cutBy: the \
+				sides of the picture that cut it off",
+			"query FOLDER difference PART --camera FILE [--from REVISION] [--threshold N] [--clay]":
+				format!(
+					"the same file from the same camera in two revisions. Answers identical, \
+					 and in steps of 1/255: mean, max, differentPixels, overThreshold (default \
+					 {THRESHOLD}) and the box of what differs, with both silhouettes and three \
+					 PNGs: from, to and the difference, multiplied by differenceGain, the largest whole \
+					 number that keeps every channel in range. Without --from, against the revision this one replaced"
+				),
+			"query FOLDER turntable PART --camera FILE --views N [--clay]": format!(
+				"{} to {} pictures from eyes in a circle about the target, and one sheet of \
+				 them all. The light turns with the eye. Each view gives its eyeM and \
+				 lightDirection, so it can be kept as a camera of its own",
+				VIEWS[0], VIEWS[1]
+			),
+			"bench FOLDER PART --camera FILE [--clay]": "time a picture in a process that \
+				keeps the part loaded, step by step, and in fresh processes, with the load \
+				average of the host",
+		},
+		"part": "PART is a file name, or a node name that one file holds. A picture shows one file",
+		"clay": "--clay draws the geometry with one plain material and no texture, to judge \
+			form alone. It changes no outline",
+		"pictures": "FOLDER/pictures/REVISION/FILE.CAMERA[.clay].png, beside the revisions and \
+			never inside one. They go when their revision goes",
+		"renderer": "the renderer the game draws with, on a GPU or a software adapter, without \
+			a window. Every answer names the adapter. One revision and one camera give the same \
+			bytes on one adapter and driver; compare pictures only from the same one",
+		"limits": {
+			"sheetSidePx": SHEET_SIDE,
+			"views": VIEWS,
+		},
+		"failures": [
+			"invalid-camera: the file does not read or a value is out of range; `field` names it",
+			"no-adapter: this machine has nothing to draw with; `next` says what to install",
+			"out-of-view: the part covers no pixel; `next` holds a target and an eye that show it",
+			"unknown-part: the name matches no file, or several; `allowed` lists the files",
+			"limit-exceeded: the sheet of a turntable would be too large; `next` holds a size",
+			"invalid-store: a published file changed after it was published; nothing is drawn",
+			"render-failed: the renderer refused; the message quotes it",
+		],
+		"example": {
+			"camera": example.to_value(),
+			"note": "every optional field is written out with its default; a file may leave \
+				them out",
+		},
+	}))
+}
+
 fn overview(examples: &[Example]) -> Value {
 	json!({
 		"recipe": {
@@ -152,7 +264,8 @@ fn overview(examples: &[Example]) -> Value {
 				a later version, which this tool refuses with unsupported-version",
 		},
 		"commands": {
-			"describe [OPERATION]": "this text, or one operation's fields",
+			"describe [TOPIC]": "this text, one operation's fields, or `camera`: the camera \
+				file and every question that is answered with a picture",
 			"check RECIPE": "validate the recipe and its inputs; say what a run would build \
 				and how much work that is",
 			"run RECIPE --out FOLDER [--parent REVISION]": "evaluate as one transaction and \
@@ -168,8 +281,11 @@ fn overview(examples: &[Example]) -> Value {
 				Without --from, the current revision against the one it replaced",
 			"query FOLDER section PART --axis x|y|z --at-mm N": "the outline on a plane, from \
 				the lowest to the highest point of the part, both included",
+			"query FOLDER picture|silhouette|difference|turntable PART --camera FILE": "the \
+				part as the game draws it, and what it covers in pixels; see `describe camera`",
 			"bench PARENT EDITED": "time the edit from PARENT to EDITED in fresh processes, \
 				with the load average of the host before and after",
+			"bench FOLDER PART --camera FILE": "time a picture of a part the same way",
 		},
 		"options": {
 			"--revision REVISION": "for query, except status: an earlier revision, or the \
@@ -183,8 +299,9 @@ fn overview(examples: &[Example]) -> Value {
 			first. The exit status is 1 on failure",
 		"store": {
 			"layout": "FOLDER/head.json names the current revision; FOLDER/revisions/REVISION \
-				holds its files and revision.json; FOLDER/cache holds step results. A folder \
-				that holds anything else is refused",
+				holds its files and revision.json; FOLDER/cache holds step results; \
+				FOLDER/pictures/REVISION holds the pictures asked of it. A folder that holds \
+				anything else is refused",
 			"integrity": "a cached result carries its digest and is checked when read; a \
 				revision that is published again is checked against the digests in its record. \
 				Damage fails with invalid-store and the path to remove, and is never published",
@@ -207,11 +324,15 @@ pub fn answer(topic: Option<&str>, examples: &[Example]) -> Result<Value> {
 		Some("revolve") => Ok(revolve()),
 		Some("texture") => Ok(texture()),
 		Some("material") => Ok(material()),
-		Some(other) => Err(Failure::new(
-			Code::Usage,
-			format!("there is no operation `{other}`"),
-			"name one of the allowed, or leave it out for the overview",
-		)
-		.allowed(json!(OPERATIONS))),
+		Some(CAMERA) => camera(),
+		Some(other) => {
+			let topics: Vec<_> = OPERATIONS.iter().copied().chain([CAMERA]).collect();
+			Err(Failure::new(
+				Code::Usage,
+				format!("there is no topic `{other}`"),
+				"name one of the allowed, or leave it out for the overview",
+			)
+			.allowed(json!(topics)))
+		}
 	}
 }

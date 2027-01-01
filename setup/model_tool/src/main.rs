@@ -1,5 +1,6 @@
 mod advice;
 mod bench;
+mod camera;
 mod cli;
 mod codec;
 mod describe;
@@ -9,6 +10,9 @@ mod failure;
 mod glb;
 mod kernel;
 mod package;
+mod picture;
+#[cfg(test)]
+mod picture_tests;
 mod pins;
 mod preview;
 mod query;
@@ -19,6 +23,7 @@ mod revolve;
 mod stone;
 mod store;
 mod strict;
+mod studio;
 mod texture;
 
 use anyhow::{Result, bail, ensure};

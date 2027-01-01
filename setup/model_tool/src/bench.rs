@@ -1,10 +1,22 @@
 //! Times one edit the way an agent pays for it: a fresh process evaluates the edited
 //! recipe into a store that holds the parent revision and its cache. Each turn starts
 //! from a fresh copy of that store, so the edited result is never already there.
-use crate::failure::{Code, Failure, Result};
+//!
+//! A picture is timed twice: in a process that keeps the part loaded, which is what
+//! the design's targets name, and in fresh processes, which is what a query costs.
+use crate::{
+	camera::Camera,
+	evaluate::{self, Revision},
+	failure::{Code, Failure, Result},
+	picture::{Resident, STEPS, Subject},
+	query::Shot,
+	store::Store,
+};
 use serde_json::{Value, json};
 use std::{
-	env, fs,
+	env,
+	ffi::OsStr,
+	fs,
 	path::Path,
 	process::Command,
 	time::{Duration, Instant},
@@ -12,6 +24,9 @@ use std::{
 
 pub const WARMUPS: usize = 3;
 pub const REPETITIONS: usize = 30;
+/// Fresh processes that each draw a picture once. Each pays for its adapter and its
+/// shaders again, so a few say what the many would.
+const FRESH: usize = 5;
 
 /// How often a measurement runs: turns that are thrown away, then turns that count.
 #[derive(Clone, Copy)]
@@ -52,15 +67,12 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 // A child reports on standard output. A failure there is the child's own reply.
-fn evaluate(recipe: &Path, store: &Path) -> Result<(Value, Duration)> {
+fn child(args: &[&OsStr], what: &str, next: &str) -> Result<(Value, Duration)> {
 	let tool =
 		env::current_exe().map_err(|error| Failure::io("find", Path::new("self"), &error))?;
 	let start = Instant::now();
 	let output = Command::new(&tool)
-		.arg("run")
-		.arg(recipe)
-		.arg("--out")
-		.arg(store)
+		.args(args)
 		.output()
 		.map_err(|error| Failure::io("start", &tool, &error))?;
 	let elapsed = start.elapsed();
@@ -69,16 +81,26 @@ fn evaluate(recipe: &Path, store: &Path) -> Result<(Value, Duration)> {
 	if !output.status.success() || reply["ok"] != json!(true) {
 		return Err(Failure::new(
 			Code::CheckFailed,
-			format!(
-				"evaluating {} failed, so there is nothing to time",
-				recipe.display()
-			),
-			"make `run` succeed on both recipes first; `measured` holds the child's reply",
+			format!("{what} failed, so there is nothing to time"),
+			next,
 		)
 		.measured(reply));
 	}
 
 	Ok((reply, elapsed))
+}
+
+fn evaluate(recipe: &Path, store: &Path) -> Result<(Value, Duration)> {
+	child(
+		&[
+			"run".as_ref(),
+			recipe.as_os_str(),
+			"--out".as_ref(),
+			store.as_os_str(),
+		],
+		&format!("evaluating {}", recipe.display()),
+		"make `run` succeed on both recipes first; `measured` holds the child's reply",
+	)
 }
 
 /// How many tasks wanted a core, averaged over the last 1, 5 and 15 minutes. A time
@@ -175,18 +197,135 @@ pub fn edit(parent: &Path, edited: &Path, turns: Turns) -> Result<Value> {
 	Ok(report)
 }
 
+fn median(sorted: &[f64]) -> f64 {
+	f64::midpoint(rank(sorted, 50), sorted[sorted.len() / 2])
+}
+
 fn summary(turns: Turns, mut samples: Vec<f64>, load_before: Option<[f64; 3]>) -> Value {
 	samples.sort_by(f64::total_cmp);
 	json!({
 		"warmups": turns.warmups,
 		"repetitions": turns.repetitions,
 		"failures": 0,
-		"medianMs": f64::midpoint(rank(&samples, 50), samples[samples.len() / 2]),
+		"medianMs": median(&samples),
 		"p95Ms": rank(&samples, 95),
 		"minMs": samples[0],
 		"maxMs": samples[samples.len() - 1],
 		"host": host(load_before),
 	})
+}
+
+fn millis(time: Duration) -> f64 {
+	time.as_secs_f64() * 1000.
+}
+
+/// The picture from processes that start with nothing, as `query` draws it.
+fn fresh(store: &Store, revision: &str, shot: &Shot, runs: usize) -> Result<Value> {
+	let mut args: Vec<&OsStr> = vec![
+		"query".as_ref(),
+		store.root().as_os_str(),
+		"picture".as_ref(),
+		shot.part.as_ref(),
+		"--camera".as_ref(),
+		shot.camera.as_os_str(),
+		"--revision".as_ref(),
+		revision.as_ref(),
+	];
+
+	if shot.clay {
+		args.push("--clay".as_ref());
+	}
+
+	let mut samples = Vec::with_capacity(runs);
+
+	for _ in 0..runs {
+		let (_, elapsed) = child(
+			&args,
+			"drawing the picture in a fresh process",
+			"make `query FOLDER picture` succeed first; `measured` holds the child's reply",
+		)?;
+		samples.push(millis(elapsed));
+	}
+
+	samples.sort_by(f64::total_cmp);
+	Ok(json!({
+		"timed": "a fresh process from start to exit: find an adapter, compile the shaders, \
+			prove and load the files, draw the outline and the picture, write the PNG",
+		"runs": runs,
+		"medianMs": median(&samples),
+		"minMs": samples[0],
+		"maxMs": samples[samples.len() - 1],
+	}))
+}
+
+/// Times a picture of a part that stays loaded in one process: each turn runs from
+/// reading the camera file to the PNG on disk. Opening the GPU with the model, and
+/// the first picture with its shader compilation, are reported apart, and so is the
+/// same picture from fresh processes.
+pub fn picture(store: &Store, revision: Option<&str>, shot: &Shot, turns: Turns) -> Result<Value> {
+	turns.check()?;
+	let load = load_average();
+	let record: Revision = store.record(&store.resolve(revision)?)?;
+	let camera = Camera::load(&shot.camera)?;
+	let subject = Subject {
+		store,
+		record: &record,
+		part: &shot.part,
+		camera: &shot.camera,
+		clay: shot.clay,
+	};
+	let start = Instant::now();
+	let mut resident = Resident::open(&subject)?;
+	let open_ms = millis(start.elapsed());
+	let start = Instant::now();
+	let (mut last, _) = resident.shoot()?;
+	let first_ms = millis(start.elapsed());
+	let mut samples = Vec::with_capacity(turns.repetitions);
+	let mut steps: [Vec<f64>; STEPS.len()] = Default::default();
+
+	for turn in 0..turns.warmups + turns.repetitions {
+		let start = Instant::now();
+		let (saved, spent) = resident.shoot()?;
+		let elapsed = start.elapsed();
+		last = saved;
+
+		if turn >= turns.warmups {
+			samples.push(millis(elapsed));
+
+			for (step, time) in steps.iter_mut().zip(spent) {
+				step.push(millis(time));
+			}
+		}
+	}
+
+	let steps: serde_json::Map<_, _> = STEPS
+		.into_iter()
+		.zip(steps)
+		.map(|(name, mut times)| {
+			times.sort_by(f64::total_cmp);
+			(name.to_owned(), json!(median(&times)))
+		})
+		.collect();
+	let mut report = summary(turns, samples, load);
+	report["timed"] = json!(
+		"one picture of a part that stays loaded: read the camera file, draw, read the pixels \
+		 back, encode the PNG, take the digest of the pixels and write the file"
+	);
+	report["stepsMedianMs"] = Value::Object(steps);
+	report["openMs"] = json!(open_ms);
+	report["firstPictureMs"] = json!(first_ms);
+	report["freshProcess"] = fresh(store, &record.id, shot, FRESH.min(turns.repetitions))?;
+	report["peakRssKiB"] = json!(evaluate::peak_rss_kib());
+	report["revision"] = json!(record.id);
+	report["part"] = json!(resident.part().file);
+	report["triangles"] = json!(resident.part().measured.triangles);
+	report["surface"] = json!(if shot.clay { "clay" } else { "game" });
+	report["size"] = json!(camera.size);
+	report["edges"] = json!(camera.edges);
+	report["ground"] = json!(camera.ground);
+	report["picture"] = last;
+	report["renderer"] = resident.renderer();
+	Ok(report)
 }
 
 #[cfg(test)]

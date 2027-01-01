@@ -1,0 +1,786 @@
+//! Pictures of the two fixtures. The ones that draw need a GPU or a software
+//! Vulkan adapter, and are ignored without `--include-ignored`.
+use crate::{
+	camera::{CLIP, Camera, Edges, single},
+	evaluate::Revision,
+	failure::{Code, Failure},
+	query::{Query, Shot},
+	recipe_tests::{Bench, STONE, WALL, parsed, published, untextured},
+	store::Store,
+	studio::{self, Frame, Pass, SHADOW_REACH, Studio},
+};
+use anyhow::{Context, Result, ensure};
+use glam::{Quat, Vec3};
+use leptoskit_3d::{AntiAliasing, Backdrop, PostProcessConfig, ShadowConfig};
+use leptoskit_game::{
+	Camera3d, CameraCut, DirectionalLight3d, GameRenderer3d, Mesh3d, Render3dSettings, Transform3d,
+	World, propagate_transforms,
+};
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf, sync::Arc};
+
+const STONE_CAMERA: &str = include_str!("../recipes/beach_stone/review.camera.json");
+const WALL_CAMERA: &str = include_str!("../recipes/house_wall/outside.camera.json");
+const NEEDS_GPU: &str = "needs a GPU or a software Vulkan adapter";
+// How often the game draws a still before it keeps one: `shot` in the RPG's
+// `moment.rs` draws twice with four samples and 24 times when it mixes frames.
+const GAME_SETTLES: [usize; 2] = [2, 24];
+
+fn camera(text: &str, edit: impl FnOnce(&mut Value)) -> Camera {
+	let mut document = parsed(text);
+	edit(&mut document);
+	Camera::parse(&document.to_string()).expect("a valid camera")
+}
+
+/// A small picture keeps the software adapter quick. It is wider than tall so that
+/// a swapped width and height cannot pass.
+fn small(text: &str, edit: impl FnOnce(&mut Value)) -> Camera {
+	camera(text, |document| {
+		document["size"] = json!([192, 128]);
+		edit(document);
+	})
+}
+
+impl Bench {
+	fn camera_file(&self, camera: &Camera) -> Result<PathBuf> {
+		let path = self
+			.root
+			.path()
+			.join(format!("{}.camera.json", camera.name));
+		fs::write(&path, camera.to_value().to_string())?;
+		Ok(path)
+	}
+
+	fn shot(&self, part: &str, camera: &Camera) -> Result<Shot> {
+		Ok(Shot {
+			part: part.to_owned(),
+			camera: self.camera_file(camera)?,
+			clay: false,
+		})
+	}
+
+	fn record(&self) -> Result<Revision> {
+		let store = Store::open(&self.store())?;
+		Ok(store.record(&store.resolve(None)?)?)
+	}
+
+	/// The first published file, as the preview draws it.
+	fn preview(&self, studio: &Studio, camera: &Camera, pass: Pass) -> Result<Frame> {
+		let record = self.record()?;
+		let part = &record.outputs[0];
+		let folder = Store::open(&self.store())?.folder(&record.id);
+		let model = studio::model(&folder, &part.file, false)?;
+		Ok(studio
+			.stage(model, part.measured.bounds_m)?
+			.draw(camera, pass)?)
+	}
+
+	/// The same file as a game draws a still of it: its own world, its own camera
+	/// and light components, its own renderer, and as many frames as it takes.
+	fn game(&self, camera: &Camera, up: Vec3) -> Result<Frame> {
+		let record = self.record()?;
+		let part = &record.outputs[0];
+		let folder = Store::open(&self.store())?.folder(&record.id);
+		let model = studio::model(&folder, &part.file, false)?;
+		// A game holds a camera in single precision, so it narrows the file's numbers
+		// first, as the preview does.
+		let eye = Vec3::from(single(camera.eye_m));
+		let target = Vec3::from(single(camera.target_m));
+		let distance = (target - eye).length();
+		let over_time = camera.edges == Edges::OverTime;
+		let [red, green, blue] = single(camera.backdrop);
+		let mut world = World::new();
+		world.insert(Render3dSettings {
+			backdrop: Backdrop::Color([red, green, blue, 1.]),
+			shadows: ShadowConfig {
+				enabled: camera.ground,
+				max_distance: distance * SHADOW_REACH,
+				..ShadowConfig::default()
+			},
+			post_process: PostProcessConfig {
+				hdr: over_time,
+				anti_aliasing: if over_time {
+					AntiAliasing::OverTime
+				} else {
+					AntiAliasing::Samples
+				},
+				..PostProcessConfig::default()
+			},
+			exposure: camera.exposure as f32,
+			sky: None,
+			resolution: 1.,
+		});
+		world.spawn((
+			Transform3d::from_xyz(eye.x, eye.y, eye.z).looking_at(target, up),
+			Camera3d {
+				fov_y: (camera.fov_y_deg as f32).to_radians(),
+				near: distance * CLIP[0],
+				far: distance * CLIP[1],
+				active: true,
+			},
+		));
+		world.spawn((DirectionalLight3d {
+			color: single(camera.light.colour),
+			intensity: camera.light.intensity as f32,
+			direction: single(camera.light.direction),
+			ambient: camera.light.ambient as f32,
+		},));
+		world.spawn((Transform3d::default(), Mesh3d::new(Arc::new(model))));
+
+		if camera.ground {
+			let (floor, [x, y, z]) = studio::floor(part.measured.bounds_m);
+			world.spawn((Transform3d::from_xyz(x, y, z), Mesh3d::new(Arc::new(floor))));
+		}
+
+		world.insert(CameraCut);
+		propagate_transforms(&mut world);
+		let mut renderer = GameRenderer3d::new().context("the game's renderer")?;
+		let [width, height] = camera.size;
+		let mut rgba = Vec::new();
+
+		for _ in 0..GAME_SETTLES[usize::from(over_time)] {
+			rgba = renderer.render_frame(&mut world, None, width, height)?;
+		}
+
+		Ok(Frame {
+			width,
+			height,
+			rgba,
+		})
+	}
+}
+
+fn stone() -> Result<Bench> {
+	let bench = Bench::new()?;
+	bench.run(&untextured(STONE))?;
+	Ok(bench)
+}
+
+fn refused(document: &Value) -> Failure {
+	Camera::parse(&document.to_string()).expect_err("the camera must be refused")
+}
+
+#[test]
+fn cameras_refuse_what_they_do_not_know() {
+	type Case = (&'static str, fn(&mut Value), Code, Option<&'static str>);
+	let cases: [Case; 9] = [
+		(
+			"another version",
+			|c| c["version"] = json!(2),
+			Code::UnsupportedVersion,
+			Some("version"),
+		),
+		(
+			"a field nobody reads",
+			|c| c["lens"] = json!("wide"),
+			Code::InvalidCamera,
+			Some("lens"),
+		),
+		(
+			"a name that is a path",
+			|c| c["name"] = json!("../review"),
+			Code::InvalidCamera,
+			Some("name"),
+		),
+		(
+			"an eye on its target",
+			|c| c["eyeM"] = c["targetM"].clone(),
+			Code::InvalidCamera,
+			Some("eyeM"),
+		),
+		(
+			"no field of view",
+			|c| c["fovYDeg"] = json!(0),
+			Code::InvalidCamera,
+			Some("fovYDeg"),
+		),
+		(
+			"a picture of nothing",
+			|c| c["size"] = json!([512, 0]),
+			Code::InvalidCamera,
+			Some("size[1]"),
+		),
+		(
+			"a picture too large",
+			|c| c["size"] = json!([8192, 512]),
+			Code::InvalidCamera,
+			Some("size[0]"),
+		),
+		(
+			"a light that goes nowhere",
+			|c| c["light"] = json!({"direction": [0, 0, 0]}),
+			Code::InvalidCamera,
+			Some("light.direction"),
+		),
+		(
+			"a way to smooth edges that does not exist",
+			|c| c["edges"] = json!("blurred"),
+			Code::InvalidCamera,
+			Some("edges"),
+		),
+	];
+
+	for (what, edit, code, field) in cases {
+		let mut document = parsed(STONE_CAMERA);
+		edit(&mut document);
+		let failure = refused(&document);
+		let detail = failure.detail();
+		assert_eq!(detail.code, code, "{what}: {failure}");
+		assert_eq!(detail.field.as_deref(), field, "{what}: {failure}");
+		assert!(!detail.next.is_empty(), "{what} says what to do next");
+	}
+
+	for text in [STONE_CAMERA, WALL_CAMERA] {
+		let camera = Camera::parse(text).expect("a committed camera is valid");
+		let again = Camera::parse(&camera.to_value().to_string()).expect("its full form too");
+		assert_eq!(camera, again, "writing the defaults out changes nothing");
+	}
+}
+
+#[test]
+fn camera_looks_at_its_target_with_the_sky_up() {
+	let level = camera(STONE_CAMERA, |c| {
+		c["eyeM"] = json!([0, 0, 2]);
+		c["targetM"] = json!([0, 0, 0]);
+	});
+	let view = level.view();
+	assert!(
+		view.rotation.angle_between(Quat::IDENTITY) < 1e-6,
+		"the renderer's camera looks along -Z already"
+	);
+	assert_eq!([view.near, view.far], [2. * CLIP[0], 2. * CLIP[1]]);
+
+	let down = camera(STONE_CAMERA, |c| {
+		c["eyeM"] = json!([0, 3, 0]);
+		c["targetM"] = json!([0, 0, 0]);
+	});
+	let view = down.view();
+	assert!((view.rotation * Vec3::NEG_Z - Vec3::NEG_Y).length() < 1e-6);
+	assert!(
+		(view.up - Vec3::NEG_Z).length() < 1e-6,
+		"a plan has -Z at its top"
+	);
+
+	let quarter = level.turned(90.);
+	assert_eq!(quarter.eye_m, [2., 0., 0.], "kept to the micrometre");
+	let lit = Vec3::from(single(level.light.direction));
+	let turned = Vec3::from(single(quarter.light.direction));
+	assert!(
+		(turned - Quat::from_rotation_y(90_f32.to_radians()) * lit).length() < 2e-6,
+		"the light turns with the eye, so every view is lit from the same side"
+	);
+	assert_eq!(level.turned(0.), level, "no turn is the camera itself");
+}
+
+// The game and a preview end in one renderer. What can drift is what each does
+// before it, and the first of that is how an eye and a target become a rotation.
+// This needs no GPU, so it holds wherever the tests run: the rotations are equal to
+// the last bit, which is what makes the pictures equal to the last bit.
+#[test]
+fn the_game_turns_a_camera_the_same_way() {
+	let eyes = [
+		[0.076, 0.11, 0.23],
+		[7.5, 1.7, 3.],
+		[-3.3, 0.4, 1.7],
+		[0.101, 2.5, -9.],
+		[12.34, -5.6, 0.078],
+		[-0.4, 0.21, -0.29],
+	];
+
+	for eye in eyes {
+		let camera = camera(STONE_CAMERA, |c| {
+			c["eyeM"] = json!(eye);
+			c["targetM"] = json!([0.1, 0.2, -0.3]);
+		});
+		let [x, y, z] = single(camera.eye_m);
+		let target = Vec3::from(single(camera.target_m));
+		let game = Transform3d::from_xyz(x, y, z).looking_at(target, Vec3::Y);
+		assert_eq!(
+			game.rotation.to_array(),
+			camera.view().rotation.to_array(),
+			"from {eye:?}"
+		);
+	}
+}
+
+#[test]
+fn the_described_camera_is_a_camera() -> Result<()> {
+	let told = crate::describe::answer(Some("camera"), &[])?;
+	let example = Camera::parse(&told["example"]["camera"].to_string())?;
+	ensure!(example == Camera::parse(crate::describe::CAMERA_EXAMPLE)?);
+	let fields = told["fields"].as_object().context("fields")?;
+	let written = example.to_value();
+
+	for field in written.as_object().context("a camera")?.keys() {
+		ensure!(fields.contains_key(field), "`{field}` is not described");
+	}
+
+	ensure!(fields.len() == written.as_object().map_or(0, serde_json::Map::len));
+	let failure = crate::describe::answer(Some("lens"), &[]).expect_err("no such topic");
+	ensure!(failure.detail().code == Code::Usage);
+	ensure!(failure.detail().allowed == Some(json!(["revolve", "texture", "material", "camera"])));
+	Ok(())
+}
+
+// A picture shows what a recipe published. Files that changed since are refused
+// before a renderer is looked for, so this needs none either.
+#[test]
+fn a_file_that_changed_is_not_drawn() -> Result<()> {
+	let bench = stone()?;
+	let camera = small(STONE_CAMERA, |_| {});
+	let folder = Store::open(&bench.store())?.folder(&bench.record()?.id);
+	// Not the file that is asked for: the revision is proved as a whole.
+	fs::write(folder.join("beach_stone_lod1.glb"), b"changed")?;
+	let turn = Query::Turntable {
+		shot: bench.shot("beach_stone.glb", &camera)?,
+		views: 4,
+	};
+
+	for query in [
+		Query::Picture(bench.shot("beach_stone.glb", &camera)?),
+		Query::Silhouette(bench.shot("beach_stone.glb", &camera)?),
+		turn,
+	] {
+		let failure = bench.ask(&query).expect_err("a changed revision");
+		ensure!(failure.detail().code == Code::InvalidStore, "{failure}");
+	}
+
+	ensure!(
+		!bench.store().join("pictures").exists(),
+		"and nothing is written"
+	);
+	Ok(())
+}
+
+fn frame(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Frame {
+	let rgba = (0..height)
+		.flat_map(|y| (0..width).map(move |x| (x, y)))
+		.flat_map(|(x, y)| pixel(x, y))
+		.collect();
+	Frame {
+		width,
+		height,
+		rgba,
+	}
+}
+
+#[test]
+fn frames_are_measured_in_pixels() {
+	// A block of 3 by 2 covered pixels with a half-covered edge on its left.
+	let mask = frame(8, 6, |x, y| {
+		let alpha = match (x, y) {
+			(3..=5, 2..=3) => 255,
+			(2, 2..=3) => 100,
+			_ => 0,
+		};
+		[0, 0, 0, alpha]
+	});
+	let silhouette = mask.silhouette();
+	assert_eq!(silhouette.covered_pixels, 6, "half a pixel or more counts");
+	assert_eq!(
+		silhouette.box_px,
+		Some([2, 2, 4, 2]),
+		"the box holds every touched pixel"
+	);
+	assert_eq!(silhouette.centre_px, Some([4.5, 3.]));
+	assert!((silhouette.coverage - 6. / 48.).abs() < 1e-12);
+	assert!(silhouette.cut_by.is_empty());
+
+	let cut = frame(4, 4, |x, _| [0, 0, 0, if x >= 2 { 255 } else { 0 }]);
+	assert_eq!(cut.silhouette().cut_by, ["top", "right", "bottom"]);
+	assert_eq!(frame(4, 4, |_, _| [9; 4]).silhouette().cut_by.len(), 4);
+	assert_eq!(frame(4, 4, |_, _| [0; 4]).silhouette().box_px, None);
+
+	let before = frame(4, 2, |_, _| [10, 10, 10, 255]);
+	let after = frame(4, 2, |x, y| match (x, y) {
+		(1, 0) => [13, 10, 10, 255],
+		(2, 1) => [10, 60, 10, 255],
+		_ => [10, 10, 10, 255],
+	});
+	let (apart, picture, gain) = before.compare(&after, 8);
+	assert_eq!(
+		(apart.max, apart.different_pixels, apart.over_threshold),
+		(50, 2, 1)
+	);
+	assert!((apart.mean - 53. / 32.).abs() < 1e-12);
+	assert_eq!(apart.box_px, Some([1, 0, 2, 2]));
+	assert_eq!(gain, 5);
+	assert_eq!(picture.rgba[(4 + 2) * 4..(4 + 2) * 4 + 4], [0, 250, 0, 255]);
+	let (same, _, _) = before.compare(&before, 0);
+	assert_eq!((same.max, same.different_pixels, same.box_px), (0, 0, None));
+
+	let sheet = Frame::sheet(&[before.clone(), after.clone(), before], 2);
+	assert_eq!((sheet.width, sheet.height), (8, 4));
+	assert_eq!(
+		sheet.rgba[(4 + 1) * 4],
+		13,
+		"the second tile is to the right"
+	);
+	assert_eq!(
+		sheet.rgba[(3 * 8 + 6) * 4 + 3],
+		0,
+		"a missing tile stays empty"
+	);
+}
+
+#[test]
+fn clay_needs_no_texture() -> Result<()> {
+	let bench = Bench::new()?;
+	let folder = bench.root.path();
+	let surface = crate::package::Surface {
+		name: "skin",
+		roughness: 0.5,
+		colour_factor: None,
+		colour: Some("missing_colour.ktx2"),
+		normal: None,
+		visibility: None,
+	};
+	let mesh = crate::kernel::rings(14, 8, crate::stone::point)?;
+	let glb = crate::package::Buffers::of(&mesh).glb("ball", &surface);
+	fs::write(folder.join("ball.glb"), glb)?;
+
+	assert_eq!(
+		studio::model(folder, "ball.glb", false)
+			.expect_err("the game's material asks for its texture")
+			.detail()
+			.code,
+		Code::InvalidStore
+	);
+	let clay = studio::model(folder, "ball.glb", true)?;
+	let piece = clay.pieces().next().context("clay keeps the mesh")?;
+	ensure!(piece.triangles().count() == mesh.faces.len());
+	ensure!(piece.material() == "skin", "and the name of its material");
+	Ok(())
+}
+
+#[test]
+fn pictures_go_with_their_revision() -> Result<()> {
+	let bench = stone()?;
+	let store = Store::open(&bench.store())?;
+	let revision = store.resolve(None)?;
+	let before = published(&bench.store())?;
+	let writer = store.lock()?;
+	let kept = writer.save_picture(&revision, "kept.png", b"png")?;
+	let orphan = writer.save_picture("0000000000000000", "orphan.png", b"png")?;
+	let half = kept.with_file_name("write-dead");
+	fs::write(&half, b"half")?;
+	ensure!(
+		published(&bench.store())? == before,
+		"a picture never lands inside a revision"
+	);
+	writer.sweep()?;
+	ensure!(kept.is_file(), "the picture of a living revision stays");
+	ensure!(!half.exists(), "half a picture is cleared");
+	ensure!(
+		!orphan.exists(),
+		"the picture of a revision that is gone goes with it"
+	);
+	Ok(())
+}
+
+/// The row's proof. The preview sends the renderer its own ops and draws once. The
+/// game builds a world of components, lets its scene sync turn them into ops, and
+/// draws as many frames as its own still does. Both end in the same renderer, so
+/// what can drift is everything before it: the camera's rotation, the clip planes,
+/// the light, the shadow maps, the post-processing and the device each one opens.
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn game_and_preview_draw_the_same_picture() -> Result<()> {
+	let studio = Studio::open().context(NEEDS_GPU)?;
+	let stone = stone()?;
+	let wall = Bench::new()?;
+	wall.run(&untextured(WALL))?;
+	let cases = [
+		("stone", &stone, small(STONE_CAMERA, |_| {}), Vec3::Y),
+		(
+			"stone on the ground, with shadow maps",
+			&stone,
+			small(STONE_CAMERA, |c| c["ground"] = json!(true)),
+			Vec3::Y,
+		),
+		(
+			"stone from above, brighter and under a blue light",
+			&stone,
+			small(STONE_CAMERA, |c| {
+				c["eyeM"] = json!([0, 0.3, 0]);
+				c["exposure"] = json!(1.5);
+				c["light"] = json!({"colour": [0.5, 0.6, 1], "intensity": 2, "ambient": 0.4});
+				c["backdrop"] = json!([0.3, 0.1, 0.1]);
+			}),
+			Vec3::NEG_Z,
+		),
+		(
+			"stone with frames mixed over time",
+			&stone,
+			small(STONE_CAMERA, |c| {
+				c["edges"] = json!("overTime");
+				c["ground"] = json!(true);
+			}),
+			Vec3::Y,
+		),
+		("wall", &wall, small(WALL_CAMERA, |_| {}), Vec3::Y),
+	];
+
+	for (what, bench, camera, up) in cases {
+		let preview = bench.preview(&studio, &camera, Pass::Picture)?;
+		let game = bench.game(&camera, up)?;
+		let (apart, _, _) = game.compare(&preview, 0);
+		println!(
+			"PROOF {what}: mean {:.4}, max {}, different pixels {} of {}",
+			apart.mean,
+			apart.max,
+			apart.different_pixels,
+			camera.size[0] * camera.size[1]
+		);
+		ensure!(
+			bench
+				.preview(&studio, &camera, Pass::Mask)?
+				.silhouette()
+				.covered_pixels
+				> 500,
+			"{what}: the model is in the picture, so equal frames are not two empty ones"
+		);
+		ensure!(
+			apart.max == 0,
+			"{what}: the game and the preview differ: {apart:?}"
+		);
+	}
+
+	Ok(())
+}
+
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn picture_repeats_and_reports_what_the_model_covers() -> Result<()> {
+	let bench = stone()?;
+	let camera = small(STONE_CAMERA, |_| {});
+	let shot = bench.shot("beach_stone.glb", &camera)?;
+	let before = published(&bench.store())?;
+	let first = bench.ask(&Query::Picture(shot))?;
+	let again = bench.ask(&Query::Picture(bench.shot("beach_stone.glb", &camera)?))?;
+	ensure!(
+		first["picture"]["rgbaSha256"] == again["picture"]["rgbaSha256"],
+		"a second process draws the same pixels"
+	);
+	ensure!(
+		published(&bench.store())? == before,
+		"a picture changes nothing that was published"
+	);
+
+	let file = PathBuf::from(first["picture"]["file"].as_str().context("a path")?);
+	let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(&file)?));
+	let mut reader = decoder.read_info()?;
+	let mut rgba = vec![0; reader.output_buffer_size()];
+	let info = reader.next_frame(&mut rgba)?;
+	let saved = Frame {
+		width: info.width,
+		height: info.height,
+		rgba,
+	};
+	ensure!(
+		json!(saved.sha256()) == first["picture"]["rgbaSha256"],
+		"the digest is of the pixels in the file"
+	);
+
+	let covers = &first["silhouette"];
+	let [left, top, width, height] = serde_json::from_value::<[u32; 4]>(covers["boxPx"].clone())?;
+	ensure!(left > 0 && top > 0 && left + width < 192 && top + height < 128);
+	ensure!(covers["cutBy"] == json!([]), "the whole stone is in view");
+	ensure!(
+		width > height,
+		"the stone is wider than it is tall from here"
+	);
+	let share = covers["coverage"].as_f64().context("a number")?;
+	ensure!(
+		(0.1..0.6).contains(&share),
+		"it covers {share} of the picture"
+	);
+	ensure!(
+		bench.ask(&Query::Silhouette(bench.shot("beach_stone.glb", &camera)?))?["silhouette"]
+			== *covers,
+		"the silhouette alone is the same answer"
+	);
+
+	let near = small(STONE_CAMERA, |c| c["eyeM"] = json!([0.02, 0.03, 0.06]));
+	let cut = bench.ask(&Query::Silhouette(bench.shot("beach_stone.glb", &near)?))?;
+	ensure!(
+		cut["silhouette"]["cutBy"].as_array().map(Vec::len) == Some(4),
+		"too close, and the picture cuts the stone off on every side"
+	);
+	Ok(())
+}
+
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn a_camera_that_misses_is_told_where_to_look() -> Result<()> {
+	let bench = stone()?;
+	let away = small(STONE_CAMERA, |c| c["targetM"] = json!([0.3, 0.5, 0.9]));
+	let failure = bench
+		.ask(&Query::Picture(bench.shot("beach_stone.glb", &away)?))
+		.expect_err("nothing of the stone is in view");
+	let detail = failure.detail();
+	ensure!(detail.code == Code::OutOfView && detail.field.as_deref() == Some("eyeM"));
+	ensure!(detail.next.contains("targetM") && detail.next.contains("eyeM"));
+
+	// The advice is a camera that works: aim at the middle from the advised eye.
+	let record = bench.record()?;
+	let [lower, upper] = record.outputs[0].measured.bounds_m.map(Vec3::from);
+	let centre = (lower + upper) / 2.;
+	let eye = away.framing(centre, (upper - lower).length() / 2.);
+	let aimed = small(STONE_CAMERA, |c| {
+		c["targetM"] = json!(centre.to_array());
+		c["eyeM"] = json!(eye);
+	});
+	let found = bench.ask(&Query::Silhouette(bench.shot("beach_stone.glb", &aimed)?))?;
+	ensure!(found["silhouette"]["cutBy"] == json!([]));
+	ensure!(found["silhouette"]["coverage"].as_f64() > Some(0.05));
+
+	let both = bench
+		.ask(&Query::Picture(bench.shot("beach_stone", &aimed)?))
+		.expect_err("the node has two levels");
+	ensure!(both.detail().code == Code::UnknownPart);
+	ensure!(both.detail().allowed == Some(json!(["beach_stone.glb", "beach_stone_lod1.glb"])));
+	Ok(())
+}
+
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn difference_sees_an_edit_and_nothing_else() -> Result<()> {
+	let bench = stone()?;
+	let camera = small(STONE_CAMERA, |_| {});
+	let first = bench.record()?.id;
+	let mut recipe = untextured(STONE);
+	recipe["steps"][0]["profile"]["halfSizeM"][1] = json!(0.016);
+	bench.run(&recipe)?;
+	let asked = |from: Option<&str>, threshold: u8| -> Result<Value> {
+		Ok(bench.ask(&Query::Difference {
+			shot: bench.shot("beach_stone.glb", &camera)?,
+			from: from.map(str::to_owned),
+			threshold,
+		})?)
+	};
+
+	let taller = asked(None, 8)?;
+	ensure!(taller["from"] == json!(first) && taller["identical"] == json!(false));
+	let apart = &taller["difference"];
+	ensure!(
+		apart["max"].as_u64() > Some(8),
+		"a taller stone moves its outline"
+	);
+	let (any, over) = (
+		apart["differentPixels"].as_u64(),
+		apart["overThreshold"].as_u64(),
+	);
+	ensure!(over > Some(0) && over <= any && any < Some(192 * 128 / 2));
+	let grew = |side: &str| taller["silhouettes"][side]["boxPx"][3].as_u64();
+	ensure!(
+		grew("to") > grew("from"),
+		"and covers more rows than before"
+	);
+
+	for side in ["from", "to", "difference"] {
+		let file = taller["pictures"][side]["file"]
+			.as_str()
+			.context("a path")?;
+		ensure!(PathBuf::from(file).is_file(), "{side} is written");
+	}
+
+	let same = asked(Some(&bench.record()?.id), 0)?;
+	ensure!(same["identical"] == json!(true) && same["difference"]["max"] == json!(0));
+	ensure!(same["difference"]["boxPx"] == Value::Null);
+
+	recipe["outputs"][0]["file"] = json!("renamed.glb");
+	bench.run(&recipe)?;
+	let renamed = bench
+		.ask(&Query::Difference {
+			shot: bench.shot("renamed.glb", &camera)?,
+			from: Some(first),
+			threshold: 8,
+		})
+		.expect_err("the first revision has no such file");
+	ensure!(renamed.detail().code == Code::UnknownPart);
+	Ok(())
+}
+
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn turntable_views_are_cameras_of_their_own() -> Result<()> {
+	let bench = stone()?;
+	let camera = small(STONE_CAMERA, |_| {});
+	let file = bench.camera_file(&camera)?;
+	let turn = |views: usize| {
+		bench.ask(&Query::Turntable {
+			shot: Shot {
+				part: "beach_stone.glb".to_owned(),
+				camera: file.clone(),
+				clay: false,
+			},
+			views,
+		})
+	};
+	let table = turn(4)?;
+	let views = table["views"].as_array().context("views")?;
+	ensure!(views.len() == 4);
+	let digest = |view: &Value| view["picture"]["rgbaSha256"].clone();
+	let plain = bench.ask(&Query::Picture(bench.shot("beach_stone.glb", &camera)?))?;
+	ensure!(
+		digest(&views[0]) == digest(&plain),
+		"the first view is the camera itself"
+	);
+	let distinct: std::collections::BTreeSet<_> =
+		views.iter().map(|view| digest(view).to_string()).collect();
+	ensure!(
+		distinct.len() == 4,
+		"a stone looks different from each side"
+	);
+
+	// Any view can be kept as a camera file of its own.
+	let third = small(STONE_CAMERA, |c| {
+		c["name"] = json!("third");
+		c["eyeM"] = views[2]["eyeM"].clone();
+		c["light"]["direction"] = views[2]["lightDirection"].clone();
+	});
+	let kept = bench.ask(&Query::Picture(bench.shot("beach_stone.glb", &third)?))?;
+	ensure!(digest(&kept) == digest(&views[2]));
+
+	let sheet = &table["sheet"];
+	ensure!(sheet["columns"] == json!(2) && sheet["rows"] == json!(2));
+	ensure!(sheet["picture"]["width"] == json!(384) && sheet["picture"]["height"] == json!(256));
+
+	ensure!(turn(1).expect_err("one view is a picture").detail().code == Code::Usage);
+	let large = camera_sized(&camera, [4096, 4096]);
+	let failure = bench
+		.ask(&Query::Turntable {
+			shot: bench.shot("beach_stone.glb", &large)?,
+			views: 9,
+		})
+		.expect_err("nine views of that size make a sheet too large");
+	ensure!(failure.detail().code == Code::LimitExceeded);
+	ensure!(failure.detail().field.as_deref() == Some("size"));
+	Ok(())
+}
+
+fn camera_sized(camera: &Camera, size: [u32; 2]) -> Camera {
+	let mut sized = camera.clone();
+	sized.size = size;
+	sized
+}
+
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn clay_shows_the_form_without_the_material() -> Result<()> {
+	let bench = stone()?;
+	let camera = small(STONE_CAMERA, |_| {});
+	let game = bench.ask(&Query::Picture(bench.shot("beach_stone.glb", &camera)?))?;
+	let mut shot = bench.shot("beach_stone.glb", &camera)?;
+	shot.clay = true;
+	let clay = bench.ask(&Query::Picture(shot))?;
+	ensure!(clay["surface"] == json!("clay") && game["surface"] == json!("game"));
+	ensure!(
+		clay["silhouette"] == game["silhouette"],
+		"clay changes no outline"
+	);
+	ensure!(clay["picture"]["rgbaSha256"] != game["picture"]["rgbaSha256"]);
+	ensure!(clay["picture"]["file"] != game["picture"]["file"]);
+	Ok(())
+}

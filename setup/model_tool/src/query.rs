@@ -4,11 +4,15 @@ use crate::{
 	evaluate::{Part, Revision},
 	failure::{Code, Failure, Result},
 	package::{self, Surface},
+	picture::{self, Subject},
 	store::Store,
 };
 use glam::Vec3;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+	collections::{BTreeMap, BTreeSet},
+	path::PathBuf,
+};
 
 const MM: f64 = 1000.;
 const AXES: [&str; 3] = ["x", "y", "z"];
@@ -30,6 +34,25 @@ pub enum Query {
 		axis: usize,
 		at_mm: f64,
 	},
+	/// A picture of a part from a camera file.
+	Picture(Shot),
+	/// The pixels a part covers from a camera file.
+	Silhouette(Shot),
+	/// How a part's picture differs from the one of an earlier revision.
+	Difference {
+		shot: Shot,
+		from: Option<String>,
+		threshold: u8,
+	},
+	/// Pictures from eyes in a circle about the camera's target.
+	Turntable { shot: Shot, views: usize },
+}
+
+/// What a picture question names beside the revision.
+pub struct Shot {
+	pub part: String,
+	pub camera: PathBuf,
+	pub clay: bool,
 }
 
 pub fn answer(store: &Store, revision: Option<&str>, query: &Query) -> Result<Value> {
@@ -78,6 +101,30 @@ pub fn answer(store: &Store, revision: Option<&str>, query: &Query) -> Result<Va
 				.collect::<Result<_>>()?;
 			Ok(json!({"revision": record.id, "sections": cuts}))
 		}
+		Query::Picture(shot) => picture::picture(&subject(store, &record, shot)),
+		Query::Silhouette(shot) => picture::silhouette(&subject(store, &record, shot)),
+		Query::Difference {
+			shot,
+			from,
+			threshold,
+		} => {
+			let from = earlier(store, &id, from.as_deref())?;
+			let before: Revision = store.record(&from)?;
+			picture::difference(&subject(store, &record, shot), &before, *threshold)
+		}
+		Query::Turntable { shot, views } => {
+			picture::turntable(&subject(store, &record, shot), *views)
+		}
+	}
+}
+
+fn subject<'a>(store: &'a Store, record: &'a Revision, shot: &'a Shot) -> Subject<'a> {
+	Subject {
+		store,
+		record,
+		part: &shot.part,
+		camera: &shot.camera,
+		clay: shot.clay,
 	}
 }
 

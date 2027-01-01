@@ -22,9 +22,9 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-const STONE: &str = include_str!("../recipes/beach_stone/recipe.json");
+pub(crate) const STONE: &str = include_str!("../recipes/beach_stone/recipe.json");
 const STONE_LOCK: &str = include_str!("../recipes/beach_stone/inputs.lock.json");
-const WALL: &str = include_str!("../recipes/house_wall/recipe.json");
+pub(crate) const WALL: &str = include_str!("../recipes/house_wall/recipe.json");
 // Two shapes that the fixtures do not show: a closed lathe with a pole at each end,
 // and an open arc of a rounded solid.
 const SPINDLE: &str = r#"{"version": 1, "steps": [
@@ -2097,6 +2097,7 @@ fn recipe_modules_name_no_asset() {
 	for (module, source) in [
 		("advice", include_str!("advice.rs")),
 		("bench", include_str!("bench.rs")),
+		("camera", include_str!("camera.rs")),
 		("cli", include_str!("cli.rs")),
 		("codec", include_str!("codec.rs")),
 		("describe", include_str!("describe.rs")),
@@ -2104,12 +2105,14 @@ fn recipe_modules_name_no_asset() {
 		("evaluate", include_str!("evaluate.rs")),
 		("failure", include_str!("failure.rs")),
 		("package", include_str!("package.rs")),
+		("picture", include_str!("picture.rs")),
 		("pins", include_str!("pins.rs")),
 		("query", include_str!("query.rs")),
 		("recipe", include_str!("recipe.rs")),
 		("revolve", include_str!("revolve.rs")),
 		("store", include_str!("store.rs")),
 		("strict", include_str!("strict.rs")),
+		("studio", include_str!("studio.rs")),
 	] {
 		let text = source.to_lowercase();
 		let used: BTreeSet<_> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();

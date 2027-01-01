@@ -269,7 +269,8 @@ impl Surface<'_> {
 	}
 }
 
-fn frame(mut text: Vec<u8>, data: Vec<u8>) -> Vec<u8> {
+/// A glTF binary from its JSON text and its one buffer.
+pub fn frame(mut text: Vec<u8>, data: Vec<u8>) -> Vec<u8> {
 	text.resize(text.len().next_multiple_of(4), b' ');
 	let mut bytes = b"glTF".to_vec();
 	bytes.extend(2u32.to_le_bytes());

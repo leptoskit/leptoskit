@@ -1,0 +1,9 @@
+{
+	"version": 1,
+	"name": "outside",
+	"eyeM": [7.5, 1.7, 3],
+	"targetM": [1, 1.375, 0],
+	"fovYDeg": 34,
+	"size": [768, 512],
+	"ground": true
+}

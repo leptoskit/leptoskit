@@ -30,6 +30,7 @@ const ENCODER: &str = "encoder.json";
 const LOCK: &str = "lock";
 const REVISIONS: &str = "revisions";
 const CACHE: &str = "cache";
+const PICTURES: &str = "pictures";
 const TRASH: &str = "trash";
 const STAGE: &str = "stage-";
 const WRITE: &str = "write-";
@@ -450,6 +451,18 @@ impl Writer<'_> {
 		write(&self.entry(kind, key), &entry)
 	}
 
+	/// Writes a picture of a revision beside the store's revisions, never inside one: a
+	/// revision's folder holds only what its recipe published. Drawing needs no lock, and
+	/// only this last step takes its turn, so that a sweep never meets half a picture
+	/// whose writer is alive.
+	pub fn save_picture(&self, revision: &str, name: &str, png: &[u8]) -> Result<PathBuf> {
+		let folder = self.root.join(PICTURES).join(revision);
+		fs::create_dir_all(&folder).map_err(|error| Failure::io("create", &folder, &error))?;
+		let path = folder.join(name);
+		write(&path, png)?;
+		Ok(path)
+	}
+
 	pub fn set_last_run(&self, report: &Value) -> Result<()> {
 		write(&self.root.join(LAST_RUN), report.to_string().as_bytes())
 	}
@@ -476,7 +489,7 @@ impl Writer<'_> {
 
 	/// Removes what interrupted writers left, then the least recently used step results
 	/// above the byte limit and the oldest revisions above the count, never one that
-	/// `head` names.
+	/// `head` names, and the pictures of revisions that are gone.
 	pub fn sweep(&self) -> Result<()> {
 		let trash = self.root.join(TRASH);
 
@@ -533,6 +546,31 @@ impl Writer<'_> {
 
 		for path in old.filter(|path| !pinned.contains(path)).chain(debris) {
 			self.discard(&path)?;
+		}
+
+		// Pictures go with the revision they show, and so does what a picture that was
+		// never finished left behind.
+		let pictures = self.root.join(PICTURES);
+
+		if !pictures.is_dir() {
+			return Ok(());
+		}
+
+		for folder in listed(&pictures)? {
+			let shown = folder
+				.file_name()
+				.is_some_and(|revision| self.root.join(REVISIONS).join(revision).is_dir());
+
+			if !shown {
+				self.discard(&folder)?;
+				continue;
+			}
+
+			for path in listed(&folder)? {
+				if named(&path, WRITE) {
+					self.discard(&path)?;
+				}
+			}
 		}
 
 		Ok(())
