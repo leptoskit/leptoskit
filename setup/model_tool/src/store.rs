@@ -140,6 +140,28 @@ impl Store {
 		}
 	}
 
+	/// Fails unless the folder holds nothing but what `create` leaves there before its
+	/// marker: the lock, the two empty folders and a marker that was being written.
+	fn unmade(&self) -> Result<()> {
+		for path in listed(&self.root)? {
+			let name = path.file_name().map(|name| name.to_string_lossy());
+			let ours = match name.as_deref() {
+				Some(LOCK) => path.is_file(),
+				Some(REVISIONS | CACHE) => path.is_dir() && listed(&path)?.is_empty(),
+				_ => named(&path, WRITE) && path.is_file(),
+			};
+
+			if !ours {
+				return Err(Self::foreign(
+					&self.root,
+					"holds files that no evaluation wrote",
+				));
+			}
+		}
+
+		Ok(())
+	}
+
 	/// Opens the folder for evaluation, creating it when it is new. A folder that holds
 	/// anything else is refused, because evaluation removes what it does not know.
 	pub fn create(root: &Path) -> Result<Self> {
@@ -154,17 +176,33 @@ impl Store {
 
 		fs::create_dir_all(root).map_err(|error| Failure::io("create", root, &error))?;
 
-		if !listed(root)?.is_empty() {
-			return Err(Self::foreign(root, "holds files that no evaluation wrote"));
+		// Nothing is written into a folder that holds anything else. A store that
+		// another writer finished meanwhile is no such folder, so its marker is asked
+		// for once more before the folder is refused.
+		if let Err(foreign) = store.unmade() {
+			return if Self::marked(root)? {
+				Ok(store)
+			} else {
+				Err(foreign)
+			};
 		}
 
-		for folder in [REVISIONS, CACHE] {
-			let path = root.join(folder);
-			fs::create_dir_all(&path).map_err(|error| Failure::io("create", &path, &error))?;
+		// Making a store is a write like any other: two first writers take turns, and
+		// the second finds what the first made. One that died on the way left only
+		// what `unmade` allows, which the next one finishes.
+		let writer = store.lock()?;
+
+		if !Self::marked(root)? {
+			for folder in [REVISIONS, CACHE] {
+				let path = root.join(folder);
+				fs::create_dir_all(&path).map_err(|error| Failure::io("create", &path, &error))?;
+			}
+
+			let marker = json!(Marker { format: FORMAT }).to_string();
+			write(&root.join(MARKER), marker.as_bytes())?;
 		}
 
-		let marker = json!(Marker { format: FORMAT }).to_string();
-		write(&root.join(MARKER), marker.as_bytes())?;
+		drop(writer);
 		Ok(store)
 	}
 

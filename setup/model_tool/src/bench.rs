@@ -81,9 +81,9 @@ fn evaluate(recipe: &Path, store: &Path) -> Result<(Value, Duration)> {
 	Ok((reply, elapsed))
 }
 
-/// Runnable work per core over the last 1, 5 and 15 minutes. A time means little
-/// without it: the same edit takes several times longer on a busy host. None on a
-/// system that does not say.
+/// How many tasks wanted a core, averaged over the last 1, 5 and 15 minutes. A time
+/// means little without it: above the number of cores the host is oversubscribed, and
+/// the same edit takes several times longer. None on a system that does not say.
 pub fn load_average() -> Option<[f64; 3]> {
 	let text = fs::read_to_string("/proc/loadavg").ok()?;
 	let mut numbers = text.split_whitespace().map(str::parse);

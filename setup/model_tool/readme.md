@@ -80,7 +80,7 @@ A pin is an operation's version together with the digests of what it writes for 
 
 **Damage.** Every cache entry starts with the SHA-256 of its payload, and a read checks it. A record lists the SHA-256 of every published file. Before a run answers `unchanged`, and before `section` reads a model, the files are compared with the record. Damage fails with `invalid-store` and names the folder or entry to remove. It is never built into a revision.
 
-**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files and revisions without a record. Removal renames into `trash/` before it deletes, so a run killed halfway leaves nothing that reads as a revision.
+**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files and revisions without a record. Removal renames into `trash/` before it deletes, so a run killed halfway leaves nothing that reads as a revision.
 
 Two agents that edit the same revision should pass `--parent`. The first to run publishes. The second fails with `parent-moved`, is told the current revision, and publishes nothing over it.
 

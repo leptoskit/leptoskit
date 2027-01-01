@@ -1767,7 +1767,21 @@ fn a_folder_that_is_no_store_is_refused() -> Result<()> {
 	assert_eq!(failure.detail().code, Code::InvalidStore);
 	assert_eq!(names(&bench.store())?, ["notes.txt".to_owned()].into());
 
+	// A folder of that name is no store either while it holds something.
 	fs::remove_file(bench.store().join("notes.txt"))?;
+	fs::create_dir_all(bench.store().join("cache"))?;
+	fs::write(bench.store().join("cache").join("notes.txt"), "mine")?;
+	let failure = bench
+		.run(&untextured(WALL))
+		.expect_err("a folder with a cache of its own");
+	assert_eq!(failure.detail().code, Code::InvalidStore);
+	assert_eq!(names(&bench.store())?, ["cache".to_owned()].into());
+	assert_eq!(
+		names(&bench.store().join("cache"))?,
+		["notes.txt".to_owned()].into()
+	);
+
+	fs::remove_dir_all(bench.store().join("cache"))?;
 	bench.run(&untextured(WALL))?;
 	fs::write(bench.store().join("store.json"), r#"{"format": 1}"#)?;
 	let failure = bench.ask(&Query::Summary).expect_err("another format");
@@ -1776,6 +1790,76 @@ fn a_folder_that_is_no_store_is_refused() -> Result<()> {
 		failure.detail().message.contains("another version"),
 		"{failure}"
 	);
+	Ok(())
+}
+
+// The first run makes the store, and can die at any instruction of that too. What it
+// left is finished by the next run, whichever step it had reached.
+#[test]
+fn a_store_left_half_made_is_finished() -> Result<()> {
+	let steps: [&[&str]; 4] = [
+		&[],
+		&["lock"],
+		&["lock", "revisions"],
+		&["lock", "revisions", "cache", "write-dead"],
+	];
+
+	for reached in steps {
+		let bench = Bench::new()?;
+		fs::create_dir_all(bench.store())?;
+
+		for name in reached {
+			let path = bench.store().join(name);
+
+			if matches!(*name, "revisions" | "cache") {
+				fs::create_dir(path)?;
+			} else {
+				fs::write(path, b"")?;
+			}
+		}
+
+		let reply = bench.run(&untextured(WALL)).map_err(|failure| {
+			anyhow::anyhow!("a store that had reached {reached:?} is refused: {failure}")
+		})?;
+		assert_eq!(bench.ask(&Query::Summary)?["revision"], reply["revision"]);
+	}
+
+	Ok(())
+}
+
+// Writers that all find no store make one between them: each either makes it or
+// finds it made, and none takes the makings of another for a stranger's files.
+#[test]
+fn first_writers_of_one_store_make_it_once() -> Result<()> {
+	const WRITERS: usize = 8;
+
+	for _ in 0..200 {
+		let root = tempfile::tempdir()?;
+		let folder = root.path().join("store");
+		let start = std::sync::Barrier::new(WRITERS);
+		let failures: Vec<String> = std::thread::scope(|scope| {
+			let writers: Vec<_> = (0..WRITERS)
+				.map(|_| {
+					scope.spawn(|| {
+						start.wait();
+						Store::create(&folder).err()
+					})
+				})
+				.collect();
+			let joined = writers
+				.into_iter()
+				.filter_map(|writer| writer.join().expect("a writer"));
+			joined.map(|failure| failure.to_string()).collect()
+		});
+		assert_eq!(failures, Vec::<String>::new());
+		assert_eq!(
+			names(&folder)?,
+			["cache", "lock", "revisions", "store.json"]
+				.map(str::to_owned)
+				.into()
+		);
+	}
+
 	Ok(())
 }
 
@@ -1927,35 +2011,55 @@ fn a_mistyped_command_is_answered() {
 	assert!(cli::reply(&words(&["stone", "out"]), &[], &FIXED).is_none());
 }
 
-// The offset that lifts a ray off its surface is a share of the object, so the same
-// shape is lit the same at the size of a seed and at the size of a boulder.
+// A spindle with a groove round its middle, as radius and height of each row. The
+// groove hides part of the sky from the points in it, and how much depends on how far
+// above the surface each ray starts.
+const GROOVED: [[f64; 2]; 7] = [
+	[0., 0.],
+	[0.3, 0.1],
+	[0.3, 0.4],
+	[0.1, 0.5],
+	[0.3, 0.6],
+	[0.3, 0.9],
+	[0., 1.],
+];
+
+// A power of two scales every number of a surface exactly, so a ray that starts at the
+// same share of the size hits and misses the same triangles: the samples are equal, not
+// close. A start at a fixed distance is deep in the groove of a large spindle and far
+// out of a small one.
 #[test]
 fn visibility_does_not_depend_on_size() -> Result<()> {
-	let mean = |scale: f64| -> Result<f32> {
-		let mut recipe = untextured(STONE);
-		let profile = &mut recipe["steps"][0]["profile"];
-		profile["twistM"] = json!(0.0018 * scale);
-		profile["halfSizeM"] = json!([0.04 * scale, 0.015 * scale, 0.03 * scale]);
-		recipe["outputs"][0]["checks"] = json!({});
-		recipe["outputs"][1]["checks"] = json!({});
+	let samples = |scale: f64| -> Result<Vec<f32>> {
+		let rows: Vec<_> = GROOVED
+			.iter()
+			.enumerate()
+			.map(|(row, [radius, height])| {
+				json!({
+					"radiusM": radius * scale,
+					"heightM": height * scale,
+					"v": row as f64 / (GROOVED.len() - 1) as f64,
+				})
+			})
+			.collect();
+		let mut recipe = parsed(SPINDLE);
+		recipe["steps"][0]["profile"]["levels"] = json!([{"segments": 12, "rows": rows}]);
 		let recipe = Recipe::parse(&recipe.to_string())?;
-		let mesh = recipe.resolve()?[1]
+		let mesh = recipe.resolve()?[0]
 			.shape
-			.build(1)
+			.build(0)
 			.ok()
 			.context("a surface")?;
-		let samples = kernel::visibility(&mesh);
-		Ok(samples.iter().sum::<f32>() / samples.len() as f32)
+		Ok(kernel::visibility(&mesh))
 	};
-	let (seed, stone, boulder) = (mean(0.0125)?, mean(1.)?, mean(12.5)?);
+	let (seed, spindle, tower) = (samples(1. / 1024.)?, samples(1.)?, samples(16.)?);
+	let hidden = spindle.iter().filter(|&&sample| sample < 0.75).count();
 	assert!(
-		(seed - stone).abs() < 0.005,
-		"{seed} at 1 mm, {stone} at 80 mm"
+		hidden >= 12,
+		"the groove hides the sky from {hidden} points"
 	);
-	assert!(
-		(boulder - stone).abs() < 0.005,
-		"{boulder} at 1 m, {stone} at 80 mm"
-	);
+	assert_eq!(seed, spindle, "1 mm tall and 1 m tall");
+	assert_eq!(tower, spindle, "16 m tall and 1 m tall");
 	Ok(())
 }
 
