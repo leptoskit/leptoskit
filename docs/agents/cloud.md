@@ -360,6 +360,10 @@ Eight batches can expand to 128 MiB at 16 MiB each. Two function-name files can 
 
 A full group immediately returns HTTP 429 with `Retry-After: 1` and the usual RPC refusal or JSON error. The body has 30 seconds from its first read, including time between chunks. A timeout returns HTTP 408. The slot stays in use until the handler finishes or the request is cancelled. The deadline ends with the body read, so it cannot interrupt a commit. These limits exclude WebSockets, SSE, live frames, background database work, and stored data. Each process has its own limits.
 
+Managed Live sessions have a separate limit of 4 per collector and 32 per process across WebSockets and server-sent events combined. These starting limits assume a few dashboard viewers per collector. They bound concurrent sessions, with no guarantee about process RSS. Each replica has its own budget.
+
+After checking the origin and before looking up identity or policy, a connection takes one slot from each limit or immediately gets HTTP 429 with `Retry-After: 1`. The slots stay with the transport through the upgrade or streaming response and any identity changes. They return when admission fails or the session ends, including disconnects and drains. Frame POSTs to existing event streams need no new slot. These limits leave frame body reads, per-frame policy, background work, storage quotas and self-hosted services unchanged.
+
 Managed collectors in one host process also share two independent event budgets.
 
 - Queued and in-flight writes share 64 MiB. Each collector gets at most 4 MiB or its smaller configured queue limit. The writer charges the accepted rows and contexts using `Accepted::bytes()` until it finishes, even if the caller disconnects. When either limit is full, clients receive the usual retry response.

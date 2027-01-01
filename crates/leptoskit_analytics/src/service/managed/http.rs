@@ -1,4 +1,4 @@
-//! Admission for finite managed requests. Only the process semaphores are
+//! Admission for managed requests and Live sessions. Only process semaphores are
 //! shared between collectors. Router clones share both sets of permits.
 
 use std::sync::Arc;
@@ -29,6 +29,9 @@ const PER_PROCESS: usize = 8;
 // A names file can expand to 64 MiB, four times the largest ordinary batch.
 const NAMES_PER_COLLECTOR: usize = 1;
 const NAMES_PER_PROCESS: usize = 2;
+// Starting limits for dashboard viewers across both Live transports.
+const LIVE_PER_COLLECTOR: usize = 4;
+const LIVE_PER_PROCESS: usize = 32;
 const RETRY_AFTER: u64 = 1;
 const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -36,6 +39,7 @@ pub(in crate::service) struct HttpCapacity {
 	ordinary: Arc<Semaphore>,
 	reports: Arc<Semaphore>,
 	names: Arc<Semaphore>,
+	pub(super) live: Arc<Semaphore>,
 	pub(super) body_timeout: Duration,
 }
 
@@ -45,8 +49,14 @@ impl HttpCapacity {
 			ordinary: Arc::new(Semaphore::new(PER_PROCESS)),
 			reports: Arc::new(Semaphore::new(PER_PROCESS)),
 			names: Arc::new(Semaphore::new(NAMES_PER_PROCESS)),
+			live: Arc::new(Semaphore::new(LIVE_PER_PROCESS)),
 			body_timeout: BODY_TIMEOUT,
 		}
+	}
+
+	pub(in crate::service) fn limit_live(&self, live: rpc::server::Live) -> rpc::server::Live {
+		live.connection_limit(Arc::new(Semaphore::new(LIVE_PER_COLLECTOR)))
+			.connection_limit(Arc::clone(&self.live))
 	}
 
 	pub(in crate::service) fn routes(

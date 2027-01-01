@@ -315,3 +315,129 @@ async fn body_deadline_does_not_cancel_a_write_or_release_its_slot() {
 	assert_eq!(request.await.unwrap().status(), StatusCode::OK);
 	drop(hold(&router, CAPTURE));
 }
+
+async fn events(router: &Router) -> Response {
+	let path = format!("{}/live/events", rpc::service_prefix(crate::SERVICE));
+	let request = Request::get(path).body(Body::empty()).unwrap();
+	router.clone().oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn managed_live_sessions_share_capacity_with_the_returned_live_router() {
+	let process = HttpCapacity::new();
+	let (mut source, _settings) = project().await;
+	let reads = Arc::new(AtomicUsize::new(0));
+	let calls = Arc::clone(&reads);
+	let read = source.read;
+	source.read = Arc::new(move || {
+		calls.fetch_add(1, Relaxed);
+		read()
+	});
+
+	let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+	let (router, live) = serve::build(
+		db,
+		None,
+		IngestConfig::default(),
+		callers(),
+		Some((source, &process)),
+	);
+	let mut sessions = Vec::new();
+
+	for _ in 0..4 {
+		let response = events(&router).await;
+		assert_eq!(response.status(), StatusCode::OK);
+		sessions.push(response);
+	}
+
+	let before = reads.load(Relaxed);
+
+	let request = Request::get("/live/events").body(Body::empty()).unwrap();
+	let response = live
+		.router()
+		.oneshot(request)
+		.now_or_never()
+		.expect("no waiting for capacity")
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+	assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+	assert_eq!(reads.load(Relaxed), before);
+	assert_eq!(live.stats().connections, 4);
+	drop(hold(&router, BATCH));
+}
+
+#[tokio::test]
+async fn collectors_share_live_slots_and_recover_after_process_denial() {
+	let mut process = HttpCapacity::new();
+	assert_eq!(process.live.available_permits(), 32);
+	process.live = Arc::new(Semaphore::new(1));
+	let first = collector(&process, project().await.0).await;
+	let (source, settings) = project().await;
+	settings.send_modify(|p| p.project = Uuid::from_u128(3));
+	let other = collector(&process, source).await;
+	let session = events(&first).await;
+
+	assert_eq!(session.status(), StatusCode::OK);
+
+	// Each failed process admission must give back the collector's slot.
+	for _ in 0..4 {
+		let response = events(&other).now_or_never().unwrap();
+		assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+		assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+	}
+
+	drop(session);
+	drop(
+		timeout(TEST_TIMEOUT, process.live.acquire())
+			.await
+			.unwrap()
+			.unwrap(),
+	);
+	assert_eq!(events(&other).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn cancelling_or_refusing_identification_returns_live_slots() {
+	let mut process = HttpCapacity::new();
+	process.live = Arc::new(Semaphore::new(1));
+	let (mut source, _settings) = project().await;
+	let (refuse, waiting) = tokio::sync::watch::channel(false);
+	source.read = Arc::new(move || {
+		let mut waiting = waiting.clone();
+		Box::pin(async move {
+			waiting.wait_for(|ready| *ready).await.unwrap();
+			Err(rpc::Error::unauthorized("signed out"))
+		})
+	});
+	let router = collector(&process, source).await;
+	let mut pending = events(&router).boxed();
+	assert!(pending.as_mut().now_or_never().is_none());
+
+	assert_eq!(process.live.available_permits(), 0);
+	assert_eq!(
+		events(&router).now_or_never().unwrap().status(),
+		StatusCode::TOO_MANY_REQUESTS
+	);
+	drop(pending);
+	assert_eq!(process.live.available_permits(), 1);
+
+	refuse.send_replace(true);
+
+	for _ in 0..4 {
+		assert_eq!(events(&router).await.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(process.live.available_permits(), 1);
+	}
+}
+
+#[tokio::test]
+async fn self_hosted_live_sessions_have_no_managed_limit() {
+	let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+	let (router, _) = serve::routes_with(db, None, IngestConfig::default(), callers());
+	let mut sessions = Vec::new();
+
+	for _ in 0..5 {
+		let response = events(&router).await;
+		assert_eq!(response.status(), StatusCode::OK);
+		sessions.push(response);
+	}
+}
