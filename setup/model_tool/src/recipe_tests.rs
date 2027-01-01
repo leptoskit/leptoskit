@@ -1548,8 +1548,9 @@ fn store_drops_what_was_used_longest_ago() -> Result<()> {
 	store.cache_bytes = 350;
 	let writer = store.lock()?;
 	let day = Duration::from_hours(24);
+	let [oldest, middle, newest] = ["oldest", "middle", "newest"].map(|key| sha256(key.as_bytes()));
 
-	for (age, key) in [(3, "oldest"), (2, "middle"), (1, "newest")] {
+	for (age, key) in [(3, &oldest), (2, &middle), (1, &newest)] {
 		writer.cache("mesh", key, &[0; 100])?;
 		let path = root.path().join("cache").join(format!("mesh-{key}"));
 		let used = SystemTime::now() - day * age;
@@ -1560,11 +1561,11 @@ fn store_drops_what_was_used_longest_ago() -> Result<()> {
 	}
 
 	// Reading is use, so the oldest entry becomes the newest.
-	assert!(writer.cached("mesh", "oldest")?.is_some());
+	assert!(writer.cached("mesh", &oldest)?.is_some());
 	writer.sweep()?;
-	assert!(writer.cached("mesh", "middle")?.is_none());
-	assert_eq!(writer.cached("mesh", "oldest")?, Some(vec![0; 100]));
-	assert!(writer.cached("mesh", "newest")?.is_some());
+	assert!(writer.cached("mesh", &middle)?.is_none());
+	assert_eq!(writer.cached("mesh", &oldest)?, Some(vec![0; 100]));
+	assert!(writer.cached("mesh", &newest)?.is_some());
 	Ok(())
 }
 
@@ -1585,7 +1586,7 @@ fn old_revisions_go_and_the_two_that_head_names_stay() -> Result<()> {
 			.set_modified(used)?;
 		Ok(())
 	};
-	let count = REVISIONS_KEPT + 4;
+	let count = REVISIONS_KEPT + 5;
 
 	for n in 0..count {
 		writer.publish(writer.stage()?, &name(n), &json!({"n": n}))?;
@@ -1599,15 +1600,20 @@ fn old_revisions_go_and_the_two_that_head_names_stay() -> Result<()> {
 		age(n, 100 - n as u32)?;
 	}
 
+	// Somebody keeps notes beside the models of an old one.
+	let notes = store.folder(&name(4)).join("write-up.md");
+	fs::write(&notes, "mine")?;
+
 	writer.sweep()?;
 	let known = store.known()?;
+	assert_eq!(fs::read(notes)?, b"mine");
 	assert!(known.contains(&name(1)), "the current revision");
 	assert!(known.contains(&name(0)), "the one it replaced");
 	assert!(
 		!known.contains(&name(2)) && !known.contains(&name(3)),
 		"{known:?}"
 	);
-	assert_eq!(known.len(), REVISIONS_KEPT + 2);
+	assert_eq!(known.len(), REVISIONS_KEPT + 3);
 	Ok(())
 }
 
@@ -1710,11 +1716,16 @@ fn what_an_interrupted_run_left_is_cleared() -> Result<()> {
 	let half = bench.revision(&first)?;
 	fs::remove_file(half.join("revision.json"))?;
 	// Killed between staging and publishing, while writing a file, and while deleting.
-	fs::create_dir_all(store.join("stage-dead"))?;
-	fs::write(store.join("stage-dead").join("half.glb"), b"half")?;
-	fs::write(store.join("write-dead"), b"half")?;
-	fs::write(store.join("cache").join("write-dead"), b"half")?;
-	fs::create_dir_all(store.join("trash").join("dead").join("gone"))?;
+	let staged = Store::open(&store)?.lock()?.stage()?.keep();
+	fs::write(staged.join("half.glb"), b"half")?;
+	let name = staged.file_name().and_then(|name| name.to_str());
+	let died = name
+		.and_then(|name| name.strip_prefix("stage-"))
+		.context("a staged folder")?;
+	fs::write(store.join(format!("write-{died}")), b"half")?;
+	let gone = store.join(format!("gone-{died}")).join("gone");
+	fs::create_dir_all(&gone)?;
+	fs::write(gone.join("half.glb"), b"half")?;
 
 	let summary = bench.ask(&Query::Summary)?;
 	assert_eq!(summary["revision"], second["revision"]);
@@ -1736,15 +1747,10 @@ fn what_an_interrupted_run_left_is_cleared() -> Result<()> {
 			"last-run.json",
 			"lock",
 			"revisions",
-			"store.json",
-			"trash"
+			"store.json"
 		]
 		.map(str::to_owned)
 		.into()
-	);
-	assert!(
-		names(&store.join("trash"))?.is_empty(),
-		"what was removed is gone"
 	);
 	let cached = names(&store.join("cache"))?;
 	assert!(
@@ -1754,8 +1760,8 @@ fn what_an_interrupted_run_left_is_cleared() -> Result<()> {
 	Ok(())
 }
 
-// A folder is a store because an evaluation made it one. Evaluating into any other
-// folder would remove what it does not know there.
+// A folder is a store because an evaluation made it one. Any other folder with
+// something in it is left as it is.
 #[test]
 fn a_folder_that_is_no_store_is_refused() -> Result<()> {
 	let bench = Bench::new()?;
@@ -1793,15 +1799,148 @@ fn a_folder_that_is_no_store_is_refused() -> Result<()> {
 	Ok(())
 }
 
+// The same words an agent types: run RECIPE --out FOLDER.
+fn run_out(recipe: &Path, folder: &Path) -> std::result::Result<Value, Failure> {
+	let args = ["run".as_ref(), recipe, "--out".as_ref(), folder]
+		.map(|word: &Path| word.to_str().expect("a UTF-8 path").to_owned());
+	cli::reply(&args, &[], &FIXED).expect("`run` is a recipe command")
+}
+
+// Writes each file, with its folders, and returns what `files` must find again.
+fn theirs(store: &Path, paths: &[&str]) -> Result<BTreeMap<PathBuf, String>> {
+	let mut written = BTreeMap::new();
+
+	for path in paths {
+		let path = store.join(path);
+		let text = format!("{} is not the tool's", path.display());
+		fs::create_dir_all(path.parent().context("a folder")?)?;
+		fs::write(&path, &text)?;
+		written.insert(path, sha256(text.as_bytes()));
+	}
+
+	Ok(written)
+}
+
+// A run removes only what a run wrote. Each of these names looks like one that the tool
+// gives, or stands where the tool removes things, and none is the tool's.
+#[test]
+fn a_run_keeps_what_others_put_in_a_store() -> Result<()> {
+	let bench = Bench::new()?;
+	let mut recipe = untextured(WALL);
+	let store = bench.store();
+	run_out(&bench.recipe(&recipe)?, &store)?;
+	let theirs = theirs(
+		&store,
+		&[
+			"write-up.md",
+			// As long as the random end of a temporary name.
+			"write-report",
+			"stage-plans/write-up.md",
+			"stage-plans/deep/notes.md",
+			"stage-notes.md",
+			"gone-fishing.md",
+			"trash/keep.md",
+			"cache/write-up.md",
+			"cache/notes.md",
+			"cache/mesh-notes.md",
+			"revisions/notes.md",
+			"revisions/drafts/plan.md",
+			"revisions/0123456789abcdef/write-up.md",
+			"revisions/fedcba9876543210",
+		],
+	)?;
+	let lost = |when: &str| -> Result<()> {
+		let found = files(&store)?;
+		let lost: Vec<_> = theirs
+			.iter()
+			.filter(|(path, digest)| found.get(*path) != Some(digest))
+			.map(|(path, _)| path.strip_prefix(&store).unwrap_or(path))
+			.collect();
+		ensure!(lost.is_empty(), "{when} took or changed {lost:?}");
+		Ok(())
+	};
+
+	recipe["steps"][1]["roughness"] = json!(0.5);
+	let edited = run_out(&bench.recipe(&recipe)?, &store)?;
+	lost("an edit")?;
+	assert_eq!(run_out(&bench.recipe(&recipe)?, &store)?["unchanged"], true);
+	lost("the same recipe again")?;
+	recipe["steps"][1]["roughness"] = json!(7);
+	run_out(&bench.recipe(&recipe)?, &store).expect_err("a roughness of 7");
+	lost("a failed edit")?;
+
+	// Making room drops the tool's own results and nobody else's files.
+	let mut full = Store::open(&store)?;
+	full.cache_bytes = 0;
+	full.lock()?.sweep()?;
+	lost("an overfull cache")?;
+	assert_eq!(
+		names(&store.join("cache"))?,
+		["mesh-notes.md", "notes.md", "write-up.md"]
+			.map(str::to_owned)
+			.into()
+	);
+	assert_eq!(
+		full.known()?.len(),
+		2,
+		"a folder of another name is no revision"
+	);
+	assert_eq!(full.resolve(None)?, edited["revision"]);
+	Ok(())
+}
+
+// A folder that holds anyone's file is refused before anything is written there, also
+// when its name could be one of the tool's.
+#[test]
+fn a_run_makes_no_store_around_the_files_of_others() -> Result<()> {
+	let folders: [&[&str]; 9] = [
+		&["write-up.md"],
+		&["write-report"],
+		&["stage-plans/write-up.md"],
+		&["stage-notes.md"],
+		&["trash/keep.md"],
+		&["cache/write-up.md"],
+		&["lock"],
+		&["lock", "write-up.md"],
+		&["lock", "stage-plans/write-up.md"],
+	];
+
+	for paths in folders {
+		let bench = Bench::new()?;
+		let store = bench.store();
+		let theirs = theirs(&store, paths)?;
+		let reply = run_out(&bench.recipe(&untextured(WALL))?, &store);
+		assert_eq!(files(&store)?, theirs, "a run into a folder of {paths:?}");
+		let failure = reply.expect_err("a folder with other files");
+		assert_eq!(failure.detail().code, Code::InvalidStore, "{paths:?}");
+
+		// An empty lock says nothing about the file beside it.
+		if paths.len() > 1 {
+			fs::write(store.join("lock"), "")?;
+			run_out(&bench.recipe(&untextured(WALL))?, &store)
+				.expect_err("a folder with other files");
+			assert_eq!(names(&store)?.len(), 2, "{paths:?}");
+			assert_eq!(fs::read(store.join("lock"))?, b"", "{paths:?}");
+		}
+	}
+
+	Ok(())
+}
+
 // The first run makes the store, and can die at any instruction of that too. What it
 // left is finished by the next run, whichever step it had reached.
 #[test]
 fn a_store_left_half_made_is_finished() -> Result<()> {
-	let steps: [&[&str]; 4] = [
+	const MARK: &str = "00112233445566778899aabbccddeeff";
+	let marker = format!("write-{MARK}-dead");
+	let steps: [&[&str]; 6] = [
 		&[],
+		// Before the mark was in the lock, and after.
 		&["lock"],
-		&["lock", "revisions"],
-		&["lock", "revisions", "cache", "write-dead"],
+		&["lock", MARK],
+		&["lock", MARK, "revisions"],
+		&["lock", MARK, "revisions", "cache"],
+		&["lock", MARK, "revisions", "cache", &marker],
 	];
 
 	for reached in steps {
@@ -1811,17 +1950,19 @@ fn a_store_left_half_made_is_finished() -> Result<()> {
 		for name in reached {
 			let path = bench.store().join(name);
 
-			if matches!(*name, "revisions" | "cache") {
-				fs::create_dir(path)?;
-			} else {
-				fs::write(path, b"")?;
+			match *name {
+				"revisions" | "cache" => fs::create_dir(path)?,
+				MARK => fs::write(bench.store().join("lock"), MARK)?,
+				_ => fs::write(path, b"")?,
 			}
 		}
 
-		let reply = bench.run(&untextured(WALL)).map_err(|failure| {
+		let recipe = bench.recipe(&untextured(WALL))?;
+		let reply = run_out(&recipe, &bench.store()).map_err(|failure| {
 			anyhow::anyhow!("a store that had reached {reached:?} is refused: {failure}")
 		})?;
 		assert_eq!(bench.ask(&Query::Summary)?["revision"], reply["revision"]);
+		assert!(!bench.store().join(&marker).exists(), "{reached:?}");
 	}
 
 	Ok(())

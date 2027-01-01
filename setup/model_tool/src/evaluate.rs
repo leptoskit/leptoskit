@@ -13,7 +13,7 @@ use crate::{
 		Bound, Encoding, Op, Profile, Recipe, Resolved, Revolve, Source, Texture, VERSION, thinner,
 	},
 	revolve::{Flaw, Grid},
-	store::{Store, Writer},
+	store::{REVISION_CHARS, Store, Writer},
 	strict::{self, Fault},
 	texture::Map,
 };
@@ -28,7 +28,6 @@ use std::{
 /// Part of every key, with the pin of the operation that the key names.
 const SCHEMA: &str = concat!("leptoskit-model/1/", env!("CARGO_PKG_VERSION"));
 const TOOL: &str = env!("CARGO_PKG_NAME");
-const REVISION_CHARS: usize = 16;
 const RAMP: [usize; 2] = [kernel::RAMP_WIDTH; 2];
 const MAX_TEXTURE: usize = 4096;
 /// A recipe or lock file larger than this is not one that an agent wrote.

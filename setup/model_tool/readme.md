@@ -57,18 +57,17 @@ Every point of a mesh casts 32 visibility rays, so work grows with the square of
 
 ### The store
 
-`FOLDER` is a store. Nothing in it is precious: every file can be rebuilt from the recipe and its inputs. An evaluation makes an empty or missing folder a store, and refuses a folder that holds anything else.
+`FOLDER` is a store. Every file that a run writes there can be rebuilt from the recipe and its inputs. An evaluation makes an empty or missing folder a store, and refuses a folder that holds anything else. **A run removes only what a run wrote.** Files that you add to a store later stay, whatever they are called.
 
 | Path                  | Holds                                                               |
 | --------------------- | ------------------------------------------------------------------- |
 | `store.json`          | The mark that makes the folder a store, with its format             |
-| `lock`                | The file that a run holds from its start to its end                 |
+| `lock`                | The file that a run holds from start to end, with the store's mark  |
 | `head.json`           | The current revision and the one before it                          |
 | `revisions/REVISION/` | The published files of one revision and `revision.json`, its record |
 | `cache/`              | Step results, each behind the digest of its own bytes               |
 | `last-run.json`       | The reply of the last run, also when it failed                      |
 | `encoder.json`        | The encoder's digest, with the size and times of the file it is of  |
-| `trash/`              | What a run is removing. The next run empties it                     |
 
 **Names.** A step result is named by a hash of what it is built from and of what builds it. What it is built from is the step with its defaults written out and the digests of its inputs. What builds it is the pin of its operation and, for a texture, the digest of the encoder program. A revision is named by a hash of the recipe, its inputs, every step result and the pin of the file writer. The same recipe on the same tool and encoder is always the same revision.
 
@@ -80,11 +79,13 @@ A pin is an operation's version together with the digests of what it writes for 
 
 **Damage.** Every cache entry starts with the SHA-256 of its payload, and a read checks it. A record lists the SHA-256 of every published file. Before a run answers `unchanged`, and before `section` reads a model, the files are compared with the record. Damage fails with `invalid-store` and names the folder or entry to remove. It is never built into a revision.
 
-**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files and revisions without a record. Removal renames into `trash/` before it deletes, so a run killed halfway leaves nothing that reads as a revision.
+**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files, half-removed results and revisions without a record. Removal renames before it deletes, so a run killed halfway leaves nothing that reads as a revision.
+
+**Leftovers.** The first run puts the store's mark into `lock`: 32 random digits. The name of everything temporary carries the mark, as in `stage-MARK-…`, `write-MARK-…` and `gone-MARK-…`. Only a name with this store's own mark is a leftover, so `write-up.md` and `stage-plans/` are safe beside them. A `lock` that holds anything else is refused and left as it is.
 
 Two agents that edit the same revision should pass `--parent`. The first to run publishes. The second fails with `parent-moved`, is told the current revision, and publishes nothing over it.
 
-Each run makes room before it builds. It drops the least recently used cache entries above 256 MiB and every revision but the 16 newest, the current one and the previous one. What it then builds comes on top.
+Each run makes room before it builds. It drops the least recently used cache entries above 256 MiB and every revision but the 16 newest, the current one and the previous one. An old revision stays too while its folder holds a file that no run wrote. What it then builds comes on top.
 
 ### Questions
 
