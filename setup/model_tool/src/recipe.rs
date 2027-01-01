@@ -1,9 +1,13 @@
 //! The versioned recipe: an ordered list of named steps and the files they publish.
 //! Lengths are metres, angles degrees, +Y up. Unknown fields and operations are refused.
-use crate::failure::{Code, Failure, Result};
+use crate::{
+	failure::{Code, Failure, Result},
+	revolve::Grid,
+	strict::{self, Fault, join},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub const VERSION: u32 = 1;
 pub const MAX_STEPS: usize = 64;
@@ -12,10 +16,16 @@ pub const MAX_SEGMENTS: usize = 1024;
 pub const MAX_ROWS: usize = 1024;
 /// Three corners a triangle, so no split at a seam can overflow 16-bit indices.
 pub const MAX_TRIANGLES: usize = u16::MAX as usize / 3;
+/// Named parts in one file. The field is a list so that a file of several parts is a
+/// longer list and not another recipe version.
+pub const MAX_NODES: usize = 1;
 pub const EXPONENT: [f64; 2] = [0.05, 8.];
 pub const MAX_METRES: f64 = 1000.;
 pub const MAX_LOBES: usize = 16;
 pub const MAX_WAVES: u32 = 64;
+pub const OPERATIONS: [&str; 3] = ["revolve", "texture", "material"];
+pub const CURVES: [&str; 2] = ["superellipse", "rows"];
+pub const SOURCES: [&str; 2] = ["input", "visibilityRamp"];
 const MAX_NAME: usize = 64;
 const FIELDS: [&str; 4] = ["version", "inputs", "steps", "outputs"];
 const DESCRIBE: &str = "run `describe` for the operations and `describe OPERATION` for its fields";
@@ -34,7 +44,9 @@ pub struct Step {
 	pub op: Op,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+// Written with its tag. Read by hand in `Step::read`, because a reader that finds the
+// tag for itself can no longer say which field it refused.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Op {
 	Revolve(Revolve),
@@ -43,14 +55,27 @@ pub enum Op {
 }
 
 /// Rings of points around the up axis, joined row to row into a welded surface.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+///
+/// Columns run with the angle, from +X towards -Z, and rows in the order given. The
+/// front of the surface is on the right of that walk with the axis on the left: rows
+/// listed bottom to top face away from the axis, rows listed top to bottom face it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Revolve {
 	pub profile: Profile,
 	/// Leave out for a closed ring. An arc leaves both ends open.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[serde(skip_serializing_if = "Option::is_none")]
 	pub arc_deg: Option<Arc>,
 	pub uv: UvRect,
+}
+
+/// The fields of a revolve beside its profile.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Frame {
+	#[serde(default)]
+	arc_deg: Option<Arc>,
+	uv: UvRect,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
@@ -69,13 +94,12 @@ pub struct UvRect {
 	pub size: [f64; 2],
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "curve", rename_all = "camelCase")]
 pub enum Profile {
 	Superellipse(Superellipse),
 	Rows(Rows),
 }
-
 /// A rounded solid between two poles. An exponent of 1 is an ellipse; below 1 is squarer.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -132,7 +156,8 @@ pub struct EvenLevel {
 	pub sections: usize,
 }
 
-/// Rings given one by one, first row to last. A radius of zero is a pole.
+/// Rings given one by one, first row to last. A radius of zero is a pole. The order
+/// decides the front: list rows bottom to top for a surface seen from outside.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Rows {
@@ -155,12 +180,20 @@ pub struct Row {
 	pub v: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Texture {
 	pub file: String,
 	pub encoding: Encoding,
 	pub source: Source,
+}
+
+/// The fields of a texture beside its source.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Stored {
+	file: String,
+	encoding: Encoding,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -174,14 +207,24 @@ pub enum Encoding {
 	Data,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Source {
 	/// Pixels from the lock file.
 	Input { name: String },
 	/// The ramp that the second UV set of every mesh indexes by open sky.
 	VisibilityRamp {},
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Locked {
+	name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Nothing {}
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -203,15 +246,22 @@ pub struct Material {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Output {
 	pub file: String,
+	/// The named parts of the file. Exactly one in this version.
+	pub nodes: Vec<Node>,
+	#[serde(default)]
+	pub checks: Checks,
+}
+
+/// One named part of a file: a surface at one level with its material.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Node {
+	pub name: String,
 	/// The step that makes the surface.
 	pub mesh: String,
 	#[serde(default)]
 	pub level: usize,
-	/// The name of the single node in the file.
-	pub node: String,
 	pub material: String,
-	#[serde(default)]
-	pub checks: Checks,
 }
 
 /// Gates on the reloaded file. A failed check publishes nothing.
@@ -231,6 +281,44 @@ pub struct SizeCheck {
 	pub tolerance: f64,
 }
 
+/// A texture step as a material names it.
+#[derive(Clone, Copy, Debug)]
+pub struct Bound<'a> {
+	pub id: &'a str,
+	pub texture: &'a Texture,
+}
+
+/// The textures of one material, found among the steps before it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Maps<'a> {
+	pub colour: Option<Bound<'a>>,
+	pub normal: Option<Bound<'a>>,
+	pub visibility: Option<Bound<'a>>,
+}
+
+impl<'a> Maps<'a> {
+	pub fn all(&self) -> impl Iterator<Item = Bound<'a>> {
+		[self.colour, self.normal, self.visibility]
+			.into_iter()
+			.flatten()
+	}
+}
+
+/// One node of one output with everything it names, found once so that nothing
+/// looks a step up by its name again.
+#[derive(Clone, Copy, Debug)]
+pub struct Resolved<'a> {
+	/// Where the output sits in `outputs`.
+	pub index: usize,
+	pub output: &'a Output,
+	pub node: &'a Node,
+	/// Where the step that makes the surface sits in `steps`.
+	pub step: usize,
+	pub shape: &'a Revolve,
+	pub material: &'a Material,
+	pub maps: Maps<'a>,
+}
+
 fn one() -> f64 {
 	1.
 }
@@ -246,16 +334,87 @@ impl Revolve {
 			Profile::Rows(shape) => shape.levels.len(),
 		}
 	}
+
+	fn read(mut fields: Map<String, Value>) -> std::result::Result<Self, Fault> {
+		let (curve, rest) = tagged(&mut fields, "profile", "curve", &CURVES)?;
+		let profile = match curve.as_str() {
+			"superellipse" => strict::read(rest).map(Profile::Superellipse),
+			_ => strict::read(rest).map(Profile::Rows),
+		}
+		.map_err(|fault| fault.under("profile"))?;
+		let Frame { arc_deg, uv } = strict::read(Value::Object(fields))?;
+		Ok(Self {
+			profile,
+			arc_deg,
+			uv,
+		})
+	}
+}
+
+impl Texture {
+	fn read(mut fields: Map<String, Value>) -> std::result::Result<Self, Fault> {
+		let (kind, rest) = tagged(&mut fields, "source", "kind", &SOURCES)?;
+		let source = match kind.as_str() {
+			"input" => strict::read(rest).map(|Locked { name }| Source::Input { name }),
+			_ => strict::read(rest).map(|Nothing {}| Source::VisibilityRamp {}),
+		}
+		.map_err(|fault| fault.under("source"))?;
+		let Stored { file, encoding } = strict::read(Value::Object(fields))?;
+		Ok(Self {
+			file,
+			encoding,
+			source,
+		})
+	}
+}
+
+/// Takes the object at `field` out of `fields` and the name its `tag` gives, which
+/// must be one of `known`. Returns that name and the object's other fields.
+fn tagged(
+	fields: &mut Map<String, Value>,
+	field: &str,
+	tag: &str,
+	known: &[&str],
+) -> std::result::Result<(String, Value), Fault> {
+	let Some(value) = fields.remove(field) else {
+		return Err(Fault::at(field, format!("missing field `{field}`")));
+	};
+	let Value::Object(mut inner) = value else {
+		return Err(Fault::at(
+			field,
+			format!("`{field}` must be an object with a `{tag}`"),
+		));
+	};
+
+	match inner.remove(tag) {
+		Some(Value::String(name)) if known.contains(&name.as_str()) => {
+			Ok((name, Value::Object(inner)))
+		}
+		found => Err(Fault::at(
+			join(field, tag),
+			format!(
+				"`{tag}` is {}, and must be one of {}",
+				found.unwrap_or_default(),
+				known.join(", ")
+			),
+		)),
+	}
 }
 
 impl Recipe {
 	/// Reads the text an agent wrote. Every failure names the step and the field.
 	pub fn parse(text: &str) -> Result<Self> {
-		let value: Value = serde_json::from_str(text).map_err(|error| {
-			invalid(
-				format!("the recipe is not JSON: {error}"),
-				"fix the syntax at that line and column",
-			)
+		let value = strict::parse(text).map_err(|fault| {
+			let failure = invalid(
+				format!("the recipe is not JSON this tool reads: {}", fault.message),
+				"fix the text at that place; a key may appear once in an object",
+			);
+
+			if fault.path.is_empty() {
+				failure
+			} else {
+				failure.field(fault.path)
+			}
 		})?;
 		let Value::Object(mut root) = value else {
 			return Err(invalid(
@@ -294,9 +453,10 @@ impl Recipe {
 			.into_iter()
 			.enumerate()
 			.map(|(index, value)| {
-				serde_json::from_value(value).map_err(|error| {
-					invalid(format!("output {index}: {error}"), DESCRIBE)
-						.field(format!("outputs[{index}]"))
+				let path = format!("outputs[{index}]");
+				strict::read(value).map_err(|fault| {
+					invalid(format!("output {index}: {}", fault.message), DESCRIBE)
+						.field(join(&path, &fault.path))
 				})
 			})
 			.collect::<Result<_>>()?;
@@ -328,11 +488,81 @@ impl Recipe {
 		})
 	}
 
-	pub fn step(&self, id: &str) -> Option<(usize, &Step)> {
-		self.steps
-			.iter()
-			.enumerate()
+	// A step may name only the steps before it, so a recipe reads from top to bottom.
+	fn earlier(&self, before: usize, id: &str) -> Option<(usize, &Op)> {
+		let steps = self.steps[..before].iter().enumerate();
+		steps
+			.rev()
 			.find(|(_, step)| step.id == id)
+			.map(|(index, step)| (index, &step.op))
+	}
+
+	/// The textures that the material at `steps[step]` names.
+	pub fn maps<'a>(&'a self, step: usize, material: &'a Material) -> Result<Maps<'a>> {
+		let at = At {
+			step: &self.steps[step].id,
+			path: format!("steps[{step}]"),
+		};
+		let find = |field: &str, id: &'a Option<String>, wanted: Encoding| {
+			let Some(id) = id else { return Ok(None) };
+
+			match self.earlier(step, id) {
+				Some((_, Op::Texture(texture))) if texture.encoding == wanted => {
+					Ok(Some(Bound { id, texture }))
+				}
+				_ => {
+					let encoding = json!(wanted);
+					let wanted = format!("an earlier texture step with encoding {encoding}");
+					Err(at.missing(field, id, &wanted))
+				}
+			}
+		};
+		Ok(Maps {
+			colour: find("colour", &material.colour, Encoding::Colour)?,
+			normal: find("normal", &material.normal, Encoding::Normal)?,
+			visibility: find("visibility", &material.visibility, Encoding::Data)?,
+		})
+	}
+
+	/// Every node of every output with the steps it names, in the order of `outputs`.
+	pub fn resolve(&self) -> Result<Vec<Resolved<'_>>> {
+		let mut found = Vec::new();
+
+		for (index, output) in self.outputs.iter().enumerate() {
+			for (place, node) in output.nodes.iter().enumerate() {
+				let at = At {
+					step: &node.mesh,
+					path: format!("outputs[{index}].nodes[{place}]"),
+				};
+				let all = self.steps.len();
+				let Some((step, Op::Revolve(shape))) = self.earlier(all, &node.mesh) else {
+					return Err(at.missing("mesh", &node.mesh, "a step that makes a surface"));
+				};
+
+				if node.level >= shape.levels() {
+					let last = shape.levels() - 1;
+					return Err(at
+						.missing("level", &node.level.to_string(), "a level of that step")
+						.measured(node.level)
+						.allowed(json!([0, last])));
+				}
+
+				let Some((lit, Op::Material(material))) = self.earlier(all, &node.material) else {
+					return Err(at.missing("material", &node.material, "a material step"));
+				};
+				found.push(Resolved {
+					index,
+					output,
+					node,
+					step,
+					shape,
+					material,
+					maps: self.maps(lit, material)?,
+				});
+			}
+		}
+
+		Ok(found)
 	}
 
 	fn validate(&self) -> Result<()> {
@@ -353,7 +583,7 @@ impl Recipe {
 		count("steps", self.steps.len(), MAX_STEPS)?;
 		count("outputs", self.outputs.len(), MAX_STEPS)?;
 		let mut files = BTreeSet::new();
-		let mut earlier: BTreeMap<&str, &Op> = BTreeMap::new();
+		let mut ids = BTreeSet::new();
 
 		for (index, step) in self.steps.iter().enumerate() {
 			let at = At {
@@ -368,31 +598,67 @@ impl Recipe {
 					file(&texture.file, ".ktx2", &mut files)
 						.map_err(|why| at.refuse("file", &why))?;
 				}
-				Op::Material(material) => material.validate(&at, &earlier)?,
+				Op::Material(material) => {
+					material.validate(&at)?;
+					self.maps(index, material)?;
+				}
 			}
 
-			if earlier.insert(&step.id, &step.op).is_some() {
+			if !ids.insert(step.id.as_str()) {
 				return Err(at.refuse("id", "another step already has this id"));
 			}
 		}
 
-		let mut used = BTreeSet::new();
-
 		for (index, output) in self.outputs.iter().enumerate() {
-			let at = At {
-				step: &output.mesh,
-				path: format!("outputs[{index}]"),
+			let path = format!("outputs[{index}]");
+			let refuse = |field: &str, why: &str| {
+				invalid(
+					format!("`{field}` of output `{}` {why}", output.file),
+					"change that value",
+				)
+				.field(format!("{path}.{field}"))
 			};
-			file(&output.file, ".glb", &mut files).map_err(|why| at.refuse("file", &why))?;
-			label(&output.node).map_err(|why| at.refuse("node", &why))?;
-			output.validate(&at, &earlier, &mut used)?;
+			file(&output.file, ".glb", &mut files).map_err(|why| refuse("file", &why))?;
+
+			if output.nodes.len() != MAX_NODES {
+				return Err(Failure::new(
+					Code::LimitExceeded,
+					format!(
+						"`{}` names {} nodes, and this version publishes one node a file",
+						output.file,
+						output.nodes.len()
+					),
+					"give each part its own output, each with one entry in `nodes`",
+				)
+				.field(format!("{path}.nodes"))
+				.measured(output.nodes.len())
+				.allowed(json!([MAX_NODES, MAX_NODES])));
+			}
+
+			for (place, node) in output.nodes.iter().enumerate() {
+				label(&node.name).map_err(|why| refuse(&format!("nodes[{place}].name"), &why))?;
+			}
 		}
 
-		self.unused(&used)
+		let resolved = self.resolve()?;
+
+		for part in &resolved {
+			part.validate()?;
+		}
+
+		self.unused(&resolved)
 	}
 
 	// A step or level that nothing publishes is a typo more often than a plan.
-	fn unused(&self, used: &BTreeSet<(&str, usize)>) -> Result<()> {
+	fn unused(&self, resolved: &[Resolved]) -> Result<()> {
+		let mut used = BTreeSet::new();
+
+		for part in resolved {
+			used.insert((part.node.mesh.as_str(), part.node.level));
+			used.insert((part.node.material.as_str(), 0));
+			used.extend(part.maps.all().map(|bound| (bound.id, 0)));
+		}
+
 		for (index, step) in self.steps.iter().enumerate() {
 			let levels = match &step.op {
 				Op::Revolve(shape) => shape.levels(),
@@ -429,26 +695,41 @@ fn list(root: &mut Map<String, Value>, field: &str) -> Result<Vec<Value>> {
 
 impl Step {
 	fn parse(index: usize, value: Value) -> Result<Self> {
-		let field = format!("steps[{index}]");
-		let Value::Object(mut map) = value else {
+		let path = format!("steps[{index}]");
+		let Value::Object(mut fields) = value else {
 			return Err(invalid(
 				format!("step {index} must be an object"),
 				"write it as {\"id\": \"name\", \"op\": \"revolve\"} with that operation's fields",
 			)
-			.field(field));
+			.field(path));
 		};
-		let Some(Value::String(id)) = map.remove("id") else {
+		let Some(Value::String(id)) = fields.remove("id") else {
 			return Err(invalid(
 				format!("step {index} has no `id`"),
 				"give it a short unique name, such as \"id\": \"body\"",
 			)
-			.field(format!("{field}.id")));
+			.field(format!("{path}.id")));
 		};
-		let op = serde_json::from_value(Value::Object(map)).map_err(|error| {
-			invalid(format!("step `{id}`: {error}"), DESCRIBE)
+		let refuse = |fault: Fault| {
+			invalid(format!("step `{id}`: {}", fault.message), DESCRIBE)
 				.step(&id)
-				.field(field)
-		})?;
+				.field(join(&path, &fault.path))
+		};
+		let named = fields.remove("op");
+		let op = match named.as_ref().and_then(Value::as_str) {
+			Some("revolve") => Revolve::read(fields).map(Op::Revolve),
+			Some("texture") => Texture::read(fields).map(Op::Texture),
+			Some("material") => strict::read(Value::Object(fields)).map(Op::Material),
+			_ => {
+				let found = named.unwrap_or_default();
+				return Err(refuse(Fault::at(
+					"op",
+					format!("`op` is {found}, which is not an operation"),
+				))
+				.allowed(json!(OPERATIONS)));
+			}
+		}
+		.map_err(refuse)?;
 		Ok(Self { id, op })
 	}
 
@@ -528,11 +809,12 @@ fn label(text: &str) -> std::result::Result<(), String> {
 	Err(format!("must hold 1 to {MAX_NAME} printable characters"))
 }
 
-// One folder receives every file, so a name can neither leave it nor hide in it.
-fn file<'a>(
-	file: &'a str,
+// One folder receives every file, so a name can neither leave it nor hide in it. Names
+// are compared without case, because some filesystems would write both to one file.
+fn file(
+	file: &str,
 	extension: &str,
-	taken: &mut BTreeSet<&'a str>,
+	taken: &mut BTreeSet<String>,
 ) -> std::result::Result<(), String> {
 	let stem = file.strip_suffix(extension).unwrap_or_default();
 	let plain = stem
@@ -545,11 +827,31 @@ fn file<'a>(
 		));
 	}
 
-	if !taken.insert(file) {
-		return Err("repeats the name of another published file".into());
+	if !taken.insert(file.to_ascii_lowercase()) {
+		return Err(
+			"repeats the name of another published file, or differs from it only by case".into(),
+		);
 	}
 
 	Ok(())
+}
+
+/// How to bring a level under `limit` triangles: a segment count that does, or, when
+/// even the fewest segments hold more, the smallest limit these rows allow.
+pub fn thinner(grid: &Grid, limit: usize, level: usize, step: &str) -> String {
+	let fit = limit / grid.per_segment();
+	let least = grid.least_segments();
+
+	if fit >= least {
+		return format!("set `segments` of level {level} in step `{step}` to {fit} or fewer");
+	}
+
+	let floor = least * grid.per_segment();
+	format!(
+		"no `segments` value fits: the fewest, {least}, already hold {floor} triangles with the \
+		 rows of level {level} in step `{step}`. Use fewer rows there, or raise the limit to {floor} \
+		 or more"
+	)
 }
 
 impl Revolve {
@@ -590,27 +892,24 @@ impl Revolve {
 			Profile::Rows(shape) => shape.validate(at)?,
 		}
 
-		let least = if self.arc_deg.is_some() { 1 } else { 3 };
-
 		for level in 0..self.levels() {
-			let grid = crate::revolve::Grid::of(self, level);
+			let grid = Grid::of(self, level);
 			let path = format!("profile.levels[{level}]");
 			at.count(
 				&format!("{path}.segments"),
 				grid.segments,
-				[least, MAX_SEGMENTS],
+				[grid.least_segments(), MAX_SEGMENTS],
 			)?;
 			let triangles = grid.triangles();
 
 			if triangles > MAX_TRIANGLES {
-				let fit = MAX_TRIANGLES / (triangles / grid.segments);
 				return Err(Failure::new(
 					Code::LimitExceeded,
 					format!(
 						"level {level} of step `{}` has {triangles} triangles",
 						at.step
 					),
-					format!("set `{path}.segments` to {fit} or fewer, or use fewer rows"),
+					thinner(&grid, MAX_TRIANGLES, level, at.step),
 				)
 				.step(at.step)
 				.field(format!("{}.{path}", at.path))
@@ -720,7 +1019,7 @@ impl Rows {
 }
 
 impl Material {
-	fn validate(&self, at: &At, earlier: &BTreeMap<&str, &Op>) -> Result<()> {
+	fn validate(&self, at: &At) -> Result<()> {
 		label(&self.name).map_err(|why| at.refuse("name", &why))?;
 		at.range("roughness", self.roughness, [0., 1.])?;
 
@@ -728,59 +1027,28 @@ impl Material {
 			at.range(&format!("colourFactor[{axis}]"), channel, [0., 1.])?;
 		}
 
-		for (field, id, wanted) in [
-			("colour", &self.colour, Encoding::Colour),
-			("normal", &self.normal, Encoding::Normal),
-			("visibility", &self.visibility, Encoding::Data),
-		] {
-			let Some(id) = id else { continue };
-			let found = earlier.get(id.as_str());
-
-			if !matches!(found, Some(Op::Texture(texture)) if texture.encoding == wanted) {
-				let encoding = json!(wanted);
-				let wanted = format!("an earlier texture step with encoding {encoding}");
-				return Err(at.missing(field, id, &wanted));
-			}
-		}
-
 		Ok(())
-	}
-
-	pub fn textures(&self) -> impl Iterator<Item = &str> {
-		[&self.colour, &self.normal, &self.visibility]
-			.into_iter()
-			.flatten()
-			.map(String::as_str)
 	}
 }
 
-impl Output {
-	fn validate<'a>(
-		&'a self,
-		at: &At,
-		steps: &BTreeMap<&str, &'a Op>,
-		used: &mut BTreeSet<(&'a str, usize)>,
-	) -> Result<()> {
-		let Some(Op::Revolve(shape)) = steps.get(self.mesh.as_str()) else {
-			return Err(at.missing("mesh", &self.mesh, "a step that makes a surface"));
+impl Resolved<'_> {
+	pub fn grid(&self) -> Grid {
+		Grid::of(self.shape, self.node.level)
+	}
+
+	/// The name of what this node builds, as `rebuilt` and `reused` list it.
+	pub fn result(&self) -> String {
+		format!("{}[{}]", self.node.mesh, self.node.level)
+	}
+
+	fn validate(&self) -> Result<()> {
+		let at = At {
+			step: &self.node.mesh,
+			path: format!("outputs[{}]", self.index),
 		};
+		let checks = &self.output.checks;
 
-		if self.level >= shape.levels() {
-			let last = shape.levels() - 1;
-			return Err(at
-				.missing("level", &self.level.to_string(), "a level of that step")
-				.measured(self.level)
-				.allowed(json!([0, last])));
-		}
-
-		let Some(Op::Material(material)) = steps.get(self.material.as_str()) else {
-			return Err(at.missing("material", &self.material, "a material step"));
-		};
-		used.insert((&self.mesh, self.level));
-		used.insert((&self.material, 0));
-		used.extend(material.textures().map(|id| (id, 0)));
-
-		if let Some(size) = self.checks.size_mm {
+		if let Some(size) = checks.size_mm {
 			at.range(
 				"checks.sizeMm.tolerance",
 				size.tolerance,
@@ -793,10 +1061,10 @@ impl Output {
 			}
 		}
 
-		let Some(limit) = self.checks.max_triangles else {
+		let Some(limit) = checks.max_triangles else {
 			return Ok(());
 		};
-		let grid = crate::revolve::Grid::of(shape, self.level);
+		let grid = self.grid();
 		let triangles = grid.triangles();
 
 		if triangles <= limit {
@@ -804,20 +1072,15 @@ impl Output {
 		}
 
 		// Counted before anything is built, because the lattice alone decides it.
-		let fit = limit / (triangles / grid.segments);
 		Err(Failure::new(
 			Code::CheckFailed,
 			format!(
 				"`{}` would hold {triangles} triangles, above its budget of {limit}",
-				self.file
+				self.output.file
 			),
-			format!(
-				"set `segments` of level {} in step `{}` to {fit} or fewer, use fewer rows, or \
-				 raise `checks.maxTriangles`",
-				self.level, self.mesh
-			),
+			thinner(&grid, limit, self.node.level, &self.node.mesh),
 		)
-		.step(&self.mesh)
+		.step(&self.node.mesh)
 		.field(format!("{}.checks.maxTriangles", at.path))
 		.measured(triangles)
 		.allowed(json!([0, limit])))

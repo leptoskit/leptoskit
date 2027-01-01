@@ -1,11 +1,15 @@
+mod advice;
 mod bench;
 mod cli;
+mod codec;
 mod describe;
+mod digest;
 mod evaluate;
 mod failure;
 mod glb;
 mod kernel;
 mod package;
+mod pins;
 mod preview;
 mod query;
 mod recipe;
@@ -14,6 +18,7 @@ mod recipe_tests;
 mod revolve;
 mod stone;
 mod store;
+mod strict;
 mod texture;
 
 use anyhow::{Result, bail, ensure};
@@ -34,6 +39,8 @@ const EXAMPLES: [Example; 2] = [
 	},
 ];
 const PIGMENT_FILES: [&str; 2] = ["pigment_colour.rgb8", "pigment_normal.rgb8"];
+// The commands from before recipes. Every other first word is answered as JSON.
+const FIXED: [&str; 4] = ["cube", "stone", "picture", "stone-inputs"];
 
 const DEFAULT_SEED: u32 = 13;
 const LEVELS: [(&str, usize, usize, usize); 2] = [
@@ -76,7 +83,7 @@ fn pigment(out: &Path, seed: u32) -> Result<()> {
 		println!(
 			"{}",
 			json!({
-				"kind": "rgb8", "file": file, "sha256": evaluate::sha256(bytes),
+				"kind": "rgb8", "file": file, "sha256": digest::sha256(bytes),
 				"width": stone::WIDTH, "height": stone::HEIGHT
 			})
 		);
@@ -90,7 +97,7 @@ fn pigment(out: &Path, seed: u32) -> Result<()> {
 fn main() -> Result<ExitCode> {
 	let args: Vec<_> = env::args().skip(1).collect();
 
-	if let Some(status) = cli::run(&args, &EXAMPLES) {
+	if let Some(status) = cli::run(&args, &EXAMPLES, &FIXED) {
 		return Ok(status);
 	}
 

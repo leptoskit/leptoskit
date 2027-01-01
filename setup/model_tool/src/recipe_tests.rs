@@ -1,62 +1,109 @@
 //! The two fixtures, run through the same commands an agent uses.
 use crate::{
-	DEFAULT_SEED, LEVELS, PIGMENT_FILES,
-	evaluate::{self, Project, sha256},
+	DEFAULT_SEED, FIXED, LEVELS, PIGMENT_FILES, cli,
+	codec::{Codec, Program, Remembered},
+	digest::{self, sha256},
+	evaluate::{self, MAX_RAY_TESTS, Project},
 	failure::{Code, Failure},
 	glb, kernel,
+	pins::{self, Pin, Pins},
 	query::{self, Query},
-	recipe::Recipe,
+	recipe::{Op, Recipe},
 	stone,
-	store::Store,
+	store::{REVISIONS_KEPT, Store},
 	texture,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
-	collections::BTreeMap,
+	collections::{BTreeMap, BTreeSet},
 	fs,
 	path::{Path, PathBuf},
+	time::{Duration, SystemTime},
 };
 
 const STONE: &str = include_str!("../recipes/beach_stone/recipe.json");
 const STONE_LOCK: &str = include_str!("../recipes/beach_stone/inputs.lock.json");
 const WALL: &str = include_str!("../recipes/house_wall/recipe.json");
+// Two shapes that the fixtures do not show: a closed lathe with a pole at each end,
+// and an open arc of a rounded solid.
+const SPINDLE: &str = r#"{"version": 1, "steps": [
+	{"id": "body", "op": "revolve", "uv": {"origin": [0, 0], "size": [1, 1]}, "profile": {
+		"curve": "rows", "levels": [{"segments": 5, "rows": [
+			{"radiusM": 0, "heightM": 0, "v": 0}, {"radiusM": 0.3, "heightM": 0.2, "v": 0.4},
+			{"radiusM": 0.2, "heightM": 0.7, "v": 0.8}, {"radiusM": 0, "heightM": 1, "v": 1}]}]}},
+	{"id": "paint", "op": "material", "name": "paint", "roughness": 0.5}],
+	"outputs": [{"file": "spindle.glb", "nodes": [
+		{"name": "spindle", "mesh": "body", "material": "paint"}]}]}"#;
+const SHELL: &str = r#"{"version": 1, "steps": [
+	{"id": "body", "op": "revolve", "uv": {"origin": [0.1, 0.1], "size": [0.5, 0.8]},
+		"arcDeg": {"start": 20, "sweep": 200}, "profile": {
+		"curve": "superellipse", "wear": 0.7, "taper": 0.2, "halfSizeM": [0.5, 0.25, 0.4],
+		"lobes": [{"amplitude": 0.05, "waves": 4, "wave": "sin"}],
+		"levels": [{"segments": 6, "sections": 4}]}},
+	{"id": "paint", "op": "material", "name": "paint", "roughness": 0.5}],
+	"outputs": [{"file": "shell.glb", "nodes": [
+		{"name": "shell", "mesh": "body", "material": "paint"}]}]}"#;
 const UV1_OFFSET: usize = 48;
+/// A cache entry is the digest of its payload, then the payload: a mesh after a
+/// prefix of sixteen bytes.
+const MESH_IN_ENTRY: usize = digest::BYTES + 16;
 const PLANTED: f32 = 0.123;
 
 /// A recipe in a folder of its own, with a store beside it.
-struct Bench {
-	root: tempfile::TempDir,
+pub(crate) struct Bench {
+	pub(crate) root: tempfile::TempDir,
 }
 
 impl Bench {
-	fn new() -> Result<Self> {
+	pub(crate) fn new() -> Result<Self> {
 		Ok(Self {
 			root: tempfile::tempdir()?,
 		})
 	}
 
-	fn recipe(&self, recipe: &Value) -> Result<PathBuf> {
+	pub(crate) fn recipe(&self, recipe: &Value) -> Result<PathBuf> {
 		let path = self.root.path().join("recipe.json");
 		fs::write(&path, recipe.to_string())?;
 		Ok(path)
 	}
 
-	fn store(&self) -> PathBuf {
+	pub(crate) fn store(&self) -> PathBuf {
 		self.root.path().join("store")
 	}
 
-	fn run(&self, recipe: &Value) -> std::result::Result<Value, Failure> {
-		let path = self.recipe(recipe).expect("a writable scratch folder");
-		evaluate::run(&path, &self.store())
+	pub(crate) fn run(&self, recipe: &Value) -> std::result::Result<Value, Failure> {
+		self.run_from(recipe, None)
 	}
 
-	fn ask(&self, query: &Query) -> std::result::Result<Value, Failure> {
-		query::answer(&Store::open(&self.store())?, None, query)
+	fn run_from(
+		&self,
+		recipe: &Value,
+		parent: Option<&str>,
+	) -> std::result::Result<Value, Failure> {
+		let path = self.recipe(recipe).expect("a writable scratch folder");
+		evaluate::run(&path, &self.store(), parent)
+	}
+
+	pub(crate) fn ask(&self, query: &Query) -> std::result::Result<Value, Failure> {
+		self.ask_about(None, query)
+	}
+
+	fn ask_about(
+		&self,
+		revision: Option<&str>,
+		query: &Query,
+	) -> std::result::Result<Value, Failure> {
+		query::answer(&Store::open(&self.store())?, revision, query)
+	}
+
+	fn revision(&self, reply: &Value) -> Result<PathBuf> {
+		let id = reply["revision"].as_str().context("a revision")?;
+		Ok(self.store().join("revisions").join(id))
 	}
 
 	// The fixture's generator writes the pixels that the committed lock names.
-	fn with_pigment(self) -> Result<Self> {
+	pub(crate) fn with_pigment(self) -> Result<Self> {
 		fs::write(self.root.path().join("inputs.lock.json"), STONE_LOCK)?;
 
 		for (file, pixels) in PIGMENT_FILES.into_iter().zip(stone::maps(DEFAULT_SEED)) {
@@ -67,13 +114,13 @@ impl Bench {
 	}
 }
 
-fn parsed(text: &str) -> Value {
+pub(crate) fn parsed(text: &str) -> Value {
 	serde_json::from_str(text).expect("a fixture is JSON")
 }
 
 // Texture encoding needs KTX-Software. Everything else is proved without it, on the
 // same recipe with its textures taken away.
-fn untextured(text: &str) -> Value {
+pub(crate) fn untextured(text: &str) -> Value {
 	let mut recipe = parsed(text);
 	let root = recipe.as_object_mut().expect("an object");
 	root.remove("inputs");
@@ -89,7 +136,7 @@ fn untextured(text: &str) -> Value {
 	recipe
 }
 
-fn files(folder: &Path) -> Result<BTreeMap<PathBuf, String>> {
+pub(crate) fn files(folder: &Path) -> Result<BTreeMap<PathBuf, String>> {
 	let mut found = BTreeMap::new();
 
 	for entry in fs::read_dir(folder)? {
@@ -106,7 +153,7 @@ fn files(folder: &Path) -> Result<BTreeMap<PathBuf, String>> {
 }
 
 // What a reader of the store can reach: the pointer and every published revision.
-fn published(store: &Path) -> Result<BTreeMap<PathBuf, String>> {
+pub(crate) fn published(store: &Path) -> Result<BTreeMap<PathBuf, String>> {
 	let mut found = files(&store.join("revisions"))?;
 	found.insert(
 		"head.json".into(),
@@ -115,8 +162,33 @@ fn published(store: &Path) -> Result<BTreeMap<PathBuf, String>> {
 	Ok(found)
 }
 
-fn refused(recipe: &Value) -> Failure {
+pub(crate) fn refused(recipe: &Value) -> Failure {
 	Recipe::parse(&recipe.to_string()).expect_err("the recipe must be refused")
+}
+
+fn node(recipe: &mut Value, output: usize) -> &mut Value {
+	&mut recipe["outputs"][output]["nodes"][0]
+}
+
+fn names(folder: &Path) -> Result<BTreeSet<String>> {
+	let mut found = BTreeSet::new();
+
+	for entry in fs::read_dir(folder)? {
+		found.insert(entry?.file_name().to_string_lossy().into_owned());
+	}
+
+	Ok(found)
+}
+
+// A program named as the encoder is, that says and does what the script tells it.
+#[cfg(unix)]
+fn program(folder: &Path, script: &str) -> Result<Program> {
+	use std::os::unix::fs::PermissionsExt;
+	fs::create_dir_all(folder)?;
+	let path = folder.join(texture::ENCODER);
+	fs::write(&path, script)?;
+	fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+	Ok(Program::find_in(folder.as_os_str())?)
 }
 
 #[test]
@@ -124,10 +196,10 @@ fn stone_recipe_gives_the_models_of_the_fixed_command() -> Result<()> {
 	let bench = Bench::new()?.with_pigment()?;
 	let project = Project::load(&bench.recipe(&parsed(STONE))?)?;
 
-	for (output, (file, segments, sections, _)) in project.recipe.outputs.iter().zip(LEVELS) {
+	for (part, (file, segments, sections, _)) in project.recipe.resolve()?.iter().zip(LEVELS) {
 		let fixed = glb::encode(&kernel::rings(segments, sections, stone::point)?);
-		let model = project.model(output, &project.buffers(output)?);
-		assert_eq!(output.file, file);
+		let model = evaluate::model(part, &evaluate::buffers(part)?);
+		assert_eq!(part.output.file, file);
 		assert_eq!(sha256(&model), sha256(&fixed), "{file} differs");
 	}
 
@@ -140,11 +212,12 @@ fn stone_recipe_gives_the_five_files_of_the_fixed_command() -> Result<()> {
 	let bench = Bench::new()?.with_pigment()?;
 	let fixed = bench.root.path().join("fixed");
 	crate::export(&fixed, DEFAULT_SEED)?;
+	let estimate = evaluate::check(&bench.recipe(&parsed(STONE))?)?;
+	assert_eq!(estimate["meshes"][0]["triangles"], 1496);
+	assert_eq!(estimate["textures"][2]["width"], 256);
 	let reply = bench.run(&parsed(STONE))?;
-	let folder = bench
-		.store()
-		.join("revisions")
-		.join(reply["revision"].as_str().context("id")?);
+	assert_eq!(reply["revision"], estimate["revision"]);
+	let folder = bench.revision(&reply)?;
 	let names = LEVELS.map(|level| level.0).into_iter();
 
 	for file in names.chain(texture::MAPS.map(texture::Map::name)) {
@@ -157,10 +230,271 @@ fn stone_recipe_gives_the_five_files_of_the_fixed_command() -> Result<()> {
 	Ok(())
 }
 
+// The digest of everything an operation writes for the pinned shapes, in the order
+// that `pins.rs` lists them: mesh buffers, mips, files.
+fn written() -> Result<[Vec<String>; 3]> {
+	let bench = Bench::new()?.with_pigment()?;
+	let (mut buffers, mut mips, mut models) = (Vec::new(), Vec::new(), Vec::new());
+
+	for text in [STONE, WALL, SPINDLE, SHELL] {
+		let project = Project::load(&bench.recipe(&parsed(text))?)?;
+
+		for part in project.recipe.resolve()? {
+			let made = evaluate::buffers(&part)?;
+			buffers.push(sha256(&made.to_bytes()));
+			models.push(sha256(&evaluate::model(&part, &made)));
+		}
+
+		for step in &project.recipe.steps {
+			let Op::Texture(texture) = &step.op else {
+				continue;
+			};
+			let folder = tempfile::tempdir()?;
+			let [width, _] = project.texture_size(texture)?;
+			let pixels = project.pixels(texture)?;
+			let levels = evaluate::encoder(texture.encoding).mips(folder.path(), &pixels, width)?;
+			let mut all = Vec::new();
+
+			for level in levels {
+				all.extend(fs::read(level)?);
+			}
+
+			mips.push(sha256(&all));
+		}
+	}
+
+	Ok([buffers, mips, models])
+}
+
+// Fails on any change to the bytes an operation writes. Do not edit this test to pass
+// it: renew the digests in `pins.rs`, which names every cached result afresh.
+#[test]
+fn operations_write_what_their_pins_say() -> Result<()> {
+	let [buffers, mips, models] = written()?;
+
+	for (name, pin, found) in [
+		("REVOLVE", &pins::REVOLVE, buffers),
+		("TEXTURE", &pins::TEXTURE, mips),
+		("GLB", &pins::GLB, models),
+	] {
+		let found: Vec<_> = found.iter().map(String::as_str).collect();
+		assert_eq!(
+			pin.digests, found,
+			"the bytes of pins::{name} moved. Renew its digests with the list on the right, and \
+			 raise its version if a caller could tell the difference"
+		);
+	}
+
+	Ok(())
+}
+
+// The pin is in the name. Were it only beside it, a renewed pin would leave every
+// cached result and every published revision answering to the name it had before.
+#[test]
+fn a_renewed_pin_renames_what_it_pins() -> Result<()> {
+	// The same version with other digests, and the same digests at another version:
+	// a name has to move with either, so the whole pin has to be in it.
+	const fn moved(pin: &Pin) -> Pin {
+		Pin {
+			version: pin.version,
+			digests: &["what the fixtures hash to after a change"],
+		}
+	}
+	const fn raised(pin: &Pin) -> Pin {
+		Pin {
+			version: pin.version + 1,
+			digests: pin.digests,
+		}
+	}
+	static REVOLVE: [Pin; 2] = [moved(&pins::REVOLVE), raised(&pins::REVOLVE)];
+	static TEXTURE: [Pin; 2] = [moved(&pins::TEXTURE), raised(&pins::TEXTURE)];
+	static GLB: [Pin; 2] = [moved(&pins::GLB), raised(&pins::GLB)];
+	let bench = Bench::new()?;
+	let project = Project::load(&bench.recipe(&untextured(WALL))?)?;
+	let now = project.plan(None)?;
+
+	for revolve in &REVOLVE {
+		let kernel = project.plan_with(
+			None,
+			Pins {
+				revolve,
+				..pins::CURRENT
+			},
+		)?;
+		assert_ne!(kernel.results["earth[0]"], now.results["earth[0]"]);
+		assert_ne!(kernel.results["earth[1]"], now.results["earth[1]"]);
+		assert_eq!(kernel.results["plaster"], now.results["plaster"]);
+		assert_ne!(kernel.revision, now.revision);
+	}
+
+	// The file writer changes no step result, and every file.
+	for glb in &GLB {
+		let writer = project.plan_with(
+			None,
+			Pins {
+				glb,
+				..pins::CURRENT
+			},
+		)?;
+		assert_eq!(writer.results, now.results);
+		assert_ne!(writer.revision, now.revision);
+	}
+
+	let encoder = Program {
+		codec: Codec {
+			encoder: "an encoder".into(),
+			identity: "one build of it".into(),
+		},
+		path: PathBuf::new(),
+	};
+	let project = Project::load(&bench.recipe(&parsed(WALL))?)?;
+	let now = project.plan(Some(&encoder))?;
+
+	for texture in &TEXTURE {
+		let mips = project.plan_with(
+			Some(&encoder),
+			Pins {
+				texture,
+				..pins::CURRENT
+			},
+		)?;
+		assert_ne!(mips.results["visibility"], now.results["visibility"]);
+		assert_ne!(mips.results["plaster"], now.results["plaster"]);
+		assert_eq!(mips.results["earth[0]"], now.results["earth[0]"]);
+		assert_ne!(mips.revision, now.revision);
+	}
+
+	Ok(())
+}
+
+// Two programs of one name, or one program behind a wrapper that changes an option,
+// write different bytes. The name of a result has to tell them apart.
+#[cfg(unix)]
+#[test]
+fn another_encoder_is_another_revision() -> Result<()> {
+	let bench = Bench::new()?;
+	let root = bench.root.path();
+	let plain = program(&root.join("plain"), "#!/bin/sh\nexec /opt/ktx \"$@\"\n")?;
+	let tuned = program(
+		&root.join("tuned"),
+		"#!/bin/sh\nexec /opt/ktx \"$@\" --uastc-quality 4\n",
+	)?;
+	let moved = program(&root.join("moved"), "#!/bin/sh\nexec /opt/ktx \"$@\"\n")?;
+	assert!(plain.codec.identity.starts_with("sha256:"), "{plain:?}");
+	assert_ne!(plain.codec, tuned.codec);
+	assert_eq!(plain.codec, moved.codec, "the same bytes in another place");
+	assert_eq!(plain.path, root.join("plain").join(texture::ENCODER));
+
+	let project = Project::load(&bench.recipe(&parsed(WALL))?)?;
+	let (first, second) = (project.plan(Some(&plain))?, project.plan(Some(&tuned))?);
+	assert_ne!(first.results["visibility"], second.results["visibility"]);
+	assert_ne!(first.revision, second.revision);
+	assert_eq!(first.results["earth[0]"], second.results["earth[0]"]);
+	assert_eq!(first.revision, project.plan(Some(&moved))?.revision);
+
+	// A file of that name that cannot be started is not the encoder.
+	let idle = root.join("idle");
+	fs::create_dir_all(&idle)?;
+	fs::write(idle.join(texture::ENCODER), "not a program")?;
+	let mut search = idle.as_os_str().to_owned();
+	search.push(":");
+	search.push(root.join("tuned"));
+	assert_eq!(Program::find_in(&search)?.codec, tuned.codec);
+	let failure = Program::find_in(idle.as_os_str()).expect_err("no encoder");
+	assert_eq!(failure.detail().code, Code::CodecFailed);
+
+	// Without an encoder a texture has no name, so the recipe has no revision.
+	let failure = project
+		.plan(None)
+		.err()
+		.context("a plan without an encoder")?;
+	assert_eq!(failure.detail().code, Code::CodecFailed);
+	assert!(
+		Project::load(&bench.recipe(&untextured(WALL))?)?
+			.encoder()?
+			.is_none()
+	);
+	Ok(())
+}
+
+// The digest of the encoder is remembered, so that a small edit does not pay for it
+// again. What is remembered holds only while the file stands still, and a rewrite that
+// keeps the length and puts the modification time back is still a rewrite.
+#[cfg(unix)]
+#[test]
+fn a_remembered_encoder_is_digested_again_when_it_changes() -> Result<()> {
+	let bench = Bench::new()?;
+	let folder = bench.root.path().join("bin");
+	let first = program(&folder, "#!/bin/sh\nexit 0\n")?;
+	let search = folder.as_os_str();
+	let now = SystemTime::now();
+	let later = now + Duration::from_mins(1);
+
+	// A file this new could be written again within the same tick of its clock.
+	let (found, fresh) = Program::recall_in(search, None, now)?;
+	assert_eq!(found.codec, first.codec);
+	assert_eq!(fresh, None);
+	let (found, remembered) = Program::recall_in(search, None, later)?;
+	assert_eq!(found.codec, first.codec);
+	let remembered = remembered.context("a settled program is remembered")?;
+
+	// While the file stands still, the digest is not taken: a mark planted in what was
+	// remembered comes back, and there is no other road for it.
+	let mut marked = json!(remembered);
+	marked["identity"] = json!("sha256:planted");
+	let marked: Remembered = serde_json::from_value(marked)?;
+	let (found, kept) = Program::recall_in(search, Some(&marked), later)?;
+	assert_eq!(found.codec.identity, "sha256:planted");
+	assert_eq!(kept.as_ref(), Some(&marked));
+
+	// Other bytes of the same length in the same file, with its old modification time.
+	let path = folder.join(texture::ENCODER);
+	let modified = fs::metadata(&path)?.modified()?;
+	std::thread::sleep(Duration::from_millis(20));
+	fs::write(&path, "#!/bin/sh\nexit 1\n")?;
+	fs::File::options()
+		.write(true)
+		.open(&path)?
+		.set_modified(modified)?;
+	assert_eq!(fs::metadata(&path)?.modified()?, modified);
+	let (found, renewed) = Program::recall_in(search, Some(&marked), later)?;
+	assert_eq!(
+		found.codec.identity,
+		format!("sha256:{}", sha256(b"#!/bin/sh\nexit 1\n"))
+	);
+	assert_ne!(renewed.as_ref(), Some(&marked));
+	Ok(())
+}
+
+// A reply is one JSON object on standard output. An encoder that inherits that stream
+// writes into it, so what it says is caught and carried in the failure.
+#[cfg(unix)]
+#[test]
+fn what_the_encoder_says_is_quoted_not_printed() -> Result<()> {
+	let bench = Bench::new()?;
+	let script =
+		"#!/bin/sh\necho 'written to standard output'\necho 'the pixels are refused' >&2\nexit 3\n";
+	let encoder = program(&bench.root.path().join("loud"), script)?;
+	let error = texture::Map::Visibility
+		.write_as(
+			&encoder.path,
+			bench.root.path(),
+			"ramp.ktx2",
+			[2, 2],
+			&[[0; 3]; 4],
+		)
+		.expect_err("an encoder that fails");
+	let said = format!("{error:#}");
+	assert!(said.contains("the pixels are refused"), "{said}");
+	assert!(said.contains("written to standard output"), "{said}");
+	Ok(())
+}
+
 #[test]
 fn wall_is_an_open_arc_of_the_same_operation() -> Result<()> {
 	let bench = Bench::new()?;
-	bench.run(&untextured(WALL))?;
+	let reply = bench.run(&untextured(WALL))?;
+	assert_eq!(reply["outputs"][0]["outwardShare"], 1.0);
 	let parts = bench.ask(&Query::Measure {
 		part: "house_wall_right".into(),
 	})?;
@@ -177,6 +511,11 @@ fn wall_is_an_open_arc_of_the_same_operation() -> Result<()> {
 		assert_eq!(part["sizeMm"], json!([1980.0, 2750.0, 3960.0]));
 		assert_eq!(part["tangledEdges"], 0);
 		assert_eq!(part["boundaryEdges"], open);
+		assert_eq!(
+			part["volumeM3"],
+			Value::Null,
+			"an open surface encloses nothing"
+		);
 	}
 
 	let cut = bench.ask(&Query::Section {
@@ -187,6 +526,48 @@ fn wall_is_an_open_arc_of_the_same_operation() -> Result<()> {
 	// The plane crosses both triangles of each of the 22 quads, and the arc has two ends.
 	assert_eq!(cut["sections"][0]["openEnds"], 2);
 	assert_eq!(cut["sections"][0]["segments"], 44);
+	Ok(())
+}
+
+// The lowest and the highest plane that touch a part cut it in its rim, and a plane
+// through a pole in a point. Only a plane that misses is refused, with the range.
+#[test]
+fn a_section_reaches_both_ends_of_a_part() -> Result<()> {
+	let bench = Bench::new()?;
+	bench.run(&untextured(WALL))?;
+	let section = |part: &str, axis: usize, at_mm: f64| {
+		bench.ask(&Query::Section {
+			part: part.into(),
+			axis,
+			at_mm,
+		})
+	};
+
+	for at_mm in [0., 2750.] {
+		let cut = section("house_wall_right.glb", 1, at_mm)?;
+		let rim = &cut["sections"][0];
+		assert_eq!(rim["segments"], 22, "one edge of each quad at {at_mm} mm");
+		assert_eq!(rim["openEnds"], 2);
+		let width = rim["xMm"][1].as_f64().context("x")? - rim["xMm"][0].as_f64().context("x")?;
+		let radius = if at_mm == 0. { 1980. } else { 1560. };
+		assert!((width - radius).abs() < 0.5, "{width}");
+	}
+
+	let failure = section("house_wall_right.glb", 1, 2750.5).expect_err("above the wall");
+	assert_eq!(failure.detail().code, Code::LimitExceeded);
+	assert_eq!(failure.detail().field.as_deref(), Some("at-mm"));
+	assert_eq!(failure.detail().allowed, Some(json!([0.0, 2750.0])));
+
+	let solid = Bench::new()?;
+	solid.run(&parsed(SPINDLE))?;
+	let tip = solid.ask(&Query::Section {
+		part: "spindle".into(),
+		axis: 1,
+		at_mm: 0.,
+	})?;
+	assert_eq!(tip["sections"][0]["segments"], 0);
+	assert_eq!(tip["sections"][0]["lengthMm"], 0.0);
+	assert_eq!(tip["sections"][0]["xMm"], json!([0.0, 0.0]));
 	Ok(())
 }
 
@@ -202,6 +583,57 @@ fn wall_fixture_publishes_with_its_visibility_ramp() -> Result<()> {
 	let budget = bench.ask(&Query::Budget)?;
 	assert_eq!(budget["withinBudget"], true);
 	assert_eq!(budget["textures"][0]["file"], "prop_visibility.ktx2");
+	let summary = bench.ask(&Query::Summary)?;
+	let identity = summary["codec"]["identity"].as_str().context("a codec")?;
+	assert_eq!(identity, Program::find()?.codec.identity);
+
+	// The store noted the digest, and the next run names its textures by that note.
+	let noted: Value = serde_json::from_slice(&fs::read(bench.store().join("encoder.json"))?)?;
+	assert_eq!(noted["identity"], identity);
+	let mut recipe = parsed(WALL);
+	recipe["steps"][2]["roughness"] = json!(0.5);
+	let second = bench.run(&recipe)?;
+	assert_eq!(
+		second["reused"],
+		json!(["visibility", "earth[0]", "earth[1]"])
+	);
+	Ok(())
+}
+
+// A revision records everything that decided it, so a change of one pixel shows as the
+// edit it is, and rebuilds the one texture that reads it.
+#[test]
+#[ignore = "requires KTX-Software 4.4.2 on PATH"]
+fn a_changed_input_is_an_edit() -> Result<()> {
+	let bench = Bench::new()?.with_pigment()?;
+	bench.run(&parsed(STONE))?;
+	let summary = bench.ask(&Query::Summary)?;
+	let lock = parsed(STONE_LOCK);
+	let locked = &lock["inputs"]["pigmentColour"]["sha256"];
+	assert_eq!(&summary["inputs"]["pigmentColour"]["sha256"], locked);
+	assert_eq!(summary["inputs"]["pigmentNormal"]["width"], 512);
+
+	let pigment = bench.root.path().join(PIGMENT_FILES[0]);
+	let mut pixels = fs::read(&pigment)?;
+	pixels[0] ^= 1;
+	fs::write(&pigment, &pixels)?;
+	let mut lock = lock.clone();
+	lock["inputs"]["pigmentColour"]["sha256"] = json!(sha256(&pixels));
+	fs::write(bench.root.path().join("inputs.lock.json"), lock.to_string())?;
+	let reply = bench.run(&parsed(STONE))?;
+	assert_eq!(reply["rebuilt"], json!(["colour"]));
+	let changes = bench.ask(&Query::Changes { from: None })?;
+	assert_eq!(
+		changes["edits"],
+		json!([{
+			"path": "/locked/pigmentColour/sha256", "from": locked, "to": sha256(&pixels)
+		}])
+	);
+	assert_eq!(changes["results"]["changed"], json!(["colour", "skin"]));
+	assert_eq!(
+		changes["files"]["changed"],
+		json!(["beach_stone_colour.ktx2"])
+	);
 	Ok(())
 }
 
@@ -222,6 +654,10 @@ fn closed_solid_has_no_open_edge() -> Result<()> {
 		assert_eq!(part["triangles"], triangles);
 		assert_eq!(part["boundaryEdges"], 0);
 		assert_eq!(part["tangledEdges"], 0);
+		assert_eq!(part["outwardShare"], 1.0);
+		// Less than the box around it, and more than half of the ellipsoid inside that.
+		let volume = part["volumeM3"].as_f64().context("a closed solid")?;
+		assert!((0.00005..0.00015).contains(&volume), "{volume}");
 	}
 
 	let cut = bench.ask(&Query::Section {
@@ -238,6 +674,61 @@ fn closed_solid_has_no_open_edge() -> Result<()> {
 	Ok(())
 }
 
+// Rows run bottom to top for a surface seen from outside. Listed the other way they
+// build the same points facing the axis, which is a valid surface and says so.
+#[test]
+fn the_order_of_rows_decides_the_front() -> Result<()> {
+	let reversed = |text: &str| {
+		let mut recipe = untextured(text);
+		let levels = recipe["steps"][0]["profile"]["levels"]
+			.as_array_mut()
+			.expect("levels");
+
+		for level in levels {
+			level["rows"].as_array_mut().expect("rows").reverse();
+		}
+
+		recipe
+	};
+	let bench = Bench::new()?;
+	let reply = bench.run(&reversed(WALL))?;
+	assert_eq!(reply["outputs"][0]["outwardShare"], 0.0);
+	assert_eq!(
+		reply["outputs"][0]["sizeMm"],
+		json!([1980.0, 2750.0, 3960.0])
+	);
+	let measured = bench.ask(&Query::Measure {
+		part: "house_wall_right.glb".into(),
+	})?;
+	assert_eq!(measured["parts"][0]["outwardShare"], 0.0);
+
+	let volume = |recipe: &Value| -> Result<f64> {
+		let bench = Bench::new()?;
+		bench.run(recipe)?;
+		let measured = bench.ask(&Query::Measure {
+			part: "spindle".into(),
+		})?;
+		measured["parts"][0]["volumeM3"]
+			.as_f64()
+			.context("a volume")
+	};
+	let outside = volume(&parsed(SPINDLE))?;
+	assert!(outside > 0.05, "{outside}");
+	let inside = volume(&reversed(SPINDLE))?;
+	assert!(
+		(inside + outside).abs() < 1e-12,
+		"{inside} inside out, {outside} outside"
+	);
+
+	let told = crate::describe::answer(Some("revolve"), &[])?;
+	let facing = told["facing"].as_str().context("the rule")?;
+	assert!(
+		facing.contains("bottom to top face away from the axis"),
+		"{facing}"
+	);
+	Ok(())
+}
+
 #[test]
 fn failed_edit_leaves_the_previous_revision_untouched() -> Result<()> {
 	let bench = Bench::new()?;
@@ -251,6 +742,10 @@ fn failed_edit_leaves_the_previous_revision_untouched() -> Result<()> {
 	let failure = bench.run(&typo).expect_err("an unknown field");
 	assert_eq!(failure.detail().code, Code::InvalidRecipe);
 	assert_eq!(failure.detail().step.as_deref(), Some("earth"));
+	assert_eq!(
+		failure.detail().field.as_deref(),
+		Some("steps[0].arcDegrees")
+	);
 	assert!(
 		failure
 			.detail()
@@ -270,11 +765,12 @@ fn failed_edit_leaves_the_previous_revision_untouched() -> Result<()> {
 	assert_eq!(detail.measured, Some(json!([1980.0, 3100.0, 3960.0])));
 	assert_eq!(
 		detail.next,
-		"multiply every `heightM` in level 1 of step `earth` by 0.887"
+		"multiply every `heightM` in level 1 of step `earth` by 0.887 and write each product \
+		 to 3 decimals"
 	);
 	assert_eq!(published(&bench.store())?, before);
-	let leftovers: Vec<_> = fs::read_dir(bench.store())?
-		.filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+	let leftovers: Vec<_> = names(&bench.store())?
+		.into_iter()
 		.filter(|name| name.starts_with("stage-"))
 		.collect();
 	assert!(leftovers.is_empty(), "{leftovers:?}");
@@ -297,6 +793,12 @@ fn failed_edit_leaves_the_previous_revision_untouched() -> Result<()> {
 	assert_eq!(again["revision"], first["revision"]);
 	assert_eq!(again["unchanged"], true);
 	assert_eq!(published(&bench.store())?, before);
+
+	// The folder has one status, whichever revision a caller names.
+	let failure = bench
+		.ask_about(first["revision"].as_str(), &Query::Status)
+		.expect_err("a revision that status would ignore");
+	assert_eq!(failure.detail().code, Code::Usage);
 	Ok(())
 }
 
@@ -311,11 +813,14 @@ fn changed_material_reuses_cached_geometry() -> Result<()> {
 	let cache = bench.store().join("cache");
 	let marked = PLANTED.to_le_bytes();
 
+	// A different result stored whole: the mark, under the digest that vouches for it.
 	for path in files(&cache)?.into_keys() {
 		let mut bytes = fs::read(&path)?;
-		let uv1 = 16 + UV1_OFFSET;
+		let uv1 = MESH_IN_ENTRY + UV1_OFFSET;
 		ensure!(bytes[uv1..uv1 + 4] != marked, "the mark must be new");
 		bytes[uv1..uv1 + 4].copy_from_slice(&marked);
+		let vouched = digest::raw(&bytes[digest::BYTES..]);
+		bytes[..digest::BYTES].copy_from_slice(&vouched);
 		fs::write(path, bytes)?;
 	}
 
@@ -324,10 +829,7 @@ fn changed_material_reuses_cached_geometry() -> Result<()> {
 	assert_ne!(second["revision"], first["revision"]);
 	assert_eq!(second["rebuilt"], json!([]));
 	assert_eq!(second["reused"], json!(["earth[0]", "earth[1]"]));
-	let folder = bench
-		.store()
-		.join("revisions")
-		.join(second["revision"].as_str().context("id")?);
+	let folder = bench.revision(&second)?;
 
 	for part in second["outputs"].as_array().context("outputs")? {
 		let model = fs::read(folder.join(part["file"].as_str().context("file")?))?;
@@ -341,10 +843,10 @@ fn changed_material_reuses_cached_geometry() -> Result<()> {
 	let changes = bench.ask(&Query::Changes { from: None })?;
 	assert_eq!(
 		changes["edits"],
-		json!([{"path": "/steps/1/roughness", "from": 0.93, "to": 0.5}])
+		json!([{"path": "/steps/plaster/roughness", "from": 0.93, "to": 0.5}])
 	);
-	assert_eq!(changes["kept"], json!(["earth[0]", "earth[1]"]));
-	assert_eq!(changes["changed"], json!(["plaster"]));
+	assert_eq!(changes["results"]["kept"], json!(["earth[0]", "earth[1]"]));
+	assert_eq!(changes["results"]["changed"], json!(["plaster"]));
 
 	// A changed shape is rebuilt, and the mark is gone from that level only.
 	recipe["steps"][0]["profile"]["levels"][0]["segments"] = json!(20);
@@ -365,21 +867,93 @@ fn changes_name_the_edit_and_what_it_rebuilt() -> Result<()> {
 	let changes = bench.ask(&Query::Changes { from: None })?;
 	assert_eq!(
 		changes["edits"],
-		json!([{"path": "/steps/0/profile/wear", "from": 0.81, "to": 0.8}])
+		json!([{"path": "/steps/pebble/profile/wear", "from": 0.81, "to": 0.8}])
 	);
-	assert_eq!(changes["changed"], json!(["pebble[0]", "pebble[1]"]));
-	assert_eq!(changes["kept"], json!(["skin"]));
 	assert_eq!(
-		changes["changedFiles"],
+		changes["results"],
+		json!({
+			"added": [], "changed": ["pebble[0]", "pebble[1]"], "kept": ["skin"], "removed": []
+		})
+	);
+	assert_eq!(
+		changes["files"]["changed"],
 		json!(["beach_stone.glb", "beach_stone_lod1.glb"])
 	);
-	// A softer outline moves the surface by microns: the area and the exact bounds
-	// change, while the counts and the size to a tenth of a millimetre stay.
+	// A softer outline moves the surface by microns: the area, the volume and the exact
+	// bounds change, while the counts and the size to a tenth of a millimetre stay.
 	let moved = &changes["measures"][0];
 	assert_eq!(moved["file"], "beach_stone.glb");
 	let names: Vec<_> = moved.as_object().context("a measure")?.keys().collect();
-	assert_eq!(names, ["areaM2", "boundsM", "file"]);
+	assert_eq!(names, ["areaM2", "boundsM", "file", "volumeM3"]);
 	assert!(moved["areaM2"][0].as_f64() < moved["areaM2"][1].as_f64());
+	Ok(())
+}
+
+// An edit keeps its path when a step is added in front of it, a file that lost its
+// name is listed under the name it had, and a revision that is not current is
+// compared only with one that the caller names.
+#[test]
+fn changes_follow_steps_by_name_and_files_by_what_became_of_them() -> Result<()> {
+	let bench = Bench::new()?;
+	let mut recipe = untextured(WALL);
+	let first = bench.run(&recipe)?;
+
+	let lime = json!({"id": "lime", "op": "material", "name": "lime", "roughness": 0.8});
+	recipe["steps"]
+		.as_array_mut()
+		.context("steps")?
+		.insert(0, lime);
+	node(&mut recipe, 1)["material"] = json!("lime");
+	let second = bench.run(&recipe)?;
+	let changes = bench.ask(&Query::Changes { from: None })?;
+	let paths: Vec<_> = changes["edits"]
+		.as_array()
+		.context("edits")?
+		.iter()
+		.filter_map(|edit| edit["path"].as_str())
+		.collect();
+	assert_eq!(
+		paths,
+		[
+			"/outputs/house_wall_right_lod1.glb/nodes/0/material",
+			"/steps",
+			"/steps/lime/name",
+			"/steps/lime/op",
+			"/steps/lime/roughness",
+		]
+	);
+	assert_eq!(
+		changes["edits"][1],
+		json!({
+			"path": "/steps", "from": ["earth", "plaster"], "to": ["lime", "earth", "plaster"]
+		})
+	);
+	assert_eq!(changes["results"]["added"], json!(["lime"]));
+
+	recipe["outputs"][1]["file"] = json!("house_wall_far.glb");
+	bench.run(&recipe)?;
+	let changes = bench.ask(&Query::Changes { from: None })?;
+	assert_eq!(
+		changes["files"]["removed"],
+		json!(["house_wall_right_lod1.glb"])
+	);
+	assert_eq!(changes["files"]["added"], json!(["house_wall_far.glb"]));
+	assert_eq!(changes["files"]["changed"], json!([]));
+
+	let (first, second) = (first["revision"].as_str(), second["revision"].as_str());
+	let failure = bench
+		.ask_about(second, &Query::Changes { from: None })
+		.expect_err("a revision that is not current has no known parent");
+	assert_eq!(failure.detail().code, Code::UnknownRevision);
+	assert!(
+		failure.detail().next.contains("--from REVISION"),
+		"{failure}"
+	);
+	let from = first.map(str::to_owned);
+	let named = bench.ask_about(second, &Query::Changes { from })?;
+	assert_eq!(named["from"], json!(first));
+	assert_eq!(named["to"], json!(second));
+	assert_eq!(named["results"]["added"], json!(["lime"]));
 	Ok(())
 }
 
@@ -389,7 +963,7 @@ type Case = (&'static str, fn(&mut Value), Code, Option<&'static str>);
 #[test]
 fn recipes_refuse_what_they_do_not_know() {
 	let stone = untextured(STONE);
-	let cases: [Case; 13] = [
+	let cases: [Case; 20] = [
 		(
 			"a field of the recipe",
 			|r| r["seed"] = json!(1),
@@ -403,39 +977,87 @@ fn recipes_refuse_what_they_do_not_know() {
 			Some("version"),
 		),
 		(
-			"a field of a step",
+			"a field of a profile",
 			|r| r["steps"][0]["profile"]["wearr"] = json!(1),
 			Code::InvalidRecipe,
-			Some("steps[0]"),
+			Some("steps[0].profile.wearr"),
+		),
+		(
+			"a number written as text",
+			|r| r["steps"][0]["profile"]["wear"] = json!("big"),
+			Code::InvalidRecipe,
+			Some("steps[0].profile.wear"),
+		),
+		(
+			"a count written as a fraction",
+			|r| r["steps"][0]["profile"]["levels"][1]["segments"] = json!(14.5),
+			Code::InvalidRecipe,
+			Some("steps[0].profile.levels[1].segments"),
+		),
+		(
+			"a curve",
+			|r| r["steps"][0]["profile"]["curve"] = json!("spline"),
+			Code::InvalidRecipe,
+			Some("steps[0].profile.curve"),
 		),
 		(
 			"an operation",
 			|r| r["steps"][0]["op"] = json!("extrude"),
 			Code::InvalidRecipe,
-			Some("steps[0]"),
+			Some("steps[0].op"),
+		),
+		(
+			"a field of a material",
+			|r| r["steps"][1]["roughness"] = json!([0.5]),
+			Code::InvalidRecipe,
+			Some("steps[1].roughness"),
 		),
 		(
 			"a field of an output",
 			|r| r["outputs"][0]["scale"] = json!(2),
 			Code::InvalidRecipe,
-			Some("outputs[0]"),
+			Some("outputs[0].scale"),
+		),
+		(
+			"a level written as text",
+			|r| node(r, 1)["level"] = json!("one"),
+			Code::InvalidRecipe,
+			Some("outputs[1].nodes[0].level"),
+		),
+		(
+			"an output that names its surface beside its nodes",
+			|r| r["outputs"][0]["mesh"] = json!("pebble"),
+			Code::InvalidRecipe,
+			Some("outputs[0].mesh"),
+		),
+		(
+			"a second node in one file",
+			|r| {
+				let second = node(r, 0).clone();
+				r["outputs"][0]["nodes"]
+					.as_array_mut()
+					.expect("nodes")
+					.push(second);
+			},
+			Code::LimitExceeded,
+			Some("outputs[0].nodes"),
 		),
 		(
 			"a material that is not a step",
-			|r| r["outputs"][0]["material"] = json!("gold"),
+			|r| node(r, 0)["material"] = json!("gold"),
 			Code::UnknownReference,
-			Some("outputs[0].material"),
+			Some("outputs[0].nodes[0].material"),
 		),
 		(
 			"a level that the step lacks",
-			|r| r["outputs"][1]["level"] = json!(2),
+			|r| node(r, 1)["level"] = json!(2),
 			Code::UnknownReference,
-			Some("outputs[1].level"),
+			Some("outputs[1].nodes[0].level"),
 		),
 		(
 			"a level that nothing publishes",
 			|r| {
-				r["outputs"][1]["level"] = json!(0);
+				node(r, 1)["level"] = json!(0);
 				r["outputs"][1]["checks"] = json!({});
 			},
 			Code::UnknownReference,
@@ -448,8 +1070,8 @@ fn recipes_refuse_what_they_do_not_know() {
 			Some("outputs[0].file"),
 		),
 		(
-			"two files of one name",
-			|r| r["outputs"][1]["file"] = json!("beach_stone.glb"),
+			"two files that differ by case alone",
+			|r| r["outputs"][1]["file"] = json!("Beach_Stone.glb"),
 			Code::InvalidRecipe,
 			Some("outputs[1].file"),
 		),
@@ -485,7 +1107,11 @@ fn recipes_refuse_what_they_do_not_know() {
 		);
 		assert!(!failure.detail().next.is_empty(), "{what}");
 	}
+}
 
+#[test]
+fn recipes_refuse_what_cannot_be_built_as_written() {
+	let stone = untextured(STONE);
 	// The budget is counted from the lattice, with the largest count that fits.
 	let mut wide = stone.clone();
 	wide["steps"][0]["profile"]["levels"][0]["segments"] = json!(36);
@@ -496,21 +1122,210 @@ fn recipes_refuse_what_they_do_not_know() {
 		"{failure}"
 	);
 
+	// A budget that no count of segments fits is said to be one, with the least that does.
+	let mut starved = stone.clone();
+	starved["outputs"][0]["checks"]["maxTriangles"] = json!(2);
+	let next = refused(&starved).detail().next.clone();
+	assert!(next.starts_with("no `segments` value fits"), "{next}");
+	assert!(next.contains("raise the limit to 132 or more"), "{next}");
+
 	let mut ramp = parsed(WALL);
 	ramp["steps"][1]["source"]["height"] = json!(64);
-	assert_eq!(refused(&ramp).detail().field.as_deref(), Some("steps[1]"));
+	assert_eq!(
+		refused(&ramp).detail().field.as_deref(),
+		Some("steps[1].source.height")
+	);
 	let mut order = parsed(WALL);
 	order["steps"].as_array_mut().expect("steps").swap(1, 2);
 	assert_eq!(refused(&order).detail().code, Code::UnknownReference);
+
+	// One key, two values: a reader that kept the last would build what nobody wrote.
+	let twice = STONE.replace("\"wear\": 0.81,", "\"wear\": 0.81, \"wear\": 0.5,");
+	assert_ne!(twice, STONE);
+	let failure = Recipe::parse(&twice).expect_err("a key given twice");
+	assert_eq!(failure.detail().code, Code::InvalidRecipe);
+	assert_eq!(
+		failure.detail().field.as_deref(),
+		Some("steps[0].profile.wear")
+	);
+}
+
+// Two rows that differ in the recipe and land on the same stored positions leave faces
+// without area. The refusal names the row, not only the step.
+#[test]
+fn a_surface_that_collapses_names_its_row() -> Result<()> {
+	let bench = Bench::new()?;
+	let mut recipe = untextured(WALL);
+	recipe["steps"][0]["profile"]["levels"][0]["rows"][1] =
+		json!({"radiusM": 1.980_000_000_000_1, "heightM": 1e-50, "v": 0.09});
+	let failure = bench
+		.run(&recipe)
+		.expect_err("a row on top of the one before");
+	let detail = failure.detail();
+	assert_eq!(detail.code, Code::InvalidGeometry);
+	assert_eq!(detail.step.as_deref(), Some("earth"));
+	assert_eq!(
+		detail.field.as_deref(),
+		Some("steps[0].profile.levels[0].rows[1]")
+	);
+	assert!(Store::open(&bench.store())?.head()?.is_none());
+	Ok(())
+}
+
+// Follows `next` the way an agent would: finds the field and the number, types them.
+fn follow(recipe: &mut Value, next: &str) -> Result<()> {
+	let mut quoted = next.split('`').skip(1).step_by(2);
+	let field = quoted.next().context("a field")?;
+	let step = quoted.next().context("a step")?;
+	let steps = recipe["steps"].as_array_mut().context("steps")?;
+	let profile = &mut steps
+		.iter_mut()
+		.find(|found| found["id"] == step)
+		.with_context(|| format!("no step `{step}` for: {next}"))?["profile"];
+	let after = |word: &str| -> Result<&str> {
+		let rest = next.split_once(word).context("the word")?.1;
+		rest.split_whitespace().next().context("a value")
+	};
+
+	if let Some(axis) = field.strip_prefix("profile.halfSizeM[") {
+		let axis: usize = axis.trim_end_matches(']').parse()?;
+		profile["halfSizeM"][axis] = json!(after(" to ")?.parse::<f64>()?);
+		return Ok(());
+	}
+
+	ensure!(
+		field == "radiusM" || field == "heightM",
+		"unknown advice: {next}"
+	);
+	let level: usize = after("in level ")?.parse()?;
+	let factor: f64 = after(" by ")?.parse()?;
+	let decimals: usize = after("product to ")?.parse()?;
+
+	for row in profile["levels"][level]["rows"]
+		.as_array_mut()
+		.context("rows")?
+	{
+		let product = row[field].as_f64().context("a number")? * factor;
+		row[field] = json!(format!("{product:.decimals$}").parse::<f64>()?);
+	}
+
+	Ok(())
+}
+
+// Runs a recipe and follows its advice until it publishes. Returns every piece of
+// advice that was given on the way.
+fn advised(recipe: &mut Value) -> Result<Vec<String>> {
+	let bench = Bench::new()?;
+	let mut given = Vec::new();
+
+	for _ in 0..6 {
+		let Err(failure) = bench.run(recipe) else {
+			return Ok(given);
+		};
+		let next = failure.detail().next.clone();
+		ensure!(!given.contains(&next), "the advice repeats: {next}");
+		follow(recipe, &next)?;
+		given.push(next);
+	}
+
+	anyhow::bail!("six edits did not reach the target: {given:?}")
+}
+
+// Advice is tried on the real builder before it is given, so following it publishes,
+// however tight the tolerance and however the size depends on the field.
+#[test]
+fn advice_reaches_the_target() -> Result<()> {
+	// A tolerance finer than four decimals of a metre can express.
+	let mut tight = untextured(STONE);
+	tight["steps"][0]["profile"]["halfSizeM"] = json!([0.0437, 0.0163, 0.0331]);
+	tight["outputs"][0]["checks"]["sizeMm"] =
+		json!({"target": [82.2, 30.9, 61.1], "tolerance": 0.05});
+	tight["outputs"][1]["checks"] = json!({});
+	let given = advised(&mut tight)?;
+	assert_eq!(given.len(), 3, "one edit an axis: {given:?}");
+	assert!(given[0].starts_with("set `profile.halfSizeM["), "{given:?}");
+
+	// A height that does not grow in proportion to the field that sets it: most of it
+	// is the twist, so a third of the half size takes off a quarter of the height.
+	for twist in [0.02, 0.03] {
+		let mut twisted = untextured(STONE);
+		twisted["steps"][0]["profile"]["twistM"] = json!(twist);
+		let given = advised(&mut twisted)?;
+		assert_eq!(given.len(), 1, "one edit lands at {twist}: {given:?}");
+	}
+
+	// Rows, scaled by a factor and written to the decimals the advice names.
+	let mut wall = untextured(WALL);
+	wall["outputs"][0]["checks"]["sizeMm"] =
+		json!({"target": [2500, 3000, 5000], "tolerance": 0.05});
+	wall["outputs"][1]["checks"] = json!({});
+	let given = advised(&mut wall)?;
+	assert_eq!(given.len(), 2, "{given:?}");
+	Ok(())
+}
+
+// One radius cannot make a half ring 2500 mm deep and 3960 mm wide. Advice that
+// fixed one and then the other would go on for ever.
+#[test]
+fn advice_says_when_no_value_exists() {
+	let bench = Bench::new().expect("a scratch folder");
+	let mut wall = untextured(WALL);
+
+	for output in 0..2 {
+		wall["outputs"][output]["checks"]["sizeMm"]["target"] = json!([2500, 2750, 3960]);
+	}
+
+	let failure = bench.run(&wall).expect_err("a target that no radius meets");
+	let next = &failure.detail().next;
+	assert!(
+		next.starts_with("no value of a factor on `radiusM` satisfies `checks.sizeMm`"),
+		"{next}"
+	);
+	assert!(next.contains("x needs 1.263 and z needs 1"), "{next}");
+
+	// A twist taller than the target, which no height can take back.
+	let mut twisted = untextured(STONE);
+	twisted["steps"][0]["profile"]["twistM"] = json!(0.05);
+	let failure = bench.run(&twisted).expect_err("a twist above the target");
+	let next = &failure.detail().next;
+	assert!(
+		next.starts_with("no value of `profile.halfSizeM[1]` satisfies"),
+		"{next}"
+	);
+}
+
+// The check that missed by the most leads, whatever the order of the outputs.
+#[test]
+fn failed_checks_are_listed_largest_first() {
+	let bench = Bench::new().expect("a scratch folder");
+	let mut recipe = untextured(WALL);
+	let stretch = |recipe: &mut Value, level: usize, factor: f64| {
+		let rows = recipe["steps"][0]["profile"]["levels"][level]["rows"]
+			.as_array_mut()
+			.expect("rows");
+
+		for row in rows {
+			row["heightM"] = json!(row["heightM"].as_f64().expect("a height") * factor);
+		}
+	};
+	stretch(&mut recipe, 0, 1.1);
+	stretch(&mut recipe, 1, 1.5);
+	let failure = bench.run(&recipe).expect_err("both levels too tall");
+	let detail = failure.detail();
+	assert_eq!(detail.field.as_deref(), Some("outputs[1].checks.sizeMm"));
+	assert_eq!(detail.related.len(), 1);
+	assert_eq!(
+		detail.related[0].field.as_deref(),
+		Some("outputs[0].checks.sizeMm")
+	);
 }
 
 #[test]
 fn inputs_are_read_only_under_their_lock() -> Result<()> {
 	let bench = Bench::new()?.with_pigment()?;
 	let recipe = bench.recipe(&parsed(STONE))?;
-	let estimate = evaluate::check(&recipe)?;
-	assert_eq!(estimate["meshes"][0]["triangles"], 1496);
-	assert_eq!(estimate["textures"][2]["width"], 256);
+	let lock_path = bench.root.path().join("inputs.lock.json");
+	Project::load(&recipe)?;
 
 	let pigment = bench.root.path().join(PIGMENT_FILES[0]);
 	let mut pixels = fs::read(&pigment)?;
@@ -523,10 +1338,12 @@ fn inputs_are_read_only_under_their_lock() -> Result<()> {
 		Some("inputs.pigmentColour.sha256")
 	);
 	assert_eq!(failure.detail().measured, Some(json!(sha256(&pixels))));
+	pixels[0] ^= 1;
+	fs::write(&pigment, &pixels)?;
 
 	let mut lock = parsed(STONE_LOCK);
 	lock["inputs"]["pigmentColour"]["file"] = json!("../recipe.json");
-	fs::write(bench.root.path().join("inputs.lock.json"), lock.to_string())?;
+	fs::write(&lock_path, lock.to_string())?;
 	let failure = evaluate::check(&recipe).expect_err("a path out of the folder");
 	assert!(
 		failure
@@ -536,13 +1353,25 @@ fn inputs_are_read_only_under_their_lock() -> Result<()> {
 		"{failure}"
 	);
 
+	let mut lock = parsed(STONE_LOCK);
+	lock["inputs"]["pigmentColour"]["width"] = json!("wide");
+	fs::write(&lock_path, lock.to_string())?;
+	let failure = evaluate::check(&recipe).expect_err("a width that is no number");
+	assert_eq!(
+		failure.detail().field.as_deref(),
+		Some("inputs.pigmentColour.width")
+	);
+
 	let mut unlisted = parsed(STONE);
 	unlisted["steps"][1]["source"]["name"] = json!("moss");
-	fs::write(bench.root.path().join("inputs.lock.json"), STONE_LOCK)?;
-	pixels[0] ^= 1;
-	fs::write(&pigment, &pixels)?;
+	fs::write(&lock_path, STONE_LOCK)?;
 	let failure = evaluate::check(&bench.recipe(&unlisted)?).expect_err("an input not locked");
 	assert_eq!(failure.detail().code, Code::UnknownReference);
+	assert_eq!(failure.detail().step.as_deref(), Some("colour"));
+	assert_eq!(
+		failure.detail().field.as_deref(),
+		Some("steps[1].source.name")
+	);
 	assert_eq!(
 		failure.detail().allowed,
 		Some(json!(["pigmentColour", "pigmentNormal"]))
@@ -550,17 +1379,180 @@ fn inputs_are_read_only_under_their_lock() -> Result<()> {
 	Ok(())
 }
 
+// A link is followed to what it names, and what it names must still be the recipe's.
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_folder_is_not_read() -> Result<()> {
+	let bench = Bench::new()?.with_pigment()?;
+	let recipe = bench.recipe(&parsed(STONE))?;
+	let pigment = bench.root.path().join(PIGMENT_FILES[0]);
+	let elsewhere = tempfile::tempdir()?;
+	let outside = elsewhere.path().join("pixels");
+	fs::rename(&pigment, &outside)?;
+	std::os::unix::fs::symlink(&outside, &pigment)?;
+	let failure = Project::load(&recipe).err().context("a link that leaves")?;
+	assert_eq!(failure.detail().code, Code::InvalidInput);
+	assert!(
+		failure
+			.detail()
+			.message
+			.contains("is a link that leaves the recipe's folder"),
+		"{failure}"
+	);
+
+	// The same pixels behind a link that stays inside are the recipe's own.
+	fs::remove_file(&pigment)?;
+	let inside = bench.root.path().join("kept");
+	fs::rename(&outside, &inside)?;
+	std::os::unix::fs::symlink(&inside, &pigment)?;
+	Project::load(&recipe)?;
+	Ok(())
+}
+
+// What a path names is settled before it is read: a pipe would never end, and a file
+// of another length is not the image it is declared to be, however large it is.
+#[cfg(unix)]
+#[test]
+fn inputs_are_sized_before_they_are_read() -> Result<()> {
+	let bench = Bench::new()?.with_pigment()?;
+	let recipe = bench.recipe(&parsed(STONE))?;
+	let pigment = bench.root.path().join(PIGMENT_FILES[0]);
+	let lock_path = bench.root.path().join("inputs.lock.json");
+
+	// Three gibibytes that take no room on disk, and would take all of it in memory.
+	let huge = 3 << 30;
+	fs::File::options()
+		.write(true)
+		.open(&pigment)?
+		.set_len(huge)?;
+	let failure = evaluate::check(&recipe).expect_err("a file of another length");
+	let detail = failure.detail();
+	assert_eq!(detail.code, Code::InvalidInput);
+	assert_eq!(detail.field.as_deref(), Some("inputs.pigmentColour"));
+	assert_eq!(detail.measured, Some(json!(huge)));
+	assert_eq!(detail.allowed, Some(json!(512 * 256 * 3)));
+
+	fs::remove_file(&pigment)?;
+	let made = std::process::Command::new("mkfifo")
+		.arg(&pigment)
+		.status()?;
+	ensure!(made.success(), "mkfifo is needed for this test");
+	let failure = evaluate::check(&recipe).expect_err("a pipe");
+	assert_eq!(failure.detail().code, Code::InvalidInput);
+	assert_eq!(
+		failure.detail().field.as_deref(),
+		Some("inputs.pigmentColour")
+	);
+	assert!(
+		failure.detail().message.contains("not a regular file"),
+		"{failure}"
+	);
+
+	// A size whose byte count does not fit a machine word is refused as a size.
+	let mut lock = parsed(STONE_LOCK);
+	lock["inputs"]["pigmentColour"]["width"] = json!(1_u64 << 40);
+	lock["inputs"]["pigmentColour"]["height"] = json!(1_u64 << 40);
+	fs::write(&lock_path, lock.to_string())?;
+	let failure = evaluate::check(&recipe).expect_err("a size beyond any texture");
+	let detail = failure.detail();
+	assert_eq!(detail.measured, Some(json!([1_u64 << 40, 1_u64 << 40])));
+	assert_eq!(detail.allowed, Some(json!([1, 4096])));
+
+	let failure = evaluate::check(bench.root.path()).expect_err("a folder as the recipe");
+	assert_eq!(failure.detail().code, Code::InvalidInput);
+	let long = bench.root.path().join("long.json");
+	fs::File::create(&long)?.set_len(5 << 20)?;
+	let failure = evaluate::check(&long).expect_err("a recipe beyond the limit");
+	assert_eq!(failure.detail().code, Code::LimitExceeded);
+	assert_eq!(failure.detail().measured, Some(json!(5 << 20)));
+	Ok(())
+}
+
+// Every level may be within its limits while the recipe as a whole is hours of work.
+// The sum is counted and refused before a point is placed, and `check` shows it.
+#[test]
+fn work_is_counted_and_bounded_before_it_starts() -> Result<()> {
+	let bench = Bench::new()?;
+	let estimate = evaluate::check(&bench.recipe(&untextured(STONE))?)?;
+	let tests = estimate["work"]["visibilityTests"]
+		.as_u64()
+		.context("a count")?;
+	assert_eq!(tests, (750 * 32 * 187) + (100 * 32 * 25));
+	assert_eq!(estimate["work"]["allowed"], MAX_RAY_TESTS);
+	assert!(estimate["work"]["estimatedSeconds"].as_f64() < Some(1.));
+
+	// Eight levels, each a few triangles below the limit of one.
+	let mut heavy = untextured(STONE);
+	let level = json!({"segments": 104, "sections": 106});
+	heavy["steps"][0]["profile"]["levels"] = json!(vec![level; 8]);
+	let mut outputs = Vec::new();
+
+	for level in 0..8 {
+		outputs.push(json!({
+			"file": format!("level{level}.glb"),
+			"nodes": [{"name": "solid", "mesh": "pebble", "level": level, "material": "skin"}],
+		}));
+	}
+
+	heavy["outputs"] = json!(outputs);
+	let started = std::time::Instant::now();
+	let failure = bench
+		.run(&heavy)
+		.expect_err("more work than one evaluation may ask");
+	assert!(started.elapsed() < Duration::from_secs(5), "refused late");
+	let detail = failure.detail();
+	assert_eq!(detail.code, Code::LimitExceeded);
+	assert_eq!(detail.field.as_deref(), Some("steps[0].profile.levels[0]"));
+	assert_eq!(detail.allowed, Some(json!([0, MAX_RAY_TESTS])));
+	assert!(detail.measured.as_ref().and_then(Value::as_u64) > Some(MAX_RAY_TESTS));
+	assert!(
+		detail
+			.next
+			.starts_with("no `segments` value of level 0 in step `pebble` fits"),
+		"{failure}"
+	);
+	let refused = evaluate::check(&bench.recipe(&heavy)?).expect_err("the estimate as well");
+	assert_eq!(refused.detail().code, Code::LimitExceeded);
+
+	// One level too heavy beside two that fit: the advice is a count, and it holds.
+	heavy["steps"][0]["profile"]["levels"] = json!([
+		{"segments": 104, "sections": 106}, {"segments": 104, "sections": 106},
+		{"segments": 60, "sections": 60}
+	]);
+	heavy["outputs"]
+		.as_array_mut()
+		.context("outputs")?
+		.truncate(3);
+	let failure = evaluate::check(&bench.recipe(&heavy)?).expect_err("three heavy levels");
+	let next = &failure.detail().next;
+	let fit: u64 = next
+		.strip_prefix("set `segments` of level 0 in step `pebble` to ")
+		.and_then(|rest| rest.split_whitespace().next())
+		.with_context(|| format!("a count in: {next}"))?
+		.parse()?;
+	heavy["steps"][0]["profile"]["levels"][0]["segments"] = json!(fit + 1);
+	assert!(
+		evaluate::check(&bench.recipe(&heavy)?).is_err(),
+		"one more is too many"
+	);
+	heavy["steps"][0]["profile"]["levels"][0]["segments"] = json!(fit);
+	let estimate = evaluate::check(&bench.recipe(&heavy)?)?;
+	assert!(estimate["work"]["visibilityTests"].as_u64() <= Some(MAX_RAY_TESTS));
+	Ok(())
+}
+
 #[test]
 fn store_drops_what_was_used_longest_ago() -> Result<()> {
 	let root = tempfile::tempdir()?;
 	let mut store = Store::create(root.path())?;
-	store.cache_bytes = 250;
-	let day = std::time::Duration::from_hours(24);
+	store.cache_bytes = 350;
+	let writer = store.lock()?;
+	let day = Duration::from_hours(24);
 
 	for (age, key) in [(3, "oldest"), (2, "middle"), (1, "newest")] {
-		store.cache("mesh", key, &[0; 100])?;
+		writer.cache("mesh", key, &[0; 100])?;
 		let path = root.path().join("cache").join(format!("mesh-{key}"));
-		let used = std::time::SystemTime::now() - day * age;
+		let used = SystemTime::now() - day * age;
 		fs::File::options()
 			.write(true)
 			.open(path)?
@@ -568,52 +1560,461 @@ fn store_drops_what_was_used_longest_ago() -> Result<()> {
 	}
 
 	// Reading is use, so the oldest entry becomes the newest.
-	assert!(store.cached("mesh", "oldest")?.is_some());
-	store.sweep()?;
-	assert!(store.cached("mesh", "middle")?.is_none());
-	assert!(store.cached("mesh", "oldest")?.is_some());
-	assert!(store.cached("mesh", "newest")?.is_some());
+	assert!(writer.cached("mesh", "oldest")?.is_some());
+	writer.sweep()?;
+	assert!(writer.cached("mesh", "middle")?.is_none());
+	assert_eq!(writer.cached("mesh", "oldest")?, Some(vec![0; 100]));
+	assert!(writer.cached("mesh", "newest")?.is_some());
 	Ok(())
 }
 
+// Revisions beyond the count go, oldest first, except the two that `head` names:
+// the current one and the one that `changes` compares it with.
 #[test]
-fn damaged_cache_entry_is_reported_and_never_published() -> Result<()> {
-	let bench = Bench::new()?;
-	let mut recipe = untextured(WALL);
-	bench.run(&recipe)?;
-	let before = published(&bench.store())?;
+fn old_revisions_go_and_the_two_that_head_names_stay() -> Result<()> {
+	let root = tempfile::tempdir()?;
+	let store = Store::create(root.path())?;
+	let writer = store.lock()?;
+	let name = |n: usize| format!("{n:016x}");
+	let age = |n: usize, days: u32| -> Result<()> {
+		let record = store.folder(&name(n)).join("revision.json");
+		let used = SystemTime::now() - Duration::from_hours(24) * days;
+		fs::File::options()
+			.write(true)
+			.open(record)?
+			.set_modified(used)?;
+		Ok(())
+	};
+	let count = REVISIONS_KEPT + 4;
 
-	for path in files(&bench.store().join("cache"))?.into_keys() {
-		fs::write(path, b"LKMB")?;
+	for n in 0..count {
+		writer.publish(writer.stage()?, &name(n), &json!({"n": n}))?;
 	}
 
+	writer.advance(&name(0))?;
+	writer.advance(&name(1))?;
+
+	// The two that `head` names are the oldest of all, as in a store that was copied.
+	for n in 0..count {
+		age(n, 100 - n as u32)?;
+	}
+
+	writer.sweep()?;
+	let known = store.known()?;
+	assert!(known.contains(&name(1)), "the current revision");
+	assert!(known.contains(&name(0)), "the one it replaced");
+	assert!(
+		!known.contains(&name(2)) && !known.contains(&name(3)),
+		"{known:?}"
+	);
+	assert_eq!(known.len(), REVISIONS_KEPT + 2);
+	Ok(())
+}
+
+// A result changed after it was cached is damage, whether it still reads as a mesh or
+// not, and is reported instead of being built into a revision.
+#[test]
+fn damaged_cache_entry_is_reported_and_never_published() -> Result<()> {
+	for damage in [
+		// One coordinate of one vertex: a valid mesh of another shape.
+		(|bytes: &mut Vec<u8>| {
+			bytes[MESH_IN_ENTRY..MESH_IN_ENTRY + 4].copy_from_slice(&2.5_f32.to_le_bytes());
+		}) as fn(&mut Vec<u8>),
+		|bytes: &mut Vec<u8>| bytes.truncate(MESH_IN_ENTRY),
+		|bytes: &mut Vec<u8>| bytes.truncate(4),
+	] {
+		let bench = Bench::new()?;
+		let mut recipe = untextured(WALL);
+
+		// Without checks, so that nothing but the digest stands in the way.
+		for output in 0..2 {
+			recipe["outputs"][output]["checks"] = json!({});
+		}
+
+		bench.run(&recipe)?;
+		let before = published(&bench.store())?;
+
+		for path in files(&bench.store().join("cache"))?.into_keys() {
+			let mut bytes = fs::read(&path)?;
+			damage(&mut bytes);
+			fs::write(path, bytes)?;
+		}
+
+		recipe["steps"][1]["roughness"] = json!(0.5);
+		let failure = bench.run(&recipe).expect_err("a damaged cache entry");
+		assert_eq!(failure.detail().code, Code::InvalidStore);
+		assert!(failure.detail().next.contains("remove"), "{failure}");
+		assert_eq!(published(&bench.store())?, before);
+	}
+
+	Ok(())
+}
+
+// The name of a revision says what its files should hold. Before an evaluation answers
+// "unchanged", it proves that they still do.
+#[test]
+fn a_published_file_that_changed_is_not_served() -> Result<()> {
+	let bench = Bench::new()?;
+	let recipe = untextured(WALL);
+	let first = bench.run(&recipe)?;
+	let folder = bench.revision(&first)?;
+	let model = folder.join("house_wall_right.glb");
+	let good = fs::read(&model)?;
+	fs::write(&model, b"junk")?;
+	let failure = bench
+		.run(&recipe)
+		.expect_err("junk under a revision's name");
+	let detail = failure.detail();
+	assert_eq!(detail.code, Code::InvalidStore);
+	assert_eq!(detail.allowed, Some(json!(sha256(&good))));
+	assert_eq!(detail.measured, Some(json!(sha256(b"junk"))));
+	let cut = Query::Section {
+		part: "house_wall_right.glb".into(),
+		axis: 1,
+		at_mm: 100.,
+	};
+	assert_eq!(
+		bench
+			.ask(&cut)
+			.expect_err("a query of that file")
+			.detail()
+			.code,
+		Code::InvalidStore
+	);
+
+	// The advice is to remove the revision. After that it is built again, the same.
+	assert!(
+		detail.next.contains(&folder.display().to_string()),
+		"{failure}"
+	);
+	fs::remove_dir_all(&folder)?;
+	let again = bench.run(&recipe)?;
+	assert_eq!(again["revision"], first["revision"]);
+	assert_eq!(again["reused"], json!(["earth[0]", "earth[1]"]));
+	assert_eq!(fs::read(&model)?, good);
+	Ok(())
+}
+
+// A run can die at any instruction. Whatever it left is out of every reader's sight,
+// is never taken for a revision, and is gone after the next run.
+#[test]
+fn what_an_interrupted_run_left_is_cleared() -> Result<()> {
+	let bench = Bench::new()?;
+	let mut recipe = untextured(WALL);
+	let first = bench.run(&recipe)?;
 	recipe["steps"][1]["roughness"] = json!(0.5);
-	let failure = bench.run(&recipe).expect_err("a truncated cache entry");
+	let second = bench.run(&recipe)?;
+	let store = bench.store();
+
+	// Killed while removing a revision: its record is gone, some of its files are not.
+	let half = bench.revision(&first)?;
+	fs::remove_file(half.join("revision.json"))?;
+	// Killed between staging and publishing, while writing a file, and while deleting.
+	fs::create_dir_all(store.join("stage-dead"))?;
+	fs::write(store.join("stage-dead").join("half.glb"), b"half")?;
+	fs::write(store.join("write-dead"), b"half")?;
+	fs::write(store.join("cache").join("write-dead"), b"half")?;
+	fs::create_dir_all(store.join("trash").join("dead").join("gone"))?;
+
+	let summary = bench.ask(&Query::Summary)?;
+	assert_eq!(summary["revision"], second["revision"]);
+	let failure = bench
+		.ask_about(first["revision"].as_str(), &Query::Summary)
+		.expect_err("half a revision is no revision");
+	assert_eq!(failure.detail().code, Code::UnknownRevision);
+	assert_eq!(failure.detail().allowed, Some(json!([second["revision"]])));
+
+	recipe["steps"][1]["roughness"] = json!(0.6);
+	let third = bench.run(&recipe)?;
+	assert_eq!(third["previous"], second["revision"]);
+	assert!(!half.exists(), "half a revision is left");
+	assert_eq!(
+		names(&store)?,
+		[
+			"cache",
+			"head.json",
+			"last-run.json",
+			"lock",
+			"revisions",
+			"store.json",
+			"trash"
+		]
+		.map(str::to_owned)
+		.into()
+	);
+	assert!(
+		names(&store.join("trash"))?.is_empty(),
+		"what was removed is gone"
+	);
+	let cached = names(&store.join("cache"))?;
+	assert!(
+		cached.iter().all(|name| name.starts_with("mesh-")),
+		"{cached:?}"
+	);
+	Ok(())
+}
+
+// A folder is a store because an evaluation made it one. Evaluating into any other
+// folder would remove what it does not know there.
+#[test]
+fn a_folder_that_is_no_store_is_refused() -> Result<()> {
+	let bench = Bench::new()?;
+	fs::create_dir_all(bench.store())?;
+	fs::write(bench.store().join("notes.txt"), "mine")?;
+	let failure = bench
+		.run(&untextured(WALL))
+		.expect_err("a folder with other files");
 	assert_eq!(failure.detail().code, Code::InvalidStore);
-	assert!(failure.detail().next.contains("remove"), "{failure}");
+	assert_eq!(names(&bench.store())?, ["notes.txt".to_owned()].into());
+
+	fs::remove_file(bench.store().join("notes.txt"))?;
+	bench.run(&untextured(WALL))?;
+	fs::write(bench.store().join("store.json"), r#"{"format": 1}"#)?;
+	let failure = bench.ask(&Query::Summary).expect_err("another format");
+	assert_eq!(failure.detail().code, Code::InvalidStore);
+	assert!(
+		failure.detail().message.contains("another version"),
+		"{failure}"
+	);
+	Ok(())
+}
+
+// Three writers walk the same edits into one store. Each finds most revisions already
+// published by another, and every one of their runs succeeds.
+#[test]
+fn writers_of_one_store_take_turns() -> Result<()> {
+	const EDITS: usize = 24;
+	let bench = Bench::new()?;
+	let store = bench.store();
+	let mut recipes = Vec::new();
+
+	for edit in 0..EDITS {
+		let mut recipe = untextured(WALL);
+		recipe["steps"][1]["roughness"] = json!(edit as f64 / EDITS as f64);
+		let path = bench.root.path().join(format!("edit-{edit}.json"));
+		fs::write(&path, recipe.to_string())?;
+		recipes.push(path);
+	}
+
+	let failures: Vec<_> = std::thread::scope(|scope| {
+		let writers: Vec<_> = (0..3)
+			.map(|_| {
+				scope.spawn(|| {
+					let runs = recipes
+						.iter()
+						.map(|recipe| evaluate::run(recipe, &store, None));
+					runs.filter_map(std::result::Result::err)
+						.collect::<Vec<_>>()
+				})
+			})
+			.collect();
+		let joined = writers
+			.into_iter()
+			.map(|writer| writer.join().expect("a writer"));
+		joined
+			.flatten()
+			.map(|failure| failure.to_string())
+			.collect()
+	});
+	assert_eq!(failures, Vec::<String>::new());
+	let left = names(&store)?;
+	assert!(
+		left.iter().all(|name| !name.starts_with("stage-")),
+		"{left:?}"
+	);
+	assert_eq!(Store::open(&store)?.known()?.len(), REVISIONS_KEPT);
+	Ok(())
+}
+
+// Equal names are equal bytes, so a revision that is already there is the one being
+// published, whoever put it there.
+#[test]
+fn a_revision_that_is_there_is_published() -> Result<()> {
+	let root = tempfile::tempdir()?;
+	let store = Store::create(root.path())?;
+	let writer = store.lock()?;
+	writer.publish(writer.stage()?, "0123456789abcdef", &json!({"by": "first"}))?;
+	writer.publish(
+		writer.stage()?,
+		"0123456789abcdef",
+		&json!({"by": "second"}),
+	)?;
+	let record: Value = store.record("0123456789abcdef")?;
+	assert_eq!(record, json!({"by": "first"}));
+	let left = names(root.path())?;
+	assert!(
+		left.iter().all(|name| !name.starts_with("stage-")),
+		"{left:?}"
+	);
+	Ok(())
+}
+
+// Two agents edit the same revision. The first to run publishes. The second is told
+// that its parent was replaced, and nothing of its edit is published over the first.
+#[test]
+fn an_edit_from_a_replaced_revision_is_told_so() -> Result<()> {
+	let bench = Bench::new()?;
+	let mut recipe = untextured(WALL);
+	let fresh = bench
+		.run_from(&recipe, Some("0123456789abcdef"))
+		.expect_err("a parent in an empty store");
+	assert_eq!(fresh.detail().code, Code::ParentMoved);
+	assert_eq!(fresh.detail().measured, Some(Value::Null));
+
+	let first = bench.run(&recipe)?;
+	let parent = first["revision"].as_str().context("a revision")?;
+	recipe["steps"][1]["roughness"] = json!(0.5);
+	let winner = bench.run_from(&recipe, Some(parent))?;
+	let before = published(&bench.store())?;
+
+	let mut other = untextured(WALL);
+	other["steps"][1]["colourFactor"] = json!([0.2, 0.2, 0.2]);
+	let failure = bench
+		.run_from(&other, Some(parent))
+		.expect_err("the slower edit");
+	let detail = failure.detail();
+	assert_eq!(detail.code, Code::ParentMoved);
+	assert_eq!(detail.measured, Some(winner["revision"].clone()));
+	assert_eq!(detail.allowed, Some(json!(parent)));
+	let current = winner["revision"].as_str().context("a revision")?;
+	assert!(
+		detail.next.contains(&format!("--parent {current}")),
+		"{failure}"
+	);
+	assert!(
+		detail.next.contains(&format!("changes --from {parent}")),
+		"{failure}"
+	);
 	assert_eq!(published(&bench.store())?, before);
+	assert_eq!(
+		bench.ask(&Query::Status)?["lastRun"]["error"]["code"],
+		"parent-moved"
+	);
+
+	// Merged onto what won, and named by the start of its name, the edit publishes.
+	other["steps"][1]["roughness"] = json!(0.5);
+	let merged = bench.run_from(&other, Some(&current[..8]))?;
+	assert_eq!(merged["previous"], json!(current));
+	Ok(())
+}
+
+// Every first word gets one JSON reply, also one that is no command at all.
+#[test]
+fn a_mistyped_command_is_answered() {
+	let words = |words: &[&str]| {
+		words
+			.iter()
+			.map(|word| (*word).to_owned())
+			.collect::<Vec<_>>()
+	};
+	let mistyped = cli::reply(&words(&["chekc", "recipe.json"]), &[], &FIXED)
+		.expect("a reply")
+		.expect_err("no such command");
+	assert_eq!(mistyped.detail().code, Code::Usage);
+	let known = mistyped.detail().allowed.as_ref().expect("the commands");
+	assert!(
+		known
+			.as_array()
+			.is_some_and(|known| known.contains(&json!("check")))
+	);
+	assert!(
+		known
+			.as_array()
+			.is_some_and(|known| known.contains(&json!("stone")))
+	);
+	let none = cli::reply(&[], &[], &FIXED).expect("a reply");
+	assert_eq!(none.expect_err("no command").detail().code, Code::Usage);
+	assert!(cli::reply(&words(&["stone", "out"]), &[], &FIXED).is_none());
+}
+
+// The offset that lifts a ray off its surface is a share of the object, so the same
+// shape is lit the same at the size of a seed and at the size of a boulder.
+#[test]
+fn visibility_does_not_depend_on_size() -> Result<()> {
+	let mean = |scale: f64| -> Result<f32> {
+		let mut recipe = untextured(STONE);
+		let profile = &mut recipe["steps"][0]["profile"];
+		profile["twistM"] = json!(0.0018 * scale);
+		profile["halfSizeM"] = json!([0.04 * scale, 0.015 * scale, 0.03 * scale]);
+		recipe["outputs"][0]["checks"] = json!({});
+		recipe["outputs"][1]["checks"] = json!({});
+		let recipe = Recipe::parse(&recipe.to_string())?;
+		let mesh = recipe.resolve()?[1]
+			.shape
+			.build(1)
+			.ok()
+			.context("a surface")?;
+		let samples = kernel::visibility(&mesh);
+		Ok(samples.iter().sum::<f32>() / samples.len() as f32)
+	};
+	let (seed, stone, boulder) = (mean(0.0125)?, mean(1.)?, mean(12.5)?);
+	assert!(
+		(seed - stone).abs() < 0.005,
+		"{seed} at 1 mm, {stone} at 80 mm"
+	);
+	assert!(
+		(boulder - stone).abs() < 0.005,
+		"{boulder} at 1 m, {stone} at 80 mm"
+	);
 	Ok(())
 }
 
 // The recipe modules stay general: an asset is named by a recipe, never by them.
 #[test]
 fn recipe_modules_name_no_asset() {
+	// Every word that a fixture gives to a step, a file, a node or a material, less the
+	// words that the recipe format itself uses for an encoding.
+	let mut words: BTreeSet<String> = ["stone", "wall", "pebble", "house", "beach", "pigment"]
+		.map(str::to_owned)
+		.into();
+
+	for fixture in [STONE, WALL] {
+		let recipe = parsed(fixture);
+		let steps = recipe["steps"].as_array().expect("steps").iter();
+		let outputs = recipe["outputs"].as_array().expect("outputs");
+		let nodes = outputs.iter().map(|output| &output["nodes"][0]);
+		let named = steps
+			.flat_map(|step| [&step["id"], &step["name"], &step["file"]])
+			.chain(outputs.iter().map(|output| &output["file"]))
+			.chain(nodes.map(|node| &node["name"]));
+
+		for name in named.filter_map(Value::as_str) {
+			let stem = name.split('.').next().unwrap_or_default();
+			words.extend(stem.split('_').map(str::to_lowercase));
+		}
+	}
+
+	for format in ["colour", "normal", "visibility", "right"] {
+		words.remove(format);
+	}
+
+	assert!(words.len() >= 10, "{words:?}");
+
 	for (module, source) in [
+		("advice", include_str!("advice.rs")),
 		("bench", include_str!("bench.rs")),
 		("cli", include_str!("cli.rs")),
+		("codec", include_str!("codec.rs")),
 		("describe", include_str!("describe.rs")),
+		("digest", include_str!("digest.rs")),
 		("evaluate", include_str!("evaluate.rs")),
 		("failure", include_str!("failure.rs")),
 		("package", include_str!("package.rs")),
+		("pins", include_str!("pins.rs")),
 		("query", include_str!("query.rs")),
 		("recipe", include_str!("recipe.rs")),
 		("revolve", include_str!("revolve.rs")),
 		("store", include_str!("store.rs")),
+		("strict", include_str!("strict.rs")),
 	] {
 		let text = source.to_lowercase();
+		let used: BTreeSet<_> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();
 
-		for word in ["stone", "wall", "pebble", "house", "beach"] {
-			assert!(!text.contains(word), "{module}.rs mentions `{word}`");
+		for word in &words {
+			assert!(
+				!used.contains(word.as_str()),
+				"{module}.rs mentions `{word}`"
+			);
 		}
 	}
 }
@@ -627,7 +2028,34 @@ fn described_examples_are_valid_recipes() -> Result<()> {
 	}
 
 	assert_eq!(overview["examples"].as_array().map(Vec::len), Some(2));
+	let later = overview["recipe"]["laterVersions"]
+		.as_str()
+		.context("a promise")?;
+	assert!(
+		later.contains("reads a version 1 recipe as it stands"),
+		"{later}"
+	);
 	assert!(crate::describe::answer(Some("revolve"), &[])?["fields"].is_object());
 	assert!(crate::describe::answer(Some("lathe"), &[]).is_err());
+	Ok(())
+}
+
+// A record holds what decided the revision beside what it published.
+#[test]
+fn a_revision_records_what_made_it() -> Result<()> {
+	let bench = Bench::new()?;
+	bench.run(&untextured(WALL))?;
+	let summary = bench.ask(&Query::Summary)?;
+	assert_eq!(summary["tool"]["name"], env!("CARGO_PKG_NAME"));
+	assert_eq!(summary["tool"]["version"], env!("CARGO_PKG_VERSION"));
+	assert_eq!(
+		summary["tool"]["operations"],
+		json!({
+			"glb": pins::GLB.version, "revolve": pins::REVOLVE.version,
+			"texture": pins::TEXTURE.version
+		})
+	);
+	assert_eq!(summary["codec"], Value::Null, "no texture, so no encoder");
+	assert_eq!(summary["inputs"], json!({}));
 	Ok(())
 }

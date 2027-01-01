@@ -1,16 +1,15 @@
 //! What an agent needs before writing a recipe: fields, units, limits and failures.
 //! Limits come from the constants that validation enforces.
 use crate::{
+	evaluate::MAX_RAY_TESTS,
 	failure::{Code, Failure, Result},
 	recipe::{
-		EXPONENT, MAX_LEVELS, MAX_LOBES, MAX_METRES, MAX_ROWS, MAX_SEGMENTS, MAX_STEPS,
-		MAX_TRIANGLES, MAX_WAVES, VERSION,
+		EXPONENT, MAX_LEVELS, MAX_LOBES, MAX_METRES, MAX_NODES, MAX_ROWS, MAX_SEGMENTS, MAX_STEPS,
+		MAX_TRIANGLES, MAX_WAVES, OPERATIONS, VERSION,
 	},
 	store::{CACHE_BYTES, REVISIONS_KEPT},
 };
 use serde_json::{Value, json};
-
-const OPERATIONS: [&str; 3] = ["revolve", "texture", "material"];
 
 /// A worked recipe with the name it is shown under.
 pub struct Example {
@@ -23,6 +22,11 @@ fn revolve() -> Value {
 	json!({
 		"makes": "a welded surface of rings around the up axis, one mesh per level, with \
 			smooth normals, corner tangents and open-sky visibility in the second UV set",
+		"facing": "columns run with the angle, from +X towards -Z, and rows in the order \
+			given. The front is on the right of that walk with the axis on the left: rows \
+			listed bottom to top face away from the axis, rows listed top to bottom face it. \
+			A superellipse runs bottom to top. `outwardShare` in every reply says which way \
+			the result faces",
 		"fields": {
 			"profile": "required. {\"curve\": \"superellipse\"} or {\"curve\": \"rows\"}, below",
 			"arcDeg": "optional {start, sweep} in degrees from +X towards -Z; sweep above 0 \
@@ -55,14 +59,22 @@ fn revolve() -> Value {
 				"required, 1 to {MAX_LEVELS} of {{segments, rows}}; each row is {{radiusM \
 				 0..{MAX_METRES}, heightM, v 0..1}}; 2 to {MAX_ROWS} rows; a radius of 0 on the \
 				 first or last row closes it to a pole; triangles = 2 * segments * (rows - 1), \
-				 less segments per pole"
+				 less segments per pole. List rows bottom to top for a surface seen from outside"
 			),
 		},
-		"limits": {"trianglesPerLevel": MAX_TRIANGLES},
+		"limits": {
+			"trianglesPerLevel": MAX_TRIANGLES,
+			"visibilityTests": format!(
+				"{MAX_RAY_TESTS} for all levels of a recipe together. A level costs about \
+				 triangles squared times two; `check` gives the count and the seconds it means"
+			),
+		},
 		"failures": [
 			"limit-exceeded: a number is outside its range; `allowed` holds the range",
-			"invalid-geometry: neighbouring rows or columns coincide",
-			"check-failed: the file misses `checks` of its output; `next` holds the edit",
+			"invalid-geometry: two rows or two columns coincide once stored in single \
+			 precision; `field` names the row",
+			"check-failed: the file misses `checks` of its output; `next` holds an edit that \
+			 was tried and passes, or says that no value of that field can",
 		],
 	})
 }
@@ -81,10 +93,16 @@ fn texture() -> Value {
 		"lock": "the file `inputs` names, beside the recipe: {\"version\": 1, \"inputs\": \
 			{NAME: {\"kind\": \"rgb8\", \"file\": PATH, \"sha256\": HEX, \"width\": N, \
 			\"height\": N}}}. rgb8 is rows of red, green, blue bytes from the top left, \
-			a power of two a side, at least as wide as tall",
+			a power of two a side, at least as wide as tall. The file must be a regular file \
+			of exactly width * height * 3 bytes",
+		"encoder": "the first `ktx` on PATH, tested with KTX-Software 4.4.2. The digest of \
+			that program and the options it is given are part of every texture's name, so \
+			another encoder or another setting is another revision. `summary` shows it as \
+			`codec`",
 		"failures": [
-			"invalid-input: a file is missing, leaves the folder, or no longer has its digest",
-			"codec-failed: `ktx` from KTX-Software 4.4.2 is not on PATH, or refused the pixels",
+			"invalid-input: a file is missing, leaves the folder, is not a regular file, has \
+			 another length than declared, or no longer has its digest",
+			"codec-failed: no `ktx` is on PATH, or it refused the pixels; the message quotes it",
 		],
 	})
 }
@@ -117,35 +135,59 @@ fn overview(examples: &[Example]) -> Value {
 					"required, 1 to {MAX_STEPS} of {{id, op, fields of that operation}}. A \
 					 step may name only earlier steps. Every step and level must be used"
 				),
-				"outputs": "required list of {file (.glb), mesh (a revolve step), level \
-					(default 0), node (name in the file), material (a material step), checks}",
+				"outputs": format!(
+					"required list of {{file (.glb), nodes, checks}}. File names must differ \
+					 by more than case. `nodes` is a list of {{name (of the node in the file), \
+					 mesh (a revolve step), level (default 0), material (a material step)}} \
+					 and holds exactly {MAX_NODES} entry in this version"
+				),
 				"checks": "optional {sizeMm: {target: [x, y, z], tolerance}, maxTriangles}; \
 					measured on the reloaded file, and a failed check publishes nothing",
 			},
 			"operations": OPERATIONS,
+			"text": "one JSON object, UTF-8, at most 4 MiB. A key may appear once in an object",
+			"laterVersions": "a tool that allows more nodes in a file, or more operations, \
+				reads a version 1 recipe as it stands and builds the same files: version 1 is \
+				the case of one node. A recipe that uses what this tool does not know must say \
+				a later version, which this tool refuses with unsupported-version",
 		},
 		"commands": {
 			"describe [OPERATION]": "this text, or one operation's fields",
-			"check RECIPE": "validate the recipe and its inputs; say what a run would build",
-			"run RECIPE --out FOLDER": "evaluate as one transaction and publish a revision",
+			"check RECIPE": "validate the recipe and its inputs; say what a run would build \
+				and how much work that is",
+			"run RECIPE --out FOLDER [--parent REVISION]": "evaluate as one transaction and \
+				publish a revision. Two runs into one folder take turns. With --parent, publish \
+				only if that revision is still current, else fail with parent-moved",
 			"query FOLDER status": "the current revision and how the last run ended",
-			"query FOLDER summary": "named parts, files and results",
-			"query FOLDER measure PART": "size, bounds, area, counts and open edges",
+			"query FOLDER summary": "named parts, files, results, inputs, tool and codec",
+			"query FOLDER measure PART": "size, bounds, area, volume of a closed part, which \
+				way it faces, counts and open edges",
 			"query FOLDER budget": "every check with its measured value, and bytes by file",
-			"query FOLDER changes [--from REVISION]": "edits, rebuilt results and changed sizes",
-			"query FOLDER section PART --axis x|y|z --at-mm N": "the outline on a plane",
-			"bench PARENT EDITED": "time the edit from PARENT to EDITED in fresh processes",
+			"query FOLDER changes [--from REVISION]": "edits by step id and file name, changed \
+				inputs, rebuilt results, added, changed and removed files, and changed sizes. \
+				Without --from, the current revision against the one it replaced",
+			"query FOLDER section PART --axis x|y|z --at-mm N": "the outline on a plane, from \
+				the lowest to the highest point of the part, both included",
+			"bench PARENT EDITED": "time the edit from PARENT to EDITED in fresh processes, \
+				with the load average of the host before and after",
 		},
 		"options": {
-			"--revision REVISION": "for query: an earlier revision, or the start of its name",
+			"--revision REVISION": "for query, except status: an earlier revision, or the \
+				start of its name",
 			"--pretty": "indent the reply",
 		},
-		"replies": "one JSON object on standard output. ok: true with the answer, or ok: false \
-			with error: {code, step, field, message, measured, allowed, next}. The exit \
-			status is 1 on failure",
+		"replies": "one JSON object on standard output, for every command and every mistake. \
+			ok: true with the answer, or ok: false with error: {code, step, field, message, \
+			measured, allowed, next, related}. `field` is the path of the value at fault, such \
+			as steps[0].profile.wear. `related` holds further failed checks, largest miss \
+			first. The exit status is 1 on failure",
 		"store": {
 			"layout": "FOLDER/head.json names the current revision; FOLDER/revisions/REVISION \
-				holds its files and revision.json; FOLDER/cache holds step results",
+				holds its files and revision.json; FOLDER/cache holds step results. A folder \
+				that holds anything else is refused",
+			"integrity": "a cached result carries its digest and is checked when read; a \
+				revision that is published again is checked against the digests in its record. \
+				Damage fails with invalid-store and the path to remove, and is never published",
 			"cacheBytes": CACHE_BYTES,
 			"revisionsKept": REVISIONS_KEPT,
 		},

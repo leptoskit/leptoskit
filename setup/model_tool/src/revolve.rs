@@ -1,15 +1,28 @@
 //! Rings of points around the up axis. Columns run with the angle and rows along the
 //! profile. A row of zero radius is one shared pole, and a closed ring shares its seam.
+//! Faces wind so that the front is on the right of a walk along the rows with the axis
+//! on the left: rows listed bottom to top face away from the axis.
 use crate::{
 	kernel::{self, Corner, Mesh},
 	recipe::{Lobe, Profile, Revolve, Superellipse, Wave},
 };
-use anyhow::Result;
 use glam::{DVec3, Vec3};
 use libm::{cos, pow, sin};
 use std::f64::consts::{PI, TAU};
 
+/// Why a level has no surface.
+#[derive(Debug)]
+pub enum Flaw {
+	/// A face between row `rows` and the next has no area once its corners are rounded
+	/// to what the file holds: two rows, or two neighbouring columns, coincide there.
+	Flat {
+		rows: usize,
+	},
+	Shading(anyhow::Error),
+}
+
 /// The lattice of one level: enough to count its points and triangles before building.
+#[derive(Clone, Copy)]
 pub struct Grid {
 	pub segments: usize,
 	rows: usize,
@@ -40,6 +53,11 @@ impl Grid {
 		}
 	}
 
+	/// The same rows with another count of segments.
+	pub fn with_segments(&self, segments: usize) -> Self {
+		Self { segments, ..*self }
+	}
+
 	fn pole(&self, row: usize) -> bool {
 		(row == 0 && self.poles[0]) || (row + 1 == self.rows && self.poles[1])
 	}
@@ -56,10 +74,32 @@ impl Grid {
 		(0..row).map(|earlier| self.width(earlier)).sum()
 	}
 
-	pub fn triangles(&self) -> usize {
+	/// Triangles that each segment adds: two a span, less one at each pole.
+	pub fn per_segment(&self) -> usize {
 		let spans = self.rows.saturating_sub(1);
 		let fans = self.poles.into_iter().filter(|&pole| pole).count();
-		self.segments * (2 * spans).saturating_sub(fans)
+		(2 * spans).saturating_sub(fans)
+	}
+
+	/// A closed ring needs three sides to enclose anything. An arc needs one.
+	pub fn least_segments(&self) -> usize {
+		if self.closed { 3 } else { 1 }
+	}
+
+	pub fn triangles(&self) -> usize {
+		self.segments * self.per_segment()
+	}
+
+	pub fn points(&self) -> usize {
+		self.start(self.rows)
+	}
+
+	// The lower row of each face, in the order `faces` makes them.
+	fn spans(&self) -> impl Iterator<Item = usize> + '_ {
+		(0..self.rows - 1).flat_map(move |row| {
+			let each = usize::from(!self.pole(row)) + usize::from(!self.pole(row + 1));
+			std::iter::repeat_n(row, each * self.segments)
+		})
 	}
 
 	// A pole is one position with a separate longitude for each wedge, because
@@ -178,10 +218,10 @@ impl Revolve {
 		[(left + width * u) as f32, (1. - (bottom + rise)) as f32]
 	}
 
-	/// One level as a welded mesh with smooth normals and corner tangents.
-	pub fn build(&self, level: usize) -> Result<Mesh> {
+	/// The positions of one level, row by row, as the file will hold them.
+	pub fn points(&self, level: usize) -> Vec<Vec3> {
 		let grid = Grid::of(self, level);
-		let mut points = Vec::new();
+		let mut points = Vec::with_capacity(grid.points());
 
 		for row in 0..grid.rows {
 			for column in 0..grid.width(row) {
@@ -189,6 +229,26 @@ impl Revolve {
 			}
 		}
 
-		kernel::shade(points, grid.faces(|u, row| self.uv(level, u, row)))
+		points
+	}
+
+	/// One level as a welded mesh with smooth normals and corner tangents.
+	pub fn build(&self, level: usize) -> Result<Mesh, Flaw> {
+		let grid = Grid::of(self, level);
+		let points = self.points(level);
+		let faces = grid.faces(|u, row| self.uv(level, u, row));
+
+		// A face without area has no normal, and would poison every point it touches.
+		// Single precision decides, because that is what the file holds.
+		for (face, rows) in faces.iter().zip(grid.spans()) {
+			let [a, b, c] = face.map(|corner| points[corner.point]);
+			let area = (b - a).cross(c - a).length();
+
+			if !(area > 0. && area.is_finite()) {
+				return Err(Flaw::Flat { rows });
+			}
+		}
+
+		kernel::shade(points, faces).map_err(Flaw::Shading)
 	}
 }

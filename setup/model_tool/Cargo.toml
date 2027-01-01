@@ -15,7 +15,10 @@ leptoskit_3d = { workspace = true, features = ["renderer"] }
 libm = "=0.2.16"
 png.workspace = true
 serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
+# Numbers must read the same in every build, so the exact parser is named here and not
+# left to whatever another workspace member happens to switch on.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+serde_path_to_error.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 

@@ -7,13 +7,14 @@ use crate::{
 	query::{self, Query},
 	store::Store,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, process::ExitCode, str::FromStr};
 
 const COMMANDS: [&str; 5] = ["describe", "check", "run", "query", "bench"];
-const USAGE: &str = "describe [OPERATION] | check RECIPE | run RECIPE --out FOLDER | query FOLDER \
-	status|summary|budget|measure PART|changes [--from REVISION]|section PART --axis x|y|z \
-	--at-mm N [--revision REVISION] | bench PARENT EDITED [--warmups N] [--repetitions N]";
+const USAGE: &str = "describe [OPERATION] | check RECIPE | run RECIPE --out FOLDER [--parent \
+	REVISION] | query FOLDER status|summary|budget|measure PART|changes [--from REVISION]|section \
+	PART --axis x|y|z --at-mm N [--revision REVISION] | bench PARENT EDITED [--warmups N] \
+	[--repetitions N]";
 
 /// Words in order, and the values of the `--name value` options among them.
 struct Words {
@@ -130,7 +131,7 @@ fn ask(mut words: Words) -> Result<Value> {
 	)
 }
 
-fn dispatch(mut words: Words, examples: &[Example]) -> Result<Value> {
+fn dispatch(mut words: Words, examples: &[Example], fixed: &[&str]) -> Result<Value> {
 	match words.word(0, "a command")? {
 		"describe" => {
 			let topic = words.plain.get(1).cloned();
@@ -145,8 +146,9 @@ fn dispatch(mut words: Words, examples: &[Example]) -> Result<Value> {
 		"run" => {
 			let recipe = words.word(1, "a recipe file")?.to_owned();
 			let out: String = words.required("out")?;
+			let parent: Option<String> = words.option("parent")?;
 			words.done(2)?;
-			evaluate::run(Path::new(&recipe), Path::new(&out))
+			evaluate::run(Path::new(&recipe), Path::new(&out), parent.as_deref())
 		}
 		"query" => ask(words),
 		"bench" => {
@@ -155,25 +157,42 @@ fn dispatch(mut words: Words, examples: &[Example]) -> Result<Value> {
 			let warmups = words.option("warmups")?.unwrap_or(bench::WARMUPS);
 			let repetitions = words.option("repetitions")?.unwrap_or(bench::REPETITIONS);
 			words.done(3)?;
-			bench::edit(Path::new(&parent), Path::new(&edited), warmups, repetitions)
+			let turns = bench::Turns {
+				warmups,
+				repetitions,
+			};
+			bench::edit(Path::new(&parent), Path::new(&edited), turns)
 		}
-		other => Err(usage(format!("there is no command `{other}`"))),
+		other => {
+			let known: Vec<_> = COMMANDS.iter().chain(fixed).collect();
+			Err(usage(format!("there is no command `{other}`")).allowed(json!(known)))
+		}
 	}
 }
 
-/// Runs a recipe command. `None` when the first word is not one of them.
-pub fn run(args: &[String], examples: &[Example]) -> Option<ExitCode> {
-	if !COMMANDS.contains(&args.first()?.as_str()) {
+/// What a recipe command answers. `None` when the first word is one of the `fixed`
+/// commands, which the caller runs itself. Anything else, a mistyped command or none
+/// at all, is answered here, so that every mistake gets a reply an agent can read.
+pub fn reply(args: &[String], examples: &[Example], fixed: &[&str]) -> Option<Result<Value>> {
+	if args
+		.first()
+		.is_some_and(|word| fixed.contains(&word.as_str()))
+	{
 		return None;
 	}
 
+	Some(Words::parse(args).and_then(|words| dispatch(words, examples, fixed)))
+}
+
+/// Runs a recipe command and prints its one reply.
+pub fn run(args: &[String], examples: &[Example], fixed: &[&str]) -> Option<ExitCode> {
 	let pretty = args.iter().any(|arg| arg == "--pretty");
 	let args: Vec<_> = args
 		.iter()
 		.filter(|arg| *arg != "--pretty")
 		.cloned()
 		.collect();
-	let outcome = Words::parse(&args).and_then(|words| dispatch(words, examples));
+	let outcome = reply(&args, examples, fixed)?;
 	let reply = envelope(&outcome);
 
 	if pretty {

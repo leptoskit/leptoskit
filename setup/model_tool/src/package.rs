@@ -60,6 +60,11 @@ pub struct Measured {
 	pub size_mm: [f64; 3],
 	pub bounds_m: [[f32; 3]; 2],
 	pub area_m2: f64,
+	/// The share of the area whose front faces away from the centre of the bounds: 1 for
+	/// a surface seen from outside, 0 for one that is inside out.
+	pub outward_share: f64,
+	/// What a closed surface encloses, negative when it is inside out. None when open.
+	pub volume_m3: Option<f64>,
 	/// Edges with a face on one side only. Zero for a closed surface.
 	pub boundary_edges: usize,
 	/// Edges that more than two faces share, or that two faces cross the same way.
@@ -335,11 +340,20 @@ fn vertex_count(glb: &[u8]) -> Option<usize> {
 	Some(doc["accessors"][0]["count"].as_u64()? as usize)
 }
 
+/// A size in millimetres as every reply gives it: to a tenth, ties to even.
+pub fn size_mm([lower, upper]: [Vec3; 2]) -> [f64; 3] {
+	(upper - lower)
+		.to_array()
+		.map(|x| f64::from((x * TENTHS_PER_METRE).round_ties_even()) / 10.)
+}
+
 /// Counts and sizes of decoded triangles. Positions that match bit for bit are one point.
 pub fn measure(loaded: &Loaded) -> Measured {
 	let mut ids = BTreeMap::new();
 	let mut edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-	let mut area = 0.;
+	let [lower, upper] = kernel::bounds(loaded.triangles.iter().flatten().copied());
+	let centre = ((lower + upper) / 2.).as_dvec3();
+	let (mut area, mut outward, mut volume) = (0., 0., 0.);
 
 	for triangle in &loaded.triangles {
 		let corners = triangle.map(|corner| {
@@ -355,21 +369,29 @@ pub fn measure(loaded: &Loaded) -> Measured {
 		}
 
 		let [a, b, c] = triangle.map(Vec3::as_dvec3);
-		area += (b - a).cross(c - a).length() / 2.;
+		let front = (b - a).cross(c - a);
+		let face = front.length() / 2.;
+		area += face;
+		volume += a.dot(b.cross(c)) / 6.;
+
+		if front.dot((a + b + c) / 3. - centre) > 0. {
+			outward += face;
+		}
 	}
 
 	let boundary = edges.keys().filter(|&&(a, b)| !edges.contains_key(&(b, a)));
-	let [lower, upper] = kernel::bounds(loaded.triangles.iter().flatten().copied());
+	let boundary_edges = boundary.count();
+	let tangled_edges = edges.values().filter(|&&faces| faces > 1).count();
 	Measured {
 		triangles: loaded.triangles.len(),
 		vertices: loaded.vertices,
 		points: ids.len(),
-		size_mm: (upper - lower)
-			.to_array()
-			.map(|x| f64::from((x * TENTHS_PER_METRE).round_ties_even()) / 10.),
+		size_mm: size_mm([lower, upper]),
 		bounds_m: [lower, upper].map(|corner| corner.to_array()),
 		area_m2: area,
-		boundary_edges: boundary.count(),
-		tangled_edges: edges.values().filter(|&&faces| faces > 1).count(),
+		outward_share: if area > 0. { outward / area } else { 0. },
+		volume_m3: (boundary_edges == 0 && tangled_edges == 0).then_some(volume),
+		boundary_edges,
+		tangled_edges,
 	}
 }

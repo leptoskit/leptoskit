@@ -19,6 +19,8 @@ pub enum Code {
 	CodecFailed,
 	CheckFailed,
 	InvalidStore,
+	/// `head` no longer names the revision that an edit started from.
+	ParentMoved,
 	UnknownRevision,
 	UnknownPart,
 	Io,

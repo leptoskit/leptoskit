@@ -6,7 +6,10 @@ use glam::Vec3;
 pub const UV_BOTTOM: f64 = 0.025;
 pub const UV_HEIGHT: f64 = 0.84;
 const RAYS: usize = 32;
-const BIAS_METRES: f32 = 0.00045;
+// A ray starts this share of the longest side above its point, so that it clears the
+// faces around it. A length in metres would suit one size of object only: this share is
+// the 0.45 mm that an 82 mm stone was tuned with.
+const BIAS_OF_EXTENT: f32 = 0.0055;
 const GOLDEN_ANGLE: f64 = 2.399_963_23;
 const FACES_PER_BOX: usize = 8;
 pub const RAMP_WIDTH: usize = 256;
@@ -189,7 +192,15 @@ impl Triangle {
 	}
 }
 
+/// Ray and box tests that `visibility` makes for a mesh of this size, before any hit
+/// ends a ray early. The work of a level grows with the square of its triangles.
+pub fn visibility_tests(points: usize, faces: usize) -> u64 {
+	(points * RAYS * faces.div_ceil(FACES_PER_BOX)) as u64
+}
+
 pub fn visibility(mesh: &Mesh) -> Vec<f32> {
+	let [lower, upper] = bounds(mesh.points.iter().copied());
+	let bias = BIAS_OF_EXTENT * (upper - lower).max_element();
 	let batches: Vec<_> = mesh
 		.faces
 		.chunks(FACES_PER_BOX)
@@ -220,7 +231,7 @@ pub fn visibility(mesh: &Mesh) -> Vec<f32> {
 		.iter()
 		.zip(&mesh.normals)
 		.map(|(&point, &normal)| {
-			let origin = point + BIAS_METRES * normal;
+			let origin = point + bias * normal;
 			let tangent = normal.any_orthonormal_vector();
 			let bitangent = normal.cross(tangent);
 			let visible = directions

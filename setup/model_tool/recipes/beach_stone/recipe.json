@@ -60,10 +60,14 @@
 	"outputs": [
 		{
 			"file": "beach_stone.glb",
-			"mesh": "pebble",
-			"level": 0,
-			"node": "beach_stone",
-			"material": "skin",
+			"nodes": [
+				{
+					"name": "beach_stone",
+					"mesh": "pebble",
+					"level": 0,
+					"material": "skin"
+				}
+			],
 			"checks": {
 				"sizeMm": { "target": [80, 30, 60], "tolerance": 6 },
 				"maxTriangles": 1550
@@ -71,10 +75,14 @@
 		},
 		{
 			"file": "beach_stone_lod1.glb",
-			"mesh": "pebble",
-			"level": 1,
-			"node": "beach_stone",
-			"material": "skin",
+			"nodes": [
+				{
+					"name": "beach_stone",
+					"mesh": "pebble",
+					"level": 1,
+					"material": "skin"
+				}
+			],
 			"checks": {
 				"sizeMm": { "target": [80, 30, 60], "tolerance": 6 },
 				"maxTriangles": 220

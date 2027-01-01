@@ -54,10 +54,14 @@
 	"outputs": [
 		{
 			"file": "house_wall_right.glb",
-			"mesh": "earth",
-			"level": 0,
-			"node": "house_wall_right",
-			"material": "plaster",
+			"nodes": [
+				{
+					"name": "house_wall_right",
+					"mesh": "earth",
+					"level": 0,
+					"material": "plaster"
+				}
+			],
 			"checks": {
 				"sizeMm": { "target": [1980, 2750, 3960], "tolerance": 5 },
 				"maxTriangles": 220
@@ -65,10 +69,14 @@
 		},
 		{
 			"file": "house_wall_right_lod1.glb",
-			"mesh": "earth",
-			"level": 1,
-			"node": "house_wall_right",
-			"material": "plaster",
+			"nodes": [
+				{
+					"name": "house_wall_right",
+					"mesh": "earth",
+					"level": 1,
+					"material": "plaster"
+				}
+			],
 			"checks": {
 				"sizeMm": { "target": [1980, 2750, 3960], "tolerance": 5 },
 				"maxTriangles": 60
