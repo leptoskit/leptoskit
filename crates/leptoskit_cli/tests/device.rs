@@ -1898,6 +1898,7 @@ case "$*" in
 	*'getprop ro.droidsim.instance') echo lk-test ;;
 	*'install -r '*) echo install >> calls ;;
 	*'am start '*'-S'*) echo restart >> calls ;;
+	*'am start '*) echo open >> calls ;;
 	*'pm clear '*com.example.app*) echo clear >> calls ;;
 	*) echo "unexpected adb call: $*" >&2; exit 1 ;;
 esac"#,
@@ -1911,7 +1912,14 @@ shift 3
 case "$*" in
 	'dumpsys --instance lk-test activity')
 		echo inspect >> calls
-		echo '    realActivity=com.example.app/.MainActivity' ;;
+		if grep -q '^open$' calls; then
+			echo '    realActivity=com.example.app/.MainActivity'
+		else
+			echo '    realActivity=com.example.previous/.MainActivity'
+		fi ;;
+	'am --instance lk-test force-stop com.example.previous')
+		echo switch >> calls
+		exit "$STOP_RESULT" ;;
 	'am --instance lk-test force-stop com.example.app')
 		echo stop >> calls
 		exit "$STOP_RESULT" ;;
@@ -1925,6 +1933,8 @@ esac"#,
 		root.join("steps.json"),
 		r#"[
 			{"action":"install_app","path":"app.apk"},
+			{"action":"start_app","identifier":"com.example.app/.MainActivity"},
+			{"action":"start_app","identifier":"com.example.app/.MainActivity"},
 			{"action":"start_app","identifier":"com.example.app/.MainActivity","arguments":["-S"]},
 			{"action":"clear_app_data","identifier":"com.example.app"}
 		]"#,
@@ -1954,12 +1964,12 @@ esac"#,
 
 		if result == "2" {
 			assert!(!output.status.success(), "{output:?}");
-			assert_eq!(calls, "inspect\nstop\n");
+			assert_eq!(calls, "inspect\nswitch\n");
 		} else {
 			assert!(output.status.success(), "{output:?}");
 			assert_eq!(
 				calls,
-				"inspect\nstop\ninstall\nstop\nrestart\nstop\nclear\n"
+				"inspect\nswitch\ninstall\ninspect\nswitch\nopen\ninspect\nopen\ninspect\nstop\nrestart\nstop\nclear\n"
 			);
 		}
 	}

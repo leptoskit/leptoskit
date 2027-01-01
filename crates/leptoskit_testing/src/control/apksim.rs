@@ -559,8 +559,13 @@ fn launcher(text: &str, package: &str) -> Result<String, Error> {
 	Ok(format!("{package}/{}", activity.name))
 }
 
-// adbd can block for 30 seconds stopping an app during a reinstall.
-pub(super) fn stop_running(instance: &str, timeout: Duration) -> Result<(), Error> {
+/// Free the instance for an install or launch. A normal open keeps the
+/// requested app alive, but a reinstall or forced restart must stop it too.
+/// Otherwise adbd can block for 30 seconds or refuse to switch packages.
+///
+/// # Errors
+/// The running package could not be identified or stopped.
+pub fn stop_running(instance: &str, keep: Option<&str>, timeout: Duration) -> Result<(), Error> {
 	let output = tools::run(
 		command().args(["dumpsys", "--instance", instance, "activity"]),
 		timeout,
@@ -579,6 +584,11 @@ pub(super) fn stop_running(instance: &str, timeout: Duration) -> Result<(), Erro
 
 	let package = running_package(&output.stdout)
 		.ok_or_else(|| Error::Response("missing realActivity in apksim dumpsys activity".into()))?;
+
+	if keep == Some(package) {
+		return Ok(());
+	}
+
 	stop(instance, package, timeout)
 }
 

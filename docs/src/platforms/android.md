@@ -30,6 +30,8 @@ For quick layout checks on Apple Silicon Macs or x86-64 Linux, put [Google’s A
 
 On apksim, a URL that no installed app handles opens in the host’s browser.
 
+All apksim instances on a host share one `logcat` stream. If you run two at once, `lk dev` and `lk device logs` show messages from both, even when you select a serial.
+
 Use the Android Emulator for Google Play services, camera work, video recording, or another API level. Connect a phone to check real hardware. To switch, shut down the previous runtime first.
 
 ```sh

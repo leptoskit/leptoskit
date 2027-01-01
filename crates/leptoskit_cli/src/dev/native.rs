@@ -883,7 +883,7 @@ impl Tools {
 		let apk = newest_apk(directory)?;
 		let apk = apk.to_str().context("the APK path is not UTF-8")?;
 
-		apksim::stop(instance, package, ADB_TIMEOUT)?;
+		apksim::stop_running(instance, None, ADB_TIMEOUT)?;
 		self.adb_run(serial, &["install", "-r", apk], ADB_INSTALL_TIMEOUT)?;
 		self.start_activity(serial, package, &format!("{package}/.MainActivity"), url)?;
 
@@ -2267,7 +2267,8 @@ esac"#,
 			assert_eq!(
 				calls(temp.path(), "android"),
 				[
-					"--no-metrics apksim -- am --instance lk-test force-stop com.example.counter",
+					"--no-metrics apksim -- dumpsys --instance lk-test activity",
+					"--no-metrics apksim -- am --instance lk-test force-stop com.example.previous",
 					"--no-metrics apksim -- dumpsys --instance lk-test window"
 				]
 			);
@@ -2299,6 +2300,7 @@ esac"#,
 			"android",
 			r#"[ "$ANDROID_CLI_APKSIM" = 1 ] || exit 1
 case "$*" in
+    *'dumpsys --instance lk-test activity') echo 'realActivity=com.example.previous/.MainActivity'; exit 0 ;;
     *'force-stop '*) echo stop >> "$LK_APKSIM_LAUNCH_FIXTURE/order.log"; exit 3 ;;
 esac
 echo 'mCurrentFocus=Window{1 com.example.counter/com.example.counter.MainActivity}'"#,

@@ -570,10 +570,8 @@ fn start_apksim_app(
 	let mut command = start_app_android_command(None, serial, &component, arguments)?;
 	let package = package_of(identifier);
 
-	if arguments.iter().any(|arg| arg == "-S") {
-		apksim::stop(instance, package, timeout)?;
-	}
-
+	let restart = arguments.iter().any(|arg| arg == "-S");
+	apksim::stop_running(instance, (!restart).then_some(package), timeout)?;
 	let launched = tools::run_checked(None, "adb", &mut command, timeout)?.stdout;
 	let name = if instance == "default" {
 		package
@@ -1518,7 +1516,7 @@ pub fn install_app(
 			if kind == TargetKind::Android
 				&& let Some(instance) = apksim::instance(remote, device, timeout)?
 			{
-				apksim::stop_running(&instance, timeout)?;
+				apksim::stop_running(&instance, None, timeout)?;
 			}
 			run_plan(remote, &plan, timeout)
 		}
