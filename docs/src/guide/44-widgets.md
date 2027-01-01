@@ -10,7 +10,7 @@ Add the plugin to your app crate, and to each native host package you keep yours
 
 ```toml
 [dependencies]
-leptoskit_plugin_home_widgets = { version = "0.5", features = ["guest"] }
+leptoskit_plugin_home_widgets = { version = "0.5.2", features = ["guest"] }
 ```
 
 Then say in `leptoskit.toml` which widgets people can add:

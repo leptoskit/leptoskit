@@ -6,7 +6,7 @@ What that model leaves to each app is the widget behavior — the expanded state
 
 ```toml
 [dependencies]
-leptoskit_aria = "0.4"
+leptoskit_aria = "0.5.2"
 ```
 
 Or enable `leptoskit`'s `aria` feature and import `leptoskit::aria::*`.

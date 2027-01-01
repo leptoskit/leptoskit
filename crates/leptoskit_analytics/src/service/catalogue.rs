@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use super::ingest::Insert;
+use super::managed;
 use crate::wire::Properties;
 use crate::wire::Value;
 
@@ -178,6 +179,15 @@ impl Catalogue {
 	/// Adds `schemas` to the catalogue, as the app. Refused whole when one
 	/// isn't valid, so a build registers all of its events or none.
 	pub async fn register(&self, schemas: Vec<SchemaInput>) -> Result<Registered, String> {
+		self.register_with(schemas, None).await
+	}
+
+	/// Publish schemas to the in-memory cache only after the guarded commit succeeds.
+	pub(super) async fn register_with(
+		&self,
+		schemas: Vec<SchemaInput>,
+		admission: Option<&managed::Admission>,
+	) -> Result<Registered, String> {
 		let db = &self.db;
 
 		if schemas.len() > MAX_SCHEMAS {
@@ -254,7 +264,9 @@ impl Catalogue {
 			.map_err(|error| error.to_string())?;
 		}
 
-		tx.commit().await.map_err(|error| error.to_string())?;
+		managed::commit(tx, admission)
+			.await
+			.map_err(|error| error.to_string())?;
 
 		let mut cached = self.schemas.write().unwrap_or_else(PoisonError::into_inner);
 

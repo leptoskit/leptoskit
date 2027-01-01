@@ -20,6 +20,7 @@ use sha2::Digest as _;
 use sha2::Sha256;
 
 use super::ingest::Insert;
+use super::managed;
 
 /// The metric types stored: OTLP's `AGGREGATION_TEMPORALITY_DELTA`.
 const DELTA: i64 = 1;
@@ -209,7 +210,24 @@ fn window(
 /// Stores `windows`, each once, in one transaction, and returns how many
 /// were new.
 pub async fn write(db: &Db, windows: &[Window]) -> leptoskit_db::Result<u64> {
+	write_with(db, windows, leptoskit_db::now(), None).await
+}
+
+pub(super) async fn write_with(
+	db: &Db,
+	windows: &[Window],
+	received_at: Timestamp,
+	admission: Option<&managed::Admission>,
+) -> leptoskit_db::Result<u64> {
 	let tx = db.begin().await?;
+	if admission.is_some()
+		&& managed::lock_retention(&tx, managed::RetentionLock::Writer)
+			.await?
+			.is_some_and(|cutoff| received_at <= cutoff)
+	{
+		managed::commit(tx, admission).await?;
+		return Ok(0);
+	}
 	let mut stored = 0;
 
 	for chunk in windows.chunks(ROWS_PER_STATEMENT) {
@@ -233,6 +251,7 @@ pub async fn write(db: &Db, windows: &[Window]) -> leptoskit_db::Result<u64> {
 				"max",
 				"bucket_counts",
 				"bounds",
+				"received_at",
 			],
 		);
 
@@ -254,6 +273,7 @@ pub async fn write(db: &Db, windows: &[Window]) -> leptoskit_db::Result<u64> {
 				window.max.map_or(Value::Null, Value::Float),
 				Value::Text(window.bucket_counts.clone()),
 				Value::Text(window.bounds.clone()),
+				Value::Timestamp(received_at),
 			]);
 		}
 
@@ -263,7 +283,7 @@ pub async fn write(db: &Db, windows: &[Window]) -> leptoskit_db::Result<u64> {
 		stored += tx.fetch(statement).await?.len() as u64;
 	}
 
-	tx.commit().await?;
+	managed::commit(tx, admission).await?;
 	Ok(stored)
 }
 
@@ -329,6 +349,93 @@ mod tests {
 			{"key":"leptoskit.outcome","value":{"stringValue":"ok"}}
 		],"startTimeUnixNano":(start * 1_000_000_000).to_string(),"timeUnixNano":((start + 60) * 1_000_000_000).to_string(),
 		"count":"7","sum":91.5,"max":30.0,"bucketCounts":["1","5","1"],"explicitBounds":[5.0,25.0]})
+	}
+
+	async fn metric_receipt_migration(db: Db, migrations: &[leptoskit_db::Migration]) {
+		use std::num::NonZeroU16;
+
+		use chrono::TimeDelta;
+		use leptoskit_db::Read as _;
+		use leptoskit_db::Statement;
+
+		use crate::service::crash_store::statement;
+
+		let index = migrations
+			.iter()
+			.position(|m| m.name.ends_with("_metric_receipt"))
+			.unwrap();
+		let through_receipt = &migrations[..=index];
+		db.migrate(&migrations[..index]).await.unwrap();
+		db.run_script(
+			"INSERT INTO apm_windows (id, metric, unit, service, instance, release, environment,
+			 operation, attributes, \"start\", \"end\", count, bucket_counts, bounds)
+			 VALUES (7, 'legacy', 'ms', '', '', '', '', '', '{}', '2100-01-01T00:00:00.000Z',
+			 '2100-01-01T00:01:00.000Z', 1, '[1]', '[]')",
+		)
+		.await
+		.unwrap();
+		db.migrate(through_receipt).await.unwrap();
+		db.rollback(through_receipt, 1).await.unwrap();
+		db.migrate(through_receipt).await.unwrap();
+		db.migrate(migrations).await.unwrap();
+		let query = |sql| db.fetch(Statement::new(sql, vec![]));
+		assert_eq!(
+			query("SELECT id FROM apm_windows WHERE received_at IS NULL")
+				.await
+				.unwrap()
+				.len(),
+			1
+		);
+
+		// One device is decades ahead, the other decades behind. Their
+		// display timestamps survive and neither can set the expiry clock.
+		let received = Timestamp::from_timestamp(1_800_000_000, 0).unwrap();
+		let parsed = parse(&export(&json!([point(4_102_444_800), point(946_684_800)])));
+		let windows = &parsed.windows;
+		assert_eq!(write_with(&db, windows, received, None).await.unwrap(), 2);
+		let later = received + TimeDelta::days(6);
+		assert_eq!(write_with(&db, windows, later, None).await.unwrap(), 0);
+
+		for window in windows {
+			let select = statement(
+				db.dialect(),
+				"SELECT id FROM apm_windows WHERE \"start\" = ?1 AND \"end\" = ?2 AND received_at = ?3",
+				vec![
+					Value::Timestamp(window.start),
+					Value::Timestamp(window.end),
+					Value::Timestamp(received),
+				],
+			);
+			assert_eq!(db.fetch(select).await.unwrap().len(), 1);
+		}
+
+		let days = NonZeroU16::new(7).unwrap();
+		managed::prune(&db, later, days).await.unwrap();
+		assert_eq!(query("SELECT id FROM apm_windows").await.unwrap().len(), 2);
+		managed::prune(&db, received + TimeDelta::days(7), days)
+			.await
+			.unwrap();
+		assert!(
+			query("SELECT id FROM apm_windows")
+				.await
+				.unwrap()
+				.is_empty()
+		);
+	}
+
+	#[tokio::test]
+	async fn sqlite_metric_receipt_migration_and_expiry() {
+		let db = Db::connect("sqlite::memory:").await.unwrap();
+		metric_receipt_migration(db, crate::service::MIGRATIONS).await;
+	}
+
+	#[cfg(feature = "postgres")]
+	#[tokio::test]
+	#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to an empty private test database"]
+	async fn postgres_metric_receipt_migration_and_expiry() {
+		let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
+		let db = Db::connect(&url).await.unwrap();
+		metric_receipt_migration(db, crate::service::POSTGRES_MIGRATIONS).await;
 	}
 
 	#[test]

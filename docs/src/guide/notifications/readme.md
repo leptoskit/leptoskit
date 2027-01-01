@@ -66,7 +66,7 @@ Three steps take you from nothing to a notification on a screen. Each has its ow
 
 ```toml
 [dependencies]
-leptoskit_notifications = "0.4"
+leptoskit_notifications = "0.5.2"
 ```
 
 ```rust

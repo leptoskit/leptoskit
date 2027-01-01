@@ -3,6 +3,7 @@
 #![cfg(target_os = "windows")]
 #![allow(unsafe_code, reason = "the field is typed into through Win32 calls")]
 
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -14,15 +15,28 @@ use leptoskit_windows::WindowsBackend;
 use leptoskit_windows::WindowsWindow;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::LPARAM;
+use windows::Win32::Foundation::LRESULT;
 use windows::Win32::Foundation::WPARAM;
+use windows::Win32::Graphics::Gdi::CreateRectRgn;
+use windows::Win32::Graphics::Gdi::DeleteObject;
+use windows::Win32::Graphics::Gdi::GetWindowRgn;
+use windows::Win32::Graphics::Gdi::PtInRegion;
+use windows::Win32::Graphics::Gdi::RGN_ERROR;
+use windows::Win32::Graphics::Gdi::SetWindowRgn;
 use windows::Win32::UI::Controls::EM_GETSEL;
 use windows::Win32::UI::Controls::EM_SETSEL;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Shell::DefSubclassProc;
+use windows::Win32::UI::Shell::RemoveWindowSubclass;
+use windows::Win32::UI::Shell::SUBCLASSPROC;
+use windows::Win32::UI::Shell::SetWindowSubclass;
+use windows::Win32::UI::WindowsAndMessaging::BM_CLICK;
 use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
 use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
 use windows::Win32::UI::WindowsAndMessaging::WM_CHAR;
+use windows::Win32::UI::WindowsAndMessaging::WM_WINDOWPOSCHANGED;
 use windows::core::BOOL;
 
 struct Shown {
@@ -67,7 +81,7 @@ impl Shown {
 		self.window.pump_messages();
 	}
 
-	/// The window's only edit control.
+	/// The window's first edit control.
 	fn field(&self) -> HWND {
 		unsafe extern "system" fn visit(window: HWND, found: LPARAM) -> BOOL {
 			let mut class = [0_u16; 32];
@@ -119,6 +133,105 @@ impl Shown {
 
 		self.window.pump_messages();
 	}
+}
+
+fn sign_in(invalid: bool) -> Element {
+	let mut form = View()
+		.id("form")
+		.class("w-56 h-20")
+		.child(
+			TextInput()
+				.aria_label("Email")
+				.class("absolute left-0 top-0 w-56 h-8"),
+		)
+		.child(
+			PasswordInput()
+				.aria_label("Password")
+				.class("absolute left-0 top-10 w-56 h-8"),
+		)
+		.child(Button("Sign in").class(if invalid {
+			"absolute left-0 top-32 w-32 h-8"
+		} else {
+			"absolute left-0 top-20 w-32 h-8"
+		}));
+	if invalid {
+		form = form.child(Text("Enter your password.").class("absolute left-0 top-24 w-56 h-6"));
+	}
+	View().child(form)
+}
+
+/// Reproduce the missing child region between placing the password field
+/// and composing its parent, when the button moves to make room for text.
+unsafe extern "system" fn clear_password_region(
+	window: HWND,
+	message: u32,
+	wparam: WPARAM,
+	lparam: LPARAM,
+	_id: usize,
+	password: usize,
+) -> LRESULT {
+	// SAFETY: Both groups live on this thread throughout the update.
+	unsafe {
+		if message == WM_WINDOWPOSCHANGED {
+			SetWindowRgn(HWND(password as *mut _), None, false);
+		}
+		DefSubclassProc(window, message, wparam, lparam)
+	}
+}
+
+#[test]
+fn inserting_validation_text_preserves_the_fields_and_visible_overflow() {
+	let mut shown = show(&sign_in(false));
+	let surface = &shown.surface;
+	let form = surface.children(surface.root().unwrap())[0];
+	let fields = surface.children(form);
+	let group = |id| surface.backend().composition_window(id).unwrap();
+	let form_group = group(form);
+	let password = group(fields[1]);
+	let button = group(fields[2]);
+	let submit = surface.backend().control(fields[2]).unwrap();
+	assert_eq!(shown.field(), surface.backend().control(fields[0]).unwrap());
+	shown.type_text("person@example.com");
+	assert_eq!(shown.text(), "person@example.com");
+
+	let pressed = Rc::new(Cell::new(false));
+	let listener = Rc::clone(&pressed);
+	shown
+		.surface
+		.backend_mut()
+		.set_event_listener(Rc::new(move |_, event| {
+			if matches!(event, NativeEvent::Press) {
+				listener.set(true);
+			}
+		}));
+	let hook: SUBCLASSPROC = Some(clear_password_region);
+	// SAFETY: The button and password field stay mounted across submission.
+	unsafe {
+		SendMessageW(submit, BM_CLICK, None, None);
+		assert!(pressed.get());
+		assert!(SetWindowSubclass(button, hook, 1, password.0 as usize).as_bool());
+	}
+	shown.update(&sign_in(pressed.get()));
+	let scale = shown.window.dpi() as f32 / 96.0;
+	// SAFETY: The hook belongs to this test. The scratch region is ours
+	// throughout both reads and is released before checking the results.
+	let (missing, shape, covered) = unsafe {
+		assert!(RemoveWindowSubclass(button, hook, 1).as_bool());
+		let region = CreateRectRgn(0, 0, 0, 0);
+		assert!(!region.is_invalid());
+		let missing = GetWindowRgn(password, region);
+		let shape = GetWindowRgn(form_group, region);
+		// The password, a transparent gap, and the label below the 80px form.
+		let covered = [56.0, 88.0, 108.0]
+			.map(|y| PtInRegion(region, (16.0 * scale) as i32, (y * scale) as i32).as_bool());
+		assert!(DeleteObject(region.into()).as_bool());
+		(missing, shape, covered)
+	};
+	assert_eq!(missing, RGN_ERROR);
+	assert_ne!(shape, RGN_ERROR);
+	assert_eq!(covered, [true, false, true]);
+	assert!(shown.window.is_open());
+	assert_eq!(shown.text(), "person@example.com");
 }
 
 #[test]

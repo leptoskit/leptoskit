@@ -12,6 +12,7 @@
 //! | `view_projects`           | project      |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    |             | any scope       |
 //! | `manage_members`          | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
 //! | `manage_owners`           | organisation |   ✓   |       |           |         |        |             | never: a person |
+//! | `manage_collection`       | organisation |   ✓   |       |           |         |        |             | never: a person |
 //! | `manage_tokens`           | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
 //! | `create_project`          | organisation |   ✓   |   ✓   |     ✓     |         |        |             | `manage`        |
 //! | `transfer_project`        | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
@@ -337,7 +338,7 @@ impl Role {
 		match permission {
 			Permission::ViewOrganization => true,
 			Permission::ViewMembers => !matches!(self, Self::Contributor),
-			Permission::ManageOwners => matches!(self, Self::Owner),
+			Permission::ManageOwners | Permission::ManageCollection => matches!(self, Self::Owner),
 			Permission::ViewBilling => matches!(self, Self::Owner | Self::Admin | Self::Billing),
 			Permission::ManageBilling | Permission::ManageCryptoBilling => {
 				matches!(self, Self::Owner | Self::Billing)
@@ -521,6 +522,7 @@ impl TokenScope {
 			Permission::CmsPublish => matches!(self, Self::CmsPublish),
 			Permission::ManageMembers
 			| Permission::ManageOwners
+			| Permission::ManageCollection
 			| Permission::ManageTokens
 			| Permission::ManageProjectAccess
 			| Permission::TransferProject
@@ -555,6 +557,8 @@ pub enum Permission {
 	/// Make someone an owner, or demote or remove an owner; rename the
 	/// organisation.
 	ManageOwners,
+	/// Confirm or change a project’s crash and analytics collection.
+	ManageCollection,
 	/// List, create, and revoke API tokens.
 	ManageTokens,
 	/// Create a project, or bring one in from another organisation.
@@ -615,12 +619,13 @@ pub enum Permission {
 
 impl Permission {
 	/// Every permission.
-	pub const ALL: [Self; 30] = [
+	pub const ALL: [Self; 31] = [
 		Self::ViewOrganization,
 		Self::ViewMembers,
 		Self::ViewProjects,
 		Self::ManageMembers,
 		Self::ManageOwners,
+		Self::ManageCollection,
 		Self::ManageTokens,
 		Self::CreateProject,
 		Self::TransferProject,
@@ -657,6 +662,7 @@ impl Permission {
 			Self::ViewProjects => "view_projects",
 			Self::ManageMembers => "manage_members",
 			Self::ManageOwners => "manage_owners",
+			Self::ManageCollection => "manage_collection",
 			Self::ManageTokens => "manage_tokens",
 			Self::CreateProject => "create_project",
 			Self::TransferProject => "transfer_project",
@@ -700,6 +706,7 @@ impl Permission {
 			self,
 			Self::ManageMembers
 				| Self::ManageOwners
+				| Self::ManageCollection
 				| Self::ManageTokens
 				| Self::TransferProject
 				| Self::ManageProjectAccess
@@ -869,6 +876,10 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	(
 		"transfer_project",
 		Requirement::Project(Permission::TransferProject),
+	),
+	(
+		"set_project_collection",
+		Requirement::Project(Permission::ManageCollection),
 	),
 	(
 		"project_access",
@@ -1179,12 +1190,13 @@ mod tests {
 	#[test]
 	fn the_table_is_the_module_docs() {
 		// Owner, admin, developer, billing, viewer, contributor.
-		let expected: [(Permission, &str); 30] = [
+		let expected: [(Permission, &str); 31] = [
 			(Permission::ViewOrganization, "✓✓✓✓✓✓"),
 			(Permission::ViewMembers, "✓✓✓✓✓·"),
 			(Permission::ViewProjects, "✓✓✓✓✓·"),
 			(Permission::ManageMembers, "✓✓····"),
 			(Permission::ManageOwners, "✓·····"),
+			(Permission::ManageCollection, "✓·····"),
 			(Permission::ManageTokens, "✓✓····"),
 			(Permission::CreateProject, "✓✓✓···"),
 			(Permission::TransferProject, "✓✓····"),
@@ -1424,6 +1436,7 @@ mod tests {
 			[
 				Permission::ManageMembers,
 				Permission::ManageOwners,
+				Permission::ManageCollection,
 				Permission::ManageTokens,
 				Permission::TransferProject,
 				Permission::ManageProjectAccess,

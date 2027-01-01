@@ -16,7 +16,7 @@ Here is the clipboard plugin in an app named `water`. It needs three changes.
 
 ```toml
 [dependencies]
-leptoskit_plugin_clipboard = "0.4"
+leptoskit_plugin_clipboard = "0.5.2"
 
 [features]
 native = ["leptoskit/guest", "leptoskit_plugin_clipboard/guest"]

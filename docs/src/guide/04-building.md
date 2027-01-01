@@ -6,7 +6,7 @@ One interface on six platforms means six places a change can look wrong. `leptos
 
 ```bash
 leptoskit dev
-leptoskit dev --platform ios --platform android
+leptoskit dev --platform ios --platform android --headful
 leptoskit dev --open --port 8080
 leptoskit dev --platform tui
 ```
@@ -29,7 +29,9 @@ The apps' logs appear in the same terminal, each line marked with its platform, 
 
 `dev` also starts the DevTools hub, which shows the element tree, styles, and data of every app it runs, on every platform at once: see [Debugging with DevTools](26-devtools.md).
 
-Ctrl-C stops `dev` along with your app's server and the desktop apps it opened. Simulators and emulators keep running, so the next `dev` finds them already booted.
+By default, `dev` boots mobile devices in the background. Android skips audio and the boot animation. On Apple Silicon Macs, local Android emulators [use the host GPU at 30 Hz](../platforms/android.md#rendering-without-a-window) unless you set `LEPTOSKIT_EMULATOR_PROFILE=full`. Both platforms still render the app, so you can [take screenshots](19-controlling-devices.md) without a window. Pass `--headful` to see newly started devices. It leaves attached phones and running devices as they are.
+
+Ctrl-C stops `dev` along with your app's server and the desktop apps it opened. Simulators and emulators keep running for the next session. To stop one, use the command `dev` prints when it boots, such as `leptoskit device shutdown emulator-5554 --local`. You can also find the Android serial or iOS UDID with `leptoskit device list --local`. To change how an emulator starts, shut it down first.
 
 The [terminal app](../platforms/tui.md) needs the terminal you run `dev` in, so it never runs beside the other platforms. A plain `dev` skips it unless `app.default_platform` is `tui`, and `--platform tui` must be the only platform you name. `dev` builds it once and runs it until you quit.
 
@@ -39,6 +41,7 @@ On the web, `app.render = "csr"` serves `dist/` itself. With `"ssr"` or `"island
 | ----------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--platform <PLATFORM>` | every platform this machine can            | A platform to run. Repeat it for several; `tui` runs alone.                                                                                 |
 | `--device <DEVICE>`     | every booted simulator and attached device | Runs iOS and Android only on this simulator (name or UDID) or adb serial. Repeat it for several; a named simulator that is shut down boots. |
+| `--headful`             | off                                        | Shows windows for iOS simulators and Android emulators that this run starts.                                                                |
 | `--port <PORT>`         | `serve.port` (`3000`)                      | The port to serve the web app on.                                                                                                           |
 | `--open`                | off                                        | Opens the web app in your browser.                                                                                                          |
 | `--timings`             | off                                        | Prints a per-phase timing table after every build and rebuild.                                                                              |
@@ -162,7 +165,7 @@ A server that renders pages or answers RPCs needs `axum`, `tokio`, `tower`, `tow
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.4", features = ["server"] }
+leptoskit = { version = "0.5.2", features = ["server"] }
 ```
 
 - **`leptoskit::server`** is the server toolkit (`serve`, `serve_router`, `serve_listener`, `serve_listener_with`, `GracefulShutdown`, `Readiness`, `static_files`, `dev_router`, `LeptoskitRoutes`) together with `axum`, `tokio`, `tower`, and `tower_http` at the exact versions leptoskit was built against. `tokio` carries the `macros` and `rt-multi-thread` features, so `use leptoskit::server::tokio;` is all `#[tokio::main]` needs; `tower` and `tower_http` carry the limit, load-shed, and timeout layers from [security and scale](16-security-and-scale.md).

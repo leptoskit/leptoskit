@@ -72,11 +72,11 @@ The HarmonyOS starter keeps its host and guest in two crates. Add the plugin to 
 ```toml
 # Cargo.toml (the host)
 [dependencies]
-leptoskit_plugin_posture = "0.4"
+leptoskit_plugin_posture = "0.5.2"
 
 # guest/Cargo.toml
 [dependencies]
-leptoskit_plugin_posture = { version = "0.4", features = ["guest"] }
+leptoskit_plugin_posture = { version = "0.5.2", features = ["guest"] }
 
 # leptoskit.toml
 [native]

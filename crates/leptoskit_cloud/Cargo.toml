@@ -38,6 +38,7 @@ hex = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 ignore = { workspace = true, optional = true }
+leptoskit_analytics = { workspace = true, optional = true, features = ["service"] }
 leptoskit_auth = { workspace = true, optional = true }
 leptoskit_axum = { workspace = true, optional = true }
 # The release spec a deployment becomes and the cluster worker applies.
@@ -95,6 +96,8 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 toml = { workspace = true }
 
 [features]
+# The shared collector host binds a dedicated analytics database to each project.
+managed-analytics = ["server", "dep:leptoskit_analytics"]
 default = []
 # `archive::pack` and `archive::unpack`, which read and write the filesystem
 # and, for the file list, run `git`.

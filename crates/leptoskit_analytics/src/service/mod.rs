@@ -40,6 +40,8 @@ pub mod ingest;
 #[cfg(feature = "service")]
 pub mod limits;
 #[cfg(feature = "service")]
+pub mod managed;
+#[cfg(feature = "service")]
 pub mod otlp;
 #[cfg(feature = "service")]
 pub mod persons;

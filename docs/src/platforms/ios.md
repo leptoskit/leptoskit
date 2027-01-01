@@ -25,7 +25,7 @@ You don't need CocoaPods. A plugin's Swift Package Manager dependencies resolve 
 leptoskit dev --platform ios
 ```
 
-`dev` builds the app for the simulator, installs it in every booted iOS Simulator, and opens it. With no simulator booted, it boots the newest iPhone simulator. When you save, it rebuilds your interface and the running app swaps it in. [Building and serving](../guide/04-building.md#leptoskit-dev) covers the rest.
+`dev` builds the app for the simulator, installs it in every booted iOS Simulator, and opens it. With no simulator booted, it boots the newest iPhone simulator in the background. Use `leptoskit dev --platform ios --headful` to open Simulator when it boots. When you save, it rebuilds your interface and the running app swaps it in. [Building and serving](../guide/04-building.md#leptoskit-dev) covers the rest.
 
 ## Run it in the simulator
 

@@ -266,6 +266,7 @@ exec sleep 60
 			.env("ANDROID_HOME", &sdk)
 			.env("LK_TEST_LOG", &log)
 			.env("LK_EMULATOR_ARGS", directory.0.join("emulator-args.txt"))
+			.env("LEPTOSKIT_EMULATOR_PROFILE", "full")
 			.env("LK_FAIL", failure)
 			.output()
 			.unwrap();
@@ -308,10 +309,11 @@ exec sleep 60
 			);
 		}
 
-		assert!(
+		assert_eq!(
 			std::fs::read_to_string(directory.0.join("emulator-args.txt"))
 				.unwrap()
-				.contains("-avd fixture -port 5554 -no-window")
+				.trim(),
+			"-avd fixture -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot-save"
 		);
 	}
 }

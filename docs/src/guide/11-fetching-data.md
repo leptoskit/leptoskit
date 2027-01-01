@@ -4,7 +4,7 @@
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.4", features = ["query"] }
+leptoskit = { version = "0.5.2", features = ["query"] }
 ```
 
 [`examples/harbor`](https://github.com/leptoskit/leptoskit/tree/main/examples/harbor) is a complete app built this way: a ferry departures board with a cached query per day, a booking that shows before the server confirms it and rolls back when it refuses, and an infinite log.

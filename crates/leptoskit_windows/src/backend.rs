@@ -51,6 +51,7 @@ use crate::keys::KeyListener;
 use crate::overlay::Shell;
 use crate::pointer::Tooltip;
 use crate::pointer::sync_tooltip;
+use crate::vector::Region;
 
 const FRAME_CLASS: PCWSTR = w!("Leptoskit.NativeFrame");
 /// Windows's own `BUTTON` under a name of ours. NVDA reads a window called
@@ -450,6 +451,38 @@ impl WindowsBackend {
 	}
 }
 
+impl Region {
+	fn offset(&mut self, x: i32, y: i32) {
+		// SAFETY: The region is still exclusively owned by this placement.
+		assert_ne!(
+			unsafe { OffsetRgn(self.0, x, y) },
+			RGN_ERROR,
+			"Windows could not offset a group clipping region"
+		);
+	}
+
+	fn union(&mut self, other: &Self) {
+		// SAFETY: GDI allows the destination to be the first source. Both
+		// regions remain owned by the caller.
+		assert_ne!(
+			unsafe { CombineRgn(Some(self.0), Some(self.0), Some(other.0), RGN_OR) },
+			RGN_ERROR,
+			"Windows could not combine group clipping regions"
+		);
+	}
+
+	fn apply(self, window: HWND) {
+		// SAFETY: Only a successful call transfers ownership to Windows.
+		// Otherwise the region is still ours and drops on the error path.
+		assert_ne!(
+			unsafe { SetWindowRgn(window, Some(self.0), true) },
+			0,
+			"Windows could not apply a group clipping region"
+		);
+		std::mem::forget(self);
+	}
+}
+
 impl Widget {
 	pub fn scale(&self) -> f32 {
 		self.dpi.get() as f32 / 96.0
@@ -472,19 +505,41 @@ impl Widget {
 	}
 
 	pub fn place_tree(&self) {
+		self.place_group(None);
+	}
+
+	fn place_group(&self, parent: Option<&mut Region>) {
 		if !self.alive.get() {
 			return;
 		}
 
-		self.place();
+		let (x, y) = self.place();
 		self.refresh_state();
 
+		let mut region = self.frame_region();
+		let overflow = !self.clips();
 		for child in self.children.borrow().iter() {
-			child.place_tree();
+			child.place_group(overflow.then_some(&mut region));
 		}
 
 		self.stack_children();
-		self.update_composition_region();
+		if !self.alive.get() {
+			return;
+		}
+
+		// Contribute the exact shape while we still own it. A child HWND
+		// need not have a readable region during a redraw. Popups have
+		// their own window and never contribute to this parent's bounds.
+		if let Some(parent) = parent
+			&& self.shell.is_none()
+			&& self.visible()
+		{
+			region.offset(x, y);
+			parent.union(&region);
+			region.offset(-x, -y);
+		}
+
+		region.apply(self.composition);
 		self.refresh_scroll();
 		self.present_overlay();
 
@@ -848,7 +903,7 @@ impl Widget {
 		}
 	}
 
-	fn place(&self) {
+	fn place(&self) -> (i32, i32) {
 		let [mut x, mut y, width, height] = self.layout.get();
 		let [left, top, right, bottom] = self.composition_bounds.get();
 		x += left;
@@ -899,6 +954,8 @@ impl Widget {
 
 		let scale = self.scale();
 		let opacity = self.group_opacity();
+		let x = (x * scale).round() as i32;
+		let y = (y * scale).round() as i32;
 		// SAFETY: The group encloses the union of visible overflow while the
 		// actual frame retains Yoga's dimensions. Native group alpha therefore
 		// composites overlapping descendants together, rather than fading each
@@ -917,8 +974,8 @@ impl Widget {
 			SetWindowPos(
 				self.composition,
 				None,
-				(x * scale).round() as i32,
-				(y * scale).round() as i32,
+				x,
+				y,
 				((right - left) * scale).round().max(0.0) as i32,
 				((bottom - top) * scale).round().max(0.0) as i32,
 				SWP_NOZORDER | SWP_NOACTIVATE,
@@ -974,13 +1031,10 @@ impl Widget {
 		}
 		self.layout_control();
 		self.update_region();
+		(x, y)
 	}
 
-	fn update_composition_region(&self) {
-		if !self.alive.get() {
-			return;
-		}
-
+	fn frame_region(&self) -> Region {
 		let scale = self.scale();
 		let [left, top, _, _] = self.composition_bounds.get();
 		let [_, _, width, height] = self.layout.get();
@@ -992,92 +1046,47 @@ impl Widget {
 			.max(0.0)
 			.min(width.min(height) / 2.0)
 			* scale;
-		// SAFETY: Child regions are copied and offset before union, never
-		// stolen. The final region's ownership transfers to Windows
-		// only on success.
-		unsafe {
-			let frame_shape = || {
-				if radius > 0.0 {
-					CreateRoundRectRgn(
-						0,
-						0,
-						(width * scale).round() as i32 + 1,
-						(height * scale).round() as i32 + 1,
-						(radius * 2.0).round() as i32,
-						(radius * 2.0).round() as i32,
-					)
-				} else {
-					CreateRectRgn(
-						0,
-						0,
-						(width * scale).round() as i32,
-						(height * scale).round() as i32,
-					)
-				}
-			};
-			let region = if self.paints_frame() {
-				frame_shape()
-			} else {
+		// SAFETY: Each constructor returns a fresh region owned by this group.
+		let shape = unsafe {
+			if !self.paints_frame() {
 				CreateRectRgn(0, 0, 0, 0)
-			};
-
-			// A drawing covers its ink, within the frame when it clips.
-			if let Some(ink) = self
-				.vector
-				.borrow()
-				.as_ref()
-				.map(crate::vector::Prepared::ink)
-			{
-				let painted = CreateRectRgn(0, 0, 0, 0);
-				CombineRgn(Some(painted), Some(ink.0), None, RGN_COPY);
-
-				if self.clips() {
-					let shape = frame_shape();
-					CombineRgn(Some(painted), Some(painted), Some(shape), RGN_AND);
-					let _ = DeleteObject(shape.into());
-				}
-
-				CombineRgn(Some(region), Some(region), Some(painted), RGN_OR);
-				let _ = DeleteObject(painted.into());
+			} else if radius > 0.0 {
+				CreateRoundRectRgn(
+					0,
+					0,
+					(width * scale).round() as i32 + 1,
+					(height * scale).round() as i32 + 1,
+					(radius * 2.0).round() as i32,
+					(radius * 2.0).round() as i32,
+				)
+			} else {
+				CreateRectRgn(
+					0,
+					0,
+					(width * scale).round() as i32,
+					(height * scale).round() as i32,
+				)
 			}
+		};
+		assert!(
+			!shape.is_invalid(),
+			"Windows could not create a group clipping region"
+		);
+		let mut region = Region(shape);
 
-			OffsetRgn(
-				region,
-				(-left * scale).round() as i32,
-				(-top * scale).round() as i32,
-			);
-
-			if !self.clips() {
-				for child in self
-					.children
-					.borrow()
-					.iter()
-					.filter(|child| child.visible())
-				{
-					let child_region = CreateRectRgn(0, 0, 0, 0);
-					assert_ne!(
-						GetWindowRgn(child.composition, child_region),
-						GDI_REGION_TYPE(0),
-						"owned child group has a clipping region"
-					);
-					let [x, y, _, _] = child.layout.get();
-					let [child_left, child_top, _, _] = child.composition_bounds.get();
-					OffsetRgn(
-						child_region,
-						((x + child_left - left) * scale).round() as i32,
-						((y + child_top - top) * scale).round() as i32,
-					);
-					CombineRgn(Some(region), Some(region), Some(child_region), RGN_OR);
-
-					let _ = DeleteObject(child_region.into());
-				}
-			}
-
-			if SetWindowRgn(self.composition, Some(region), true) == 0 {
-				let _ = DeleteObject(region.into());
-				panic!("Windows could not apply a group clipping region");
-			}
+		// A clipped group already covers its whole frame, including all
+		// the ink inside it. Only unclipped ink can extend the region.
+		if !self.clips()
+			&& let Some(vector) = self.vector.borrow().as_ref()
+		{
+			region.union(vector.ink());
 		}
+
+		region.offset(
+			(-left * scale).round() as i32,
+			(-top * scale).round() as i32,
+		);
+		region
 	}
 
 	/// The opaque color behind this widget: its parent's background, or the

@@ -62,7 +62,7 @@ Add `leptoskit_plugin_app_usage` as a direct dependency and select the `app-usag
 ```toml
 # In a native host, select `app-usage` in `native.plugins`.
 [dependencies]
-leptoskit_plugin_app_usage = { version = "0.3", features = ["guest"] }
+leptoskit_plugin_app_usage = { version = "0.5.2", features = ["guest"] }
 ```
 
 ## Learn more

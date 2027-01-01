@@ -57,6 +57,7 @@ use super::crash_names;
 use super::crash_names::NamesError;
 use super::limits::Limiter;
 use super::limits::Rate;
+use super::managed;
 use super::persons::placeholder;
 use super::serve::error_response;
 use crate::crash;
@@ -193,13 +194,23 @@ impl Crashes {
 		is_app: bool,
 		now: Timestamp,
 	) -> Result<Stored, DbError> {
+		self.store_with(reports, is_app, now, None).await
+	}
+
+	async fn store_with(
+		&self,
+		reports: Vec<Report>,
+		is_app: bool,
+		now: Timestamp,
+		admission: Option<&managed::Admission>,
+	) -> Result<Stored, DbError> {
 		let mut stored = Stored::default();
 
 		for mut report in reports {
 			let is_allowed = is_app || self.0.everyone.take("", Instant::now());
 			let outcome = if is_allowed {
 				crash_names::name(&self.0.db, &mut report).await?;
-				self.store_one(&report, is_app, now).await?
+				self.store_one(&report, is_app, now, admission).await?
 			} else {
 				Outcome::Limited
 			};
@@ -211,7 +222,12 @@ impl Crashes {
 			}
 		}
 
-		self.0.refused.fetch_add(stored.rate_limited, Relaxed);
+		// The hourly self-hosted counter has no project generation. Never
+		// carry managed requests into a later owner's warnings.
+		if admission.is_none() {
+			self.0.refused.fetch_add(stored.rate_limited, Relaxed);
+		}
+
 		Ok(stored)
 	}
 
@@ -220,13 +236,14 @@ impl Crashes {
 		report: &Report,
 		is_app: bool,
 		now: Timestamp,
+		admission: Option<&managed::Admission>,
 	) -> Result<Outcome, DbError> {
 		let _writing = self.0.writing.lock().await;
 		let tx = self.0.db.begin().await?;
 		let outcome = self.write(&tx, report, is_app, now).await?;
 
 		if outcome == Outcome::Stored {
-			tx.commit().await?;
+			managed::commit(tx, admission).await?;
 		} else {
 			tx.rollback().await?;
 		}
@@ -557,11 +574,15 @@ struct CrashState {
 }
 
 /// `POST v1/crashes`, and `POST v1/crashes/names` for the app's server.
-pub(super) fn router(crashes: Crashes, identify: Arc<dyn Identify>) -> Router {
-	Router::new()
+pub(super) fn routers(crashes: Crashes, identify: Arc<dyn Identify>) -> (Router, Router) {
+	let state = CrashState { crashes, identify };
+	let reports = Router::new()
 		.route("/v1/crashes", post(receive))
+		.with_state(state.clone());
+	let names = Router::new()
 		.route("/v1/crashes/names", post(receive_names))
-		.with_state(CrashState { crashes, identify })
+		.with_state(state);
+	(reports, names)
 }
 
 /// Takes a [`crash::Reports`] as JSON. No answer repeats anything that was
@@ -590,6 +611,11 @@ async fn receive(State(state): State<CrashState>, request: Request) -> Response 
 		return error_response(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large");
 	};
 
+	let admission = match managed::after_body(&parts).await {
+		Ok(admission) => admission,
+		Err(response) => return *response,
+	};
+
 	let Ok(reports) = serde_json::from_slice::<crash::Reports>(&body) else {
 		return error_response(
 			StatusCode::BAD_REQUEST,
@@ -611,7 +637,11 @@ async fn receive(State(state): State<CrashState>, request: Request) -> Response 
 
 	let sent = reports.len();
 
-	match state.crashes.store(reports, is_app, now).await {
+	match state
+		.crashes
+		.store_with(reports, is_app, now, admission)
+		.await
+	{
 		Ok(stored) if sent > 0 && stored.rate_limited as usize == sent => retry_later(
 			StatusCode::TOO_MANY_REQUESTS,
 			"too many crash reports right now",
@@ -650,7 +680,12 @@ async fn receive_names(State(state): State<CrashState>, request: Request) -> Res
 		return error_response(StatusCode::PAYLOAD_TOO_LARGE, "the file is too large");
 	};
 
-	match crash_names::store(&state.crashes.0.db, &file, leptoskit_db::now()).await {
+	let admission = match managed::after_body(&parts).await {
+		Ok(admission) => admission,
+		Err(response) => return *response,
+	};
+
+	match crash_names::store(&state.crashes.0.db, &file, leptoskit_db::now(), admission).await {
 		Ok(()) => StatusCode::NO_CONTENT.into_response(),
 		Err(NamesError::Unreadable) => error_response(
 			StatusCode::BAD_REQUEST,

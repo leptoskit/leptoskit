@@ -11,11 +11,32 @@ pub static MIGRATION_SQL: &[&str] = &[
 	include_str!("../../migrations/20261114T210115_insights/migration.sql"),
 	include_str!("../../migrations/20261230T143919_crashes/migration.sql"),
 	include_str!("../../migrations/20261230T170320_crash_names/migration.sql"),
+	include_str!("../../migrations/20261231T181414_metric_receipt/migration.sql"),
+	include_str!("../../migrations/20261231T182955_retention_cutoff/migration.sql"),
 ];
 
 #[cfg(all(test, feature = "service"))]
 mod tests {
 	use super::MIGRATION_SQL;
+
+	#[test]
+	fn both_migration_snapshots_match_the_service_tables() {
+		use leptoskit_db::Dialect;
+
+		for (dialect, snapshot) in [
+			(
+				Dialect::Sqlite,
+				leptoskit_db::migration_schema!("migrations"),
+			),
+			(
+				Dialect::Postgres,
+				leptoskit_db::migration_schema!("migrations-postgres"),
+			),
+		] {
+			let declared = leptoskit_db::schema(dialect).unwrap().to_json();
+			assert_eq!(snapshot, Some(declared.as_str()), "{dialect:?}");
+		}
+	}
 
 	#[test]
 	fn the_sql_is_every_migration_s_in_order() {

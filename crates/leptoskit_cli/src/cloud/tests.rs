@@ -612,7 +612,14 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			vec!["project", "show"],
 			"project",
 			json!({"organization": "team", "project": "notes"}),
-			json!({"project": project, "environments": [environment.clone()], "detected": {"targets": [], "variables": []}}),
+			json!({
+				"project": project, "environments": [environment.clone()],
+				"detected": {"targets": [], "variables": []},
+				"collection": {
+					"analytics": false, "crashes": false, "pending": true,
+					"retention_days": 90, "revision": 0
+				}
+			}),
 		),
 		(
 			vec!["project", "access"],
@@ -4908,5 +4915,63 @@ fn the_command_line_s_own_failures_name_the_cloud_typed() {
 			"No user here has the address sam@example.com. Check `lk cloud users list --org acme \
 			 --url https://cloud.example.com --environment staging`.",
 		]
+	);
+}
+
+#[test]
+fn collection_applies_only_explicit_preferences() {
+	let change = |toml: &str| collection_change(&toml::from_str(toml).unwrap());
+	assert!(change("").is_err());
+	let days = change("[analytics]\nretention_days = 7").unwrap();
+	assert_eq!(days.retention_days, Some(7));
+	assert_eq!(days.analytics, None);
+	assert_eq!(days.crashes, None);
+
+	let choices = change("[analytics]\nenabled = false\n[crashes]\nenabled = true").unwrap();
+	assert_eq!(choices.analytics, Some(false));
+	assert_eq!(choices.crashes, Some(true));
+	assert_eq!(choices.retention_days, None);
+}
+
+#[test]
+fn collection_sends_the_project_read_and_never_retries_consent_after_a_conflict() {
+	let mut detail = command_cases()
+		.into_iter()
+		.find(|(_, operation, ..)| *operation == "project")
+		.unwrap()
+		.3;
+	detail["collection"]["revision"] = json!(3);
+	let expected = detail["project"]["id"].clone();
+	let calls = Arc::new(Mutex::new(Vec::new()));
+	let seen = Arc::clone(&calls);
+	let server = server(move |path, _, body| {
+		seen.lock().unwrap().push(path.to_owned());
+
+		if path == "/rpc/project" {
+			return json_response(detail.clone());
+		}
+
+		let request: Value = serde_json::from_str(body).unwrap();
+		assert_eq!(request["project_id"], expected);
+		assert_eq!(request["revision"], 3);
+		assert_eq!(request["confirm"], "notes");
+		(
+			axum::http::StatusCode::CONFLICT,
+			"ServerError|stale_revision: reload the project",
+		)
+			.into_response()
+	});
+	let directory = private_directory();
+	let mut context = signed_in(&server, &directory, None);
+	context.config = toml::from_str("[analytics]\nenabled = true").unwrap();
+	let command = parsed(&["project", "collection", "--confirm", "notes"]);
+	let error = execute(&command, &context).unwrap_err();
+	assert_eq!(
+		error.downcast_ref::<transport::Rejected>().unwrap().code,
+		"stale_revision"
+	);
+	assert_eq!(
+		*calls.lock().unwrap(),
+		["/rpc/project", "/rpc/set_project_collection"]
 	);
 }

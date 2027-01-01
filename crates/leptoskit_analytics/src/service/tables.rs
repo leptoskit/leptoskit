@@ -86,7 +86,12 @@ pub struct IngestionWarning {
 /// exports it over OTLP: a delta histogram point, such as how long one
 /// route took over one minute. Keyed by a hash of its series and start, so
 /// a retried export stores each window once.
-#[table(name = "apm_windows", index(metric, start), index(operation, start))]
+#[table(
+	name = "apm_windows",
+	index(metric, start),
+	index(operation, start),
+	index(received_at)
+)]
 pub struct ApmWindow {
 	#[db(key)]
 	pub id: i64,
@@ -119,6 +124,8 @@ pub struct ApmWindow {
 	pub bucket_counts: String,
 	/// The histogram's upper bounds, as a JSON array.
 	pub bounds: String,
+	/// Server receipt time. Older writers left this unknown.
+	pub received_at: Option<Timestamp>,
 }
 
 /// One version of a typed event's schema ([`crate::Event`]): what a typed
@@ -282,6 +289,15 @@ pub struct Session {
 	pub browser: String,
 	#[db(max_len = 100)]
 	pub os: String,
+}
+
+/// Managed writers and cleanup coordinate on row 1 of each dedicated database.
+#[table(name = "analytics_retention")]
+pub struct AnalyticsRetention {
+	#[db(key)]
+	pub id: i64,
+	/// Latest committed receipt cutoff, inclusive. Null before the first sweep.
+	pub expired_through: Option<Timestamp>,
 }
 
 /// Bumped by the batch writer at most once per `refresh_seconds`, so live

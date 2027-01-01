@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use super::crash_store::run;
 use super::crash_store::statement;
+use super::managed;
 use crate::crash::Few;
 use crate::crash::Frame;
 use crate::crash::Id;
@@ -65,14 +66,22 @@ pub(super) async fn store(
 	db: &Db,
 	file: &[u8],
 	now: leptoskit_db::Timestamp,
+	admission: Option<&managed::Admission>,
 ) -> Result<(), NamesError> {
 	let json = flate2::read::GzDecoder::new(file).take(MAX_NAMES_BYTES);
 	let names: Names = serde_json::from_reader(std::io::BufReader::new(json))
 		.map_err(|_| NamesError::Unreadable)?;
-	write(db, names, now).await.map_err(NamesError::Db)
+	write(db, names, now, admission)
+		.await
+		.map_err(NamesError::Db)
 }
 
-async fn write(db: &Db, names: Names, now: leptoskit_db::Timestamp) -> Result<(), DbError> {
+async fn write(
+	db: &Db,
+	names: Names,
+	now: leptoskit_db::Timestamp,
+	admission: Option<&managed::Admission>,
+) -> Result<(), DbError> {
 	let build = Value::Uuid(Uuid::from_bytes(names.build.0));
 	let tx = db.begin().await?;
 	let known = "UPDATE \"crash_builds\" SET \"at\" = ?2 WHERE \"id\" = ?1";
@@ -81,14 +90,14 @@ async fn write(db: &Db, names: Names, now: leptoskit_db::Timestamp) -> Result<()
 	// Each of the app's servers sends its build when it starts, perhaps at
 	// once: the first to add the row adds the names.
 	if run(&tx, known, vec![build.clone(), at.clone()]).await? > 0 {
-		return tx.commit().await;
+		return managed::commit(tx, admission).await;
 	}
 
 	let add = "INSERT INTO \"crash_builds\" (\"id\", \"at\") VALUES (?1, ?2) ON CONFLICT (\"id\") \
 	           DO NOTHING";
 
 	if run(&tx, add, vec![build.clone(), at]).await? == 0 {
-		return tx.commit().await;
+		return managed::commit(tx, admission).await;
 	}
 
 	for (module, functions) in &names.modules {
@@ -118,7 +127,7 @@ async fn write(db: &Db, names: Names, now: leptoskit_db::Timestamp) -> Result<()
 	}
 
 	delete_old(&tx, MAX_BUILDS).await?;
-	tx.commit().await
+	managed::commit(tx, admission).await
 }
 
 /// Deletes all but the `keep` builds sent last.

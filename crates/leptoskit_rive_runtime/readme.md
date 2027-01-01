@@ -51,7 +51,7 @@ Applications use `leptoskit_rive`; this crate exposes no application API. Its se
 
 ```toml
 [dependencies]
-leptoskit_rive = "0.1"
+leptoskit_rive = "0.5.2"
 ```
 
 ## Learn more

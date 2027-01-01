@@ -35,6 +35,64 @@ pub const MAX_VARIABLE_LEN: usize = 128;
 /// The most services an environment's scale names.
 pub const MAX_SERVICES: usize = 32;
 
+/// Project-wide settings for the managed service. Only the two collection
+/// flags authorize ingestion. A pending project shows suggested choices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CollectionSettings {
+	pub analytics: bool,
+	pub crashes: bool,
+	pub pending: bool,
+	pub retention_days: u16,
+	pub revision: i64,
+}
+
+impl Default for CollectionSettings {
+	fn default() -> Self {
+		Self {
+			analytics: false,
+			crashes: false,
+			pending: false,
+			retention_days: 90,
+			revision: 0,
+		}
+	}
+}
+
+/// Only supplied choices change. Enabling either requires confirmation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CollectionChange {
+	pub analytics: Option<bool>,
+	pub crashes: Option<bool>,
+	pub retention_days: Option<u16>,
+}
+
+/// Updates the managed service's collection policy as an organisation
+/// owner. Send the project ID and revision from the same read. To start
+/// either stream, also confirm with the project's slug.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "projects")]
+#[rpc::mutation]
+pub async fn set_project_collection(
+	cx: &rpc::MutationCx,
+	organization: String,
+	project: String,
+	project_id: Uuid,
+	revision: i64,
+	change: CollectionChange,
+	confirm: Option<String>,
+) -> rpc::Result<CollectionSettings> {
+	crate::server::projects::set_project_collection(
+		cx,
+		&organization,
+		&project,
+		project_id,
+		revision,
+		change,
+		confirm.as_deref(),
+	)
+	.await
+}
+
 /// What an environment is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, leptoskit_db::Enum)]
 pub enum EnvironmentKind {
@@ -347,6 +405,9 @@ pub struct ProcessOver {
 /// A project with its environments, and what `lk cloud launch` found.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProjectDetail {
+	/// The managed service. Older servers grant no collection.
+	#[serde(default)]
+	pub collection: CollectionSettings,
 	pub project: ProjectSummary,
 	pub environments: Vec<EnvironmentSummary>,
 	pub detected: Detected,

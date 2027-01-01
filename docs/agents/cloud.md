@@ -342,6 +342,45 @@ max = 2
 - **Alongside `[infra]`.** `[cloud]` and a managed `[infra]` can coexist: `lk deploy` uses the cloud when `[cloud].project` is set, and `lk infra …` keeps addressing the app's own infrastructure. `[cloud]` together with `infra.control_url` is an error, because both would claim `lk deploy`.
 - Spend limits, secrets and billing never live in the repository.
 
+### Managed crash reporting and analytics
+
+The control plane persists the owner's decision on the project. The `managed-analytics` feature exposes `leptoskit_cloud::server::projects::analytics_routes` for a shared host. It takes the control database, a trusted project ID, that project's own migrated analytics database, and its own caller verifier. A missing project or failed lookup blocks collection. Self-hosted `service::routes` and `routes_with` keep their existing behaviour.
+
+Each managed upload carries the project ID, owning organisation and collection revision from admission through the writer. The collector checks them again after receiving the body. A transfer or an off/on cycle invalidates an outstanding request even when the switches end up in the same positions. A queued acknowledgement means the writer accepted the work and can still discard it. Requests from different revisions commit separately.
+
+Managed collectors check HTTP capacity before looking up policy or reading the body. Clones of a collector's router share its slots. All collectors in one process also draw from the same process limits. Each row has independent capacity so batches and large symbol files cannot crowd out crash reports.
+
+| HTTP requests                                  | Per collector | Per process |
+| ---------------------------------------------- | ------------: | ----------: |
+| RPC (including `/api` aliases), batch and OTLP |             2 |           8 |
+| Crash reports                                  |             2 |           8 |
+| Crash function names                           |             1 |           2 |
+
+Eight batches can expand to 128 MiB at 16 MiB each. Two function-name files can expand to the same amount at 64 MiB each. Crash reports are uncompressed and limited to 64 KiB each. These are limits on simultaneous requests. Decoding and allocations can use additional memory.
+
+A full group immediately returns HTTP 429 with `Retry-After: 1` and the usual RPC refusal or JSON error. The body has 30 seconds from its first read, including time between chunks. A timeout returns HTTP 408. The slot stays in use until the handler finishes or the request is cancelled. The deadline ends with the body read, so it cannot interrupt a commit. These limits exclude WebSockets, SSE, live frames, background database work, and stored data. Each process has its own limits.
+
+Managed collectors in one host process also share two independent event budgets.
+
+- Queued and in-flight writes share 64 MiB. Each collector gets at most 4 MiB or its smaller configured queue limit. The writer charges the accepted rows and contexts using `Accepted::bytes()` until it finishes, even if the caller disconnects. When either limit is full, clients receive the usual retry response.
+- Live tails share 32 MiB. Each collector retains at most 4 MiB and 10,000 events. The charge covers each entry's inline size and the lengths of its strings, including JSON properties. A collector can evict only its own oldest events. Skipped or evicted entries leave sequence gaps for readers. Storage and usage counts are unaffected.
+
+These limits cover retained payloads. Process memory also includes allocator overhead, request decoding, database work, and the events expanded for live readers.
+
+The writer stages changes in the project's database, then reads the policy under a control-plane transaction held through the storage commit. PostgreSQL takes a shared lock on the project row. SQLite uses its existing immediate transaction. The host must use the authoritative control database for every replica and keep the project database separate. No lock waits on a request body. This serializes normal writes with policy changes while both database sessions remain available. The two databases have no shared atomic commit protocol if the control connection disappears during an in-flight storage commit.
+
+A shared host still needs to provision and isolate databases, verify the tenant binding before dispatch, run each project's router and live socket, and retire storage when a project is removed. Keep the cleanup task running for idle and disabled projects. This repository's Cloud console does not mount a public collection endpoint. Never point multiple projects at one analytics database. Start with a fresh database because the managed writer keeps identities and groups only in expiring events, without persistent profiles. Each replica sweeps its live tail independently on startup and hourly, even when another replica has already deleted the durable events. The shared sweep removes expired events and metric windows by server receipt time, affected visits and unused contexts.
+
+Apply the metric receipt migration before starting the new writer. It adds a nullable indexed timestamp on both engines, so older writers remain compatible. The first managed sweep deletes windows with unknown receipt times, including any written by older replicas during an upgrade. Self-hosted services keep those rows. OTLP retries preserve the original receipt while the window exists. The reported start and end remain available for display.
+
+Apply the retention cutoff migration and drain older managed writers before enabling cleanup across replicas. Each dedicated analytics database records the latest committed cutoff in row 1 of `analytics_retention`. PostgreSQL event and metric writers share a lock on that row from staging through commit. Cleanup locks it exclusively before deleting visits, events, unused contexts and metrics. SQLite already serializes these writes with `BEGIN IMMEDIATE`. The service reads request bodies before taking either lock.
+
+Increasing retention cannot undo an earlier sweep. Every replica uses the greater of the current policy cutoff and the stored cutoff on its next hourly sweep, even while collection is disabled. Delayed submissions at or before that cutoff store zero rows. Rolling back the migration discards the cutoff and cannot recover deleted data.
+
+Each managed replica limits visitors by an in-memory fingerprint keyed separately for each limiter. The limiter never stores raw visitor IDs. Attempts count even if the write later fails. Before checking policy or storage, the hourly task removes full buckets and any bucket idle for at least an hour. Even a zero-refill bucket therefore expires within two hours of the last attempt under normal scheduling. A returning visitor starts with a fresh burst. Server events bypass this limit.
+
+The catalogue keeps event names, typed schemas, first and last occurrence times and aggregate volumes. `service::managed::usage` reads those cumulative counters for one project, including events since expired. No usage is exported to billing.
+
 ## 6. Operations
 
 Operations are declared in `leptoskit_cloud` with `#[rpc::query]`, `#[rpc::mutation]` and `#[rpc::action]`. Each one authorises on the server from the caller's identity and membership, and never trusts an organisation or project named in its arguments without checking.

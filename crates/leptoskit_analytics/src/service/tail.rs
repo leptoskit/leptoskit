@@ -10,10 +10,18 @@
 
 #[cfg(feature = "service")]
 use std::collections::VecDeque;
+#[cfg(feature = "service")]
+use std::sync::Arc;
 
+#[cfg(feature = "service")]
+use leptoskit_db::Timestamp;
 use leptoskit_rpc as rpc;
 use serde::Deserialize;
 use serde::Serialize;
+#[cfg(feature = "service")]
+use tokio::sync::OwnedSemaphorePermit;
+#[cfg(feature = "service")]
+use tokio::sync::Semaphore;
 
 #[cfg(feature = "service")]
 use super::accept::Row;
@@ -53,12 +61,67 @@ impl rpc::Resumable for TailEvent {
 #[derive(Default)]
 pub struct Tail {
 	events: std::sync::Mutex<Ring>,
+	budget: Option<Budget>,
+}
+
+#[cfg(feature = "service")]
+struct Budget {
+	limit: usize,
+	local: Arc<Semaphore>,
+	process: Arc<Semaphore>,
+}
+
+#[cfg(feature = "service")]
+const MANAGED_BYTES: usize = 4 << 20;
+
+#[cfg(feature = "service")]
+struct Entry {
+	received: Timestamp,
+	seq: u64,
+	name: String,
+	distinct_id: String,
+	timestamp: String,
+	session_id: Option<String>,
+	properties: Properties,
+}
+
+#[cfg(feature = "service")]
+enum Properties {
+	Parsed(serde_json::Value),
+	// Keep the compact payload charged to the ring. Small JSON values can
+	// expand into many heap allocations when materialized for a reader.
+	Managed {
+		json: Box<str>,
+		_local: OwnedSemaphorePermit,
+		_process: OwnedSemaphorePermit,
+	},
+}
+
+#[cfg(feature = "service")]
+impl Entry {
+	fn event(&self) -> TailEvent {
+		let properties = match &self.properties {
+			Properties::Parsed(value) => value.clone(),
+			Properties::Managed { json, .. } => serde_json::from_str(json).unwrap_or_default(),
+		};
+
+		TailEvent {
+			seq: self.seq,
+			name: self.name.clone(),
+			distinct_id: self.distinct_id.clone(),
+			timestamp: self.timestamp.clone(),
+			session_id: self.session_id.clone(),
+			properties,
+		}
+	}
 }
 
 #[cfg(feature = "service")]
 #[derive(Default)]
 struct Ring {
-	events: VecDeque<TailEvent>,
+	events: VecDeque<Entry>,
+	/// Prevent a delayed append from reintroducing a swept event.
+	expired_through: Option<Timestamp>,
 	/// The sequence number the next stored event takes. 1-based, so `0`
 	/// means nothing stored yet.
 	next_seq: u64,
@@ -66,42 +129,112 @@ struct Ring {
 
 #[cfg(feature = "service")]
 impl Tail {
+	/// Receipt order can differ from sequence order when requests overlap.
+	pub(super) fn expire(&self, cutoff: Timestamp) {
+		let mut ring = self
+			.events
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		ring.expired_through = Some(ring.expired_through.map_or(cutoff, |old| old.max(cutoff)));
+		ring.events.retain(|event| event.received > cutoff);
+		self.trim_storage(&mut ring.events);
+	}
+
+	/// Dropping entries returns their permits but leaves the deque allocated.
+	/// Trim once per sweep or batch and leave room for growth to avoid churn.
+	fn trim_storage(&self, events: &mut VecDeque<Entry>) {
+		if self.budget.is_some() && events.len() <= events.capacity() / 4 {
+			events.shrink_to(events.len() * 2);
+		}
+	}
+
 	/// An empty ring.
 	#[must_use]
 	pub fn new() -> Self {
 		Self::default()
 	}
 
+	pub(super) fn managed(process: Arc<Semaphore>) -> Self {
+		Self::with_limit(process, MANAGED_BYTES)
+	}
+
+	fn with_limit(process: Arc<Semaphore>, limit: usize) -> Self {
+		Self {
+			budget: Some(Budget {
+				limit,
+				local: Arc::new(Semaphore::new(limit)),
+				process,
+			}),
+			..Self::default()
+		}
+	}
+
 	/// Appends the batch's stored events, oldest first, after its commit.
 	pub fn append(&self, rows: &[&Row]) {
-		let properties_of = |row: &Row| serde_json::from_str(&row.properties).unwrap_or_default();
+		let now = leptoskit_db::now();
+		self.append_received(rows.iter().map(|row| (*row, now)));
+	}
+
+	/// Assign the sequence before checking retention or capacity so readers
+	/// can detect every gap, including a delayed append after a sweep.
+	pub(super) fn append_received<'a>(&self, rows: impl Iterator<Item = (&'a Row, Timestamp)>) {
 		let mut ring = self
 			.events
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
 
-		for row in rows {
+		for (row, received) in rows {
 			let seq = ring.next_seq.max(1);
 			ring.next_seq = seq + 1;
-			ring.events.push_back(TailEvent {
+
+			if ring
+				.expired_through
+				.is_some_and(|cutoff| received <= cutoff)
+			{
+				continue;
+			}
+
+			let timestamp = super::persons::stamp(row.timestamp);
+			let session_id = row.session_id.map(|id| id.to_string());
+
+			let properties = match &self.budget {
+				Some(budget) => {
+					let bytes = size_of::<Entry>()
+						+ row.name.len() + row.distinct_id.len()
+						+ timestamp.len() + session_id.as_ref().map_or(0, String::len)
+						+ row.properties.len();
+					budget.retain(&mut ring.events, bytes, &row.properties)
+				}
+				None => Some(Properties::Parsed(
+					serde_json::from_str(&row.properties).unwrap_or_default(),
+				)),
+			};
+
+			let Some(properties) = properties else {
+				continue;
+			};
+
+			if ring.events.len() == CAPACITY {
+				ring.events.pop_front();
+			}
+
+			ring.events.push_back(Entry {
+				received,
 				seq,
 				name: row.name.clone(),
 				distinct_id: row.distinct_id.clone(),
-				timestamp: super::persons::stamp(row.timestamp),
-				session_id: row.session_id.map(|id| id.to_string()),
-				properties: properties_of(row),
+				timestamp,
+				session_id,
+				properties,
 			});
 		}
 
-		while ring.events.len() > CAPACITY {
-			ring.events.pop_front();
-		}
+		self.trim_storage(&mut ring.events);
 	}
 
 	/// The events after `after`, oldest first, and the sequence the ring
-	/// has reached. `missed` says whether events before the oldest one
-	/// returned were dropped: the caller resumed from too far back, and
-	/// everything between is gone.
+	/// has reached. `missed` reports any gap since the cursor, including
+	/// expired entries in the middle of the ring.
 	#[must_use]
 	pub fn since(&self, after: u64) -> (Vec<TailEvent>, u64, bool) {
 		let ring = self
@@ -113,9 +246,9 @@ impl Tail {
 			.events
 			.iter()
 			.filter(|event| event.seq > after)
-			.cloned()
+			.map(Entry::event)
 			.collect();
-		let missed = after < latest && events.first().is_none_or(|first| first.seq > after + 1);
+		let missed = latest.saturating_sub(after) > events.len() as u64;
 		(events, latest, missed)
 	}
 
@@ -127,7 +260,7 @@ impl Tail {
 		&self,
 		name: Option<&str>,
 		distinct_id: Option<&str>,
-		now: leptoskit_db::Timestamp,
+		now: Timestamp,
 		window: chrono::TimeDelta,
 	) -> u64 {
 		let from = now - window;
@@ -147,10 +280,40 @@ impl Tail {
 	}
 }
 
+#[cfg(feature = "service")]
+impl Budget {
+	/// Reclaim only this ring's oldest entries. Skip an oversized event
+	/// without evicting anything. The writer has already committed the row.
+	fn retain(&self, events: &mut VecDeque<Entry>, bytes: usize, json: &str) -> Option<Properties> {
+		if bytes > self.limit {
+			return None;
+		}
+
+		let bytes = u32::try_from(bytes).ok()?;
+
+		loop {
+			if let Ok(local) = Arc::clone(&self.local).try_acquire_many_owned(bytes)
+				&& let Ok(process) = Arc::clone(&self.process).try_acquire_many_owned(bytes)
+			{
+				return Some(Properties::Managed {
+					json: json.into(),
+					_local: local,
+					_process: process,
+				});
+			}
+
+			events.pop_front()?;
+		}
+	}
+}
+
 #[cfg(all(test, feature = "service"))]
 mod tests {
+	use std::sync::Arc;
 	use std::sync::atomic::AtomicU8;
 	use std::sync::atomic::Ordering;
+
+	use tokio::sync::Semaphore;
 
 	use super::super::accept::Row;
 	use super::Tail;
@@ -171,6 +334,164 @@ mod tests {
 			properties: r#"{"plan":"pro"}"#.into(),
 			source: crate::service::Source::Client,
 		}
+	}
+
+	#[test]
+	fn managed_sweeps_reclaim_sparse_and_empty_ring_storage() {
+		let event = row("view", "visitor", 1_000);
+		let cutoff = event.timestamp;
+		let fresh = cutoff + chrono::TimeDelta::seconds(1);
+		let process = Arc::new(Semaphore::new(super::MANAGED_BYTES));
+		let tail = Tail::managed(Arc::clone(&process));
+		let slots = || tail.events.lock().unwrap().events.capacity();
+
+		tail.append_received([(&event, fresh)].into_iter());
+		let one_event_available = process.available_permits();
+		tail.append_received(std::iter::repeat_n((&event, cutoff), 63));
+		let peak = slots();
+		assert!(process.available_permits() < one_event_available);
+
+		tail.expire(cutoff);
+		let sparse = slots();
+		let (events, latest, missed) = tail.since(0);
+		assert_eq!((events.len(), latest, missed), (1, 64, true));
+		assert_eq!(events[0].seq, 1);
+		assert_eq!(events[0].properties["plan"], "pro");
+		assert_eq!(process.available_permits(), one_event_available);
+
+		tail.expire(fresh);
+		assert_eq!(tail.since(0), (vec![], 64, true));
+		assert_eq!(process.available_permits(), super::MANAGED_BYTES);
+		assert_eq!(slots(), 0);
+		assert!(
+			sparse <= peak / 2,
+			"sparse ring kept {sparse} of {peak} slots"
+		);
+	}
+
+	#[test]
+	fn managed_byte_eviction_reclaims_slots_at_the_end_of_the_batch() {
+		const LIMIT: usize = 32 << 10;
+		let process = Arc::new(Semaphore::new(LIMIT));
+		let tail = Tail::with_limit(Arc::clone(&process), LIMIT);
+		let slots = || tail.events.lock().unwrap().events.capacity();
+
+		let small = row("view", "visitor", 1_000);
+		tail.append(&[&small]);
+		let remaining = process.available_permits();
+		tail.append(&[&small; 63]);
+		let peak = slots();
+
+		// The larger event needs the entire budget, including the first event's charge.
+		let mut large = small.clone();
+		large.properties.push_str(&" ".repeat(remaining));
+		tail.append(&[&large]);
+
+		let (events, latest, missed) = tail.since(0);
+		assert_eq!((events.len(), latest, missed), (1, 65, true));
+		assert_eq!(events[0].seq, 65);
+		assert_eq!(events[0].properties["plan"], "pro");
+		assert_eq!(process.available_permits(), 0);
+
+		let sparse = slots();
+		assert!(sparse <= peak / 2, "eviction kept {sparse} of {peak} slots");
+		drop(tail);
+		assert_eq!(process.available_permits(), LIMIT);
+	}
+
+	#[test]
+	fn managed_rings_evict_only_their_own_events_and_release_space_on_expiry_and_drop() {
+		let now = leptoskit_db::now();
+		let cutoff = now - chrono::TimeDelta::days(1);
+		let a = row("opened", "alice", now.timestamp_millis());
+		let b = row("closed", "bravo", now.timestamp_millis());
+		let bytes = size_of::<super::Entry>()
+			+ a.name.len()
+			+ a.distinct_id.len()
+			+ crate::service::persons::stamp(a.timestamp).len()
+			+ a.properties.len();
+		let process = Arc::new(Semaphore::new(2 * bytes));
+		let first = Tail::with_limit(Arc::clone(&process), bytes);
+		let second = Tail::with_limit(Arc::clone(&process), 2 * bytes);
+
+		first.append(&[&a, &a]);
+		assert_eq!(process.available_permits(), bytes);
+		assert_eq!(first.since(0).0[0].seq, 2);
+
+		second.append_received([(&b, cutoff), (&b, now)].into_iter());
+		assert_eq!(process.available_permits(), 0);
+		let (events, latest, missed) = second.since(0);
+		assert_eq!((events.len(), latest, missed), (1, 2, true));
+		assert_eq!(events[0].seq, 2);
+		assert_eq!(events[0].properties["plan"], "pro");
+		assert_eq!(events[0].distinct_id, "bravo");
+		assert_eq!(first.since(1).0[0].distinct_id, "alice");
+
+		let window = chrono::TimeDelta::seconds(1);
+		assert_eq!(second.rate(Some("closed"), Some("bravo"), now, window), 1);
+		assert_eq!(second.rate(Some("opened"), None, now, window), 0);
+		assert_eq!(second.rate(None, Some("alice"), now, window), 0);
+
+		let third = Tail::managed(Arc::clone(&process));
+		third.append(&[&a]);
+		assert_eq!(third.since(0), (vec![], 1, true));
+
+		second.expire(now);
+		second.expire(cutoff);
+		second.append_received([(&b, now)].into_iter());
+		assert_eq!(second.since(2), (vec![], 3, true));
+		assert_eq!(process.available_permits(), bytes);
+
+		third.append(&[&a]);
+		assert_eq!(third.since(1).0[0].seq, 2);
+		assert!(!third.since(1).2);
+
+		drop(first);
+		drop(third);
+		assert_eq!(process.available_permits(), 2 * bytes);
+	}
+
+	#[test]
+	fn oversized_payload_leaves_a_gap_between_retained_events_only_when_managed() {
+		let small = row("opened", "visitor", 1_000);
+		let mut large = small.clone();
+		large.properties = format!(r#"{{"items":[{}0]}}"#, "0,".repeat(1024));
+		let managed = Tail::with_limit(Arc::new(Semaphore::new(4096)), 1024);
+		let hosted = Tail::new();
+
+		for tail in [&managed, &hosted] {
+			tail.append(&[&small, &large, &small]);
+		}
+
+		let (events, latest, missed) = managed.since(0);
+		assert_eq!((latest, missed), (3, true));
+		assert_eq!(
+			events.iter().map(|event| event.seq).collect::<Vec<_>>(),
+			[1, 3]
+		);
+		assert!(managed.since(1).2);
+		assert!(!managed.since(2).2);
+
+		let (all, latest, missed) = hosted.since(0);
+		assert_eq!((all.len(), latest, missed), (3, 3, false));
+		assert_eq!(all[1].properties["items"].as_array().unwrap().len(), 1025);
+		assert_eq!(events, [all[0].clone(), all[2].clone()]);
+	}
+
+	#[test]
+	fn count_eviction_releases_bytes_even_with_room_in_the_budget() {
+		let event = row("view", "visitor", 1_000);
+		let process = Arc::new(Semaphore::new(super::MANAGED_BYTES));
+		let tail = Tail::managed(Arc::clone(&process));
+		tail.append(&vec![&event; super::CAPACITY]);
+		let available = process.available_permits();
+		assert!(available > 0);
+
+		tail.append(&[&event]);
+		assert_eq!(process.available_permits(), available);
+		let (events, latest, missed) = tail.since(0);
+		assert_eq!(events.len(), 10_000);
+		assert_eq!((events[0].seq, latest, missed), (2, 10_001, true));
 	}
 
 	#[test]
@@ -202,6 +523,23 @@ mod tests {
 		let (events, _latest, missed) = tail.since(0);
 		assert_eq!(events.len(), 9);
 		assert!(!missed, "the oldest event is still there");
+	}
+
+	#[test]
+	fn a_late_append_cannot_restore_a_swept_event_or_reuse_its_sequence() {
+		let tail = Tail::new();
+		let now = leptoskit_db::now();
+		let cutoff = now - chrono::TimeDelta::days(7);
+		let event = row("opened", "visitor", now.timestamp_millis());
+		tail.expire(cutoff);
+		tail.append_received([(&event, cutoff)].into_iter());
+		assert_eq!(tail.since(0), (vec![], 1, true));
+		tail.append_received([(&event, now)].into_iter());
+		let (events, latest, missed) = tail.since(1);
+		assert_eq!(events.len(), 1);
+		assert_eq!(events[0].seq, 2);
+		assert_eq!(latest, 2);
+		assert!(!missed);
 	}
 
 	#[test]

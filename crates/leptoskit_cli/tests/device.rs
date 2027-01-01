@@ -64,6 +64,15 @@ fn web() -> TargetArgs {
 fn every_action_command_builds_its_document() {
 	let cases: Vec<(DeviceCommand, &str, TargetKind)> = vec![
 		(
+			DeviceCommand::Record {
+				target: target(DeviceKindArg::Android, Some("emulator-5554")),
+				path: "clip.mp4".into(),
+				seconds: 180,
+			},
+			"device_record",
+			TargetKind::Android,
+		),
+		(
 			DeviceCommand::Screenshot {
 				target: target(DeviceKindArg::Android, Some("emulator-5554")),
 				label: "home".to_owned(),
@@ -341,6 +350,9 @@ fn run_options_win_over_the_files_target() {
 	let kept = complete(written.clone(), &bare, &none).unwrap();
 	assert_eq!(kept.target.device.as_deref(), Some("A"));
 	assert_eq!(kept.target.remote.as_deref(), Some("studio"));
+	let kind_only = target(DeviceKindArg::IosSimulator, None);
+	let kept = complete(written.clone(), &kind_only, &none).unwrap();
+	assert_eq!(kept.target.remote.as_deref(), Some("studio"));
 
 	let other = target(DeviceKindArg::Android, Some("emulator-5554"));
 	let changed = complete(written, &other, &none).unwrap();
@@ -594,9 +606,34 @@ fn install_open_and_sanity_build_documents() {
 }
 
 #[test]
+fn mobile_windows_are_opt_in_for_dev_and_device_boot() {
+	use clap::Parser as _;
+	use leptoskit_cli::cli::Cli;
+	use leptoskit_cli::cli::Command;
+
+	for mut args in [vec!["lk", "dev"], vec!["lk", "device", "boot", "Pixel"]] {
+		for expected in [false, true] {
+			let command = Cli::try_parse_from(&args).unwrap().command;
+
+			let (Command::Dev { headful, .. }
+			| Command::Device {
+				command: DeviceCommand::Boot { headful, .. },
+			}) = command
+			else {
+				unreachable!()
+			};
+
+			assert_eq!(headful, expected);
+			args.push("--headful");
+		}
+	}
+}
+
+#[test]
 fn boot_reports_unknown_devices() {
 	let error = document(DeviceCommand::Boot {
 		id: "leptoskit-no-such-device".to_owned(),
+		headful: false,
 		remote: None,
 		local: true,
 	})
@@ -804,6 +841,7 @@ fn commands_resolve_against_a_given_inventory() {
 	let boot = document_with(
 		DeviceCommand::Boot {
 			id: "KNOWN".to_owned(),
+			headful: false,
 			remote: None,
 			local: false,
 		},
@@ -811,15 +849,18 @@ fn commands_resolve_against_a_given_inventory() {
 	)
 	.unwrap();
 	assert!(matches!(boot.steps[0], Step::Boot));
+	assert!(boot.target.headless);
 	let avd_boot = document_with(
 		DeviceCommand::Boot {
 			id: "KNOWN".to_owned(),
+			headful: true,
 			remote: None,
 			local: false,
 		},
 		&devices(inventory::DeviceKind::AndroidAvd),
 	)
 	.unwrap();
+	assert!(!avd_boot.target.headless);
 	assert!(matches!(
 		avd_boot.steps[0],
 		Step::StartEmulator { port: None, .. }
@@ -839,6 +880,7 @@ fn commands_resolve_against_a_given_inventory() {
 	let error = document_with(
 		DeviceCommand::Boot {
 			id: "KNOWN".to_owned(),
+			headful: true,
 			remote: None,
 			local: false,
 		},
@@ -982,6 +1024,96 @@ fn with_fake(directory: &std::path::Path, tool: &str, script: &str) -> String {
 		directory.display(),
 		std::env::var("PATH").unwrap_or_default()
 	)
+}
+
+/// Mark commands inside the fake SSH session so opening Simulator on the
+/// wrong machine fails even when both machines have an `open` tool.
+#[cfg(unix)]
+#[test]
+fn simulator_windows_open_only_on_the_host_that_booted_a_headful_device() {
+	use std::fmt::Write as _;
+
+	let temp = tempfile::tempdir().unwrap();
+	let dir = temp.path();
+	let path = with_fake(
+		dir,
+		"ssh",
+		r#"export HOST_SIDE=lab
+for command; do :; done
+exec /bin/sh -c "$command""#,
+	);
+	with_fake(
+		dir,
+		"xcrun",
+		r#"echo "$HOST_SIDE $*" >> calls
+if [ "$*" = "simctl boot LIVE" ]; then echo Booted >&2; exit 1; fi"#,
+	);
+	with_fake(
+		dir,
+		"open",
+		r#"echo "$HOST_SIDE open $*" >> calls
+if [ -e xcode27 ]; then [ "$1" = "devices://device/open?id=HUB" ]; fi"#,
+	);
+
+	let run = |args: &[&str]| {
+		let output = std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+			.current_dir(dir)
+			.env("XDG_CONFIG_HOME", dir.join("xdg"))
+			.env("PATH", &path)
+			.env("LEPTOSKIT_SSH", dir.join("ssh"))
+			.env("HOST_SIDE", "local")
+			.arg("device")
+			.args(args)
+			.output()
+			.unwrap();
+		assert!(output.status.success(), "{output:?}");
+	};
+	run(&["remote", "add", "lab", "ssh://stubhost"]);
+
+	for host in ["local", "lab"] {
+		for (id, headless) in [
+			("NEW", None),
+			("NEW", Some(false)),
+			("LIVE", Some(false)),
+			("HUB", Some(false)),
+		] {
+			if id == "HUB" {
+				std::fs::write(dir.join("xcode27"), "").unwrap();
+			}
+
+			let mut target = serde_json::json!({"kind":"ios_simulator", "device":id});
+
+			if host == "lab" {
+				target["remote"] = host.into();
+			}
+
+			if let Some(value) = headless {
+				target["headless"] = value.into();
+			}
+
+			let doc = serde_json::json!({"target":target, "steps":[{"action":"boot"}]});
+			std::fs::write(dir.join("boot.json"), doc.to_string()).unwrap();
+			std::fs::write(dir.join("calls"), "").unwrap();
+			run(&["run", "boot.json"]);
+
+			let mut expected =
+				format!("{host} simctl boot {id}\n{host} simctl bootstatus {id} -b\n");
+
+			if id != "LIVE" && headless == Some(false) {
+				writeln!(expected, "{host} open -a Simulator").unwrap();
+			}
+
+			if id == "HUB" {
+				writeln!(expected, "{host} open devices://device/open?id=HUB").unwrap();
+				std::fs::remove_file(dir.join("xcode27")).unwrap();
+			}
+
+			assert_eq!(
+				std::fs::read_to_string(dir.join("calls")).unwrap(),
+				expected
+			);
+		}
+	}
 }
 
 /// Types "Zoë" into a Mac app, with a stand-in for the process that keeps the
@@ -1374,4 +1506,212 @@ fn local_commands_work_without_home_or_xdg_while_remote_add_fails() {
 	assert!(!add.status.success(), "{add:?}");
 	let stderr = String::from_utf8_lossy(&add.stderr);
 	assert!(stderr.contains("HOME"), "{stderr}");
+}
+
+#[cfg(unix)]
+fn recorder(dir: &std::path::Path, tool: &str, script: &str) -> std::process::Command {
+	let path = with_fake(dir, tool, script);
+	let mut cli = std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"));
+	cli.current_dir(dir)
+		.env_remove("ANDROID_HOME")
+		.env_remove("ANDROID_SDK_ROOT")
+		.env("XDG_CONFIG_HOME", dir.join("xdg"))
+		.env("PATH", path)
+		.arg("device");
+	cli
+}
+
+#[cfg(unix)]
+#[test]
+fn android_record_pulls_from_the_selected_device_and_always_removes_the_clip() {
+	let adb = r#"
+if [ "$1" = devices ]; then
+  printf 'List of devices attached\nother device\nemulator-5592 device\n'
+  exit 0
+fi
+echo "$*" >> calls
+[ "$1 $2" = "-s emulator-5592" ] || exit 2
+shift 2
+case "$1 $2" in
+  'shell screenrecord') [ "$FAIL" != capture ] ;;
+  'pull '*)
+    printf '\000\000\000\011mdatX' > "$3"
+    [ "$FAIL" != pull ] || exit 3
+    if [ "$FAIL" != partial ]; then printf '\000\000\000\011moovY' >> "$3"; fi ;;
+  'shell rm') [ "$FAIL" != cleanup ] ;;
+  *) exit 4 ;;
+esac"#;
+
+	for failure in ["none", "capture", "pull", "partial", "cleanup"] {
+		let dir = tempfile::tempdir().unwrap();
+		let destination = dir.path().join("clip one.mp4");
+		std::fs::write(&destination, "previous").unwrap();
+		let output = recorder(dir.path(), "adb", adb)
+			.env("FAIL", failure)
+			.args([
+				"record",
+				"clip one.mp4",
+				"--device",
+				"emulator-5592",
+				"--local",
+			])
+			.output()
+			.unwrap();
+		assert_eq!(
+			output.status.success(),
+			failure == "none",
+			"{failure} {output:?}"
+		);
+
+		let log = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+		let mut calls = log.lines();
+		let file = calls
+			.next()
+			.unwrap()
+			.strip_prefix("-s emulator-5592 shell screenrecord --time-limit 10 ")
+			.unwrap();
+		assert!(file.starts_with("/data/local/tmp/leptoskit-"));
+		assert_eq!(std::path::Path::new(file).extension().unwrap(), "mp4");
+
+		if failure != "capture" {
+			assert!(
+				calls
+					.next()
+					.unwrap()
+					.starts_with(&format!("-s emulator-5592 pull {file} "))
+			);
+		}
+
+		assert_eq!(
+			calls.next().unwrap(),
+			format!("-s emulator-5592 shell rm -f {file}")
+		);
+		assert!(calls.next().is_none());
+
+		if failure == "none" {
+			assert_eq!(output.stdout, b"clip one.mp4\n");
+			assert_eq!(
+				std::fs::read(destination).unwrap(),
+				b"\0\0\0\x09mdatX\0\0\0\x09moovY"
+			);
+		} else {
+			assert_eq!(std::fs::read(destination).unwrap(), b"previous");
+			assert_no_recording(dir.path());
+		}
+	}
+}
+
+#[cfg(unix)]
+fn assert_no_recording(dir: &std::path::Path) {
+	for run in std::fs::read_dir(dir.join("target/leptoskit-control")).unwrap() {
+		assert!(
+			std::fs::read_dir(run.unwrap().path())
+				.unwrap()
+				.next()
+				.is_none()
+		);
+	}
+}
+
+#[cfg(unix)]
+#[test]
+fn simulator_record_waits_for_readiness_then_interrupts_and_finalizes() {
+	let dir = tempfile::tempdir().unwrap();
+	let script = r#"
+[ "$1 $2 $3 $4 $5" = "simctl io SIM recordVideo --codec=h264" ] || exit 2
+printf '\000\000\000\011mdatX' > "$6"
+trap 'printf "\000\000\000\011moovY" >> "$6"; exit 0' INT
+sleep 0.4
+printf 'Recording started' >&2
+sleep 8
+exit 5"#;
+	let start = std::time::Instant::now();
+	let output = recorder(dir.path(), "xcrun", script)
+		.args([
+			"record",
+			"one.mov",
+			"--device",
+			"SIM",
+			"--kind",
+			"ios-simulator",
+			"--seconds",
+			"1",
+		])
+		.output()
+		.unwrap();
+	assert!(output.status.success(), "{output:?}");
+	assert!(start.elapsed() >= std::time::Duration::from_millis(1400));
+	assert_eq!(output.stdout, b"one.mov\n");
+	assert_eq!(
+		std::fs::read(dir.path().join("one.mov")).unwrap(),
+		b"\0\0\0\x09mdatX\0\0\0\x09moovY"
+	);
+}
+
+#[cfg(unix)]
+#[test]
+fn simulator_record_rejects_early_exit_and_bounds_start_and_finalization() {
+	for mode in ["exit", "never-ready", "never-finish"] {
+		let dir = tempfile::tempdir().unwrap();
+		let script = r#"
+echo partial > "$6"
+if [ "$MODE" = never-ready ]; then exec sleep 30; fi
+trap '' INT
+echo 'Recording started' >&2
+if [ "$MODE" = exit ]; then exit 0; fi
+exec sleep 30"#;
+		let doc = serde_json::json!({
+			"target":{"kind":"ios_simulator","device":"SIM","command_seconds":1,"startup_seconds":1},
+			"steps":[{"action":"device_record","seconds":1}]
+		});
+		std::fs::write(dir.path().join("record.json"), doc.to_string()).unwrap();
+
+		let start = std::time::Instant::now();
+		let output = recorder(dir.path(), "xcrun", script)
+			.env("MODE", mode)
+			.args(["run", "record.json"])
+			.output()
+			.unwrap();
+		assert!(!output.status.success(), "{mode} {output:?}");
+		assert!(start.elapsed() < std::time::Duration::from_secs(10));
+
+		let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+		assert_eq!(report["steps"][0]["action"], "device_record");
+		assert!(report["steps"][0]["artifact"].is_null());
+		assert_no_recording(dir.path());
+	}
+}
+
+#[cfg(unix)]
+#[test]
+fn recording_rejects_invalid_requests_before_starting_adb() {
+	let requests = [
+		"run record.json --remote lab",
+		"record wrong.mov --kind android --device phone",
+		"record clip.mp4 --kind android",
+		"record clip.mp4 --kind android --device phone --remote lab",
+		"record clip.mp4 --kind android --device phone --seconds 0",
+		"record clip.mp4 --kind android --device phone --seconds 181",
+		"record clip.mp4 --device absent --local",
+	];
+	let adb = r#"if [ "$1" = devices ]; then
+		printf 'List of devices attached\nphone device\n'
+	else
+		echo unexpected >> calls
+	fi"#;
+
+	for args in requests {
+		let dir = tempfile::tempdir().unwrap();
+		std::fs::write(
+			dir.path().join("record.json"),
+			r#"{"target":{"kind":"android","device":"phone"},"steps":[{"action":"device_record"}]}"#,
+		)
+		.unwrap();
+		let output = recorder(dir.path(), "adb", adb)
+			.args(args.split_ascii_whitespace())
+			.output()
+			.unwrap();
+		assert!(!output.status.success(), "{args:?} {output:?}");
+		assert!(!dir.path().join("calls").exists(), "{args:?}");
+	}
 }

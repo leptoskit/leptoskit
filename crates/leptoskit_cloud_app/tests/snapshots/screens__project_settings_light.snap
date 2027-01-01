@@ -1,6 +1,6 @@
 ---
 source: crates/leptoskit_cloud_app/tests/screens.rs
-assertion_line: 904
+assertion_line: 912
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
 "Skip to the page"                           #2a1a40 on #fef0fc 14.45
@@ -35,6 +35,15 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "S"                                          #2a1a40 on #ffddef 12.76
 "Upload a picture"                           #2a1a40 on #fef0fc 14.45
 "A PNG, JPEG, WebP or SVG file. It's show"   #6c5984 on #fef0fc  5.61
+"Crashes and analytics"                      #2a1a40 on #fef0fc 14.45
+"Collection is off until you confirm. You"   #4f4264 on #fef0fc  8.31
+"Crash reports"                              #2a1a40 on #fef0fc 14.45
+"Free on every plan."                        #4f4264 on #fef0fc  8.31
+"Usage analytics"                            #2a1a40 on #fef0fc 14.45
+"Events are counted without charge."         #4f4264 on #fef0fc  8.31
+"Keep usage events for (days)"               #2a1a40 on #fef0fc 14.45
+"Shortening retention deletes older event"   #4f4264 on #fef0fc  8.31
+"Confirm and start collection"               #2a1a40 on #fadb2c 11.54
 "People"                                     #2a1a40 on #fef0fc 14.45
 "Give someone a role on Storefront alone."   #4f4264 on #fef0fc  8.31
 "cy@agency.example"                          #2a1a40 on #fef0fc 14.45

@@ -349,6 +349,7 @@ struct Fixture {
 	app: App,
 	owner: String,
 	organization: String,
+	web_id: uuid::Uuid,
 	/// The caller's credential: a session cookie, or a bearer value.
 	credential: String,
 	caller: Caller,
@@ -391,8 +392,9 @@ impl Arranging<'_> {
 
 	/// The projects `web` and `doomed`, and on `web` the environments
 	/// `staging` and `doomed-env`, for the project operations to act on.
-	async fn projects(self) {
-		self.app
+	async fn projects(self) -> uuid::Uuid {
+		let web = self
+			.app
 			.project(self.as_owner(), self.organization, "web")
 			.await;
 		self.app
@@ -414,6 +416,8 @@ impl Arranging<'_> {
 				.await
 				.expect(200);
 		}
+
+		serde_json::from_value(web["project"]["id"].clone()).expect("web's project ID")
 	}
 
 	/// A cluster for `web` to run on, a pairing code, an archive waiting to be
@@ -647,7 +651,7 @@ impl Fixture {
 			owner: &owner,
 			organization: &organization,
 		};
-		arranging.projects().await;
+		let web_id = arranging.projects().await;
 		let extra = app
 			.join(
 				As::Session(&owner),
@@ -679,6 +683,7 @@ impl Fixture {
 			app,
 			owner,
 			organization,
+			web_id,
 			credential,
 			caller,
 			extra_account,
@@ -788,6 +793,10 @@ impl Fixture {
 			"remove_member" => {
 				json!({ "organization": organization, "account": self.extra_account })
 			}
+			"set_project_collection" => json!({
+				"organization": organization, "project": "web", "project_id": self.web_id, "revision": 0,
+				"change": { "analytics": false, "crashes": false },
+			}),
 			// Whoever may take it back may give it, and gave it just before.
 			"set_project_access" => {
 				json!({

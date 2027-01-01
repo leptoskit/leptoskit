@@ -35,7 +35,7 @@ The generated module calls into `leptoskit_l10n`, so the app depends on it direc
 
 ```toml
 [dependencies]
-leptoskit_l10n = "0.5"
+leptoskit_l10n = "0.5.2"
 
 [features]
 web = ["leptoskit/web", "leptoskit_l10n/web"]
