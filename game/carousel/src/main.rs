@@ -4,11 +4,11 @@
 //! prints what they cost, and closes. `--sweep <frames>` does that while the 3D
 //! picture changes size on every frame.
 
-/// The browser runs the library instead.
-#[cfg(target_arch = "wasm32")]
+/// The browser runs the library instead, and a phone has no such window.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn main() {}
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn main() -> std::process::ExitCode {
 	match run() {
 		Ok(()) => std::process::ExitCode::SUCCESS,
@@ -19,7 +19,7 @@ fn main() -> std::process::ExitCode {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
 	use leptoskit::game::CloseWindow;
 	use leptoskit::game::GameWindow;
@@ -48,7 +48,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 	Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone, Copy)]
 struct Measured {
 	frames: usize,
@@ -56,7 +56,7 @@ struct Measured {
 	sweep: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn to_measure() -> Result<Option<Measured>, Box<dyn std::error::Error>> {
 	let mut args = std::env::args().skip(1);
 

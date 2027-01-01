@@ -306,6 +306,7 @@ mod tests {
 	use std::sync::Arc;
 
 	use glam::Mat4;
+	use glam::Vec3Swizzles;
 	use leptoskit_3d::ProceduralMaterial;
 
 	use super::cart::boxes;
@@ -357,8 +358,9 @@ mod tests {
 			self.world.get_component_mut(self.cart).unwrap()
 		}
 
-		/// Asserts that a ray at the middle of each side of each box meets that
-		/// box there, or nothing of it when it is hidden.
+		/// Asserts that a ray near the middle of each side of each box meets that
+		/// box there, or nothing of it when it is hidden. The very middle is on
+		/// the seam of the side's two triangles, where a ray can slip between.
 		fn assert_shows(&self, parts: &Parts3d) {
 			let place = self.world.get_component::<Transform3d>(self.cart).unwrap();
 			let to_world = Mat4::from_scale_rotation_translation(
@@ -375,7 +377,8 @@ mod tests {
 
 				for side in [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::X, -Vec3::Y, -Vec3::Z] {
 					let to_world = to_world * part.to_model;
-					let at = to_world.transform_point3(side * part.half);
+					let near = side + side.yzx() * 0.1;
+					let at = to_world.transform_point3(near * part.half);
 					let out = to_world.transform_vector3(side).normalize();
 					let found = self.finds(part.name, at + out * 0.01, -out);
 					assert_eq!(found, !hidden, "{} {side}, {parts:?}", part.name);
