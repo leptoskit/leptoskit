@@ -5,7 +5,7 @@ This private executable is where the [modelling engine](../../docs/design/modell
 - It evaluates a **recipe**, a JSON file that describes an asset, into checked GLB and KTX2 files, and answers questions about the result as JSON. This is slice 3, and the part an agent uses.
 - It keeps the fixed `stone` command of slice 1, which builds the [RPG beach stone](https://github.com/leptoskit/rpg/tree/fbc14bb336dad3167c56b767571f98252244c072/art/blender/props) without a recipe. The stone recipe must give the same five files, byte for byte.
 
-Run from the workspace root with KTX-Software 4.4.2 (`ktx`) on PATH. Only `picture` needs a GPU.
+Run from the workspace root. A recipe with textures needs the `ktx` program of KTX-Software on PATH; the files here were checked with version 4.4.2. A recipe without textures needs no encoder. Only `picture` needs a GPU.
 
 ```sh
 export CARGO_BUILD_JOBS=4
@@ -19,15 +19,15 @@ Tests marked as ignored need `ktx`. The others prove the same behaviour on the t
 ## The loop for an agent
 
 1. `"$tool" describe` prints the recipe's fields, units, limits, commands and two worked recipes. `"$tool" describe revolve` prints one operation.
-2. `"$tool" check RECIPE` validates the recipe and its inputs and says what a run would build. It builds nothing.
-3. `"$tool" run RECIPE --out FOLDER` evaluates the recipe as one transaction and publishes a revision.
+2. `"$tool" check RECIPE` validates the recipe and its inputs. It says what a run would build and how much work that is. It builds nothing.
+3. `"$tool" run RECIPE --out FOLDER` evaluates the recipe as one transaction and publishes a revision. Add `--parent REVISION` to publish only if that revision is still the current one.
 4. `"$tool" query FOLDER QUESTION` reads a revision. Edit the recipe, run again, and ask what changed.
 
-Every command prints one JSON object on standard output. It holds `"ok": true` and the answer, or `"ok": false` and an `error`. The exit status is 1 on failure. Add `--pretty` to indent a reply.
+Every command prints one JSON object on standard output, also when the command is mistyped. It holds `"ok": true` and the answer, or `"ok": false` and an `error`. The exit status is 1 on failure. Add `--pretty` to indent a reply.
 
 ### The recipe
 
-A recipe is an ordered list of named steps and the files they publish. Lengths are metres, angles are degrees, and +Y is up. Sizes in checks are millimetres. A step may name only earlier steps. Unknown fields, unknown operations and other versions are refused, and so is a step or level that nothing uses.
+A recipe is an ordered list of named steps and the files they publish. Lengths are metres, angles are degrees, and +Y is up. Sizes in checks are millimetres. A step may name only earlier steps. Unknown fields, unknown operations and other versions are refused, and so is a step or level that nothing uses. A key that appears twice in one object is refused too, and so are two files whose names differ only by case.
 
 | Operation  | Makes                                                                                                                                  |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -37,49 +37,77 @@ A recipe is an ordered list of named steps and the files they publish. Lengths a
 
 `revolve` has two profiles. `superellipse` is a rounded solid between two poles, with exponents for wear, lobes, taper, tilt and twist. `rows` lists each ring as a radius, a height and a texture coordinate. Add `arcDeg` for an open arc. The [beach stone](recipes/beach_stone/recipe.json) uses the first and a [wall of the round house](recipes/house_wall/recipe.json) uses the second. Neither name appears in the Rust modules that evaluate recipes, and a test holds them to that.
 
-An output names a step, a level, the node name in the file, a material and optional `checks`. The tool measures checks on the file after the game loader has read it back. A failed check publishes nothing.
+**Which side is the front.** Columns run with the angle, from +X towards −Z, and rows run in the order the recipe lists them. Rows listed bottom to top face away from the axis. Rows listed top to bottom face it. Both are surfaces someone may want, so neither is refused. Instead `run` and `measure` report `outwardShare`, the share of the area that faces away from the middle of the part, and `measure` reports `volumeM3` for a closed surface. A negative volume is a solid turned inside out.
+
+An output is one file. Its `nodes` list names what the file holds: the node's name, the step that makes its mesh, a level and a material. The list holds exactly one node today. It is a list so that a file of several parts will not need a new recipe version. Optional `checks` are measured on the file after the game loader has read it back. A failed check publishes nothing.
+
+**Later versions.** A tool that allows more nodes or more operations reads a version 1 recipe as it stands and builds the same files. A recipe that uses anything this tool does not know must state a later `version`, and this tool refuses it with `unsupported-version`.
 
 ### Inputs
 
-A recipe reads outside files only through a lock file, named by `inputs` and kept beside the recipe. The lock lists each file with its SHA-256. A run refuses a file that is missing, that leaves the recipe's folder, or whose bytes no longer match. The error prints the digest it measured, so an intended change is one edit to the lock.
+A recipe reads outside files only through a lock file, named by `inputs` and kept beside the recipe. The lock lists each file with its SHA-256 and size. A run refuses a file that is missing, that leaves the recipe's folder by its path or through a link, or whose bytes no longer match. The error prints the digest it measured, so an intended change is one edit to the lock.
+
+The tool settles what a path names before it reads it. An input must be a regular file of exactly the length its size declares, and a recipe or lock file may hold 4 MiB at most. A pipe or a file of another length is refused without being read.
 
 The only input kind is `rgb8`: rows of red, green and blue bytes from the top left, with no header. The stone's pigment enters this way. Its generator is a port of the game's script and stays outside the recipe modules. `"$tool" stone-inputs DIR` writes the two files that the committed lock names.
 
+### Work
+
+Every point of a mesh casts 32 visibility rays, so work grows with the square of a level's size. `check` counts the ray tests a recipe asks for and estimates the seconds of one core. A recipe that asks for more than 2,000,000,000 tests, about 14 seconds of one core, is refused before a point is placed. The refusal names the heaviest level and the largest `segments` value that fits, or says that no value does.
+
 ### The store
 
-`FOLDER` is a store. Nothing in it is precious: every file can be rebuilt from the recipe and its inputs.
+`FOLDER` is a store. Nothing in it is precious: every file can be rebuilt from the recipe and its inputs. An evaluation makes an empty or missing folder a store, and refuses a folder that holds anything else.
 
 | Path                  | Holds                                                               |
 | --------------------- | ------------------------------------------------------------------- |
+| `store.json`          | The mark that makes the folder a store, with its format             |
+| `lock`                | The file that a run holds from its start to its end                 |
 | `head.json`           | The current revision and the one before it                          |
 | `revisions/REVISION/` | The published files of one revision and `revision.json`, its record |
-| `cache/`              | Step results, by the hash of what produced them                     |
+| `cache/`              | Step results, each behind the digest of its own bytes               |
 | `last-run.json`       | The reply of the last run, also when it failed                      |
+| `encoder.json`        | The encoder's digest, with the size and times of the file it is of  |
+| `trash/`              | What a run is removing. The next run empties it                     |
 
-A revision is named by a hash of the recipe with its defaults written out, the digests of its inputs and the version of each operation. The same recipe is always the same revision.
+**Names.** A step result is named by a hash of what it is built from and of what builds it. What it is built from is the step with its defaults written out and the digests of its inputs. What builds it is the pin of its operation and, for a texture, the digest of the encoder program. A revision is named by a hash of the recipe, its inputs, every step result and the pin of the file writer. The same recipe on the same tool and encoder is always the same revision.
 
-A run builds into a private folder inside the store. It reloads every model with the game loader, measures it and applies the checks. Only then does one rename publish the folder, and one more move `head.json`. **A failed edit therefore leaves `head.json` and every revision byte for byte as they were.** The failure is kept in `last-run.json`.
+A pin is an operation's version together with the digests of what it writes for the shapes in `src/pins.rs`. When a change to the kernel, the mip filter or the file writer moves one of those bytes, a test fails. The only way to pass it is to renew the digests, and renewed digests name every result afresh. So a result built before a change can never answer to the name of one built after it. The encoder is pinned by the SHA-256 of the program found first on PATH, because its version string does not tell two builds apart. Taking that digest costs about 25 ms here, more than a small edit does. So the store remembers it in `encoder.json` with the file's device, inode, size and times, and takes it again when any of those changes. A rewrite that puts the modification time back still moves the change time, which no program can set.
 
-Each result has its own key. A mesh level depends on the shape and on that level alone. A texture depends on its pixels and encoding. So **a changed material reuses the cached geometry**, and a changed shape reuses the textures. The reply lists both under `rebuilt` and `reused`.
+**Transactions.** A run builds into a private folder inside the store. It reloads every model with the game loader, measures it and applies the checks. Only then does one rename publish the folder, and one more move `head.json`. **A failed edit therefore leaves `head.json` and every revision byte for byte as they were.** The failure is kept in `last-run.json`.
 
-The cache drops its least recently used entries above 256 MiB. The store keeps the 16 newest revisions, and always the current and previous ones. Use one store per agent: two runs into one store at the same time are not coordinated.
+**Reuse.** Each result has its own key. A mesh level depends on the shape and on that level alone. A texture depends on its pixels, its encoding and the encoder. So **a changed material reuses the cached geometry**, and a changed shape reuses the textures. The reply lists both under `rebuilt` and `reused`.
+
+**Damage.** Every cache entry starts with the SHA-256 of its payload, and a read checks it. A record lists the SHA-256 of every published file. Before a run answers `unchanged`, and before `section` reads a model, the files are compared with the record. Damage fails with `invalid-store` and names the folder or entry to remove. It is never built into a revision.
+
+**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files and revisions without a record. Removal renames into `trash/` before it deletes, so a run killed halfway leaves nothing that reads as a revision.
+
+Two agents that edit the same revision should pass `--parent`. The first to run publishes. The second fails with `parent-moved`, is told the current revision, and publishes nothing over it.
+
+The cache drops its least recently used entries above 256 MiB. The store keeps the 16 newest revisions, and always the current and previous ones.
 
 ### Questions
 
-| Query                                   | Answer                                                                                            |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `status`                                | The current revision, and the last run's reply with its failure                                   |
-| `summary`                               | Named parts, files, textures and results                                                          |
-| `measure PART`                          | Size in mm, bounds, area, triangles, vertices, points, and open or tangled edges, for every level |
-| `budget`                                | Every check with what was measured and allowed, and bytes by file                                 |
-| `changes [--from REVISION]`             | The edited fields, the results that changed or stayed, the changed files and what moved           |
-| `section PART --axis x\|y\|z --at-mm N` | The outline on a plane: its extent, length, and ends left open                                    |
+| Query                                   | Answer                                                                                                                       |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `status`                                | The current revision, and the last run's reply with its failure                                                              |
+| `summary`                               | Named parts, files, textures and results, and what decided them: the inputs, the tool, its operations and the encoder        |
+| `measure PART`                          | Size in mm, bounds, area, the share facing outward, volume if closed, triangles, vertices, points, and open or tangled edges |
+| `budget`                                | Every check with what was measured and allowed, and bytes by file                                                            |
+| `changes [--from REVISION]`             | The edits, the results and files that were added, changed, kept or removed, and what moved                                   |
+| `section PART --axis x\|y\|z --at-mm N` | The outline on a plane: its extent, length, and ends left open                                                               |
 
-`PART` is a node name or a file name. Add `--revision REVISION` to ask about an earlier revision. The start of its name is enough.
+`PART` is a node name or a file name. Add `--revision REVISION` to ask about an earlier revision. The start of its name is enough. `status` describes the folder and takes no revision.
+
+`changes` names an edit by step id and file name, such as `/steps/pebble/profile/wear`, so a step added in front of another moves no path. Without `--from` it compares the current revision with the one before it. No other revision records what it replaced, so name both to compare them.
+
+`section` answers on every plane from the lowest to the highest that touches the part. A plane through a pole cuts a point: no segment, and an extent of zero. A plane that misses is refused with the range that would not.
 
 ### Failures
 
-An `error` holds a stable `code`, the `step` and `field` at fault, a `message`, the `measured` value, what was `allowed`, and `next`: one concrete edit. When several checks fail, the others follow under `related`.
+An `error` holds a stable `code`, the `step` and `field` at fault, a `message`, the `measured` value, what was `allowed`, and `next`: one concrete edit. A fault in a value names that value, as in `steps[0].profile.wear`. When several checks fail, the one that missed by the most leads and the others follow under `related`, largest first.
+
+Advice for a size check is tried on the real builder before it is given. Following it meets the check, or it says that no value does and why: one radius cannot fit two widths at once.
 
 ## A worked session
 
@@ -87,20 +115,23 @@ This is real output, cut down with `jq`. `tool` is the built executable.
 
 ```console
 $ cp -r setup/model_tool/recipes/beach_stone work && tool stone-inputs work > /dev/null
-$ tool check work/recipe.json | jq -c '{ok, revision, meshes}'
-{"ok":true,"revision":"56dc375293556069","meshes":[{"level":0,"step":"pebble","triangles":1496},{"level":1,"step":"pebble","triangles":196}]}
+$ tool check work/recipe.json | jq -c '{ok, revision, meshes, work}'
+{"ok":true,"revision":"a967bcb09acbbd69","meshes":[{"level":0,"step":"pebble","triangles":1496,"visibilityTests":4488000},{"level":1,"step":"pebble","triangles":196,"visibilityTests":80000}],"work":{"allowed":2000000000,"estimatedSeconds":0.03262857142857143,"visibilityTests":4568000}}
 
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
-{"ok":true,"revision":"56dc375293556069","rebuilt":["colour","normal","visibility","pebble[0]","pebble[1]"],"reused":[]}
+{"ok":true,"revision":"a967bcb09acbbd69","rebuilt":["colour","normal","visibility","pebble[0]","pebble[1]"],"reused":[]}
 
-$ tool query store measure beach_stone.glb | jq -c '.parts[0] | {sizeMm, triangles, vertices, boundaryEdges, areaM2}'
-{"sizeMm":[82.2,30.9,61.1],"triangles":1496,"vertices":838,"boundaryEdges":0,"areaM2":0.010949915267109795}
+$ tool query store measure beach_stone.glb | jq -c '.parts[0] | {sizeMm, triangles, vertices, boundaryEdges, outwardShare, volumeM3}'
+{"sizeMm":[82.2,30.9,61.1],"triangles":1496,"vertices":838,"boundaryEdges":0,"outwardShare":1.0,"volumeM3":0.00008733807347610391}
 
 $ tool query store section beach_stone.glb --axis y --at-mm 0 | jq -c '.sections[0] | {segments, openEnds, lengthMm, xMm, zMm}'
 {"segments":68,"openEnds":0,"lengthMm":228.37595001328737,"xMm":[-38.41725364327431,43.45637187361717],"zMm":[-29.52278032898903,31.37706220149994]}
 
 $ tool query store budget | jq -c '{withinBudget, totalBytes, parts: [.parts[] | {file, triangles, bytes}]}'
 {"withinBudget":true,"totalBytes":506512,"parts":[{"file":"beach_stone.glb","triangles":1496,"bytes":57744},{"file":"beach_stone_lod1.glb","triangles":196,"bytes":10464}]}
+
+$ tool query store summary | jq -c '{tool, codec, inputs: (.inputs | map_values(.sha256[:12]))}'
+{"tool":{"name":"leptoskit_model_tool","operations":{"glb":1,"revolve":2,"texture":1},"version":"0.5.2"},"codec":{"encoder":"ktx","identity":"sha256:11b187598b0aae6e991ab8868408f671501fb87430f24be925cc6b77f7897ff8"},"inputs":{"pigmentColour":"1f4f66dadcc3","pigmentNormal":"0862b062928d"}}
 ```
 
 An edit that fails. The stone becomes 25% wider, which breaks its size check after both models were built:
@@ -108,11 +139,12 @@ An edit that fails. The stone becomes 25% wider, which breaks its size check aft
 ```console
 $ sed -i 's/"halfSizeM": \[0.04,/"halfSizeM": [0.05,/' work/recipe.json
 $ sha256sum store/head.json store/revisions/*/* > before.sha256
+
 $ tool run work/recipe.json --out store | jq -c '.error | {code, step, field, measured, next}'
-{"code":"check-failed","step":"pebble","field":"outputs[0].checks.sizeMm","measured":[102.7,30.9,61.1],"next":"set `profile.halfSizeM[0]` of step `pebble` to 0.0389"}
+{"code":"check-failed","step":"pebble","field":"outputs[0].checks.sizeMm","measured":[102.7,30.9,61.1],"next":"set `profile.halfSizeM[0]` of step `pebble` to 0.039"}
 
 $ tool query store status | jq -c '{head, lastRunOk: .lastRun.ok}'
-{"head":{"previous":null,"revision":"56dc375293556069"},"lastRunOk":false}
+{"head":{"previous":null,"revision":"a967bcb09acbbd69"},"lastRunOk":false}
 
 $ sha256sum --check --quiet before.sha256 && echo untouched
 untouched
@@ -123,10 +155,10 @@ Undo it and soften the wear instead. Both meshes are rebuilt with their visibili
 ```console
 $ sed -i 's/"halfSizeM": \[0.05,/"halfSizeM": [0.04,/; s/"wear": 0.81/"wear": 0.8/' work/recipe.json
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, previous, rebuilt, reused}'
-{"ok":true,"revision":"ee39beb6f6f8dfa7","previous":"56dc375293556069","rebuilt":["pebble[0]","pebble[1]"],"reused":["colour","normal","visibility"]}
+{"ok":true,"revision":"e0871bf674f69bf3","previous":"a967bcb09acbbd69","rebuilt":["pebble[0]","pebble[1]"],"reused":["colour","normal","visibility"]}
 
-$ tool query store changes | jq -c '{edits, changed, kept, changedFiles}'
-{"edits":[{"from":0.81,"path":"/steps/0/profile/wear","to":0.8}],"changed":["pebble[0]","pebble[1]"],"kept":["colour","normal","skin","visibility"],"changedFiles":["beach_stone.glb","beach_stone_lod1.glb"]}
+$ tool query store changes | jq -c '{edits, results, files: (.files | del(.kept))}'
+{"edits":[{"from":0.81,"path":"/steps/pebble/profile/wear","to":0.8}],"results":{"added":[],"changed":["pebble[0]","pebble[1]"],"kept":["colour","normal","skin","visibility"],"removed":[]},"files":{"added":[],"changed":["beach_stone.glb","beach_stone_lod1.glb"],"removed":[]}}
 ```
 
 A material change. Nothing is rebuilt, and the new models carry the cached geometry:
@@ -134,17 +166,46 @@ A material change. Nothing is rebuilt, and the new models carry the cached geome
 ```console
 $ sed -i 's/"roughness": 0.68/"roughness": 0.6/' work/recipe.json
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
-{"ok":true,"revision":"b8121f7cd1795fb2","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
+{"ok":true,"revision":"13d5d9b4526bda81","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
 
-$ tool query store changes | jq -c '{edits, changed, kept}'
-{"edits":[{"from":0.68,"path":"/steps/4/roughness","to":0.6}],"changed":["skin"],"kept":["colour","normal","pebble[0]","pebble[1]","visibility"]}
+$ tool query store changes | jq -c '{edits, results}'
+{"edits":[{"from":0.68,"path":"/steps/skin/roughness","to":0.6}],"results":{"added":[],"changed":["skin"],"kept":["colour","normal","pebble[0]","pebble[1]","visibility"],"removed":[]}}
+```
+
+An edit made from a revision that has since been replaced. It is told so, and publishes once it names the current one:
+
+```console
+$ sed -i 's/"roughness": 0.6/"roughness": 0.7/' work/recipe.json
+$ tool run work/recipe.json --out store --parent e0871bf674f69bf3 | jq -c '.error | {code, measured, allowed, next}'
+{"code":"parent-moved","measured":"13d5d9b4526bda81","allowed":"e0871bf674f69bf3","next":"read `query store changes --from e0871bf674f69bf3` for what the other edit did, make your edit to the recipe as it is now, and run it with `--parent 13d5d9b4526bda81`"}
+
+$ tool run work/recipe.json --out store --parent 13d5d9b4526bda81 | jq -c '{ok, revision, previous, unchanged}'
+{"ok":true,"revision":"506b18d0bd44cfdc","previous":"13d5d9b4526bda81","unchanged":false}
+```
+
+A published file that changed on disk is not served. The `next` of that failure says to remove the revision, and the same recipe then builds it again from the cache:
+
+```console
+$ printf junk > store/revisions/506b18d0bd44cfdc/beach_stone.glb
+$ tool run work/recipe.json --out store | jq -c '.error | {code, measured, allowed}'
+{"code":"invalid-store","measured":"ef875a1705a5fdac206be996f4dc1f726ea6b68861eb741c37def7277f179e37","allowed":"32602ba78974c7b8b8432b61e2e83d67e1d8dc1780b68ac35f9ff14d2d530047"}
+
+$ rm -r store/revisions/506b18d0bd44cfdc && tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
+{"ok":true,"revision":"506b18d0bd44cfdc","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
+```
+
+A mistyped command is answered like any other:
+
+```console
+$ tool chekc work/recipe.json | jq -c '.error | {code, message, allowed}'
+{"code":"usage","message":"there is no command `chekc`","allowed":["describe","check","run","query","bench","cube","stone","picture","stone-inputs"]}
 ```
 
 ## Timing an edit
 
-`"$tool" bench PARENT EDITED` times the edit from one recipe to another. It evaluates `PARENT` once. Each turn then copies that store and starts a fresh process that evaluates `EDITED` into the copy, so the edited result is never already there. It discards 3 warm-ups, records 30 repetitions, and reports the median, the 95th percentile and the largest resident memory.
+`"$tool" bench PARENT EDITED` times the edit from one recipe to another. It evaluates `PARENT` once. Each turn then copies that store and starts a fresh process that evaluates `EDITED` into the copy, so the edited result is never already there. It discards 3 warm-ups, records 30 repetitions, and reports the median, the 95th percentile and the largest resident memory. It also reports the host's load average before and after, because a time means little without it.
 
-The time runs from starting the process to its exit. The memory is the kernel's high-water mark for that process, which the run reports itself. The run also counts the encoder processes it started. When that count is 0, as it is when every texture is cached, the process is the whole process tree.
+The time runs from starting the process to its exit. The memory is the kernel's high-water mark for that process, which the run reports itself. Where the system does not say, it is `null`, not 0. The run also counts the encoder processes it started. When that count is 0, as it is when every texture is cached, the process is the whole process tree.
 
 Task C of the [performance contract](../../docs/design/modelling-engine.md#performance-contract) is this edit on the stone: wear 0.81 to 0.80, both meshes, their visibility and both GLBs again.
 
@@ -154,7 +215,17 @@ sed 's/"wear": 0.81/"wear": 0.8/' work/recipe.json > work/edited.json
 taskset -c 0-3 "$tool" bench work/recipe.json work/edited.json
 ```
 
-On a quiet Intel Xeon at 2.20 GHz, pinned to four cores, the median was 44.6 ms, the 95th percentile 45.8 ms and the peak 7.5 MiB, against a target of 75 ms and 96 MiB. The time is not safe on a busy host: with other builds on the same cores, three of ten runs had a 95th percentile above 75 ms. About half of the quiet time is the visibility rays, which test every triangle.
+The target is 75 ms and 96 MiB. On a quiet Intel Xeon at 2.20 GHz with eight logical cores, pinned to four, the median was 44.6 ms, the 95th percentile 45.8 ms and the peak 7.5 MiB. That was measured before the store checked digests, and before `bench` recorded the load average. The host has not been quiet since, so the figure has not been repeated for the code as it is now:
+
+| What was measured, median of 30           | Load average, 1 minute | Before the digest checks | Now          |
+| ----------------------------------------- | ---------------------- | ------------------------ | ------------ |
+| Time from start to exit                   | Not recorded, quiet    | 44.6 ms                  | Not measured |
+| Time from start to exit                   | 42                     | 92.2 ms                  | 88.9 ms      |
+| Time from start to exit                   | 46 to 49               | 111.7 ms                 | 143.7 ms     |
+| Processor time of the process, two rounds | 56                     | 76 and 77 ms             | 82 and 83 ms |
+| Peak memory                               | 42 to 49               | 7.7 to 7.8 MiB           | 8.0 MiB      |
+
+The two builds ran one after the other in each row. At those loads the time from start to exit is noise: an independent review measured medians of 147 to 284 ms at loads of 30 to 66. Processor time is steadier. It puts the cost of what the review added at about 6 ms, or 8%. About 4 ms of that is the SHA-256 of the three reused textures, 438 KB at the 100 MB a second that this processor manages. So the quiet figure for this code is probably near 48 ms, and that is an estimate, not a measurement. About half of the quiet time is the visibility rays, which test every triangle.
 
 ## The fixed stone command
 
@@ -166,7 +237,7 @@ On a quiet Intel Xeon at 2.20 GHz, pinned to four cores, the median was 44.6 ms,
 
 Choose a new directory for each export. Both GLBs share the colour, normal and visibility mip chains. The tool stages the files beside the destination and renames the directory after the game loader accepts both levels. An optional integer after the directory changes the pigment seed for concurrent runs. Omit it to match the script's seeds 13 and 39.
 
-The stone uses the script's triangle diagonals and corner UVs. It stays welded for smooth normals and the 32 visibility rays at each point. The ray pattern uses a local orthonormal frame, so its azimuth can differ from the reference. The KTX encoder runs with one worker. Compare bytes with the same build, CPU and codec version. Cross-platform reproducibility remains a separate experiment.
+The stone uses the script's triangle diagonals and corner UVs. It stays welded for smooth normals and the 32 visibility rays at each point. The ray pattern uses a local orthonormal frame, so its azimuth can differ from the reference. A ray starts a little off its surface, by 0.55% of the longest side of the object, so a shape is lit the same at any size. The KTX encoder runs with one worker. Compare bytes with the same build, CPU and encoder. Cross-platform reproducibility remains a separate experiment.
 
 The picture reads the level-zero file back from disk. It uses the review camera's eye and vertical field of view with a square crop, a directional light and a plain background. It has no ground plane or contact shadow. The picture sits outside the deterministic asset set, and it still knows only the stone.
 
@@ -176,5 +247,7 @@ The picture reads the level-zero file back from disk. It uses the review camera'
 - **No pigment operation.** Colour and normal pixels come from outside as locked `rgb8` files. Textures must be a power of two a side and at least as wide as tall.
 - **No picture of a recipe.** `picture` is the fixed stone view. A wall has no camera.
 - **No random numbers.** The recipe has no `seed`, because no operation draws one.
-- **Models under 21,845 triangles a level**, with one node, one primitive and a material that is not a metal.
-- **One writer per store.** The store has no lock and no expected-parent check.
+- **Models under 21,845 triangles a level**, with one node a file, one primitive and a material that is not a metal.
+- **Writers wait, and nothing more.** Runs into one store take turns behind a file lock. There is no queue, no timeout and no merge of two edits: the one that lost is told so and starts again from the current recipe.
+- **A wrapper hides its encoder.** The encoder is pinned by the bytes of the program on PATH. A script that starts another program is pinned as the script, and a change to what it starts goes unseen.
+- **No budget for memory or workers.** The ray tests of a recipe are bounded. Its memory is bounded only through the triangle limit, and an evaluation uses one thread.
