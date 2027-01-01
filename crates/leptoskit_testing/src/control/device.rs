@@ -522,6 +522,11 @@ pub fn start_app(
 				launcher_activity(remote, id, identifier, timeout)?
 			};
 			let mut command = start_app_android_command(remote, id, &component, arguments)?;
+			if let Some(instance) = &instance
+				&& arguments.iter().any(|arg| arg == "-S")
+			{
+				apksim::stop(instance, package_of(identifier), timeout)?;
+			}
 			let launched = tools::run_checked(remote, "adb", &mut command, timeout)?.stdout;
 			if let Some(instance) = instance {
 				let name = if instance == "default" {
@@ -1357,6 +1362,9 @@ pub fn clear_app_data(
 	timeout: Duration,
 ) -> Result<String, Error> {
 	let (tool_name, mut command) = clear_app_data_command(target, remote, identifier)?;
+	if let Some(instance) = apksim::instance(remote, device_id(target)?, timeout)? {
+		apksim::stop(&instance, identifier, timeout)?;
+	}
 	Ok(tools::run_checked(remote, tool_name, &mut command, timeout)?.stdout)
 }
 
@@ -1448,11 +1456,13 @@ pub fn install_app(
 				}
 			}
 
-			run_plan(
-				remote,
-				&super::gestures::install_plan(kind, device, path)?,
-				timeout,
-			)
+			let plan = super::gestures::install_plan(kind, device, path)?;
+			if kind == TargetKind::Android
+				&& let Some(instance) = apksim::instance(remote, device, timeout)?
+			{
+				apksim::stop_running(&instance, timeout)?;
+			}
+			run_plan(remote, &plan, timeout)
 		}
 	}
 }

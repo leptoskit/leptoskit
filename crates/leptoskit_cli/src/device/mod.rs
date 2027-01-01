@@ -1774,7 +1774,11 @@ fn boot_document(
 		} else {
 			crate::testing::android_requirement()?
 		};
-		let runtime = apksim::select(android_runtime, need)?;
+		let runtime = if need.is_some() {
+			Some(apksim::select(android_runtime, need)?)
+		} else {
+			android_runtime
+		};
 		return Ok(Document {
 			schema_version: SCHEMA_VERSION,
 			target: Target {
@@ -1784,7 +1788,7 @@ fn boot_document(
 			steps: vec![Step::StartEmulator {
 				avd: String::new(),
 				port: None,
-				android_runtime: Some(runtime),
+				android_runtime: runtime,
 			}],
 		});
 	};

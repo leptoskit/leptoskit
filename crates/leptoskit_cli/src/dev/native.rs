@@ -621,7 +621,10 @@ impl Tools {
 				return Ok(Vec::new());
 			}
 		} else if serials.is_empty() {
-			let runtime = apksim::select(preference, need)?;
+			let runtime = match preference {
+				Some(runtime) => runtime,
+				None => apksim::select(None, need)?,
+			};
 			serials.push(match runtime {
 				apksim::Runtime::Apksim => {
 					ui::tagged("android", format_args!("starting apksim"));
@@ -855,6 +858,9 @@ impl Tools {
 					&crate::native::host_dir(root, *target).join("app/build/outputs/apk/debug"),
 				)?;
 				let apk = apk.to_str().context("the APK path is not UTF-8")?;
+				if let Some(instance) = &instance {
+					apksim::stop(instance, package, ADB_TIMEOUT)?;
+				}
 				self.adb_run(serial, &["install", "-r", apk], ADB_INSTALL_TIMEOUT)?;
 				let resolved = if instance.is_some() {
 					format!("{package}/.MainActivity")
@@ -2198,8 +2204,12 @@ esac"#,
 			}
 			assert_eq!(
 				calls(temp.path(), "android"),
-				["--no-metrics apksim -- dumpsys --instance lk-test window"]
+				[
+					"--no-metrics apksim -- am --instance lk-test force-stop com.example.counter",
+					"--no-metrics apksim -- dumpsys --instance lk-test window"
+				]
 			);
+			assert_eq!(calls(temp.path(), "order"), ["stop", "install", "start"]);
 			return;
 		};
 		let root = Path::new(&root);
@@ -2214,7 +2224,9 @@ esac"#,
     *'getprop ro.droidsim.instance') echo lk-test ;;
     *'getprop ro.product.cpu.abi') echo x86_64 ;;
     *'getprop sys.boot_completed') echo 1 ;;
-    *'install -r '*|*'am start '*|*'logcat '*) exit 0 ;;
+    *'install -r '*) echo install >> "$LK_APKSIM_LAUNCH_FIXTURE/order.log" ;;
+    *'am start '*) echo start >> "$LK_APKSIM_LAUNCH_FIXTURE/order.log" ;;
+    *'logcat '*) exit 0 ;;
     *) exit 1 ;;
 esac"#,
 		);
@@ -2222,6 +2234,9 @@ esac"#,
 			root,
 			"android",
 			r#"[ "$ANDROID_CLI_APKSIM" = 1 ] || exit 1
+case "$*" in
+    *'force-stop '*) echo stop >> "$LK_APKSIM_LAUNCH_FIXTURE/order.log"; exit 3 ;;
+esac
 echo 'mCurrentFocus=Window{1 com.example.counter/com.example.counter.MainActivity}'"#,
 		);
 		let device = tools.android_device("emulator-5554").unwrap();

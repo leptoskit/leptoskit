@@ -124,7 +124,13 @@ pub fn preference(flag: Option<Runtime>) -> Result<Option<Runtime>, Error> {
 /// # Errors
 /// An explicit apksim request cannot be satisfied.
 pub fn select(flag: Option<Runtime>, requirement: Option<Requirement>) -> Result<Runtime, Error> {
-	choose(preference(flag)?, requirement, SUPPORTED, cli().is_some())
+	choose(
+		preference(flag)?,
+		requirement,
+		SUPPORTED,
+		cli().is_some(),
+		advertised,
+	)
 }
 
 fn choose(
@@ -132,6 +138,7 @@ fn choose(
 	requirement: Option<Requirement>,
 	supported: bool,
 	installed: bool,
+	advertises_apksim: impl FnOnce() -> bool,
 ) -> Result<Runtime, Error> {
 	if preference == Some(Runtime::Emulator) {
 		return Ok(Runtime::Emulator);
@@ -142,6 +149,8 @@ fn choose(
 		"apksim needs Apple Silicon macOS or x86_64 Linux"
 	} else if !installed {
 		"Google's android CLI is missing from PATH"
+	} else if !advertises_apksim() {
+		"the Android CLI does not advertise apksim. Run `android update`"
 	} else {
 		return Ok(Runtime::Apksim);
 	};
@@ -322,13 +331,20 @@ pub fn instance(
 	// name for its running app and the default store for installed packages.
 	let mut command = tools::adb_shell_command(None, serial, &["dumpsys", "activity"])?;
 	let output = tools::run_checked(None, "adb", &mut command, timeout)?;
-	let package = output.stdout.lines().find_map(|line| {
+	Ok(Some(
+		running_package(&output.stdout)
+			.unwrap_or("default")
+			.to_owned(),
+	))
+}
+
+fn running_package(activity: &str) -> Option<&str> {
+	activity.lines().find_map(|line| {
 		line.trim()
 			.strip_prefix("realActivity=")?
 			.split_once('/')
 			.map(|(package, _)| package)
-	});
-	Ok(Some(package.unwrap_or("default").to_owned()))
+	})
 }
 
 #[cfg(unix)]
@@ -476,12 +492,42 @@ fn launcher(text: &str, package: &str) -> Result<String, Error> {
 	Ok(format!("{package}/{}", activity.name))
 }
 
-pub(super) fn stop(instance: &str, package: &str, timeout: Duration) -> Result<(), Error> {
-	run(
-		&["am", "--instance", instance, "force-stop", package],
+// adbd can block for 30 seconds stopping an app during a reinstall.
+pub(super) fn stop_running(instance: &str, timeout: Duration) -> Result<(), Error> {
+	let output = tools::run(
+		command().args(["dumpsys", "--instance", instance, "activity"]),
 		timeout,
-	)
-	.map(|_| ())
+	)?;
+	if output.code == Some(3) {
+		return Ok(());
+	}
+	if !output.success() {
+		return Err(Error::Tool {
+			name: "apksim dumpsys".into(),
+			detail: output.failure(),
+		});
+	}
+	let package = running_package(&output.stdout)
+		.ok_or_else(|| Error::Response("missing realActivity in apksim dumpsys activity".into()))?;
+	stop(instance, package, timeout)
+}
+
+/// Stop the package through its activity manager. An idle instance is already stopped.
+///
+/// # Errors
+/// The Android CLI failed to stop the app.
+pub fn stop(instance: &str, package: &str, timeout: Duration) -> Result<(), Error> {
+	let output = tools::run(
+		command().args(["am", "--instance", instance, "force-stop", package]),
+		timeout,
+	)?;
+	if output.success() || output.code == Some(3) {
+		return Ok(());
+	}
+	Err(Error::Tool {
+		name: "apksim am force-stop".into(),
+		detail: output.failure(),
+	})
 }
 
 pub(super) fn screenshot(instance: &str, timeout: Duration) -> Result<Vec<u8>, Error> {
@@ -611,14 +657,28 @@ mod tests {
 
 	#[test]
 	fn automatic_and_explicit_runtime_requirements() {
-		assert_eq!(choose(None, None, true, true).unwrap(), Runtime::Apksim);
+		let unexpected_probe = || panic!("runtime already decided");
 		assert_eq!(
-			choose(Some(Runtime::Apksim), None, true, true).unwrap(),
+			choose(None, None, true, true, || true).unwrap(),
 			Runtime::Apksim
 		);
 		assert_eq!(
-			choose(Some(Runtime::Emulator), None, true, true).unwrap(),
+			choose(Some(Runtime::Apksim), None, true, true, || true).unwrap(),
+			Runtime::Apksim
+		);
+		assert_eq!(
+			choose(Some(Runtime::Emulator), None, true, true, unexpected_probe).unwrap(),
 			Runtime::Emulator
+		);
+		assert_eq!(
+			choose(None, None, true, true, || false).unwrap(),
+			Runtime::Emulator
+		);
+		assert!(
+			choose(Some(Runtime::Apksim), None, true, true, || false)
+				.unwrap_err()
+				.to_string()
+				.contains("android update")
 		);
 		for (need, supported, installed, reason) in [
 			(Some(Requirement::Remote), true, true, "remote"),
@@ -630,14 +690,20 @@ mod tests {
 			(None, true, false, "PATH"),
 		] {
 			assert_eq!(
-				choose(None, need, supported, installed).unwrap(),
+				choose(None, need, supported, installed, unexpected_probe).unwrap(),
 				Runtime::Emulator
 			);
 			assert!(
-				choose(Some(Runtime::Apksim), need, supported, installed)
-					.unwrap_err()
-					.to_string()
-					.contains(reason)
+				choose(
+					Some(Runtime::Apksim),
+					need,
+					supported,
+					installed,
+					unexpected_probe
+				)
+				.unwrap_err()
+				.to_string()
+				.contains(reason)
 			);
 		}
 		assert!("unknown".parse::<Runtime>().is_err());

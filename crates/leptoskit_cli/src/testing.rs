@@ -541,7 +541,13 @@ fn android(run: &mut Run, args: &RunArgs, binary: &Path) -> anyhow::Result<()> {
 	} else {
 		android_requirement()?
 	};
-	let runtime = apksim::select(args.android_runtime, need)?;
+	let preference = apksim::preference(args.android_runtime)?;
+	let runtime = if preference.is_none() && (args.avd.is_some() || (!apk && args.device.is_some()))
+	{
+		Runtime::Emulator
+	} else {
+		apksim::select(preference, need)?
+	};
 	if apk {
 		if runtime != Runtime::Apksim {
 			bail!(

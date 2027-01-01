@@ -28,6 +28,8 @@ leptoskit dev --platform android
 
 For quick layout checks on Apple Silicon Macs or x86-64 Linux, put [Google’s Android CLI](https://developer.android.com/tools/agents/android-cli) on `PATH` alongside your Android SDK. Run `lk doctor` to check setup. LeptosKit uses the CLI’s experimental apksim by default. The first launch downloads the simulator pack. It runs one APK as a host process on Android 17 (API 37), using arm64 on Mac and x86-64 on Linux. It can reach your local development server directly.
 
+On apksim, a URL that no installed app handles opens in the host’s browser.
+
 Use the Android Emulator for Google Play services, camera work, video recording, or another API level. Connect a phone to check real hardware. To switch, shut down the previous runtime first.
 
 ```sh

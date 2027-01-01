@@ -308,7 +308,7 @@ fn android_runtime_info() -> String {
 	} else if apksim::advertised() {
 		"apksim available (first launch downloads the pack)"
 	} else {
-		"apksim unavailable, check the CLI at https://developer.android.com/tools/agents/android-cli"
+		"apksim unavailable, run `android update`"
 	};
 	format!("{} — {status}", path.display())
 }

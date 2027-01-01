@@ -271,6 +271,7 @@ exec sleep 60
 			.env("LK_FAIL", failure)
 			.output()
 			.unwrap();
+		assert!(!String::from_utf8_lossy(&output.stderr).contains("Using the Android Emulator"));
 		let reports = Scratch(directory.0.join("reports"));
 		let report = reports.report();
 		assert_eq!(output.status.success(), failure == "none", "{report}");
@@ -388,6 +389,7 @@ fn android_test_apk_owns_its_instance_and_reports_crashes() {
 	fake_tool(
 		&root.join("android"),
 		r#"
+if [ "$ANDROID_CLI_APKSIM $*" = "1 --no-metrics --help" ]; then echo 'apksim'; exit 0; fi
 [ "$ANDROID_CLI_APKSIM $1 $2 $3" = "1 --no-metrics apksim --" ]
 [ "$5 $6 $8" = "--headless --instance --timeout" ]
 echo "$7" >> runs
@@ -425,4 +427,46 @@ exit "$RESULT"
 	let runs = std::fs::read_to_string(root.join("runs")).unwrap();
 	assert_eq!(runs.lines().count(), 2);
 	assert_ne!(runs.lines().next(), runs.lines().nth(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn named_android_targets_are_quiet_and_reject_explicit_apksim() {
+	let root = tempfile::tempdir().unwrap();
+	fake_tool(
+		&root.path().join("platform-tools/adb"),
+		r#"[ "$2" = phone ]"#,
+	);
+	for (target, reason) in [
+		(&["--device", "phone"][..], "standalone test binaries"),
+		(
+			&["--device", "emulator-5554", "--avd", "demo"][..],
+			"an AVD was specified",
+		),
+	] {
+		let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"));
+		command
+			.current_dir(root.path())
+			.env("ANDROID_HOME", root.path())
+			.env_remove("LEPTOSKIT_ANDROID_RUNTIME")
+			.args(["test", "run", "--platform", "android", "--binary"])
+			.arg(std::env::current_exe().unwrap())
+			.args(target);
+		if target.len() == 2 {
+			let result = command.output().unwrap();
+			assert!(result.status.success(), "{result:?}");
+			assert!(
+				!String::from_utf8_lossy(&result.stderr).contains("Using the Android Emulator")
+			);
+		}
+		let result = command
+			.args(["--android-runtime", "apksim"])
+			.output()
+			.unwrap();
+		assert!(!result.status.success());
+		assert!(
+			String::from_utf8_lossy(&result.stderr).contains(reason),
+			"{result:?}"
+		);
+	}
 }

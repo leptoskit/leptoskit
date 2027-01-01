@@ -1751,6 +1751,7 @@ esac"#,
 		root,
 		"android",
 		r#"
+if [ "$ANDROID_CLI_APKSIM $*" = "1 --no-metrics --help" ]; then echo '  apksim  Run an APK'; exit 0; fi
 [ "$ANDROID_CLI_APKSIM $1 $2 $3" = "1 --no-metrics apksim --" ] || exit 2
 shift 3
 echo "$*" >> calls
@@ -1862,4 +1863,82 @@ esac"#,
 		.contains("--android-runtime emulator"),
 		"{video:?}"
 	);
+}
+
+#[cfg(unix)]
+#[test]
+fn apksim_stops_before_adb_replaces_restarts_or_clears_an_app() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path();
+	with_fake(
+		root,
+		"adb",
+		r#"
+case "$*" in
+  'devices -l') echo 'emulator-5554 device device:droidsim transport_id:1' ;;
+  *'getprop ro.droidsim.instance') echo lk-test ;;
+  *'install -r '*) echo install >> calls ;;
+  *'am start '*'-S'*) echo restart >> calls ;;
+  *'pm clear '*com.example.app*) echo clear >> calls ;;
+  *) echo "unexpected adb call: $*" >&2; exit 1 ;;
+esac"#,
+	);
+	let path = with_fake(
+		root,
+		"android",
+		r#"
+[ "$ANDROID_CLI_APKSIM $1 $2 $3" = "1 --no-metrics apksim --" ] || exit 2
+shift 3
+case "$*" in
+  'dumpsys --instance lk-test activity')
+    echo inspect >> calls
+    echo '    realActivity=com.example.app/.MainActivity' ;;
+  'am --instance lk-test force-stop com.example.app')
+    echo stop >> calls
+    exit "$STOP_RESULT" ;;
+  'dumpsys --instance lk-test window') echo 'mCurrentFocus=Window{1 com.example.app/.MainActivity}' ;;
+  *) echo "unexpected android call: $*" >&2; exit 1 ;;
+esac"#,
+	);
+	std::fs::write(root.join("app.apk"), "test").unwrap();
+	std::fs::write(
+		root.join("steps.json"),
+		r#"[
+			{"action":"install_app","path":"app.apk"},
+			{"action":"start_app","identifier":"com.example.app/.MainActivity","arguments":["-S"]},
+			{"action":"clear_app_data","identifier":"com.example.app"}
+		]"#,
+	)
+	.unwrap();
+	for result in ["0", "3", "2"] {
+		std::fs::write(root.join("calls"), "").unwrap();
+		let output = std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+			.current_dir(root)
+			.env("HOME", root)
+			.env("PATH", &path)
+			.env_remove("ANDROID_HOME")
+			.env_remove("ANDROID_SDK_ROOT")
+			.env("STOP_RESULT", result)
+			.args([
+				"device",
+				"run",
+				"steps.json",
+				"--device",
+				"emulator-5554",
+				"--local",
+			])
+			.output()
+			.unwrap();
+		let calls = std::fs::read_to_string(root.join("calls")).unwrap();
+		if result == "2" {
+			assert!(!output.status.success(), "{output:?}");
+			assert_eq!(calls, "inspect\nstop\n");
+		} else {
+			assert!(output.status.success(), "{output:?}");
+			assert_eq!(
+				calls,
+				"inspect\nstop\ninstall\nstop\nrestart\nstop\nclear\n"
+			);
+		}
+	}
 }
