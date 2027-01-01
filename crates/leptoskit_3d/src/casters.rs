@@ -284,7 +284,7 @@ impl CasterRecord {
 	}
 
 	/// The same, with what it says of the frame's data as `counted` gives it.
-	#[cfg(test)]
+	#[cfg(all(test, not(target_arch = "wasm32")))]
 	pub fn recounted(mut self, counted: impl Fn(u32) -> u32) -> Self {
 		let [joints, morph, ..] = &mut self.params;
 		*joints = counted(*joints);
@@ -715,6 +715,13 @@ mod tests {
 
 	/// Counts what a thread allocates while it asks for that.
 	#[allow(unsafe_code)]
+	#[cfg_attr(
+		target_os = "android",
+		expect(
+			clippy::missing_const_for_thread_local,
+			reason = "Android fallback TLS: rust-clippy#13422"
+		)
+	)]
 	mod counted {
 		use std::alloc::GlobalAlloc;
 		use std::alloc::Layout;

@@ -479,14 +479,15 @@ impl MeshBvh {
 		let inverse = direction.recip();
 		let mut nearest = max_t;
 		let mut hit = None;
+		let triangles = indices.as_chunks::<3>().0;
+		let position = |index: u32| Vec3::from(vertices[index as usize].position);
 		let distance =
 			|min, max| ray_box(origin, inverse, &Aabb { min, max }, max_t).unwrap_or(f32::INFINITY);
 
 		self.tree.visit(max_t, distance, |places| {
 			for index in &self.tri_indices[places] {
-				let first = *index as usize * 3;
-				let corners = [0, 1, 2]
-					.map(|corner| Vec3::from(vertices[indices[first + corner] as usize].position));
+				let [a, b, c] = triangles[*index as usize];
+				let corners = [position(a), position(b), position(c)];
 
 				if let Some(t) = ray_triangle(origin, direction, corners)
 					&& t <= nearest

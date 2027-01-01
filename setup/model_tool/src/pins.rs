@@ -11,7 +11,15 @@
 //! to renew the digests here, and renewing them names every result afresh. Nothing
 //! built before the change can then be taken for a result of the code after it.
 //!
+//! That holds from the renewal on, and not before it. The test reads the sources; a run
+//! does not know that they changed. A tool built between the change and the renewal
+//! takes the results of the old code from an old store, and leaves results of the new
+//! code there under the old names. So until the pin is renewed, run into a fresh store
+//! and throw it away. "Changing an operation" in the readme has the steps, and
+//! `an_old_store_is_stale_until_the_pin_is_renewed` shows both sides.
+//!
 //! Raise `version` as well when a change moves bytes that none of these shapes shows.
+//! No test can tell you that one, and an old store stays stale until you do.
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -23,14 +31,14 @@ pub struct Pin {
 
 /// The vertex and index buffers of `revolve`, before any file is written.
 pub const REVOLVE: Pin = Pin {
-	version: 2,
+	version: 3,
 	digests: &[
-		"c02e2a4df9974830c7a424d9244d0b6d25ad5f837ac64c0ca4b9e4bf9d13e8e3",
-		"a9c8f83d7d2a3028065adc3bb3d4aa6b0d6a3c865a17ae225dc856d8f2424e46",
-		"70016e62ab53afe6dcef7511b113f905957fef85e5fec5309173b59e13e982bc",
-		"327edc5a6811ca4c443a59ec3e587e936e56d7dfe111fdef7a773e207883d157",
-		"5c8541d2eed4158e112c345f36a0ad4108a0a2f903b98a2b0cb5da970e4d2b1b",
-		"72205125b8990a7e3f3fd266f0eaae340402531902947c0003699fd317c40288",
+		"9cf88b2f6304e8bbdbd9273f78fbaad1c4bc2f289b931498727c7291ee70cc09",
+		"1848807afef072fceb896ac663d30847ab97dcd7fc65a129f3a19db6306f6463",
+		"5ee5664fe7ca1d910a2bf902b5ef3a83f1a2e13dde177283134717dcce748ae2",
+		"7ff991c485f0c32721fbe5529f55a6925808ff0f7b03ead4a0e91647538d2faf",
+		"e263eb1492360a991db61c62207806183be9b4f2b8797296d8bb25b39aedf0a4",
+		"59267813450421a37019516451aeb0bd889cac9e697687c7eca3c0de40ce52ed",
 	],
 };
 
@@ -48,14 +56,14 @@ pub const TEXTURE: Pin = Pin {
 
 /// The `.glb` files. Part of every revision's name.
 pub const GLB: Pin = Pin {
-	version: 1,
+	version: 2,
 	digests: &[
-		"949fef039afc7deab8ea6091d0710b85fe120f76711c10accf4c5c9c348a2106",
-		"0653291ea60e3f552a8413b1b66127b4364b378ff000f84f958536928078dafa",
-		"40408da15ae180e14ebfb18f1f657afe306f38e2be5127c894b629ebae506b77",
-		"c3ceb37e1dc80b50bd182f0c7fdfc2de7cc67f05f5d9f045ba6d386cfcdac9da",
-		"f25fb7a6838072be22a2a9efa483409fbdd6c76cc906e750a39e674d546fc6f2",
-		"51cba3a731959b0ebfe398d7b7642a275b471c34f1163ece1123925af03aa5ad",
+		"873e06a367c0e52ffd9b6c625c64b553739e03800030f21b6487fb4894d97d1b",
+		"61ac5b27a78e3e2c83fa2cfa7978f44b4a3daccd902bbaea80fa4fd52888ae51",
+		"9f0919e2fafa6119892b5466f41ae980cea1c99f8a7daaf1b7115643c06f464c",
+		"07038a4a48fc1b2544a7c89009b32b4885022e9f32a7bb2fe817ef3b072facd8",
+		"2e23f0130ba38f173ad13528db1a03f741dcb22a952f1941adacf2caf2da4c34",
+		"8678b5c9468214ff4eb45c3413b360eb650c5c4f771cbff3e4f679cc72373629",
 	],
 };
 

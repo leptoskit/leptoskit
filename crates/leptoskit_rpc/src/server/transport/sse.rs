@@ -14,6 +14,7 @@ use std::fmt::Write;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -34,6 +35,10 @@ use super::Opened;
 use super::Outbound;
 use crate::live::ClientFrame;
 use crate::live::MAX_FRAME_BYTES;
+
+/// How long a post's whole body may take to arrive while it holds a slot
+/// from [`Host::frame_limits`].
+const FRAME_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How a post finds its connection.
 pub(crate) struct Handle {
@@ -149,7 +154,23 @@ pub(crate) async fn frames<H: Host>(
 		);
 	};
 
-	let Ok(bytes) = axum::body::to_bytes(body, MAX_FRAME_BYTES).await else {
+	// Held through delivery: the parsed frames stay in memory until the
+	// session takes them.
+	let permits = match super::reserve(live.frame_limits()) {
+		Ok(permits) => permits,
+		Err(error) => return crate::server::failure(&error),
+	};
+	let limited = !permits.is_empty();
+
+	let body = axum::body::to_bytes(body, MAX_FRAME_BYTES);
+	let Some(body) = within(limited.then_some(FRAME_BODY_TIMEOUT), body).await else {
+		return refuse(
+			StatusCode::REQUEST_TIMEOUT,
+			"the frames took too long to arrive; post them again",
+		);
+	};
+
+	let Ok(bytes) = body else {
 		return refuse(
 			StatusCode::PAYLOAD_TOO_LARGE,
 			&format!("post at most {MAX_FRAME_BYTES} bytes of frames at a time"),
@@ -200,16 +221,38 @@ pub(crate) async fn frames<H: Host>(
 		);
 	}
 
-	for frame in frames {
-		if sender.send(Incoming::Frame(frame)).await.is_err() {
-			return refuse(
-				StatusCode::NOT_FOUND,
-				"that live connection has closed; open the event stream again",
-			);
+	let delivery = async {
+		for frame in frames {
+			sender.send(Incoming::Frame(frame)).await.ok()?;
 		}
+
+		Some(())
+	};
+
+	// A slow query can keep the session from reading, so bound the wait.
+	if within(limited.then(|| live.stall()), delivery)
+		.await
+		.flatten()
+		.is_none()
+	{
+		// The session may have taken only some of the frames. Losing its
+		// handle ends it, and the client reconnects without a gap.
+		live.event_streams().remove(&connection);
+		return refuse(
+			StatusCode::NOT_FOUND,
+			"that live connection has closed; open the event stream again",
+		);
 	}
 
 	StatusCode::ACCEPTED.into_response()
+}
+
+/// Waits for `work`, for no longer than `limit` when there is one.
+async fn within<F: Future>(limit: Option<Duration>, work: F) -> Option<F::Output> {
+	match limit {
+		Some(limit) => tokio::time::timeout(limit, work).await.ok(),
+		None => Some(work.await),
+	}
 }
 
 fn refuse(status: StatusCode, message: &str) -> Response {

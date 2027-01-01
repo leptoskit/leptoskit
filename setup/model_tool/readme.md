@@ -45,7 +45,7 @@ An output is one file. Its `nodes` list names what the file holds: the node's na
 
 ### Inputs
 
-A recipe reads outside files only through a lock file, named by `inputs` and kept beside the recipe. The lock lists each file with its SHA-256 and size. A run refuses a file that is missing, that leaves the recipe's folder by its path or through a link, or whose bytes no longer match. The error prints the digest it measured, so an intended change is one edit to the lock.
+A recipe reads outside files only through a lock file, named by `inputs` and kept beside the recipe. The lock lists each file with its SHA-256 and size. A run refuses a file that is missing, that leaves the recipe's folder by its path or through a link, or whose bytes no longer match. The error prints the digest it measured, so an intended change is one edit to the lock. The pixels are proved a second time as they are read for the encoder, so a file that changes during a run stops that run, and nothing made from it is kept.
 
 The tool settles what a path names before it reads it. An input must be a regular file of exactly the length its size declares, and a recipe or lock file may hold 4 MiB at most. A pipe or a file of another length is refused without being read.
 
@@ -57,23 +57,22 @@ Every point of a mesh casts 32 visibility rays, so work grows with the square of
 
 ### The store
 
-`FOLDER` is a store. Nothing in it is precious: every file can be rebuilt from the recipe and its inputs. An evaluation makes an empty or missing folder a store, and refuses a folder that holds anything else.
+`FOLDER` is a store. Every file that a run writes there can be rebuilt from the recipe and its inputs. An evaluation makes an empty or missing folder a store, and refuses a folder that holds anything else. **A run removes only what a run wrote.** Files that you add to a store later stay, whatever they are called.
 
 | Path                  | Holds                                                               |
 | --------------------- | ------------------------------------------------------------------- |
 | `store.json`          | The mark that makes the folder a store, with its format             |
-| `lock`                | The file that a run holds from its start to its end                 |
+| `lock`                | The file that a run holds from start to end, with the store's mark  |
 | `head.json`           | The current revision and the one before it                          |
 | `revisions/REVISION/` | The published files of one revision and `revision.json`, its record |
 | `cache/`              | Step results, each behind the digest of its own bytes               |
 | `pictures/REVISION/`  | The pictures asked of a revision. They go when it goes              |
 | `last-run.json`       | The reply of the last run, also when it failed                      |
 | `encoder.json`        | The encoder's digest, with the size and times of the file it is of  |
-| `trash/`              | What a run is removing. The next run empties it                     |
 
 **Names.** A step result is named by a hash of what it is built from and of what builds it. What it is built from is the step with its defaults written out and the digests of its inputs. What builds it is the pin of its operation and, for a texture, the digest of the encoder program. A revision is named by a hash of the recipe, its inputs, every step result and the pin of the file writer. The same recipe on the same tool and encoder is always the same revision.
 
-A pin is an operation's version together with the digests of what it writes for the shapes in `src/pins.rs`. When a change to the kernel, the mip filter or the file writer moves one of those bytes, a test fails. The only way to pass it is to renew the digests, and renewed digests name every result afresh. So a result built before a change can never answer to the name of one built after it. The encoder is pinned by the SHA-256 of the program found first on PATH, because its version string does not tell two builds apart. Taking that digest costs about 25 ms here, more than a small edit does. So the store remembers it in `encoder.json` with the file's device, inode, size and times, and takes it again when any of those changes. A rewrite that puts the modification time back still moves the change time, which no program can set.
+A pin is an operation's version together with the digests of what it writes for the shapes in `src/pins.rs`. When a change to the kernel, the mip filter or the file writer moves one of those bytes, a test fails. The only way to pass it is to renew the digests, and renewed digests name every result afresh. **From the renewal on**, a result built before the change cannot answer to the name of one built after it. Before the renewal it does: see [Changing an operation](#changing-an-operation). The encoder is pinned by the SHA-256 of the program found first on PATH, because its version string does not tell two builds apart. Taking that digest costs about 25 ms here, more than a small edit does. So the store remembers it in `encoder.json` with the file's device, inode, size and times, and takes it again when any of those changes. A rewrite that puts the modification time back still moves the change time, which no program can set.
 
 **Transactions.** A run builds into a private folder inside the store. It reloads every model with the game loader, measures it and applies the checks. Only then does one rename publish the folder, and one more move `head.json`. **A failed edit therefore leaves `head.json` and every revision byte for byte as they were.** The failure is kept in `last-run.json`.
 
@@ -81,11 +80,13 @@ A pin is an operation's version together with the digests of what it writes for 
 
 **Damage.** Every cache entry starts with the SHA-256 of its payload, and a read checks it. A record lists the SHA-256 of every published file. Before a run answers `unchanged`, and before `section` or a picture reads a model, the files are compared with the record. Damage fails with `invalid-store` and names the folder or entry to remove. It is never built into a revision.
 
-**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files and revisions without a record. Removal renames into `trash/` before it deletes, so a run killed halfway leaves nothing that reads as a revision.
+**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files, half-removed results and revisions without a record. Removal renames before it deletes, so a run killed halfway leaves nothing that reads as a revision.
+
+**Leftovers.** The first run puts the store's mark into `lock`: 32 random digits. The name of everything temporary carries the mark, as in `stage-MARK-…`, `write-MARK-…` and `gone-MARK-…`. Only a name with this store's own mark is a leftover, so `write-up.md` and `stage-plans/` are safe beside them. A `lock` that holds anything else is refused and left as it is.
 
 Two agents that edit the same revision should pass `--parent`. The first to run publishes. The second fails with `parent-moved`, is told the current revision, and publishes nothing over it.
 
-Each run makes room before it builds. It drops the least recently used cache entries above 256 MiB and every revision but the 16 newest, the current one and the previous one. What it then builds comes on top.
+Each run first drops the least recently used cache entries above 256 MiB, and what it then builds comes on top. **A store never holds more than 16 revisions.** A run that has a new one ready drops the oldest just before it publishes. The current and the previous revision always stay. So does one that is not all as a run published it: with a file that its record does not list, a listed file whose bytes changed, or a changed record. When that leaves nothing to drop, the run is refused with `limit-exceeded`. Its `next` names what to move away, and no revision changes. A run that fails or changes nothing drops no revision. In the cache, only an entry whose bytes match the digest it starts with is dropped.
 
 ### Questions
 
@@ -151,10 +152,10 @@ This is real output, cut down with `jq`. `tool` is the built executable.
 ```console
 $ cp -r setup/model_tool/recipes/beach_stone work && tool stone-inputs work > /dev/null
 $ tool check work/recipe.json | jq -c '{ok, revision, meshes, work}'
-{"ok":true,"revision":"a967bcb09acbbd69","meshes":[{"level":0,"step":"pebble","triangles":1496,"visibilityTests":4488000},{"level":1,"step":"pebble","triangles":196,"visibilityTests":80000}],"work":{"allowed":2000000000,"estimatedSeconds":0.03262857142857143,"visibilityTests":4568000}}
+{"ok":true,"revision":"43802465a610719c","meshes":[{"level":0,"step":"pebble","triangles":1496,"visibilityTests":4488000},{"level":1,"step":"pebble","triangles":196,"visibilityTests":80000}],"work":{"allowed":2000000000,"estimatedSeconds":0.03262857142857143,"visibilityTests":4568000}}
 
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
-{"ok":true,"revision":"a967bcb09acbbd69","rebuilt":["colour","normal","visibility","pebble[0]","pebble[1]"],"reused":[]}
+{"ok":true,"revision":"43802465a610719c","rebuilt":["colour","normal","visibility","pebble[0]","pebble[1]"],"reused":[]}
 
 $ tool query store measure beach_stone.glb | jq -c '.parts[0] | {sizeMm, triangles, vertices, boundaryEdges, outwardShare, volumeM3}'
 {"sizeMm":[82.2,30.9,61.1],"triangles":1496,"vertices":838,"boundaryEdges":0,"outwardShare":1.0,"volumeM3":0.00008733807347610391}
@@ -166,7 +167,7 @@ $ tool query store budget | jq -c '{withinBudget, totalBytes, parts: [.parts[] |
 {"withinBudget":true,"totalBytes":506512,"parts":[{"file":"beach_stone.glb","triangles":1496,"bytes":57744},{"file":"beach_stone_lod1.glb","triangles":196,"bytes":10464}]}
 
 $ tool query store summary | jq -c '{tool, codec, inputs: (.inputs | map_values(.sha256[:12]))}'
-{"tool":{"name":"leptoskit_model_tool","operations":{"glb":1,"revolve":2,"texture":1},"version":"0.5.2"},"codec":{"encoder":"ktx","identity":"sha256:11b187598b0aae6e991ab8868408f671501fb87430f24be925cc6b77f7897ff8"},"inputs":{"pigmentColour":"1f4f66dadcc3","pigmentNormal":"0862b062928d"}}
+{"tool":{"name":"leptoskit_model_tool","operations":{"glb":2,"revolve":3,"texture":1},"version":"0.5.2"},"codec":{"encoder":"ktx","identity":"sha256:11b187598b0aae6e991ab8868408f671501fb87430f24be925cc6b77f7897ff8"},"inputs":{"pigmentColour":"1f4f66dadcc3","pigmentNormal":"0862b062928d"}}
 ```
 
 An edit that fails. The stone becomes 25% wider, which breaks its size check after both models were built:
@@ -179,7 +180,7 @@ $ tool run work/recipe.json --out store | jq -c '.error | {code, step, field, me
 {"code":"check-failed","step":"pebble","field":"outputs[0].checks.sizeMm","measured":[102.7,30.9,61.1],"next":"set `profile.halfSizeM[0]` of step `pebble` to 0.039"}
 
 $ tool query store status | jq -c '{head, lastRunOk: .lastRun.ok}'
-{"head":{"previous":null,"revision":"a967bcb09acbbd69"},"lastRunOk":false}
+{"head":{"previous":null,"revision":"43802465a610719c"},"lastRunOk":false}
 
 $ sha256sum --check --quiet before.sha256 && echo untouched
 untouched
@@ -190,7 +191,7 @@ Undo it and soften the wear instead. Both meshes are rebuilt with their visibili
 ```console
 $ sed -i 's/"halfSizeM": \[0.05,/"halfSizeM": [0.04,/; s/"wear": 0.81/"wear": 0.8/' work/recipe.json
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, previous, rebuilt, reused}'
-{"ok":true,"revision":"e0871bf674f69bf3","previous":"a967bcb09acbbd69","rebuilt":["pebble[0]","pebble[1]"],"reused":["colour","normal","visibility"]}
+{"ok":true,"revision":"692746cb5476fefa","previous":"43802465a610719c","rebuilt":["pebble[0]","pebble[1]"],"reused":["colour","normal","visibility"]}
 
 $ tool query store changes | jq -c '{edits, results, files: (.files | del(.kept))}'
 {"edits":[{"from":0.81,"path":"/steps/pebble/profile/wear","to":0.8}],"results":{"added":[],"changed":["pebble[0]","pebble[1]"],"kept":["colour","normal","skin","visibility"],"removed":[]},"files":{"added":[],"changed":["beach_stone.glb","beach_stone_lod1.glb"],"removed":[]}}
@@ -201,7 +202,7 @@ A material change. Nothing is rebuilt, and the new models carry the cached geome
 ```console
 $ sed -i 's/"roughness": 0.68/"roughness": 0.6/' work/recipe.json
 $ tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
-{"ok":true,"revision":"13d5d9b4526bda81","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
+{"ok":true,"revision":"0b73dcf21930e100","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
 
 $ tool query store changes | jq -c '{edits, results}'
 {"edits":[{"from":0.68,"path":"/steps/skin/roughness","to":0.6}],"results":{"added":[],"changed":["skin"],"kept":["colour","normal","pebble[0]","pebble[1]","visibility"],"removed":[]}}
@@ -211,22 +212,22 @@ An edit made from a revision that has since been replaced. It is told so, and pu
 
 ```console
 $ sed -i 's/"roughness": 0.6/"roughness": 0.7/' work/recipe.json
-$ tool run work/recipe.json --out store --parent e0871bf674f69bf3 | jq -c '.error | {code, measured, allowed, next}'
-{"code":"parent-moved","measured":"13d5d9b4526bda81","allowed":"e0871bf674f69bf3","next":"read `query store changes --from e0871bf674f69bf3` for what the other edit did, make your edit to the recipe as it is now, and run it with `--parent 13d5d9b4526bda81`"}
+$ tool run work/recipe.json --out store --parent 692746cb5476fefa | jq -c '.error | {code, measured, allowed, next}'
+{"code":"parent-moved","measured":"0b73dcf21930e100","allowed":"692746cb5476fefa","next":"read `query store changes --from 692746cb5476fefa` for what the other edit did, make your edit to the recipe as it is now, and run it with `--parent 0b73dcf21930e100`"}
 
-$ tool run work/recipe.json --out store --parent 13d5d9b4526bda81 | jq -c '{ok, revision, previous, unchanged}'
-{"ok":true,"revision":"506b18d0bd44cfdc","previous":"13d5d9b4526bda81","unchanged":false}
+$ tool run work/recipe.json --out store --parent 0b73dcf21930e100 | jq -c '{ok, revision, previous, unchanged}'
+{"ok":true,"revision":"1da71da2ba484b20","previous":"0b73dcf21930e100","unchanged":false}
 ```
 
 A published file that changed on disk is not served. The `next` of that failure says to remove the revision, and the same recipe then builds it again from the cache:
 
 ```console
-$ printf junk > store/revisions/506b18d0bd44cfdc/beach_stone.glb
+$ printf junk > store/revisions/1da71da2ba484b20/beach_stone.glb
 $ tool run work/recipe.json --out store | jq -c '.error | {code, measured, allowed}'
-{"code":"invalid-store","measured":"ef875a1705a5fdac206be996f4dc1f726ea6b68861eb741c37def7277f179e37","allowed":"32602ba78974c7b8b8432b61e2e83d67e1d8dc1780b68ac35f9ff14d2d530047"}
+{"code":"invalid-store","measured":"ef875a1705a5fdac206be996f4dc1f726ea6b68861eb741c37def7277f179e37","allowed":"fc8fe664a0b35b2bf900d27c050e9005c4045d5aa2cedef7717dd1bba8c10a9d"}
 
-$ rm -r store/revisions/506b18d0bd44cfdc && tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
-{"ok":true,"revision":"506b18d0bd44cfdc","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
+$ rm -r store/revisions/1da71da2ba484b20 && tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt, reused}'
+{"ok":true,"revision":"1da71da2ba484b20","rebuilt":[],"reused":["colour","normal","visibility","pebble[0]","pebble[1]"]}
 ```
 
 A mistyped command is answered like any other:
@@ -344,6 +345,25 @@ Choose a new directory for each export. Both GLBs share the colour, normal and v
 The stone uses the script's triangle diagonals and corner UVs. It stays welded for smooth normals and the 32 visibility rays at each point. The ray pattern uses a local orthonormal frame, so its azimuth can differ from the reference. A ray starts a little off its surface, by 0.55% of the longest side of the object, so a shape is lit the same at any size. The KTX encoder runs with one worker. Compare bytes with the same build, CPU and encoder. Cross-platform reproducibility remains a separate experiment.
 
 The picture reads the level-zero file back from disk. It uses the review camera's eye and vertical field of view with a square crop, a directional light and a plain background. It has no ground plane or contact shadow. The picture sits outside the deterministic asset set. It knows only the stone, and stays as the reference that slice 1 was reviewed with. Use `query FOLDER picture` for anything else.
+
+## Changing an operation
+
+This is for work on the tool itself: on the kernel, the mip filter or the file writer. The pins are held to the sources by a test, and a run does not repeat it. So between a change and the renewal of its pin, an old store misleads. The changed tool takes what the old code left there, answers `unchanged` for a recipe that it would now build differently, and leaves its own results under the old names.
+
+1. **Until the pin is renewed, run into a fresh store.** It holds only what this build of the tool makes. Throw it away afterwards.
+
+   ```sh
+   "$tool" run work/recipe.json --out "$(mktemp -d)"
+   ```
+
+2. **Ask for the new digests.** The test stops at the first pin whose bytes moved, and prints the old list and the new one.
+
+   ```sh
+   mbx test --locked -p leptoskit_model_tool operations_write_what_their_pins_say
+   ```
+
+3. **Renew the pin** in `src/pins.rs` with the new list, and run the test again until it passes. Raise `version` too when the change moves bytes that no pinned shape shows. No test can notice that case.
+4. **Old stores are right again as they are.** Every result of the changed operation has a new name and is built afresh. Remove only a store that was used between the change and the renewal: if the change is ever taken back, its old names come back with it.
 
 ## What a recipe cannot do yet
 
