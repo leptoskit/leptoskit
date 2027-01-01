@@ -348,7 +348,19 @@ The control plane persists the owner's decision on the project. The `managed-ana
 
 Each managed upload carries the project ID, owning organisation and collection revision from admission through the writer. The collector checks them again after receiving the body. A transfer or an off/on cycle invalidates an outstanding request even when the switches end up in the same positions. A queued acknowledgement means the writer accepted the work and can still discard it. Requests from different revisions commit separately.
 
-Managed collectors in one host process share two independent event budgets. Other processes have their own budgets.
+Managed collectors check HTTP capacity before looking up policy or reading the body. Clones of a collector's router share its slots. All collectors in one process also draw from the same process limits. Each row has independent capacity so batches and large symbol files cannot crowd out crash reports.
+
+| HTTP requests                                  | Per collector | Per process |
+| ---------------------------------------------- | ------------: | ----------: |
+| RPC (including `/api` aliases), batch and OTLP |             2 |           8 |
+| Crash reports                                  |             2 |           8 |
+| Crash function names                           |             1 |           2 |
+
+Eight batches can expand to 128 MiB at 16 MiB each. Two function-name files can expand to the same amount at 64 MiB each. Crash reports are uncompressed and limited to 64 KiB each. These are limits on simultaneous requests. Decoding and allocations can use additional memory.
+
+A full group immediately returns HTTP 429 with `Retry-After: 1` and the usual RPC refusal or JSON error. The body has 30 seconds from its first read, including time between chunks. A timeout returns HTTP 408. The slot stays in use until the handler finishes or the request is cancelled. The deadline ends with the body read, so it cannot interrupt a commit. These limits exclude WebSockets, SSE, live frames, background database work, and stored data. Each process has its own limits.
+
+Managed collectors in one host process also share two independent event budgets.
 
 - Queued and in-flight writes share 64 MiB. Each collector gets at most 4 MiB or its smaller configured queue limit. The writer charges the accepted rows and contexts using `Accepted::bytes()` until it finishes, even if the caller disconnects. When either limit is full, clients receive the usual retry response.
 - Live tails share 32 MiB. Each collector retains at most 4 MiB and 10,000 events. The charge covers each entry's inline size and the lengths of its strings, including JSON properties. A collector can evict only its own oldest events. Skipped or evicted entries leave sequence gaps for readers. Storage and usage counts are unaffected.

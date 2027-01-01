@@ -231,11 +231,11 @@ pub(super) fn build(
 	origin: Option<&str>,
 	config: IngestConfig,
 	callers: impl Identify,
-	policy: Option<managed::Source>,
+	managed: Option<(managed::Source, &managed::HttpCapacity)>,
 ) -> (Router, rpc::server::Live) {
-	let ingest = Ingest::start_writer(db.clone(), config, policy.is_some());
+	let ingest = Ingest::start_writer(db.clone(), config, managed.is_some());
 
-	if let Some(policy) = &policy {
+	if let Some((policy, _)) = &managed {
 		policy.start_cleanup(db.clone(), ingest.managed_caches());
 	}
 
@@ -243,7 +243,7 @@ pub(super) fn build(
 	let catalogue = Catalogue::new(db.clone());
 	let identify = Arc::new(callers);
 	let with_ingest = Arc::new(WithIngest {
-		policy: policy.clone(),
+		policy: managed.as_ref().map(|(policy, _)| policy.clone()),
 		inner: Arc::clone(&identify),
 		ingest: ingest.clone(),
 		catalogue: catalogue.clone(),
@@ -258,7 +258,7 @@ pub(super) fn build(
 		None => server.live(),
 	};
 
-	let crashes = crash_store::router(crashes, Arc::clone(&identify));
+	let (reports, names) = crash_store::routers(crashes, Arc::clone(&identify));
 	let batch = Router::new()
 		.route("/v1/batch", post(receive_batch))
 		.route("/otlp/v1/metrics", post(receive_metrics))
@@ -270,22 +270,14 @@ pub(super) fn build(
 			catalogue,
 		});
 
-	let (batch, crashes) = match policy {
-		Some(policy) => (
-			policy.guard(batch, |p| p.analytics),
-			policy.guard(crashes, |p| p.crashes),
-		),
-		None => (batch, crashes),
+	let operations = server.router();
+
+	let http = match managed {
+		Some((policy, process)) => process.routes(&policy, operations, batch, reports, names),
+		None => operations.merge(batch).merge(reports).merge(names),
 	};
 
-	let router = Router::new().nest(
-		&rpc::service_prefix(SERVICE),
-		server
-			.router()
-			.merge(batch)
-			.merge(crashes)
-			.merge(live.router()),
-	);
+	let router = Router::new().nest(&rpc::service_prefix(SERVICE), http.merge(live.router()));
 	(router, live)
 }
 
