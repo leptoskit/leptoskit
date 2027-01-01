@@ -250,7 +250,8 @@ impl Source {
 /// Excess requests receive a retry response before the body is read.
 /// WebSocket and server-sent event sessions share a separate limit of 32
 /// per process and 4 per collector, including routers built from the returned
-/// live server. Posting frames to an open session needs no additional slot.
+/// live server. Posting frames to an open event stream takes one of 8 slots
+/// per process, up to 2 per collector, and works while every session is open.
 pub fn routes(
 	db: Db,
 	origin: Option<&str>,

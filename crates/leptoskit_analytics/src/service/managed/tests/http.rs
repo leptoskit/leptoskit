@@ -21,6 +21,7 @@ const METRICS: &str = "otlp/v1/metrics";
 const REPORTS: &str = "v1/crashes";
 const NAMES: &str = "v1/crashes/names";
 const CAPTURE: &str = "rpc/capture";
+const FRAMES: &str = "live/frames?connection=live-1.unknown";
 const SHORT_DEADLINE: Duration = Duration::from_millis(20);
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -275,6 +276,9 @@ async fn self_hosted_requests_have_no_managed_gate() {
 		hold(&router, CAPTURE),
 		hold(&router, NAMES),
 		hold(&router, NAMES),
+		hold(&router, FRAMES),
+		hold(&router, FRAMES),
+		hold(&router, FRAMES),
 	];
 }
 
@@ -427,6 +431,111 @@ async fn cancelling_or_refusing_identification_returns_live_slots() {
 		assert_eq!(events(&router).await.status(), StatusCode::UNAUTHORIZED);
 		assert_eq!(process.live.available_permits(), 1);
 	}
+}
+
+#[tokio::test]
+async fn frame_posts_have_their_own_collector_and_process_slots() {
+	let process = HttpCapacity::new();
+	let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
+	let (first, live) = serve::build(
+		db,
+		None,
+		IngestConfig::default(),
+		callers(),
+		Some((project().await.0, &process)),
+	);
+	let mut uploads = vec![hold(&first, FRAMES), hold(&first, FRAMES)];
+	busy(&first, FRAMES);
+	let prefix = rpc::service_prefix(crate::SERVICE);
+	busy(&Router::new().nest(&prefix, live.router()), FRAMES);
+
+	// Other requests and new sessions don't compete with the uploads.
+	let _others = [hold(&first, BATCH), hold(&first, CAPTURE)];
+	assert_eq!(events(&first).await.status(), StatusCode::OK);
+
+	for id in 3..6 {
+		let (source, settings) = project().await;
+		settings.send_modify(|p| p.project = Uuid::from_u128(id));
+		let router = collector(&process, source).await;
+		uploads.push(hold(&router, FRAMES));
+		uploads.push(hold(&router, FRAMES));
+	}
+
+	let (source, settings) = project().await;
+	settings.send_modify(|p| p.project = Uuid::from_u128(6));
+	let last = collector(&process, source).await;
+
+	// Each refusal by the process must give back the collector's slot.
+	for _ in 0..3 {
+		busy(&last, FRAMES);
+	}
+
+	drop(uploads);
+	let _recovered = [hold(&last, FRAMES), hold(&last, FRAMES)];
+}
+
+#[tokio::test]
+async fn full_live_sessions_still_take_frames_and_signed_out_posts_return_the_slot() {
+	let mut process = HttpCapacity::new();
+	process.frames = Arc::new(Semaphore::new(1));
+	let (mut source, _settings) = project().await;
+	let (signed_out, refused) = tokio::sync::watch::channel(false);
+	let read = source.read;
+	source.read = Arc::new(move || {
+		if *refused.borrow() {
+			return Box::pin(async { Err(rpc::Error::unauthorized("signed out")) });
+		}
+
+		read()
+	});
+	let router = collector(&process, source).await;
+	let mut sessions = Vec::new();
+
+	for _ in 0..4 {
+		let mut events = events(&router).await.into_body().into_data_stream();
+		let rpc::live::ServerFrame::Welcome { connection, .. } = frame(&mut events).await else {
+			panic!("welcome first");
+		};
+		sessions.push((connection, events));
+	}
+
+	assert_eq!(
+		events(&router).await.status(),
+		StatusCode::TOO_MANY_REQUESTS
+	);
+
+	let ping = async |connection: &str| {
+		let path = format!(
+			"{}/live/frames?connection={connection}",
+			rpc::service_prefix(crate::SERVICE)
+		);
+		let body = serde_json::to_vec(&[rpc::live::ClientFrame::Ping]).unwrap();
+		let request = Request::post(path).body(Body::from(body)).unwrap();
+		router.clone().oneshot(request).await.unwrap().status()
+	};
+
+	for (connection, events) in &mut sessions {
+		assert_eq!(ping(connection).await, StatusCode::ACCEPTED);
+		assert!(matches!(frame(events).await, rpc::live::ServerFrame::Pong));
+		assert_eq!(process.frames.available_permits(), 1);
+	}
+
+	signed_out.send_replace(true);
+
+	for _ in 0..3 {
+		assert_eq!(ping(&sessions[0].0).await, StatusCode::UNAUTHORIZED);
+		assert_eq!(process.frames.available_permits(), 1);
+	}
+}
+
+async fn frame(events: &mut leptoskit_axum::axum::body::BodyDataStream) -> rpc::live::ServerFrame {
+	let data = timeout(TEST_TIMEOUT, futures::StreamExt::next(events))
+		.await
+		.unwrap()
+		.unwrap()
+		.unwrap();
+	let text = std::str::from_utf8(&data).unwrap();
+	serde_json::from_str(text.strip_prefix("data:").unwrap().trim()).unwrap()
 }
 
 #[tokio::test]

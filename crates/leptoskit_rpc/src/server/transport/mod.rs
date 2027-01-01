@@ -129,6 +129,11 @@ pub(crate) trait Host: Clone + Send + Sync + 'static {
 		&[]
 	}
 
+	/// Each frame POST needs a permit from every configured limit.
+	fn frame_limits(&self) -> &[Arc<Semaphore>] {
+		&[]
+	}
+
 	/// How a request becomes a caller.
 	fn identifier(&self) -> &dyn Identify;
 
@@ -167,13 +172,8 @@ pub(crate) trait Host: Clone + Send + Sync + 'static {
 	}
 }
 
-/// Reserve capacity before looking up the caller. The transport owns the
-/// permits because an auth frame can replace the identity mid-session.
-async fn admit(
-	live: &impl Host,
-	parts: &Parts,
-) -> Result<(Identity, Vec<OwnedSemaphorePermit>), crate::Error> {
-	let limits = live.connection_limits();
+/// Takes a permit from every limit, or none of them, without waiting.
+fn reserve(limits: &[Arc<Semaphore>]) -> Result<Vec<OwnedSemaphorePermit>, crate::Error> {
 	let mut permits = Vec::with_capacity(limits.len());
 
 	for slots in limits {
@@ -183,6 +183,16 @@ async fn admit(
 		permits.push(permit);
 	}
 
+	Ok(permits)
+}
+
+/// Reserve capacity before looking up the caller. The transport owns the
+/// permits because an auth frame can replace the identity mid-session.
+async fn admit(
+	live: &impl Host,
+	parts: &Parts,
+) -> Result<(Identity, Vec<OwnedSemaphorePermit>), crate::Error> {
+	let permits = reserve(live.connection_limits())?;
 	let identity = live.identifier().identify(parts).await?;
 
 	if let Some(error) = refuse_service(&identity) {

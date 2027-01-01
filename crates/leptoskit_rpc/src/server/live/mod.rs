@@ -113,6 +113,7 @@ struct Inner {
 	identify: Arc<dyn Identify>,
 	origin: Option<String>,
 	connection_limits: Vec<Arc<Semaphore>>,
+	frame_limits: Vec<Arc<Semaphore>>,
 	/// The service whose queries and mutations it serves; `None` for the
 	/// app's own.
 	service: Option<&'static str>,
@@ -218,6 +219,7 @@ impl Live {
 				identify: Arc::new(super::Anonymous),
 				origin: None,
 				connection_limits: Vec::new(),
+				frame_limits: Vec::new(),
 				service: None,
 				live_path: crate::live::LIVE_PATH.to_owned(),
 				stall: STALL,
@@ -295,6 +297,25 @@ impl Live {
 	#[must_use]
 	pub fn connection_limit(self, slots: Arc<Semaphore>) -> Self {
 		self.with(|inner| inner.connection_limits.push(slots))
+	}
+
+	/// Adds a limit on concurrent frame POSTs to server-sent event sessions,
+	/// separate from [`connection_limit`](Self::connection_limit). Each POST
+	/// takes one permit from every configured semaphore before its body is
+	/// read and holds them until the session has its frames. If any permit
+	/// is unavailable, the request gets HTTP 429 with `Retry-After: 1`. None
+	/// of its frames were delivered, so the client can post them again.
+	///
+	/// A limited POST has 30 seconds to send its whole body, or it gets HTTP
+	/// 408. If the session then can't take every frame within the
+	/// [`stall_timeout`](Self::stall_timeout), the connection closes and its
+	/// client reconnects.
+	///
+	/// By default there is no limit. Clones and routers share the permits,
+	/// and calling this twice enforces both limits.
+	#[must_use]
+	pub fn frame_limit(self, slots: Arc<Semaphore>) -> Self {
+		self.with(|inner| inner.frame_limits.push(slots))
 	}
 
 	/// Serves the live queries and mutations of the service `name`, as
@@ -518,6 +539,7 @@ impl Live {
 			identify: Arc::clone(&self.inner.identify),
 			origin: self.inner.origin.clone(),
 			connection_limits: self.inner.connection_limits.clone(),
+			frame_limits: self.inner.frame_limits.clone(),
 			service: self.inner.service,
 			live_path: self.inner.live_path.clone(),
 			stall: self.inner.stall,
@@ -618,6 +640,10 @@ impl Live {
 impl Host for Live {
 	fn connection_limits(&self) -> &[Arc<Semaphore>] {
 		&self.inner.connection_limits
+	}
+
+	fn frame_limits(&self) -> &[Arc<Semaphore>] {
+		&self.inner.frame_limits
 	}
 
 	fn identifier(&self) -> &dyn Identify {
