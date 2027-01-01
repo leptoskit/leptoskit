@@ -225,84 +225,12 @@ pub fn reload(dir: &Path, file: &str, limit: usize) -> Result<Asset> {
 }
 
 #[cfg(test)]
+mod tangent_tests;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::stone;
-	use glam::Vec2;
-
-	fn assert_uv_frame(mesh: &Mesh, min_alignment: f32) {
-		let (data, indices) = vertex_data(mesh, &vec![1.; mesh.points.len()]);
-		let vertices = data.as_chunks::<STRIDE>().0;
-		for triangle in indices.as_chunks::<3>().0 {
-			let corners = triangle.map(|i| {
-				let floats = vertices[usize::from(i)].as_chunks::<4>().0;
-				let read = |offset: usize| f32::from_le_bytes(floats[offset / 4]);
-				let xyz = |offset| Vec3::new(read(offset), read(offset + 4), read(offset + 8));
-				let uv = Vec2::new(read(UV0_OFFSET), read(UV0_OFFSET + 4));
-				let tangent = xyz(TANGENT_OFFSET).extend(read(TANGENT_OFFSET + 12));
-				(xyz(0), uv, xyz(NORMAL_OFFSET), tangent)
-			});
-			let [(a, uv, ..), (b, uv_b, ..), (c, uv_c, ..)] = corners;
-			let [ab, ac] = [b - a, c - a];
-			let [first, second] = [uv_b - uv, uv_c - uv];
-			let det = first.perp_dot(second);
-			let right = ((ab * second.y - ac * first.y) / det).normalize();
-			let down = ((ac * first.x - ab * second.x) / det).normalize();
-
-			for (_, _, normal, tangent) in corners {
-				let bitangent = normal.cross(tangent.truncate()) * tangent.w;
-				// Image V increases downwards, but the normal map's +Y points up.
-				assert!(
-					tangent.truncate().dot(right) > min_alignment,
-					"{triangle:?} U"
-				);
-				assert!(bitangent.dot(-down) > min_alignment, "{triangle:?} V");
-			}
-		}
-	}
-
-	#[test]
-	fn stone_uv_frames() -> Result<()> {
-		for (_, n, sections, _) in crate::LEVELS {
-			// Smoothing and skew allow some deviation. Each axis must stay
-			// within 45 degrees of its triangle's gradient.
-			let mesh = kernel::rings(n, sections, stone::point)?;
-			assert_uv_frame(&mesh, std::f32::consts::FRAC_1_SQRT_2);
-		}
-		Ok(())
-	}
-
-	#[test]
-	fn cube_uv_frames() -> Result<()> {
-		let cube = Asset::box_mesh([1.; 3], leptoskit_3d::ProceduralMaterial::default());
-		let mut mesh = Mesh {
-			points: vec![],
-			normals: vec![],
-			faces: vec![],
-		};
-		for (i, [a, b, c]) in cube.pieces().flat_map(|p| p.triangles()).enumerate() {
-			let normal = (b - a).cross(c - a).normalize();
-			let start = mesh.points.len();
-			mesh.points.extend([a, b, c]);
-			mesh.normals.extend([normal; 3]);
-			// Mirror U on alternate faces so both handednesses are required.
-			let left = if i % 4 < 2 { 0. } else { 1. };
-			let [bl, br, tr, tl] = [[left, 1.], [1. - left, 1.], [1. - left, 0.], [left, 0.]];
-			let uv = if i % 2 == 0 {
-				[bl, br, tr]
-			} else {
-				[bl, tr, tl]
-			};
-			mesh.faces.push([0, 1, 2].map(|j| kernel::Corner {
-				point: start + j,
-				uv: uv[j],
-				tangent: [0.; 4],
-			}));
-		}
-		bevy_mikktspace::generate_tangents(&mut mesh)?;
-		assert_uv_frame(&mesh, 0.9999);
-		Ok(())
-	}
 
 	#[test]
 	fn grip_material_and_primitive_checks() -> Result<()> {
