@@ -10,7 +10,8 @@
 //! it, so a leftover is known for the store's own. A step result is known by the digest
 //! it starts with, a revision by its record and the digests in it, and a picture by its
 //! stamp. What does not match stays, and so does everything beside it in a revision. What
-//! comes to a revision that is on its way out goes back to where it was put.
+//! comes to a revision that is on its way out goes back to where it was put. And nothing
+//! is drawn or removed through a link in place of a folder for pictures.
 //!
 //! The one folder that goes with all that is in it is the one that a run builds in.
 use crate::{
@@ -667,6 +668,34 @@ impl Writer<'_> {
 		self.write(&self.entry(kind, key), &entry)
 	}
 
+	// The folder for the pictures of a revision, made as far as it is not there. A link in
+	// its place could lead anywhere, so nothing is made or written behind one.
+	fn gallery(&self, revision: &str) -> Result<PathBuf> {
+		let pictures = self.root.join(PICTURES);
+		let folder = pictures.join(revision);
+
+		for path in [&pictures, &folder] {
+			match standing(path)? {
+				Some(data) if data.is_dir() => {}
+				Some(_) => {
+					return Err(Failure::new(
+						Code::InvalidStore,
+						format!(
+							"{} is where pictures go, and it is a link or a file",
+							path.display()
+						),
+						format!("move {} away and ask again", path.display()),
+					));
+				}
+				None => {
+					fs::create_dir(path).map_err(|error| Failure::io("create", path, &error))?;
+				}
+			}
+		}
+
+		Ok(folder)
+	}
+
 	/// Writes a picture of a revision beside the store's revisions, never inside one: a
 	/// revision's folder holds only what its recipe published. Drawing needs no lock, and
 	/// only this last step takes its turn.
@@ -674,8 +703,7 @@ impl Writer<'_> {
 	/// The file is stamped for its place, by which it is known when its revision goes. It
 	/// takes the place of a picture that was drawn before, and of nothing else.
 	pub fn save_picture(&self, revision: &str, name: &str, png: &[u8]) -> Result<Saved> {
-		let folder = self.root.join(PICTURES).join(revision);
-		let file = folder.join(name);
+		let file = self.gallery(revision)?.join(name);
 
 		if standing(&file)?.is_some() && !is_drawn(revision, &file)? {
 			return Err(Failure::new(
@@ -692,7 +720,6 @@ impl Writer<'_> {
 			));
 		}
 
-		fs::create_dir_all(&folder).map_err(|error| Failure::io("create", &folder, &error))?;
 		let stamped = stamp::stamped(png, &place(revision, name));
 		self.write(&file, &stamped)?;
 		Ok(Saved {
@@ -780,7 +807,7 @@ impl Writer<'_> {
 
 			for revision in leaving {
 				let_go(&revision)?;
-				self.drop_pictures(name(&revision))?;
+				self.drop_pictures(name(&revision), remove)?;
 			}
 
 			// One whose record somebody changed since it was chosen is there again, so
@@ -827,13 +854,29 @@ impl Writer<'_> {
 		Ok(leaving)
 	}
 
-	// Removes the pictures that queries drew of a revision that is gone, and then their
-	// folder if nothing else is in it. Whatever no query drew stays where it is, and so
-	// does a folder that held none of it.
-	fn drop_pictures(&self, revision: &str) -> Result<()> {
-		let folder = self.root.join(PICTURES).join(revision);
+	// Whether a revision is there no more. What somebody left in its place is none, but a
+	// link may lead to one, even when nothing is there to follow it to now.
+	fn is_gone(&self, revision: &str) -> Result<bool> {
+		let folder = self.folder(revision);
+		Ok(match standing(&folder)? {
+			Some(data) => data.is_dir() && standing(&folder.join(RECORD))?.is_none(),
+			None => true,
+		})
+	}
 
-		if !is_folder(&folder)? {
+	/// Removes the pictures that queries drew of a revision that is gone, one after another,
+	/// and then their folder if nothing else is in it. Whatever no query drew stays where
+	/// it is, and so does a folder that held none of it. `take` removes one. A test can write
+	/// beside it meanwhile, or die.
+	pub fn drop_pictures(
+		&self,
+		revision: &str,
+		mut take: impl FnMut(&Path) -> Result<()>,
+	) -> Result<()> {
+		let pictures = self.root.join(PICTURES);
+		let folder = pictures.join(revision);
+
+		if !self.is_gone(revision)? || !is_folder(&pictures)? || !is_folder(&folder)? {
 			return Ok(());
 		}
 
@@ -841,7 +884,7 @@ impl Writer<'_> {
 
 		for path in listed(&folder)? {
 			if is_drawn(revision, &path)? {
-				remove(&path)?;
+				take(&path)?;
 				drew = true;
 			}
 		}
@@ -939,17 +982,11 @@ impl Writer<'_> {
 		// A run that died between the two left the pictures of a revision that it removed.
 		let pictures = self.root.join(PICTURES);
 
-		if !standing(&pictures)?.is_some_and(|data| data.is_dir()) {
-			return Ok(());
-		}
-
-		for folder in listed(&pictures)? {
-			let revision = name(&folder);
-
-			if digest::is_hex(revision, REVISION_CHARS)
-				&& standing(&self.folder(revision))?.is_none()
-			{
-				self.drop_pictures(revision)?;
+		if is_folder(&pictures)? {
+			for folder in listed(&pictures)? {
+				if digest::is_hex(name(&folder), REVISION_CHARS) {
+					self.drop_pictures(name(&folder), remove)?;
+				}
 			}
 		}
 

@@ -804,22 +804,204 @@ fn a_link_among_pictures_is_left_there() -> Result<()> {
 	let folder = gone.parent().context("a folder")?;
 	fs::rename(folder, elsewhere.join("folder"))?;
 	symlink(elsewhere.join("folder"), folder)?;
+	// And the picture of a revision on a disk that is not there now.
+	let away = save(&writer, "0000000000000003", "away.png")?;
+	symlink(
+		elsewhere.join("unmounted"),
+		store.folder("0000000000000003"),
+	)?;
 	let before = files(&elsewhere)?;
 	assert_eq!(before.len(), 2);
 	drop(writer);
 	publish_edits(&bench, 1..2)?;
 	assert_eq!(files(&elsewhere)?, before);
 	ensure!(drawn.is_symlink() && folder.is_symlink());
+	ensure!(away.is_file(), "its revision may be there again");
 
 	// And with every picture elsewhere, a run looks at none of them.
-	fs::rename(&pictures, elsewhere.join("pictures"))?;
-	symlink(elsewhere.join("pictures"), &pictures)?;
 	let writer = store.lock()?;
 	save(&writer, "0000000000000002", "orphan.png")?;
 	drop(writer);
+	fs::rename(&pictures, elsewhere.join("pictures"))?;
+	symlink(elsewhere.join("pictures"), &pictures)?;
 	let before = files(&elsewhere)?;
 	publish_edits(&bench, 2..3)?;
 	assert_eq!(files(&elsewhere)?, before);
+	Ok(())
+}
+
+// A revision goes, and then its pictures, one after another. What somebody puts beside them
+// meanwhile stays, and so does a picture that they draw over before its turn comes: in that
+// run, in the next, and when the first one dies on the way.
+#[test]
+fn what_comes_to_pictures_that_are_going_stays() -> Result<()> {
+	for dies in [false, true] {
+		let bench = Bench::new()?;
+		let made = publish_edits(&bench, 0..3)?;
+		let revision = id(&made[0])?;
+		let store = Store::open(&bench.store())?;
+		let writer = store.lock()?;
+		let drawn = [
+			save(&writer, revision, "wall.a.png")?,
+			save(&writer, revision, "wall.b.png")?,
+			save(&writer, revision, "wall.c.png")?,
+		];
+		let folder = drawn[0].with_file_name("");
+		let edited = frame(4, 4, |_, _| [9; 4]).png()?;
+		writer.clear(&writer.hide(&made[0])?)?;
+		let mut taken = 0;
+		let outcome = writer.drop_pictures(revision, |picture| {
+			if taken == 0 {
+				fs::write(folder.join("notes.md"), "mine").expect("a note");
+				fs::write(folder.join("personal.png"), &edited).expect("a picture of theirs");
+				fs::write(&drawn[1], &edited).expect("an edited picture");
+			} else if dies {
+				return Err(Failure::io(
+					"remove",
+					picture,
+					&std::io::Error::other("died"),
+				));
+			}
+
+			taken += 1;
+			fs::remove_file(picture).map_err(|error| Failure::io("remove", picture, &error))
+		});
+		assert_eq!(outcome.is_err(), dies);
+		assert_eq!(taken, if dies { 1 } else { 2 });
+		drop(writer);
+		let theirs: BTreeMap<_, _> = [
+			(folder.join("notes.md"), sha256(b"mine")),
+			(folder.join("personal.png"), sha256(&edited)),
+			(drawn[1].clone(), sha256(&edited)),
+		]
+		.into();
+		all_there(&theirs, &bench.store())?;
+		ensure!(drawn[2].exists() == dies, "the last of the drawn ones");
+
+		for edit in 3..5 {
+			publish_edits(&bench, edit..edit + 1)?;
+			assert_eq!(files(&folder)?, theirs, "after edit {edit}");
+		}
+	}
+
+	Ok(())
+}
+
+// Pictures go with their revision and not before it. It may come back while it goes, when
+// somebody changed its record, and then its pictures stay. When only their note comes back,
+// the revision is gone, and so are its pictures.
+#[test]
+fn pictures_stay_for_as_long_as_their_revision() -> Result<()> {
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..REVISIONS_KEPT)?;
+	let store = Store::open(&bench.store())?;
+	let writer = store.lock()?;
+	let [changed, noted, ..] = made.as_slice() else {
+		anyhow::bail!("a full store");
+	};
+	let stays = save(&writer, id(changed)?, "wall.front.png")?;
+	let goes = save(&writer, id(noted)?, "wall.front.png")?;
+	writer.make_room(|oldest| {
+		if oldest == changed {
+			let record = oldest.join("revision.json");
+			let text = fs::read_to_string(&record).expect("a record");
+			fs::write(record, format!("{text}\n")).expect("a changed record");
+		} else {
+			fs::write(oldest.join("notes.md"), "mine").expect("a note");
+		}
+
+		writer.clear(&writer.hide(oldest)?)
+	})?;
+	ensure!(changed.join("revision.json").is_file());
+	ensure!(stays.is_file(), "its revision is there");
+	assert_eq!(files(noted)?.len(), 1, "only the note");
+	ensure!(!goes.exists(), "its revision is gone");
+	drop(writer);
+	publish_edits(&bench, REVISIONS_KEPT..REVISIONS_KEPT + 2)?;
+	ensure!(stays.is_file(), "its revision is there, some runs later");
+	Ok(())
+}
+
+// Every file and folder below this one.
+#[cfg(unix)]
+fn everything(folder: &Path) -> Result<BTreeMap<PathBuf, Option<String>>> {
+	let mut found = BTreeMap::new();
+
+	for entry in fs::read_dir(folder)? {
+		let path = entry?.path();
+
+		if path.is_dir() {
+			found.extend(everything(&path)?);
+			found.insert(path, None);
+		} else {
+			found.insert(path.clone(), Some(sha256(&fs::read(path)?)));
+		}
+	}
+
+	Ok(found)
+}
+
+// A link in place of a folder for pictures leads out of the store. No query writes there and
+// makes nothing there, and no run that drops the revision removes what is there, though
+// queries drew it.
+#[cfg(unix)]
+#[test]
+fn nothing_is_drawn_or_removed_through_a_link() -> Result<()> {
+	use std::os::unix::fs::symlink;
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..REVISIONS_KEPT)?;
+	let store = Store::open(&bench.store())?;
+	let pictures = bench.store().join("pictures");
+
+	for (n, (whole, there)) in [(true, true), (true, false), (false, true), (false, false)]
+		.into_iter()
+		.enumerate()
+	{
+		let case = format!("whole: {whole}, there: {there}");
+		let revision = id(&made[n])?;
+		let writer = store.lock()?;
+		save(&writer, revision, "wall.front.png")?;
+		let link = if whole {
+			pictures.clone()
+		} else {
+			pictures.join(revision)
+		};
+		let outside = bench.root.path().join(format!("outside-{n}"));
+		let target = outside.join("deep");
+		fs::create_dir(&outside)?;
+		fs::write(outside.join("notes.md"), "mine")?;
+		fs::rename(&link, &target)?;
+
+		if !there {
+			fs::remove_dir_all(&target)?;
+		}
+
+		symlink(&target, &link)?;
+		let before = everything(&outside)?;
+
+		for name in ["wall.front.png", "wall.new.png"] {
+			let error = save(&writer, revision, name).expect_err("a folder that is a link");
+			let failure = error.downcast_ref::<Failure>().context("a failure")?;
+			assert_eq!(failure.detail().code, Code::InvalidStore, "{failure}");
+			let advice = format!("move {} away", link.display());
+			ensure!(failure.detail().next.contains(&advice), "{case}: {failure}");
+		}
+
+		assert_eq!(everything(&outside)?, before, "{case}, asked for a picture");
+		drop(writer);
+		let edit = REVISIONS_KEPT + n;
+		publish_edits(&bench, edit..edit + 1)?;
+		ensure!(!made[n].exists(), "{case}: the oldest revision goes");
+		publish_edits(&bench, edit..edit + 1)?;
+		assert_eq!(everything(&outside)?, before, "{case}, after two runs");
+		ensure!(link.is_symlink(), "{case}");
+
+		// The advice, followed.
+		fs::rename(&link, bench.root.path().join(format!("link-{n}")))?;
+		save(&store.lock()?, revision, "wall.new.png")?;
+		assert_eq!(everything(&outside)?, before, "{case}, drawn in the store");
+	}
+
 	Ok(())
 }
 
@@ -1010,6 +1192,34 @@ fn a_picture_asked_for_goes_and_the_one_beside_it_stays() -> Result<()> {
 	ensure!(left.is_empty(), "{} drawn pictures are left", left.len());
 	assert_eq!(fs::read(personal)?, shown[0].1);
 	assert_eq!(fs::read(notes)?, b"mine");
+	Ok(())
+}
+
+// The same for what an agent types.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn a_picture_asked_for_is_not_drawn_through_a_link() -> Result<()> {
+	let bench = Bench::new()?;
+	publish_edits(&bench, 0..1)?;
+	let outside = bench.root.path().join("outside");
+	fs::create_dir(&outside)?;
+	std::os::unix::fs::symlink(&outside, bench.store().join("pictures"))?;
+	let camera = bench.camera_file(&small(WALL_CAMERA, |_| {}))?;
+	let words = [
+		"query",
+		&bench.store().display().to_string(),
+		"picture",
+		"house_wall_right.glb",
+		"--camera",
+		&camera.display().to_string(),
+	]
+	.map(str::to_owned);
+	let failure = cli::reply(&words, &[], &FIXED)
+		.context("`query` is a recipe command")?
+		.expect_err("a folder that is a link");
+	assert_eq!(failure.detail().code, Code::InvalidStore, "{failure}");
+	assert_eq!(everything(&outside)?, BTreeMap::new());
 	Ok(())
 }
 

@@ -212,7 +212,8 @@ fn camera() -> Result<Value> {
 		"pictures": "FOLDER/pictures/REVISION/FILE.CAMERA[.clay].png, beside the revisions and \
 			never inside one. Each carries a stamp in a text chunk, and goes when its revision \
 			goes. A file without one that fits, such as a picture that was edited or renamed, is \
-			yours: it stays, and no picture is drawn over it",
+			yours: it stays, and no picture is drawn over it. A link in place of one of these \
+			folders is refused, and nothing behind it is written or removed",
 		"renderer": "the renderer the game draws with, on a GPU or a software adapter, without \
 			a window. Every answer names the adapter. One revision and one camera give the same \
 			bytes on one adapter and driver; compare pictures only from the same one",

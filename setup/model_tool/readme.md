@@ -139,7 +139,7 @@ A camera is a file. It holds the eye, the target, the field of view and the size
 
 A view that shows nothing of the part fails with `out-of-view`, and its `next` holds a target and an eye that show all of it from the side the eye was on. A fault in a camera file names its field, as a fault in a recipe does.
 
-Pictures are written beside the revisions, never inside one, so asking for one changes nothing that was published. Each carries a stamp: a text chunk, which viewers skip, with the SHA-256 of its place and of the rest of the file. By that a run knows it when its revision goes. **A picture that you edit, rename or copy is yours**, and so is anything else you keep there. No run removes it, and no query draws over it. Pictures are no part of the byte contract: another GPU or driver gives other pixels.
+Pictures are written beside the revisions, never inside one, so asking for one changes nothing that was published. Each carries a stamp: a text chunk, which viewers skip, with the SHA-256 of its place and of the rest of the file. By that a run knows it when its revision goes. **A picture that you edit, rename or copy is yours**, and so is anything else you keep there. No run removes it, and no query draws over it. A run removes drawn pictures one by one, and their folder only when nothing else is in it, so what you add meanwhile stays too. If `pictures/` or a folder in it is a link, a query refuses to draw there and says what to move, and no run removes anything behind it. Pictures are no part of the byte contract: another GPU or driver gives other pixels.
 
 ### Failures
 
