@@ -13,16 +13,16 @@ use tower::ServiceExt as _;
 
 use super::*;
 
-const WAIT: Duration = Duration::from_secs(5);
+pub(super) const WAIT: Duration = Duration::from_secs(5);
 
-async fn request(live: &Live, request: Request) -> Response {
+pub(super) async fn request(live: &Live, request: Request) -> Response {
 	timeout(WAIT, live.router().oneshot(request))
 		.await
 		.unwrap()
 		.unwrap()
 }
 
-async fn event(body: &mut Body) -> ServerFrame {
+pub(super) async fn event(body: &mut Body) -> ServerFrame {
 	let data = timeout(WAIT, body.frame())
 		.await
 		.unwrap()
