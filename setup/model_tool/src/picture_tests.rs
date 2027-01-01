@@ -501,6 +501,11 @@ fn frames_are_measured_in_pixels() {
 	);
 	assert!((apart.mean - 53. / 32.).abs() < 1e-12);
 	assert_eq!(apart.box_px, Some([1, 0, 2, 2]));
+	let (at, ..) = before.compare(&after, 50);
+	assert_eq!(
+		at.over_threshold, 0,
+		"a difference of the threshold is not over it"
+	);
 	assert_eq!(gain, 5);
 	assert_eq!(picture.rgba[(4 + 2) * 4..(4 + 2) * 4 + 4], [0, 250, 0, 255]);
 	let (same, _, _) = before.compare(&before, 0);
