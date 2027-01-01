@@ -33,6 +33,9 @@ use super::ingest::ManagedCaches;
 use super::serve;
 use super::tail::Tail;
 
+mod http;
+pub(super) use http::HttpCapacity;
+
 /// Only capacity is shared across projects. Each writer owns its queue and ring.
 pub(super) struct Budgets {
 	pub(super) queue: Arc<Semaphore>,
@@ -241,6 +244,10 @@ impl Source {
 /// 64 MiB per process, capped at 4 MiB per collector or its smaller configured
 /// limit. Live tails share a separate 32 MiB, up to 4 MiB and 10,000 events
 /// each. These budgets account for event payloads, not total process memory.
+///
+/// Finite HTTP requests share 8 slots per process, up to 2 per collector.
+/// Crash reports have another 8 and 2, and function names have 2 and 1.
+/// Excess requests receive a retry response before the body is read.
 pub fn routes(
 	db: Db,
 	origin: Option<&str>,
@@ -248,7 +255,8 @@ pub fn routes(
 	callers: impl rpc::server::Identify,
 	policy: Source,
 ) -> (Router, rpc::server::Live) {
-	serve::build(db, origin, config, callers, Some(policy))
+	static HTTP: LazyLock<HttpCapacity> = LazyLock::new(HttpCapacity::new);
+	serve::build(db, origin, config, callers, Some((policy, &HTTP)))
 }
 
 /// SQLite transactions already begin IMMEDIATE. On PostgreSQL, writers
@@ -377,6 +385,7 @@ mod tests {
 	use crate::service::accept;
 
 	mod budgets;
+	mod http;
 	#[cfg(feature = "postgres")]
 	mod postgres;
 

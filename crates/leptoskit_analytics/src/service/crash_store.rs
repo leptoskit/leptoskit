@@ -574,11 +574,15 @@ struct CrashState {
 }
 
 /// `POST v1/crashes`, and `POST v1/crashes/names` for the app's server.
-pub(super) fn router(crashes: Crashes, identify: Arc<dyn Identify>) -> Router {
-	Router::new()
+pub(super) fn routers(crashes: Crashes, identify: Arc<dyn Identify>) -> (Router, Router) {
+	let state = CrashState { crashes, identify };
+	let reports = Router::new()
 		.route("/v1/crashes", post(receive))
+		.with_state(state.clone());
+	let names = Router::new()
 		.route("/v1/crashes/names", post(receive_names))
-		.with_state(CrashState { crashes, identify })
+		.with_state(state);
+	(reports, names)
 }
 
 /// Takes a [`crash::Reports`] as JSON. No answer repeats anything that was
