@@ -21,15 +21,15 @@ const ROUGHNESS: f64 = 0.68;
 const TOLERANCE_MM: f32 = 6.;
 const HEADER_BYTES: usize = 28;
 const TENTHS_PER_METRE: f32 = 10_000.;
-const NORMAL_OFFSET: usize = 12;
-const TANGENT_OFFSET: usize = 24;
-const UV0_OFFSET: usize = 40;
-const UV1_OFFSET: usize = 48;
-const STRIDE: usize = 56;
+pub const NORMAL_OFFSET: usize = 12;
+pub const TANGENT_OFFSET: usize = 24;
+pub const UV0_OFFSET: usize = 40;
+pub const UV1_OFFSET: usize = 48;
+pub const STRIDE: usize = 56;
 
 // Index the full corner because UV seams and mirrored tangent frames
 // must survive flattening. First use fixes the order of the vertex bytes.
-fn vertex_data(mesh: &Mesh, visibility: &[f32]) -> (Vec<u8>, Vec<u16>) {
+pub fn vertex_data(mesh: &Mesh, visibility: &[f32]) -> (Vec<u8>, Vec<u16>) {
 	let mut ids = BTreeMap::new();
 	let mut data = Vec::new();
 	let mut indices = Vec::with_capacity(mesh.faces.len() * 3);

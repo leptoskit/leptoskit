@@ -87,8 +87,7 @@ impl Map {
 
 	// Normalise before each reduction because the preceding average shortens
 	// the vector. Keep it in signed float space for the next reduction.
-	fn mips(self, folder: &Path, pixels: &[[u8; 3]]) -> Result<Vec<PathBuf>> {
-		let mut width = self.width();
+	fn mips(self, folder: &Path, pixels: &[[u8; 3]], mut width: usize) -> Result<Vec<PathBuf>> {
 		let mut data: Vec<_> = pixels.iter().map(|&pixel| self.decode(pixel)).collect();
 		let mut files = Vec::new();
 
@@ -116,19 +115,30 @@ impl Map {
 	}
 
 	fn write(self, dir: &Path, pixels: &[[u8; 3]]) -> Result<()> {
+		self.write_as(dir, self.name(), [self.width(), stone::HEIGHT], pixels)
+	}
+
+	/// Encode `pixels` of the given width and height as `dir/name` with this map's codec.
+	pub fn write_as(
+		self,
+		dir: &Path,
+		name: &str,
+		[width, height]: [usize; 2],
+		pixels: &[[u8; 3]],
+	) -> Result<()> {
 		let tmp = tempfile::tempdir_in(dir)?;
 		let folder = tmp.path();
-		let files = self.mips(folder, pixels)?;
+		let files = self.mips(folder, pixels, width)?;
 		let basis = folder.join("basis.ktx2");
-		let target = dir.join(self.name());
+		let target = dir.join(name);
 		let mut create = Command::new("ktx");
 		create.args([
 			"create",
 			"--raw",
 			"--width",
-			&self.width().to_string(),
+			&width.to_string(),
 			"--height",
-			&stone::HEIGHT.to_string(),
+			&height.to_string(),
 			"--levels",
 			&files.len().to_string(),
 			"--format",
@@ -156,10 +166,14 @@ impl Map {
 			.arg(basis)
 			.arg(&target))?;
 		run(Command::new("ktx").arg("validate").arg(&target))?;
-		self.check(&Ktx2Image::parse(&fs::read(target)?)?)
+		self.check(
+			&Ktx2Image::parse(&fs::read(target)?)?,
+			name,
+			[width, height],
+		)
 	}
 
-	fn check(self, map: &Ktx2Image) -> Result<()> {
+	fn check(self, map: &Ktx2Image, name: &str, [width, height]: [usize; 2]) -> Result<()> {
 		let format = match self {
 			Self::Colour => Ktx2Format::Bc7RgbaUnormSrgb,
 			Self::Normal => Ktx2Format::Bc5RgUnorm,
@@ -168,11 +182,10 @@ impl Map {
 
 		ensure!(
 			map.format == format
-				&& map.width as usize == self.width()
-				&& map.height as usize == stone::HEIGHT
-				&& map.levels.len() == self.width().ilog2() as usize + 1,
-			"invalid mip chain for {}",
-			self.name()
+				&& map.width as usize == width
+				&& map.height as usize == height
+				&& map.levels.len() == width.ilog2() as usize + 1,
+			"invalid mip chain for {name}"
 		);
 		Ok(())
 	}

@@ -47,7 +47,11 @@ pub fn rings(n: usize, sections: usize, sample: impl Fn(f64, f64) -> Vec3) -> Re
 		}
 	}
 
-	let faces = ring_faces(n, sections);
+	shade(points, ring_faces(n, sections))
+}
+
+/// Smooth normals and corner tangents for triangles that share welded points.
+pub fn shade(points: Vec<Vec3>, faces: Vec<[Corner; 3]>) -> Result<Mesh> {
 	let normals = smooth_normals(&points, &faces)?;
 
 	let mut mesh = Mesh {
