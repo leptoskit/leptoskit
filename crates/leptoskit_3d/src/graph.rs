@@ -9,6 +9,10 @@
 
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 /// Opaque handle to a transient texture declared inside a [`RenderGraph`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -63,6 +67,18 @@ impl TransientTextureDesc {
 				.union(wgpu::TextureUsages::TEXTURE_BINDING)
 				.union(wgpu::TextureUsages::RENDER_ATTACHMENT),
 		}
+	}
+
+	/// Roughly how much memory the texture takes. Mip levels after the first
+	/// are left out: they add a third at most.
+	fn bytes(&self) -> u64 {
+		self.format
+			.theoretical_memory_footprint(wgpu::Extent3d {
+				width: self.width,
+				height: self.height,
+				depth_or_array_layers: self.array_layers,
+			})
+			.saturating_mul(u64::from(self.sample_count))
 	}
 
 	fn normalized(self) -> Self {
@@ -439,6 +455,8 @@ struct PooledTexture {
 	texture: wgpu::Texture,
 	view: wgpu::TextureView,
 	last_used_frame: u64,
+	/// What every texture of that frame held together.
+	frame_bytes: u64,
 }
 
 /// Persistent physical GPU texture pool reused across frames to avoid
@@ -450,6 +468,13 @@ pub struct TransientTexturePool {
 }
 
 impl TransientTexturePool {
+	/// What textures the frame in hand does not use may hold together, unless
+	/// frames are bigger than that.
+	const IDLE_BYTES: u64 = 64 << 20;
+	/// How many of the biggest recent frame they may hold instead. Two let one
+	/// renderer draw three views of different sizes in turn.
+	const IDLE_FRAMES: u64 = 2;
+
 	/// Creates an empty pool.
 	#[must_use]
 	pub fn new() -> Self {
@@ -457,7 +482,12 @@ impl TransientTexturePool {
 	}
 
 	/// Realizes the physical slots of `compiled`, reusing cached GPU textures
-	/// of matching descriptors and evicting unused textures after 60 frames.
+	/// of matching descriptors.
+	///
+	/// Textures the frame does not use are kept for the views and sizes that
+	/// come round again, up to 64 MiB or twice what the biggest recent frame
+	/// used. A picture that changes size on every frame therefore costs a few
+	/// pictures of memory, not one for each size.
 	pub fn realize(&mut self, device: &wgpu::Device, compiled: &CompiledGraph) -> Vec<usize> {
 		self.frame = self.frame.wrapping_add(1);
 		let mut assigned = vec![false; self.textures.len()];
@@ -506,33 +536,71 @@ impl TransientTexturePool {
 					texture,
 					view,
 					last_used_frame: self.frame,
+					frame_bytes: 0,
 				});
 				assigned.push(true);
 				slot_to_pool.push(pool_idx);
 			}
 		}
 
-		// Evict textures untouched for > 60 frames when the pool grows beyond active slots.
-		if self.textures.len() > compiled.physical_slots.len() + 8 {
-			let current = self.frame;
-			let mut remap = vec![usize::MAX; self.textures.len()];
-			let mut kept = Vec::with_capacity(self.textures.len());
+		self.evict(&mut slot_to_pool);
+		slot_to_pool
+	}
 
-			for (old_idx, entry) in self.textures.drain(..).enumerate() {
-				if current.saturating_sub(entry.last_used_frame) <= 60 {
-					remap[old_idx] = kept.len();
-					kept.push(entry);
-				}
-			}
+	/// Drops the longest unused textures while the idle ones hold too much, and
+	/// those untouched for 60 frames once more than a few are idle.
+	fn evict(&mut self, slot_to_pool: &mut [usize]) {
+		let frame = self.frame;
+		let used: u64 = slot_to_pool
+			.iter()
+			.map(|index| self.textures[*index].desc.bytes())
+			.sum();
 
-			self.textures = kept;
+		for index in &*slot_to_pool {
+			self.textures[*index].frame_bytes = used;
+		}
 
-			for pool_idx in &mut slot_to_pool {
-				*pool_idx = remap[*pool_idx];
+		let biggest = self.textures.iter().map(|entry| entry.frame_bytes).max();
+		let limit = biggest
+			.unwrap_or(0)
+			.saturating_mul(Self::IDLE_FRAMES)
+			.max(Self::IDLE_BYTES);
+		let held: u64 = self.textures.iter().map(|entry| entry.desc.bytes()).sum();
+		let crowded = self.textures.len() > slot_to_pool.len() + 8;
+
+		if held - used <= limit && !crowded {
+			return;
+		}
+
+		let mut idle: Vec<usize> = (0..self.textures.len())
+			.filter(|index| self.textures[*index].last_used_frame != frame)
+			.collect();
+		idle.sort_unstable_by_key(|index| std::cmp::Reverse(self.textures[*index].last_used_frame));
+		let mut keep = vec![true; self.textures.len()];
+		let mut idle_bytes = 0;
+
+		for index in idle {
+			let entry = &self.textures[index];
+			idle_bytes += entry.desc.bytes();
+			keep[index] = idle_bytes <= limit
+				&& !(crowded && frame.saturating_sub(entry.last_used_frame) > 60);
+		}
+
+		let mut kept = Vec::with_capacity(self.textures.len());
+		let mut moved = vec![usize::MAX; self.textures.len()];
+
+		for (index, entry) in self.textures.drain(..).enumerate() {
+			if keep[index] {
+				moved[index] = kept.len();
+				kept.push(entry);
 			}
 		}
 
-		slot_to_pool
+		self.textures = kept;
+
+		for index in slot_to_pool {
+			*index = moved[*index];
+		}
 	}
 
 	/// Returns the [`wgpu::Texture`] backing a realized pool index.
@@ -596,11 +664,117 @@ pub struct GpuTimestampProfiler {
 	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 	timestamp_period_ns: f32,
 	recorded: Vec<(String, PassKind, u32)>,
+	/// Earlier frames whose timestamps come back without a wait.
+	deferred: Vec<DeferredFrame>,
+	/// Where the frame being recorded writes its own.
+	target: Target,
+}
+
+/// How long the GPU took over one frame, and which one it was.
+///
+/// Measurements come back later than their frames and not for every one, so a
+/// value read on each frame repeats. Count it only when [`Self::frame`] is new.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuFrameTime {
+	/// The number of the frame that was measured. The first frame is 1.
+	pub frame: u64,
+	/// From its first pass starting to its last one ending.
+	pub duration: Duration,
+}
+
+/// What the GPU measured for one frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct GpuFrameTiming {
+	pub passes: Vec<PassTiming>,
+	/// From the first pass starting to the last one ending. Tile-based GPUs
+	/// overlap passes, so this is less than their sum.
+	pub duration: Duration,
+}
+
+/// One frame's timestamps on their way to the CPU.
+struct DeferredFrame {
+	query_set: wgpu::QuerySet,
+	resolve_buffer: wgpu::Buffer,
+	readback_buffer: wgpu::Buffer,
+	recorded: Vec<(String, PassKind, u32)>,
+	frame: u64,
+	state: Arc<AtomicU8>,
+}
+
+/// No frame is using the slot.
+const SLOT_FREE: u8 = 0;
+/// The GPU has yet to finish the slot's frame.
+const SLOT_RUNNING: u8 = 1;
+/// The frame is finished and its timestamps are final.
+const SLOT_FINISHED: u8 = 2;
+/// Commands that copy the timestamps out are recorded and not yet submitted.
+const SLOT_COPYING: u8 = 3;
+/// The GPU has yet to hand the copy over.
+const SLOT_MAPPING: u8 = 4;
+/// The copy is mapped and ready to read.
+const SLOT_READY: u8 = 5;
+/// The device could not map the copy, and will not map another.
+const SLOT_FAILED: u8 = 6;
+
+/// Where the frame being recorded writes its timestamps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+	/// The query set [`GpuTimestampProfiler::readback_sync`] waits for.
+	Blocking,
+	/// A slot of [`GpuTimestampProfiler::deferred`].
+	Deferred(usize),
+	/// Nowhere: every slot is in use.
+	Nothing,
+}
+
+impl DeferredFrame {
+	fn new(device: &wgpu::Device, max_passes: u32) -> Self {
+		let (query_set, resolve_buffer, readback_buffer) = timestamp_storage(device, max_passes);
+		Self {
+			query_set,
+			resolve_buffer,
+			readback_buffer,
+			recorded: Vec::new(),
+			frame: 0,
+			state: Arc::new(AtomicU8::new(SLOT_FREE)),
+		}
+	}
+}
+
+/// A query set for `max_passes` passes, and the two buffers its timestamps go
+/// through to reach the CPU.
+fn timestamp_storage(
+	device: &wgpu::Device,
+	max_passes: u32,
+) -> (wgpu::QuerySet, wgpu::Buffer, wgpu::Buffer) {
+	let query_count = max_passes * 2;
+	let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
+		label: Some("leptoskit_3d rdg timestamps"),
+		ty: wgpu::QueryType::Timestamp,
+		count: query_count,
+	});
+	let byte_len = u64::from(query_count) * 8;
+	let resolve_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+		label: Some("leptoskit_3d rdg timestamp resolve"),
+		size: byte_len,
+		usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+		mapped_at_creation: false,
+	});
+	let readback_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+		label: Some("leptoskit_3d rdg timestamp readback"),
+		size: byte_len,
+		usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+		mapped_at_creation: false,
+	});
+	(query_set, resolve_buffer, readback_buffer)
 }
 
 impl GpuTimestampProfiler {
 	/// Maximum passes profiled per frame.
 	pub const MAX_PASSES: u32 = 32;
+	/// Frames whose timestamps can be on their way back at once. A frame past
+	/// them goes unmeasured rather than waiting.
+	const MAX_DEFERRED: usize = 4;
 
 	/// Creates a profiler if `device` supports `TIMESTAMP_QUERY`, or returns `None`.
 	#[must_use]
@@ -610,25 +784,7 @@ impl GpuTimestampProfiler {
 		}
 
 		let max_passes = Self::MAX_PASSES;
-		let query_count = max_passes * 2;
-		let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
-			label: Some("leptoskit_3d rdg timestamps"),
-			ty: wgpu::QueryType::Timestamp,
-			count: query_count,
-		});
-		let byte_len = u64::from(query_count) * 8;
-		let resolve_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-			label: Some("leptoskit_3d rdg timestamp resolve"),
-			size: byte_len,
-			usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-			mapped_at_creation: false,
-		});
-		let readback_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-			label: Some("leptoskit_3d rdg timestamp readback"),
-			size: byte_len,
-			usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
+		let (query_set, resolve_buffer, readback_buffer) = timestamp_storage(device, max_passes);
 
 		Some(Self {
 			query_set,
@@ -637,12 +793,29 @@ impl GpuTimestampProfiler {
 			max_passes,
 			timestamp_period_ns: queue.get_timestamp_period(),
 			recorded: Vec::with_capacity(max_passes as usize),
+			deferred: Vec::new(),
+			target: Target::Blocking,
 		})
 	}
 
 	/// Resets recorded pass slots for a new frame.
 	pub fn begin_frame(&mut self) {
 		self.recorded.clear();
+		self.target = Target::Blocking;
+	}
+
+	/// The query set the frame being recorded writes to, and the slot in it for
+	/// a pass called `name`.
+	fn record(&mut self, name: String, kind: PassKind) -> Option<(&wgpu::QuerySet, u32)> {
+		let slot = self.recorded.len() as u32;
+		let query_set = match self.target {
+			_ if slot >= self.max_passes => return None,
+			Target::Blocking => &self.query_set,
+			Target::Deferred(index) => &self.deferred[index].query_set,
+			Target::Nothing => return None,
+		};
+		self.recorded.push((name, kind, slot));
+		Some((query_set, slot))
 	}
 
 	/// Allocates a `(begin, end)` timestamp query pair for a render pass.
@@ -650,15 +823,9 @@ impl GpuTimestampProfiler {
 		&mut self,
 		name: impl Into<String>,
 	) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-		let slot = self.recorded.len() as u32;
-
-		if slot >= self.max_passes {
-			return None;
-		}
-
-		self.recorded.push((name.into(), PassKind::Render, slot));
+		let (query_set, slot) = self.record(name.into(), PassKind::Render)?;
 		Some(wgpu::RenderPassTimestampWrites {
-			query_set: &self.query_set,
+			query_set,
 			beginning_of_pass_write_index: Some(slot * 2),
 			end_of_pass_write_index: Some(slot * 2 + 1),
 		})
@@ -669,21 +836,17 @@ impl GpuTimestampProfiler {
 		&mut self,
 		name: impl Into<String>,
 	) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
-		let slot = self.recorded.len() as u32;
-
-		if slot >= self.max_passes {
-			return None;
-		}
-
-		self.recorded.push((name.into(), PassKind::Compute, slot));
+		let (query_set, slot) = self.record(name.into(), PassKind::Compute)?;
 		Some(wgpu::ComputePassTimestampWrites {
-			query_set: &self.query_set,
+			query_set,
 			beginning_of_pass_write_index: Some(slot * 2),
 			end_of_pass_write_index: Some(slot * 2 + 1),
 		})
 	}
 
-	/// Resolves all recorded timestamps into the readback buffer.
+	/// Resolves all recorded timestamps into the readback buffer. Submit it
+	/// once the GPU has finished the frame: recorded beside the frame, it can
+	/// run before the last pass ends and miss its timestamp.
 	pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
 		if self.recorded.is_empty() {
 			return;
@@ -698,6 +861,111 @@ impl GpuTimestampProfiler {
 			0,
 			u64::from(count) * 8,
 		);
+	}
+
+	/// Starts a frame whose timestamps come back later, through
+	/// [`Self::collect`]. A frame that finds every slot still in use is not
+	/// measured.
+	pub(crate) fn begin_deferred(&mut self, device: &wgpu::Device, frame: u64) {
+		self.begin_frame();
+		let free = self
+			.deferred
+			.iter()
+			.position(|slot| slot.state.load(Ordering::Acquire) == SLOT_FREE);
+		self.target = match free {
+			Some(index) => Target::Deferred(index),
+			None if self.deferred.len() < Self::MAX_DEFERRED => {
+				self.deferred
+					.push(DeferredFrame::new(device, self.max_passes));
+				Target::Deferred(self.deferred.len() - 1)
+			}
+			None => Target::Nothing,
+		};
+
+		if let Target::Deferred(index) = self.target {
+			self.deferred[index].frame = frame;
+		}
+	}
+
+	/// Copies out the timestamps of earlier frames the GPU has finished.
+	///
+	/// This frame's own are not among them. A copy may run beside the pass
+	/// before it, since nothing tells the GPU that it reads what the pass
+	/// writes, and Metal then misses the end of the frame's last pass.
+	pub(crate) fn resolve_finished(&mut self, encoder: &mut wgpu::CommandEncoder) {
+		for slot in &self.deferred {
+			if slot.state.load(Ordering::Acquire) == SLOT_FINISHED {
+				let count = slot.recorded.len() as u32 * 2;
+				encoder.resolve_query_set(&slot.query_set, 0..count, &slot.resolve_buffer, 0);
+				encoder.copy_buffer_to_buffer(
+					&slot.resolve_buffer,
+					0,
+					&slot.readback_buffer,
+					0,
+					u64::from(count) * 8,
+				);
+				slot.state.store(SLOT_COPYING, Ordering::Release);
+			}
+		}
+	}
+
+	/// Follows what the commands just submitted started: this frame's passes,
+	/// and the copies [`Self::resolve_finished`] recorded.
+	pub(crate) fn submitted(&mut self, queue: &wgpu::Queue) {
+		for slot in &self.deferred {
+			if slot.state.load(Ordering::Acquire) == SLOT_COPYING {
+				slot.state.store(SLOT_MAPPING, Ordering::Release);
+				let state = Arc::clone(&slot.state);
+				let bytes = (slot.recorded.len() * 16) as u64;
+				slot.readback_buffer
+					.map_async(wgpu::MapMode::Read, 0..bytes, move |result| {
+						let next = if result.is_ok() {
+							SLOT_READY
+						} else {
+							SLOT_FAILED
+						};
+						state.store(next, Ordering::Release);
+					});
+			}
+		}
+
+		if let Target::Deferred(index) = self.target
+			&& !self.recorded.is_empty()
+		{
+			let slot = &mut self.deferred[index];
+			slot.recorded.clone_from(&self.recorded);
+			slot.state.store(SLOT_RUNNING, Ordering::Release);
+			let state = Arc::clone(&slot.state);
+			queue.on_submitted_work_done(move || state.store(SLOT_FINISHED, Ordering::Release));
+		}
+
+		self.target = Target::Blocking;
+	}
+
+	/// Takes the newest measurement that has arrived, never waiting for one, and
+	/// the number [`Self::begin_deferred`] was given for its frame.
+	pub(crate) fn collect(&mut self) -> Option<(u64, GpuFrameTiming)> {
+		let period = self.timestamp_period_ns;
+		let mut newest: Option<(u64, GpuFrameTiming)> = None;
+
+		for slot in &self.deferred {
+			if slot.state.load(Ordering::Acquire) != SLOT_READY {
+				continue;
+			}
+
+			let bytes = (slot.recorded.len() * 16) as u64;
+
+			if let Ok(mapped) = slot.readback_buffer.get_mapped_range(0..bytes)
+				&& newest.as_ref().is_none_or(|(frame, _)| *frame < slot.frame)
+			{
+				newest = Some((slot.frame, frame_timing(&mapped, &slot.recorded, period)));
+			}
+
+			slot.readback_buffer.unmap();
+			slot.state.store(SLOT_FREE, Ordering::Release);
+		}
+
+		newest
 	}
 
 	/// Synchronously reads back GPU pass timings after queue submission (native only).
@@ -724,30 +992,83 @@ impl GpuTimestampProfiler {
 
 			return Vec::new();
 		};
-		let period_ms = f64::from(self.timestamp_period_ns) * 1.0e-6;
-		let mut timings = Vec::with_capacity(self.recorded.len());
-
-		for (name, kind, slot) in &self.recorded {
-			let base = (*slot as usize) * 16;
-			let start = u64::from_le_bytes(mapped[base..base + 8].try_into().unwrap_or([0; 8]));
-			let end = u64::from_le_bytes(mapped[base + 8..base + 16].try_into().unwrap_or([0; 8]));
-			let ticks = end.saturating_sub(start);
-			timings.push(PassTiming {
-				name: name.clone(),
-				kind: *kind,
-				duration_ms: ticks as f64 * period_ms,
-			});
-		}
+		let timing = frame_timing(&mapped, &self.recorded, self.timestamp_period_ns);
 
 		drop(mapped);
 		self.readback_buffer.unmap();
-		timings
+		timing.passes
+	}
+}
+
+/// Reads the `(begin, end)` tick pairs the passes in `recorded` wrote.
+fn frame_timing(
+	ticks: &[u8],
+	recorded: &[(String, PassKind, u32)],
+	period_ns: f32,
+) -> GpuFrameTiming {
+	let tick = |at: usize| {
+		ticks
+			.get(at..at + 8)
+			.and_then(|bytes| bytes.try_into().ok())
+			.map_or(0, u64::from_le_bytes)
+	};
+	let period_ns = f64::from(period_ns);
+	let mut span: Option<(u64, u64)> = None;
+	let passes = recorded
+		.iter()
+		.map(|(name, kind, slot)| {
+			let base = (*slot as usize) * 16;
+			let (start, end) = (tick(base), tick(base + 8));
+
+			// A pass the driver did not time reports zero for either end.
+			if start > 0 && end >= start {
+				let (first, last) = span.unwrap_or((start, end));
+				span = Some((first.min(start), last.max(end)));
+			}
+
+			PassTiming {
+				name: name.clone(),
+				kind: *kind,
+				duration_ms: end.saturating_sub(start) as f64 * period_ns * 1.0e-6,
+			}
+		})
+		.collect();
+	let elapsed = span.map_or(0, |(first, last)| last - first);
+
+	GpuFrameTiming {
+		passes,
+		duration: Duration::from_secs_f64(elapsed as f64 * period_ns * 1.0e-9),
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_frame_lasts_from_its_first_pass_to_its_last_not_their_sum() {
+		let recorded = [
+			("cull".to_owned(), PassKind::Compute, 0),
+			("scene".to_owned(), PassKind::Render, 1),
+			("untimed".to_owned(), PassKind::Render, 2),
+		];
+		let ticks: Vec<u8> = [1_000_u64, 3_000, 2_000, 6_000, 0, 0]
+			.iter()
+			.flat_map(|tick| tick.to_le_bytes())
+			.collect();
+		let timing = frame_timing(&ticks, &recorded, 1_000.0);
+
+		assert_eq!(timing.duration, Duration::from_millis(5));
+		assert_eq!(timing.passes.len(), 3);
+		assert!((timing.passes[0].duration_ms - 2.0).abs() < 1.0e-9);
+		assert!((timing.passes[1].duration_ms - 4.0).abs() < 1.0e-9);
+		assert!(timing.passes[2].duration_ms.abs() < 1.0e-9);
+		assert_eq!(
+			frame_timing(&[], &recorded, 1.0).duration,
+			Duration::ZERO,
+			"a buffer that came back short measures nothing"
+		);
+	}
 
 	#[test]
 	fn culls_dead_passes_and_aliases_non_overlapping_transients() {
@@ -777,6 +1098,86 @@ mod tests {
 		assert_eq!(compiled.physical_texture_count(), 2);
 		assert_eq!(compiled.resource_slots[&a], compiled.resource_slots[&c]);
 		assert_ne!(compiled.resource_slots[&a], compiled.resource_slots[&b]);
+	}
+
+	/// A frame that draws one HDR picture of `width` by `height`.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn picture(width: u32, height: u32) -> CompiledGraph {
+		let mut graph = RenderGraph::new();
+		let desc =
+			TransientTextureDesc::render_target(width, height, wgpu::TextureFormat::Rgba16Float);
+		let hdr = graph.declare_texture("hdr", desc);
+		graph.add_pass("scene", PassKind::Render, &[], &[hdr], true);
+		graph.compile().unwrap()
+	}
+
+	/// Tests that need a GPU pass without one, as the renderer's do.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn device() -> Option<crate::Gpu> {
+		match crate::Gpu::headless() {
+			Ok(gpu) => Some(gpu),
+			Err(error) if error.is_unavailable() => None,
+			Err(error) => panic!("{error}"),
+		}
+	}
+
+	/// How many bytes a pool's textures hold, at eight to an HDR pixel.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn held(pool: &TransientTexturePool) -> u64 {
+		let pixels =
+			|texture: &wgpu::Texture| u64::from(texture.width()) * u64::from(texture.height());
+		pool.textures
+			.iter()
+			.map(|entry| pixels(&entry.texture) * 8)
+			.sum()
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn pictures_that_change_size_every_frame_do_not_pile_up() {
+		let Some(gpu) = device() else { return };
+		let mut pool = TransientTexturePool::new();
+		let mut most = 0;
+
+		for step in 0..61 {
+			let slots = pool.realize(gpu.device(), &picture(2560 - step * 16, 1440 - step * 9));
+			assert_eq!(pool.texture(slots[0]).width(), 2560 - step * 16);
+			most = most.max(held(&pool));
+		}
+
+		let one = 2560 * 1440 * 8;
+		assert!(most < one * 4, "{} MiB for one picture", most >> 20);
+	}
+
+	/// A renderer that draws a few views of its own size each frame, and one
+	/// that goes back and forth between a big picture and a small one.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn sizes_that_come_round_again_keep_their_textures() {
+		let Some(gpu) = device() else { return };
+
+		for sizes in [
+			&[(2560, 1440), (256, 144)][..],
+			&[(1280, 720), (1280, 719), (1280, 718), (1280, 717)],
+			&[(3840, 2160), (3838, 2160), (3836, 2160)],
+			&[(6016, 3384), (256, 144)],
+		] {
+			let mut pool = TransientTexturePool::new();
+			let mut frame = || {
+				sizes
+					.iter()
+					.map(|(width, height)| {
+						let slots = pool.realize(gpu.device(), &picture(*width, *height));
+						pool.texture(slots[0]).clone()
+					})
+					.collect::<Vec<_>>()
+			};
+			let first = frame();
+
+			for _ in 0..100 {
+				assert!(frame() == first, "{sizes:?} were made again");
+			}
+		}
 	}
 
 	#[test]

@@ -1184,6 +1184,9 @@ fn closest_points_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec
 
 /// Casts a ray `(origin, direction)` up to `max_distance` against all colliders
 /// matching `layer_mask`, returning the closest hit.
+///
+/// It meets the simulation, not the picture: colliders are where their
+/// transforms put them, however far between two fixed steps the frame is drawn.
 #[must_use]
 pub fn physics_raycast(
 	world: &World,
@@ -1219,6 +1222,9 @@ pub fn physics_raycast(
 
 /// Sweeps a sphere of `radius` along `(origin, direction)` up to `max_distance`
 /// against all colliders matching `layer_mask`, returning the closest hit.
+///
+/// It meets the simulation, not the picture: colliders are where their
+/// transforms put them, however far between two fixed steps the frame is drawn.
 #[must_use]
 pub fn physics_sphere_cast(
 	world: &World,

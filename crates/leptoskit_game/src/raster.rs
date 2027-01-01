@@ -4,7 +4,7 @@ use crate::font;
 use crate::project::Quad;
 
 /// A screen-space rectangle in pixels, origin at the top left.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ScreenRect {
 	pub x: f32,
 	pub y: f32,
@@ -14,7 +14,7 @@ pub(crate) struct ScreenRect {
 }
 
 /// A run of HUD text.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GlyphRun {
 	pub x: f32,
 	pub y: f32,

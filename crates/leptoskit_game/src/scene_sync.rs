@@ -1,0 +1,1056 @@
+//! Keeps a [`leptoskit_3d::World`] in step with the game [`World`].
+//!
+//! [`SceneSync`] owns one scene node per drawn entity for as long as the entity
+//! is drawn. Each frame it works out what every entity should look like,
+//! compares that with what it last sent, and sends only the differences, so a
+//! still scene costs no ops and a playing animation is never restarted.
+//!
+//! Nodes sit at the root of the scene in world space, whatever the entity's
+//! [`Parent`](crate::Parent): reparenting is then only a new transform, and a
+//! child outlives a parent that despawns.
+//!
+//! It touches no GPU, so it runs the same for every host and in tests.
+
+use std::sync::Arc;
+
+use glam::Mat4;
+use glam::Vec3;
+use leptoskit_3d::Asset;
+use leptoskit_3d::AssetId;
+use leptoskit_3d::Event;
+use leptoskit_3d::Light;
+use leptoskit_3d::MAX_PUNCTUAL_LIGHTS;
+use leptoskit_3d::MaterialOverride;
+use leptoskit_3d::NodeId;
+use leptoskit_3d::Op;
+use leptoskit_3d::Play;
+use leptoskit_3d::ProceduralMaterial;
+use leptoskit_3d::PunctualLight;
+use leptoskit_3d::SceneLimits;
+
+use crate::Error;
+use crate::ecs::Entity;
+use crate::ecs::hash::FastMap;
+use crate::hierarchy::GlobalTransform;
+use crate::hierarchy::Transform3d;
+use crate::interpolate::Placement;
+use crate::raster::DrawList;
+use crate::render3d::Animation3d;
+use crate::render3d::Camera3d;
+use crate::render3d::DirectionalLight3d;
+use crate::render3d::Mesh3d;
+use crate::render3d::PointLight3d;
+use crate::render3d::Render3dSettings;
+use crate::render3d::SpotLight3d;
+use crate::render3d::WorldUiQuad;
+use crate::render3d::WorldUiStore;
+use crate::world::Mesh;
+use crate::world::Transform;
+use crate::world::World;
+
+const UNTINTED: [f32; 4] = [1.0; 4];
+
+/// Paints a [`WorldUiQuad`]'s interface as straight RGBA, `width` by `height`.
+pub(crate) type PaintPanel<'a> = &'a mut dyn FnMut(&DrawList, u32, u32) -> Vec<u8>;
+
+/// Which component draws a node. An entity may have several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Source {
+	/// [`Mesh3d`].
+	Model,
+	/// The quick-start [`Mesh`] cube.
+	Cube,
+	/// [`WorldUiQuad`].
+	Panel,
+}
+
+/// A node in the scene, and what it was last told.
+#[derive(Debug)]
+struct Drawn {
+	node: NodeId,
+	/// Where the asset is in [`SceneSync::assets`].
+	asset: usize,
+	matrix: Mat4,
+	tint: [f32; 4],
+	visible: bool,
+	play: Option<Play>,
+	/// The sync that last saw the entity.
+	seen: u64,
+}
+
+/// An asset the scene holds, and how many nodes show it.
+#[derive(Debug)]
+struct Loaded {
+	id: AssetId,
+	/// Held so no other asset can take its address while it is the key.
+	asset: Arc<Asset>,
+	users: usize,
+}
+
+/// How an entity should look this frame.
+struct Look<'a> {
+	asset: &'a Arc<Asset>,
+	matrix: Mat4,
+	tint: [f32; 4],
+	visible: bool,
+}
+
+/// The settings, camera, and lights last sent.
+#[derive(Debug, Default)]
+struct Sent {
+	settings: Option<Render3dSettings>,
+	camera: Option<(Mat4, Camera3d)>,
+	light: Option<Light>,
+	punctual: Vec<PunctualLight>,
+}
+
+/// The retained link between a game world and a scene. One per scene.
+#[derive(Debug, Default)]
+pub(crate) struct SceneSync {
+	drawn: FastMap<(Entity, Source), Drawn>,
+	assets: FastMap<usize, Loaded>,
+	/// Unit boxes for [`Mesh`] cubes, by straight sRGB colour.
+	cubes: FastMap<[u8; 4], Arc<Asset>>,
+	sent: Sent,
+	next_node: u32,
+	next_asset: u32,
+	syncs: u64,
+	warned_lights: bool,
+}
+
+impl SceneSync {
+	/// An empty scene for a game. The default limits are for scenes a guest
+	/// builds; a game is trusted with as many nodes and assets as it spawns.
+	pub(crate) fn scene() -> leptoskit_3d::World {
+		leptoskit_3d::World::with_limits(SceneLimits {
+			nodes: usize::MAX,
+			assets: usize::MAX,
+		})
+	}
+
+	/// Brings `scene` up to date with `world`.
+	pub(crate) fn sync(
+		&mut self,
+		world: &mut World,
+		scene: &mut leptoskit_3d::World,
+		paint: PaintPanel<'_>,
+	) -> Result<(), Error> {
+		let ops = self.changes(world, scene, paint);
+		scene.apply(ops);
+
+		for event in scene.take_events() {
+			if let Event::AssetFailed { message, .. } = event {
+				return Err(Error::Scene(message));
+			}
+		}
+
+		Ok(())
+	}
+
+	/// Works out the ops that bring `scene` up to date. Assets the ops refer to
+	/// are loaded into `scene` already.
+	fn changes(
+		&mut self,
+		world: &mut World,
+		scene: &mut leptoskit_3d::World,
+		paint: PaintPanel<'_>,
+	) -> Vec<Op> {
+		self.syncs += 1;
+		let mut ops = Vec::new();
+		paint_panels(world, paint);
+
+		let world = &*world;
+		let mut placement = Placement::new(world);
+		self.sync_settings(world, &mut ops);
+		self.sync_camera(world, &mut placement, &mut ops);
+		self.sync_lights(world, &mut placement, &mut ops);
+
+		let mut seen = 0;
+		world.for_each_read::<(Entity, &Mesh3d)>(|(entity, mesh)| {
+			seen += usize::from(self.place(
+				(entity, Source::Model),
+				&Look {
+					asset: &mesh.asset,
+					matrix: placement.of(entity),
+					tint: mesh.tint,
+					visible: mesh.visible,
+				},
+				scene,
+				&mut ops,
+			));
+		});
+		world.for_each_read::<(Entity, &Transform, &Mesh)>(|(entity, local, mesh)| {
+			let asset = self.cube(mesh.color);
+			let position = placement.position(entity, local);
+			seen += usize::from(self.place(
+				(entity, Source::Cube),
+				&Look {
+					asset: &asset,
+					matrix: Mat4::from_translation(position) * Mat4::from_scale(mesh.scale.into()),
+					tint: UNTINTED,
+					visible: true,
+				},
+				scene,
+				&mut ops,
+			));
+		});
+
+		if let Some(store) = world.get::<WorldUiStore>() {
+			world.for_each_read::<(Entity, &WorldUiQuad)>(|(entity, quad)| {
+				let Some(asset) = store
+					.get(quad.panel)
+					.and_then(|panel| panel.asset(quad.unlit))
+				else {
+					return;
+				};
+				let size = Vec3::new(quad.width, quad.height, 1.0);
+				seen += usize::from(self.place(
+					(entity, Source::Panel),
+					&Look {
+						asset,
+						matrix: placement.of(entity) * Mat4::from_scale(size),
+						tint: UNTINTED,
+						visible: quad.visible,
+					},
+					scene,
+					&mut ops,
+				));
+			});
+		}
+
+		if seen < self.drawn.len() {
+			self.remove_unseen(&mut ops);
+		}
+
+		self.sync_animations(world, &mut ops);
+		self.unload_unused(&mut ops);
+		ops
+	}
+
+	/// Brings one entity's node up to date, and returns whether it has one. An
+	/// entity that starts hidden gets a node when it is first shown.
+	fn place(
+		&mut self,
+		key: (Entity, Source),
+		look: &Look<'_>,
+		scene: &mut leptoskit_3d::World,
+		ops: &mut Vec<Op>,
+	) -> bool {
+		let asset = Arc::as_ptr(look.asset) as usize;
+
+		if let Some(drawn) = self.drawn.get_mut(&key)
+			&& drawn.asset == asset
+		{
+			drawn.seen = self.syncs;
+			let node = drawn.node;
+
+			if drawn.matrix != look.matrix {
+				drawn.matrix = look.matrix;
+				ops.push(transform_op(node, look.matrix));
+			}
+
+			if drawn.tint != look.tint {
+				drawn.tint = look.tint;
+				ops.push(tint_op(node, look.tint));
+			}
+
+			if drawn.visible != look.visible {
+				drawn.visible = look.visible;
+				ops.push(Op::SetVisible {
+					node,
+					visible: look.visible,
+				});
+			}
+
+			return true;
+		}
+
+		// A node keeps the asset it was spawned with, so another model needs
+		// another node.
+		if let Some(replaced) = self.drawn.remove(&key) {
+			self.remove(&replaced, ops);
+		}
+
+		if !look.visible {
+			return false;
+		}
+
+		let id = self.load(look.asset, scene);
+		self.next_node += 1;
+		let node = NodeId(self.next_node);
+		ops.push(Op::Spawn {
+			node,
+			asset: Some(id),
+			parent: None,
+		});
+		ops.push(transform_op(node, look.matrix));
+
+		if look.tint != UNTINTED {
+			ops.push(tint_op(node, look.tint));
+		}
+
+		self.drawn.insert(
+			key,
+			Drawn {
+				node,
+				asset,
+				matrix: look.matrix,
+				tint: look.tint,
+				visible: true,
+				play: None,
+				seen: self.syncs,
+			},
+		);
+		true
+	}
+
+	/// The scene's id for `asset`, counting one more node that shows it.
+	fn load(&mut self, asset: &Arc<Asset>, scene: &mut leptoskit_3d::World) -> AssetId {
+		let loaded = self
+			.assets
+			.entry(Arc::as_ptr(asset) as usize)
+			.or_insert_with(|| {
+				self.next_asset += 1;
+				let id = AssetId(self.next_asset);
+				// The scene asks its host for assets by path. This one is
+				// already in memory, so the request is answered on the spot.
+				scene.apply([Op::LoadAsset {
+					asset: id,
+					path: format!("game/{}.glb", id.0),
+				}]);
+				scene.take_loads();
+				scene.asset_loaded(id, Ok(Arc::clone(asset)));
+				Loaded {
+					id,
+					asset: Arc::clone(asset),
+					users: 0,
+				}
+			});
+		loaded.users += 1;
+		loaded.id
+	}
+
+	fn remove(&mut self, drawn: &Drawn, ops: &mut Vec<Op>) {
+		ops.push(Op::Remove { node: drawn.node });
+
+		if let Some(loaded) = self.assets.get_mut(&drawn.asset) {
+			loaded.users -= 1;
+		}
+	}
+
+	/// Removes the nodes of entities this sync did not see: despawned, or
+	/// without the component that drew them.
+	fn remove_unseen(&mut self, ops: &mut Vec<Op>) {
+		let now = self.syncs;
+		let gone: Vec<Drawn> = self
+			.drawn
+			.extract_if(|_, drawn| drawn.seen != now)
+			.map(|(_, drawn)| drawn)
+			.collect();
+
+		for drawn in &gone {
+			self.remove(drawn, ops);
+		}
+	}
+
+	/// Lets go of the assets no node shows. A game that keeps its own handle to
+	/// one keeps the GPU's copy too, so showing it again uploads nothing.
+	fn unload_unused(&mut self, ops: &mut Vec<Op>) {
+		let before = self.assets.len();
+		self.assets.retain(|_, loaded| {
+			if loaded.users == 0 {
+				ops.push(Op::UnloadAsset { asset: loaded.id });
+			}
+
+			loaded.users > 0
+		});
+
+		if self.assets.len() < before {
+			let assets = &self.assets;
+			self.cubes
+				.retain(|_, cube| assets.contains_key(&(Arc::as_ptr(cube) as usize)));
+		}
+	}
+
+	/// Plays, changes, and stops clips to match [`Animation3d`].
+	fn sync_animations(&mut self, world: &World, ops: &mut Vec<Op>) {
+		let mut playing = 0;
+		world.for_each_read::<(Entity, &Animation3d)>(|(entity, animation)| {
+			let Some(drawn) = self.drawn.get_mut(&(entity, Source::Model)) else {
+				return;
+			};
+			playing += 1;
+
+			if drawn.play.as_ref() != Some(&animation.0) {
+				warn_missing_clip(self.assets.get(&drawn.asset), &animation.0);
+				ops.push(Op::Play {
+					node: drawn.node,
+					play: animation.0.clone(),
+				});
+				drawn.play = Some(animation.0.clone());
+			}
+		});
+		let playing_nodes = self.drawn.values().filter(|drawn| drawn.play.is_some());
+
+		if playing_nodes.count() == playing {
+			return;
+		}
+
+		for ((entity, _), drawn) in &mut self.drawn {
+			if !world.has_component::<Animation3d>(*entity)
+				&& let Some(play) = drawn.play.take()
+			{
+				ops.push(Op::Stop {
+					node: drawn.node,
+					fade: play.fade,
+				});
+			}
+		}
+	}
+
+	fn sync_settings(&mut self, world: &World, ops: &mut Vec<Op>) {
+		let settings = world.get::<Render3dSettings>().cloned().unwrap_or_default();
+
+		if self.sent.settings.as_ref() == Some(&settings) {
+			return;
+		}
+
+		ops.push(Op::SetBackdrop(settings.backdrop));
+		ops.push(Op::SetExposure(settings.exposure));
+		ops.push(Op::SetShadows(settings.shadows));
+		ops.push(Op::SetPostProcess(settings.post_process));
+		self.sent.settings = Some(settings);
+	}
+
+	/// Sends the active [`Camera3d`] with the lowest [`Entity`], or a camera
+	/// looking down at the origin when there is none.
+	fn sync_camera(&mut self, world: &World, placement: &mut Placement<'_>, ops: &mut Vec<Op>) {
+		let mut active: Option<(Entity, Camera3d)> = None;
+		world.for_each_read::<(Entity, &Camera3d)>(|(entity, camera)| {
+			if camera.active && active.is_none_or(|(lowest, _)| entity < lowest) {
+				active = Some((entity, *camera));
+			}
+		});
+		let matrix = active.and_then(|(entity, _)| placement.find(entity));
+		let camera = active.map_or_else(Camera3d::default, |(_, camera)| camera);
+		let matrix = matrix.unwrap_or_else(|| {
+			Transform3d::from_xyz(0.0, 2.5, 6.0)
+				.looking_at(Vec3::ZERO, Vec3::Y)
+				.to_matrix()
+		});
+
+		if self.sent.camera == Some((matrix, camera)) {
+			return;
+		}
+
+		self.sent.camera = Some((matrix, camera));
+		ops.push(Op::SetCamera {
+			transform: GlobalTransform(matrix).to_3d_transform(),
+			fov_y: camera.fov_y,
+			near: camera.near,
+			far: camera.far,
+		});
+	}
+
+	fn sync_lights(&mut self, world: &World, placement: &mut Placement<'_>, ops: &mut Vec<Op>) {
+		let mut sun = DirectionalLight3d::default();
+		world.for_each_read::<(Entity, &DirectionalLight3d)>(|(entity, light)| {
+			sun = *light;
+
+			if let Some(matrix) = placement.find(entity) {
+				sun.direction = GlobalTransform(matrix).forward().to_array();
+			}
+		});
+		let light = Light {
+			direction: sun.direction,
+			color: sun.color,
+			intensity: sun.intensity,
+			ambient: sun.ambient,
+			shadow: 0.0,
+			..Light::default()
+		};
+
+		if self.sent.light != Some(light) {
+			self.sent.light = Some(light);
+			ops.push(Op::SetLight(light));
+		}
+
+		let mut punctual = Vec::with_capacity(self.sent.punctual.len());
+		world.for_each_read::<(Entity, &PointLight3d)>(|(entity, light)| {
+			punctual.push(PunctualLight::point(
+				GlobalTransform(placement.of(entity))
+					.translation()
+					.to_array(),
+				light.color,
+				light.intensity,
+				light.range,
+			));
+		});
+		world.for_each_read::<(Entity, &SpotLight3d)>(|(entity, light)| {
+			let (position, forward) = placement
+				.find(entity)
+				.map(GlobalTransform)
+				.map_or((Vec3::ZERO, Vec3::NEG_Y), |global| {
+					(global.translation(), global.forward())
+				});
+			punctual.push(
+				PunctualLight::spot(
+					position.to_array(),
+					forward.to_array(),
+					light.color,
+					light.intensity,
+					light.range,
+					light.inner_cone,
+					light.outer_cone,
+				)
+				.with_shadow(light.shadows),
+			);
+		});
+
+		if punctual.len() > MAX_PUNCTUAL_LIGHTS && !self.warned_lights {
+			self.warned_lights = true;
+			log::warn!(
+				target: leptoskit_log::target::GPU,
+				"the scene has {} point and spot lights; only the first {MAX_PUNCTUAL_LIGHTS} light it",
+				punctual.len()
+			);
+		}
+
+		if self.sent.punctual != punctual {
+			ops.push(Op::SetPunctualLights(punctual.clone()));
+			self.sent.punctual = punctual;
+		}
+	}
+
+	/// A unit box in `color`, straight sRGB.
+	fn cube(&mut self, color: [u8; 4]) -> Arc<Asset> {
+		let cube = self.cubes.entry(color).or_insert_with(|| {
+			let [red, green, blue] = [color[0], color[1], color[2]].map(srgb_to_linear);
+			Arc::new(Asset::box_mesh(
+				[1.0, 1.0, 1.0],
+				ProceduralMaterial::new()
+					.base_color([red, green, blue, f32::from(color[3]) / 255.0])
+					.roughness(0.55)
+					.metallic(0.05),
+			))
+		});
+		Arc::clone(cube)
+	}
+}
+
+/// Repaints the visible panels whose interface changed.
+fn paint_panels(world: &mut World, paint: PaintPanel<'_>) {
+	let mut quads: Vec<WorldUiQuad> = Vec::new();
+	world.for_each_read::<&WorldUiQuad>(|quad| {
+		if quad.visible {
+			quads.push(*quad);
+		}
+	});
+
+	let Some(store) = world.get_mut::<WorldUiStore>() else {
+		return;
+	};
+
+	for quad in quads {
+		if let Some(panel) = store.get_mut(quad.panel) {
+			panel.repaint(quad.unlit, &mut *paint);
+		}
+	}
+}
+
+/// A clip the model does not have plays nothing, which is hard to tell from a
+/// clip that does not move.
+fn warn_missing_clip(loaded: Option<&Loaded>, play: &Play) {
+	let Some(loaded) = loaded else {
+		return;
+	};
+
+	if !loaded.asset.clip_names().any(|name| name == play.clip) {
+		log::warn!(
+			target: leptoskit_log::target::GPU,
+			"the model has no clip named {:?}; it has {:?}",
+			play.clip,
+			loaded.asset.clip_names().collect::<Vec<_>>()
+		);
+	}
+}
+
+fn srgb_to_linear(channel: u8) -> f32 {
+	let channel = f32::from(channel) / 255.0;
+
+	if channel <= 0.04045 {
+		channel / 12.92
+	} else {
+		((channel + 0.055) / 1.055).powf(2.4)
+	}
+}
+
+fn transform_op(node: NodeId, matrix: Mat4) -> Op {
+	Op::SetTransform {
+		node,
+		transform: GlobalTransform(matrix).to_3d_transform(),
+	}
+}
+
+fn tint_op(node: NodeId, tint: [f32; 4]) -> Op {
+	Op::SetMaterial {
+		node,
+		part: None,
+		material: MaterialOverride {
+			color: Some(tint),
+			..MaterialOverride::default()
+		},
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use leptoskit_native::components::Text;
+
+	use super::*;
+	use crate::hierarchy::detach_parent;
+	use crate::hierarchy::propagate_transforms;
+	use crate::hierarchy::set_parent;
+
+	/// A game world, the scene it is synced to, and the link between them.
+	struct Rig {
+		world: World,
+		scene: leptoskit_3d::World,
+		sync: SceneSync,
+		painted: usize,
+	}
+
+	impl Rig {
+		/// A rig that has already sent its settings, camera, and light.
+		fn new() -> Self {
+			let mut rig = Self {
+				world: World::new(),
+				scene: SceneSync::scene(),
+				sync: SceneSync::default(),
+				painted: 0,
+			};
+			assert!(!rig.frame().is_empty());
+			rig
+		}
+
+		/// Runs one frame and returns the ops it sent.
+		fn frame(&mut self) -> Vec<Op> {
+			propagate_transforms(&mut self.world);
+			let painted = &mut self.painted;
+			let ops =
+				self.sync
+					.changes(&mut self.world, &mut self.scene, &mut |_, width, height| {
+						*painted += 1;
+						vec![255; (width * height * 4) as usize]
+					});
+			self.scene.apply(ops.clone());
+			self.scene.take_events();
+			self.scene.advance(1.0 / 60.0);
+			ops
+		}
+
+		fn node(&self, entity: Entity) -> NodeId {
+			self.sync.drawn[&(entity, Source::Model)].node
+		}
+
+		/// The node a ray straight down at `x` meets.
+		fn under(&self, x: f32) -> Option<NodeId> {
+			self.scene
+				.raycast([x, 50.0, 0.0], [0.0, -1.0, 0.0], 100.0)
+				.first()
+				.map(|hit| hit.node)
+		}
+	}
+
+	fn ball() -> Arc<Asset> {
+		Arc::new(Asset::sphere(0.5, 8, 6, ProceduralMaterial::new()))
+	}
+
+	fn at(x: f32) -> Transform3d {
+		Transform3d::from_xyz(x, 0.0, 0.0)
+	}
+
+	fn assert_near(actual: f32, expected: f32) {
+		assert!(
+			(actual - expected).abs() < 1.0e-4,
+			"{actual} is not {expected}"
+		);
+	}
+
+	#[test]
+	fn an_entity_keeps_its_node_and_a_still_scene_sends_nothing() {
+		let mut rig = Rig::new();
+		let ball = ball();
+		let first = rig.world.spawn((at(0.0), Mesh3d::new(Arc::clone(&ball))));
+		let second = rig
+			.world
+			.spawn((at(4.0), Mesh3d::new(ball).with_tint([1.0, 0.0, 0.0, 1.0])));
+
+		let ops = rig.frame();
+		let spawned = ops
+			.iter()
+			.filter(|op| matches!(op, Op::Spawn { .. }))
+			.count();
+		assert_eq!(spawned, 2);
+		assert_eq!(rig.scene.node_count(), 2);
+		let nodes = (rig.node(first), rig.node(second));
+		assert_eq!(rig.under(0.0), Some(nodes.0));
+		assert_eq!(rig.under(4.0), Some(nodes.1));
+
+		assert_eq!(rig.frame(), []);
+		assert_eq!(rig.frame(), []);
+		assert_eq!((rig.node(first), rig.node(second)), nodes);
+	}
+
+	#[test]
+	fn only_what_changed_is_sent() {
+		let mut rig = Rig::new();
+		let ball = ball();
+		let moves = rig.world.spawn((at(0.0), Mesh3d::new(Arc::clone(&ball))));
+		let still = rig.world.spawn((at(4.0), Mesh3d::new(ball)));
+		rig.frame();
+		let node = rig.node(moves);
+
+		*rig.world.get_component_mut::<Transform3d>(moves).unwrap() = at(8.0);
+		assert_eq!(
+			rig.frame(),
+			[Op::SetTransform {
+				node,
+				transform: at(8.0).to_3d_transform(),
+			}]
+		);
+		assert_eq!(rig.under(8.0), Some(node));
+		assert_eq!(rig.under(0.0), None);
+
+		let mesh = rig.world.get_component_mut::<Mesh3d>(moves).unwrap();
+		mesh.tint = [0.0, 1.0, 0.0, 1.0];
+		assert_eq!(rig.frame(), [tint_op(node, [0.0, 1.0, 0.0, 1.0])]);
+
+		// Clearing a tint has to be said: the scene merges material changes.
+		rig.world.get_component_mut::<Mesh3d>(moves).unwrap().tint = UNTINTED;
+		assert_eq!(rig.frame(), [tint_op(node, UNTINTED)]);
+
+		// Hiding keeps the node, so showing it again changes nothing else.
+		for visible in [false, true] {
+			rig.world
+				.get_component_mut::<Mesh3d>(moves)
+				.unwrap()
+				.visible = visible;
+			assert_eq!(rig.frame(), [Op::SetVisible { node, visible }]);
+		}
+
+		assert_eq!(rig.node(moves), node);
+		assert_eq!(rig.under(4.0), Some(rig.node(still)));
+	}
+
+	#[test]
+	fn another_model_replaces_the_node() {
+		let mut rig = Rig::new();
+		let entity = rig.world.spawn((at(0.0), Mesh3d::new(ball())));
+		rig.frame();
+		let old = rig.node(entity);
+
+		rig.world.get_component_mut::<Mesh3d>(entity).unwrap().asset = ball();
+		let ops = rig.frame();
+		let new = rig.node(entity);
+
+		assert_ne!(old, new);
+		assert_eq!(ops[0], Op::Remove { node: old });
+		assert_eq!(rig.scene.node_count(), 1);
+		assert_eq!(rig.under(0.0), Some(new));
+		assert_eq!(rig.sync.assets.len(), 1, "the old model is unloaded");
+		assert!(
+			ops.iter()
+				.any(|op| matches!(op, Op::UnloadAsset { asset } if *asset == AssetId(1)))
+		);
+	}
+
+	#[test]
+	fn entities_that_stop_being_drawn_lose_their_nodes_and_models() {
+		let mut rig = Rig::new();
+		let (shared, own) = (ball(), ball());
+		let despawned = rig.world.spawn((at(0.0), Mesh3d::new(Arc::clone(&shared))));
+		let undressed = rig.world.spawn((at(2.0), Mesh3d::new(own)));
+		let kept = rig.world.spawn((at(4.0), Mesh3d::new(shared)));
+		rig.frame();
+		let nodes = [rig.node(despawned), rig.node(undressed)];
+		assert_eq!(rig.sync.assets.len(), 2);
+
+		rig.world.despawn(despawned);
+		rig.world.remove_component::<Mesh3d>(undressed);
+		let ops = rig.frame();
+
+		for node in nodes {
+			assert!(ops.contains(&Op::Remove { node }));
+		}
+		assert_eq!(rig.scene.node_count(), 1);
+		assert_eq!(rig.under(0.0), None);
+		assert_eq!(rig.under(2.0), None);
+		assert_eq!(rig.under(4.0), Some(rig.node(kept)));
+		// The shared model still has a user; the other had none left.
+		assert_eq!(rig.sync.assets.len(), 1);
+		assert_eq!(rig.frame(), []);
+
+		// An entity that takes over a despawned one's slot is a new entity.
+		let reused = rig.world.spawn((at(0.0), Mesh3d::new(ball())));
+		rig.frame();
+		assert!(!nodes.contains(&rig.node(reused)));
+	}
+
+	#[test]
+	fn reparenting_moves_the_node_it_already_has() {
+		let mut rig = Rig::new();
+		let ball = ball();
+		let left = rig.world.spawn((at(-10.0), Mesh3d::new(Arc::clone(&ball))));
+		let right = rig.world.spawn((at(10.0), Mesh3d::new(Arc::clone(&ball))));
+		let child = rig
+			.world
+			.spawn((at(2.0), Mesh3d::new(ball), Animation3d(Play::new("idle"))));
+		rig.frame();
+		let node = rig.node(child);
+		let moved = |x: f32| {
+			vec![Op::SetTransform {
+				node,
+				transform: at(x).to_3d_transform(),
+			}]
+		};
+
+		// Neither spawned again nor told to play again.
+		assert!(set_parent(&mut rig.world, child, left));
+		assert_eq!(rig.frame(), moved(-8.0));
+		assert!(set_parent(&mut rig.world, child, right));
+		assert_eq!(rig.frame(), moved(12.0));
+
+		// Moving a parent moves its children's nodes.
+		*rig.world.get_component_mut::<Transform3d>(right).unwrap() = at(20.0);
+		assert_eq!(rig.frame().len(), 2);
+		assert_eq!(rig.under(22.0), Some(node));
+
+		detach_parent(&mut rig.world, child);
+		assert_eq!(rig.frame(), moved(2.0));
+
+		// A child outlives a parent that despawns.
+		assert!(set_parent(&mut rig.world, child, left));
+		rig.frame();
+		rig.world.despawn(left);
+		rig.frame();
+		assert_eq!(rig.node(child), node);
+		assert_eq!(rig.under(2.0), Some(node));
+	}
+
+	#[test]
+	fn a_clip_is_sent_when_it_changes_and_stopped_when_it_goes() {
+		let mut rig = Rig::new();
+		let walk = Play::new("walk").fade(0.2);
+		let entity = rig
+			.world
+			.spawn((at(0.0), Mesh3d::new(ball()), Animation3d(walk.clone())));
+		let ops = rig.frame();
+		let node = rig.node(entity);
+		assert_eq!(ops.last(), Some(&Op::Play { node, play: walk }));
+		assert_eq!(rig.frame(), []);
+
+		let run = Play::new("run").fade(0.4);
+		*rig.world.get_component_mut::<Animation3d>(entity).unwrap() = Animation3d(run.clone());
+		assert_eq!(rig.frame(), [Op::Play { node, play: run }]);
+
+		rig.world.remove_component::<Animation3d>(entity);
+		assert_eq!(rig.frame(), [Op::Stop { node, fade: 0.4 }]);
+		assert_eq!(rig.frame(), []);
+	}
+
+	#[test]
+	fn an_entity_first_shown_later_is_spawned_then() {
+		let mut rig = Rig::new();
+		let mut mesh = Mesh3d::new(ball());
+		mesh.visible = false;
+		let entity = rig.world.spawn((at(0.0), mesh));
+		assert_eq!(rig.frame(), []);
+		assert_eq!(rig.scene.node_count(), 0);
+
+		rig.world
+			.get_component_mut::<Mesh3d>(entity)
+			.unwrap()
+			.visible = true;
+		rig.frame();
+		assert_eq!(rig.under(0.0), Some(rig.node(entity)));
+	}
+
+	#[test]
+	fn settings_cameras_and_lights_are_sent_only_when_they_change() {
+		let mut rig = Rig::new();
+		let camera = rig.world.spawn((at(0.0), Camera3d::default()));
+		let lamp = rig.world.spawn((at(1.0), PointLight3d::default()));
+		assert_eq!(rig.frame().len(), 2);
+		assert_eq!(rig.frame(), []);
+
+		rig.world.insert(Render3dSettings {
+			exposure: 2.0,
+			..Render3dSettings::default()
+		});
+		assert!(rig.frame().contains(&Op::SetExposure(2.0)));
+		assert_eq!(rig.frame(), []);
+
+		*rig.world.get_component_mut::<Transform3d>(camera).unwrap() = at(3.0);
+		assert!(matches!(
+			rig.frame()[..],
+			[Op::SetCamera { transform, .. }] if transform.translation == [3.0, 0.0, 0.0]
+		));
+
+		rig.world.despawn(lamp);
+		assert_eq!(rig.frame(), [Op::SetPunctualLights(Vec::new())]);
+	}
+
+	#[test]
+	fn cubes_follow_their_own_position_and_colour() {
+		let mut rig = Rig::new();
+		let _ = rig.world.cube("lantern").at(1.0, 0.0, 0.0).color("#e7b15a");
+		rig.frame();
+		assert!(rig.under(1.0).is_some());
+		assert_eq!(rig.frame(), []);
+
+		rig.world.position_mut("lantern").unwrap()[0] = 5.0;
+		assert!(matches!(rig.frame()[..], [Op::SetTransform { .. }]));
+		assert!(rig.under(5.0).is_some());
+
+		// A colour is its own model; the last one is let go.
+		let _ = rig.world.cube("lantern").color("#ffffff");
+		rig.frame();
+		assert_eq!(rig.sync.cubes.len(), 1);
+		assert_eq!(rig.sync.assets.len(), 1);
+	}
+
+	#[test]
+	fn a_panel_is_painted_when_its_interface_changes() {
+		let mut rig = Rig::new();
+		let panel = rig
+			.world
+			.get_or_insert_default::<WorldUiStore>()
+			.create_panel(32, 16, Text("0"));
+		for x in [0.0, 6.0] {
+			rig.world.spawn((
+				at(x).with_rotation(glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+				WorldUiQuad::new(panel, 2.0, 1.0),
+			));
+		}
+		rig.frame();
+		assert_eq!(rig.painted, 1, "two quads share one painting");
+		assert!(rig.under(0.9).is_some());
+		assert!(rig.under(1.1).is_none());
+		assert!(rig.under(6.9).is_some());
+		assert_eq!(rig.frame(), []);
+
+		// More updates than a guest's scene may hold models: each one replaces
+		// the last.
+		for update in 1..=100 {
+			rig.world
+				.get_mut::<WorldUiStore>()
+				.unwrap()
+				.update_panel(panel, Text(update.to_string()));
+			rig.frame();
+		}
+		assert_eq!(rig.painted, 101);
+		assert_eq!(rig.sync.assets.len(), 1);
+		assert_eq!(rig.scene.node_count(), 2);
+	}
+
+	/// A panel is pressed where the player sees it, which between two fixed
+	/// steps is not where the simulation has it.
+	#[test]
+	fn a_moving_panel_is_hit_where_it_is_drawn() {
+		use crate::ecs::GameApp;
+		use crate::ecs::Stage;
+		use crate::interpolate::Interpolation;
+		use crate::render3d::raycast_world_ui;
+
+		let mut app = GameApp::new().with_fixed_hz(10);
+		app.insert_resource(Interpolation::default());
+		let panel = app
+			.world_mut()
+			.get_or_insert_default::<WorldUiStore>()
+			.create_panel(32, 32, Text("Lift"));
+		let lift = app
+			.world_mut()
+			.spawn((at(0.0), WorldUiQuad::new(panel, 1.0, 1.0)));
+		app.add_fn(Stage::FixedUpdate, "slide", move |world| {
+			let place = world.get_component_mut::<Transform3d>(lift).unwrap();
+			place.translation.x += 2.0;
+		});
+		// What a pointer at `x` is over, from in front of the panel.
+		let over = |world: &mut World, x: f32| {
+			raycast_world_ui(world, Vec3::new(x, 0.0, 5.0), Vec3::NEG_Z, false).is_some()
+		};
+		// Input is usually read in a frame's first stage, before its steps.
+		app.insert_resource(Vec::<bool>::new());
+		app.add_fn(Stage::PreUpdate, "point", move |world| {
+			let seen = [over(world, 1.0), over(world, 2.0)];
+			world.get_mut::<Vec<bool>>().unwrap().extend(seen);
+		});
+		app.update(0.1);
+		app.update(0.05);
+
+		propagate_transforms(app.world_mut());
+		let drawn = Placement::new(app.world()).of(lift);
+		assert!((drawn.w_axis.x - 1.0).abs() < 1.0e-4, "drawn at {drawn}");
+		assert!(over(app.world_mut(), 1.0), "the panel is drawn here");
+		assert!(!over(app.world_mut(), 2.0), "the panel is not drawn here");
+
+		app.world_mut().get_mut::<Vec<bool>>().unwrap().clear();
+		app.update(0.075);
+		assert_eq!(
+			*app.world().get::<Vec<bool>>().unwrap(),
+			[true, false],
+			"a frame that has yet to step points at the picture on the screen"
+		);
+	}
+
+	/// Storage order changes when an unrelated component is added, and the
+	/// picture must not.
+	#[test]
+	fn the_lowest_active_camera_draws_wherever_it_is_stored() {
+		let mut rig = Rig::new();
+		let first = rig.world.spawn((at(1.0), Camera3d::default()));
+		let second = rig.world.spawn((at(2.0), Camera3d::default()));
+		let seen_from = |rig: &Rig| rig.sync.sent.camera.unwrap().0.w_axis.x;
+		rig.frame();
+		assert_near(seen_from(&rig), 1.0);
+
+		rig.world.insert_component(first, 7_u8);
+		rig.frame();
+		assert_near(seen_from(&rig), 1.0);
+
+		rig.world
+			.get_component_mut::<Camera3d>(first)
+			.unwrap()
+			.active = false;
+		rig.frame();
+		assert_near(seen_from(&rig), 2.0);
+
+		// The slot is used again, by a camera that came later.
+		rig.world.despawn(first);
+		let _ = rig.world.spawn((at(3.0), Camera3d::default()));
+		rig.frame();
+		assert_near(seen_from(&rig), 2.0);
+		rig.world.despawn(second);
+		rig.frame();
+		assert_near(seen_from(&rig), 3.0);
+	}
+
+	#[test]
+	fn a_game_may_draw_more_than_a_guest() {
+		let mut rig = Rig::new();
+		let shared = ball();
+		for index in 0..leptoskit_3d::MAX_NODES + 10 {
+			// More models than a guest may load, too.
+			let asset = if index <= leptoskit_3d::MAX_ASSETS {
+				ball()
+			} else {
+				Arc::clone(&shared)
+			};
+			rig.world.spawn((at(index as f32), Mesh3d::new(asset)));
+		}
+		rig.frame();
+		assert_eq!(rig.scene.node_count(), leptoskit_3d::MAX_NODES + 10);
+		assert_eq!(rig.sync.assets.len(), leptoskit_3d::MAX_ASSETS + 2);
+	}
+}

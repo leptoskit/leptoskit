@@ -1,38 +1,11 @@
 //! The fixed step, and the actions and messages a tick reads.
 
-#![allow(
-	clippy::missing_const_for_thread_local,
-	reason = "the initializer is already const; Clippy reports a false positive on Linux"
-)]
-
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
+use crate::inbox::GameSender;
+use crate::inbox::deliver;
 use crate::world::World;
-
-thread_local! {
-	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
-	static INBOX: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Queues a message for the next tick.
-///
-/// A button handler calls this. The tick that is already running does not see
-/// it; the following tick does, through [`Input::messages`].
-pub fn post(message: impl Into<String>) {
-	INBOX.with(|inbox| inbox.borrow_mut().push(message.into()));
-}
-
-/// Drops messages still queued. Tests use this so one case cannot leak into the
-/// next.
-pub fn clear_posts() {
-	INBOX.with(|inbox| inbox.borrow_mut().clear());
-}
-
-pub(crate) fn drain_posts() -> Vec<String> {
-	INBOX.with(|inbox| std::mem::take(&mut *inbox.borrow_mut()))
-}
 
 /// What a tick can read: held and newly pressed actions, and messages posted
 /// since the last tick.
@@ -41,6 +14,8 @@ pub struct Input {
 	held: BTreeSet<String>,
 	pressed: BTreeSet<String>,
 	messages: Vec<String>,
+	/// Messages no fixed step has read yet. A frame may run none.
+	unstepped: Vec<String>,
 }
 
 impl Input {
@@ -73,9 +48,29 @@ impl Input {
 		self.pressed.retain(|action| self.held.contains(action));
 	}
 
-	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-	pub(crate) fn set_messages(&mut self, messages: Vec<String>) {
+	/// Starts a frame with the messages posted since the last one. The frame's
+	/// own stages read them now; the next fixed step reads them once, in this
+	/// frame or a later one.
+	pub(crate) fn receive(&mut self, messages: Vec<String>) {
+		self.unstepped.extend_from_slice(&messages);
 		self.messages = messages;
+	}
+
+	/// Carries on from the input `previous` frame left, keeping the messages
+	/// its fixed steps never read.
+	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+	pub(crate) fn carry_on(&mut self, previous: &mut Self) {
+		self.unstepped = std::mem::take(&mut previous.unstepped);
+	}
+
+	/// Shows the fixed step about to run the messages it has yet to read.
+	pub(crate) fn before_step(&mut self) {
+		std::mem::swap(&mut self.messages, &mut self.unstepped);
+	}
+
+	/// Shows the frame its own messages again.
+	pub(crate) fn after_step(&mut self) {
+		self.messages = std::mem::take(&mut self.unstepped);
 	}
 }
 
@@ -103,6 +98,7 @@ impl<G: Game> Sim<G> {
 	/// Runs [`Game::setup`].
 	pub fn new() -> Self {
 		let mut world = World::new();
+		GameSender::open(&mut world);
 		G::setup(&mut world);
 		Self {
 			world,
@@ -151,7 +147,8 @@ impl<G: Game> Sim<G> {
 
 	/// One fixed step. Messages posted since the previous step arrive here.
 	pub fn step(&mut self) {
-		self.input.messages = drain_posts();
+		let input = &mut self.input;
+		let _speaking = deliver(&mut self.world, |_, messages| input.messages = messages);
 		G::tick(&mut self.world, &self.input);
 		self.input.pressed.clear();
 		self.input.messages.clear();
@@ -178,8 +175,26 @@ impl<G: Game> Default for Sim<G> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::clear_posts;
+	use crate::post;
 
 	struct Drift;
+
+	/// Counts the messages it has read.
+	struct Heard;
+
+	impl Game for Heard {
+		const ID: &'static str = "heard";
+
+		fn setup(world: &mut World) {
+			world.publish("messages", 0.0);
+		}
+
+		fn tick(world: &mut World, input: &Input) {
+			let before = world.number("messages").unwrap_or(0.0);
+			world.publish("messages", before + input.messages().len() as f64);
+		}
+	}
 
 	impl Game for Drift {
 		const ID: &'static str = "drift";
@@ -200,6 +215,89 @@ mod tests {
 				world.publish("jumps", jumps + 1.0);
 			}
 		}
+	}
+
+	#[test]
+	fn a_message_reaches_one_fixed_step_and_one_frame() {
+		use std::cell::RefCell;
+		use std::rc::Rc;
+
+		use crate::ecs::GameApp;
+		use crate::ecs::Stage;
+
+		type Seen = Rc<RefCell<Vec<String>>>;
+
+		fn record(seen: &Seen) -> impl FnMut(&mut World) + 'static {
+			let seen = Rc::clone(seen);
+			move |world| {
+				let input = world.get::<Input>().unwrap();
+				seen.borrow_mut().extend_from_slice(input.messages());
+			}
+		}
+
+		let stepped = Seen::default();
+		let framed = Seen::default();
+		let mut app = GameApp::new().with_fixed_hz(10);
+		app.insert_resource(Input::default());
+		app.add_fn(Stage::FixedUpdate, "step", record(&stepped));
+		app.add_fn(Stage::Update, "frame", record(&framed));
+
+		let mut frame = |dt: f32, message: &str| {
+			let messages = match message {
+				"" => Vec::new(),
+				message => vec![message.to_owned()],
+			};
+			app.world_mut()
+				.get_mut::<Input>()
+				.unwrap()
+				.receive(messages);
+			app.update(dt);
+		};
+
+		// The display outruns the simulation: this frame has no fixed step.
+		frame(0.04, "jump");
+		assert!(stepped.borrow().is_empty());
+		assert_eq!(*framed.borrow(), ["jump"]);
+
+		frame(0.04, "duck");
+		frame(0.04, "");
+		assert_eq!(*stepped.borrow(), ["jump", "duck"]);
+		assert_eq!(*framed.borrow(), ["jump", "duck"]);
+
+		// The simulation catches up: only the first step reads the message.
+		frame(0.1, "");
+		frame(0.1, "land");
+		assert_eq!(*stepped.borrow(), ["jump", "duck", "land"]);
+	}
+
+	#[test]
+	fn a_new_game_does_not_read_what_a_stopped_one_left() {
+		clear_posts();
+		let mut stopped = Sim::<Drift>::new();
+		stopped.step();
+		post("restart");
+		drop(stopped);
+
+		let mut next = Sim::<Heard>::new();
+		next.step();
+		assert_eq!(next.world().number("messages"), Some(0.0));
+	}
+
+	#[test]
+	fn a_message_reaches_the_newest_game_whichever_steps_first() {
+		clear_posts();
+		let mut older = Sim::<Heard>::new();
+		let mut newer = Sim::<Heard>::new();
+		post("jump");
+		older.step();
+		newer.step();
+		assert_eq!(older.world().number("messages"), Some(0.0));
+		assert_eq!(newer.world().number("messages"), Some(1.0));
+
+		drop(newer);
+		post("jump");
+		older.step();
+		assert_eq!(older.world().number("messages"), Some(1.0));
 	}
 
 	#[test]
