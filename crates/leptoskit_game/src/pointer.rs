@@ -108,7 +108,13 @@ impl Pointer {
 
 /// What a host tells it.
 #[cfg_attr(
-	not(any(feature = "window", all(feature = "web", target_arch = "wasm32"))),
+	not(any(
+		all(
+			feature = "window",
+			any(target_os = "linux", target_os = "macos", windows)
+		),
+		all(feature = "web", target_arch = "wasm32")
+	)),
 	allow(dead_code)
 )]
 impl Pointer {

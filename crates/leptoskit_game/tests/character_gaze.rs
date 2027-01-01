@@ -84,6 +84,12 @@ fn faces(rig: &Rig, bone: &str) -> f32 {
 	way.x.atan2(way.z).to_degrees()
 }
 
+/// The angle between two ways, in degrees. Next to 0, `Vec3::angle_between` knows
+/// nothing between 0 and 0.02.
+fn between(one: Vec3, other: Vec3) -> f32 {
+	one.cross(other).length().atan2(one.dot(other)).to_degrees()
+}
+
 /// How far each eye looks past `target`, in metres at its distance.
 fn past(rig: &Rig, target: Vec3) -> [f32; 2] {
 	EYES.map(|eye| {
@@ -286,27 +292,24 @@ fn nobody_dithers_at_the_edge_of_what_they_can_see() {
 fn eyes_that_hold_something_jump_about_on_it_and_the_head_does_not() {
 	let mut rig = standing();
 	rig.steps(1);
-	let target = beside(&rig, 1.5, 20.0, 0.0);
+	let away = 1.5;
+	let target = beside(&rig, away, 20.0, 0.0);
 	rig.character_mut().look_at(target);
 	rig.seconds(2.0);
 	let (mut jumps, mut slow) = (Vec::new(), 0);
-	// Breathing moves the eye. Measure its aim relative to the direction
-	// to the target, so holding the same spot counts as staying still.
-	let directions = |rig: &Rig| {
-		let toward = (target - rig.bone("eye_l")).normalize();
-		let eye = Quat::from_rotation_arc(toward, Vec3::Z) * (rig.turn("eye_l") * Vec3::Z);
-		[eye, rig.turn("head") * Vec3::Z]
-	};
-	let mut last = directions(&rig);
+	let ways = |rig: &Rig| ["eye_l", "head"].map(|bone| rig.turn(bone) * Vec3::Z);
+	let mut last = ways(&rig);
+	let mut from = rig.bone("eye_l");
 
 	for step in 0..1800 {
+		let spot = from + last[0] * away;
 		rig.steps(1);
-		let now = directions(&rig);
-		// The cosine of 0.002 degrees rounds to 1 in f32.
-		let [eye, head] = [0, 1].map(|part| {
-			let (from, to) = (last[part], now[part]);
-			from.cross(to).length().atan2(from.dot(to)).to_degrees()
-		});
+		let now = ways(&rig);
+		from = rig.bone("eye_l");
+		// The breath takes the eye along, so it turns all the time to stay on
+		// the spot it holds. This is how far it goes from there.
+		let eye = between(spot - from, now[0]);
+		let head = between(last[1], now[1]);
 
 		if eye > 0.15 {
 			jumps.push(step);
@@ -328,7 +331,8 @@ fn eyes_that_hold_something_jump_about_on_it_and_the_head_does_not() {
 		short > 3 && long > 3,
 		"as irregular as real ones: {jumps:?}"
 	);
-	assert!(slow < 60, "the eyes creep for {slow} steps");
+	// A small jump starts or ends in one.
+	assert!(slow < 10, "the eyes creep for {slow} steps");
 }
 
 #[test]
