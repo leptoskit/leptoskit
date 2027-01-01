@@ -1,0 +1,78 @@
+{
+	"version": 1,
+	"steps": [
+		{
+			"id": "earth",
+			"op": "revolve",
+			"profile": {
+				"curve": "rows",
+				"levels": [
+					{
+						"segments": 22,
+						"rows": [
+							{ "radiusM": 1.98, "heightM": 0, "v": 0 },
+							{ "radiusM": 1.8784, "heightM": 0.2475, "v": 0.09 },
+							{ "radiusM": 1.8485, "heightM": 0.825, "v": 0.3 },
+							{ "radiusM": 1.8045, "heightM": 1.5125, "v": 0.55 },
+							{ "radiusM": 1.6534, "heightM": 2.2, "v": 0.8 },
+							{ "radiusM": 1.56, "heightM": 2.75, "v": 1 }
+						]
+					},
+					{
+						"segments": 10,
+						"rows": [
+							{ "radiusM": 1.98, "heightM": 0, "v": 0 },
+							{ "radiusM": 1.8668, "heightM": 0.33, "v": 0.12 },
+							{ "radiusM": 1.8231, "heightM": 1.375, "v": 0.5 },
+							{ "radiusM": 1.56, "heightM": 2.75, "v": 1 }
+						]
+					}
+				]
+			},
+			"arcDeg": { "start": -90, "sweep": 180 },
+			"uv": {
+				"origin": [0.001953125, 0.001953125],
+				"size": [0.99609375, 0.26953125]
+			}
+		},
+		{
+			"id": "visibility",
+			"op": "texture",
+			"file": "prop_visibility.ktx2",
+			"encoding": "data",
+			"source": { "kind": "visibilityRamp" }
+		},
+		{
+			"id": "plaster",
+			"op": "material",
+			"name": "house",
+			"roughness": 0.93,
+			"colourFactor": [0.5089, 0.2159, 0.0844],
+			"visibility": "visibility"
+		}
+	],
+	"outputs": [
+		{
+			"file": "house_wall_right.glb",
+			"mesh": "earth",
+			"level": 0,
+			"node": "house_wall_right",
+			"material": "plaster",
+			"checks": {
+				"sizeMm": { "target": [1980, 2750, 3960], "tolerance": 5 },
+				"maxTriangles": 220
+			}
+		},
+		{
+			"file": "house_wall_right_lod1.glb",
+			"mesh": "earth",
+			"level": 1,
+			"node": "house_wall_right",
+			"material": "plaster",
+			"checks": {
+				"sizeMm": { "target": [1980, 2750, 3960], "tolerance": 5 },
+				"maxTriangles": 60
+			}
+		}
+	]
+}

@@ -1,0 +1,84 @@
+{
+	"version": 1,
+	"inputs": "inputs.lock.json",
+	"steps": [
+		{
+			"id": "pebble",
+			"op": "revolve",
+			"profile": {
+				"curve": "superellipse",
+				"wear": 0.81,
+				"shoulder": 0.91,
+				"flattening": 0.78,
+				"lobes": [
+					{ "amplitude": 0.066, "waves": 3, "heightPhase": 1, "wave": "cos" },
+					{ "amplitude": -0.039, "waves": 5, "wave": "sin" },
+					{ "amplitude": 0.023, "waves": 7, "heightPhase": 2, "wave": "cos" }
+				],
+				"taper": 0.12,
+				"tilt": 0.17,
+				"twistM": 0.0018,
+				"halfSizeM": [0.04, 0.015, 0.03],
+				"levels": [
+					{ "segments": 34, "sections": 23 },
+					{ "segments": 14, "sections": 8 }
+				]
+			},
+			"uv": { "origin": [0, 0.025], "size": [1, 0.84] }
+		},
+		{
+			"id": "colour",
+			"op": "texture",
+			"file": "beach_stone_colour.ktx2",
+			"encoding": "colour",
+			"source": { "kind": "input", "name": "pigmentColour" }
+		},
+		{
+			"id": "normal",
+			"op": "texture",
+			"file": "beach_stone_normal.ktx2",
+			"encoding": "normal",
+			"source": { "kind": "input", "name": "pigmentNormal" }
+		},
+		{
+			"id": "visibility",
+			"op": "texture",
+			"file": "prop_visibility.ktx2",
+			"encoding": "data",
+			"source": { "kind": "visibilityRamp" }
+		},
+		{
+			"id": "skin",
+			"op": "material",
+			"name": "beach_stone",
+			"roughness": 0.68,
+			"colour": "colour",
+			"normal": "normal",
+			"visibility": "visibility"
+		}
+	],
+	"outputs": [
+		{
+			"file": "beach_stone.glb",
+			"mesh": "pebble",
+			"level": 0,
+			"node": "beach_stone",
+			"material": "skin",
+			"checks": {
+				"sizeMm": { "target": [80, 30, 60], "tolerance": 6 },
+				"maxTriangles": 1550
+			}
+		},
+		{
+			"file": "beach_stone_lod1.glb",
+			"mesh": "pebble",
+			"level": 1,
+			"node": "beach_stone",
+			"material": "skin",
+			"checks": {
+				"sizeMm": { "target": [80, 30, 60], "tolerance": 6 },
+				"maxTriangles": 220
+			}
+		}
+	]
+}

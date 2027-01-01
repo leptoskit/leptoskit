@@ -1,17 +1,43 @@
+mod bench;
+mod cli;
+mod describe;
+mod evaluate;
+mod failure;
 mod glb;
 mod kernel;
 #[cfg(all(unix, target_pointer_width = "64"))]
 mod libktx;
+mod package;
 #[cfg(feature = "preview")]
 mod preview;
+mod query;
+mod recipe;
+#[cfg(test)]
+mod recipe_tests;
+mod revolve;
 mod slots;
 mod stone;
+mod store;
 mod texture;
-mod util;
 
+use anyhow::{Result, anyhow, bail, ensure};
+use describe::Example;
 use leptoskit_3d::{Asset, ProceduralMaterial};
-use std::{env, fs, path::Path, thread};
-use util::{Result, StageDir, bail, ensure, err};
+use serde_json::json;
+use std::{env, fs, path::Path, process::ExitCode, thread};
+
+// Worked recipes that `describe` prints. The recipe modules themselves name no asset.
+const EXAMPLES: [Example; 2] = [
+	Example {
+		name: "beach_stone",
+		recipe: include_str!("../recipes/beach_stone/recipe.json"),
+	},
+	Example {
+		name: "house_wall",
+		recipe: include_str!("../recipes/house_wall/recipe.json"),
+	},
+];
+const PIGMENT_FILES: [&str; 2] = ["pigment_colour.rgb8", "pigment_normal.rgb8"];
 
 const DEFAULT_SEED: u32 = 13;
 const MAX_HELPER_SLOTS: usize = 7;
@@ -43,14 +69,14 @@ fn export_parallel(dir: &Path, seed: u32, budget: usize) -> Result<texture::Prep
 		let prepared = texture::prepare_stone_maps(colour, normal);
 
 		if let Some(job) = mesh_job {
-			job.join().map_err(|_| err("mesh thread panicked"))??;
+			job.join().map_err(|_| anyhow!("mesh thread panicked"))??;
 		} else {
 			write_meshes(dir)?;
 		}
 
 		vis_job
 			.join()
-			.map_err(|_| err("visibility thread panicked"))??;
+			.map_err(|_| anyhow!("visibility thread panicked"))??;
 
 		Ok(prepared)
 	})
@@ -66,7 +92,7 @@ fn export(out: &Path, seed: u32) -> Result<()> {
 	fs::create_dir_all(parent)?;
 
 	let pool = slots::SlotPool::acquire_primary();
-	let stage = StageDir::new_in(parent)?;
+	let stage = tempfile::tempdir_in(parent)?;
 	let dir = stage.path();
 
 	let helpers = pool.acquire_helpers(MAX_HELPER_SLOTS);
@@ -92,13 +118,45 @@ fn export(out: &Path, seed: u32) -> Result<()> {
 	}
 
 	drop(reloaded);
-	stage.rename_to(out)?;
+	let staged = stage.keep();
+
+	if let Err(error) = fs::rename(&staged, out) {
+		let _ = fs::remove_dir_all(&staged);
+
+		return Err(error.into());
+	}
 
 	Ok(())
 }
 
-fn main() -> Result<()> {
+// The beach stone recipe reads its pigment as locked pixels. This writes them, so the
+// port of the game's generator stays outside the recipe modules.
+fn pigment(out: &Path, seed: u32) -> Result<()> {
+	fs::create_dir_all(out)?;
+
+	for (file, pixels) in PIGMENT_FILES.into_iter().zip(stone::maps(seed)) {
+		let bytes = pixels.as_flattened();
+		fs::write(out.join(file), bytes)?;
+		println!(
+			"{}",
+			json!({
+				"kind": "rgb8", "file": file, "sha256": evaluate::sha256(bytes),
+				"width": stone::WIDTH, "height": stone::HEIGHT
+			})
+		);
+	}
+
+	Ok(())
+}
+
+// Keep picture loading separate because export and its checks must work
+// on a CPU worker without a graphics device.
+fn main() -> Result<ExitCode> {
 	let args: Vec<_> = env::args().skip(1).collect();
+
+	if let Some(status) = cli::run(&args, &EXAMPLES) {
+		return Ok(status);
+	}
 
 	match args.as_slice() {
 		[command] if command == "cube" => {
@@ -127,8 +185,18 @@ fn main() -> Result<()> {
 			bail!("built without the `preview` feature")
 		}
 
-		_ => bail!("usage: leptoskit_model_tool cube | stone NEW_DIR [SEED] | picture DIR"),
-	}
+		[command, out] if command == "stone-inputs" => pigment(Path::new(out), DEFAULT_SEED),
+
+		[command, out, seed] if command == "stone-inputs" => pigment(Path::new(out), seed.parse()?),
+
+		_ => bail!(
+			"usage: leptoskit_model_tool cube | stone NEW_DIR [SEED] | picture DIR | stone-inputs DIR \
+			 [SEED] | describe | check RECIPE | run RECIPE --out FOLDER | query FOLDER QUESTION | bench \
+			 PARENT EDITED"
+		),
+	}?;
+
+	Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
@@ -196,7 +264,7 @@ mod tests {
 	#[test]
 	#[ignore = "requires KTX-Software 4.4.2 on PATH"]
 	fn identical_checked_files() -> Result<()> {
-		let root = StageDir::new_in(&env::temp_dir())?;
+		let root = tempfile::tempdir()?;
 		let first = root.path().join("a");
 		let second = root.path().join("b");
 		export(&first, DEFAULT_SEED)?;

@@ -1,18 +1,20 @@
 //! Indexed geometry stays welded until export. UVs and tangents belong to corners.
-use crate::util::{Result, ensure};
+use anyhow::{Result, ensure};
 use bevy_mikktspace::{Geometry, TangentSpace};
 use glam::Vec3;
 use std::sync::OnceLock;
 
 pub const UV_BOTTOM: f64 = 0.025;
 pub const UV_HEIGHT: f64 = 0.84;
+pub const RAMP_WIDTH: usize = 256;
+
 const RAYS: usize = 32;
 const BIAS_METRES: f32 = 0.00045;
 const GOLDEN_ANGLE: f64 = 2.399_963_23;
 const LEAF_TRIS: usize = 4;
 const BVH_STACK_CAP: usize = 32;
 const PARALLEL_EPS: f32 = 1e-12;
-pub const RAMP_WIDTH: usize = 256;
+const AABB_PAD: f32 = 1e-5;
 
 pub struct Mesh {
 	pub points: Vec<Vec3>,
@@ -50,7 +52,11 @@ pub fn rings(n: usize, sections: usize, sample: impl Fn(f64, f64) -> Vec3) -> Re
 		}
 	}
 
-	let faces = ring_faces(n, sections);
+	shade(points, ring_faces(n, sections))
+}
+
+/// Smooth normals and corner tangents for triangles that share welded points.
+pub fn shade(points: Vec<Vec3>, faces: Vec<[Corner; 3]>) -> Result<Mesh> {
 	let normals = smooth_normals(&points, &faces)?;
 
 	let mut mesh = Mesh {
@@ -165,25 +171,20 @@ impl Geometry for Mesh {
 	}
 }
 
+/// Compact 36-byte triangle stored in BVH leaf order for traversal cache locality.
 #[derive(Clone, Copy)]
-struct Triangle {
+struct HitTri {
 	vertex: Vec3,
 	ab: Vec3,
 	ac: Vec3,
-	centroid: Vec3,
-	min: Vec3,
-	max: Vec3,
 }
 
-impl Triangle {
+impl HitTri {
 	fn new(a: Vec3, b: Vec3, c: Vec3) -> Self {
 		Self {
 			vertex: a,
 			ab: b - a,
 			ac: c - a,
-			centroid: (a + b + c) * (1.0 / 3.0),
-			min: a.min(b).min(c),
-			max: a.max(b).max(c),
 		}
 	}
 
@@ -209,6 +210,14 @@ impl Triangle {
 	}
 }
 
+#[derive(Clone, Copy)]
+struct BuildTri {
+	index: u32,
+	centroid: Vec3,
+	min: Vec3,
+	max: Vec3,
+}
+
 struct BvhNode {
 	min: Vec3,
 	max: Vec3,
@@ -218,7 +227,7 @@ struct BvhNode {
 
 struct Bvh {
 	nodes: Vec<BvhNode>,
-	triangles: Vec<Triangle>,
+	triangles: Vec<HitTri>,
 }
 
 fn longest_axis(extent: Vec3) -> usize {
@@ -231,38 +240,63 @@ fn longest_axis(extent: Vec3) -> usize {
 	}
 }
 
+#[inline]
+fn slab_hit_near(node: &BvhNode, origin: Vec3, inv_ray: Vec3) -> Option<f32> {
+	let t1 = (node.min - origin) * inv_ray;
+	let t2 = (node.max - origin) * inv_ray;
+	let t_near = t1.min(t2).max_element().max(0.0);
+	let t_far = t1.max(t2).min_element();
+
+	(t_near <= t_far).then_some(t_near)
+}
+
 impl Bvh {
 	fn build(mesh: &Mesh) -> Self {
-		let mut triangles: Vec<Triangle> = mesh
-			.faces
-			.iter()
-			.map(|face| {
-				Triangle::new(
-					mesh.points[face[0].point],
-					mesh.points[face[1].point],
-					mesh.points[face[2].point],
-				)
-			})
-			.collect();
-		let mut nodes = Vec::with_capacity(triangles.len());
+		let face_count = mesh.faces.len();
+		let mut build_tris = Vec::with_capacity(face_count);
 
-		if !triangles.is_empty() {
+		for (idx, face) in mesh.faces.iter().enumerate() {
+			let v0 = mesh.points[face[0].point];
+			let v1 = mesh.points[face[1].point];
+			let v2 = mesh.points[face[2].point];
+			build_tris.push(BuildTri {
+				index: idx as u32,
+				centroid: (v0 + v1 + v2) * (1.0 / 3.0),
+				min: v0.min(v1).min(v2),
+				max: v0.max(v1).max(v2),
+			});
+		}
+
+		let mut nodes = Vec::with_capacity(face_count);
+
+		if !build_tris.is_empty() {
 			nodes.push(BvhNode {
 				min: Vec3::ZERO,
 				max: Vec3::ZERO,
 				first: 0,
 				count: 0,
 			});
-			let end = triangles.len();
-			Self::split(&mut nodes, &mut triangles, 0, 0, end);
+			Self::split(&mut nodes, &mut build_tris, 0, 0, face_count);
 		}
+
+		let triangles = build_tris
+			.iter()
+			.map(|item| {
+				let face = &mesh.faces[item.index as usize];
+				HitTri::new(
+					mesh.points[face[0].point],
+					mesh.points[face[1].point],
+					mesh.points[face[2].point],
+				)
+			})
+			.collect();
 
 		Self { nodes, triangles }
 	}
 
 	fn split(
 		nodes: &mut Vec<BvhNode>,
-		triangles: &mut [Triangle],
+		triangles: &mut [BuildTri],
 		node_idx: usize,
 		start: usize,
 		end: usize,
@@ -279,12 +313,13 @@ impl Bvh {
 			cmax = cmax.max(tri.centroid);
 		}
 
+		let pad = Vec3::splat(AABB_PAD);
 		let count = end - start;
 
 		if count <= LEAF_TRIS {
 			nodes[node_idx] = BvhNode {
-				min: bmin,
-				max: bmax,
+				min: bmin - pad,
+				max: bmax + pad,
 				first: start as u32,
 				count: count as u32,
 			};
@@ -312,8 +347,8 @@ impl Bvh {
 			count: 0,
 		});
 		nodes[node_idx] = BvhNode {
-			min: bmin,
-			max: bmax,
+			min: bmin - pad,
+			max: bmax + pad,
 			first: left_idx as u32,
 			count: 0,
 		};
@@ -332,42 +367,108 @@ impl Bvh {
 			.any(|tri| tri.hit(origin, ray))
 	}
 
-	// Stack-only slab traversal returning on the first triangle intersection.
 	#[inline]
-	fn any_hit(&self, origin: Vec3, ray: Vec3, inv_ray: Vec3) -> bool {
+	fn step_children(
+		&self,
+		left: usize,
+		origin: Vec3,
+		inv_ray: Vec3,
+		stack: &mut [usize; BVH_STACK_CAP],
+		depth: &mut usize,
+	) -> Option<usize> {
+		let right = left + 1;
+		let hit_left = slab_hit_near(&self.nodes[left], origin, inv_ray);
+		let hit_right = slab_hit_near(&self.nodes[right], origin, inv_ray);
+
+		match (hit_left, hit_right) {
+			(Some(t_left), Some(t_right)) => {
+				let (near, far) = if t_left <= t_right {
+					(left, right)
+				} else {
+					(right, left)
+				};
+
+				stack[*depth] = far;
+				*depth += 1;
+
+				Some(near)
+			}
+			(Some(_), None) => Some(left),
+			(None, Some(_)) => Some(right),
+			(None, None) => None,
+		}
+	}
+
+	#[inline]
+	fn visit_node(
+		&self,
+		current: usize,
+		origin: Vec3,
+		ray: Vec3,
+		inv_ray: Vec3,
+		stack: &mut [usize; BVH_STACK_CAP],
+		depth: &mut usize,
+	) -> VisitOutcome {
+		let node = &self.nodes[current];
+
+		if node.count > 0 {
+			if self.leaf_hit(node.first, node.count, origin, ray) {
+				return VisitOutcome::Hit;
+			}
+
+			return VisitOutcome::Pop;
+		}
+
+		match self.step_children(node.first as usize, origin, inv_ray, stack, depth) {
+			Some(next) => VisitOutcome::Descend(next),
+			None => VisitOutcome::Pop,
+		}
+	}
+
+	/// Near-first slab traversal returning on the first triangle intersection.
+	/// Falls back to a linear scan for axis-aligned rays with a zero component
+	/// so floating-point reciprocals never produce NaN slab bounds.
+	#[inline]
+	fn any_hit(&self, origin: Vec3, ray: Vec3) -> bool {
 		if self.nodes.is_empty() {
 			return false;
 		}
 
-		let mut stack = [0_usize; BVH_STACK_CAP];
-		let mut depth = 1_usize;
+		let inv_ray = ray.recip();
 
-		while depth > 0 {
-			depth -= 1;
-			let node = &self.nodes[stack[depth]];
-			let near = (node.min - origin) * inv_ray;
-			let far = (node.max - origin) * inv_ray;
-
-			if near.min(far).max_element().max(0.) > near.max(far).min_element() {
-				continue;
-			}
-
-			if node.count > 0 {
-				if self.leaf_hit(node.first, node.count, origin, ray) {
-					return true;
-				}
-
-				continue;
-			}
-
-			let left = node.first as usize;
-			stack[depth] = left;
-			stack[depth + 1] = left + 1;
-			depth += 2;
+		if !inv_ray.is_finite() {
+			return self.triangles.iter().any(|tri| tri.hit(origin, ray));
 		}
 
-		false
+		if slab_hit_near(&self.nodes[0], origin, inv_ray).is_none() {
+			return false;
+		}
+
+		let mut stack = [0_usize; BVH_STACK_CAP];
+		let mut depth = 0_usize;
+		let mut current = 0_usize;
+
+		loop {
+			match self.visit_node(current, origin, ray, inv_ray, &mut stack, &mut depth) {
+				VisitOutcome::Hit => return true,
+				VisitOutcome::Descend(next) => current = next,
+				VisitOutcome::Pop => {
+					if depth == 0 {
+						return false;
+					}
+
+					depth -= 1;
+					current = stack[depth];
+				}
+			}
+		}
 	}
+}
+
+enum VisitOutcome {
+	Hit,
+	Descend(usize),
+	Pop,
 }
 
 fn ray_directions() -> &'static [Vec3; RAYS] {
@@ -402,7 +503,7 @@ pub fn visibility(mesh: &Mesh) -> Vec<f32> {
 			for dir in directions {
 				let ray = dir.x * tangent + dir.y * bitangent + dir.z * normal;
 
-				if !bvh.any_hit(origin, ray, ray.recip()) {
+				if !bvh.any_hit(origin, ray) {
 					visible += 1;
 				}
 			}
@@ -415,6 +516,40 @@ pub fn visibility(mesh: &Mesh) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	fn brute_visibility(mesh: &Mesh) -> Vec<f32> {
+		let dirs = ray_directions();
+		let tris: Vec<_> = mesh
+			.faces
+			.iter()
+			.map(|face| {
+				HitTri::new(
+					mesh.points[face[0].point],
+					mesh.points[face[1].point],
+					mesh.points[face[2].point],
+				)
+			})
+			.collect();
+
+		mesh.points
+			.iter()
+			.zip(&mesh.normals)
+			.map(|(&point, &normal)| {
+				let origin = point + BIAS_METRES * normal;
+				let tangent = normal.any_orthonormal_vector();
+				let bitangent = normal.cross(tangent);
+				let visible = dirs
+					.iter()
+					.filter(|dir| {
+						let ray = dir.x * tangent + dir.y * bitangent + dir.z * normal;
+						!tris.iter().any(|tri| tri.hit(origin, ray))
+					})
+					.count();
+
+				(0.5 + 255. * visible as f32 / RAYS as f32) / RAMP_WIDTH as f32
+			})
+			.collect()
+	}
 
 	#[test]
 	fn ramp_samples_texel_centres_and_counts_occlusion() -> Result<()> {
@@ -437,41 +572,24 @@ mod tests {
 
 	#[test]
 	fn bvh_visibility_matches_brute_force() -> Result<()> {
-		let (_, segments, sections, _) = crate::LEVELS[1];
-		let mesh = rings(segments, sections, crate::stone::point)?;
-		let fast = visibility(&mesh);
-		let dirs = ray_directions();
-		let tris: Vec<_> = mesh
-			.faces
-			.iter()
-			.map(|face| {
-				Triangle::new(
-					mesh.points[face[0].point],
-					mesh.points[face[1].point],
-					mesh.points[face[2].point],
-				)
-			})
-			.collect();
-		let brute: Vec<f32> = mesh
-			.points
-			.iter()
-			.zip(&mesh.normals)
-			.map(|(&point, &normal)| {
-				let origin = point + BIAS_METRES * normal;
-				let tangent = normal.any_orthonormal_vector();
-				let bitangent = normal.cross(tangent);
-				let visible = dirs
-					.iter()
-					.filter(|dir| {
-						let ray = dir.x * tangent + dir.y * bitangent + dir.z * normal;
-						!tris.iter().any(|tri| tri.hit(origin, ray))
-					})
-					.count();
+		for (_, segments, sections, _) in crate::LEVELS {
+			let mesh = rings(segments, sections, crate::stone::point)?;
+			assert_eq!(visibility(&mesh), brute_visibility(&mesh));
+		}
 
-				(0.5 + 255. * visible as f32 / RAYS as f32) / RAMP_WIDTH as f32
-			})
-			.collect();
-		assert_eq!(fast, brute);
+		// Also verify open axis-aligned rings (house_wall fixture).
+		let wall = crate::recipe::Recipe::parse(include_str!("../recipes/house_wall/recipe.json"))?;
+
+		for step in &wall.steps {
+			let crate::recipe::Op::Revolve(shape) = &step.op else {
+				continue;
+			};
+
+			for level in 0..shape.levels() {
+				let mesh = shape.build(level)?;
+				assert_eq!(visibility(&mesh), brute_visibility(&mesh));
+			}
+		}
 
 		Ok(())
 	}

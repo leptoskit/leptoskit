@@ -31,7 +31,7 @@ mod dedup;
 
 pub use dedup::MipPixels;
 
-use crate::util::{Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use dedup::{LevelBlockMap, deduplicate_blocks};
 use std::{
 	env,
@@ -51,7 +51,9 @@ use std::{
 const KTX_SUCCESS: u32 = 0;
 const KTX_TEXTURE_CREATE_ALLOC_STORAGE: u32 = 1;
 // Exact `uastcFlags` passed by KTX-Software 4.4.2 `ktx create --encode uastc --uastc-quality 1`.
-const KTX_CLI_UASTC_QUALITY_1_FLAGS: u32 = 0xffff_fff1;
+pub const UASTC_FLAGS: u32 = 0xffff_fff1;
+pub const VERSION: &str = "4.4.2";
+pub const WRITER_TAG: &str = "ktx transcode v4.4.2 / libktx v4.4.2";
 const KTX_WRITER_KEY: &[u8] = b"KTXwriter\0";
 const KTX_WRITER_VALUE: &[u8] = b"ktx transcode v4.4.2 / libktx v4.4.2\0";
 const BC_BLOCK_BYTES: usize = 16;
@@ -411,6 +413,12 @@ fn load_uncached() -> Option<LibKtx> {
 	}
 }
 
+/// Checks whether `libktx` 4.4.2 sits beside `ktx` on `PATH` without loading it.
+pub fn is_available() -> bool {
+	static AVAILABLE: OnceLock<bool> = OnceLock::new();
+	*AVAILABLE.get_or_init(|| find_libktx_4_4_2().is_some())
+}
+
 pub fn load() -> Option<&'static LibKtx> {
 	static INSTANCE: OnceLock<Option<LibKtx>> = OnceLock::new();
 	INSTANCE.get_or_init(load_uncached).as_ref()
@@ -535,7 +543,7 @@ impl LibKtx {
 			pre_swizzle: false,
 			no_endpoint_rdo: false,
 			no_selector_rdo: false,
-			uastc_flags: KTX_CLI_UASTC_QUALITY_1_FLAGS,
+			uastc_flags: UASTC_FLAGS,
 			uastc_rdo: false,
 			uastc_rdo_quality_scalar: 0.0,
 			uastc_rdo_dict_size: 0,

@@ -1,15 +1,14 @@
 //! Match `art/texture_mips.py`. Average in linear light or signed normal
 //! space before quantising each mip. KTX-Software 4.4.2 handles the BC codecs
 //! in-process through `libktx` when available, with CLI fallback.
-use crate::{
-	kernel::RAMP_WIDTH,
-	slots::SlotPool,
-	stone,
-	util::{ContextExt, Result, StageDir, ensure, err},
-};
+use crate::{kernel::RAMP_WIDTH, slots::SlotPool, stone};
+use anyhow::{Context, Result, anyhow, ensure};
 use glam::Vec3;
 use leptoskit_3d::{Ktx2Format, Ktx2Image};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
+	fmt::Write as _,
 	fs,
 	path::{Path, PathBuf},
 	process::Command,
@@ -26,8 +25,11 @@ const SRGB_BUCKETS: usize = 4096;
 const MAX_HELPER_SLOTS: usize = 7;
 const NORMAL_WEIGHT_NUM: usize = 5;
 const NORMAL_WEIGHT_DEN: usize = 8;
+const CLI_ENCODER_PROCESSES: usize = 3;
+const KTX_CLI_VERSION: &str = "4.4.2";
+const MIP_KERNEL_TAG: &str = "srgb-linear-signed-normal-v1";
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Map {
 	Colour,
 	Normal,
@@ -35,6 +37,83 @@ pub enum Map {
 }
 
 pub const MAPS: [Map; 3] = [Map::Colour, Map::Normal, Map::Visibility];
+
+/// Identifies the active texture encoder and its settings so a content-addressed
+/// store never mixes outputs from different codecs, versions, or encoding paths.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncoderIdentity {
+	pub name: &'static str,
+	pub version: &'static str,
+	pub settings_digest: String,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+	let digest = Sha256::digest(bytes);
+	let mut hex = String::with_capacity(digest.len() * 2);
+
+	for byte in digest {
+		let _ = write!(hex, "{byte:02x}");
+	}
+
+	hex
+}
+
+fn in_process_available() -> bool {
+	#[cfg(all(unix, target_pointer_width = "64"))]
+	{
+		crate::libktx::is_available()
+	}
+	#[cfg(not(all(unix, target_pointer_width = "64")))]
+	{
+		false
+	}
+}
+
+/// Returns the active texture encoder's name, version, and settings digest.
+/// Inspects encoder availability without eagerly loading shared libraries.
+pub fn encoder_identity() -> &'static EncoderIdentity {
+	static IDENTITY: OnceLock<EncoderIdentity> = OnceLock::new();
+	IDENTITY.get_or_init(|| {
+		if in_process_available() {
+			#[cfg(all(unix, target_pointer_width = "64"))]
+			let descriptor = format!(
+				"mode=in-process-dedup;version={};uastc_flags={:#x};compression_level=1;rdo=0;\
+				 colour=BC7_SRGB;normal=BC5_RG+normal_mode;data=BC7_UNORM;writer={};mip={MIP_KERNEL_TAG}",
+				crate::libktx::VERSION,
+				crate::libktx::UASTC_FLAGS,
+				crate::libktx::WRITER_TAG,
+			);
+			#[cfg(all(unix, target_pointer_width = "64"))]
+			return EncoderIdentity {
+				name: "libktx",
+				version: crate::libktx::VERSION,
+				settings_digest: sha256_hex(descriptor.as_bytes()),
+			};
+		}
+
+		let descriptor = format!(
+			"mode=ktx-cli;version={KTX_CLI_VERSION};uastc_quality=1;rdo=0;\
+			 colour=BC7_SRGB;normal=BC5_RG+normal_mode;data=BC7_UNORM;mip={MIP_KERNEL_TAG}"
+		);
+
+		EncoderIdentity {
+			name: "ktx-cli",
+			version: KTX_CLI_VERSION,
+			settings_digest: sha256_hex(descriptor.as_bytes()),
+		}
+	})
+}
+
+/// Initializes shared in-process codec tables before concurrent texture encoding.
+pub fn ensure_encoder_initialized() -> Result<()> {
+	#[cfg(all(unix, target_pointer_width = "64"))]
+	if let Some(api) = crate::libktx::load() {
+		api.ensure_initialized()?;
+	}
+
+	Ok(())
+}
 
 fn from_srgb_exact(value: f32) -> f32 {
 	if value <= ENCODED_KNEE {
@@ -89,6 +168,32 @@ fn to_srgb_u8(linear: f32, lut: &[u16; SRGB_BUCKETS]) -> u8 {
 	(to_srgb_exact(linear) * 255.).round_ties_even() as u8
 }
 
+#[inline]
+fn decode_normal([r, g, b]: [u8; 3]) -> Vec3 {
+	Vec3::new(
+		2. * (f32::from(r) / 255.) - 1.,
+		2. * (f32::from(g) / 255.) - 1.,
+		2. * (f32::from(b) / 255.) - 1.,
+	)
+	.normalize()
+}
+
+#[inline]
+fn push_normal_rgba(bytes: &mut Vec<u8>, normal: Vec3) {
+	bytes.push(((normal.x * 0.5 + 0.5) * 255.).round_ties_even() as u8);
+	bytes.push(((normal.y * 0.5 + 0.5) * 255.).round_ties_even() as u8);
+	bytes.push(((normal.z * 0.5 + 0.5) * 255.).round_ties_even() as u8);
+	bytes.push(255);
+}
+
+#[inline]
+fn push_linear_rgba(bytes: &mut Vec<u8>, rgb: Vec3) {
+	bytes.push((rgb.x * 255.).round_ties_even() as u8);
+	bytes.push((rgb.y * 255.).round_ties_even() as u8);
+	bytes.push((rgb.z * 255.).round_ties_even() as u8);
+	bytes.push(255);
+}
+
 fn write_raw_mip_file(
 	folder: &Path,
 	lvl: usize,
@@ -115,6 +220,37 @@ fn write_raw_mip_file(
 	Ok(file)
 }
 
+fn rgba_base_from_rgb(pixels: &[[u8; 3]]) -> Vec<u8> {
+	let mut rgba = Vec::with_capacity(pixels.len() * 4);
+
+	for &[r, g, b] in pixels {
+		rgba.extend_from_slice(&[r, g, b, 255]);
+	}
+
+	rgba
+}
+
+// Fuses mip 0 decoding and mip 1 downsampling for any power-of-two size (width >= height).
+fn fuse_mip1(pixels: &[[u8; 3]], width: usize, decode: impl Fn([u8; 3]) -> Vec3) -> Vec<Vec3> {
+	let mut data = Vec::with_capacity(pixels.len().div_ceil(4));
+
+	for rows in pixels.chunks(width * 2) {
+		let first = &rows[..width];
+		let second = rows
+			.get(width..)
+			.filter(|row| !row.is_empty())
+			.unwrap_or(first);
+
+		for x in (0..width).step_by(2) {
+			let sum = (decode(first[x]) + decode(second[x]))
+				+ (decode(first[x + 1]) + decode(second[x + 1]));
+			data.push(sum * 0.25);
+		}
+	}
+
+	data
+}
+
 impl Map {
 	pub fn name(self) -> &'static str {
 		match self {
@@ -124,50 +260,27 @@ impl Map {
 		}
 	}
 
-	fn width(self) -> usize {
-		if self == Self::Visibility {
-			RAMP_WIDTH
-		} else {
-			stone::WIDTH
-		}
-	}
-
 	// Builds mip 0 directly from sRGB bytes and fuses mip 0 -> mip 1 downsampling.
-	fn build_colour_mips(pixels: &[[u8; 3]]) -> Vec<(usize, usize, Vec<u8>)> {
+	fn build_colour_mips(
+		pixels: &[[u8; 3]],
+		[mut width, mut height]: [usize; 2],
+	) -> Vec<(usize, usize, Vec<u8>)> {
 		let from_lut = from_srgb_lut();
 		let to_lut = to_srgb_u8_lut();
-		let mut width = stone::WIDTH;
-		let mut height = stone::HEIGHT;
 		let mut mips = Vec::with_capacity(width.ilog2() as usize + 1);
+		mips.push((width, height, rgba_base_from_rgb(pixels)));
 
-		let mut base_rgba = Vec::with_capacity(pixels.len() * 4);
-
-		for &[r, g, b] in pixels {
-			base_rgba.extend_from_slice(&[r, g, b, 255]);
+		if width == 1 {
+			return mips;
 		}
 
-		mips.push((width, height, base_rgba));
-
-		let decode = |[r, g, b]: [u8; 3]| {
+		let mut data = fuse_mip1(pixels, width, |[r, g, b]| {
 			Vec3::new(
 				from_lut[usize::from(r)],
 				from_lut[usize::from(g)],
 				from_lut[usize::from(b)],
 			)
-		};
-
-		let mut data = Vec::with_capacity(pixels.len() / 4);
-
-		for rows in pixels.chunks_exact(width * 2) {
-			let first = &rows[..width];
-			let second = &rows[width..];
-
-			for x in (0..width).step_by(2) {
-				let sum = (decode(first[x]) + decode(second[x]))
-					+ (decode(first[x + 1]) + decode(second[x + 1]));
-				data.push(sum * 0.25);
-			}
-		}
+		});
 
 		loop {
 			width /= 2;
@@ -193,47 +306,50 @@ impl Map {
 		mips
 	}
 
-	// Fuses mip 0 normalisation and mip 1 reduction to avoid a 1.57 MiB Vec<Vec3>.
-	fn build_normal_mips(pixels: &[[u8; 3]]) -> Vec<(usize, usize, Vec<u8>)> {
-		let mut width = stone::WIDTH;
-		let mut height = stone::HEIGHT;
+	// Fuses mip 0 normalisation and mip 1 reduction without allocating a full-size Vec<Vec3>.
+	fn build_normal_mips(
+		pixels: &[[u8; 3]],
+		[mut width, mut height]: [usize; 2],
+	) -> Vec<(usize, usize, Vec<u8>)> {
 		let mut mips = Vec::with_capacity(width.ilog2() as usize + 1);
-
-		let decode_norm = |[r, g, b]: [u8; 3]| {
-			Vec3::new(
-				2. * (f32::from(r) / 255.) - 1.,
-				2. * (f32::from(g) / 255.) - 1.,
-				2. * (f32::from(b) / 255.) - 1.,
-			)
-			.normalize()
-		};
-		let push_normal = |bytes: &mut Vec<u8>, normal: Vec3| {
-			bytes.push(((normal.x * 0.5 + 0.5) * 255.).round_ties_even() as u8);
-			bytes.push(((normal.y * 0.5 + 0.5) * 255.).round_ties_even() as u8);
-			bytes.push(((normal.z * 0.5 + 0.5) * 255.).round_ties_even() as u8);
-			bytes.push(255);
-		};
-
 		let mut base_rgba = Vec::with_capacity(pixels.len() * 4);
-		let mut data = Vec::with_capacity(pixels.len() / 4);
-		let mut row0_n = vec![Vec3::ZERO; width];
 
-		for rows in pixels.chunks_exact(width * 2) {
-			let first = &rows[..width];
-			let second = &rows[width..];
-
-			for (dst, &pixel) in row0_n.iter_mut().zip(first) {
-				let normal = decode_norm(pixel);
-				*dst = normal;
-				push_normal(&mut base_rgba, normal);
+		if width == 1 {
+			for &pixel in pixels {
+				push_normal_rgba(&mut base_rgba, decode_normal(pixel));
 			}
 
-			for x in (0..width).step_by(2) {
-				let n10 = decode_norm(second[x]);
-				let n11 = decode_norm(second[x + 1]);
-				push_normal(&mut base_rgba, n10);
-				push_normal(&mut base_rgba, n11);
-				data.push(((row0_n[x] + n10) + (row0_n[x + 1] + n11)) * 0.25);
+			mips.push((width, height, base_rgba));
+
+			return mips;
+		}
+
+		let mut data = Vec::with_capacity(pixels.len().div_ceil(4));
+		let mut row0_n = vec![Vec3::ZERO; width];
+
+		for rows in pixels.chunks(width * 2) {
+			let first = &rows[..width];
+
+			for (dst, &pixel) in row0_n.iter_mut().zip(first) {
+				let normal = decode_normal(pixel);
+				*dst = normal;
+				push_normal_rgba(&mut base_rgba, normal);
+			}
+
+			if let Some(second) = rows.get(width..).filter(|row| !row.is_empty()) {
+				for x in (0..width).step_by(2) {
+					let n10 = decode_normal(second[x]);
+					let n11 = decode_normal(second[x + 1]);
+					push_normal_rgba(&mut base_rgba, n10);
+					push_normal_rgba(&mut base_rgba, n11);
+					data.push(((row0_n[x] + n10) + (row0_n[x + 1] + n11)) * 0.25);
+				}
+			} else {
+				for x in (0..width).step_by(2) {
+					let n00 = row0_n[x];
+					let n01 = row0_n[x + 1];
+					data.push(((n00 + n00) + (n01 + n01)) * 0.25);
+				}
 			}
 		}
 
@@ -247,7 +363,48 @@ impl Map {
 			for normal in &mut data {
 				let unit = normal.normalize();
 				*normal = unit;
-				push_normal(&mut bytes, unit);
+				push_normal_rgba(&mut bytes, unit);
+			}
+
+			mips.push((width, height, bytes));
+
+			if width == 1 {
+				break;
+			}
+
+			data = halve(&data, width);
+		}
+
+		mips
+	}
+
+	// Builds linear RGBA mips for arbitrary power-of-two data textures.
+	fn build_linear_mips(
+		pixels: &[[u8; 3]],
+		[mut width, mut height]: [usize; 2],
+	) -> Vec<(usize, usize, Vec<u8>)> {
+		let mut mips = Vec::with_capacity(width.ilog2() as usize + 1);
+		mips.push((width, height, rgba_base_from_rgb(pixels)));
+
+		if width == 1 {
+			return mips;
+		}
+
+		let mut data = fuse_mip1(pixels, width, |[r, g, b]| {
+			Vec3::new(
+				f32::from(r) / 255.,
+				f32::from(g) / 255.,
+				f32::from(b) / 255.,
+			)
+		});
+
+		loop {
+			width /= 2;
+			height = (height / 2).max(1);
+			let mut bytes = Vec::with_capacity(data.len() * 4);
+
+			for &pixel in &data {
+				push_linear_rgba(&mut bytes, pixel);
 			}
 
 			mips.push((width, height, bytes));
@@ -263,10 +420,10 @@ impl Map {
 	}
 
 	// Visibility is a vertically constant linear ramp: reduce 1D rows only.
-	fn build_visibility_row_mips() -> Vec<(usize, usize, Vec<u8>)> {
-		let mut width = RAMP_WIDTH;
-		let mut height = stone::HEIGHT;
-		let mut row: Vec<f32> = (0..RAMP_WIDTH).map(|i| i as f32 / 255.).collect();
+	fn build_visibility_row_mips(
+		[mut width, mut height]: [usize; 2],
+	) -> Vec<(usize, usize, Vec<u8>)> {
+		let mut row: Vec<f32> = (0..width).map(|i| f32::from(i as u8) / 255.).collect();
 		let mut mips = Vec::with_capacity(width.ilog2() as usize + 1);
 
 		loop {
@@ -297,15 +454,20 @@ impl Map {
 		mips
 	}
 
+	fn build_mips(self, size: [usize; 2], pixels: &[[u8; 3]]) -> Vec<(usize, usize, Vec<u8>)> {
+		match self {
+			Self::Colour => Self::build_colour_mips(pixels, size),
+			Self::Normal => Self::build_normal_mips(pixels, size),
+			Self::Visibility => Self::build_linear_mips(pixels, size),
+		}
+	}
+
 	#[cfg(all(unix, target_pointer_width = "64"))]
-	fn write_libktx(
+	fn encode_libktx(
 		self,
 		api: &crate::libktx::LibKtx,
-		dir: &Path,
-		mips: &[(usize, usize, Vec<u8>)],
-		row_constant: bool,
-		threads: usize,
-	) -> Result<()> {
+		chain: &MipChain<'_>,
+	) -> Result<crate::libktx::OwnedCBytes> {
 		use crate::libktx::{
 			EncodeSpec, KTX_TTF_BC5_RG, KTX_TTF_BC7_RGBA, MipPixels, VK_FORMAT_BC5_UNORM_BLOCK,
 			VK_FORMAT_BC7_SRGB_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_R8G8B8A8_SRGB,
@@ -330,73 +492,73 @@ impl Map {
 			),
 		};
 
+		let [width, height] = chain.size;
 		let spec = EncodeSpec {
-			width: self.width() as u32,
-			height: stone::HEIGHT as u32,
-			levels: mips.len() as u32,
+			width: width as u32,
+			height: height as u32,
+			levels: chain.mips.len() as u32,
 			src_vk_format: src_vk,
 			dst_vk_format: dst_vk,
 			transcode_target: target,
 			normal_mode: self == Self::Normal,
-			threads: threads.max(1) as u32,
+			threads: chain.threads.max(1) as u32,
 		};
-		let mip_refs: Vec<MipPixels<'_>> = mips
+		let mip_refs: Vec<MipPixels<'_>> = chain
+			.mips
 			.iter()
-			.map(|&(width, height, ref bytes)| {
-				if row_constant {
+			.map(|&(mip_w, mip_h, ref bytes)| {
+				if chain.row_constant {
 					return MipPixels::RowConstant {
-						width,
-						height,
+						width: mip_w,
+						height: mip_h,
 						row_rgba: bytes,
 					};
 				}
 
 				MipPixels::Full {
-					width,
-					height,
+					width: mip_w,
+					height: mip_h,
 					rgba: bytes,
 				}
 			})
 			.collect();
 		let encoded = api.encode_mips(&spec, &mip_refs)?;
-		self.check(&Ktx2Image::parse(&encoded)?)?;
-		fs::write(dir.join(self.name()), &*encoded)?;
+		self.check(&Ktx2Image::parse(&encoded)?, chain.name, chain.size)?;
 
-		Ok(())
+		Ok(encoded)
 	}
 
 	// Fallback path using the external `ktx` CLI when `libktx` 4.4.2 cannot be loaded.
-	fn write_cli(
+	fn encode_cli_to(
 		self,
-		dir: &Path,
-		mips: &[(usize, usize, Vec<u8>)],
-		row_constant: bool,
-		threads: usize,
-	) -> Result<()> {
-		let tmp = StageDir::new_in(dir)?;
+		scratch_parent: &Path,
+		target: &Path,
+		chain: &MipChain<'_>,
+	) -> Result<Vec<u8>> {
+		let [width, height] = chain.size;
+		let tmp = tempfile::tempdir_in(scratch_parent)?;
 		let folder = tmp.path();
-		let mut files: Vec<PathBuf> = Vec::with_capacity(mips.len());
+		let mut files: Vec<PathBuf> = Vec::with_capacity(chain.mips.len());
 
-		for (lvl, &(_, height, ref bytes)) in mips.iter().enumerate() {
+		for (lvl, &(_, mip_h, ref bytes)) in chain.mips.iter().enumerate() {
 			files.push(write_raw_mip_file(
 				folder,
 				lvl,
-				height,
+				mip_h,
 				bytes,
-				row_constant,
+				chain.row_constant,
 			)?);
 		}
 
 		let basis = folder.join("basis.ktx2");
-		let target = dir.join(self.name());
 		let mut create = Command::new("ktx");
 		create.args([
 			"create",
 			"--raw",
 			"--width",
-			&self.width().to_string(),
+			&width.to_string(),
 			"--height",
-			&stone::HEIGHT.to_string(),
+			&height.to_string(),
 			"--levels",
 			&files.len().to_string(),
 			"--format",
@@ -408,7 +570,7 @@ impl Map {
 			"--encode",
 			"uastc",
 			"--threads",
-			&threads.max(1).to_string(),
+			&chain.threads.max(1).to_string(),
 			"--uastc-quality",
 			"1",
 		]);
@@ -422,28 +584,72 @@ impl Map {
 		run(Command::new("ktx")
 			.args(["transcode", "--target", codec])
 			.arg(basis)
-			.arg(&target))?;
-		run(Command::new("ktx").arg("validate").arg(&target))?;
+			.arg(target))?;
+		run(Command::new("ktx").arg("validate").arg(target))?;
 
-		self.check(&Ktx2Image::parse(&fs::read(target)?)?)
+		let bytes = fs::read(target)?;
+		self.check(&Ktx2Image::parse(&bytes)?, chain.name, chain.size)?;
+
+		Ok(bytes)
 	}
 
-	fn write_mips(
+	fn encode_mips_bytes(
 		self,
-		dir: &Path,
-		mips: &[(usize, usize, Vec<u8>)],
-		row_constant: bool,
-		threads: usize,
-	) -> Result<()> {
+		scratch_parent: &Path,
+		chain: &MipChain<'_>,
+	) -> Result<(Vec<u8>, usize)> {
 		#[cfg(all(unix, target_pointer_width = "64"))]
 		if let Some(api) = crate::libktx::load() {
-			return self.write_libktx(api, dir, mips, row_constant, threads);
+			let encoded = self.encode_libktx(api, chain)?;
+
+			return Ok((encoded.to_vec(), 0));
 		}
 
-		self.write_cli(dir, mips, row_constant, threads)
+		let tmp = tempfile::tempdir_in(scratch_parent)?;
+		let target = tmp.path().join(chain.name);
+		let bytes = self.encode_cli_to(tmp.path(), &target, chain)?;
+
+		Ok((bytes, CLI_ENCODER_PROCESSES))
 	}
 
-	fn check(self, map: &Ktx2Image) -> Result<()> {
+	fn write_mips_as(self, dir: &Path, chain: &MipChain<'_>) -> Result<usize> {
+		#[cfg(all(unix, target_pointer_width = "64"))]
+		if let Some(api) = crate::libktx::load() {
+			let encoded = self.encode_libktx(api, chain)?;
+			fs::write(dir.join(chain.name), &*encoded)?;
+
+			return Ok(0);
+		}
+
+		let target = dir.join(chain.name);
+		let _ = self.encode_cli_to(dir, &target, chain)?;
+
+		Ok(CLI_ENCODER_PROCESSES)
+	}
+
+	/// Encodes `pixels` of any power-of-two `size` (`width >= height`) into validated
+	/// KTX2 bytes, returning `(bytes, spawned_encoder_processes)`.
+	pub fn encode_bytes(
+		self,
+		name: &str,
+		size: [usize; 2],
+		pixels: &[[u8; 3]],
+		scratch_parent: &Path,
+		threads: usize,
+	) -> Result<(Vec<u8>, usize)> {
+		let mips = self.build_mips(size, pixels);
+		let chain = MipChain {
+			name,
+			size,
+			mips: &mips,
+			row_constant: false,
+			threads,
+		};
+
+		self.encode_mips_bytes(scratch_parent, &chain)
+	}
+
+	fn check(self, map: &Ktx2Image, name: &str, [width, height]: [usize; 2]) -> Result<()> {
 		let format = match self {
 			Self::Colour => Ktx2Format::Bc7RgbaUnormSrgb,
 			Self::Normal => Ktx2Format::Bc5RgUnorm,
@@ -452,11 +658,10 @@ impl Map {
 
 		ensure!(
 			map.format == format
-				&& map.width as usize == self.width()
-				&& map.height as usize == stone::HEIGHT
-				&& map.levels.len() == self.width().ilog2() as usize + 1,
-			"invalid mip chain for {}",
-			self.name()
+				&& map.width as usize == width
+				&& map.height as usize == height
+				&& map.levels.len() == width.ilog2() as usize + 1,
+			"invalid mip chain for {name}"
 		);
 
 		Ok(())
@@ -489,10 +694,47 @@ fn halve(data: &[Vec3], width: usize) -> Vec<Vec3> {
 	out
 }
 
-pub fn write_visibility(dir: &Path) -> Result<()> {
-	let mips = Map::build_visibility_row_mips();
+struct MipChain<'a> {
+	name: &'a str,
+	size: [usize; 2],
+	mips: &'a [(usize, usize, Vec<u8>)],
+	row_constant: bool,
+	threads: usize,
+}
 
-	Map::Visibility.write_mips(dir, &mips, true, 1)
+/// Encodes the built-in 1D visibility ramp into validated KTX2 bytes, returning
+/// `(bytes, spawned_encoder_processes)`.
+pub fn encode_visibility_ramp_bytes(
+	name: &str,
+	size: [usize; 2],
+	scratch_parent: &Path,
+	threads: usize,
+) -> Result<(Vec<u8>, usize)> {
+	let mips = Map::build_visibility_row_mips(size);
+	let chain = MipChain {
+		name,
+		size,
+		mips: &mips,
+		row_constant: true,
+		threads,
+	};
+
+	Map::Visibility.encode_mips_bytes(scratch_parent, &chain)
+}
+
+pub fn write_visibility(dir: &Path) -> Result<()> {
+	let size = [RAMP_WIDTH, stone::HEIGHT];
+	let mips = Map::build_visibility_row_mips(size);
+	let chain = MipChain {
+		name: Map::Visibility.name(),
+		size,
+		mips: &mips,
+		row_constant: true,
+		threads: 1,
+	};
+	let _ = Map::Visibility.write_mips_as(dir, &chain)?;
+
+	Ok(())
 }
 
 pub struct PreparedStoneMaps {
@@ -501,9 +743,10 @@ pub struct PreparedStoneMaps {
 }
 
 pub fn prepare_stone_maps(colour: Vec<[u8; 3]>, normal: Vec<[u8; 3]>) -> PreparedStoneMaps {
-	let colour_mips = Map::build_colour_mips(&colour);
+	let size = [stone::WIDTH, stone::HEIGHT];
+	let colour_mips = Map::build_colour_mips(&colour, size);
 	drop(colour);
-	let normal_mips = Map::build_normal_mips(&normal);
+	let normal_mips = Map::build_normal_mips(&normal, size);
 	drop(normal);
 
 	PreparedStoneMaps {
@@ -520,18 +763,33 @@ pub fn write_stone_maps(
 ) -> Result<()> {
 	let helpers = pool.acquire_helpers(MAX_HELPER_SLOTS);
 	let budget = helpers.total_threads();
+	let size = [stone::WIDTH, stone::HEIGHT];
 
 	if budget <= 1 {
 		drop(helpers);
-		let cmips = Map::build_colour_mips(&colour);
+		let cmips = Map::build_colour_mips(&colour, size);
 		drop(colour);
-		Map::Colour.write_mips(dir, &cmips, false, 1)?;
+		let colour_chain = MipChain {
+			name: Map::Colour.name(),
+			size,
+			mips: &cmips,
+			row_constant: false,
+			threads: 1,
+		};
+		let _ = Map::Colour.write_mips_as(dir, &colour_chain)?;
 		drop(cmips);
 
 		let normal_helpers = pool.acquire_helpers(MAX_HELPER_SLOTS);
-		let nmips = Map::build_normal_mips(&normal);
+		let nmips = Map::build_normal_mips(&normal, size);
 		drop(normal);
-		Map::Normal.write_mips(dir, &nmips, false, normal_helpers.total_threads())?;
+		let normal_chain = MipChain {
+			name: Map::Normal.name(),
+			size,
+			mips: &nmips,
+			row_constant: false,
+			threads: normal_helpers.total_threads(),
+		};
+		let _ = Map::Normal.write_mips_as(dir, &normal_chain)?;
 
 		return Ok(());
 	}
@@ -546,15 +804,31 @@ pub fn write_prepared_stone_maps(
 	prepared: PreparedStoneMaps,
 	budget: usize,
 ) -> Result<()> {
+	let size = [stone::WIDTH, stone::HEIGHT];
 	let PreparedStoneMaps {
 		colour_mips,
 		normal_mips,
 	} = prepared;
 
 	if budget <= 1 {
-		Map::Colour.write_mips(dir, &colour_mips, false, 1)?;
+		let colour_chain = MipChain {
+			name: Map::Colour.name(),
+			size,
+			mips: &colour_mips,
+			row_constant: false,
+			threads: 1,
+		};
+		let _ = Map::Colour.write_mips_as(dir, &colour_chain)?;
 		drop(colour_mips);
-		Map::Normal.write_mips(dir, &normal_mips, false, 1)?;
+
+		let normal_chain = MipChain {
+			name: Map::Normal.name(),
+			size,
+			mips: &normal_mips,
+			row_constant: false,
+			threads: 1,
+		};
+		let _ = Map::Normal.write_mips_as(dir, &normal_chain)?;
 
 		return Ok(());
 	}
@@ -564,22 +838,37 @@ pub fn write_prepared_stone_maps(
 		.clamp(1, budget - 1);
 	let colour_threads = (budget - normal_threads).max(1);
 
-	#[cfg(all(unix, target_pointer_width = "64"))]
-	if let Some(api) = crate::libktx::load() {
-		api.ensure_initialized()?;
-	}
+	ensure_encoder_initialized()?;
 
 	thread::scope(|scope| {
-		let normal_job =
-			scope.spawn(move || Map::Normal.write_mips(dir, &normal_mips, false, normal_threads));
-		let colour_res = Map::Colour.write_mips(dir, &colour_mips, false, colour_threads);
+		let normal_job = scope.spawn(move || {
+			let chain = MipChain {
+				name: Map::Normal.name(),
+				size,
+				mips: &normal_mips,
+				row_constant: false,
+				threads: normal_threads,
+			};
+
+			Map::Normal.write_mips_as(dir, &chain)
+		});
+		let colour_chain = MipChain {
+			name: Map::Colour.name(),
+			size,
+			mips: &colour_mips,
+			row_constant: false,
+			threads: colour_threads,
+		};
+		let colour_res = Map::Colour.write_mips_as(dir, &colour_chain);
 		drop(colour_mips);
+
 		let normal_res = normal_job
 			.join()
-			.map_err(|_| err("normal texture thread panicked"))?;
-		colour_res?;
+			.map_err(|_| anyhow!("normal texture thread panicked"))?;
+		let _ = colour_res?;
+		let _ = normal_res?;
 
-		normal_res
+		Ok(())
 	})
 }
 
@@ -589,6 +878,84 @@ mod tests {
 
 	const SRGB_CHECKER_BYTE: u8 = 188;
 	const LUT_TEST_STEPS: u32 = 100_000;
+	const SHA256_HEX_LEN: usize = 64;
+	const TEST_MOD: usize = 256;
+	const TEST_SIZES: [[usize; 2]; 6] = [[1, 1], [2, 1], [4, 1], [4, 2], [8, 8], [16, 4]];
+
+	fn decode_reference(map: Map, rgb: [u8; 3]) -> Vec3 {
+		Vec3::from_array(rgb.map(|byte| {
+			let unit = f32::from(byte) / 255.;
+
+			match map {
+				Map::Colour => from_srgb_exact(unit),
+				Map::Normal => 2. * unit - 1.,
+				Map::Visibility => unit,
+			}
+		}))
+	}
+
+	fn encode_reference(map: Map, rgb: Vec3) -> [u8; 4] {
+		let [red, green, blue] = rgb.to_array().map(|value| {
+			let channel = match map {
+				Map::Colour => to_srgb_exact(value),
+				Map::Normal => value * 0.5 + 0.5,
+				Map::Visibility => value,
+			};
+
+			(channel * 255.).round_ties_even() as u8
+		});
+
+		[red, green, blue, 255]
+	}
+
+	/// Scalar reference mip builder mirroring the original `Map::mips` loop.
+	fn reference_mips(
+		map: Map,
+		[mut width, mut height]: [usize; 2],
+		pixels: &[[u8; 3]],
+	) -> Vec<(usize, usize, Vec<u8>)> {
+		let mut data: Vec<Vec3> = pixels
+			.iter()
+			.map(|&rgb| decode_reference(map, rgb))
+			.collect();
+		let mut out = Vec::new();
+
+		loop {
+			if map == Map::Normal {
+				for normal in &mut data {
+					*normal = normal.normalize();
+				}
+			}
+
+			let bytes: Vec<u8> = data
+				.iter()
+				.flat_map(|&pixel| encode_reference(map, pixel))
+				.collect();
+			out.push((width, height, bytes));
+
+			if width == 1 {
+				break;
+			}
+
+			data = halve(&data, width);
+			width /= 2;
+			height = (height / 2).max(1);
+		}
+
+		out
+	}
+
+	fn synthetic_pixels(width: usize, height: usize) -> Vec<[u8; 3]> {
+		(0..width * height)
+			.map(|idx| {
+				[
+					((idx.wrapping_mul(37).wrapping_add(11)) % TEST_MOD) as u8,
+					((idx.wrapping_mul(73).wrapping_add(53)) % TEST_MOD) as u8,
+					((idx.wrapping_mul(19).wrapping_add(201)) % TEST_MOD) as u8,
+				]
+			})
+			.collect()
+	}
 
 	#[test]
 	fn checker_averages_in_linear_light() {
@@ -598,13 +965,15 @@ mod tests {
 	}
 
 	#[test]
-	fn srgb_mip0_round_trip_is_exact_for_all_bytes() {
+	fn srgb_and_linear_mip0_round_trips_are_exact() {
 		let from_lut = from_srgb_lut();
 
 		for channel in 0..=255_u8 {
 			let linear = from_lut[usize::from(channel)];
-			let back = (to_srgb_exact(linear) * 255.).round_ties_even() as u8;
-			assert_eq!(back, channel, "round-trip mismatch at {channel}");
+			let back_srgb = (to_srgb_exact(linear) * 255.).round_ties_even() as u8;
+			let back_lin = ((f32::from(channel) / 255.) * 255.).round_ties_even() as u8;
+			assert_eq!(back_srgb, channel, "srgb mismatch at {channel}");
+			assert_eq!(back_lin, channel, "linear mismatch at {channel}");
 		}
 	}
 
@@ -617,5 +986,60 @@ mod tests {
 			let expected = (to_srgb_exact(sample) * 255.).round_ties_even() as u8;
 			assert_eq!(to_srgb_u8(sample, lut), expected, "mismatch at {sample}");
 		}
+	}
+
+	#[test]
+	fn general_size_mips_match_reference() {
+		for size @ [width, height] in TEST_SIZES {
+			let pixels = synthetic_pixels(width, height);
+
+			for map in MAPS {
+				assert_eq!(
+					map.build_mips(size, &pixels),
+					reference_mips(map, size, &pixels),
+					"mismatch on size {size:?}"
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn encoder_identity_is_populated_and_stable() {
+		let first = encoder_identity();
+		let second = encoder_identity();
+		assert_eq!(first, second);
+		assert!(!first.name.is_empty());
+		assert!(!first.version.is_empty());
+		assert_eq!(first.settings_digest.len(), SHA256_HEX_LEN);
+	}
+
+	#[cfg(all(unix, target_pointer_width = "64"))]
+	#[test]
+	#[ignore = "requires KTX-Software 4.4.2 on PATH"]
+	fn libktx_matches_cli_on_general_sizes() -> Result<()> {
+		let api = crate::libktx::load().context("libktx 4.4.2 not found beside ktx")?;
+		let tmp = tempfile::tempdir()?;
+
+		for size @ [width, height] in [[4, 2], [16, 8]] {
+			let pixels = synthetic_pixels(width, height);
+
+			for map in MAPS {
+				let name = format!("test_{width}x{height}.ktx2");
+				let mips = map.build_mips(size, &pixels);
+				let chain = MipChain {
+					name: &name,
+					size,
+					mips: &mips,
+					row_constant: false,
+					threads: 1,
+				};
+				let fast = map.encode_libktx(api, &chain)?;
+				let target = tmp.path().join(format!("cli_{name}"));
+				let cli = map.encode_cli_to(tmp.path(), &target, &chain)?;
+				assert_eq!(&*fast, cli.as_slice(), "mismatch on {size:?}");
+			}
+		}
+
+		Ok(())
 	}
 }

@@ -5,19 +5,23 @@ edition.workspace = true
 license.workspace = true
 publish = false
 rust-version.workspace = true
-description = "Private CPU beach stone export and game-renderer experiment."
+description = "Private CPU model recipes, queries, beach stone export and game-renderer experiment."
 
 [features]
 default = ["preview"]
 preview = ["dep:png"]
 
 [dependencies]
+anyhow.workspace = true
 bevy_mikktspace = { version = "=1.0.0", default-features = false, features = ["std"] }
 glam = { workspace = true, features = ["f64"] }
 leptoskit_3d = { workspace = true, features = ["renderer"] }
 libm = "=0.2.16"
 png = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -530,6 +530,10 @@ fn build_normal_map(lut: &SphereLut, height: &[f64]) -> Vec<[u8; 3]> {
 	normal
 }
 
+pub fn maps(seed: u32) -> [Vec<[u8; 3]>; 2] {
+	maps_with_threads(seed, 1)
+}
+
 pub fn maps_with_threads(seed: u32, threads: usize) -> [Vec<[u8; 3]>; 2] {
 	let lut = sphere_lut();
 	let seeds = SeedTerms::new(seed);

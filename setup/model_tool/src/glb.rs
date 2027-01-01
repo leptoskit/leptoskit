@@ -1,8 +1,8 @@
 use crate::{
 	kernel::{self, Mesh},
 	texture::MAPS,
-	util::{ContextExt, Result, ensure},
 };
+use anyhow::{Context, Result, ensure};
 use glam::Vec3;
 use leptoskit_3d::Asset;
 use serde_json::{Value, json};
@@ -21,11 +21,11 @@ const ROUGHNESS: f64 = 0.68;
 const TOLERANCE_MM: f32 = 6.;
 const HEADER_BYTES: usize = 28;
 const TENTHS_PER_METRE: f32 = 10_000.;
-const NORMAL_OFFSET: usize = 12;
-const TANGENT_OFFSET: usize = 24;
-const UV0_OFFSET: usize = 40;
-const UV1_OFFSET: usize = 48;
-const STRIDE: usize = 56;
+pub const NORMAL_OFFSET: usize = 12;
+pub const TANGENT_OFFSET: usize = 24;
+pub const UV0_OFFSET: usize = 40;
+pub const UV1_OFFSET: usize = 48;
+pub const STRIDE: usize = 56;
 const SEAM_CAPACITY_PAD: usize = 128;
 const JSON_CAPACITY: usize = 1400;
 
@@ -115,7 +115,7 @@ fn push_vertex(
 	uv: [f32; 2],
 	tangent: [f32; 4],
 ) -> u16 {
-	let index = u16::try_from(data.len() / STRIDE).expect("fixed stone fits u16");
+	let index = u16::try_from(data.len() / STRIDE).expect("mesh vertices fit u16");
 	let pos = mesh.points[point_idx].to_array();
 	let nrm = mesh.normals[point_idx].to_array();
 	let attrs: [f32; 14] = [
@@ -144,7 +144,7 @@ fn push_vertex(
 }
 
 // Flattens corner seams in first-use order using per-point lookup buckets.
-fn vertex_data(mesh: &Mesh, visibility: &[f32]) -> (Vec<u8>, Vec<u16>) {
+pub fn vertex_data(mesh: &Mesh, visibility: &[f32]) -> (Vec<u8>, Vec<u16>) {
 	let mut table = CornerIndex::new(mesh.points.len());
 	let mut data = Vec::with_capacity((mesh.points.len() + SEAM_CAPACITY_PAD) * STRIDE);
 	let mut indices = Vec::with_capacity(mesh.faces.len() * 3);
