@@ -11,6 +11,7 @@
 //! [`Ingest::submit`] fails at once and the request answers `503`.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::Weak;
@@ -112,7 +113,7 @@ pub struct Committed {
 	pub stored: u32,
 	/// Rows already written by an earlier attempt, so not written again.
 	pub duplicates: u32,
-	/// Rows dropped because their `distinct_id` sent too many too fast.
+	/// Rows dropped by a visitor or managed collector rate limit.
 	pub rate_limited: u32,
 }
 
@@ -165,6 +166,7 @@ pub struct Ingest {
 	rows: Arc<Semaphore>,
 	bytes: Arc<Semaphore>,
 	config: IngestConfig,
+	managed: bool,
 	limiter: Option<Arc<Limiter>>,
 	/// The last events stored, for the `live_events` stream.
 	tail: Arc<Tail>,
@@ -187,8 +189,13 @@ impl ManagedCaches {
 	}
 }
 
-/// The unit the byte limit counts in, so it fits a semaphore's permits.
-const BYTE_UNIT: usize = 1024;
+const MANAGED_QUEUE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The managed cap fits in a semaphore even on 32-bit hosts. Keep the
+/// original KiB units for potentially much larger self-hosted queues.
+fn byte_permits(bytes: usize, managed: bool) -> usize {
+	if managed { bytes } else { bytes.div_ceil(1024) }
+}
 
 impl Ingest {
 	/// Starts the batch writer on `db`, on the current Tokio runtime.
@@ -197,9 +204,13 @@ impl Ingest {
 	}
 
 	pub(super) fn start_writer(db: Db, mut config: IngestConfig, managed: bool) -> Self {
-		if managed {
+		let limiter = if managed {
 			config.person_profiles = persons::PersonProfiles::Never;
-		}
+			config.queue_bytes = config.queue_bytes.min(MANAGED_QUEUE_BYTES);
+			Some(Limiter::managed(config.per_distinct_id))
+		} else {
+			config.per_distinct_id.map(Limiter::new)
+		};
 
 		let (queue, receiver) = mpsc::unbounded_channel();
 		let tail = Arc::new(Tail::new());
@@ -213,15 +224,10 @@ impl Ingest {
 		Self {
 			queue,
 			rows: Arc::new(Semaphore::new(config.queue_rows)),
-			bytes: Arc::new(Semaphore::new(config.queue_bytes.div_ceil(BYTE_UNIT))),
+			bytes: Arc::new(Semaphore::new(byte_permits(config.queue_bytes, managed))),
 			config,
-			limiter: config.per_distinct_id.map(|rate| {
-				Arc::new(if managed {
-					Limiter::managed(rate)
-				} else {
-					Limiter::new(rate)
-				})
-			}),
+			managed,
+			limiter: limiter.map(Arc::new),
 			tail,
 		}
 	}
@@ -254,23 +260,20 @@ impl Ingest {
 		self.submit_with(accepted, received_at, None).await
 	}
 
-	/// Managed submissions carry the original admission through queueing and batching.
-	pub(super) async fn submit_with(
-		&self,
-		mut accepted: Accepted,
-		received_at: Timestamp,
-		admission: Option<&managed::Admission>,
-	) -> Result<Committed, IngestError> {
+	fn warnings(&self, accepted: &Accepted, rate_limited: u32) -> Vec<Warning> {
 		let mut warnings = Vec::new();
-		let rate_limited = self.limiter.as_ref().map_or(0, |limiter| {
-			limiter.admit(&mut accepted.rows, std::time::Instant::now())
-		});
 
 		if rate_limited > 0 {
+			let detail = if self.managed {
+				"events exceeded a visitor or collector rate limit"
+			} else {
+				"a distinct id sent more than its rate limit"
+			};
+
 			warnings.push(Warning {
 				reason: "rate_limited".into(),
 				count: rate_limited,
-				detail: "a distinct id sent more than its rate limit".into(),
+				detail: detail.into(),
 			});
 		}
 
@@ -290,23 +293,55 @@ impl Ingest {
 			});
 		}
 
-		if accepted.rows.is_empty() && warnings.is_empty() {
-			return Ok(Committed::default());
-		}
+		warnings
+	}
 
+	/// Managed submissions carry the original admission through queueing and batching.
+	pub(super) async fn submit_with(
+		&self,
+		mut accepted: Accepted,
+		received_at: Timestamp,
+		admission: Option<&managed::Admission>,
+	) -> Result<Committed, IngestError> {
+		let rate_limited = self.limiter.as_ref().map_or(0, |limiter| {
+			limiter.admit(&mut accepted.rows, std::time::Instant::now())
+		});
 		let finish = |committed: Committed| Committed {
 			rate_limited,
 			..committed
 		};
 
+		// Fully rejected managed batches must not create a stream of warning writes.
+		if self.managed && accepted.rows.is_empty() {
+			return Ok(finish(Committed::default()));
+		}
+
+		if self.managed && (rate_limited > 0 || !accepted.refused.is_empty()) {
+			let used: HashSet<_> = accepted.rows.iter().map(|row| row.context_id).collect();
+			accepted
+				.contexts
+				.retain(|context| used.contains(&context.id));
+			// The queue accounts for retained rows, not the original batch.
+			accepted.rows.shrink_to_fit();
+			accepted.contexts.shrink_to_fit();
+		}
+
+		let warnings = self.warnings(&accepted, rate_limited);
+
+		if accepted.rows.is_empty() && warnings.is_empty() {
+			return Ok(Committed::default());
+		}
+
 		let rows = u32::try_from(accepted.rows.len().max(1)).unwrap_or(u32::MAX);
-		let bytes = u32::try_from(accepted.bytes().div_ceil(BYTE_UNIT).max(1)).unwrap_or(u32::MAX);
+		let bytes =
+			u32::try_from(byte_permits(accepted.bytes(), self.managed).max(1)).unwrap_or(u32::MAX);
 
 		if rows as usize > self.config.queue_rows
-			|| bytes as usize > self.config.queue_bytes.div_ceil(BYTE_UNIT)
+			|| bytes as usize > byte_permits(self.config.queue_bytes, self.managed)
 		{
 			return Err(IngestError::Full);
 		}
+
 		let rows_permit = Arc::clone(&self.rows)
 			.try_acquire_many_owned(rows)
 			.map_err(|_| IngestError::Full)?;
