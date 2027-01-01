@@ -202,9 +202,15 @@ impl Idle {
 			Some(legs) if weight >= GONE => {
 				let limbs = [0, 1].map(|side| Limb::read(body, &legs[side], pose));
 				let weight = weight * upright(&limbs);
-				let sway = sway(seed, self.age) * weight;
-				let weight = shift(seed, self.age) * weight;
-				frame.shift(body.leg_length, (legs, &limbs), pose, weight, sway)
+
+				// Solving the legs again can move a seated knee even at zero shift.
+				if weight == 0.0 {
+					Vec3::ZERO
+				} else {
+					let sway = sway(seed, self.age) * weight;
+					let weight = shift(seed, self.age) * weight;
+					frame.shift(body.leg_length, (legs, &limbs), pose, weight, sway)
+				}
 			}
 			_ => Vec3::ZERO,
 		};

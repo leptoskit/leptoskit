@@ -29,35 +29,28 @@ pub(crate) fn ray_box(origin: Vec3, inverse: Vec3, bounds: &Aabb, max: f32) -> O
 	(near <= far).then_some(near)
 }
 
-/// Möller–Trumbore, both faces.
-#[allow(clippy::many_single_char_names)]
+/// Tests both faces. Each edge uses only its two ends, so that reversing
+/// a shared edge gives exactly the opposite sign even after rounding.
 pub(crate) fn ray_triangle(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
-	let edge1 = b - a;
-	let edge2 = c - a;
-	let p = direction.cross(edge2);
-	let determinant = edge1.dot(p);
+	let normal = (b - a).cross(c - a);
+	let determinant = normal.dot(direction);
 
 	if determinant.abs() < 1.0e-12 {
 		return None;
 	}
 
-	let inverse = 1.0 / determinant;
-	let t_vector = origin - a;
+	// Plücker edge tests, using twice the midpoint relative to the ray.
+	let facing = determinant.signum();
+	let outside = |start: Vec3, end: Vec3| {
+		let middle = (start - origin) + (end - origin);
+		middle.cross(end - start).dot(direction) * facing < 0.0
+	};
 
-	let u = t_vector.dot(p) * inverse;
-
-	if !(0.0..=1.0).contains(&u) {
+	if outside(a, b) || outside(b, c) || outside(c, a) {
 		return None;
 	}
 
-	let q = t_vector.cross(edge1);
-	let v = direction.dot(q) * inverse;
-
-	if v < 0.0 || u + v > 1.0 {
-		return None;
-	}
-
-	let t = edge2.dot(q) * inverse;
+	let t = (a - origin).dot(normal) / determinant;
 	(t >= 0.0).then_some(t)
 }
 
@@ -379,6 +372,24 @@ mod tests {
 			ray_triangle(Vec3::new(0.0, 0.0, 5.0), Vec3::X, triangle),
 			None
 		);
+	}
+
+	#[test]
+	fn a_ray_cannot_slip_between_the_triangles_of_a_face() {
+		// A ray at the middle of a rotated box, in the box's own frame.
+		let origin = Vec3::new(0.0, -31.0, 0.0);
+		let direction = Vec3::new(0.00003, 99.99998, -0.00001);
+		let a = Vec3::new(-50.0, -30.0, -10.0);
+		let b = Vec3::new(50.0, -30.0, -10.0);
+		let c = Vec3::new(50.0, -30.0, 10.0);
+		let d = Vec3::new(-50.0, -30.0, 10.0);
+
+		for face in [[[a, b, c], [a, c, d]], [[c, b, a], [d, c, a]]] {
+			assert!(
+				face.into_iter()
+					.any(|triangle| ray_triangle(origin, direction, triangle).is_some())
+			);
+		}
 	}
 
 	#[test]

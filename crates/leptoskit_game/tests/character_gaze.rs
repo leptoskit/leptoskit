@@ -290,12 +290,23 @@ fn eyes_that_hold_something_jump_about_on_it_and_the_head_does_not() {
 	rig.character_mut().look_at(target);
 	rig.seconds(2.0);
 	let (mut jumps, mut slow) = (Vec::new(), 0);
-	let mut last = ["eye_l", "head"].map(|bone| rig.turn(bone) * Vec3::Z);
+	// Breathing moves the eye. Measure its aim relative to the direction
+	// to the target, so holding the same spot counts as staying still.
+	let directions = |rig: &Rig| {
+		let toward = (target - rig.bone("eye_l")).normalize();
+		let eye = Quat::from_rotation_arc(toward, Vec3::Z) * (rig.turn("eye_l") * Vec3::Z);
+		[eye, rig.turn("head") * Vec3::Z]
+	};
+	let mut last = directions(&rig);
 
 	for step in 0..1800 {
 		rig.steps(1);
-		let now = ["eye_l", "head"].map(|bone| rig.turn(bone) * Vec3::Z);
-		let [eye, head] = [0, 1].map(|part| last[part].angle_between(now[part]).to_degrees());
+		let now = directions(&rig);
+		// The cosine of 0.002 degrees rounds to 1 in f32.
+		let [eye, head] = [0, 1].map(|part| {
+			let (from, to) = (last[part], now[part]);
+			from.cross(to).length().atan2(from.dot(to)).to_degrees()
+		});
 
 		if eye > 0.15 {
 			jumps.push(step);
