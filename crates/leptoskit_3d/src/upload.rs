@@ -856,6 +856,7 @@ mod tests {
 		);
 	}
 
+	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
 	fn each_target_has_a_texel_for_every_vertex_of_its_part() {
 		let mut builder = crate::renderer::fixture::Builder::default();

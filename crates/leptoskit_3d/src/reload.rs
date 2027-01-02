@@ -312,7 +312,7 @@ impl PartialEq for Elsewhere {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
 	use std::sync::atomic::AtomicUsize;
 	use std::sync::atomic::Ordering;

@@ -3575,6 +3575,7 @@ mod tests {
 		}
 	}
 
+	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
 	fn only_ink_that_the_vertices_do_not_say_is_kept() {
 		use crate::renderer::fixture;
@@ -3597,6 +3598,7 @@ mod tests {
 
 	/// Two parts of three vertices with a skin of six joints. With `extra`, the second
 	/// part's last vertex follows a fifth one that much.
+	#[cfg(not(target_arch = "wasm32"))]
 	fn two_skins(extra: Option<f32>) -> Asset {
 		let mut builder = crate::renderer::fixture::Builder::default();
 		let positions = [0., 0., 0., 1., 0., 0., 0., 1., 0.];
@@ -3624,6 +3626,7 @@ mod tests {
 		Asset::from_slice(&file).unwrap()
 	}
 
+	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
 	fn eight_bones_are_kept_only_where_a_vertex_follows_more_than_four() {
 		// A file may have room for eight and use none of the other four.
