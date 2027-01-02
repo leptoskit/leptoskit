@@ -1,0 +1,5 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args, &output)"
+---
+Key KEY1234567 of Apple team ABCDE12345, set 2026-11-18T00:00:00Z

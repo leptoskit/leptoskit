@@ -31,6 +31,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::apple_push_key;
 use super::authorize;
 use super::config::Lessee;
 use super::identity::worker;
@@ -47,6 +48,7 @@ use super::vault::Unwrapped;
 use super::vault::Vault;
 use super::workers::live_worker;
 use crate::access::Permission;
+use crate::notifications::APNS_TEAM_ID;
 use crate::notifications::DATABASE_URL_LEASE;
 use crate::notifications::HubState;
 use crate::notifications::KnownTenant;
@@ -76,6 +78,7 @@ use crate::notifications::has_own_web_push_key;
 use crate::notifications::is_setting;
 use crate::notifications::providers;
 use crate::notifications::tenant_path;
+use crate::notifications::uses_shared_apple_key;
 use crate::operator::ClusterNotifications;
 use crate::pricing::Meter;
 use crate::size::Backups;
@@ -104,6 +107,9 @@ const TOKEN_BYTES: usize = 32;
 /// What the lease of a tenant's own web push key is recorded as: never a
 /// setting's name, so nobody looks for it among the environment's secrets.
 const WEB_PUSH_LEASE: &str = "WEB_PUSH_KEY (managed)";
+
+/// What a lease calls an organisation's Apple push key.
+const APPLE_PUSH_KEY_LEASE: &str = "APPLE_PUSH_KEY (organisation)";
 
 /// The push provider the managed key is for, as summaries name it.
 const WEB_PUSH: &str = "web_push";
@@ -200,7 +206,7 @@ pub(super) async fn app_token(
 
 /// The [`SETTINGS`](crate::notifications::SETTINGS) `environment` has, as
 /// variables or secrets, by name.
-async fn setting_names(
+pub(super) async fn setting_names(
 	db: &impl leptoskit_db::Read,
 	environment: Id<Environment>,
 ) -> leptoskit_db::Result<Vec<String>> {
@@ -223,6 +229,19 @@ async fn setting_names(
 	names.sort_unstable();
 	names.dedup();
 	Ok(names)
+}
+
+/// The value of `environment`'s variable `name`.
+async fn setting(
+	db: &impl leptoskit_db::Read,
+	environment: Id<Environment>,
+	name: &str,
+) -> leptoskit_db::Result<Option<String>> {
+	Ok(Variable::query()
+		.filter(|row| row.environment_id.eq(environment) & row.name.eq(name))
+		.first(db)
+		.await?
+		.map(|row| row.value))
 }
 
 pub(crate) async fn summary(
@@ -276,6 +295,19 @@ pub(crate) async fn summary(
 		providers.push(WEB_PUSH.to_owned());
 	}
 
+	let shared_apple_team = match apple_push_key::of(cx.db(), organization_id).await? {
+		Some(shared) => {
+			// Kept as a secret, it isn't read here: no team is said.
+			let team = setting(cx.db(), environment_id, APNS_TEAM_ID)
+				.await?
+				.or_else(|| names().any(|name| name == APNS_TEAM_ID).then(String::new));
+
+			uses_shared_apple_key(names(), team.as_deref(), &shared.team_id)
+				.then_some(shared.team_id)
+		}
+		None => None,
+	};
+
 	let problems = problems(&row);
 
 	Ok(Some(NotificationsSummary {
@@ -286,6 +318,7 @@ pub(crate) async fn summary(
 		providers,
 		problems,
 		managed_web_push,
+		shared_apple_team,
 		settings,
 		project_pushes_this_month: pushes,
 		pushes_paused,
@@ -426,7 +459,9 @@ fn place_at(row: &NotificationTenant, version: i64) -> TenantPlace {
 
 /// Gives `row` to another organisation: its password and token, those
 /// replacing them, and its web push key are opened with the old one's data
-/// key and sealed with the new one's. The values stay, so the hub and the app go on as they are.
+/// key and sealed with the new one's. Those values stay, so the app goes on
+/// as it is; the hub is given the tenant again, without the old
+/// organisation's Apple push key.
 ///
 /// # Errors
 ///
@@ -465,6 +500,7 @@ pub(crate) fn seal_again(row: &mut NotificationTenant, keys: &Rekeying) -> rpc::
 
 	row.sealed_web_key = web_key;
 	row.organization_id = keys.into;
+	row.version = row.version.saturating_add(1);
 	Ok(())
 }
 
@@ -839,6 +875,29 @@ impl std::fmt::Debug for Credentials {
 /// Why a tenant's values can't be opened, in words for a release's sheet
 /// or the hub's report. Never holds a value.
 type Unopened = String;
+
+/// Adds the Apple push key of `organization` to `settings` when they ask
+/// for it, and says whether it did.
+async fn lend_apple_key(
+	db: &impl leptoskit_db::Read,
+	organization: Id<Organization>,
+	key: &Unwrapped,
+	settings: &mut BTreeMap<String, String>,
+) -> rpc::Result<Result<bool, Unopened>> {
+	let shared = apple_push_key::of(db, organization).await?;
+
+	match apple_push_key::lend(shared.as_ref(), key, settings) {
+		Ok(lent) => Ok(Ok(lent)),
+
+		Err(error) if vault::is_unavailable(&error) => Ok(Err(
+			"the vault couldn't open the organisation's Apple push key; set it again, or ask \
+			 the operator about the vault's keys"
+				.to_owned(),
+		)),
+
+		Err(error) => Err(error),
+	}
+}
 
 /// The tenant's database address and token, `sealed` (its current ones or
 /// those replacing them), opened with `key`.
@@ -1389,6 +1448,12 @@ async fn config(
 
 	names.extend(settings.keys().cloned());
 
+	match lend_apple_key(tx, organization.id, &key, &mut settings).await? {
+		Ok(false) => {}
+		Ok(true) => names.push(APPLE_PUSH_KEY_LEASE.to_owned()),
+		Err(unopened) => return Ok(Err(unopened)),
+	}
+
 	// The hub has the managed key only while it signs with it.
 	let web_push = if has_own_web_push_key(settings.keys().map(String::as_str)) {
 		None
@@ -1644,7 +1709,8 @@ async fn reported(cx: &rpc::MutationCx, report: Report) -> rpc::Result<Notificat
 }
 
 /// The tenant's values, sealed: its role's password, its token, its web
-/// push key, and the settings kept as secrets. `None` when any of them doesn't open.
+/// push key, its organisation's Apple push key, and the settings kept as
+/// secrets. `None` when any of them doesn't open.
 async fn sealed_values(
 	db: &impl leptoskit_db::Read,
 	key: &Unwrapped,
@@ -1667,6 +1733,13 @@ async fn sealed_values(
 		return Ok(None);
 	};
 	values.extend(web_key.map(|key| key.private_key));
+
+	if let Some(shared) = apple_push_key::of(db, row.organization_id).await? {
+		let Ok(value) = apple_push_key::open(&shared, key) else {
+			return Ok(None);
+		};
+		values.push(value);
+	}
 
 	let environment = row.environment_id;
 

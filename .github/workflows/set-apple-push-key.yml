@@ -1,0 +1,46 @@
+name: set the Cloud's Apple push key
+
+# Gives LeptosKit Cloud the one Apple push key it pushes its owner's own apps
+# with. Run it once, and again after the key is replaced at Apple.
+#
+# - Started by hand, from `main`, inside the `cloud-push-key` environment. That
+#   environment holds a 1Password token that reads this key's vault and a Cloud
+#   API token for one organisation; neither can release or reach the cluster.
+# - Takes no input: the organisation is the environment's own setting.
+# - The values go from 1Password to the Cloud in one step. None is logged.
+#
+# Setup: docs/agents/cloud-apple-push-key.md
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-push-key
+  cancel-in-progress: false
+
+jobs:
+  set:
+    name: set the key
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: cloud-push-key
+    steps:
+      - name: checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Before the credential step, so a broken install never reads the token.
+      - name: install MonoSecret and the 1Password CLI
+        run: bash setup/scripts/install_cloud_release_tools.sh
+
+      - name: set the key
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          LEPTOSKIT_CLOUD_TOKEN: ${{ secrets.LEPTOSKIT_CLOUD_TOKEN }}
+          LEPTOSKIT_CLOUD_ORGANIZATION: ${{ vars.LEPTOSKIT_CLOUD_ORGANIZATION }}
+        run: bash setup/scripts/set_apple_push_key.sh

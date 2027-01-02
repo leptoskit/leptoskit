@@ -585,6 +585,239 @@ pub async fn a_tenants_own_web_push_key_is_the_only_one(app: &App) {
 	assert_eq!(told["providers"], json!(["web_push"]));
 }
 
+/// The Apple team the keys below are said to belong to.
+const TEAM: &str = "ABCDE12345";
+
+const APNS_KEY: &str = "LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8";
+const APNS_KEY_ID: &str = "LEPTOSKIT_NOTIFICATIONS_APNS_KEY_ID";
+const APNS_TEAM_ID: &str = "LEPTOSKIT_NOTIFICATIONS_APNS_TEAM_ID";
+const APNS_TOPIC: &str = "LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC";
+
+/// A key in the shape of Apple's `.p8` file, made from `seed`: it signs
+/// nothing anywhere.
+pub fn apple_key(seed: u8) -> String {
+	use p256::pkcs8::EncodePrivateKey as _;
+
+	p256::SecretKey::from_slice(&[seed; 32])
+		.expect("a key")
+		.to_pkcs8_pem(p256::pkcs8::LineEnding::LF)
+		.expect("a PEM file")
+		.to_string()
+}
+
+/// Gives `organization` an Apple push key as `caller`.
+async fn set_apple_key(
+	app: &App,
+	caller: As<'_>,
+	organization: &str,
+	team: &str,
+	key: &str,
+) -> super::Answer {
+	app.call(
+		"set_apple_push_key",
+		json!({
+			"organization": organization,
+			"team_id": team,
+			"key_id": "KEY1234567",
+			"key": key,
+		}),
+		caller,
+	)
+	.await
+}
+
+/// The settings the hub is given for the only tenant it has, asked as a hub
+/// that holds nothing.
+async fn settings(hub: &Worker<'_>) -> Value {
+	ask(hub, json!([])).await["changed"][0]["secrets"]["settings"].clone()
+}
+
+/// An organisation's Apple push key is given to the hub with the settings
+/// of that organisation's own environments, and with nobody else's: not
+/// when another organisation names the same team, and not when a project
+/// that had it moves to one.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn an_organizations_apple_key_pushes_to_its_own_apps_only(app: &App) {
+	let shop = Shop::open(app).await;
+	with_hub(&shop, "eu-one").await;
+	ship(&shop, "production", b"first", with_notifications()).await;
+	let hub = hub(&shop, "eu-one").await;
+	set(&shop, "set_variable", APNS_TEAM_ID, TEAM).await;
+
+	// Kept in a store that took its line breaks.
+	let key = apple_key(1);
+	let set_key = set_apple_key(app, shop.as_ana(), &shop.org, TEAM, &key.replace('\n', " ")).await;
+	assert!(!set_key.text.contains("PRIVATE"), "{}", set_key.text);
+	set_key.expect(200);
+
+	// An environment that names no app isn't pushed to at all.
+	assert_eq!(settings(&hub).await.get(APNS_KEY), None);
+
+	set(&shop, "set_variable", APNS_TOPIC, "com.example.notes").await;
+	let given = ask(&hub, json!([])).await["changed"][0].clone();
+	assert_eq!(
+		given["secrets"]["settings"],
+		json!({
+			APNS_KEY: key,
+			APNS_KEY_ID: "KEY1234567",
+			APNS_TEAM_ID: TEAM,
+			APNS_TOPIC: "com.example.notes",
+		})
+	);
+	let leases = NotificationLease::query()
+		.all(&app.system())
+		.await
+		.expect("leases");
+	assert!(
+		leases.iter().any(|lease| lease
+			.names
+			.0
+			.contains(&"APPLE_PUSH_KEY (organisation)".to_owned())),
+		"where the key went is recorded"
+	);
+
+	let told = summary(&shop, "production").await;
+	assert_eq!(told["shared_apple_team"], TEAM);
+	assert_eq!(told["providers"], json!(["apns", "web_push"]));
+	assert!(!told.to_string().contains("PRIVATE"), "{told}");
+
+	// The hub asks again only for what changed, and a new key is a change.
+	let held = json!([{ "tenant": given["tenant"], "version": given["version"] }]);
+	assert_eq!(ask(&hub, held.clone()).await["changed"], json!([]));
+	set_apple_key(app, shop.as_ana(), &shop.org, TEAM, &apple_key(2))
+		.await
+		.expect(200);
+	let renewed = ask(&hub, held).await["changed"][0].clone();
+	assert_eq!(renewed["secrets"]["settings"][APNS_KEY], apple_key(2));
+
+	// Bob is in no organisation that has it, so to him there is none to see,
+	// replace or remove. His own organisation's key is another.
+	let bob = app.sign_in("bob@example.com").await;
+	app.call(
+		"create_organization",
+		json!({ "slug": "bobs", "name": "Bob's" }),
+		As::Session(&bob),
+	)
+	.await
+	.expect(200);
+	let acme = json!({ "organization": shop.org });
+
+	for operation in ["apple_push_key", "remove_apple_push_key"] {
+		app.call(operation, acme.clone(), As::Session(&bob))
+			.await
+			.refused(404, "organization_not_found");
+	}
+
+	set_apple_key(app, As::Session(&bob), &shop.org, TEAM, &apple_key(3))
+		.await
+		.refused(404, "organization_not_found");
+	set_apple_key(app, As::Session(&bob), "bobs", TEAM, &apple_key(3))
+		.await
+		.expect(200);
+	assert_eq!(settings(&hub).await[APNS_KEY], apple_key(2));
+
+	// Ana's other organisation has no key. The project that moves there
+	// leaves the old one's behind, though it still names the same team.
+	app.call(
+		"create_organization",
+		json!({ "slug": "labs", "name": "Labs" }),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let project = place(&shop, "production")["project"].clone();
+	let before = ask(&hub, json!([])).await["changed"][0].clone();
+	app.call(
+		"transfer_project",
+		json!({ "organization": shop.org, "project": project, "to": "labs", "confirm": project }),
+		shop.as_ana(),
+	)
+	.await
+	.expect(200);
+	let moved = ask(
+		&hub,
+		json!([{ "tenant": before["tenant"], "version": before["version"] }]),
+	)
+	.await["changed"][0]
+		.clone();
+	assert_eq!(
+		moved["secrets"]["settings"],
+		json!({ APNS_TEAM_ID: TEAM, APNS_TOPIC: "com.example.notes" }),
+		"the hub is told at once, and holds the old organisation's key no more"
+	);
+
+	set_apple_key(app, shop.as_ana(), "labs", TEAM, &apple_key(4))
+		.await
+		.expect(200);
+	assert_eq!(settings(&hub).await[APNS_KEY], apple_key(4));
+
+	// Taken away, it is gone from the hub too.
+	let remove = || {
+		app.call(
+			"remove_apple_push_key",
+			json!({ "organization": "labs" }),
+			shop.as_ana(),
+		)
+	};
+	assert_eq!(remove().await.expect(200).json(), true);
+	assert_eq!(settings(&hub).await.get(APNS_KEY), None);
+	assert_eq!(remove().await.expect(200).json(), false);
+}
+
+/// An environment that sets either half of a key of its own, or names
+/// another Apple team, is given its organisation's in no part.
+#[expect(
+	clippy::cognitive_complexity,
+	reason = "a scenario is one story, read top to bottom; its asserts are what count"
+)]
+pub async fn an_app_with_an_apple_key_or_team_of_its_own_gets_no_other(app: &App) {
+	let shop = Shop::open(app).await;
+	with_hub(&shop, "eu-one").await;
+	ship(&shop, "production", b"first", with_notifications()).await;
+	let hub = hub(&shop, "eu-one").await;
+	set(&shop, "set_variable", APNS_TOPIC, "com.example.notes").await;
+	set_apple_key(app, shop.as_ana(), &shop.org, TEAM, &apple_key(1))
+		.await
+		.expect(200);
+	assert_eq!(settings(&hub).await[APNS_KEY], apple_key(1));
+
+	// Another team's app.
+	set(&shop, "set_variable", APNS_TEAM_ID, "ZZZZZ99999").await;
+	assert_eq!(
+		settings(&hub).await,
+		json!({ APNS_TOPIC: "com.example.notes", APNS_TEAM_ID: "ZZZZZ99999" })
+	);
+	assert_eq!(
+		summary(&shop, "production").await.get("shared_apple_team"),
+		None
+	);
+
+	// Its own key, whole or half set: a missing half is for the hub to say.
+	set(&shop, "set_variable", APNS_TEAM_ID, TEAM).await;
+	set(&shop, "set_variable", APNS_KEY_ID, "OWN1234567").await;
+	assert_eq!(settings(&hub).await.get(APNS_KEY), None);
+	set(&shop, "set_secret", APNS_KEY, "their own").await;
+	let given = settings(&hub).await;
+	assert_eq!(given[APNS_KEY], "their own");
+	assert_eq!(given[APNS_KEY_ID], "OWN1234567");
+	assert_eq!(
+		summary(&shop, "production").await.get("shared_apple_team"),
+		None
+	);
+
+	for (team, key, code) in [
+		("short", apple_key(1), "invalid_team_id"),
+		(TEAM, "not a key".to_owned(), "invalid_key"),
+	] {
+		set_apple_key(app, shop.as_ana(), &shop.org, team, &key)
+			.await
+			.refused(400, code);
+	}
+}
+
 /// A release without the service stops the hub serving the tenant, and
 /// keeps its database; a release with it again serves the same tenant. A
 /// deleted environment's tenant goes, and its database with the removal.

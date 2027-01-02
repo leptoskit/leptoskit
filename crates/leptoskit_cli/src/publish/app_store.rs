@@ -6,6 +6,7 @@
 //! it to TestFlight groups, and, with `--submit`, sends a version to review.
 
 pub mod delivery;
+pub mod push;
 
 use std::path::Path;
 use std::path::PathBuf;

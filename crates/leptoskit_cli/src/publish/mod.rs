@@ -54,6 +54,9 @@ use self::steps::Who;
 pub enum PublishCommand {
 	/// Check or submit a verified IPA or Mac App Store PKG for manual release.
 	Apple(Box<app_store::delivery::Delivery>),
+	/// List, or with `--apply` make, the changes at Apple that let an iPhone app receive
+	/// pushes.
+	ApplePush(Box<app_store::push::PushSetup>),
 	/// Verify a signed Android bundle, upload a draft, or submit for managed Play review.
 	PlayArtifact(Box<play_artifact::Args>),
 	/// Verify an approved Android APK for Solana dApp Store review.

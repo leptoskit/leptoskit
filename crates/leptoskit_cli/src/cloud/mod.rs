@@ -267,7 +267,8 @@ pub enum CloudCommand {
 	/// Shows an environment's hosted notifications: whether the cluster's
 	/// shared service serves them, which push providers are set up, and
 	/// the project's pushes this month. `test` sends one to your own
-	/// devices.
+	/// devices, and `apple-key` keeps the Apple push key your projects
+	/// share.
 	Notifications {
 		#[command(subcommand)]
 		command: Option<ship::NotificationsCommand>,
@@ -577,8 +578,8 @@ fn scope(value: &str) -> Result<TokenScope, String> {
 		.into_iter()
 		.find(|scope| scope.name() == value)
 		.ok_or_else(|| {
-			"Use read, deploy, manage, publish, billing, admin, users, cms_read, cms_draft or \
-			 cms_publish."
+			"Use read, deploy, manage, publish, billing, admin, shared_keys, users, cms_read, \
+			 cms_draft or cms_publish."
 				.into()
 		})
 }
@@ -1054,6 +1055,9 @@ fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -
 		CloudCommand::Notifications {
 			command: Some(ship::NotificationsCommand::Test),
 		} => ship::notification_test_text(result),
+		CloudCommand::Notifications {
+			command: Some(ship::NotificationsCommand::AppleKey { command }),
+		} => ship::apple_key_text(command.as_ref(), result),
 		CloudCommand::Status => {
 			deploy::status_text(result, &scope_flags(args), &environment_flag(args), offers)
 		}
@@ -1423,7 +1427,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Cancel { number } => ship::cancel(args, context, *number),
 		CloudCommand::Db { command } => ship::db(command, args, context),
 		CloudCommand::Notifications { command } => {
-			ship::notifications(command.as_ref(), args, context)
+			ship::notifications(command.as_ref(), args, context, &mut ship::read_stdin)
 		}
 		CloudCommand::Publish {
 			stores,

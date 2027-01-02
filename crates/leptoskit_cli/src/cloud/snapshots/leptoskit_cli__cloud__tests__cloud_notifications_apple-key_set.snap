@@ -1,0 +1,35 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Stores the key, read from standard input or from a variable of this shell, never from the command line. It replaces the one before, and applies within a minute
+
+Usage: set [OPTIONS] --team-id <TEAM_ID> --key-id <KEY_ID>
+
+Options:
+      --team-id <TEAM_ID>
+          The Apple team the key belongs to: ten letters and digits
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
+
+      --json
+          Prints the documented JSON result
+
+      --key-id <KEY_ID>
+          What Apple calls the key: ten letters and digits
+
+      --from-env <VARIABLE>
+          Reads the `.p8` file's contents from this environment variable instead of standard input
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help

@@ -24,6 +24,7 @@ use leptoskit_db::Id;
 use leptoskit_rpc as rpc;
 use uuid::Uuid;
 
+use crate::tables::ApplePushKey;
 use crate::tables::DataKey;
 use crate::tables::Database;
 use crate::tables::Environment;
@@ -44,6 +45,9 @@ const PASSWORD_PURPOSE: &[u8] = b"leptoskit-cloud vault database password v1";
 /// What a hosted notifications tenant's sealed values are bound to, before
 /// which value and its place.
 const TENANT_PURPOSE: &[u8] = b"leptoskit-cloud vault notifications tenant v1";
+
+/// What an organisation's Apple push key is sealed for.
+const APPLE_PUSH_KEY_PURPOSE: &[u8] = b"leptoskit-cloud vault apple push key v1";
 
 /// The ID a data key is given inside the [`Keys`] that seals with it. Only
 /// one key is ever in it, so the ID says nothing.
@@ -93,6 +97,15 @@ pub(crate) struct TenantPlace {
 	pub(crate) organization: Id<Organization>,
 	pub(crate) environment: Id<Environment>,
 	pub(crate) tenant: Id<NotificationTenant>,
+	pub(crate) version: i64,
+}
+
+/// Where an organisation's Apple push key is sealed to: that row, at that
+/// version, of that organisation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ApplePushKeyPlace {
+	pub(crate) organization: Id<Organization>,
+	pub(crate) row: Id<ApplePushKey>,
 	pub(crate) version: i64,
 }
 
@@ -331,6 +344,59 @@ impl Unwrapped {
 		}
 
 		let context = Self::password_context(place);
+		let parts: Vec<&[u8]> = context.iter().map(Vec::as_slice).collect();
+		let opened = self.key.open(&parts, sealed).map_err(|_| unavailable())?;
+		String::from_utf8(opened).map_err(|_| unavailable())
+	}
+}
+
+impl Unwrapped {
+	fn apple_push_key_context(place: &ApplePushKeyPlace) -> [Vec<u8>; 4] {
+		[
+			APPLE_PUSH_KEY_PURPOSE.to_vec(),
+			uuid_bytes(place.organization.uuid()).to_vec(),
+			uuid_bytes(place.row.uuid()).to_vec(),
+			place.version.to_be_bytes().to_vec(),
+		]
+	}
+
+	/// An organisation's Apple push key, sealed to `place`.
+	///
+	/// # Errors
+	///
+	/// `Server` (`vault_unavailable`) for a place in another organisation,
+	/// or when there is no randomness.
+	pub(crate) fn seal_apple_push_key(
+		&self,
+		place: &ApplePushKeyPlace,
+		value: &str,
+	) -> rpc::Result<Vec<u8>> {
+		if place.organization != self.organization {
+			return Err(unavailable());
+		}
+
+		let context = Self::apple_push_key_context(place);
+		let parts: Vec<&[u8]> = context.iter().map(Vec::as_slice).collect();
+		self.key
+			.seal(&parts, value.as_bytes())
+			.map_err(|_| unavailable())
+	}
+
+	/// The Apple push key `sealed` holds, when it was sealed to `place`.
+	///
+	/// # Errors
+	///
+	/// `Server` (`vault_unavailable`) when it wasn't, or was changed.
+	pub(crate) fn open_apple_push_key(
+		&self,
+		place: &ApplePushKeyPlace,
+		sealed: &[u8],
+	) -> rpc::Result<String> {
+		if place.organization != self.organization {
+			return Err(unavailable());
+		}
+
+		let context = Self::apple_push_key_context(place);
 		let parts: Vec<&[u8]> = context.iter().map(Vec::as_slice).collect();
 		let opened = self.key.open(&parts, sealed).map_err(|_| unavailable())?;
 		String::from_utf8(opened).map_err(|_| unavailable())

@@ -1,10 +1,9 @@
 ---
 source: examples/demo_service/tests/schema_snapshot.rs
-assertion_line: 67
 expression: snapshot
 ---
 {
-  "admin_schema_json": "d07562d538a8af7c2681a7a19fb9d2fa12336685cda742756cc4f39b2efe31bc",
+  "admin_schema_json": "da5370f6422fa4f86bb69fa5feaf6eeec1d517828ba168340b69f22c0f2d6cc2",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -14,6 +13,7 @@ expression: snapshot
       "apm_windows_metric_start_idx",
       "apm_windows_operation_start_idx",
       "apm_windows_received_at_idx",
+      "apple_push_keys_organization_id_key",
       "audience_members_person_key",
       "audit_log_organization_id_created_at_idx",
       "auth_challenges_purpose_subject_idx",
@@ -229,6 +229,7 @@ expression: snapshot
       "analytics_retention",
       "api_tokens",
       "apm_windows",
+      "apple_push_keys",
       "audience_members",
       "audit_log",
       "auth_accounts",
@@ -397,8 +398,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 389,
-    "sql_sha256": "730f2b23c2291c6007893baba09b397b5a992debdbe52cc72430f0009116fa54"
+    "objects": 391,
+    "sql_sha256": "a11f335e009cd26499e67ec5930a31723d885fce8a6ed2f689676c8927b12273"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -489,8 +490,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "8051fd2d54f54d6f3a0f4bd5e706feeda2af33b40583be010bfb2295a1100458",
-  "format": 39,
+  "fingerprint": "0f9e91f895b323becc1f8352e036d4279ae87c1e5351e3dea9809b64022976dd",
+  "format": 40,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -500,6 +501,7 @@ expression: snapshot
       "apm_windows_metric_start_idx",
       "apm_windows_operation_start_idx",
       "apm_windows_received_at_idx",
+      "apple_push_keys_organization_id_key",
       "audience_members_person_key",
       "audit_log_organization_id_created_at_idx",
       "auth_challenges_purpose_subject_idx",
@@ -715,6 +717,7 @@ expression: snapshot
       "analytics_retention",
       "api_tokens",
       "apm_windows",
+      "apple_push_keys",
       "audience_members",
       "audit_log",
       "auth_accounts",
@@ -883,7 +886,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 389,
-    "sql_sha256": "730f2b23c2291c6007893baba09b397b5a992debdbe52cc72430f0009116fa54"
+    "objects": 391,
+    "sql_sha256": "a11f335e009cd26499e67ec5930a31723d885fce8a6ed2f689676c8927b12273"
   }
 }

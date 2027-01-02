@@ -89,6 +89,18 @@ pub const SETTINGS: [&str; 14] = [
 	"LEPTOSKIT_NOTIFICATIONS_RETENTION_SENDS_DAYS",
 ];
 
+/// The setting that is an environment's own Apple push key.
+pub const APNS_KEY: &str = "LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8";
+
+/// What Apple calls that key.
+pub const APNS_KEY_ID: &str = "LEPTOSKIT_NOTIFICATIONS_APNS_KEY_ID";
+
+/// The Apple team it belongs to.
+pub const APNS_TEAM_ID: &str = "LEPTOSKIT_NOTIFICATIONS_APNS_TEAM_ID";
+
+/// The app it pushes to: its bundle ID.
+pub const APNS_TOPIC: &str = "LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC";
+
 /// The [`SETTINGS`] that are private keys: an environment keeps them only
 /// as secrets, never as variables, which anyone who can view the project
 /// reads.
@@ -138,6 +150,25 @@ pub const WEB_PUSH_KEYS: [&str; 2] = [
 #[must_use]
 pub fn has_own_web_push_key<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
 	names.into_iter().any(|name| WEB_PUSH_KEYS.contains(&name))
+}
+
+/// Whether an environment with the settings `names` is pushed to on Apple
+/// devices with its organisation's key, which belongs to the Apple team
+/// `shared`: it says which app it is, sets neither half of a key of its own,
+/// and names no other team than that one. Half a key is a mistake to
+/// report, and pushing with another would hide it.
+#[must_use]
+pub fn uses_shared_apple_key<'a>(
+	names: impl IntoIterator<Item = &'a str>,
+	team: Option<&str>,
+	shared: &str,
+) -> bool {
+	let names: Vec<&str> = names.into_iter().collect();
+
+	names.contains(&APNS_TOPIC)
+		&& !names.contains(&APNS_KEY)
+		&& !names.contains(&APNS_KEY_ID)
+		&& team.is_none_or(|team| team.trim() == shared)
 }
 
 /// The most changed tenants one answer of [`notification_tenants`] holds.
@@ -223,6 +254,11 @@ pub struct NotificationsSummary {
 	/// because none is set.
 	#[serde(default)]
 	pub managed_web_push: bool,
+	/// The Apple team whose key, set for the whole organisation with
+	/// [`set_apple_push_key`], it pushes to Apple devices with, because it
+	/// sets none of its own.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub shared_apple_team: Option<String>,
 	/// The [`SETTINGS`] the environment has, as secrets or variables, by
 	/// name. Never a value.
 	pub settings: Vec<String>,
@@ -343,6 +379,81 @@ pub async fn test_notification(
 	environment: String,
 ) -> rpc::Result<TestedNotification> {
 	crate::server::notification_test::test(cx, &organization, &project, &environment).await
+}
+
+/// An organisation's Apple push key, without the key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ApplePushKeySummary {
+	/// The Apple team it belongs to.
+	pub team_id: String,
+	/// What Apple calls it.
+	pub key_id: String,
+	/// When it was last set.
+	pub set_at: Timestamp,
+}
+
+/// Which Apple push key `organization` has, or `None`. The key itself is
+/// never answered.
+///
+/// # Errors
+///
+/// `NotFound` for an organisation the caller can't see; `Forbidden` unless
+/// they own or administer it.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "notifications")]
+#[rpc::query]
+pub async fn apple_push_key(
+	cx: &rpc::QueryCx,
+	organization: String,
+) -> rpc::Result<Option<ApplePushKeySummary>> {
+	crate::server::apple_push_key::view(cx, &organization).await
+}
+
+/// Gives `organization` an Apple push key, in place of any it had: each of
+/// its environments that names an app in `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC`
+/// and sets no key of its own is pushed to with it, within a minute. No
+/// other organisation's ever is, whichever team it names.
+///
+/// It is an action, not a mutation, as [`set_secret`](crate::config::set_secret)
+/// is: nothing keeps a trace of the key it is called with. Sending the same
+/// key again is safe.
+///
+/// # Arguments
+///
+/// - `team_id`, `key_id`: the ten letters and digits Apple shows beside the
+///   key.
+/// - `key`: the `.p8` file's contents, with or without its line breaks.
+///
+/// # Errors
+///
+/// `NotFound` for an organisation the caller can't see; `Forbidden` unless
+/// they own or administer it, or for a token without the `shared_keys` scope;
+/// `Invalid` (`invalid_team_id`, `invalid_key_id`, `invalid_key`).
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "notifications")]
+#[rpc::action(rate_limit = 30 / 1h)]
+pub async fn set_apple_push_key(
+	cx: &rpc::ActionCx,
+	organization: String,
+	team_id: String,
+	key_id: String,
+	key: crate::config::SecretValue,
+) -> rpc::Result<ApplePushKeySummary> {
+	crate::server::apple_push_key::set(cx, organization, team_id, key_id, key).await
+}
+
+/// Takes `organization`'s Apple push key away. Its environments that set
+/// none of their own stop being pushed to on Apple devices, within a minute.
+/// `false` when it had none.
+///
+/// # Errors
+///
+/// As [`set_apple_push_key`], but for the key.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "notifications")]
+#[rpc::mutation]
+pub async fn remove_apple_push_key(
+	cx: &rpc::MutationCx,
+	organization: String,
+) -> rpc::Result<bool> {
+	crate::server::apple_push_key::remove(cx, &organization).await
 }
 
 /// A tenant the hub serves, and the version of it it serves.
@@ -613,6 +724,39 @@ mod tests {
 			"LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT",
 			"LEPTOSKIT_NOTIFICATIONS_APNS_KEY_ID",
 		]));
+	}
+
+	/// Each condition by itself decides: with any one of them false, the
+	/// organisation's key isn't lent.
+	#[test]
+	fn the_shared_apple_key_is_only_for_an_app_with_no_key_and_no_other_team() {
+		const TEAM: &str = "DEF4567890";
+
+		assert!(uses_shared_apple_key([APNS_TOPIC], None, TEAM));
+		assert!(uses_shared_apple_key([APNS_TOPIC], Some(TEAM), TEAM));
+		assert!(uses_shared_apple_key(
+			[APNS_TOPIC, APNS_TEAM_ID],
+			Some(" DEF4567890\n"),
+			TEAM
+		));
+
+		// It doesn't say which app it is.
+		assert!(!uses_shared_apple_key([], None, TEAM));
+		assert!(!uses_shared_apple_key([APNS_TEAM_ID], Some(TEAM), TEAM));
+		// Either half of a key of its own.
+		assert!(!uses_shared_apple_key([APNS_TOPIC, APNS_KEY], None, TEAM));
+		assert!(!uses_shared_apple_key(
+			[APNS_TOPIC, APNS_KEY_ID],
+			None,
+			TEAM
+		));
+		// Another team, and a team that is set to nothing.
+		assert!(!uses_shared_apple_key(
+			[APNS_TOPIC],
+			Some("ABC1234567"),
+			TEAM
+		));
+		assert!(!uses_shared_apple_key([APNS_TOPIC], Some(""), TEAM));
 	}
 
 	#[test]

@@ -43,7 +43,7 @@ secrets = [
 
 | Variable                                             | What it holds                                                                                                                                      |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8`                | the contents of the `.p8` signing key from your Apple developer account, line breaks included                                                      |
+| `LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8`                | the contents of the `.p8` signing key from your Apple developer account, with or without its line breaks                                           |
 | `LEPTOSKIT_NOTIFICATIONS_APNS_KEY_ID`                | that key's id                                                                                                                                      |
 | `LEPTOSKIT_NOTIFICATIONS_APNS_TEAM_ID`               | your team id                                                                                                                                       |
 | `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC`                 | your app's bundle id                                                                                                                               |
@@ -54,7 +54,7 @@ secrets = [
 | `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT`     | a `mailto:` or `https:` contact the push services can reach you at                                                                                 |
 | `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_EXTRA_HOSTS`       | optional: comma-separated push services beyond the [shipped ones](#which-push-services-a-browser-may-use); add it to `secrets` too when you use it |
 
-The `.p8` key and the service account are files. Set the variables from the files rather than retyping them, so the key's line breaks survive:
+The `.p8` key and the service account are files. Set the variables from the files rather than retyping them:
 
 ```sh
 export LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8="$(cat AuthKey_ABC123DEFG.p8)"
@@ -218,6 +218,44 @@ Failures name their retry state rather than swallowing it: `EnrollError::Unconfi
 Registration failures are surfaced, not guessed around: the OS's provisioning refusal comes back as an error carrying a stable code — `aps-environment` names the missing or mismatched entitlement — never the OS's own error text, a silent OS answers an explicit "unconfirmed" instead of hanging or replaying a prior token, and a cancelled wait gives up without losing the callback — the broker keeps it for the next read. There is no swizzling, no background daemon, and no token cached to storage.
 
 **What a push does while the app is closed** is the OS's work: APNs wakes the system, which shows the alert from the payload — title and body, collapsed by the notification's id — and your durable inbox row is already in the service. A push that arrives while the app is **open** shows its banner too, and a tap on either reaches your code through the [receiver](receiving.md#know-what-was-tapped-and-what-arrived). What this does **not** include: any claim of live APNs acceptance here — provider acceptance is only ever proven by a real device with real credentials, which this setup doesn't exercise.
+
+### Turn push on at Apple
+
+Apple delivers pushes only to an app whose bundle ID has the Push Notifications capability. With automatic signing, Xcode turns it on when it signs the build. With manual signing nobody does, and turning it on by hand has a catch: Apple then marks every provisioning profile of that bundle ID invalid. The profile your releases are signed with has to be replaced.
+
+`lk publish apple-push` does both steps for an iPhone or iPad app. It signs in with the same App Store Connect API key as [`lk publish`](../24-publishing.md). Without `--apply` it only reads, and lists what it would change:
+
+```sh
+lk publish apple-push --out ~/keys/demo-push.mobileprovision
+```
+
+```text
+com.example.demo at Apple (bundle ID B1):
+
+1. Turn on Push Notifications. It is off.
+   Apple then marks every provisioning profile of this bundle ID invalid:
+     - "Demo App Store" (App Store, 1a2b3c4d-…, expires 2027-05-01)
+2. Create the App Store profile "Demo App Store (push)" in place of "Demo App Store", with its 1 certificate.
+   Its file is written to /Users/ada/keys/demo-push.mobileprovision.
+
+Nothing is deleted. A profile made invalid stays at Apple until you remove it there.
+Nothing was changed. Run this again with --apply to make these 2 changes.
+```
+
+Add `--apply` to make the changes. The new profile gets the old one's certificates, and its devices when it is an ad hoc or development profile. The command deletes nothing at Apple and never overwrites a file. Run a second time, it finds push on and the new profile active, and changes nothing.
+
+One run replaces one profile, the App Store one unless you say otherwise. For the others, run it again with `--profile-type ad-hoc` or `--profile-type development`. When the bundle ID has several profiles of one kind, name the one you mean with `--profile`.
+
+**Keep your releases working.** An app that signs by hand keeps its profile somewhere a release job reads it. Replace it in this order:
+
+1. Choose a moment when no release is being built. From the moment push is on, the old profile is invalid at Apple.
+2. Run `lk publish apple-push --apply --out <file>`.
+3. Put the new file where your release job reads the old one. Set `LEPTOSKIT_IOS_PROVISIONING_PROFILE` to the new profile's name or UUID, which the command prints.
+4. Make one release with the app unchanged. A profile that allows push also signs an app that doesn't ask for it, so this release proves the new profile and changes nothing else.
+5. Only then set `aps-environment = "production"` under `[native.ios]`, and release the app that asks for push.
+6. Remove the old profile at developer.apple.com once a release signed with the new one is out.
+
+A Mac app's profile isn't handled by this command: create it by hand, as [enroll a macOS device](#enroll-a-macos-device) says.
 
 ## Enroll an Android device
 
