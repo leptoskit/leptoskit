@@ -26,6 +26,10 @@ pub fn operator_name(operator: Operator) -> &'static str {
 	}
 }
 
+/// What Postgres reads as a number in a property's text. The lengths keep a
+/// cast inside what `numeric` holds.
+const NUMBER: &str = r"^[+-]?[0-9]{1,100}(\.[0-9]{1,100})?([eE][+-]?[0-9]{1,3})?$";
+
 /// The most characters a property name may have.
 pub const MAX_PROPERTY_BYTES: usize = 200;
 
@@ -176,7 +180,7 @@ impl DialectSql {
 	#[must_use]
 	pub fn property_value(&self, column: &str, at: usize) -> String {
 		match self.dialect {
-			Dialect::Postgres => format!("({column}::jsonb -> {})", self.placeholder(at)),
+			Dialect::Postgres => format!("({column}::jsonb -> {}::text)", self.placeholder(at)),
 			Dialect::Sqlite => format!("json_extract({column}, {})", self.placeholder(at)),
 		}
 	}
@@ -205,15 +209,20 @@ impl DialectSql {
 				sql.property_value(column, name_at),
 				sql.equals_operand(value_at)
 			)),
+			// A missing property isn't equal to anything, so it counts too.
 			Operator::NotEquals => Ok(format!(
-				"({}) IS NOT {}",
+				"({}) {} {}",
 				sql.property_value(column, name_at),
+				match sql.dialect {
+					Dialect::Postgres => "IS DISTINCT FROM",
+					Dialect::Sqlite => "IS NOT",
+				},
 				sql.equals_operand(value_at)
 			)),
 			Operator::Contains => Ok(match self.dialect {
 				Dialect::Postgres => {
 					format!(
-						"strpos(lower({text}), lower({})) > 0",
+						"strpos(lower({text}), lower({}::text)) > 0",
 						sql.placeholder(value_at),
 						text = text
 					)
@@ -228,7 +237,7 @@ impl DialectSql {
 			}),
 
 			Operator::Regex => match sql.dialect {
-				Dialect::Postgres => Ok(format!("({text}) ~ {}", sql.placeholder(value_at))),
+				Dialect::Postgres => Ok(format!("({text}) ~ {}::text", sql.placeholder(value_at))),
 				Dialect::Sqlite => Err(PlanError::Unsupported(
 					"regular expressions need Postgres; SQLite has none to offer".into(),
 				)),
@@ -242,8 +251,11 @@ impl DialectSql {
 				};
 				Ok(match sql.dialect {
 					Dialect::Postgres => {
+						// A cast of text that isn't a number fails the whole
+						// query, and one event is enough for that.
 						format!(
-							"(({text})::numeric {comparison} {}::numeric)",
+							"(CASE WHEN ({text}) ~ '{NUMBER}' THEN ({text})::numeric {comparison} \
+							 {}::float8::text::numeric ELSE FALSE END)",
 							sql.placeholder(value_at),
 							text = text
 						)
@@ -269,7 +281,7 @@ impl DialectSql {
 	#[must_use]
 	fn equals_operand(&self, value_at: usize) -> String {
 		match self.dialect {
-			Dialect::Postgres => format!("{}::jsonb", self.placeholder(value_at)),
+			Dialect::Postgres => format!("{}::text::jsonb", self.placeholder(value_at)),
 			Dialect::Sqlite => self.placeholder(value_at),
 		}
 	}
@@ -288,7 +300,7 @@ impl DialectSql {
 		operator: Operator,
 		value_at: usize,
 	) -> Result<String, PlanError> {
-		let placeholder = self.placeholder(value_at);
+		let placeholder = self.session_operand(kind, value_at);
 		let at = format!(r#""s"."{column}""#);
 
 		match operator {
@@ -307,7 +319,13 @@ impl DialectSql {
 			}
 
 			Operator::Contains => match kind {
-				SessionColumn::Text => Ok(format!("instr(lower({at}), lower({placeholder})) > 0")),
+				SessionColumn::Text => Ok(format!(
+					"{}(lower({at}), lower({placeholder})) > 0",
+					match self.dialect {
+						Dialect::Postgres => "strpos",
+						Dialect::Sqlite => "instr",
+					}
+				)),
 				_ => Err(PlanError::Column(format!(
 					"`contains` filters a text column, and `{column}` holds {}",
 					match kind {
@@ -351,6 +369,70 @@ impl DialectSql {
 				Ok(set)
 			}
 		}
+	}
+
+	/// A session filter's bound value. Postgres is told its type, because
+	/// it would take the column's, such as `bigint`, and refuse the value
+	/// [`session_value`](Self::session_value) binds.
+	fn session_operand(&self, kind: SessionColumn, value_at: usize) -> String {
+		let placeholder = self.placeholder(value_at);
+
+		match (self.dialect, kind) {
+			(Dialect::Sqlite, _) => placeholder,
+			(Dialect::Postgres, SessionColumn::Text) => format!("{placeholder}::text"),
+			(Dialect::Postgres, SessionColumn::Number) => format!("{placeholder}::float8"),
+			(Dialect::Postgres, SessionColumn::Bool) => format!("{placeholder}::boolean"),
+		}
+	}
+
+	/// The bound form of a session filter's value. SQLite compares whatever
+	/// it gets; Postgres needs a value of the column's own kind.
+	///
+	/// # Errors
+	///
+	/// [`PlanError::Unsupported`] when the operator needs a value the filter
+	/// doesn't carry, or, on Postgres, one the column can't be compared with.
+	pub fn session_value(
+		&self,
+		kind: SessionColumn,
+		operator: Operator,
+		value: Option<&serde_json::Value>,
+	) -> Result<Vec<leptoskit_db::Value>, PlanError> {
+		use leptoskit_db::Value;
+
+		// Checks that the operator has the value it needs.
+		let bound = self.condition_value(operator, value)?;
+
+		let (Dialect::Postgres, false, Some(value)) = (self.dialect, bound.is_empty(), value)
+		else {
+			return Ok(bound);
+		};
+
+		let typed = match kind {
+			SessionColumn::Text => Some(Value::Text(
+				value
+					.as_str()
+					.map_or_else(|| value.to_string(), str::to_owned),
+			)),
+			SessionColumn::Number => value
+				.as_f64()
+				.or_else(|| value.as_str()?.parse().ok())
+				.map(Value::Float),
+			SessionColumn::Bool => value
+				.as_bool()
+				.or_else(|| Some(value.as_f64()? != 0.0))
+				.map(Value::Bool),
+		};
+		typed.map(|value| vec![value]).ok_or_else(|| {
+			PlanError::Unsupported(format!(
+				"{value} can't be compared with {}",
+				match kind {
+					SessionColumn::Number => "a number",
+					SessionColumn::Bool => "a boolean",
+					SessionColumn::Text => "text",
+				}
+			))
+		})
 	}
 
 	/// The bound form of a filter's value, for the dialect and operator.
@@ -451,8 +533,8 @@ impl DialectSql {
 				};
 
 				format!(
-					"to_char(date_trunc('{part}', \"events\".\"timestamp\" + {shift}::interval), \
-					 'YYYY-MM-DD\"T\"HH24:MI:SS')"
+					"to_char(date_trunc('{part}', \"events\".\"timestamp\" AT TIME ZONE 'UTC' + \
+					 {shift}::text::interval), 'YYYY-MM-DD\"T\"HH24:MI:SS')"
 				)
 			}
 			Dialect::Sqlite => {
@@ -512,7 +594,7 @@ mod tests {
 			.condition(Operator::Equals, r#""events"."properties""#, 1, 2)
 			.unwrap();
 		assert!(condition.contains("$1"));
-		assert!(condition.contains("$2::jsonb"));
+		assert!(condition.contains("$2::text::jsonb"));
 
 		assert!(postgres.condition(Operator::Regex, "", 1, 2).is_ok());
 		assert!(sql.condition(Operator::Regex, "", 1, 2).is_err());
@@ -564,6 +646,6 @@ mod tests {
 		let hour = postgres.bucket(crate::query::Interval::Hour, 1).unwrap();
 
 		assert!(hour.contains("date_trunc('hour'"));
-		assert!(hour.contains("$1::interval"));
+		assert!(hour.contains("$1::text::interval"));
 	}
 }

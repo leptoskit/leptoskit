@@ -553,10 +553,11 @@ async fn sqlite_managed_storage_allowance() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
-#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to an empty private test database"]
 async fn postgres_managed_storage_allowance() {
-	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
-	let db = Db::connect(&url).await.unwrap();
+	let Some(cluster) = super::postgres::PostgresCluster::start() else {
+		return;
+	};
+	let db = Db::connect(&cluster.database()).await.unwrap();
 	db.migrate(service::POSTGRES_MIGRATIONS).await.unwrap();
 	storage_allowance(db).await;
 }
@@ -568,10 +569,11 @@ async fn sqlite_self_hosted_ignores_zero_managed_storage_allowance() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
-#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to an empty private test database"]
 async fn postgres_self_hosted_ignores_zero_managed_storage_allowance() {
-	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
-	let db = Db::connect(&url).await.unwrap();
+	let Some(cluster) = super::postgres::PostgresCluster::start() else {
+		return;
+	};
+	let db = Db::connect(&cluster.database()).await.unwrap();
 	db.migrate(service::POSTGRES_MIGRATIONS).await.unwrap();
 	self_hosted(db).await;
 }

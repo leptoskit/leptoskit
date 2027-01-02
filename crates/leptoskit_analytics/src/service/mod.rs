@@ -55,6 +55,11 @@ pub mod sessions;
 #[cfg(feature = "service")]
 pub mod tables;
 pub mod tail;
+/// The throwaway server the Postgres tests share with the other crates'.
+#[cfg(all(test, feature = "postgres"))]
+#[allow(dead_code, reason = "these tests use part of what it offers")]
+#[path = "../../../leptoskit_db/tests/support/postgres.rs"]
+mod test_postgres;
 #[cfg(feature = "service")]
 pub mod ua;
 

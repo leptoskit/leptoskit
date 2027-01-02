@@ -6,6 +6,10 @@
 
 #[path = "service/managed_writes.rs"]
 mod managed_writes;
+#[cfg(feature = "postgres")]
+#[allow(dead_code, reason = "these tests use part of what it offers")]
+#[path = "../../leptoskit_db/tests/support/postgres.rs"]
+mod postgres;
 
 use std::io::Write as _;
 use std::sync::atomic::AtomicU8;
@@ -699,12 +703,13 @@ fn schema(name: &str, fields: &[(&str, &str)]) -> serde_json::Value {
 
 #[cfg(feature = "postgres")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to a private test database"]
 async fn postgres_catalogue_migrates_recovers_and_deduplicates_typed_events() {
 	use leptoskit_analytics::service::catalogue::SchemaInput;
 
-	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
-	let db = Db::connect(&url).await.unwrap();
+	let Some(cluster) = postgres::PostgresCluster::start() else {
+		return;
+	};
+	let db = Db::connect(&cluster.database()).await.unwrap();
 	db.migrate(service::POSTGRES_MIGRATIONS).await.unwrap();
 	let fields = &[("plan", "String")];
 	let schema_id = leptoskit_analytics::schema_id("pg_catalogue_event", fields);
