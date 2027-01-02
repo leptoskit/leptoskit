@@ -308,6 +308,7 @@ fn describe(permission: Permission) -> &'static str {
 		Permission::ManageOwners => "give, change, or take away the owner role, or rename it",
 		Permission::ManageCollection => "change crash reporting and usage analytics",
 		Permission::ManageTokens => "manage its API tokens",
+		Permission::ManageSharedKeys => "manage the keys its projects share",
 		Permission::CreateProject => "create projects",
 		Permission::TransferProject => "transfer projects to another organisation",
 		Permission::ManageProjectAccess => "say who works on a project",

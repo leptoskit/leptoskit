@@ -43,7 +43,7 @@ secrets = [
 
 | Variable                                             | What it holds                                                                                                                                      |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8`                | the contents of the `.p8` signing key from your Apple developer account, line breaks included                                                      |
+| `LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8`                | the contents of the `.p8` signing key from your Apple developer account, with or without its line breaks                                           |
 | `LEPTOSKIT_NOTIFICATIONS_APNS_KEY_ID`                | that key's id                                                                                                                                      |
 | `LEPTOSKIT_NOTIFICATIONS_APNS_TEAM_ID`               | your team id                                                                                                                                       |
 | `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC`                 | your app's bundle id                                                                                                                               |
@@ -54,7 +54,7 @@ secrets = [
 | `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_VAPID_SUBJECT`     | a `mailto:` or `https:` contact the push services can reach you at                                                                                 |
 | `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_EXTRA_HOSTS`       | optional: comma-separated push services beyond the [shipped ones](#which-push-services-a-browser-may-use); add it to `secrets` too when you use it |
 
-The `.p8` key and the service account are files. Set the variables from the files rather than retyping them, so the key's line breaks survive:
+The `.p8` key and the service account are files. Set the variables from the files rather than retyping them:
 
 ```sh
 export LEPTOSKIT_NOTIFICATIONS_APNS_KEY_P8="$(cat AuthKey_ABC123DEFG.p8)"

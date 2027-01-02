@@ -316,6 +316,18 @@ Not yet:
 - A browser subscribed with a key the service no longer has gets `KeyMismatch` from `enroll` until the page unsubscribes it, and its old endpoint is refused by its push service until then.
 - The console doesn't show problems: it has no notifications page.
 
+## An organisation's Apple push key as built
+
+`apple_push_keys` holds at most one key for each organisation: its team, its key ID and the `.p8`, sealed with the organisation's own data key and bound to the row and its version. Code: `server/apple_push_key.rs`.
+
+- **Who is pushed with it.** The control plane decides, each time it answers the hub, and never the CLI or the hub. An environment gets the key when its project is in that organisation, it sets `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC`, it sets no APNs key or key ID of its own, and any team it names is the key's. Another organisation that names the same team gets nothing.
+- **A project that moves** to another organisation loses it: the lookup is by the project's organisation now, and moving raises the tenant's version, so the hub asks again.
+- **Setting it is an action, not a mutation**, as `set_secret` is, so no idempotency receipt keeps a hash of the key. It needs `ManageSharedKeys`: owners and admins, and an API token only with the `shared_keys` scope, which only they can give and which does nothing else. The `manage` scope doesn't reach it, because a developer may give that one. Setting, removing and each lease to the hub are in the audit log, by name and never by value.
+- **The key's line breaks don't matter.** A key pasted into a one-line field is read, checked and kept as Apple writes it.
+- **Removing it** stops Apple pushes within a minute for the environments that relied on it. The inbox and the other providers go on.
+
+How the owner's key gets there without anyone seeing it: [the Cloud's Apple push key](cloud-apple-push-key.md).
+
 ## Test sends as built
 
 `test_notification` (an action, `ManageUsers`, so a person and never an API token) sends one fixed message to the caller's own devices and answers the first step that failed: `service`, `account`, `send`, `device` or `provider`. `lk cloud notifications test` prints it and fails when no device was reached. The code is `server/notification_test.rs`.

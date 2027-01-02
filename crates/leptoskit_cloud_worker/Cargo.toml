@@ -65,6 +65,8 @@ leptoskit_cloud = { workspace = true, features = ["archive", "server"] }
 leptoskit_cloud_runtime = { workspace = true, features = ["kube", "testing"] }
 leptoskit_db = { workspace = true, features = ["sqlite"] }
 leptoskit_idp = { workspace = true }
+# The Cloud's shared test support makes an Apple push key with it.
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "pem", "pkcs8"] }
 tokio = { workspace = true, features = ["net"] }
 
 [lints]

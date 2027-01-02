@@ -3501,7 +3501,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month. `test` sends one to your own devices",
+          "summary": "Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month. `test` sends one to your own devices, and `apple-key` keeps the Apple push key your projects share",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -3528,6 +3528,111 @@
                   "="
                 ]
               }
+            },
+            {
+              "path": [
+                "cloud",
+                "notifications",
+                "apple-key"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "The Apple push key every project in the organization may use. An environment is pushed with it when it sets `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC` and no key of its own. Shows which key it is",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "commands": [
+                {
+                  "path": [
+                    "cloud",
+                    "notifications",
+                    "apple-key",
+                    "set"
+                  ],
+                  "hidden": false,
+                  "max_bump": "major",
+                  "summary": "Stores the key, read from standard input or from a variable of this shell, never from the command line. It replaces the one before, and applies within a minute",
+                  "parser": {
+                    "flags_are_posix_noncompliant": false,
+                    "options_must_precede_arguments": false,
+                    "option_arg_separators": [
+                      " ",
+                      "="
+                    ]
+                  },
+                  "options": [
+                    {
+                      "names": [
+                        "--team-id"
+                      ],
+                      "canonical_name": "--team-id",
+                      "hidden": false,
+                      "global": false,
+                      "summary": "The Apple team the key belongs to: ten letters and digits",
+                      "value": {
+                        "kind": "string",
+                        "required": true,
+                        "repeatable": true,
+                        "variadic": false
+                      }
+                    },
+                    {
+                      "names": [
+                        "--key-id"
+                      ],
+                      "canonical_name": "--key-id",
+                      "hidden": false,
+                      "global": false,
+                      "summary": "What Apple calls the key: ten letters and digits",
+                      "value": {
+                        "kind": "string",
+                        "required": true,
+                        "repeatable": true,
+                        "variadic": false
+                      }
+                    },
+                    {
+                      "names": [
+                        "--from-env"
+                      ],
+                      "canonical_name": "--from-env",
+                      "hidden": false,
+                      "global": false,
+                      "summary": "Reads the `.p8` file's contents from this environment variable instead of standard input",
+                      "value": {
+                        "kind": "string",
+                        "required": false,
+                        "repeatable": true,
+                        "variadic": false
+                      }
+                    }
+                  ]
+                },
+                {
+                  "path": [
+                    "cloud",
+                    "notifications",
+                    "apple-key",
+                    "remove"
+                  ],
+                  "hidden": false,
+                  "max_bump": "major",
+                  "summary": "Removes the key. Environments without one of their own stop pushing to Apple devices, within a minute",
+                  "parser": {
+                    "flags_are_posix_noncompliant": false,
+                    "options_must_precede_arguments": false,
+                    "option_arg_separators": [
+                      " ",
+                      "="
+                    ]
+                  }
+                }
+              ]
             }
           ]
         },

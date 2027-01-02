@@ -1,0 +1,31 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+The Apple push key every project in the organization may use. An environment is pushed with it when it sets `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC` and no key of its own. Shows which key it is
+
+Usage: apple-key [OPTIONS] [COMMAND]
+
+Commands:
+  set     Stores the key, read from standard input or from a variable of this shell, never from the command line. It replaces the one before, and applies within a minute
+  remove  Removes the key. Environments without one of their own stop pushing to Apple devices, within a minute
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
+
+      --json
+          Prints the documented JSON result
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help

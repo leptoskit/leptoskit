@@ -1,0 +1,5 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args, &output)"
+---
+Removed. Environments without a key of their own stop pushing to Apple devices, within a minute.

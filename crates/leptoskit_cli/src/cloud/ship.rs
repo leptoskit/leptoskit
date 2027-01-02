@@ -13,6 +13,7 @@ use leptoskit_cloud::config;
 use leptoskit_cloud::databases;
 use leptoskit_cloud::deployments;
 use leptoskit_cloud::domains;
+use leptoskit_cloud::notifications;
 use serde_json::Value;
 
 use super::CloudArgs;
@@ -210,34 +211,11 @@ pub(super) fn secret(
 			environment,
 		})?),
 		SecretCommand::Set { name, from_env } => {
-			let text = match from_env {
-				// Never keep `VarError` as a cause: a value that isn't
-				// UTF-8 would be printed in it.
-				Some(variable) => std::env::var_os(variable)
-					.with_context(|| format!("${variable} isn't set. Export it, then retry."))?
-					.into_string()
-					.map_err(|_| {
-						anyhow::anyhow!(
-							"${variable} isn't UTF-8 text. Encode the value as base64 first."
-						)
-					})?,
-
-				None => match stdin()? {
-					SecretInput::Text(text) => text,
-					SecretInput::Terminal => {
-						bail!(
-							"Pipe the value in, such as `printf %s \"$VALUE\" | lk cloud \
-								 secret set {name}`, or pass --from-env <VARIABLE>. A value on \
-								 the command line would stay in your shell's history."
-						)
-					}
-				},
-			};
-
-			ensure!(
-				!text.is_empty(),
-				"The value is empty. Pipe in the value to store."
-			);
+			let text = secret_text(
+				from_env.as_deref(),
+				&format!("printf %s \"$VALUE\" | lk cloud secret set {name}"),
+				stdin,
+			)?;
 			value(client.set_secret(&config::SetSecret {
 				organization,
 				project,
@@ -256,6 +234,43 @@ pub(super) fn secret(
 			Ok(Value::Null)
 		}
 	}
+}
+
+/// A secret value from this shell's variable `from_env`, or else from
+/// standard input: never from the command line. `example` is a command that
+/// pipes one in.
+fn secret_text(
+	from_env: Option<&str>,
+	example: &str,
+	stdin: &mut dyn FnMut() -> Result<SecretInput>,
+) -> Result<String> {
+	let text = match from_env {
+		// Never keep `VarError` as a cause: a value that isn't UTF-8 would
+		// be printed in it.
+		Some(variable) => std::env::var_os(variable)
+			.with_context(|| format!("${variable} isn't set. Export it, then retry."))?
+			.into_string()
+			.map_err(|_| {
+				anyhow::anyhow!("${variable} isn't UTF-8 text. Encode the value as base64 first.")
+			})?,
+
+		None => match stdin()? {
+			SecretInput::Text(text) => text,
+			SecretInput::Terminal => {
+				bail!(
+					"Pipe the value in, such as `{example}`, or pass --from-env <VARIABLE>. A \
+					 value on the command line would stay in your shell's history."
+				)
+			}
+		},
+	};
+
+	ensure!(
+		!text.is_empty(),
+		"The value is empty. Pipe in the value to store."
+	);
+
+	Ok(text)
 }
 
 /// What standard input holds for `secret set`.
@@ -630,19 +645,124 @@ pub(super) fn db(command: &DbCommand, args: &CloudArgs, context: &Context) -> Re
 	}
 }
 
-#[derive(Debug, Clone, Copy, Subcommand)]
+#[derive(Debug, Clone, Subcommand)]
 pub enum NotificationsCommand {
 	/// Sends a test notification to your own devices, and says which step
 	/// failed if none got it. It goes to the account in the app that has
 	/// your confirmed LeptosKit Cloud address, and to nobody else.
 	Test,
+	/// The Apple push key every project in the organization may use. An
+	/// environment is pushed with it when it sets
+	/// `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC` and no key of its own. Shows
+	/// which key it is.
+	AppleKey {
+		#[command(subcommand)]
+		command: Option<AppleKeyCommand>,
+	},
+}
+
+/// An organization's Apple push key.
+#[derive(Debug, Clone, Subcommand)]
+pub enum AppleKeyCommand {
+	/// Stores the key, read from standard input or from a variable of this
+	/// shell, never from the command line. It replaces the one before, and
+	/// applies within a minute.
+	Set {
+		/// The Apple team the key belongs to: ten letters and digits.
+		#[arg(long)]
+		team_id: String,
+		/// What Apple calls the key: ten letters and digits.
+		#[arg(long)]
+		key_id: String,
+		/// Reads the `.p8` file's contents from this environment variable
+		/// instead of standard input.
+		#[arg(long, value_name = "VARIABLE")]
+		from_env: Option<String>,
+	},
+	/// Removes the key. Environments without one of their own stop pushing
+	/// to Apple devices, within a minute.
+	Remove,
+}
+
+/// `lk cloud notifications apple-key`. It is the organization's, so it needs
+/// no project.
+fn apple_key(
+	command: Option<&AppleKeyCommand>,
+	args: &CloudArgs,
+	context: &Context,
+	stdin: &mut dyn FnMut() -> Result<SecretInput>,
+) -> Result<Value> {
+	let organization = context.organization(args)?;
+	let client = &context.client;
+
+	match command {
+		None => value(client.apple_push_key(notifications::ApplePushKey { organization })?),
+		Some(AppleKeyCommand::Set {
+			team_id,
+			key_id,
+			from_env,
+		}) => {
+			let key = secret_text(
+				from_env.as_deref(),
+				"lk cloud notifications apple-key set … < AuthKey_ABC123DEFG.p8",
+				stdin,
+			)?;
+
+			value(client.set_apple_push_key(&notifications::SetApplePushKey {
+				organization,
+				team_id: team_id.clone(),
+				key_id: key_id.clone(),
+				key: config::SecretValue::new(key),
+			})?)
+		}
+		Some(AppleKeyCommand::Remove) => {
+			value(client.remove_apple_push_key(notifications::RemoveApplePushKey { organization })?)
+		}
+	}
+}
+
+/// `lk cloud notifications apple-key` for a person.
+pub(super) fn apple_key_text(command: Option<&AppleKeyCommand>, result: &Value) -> String {
+	let field = |name: &str| super::printable(result[name].as_str().unwrap_or_default());
+
+	match command {
+		None if result.is_null() => {
+			"No Apple push key. Pipe the `.p8` file into `lk cloud notifications apple-key set \
+			 --team-id <team> --key-id <key>` to store one."
+				.to_owned()
+		}
+		None => format!(
+			"Key {} of Apple team {}, set {}",
+			field("key_id"),
+			field("team_id"),
+			field("set_at")
+		),
+		Some(AppleKeyCommand::Set { .. }) => format!(
+			"Stored. Every project in the organization that sets \
+			 LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC and no key of its own is pushed with key {} of \
+			 Apple team {}, within a minute.",
+			field("key_id"),
+			field("team_id")
+		),
+		Some(AppleKeyCommand::Remove) if result == false => {
+			"There was no Apple push key to remove.".to_owned()
+		}
+		Some(AppleKeyCommand::Remove) => "Removed. Environments without a key of their own stop \
+		                                  pushing to Apple devices, within a minute."
+			.to_owned(),
+	}
 }
 
 pub(super) fn notifications(
 	command: Option<&NotificationsCommand>,
 	args: &CloudArgs,
 	context: &Context,
+	stdin: &mut dyn FnMut() -> Result<SecretInput>,
 ) -> Result<Value> {
+	if let Some(NotificationsCommand::AppleKey { command }) = command {
+		return apple_key(command.as_ref(), args, context, stdin);
+	}
+
 	let Target {
 		organization,
 		project,
@@ -650,24 +770,22 @@ pub(super) fn notifications(
 	} = Target::of(args, context)?;
 
 	if let Some(NotificationsCommand::Test) = command {
-		return value(context.client.test_notification(
-			leptoskit_cloud::notifications::TestNotification {
-				organization,
-				project,
-				environment,
-			},
-		)?);
+		return value(
+			context
+				.client
+				.test_notification(notifications::TestNotification {
+					organization,
+					project,
+					environment,
+				})?,
+		);
 	}
 
-	value(
-		context
-			.client
-			.notifications(leptoskit_cloud::notifications::Notifications {
-				organization,
-				project,
-				environment,
-			})?,
-	)
+	value(context.client.notifications(notifications::Notifications {
+		organization,
+		project,
+		environment,
+	})?)
 }
 
 /// `lk cloud notifications` for a person: what the state means, and what
@@ -710,6 +828,8 @@ pub(super) fn notifications_text(summary: &Value) -> String {
 
 					if provider == "web_push" && summary["managed_web_push"] == true {
 						format!("{name} (with the key LeptosKit Cloud made)")
+					} else if provider == "apns" && summary["shared_apple_team"].is_string() {
+						format!("{name} (with the organization's Apple push key)")
 					} else {
 						name
 					}

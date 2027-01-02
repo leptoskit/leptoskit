@@ -737,6 +737,20 @@ mod notifications {
 	}
 
 	#[tokio::test]
+	async fn an_organizations_apple_key_pushes_to_its_own_apps_only() {
+		if let Some((_postgres, app)) = app().await {
+			notifications::an_organizations_apple_key_pushes_to_its_own_apps_only(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn an_app_with_an_apple_key_or_team_of_its_own_gets_no_other() {
+		if let Some((_postgres, app)) = app().await {
+			notifications::an_app_with_an_apple_key_or_team_of_its_own_gets_no_other(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn a_hub_serves_only_its_own_cluster() {
 		if let Some((_postgres, app)) = app().await {
 			notifications::a_hub_serves_only_its_own_cluster(&app).await;

@@ -14,6 +14,7 @@
 //! | `manage_owners`           | organisation |   ✓   |       |           |         |        |             | never: a person |
 //! | `manage_collection`       | organisation |   ✓   |       |           |         |        |             | never: a person |
 //! | `manage_tokens`           | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
+//! | `manage_shared_keys`      | organisation |   ✓   |   ✓   |           |         |        |             | `shared_keys`   |
 //! | `create_project`          | organisation |   ✓   |   ✓   |     ✓     |         |        |             | `manage`        |
 //! | `transfer_project`        | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
 //! | `manage_project_access`   | project      |   ✓   |   ✓   |           |         |        |             | never: a person |
@@ -346,7 +347,10 @@ impl Role {
 			Permission::CreateProject => {
 				matches!(self, Self::Owner | Self::Admin | Self::Developer)
 			}
-			Permission::ManageMembers | Permission::ManageTokens | Permission::TransferProject => {
+			Permission::ManageMembers
+			| Permission::ManageTokens
+			| Permission::ManageSharedKeys
+			| Permission::TransferProject => {
 				matches!(self, Self::Owner | Self::Admin)
 			}
 			// Every project-level permission is decided above.
@@ -419,6 +423,10 @@ pub enum TokenScope {
 	/// Deleting projects and environments. Members and tokens are a
 	/// person's to manage, whatever a token's scopes.
 	Admin,
+	/// Setting and removing the credentials every project in the
+	/// organisation may use, such as its Apple push key, and nothing else:
+	/// what a job that only delivers such a key should carry.
+	SharedKeys,
 	/// Reading an environment's app's users and organizations. Changing
 	/// them needs a recent sign-in, so it stays a person's.
 	Users,
@@ -444,13 +452,14 @@ pub enum TokenScope {
 
 impl TokenScope {
 	/// Every scope.
-	pub const ALL: [Self; 12] = [
+	pub const ALL: [Self; 13] = [
 		Self::Read,
 		Self::Deploy,
 		Self::Manage,
 		Self::Publish,
 		Self::Billing,
 		Self::Admin,
+		Self::SharedKeys,
 		Self::Users,
 		Self::TestData,
 		Self::TestCanary,
@@ -469,6 +478,7 @@ impl TokenScope {
 			Self::Publish => "publish",
 			Self::Billing => "billing",
 			Self::Admin => "admin",
+			Self::SharedKeys => "shared_keys",
 			Self::Users => "users",
 			Self::TestData => "test_data",
 			Self::TestCanary => "test_canary",
@@ -498,6 +508,7 @@ impl TokenScope {
 			Permission::ViewOrganization | Permission::ViewMembers | Permission::ViewProjects => {
 				!self.requires_environment()
 			}
+			Permission::ManageSharedKeys => matches!(self, Self::SharedKeys),
 			Permission::CreateProject
 			| Permission::ManageEnvironments
 			| Permission::ManageConfig
@@ -561,6 +572,9 @@ pub enum Permission {
 	ManageCollection,
 	/// List, create, and revoke API tokens.
 	ManageTokens,
+	/// Set and remove the credentials every project in the organisation
+	/// may use, such as its Apple push key, and see which it has.
+	ManageSharedKeys,
 	/// Create a project, or bring one in from another organisation.
 	CreateProject,
 	/// Transfer a project to another organisation.
@@ -619,7 +633,7 @@ pub enum Permission {
 
 impl Permission {
 	/// Every permission.
-	pub const ALL: [Self; 31] = [
+	pub const ALL: [Self; 32] = [
 		Self::ViewOrganization,
 		Self::ViewMembers,
 		Self::ViewProjects,
@@ -627,6 +641,7 @@ impl Permission {
 		Self::ManageOwners,
 		Self::ManageCollection,
 		Self::ManageTokens,
+		Self::ManageSharedKeys,
 		Self::CreateProject,
 		Self::TransferProject,
 		Self::ManageProjectAccess,
@@ -664,6 +679,7 @@ impl Permission {
 			Self::ManageOwners => "manage_owners",
 			Self::ManageCollection => "manage_collection",
 			Self::ManageTokens => "manage_tokens",
+			Self::ManageSharedKeys => "manage_shared_keys",
 			Self::CreateProject => "create_project",
 			Self::TransferProject => "transfer_project",
 			Self::ManageProjectAccess => "manage_project_access",
@@ -1048,6 +1064,18 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		"test_notification",
 		Requirement::Project(Permission::ManageUsers),
 	),
+	(
+		"apple_push_key",
+		Requirement::Organization(Permission::ManageSharedKeys),
+	),
+	(
+		"set_apple_push_key",
+		Requirement::Organization(Permission::ManageSharedKeys),
+	),
+	(
+		"remove_apple_push_key",
+		Requirement::Organization(Permission::ManageSharedKeys),
+	),
 	("domains", Requirement::Project(Permission::ViewProjects)),
 	(
 		"attach_domain",
@@ -1190,7 +1218,7 @@ mod tests {
 	#[test]
 	fn the_table_is_the_module_docs() {
 		// Owner, admin, developer, billing, viewer, contributor.
-		let expected: [(Permission, &str); 31] = [
+		let expected: [(Permission, &str); 32] = [
 			(Permission::ViewOrganization, "✓✓✓✓✓✓"),
 			(Permission::ViewMembers, "✓✓✓✓✓·"),
 			(Permission::ViewProjects, "✓✓✓✓✓·"),
@@ -1198,6 +1226,7 @@ mod tests {
 			(Permission::ManageOwners, "✓·····"),
 			(Permission::ManageCollection, "✓·····"),
 			(Permission::ManageTokens, "✓✓····"),
+			(Permission::ManageSharedKeys, "✓✓····"),
 			(Permission::CreateProject, "✓✓✓···"),
 			(Permission::TransferProject, "✓✓····"),
 			(Permission::ManageProjectAccess, "✓✓····"),
@@ -1333,6 +1362,38 @@ mod tests {
 				.filter(|scope| scope.allows(permission))
 				.collect();
 			assert_eq!(granting, [TokenScope::Admin], "{permission:?}");
+		}
+	}
+
+	/// A developer may give the `manage` scope, so the organisation's
+	/// shared keys need one only owners and admins may give.
+	#[test]
+	fn shared_keys_need_their_own_scope_which_only_owners_and_admins_give() {
+		let granting: Vec<TokenScope> = TokenScope::ALL
+			.into_iter()
+			.filter(|scope| scope.allows(Permission::ManageSharedKeys))
+			.collect();
+		assert_eq!(granting, [TokenScope::SharedKeys]);
+
+		let givers: Vec<Role> = Role::ALL
+			.into_iter()
+			.filter(|role| role.grants(TokenScope::SharedKeys))
+			.collect();
+		assert_eq!(givers, [Role::Owner, Role::Admin]);
+
+		// It carries nothing a project needs.
+		for permission in Permission::ALL {
+			assert!(
+				!TokenScope::SharedKeys.allows(permission)
+					|| matches!(
+						permission,
+						Permission::ManageSharedKeys
+							| Permission::ViewOrganization
+							| Permission::ViewMembers
+							| Permission::ViewProjects
+					),
+				"{permission:?}"
+			);
 		}
 	}
 
