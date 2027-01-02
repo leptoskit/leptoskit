@@ -22,9 +22,9 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-const STONE: &str = include_str!("../recipes/beach_stone/recipe.json");
+pub(crate) const STONE: &str = include_str!("../recipes/beach_stone/recipe.json");
 const STONE_LOCK: &str = include_str!("../recipes/beach_stone/inputs.lock.json");
-const WALL: &str = include_str!("../recipes/house_wall/recipe.json");
+pub(crate) const WALL: &str = include_str!("../recipes/house_wall/recipe.json");
 // Two shapes that the fixtures do not show: a closed lathe with a pole at each end,
 // and an open arc of a rounded solid.
 const SPINDLE: &str = r#"{"version": 1, "steps": [
@@ -2242,6 +2242,60 @@ fn a_run_makes_no_store_around_the_files_of_others() -> Result<()> {
 	Ok(())
 }
 
+// The mark of a store goes into its lock. A link there leads to a file of somebody else, or
+// makes one where there is none, so no writer opens it: not in a store, and not in a folder
+// that is to be one.
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_link_in_place_of_the_lock() -> Result<()> {
+	for made in [true, false] {
+		for target in [Some(""), Some("mine"), None] {
+			let case = format!("a store: {made}, the link leads to {target:?}");
+			let bench = Bench::new()?;
+			let recipe = untextured(WALL);
+			let lock = bench.store().join("lock");
+			let outside = bench.root.path().join("outside");
+			fs::create_dir(&outside)?;
+
+			if let Some(text) = target {
+				fs::write(outside.join("file"), text)?;
+			}
+
+			if made {
+				bench.run(&recipe)?;
+				fs::remove_file(&lock)?;
+			} else {
+				fs::create_dir(bench.store())?;
+			}
+
+			std::os::unix::fs::symlink(outside.join("file"), &lock)?;
+			let before = (files(&outside)?, names(&bench.store())?);
+			let failure = bench.run(&recipe).expect_err(&case);
+			assert_eq!(
+				failure.detail().code,
+				Code::InvalidStore,
+				"{case}: {failure}"
+			);
+			assert_eq!((files(&outside)?, names(&bench.store())?), before, "{case}");
+
+			if made {
+				let store = Store::open(&bench.store())?;
+				let failure = store.lock().err().context("a lock that is a link")?;
+				let advice = format!("move {} away", lock.display());
+				ensure!(failure.detail().next.contains(&advice), "{case}: {failure}");
+				assert_eq!(files(&outside)?, before.0, "{case}");
+
+				// The advice, followed.
+				fs::remove_file(&lock)?;
+				bench.run(&recipe)?;
+				assert_eq!(files(&outside)?, before.0, "{case}");
+			}
+		}
+	}
+
+	Ok(())
+}
+
 // The first run makes the store, and can die at any instruction of that too. What it
 // left is finished by the next run, whichever step it had reached.
 #[test]
@@ -2444,7 +2498,7 @@ fn leave(folder: &Path, what: &str) -> Result<()> {
 }
 
 // Publishes one edit after another until `count` of them are there, oldest first.
-fn publish_edits(bench: &Bench, edits: std::ops::Range<usize>) -> Result<Vec<PathBuf>> {
+pub(crate) fn publish_edits(bench: &Bench, edits: std::ops::Range<usize>) -> Result<Vec<PathBuf>> {
 	let mut recipe = untextured(WALL);
 	let mut made = Vec::new();
 
@@ -3023,8 +3077,8 @@ fn a_revision_that_is_there_is_published() -> Result<()> {
 		"0123456789abcdef",
 		&json!({"by": "second"}),
 	)?;
-	let record: Value = store.record("0123456789abcdef")?;
-	assert_eq!(record, json!({"by": "first"}));
+	let record = store.folder("0123456789abcdef").join("revision.json");
+	assert_eq!(parsed(&fs::read_to_string(record)?), json!({"by": "first"}));
 	let left = names(root.path())?;
 	assert!(
 		left.iter().all(|name| !name.starts_with("stage-")),
@@ -3197,6 +3251,7 @@ fn recipe_modules_name_no_asset() {
 	for (module, source) in [
 		("advice", include_str!("advice.rs")),
 		("bench", include_str!("bench.rs")),
+		("camera", include_str!("camera.rs")),
 		("cli", include_str!("cli.rs")),
 		("codec", include_str!("codec.rs")),
 		("describe", include_str!("describe.rs")),
@@ -3204,12 +3259,14 @@ fn recipe_modules_name_no_asset() {
 		("evaluate", include_str!("evaluate.rs")),
 		("failure", include_str!("failure.rs")),
 		("package", include_str!("package.rs")),
+		("picture", include_str!("picture.rs")),
 		("pins", include_str!("pins.rs")),
 		("query", include_str!("query.rs")),
 		("recipe", include_str!("recipe.rs")),
 		("revolve", include_str!("revolve.rs")),
 		("store", include_str!("store.rs")),
 		("strict", include_str!("strict.rs")),
+		("studio", include_str!("studio.rs")),
 	] {
 		let text = source.to_lowercase();
 		let used: BTreeSet<_> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();

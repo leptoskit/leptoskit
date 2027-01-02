@@ -4,22 +4,35 @@ use crate::{
 	describe::{self, Example},
 	evaluate,
 	failure::{Code, Failure, Result, envelope},
-	query::{self, Query},
+	picture,
+	query::{self, Query, Shot},
 	store::Store,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path, process::ExitCode, str::FromStr};
+use std::{
+	collections::{BTreeMap, BTreeSet},
+	path::Path,
+	process::ExitCode,
+	str::FromStr,
+};
 
 const COMMANDS: [&str; 5] = ["describe", "check", "run", "query", "bench"];
-const USAGE: &str = "describe [OPERATION] | check RECIPE | run RECIPE --out FOLDER [--parent \
+const USAGE: &str = "describe [TOPIC] | check RECIPE | run RECIPE --out FOLDER [--parent \
 	REVISION] | query FOLDER status|summary|budget|measure PART|changes [--from REVISION]|section \
-	PART --axis x|y|z --at-mm N [--revision REVISION] | bench PARENT EDITED [--warmups N] \
-	[--repetitions N]";
+	PART --axis x|y|z --at-mm N|picture PART --camera FILE [--clay]|silhouette PART --camera \
+	FILE|difference PART --camera FILE [--from REVISION] [--threshold N] [--clay]|turntable PART \
+	--camera FILE --views N [--clay] [--revision REVISION] | bench PARENT EDITED [--warmups N] \
+	[--repetitions N] | bench FOLDER PART --camera FILE [--clay] [--revision REVISION] [--warmups \
+	N] [--repetitions N]";
+// Options that stand alone. Every other `--name` takes the word after it.
+const SWITCHES: [&str; 1] = ["clay"];
 
-/// Words in order, and the values of the `--name value` options among them.
+/// Words in order, the values of the `--name value` options among them, and the
+/// switches that were given.
 struct Words {
 	plain: Vec<String>,
 	options: BTreeMap<String, String>,
+	switches: BTreeSet<String>,
 }
 
 fn usage(message: impl Into<String>) -> Failure {
@@ -31,6 +44,7 @@ impl Words {
 		let mut words = Self {
 			plain: Vec::new(),
 			options: BTreeMap::new(),
+			switches: BTreeSet::new(),
 		};
 		let mut args = args.iter();
 
@@ -39,6 +53,12 @@ impl Words {
 				words.plain.push(arg.clone());
 				continue;
 			};
+
+			if SWITCHES.contains(&name) {
+				words.switches.insert(name.to_owned());
+				continue;
+			}
+
 			let value = args
 				.next()
 				.ok_or_else(|| usage(format!("`--{name}` needs a value")))?;
@@ -65,6 +85,10 @@ impl Words {
 		Ok(Some(value))
 	}
 
+	fn switch(&mut self, name: &str) -> bool {
+		self.switches.remove(name)
+	}
+
 	fn required<T: FromStr>(&mut self, name: &str) -> Result<T> {
 		self.option(name)?
 			.ok_or_else(|| usage(format!("`--{name}` is required here")))
@@ -76,7 +100,7 @@ impl Words {
 			return Err(usage(format!("unexpected `{extra}`")));
 		}
 
-		match self.options.keys().next() {
+		match self.options.keys().chain(&self.switches).next() {
 			Some(name) => Err(usage(format!("`--{name}` does not apply here"))),
 			None => Ok(()),
 		}
@@ -90,10 +114,36 @@ impl Words {
 	}
 }
 
+// A question that a camera answers. All of them name a part and a camera.
+fn drawn(kind: &str, words: &mut Words) -> Result<Query> {
+	let camera: String = words.required("camera")?;
+	let shot = Shot {
+		part: words.word(3, "the file or node to draw")?.to_owned(),
+		camera: camera.into(),
+		// Clay changes no outline, so a silhouette does not take it.
+		clay: kind != "silhouette" && words.switch("clay"),
+	};
+
+	Ok(match kind {
+		"picture" => Query::Picture(shot),
+		"silhouette" => Query::Silhouette(shot),
+		"difference" => Query::Difference {
+			shot,
+			from: words.option("from")?,
+			threshold: words.option("threshold")?.unwrap_or(picture::THRESHOLD),
+		},
+		_ => Query::Turntable {
+			shot,
+			views: words.required("views")?,
+		},
+	})
+}
+
 fn ask(mut words: Words) -> Result<Value> {
 	let folder = words.word(1, "the folder of an evaluation")?.to_owned();
 	let revision: Option<String> = words.option("revision")?;
 	let kind = words.word(2, "what to ask")?.to_owned();
+
 	let (question, taken) = match kind.as_str() {
 		"status" => (Query::Status, 3),
 		"summary" => (Query::Summary, 3),
@@ -121,13 +171,48 @@ fn ask(mut words: Words) -> Result<Value> {
 
 			(Query::Section { part, axis, at_mm }, 4)
 		}
+		"picture" | "silhouette" | "difference" | "turntable" => (drawn(&kind, &mut words)?, 4),
 		other => return Err(usage(format!("there is no query `{other}`"))),
 	};
+
 	words.done(taken)?;
 	query::answer(
 		&Store::open(Path::new(&folder))?,
 		revision.as_deref(),
 		&question,
+	)
+}
+
+// Times an edit from one recipe to another or, when a camera is named, a picture.
+fn time(mut words: Words) -> Result<Value> {
+	let first = words
+		.word(1, "a recipe, or the folder of an evaluation")?
+		.to_owned();
+	let second = words.word(2, "the edited recipe, or a part")?.to_owned();
+	let turns = bench::Turns {
+		warmups: words.option("warmups")?.unwrap_or(bench::WARMUPS),
+		repetitions: words.option("repetitions")?.unwrap_or(bench::REPETITIONS),
+	};
+	let camera: Option<String> = words.option("camera")?;
+
+	let Some(camera) = camera else {
+		words.done(3)?;
+
+		return bench::edit(Path::new(&first), Path::new(&second), turns);
+	};
+
+	let revision: Option<String> = words.option("revision")?;
+	let shot = Shot {
+		part: second,
+		camera: camera.into(),
+		clay: words.switch("clay"),
+	};
+	words.done(3)?;
+	bench::picture(
+		&Store::open(Path::new(&first))?,
+		revision.as_deref(),
+		&shot,
+		turns,
 	)
 }
 
@@ -151,18 +236,7 @@ fn dispatch(mut words: Words, examples: &[Example], fixed: &[&str]) -> Result<Va
 			evaluate::run(Path::new(&recipe), Path::new(&out), parent.as_deref())
 		}
 		"query" => ask(words),
-		"bench" => {
-			let parent = words.word(1, "the recipe to start from")?.to_owned();
-			let edited = words.word(2, "the edited recipe")?.to_owned();
-			let warmups = words.option("warmups")?.unwrap_or(bench::WARMUPS);
-			let repetitions = words.option("repetitions")?.unwrap_or(bench::REPETITIONS);
-			words.done(3)?;
-			let turns = bench::Turns {
-				warmups,
-				repetitions,
-			};
-			bench::edit(Path::new(&parent), Path::new(&edited), turns)
-		}
+		"bench" => time(words),
 		other => {
 			let known: Vec<_> = COMMANDS.iter().chain(fixed).collect();
 			Err(usage(format!("there is no command `{other}`")).allowed(json!(known)))

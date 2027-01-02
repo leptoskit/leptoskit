@@ -10,7 +10,8 @@ use crate::{
 	package::{self, Buffers, Measured, Surface},
 	pins::{self, Pin, Pins},
 	recipe::{
-		Bound, Encoding, Op, Profile, Recipe, Resolved, Revolve, Source, Texture, VERSION, thinner,
+		Bound, Encoding, MODEL_FILE, Op, Profile, Recipe, Resolved, Revolve, Source, TEXTURE_FILE,
+		Texture, VERSION, names_file, thinner,
 	},
 	revolve::{Flaw, Grid},
 	store::{REVISION_CHARS, Store, Writer},
@@ -205,7 +206,8 @@ fn length(path: &Path) -> Result<u64> {
 	))
 }
 
-fn written(path: &Path) -> Result<Vec<u8>> {
+/// The bytes of a file that an agent wrote: a regular file within the text limit.
+pub fn written(path: &Path) -> Result<Vec<u8>> {
 	let length = length(path)?;
 
 	if length > MAX_TEXT_BYTES {
@@ -1047,6 +1049,23 @@ impl Revision {
 		parts
 			.chain(textures)
 			.map(|(file, digest)| (file.as_str(), digest.as_str()))
+	}
+
+	/// The first name in this record that no run writes into the record of `revision`: that
+	/// of another revision, or one that no recipe can give a file. Paths are made of these,
+	/// and such a name could lead out of the store.
+	pub fn misnamed(&self, revision: &str) -> Option<&str> {
+		let parts = self.outputs.iter().map(|p| (&p.file, MODEL_FILE));
+		let textures = self.textures.iter().map(|t| (&t.file, TEXTURE_FILE));
+
+		if self.id != revision {
+			return Some(&self.id);
+		}
+
+		parts
+			.chain(textures)
+			.find(|(file, extension)| !names_file(file, extension))
+			.map(|(file, _)| file.as_str())
 	}
 }
 

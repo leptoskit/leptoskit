@@ -8,20 +8,31 @@
 //! No writer removes what somebody else put here, whatever it is called. The lock file
 //! holds the store's mark, which is random, and the name of everything temporary carries
 //! it, so a leftover is known for the store's own. A step result is known by the digest
-//! it starts with, and a revision by its record and the digests in it. What does not
-//! match stays, and so does everything beside it in the same revision. What comes to a
-//! revision that is on its way out goes back to where it was put.
+//! it starts with, a revision by its record and the digests in it, and a picture by its
+//! stamp. What does not match stays, and so does everything beside it in a revision. What
+//! comes to a revision that is on its way out goes back to where it was put. And nothing
+//! is drawn or removed through a link in place of a folder for pictures, or written through
+//! one in place of the lock.
+//!
+//! Paths are made of the names in `head.json` and in a record. One that no run writes there
+//! could lead out of the store, so such a file is refused before anything uses it.
 //!
 //! The one folder that goes with all that is in it is the one that a run builds in.
 use crate::{
 	digest,
 	evaluate::{IMAGE, MESH, Revision},
 	failure::{Code, Failure, Result},
+	stamp,
 };
+#[cfg(unix)]
+use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
 	collections::BTreeSet,
+	fmt::Display,
 	fs::{self, File, Metadata},
 	hash::{BuildHasher, RandomState},
 	io::{self, Read, Write},
@@ -43,6 +54,7 @@ const ENCODER: &str = "encoder.json";
 const LOCK: &str = "lock";
 const REVISIONS: &str = "revisions";
 const CACHE: &str = "cache";
+const PICTURES: &str = "pictures";
 // What a writer makes under a temporary name: a revision being built, a file being
 // written, and what is being removed.
 const STAGE: &str = "stage-";
@@ -61,6 +73,12 @@ pub const REVISIONS_KEPT: usize = 16;
 pub struct Store {
 	root: PathBuf,
 	pub cache_bytes: u64,
+}
+
+/// A picture as it was written: where, and how many bytes.
+pub struct Saved {
+	pub file: PathBuf,
+	pub bytes: usize,
 }
 
 /// The one writer of a store, for as long as this value lives.
@@ -189,9 +207,12 @@ fn used(path: &Path, data: &Metadata) -> Result<SystemTime> {
 		.map_err(|error| Failure::io("read", path, &error))
 }
 
-// The record in a folder, if it is one that a run wrote, to the byte. A link to a folder is
-// somebody's own, wherever it leads, and so is a link to a record.
+// The record in a folder, if it is one that a run wrote for a revision of that name, to the
+// byte. A link to a folder is somebody's own, wherever it leads, and so is a link to a record.
 fn recorded(folder: &Path) -> Result<Option<Revision>> {
+	let as_written = |record: &Revision, bytes: &[u8]| {
+		record.misnamed(name(folder)).is_none() && json!(record).to_string().as_bytes() == bytes
+	};
 	let at = folder.join(RECORD);
 
 	if !is_folder(folder)? || !is_file(&at)? {
@@ -201,7 +222,7 @@ fn recorded(folder: &Path) -> Result<Option<Revision>> {
 	let bytes = read(&at)?;
 	Ok(serde_json::from_slice::<Revision>(&bytes)
 		.ok()
-		.filter(|record| json!(record).to_string().as_bytes() == bytes))
+		.filter(|record| as_written(record, &bytes)))
 }
 
 // Whether this is a file that the record lists, with the bytes that it lists. A link is not.
@@ -220,7 +241,7 @@ fn foreign(revision: &Path) -> Result<Option<PathBuf>> {
 	}
 
 	let at = revision.join(RECORD);
-	let Some(record) = recorded(revision)?.filter(|record| record.id == name(revision)) else {
+	let Some(record) = recorded(revision)? else {
 		return Ok(Some(at));
 	};
 
@@ -231,6 +252,19 @@ fn foreign(revision: &Path) -> Result<Option<PathBuf>> {
 	}
 
 	Ok(None)
+}
+
+// Where a picture belongs, as its stamp has it.
+fn place(revision: &str, picture: &str) -> String {
+	format!("{revision}/{picture}")
+}
+
+// Whether a file among the pictures of a revision is one that a query drew of it, as it
+// drew it.
+fn is_drawn(revision: &str, path: &Path) -> Result<bool> {
+	Ok(path.extension().is_some_and(|extension| extension == "png")
+		&& is_file(path)?
+		&& stamp::is_stamped(&read(path)?, &place(revision, name(path))))
 }
 
 impl Store {
@@ -348,16 +382,34 @@ impl Store {
 		self.writer(lock, mark)
 	}
 
-	// The lock file, locked, and the mark in it. There is none before the first writer.
+	// The lock file, locked, and the mark in it. There is none before the first writer. A
+	// link there could lead to any file, and the mark would go into that one.
 	fn hold(&self) -> Result<(File, Option<String>)> {
 		let path = self.root.join(LOCK);
+		let foreign = |what: &str| {
+			Failure::new(
+				Code::InvalidStore,
+				format!("{} {what}", path.display()),
+				format!(
+					"move {} away, or name a new folder; a run makes its own lock",
+					path.display()
+				),
+			)
+		};
+
+		if standing(&path)?.is_some_and(|data| !data.is_file()) {
+			return Err(foreign(
+				"is where the lock goes, and it is a link or a folder",
+			));
+		}
+
 		let take = || {
-			let lock = File::options()
-				.create(true)
-				.truncate(false)
-				.read(true)
-				.write(true)
-				.open(&path)?;
+			let mut options = File::options();
+			options.create(true).truncate(false).read(true).write(true);
+			// Not even one that took the place of the file just now.
+			#[cfg(unix)]
+			options.custom_flags(OFlags::NOFOLLOW.bits().cast_signed());
+			let lock = options.open(&path)?;
 			lock.lock()?;
 			let mut held = Vec::new();
 			// One more than a mark, to tell a longer file from one.
@@ -369,11 +421,7 @@ impl Store {
 		match std::str::from_utf8(&held) {
 			Ok("") => Ok((lock, None)),
 			Ok(mark) if digest::is_hex(mark, MARK_CHARS) => Ok((lock, Some(mark.to_owned()))),
-			_ => Err(Failure::new(
-				Code::InvalidStore,
-				format!("{} holds something that no run wrote", path.display()),
-				"move that file away, or name a new folder; a run makes its own lock",
-			)),
+			_ => Err(foreign("holds something that no run wrote")),
 		}
 	}
 
@@ -403,16 +451,20 @@ impl Store {
 			Err(error) if absent(&error) => return Ok(None),
 			Err(error) => return Err(Failure::io("read", path, &error)),
 		};
-		serde_json::from_slice(&bytes).map(Some).map_err(|error| {
-			Failure::new(
-				Code::InvalidStore,
-				format!("{} is damaged: {error}", path.display()),
-				format!(
-					"move {} out of the store and run the recipe again; a run writes it anew",
-					away.display()
-				),
-			)
-		})
+		serde_json::from_slice(&bytes)
+			.map(Some)
+			.map_err(|error| Self::spoilt(path, away, error))
+	}
+
+	fn spoilt(path: &Path, away: &Path, why: impl Display) -> Failure {
+		Failure::new(
+			Code::InvalidStore,
+			format!("{} is damaged: {why}", path.display()),
+			format!(
+				"move {} out of the store and run the recipe again; a run writes it anew",
+				away.display()
+			),
+		)
 	}
 
 	pub fn root(&self) -> &Path {
@@ -421,7 +473,19 @@ impl Store {
 
 	pub fn head(&self) -> Result<Option<Head>> {
 		let path = self.root.join(HEAD);
-		Self::read(&path, &path)
+		let head: Option<Head> = Self::read(&path, &path)?;
+		let misnamed = head
+			.iter()
+			.flat_map(|head| [Some(&head.revision), head.previous.as_ref()])
+			.flatten()
+			.find(|revision| !digest::is_hex(revision, REVISION_CHARS));
+
+		if let Some(other) = misnamed {
+			let why = format!("`{other}` is not the name of a revision");
+			return Err(Self::spoilt(&path, &path, why).measured(other.as_str()));
+		}
+
+		Ok(head)
 	}
 
 	pub fn folder(&self, revision: &str) -> PathBuf {
@@ -432,9 +496,19 @@ impl Store {
 		self.folder(revision).join(RECORD).is_file()
 	}
 
-	pub fn record<T: DeserializeOwned>(&self, revision: &str) -> Result<T> {
+	/// What a revision holds. Every path to its files and to its pictures is made of the
+	/// names in here, so they are all ones that a run writes.
+	pub fn record(&self, revision: &str) -> Result<Revision> {
 		let folder = self.folder(revision);
-		Self::read(&folder.join(RECORD), &folder)?.ok_or_else(|| self.unknown(revision))
+		let path = folder.join(RECORD);
+		let record: Revision = Self::read(&path, &folder)?.ok_or_else(|| self.unknown(revision))?;
+
+		if let Some(other) = record.misnamed(revision) {
+			let why = format!("no run writes the name `{other}` there");
+			return Err(Self::spoilt(&path, &folder, why).measured(other));
+		}
+
+		Ok(record)
 	}
 
 	// Every folder under `revisions` with the name of a revision and a record in it, oldest
@@ -475,9 +549,13 @@ impl Store {
 	}
 
 	fn unknown(&self, revision: &str) -> Failure {
+		self.without(format!("no single revision matches `{revision}`"))
+	}
+
+	fn without(&self, message: String) -> Failure {
 		Failure::new(
 			Code::UnknownRevision,
-			format!("no single revision matches `{revision}`"),
+			message,
 			"leave `--revision` out for the current one, or name one of the allowed",
 		)
 		.allowed(self.known().unwrap_or_default())
@@ -646,6 +724,73 @@ impl Writer<'_> {
 		self.write(&self.entry(kind, key), &entry)
 	}
 
+	// The folder for the pictures of a revision, made as far as it is not there. A link in
+	// its place could lead anywhere, so nothing is made or written behind one.
+	fn gallery(&self, revision: &str) -> Result<PathBuf> {
+		let pictures = self.root.join(PICTURES);
+		let folder = pictures.join(revision);
+
+		for path in [&pictures, &folder] {
+			match standing(path)? {
+				Some(data) if data.is_dir() => {}
+				Some(_) => {
+					return Err(Failure::new(
+						Code::InvalidStore,
+						format!(
+							"{} is where pictures go, and it is a link or a file",
+							path.display()
+						),
+						format!("move {} away and ask again", path.display()),
+					));
+				}
+				None => {
+					fs::create_dir(path).map_err(|error| Failure::io("create", path, &error))?;
+				}
+			}
+		}
+
+		Ok(folder)
+	}
+
+	/// Writes a picture of a revision beside the store's revisions, never inside one: a
+	/// revision's folder holds only what its recipe published. Drawing needs no lock, and
+	/// only this last step takes its turn.
+	///
+	/// The file is stamped for its place, by which it is known when its revision goes. It
+	/// takes the place of a picture that was drawn before, and of nothing else. A revision
+	/// can go while it is drawn, and then nothing is written.
+	pub fn save_picture(&self, revision: &str, name: &str, png: &[u8]) -> Result<Saved> {
+		if !self.has(revision) {
+			return Err(self.without(format!(
+				"revision `{revision}` went before its picture was written"
+			)));
+		}
+
+		let file = self.gallery(revision)?.join(name);
+
+		if standing(&file)?.is_some() && !is_drawn(revision, &file)? {
+			return Err(Failure::new(
+				Code::InvalidStore,
+				format!(
+					"{} is where this picture goes, and it is not one that a query drew, or it \
+					 changed since",
+					file.display()
+				),
+				format!(
+					"move {} away and ask again, or give the camera another `name`",
+					file.display()
+				),
+			));
+		}
+
+		let stamped = stamp::stamped(png, &place(revision, name));
+		self.write(&file, &stamped)?;
+		Ok(Saved {
+			file,
+			bytes: stamped.len(),
+		})
+	}
+
 	pub fn set_last_run(&self, report: &Value) -> Result<()> {
 		self.write(&self.root.join(LAST_RUN), report.to_string().as_bytes())
 	}
@@ -725,6 +870,7 @@ impl Writer<'_> {
 
 			for revision in leaving {
 				let_go(&revision)?;
+				self.drop_pictures(name(&revision), remove)?;
 			}
 
 			// One whose record somebody changed since it was chosen is there again, so
@@ -771,6 +917,48 @@ impl Writer<'_> {
 		Ok(leaving)
 	}
 
+	// Whether a revision is there no more. What somebody left in its place is none, but a
+	// link may lead to one, even when nothing is there to follow it to now.
+	fn is_gone(&self, revision: &str) -> Result<bool> {
+		let folder = self.folder(revision);
+		Ok(match standing(&folder)? {
+			Some(data) => data.is_dir() && standing(&folder.join(RECORD))?.is_none(),
+			None => true,
+		})
+	}
+
+	/// Removes the pictures that queries drew of a revision that is gone, one after another,
+	/// and then their folder if nothing else is in it. Whatever no query drew stays where
+	/// it is, and so does a folder that held none of it. `take` removes one. A test can write
+	/// beside it meanwhile, or die.
+	pub fn drop_pictures(
+		&self,
+		revision: &str,
+		mut take: impl FnMut(&Path) -> Result<()>,
+	) -> Result<()> {
+		let pictures = self.root.join(PICTURES);
+		let folder = pictures.join(revision);
+
+		if !self.is_gone(revision)? || !is_folder(&pictures)? || !is_folder(&folder)? {
+			return Ok(());
+		}
+
+		let mut drew = false;
+
+		for path in listed(&folder)? {
+			if is_drawn(revision, &path)? {
+				take(&path)?;
+				drew = true;
+			}
+		}
+
+		if drew {
+			remove_empty(&folder)?;
+		}
+
+		Ok(())
+	}
+
 	// Names the oldest revision that would go and the first thing in it that keeps it.
 	fn full(&self, wanted: usize, staying: &[(PathBuf, PathBuf)]) -> Failure {
 		let next = staying.first().map_or_else(
@@ -799,7 +987,8 @@ impl Writer<'_> {
 	}
 
 	/// Removes what interrupted writers left, then the least recently used step results
-	/// above the byte limit. What no run wrote stays.
+	/// above the byte limit, then the pictures that queries drew of revisions that are
+	/// gone. What neither a run nor a query wrote stays.
 	pub fn sweep(&self) -> Result<()> {
 		// No other writer is alive while this one holds the lock, so everything
 		// temporary with the mark of this store belongs to one that died.
@@ -851,6 +1040,17 @@ impl Writer<'_> {
 			}
 
 			total -= bytes;
+		}
+
+		// A run that died between the two left the pictures of a revision that it removed.
+		let pictures = self.root.join(PICTURES);
+
+		if is_folder(&pictures)? {
+			for folder in listed(&pictures)? {
+				if digest::is_hex(name(&folder), REVISION_CHARS) {
+					self.drop_pictures(name(&folder), remove)?;
+				}
+			}
 		}
 
 		Ok(())

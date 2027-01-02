@@ -2,10 +2,10 @@
 
 This private executable is where the [modelling engine](../../docs/design/modelling-engine.md) is tried out. It does two things:
 
-- It evaluates a **recipe**, a JSON file that describes an asset, into checked GLB and KTX2 files, and answers questions about the result as JSON. This is slice 3, and the part an agent uses.
+- It evaluates a **recipe**, a JSON file that describes an asset, into checked GLB and KTX2 files, and answers questions about the result as JSON. It draws the result from a **camera** file with the renderer the game uses, and compares two revisions picture by picture. This is slices 3 and 4, and the part an agent uses.
 - It keeps the fixed `stone` command of slice 1, which builds the [RPG beach stone](https://github.com/leptoskit/rpg/tree/fbc14bb336dad3167c56b767571f98252244c072/art/blender/props) without a recipe. The stone recipe must give the same five files, byte for byte.
 
-Run from the workspace root. A recipe with textures needs the `ktx` program of KTX-Software on PATH; the files here were checked with version 4.4.2. A recipe without textures needs no encoder. Only `picture` needs a GPU.
+Run from the workspace root. A recipe with textures needs the `ktx` program of KTX-Software on PATH; the files here were checked with version 4.4.2. A recipe without textures needs no encoder. Only pictures need a GPU or a software Vulkan adapter, as [Pictures](#pictures) explains.
 
 ```sh
 export CARGO_BUILD_JOBS=4
@@ -14,14 +14,14 @@ tool=target/release/leptoskit_model_tool
 devenv shell -- mbx test --release -p leptoskit_model_tool -- --include-ignored
 ```
 
-Tests marked as ignored need `ktx`. The others prove the same behaviour on the two recipes with their textures taken away, so they run anywhere.
+Tests marked as ignored need `ktx`, or something to draw with. The others prove as much as they can without either, on the two recipes with their textures taken away, so they run anywhere.
 
 ## The loop for an agent
 
-1. `"$tool" describe` prints the recipe's fields, units, limits, commands and two worked recipes. `"$tool" describe revolve` prints one operation.
+1. `"$tool" describe` prints the recipe's fields, units, limits, commands and two worked recipes. `"$tool" describe revolve` prints one operation, and `"$tool" describe camera` prints the camera file and the questions that use it.
 2. `"$tool" check RECIPE` validates the recipe and its inputs. It says what a run would build and how much work that is. It builds nothing.
 3. `"$tool" run RECIPE --out FOLDER` evaluates the recipe as one transaction and publishes a revision. Add `--parent REVISION` to publish only if that revision is still the current one.
-4. `"$tool" query FOLDER QUESTION` reads a revision. Edit the recipe, run again, and ask what changed.
+4. `"$tool" query FOLDER QUESTION` reads a revision. Edit the recipe, run again, and ask what changed, in the numbers or in the picture.
 
 Every command prints one JSON object on standard output, also when the command is mistyped. It holds `"ok": true` and the answer, or `"ok": false` and an `error`. The exit status is 1 on failure. Add `--pretty` to indent a reply.
 
@@ -66,6 +66,7 @@ Every point of a mesh casts 32 visibility rays, so work grows with the square of
 | `head.json`           | The current revision and the one before it                          |
 | `revisions/REVISION/` | The published files of one revision and `revision.json`, its record |
 | `cache/`              | Step results, each behind the digest of its own bytes               |
+| `pictures/REVISION/`  | The pictures drawn of a revision. They go when it goes              |
 | `last-run.json`       | The reply of the last run, also when it failed                      |
 | `encoder.json`        | The encoder's digest, with the size and times of the file it is of  |
 
@@ -77,13 +78,13 @@ A pin is an operation's version together with the digests of what it writes for 
 
 **Reuse.** Each result has its own key. A mesh level depends on the shape and on that level alone. A texture depends on its pixels, its encoding and the encoder. So **a changed material reuses the cached geometry**, and a changed shape reuses the textures. The reply lists both under `rebuilt` and `reused`.
 
-**Damage.** Every cache entry starts with the SHA-256 of its payload, and a read checks it. A record lists the SHA-256 of every published file. Before a run answers `unchanged`, and before `section` reads a model, the files are compared with the record. Damage fails with `invalid-store` and names what to move out of the store: the damaged file, or the revision that it is in. Move it, do not delete it, if you keep anything of your own there. It is never built into a revision.
+**Damage.** Every cache entry starts with the SHA-256 of its payload, and a read checks it. A record lists the SHA-256 of every published file. Before a run answers `unchanged`, and before `section` or a picture reads a model, the files are compared with the record. Damage fails with `invalid-store` and names what to move out of the store: the damaged file, or the revision that it is in. Move it, do not delete it, if you keep anything of your own there. It is never built into a revision. Paths are made of the names in `head.json` and in a record, and a changed one could lead out of the store. So a revision must be 16 hexadecimal digits and the one that was asked for, and a file must have a plain name that a recipe could give it. Any other name fails the same way, before anything is read or written by it.
 
-**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files and half-removed revisions.
+**Writers.** A run holds `lock` for its whole transaction, so several writers of one store take turns. Making the store is part of that: writers that all find no store make it once, and a run finishes a store that an earlier one left half made. A revision that another writer has already published counts as published. Each run first clears what an interrupted run left behind: staged folders, half-written files and half-removed revisions, and the pictures of a revision that it had removed.
 
 **Removal.** A revision goes in one rename, to `gone-MARK-…/REVISION`, so a run killed halfway leaves nothing that reads as a revision. Then each file that is still as it was published goes by itself, the record last, and a folder goes only when it is empty. So a file that you put there, or change, while the run is at it goes back to `revisions/REVISION/`. If something else stands there by then, it stays in `gone-MARK-…` and each run tries again. Only a program that has a published file open, or works inside that folder, and writes to the file in the instant before it goes loses that write.
 
-**Leftovers.** The first run puts the store's mark into `lock`: 32 random digits. The name of everything temporary carries the mark, as in `stage-MARK-…`, `write-MARK-…` and `gone-MARK-…`. Only a name with this store's own mark is a leftover, so `write-up.md` and `stage-plans/` are safe beside them. A `lock` that holds anything else is refused and left as it is.
+**Leftovers.** The first run puts the store's mark into `lock`: 32 random digits. The name of everything temporary carries the mark, as in `stage-MARK-…`, `write-MARK-…` and `gone-MARK-…`. Only a name with this store's own mark is a leftover, so `write-up.md` and `stage-plans/` are safe beside them. A `lock` that holds anything else, or that is a link, is refused and left as it is.
 
 Two agents that edit the same revision should pass `--parent`. The first to run publishes. The second fails with `parent-moved`, is told the current revision, and publishes nothing over it.
 
@@ -91,20 +92,56 @@ Each run first drops the least recently used cache entries above 256 MiB, and wh
 
 ### Questions
 
-| Query                                   | Answer                                                                                                                       |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `status`                                | The current revision, and the last run's reply with its failure                                                              |
-| `summary`                               | Named parts, files, textures and results, and what decided them: the inputs, the tool, its operations and the encoder        |
-| `measure PART`                          | Size in mm, bounds, area, the share facing outward, volume if closed, triangles, vertices, points, and open or tangled edges |
-| `budget`                                | Every check with what was measured and allowed, and bytes by file                                                            |
-| `changes [--from REVISION]`             | The edits, the results and files that were added, changed, kept or removed, and what moved                                   |
-| `section PART --axis x\|y\|z --at-mm N` | The outline on a plane: its extent, length, and ends left open                                                               |
+| Query                                    | Answer                                                                                                                       |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `status`                                 | The current revision, and the last run's reply with its failure                                                              |
+| `summary`                                | Named parts, files, textures and results, and what decided them: the inputs, the tool, its operations and the encoder        |
+| `measure PART`                           | Size in mm, bounds, area, the share facing outward, volume if closed, triangles, vertices, points, and open or tangled edges |
+| `budget`                                 | Every check with what was measured and allowed, and bytes by file                                                            |
+| `changes [--from REVISION]`              | The edits, the results and files that were added, changed, kept or removed, and what moved                                   |
+| `section PART --axis x\|y\|z --at-mm N`  | The outline on a plane: its extent, length, and ends left open                                                               |
+| `picture PART --camera FILE`             | A PNG of one file, the digest of its pixels, and its silhouette                                                              |
+| `silhouette PART --camera FILE`          | What the part covers in pixels, without writing a picture                                                                    |
+| `difference PART --camera FILE`          | How the same view of the same file differs between two revisions, with a picture of where                                    |
+| `turntable PART --camera FILE --views N` | Pictures from N eyes in a circle, and one sheet of them all                                                                  |
 
 `PART` is a node name or a file name. Add `--revision REVISION` to ask about an earlier revision. The start of its name is enough. `status` describes the folder and takes no revision.
 
 `changes` names an edit by step id and file name, such as `/steps/pebble/profile/wear`, so a step added in front of another moves no path. Without `--from` it compares the current revision with the one before it. No other revision records what it replaced, so name both to compare them.
 
 `section` answers on every plane from the lowest to the highest that touches the part. A plane through a pole cuts a point: no segment, and an extent of zero. A plane that misses is refused with the range that would not.
+
+### Pictures
+
+A camera is a file. It holds the eye, the target, the field of view and the size, and may hold the exposure, the light, the backdrop, a floor and the way edges are smoothed. Everything left out has a default, and the defaults are written out in what names the camera. So a camera and a revision together decide every pixel. Write one camera for a part and use it for every revision of it. The [stone](recipes/beach_stone/review.camera.json) and the [wall](recipes/house_wall/outside.camera.json) each have one.
+
+```json
+{
+	"version": 1,
+	"name": "review",
+	"eyeM": [0.076, 0.11, 0.23],
+	"targetM": [0, 0, 0],
+	"fovYDeg": 21,
+	"size": [512, 512],
+	"light": { "direction": [0.15, -0.21, -0.12] }
+}
+```
+
+`direction` is the way the light travels. Only the way counts: any length but zero draws the same picture.
+
+**What draws it.** The renderer of `leptoskit_3d`, which is the one the game draws with. It loads the published files as the game does, off screen, after proving them against the record. It takes any GPU, or a software Vulkan adapter such as Mesa's lavapipe. Without either the query fails with `no-adapter`. To use lavapipe on Linux, put the Vulkan loader on `LD_LIBRARY_PATH` and point `VK_DRIVER_FILES` at Mesa's `lvp_icd` file. Every reply names the adapter, because pixels are comparable only on the same one.
+
+**The game draws the same picture.** A test builds a game world with the same file, camera and light, lets the game's scene sync and renderer draw it, and requires the same bytes as the query, with no tolerance. It covers the stone plain, on a floor with shadow maps, from straight above, and with frames mixed over time, and the wall. Both paths end in one renderer, so what the test guards is what each does before that: the rotation of the camera, the clip planes, the light, the shadow settings, the post-processing and the device. The game gets the light as the query draws it, with its direction made one long in double precision. A game that holds the numbers of the file in single precision instead rounds them first. In one of the five views that moves one pixel by 1/255, and the test allows no more than that step. It has caught one difference: the two turned the same eye and target into rotations that differed in the last bit, which moved one pixel by 1/255.
+
+**Numbers first.** `silhouette` answers without a picture to look at: `coveredPixels`, `coverage`, the box of every pixel the part touches, the middle of what it covers, and `cutBy`, the sides of the picture that cut it off. `difference` answers with `identical`, and in steps of 1/255 with the mean, the maximum, the pixels that differ at all, the pixels that differ by more than `--threshold` (8 when left out) and the box around them. It also draws the difference, multiplied by `differenceGain` so that a faint one shows. Without `--from` it compares with the revision this one replaced.
+
+**A turntable** turns the eye and the light together about the vertical line through the target, so every view is lit from the same side. Each view reports its `eyeM` and `lightDirection`. Copy them into a camera file to keep that view.
+
+**Clay.** `--clay` draws the same triangles with one plain material and no texture, to judge the form alone.
+
+A view that shows nothing of the part fails with `out-of-view`, and its `next` holds a target and an eye that show all of it from the side the eye was on. A fault in a camera file names its field, as a fault in a recipe does.
+
+Pictures are written beside the revisions, never inside one, so asking for one changes nothing that was published. Each is named `PART@CAMERA.png`, from the file name of the part without `.glb` and the `name` of the camera. `.clay` follows the camera for clay, and after that comes what a view, a sheet or a difference adds. Neither a part nor a camera can have an `@` in its name, so two of them never share a file. Two cameras of one name do: the later picture takes the place of the earlier. If a run drops the revision while a query draws it, the query fails with `unknown-revision` and writes no picture. Each carries a stamp: a text chunk, which viewers skip, with the SHA-256 of its place and of the rest of the file. By that a run knows it when its revision goes. **A picture that you edit, rename or copy is yours**, and so is anything else you keep there. No run removes it, and no query draws over it. A run removes drawn pictures one by one, and their folder only when nothing else is in it, so what you add meanwhile stays too. If `pictures/` or a folder in it is a link, a query refuses to draw there and says what to move, and no run removes anything behind it. Pictures are no part of the byte contract: another GPU or driver gives other pixels.
 
 ### Failures
 
@@ -204,6 +241,45 @@ $ tool chekc work/recipe.json | jq -c '.error | {code, message, allowed}'
 {"code":"usage","message":"there is no command `chekc`","allowed":["describe","check","run","query","bench","cube","stone","picture","stone-inputs"]}
 ```
 
+### The same stone, looked at
+
+This starts again from an empty store and ends with the difference between two revisions as a picture. Nothing in it needs an eye until the last file is opened. Lavapipe drew it.
+
+```console
+$ tool run work/recipe.json --out store | jq -c '{ok, revision, rebuilt}'
+{"ok":true,"revision":"43802465a610719c","rebuilt":["colour","normal","visibility","pebble[0]","pebble[1]"]}
+
+$ tool query store silhouette beach_stone.glb --camera work/review.camera.json | jq -c '{revision, size, silhouette}'
+{"revision":"43802465a610719c","size":[512,512],"silhouette":{"boxPx":[48,151,434,213],"centrePx":[268.33,259.01],"coverage":0.274627685546875,"coveredPixels":71992,"cutBy":[]}}
+
+$ tool query store picture beach_stone.glb --camera work/review.camera.json | jq -c '{revision, camera: .camera.name, picture, renderer: .renderer.adapter}'
+{"revision":"43802465a610719c","camera":"review","picture":{"bytes":171686,"file":"store/pictures/43802465a610719c/beach_stone@review.png","height":512,"rgbaSha256":"32afd48ea36c9d7887513e825a47a269be6b6a62000fe04234cc3238d7dad22e","width":512},"renderer":"llvmpipe (LLVM 21.1.8, 256 bits)"}
+```
+
+The stone covers 27% of the picture and nothing cuts it off, so the camera is a good one to keep. A camera that misses is told where to look:
+
+```console
+$ sed 's/"targetM": \[0, 0, 0\]/"targetM": [0.3, 0.5, 0.9]/' work/review.camera.json > work/away.camera.json
+$ tool query store picture beach_stone.glb --camera work/away.camera.json | jq -c '.error | {code, step, field, measured, next}'
+{"code":"out-of-view","step":null,"field":"eyeM","measured":{"coveredPixels":0},"next":"aim at it: set `targetM` to [0.002376, 1.4e-5, 0.000992] and `eyeM` to [0.092227, 0.134241, 0.280472]. If it is in front of the eye already, its surface faces away: put the eye on the other side"}
+```
+
+Make the stone 2 mm taller each way, look at it from four sides, and ask how the view changed:
+
+```console
+$ sed -i 's/"halfSizeM": \[0.04, 0.015,/"halfSizeM": [0.04, 0.017,/' work/recipe.json
+$ tool run work/recipe.json --out store | jq -c '{ok, revision, previous, rebuilt}'
+{"ok":true,"revision":"a03b8f8714dd3c05","previous":"43802465a610719c","rebuilt":["pebble[0]","pebble[1]"]}
+
+$ tool query store turntable beach_stone.glb --camera work/review.camera.json --views 4 | jq -c '{sheet: .sheet.picture.file, views: [.views[] | {turnDeg, eyeM, boxPx: .silhouette.boxPx}]}'
+{"sheet":"store/pictures/a03b8f8714dd3c05/beach_stone@review.turn-04.sheet.png","views":[{"turnDeg":0.0,"eyeM":[0.076,0.11,0.23],"boxPx":[48,142,434,228]},{"turnDeg":90.0,"eyeM":[0.23,0.11,-0.076],"boxPx":[90,139,332,261]},{"turnDeg":180.0,"eyeM":[-0.076,0.11,-0.23],"boxPx":[47,157,420,232]},{"turnDeg":270.0,"eyeM":[-0.23,0.11,0.076],"boxPx":[79,136,338,251]}]}
+
+$ tool query store difference beach_stone.glb --camera work/review.camera.json | jq -c '{from, to, identical, difference, boxes: [.silhouettes.from.boxPx, .silhouettes.to.boxPx], picture: .pictures.difference.file, gain: .pictures.differenceGain}'
+{"from":"43802465a610719c","to":"a03b8f8714dd3c05","identical":false,"difference":{"boxPx":[48,142,434,228],"differentPixels":76868,"max":155,"mean":3.5267601013183594,"overThreshold":51040,"threshold":8},"boxes":[[48,151,434,213],[48,142,434,228]],"picture":"store/pictures/a03b8f8714dd3c05/beach_stone@review.difference-43802465a610719c.png","gain":1}
+```
+
+The box grew by 9 rows at the top and 6 at the bottom and kept its width, which is what the edit meant to do. The difference picture shows the same: a bright edge above and below, and the vein moved with the surface.
+
 ## Timing an edit
 
 `"$tool" bench PARENT EDITED` times the edit from one recipe to another. It evaluates `PARENT` once. Each turn then copies that store and starts a fresh process that evaluates `EDITED` into the copy, so the edited result is never already there. It discards 3 warm-ups, records 30 repetitions, and reports the median, the 95th percentile and the largest resident memory. It also reports the host's load average before and after, because a time means little without it.
@@ -230,6 +306,36 @@ The target is 75 ms and 96 MiB. On a quiet Intel Xeon at 2.20 GHz with eight log
 
 The two builds ran one after the other in each row. At those loads the time from start to exit is noise: an independent review measured medians of 147 to 284 ms at loads of 30 to 66. Processor time is steadier. It puts the cost of what the review added at about 6 ms, or 8%. About 4 ms of that is the SHA-256 of the three reused textures, 438 KB at the 100 MB a second that this processor manages. So the quiet figure for this code is probably near 48 ms, and that is an estimate, not a measurement. About half of the quiet time is the visibility rays, which test every triangle.
 
+## Timing a picture
+
+`"$tool" bench FOLDER PART --camera FILE` keeps one part loaded and times a request for a picture of it: read the camera file, draw, read the pixels back, encode the PNG, take the digest of the pixels and write the file. It discards 3 warm-ups, records 30 repetitions and reports each step's median. Apart from those it reports opening the device with the part, the first picture with its shader compilation, and the same picture from 5 fresh processes, which is what one `query` costs.
+
+Tasks M and N of the [performance contract](../../docs/design/modelling-engine.md#performance-contract) are a 512 × 512 clay preview in 80 ms and a 1920 × 1080 game still with its history in 500 ms:
+
+```sh
+cp -r setup/model_tool/recipes/beach_stone work && "$tool" stone-inputs work
+"$tool" run work/recipe.json --out store
+# M
+"$tool" bench store beach_stone.glb --camera work/review.camera.json --clay
+# N
+sed 's/"name": "review"/"name": "still"/; s/"size": \[512, 512\]/"size": [1920, 1080], "edges": "overTime", "ground": true/' \
+	work/review.camera.json > work/still.camera.json
+"$tool" bench store beach_stone.glb --camera work/still.camera.json
+```
+
+The development host has no GPU, so lavapipe drew on four cores of the processor, an Intel Xeon at 2.20 GHz shared with other builds:
+
+| M, median of 30                         | Load average | Median | p95      | Least  | Opening  | First picture | Fresh process | Peak memory |
+| --------------------------------------- | ------------ | ------ | -------- | ------ | -------- | ------------- | ------------- | ----------- |
+| Beach stone, 1,496 triangles            | 47           | 106 ms | 496 ms   | 56 ms  | 756 ms   | 1,482 ms      | 1,698 ms      | 113 MiB     |
+| Beach stone again                       | 49           | 109 ms | 274 ms   | 64 ms  | 770 ms   | 726 ms        | 1,053 ms      | 113 MiB     |
+| The same at 104 × 106, 21,840 triangles | 46           | 362 ms | 1,176 ms | 155 ms | 234 ms   | 676 ms        | 2,791 ms      | 124 MiB     |
+| The same again                          | 48           | 654 ms | 1,162 ms | 190 ms | 1,281 ms | 1,590 ms      | 2,453 ms      | 130 MiB     |
+
+**M misses its 80 ms here**, and the scene is smaller than the 80,000 triangles that the contract names, because a recipe cannot make that many. Drawing is 73 to 92% of the time. Encoding the PNG takes 1.4 ms, and the digest of the pixels about 20 ms on a processor without SHA instructions.
+
+**N needs a GPU that this host lacks.** A still with history is 65 frames. One trial on lavapipe took 174 seconds, which says nothing about a target of 500 ms, so no number is recorded. Run the N command above on a machine with a GPU.
+
 ## The fixed stone command
 
 ```sh
@@ -242,7 +348,7 @@ Choose a new directory for each export. Both GLBs share the colour, normal and v
 
 The stone uses the script's triangle diagonals and corner UVs. It stays welded for smooth normals and the 32 visibility rays at each point. The ray pattern uses a local orthonormal frame, so its azimuth can differ from the reference. A ray starts a little off its surface, by 0.55% of the longest side of the object, so a shape is lit the same at any size. The KTX encoder runs with one worker. Compare bytes with the same build, CPU and encoder. Cross-platform reproducibility remains a separate experiment.
 
-The picture reads the level-zero file back from disk. It uses the review camera's eye and vertical field of view with a square crop, a directional light and a plain background. It has no ground plane or contact shadow. The picture sits outside the deterministic asset set, and it still knows only the stone.
+The picture reads the level-zero file back from disk. It uses the review camera's eye and vertical field of view with a square crop, a directional light and a plain background. It has no ground plane or contact shadow. The picture sits outside the deterministic asset set. It knows only the stone, and stays as the reference that slice 1 was reviewed with. Use `query FOLDER picture` for anything else.
 
 ## Changing an operation
 
@@ -267,7 +373,8 @@ This is for work on the tool itself: on the kernel, the mip filter or the file w
 
 - **One shape operation.** A surface is rings around an axis. A straight wall run, a panel, a box, a cut opening and a join of two surfaces all need operations that do not exist.
 - **No pigment operation.** Colour and normal pixels come from outside as locked `rgb8` files. Textures must be a power of two a side and at least as wide as tall.
-- **No picture of a recipe.** `picture` is the fixed stone view. A wall has no camera.
+- **One part in a picture.** A picture shows one file on an empty stage. It cannot show a wall beside a wall, a part in the game's own scene, or a reference photograph to compare with. There is no depth picture, no crop and no mask of object names.
+- **A picture costs a device.** Every `query` starts a process, finds an adapter and compiles the shaders again. That is about a second here, and more than the drawing itself. A process that stays would save it, and there is none.
 - **No random numbers.** The recipe has no `seed`, because no operation draws one.
 - **Models under 21,845 triangles a level**, with one node a file, one primitive and a material that is not a metal.
 - **Writers wait, and nothing more.** Runs into one store take turns behind a file lock. There is no queue, no timeout and no merge of two edits: the one that lost is told so and starts again from the current recipe.
