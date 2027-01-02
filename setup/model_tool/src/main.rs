@@ -24,6 +24,8 @@ mod recipe;
 mod recipe_tests;
 mod revolve;
 mod seen;
+mod serve;
+mod session;
 mod stamp;
 mod stone;
 mod store;

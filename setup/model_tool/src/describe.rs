@@ -9,6 +9,7 @@ use crate::{
 		EXPONENT, MAX_LEVELS, MAX_LOBES, MAX_METRES, MAX_NODES, MAX_ROWS, MAX_SEGMENTS, MAX_STEPS,
 		MAX_TRIANGLES, MAX_WAVES, OPERATIONS, VERSION,
 	},
+	serve::{MAX_LINE, SERVED},
 	store::{CACHE_BYTES, REVISIONS_KEPT},
 	studio::GROUND_SPAN,
 };
@@ -300,6 +301,21 @@ fn overview(examples: &[Example]) -> Value {
 			"bench PARENT EDITED": "time the edit from PARENT to EDITED in fresh processes, \
 				with the load average of the host before and after",
 			"bench FOLDER PART --camera FILE": "time a picture of a part the same way",
+			"serve": "answer requests from standard input until it ends, one JSON object a \
+				line: {id, args}. See `serve` below",
+		},
+		"serve": {
+			"request": "{\"id\": anything, optional, \"args\": the words of a command, such as \
+				[\"query\", \"FOLDER\", \"status\"]}",
+			"reply": "one line for each request, in order: what the command prints, with the id \
+				of the request, or null. A mistake is a reply like any other, and the next \
+				request is read",
+			"commands": SERVED,
+			"maxLineBytes": MAX_LINE,
+			"why": "the GPU, the shaders, the models and the pictures drawn lately stay in \
+				memory, so a second picture takes a small part of the time of the first. The \
+				files of a revision are proved for every request all the same",
+			"end": "close standard input. It exits with 0 once every request has its reply",
 		},
 		"options": {
 			"--revision REVISION": "for query, except status: an earlier revision, or the \

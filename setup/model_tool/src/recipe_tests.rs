@@ -10,6 +10,7 @@ use crate::{
 	query::{self, Query},
 	recipe::{Op, Recipe},
 	seen::Remembered,
+	session::Session,
 	stone,
 	store::{REVISIONS_KEPT, Store},
 	texture,
@@ -100,7 +101,8 @@ impl Bench {
 		revision: Option<&str>,
 		query: &Query,
 	) -> std::result::Result<Value, Failure> {
-		query::answer(&Store::open(&self.store())?, revision, query)
+		let mut session = Session::default();
+		query::answer(&Store::open(&self.store())?, revision, query, &mut session)
 	}
 
 	fn revision(&self, reply: &Value) -> Result<PathBuf> {
@@ -3547,6 +3549,9 @@ fn recipe_modules_name_no_asset() {
 		("query", include_str!("query.rs")),
 		("recipe", include_str!("recipe.rs")),
 		("revolve", include_str!("revolve.rs")),
+		("seen", include_str!("seen.rs")),
+		("serve", include_str!("serve.rs")),
+		("session", include_str!("session.rs")),
 		("store", include_str!("store.rs")),
 		("strict", include_str!("strict.rs")),
 		("studio", include_str!("studio.rs")),

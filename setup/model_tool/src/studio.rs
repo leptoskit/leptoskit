@@ -25,9 +25,6 @@ pub const CLAY: ([f32; 3], f32) = ([0.3, 0.27, 0.24], 0.9);
 pub const FLOOR: ([f32; 3], f32) = ([0.2, 0.2, 0.2], 0.9);
 /// A pixel belongs to the model when at least half of it is covered.
 const COVERED: u8 = 128;
-// The scene asks for an asset by a path before it takes one. Nothing is read from these.
-const MODEL: (AssetId, NodeId, &str) = (AssetId(1), NodeId(1), "model.glb");
-const GROUND: (AssetId, NodeId, &str) = (AssetId(2), NodeId(2), "floor.glb");
 const CHANNELS: usize = 4;
 
 /// What a draw is for.
@@ -212,7 +209,7 @@ impl Frame {
 	}
 
 	/// Frames of one size side by side, row after row, on black.
-	pub fn sheet(frames: &[Self], columns: u32) -> Self {
+	pub fn sheet(frames: &[&Self], columns: u32) -> Self {
 		let (width, height) = frames.first().map_or((0, 0), |f| (f.width, f.height));
 		let rows = (frames.len() as u32).div_ceil(columns.max(1));
 		let row_bytes = (width * columns) as usize * CHANNELS;
@@ -264,9 +261,21 @@ pub fn floor(bounds: [[f32; 3]; 2]) -> (Asset, [f32; 3]) {
 	)
 }
 
-/// One GPU device for the process. Shaders and pipelines are compiled once in it.
+/// One GPU device for the process, and one scene on it. Shaders and pipelines are compiled
+/// once, and the frames that it draws into are shared by every model that stands there.
 pub struct Studio {
 	gpu: Gpu,
+	renderer: Renderer,
+	/// The last number that was given to an asset and its node.
+	last: u32,
+}
+
+/// A model in the studio with its floor, each under one number for its asset and its node.
+/// It is out of sight but while it is drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct Stand {
+	model: u32,
+	floor: u32,
 }
 
 impl Studio {
@@ -284,7 +293,12 @@ impl Studio {
 				 library path and point VK_DRIVER_FILES at Mesa's lavapipe `lvp_icd` file",
 			)
 		})?;
-		Ok(Self { gpu })
+		let renderer = Renderer::new(&gpu);
+		Ok(Self {
+			gpu,
+			renderer,
+			last: 0,
+		})
 	}
 
 	/// What drew the pictures. Pixels are only comparable on one of these.
@@ -299,73 +313,80 @@ impl Studio {
 		})
 	}
 
-	/// Puts `model` in an empty scene, over a floor at the lowest point of `bounds`.
-	pub fn stage(&self, model: Model, bounds: [[f32; 3]; 2]) -> Result<Stage> {
-		let outline = model.outline.map(|outline| self.scene(outline, bounds));
-		Ok(Stage {
-			renderer: self.scene(model.shown, bounds)?,
-			outline: outline.transpose()?,
-		})
+	// Puts an asset in the scene, out of sight.
+	fn set(&mut self, asset: Asset, translation: [f32; 3]) -> u32 {
+		self.last += 1;
+		let (id, node) = (AssetId(self.last), NodeId(self.last));
+		let world = self.renderer.world_mut();
+		world.apply([
+			Op::LoadAsset {
+				asset: id,
+				path: format!("{}.glb", self.last),
+			},
+			Op::Spawn {
+				node,
+				asset: Some(id),
+				parent: None,
+			},
+			Op::SetTransform {
+				node,
+				transform: Transform {
+					translation,
+					..Transform::IDENTITY
+				},
+			},
+			Op::SetVisible {
+				node,
+				visible: false,
+			},
+		]);
+		// It is in memory already, so nothing is left to fetch by that path.
+		world.take_loads();
+		world.asset_loaded(id, Ok(Arc::new(asset)));
+		self.last
 	}
 
-	fn scene(&self, model: Asset, bounds: [[f32; 3]; 2]) -> Result<Renderer> {
+	/// Puts `model` in the studio, over a floor at the lowest point of `bounds`.
+	pub fn stage(&mut self, model: Asset, bounds: [[f32; 3]; 2]) -> Result<Stand> {
 		let (floor, under) = floor(bounds);
-		let mut renderer = Renderer::new(&self.gpu);
-		let world = renderer.world_mut();
-		let spawn = |(asset, node, path): (AssetId, NodeId, &str)| {
-			[
-				Op::LoadAsset {
-					asset,
-					path: path.to_owned(),
-				},
-				Op::Spawn {
-					node,
-					asset: Some(asset),
-					parent: None,
-				},
-			]
+		let stand = Stand {
+			model: self.set(model, [0.; 3]),
+			floor: self.set(floor, under),
 		};
-		world.apply(spawn(MODEL).into_iter().chain(spawn(GROUND)));
-		world.apply([Op::SetTransform {
-			node: GROUND.1,
-			transform: Transform {
-				translation: under,
-				..Transform::IDENTITY
-			},
-		}]);
-		// The assets are in memory already, so nothing is left to fetch by path.
-		world.take_loads();
-		world.asset_loaded(MODEL.0, Ok(Arc::new(model)));
-		world.asset_loaded(GROUND.0, Ok(Arc::new(floor)));
 
-		for event in world.take_events() {
+		for event in self.renderer.world_mut().take_events() {
 			if let Event::AssetFailed { message, .. } = event {
 				return Err(failed(message));
 			}
 		}
 
-		Ok(renderer)
+		Ok(stand)
 	}
-}
 
-/// One model in the studio, ready to be drawn from any camera.
-pub struct Stage {
-	renderer: Renderer,
-	/// Draws the masks. None when `renderer` has nothing to spare for them.
-	outline: Option<Renderer>,
-}
+	/// Takes a model out of the studio again.
+	pub fn strike(&mut self, stand: Stand) {
+		let out = [stand.model, stand.floor].into_iter().flat_map(|id| {
+			[
+				Op::Remove { node: NodeId(id) },
+				Op::UnloadAsset { asset: AssetId(id) },
+			]
+		});
+		self.renderer.world_mut().apply(out);
+	}
 
-impl Stage {
-	pub fn draw(&mut self, camera: &Camera, pass: Pass) -> Result<Frame> {
+	/// Draws one model as `camera` sees it, as if no other were there.
+	pub fn draw(&mut self, stand: Stand, camera: &Camera, pass: Pass) -> Result<Frame> {
 		let view = camera.view();
 		let picture = pass == Pass::Picture;
 		let over_time = picture && camera.edges == Edges::OverTime;
 		let [red, green, blue] = single(camera.backdrop);
 		let distance = (Vec3::from(single(camera.target_m)) - view.eye).length();
-		let renderer = match &mut self.outline {
-			Some(outline) if pass == Pass::Mask => outline,
-			_ => &mut self.renderer,
+		let grounded = picture && camera.ground;
+		let show = |id: u32, visible: bool| Op::SetVisible {
+			node: NodeId(id),
+			visible,
 		};
+		let renderer = &mut self.renderer;
 		renderer.world_mut().apply([
 			Op::SetCamera {
 				transform: Transform {
@@ -394,7 +415,7 @@ impl Stage {
 			}),
 			Op::SetExposure(camera.exposure as f32),
 			Op::SetShadows(ShadowConfig {
-				enabled: picture && camera.ground,
+				enabled: grounded,
 				max_distance: distance * SHADOW_REACH,
 				..ShadowConfig::default()
 			}),
@@ -407,15 +428,15 @@ impl Stage {
 				},
 				..PostProcessConfig::default()
 			}),
-			Op::SetVisible {
-				node: GROUND.1,
-				visible: picture && camera.ground,
-			},
+			show(stand.model, true),
+			show(stand.floor, grounded),
 		]);
 		renderer.advance(0.);
 		let [width, height] = camera.size;
 		let rgba = renderer.render_to_rgba(width, height).map_err(failed)?;
 		let waiting = renderer.stats().waiting;
+		let world = renderer.world_mut();
+		world.apply([show(stand.model, false), show(stand.floor, false)]);
 
 		if waiting > 0 {
 			return Err(failed(format!("{waiting} parts were still being prepared")));
@@ -481,36 +502,15 @@ fn clay(glb: &[u8]) -> Option<Vec<u8>> {
 	))
 }
 
-/// A published model, ready for a stage.
-#[derive(Debug)]
-pub struct Model {
-	/// What a picture shows.
-	pub shown: Asset,
-	/// The same geometry as clay, when that is not what `shown` is. A mask says which
-	/// pixels the model covers, and no material or texture of a published model has a say
-	/// in that, so it is drawn without them for a small part of the work.
-	pub outline: Option<Asset>,
-}
-
 /// Loads a published model as the game does, with the textures beside it.
-pub fn model(folder: &Path, file: &str, as_clay: bool) -> Result<Model> {
+pub fn model(folder: &Path, file: &str, as_clay: bool) -> Result<Asset> {
 	let path = folder.join(file);
-	let bytes = fs::read(&path).map_err(|error| Failure::io("read", &path, &error))?;
-	let load = |bytes: &[u8]| {
-		Asset::from_slice_with(bytes, |name| package::beside(folder, name))
-			.map_err(|error| unreadable(file, error))
-	};
-	let plain = clay(&bytes).ok_or_else(|| unreadable(file, "it is not a glTF binary"))?;
-	let plain = load(&plain)?;
-	Ok(if as_clay {
-		Model {
-			shown: plain,
-			outline: None,
-		}
-	} else {
-		Model {
-			shown: load(&bytes)?,
-			outline: Some(plain),
-		}
-	})
+	let mut bytes = fs::read(&path).map_err(|error| Failure::io("read", &path, &error))?;
+
+	if as_clay {
+		bytes = clay(&bytes).ok_or_else(|| unreadable(file, "it is not a glTF binary"))?;
+	}
+
+	Asset::from_slice_with(&bytes, |name| package::beside(folder, name))
+		.map_err(|error| unreadable(file, error))
 }
