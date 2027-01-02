@@ -17,6 +17,7 @@ use leptoskit_rpc::live::ServerFrame;
 use leptoskit_rpc::live::Update;
 use serde_json::Value;
 use serde_json::json;
+use support::analytics;
 use support::backups;
 use support::billing;
 use support::config;
@@ -751,6 +752,62 @@ async fn an_app_with_an_apple_key_or_team_of_its_own_gets_no_other() {
 #[tokio::test]
 async fn a_hub_serves_only_its_own_cluster() {
 	notifications::a_hub_serves_only_its_own_cluster(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn an_app_with_analytics_is_served_by_the_collector() {
+	analytics::an_app_with_analytics_is_served_by_the_collector(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_collector_is_told_what_it_may_collect_and_where() {
+	analytics::a_collector_is_told_what_it_may_collect_and_where(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn an_analytics_tenant_outlives_the_releases_that_use_it() {
+	analytics::an_analytics_tenant_outlives_the_releases_that_use_it(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_rolled_back_or_rescaled_release_keeps_its_analytics() {
+	analytics::a_rolled_back_or_rescaled_release_keeps_its_analytics(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_collector_serves_only_its_own_cluster() {
+	analytics::a_collector_serves_only_its_own_cluster(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn revoking_a_worker_gives_its_analytics_tenants_new_values() {
+	analytics::revoking_a_worker_gives_its_analytics_tenants_new_values(&support::app().await)
+		.await;
+}
+
+#[tokio::test]
+async fn a_copied_analytics_value_opens_nowhere_else() {
+	analytics::a_copied_analytics_value_opens_nowhere_else(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn analytics_move_with_their_project() {
+	analytics::analytics_move_with_their_project(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_deleted_project_names_its_analytics_databases() {
+	analytics::a_deleted_project_names_its_analytics_databases(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn counted_analytics_are_never_billed() {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	let app = support::app_with(db, |config| {
+		config.catalogue = Some(billing::catalogue());
+	})
+	.await;
+	analytics::counted_analytics_are_never_billed(&app).await;
 }
 
 #[tokio::test]

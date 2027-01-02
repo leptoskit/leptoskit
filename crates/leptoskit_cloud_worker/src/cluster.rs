@@ -2809,6 +2809,7 @@ YWUKoMZOuxwmHeU=
 			database: Some(database_name(&environment)),
 			database_shard: None,
 			notifications: Some(notifications_database_name(&environment)),
+			analytics: None,
 		};
 		let outcome = role(&recording, None).destroy(&input, &log).await;
 
@@ -3023,6 +3024,7 @@ YWUKoMZOuxwmHeU=
 			database: Some(db_name.clone()),
 			database_shard: Some("shared-2".to_owned()),
 			notifications: Some(notifications_database_name(&environment)),
+			analytics: None,
 		};
 		let outcome = cluster.destroy(&destroy_input, &log).await;
 		assert_eq!(outcome, DestroyOutcome::Destroyed);

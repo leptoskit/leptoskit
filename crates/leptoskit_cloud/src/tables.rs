@@ -960,6 +960,97 @@ pub struct NotificationLease {
 	pub created_at: Timestamp,
 }
 
+/// An environment's managed analytics: its tenant on its cluster's shared
+/// collector. The cluster's worker makes its database; this row is what the
+/// control plane decided, the role's password and the token the app and the
+/// collector share, each sealed with the organisation's data key and bound to
+/// this row. Only the collector's own operation returns them.
+#[table(name = "analytics_tenants", index(cluster_id), index(project_id))]
+pub struct AnalyticsTenant {
+	pub id: Id<Self>,
+	#[db(unique, on_delete = cascade)]
+	pub environment_id: Id<Environment>,
+	#[db(no_foreign_key)]
+	pub organization_id: Id<Organization>,
+	#[db(no_foreign_key)]
+	pub project_id: Id<Project>,
+	#[db(no_foreign_key)]
+	pub cluster_id: Id<Cluster>,
+	/// The database's name and its role's, from the environment's ID:
+	/// never another environment's, and never used again.
+	#[db(unique, min_len = 8, max_len = 63)]
+	pub database: String,
+	/// Counts the passwords the role has had, and the tokens, from 1.
+	pub credential_version: i64,
+	#[db(secret)]
+	pub sealed_password: Vec<u8>,
+	#[db(secret)]
+	pub sealed_token: Vec<u8>,
+	/// The credential version the values below are sealed to, while they
+	/// replace the ones above: from when a worker that was given the old
+	/// ones is revoked, until a release that leased these is applied.
+	pub next_version: Option<i64>,
+	#[db(secret)]
+	pub next_sealed_password: Option<Vec<u8>>,
+	#[db(secret)]
+	pub next_sealed_token: Option<Vec<u8>>,
+	/// Whether a release that uses it has been applied: the collector is
+	/// given it from then on.
+	pub ready: bool,
+	/// Whether the live release uses it. When it doesn't, the collector
+	/// takes nothing for it and only removes what expires.
+	pub serving: bool,
+	/// Its environment is being deleted: the collector drops it, and the
+	/// removal drops its database.
+	pub removing: bool,
+	/// Goes up whenever anything the collector is given for it changes: its
+	/// values, hostnames, organisation, whether it is used, and what its
+	/// project's owner allows.
+	pub version: i64,
+	/// What the collector last said: `serving` or `failed`, for
+	/// `reported_version`.
+	#[db(max_len = 16)]
+	pub hub_state: Option<String>,
+	#[db(max_len = 500)]
+	pub hub_reason: Option<String>,
+	pub reported_version: Option<i64>,
+	pub reported_at: Option<Timestamp>,
+	/// Where the next usage report must start.
+	#[db(max_len = 128)]
+	pub usage_cursor: Option<String>,
+	/// Every event the collector has counted. It is kept here, and never in
+	/// `usage_totals`, because nothing is charged for it: what prices usage,
+	/// caps spending and exports invoices reads only that table.
+	#[db(default = 0)]
+	pub events: i64,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// That a collector was given a tenant's values: which version, which names,
+/// written in the transaction that answers it, before the values leave. Kept
+/// after the tenant is gone, as the record of where a value went.
+#[table(name = "analytics_leases", index(tenant_id), index(environment_id))]
+pub struct AnalyticsLease {
+	pub id: Id<Self>,
+	#[db(no_foreign_key)]
+	pub tenant_id: Id<AnalyticsTenant>,
+	#[db(no_foreign_key)]
+	pub worker_id: Id<Worker>,
+	#[db(no_foreign_key)]
+	pub organization_id: Id<Organization>,
+	#[db(no_foreign_key)]
+	pub environment_id: Id<Environment>,
+	pub version: i64,
+	/// The values' names: the database's address and the token, and those
+	/// replacing them.
+	pub names: Json<Vec<String>>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
 /// How much of one meter an organisation's project used in one calendar
 /// month (UTC). Not a foreign key to anything: usage outlives the project
 /// it was for.

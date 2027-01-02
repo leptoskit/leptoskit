@@ -474,6 +474,12 @@ async fn claim_job(cx: &rpc::MutationCx, asked: ClaimJob) -> rpc::Result<Option<
 				 with `notification_tenants`",
 			));
 		}
+		WorkerRole::Analytics => {
+			return Err(rpc::Error::forbidden(
+				"analytics_worker_takes_no_jobs: an analytics worker asks for its tenants with \
+				 `analytics_tenants`",
+			));
+		}
 		WorkerRole::Build => vec![JobKind::BuildServer, JobKind::Publish],
 		WorkerRole::Cluster => {
 			vec![
@@ -2006,8 +2012,8 @@ impl rpc::Operation for EnvironmentSecrets {
 	}
 }
 
-/// Opens all secret and hosted-notification values for `environment_id` for
-/// log and failure-reason redaction.
+/// Opens all secret, hosted-notification and managed-analytics values for
+/// `environment_id` for log and failure-reason redaction.
 async fn load_environment_secrets(
 	db: &impl leptoskit_db::Read,
 	services: &super::Services,
@@ -2019,7 +2025,10 @@ async fn load_environment_secrets(
 		.await?;
 	let hosted = super::notifications::for_environment(db, environment_id)
 		.await?
-		.is_some();
+		.is_some()
+		|| super::analytics::for_environment(db, environment_id)
+			.await?
+			.is_some();
 
 	if rows.is_empty() && !hosted {
 		return Ok(Vec::new());
@@ -2058,6 +2067,7 @@ async fn load_environment_secrets(
 		})
 		.collect::<rpc::Result<Vec<String>>>()?;
 	values.extend(super::notifications::printable(db, &key, environment.id).await?);
+	values.extend(super::analytics::printable(db, &key, environment.id).await?);
 	Ok(values)
 }
 

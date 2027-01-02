@@ -165,6 +165,28 @@ fn check_facts(facts: &ClusterFacts) -> rpc::Result<()> {
 		}
 	}
 
+	if let Some(collector) = &facts.analytics {
+		if !crate::release::is_dns_label(&collector.namespace) {
+			return Err(rpc::Error::invalid(
+				"invalid_facts: the analytics collector's namespace is a DNS label, such as \
+				 `leptoskit-analytics`",
+			));
+		}
+
+		if !is_host(&collector.host) || !collector.host.contains('.') {
+			return Err(rpc::Error::invalid(
+				"invalid_facts: the analytics collector's host is a DNS name in lower case, such \
+				 as `collector.leptoskit-analytics.svc.cluster.local`",
+			));
+		}
+
+		if collector.port == 0 {
+			return Err(rpc::Error::invalid(
+				"invalid_facts: the analytics collector's port is 1 to 65535",
+			));
+		}
+	}
+
 	if facts.max_environments == Some(0) {
 		return Err(rpc::Error::invalid(
 			"invalid_facts: `max_environments` must be at least 1",
@@ -394,6 +416,14 @@ fn described(facts: &ClusterFacts) -> String {
 		}
 	);
 
+	if let Some(collector) = &facts.analytics {
+		let _ = write!(
+			line,
+			", analytics {}:{} in {}",
+			collector.host, collector.port, collector.namespace
+		);
+	}
+
 	if facts.draining {
 		line.push_str(", draining");
 	}
@@ -471,6 +501,22 @@ pub(crate) async fn set_cluster_facts(
 			"cluster_has_databases: environments keep a notifications database on the \
 			 Postgres server of `{name}`, so its facts must say where it is"
 		)));
+	}
+
+	if (facts.analytics.is_none() || facts.postgres.is_none())
+		&& super::analytics::on_cluster(cx.tx(), cluster.id).await?
+	{
+		return Err(rpc::Error::conflict(if facts.analytics.is_none() {
+			format!(
+				"cluster_has_analytics: environments on `{name}` are served by its analytics \
+				 collector, so its facts must say where it is"
+			)
+		} else {
+			format!(
+				"cluster_has_databases: environments keep an analytics database on the Postgres \
+				 server of `{name}`, so its facts must say where it is"
+			)
+		}));
 	}
 
 	// Where every environment's processes send their database password
@@ -617,7 +663,11 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 
 	match (args.role, &args.organization, &args.cluster) {
 		(WorkerRole::Build, _, None)
-		| (WorkerRole::Cluster | WorkerRole::Notifications, None, Some(_)) => {}
+		| (
+			WorkerRole::Cluster | WorkerRole::Notifications | WorkerRole::Analytics,
+			None,
+			Some(_),
+		) => {}
 		(WorkerRole::Build, _, Some(_)) => {
 			return Err(rpc::Error::invalid(
 				"invalid_pairing: a build worker serves a pool, not a cluster",
@@ -641,6 +691,16 @@ async fn issue(cx: &rpc::MutationCx, args: IssuePairing) -> rpc::Result<IssuedPa
 		(WorkerRole::Notifications, Some(_), Some(_)) => {
 			return Err(rpc::Error::invalid(
 				"invalid_pairing: a notifications worker serves every organisation on its cluster",
+			));
+		}
+		(WorkerRole::Analytics, _, None) => {
+			return Err(rpc::Error::invalid(
+				"invalid_pairing: an analytics worker needs its `cluster`",
+			));
+		}
+		(WorkerRole::Analytics, Some(_), Some(_)) => {
+			return Err(rpc::Error::invalid(
+				"invalid_pairing: an analytics worker serves every organisation on its cluster",
 			));
 		}
 	}
@@ -776,6 +836,31 @@ pub(crate) async fn revoke_worker(
 			.await?;
 		}
 	}
+
+	// As does each of its analytics tenants.
+	if matches!(row.role, WorkerRole::Cluster | WorkerRole::Analytics)
+		&& let Some(cluster) = row.cluster_id
+	{
+		let vault = &services(cx.context())?.shipping().vault;
+
+		for rotated in super::analytics::rotate(cx.tx(), vault, cluster).await? {
+			audit::record(
+				cx.tx(),
+				&Actor::Person(account),
+				if rotated.done {
+					"analytics.rotate"
+				} else {
+					"analytics.rotate_failed"
+				},
+				Some(rotated.organization),
+				Some(rotated.project),
+				Some(format!("{} after revoking {}", rotated.tenant, row.name)),
+				&client(cx.context()),
+			)
+			.await?;
+		}
+	}
+
 	let held = Job::query()
 		.filter(|job| job.worker_id.eq(Some(id)) & job.state.eq(JobState::Leased))
 		.all(cx.tx())

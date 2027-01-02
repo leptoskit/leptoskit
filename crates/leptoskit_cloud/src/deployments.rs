@@ -182,11 +182,16 @@ pub enum HostedService {
 	Notifications,
 	/// `leptoskit_cms`, served by the cluster's CMS hub: see [`crate::cms`].
 	Cms,
+	/// `leptoskit_analytics`, served by the cluster's analytics collector:
+	/// see [`crate::analytics`].
+	Analytics,
 }
 
 impl HostedService {
 	/// The hosted service a `[services.<name>]` table's registry `crate`
-	/// is, if any.
+	/// is, if any. `leptoskit_analytics` isn't found here yet: an app that
+	/// declares it runs it as a process of its own, and a deployment has to
+	/// say [`Self::Analytics`] to be served by the collector.
 	#[must_use]
 	pub fn for_crate(name: &str) -> Option<Self> {
 		if name == crate::notifications::CRATE {

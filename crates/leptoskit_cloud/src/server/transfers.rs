@@ -10,9 +10,10 @@
 //!
 //! - what is sealed with the old organisation's data key is opened and sealed
 //!   again with the new one's, bound to its new place: secrets, the
-//!   passwords of managed databases, and what hosted notifications share;
+//!   passwords of managed databases, and what hosted notifications and
+//!   managed analytics share;
 //! - the rows that name the organisation beside the project follow it:
-//!   deployments, databases and their backups, and notifications;
+//!   deployments, databases and their backups, notifications, and analytics;
 //! - what let the old organisation's people and programs in stops: the API
 //!   tokens bound to the project, and the roles given on it. The new
 //!   organisation's roles decide from then on.
@@ -54,6 +55,7 @@ use super::vault::Vault;
 use crate::access::Permission;
 use crate::operator::JobState;
 use crate::projects::TransferredProject;
+use crate::tables::AnalyticsTenant;
 use crate::tables::ApiToken;
 use crate::tables::Database;
 use crate::tables::DatabaseBackup;
@@ -368,11 +370,16 @@ impl Moving<'_> {
 			.all(tx)
 			.await?;
 		let tenants = NotificationTenant::query()
+			.filter(|row| row.environment_id.in_list(ids.clone()))
+			.all(tx)
+			.await?;
+		let analytics = AnalyticsTenant::query()
 			.filter(|row| row.environment_id.in_list(ids))
 			.all(tx)
 			.await?;
 
-		if secrets.is_empty() && databases.is_empty() && tenants.is_empty() {
+		if secrets.is_empty() && databases.is_empty() && tenants.is_empty() && analytics.is_empty()
+		{
 			return Ok(());
 		}
 
@@ -401,6 +408,11 @@ impl Moving<'_> {
 
 		for mut row in tenants {
 			super::notifications::seal_again(&mut row, &keys)?;
+			row.save(tx).await?;
+		}
+
+		for mut row in analytics {
+			super::analytics::seal_again(&mut row, &keys)?;
 			row.save(tx).await?;
 		}
 

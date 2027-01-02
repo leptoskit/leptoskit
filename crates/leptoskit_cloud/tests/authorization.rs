@@ -754,6 +754,8 @@ impl Fixture {
 			| "cluster_environments"
 			| "notification_tenants"
 			| "report_notifications"
+			| "analytics_tenants"
+			| "report_analytics"
 			| "reconcile_solana_collections"
 			| "solana_collectible_subscriptions" => json!({}),
 			"rpc.service_token" => json!({ "service": "billing" }),
@@ -1056,7 +1058,7 @@ impl Fixture {
 				})
 			}
 			"variables" | "secrets" | "domains" | "database" | "database_backups"
-			| "notifications" | "test_notification" | "create_backup" => {
+			| "notifications" | "analytics" | "test_notification" | "create_backup" => {
 				json!({ "organization": organization, "project": "web", "environment": "staging" })
 			}
 			// Whoever may unset may set, and set these just before.
@@ -1461,6 +1463,9 @@ async fn a_worker_runs_only_the_protocol() {
 				"notification_tenants" | "report_notifications" => answer
 					.message()
 					.starts_with("notifications_worker_required"),
+				"analytics_tenants" | "report_analytics" => {
+					answer.message().starts_with("analytics_worker_required")
+				}
 				_ => answer.message().starts_with("job_not_held"),
 			},
 
@@ -1502,6 +1507,10 @@ async fn a_cluster_worker_runs_only_the_protocol() {
 						&& answer
 							.message()
 							.starts_with("notifications_worker_required")
+				}
+				"analytics_tenants" | "report_analytics" => {
+					answer.status == 403
+						&& answer.message().starts_with("analytics_worker_required")
 				}
 				"report_status" => {
 					answer.status == 404 && answer.message().starts_with("environment_not_found")

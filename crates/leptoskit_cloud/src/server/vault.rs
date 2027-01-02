@@ -24,6 +24,7 @@ use leptoskit_db::Id;
 use leptoskit_rpc as rpc;
 use uuid::Uuid;
 
+use crate::tables::AnalyticsTenant;
 use crate::tables::ApplePushKey;
 use crate::tables::DataKey;
 use crate::tables::Database;
@@ -45,6 +46,10 @@ const PASSWORD_PURPOSE: &[u8] = b"leptoskit-cloud vault database password v1";
 /// What a hosted notifications tenant's sealed values are bound to, before
 /// which value and its place.
 const TENANT_PURPOSE: &[u8] = b"leptoskit-cloud vault notifications tenant v1";
+
+/// What a managed analytics tenant's sealed values are bound to, before
+/// which value and its place.
+const ANALYTICS_TENANT_PURPOSE: &[u8] = b"leptoskit-cloud vault analytics tenant v1";
 
 /// What an organisation's Apple push key is sealed for.
 const APPLE_PUSH_KEY_PURPOSE: &[u8] = b"leptoskit-cloud vault apple push key v1";
@@ -90,13 +95,37 @@ pub(crate) struct DatabasePlace {
 	pub(crate) version: i64,
 }
 
-/// Where a hosted notifications tenant's values live: what its role's
-/// password, its token and its web push key are sealed to.
+/// A tenant of one of a cluster's shared services. What one service's tenant
+/// has sealed never opens as another's, even at the same IDs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HostedTenant {
+	Notifications(Id<NotificationTenant>),
+	Analytics(Id<AnalyticsTenant>),
+}
+
+impl HostedTenant {
+	const fn purpose(self) -> &'static [u8] {
+		match self {
+			Self::Notifications(_) => TENANT_PURPOSE,
+			Self::Analytics(_) => ANALYTICS_TENANT_PURPOSE,
+		}
+	}
+
+	fn uuid(self) -> Uuid {
+		match self {
+			Self::Notifications(id) => id.uuid(),
+			Self::Analytics(id) => id.uuid(),
+		}
+	}
+}
+
+/// Where a shared service's tenant's values live: what its role's password,
+/// its token and its web push key are sealed to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TenantPlace {
 	pub(crate) organization: Id<Organization>,
 	pub(crate) environment: Id<Environment>,
-	pub(crate) tenant: Id<NotificationTenant>,
+	pub(crate) tenant: HostedTenant,
 	pub(crate) version: i64,
 }
 
@@ -406,7 +435,7 @@ impl Unwrapped {
 impl Unwrapped {
 	fn tenant_context(place: &TenantPlace, value: TenantValue) -> [Vec<u8>; 6] {
 		[
-			TENANT_PURPOSE.to_vec(),
+			place.tenant.purpose().to_vec(),
 			value.label().to_vec(),
 			uuid_bytes(place.organization.uuid()).to_vec(),
 			uuid_bytes(place.environment.uuid()).to_vec(),
@@ -472,7 +501,7 @@ mod tests {
 		let home = TenantPlace {
 			organization,
 			environment: Id::from_uuid(Uuid::from_u128(3)),
-			tenant: Id::from_uuid(Uuid::from_u128(4)),
+			tenant: HostedTenant::Notifications(Id::from_uuid(Uuid::from_u128(4))),
 			version: 1,
 		};
 		let sealed = key
@@ -494,7 +523,12 @@ mod tests {
 				..home
 			},
 			TenantPlace {
-				tenant: Id::from_uuid(Uuid::from_u128(9)),
+				tenant: HostedTenant::Notifications(Id::from_uuid(Uuid::from_u128(9))),
+				..home
+			},
+			// The analytics tenant at the same ID.
+			TenantPlace {
+				tenant: HostedTenant::Analytics(Id::from_uuid(home.tenant.uuid())),
 				..home
 			},
 			TenantPlace { version: 2, ..home },
