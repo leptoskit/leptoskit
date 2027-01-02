@@ -898,6 +898,225 @@ fn the_same_ground_gives_the_same_steps() {
 	assert_eq!(run(), run());
 }
 
+const OBSTACLE_WALK_SECONDS: f32 = 2.5;
+const OBSTACLE_HALF_WIDTH: f32 = 0.6;
+const OBSTACLE_MAX_CLIP: f32 = 0.008;
+const OBSTACLE_STRICT_CLIP: f32 = 0.005;
+const OBSTACLE_MAX_SLIDE: f32 = 0.005;
+const OBSTACLE_MIN_CLEAR: f32 = 0.01;
+const OBSTACLE_Z_CENTER: f32 = 1.15;
+
+#[derive(Default)]
+struct ObstaclePass {
+	worst_clip: f32,
+	peak_sole: f32,
+	max_slide: f32,
+	min_knee: f32,
+	crossed: bool,
+}
+
+impl ObstaclePass {
+	fn sample_sole(&mut self, rig: &Rig, obstacle_z: (f32, f32), obstacle_y: &impl Fn(f32) -> f32) {
+		for (foot, toes, _) in FEET {
+			let points = [
+				rig.on_bone(foot, HEEL),
+				rig.on_bone(toes, BALL),
+				rig.on_bone(toes, TIP),
+			];
+
+			for point in points {
+				if (obstacle_z.0..=obstacle_z.1).contains(&point.z) {
+					self.crossed = true;
+					self.peak_sole = self.peak_sole.max(point.y);
+					self.worst_clip = self.worst_clip.max(obstacle_y(point.z) - point.y);
+				}
+			}
+		}
+	}
+}
+
+/// Checks every sole point (heel, ball, toe tip) of both feet over a walk
+/// across an obstacle whose surface height inside its footprint is `obstacle_y`.
+fn walk_over_obstacle(
+	mut rig: Rig,
+	obstacle_z: (f32, f32),
+	obstacle_y: impl Fn(f32) -> f32,
+) -> ObstaclePass {
+	let mut pass = ObstaclePass {
+		min_knee: f32::INFINITY,
+		..ObstaclePass::default()
+	};
+
+	for _ in 0..(OBSTACLE_WALK_SECONDS / STEP) as usize {
+		rig.steps(1);
+		pass.sample_sole(&rig, obstacle_z, &obstacle_y);
+
+		for leg in LEGS {
+			pass.min_knee = pass.min_knee.min(knee(&rig, leg));
+		}
+
+		for footing in rig.character().feet().unwrap() {
+			pass.max_slide = pass.max_slide.max(footing.slide);
+		}
+	}
+
+	assert!(pass.crossed, "character must walk across the obstacle");
+	pass
+}
+
+#[test]
+fn swinging_foot_clears_low_box_obstacle_without_clipping() {
+	const HALF_Z: f32 = 0.08;
+	const HEIGHT: f32 = 0.18;
+	const POSITIONS: [f32; 5] = [0.80, 1.05, OBSTACLE_Z_CENTER, 1.45, 2.05];
+
+	let ground = Ground::default();
+
+	for z_center in POSITIONS {
+		let mut rig = walker(adult("walk"), ground);
+		rig.app.world_mut().spawn((
+			Transform3d::from_xyz(0.0, HEIGHT * 0.5, z_center),
+			Collider::cuboid(Vec3::new(OBSTACLE_HALF_WIDTH, HEIGHT * 0.5, HALF_Z)),
+		));
+
+		let pass = walk_over_obstacle(rig, (z_center - HALF_Z, z_center + HALF_Z), |_| HEIGHT);
+
+		assert!(
+			pass.worst_clip <= OBSTACLE_MAX_CLIP,
+			"at z={z_center}, clip={}",
+			pass.worst_clip
+		);
+		assert!(
+			pass.peak_sole >= HEIGHT + OBSTACLE_MIN_CLEAR,
+			"at z={z_center}, peak={}",
+			pass.peak_sole
+		);
+		assert!(pass.max_slide < OBSTACLE_MAX_SLIDE, "z={z_center}");
+		assert!(pass.min_knee > 0.0, "z={z_center}");
+	}
+}
+
+#[test]
+fn swinging_foot_clears_fallen_cylinder_log_without_clipping() {
+	use std::f32::consts::FRAC_PI_2;
+
+	const RADIUS: f32 = 0.085;
+	const HALF_LENGTH: f32 = 0.5;
+
+	let ground = Ground::default();
+	let mut rig = walker(adult("walk"), ground);
+	let mut place = Transform3d::from_xyz(0.0, RADIUS, OBSTACLE_Z_CENTER);
+	place.rotation = Quat::from_rotation_z(FRAC_PI_2);
+	rig.app
+		.world_mut()
+		.spawn((place, Collider::capsule(RADIUS, HALF_LENGTH)));
+
+	let profile = |z_pos: f32| {
+		let delta = (z_pos - OBSTACLE_Z_CENTER).abs().min(RADIUS);
+		RADIUS + (RADIUS * RADIUS - delta * delta).sqrt()
+	};
+
+	let pass = walk_over_obstacle(
+		rig,
+		(OBSTACLE_Z_CENTER - RADIUS, OBSTACLE_Z_CENTER + RADIUS),
+		profile,
+	);
+
+	assert!(
+		pass.worst_clip <= OBSTACLE_STRICT_CLIP,
+		"{}",
+		pass.worst_clip
+	);
+	assert!(pass.peak_sole >= RADIUS * 2.0 + OBSTACLE_MIN_CLEAR);
+	assert!(pass.max_slide < OBSTACLE_MAX_SLIDE);
+	assert!(pass.min_knee > 0.0);
+}
+
+#[test]
+fn swinging_foot_clears_fallen_stool_mesh_collider_without_clipping() {
+	const HALF_Z: f32 = 0.09;
+	const HEIGHT: f32 = 0.21;
+	const STOOL_WIDTH: f32 = 0.7;
+
+	let ground = Ground::default();
+	let mut rig = walker(adult("walk"), ground);
+	let model = Asset::box_mesh(
+		[STOOL_WIDTH, HEIGHT, HALF_Z * 2.0],
+		ProceduralMaterial::new(),
+	);
+	let mesh = Arc::new(TriangleMesh::new(model.pieces()).unwrap());
+	rig.app.world_mut().spawn((
+		Transform3d::from_xyz(0.0, HEIGHT * 0.5, OBSTACLE_Z_CENTER),
+		MeshCollider::new(mesh),
+	));
+
+	let pass = walk_over_obstacle(
+		rig,
+		(OBSTACLE_Z_CENTER - HALF_Z, OBSTACLE_Z_CENTER + HALF_Z),
+		|_| HEIGHT,
+	);
+
+	assert!(
+		pass.worst_clip <= OBSTACLE_STRICT_CLIP,
+		"{}",
+		pass.worst_clip
+	);
+	assert!(pass.peak_sole >= HEIGHT + OBSTACLE_MIN_CLEAR);
+	assert!(pass.max_slide < OBSTACLE_MAX_SLIDE);
+	assert!(pass.min_knee > 0.0);
+}
+
+#[test]
+fn swinging_foot_clears_low_obstacle_on_a_slope_while_clear_slopes_stay_unchanged() {
+	const SLOPE_GRADE: f32 = 0.15;
+	const OFF_PATH_POS: Vec3 = Vec3::new(1.5, 0.25, OBSTACLE_Z_CENTER);
+	const OFF_PATH_HALF: Vec3 = Vec3::new(0.2, 0.1, 0.1);
+	const COMPARE_STEPS: usize = 120;
+	const HALF_Z: f32 = 0.07;
+	const EXTRA_HEIGHT: f32 = 0.16;
+
+	let slope = Ground {
+		grade: SLOPE_GRADE,
+		rise: 0.0,
+	};
+
+	let mut clean = walker(adult("walk"), slope);
+	let mut off_path = walker(adult("walk"), slope);
+	off_path.app.world_mut().spawn((
+		Transform3d::from_translation(OFF_PATH_POS),
+		Collider::cuboid(OFF_PATH_HALF),
+	));
+
+	for step in 0..COMPARE_STEPS {
+		clean.steps(1);
+		off_path.steps(1);
+		assert_eq!(clean.joints(), off_path.joints(), "step {step}");
+	}
+
+	let mut on_slope = walker(adult("walk"), slope);
+	let base_y = OBSTACLE_Z_CENTER * slope.grade;
+	let top_y = base_y + EXTRA_HEIGHT;
+	on_slope.app.world_mut().spawn((
+		Transform3d::from_xyz(0.0, base_y + EXTRA_HEIGHT * 0.5, OBSTACLE_Z_CENTER),
+		Collider::cuboid(Vec3::new(OBSTACLE_HALF_WIDTH, EXTRA_HEIGHT * 0.5, HALF_Z)),
+	));
+
+	let pass = walk_over_obstacle(
+		on_slope,
+		(OBSTACLE_Z_CENTER - HALF_Z, OBSTACLE_Z_CENTER + HALF_Z),
+		|_| top_y,
+	);
+
+	assert!(
+		pass.worst_clip <= OBSTACLE_STRICT_CLIP,
+		"{}",
+		pass.worst_clip
+	);
+	assert!(pass.peak_sole >= top_y + OBSTACLE_STRICT_CLIP);
+	assert!(pass.max_slide < OBSTACLE_MAX_SLIDE);
+	assert!(pass.min_knee > 0.0);
+}
+
 #[test]
 fn helper_bones_share_the_roll_of_a_limb() {
 	let mut rig = Rig::new(adult("roll"), still);

@@ -57,12 +57,12 @@
 //! # Feet stay where they are put
 //!
 //! While a foot stands it is held to the world, and the leg bends to reach it.
-//! It lies on slopes, goes over steps, and lands where the ground will be. When
-//! a leg cannot reach, its heel comes up if it was about to, and otherwise the
-//! hips come down. The ground is every [`Collider`](crate::Collider) that is
-//! neither a sensor nor a person, and every
-//! [`MeshCollider`](crate::MeshCollider); [`Character::stand_on`] narrows that
-//! down.
+//! It lies on slopes, goes over steps and low ground obstacles, and lands where
+//! the ground will be. When a leg cannot reach, its heel comes up if it was
+//! about to, and otherwise the hips come down. The ground is every
+//! [`Collider`](crate::Collider) that is neither a sensor nor a person, and
+//! every [`MeshCollider`](crate::MeshCollider); [`Character::stand_on`] narrows
+//! that down.
 //!
 //! When a foot stands is never guessed while the game runs. A tool finds out
 //! once, with [`Body::find_contacts`], and stores it with the clip:
@@ -99,6 +99,14 @@
 //! [`Character::set_layer`] lays a motion over the one that plays, such as an arm
 //! that carries something over a walk. It turns only the bones that its clip
 //! turns, and goes along with whatever is under it.
+//!
+//! # A body that gives
+//!
+//! [`Character::react`] layers a procedural physical reaction — a
+//! [stumble](Reaction::stumble), a [shove](Reaction::shove), or a sharp
+//! [hit sting](Reaction::sting) — over whatever motion plays without
+//! interrupting it. Hips, spine, shoulders, head, and arms give way in the
+//! direction of the impulse and recover smoothly on critically-damped springs.
 //!
 //! # They look at things
 //!
@@ -178,6 +186,7 @@ mod level;
 mod motion;
 mod pose;
 mod reach;
+mod reaction;
 mod sole;
 mod speech;
 mod spelling;
@@ -209,6 +218,9 @@ use leptoskit_3d::PartPose;
 pub use motion::Motion;
 pub use motion::Motions;
 pub use motion::Stride;
+pub use reaction::Reaction;
+pub use reaction::ReactionKind;
+pub use reaction::ReactionState;
 pub use speech::Letter;
 pub use speech::Speech;
 
@@ -273,6 +285,7 @@ pub struct Character {
 	shown_before: pose::Pose,
 	face: face::Face,
 	idle: idle::Idle,
+	reactions: reaction::Reactions,
 	look: gaze::Look,
 	hands: reach::Reaches,
 	/// What is irregular about it is drawn from this, unless it is from its
@@ -373,6 +386,7 @@ impl Character {
 			shown_before: rest,
 			face: face::Face::default(),
 			idle: idle::Idle::default(),
+			reactions: reaction::Reactions::default(),
 			look: gaze::Look::default(),
 			hands: reach::Reaches::default(),
 			seed: None,
@@ -628,6 +642,53 @@ impl Character {
 	/// begins.
 	pub const fn set_idle_motion(&mut self, strength: f32) {
 		self.idle.set(strength);
+	}
+
+	/// Layers a procedural physical [`Reaction`] — a stumble, shove, or hit
+	/// sting — over whatever motion plays without interrupting or replacing it.
+	///
+	/// The body gives way along the reaction's direction across whatever hips,
+	/// spine, shoulders, head, and arms the skeleton has, and recovers smoothly
+	/// on critically-damped springs. Zero, negative, or non-finite inputs are
+	/// ignored safely.
+	pub fn react(&mut self, reaction: Reaction) {
+		self.reactions.push(reaction);
+	}
+
+	/// Stumbles toward `direction` (world space) with `intensity` in `0..=1`,
+	/// such as when tripping or brushing an obstacle. Shorthand for
+	/// [`Self::react`] with [`Reaction::stumble`].
+	pub fn stumble(&mut self, direction: Vec3, intensity: f32) {
+		self.react(Reaction::stumble(direction, intensity));
+	}
+
+	/// Recoils from a shove pushing toward `direction` (world space) with
+	/// `intensity` in `0..=1`. Shorthand for [`Self::react`] with
+	/// [`Reaction::shove`].
+	pub fn shove(&mut self, direction: Vec3, intensity: f32) {
+		self.react(Reaction::shove(direction, intensity));
+	}
+
+	/// Flinches sharply from a strike pushing toward `direction` (world space)
+	/// with `intensity` in `0..=1`. Shorthand for [`Self::react`] with
+	/// [`Reaction::sting`].
+	pub fn flinch(&mut self, direction: Vec3, intensity: f32) {
+		self.react(Reaction::sting(direction, intensity));
+	}
+
+	/// How strongly the character is currently displaced by a physical
+	/// [`Reaction`] after the last step, from `0` at rest to `1`.
+	#[must_use]
+	pub const fn reaction_weight(&self) -> f32 {
+		self.reactions.weight()
+	}
+
+	/// Read-only state of the character's active physical reaction after the
+	/// last step: weight, strongest active [`ReactionKind`], and whether it is
+	/// still recovering.
+	#[must_use]
+	pub const fn reaction(&self) -> ReactionState {
+		self.reactions.state()
 	}
 
 	/// Looks at `gaze`: a point in the world, an [`Entity`], or a [`Gaze`] that
@@ -924,6 +985,13 @@ impl Character {
 		let room = self.idle_room(person);
 		self.idle
 			.step(seconds, seed, room, &self.body, &mut self.shown);
+		self.reactions.step(
+			seconds,
+			&person.place,
+			person.grounded,
+			&self.body,
+			&mut self.shown,
+		);
 		self.stand(person, passed, seconds, &mut scratch.ground);
 
 		let reach = reach::Moment {

@@ -221,6 +221,7 @@ mod tests {
 			ground: Spot {
 				at: Vec3::ZERO,
 				normal: Vec3::new(0.0, 4.0, -1.0).normalize(),
+				whose: None,
 			},
 			heading: 0.0,
 			under: None,
