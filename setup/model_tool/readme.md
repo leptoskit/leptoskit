@@ -3,6 +3,7 @@
 This private executable is where the [modelling engine](../../docs/design/modelling-engine.md) is tried out. It does two things:
 
 - It evaluates a **recipe**, a JSON file that describes an asset, into checked GLB and KTX2 files, and answers questions about the result as JSON. It draws the result from a **camera** file with the renderer the game uses, and compares two revisions picture by picture. This is slices 3, 4 and 5, and the part an agent uses.
+- It settles deterministic woven cloth over posed collision meshes (`cloth`, `bench cloth`) with body/chair/self contact, 4-level fold-arc-length LOD resampling, clearance projection, silhouette `IoU` scoring, and `contact-failure` auditing. This is slice 7.
 - It bakes deterministic high-to-low tangent-space normal and cosine-weighted AO maps (`bake`, `bench bake`) and generates/audits coverage-preserving alpha cutout mip chains (`query coverage`). This is slice 8.
 - It keeps the fixed `stone` command of slice 1, which builds the [RPG beach stone](https://github.com/leptoskit/rpg/tree/fbc14bb336dad3167c56b767571f98252244c072/art/blender/props) without a recipe. The stone recipe must give the same five files, byte for byte.
 
@@ -406,6 +407,26 @@ Two more measurements of the same recipe and host. Both start from an empty stor
 `"$tool" bench visibility` times the rays of task K alone: 16,777,216 of them from the points of a surface of 200,000 triangles, with the tree built anew each time. It took 0.96 seconds on four cores and 3.2 on one (`RAYON_NUM_THREADS=1`), in 94 MiB, where the target for the whole task is 5 seconds. The reply holds a digest of every answer, which is the same for any number of threads.
 
 `"$tool" bench fit` is task I of the contract: a made-up head of 20,000 points and twelve modes, three views with up to 81 marks and 256 places on each outline, ten passes and one pinned warp, then normals, tangents, open sky and the digest of the packed surface. Nothing touches a disk while it runs. On a Mac mini with an Apple M4, 30 repetitions after 3 warm-ups took 136 ms at the median and 138 ms at the 95th percentile on ten threads, and 281 and 284 ms on one. The process held 268 MiB at most, with the making of the head. The target is 2 seconds. The reply also says how near the held-out view came, and its digest is the same for any number of threads.
+
+## Cloth simulation and Task J
+
+Slice 7 adds a deterministic XPBD cloth pipeline for Worked Recipe 2 (seated shoulder sash), 4-level `foldArcLength` LOD resampling with body/chair clearance projection, and full contact and fidelity auditing:
+
+```sh
+# Run the Worked Recipe 2 shoulder sash (53x49 panel, 20k collider tris, 13x6 XPBD substeps, 4 LODs)
+"$tool" cloth --out out/sash --pretty
+
+# Exercise explicit contact-failure detection on injected defects
+"$tool" cloth --fixture penetrating
+"$tool" cloth --fixture self-crossing
+
+# Task J benchmark: 2,597 verts, 20,000 collider tris, 13x6 substeps, self-contact, 4 LODs, contact report
+"$tool" bench cloth --warmups 3 --repetitions 30
+```
+
+`"$tool" describe cloth` lists all options, defaults, and gates (`0` body/chair penetrations across settled cloth and `L0..L3`, `0` self-crossings, hard-pin drift `<= 2 mm`, p95 warp stretch `<= 5%`, and multi-view silhouette `IoU >= 0.95` on every LOD). On an Apple M4 (10 cores, release build, 30 repetitions after 3 warm-ups), `bench cloth` runs in **240.0 ms median / 254.4 ms p95** (`4.3 ms` collider BVH build, `8.3 ms` draped panel, `177.2 ms` 78-substep XPBD settle + self-contact, `22.8 ms` 4-LOD fold-arc-length resample & clearance, `27.1 ms` contact + IoU report; `407.5 ms` median on 4 threads and `885.2 ms` on 1 thread; `28.6 MiB` peak RSS) against the 2 s target, with identical SHA-256 digests (`39831dc9…ebb7`) across 1/2/4/10 threads and `wasm32-unknown-unknown`.
+
+`cloth --fixture penetrating` and `cloth --fixture self-crossing` intentionally inject collider penetration (`-25 mm` inside the body proxy) and non-adjacent self-crossing into the settled sash and fail with `check-failed` / `contact-failure` plus exact coordinates and face indices.
 
 ## Surface baking and alpha coverage
 

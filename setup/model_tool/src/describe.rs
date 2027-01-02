@@ -4,6 +4,7 @@ use crate::{
 	bake,
 	basis::{MARKS, MAX_FACES, MAX_MODES, MAX_POINTS, MAX_REGIONS},
 	camera::{self, AMBIENT, CLIP, DISTANCE_M, EXPOSURE, FOV_DEG, INTENSITY, MAX_NAME, SIDE},
+	cloth,
 	evaluate::MAX_RAY_TESTS,
 	failure::{Code, Failure, Result},
 	fit::MAX_TURN_DEG,
@@ -24,8 +25,9 @@ use serde_json::{Value, json};
 const CAMERA: &str = "camera";
 const BAKE: &str = "bake";
 const COVERAGE: &str = "coverage";
+const CLOTH: &str = "cloth";
 /// Non-operation topics accepted by `describe`.
-pub const EXTRA_TOPICS: [&str; 3] = [CAMERA, BAKE, COVERAGE];
+pub const EXTRA_TOPICS: [&str; 4] = [CAMERA, BAKE, COVERAGE, CLOTH];
 /// A camera that shows a part about a metre tall, which `describe camera` prints.
 pub const CAMERA_EXAMPLE: &str = r#"{"version": 1, "name": "front", "eyeM": [0, 0.6, 3],
 	"targetM": [0, 0.5, 0], "fovYDeg": 30, "size": [512, 512]}"#;
@@ -421,9 +423,47 @@ fn coverage_topic() -> Value {
 	})
 }
 
+fn cloth_topic() -> Value {
+	json!({
+		"makes": "deterministic XPBD cloth settling (Worked Recipe 2 shoulder sash: panel, \
+			body/chair/self contact, 4-level fold-arc-length resampling with clearance projection, \
+			and contact/penetration auditing)",
+		"command": "cloth [--out FOLDER] [--fixture seated|penetrating|self-crossing] \
+			[--frames N] [--substeps N] [--gap-mm F] [--self-gap-mm F] [--clearance-mm F]",
+		"defaults": {
+			"sizeM": cloth::fixtures::SASH_SIZE_M,
+			"rows": cloth::fixtures::SASH_ROWS,
+			"cols": cloth::fixtures::SASH_COLS,
+			"frames": cloth::solver::DEFAULT_FRAMES,
+			"hz": cloth::solver::DEFAULT_HZ,
+			"substeps": cloth::solver::DEFAULT_SUBSTEPS,
+			"gapMm": cloth::solver::DEFAULT_GAP_MM,
+			"selfGapMm": cloth::solver::DEFAULT_SELF_GAP_MM,
+			"cells": cloth::resample::DEFAULT_LOD_CELLS,
+			"clearanceMm": cloth::resample::DEFAULT_CLEARANCE_MM,
+			"colliderTriangles": cloth::fixtures::TASK_J_COLLIDER_TRIANGLES,
+		},
+		"gates": {
+			"maxHardPinDriftMm": cloth::contact::MAX_HARD_PIN_DRIFT_MM,
+			"maxP95WarpStretchPct": cloth::contact::MAX_P95_WARP_STRETCH_PCT,
+			"minLodIou": cloth::contact::MIN_LOD_IOU,
+			"bodyPenetrations": 0,
+			"chairPenetrations": 0,
+			"selfCrossings": 0,
+		},
+		"bench": "bench cloth [--warmups N] [--repetitions N]: times Task J (2,597-vertex 53x49 \
+			sash, 20,000-triangle body+chair collider, 13x6 substeps, self-contact, 4 \
+			foldArcLength LOD resamples with 8 mm clearance, and contact report; target <= 2 s)",
+		"failures": [
+			"check-failed (contact-failure): any body penetration, chair penetration, \
+			 self-crossing, hard-pin drift > 2 mm, p95 warp stretch > 5%, or LOD IoU < 0.95",
+		],
+	})
+}
+
 fn overview_commands() -> Value {
 	json!({
-		"describe [TOPIC]": "this text, one operation's fields, `camera`, `bake`, or `coverage`",
+		"describe [TOPIC]": "this text, one operation's fields, `camera`, `bake`, `coverage`, or `cloth`",
 		"check RECIPE": "validate the recipe and its inputs; say what a run would build \
 			and how much work that is",
 		"run RECIPE --out FOLDER [--parent REVISION]": "evaluate as one transaction and \
@@ -445,12 +485,16 @@ fn overview_commands() -> Value {
 			alpha-cutout mip coverage drift against the 3 percentage point gate; see `describe coverage`",
 		"bake --out FOLDER [--fixture patch|task-k|card | --high HIGH.glb --low LOW.glb]": "bake \
 			cage normal and cosine-weighted AO maps with 6 px gutter padding; see `describe bake`",
+		"cloth [--out FOLDER] [--fixture seated|penetrating|self-crossing]": "run Worked Recipe 2 \
+			cloth panel, XPBD settle, 4-level foldArcLength resample, and contact audit; see `describe cloth`",
 		"bench PARENT EDITED": "time the edit from PARENT to EDITED in fresh processes, \
 			with the load average of the host before and after",
 		"bench fit": "time a fit and a warp of a made-up subject of 20,000 points in \
 			memory, and say how near they came to views that were held out",
 		"bench bake": "time Task K: 200,000 to 20,000 triangles, 1024x1024 cage normal and \
 			16-ray cosine AO bake with 6 px padding and PNG output",
+		"bench cloth": "time Task J: 2,597-vertex 53x49 sash, 20,000-triangle body+chair \
+			collider, 13x6 XPBD substeps, self-contact, 4 foldArcLength LODs, and contact report",
 		"bench FOLDER PART --camera FILE": "time a picture of a part the same way",
 		"reproducibility [--wasm FILE]": "verify pinned digests across 1, 2 and 4 host \
 			threads and against Wasm32 in Wasmtime, reporting per-stage SHA-256 hashes, \
@@ -546,6 +590,7 @@ pub fn answer(topic: Option<&str>, examples: &[Example]) -> Result<Value> {
 		Some(CAMERA) => camera(),
 		Some(BAKE) => Ok(bake_topic()),
 		Some(COVERAGE) => Ok(coverage_topic()),
+		Some(CLOTH) => Ok(cloth_topic()),
 		Some(other) => {
 			let topics: Vec<_> = OPERATIONS.iter().copied().chain(EXTRA_TOPICS).collect();
 			Err(Failure::new(

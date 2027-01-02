@@ -1,6 +1,6 @@
 //! The recipe commands. Each prints one JSON object and exits 0, or 1 on a failure.
 use crate::{
-	bake, bench,
+	bake, bench, cloth,
 	codec::Choice,
 	describe::{self, Example},
 	evaluate,
@@ -20,12 +20,13 @@ use std::{
 	str::FromStr,
 };
 
-const COMMANDS: [&str; 8] = [
+const COMMANDS: [&str; 9] = [
 	"describe",
 	"check",
 	"run",
 	"query",
 	"bake",
+	"cloth",
 	"bench",
 	"reproducibility",
 	SERVE,
@@ -38,9 +39,11 @@ const USAGE: &str = "describe [TOPIC] | check RECIPE [--encoder direct|libktx] |
 	--camera FILE --views N [--clay] [--revision REVISION] | query coverage [--file PNG] [--size N] \
 	[--mode naive|preserved|compare] [--cutoff F] [--min-mip N] [--max-drift-pp F] | bake --out FOLDER \
 	[--fixture patch|task-k|card | --high FILE --low FILE] [--size N] [--ao-rays N] [--ao-radius-m F] \
-	[--cage-m F] [--padding-px N] [--cutoff F] [--ktx2] | bench PARENT EDITED [--encoder direct|libktx] \
-	[--warmups N] [--repetitions N] | bench FOLDER PART --camera FILE [--clay] [--revision REVISION] [--warmups \
-	N] [--repetitions N] | bench visibility|fit|bake [--warmups N] [--repetitions N] [--ktx2] | reproducibility [--wasm FILE] | serve";
+	[--cage-m F] [--padding-px N] [--cutoff F] [--ktx2] | cloth [--out FOLDER] [--fixture seated|penetrating|self-crossing] \
+	[--frames N] [--substeps N] [--gap-mm F] [--self-gap-mm F] [--clearance-mm F] | bench PARENT EDITED \
+	[--encoder direct|libktx] [--warmups N] [--repetitions N] | bench FOLDER PART --camera FILE [--clay] \
+	[--revision REVISION] [--warmups N] [--repetitions N] | bench visibility|fit|bake|cloth [--warmups N] \
+	[--repetitions N] [--ktx2] | reproducibility [--wasm FILE] | serve";
 // Options that stand alone. Every other `--name` takes the word after it.
 const SWITCHES: [&str; 2] = ["clay", "ktx2"];
 
@@ -247,6 +250,46 @@ fn run_bake(mut words: Words) -> Result<Value> {
 	})
 }
 
+fn parse_cloth_config(words: &mut Words) -> Result<cloth::ClothPipelineConfig> {
+	let mut config = cloth::ClothPipelineConfig::default();
+
+	if let Some(frames) = words.option("frames")? {
+		config.settle.frames = frames;
+	}
+
+	if let Some(substeps) = words.option("substeps")? {
+		config.settle.substeps = substeps;
+	}
+
+	if let Some(gap_mm) = words.option("gap-mm")? {
+		config.settle.gap_mm = gap_mm;
+	}
+
+	if let Some(self_gap_mm) = words.option("self-gap-mm")? {
+		config.settle.self_gap_mm = self_gap_mm;
+	}
+
+	if let Some(clearance_mm) = words.option("clearance-mm")? {
+		config.resample.clearance_mm = clearance_mm;
+	}
+
+	Ok(config)
+}
+
+fn run_cloth(mut words: Words) -> Result<Value> {
+	let out: Option<String> = words.option("out")?;
+	let fixture: String = words
+		.option("fixture")?
+		.unwrap_or_else(|| "seated".to_owned());
+	let config = parse_cloth_config(&mut words)?;
+	words.done(1)?;
+	cloth::host::command_cloth(&cloth::host::ClothRequest {
+		out: out.as_deref().map(Path::new),
+		fixture: &fixture,
+		config,
+	})
+}
+
 fn ask(mut words: Words, session: &mut Session) -> Result<Value> {
 	if words.plain.get(1).map(String::as_str) == Some("coverage")
 		&& !Path::new("coverage").join("store.json").exists()
@@ -326,6 +369,12 @@ fn time(mut words: Words, examples: &[Example]) -> Result<Value> {
 			words.done(2)?;
 			return bake::task_k::bench_bake(turns, size, ao_rays, ktx2);
 		}
+		Some("cloth") => {
+			let turns = words.turns(bench::WARMUPS, cloth::task_j::CLOTH_REPETITIONS)?;
+			let config = parse_cloth_config(&mut words)?;
+			words.done(2)?;
+			return cloth::task_j::bench_cloth(turns, &config);
+		}
 		_ => {}
 	}
 
@@ -391,6 +440,7 @@ fn dispatch(
 		}
 		"query" => ask(words, session),
 		"bake" => run_bake(words),
+		"cloth" => run_cloth(words),
 		"bench" => time(words, examples),
 		"reproducibility" => {
 			let wasm: Option<String> = words.option("wasm")?;

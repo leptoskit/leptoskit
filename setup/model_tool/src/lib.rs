@@ -16,6 +16,7 @@ pub mod bvh;
 mod camera;
 #[cfg(feature = "host")]
 mod cli;
+pub mod cloth;
 #[cfg(feature = "host")]
 mod codec;
 pub mod dense;
