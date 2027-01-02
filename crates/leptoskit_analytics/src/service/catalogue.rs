@@ -18,11 +18,14 @@ use leptoskit_db::Db;
 use leptoskit_db::Read as _;
 use leptoskit_db::Statement;
 use leptoskit_db::Value as DbValue;
+use leptoskit_rpc as rpc;
 use serde::Deserialize;
 use serde::Serialize;
 
 use super::ingest::Insert;
 use super::managed;
+use super::managed::storage::Storage;
+use super::managed::storage::Table;
 use crate::wire::Properties;
 use crate::wire::Value;
 
@@ -179,7 +182,9 @@ impl Catalogue {
 	/// Adds `schemas` to the catalogue, as the app. Refused whole when one
 	/// isn't valid, so a build registers all of its events or none.
 	pub async fn register(&self, schemas: Vec<SchemaInput>) -> Result<Registered, String> {
-		self.register_with(schemas, None).await
+		self.register_with(schemas, None)
+			.await
+			.map_err(|error| error.message().to_owned())
 	}
 
 	/// Publish schemas to the in-memory cache only after the guarded commit succeeds.
@@ -187,19 +192,40 @@ impl Catalogue {
 		&self,
 		schemas: Vec<SchemaInput>,
 		admission: Option<&managed::Admission>,
-	) -> Result<Registered, String> {
+	) -> rpc::Result<Registered> {
 		let db = &self.db;
 
 		if schemas.len() > MAX_SCHEMAS {
-			return Err(format!("at most {MAX_SCHEMAS} schemas at once"));
+			return Err(rpc::Error::invalid(format!(
+				"at most {MAX_SCHEMAS} schemas at once"
+			)));
 		}
 
 		for schema in &schemas {
-			validate(schema)?;
+			validate(schema).map_err(rpc::Error::invalid)?;
 		}
 
 		let now = leptoskit_db::now();
-		let tx = db.begin().await.map_err(|error| error.to_string())?;
+		let invalid = |error: leptoskit_db::DbError| rpc::Error::invalid(error.to_string());
+		let tx = db.begin().await.map_err(invalid)?;
+		let storage = if let Some(permit) = admission {
+			let mut storage = Storage::begin(&tx, permit.usage_storage_bytes())
+				.await
+				.map_err(|error| managed::storage::rpc_error(&error))?;
+			storage
+				.track(
+					&tx,
+					Table::Schemas,
+					schemas.iter().map(|s| s.schema_id as i64),
+					DbValue::Int,
+				)
+				.await
+				.map_err(|error| managed::storage::rpc_error(&error))?;
+			Some(storage)
+		} else {
+			None
+		};
+
 		let mut added = 0;
 
 		for chunk in schemas.chunks(200) {
@@ -227,11 +253,7 @@ impl Catalogue {
 
 			let mut statement = insert.on_conflict_do_nothing("schema_id");
 			statement.sql.push_str(" RETURNING \"schema_id\"");
-			added += tx
-				.fetch(statement)
-				.await
-				.map_err(|error| error.to_string())?
-				.len() as u32;
+			added += tx.fetch(statement).await.map_err(invalid)?.len() as u32;
 		}
 
 		let ids: Vec<DbValue> = schemas
@@ -261,12 +283,17 @@ impl Catalogue {
 				args,
 			})
 			.await
-			.map_err(|error| error.to_string())?;
+			.map_err(invalid)?;
 		}
 
-		managed::commit(tx, admission)
-			.await
-			.map_err(|error| error.to_string())?;
+		if let Some(storage) = storage {
+			storage
+				.finish(&tx)
+				.await
+				.map_err(|error| managed::storage::rpc_error(&error))?;
+		}
+
+		managed::commit(tx, admission).await.map_err(invalid)?;
 
 		let mut cached = self.schemas.write().unwrap_or_else(PoisonError::into_inner);
 

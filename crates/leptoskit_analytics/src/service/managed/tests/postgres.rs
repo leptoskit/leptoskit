@@ -48,7 +48,7 @@ async fn postgres_retention_serializes_sweeps_with_managed_writes() {
 	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
 	let db = Db::connect(&url).await.unwrap();
 	db.migrate(POSTGRES_MIGRATIONS).await.unwrap();
-	db.rollback(POSTGRES_MIGRATIONS, 1).await.unwrap();
+	db.rollback(POSTGRES_MIGRATIONS, 2).await.unwrap();
 	db.migrate(POSTGRES_MIGRATIONS).await.unwrap();
 	let (source, _settings) = project().await;
 	let admission = source.admit().await.unwrap();
