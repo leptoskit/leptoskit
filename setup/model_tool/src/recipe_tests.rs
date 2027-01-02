@@ -1,4 +1,6 @@
 //! The two fixtures, run through the same commands an agent uses.
+#[cfg(unix)]
+use crate::seen::Remembered;
 use crate::{
 	DEFAULT_SEED, FIXED, LEVELS, PIGMENT_FILES, cli,
 	codec::{Choice, Codec, Encoder},
@@ -9,7 +11,6 @@ use crate::{
 	pins::{self, Pin, Pins},
 	query::{self, Query},
 	recipe::{Op, Recipe},
-	seen::Remembered,
 	session::Session,
 	stone,
 	store::{REVISIONS_KEPT, Store},
@@ -2119,7 +2120,7 @@ fn revisions_share_the_files_of_their_textures() -> Result<()> {
 #[test]
 fn a_damaged_texture_is_reported_and_never_published() -> Result<()> {
 	type Damage = fn(&Path) -> Result<()>;
-	let damages: [(&str, Damage); 4] = [
+	let damages: &[(&str, Damage)] = &[
 		("other bytes", |file| {
 			let mut bytes = fs::read(file)?;
 			*bytes.last_mut().context("a texture")? ^= 1;
@@ -2142,7 +2143,7 @@ fn a_damaged_texture_is_reported_and_never_published() -> Result<()> {
 		}),
 	];
 
-	for (what, damage) in damages {
+	for &(what, damage) in damages {
 		let bench = Bench::new()?.with_pigment()?;
 		let mut recipe = parsed(STONE);
 		bench.run(&recipe)?;
