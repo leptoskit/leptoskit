@@ -755,6 +755,11 @@ pub(crate) async fn leased_values(
 			continue;
 		}
 
+		if let Some(value) = super::analytics::leased_value(tx, &key, lease).await? {
+			values.push(value);
+			continue;
+		}
+
 		let secret_id = lease.secret_id;
 		let version = lease.version;
 		let Some(row) = Secret::query()

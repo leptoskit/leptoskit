@@ -24,6 +24,84 @@ use super::tools;
 use crate::capture::Screenshot;
 use crate::native::Application;
 
+/// Per-run cache for resolved Android device transport metadata so multi-step
+/// journeys do not re-query `adb devices`, `ro.droidsim.instance`, or display
+/// dimensions before every gesture.
+#[derive(Debug, Default)]
+pub(super) struct AndroidCache {
+	apksim_instance: Option<(String, Option<String>)>,
+	display_size: Option<(String, (i64, i64))>,
+}
+
+impl AndroidCache {
+	pub(super) fn instance(
+		&mut self,
+		remote: Option<&Remote>,
+		serial: &str,
+		timeout: Duration,
+	) -> Result<Option<String>, Error> {
+		if let Some((cached_serial, cached)) = &self.apksim_instance
+			&& cached_serial == serial
+		{
+			return Ok(cached.clone());
+		}
+
+		let resolved = apksim::instance(remote, serial, timeout)?;
+		self.apksim_instance = Some((serial.to_owned(), resolved.clone()));
+		Ok(resolved)
+	}
+
+	pub(super) fn is_apksim(&self, serial: &str) -> bool {
+		self.apksim_instance
+			.as_ref()
+			.is_some_and(|(cached_serial, instance)| cached_serial == serial && instance.is_some())
+	}
+
+	pub(super) fn set_display_size(&mut self, serial: &str, size: (i64, i64)) {
+		if size.0 >= 2 && size.1 >= 2 {
+			self.display_size = Some((serial.to_owned(), size));
+		}
+	}
+
+	pub(super) fn display_size(
+		&mut self,
+		remote: Option<&Remote>,
+		serial: &str,
+		timeout: Duration,
+	) -> Result<(i64, i64), Error> {
+		if let Some((cached_serial, size)) = &self.display_size
+			&& cached_serial == serial
+		{
+			return Ok(*size);
+		}
+
+		let size = if let Some(instance) = self.instance(remote, serial, timeout)? {
+			apksim::display(&instance, timeout)?
+		} else {
+			let mut command = tools::adb_shell_command(remote, serial, &["wm", "size"])?;
+			let output = tools::run_checked(remote, "adb", &mut command, timeout)?;
+			parse_display_size(&output.stdout).ok_or_else(|| {
+				Error::Configuration(format!(
+					"could not read the display size from {:?}",
+					output.stdout.trim()
+				))
+			})?
+		};
+
+		self.set_display_size(serial, size);
+		Ok(size)
+	}
+
+	pub(super) fn clear_display(&mut self) {
+		self.display_size = None;
+	}
+
+	pub(super) fn clear(&mut self) {
+		self.apksim_instance = None;
+		self.display_size = None;
+	}
+}
+
 fn device_id(target: &Target) -> Result<&str, Error> {
 	target
 		.device
@@ -89,7 +167,12 @@ pub fn boot(target: &Target, remote: Option<&Remote>, timeout: Duration) -> Resu
 
 /// Shuts the target simulator down, or stops the emulator behind an
 /// `emulator-PORT` serial.
-pub fn shutdown(target: &Target, remote: Option<&Remote>, timeout: Duration) -> Result<(), Error> {
+pub(super) fn shutdown_with_cache(
+	target: &Target,
+	remote: Option<&Remote>,
+	timeout: Duration,
+	cache: &mut AndroidCache,
+) -> Result<(), Error> {
 	let id = device_id(target)?;
 
 	match target.kind {
@@ -114,12 +197,16 @@ pub fn shutdown(target: &Target, remote: Option<&Remote>, timeout: Duration) -> 
 					remote.name
 				)));
 			}
-			if let Some(instance) = apksim::instance(remote, id, timeout)? {
-				return apksim::shutdown(id, &instance, timeout);
+
+			if let Some(instance) = cache.instance(remote, id, timeout)? {
+				let result = apksim::shutdown(id, &instance, timeout);
+				cache.clear();
+				return result;
 			}
 
 			let mut command = tools::adb_command(remote, id, &["emu", "kill"])?;
 			tools::run_checked(remote, "adb", &mut command, timeout)?;
+			cache.clear();
 			Ok(())
 		}
 
@@ -161,11 +248,42 @@ pub fn start_emulator(
 	} else {
 		(!avd.is_empty()).then_some(apksim::Requirement::Avd)
 	};
+	let preference = apksim::preference(runtime)?;
+	let mut apksim_fallback_error = None;
 
-	if apksim::select(runtime, need)? == apksim::Runtime::Apksim {
-		return apksim::boot(port, target.headless, timeout);
+	if apksim::select(preference, need)? == apksim::Runtime::Apksim {
+		match apksim::boot(port, target.headless, timeout) {
+			Ok(serial) => return Ok(serial),
+			Err(error) if preference.is_some() => return Err(error),
+			Err(error) => {
+				eprintln!("Using the Android Emulator because apksim failed to start ({error}).");
+				apksim_fallback_error = Some(error);
+			}
+		}
 	}
 
+	let result = start_sdk_emulator(target, remote, avd, port, timeout);
+
+	match (result, apksim_fallback_error) {
+		(Ok(serial), _) => Ok(serial),
+		(Err(emu_error), Some(apksim_error)) => Err(Error::Tool {
+			name: "android".to_owned(),
+			detail: format!(
+				"apksim failed to start ({apksim_error}), and fallback to the Android Emulator \
+				 also failed ({emu_error})"
+			),
+		}),
+		(Err(emu_error), None) => Err(emu_error),
+	}
+}
+
+fn start_sdk_emulator(
+	target: &Target,
+	remote: Option<&Remote>,
+	avd: &str,
+	port: Option<u16>,
+	timeout: Duration,
+) -> Result<String, Error> {
 	if let Some(remote) = remote
 		&& remote.is_adb_server()
 	{
@@ -492,13 +610,14 @@ fn is_of_package(window: &str, package: &str) -> bool {
 
 /// Launches an installed app and returns the tool's output, which carries
 /// the process id on simulators.
-pub fn start_app(
+pub(super) fn start_app_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	identifier: &str,
 	arguments: &[String],
 	environment: &BTreeMap<String, String>,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<String, Error> {
 	let id = device_id(target)?;
 
@@ -534,7 +653,7 @@ pub fn start_app(
 				));
 			}
 
-			if let Some(instance) = apksim::instance(remote, id, timeout)? {
+			if let Some(instance) = cache.instance(remote, id, timeout)? {
 				return start_apksim_app(id, &instance, identifier, arguments, timeout);
 			}
 
@@ -644,11 +763,12 @@ pub(crate) fn stop_app_android_command(
 }
 
 /// Terminates an installed app.
-pub fn stop_app(
+pub(super) fn stop_app_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	identifier: &str,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	let id = device_id(target)?;
 
@@ -667,7 +787,7 @@ pub fn stop_app(
 			Ok(())
 		}
 		TargetKind::Android => {
-			if let Some(instance) = apksim::instance(remote, id, timeout)? {
+			if let Some(instance) = cache.instance(remote, id, timeout)? {
 				return apksim::stop(&instance, package_of(identifier), timeout);
 			}
 
@@ -682,17 +802,18 @@ pub fn stop_app(
 }
 
 /// Captures the device's whole screen as PNG bytes.
-pub fn screenshot(
+pub(super) fn screenshot_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<Vec<u8>, Error> {
 	let id = device_id(target)?;
 
 	match target.kind {
 		TargetKind::IosSimulator => simctl_screenshot(remote, id, timeout),
 		TargetKind::Android => {
-			if let Some(instance) = apksim::instance(remote, id, timeout)? {
+			if let Some(instance) = cache.instance(remote, id, timeout)? {
 				return apksim::screenshot(&instance, timeout);
 			}
 
@@ -818,20 +939,21 @@ fn simctl_picture(
 }
 
 /// Taps absolute screen pixels with Android's input tool.
-pub fn tap_point(
+pub(super) fn tap_point_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	x: i64,
 	y: i64,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "coordinate taps")?;
 	let serial = device_id(target)?;
-	require_on_display(remote, serial, &[(x, y)], timeout)?;
+	require_on_display_with_cache(remote, serial, &[(x, y)], timeout, cache)?;
 	let xs = x.to_string();
 	let ys = y.to_string();
 
-	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+	if let Some(instance) = cache.instance(remote, serial, timeout)? {
 		return apksim::input(&instance, &["tap", &xs, &ys], timeout);
 	}
 
@@ -841,17 +963,18 @@ pub fn tap_point(
 }
 
 /// Taps absolute screen pixels twice in a row with Android's input tool.
-pub(super) fn double_tap_point(
+pub(super) fn double_tap_point_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	at: Point,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "coordinate taps")?;
 	let serial = device_id(target)?;
-	require_on_display(remote, serial, &[(at.x, at.y)], timeout)?;
+	require_on_display_with_cache(remote, serial, &[(at.x, at.y)], timeout, cache)?;
 
-	if apksim::instance(remote, serial, timeout)?.is_some() {
+	if cache.instance(remote, serial, timeout)?.is_some() {
 		return Err(apksim::unsupported(
 			"separate CLI taps cannot guarantee double-tap timing",
 		));
@@ -862,21 +985,23 @@ pub(super) fn double_tap_point(
 }
 
 /// Drags between absolute screen pixels with Android's input tool.
-pub fn swipe(
+pub(super) fn swipe_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	start: Point,
 	end: Point,
 	duration_ms: Option<u64>,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "coordinate swipes")?;
 	let serial = device_id(target)?;
-	require_on_display(
+	require_on_display_with_cache(
 		remote,
 		serial,
 		&[(start.x, start.y), (end.x, end.y)],
 		timeout,
+		cache,
 	)?;
 	let duration = duration_ms.unwrap_or(300).to_string();
 	let sx = start.x.to_string();
@@ -884,7 +1009,7 @@ pub fn swipe(
 	let ex = end.x.to_string();
 	let ey = end.y.to_string();
 
-	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+	if let Some(instance) = cache.instance(remote, serial, timeout)? {
 		return apksim::input(
 			&instance,
 			&["swipe", &sx, &sy, &ex, &ey, &duration],
@@ -920,15 +1045,17 @@ pub(crate) fn key_command(
 }
 
 /// Presses one Android key event code.
-pub fn key(
+pub(super) fn key_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	key: &str,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "key events")?;
+	let serial = device_id(target)?;
 
-	if let Some(instance) = apksim::instance(remote, device_id(target)?, timeout)? {
+	if let Some(instance) = cache.instance(remote, serial, timeout)? {
 		return apksim::input(
 			&instance,
 			&["key", key.trim_start_matches("KEYCODE_")],
@@ -936,24 +1063,26 @@ pub fn key(
 		);
 	}
 
-	let mut command = key_command(remote, device_id(target)?, key)?;
+	let mut command = key_command(remote, serial, key)?;
 	tools::run_checked(remote, "adb", &mut command, timeout)?;
 	Ok(())
 }
 
 /// Runs the `input` words of one key press on an Android device.
-pub(super) fn press(
+pub(super) fn press_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	words: &[String],
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "key presses")?;
+	let serial = device_id(target)?;
 	let words: Vec<&str> = words.iter().map(String::as_str).collect();
 
-	if let Some(instance) = apksim::instance(remote, device_id(target)?, timeout)? {
+	if let Some(instance) = cache.instance(remote, serial, timeout)? {
 		if let ["input", "text", text] = words.as_slice() {
-			return apksim::input(&instance, &["text", text], timeout);
+			return apksim::input_text(&instance, text, timeout);
 		}
 
 		let spec = words[2..]
@@ -969,22 +1098,24 @@ pub(super) fn press(
 		return apksim::input(&instance, &["key", &spec], timeout);
 	}
 
-	let mut command = tools::adb_shell_command(remote, device_id(target)?, &words)?;
+	let mut command = tools::adb_shell_command(remote, serial, &words)?;
 	tools::run_checked(remote, "adb", &mut command, timeout)?;
 	Ok(())
 }
 
 /// Turns an Android device, and keeps it from turning back by itself.
-pub(super) fn rotate(
+pub(super) fn rotate_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	orientation: Orientation,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "rotation")?;
 	let serial = device_id(target)?;
+	cache.clear_display();
 
-	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+	if let Some(instance) = cache.instance(remote, serial, timeout)? {
 		return apksim::rotate(&instance, orientation, timeout);
 	}
 
@@ -1006,28 +1137,38 @@ pub(super) fn rotate(
 }
 
 /// Empties the focused Android input: selects all of it, then deletes.
-pub(super) fn clear_text(
+pub(super) fn clear_text_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
+	only(target, TargetKind::Android, "clearing text")?;
+	let serial = device_id(target)?;
+
+	if let Some(instance) = cache.instance(remote, serial, timeout)? {
+		return apksim::clear_text(&instance, timeout);
+	}
+
 	let words = |words: &[&str]| {
 		words
 			.iter()
 			.map(|word| (*word).to_owned())
 			.collect::<Vec<_>>()
 	};
-	press(
+	press_with_cache(
 		target,
 		remote,
 		&words(&["input", "keycombination", "CTRL_LEFT", "A"]),
 		timeout,
+		cache,
 	)?;
-	press(
+	press_with_cache(
 		target,
 		remote,
 		&words(&["input", "keyevent", "DEL"]),
 		timeout,
+		cache,
 	)
 }
 
@@ -1047,15 +1188,16 @@ pub(crate) fn snapshot_dump_command(
 /// Reads the Android accessibility tree as XML, with Android's own
 /// `uiautomator` where the helper doesn't start. That one gives up on a screen
 /// that never stands still.
-pub fn android_screen(
+pub(super) fn android_screen_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<String, Error> {
 	only(target, TargetKind::Android, "the Android screen reader")?;
 	let serial = device_id(target)?;
 
-	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+	if let Some(instance) = cache.instance(remote, serial, timeout)? {
 		return apksim::screen(&instance, timeout);
 	}
 
@@ -1207,17 +1349,18 @@ pub(crate) fn input_text_commands(
 /// Types text into the focused Android input, after what it holds. The keys of
 /// a US keyboard are pressed one by one, newlines as Enter (`keyevent 66`);
 /// other characters are put in at once.
-pub fn input_text(
+pub(super) fn input_text_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	text: &str,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "device text input")?;
 	let serial = device_id(target)?;
 
-	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
-		return apksim::input(&instance, &["text", text], timeout);
+	if let Some(instance) = cache.instance(remote, serial, timeout)? {
+		return apksim::input_text(&instance, text, timeout);
 	}
 
 	if !text.is_ascii() {
@@ -1232,18 +1375,30 @@ pub fn input_text(
 }
 
 /// Types text into the focused Android input in place of what it holds.
-pub fn replace_text(
+pub(super) fn replace_text_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	text: &str,
+	already_empty: bool,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
-	if !text.is_ascii() && apksim::instance(remote, device_id(target)?, timeout)?.is_none() {
-		return android::enter(remote, device_id(target)?, text, true, timeout);
+	only(target, TargetKind::Android, "device text input")?;
+	let serial = device_id(target)?;
+
+	if !text.is_ascii() && cache.instance(remote, serial, timeout)?.is_none() {
+		return android::enter(remote, serial, text, true, timeout);
 	}
 
-	clear_text(target, remote, timeout)?;
-	input_text(target, remote, text, timeout)
+	if !already_empty {
+		clear_text_with_cache(target, remote, timeout, cache)?;
+	}
+
+	if !text.is_empty() {
+		input_text_with_cache(target, remote, text, timeout, cache)?;
+	}
+
+	Ok(())
 }
 
 /// Builds the platform command for [`open_url`].
@@ -1365,17 +1520,19 @@ pub(crate) fn set_appearance_command(
 }
 
 /// Sets light or dark mode on an Android device or iOS simulator.
-pub fn set_appearance(
+pub(super) fn set_appearance_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	mode: Appearance,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	if target.kind == TargetKind::Android
-		&& let Some(instance) = apksim::instance(remote, device_id(target)?, timeout)?
+		&& let Some(instance) = cache.instance(remote, device_id(target)?, timeout)?
 	{
 		return apksim::appearance(&instance, mode, timeout);
 	}
+
 	let (tool_name, mut command) = set_appearance_command(target, remote, mode)?;
 	tools::run_checked(remote, tool_name, &mut command, timeout)?;
 	Ok(())
@@ -1409,15 +1566,16 @@ pub(crate) fn clear_app_data_command(
 }
 
 /// Clears an installed Android package's stored data (`pm clear`).
-pub fn clear_app_data(
+pub(super) fn clear_app_data_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	identifier: &str,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<String, Error> {
 	let (tool_name, mut command) = clear_app_data_command(target, remote, identifier)?;
 
-	if let Some(instance) = apksim::instance(remote, device_id(target)?, timeout)? {
+	if let Some(instance) = cache.instance(remote, device_id(target)?, timeout)? {
 		apksim::stop(&instance, identifier, timeout)?;
 	}
 
@@ -1477,11 +1635,12 @@ pub fn logs(
 ///
 /// The path is empty, a desktop path is missing, the web has nothing to
 /// install, or the platform tool fails.
-pub fn install_app(
+pub(super) fn install_app_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	path: &str,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<String, Error> {
 	if path.trim().is_empty() {
 		return Err(Error::Configuration(
@@ -1498,6 +1657,7 @@ pub fn install_app(
 		)),
 		kind => {
 			let device = device_id(target)?;
+
 			if let Some(remote) = remote {
 				if remote.is_ssh() {
 					return install_package_over_ssh(remote, kind, device, path, timeout);
@@ -1513,11 +1673,13 @@ pub fn install_app(
 			}
 
 			let plan = super::gestures::install_plan(kind, device, path)?;
+
 			if kind == TargetKind::Android
-				&& let Some(instance) = apksim::instance(remote, device, timeout)?
+				&& let Some(instance) = cache.instance(remote, device, timeout)?
 			{
 				apksim::stop_running(&instance, None, timeout)?;
 			}
+
 			run_plan(remote, &plan, timeout)
 		}
 	}
@@ -1711,11 +1873,12 @@ fn install_package_over_ssh(
 /// # Errors
 ///
 /// The identifier is empty, the target cannot launch it, or the tool fails.
-pub fn open_app(
+pub(super) fn open_app_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	identifier: &str,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<String, Error> {
 	if identifier.trim().is_empty() {
 		return Err(Error::Configuration(
@@ -1725,7 +1888,15 @@ pub fn open_app(
 
 	match target.kind {
 		TargetKind::IosSimulator | TargetKind::IosDevice | TargetKind::Android => {
-			start_app(target, remote, identifier, &[], &BTreeMap::new(), timeout)
+			start_app_with_cache(
+				target,
+				remote,
+				identifier,
+				&[],
+				&BTreeMap::new(),
+				timeout,
+				cache,
+			)
 		}
 		TargetKind::Linux => {
 			if let Some(remote) = remote {
@@ -1859,22 +2030,23 @@ fn linux_window_visible(pid: u32) -> bool {
 /// # Errors
 ///
 /// The target is not Android or Linux, or the tool fails.
-pub fn inject_tap(
+pub(super) fn inject_tap_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	x: i64,
 	y: i64,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	let plan = match target.kind {
 		TargetKind::Android => {
 			let serial = device_id(target)?;
 
-			if apksim::instance(remote, serial, timeout)?.is_some() {
-				return tap_point(target, remote, x, y, timeout);
+			if cache.instance(remote, serial, timeout)?.is_some() {
+				return tap_point_with_cache(target, remote, x, y, timeout, cache);
 			}
 
-			require_on_display(remote, serial, &[(x, y)], timeout)?;
+			require_on_display_with_cache(remote, serial, &[(x, y)], timeout, cache)?;
 			super::gestures::android_tap(serial, x, y)?
 		}
 		TargetKind::Linux => {
@@ -1896,20 +2068,21 @@ pub fn inject_tap(
 /// # Errors
 ///
 /// The target is not Android or Linux, or the tool fails.
-pub fn inject_long_press(
+pub(super) fn inject_long_press_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	x: i64,
 	y: i64,
 	duration_ms: u64,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	let plan = match target.kind {
 		TargetKind::Android => {
 			let serial = device_id(target)?;
-			require_on_display(remote, serial, &[(x, y)], timeout)?;
+			require_on_display_with_cache(remote, serial, &[(x, y)], timeout, cache)?;
 
-			if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+			if let Some(instance) = cache.instance(remote, serial, timeout)? {
 				return apksim::input(
 					&instance,
 					&[
@@ -1945,28 +2118,38 @@ pub fn inject_long_press(
 /// # Errors
 ///
 /// The target is not Android or Linux, or the tool fails.
-pub fn inject_pan(
+pub(super) fn inject_pan_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	start: Point,
 	end: Point,
 	duration_ms: u64,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	let plan = match target.kind {
 		TargetKind::Android => {
 			let serial = device_id(target)?;
 			let plan = super::gestures::android_pan(serial, start, end, duration_ms)?;
 
-			if apksim::instance(remote, serial, timeout)?.is_some() {
-				return swipe(target, remote, start, end, Some(duration_ms), timeout);
+			if cache.instance(remote, serial, timeout)?.is_some() {
+				return swipe_with_cache(
+					target,
+					remote,
+					start,
+					end,
+					Some(duration_ms),
+					timeout,
+					cache,
+				);
 			}
 
-			require_on_display(
+			require_on_display_with_cache(
 				remote,
 				serial,
 				&[(start.x, start.y), (end.x, end.y)],
 				timeout,
+				cache,
 			)?;
 			plan
 		}
@@ -1985,7 +2168,8 @@ pub fn inject_pan(
 }
 
 /// Picks up what is at `start` on an Android device and puts it down at `end`.
-pub(super) fn drag(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drag_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	start: Point,
@@ -1993,17 +2177,19 @@ pub(super) fn drag(
 	hold_ms: u64,
 	duration_ms: u64,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "a drag without a driver")?;
 	let serial = device_id(target)?;
-	require_on_display(
+	require_on_display_with_cache(
 		remote,
 		serial,
 		&[(start.x, start.y), (end.x, end.y)],
 		timeout,
+		cache,
 	)?;
 
-	if apksim::instance(remote, serial, timeout)?.is_some() {
+	if cache.instance(remote, serial, timeout)?.is_some() {
 		return Err(apksim::unsupported(
 			"a timed hold followed by a drag needs continuous touch input",
 		));
@@ -2060,14 +2246,15 @@ pub(super) fn point_on_display(x: i64, y: i64, width: i64, height: i64) -> Resul
 	}
 }
 
-/// Reads the display once and rejects every point that is not on it.
-fn require_on_display(
+/// Reads the display once (or from cache) and rejects every point outside it.
+fn require_on_display_with_cache(
 	remote: Option<&Remote>,
 	serial: &str,
 	points: &[(i64, i64)],
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
-	let (width, height) = display_size(remote, serial, timeout)?;
+	let (width, height) = cache.display_size(remote, serial, timeout)?;
 
 	for (x, y) in points {
 		point_on_display(*x, *y, width, height)?;
@@ -2086,25 +2273,6 @@ fn parse_size_pair(text: &str) -> Option<(i64, i64)> {
 	} else {
 		Some((width, height))
 	}
-}
-
-fn display_size(
-	remote: Option<&Remote>,
-	serial: &str,
-	timeout: Duration,
-) -> Result<(i64, i64), Error> {
-	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
-		return apksim::display(&instance, timeout);
-	}
-
-	let mut command = tools::adb_shell_command(remote, serial, &["wm", "size"])?;
-	let output = tools::run_checked(remote, "adb", &mut command, timeout)?;
-	parse_display_size(&output.stdout).ok_or_else(|| {
-		Error::Configuration(format!(
-			"could not read the display size from {:?}",
-			output.stdout.trim()
-		))
-	})
 }
 
 /// apksim takes radii, so check both contact points at the widest span.
@@ -2148,7 +2316,7 @@ fn apksim_pinch(
 /// The target is not Android, the display size cannot be read, or the tool
 /// fails.
 #[allow(clippy::too_many_arguments)]
-pub fn inject_pinch(
+pub(super) fn inject_pinch_with_cache(
 	target: &Target,
 	remote: Option<&Remote>,
 	x: i64,
@@ -2157,13 +2325,14 @@ pub fn inject_pinch(
 	end_span: i64,
 	duration_ms: u64,
 	timeout: Duration,
+	cache: &mut AndroidCache,
 ) -> Result<(), Error> {
 	let plan = match target.kind {
 		TargetKind::Android => {
 			let serial = device_id(target)?;
-			let (width, height) = display_size(remote, serial, timeout)?;
+			let (width, height) = cache.display_size(remote, serial, timeout)?;
 
-			if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+			if let Some(instance) = cache.instance(remote, serial, timeout)? {
 				return apksim_pinch(
 					&instance,
 					(width, height),
@@ -2298,13 +2467,132 @@ mod plan_tests {
 	use super::super::Target;
 	use super::super::TargetKind;
 	use super::super::gestures::ToolPlan;
-	use super::inject_long_press;
-	use super::inject_pan;
-	use super::inject_pinch;
-	use super::inject_tap;
-	use super::install_app;
-	use super::open_app;
+	use super::AndroidCache;
 	use super::run_plan;
+
+	fn install_app(
+		target: &Target,
+		remote: Option<&super::Remote>,
+		path: &str,
+		timeout: Duration,
+	) -> Result<String, Error> {
+		super::install_app_with_cache(target, remote, path, timeout, &mut AndroidCache::default())
+	}
+
+	fn open_app(
+		target: &Target,
+		remote: Option<&super::Remote>,
+		identifier: &str,
+		timeout: Duration,
+	) -> Result<String, Error> {
+		super::open_app_with_cache(
+			target,
+			remote,
+			identifier,
+			timeout,
+			&mut AndroidCache::default(),
+		)
+	}
+
+	fn inject_tap(
+		target: &Target,
+		remote: Option<&super::Remote>,
+		x: i64,
+		y: i64,
+		timeout: Duration,
+	) -> Result<(), Error> {
+		super::inject_tap_with_cache(target, remote, x, y, timeout, &mut AndroidCache::default())
+	}
+
+	fn inject_long_press(
+		target: &Target,
+		remote: Option<&super::Remote>,
+		x: i64,
+		y: i64,
+		duration_ms: u64,
+		timeout: Duration,
+	) -> Result<(), Error> {
+		super::inject_long_press_with_cache(
+			target,
+			remote,
+			x,
+			y,
+			duration_ms,
+			timeout,
+			&mut AndroidCache::default(),
+		)
+	}
+
+	fn inject_pan(
+		target: &Target,
+		remote: Option<&super::Remote>,
+		start: Point,
+		end: Point,
+		duration_ms: u64,
+		timeout: Duration,
+	) -> Result<(), Error> {
+		super::inject_pan_with_cache(
+			target,
+			remote,
+			start,
+			end,
+			duration_ms,
+			timeout,
+			&mut AndroidCache::default(),
+		)
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn inject_pinch(
+		target: &Target,
+		remote: Option<&super::Remote>,
+		x: i64,
+		y: i64,
+		start_span: i64,
+		end_span: i64,
+		duration_ms: u64,
+		timeout: Duration,
+	) -> Result<(), Error> {
+		super::inject_pinch_with_cache(
+			target,
+			remote,
+			x,
+			y,
+			start_span,
+			end_span,
+			duration_ms,
+			timeout,
+			&mut AndroidCache::default(),
+		)
+	}
+
+	#[test]
+	fn android_cache_stores_and_invalidates_display_dimensions() {
+		let mut cache = AndroidCache::default();
+		assert!(!cache.is_apksim("emulator-5554"));
+
+		cache.set_display_size("emulator-5554", (1080, 2400));
+		assert_eq!(
+			cache
+				.display_size(None, "emulator-5554", Duration::from_secs(1))
+				.unwrap(),
+			(1080, 2400)
+		);
+
+		// Invalid small sizes are ignored so a broken root cannot poison the cache.
+		cache.set_display_size("emulator-5554", (0, 0));
+		assert_eq!(
+			cache
+				.display_size(None, "emulator-5554", Duration::from_secs(1))
+				.unwrap(),
+			(1080, 2400)
+		);
+
+		cache.clear_display();
+		assert!(cache.display_size.is_none());
+		cache.clear();
+		assert!(cache.apksim_instance.is_none());
+	}
 
 	#[test]
 	fn device_hub_treats_the_entire_identifier_as_one_parameter() {
@@ -2833,7 +3121,13 @@ mod plan_tests {
 			wait_seconds: 15,
 			artifacts: std::path::PathBuf::from("target/leptoskit-control"),
 		};
-		let err = super::shutdown(&target, Some(&remote), Duration::from_secs(5)).unwrap_err();
+		let err = super::shutdown_with_cache(
+			&target,
+			Some(&remote),
+			Duration::from_secs(5),
+			&mut AndroidCache::default(),
+		)
+		.unwrap_err();
 		let msg = err.to_string();
 		assert!(msg.contains("ssh://"), "{msg}");
 		assert!(msg.contains("farm"), "{msg}");

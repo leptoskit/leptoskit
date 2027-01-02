@@ -485,25 +485,32 @@ fn terminate(child: &mut Child) -> Result<(), std::io::Error> {
 }
 
 /// Resolves `adb` or `emulator` against the Android SDK variables, returning
-/// the candidate path when one of those variables is set.
+/// the first existing executable path so a stale `ANDROID_HOME` does not shadow
+/// `ANDROID_SDK_ROOT` or `PATH`.
 pub(super) fn local_android_tool_path(name: &str) -> Option<PathBuf> {
+	let sdks = [
+		std::env::var_os("ANDROID_HOME"),
+		std::env::var_os("ANDROID_SDK_ROOT"),
+	];
+	android_tool_in_sdks(name, &sdks)
+}
+
+fn android_tool_in_sdks(name: &str, sdks: &[Option<std::ffi::OsString>]) -> Option<PathBuf> {
 	let executable = if cfg!(windows) {
 		format!("{name}.exe")
 	} else {
 		name.to_owned()
 	};
+	let subdir = if name == "adb" {
+		"platform-tools"
+	} else {
+		"emulator"
+	};
 
-	std::env::var_os("ANDROID_HOME")
-		.or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
-		.map(|sdk| {
-			PathBuf::from(sdk)
-				.join(if name == "adb" {
-					"platform-tools"
-				} else {
-					"emulator"
-				})
-				.join(executable)
-		})
+	sdks.iter()
+		.flatten()
+		.map(|sdk| PathBuf::from(sdk).join(subdir).join(&executable))
+		.find(|candidate| candidate.is_file())
 }
 
 /// Resolves `adb` or `emulator` against the Android SDK variables.
@@ -1282,5 +1289,31 @@ mod tests {
 	fn find_in_path_resolves_real_programs_only() {
 		assert!(find_in_path("ls").is_some());
 		assert!(find_in_path("leptoskit-no-such-tool").is_none());
+	}
+
+	#[test]
+	fn stale_android_home_falls_back_to_sdk_root_and_path() {
+		let dir = std::env::temp_dir().join(format!("leptoskit-sdk-{}", std::process::id()));
+		let stale = dir.join("stale");
+		let valid = dir.join("valid");
+		let adb_name = if cfg!(windows) { "adb.exe" } else { "adb" };
+		std::fs::create_dir_all(&stale).unwrap();
+		std::fs::create_dir_all(valid.join("platform-tools")).unwrap();
+		let expected = valid.join("platform-tools").join(adb_name);
+		std::fs::write(&expected, b"").unwrap();
+
+		let resolved = android_tool_in_sdks(
+			"adb",
+			&[
+				Some(stale.clone().into_os_string()),
+				Some(valid.into_os_string()),
+			],
+		);
+		assert_eq!(resolved, Some(expected));
+
+		let missing = android_tool_in_sdks("emulator", &[Some(stale.into_os_string()), None]);
+		assert_eq!(missing, None);
+
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

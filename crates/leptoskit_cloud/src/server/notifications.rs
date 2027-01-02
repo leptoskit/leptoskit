@@ -41,6 +41,7 @@ use super::secret;
 use super::services;
 use super::transfers::Rekeying;
 use super::vault;
+use super::vault::HostedTenant;
 use super::vault::Place;
 use super::vault::TenantPlace;
 use super::vault::TenantValue;
@@ -452,7 +453,7 @@ fn place_at(row: &NotificationTenant, version: i64) -> TenantPlace {
 	TenantPlace {
 		organization: row.organization_id,
 		environment: row.environment_id,
-		tenant: row.id,
+		tenant: HostedTenant::Notifications(row.id),
 		version,
 	}
 }

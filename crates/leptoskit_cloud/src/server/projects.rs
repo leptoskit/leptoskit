@@ -599,7 +599,8 @@ fn wake_after(cx: &rpc::MutationCx, removals: usize) -> rpc::Result<()> {
 	Ok(())
 }
 
-fn collection(row: &Project) -> rpc::Result<CollectionSettings> {
+/// What `row`'s owner allows to be collected.
+pub(crate) fn collection(row: &Project) -> rpc::Result<CollectionSettings> {
 	let retention_days = u16::try_from(row.analytics_retention_days)
 		.ok()
 		.filter(|days| *days > 0)
@@ -692,6 +693,7 @@ pub(crate) async fn set_project_collection(
 		return Err(stale());
 	}
 
+	super::analytics::policy_changed(cx.tx(), id).await?;
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),

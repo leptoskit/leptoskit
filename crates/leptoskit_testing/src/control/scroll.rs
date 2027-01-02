@@ -136,13 +136,14 @@ pub(super) fn not_found(locator: &Locator) -> Error {
 impl ExecutionContext {
 	pub(super) fn drag(&mut self, start: Point, end: Point) -> Result<(), Error> {
 		if self.reads_tree() && self.target.kind == TargetKind::Android {
-			device::swipe(
+			device::swipe_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				start,
 				end,
 				Some(DRAG_MS),
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)?;
 			// The content settles after the finger is gone.
 			std::thread::sleep(Duration::from_millis(300));
@@ -299,11 +300,12 @@ impl ExecutionContext {
 	pub(super) fn back(&mut self) -> Result<StepValue, Error> {
 		match self.target.kind {
 			TargetKind::Android => {
-				device::key(
+				device::key_with_cache(
 					&self.target,
 					self.remote.as_ref(),
 					"BACK",
 					self.tool_timeout(),
+					&mut self.android_cache,
 				)?;
 				Ok(StepValue::default())
 			}

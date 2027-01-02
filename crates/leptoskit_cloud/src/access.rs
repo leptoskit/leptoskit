@@ -1064,6 +1064,7 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		"test_notification",
 		Requirement::Project(Permission::ManageUsers),
 	),
+	("analytics", Requirement::Project(Permission::ViewProjects)),
 	(
 		"apple_push_key",
 		Requirement::Organization(Permission::ManageSharedKeys),
@@ -1154,6 +1155,8 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("cluster_environments", Requirement::Worker),
 	("notification_tenants", Requirement::Worker),
 	("report_notifications", Requirement::Worker),
+	("analytics_tenants", Requirement::Worker),
+	("report_analytics", Requirement::Worker),
 	("clusters", Requirement::Operator),
 	("register_cluster", Requirement::Operator),
 	("set_cluster_facts", Requirement::Operator),

@@ -65,8 +65,13 @@ impl App {
 
 impl ExecutionContext {
 	/// Lists the apps on the device, one on each line.
-	pub(super) fn list_apps(&self) -> Result<StepValue, Error> {
-		let apps = installed(&self.target, self.remote.as_ref(), self.tool_timeout())?;
+	pub(super) fn list_apps(&mut self) -> Result<StepValue, Error> {
+		let apps = installed(
+			&self.target,
+			self.remote.as_ref(),
+			self.tool_timeout(),
+			&mut self.android_cache,
+		)?;
 		let lines: Vec<String> = apps.iter().map(App::shown).collect();
 		Ok(StepValue::text(lines.join("\n")))
 	}
@@ -75,11 +80,12 @@ impl ExecutionContext {
 	/// document names one.
 	pub(super) fn open_app(&mut self, given: &str) -> Result<StepValue, Error> {
 		let identifier = self.app_identifier(given)?;
-		let opened = device::open_app(
+		let opened = device::open_app_with_cache(
 			&self.target,
 			self.remote.as_ref(),
 			&identifier,
 			self.tool_timeout(),
+			&mut self.android_cache,
 		)?;
 
 		if self.follows_app && self.target.kind == TargetKind::Macos {
@@ -118,7 +124,8 @@ impl ExecutionContext {
 	/// Replaces the app's name in the target by its id.
 	pub(super) fn name_application(&mut self) -> Result<(), Error> {
 		if let Some(Application::Identifier(name)) = &self.target.application {
-			let identifier = self.app_identifier(name)?;
+			let name = name.clone();
+			let identifier = self.app_identifier(&name)?;
 			self.target.application = Some(Application::Identifier(identifier));
 		}
 
@@ -137,14 +144,19 @@ impl ExecutionContext {
 
 	/// The identifier of the app that `given` names: itself when it is one
 	/// already, or that of the app with this name.
-	pub(super) fn app_identifier(&self, given: &str) -> Result<String, Error> {
+	pub(super) fn app_identifier(&mut self, given: &str) -> Result<String, Error> {
 		if !is_a_name(given) {
 			return Ok(given.to_owned());
 		}
 
 		match self.target.kind {
 			TargetKind::IosSimulator | TargetKind::Android => {
-				let apps = installed(&self.target, self.remote.as_ref(), self.tool_timeout())?;
+				let apps = installed(
+					&self.target,
+					self.remote.as_ref(),
+					self.tool_timeout(),
+					&mut self.android_cache,
+				)?;
 				named(&apps, given)
 			}
 			TargetKind::Macos => self.mac_app_identifier(given),
@@ -181,6 +193,7 @@ fn installed(
 	target: &Target,
 	remote: Option<&Remote>,
 	timeout: Duration,
+	cache: &mut device::AndroidCache,
 ) -> Result<Vec<App>, Error> {
 	if target.kind == TargetKind::Macos {
 		return mac_apps(remote, None, timeout).map(sorted);
@@ -198,7 +211,7 @@ fn installed(
 			simulator_apps(&listing)
 		}
 		TargetKind::Android => {
-			if super::apksim::instance(remote, device, timeout)?.is_some() {
+			if cache.instance(remote, device, timeout)?.is_some() {
 				let mut command =
 					tools::adb_shell_command(remote, device, &["pm", "list", "packages"])?;
 				let listing = tools::run_checked(remote, "adb", &mut command, timeout)?;
@@ -207,6 +220,7 @@ fn installed(
 						.stdout
 						.lines()
 						.filter_map(|line| line.trim().strip_prefix("package:"))
+						.filter(|id| *id != "android")
 						.map(|id| App {
 							identifier: id.into(),
 							name: None,

@@ -185,6 +185,10 @@ pub enum WorkerRole {
 	/// cluster: see [`crate::notifications`]. It takes no jobs.
 	#[db(rename = "notifications")]
 	Notifications,
+	/// Collects the crash reports and usage analytics of every environment
+	/// on one cluster: see [`crate::analytics`]. It takes no jobs.
+	#[db(rename = "analytics")]
+	Analytics,
 }
 
 /// The kinds of job.
@@ -1118,6 +1122,10 @@ pub struct DestroyEnvironmentInput {
 	/// its role's: dropped with the environment, if it exists.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub notifications: Option<String>,
+	/// The environment's managed analytics database, by its name and its
+	/// role's: dropped with the environment, if it exists.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub analytics: Option<String>,
 }
 
 /// How removing an environment ended.

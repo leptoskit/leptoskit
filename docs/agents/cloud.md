@@ -375,7 +375,7 @@ These limits cover retained payloads. Process memory also includes allocator ove
 
 The writer stages changes in the project's database, then reads the policy under a control-plane transaction held through the storage commit. PostgreSQL takes a shared lock on the project row. SQLite uses its existing immediate transaction. The host must use the authoritative control database for every replica and keep the project database separate. No lock waits on a request body. This serializes normal writes with policy changes while both database sessions remain available. The two databases have no shared atomic commit protocol if the control connection disappears during an in-flight storage commit.
 
-A shared host still needs to provision and isolate databases, verify the tenant binding before dispatch, run each project's router and live socket, and retire storage when a project is removed. Keep the cleanup task running for idle and disabled projects. This repository's Cloud console does not mount a public collection endpoint. Never point multiple projects at one analytics database. Start with a fresh database because the managed writer keeps identities and groups only in expiring events, without persistent profiles. Each replica sweeps its live tail independently on startup and hourly, even when another replica has already deleted the durable events. The shared sweep removes expired events and metric windows by server receipt time, affected visits and unused contexts.
+The control plane assigns tenants to a shared host as described under [Analytics tenants](#analytics-tenants). The host still needs to open each tenant's database, verify the tenant binding before dispatch, and run each tenant's router and live socket. Keep the cleanup task running for idle and disabled projects. This repository's Cloud console does not mount a public collection endpoint. Never point multiple projects at one analytics database. Start with a fresh database because the managed writer keeps identities and groups only in expiring events, without persistent profiles. Each replica sweeps its live tail independently on startup and hourly, even when another replica has already deleted the durable events. The shared sweep removes expired events and metric windows by server receipt time, affected visits and unused contexts.
 
 Apply the metric receipt migration before starting the new writer. It adds a nullable indexed timestamp on both engines, so older writers remain compatible. The first managed sweep deletes windows with unknown receipt times, including any written by older replicas during an upgrade. Self-hosted services keep those rows. OTLP retries preserve the original receipt while the window exists. The reported start and end remain available for display.
 
@@ -390,6 +390,25 @@ Increasing retention cannot undo an earlier sweep. Every replica uses the greate
 Each managed replica limits visitors by an in-memory fingerprint keyed separately for each limiter. The limiter never stores raw visitor IDs. Attempts count even if the write later fails. Before checking policy or storage, the hourly task removes full buckets and any bucket idle for at least an hour. Even a zero-refill bucket therefore expires within two hours of the last attempt under normal scheduling. A returning visitor starts with a fresh burst. Server events bypass this limit.
 
 The catalogue keeps event names, typed schemas, first and last occurrence times and aggregate volumes. `service::managed::usage` reads those cumulative counters for one project, including events since expired. No usage is exported to billing.
+
+#### Analytics tenants
+
+An environment whose release uses managed analytics is a tenant of its cluster's shared collector. `analytics_tenants` holds one row per environment (`server/analytics.rs`), built as [hosted notifications](cloud-notifications.md) are:
+
+- **Database.** `ana_` and the environment's ID in hex, which the cluster's worker derives too. The role's password and a 32-byte token are sealed with the organisation's data key. What they are sealed to includes the organisation, environment, tenant, credential version, which value it is, and a purpose of analytics' own, so neither opens for another tenant or as a notifications value.
+- **Assignment.** The collector is a worker with the role `analytics`, paired to one cluster. It takes no jobs. `analytics_tenants { known }` answers at most 50 changed tenants of its cluster, and those to drop. Each answer is recorded in `analytics_leases` before it is sent. An assignment holds the database address, token, hostnames, and the project's collection policy with its owner and revision.
+- **Version.** It goes up when the policy changes, a domain is verified or detached, credentials are replaced, the project moves, or a release starts or stops using the service. A report about an older version is dropped.
+- **Duty.** `collect` while the live release uses the service. `retain` once it doesn't: both streams are off and there are no hostnames, but the collector keeps the database so its sweep can expire what was stored. Only deleting the environment ends the assignment. The removal job carries the database's name, because the tenant's row goes with the environment.
+- **Credentials.** Revoking the collector or the cluster's worker gives every tenant on that cluster new values. The collector takes both sets until a release that leased the new ones is applied. A retained tenant therefore finishes only when a release uses the service again.
+- **Usage.** `report_analytics` takes the whole count from `service::managed::usage` with a cursor. It is kept only if it starts where the last one ended and isn't lower. The count stays on the tenant's row. It never reaches `usage_totals`, so it has no price, spend cap or invoice line.
+
+A cluster says it has a collector with the `analytics` fact (`set_cluster_facts`). A service is the collector's only when the deployment reports `hosted = "analytics"`, which `lk cloud deploy` doesn't do yet, so an app that names the crate keeps running it as it does now.
+
+**Don't set the `analytics` fact on a cluster yet.** These parts are missing:
+
+- `lk cloud deploy` reporting `hosted = "analytics"`, and the release telling the app where the collector is: `ReleaseInput`, the platform service and its route, and the address and token in the app's environment;
+- the cluster's worker calling `ensure_analytics` with a release and `remove_analytics` with a removal. Until then it ignores `DestroyEnvironmentInput.analytics`;
+- the collector itself.
 
 ## 6. Operations
 
@@ -408,6 +427,7 @@ Operations are declared in `leptoskit_cloud` with `#[rpc::query]`, `#[rpc::mutat
 | `databases`                  | `database`, `database_backups`, `create_backup`, `restore_backup` (with confirmation)                                                                                                                                                                                           |
 | `billing`                    | `plans`, `subscription`, `checkout`, `portal`, `usage`, `estimate` (the cost of a `[cloud]` table before deploying), `set_spend_cap`                                                                                                                                            |
 | `stores`                     | `store_connections`, `connect_store`, `disconnect_store`, `publish`, `store_releases` (live), `store_release`, `signing_request` and `submit_signature` (wallet signing)                                                                                                        |
+| `analytics`                  | `analytics`, and for analytics workers only `analytics_tenants` and `report_analytics`                                                                                                                                                                                          |
 | `workers` (worker keys only) | `pair` (with a pairing code), `claim`, `renew`, `append_log`, `finish`, `report_status`                                                                                                                                                                                         |
 | `operator` (operators only)  | `clusters`, `register_cluster`, `workers`, `jobs`, `issue_pairing`, `revoke_worker`, `reconcile`                                                                                                                                                                                |
 

@@ -1122,6 +1122,7 @@ mod tests {
 				database: None,
 				database_shard: None,
 				notifications: None,
+				analytics: None,
 			})),
 			attempt: 0,
 			max_attempts: 1,

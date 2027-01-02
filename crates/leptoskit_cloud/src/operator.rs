@@ -67,6 +67,12 @@ pub struct ClusterFacts {
 	/// app declares `[services.notifications]` are served by it. Without it,
 	/// such an app can't be deployed here.
 	pub notifications: Option<ClusterNotifications>,
+	/// Its shared analytics collector, when it runs one: environments whose
+	/// release uses managed analytics are served by it. Without it, such an
+	/// app can't be deployed here. Only a cluster whose own worker makes and
+	/// drops analytics databases may say it has one.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub analytics: Option<ClusterAnalytics>,
 	/// Hard cap on placed non-removing environments on this cluster. `None`
 	/// means unbounded.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,6 +109,7 @@ impl Default for ClusterFacts {
 			wakes_sleeping: false,
 			postgres: None,
 			notifications: None,
+			analytics: None,
 			max_environments: None,
 			cpu_capacity_millis: None,
 			memory_capacity_mib: None,
@@ -123,6 +130,18 @@ pub struct ClusterNotifications {
 	pub namespace: String,
 	/// The name its Service answers on, such as
 	/// `hub.leptoskit-notifications.svc.cluster.local`.
+	pub host: String,
+	pub port: u16,
+}
+
+/// A cluster's shared analytics collector, as the edge and processes reach
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ClusterAnalytics {
+	/// The namespace it runs in.
+	pub namespace: String,
+	/// The name its Service answers on, such as
+	/// `collector.leptoskit-analytics.svc.cluster.local`.
 	pub host: String,
 	pub port: u16,
 }

@@ -9,6 +9,7 @@
 )]
 
 pub mod access;
+pub mod analytics;
 pub mod backups;
 pub mod billing;
 pub mod config;

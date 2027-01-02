@@ -3,11 +3,17 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "af6706a582ced3d895a872fb7cc33052760d91ae481451881157518874e8ebd7",
+  "admin_schema_json": "98b1923c46c99fdf97fb757ba018d4924f7921d01edeebcb824d6cacb41db55f",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
       "admin_roles_subject_key",
+      "analytics_leases_environment_id_idx",
+      "analytics_leases_tenant_id_idx",
+      "analytics_tenants_cluster_id_idx",
+      "analytics_tenants_database_key",
+      "analytics_tenants_environment_id_key",
+      "analytics_tenants_project_id_idx",
       "api_tokens_organization_id_idx",
       "api_tokens_prefix_key",
       "apm_windows_metric_start_idx",
@@ -226,7 +232,9 @@ expression: snapshot
       "workers_prefix_key",
       "admin_people",
       "admin_roles",
+      "analytics_leases",
       "analytics_retention",
+      "analytics_tenants",
       "api_tokens",
       "apm_windows",
       "apple_push_keys",
@@ -398,8 +406,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 391,
-    "sql_sha256": "75f6949051a869b85bba8fb7419502bcf7968107e610a197d7ed225e256dc2b4"
+    "objects": 399,
+    "sql_sha256": "4d561ba461b379d846759f9a9c38cd02474e86720553421f68bd98df41d73249"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -490,12 +498,18 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "13fe12e4744c7c1bbcbaaeeb67bb538afef07bf8b27e905b77d70116c38b1f6e",
-  "format": 41,
+  "fingerprint": "24dc1e1590a19e3648ca85e71791fe11bf4aa1893f991b3406c72440828a3a9b",
+  "format": 42,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
       "admin_roles_subject_key",
+      "analytics_leases_environment_id_idx",
+      "analytics_leases_tenant_id_idx",
+      "analytics_tenants_cluster_id_idx",
+      "analytics_tenants_database_key",
+      "analytics_tenants_environment_id_key",
+      "analytics_tenants_project_id_idx",
       "api_tokens_organization_id_idx",
       "api_tokens_prefix_key",
       "apm_windows_metric_start_idx",
@@ -714,7 +728,9 @@ expression: snapshot
       "workers_prefix_key",
       "admin_people",
       "admin_roles",
+      "analytics_leases",
       "analytics_retention",
+      "analytics_tenants",
       "api_tokens",
       "apm_windows",
       "apple_push_keys",
@@ -886,7 +902,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 391,
-    "sql_sha256": "75f6949051a869b85bba8fb7419502bcf7968107e610a197d7ed225e256dc2b4"
+    "objects": 399,
+    "sql_sha256": "4d561ba461b379d846759f9a9c38cd02474e86720553421f68bd98df41d73249"
   }
 }

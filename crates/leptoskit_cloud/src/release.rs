@@ -543,6 +543,16 @@ pub struct PlannedNotifications {
 	pub forward_identity: bool,
 }
 
+/// The managed analytics a plan's environment is a tenant of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PlannedAnalytics {
+	/// Browsers reach it under `/_leptoskit/services/analytics/` on the
+	/// environment's hostnames.
+	pub public: bool,
+	/// The app's server tells it who is signed in.
+	pub forward_identity: bool,
+}
+
 /// What a deployment will run, before the build says how each process
 /// starts.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -560,6 +570,10 @@ pub struct Plan {
 	/// `[services.notifications]` with [`crate::notifications::CRATE`].
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub notifications: Option<PlannedNotifications>,
+	/// The cluster's shared analytics collector, when the app's
+	/// `[services.analytics]` is served by it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub analytics: Option<PlannedAnalytics>,
 	/// What the release won't do, as sentences.
 	pub fine_print: Vec<String>,
 }
@@ -619,6 +633,13 @@ pub enum PlanError {
 		 notifications service, and the cluster this environment runs on has none"
 	)]
 	NotificationsUnavailable,
+	/// The app uses managed analytics, and the environment's cluster runs
+	/// no collector, or no Postgres server for its database.
+	#[error(
+		"analytics_unavailable: `[services.analytics]` is served by the cluster's shared \
+		 analytics service, and the cluster this environment runs on has none"
+	)]
+	AnalyticsUnavailable,
 	/// A hosted service under a name its paths don't answer to.
 	#[error(
 		"hosted_service_name: `{name}` is `{krate}`, which the cloud serves only as \
@@ -720,6 +741,18 @@ pub fn plan(
 		);
 	}
 
+	let analytics = managed_analytics(facts, cluster)?;
+
+	if analytics.is_some() {
+		fine_print.push(
+			"Its crash reports and usage analytics are collected by the cluster's shared \
+			 analytics service, with a database of their own on the cluster's Postgres server, \
+			 which isn't backed up on a schedule yet. It collects only what an owner turned on, \
+			 and nothing is charged for it."
+				.to_owned(),
+		);
+	}
+
 	if let Some(planned_db) = &postgres {
 		if planned_db.size == DatabaseSize::Shared {
 			fine_print.push(
@@ -786,6 +819,7 @@ pub fn plan(
 		database: !matches!(resolved.database, ResolvedDatabase::None),
 		postgres,
 		notifications,
+		analytics,
 		fine_print,
 	})
 }
@@ -862,27 +896,27 @@ fn plan_services(
 	Ok(services)
 }
 
-/// The hosted notifications `facts` declare, when the cluster can serve
-/// them.
-fn hosted_notifications(
-	facts: &AppFacts,
-	cluster: &ClusterFacts,
-) -> Result<Option<PlannedNotifications>, PlanError> {
-	let mut planned = None;
+/// The one service of `facts` that the cloud serves as `hosted`, found by the
+/// registry crate `krate`. It answers under its own name's paths, so its table
+/// must be called `expected`.
+fn hosted_service<'a>(
+	facts: &'a AppFacts,
+	hosted: HostedService,
+	krate: &'static str,
+	expected: &'static str,
+) -> Result<Option<&'a ServiceFacts>, PlanError> {
+	let mut found = None;
 
 	for (name, service) in &facts.services {
-		let Some(HostedService::Notifications) = service.hosted.filter(|_| is_hosted(service))
-		else {
+		if !is_hosted(service) || service.hosted != Some(hosted) {
 			continue;
-		};
+		}
 
-		// The service answers under its own name's paths, whatever the
-		// table is called.
-		if name != crate::notifications::SERVICE {
+		if name != expected {
 			return Err(PlanError::HostedServiceName {
 				name: name.clone(),
-				krate: crate::notifications::CRATE,
-				expected: crate::notifications::SERVICE,
+				krate,
+				expected,
 			});
 		}
 
@@ -890,17 +924,61 @@ fn hosted_notifications(
 			return Err(PlanError::IsolatedPublicService { name: name.clone() });
 		}
 
-		if cluster.notifications.is_none() || cluster.postgres.is_none() {
-			return Err(PlanError::NotificationsUnavailable);
-		}
-
-		planned = Some(PlannedNotifications {
-			public: service.public,
-			forward_identity: service.forward_identity,
-		});
+		found = Some(service);
 	}
 
-	Ok(planned)
+	Ok(found)
+}
+
+/// The hosted notifications `facts` declare, when the cluster can serve
+/// them.
+fn hosted_notifications(
+	facts: &AppFacts,
+	cluster: &ClusterFacts,
+) -> Result<Option<PlannedNotifications>, PlanError> {
+	let Some(service) = hosted_service(
+		facts,
+		HostedService::Notifications,
+		crate::notifications::CRATE,
+		crate::notifications::SERVICE,
+	)?
+	else {
+		return Ok(None);
+	};
+
+	if cluster.notifications.is_none() || cluster.postgres.is_none() {
+		return Err(PlanError::NotificationsUnavailable);
+	}
+
+	Ok(Some(PlannedNotifications {
+		public: service.public,
+		forward_identity: service.forward_identity,
+	}))
+}
+
+/// The managed analytics `facts` declare, when the cluster can serve them.
+fn managed_analytics(
+	facts: &AppFacts,
+	cluster: &ClusterFacts,
+) -> Result<Option<PlannedAnalytics>, PlanError> {
+	let Some(service) = hosted_service(
+		facts,
+		HostedService::Analytics,
+		crate::analytics::CRATE,
+		crate::analytics::SERVICE,
+	)?
+	else {
+		return Ok(None);
+	};
+
+	if cluster.analytics.is_none() || cluster.postgres.is_none() {
+		return Err(PlanError::AnalyticsUnavailable);
+	}
+
+	Ok(Some(PlannedAnalytics {
+		public: service.public,
+		forward_identity: service.forward_identity,
+	}))
 }
 
 fn from_resolved(process: ResolvedProcess) -> ProcessScale {
@@ -1639,6 +1717,7 @@ mod tests {
 		wakes_sleeping: true,
 		postgres: None,
 		notifications: None,
+		analytics: None,
 		max_environments: None,
 		cpu_capacity_millis: None,
 		memory_capacity_mib: None,
@@ -2289,11 +2368,91 @@ mod tests {
 		);
 	}
 
+	/// An app whose `[services.<name>]` the cluster's collector serves.
+	fn collected(name: &str) -> AppFacts {
+		let service = ServiceFacts {
+			public: true,
+			database: true,
+			forward_identity: true,
+			hosted: Some(HostedService::Analytics),
+			..ServiceFacts::default()
+		};
+		AppFacts {
+			services: BTreeMap::from([(name.to_owned(), service)]),
+			..AppFacts::default()
+		}
+	}
+
+	#[test]
+	fn managed_analytics_need_a_collector_a_server_and_their_own_name() {
+		let cloud = resolve(
+			"[app]\nname = \"notes\"\n[cloud]\nproject = \
+			 \"notes\"\n[cloud.environments.production]\nmin = 1\n",
+		);
+		let collector = crate::operator::ClusterAnalytics {
+			namespace: "leptoskit-analytics".to_owned(),
+			host: "collector.leptoskit-analytics.svc.cluster.local".to_owned(),
+			port: 8080,
+		};
+
+		for cluster in [
+			WAKES,
+			ClusterFacts {
+				postgres: Some(server()),
+				..WAKES
+			},
+			ClusterFacts {
+				analytics: Some(collector.clone()),
+				..WAKES
+			},
+		] {
+			assert_eq!(
+				plan(production(&cloud), None, &collected("analytics"), &cluster),
+				Err(PlanError::AnalyticsUnavailable)
+			);
+		}
+
+		let cluster = ClusterFacts {
+			postgres: Some(server()),
+			analytics: Some(collector),
+			..WAKES
+		};
+		assert_eq!(
+			plan(production(&cloud), None, &collected("events"), &cluster),
+			Err(PlanError::HostedServiceName {
+				name: "events".to_owned(),
+				krate: "leptoskit_analytics",
+				expected: "analytics",
+			})
+		);
+
+		// It is a tenant of the collector, and runs nothing for it.
+		let planned =
+			plan(production(&cloud), None, &collected("analytics"), &cluster).expect("planned");
+		assert_eq!(
+			planned.analytics,
+			Some(PlannedAnalytics {
+				public: true,
+				forward_identity: true,
+			})
+		);
+		assert_eq!(planned.processes.len(), 1);
+		assert_eq!(planned.notifications, None);
+	}
+
+	/// An app that names the crate runs it as a process of its own until its
+	/// command line says the cluster serves it.
+	#[test]
+	fn the_analytics_crate_alone_is_not_hosted() {
+		assert_eq!(HostedService::for_crate(crate::analytics::CRATE), None);
+	}
+
 	#[test]
 	fn a_plan_stored_before_databases_still_reads() {
 		let stored = r#"{"processes":[{"name":"app","kind":"app","size":"s","min":1,"max":1,"sleep":false,"routed":true,"sqlite":false}],"sqlite":false,"database":false,"fine_print":[]}"#;
 		let plan: Plan = serde_json::from_str(stored).expect("an older plan");
 		assert_eq!(plan.postgres, None);
+		assert_eq!(plan.analytics, None);
 		assert!(!plan.processes[0].postgres);
 	}
 
