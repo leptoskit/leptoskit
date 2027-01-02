@@ -46,13 +46,23 @@ async fn queue_charge_survives_queued_ack_and_cancel_until_the_writer_finishes()
 		});
 
 		let admission = source.admit().await.unwrap();
-		let response = writer
-			.submit_with(page(now, 1), now, Some(&admission))
-			.now_or_never();
+		{
+			let response = writer.submit_with(page(now, 1), now, Some(&admission));
+			tokio::pin!(response);
+			assert!(futures::poll!(&mut response).is_pending());
 
-		match ack {
-			Ack::Queued => assert_eq!(response.unwrap().unwrap().stored, 1),
-			Ack::Committed => assert!(response.is_none()), // dropped while waiting
+			if ack == Ack::Queued {
+				assert_eq!(
+					timeout(Duration::from_secs(5), response)
+						.await
+						.unwrap()
+						.unwrap()
+						.stored,
+					1
+				);
+			}
+
+			// Drop a committed-mode caller before the writer finishes.
 		}
 
 		assert_eq!(budgets.queue.available_permits(), 0);
