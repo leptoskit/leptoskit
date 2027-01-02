@@ -109,6 +109,7 @@ insta = { workspace = true }
 leptoskit_apm = { workspace = true, features = ["server"] }
 proptest = { workspace = true }
 reqwest = { workspace = true, features = ["json", "rustls-tls"] }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 trybuild = { workspace = true }
 

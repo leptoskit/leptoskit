@@ -3,6 +3,11 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+#[cfg(feature = "postgres")]
+#[allow(dead_code, reason = "these tests use part of what it offers")]
+#[path = "../../leptoskit_db/tests/support/postgres.rs"]
+mod postgres;
+
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 
@@ -435,10 +440,11 @@ async fn sqlite_keeps_an_ignored_crash_ignored() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to a private test database"]
 async fn postgres_groups_limits_and_deletes_like_sqlite() {
-	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
-	let db = Db::connect(&url).await.unwrap();
+	let Some(cluster) = postgres::PostgresCluster::start() else {
+		return;
+	};
+	let db = Db::connect(&cluster.database()).await.unwrap();
 	db.migrate(service::POSTGRES_MIGRATIONS).await.unwrap();
 	let service = Service::on(db.clone(), Config::default()).await;
 	a_fixed_crash_opens_again_in_the_version_with_the_fix(&service).await;

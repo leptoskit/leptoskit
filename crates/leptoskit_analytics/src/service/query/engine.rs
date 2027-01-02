@@ -57,7 +57,10 @@ impl PersonKey {
 		match value? {
 			Value::Uuid(uuid) => Some(Self::Person(*uuid)),
 			Value::Bytes(bytes) => Uuid::from_slice(bytes).ok().map(Self::Person),
-			Value::Text(text) => Some(Self::Distinct(text.clone())),
+			Value::Text(text) => Some(match text.strip_prefix(plan::DISTINCT_ID_MARK) {
+				Some(distinct_id) => Self::Distinct(distinct_id.to_owned()),
+				None => Self::Person(text.parse().ok()?),
+			}),
 			_ => None,
 		}
 	}
@@ -905,7 +908,9 @@ pub(super) fn fold_events(query: &crate::query::EventsQuery, rows: &[Vec<Value>]
 					crate::query::EventColumn::DistinctId => {
 						event.distinct_id = text_of(value).unwrap_or_default();
 					}
-					crate::query::EventColumn::PersonId => event.person_id = text_of(value),
+					crate::query::EventColumn::PersonId => {
+						event.person_id = uuid_of(value).map(|uuid| uuid.to_string());
+					}
 					crate::query::EventColumn::SessionId => {
 						event.session_id = value
 							.and_then(|value| uuid_of(Some(value)))
