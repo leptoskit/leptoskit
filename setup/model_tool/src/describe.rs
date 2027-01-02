@@ -132,6 +132,35 @@ fn material() -> Value {
 	})
 }
 
+fn camera_commands() -> Value {
+	json!({
+		"query FOLDER picture PART --camera FILE [--clay]": "draw one file of the revision \
+			and write a PNG. Answers its path, size, the SHA-256 of its RGBA bytes, and the \
+			silhouette below",
+		"query FOLDER silhouette PART --camera FILE": "what the part covers, without a \
+			picture: coveredPixels (half covered or more), coverage from 0 to 1, boxPx \
+			[left, top, width, height] of every pixel it touches, centrePx, and cutBy: the \
+			sides of the picture that cut it off",
+		"query FOLDER difference PART --camera FILE [--from REVISION] [--threshold N] [--clay]":
+			format!(
+				"the same file from the same camera in two revisions. Answers identical, \
+				 and in steps of 1/255: mean, max, differentPixels, overThreshold (default \
+				 {THRESHOLD}) and the box of what differs, with both silhouettes and three \
+				 PNGs: from, to and the difference, multiplied by differenceGain, the largest whole \
+				 number that keeps every channel in range. Without --from, against the revision this one replaced"
+			),
+		"query FOLDER turntable PART --camera FILE --views N [--clay]": format!(
+			"{} to {} pictures from eyes in a circle about the target, and one sheet of \
+			 them all. The light turns with the eye. Each view gives its eyeM and \
+			 lightDirection, so it can be kept as a camera of its own",
+			VIEWS[0], VIEWS[1]
+		),
+		"bench FOLDER PART --camera FILE [--clay]": "time a picture in a process that \
+			keeps the part loaded, step by step, and in fresh processes, with the load \
+			average of the host",
+	})
+}
+
 fn camera() -> Result<Value> {
 	let light = camera::Light::default();
 	let example = camera::Camera::parse(CAMERA_EXAMPLE)?;
@@ -180,32 +209,7 @@ fn camera() -> Result<Value> {
 			 is drawn",
 			CLIP[0], CLIP[1]
 		),
-		"commands": {
-			"query FOLDER picture PART --camera FILE [--clay]": "draw one file of the revision \
-				and write a PNG. Answers its path, size, the SHA-256 of its RGBA bytes, and the \
-				silhouette below",
-			"query FOLDER silhouette PART --camera FILE": "what the part covers, without a \
-				picture: coveredPixels (half covered or more), coverage from 0 to 1, boxPx \
-				[left, top, width, height] of every pixel it touches, centrePx, and cutBy: the \
-				sides of the picture that cut it off",
-			"query FOLDER difference PART --camera FILE [--from REVISION] [--threshold N] [--clay]":
-				format!(
-					"the same file from the same camera in two revisions. Answers identical, \
-					 and in steps of 1/255: mean, max, differentPixels, overThreshold (default \
-					 {THRESHOLD}) and the box of what differs, with both silhouettes and three \
-					 PNGs: from, to and the difference, multiplied by differenceGain, the largest whole \
-					 number that keeps every channel in range. Without --from, against the revision this one replaced"
-				),
-			"query FOLDER turntable PART --camera FILE --views N [--clay]": format!(
-				"{} to {} pictures from eyes in a circle about the target, and one sheet of \
-				 them all. The light turns with the eye. Each view gives its eyeM and \
-				 lightDirection, so it can be kept as a camera of its own",
-				VIEWS[0], VIEWS[1]
-			),
-			"bench FOLDER PART --camera FILE [--clay]": "time a picture in a process that \
-				keeps the part loaded, step by step, and in fresh processes, with the load \
-				average of the host",
-		},
+		"commands": camera_commands(),
 		"part": "PART is a file name, or a node name that one file holds. A picture shows one file",
 		"clay": "--clay draws the geometry with one plain material and no texture, to judge \
 			form alone. It changes no outline",

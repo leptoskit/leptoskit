@@ -114,10 +114,36 @@ impl Words {
 	}
 }
 
+// A question that a camera answers. All of them name a part and a camera.
+fn drawn(kind: &str, words: &mut Words) -> Result<Query> {
+	let camera: String = words.required("camera")?;
+	let shot = Shot {
+		part: words.word(3, "the file or node to draw")?.to_owned(),
+		camera: camera.into(),
+		// Clay changes no outline, so a silhouette does not take it.
+		clay: kind != "silhouette" && words.switch("clay"),
+	};
+
+	Ok(match kind {
+		"picture" => Query::Picture(shot),
+		"silhouette" => Query::Silhouette(shot),
+		"difference" => Query::Difference {
+			shot,
+			from: words.option("from")?,
+			threshold: words.option("threshold")?.unwrap_or(picture::THRESHOLD),
+		},
+		_ => Query::Turntable {
+			shot,
+			views: words.required("views")?,
+		},
+	})
+}
+
 fn ask(mut words: Words) -> Result<Value> {
 	let folder = words.word(1, "the folder of an evaluation")?.to_owned();
 	let revision: Option<String> = words.option("revision")?;
 	let kind = words.word(2, "what to ask")?.to_owned();
+
 	let (question, taken) = match kind.as_str() {
 		"status" => (Query::Status, 3),
 		"summary" => (Query::Summary, 3),
@@ -145,42 +171,48 @@ fn ask(mut words: Words) -> Result<Value> {
 
 			(Query::Section { part, axis, at_mm }, 4)
 		}
-		"picture" | "silhouette" | "difference" | "turntable" => {
-			let camera: String = words.required("camera")?;
-			let mut shot = Shot {
-				part: words.word(3, "the file or node to draw")?.to_owned(),
-				camera: camera.into(),
-				clay: false,
-			};
-			let question = match kind.as_str() {
-				// Clay changes no outline, so a silhouette does not take it.
-				"silhouette" => Query::Silhouette(shot),
-				kind => {
-					shot.clay = words.switch("clay");
-
-					match kind {
-						"picture" => Query::Picture(shot),
-						"difference" => Query::Difference {
-							shot,
-							from: words.option("from")?,
-							threshold: words.option("threshold")?.unwrap_or(picture::THRESHOLD),
-						},
-						_ => Query::Turntable {
-							shot,
-							views: words.required("views")?,
-						},
-					}
-				}
-			};
-			(question, 4)
-		}
+		"picture" | "silhouette" | "difference" | "turntable" => (drawn(&kind, &mut words)?, 4),
 		other => return Err(usage(format!("there is no query `{other}`"))),
 	};
+
 	words.done(taken)?;
 	query::answer(
 		&Store::open(Path::new(&folder))?,
 		revision.as_deref(),
 		&question,
+	)
+}
+
+// Times an edit from one recipe to another or, when a camera is named, a picture.
+fn time(mut words: Words) -> Result<Value> {
+	let first = words
+		.word(1, "a recipe, or the folder of an evaluation")?
+		.to_owned();
+	let second = words.word(2, "the edited recipe, or a part")?.to_owned();
+	let turns = bench::Turns {
+		warmups: words.option("warmups")?.unwrap_or(bench::WARMUPS),
+		repetitions: words.option("repetitions")?.unwrap_or(bench::REPETITIONS),
+	};
+	let camera: Option<String> = words.option("camera")?;
+
+	let Some(camera) = camera else {
+		words.done(3)?;
+
+		return bench::edit(Path::new(&first), Path::new(&second), turns);
+	};
+
+	let revision: Option<String> = words.option("revision")?;
+	let shot = Shot {
+		part: second,
+		camera: camera.into(),
+		clay: words.switch("clay"),
+	};
+	words.done(3)?;
+	bench::picture(
+		&Store::open(Path::new(&first))?,
+		revision.as_deref(),
+		&shot,
+		turns,
 	)
 }
 
@@ -204,35 +236,7 @@ fn dispatch(mut words: Words, examples: &[Example], fixed: &[&str]) -> Result<Va
 			evaluate::run(Path::new(&recipe), Path::new(&out), parent.as_deref())
 		}
 		"query" => ask(words),
-		"bench" => {
-			let first = words
-				.word(1, "a recipe, or the folder of an evaluation")?
-				.to_owned();
-			let second = words.word(2, "the edited recipe, or a part")?.to_owned();
-			let turns = bench::Turns {
-				warmups: words.option("warmups")?.unwrap_or(bench::WARMUPS),
-				repetitions: words.option("repetitions")?.unwrap_or(bench::REPETITIONS),
-			};
-			// A camera makes it the timing of a picture instead of an edit.
-			let camera: Option<String> = words.option("camera")?;
-			let Some(camera) = camera else {
-				words.done(3)?;
-				return bench::edit(Path::new(&first), Path::new(&second), turns);
-			};
-			let revision: Option<String> = words.option("revision")?;
-			let shot = Shot {
-				part: second,
-				camera: camera.into(),
-				clay: words.switch("clay"),
-			};
-			words.done(3)?;
-			bench::picture(
-				&Store::open(Path::new(&first))?,
-				revision.as_deref(),
-				&shot,
-				turns,
-			)
-		}
+		"bench" => time(words),
 		other => {
 			let known: Vec<_> = COMMANDS.iter().chain(fixed).collect();
 			Err(usage(format!("there is no command `{other}`")).allowed(json!(known)))
