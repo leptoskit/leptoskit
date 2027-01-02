@@ -3321,7 +3321,7 @@ fn a_full_cache_takes_only_step_results() -> Result<()> {
 	// Shorter than a digest, and nothing at all.
 	fs::write(cache.join(format!("mesh-{}", sha256(b"short"))), "mine")?;
 	fs::write(cache.join(format!("mesh-{}", sha256(b"empty"))), "")?;
-	let folder = cache.join(format!("texture-{key}"));
+	let folder = cache.join(format!("texture-{}", sha256(b"my folder")));
 	fs::create_dir(&folder)?;
 	fs::write(folder.join("plan.md"), "my plan")?;
 	let mut before = files(&cache)?;

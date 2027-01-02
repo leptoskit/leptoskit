@@ -172,7 +172,17 @@ Pictures are written beside the revisions, never inside one, so asking for one c
 Most of the time of a picture goes into finding the GPU, compiling shaders and loading the model. `"$tool" serve` does that once. It reads requests from standard input, one JSON object a line, and writes one reply a line in the same order, until the input ends.
 
 ```json
-{ "id": 1, "args": ["query", "store", "picture", "beach_stone.glb", "--camera", "work/review.camera.json"] }
+{
+	"id": 1,
+	"args": [
+		"query",
+		"store",
+		"picture",
+		"beach_stone.glb",
+		"--camera",
+		"work/review.camera.json"
+	]
+}
 ```
 
 `args` holds the words of a `describe`, `check`, `run` or `query` command. The reply is what that command prints, with the `id` of the request added. `id` may be any JSON and may be left out. The pictures it writes are the same files, byte for byte. A mistake is a reply like any other, and the next line is read. So is a line that is not JSON, and one above 1 MiB. Paths are taken from the folder that `serve` was started in.
