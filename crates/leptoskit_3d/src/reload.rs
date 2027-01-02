@@ -10,10 +10,12 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
+use std::sync::Weak;
 
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::asset::Asset;
+use crate::asset::Image;
 use crate::asset::InkVertex;
 use crate::asset::Mesh;
 use crate::asset::Primitive;
@@ -21,8 +23,16 @@ use crate::asset::SkinVertex;
 use crate::asset::SkinVertex8;
 use crate::asset::Vertex;
 use crate::gltf::LoadError;
+use crate::image::ImageKey;
+use crate::image::ImageLoader;
 
 type Load = dyn Fn() -> Result<Asset, LoadError> + Send + Sync;
+
+/// The reloadable payload currently kept in memory until the next GPU upload finishes.
+struct Held {
+	arrays: Arc<Asset>,
+	images: Vec<(ImageKey, Arc<Image>)>,
+}
 
 /// Where the arrays of a model are, which has none itself.
 pub(crate) struct Elsewhere {
@@ -31,8 +41,8 @@ pub(crate) struct Elsewhere {
 	/// same file.
 	hash: u128,
 	sizes: Sizes,
-	/// They, while they are in memory: a model with nothing else.
-	held: Mutex<Option<Arc<Asset>>>,
+	/// They, while they are in memory: mesh arrays and any reloaded embedded images.
+	held: Mutex<Option<Held>>,
 }
 
 /// How many of each thing a model has.
@@ -98,8 +108,10 @@ impl Asset {
 	/// # }
 	/// ```
 	///
-	/// Its images stay as they would without this. Use
-	/// [`Self::from_slice_with_reloadable_images`] in `load` to have them leave too.
+	/// Its embedded images also leave memory once on the GPU and reload alongside
+	/// its meshes if another device asks. External images stay as they would without
+	/// this; use [`Self::from_slice_with_reloadable_images`] or
+	/// [`Self::from_file_with_reloadable_images`] in `load` to have them leave too.
 	///
 	/// # Errors
 	///
@@ -114,12 +126,35 @@ impl Asset {
 		}
 
 		let arrays = asset.take_arrays();
-		asset.elsewhere = Some(Arc::new(Elsewhere {
+		let elsewhere = Arc::new(Elsewhere {
 			load: Box::new(load),
 			hash: arrays.hash(),
 			sizes: arrays.sizes(),
-			held: Mutex::new(Some(Arc::new(arrays))),
-		}));
+			held: Mutex::new(Some(Held {
+				arrays: Arc::new(arrays),
+				images: Vec::new(),
+			})),
+		});
+		let weak = Arc::downgrade(&elsewhere);
+
+		for (index, image) in asset.all_images_mut().enumerate() {
+			let key = image.key;
+			let label = if image.name.is_empty() {
+				format!("embedded image #{index}")
+			} else {
+				image.name.clone()
+			};
+			let weak = Weak::clone(&weak);
+			let loader: ImageLoader = Arc::new(move || {
+				let elsewhere = weak
+					.upgrade()
+					.ok_or_else(|| "the model was dropped".to_owned())?;
+				elsewhere.image(index, key)
+			});
+			image.make_reloadable(label, loader);
+		}
+
+		asset.elsewhere = Some(elsewhere);
 		Ok(asset)
 	}
 
@@ -141,11 +176,19 @@ impl Asset {
 
 	/// Makes this a model that keeps its arrays, so that they can be changed.
 	pub(crate) fn keep(&mut self) {
-		let Some(elsewhere) = &self.elsewhere else {
+		let Some(elsewhere) = self.elsewhere.take() else {
 			return;
 		};
 		let arrays = elsewhere.get(self);
-		self.elsewhere = None;
+
+		for image in self.all_images_mut() {
+			if image.resident().is_none() {
+				let _ = image.load();
+			}
+
+			image.keep();
+		}
+
 		self.put_arrays(Arc::unwrap_or_clone(arrays));
 	}
 
@@ -221,6 +264,20 @@ impl Asset {
 	}
 }
 
+/// Collects resident images in [`Asset::all_images`] order for reload lookup.
+fn collect_images(asset: &Asset) -> Vec<(ImageKey, Arc<Image>)> {
+	asset
+		.all_images()
+		.map(|image| {
+			let data = image
+				.resident()
+				.or_else(|| image.load().ok())
+				.unwrap_or_else(|| Arc::new(Image::from_pixels(1, 1, vec![255; 4])));
+			(image.key, data)
+		})
+		.collect()
+}
+
 /// The primitive with its tree of boxes, which it then has no more.
 fn take_tree(primitive: &mut Primitive) -> Primitive {
 	let tree = std::mem::take(&mut primitive.bvh);
@@ -234,34 +291,75 @@ fn take_tree(primitive: &mut Primitive) -> Primitive {
 }
 
 impl Elsewhere {
-	fn held(&self) -> MutexGuard<'_, Option<Arc<Asset>>> {
+	fn held(&self) -> MutexGuard<'_, Option<Held>> {
 		self.held.lock().unwrap_or_else(PoisonError::into_inner)
 	}
 
 	/// The arrays of `asset`. Others that ask while they load wait for the same ones.
 	fn get(&self, asset: &Asset) -> Arc<Asset> {
 		let mut held = self.held();
-		let arrays = held.take().unwrap_or_else(|| {
-			Arc::new(self.load_again().unwrap_or_else(|why| {
+
+		if let Some(existing) = held.as_ref() {
+			return Arc::clone(&existing.arrays);
+		}
+
+		let loaded = match self.load_again() {
+			Ok(loaded) => loaded,
+			Err(why) => {
 				let name = asset.node_names().next().unwrap_or_default();
 				log::warn!(
 					target: leptoskit_log::target::GPU,
 					"the meshes of the model {name:?} are missing: {why}"
 				);
-				self.blank(asset)
-			}))
-		});
-		*held = Some(Arc::clone(&arrays));
+				Held {
+					arrays: Arc::new(self.blank(asset)),
+					images: Vec::new(),
+				}
+			}
+		};
+		let arrays = Arc::clone(&loaded.arrays);
+		*held = Some(loaded);
 		arrays
 	}
 
-	fn load_again(&self) -> Result<Asset, String> {
+	/// Returns the reloaded embedded image at `index`, reusing the current reload pass
+	/// when one is already held in memory.
+	fn image(&self, index: usize, expected: ImageKey) -> Result<Arc<Image>, String> {
+		let held = self.held();
+
+		if let Some((key, image)) = held.as_ref().and_then(|entry| entry.images.get(index)) {
+			if *key == expected {
+				return Ok(Arc::clone(image));
+			}
+
+			return Err("the picture has changed".to_owned());
+		}
+
+		drop(held);
+		let reloaded = self.load_again()?;
+		let (key, image) = reloaded
+			.images
+			.get(index)
+			.ok_or_else(|| "the picture is missing".to_owned())?;
+
+		if *key != expected {
+			return Err("the picture has changed".to_owned());
+		}
+
+		Ok(Arc::clone(image))
+	}
+
+	fn load_again(&self) -> Result<Held, String> {
 		let mut asset = (self.load)().map_err(|why| why.to_string())?;
 		asset.keep();
+		let images = collect_images(&asset);
 		let arrays = asset.take_arrays();
 
 		if arrays.hash() == self.hash {
-			Ok(arrays)
+			Ok(Held {
+				arrays: Arc::new(arrays),
+				images,
+			})
 		} else {
 			Err("it has changed since it was first loaded".to_owned())
 		}

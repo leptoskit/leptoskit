@@ -365,6 +365,51 @@ impl Asset {
 			LoadOptions::default(),
 			&mut |path| read(path),
 			Some(read.clone()),
+			None,
+		)
+	}
+
+	/// Loads a `.glb` or `.gltf` file from disk and drops both embedded and external
+	/// image bytes from CPU memory once uploaded to the GPU.
+	///
+	/// Embedded GLB textures reload directly by seeking their byte range inside `path`
+	/// if another GPU uploads the model later. Keep `path` unchanged for the life of the
+	/// model; a missing or changed file is logged and counted in
+	/// [`FrameStats::unreadable_textures`].
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn from_file_with_reloadable_images(
+		path: impl AsRef<std::path::Path>,
+	) -> Result<Self, LoadError> {
+		Self::from_file_with_reloadable_images_and_options(path, LoadOptions::default())
+	}
+
+	/// Like [`Self::from_file_with_reloadable_images`], with explicit [`LoadOptions`].
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn from_file_with_reloadable_images_and_options(
+		path: impl AsRef<std::path::Path>,
+		options: LoadOptions,
+	) -> Result<Self, LoadError> {
+		let path = path.as_ref().to_path_buf();
+		let bytes = std::fs::read(&path)
+			.map_err(|error| LoadError::Resource(format!("{}: {error}", path.display())))?;
+		let folder = path.parent().map_or_else(
+			|| std::path::PathBuf::from("."),
+			std::path::Path::to_path_buf,
+		);
+		let external: image::Reader = std::sync::Arc::new(move |name| {
+			let target = folder.join(name);
+			std::fs::read(&target).map_err(|error| format!("{}: {error}", target.display()))
+		});
+		let label = path.display().to_string();
+		let embedded_path = path;
+		let embedded: image::RangeReader =
+			std::sync::Arc::new(move |range| read_file_range(&embedded_path, range));
+		gltf::load_model(
+			&bytes,
+			options,
+			&mut |name| external(name),
+			Some(external.clone()),
+			Some((label, embedded)),
 		)
 	}
 
@@ -385,4 +430,26 @@ impl Asset {
 	) -> Result<Self, LoadError> {
 		gltf::load_with_options(bytes, options, &mut resolve)
 	}
+}
+
+/// Reads an exact byte slice from `path` without loading the whole file.
+#[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
+fn read_file_range(
+	path: &std::path::Path,
+	range: std::ops::Range<usize>,
+) -> Result<Vec<u8>, String> {
+	use std::io::Read as _;
+	use std::io::Seek as _;
+
+	let len = range
+		.end
+		.checked_sub(range.start)
+		.ok_or_else(|| "invalid byte range".to_owned())?;
+	let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+	file.seek(std::io::SeekFrom::Start(range.start as u64))
+		.map_err(|error| error.to_string())?;
+	let mut buffer = vec![0_u8; len];
+	file.read_exact(&mut buffer)
+		.map_err(|error| error.to_string())?;
+	Ok(buffer)
 }

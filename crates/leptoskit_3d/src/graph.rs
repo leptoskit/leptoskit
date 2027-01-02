@@ -547,6 +547,21 @@ impl TransientTexturePool {
 		slot_to_pool
 	}
 
+	/// Advances eviction accounting for a cached graph when idle pool textures remain.
+	pub fn tick_cached(&mut self, slot_to_pool: &mut [usize]) {
+		if self.textures.len() <= slot_to_pool.len() {
+			return;
+		}
+
+		self.frame = self.frame.wrapping_add(1);
+
+		for &pool_idx in &*slot_to_pool {
+			self.textures[pool_idx].last_used_frame = self.frame;
+		}
+
+		self.evict(slot_to_pool);
+	}
+
 	/// Drops the longest unused textures while the idle ones hold too much, and
 	/// those untouched for 60 frames once more than a few are idle.
 	fn evict(&mut self, slot_to_pool: &mut [usize]) {

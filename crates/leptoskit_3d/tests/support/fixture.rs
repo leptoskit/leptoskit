@@ -32,6 +32,11 @@ impl Builder {
 		self.views.len() - 1
 	}
 
+	/// Adds a raw untyped buffer view (for embedded image bytes).
+	pub fn raw_view(&mut self, bytes: &[u8]) -> usize {
+		self.view(bytes, None)
+	}
+
 	/// A float accessor, `width` floats per element.
 	pub fn floats(&mut self, values: &[f32], width: usize, bounds: bool) -> usize {
 		let bytes: Vec<u8> = values

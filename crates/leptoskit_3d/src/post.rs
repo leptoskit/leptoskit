@@ -42,6 +42,9 @@ struct PostParams {
 	flags: [f32; 4],
 }
 
+/// Maximum number of post-processing uniform slots per frame (6 down + 5 up + 1 composite).
+const MAX_POST_SLOTS: usize = 16;
+
 /// GPU pipelines and persistent temporal exposure state for HDR post-processing.
 pub(crate) struct HdrPostProcessor {
 	shader: wgpu::ShaderModule,
@@ -58,6 +61,9 @@ pub(crate) struct HdrPostProcessor {
 	hist_params_buf: wgpu::Buffer,
 	histogram_buf: wgpu::Buffer,
 	exposure_buf: wgpu::Buffer,
+	post_params_buf: wgpu::Buffer,
+	post_params_stride: usize,
+	post_params_staging: Vec<u8>,
 	black_dummy_view: wgpu::TextureView,
 	exposure_initialized: bool,
 	/// While the scene asks for it.
@@ -185,6 +191,16 @@ impl HdrPostProcessor {
 			usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
 		});
 
+		let align = device.limits().min_uniform_buffer_offset_alignment as usize;
+		let post_params_stride = size_of::<PostParams>().next_multiple_of(align.max(1));
+		let post_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+			label: Some("leptoskit_3d post params"),
+			size: (MAX_POST_SLOTS * post_params_stride) as u64,
+			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+			mapped_at_creation: false,
+		});
+		let post_params_staging = vec![0_u8; MAX_POST_SLOTS * post_params_stride];
+
 		let black_dummy_view = create_black_dummy_view(device, gpu.queue());
 
 		Some(Self {
@@ -202,6 +218,9 @@ impl HdrPostProcessor {
 			hist_params_buf,
 			histogram_buf,
 			exposure_buf,
+			post_params_buf,
+			post_params_stride,
+			post_params_staging,
 			black_dummy_view,
 			exposure_initialized: false,
 			local_exposure: None,
@@ -428,25 +447,24 @@ impl HdrPostProcessor {
 		let meters = profiler.as_deref_mut();
 		self.meter(gpu, encoder, hdr_view, size, dt, config, exposed, meters);
 
-		// 2. Dual-Kawase bloom downsample + tent upsample pyramid.
+		// 2. Stage all Dual-Kawase bloom + composite uniforms into one reusable buffer.
 		let down_count = bloom_resources.len().div_ceil(2);
 		let down_slice = &bloom_resources[..down_count];
 		let up_slice = &bloom_resources[down_count..];
+		let has_bloom = config.bloom.enabled && !down_slice.is_empty();
+		let encode_srgb = if target_format.is_srgb() { 0.0 } else { 1.0 };
 
-		let mut bloom_final_view: &wgpu::TextureView = &self.black_dummy_view;
+		let mut slots_used = 0_usize;
+		let mut down_dims = Vec::with_capacity(down_slice.len());
 
-		if config.bloom.enabled && !down_slice.is_empty() {
-			let mut src_view = hdr_view;
+		if has_bloom {
 			let mut src_w = size[0].max(1);
 			let mut src_h = size[1].max(1);
-			let mut down_dims = Vec::with_capacity(down_slice.len());
 
-			for (i, &res_id) in down_slice.iter().enumerate() {
-				let dst_view = pool.view(slot_to_pool[compiled.resource_slots[&res_id]]);
+			for _ in down_slice {
 				let dst_w = (src_w / 2).max(1);
 				let dst_h = (src_h / 2).max(1);
 				down_dims.push((dst_w, dst_h));
-
 				let params = PostParams {
 					texel_bloom: [
 						1.0 / src_w as f32,
@@ -457,69 +475,28 @@ impl HdrPostProcessor {
 					composite: [0.0; 4],
 					flags: [0.0, 0.0, 1.0, 0.0],
 				};
-				let pbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-					label: None,
-					contents: bytemuck::bytes_of(&params),
-					usage: wgpu::BufferUsages::UNIFORM,
-				});
-				let bg = self.create_post_bg(device, &pbuf, src_view, &self.black_dummy_view);
-				let pipeline = if i == 0 {
-					&self.prefilter_pipeline
-				} else {
-					&self.downsample_pipeline
-				};
-
-				let ts = profiler
-					.as_deref_mut()
-					.and_then(|p| p.render_pass_timestamps(format!("bloom_down_{i}")));
-				draw_fullscreen(encoder, dst_view, pipeline, &[&bg], ts);
-				src_view = dst_view;
-
+				self.stage_post_params(slots_used, &params);
+				slots_used += 1;
 				src_w = dst_w;
 				src_h = dst_h;
 			}
 
-			bloom_final_view = src_view;
+			let (mut lower_w, mut lower_h) = (src_w, src_h);
 
-			if !up_slice.is_empty() {
-				let mut lower_view = src_view;
-				let mut lower_w = src_w;
-				let mut lower_h = src_h;
-
-				for (step, &up_res) in up_slice.iter().enumerate() {
-					let target_level = down_slice.len() - 2 - step;
-					let base_res = down_slice[target_level];
-					let base_view = pool.view(slot_to_pool[compiled.resource_slots[&base_res]]);
-
-					let dst_view = pool.view(slot_to_pool[compiled.resource_slots[&up_res]]);
-					let (dst_w, dst_h) = down_dims[target_level];
-
-					let params = PostParams {
-						texel_bloom: [1.0 / lower_w as f32, 1.0 / lower_h as f32, 0.0, 0.0],
-						composite: [0.0; 4],
-						flags: [0.0, 0.0, 1.5, 0.0],
-					};
-					let pbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-						label: None,
-						contents: bytemuck::bytes_of(&params),
-						usage: wgpu::BufferUsages::UNIFORM,
-					});
-					let bg = self.create_post_bg(device, &pbuf, lower_view, base_view);
-					let ts = profiler
-						.as_deref_mut()
-						.and_then(|p| p.render_pass_timestamps(format!("bloom_up_{target_level}")));
-					draw_fullscreen(encoder, dst_view, &self.upsample_pipeline, &[&bg], ts);
-
-					lower_view = dst_view;
-					lower_w = dst_w;
-					lower_h = dst_h;
-					bloom_final_view = dst_view;
-				}
+			for step in 0..up_slice.len() {
+				let target_level = down_slice.len() - 2 - step;
+				let params = PostParams {
+					texel_bloom: [1.0 / lower_w as f32, 1.0 / lower_h as f32, 0.0, 0.0],
+					composite: [0.0; 4],
+					flags: [0.0, 0.0, 1.5, 0.0],
+				};
+				self.stage_post_params(slots_used, &params);
+				slots_used += 1;
+				(lower_w, lower_h) = down_dims[target_level];
 			}
 		}
 
-		// 3. Final HDR -> display composite & filmic tonemapping pass.
-		let encode_srgb = if target_format.is_srgb() { 0.0 } else { 1.0 };
+		let composite_slot = slots_used;
 		let comp_params = PostParams {
 			texel_bloom: [
 				1.0 / size[0].max(1) as f32,
@@ -539,21 +516,65 @@ impl HdrPostProcessor {
 				} else {
 					0.0
 				},
-				if config.bloom.enabled && !down_slice.is_empty() {
-					1.0
-				} else {
-					0.0
-				},
+				if has_bloom { 1.0 } else { 0.0 },
 				1.0,
 				0.0,
 			],
 		};
-		let pbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-			label: None,
-			contents: bytemuck::bytes_of(&comp_params),
-			usage: wgpu::BufferUsages::UNIFORM,
-		});
-		let bg = self.create_post_bg(device, &pbuf, hdr_view, bloom_final_view);
+		self.stage_post_params(composite_slot, &comp_params);
+		slots_used += 1;
+
+		let upload_bytes = slots_used * self.post_params_stride;
+		gpu.queue().write_buffer(
+			&self.post_params_buf,
+			0,
+			&self.post_params_staging[..upload_bytes],
+		);
+
+		let mut bloom_final_view: &wgpu::TextureView = &self.black_dummy_view;
+
+		if has_bloom {
+			let mut src_view = hdr_view;
+
+			for (i, &res_id) in down_slice.iter().enumerate() {
+				let dst_view = pool.view(slot_to_pool[compiled.resource_slots[&res_id]]);
+				let bg = self.create_post_bg(device, i, src_view, &self.black_dummy_view);
+				let pipeline = if i == 0 {
+					&self.prefilter_pipeline
+				} else {
+					&self.downsample_pipeline
+				};
+				let ts = profiler
+					.as_deref_mut()
+					.and_then(|p| p.render_pass_timestamps(format!("bloom_down_{i}")));
+				draw_fullscreen(encoder, dst_view, pipeline, &[&bg], ts);
+				src_view = dst_view;
+			}
+
+			bloom_final_view = src_view;
+
+			if !up_slice.is_empty() {
+				let mut lower_view = src_view;
+
+				for (step, &up_res) in up_slice.iter().enumerate() {
+					let target_level = down_slice.len() - 2 - step;
+					let base_res = down_slice[target_level];
+					let base_view = pool.view(slot_to_pool[compiled.resource_slots[&base_res]]);
+					let dst_view = pool.view(slot_to_pool[compiled.resource_slots[&up_res]]);
+					let bg =
+						self.create_post_bg(device, down_slice.len() + step, lower_view, base_view);
+					let ts = profiler
+						.as_deref_mut()
+						.and_then(|p| p.render_pass_timestamps(format!("bloom_up_{target_level}")));
+					draw_fullscreen(encoder, dst_view, &self.upsample_pipeline, &[&bg], ts);
+					lower_view = dst_view;
+					bloom_final_view = dst_view;
+				}
+			}
+		}
+
+		// 3. Final HDR -> display composite & filmic tonemapping pass.
+		let bg = self.create_post_bg(device, composite_slot, hdr_view, bloom_final_view);
 
 		if let Some(settings) = &config.local_exposure {
 			let local = self
@@ -588,10 +609,17 @@ impl HdrPostProcessor {
 		draw_fullscreen(encoder, target_view, composite_pipeline, &[&bg], ts);
 	}
 
+	fn stage_post_params(&mut self, slot: usize, params: &PostParams) {
+		debug_assert!(slot < MAX_POST_SLOTS);
+		let bytes = bytemuck::bytes_of(params);
+		let offset = slot * self.post_params_stride;
+		self.post_params_staging[offset..offset + bytes.len()].copy_from_slice(bytes);
+	}
+
 	fn create_post_bg(
 		&self,
 		device: &wgpu::Device,
-		params_buf: &wgpu::Buffer,
+		slot: usize,
 		src: &wgpu::TextureView,
 		aux: &wgpu::TextureView,
 	) -> wgpu::BindGroup {
@@ -601,7 +629,11 @@ impl HdrPostProcessor {
 			entries: &[
 				wgpu::BindGroupEntry {
 					binding: 0,
-					resource: params_buf.as_entire_binding(),
+					resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+						buffer: &self.post_params_buf,
+						offset: (slot * self.post_params_stride) as u64,
+						size: std::num::NonZeroU64::new(size_of::<PostParams>() as u64),
+					}),
 				},
 				wgpu::BindGroupEntry {
 					binding: 1,

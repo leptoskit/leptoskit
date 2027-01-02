@@ -1953,6 +1953,44 @@ fn readback_buffer(device: &wgpu::Device, texture: &wgpu::Texture) -> wgpu::Buff
 	})
 }
 
+/// Inputs that determine the topology and transient textures of the modern render graph.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GraphKey {
+	flags: u16,
+	size: [u32; 2],
+	bloom_mips: u8,
+}
+
+impl GraphKey {
+	const FORWARD_PLUS: u16 = 1 << 0;
+	const PUNCTUAL: u16 = 1 << 1;
+	const SHADOWS: u16 = 1 << 2;
+	const HDR_POST: u16 = 1 << 3;
+	const CONTACT: u16 = 1 << 4;
+	const SMOOTHS: u16 = 1 << 5;
+	const BLOOM: u16 = 1 << 6;
+	const AUTO_EXPOSURE: u16 = 1 << 7;
+	const LOCAL_EXPOSURE: u16 = 1 << 8;
+
+	fn has(self, bit: u16) -> bool {
+		(self.flags & bit) != 0
+	}
+}
+
+/// Cached compiled render graph and realized pool mapping for a [`GraphKey`].
+struct CachedGraph {
+	key: GraphKey,
+	hdr: Option<Arc<CachedHdrGraph>>,
+}
+
+#[derive(Clone)]
+struct CachedHdrGraph {
+	compiled: crate::graph::CompiledGraph,
+	slot_to_pool: Vec<usize>,
+	hdr_res: crate::graph::ResourceId,
+	bloom_res: Vec<crate::graph::ResourceId>,
+}
+
 /// Draws a [`World`] with wgpu.
 ///
 /// It owns its scene: apply ops with [`Renderer::world_mut`], move time on
@@ -1986,6 +2024,7 @@ pub struct Renderer {
 	/// What has them light the haze, on devices that can compute.
 	lit_air: Option<LitAir>,
 	rdg_pool: TransientTexturePool,
+	cached_graph: Option<CachedGraph>,
 	last_profile: FrameProfile,
 	timestamp_profiler: Option<GpuTimestampProfiler>,
 	timing: Timing,
@@ -2073,6 +2112,7 @@ impl Renderer {
 			probes: None,
 			lit_air: None,
 			rdg_pool: TransientTexturePool::new(),
+			cached_graph: None,
 			last_profile: FrameProfile::default(),
 			timestamp_profiler: None,
 			timing: Timing::Off,
@@ -2825,11 +2865,14 @@ impl Renderer {
 
 		match target.color {
 			TargetColor::View(view) => {
-				let output = hdr_graph_plan
-					.as_ref()
-					.map_or(shown.as_ref().unwrap_or(view), |(graph, slots, hdr, _)| {
-						self.rdg_pool.view(slots[graph.resource_slots[hdr]])
-					});
+				let output =
+					hdr_graph_plan
+						.as_ref()
+						.map_or(shown.as_ref().unwrap_or(view), |plan| {
+							self.rdg_pool.view(
+								plan.slot_to_pool[plan.compiled.resource_slots[&plan.hdr_res]],
+							)
+						});
 
 				let mut drawn = Drawn {
 					picture: output,
@@ -2921,7 +2964,7 @@ impl Renderer {
 					}
 				}
 
-				if let Some((compiled, slot_to_pool, _, bloom_res)) = hdr_graph_plan {
+				if let Some(plan) = hdr_graph_plan {
 					let post = self.hdr_post.as_mut().expect("hdr post initialized");
 					let config = &self.world.settings.post_process;
 					let (size, dt) = ([width, height], self.last_dt);
@@ -2932,10 +2975,10 @@ impl Renderer {
 							&self.gpu,
 							&mut encoder,
 							&self.rdg_pool,
-							&compiled,
-							&slot_to_pool,
+							&plan.compiled,
+							&plan.slot_to_pool,
 							picture,
-							&bloom_res,
+							&plan.bloom_res,
 							size,
 							view,
 							target.format,
@@ -4082,69 +4125,75 @@ impl Renderer {
 		use_hdr_post: bool,
 		smooths: bool,
 		size: [u32; 2],
-	) -> Option<(
-		crate::graph::CompiledGraph,
-		Vec<usize>,
-		crate::graph::ResourceId,
-		Vec<crate::graph::ResourceId>,
-	)> {
+	) -> Option<Arc<CachedHdrGraph>> {
 		if !(use_forward_plus || use_hdr_post) {
+			self.cached_graph = None;
+
 			return None;
 		}
 
+		let post = &self.world.settings.post_process;
+		let mut flags = 0_u16;
+
+		for (enabled, bit) in [
+			(use_forward_plus, GraphKey::FORWARD_PLUS),
+			(
+				!self.world.settings.punctual_lights.is_empty(),
+				GraphKey::PUNCTUAL,
+			),
+			(self.shadow_config.enabled, GraphKey::SHADOWS),
+			(use_hdr_post, GraphKey::HDR_POST),
+			(self.contact_shade.is_some(), GraphKey::CONTACT),
+			(smooths, GraphKey::SMOOTHS),
+			(post.bloom.enabled, GraphKey::BLOOM),
+			(post.auto_exposure.enabled, GraphKey::AUTO_EXPOSURE),
+			(post.local_exposure.is_some(), GraphKey::LOCAL_EXPOSURE),
+		] {
+			if enabled {
+				flags |= bit;
+			}
+		}
+
+		let key = GraphKey {
+			flags,
+			size,
+			bloom_mips: post.bloom.mip_count,
+		};
+
+		if let Some(cached) = &mut self.cached_graph
+			&& cached.key == key
+		{
+			if let Some(hdr) = cached.hdr.as_mut() {
+				self.rdg_pool
+					.tick_cached(&mut Arc::make_mut(hdr).slot_to_pool);
+			}
+
+			self.last_profile.gpu_timings.clear();
+
+			return cached.hdr.clone();
+		}
+
+		let hdr = self.compile_modern_render_graph(key);
+		self.cached_graph = Some(CachedGraph {
+			key,
+			hdr: hdr.clone(),
+		});
+		hdr
+	}
+
+	/// Compiles and realizes the modern render graph for `key`, updating `last_profile`.
+	fn compile_modern_render_graph(&mut self, key: GraphKey) -> Option<Arc<CachedHdrGraph>> {
 		let mut graph = RenderGraph::new();
 
-		if use_forward_plus && !self.world.settings.punctual_lights.is_empty() {
+		if key.has(GraphKey::FORWARD_PLUS) && key.has(GraphKey::PUNCTUAL) {
 			graph.add_pass("clustered_light_cull", PassKind::Compute, &[], &[], true);
 		}
 
-		if self.shadow_config.enabled {
+		if key.has(GraphKey::SHADOWS) {
 			graph.add_pass("csm_shadows", PassKind::Render, &[], &[], true);
 		}
 
-		if use_hdr_post {
-			let hdr_res = graph.declare_texture(
-				"hdr_scene",
-				TransientTextureDesc::render_target(
-					size[0],
-					size[1],
-					wgpu::TextureFormat::Rgba16Float,
-				),
-			);
-
-			if self.contact_shade.is_some() {
-				graph.add_pass("depth_first", PassKind::Render, &[], &[], true);
-
-				for name in contact_shadows::pass_names() {
-					graph.add_pass(name, PassKind::Render, &[], &[], true);
-				}
-			}
-
-			graph.add_pass("scene_hdr", PassKind::Render, &[], &[hdr_res], false);
-
-			if smooths {
-				graph.add_pass("motion", PassKind::Render, &[], &[], true);
-				graph.add_pass("over_time", PassKind::Render, &[hdr_res], &[hdr_res], true);
-			}
-
-			let bloom_res = HdrPostProcessor::declare_graph_passes(
-				&mut graph,
-				hdr_res,
-				size,
-				&self.world.settings.post_process,
-			);
-			let compiled = graph.compile().expect("internal render graph is acyclic");
-			let slot_to_pool = self.rdg_pool.realize(self.gpu.device(), &compiled);
-
-			self.last_profile = FrameProfile {
-				pass_names: compiled.pass_names.clone(),
-				culled_passes: compiled.culled_passes,
-				logical_textures: compiled.logical_resource_count(),
-				physical_textures: compiled.physical_texture_count(),
-				gpu_timings: Vec::new(),
-			};
-			Some((compiled, slot_to_pool, hdr_res, bloom_res))
-		} else {
+		if !key.has(GraphKey::HDR_POST) {
 			graph.add_pass("scene_forward_plus", PassKind::Render, &[], &[], true);
 			let compiled = graph.compile().expect("internal render graph is acyclic");
 			let logical_textures = compiled.logical_resource_count();
@@ -4157,8 +4206,51 @@ impl Renderer {
 				gpu_timings: Vec::new(),
 			};
 
-			None
+			return None;
 		}
+
+		let hdr_res = graph.declare_texture(
+			"hdr_scene",
+			TransientTextureDesc::render_target(
+				key.size[0],
+				key.size[1],
+				wgpu::TextureFormat::Rgba16Float,
+			),
+		);
+
+		if key.has(GraphKey::CONTACT) {
+			graph.add_pass("depth_first", PassKind::Render, &[], &[], true);
+
+			for name in contact_shadows::pass_names() {
+				graph.add_pass(name, PassKind::Render, &[], &[], true);
+			}
+		}
+
+		graph.add_pass("scene_hdr", PassKind::Render, &[], &[hdr_res], false);
+
+		if key.has(GraphKey::SMOOTHS) {
+			graph.add_pass("motion", PassKind::Render, &[], &[], true);
+			graph.add_pass("over_time", PassKind::Render, &[hdr_res], &[hdr_res], true);
+		}
+
+		let post = &self.world.settings.post_process;
+		let bloom_res = HdrPostProcessor::declare_graph_passes(&mut graph, hdr_res, key.size, post);
+		let compiled = graph.compile().expect("internal render graph is acyclic");
+		let slot_to_pool = self.rdg_pool.realize(self.gpu.device(), &compiled);
+
+		self.last_profile = FrameProfile {
+			pass_names: compiled.pass_names.clone(),
+			culled_passes: compiled.culled_passes,
+			logical_textures: compiled.logical_resource_count(),
+			physical_textures: compiled.physical_texture_count(),
+			gpu_timings: Vec::new(),
+		};
+		Some(Arc::new(CachedHdrGraph {
+			compiled,
+			slot_to_pool,
+			hdr_res,
+			bloom_res,
+		}))
 	}
 
 	/// Captures a live structured diagnostic snapshot of this 3D renderer

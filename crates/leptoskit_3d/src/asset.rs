@@ -641,6 +641,17 @@ impl Asset {
 			}))
 	}
 
+	pub(crate) fn all_images_mut(&mut self) -> impl Iterator<Item = &mut NamedImage> {
+		self.images
+			.iter_mut()
+			.chain(self.grounds.iter_mut().flat_map(|ground| {
+				std::iter::once(&mut ground.mask)
+					.chain(&mut ground.colors)
+					.chain(&mut ground.normals)
+					.chain(&mut ground.surfaces)
+			}))
+	}
+
 	/// The animation clips' names, in file order.
 	pub fn clip_names(&self) -> impl Iterator<Item = &str> {
 		self.clips.iter().map(|clip| clip.name.as_str())

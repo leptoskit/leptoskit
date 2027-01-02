@@ -43,6 +43,10 @@ fn shared(bytes: &[u8], hash: u128) -> Result<Arc<Image>, String> {
 }
 
 pub(crate) type Reader = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
+pub(crate) type RangeReader =
+	Arc<dyn Fn(std::ops::Range<usize>) -> Result<Vec<u8>, String> + Send + Sync>;
+pub(crate) type BytesLoader = Arc<dyn Fn() -> Result<Vec<u8>, String> + Send + Sync>;
+pub(crate) type ImageLoader = Arc<dyn Fn() -> Result<Arc<Image>, String> + Send + Sync>;
 
 /// File identity survives the last copy of its pixels. Procedural images
 /// share a key only with their clones.
@@ -65,9 +69,14 @@ enum Source {
 	File(Arc<File>),
 }
 
+enum Fetch {
+	Bytes(BytesLoader),
+	Decoded(ImageLoader),
+}
+
 struct File {
 	path: String,
-	read: Reader,
+	fetch: Fetch,
 	ktx2: bool,
 	pending: Mutex<Option<Arc<Image>>>,
 }
@@ -114,14 +123,28 @@ impl NamedImage {
 		bytes: &[u8],
 		reload: Option<(String, Reader)>,
 	) -> Result<Self, String> {
+		let loader = reload.map(|(path, read)| {
+			let file = path.clone();
+			let load: BytesLoader = Arc::new(move || read(&file));
+			(path, load)
+		});
+
+		Self::new_with_loader(name, bytes, loader)
+	}
+
+	pub fn new_with_loader(
+		name: String,
+		bytes: &[u8],
+		reload: Option<(String, BytesLoader)>,
+	) -> Result<Self, String> {
 		let hash = xxh3_128(bytes);
 		let image = shared(bytes, hash)?;
 
 		let source = match reload {
 			None => Source::Kept(image),
-			Some((path, read)) => Source::File(Arc::new(File {
+			Some((path, load)) => Source::File(Arc::new(File {
 				path,
-				read,
+				fetch: Fetch::Bytes(load),
 				ktx2: image.ktx2.is_some(),
 				pending: Mutex::new(Some(image)),
 			})),
@@ -132,6 +155,37 @@ impl NamedImage {
 			key: ImageKey::File(hash),
 			source,
 		})
+	}
+
+	/// Lets a kept file-backed image leave memory after GPU upload and reload via `load`.
+	pub(crate) fn make_reloadable(&mut self, label: String, load: ImageLoader) {
+		if !matches!(self.key, ImageKey::File(_)) {
+			return;
+		}
+
+		let Source::Kept(image) = &self.source else {
+			return;
+		};
+		let ktx2 = image.ktx2.is_some();
+		let pending = Mutex::new(Some(Arc::clone(image)));
+		self.source = Source::File(Arc::new(File {
+			path: label,
+			fetch: Fetch::Decoded(load),
+			ktx2,
+			pending,
+		}));
+	}
+
+	/// Pins a reloadable image back into memory if it is currently resident.
+	pub(crate) fn keep(&mut self) {
+		let resident = match &self.source {
+			Source::File(file) => file.pending().clone(),
+			Source::Kept(_) => None,
+		};
+
+		if let Some(image) = resident {
+			self.source = Source::Kept(image);
+		}
 	}
 
 	pub fn is_ktx2(&self) -> bool {
@@ -167,14 +221,21 @@ impl NamedImage {
 		}
 
 		let path = &file.path;
-		let bytes = (file.read)(path).map_err(|why| format!("cannot reload {path:?}: {why}"))?;
-		let hash = xxh3_128(&bytes);
+		let image = match &file.fetch {
+			Fetch::Bytes(load) => {
+				let bytes = load().map_err(|why| format!("cannot reload {path:?}: {why}"))?;
+				let hash = xxh3_128(&bytes);
 
-		if self.key != ImageKey::File(hash) {
-			return Err(format!("cannot reload {path:?}: the picture has changed"));
-		}
+				if self.key != ImageKey::File(hash) {
+					return Err(format!("cannot reload {path:?}: the picture has changed"));
+				}
 
-		let image = shared(&bytes, hash).map_err(|why| format!("cannot reload {path:?}: {why}"))?;
+				shared(&bytes, hash).map_err(|why| format!("cannot reload {path:?}: {why}"))?
+			}
+			Fetch::Decoded(load) => {
+				load().map_err(|why| format!("cannot reload {path:?}: {why}"))?
+			}
+		};
 		// Other slots in this upload may need the same picture again.
 		*file.pending() = Some(image.clone());
 		Ok(image)
